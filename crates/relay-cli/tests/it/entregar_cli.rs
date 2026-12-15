@@ -299,10 +299,30 @@ fn native_entregar_enqueues_the_gate() -> Result<(), String> {
     Ok(())
 }
 
-/// `--revisar` reports every rule at once without gate or receipt.
+impl Mundo {
+    fn recibo_lanzado(&self) -> Result<(), String> {
+        std::fs::write(
+            self.root.join(".lanzar").join(format!("{ID}.delivery")),
+            json!({"id": ID, "status": "lanzado"}).to_string(),
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    fn contador(&self) -> usize {
+        std::fs::read_to_string(self.base.join("contador-reglas"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .count()
+    }
+}
+
+/// `--revisar` verde sella el veredicto en el recibo con clave = tree SHA
+/// (ENTREGAR-UNA-VEZ): el `entregar` real del mismo árbol no reevalúa.
 #[test]
-fn native_entregar_revisar_reports_without_receipt() -> Result<(), String> {
+fn native_entregar_revisar_stamps_the_tree_verdict() -> Result<(), String> {
     let m = Mundo::nuevo()?;
+    m.recibo_lanzado()?;
     let sha = m.tip.clone();
     let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--revisar"]);
     assert_eq!(rc, 0, "{out}{err}");
@@ -318,7 +338,71 @@ fn native_entregar_revisar_reports_without_receipt() -> Result<(), String> {
         .map_err(|e| e.to_string())?,
     );
     insta::assert_snapshot!(normalizado, @r#"{"estado":"listo-para-entregar","id":"RT-1--PM-x--001","recibo":true,"sha":"<sha>","status":"listo-para-entregar"}"#);
-    assert!(m.recibo().is_null(), "revisar no escribe recibo");
+    let arbol = m.arbol(&sha);
+    let recibo = relay_log::receipt_at(&m.root, ID).unwrap_or(Value::Null);
+    assert_eq!(recibo["revisado_tree"], json!(arbol), "{recibo}");
+    assert_eq!(recibo["revisado_sha"], json!(sha), "{recibo}");
+    Ok(())
+}
+
+/// Un `entregar` real del mismo árbol reusa el veredicto sin correr las
+/// reglas de nuevo; un árbol distinto las corre (ENTREGAR-UNA-VEZ).
+#[test]
+fn revisar_green_real_entregar_reuses_the_verdict() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    m.recibo_lanzado()?;
+    let contador = m.base.join("contador-reglas");
+    std::fs::write(
+        m.app.join(".agent-relay").join("proyecto.toml"),
+        format!(
+            "gate_entrega = [\"exit 1\"]\ngate_reglas = \"echo regla >> '{}'\"\n",
+            contador.display()
+        ),
+    )
+    .map_err(|e| e.to_string())?;
+    let sha = m.tip.clone();
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--revisar"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(m.contador(), 1, "revisar corre las reglas una vez");
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let entregado: Value =
+        serde_json::from_str(out.trim()).map_err(|e| format!("entregar: {e}"))?;
+    assert_eq!(entregado["status"], json!("gate-encolado"), "{entregado}");
+    assert_eq!(m.contador(), 1, "el mismo árbol no reevalúa las reglas");
+    std::fs::write(m.dir.join("otra.txt"), "o\n").map_err(|e| e.to_string())?;
+    correr(&m.dir, "git", &["add", "otra.txt"])?;
+    correr(&m.dir, "git", &["commit", "-q", "-m", "otra"])?;
+    let nuevo = correr(&m.dir, "git", &["rev-parse", "HEAD"])?;
+    assert_ne!(m.arbol(&nuevo), m.arbol(&sha), "otro árbol");
+    let (rc, out, err) = m.entregar(ID, &["--commit", &nuevo]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(
+        m.contador(),
+        2,
+        "un árbol distinto corre las reglas de nuevo"
+    );
+    Ok(())
+}
+
+/// Cada rechazo de `entregar` nombra su regla, y el trailer la repite para
+/// que `| tail` no tape la causa (ENTREGAR-UNA-VEZ).
+#[test]
+fn every_entregar_refusal_names_its_rule() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let (rc, _, err) = m.entregar("NO-EXISTE", &["--commit", &m.tip.clone()]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("[regla:pedido-vivo]"), "{err}");
+    let otro = correr(&m.app, "git", &["rev-parse", "HEAD"])?;
+    let (rc, _, err) = m.entregar(ID, &["--commit", &otro]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("[regla:head-nuevo]"), "{err}");
+    assert!(err.contains("`--commit"), "{err}");
+    let ultima = err.lines().last().unwrap_or("");
+    assert!(
+        ultima.contains("[regla:head-nuevo]"),
+        "el trailer repite la regla: {err}"
+    );
     Ok(())
 }
 
@@ -467,9 +551,9 @@ fn native_entregar_rejects_with_the_trailer() -> Result<(), String> {
         err.contains("el commit entregado debe ser el HEAD nuevo"),
         "{err}"
     );
-    let normalizado = m.normaliza(&err);
-    insta::assert_snapshot!(normalizado, @"error: el commit entregado debe ser el HEAD nuevo del worktree
-No retires manualmente la entrega. Usa el inbox registrado y conserva el error completo (sin ocultarlo con tail).
+    let normalizado = m.normaliza(&err).replace(&otro, "<base>");
+    insta::assert_snapshot!(normalizado, @"error: [regla:head-nuevo] el commit entregado debe ser el HEAD nuevo del worktree (dado <base>, HEAD <sha>); haz commit y entrega con `--commit <sha>`
+No retires manualmente la entrega [regla:head-nuevo]. Usa el inbox registrado y conserva el error completo (sin ocultarlo con tail).
 ");
     Ok(())
 }

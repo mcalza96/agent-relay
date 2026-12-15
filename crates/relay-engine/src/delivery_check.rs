@@ -202,13 +202,24 @@ pub fn named(text: &str) -> Vec<String> {
 }
 
 /// Every blocking content rule, in order; one error line per
-/// failure.
+/// failure. Each line names its rule (`[regla:…]`) and the exact action, so
+/// no generic trailer hides the cause.
 pub fn rules(git: &dyn Git, d: &Delivery) -> Vec<String> {
     let changed = changed(git, d);
-    [no_gestion_copies(git, d, &changed), report_cites(git, d)]
-        .into_iter()
-        .filter_map(Result::err)
-        .collect()
+    [
+        ("contenido-copias", no_gestion_copies(git, d, &changed)),
+        ("contenido-reporte", report_cites(git, d)),
+    ]
+    .into_iter()
+    .flat_map(|(regla, resultado)| {
+        resultado.err().into_iter().flat_map(move |motivo| {
+            motivo
+                .lines()
+                .map(move |linea| format!("[regla:{regla}] {linea}"))
+                .collect::<Vec<_>>()
+        })
+    })
+    .collect()
 }
 
 /// Suffix of every worktree delivery refusal.
@@ -302,7 +313,9 @@ pub fn reglas(
         let detalle = firma.devoluciones.join("; ");
         let detalle = detalle.split("; ").take(5).collect::<Vec<_>>().join("; ");
         return Ok(Reglas::Rechazo {
-            motivo: format!("entrega rechazada: prefirma en rojo: {detalle}. {SUFIJO_REGLAS}"),
+            motivo: format!(
+                "[regla:prefirma] entrega rechazada: prefirma en rojo: {detalle}. {SUFIJO_REGLAS}"
+            ),
             fallos: Vec::new(),
             avisos: firma.avisos,
         });
@@ -334,7 +347,7 @@ pub fn reglas(
         Ok(c) => c,
         Err(e) => {
             return Ok(Reglas::Rechazo {
-                motivo: format!("entrega rechazada: reglas no corrieron ({e}). {SUFIJO_REGLAS}"),
+                motivo: format!("[regla:gate-reglas] entrega rechazada: reglas no corrieron ({e}); revisa `gate_reglas` en `.agent-relay/proyecto.toml` y repite. {SUFIJO_REGLAS}"),
                 fallos: Vec::new(),
                 avisos: firma.avisos,
             });
@@ -361,7 +374,9 @@ pub fn reglas(
             .collect::<Vec<_>>()
             .join("\n");
         return Ok(Reglas::Rechazo {
-            motivo: format!("entrega rechazada: reglas en rojo: {cola}. {SUFIJO_REGLAS}"),
+            motivo: format!(
+                "[regla:gate-reglas] entrega rechazada: reglas en rojo: {cola}. {SUFIJO_REGLAS}"
+            ),
             fallos: fallos_reglas(&corrida.salida).unwrap_or_default(),
             avisos: firma.avisos,
         });

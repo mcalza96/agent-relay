@@ -211,8 +211,8 @@ pub fn rechazo_sha(root: &Path, ticket: &str, excluir: &str, sha: &str) -> Optio
                 d.causa
             };
             format!(
-                "entrega rechazada: {sha} es el SHA devuelto del pedido {} \
-                 (lo devolvió {} el {}, causa {}). Entrega un HEAD nuevo, no el devuelto.",
+                "[regla:sha-devuelto] entrega rechazada: {sha} es el SHA devuelto del pedido {} \
+                 (lo devolvió {} el {}, causa {}). Entrega un HEAD nuevo con `--commit $(git rev-parse HEAD)`, no el devuelto.",
                 d.pedido, d.por, d.fecha, causa
             )
         })

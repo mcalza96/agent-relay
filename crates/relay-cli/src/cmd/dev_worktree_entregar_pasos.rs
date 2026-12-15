@@ -338,7 +338,7 @@ fn rechazar_sesion_ajena(
     archivos.sort();
     archivos.dedup();
     Err(format!(
-        "entrega rechazada: la sesión {} trabaja en este worktree; retira sus cambios o interrúmpela y repite. Archivos: {}. {SUFIJO}",
+        "[regla:sesion-ajena] entrega rechazada: la sesión {} trabaja en este worktree; retira sus cambios o interrúmpela y repite. Archivos: {}. {SUFIJO}",
         ajenas.join(", "),
         archivos.join(", ")
     ))
@@ -570,7 +570,7 @@ pub(crate) fn remate_entrega(
                                 return Ok(recibo);
                             }
                             return Err(format!(
-                            "entrega rechazada: gate en rojo sobre {}; no se escribe el recibo. \
+                            "[regla:gate-entrega] entrega rechazada: gate en rojo sobre {}; no se escribe el recibo. \
                              Corrige y repite la entrega. {detail}",
                             &sha[..sha.len().min(12)]
                         ));
@@ -583,7 +583,7 @@ pub(crate) fn remate_entrega(
                                 return Ok(recibo);
                             }
                             return Err(format!(
-                            "entrega rechazada: gate en rojo sobre {}; no se escribe el recibo. \
+                            "[regla:gate-entrega] entrega rechazada: gate en rojo sobre {}; no se escribe el recibo. \
                              Corrige y repite la entrega. {detail}",
                             &sha[..sha.len().min(12)]
                         ));
@@ -750,7 +750,7 @@ pub(crate) fn registrar_entrega(
                 .any(|e| texto(e, "id") == id)
             {
                 return Err(format!(
-                    "el pedido {id} ya salió de la cola hacia un dev; entrega desde su worktree con `entregar --pedido {id} --commit {sha}`"
+                    "[regla:pedido-encolado] el pedido {id} ya salió de la cola hacia un dev; entrega desde su worktree con `entregar --pedido {id} --commit {sha}`"
                 ));
             }
             let estado = foto
@@ -763,7 +763,7 @@ pub(crate) fn registrar_entrega(
                 "encolado" | "pending"
             ) {
                 return Err(format!(
-                    "el pedido {id} cambió a «{estado}» mientras se validaba; repite `entregar --pedido {id} --commit {sha}`"
+                    "[regla:pedido-encolado] el pedido {id} cambió a «{estado}» mientras se validaba; repite `entregar --pedido {id} --commit {sha}`"
                 ));
             }
             let ruta = relay_log::live_receipt_path(root, id);
