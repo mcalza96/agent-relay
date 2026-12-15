@@ -264,6 +264,27 @@ fn merge_rojo_al_titular(base: &rusqlite::Connection, titular: &str, objeto: &st
         .unwrap_or(false)
 }
 
+/// Whether the candidate pedido came back from a red merge gate on its
+/// current head (ESPERA-PO-TRAS-ROJO): the last `GateTerminado` of the
+/// pedido is red and its head still matches the `PrAbierta` head. The PR
+/// return is the PM's rework, never a page to the PO. A newer-head
+/// `PrAbierta` (`head` differs from the red verdict) is new work awaiting
+/// signature and still pages the PO. Unknown heads fail open (`false`):
+/// without both heads there is no proof of a same-head return.
+fn red_merge_sin_cabeza_nueva(
+    base: &rusqlite::Connection,
+    pedido: &str,
+    head: Option<&str>,
+) -> bool {
+    let Some(actual) = head else {
+        return false;
+    };
+    match relay_log::consultas::ultimo_gate_terminado(base, pedido) {
+        Ok(Some((gate_head, false))) => gate_head == actual,
+        _ => false,
+    }
+}
+
 /// Whether the PO already holds an open thread on this wait
 /// (ESPERA-PO-REAL): an `[encargo]` the PO sent (`de`) still open on the
 /// ticket, or on the same PR number. The PO already returned it — the
@@ -308,6 +329,10 @@ fn encargo_po_abierto(
 /// A signed head (`Firmada`, or merge queued in `EnColaMerge`) waits on
 /// the gate; an open PO `[encargo]` on the ticket or PR, or another live
 /// pedido of the ticket, waits on the PM: none of them ever pages the PO.
+/// A merge-gate red that returned the pedido (`GateTerminado` red on the
+/// current head, ESPERA-PO-TRAS-ROJO) is the PM's rework even after the PR
+/// is back in `PrAbierta` on that same head: only a newer-head `PrAbierta`
+/// pages the PO again.
 /// Only pedidos that still work or wait count as live (`Encolado`,
 /// `Trabajando`, `Entregado`, `EnRevision`, `Firmada`, `EnColaMerge`):
 /// dead attempts (`Devuelto`, `Caido`, `Detenido`) and `Alta` never
@@ -334,8 +359,8 @@ fn pr_viva_del_ticket(
     let filas = consulta
         .query_map([ticket], |fila| fila.get::<_, String>(0))
         .ok()?;
-    use relay_core::estado::Fase;
-    let mut candidato: Option<(String, Option<u64>)> = None;
+    use relay_core::estado::{Estado, Fase};
+    let mut candidato: Option<(String, String, Option<u64>, Option<String>)> = None;
     let mut otro_vivo = false;
     for fila in filas {
         let Ok(texto) = fila else { continue };
@@ -348,9 +373,15 @@ fn pr_viva_del_ticket(
         let fase = pedido.estado().fase();
         if matches!(fase, Fase::PrAbierta) {
             if candidato.is_none() {
+                let head = match pedido.estado() {
+                    Estado::PrAbierta { head, .. } => head.as_ref().map(|h| h.as_str().to_string()),
+                    _ => None,
+                };
                 candidato = Some((
+                    id.as_str().to_string(),
                     pedido.estado().nombre().to_string(),
                     pedido.pr().map(|n| n.get()),
+                    head,
                 ));
             }
         } else if matches!(
@@ -365,8 +396,11 @@ fn pr_viva_del_ticket(
             otro_vivo = true;
         }
     }
-    let (estado, pr) = candidato?;
+    let (pedido_candidato, estado, pr, head) = candidato?;
     if otro_vivo {
+        return None;
+    }
+    if red_merge_sin_cabeza_nueva(base, &pedido_candidato, head.as_deref()) {
         return None;
     }
     if encargo_po_abierto(base, po, ticket, pr) {
