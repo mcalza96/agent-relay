@@ -40,9 +40,10 @@ pub struct Hechos {
     /// nor escalates; setting or clearing it is progress.
     #[serde(default)]
     pub retenido: Option<String>,
-    /// The object waits on the PO (EMPUJE-ESPERA-PO): its pedido stands in
-    /// `PrAbierta`/`Firmada`/`EnColaMerge` with no open red merge to the
-    /// holder, or the holder sent the PO an open `[bloqueo]` on it. The
+    /// The object waits on the PO (EMPUJE-ESPERA-PO): its pedido stands
+    /// `PrAbierta` with no signature on the current head, no open PO
+    /// `[encargo]` on the ticket or PR, and no other live pedido of the
+    /// ticket — or the holder sent the PO an open `[bloqueo]` on it. The
     /// drain pass syncs it from [`espera_po_vivo`]; while present the
     /// commitment stays open in `compromiso mios` but pushes nothing to
     /// its holder.
@@ -198,13 +199,15 @@ pub fn retenido_vivo(base: &rusqlite::Connection, ticket: &str) -> Option<String
 }
 
 /// Why `objeto` (a `ticket:`) waits on the PO from `titular`'s side, if it
-/// does (EMPUJE-ESPERA-PO): the holder already sent the PO an open
-/// `[bloqueo]` on this object (a compromiso row owed by `po`, asked by
-/// `titular`, still without its `--re` answer), or the ticket's pedido
-/// stands in a machine state that waits on the PO (`PrAbierta`, `Firmada`
-/// or `EnColaMerge`, the states whose transition notices the PO) with no
-/// open red-merge `[bloqueo]` to the holder on this object. Fail-open
-/// (`None`): an unreadable store keeps today's pushing instead of
+/// does (EMPUJE-ESPERA-PO, ESPERA-PO-REAL): the holder already sent the PO
+/// an open `[bloqueo]` on this object (a compromiso row owed by `po`,
+/// asked by `titular`, still without its `--re` answer), or the ticket's
+/// first `PrAbierta` pedido — a registered PR with no technical signature
+/// on the current head — stands with no open PO `[encargo]` on the ticket
+/// or PR and no other live pedido of the ticket. A signed head (`Firmada`,
+/// merge queued in `EnColaMerge`) waits on the gate; an open PO encargo or
+/// another live pedido waits on the PM: neither ever pages the PO.
+/// Fail-open (`None`): an unreadable store keeps today's pushing instead of
 /// silencing it. The PO itself never waits on itself through another
 /// holder's wait only: a row owed by `po` reports the wait of any other
 /// open holder of the object.
@@ -235,7 +238,7 @@ pub fn espera_po_vivo(
             return Some("bloqueo al PO abierto".to_string());
         }
     }
-    pr_viva_del_ticket(base, titular, objeto, ticket)
+    pr_viva_del_ticket(base, titular, objeto, ticket, po)
 }
 
 /// Whether an open red-merge notice already stands owed by `titular` on
@@ -261,18 +264,61 @@ fn merge_rojo_al_titular(base: &rusqlite::Connection, titular: &str, objeto: &st
         .unwrap_or(false)
 }
 
-/// The ticket's pedido waiting on the PO, worded as the wait detail, if
-/// one stands in `PrAbierta`, `Firmada` or `EnColaMerge` (M-4870: the
-/// machine state, read through the pedidos projection the motor writes —
-/// never the receipt's legacy `status`, whose `delivered` also covers
-/// `Entregado` and orders already returned by a red merge gate).
-/// `Devuelto`, `Detenido`, `Entregado` and the rest never count, and
-/// neither does a counting state with an open red merge to the holder.
+/// Whether the PO already holds an open thread on this wait
+/// (ESPERA-PO-REAL): an `[encargo]` the PO sent (`de`) still open on the
+/// ticket, or on the same PR number. The PO already returned it — the
+/// rework is the PM's, never a new page to the PO. Fail-open (`false`):
+/// an unreadable store keeps today's paging instead of silencing it.
+fn encargo_po_abierto(
+    base: &rusqlite::Connection,
+    po: &str,
+    ticket: &str,
+    pr: Option<u64>,
+) -> bool {
+    let ticket_objeto = format!("ticket:{ticket}");
+    let mut consulta =
+        match base.prepare("SELECT objeto FROM compromiso WHERE de = ?1 AND cerrada_ts IS NULL") {
+            Ok(consulta) => consulta,
+            Err(_) => return false,
+        };
+    let filas = match consulta.query_map([po], |fila| fila.get::<_, Option<String>>(0)) {
+        Ok(filas) => filas,
+        Err(_) => return false,
+    };
+    for fila in filas {
+        let Ok(Some(objeto)) = fila else { continue };
+        if objeto == ticket_objeto {
+            return true;
+        }
+        if let Some(n) = pr {
+            if relay_log::compromiso::pr_de_objeto(&objeto).is_some_and(|(_, num, _)| num == n) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The ticket's pedido waiting on the PO, worded as the wait detail
+/// (ESPERA-PO-REAL): the first pedido standing in `PrAbierta` — a
+/// registered PR with no technical signature on the current head (M-4870:
+/// the machine state, read through the pedidos projection the motor
+/// writes — never the receipt's legacy `status`, whose `delivered` also
+/// covers `Entregado` and orders already returned by a red merge gate).
+/// A signed head (`Firmada`, or merge queued in `EnColaMerge`) waits on
+/// the gate; an open PO `[encargo]` on the ticket or PR, or another live
+/// pedido of the ticket, waits on the PM: none of them ever pages the PO.
+/// Only pedidos that still work or wait count as live (`Encolado`,
+/// `Trabajando`, `Entregado`, `EnRevision`, `Firmada`, `EnColaMerge`):
+/// dead attempts (`Devuelto`, `Caido`, `Detenido`) and `Alta` never
+/// silence a real PO wait (M-5613) — and neither does a counting state
+/// with an open red merge to the holder.
 fn pr_viva_del_ticket(
     base: &rusqlite::Connection,
     titular: &str,
     objeto: &str,
     ticket: &str,
+    po: &str,
 ) -> Option<String> {
     if merge_rojo_al_titular(base, titular, objeto) {
         return None;
@@ -288,6 +334,9 @@ fn pr_viva_del_ticket(
     let filas = consulta
         .query_map([ticket], |fila| fila.get::<_, String>(0))
         .ok()?;
+    use relay_core::estado::Fase;
+    let mut candidato: Option<(String, Option<u64>)> = None;
+    let mut otro_vivo = false;
     for fila in filas {
         let Ok(texto) = fila else { continue };
         let Ok(id) = relay_core::ids::PedidoId::nuevo(texto) else {
@@ -296,19 +345,37 @@ fn pr_viva_del_ticket(
         let Ok(Some(pedido)) = relay_log::proyeccion::leer(base, &id) else {
             continue;
         };
-        use relay_core::estado::Fase;
-        if matches!(
-            pedido.estado().fase(),
-            Fase::PrAbierta | Fase::Firmada | Fase::EnColaMerge
+        let fase = pedido.estado().fase();
+        if matches!(fase, Fase::PrAbierta) {
+            if candidato.is_none() {
+                candidato = Some((
+                    pedido.estado().nombre().to_string(),
+                    pedido.pr().map(|n| n.get()),
+                ));
+            }
+        } else if matches!(
+            fase,
+            Fase::Encolado
+                | Fase::Trabajando
+                | Fase::Entregado
+                | Fase::EnRevision
+                | Fase::Firmada
+                | Fase::EnColaMerge
         ) {
-            let estado = pedido.estado().nombre();
-            return Some(match pedido.pr() {
-                Some(pr) => format!("PR #{pr} en {estado} esperando firma o merge"),
-                None => format!("pedido en {estado} esperando firma o merge"),
-            });
+            otro_vivo = true;
         }
     }
-    None
+    let (estado, pr) = candidato?;
+    if otro_vivo {
+        return None;
+    }
+    if encargo_po_abierto(base, po, ticket, pr) {
+        return None;
+    }
+    Some(match pr {
+        Some(n) => format!("PR #{n} en {estado} esperando firma o merge"),
+        None => format!("pedido en {estado} esperando firma o merge"),
+    })
 }
 
 /// Escalate `e`'s wait to the PO exactly once (EMPUJE-ESPERA-PO): send the
