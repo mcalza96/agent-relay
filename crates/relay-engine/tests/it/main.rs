@@ -44,6 +44,7 @@ mod lanzador;
 mod lanzador_arbol;
 mod lanzador_efectos;
 mod lanzador_encolar;
+mod lanzador_entorno_dev;
 mod lanzador_mapa;
 mod lanzador_mapa_area;
 mod lanzador_reintento_cupo;
