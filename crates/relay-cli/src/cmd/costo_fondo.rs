@@ -22,10 +22,10 @@ pub const MAX_LINEAS: usize = 11_000;
 const NOMBRE: &str = "costo-fondo.jsonl";
 const DIR: &str = ".sesiones";
 
+const USO: &str = "uso: relay costo_fondo resumen <root> | relay costo_fondo anotar --root R --tarea T --t0-ms F [--resultado RES | --linea L] [--cpu-ms C --rss-max-mb M --ppid P --buzon B]";
+
 fn uso() -> i32 {
-    eprintln!(
-        "uso: relay costo_fondo resumen <root> | relay costo_fondo anotar --root R --tarea T --t0-ms F [--resultado RES | --linea L] [--cpu-ms C --rss-max-mb M --ppid P --buzon B]"
-    );
+    eprintln!("{USO}");
     2
 }
 
@@ -535,6 +535,16 @@ pub fn run(args: &[String]) -> i32 {
         "resumen" => {
             let Some(root) = posicional(&args[1..], &[]) else {
                 return uso();
+            };
+            // The positional root goes through the single chokepoint: a
+            // flag or an id answers the exact usage (exit 2) and nothing
+            // is created under it.
+            let root = match relay_core::inbox::require_inbox_arg(Some(&root), USO) {
+                Ok(resuelto) => resuelto.to_string_lossy().into_owned(),
+                Err(texto) => {
+                    eprintln!("{texto}");
+                    return 2;
+                }
             };
             println!("{}", resumen(&root));
             0

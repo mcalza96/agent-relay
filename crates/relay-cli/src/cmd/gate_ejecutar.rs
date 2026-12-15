@@ -940,13 +940,16 @@ pub(crate) fn ejecutar_una(
                     cerrar(gestion, &f, estado, detalle, inicio_ts, relay, tool);
                 }
             }
+            // Wake the queue first (PASO-ANTES-DE-AVISAR): the per-test
+            // notice pass below resolves git touches for the failing tests;
+            // the next gate must not wait for it.
+            if let Some(relay) = relay {
+                relay_engine::merge_encolar::despertar_drenador(gestion, relay);
+            }
             // The close of a gate run fires the per-test notice pass: the
             // rows are already recorded, and the pass itself caps repeats
             // while an encargo stays open.
             crate::gate_tests_avisar::tras_cierre(gestion);
-            if let Some(relay) = relay {
-                relay_engine::merge_encolar::despertar_drenador(gestion, relay);
-            }
             return Ok(lote.lider);
         }
     }
@@ -959,13 +962,16 @@ pub(crate) fn ejecutar_una(
         ),
     };
     let salida = cerrar(gestion, &fila, &estado, &detalle, inicio_ts, relay, tool);
+    // Wake the queue first (PASO-ANTES-DE-AVISAR): the per-test notice pass
+    // below resolves git touches for the failing tests; the next gate
+    // must not wait for it.
+    if let Some(relay) = relay {
+        relay_engine::merge_encolar::despertar_drenador(gestion, relay);
+    }
     // The close of a gate run fires the per-test notice pass: the run's row
     // is already recorded, and the pass itself caps repeats while an encargo
     // stays open.
     crate::gate_tests_avisar::tras_cierre(gestion);
-    if let Some(relay) = relay {
-        relay_engine::merge_encolar::despertar_drenador(gestion, relay);
-    }
     Ok(salida)
 }
 

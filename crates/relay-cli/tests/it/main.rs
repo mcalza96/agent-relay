@@ -67,6 +67,7 @@ mod request_reconcile_cli;
 mod request_transition_cli;
 mod retirar_ticket_cli;
 mod reubicar_cli;
+mod ruta_no_es_buzon;
 mod scan_cli;
 mod single_binary_layout;
 mod skill_al_dia_plugin;

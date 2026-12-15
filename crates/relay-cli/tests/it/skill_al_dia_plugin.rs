@@ -77,6 +77,7 @@ fn proyecto(base: &Path) -> (PathBuf, PathBuf, PathBuf) {
     let gestion = base.join("gestion");
     let inbox = gestion.join("inbox");
     std::fs::create_dir_all(&inbox).unwrap();
+    std::fs::create_dir_all(inbox.join(".relay")).unwrap();
     std::fs::create_dir_all(&project).unwrap();
     let casa = base.join("casa");
     std::fs::create_dir_all(&casa).unwrap();

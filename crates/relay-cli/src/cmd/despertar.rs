@@ -410,10 +410,20 @@ pub fn run(args: &[String]) -> i32 {
     let [root, buzon] = args else {
         return uso();
     };
-    if root.starts_with('-') || buzon.starts_with('-') {
+    if buzon.starts_with('-') {
         return uso();
     }
-    let inbox = relay_core::inbox::resolve_inbox(Path::new(root));
+    // The positional inbox goes through the single chokepoint: a flag or
+    // an id answers the exact usage (exit 2) and nothing below creates a
+    // directory under it.
+    const USO_INBOX: &str = "uso: relay despertar <inbox> <buzon>";
+    let inbox = match relay_core::inbox::require_inbox_arg(Some(root), USO_INBOX) {
+        Ok(resuelto) => resuelto,
+        Err(texto) => {
+            eprintln!("{texto}");
+            return 2;
+        }
+    };
     let gestion = inbox
         .parent()
         .map_or_else(|| inbox.clone(), Path::to_path_buf);
@@ -492,5 +502,17 @@ mod tests {
         assert!(primero.is_some());
         assert!(en_curso(dir.path(), "PM-a").is_none());
         assert!(en_curso(dir.path(), "PM-b").is_some());
+    }
+
+    #[test]
+    fn flag_or_id_as_inbox_answers_usage_and_creates_nothing() {
+        let flag = vec!["--help".to_string(), "PM-a".to_string()];
+        assert_eq!(run(&flag), 2);
+        let id = vec!["G-1".to_string(), "PM-a".to_string()];
+        assert_eq!(run(&id), 2);
+        assert!(
+            !Path::new("--help").exists() && !Path::new("G-1").exists(),
+            "a flag or an id as <inbox> must not create directories"
+        );
     }
 }

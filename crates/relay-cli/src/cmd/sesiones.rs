@@ -134,14 +134,49 @@ fn migrate(root: &Path) -> i32 {
 }
 
 pub fn run(args: &[String]) -> i32 {
+    const USO: &str = "uso: relay sesiones <show|migrate> <inbox> [--json]";
     let mut resto: Vec<&str> = args.iter().map(String::as_str).collect();
     resto.retain(|a| *a != "--json");
-    match resto.as_slice() {
-        ["show", root] | [root] => show(Path::new(root)),
-        ["migrate", root] => migrate(Path::new(root)),
+    // The positional inbox goes through the single chokepoint: a flag or
+    // an id answers the exact usage (exit 2) and neither verb reads nor
+    // writes under an unchecked path.
+    let root = match resto.as_slice() {
+        ["show", root] | [root] | ["migrate", root] => root,
         _ => {
-            eprintln!("uso: relay sesiones <show|migrate> <inbox> [--json]");
+            eprintln!("{USO}");
+            return 2;
+        }
+    };
+    match relay_core::inbox::require_inbox_arg(Some(root), USO) {
+        Ok(resuelto) => match resto.as_slice() {
+            ["migrate", _] => migrate(&resuelto),
+            _ => show(&resuelto),
+        },
+        Err(texto) => {
+            eprintln!("{texto}");
             2
         }
+    }
+}
+
+#[cfg(test)]
+mod positional_guard {
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn flag_or_id_as_inbox_answers_usage_and_creates_nothing() {
+        for argv in [
+            args(&["show", "--help"]),
+            args(&["show", "G-1"]),
+            args(&["migrate", "G-1"]),
+        ] {
+            assert_eq!(super::run(&argv), 2);
+        }
+        assert!(
+            !std::path::Path::new("--help").exists() && !std::path::Path::new("G-1").exists(),
+            "a flag or an id as <inbox> must not create directories"
+        );
     }
 }

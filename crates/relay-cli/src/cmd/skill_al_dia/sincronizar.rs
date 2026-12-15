@@ -385,11 +385,12 @@ pub fn avanzar_tras_merge(root: &Path) -> String {
 
 /// `skill_al_dia` outcome for the command: fetch plus gate, one line out.
 pub fn run(args: &[String]) -> i32 {
+    const USO: &str = "usage: relay skill_al_dia [buzon] [--forzar]";
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
             "Bring the installed skill to origin/main, then print one line.\n\
              \n\
-             usage: relay skill_al_dia [buzon] [--forzar]"
+             {USO}"
         );
         return 0;
     }
@@ -415,6 +416,16 @@ pub fn run(args: &[String]) -> i32 {
     let Some(root) = raiz else {
         eprintln!("skill_al_dia: falta la ruta del buzón");
         return 2;
+    };
+    // The mailbox root goes through the single chokepoint: a flag or an
+    // id answers the exact usage (exit 2) and the cost row is never
+    // written under an unchecked path.
+    let root = match relay_core::inbox::require_inbox_arg(Some(&root), USO) {
+        Ok(resuelto) => resuelto.to_string_lossy().into_owned(),
+        Err(texto) => {
+            eprintln!("{texto}");
+            return 2;
+        }
     };
     let verdict = synchronize(None, Some(&root), force, true, now_ms());
     // Installer side: fuse the buzon-relay plugin settings into the owning
@@ -601,5 +612,27 @@ mod pruebas {
             serde_json::from_str(std::fs::read_to_string(&path).unwrap().trim()).unwrap();
         assert_eq!(folded.get("n").and_then(|v| v.as_u64()), Some(2));
         std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod positional_guard {
+    use super::run;
+
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn flag_or_id_as_buzon_answers_usage_and_creates_nothing() {
+        // Rejected by the flag check or the inbox chokepoint, before any
+        // fetch or cost row: no network, no directories.
+        for argv in [args(&["--no-existe"]), args(&["G-1"])] {
+            assert_eq!(run(&argv), 2);
+        }
+        assert!(
+            !std::path::Path::new("--no-existe").exists() && !std::path::Path::new("G-1").exists(),
+            "a flag or an id as [buzon] must not create directories"
+        );
     }
 }

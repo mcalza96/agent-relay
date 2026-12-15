@@ -109,6 +109,8 @@ impl Forge for ForgeCli {
         tag: &str,
         destino: &Path,
     ) -> Result<Descarga, String> {
+        let esperado = super::update::activo_objetivo();
+        let sha_esperado = super::update::sha_objetivo();
         Self::correr(
             gh,
             &[
@@ -118,28 +120,19 @@ impl Forge for ForgeCli {
                 "--repo",
                 releases,
                 "--pattern",
-                "relay.pyz",
+                esperado,
                 "--pattern",
-                "*.sha256",
+                &sha_esperado,
                 "--dir",
                 &destino.to_string_lossy(),
             ],
         )?;
-        let pyz = destino.join("relay.pyz");
-        let sha = std::fs::read_dir(destino)
-            .map_err(|e| {
-                format!("la descarga no trajo relay.pyz + .sha256 (tag {tag}); sin cambios ({e})")
-            })?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| {
-                p.extension().is_some_and(|x| x == "sha256")
-                    && p.file_name().is_some_and(|n| n != "relay.pyz")
-            })
-            .min();
-        match (pyz.is_file(), sha) {
-            (true, Some(sha)) => Ok(Descarga { binario: pyz, sha }),
+        let binario = destino.join(esperado);
+        let sha = destino.join(&sha_esperado);
+        match (binario.is_file(), sha.is_file()) {
+            (true, true) => Ok(Descarga { binario, sha }),
             _ => Err(format!(
-                "la descarga no trajo relay.pyz + .sha256 (tag {tag}); sin cambios"
+                "la descarga no trajo {esperado} + .sha256 (tag {tag}); sin cambios"
             )),
         }
     }

@@ -312,11 +312,17 @@ pub fn analyze(
         .collect()
 }
 
+/// Bare test name: the token [`ultimo_toque`] greps for, so ids sharing
+/// it share the touch. Empty when the id carries no name.
+fn desnudo(prueba: &str) -> &str {
+    prueba.rsplit("::").next().unwrap_or(prueba).trim()
+}
+
 /// Last commit that mentions `prueba`: the files naming the test, newest
 /// touch first. `None` when git cannot answer: the caller then counts every
 /// failure (never hide a flake on a git doubt).
 pub fn ultimo_toque(git: &dyn relay_git::Git, repo: &Path, prueba: &str) -> Option<String> {
-    let bare = prueba.rsplit("::").next().unwrap_or(prueba).trim();
+    let bare = desnudo(prueba);
     if bare.is_empty() {
         return None;
     }
@@ -354,9 +360,13 @@ pub fn vigente(git: &dyn relay_git::Git, repo: &Path, prueba: &str, rev: &str) -
 }
 
 /// [`analyze`] over a checkout: failures count only when the tested
-/// commit is at or after each test's last touch (resolved once per test,
-/// ancestry per commit). Rows with no commit fall back to the tree
-/// (fail-open). No repo (or no git answer) counts everything, like before.
+/// commit is at or after each test's last touch. Only tests with failure
+/// evidence (a failed run, a runner flag, a named `fallo`) resolve a
+/// touch — one `grep` plus one `log` per bare name, shared by the ids
+/// carrying it — because [`report_of`] never asks about a test that always
+/// passed. Ancestry answers are memoized inside this pass only (no cache,
+/// no lifecycle). Rows with no commit fall back to the tree (fail-open).
+/// No repo (or no git answer) counts everything, like before.
 pub fn analyze_en(
     gates: &[Gate],
     window: &Ventana,
@@ -369,22 +379,48 @@ pub fn analyze_en(
     let mut pruebas = BTreeSet::new();
     for gate in gates {
         for case in cases_of(&gate.dato) {
-            pruebas.insert(case.id);
+            if case.failed || case.flaky {
+                pruebas.insert(case.id);
+            }
         }
         if let Some(fallos) = gate.dato.get("fallos").and_then(Value::as_array) {
             for name in fallos.iter().filter_map(Value::as_str) {
-                pruebas.insert(canonical_key(name));
+                if !name.is_empty() {
+                    pruebas.insert(canonical_key(name));
+                }
             }
         }
     }
+    let mut vistos: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut toques: BTreeMap<String, Option<String>> = BTreeMap::new();
     for prueba in pruebas {
-        toques.insert(prueba.clone(), ultimo_toque(git, repo, &prueba));
+        let bare = desnudo(&prueba).to_string();
+        let toque = vistos
+            .entry(bare)
+            .or_insert_with_key(|bare| {
+                if bare.is_empty() {
+                    None
+                } else {
+                    ultimo_toque(git, repo, &prueba)
+                }
+            })
+            .clone();
+        toques.insert(prueba, toque);
     }
+    let pasado = std::cell::RefCell::new(BTreeMap::<(String, String), bool>::new());
     analyze(gates, window, &|prueba, rev| match toques.get(prueba) {
         None | Some(None) => true,
         Some(Some(toque)) => {
-            toque == rev || relay_git::ancestro(git, repo, toque, rev).unwrap_or(true)
+            if toque == rev {
+                return true;
+            }
+            let clave = (toque.clone(), rev.to_string());
+            if let Some(vigente) = pasado.borrow().get(&clave) {
+                return *vigente;
+            }
+            let vigente = relay_git::ancestro(git, repo, toque, rev).unwrap_or(true);
+            pasado.borrow_mut().insert(clave, vigente);
+            vigente
         }
     })
 }
@@ -1185,5 +1221,70 @@ mod tests {
         ];
         let open = analyze_en(&tree_only, &window(), &git, Some(repo));
         assert_eq!(open[0].flaky.len(), 1, "tree-only rows fail open");
+    }
+
+    #[test]
+    fn touch_resolution_covers_only_failing_tests() {
+        // Regression lock for the per-close cost: a window full of passing
+        // tests must not cost a git call each. Only the failing test
+        // resolves a touch (one `grep` plus one `log`) and answers ancestry
+        // once per (touch, rev) pair.
+        use std::cell::Cell;
+        struct Contador {
+            falso: relay_git::arbol::FalsoGit,
+            llamadas: Cell<usize>,
+        }
+        impl relay_git::Git for Contador {
+            fn correr(
+                &self,
+                repo: &std::path::Path,
+                args: &[&str],
+            ) -> Result<String, relay_git::Error> {
+                self.llamadas.set(self.llamadas.get() + 1);
+                self.falso.correr(repo, args)
+            }
+        }
+        let git = Contador {
+            falso: relay_git::arbol::FalsoGit::default()
+                .con("grep -l -- wobbly", Ok("tests/test_wobbly.py\n"))
+                .con(
+                    "log --format=%H -n 1 -- tests/test_wobbly.py",
+                    Ok("touch-commit\n"),
+                )
+                .con("merge-base --is-ancestor touch-commit tree-a", Ok("")),
+            llamadas: Cell::new(0),
+        };
+        let mut failing = vec![case("m::wobbly", 1.0, "failed", false)];
+        let mut passing = vec![case("m::wobbly", 1.0, "passed", false)];
+        for i in 0..200 {
+            failing.push(case(&format!("m::steady{i:03}"), 1.0, "passed", false));
+            passing.push(case(&format!("m::steady{i:03}"), 1.0, "passed", false));
+        }
+        let gates = vec![
+            gate(
+                "2026-12-14T10:00:00Z",
+                row("tree-a", 1.0, &[("suite", 10.0)], json!(failing)),
+            ),
+            gate(
+                "2026-12-14T12:00:00Z",
+                row("tree-a", 1.0, &[("suite", 10.0)], json!(passing)),
+            ),
+        ];
+        let reports = analyze_en(
+            &gates,
+            &window(),
+            &git,
+            Some(std::path::Path::new("/tmp/no-repo")),
+        );
+        assert_eq!(reports[0].flaky.len(), 1);
+        assert_eq!(reports[0].flaky[0].name, "m::wobbly");
+        // The passing tests still rank slow: the cut only skips their git
+        // lookups, never their measurements.
+        assert!(reports[0].slow.iter().any(|s| s.name == "m::steady000"));
+        assert!(
+            git.llamadas.get() <= 4,
+            "one grep, one log and memoized ancestry, not one pass per passing test: {}",
+            git.llamadas.get()
+        );
     }
 }

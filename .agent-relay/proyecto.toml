@@ -63,6 +63,9 @@ checks_registro = [
 registros_por_linea = []
 # Versión mínima de la skill que sabe leer esta carpeta (SKILL.md metadata).
 skill_min = "0.10.0"
+# RELEASE-V02: repo del que `relay dist update` descarga los binarios
+# versionados (el default del código apunta aquí mismo).
+releases = "mcalza96/agent-relay"
 junit = ["reports/junit-rust.xml"]
 merge_autoriza = ["po", "tecnica"]
 motor = true

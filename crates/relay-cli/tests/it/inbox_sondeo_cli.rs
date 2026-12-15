@@ -19,6 +19,8 @@ fn sondeo(inbox: &std::path::Path, sesion: &str, cmd: &str) -> String {
 #[test]
 fn the_binary_refuses_the_same_probe_twice_without_news() {
     let tmp = tempfile::tempdir().unwrap();
+    // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes.
+    std::fs::create_dir_all(tmp.path().join(".relay")).unwrap();
     let probe = "gh pr view 1601 --json state";
     assert_eq!(sondeo(tmp.path(), "ses_a", probe), "ok");
     assert!(sondeo(tmp.path(), "ses_a", probe).starts_with("sondeo "));

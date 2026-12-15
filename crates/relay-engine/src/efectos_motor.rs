@@ -175,7 +175,7 @@ pub fn situacion_ticket(raiz: &Path, ticket: &str) -> Situacion {
     let derivada = crate::proyeccion::tickets::derivacion(
         ticket,
         &recibos,
-        &crate::proyeccion::CliDiffs,
+        &crate::proyeccion::CacheDiffs::persistente(gestion),
         gestion,
     );
     if derivada == crate::proyeccion::tickets::Derivacion::Cerrada {

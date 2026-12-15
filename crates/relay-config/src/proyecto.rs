@@ -532,6 +532,11 @@ pub struct ProyectoConfig {
     pub gestion: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
+    /// Release repo `relay dist update` downloads from
+    /// (`mcalza96/agent-relay` when absent). The repo lives in config,
+    /// never hard-coded at the call site.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub releases: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asistente_dueno: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -613,6 +618,7 @@ impl Default for ProyectoConfig {
             gate_sin: HashMap::new(),
             gestion: None,
             relay: None,
+            releases: None,
             asistente_dueno: None,
             preview_env: Vec::new(),
             modelo_claude: None,

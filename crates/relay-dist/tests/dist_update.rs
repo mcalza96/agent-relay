@@ -121,10 +121,11 @@ fn feliz_por_gh_instala_y_guarda_anterior() {
     std::fs::create_dir_all(destino.parent().expect("padre")).expect("padre");
     std::fs::write(&destino, b"relay-viejo").expect("viejo");
     let nuevo = b"relay-nuevo";
+    let objetivo = update::activo_objetivo();
     let mut forge = FakeForge::default()
         .con("ultimo prueba/releases", Ok("abc1234"))
         .con("descargar prueba/releases abc1234", Ok(""))
-        .con_descarga(nuevo, &format!("{}  relay.pyz\n", sha_de(nuevo)));
+        .con_descarga(nuevo, &format!("{}  {objetivo}\n", sha_de(nuevo)));
     forge.con_gh = true;
     let tag = update::actualizar(&forge, &destino, "gh", "prueba/releases", None, update::API)
         .expect("actualiza");
@@ -147,7 +148,7 @@ fn sha_distinto_no_instala() {
         .con("descargar prueba/releases abc1234", Ok(""))
         .con_descarga(
             b"otro-contenido",
-            &format!("{}  relay.pyz\n", sha_de(b"nuevo")),
+            &format!("{}  {}\n", sha_de(b"nuevo"), update::activo_objetivo()),
         );
     forge.con_gh = true;
     let err = update::actualizar(&forge, &destino, "gh", "prueba/releases", None, update::API)
@@ -182,11 +183,13 @@ fn respaldo_con_token_sin_gh() {
     let destino = tmp.path().join("relay.pyz");
     std::fs::write(&destino, b"relay-viejo").expect("viejo");
     let contenido = b"relay-por-token";
+    let objetivo = update::activo_objetivo();
+    let sha_nombre = format!("{objetivo}.sha256");
     let cuerpo = serde_json::json!({
         "tag_name": "def5678",
         "assets": [
-            {"name": "relay.pyz", "url": "https://api.github.com/x/relay.pyz"},
-            {"name": "relay-def5678-macos.sha256", "url": "https://api.github.com/x/sha"},
+            {"name": objetivo, "url": "https://api.github.com/x/binario"},
+            {"name": sha_nombre, "url": "https://api.github.com/x/sha"},
         ],
     });
     let forge = FakeForge::default()
@@ -196,14 +199,14 @@ fn respaldo_con_token_sin_gh() {
             &serde_json::to_vec(&cuerpo).expect("json"),
         )
         .con_http(
-            "https://api.github.com/x/relay.pyz",
+            "https://api.github.com/x/binario",
             "application/octet-stream",
             contenido,
         )
         .con_http(
             "https://api.github.com/x/sha",
             "application/octet-stream",
-            format!("{}  relay.pyz\n", sha_de(contenido)).as_bytes(),
+            format!("{}  {objetivo}\n", sha_de(contenido)).as_bytes(),
         );
     let tag = update::actualizar(
         &forge,
@@ -225,7 +228,7 @@ fn respaldo_con_token_sin_gh() {
 #[test]
 fn ultimo_sin_assets_falla_claro() {
     let err = relay_dist::forge::ultimo_de(b"{}", "prueba/releases").expect_err("sin assets");
-    assert!(err.to_string().contains("relay.pyz"), "{err}");
+    assert!(err.to_string().contains(update::activo_objetivo()), "{err}");
     let err = relay_dist::forge::ultimo_de(b"no-json", "prueba/releases").expect_err("roto");
     assert!(err.to_string().contains("prueba/releases"), "{err}");
 }

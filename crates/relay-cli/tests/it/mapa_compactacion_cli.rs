@@ -41,6 +41,8 @@ impl Mundo {
         let inbox = base_dir.join("inbox");
         std::fs::create_dir_all(wt.join(".agent-relay")).unwrap();
         std::fs::create_dir_all(&inbox).unwrap();
+        // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes.
+        std::fs::create_dir_all(inbox.join(".relay")).unwrap();
         std::fs::create_dir_all(home.join(".local/share/opencode")).unwrap();
         std::fs::write(
             wt.join(".agent-relay").join("proyecto.toml"),
