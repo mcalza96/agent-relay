@@ -110,8 +110,12 @@ fn a_child_that_cannot_start_stops_the_step_and_keeps_the_row_for_the_harvest() 
 }
 
 #[test]
-fn high_load_runs_one_suite_with_deliveries_first() {
+fn high_load_runs_one_suite_with_deliveries_first_and_keeps_the_lane() {
+    // CARRIL-CON-CARGA: high load narrows the suites to one and puts
+    // deliveries first, but the delivery lane stays as configured.
     let c = Cupo::con_carga(3, 1, Some(20.0), 10);
+    assert_eq!((c.concurrencia, c.carril, c.entregas_primero), (1, 1, true));
+    let c = Cupo::con_carga(3, 0, Some(20.0), 10);
     assert_eq!((c.concurrencia, c.carril, c.entregas_primero), (1, 0, true));
     let c = Cupo::con_carga(3, 1, Some(2.0), 10);
     assert_eq!(

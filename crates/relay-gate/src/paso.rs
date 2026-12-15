@@ -34,16 +34,22 @@ pub struct Cupo {
 }
 
 impl Cupo {
-    /// The configured slots, narrowed to one gate with no extra lane and
-    /// deliveries first when the 1-minute load exceeds the CPU count
-    /// (GATE-ADMISION-CARGA).
+    /// The configured slots, narrowed to one suite with deliveries first
+    /// when the 1-minute load exceeds the CPU count (GATE-ADMISION-CARGA).
+    ///
+    /// The delivery lane stays open under load (CARRIL-CON-CARGA): the load
+    /// average counts every process on the machine (devs compiling, other
+    /// projects, the OS), so closing the lane on it left a 5-minute delivery
+    /// waiting behind a 17-minute merge all day. Heavy phases are already
+    /// capped machine-wide by the heavy slots, so the lane adds no load the
+    /// machine cap does not allow.
     #[must_use]
     pub fn con_carga(concurrencia: usize, carril: usize, carga: Option<f64>, cpus: usize) -> Self {
         let alta = carga.is_some_and(|c| c > cpus.max(1) as f64);
         if alta {
             Cupo {
                 concurrencia: 1,
-                carril: 0,
+                carril,
                 entregas_primero: true,
             }
         } else {
