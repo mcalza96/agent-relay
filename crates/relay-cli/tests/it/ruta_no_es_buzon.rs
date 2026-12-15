@@ -88,6 +88,10 @@ fn flag_or_id_as_inbox_exits_2_and_creates_nothing() {
             "--worktree",
             "w",
         ][..],
+        &["skill_al_dia", "G-1"][..],
+        &["sesiones", "show", "G-1"][..],
+        &["sesiones", "show", "--help"][..],
+        &["sesiones", "migrate", "G-1"][..],
     ] {
         refuses_without_touching(args);
     }
