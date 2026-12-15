@@ -194,11 +194,18 @@ impl Opencode {
 }
 
 impl Opencode {
-    /// `(tool, start ms)` when the last assistant message ends in a running
-    /// tool (`_tool_en_curso`); `None` otherwise or when unreadable.
+    /// `(tool, start ms)` when the session's latest tool call is still
+    /// running (`_tool_en_curso`); `None` otherwise or when unreadable.
+    ///
+    /// Current opencode stores tool calls in `session_part` and leaves the
+    /// assistant message `content` empty, so the part is read first; the
+    /// legacy `content` shape still counts for older stores.
     #[must_use]
     pub fn herramienta_en_curso(&self, sesion: &str) -> Option<(String, i64)> {
         let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        if let Some(en_curso) = parte_en_curso(&db, sesion) {
+            return Some(en_curso);
+        }
         let (creado, texto): (i64, String) = db
             .query_row(
                 "select time_created, data from session_message where session_id = ?1 \
@@ -215,20 +222,71 @@ impl Opencode {
         {
             return None;
         }
-        let nombre = ["tool", "name"]
-            .iter()
-            .find_map(|k| ultimo.get(*k).and_then(serde_json::Value::as_str))
-            .filter(|n| !n.is_empty())
-            .map(str::to_string)
-            .or_else(|| {
-                estado
-                    .pointer("/input/command")
-                    .and_then(serde_json::Value::as_str)
-                    .map(|c| c.chars().take(60).collect())
-            })
-            .unwrap_or_else(|| "unknown".to_string());
-        Some((nombre, creado))
+        Some((nombre_de_herramienta(ultimo), creado))
     }
+}
+
+/// The tool's name (`tool`, `name`, else the first 60 chars of its command).
+fn nombre_de_herramienta(parte: &serde_json::Value) -> String {
+    ["tool", "name"]
+        .iter()
+        .find_map(|k| parte.get(*k).and_then(serde_json::Value::as_str))
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            parte
+                .pointer("/state/input/command")
+                .and_then(serde_json::Value::as_str)
+                .map(|c| c.chars().take(60).collect())
+        })
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// The session's latest tool part (`session_part`, current opencode) when
+/// it is still running. `None` without the table or a running last call.
+fn parte_en_curso(db: &Connection, sesion: &str) -> Option<(String, i64)> {
+    let (creado, texto): (i64, String) = db
+        .query_row(
+            "select time_created, data from session_part where session_id = ?1 \
+             and type = 'tool' order by time_created desc, ordinal desc limit 1",
+            [sesion],
+            |f| Ok((f.get(0)?, f.get(1)?)),
+        )
+        .ok()?;
+    let parte: serde_json::Value = serde_json::from_str(&texto).ok()?;
+    (parte
+        .pointer("/state/status")
+        .and_then(serde_json::Value::as_str)
+        == Some("running"))
+    .then(|| (nombre_de_herramienta(&parte), creado))
+}
+
+/// Whether the session ran a shell command, read from `session_part`
+/// (current opencode). `false` without the table.
+fn hubo_shell_en_partes(db: &Connection, sesion: &str) -> bool {
+    let Ok(mut q) =
+        db.prepare("select data from session_part where session_id = ?1 and type = 'tool'")
+    else {
+        return false;
+    };
+    let datos: Vec<String> = match q.query_map([sesion], |f| f.get::<_, String>(0)) {
+        Ok(filas) => filas.flatten().collect(),
+        Err(_) => return false,
+    };
+    datos.iter().any(|d| {
+        serde_json::from_str::<serde_json::Value>(d)
+            .ok()
+            .is_some_and(|p| es_shell(&p))
+    })
+}
+
+/// A tool call with a non-empty command.
+fn es_shell(parte: &serde_json::Value) -> bool {
+    parte.get("type").and_then(serde_json::Value::as_str) == Some("tool")
+        && parte
+            .pointer("/state/input/command")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|x| !x.is_empty())
 }
 
 impl Opencode {
@@ -257,17 +315,10 @@ impl Opencode {
                 .is_some_and(|v| {
                     v.get("content")
                         .and_then(serde_json::Value::as_array)
-                        .is_some_and(|c| {
-                            c.iter().any(|p| {
-                                p.get("type").and_then(serde_json::Value::as_str) == Some("tool")
-                                    && p.pointer("/state/input/command")
-                                        .and_then(serde_json::Value::as_str)
-                                        .is_some_and(|x| !x.is_empty())
-                            })
-                        })
+                        .is_some_and(|c| c.iter().any(es_shell))
                 })
         });
-        if shell {
+        if shell || hubo_shell_en_partes(&db, sesion) {
             return None;
         }
         ["time_updated", "time_created"].iter().find_map(|col| {
