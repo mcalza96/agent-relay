@@ -487,6 +487,137 @@ pub fn fijar_raiz(base: &Connection, e: &Encargo, raiz: &str) -> Result<(), Erro
     Ok(())
 }
 
+/// Canonical key of a test name in either recorded shape: `pruebas` ids
+/// (`class::name`) and `fallos` display names (`class > name`). A bare name
+/// without a class keys on itself. Mirrors the gate analysis vocabulary;
+/// relay-log owns no gate reader, so the mapping lives here, next to its
+/// only use.
+fn clave_test(nombre: &str) -> String {
+    if let Some((clase, test)) = nombre.split_once(" > ") {
+        format!("{clase}::{test}")
+    } else {
+        nombre.to_string()
+    }
+}
+
+/// Whether the gate row ran the whole suite: a `completa` run, or the
+/// legacy merge stages. Mirrors the gate analysis rule.
+fn es_suite_completa(fila: &serde_json::Value) -> bool {
+    if fila.get("modo").and_then(serde_json::Value::as_str) == Some("completa") {
+        return true;
+    }
+    matches!(
+        fila.get("etapa").and_then(serde_json::Value::as_str),
+        Some("mergear" | "mergear-total" | "main-post-merge")
+    )
+}
+
+/// Whether the gate row is a green verdict: it passed what it covered.
+/// Mirrors the gate analysis rule.
+fn es_verde(fila: &serde_json::Value) -> bool {
+    matches!(
+        fila.get("resultado").and_then(serde_json::Value::as_str),
+        Some("ok" | "ok-incremental" | "verde")
+    )
+}
+
+/// The gated tree: the tree the run tested, else the commit.
+fn arbol_de(fila: &serde_json::Value) -> String {
+    for campo in ["tree", "sha"] {
+        if let Some(texto) = fila.get(campo).and_then(serde_json::Value::as_str) {
+            if !texto.is_empty() {
+                let corto: String = texto.chars().take(12).collect();
+                return corto;
+            }
+        }
+    }
+    String::new()
+}
+
+/// The gate verdict of one row of `proyecto` on `test`: `Some(true)` when
+/// the row shows the test passing (named in `pruebas` without failing, or
+/// a full-suite green run implying it), `Some(false)` when it shows the
+/// test failing (a failed or runner-flagged case, or a named failure),
+/// `None` when the row says nothing about the test. A runner-flagged
+/// flaky pass still counts as failing: the test is not fixed yet.
+fn veredicto_sobre(
+    fila: &serde_json::Value,
+    proyecto: &str,
+    test: &str,
+) -> Option<(bool, String)> {
+    if fila.get("proyecto").and_then(serde_json::Value::as_str) != Some(proyecto) {
+        return None;
+    }
+    let arbol = arbol_de(fila);
+    if let Some(casos) = fila.get("pruebas").and_then(serde_json::Value::as_array) {
+        for caso in casos {
+            if caso.get("id").and_then(serde_json::Value::as_str) != Some(test) {
+                continue;
+            }
+            let estado = caso.get("status").and_then(serde_json::Value::as_str).unwrap_or("");
+            let mal = matches!(estado, "failed" | "error")
+                || caso
+                    .get("flaky")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+            return Some((!mal, arbol));
+        }
+    }
+    let fallos = fila
+        .get("fallos")
+        .and_then(serde_json::Value::as_array)
+        .map(|fallos| {
+            fallos
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(clave_test)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if fallos.iter().any(|f| f == test) {
+        return Some((false, arbol));
+    }
+    if es_suite_completa(fila) && es_verde(fila) && fallos.is_empty() {
+        return Some((true, arbol));
+    }
+    None
+}
+
+/// What a `gate-test:<project>:<test>` row saw after `desde`: the latest
+/// gate verdict on the test. Green ends the commitment; a later failure
+/// keeps it open; no word on the test is quiet. Fail-open (`Quieto`): an
+/// unreadable gate book never drops an obligation.
+fn cierre_gate_test(base: &Connection, desde: i64, resto: &str) -> Result<Movimiento, Error> {
+    let Some((proyecto, test)) = resto.split_once(':') else {
+        return Ok(Movimiento::Quieto);
+    };
+    if proyecto.is_empty() || test.is_empty() {
+        return Ok(Movimiento::Quieto);
+    }
+    let mut consulta = base.prepare(
+        "SELECT id, datos FROM eventos WHERE tipo = ?2 AND id > ?1 ORDER BY id",
+    )?;
+    let filas = consulta.query_map(params![desde, crate::gate::TIPO], |f| {
+        Ok((f.get::<_, i64>(0)?, f.get::<_, String>(1)?))
+    })?;
+    let mut veredicto: Option<(bool, String)> = None;
+    for fila in filas {
+        let Ok((_, datos)) = fila else {
+            continue;
+        };
+        let Ok(valor) = serde_json::from_str::<serde_json::Value>(&datos) else {
+            continue;
+        };
+        if let Some(v) = veredicto_sobre(&valor, proyecto, test) {
+            veredicto = Some(v);
+        }
+    }
+    match veredicto {
+        Some((true, arbol)) => Ok(Movimiento::Hecho(format!("test {test} verde en el gate ({arbol})"))),
+        _ => Ok(Movimiento::Quieto),
+    }
+}
+
 /// What `e`'s object did after its watermark, read from the typed object
 /// feed ([`crate::objeto::hechos`]): the events `registrar_recibo` wrote,
 /// never the dead `recibo.escrito`.
@@ -496,6 +627,11 @@ pub fn fijar_raiz(base: &Connection, e: &Encargo, raiz: &str) -> Result<(), Erro
 ///   receipt lands), or an end (`closed`, `discarded`): done. When the
 ///   object names a repo, deliveries recorded under another repo do not
 ///   count.
+/// - `gate-test:<project>:<test>` (a system notice like the flaky-test
+///   one): done when the gate's latest verdict on the test after the
+///   watermark is green — a run of the project naming the test passed,
+///   or a full-suite green run implying it. A later failure keeps it
+///   open; a reply never closes it.
 /// - `ticket:ID`: a request of ID `closed` (integrated) is done. Any other
 ///   change of a request's status (launched, delivered, discarded, ended
 ///   without delivering) is progress: the last one is returned. Whether the
@@ -554,6 +690,11 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
             .map_or(Movimiento::Quieto, Movimiento::Hecho));
     }
     let Some(ticket) = e.objeto.as_deref().and_then(|o| o.strip_prefix("ticket:")) else {
+        // A system gate notice (`gate-test:<project>:<test>`): the green
+        // gate verdict after the watermark ends it, never a reply.
+        if let Some(resto) = e.objeto.as_deref().and_then(|o| o.strip_prefix("gate-test:")) {
+            return cierre_gate_test(base, e.desde, resto);
+        }
         return Ok(Movimiento::Quieto);
     };
     let mut ultimo = std::collections::HashMap::new();
