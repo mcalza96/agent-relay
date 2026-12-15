@@ -248,17 +248,14 @@ pub fn refusal(gestion: &Path, ticket: &str, linea: Option<&str>, retry: bool) -
                     .all(|c| written(c).as_deref() == Some("dropped"))
             })
         };
+        let diffs = crate::proyeccion::CacheDiffs::persistente(gestion);
         let open: Vec<&str> = deps
             .iter()
             .filter(|d| !closed.contains(*d))
             .filter(|d| !dropped(d))
             .filter(|d| {
-                crate::proyeccion::tickets::derivacion(
-                    d,
-                    &recibos,
-                    &crate::proyeccion::CliDiffs,
-                    gestion,
-                ) != crate::proyeccion::tickets::Derivacion::Cerrada
+                crate::proyeccion::tickets::derivacion(d, &recibos, &diffs, gestion)
+                    != crate::proyeccion::tickets::Derivacion::Cerrada
             })
             .map(String::as_str)
             .collect();

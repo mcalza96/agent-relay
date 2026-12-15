@@ -180,7 +180,10 @@ pub fn demanda_de_otra(
         registros_linea: None,
         estados: None,
     };
-    let proyeccion = super::armar::leer(&otra, &super::diffs::CliDiffs);
+    // One refs read per repository and the on-disk main memo, not a
+    // `rev-parse` per line record per other project (CPU-RELAY).
+    let diffs = super::diffs::CacheDiffs::persistente(Path::new(gestion));
+    let proyeccion = super::armar::leer(&otra, &diffs);
     let demanda = crate::lanzables::evaluar_sin_cupo(&proyeccion)
         .iter()
         .any(|f| f.motivo.is_none());
