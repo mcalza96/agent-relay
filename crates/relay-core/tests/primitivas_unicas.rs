@@ -351,10 +351,7 @@ fn no_os_process_api_outside_proceso() {
         // Non-signal `nix::` (`nix` stays proceso-only): P2 moves these off `nix`.
         // (empty: every file migrated)
         // `parent_id`/`getrusage` under the frozen cmd tree: P2, after RUTA-NO-ES-BUZON lands.
-        (
-            "relay-cli/src/cmd/costo_fondo.rs",
-            "RUTA-NO-ES-BUZON in flight, untouchable in P1; parent_id moves to the owner in P2",
-        ),
+        // (empty: cmd tree migrated in P2)
         (
             "relay-cli/src/cmd/panel_live.rs",
             "RUTA-NO-ES-BUZON in flight, untouchable in P1; getrusage moves off nix in P2",
