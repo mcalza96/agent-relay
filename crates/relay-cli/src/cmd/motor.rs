@@ -311,23 +311,15 @@ fn correr(casa: &Path, cada: u64) -> i32 {
         let mut memoria = relay_engine::reconciliar::MemoriaFallos::nuevo();
         loop {
             if relay_engine::autoexec::debe_autoexec(&exe, &propio) {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::process::CommandExt;
-                    let e = std::process::Command::new(&exe)
-                        .arg("motor")
-                        .arg("run")
-                        .arg("--casa")
-                        .arg(casa)
-                        .exec();
-                    eprintln!("relay motor: no re-ejecuta ({e})");
-                    return 1;
-                }
-                #[cfg(not(unix))]
-                {
+                let casa_s = casa.to_string_lossy();
+                let args = ["motor", "run", "--casa", casa_s.as_ref()];
+                let e = relay_core::proceso::reemplazar(&exe, &args);
+                if e.kind() == std::io::ErrorKind::Unsupported {
                     eprintln!("relay motor: binario nuevo, saliendo para actualizar");
                     return 0;
                 }
+                eprintln!("relay motor: no re-ejecuta ({e})");
+                return 1;
             }
             let ahora = relay_core::entorno::epoch_now();
             let fuente = fuente_paso(casa);

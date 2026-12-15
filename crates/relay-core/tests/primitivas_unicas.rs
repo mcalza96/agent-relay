@@ -348,10 +348,6 @@ fn no_os_process_api_outside_proceso() {
     const EXCEPTIONS: &[(&str, &str)] = &[
         // Detached spawns: move to `proceso::detach`/`soltar` in P2.
         (
-            "relay-cli/src/cmd/motor.rs",
-            "RUTA-NO-ES-BUZON in flight, untouchable in P1; spawn moves to detach in P2",
-        ),
-        (
             "relay-gate/src/runner.rs",
             "setsid/pre_exec spawn plus SIGKILL; moves to detach/soltar/terminar_arbol in P2",
         ),
