@@ -14,6 +14,7 @@ mod candados_ok_cola;
 mod caza_unidad;
 mod checks_registro;
 mod cierre_git;
+mod cohorte_cierre;
 mod compromiso_dev;
 mod consumidor;
 mod consumidor_entorno;

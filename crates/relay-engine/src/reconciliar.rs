@@ -84,6 +84,8 @@ pub trait Vista {
     /// The merge commit in [`MAIN`] of the receipt's PR when the forge says
     /// it merged that exact head: a squash or rebase merge leaves the
     /// delivered commit out of main's ancestry, so [`Vista::sha_on_main`] misses it.
+    /// A merged newer head than the receipt stores also counts (the merge is
+    /// the ground truth); the production view requires that head in main too.
     fn pr_mergeada(&self, _datos: &Value) -> Option<String> {
         None
     }
@@ -732,13 +734,28 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
         // entregado: se prueba el `pr_head` y luego el `commit`.
         let pr = self.pr(datos)?;
         let proyecto = texto(datos, "project")?;
-        ["pr_head", "commit"]
+        if let Some(merge) = ["pr_head", "commit"]
             .into_iter()
             .filter_map(|k| texto(datos, k))
             .find_map(|tip| {
                 let merge = merge_de_forja(&pr, tip)?;
                 self.sha_on_main(proyecto, &merge)
             })
+        {
+            return Some(merge);
+        }
+        // CIERRE-PR-MERGEADA: a rework pushed a new head to the PR without
+        // updating the receipt, and the forge merged that head. The receipt
+        // still stores the stale head outside main; the merge is the ground
+        // truth, so the stale receipt must not veto the close. Both the
+        // merge commit and the merged head must be in main, otherwise this
+        // stays fail-closed like before.
+        let head = pr.pointer("/head/sha").and_then(Value::as_str)?;
+        texto(&pr, "merged_at")?;
+        let merge = pr.get("merge_commit_sha").and_then(Value::as_str)?;
+        self.sha_on_main(proyecto, merge)?;
+        self.sha_on_main(proyecto, head)?;
+        Some(merge.to_string())
     }
 
     fn relevo(&self, datos: &Value, pr: u64, head: &str) -> Option<u64> {

@@ -400,6 +400,86 @@ fn suelto_squash_web_con_head_movido_se_cierra_con_el_merge() {
     );
 }
 
+/// CIERRE-PR-MERGEADA: a rework pushed a new head to the PR without
+/// updating the receipt, and the forge merged that head. The receipt still
+/// stores the stale head (outside main); the merge is the ground truth, so
+/// the pass still emits `Cerrar` with the merge commit instead of leaving
+/// the request stuck.
+#[test]
+fn merged_pr_with_a_stale_receipt_head_still_closes() {
+    use relay_core::testkit::github::FalsoGitHub;
+    use relay_engine::reconciliar::VistaReal;
+    fn sh(dir: &Path, args: &[&str]) -> String {
+        let o = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let base = tmp.path();
+    sh(base, &["init", "-q", "--bare", "-b", "main", "o.git"]);
+    sh(base, &["clone", "-q", "o.git", "app"]);
+    let app = base.join("app");
+    sh(&app, &["commit", "-q", "--allow-empty", "-m", "base"]);
+    sh(&app, &["push", "-q", "origin", "HEAD:main"]);
+    sh(&app, &["checkout", "-q", "-b", "tmp-viejo"]);
+    std::fs::write(app.join("viejo.txt"), "old\n").expect("viejo.txt");
+    sh(&app, &["add", "viejo.txt"]);
+    sh(&app, &["commit", "-q", "-m", "stale"]);
+    let stale = sh(&app, &["rev-parse", "HEAD"]);
+    sh(&app, &["checkout", "-q", "main"]);
+    sh(&app, &["checkout", "-q", "-b", "dev/P9"]);
+    std::fs::write(app.join("f.txt"), "change\n").expect("f.txt");
+    sh(&app, &["add", "f.txt"]);
+    sh(&app, &["commit", "-q", "-m", "rework"]);
+    let tip = sh(&app, &["rev-parse", "HEAD"]);
+    sh(&app, &["checkout", "-q", "main"]);
+    sh(
+        &app,
+        &["merge", "-q", "--no-ff", "dev/P9", "-m", "merge pr 7"],
+    );
+    let merge = sh(&app, &["rev-parse", "HEAD"]);
+    sh(&app, &["push", "-q", "origin", "HEAD:main"]);
+    sh(&app, &["fetch", "-q", "origin"]);
+    let proyecto = app.to_string_lossy().into_owned();
+    let respuesta = json!({
+        "number": 7, "state": "closed", "merged": true,
+        "merged_at": "2026-12-09T00:00:00Z",
+        "base": {"ref": "main", "repo": {"full_name": "owner/app"}},
+        "head": {"ref": "dev/P9", "sha": tip},
+        "merge_commit_sha": merge,
+    })
+    .to_string();
+    let gh = FalsoGitHub::default().con("api repos/owner/app/pulls/7", Ok(respuesta.as_str()));
+    let datos = json!({
+        "id": "P9", "project": proyecto, "status": "delivered",
+        "pr": 7, "pr_repo": "owner/app", "branch": "dev/P9",
+        "pr_head": stale, "commit": stale,
+    });
+    assert_eq!(
+        decidir(
+            &[("P9".to_string(), datos)],
+            &VistaReal::new(&gh),
+            AHORA,
+            GRACIA_S
+        ),
+        [Efecto::Cerrar {
+            id: "P9".into(),
+            sha: merge
+        }]
+    );
+}
+
 #[test]
 fn merge_de_forja_exige_el_head_entregado_y_el_merge() {
     use relay_engine::reconciliar::merge_de_forja;

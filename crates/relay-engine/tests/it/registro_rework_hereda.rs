@@ -323,3 +323,50 @@ fn el_relanzamiento_en_rama_propia_empuja_sin_lease() {
     assert_eq!(head_remoto(&c, &propia), nuevo);
     assert_eq!(head_remoto(&c, &rama), viejo, "the PR branch is untouched");
 }
+
+/// CIERRE-PR-MERGEADA: pushing a rework to the registered PR branch moves
+/// the receipt head to the pushed sha, so the later merge finds the head
+/// it merged instead of the stale one the delivery left behind. The
+/// delivery commit itself stays as delivered.
+#[test]
+fn rework_push_moves_the_receipt_head() {
+    let c = caso(0);
+    let (_, rama) = ubicacion(&c.project, A);
+    lanzar(&c, A, "T-1", false);
+    git(&c.project, &["checkout", "-qb", &rama]);
+    std::fs::write(c.project.join("viejo.txt"), "v\n").unwrap();
+    git(&c.project, &["add", "."]);
+    git(&c.project, &["commit", "-qm", "rework-base"]);
+    let viejo = git(&c.project, &["rev-parse", "HEAD"]);
+    std::fs::write(c.project.join("nuevo.txt"), "n\n").unwrap();
+    git(&c.project, &["add", "."]);
+    git(&c.project, &["commit", "-qm", "rework"]);
+    let nuevo = git(&c.project, &["rev-parse", "HEAD"]);
+    let padre = c.project.parent().unwrap().to_path_buf();
+    git(&padre, &["init", "-q", "--bare", "remoto.git"]);
+    git(
+        &c.project,
+        &[
+            "remote",
+            "add",
+            "origin",
+            padre.join("remoto.git").to_str().unwrap(),
+        ],
+    );
+    sembrar_remoto(&c, &rama, &viejo);
+    let recibos = vec![(A.to_string(), recibo(&c, A, &viejo, Some(7)))];
+    empujar_rama(
+        c.project.to_str().unwrap(),
+        &rama,
+        &nuevo,
+        &c.root,
+        A,
+        &recibos,
+        false,
+    )
+    .unwrap();
+    assert_eq!(head_remoto(&c, &rama), nuevo);
+    let r = leer(&c, A);
+    assert_eq!(r["pr_head"], json!(nuevo));
+    assert_eq!(r["commit"], json!(viejo), "the delivery stays as delivered");
+}

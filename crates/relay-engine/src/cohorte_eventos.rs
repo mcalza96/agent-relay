@@ -7,6 +7,7 @@
 //! through the live one-transition write; a step the table refuses is an
 //! error and writes nothing (fail-closed).
 
+use relay_core::estado::Estado;
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{PedidoId, Sha};
 use relay_request::recibos;
@@ -88,28 +89,65 @@ pub fn registrar_mergeada_si_falta(
     actor: &str,
     en: &str,
 ) -> Result<usize, String> {
-    let faltan: Vec<String> = match relay_log::connect_if_present(&relay_log::ruta_db(root)) {
-        Some(base) => pedidos
-            .iter()
-            .filter(|id| !relay_log::mergeada_registrada(&base, id).unwrap_or(false))
-            .cloned()
-            .collect(),
-        None => pedidos.to_vec(),
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
+        // No event base: no projection stands anywhere, so every order owes
+        // the full walk before `Mergeada`.
+        if pedidos.is_empty() {
+            return Ok(0);
+        }
+        registrar_firmada_y_encolada_pedidos(
+            root,
+            pedidos,
+            head,
+            actor,
+            en,
+            Some("reconstruida por cerrar: merge por forja sin firma del head"),
+        )?;
+        return registrar_pedidos(root, pedidos, actor, en, |pedido, actor, en| {
+            Evento::Mergeada {
+                pedido,
+                actor,
+                en,
+                nota: None,
+            }
+        });
     };
+    let faltan: Vec<String> = pedidos
+        .iter()
+        .filter(|id| !relay_log::mergeada_registrada(&base, id).unwrap_or(false))
+        .cloned()
+        .collect();
     if faltan.is_empty() {
         return Ok(0);
     }
+    // CIERRE-PR-MERGEADA: an order already standing in the merge queue (or
+    // merged) went through the signature and queue steps; rebuilding a
+    // `Firmada` over it is refused by the transition table (`Firmada` is
+    // invalid in `EnColaMerge`), so only `Mergeada` is owed. Earlier orders
+    // still owe the full walk.
+    let en_cola = |id: &String| {
+        let Ok(pid) = PedidoId::nuevo(id.clone()) else {
+            return false;
+        };
+        matches!(
+            relay_log::proyeccion::leer(&base, &pid),
+            Ok(Some(p)) if matches!(p.estado(), Estado::EnColaMerge | Estado::Mergeado)
+        )
+    };
+    let previos: Vec<String> = faltan.iter().filter(|id| !en_cola(id)).cloned().collect();
     // Nobody signed this head: the forge merged it with no signature
     // (#1672, #1685, #1679), so the rebuilt signature says so instead of
     // passing as a real one.
-    registrar_firmada_y_encolada_pedidos(
-        root,
-        &faltan,
-        head,
-        actor,
-        en,
-        Some("reconstruida por cerrar: merge por forja sin firma del head"),
-    )?;
+    if !previos.is_empty() {
+        registrar_firmada_y_encolada_pedidos(
+            root,
+            &previos,
+            head,
+            actor,
+            en,
+            Some("reconstruida por cerrar: merge por forja sin firma del head"),
+        )?;
+    }
     registrar_pedidos(root, &faltan, actor, en, |pedido, actor, en| {
         Evento::Mergeada {
             pedido,

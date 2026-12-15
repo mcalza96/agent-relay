@@ -1,0 +1,148 @@
+//! CIERRE-PR-MERGEADA: `registrar_mergeada_si_falta` on an order already
+//! standing in the merge queue records only `Mergeada`. Rebuilding the
+//! signature over it is refused by the transition table (`Firmada` is
+//! invalid in `EnColaMerge`), so the close of a forge-merged PR whose head
+//! moved without updating the receipt used to fail instead of closing.
+//! Earlier orders still owe the full walk (signature plus queue).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use relay_core::estado::{Estado, Pedido};
+use relay_core::evento::{Actor, Evento, Instante};
+use relay_core::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha, Ticket};
+use std::path::Path;
+
+const AHORA: &str = "2026-12-15T00:00:00Z";
+const ACTOR: &str = "cerrar";
+const STALE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn sha(valor: &str) -> Sha {
+    Sha::nuevo(valor.to_string()).expect("sha de prueba")
+}
+
+fn actor() -> Actor {
+    Actor::nuevo(ACTOR).expect("actor de prueba")
+}
+
+fn en() -> Instante {
+    Instante::nuevo(AHORA).expect("instante de prueba")
+}
+
+fn sembrar(base: &mut rusqlite::Connection, pedido: &str) {
+    let id = PedidoId::nuevo(pedido.to_string()).expect("pedido de prueba");
+    let ticket = Ticket::nuevo(pedido.to_string()).expect("ticket de prueba");
+    let semilla = Pedido::nuevo(id, ticket, format!("dev/{pedido}"));
+    let tx = base
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .expect("tx de siembra");
+    relay_log::sembrar(&tx, &semilla, AHORA).expect("siembra");
+    tx.commit().expect("commit de siembra");
+}
+
+/// Drives `pedido` to `EnColaMerge` over the stale head through typed
+/// events, like the motor queue did before the forge merged the rework.
+fn encolar(base: &mut rusqlite::Connection, pedido: &str) {
+    let id = PedidoId::nuevo(pedido.to_string()).expect("pedido de prueba");
+    let intento = IntentoId::nuevo("I-1".to_string()).expect("intento de prueba");
+    let sesion = SesionId::nuevo("ses_1".to_string()).expect("sesion de prueba");
+    let rama = format!("dev/{pedido}");
+    let eventos = vec![
+        Evento::Lanzado {
+            pedido: id.clone(),
+            intento: intento.clone(),
+            base: sha(STALE),
+            rama,
+            actor: actor(),
+            en: en(),
+        },
+        Evento::Arrancado {
+            pedido: id.clone(),
+            intento: intento.clone(),
+            sesion,
+            actor: actor(),
+            en: en(),
+        },
+        Evento::Entregado {
+            pedido: id.clone(),
+            intento: intento.clone(),
+            head: sha(STALE),
+            actor: actor(),
+            en: en(),
+        },
+        Evento::ARevision {
+            pedido: id.clone(),
+            arbol: ArbolId::nuevo(STALE.to_string()).expect("arbol de prueba"),
+            actor: actor(),
+            en: en(),
+        },
+        Evento::PrAbierta {
+            pedido: id.clone(),
+            pr: NumeroPr::nuevo(7).expect("pr de prueba"),
+            head: sha(STALE),
+            actor: actor(),
+            en: en(),
+        },
+        Evento::Firmada {
+            pedido: id.clone(),
+            head: sha(STALE),
+            actor: actor(),
+            en: en(),
+            harness: None,
+            sesion: None,
+            nota: None,
+        },
+        Evento::EncoladaMerge {
+            pedido: id.clone(),
+            actor: actor(),
+            en: en(),
+        },
+    ];
+    for (n, evento) in eventos.into_iter().enumerate() {
+        relay_log::registrar(base, &evento, &format!("t/{pedido}#{n}"), None).expect("registra");
+    }
+}
+
+fn estado_de(root: &Path, pedido: &str) -> Estado {
+    let base = relay_log::conectar(&relay_log::ruta_db(root)).expect("eventos.db");
+    let id = PedidoId::nuevo(pedido.to_string()).expect("pedido de prueba");
+    relay_log::proyeccion::leer(&base, &id)
+        .expect("lee")
+        .expect("hay proyeccion")
+        .estado()
+        .clone()
+}
+
+#[test]
+fn mergeada_si_falta_sobre_encolado_no_reconstruye_la_firma() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).expect(".lanzar");
+    let ruta = relay_log::ruta_db(&root);
+    let mut base = relay_log::conectar(&ruta).expect("eventos.db");
+    sembrar(&mut base, "T-1");
+    drop(base);
+    let mut base = relay_log::conectar(&ruta).expect("eventos.db");
+    encolar(&mut base, "T-1");
+    drop(base);
+    assert_eq!(estado_de(&root, "T-1"), Estado::EnColaMerge);
+
+    let n = relay_engine::cohorte_eventos::registrar_mergeada_si_falta(
+        &root,
+        &["T-1".to_string()],
+        HEAD,
+        ACTOR,
+        AHORA,
+    )
+    .expect("solo Mergeada");
+    assert_eq!(n, 1);
+    assert_eq!(estado_de(&root, "T-1"), Estado::Mergeado);
+    let base = relay_log::conectar(&ruta).expect("eventos.db");
+    assert!(
+        !relay_log::firmada_cubre(&base, "T-1", HEAD).expect("cubre"),
+        "no rebuilt signature over the queued order"
+    );
+    assert!(
+        relay_log::mergeada_registrada(&base, "T-1").expect("registrada"),
+        "Mergeada lands"
+    );
+}
