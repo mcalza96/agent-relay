@@ -131,15 +131,19 @@ impl Opencode {
 const DATA_MAX_BYTES: usize = 256 * 1024;
 
 impl Opencode {
-    /// The error of the last idle turn of `sesion` when it ended `failed`.
+    /// The error of the last idle turn of `sesion` when it ended without
+    /// a delivery: `failed`, or `interrupted` (`Session interrupted: user`
+    /// aborts the turn, and the store records the outcome as `interrupted`,
+    /// never `failed` — a failed-only read keeps such a dev forever).
     ///
     /// Ports `adapters/opencode/lanzar.py::_is_session_failed`: no store,
     /// no idle turn, an oversized or unreadable `data`, or any other outcome
-    /// all mean `None`.
+    /// all mean `None`. A `succeeded` turn delivered and stays out.
     #[must_use]
     pub fn ultimo_fallo(&self, sesion: &str) -> Option<String> {
         let data = self.ultimo_idle(sesion)?;
-        if data.get("outcome").and_then(serde_json::Value::as_str) != Some("failed") {
+        let outcome = data.get("outcome").and_then(serde_json::Value::as_str);
+        if !matches!(outcome, Some("failed") | Some("interrupted")) {
             return None;
         }
         let mensaje = match data.get("error") {
@@ -151,11 +155,13 @@ impl Opencode {
             Some(serde_json::Value::String(s)) => Some(s.clone()),
             Some(otro) => Some(otro.to_string()),
         };
-        Some(
-            mensaje
-                .filter(|m| !m.is_empty())
-                .unwrap_or_else(|| "unknown error".to_string()),
-        )
+        Some(mensaje.filter(|m| !m.is_empty()).unwrap_or_else(|| {
+            if outcome == Some("interrupted") {
+                "session interrupted".to_string()
+            } else {
+                "unknown error".to_string()
+            }
+        }))
     }
 
     /// `ultimo_turno(sid).outcome` of the last idle turn (`succeeded`, ...).

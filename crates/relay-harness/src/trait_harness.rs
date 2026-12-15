@@ -31,7 +31,8 @@ pub trait Harness {
         None
     }
 
-    /// The error of `sesion` when its last turn ended failed, else `None`.
+    /// The error of `sesion` when its last turn ended failed or was
+    /// interrupted, else `None`.
     /// The launcher reaps such devs: they died without a report.
     fn sesion_fallida(&self, _sesion: &str) -> Option<String> {
         None
