@@ -538,13 +538,15 @@ fn silenciosos_lists_only_an_unread_system_notice_whose_class_does_not_wake() {
 /// ENCARGO-OBJETO-CERRABLE: a gestion whose `epic-*/STATUS.md` holds the
 /// given `(ticket, state)` rows, with ticket files under
 /// `epic-test/tickets/`; `mothers` declares `(child, mother)` links through
-/// `**Madre:** `<route>``. An empty `inbox/` is the send target.
+/// `**Madre:** `<route>``. The send target is the provisioned `inbox/`
+/// (RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes).
 fn prepare_gestion(base: &Path, filas: &[(&str, &str)], mothers: &[(&str, &str)]) -> PathBuf {
     let gestion = base.join("gestion");
     let epica = gestion.join("epic-test");
     let tickets = epica.join("tickets");
     std::fs::create_dir_all(&tickets).expect("tickets");
     std::fs::create_dir_all(gestion.join("inbox")).expect("inbox");
+    std::fs::create_dir_all(gestion.join("inbox").join(".relay")).expect("marker");
     let mut texto = String::from(
         "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n\
          |---|---|---|---|---|---|---|\n",
@@ -852,6 +854,9 @@ fn bloqueo_to_its_own_sender_naming_a_ticket_needs_no_objeto() {
 // (`relay-log`) for the event store (`single_writer`).
 
 fn relay_db(inbox: &Path, db: &Path, args: &[&str]) -> Output {
+    // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
+    // fixture provisions the marker the writer would create on first send.
+    std::fs::create_dir_all(inbox.join(".relay")).expect("mailbox marker");
     Command::new(env!("CARGO_BIN_EXE_relay"))
         .args(args)
         .env("RELAY_INBOX_CUANDO", CUANDO)

@@ -11,6 +11,9 @@ use std::process::{Command, Output};
 const CUANDO: &str = "2026-12-14 10:00 +0000";
 
 fn relay(inbox: &Path, args: &[&str]) -> Output {
+    // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
+    // fixture provisions the marker the writer would create on first send.
+    std::fs::create_dir_all(inbox.join(".relay")).expect("mailbox marker");
     Command::new(env!("CARGO_BIN_EXE_relay"))
         .args(args)
         .env("RELAY_INBOX_CUANDO", CUANDO)
@@ -21,9 +24,6 @@ fn relay(inbox: &Path, args: &[&str]) -> Output {
 }
 
 fn send(inbox: &Path, from: &str, to: &str, text: &str) -> String {
-    // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
-    // fixture provisions the marker the writer would create on first send.
-    std::fs::create_dir_all(inbox.join(".relay")).expect("mailbox marker");
     let root = inbox.to_string_lossy().into_owned();
     let out = relay(
         inbox,
