@@ -78,23 +78,10 @@ fn cpu_ms_totales(ms: f64) -> u64 {
 }
 
 /// Process CPU time (user + system) in milliseconds, for the
-/// per-substretch split of `drenar`.
-#[cfg(unix)]
+/// per-substretch split of `drenar`: one shared primitive, so the clock
+/// has no per-caller copy and no `cfg`.
 fn cpu_now_ms() -> f64 {
-    nix::sys::resource::getrusage(nix::sys::resource::UsageWho::RUSAGE_SELF)
-        .map(|u| {
-            let ms = |tv: nix::sys::time::TimeVal| {
-                tv.tv_sec() as f64 * 1000.0 + tv.tv_usec() as f64 / 1000.0
-            };
-            ms(u.user_time()) + ms(u.system_time())
-        })
-        .unwrap_or(0.0)
-}
-
-/// No CPU clock off unix: the split still reports wall time.
-#[cfg(not(unix))]
-fn cpu_now_ms() -> f64 {
-    0.0
+    relay_core::proceso::cpu_propio_ms().unwrap_or(0) as f64
 }
 
 /// Tick knobs.
