@@ -205,6 +205,26 @@ const TABLE: &[(&str, &[&str])] = &[
     // root-based in `request`); the engine copy now reuses `request`.
     // NR-HOMONIMOS-A1: one merge-head rule (`request::recibos`, over its
     // own delivered-ids enumeration); the engine copy is gone.
+    // NR-HOMONIMOS-A1: legitimate homonyms, locked as a set. `sha_valido`
+    // is strict (40-char `_SHA`) in `firmar` and lenient (`SHA_RE` 7..40,
+    // short-sha prefix match) in `trailer`; merging either way breaks the
+    // other side's callers.
+    (
+        "sha_valido",
+        &["relay-engine/src/firmar.rs", "relay-rules/src/trailer.rs"],
+    ),
+    // `es_id` names four different domains: `D-<n>` directives
+    // (`ancla_check`), ticket ids (`core::ticket_id`), `M-N`/`D-N` word ids
+    // with prefix (`decision_dueno`) and identifier chars (`token`).
+    (
+        "es_id",
+        &[
+            "relay-board/src/ancla_check.rs",
+            "relay-core/src/ticket_id.rs",
+            "relay-engine/src/decision_dueno.rs",
+            "relay-rules/src/token.rs",
+        ],
+    ),
     ("head_registrado", &["relay-request/src/recibos.rs"]),
     (
         "pedidos_de_pr",
