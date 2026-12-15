@@ -375,6 +375,16 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         .and_then(|v| v.get("ts")?.as_f64())
         .unwrap_or(ahora);
     let mut plazos = Plazos::cargar(&casa.join(DIR_ESTADO).join("plazos.json"));
+    // Pre-register every watched lease so the sleep discounts below land
+    // on leases first seen after a restart: a fresh estado would otherwise
+    // drop the shift and the deadline would fire for hours nobody served.
+    {
+        let mut vistos = Vec::new();
+        for entrada in &validas {
+            vistos.extend(arriendos_de(&entrada.gestion));
+        }
+        plazos.registrar(vistos);
+    }
     plazos.descontar_reposo(ultimo, ahora, fuente);
     // Wall-clock jump the sleep source missed (MAQUINA-DESPIERTA): a Mac
     // that slept with no pmset trail still shifts open deadlines by the
