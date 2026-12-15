@@ -71,6 +71,7 @@ fn firma_json(f: (&str, &str, &str)) -> Value {
 /// A held per-pedido registration lock: the file lives in the inbox root
 /// and its lock dies with this process, so a crashed run never blocks the
 /// next one.
+#[derive(Debug)]
 pub struct CandadoPedido {
     _archivo: std::fs::File,
 }
