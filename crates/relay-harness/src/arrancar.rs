@@ -8,7 +8,6 @@
 //! group kill never reaches it.
 
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -64,17 +63,17 @@ pub fn arrancar(
     let err_ruta = salida.with_extension("err");
     let out = std::fs::File::create(salida).map_err(|e| falla(e.to_string()))?;
     let err = std::fs::File::create(&err_ruta).map_err(|e| falla(e.to_string()))?;
-    let mut hijo = Command::new(programa)
+    let mut mando = Command::new(programa);
+    mando
         .args(args)
         .arg(prompt)
         .current_dir(dir)
         .envs(env.iter().cloned())
         .stdin(Stdio::null())
         .stdout(out)
-        .stderr(err)
-        .process_group(0)
-        .spawn()
-        .map_err(|e| falla(e.to_string()))?;
+        .stderr(err);
+    relay_core::proceso::detach(&mut mando);
+    let mut hijo = mando.spawn().map_err(|e| falla(e.to_string()))?;
     let mut lector = BufReader::new(std::fs::File::open(salida).map_err(|e| falla(e.to_string()))?);
     let mut leido = String::new();
     let mut linea = String::new();
