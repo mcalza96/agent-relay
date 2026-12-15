@@ -24,12 +24,7 @@ fn run_in_empty_cwd(args: &[&str]) -> (i32, String) {
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     let leftovers: Vec<String> = std::fs::read_dir(&cwd)
         .expect("read cwd")
-        .map(|e| {
-            e.expect("entry")
-                .file_name()
-                .to_string_lossy()
-                .into_owned()
-        })
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
         .collect();
     assert!(
         leftovers.is_empty(),
@@ -57,26 +52,10 @@ fn flag_or_id_as_inbox_exits_2_and_creates_nothing() {
         &["wake", "--pm", "G-1", "PM-x"][..],
         &["compromiso", "mios", "G-1", "--buzon", "PM-x"][..],
         &[
-            "inbox",
-            "send",
-            "G-1",
-            "--from",
-            "a",
-            "--to",
-            "b",
-            "--msg",
-            "hola",
+            "inbox", "send", "G-1", "--from", "a", "--to", "b", "--msg", "hola",
         ][..],
         &[
-            "inbox",
-            "send",
-            "--help",
-            "--from",
-            "a",
-            "--to",
-            "b",
-            "--msg",
-            "hola",
+            "inbox", "send", "--help", "--from", "a", "--to", "b", "--msg", "hola",
         ][..],
         &[
             "inbox",
@@ -90,16 +69,7 @@ fn flag_or_id_as_inbox_exits_2_and_creates_nothing() {
             "t",
         ][..],
         &[
-            "inbox",
-            "lanzar",
-            "G-1",
-            "--pm",
-            "PM-x",
-            "--ticket",
-            "T-1",
-            "--prompt",
-            "p",
-            "--repo",
+            "inbox", "lanzar", "G-1", "--pm", "PM-x", "--ticket", "T-1", "--prompt", "p", "--repo",
             "r",
         ][..],
         &["costo_fondo", "resumen", "G-1"][..],
@@ -110,7 +80,14 @@ fn flag_or_id_as_inbox_exits_2_and_creates_nothing() {
         &["mandate", "show", "--inbox", "G-1"][..],
         &["log", "import", "--inbox", "G-1"][..],
         &["avisos", "pasar", "--inbox", "G-1"][..],
-        &["mapa-compactacion", "G-1", "--sesion", "s", "--worktree", "w"][..],
+        &[
+            "mapa-compactacion",
+            "G-1",
+            "--sesion",
+            "s",
+            "--worktree",
+            "w",
+        ][..],
     ] {
         refuses_without_touching(args);
     }

@@ -568,9 +568,7 @@ pub fn run(args: &[String]) -> i32 {
     // creates a directory under it. `avisar` and `lanzar` re-parse their
     // own root from the rest, so they skip this resolve.
     let resolved = match args.pos.first() {
-        Some(root)
-            if !matches!(action.as_deref(), Some("avisar" | "lanzar")) =>
-        {
+        Some(root) if !matches!(action.as_deref(), Some("avisar" | "lanzar")) => {
             match relay_core::inbox::require_inbox_arg(Some(root), USO) {
                 Ok(resuelto) => resuelto,
                 Err(texto) => return crate::salida::uso(&texto),

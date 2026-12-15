@@ -56,19 +56,13 @@ fn falla_nombrando_la_ruta() {
 const USAGE: &str = "usage: relay cmd <inbox>";
 
 fn is_empty_dir(path: &std::path::Path) -> bool {
-    std::fs::read_dir(path)
-        .expect("read dir")
-        .next()
-        .is_none()
+    std::fs::read_dir(path).expect("read dir").next().is_none()
 }
 
 #[test]
 fn arg_missing_is_the_exact_usage() {
     assert_eq!(require_inbox_arg(None, USAGE), Err(USAGE.to_string()));
-    assert_eq!(
-        require_inbox_arg(Some(""), USAGE),
-        Err(USAGE.to_string())
-    );
+    assert_eq!(require_inbox_arg(Some(""), USAGE), Err(USAGE.to_string()));
 }
 
 #[test]

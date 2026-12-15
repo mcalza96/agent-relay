@@ -23,6 +23,9 @@ fn relay(args: &[&str]) -> (i32, String, String) {
 #[test]
 fn infra_interrumpida_notices_once_per_fact() {
     let dir = tempfile::tempdir().unwrap();
+    // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
+    // fixture provisions the marker the writer would create on first send.
+    std::fs::create_dir_all(dir.path().join(".relay")).unwrap();
     let root = dir.path().to_string_lossy().to_string();
     let base = [
         "alarma",

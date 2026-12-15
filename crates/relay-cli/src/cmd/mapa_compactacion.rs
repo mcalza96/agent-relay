@@ -93,7 +93,10 @@ pub fn run(args: &[String]) -> i32 {
     let Some(inbox_raw) = inbox_raw else {
         return uso();
     };
-    let inbox = match relay_core::inbox::require_inbox_arg(Some(inbox_raw), "usage: relay mapa-compactacion <inbox> --sesion <sid> --worktree <dir> [--base <sha>]") {
+    let inbox = match relay_core::inbox::require_inbox_arg(
+        Some(inbox_raw),
+        "usage: relay mapa-compactacion <inbox> --sesion <sid> --worktree <dir> [--base <sha>]",
+    ) {
         Ok(resuelto) => resuelto,
         Err(texto) => {
             eprintln!("{texto}");
