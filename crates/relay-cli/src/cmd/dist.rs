@@ -157,9 +157,6 @@ fn destino_implicito() -> Option<PathBuf> {
     Some(exe)
 }
 
-/// `relay dist update [--destino RUTA] [--releases R] [--gh G] [--token-env V] [--rollback]`.
-/// `relay dist update [--destino RUTA] [--releases R] [--gh G] [--token-env V] [--rollback]`.
-///
 /// The release repo is `--releases`, else `releases` in the checkout's
 /// `proyecto.toml`, else [`update::RELEASES`]: never hard-coded at the
 /// call site (RELEASE-V02).
@@ -180,6 +177,7 @@ fn releases_de(args: &[String]) -> String {
     update::RELEASES.to_string()
 }
 
+/// `relay dist update [--destino RUTA] [--releases R] [--gh G] [--token-env V] [--rollback]`.
 fn update_cli(args: &[String]) -> i32 {
     const PROG: &str = "relay dist update";
     let destino = match valor(args, "--destino")
