@@ -23,6 +23,28 @@ pub struct Slow {
     pub segundos: f64,
 }
 
+/// Outcome of one test case in the per-test detail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestStatus {
+    Passed,
+    Failed,
+    Error,
+    Skipped,
+}
+
+/// One test case of a run: its time, its outcome and whether the runner
+/// flagged it as flaky (`<flakyFailure>`/`<rerunFailure>`). The gate stores
+/// one of these per case of every run, so later windows can rank slow tests
+/// and spot the same test failing on one run and passing on another.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TestDetail {
+    pub id: String,
+    pub seconds: f64,
+    pub status: TestStatus,
+    pub flaky: bool,
+}
+
 /// Whole-run summary: same keys as the Python reader.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Summary {
@@ -177,16 +199,23 @@ fn ids(caso: &Caso) -> (String, String) {
     (id, nombre)
 }
 
-/// Single parse: `(summary|None, notice|None, times by id)`.
-///
-/// Times use `classname::name`; names use `classname > name`. A known
-/// failure counts as seen, never as red. Notices are the same literals.
-#[must_use]
-pub fn parse_bytes(xml: &[u8], test_max_s: f64, conocidos: &BTreeSet<String>) -> Lectura {
-    let texto = match std::str::from_utf8(xml) {
-        Ok(t) => t,
-        Err(_) => return aviso(),
-    };
+/// Outcome of one parsed case for the per-test detail.
+fn status_of(caso: &Caso) -> TestStatus {
+    if caso.error {
+        TestStatus::Error
+    } else if caso.fallo {
+        TestStatus::Failed
+    } else if caso.saltado {
+        TestStatus::Skipped
+    } else {
+        TestStatus::Passed
+    }
+}
+
+/// Collect every `<testcase>` of the report, or `None` when the XML does
+/// not parse. The single event loop both `parse_bytes` and `details` share.
+fn collect_cases(xml: &[u8]) -> Option<(Vec<Caso>, Option<[String; 4]>)> {
+    let texto = std::str::from_utf8(xml).ok()?;
     let mut lector = Reader::from_str(texto);
     let mut buf = Vec::new();
     let mut raiz_conteo: Option<[String; 4]> = None;
@@ -228,11 +257,44 @@ pub fn parse_bytes(xml: &[u8], test_max_s: f64, conocidos: &BTreeSet<String>) ->
                 hondo = hondo.saturating_sub(1);
             }
             Ok(Event::Eof) => break,
-            Err(_) => return aviso(),
+            Err(_) => return None,
             _ => {}
         }
         buf.clear();
     }
+    Some((casos, raiz_conteo))
+}
+
+/// Per-test detail of one JUnit document: one row per `<testcase>`, in
+/// document order. Unparseable XML reads as no detail, like `aviso`.
+#[must_use]
+pub fn details(xml: &[u8]) -> Vec<TestDetail> {
+    let Some((casos, _)) = collect_cases(xml) else {
+        return Vec::new();
+    };
+    casos
+        .iter()
+        .map(|caso| {
+            let (id, _) = ids(caso);
+            TestDetail {
+                id,
+                seconds: redondeo3(caso.segundos),
+                status: status_of(caso),
+                flaky: caso.flaky > 0,
+            }
+        })
+        .collect()
+}
+
+/// Single parse: `(summary|None, notice|None, times by id)`.
+///
+/// Times use `classname::name`; names use `classname > name`. A known
+/// failure counts as seen, never as red. Notices are the same literals.
+#[must_use]
+pub fn parse_bytes(xml: &[u8], test_max_s: f64, conocidos: &BTreeSet<String>) -> Lectura {
+    let Some((casos, raiz_conteo)) = collect_cases(xml) else {
+        return aviso();
+    };
 
     let mut nombres = Vec::new();
     let mut vistos = Vec::new();
@@ -314,6 +376,43 @@ pub fn parse_bytes(xml: &[u8], test_max_s: f64, conocidos: &BTreeSet<String>) ->
         lentos,
     };
     (Some(resumen), None, corrida)
+}
+
+/// Per-test detail of a JUnit file: `(detail, notice|None)`.
+///
+/// Missing, empty or oversized files read as no detail with the same notice
+/// `parse_file` reports; invalid XML reads as no detail with the invalid
+/// notice. Never fails: a run without detail still records its verdict.
+#[must_use]
+pub fn read_details(ruta: &Path) -> (Vec<TestDetail>, Option<String>) {
+    let meta = std::fs::metadata(ruta);
+    let valido = match &meta {
+        Ok(m) => m.is_file() && m.len() > 0,
+        Err(_) => false,
+    };
+    if !valido {
+        return (
+            Vec::new(),
+            Some("junit declared and not generated".to_string()),
+        );
+    }
+    if meta.map(|m| m.len()).unwrap_or(0) > TOP_BYTES {
+        return (Vec::new(), Some("report too large, not parsed".to_string()));
+    }
+    let Ok(xml) = std::fs::read(ruta) else {
+        return (
+            Vec::new(),
+            Some("junit declared and not generated".to_string()),
+        );
+    };
+    let detail = details(&xml);
+    if detail.is_empty() {
+        return (
+            Vec::new(),
+            Some("junit invalid, could not parse".to_string()),
+        );
+    }
+    (detail, None)
 }
 
 /// Parse a file: missing is a notice, over the cap is a notice.
