@@ -78,7 +78,7 @@ pub fn errores(project: &Path, i: &Instalacion) -> Vec<String> {
 pub const FUENTES: [&str; 1] = ["SKILL.md"];
 
 fn en_commit(project: &Path, sha: &str, rel: &str) -> Option<String> {
-    let out = std::process::Command::new("git")
+    let out = relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(project)
         .args(["show", &format!("{sha}:{rel}")])

@@ -133,7 +133,7 @@ pub fn remove_build_dirs(worktree: &Path, dirs: &[String]) -> Vec<String> {
 /// when git cannot answer (not a repo, git missing): the caller keeps the
 /// current behaviour then.
 fn has_tracked_files(worktree: &Path, rel: &Path) -> Option<bool> {
-    let out = Command::new("git")
+    let out = relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(worktree)
         .arg("ls-files")
@@ -150,7 +150,7 @@ fn has_tracked_files(worktree: &Path, rel: &Path) -> Option<bool> {
 /// Removes only untracked and ignored content under `rel` (equivalent to
 /// `git clean -fdx -- <rel>`), leaving tracked files intact.
 fn clean_untracked(worktree: &Path, rel: &Path) -> bool {
-    Command::new("git")
+    relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(worktree)
         .arg("clean")

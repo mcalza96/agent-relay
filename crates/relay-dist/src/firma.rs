@@ -442,7 +442,7 @@ fn git_dir(skill: &Path) -> Option<PathBuf> {
 
 /// Current `HEAD` of the skill checkout, if git resolves it.
 fn cabeza(skill: &Path) -> Option<String> {
-    let salida = Command::new("git")
+    let salida = relay_core::entorno::entorno_git()
         .arg("rev-parse")
         .arg("HEAD")
         .current_dir(skill)

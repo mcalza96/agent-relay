@@ -134,7 +134,7 @@ pub fn instantanea(skill: &Path, base: &Path, ahora: u64) -> Result<PathBuf, Err
         paso: "snapshot",
         detalle,
     };
-    let salida = Command::new("git")
+    let salida = relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(skill)
         .args(["rev-parse", "HEAD"])
@@ -154,7 +154,7 @@ pub fn instantanea(skill: &Path, base: &Path, ahora: u64) -> Result<PathBuf, Err
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).map_err(|e| fs("snapshot", e))?;
         let extraido = (|| {
-            let mut git = Command::new("git")
+            let mut git = relay_core::entorno::entorno_git()
                 .arg("-C")
                 .arg(skill)
                 .args(["archive", &sha])

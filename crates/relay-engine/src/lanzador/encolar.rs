@@ -307,7 +307,7 @@ pub fn trabajo_por_rescatar(root: &Path, entry: &Value) -> bool {
     if dir.is_empty() || !Path::new(dir).exists() {
         return false;
     }
-    let sucio = std::process::Command::new("git")
+    let sucio = relay_core::entorno::entorno_git()
         .args([
             "-C",
             dir,
@@ -325,7 +325,7 @@ pub fn trabajo_por_rescatar(root: &Path, entry: &Value) -> bool {
     if base.is_empty() {
         return false;
     }
-    std::process::Command::new("git")
+    relay_core::entorno::entorno_git()
         .args(["-C", dir, "rev-list", "--count", &format!("{base}..HEAD")])
         .output()
         .ok()
