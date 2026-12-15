@@ -505,9 +505,39 @@ fn recorded_inputs(profile: &Path) -> Option<Vec<PathBuf>> {
 /// exists, so every foreign absolute path still resolves and the next cargo
 /// builds exactly what the warm tree would. A recycled `target/` from an
 /// already-deleted gate fails here — that is the incident shape — and only
-/// then does the profile need the wipe below.
+/// then does the profile need the wipe below. A torn copy from a live seed
+/// passes the input check with a missing `out/`, so completeness also
+/// requires every build-script unit to still own its output.
 fn profile_is_complete(profile: &Path) -> bool {
     recorded_inputs(profile).is_some_and(|inputs| inputs.iter().all(|p| p.exists()))
+        && build_outputs_whole(&profile.join("build"))
+}
+
+/// True when no new-layout build-script unit lost its `out/`: a torn copy
+/// from a live seed (TARGET-CLONADO) keeps fresh fingerprints with a
+/// missing output — cargo trusts them and dies on the missing
+/// `out/bindgen.rs`, exactly like the deleted-gate shape. A missing output
+/// reads as stale even when every recorded input still exists. Only the
+/// current layout is gated here; legacy layouts carry no per-unit `out/`.
+fn build_outputs_whole(build: &Path) -> bool {
+    if !is_new_layout(build) {
+        return true;
+    }
+    let Ok(packages) = std::fs::read_dir(build) else {
+        return true;
+    };
+    for package in packages.flatten() {
+        let Ok(units) = std::fs::read_dir(package.path()) else {
+            continue;
+        };
+        for unit in units.flatten() {
+            let path = unit.path();
+            if path.is_dir() && is_build_unit(&path) && !path.join("out").is_dir() {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Drop the unsafe half of a `target/` recycled from another tree
@@ -516,12 +546,15 @@ fn profile_is_complete(profile: &Path) -> bool {
 /// the script — the next compile then dies with `couldn't find file ...
 /// out/bindgen.rs` on an already-deleted gate.
 ///
-/// Only incomplete profiles pay: when every recorded input still exists the
-/// copy builds exactly what the warm tree would, so it is kept as is (a
-/// full wipe costs a build-script cascade — libsqlite3-sys plus every
-/// reverse dep — measured at +85 % on a no-change rebuild). Otherwise, for
-/// every package with a build-script run, removes the run's `out/` and
-/// every fingerprint file of that package, so the script re-runs and its
+/// Only incomplete profiles pay: when every recorded input still exists and
+/// every build-script unit kept its `out/`, the copy builds exactly what
+/// the warm tree would, so it is kept as is (a full wipe costs a
+/// build-script cascade — libsqlite3-sys plus every reverse dep — measured
+/// at +85 % on a no-change rebuild). A torn copy from a live seed
+/// (TARGET-CLONADO) keeps resolvable inputs with a missing output, and reads
+/// as stale the same way. Otherwise, for every package with a build-script
+/// run, removes the run's `out/` and every fingerprint file of that package,
+/// so the script re-runs and its
 /// dependents recompile; rlibs and script-less packages stay warm. Warm
 /// slots need no call: the slot worktree keeps one stable path, so its
 /// outputs never go foreign. Any clone of a `target/` across paths
