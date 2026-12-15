@@ -160,6 +160,15 @@ fn imprimir(valor: &Value) -> i32 {
 
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
+    // An explicit `--inbox` goes through the single chokepoint, so a flag
+    // or an id answers the exact usage (exit 2) instead of creating a
+    // directory under it. The environment and the working directory keep
+    // today's resolution.
+    if let Some(dir) = tomar(args, "--inbox") {
+        if let Err(texto) = relay_core::inbox::require_inbox_arg(Some(&dir), USO) {
+            return crate::salida::uso(&texto);
+        }
+    }
     let inbox = raiz(args);
     let resultado = match args.first().map(String::as_str) {
         Some("open") => abrir(&inbox, args),
