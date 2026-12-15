@@ -164,8 +164,8 @@ impl Informe {
                 |r| r.display().to_string()
             ),
             self.tabla(),
-            self.linea.texto(),
-            self.perdidas.texto()
+            self.linea.render(),
+            self.perdidas.render()
         )
     }
 

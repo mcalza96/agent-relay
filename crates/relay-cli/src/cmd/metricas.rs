@@ -201,9 +201,9 @@ pub fn run(args: &[String]) -> i32 {
     println!();
     println!("{}", informe.tabla());
     println!();
-    println!("{}", informe.linea.texto());
+    println!("{}", informe.linea.render());
     println!();
-    println!("{}", informe.perdidas.texto());
+    println!("{}", informe.perdidas.render());
     println!();
     println!("escrito: {}", destino.display());
     0
