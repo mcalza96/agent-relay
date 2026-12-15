@@ -98,6 +98,12 @@ pub fn entorno_git() -> std::process::Command {
 /// serves it before any waiting dev command. Any non-empty value counts.
 pub const SLOT_GATE: &str = "RELAY_SLOT_GATE";
 
+/// Heavy-slot skill marker: the skill build sets [`SLOT_SKILL`] (or takes
+/// its slot through [`crate::proceso`] priority directly) so the slot queue
+/// serves a skill install before any waiting dev command, like a gate. Any
+/// non-empty value counts. The quota stays one: priority never adds a slot.
+pub const SLOT_SKILL: &str = "RELAY_SLOT_SKILL";
+
 /// Prefix of the line a heavy-slot taker prints on stderr after waiting
 /// (`relay recursos slot`): `relay: ranura pesada tras esperar <s> s`.
 /// The gate log carries it, and the gate sums every such line into its

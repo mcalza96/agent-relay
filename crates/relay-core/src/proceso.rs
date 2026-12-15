@@ -6,6 +6,11 @@
 //! alive past the grace period. `descartar --detener`, the watcher's cut and
 //! `lanzar::terminar` share this one function.
 //!
+//! Slot waiters die with their launcher (SKILL-INSTALA-SIN-COLA): a process
+//! waiting on a heavy slot records [`padre_id`] on entry and abandons the
+//! wait when [`huerfano`] says the launcher is gone, instead of lingering
+//! (parent 1) and compiling over the same directory.
+//!
 //! Portable contract, one owner: on unix this file uses `nix` (signals) and
 //! `ps`; on Windows it uses Job Objects (a kill-on-close job holds every
 //! detached child, so orphans die with the launcher) plus a ToolHelp ppid
@@ -197,6 +202,34 @@ mod windows {
     pub(super) fn cerrar_trabajo(trabajo: HANDLE) {
         unsafe {
             CloseHandle(trabajo);
+        }
+    }
+
+    /// Parent pid of `pid` from a ToolHelp snapshot. `None` when the
+    /// snapshot is unreadable or the pid is not listed. Best-effort, like
+    /// every other reader in this module.
+    pub(super) fn padre_de(pid: u32) -> Option<u32> {
+        if pid == 0 {
+            return None;
+        }
+        unsafe {
+            let foto = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if foto == INVALID_HANDLE_VALUE {
+                return None;
+            }
+            let mut entrada: PROCESSENTRY32W = std::mem::zeroed();
+            entrada.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut ok = Process32FirstW(foto, &mut entrada);
+            let mut padre = None;
+            while ok != 0 {
+                if entrada.th32ProcessID == pid {
+                    padre = Some(entrada.th32ParentProcessID);
+                    break;
+                }
+                ok = Process32NextW(foto, &mut entrada);
+            }
+            CloseHandle(foto);
+            padre.filter(|ppid| *ppid != 0)
         }
     }
 
@@ -448,6 +481,45 @@ fn fuerte(pid: i32) {
     windows::terminar(pid);
 }
 
+/// Pid of the process that launched this one, when the platform reports it
+/// (unix `parent_id`, Windows ToolHelp snapshot, best-effort: `None` when
+/// the lookup fails). A slot waiter records it on entry and abandons the
+/// wait when [`huerfano`] says the launcher is gone.
+#[must_use]
+pub fn padre_id() -> Option<u32> {
+    #[cfg(unix)]
+    {
+        Some(std::os::unix::process::parent_id())
+    }
+    #[cfg(windows)]
+    {
+        windows::padre_de(std::process::id())
+    }
+}
+
+/// Whether the launcher recorded by [`padre_id`] is gone: on unix the ppid
+/// changed (an orphan is reparented, typically to 1, so any change means
+/// the launcher died); on Windows the recorded pid no longer lives. A slot
+/// waiter that sees this returns instead of running the heavy command
+/// without its launcher. Unknown platforms never report orphaned
+/// (fail open: the wait continues).
+#[must_use]
+pub fn huerfano(padre_inicial: u32) -> bool {
+    #[cfg(unix)]
+    {
+        Some(padre_inicial) != padre_id()
+    }
+    #[cfg(windows)]
+    {
+        i32::try_from(padre_inicial).is_ok_and(|pid| !viva(pid))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = padre_inicial;
+        false
+    }
+}
+
 /// Detached child launch without zombies (MOTOR-EFICIENTE): hands the
 /// spawned child to a thread that waits for it, so a finished child never
 /// lingers as `<defunct>`. Spawn-side companion of [`terminar_arbol`],
@@ -487,7 +559,7 @@ pub fn soltar(cmd: &mut Command) -> io::Result<u32> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::{duenos, soltar, viva, viva_i64, viva_u64, Duenos, CAMPOS_DUENO};
+    use super::{duenos, huerfano, padre_id, soltar, viva, viva_i64, viva_u64, Duenos, CAMPOS_DUENO};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
@@ -653,5 +725,27 @@ mod tests {
         assert_eq!(duenos(&fila), Duenos::Vivo);
         let fila = serde_json::json!({"dueno": "no-un-pid"});
         assert_eq!(duenos(&fila), Duenos::SinPid);
+    }
+
+    #[test]
+    fn the_live_launcher_is_not_an_orphan() {
+        // SKILL-INSTALA-SIN-COLA: a waiter records its launcher on entry;
+        // while the launcher lives the wait continues.
+        let Some(padre) = padre_id() else {
+            return;
+        };
+        assert!(!huerfano(padre), "the live launcher is not gone");
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn a_dead_recorded_launcher_is_an_orphan() {
+        // SKILL-INSTALA-SIN-COLA: a surely-dead recorded launcher reads as
+        // orphaned, so the waiter abandons instead of lingering.
+        assert!(
+            !viva(2_000_000_000),
+            "the recorded launcher pid must be dead"
+        );
+        assert!(huerfano(2_000_000_000), "a dead recorded launcher is gone");
     }
 }
