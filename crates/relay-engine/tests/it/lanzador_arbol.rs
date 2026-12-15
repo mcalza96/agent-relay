@@ -44,7 +44,8 @@ fn the_dev_prompt_points_to_the_worktree_and_gestion_and_ends_with_entregar() {
         !p.contains("[listo]") && !p.contains("inbox send --to PM-a"),
         "{p}"
     );
-    assert!(p.contains("--pedido P1 --commit <SHA>"));
+    assert!(p.contains("--pedido P1 --commit $(git -C "));
+    assert!(!p.contains("--commit <SHA>"), "{p}");
     c.solo_lectura = Some("cerrar P1");
     let ro = armar("ya: inbox send --to PM-a hecho", &c);
     assert!(

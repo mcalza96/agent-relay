@@ -52,7 +52,7 @@ pub fn live_entry(entry: Value) -> Result<Value, String> {
     if coincide {
         Ok(entry)
     } else {
-        Err("metadata no coincide con el lanzamiento".to_string())
+        Err("[regla:pedido-vivo] metadata no coincide con el lanzamiento: trabaja en el worktree del pedido o pide a tu PM que lo relance".to_string())
     }
 }
 
@@ -60,7 +60,10 @@ pub fn live_entry(entry: Value) -> Result<Value, String> {
 pub fn resolve(git: &dyn Git, project: &Path, commit: &str) -> Result<String, String> {
     let hex = (7..=40).contains(&commit.len()) && commit.chars().all(|c| c.is_ascii_hexdigit());
     if !hex {
-        return Err("se requiere un SHA de commit".to_string());
+        let proyecto = project.display();
+        return Err(format!(
+            "[regla:sha] se requiere un SHA de commit (7 a 40 dígitos hex); entrega con `--commit $(git -C {proyecto} rev-parse HEAD)`"
+        ));
     }
     git.correr(project, &["rev-parse", &format!("{commit}^{{commit}}")])
         .map_err(|e| e.to_string())
@@ -88,7 +91,7 @@ pub fn dirty(git: &dyn Git, dir: &Path) -> Result<(), String> {
         .map(|(_, ruta)| ruta.trim())
         .collect();
     Err(format!(
-        "el worktree tiene cambios sin commit o archivos sin seguimiento: {}",
+        "[regla:limpio] el worktree tiene cambios sin commit o archivos sin seguimiento: {}; haz commit de esos archivos o límpialos y vuelve a entregar",
         lista.join(", ")
     ))
 }
@@ -115,7 +118,10 @@ pub fn validate(
     let dir = PathBuf::from(text(&entry, "directory"));
     let same = |a: &Path, b: &Path| a.canonicalize().ok() == b.canonicalize().ok();
     if !same(cwd, &dir) {
-        return Err("la entrega debe ejecutarse desde el worktree del pedido".to_string());
+        return Err(format!(
+            "[regla:cwd] la entrega debe ejecutarse desde el worktree del pedido ({}); haz `cd` a ese directorio y repite la entrega",
+            dir.display()
+        ));
     }
     let project = PathBuf::from(text(&entry, "project"));
     let base = text(&entry, "base").to_string();
@@ -126,18 +132,27 @@ pub fn validate(
     // RETRY-ENTREGA-HEAD-NUEVO: a `--retry <sha>` lane delivers the rescued
     // commit itself, plus anything a plain request accepts (a new HEAD over
     // its base); a plain request still needs a new HEAD over its base.
+    let exige_head = |dado: &str, vigente: &str| {
+        format!(
+            "[regla:head-nuevo] el commit entregado debe ser el HEAD nuevo del worktree (dado {dado}, HEAD {vigente}); haz commit y entrega con `--commit {vigente}`"
+        )
+    };
     if !text(&entry, "retry_sha").is_empty() {
         let esperado = resolve(git, &project, text(&entry, "retry_sha"))?;
         if head != sha || (sha != esperado && sha == base) {
-            return Err("el commit entregado debe ser el HEAD nuevo del worktree".to_string());
+            return Err(exige_head(commit, &head));
         }
     } else if head != sha || sha == base {
-        return Err("el commit entregado debe ser el HEAD nuevo del worktree".to_string());
+        return Err(exige_head(commit, &head));
     }
     if !relay_git::ancestro(git, &project, &base, &sha).unwrap_or(false) {
-        return Err("el commit entregado no desciende de la base del pedido".to_string());
+        let corto_base: String = base.chars().take(12).collect();
+        return Err(format!(
+            "[regla:base] el commit entregado no desciende de la base {corto_base} del pedido; actualiza la rama sobre la base y entrega su HEAD nuevo"
+        ));
     }
-    crate::retoque::heal_for_delivery(git, &project, &dir)?;
+    crate::retoque::heal_for_delivery(git, &project, &dir)
+        .map_err(|e| format!("[regla:retoque] {e}"))?;
     let mut errors: Vec<String> = dirty(git, &dir).err().into_iter().collect();
     let gestion = PathBuf::from(text(&entry, "gestion"));
     let ticket = ticket_of(
@@ -173,7 +188,7 @@ pub fn validate(
                             .write_all(plantilla(t, &corto).as_bytes())
                             .map_err(|e| e.to_string())?;
                         return Err(format!(
-                            "reporte creado desde plantilla en {}: complétalo y vuelve a entregar",
+                            "[regla:reporte] reporte creado desde plantilla en {}: complétalo (cita el SHA entregado, llena `## Decisiones fuera del ticket` y `## Transiciones` si el proyecto la exige) y vuelve a entregar",
                             report.display()
                         ));
                     }
@@ -201,7 +216,13 @@ pub fn prior(inbox: &Path, id: &str, sha: &str) -> Result<Option<Value>, String>
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(c)) if c.is_empty() => Ok(None),
         Some(Value::String(c)) if c == sha => Ok(Some(old)),
-        Some(_) => Err("el pedido ya tiene otro commit entregado".to_string()),
+        Some(Value::String(c)) => {
+            let corto: String = c.chars().take(12).collect();
+            Err(format!(
+                "[regla:entrega-unica] el pedido ya tiene otro commit entregado ({corto}); para entregar un commit existente usa `entregar --pedido <vigente> --commit <sha>`"
+            ))
+        }
+        Some(_) => Err("[regla:entrega-unica] el pedido ya tiene otro commit entregado; para entregar un commit existente usa `entregar --pedido <vigente> --commit <sha>`".to_string()),
     }
 }
 

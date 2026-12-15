@@ -109,13 +109,13 @@ pub(crate) fn entregar_encolado(
     // A launch record means a dev owns the request: only the worktree lane
     // delivers it, and it already refused above.
     if leer_registro(root).iter().any(|e| texto(e, "id") == id) {
-        return Err("pedido sin worktree administrado verificable".to_string());
+        return Err("[regla:pedido-vivo] pedido sin worktree administrado verificable: el pedido tiene lanzamiento; entrega desde su worktree".to_string());
     }
     let qe = relay_log::queue_entry_at(root, id)
         .filter(|e| e.suffix == ".json")
         .ok_or_else(|| {
             format!(
-                "el pedido {id} no está encolado sin worktree; `entregar --pedido <encolado> --commit <sha>` solo entrega pedidos encolados"
+                "[regla:pedido-encolado] el pedido {id} no está encolado sin worktree; `entregar --pedido <encolado> --commit <sha>` solo entrega pedidos encolados"
             )
         })?;
     let recibo = relay_log::receipt_at(root, id).unwrap_or(Value::Null);
@@ -125,14 +125,14 @@ pub(crate) fn entregar_encolado(
         "encolado" | "pending"
     ) {
         return Err(format!(
-            "el pedido {id} está en «{estado}», no encolado; `entregar --pedido <encolado> --commit <sha>` solo entrega pedidos encolados"
+            "[regla:pedido-encolado] el pedido {id} está en «{estado}», no encolado; `entregar --pedido <encolado> --commit <sha>` solo entrega pedidos encolados"
         ));
     }
     let ticket = ticket_de(&qe.data, id);
     let project = PathBuf::from(texto(&qe.data, "project"));
     if project.as_os_str().is_empty() {
         return Err(format!(
-            "el pedido {id} no registra proyecto; no se puede resolver el commit"
+            "[regla:pedido-encolado] el pedido {id} no registra proyecto; no se puede resolver el commit"
         ));
     }
     let sha = delivery::resolve(&git, &project, commit)?;
@@ -168,7 +168,7 @@ pub(crate) fn entregar_encolado(
                 .map(|(t, p)| (t.clone(), p.clone()))
         }) {
             return Err(format!(
-                "el commit {corto} es del ticket {otro}, no de {ticket}; entrégalo sobre su propio pedido con `entregar --pedido {pid} --commit {sha}`"
+                "[regla:ticket-rama] el commit {corto} es del ticket {otro}, no de {ticket}; entrégalo sobre su propio pedido con `entregar --pedido {pid} --commit {sha}`"
             ));
         }
         let ramas_txt = if en_ramas.is_empty() {
@@ -177,13 +177,13 @@ pub(crate) fn entregar_encolado(
             en_ramas.join(", ")
         };
         return Err(format!(
-            "el commit {corto} no está en una rama del ticket {ticket} (ramas con el commit: {ramas_txt}); publícalo en una rama del pedido y {}",
+            "[regla:ticket-rama] el commit {corto} no está en una rama del ticket {ticket} (ramas con el commit: {ramas_txt}); publícalo en una rama del pedido y {}",
             sufijo(id, &sha)
         ));
     };
     let Some(base) = base_del_pedido(&qe.data, &registros, &recibos, &ticket) else {
         return Err(format!(
-            "el pedido {id} no registra base y el ticket {ticket} no deja intentos previos con base; lanza primero y {}",
+            "[regla:base-encolada] el pedido {id} no registra base y el ticket {ticket} no deja intentos previos con base; lanza primero y {}",
             sufijo(id, &sha)
         ));
     };
@@ -191,7 +191,7 @@ pub(crate) fn entregar_encolado(
     let fusiona = relay_git::arbol::arbol_fusion(&git, &project, &base, &sha).is_ok();
     if !ancestro && !fusiona {
         return Err(format!(
-            "el commit {corto} no desciende de la base del pedido ni fusiona limpio sobre ella; actualiza la rama y {}",
+            "[regla:base-encolada] el commit {corto} no desciende de la base del pedido ni fusiona limpio sobre ella; actualiza la rama y {}",
             sufijo(id, &sha)
         ));
     }
@@ -201,21 +201,33 @@ pub(crate) fn entregar_encolado(
     {
         return Err(rechazo);
     }
-    let rapidas = quick(&project, &project)?;
-    if !rapidas.ok {
-        let detalle = rapidas.output.trim();
-        let fase = rapidas.phase.as_deref().unwrap_or("?");
-        if rapidas.timeout {
+    // ENTREGAR-UNA-VEZ: un veredicto por commit, igual que el carril con
+    // worktree: un `--revisar` verde previo sobre el mismo árbol salta las
+    // reglas y va directo a encolar.
+    let tree = relay_engine::delivery_veredicto::arbol(&git, &project, &sha)
+        .map_err(|e| format!("[regla:veredicto] no se pudo leer el árbol del commit ({e})"))?;
+    let veredicto = !revisar && relay_engine::delivery_veredicto::vigente(root, id, &tree);
+    if !veredicto {
+        let rapidas = quick(&project, &project)?;
+        if !rapidas.ok {
+            let detalle = rapidas.output.trim();
+            let fase = rapidas.phase.as_deref().unwrap_or("?");
+            if rapidas.timeout {
+                return Err(format!(
+                    "[regla:fase-rapida] entrega no verificada: fase rápida excedió el tope ({fase}); repite `entregar --pedido {id} --commit {sha}`"
+                ));
+            }
             return Err(format!(
-                "entrega no verificada: fase rápida excedió el tope ({fase}); repite `entregar --pedido {id} --commit {sha}`"
+                "[regla:fase-rapida] entrega rechazada: fase rápida en rojo ({fase}):\n{detalle}. {}",
+                sufijo(id, &sha)
             ));
         }
-        return Err(format!(
-            "entrega rechazada: fase rápida en rojo ({fase}):\n{detalle}. {}",
-            sufijo(id, &sha)
-        ));
     }
-    let reglas = reglas(&project, &base, &sha, Some(&project))?;
+    let reglas = if veredicto {
+        Reglas::Pasa { avisos: Vec::new() }
+    } else {
+        reglas(&project, &base, &sha, Some(&project))?
+    };
     match &reglas {
         Reglas::Pasa { avisos } => {
             for aviso in avisos {
@@ -224,7 +236,7 @@ pub(crate) fn entregar_encolado(
         }
         Reglas::Expiro { tope_s, .. } => {
             return Err(format!(
-                "entrega no verificada: reglas excedieron el tope de {tope_s} s bajo carga; repite `entregar --pedido {id} --commit {sha}`"
+                "[regla:gate-reglas] entrega no verificada: reglas excedieron el tope de {tope_s} s bajo carga; repite `entregar --pedido {id} --commit {sha}`"
             ));
         }
         Reglas::Rechazo { motivo, .. } => {
@@ -238,6 +250,7 @@ pub(crate) fn entregar_encolado(
         }
     }
     if revisar {
+        relay_engine::delivery_veredicto::guardar(root, id, &tree, &sha)?;
         return Ok(serde_json::json!({"id": id, "sha": sha, "status": "listo-para-entregar"}));
     }
     let mut sintetica = qe.data.clone();

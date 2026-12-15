@@ -29,6 +29,7 @@ pub mod decision_dueno;
 pub mod decisiones_entrega;
 pub mod delivery;
 pub mod delivery_check;
+pub mod delivery_veredicto;
 pub mod despertar;
 pub mod despertar_ancla;
 pub mod despertar_cuota;

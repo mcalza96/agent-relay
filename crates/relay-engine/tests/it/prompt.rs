@@ -49,8 +49,9 @@ fn armar_without_a_close_step_adds_no_listo_and_no_inbox_send_to_the_pm() {
     assert!(!p.contains("[listo]"), "{p}");
     assert!(!p.contains("inbox send --to PM-a"), "{p}");
     assert!(
-        p.contains("entregar /g/inbox --pedido P1 --commit <SHA>"),
-        "the last step stays `entregar`, which notifies: {p}"
+        p.contains("entregar /g/inbox --pedido P1 --commit $(git -C ")
+            && !p.contains("--commit <SHA>"),
+        "the last step stays `entregar` with the exact runnable line, which notifies: {p}"
     );
 }
 

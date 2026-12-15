@@ -117,10 +117,8 @@ fn a_dirty_tree_is_listed_with_the_other_rules() {
     std::fs::write(f.dir.join("suelto.txt"), "x\n").unwrap();
     let (_, _, errors, _) = validate(&GitCli, f.entry.clone(), &sha, &f.dir, None).unwrap();
     assert!(
-        errors.contains(
-            &"el worktree tiene cambios sin commit o archivos sin seguimiento: suelto.txt"
-                .to_string()
-        ),
+        errors.iter().any(|e| e
+            == "[regla:limpio] el worktree tiene cambios sin commit o archivos sin seguimiento: suelto.txt; haz commit de esos archivos o límpialos y vuelve a entregar"),
         "{errors:?}"
     );
 }
@@ -128,10 +126,13 @@ fn a_dirty_tree_is_listed_with_the_other_rules() {
 #[test]
 fn the_base_a_foreign_cwd_or_a_non_sha_is_refused_at_once() {
     let f = fixture();
-    let new_head = "el commit entregado debe ser el HEAD nuevo del worktree";
+    let head_nuevo = format!(
+        "[regla:head-nuevo] el commit entregado debe ser el HEAD nuevo del worktree (dado {}, HEAD {}); haz commit y entrega con `--commit {}`",
+        f.base, f.base, f.base
+    );
     assert_eq!(
         validate(&GitCli, f.entry.clone(), &f.base, &f.dir, None).unwrap_err(),
-        new_head
+        head_nuevo
     );
     let sha = commit(&f);
     assert_eq!(
@@ -143,15 +144,33 @@ fn the_base_a_foreign_cwd_or_a_non_sha_is_refused_at_once() {
             None
         )
         .unwrap_err(),
-        "la entrega debe ejecutarse desde el worktree del pedido"
+        format!(
+            "[regla:cwd] la entrega debe ejecutarse desde el worktree del pedido ({}); haz `cd` a ese directorio y repite la entrega",
+            f.dir.display()
+        )
     );
+    let app = f
+        .dir
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("app");
     assert_eq!(
         validate(&GitCli, f.entry.clone(), "HEAD", &f.dir, None).unwrap_err(),
-        "se requiere un SHA de commit"
+        format!(
+            "[regla:sha] se requiere un SHA de commit (7 a 40 dígitos hex); entrega con `--commit $(git -C {} rev-parse HEAD)`",
+            app.display()
+        )
     );
     assert_eq!(
         validate(&GitCli, f.entry.clone(), &f.base, &f.dir, None).unwrap_err(),
-        new_head
+        format!(
+            "[regla:head-nuevo] el commit entregado debe ser el HEAD nuevo del worktree (dado {}, HEAD {}); haz commit y entrega con `--commit {}`",
+            f.base, sha, sha
+        )
     );
 }
 
@@ -160,7 +179,6 @@ fn the_base_a_foreign_cwd_or_a_non_sha_is_refused_at_once() {
 // from it is still refused.
 #[test]
 fn a_retry_lane_delivers_a_new_head_over_the_rescued_commit() {
-    let nuevo_msg = "el commit entregado debe ser el HEAD nuevo del worktree";
     // Nuevo HEAD encima del rescatado: antes rechazado, ahora entrega.
     let f = fixture();
     let rescatado = commit(&f);
@@ -182,7 +200,10 @@ fn a_retry_lane_delivers_a_new_head_over_the_rescued_commit() {
     retry_base["retry_sha"] = json!(rescatado_g);
     assert_eq!(
         validate(&GitCli, retry_base, &g.base, &g.dir, None).unwrap_err(),
-        nuevo_msg
+        format!(
+            "[regla:head-nuevo] el commit entregado debe ser el HEAD nuevo del worktree (dado {}, HEAD {}); haz commit y entrega con `--commit {}`",
+            g.base, g.base, g.base
+        )
     );
     // HEAD que no desciende de `base` sigue rechazado en lane retry.
     let h = fixture();
@@ -193,9 +214,12 @@ fn a_retry_lane_delivers_a_new_head_over_the_rescued_commit() {
     let huerfano = git(&h.dir, &["rev-parse", "HEAD"]);
     let mut retry_huerfano = h.entry.clone();
     retry_huerfano["retry_sha"] = json!(h.base);
+    let corto_base: String = h.base.chars().take(12).collect();
     assert_eq!(
         validate(&GitCli, retry_huerfano, &huerfano, &h.dir, None).unwrap_err(),
-        "el commit entregado no desciende de la base del pedido"
+        format!(
+            "[regla:base] el commit entregado no desciende de la base {corto_base} del pedido; actualiza la rama sobre la base y entrega su HEAD nuevo"
+        )
     );
 }
 
@@ -242,7 +266,7 @@ fn the_worktree_marker_must_match_the_launch_record() {
     std::fs::write(&marker, datos.to_string()).unwrap();
     assert_eq!(
         live_entry(f.entry.clone()).unwrap_err(),
-        "metadata no coincide con el lanzamiento"
+        "[regla:pedido-vivo] metadata no coincide con el lanzamiento: trabaja en el worktree del pedido o pide a tu PM que lo relance"
     );
 }
 
@@ -271,7 +295,7 @@ fn a_launch_receipt_is_completed_the_same_commit_is_idempotent_and_another_refus
     );
     assert_eq!(
         prior(tmp.path(), "R-1", &"b".repeat(40)).unwrap_err(),
-        "el pedido ya tiene otro commit entregado"
+        "[regla:entrega-unica] el pedido ya tiene otro commit entregado (aaaaaaaaaaaa); para entregar un commit existente usa `entregar --pedido <vigente> --commit <sha>`"
     );
 }
 
@@ -352,7 +376,7 @@ fn prior_reads_the_native_receipt_when_the_retry_never_projected_the_file() {
     assert_eq!(sin_archivo["commit"], json!(sha));
     assert_eq!(
         prior(&root, "R-1", &"b".repeat(40)).unwrap_err(),
-        "el pedido ya tiene otro commit entregado"
+        "[regla:entrega-unica] el pedido ya tiene otro commit entregado (aaaaaaaaaaaa); para entregar un commit existente usa `entregar --pedido <vigente> --commit <sha>`"
     );
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::write(

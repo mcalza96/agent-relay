@@ -26,7 +26,20 @@ use crate::dev_worktree_entregar_pasos::{self as pasos, SUFIJO};
 use relay_core::json::texto;
 
 fn falla(motivo: &str) -> i32 {
-    eprintln!("error: {motivo}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
+    // ENTREGAR-UNA-VEZ: el trailer repite la regla, así `| tail` sigue
+    // mostrando la causa en vez de una línea genérica.
+    let regla = motivo.lines().find_map(|l| {
+        let inicio = l.find("[regla:")?;
+        let resto = &l[inicio + 7..];
+        let fin = resto.find(']')?;
+        Some(resto[..fin].to_string())
+    });
+    match regla {
+        Some(r) => eprintln!(
+            "error: {motivo}\nNo retires manualmente la entrega [regla:{r}]. Usa el inbox registrado y conserva el error completo (sin ocultarlo con tail)."
+        ),
+        None => eprintln!("error: {motivo}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR),
+    }
     2
 }
 
@@ -56,9 +69,9 @@ fn entregar(
                     root, id, commit, regate, revisar,
                 );
             }
-            return Err(e);
+            return Err(format!("[regla:pedido-vivo] {e}"));
         }
-        Err(e) => return Err(e),
+        Err(e) => return Err(format!("[regla:pedido-vivo] {e}")),
     };
     let project = PathBuf::from(texto(&entry, "project"));
     let dir = PathBuf::from(texto(&entry, "directory"));
@@ -72,6 +85,12 @@ fn entregar(
     if !errores.is_empty() {
         return Err(errores.join("\n"));
     }
+    // ENTREGAR-UNA-VEZ: un veredicto por commit. El árbol identifica el
+    // contenido (nunca el tiempo): un `--revisar` verde previo sobre el
+    // mismo árbol salta las reglas y va directo a encolar.
+    let tree = relay_engine::delivery_veredicto::arbol(&git, &project, &sha)
+        .map_err(|e| format!("[regla:veredicto] no se pudo leer el árbol del commit ({e})"))?;
+    let veredicto = !revisar && relay_engine::delivery_veredicto::vigente(root, id, &tree);
     // RETRY-TRAE-DEVOLUCION: entregar el mismo HEAD que una devolución
     // previa del ticket se rechaza nombrando esa devolución.
     let ticket_pedido = relay_engine::launch_check::ticket_of(
@@ -83,18 +102,20 @@ fn entregar(
     {
         return Err(rechazo);
     }
-    let rapidas = quick(&project, &dir)?;
-    if !rapidas.ok {
-        let detalle = rapidas.output.trim();
-        let fase = rapidas.phase.as_deref().unwrap_or("?");
-        if rapidas.timeout {
+    if !veredicto {
+        let rapidas = quick(&project, &dir)?;
+        if !rapidas.ok {
+            let detalle = rapidas.output.trim();
+            let fase = rapidas.phase.as_deref().unwrap_or("?");
+            if rapidas.timeout {
+                return Err(format!(
+                    "[regla:fase-rapida] entrega rechazada: fase rápida excedió el tope ({fase}):\n{detalle}; achica la fase o repite con la máquina libre. {SUFIJO}"
+                ));
+            }
             return Err(format!(
-                "entrega rechazada: fase rápida excedió el tope ({fase}):\n{detalle}. {SUFIJO}"
+                "[regla:fase-rapida] entrega rechazada: fase rápida en rojo ({fase}):\n{detalle}. {SUFIJO}"
             ));
         }
-        return Err(format!(
-            "entrega rechazada: fase rápida en rojo ({fase}):\n{detalle}. {SUFIJO}"
-        ));
     }
     let base = texto(&entry, "base").to_string();
     let dir_texto = texto(&entry, "directory").to_string();
@@ -103,7 +124,11 @@ fn entregar(
     } else {
         Path::new(&dir_texto)
     };
-    let reglas = reglas(&project, &base, &sha, Some(dir_ref))?;
+    let reglas = if veredicto {
+        Reglas::Pasa { avisos: Vec::new() }
+    } else {
+        reglas(&project, &base, &sha, Some(dir_ref))?
+    };
     let (reglas_avisos, es_roja_timeout, tope_txt, rechazo_txt, fallos_txt) = match &reglas {
         Reglas::Pasa { avisos } => (avisos.clone(), None, String::new(), None, Vec::new()),
         Reglas::Expiro { avisos, tope_s } => (
@@ -133,7 +158,7 @@ fn entregar(
             let tope = tope_txt;
             if revisar {
                 return Err(format!(
-                    "entrega no verificada: reglas excedieron el tope de {tope} s; \
+                    "[regla:gate-reglas] entrega no verificada: reglas excedieron el tope de {tope} s; \
                      repite la revisión. {SUFIJO}"
                 ));
             }
@@ -155,7 +180,7 @@ fn entregar(
                 "relay-cli",
             )?;
             println!(
-                "queued: rules timed out under load; the engine re-runs them and enqueues the gate on pass"
+                "queued: rules timed out under load [regla:gate-reglas]; the engine re-runs them and enqueues the gate on pass"
             );
             return Ok(recibo);
         }
@@ -171,6 +196,7 @@ fn entregar(
         return Err(refusal);
     }
     if revisar {
+        relay_engine::delivery_veredicto::guardar(root, id, &tree, &sha)?;
         return Ok(json!({"id": id, "sha": sha, "status": "listo-para-entregar"}));
     }
     pasos::remate_entrega(root, id, &entry, &sha, regate, &|puerta| {
