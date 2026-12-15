@@ -5,15 +5,26 @@
 //! group is still found, SIGTERMs everybody, then SIGKILLs whoever is still
 //! alive past the grace period. `descartar --detener`, the watcher's cut and
 //! `lanzar::terminar` share this one function.
+//!
+//! Portable contract, one owner: on unix this file uses `nix` (signals) and
+//! `ps`; on Windows it uses Job Objects (a kill-on-close job holds every
+//! detached child, so orphans die with the launcher) plus a ToolHelp ppid
+//! walk for trees started elsewhere. No caller knows which OS it runs on.
 
-#![forbid(unsafe_code)]
+#![cfg_attr(unix, forbid(unsafe_code))]
+// The only `unsafe` in the workspace lives in the `windows` module below
+// (raw OS calls have no safe wrapper); unix stays `forbid`, and no second
+// process module may grow elsewhere (see `primitivas_unicas`).
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use nix::sys::signal::{kill, Signal};
-use nix::unistd::Pid;
 use serde_json::Value;
+
+#[cfg(unix)]
+use nix::sys::signal::{kill, Signal};
+#[cfg(unix)]
+use nix::unistd::Pid;
 
 /// Grace between SIGTERM and SIGKILL: short, so a hung harness is reaped
 /// fast but a cooperative tree still dies cleanly.
@@ -23,9 +34,199 @@ const PASO: Duration = Duration::from_millis(50);
 /// Bound on the wait after SIGKILL: no caller hangs on an unreaped zombie.
 const LIMITE_KILL: Duration = Duration::from_secs(2);
 
+/// The Windows half of the contract: Job Objects, ToolHelp snapshots and
+/// console breaks. Every function here is best-effort like its unix twin
+/// (an unreadable table reads as an empty tree, a dead pid reads as dead).
+#[cfg(windows)]
+mod windows {
+    use std::collections::{HashMap, HashSet};
+
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, STILL_ACTIVE};
+    use windows_sys::Win32::System::Console::{GenerateConsoleCtrlEvent, CTRL_BREAK_EVENT};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JobObjectExtendedLimitInformation,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, TerminateProcess, CREATE_NEW_PROCESS_GROUP,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    };
+
+    /// Still running. A just-exited pid whose handle is gone reads as dead;
+    /// an inaccessible pid (another user, a protected process) also reads
+    /// as dead: the gate only watches its own children, never foreign ones.
+    pub(super) fn viva(pid: i32) -> bool {
+        let Ok(pid) = u32::try_from(pid) else {
+            return false;
+        };
+        if pid == 0 {
+            return false;
+        }
+        unsafe {
+            let proceso = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if proceso == 0 {
+                return false;
+            }
+            let mut codigo = 0u32;
+            let ok = GetExitCodeProcess(proceso, &mut codigo);
+            CloseHandle(proceso);
+            ok != 0 && codigo == STILL_ACTIVE
+        }
+    }
+
+    /// Live descendants of `raiz` from a ToolHelp snapshot (a ppid walk, so
+    /// a grandchild the harness moved elsewhere is still found). `raiz`
+    /// itself is not included. Best-effort: an unreadable snapshot reads as
+    /// an empty tree, like the unix `ps` miss.
+    pub(super) fn descendientes(raiz: i32) -> Vec<i32> {
+        let Ok(raiz) = u32::try_from(raiz) else {
+            return Vec::new();
+        };
+        if raiz == 0 {
+            return Vec::new();
+        }
+        let mut hijos: HashMap<u32, Vec<u32>> = HashMap::new();
+        unsafe {
+            let foto = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if foto == INVALID_HANDLE_VALUE {
+                return Vec::new();
+            }
+            let mut entrada: PROCESSENTRY32W = std::mem::zeroed();
+            entrada.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut ok = Process32FirstW(foto, &mut entrada);
+            while ok != 0 {
+                hijos
+                    .entry(entrada.th32ParentProcessID)
+                    .or_default()
+                    .push(entrada.th32ProcessID);
+                ok = Process32NextW(foto, &mut entrada);
+            }
+            CloseHandle(foto);
+        }
+        let mut vistos: HashSet<u32> = HashSet::from([raiz]);
+        let mut cola = vec![raiz];
+        let mut arbol = Vec::new();
+        while let Some(actual) = cola.pop() {
+            if let Some(mas) = hijos.get(&actual) {
+                for pid in mas {
+                    if vistos.insert(*pid) {
+                        arbol.push(*pid);
+                        cola.push(*pid);
+                    }
+                }
+            }
+        }
+        arbol
+            .into_iter()
+            .filter_map(|pid| i32::try_from(pid).ok())
+            .collect()
+    }
+
+    /// Soft end of one process: a console break to its group. Only reaches
+    /// processes the launcher detached itself (see [`super::detach`], which
+    /// makes the group id equal the child pid); anything else ignores it
+    /// and the hard kill below still applies. Never fails.
+    pub(super) fn ctrl_break(pid: i32) {
+        if pid <= 0 {
+            return;
+        }
+        if let Ok(grupo) = u32::try_from(pid) {
+            unsafe {
+                GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, grupo);
+            }
+        }
+    }
+
+    /// Hard end of one process. Never fails, never blocks.
+    pub(super) fn terminar(pid: i32) {
+        if pid <= 0 {
+            return;
+        }
+        if let Ok(pid) = u32::try_from(pid) {
+            unsafe {
+                let proceso = OpenProcess(PROCESS_TERMINATE, 0, pid);
+                if proceso == 0 {
+                    return;
+                }
+                TerminateProcess(proceso, 1);
+                CloseHandle(proceso);
+            }
+        }
+    }
+
+    /// Holds `hijo` in a kill-on-close job: anything still running when the
+    /// reaper thread exits dies with it, so no orphan survives the launcher.
+    /// `None` when the child cannot join a job (already jobbed): the caller
+    /// still reaps it, it just loses the orphan net.
+    pub(super) fn trabajo_para(hijo: &std::process::Child) -> Option<HANDLE> {
+        use std::os::windows::io::AsRawHandle;
+        unsafe {
+            let trabajo = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if trabajo == 0 {
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let fijado = SetInformationJobObject(
+                trabajo,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const std::ffi::c_void,
+                std::mem::size_of_val(&info) as u32,
+            );
+            let proceso = hijo.as_raw_handle() as HANDLE;
+            if fijado == 0 || AssignProcessToJobObject(trabajo, proceso) == 0 {
+                CloseHandle(trabajo);
+                return None;
+            }
+            Some(trabajo)
+        }
+    }
+
+    /// Releases the job after the child was reaped.
+    pub(super) fn cerrar_trabajo(trabajo: HANDLE) {
+        unsafe {
+            CloseHandle(trabajo);
+        }
+    }
+
+    pub(super) const GRUPO_NUEVO: u32 = CREATE_NEW_PROCESS_GROUP;
+}
+
+#[cfg(unix)]
 fn senal(pid: i32, sig: Signal) {
     if pid > 0 {
         let _ = kill(Pid::from_raw(pid), sig);
+    }
+}
+
+/// Soft end of one process: SIGTERM on unix, a console break to its group
+/// on Windows (best-effort there: only detached children hear it, the hard
+/// kill in [`terminar_arbol`] still applies). Never fails.
+pub fn senal_suave(pid: i32) {
+    #[cfg(unix)]
+    senal(pid, Signal::SIGTERM);
+    #[cfg(windows)]
+    windows::ctrl_break(pid);
+}
+
+/// Detaches `cmd` so the launcher's own group kill never reaches the child:
+/// its own process group on unix, a new console group (plus a kill-on-close
+/// job in [`soltar`]) on Windows. Every detached spawn goes through here.
+pub fn detach(cmd: &mut std::process::Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(windows::GRUPO_NUEVO);
     }
 }
 
@@ -38,13 +239,20 @@ fn senal(pid: i32, sig: Signal) {
 /// it just belongs to another user); any other error means dead.
 #[must_use]
 pub fn viva(pid: i32) -> bool {
-    if pid <= 0 {
-        return false;
+    #[cfg(unix)]
+    {
+        if pid <= 0 {
+            return false;
+        }
+        match kill(Pid::from_raw(pid), None) {
+            Ok(()) => true,
+            Err(nix::errno::Errno::EPERM) => true,
+            Err(_) => false,
+        }
     }
-    match kill(Pid::from_raw(pid), None) {
-        Ok(()) => true,
-        Err(nix::errno::Errno::EPERM) => true,
-        Err(_) => false,
+    #[cfg(windows)]
+    {
+        windows::viva(pid)
     }
 }
 
@@ -104,12 +312,25 @@ pub fn duenos(fila: &Value) -> Duenos {
     }
 }
 
-/// Live descendants of `raiz` from the process table (a ppid walk, so a
-/// grandchild the harness moved to another process group is still found).
-/// `raiz` itself is not included. Best-effort: an unreadable table reads as
-/// an empty tree, like the gate runner's sweep.
+/// Live descendants of `raiz` (a ppid walk, so a grandchild the harness
+/// moved elsewhere is still found). `raiz` itself is not included.
+/// Best-effort: an unreadable table reads as an empty tree, like the gate
+/// runner's sweep.
 #[must_use]
 pub fn descendientes(raiz: i32) -> Vec<i32> {
+    #[cfg(windows)]
+    {
+        return windows::descendientes(raiz);
+    }
+    #[cfg(unix)]
+    {
+        return descendientes_unix(raiz);
+    }
+}
+
+/// The unix walk, from the `ps` process table.
+#[cfg(unix)]
+fn descendientes_unix(raiz: i32) -> Vec<i32> {
     if raiz <= 0 {
         return Vec::new();
     }
@@ -149,18 +370,20 @@ pub fn descendientes(raiz: i32) -> Vec<i32> {
     arbol
 }
 
-/// Ends the whole tree: SIGTERM to every descendant and the root, then
-/// SIGKILL to whoever is still alive past [`GRACIA`]. A fresh scan each
-/// round covers children spawned after the first signal. Never fails and
-/// never blocks past the grace plus [`LIMITE_KILL`].
+/// Ends the whole tree: a soft signal to every descendant and the root,
+/// then the hard kill to whoever is still alive past [`GRACIA`]. A fresh
+/// scan each round covers children spawned after the first signal. Never
+/// fails and never blocks past the grace plus [`LIMITE_KILL`].
+/// Soft is SIGTERM / hard is SIGKILL on unix; soft is a console break /
+/// hard is `TerminateProcess` on Windows.
 pub fn terminar_arbol(raiz: i32) {
     if raiz <= 0 {
         return;
     }
     for pid in descendientes(raiz) {
-        senal(pid, Signal::SIGTERM);
+        suave(pid);
     }
-    senal(raiz, Signal::SIGTERM);
+    suave(raiz);
     let termino = Instant::now() + GRACIA;
     loop {
         std::thread::sleep(PASO);
@@ -176,7 +399,7 @@ pub fn terminar_arbol(raiz: i32) {
         }
         if Instant::now() >= termino {
             for pid in &vivos {
-                senal(*pid, Signal::SIGKILL);
+                fuerte(*pid);
             }
             let fin = Instant::now() + LIMITE_KILL;
             loop {
@@ -190,9 +413,33 @@ pub fn terminar_arbol(raiz: i32) {
             }
         }
         for pid in &vivos {
-            senal(*pid, Signal::SIGTERM);
+            suave(*pid);
         }
     }
+}
+
+/// Soft signal of [`terminar_arbol`]: SIGTERM on unix, console break on Windows.
+#[cfg(unix)]
+fn suave(pid: i32) {
+    senal(pid, Signal::SIGTERM);
+}
+
+/// Soft signal of [`terminar_arbol`] on Windows.
+#[cfg(windows)]
+fn suave(pid: i32) {
+    windows::ctrl_break(pid);
+}
+
+/// Hard kill of [`terminar_arbol`]: SIGKILL on unix, `TerminateProcess` on Windows.
+#[cfg(unix)]
+fn fuerte(pid: i32) {
+    senal(pid, Signal::SIGKILL);
+}
+
+/// Hard kill of [`terminar_arbol`] on Windows.
+#[cfg(windows)]
+fn fuerte(pid: i32) {
+    windows::terminar(pid);
 }
 
 /// Detached child launch without zombies (MOTOR-EFICIENTE): hands the
@@ -204,15 +451,25 @@ use std::process::Command;
 
 /// Spawns `cmd` detached and returns the child pid.
 ///
-/// A thread takes the [`Child`](std::process::Child) and waits for it, so
-/// a finished child never lingers as a zombie. The caller keeps owning the
-/// launch policy (stdio, process group, environment); this only owns the
-/// wait.
+/// Detaches through [`detach`] first (own group on unix, new console group
+/// on Windows), so the caller no longer sets that up itself. On Windows the
+/// child also joins a kill-on-close job held by the reaper thread, so
+/// orphans die with the launcher. A thread takes the
+/// [`Child`](std::process::Child) and waits for it, so a finished child
+/// never lingers as a zombie. The caller keeps owning stdio and the
+/// environment; this owns detachment, the job and the wait.
 pub fn soltar(cmd: &mut Command) -> io::Result<u32> {
+    detach(cmd);
     let mut hijo = cmd.spawn()?;
     let pid = hijo.id();
+    #[cfg(windows)]
+    let trabajo = windows::trabajo_para(&hijo);
     std::thread::spawn(move || {
         let _ = hijo.wait();
+        #[cfg(windows)]
+        if let Some(trabajo) = trabajo {
+            windows::cerrar_trabajo(trabajo);
+        }
     });
     Ok(pid)
 }
@@ -226,6 +483,7 @@ mod tests {
 
     /// Whether `pid` still exists (`kill -0` semantics through the `kill`
     /// binary, so this needs no extra dependency).
+    #[cfg(unix)]
     fn vivo(pid: u32) -> bool {
         Command::new("kill")
             .args(["-0", &pid.to_string()])
@@ -237,6 +495,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn reaps_the_finished_child() {
         let mut cmd = Command::new("/bin/sh");
         cmd.args(["-c", "exit 0"])
@@ -273,12 +532,14 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn pid_1_is_alive() {
         // launchd/init belongs to another user: EPERM still proves existence.
         assert!(viva(1));
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_pid_that_just_exited_is_dead() {
         let mut hijo = Command::new("/bin/sh")
             .args(["-c", "exit 0"])
@@ -305,6 +566,38 @@ mod tests {
             soltar(&mut cmd).is_err(),
             "a missing binary is an error, not a pid"
         );
+    }
+
+    /// The Windows tree: launch a parent with a grandchild, watch it alive,
+    /// kill the whole tree, watch it gone. Only compiled on Windows (the
+    /// macOS suite covers the unix walk above).
+    #[test]
+    #[cfg(windows)]
+    fn arbol_windows_se_lanza_consulta_y_mata() {
+        use super::{descendientes, terminar_arbol};
+        // A parent `ping` plus a grandchild `cmd /c ping`: a bare child
+        // kill would orphan the grandchild, the tree kill must not.
+        let mut cmd = Command::new("cmd");
+        cmd.args([
+            "/C",
+            "start /b cmd /c \"ping -n 120 127.0.0.1>nul\" & ping -n 120 127.0.0.1>nul",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+        let pid = soltar(&mut cmd).expect("spawn cmd tree");
+        let raiz = i32::try_from(pid).expect("child pid fits i32");
+        assert!(viva(raiz), "the launched tree reads alive");
+        let _ = descendientes(raiz);
+        terminar_arbol(raiz);
+        let tope = Instant::now() + Duration::from_secs(10);
+        while viva(raiz) {
+            assert!(
+                Instant::now() < tope,
+                "tree root {raiz} still alive 10s after the tree kill"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     #[test]
