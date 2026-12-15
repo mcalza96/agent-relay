@@ -70,7 +70,6 @@ pub mod prefirma;
 pub mod prefirma_aplicar;
 pub mod preview_espera;
 pub mod proyeccion;
-pub mod ranuras;
 pub mod reacciones;
 pub(crate) mod receipt_base;
 pub mod reconciliar;

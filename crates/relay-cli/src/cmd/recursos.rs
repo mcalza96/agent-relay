@@ -272,7 +272,7 @@ pub fn run(args: &[String]) -> i32 {
 /// the shim's entry. A heavy call takes a machine slot, runs the program and
 /// keeps the slot until it exits; anything else runs straight through.
 fn slot(args: &[String]) -> i32 {
-    use relay_engine::ranuras;
+    use relay_gate::ranuras;
     let Some(sep) = args.iter().position(|a| a == "--") else {
         eprintln!("uso: relay recursos slot <prefijos> -- <programa> [args…]");
         return 2;
