@@ -11,11 +11,13 @@
 //! detached child, so orphans die with the launcher) plus a ToolHelp ppid
 //! walk for trees started elsewhere. No caller knows which OS it runs on.
 
-#![cfg_attr(unix, forbid(unsafe_code))]
+#![deny(unsafe_code)]
 // The only `unsafe` in the workspace lives in the `windows` module below
-// (raw OS calls have no safe wrapper); unix stays `forbid`, and no second
-// process module may grow elsewhere (see `primitivas_unicas`).
+// (raw OS calls have no safe wrapper, explicitly allowed there); unix has
+// no `unsafe` at all, and no second process module may grow elsewhere
+// (see `primitivas_unicas`).
 
+#[cfg(unix)]
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -37,7 +39,11 @@ const LIMITE_KILL: Duration = Duration::from_secs(2);
 /// The Windows half of the contract: Job Objects, ToolHelp snapshots and
 /// console breaks. Every function here is best-effort like its unix twin
 /// (an unreadable table reads as an empty tree, a dead pid reads as dead).
+/// The only `unsafe` in the workspace lives here (raw OS calls have no safe
+/// wrapper); no second process module may grow elsewhere (see
+/// `primitivas_unicas`).
 #[cfg(windows)]
+#[allow(unsafe_code)]
 mod windows {
     use std::collections::{HashMap, HashSet};
 
@@ -69,13 +75,13 @@ mod windows {
         }
         unsafe {
             let proceso = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if proceso == 0 {
+            if proceso.is_null() {
                 return false;
             }
             let mut codigo = 0u32;
             let ok = GetExitCodeProcess(proceso, &mut codigo);
             CloseHandle(proceso);
-            ok != 0 && codigo == STILL_ACTIVE
+            ok != 0 && codigo == STILL_ACTIVE as u32
         }
     }
 
@@ -150,7 +156,7 @@ mod windows {
         if let Ok(pid) = u32::try_from(pid) {
             unsafe {
                 let proceso = OpenProcess(PROCESS_TERMINATE, 0, pid);
-                if proceso == 0 {
+                if proceso.is_null() {
                     return;
                 }
                 TerminateProcess(proceso, 1);
@@ -167,7 +173,7 @@ mod windows {
         use std::os::windows::io::AsRawHandle;
         unsafe {
             let trabajo = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if trabajo == 0 {
+            if trabajo.is_null() {
                 return None;
             }
             let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
@@ -459,16 +465,20 @@ use std::process::Command;
 /// never lingers as a zombie. The caller keeps owning stdio and the
 /// environment; this owns detachment, the job and the wait.
 pub fn soltar(cmd: &mut Command) -> io::Result<u32> {
+    #[cfg(windows)]
+    use windows_sys::Win32::Foundation::HANDLE;
     detach(cmd);
     let mut hijo = cmd.spawn()?;
     let pid = hijo.id();
+    // A raw handle is not `Send`; cross the thread boundary as an address
+    // and cast back when the reaped child releases its job.
     #[cfg(windows)]
-    let trabajo = windows::trabajo_para(&hijo);
+    let trabajo = windows::trabajo_para(&hijo).map(|h| h as usize);
     std::thread::spawn(move || {
         let _ = hijo.wait();
         #[cfg(windows)]
         if let Some(trabajo) = trabajo {
-            windows::cerrar_trabajo(trabajo);
+            windows::cerrar_trabajo(trabajo as HANDLE);
         }
     });
     Ok(pid)
