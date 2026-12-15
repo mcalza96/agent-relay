@@ -1,0 +1,194 @@
+//! GATE-PASO backstop: every motor pass re-wakes the gate drainer of each
+//! gestion with queued rows, so a dead, hung or slow child never stalls the
+//! queue with no bound. An empty queue wakes nothing and spawns no process.
+//!
+//! Criteria:
+//! - a gestion with an `encolado` row wakes the drainer on the pass;
+//! - a gestion with no queue (or no `encolado` row) spawns no process;
+//! - the wake is the same detached `gate_cola paso <gestion>` the enqueue
+//!   path uses: the pass never waits for the child.
+
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use serde_json::Map;
+
+use relay_engine::legacy_pass::ChildRunner;
+use relay_engine::motor_real::PasoMotor;
+use relay_engine::reconciliar::Paso;
+use relay_gate::cola::Nuevo;
+use relay_gate::cola_io;
+
+fn nuevo(ticket: &str) -> Nuevo {
+    Nuevo {
+        proyecto: "/p/app".to_string(),
+        nombre: "app".to_string(),
+        sha: Some("aaa".to_string()),
+        tipo: "entrega".to_string(),
+        head: None,
+        pr: None,
+        ticket: Some(ticket.to_string()),
+        clase: Some("mejora".to_string()),
+        quien: Some("PM-x".to_string()),
+        etapa: Some("entrega".to_string()),
+        extra: Map::new(),
+        ahora_ts: 1_700_000_000.0,
+        ahora_iso: "2024-01-01T00:00:00+00:00".to_string(),
+    }
+}
+
+/// The backstop wakes a gestion that holds a queued row.
+#[test]
+fn backstop_wakes_a_gestion_with_queued_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    cola_io::enqueue(dir.path(), nuevo("T-1"), "t").unwrap();
+    let llamadas = Cell::new(0);
+    relay_engine::gate_respaldo::pasar_con(dir.path(), &|_| {
+        llamadas.set(llamadas.get() + 1);
+    });
+    assert_eq!(llamadas.get(), 1, "one wake per pass with queued rows");
+}
+
+/// The backstop spawns nothing for an empty queue.
+#[test]
+fn backstop_ignores_an_empty_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let llamadas = Cell::new(0);
+    relay_engine::gate_respaldo::pasar_con(dir.path(), &|_| {
+        llamadas.set(llamadas.get() + 1);
+    });
+    assert_eq!(llamadas.get(), 0, "no wake without queued rows");
+}
+
+/// Running rows alone do not wake: their finish already wakes the drainer.
+#[test]
+fn backstop_ignores_a_queue_without_queued_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    cola_io::enqueue(dir.path(), nuevo("T-1"), "t").unwrap();
+    let mut filas = cola_io::leer(dir.path()).unwrap();
+    filas[0].estado = "corriendo".to_string();
+    cola_io::escribir(dir.path(), &filas).unwrap();
+    let llamadas = Cell::new(0);
+    relay_engine::gate_respaldo::pasar_con(dir.path(), &|_| {
+        llamadas.set(llamadas.get() + 1);
+    });
+    assert_eq!(llamadas.get(), 0, "no wake without queued rows");
+}
+
+/// Child runner that never runs: the pass under test launches nothing.
+struct RunnerOk;
+
+impl ChildRunner for RunnerOk {
+    fn run_pass(
+        &mut self,
+        _argv: &[String],
+        _timeout_secs: u64,
+    ) -> Result<relay_engine::legacy_pass::ChildOutcome, String> {
+        Ok(relay_engine::legacy_pass::ChildOutcome {
+            code: 0,
+            output: String::new(),
+            timed_out: false,
+        })
+    }
+}
+
+const AHORA: f64 = 1_765_000_000.0;
+
+/// Scratch motor world: a repo with the motor on, its gestion and inbox.
+struct Mundo {
+    _tmp: tempfile::TempDir,
+    repo: PathBuf,
+    gestion: PathBuf,
+    inbox: PathBuf,
+    relay: PathBuf,
+    marcador: PathBuf,
+}
+
+impl Mundo {
+    fn nuevo() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let repo = base.join("repo");
+        let gestion = base.join("gestion");
+        let inbox = gestion.join("inbox");
+        std::fs::create_dir_all(&inbox).unwrap();
+        std::fs::create_dir_all(repo.join(".agent-relay")).unwrap();
+        std::fs::write(repo.join(".agent-relay").join("proyecto.toml"), "motor = true\n").unwrap();
+        // Fake `relay`: records its argv, so the test sees the wake
+        // without running a real gate child.
+        let relay = base.join("relay-falso");
+        std::fs::write(&relay, "#!/bin/sh\necho \"$@\" >> \"$0.marker\"\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permisos = std::fs::metadata(&relay).unwrap().permissions();
+            permisos.set_mode(0o755);
+            std::fs::set_permissions(&relay, permisos).unwrap();
+        }
+        let marcador = PathBuf::from(format!("{}.marker", relay.display()));
+        Mundo {
+            _tmp: tmp,
+            repo,
+            gestion,
+            inbox,
+            relay,
+            marcador,
+        }
+    }
+
+    fn pasar(&self) {
+        let mut runner = RunnerOk;
+        let mut paso = PasoMotor {
+            runner: &mut runner,
+            relay: self.relay.clone(),
+            listadas: None,
+        };
+        paso.pasar(&self.inbox, &self.repo.to_string_lossy(), AHORA, "2026-12-10T00:00:00Z");
+    }
+
+    fn espero_marcador(&self) -> String {
+        let tope = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Ok(texto) = std::fs::read_to_string(&self.marcador) {
+                if !texto.is_empty() {
+                    return texto;
+                }
+            }
+            assert!(Instant::now() < tope, "the pass never woke the drainer");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// A queue with enqueued rows and no wakeup starts on the next motor pass:
+/// the pass runs the same detached `gate_cola paso <gestion>`.
+#[test]
+fn motor_pass_starts_a_queued_row_with_no_wakeup() {
+    let mundo = Mundo::nuevo();
+    cola_io::enqueue(&mundo.gestion, nuevo("T-1"), "t").unwrap();
+    mundo.pasar();
+    let texto = mundo.espero_marcador();
+    assert!(
+        texto.contains(&format!("gate_cola paso {}", mundo.gestion.display())),
+        "the pass wakes the drainer of the gestion: {texto:?}"
+    );
+}
+
+/// An empty queue spawns no process on the motor pass.
+#[test]
+fn motor_pass_spawns_no_process_for_an_empty_queue() {
+    let mundo = Mundo::nuevo();
+    mundo.pasar();
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(
+        !mundo.marcador.is_file(),
+        "no wake means no child on an empty queue"
+    );
+    assert!(
+        !mundo.gestion.join(".sesiones").join("gate-paso.log").is_file(),
+        "no wake attempt is even logged on an empty queue"
+    );
+}

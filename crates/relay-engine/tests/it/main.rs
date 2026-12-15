@@ -39,6 +39,7 @@ mod fuente_unica_r3;
 mod fuente_unica_r5;
 mod fuente_unica_r6;
 mod fuente_unica_s6;
+mod gate_respaldo;
 mod lanzables;
 mod lanzador;
 mod lanzador_arbol;
