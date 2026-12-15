@@ -807,6 +807,7 @@ dependencies = [
  "insta",
  "relay-config",
  "relay-core",
+ "relay-gate",
  "relay-git",
  "serde_json",
  "sha2",
