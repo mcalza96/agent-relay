@@ -315,6 +315,12 @@ fn slot(args: &[String]) -> i32 {
                 }
                 Some(r)
             }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
+                // The launcher died while waiting: abandon instead of running
+                // the heavy command without it (SKILL-INSTALA-SIN-COLA).
+                eprintln!("relay: sin lanzador; se abandona la espera de ranura");
+                return 1;
+            }
             Err(e) => {
                 eprintln!("relay: sin ranura ({e}); corre sin esperar");
                 None

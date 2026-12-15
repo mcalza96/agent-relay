@@ -272,15 +272,21 @@ fn slot_home(env: &BTreeMap<String, String>, extra: &BTreeMap<String, String>) -
 /// longer than one probe is recorded in `output` with the same marker the
 /// shims print, so the gate log shows the wait once, before phase 1, and
 /// the slot accounting keeps counting it.
+///
+/// An abandoned wait (the launcher died, `Interrupted`) is fatal: the
+/// orphaned gate dies instead of running the phases without its launcher
+/// (SKILL-INSTALA-SIN-COLA).
 fn hold_gate_slot(
     env: &BTreeMap<String, String>,
     extra: &BTreeMap<String, String>,
     output: &mut String,
-) -> Option<crate::ranuras::Ranura> {
+) -> Result<Option<crate::ranuras::Ranura>, Error> {
     if reuses_ancestor_slot(env, extra) {
-        return None;
+        return Ok(None);
     }
-    let home = slot_home(env, extra)?;
+    let Some(home) = slot_home(env, extra) else {
+        return Ok(None);
+    };
     let dir = crate::ranuras::dir_ranuras(&home);
     let limit = crate::ranuras::limite_maquina(&home);
     let start = std::time::Instant::now();
@@ -303,13 +309,17 @@ fn hold_gate_slot(
                     start.elapsed().as_secs_f64()
                 ));
             }
-            Some(slot)
+            Ok(Some(slot))
         }
+        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Err(Error::Io {
+            path: dir.to_string_lossy().into_owned(),
+            reason: "slot wait abandoned: launcher gone".to_string(),
+        }),
         Err(e) => {
             // Fail open like the shim: without a slot the phases fall back
             // to one slot each instead of red-ing the gate.
             output.push_str(&format!("relay: sin ranura ({e}); corre sin esperar\n"));
-            None
+            Ok(None)
         }
     }
 }
@@ -347,7 +357,7 @@ pub fn run_phases(
     let held = if phases.is_empty() {
         None
     } else {
-        hold_gate_slot(env, extra, &mut output)
+        hold_gate_slot(env, extra, &mut output)?
     };
     if held.is_some() || reuses_ancestor_slot(env, extra) {
         extra_gate.insert(crate::ranuras::HELD_ENV.to_string(), "1".to_string());
