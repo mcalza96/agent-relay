@@ -4,7 +4,6 @@
 //! exits. Without gestiones it steps every registered, unpaused one.
 #![forbid(unsafe_code)]
 
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -28,8 +27,8 @@ fn gestiones(casa: &Path) -> Vec<PathBuf> {
     vistas
 }
 
-/// Spawns `gate_cola ejecutar <gestion> <id>` from this same binary, in its
-/// own process group, stderr to the row's log.
+/// Spawns `gate_cola ejecutar <gestion> <id>` from this same binary,
+/// detached (its own group on unix), stderr to the row's log.
 struct Hijo {
     relay: PathBuf,
 }
@@ -45,7 +44,8 @@ impl Lanzador for Hijo {
             .append(true)
             .open(&ruta)
             .map_err(|e| e.to_string())?;
-        let hijo = std::process::Command::new(&self.relay)
+        let mut mando = std::process::Command::new(&self.relay);
+        mando
             .arg("gate_cola")
             .arg("ejecutar")
             .arg(gestion)
@@ -59,11 +59,8 @@ impl Lanzador for Hijo {
             .current_dir(gestion)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(log)
-            .process_group(0)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        Ok(hijo.id())
+            .stderr(log);
+        relay_core::proceso::soltar(&mut mando).map_err(|e| e.to_string())
     }
 }
 
