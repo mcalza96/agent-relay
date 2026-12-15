@@ -85,7 +85,12 @@ pub fn recibos_de(root: &Path) -> Vec<(String, Value)> {
 }
 
 /// Ticket state from the `STATUS.md` scan (`_estado_ticket`); `None` unreadable.
+///
+/// Rows come normalized from [`crate::proyeccion::status::ticket_rows`]:
+/// the `Estado` column is already in cell 3 whatever each board's column
+/// order is. Short headerless rows keep it last (legacy fallback).
 pub fn estado_ticket(ticket: &str, root: &Path) -> Option<String> {
+    use crate::proyeccion::status::{ticket_rows, STATE_CELL};
     let base = std::path::absolute(root)
         .unwrap_or_else(|_| root.to_path_buf())
         .parent()
@@ -102,57 +107,28 @@ pub fn estado_ticket(ticket: &str, root: &Path) -> Option<String> {
     patrones.sort();
     for ruta in patrones {
         let texto = std::fs::read_to_string(&ruta).unwrap_or_default();
-        // The `Estado` column moves per board (`Linea|PM|Fase|Lane|Estado`
-        // keeps it last): the header says where it is, like `filas_status`.
-        // Without a header the legacy cell 3 stays as the fallback.
-        let mut estado_en: Option<usize> = None;
-        for linea in texto.lines() {
-            let celdas: Vec<&str> = linea.split('|').collect();
-            if let Some(i) = celdas.iter().position(|c| {
-                c.trim()
-                    .trim_matches(|ch| ch == '*' || ch == ' ')
-                    .eq_ignore_ascii_case("estado")
-            }) {
-                estado_en = Some(i);
+        for (id, celdas) in ticket_rows(&texto) {
+            if id != ticket {
                 continue;
             }
-            if !contiene_palabra(linea, ticket) {
+            let celda = if celdas.len() <= STATE_CELL {
+                celdas.last().map(String::as_str).unwrap_or("")
+            } else {
+                celdas.get(STATE_CELL).map(String::as_str).unwrap_or("")
+            };
+            let celda = celda.trim();
+            if celda.is_empty() {
                 continue;
             }
-            let i = estado_en.unwrap_or(3);
-            if let Some(estado) = celdas.get(i).map(|c| c.trim()).filter(|c| !c.is_empty()) {
-                let primero: String = estado
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
-                    .to_lowercase();
-                return Some(primero);
-            }
+            let primero: String = celda
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_lowercase();
+            return Some(primero);
         }
     }
     None
-}
-
-/// Word-boundary match, like Python's `\b{ticket}\b` over the line.
-fn contiene_palabra(linea: &str, ticket: &str) -> bool {
-    let mut desde = 0;
-    while let Some(pos) = linea[desde..].find(ticket) {
-        let ini = desde + pos;
-        let fin = ini + ticket.len();
-        let antes = linea[..ini]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !relay_core::texto::es_palabra(c));
-        let despues = linea[fin..]
-            .chars()
-            .next()
-            .is_none_or(|c| !relay_core::texto::es_palabra(c));
-        if antes && despues {
-            return true;
-        }
-        desde = fin;
-    }
-    false
 }
 
 /// PR evidence, one query per PR per pass via `memo` (`red = false`: local).
