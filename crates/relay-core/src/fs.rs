@@ -67,7 +67,7 @@ pub fn espacio_libre_gb(ruta: &Path) -> f64 {
 }
 
 /// The unix half of [`espacio_libre_gb`]: `f_bavail` blocks times the
-/// fragment size, exactly the old `nix::statvfs` formula.
+/// fragment size, exactly the old `statvfs` formula.
 #[cfg(unix)]
 #[allow(unsafe_code)]
 fn espacio_libre_gb_unix(ruta: &Path) -> f64 {

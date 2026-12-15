@@ -54,7 +54,10 @@ pub fn evento_lanzar(root: &Path) {
         log: Some(&log),
         candado: Some(&candado),
     };
-    let mut criador = CriadorReal { env: &env, cwd: root };
+    let mut criador = CriadorReal {
+        env: &env,
+        cwd: root,
+    };
     let _ = asegurar(&e, relay_core::entorno::epoch_now(), &mut criador);
 }
 
