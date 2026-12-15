@@ -115,7 +115,9 @@ fn sanitize_drops_build_script_state_and_keeps_other_artifacts() {
         "the dependents recompile"
     );
     assert!(
-        target.join("debug/build/other/cc33/fingerprint/lib-other").is_file(),
+        target
+            .join("debug/build/other/cc33/fingerprint/lib-other")
+            .is_file(),
         "a script-less package stays warm"
     );
     assert!(
@@ -213,8 +215,8 @@ fn recycled_broken() -> (tempfile::TempDir, tempfile::TempDir, PathBuf) {
     std::fs::write(a.path().join("Cargo.toml"), FIXTURE_MANIFEST).unwrap();
     std::fs::write(a.path().join("build.rs"), FIXTURE_BUILD).unwrap();
     std::fs::write(a.path().join("src/main.rs"), FIXTURE_MAIN).unwrap();
-    let (ok, salida) = cargo(a.path(), &["build"]);
-    assert!(ok, "the fixture builds at A: {salida}");
+    let (ok, output) = cargo(a.path(), &["build"]);
+    assert!(ok, "the fixture builds at A: {output}");
 
     let b = tempfile::tempdir().unwrap();
     cp_rec(a.path(), b.path());
@@ -284,11 +286,11 @@ fn glob_outs(target: &Path) -> Vec<PathBuf> {
 #[test]
 fn recycled_target_without_sanitize_fails_with_missing_bindgen() {
     let (_a, _b, dir) = recycled_broken();
-    let (ok, salida) = cargo(&dir, &["build"]);
-    assert!(!ok, "the stale build-script state must fail, got: {salida}");
+    let (ok, output) = cargo(&dir, &["build"]);
+    assert!(!ok, "the stale build-script state must fail, got: {output}");
     assert!(
-        salida.contains("couldn't find file") && salida.contains("out/bindgen.rs"),
-        "the incident signature, got: {salida}"
+        output.contains("couldn't find file") && output.contains("out/bindgen.rs"),
+        "the incident signature, got: {output}"
     );
 }
 
@@ -297,17 +299,17 @@ fn recycled_target_without_sanitize_fails_with_missing_bindgen() {
 #[test]
 fn sanitized_recycled_target_builds_and_passes_clippy() {
     let (_a, _b, dir) = recycled_broken();
-    let inicio = Instant::now();
+    let started = Instant::now();
     let removed = sanitize_recycled_target(&dir.join("target"));
     assert!(!removed.is_empty(), "something foreign was dropped");
-    let (ok, salida) = cargo(&dir, &["build"]);
-    assert!(ok, "the sanitized target rebuilds: {salida}");
-    let (ok, salida) = cargo(&dir, &["clippy", "--all-targets", "--", "-D", "warnings"]);
-    assert!(ok, "clippy passes without the bindgen error: {salida}");
-    let (ok, salida) = cargo(&dir, &["run", "-q"]);
-    assert!(ok && salida.contains("X=1"), "the binary runs: {salida}");
+    let (ok, output) = cargo(&dir, &["build"]);
+    assert!(ok, "the sanitized target rebuilds: {output}");
+    let (ok, output) = cargo(&dir, &["clippy", "--all-targets", "--", "-D", "warnings"]);
+    assert!(ok, "clippy passes without the bindgen error: {output}");
+    let (ok, output) = cargo(&dir, &["run", "-q"]);
+    assert!(ok && output.contains("X=1"), "the binary runs: {output}");
     eprintln!(
         "recycled+sanitized build+clippy+run: {:.1}s",
-        inicio.elapsed().as_secs_f64()
+        started.elapsed().as_secs_f64()
     );
 }

@@ -312,12 +312,12 @@ fn store(project: &Path, tree: &Path, keys: &[String]) -> Option<(PathBuf, PathB
 /// unit's marker (`run-build-script-*`). Only units cargo would trust need
 /// sanitizing; a unit without fingerprints rebuilds on its own.
 fn is_build_unit(unit: &Path) -> bool {
-    let Ok(entradas) = std::fs::read_dir(unit.join("fingerprint")) else {
+    let Ok(entries) = std::fs::read_dir(unit.join("fingerprint")) else {
         return false;
     };
-    entradas.flatten().any(|e| {
-        let nombre = e.file_name().to_string_lossy().into_owned();
-        nombre.starts_with("run-build-script") || nombre.starts_with("run_custom_build_script")
+    entries.flatten().any(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        name.starts_with("run-build-script") || name.starts_with("run_custom_build_script")
     })
 }
 
@@ -338,37 +338,37 @@ fn remove_any(path: &Path) -> Option<PathBuf> {
 /// script re-runs and its dependents recompile. rlibs and script-less
 /// packages stay warm.
 fn sanitize_new_layout(build: &Path, removed: &mut Vec<PathBuf>) {
-    let Ok(paquetes) = std::fs::read_dir(build) else {
+    let Ok(packages) = std::fs::read_dir(build) else {
         return;
     };
-    for paquete in paquetes.flatten() {
-        let paquete = paquete.path();
-        if !paquete.is_dir() {
+    for package in packages.flatten() {
+        let package = package.path();
+        if !package.is_dir() {
             continue;
         }
-        let Ok(unidades) = std::fs::read_dir(&paquete) else {
+        let Ok(units) = std::fs::read_dir(&package) else {
             continue;
         };
-        let unidades: Vec<PathBuf> = unidades
+        let units: Vec<PathBuf> = units
             .flatten()
             .map(|e| e.path())
             .filter(|p| p.is_dir())
             .collect();
-        if !unidades.iter().any(|u| is_build_unit(u)) {
+        if !units.iter().any(|u| is_build_unit(u)) {
             continue;
         }
-        for unidad in &unidades {
-            if is_build_unit(unidad) {
-                let salida = unidad.join("out");
-                if salida.exists() {
-                    removed.extend(remove_any(&salida));
+        for unit in &units {
+            if is_build_unit(unit) {
+                let out = unit.join("out");
+                if out.exists() {
+                    removed.extend(remove_any(&out));
                 }
             }
-            let huellas = unidad.join("fingerprint");
-            let Ok(ficheros) = std::fs::read_dir(&huellas) else {
+            let fingerprints = unit.join("fingerprint");
+            let Ok(files) = std::fs::read_dir(&fingerprints) else {
                 continue;
             };
-            for f in ficheros.flatten() {
+            for f in files.flatten() {
                 if f.path().is_file() {
                     removed.extend(remove_any(&f.path()));
                 }
@@ -380,13 +380,13 @@ fn sanitize_new_layout(build: &Path, removed: &mut Vec<PathBuf>) {
 /// Current (`<pkg>/<unit>/fingerprint`) or legacy (flat `build/<pkg>-<hash>`
 /// plus `<profile>/.fingerprint`) cargo layout under `build`.
 fn is_new_layout(build: &Path) -> bool {
-    let Ok(paquetes) = std::fs::read_dir(build) else {
+    let Ok(packages) = std::fs::read_dir(build) else {
         return false;
     };
-    paquetes.flatten().any(|paquete| {
-        std::fs::read_dir(paquete.path())
-            .map(|unidades| {
-                unidades
+    packages.flatten().any(|package| {
+        std::fs::read_dir(package.path())
+            .map(|units| {
+                units
                     .flatten()
                     .any(|u| u.path().join("fingerprint").is_dir())
             })
@@ -401,19 +401,19 @@ fn sanitize_legacy_layout(profile: &Path, build: &Path, removed: &mut Vec<PathBu
     if build.is_dir() {
         removed.extend(remove_any(build));
     }
-    let Ok(unidades) = std::fs::read_dir(profile.join(".fingerprint")) else {
+    let Ok(units) = std::fs::read_dir(profile.join(".fingerprint")) else {
         return;
     };
-    for unidad in unidades.flatten() {
-        let Ok(ficheros) = std::fs::read_dir(unidad.path()) else {
+    for unit in units.flatten() {
+        let Ok(files) = std::fs::read_dir(unit.path()) else {
             continue;
         };
-        for f in ficheros.flatten() {
-            let nombre = f.file_name().to_string_lossy().into_owned();
-            if nombre.contains("build-script")
-                || nombre.contains("build_script")
-                || nombre.starts_with("run-")
-                || nombre.starts_with("run_")
+        for f in files.flatten() {
+            let name = f.file_name().to_string_lossy().into_owned();
+            if name.contains("build-script")
+                || name.contains("build_script")
+                || name.starts_with("run-")
+                || name.starts_with("run_")
             {
                 removed.extend(remove_any(&f.path()));
             }
@@ -438,19 +438,19 @@ fn sanitize_legacy_layout(profile: &Path, build: &Path, removed: &mut Vec<PathBu
 #[must_use]
 pub fn sanitize_recycled_target(target: &Path) -> Vec<PathBuf> {
     let mut removed = Vec::new();
-    let Ok(perfiles) = std::fs::read_dir(target) else {
+    let Ok(profiles) = std::fs::read_dir(target) else {
         return removed;
     };
-    for perfil in perfiles.flatten() {
-        let perfil = perfil.path();
-        if !perfil.is_dir() {
+    for profile in profiles.flatten() {
+        let profile = profile.path();
+        if !profile.is_dir() {
             continue;
         }
-        let build = perfil.join("build");
+        let build = profile.join("build");
         if is_new_layout(&build) {
             sanitize_new_layout(&build, &mut removed);
         } else {
-            sanitize_legacy_layout(&perfil, &build, &mut removed);
+            sanitize_legacy_layout(&profile, &build, &mut removed);
         }
     }
     removed
@@ -487,7 +487,7 @@ pub fn clone_state(project: &Path, tree: &Path, state: &State) {
     if let Some(dir) = &cached {
         sources.extend(state.caches.iter().map(|r| (dir.join(r), r)));
     }
-    let mut copio_target = false;
+    let mut copied_target = false;
     for (origin, relative) in sources {
         let target = tree.join(relative);
         if target.is_symlink() {
@@ -509,14 +509,14 @@ pub fn clone_state(project: &Path, tree: &Path, state: &State) {
             let _ = std::fs::remove_dir_all(&target);
             continue;
         }
-        copio_target = copio_target || relative == "target" || relative.starts_with("target/");
+        copied_target = copied_target || relative == "target" || relative.starts_with("target/");
     }
     // A copied `target/` was built at another path (TARGET-SIN-RUTAS-AJENAS):
     // its build-script outputs point at the old tree. Sanitize the copy so
     // the next cargo re-runs the scripts instead of trusting foreign paths.
     // A pre-existing `target/` is never touched here: at its own stable path
     // (warm slot) its outputs are still valid.
-    if copio_target {
+    if copied_target {
         let _ = sanitize_recycled_target(&tree.join("target"));
     }
 }
@@ -751,9 +751,9 @@ pub fn run(setup: &Setup, git: &dyn Git) -> Result<Ran, Error> {
             // foreign by definition (leftover or collision) and its
             // build-script outputs would false-red the phases below
             // (TARGET-SIN-RUTAS-AJENAS). Sanitize it before running.
-            let reciclado = tree.join("target");
-            if reciclado.is_dir() {
-                let _ = sanitize_recycled_target(&reciclado);
+            let recycled = tree.join("target");
+            if recycled.is_dir() {
+                let _ = sanitize_recycled_target(&recycled);
             }
         }
         clone_state(&setup.project, &tree, &setup.state);
