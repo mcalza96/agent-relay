@@ -138,6 +138,9 @@ impl CandadoMotor {
             .create(true)
             .read(true)
             .write(true)
+            // No truncate-on-open: the file may name the live holder, and
+            // it is truncated only below, once this process holds the lock.
+            .truncate(false)
             .open(&ruta)
             .map_err(|e| format!("relay motor: no abre {} ({e})", ruta.display()))?;
         if relay_core::fs::try_acquire(&archivo).is_err() {
