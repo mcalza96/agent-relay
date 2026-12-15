@@ -69,6 +69,26 @@ pub fn resolve(git: &dyn Git, project: &Path, commit: &str) -> Result<String, St
         .map_err(|e| e.to_string())
 }
 
+/// Whether `sha` may deliver over `base`: it descends from the stored
+/// base, or it was rebased onto main (REWORK-BASE-MAIN: a rebase onto
+/// main is legitimate even when the pedido still records the old base,
+/// e.g. a rework the PO ordered onto main while the launch kept the
+/// line base). The current `origin/main` tip anchors the rebase; without
+/// a resolvable main the answer is the old check alone.
+pub fn base_holds(git: &dyn Git, project: &Path, base: &str, sha: &str) -> bool {
+    if relay_git::ancestro(git, project, base, sha).unwrap_or(false) {
+        return true;
+    }
+    let main = git
+        .correr(project, &["rev-parse", "--verify", "refs/remotes/origin/main"])
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    if main.is_empty() {
+        return false;
+    }
+    relay_git::ancestro(git, project, &main, sha).unwrap_or(false)
+}
+
 /// Paths with changes or untracked, outside `target/` (`_clean`).
 pub fn dirty(git: &dyn Git, dir: &Path) -> Result<(), String> {
     let salida = git
@@ -145,7 +165,7 @@ pub fn validate(
     } else if head != sha || sha == base {
         return Err(exige_head(commit, &head));
     }
-    if !relay_git::ancestro(git, &project, &base, &sha).unwrap_or(false) {
+    if !base_holds(git, &project, &base, &sha) {
         let corto_base: String = base.chars().take(12).collect();
         return Err(format!(
             "[regla:base] el commit entregado no desciende de la base {corto_base} del pedido; actualiza la rama sobre la base y entrega su HEAD nuevo"

@@ -527,3 +527,117 @@ fn revisar_finds_the_delivery_of_a_retry_without_a_projected_file() {
     };
     assert_eq!(r["revision"]["veredicto"], "ok");
 }
+
+// REWORK-BASE-MAIN: the METRICAS-LINEA shape — the pedido records the old
+// base, main was rewritten without it (a sibling off the trunk, as a line
+// base is), and the dev rebased onto the new main. Under the old ancestry
+// check this refused `[regla:base]` and the attempt died silent-Caido.
+struct Rebased {
+    _tmp: tempfile::TempDir,
+    entry: serde_json::Value,
+    app: PathBuf,
+    dir: PathBuf,
+    base: String,
+    head: String,
+}
+
+fn fixture_rebased() -> Rebased {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let app = root.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("a.txt"), "a\n").unwrap();
+    git(&app, &["add", "a.txt"]);
+    git(&app, &["commit", "-q", "-m", "root"]);
+    let trunk = git(&app, &["rev-parse", "HEAD"]);
+    std::fs::write(app.join("a.txt"), "vieja\n").unwrap();
+    git(&app, &["commit", "-qam", "base vieja"]);
+    let base = git(&app, &["rev-parse", "HEAD"]);
+    let dir = root.join(".scrum-worktrees").join("app").join(ID);
+    git(
+        &app,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            &format!("dev/{ID}"),
+            dir.to_str().unwrap(),
+            &base,
+        ],
+    );
+    std::fs::write(dir.join("b.txt"), "b\n").unwrap();
+    git(&dir, &["add", "b.txt"]);
+    git(&dir, &["commit", "-q", "-m", "work"]);
+    // Main rewritten without the old base: a sibling of it off the trunk,
+    // on a file the work never touches so the rebase stays clean.
+    git(&app, &["checkout", "-q", &trunk]);
+    std::fs::write(app.join("main.txt"), "m\n").unwrap();
+    git(&app, &["add", "main.txt"]);
+    git(&app, &["commit", "-q", "-m", "main nuevo"]);
+    let main = git(&app, &["rev-parse", "HEAD"]);
+    git(&app, &["update-ref", "refs/remotes/origin/main", &main]);
+    git(&dir, &["rebase", "-q", &main]);
+    let head = git(&dir, &["rev-parse", "HEAD"]);
+    let gestion = root.join("gestion");
+    std::fs::create_dir_all(&gestion).unwrap();
+    let datos = json!({"id": ID, "project": app, "branch": format!("dev/{ID}"), "base": base,
+                       "gestion": gestion, "directory": dir});
+    std::fs::write(
+        app.join(".git")
+            .join("worktrees")
+            .join(ID)
+            .join("scrum-dev.json"),
+        datos.to_string(),
+    )
+    .unwrap();
+    let mut entry = datos.clone();
+    entry["ticket"] = json!("EJ-1");
+    entry["pm"] = json!("PM-x");
+    Rebased {
+        _tmp: tmp,
+        entry,
+        app,
+        dir,
+        base,
+        head,
+    }
+}
+
+#[test]
+fn a_head_rebased_onto_main_lands_over_a_stale_base() {
+    let f = fixture_rebased();
+    assert!(
+        !relay_git::ancestro(&GitCli, &f.app, &f.base, &f.head).unwrap(),
+        "the repro shape: the stored base is outside the rebased head"
+    );
+    let (entry, got, errores, avisos) =
+        validate(&GitCli, f.entry.clone(), &f.head, &f.dir, None).unwrap();
+    assert_eq!(got, f.head);
+    assert_eq!(entry["ticket"], "EJ-1");
+    assert!(
+        errores.iter().all(|e| !e.contains("cambios sin commit")),
+        "{errores:?}"
+    );
+    assert_eq!(avisos, Vec::<String>::new(), "no ticket files: no notice");
+}
+
+// REWORK-BASE-MAIN: the base rule stays alive — a head outside both the
+// stored base and main is still refused with `[regla:base]`.
+#[test]
+fn a_head_outside_base_and_main_is_still_refused() {
+    let f = fixture();
+    git(&f.dir, &["checkout", "-q", "--orphan", "huerfana"]);
+    std::fs::write(f.dir.join("z.txt"), "z\n").unwrap();
+    git(&f.dir, &["add", "z.txt"]);
+    git(&f.dir, &["commit", "-q", "-m", "huerfano"]);
+    let huerfano = git(&f.dir, &["rev-parse", "HEAD"]);
+    let corto_base: String = f.base.chars().take(12).collect();
+    assert_eq!(
+        validate(&GitCli, f.entry.clone(), &huerfano, &f.dir, None).unwrap_err(),
+        format!(
+            "[regla:base] el commit entregado no desciende de la base {corto_base} del pedido; actualiza la rama sobre la base y entrega su HEAD nuevo"
+        )
+    );
+}
