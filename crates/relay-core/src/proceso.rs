@@ -48,9 +48,9 @@ mod windows {
         TH32CS_SNAPPROCESS,
     };
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JobObjectExtendedLimitInformation,
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, TerminateProcess, CREATE_NEW_PROCESS_GROUP,
@@ -320,11 +320,11 @@ pub fn duenos(fila: &Value) -> Duenos {
 pub fn descendientes(raiz: i32) -> Vec<i32> {
     #[cfg(windows)]
     {
-        return windows::descendientes(raiz);
+        windows::descendientes(raiz)
     }
     #[cfg(unix)]
     {
-        return descendientes_unix(raiz);
+        descendientes_unix(raiz)
     }
 }
 

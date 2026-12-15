@@ -304,6 +304,206 @@ fn no_raw_git_command_outside_entorno_git() {
     );
 }
 
+/// WIN-PROCESOS-P1: every OS process primitive lives in the single owner
+/// (`relay-core/src/proceso.rs`). A production line outside it containing
+/// `nix::`, `libc::kill`, `std::os::unix::process`, `setsid`,
+/// `process_group` or `pre_exec` fails, unless the file is in the P2
+/// migration list below. The list only shrinks: the tail assertion fails
+/// while a listed file no longer matches, so a migrated file must be
+/// removed; entries are never added. Production lines only: `#[cfg(test)]`
+/// to end of file is out of scope, like the locks above.
+#[test]
+fn no_os_process_api_outside_proceso() {
+    const OWNER: &str = "relay-core/src/proceso.rs";
+    /// (file, why P2 still owns it).
+    const EXCEPTIONS: &[(&str, &str)] = &[
+        // Detached spawns: move to `proceso::detach`/`soltar` in P2.
+        (
+            "relay-cli/src/cmd/gate_paso.rs",
+            "RUTA-NO-ES-BUZON in flight, untouchable in P1; spawn moves to detach in P2",
+        ),
+        (
+            "relay-cli/src/cmd/inbox.rs",
+            "RUTA-NO-ES-BUZON in flight, untouchable in P1; spawn moves to detach in P2",
+        ),
+        (
+            "relay-cli/src/cmd/motor.rs",
+            "RUTA-NO-ES-BUZON in flight, untouchable in P1; spawn moves to detach in P2",
+        ),
+        (
+            "relay-engine/src/avisos_real.rs",
+            "process_group spawn; moves to detach/soltar in P2",
+        ),
+        (
+            "relay-engine/src/consumidor.rs",
+            "process_group spawn; moves to detach/soltar in P2",
+        ),
+        (
+            "relay-engine/src/lanzador/real.rs",
+            "process_group spawn; moves to detach/soltar in P2",
+        ),
+        (
+            "relay-engine/src/merge_encolar.rs",
+            "process_group spawn plus killpg/SIGKILL; moves to detach/soltar/terminar_arbol in P2",
+        ),
+        (
+            "relay-gate/src/runner.rs",
+            "setsid/pre_exec spawn plus SIGKILL; moves to detach/soltar/terminar_arbol in P2",
+        ),
+        (
+            "relay-harness/src/arrancar.rs",
+            "process_group spawn; moves to detach/soltar in P2",
+        ),
+        // Raw signals and liveness probes: move to the owner in P2.
+        (
+            "relay-avisos/src/limpieza.rs",
+            "raw SIGTERM kill; moves to senal_suave/terminar_arbol in P2",
+        ),
+        (
+            "relay-engine/src/daemon.rs",
+            "raw signal kill; moves to the owner in P2",
+        ),
+        (
+            "relay-engine/src/lanzador/consumo.rs",
+            "raw SIGTERM kill; moves to senal_suave in P2",
+        ),
+        (
+            "relay-engine/src/lanzador/cupo_maquina.rs",
+            "kill(pid, None) liveness probe; moves to viva in P2",
+        ),
+        (
+            "relay-engine/src/recursos.rs",
+            "kill(pid, None) liveness probe; moves to viva in P2",
+        ),
+        (
+            "relay-engine/src/supervisor.rs",
+            "raw killpg; moves to terminar_arbol in P2",
+        ),
+        (
+            "relay-gate/src/cola_io.rs",
+            "raw SIGTERM kill; moves to senal_suave in P2",
+        ),
+        // Non-signal `nix::` (`nix` stays proceso-only): P2 moves these off `nix`.
+        (
+            "relay-avisos/src/disco.rs",
+            "statvfs via nix; P2 moves it to a portable owner",
+        ),
+        // `parent_id`/`getrusage` under the frozen cmd tree: P2, after RUTA-NO-ES-BUZON lands.
+        (
+            "relay-cli/src/cmd/costo_fondo.rs",
+            "RUTA-NO-ES-BUZON in flight, untouchable in P1; parent_id moves to the owner in P2",
+        ),
+        (
+            "relay-cli/src/cmd/panel_live.rs",
+            "RUTA-NO-ES-BUZON in flight, untouchable in P1; getrusage moves off nix in P2",
+        ),
+        (
+            "relay-cli/src/cmd/skill_al_dia/sincronizar.rs",
+            "RUTA-NO-ES-BUZON in flight, untouchable in P1; parent_id/getrusage move out in P2",
+        ),
+        // `std::os::unix::fs` only (permissions/symlinks): match the naive
+        // `nix::` grep in the ticket's acceptance check, so the exception
+        // list stays exactly that grep; the real move is WIN-ARCHIVOS.
+        (
+            "relay-board/src/escribir.rs",
+            "unix::fs PermissionsExt only; moves in WIN-ARCHIVOS",
+        ),
+        (
+            "relay-config/src/pesado.rs",
+            "unix::fs PermissionsExt only; moves in WIN-ARCHIVOS",
+        ),
+        (
+            "relay-config/src/proyecto.rs",
+            "unix::fs PermissionsExt only; moves in WIN-ARCHIVOS",
+        ),
+        (
+            "relay-dist/src/build.rs",
+            "unix::fs PermissionsExt only; moves in WIN-ARCHIVOS",
+        ),
+        (
+            "relay-dist/src/firma.rs",
+            "unix::fs PermissionsExt only; moves in WIN-ARCHIVOS",
+        ),
+        (
+            "relay-dist/src/forge_cli.rs",
+            "unix::fs PermissionsExt only; moves in WIN-ARCHIVOS",
+        ),
+        (
+            "relay-dist/src/update.rs",
+            "unix::fs PermissionsExt only; moves in WIN-ARCHIVOS",
+        ),
+        (
+            "relay-gate/src/drenar.rs",
+            "unix::fs MetadataExt only; moves in WIN-ARCHIVOS",
+        ),
+    ];
+    const PATTERNS: &[&str] = &[
+        "nix::",
+        "libc::kill",
+        "std::os::unix::process",
+        "setsid",
+        "process_group",
+        "pre_exec",
+    ];
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let is_excepted = |rel: &str| EXCEPTIONS.iter().any(|(f, _)| *f == rel);
+    let mut violations: Vec<String> = vec![];
+    let mut stale: Vec<String> = vec![];
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !rel.starts_with("relay-") || !rel.contains("/src/") || rel == OWNER {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        let mut whole_hits = 0;
+        for line in text.lines() {
+            if !line.trim_start().starts_with("//") && PATTERNS.iter().any(|p| line.contains(p)) {
+                whole_hits += 1;
+            }
+        }
+        if is_excepted(&rel) {
+            if whole_hits == 0 {
+                stale.push(format!(
+                    "{rel}: exception no longer matches, remove it (the list only shrinks)"
+                ));
+            }
+            continue;
+        }
+        for (i, line) in text.lines().enumerate() {
+            if line.contains("#[cfg(test)]") {
+                break;
+            }
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            if let Some(hit) = PATTERNS.iter().find(|p| line.contains(*p)) {
+                violations.push(format!(
+                    "{rel}:{}: `{hit}` outside proceso (use relay_core::proceso)",
+                    i + 1
+                ));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "OS process API outside relay-core/src/proceso.rs:\n{}",
+        violations.join("\n")
+    );
+    assert!(
+        stale.is_empty(),
+        "shrink the exception list:\n{}",
+        stale.join("\n")
+    );
+}
+
 /// CONS-PRIMITIVAS (re-delivery): raw `std::env` HOME reads live only in
 /// `relay-core::entorno` (`casa()`); every other crate resolves the home
 /// through the owner (or the injected `Entorno` seam, whose `Sistema`
