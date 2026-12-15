@@ -30,27 +30,16 @@ pub fn leer_recibos(root: &Path) -> BTreeMap<String, serde_json::Value> {
         // reader matches by it, so a closed RUST-91A-LANZADOR still read
         // as an open predecessor. The id always starts with the ticket.
         if datos.get("ticket").and_then(|v| v.as_str()).is_none() {
-            if let (Some(ticket), Some(mapa)) = (ticket_de_pedido(&id), datos.as_object_mut()) {
+            if let (Some(ticket), Some(mapa)) = (
+                relay_rules::trailer::ticket_de_pedido(&id),
+                datos.as_object_mut(),
+            ) {
                 mapa.insert("ticket".to_string(), serde_json::Value::String(ticket));
             }
         }
         out.insert(id, datos);
     }
     out
-}
-
-/// Ticket from a request id: the prefix before the first `--`, like
-/// `board.auto_close.ticket_de_pedido`; `None` when it is not a ticket id.
-#[must_use]
-pub fn ticket_de_pedido(pid: &str) -> Option<String> {
-    let prefijo = pid.split("--").next().unwrap_or("");
-    let mut letras = prefijo.chars();
-    if !letras.next().is_some_and(|c| c.is_ascii_alphanumeric())
-        || !letras.all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
-    {
-        return None;
-    }
-    Some(prefijo.to_string())
 }
 
 /// Ids of the `delivered` receipts of PR `pr`, sorted (`records.pedidos_de_pr`).

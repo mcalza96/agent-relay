@@ -233,7 +233,7 @@ fn entregas_ids<'a>(
         .filter(|(pid, d)| {
             !es_sin_entrega(d.get("status").and_then(|v| v.as_str()).unwrap_or(""))
                 && (d.get("ticket").and_then(|v| v.as_str()) == Some(ticket)
-                    || relay_request::recibos::ticket_de_pedido(pid).as_deref() == Some(ticket))
+                    || relay_rules::trailer::ticket_de_pedido(pid).as_deref() == Some(ticket))
         })
         .map(|(pid, _)| pid.as_str())
         .collect()

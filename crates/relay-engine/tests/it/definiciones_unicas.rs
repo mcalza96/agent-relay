@@ -197,6 +197,9 @@ const TABLE: &[(&str, &[&str])] = &[
     ),
     // NR-HOMONIMOS-A1: one anchor-end rule (`focus.rs`, case-insensitive);
     // the strict `ancla.rs` copy now reuses it.
+    // NR-HOMONIMOS-A1: one pedido-ticket rule (`rules::trailer`);
+    // the `board` and `request` copies now reuse it.
+    ("ticket_de_pedido", &["relay-rules/src/trailer.rs"]),
     ("es_fin_ancla", &["relay-board/src/focus.rs"]),
 ];
 
