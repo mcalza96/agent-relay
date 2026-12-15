@@ -50,6 +50,46 @@ pub fn temp_roots() -> Vec<PathBuf> {
     seen
 }
 
+/// Free GB on the volume of `ruta`; infinite when it cannot be read
+/// (fail-open: an unreadable disk never blocks or alarms). Unix reads
+/// `statvfs`, Windows `GetDiskFreeSpaceExW`.
+#[must_use]
+pub fn espacio_libre_gb(ruta: &Path) -> f64 {
+    #[cfg(unix)]
+    {
+        nix::sys::statvfs::statvfs(ruta).ok().map_or(f64::INFINITY, |v| {
+            v.blocks_available() as f64 * v.fragment_size() as f64 / 1_000_000_000.0
+        })
+    }
+    #[cfg(windows)]
+    {
+        espacio_libre_gb_windows(ruta)
+    }
+}
+
+/// The Windows half of [`espacio_libre_gb`].
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn espacio_libre_gb_windows(ruta: &Path) -> f64 {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let ancha: Vec<u16> = ruta.as_os_str().encode_wide().chain([0]).collect();
+    let mut libres: u64 = 0;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            ancha.as_ptr(),
+            &mut libres as *mut u64,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        f64::INFINITY
+    } else {
+        libres as f64 / 1_000_000_000.0
+    }
+}
+
 /// Short temp dir for path-length-sensitive trees (gate worktrees quote
 /// their paths in warnings). `/tmp` on Unix, `temp_dir` elsewhere: the one
 /// `/tmp` literal left in production lives here.

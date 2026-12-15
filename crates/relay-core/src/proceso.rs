@@ -59,8 +59,9 @@ mod windows {
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, OpenProcess, TerminateProcess, CREATE_NEW_PROCESS_GROUP,
-        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+        GetCurrentProcess, GetCurrentProcessId, GetExitCodeProcess, GetProcessTimes, OpenProcess,
+        TerminateProcess, CREATE_NEW_PROCESS_GROUP, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_TERMINATE,
     };
 
     /// Still running. A just-exited pid whose handle is gone reads as dead;
@@ -133,6 +134,74 @@ mod windows {
             .collect()
     }
 
+    /// Parent pid of this process from a ToolHelp snapshot (the ppid walk the
+    /// unix twin reads from the OS). Falls back to its own pid when the
+    /// snapshot is unreadable, like the callers did before.
+    pub(super) fn padre_propio() -> u32 {
+        let propio = unsafe { GetCurrentProcessId() };
+        let mut padre = propio;
+        unsafe {
+            let foto = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if foto == INVALID_HANDLE_VALUE {
+                return propio;
+            }
+            let mut entrada: PROCESSENTRY32W = std::mem::zeroed();
+            entrada.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut ok = Process32FirstW(foto, &mut entrada);
+            while ok != 0 {
+                if entrada.th32ProcessID == propio {
+                    padre = entrada.th32ParentProcessID;
+                    break;
+                }
+                ok = Process32NextW(foto, &mut entrada);
+            }
+            CloseHandle(foto);
+        }
+        padre
+    }
+
+    /// CPU time (user + system, ms) and peak working set (MB) of this
+    /// process. Times come from `GetProcessTimes`, memory from
+    /// `GetProcessMemoryInfo`; zeros when unreadable.
+    pub(super) fn uso_propio() -> super::Uso {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::ProcessStatus::{
+            GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        let ms = |t: FILETIME| {
+            (u64::from(t.dwLowDateTime) | (u64::from(t.dwHighDateTime) << 32)) as f64 / 10_000.0
+        };
+        unsafe {
+            let proceso = GetCurrentProcess();
+            let mut creacion: FILETIME = std::mem::zeroed();
+            let mut salida: FILETIME = std::mem::zeroed();
+            let mut nucleo: FILETIME = std::mem::zeroed();
+            let mut usuario: FILETIME = std::mem::zeroed();
+            if GetProcessTimes(proceso, &mut creacion, &mut salida, &mut nucleo, &mut usuario)
+                == 0
+            {
+                return super::Uso {
+                    cpu_ms: 0.0,
+                    rss_mb: None,
+                };
+            }
+            let mut memoria: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+            let rss = if GetProcessMemoryInfo(
+                proceso,
+                &mut memoria,
+                std::mem::size_of_val(&memoria) as u32,
+            ) != 0
+            {
+                Some(memoria.PeakWorkingSetSize as f64 / 1024.0 / 1024.0)
+            } else {
+                None
+            };
+            super::Uso {
+                cpu_ms: ms(usuario) + ms(nucleo),
+                rss_mb: rss,
+            }
+        }
+    }
     /// Soft end of one process: a console break to its group. Only reaches
     /// processes the launcher detached itself (see [`super::detach`], which
     /// makes the group id equal the child pid); anything else ignores it
@@ -482,6 +551,109 @@ pub fn soltar(cmd: &mut Command) -> io::Result<u32> {
         }
     });
     Ok(pid)
+}
+
+/// Parent pid of this process: the `ppid` the cost rows record.
+///
+/// Unix reads it from the OS; Windows walks the ToolHelp table for its own
+/// entry, falling back to its own pid when the snapshot is unreadable (the
+/// same shape the callers used before).
+#[must_use]
+pub fn padre() -> u32 {
+    #[cfg(unix)]
+    {
+        std::os::unix::process::parent_id()
+    }
+    #[cfg(windows)]
+    {
+        windows::padre_propio()
+    }
+}
+
+/// CPU time plus peak memory of one wait scope: this process or the children
+/// it already reaped. Unix reads `getrusage`; Windows reads its own times
+/// and peak working set (reaped children have no accounting there: zeros).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Uso {
+    /// User plus system CPU time, in milliseconds.
+    pub cpu_ms: f64,
+    /// Peak resident set in MB; `None` when unreadable.
+    pub rss_mb: Option<f64>,
+}
+
+/// [`Uso`] of this process (`RUSAGE_SELF` on unix; times plus peak working
+/// set on Windows). Never fails: unreadable reads as zeros.
+#[must_use]
+pub fn uso_propio() -> Uso {
+    #[cfg(unix)]
+    {
+        uso_de(nix::sys::resource::UsageWho::RUSAGE_SELF)
+    }
+    #[cfg(windows)]
+    {
+        windows::uso_propio()
+    }
+}
+
+/// [`Uso`] of the reaped children (`RUSAGE_CHILDREN` on unix; zeros on
+/// Windows, where children have no accounting). Never fails.
+#[must_use]
+pub fn uso_hijos() -> Uso {
+    #[cfg(unix)]
+    {
+        uso_de(nix::sys::resource::UsageWho::RUSAGE_CHILDREN)
+    }
+    #[cfg(windows)]
+    {
+        Uso {
+            cpu_ms: 0.0,
+            rss_mb: None,
+        }
+    }
+}
+
+/// The unix wait-scope read behind [`uso_propio`] and [`uso_hijos`].
+#[cfg(unix)]
+fn uso_de(quien: nix::sys::resource::UsageWho) -> Uso {
+    let ms = |tv: nix::sys::time::TimeVal| tv.tv_sec() as f64 * 1000.0 + tv.tv_usec() as f64 / 1000.0;
+    nix::sys::resource::getrusage(quien).map_or(
+        Uso {
+            cpu_ms: 0.0,
+            rss_mb: None,
+        },
+        |u| {
+            // `max_rss` is bytes on macOS, kilobytes elsewhere.
+            let mb = if cfg!(target_os = "macos") {
+                u.max_rss() as f64 / 1024.0 / 1024.0
+            } else {
+                u.max_rss() as f64 / 1024.0
+            };
+            Uso {
+                cpu_ms: ms(u.user_time()) + ms(u.system_time()),
+                rss_mb: Some(mb),
+            }
+        },
+    )
+}
+
+/// Replaces the current image with `programa args` (unix `exec`): the motor
+/// re-runs its fresh binary in place. Only returns when the replacement
+/// failed (unix) or is unsupported (elsewhere): the caller logs and exits,
+/// and its supervisor starts the new binary.
+pub fn reemplazar(programa: &std::path::Path, args: &[&str]) -> std::io::Error {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Command::new(programa).args(args).exec()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (programa, args);
+        std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "sin exec fuera de unix",
+        )
+    }
 }
 
 #[cfg(test)]
