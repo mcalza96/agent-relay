@@ -149,3 +149,40 @@ fn un_head_que_porta_su_check_se_juzga_con_su_propia_lista() {
     let c = contexto(&head, p);
     assert_eq!(exigir(p, &GitCli, &c), Ok(()));
 }
+
+// LIVIANO-SIN-RANURA: the registrar-pr checks run no build, so they hold
+// no slot: with the only slot held, they still finish at once and leave no
+// gate wait marker behind.
+#[test]
+fn los_checks_sin_build_no_esperan_la_ranura_ocupada() {
+    use std::time::{Duration, Instant};
+    let _isolated_home = isolated_home_with_one_slot();
+    let home = std::env::var_os("HOME").expect("isolated HOME");
+    let slot_dir = relay_gate::ranuras::dir_ranuras(std::path::Path::new(&home));
+    let holder = relay_gate::ranuras::take_slot(&slot_dir, 1, Duration::from_millis(10), &mut |_| {
+        panic!("the holder takes the free slot at once")
+    })
+    .unwrap();
+    let (d, head) = proyecto("'true'");
+    let inbox = tempfile::tempdir().unwrap();
+    let inicio = Instant::now();
+    let resultado = exigir(d.path(), &GitCli, &contexto(&head, inbox.path()));
+    let tardo = inicio.elapsed();
+    println!("checks with the slot held took {tardo:?}");
+    assert_eq!(resultado, Ok(()));
+    assert!(
+        tardo < Duration::from_secs(20),
+        "checks with no build must not wait on the held slot: {tardo:?}"
+    );
+    let marcas: Vec<_> = std::fs::read_dir(&slot_dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| {
+                    e.file_name().to_string_lossy().starts_with(".espera-gate-")
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(marcas.is_empty(), "checks leave no gate wait marker");
+    drop(holder);
+}
