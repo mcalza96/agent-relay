@@ -1,6 +1,6 @@
-//! Native `dist update` (RUST-92-DIST, part A): parity port of `dist/update.py`.
+//! Native `dist update` (RUST-92-DIST, part A; RELEASE-V02).
 //!
-//! Downloads `relay.pyz` plus its `.sha256` from `agent-relay-releases`
+//! Downloads the platform binary plus its `.sha256` from `mcalza96/agent-relay`
 //! (over `gh`, or over the API with a fine-grained read-only token when
 //! `gh` is missing), verifies the digest before touching anything
 //! installed, swaps atomically keeping `<destino>.anterior`, and rolls
@@ -9,14 +9,34 @@
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-/// Release repo (parity).
-pub const RELEASES: &str = "mcalza96/agent-relay-releases";
+/// Release repo (RELEASE-V02: the public repo; the private
+/// `agent-relay-releases` is archived). The effective repo still comes
+/// from config (`releases` in `proyecto.toml`) or `--releases`: this is
+/// only the fallback when neither declares one.
+pub const RELEASES: &str = "mcalza96/agent-relay";
 
 /// Env var with the read-only fallback token (parity).
 pub const TOKEN_ENV: &str = "AGENT_RELAY_RELEASES_TOKEN";
 
 /// Forge API root (parity).
 pub const API: &str = "https://api.github.com";
+
+/// Binary asset of this platform: the `lipo` universal binary on macOS,
+/// the x86_64 build on Linux (Windows waits for epic-windows).
+#[must_use]
+pub fn activo_objetivo() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "relay-macos-universal"
+    } else {
+        "relay-linux-x86_64"
+    }
+}
+
+/// `.sha256` sidecar of [`activo_objetivo`].
+#[must_use]
+pub fn sha_objetivo() -> String {
+    format!("{}.sha256", activo_objetivo())
+}
 
 /// What can fail while updating.
 #[derive(Debug, Error)]
@@ -31,7 +51,7 @@ pub enum Error {
 
 /// Sibling of `destino` with `sufijo` appended to the full file name.
 ///
-/// `relay.pyz` plus `.nuevo` is `relay.pyz.nuevo`, not `relay.nuevo`.
+/// `relay` plus `.nuevo` is `relay.nuevo`, not a stem swap.
 fn junto(destino: &Path, sufijo: &str) -> PathBuf {
     let mut nombre = destino
         .file_name()
@@ -47,7 +67,7 @@ pub fn anterior_de(destino: &Path) -> PathBuf {
     junto(destino, ".anterior")
 }
 
-/// Expected digest from a `.sha256` sidecar (`<hex>  relay.pyz`).
+/// Expected digest from a `.sha256` sidecar (`<hex>  <asset>`).
 pub fn esperado_sha(sha: &Path) -> Result<String, Error> {
     let texto = std::fs::read_to_string(sha).map_err(|_| Error::Release {
         detalle: format!(
@@ -233,7 +253,7 @@ pub fn actualizar(
             destino
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "relay.pyz".to_string())
+                .unwrap_or_else(|| activo_objetivo().to_string())
         ));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base)
@@ -273,8 +293,8 @@ fn actualizar_en(
     }
     if let Some(token) = token {
         let (tag, binario, sha_nombre, sha_cuerpo) = descarga_token(forge, releases, token, api)?;
-        let pyz = base.join("relay.pyz");
-        let sha = base.join(sha_nombre);
+        let pyz = base.join(activo_objetivo());
+        let sha = base.join(&sha_nombre);
         std::fs::write(&pyz, &binario)
             .map_err(|e| format!("la descarga quedó ilegible ({e}); sin cambios"))?;
         std::fs::write(&sha, &sha_cuerpo)
@@ -340,7 +360,7 @@ fn descarga_token(
         .rsplit('/')
         .next()
         .filter(|n| n.ends_with(".sha256"))
-        .unwrap_or("relay.sha256")
+        .unwrap_or(&sha_objetivo())
         .to_string();
     Ok((ultimo.tag, binario, sha_nombre, sha_cuerpo))
 }

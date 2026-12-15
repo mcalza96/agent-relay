@@ -569,6 +569,13 @@
             "null"
           ]
         },
+        "releases": {
+          "description": "Release repo `relay dist update` downloads from\n(`mcalza96/agent-relay` when absent). The repo lives in config,\nnever hard-coded at the call site.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "resources": {
           "anyOf": [
             {

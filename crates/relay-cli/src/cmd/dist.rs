@@ -158,6 +158,28 @@ fn destino_implicito() -> Option<PathBuf> {
 }
 
 /// `relay dist update [--destino RUTA] [--releases R] [--gh G] [--token-env V] [--rollback]`.
+/// `relay dist update [--destino RUTA] [--releases R] [--gh G] [--token-env V] [--rollback]`.
+///
+/// The release repo is `--releases`, else `releases` in the checkout's
+/// `proyecto.toml`, else [`update::RELEASES`]: never hard-coded at the
+/// call site (RELEASE-V02).
+fn releases_de(args: &[String]) -> String {
+    if let Some(releases) = valor(args, "--releases") {
+        return releases;
+    }
+    if let Some(repo) = repo_arg(args) {
+        if let Ok(cfg) = relay_config::leer(&repo) {
+            if let Some(releases) = cfg.releases {
+                let releases = releases.trim().to_string();
+                if !releases.is_empty() {
+                    return releases;
+                }
+            }
+        }
+    }
+    update::RELEASES.to_string()
+}
+
 fn update_cli(args: &[String]) -> i32 {
     const PROG: &str = "relay dist update";
     let destino = match valor(args, "--destino")
@@ -168,7 +190,7 @@ fn update_cli(args: &[String]) -> i32 {
         None => {
             return falla(
                 PROG,
-                "corre desde el checkout, no desde relay.pyz: pasa --destino RUTA con el relay.pyz instalado",
+                "corre desde el checkout, no desde el binario instalado: pasa --destino RUTA con el binario instalado",
             );
         }
     };
@@ -184,7 +206,7 @@ fn update_cli(args: &[String]) -> i32 {
             Err(e) => falla(PROG, &e.to_string()),
         };
     }
-    let releases = valor(args, "--releases").unwrap_or_else(|| update::RELEASES.to_string());
+    let releases = releases_de(args);
     let gh = valor(args, "--gh").unwrap_or_else(|| "gh".to_string());
     let var = valor(args, "--token-env").unwrap_or_else(|| update::TOKEN_ENV.to_string());
     let token = Sistema.var(&var).filter(|t| !t.is_empty());
