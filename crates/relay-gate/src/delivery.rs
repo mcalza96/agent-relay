@@ -247,7 +247,7 @@ fn reuses_ancestor_slot(env: &BTreeMap<String, String>, extra: &BTreeMap<String,
     if !ambient_slot_held() {
         return false;
     }
-    let Some(home) = slot_home(env) else {
+    let Some(home) = slot_home(env, extra) else {
         return false;
     };
     crate::ranuras::hay_titular(&crate::ranuras::dir_ranuras(&home))
@@ -256,9 +256,12 @@ fn reuses_ancestor_slot(env: &BTreeMap<String, String>, extra: &BTreeMap<String,
 /// Home the slot budget is read from: the `HOME` the phases inherit (so the
 /// held slot and the shims under the phases resolve the same slot dir),
 /// else the process home.
-fn slot_home(env: &BTreeMap<String, String>) -> Option<PathBuf> {
-    env.get("HOME")
+fn slot_home(env: &BTreeMap<String, String>, extra: &BTreeMap<String, String>) -> Option<PathBuf> {
+    extra
+        .get("HOME")
         .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| env.get("HOME").map(PathBuf::from))
         .filter(|p| !p.as_os_str().is_empty())
         .or_else(relay_core::entorno::casa)
 }
@@ -277,7 +280,7 @@ fn hold_gate_slot(
     if reuses_ancestor_slot(env, extra) {
         return None;
     }
-    let home = slot_home(env)?;
+    let home = slot_home(env, extra)?;
     let dir = crate::ranuras::dir_ranuras(&home);
     let limit = crate::ranuras::limite_maquina(&home);
     let start = std::time::Instant::now();
@@ -708,6 +711,10 @@ pub struct Request {
     pub class: String,
     pub wait_s: f64,
     pub sha_dev: Option<String>,
+    /// Isolated home the slot budget is read from (tests): lands in the
+    /// phase `extra` as `HOME`, ahead of the process home. `None` in
+    /// production: the process home rules, as before.
+    pub home: Option<std::path::PathBuf>,
 }
 
 /// What the delivery gate leaves: the outcome, the book row and the run output.
@@ -1395,6 +1402,9 @@ pub fn deliver(
     );
     let (cache_env, cache_warnings) = relay_config::proyecto::cache_env(&config);
     extra.extend(cache_env);
+    if let Some(home) = req.home.as_ref() {
+        extra.insert("HOME".to_string(), home.display().to_string());
+    }
     let setup = crate::tree::Setup {
         project: req.project.clone(),
         gestion: req.gestion.clone(),

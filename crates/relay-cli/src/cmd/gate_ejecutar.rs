@@ -72,6 +72,9 @@ pub(crate) struct LoteEjecutado {
 pub(crate) struct Produccion {
     /// Skill checkout the gate trees run under.
     pub(crate) tool: PathBuf,
+    /// Isolated home for the slot budget (tests): reaches the phases as
+    /// `HOME` through the request, never the process environment.
+    pub(crate) home: Option<PathBuf>,
 }
 
 fn proyecto_de(fila: &Entrada) -> PathBuf {
@@ -104,6 +107,7 @@ impl Puertas for Produccion {
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0),
             sha_dev: texto(fila, "sha_dev"),
+            home: self.home.clone(),
             ..delivery::Request::default()
         };
         let informe = match delivery::deliver(&req, &GitCli, &self.tool) {
@@ -1144,7 +1148,10 @@ pub fn run(args: &[String]) -> i32 {
     let gestion = PathBuf::from(&args[1]);
     let tool = crate::raiz::raiz_repo().unwrap_or_else(|| gestion.clone());
     let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
-    let produccion = Produccion { tool: tool.clone() };
+    let produccion = Produccion {
+        tool: tool.clone(),
+        home: None,
+    };
     match ejecutar_una(&gestion, &args[2], &produccion, Some(&relay), &tool) {
         Ok(_) => 0,
         Err(e) => {
@@ -1167,21 +1174,12 @@ mod tests {
     use relay_gate::cola::Nuevo;
     use relay_git::arbol::FalsoGit;
 
-    /// Serializes the process-wide `HOME` swap below: unit tests of this
-    /// binary run in parallel threads sharing one environment.
-    static HOME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    /// Isolated `HOME` with a single slot, installed as the process `HOME`
-    /// for the test: no test may take the real machine slot. Restores the
-    /// previous `HOME` on drop.
-    struct IsolatedHome {
-        _lock: std::sync::MutexGuard<'static, ()>,
-        _home: tempfile::TempDir,
-        previous: Option<std::ffi::OsString>,
-    }
-
-    fn isolated_home_with_one_slot() -> IsolatedHome {
-        let lock = HOME_LOCK.lock().unwrap();
+    /// Isolated `HOME` with a single slot, passed to the gate through the
+    /// request (never the process environment: unit tests of this binary
+    /// run in parallel threads sharing one environment, so no test may
+    /// mutate it). The slot budget and the phase shims resolve the same
+    /// slot dir from the phase `HOME`.
+    fn home_aislado_con_un_slot() -> tempfile::TempDir {
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(home.path().join(".agent-relay")).unwrap();
         std::fs::write(
@@ -1189,26 +1187,7 @@ mod tests {
             "[resources]\nheavy_slots = 1\n",
         )
         .unwrap();
-        let previous = relay_core::entorno::casa().map(std::path::PathBuf::into_os_string);
-        // The static lock above serializes every process-env mutation
-        // of `HOME` in this test binary.
-        std::env::set_var("HOME", home.path());
-        IsolatedHome {
-            _lock: lock,
-            _home: home,
-            previous,
-        }
-    }
-
-    impl Drop for IsolatedHome {
-        fn drop(&mut self) {
-            // The guard still holds the lock (field drop order runs
-            // this before the fields).
-            match self.previous.take() {
-                Some(value) => std::env::set_var("HOME", value),
-                None => std::env::remove_var("HOME"),
-            }
-        }
+        home
     }
 
     /// Scripted gates: they consult the fake forge and the fake git, then
@@ -1612,7 +1591,7 @@ mod tests {
     /// `delivery::deliver` callee and the projected receipt.
     #[test]
     fn entrega_real_por_cola_proyecta_recibo() {
-        let _isolated_home = isolated_home_with_one_slot();
+        let home = home_aislado_con_un_slot();
         sin_despertar();
         let project = tempfile::tempdir().unwrap();
         let gestion = tempfile::tempdir().unwrap();
@@ -1664,6 +1643,7 @@ mod tests {
         .unwrap();
         let produccion = Produccion {
             tool: p.to_path_buf(),
+            home: Some(home.path().to_path_buf()),
         };
         let id = cola_io::enqueue(
             gestion.path(),
