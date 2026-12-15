@@ -10,11 +10,17 @@ use rusqlite::{Connection, OpenFlags};
 const USO: &str = "uso: relay db (pedido <id> | ticket <T> | pr <N> | pendientes --de <BUZON> | esquema) [--limite N] [--inbox DIR]";
 
 /// Raíz del inbox (`--inbox`, `RELAY_INBOX` o el cwd; la gestión resuelve sola).
-fn raiz(args: &[String]) -> PathBuf {
-    let dir = tomar(args, "--inbox")
-        .or_else(|| Sistema.var("RELAY_INBOX"))
+/// An explicit `--inbox` goes through the single chokepoint (a flag or an
+/// id answers the exact usage instead of opening a database under it);
+/// the environment and the working directory keep today's resolution.
+fn raiz(args: &[String]) -> Result<PathBuf, String> {
+    if let Some(dir) = tomar(args, "--inbox") {
+        return relay_core::inbox::require_inbox_arg(Some(&dir), USO);
+    }
+    let dir = Sistema
+        .var("RELAY_INBOX")
         .unwrap_or_else(|| ".".to_string());
-    relay_core::inbox::resolve_inbox(Path::new(&dir))
+    Ok(relay_core::inbox::resolve_inbox(Path::new(&dir)))
 }
 
 /// `--limite N` (`N >= 1`; 50 por defecto).
@@ -65,7 +71,11 @@ pub fn run(args: &[String]) -> i32 {
         Ok(n) => n,
         Err(c) => return c,
     };
-    let base = match abrir(&raiz(args)) {
+    let root = match raiz(args) {
+        Ok(resuelto) => resuelto,
+        Err(texto) => return crate::salida::uso(&texto),
+    };
+    let base = match abrir(&root) {
         Ok(b) => b,
         Err(motivo) => return crate::salida::falla("relay db", &motivo),
     };

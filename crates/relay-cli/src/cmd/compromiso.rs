@@ -11,9 +11,11 @@ use relay_log::compromiso::Encargo;
 use std::path::{Path, PathBuf};
 
 fn uso() -> i32 {
-    eprintln!("usage: relay compromiso mios <inbox> --buzon BUXON [--empuje]");
+    eprintln!("{USO}");
     2
 }
+
+const USO: &str = "usage: relay compromiso mios <inbox> --buzon BUXON [--empuje]";
 
 /// One short line for an open commitment: holder, object (or the message
 /// id when the row carries none), quiet-since, and its next action.
@@ -62,17 +64,20 @@ pub fn mios_lines(inbox: &Path, buzon: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// Inbox root for `mios`: the positional argument, else `--inbox`, else
-/// the mandate resolution (`--inbox`, `RELAY_INBOX`, cwd). A gestion
-/// root resolves down to its inbox.
-fn inbox_of(args: &[String]) -> PathBuf {
+/// Inbox root for `mios`: the explicit `--inbox`, else the positional
+/// argument, else the mandate resolution (`--inbox`, `RELAY_INBOX`, cwd).
+/// Explicit paths go through the single chokepoint, so a flag (`--buzon`
+/// spilling into the positional) or an id answers the exact usage
+/// (exit 2) instead of creating a directory under it. A gestion root
+/// resolves down to its inbox.
+fn inbox_of(args: &[String]) -> Result<PathBuf, String> {
     if let Some(raw) = tomar(args, "--inbox") {
-        return relay_core::inbox::resolve_inbox(&PathBuf::from(raw));
+        return relay_core::inbox::require_inbox_arg(Some(&raw), USO);
     }
-    if let Some(raw) = args.iter().find(|a| !a.starts_with('-')) {
-        return relay_core::inbox::resolve_inbox(&PathBuf::from(raw));
+    if let Some(raw) = crate::args::posicional(args, &["--inbox", "--buzon"]) {
+        return relay_core::inbox::require_inbox_arg(Some(&raw), USO);
     }
-    crate::mandate::raiz(args)
+    Ok(crate::mandate::raiz(args))
 }
 
 /// Runs the subcommand; returns the process exit code.
@@ -83,7 +88,13 @@ pub fn run(args: &[String]) -> i32 {
     let Some(buzon) = tomar(args, "--buzon") else {
         return uso();
     };
-    let inbox = inbox_of(&args[1..]);
+    let inbox = match inbox_of(&args[1..]) {
+        Ok(resuelto) => resuelto,
+        Err(texto) => {
+            eprintln!("{texto}");
+            return 2;
+        }
+    };
     match mios_lines(&inbox, &buzon) {
         Ok(lines) => {
             // `--empuje`: the adapter's idle push. EMPUJE-UNICO prints only

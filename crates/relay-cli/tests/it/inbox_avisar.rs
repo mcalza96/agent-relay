@@ -32,6 +32,9 @@ fn rows(root: &std::path::Path, pm: &str) -> Vec<String> {
 #[test]
 fn avisar_sends_once_and_reuses_the_row_for_the_same_fact() {
     let dir = tempfile::tempdir().unwrap();
+    // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
+    // fixture provisions the marker the writer would create on first send.
+    std::fs::create_dir_all(dir.path().join(".relay")).unwrap();
     let root = dir.path().to_string_lossy().to_string();
     let base = [
         "inbox",

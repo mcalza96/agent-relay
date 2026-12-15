@@ -25,15 +25,18 @@ pub fn run(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("vigia") {
         return vigia(&args[1..]);
     }
-    let Some(root) = args.first().filter(|a| !a.starts_with("--")) else {
-        eprintln!("usage: relay lanzar ROOT [--repo P] | relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pm PM --salida F");
+    const USO: &str = "usage: relay lanzar ROOT [--repo P] | relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pm PM --salida F";
+    let Some(root) = args.first() else {
+        eprintln!("{USO}");
         return 2;
     };
-    let root = std::path::absolute(root).unwrap_or_else(|_| PathBuf::from(root));
-    if !root.is_dir() {
-        eprintln!("error: no existe el buzón {}", root.display());
-        return 2;
-    }
+    // The positional root goes through the single chokepoint: a flag, a
+    // missing dir, or a non-mailbox answers the exact usage (exit 2) and
+    // the tick below never writes under an unchecked path.
+    let root = match relay_core::inbox::require_inbox_arg(Some(root), USO) {
+        Ok(resuelto) => resuelto,
+        Err(texto) => return crate::salida::uso(&texto),
+    };
     let project = flag(args, "--repo").map(PathBuf::from).or_else(|| {
         relay_engine::lanzador::cuota::registros(&root)
             .iter()
@@ -163,16 +166,27 @@ impl Ojos for OjosReales {
 }
 
 fn vigia(args: &[String]) -> i32 {
-    let (Some(root), Some(sid), Some(pid), Some(salida)) = (
-        args.first(),
+    const USO: &str =
+        "usage: relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pm PM --salida F";
+    // The positional root goes through the single chokepoint: a flag, a
+    // missing dir, or a non-mailbox answers the exact usage (exit 2) and
+    // the watch below never writes under an unchecked path.
+    let Some(root) = args.first() else {
+        eprintln!("{USO}");
+        return 2;
+    };
+    let root = match relay_core::inbox::require_inbox_arg(Some(root), USO) {
+        Ok(resuelto) => resuelto,
+        Err(texto) => return crate::salida::uso(&texto),
+    };
+    let (Some(sid), Some(pid), Some(salida)) = (
         flag(args, "--sid"),
         flag(args, "--pid").and_then(|p| p.parse().ok()),
         flag(args, "--salida"),
     ) else {
-        eprintln!("usage: relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pm PM --salida F");
+        eprintln!("{USO}");
         return 2;
     };
-    let root = PathBuf::from(root);
     let po = relay_engine::avisos_real::buzon_de_rol(&root, "po")
         .unwrap_or_else(|| relay_config::roles::PO_POR_DEFECTO.to_string());
     let pm = flag(args, "--pm")
@@ -201,4 +215,29 @@ fn vigia(args: &[String]) -> i32 {
     v.vigilar(&mut o, Duration::from_secs(5));
     v.eof(&mut o);
     0
+}
+
+#[cfg(test)]
+mod positional_guard {
+    use super::*;
+
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn flag_or_id_as_root_answers_usage_and_creates_nothing() {
+        assert_eq!(run(&args(&["--help"])), 2);
+        assert_eq!(run(&args(&["G-1"])), 2);
+        assert_eq!(
+            run(&args(&[
+                "vigia", "G-1", "--sid", "s", "--pid", "1", "--salida", "f"
+            ])),
+            2
+        );
+        assert!(
+            !std::path::Path::new("--help").exists() && !std::path::Path::new("G-1").exists(),
+            "a flag or an id as <root> must not create directories"
+        );
+    }
 }
