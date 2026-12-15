@@ -1,7 +1,8 @@
-//! RELAY-TIEMPOS: one JSON line per native `relay` run in
-//! `~/.agent-relay/tiempos.jsonl` — command, wall time, exit code and the
-//! `git`/`gh` calls it spawned (`relay_core::medida`). Best effort: a write
-//! failure never changes the run's outcome.
+//! RELAY-TIEMPOS: one JSON line per native `relay` run in the machine
+//! registry dir (`AGENT_RELAY_DIR` when set, else `~/.agent-relay`) —
+//! command, wall time, exit code and the `git`/`gh` calls it spawned
+//! (`relay_core::medida`). Best effort: a write failure never changes the
+//! run's outcome.
 
 #![forbid(unsafe_code)]
 
@@ -37,11 +38,14 @@ fn linea(comando: &str, ms: u64, code: i32, t: &relay_core::medida::Tally) -> St
     .to_string()
 }
 
-/// Appends this run's line, then exits with `code`.
+/// Appends this run's line, then exits with `code`. The directory is the
+/// machine registry dir (`AGENT_RELAY_DIR` when set, else `~/.agent-relay`),
+/// the same resolution every other caller shares.
 pub fn salir(code: i32) -> ! {
-    if let (Some((inicio, comando)), Some(home)) = (INICIO.get(), relay_core::entorno::casa()) {
+    if let (Some((inicio, comando)), Some(dir)) =
+        (INICIO.get(), relay_core::entorno::agent_relay_dir())
+    {
         let ms = u64::try_from(inicio.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let dir = home.join(".agent-relay");
         let _ = std::fs::create_dir_all(&dir);
         if let Ok(mut f) = std::fs::OpenOptions::new()
             .create(true)
