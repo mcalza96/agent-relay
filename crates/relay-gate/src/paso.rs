@@ -128,10 +128,7 @@ pub fn recibo_final(fila: &Entrada) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())?;
     let recibo = relay_log::receipt_at(Path::new(root), id)?;
-    let estado = recibo
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let estado = recibo.get("status").and_then(Value::as_str).unwrap_or("");
     if !relay_log::consultas::es_final(estado) {
         return None;
     }
