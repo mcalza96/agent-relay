@@ -445,11 +445,7 @@ fn discarded_con_commit_fuera_de_main_conserva_solo_la_rama() -> Result<(), Stri
 }
 
 fn sin_recibo(m: &Mundo) -> Result<(), String> {
-    sin_recibo_para(m, ID)
-}
-
-fn sin_recibo_para(m: &Mundo, id: &str) -> Result<(), String> {
-    std::fs::remove_file(m.root.join(".lanzar").join(format!("{id}.delivery")))
+    std::fs::remove_file(m.root.join(".lanzar").join(format!("{ID}.delivery")))
         .map_err(|e| e.to_string())
 }
 
