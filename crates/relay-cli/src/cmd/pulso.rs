@@ -372,9 +372,12 @@ fn linea_grupo(g: &GrupoEstado) -> String {
     linea
 }
 
-/// Foto en texto plano (pantallas sin ratatui, `--foto`, tuberias).
+/// Foto en texto plano de una foto (pantallas sin ratatui, `--foto`,
+/// tuberias). Se llama `foto_texto` y no `texto`: el `fn texto` canonico
+/// vive en su dueno (`relay-avisos::siguiente::texto` y demas filas de la
+/// tabla de `definiciones_unicas`).
 #[must_use]
-pub fn texto(foto: &Foto) -> String {
+pub fn foto_texto(foto: &Foto) -> String {
     let mut salida = String::new();
     salida.push_str(&format!("pulso {}\n", foto.gestion));
     if !foto.hay_base {
@@ -763,21 +766,17 @@ pub struct Args {
     pub foto: bool,
 }
 
-fn casa() -> PathBuf {
-    relay_core::entorno::casa().unwrap_or_default()
-}
-
 /// Foto en texto de la gestion enfocada (para `--foto` y tuberias).
 pub fn correr_foto() -> i32 {
     let actual = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let lista = gestiones(&casa());
+    let lista = gestiones(&relay_core::entorno::casa().unwrap_or_default());
     if lista.is_empty() {
         println!("pulso: sin gestiones registradas");
         return 0;
     }
     let idx = elegir(&lista, &actual);
     let f = foto(&lista[idx].ruta, &lista[idx].nombre.clone());
-    print!("{}", texto(&f));
+    print!("{}", foto_texto(&f));
     let _ = std::io::stdout().flush();
     0
 }
@@ -817,7 +816,7 @@ pub fn correr(args: &Args) -> i32 {
     use crossterm::event::{Event as Evt, KeyCode};
 
     let actual = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let lista = gestiones(&casa());
+    let lista = gestiones(&relay_core::entorno::casa().unwrap_or_default());
     let idx = elegir(&lista, &actual);
     let inbox = relay_core::inbox::resolve_inbox(
         lista
