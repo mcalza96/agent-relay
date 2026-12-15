@@ -154,32 +154,15 @@ pub fn is_executable(path: &Path) -> bool {
     }
 }
 
-/// Portable home directory: `HOME`, then `USERPROFILE`, then
-/// `HOMEDRIVE`/`HOMEPATH` (the Windows spellings of the same place).
-/// No `cfg`: every platform reads the same variables, so `~` and `$HOME`
-/// resolve to the same directory on Windows and Unix.
+/// Portable home directory, owned by [`crate::entorno::casa`]:
+/// `HOME`, then `USERPROFILE`, then `HOMEDRIVE`/`HOMEPATH` (the Windows
+/// spellings of the same place). Thin alias so scan callers keep their
+/// `fs::` path without reading the environment directly (the
+/// `primitivas_unicas` lock only allows raw `HOME` reads in `entorno`).
+/// No `cfg`: every platform resolves the same way.
 #[must_use]
 pub fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("USERPROFILE")
-                .filter(|h| !h.is_empty())
-                .map(PathBuf::from)
-        })
-        .or_else(|| {
-            let drive = std::env::var_os("HOMEDRIVE");
-            let path = std::env::var_os("HOMEPATH");
-            match (drive, path) {
-                (Some(drive), Some(path)) if !drive.is_empty() && !path.is_empty() => {
-                    let mut home = drive;
-                    home.push(path);
-                    Some(PathBuf::from(home))
-                }
-                _ => None,
-            }
-        })
+    crate::entorno::casa()
 }
 
 /// Separators as one spelling: backslashes become slashes, so `C:\Users`
