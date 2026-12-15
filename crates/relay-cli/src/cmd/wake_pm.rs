@@ -577,7 +577,7 @@ mod tests {
     #[test]
     fn replace_without_mode_is_refused() {
         let dir = std::env::temp_dir().join(format!("wake-pm-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::create_dir_all(dir.join(".relay")).expect("mailbox marker");
         let args: Vec<String> = [dir.to_str().expect("utf8"), "PM-x", "--reemplazar", "ses_a"]
             .iter()
             .map(ToString::to_string)
