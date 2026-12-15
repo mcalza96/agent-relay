@@ -7,7 +7,7 @@
 
 use relay_engine::firma_ops::{approve, candados, candados_stamp, ui};
 use relay_engine::firmar::{
-    cabeza_ok, doble_firma, politica, politica_zonas, rol_firmante, toca_zona, Exigir,
+    cabeza_ok, doble_firma, politica, rol_firmante, Exigir,
 };
 use serde_json::{json, Map, Value};
 
@@ -134,46 +134,28 @@ fn politica_por_defecto_y_receta() {
     assert!(politica(true, Some(&mala)).is_err());
 }
 
-// APPROVALS-TO-PM change 3: protected zones are globs from config, never
-// hard-coded. Outside every zone no signature is required (the PM's
-// `revisar ok` plus a green gate merge); inside, the usual policy applies.
+// FIRMA-SOLO-ROL: the policy carries no diff exception. The merge
+// enforces the same roles `registrar-pr` asks for on every diff, so the
+// missing role's signature is always required: without UI `tecnica`, with
+// UI `po` (or the configured `merge_autoriza`).
 #[test]
-fn zonas_protegidas_deciden_firmas_requeridas() {
-    let zonas = vec![
-        "crates/relay-gate/**".to_string(),
-        "crates/relay-engine/**".to_string(),
-        "crates/relay-core/**".to_string(),
-        ".agent-relay/proyecto.toml".to_string(),
-    ];
-    assert!(toca_zona(&zonas, &["crates/relay-gate/src/borrados.rs"]));
-    assert!(toca_zona(&zonas, &["crates/relay-engine/src/firmar.rs"]));
-    assert!(toca_zona(&zonas, &[".agent-relay/proyecto.toml"]));
-    assert!(!toca_zona(&zonas, &["scripts/worktree/away.py"]));
-    assert!(!toca_zona(&zonas, &[]));
-    assert!(!toca_zona(&[], &["crates/relay-gate/src/borrados.rs"]));
-    // Outside the zones nothing is required without UI: `revisar ok` plus the gate merge.
+fn policy_requires_the_role_signature_on_any_diff() {
+    // Without UI the technical signature is required, on any diff.
     assert_eq!(
-        politica_zonas(false, false, None).unwrap(),
-        Vec::<String>::new()
-    );
-    // With UI the preview rule always applies, even outside every zone.
-    assert_eq!(
-        politica_zonas(true, false, Some(&["po".to_string()])).unwrap(),
-        vec!["po".to_string()]
-    );
-    assert_eq!(
-        politica_zonas(true, false, None).unwrap(),
-        vec!["po".to_string()]
-    );
-    // Inside the zones the usual policy still applies.
-    assert_eq!(
-        politica_zonas(false, true, None).unwrap(),
+        politica(false, None).unwrap(),
         vec!["tecnica".to_string()]
     );
+    // With UI the preview rule applies, on any diff.
+    assert_eq!(politica(true, None).unwrap(), vec!["po".to_string()]);
     assert_eq!(
-        politica_zonas(true, true, None).unwrap(),
+        politica(true, Some(&["po".to_string()])).unwrap(),
         vec!["po".to_string()]
     );
+    // A missing signature is refused even with no signature row at all.
+    let requeridas = vec!["tecnica".to_string()];
+    let e = exigir_base(HEAD_A, &requeridas, &[], &|_| false);
+    let err = relay_engine::firmar::exigir(&e).unwrap_err();
+    assert!(err.contains("faltan aprobaciones tecnica"), "{err}");
 }
 
 #[test]
