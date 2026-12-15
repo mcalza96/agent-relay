@@ -179,6 +179,44 @@ pub fn warm_root(project: &Path) -> PathBuf {
         .join(".gate-tibio")
 }
 
+/// A warm slot held for reading (TARGET-CLONADO): the slot lock stays
+/// ours until drop, so the gate fails over to another slot (or a temp
+/// tree) instead of rewriting the seed mid-clone. The slot is read, never
+/// written: devs build in their own worktrees.
+pub struct SeedSlot {
+    /// The slot directory: a main tree the gate already compiled.
+    pub path: PathBuf,
+    _lock: std::fs::File,
+}
+
+/// First warm slot directory, locked without blocking: `None` when every
+/// slot is busy or the project keeps none (no `[estado]` dependencies).
+/// The caller holds the guard while cloning; dropping it frees the slot.
+#[must_use]
+pub fn locked_seed_slot(project: &Path) -> Option<SeedSlot> {
+    let base = warm_root(project);
+    for i in 0..SLOTS {
+        let Ok(lock) = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(base.join(format!("{i}.lock")))
+        else {
+            continue;
+        };
+        if relay_core::fs::try_acquire(&lock).is_err() {
+            continue;
+        }
+        let path = base.join(i.to_string());
+        if !path.is_dir() {
+            continue;
+        }
+        return Some(SeedSlot { path, _lock: lock });
+    }
+    None
+}
+
 fn common_dir(dir: &Path) -> Option<PathBuf> {
     git_ok(
         dir,
