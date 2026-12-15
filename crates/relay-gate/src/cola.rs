@@ -11,6 +11,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use relay_core::json::es_verdad;
+
 use crate::carriles;
 use crate::Error;
 
@@ -335,16 +337,6 @@ pub fn report_problems(
         }
     }
     problems
-}
-
-fn es_verdad(v: &Value) -> bool {
-    match v {
-        Value::Bool(b) => *b,
-        Value::Null => false,
-        Value::Number(n) => n.as_u64().is_some_and(|u| u != 0),
-        Value::String(s) => !s.is_empty(),
-        _ => true,
-    }
 }
 
 /// Enqueue and return; a live `(sha, etapa)` returns the existing row.
