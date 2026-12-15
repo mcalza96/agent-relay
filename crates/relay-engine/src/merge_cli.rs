@@ -79,7 +79,7 @@ pub fn mergear(m: &Mergear) -> Result<Value, String> {
     };
     let head = match m.head {
         Some(h) => h.to_string(),
-        None => crate::receipt_base::head_registrado(m.root, pr)?
+        None => relay_request::recibos::head_registrado(m.root, pr)?
             .ok_or_else(|| format!("PR #{pr}: sin head registrado; repite registrar-pr"))?,
     };
     let project = Path::new(texto(&entry, "project").unwrap_or_default());
