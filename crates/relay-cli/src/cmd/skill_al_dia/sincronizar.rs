@@ -391,7 +391,10 @@ fn background_log(root: &Path) -> Option<PathBuf> {
 /// `relay-bin-build.lock` path of `firma::publish_in` (SKILL-INSTALA-SIN-COLA):
 /// no second build mechanism is created here.
 pub fn schedule_detached_advance(root: &Path) -> String {
-    schedule_detached_advance_in(&skill_dir().unwrap_or_default(), root)
+    let Ok(skill) = skill_dir() else {
+        return "skill al día".to_string();
+    };
+    schedule_detached_advance_in(&skill, root)
 }
 
 /// [`schedule_detached_advance`] with the skill dir injected (tests).
@@ -438,7 +441,11 @@ pub(crate) fn schedule_detached_advance_in(skill: &str, root: &Path) -> String {
 /// moving, so a merge landing mid-build is taken by this same run and no
 /// second build queues up. One line out, exit 0 either way.
 fn run_background(root: &str) -> i32 {
-    run_background_in(&skill_dir().unwrap_or_default(), root)
+    let Ok(skill) = skill_dir() else {
+        println!("skill al día");
+        return 0;
+    };
+    run_background_in(&skill, root)
 }
 
 /// [`run_background`] with the skill dir injected (tests).
