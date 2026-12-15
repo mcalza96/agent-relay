@@ -166,10 +166,17 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             | Estado::PrAbierta { .. }
             | Estado::Firmada { .. }
             | Estado::EnColaMerge => pr::abrir_pr(p, *pr, head),
+            // REUBICAR-TRAS-ROJO-MERGE: a PR returned by the merge gate whose
+            // head now conflicts with main is moved onto main by the PM
+            // (`reubicar`) and re-registered on the same PR with a new head;
+            // the old signature falls. The table opens the door (same PR
+            // only, `con_pr`); `reubicar` demands that the return came from
+            // a merge-gate red on the current head, never from a review.
+            Estado::Devuelto => pr::abrir_pr(p, *pr, head),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::Entregado | Estado::Mergeado => Err(invalida(p, e)),
             Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
-            Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
+            Estado::Descartado => Err(invalida(p, e)),
         },
         Evento::Firmada { head, .. } => match p.estado() {
             Estado::PrAbierta { .. } | Estado::Firmada { .. } => pr::firmar(p, head),

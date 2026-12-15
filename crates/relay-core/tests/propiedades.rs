@@ -66,6 +66,9 @@ fn esperada(fase: Fase, paso: &Paso) -> Option<Fase> {
         // MERGE-REENCOLAR-MISMO-HEAD: el PM o el PO reencolan el mismo head
         // tras un rojo ajeno a la PR (las condiciones las exige el motor).
         (Fase::Devuelto, Paso::Encolar) => va(Fase::EnColaMerge),
+        // REUBICAR-TRAS-ROJO-MERGE: tras un rojo de merge el PM reubica y
+        // registra un head nuevo en la misma PR (lo exige `reubicar`).
+        (Fase::Devuelto, Paso::AbrirPr) => va(Fase::PrAbierta),
         (
             Fase::Entregado
             | Fase::EnRevision

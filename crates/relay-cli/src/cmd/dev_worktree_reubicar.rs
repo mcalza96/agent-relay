@@ -67,6 +67,30 @@ fn cambiar(
     recibo_escritor::actualizar(root, id, &cambio, "reubicar")
 }
 
+/// REUBICAR-TRAS-ROJO-MERGE: a `Devuelto` request is moved onto main only
+/// when its return came from a merge-gate red over the delivered head
+/// (the PR then re-registers with the new head). A review return still
+/// needs a relaunch. Any other state is not judged here.
+fn exigir_devuelto_por_merge(root: &Path, id: &str, commit: &str) -> Result<(), String> {
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
+        return Ok(());
+    };
+    let pid = relay_core::ids::PedidoId::nuevo(id).map_err(|e| e.to_string())?;
+    let devuelto = matches!(
+        relay_log::proyeccion::leer(&base, &pid),
+        Ok(Some(p)) if p.estado() == &relay_core::estado::Estado::Devuelto
+    );
+    if !devuelto {
+        return Ok(());
+    }
+    match relay_log::ultimo_gate_terminado(&base, id).map_err(|e| e.to_string())? {
+        Some((head, false)) if head == commit => Ok(()),
+        _ => Err(format!(
+            "{id} volvió por una revisión, no por el gate de merge: no se reubica; relánzalo"
+        )),
+    }
+}
+
 /// Starts, continues or aborts the move of request `id` onto origin/main.
 pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Value, String> {
     let entry = entrada(root, id, git)?;
@@ -103,6 +127,7 @@ pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Valu
                 return Err("el worktree avanzó después de entregar".into());
             }
             exigir_limpio(git, &dir)?;
+            exigir_devuelto_por_merge(root, id, &commit)?;
             let sobre = correr(git, &project, &["rev-parse", MAIN])?;
             if relay_git::ancestro(git, &project, &sobre, &commit).unwrap_or(false) {
                 return Ok(data);
