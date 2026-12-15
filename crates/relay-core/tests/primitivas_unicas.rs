@@ -368,10 +368,6 @@ fn no_os_process_api_outside_proceso() {
             "process_group spawn; moves to detach/soltar in P2",
         ),
         (
-            "relay-engine/src/merge_encolar.rs",
-            "process_group spawn plus killpg/SIGKILL; moves to detach/soltar/terminar_arbol in P2",
-        ),
-        (
             "relay-gate/src/runner.rs",
             "setsid/pre_exec spawn plus SIGKILL; moves to detach/soltar/terminar_arbol in P2",
         ),
