@@ -14,7 +14,6 @@ use relay_harness::lanzar_opencode::{Arranque, Lanzar};
 use relay_harness::sesion::Opencode;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -102,8 +101,7 @@ impl<G: Git> Real<'_, G> {
             .arg(salida)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0);
+            .stderr(Stdio::null());
         let _ = relay_core::proceso::soltar(&mut mando);
     }
 }

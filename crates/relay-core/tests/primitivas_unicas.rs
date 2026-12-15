@@ -360,10 +360,6 @@ fn no_os_process_api_outside_proceso() {
             "RUTA-NO-ES-BUZON in flight, untouchable in P1; spawn moves to detach in P2",
         ),
         (
-            "relay-engine/src/lanzador/real.rs",
-            "process_group spawn; moves to detach/soltar in P2",
-        ),
-        (
             "relay-gate/src/runner.rs",
             "setsid/pre_exec spawn plus SIGKILL; moves to detach/soltar/terminar_arbol in P2",
         ),
