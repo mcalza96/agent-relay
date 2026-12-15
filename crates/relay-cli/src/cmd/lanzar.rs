@@ -166,7 +166,8 @@ impl Ojos for OjosReales {
 }
 
 fn vigia(args: &[String]) -> i32 {
-    const USO: &str = "usage: relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pm PM --salida F";
+    const USO: &str =
+        "usage: relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pm PM --salida F";
     // The positional root goes through the single chokepoint: a flag, a
     // missing dir, or a non-mailbox answers the exact usage (exit 2) and
     // the watch below never writes under an unchecked path.
