@@ -484,27 +484,6 @@ pub fn soltar(cmd: &mut Command) -> io::Result<u32> {
     Ok(pid)
 }
 
-/// Detaches `cmd` so the launcher's own group kill never reaches the child:
-/// its own process group on Unix, the new-group flags on Windows (the raw
-/// `os::windows` surface lives in `crate::fs`, owned there by WIN-ARCHIVOS),
-/// nothing elsewhere. Every detached spawn goes through here: this is the
-/// single owner of the OS process-group surface.
-pub fn detach(cmd: &mut Command) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt as _;
-        cmd.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        crate::fs::apply_dev_spawn_flags(cmd);
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = cmd;
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
