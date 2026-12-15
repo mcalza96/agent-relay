@@ -170,6 +170,7 @@ pub fn run(args: &[String]) -> i32 {
         harness: "opencode",
         puerto: &puerto,
     };
+    let tiempos = relay_core::entorno::agent_relay_dir();
     let informe = medir(
         &gestion,
         dias,
@@ -178,6 +179,7 @@ pub fn run(args: &[String]) -> i32 {
         &GhCli,
         skill.as_deref(),
         Some(lector),
+        tiempos.as_deref(),
     );
     let destino = match escribir(&informe) {
         Ok(d) => d,
@@ -198,6 +200,10 @@ pub fn run(args: &[String]) -> i32 {
     println!("Repo: `{}`", informe.repo_texto());
     println!();
     println!("{}", informe.tabla());
+    println!();
+    println!("{}", informe.linea.render());
+    println!();
+    println!("{}", informe.perdidas.render());
     println!();
     println!("escrito: {}", destino.display());
     0

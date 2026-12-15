@@ -688,9 +688,7 @@ struct Pulse {
 /// with a documented source (see the `[precios]` comments), identical
 /// across projects.
 fn precios_para(gestion: &Path, repo: Option<&Path>, home: &Path) -> Value {
-    let base = std::env::var_os("AGENT_RELAY_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".agent-relay"));
+    let base = relay_core::entorno::agent_relay_dir().unwrap_or_else(|| home.join(".agent-relay"));
     let mut tabla = relay_config::precios_maquina_en(&base);
     for proyecto in repo.into_iter().chain(std::iter::once(gestion)) {
         tabla.extend(relay_engine::avisos_real::config_de(proyecto).precios);
@@ -1727,9 +1725,7 @@ fn home() -> PathBuf {
 
 /// Registered projects (`~/.agent-relay/proyectos.toml`) as pulses.
 fn projects(home: &Path) -> Vec<Pulse> {
-    let base = std::env::var_os("AGENT_RELAY_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".agent-relay"));
+    let base = relay_core::entorno::agent_relay_dir().unwrap_or_else(|| home.join(".agent-relay"));
     let registry =
         relay_config::registro::leer_registro(&base.join("proyectos.toml")).unwrap_or_default();
     registry
@@ -1812,11 +1808,29 @@ pub fn run(args: &[String]) -> i32 {
     };
     loop {
         let clock = Clock::at(relay_core::entorno::epoch_now(), tz);
-        let f = view.refresh(&clock);
+        let mut f = view.refresh(&clock);
+        // METRICAS-LINEA: the one panel row — the `trabajo` station with
+        // the most hours in the last 24 h. Nothing more.
+        let base =
+            relay_core::entorno::agent_relay_dir().unwrap_or_else(|| home.join(".agent-relay"));
+        let linea24 = relay_observe::metricas::linea::top_trabajo_24h(
+            &base,
+            relay_core::entorno::epoch_now() as i64,
+        );
+        let fila_linea = linea24
+            .as_ref()
+            .map(|(est, h)| format!("línea 24 h: {est} · {h:.1} h"))
+            .unwrap_or_else(|| "línea 24 h: sin dato (sin tiempos.jsonl en 24 h)".to_string());
+        f["linea_24h"] = linea24
+            .map(|(estacion, horas)| serde_json::json!({"estacion": estacion, "horas": horas}))
+            .unwrap_or(serde_json::json!({"estacion": "sin dato", "horas": 0.0}));
         let text = if a.json {
             f.to_string()
         } else {
-            render_global(&f, width(), Some(style), &f["gates"])
+            format!(
+                "{}\n{fila_linea}",
+                render_global(&f, width(), Some(style), &f["gates"])
+            )
         };
         if live {
             let _ = writeln!(out, "\x1b[H\x1b[2J{text}");
