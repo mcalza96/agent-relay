@@ -4,6 +4,9 @@
 //! COLA-UNA-PUERTA: when only main moved (outside the queue) under an F that
 //! passed the full suite, the rebuilt F runs the declared selection since that
 //! green base instead of the whole suite again.
+//! SUITE-UNA-VEZ: when the rebuilt F lands on the same tree that already
+//! passed, its verdict is reused and no suite runs at all; a different tree
+//! gates as before.
 //! The gate, the forge head and the queue turn are injected (`Mundo`).
 
 use relay_git::arbol::Git;
@@ -78,6 +81,10 @@ pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Re
     let n = p.numero;
     // The first base whose F passed the full suite, while main only moved on.
     let mut verde: Option<String> = None;
+    // SUITE-UNA-VEZ: the tree of the F that already passed in this chain. A
+    // rebuilt F on the same tree reuses its verdict: the suite does not run
+    // again. A different tree gates as before.
+    let mut arbol_verde: Option<String> = None;
     loop {
         let f = match fusion(git, p.project, &base, p.head, n, p.vista) {
             // COLA-SIN-RECHAZO-POR-SOLAPE: a clash with the F ahead retries on main.
@@ -99,12 +106,21 @@ pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Re
         let desde = verde
             .as_deref()
             .filter(|v| contiene(git, p.project, &base, v));
-        match m.puerta(&f, &base, desde) {
-            Puerta::Verde => {
-                verde.get_or_insert_with(|| base.clone());
+        // One suite per tree: the rebuilt F proves nothing new when its tree
+        // is the one that already passed. The freshness checks below (head,
+        // veto, turn) still run; only the gate is reused.
+        let mismo_arbol = arbol_verde
+            .as_deref()
+            .is_some_and(|t| arbol_de(git, p.project, &f).as_deref() == Some(t));
+        if !mismo_arbol {
+            match m.puerta(&f, &base, desde) {
+                Puerta::Verde => {
+                    verde.get_or_insert_with(|| base.clone());
+                    arbol_verde = arbol_de(git, p.project, &f);
+                }
+                Puerta::Rojo(detalle) => return Ok(Fin::Rojo(detalle)),
+                Puerta::Tope(detalle) => return Ok(Fin::Tope(detalle)),
             }
-            Puerta::Rojo(detalle) => return Ok(Fin::Rojo(detalle)),
-            Puerta::Tope(detalle) => return Ok(Fin::Tope(detalle)),
         }
         if m.head_actual().is_some_and(|h| h != p.head) {
             return Err(format!(
@@ -139,6 +155,14 @@ pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Re
 /// Whether `base` contains `verde` (main moved forward, never rewritten).
 fn contiene(git: &dyn Git, project: &Path, base: &str, verde: &str) -> bool {
     relay_git::ancestro(git, project, verde, base).unwrap_or(false)
+}
+
+/// Tree of `rev`, or `None` when git cannot tell (fail-closed: the gate runs).
+fn arbol_de(git: &dyn Git, project: &Path, rev: &str) -> Option<String> {
+    git.correr(project, &["rev-parse", &format!("{rev}^{{tree}}")])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 /// The gate of a merge F, shared by the queue and `dev_worktree fusionar`:
