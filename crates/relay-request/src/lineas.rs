@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
+use relay_core::names::path_safe_name;
 use serde_json::Value;
 
 /// Git queries a line's liveness needs.
@@ -22,19 +23,9 @@ pub trait GitLinea {
     fn principal(&self, repo: &str) -> Option<String>;
 }
 
-/// `^[A-Za-z0-9][A-Za-z0-9._-]*$`, like `core.records._NOMBRE_ID`.
-pub fn nombre_valido(nombre: &str) -> bool {
-    let mut letras = nombre.chars();
-    match letras.next() {
-        Some(c) if c.is_ascii_alphanumeric() => {}
-        _ => return false,
-    }
-    letras.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-}
-
 /// `<root>/.lineas/<name>.json`; an invalid name is an error, never a path.
 pub fn ruta(root: &Path, nombre: &str) -> Result<PathBuf, String> {
-    if !nombre_valido(nombre) {
+    if !path_safe_name(nombre) {
         return Err("id de pedido inválido".to_string());
     }
     Ok(root.join(".lineas").join(format!("{nombre}.json")))
@@ -338,12 +329,12 @@ mod pruebas {
     }
 
     #[test]
-    fn nombre_valido_sigue_el_patron_de_records() {
+    fn path_safe_name_sigue_el_patron_de_records() {
         for bueno in ["lote-rust", "a", "R.1_x-2"] {
-            assert!(nombre_valido(bueno), "{bueno}");
+            assert!(path_safe_name(bueno), "{bueno}");
         }
         for malo in ["", "-x", ".x", "a/b", "../x", "a b", "ñ"] {
-            assert!(!nombre_valido(malo), "{malo}");
+            assert!(!path_safe_name(malo), "{malo}");
         }
     }
 

@@ -14,7 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::derivar::{derivar, Entrega, Lanzamiento};
-use crate::filas::{self, estado_de};
+use crate::filas;
+use relay_core::names::board_state_of;
 
 /// A receipt with its ticket and precomputed `en_main`.
 pub struct Recibo {
@@ -139,14 +140,14 @@ pub fn diferencias(
         }
         // The comparison is against the rendered cell: a decision whose
         // sticky state the cell no longer shows is a diff to regenerate.
-        let escrito = estado_de(celdas.get(3).map_or("", String::as_str));
+        let escrito = board_state_of(celdas.get(3).map_or("", String::as_str));
         let (derivado, motivo) = derivar_ticket(
             tablero,
             &ticket,
             celdas.get(3).map_or("", String::as_str),
             partes,
         );
-        if Some(derivado.as_str()) == escrito.as_deref() {
+        if Some(derivado.as_str()) == escrito {
             continue;
         }
         diff.push((ruta.clone(), ticket, celdas.clone(), derivado, motivo));
@@ -242,7 +243,8 @@ pub fn linea_migrar(
         .and_then(|p| p.file_name())
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let escrito =
-        estado_de(celdas.get(3).map_or("", String::as_str)).unwrap_or_else(|| "?".to_string());
+    let escrito = board_state_of(celdas.get(3).map_or("", String::as_str))
+        .unwrap_or("?")
+        .to_string();
     format!("{epica}/{ticket}: {escrito} → {derivado}: {motivo}")
 }

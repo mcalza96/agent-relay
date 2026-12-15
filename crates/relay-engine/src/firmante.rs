@@ -6,6 +6,7 @@
 //! an ancestor of this process. The per-process lease is taken under the
 //! registry flock Python takes (`.pm-sessions.lock`).
 
+use relay_core::names::adapter_name_valid;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -19,12 +20,6 @@ pub struct Adapter {
     pub ejecutables: Vec<String>,
 }
 
-fn nombre_valido(n: &str) -> bool {
-    !n.is_empty()
-        && n.chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
-}
-
 /// Every adapter of `dir` with a readable `adapter.toml`, sorted by name.
 #[must_use]
 pub fn adapters(dir: &Path) -> Vec<Adapter> {
@@ -33,7 +28,7 @@ pub fn adapters(dir: &Path) -> Vec<Adapter> {
         .flatten()
         .filter_map(Result::ok)
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| nombre_valido(n))
+        .filter(|n| adapter_name_valid(n))
         .collect();
     nombres.sort();
     nombres

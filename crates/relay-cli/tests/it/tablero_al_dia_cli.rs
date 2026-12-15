@@ -190,7 +190,7 @@ fn cerrado_pone_su_fila_en_closed_y_deja_el_resto_igual() {
     ]);
     assert_eq!(rc, 0, "{err}");
     let despues = std::fs::read_to_string(&m.status).unwrap();
-    let estado = relay_board::filas::estado_de(&m.fila(TICKET)[3]).unwrap();
+    let estado = relay_core::names::board_state_of(&m.fila(TICKET)[3]).unwrap();
     assert_eq!(estado, "closed", "{despues}");
     // La otra fila no se toca.
     assert_eq!(m.fila(OTRO), m.fila_de(&antes, OTRO));
@@ -274,7 +274,7 @@ fn descartado_sin_entrega_integrada_no_cierra_la_fila() {
     assert_eq!(rc, 0, "{err} {v}");
     let despues = std::fs::read_to_string(&m.status).unwrap();
     assert_eq!(despues, antes, "el descarte sin entrega no toca el tablero");
-    let estado = relay_board::filas::estado_de(&m.fila(OTRO)[3]).unwrap();
+    let estado = relay_core::names::board_state_of(&m.fila(OTRO)[3]).unwrap();
     assert_eq!(estado, "pending");
 }
 
@@ -296,8 +296,8 @@ fn sincronizar_corrige_pendientes_ya_integrados() {
         &m.root.parent().unwrap().to_string_lossy(),
     ]);
     assert_eq!(rc, 0, "{err}");
-    let estado = relay_board::filas::estado_de(&m.fila(TICKET)[3]).unwrap();
+    let estado = relay_core::names::board_state_of(&m.fila(TICKET)[3]).unwrap();
     assert_eq!(estado, "closed");
-    let otro = relay_board::filas::estado_de(&m.fila(OTRO)[3]).unwrap();
+    let otro = relay_core::names::board_state_of(&m.fila(OTRO)[3]).unwrap();
     assert_eq!(otro, "pending");
 }

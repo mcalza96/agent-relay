@@ -15,6 +15,7 @@ pub mod lectura_acotada;
 pub mod legacy;
 pub mod maquina;
 pub mod medida;
+pub mod names;
 pub mod proceso;
 pub mod reloj;
 pub mod texto;
@@ -38,6 +39,7 @@ pub use ids::{
 };
 pub use invariantes::{invariantes, Violacion};
 pub use legacy::Desconocido;
+pub use names::{adapter_name_valid, board_state_of, path_safe_name, BOARD_STATES};
 pub use reloj::{epoch_of, fmt_cuando};
 pub use texto::{es_palabra, es_palabra_ascii, es_palabra_extendida};
 pub use transicion::{aplicar, Rechazo, Transicion};

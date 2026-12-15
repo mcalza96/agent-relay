@@ -8,6 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
+use relay_core::names::{board_state_of, BOARD_STATES};
+
 /// `auto_close.TICKET_RE`: the id is the prefix of a launch id before `--`.
 pub fn ticket_de_pedido(pedido_id: &str) -> Option<String> {
     let ticket = pedido_id.split_once("--").map_or(pedido_id, |(t, _)| t);
@@ -140,35 +142,6 @@ pub fn filas(
     salida
 }
 
-/// Board states, longest first (`status.CONOCIDOS`).
-pub const CONOCIDOS: [&str; 7] = [
-    "in progress",
-    "reported",
-    "deferred",
-    "returned",
-    "pending",
-    "dropped",
-    "closed",
-];
-
-/// The state a cell opens with (`closed (auto: …)` → `closed`), or `None`.
-pub fn estado_de(celda: &str) -> Option<String> {
-    let texto = celda.trim().trim_matches('*').trim();
-    for estado in CONOCIDOS {
-        if let Some(resto) = texto.get(..estado.len()) {
-            if resto == estado
-                && texto[estado.len()..]
-                    .chars()
-                    .next()
-                    .is_none_or(|c| c != '_' && !c.is_alphanumeric() && c != '-')
-            {
-                return Some(estado.to_string());
-            }
-        }
-    }
-    None
-}
-
 /// Rows with an unrecognized state (`status.revisar`, TABLERO-EN-CODIGO).
 pub fn revisar(gestion: &Path) -> Vec<String> {
     let mut flags = Vec::new();
@@ -182,14 +155,14 @@ pub fn revisar(gestion: &Path) -> Vec<String> {
         {
             continue;
         }
-        if estado_de(&cs[3]).is_none() {
+        if board_state_of(&cs[3]).is_none() {
             flags.push(format!(
                 "{}:{}: {}: la fila dice «{}», fuera del flujo (usa uno de: {})",
                 ruta.display(),
                 i + 1,
                 cs[0].chars().take(40).collect::<String>().trim(),
                 cs[3].chars().take(80).collect::<String>().trim(),
-                CONOCIDOS.join(", "),
+                BOARD_STATES.join(", "),
             ));
         }
     }
