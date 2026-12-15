@@ -216,7 +216,10 @@ fn self_usage() -> Option<(f64, f64)> {
     let propio = relay_core::proceso::uso_propio();
     let hijos = relay_core::proceso::uso_hijos();
     let cpu = propio.cpu_ms + hijos.cpu_ms;
-    let rss = propio.rss_mb.unwrap_or(0.0).max(hijos.rss_mb.unwrap_or(0.0));
+    let rss = propio
+        .rss_mb
+        .unwrap_or(0.0)
+        .max(hijos.rss_mb.unwrap_or(0.0));
     let cpu_ms: f64 = ((cpu * 1000.0).round()) / 1000.0;
     let mb: f64 = (rss * 1000.0).round() / 1000.0;
     Some((cpu_ms, mb))
