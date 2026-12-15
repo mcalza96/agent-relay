@@ -18,6 +18,17 @@ const TABLE: &[(&str, &[&str])] = &[
     ("ruta_relativa", &["relay-engine/src/proyeccion/rutas.rs"]),
     ("repo_registrado", &["relay-engine/src/proyeccion/rutas.rs"]),
     ("linea_activa", &["relay-request/src/lineas.rs"]),
+    // NR-HOMONIMOS-A1: `pedidos_de_pr` over `(root, pr)` lives in
+    // `relay-request/src/recibos.rs` (sorted file fallback); the SQL
+    // `(base, pr)` helper keeps its other home in `relay-log/src/consultas.rs`.
+    // The engine `receipt_base` copy died here.
+    (
+        "pedidos_de_pr",
+        &[
+            "relay-request/src/recibos.rs",
+            "relay-log/src/consultas.rs",
+        ],
+    ),
     // NR-HOMONIMOS-A1: `ticket_de_pedido` lives in `relay-rules/src/trailer.rs`
     // (the lowest crate both board and request already share); the board and
     // request copies died here.

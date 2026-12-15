@@ -105,25 +105,6 @@ pub(crate) fn deliveries(root: &Path) -> Vec<(String, Value)> {
     relay_log::show_deliveries(base.as_ref(), root)
 }
 
-/// Ids of the `delivered` receipts of PR `pr`, sorted: the table query
-/// (`consultas::pedidos_de_pr`) when the inbox has a base, the same filter
-/// over the relay-log file enumeration (`mostrar_todos`) without one.
-pub(crate) fn pedidos_de_pr(root: &Path, pr: u64) -> Vec<String> {
-    if let Some(base) = base(root) {
-        let pr_i64 = i64::try_from(pr).unwrap_or(i64::MAX);
-        return relay_log::consultas::pedidos_de_pr(&base, pr_i64).unwrap_or_default();
-    }
-    relay_log::mostrar_todos(None, root)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(_, d)| {
-            d.get("pr").and_then(Value::as_u64) == Some(pr)
-                && d.get("status").and_then(Value::as_str) == Some("delivered")
-        })
-        .map(|(id, _)| id)
-        .collect()
-}
-
 /// Documents of `ids` through the single relay-log reader (one
 /// semantic, FUENTE-UNICA-S2 item 4b). Ids that are not pedido ids map
 /// to `None` (table keys are pedido ids by construction).
@@ -137,7 +118,7 @@ pub(crate) fn docs_de(root: &Path, ids: &[String]) -> BTreeMap<String, Option<Va
 /// (read with `mostrar_recibos`), `None` with none, an error when they
 /// disagree.
 pub(crate) fn head_registrado(root: &Path, pr: u64) -> Result<Option<String>, String> {
-    let ids = pedidos_de_pr(root, pr);
+    let ids = relay_request::recibos::pedidos_de_pr(root, pr);
     let docs = docs_de(root, &ids);
     let cabezas: Vec<Option<String>> = ids
         .iter()

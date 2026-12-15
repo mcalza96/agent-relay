@@ -39,7 +39,7 @@ fn primera(t: &str, vacio: &str) -> String {
 /// nor `--sin-preview`); unreadable receipts do not decide.
 #[must_use]
 pub fn falta_preview(root: &Path, pr: u64) -> bool {
-    let ids = crate::receipt_base::pedidos_de_pr(root, pr);
+    let ids = relay_request::recibos::pedidos_de_pr(root, pr);
     let docs = crate::receipt_base::docs_de(root, &ids);
     ids.iter().any(|id| {
         docs.get(id).cloned().flatten().is_some_and(|d| {
@@ -94,7 +94,7 @@ pub fn prechequear(p: &Previo) -> Option<String> {
         Ok(c) => c,
         Err(e) => return Some(primera(&e.to_string(), "rechazado sin detalle")),
     };
-    if crate::receipt_base::pedidos_de_pr(p.root, p.pr).is_empty() {
+    if relay_request::recibos::pedidos_de_pr(p.root, p.pr).is_empty() {
         return Some(format!(
             "PR #{} sin pedido: la línea o el pedido ya no tiene entregas para mergear",
             p.pr

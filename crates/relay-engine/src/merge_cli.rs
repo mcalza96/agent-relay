@@ -42,7 +42,7 @@ fn resolver(m: &Mergear) -> Result<(String, Option<String>), String> {
         return Ok((id.to_string(), None));
     }
     let pr = m.pr.ok_or("indica --pedido o --pr")?;
-    let hallados = crate::receipt_base::pedidos_de_pr(m.root, pr);
+    let hallados = relay_request::recibos::pedidos_de_pr(m.root, pr);
     if hallados.is_empty() {
         return Err(format!(
             "PR #{pr} sin pedido: no hay retoque propio; crea el pedido con un PM"

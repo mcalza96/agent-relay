@@ -72,7 +72,7 @@ fn pedido(root: &Path, ticket: Option<&str>, pr: Option<u64>) -> Value {
         }
     }
     if let Some(pr) = pr {
-        let ids = crate::receipt_base::pedidos_de_pr(root, pr);
+        let ids = relay_request::recibos::pedidos_de_pr(root, pr);
         if let Some(d) = todos
             .iter()
             .find_map(|(id, d)| ids.contains(id).then_some(d))

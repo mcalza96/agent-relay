@@ -183,7 +183,7 @@ fn texto<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 /// The verdict: the outcome when there is something to merge, else the
 /// exact motive why nothing queued.
 pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
-    let pedidos = crate::receipt_base::pedidos_de_pr(a.root, a.pr);
+    let pedidos = relay_request::recibos::pedidos_de_pr(a.root, a.pr);
     if pedidos.is_empty() {
         return Ok(Veredicto::NoProcede(NoEncolado::SinPedidos { pr: a.pr }));
     }
