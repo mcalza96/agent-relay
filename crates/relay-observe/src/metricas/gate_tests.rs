@@ -1222,4 +1222,58 @@ mod tests {
         let open = analyze_en(&tree_only, &window(), &git, Some(repo));
         assert_eq!(open[0].flaky.len(), 1, "tree-only rows fail open");
     }
+
+    #[test]
+    fn touch_resolution_covers_only_failing_tests() {
+        // Regression lock for the per-close cost: a window full of passing
+        // tests must not cost a git call each. Only the failing test
+        // resolves a touch (one `grep` plus one `log`) and answers ancestry
+        // once per (touch, rev) pair.
+        use std::cell::Cell;
+        struct Contador {
+            falso: relay_git::arbol::FalsoGit,
+            llamadas: Cell<usize>,
+        }
+        impl relay_git::Git for Contador {
+            fn correr(
+                &self,
+                repo: &std::path::Path,
+                args: &[&str],
+            ) -> Result<String, relay_git::Error> {
+                self.llamadas.set(self.llamadas.get() + 1);
+                self.falso.correr(repo, args)
+            }
+        }
+        let git = Contador {
+            falso: relay_git::arbol::FalsoGit::default()
+                .con("grep -l -- wobbly", Ok("tests/test_wobbly.py\n"))
+                .con(
+                    "log --format=%H -n 1 -- tests/test_wobbly.py",
+                    Ok("touch-commit\n"),
+                )
+                .con("merge-base --is-ancestor touch-commit tree-a", Ok("")),
+            llamadas: Cell::new(0),
+        };
+        let mut failing = vec![case("m::wobbly", 1.0, "failed", false)];
+        let mut passing = vec![case("m::wobbly", 1.0, "passed", false)];
+        for i in 0..200 {
+            failing.push(case(&format!("m::steady{i:03}"), 1.0, "passed", false));
+            passing.push(case(&format!("m::steady{i:03}"), 1.0, "passed", false));
+        }
+        let gates = vec![
+            gate("2026-12-14T10:00:00Z", row("tree-a", 1.0, &[("suite", 10.0)], json!(failing))),
+            gate("2026-12-14T12:00:00Z", row("tree-a", 1.0, &[("suite", 10.0)], json!(passing))),
+        ];
+        let reports = analyze_en(&gates, &window(), &git, Some(std::path::Path::new("/tmp/no-repo")));
+        assert_eq!(reports[0].flaky.len(), 1);
+        assert_eq!(reports[0].flaky[0].name, "m::wobbly");
+        // The passing tests still rank slow: the cut only skips their git
+        // lookups, never their measurements.
+        assert!(reports[0].slow.iter().any(|s| s.name == "m::steady000"));
+        assert!(
+            git.llamadas.get() <= 4,
+            "one grep, one log and memoized ancestry, not one pass per passing test: {}",
+            git.llamadas.get()
+        );
+    }
 }
