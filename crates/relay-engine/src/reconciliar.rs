@@ -22,8 +22,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet}; // R2+main: cache por pasada (BTreeMap, #1544) y origen unico (HashSet)
 use std::path::{Path, PathBuf};
 
-use relay_core::GitHub;
 use relay_core::json::es_verdad;
+use relay_core::GitHub;
 use relay_git::{Git, GitCli};
 use serde_json::{json, Value};
 
@@ -803,7 +803,10 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
         };
         crate::proyeccion::recibos::leer_registro(&gestion.join("inbox"))
             .into_iter()
-            .any(|e| e.get("id").and_then(Value::as_str) == Some(id) && e.get("retry").is_some_and(es_verdad))
+            .any(|e| {
+                e.get("id").and_then(Value::as_str) == Some(id)
+                    && e.get("retry").is_some_and(es_verdad)
+            })
     }
 
     fn entrega_verde(&self, datos: &Value) -> bool {
