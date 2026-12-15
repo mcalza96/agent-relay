@@ -353,8 +353,7 @@ fn the_signature_notice_carries_the_criteria_table_for_the_po() {
 /// with UI (no `ui = false`, fail closed) and `merge_autoriza = [po, tecnica]`
 /// each signing role gets its own `[encargo]` in its own mailbox.
 #[test]
-fn with_ui_the_po_and_tecnica_mailboxes_each_get_the_encargo() {
-    let d = repo();
+fn with_ui_the_po_and_tecnica_mailboxes_each_get_the_encargo() {    let d = repo();
     let p = d.path();
     std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
     std::fs::write(
@@ -385,4 +384,86 @@ fn with_ui_the_po_and_tecnica_mailboxes_each_get_the_encargo() {
             "{buzon}: {texto}"
         );
     }
+}
+
+/// FIRMA-AVISO-ZONAS (#1820 shape): a repo without UI whose protected
+/// zones the diff never touches. `project` is its path, `base` its
+/// `origin/main` head.
+fn repo_fuera_de_zonas() -> (tempfile::TempDir, String, String) {
+    let d = repo();
+    let proyecto = d.path().to_str().unwrap().to_string();
+    let p = Path::new(&proyecto).to_path_buf();
+    std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
+    std::fs::write(
+        p.join(".agent-relay/proyecto.toml"),
+        "ui = false\n\n[firma]\nzonas = [\"crates/relay-gate/**\", \
+         \"crates/relay-engine/**\", \"crates/relay-core/**\", \
+         \".agent-relay/proyecto.toml\"]\n",
+    )
+    .unwrap();
+    let base = commit(&p, "docs/indice.md", "uno\n");
+    git(&p, &["update-ref", "refs/remotes/origin/main", &base]);
+    (d, proyecto, base)
+}
+
+fn entregado(root: &Path, proyecto: &str, id: &str, pr: u64, head: &str) {
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    let rec = json!({"id": id, "pr": pr, "pr_head": head,
+                     "project": proyecto, "status": "delivered"});
+    std::fs::write(root.join(format!(".lanzar/{id}.delivery")), rec.to_string()).unwrap();
+}
+
+fn textos_estado(root: &Path) -> String {
+    let base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+    relay_log::notice::state_texts(&base)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(texto, _)| texto)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The #1820 shape: out-of-zone diff, no UI. The PO gets an informative
+/// `[aviso]` (merge goes through with `revisar ok` + gate), never a
+/// signature `[encargo]` asking for «firma tecnica».
+#[test]
+fn out_of_zone_without_ui_sends_an_informative_aviso_not_a_signature_encargo() {
+    let (_repo, proyecto, base) = repo_fuera_de_zonas();
+    let p = Path::new(&proyecto);
+    let head = commit(p, "docs/nota.md", "dos\n");
+    let inbox = tempfile::tempdir().unwrap();
+    let root = inbox.path();
+    entregado(root, &proyecto, "T-6--PM-x--1", 6, &head);
+    let entry =
+        json!({"id": "T-6--PM-x--1", "project": proyecto, "base": base, "pm": "PM-x"});
+    let data = json!({"pr": 6, "pr_head": head, "pr_repo": "o/r"});
+    assert_eq!(llamar(root, &entry, &data), None, "no signature mailbox row");
+    let texto = buzones(root);
+    assert!(!texto.contains("[encargo]"), "{texto}");
+    assert!(!texto.contains("firma tecnica"), "{texto}");
+    let avisos = textos_estado(root);
+    let token = format!("[pr:o/r#6@{head}]");
+    assert!(avisos.contains("[aviso] PR #6"), "{avisos}");
+    assert!(avisos.contains("entra con revisar ok + gate"), "{avisos}");
+    assert!(avisos.contains("para frenarla"), "{avisos}");
+    assert!(avisos.contains(&token), "{avisos}");
+}
+
+/// Control: the same repo without UI, but the diff touches a protected
+/// zone. The technical signature `[encargo]` goes out exactly as before.
+#[test]
+fn in_zone_without_ui_keeps_the_technical_signature_encargo() {
+    let (_repo, proyecto, base) = repo_fuera_de_zonas();
+    let p = Path::new(&proyecto);
+    let head = commit(p, "crates/relay-engine/src/cambio.rs", "dos\n");
+    let inbox = tempfile::tempdir().unwrap();
+    let root = inbox.path();
+    entregado(root, &proyecto, "T-6--PM-x--1", 6, &head);
+    let entry =
+        json!({"id": "T-6--PM-x--1", "project": proyecto, "base": base, "pm": "PM-x"});
+    let data = json!({"pr": 6, "pr_head": head, "pr_repo": "o/r"});
+    assert!(llamar(root, &entry, &data).is_some(), "the encargo went out");
+    let texto = buzones(root);
+    assert!(texto.contains("[encargo] PR #6"), "{texto}");
+    assert!(texto.contains("firma tecnica"), "{texto}");
 }
