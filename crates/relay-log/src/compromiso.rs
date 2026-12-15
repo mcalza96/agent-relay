@@ -540,11 +540,7 @@ fn arbol_de(fila: &serde_json::Value) -> String {
 /// test failing (a failed or runner-flagged case, or a named failure),
 /// `None` when the row says nothing about the test. A runner-flagged
 /// flaky pass still counts as failing: the test is not fixed yet.
-fn veredicto_sobre(
-    fila: &serde_json::Value,
-    proyecto: &str,
-    test: &str,
-) -> Option<(bool, String)> {
+fn veredicto_sobre(fila: &serde_json::Value, proyecto: &str, test: &str) -> Option<(bool, String)> {
     if fila.get("proyecto").and_then(serde_json::Value::as_str) != Some(proyecto) {
         return None;
     }
@@ -554,7 +550,10 @@ fn veredicto_sobre(
             if caso.get("id").and_then(serde_json::Value::as_str) != Some(test) {
                 continue;
             }
-            let estado = caso.get("status").and_then(serde_json::Value::as_str).unwrap_or("");
+            let estado = caso
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
             let mal = matches!(estado, "failed" | "error")
                 || caso
                     .get("flaky")
@@ -594,9 +593,8 @@ fn cierre_gate_test(base: &Connection, desde: i64, resto: &str) -> Result<Movimi
     if proyecto.is_empty() || test.is_empty() {
         return Ok(Movimiento::Quieto);
     }
-    let mut consulta = base.prepare(
-        "SELECT id, datos FROM eventos WHERE tipo = ?2 AND id > ?1 ORDER BY id",
-    )?;
+    let mut consulta =
+        base.prepare("SELECT id, datos FROM eventos WHERE tipo = ?2 AND id > ?1 ORDER BY id")?;
     let filas = consulta.query_map(params![desde, crate::gate::TIPO], |f| {
         Ok((f.get::<_, i64>(0)?, f.get::<_, String>(1)?))
     })?;
@@ -613,7 +611,9 @@ fn cierre_gate_test(base: &Connection, desde: i64, resto: &str) -> Result<Movimi
         }
     }
     match veredicto {
-        Some((true, arbol)) => Ok(Movimiento::Hecho(format!("test {test} verde en el gate ({arbol})"))),
+        Some((true, arbol)) => Ok(Movimiento::Hecho(format!(
+            "test {test} verde en el gate ({arbol})"
+        ))),
         _ => Ok(Movimiento::Quieto),
     }
 }
@@ -692,7 +692,11 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
     let Some(ticket) = e.objeto.as_deref().and_then(|o| o.strip_prefix("ticket:")) else {
         // A system gate notice (`gate-test:<project>:<test>`): the green
         // gate verdict after the watermark ends it, never a reply.
-        if let Some(resto) = e.objeto.as_deref().and_then(|o| o.strip_prefix("gate-test:")) {
+        if let Some(resto) = e
+            .objeto
+            .as_deref()
+            .and_then(|o| o.strip_prefix("gate-test:"))
+        {
             return cierre_gate_test(base, e.desde, resto);
         }
         return Ok(Movimiento::Quieto);

@@ -199,7 +199,7 @@ pub fn registrar(
             .map_err(|e| e.to_string())?
             .is_some_and(|fila| relay_avisos::ruteo::es_sistema(&fila.de));
         if !de_sistema {
-            responder_grupo(inbox, &base, to, req, &result, id)?;
+            responder_grupo(inbox, &base, to, req, result, id)?;
         }
     }
     if abre {

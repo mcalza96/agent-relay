@@ -616,9 +616,13 @@ fn the_pass_closes_a_green_gate_test_commitment_without_a_message() {
     )
     .expect("gate row");
     let t0 = epoch_of(ABIERTA).expect("epoch");
-    let reporte = pasar(&base, inbox, t0 + 3 * PLAZO_SECS, &Tecnica::default(), &|_: &str| {
-        false
-    })
+    let reporte = pasar(
+        &base,
+        inbox,
+        t0 + 3 * PLAZO_SECS,
+        &Tecnica::default(),
+        &|_: &str| false,
+    )
     .expect("pass");
     assert!(
         relay_log::compromiso::abiertos(&base)
