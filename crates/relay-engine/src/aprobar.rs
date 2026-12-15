@@ -48,7 +48,7 @@ fn con_preview(d: &Value) -> bool {
 }
 
 fn sin_preview_de_pr(a: &Aprobacion) -> Result<(), String> {
-    let pedidos = crate::receipt_base::pedidos_de_pr(a.root, a.pr);
+    let pedidos = relay_request::recibos::pedidos_de_pr(a.root, a.pr);
     if pedidos.is_empty() {
         return Err(format!(
             "PR #{}: no hay pedidos para registrar --sin-preview",
@@ -94,7 +94,7 @@ fn sellar_candados(
     motivo: &str,
     firma: Option<&(String, String)>,
 ) -> Result<(), String> {
-    for pedido in crate::receipt_base::pedidos_de_pr(a.root, a.pr) {
+    for pedido in relay_request::recibos::pedidos_de_pr(a.root, a.pr) {
         let datos = recibo(a.root, &pedido);
         let mut firma_map = Map::new();
         if let Some((h, s)) = firma {
@@ -425,7 +425,7 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
         .is_ok()
     };
     if pendiente && ui && !a.sin_preview && completa_sin_ui() {
-        let pedidos = crate::receipt_base::pedidos_de_pr(a.root, a.pr);
+        let pedidos = relay_request::recibos::pedidos_de_pr(a.root, a.pr);
         if !pedidos.is_empty() {
             if let Some(aviso) = aviso_falta_preview(a, &pedidos) {
                 fila.insert("aviso_preview".into(), json!(aviso));
