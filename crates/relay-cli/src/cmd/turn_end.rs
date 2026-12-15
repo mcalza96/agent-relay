@@ -173,6 +173,7 @@ pub fn por_compromiso(inbox: &std::path::Path, para: &str, activo: bool) -> Opti
             relay_avisos::siguiente::siguiente(e.objeto.as_deref(), &hechos),
             relay_avisos::siguiente::Accion::WaitingDependency { .. }
                 | relay_avisos::siguiente::Accion::WaitingPo { .. }
+                | relay_avisos::siguiente::Accion::WaitingGate { .. }
         ) {
             continue;
         }

@@ -238,6 +238,37 @@ fn texto_renders_the_action_the_producers_used_to_word() {
 }
 
 #[test]
+fn waiting_gate_is_a_quiet_wait_like_a_dependency() {
+    let hechos = Hechos {
+        espera_gate: Some("G-3926".to_string()),
+        ..Hechos::default()
+    };
+    assert!(!hechos.vacio());
+    assert_eq!(
+        siguiente(Some("ticket:B"), &hechos),
+        Accion::WaitingGate {
+            ticket: "B".to_string(),
+            gate: "G-3926".to_string(),
+        }
+    );
+    let fila = relay_avisos::siguiente::fila_sintetica("PM-x", "lanzador", CUANDO, Some("ticket:B"));
+    let texto = texto(
+        &siguiente(Some("ticket:B"), &hechos),
+        &fila,
+        "inbox",
+        "claude",
+    );
+    assert!(texto.contains("espera el gate G-3926"), "{texto}");
+    assert!(!texto.contains("sigue sin integrarse"), "{texto}");
+    // The fact merges and old rows still parse without it.
+    let mut base = Hechos::default();
+    base.merge(&hechos);
+    assert_eq!(base.espera_gate.as_deref(), Some("G-3926"));
+    let viejos: Hechos = serde_json::from_str(r#"{"stuck":"Launchable"}"#).expect("old facts");
+    assert!(viejos.espera_gate.is_none());
+}
+
+#[test]
 fn huella_is_object_action_and_state() {
     let accion = Accion::TicketOwed {
         ticket: "B".to_string(),
