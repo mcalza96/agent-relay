@@ -374,9 +374,7 @@ fn pr_viva_del_ticket(
         if matches!(fase, Fase::PrAbierta) {
             if candidato.is_none() {
                 let head = match pedido.estado() {
-                    Estado::PrAbierta { head, .. } => {
-                        head.as_ref().map(|h| h.as_str().to_string())
-                    }
+                    Estado::PrAbierta { head, .. } => head.as_ref().map(|h| h.as_str().to_string()),
                     _ => None,
                 };
                 candidato = Some((
