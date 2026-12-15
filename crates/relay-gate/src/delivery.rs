@@ -332,14 +332,19 @@ fn hold_gate_slot(
 ///
 /// Every phase gets the whole timeout, like the Python it ports.
 ///
-/// The gate holds one heavy slot for the whole run: the slot is taken
-/// before phase 1 (as a gate waiter, keeping the GATE-PRIORIDAD-RANURA
-/// priority over waiting dev commands) and dropped after the last phase,
-/// the first red, or the timeout. Every phase inherits both
-/// [`relay_core::entorno::SLOT_GATE`] and [`crate::ranuras::HELD_ENV`]:
+/// A gate run (`gate = true`) holds one heavy slot for the whole run: the
+/// slot is taken before phase 1 (as a gate waiter, keeping the
+/// GATE-PRIORIDAD-RANURA priority over waiting dev commands) and dropped
+/// after the last phase, the first red, or the timeout. Every phase inherits
+/// both [`relay_core::entorno::SLOT_GATE`] and [`crate::ranuras::HELD_ENV`]:
 /// the heavy command shims under a phase see a slot already held and run
 /// straight through instead of waiting for a second one. Both markers ride
 /// in `extra` because [`runner::ENTORNO_SUITE`] filters `env`.
+///
+/// A dev run (`gate = false`: `registrar-pr` checks, `entregar` quick
+/// phases) holds no slot and exports no gate marker: a heavy command under
+/// it still takes a slot through its shim, but as a dev waiter, with no
+/// priority and no `.espera-gate-*` marker.
 pub fn run_phases(
     phases: &[String],
     cwd: &Path,
@@ -347,25 +352,32 @@ pub fn run_phases(
     extra: &BTreeMap<String, String>,
     tmpdir: &Path,
     timeout_s: f64,
+    gate: bool,
 ) -> Result<PhasesRun, Error> {
     let allow: Vec<String> = runner::ENTORNO_SUITE
         .iter()
         .map(|s| s.to_string())
         .collect();
     let mut extra_gate = extra.clone();
-    extra_gate.insert(relay_core::entorno::SLOT_GATE.to_string(), "1".to_string());
     let mut output = String::new();
-    // One slot for the whole run (GATE-RANURA-UNICA): taken before phase 1
-    // and held through every phase. The guard drops the slot after the last
-    // phase, the first red, or the timeout.
-    let held = if phases.is_empty() {
+    // One slot for the whole gate run (GATE-RANURA-UNICA): taken before
+    // phase 1 and held through every phase. The guard drops the slot after
+    // the last phase, the first red, or the timeout. A dev run holds
+    // nothing: its heavy commands take their own slot through the shim.
+    let held = if !gate {
         None
     } else {
-        hold_gate_slot(env, extra, &mut output)
+        extra_gate.insert(relay_core::entorno::SLOT_GATE.to_string(), "1".to_string());
+        let held = if phases.is_empty() {
+            None
+        } else {
+            hold_gate_slot(env, extra, &mut output)
+        };
+        if held.is_some() || reuses_ancestor_slot(env, extra) {
+            extra_gate.insert(crate::ranuras::HELD_ENV.to_string(), "1".to_string());
+        }
+        held
     };
-    if held.is_some() || reuses_ancestor_slot(env, extra) {
-        extra_gate.insert(crate::ranuras::HELD_ENV.to_string(), "1".to_string());
-    }
     let mut code = 0;
     let mut signaled = false;
     let mut timings = Vec::new();
@@ -1507,7 +1519,7 @@ pub fn deliver(
         detail,
         no_data,
         warnings: warnings_run,
-    } = crate::tree::run(&setup, git)?;
+    } = crate::tree::run(&setup, git, true)?;
     let mut warnings: Vec<String> = cache_warnings.into_iter().chain(warnings_run).collect();
     let elapsed_f64 = started.elapsed().as_secs_f64();
     let elapsed = elapsed_f64.round() as u64;
@@ -1819,6 +1831,7 @@ pub fn inherit_red_phase(
             ..setup.clone()
         },
         git,
+        true,
     )?;
     if on_base.run.code == 0 || on_base.run.timed_out {
         return Ok(None);
@@ -1841,6 +1854,7 @@ pub fn inherit_red_phase(
             ..setup.clone()
         },
         git,
+        true,
     )?;
     run.output.push_str(&after.run.output);
     run.timings.extend(after.run.timings);
@@ -2034,9 +2048,9 @@ pub fn full(
         no_data,
         warnings: warnings_run,
     } = if in_place {
-        crate::tree::in_place(&setup)?
+        crate::tree::in_place(&setup, true)?
     } else {
-        crate::tree::run(&setup, git)?
+        crate::tree::run(&setup, git, true)?
     };
     let inherited = if in_place {
         None

@@ -82,7 +82,7 @@ pub fn exigir(project: &Path, git: &dyn Git, c: &Contexto<'_>) -> Result<(), Str
         timeout_s: 600.0,
         ..Setup::default()
     };
-    let corrida = run(&setup, git).map_err(|e| format!("checks: no corrió ({e})"))?;
+    let corrida = run(&setup, git, false).map_err(|e| format!("checks: no corrió ({e})"))?;
     if corrida.run.code == 0 {
         return Ok(());
     }
