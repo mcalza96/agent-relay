@@ -388,6 +388,36 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             Vec::new()
         };
         let log = registros(&root);
+        if q.retry {
+            // RETRY-CON-DEV-VIVO: sin descarte bajo un dev vivo. La misma
+            // viveza que el motor usa para `sin-dev-vivo`
+            // (`efectos_motor::sesion_viva`, COMPROMISO-DEV-VIVO); nada de
+            // lector nuevo. Ocurre antes de reservar el pedido nuevo y de
+            // superseder nada, así que el rechazo no encola ni descarta.
+            for e in log.iter().filter(|e| s(e, "ticket") == Some(q.ticket)) {
+                let pid = s(e, "id").unwrap_or("");
+                if pid.is_empty()
+                    || FINAL.contains(&relay_log::consultas::normalizar(
+                        estado_crudo(&root, e).as_str(),
+                    ))
+                {
+                    continue;
+                }
+                let doc = crate::receipt_base::show(&root, pid);
+                let sesion = doc
+                    .as_ref()
+                    .and_then(|d| d.get("session").and_then(Value::as_str))
+                    .unwrap_or("")
+                    .to_string();
+                if !sesion.is_empty()
+                    && doc.is_some_and(|d| crate::efectos_motor::sesion_viva(&root, &d))
+                {
+                    return Err(format!(
+                        "retry rechazado: el pedido {pid} tiene su dev vivo (sesión {sesion}); espera a que termine o retíralo primero con `descartar --detener` (relay dev_worktree descartar <inbox> --pedido {pid} --causa <causa> --detener); nada se descarta bajo un dev vivo"
+                    ));
+                }
+            }
+        }
         if let Some(a) = abierto(&root, q.ticket, q.retry, p) {
             let sid = log
                 .iter()

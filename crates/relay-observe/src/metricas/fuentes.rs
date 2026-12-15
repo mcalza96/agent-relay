@@ -80,9 +80,10 @@ pub struct Fuentes {
     /// Session-registry harness by session id (`sesiones` table): which
     /// harness owns each dev session. Empty without a readable database.
     pub sesiones_harness: BTreeMap<String, String>,
-    /// Model names with a known tariff (`[precios]` of the gestion config):
-    /// port models outside this set list as `sin tarifa`. Empty when the
-    /// config cannot be read (then every named model lists).
+    /// Model names with a known tariff (the effective `[precios]` table:
+    /// the machine table with the gestion config overriding per entry):
+    /// port models outside this set list as `sin tarifa`. Empty when
+    /// neither can be read (then every named model lists).
     pub tarifas: BTreeSet<String>,
 }
 
@@ -420,12 +421,27 @@ fn leer_sesiones_harness(gestion: &Path) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Model names with a known tariff: the `[precios]` keys of the gestion
-/// config. Read-only; an unreadable config reads as no known tariff.
+/// Model names with a known tariff: the keys of the effective `[precios]`
+/// table (the machine table with the gestion config overriding per entry).
+/// Read-only; an unreadable config reads as no known tariff.
 fn leer_tarifas(gestion: &Path) -> BTreeSet<String> {
-    relay_config::proyecto::leer(gestion)
-        .map(|c| c.precios.keys().cloned().collect())
-        .unwrap_or_default()
+    relay_config::precios_efectivos(gestion)
+        .keys()
+        .cloned()
+        .collect()
+}
+
+/// Whether `modelo` has a known tariff: the full store id first, then the
+/// bare id without the `<proveedor>/` prefix (TARIFAS-UNA-FUENTE). The
+/// panel keeps showing the full id; only the lookup strips the prefix.
+#[must_use]
+pub(crate) fn tarifa_conocida(tarifas: &BTreeSet<String>, modelo: &str) -> bool {
+    if tarifas.contains(modelo) {
+        return true;
+    }
+    modelo
+        .split_once('/')
+        .is_some_and(|(_, resto)| tarifas.contains(resto))
 }
 
 impl Fuentes {
@@ -509,5 +525,26 @@ impl Fuentes {
             }
         }
         (prs.len() == 1).then(|| prs.into_iter().next()).flatten()
+    }
+
+    /// Dev sessions per PR in `prs` (PANEL-EFICIENCIA-PR): distinct
+    /// `Arrancado` sessions of the pedidos the PR owns (direct `PrAbierta`,
+    /// else the ticket prefix). A session counts for every PR it worked,
+    /// exactly once each. m2 and the panel PR block share it: one
+    /// attribution, never two.
+    pub fn sesiones_dev_por_pr(&self, prs: &BTreeSet<i64>) -> BTreeMap<i64, BTreeSet<String>> {
+        let mut sesiones: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
+        for e in &self.typed_events {
+            if e.kind != "Arrancado" {
+                continue;
+            }
+            let (Some(pr), Some(sid)) = (self.pr_de_pedido(&e.request), e.sesion.clone()) else {
+                continue;
+            };
+            if prs.contains(&pr) {
+                sesiones.entry(pr).or_default().insert(sid);
+            }
+        }
+        sesiones
     }
 }

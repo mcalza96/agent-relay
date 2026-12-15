@@ -50,6 +50,10 @@ fn lanzar_claude_lleva_el_guard_y_el_buzon_en_settings() {
         ["/fake/claude", "--bg", "-n", "dev T [P-1]", "--settings"]
     );
     assert_eq!(&cmd[cmd.len() - 2..], ["--model", "opus"]);
+    assert!(
+        cmd.windows(2).any(|w| w == ["--autocompact", "100k"]),
+        "dev sessions compact around 100k: {cmd:?}"
+    );
     let ajustes: serde_json::Value = serde_json::from_str(&cmd[5]).unwrap();
     assert_eq!(ajustes["env"]["AGENT_RELAY_BUZON"], "PM-x");
     let gancho = &ajustes["hooks"]["PreToolUse"][0];
@@ -77,6 +81,10 @@ fn lanzar_codex_es_exec_con_sandbox_y_modelo_por_defecto() {
             "-m".to_string(),
             MODELO_CODEX.to_string(),
             "--dangerously-bypass-approvals-and-sandbox".to_string(),
+            // TURNOS-AGRUPADOS: automatic compaction around 100k (only ever
+            // earlier than the model default, never later).
+            "-c".to_string(),
+            "model_auto_compact_token_limit=100000".to_string(),
         ]
     );
     let con_modelo = Arranque {
@@ -87,6 +95,11 @@ fn lanzar_codex_es_exec_con_sandbox_y_modelo_por_defecto() {
     };
     let cmd = h.comando(&con_modelo).unwrap();
     assert_eq!(&cmd[3..5], ["-m", "gpt-5"]);
+    assert!(
+        cmd.windows(2)
+            .any(|w| w == ["-c", "model_auto_compact_token_limit=100000"]),
+        "dev sessions compact around 100k: {cmd:?}"
+    );
 }
 
 #[test]

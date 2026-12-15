@@ -19,8 +19,15 @@ pub enum Resultado {
 pub trait Tick {
     /// Takes the launch-queue lock (`inbox.launch_lock`).
     fn acquire(&mut self) {}
+    /// Takes the machine-wide lock: the count, the quota decision and the
+    /// claim of one slot happen under it, so two gestiones ticking at once
+    /// cannot pass the same free slot. Released with
+    /// [`Tick::soltar_maquina`] right after the claim.
+    fn candado_maquina(&mut self) {}
     /// Releases it: receipt projections take it themselves.
     fn soltar(&mut self) {}
+    /// Releases the machine-wide lock, right after the claim.
+    fn soltar_maquina(&mut self) {}
     fn reconciliar(&mut self);
     /// `(live here, of them unknown)`.
     fn vivos(&mut self) -> (usize, usize);
@@ -50,11 +57,13 @@ pub trait Tick {
 /// exhausted in this loop (one line per tick and harness).
 pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
     t.acquire();
+    t.candado_maquina();
     t.reconciliar();
     let (vivos, desconocidos) = t.vivos();
     let (puede, razon) = t.puede(vivos);
     if !puede {
         t.cupo_lleno(vivos, desconocidos, razon.as_deref());
+        t.soltar_maquina();
         t.soltar();
         return Resultado::Vacio;
     }
@@ -90,6 +99,9 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
         }
         break;
     }
+    // The slot is taken (the claim row is what the other gestion counts):
+    // the machine lock is released before the slow launch.
+    t.soltar_maquina();
     t.soltar();
     for (id, cambio) in &cambios {
         t.proyectar(id, cambio);

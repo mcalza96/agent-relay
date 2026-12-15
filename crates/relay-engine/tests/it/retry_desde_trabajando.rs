@@ -1,10 +1,18 @@
 //! RETRY-DESDE-TRABAJANDO: `lanzar --retry` replaces a predecessor in any
-//! state. A predecessor that never delivered (`Encolado`, `Trabajando`,
-//! `Detenido`, `Caido`) lands as `Descartado`; one that delivered
-//! (`Entregado`, `EnRevision`, `PrAbierta`) lands as `Devuelto`
-//! (`superseded`). `superseded_by` and `causa` stay in the payload in both
-//! cases, the new request is enqueued, and `antecesores` still follows the
-//! pointer to a `Descartado` predecessor.
+//! state, when no live dev holds it. A predecessor that never delivered
+//! (`Encolado`, `Trabajando`, `Detenido`, `Caido`) lands as `Descartado`;
+//! one that delivered (`Entregado`, `EnRevision`, `PrAbierta`) lands as
+//! `Devuelto` (`superseded`). `superseded_by` and `causa` stay in the payload
+//! in both cases, the new request is enqueued, and `antecesores` still
+//! follows the pointer to a `Descartado` predecessor.
+//!
+//! RETRY-CON-DEV-VIVO: liveness is the fail-closed `sesion_viva` the motor
+//! uses for `sin-dev-vivo`, not the fixed port. A predecessor with a live
+//! (or unanswerable) session refuses the retry instead of being discarded
+//! (see `lanzador_encolar::retry_refuses_under_a_live_dev_without_discarding`).
+//! These cases seed session-less predecessors — the dead-dev shape — plus
+//! one idle-session log line a harness reports as stopped; their landings
+//! are unchanged.
 
 #![allow(clippy::unwrap_used)]
 
@@ -116,12 +124,14 @@ fn anotar_log(m: &Mundo, entrada: Value) {
 }
 
 /// Seeds the typed projection (and receipt row) of a launched predecessor
-/// from its legacy document, as the importer would.
+/// from its legacy document, as the importer would. Without a session: the
+/// dead-dev shape (RETRY-CON-DEV-VIVO refuses the retry while a session is
+/// live, so a replaced predecessor carries none).
 fn semilla(m: &Mundo, pid: &str, status: &str, extra: Value) -> Value {
     let mut doc = json!({
         "id": pid, "ticket": "T-1", "pm": "PM-x", "project": m.project,
         "branch": format!("dev/{pid}"), "base": m.base,
-        "session": "ses-importada", "status": status,
+        "status": status,
     });
     doc.as_object_mut()
         .unwrap()
@@ -203,15 +213,26 @@ fn retry_sobre_encolado_nunca_lanzado() {
     correr(&m, PID, &PuertoFijo(None), "descartado");
 }
 
-/// The reported case: a dev stopped at a STOP (`Trabajando`, session idle).
+/// The reported case: the dev launched (receipt `lanzado`) then stopped
+/// at a STOP; the harness reports the session stopped, so no live dev
+/// holds the ticket and the relaunch discards it. Legacy gap shape (live
+/// `.delivery` file, no table row yet): a projected `lanzado` row would
+/// answer the queue as open before the harness is asked. A live (or
+/// unanswerable) session refuses instead (RETRY-CON-DEV-VIVO, covered in
+/// `lanzador_encolar`).
 #[test]
 fn retry_sobre_trabajando_detendido_en_un_stop() {
     let m = mundo();
-    semilla(&m, PID, "lanzado", json!({}));
-    anotar_log(
-        &m,
-        json!({"id": PID, "ticket": "T-1", "session": "ses-importada"}),
-    );
+    std::fs::write(
+        m.root.join(".lanzar/log"),
+        json!({"id": PID, "ticket": "T-1", "session": "ses-importada"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        m.root.join(format!(".lanzar/{PID}.delivery")),
+        json!({"id": PID, "status": "lanzado"}).to_string(),
+    )
+    .unwrap();
     correr(&m, PID, &PuertoFijo(Some(false)), "descartado");
 }
 
@@ -230,10 +251,7 @@ fn retry_sobre_detenido_bloqueado() {
 fn retry_sobre_caido() {
     let m = mundo();
     semilla(&m, PID, "sin_entrega", json!({}));
-    anotar_log(
-        &m,
-        json!({"id": PID, "ticket": "T-1", "session": "ses-importada"}),
-    );
+    anotar_log(&m, json!({"id": PID, "ticket": "T-1"}));
     correr(&m, PID, &PuertoFijo(None), "descartado");
 }
 
@@ -243,10 +261,7 @@ fn retry_sobre_entregado() {
     // No `commit` in the receipt: a delivered head is work to rescue, and
     // the relaunch keeps those predecessors instead of replacing them.
     semilla(&m, PID, "entregado", json!({}));
-    anotar_log(
-        &m,
-        json!({"id": PID, "ticket": "T-1", "session": "ses-importada"}),
-    );
+    anotar_log(&m, json!({"id": PID, "ticket": "T-1"}));
     correr(&m, PID, &PuertoFijo(None), "superseded");
 }
 
@@ -254,10 +269,7 @@ fn retry_sobre_entregado() {
 fn retry_sobre_en_revision() {
     let m = mundo();
     semilla(&m, PID, "verified", json!({}));
-    anotar_log(
-        &m,
-        json!({"id": PID, "ticket": "T-1", "session": "ses-importada"}),
-    );
+    anotar_log(&m, json!({"id": PID, "ticket": "T-1"}));
     correr(&m, PID, &PuertoFijo(None), "superseded");
 }
 
@@ -266,10 +278,7 @@ fn retry_sobre_pr_abierta() {
     let m = mundo();
     semilla(&m, PID, "entregado", json!({"pr": 7, "pr_head": m.base}));
     quitar_campos(&m, PID, &["pr", "pr_head", "commit"]);
-    anotar_log(
-        &m,
-        json!({"id": PID, "ticket": "T-1", "session": "ses-importada"}),
-    );
+    anotar_log(&m, json!({"id": PID, "ticket": "T-1"}));
     correr(&m, PID, &PuertoFijo(None), "superseded");
 }
 

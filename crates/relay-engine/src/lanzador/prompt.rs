@@ -114,6 +114,8 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
              No saques capturas ni verifiques con login: lo que necesite sesión va en `## Qué mirar con sesión` \
              del reporte y el PO lo muestra al dueño. No hagas push, PR, merge ni preview; conserva tu worktree. \
              Los stashes se comparten entre worktrees: no los uses.\n\
+             Agrupa tu trabajo por turnos: lecturas, búsquedas y ediciones independientes van juntas en un mismo \
+             turno, con llamadas en paralelo donde el harness lo permita.\n\
              Ahorro (12-12): no escribas texto entre herramientas, nadie lo lee; tu salida es el commit, el \
              reporte y el aviso. Corre los tests de lo que tocaste mientras iteras, pero no los repitas «para la \
              evidencia» antes de entregar: `entregar` corre la selección afectada sobre tu commit y su fila del \

@@ -12,6 +12,7 @@ pub mod cursor;
 pub mod format;
 pub mod machine;
 pub mod machine_table;
+pub mod prs;
 pub mod roles;
 pub mod summary;
 pub mod views;

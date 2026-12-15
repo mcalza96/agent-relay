@@ -907,3 +907,109 @@ fn a_signature_retry_failing_again_for_signature_waits_instead_of_requeueing() {
     );
     assert!(invariante_i4(&pedidos));
 }
+
+// ---------------------------------------------------------------------------
+// MERGE-EN-LOTE: the merge turn batches the signed waiting merges.
+// ---------------------------------------------------------------------------
+
+fn merge_lote_fila(pedidos: &mut Vec<Entrada>, pr: u64, proyecto: &str, ts: f64) -> String {
+    let mut n = nuevo(&"f".repeat(40), "merge", Some(pr), Some("T-1"));
+    n.proyecto = proyecto.to_string();
+    n.head = Some(format!("head-{pr}"));
+    n.ahora_ts = ts;
+    let i = cola::encolar(pedidos, n).expect("valid enqueue").indice;
+    pedidos[i].encolado_ts = ts;
+    pedidos[i].id.clone()
+}
+
+fn reclamar_lider(pedidos: &mut [Entrada], id: &str) {
+    let orden = orden_por_defecto(pedidos);
+    let i = cola::reclamar(pedidos, &orden, 2, 0).expect("claimed");
+    assert_eq!(pedidos[i].id, id);
+}
+
+#[test]
+fn lote_toma_hasta_cuatro_firmados_en_orden() {
+    let mut pedidos = Vec::new();
+    let ids: Vec<String> = (1..=6)
+        .map(|pr| merge_lote_fila(&mut pedidos, pr, "/p/app", 1_700_000_000.0 + pr as f64))
+        .collect();
+    reclamar_lider(&mut pedidos, &ids[0]);
+    let todas = |_pr: u64, _head: &str| true;
+    assert_eq!(
+        cola::lote_candidatos(&pedidos, &ids[0], &todas, 4),
+        ids[..4].to_vec()
+    );
+}
+
+#[test]
+fn lote_excluye_sin_firma_espera_otro_proyecto_entrega_y_tomada() {
+    let mut pedidos = Vec::new();
+    let base = 1_700_000_000.0;
+    let lider = merge_lote_fila(&mut pedidos, 1, "/p/app", base);
+    let buena = merge_lote_fila(&mut pedidos, 2, "/p/app", base + 1.0);
+    let sin_firma = merge_lote_fila(&mut pedidos, 3, "/p/app", base + 2.0);
+    let espera = merge_lote_fila(&mut pedidos, 4, "/p/app", base + 3.0);
+    let otra = merge_lote_fila(&mut pedidos, 5, "/p/otra", base + 4.0);
+    let tomada = merge_lote_fila(&mut pedidos, 6, "/p/app", base + 5.0);
+    let mut entrega = nuevo(&"e".repeat(40), "entrega", None, Some("T-1"));
+    entrega.proyecto = "/p/app".to_string();
+    entrega.ahora_ts = base + 6.0;
+    cola::encolar(&mut pedidos, entrega).expect("valid enqueue");
+    pedidos
+        .iter_mut()
+        .find(|p| p.id == espera)
+        .expect("known row")
+        .resto
+        .insert("espera".to_string(), Value::from("firma"));
+    pedidos
+        .iter_mut()
+        .find(|p| p.id == tomada)
+        .expect("known row")
+        .resto
+        .insert("lote_de".to_string(), Value::from(lider.clone()));
+    reclamar_lider(&mut pedidos, &lider);
+    let firmada = |pr: u64, _head: &str| pr != 3 && pr != 5;
+    assert_eq!(
+        cola::lote_candidatos(&pedidos, &lider, &firmada, 4),
+        vec![lider.clone(), buena.clone()]
+    );
+    let _ = (sin_firma, espera, otra, tomada);
+}
+
+#[test]
+fn lote_lider_sin_firma_no_forma_lote() {
+    let mut pedidos = Vec::new();
+    let base = 1_700_000_000.0;
+    let lider = merge_lote_fila(&mut pedidos, 1, "/p/app", base);
+    merge_lote_fila(&mut pedidos, 2, "/p/app", base + 1.0);
+    reclamar_lider(&mut pedidos, &lider);
+    let ninguna = |_pr: u64, _head: &str| false;
+    assert!(cola::lote_candidatos(&pedidos, &lider, &ninguna, 4).is_empty());
+}
+
+#[test]
+fn lote_respeta_las_filas_por_delante() {
+    // A bug merge sorts ahead of the mejora leader; the leader's batch
+    // never pulls a row whose turn came first.
+    let mut pedidos = Vec::new();
+    let base = 1_700_000_000.0;
+    let delante = merge_lote_fila(&mut pedidos, 1, "/p/app", base);
+    let lider = merge_lote_fila(&mut pedidos, 2, "/p/app", base + 1.0);
+    let detras = merge_lote_fila(&mut pedidos, 3, "/p/app", base + 2.0);
+    pedidos
+        .iter_mut()
+        .find(|p| p.id == delante)
+        .expect("known row")
+        .clase = Some("bug".to_string());
+    pedidos
+        .iter_mut()
+        .find(|p| p.id == lider)
+        .expect("known row")
+        .estado = "corriendo".to_string();
+    let todas = |_pr: u64, _head: &str| true;
+    assert_eq!(
+        cola::lote_candidatos(&pedidos, &lider, &todas, 4),
+        vec![lider.clone(), detras.clone()]
+    );
+}

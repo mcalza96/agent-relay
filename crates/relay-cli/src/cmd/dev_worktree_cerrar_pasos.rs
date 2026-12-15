@@ -135,42 +135,51 @@ pub(crate) fn retirar_worktree(
     )
 }
 
-/// Deletes `referencia` at `tip` unless another checkout holds it.
+/// Deletes `referencia` at `tip` unless another checkout holds it. A tip
+/// that lives only locally (outside `origin/main` and every other remote
+/// ref) is never deleted: the branch stays with one line saying why.
+/// Returns whether the branch was deleted.
 pub(crate) fn borrar_rama_si_libre(
     git: &dyn Git,
     project: &Path,
     referencia: &str,
     tip: &str,
     excluir: &Path,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let porcelana = git
         .correr(project, &["worktree", "list", "--porcelain"])
         .map_err(|e| e.to_string())?;
     let excluir = excluir.to_string_lossy();
     if let Some(ajeno) = guardia_porcelana(&porcelana, referencia, Some(&excluir)) {
         eprintln!("no se borra {referencia}: sigue en checkout en {ajeno}");
-        return Ok(());
+        return Ok(false);
     }
-    let Err(e) = git.correr(project, &["update-ref", "-d", referencia, tip]) else {
-        return Ok(());
-    };
-    // The branch moved past the recorded tip (e.g. the dev merged into it
-    // and pushed): its new head can still go when main already has it.
+    // The recorded tip may be stale (the branch moved since it was read):
+    // what would actually be deleted is the current head.
     let actual = git
         .correr(project, &["rev-parse", "--verify", referencia])
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
-    if actual.is_empty() || actual == tip {
-        return Err(e.to_string());
+    if actual.is_empty() {
+        return Ok(true);
     }
-    if !relay_git::en_main(git, project, &actual) {
-        return Err(format!(
-            "{referencia} avanzó de {tip} a {actual} con commits que no están en origin/main: \
-             no se borra; intégralos o retíralos antes de descartar"
-        ));
+    let movida = actual != tip;
+    if !relay_git::punta_a_salvo(git, project, &actual) {
+        if movida {
+            eprintln!(
+                "no se borra {referencia} (tip {actual}, avanzó de {tip}): el tip no está en \
+                 origin/main ni en ninguna rama remota; se conserva la rama"
+            );
+        } else {
+            eprintln!(
+                "no se borra {referencia} (tip {tip}): el tip no está en origin/main ni en \
+                 ninguna rama remota; se conserva la rama"
+            );
+        }
+        return Ok(false);
     }
     git.correr(project, &["update-ref", "-d", referencia, &actual])
-        .map(|_| ())
+        .map(|_| true)
         .map_err(|e| e.to_string())
 }
 
@@ -266,13 +275,16 @@ mod tests {
                 "t",
                 Path::new("/wt")
             ),
-            Ok(())
+            Ok(false)
         );
         let libre = FalsoGit::default()
             .con(
                 "worktree list --porcelain",
                 Ok("worktree /p\nbranch refs/heads/main\n"),
             )
+            .con("rev-parse --verify refs/heads/dev/x", Ok("t\n"))
+            .con("rev-parse refs/remotes/origin/main", Ok("m\n"))
+            .con("merge-base --is-ancestor t m", Ok(""))
             .con("update-ref -d refs/heads/dev/x t", Ok(""));
         assert_eq!(
             borrar_rama_si_libre(
@@ -282,21 +294,40 @@ mod tests {
                 "t",
                 Path::new("/wt")
             ),
-            Ok(())
+            Ok(true)
         );
     }
 
     #[test]
-    fn a_branch_that_moved_goes_only_when_main_has_its_new_head() {
+    fn a_local_only_tip_stays_with_its_reason() {
+        let git = FalsoGit::default()
+            .con(
+                "worktree list --porcelain",
+                Ok("worktree /p\nbranch refs/heads/main\n"),
+            )
+            .con("rev-parse --verify refs/heads/dev/x", Ok("t\n"))
+            .con("rev-parse refs/remotes/origin/main", Ok("m\n"))
+            .con("merge-base --is-ancestor t m", Err(""))
+            .con("branch --remotes --contains t", Ok(""));
+        assert_eq!(
+            borrar_rama_si_libre(
+                &git,
+                Path::new("/p"),
+                "refs/heads/dev/x",
+                "t",
+                Path::new("/wt")
+            ),
+            Ok(false)
+        );
+    }
+
+    #[test]
+    fn a_branch_that_moved_goes_only_when_a_remote_has_its_new_head() {
         let base = || {
             FalsoGit::default()
                 .con(
                     "worktree list --porcelain",
                     Ok("worktree /p\nbranch refs/heads/main\n"),
-                )
-                .con(
-                    "update-ref -d refs/heads/dev/x t",
-                    Err("cannot lock ref: is at n but expected t"),
                 )
                 .con("rev-parse --verify refs/heads/dev/x", Ok("n\n"))
                 .con("rev-parse refs/remotes/origin/main", Ok("m\n"))
@@ -313,9 +344,12 @@ mod tests {
                 Path::new("/wt"),
             )
         };
-        assert_eq!(borrar(&integrada), Ok(()));
-        let fuera = base().con("merge-base --is-ancestor n m", Err(""));
-        assert!(borrar(&fuera).is_err_and(|e| e.contains("no están en origin/main")));
+        assert_eq!(borrar(&integrada), Ok(true));
+        // A new head no remote has is kept instead of failing the retire.
+        let fuera = base()
+            .con("merge-base --is-ancestor n m", Err(""))
+            .con("branch --remotes --contains n", Ok(""));
+        assert_eq!(borrar(&fuera), Ok(false));
     }
 
     #[test]

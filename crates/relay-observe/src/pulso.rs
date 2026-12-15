@@ -273,7 +273,19 @@ pub fn clase_gate(fila: &Value) -> &'static str {
 }
 
 pub fn tarifa(precios: &Value, modelo: Option<&str>) -> Option<[f64; 3]> {
-    let t = precios.get(modelo?)?;
+    let nombre = modelo?;
+    // The panel keeps showing the full store id, but the tariff keys are
+    // bare ids: a provider-prefixed id (`opencode-go/muse-spark-1.3`)
+    // values at its bare id. The full id wins when both exist.
+    if let Some(t) = tarifa_de(precios, nombre) {
+        return Some(t);
+    }
+    let sin_prefijo = nombre.split_once('/').map(|(_, resto)| resto)?;
+    tarifa_de(precios, sin_prefijo)
+}
+
+fn tarifa_de(precios: &Value, nombre: &str) -> Option<[f64; 3]> {
+    let t = precios.get(nombre)?;
     let mut vals = [0.0; 3];
     for (i, c) in ["entrada", "cache", "salida"].iter().enumerate() {
         vals[i] = num(t.get(*c)?)?;

@@ -28,7 +28,11 @@ pub fn retirar_ticket(
             .find(|(p, _, _)| p == id)
             .map(|(_, _, d)| texto(&d, "status").to_string())
     };
-    let (mut retirados, mut conservados) = (Vec::<String>::new(), Vec::<String>::new());
+    let (mut retirados, mut conservados, mut ramas) = (
+        Vec::<String>::new(),
+        Vec::<String>::new(),
+        Vec::<String>::new(),
+    );
     for entry in leer_registro(root) {
         let id = texto(&entry, "id");
         if texto(&entry, "ticket") != ticket
@@ -43,7 +47,18 @@ pub fn retirar_ticket(
                 conservados.push(id.into())
             }
             _ => {
-                descartar(root, id, cause, git)?;
+                let hecho = descartar(root, id, cause, git)?;
+                for r in hecho
+                    .get("ramas_conservadas")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    if !ramas.iter().any(|x| x == r) {
+                        ramas.push(r.to_string());
+                    }
+                }
                 retirados.push(id.into());
             }
         }
@@ -54,7 +69,7 @@ pub fn retirar_ticket(
         format!("; conservado {} (entrega con PR)", conservados.join(", "))
     };
     Ok(
-        json!({"ticket": ticket, "retirados": retirados, "conservados": conservados, "aviso": aviso}),
+        json!({"ticket": ticket, "retirados": retirados, "conservados": conservados, "ramas_conservadas": ramas, "aviso": aviso}),
     )
 }
 
@@ -65,7 +80,14 @@ pub fn retirar_dir(root: &Path, dir: &Path, git: &dyn Git) -> Result<Value, Stri
     let tip = git
         .correr(Path::new(texto(&marca, "project")), &["rev-parse", &rama])
         .ok();
-    retirar_restos(root, git, &marca, tip.as_deref().map(str::trim), None)?;
+    let conservadas = retirar_restos(root, git, &marca, tip.as_deref().map(str::trim), None)?;
+    let mut marca = marca;
+    if let Some(mapa) = marca.as_object_mut() {
+        mapa.insert(
+            "ramas_conservadas".into(),
+            Value::Array(conservadas.into_iter().map(Value::String).collect()),
+        );
+    }
     Ok(marca)
 }
 

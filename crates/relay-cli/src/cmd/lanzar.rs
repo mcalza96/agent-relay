@@ -52,6 +52,7 @@ pub fn run(args: &[String]) -> i32 {
             git: &git,
             opencode: Opencode::del_entorno(&Sistema),
             candado: None,
+            candado_maquina: None,
         };
         let puerto = PuertoOpencode {
             root: root.clone(),

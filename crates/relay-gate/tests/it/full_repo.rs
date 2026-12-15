@@ -539,3 +539,54 @@ fn after_an_outside_advance_only_the_selection_since_the_green_base_runs() {
     );
     assert_eq!(book(g.path())[1]["modo"], "completa");
 }
+
+/// A dependency is never a link into the project (costos 2026-12-14: a
+/// linked `node_modules` let the tree's install write into the checkout and
+/// a `node_modules/node_modules` self-link broke every gate build). A link
+/// left by an older version is replaced by a clone.
+#[test]
+fn a_linked_dependency_is_replaced_by_a_clone_never_kept() {
+    use relay_gate::tree::clone_state;
+    let base = tempfile::tempdir().unwrap();
+    let project = base.path().join("app");
+    let tree = base.path().join("tree");
+    std::fs::create_dir_all(project.join("deps/pkg")).unwrap();
+    std::fs::write(project.join("deps/pkg/x.js"), "x").unwrap();
+    std::fs::create_dir_all(&tree).unwrap();
+    git(&tree, &["init", "-q"]);
+    std::fs::write(tree.join(".gitignore"), "deps/\n").unwrap();
+    std::os::unix::fs::symlink(project.join("deps"), tree.join("deps")).unwrap();
+    clone_state(&project, &tree, &state(&["deps"]));
+    assert!(!tree.join("deps").is_symlink(), "the stale link is gone");
+    assert!(tree.join("deps/pkg/x.js").is_file(), "cloned, not linked");
+}
+
+#[test]
+fn a_missing_or_linked_dependency_needs_the_install() {
+    let base = tempfile::tempdir().unwrap();
+    let project = base.path().join("app");
+    let tree = base.path().join("tree");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&tree).unwrap();
+    std::fs::write(project.join("lock"), "1").unwrap();
+    std::fs::write(tree.join("lock"), "1").unwrap();
+    let st = State::from_config(Some(&serde_json::json!({
+        "dependencias": ["deps"], "clave": ["lock"], "instalar": "true"
+    })))
+    .unwrap();
+    assert!(
+        st.needs_install(&project, &tree),
+        "absent dependency installs"
+    );
+    std::os::unix::fs::symlink(&project, tree.join("deps")).unwrap();
+    assert!(
+        st.needs_install(&project, &tree),
+        "a link is not a dependency"
+    );
+    std::fs::remove_file(tree.join("deps")).unwrap();
+    std::fs::create_dir_all(tree.join("deps")).unwrap();
+    assert!(
+        !st.needs_install(&project, &tree),
+        "same key, cloned: no install"
+    );
+}

@@ -248,6 +248,7 @@
     "kick_intervalo_s": 300,
     "main_rojo_min": 10,
     "ocupada_frescura_s": 900,
+    "panel_prs_n": 10,
     "pausa_alerta_s": 900,
     "pausa_idle_s": 300,
     "pm_compactar_tokens": 120000,

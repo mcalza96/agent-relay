@@ -34,25 +34,6 @@ pub fn archivos(dir: &Path, extension: &str) -> Vec<PathBuf> {
     v
 }
 
-/// Sorted subdirectories of `dir` whose name starts with `prefijo`.
-pub fn subdirs(dir: &Path, prefijo: &str) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = fs::read_dir(dir)
-        .map(|it| {
-            it.flatten()
-                .map(|e| e.path())
-                .filter(|p| p.is_dir())
-                .filter(|p| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.starts_with(prefijo))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    v.sort();
-    v
-}
-
 fn forma_fecha(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 22

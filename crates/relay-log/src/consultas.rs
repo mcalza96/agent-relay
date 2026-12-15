@@ -130,6 +130,67 @@ pub fn mergeada_registrada(base: &Connection, pedido: &str) -> Result<bool, Erro
     Ok(n > 0)
 }
 
+/// Last `GateTerminado` verdict of the order (`head`, `verde`), if any.
+/// MERGE-REENCOLAR-MISMO-HEAD reads it to tell a merge red (the verdict
+/// that returned the order) from a review `Devuelto`: the JSON booleans
+/// are parsed in Rust, never compared inside SQL.
+pub fn ultimo_gate_terminado(
+    base: &Connection,
+    pedido: &str,
+) -> Result<Option<(String, bool)>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT datos FROM eventos
+         WHERE pedido = ?1 AND tipo = 'GateTerminado' ORDER BY id DESC LIMIT 1",
+    )?;
+    let mut filas = consulta.query_map(rusqlite::params![pedido], |fila| {
+        let texto: String = fila.get(0)?;
+        Ok(texto)
+    })?;
+    let Some(fila) = filas.next() else {
+        return Ok(None);
+    };
+    let texto = fila.map_err(Error::Sql)?;
+    let datos: Value = serde_json::from_str(&texto).map_err(|e| Error::Json {
+        motivo: e.to_string(),
+    })?;
+    let veredicto = &datos["GateTerminado"];
+    match (
+        veredicto.get("head").and_then(Value::as_str),
+        veredicto.get("verde").and_then(Value::as_bool),
+    ) {
+        (Some(head), Some(verde)) => Ok(Some((head.to_string(), verde))),
+        _ => Ok(None),
+    }
+}
+
+/// Reds of the merge gate over `head` for the order: one `GateTerminado`
+/// in red per red. MERGE-REENCOLAR-MISMO-HEAD caps the requeues per head
+/// at two, so the third red has no way back.
+pub fn rojos_merge(base: &Connection, pedido: &str, head: &str) -> Result<u64, Error> {
+    let mut consulta = base.prepare(
+        "SELECT datos FROM eventos
+         WHERE pedido = ?1 AND tipo = 'GateTerminado' ORDER BY id",
+    )?;
+    let filas = consulta.query_map(rusqlite::params![pedido], |fila| {
+        let texto: String = fila.get(0)?;
+        Ok(texto)
+    })?;
+    let mut rojos = 0u64;
+    for fila in filas {
+        let texto = fila.map_err(Error::Sql)?;
+        let datos: Value = serde_json::from_str(&texto).map_err(|e| Error::Json {
+            motivo: e.to_string(),
+        })?;
+        let veredicto = &datos["GateTerminado"];
+        if veredicto.get("head").and_then(Value::as_str) == Some(head)
+            && veredicto.get("verde").and_then(Value::as_bool) == Some(false)
+        {
+            rojos += 1;
+        }
+    }
+    Ok(rojos)
+}
+
 /// Ids con recibo vigente no final, ordenados.
 pub fn vivos(base: &Connection) -> Result<Vec<String>, Error> {
     let mut consulta = base.prepare(

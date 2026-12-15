@@ -44,6 +44,7 @@ pub struct TickReal<'a, G: Git> {
     pub git: &'a G,
     pub opencode: Option<Opencode>,
     pub candado: Option<relay_request::lineas_descarte::Guardia>,
+    pub candado_maquina: Option<relay_request::lineas_descarte::Guardia>,
 }
 
 impl<G: Git> TickReal<'_, G> {
@@ -119,8 +120,14 @@ impl<G: Git> Tick for TickReal<'_, G> {
     fn acquire(&mut self) {
         self.candado = relay_request::lineas_descarte::candado_lanzar(self.root).ok();
     }
+    fn candado_maquina(&mut self) {
+        self.candado_maquina = relay_request::lineas_descarte::candado_maquina(self.root).ok();
+    }
     fn soltar(&mut self) {
         self.candado = None;
+    }
+    fn soltar_maquina(&mut self) {
+        self.candado_maquina = None;
     }
     fn reconciliar(&mut self) {
         let stamp = ahora_iso()
@@ -170,9 +177,13 @@ impl<G: Git> Tick for TickReal<'_, G> {
             super::cupo_maquina::tope(),
             razon,
         );
+        if let Some(razon) = razon {
+            super::reintento::registrar(self.root, razon, relay_core::entorno::epoch_now());
+        }
     }
     fn cupo_libre(&mut self) {
         super::tick::cupo_libre(self.root);
+        super::reintento::limpiar(self.root);
     }
     fn cola(&mut self) -> Vec<Candidato> {
         cola_pendiente(self.root)

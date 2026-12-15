@@ -287,7 +287,9 @@ pub fn abrir_o_reusar(
 /// registers a PR and that PR's registered head is not an ancestor of
 /// the delivered `sha` (a rebased rework, as #1699), the push leases
 /// exactly that registered head — never a bare `--force` — so a remote
-/// moved since then rejects it. Without inheritance the push is plain.
+/// moved since then rejects it. Without inheritance the push is plain, and
+/// so is a push of a branch other than the inherited PR's: the lease names
+/// the ref it protects, and a fresh branch never held that head.
 pub fn empujar_rama(
     proyecto: &str,
     rama: &str,
@@ -307,6 +309,15 @@ pub fn empujar_rama(
                 .find(|(pid, d)| pid == a || texto(d, "id") == Some(a.as_str()))?;
             let pr = d.get("pr").and_then(Value::as_u64)?;
             let cabeza = texto(d, "pr_head").map(str::to_string)?;
+            // The lease guards the PR's own branch: a relaunch pushing a
+            // branch of its own (its predecessor already final, so it did
+            // not reuse the PR branch) has no registered head on that ref.
+            let rama_pr = texto(d, "pr_branch")
+                .or_else(|| texto(d, "pr_abierta_rama"))
+                .or_else(|| texto(d, "branch"));
+            if rama_pr != Some(rama) {
+                return None;
+            }
             Some(
                 crate::receipt_base::head_registrado(inbox, pr)
                     .ok()
@@ -1040,6 +1051,7 @@ impl Paso for PasoMotor<'_> {
             git: &git,
             opencode: Opencode::del_entorno(&Sistema),
             candado: None,
+            candado_maquina: None,
         };
         let pendiente = !crate::lanzador::elegir::cola_pendiente(inbox).is_empty();
         let lanzo = matches!(

@@ -1,7 +1,7 @@
 //! RESOURCES-SLOTS criteria 1 and 3 over the slot locks.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::ranuras::{es_pesado, limite_maquina, take_slot};
+use relay_engine::ranuras::{es_pesado, limite_maquina, take_slot, take_slot_como};
 use std::time::{Duration, Instant};
 
 fn prefijos(p: &[&str]) -> Vec<String> {
@@ -48,6 +48,117 @@ fn two_slots_hold_two_at_once() {
     })
     .unwrap();
     assert_ne!(a.indice, b.indice);
+}
+
+// GATE-PRIORIDAD-RANURA: with one slot held, a waiting gate takes the freed
+// slot before a waiting dev, and the dev still announces its wait.
+#[test]
+fn a_waiting_gate_takes_the_freed_slot_before_a_waiting_dev() {
+    use std::sync::{Arc, Barrier, Mutex};
+    let dir = tempfile::tempdir().unwrap();
+    let primera = take_slot(dir.path(), 1, Duration::from_millis(10), &mut |_| {}).unwrap();
+    let ruta = dir.path().to_path_buf();
+    let listos = Arc::new(Barrier::new(3));
+    let orden: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+    let esperar = |gate: bool,
+                   nombre: &'static str,
+                   listos: Arc<Barrier>,
+                   orden: Arc<Mutex<Vec<&'static str>>>,
+                   ruta: std::path::PathBuf| {
+        std::thread::spawn(move || {
+            listos.wait();
+            let mut espero = false;
+            let r = take_slot_como(&ruta, 1, gate, Duration::from_millis(10), &mut |_| {
+                espero = true;
+            })
+            .unwrap();
+            orden.lock().unwrap().push(nombre);
+            assert!(espero, "{nombre} must announce its wait");
+            drop(r);
+        })
+    };
+    let dev = esperar(
+        false,
+        "dev",
+        Arc::clone(&listos),
+        Arc::clone(&orden),
+        ruta.clone(),
+    );
+    let gate = esperar(
+        true,
+        "gate",
+        Arc::clone(&listos),
+        Arc::clone(&orden),
+        ruta.clone(),
+    );
+    listos.wait();
+    // Both waiters run before the holder frees the slot: the gate's marker
+    // is on disk, so the dev yields the freed slot to it.
+    let limite = Instant::now() + Duration::from_secs(10);
+    let hay_marca = || {
+        dir.path()
+            .read_dir()
+            .map(|d| {
+                d.flatten()
+                    .any(|e| e.file_name().to_string_lossy().starts_with(".espera-gate-"))
+            })
+            .unwrap_or(false)
+    };
+    while !hay_marca() {
+        assert!(Instant::now() < limite, "the gate never announced its wait");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    drop(primera);
+    dev.join().unwrap();
+    gate.join().unwrap();
+    assert_eq!(
+        orden.lock().unwrap().as_slice(),
+        ["gate", "dev"],
+        "the freed slot goes to the gate first"
+    );
+}
+
+// GATE-PRIORIDAD-RANURA: with no gate waiting, devs use every slot.
+#[test]
+fn without_a_waiting_gate_two_devs_use_both_slots() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = take_slot_como(dir.path(), 2, false, Duration::from_millis(10), &mut |_| {
+        panic!("no wait")
+    })
+    .unwrap();
+    let b = take_slot_como(dir.path(), 2, false, Duration::from_millis(10), &mut |_| {
+        panic!("no wait")
+    })
+    .unwrap();
+    assert_ne!(a.indice, b.indice);
+}
+
+// GATE-PRIORIDAD-RANURA: a stale marker of a dead waiter never blocks a dev.
+#[test]
+fn a_stale_gate_marker_never_blocks_a_dev() {
+    let dir = tempfile::tempdir().unwrap();
+    // A surely-dead pid: the marker names a waiter nothing holds.
+    let pid: i32 = 2_000_000_000;
+    assert!(
+        !relay_core::proceso::viva(pid),
+        "the stale-marker pid must be dead"
+    );
+    std::fs::write(dir.path().join(format!(".espera-gate-{pid}-0")), "").unwrap();
+    let mut espero = false;
+    let r = take_slot_como(dir.path(), 1, false, Duration::from_millis(10), &mut |_| {
+        espero = true;
+    })
+    .unwrap();
+    assert!(
+        !espero,
+        "no live gate waits, the dev takes the slot at once"
+    );
+    assert_eq!(r.indice, 0);
+    assert!(
+        !dir.path().join(format!(".espera-gate-{pid}-0")).exists(),
+        "the stale marker is swept"
+    );
 }
 
 // Criterion 3: only declared prefixes are heavy.

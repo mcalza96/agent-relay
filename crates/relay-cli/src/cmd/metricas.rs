@@ -109,6 +109,19 @@ impl Puerto for PuertoTokens {
             .collect()
     }
 
+    /// Turn summary of `sid` straight from the opencode store
+    /// (`session`/`message` or the `session_message` mirror, whichever holds
+    /// the session): turns, first/last context and tool calls per turn.
+    fn resumen_turnos(&self, sid: &str) -> Option<tokens::ResumenTurnos> {
+        let detalle = self.tienda.as_ref()?.detalle(sid).ok()?;
+        Some(tokens::ResumenTurnos {
+            turnos: detalle.turnos.len(),
+            contexto_inicial: detalle.turnos.first().and_then(|t| t.contexto),
+            contexto_final: detalle.turnos.last().and_then(|t| t.contexto),
+            llamadas: detalle.turnos.iter().map(|t| t.herramientas.len()).sum(),
+        })
+    }
+
     fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
         false
     }
@@ -256,5 +269,44 @@ mod tests {
         // Rotation never fires from the metrics port.
         let mut puerto = puerto;
         assert!(!puerto.relevar("PM-x", "ses_1", 999_999));
+    }
+
+    /// TURNOS-AGRUPADOS: the same port answers turn summaries from the
+    /// same store (turns, first/last context, tool calls per turn), never
+    /// from the agent. A known session without turn rows answers `Some`
+    /// with zero turns; an unknown one answers `None`.
+    #[test]
+    fn the_port_reads_turn_summaries_from_the_sample_store() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("opencode.db");
+        {
+            let base = rusqlite::Connection::open(&db).expect("db");
+            base.execute_batch(
+                "CREATE TABLE session (id TEXT PRIMARY KEY); \
+                 INSERT INTO session VALUES ('ses_t'); \
+                 CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, \
+                 time_updated INTEGER, data TEXT); \
+                 INSERT INTO message VALUES ('m1', 'ses_t', 1000, 1100, \
+                 '{\"role\":\"assistant\",\"tokens\":{\"total\":16000}}'); \
+                 INSERT INTO message VALUES ('m2', 'ses_t', 2000, 2100, \
+                 '{\"role\":\"assistant\",\"tokens\":{\"total\":98000}}');",
+            )
+            .expect("semilla");
+        }
+        let puerto = PuertoTokens {
+            tienda: Some(Opencode::en(&db)),
+        };
+        assert_eq!(
+            puerto.resumen_turnos("ses_t"),
+            Some(tokens::ResumenTurnos {
+                turnos: 2,
+                contexto_inicial: Some(16_000),
+                contexto_final: Some(98_000),
+                llamadas: 0,
+            })
+        );
+        assert_eq!(puerto.resumen_turnos("ses-otra"), None);
+        let vacio = PuertoTokens { tienda: None };
+        assert_eq!(vacio.resumen_turnos("ses_t"), None);
     }
 }
