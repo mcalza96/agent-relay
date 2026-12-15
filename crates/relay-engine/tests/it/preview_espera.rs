@@ -41,10 +41,11 @@ impl Avisar for Graba {
     }
 }
 
-/// Forge double counting the deploy-status polls.
+/// Forge double counting the deploy-status polls, plus every API call.
 struct Cuenta {
     inner: FalsoGitHub,
     consultas: Cell<usize>,
+    todas: Cell<usize>,
 }
 
 impl Cuenta {
@@ -52,6 +53,7 @@ impl Cuenta {
         Self {
             inner,
             consultas: Cell::new(0),
+            todas: Cell::new(0),
         }
     }
 }
@@ -64,6 +66,7 @@ impl GitHub for Cuenta {
         self.inner.nombre_forja(repo)
     }
     fn api(&self, repo: &str, ruta: &str) -> Result<String, String> {
+        self.todas.set(self.todas.get() + 1);
         if ruta.contains("statuses") {
             self.consultas.set(self.consultas.get() + 1);
         }
@@ -246,6 +249,28 @@ fn cadence_honors_sixty_seconds() {
     assert_eq!(f.consultas.get(), 1, "one poll after 60 s");
     assert!(g.avisos.is_empty(), "still pending: no notice");
     assert_eq!(leido(&e)["preview_wait"]["ultimo"], json!(1061));
+}
+
+#[test]
+fn cadence_skips_the_head_lookup_too() {
+    let sha = "a".repeat(40);
+    let e = inbox_con(&recibo(ID, 7, &sha, Some(espera(&sha, 1000, 1000))));
+    // The PR is already closed, but the pass is inside the cadence window:
+    // no GitHub call happens and the wait is kept for the next pass.
+    let f = Cuenta::nueva(forja(&sha, "closed", "[]"));
+    let mut g = Graba::default();
+    let silencio = preview_espera::pasar(&e.root, 1030, CUANDO, &f, &mut g);
+    assert!(silencio.is_empty(), "{silencio:?}");
+    assert_eq!(f.todas.get(), 0, "no head lookup within 60 s");
+    assert!(g.avisos.is_empty());
+    assert!(
+        leido(&e).get("preview_wait").is_some(),
+        "the wait survives to the next pass"
+    );
+    // Past the cadence the close is still noticed and cleared silently.
+    let lineas = preview_espera::pasar(&e.root, 1061, CUANDO, &f, &mut g);
+    assert!(g.avisos.is_empty(), "no notice on close: {lineas:?}");
+    assert!(leido(&e).get("preview_wait").is_none(), "wait cleared");
 }
 
 #[test]

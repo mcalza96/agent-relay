@@ -453,5 +453,24 @@ fn reporte_tick_carries_effect_counters_and_timing() {
             reporte.ms
         );
     }
+    // DRENAR-MEDIDO: the pass JSON carries the four `drenar`
+    // sub-stretches, wall time each plus process CPU.
+    for tramo in ["drain_notices", "stuck", "prune", "preview"] {
+        assert!(
+            reporte.ms.contains_key(tramo),
+            "sub-stretch {tramo}: {:?}",
+            reporte.ms
+        );
+        assert!(
+            reporte.cpu_ms.contains_key(tramo),
+            "sub-stretch CPU {tramo}: {:?}",
+            reporte.cpu_ms
+        );
+    }
+    assert!(
+        reporte.cpu_ms.contains_key("drenar"),
+        "{:?}",
+        reporte.cpu_ms
+    );
     let _ = reporte.dur_ms;
 }

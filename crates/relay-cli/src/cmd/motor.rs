@@ -366,6 +366,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 "ts": relay_core::tiempo::instante_de(ahora),
                 "dur_ms": inicio.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
                 "ms": reporte.ms,
+                "cpu_ms": reporte.cpu_ms,
                 "efectos_ok": reporte.efectos_ok,
                 "efectos_fallidos": reporte.efectos_fallidos,
                 "efectos_omitidos": reporte.efectos_omitidos,
