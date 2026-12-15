@@ -165,5 +165,8 @@ fn paridad_ticket_del_status() {
         pura_ticket("ABC-123", "closed"),
     );
     assert_eq!(resuelto_io::evidencia_ticket_en_raiz("ABC-9", &root), None);
-    assert_eq!(resuelto_io::evidencia_ticket_en_raiz("ABC-404", &root), None);
+    assert_eq!(
+        resuelto_io::evidencia_ticket_en_raiz("ABC-404", &root),
+        None
+    );
 }
