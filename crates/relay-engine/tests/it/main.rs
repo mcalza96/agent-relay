@@ -35,6 +35,7 @@ mod files_purga;
 mod firma_nativa;
 mod firmante;
 mod firmar;
+mod firma_solo_rol;
 mod fuente_unica_r3;
 mod fuente_unica_r5;
 mod fuente_unica_r6;
