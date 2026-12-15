@@ -18,6 +18,16 @@ const TABLE: &[(&str, &[&str])] = &[
     ("ruta_relativa", &["relay-engine/src/proyeccion/rutas.rs"]),
     ("repo_registrado", &["relay-engine/src/proyeccion/rutas.rs"]),
     ("linea_activa", &["relay-request/src/lineas.rs"]),
+    // NR-HOMONIMOS-A1: `evidencia_ticket` is one rule in two signatures:
+    // the pure `(ticket, estado)` wording lives in `relay-avisos`, the IO
+    // `(ticket, root)` half only resolves the state and delegates to it.
+    (
+        "evidencia_ticket",
+        &[
+            "relay-avisos/src/resuelto.rs",
+            "relay-engine/src/resuelto_io.rs",
+        ],
+    ),
     // NR-HOMONIMOS-A1: `head_registrado` lives in `relay-request/src/recibos.rs`
     // (the engine `receipt_base` copy died here).
     ("head_registrado", &["relay-request/src/recibos.rs"]),
