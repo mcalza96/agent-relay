@@ -33,7 +33,7 @@ pub fn lane(gestion: &Path, ticket: &str) -> Option<String> {
 }
 
 /// Cell where every reader expects the written state (`Estado`).
-const STATE_CELL: usize = 3;
+pub const STATE_CELL: usize = 3;
 
 /// Position of the `Estado` column in a header row, if `celdas` is one.
 /// A data row never holds a cell that is literally "estado".
@@ -62,6 +62,34 @@ fn move_state_to_cell_3(mut celdas: Vec<String>, state_at: Option<usize>) -> Vec
     celdas
 }
 
+/// Normalized rows of one `STATUS.md` text: (ticket, cells). The `Estado`
+/// column is found by the table's header and always lands in cell 3 (see
+/// [`move_state_to_cell_3`]); without a header the row is returned as is.
+pub fn ticket_rows(texto: &str) -> Vec<(String, Vec<String>)> {
+    let mut filas = Vec::new();
+    // Each table can order its columns differently: the last header
+    // seen says where `Estado` is for the rows that follow it.
+    let mut state_at = None;
+    for linea in texto.lines() {
+        if !es_fila(linea) {
+            continue;
+        }
+        let celdas = celdas_de(linea);
+        if let Some(i) = header_state_index(&celdas) {
+            state_at = Some(i);
+            continue;
+        }
+        if celdas.first().is_some_and(|c| c.to_lowercase() == "ticket") {
+            continue;
+        }
+        let primero = celdas.first().cloned().unwrap_or_default();
+        if let Some(ticket) = id_ticket(&primero) {
+            filas.push((ticket, move_state_to_cell_3(celdas, state_at)));
+        }
+    }
+    filas
+}
+
 /// One board row: (epic, ticket, cells). The `Estado` column is found by
 /// the table's header and always lands in cell 3 (see [`move_state_to_cell_3`]).
 pub fn filas_status(gestion: &Path) -> Vec<(String, String, Vec<String>)> {
@@ -77,29 +105,8 @@ pub fn filas_status(gestion: &Path) -> Vec<(String, String, Vec<String>)> {
         let nombre = epica
             .file_name()
             .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-        // Each table can order its columns differently: the last header
-        // seen says where `Estado` is for the rows that follow it.
-        let mut state_at = None;
-        for linea in texto.lines() {
-            if !es_fila(linea) {
-                continue;
-            }
-            let celdas = celdas_de(linea);
-            if let Some(i) = header_state_index(&celdas) {
-                state_at = Some(i);
-                continue;
-            }
-            if celdas.first().is_some_and(|c| c.to_lowercase() == "ticket") {
-                continue;
-            }
-            let primero = celdas.first().cloned().unwrap_or_default();
-            if let Some(ticket) = id_ticket(&primero) {
-                filas.push((
-                    nombre.clone(),
-                    ticket,
-                    move_state_to_cell_3(celdas, state_at),
-                ));
-            }
+        for (ticket, celdas) in ticket_rows(&texto) {
+            filas.push((nombre.clone(), ticket, celdas));
         }
     }
     filas
