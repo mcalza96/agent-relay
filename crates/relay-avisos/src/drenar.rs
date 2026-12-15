@@ -583,6 +583,33 @@ fn pasar_compromisos(
                 continue;
             }
         }
+        // ALARMA-ESPERA-GATE: a delivered pedido waiting in the gate queue
+        // neither reminds its holder nor climbs the ladder. The fact syncs
+        // like `retenido` (setting or clearing it is progress, so when the
+        // row finishes the quiet clock runs again); while it stands the row
+        // stays quiet, and a red follows its own path.
+        if let Some(ticket) = ticket_de(&e) {
+            let vivo = crate::siguiente::gate_en_espera_vivo(base, raiz, ticket);
+            let mut hechos = crate::siguiente::hechos_de(&e);
+            if hechos.espera_gate != vivo {
+                hechos.espera_gate = vivo.clone();
+                let json =
+                    serde_json::to_string(&hechos).map_err(|e| Error::Drenaje(e.to_string()))?;
+                relay_log::compromiso::fijar_hechos(base, &e, &json)?;
+                let maximo: i64 =
+                    base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?;
+                relay_log::compromiso::avanzar(base, &e, maximo, cuando)?;
+                let nota = vivo.as_deref().unwrap_or("soltado");
+                reporte.lineas.push(format!(
+                    "compromiso {} de {}: avance, espera-gate {nota}",
+                    e.id, e.para
+                ));
+                continue;
+            }
+            if vivo.is_some() {
+                continue;
+            }
+        }
         // COMPROMISO-C2 criterion 5: a ticket waiting on an open
         // dependency (`siguiente` = `espera Y`) neither pushes nor
         // escalates; the row stays quiet until Y enters main, when a
@@ -593,6 +620,7 @@ fn pasar_compromisos(
                 crate::siguiente::siguiente(e.objeto.as_deref(), &hechos),
                 crate::siguiente::Accion::WaitingDependency { .. }
                     | crate::siguiente::Accion::WaitingPo { .. }
+                    | crate::siguiente::Accion::WaitingGate { .. }
             ) {
                 continue;
             }
