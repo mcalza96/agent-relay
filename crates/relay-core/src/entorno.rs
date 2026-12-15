@@ -72,12 +72,22 @@ pub const GIT_ENV: [(&str, &str); 4] = [
 ];
 
 /// The single `git` constructor of the workspace: `git` with [`GIT_ENV`]
-/// pinned. All production `Command::new("git")` go through here (enforced
-/// by `primitivas_unicas`); callers only add args, dirs and additive env.
+/// pinned plus an explicit `file`-transport allowlist. All production
+/// `Command::new("git")` go through here (enforced by `primitivas_unicas`);
+/// callers only add args, dirs and additive env.
+///
+/// `GIT_PROTOCOL_FROM_USER=0` treats remote URLs read from config (like an
+/// `origin` pointing at a local path, the shape every fixture repo uses) as
+/// not-from-user, and git then refuses the `file` transport for them
+/// (`fatal: transport 'file' not allowed`). The explicit
+/// `-c protocol.file.allow=always` restores exactly that transport while
+/// keeping the guard for every other protocol: `file` cannot upgrade into a
+/// credential dance, and command-line `-c` wins over repo config.
 #[must_use]
 pub fn entorno_git() -> std::process::Command {
     let mut cmd = std::process::Command::new("git");
     cmd.envs(GIT_ENV);
+    cmd.args(["-c", "protocol.file.allow=always"]);
     cmd
 }
 
@@ -307,7 +317,7 @@ pub use crate::testkit;
 
 #[cfg(test)]
 mod tests {
-    use super::{pin_no_editor, GIT_ENV, SESSION_NO_EDITOR};
+    use super::{entorno_git, pin_no_editor, GIT_ENV, SESSION_NO_EDITOR};
     use std::collections::HashMap;
 
     #[test]
@@ -349,6 +359,19 @@ mod tests {
         assert!(
             !map.contains_key("GIT_CONFIG_GLOBAL"),
             "user identity and credential helpers stay enabled for the PM push"
+        );
+    }
+
+    #[test]
+    fn entorno_git_allows_the_file_transport() {
+        let args: Vec<String> = entorno_git()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "-c" && w[1] == "protocol.file.allow=always"),
+            "every git spawn carries the file allowlist, got {args:?}"
         );
     }
 }
