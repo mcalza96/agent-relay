@@ -72,6 +72,9 @@ pub(crate) struct LoteEjecutado {
 pub(crate) struct Produccion {
     /// Skill checkout the gate trees run under.
     pub(crate) tool: PathBuf,
+    /// Isolated home for the slot budget (tests): reaches the phases as
+    /// `HOME` through the request, never the process environment.
+    pub(crate) home: Option<PathBuf>,
 }
 
 fn proyecto_de(fila: &Entrada) -> PathBuf {
@@ -104,6 +107,7 @@ impl Puertas for Produccion {
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0),
             sha_dev: texto(fila, "sha_dev"),
+            home: self.home.clone(),
             ..delivery::Request::default()
         };
         let informe = match delivery::deliver(&req, &GitCli, &self.tool) {
@@ -1172,7 +1176,10 @@ pub fn run(args: &[String]) -> i32 {
     let gestion = PathBuf::from(&args[1]);
     let tool = crate::raiz::raiz_repo().unwrap_or_else(|| gestion.clone());
     let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
-    let produccion = Produccion { tool: tool.clone() };
+    let produccion = Produccion {
+        tool: tool.clone(),
+        home: None,
+    };
     match ejecutar_una(&gestion, &args[2], &produccion, Some(&relay), &tool) {
         Ok(_) => 0,
         Err(e) => {
@@ -1194,6 +1201,22 @@ mod tests {
     use relay_core::GitHub as _;
     use relay_gate::cola::Nuevo;
     use relay_git::arbol::FalsoGit;
+
+    /// Isolated `HOME` with a single slot, passed to the gate through the
+    /// request (never the process environment: unit tests of this binary
+    /// run in parallel threads sharing one environment, so no test may
+    /// mutate it). The slot budget and the phase shims resolve the same
+    /// slot dir from the phase `HOME`.
+    fn home_aislado_con_un_slot() -> tempfile::TempDir {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".agent-relay")).unwrap();
+        std::fs::write(
+            home.path().join(".agent-relay/config.toml"),
+            "[resources]\nheavy_slots = 1\n",
+        )
+        .unwrap();
+        home
+    }
 
     /// Scripted gates: they consult the fake forge and the fake git, then
     /// answer, so the row lifecycle runs for real.
@@ -1663,6 +1686,7 @@ mod tests {
     /// `delivery::deliver` callee and the projected receipt.
     #[test]
     fn entrega_real_por_cola_proyecta_recibo() {
+        let home = home_aislado_con_un_slot();
         sin_despertar();
         let project = tempfile::tempdir().unwrap();
         let gestion = tempfile::tempdir().unwrap();
@@ -1714,6 +1738,7 @@ mod tests {
         .unwrap();
         let produccion = Produccion {
             tool: p.to_path_buf(),
+            home: Some(home.path().to_path_buf()),
         };
         let id = cola_io::enqueue(
             gestion.path(),

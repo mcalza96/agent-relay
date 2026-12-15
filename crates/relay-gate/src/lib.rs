@@ -27,6 +27,7 @@ pub mod junit;
 mod nulo;
 pub mod paso;
 pub mod python_runner;
+pub mod ranuras;
 pub mod ratchet;
 pub mod reencolable;
 pub mod resumen;

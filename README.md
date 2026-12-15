@@ -24,7 +24,7 @@ problem is a defect.
 | P7 | Work is dropped: nobody owns a debt once it stalls | Commitments closed only by their outcome, escalating dev → PM → PO → owner | `relay-log::compromiso`, `relay-avisos` |
 | P8 | The state contradicts itself across files, boards and memories | One event log (`eventos.db`); every view is a projection of it | `relay-log`, `relay-core::transicion` |
 | P9 | Parallel merges break `main` | One merge queue; the full suite runs once on the fused tree that is pushed | `relay-gate::cola` |
-| P10 | N agents exhaust the machine (CPU, disk, quota) | One machine-wide slot budget shared by projects | `relay-engine::ranuras` |
+| P10 | N agents exhaust the machine (CPU, disk, quota) | One machine-wide slot budget shared by projects | `relay-gate::ranuras` |
 | P11 | The process is tied to one model, harness or language | Harness and gate adapters behind traits; the core is agnostic | `relay-harness`, `relay-gate` adapters |
 | P12 | Agents decide what belongs to the human | Roles, signatures on exact SHAs, owner-only windows (`away`) | `relay-request`, `relay-cli::away` |
 

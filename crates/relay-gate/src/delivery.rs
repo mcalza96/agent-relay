@@ -214,13 +214,118 @@ pub struct PhasesRun {
     pub timings: Vec<(String, f64)>,
 }
 
+/// Whether the caller already holds this run's slot: an explicit marker in
+/// `extra` (never the ambient environment on its own: a gate's own
+/// `RELAY_SLOT_HELD` reaches every test process while its fake `HOME`
+/// points at a free dir). A nested run that reuses the caller's slot says
+/// so in `extra`; anything else takes its own slot for its own slot dir,
+/// unless the ancestor rule below applies.
+fn slot_already_held(extra: &BTreeMap<String, String>) -> bool {
+    extra
+        .get(crate::ranuras::HELD_ENV)
+        .is_some_and(|v| !v.is_empty())
+}
+
+/// Whether this process runs under a slot held above it: the ambient
+/// `RELAY_SLOT_HELD` a holder exports to its phases. A nested gate process
+/// inherits it; the explicit `extra` contract above still covers
+/// same-process nesting.
+fn ambient_slot_held() -> bool {
+    std::env::var_os(crate::ranuras::HELD_ENV).is_some_and(|v| !v.is_empty())
+}
+
+/// Whether this run reuses an ancestor's hold instead of taking its own
+/// slot: the explicit `extra` marker, or an ambient hold over the same
+/// slot dir (a nested gate process resolving the dir its ancestor holds;
+/// taking it would wait on our own hold forever, so reuse it). A free dir
+/// means an isolated test home: take it. A held dir with no marker at all
+/// means genuine contention: wait as a gate waiter (priority intact).
+fn reuses_ancestor_slot(env: &BTreeMap<String, String>, extra: &BTreeMap<String, String>) -> bool {
+    if slot_already_held(extra) {
+        return true;
+    }
+    if !ambient_slot_held() {
+        return false;
+    }
+    let Some(home) = slot_home(env, extra) else {
+        return false;
+    };
+    crate::ranuras::hay_titular(&crate::ranuras::dir_ranuras(&home))
+}
+
+/// Home the slot budget is read from: the `HOME` the phases inherit (so the
+/// held slot and the shims under the phases resolve the same slot dir),
+/// else the process home.
+fn slot_home(env: &BTreeMap<String, String>, extra: &BTreeMap<String, String>) -> Option<PathBuf> {
+    extra
+        .get("HOME")
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| env.get("HOME").map(PathBuf::from))
+        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(relay_core::entorno::casa)
+}
+
+/// Take one heavy slot as a gate waiter and hold it for the whole run.
+/// `None` when there is nothing to hold for (the run reuses an ancestor's
+/// hold, no home to read the budget from) or the take itself fails. A wait
+/// longer than one probe is recorded in `output` with the same marker the
+/// shims print, so the gate log shows the wait once, before phase 1, and
+/// the slot accounting keeps counting it.
+fn hold_gate_slot(
+    env: &BTreeMap<String, String>,
+    extra: &BTreeMap<String, String>,
+    output: &mut String,
+) -> Option<crate::ranuras::Ranura> {
+    if reuses_ancestor_slot(env, extra) {
+        return None;
+    }
+    let home = slot_home(env, extra)?;
+    let dir = crate::ranuras::dir_ranuras(&home);
+    let limit = crate::ranuras::limite_maquina(&home);
+    let start = std::time::Instant::now();
+    let mut waited = false;
+    let mut announce = |_: usize| {
+        waited = true;
+    };
+    match crate::ranuras::take_slot_como(
+        &dir,
+        limit,
+        true,
+        std::time::Duration::from_millis(500),
+        &mut announce,
+    ) {
+        Ok(slot) => {
+            if waited {
+                output.push_str(&format!(
+                    "{}{:.1} s\n",
+                    relay_core::entorno::SLOT_WAIT_PREFIX,
+                    start.elapsed().as_secs_f64()
+                ));
+            }
+            Some(slot)
+        }
+        Err(e) => {
+            // Fail open like the shim: without a slot the phases fall back
+            // to one slot each instead of red-ing the gate.
+            output.push_str(&format!("relay: sin ranura ({e}); corre sin esperar\n"));
+            None
+        }
+    }
+}
+
 /// Run each phase with `sh -c` in `cwd`; stop at the first red and name it.
 ///
 /// Every phase gets the whole timeout, like the Python it ports.
 ///
-/// Every phase inherits [`relay_core::entorno::SLOT_GATE`]: the heavy
-/// command shims under it know their caller is a gate, and the slot queue
-/// serves them before any waiting dev command.
+/// The gate holds one heavy slot for the whole run: the slot is taken
+/// before phase 1 (as a gate waiter, keeping the GATE-PRIORIDAD-RANURA
+/// priority over waiting dev commands) and dropped after the last phase,
+/// the first red, or the timeout. Every phase inherits both
+/// [`relay_core::entorno::SLOT_GATE`] and [`crate::ranuras::HELD_ENV`]:
+/// the heavy command shims under a phase see a slot already held and run
+/// straight through instead of waiting for a second one. Both markers ride
+/// in `extra` because [`runner::ENTORNO_SUITE`] filters `env`.
 pub fn run_phases(
     phases: &[String],
     cwd: &Path,
@@ -236,6 +341,17 @@ pub fn run_phases(
     let mut extra_gate = extra.clone();
     extra_gate.insert(relay_core::entorno::SLOT_GATE.to_string(), "1".to_string());
     let mut output = String::new();
+    // One slot for the whole run (GATE-RANURA-UNICA): taken before phase 1
+    // and held through every phase. The guard drops the slot after the last
+    // phase, the first red, or the timeout.
+    let held = if phases.is_empty() {
+        None
+    } else {
+        hold_gate_slot(env, extra, &mut output)
+    };
+    if held.is_some() || reuses_ancestor_slot(env, extra) {
+        extra_gate.insert(crate::ranuras::HELD_ENV.to_string(), "1".to_string());
+    }
     let mut code = 0;
     let mut signaled = false;
     let mut timings = Vec::new();
@@ -595,6 +711,10 @@ pub struct Request {
     pub class: String,
     pub wait_s: f64,
     pub sha_dev: Option<String>,
+    /// Isolated home the slot budget is read from (tests): lands in the
+    /// phase `extra` as `HOME`, ahead of the process home. `None` in
+    /// production: the process home rules, as before.
+    pub home: Option<std::path::PathBuf>,
 }
 
 /// What the delivery gate leaves: the outcome, the book row and the run output.
@@ -1347,6 +1467,9 @@ pub fn deliver(
     );
     let (cache_env, cache_warnings) = relay_config::proyecto::cache_env(&config);
     extra.extend(cache_env);
+    if let Some(home) = req.home.as_ref() {
+        extra.insert("HOME".to_string(), home.display().to_string());
+    }
     let setup = crate::tree::Setup {
         project: req.project.clone(),
         gestion: req.gestion.clone(),

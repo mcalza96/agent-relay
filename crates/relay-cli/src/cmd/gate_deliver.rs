@@ -72,6 +72,7 @@ pub fn ejecutar(args: &[String], full: bool) -> i32 {
             class,
             wait_s,
             sha_dev: option(args, "--sha-dev"),
+            home: None,
         };
         delivery::deliver(&req, &GitCli, &tool)
     };

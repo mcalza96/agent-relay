@@ -14,6 +14,15 @@ fn env() -> BTreeMap<String, String> {
     std::env::vars().collect()
 }
 
+/// The process environment with `HOME` pointed at `home`: the gate reads
+/// its slot budget from the `HOME` its phases inherit, so tests hold fake
+/// slots instead of the machine ones.
+fn env_with_home(home: &std::path::Path) -> BTreeMap<String, String> {
+    let mut env = env();
+    env.insert("HOME".to_string(), home.display().to_string());
+    env
+}
+
 #[test]
 fn a_list_is_one_phase_per_element_and_text_is_one() {
     assert_eq!(phases(&json!(["a", "b"])), vec!["a", "b"]);
@@ -40,7 +49,7 @@ fn the_first_red_phase_stops_the_run_and_is_named() {
     let run = run_phases(
         &steps,
         dir.path(),
-        &env(),
+        &env_with_home(dir.path()),
         &BTreeMap::new(),
         dir.path(),
         30.0,
@@ -62,7 +71,7 @@ fn a_stdout_only_red_keeps_its_output_after_the_marker() {
     let run = run_phases(
         &steps,
         dir.path(),
-        &env(),
+        &env_with_home(dir.path()),
         &BTreeMap::new(),
         dir.path(),
         30.0,
@@ -79,7 +88,15 @@ fn green_phases_pass_the_extra_environment() {
     let dir = tempfile::tempdir().unwrap();
     let extra = BTreeMap::from([("GATE_HEAD".to_string(), "abc".to_string())]);
     let steps = vec!["echo head=$GATE_HEAD".to_string()];
-    let run = run_phases(&steps, dir.path(), &env(), &extra, dir.path(), 30.0).unwrap();
+    let run = run_phases(
+        &steps,
+        dir.path(),
+        &env_with_home(dir.path()),
+        &extra,
+        dir.path(),
+        30.0,
+    )
+    .unwrap();
     assert_eq!(run.code, 0);
     assert!(run.output.contains("head=abc"));
 }
@@ -91,13 +108,244 @@ fn a_phase_past_the_timeout_is_a_timeout_not_a_red() {
     let run = run_phases(
         &steps,
         dir.path(),
-        &env(),
+        &env_with_home(dir.path()),
         &BTreeMap::new(),
         dir.path(),
         0.2,
     )
     .unwrap();
     assert!(run.timed_out);
+}
+
+/// An isolated home whose machine limit is a single slot.
+fn home_with_one_slot() -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".agent-relay")).unwrap();
+    std::fs::write(
+        home.path().join(".agent-relay/config.toml"),
+        "[resources]\nheavy_slots = 1\n",
+    )
+    .unwrap();
+    home
+}
+
+#[test]
+fn the_gate_holds_one_slot_across_both_phases() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let home = home_with_one_slot();
+    let dir = tempfile::tempdir().unwrap();
+    let phase1 = dir.path().join("phase1.done");
+    let phase2 = dir.path().join("phase2.done");
+    // Each phase announces itself, then holds the run a while: a gate that
+    // dropped the slot between phases would let the waiter in before the
+    // second phase ends.
+    let phases = vec![
+        format!("touch {} && sleep 1", phase1.display()),
+        format!("sleep 1 && touch {}", phase2.display()),
+    ];
+    let env = env_with_home(home.path());
+    // The waiter starts once phase 1 runs, then blocks on the only slot.
+    // It must announce its wait and only get in after phase 2 ended.
+    let slot_dir = relay_gate::ranuras::dir_ranuras(home.path());
+    let (tx, rx) = mpsc::channel::<(bool, bool)>();
+    let waiter = std::thread::spawn(move || {
+        while !phase1.is_file() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let mut waited = false;
+        let slot =
+            relay_gate::ranuras::take_slot(&slot_dir, 1, Duration::from_millis(10), &mut |_| {
+                waited = true;
+            })
+            .unwrap();
+        let after_phase2 = phase2.is_file();
+        tx.send((waited, after_phase2)).unwrap();
+        drop(slot);
+    });
+    let run = run_phases(
+        &phases,
+        dir.path(),
+        &env,
+        &BTreeMap::new(),
+        dir.path(),
+        30.0,
+    )
+    .unwrap();
+    assert_eq!(run.code, 0);
+    assert!(
+        !run.output.contains("esperando una ranura pesada"),
+        "the free slot is taken at once, no wait: {}",
+        run.output
+    );
+    waiter.join().unwrap();
+    let (waited, after_phase2) = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(waited, "the waiter must block on the held slot");
+    assert!(
+        after_phase2,
+        "the waiter must only get in after phase 2 ended"
+    );
+}
+
+#[test]
+fn a_phase_sees_the_held_slot_like_the_shim_does() {
+    let home = home_with_one_slot();
+    let dir = tempfile::tempdir().unwrap();
+    // The shim (`relay recursos slot`) runs straight through when
+    // RELAY_SLOT_HELD is set; the phase below is that same check.
+    let phases = vec!["test -n \"$RELAY_SLOT_HELD\"".to_string()];
+    let run = run_phases(
+        &phases,
+        dir.path(),
+        &env_with_home(home.path()),
+        &BTreeMap::new(),
+        dir.path(),
+        30.0,
+    )
+    .unwrap();
+    assert_eq!(
+        run.code, 0,
+        "phases must inherit RELAY_SLOT_HELD=1: {run:?}"
+    );
+}
+
+#[test]
+fn a_run_under_an_held_slot_does_not_take_a_second_one() {
+    let home = home_with_one_slot();
+    let dir = tempfile::tempdir().unwrap();
+    // A caller that already holds a slot marks it in `extra`: the run passes
+    // the marker through without taking (with one slot, a second take would
+    // wait on itself).
+    let extra = BTreeMap::from([(relay_gate::ranuras::HELD_ENV.to_string(), "1".to_string())]);
+    let phases = vec!["test -n \"$RELAY_SLOT_HELD\"".to_string()];
+    let run = run_phases(
+        &phases,
+        dir.path(),
+        &env_with_home(home.path()),
+        &extra,
+        dir.path(),
+        30.0,
+    )
+    .unwrap();
+    assert_eq!(
+        run.code, 0,
+        "the held marker must reach the phases: {run:?}"
+    );
+}
+
+#[test]
+fn a_red_first_phase_frees_the_slot_for_the_next_waiter() {
+    use std::time::Duration;
+    let home = home_with_one_slot();
+    let dir = tempfile::tempdir().unwrap();
+    let phases = vec!["exit 3".to_string(), "echo never".to_string()];
+    let run = run_phases(
+        &phases,
+        dir.path(),
+        &env_with_home(home.path()),
+        &BTreeMap::new(),
+        dir.path(),
+        30.0,
+    )
+    .unwrap();
+    assert_eq!(run.code, 3);
+    // The gate dropped its slot on the red: the next waiter takes it at once.
+    let mut waited = false;
+    let slot = relay_gate::ranuras::take_slot(
+        &relay_gate::ranuras::dir_ranuras(home.path()),
+        1,
+        Duration::from_millis(10),
+        &mut |_| waited = true,
+    )
+    .unwrap();
+    assert!(!waited, "the red run must have freed the slot");
+    assert_eq!(slot.indice, 0);
+    drop(slot);
+}
+
+#[test]
+fn a_timed_out_run_frees_the_slot_for_the_next_waiter() {
+    use std::time::Duration;
+    let home = home_with_one_slot();
+    let dir = tempfile::tempdir().unwrap();
+    let phases = vec!["sleep 30".to_string()];
+    let run = run_phases(
+        &phases,
+        dir.path(),
+        &env_with_home(home.path()),
+        &BTreeMap::new(),
+        dir.path(),
+        0.2,
+    )
+    .unwrap();
+    assert!(run.timed_out);
+    // The timeout drops the guard: the next waiter takes the slot at once.
+    let mut waited = false;
+    let slot = relay_gate::ranuras::take_slot(
+        &relay_gate::ranuras::dir_ranuras(home.path()),
+        1,
+        Duration::from_millis(10),
+        &mut |_| waited = true,
+    )
+    .unwrap();
+    assert!(!waited, "the timed-out run must have freed the slot");
+    assert_eq!(slot.indice, 0);
+    drop(slot);
+}
+
+/// Serializes the tests that mutate the process-wide held marker: Rust
+/// runs the tests of one binary in parallel threads sharing one
+/// environment, so an ambient `RELAY_SLOT_HELD` set by one test would leak
+/// into another without this.
+static AMBIENT_MARKER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn a_nested_run_on_the_held_dir_reuses_it_instead_of_waiting() {
+    use std::time::Duration;
+    let _guard = AMBIENT_MARKER_LOCK.lock().unwrap();
+    let home = home_with_one_slot();
+    // The ancestor holds the only slot of this dir (same file lock an
+    // outer gate run would hold while its phases run their tests).
+    let ancestor = relay_gate::ranuras::take_slot(
+        &relay_gate::ranuras::dir_ranuras(home.path()),
+        1,
+        Duration::from_millis(10),
+        &mut |_| panic!("the ancestor takes the free slot at once"),
+    )
+    .unwrap();
+    // A nested gate process inherits the held marker ambiently while
+    // resolving the same slot dir: taking it would wait on our own hold
+    // forever, so the nested run must reuse it and finish at once.
+    let previous = std::env::var_os(relay_gate::ranuras::HELD_ENV);
+    // The static lock above serializes every process-env mutation
+    // of this marker in this test binary.
+    std::env::set_var(relay_gate::ranuras::HELD_ENV, "1");
+    let dir = tempfile::tempdir().unwrap();
+    let run = run_phases(
+        &["true".to_string()],
+        dir.path(),
+        &env_with_home(home.path()),
+        &BTreeMap::new(),
+        dir.path(),
+        5.0,
+    )
+    .unwrap();
+    // Restore the ambient marker instead of clearing it: under an outer
+    // gate the whole suite inherits `RELAY_SLOT_HELD=1`.
+    match previous {
+        Some(value) => std::env::set_var(relay_gate::ranuras::HELD_ENV, value),
+        None => std::env::remove_var(relay_gate::ranuras::HELD_ENV),
+    }
+    drop(ancestor);
+    assert_eq!(
+        run.code, 0,
+        "the nested run must reuse the held slot: {run:?}"
+    );
+    assert!(
+        !run.output.contains("esperando una ranura pesada"),
+        "the nested run must not wait on its own hold: {}",
+        run.output
+    );
 }
 
 #[test]
