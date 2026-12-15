@@ -307,7 +307,7 @@ pub use crate::testkit;
 
 #[cfg(test)]
 mod tests {
-    use super::{pin_no_editor, SESSION_NO_EDITOR};
+    use super::{pin_no_editor, GIT_ENV, SESSION_NO_EDITOR};
     use std::collections::HashMap;
 
     #[test]
@@ -335,6 +335,20 @@ mod tests {
             env.iter().filter(|(k, _)| k == "GIT_EDITOR").count(),
             1,
             "no duplicate entries"
+        );
+    }
+
+    #[test]
+    fn git_env_pins_the_four_hermetic_vars_and_leaves_global_out() {
+        let map: HashMap<&str, &str> = GIT_ENV.iter().copied().collect();
+        assert_eq!(map.len(), 4, "one entry per var, no duplicates");
+        assert_eq!(map["GIT_CONFIG_NOSYSTEM"], "1");
+        assert_eq!(map["GIT_TERMINAL_PROMPT"], "0");
+        assert_eq!(map["GIT_NO_REPLACE_OBJECTS"], "1");
+        assert_eq!(map["GIT_PROTOCOL_FROM_USER"], "0");
+        assert!(
+            !map.contains_key("GIT_CONFIG_GLOBAL"),
+            "user identity and credential helpers stay enabled for the PM push"
         );
     }
 }
