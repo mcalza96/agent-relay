@@ -240,12 +240,7 @@ fn despertar(root: &str, to: &str) {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    let _ = cmd.spawn();
+    let _ = relay_core::proceso::soltar(&mut cmd);
 }
 
 /// `retract`: close what the sender opened by mistake (NO-ACK-NEEDED).
