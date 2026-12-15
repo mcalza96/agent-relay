@@ -191,6 +191,7 @@ impl Informe {
 /// and attributes); `None` leaves measure 4 without a reader. `tiempos` is
 /// the machine registry dir holding `tiempos.jsonl` (`AGENT_RELAY_DIR`,
 /// else `~/.agent-relay`); `None` leaves measure 9 without a source.
+#[allow(clippy::too_many_arguments)]
 pub fn medir(
     gestion: &Path,
     dias: i64,
