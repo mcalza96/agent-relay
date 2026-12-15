@@ -640,6 +640,37 @@ fn entregar_el_sha_devuelto_del_pedido_previo_se_rechaza() -> Result<(), String>
     Ok(())
 }
 
+/// REWORK-BASE-MAIN: a refused `entregar` notifies the PM (rule, pedido,
+/// commit, expected base) instead of ending silent-Caido; a repeated
+/// identical refusal does not spam the PM.
+#[test]
+fn a_rejected_delivery_notifies_the_pm() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    correr(&m.dir, "git", &["checkout", "-q", "--orphan", "huerfana"])?;
+    std::fs::write(m.dir.join("suelta.txt"), "x\n").map_err(|e| e.to_string())?;
+    correr(&m.dir, "git", &["add", "suelta.txt"])?;
+    correr(&m.dir, "git", &["commit", "-q", "-m", "huerfana"])?;
+    let huerfano = correr(&m.dir, "git", &["rev-parse", "HEAD"])?;
+    let (rc, _out, err) = m.entregar(ID, &["--commit", &huerfano]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("[regla:base]"), "{err}");
+    let buzon = std::fs::read_to_string(m.root.join("PM-x.md")).unwrap_or_default();
+    for espera in ["[aviso] entrega rechazada", ID, "[regla:base]", &huerfano[..12]] {
+        if !buzon.contains(espera) {
+            return Err(format!("PM mailbox without {espera:?}: {buzon}"));
+        }
+    }
+    let (rc, _out2, err2) = m.entregar(ID, &["--commit", &huerfano]);
+    assert_eq!(rc, 2, "{err2}");
+    let buzon2 = std::fs::read_to_string(m.root.join("PM-x.md")).unwrap_or_default();
+    assert_eq!(
+        buzon2.matches("entrega rechazada").count(),
+        1,
+        "a repeated identical refusal does not spam the PM: {buzon2}"
+    );
+    Ok(())
+}
+
 /// Criterion 4: the ticket deletes Python code (single net criterion).
 /// PY-RESIDUO-WORKTREE extends it to the whole residual worktree group.
 #[test]

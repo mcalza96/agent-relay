@@ -271,6 +271,15 @@ pub fn run(args: &[String]) -> i32 {
             }
             0
         }
-        Err(e) => falla(&e),
+        Err(e) => {
+            // REWORK-BASE-MAIN: a refused delivery pages its PM (rule,
+            // pedido, commit, expected base) instead of ending silent.
+            // `--revisar` is the dev iterating, not a delivery, so it
+            // stays quiet.
+            if !args.iter().any(|a| a == "--revisar") {
+                pasos::avisar_rechazo(&root, id, sha, &e);
+            }
+            falla(&e)
+        }
     }
 }

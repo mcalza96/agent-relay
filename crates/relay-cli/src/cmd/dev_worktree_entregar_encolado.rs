@@ -187,9 +187,12 @@ pub(crate) fn entregar_encolado(
             sufijo(id, &sha)
         ));
     };
-    let ancestro = relay_git::ancestro(&git, &project, &base, &sha).unwrap_or(false);
+    // REWORK-BASE-MAIN: a rebase onto main is legitimate on this lane
+    // too, like on the worktree lane; a clean merge onto the base still
+    // delivers without a rebase.
+    let base_ok = delivery::base_holds(&git, &project, &base, &sha);
     let fusiona = relay_git::arbol::arbol_fusion(&git, &project, &base, &sha).is_ok();
-    if !ancestro && !fusiona {
+    if !base_ok && !fusiona {
         return Err(format!(
             "[regla:base-encolada] el commit {corto} no desciende de la base del pedido ni fusiona limpio sobre ella; actualiza la rama y {}",
             sufijo(id, &sha)
