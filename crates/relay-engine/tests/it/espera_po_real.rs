@@ -59,6 +59,7 @@ fn camina_a_pr_abierta(
     inbox: &std::path::Path,
     pedido: &str,
     head: &str,
+    marca: &str,
 ) {
     let id = pedido_id(pedido);
     let ruta = inbox
@@ -82,7 +83,8 @@ fn camina_a_pr_abierta(
         doc["commit"] = serde_json::json!(BASE);
         doc["por"] = serde_json::json!("test");
         doc["_ruta"] = serde_json::json!(ruta);
-        relay_log::registrar_recibo(base, inbox, &id, &doc, TS, "test", &format!("r-{n}")).unwrap();
+        relay_log::registrar_recibo(base, inbox, &id, &doc, TS, "test", &format!("{marca}-{n}"))
+            .unwrap();
     }
     let proyectado = relay_log::proyeccion::leer(base, &id)
         .unwrap()
@@ -138,7 +140,7 @@ fn firmada_y_encolada_guarda_silencio() {
     let tmp = tempfile::tempdir().unwrap();
     let inbox = tmp.path();
     let mut db = base(inbox);
-    camina_a_pr_abierta(&mut db, inbox, PEDIDO, HEAD);
+    camina_a_pr_abierta(&mut db, inbox, PEDIDO, HEAD, "r");
     let id = pedido_id(PEDIDO);
     relay_log::registrar(
         &mut db,
@@ -180,7 +182,7 @@ fn firmada_sin_encolar_no_avisa_al_po() {
     let tmp = tempfile::tempdir().unwrap();
     let inbox = tmp.path();
     let mut db = base(inbox);
-    camina_a_pr_abierta(&mut db, inbox, PEDIDO, HEAD);
+    camina_a_pr_abierta(&mut db, inbox, PEDIDO, HEAD, "r");
     let id = pedido_id(PEDIDO);
     relay_log::registrar(
         &mut db,
@@ -212,7 +214,7 @@ fn devuelta_con_encargo_y_rework_avisa_al_pm_no_al_po() {
     let tmp = tempfile::tempdir().unwrap();
     let inbox = tmp.path();
     let mut db = base(inbox);
-    camina_a_pr_abierta(&mut db, inbox, PEDIDO, HEAD);
+    camina_a_pr_abierta(&mut db, inbox, PEDIDO, HEAD, "r");
     encargo_po(&db);
     rework_vivo(&mut db, inbox);
     assert_eq!(espera(&db), None, "the PO is never paged on a return");
@@ -236,7 +238,7 @@ fn pr_sin_firma_y_sin_encargo_avisa_al_po() {
     let tmp = tempfile::tempdir().unwrap();
     let inbox = tmp.path();
     let mut db = base(inbox);
-    camina_a_pr_abierta(&mut db, inbox, PEDIDO, HEAD);
+    camina_a_pr_abierta(&mut db, inbox, PEDIDO, HEAD, "r");
     let detalle = espera(&db).expect("the PO waits on an unsigned head");
     assert!(
         detalle.contains(&format!("PR #{PR}")),
@@ -245,5 +247,39 @@ fn pr_sin_firma_y_sin_encargo_avisa_al_po() {
     assert!(
         detalle.contains("PrAbierta"),
         "the page names the state: {detalle}"
+    );
+}
+
+/// M-5613 (MOTOR-PASADA-BARATA style): an old attempt already returned
+/// (`Devuelto`) is not a live sibling — when the new PR stands unsigned
+/// with no encargo, the PO is still paged. Dead attempts never silence
+/// a real PO wait.
+#[test]
+fn intento_viejo_devuelto_no_calla_al_po() {
+    let tmp = tempfile::tempdir().unwrap();
+    let inbox = tmp.path();
+    let mut db = base(inbox);
+    camina_a_pr_abierta(&mut db, inbox, REWORK, HEAD, "v");
+    relay_log::registrar(
+        &mut db,
+        &Evento::Devuelto {
+            pedido: pedido_id(REWORK),
+            motivo: "po returned it".to_string(),
+            actor: actor(),
+            en: en(),
+        },
+        "devuelto-test",
+        None,
+    )
+    .unwrap();
+    let viejo = relay_log::proyeccion::leer(&db, &pedido_id(REWORK))
+        .unwrap()
+        .expect("projection exists");
+    assert_eq!(viejo.estado().fase(), Fase::Devuelto);
+    camina_a_pr_abierta(&mut db, inbox, PEDIDO, HEAD, "r");
+    let detalle = espera(&db).expect("a dead attempt never silences a PO wait");
+    assert!(
+        detalle.contains(&format!("PR #{PR}")),
+        "the page names the PR: {detalle}"
     );
 }

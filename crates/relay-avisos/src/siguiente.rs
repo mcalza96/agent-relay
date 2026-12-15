@@ -308,8 +308,11 @@ fn encargo_po_abierto(
 /// A signed head (`Firmada`, or merge queued in `EnColaMerge`) waits on
 /// the gate; an open PO `[encargo]` on the ticket or PR, or another live
 /// pedido of the ticket, waits on the PM: none of them ever pages the PO.
-/// `Devuelto`, `Detenido`, `Entregado` and the rest never count, and
-/// neither does a counting state with an open red merge to the holder.
+/// Only pedidos that still work or wait count as live (`Encolado`,
+/// `Trabajando`, `Entregado`, `EnRevision`, `Firmada`, `EnColaMerge`):
+/// dead attempts (`Devuelto`, `Caido`, `Detenido`) and `Alta` never
+/// silence a real PO wait (M-5613) — and neither does a counting state
+/// with an open red merge to the holder.
 fn pr_viva_del_ticket(
     base: &rusqlite::Connection,
     titular: &str,
@@ -343,15 +346,22 @@ fn pr_viva_del_ticket(
             continue;
         };
         let fase = pedido.estado().fase();
-        if matches!(fase, Fase::Mergeado | Fase::Cerrado | Fase::Descartado) {
-            continue;
-        }
-        if matches!(fase, Fase::PrAbierta) && candidato.is_none() {
-            candidato = Some((
-                pedido.estado().nombre().to_string(),
-                pedido.pr().map(|n| n.get()),
-            ));
-        } else {
+        if matches!(fase, Fase::PrAbierta) {
+            if candidato.is_none() {
+                candidato = Some((
+                    pedido.estado().nombre().to_string(),
+                    pedido.pr().map(|n| n.get()),
+                ));
+            }
+        } else if matches!(
+            fase,
+            Fase::Encolado
+                | Fase::Trabajando
+                | Fase::Entregado
+                | Fase::EnRevision
+                | Fase::Firmada
+                | Fase::EnColaMerge
+        ) {
             otro_vivo = true;
         }
     }
