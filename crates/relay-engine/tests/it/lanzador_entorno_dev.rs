@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_engine::lanzador::entorno_dev::{
-    Declaracion, GIT_EMPTY_HELPER, KNOWN_MODEL_KEYS, entorno_hijo,
+    entorno_hijo, Declaracion, GIT_EMPTY_HELPER, KNOWN_MODEL_KEYS,
 };
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -41,10 +41,7 @@ fn the_spawned_child_env_lacks_credentials_even_when_the_parent_has_them() {
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
     for robada in ["GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK"] {
-        assert!(
-            !mapa.contains_key(robada),
-            "the child env carries {robada}"
-        );
+        assert!(!mapa.contains_key(robada), "the child env carries {robada}");
     }
     assert!(
         !mapa.contains_key("ANTHROPIC_API_KEY"),
@@ -106,8 +103,7 @@ fn the_dev_env_empties_the_credential_helper_at_use_time() {
     let home = tempfile::tempdir().expect("tempdir");
     std::fs::write(
         home.path().join(".gitconfig"),
-        "[credential]\n\thelper = store --file="
-            .to_string()
+        "[credential]\n\thelper = store --file=".to_string()
             + &home.path().join(".cred").display().to_string()
             + "\n",
     )
@@ -137,15 +133,9 @@ fn the_dev_env_empties_the_credential_helper_at_use_time() {
 /// and global config enabled so the motor and the PM keep pushing (#1831).
 #[test]
 fn only_the_dev_env_empties_the_helper() {
-    let git_env: BTreeMap<&str, &str> = relay_core::entorno::GIT_ENV
-        .iter()
-        .copied()
-        .collect();
+    let git_env: BTreeMap<&str, &str> = relay_core::entorno::GIT_ENV.iter().copied().collect();
     for (k, _) in GIT_EMPTY_HELPER {
-        assert!(
-            !git_env.contains_key(k),
-            "production git keeps {k} unset"
-        );
+        assert!(!git_env.contains_key(k), "production git keeps {k} unset");
     }
     assert!(
         !relay_gate::runner::ENTORNO_SUITE.contains(&"GIT_CONFIG_COUNT"),

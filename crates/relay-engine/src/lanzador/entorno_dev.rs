@@ -134,8 +134,7 @@ pub fn adapters_dir(relay: Option<&Path>) -> Option<PathBuf> {
 }
 
 fn is_foreign(nombre: &str, decl: &Declaracion) -> bool {
-    decl.known_keys.iter().any(|k| k == nombre)
-        && decl.model_key.as_deref() != Some(nombre)
+    decl.known_keys.iter().any(|k| k == nombre) && decl.model_key.as_deref() != Some(nombre)
 }
 
 /// Dev child environment from the launcher (`padre`) under the project
@@ -205,6 +204,7 @@ pub fn entorno_dev_para(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use std::collections::BTreeMap;
 
@@ -318,8 +318,11 @@ mod tests {
         .expect("mark");
         let codex = dir.path().join("codex");
         std::fs::create_dir(&codex).expect("adapter dir");
-        std::fs::write(codex.join("adapter.toml"), "llave_modelo = \"OPENAI_API_KEY\"\n")
-            .expect("mark");
+        std::fs::write(
+            codex.join("adapter.toml"),
+            "llave_modelo = \"OPENAI_API_KEY\"\n",
+        )
+        .expect("mark");
         let decl = leer_declaracion(dir.path(), "opencode");
         assert_eq!(decl.model_key.as_deref(), Some("OPENCODE_API_KEY"));
         assert!(decl.extra.contains(&"OPENCODE_SESSION_ID".to_string()));
