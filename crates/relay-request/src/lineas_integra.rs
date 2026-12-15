@@ -11,7 +11,6 @@
 #![forbid(unsafe_code)]
 
 use std::path::Path;
-use std::process::Command;
 
 use relay_git::{Git, GitCli};
 use serde_json::{json, Value};
@@ -80,7 +79,7 @@ pub fn revertir_commit(dir: &Path, objetivo: &str, asunto: &str) -> Result<Rever
         args.extend(["-m", "1"]);
     }
     args.extend(["--no-edit", objetivo]);
-    let hecho = Command::new("git")
+    let hecho = relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(dir)
         .args(&args)
@@ -91,7 +90,7 @@ pub fn revertir_commit(dir: &Path, objetivo: &str, asunto: &str) -> Result<Rever
             .lines()
             .map(str::to_string)
             .collect();
-        let _ = Command::new("git")
+        let _ = relay_core::entorno::entorno_git()
             .arg("-C")
             .arg(dir)
             .args(["revert", "--abort"])
@@ -158,7 +157,7 @@ pub fn integrar(
             ));
         }
         let mensaje = format!("Integra {ticket} ({id}) en {rama}");
-        let hecho = Command::new("git")
+        let hecho = relay_core::entorno::entorno_git()
             .arg("-C")
             .arg(dir)
             .args(["merge", "--no-ff", "-m", &mensaje, tip])

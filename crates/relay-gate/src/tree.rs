@@ -134,7 +134,7 @@ fn io(path: &Path, e: impl std::fmt::Display) -> Error {
 }
 
 fn git_ok(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
+    let out = relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -343,7 +343,7 @@ pub fn clone_state(project: &Path, tree: &Path, state: &State) {
         if !origin.exists() || target.exists() {
             continue;
         }
-        let ignored = Command::new("git")
+        let ignored = relay_core::entorno::entorno_git()
             .arg("-C")
             .arg(tree)
             .args(["check-ignore", "-q", &format!("{relative}/")])
