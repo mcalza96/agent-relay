@@ -77,10 +77,17 @@ Figures as of 2026-12-15 (the repository started on 2026-10-01).
 | Gate time, median / p90 | delivery 2.9 / 7.6 min · merge 3.9 / 9.0 min | gate queue |
 | Deliveries the gate sent back | 25% (196 of 784), before any PR | gate queue |
 | Merges refused on the fused tree | 26% (135 of 512), before `main` | gate queue |
+| Tokens, last 7 days | opencode (devs, PMs) ~80%: 19.9B, 61M of them generated · Claude Code (PO) ~20%: 4.9B, 12M generated | harness stores |
+| opencode's week at Claude API list prices | ~US$3,200 (Sonnet 5.5) to ~US$6,300 (Opus 5.5) | harness stores × list prices |
 | Python → Rust (started 2026-12-01) | Python 163,820 → 171 lines; Rust 0 → ~225,000 lines in 15 crates, 2,771 tests | `git` |
 
 The refusal rates are the point: a quarter of what agents deliver, and of what would reach
 `main`, is stopped by a check instead of by a reviewer's attention.
+
+The split is the other point: every line of code is written by one-shot devs on a low-cost
+harness, and the gate is what makes that safe. The stronger model stays in the PO seat — design,
+signatures, urgent fixes — at about a fifth of the tokens. Token figures are mostly cache reads,
+and opencode does not report cache writes, so the API estimate is a floor.
 
 ## Roles
 
