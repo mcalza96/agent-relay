@@ -16,6 +16,7 @@
 
 use crate::args::tomar;
 use relay_core::entorno::Sistema;
+use relay_engine::proyeccion::status::{ticket_rows, STATE_CELL};
 use relay_log::mandato::{self, Alcance, Mandato};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -97,7 +98,6 @@ fn scope_tickets(inbox: &Path, m: &Mandato) -> Vec<String> {
     let mut tickets = Vec::new();
     // Rows come normalized from `ticket_rows`: the `Estado` column is
     // already in cell 3 whatever the board's column order is.
-    use relay_engine::proyeccion::status::{ticket_rows, STATE_CELL};
     for (ticket, celdas) in ticket_rows(&texto) {
         if !(ticket
             .chars()

@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use relay_avisos::resuelto::Evidencia;
 use serde_json::Value;
 
+use crate::proyeccion::status::{ticket_rows, STATE_CELL};
+
 /// `gh pr view` state of the PR, lowercased; `None` when `gh` fails.
 pub fn pr_estado(repo: &str, num: u64) -> Option<String> {
     let salida = std::process::Command::new("gh")
@@ -90,7 +92,6 @@ pub fn recibos_de(root: &Path) -> Vec<(String, Value)> {
 /// the `Estado` column is already in cell 3 whatever each board's column
 /// order is. Short headerless rows keep it last (legacy fallback).
 pub fn estado_ticket(ticket: &str, root: &Path) -> Option<String> {
-    use crate::proyeccion::status::{ticket_rows, STATE_CELL};
     let base = std::path::absolute(root)
         .unwrap_or_else(|_| root.to_path_buf())
         .parent()
