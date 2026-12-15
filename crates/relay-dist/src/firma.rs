@@ -229,9 +229,7 @@ fn tomar_ranura(
             )
         }
     };
-    let mut espero = false;
     let mut aviso = |_: usize| {
-        espero = true;
         eprintln!("relay: esperando una ranura pesada para compilar la skill");
     };
     match relay_gate::ranuras::take_slot_skill(
@@ -240,10 +238,7 @@ fn tomar_ranura(
         Duration::from_millis(500),
         &mut aviso,
     ) {
-        Ok(ranura) => {
-            let _ = espero;
-            Ok(Some(ranura))
-        }
+        Ok(ranura) => Ok(Some(ranura)),
         Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Err(Error::Build {
             step: "slot",
             detail: "slot wait abandoned: launcher gone".to_string(),
