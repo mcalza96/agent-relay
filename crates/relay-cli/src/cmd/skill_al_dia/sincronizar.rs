@@ -721,6 +721,8 @@ mod pruebas {
         let inbox = base.path().join("inbox").to_string_lossy().into_owned();
         let root = base.path().to_string_lossy().into_owned();
         std::fs::create_dir_all(&inbox).unwrap();
+        std::fs::create_dir_all(&origin).unwrap();
+        std::fs::create_dir_all(&seed).unwrap();
         git(&origin, &["init", "-q", "--bare", "-b", "main"]).unwrap();
         git(&seed, &["init", "-q", "-b", "main"]).unwrap();
         let _ = commit(&seed, "f1.txt");
