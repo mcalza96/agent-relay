@@ -136,18 +136,13 @@ pub fn po_de_en(repo: &Path) -> String {
         .unwrap_or_else(|| "PO".to_string())
 }
 
-/// PO mailbox as the daemon resolved it: the literal `PO` role entry
-/// (`buzon_de_rol` with `"PO"`, which does not fall through to the `po`
-/// default), else the historic default. Kept as its own variant because
-/// unifying it onto [`po_de_en`] would change the daemon's answer for a
-/// project that declares a `po` mailbox.
+/// Mailbox the motor and daemon escalate to: the single role that merges
+/// (`mergear`), else the project's PO. The literal `PO` lookup it replaces
+/// never matched the lowercase `po` role, so every escalation fell to the
+/// historic `PO` mailbox even where the PO reads another one.
 #[must_use]
-pub fn po_de_upper(repo: &str) -> String {
-    proyecto::leer(Path::new(repo))
-        .map(|cfg| cfg.roles_vigentes())
-        .ok()
-        .and_then(|vigentes| roles::buzon_de_rol(&vigentes, "PO").map(str::to_string))
-        .unwrap_or_else(|| roles::PO_POR_DEFECTO.to_string())
+pub fn po_que_mergea(repo: &str) -> String {
+    po_con_accion(Path::new(repo), "mergear")
 }
 
 /// Mailbox of the single role holding `accion` in `repo`, else its PO.

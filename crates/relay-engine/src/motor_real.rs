@@ -948,7 +948,7 @@ impl Paso for PasoMotor<'_> {
         if !cfg.as_ref().is_some_and(|c| c.motor == Some(true)) {
             return SalidaPaso::default();
         }
-        let po = relay_config::po_de_upper(repo);
+        let po = relay_config::po_que_mergea(repo);
         let recibos: Vec<(String, Value)> = crate::receipt_base::con_ruta(inbox)
             .into_iter()
             // RECIBO-STUB-GATE: a delivered receipt without `project` belongs
