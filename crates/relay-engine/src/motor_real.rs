@@ -16,7 +16,7 @@ use relay_git::{Git, GitCli};
 // COMPROMISO C3: no direct harness resume here any more (the dev rung of
 // the commitments ladder pushes the dev mailbox instead).
 use relay_harness::sesion::Opencode;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::avanzar::{self, texto, Contexto, Efectos, Falla, Proyecto, FINAL};
 use crate::lanzador::tick_real::TickReal;
@@ -350,7 +350,7 @@ pub fn empujar_rama(
             .map(|s| s.trim().to_string())
             .map_err(|e| Falla::Error(e.to_string()))
     };
-    match heredado {
+    let salida = match heredado {
         Some(head)
             if !relay_git::ancestro(&GitCli, Path::new(proyecto), &head, sha).unwrap_or(false) =>
         {
@@ -358,7 +358,49 @@ pub fn empujar_rama(
             correr(&["push", "origin", &lease, rama])
         }
         _ => correr(&["push", "origin", rama]),
+    }?;
+    if !es_linea {
+        seguir_cabeza_empujada(inbox, nombre, rama, sha)?;
     }
+    Ok(salida)
+}
+
+/// CIERRE-PR-MERGEADA: a push that moves the registered PR branch refreshes
+/// the receipt's `pr_head` to the pushed sha. A rework pushed straight to
+/// the PR (no new registration yet) would otherwise leave the receipt
+/// pointing at a head outside main, and the later merge could never close
+/// it. Only a delivered receipt that already registers a PR on `rama`
+/// moves; the delivery `commit` stays as delivered.
+fn seguir_cabeza_empujada(inbox: &Path, nombre: &str, rama: &str, sha: &str) -> Result<(), Falla> {
+    let Some(datos) = crate::receipt_base::show(inbox, nombre) else {
+        return Ok(());
+    };
+    if texto(&datos, "status") != Some("delivered") {
+        return Ok(());
+    }
+    if datos
+        .get("pr")
+        .and_then(Value::as_u64)
+        .is_none_or(|n| n == 0)
+    {
+        return Ok(());
+    }
+    let rama_registrada = texto(&datos, "pr_branch").or_else(|| texto(&datos, "branch"));
+    if rama_registrada != Some(rama) {
+        return Ok(());
+    }
+    if texto(&datos, "pr_head") == Some(sha) {
+        return Ok(());
+    }
+    let mut campos = Map::new();
+    campos.insert("pr_head".to_string(), json!(sha));
+    let cambio = relay_request::recibo_escritor::Cambio {
+        datos: campos,
+        ..Default::default()
+    };
+    relay_request::recibo_escritor::actualizar(inbox, nombre, &cambio, "empujar")
+        .map(|_| ())
+        .map_err(Falla::Error)
 }
 
 pub(crate) fn recibo_lite(pid: &str, d: &Value) -> relay_request::register_pr::Recibo {
