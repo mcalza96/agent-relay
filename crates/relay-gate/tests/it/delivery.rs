@@ -271,6 +271,21 @@ fn a_red_first_phase_frees_the_slot_for_the_next_waiter() {
         &mut |_| waited = true,
     )
     .unwrap();
+    if waited {
+        let dir = relay_gate::ranuras::dir_ranuras(home.path());
+        let entradas: Vec<String> = std::fs::read_dir(&dir)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        eprintln!("DEBUG red-test dir={dir:?} entries={entradas:?}");
+        let lsof = std::process::Command::new("lsof")
+            .arg(dir.join("slot-0.lock"))
+            .output();
+        eprintln!("DEBUG lsof={lsof:?}");
+    }
     assert!(!waited, "the red run must have freed the slot");
     assert_eq!(slot.indice, 0);
     drop(slot);
@@ -382,6 +397,12 @@ fn gate_markers(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 #[test]
 fn a_dev_run_takes_no_slot_and_leaves_no_gate_marker() {
     use std::time::{Duration, Instant};
+    // Like AMBIENT_MARKER_LOCK below: the nested test sets the process-wide
+    // held marker, which would make this run reuse an ancestor hold instead
+    // of proving it takes none.
+    let _ambient = AMBIENT_MARKER_LOCK.lock().unwrap();
+    let previous_held = std::env::var_os(relay_gate::ranuras::HELD_ENV);
+    std::env::remove_var(relay_gate::ranuras::HELD_ENV);
     let home = home_with_one_slot();
     let slot_dir = relay_gate::ranuras::dir_ranuras(home.path());
     let holder = relay_gate::ranuras::take_slot(&slot_dir, 1, Duration::from_millis(10), &mut |_| {
@@ -419,6 +440,10 @@ fn a_dev_run_takes_no_slot_and_leaves_no_gate_marker() {
         gate_markers(&slot_dir).is_empty(),
         "nothing lingers after a dev run"
     );
+    match previous_held {
+        Some(value) => std::env::set_var(relay_gate::ranuras::HELD_ENV, value),
+        None => std::env::remove_var(relay_gate::ranuras::HELD_ENV),
+    }
 }
 
 // LIVIANO-SIN-RANURA: only a gate phase run waits with gate priority, so
@@ -426,6 +451,12 @@ fn a_dev_run_takes_no_slot_and_leaves_no_gate_marker() {
 #[test]
 fn only_a_gate_run_leaves_a_gate_wait_marker() {
     use std::time::Duration;
+    // Serialized with the nested ambient-marker test (see above): an
+    // ambient held marker would make this run reuse an ancestor hold and
+    // never announce itself.
+    let _ambient = AMBIENT_MARKER_LOCK.lock().unwrap();
+    let previous_held = std::env::var_os(relay_gate::ranuras::HELD_ENV);
+    std::env::remove_var(relay_gate::ranuras::HELD_ENV);
     let home = home_with_one_slot();
     let slot_dir = relay_gate::ranuras::dir_ranuras(home.path());
     let holder = relay_gate::ranuras::take_slot(&slot_dir, 1, Duration::from_millis(10), &mut |_| {
@@ -464,6 +495,10 @@ fn only_a_gate_run_leaves_a_gate_wait_marker() {
         gate_markers(&slot_dir).is_empty(),
         "the marker goes away on acquisition"
     );
+    match previous_held {
+        Some(value) => std::env::set_var(relay_gate::ranuras::HELD_ENV, value),
+        None => std::env::remove_var(relay_gate::ranuras::HELD_ENV),
+    }
 }
 
 #[test]

@@ -364,7 +364,7 @@ pub fn run_phases(
     // phase 1 and held through every phase. The guard drops the slot after
     // the last phase, the first red, or the timeout. A dev run holds
     // nothing: its heavy commands take their own slot through the shim.
-    let held = if !gate {
+    let _held = if !gate {
         None
     } else {
         extra_gate.insert(relay_core::entorno::SLOT_GATE.to_string(), "1".to_string());
