@@ -202,11 +202,17 @@ impl<G: Git> Tick for TickReal<'_, G> {
         let recursos = crate::cupo::sondear(&self.gestion);
         let (puede, razon) =
             super::cupo_maquina::puede(&self.gestion, vivos_local, &corriendo, &recursos);
-        if !puede && recursos.disco_libre_gb < minimo {
-            let motivo = razon.clone().unwrap_or_else(|| "disco bajo".to_string());
-            if super::tick::disco_bajo(self.root, &motivo).is_some() {
-                self.avisar_po_disco(&motivo, recursos.disco_libre_gb, minimo);
+        if recursos.disco_libre_gb < minimo {
+            if !puede {
+                let motivo = razon.clone().unwrap_or_else(|| "disco bajo".to_string());
+                if super::tick::disco_bajo(self.root, &motivo).is_some() {
+                    self.avisar_po_disco(&motivo, recursos.disco_libre_gb, minimo);
+                }
             }
+        } else {
+            // The disk recovered: the next low-disk episode notifies again,
+            // even when the quota stays full for another reason.
+            super::tick::disco_ok(self.root);
         }
         (puede, razon)
     }
