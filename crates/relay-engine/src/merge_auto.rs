@@ -188,7 +188,7 @@ pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
     if pedidos.is_empty() {
         return Ok(Veredicto::NoProcede(NoEncolado::SinPedidos { pr: a.pr }));
     }
-    let head = match crate::receipt_base::head_registrado(a.root, a.pr)? {
+    let head = match recibos::head_registrado(a.root, a.pr)? {
         Some(head) => head,
         None => return Ok(Veredicto::NoProcede(NoEncolado::SinPr { pr: a.pr })),
     };

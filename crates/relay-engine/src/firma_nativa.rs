@@ -233,7 +233,7 @@ pub fn juzgar(j: &Juicio) -> Result<Vec<FirmaUsada>, String> {
         .unwrap_or(&[]);
     let toca = toca_zona_pr(j.project, j.sha, zonas, j.git);
     let requeridas = firmar::politica_zonas(ui, toca, configuradas)?;
-    let registrado = crate::receipt_base::head_registrado(j.root, j.pr)?;
+    let registrado = recibos::head_registrado(j.root, j.pr)?;
     let frenos = frenos(j.root, j.pr)?;
     let filas: Vec<Map<String, Value>> = recibos::firmas_de_pr(j.gestion, j.pr);
     let buzon = |rol: &str| roles::buzon_de_rol(&mapa, rol).unwrap_or(rol).to_string();

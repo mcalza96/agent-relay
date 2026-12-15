@@ -203,6 +203,9 @@ const TABLE: &[(&str, &[&str])] = &[
     // the engine IO wrapper only scans STATUS.md and reuses it.
     // NR-HOMONIMOS-A1: one delivered-ids rule per shape (SQL in `log`,
     // root-based in `request`); the engine copy now reuses `request`.
+    // NR-HOMONIMOS-A1: one merge-head rule (`request::recibos`, over its
+    // own delivered-ids enumeration); the engine copy is gone.
+    ("head_registrado", &["relay-request/src/recibos.rs"]),
     (
         "pedidos_de_pr",
         &["relay-log/src/consultas.rs", "relay-request/src/recibos.rs"],
