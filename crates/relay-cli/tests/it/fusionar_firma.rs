@@ -236,17 +236,18 @@ fn con_la_firmada_de_x_fusiona_como_hoy() {
 }
 
 #[test]
-fn fuera_de_las_zonas_no_exige_firma() {
+fn outside_zones_still_requires_the_signature() {
     let m = Mundo::nuevo();
     let head = commit_file(&m.app, "fuera.txt", "libre");
     m.entrega(&head);
     m.cabezas(&head);
-    let (code, _out, err) = m.correr(&["--pr", "7", "--head", &head, "--base", &m.main]);
-    assert_eq!(code, 0, "{err}");
-    assert!(
-        git(&m.app, &["rev-parse", "origin/main"]) != m.main,
-        "merged without a signature"
-    );
+    // FIRMA-SOLO-ROL: no zone waives the missing role's signature, on any
+    // diff. The merge refuses with the recipe and pushes nothing.
+    let (code, out, err) = m.correr(&["--pr", "7", "--head", &head, "--base", &m.main]);
+    assert_eq!(code, 2, "{err} {out}");
+    assert!(err.contains("faltan aprobaciones"), "{err}");
+    assert!(err.contains("tecnica"), "{err}");
+    assert_eq!(m.origin_main(), m.main, "nothing pushed");
 }
 
 #[test]

@@ -100,12 +100,11 @@ pub enum UiValor {
     Globs(Vec<String>),
 }
 
-/// `[firma]`: protected zones whose diffs still need the technical signature.
+/// `[firma]`: protected zones, retained for compatibility.
 ///
-/// A PR whose diff touches none of these globs merges with the PM's
-/// `revisar ok` plus a green gate, without `aprobar:tecnica`. Globs come
-/// from config, never from hard-coded paths. A missing or empty `zonas`
-/// fails closed: every PR keeps requiring the signature.
+/// FIRMA-SOLO-ROL: the merge enforces the role signature on every diff —
+/// zones no longer waive it. Globs come from config, never from hard-coded
+/// paths.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FirmaCfg {
@@ -491,8 +490,8 @@ pub struct ProyectoConfig {
     pub skill_min: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merge_autoriza: Vec<String>,
-    /// Protected zones (`[firma] zonas`): diffs outside them need no
-    /// technical signature, only the PM's `revisar ok` plus a green gate.
+    /// Protected zones (`[firma] zonas`): retained for compatibility;
+    /// the merge no longer waives the role signature outside them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub firma: Option<FirmaCfg>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

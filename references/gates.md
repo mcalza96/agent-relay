@@ -171,8 +171,8 @@ the difference. Don't edit the evaluator that produced the earlier numbers.
 
 ## Routine approvals the PM grants (APPROVALS-TO-PM)
 
-- **PO signature only for the core.** A PR whose diff touches no protected
-  zone needs only the PM's `revisar ok` plus a green gate; the engine merges
-  it without `aprobar:tecnica`. Zones are globs from `proyecto.toml`
-  (`[firma] zonas`), never hard-coded paths. A PR with UI keeps its preview
-  rule, and an unreadable diff fails closed (it counts as touching).
+- **PO signature only for the core.** FIRMA-SOLO-ROL: the merge enforces
+  the role signature on every diff — no zone waives it, so a PR never
+  merges on the PM's `revisar ok` alone while the role signature is
+  missing. Zones are globs from `proyecto.toml` (`[firma]`), never
+  hard-coded paths. A PR with UI keeps its preview rule.
