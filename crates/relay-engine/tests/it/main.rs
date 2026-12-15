@@ -29,6 +29,7 @@ mod demanda_sin_barrido;
 mod despertar;
 mod destinatario_paridad;
 mod entrega_motor;
+mod espera_po_real;
 mod files_purga;
 mod firma_nativa;
 mod firmante;
