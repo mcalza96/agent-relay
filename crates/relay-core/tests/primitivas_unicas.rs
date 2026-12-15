@@ -430,41 +430,6 @@ fn no_os_process_api_outside_proceso() {
             "relay-cli/src/cmd/skill_al_dia/sincronizar.rs",
             "RUTA-NO-ES-BUZON in flight, untouchable in P1; parent_id/getrusage move out in P2",
         ),
-        // `std::os::unix::fs` only (permissions/symlinks): match the naive
-        // `nix::` grep in the ticket's acceptance check, so the exception
-        // list stays exactly that grep; the real move is WIN-ARCHIVOS.
-        (
-            "relay-board/src/escribir.rs",
-            "unix::fs PermissionsExt only; moves in WIN-ARCHIVOS",
-        ),
-        (
-            "relay-config/src/pesado.rs",
-            "unix::fs PermissionsExt only; moves in WIN-ARCHIVOS",
-        ),
-        (
-            "relay-config/src/proyecto.rs",
-            "unix::fs PermissionsExt only; moves in WIN-ARCHIVOS",
-        ),
-        (
-            "relay-dist/src/build.rs",
-            "unix::fs PermissionsExt only; moves in WIN-ARCHIVOS",
-        ),
-        (
-            "relay-dist/src/firma.rs",
-            "unix::fs PermissionsExt only; moves in WIN-ARCHIVOS",
-        ),
-        (
-            "relay-dist/src/forge_cli.rs",
-            "unix::fs PermissionsExt only; moves in WIN-ARCHIVOS",
-        ),
-        (
-            "relay-dist/src/update.rs",
-            "unix::fs PermissionsExt only; moves in WIN-ARCHIVOS",
-        ),
-        (
-            "relay-gate/src/drenar.rs",
-            "unix::fs MetadataExt only; moves in WIN-ARCHIVOS",
-        ),
     ];
     const PATTERNS: &[&str] = &[
         "nix::",
@@ -474,6 +439,28 @@ fn no_os_process_api_outside_proceso() {
         "process_group",
         "pre_exec",
     ];
+    /// Whether `line` uses `pat`. `nix::` needs a non-identifier char
+    /// before it, so `std::os::unix::fs` (which contains the letters
+    /// `nix::`) does not count: that is plain `std`, owned by
+    /// WIN-ARCHIVOS, not the `nix` crate.
+    fn hits(line: &str, pat: &str) -> bool {
+        if pat != "nix::" {
+            return line.contains(pat);
+        }
+        let mut start = 0;
+        while let Some(pos) = line[start..].find("nix::") {
+            let abs = start + pos;
+            let boundary = line[..abs]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_alphanumeric() && c != '_');
+            if boundary {
+                return true;
+            }
+            start = abs + 1;
+        }
+        false
+    }
     let root = workspace_root();
     let mut files = vec![];
     collect_rs(&root.join("crates"), &mut files);
@@ -494,7 +481,7 @@ fn no_os_process_api_outside_proceso() {
         let text = std::fs::read_to_string(file).expect("read rs file");
         let mut whole_hits = 0;
         for line in text.lines() {
-            if !line.trim_start().starts_with("//") && PATTERNS.iter().any(|p| line.contains(p)) {
+            if !line.trim_start().starts_with("//") && PATTERNS.iter().any(|p| hits(line, p)) {
                 whole_hits += 1;
             }
         }
@@ -513,7 +500,7 @@ fn no_os_process_api_outside_proceso() {
             if line.trim_start().starts_with("//") {
                 continue;
             }
-            if let Some(hit) = PATTERNS.iter().find(|p| line.contains(*p)) {
+            if let Some(hit) = PATTERNS.iter().find(|p| hits(line, *p)) {
                 violations.push(format!(
                     "{rel}:{}: `{hit}` outside proceso (use relay_core::proceso)",
                     i + 1
@@ -743,7 +730,10 @@ fn no_raw_os_files_outside_fs() {
     const OWNER: &str = "relay-core/src/fs.rs";
     const PATTERNS: &[&str] = &[
         "unix::fs::symlink",
-        "os::windows",
+        // File surface only: `os::windows::process` (detach) and
+        // `os::windows::io` (job handles) belong to the process owner
+        // (`relay-core/src/proceso.rs`, WIN-PROCESOS), not to `fs`.
+        "os::windows::fs",
         "PermissionsExt",
         "from_mode",
         ".mode()",
