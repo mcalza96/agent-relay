@@ -161,9 +161,9 @@ fn paridad_sha_ancestro() {
 fn paridad_ticket_del_status() {
     let (_dir, root, _repo, _sha) = fixture();
     assert_eq!(
-        resuelto_io::evidencia_ticket("ABC-123", &root),
+        resuelto_io::evidencia_ticket_en_raiz("ABC-123", &root),
         pura_ticket("ABC-123", "closed"),
     );
-    assert_eq!(resuelto_io::evidencia_ticket("ABC-9", &root), None);
-    assert_eq!(resuelto_io::evidencia_ticket("ABC-404", &root), None);
+    assert_eq!(resuelto_io::evidencia_ticket_en_raiz("ABC-9", &root), None);
+    assert_eq!(resuelto_io::evidencia_ticket_en_raiz("ABC-404", &root), None);
 }
