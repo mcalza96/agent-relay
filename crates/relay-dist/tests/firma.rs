@@ -526,3 +526,107 @@ fn publish_recompila_un_binario_viejo_sin_build_head() {
         Some(git_en(skill, &["rev-parse", "HEAD"]))
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn compilar_espera_la_ranura_sin_quemar_su_limite() {
+    // SKILL-INSTALA-SIN-COLA: una espera de ranura más larga que el límite
+    // no corta el build; el reloj corre solo desde la compilación.
+    let tmp = skill_dir();
+    let dir_ranuras = tmp.path().join("slots");
+    std::fs::create_dir_all(&dir_ranuras).expect("slot dir");
+    let titular = relay_gate::ranuras::take_slot(
+        &dir_ranuras,
+        1,
+        std::time::Duration::from_millis(10),
+        &mut |_| {},
+    )
+    .expect("hold slot");
+    let doble = tmp.path().join("doble");
+    std::fs::create_dir_all(&doble).expect("doble dir");
+    let cargo = fake_cargo_env(&doble, 0);
+    let skill = tmp.path().to_path_buf();
+    let ranura = firma::BuildSlot {
+        dir: dir_ranuras,
+        limit: 1,
+    };
+    let hilo = std::thread::spawn(move || {
+        firma::compile_in_with_slot(&skill, &cargo, std::time::Duration::from_secs(1), Some(&ranura))
+    });
+    // Más que el límite de 1 s: la espera no debe quemarlo.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    drop(titular);
+    let binario = hilo.join().expect("hilo").expect("compile ok tras la espera");
+    assert!(binario.is_file(), "fake cargo leaves its binary");
+}
+
+#[cfg(unix)]
+#[test]
+fn tiempo_agotado_no_deja_huerfanos() {
+    // SKILL-INSTALA-SIN-COLA: al vencer el límite muere todo el árbol
+    // (también bajo `nice`), no solo el hijo directo.
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = skill_dir();
+    let cargo = tmp.path().join("cargo");
+    std::fs::write(
+        &cargo,
+        "#!/bin/sh\necho $$ > \"$0.pids\"\nsleep 30 &\necho $! >> \"$0.pids\"\nwait\n",
+    )
+    .expect("fake cargo");
+    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let err = firma::compile_in(tmp.path(), &cargo, std::time::Duration::from_secs(1))
+        .expect_err("hung cargo must time out");
+    assert!(
+        err.to_string().contains("build timeout:"),
+        "unexpected: {err}"
+    );
+    let pids = std::fs::read_to_string(tmp.path().join("cargo.pids")).expect("pids log");
+    for pid in pids.lines().filter_map(|l| l.trim().parse::<u32>().ok()) {
+        let tope = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let vivo = std::process::Command::new("kill")
+                .args(["-0", &pid.to_string()])
+                .output()
+                .is_ok_and(|salida| salida.status.success());
+            assert!(
+                !vivo || std::time::Instant::now() < tope,
+                "pid {pid} survived the timeout: orphan"
+            );
+            if !vivo {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn publicacion_bloqueada_informa_instalacion_en_curso() {
+    // SKILL-INSTALA-SIN-COLA: dos instalaciones concurrentes no compilan dos
+    // veces; la segunda espera a la primera o sale con «instalación en curso».
+    let tmp = skill_dir();
+    relay_core::testkit::git::init(tmp.path(), "relay.rs", "fn main() {}\n").expect("init");
+    // El candado lo retiene otro proceso: esta publicación no puede empezar.
+    let gitdir = tmp.path().join(".git");
+    let candado = std::fs::File::create(gitdir.join("relay-bin-build.lock")).expect("lock file");
+    relay_core::fs::try_acquire(&candado).expect("hold lock");
+    let doble = tmp.path().join("doble");
+    std::fs::create_dir_all(&doble).expect("doble dir");
+    let cargo = fake_cargo_env(&doble, 0);
+    let inicio = std::time::Instant::now();
+    let err = firma::publish_in(tmp.path(), None, &cargo, std::time::Duration::from_secs(2))
+        .expect_err("locked publish must fail");
+    assert!(
+        err.to_string().contains("instalación en curso"),
+        "unexpected: {err}"
+    );
+    assert!(
+        inicio.elapsed() < std::time::Duration::from_secs(30),
+        "the second install waits bounded, not forever"
+    );
+    assert!(
+        !doble.join("cargo.count").exists(),
+        "the second install never compiles twice"
+    );
+}

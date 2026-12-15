@@ -181,3 +181,89 @@ fn a_non_heavy_command_runs_while_the_slot_is_held() {
 
     kill_holder(&mut holder);
 }
+
+// SKILL-INSTALA-SIN-COLA: killing the parent also kills the slot waiter.
+// The waiter runs as a grandchild of a shell that spawns it and waits;
+// SIGKILLing the shell reparents the waiter, which must abandon the wait
+// instead of lingering (parent 1) and running the heavy command later.
+#[test]
+fn a_killed_parent_kills_its_slot_waiter() {
+    let home = home_with_one_slot();
+    let dir = tempfile::tempdir().unwrap();
+    let heavy = heavy_program(dir.path());
+    let program = heavy.to_string_lossy().into_owned();
+
+    let mut holder = spawn_holder(home.path(), &program);
+    wait_for_lock(home.path());
+
+    let relay_bin = relay().to_string_lossy().into_owned();
+    let home_s = home.path().to_string_lossy().into_owned();
+    let pid_file = dir.path().join("waiter.pid");
+    let err_file = dir.path().join("waiter.err");
+    let script = dir.path().join("parent.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nHOME=\"{home_s}\" \"{relay_bin}\" recursos slot burn -- \"{program}\" burn 2>\"{err}\" & echo $! > \"{pid}\"\nwait\n",
+            err = err_file.to_string_lossy(),
+            pid = pid_file.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut parent = Command::new(&script)
+        .env("HOME", home.path())
+        .env_remove(relay_gate::ranuras::HELD_ENV)
+        .spawn()
+        .unwrap();
+
+    // Wait until the waiter announced it is waiting for the slot.
+    let start = Instant::now();
+    let waiter_pid: u32 = loop {
+        assert!(
+            start.elapsed() < Duration::from_secs(15),
+            "the waiter never announced its wait"
+        );
+        let waiting = std::fs::read_to_string(&err_file)
+            .map(|t| t.contains("esperando una ranura"))
+            .unwrap_or(false);
+        if let (true, Ok(pid)) = (
+            waiting,
+            std::fs::read_to_string(&pid_file)
+                .unwrap_or_default()
+                .trim()
+                .parse::<u32>(),
+        ) {
+            if pid > 0 {
+                break pid;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+
+    // Killing the parent reparents the waiter: it must abandon the wait.
+    use nix::sys::signal::{kill, Signal};
+    kill(
+        nix::unistd::Pid::from_raw(parent.id() as i32),
+        Signal::SIGKILL,
+    )
+    .unwrap();
+    let _ = parent.wait();
+    let start = Instant::now();
+    while relay_core::proceso::viva(waiter_pid as i32) {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "the slot waiter survived its launcher: orphan"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    // Cleanup: the abandoned waiter never ran the sleeper, but a failure
+    // above must not leak it either.
+    relay_core::proceso::terminar_arbol(waiter_pid as i32);
+    kill_holder(&mut holder);
+}
