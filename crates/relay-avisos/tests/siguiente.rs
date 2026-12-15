@@ -251,7 +251,8 @@ fn waiting_gate_is_a_quiet_wait_like_a_dependency() {
             gate: "G-3926".to_string(),
         }
     );
-    let fila = relay_avisos::siguiente::fila_sintetica("PM-x", "lanzador", CUANDO, Some("ticket:B"));
+    let fila =
+        relay_avisos::siguiente::fila_sintetica("PM-x", "lanzador", CUANDO, Some("ticket:B"));
     let texto = texto(
         &siguiente(Some("ticket:B"), &hechos),
         &fila,
@@ -476,7 +477,13 @@ fn gate_row_other_head_does_not_silence() {
     recibo_entregado(inbox, "T--PM-x--1", "T", HEAD, 0);
     cola_gate(
         inbox,
-        &[fila_gate("G-3926", "encolado", "T", "T--PM-x--1", OTRO_HEAD)],
+        &[fila_gate(
+            "G-3926",
+            "encolado",
+            "T",
+            "T--PM-x--1",
+            OTRO_HEAD,
+        )],
     );
     let t0 = epoch_of(CUANDO).expect("epoch");
 
@@ -498,7 +505,13 @@ fn gate_row_other_ticket_does_not_silence() {
     recibo_entregado(inbox, "T--PM-x--1", "T", HEAD, 0);
     cola_gate(
         inbox,
-        &[fila_gate("G-3926", "encolado", "OTRO", "OTRO--PM-x--1", HEAD)],
+        &[fila_gate(
+            "G-3926",
+            "encolado",
+            "OTRO",
+            "OTRO--PM-x--1",
+            HEAD,
+        )],
     );
     let t0 = epoch_of(CUANDO).expect("epoch");
 

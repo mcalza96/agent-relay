@@ -367,12 +367,7 @@ fn filas_gate(raiz: &std::path::Path) -> Option<Vec<serde_json::Value>> {
 /// entrega row (`encolado`, `corriendo` or `espera`) whose queued sha is the
 /// pedido's current head and whose ticket or request linkage names it. A row
 /// of another head or ticket never matches.
-fn fila_es_del_pedido(
-    fila: &serde_json::Value,
-    pedido: &str,
-    ticket: &str,
-    head: &str,
-) -> bool {
+fn fila_es_del_pedido(fila: &serde_json::Value, pedido: &str, ticket: &str, head: &str) -> bool {
     let estado = fila
         .get("estado")
         .and_then(serde_json::Value::as_str)
