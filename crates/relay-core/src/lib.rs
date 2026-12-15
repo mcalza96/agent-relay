@@ -3,6 +3,7 @@
 
 pub mod avisos_tabla;
 pub mod capacidad;
+pub mod dev_limits;
 pub mod efecto;
 pub mod entorno;
 pub mod estado;
