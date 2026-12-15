@@ -297,6 +297,18 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         );
         anotar_log(casa, &lineas);
     }
+    // Orphan build dirs in the machine temp roots (TMP-HUERFANOS): tagged
+    // dirs older than the machine threshold with no holder go whole, once
+    // per tick, machine-wide like the cache trim above.
+    {
+        let proyectos: Vec<(PathBuf, PathBuf)> = registro
+            .lista()
+            .iter()
+            .map(|e| (PathBuf::from(&e.repo), PathBuf::from(&e.gestion)))
+            .collect();
+        let lineas = crate::recursos::prune_tmp_orphans(casa, &proyectos);
+        anotar_log(casa, &lineas);
+    }
     // Process storm: one alarm per episode over the live `relay` processes,
     // addressed to the first project; the latch clears silently below it.
     let marca_tormenta = Instant::now();
