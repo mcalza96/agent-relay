@@ -529,42 +529,50 @@ fn publish_recompila_un_binario_viejo_sin_build_head() {
 
 #[cfg(unix)]
 #[test]
-fn compilar_espera_la_ranura_sin_quemar_su_limite() {
-    // SKILL-INSTALA-SIN-COLA: una espera de ranura más larga que el límite
-    // no corta el build; el reloj corre solo desde la compilación.
+fn slot_wait_does_not_burn_the_build_timeout() {
+    // SKILL-INSTALA-SIN-COLA: a slot wait longer than the limit never cuts
+    // the build; the clock runs only from the compilation.
     let tmp = skill_dir();
-    let dir_ranuras = tmp.path().join("slots");
-    std::fs::create_dir_all(&dir_ranuras).expect("slot dir");
-    let titular = relay_gate::ranuras::take_slot(
-        &dir_ranuras,
+    let slot_dir = tmp.path().join("slots");
+    std::fs::create_dir_all(&slot_dir).expect("slot dir");
+    let holder = relay_gate::ranuras::take_slot(
+        &slot_dir,
         1,
         std::time::Duration::from_millis(10),
         &mut |_| {},
     )
     .expect("hold slot");
-    let doble = tmp.path().join("doble");
-    std::fs::create_dir_all(&doble).expect("doble dir");
-    let cargo = fake_cargo_env(&doble, 0);
+    let shim = tmp.path().join("doble");
+    std::fs::create_dir_all(&shim).expect("shim dir");
+    let cargo = fake_cargo_env(&shim, 0);
     let skill = tmp.path().to_path_buf();
-    let ranura = firma::BuildSlot {
-        dir: dir_ranuras,
+    let slot = firma::BuildSlot {
+        dir: slot_dir,
         limit: 1,
     };
-    let hilo = std::thread::spawn(move || {
-        firma::compile_in_with_slot(&skill, &cargo, std::time::Duration::from_secs(1), Some(&ranura))
+    let child = std::thread::spawn(move || {
+        firma::compile_in_with_slot(
+            &skill,
+            &cargo,
+            std::time::Duration::from_secs(1),
+            Some(&slot),
+        )
     });
-    // Más que el límite de 1 s: la espera no debe quemarlo.
+    // Longer than the 1 s limit: the wait must not burn it.
     std::thread::sleep(std::time::Duration::from_secs(2));
-    drop(titular);
-    let binario = hilo.join().expect("hilo").expect("compile ok tras la espera");
-    assert!(binario.is_file(), "fake cargo leaves its binary");
+    drop(holder);
+    let binary = child
+        .join()
+        .expect("thread")
+        .expect("compile ok after the wait");
+    assert!(binary.is_file(), "fake cargo leaves its binary");
 }
 
 #[cfg(unix)]
 #[test]
-fn tiempo_agotado_no_deja_huerfanos() {
-    // SKILL-INSTALA-SIN-COLA: al vencer el límite muere todo el árbol
-    // (también bajo `nice`), no solo el hijo directo.
+fn timed_out_build_leaves_no_orphans() {
+    // SKILL-INSTALA-SIN-COLA: when the limit expires the whole tree dies
+    // (also under `nice`), not just the direct child.
     use std::os::unix::fs::PermissionsExt;
     let tmp = skill_dir();
     let cargo = tmp.path().join("cargo");
@@ -582,17 +590,17 @@ fn tiempo_agotado_no_deja_huerfanos() {
     );
     let pids = std::fs::read_to_string(tmp.path().join("cargo.pids")).expect("pids log");
     for pid in pids.lines().filter_map(|l| l.trim().parse::<u32>().ok()) {
-        let tope = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            let vivo = std::process::Command::new("kill")
+            let alive = std::process::Command::new("kill")
                 .args(["-0", &pid.to_string()])
                 .output()
-                .is_ok_and(|salida| salida.status.success());
+                .is_ok_and(|out| out.status.success());
             assert!(
-                !vivo || std::time::Instant::now() < tope,
+                !alive || std::time::Instant::now() < deadline,
                 "pid {pid} survived the timeout: orphan"
             );
-            if !vivo {
+            if !alive {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -602,19 +610,19 @@ fn tiempo_agotado_no_deja_huerfanos() {
 
 #[cfg(unix)]
 #[test]
-fn publicacion_bloqueada_informa_instalacion_en_curso() {
-    // SKILL-INSTALA-SIN-COLA: dos instalaciones concurrentes no compilan dos
-    // veces; la segunda espera a la primera o sale con «instalación en curso».
+fn locked_publish_reports_install_in_progress() {
+    // SKILL-INSTALA-SIN-COLA: two concurrent installs never compile twice;
+    // the second waits on the first or exits with «instalación en curso».
     let tmp = skill_dir();
     relay_core::testkit::git::init(tmp.path(), "relay.rs", "fn main() {}\n").expect("init");
-    // El candado lo retiene otro proceso: esta publicación no puede empezar.
-    let gitdir = tmp.path().join(".git");
-    let candado = std::fs::File::create(gitdir.join("relay-bin-build.lock")).expect("lock file");
-    relay_core::fs::try_acquire(&candado).expect("hold lock");
-    let doble = tmp.path().join("doble");
-    std::fs::create_dir_all(&doble).expect("doble dir");
-    let cargo = fake_cargo_env(&doble, 0);
-    let inicio = std::time::Instant::now();
+    // Another process holds the lock: this publish cannot start.
+    let git_dir = tmp.path().join(".git");
+    let lock = std::fs::File::create(git_dir.join("relay-bin-build.lock")).expect("lock file");
+    relay_core::fs::try_acquire(&lock).expect("hold lock");
+    let shim = tmp.path().join("doble");
+    std::fs::create_dir_all(&shim).expect("shim dir");
+    let cargo = fake_cargo_env(&shim, 0);
+    let start = std::time::Instant::now();
     let err = firma::publish_in(tmp.path(), None, &cargo, std::time::Duration::from_secs(2))
         .expect_err("locked publish must fail");
     assert!(
@@ -622,11 +630,11 @@ fn publicacion_bloqueada_informa_instalacion_en_curso() {
         "unexpected: {err}"
     );
     assert!(
-        inicio.elapsed() < std::time::Duration::from_secs(30),
+        start.elapsed() < std::time::Duration::from_secs(30),
         "the second install waits bounded, not forever"
     );
     assert!(
-        !doble.join("cargo.count").exists(),
+        !shim.join("cargo.count").exists(),
         "the second install never compiles twice"
     );
 }
