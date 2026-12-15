@@ -89,12 +89,11 @@ pub fn run(args: &[String]) -> i32 {
     // The positional root goes through the single chokepoint: a flag or an
     // id answers the exact usage (exit 2) and nothing below creates a
     // queue directory under it.
-    let real =
-        match relay_core::inbox::require_inbox_arg(Some(root.as_str()), &relay_log::launch_usage())
-        {
-            Ok(resuelto) => resuelto,
-            Err(texto) => return crate::salida::uso(&texto),
-        };
+    let uso = relay_log::launch_usage();
+    let real = match relay_core::inbox::require_inbox_arg(Some(root.as_str()), &uso) {
+        Ok(resuelto) => resuelto,
+        Err(texto) => return crate::salida::uso(&texto),
+    };
     let root: &Path = &real;
     let q = Pedido {
         root,

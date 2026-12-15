@@ -266,9 +266,10 @@ fn reclamos(root: &Path, sesion: &str, entorno: &dyn Entorno) -> Vec<String> {
     out
 }
 
-/// Entry point: `relevada <root> --sesion <id>`.
-pub fn run(root: &str, sesion: &str) -> i32 {
-    let root = relay_core::inbox::resolve_inbox(Path::new(root));
+/// Entry point: `relevada <root> --sesion <id>`. The root arrives already
+/// resolved through the single chokepoint (`inbox` command), so this only
+/// reads and never creates directories.
+pub fn run(root: &Path, sesion: &str) -> i32 {
     let sesion = sesion.trim();
     let entorno = relay_core::entorno::Sistema;
     let resolucion = if sesion.is_empty() {
