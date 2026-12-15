@@ -192,8 +192,8 @@ fn mismo_pedido(p: &Entrada, nuevo: &Nuevo) -> bool {
     }
     // One gate without OK must not swallow a request that brings it.
     for campo in ["candados_ok", "sin_rojo"] {
-        let viejo = p.resto.get(campo).is_some_and(es_verdad);
-        let trae = nuevo.extra.get(campo).is_some_and(es_verdad);
+        let viejo = relay_core::json::es_verdad(p.resto.get(campo));
+        let trae = relay_core::json::es_verdad(nuevo.extra.get(campo));
         if trae && !viejo {
             return false;
         }
@@ -337,16 +337,6 @@ pub fn report_problems(
     problems
 }
 
-fn es_verdad(v: &Value) -> bool {
-    match v {
-        Value::Bool(b) => *b,
-        Value::Null => false,
-        Value::Number(n) => n.as_u64().is_some_and(|u| u != 0),
-        Value::String(s) => !s.is_empty(),
-        _ => true,
-    }
-}
-
 /// Enqueue and return; a live `(sha, etapa)` returns the existing row.
 ///
 /// A newer `entrega` for the same ticket takes the place of a live one
@@ -364,7 +354,7 @@ pub fn encolar(pedidos: &mut Vec<Entrada>, nuevo: Nuevo) -> Result<Encolado, Err
         if nuevo.tipo == "merge"
             && nuevo.pr.is_some()
             && p.pr == nuevo.pr
-            && p.resto.get("cierre-pendiente").is_some_and(es_verdad)
+            && relay_core::json::es_verdad(p.resto.get("cierre-pendiente"))
             && (nuevo.ticket.is_none() || p.ticket == nuevo.ticket)
         {
             return Ok(Encolado {

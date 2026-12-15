@@ -17,6 +17,7 @@ pub use super::ancla_ruta::{
     absoluta, buzon_po, es_pm, focus_dir, leer, norma, raiz_gestion, raiz_pendientes, raiz_roles,
     Error, PROJECT,
 };
+use super::focus::es_fin_ancla;
 
 /// Value of a `**Name:** value` line, or `None` (`board/focus.py::header`).
 #[must_use]
@@ -34,20 +35,6 @@ pub fn encabezado(texto: &str, nombre: &str) -> Option<String> {
 #[must_use]
 pub fn estado(texto: &str) -> Option<String> {
     encabezado(texto, "State")
-}
-
-/// End of the anchor: `## Archived` or a legacy `## Log` line.
-fn es_fin_ancla(linea: &str) -> bool {
-    let Some(resto) = linea.strip_prefix("##") else {
-        return false;
-    };
-    let Some(primero) = resto.chars().next() else {
-        return false;
-    };
-    if !primero.is_whitespace() {
-        return false;
-    }
-    matches!(resto.trim(), "Archived" | "Log")
 }
 
 /// Every line above `## Archived` (`board/focus.py::anchor_lines`).
