@@ -114,6 +114,8 @@ mod gate_deliver;
 mod gate_ejecutar;
 #[path = "cmd/gate_paso.rs"]
 mod gate_paso;
+#[path = "cmd/gate_tests_avisar.rs"]
+mod gate_tests_avisar;
 #[path = "cmd/generar.rs"]
 mod generar;
 #[path = "cmd/inbox.rs"]
@@ -738,6 +740,9 @@ fn main() {
             }
             if args.first().map(String::as_str) == Some("inherited") {
                 tiempos::salir(gate_deliver::inherited(&args[1..]));
+            }
+            if args.first().map(String::as_str) == Some("tests-avisar") {
+                tiempos::salir(gate_tests_avisar::run(&args[1..]));
             }
         }
 
