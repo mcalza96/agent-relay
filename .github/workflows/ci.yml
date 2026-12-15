@@ -12,3 +12,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: suite
         run: cargo test --workspace
+  windows-check:
+    name: check (windows-latest)
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: check
+        run: cargo check --workspace --all-targets
