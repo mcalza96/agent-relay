@@ -1,6 +1,6 @@
 //! Devs that died without reporting (RUST-91A-LANZADOR): ports
 //! `launch._reap_failed`. The harness answers whether a session's last turn
-//! failed ([`relay_harness::trait_harness::Harness::sesion_fallida`]); this
+//! failed or was interrupted ([`relay_harness::trait_harness::Harness::sesion_fallida`]); this
 //! module reads the launch log, dedups by session in `.failed` and returns
 //! who to reap. The caller projects `sin_entrega` and sends the notice.
 
@@ -42,8 +42,8 @@ fn texto(e: &Value, k: &str) -> String {
         .to_string()
 }
 
-/// Sessions of the launch records whose last turn failed and were not
-/// reaped yet.
+/// Sessions of the launch records whose last turn failed or was
+/// interrupted and were not reaped yet.
 ///
 /// FUENTE-UNICA-S6: the records come from [`relay_log::lanzamientos_todos`]
 /// (table row overlaid on the frozen log line per id), so launches the

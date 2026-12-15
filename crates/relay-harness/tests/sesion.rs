@@ -112,7 +112,7 @@ fn an_unobserved_session_passes_only_when_delivered_or_reaped() {
 }
 
 #[test]
-fn only_a_failed_last_idle_turn_reports_its_error() {
+fn only_a_failed_or_interrupted_last_idle_turn_reports_its_error() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("opencode.db");
     let db = rusqlite::Connection::open(&path).unwrap();
@@ -140,6 +140,15 @@ fn only_a_failed_last_idle_turn_reports_its_error() {
     row("c", "idle", r#"{"outcome":"failed"}"#, 1);
     row("d", "idle", r#"{"outcome":"failed","error":"text"}"#, 1);
     row("e", "text", r#"{"outcome":"failed"}"#, 1);
+    // `Session interrupted: user` aborts the turn as `interrupted`, never
+    // `failed`: the reap still sees the dead dev.
+    row(
+        "g",
+        "idle",
+        r#"{"outcome":"interrupted","error":{"message":"Session interrupted: user"}}"#,
+        1,
+    );
+    row("h", "idle", r#"{"outcome":"interrupted"}"#, 1);
     row(
         "f",
         "idle",
@@ -149,7 +158,17 @@ fn only_a_failed_last_idle_turn_reports_its_error() {
     let o = relay_harness::sesion::Opencode::en(&path);
     let r = |s| o.ultimo_fallo(s);
     assert_eq!(
-        [r("a"), r("b"), r("c"), r("d"), r("e"), r("f"), r("zz")],
+        [
+            r("a"),
+            r("b"),
+            r("c"),
+            r("d"),
+            r("e"),
+            r("f"),
+            r("g"),
+            r("h"),
+            r("zz")
+        ],
         [
             Some("boom".into()),
             None,
@@ -157,6 +176,8 @@ fn only_a_failed_last_idle_turn_reports_its_error() {
             Some("text".into()),
             None,
             None,
+            Some("Session interrupted: user".into()),
+            Some("session interrupted".into()),
             None
         ]
     );
