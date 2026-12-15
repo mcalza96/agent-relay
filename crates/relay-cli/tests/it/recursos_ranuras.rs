@@ -52,7 +52,7 @@ fn slot(home: &Path, prefixes: &str, program: &str, args: &[&str]) -> Command {
         .arg(program)
         .args(args)
         .env("HOME", home)
-        .env_remove(relay_engine::ranuras::HELD_ENV);
+        .env_remove(relay_gate::ranuras::HELD_ENV);
     cmd
 }
 
@@ -144,6 +144,46 @@ fn a_killed_holder_frees_its_slot() {
         .read_to_string(&mut text)
         .unwrap();
     assert_eq!(text.trim(), "burn");
+}
+
+// GATE-RANURA-UNICA: a command under the held slot never waits. The gate
+// exports `RELAY_SLOT_HELD=1` to every phase, so a heavy command a phase
+// starts through the shim skips its own slot even while the only slot is
+// held by the gate.
+#[test]
+fn a_command_under_the_held_slot_never_waits() {
+    let home = home_with_one_slot();
+    let dir = tempfile::tempdir().unwrap();
+    let heavy = heavy_program(dir.path());
+    let program = heavy.to_string_lossy().into_owned();
+
+    let mut holder = spawn_holder(home.path(), &program);
+    wait_for_lock(home.path());
+
+    let start = Instant::now();
+    let mut nested = slot(home.path(), "burn", "/bin/echo", &["burn"])
+        .env(relay_gate::ranuras::HELD_ENV, "1")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let status = wait_exit(
+        &mut nested,
+        Duration::from_secs(10),
+        "a command under the held slot must never wait for a second one",
+    );
+    assert!(status.success());
+    assert!(start.elapsed() < Duration::from_secs(10));
+    let mut text = String::new();
+    use std::io::Read;
+    nested
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut text)
+        .unwrap();
+    assert_eq!(text.trim(), "burn");
+
+    kill_holder(&mut holder);
 }
 
 // Criterion 3: a non-heavy command never waits, even with the slot taken.

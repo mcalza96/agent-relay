@@ -89,7 +89,7 @@ const MAQUINA_CONFIG: &str = ".agent-relay/config.toml";
 ///
 /// `None` means ad-hoc signing: a missing file, a broken one, a missing key
 /// or a blank value all fall open to ad-hoc, never red (same fail-open as
-/// the machine slot limit in `relay_engine::ranuras`).
+/// the machine slot limit in `relay_gate::ranuras`).
 #[must_use]
 pub fn codesign_identity() -> Option<String> {
     codesign_identity_en(&pesado::home()?)

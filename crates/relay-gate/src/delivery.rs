@@ -218,9 +218,16 @@ pub struct PhasesRun {
 ///
 /// Every phase gets the whole timeout, like the Python it ports.
 ///
+/// One slot for the whole run: the gate takes a heavy slot before phase 1
+/// and holds it to the verdict (green, first red or timeout), so gates
+/// never interleave their phases with each other under `heavy_slots = 1`.
+///
 /// Every phase inherits [`relay_core::entorno::SLOT_GATE`]: the heavy
 /// command shims under it know their caller is a gate, and the slot queue
-/// serves them before any waiting dev command.
+/// serves them before any waiting dev command. Every phase also inherits
+/// [`crate::ranuras::HELD_ENV`]: the shims see the already-held slot and
+/// never wait for a second one (`ENTORNO_SUITE` filters the environment,
+/// so `extra` is how the held slot stays visible inside).
 pub fn run_phases(
     phases: &[String],
     cwd: &Path,
@@ -235,6 +242,55 @@ pub fn run_phases(
         .collect();
     let mut extra_gate = extra.clone();
     extra_gate.insert(relay_core::entorno::SLOT_GATE.to_string(), "1".to_string());
+    extra_gate.insert(crate::ranuras::HELD_ENV.to_string(), "1".to_string());
+    // The guard drops the slot on every exit below: green, first red and
+    // timeout. The gate takes as a gate, so while it waits it leaves the
+    // priority marker and waiting devs yield the freed slot to it
+    // (GATE-PRIORIDAD-RANURA). No phases means no slot.
+    let casa = env
+        .get("HOME")
+        .map(PathBuf::from)
+        .or_else(relay_core::entorno::casa);
+    let mut espero = false;
+    let _ranura = if phases.is_empty() {
+        None
+    } else {
+        casa.and_then(|home| {
+            let limite = crate::ranuras::limite_maquina(&home);
+            let dir = crate::ranuras::dir_ranuras(&home);
+            let inicio = std::time::Instant::now();
+            let tomada = crate::ranuras::take_slot_como(
+                &dir,
+                limite,
+                true,
+                std::time::Duration::from_millis(500),
+                &mut |n| {
+                    espero = true;
+                    runner::anotar_en_vivo(&format!(
+                        "relay: esperando una ranura pesada ({n}/{n} ocupadas en la máquina)"
+                    ));
+                },
+            );
+            match tomada {
+                Ok(ranura) => {
+                    if espero {
+                        runner::anotar_en_vivo(&format!(
+                            "{}{:.1} s",
+                            relay_core::entorno::SLOT_WAIT_PREFIX,
+                            inicio.elapsed().as_secs_f64()
+                        ));
+                    }
+                    Some(ranura)
+                }
+                Err(e) => {
+                    runner::anotar_en_vivo(&format!(
+                        "relay: sin ranura ({e}); la puerta corre sin esperar"
+                    ));
+                    None
+                }
+            }
+        })
+    };
     let mut output = String::new();
     let mut code = 0;
     let mut signaled = false;
