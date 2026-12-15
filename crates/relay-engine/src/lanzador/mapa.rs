@@ -946,7 +946,7 @@ fn argv_alta(
 /// takes the seam.
 pub trait EntornoAlta {
     /// Current time; production is [`Instant::now`].
-    fn ahora(&self) -> Instant;
+    fn current_instant(&self) -> Instant;
     /// Run one map command capped at `tope`, like [`correr`]: the
     /// trimmed stdout, or why the map is omitted.
     fn correr(
@@ -962,7 +962,7 @@ pub trait EntornoAlta {
 pub struct EntornoReal;
 
 impl EntornoAlta for EntornoReal {
-    fn ahora(&self) -> Instant {
+    fn current_instant(&self) -> Instant {
         Instant::now()
     }
 
@@ -1000,7 +1000,7 @@ pub fn generar_alta_con(
     proyecto: &str,
     entorno: &dyn EntornoAlta,
 ) -> (Option<String>, MedicionAlta) {
-    let inicio = entorno.ahora();
+    let inicio = entorno.current_instant();
     let fin = |proveedor: &str,
                archivos: usize,
                chars: usize,
@@ -1014,7 +1014,7 @@ pub fn generar_alta_con(
             motivo,
             truncado,
             ms: entorno
-                .ahora()
+                .current_instant()
                 .saturating_duration_since(inicio)
                 .as_millis(),
         }
@@ -1063,7 +1063,7 @@ pub fn generar_alta_con(
         }
         let mut proveedor: String;
         for file in &invocaciones {
-            let transcurrido = entorno.ahora().saturating_duration_since(inicio);
+            let transcurrido = entorno.current_instant().saturating_duration_since(inicio);
             let Some(restante) = tope_total.checked_sub(transcurrido) else {
                 break;
             };

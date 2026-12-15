@@ -207,7 +207,7 @@ struct RelojTopeAgotado {
 }
 
 impl EntornoAlta for RelojTopeAgotado {
-    fn ahora(&self) -> Instant {
+    fn current_instant(&self) -> Instant {
         *self.ahora.borrow()
     }
 
