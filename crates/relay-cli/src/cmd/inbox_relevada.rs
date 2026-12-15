@@ -275,8 +275,8 @@ pub fn run(root: &Path, sesion: &str) -> i32 {
     let resolucion = if sesion.is_empty() {
         Resolucion::Ajena
     } else {
-        match Registro::leer(&root) {
-            Ok(registro) => desde_sesion(sesion, &reclamos(&root, sesion, &entorno), &registro),
+        match Registro::leer(root) {
+            Ok(registro) => desde_sesion(sesion, &reclamos(root, sesion, &entorno), &registro),
             Err(_) => Resolucion::Ajena,
         }
     };

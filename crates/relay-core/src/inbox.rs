@@ -140,6 +140,7 @@ pub fn resolve_inbox(root: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod positional {
     use super::*;
 
@@ -150,6 +151,10 @@ mod positional {
         std::fs::create_dir_all(&root).expect("mailbox");
         std::fs::create_dir_all(root.join(".relay")).expect("marker");
         root.to_string_lossy().into_owned()
+    }
+
+    fn canonical(s: &str) -> PathBuf {
+        std::fs::canonicalize(s).unwrap_or_else(|_| PathBuf::from(s))
     }
 
     #[test]
@@ -174,7 +179,7 @@ mod positional {
         let root = mailbox_with(tmp.path(), "inbox");
         let raw = tmp.path().to_string_lossy().into_owned();
         let resuelto = require_inbox_arg(Some(&raw), USO).expect("gestion resolves");
-        assert_eq!(resuelto, PathBuf::from(&root));
+        assert_eq!(resuelto, canonical(&root));
     }
 
     #[test]
@@ -185,9 +190,8 @@ mod positional {
             .expect("read")
             .filter_map(|e| e.ok().map(|e| e.file_name()))
             .collect();
-        let resuelto =
-            require_inbox_arg(Some(&root), USO).expect("marked mailbox passes");
-        assert_eq!(resuelto, PathBuf::from(&root));
+        let resuelto = require_inbox_arg(Some(&root), USO).expect("marked mailbox passes");
+        assert_eq!(resuelto, canonical(&root));
         let despues: Vec<_> = std::fs::read_dir(tmp.path())
             .expect("read")
             .filter_map(|e| e.ok().map(|e| e.file_name()))

@@ -112,8 +112,7 @@ mod positional_guard {
         );
         assert_eq!(run(&args(&["infra-interrumpida", "G-1", "--id", "1"])), 2);
         assert!(
-            !std::path::Path::new("--help").exists()
-                && !std::path::Path::new("G-1").exists(),
+            !std::path::Path::new("--help").exists() && !std::path::Path::new("G-1").exists(),
             "a flag or an id as <root> must not create directories"
         );
     }

@@ -134,8 +134,7 @@ mod positional_guard {
             .collect::<Vec<_>>();
         assert_eq!(super::run(&id), 2);
         assert!(
-            !std::path::Path::new("--help").exists()
-                && !std::path::Path::new("G-1").exists(),
+            !std::path::Path::new("--help").exists() && !std::path::Path::new("G-1").exists(),
             "a flag or an id as <inbox> must not create directories"
         );
     }
