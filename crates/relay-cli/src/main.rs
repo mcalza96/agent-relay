@@ -154,6 +154,9 @@ mod motor;
 mod motor_install;
 #[path = "cmd/panel_live.rs"]
 mod panel_live;
+#[cfg(test)]
+#[path = "cmd/panel_live_fixture.rs"]
+mod panel_live_fixture;
 #[path = "cmd/panel_muestra.rs"]
 mod panel_muestra;
 #[path = "cmd/pendientes.rs"]
