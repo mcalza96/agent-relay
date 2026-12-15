@@ -1022,6 +1022,85 @@ pub fn plan_sweep(
 /// kept reason is not reported again on the next ticks (see
 /// [`KeptMemory`]). Unreadable receipts reconcile nothing: absence must
 /// never read as final (the sweep's fail-closed rule, same reader).
+/// Cap of worktree candidates one motor pass evaluates (the ticket's N):
+/// each candidate costs git reads and process probes, so an unbounded
+/// pass stalls the tick on a full disk. Iteration order is deterministic
+/// (receipt ids, then directory names), so the next pass resumes where
+/// this one stopped.
+pub const PRUNE_PASS_CAP: usize = 10;
+
+/// A once-only notice for the owning PM of a kept worktree.
+#[derive(Debug)]
+pub struct PruneNotice {
+    /// Request the worktree belongs to.
+    pub request: String,
+    /// Owning PM mailbox (`PO` when no entry names one).
+    pub pm: String,
+    /// Request ticket (or the id when nothing names one).
+    pub ticket: String,
+    /// Spanish one-liner with the keep reason.
+    pub text: String,
+}
+
+/// Outcome of one prune pass: motor-log lines plus PM notices.
+#[derive(Debug, Default)]
+pub struct PruneOutcome {
+    /// One line per retirement or newly kept worktree, for `motor.log`.
+    pub lines: Vec<String>,
+    /// One notice per newly kept worktree, for its owning PM.
+    pub notices: Vec<PruneNotice>,
+    /// Candidates evaluated (retired or kept) against the pass cap.
+    pub reviewed: usize,
+}
+
+/// The keep reason of a terminal effect, when the worktree was kept.
+fn kept_reason(out: &Value) -> Option<&str> {
+    out.get("kept")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+/// Owning PM and ticket of a prune candidate: the receipt first (the
+/// reconciliar failure notice reads the same fields), then the launch
+/// entry, then the id itself.
+fn owner_of(entry: Option<&Value>, receipt: Option<&Value>, id: &str) -> (String, String) {
+    let campo = |clave: &str| {
+        receipt
+            .and_then(|r| r.get(clave))
+            .or_else(|| entry.and_then(|e| e.get(clave)))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    let pm = campo("pm").unwrap_or("PO").to_string();
+    let ticket = campo("ticket").unwrap_or(id).to_string();
+    (pm, ticket)
+}
+
+/// Records a newly reported keep as a PM notice (the log line alone never
+/// reaches the owner). Called only when [`KeptMemory`] reported the line,
+/// so the notice fires once per reason like the line does.
+fn push_notice(
+    destino: &mut PruneOutcome,
+    id: &str,
+    dir: &Path,
+    out: &Value,
+    dueno: (String, String),
+) {
+    let Some(motivo) = kept_reason(out) else {
+        return;
+    };
+    let (pm, ticket) = dueno;
+    destino.notices.push(PruneNotice {
+        request: id.to_string(),
+        pm,
+        ticket: ticket.clone(),
+        text: format!(
+            "[encargo] {ticket}: el worktree de {id} se conserva: {motivo} ({}). La poda lo retira sola cuando se libere.",
+            dir.display()
+        ),
+    });
+}
+
 pub fn reconcile_terminal(
     root: &Path,
     git: &dyn Git,
@@ -1040,10 +1119,22 @@ pub fn reconcile_terminal_con_reloj(
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
     ahora: f64,
 ) -> Vec<String> {
+    reconcile_terminal_con_tope(root, git, puerto, ahora, PRUNE_PASS_CAP).lines
+}
+
+/// [`reconcile_terminal_con_reloj`] over at most `tope` candidates, also
+/// returning the once-only PM notices of newly kept worktrees.
+pub fn reconcile_terminal_con_tope(
+    root: &Path,
+    git: &dyn Git,
+    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+    ahora: f64,
+    tope: usize,
+) -> PruneOutcome {
     let Ok(recibos) = receipts_by_id_legible(root) else {
-        return Vec::new();
+        return PruneOutcome::default();
     };
-    let mut lines = Vec::new();
+    let mut salida = PruneOutcome::default();
     let mut memoria = KeptMemory::cargar(root);
     let mut revision = PodaRevision::cargar(root);
     for (id, receipt) in recibos {
@@ -1058,30 +1149,49 @@ pub fn reconcile_terminal_con_reloj(
             if revision.fresca(&id, mtime, ahora) {
                 continue;
             }
+            if salida.reviewed >= tope {
+                break;
+            }
+            salida.reviewed += 1;
             let out = on_terminal(root, &id, git, puerto);
-            let kept = out
-                .get("kept")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .is_some();
-            if kept {
+            if kept_reason(&out).is_some() {
                 revision.anotar(&id, mtime, ahora);
             } else {
                 revision.olvidar(&id);
             }
             if let Some(line) = memoria.informa(&id, &out) {
-                lines.push(line);
+                salida.lines.push(line);
+                let entry = crate::lanzamiento::entrada(root, &id, git).ok();
+                push_notice(
+                    &mut salida,
+                    &id,
+                    Path::new(dir),
+                    &out,
+                    owner_of(entry.as_ref(), Some(&receipt), &id),
+                );
             }
             continue;
         }
+        if salida.reviewed >= tope {
+            break;
+        }
+        salida.reviewed += 1;
         let out = on_terminal(root, &id, git, puerto);
         if let Some(line) = memoria.informa(&id, &out) {
-            lines.push(line);
+            salida.lines.push(line);
+            let entry = crate::lanzamiento::entrada(root, &id, git).ok();
+            push_notice(
+                &mut salida,
+                &id,
+                Path::new(dir),
+                &out,
+                owner_of(entry.as_ref(), Some(&receipt), &id),
+            );
         }
     }
     memoria.guardar();
     revision.guardar();
-    lines
+    salida
 }
 
 /// Ids judged final without walking the mailbox queue: a terminal
@@ -1237,6 +1347,18 @@ pub fn sweep_orphans(
     git: &dyn Git,
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
 ) -> Vec<String> {
+    sweep_orphans_con_tope(root, project, git, puerto, PRUNE_PASS_CAP).lines
+}
+
+/// [`sweep_orphans`] over at most `tope` worktrees, also returning the
+/// once-only PM notices of newly kept worktrees.
+pub fn sweep_orphans_con_tope(
+    root: &Path,
+    project: &Path,
+    git: &dyn Git,
+    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+    tope: usize,
+) -> PruneOutcome {
     let nombre = project
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -1244,10 +1366,10 @@ pub fn sweep_orphans(
     let padre = project.parent().unwrap_or(project);
     let raiz = padre.join(".scrum-worktrees").join(nombre);
     let Ok(rd) = std::fs::read_dir(&raiz) else {
-        return Vec::new();
+        return PruneOutcome::default();
     };
     let Ok(receipts) = receipts_by_id_legible(root) else {
-        return Vec::new();
+        return PruneOutcome::default();
     };
     let mut dirs: Vec<PathBuf> = rd
         .flatten()
@@ -1255,7 +1377,7 @@ pub fn sweep_orphans(
         .filter(|p| p.is_dir())
         .collect();
     dirs.sort();
-    let mut lines = Vec::new();
+    let mut salida = PruneOutcome::default();
     let mut memoria = KeptMemory::cargar(root);
     let finales_lanzamiento = ids_con_entrada_final(root, &receipts);
     for dir in dirs {
@@ -1281,6 +1403,10 @@ pub fn sweep_orphans(
             let Some(marker) = &marker else {
                 continue;
             };
+            if salida.reviewed >= tope {
+                break;
+            }
+            salida.reviewed += 1;
             let proyecto = PathBuf::from(text(marker, "project"));
             let out = retire_orphan(
                 git,
@@ -1297,17 +1423,36 @@ pub fn sweep_orphans(
                 },
             );
             if let Some(line) = memoria.informa(&id, &out) {
-                lines.push(line);
+                salida.lines.push(line);
+                push_notice(
+                    &mut salida,
+                    &id,
+                    &dir,
+                    &out,
+                    owner_of(None, Some(marker), &id),
+                );
             }
             continue;
         };
         if !is_terminal(text(receipt, "status")) {
             continue;
         }
+        if salida.reviewed >= tope {
+            break;
+        }
+        salida.reviewed += 1;
         if crate::lanzamiento::entrada(root, &id, git).is_ok() {
             let out = on_terminal(root, &id, git, puerto);
             if let Some(line) = memoria.informa(&id, &out) {
-                lines.push(line);
+                salida.lines.push(line);
+                let entry = crate::lanzamiento::entrada(root, &id, git).ok();
+                push_notice(
+                    &mut salida,
+                    &id,
+                    &dir,
+                    &out,
+                    owner_of(entry.as_ref(), Some(receipt), &id),
+                );
             }
             continue;
         }
@@ -1344,11 +1489,51 @@ pub fn sweep_orphans(
             },
         );
         if let Some(line) = memoria.informa(&id, &out) {
-            lines.push(line);
+            salida.lines.push(line);
+            push_notice(
+                &mut salida,
+                &id,
+                &dir,
+                &out,
+                owner_of(None, Some(receipt), &id),
+            );
         }
     }
     memoria.guardar();
-    lines
+    salida
+}
+
+/// One motor pass over final worktrees (the ticket's pass): terminal
+/// receipts left unclosed first, then managed orphans — one shared cap,
+/// one notice per request (the first reason wins when both halves see
+/// the same worktree).
+pub fn prune_finals(
+    root: &Path,
+    project: &Path,
+    git: &dyn Git,
+    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+    ahora: f64,
+    tope: usize,
+) -> PruneOutcome {
+    let mut salida = reconcile_terminal_con_tope(root, git, puerto, ahora, tope);
+    let resto = tope.saturating_sub(salida.reviewed);
+    let mas = sweep_orphans_con_tope(root, project, git, puerto, resto);
+    salida.reviewed += mas.reviewed;
+    for line in mas.lines {
+        if !salida.lines.contains(&line) {
+            salida.lines.push(line);
+        }
+    }
+    for aviso in mas.notices {
+        if !salida
+            .notices
+            .iter()
+            .any(|n| n.request == aviso.request)
+        {
+            salida.notices.push(aviso);
+        }
+    }
+    salida
 }
 
 /// One build-cache directory the machine cap judges: a project's shared

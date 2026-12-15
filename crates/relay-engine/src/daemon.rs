@@ -125,31 +125,44 @@ fn anotar_log(casa: &Path, lineas: &[String]) {
     }
 }
 
-/// The prune of final receipts: terminal receipts whose
-/// worktree outlived their transition, plus the orphan sweep over the
-/// project's managed worktrees. Same guards both ways; every keep is
-/// reported with its reason.
-fn poda_finales(raiz: &Path, repo: &str, ahora: f64) -> Vec<String> {
+/// The prune of final receipts (the ticket's pass): terminal receipts
+/// whose worktree outlived their transition, plus the orphan sweep over
+/// the project's managed worktrees — one shared cap per pass. Same
+/// guards both ways; every keep is reported with its reason, and newly
+/// kept worktrees also notify their owning PM once.
+fn poda_finales(raiz: &Path, repo: &str, ahora: f64) -> crate::recursos::PruneOutcome {
     let puerto = crate::recursos::puerto_real(raiz);
-    let mut lineas = crate::recursos::reconcile_terminal_con_reloj(
-        raiz,
-        &relay_git::arbol::GitCli,
-        Some(&puerto),
-        ahora,
-    );
-    // A final receipt with a launch entry is judged by both passes; the
-    // identical line is reported once.
-    for linea in crate::recursos::sweep_orphans(
+    crate::recursos::prune_finals(
         raiz,
         Path::new(repo),
         &relay_git::arbol::GitCli,
         Some(&puerto),
-    ) {
-        if !lineas.contains(&linea) {
-            lineas.push(linea);
-        }
+        ahora,
+        crate::recursos::PRUNE_PASS_CAP,
+    )
+}
+
+/// Routes a prune outcome: lines to `motor.log`, kept-worktree notices to
+/// their owning PM.
+fn informar_poda(
+    salida: &crate::recursos::PruneOutcome,
+    raiz: &Path,
+    avisos: &mut dyn Avisar,
+    cuando: &str,
+    reporte: &mut ReporteTick,
+) -> Vec<String> {
+    for aviso in &salida.notices {
+        avisos.avisar(
+            raiz,
+            &aviso.pm,
+            &aviso.ticket,
+            Some("motor-poda"),
+            &aviso.text,
+            cuando,
+        );
+        reporte.alarmas += 1;
     }
-    lineas
+    salida.lines.clone()
 }
 
 /// Last heartbeat epoch, or 0 without one.
@@ -421,8 +434,15 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                     // 3b. Terminal requests whose worktree outlived the
                     // transition effect (live session at the time) free it
                     // once the guards allow, and the orphan sweep retires
-                    // managed worktrees no receipt reaches any more.
-                    lineas.extend(poda_finales(&raiz, &entrada.repo, ahora));
+                    // managed worktrees no receipt reaches any more — one
+                    // shared cap per pass, keeps notified to their PM once.
+                    lineas.extend(informar_poda(
+                        &poda_finales(&raiz, &entrada.repo, ahora),
+                        &raiz,
+                        &mut *avisos,
+                        &cuando,
+                        &mut reporte,
+                    ));
                     // 3c. PR preview waits: poll the deploy status, tell the
                     // PO once the preview is ready (PREVIEW-LISTA-AVISA).
                     lineas.extend(crate::preview_espera::pasar(
@@ -540,7 +560,8 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     // exactly what a paused project needs from the motor.
     for entrada in &pausadas {
         let raiz = raiz_inbox(Path::new(&entrada.gestion));
-        let lineas = poda_finales(&raiz, &entrada.repo, ahora);
+        let salida = poda_finales(&raiz, &entrada.repo, ahora);
+        let lineas = informar_poda(&salida, &raiz, &mut *avisos, &cuando, &mut reporte);
         anotar_log(casa, &lineas);
     }
     let _ = plazos.guardar(&casa.join(DIR_ESTADO).join("plazos.json"));
