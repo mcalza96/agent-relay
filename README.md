@@ -63,6 +63,30 @@ These are checked in code (architecture tests in the gate), not by review:
    the `relay` invocation each exist once, in the lowest crate that needs them.
 6. **Agnostic core.** Model, harness, language and test-runner specifics live in adapters.
 
+## Current results
+
+Agent Relay is built with itself: the PO, PMs and devs that work on this repository run on it.
+Figures as of 2026-12-15 (the repository started on 2026-10-01).
+
+| Measure | Value | Source |
+|---|---|---|
+| Pull requests merged | ~1,600 | GitHub |
+| Commits to `main`, last 30 days | 5,573 | `git rev-list` |
+| Tickets written | 1,333 | management directory |
+| Gate runs, last 30 days | 1,294 finished: 784 delivery checks, 510 merge runs | gate queue |
+| Gate time, median / p90 | delivery 2.9 / 7.6 min · merge 3.9 / 9.0 min | gate queue |
+| Deliveries the gate sent back | 25% (196 of 784), before any PR | gate queue |
+| Merges refused on the fused tree | 26% (135 of 512), before `main` | gate queue |
+| Python → Rust (started 2026-12-01) | Python 163,820 → 171 lines; Rust 0 → ~225,000 lines in 15 crates, 2,771 tests | `git` |
+
+The refusal rates are the point: a quarter of what agents deliver, and of what would reach
+`main`, is stopped by a check instead of by a reviewer's attention.
+
+Cheaper models write all the code, and the project does not decay. Every delivery is checked on
+its exact tree, and every merge runs the full suite on the fused tree that reaches `main`. In the
+last 30 days the gate sent back 25% of deliveries and refused 26% of merges, before any of them
+touched `main`. Across ~3,000 merges to `main`, 2 were reverted.
+
 ## Roles
 
 | Role | Who | Owns |
