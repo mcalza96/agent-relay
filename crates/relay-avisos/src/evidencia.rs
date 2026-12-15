@@ -388,17 +388,6 @@ pub fn tope_job_ms(raiz: &Path) -> i64 {
         .unwrap_or(JOB_TOPE_MS)
 }
 
-/// Known STATUS states, longest first (like the Python table parser).
-const CONOCIDOS: [&str; 7] = [
-    "in progress",
-    "reported",
-    "deferred",
-    "dropped",
-    "returned",
-    "closed",
-    "pending",
-];
-
 /// Cells of a `| a | b |` row; `None` outside a table row.
 fn celdas(linea: &str) -> Option<Vec<String>> {
     if !linea.trim().starts_with('|') {
@@ -426,19 +415,6 @@ fn celdas(linea: &str) -> Option<Vec<String>> {
         cs.pop();
     }
     (!cs.is_empty()).then_some(cs)
-}
-
-/// The state a cell opens with, if it is a known one.
-fn estado_de(celda: &str) -> Option<&str> {
-    let texto = celda.trim().trim_matches('*').trim();
-    CONOCIDOS.iter().find_map(|e| {
-        texto.strip_prefix(e).filter(|cola| {
-            cola.chars()
-                .next()
-                .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
-        })?;
-        Some(*e)
-    })
 }
 
 /// Whether the ticket's STATUS row reads `reported` (the cell wins).
@@ -476,7 +452,8 @@ pub fn reportado(gestion: &Path, ticket: Option<&str>) -> bool {
                 while cs.len() < 4 {
                     cs.push(String::new());
                 }
-                if estado_de(&cs[3]) == Some("reported") || cs[1..4].iter().any(|c| c == "reported")
+                if relay_core::names::board_state_of(&cs[3]) == Some("reported")
+                    || cs[1..4].iter().any(|c| c == "reported")
                 {
                     return true;
                 }

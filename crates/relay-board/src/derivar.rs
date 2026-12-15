@@ -10,7 +10,7 @@
 //! stays here, like the Python `deriva_returned(recibo, en_main)`.
 #![forbid(unsafe_code)]
 
-use crate::filas::estado_de;
+use relay_core::names::board_state_of;
 
 /// States the derivation writes (`status.DERIVADOS`).
 pub const DERIVADOS: [&str; 4] = ["pending", "in progress", "reported", "closed"];
@@ -191,9 +191,9 @@ pub fn derivar(
     partes_len: usize,
     pr_closed: bool,
 ) -> (String, String) {
-    let escrito = estado_de(celda).unwrap_or_default();
+    let escrito = board_state_of(celda).unwrap_or_default();
     if escrito == "deferred" || escrito == "dropped" {
-        return (escrito, String::new());
+        return (escrito.to_string(), String::new());
     }
     if escrito == "returned"
         && !entregas.iter().any(|e| e.en_main)
@@ -239,8 +239,8 @@ pub fn derivar(
         return ("closed".to_string(), motivo);
     }
     if entregas.is_empty() && vivos.is_empty() && (escrito == "closed" || escrito == "reported") {
-        let motivo = motivo_para(&escrito).to_string();
-        return (escrito, motivo);
+        let motivo = motivo_para(escrito).to_string();
+        return (escrito.to_string(), motivo);
     }
     let motivo = motivo_para("pending").to_string();
     ("pending".to_string(), motivo)

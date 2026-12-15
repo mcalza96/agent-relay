@@ -90,19 +90,13 @@ fn repr(valor: Option<&str>) -> String {
     valor.map_or_else(|| "None".to_string(), |v| format!("'{v}'"))
 }
 
-fn nombre_valido(nombre: &str) -> bool {
-    let mut c = nombre.chars();
-    c.next().is_some_and(|p| p.is_ascii_lowercase())
-        && c.all(|x| x.is_ascii_lowercase() || x.is_ascii_digit() || x == '-')
-}
-
 /// `(capability -> state, ticket)` the adapter `nombre` declares, or the load error.
 fn matriz(
     adapters: &Path,
     puerto: &str,
     nombre: &str,
 ) -> Result<relay_rules::capacidades::Firma, String> {
-    if !nombre_valido(nombre) {
+    if !relay_core::names::adapter_name_valid(nombre) {
         return Err(format!("harness invalido '{nombre}'"));
     }
     let ruta = relay_dist::entradas::adapter_mark(&adapters.join(nombre));

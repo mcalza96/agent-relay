@@ -373,7 +373,7 @@ mod pruebas_tablero {
                 .and_then(relay_board::filas::celdas)
                 .ok_or_else(|| format!("sin fila {ticket}"))
         };
-        let estado = relay_board::filas::estado_de(&celda(&despues, "TAB-1")?[3])
+        let estado = relay_core::names::board_state_of(&celda(&despues, "TAB-1")?[3])
             .ok_or("sin estado".to_string())?;
         assert_eq!(estado, "closed", "{despues}");
         assert_eq!(celda(&despues, "TAB-2")?, celda(antes, "TAB-2")?);
