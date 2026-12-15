@@ -94,7 +94,11 @@ pub fn filas_status(gestion: &Path) -> Vec<(String, String, Vec<String>)> {
             }
             let primero = celdas.first().cloned().unwrap_or_default();
             if let Some(ticket) = id_ticket(&primero) {
-                filas.push((nombre.clone(), ticket, move_state_to_cell_3(celdas, state_at)));
+                filas.push((
+                    nombre.clone(),
+                    ticket,
+                    move_state_to_cell_3(celdas, state_at),
+                ));
             }
         }
     }
