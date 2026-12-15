@@ -1745,6 +1745,8 @@ pub fn request_of_worktree(dir: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod pruebas_senales {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use super::{commit_reciente, modificado_reciente};
     use relay_git::arbol::FalsoGit;
     use std::path::Path;
@@ -1765,9 +1767,23 @@ mod pruebas_senales {
         let project = Path::new("/nonexistent-project");
         let dir = Path::new("/nonexistent-dir");
         // A commit a minute ago is a sign of life.
-        assert!(commit_reciente(&git_con("1699999940"), project, "dev", dir, 1_800.0, ahora));
+        assert!(commit_reciente(
+            &git_con("1699999940"),
+            project,
+            "dev",
+            dir,
+            1_800.0,
+            ahora
+        ));
         // A commit two hours ago is not.
-        assert!(!commit_reciente(&git_con("1699992800"), project, "dev", dir, 1_800.0, ahora));
+        assert!(!commit_reciente(
+            &git_con("1699992800"),
+            project,
+            "dev",
+            dir,
+            1_800.0,
+            ahora
+        ));
     }
 
     #[test]
@@ -1784,11 +1800,15 @@ mod pruebas_senales {
         let ilegible = FalsoGit::default()
             .con("rev-parse --verify dev", Ok("abc"))
             .con("log -1 --format=%ct dev", Ok("not-a-time"));
-        assert!(commit_reciente(&ilegible, project, "dev", dir, 1_800.0, ahora));
+        assert!(commit_reciente(
+            &ilegible, project, "dev", dir, 1_800.0, ahora
+        ));
         let sin_log = FalsoGit::default()
             .con("rev-parse --verify dev", Ok("abc"))
             .con("log -1 --format=%ct dev", Err("broken"));
-        assert!(commit_reciente(&sin_log, project, "dev", dir, 1_800.0, ahora));
+        assert!(commit_reciente(
+            &sin_log, project, "dev", dir, 1_800.0, ahora
+        ));
     }
 
     #[test]
@@ -1800,10 +1820,17 @@ mod pruebas_senales {
         assert!(modificado_reciente(dir, 1_800.0, ahora));
         // A worktree untouched for an hour is quiet.
         let viejo = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
-        std::fs::File::open(dir).unwrap().set_modified(viejo).unwrap();
+        std::fs::File::open(dir)
+            .unwrap()
+            .set_modified(viejo)
+            .unwrap();
         let ahora = relay_core::entorno::epoch_now();
         assert!(!modificado_reciente(dir, 1_800.0, ahora));
         // A missing worktree holds no activity.
-        assert!(!modificado_reciente(Path::new("/nonexistent-wt"), 1_800.0, ahora));
+        assert!(!modificado_reciente(
+            Path::new("/nonexistent-wt"),
+            1_800.0,
+            ahora
+        ));
     }
 }

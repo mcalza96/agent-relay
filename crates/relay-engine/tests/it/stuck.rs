@@ -594,6 +594,7 @@ fn live_dev_fresh_receipt_or_live_gate_keep_theirs() {
         Fake {
             alive: true,
             work: false,
+            actividad: false,
         },
         one("r1", receipt("r1", "lanzado", age)),
         vec![("r1".into(), entry("r1", "T-9", json!({})))],
@@ -841,6 +842,7 @@ fn dead_dev_with_work_on_disk_keeps_its_receipt_and_notifies_once() {
     let world = Fake {
         alive: false,
         work: true,
+        actividad: false,
     };
     let (_, effects) = run(
         world,
@@ -881,6 +883,7 @@ fn dead_dev_with_work_on_disk_keeps_its_receipt_and_notifies_once() {
         Fake {
             alive: false,
             work: true,
+            actividad: false,
         },
         one("r1", Value::Null),
         entries,
@@ -900,6 +903,7 @@ fn live_dev_never_loses_its_receipt_however_old() {
         Fake {
             alive: true,
             work: false,
+            actividad: false,
         },
         one("r1", receipt("r1", "lanzado", age)),
         vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))],
