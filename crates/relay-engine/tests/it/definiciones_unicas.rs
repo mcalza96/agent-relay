@@ -201,6 +201,12 @@ const TABLE: &[(&str, &[&str])] = &[
     // the `board` and `request` copies now reuse it.
     // NR-HOMONIMOS-A1: one ticket-evidence rule (`avisos::resuelto`);
     // the engine IO wrapper only scans STATUS.md and reuses it.
+    // NR-HOMONIMOS-A1: one delivered-ids rule per shape (SQL in `log`,
+    // root-based in `request`); the engine copy now reuses `request`.
+    (
+        "pedidos_de_pr",
+        &["relay-log/src/consultas.rs", "relay-request/src/recibos.rs"],
+    ),
     ("es_verdad", &["relay-core/src/json.rs"]),
     ("evidencia_ticket", &["relay-avisos/src/resuelto.rs"]),
     ("ticket_de_pedido", &["relay-rules/src/trailer.rs"]),

@@ -22,7 +22,7 @@ fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 
 /// The receipts of PR `pr`: `(id, data)`; an unreadable one is `{}`.
 fn recibos_de_pr(root: &Path, pr: u64) -> Vec<(String, Value)> {
-    let ids = crate::receipt_base::pedidos_de_pr(root, pr);
+    let ids = recibos::pedidos_de_pr(root, pr);
     let docs = crate::receipt_base::docs_de(root, &ids);
     ids.into_iter()
         .map(|id| {

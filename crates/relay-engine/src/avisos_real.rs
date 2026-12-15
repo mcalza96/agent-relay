@@ -9,6 +9,7 @@ use relay_avisos::envio::Entorno;
 use relay_avisos::ruteo;
 use relay_config::{proyecto, roles, ProyectoConfig};
 use relay_core::Reloj;
+use relay_request::recibos;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -72,7 +73,7 @@ fn pedido(root: &Path, ticket: Option<&str>, pr: Option<u64>) -> Value {
         }
     }
     if let Some(pr) = pr {
-        let ids = crate::receipt_base::pedidos_de_pr(root, pr);
+        let ids = recibos::pedidos_de_pr(root, pr);
         if let Some(d) = todos
             .iter()
             .find_map(|(id, d)| ids.contains(id).then_some(d))
