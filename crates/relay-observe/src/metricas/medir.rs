@@ -307,15 +307,6 @@ pub fn metricas(ms: &[Mensaje]) -> Metricas {
     }
 }
 
-/// Nombre de buzón válido (`NAME` de `store.py`): sin rutas ni `..`.
-pub fn nombre_valido(buzon: &str) -> bool {
-    let b = buzon.as_bytes();
-    !b.is_empty()
-        && b[0].is_ascii_alphanumeric()
-        && b.iter()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
-}
-
 /// Mensajes de un buzón: el vivo + `inbox/archivo/<buzón>-AAAA-MM.md`.
 ///
 /// Como `path_of` de `store.py`, el alias `PO` solo cambia el archivo vivo
@@ -323,7 +314,7 @@ pub fn nombre_valido(buzon: &str) -> bool {
 /// usan el nombre crudo. Desde FUENTE-UNICA-S3 las filas vienen de los
 /// hechos `mensaje.*` por las puertas del buzón; ningún archivo se abre.
 pub fn lee_buzon(gestion: &Path, buzon: &str, po_buzon: &str) -> Vec<Mensaje> {
-    if !nombre_valido(buzon) {
+    if !relay_core::names::path_safe_name(buzon) {
         return Vec::new();
     }
     let vivo = if buzon == "PO" { po_buzon } else { buzon };

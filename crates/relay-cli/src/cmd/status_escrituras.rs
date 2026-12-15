@@ -43,8 +43,12 @@ fn registrar_decision(
 fn estado_vigente(gestion: &Path, ticket: &str, celda: &str) -> String {
     cargar_decisiones(gestion)
         .get(ticket)
-        .and_then(|d| filas::estado_de(&d.estado))
-        .unwrap_or_else(|| filas::estado_de(celda).unwrap_or_default())
+        .and_then(|d| relay_core::names::board_state_of(&d.estado).map(str::to_string))
+        .unwrap_or_else(|| {
+            relay_core::names::board_state_of(celda)
+                .unwrap_or_default()
+                .to_string()
+        })
 }
 
 fn escribe_decision(
@@ -506,13 +510,13 @@ fn seed_legacy_decisions(gestion: &Path) -> Result<(), String> {
             continue;
         }
         let celda = celdas.get(3).map_or("", String::as_str);
-        let Some(estado) = filas::estado_de(celda) else {
+        let Some(estado) = relay_core::names::board_state_of(celda) else {
             continue;
         };
-        if !relay_board::derivar::MANUALES.contains(&estado.as_str()) {
+        if !relay_board::derivar::MANUALES.contains(&estado) {
             continue;
         }
-        candidatas.push((ticket, estado, celda.to_string()));
+        candidatas.push((ticket, estado.to_string(), celda.to_string()));
     }
     if candidatas.is_empty() {
         return Ok(());

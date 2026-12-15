@@ -56,6 +56,20 @@ const TABLE: &[(&str, &[&str])] = &[
     ("tomar", &["relay-cli/src/cmd/args.rs"]),
     ("flag", &["relay-cli/src/cmd/args.rs"]),
     ("relay_para_despertar", &["relay-cli/src/cmd/alarma.rs"]),
+    // NR-NOMBRES-Y-ESTADO: one rule per name/state concept in
+    // `relay-core/src/names.rs`. No `fn nombre_valido` may exist anywhere
+    // (adapter names use `adapter_name_valid`, path segments use
+    // `path_safe_name`); `fn estado_de` keeps only its other-domain owners
+    // (deploy receipts, log objects, launch queue rows), never a board cell.
+    ("nombre_valido", &[]),
+    (
+        "estado_de",
+        &[
+            "relay-engine/src/lanzador/encolar.rs",
+            "relay-log/src/objeto.rs",
+            "relay-request/src/deploy.rs",
+        ],
+    ),
 ];
 
 fn workspace_root() -> PathBuf {
@@ -92,6 +106,65 @@ fn defines(line: &str, name: &str) -> bool {
         start = after;
     }
     false
+}
+
+/// Whether `line` defines `const <name>` at a word boundary.
+fn defines_const(line: &str, name: &str) -> bool {
+    let needle = format!("const {name}");
+    let mut start = 0;
+    while let Some(pos) = line[start..].find(&needle) {
+        let after = start + pos + needle.len();
+        let boundary = line[after..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric() && c != '_');
+        if boundary {
+            return true;
+        }
+        start = after;
+    }
+    false
+}
+
+/// NR-NOMBRES-Y-ESTADO: one board-state table per codebase
+/// (`relay-core/src/names.rs::BOARD_STATES`). A reintroduced
+/// `const CONOCIDOS` fails, wherever it appears.
+const CONST_TABLE: &[(&str, &[&str])] = &[("CONOCIDOS", &[])];
+
+#[test]
+fn each_shared_const_lives_only_in_its_owner() {
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut violations: Vec<String> = vec![];
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !rel.starts_with("relay-") || !rel.contains("/src/") {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        for (i, line) in text.lines().enumerate() {
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            for (name, owners) in CONST_TABLE {
+                if defines_const(line, name) && !owners.iter().any(|o| rel.starts_with(o)) {
+                    violations.push(format!("{rel}:{}: const {name} outside its owner", i + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "duplicate const definitions:\n{}",
+        violations.join("\n")
+    );
 }
 
 #[test]
@@ -138,7 +211,10 @@ fn each_primitive_is_defined_only_by_its_owner() {
             }
         }
     }
-    for (name, _) in TABLE {
+    for (name, owners) in TABLE {
+        if owners.is_empty() {
+            continue;
+        }
         assert!(
             owner_hits.contains(name),
             "owner of {name} defines no `fn {name}` (stale table?)"

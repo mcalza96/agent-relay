@@ -37,7 +37,7 @@ fn buzon_de(gestion: &Path, args: &[String]) -> Result<String, i32> {
                 })
         }
         (None, Some(b)) => {
-            if !medir::nombre_valido(&b) {
+            if !relay_core::names::path_safe_name(&b) {
                 eprintln!("medir: nombre de buzón inválido: {b}");
                 return Err(2);
             }
