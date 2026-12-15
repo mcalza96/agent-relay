@@ -144,10 +144,14 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
         },
         Evento::Entregado { intento, .. } => match p.estado() {
             Estado::Trabajando | Estado::Entregado => entregar(p, intento),
+            // A dev that queued its delivery and then ended is swept to
+            // `Caido`; the gate's green verdict on that same attempt proves
+            // the delivery, so it lands `Entregado` instead of a relaunch.
+            Estado::Caido => entregar(p, intento),
             Estado::Alta | Estado::Encolado | Estado::EnRevision => Err(invalida(p, e)),
             Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
             Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
-            Estado::Detenido | Estado::Caido | Estado::Devuelto => Err(invalida(p, e)),
+            Estado::Detenido | Estado::Devuelto => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
         },
         Evento::ARevision { arbol, .. } => match p.estado() {

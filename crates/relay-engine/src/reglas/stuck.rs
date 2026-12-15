@@ -73,7 +73,10 @@ impl Stuck<'_> {
         let vivo = self.mundo.borrow().sesion_viva(datos);
         match nombre {
             "encolado" => held = crate::stuck::queue_held(&self.inbox, id),
-            "en_gate" => {
+            // A `lanzado` whose dev already queued its delivery is not a
+            // dead dev: the gate owns it until its verdict lands, even
+            // after the session ends (GATE-RANURA-UNICA, 6 green gates lost).
+            "en_gate" | "lanzado" => {
                 let gestion = self.gestion();
                 live = crate::vida_lecturas::en_gate(&gestion, Some(id), None);
                 if !live {
