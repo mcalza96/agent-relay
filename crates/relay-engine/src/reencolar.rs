@@ -12,7 +12,9 @@
 //!   (`revisar devuelve` sigue sin vía de vuelta);
 //! - el rojo es ajeno a la PR: solo falla en tests fuera de la selección
 //!   que el gate de entrega ya computó sobre ese head (la identidad es la
-//!   del propio gate, nunca el nombre del test);
+//!   del propio gate, nunca el nombre del test); un rojo sin resultados
+//!   (JUnit ausente: la corrida no llegó a juzgar ningún test) no culpa a
+//!   nadie y se reencola dentro del mismo tope;
 //! - el actor es el PM del pedido o el PO (cuando hay identidad);
 //! - tope: máximo dos reencolados por head; al tercer rojo no hay vuelta.
 //!
@@ -62,6 +64,15 @@ fn detalle_rojo(gestion: &Path, pr: u64, head: &str) -> Option<String> {
         (!veredicto.detalle.is_empty()).then(|| veredicto.detalle.clone())
     })
 }
+/// Rojo sin resultados: el gate no llegó a juzgar ningún test (JUnit
+/// ausente, inválido o vacío). No hay fallo que atribuir; si la PR rompe
+/// el build, el tope de reencolados la devuelve como hoy.
+fn sin_resultados(detalle: &str) -> bool {
+    let d = detalle.trim_start();
+    d.starts_with(relay_gate::delivery::NO_RESULTS_FULL)
+        || d.starts_with(relay_gate::delivery::NO_RESULTS)
+}
+
 /// Fila del gate de entrega verde sobre `head` con la selección que
 /// corrió: la que el gate ya computó (`tests` de la fila `entrega`).
 /// `None` sin entrega verde sobre el head: fail-closed.
@@ -109,13 +120,14 @@ pub fn dictamen(c: &Criterio) -> Result<(), String> {
     })?;
     let detalle = detalle_rojo(c.gestion, c.pr, c.head).unwrap_or_default();
     let fallos = relay_gate::atribucion::tests_del_detalle(&detalle);
-    if fallos.is_empty() {
+    let sin_resultados = sin_resultados(&detalle);
+    if fallos.is_empty() && !sin_resultados {
         return Err(format!(
             "{}: la fila roja no nombra tests fallidos; sin detalle no hay reencolado",
             c.pedido,
         ));
     }
-    if !relay_gate::reencolable::solo_ajenos(&seleccion, true, &fallos) {
+    if !sin_resultados && !relay_gate::reencolable::solo_ajenos(&seleccion, true, &fallos) {
         return Err(format!(
             "{}: el rojo toca tests de la PR ({}); el pedido vuelve como hoy, sin reencolado",
             c.pedido,
