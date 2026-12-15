@@ -353,7 +353,8 @@ fn the_signature_notice_carries_the_criteria_table_for_the_po() {
 /// with UI (no `ui = false`, fail closed) and `merge_autoriza = [po, tecnica]`
 /// each signing role gets its own `[encargo]` in its own mailbox.
 #[test]
-fn with_ui_the_po_and_tecnica_mailboxes_each_get_the_encargo() {    let d = repo();
+fn with_ui_the_po_and_tecnica_mailboxes_each_get_the_encargo() {
+    let d = repo();
     let p = d.path();
     std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
     std::fs::write(
@@ -434,10 +435,13 @@ fn out_of_zone_without_ui_sends_an_informative_aviso_not_a_signature_encargo() {
     let inbox = tempfile::tempdir().unwrap();
     let root = inbox.path();
     entregado(root, &proyecto, "T-6--PM-x--1", 6, &head);
-    let entry =
-        json!({"id": "T-6--PM-x--1", "project": proyecto, "base": base, "pm": "PM-x"});
+    let entry = json!({"id": "T-6--PM-x--1", "project": proyecto, "base": base, "pm": "PM-x"});
     let data = json!({"pr": 6, "pr_head": head, "pr_repo": "o/r"});
-    assert_eq!(llamar(root, &entry, &data), None, "no signature mailbox row");
+    assert_eq!(
+        llamar(root, &entry, &data),
+        None,
+        "no signature mailbox row"
+    );
     let texto = buzones(root);
     assert!(!texto.contains("[encargo]"), "{texto}");
     assert!(!texto.contains("firma tecnica"), "{texto}");
@@ -459,10 +463,12 @@ fn in_zone_without_ui_keeps_the_technical_signature_encargo() {
     let inbox = tempfile::tempdir().unwrap();
     let root = inbox.path();
     entregado(root, &proyecto, "T-6--PM-x--1", 6, &head);
-    let entry =
-        json!({"id": "T-6--PM-x--1", "project": proyecto, "base": base, "pm": "PM-x"});
+    let entry = json!({"id": "T-6--PM-x--1", "project": proyecto, "base": base, "pm": "PM-x"});
     let data = json!({"pr": 6, "pr_head": head, "pr_repo": "o/r"});
-    assert!(llamar(root, &entry, &data).is_some(), "the encargo went out");
+    assert!(
+        llamar(root, &entry, &data).is_some(),
+        "the encargo went out"
+    );
     let texto = buzones(root);
     assert!(texto.contains("[encargo] PR #6"), "{texto}");
     assert!(texto.contains("firma tecnica"), "{texto}");
