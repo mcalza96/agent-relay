@@ -1,0 +1,392 @@
+//! `relay gate tests-avisar <gestion> [--dias N]`.
+//!
+//! Tells each project's PO which of its tests earn attention, with data:
+//! one `[encargo]` with `--objeto` per flaky or slow test. Thresholds come
+//! from the registered checkout's `[gate_tests]` (`proyecto.toml`), defaults
+//! rule otherwise. The mailbox is the one that merges
+//! (`relay_config::rutas::po_que_mergea`), never a flag. A test with an open
+//! `[encargo]` never repeats; objects whose test stops showing up close in
+//! the same pass.
+//!
+//! Nobody runs this by hand on a schedule: the close of every gate run
+//! (`gate_cola ejecutar`, see `gate_ejecutar`) fires [`tras_cierre`], which
+//! runs this same pass best-effort over the recorded rows.
+
+use relay_avisos::envio::Envio;
+use relay_core::entorno::{Reloj, Sistema};
+use relay_engine::avisos_real::EntornoReal;
+use relay_observe::metricas::fecha::Ts;
+use relay_observe::metricas::gate_tests::{self, Thresholds};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+const VALUE_FLAGS: &[&str] = &["--dias"];
+
+const USO: &str = "usage: relay gate tests-avisar <gestion> [--dias N]";
+
+/// Days of history the automatic pass after each gate run close covers.
+const DIAS_AUTO: i64 = 7;
+
+/// Checkout registered for `gestion` through the projects registry
+/// (`casa/proyectos.toml`, via `relay_config::rutas::repo_de_registro`).
+/// `casa` overrides the machine registry dir (tests); `None` resolves it
+/// from the environment like every other caller.
+fn repo_para_en(gestion: &Path, casa: Option<&Path>) -> Option<PathBuf> {
+    let casa = match casa {
+        Some(c) => c.to_path_buf(),
+        None => relay_core::entorno::agent_relay_dir()?,
+    };
+    let repo = relay_config::rutas::repo_de_registro(gestion, &casa)?;
+    let repo = PathBuf::from(&repo);
+    repo.is_dir().then_some(repo)
+}
+
+/// Mailbox the notices go to: the one that merges, read from the registered
+/// checkout's project config; the historic `PO` when no checkout is
+/// registered for the gestion.
+fn po_para_en(gestion: &Path, casa: Option<&Path>) -> (String, Option<PathBuf>) {
+    match repo_para_en(gestion, casa) {
+        Some(repo) => {
+            let repo_s = repo.to_string_lossy().into_owned();
+            (
+                relay_config::rutas::po_que_mergea(&repo_s),
+                Some(PathBuf::from(repo_s)),
+            )
+        }
+        None => ("PO".to_string(), None),
+    }
+}
+
+/// Thresholds of the registered checkout's `[gate_tests]`; defaults when
+/// the checkout is missing or its config cannot be read. The note names the
+/// fallback so the run log says so.
+fn thresholds_de(repo: Option<&Path>) -> (Thresholds, Option<String>) {
+    let Some(repo) = repo else {
+        return (
+            Thresholds::default(),
+            Some("no registered checkout; defaults".to_string()),
+        );
+    };
+    match relay_config::proyecto::leer(repo) {
+        Ok(cfg) => match cfg.gate_tests {
+            Some(section) => (Thresholds::from(&section), None),
+            None => (Thresholds::default(), None),
+        },
+        Err(e) => (
+            Thresholds::default(),
+            Some(format!("cannot read {}: {e}; defaults", repo.display())),
+        ),
+    }
+}
+
+/// Runs the notice pass over `gestion`; returns the process exit code.
+/// `casa` overrides the registry dir (tests). `callado` keeps the per-run
+/// chatter down for the automatic pass after each gate close: notes and
+/// errors still print, the per-notice lines and the empty summary do not.
+pub(crate) fn pasar(gestion: &Path, dias: i64, casa: Option<&Path>, callado: bool) -> i32 {
+    let (po, repo) = po_para_en(gestion, casa);
+    let (thresholds, note) = thresholds_de(repo.as_deref());
+    if let Some(note) = &note {
+        println!("tests-avisar: {note}");
+    }
+    let ahora = Ts::parse(Sistema.ahora().as_str());
+    let Some(ahora) = ahora else {
+        eprintln!("tests-avisar: clock without a date");
+        return 1;
+    };
+    let ventana = relay_observe::metricas::Ventana::nueva(dias, ahora);
+    let gates: Vec<relay_observe::metricas::fuentes::Gate> = relay_log::gate::rows_for(gestion)
+        .into_iter()
+        .map(|dato| relay_observe::metricas::fuentes::Gate {
+            ts: dato.get("inicio").and_then(Ts::de_valor),
+            dato,
+        })
+        .collect();
+    let reports = gate_tests::analyze(&gates, &ventana);
+    let mut thresholds_map: BTreeMap<String, Thresholds> = BTreeMap::new();
+    for report in &reports {
+        thresholds_map
+            .entry(report.project.clone())
+            .or_insert(thresholds);
+    }
+    let inbox = relay_core::inbox::resolve_inbox(gestion);
+    let base = match relay_log::conectar(&relay_log::ruta_db(&inbox)) {
+        Ok(base) => base,
+        Err(e) => {
+            eprintln!("tests-avisar: no notice database: {e}");
+            return 1;
+        }
+    };
+    let open: BTreeSet<String> = relay_log::compromiso::abiertos(&base)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|e| e.objeto)
+        .filter(|o| o.starts_with(gate_tests::OBJECT_PREFIX))
+        .collect();
+    let entorno = EntornoReal {
+        root: inbox.clone(),
+        relay: crate::alarma::relay_para_despertar(),
+    };
+    let ts = ventana.fin.iso();
+    let mut sent = 0;
+    for report in &reports {
+        let thresholds = thresholds_map
+            .get(&report.project)
+            .copied()
+            .unwrap_or_default();
+        for notice in gate_tests::plan(report, &thresholds, &open) {
+            let objeto = notice.object();
+            let texto = notice.message();
+            let envio = Envio {
+                clase: "tecnico",
+                remitente: "gate-cola",
+                texto: &texto,
+                ticket: None,
+                pr: None,
+                pm: Some(&po),
+                objeto: Some(&objeto),
+                head: None,
+                hecho: None,
+            };
+            match relay_avisos::envio::enviar(&inbox, &envio, &entorno) {
+                Ok(Some(mid)) => {
+                    let _ = relay_log::compromiso::abrir(
+                        &base,
+                        &po,
+                        &mid,
+                        "gate-cola",
+                        &ts,
+                        Some(&objeto),
+                    );
+                    if !callado {
+                        println!("sent {mid} {objeto}");
+                    }
+                    sent += 1;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    eprintln!("tests-avisar: could not notify {}: {e}", notice.object());
+                    return 1;
+                }
+            }
+        }
+    }
+    let stale = gate_tests::stale_objects(
+        &reports,
+        &|p| thresholds_map.get(p).copied().unwrap_or_default(),
+        &open,
+    );
+    let mut closed = 0;
+    for objeto in &stale {
+        let rows = relay_log::compromiso::abiertas_objeto(&base, objeto).unwrap_or_default();
+        for e in rows {
+            if relay_log::compromiso::cerrar(
+                &base,
+                &e.para,
+                &e.id,
+                "the gate test no longer shows up in the window",
+                &ts,
+            )
+            .unwrap_or(false)
+            {
+                if !callado {
+                    println!("closed {objeto}");
+                }
+                closed += 1;
+            }
+        }
+    }
+    if !callado || sent + closed > 0 {
+        println!("tests-avisar: {sent} sent, {closed} closed");
+    }
+    0
+}
+
+/// Best-effort notice pass after a gate run closes: the run's row is already
+/// recorded, and the same open-encargo cap rules. Never fails the run.
+pub(crate) fn tras_cierre(gestion: &Path) {
+    tras_cierre_en(gestion, None);
+}
+
+/// [`tras_cierre`] with an explicit registry dir (tests).
+pub(crate) fn tras_cierre_en(gestion: &Path, casa: Option<&Path>) {
+    let _ = pasar(gestion, DIAS_AUTO, casa, true);
+}
+
+/// Runs the subcommand; returns the process exit code.
+pub fn run(args: &[String]) -> i32 {
+    let crate::args::Parseados { pos, flags, .. } =
+        crate::args::parsear(args, VALUE_FLAGS, &[], None, &[]);
+    let Some(gestion) = pos.first() else {
+        return crate::salida::uso(USO);
+    };
+    if gestion.starts_with('-') {
+        return crate::salida::uso(USO);
+    }
+    let dias: i64 = match flags.get("--dias") {
+        None => DIAS_AUTO,
+        Some(raw) => match raw.parse() {
+            Ok(n) if n > 0 => n,
+            _ => return crate::salida::uso(USO),
+        },
+    };
+    let gestion = PathBuf::from(gestion);
+    let Some(gestion) = gestion.canonicalize().ok().filter(|p| p.is_dir()) else {
+        eprintln!("tests-avisar: no such gestion {}", gestion.display());
+        return 2;
+    };
+    pasar(&gestion, dias, None, false)
+}
+
+#[cfg(test)]
+mod tests {
+    //! The registry picks the checkout, its config picks the thresholds and
+    //! the mailbox; without a registered checkout the pass defaults and says
+    //! so. No clock, no network, no environment: the registry dir is explicit.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use serde_json::{json, Value};
+
+    fn gate_row(tree: &str, pruebas: Value) -> Value {
+        json!({
+            "inicio": "2026-12-14T10:00:00Z",
+            "proyecto": "demo",
+            "tree": tree,
+            "sha": tree,
+            "etapa": "mergear",
+            "resultado": "ok",
+            "espera_s": 1.0,
+            "duracion_s": 102.0,
+            "suite_s": 100.0,
+            "preparacion_s": 2.0,
+            "fases": {"suite": 100.0},
+            "tests": {"corridos": 2, "fallidos": 0, "errores": 0, "saltados": 0},
+            "fallos": [],
+            "pruebas": pruebas,
+        })
+    }
+
+    /// One passing run and one failing run over the same tree: the failure
+    /// is flaky. The slow test owns 90 % of the suite.
+    fn seed_flaky_and_slow(gestion: &Path) {
+        let failing = json!([
+            {"id": "m::hog", "seconds": 90.0, "status": "passed", "flaky": false},
+            {"id": "m::wobbly", "seconds": 1.0, "status": "failed", "flaky": false},
+        ]);
+        let passing = json!([
+            {"id": "m::hog", "seconds": 90.0, "status": "passed", "flaky": false},
+            {"id": "m::wobbly", "seconds": 1.0, "status": "passed", "flaky": false},
+        ]);
+        relay_log::gate::record_at(gestion, &gate_row("tree-a", failing)).unwrap();
+        relay_log::gate::record_at(gestion, &gate_row("tree-a", passing)).unwrap();
+    }
+
+    fn open_objects(gestion: &Path) -> Vec<String> {
+        let inbox = relay_core::inbox::resolve_inbox(gestion);
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+        relay_log::compromiso::abiertos(&base)
+            .unwrap()
+            .into_iter()
+            .filter_map(|e| e.objeto)
+            .collect()
+    }
+
+    fn mailbox_rows(gestion: &Path, buzon: &str) -> Vec<String> {
+        let inbox = relay_core::inbox::resolve_inbox(gestion);
+        let text = std::fs::read_to_string(inbox.join(format!("{buzon}.md"))).unwrap_or_default();
+        text.lines()
+            .filter(|l| l.trim_start().starts_with("| M-"))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// A registered checkout (`casa/proyectos.toml` → gestion) with a project
+    /// config carrying roles and thresholds.
+    fn registered(repo_toml: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path().join("gestion");
+        std::fs::create_dir_all(gestion.join("inbox")).unwrap();
+        let repo = dir.path().join("checkout");
+        std::fs::create_dir_all(repo.join(".agent-relay")).unwrap();
+        std::fs::write(repo.join(".agent-relay").join("proyecto.toml"), repo_toml).unwrap();
+        let casa = dir.path().join("casa");
+        std::fs::create_dir_all(&casa).unwrap();
+        std::fs::write(
+            casa.join("proyectos.toml"),
+            format!(
+                "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+                repo.display(),
+                gestion.display()
+            ),
+        )
+        .unwrap();
+        (dir, gestion, casa)
+    }
+
+    #[test]
+    fn mailbox_comes_from_po_que_mergea() {
+        let (_dir, gestion, casa) = registered(
+            "[roles.po]\nbuzon = \"PO-demo\"\nacciones = [\"aprobar:po\"]\n\n\
+             [roles.tecnica]\nbuzon = \"PO-merge\"\nacciones = [\"aprobar:tecnica\", \"mergear\"]\n",
+        );
+        seed_flaky_and_slow(&gestion);
+        let code = pasar(&gestion, 3650, Some(&casa), false);
+        assert_eq!(code, 0);
+        let rows = mailbox_rows(&gestion, "PO-merge");
+        assert_eq!(rows.len(), 2, "flaky and slow go to the merge mailbox");
+        assert!(rows.iter().all(|r| r.contains("[encargo]")));
+        assert!(
+            mailbox_rows(&gestion, "PO").is_empty() && mailbox_rows(&gestion, "PO-demo").is_empty(),
+            "nothing goes to the historic or plain PO mailbox"
+        );
+        let open = open_objects(&gestion);
+        assert!(open.contains(&"gate-test:demo:m::wobbly".to_string()));
+        assert!(open.contains(&"gate-test:demo:m::hog".to_string()));
+    }
+
+    #[test]
+    fn thresholds_come_from_the_registered_checkout() {
+        let (_dir, gestion, casa) = registered(
+            "[roles.tecnica]\nbuzon = \"PO-merge\"\nacciones = [\"mergear\"]\n\n\
+             [gate_tests]\nslow_share_percent = 95.0\nnotify_flaky = false\n",
+        );
+        seed_flaky_and_slow(&gestion);
+        let code = pasar(&gestion, 3650, Some(&casa), false);
+        assert_eq!(code, 0);
+        assert!(
+            mailbox_rows(&gestion, "PO-merge").is_empty(),
+            "the 90 % suite share stays under the registered 95 % and flaky is muted"
+        );
+        // Defaults would have fired both: the slow test owns 90 % of the
+        // suite and the failure is flaky on the same tree.
+        let (defaults, _) = thresholds_de(None);
+        assert!(defaults.notify_flaky);
+        assert!(90.0 >= defaults.slow_share_percent);
+    }
+
+    #[test]
+    fn unregistered_gestion_defaults_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path().join("gestion");
+        std::fs::create_dir_all(gestion.join("inbox")).unwrap();
+        let casa = dir.path().join("casa");
+        std::fs::create_dir_all(&casa).unwrap();
+        assert!(repo_para_en(&gestion, Some(&casa)).is_none());
+        let (po, repo) = po_para_en(&gestion, Some(&casa));
+        assert_eq!(po, "PO");
+        assert!(repo.is_none());
+        let (thresholds, note) = thresholds_de(None);
+        assert_eq!(thresholds, Thresholds::default());
+        assert!(
+            note.is_some_and(|n| n.contains("defaults")),
+            "the fallback says so"
+        );
+        // The pass still runs on defaults: the flaky test goes to PO.
+        seed_flaky_and_slow(&gestion);
+        let code = pasar(&gestion, 3650, Some(&casa), true);
+        assert_eq!(code, 0);
+        let rows = mailbox_rows(&gestion, "PO");
+        assert_eq!(rows.len(), 2, "defaults fire slow and flaky to PO");
+    }
+}

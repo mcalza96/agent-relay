@@ -936,6 +936,10 @@ pub(crate) fn ejecutar_una(
                     cerrar(gestion, &f, estado, detalle, inicio_ts, relay, tool);
                 }
             }
+            // The close of a gate run fires the per-test notice pass: the
+            // rows are already recorded, and the pass itself caps repeats
+            // while an encargo stays open.
+            crate::gate_tests_avisar::tras_cierre(gestion);
             if let Some(relay) = relay {
                 relay_engine::merge_encolar::despertar_drenador(gestion, relay);
             }
@@ -951,6 +955,10 @@ pub(crate) fn ejecutar_una(
         ),
     };
     let salida = cerrar(gestion, &fila, &estado, &detalle, inicio_ts, relay, tool);
+    // The close of a gate run fires the per-test notice pass: the run's row
+    // is already recorded, and the pass itself caps repeats while an encargo
+    // stays open.
+    crate::gate_tests_avisar::tras_cierre(gestion);
     if let Some(relay) = relay {
         relay_engine::merge_encolar::despertar_drenador(gestion, relay);
     }
@@ -1394,6 +1402,73 @@ mod tests {
             .expect("worker runs");
         assert_eq!(estado, "error");
         assert_eq!(fila(&gestion, &id).estado, "error");
+    }
+
+    /// The close of a gate run fires the per-test notice pass on its own: no
+    /// manual `tests-avisar` call. The seeded history crosses the threshold
+    /// (same-tree fail/pass is flaky), so the PO mailbox gains the encargo.
+    #[test]
+    fn gate_close_fires_tests_notice_without_manual_call() {
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path().join("gestion");
+        let root = dir.path().join("inbox");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(gestion.join("inbox")).unwrap();
+        let inicio = relay_gate::delivery::iso_utc(
+            (relay_core::entorno::epoch_now() as u64).saturating_sub(3600),
+        );
+        for pruebas in [
+            json!([
+                {"id": "m::wobbly", "seconds": 1.0, "status": "failed", "flaky": false},
+            ]),
+            json!([
+                {"id": "m::wobbly", "seconds": 1.0, "status": "passed", "flaky": false},
+            ]),
+        ] {
+            relay_log::gate::record_at(
+                &gestion,
+                &json!({
+                    "inicio": inicio,
+                    "proyecto": "demo",
+                    "tree": "tree-a",
+                    "sha": "tree-a",
+                    "etapa": "mergear",
+                    "resultado": "ok",
+                    "espera_s": 1.0,
+                    "duracion_s": 12.0,
+                    "suite_s": 10.0,
+                    "preparacion_s": 2.0,
+                    "fases": {"suite": 10.0},
+                    "tests": {"corridos": 1, "fallidos": 0, "errores": 0, "saltados": 0},
+                    "fallos": [],
+                    "pruebas": pruebas,
+                }),
+            )
+            .unwrap();
+        }
+        let falsas = Falsas {
+            forja: FalsoGitHub::default(),
+            git: FalsoGit::default().con("rev-parse --verify abc123^{commit}", Ok("abc123")),
+            entrega: ("ok".to_string(), String::new()),
+            fusion: ("ok".to_string(), String::new()),
+        };
+        let id = cola_io::enqueue(
+            &gestion,
+            nuevo_entrega("/fake/proj", "abc123", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        let (estado, _) = ejecutar_una(&gestion, &id, &falsas, None, Path::new("/fake/tool"))
+            .expect("worker runs");
+        assert_eq!(estado, "ok");
+        let mail = std::fs::read_to_string(gestion.join("inbox").join("PO.md")).unwrap_or_default();
+        assert!(
+            mail.contains("[encargo]") && mail.contains("m::wobbly"),
+            "the close fires the notice pass without a manual call: {mail}"
+        );
     }
 
     #[test]

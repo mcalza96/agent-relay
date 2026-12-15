@@ -1,0 +1,801 @@
+//! Per-project gate report: time split, slow tests, flaky tests.
+//!
+//! Read-only over the gate rows of the window (`eventos.db`
+//! `gate.finished` facts). Each gate run records its own phase durations
+//! (`fases`), the suite/preparation split (`suite_s`/`preparacion_s`), the
+//! queue wait (`espera_s`) and one entry per test case (`pruebas`), so this
+//! module never keeps a second ledger: it only groups rows. A project whose
+//! runs carry no per-test data says `sin dato` with the reason its rows
+//! recorded, never an estimate.
+//!
+//! Flaky means the runner flagged the case (`flakyFailure`/
+//! `rerunFailure`) or the case failed in one run and passed in another over
+//! the same tree. Notices (`plan`) fire only on fresh evidence: a new flaky
+//! test, or a slow test at or above its share threshold, and never twice
+//! while its `[encargo]` stays open.
+
+use super::fuentes::Gate;
+use super::{Medida, Ventana, SIN};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Per-tree outcomes of one test: (failed runs, passed runs) by tree.
+type TreeOutcomes = BTreeMap<String, (usize, usize)>;
+
+/// Per-test accumulation over the window: outcomes by tree,
+/// runner-flagged, total seconds, failed trees.
+type CaseHistory = (TreeOutcomes, bool, f64, BTreeSet<String>);
+
+/// Slow tests shown per project.
+pub const SLOW_SHOWN: usize = 10;
+
+/// Object prefix of the `[encargo]` one slow/flaky test opens. The engine
+/// closes it when the test stops showing up.
+pub const OBJECT_PREFIX: &str = "gate-test:";
+
+/// One slow test: total seconds in the window and its share of the suite.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SlowTest {
+    pub name: String,
+    pub seconds: f64,
+    pub share_percent: f64,
+}
+
+/// One flaky test: failed runs in the window and the trees it failed on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FlakyTest {
+    pub name: String,
+    pub failures: usize,
+    pub trees: Vec<String>,
+}
+
+/// Per-project gate report.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectReport {
+    pub project: String,
+    pub runs: usize,
+    pub suite_s: f64,
+    pub preparation_s: f64,
+    pub queue_s: f64,
+    pub slow: Vec<SlowTest>,
+    pub flaky: Vec<FlakyTest>,
+    /// Whether any run carried per-test times (`pruebas`).
+    pub has_times: bool,
+    pub no_data: Option<String>,
+}
+
+/// Thresholds of the per-test notices, from `[gate_tests]` (`proyecto.toml`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Thresholds {
+    pub slow_share_percent: f64,
+    pub notify_flaky: bool,
+}
+
+impl Default for Thresholds {
+    fn default() -> Self {
+        Self {
+            slow_share_percent: 5.0,
+            notify_flaky: true,
+        }
+    }
+}
+
+impl From<&relay_config::proyecto::GateTestsCfg> for Thresholds {
+    fn from(cfg: &relay_config::proyecto::GateTestsCfg) -> Self {
+        Self {
+            slow_share_percent: cfg.slow_share_percent,
+            notify_flaky: cfg.notify_flaky,
+        }
+    }
+}
+
+/// Why a test earns an `[encargo]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeKind {
+    Flaky,
+    Slow,
+}
+
+/// One `[encargo]` to the PO: the test, the measurement and the fix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub project: String,
+    pub test: String,
+    pub kind: NoticeKind,
+    pub measurement: String,
+    pub fix: String,
+}
+
+impl Notice {
+    /// Tracking object of this notice: one per test, so the engine closes
+    /// it when the test stops showing up and never repeats it while open.
+    #[must_use]
+    pub fn object(&self) -> String {
+        format!("{OBJECT_PREFIX}{}:{test}", self.project, test = self.test)
+    }
+
+    /// The `[encargo]` body: names the test, the measurement and the fix.
+    #[must_use]
+    pub fn message(&self) -> String {
+        let what = match self.kind {
+            NoticeKind::Flaky => "flaky",
+            NoticeKind::Slow => "slow",
+        };
+        format!(
+            "[encargo] {test} is {what}: {measurement}. Fix: {fix}",
+            test = self.test,
+            measurement = self.measurement,
+            fix = self.fix
+        )
+    }
+}
+
+fn fix_for(kind: NoticeKind) -> &'static str {
+    match kind {
+        NoticeKind::Flaky => {
+            "make it deterministic (seed, clock, isolation); if it stays timing-dependent, split it or move it out of the gate"
+        }
+        NoticeKind::Slow => "split it, or move it out of the gate",
+    }
+}
+
+fn as_f64(v: Option<&Value>) -> Option<f64> {
+    v.and_then(Value::as_f64)
+}
+
+fn as_str(v: Option<&Value>) -> &str {
+    v.and_then(Value::as_str).unwrap_or("")
+}
+
+/// Canonical key of a test name in either recorded shape: `pruebas` ids
+/// (`class::name`) and `fallos` display names (`class > name`). A bare name
+/// without a class keys on itself.
+fn canonical_key(name: &str) -> String {
+    if let Some((class, test)) = name.split_once(" > ") {
+        return format!("{class}::{test}");
+    }
+    name.to_string()
+}
+
+/// Full-suite rows: a green one on a tree means every suite test passed on
+/// it, which turns another run's failure on the same tree into flakiness.
+/// The full gate records `modo` `completa`; legacy merge rows carry the
+/// merge stage instead.
+fn is_full_suite(row: &Value) -> bool {
+    if row.get("modo").and_then(Value::as_str) == Some("completa") {
+        return true;
+    }
+    matches!(
+        row.get("etapa").and_then(Value::as_str),
+        Some("mergear" | "mergear-total" | "main-post-merge")
+    )
+}
+
+/// Green verdicts: the run passed what it covered.
+fn is_green(row: &Value) -> bool {
+    matches!(
+        row.get("resultado").and_then(Value::as_str),
+        Some("ok" | "ok-incremental" | "verde")
+    )
+}
+
+/// One test case read from a row's `pruebas` entry.
+struct Case {
+    id: String,
+    seconds: f64,
+    failed: bool,
+    flaky: bool,
+}
+
+fn cases_of(row: &Value) -> Vec<Case> {
+    let Some(list) = row.get("pruebas").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|c| {
+            let id = c.get("id").and_then(Value::as_str)?;
+            if id.is_empty() {
+                return None;
+            }
+            let status = c.get("status").and_then(Value::as_str).unwrap_or("");
+            Some(Case {
+                id: id.to_string(),
+                seconds: c.get("seconds").and_then(Value::as_f64).unwrap_or(0.0),
+                failed: matches!(status, "failed" | "error"),
+                flaky: c.get("flaky").and_then(Value::as_bool).unwrap_or(false),
+            })
+        })
+        .collect()
+}
+
+/// Whether a row without per-test detail still names failures.
+fn has_named_failures(row: &Value) -> bool {
+    row.get("fallos")
+        .and_then(Value::as_array)
+        .is_some_and(|fallos| {
+            fallos
+                .iter()
+                .any(|f| f.as_str().is_some_and(|s| !s.is_empty()))
+        })
+}
+
+/// Tree a run tested: the gated tree, else the commit.
+fn tree_of(row: &Value) -> String {
+    let tree = as_str(row.get("tree"));
+    if !tree.is_empty() {
+        return tree.to_string();
+    }
+    as_str(row.get("sha")).to_string()
+}
+
+/// (suite, preparation) seconds of one row. New rows carry both keys;
+/// older rows only carry `fases` (full gate) or nothing usable.
+fn split_of(row: &Value) -> Option<(f64, f64)> {
+    let suite = as_f64(row.get("suite_s")).or_else(|| {
+        row.get("fases").and_then(Value::as_object).map(|fases| {
+            (fases.values().filter_map(Value::as_f64).sum::<f64>() * 100.0).round() / 100.0
+        })
+    })?;
+    let preparation = as_f64(row.get("preparacion_s")).or_else(|| {
+        let total = as_f64(row.get("duracion_s")).unwrap_or(0.0);
+        Some(((total - suite).max(0.0) * 100.0).round() / 100.0)
+    })?;
+    Some((suite, preparation))
+}
+
+/// Reason a row carries no per-test data: the recorded `sin_dato` first,
+/// then the row motive.
+fn no_data_reason(row: &Value) -> String {
+    let direct = as_str(row.get("sin_dato"));
+    if !direct.is_empty() {
+        return direct.to_string();
+    }
+    let motive = as_str(row.get("motivo"));
+    if !motive.is_empty() {
+        return motive.to_string();
+    }
+    "no per-test data recorded in the window".to_string()
+}
+
+/// Group the window's gate rows by project. Cached rows (`resultado`
+/// `cache`) ran no suite: the original run's row holds their data.
+pub fn analyze(gates: &[Gate], window: &Ventana) -> Vec<ProjectReport> {
+    let mut projects: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
+    for gate in gates {
+        if !window.dentro(gate.ts) {
+            continue;
+        }
+        if gate.texto("resultado") == "cache" {
+            continue;
+        }
+        let project = gate.texto("proyecto");
+        let project = if project.is_empty() {
+            "sin proyecto"
+        } else {
+            project
+        };
+        projects
+            .entry(project.to_string())
+            .or_default()
+            .push(&gate.dato);
+    }
+    projects
+        .into_iter()
+        .map(|(project, rows)| report_of(&project, &rows))
+        .collect()
+}
+
+fn report_of(project: &str, rows: &[&Value]) -> ProjectReport {
+    let mut suite_s = 0.0;
+    let mut preparation_s = 0.0;
+    let mut queue_s = 0.0;
+    // (tree, test) -> history over the window.
+    let mut per_case: BTreeMap<String, CaseHistory> = BTreeMap::new();
+    // Failures named by rows without per-test detail (`fallos` display
+    // names): (tree, canonical test) -> failed runs.
+    let mut named_failures: BTreeMap<(String, String), usize> = BTreeMap::new();
+    // Trees with a green full-suite run: every suite test passed on them.
+    let mut green_full: BTreeSet<String> = BTreeSet::new();
+    let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
+    let mut with_data = 0;
+    for row in rows {
+        queue_s += as_f64(row.get("espera_s")).unwrap_or(0.0);
+        if let Some((suite, preparation)) = split_of(row) {
+            suite_s += suite;
+            preparation_s += preparation;
+        }
+        let tree = tree_of(row);
+        let cases = cases_of(row);
+        if cases.is_empty() {
+            *reasons.entry(no_data_reason(row)).or_insert(0) += 1;
+            if is_full_suite(row) && is_green(row) && !has_named_failures(row) {
+                green_full.insert(tree.clone());
+            }
+        } else {
+            with_data += 1;
+        }
+        for case in &cases {
+            let entry = per_case.entry(case.id.clone()).or_default();
+            let counts = entry.0.entry(tree.clone()).or_insert((0, 0));
+            if case.failed {
+                counts.0 += 1;
+                entry.3.insert(tree.clone());
+            } else {
+                counts.1 += 1;
+            }
+            entry.1 |= case.flaky;
+            entry.2 += case.seconds;
+        }
+        if cases.is_empty() {
+            if let Some(fallos) = row.get("fallos").and_then(Value::as_array) {
+                for name in fallos.iter().filter_map(Value::as_str) {
+                    if !name.is_empty() {
+                        *named_failures
+                            .entry((tree.clone(), canonical_key(name)))
+                            .or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+    }
+    let round2 = |v: f64| (v * 100.0).round() / 100.0;
+    // Tests with per-test times only: named-only failures carry no seconds
+    // and must not pollute the slow ranking.
+    let mut detailed: BTreeSet<String> = BTreeSet::new();
+    for row in rows {
+        for case in cases_of(row) {
+            detailed.insert(case.id);
+        }
+    }
+    let mut slow: Vec<SlowTest> = per_case
+        .iter()
+        .filter(|(name, _)| detailed.contains(*name))
+        .map(|(name, (_, _, seconds, _))| SlowTest {
+            name: name.clone(),
+            seconds: round2(*seconds),
+            share_percent: if suite_s > 0.0 {
+                round2(*seconds / suite_s * 100.0)
+            } else {
+                0.0
+            },
+        })
+        .collect();
+    slow.sort_by(|a, b| {
+        b.seconds
+            .partial_cmp(&a.seconds)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    slow.truncate(SLOW_SHOWN);
+    // Named failures fold into the same histories: a failure on a tree with
+    // a green full-suite run (or a passing run) is flaky, with or without
+    // per-test detail.
+    for ((tree, test), count) in &named_failures {
+        let entry = per_case.entry(test.clone()).or_default();
+        let counts = entry.0.entry(tree.clone()).or_insert((0, 0));
+        counts.0 += count;
+        entry.3.insert(tree.clone());
+    }
+    let mut flaky: Vec<FlakyTest> = Vec::new();
+    for (name, (per_tree, flagged, _, trees)) in &per_case {
+        let same_tree = per_tree.iter().any(|(tree, (failed, passed))| {
+            *failed > 0 && (*passed > 0 || green_full.contains(tree))
+        });
+        if *flagged || same_tree {
+            flaky.push(FlakyTest {
+                name: name.clone(),
+                failures: per_tree.values().map(|(failed, _)| *failed).sum(),
+                trees: trees.iter().cloned().collect(),
+            });
+        }
+    }
+    flaky.sort_by(|a, b| a.name.cmp(&b.name));
+    let no_data = if with_data == 0 && flaky.is_empty() {
+        reasons
+            .into_iter()
+            .max_by_key(|(_, n)| *n)
+            .map(|(reason, _)| reason)
+    } else {
+        None
+    };
+    ProjectReport {
+        project: project.to_string(),
+        runs: rows.len(),
+        suite_s: round2(suite_s),
+        preparation_s: round2(preparation_s),
+        queue_s: round2(queue_s),
+        slow,
+        flaky,
+        has_times: with_data > 0,
+        no_data,
+    }
+}
+
+/// Notices the analysis earns under `thresholds`: a new flaky test, or a
+/// slow test at or above its share of the suite. Tests with an open
+/// `[encargo]` (`open` objects) never repeat. Nothing without data.
+pub fn plan(
+    report: &ProjectReport,
+    thresholds: &Thresholds,
+    open: &BTreeSet<String>,
+) -> Vec<Notice> {
+    if report.no_data.is_some() {
+        return Vec::new();
+    }
+    let mut notices = Vec::new();
+    if thresholds.notify_flaky {
+        for flaky in &report.flaky {
+            let notice = Notice {
+                project: report.project.clone(),
+                test: flaky.name.clone(),
+                kind: NoticeKind::Flaky,
+                measurement: format!(
+                    "failed {} run{} on {}",
+                    flaky.failures,
+                    if flaky.failures == 1 { "" } else { "s" },
+                    flaky.trees.join(", ")
+                ),
+                fix: fix_for(NoticeKind::Flaky).to_string(),
+            };
+            if !open.contains(&notice.object()) {
+                notices.push(notice);
+            }
+        }
+    }
+    for slow in &report.slow {
+        if slow.share_percent < thresholds.slow_share_percent {
+            continue;
+        }
+        let notice = Notice {
+            project: report.project.clone(),
+            test: slow.name.clone(),
+            kind: NoticeKind::Slow,
+            measurement: format!(
+                "{:.2} s total, {:.1} % of the suite",
+                slow.seconds, slow.share_percent
+            ),
+            fix: fix_for(NoticeKind::Slow).to_string(),
+        };
+        if !open.contains(&notice.object()) {
+            notices.push(notice);
+        }
+    }
+    notices.sort_by_key(|a| a.object());
+    notices
+}
+
+/// Open `gate-test:` objects whose test earns no notice any more: the
+/// engine closes them when the test stops showing up.
+pub fn stale_objects(
+    reports: &[ProjectReport],
+    thresholds_for: &dyn Fn(&str) -> Thresholds,
+    open: &BTreeSet<String>,
+) -> Vec<String> {
+    let mut current = BTreeSet::new();
+    for report in reports {
+        for notice in plan(report, &thresholds_for(&report.project), &BTreeSet::new()) {
+            current.insert(notice.object());
+        }
+    }
+    open.iter()
+        .filter(|o| o.starts_with(OBJECT_PREFIX) && !current.contains(*o))
+        .cloned()
+        .collect()
+}
+
+/// One table row per project: the time split, the slow tests and the
+/// flaky ones, or `sin dato` with the reason.
+pub fn measures(reports: &[ProjectReport], window: &Ventana) -> Vec<Medida> {
+    reports
+        .iter()
+        .map(|report| {
+            let total = report.suite_s + report.preparation_s + report.queue_s;
+            let split = if total > 0.0 {
+                let share = |part: f64| format!("{:.1} %", part / total * 100.0);
+                format!(
+                    "runs {} · suite {:.2} s ({}) · preparation {:.2} s ({}) · queue {:.2} s ({})",
+                    report.runs,
+                    report.suite_s,
+                    share(report.suite_s),
+                    report.preparation_s,
+                    share(report.preparation_s),
+                    report.queue_s,
+                    share(report.queue_s),
+                )
+            } else {
+                format!(
+                    "runs {} · gate time {SIN}: no runs with split data",
+                    report.runs
+                )
+            };
+            let valor = match &report.no_data {
+                Some(reason) => format!("{split} · tests {SIN}: {reason}"),
+                None => {
+                    let slow = if report.slow.is_empty() {
+                        if report.has_times {
+                            "slow: none".to_string()
+                        } else {
+                            format!("slow {SIN}: no per-test times in the window")
+                        }
+                    } else {
+                        let names: Vec<String> = report
+                            .slow
+                            .iter()
+                            .map(|s| {
+                                format!("{} {:.2} s ({:.1} %)", s.name, s.seconds, s.share_percent)
+                            })
+                            .collect();
+                        format!("slow top{}: {}", report.slow.len(), names.join("; "))
+                    };
+                    let flaky = if report.flaky.is_empty() {
+                        "flaky: none".to_string()
+                    } else {
+                        let names: Vec<String> = report
+                            .flaky
+                            .iter()
+                            .map(|f| {
+                                format!(
+                                    "{} failed {} on {}",
+                                    f.name,
+                                    f.failures,
+                                    f.trees.join(", ")
+                                )
+                            })
+                            .collect();
+                        format!("flaky: {}", names.join("; "))
+                    };
+                    format!("{split} · {slow} · {flaky}")
+                }
+            };
+            Medida::nueva(
+                &format!("9. Gate tests — {}", report.project),
+                valor,
+                "gate events in eventos.db (fases, suite_s, preparacion_s, espera_s, pruebas)",
+                format!(
+                    "gate runs of {} in the window (n={})",
+                    report.project, report.runs
+                ),
+                window,
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn gate(ts: &str, dato: Value) -> Gate {
+        Gate {
+            ts: super::super::fecha::Ts::parse(ts),
+            dato,
+        }
+    }
+
+    fn row(tree: &str, espera: f64, fases: &[(&str, f64)], pruebas: Value) -> Value {
+        let suite: f64 = fases.iter().map(|(_, s)| s).sum();
+        json!({
+            "proyecto": "demo",
+            "tree": tree,
+            "sha": tree,
+            "resultado": "ok",
+            "espera_s": espera,
+            "duracion_s": (suite + 2.0).round(),
+            "suite_s": suite,
+            "preparacion_s": 2.0,
+            "fases": fases.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<String, Value>>(),
+            "pruebas": pruebas,
+        })
+    }
+
+    fn case(id: &str, seconds: f64, status: &str, flaky: bool) -> Value {
+        json!({"id": id, "seconds": seconds, "status": status, "flaky": flaky})
+    }
+
+    fn window() -> Ventana {
+        Ventana::nueva(
+            7,
+            super::super::fecha::Ts::parse("2026-12-15T00:00:00Z").unwrap(),
+        )
+    }
+
+    #[test]
+    fn same_tree_fail_then_pass_is_flaky() {
+        let gates = vec![
+            gate(
+                "2026-12-14T10:00:00Z",
+                row(
+                    "tree-a",
+                    1.0,
+                    &[("suite", 10.0)],
+                    json!([
+                        case("m::slow", 9.0, "passed", false),
+                        case("m::wobbly", 1.0, "failed", false)
+                    ]),
+                ),
+            ),
+            gate(
+                "2026-12-14T12:00:00Z",
+                row(
+                    "tree-a",
+                    1.0,
+                    &[("suite", 8.0)],
+                    json!([
+                        case("m::slow", 7.0, "passed", false),
+                        case("m::wobbly", 1.0, "passed", false)
+                    ]),
+                ),
+            ),
+        ];
+        let reports = analyze(&gates, &window());
+        assert_eq!(reports.len(), 1);
+        let report = &reports[0];
+        assert_eq!(report.runs, 2);
+        assert_eq!(report.suite_s, 18.0);
+        assert_eq!(report.flaky.len(), 1);
+        assert_eq!(report.flaky[0].name, "m::wobbly");
+        assert_eq!(report.flaky[0].failures, 1);
+        assert_eq!(report.flaky[0].trees, vec!["tree-a".to_string()]);
+        assert!(report.no_data.is_none());
+    }
+
+    #[test]
+    fn runner_flagged_case_is_flaky_without_a_second_run() {
+        let gates = vec![gate(
+            "2026-12-14T10:00:00Z",
+            row(
+                "tree-a",
+                1.0,
+                &[("suite", 10.0)],
+                json!([case("m::retry", 4.0, "passed", true)]),
+            ),
+        )];
+        let reports = analyze(&gates, &window());
+        assert_eq!(reports[0].flaky.len(), 1);
+        assert_eq!(reports[0].flaky[0].name, "m::retry");
+    }
+
+    #[test]
+    fn slow_share_and_threshold_gate_the_notice() {
+        let gates = vec![gate(
+            "2026-12-14T10:00:00Z",
+            row(
+                "tree-a",
+                1.0,
+                &[("suite", 100.0)],
+                json!([
+                    case("m::hog", 90.0, "passed", false),
+                    case("m::quick", 1.0, "passed", false)
+                ]),
+            ),
+        )];
+        let reports = analyze(&gates, &window());
+        let report = &reports[0];
+        assert_eq!(report.slow[0].name, "m::hog");
+        assert_eq!(report.slow[0].share_percent, 90.0);
+        let open = BTreeSet::new();
+        let thresholds = Thresholds {
+            slow_share_percent: 5.0,
+            notify_flaky: true,
+        };
+        let notices = plan(report, &thresholds, &open);
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].kind, NoticeKind::Slow);
+        assert_eq!(notices[0].object(), "gate-test:demo:m::hog");
+        assert!(notices[0].message().contains("m::hog"));
+        // A stricter threshold earns no notice.
+        let strict = Thresholds {
+            slow_share_percent: 95.0,
+            notify_flaky: false,
+        };
+        assert!(plan(report, &strict, &open).is_empty());
+    }
+
+    #[test]
+    fn open_encargo_never_repeats_and_stale_ones_close() {
+        let gates = vec![gate(
+            "2026-12-14T10:00:00Z",
+            row(
+                "tree-a",
+                1.0,
+                &[("suite", 100.0)],
+                json!([case("m::hog", 90.0, "passed", false)]),
+            ),
+        )];
+        let reports = analyze(&gates, &window());
+        let thresholds = Thresholds::default();
+        let open: BTreeSet<String> = ["gate-test:demo:m::hog".to_string()].into_iter().collect();
+        assert!(plan(&reports[0], &thresholds, &open).is_empty());
+        // The test stops showing up: its object goes stale.
+        let empty: Vec<Gate> = Vec::new();
+        let gone = analyze(&empty, &window());
+        assert_eq!(
+            stale_objects(&gone, &|_| Thresholds::default(), &open),
+            vec!["gate-test:demo:m::hog".to_string()]
+        );
+    }
+
+    #[test]
+    fn project_without_junit_says_sin_dato() {
+        let gates = vec![gate(
+            "2026-12-14T10:00:00Z",
+            json!({
+                "proyecto": "bare",
+                "tree": "t",
+                "sha": "t",
+                "resultado": "rojo",
+                "espera_s": 3.0,
+                "duracion_s": 5,
+                "motivo": "sin-resultados",
+                "sin_dato": "junit declared and not generated",
+            }),
+        )];
+        let reports = analyze(&gates, &window());
+        assert_eq!(reports.len(), 1);
+        assert_eq!(
+            reports[0].no_data.as_deref(),
+            Some("junit declared and not generated")
+        );
+        assert!(plan(&reports[0], &Thresholds::default(), &BTreeSet::new()).is_empty());
+    }
+
+    #[test]
+    fn named_failure_plus_green_full_suite_is_flaky_without_detail() {
+        let red = json!({
+            "proyecto": "demo",
+            "tree": "tree-a",
+            "sha": "tree-a",
+            "resultado": "rojo",
+            "modo": "completa",
+            "etapa": "mergear",
+            "espera_s": 1.0,
+            "duracion_s": 60,
+            "fallos": ["pkg > wobbly"],
+        });
+        let green = json!({
+            "proyecto": "demo",
+            "tree": "tree-a",
+            "sha": "tree-a",
+            "resultado": "ok",
+            "modo": "completa",
+            "etapa": "mergear",
+            "espera_s": 1.0,
+            "duracion_s": 60,
+            "fallos": [],
+        });
+        let gates = vec![
+            gate("2026-12-14T10:00:00Z", red),
+            gate("2026-12-14T12:00:00Z", green),
+        ];
+        let reports = analyze(&gates, &window());
+        assert_eq!(reports[0].flaky.len(), 1);
+        assert_eq!(reports[0].flaky[0].name, "pkg::wobbly");
+        assert_eq!(reports[0].flaky[0].failures, 1);
+        assert!(!reports[0].has_times);
+        assert!(reports[0].no_data.is_none());
+        assert!(reports[0].slow.is_empty());
+        let notices = plan(&reports[0], &Thresholds::default(), &BTreeSet::new());
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].kind, NoticeKind::Flaky);
+    }
+
+    #[test]
+    fn named_failure_without_a_green_full_run_is_not_flaky() {
+        let red = json!({
+            "proyecto": "demo",
+            "tree": "tree-a",
+            "sha": "tree-a",
+            "resultado": "rojo",
+            "modo": "incremental",
+            "etapa": "entrega",
+            "espera_s": 1.0,
+            "duracion_s": 60,
+            "fallos": ["pkg > wobbly"],
+        });
+        let gates = vec![gate("2026-12-14T10:00:00Z", red)];
+        let reports = analyze(&gates, &window());
+        assert!(reports[0].flaky.is_empty());
+        assert!(plan(&reports[0], &Thresholds::default(), &BTreeSet::new()).is_empty());
+    }
+}
