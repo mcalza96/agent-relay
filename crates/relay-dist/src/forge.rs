@@ -67,8 +67,8 @@ pub struct Ultimo {
 
 /// Parses the `releases/latest` body; mirrors `update.descarga_token` errors.
 pub fn ultimo_de(cuerpo: &[u8], releases: &str) -> Result<Ultimo, super::update::Error> {
-    let esperado = super::update::activo_objetivo();
-    let sha_esperado = super::update::sha_objetivo();
+    let esperado = super::update::activo_objetivo()?;
+    let sha_esperado = super::update::sha_objetivo()?;
     let valor: serde_json::Value =
         serde_json::from_slice(cuerpo).map_err(|e| super::update::Error::Release {
             detalle: format!(
@@ -92,7 +92,7 @@ pub fn ultimo_de(cuerpo: &[u8], releases: &str) -> Result<Ultimo, super::update:
             let url = activo.get("url").and_then(|v| v.as_str()).unwrap_or("");
             if nombre == esperado {
                 binario_url = Some(url.to_string());
-            } else if nombre == sha_esperado {
+            } else if nombre == sha_esperado.as_str() {
                 sha_url = Some(url.to_string());
             }
         }
@@ -209,8 +209,14 @@ impl Forge for FakeForge {
         self.descargados
             .borrow_mut()
             .push((releases.to_string(), tag.to_string()));
-        let binario = destino.join(super::update::activo_objetivo());
-        let sha = destino.join(super::update::sha_objetivo());
+        let Ok(objetivo) = super::update::activo_objetivo() else {
+            return Err("sin binario publicado para esta plataforma; sin cambios".to_string());
+        };
+        let Ok(sha_nombre) = super::update::sha_objetivo() else {
+            return Err("sin binario publicado para esta plataforma; sin cambios".to_string());
+        };
+        let binario = destino.join(objetivo);
+        let sha = destino.join(sha_nombre);
         std::fs::write(&binario, &self.descarga_binario)
             .map_err(|e| format!("el doble no escribe: {e}"))?;
         std::fs::write(&sha, &self.descarga_sha)
