@@ -35,6 +35,9 @@ fn manual_listo_is_rejected_and_delivery_path_still_emits() {
     let Ok(dir) = dir else {
         panic!("tempdir");
     };
+    // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
+    // fixture provisions the marker the writer would create on first send.
+    std::fs::create_dir_all(dir.path().join(".relay")).expect("mailbox marker");
     let root = dir.path().to_string_lossy().to_string();
 
     // A dev hand-sending `[listo]` through the native binary is rejected:

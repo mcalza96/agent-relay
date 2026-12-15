@@ -456,10 +456,7 @@ fn ejecutar(args: &[String]) -> Result<(), String> {
     if adoptar.is_some() && repo_arg.is_some() {
         return Err("--adoptar y --repo se excluyen".to_string());
     }
-    let root = match relay_core::inbox::require_inbox_arg(Some(&inbox), USO) {
-        Ok(resuelto) => resuelto,
-        Err(texto) => return Err(texto),
-    };
+    let root = relay_core::inbox::require_inbox_arg(Some(&inbox), USO)?;
     let Some(buzon) = buzon else {
         if adoptar.is_some() || repo_arg.is_some() || reemplazar.is_some() {
             return Err("indica el buzón".to_string());
