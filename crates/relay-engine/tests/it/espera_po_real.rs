@@ -283,3 +283,111 @@ fn intento_viejo_devuelto_no_calla_al_po() {
         "the page names the PR: {detalle}"
     );
 }
+
+/// Drives one pedido from `PrAbierta` through signature and the merge
+/// queue into a red merge verdict: the order stands `Devuelto` on `head`.
+fn rojo_de_merge(base: &mut rusqlite::Connection, pedido: &str, head: &str) {
+    let id = pedido_id(pedido);
+    relay_log::registrar(
+        base,
+        &Evento::Firmada {
+            pedido: id.clone(),
+            head: sha(head),
+            actor: actor(),
+            en: en(),
+            harness: None,
+            sesion: None,
+            nota: None,
+        },
+        "firma-test",
+        None,
+    )
+    .unwrap();
+    relay_log::registrar(
+        base,
+        &Evento::EncoladaMerge {
+            pedido: id.clone(),
+            actor: actor(),
+            en: en(),
+        },
+        "encola-test",
+        None,
+    )
+    .unwrap();
+    relay_log::registrar(
+        base,
+        &Evento::GateTerminado {
+            pedido: id.clone(),
+            head: sha(head),
+            verde: false,
+            actor: actor(),
+            en: en(),
+        },
+        "rojo-merge-test",
+        None,
+    )
+    .unwrap();
+    let proyectado = relay_log::proyeccion::leer(base, &id)
+        .unwrap()
+        .expect("projection exists");
+    assert_eq!(proyectado.estado().fase(), Fase::Devuelto);
+}
+
+/// Re-registers the PR on `head` after the return (the PM moves the branch
+/// onto main and registers the same PR again, same or new head).
+fn reabre_pr(base: &mut rusqlite::Connection, pedido: &str, head: &str) {
+    let id = pedido_id(pedido);
+    relay_log::registrar(
+        base,
+        &Evento::PrAbierta {
+            pedido: id.clone(),
+            pr: relay_core::ids::NumeroPr::nuevo(PR).unwrap(),
+            head: sha(head),
+            actor: actor(),
+            en: en(),
+        },
+        "reabre-test",
+        None,
+    )
+    .unwrap();
+    let proyectado = relay_log::proyeccion::leer(base, &id)
+        .unwrap()
+        .expect("projection exists");
+    assert_eq!(proyectado.estado().fase(), Fase::PrAbierta);
+}
+
+/// ESPERA-PO-TRAS-ROJO (#1817 shape): merge gate red on a head, PR back to
+/// `PrAbierta` on the same head. The turn is the PM's rework — the PO is
+/// never paged.
+#[test]
+fn merge_rojo_mismo_head_es_del_pm_no_del_po() {
+    let tmp = tempfile::tempdir().unwrap();
+    let inbox = tmp.path();
+    let mut db = base(inbox);
+    camina_a_pr_abierta(&mut db, inbox, PEDIDO, HEAD, "r");
+    rojo_de_merge(&mut db, PEDIDO, HEAD);
+    reabre_pr(&mut db, PEDIDO, HEAD);
+    assert_eq!(
+        espera(&db),
+        None,
+        "a same-head return from a red merge gate never pages the PO"
+    );
+}
+
+/// A newer-head `PrAbierta` after the red verdict is new work awaiting
+/// signature: the PO is still paged.
+#[test]
+fn merge_rojo_con_head_nuevo_sigue_al_po() {
+    const NUEVO: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let tmp = tempfile::tempdir().unwrap();
+    let inbox = tmp.path();
+    let mut db = base(inbox);
+    camina_a_pr_abierta(&mut db, inbox, PEDIDO, HEAD, "r");
+    rojo_de_merge(&mut db, PEDIDO, HEAD);
+    reabre_pr(&mut db, PEDIDO, NUEVO);
+    let detalle = espera(&db).expect("a newer head still waits on the PO");
+    assert!(
+        detalle.contains(&format!("PR #{PR}")),
+        "the page names the PR: {detalle}"
+    );
+}
