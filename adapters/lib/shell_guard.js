@@ -661,6 +661,40 @@ function ejecutarRelayLectura(projectDir, args) {
   } catch { return ""; }
 }
 
+// ESCANEO-ACOTADO: the nucleus decides (`relay scan decidir --comando
+// --worktree`), the hook only forwards its verdict — no command list lives
+// here, so every harness enforces the same rule. Only dev worktrees are
+// gated (like `enforceSuiteDev`): PM, PO, and the main checkout pass.
+// Fail-open: a spawn error, a timeout, or any output without a
+// `bloqueado:` line lets the shell command through.
+export function enforceUnboundedScan(root, event, projectDir, ejecutar = null) {
+  if (event?.tool !== "shell" && event?.tool !== "bash") return;
+  if (!devWorktree(projectDir)) return;
+  const command = String(event.input?.command || "");
+  if (!command.trim()) return;
+  const args = ["scan", "decidir", "--comando", command, "--worktree", projectDir || ""];
+  let veredicto = "";
+  try {
+    veredicto = String((ejecutar || ((a) => ejecutarRelayScan(projectDir, a)))(args) || "").trim();
+  } catch { return; }
+  if (!veredicto.startsWith("bloqueado:")) return;
+  const regla = (veredicto.match(/^bloqueado:\s*([^\s(]+)/) || [])[1] || "unbounded-scan";
+  logBloqueo(root, event.sessionID || "unknown", command, regla);
+  throw new Error(veredicto);
+}
+
+function ejecutarRelayScan(projectDir, args) {
+  try {
+    const ancla = fileURLToPath(new URL("../../bin/relay", import.meta.url));
+    const cmd = relayCmdPara(projectDir, ancla, ...args);
+    const res = spawnSync(cmd[0], cmd.slice(1), {
+      encoding: "utf8", timeout: 15000, cwd: projectDir, maxBuffer: 1024 * 1024,
+    });
+    if (res.error) return "";
+    return String(res.stdout || "");
+  } catch { return ""; }
+}
+
 // MAPA-EXPLORACION: el adapter solo reenvía. Clasifica el evento (lectura
 // u edición), llama a `relay mapa racha` —la cuenta vive en el núcleo— y,
 // si devuelve texto, lo adjunta al resultado de la herramienta. Nunca
@@ -772,6 +806,7 @@ export function aplicarReglasCompartidas(root, event, projectDir = "", binario =
   enforceSuiteDev(root, event, dir);
   enforceFilteredTests(root, event, dir);
   enforceStatusSoloStatuspy(root, event);
+  enforceUnboundedScan(root, event, dir);
   enforceServidor(root, event, dir);
   enforceSleep(root, event);
   enforceEsperaVacia(root, event);

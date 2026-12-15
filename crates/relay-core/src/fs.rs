@@ -1,8 +1,11 @@
 //! Portable file primitives (WIN-ARCHIVOS): the single owner of
-//! inter-process file locks, machine temp roots, links and the executable
-//! bit. Portable `std` only (`File::lock` works through `LockFileEx` on
-//! Windows); every `cfg` in the workspace for these four lives here, so no
-//! caller names the OS it runs on.
+//! inter-process file locks, machine temp roots, links, the executable
+//! bit, and home/root spellings. Portable `std` only (`File::lock` works
+//! through `LockFileEx` on Windows); every `cfg` in the workspace for
+//! these four lives here, so no caller names the OS it runs on. Path
+//! spellings below are `cfg`-free string rewrites on purpose: a hook must
+//! recognize `%USERPROFILE%` and `C:\` even when it runs on Unix (tests)
+//! and `~`/`$HOME` when it runs on Windows.
 
 use std::fs::File;
 use std::io;
@@ -149,4 +152,127 @@ pub fn is_executable(path: &Path) -> bool {
     {
         path.is_file()
     }
+}
+
+/// Portable home directory: `HOME`, then `USERPROFILE`, then
+/// `HOMEDRIVE`/`HOMEPATH` (the Windows spellings of the same place).
+/// No `cfg`: every platform reads the same variables, so `~` and `$HOME`
+/// resolve to the same directory on Windows and Unix.
+#[must_use]
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .filter(|h| !h.is_empty())
+                .map(PathBuf::from)
+        })
+        .or_else(|| {
+            let drive = std::env::var_os("HOMEDRIVE");
+            let path = std::env::var_os("HOMEPATH");
+            match (drive, path) {
+                (Some(drive), Some(path)) if !drive.is_empty() && !path.is_empty() => {
+                    let mut home = drive;
+                    home.push(path);
+                    Some(PathBuf::from(home))
+                }
+                _ => None,
+            }
+        })
+}
+
+/// Separators as one spelling: backslashes become slashes, so `C:\Users`
+/// and `C:/Users` compare equal without naming the OS.
+#[must_use]
+pub fn slash_path(text: &str) -> String {
+    text.replace('\\', "/")
+}
+
+/// True for filesystem roots in either spelling: `/`, `\`, and drive
+/// roots like `C:`, `C:\`, `C:/` (drive letter case-insensitive).
+#[must_use]
+pub fn is_filesystem_root(text: &str) -> bool {
+    let path = slash_path(text);
+    if path == "/" {
+        return true;
+    }
+    let bytes = path.as_bytes();
+    if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return true;
+    }
+    bytes.len() == 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/'
+}
+
+/// Tail after a leading home reference (`~`, `~/x`, `$HOME`, `${HOME}`,
+/// `%USERPROFILE%`, with either separator after it): `Some("")` for the
+/// bare root, `None` when the text names no home root (`~other` is another
+/// user's home and stays unresolved). Single quotes stop the `$` forms;
+/// any quoting or escape stops `~` (quotes stop tilde expansion in every
+/// shell); only an escape stops the `%` form (as in `cmd.exe`).
+fn home_tail(text: &str, single_quoted: bool, quoted: bool, escaped: bool) -> Option<&str> {
+    if escaped {
+        return None;
+    }
+    if !quoted {
+        if let Some(tail) = text.strip_prefix('~') {
+            return check_tail(tail);
+        }
+    }
+    if !single_quoted {
+        if let Some(tail) = text
+            .strip_prefix("${HOME}")
+            .or_else(|| text.strip_prefix("$HOME"))
+        {
+            return check_tail(tail);
+        }
+    }
+    let rest = text.strip_prefix('%')?;
+    let end = rest.find('%')?;
+    let (name, tail) = rest.split_at(end);
+    if !name.eq_ignore_ascii_case("USERPROFILE") {
+        return None;
+    }
+    check_tail(&tail[1..])
+}
+
+/// A home-reference tail is empty (the root itself) or starts with a
+/// separator in either spelling; anything else (`~other`, `$HOMEx`) names
+/// something else entirely.
+fn check_tail(tail: &str) -> Option<&str> {
+    if tail.is_empty() || tail.starts_with('/') || tail.starts_with('\\') {
+        Some(tail)
+    } else {
+        None
+    }
+}
+
+/// True when `text` spells a home root without needing its value (`~`,
+/// `$HOME`, `${HOME}`, `%USERPROFILE%`, bare or with a trailing path).
+/// The hook blocks on the spelling alone when the home value is unknown.
+#[must_use]
+pub fn is_home_spelling(text: &str, single_quoted: bool, quoted: bool, escaped: bool) -> bool {
+    home_tail(text, single_quoted, quoted, escaped).is_some()
+}
+
+/// Expands a leading home reference against `home`, returning the joined
+/// path with slashes (`None` when the text names no home root or `home`
+/// is empty: the caller then falls back to [`is_home_spelling`]).
+#[must_use]
+pub fn expand_home_ref(
+    text: &str,
+    home: &str,
+    single_quoted: bool,
+    quoted: bool,
+    escaped: bool,
+) -> Option<String> {
+    let tail = home_tail(text, single_quoted, quoted, escaped)?;
+    let home = slash_path(home.trim_end_matches(['/', '\\']));
+    if home.is_empty() {
+        return None;
+    }
+    if tail.is_empty() {
+        return Some(home);
+    }
+    Some(format!("{home}{}", slash_path(tail)))
 }

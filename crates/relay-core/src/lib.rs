@@ -22,6 +22,7 @@ pub mod reloj;
 pub mod texto;
 pub mod ticket_id;
 pub mod transicion;
+pub mod unbounded_scan;
 
 pub use avisos_tabla::{avisos_de, destinatarios, TABLA};
 pub use capacidad::{Alcance, Capacidad, Rol};
