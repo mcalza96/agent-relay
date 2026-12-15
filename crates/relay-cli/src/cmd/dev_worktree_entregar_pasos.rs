@@ -144,6 +144,55 @@ pub(crate) fn avisar_listo(
         .map_err(|e| format!("delivery without [listo] notice to the PM: {e}"))
 }
 
+/// Best-effort PM notice for a refused delivery (REWORK-BASE-MAIN): the
+/// owning PM learns the rule, the pedido, the commit and the expected
+/// base, so a refusal never ends in the old silent-Caido. A broken
+/// notice only warns on stderr; the refusal stands as returned.
+pub(crate) fn avisar_rechazo(root: &Path, id: &str, commit: &str, motivo: &str) {
+    let entry = relay_engine::lanzamiento::entrada(root, id, &GitCli)
+        .ok()
+        .or_else(|| relay_log::queue_entry_at(root, id).map(|q| q.data));
+    let campo = |k: &str| {
+        entry
+            .as_ref()
+            .and_then(|e| e.get(k))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+    };
+    let ticket = campo("ticket");
+    let ticket = if ticket.is_empty() { id } else { ticket };
+    let pm = Some(campo("pm")).filter(|s| !s.is_empty());
+    let base = campo("base");
+    let base_corta: String = if base.is_empty() {
+        "?".to_string()
+    } else {
+        base.chars().take(12).collect()
+    };
+    let corto: String = commit.chars().take(12).collect();
+    let primera = motivo.lines().next().unwrap_or("").trim();
+    let texto = format!(
+        "[aviso] entrega rechazada: {ticket} pedido {id} commit {corto}: {primera} (base esperada {base_corta})"
+    );
+    let envio = relay_avisos::envio::Envio {
+        clase: "tecnico",
+        remitente: "dev_worktree",
+        texto: &texto,
+        ticket: Some(id),
+        pr: None,
+        pm,
+        objeto: Some(ticket),
+        head: Some(commit),
+        hecho: Some("entrega-rechazada"),
+    };
+    let entorno = relay_engine::avisos_real::EntornoReal {
+        root: root.to_path_buf(),
+        relay: std::env::current_exe().ok(),
+    };
+    if let Err(e) = relay_avisos::envio::enviar(root, &envio, &entorno) {
+        eprintln!("entregar: PM notice for the refused delivery failed ({e}); the refusal stands");
+    }
+}
+
 /// Interrupts the superseded dev's turn: the single `--detener` primitive
 /// (`dev_worktree_descartar::detener`), shared, not duplicated.
 pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String> {
@@ -637,16 +686,17 @@ pub(crate) fn completar(
             return Err("el HEAD cambió durante el gate; repite la entrega".to_string());
         }
         // Propagating form: rc 1 fails with the same text `correr` produced.
-        match relay_git::ancestro(&git, &project, &base, &sha) {
-            Ok(true) => {}
-            Ok(false) => {
+        // REWORK-BASE-MAIN: the same base a rebased head may deliver over
+        // (a rebase onto main stays legitimate up to the write).
+        match delivery::base_holds(&git, &project, &base, &sha) {
+            true => {}
+            false => {
                 return Err(relay_git::Error::Git {
                     args: format!("merge-base --is-ancestor {base} {sha}"),
                     detalle: String::new(),
                 }
                 .to_string())
             }
-            Err(e) => return Err(e.to_string()),
         }
         if let Some(previo) = delivery::prior(root, id, &sha)? {
             return Ok(previo);
