@@ -395,11 +395,17 @@ pub fn atender(payload: &serde_json::Value, path: &str) -> Result<serde_json::Va
                 return Ok(serde_json::json!({"rollback": true}));
             }
             let token = payload.get("token").and_then(serde_json::Value::as_str);
+            let releases = texto("releases");
+            let releases = if releases.is_empty() {
+                RELEASES
+            } else {
+                releases
+            };
             let tag = actualizar(
                 &super::forge_cli::ForgeCli::con_path(path.to_string()),
                 destino,
                 texto("gh"),
-                texto("releases"),
+                releases,
                 token,
                 if texto("api").is_empty() {
                     API
