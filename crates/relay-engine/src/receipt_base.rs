@@ -31,7 +31,7 @@ pub(crate) fn show(root: &Path, id: &str) -> Option<Value> {
 fn injertar_ticket(id: &str, datos: &mut Value) {
     if datos.get("ticket").and_then(Value::as_str).is_none() {
         if let (Some(ticket), Some(mapa)) = (
-            relay_request::recibos::ticket_de_pedido(id),
+            relay_rules::trailer::ticket_de_pedido(id),
             datos.as_object_mut(),
         ) {
             mapa.insert("ticket".to_string(), Value::String(ticket));

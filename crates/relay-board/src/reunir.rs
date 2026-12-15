@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::derivar::{derivar, Entrega, Lanzamiento};
-use crate::filas;
 use relay_core::names::board_state_of;
 
 /// A receipt with its ticket and precomputed `en_main`.
@@ -91,7 +90,7 @@ pub fn ticket_de_datos(id: &str, datos: &serde_json::Value) -> Option<String> {
             return Some(t.to_string());
         }
     }
-    filas::ticket_de_pedido(id)
+    relay_rules::trailer::ticket_de_pedido(id)
 }
 
 /// `(ruta, ticket, celdas, derivado, motivo)` of every stale row.

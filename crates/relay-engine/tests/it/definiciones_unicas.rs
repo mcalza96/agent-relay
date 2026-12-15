@@ -18,6 +18,10 @@ const TABLE: &[(&str, &[&str])] = &[
     ("ruta_relativa", &["relay-engine/src/proyeccion/rutas.rs"]),
     ("repo_registrado", &["relay-engine/src/proyeccion/rutas.rs"]),
     ("linea_activa", &["relay-request/src/lineas.rs"]),
+    // NR-HOMONIMOS-A1: `ticket_de_pedido` lives in `relay-rules/src/trailer.rs`
+    // (the lowest crate both board and request already share); the board and
+    // request copies died here.
+    ("ticket_de_pedido", &["relay-rules/src/trailer.rs"]),
     (
         "depende_declarada",
         &["relay-engine/src/proyeccion/tickets.rs"],
