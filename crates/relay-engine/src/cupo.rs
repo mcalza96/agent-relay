@@ -150,9 +150,6 @@ pub fn presta_libres(tope: usize, total: usize, parte: f64, otros: &[(usize, boo
     tope.saturating_sub(total) as f64 > debido.ceil()
 }
 
-/// Machine-wide floor: free GB on the gestion volume below this refuses.
-pub const DISCO_MIN_GB_DEFAULT: f64 = relay_avisos::disco::DISCO_MIN_GB;
-
 /// Free + inactive memory below this many bytes reads as low.
 const MEMORIA_MIN_BYTES: u64 = 2_000_000_000;
 

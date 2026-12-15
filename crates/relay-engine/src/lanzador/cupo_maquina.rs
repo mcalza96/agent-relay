@@ -5,7 +5,7 @@
 
 use super::vivos::vivos_en;
 use crate::contexto::proyectos_registrados;
-use crate::cupo::{puede_lanzar, DISCO_MIN_GB_DEFAULT};
+use crate::cupo::puede_lanzar;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -211,6 +211,6 @@ pub fn puede(
         &yo_s,
         &espera,
         recursos,
-        DISCO_MIN_GB_DEFAULT,
+        relay_avisos::disco::minimo(),
     )
 }

@@ -143,6 +143,17 @@ pub fn precios_maquina_en(dir: &Path) -> std::collections::HashMap<String, serde
         .collect()
 }
 
+/// Number under `[topes] <clave>` of the machine config in `dir`; `None`
+/// when the file, the table or the key is missing or not a number
+/// (fail-open: the caller keeps its default).
+#[must_use]
+pub fn tope_maquina_en(dir: &Path, clave: &str) -> Option<f64> {
+    let texto = std::fs::read_to_string(dir.join("config.toml")).ok()?;
+    let tabla: toml::Table = texto.parse().ok()?;
+    let v = tabla.get("topes")?.get(clave)?;
+    v.as_float().or_else(|| v.as_integer().map(|n| n as f64))
+}
+
 /// Effective tariff table for `proyecto`: the machine table as base, with
 /// the project's own `[precios]` winning per entry (TARIFAS-UNA-FUENTE).
 /// A project without its own table values entirely off the machine one.
