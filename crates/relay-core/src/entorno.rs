@@ -57,15 +57,16 @@ pub fn pin_no_editor(env: &mut Vec<(String, String)>) {
 
 /// Hermetic environment for every `git` the workspace spawns in production.
 ///
-/// System-wide config stays out (a machine `/etc/gitconfig` must never
-/// change what the motor, gate or launcher read), prompts can never hang a
-/// headless session, replace refs stay off (history must be what it is),
-/// and the server cannot upgrade the protocol into an interactive
-/// credential dance. User identity and credential helpers still apply:
-/// global config stays enabled on purpose, so the PM push keeps working.
+/// Prompts can never hang a headless session, replace refs stay off
+/// (history must be what it is), and the server cannot upgrade the protocol
+/// into an interactive credential dance. System and global config both
+/// stay enabled on purpose: the credential helper usually lives in the
+/// system file (`osxkeychain` in Apple's git, `manager` in Git for
+/// Windows), so dropping it breaks every push of the motor and the PM
+/// (`could not read Username`, 2026-12-15). Hermetic fixtures pin
+/// `GIT_CONFIG_NOSYSTEM` themselves (`testkit::git`).
 /// The single owner: every production `git` spawns through [`entorno_git`].
-pub const GIT_ENV: [(&str, &str); 4] = [
-    ("GIT_CONFIG_NOSYSTEM", "1"),
+pub const GIT_ENV: [(&str, &str); 3] = [
     ("GIT_TERMINAL_PROMPT", "0"),
     ("GIT_NO_REPLACE_OBJECTS", "1"),
     ("GIT_PROTOCOL_FROM_USER", "0"),
@@ -349,10 +350,13 @@ mod tests {
     }
 
     #[test]
-    fn git_env_pins_the_four_hermetic_vars_and_leaves_global_out() {
+    fn git_env_pins_the_hermetic_vars_and_keeps_the_credential_config() {
         let map: HashMap<&str, &str> = GIT_ENV.iter().copied().collect();
-        assert_eq!(map.len(), 4, "one entry per var, no duplicates");
-        assert_eq!(map["GIT_CONFIG_NOSYSTEM"], "1");
+        assert_eq!(map.len(), 3, "one entry per var, no duplicates");
+        assert!(
+            !map.contains_key("GIT_CONFIG_NOSYSTEM"),
+            "the system config holds the credential helper: dropping it breaks the push"
+        );
         assert_eq!(map["GIT_TERMINAL_PROMPT"], "0");
         assert_eq!(map["GIT_NO_REPLACE_OBJECTS"], "1");
         assert_eq!(map["GIT_PROTOCOL_FROM_USER"], "0");
