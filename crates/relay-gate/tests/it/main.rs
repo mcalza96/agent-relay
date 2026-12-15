@@ -35,3 +35,4 @@ mod session_env;
 mod single_binary_layout;
 mod tipos_test;
 mod verdict;
+mod zz_timing;
