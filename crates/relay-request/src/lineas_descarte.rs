@@ -206,7 +206,7 @@ fn candado_en(ruta: PathBuf) -> Result<Guardia, String> {
         }
         en_mano.insert(llave.clone());
     }
-    if let Err(e) = archivo.lock().map_err(|e| e.to_string()) {
+    if let Err(e) = relay_core::fs::acquire(&archivo).map_err(|e| e.to_string()) {
         if let Ok(mut en_mano) = EN_MANO.lock() {
             en_mano.remove(&llave);
         }

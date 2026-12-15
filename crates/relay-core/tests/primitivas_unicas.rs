@@ -423,3 +423,198 @@ fn no_raw_home_env_outside_entorno() {
         violations.join("\n")
     );
 }
+
+/// WIN-ARCHIVOS: raw inter-process file locks live only in
+/// `relay-core::fs` (`acquire`/`try_acquire`/`release` over portable std
+/// locks). Production lines only (`#[cfg(test)]` to end of file): blocking
+/// `.lock()` is untestable here (Mutex shares the name) and stays a
+/// follow-up; `flock`/`fcntl` match no code anymore and guard against
+/// regressions. The exception list only shrinks: each entry names why the
+/// file is not migrated yet.
+#[test]
+fn no_raw_file_lock_outside_fs() {
+    const OWNER: &str = "relay-core/src/fs.rs";
+    const PATTERNS: &[&str] = &[".try_lock(", ".unlock(", "fs4", "FileExt", "flock", "fcntl"];
+    const EXCEPTIONS: &[(&str, &str)] = &[
+        (
+            "relay-cli/src/cmd/despertar.rs",
+            "en vuelo por RUTA-NO-ES-BUZON y ENTORNO-GIT-UNICO; reclamar al entrar a main",
+        ),
+        (
+            "relay-cli/src/cmd/despertar_tokens.rs",
+            "en vuelo por RUTA-NO-ES-BUZON y ENTORNO-GIT-UNICO; reclamar al entrar a main",
+        ),
+        (
+            "relay-cli/src/cmd/skill_al_dia/origen.rs",
+            "en vuelo por RUTA-NO-ES-BUZON y ENTORNO-GIT-UNICO; reclamar al entrar a main",
+        ),
+        (
+            "relay-cli/src/cmd/skill_al_dia/sincronizar.rs",
+            "en vuelo por RUTA-NO-ES-BUZON y ENTORNO-GIT-UNICO; reclamar al entrar a main",
+        ),
+        (
+            "relay-dist/src/snapshot.rs",
+            "en vuelo por ENTORNO-GIT-UNICO (relay-dist prohibido); reclamar al entrar a main",
+        ),
+        (
+            "relay-engine/src/despertar.rs",
+            "usa fs4 portable; fuera del alcance de los 8 archivos del ticket",
+        ),
+        (
+            "relay-engine/src/firmante.rs",
+            "en vuelo por NR-NOMBRES-Y-ESTADO; reclamar al entrar a main",
+        ),
+        (
+            "relay-engine/src/merge_cadena.rs",
+            "fuera del alcance de los 8 archivos del ticket",
+        ),
+        (
+            "relay-gate/src/candados.rs",
+            "fuera del alcance de los 8 archivos del ticket",
+        ),
+        (
+            "relay-gate/src/cola_io.rs",
+            "fuera del alcance de los 8 archivos del ticket",
+        ),
+        (
+            "relay-gate/src/ranuras.rs",
+            "fuera del alcance de los 8 archivos del ticket",
+        ),
+        (
+            "relay-gate/src/tree.rs",
+            "fuera del alcance de los 8 archivos del ticket",
+        ),
+        (
+            "relay-notify/src/mailbox.rs",
+            "fuera del alcance de los 8 archivos del ticket",
+        ),
+    ];
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut violations: Vec<String> = vec![];
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !rel.starts_with("relay-") || !rel.contains("/src/") || rel == OWNER {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        for (i, line) in text.lines().enumerate() {
+            if line.contains("#[cfg(test)]") {
+                break;
+            }
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            for pattern in PATTERNS {
+                if line.contains(pattern) {
+                    match EXCEPTIONS.iter().find(|(f, _)| *f == rel) {
+                        Some(_) => {}
+                        None => violations.push(format!(
+                            "{rel}:{}: raw file lock `{pattern}` outside relay_core::fs",
+                            i + 1
+                        )),
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "take file locks only through relay_core::fs:\n{}",
+        violations.join("\n")
+    );
+}
+
+/// WIN-ARCHIVOS: symlink creation, the executable bit and `/tmp` literals
+/// live only in `relay-core::fs` (`enlazar`, `make_executable`,
+/// `is_executable`, `temp_roots`, `short_temp_dir`, `resolve_alias`).
+/// Portable reads (`symlink_metadata`, `is_symlink`, `read_link`) stay where
+/// they are. Production lines only; the exception list only shrinks.
+#[test]
+fn no_raw_os_files_outside_fs() {
+    const OWNER: &str = "relay-core/src/fs.rs";
+    const PATTERNS: &[&str] = &[
+        "unix::fs::symlink",
+        "os::windows",
+        "PermissionsExt",
+        "from_mode",
+        ".mode()",
+        "\"/tmp",
+    ];
+    const EXCEPTIONS: &[(&str, &str)] = &[
+        (
+            "relay-cli/src/cmd/skill_al_dia/sincronizar.rs",
+            "en vuelo por RUTA-NO-ES-BUZON y ENTORNO-GIT-UNICO; reclamar al entrar a main",
+        ),
+        (
+            "relay-dist/src/build.rs",
+            "en vuelo por ENTORNO-GIT-UNICO (relay-dist prohibido, ya bajo cfg(unix)); reclamar al entrar a main",
+        ),
+        (
+            "relay-dist/src/firma.rs",
+            "en vuelo por ENTORNO-GIT-UNICO (relay-dist prohibido, ya bajo cfg(unix)); reclamar al entrar a main",
+        ),
+        (
+            "relay-dist/src/forge_cli.rs",
+            "en vuelo por ENTORNO-GIT-UNICO (relay-dist prohibido, ya bajo cfg(unix)); reclamar al entrar a main",
+        ),
+        (
+            "relay-dist/src/update.rs",
+            "en vuelo por ENTORNO-GIT-UNICO (relay-dist prohibido, ya bajo cfg(unix)); reclamar al entrar a main",
+        ),
+        (
+            "relay-engine/src/recursos.rs",
+            "en vuelo por ENTORNO-GIT-UNICO; reclamar al entrar a main",
+        ),
+    ];
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut violations: Vec<String> = vec![];
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !rel.starts_with("relay-") || !rel.contains("/src/") || rel == OWNER {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        for (i, line) in text.lines().enumerate() {
+            if line.contains("#[cfg(test)]") {
+                break;
+            }
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            for pattern in PATTERNS {
+                if line.contains(pattern) {
+                    match EXCEPTIONS.iter().find(|(f, _)| *f == rel) {
+                        Some(_) => {}
+                        None => violations.push(format!(
+                            "{rel}:{}: raw OS file surface `{pattern}` outside relay_core::fs",
+                            i + 1
+                        )),
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "route symlinks, exec bit and /tmp through relay_core::fs:\n{}",
+        violations.join("\n")
+    );
+}

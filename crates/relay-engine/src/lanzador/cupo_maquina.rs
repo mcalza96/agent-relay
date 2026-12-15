@@ -134,7 +134,7 @@ fn real(p: &Path) -> PathBuf {
 
 fn temporal(ruta: &str) -> bool {
     let r = real(Path::new(ruta));
-    [std::env::temp_dir(), PathBuf::from("/tmp")]
+    relay_core::fs::temp_roots()
         .iter()
         .map(|t| real(t))
         .any(|t| r.starts_with(t))

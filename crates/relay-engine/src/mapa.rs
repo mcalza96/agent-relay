@@ -574,7 +574,7 @@ fn correr_preparar(
         .write(true)
         .open(dir.join(&candado))
     {
-        Ok(f) => match f.try_lock() {
+        Ok(f) => match relay_core::fs::try_acquire(&f) {
             Ok(()) => Some(f),
             Err(_) => return Vec::new(),
         },

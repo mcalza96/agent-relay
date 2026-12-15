@@ -114,11 +114,7 @@ fn escribir_shim(dir: &Path, programa: &str, texto: &str) -> std::io::Result<()>
     }
     let tmp = dir.join(format!(".{programa}.{}", std::process::id()));
     std::fs::write(&tmp, texto)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
-    }
+    relay_core::fs::make_executable(&tmp)?;
     std::fs::rename(&tmp, &ruta)
 }
 

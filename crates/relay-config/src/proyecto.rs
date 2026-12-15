@@ -1133,21 +1133,10 @@ fn expand_home(valor: &str) -> String {
     }
 }
 
-#[cfg(unix)]
-fn is_executable(camino: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    camino.is_file() && std::fs::metadata(camino).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-fn is_executable(camino: &Path) -> bool {
-    camino.is_file()
-}
-
 /// Whether `programa` is runnable from PATH (the `requires` gate).
 fn on_path(programa: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path).any(|dir| is_executable(&dir.join(programa)))
+        std::env::split_paths(&path).any(|dir| relay_core::fs::is_executable(&dir.join(programa)))
     })
 }
 
