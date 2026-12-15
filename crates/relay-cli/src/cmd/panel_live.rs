@@ -688,9 +688,7 @@ struct Pulse {
 /// with a documented source (see the `[precios]` comments), identical
 /// across projects.
 fn precios_para(gestion: &Path, repo: Option<&Path>, home: &Path) -> Value {
-    let base = std::env::var_os("AGENT_RELAY_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".agent-relay"));
+    let base = relay_core::entorno::agent_relay_dir().unwrap_or_else(|| home.join(".agent-relay"));
     let mut tabla = relay_config::precios_maquina_en(&base);
     for proyecto in repo.into_iter().chain(std::iter::once(gestion)) {
         tabla.extend(relay_engine::avisos_real::config_de(proyecto).precios);
@@ -1727,9 +1725,7 @@ fn home() -> PathBuf {
 
 /// Registered projects (`~/.agent-relay/proyectos.toml`) as pulses.
 fn projects(home: &Path) -> Vec<Pulse> {
-    let base = std::env::var_os("AGENT_RELAY_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".agent-relay"));
+    let base = relay_core::entorno::agent_relay_dir().unwrap_or_else(|| home.join(".agent-relay"));
     let registry =
         relay_config::registro::leer_registro(&base.join("proyectos.toml")).unwrap_or_default();
     registry
@@ -1815,9 +1811,8 @@ pub fn run(args: &[String]) -> i32 {
         let mut f = view.refresh(&clock);
         // METRICAS-LINEA: the one panel row — the `trabajo` station with
         // the most hours in the last 24 h. Nothing more.
-        let base = std::env::var_os("AGENT_RELAY_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".agent-relay"));
+        let base =
+            relay_core::entorno::agent_relay_dir().unwrap_or_else(|| home.join(".agent-relay"));
         let linea24 = relay_observe::metricas::linea::top_trabajo_24h(
             &base,
             relay_core::entorno::epoch_now() as i64,
