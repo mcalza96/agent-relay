@@ -311,7 +311,7 @@ fn store(project: &Path, tree: &Path, keys: &[String]) -> Option<(PathBuf, PathB
 /// Whether `unit` ran a build script: its `fingerprint/` carries the run
 /// unit's marker (`run-build-script-*`). Only units cargo would trust need
 /// sanitizing; a unit without fingerprints rebuilds on its own.
-fn es_unidad_build(unit: &Path) -> bool {
+fn is_build_unit(unit: &Path) -> bool {
     let Ok(entradas) = std::fs::read_dir(unit.join("fingerprint")) else {
         return false;
     };
@@ -322,7 +322,7 @@ fn es_unidad_build(unit: &Path) -> bool {
 }
 
 /// Removes `path` (file or dir), returning it on success for the caller's log.
-fn quitar(path: &Path) -> Option<PathBuf> {
+fn remove_any(path: &Path) -> Option<PathBuf> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     let ok = if meta.file_type().is_dir() {
         std::fs::remove_dir_all(path).is_ok()
@@ -337,7 +337,7 @@ fn quitar(path: &Path) -> Option<PathBuf> {
 /// drop the run's `out/` and every fingerprint file of that package, so the
 /// script re-runs and its dependents recompile. rlibs and script-less
 /// packages stay warm.
-fn sanear_nuevo(build: &Path, removed: &mut Vec<PathBuf>) {
+fn sanitize_new_layout(build: &Path, removed: &mut Vec<PathBuf>) {
     let Ok(paquetes) = std::fs::read_dir(build) else {
         return;
     };
@@ -354,14 +354,14 @@ fn sanear_nuevo(build: &Path, removed: &mut Vec<PathBuf>) {
             .map(|e| e.path())
             .filter(|p| p.is_dir())
             .collect();
-        if !unidades.iter().any(es_unidad_build) {
+        if !unidades.iter().any(|u| is_build_unit(u)) {
             continue;
         }
         for unidad in &unidades {
-            if es_unidad_build(unidad) {
+            if is_build_unit(unidad) {
                 let salida = unidad.join("out");
                 if salida.exists() {
-                    removed.extend(quitar(&salida));
+                    removed.extend(remove_any(&salida));
                 }
             }
             let huellas = unidad.join("fingerprint");
@@ -370,7 +370,7 @@ fn sanear_nuevo(build: &Path, removed: &mut Vec<PathBuf>) {
             };
             for f in ficheros.flatten() {
                 if f.path().is_file() {
-                    removed.extend(quitar(&f.path()));
+                    removed.extend(remove_any(&f.path()));
                 }
             }
         }
@@ -379,7 +379,7 @@ fn sanear_nuevo(build: &Path, removed: &mut Vec<PathBuf>) {
 
 /// Current (`<pkg>/<unit>/fingerprint`) or legacy (flat `build/<pkg>-<hash>`
 /// plus `<profile>/.fingerprint`) cargo layout under `build`.
-fn es_nuevo(build: &Path) -> bool {
+fn is_new_layout(build: &Path) -> bool {
     let Ok(paquetes) = std::fs::read_dir(build) else {
         return false;
     };
@@ -397,9 +397,9 @@ fn es_nuevo(build: &Path) -> bool {
 /// Legacy fallback: the whole `<profile>/build` goes (outputs and run
 /// fingerprints together), plus the build-script fingerprint files under
 /// `<profile>/.fingerprint`. Dependents rebuild from the surviving rlibs.
-fn sanear_viejo(profile: &Path, build: &Path, removed: &mut Vec<PathBuf>) {
+fn sanitize_legacy_layout(profile: &Path, build: &Path, removed: &mut Vec<PathBuf>) {
     if build.is_dir() {
-        removed.extend(quitar(build));
+        removed.extend(remove_any(build));
     }
     let Ok(unidades) = std::fs::read_dir(profile.join(".fingerprint")) else {
         return;
@@ -415,7 +415,7 @@ fn sanear_viejo(profile: &Path, build: &Path, removed: &mut Vec<PathBuf>) {
                 || nombre.starts_with("run-")
                 || nombre.starts_with("run_")
             {
-                removed.extend(quitar(&f.path()));
+                removed.extend(remove_any(&f.path()));
             }
         }
     }
@@ -447,10 +447,10 @@ pub fn sanitize_recycled_target(target: &Path) -> Vec<PathBuf> {
             continue;
         }
         let build = perfil.join("build");
-        if es_nuevo(&build) {
-            sanear_nuevo(&build, &mut removed);
+        if is_new_layout(&build) {
+            sanitize_new_layout(&build, &mut removed);
         } else {
-            sanear_viejo(&perfil, &build, &mut removed);
+            sanitize_legacy_layout(&perfil, &build, &mut removed);
         }
     }
     removed
