@@ -736,13 +736,29 @@ mod pruebas {
         (base, skill, inbox, seed)
     }
 
+    /// Isolated skill env: an empty machine registry (no real projects, no
+    /// self-hosted mode, no merge locks) and no real processes under the
+    /// suite. Everything is restored afterwards.
     #[cfg(unix)]
-    fn with_suite_env(f: impl FnOnce()) {
-        let previo = std::env::var(SUITE_ENV).ok();
+    fn with_isolated_skill_env(f: impl FnOnce()) {
+        let prev_dir = std::env::var_os("AGENT_RELAY_DIR");
+        let prev_self = std::env::var_os("SCRUM_SELF_HOSTED");
+        let prev_suite = std::env::var(SUITE_ENV).ok();
+        let sandbox = tempfile::tempdir().unwrap();
+        std::env::set_var("AGENT_RELAY_DIR", sandbox.path());
+        std::env::remove_var("SCRUM_SELF_HOSTED");
         std::env::set_var(SUITE_ENV, "1");
         f();
-        match previo {
-            Some(valor) => std::env::set_var(SUITE_ENV, valor),
+        match prev_dir {
+            Some(v) => std::env::set_var("AGENT_RELAY_DIR", v),
+            None => std::env::remove_var("AGENT_RELAY_DIR"),
+        }
+        match prev_self {
+            Some(v) => std::env::set_var("SCRUM_SELF_HOSTED", v),
+            None => std::env::remove_var("SCRUM_SELF_HOSTED"),
+        }
+        match prev_suite {
+            Some(v) => std::env::set_var(SUITE_ENV, v),
             None => std::env::remove_var(SUITE_ENV),
         }
     }
@@ -759,7 +775,7 @@ mod pruebas {
         assert_eq!(antes, remoto, "the clone lands on the first push");
         let ultimo = git(&seed, &["rev-parse", "main"]).unwrap();
         assert_ne!(antes, ultimo, "the checkout starts behind");
-        with_suite_env(|| {
+        with_isolated_skill_env(|| {
             assert_eq!(run_background_in(&skill, &inbox), 0);
         });
         assert_eq!(
@@ -809,7 +825,7 @@ mod pruebas {
         let skill = dir.path().join("skill").to_string_lossy().into_owned();
         let inbox = dir.path().join("inbox");
         std::fs::create_dir_all(Path::new(&skill).join(".git")).unwrap();
-        with_suite_env(|| {
+        with_isolated_skill_env(|| {
             assert_eq!(
                 schedule_detached_advance_in(&skill, &inbox),
                 "avance de la skill en fondo"
