@@ -941,8 +941,8 @@ pub(crate) fn ejecutar_una(
                 }
             }
             // Wake the queue first (PASO-ANTES-DE-AVISAR): the per-test
-            // notice pass below runs git per flaky test and can take many
-            // minutes; the next gate must not wait for it.
+            // notice pass below resolves git touches for the failing tests;
+            // the next gate must not wait for it.
             if let Some(relay) = relay {
                 relay_engine::merge_encolar::despertar_drenador(gestion, relay);
             }
@@ -963,7 +963,7 @@ pub(crate) fn ejecutar_una(
     };
     let salida = cerrar(gestion, &fila, &estado, &detalle, inicio_ts, relay, tool);
     // Wake the queue first (PASO-ANTES-DE-AVISAR): the per-test notice pass
-    // below runs git per flaky test and can take many minutes; the next gate
+    // below resolves git touches for the failing tests; the next gate
     // must not wait for it.
     if let Some(relay) = relay {
         relay_engine::merge_encolar::despertar_drenador(gestion, relay);
