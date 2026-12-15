@@ -1019,15 +1019,35 @@ pub(crate) fn avisar_fila(
     aviso_linea(gestion, &root, fila, estado, &causa)
 }
 
-/// The delivery goes back to `lanzado` after a non-green gate; a foreign or
-/// already materialized receipt is not this gate's business.
-///
-/// RECIBO-STUB-GATE: this went through the receipt writer merge
-/// (`recibo_escritor::actualizar`), never a raw stub to the projector:
-/// the stub replaced the whole receipt row (launch identity included) and
-/// left an orphan `.json.claim`. The merge keeps branch/directory/base/
-/// project and writes back to the live `.delivery`.
+/// Whether the gate owns the write-back of `id` to `lanzado` after a
+/// non-green verdict. A `Caido` receipt (`sin_entrega`: the dev died
+/// without delivering) never goes back this way: its return to work is
+/// the retry chain (`Reintentado`, a new attempt owned by the relaunch),
+/// never a direct write over the dead attempt. The projection keeps
+/// refusing that resurrection fail-closed, so the gate stays silent
+/// instead of attempting it (COMPROMISO-SIN-SALIDA: G-3881 refused
+/// `sin_entrega → lanzado`).
+fn write_back_lanzado(status: Option<&str>) -> bool {
+    !matches!(
+        status.map(relay_log::consultas::normalizar),
+        Some("sin_entrega")
+    )
+}
+
+/// The delivery goes back to `lanzado` after a non-green gate; a foreign,
+/// already materialized, or `Caido` receipt is not this gate's business.
 fn best_effort_lanzado(root: &Path, id: &str) {
+    let estado = relay_log::receipt_at(root, id)
+        .and_then(|r| r.get("status").and_then(Value::as_str).map(str::to_string));
+    if !write_back_lanzado(estado.as_deref()) {
+        return;
+    }
+    // RECIBO-STUB-GATE: this goes through the receipt writer merge
+    // (`recibo_escritor::actualizar`), never a raw stub to the projector:
+    // the stub replaced the whole receipt row (launch identity included)
+    // and left an orphan `.json.claim`. The merge keeps
+    // branch/directory/base/project and writes back to the live
+    // `.delivery`.
     let cambio = relay_request::recibo_escritor::Cambio {
         a: Some("lanzado".to_string()),
         ..Default::default()
@@ -1752,5 +1772,34 @@ mod tests {
             None,
             "a read failure runs the chain"
         );
+    }
+
+    #[test]
+    fn only_a_live_delivery_goes_back_to_lanzado() {
+        // The retry chain owns a `Caido` receipt: `Reintentado` (a new
+        // attempt), never a direct write-back over the dead attempt.
+        assert!(!write_back_lanzado(Some("sin_entrega")));
+        for estado in [None, Some("en_gate"), Some("encolado"), Some("lanzado")] {
+            assert!(write_back_lanzado(estado), "{estado:?} still writes back");
+        }
+    }
+
+    #[test]
+    fn a_caido_receipt_is_not_the_gate_write_back_business() {
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+        let id = "EJ-9--PM-x--9";
+        let caido = json!({"id": id, "status": "sin_entrega", "branch": "dev/x"});
+        std::fs::write(
+            root.join(".lanzar").join(format!("{id}.delivery")),
+            caido.to_string(),
+        )
+        .unwrap();
+        best_effort_lanzado(root, id);
+        let tras =
+            std::fs::read_to_string(root.join(".lanzar").join(format!("{id}.delivery"))).unwrap();
+        assert_eq!(tras, caido.to_string(), "a Caido receipt never resurrects");
     }
 }

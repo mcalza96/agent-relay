@@ -168,7 +168,9 @@ fn grupo_copia_de(inbox: &Path, de: &str, id: &str) -> Vec<(String, String)> {
 }
 
 /// After a delivery, close the answered `[encargo]` and open the obligation
-/// of a new one (`relay_avisos::compromiso::abre`). An obligation opens
+/// of a new one (`relay_avisos::compromiso::abre`). A row sent by a system
+/// sender never closes by answer (it takes no reply): the delivery still
+/// lands, and the row waits for its event. An obligation opens
 /// only when the sender has a mailbox a reply can be written to
 /// (`tiene_buzon_posible`): without one nobody could close it
 /// (RESPONDER-REMITENTE-SIN-SESION).
@@ -189,23 +191,44 @@ pub fn registrar(
     }
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
     if let Some(id) = e.re {
-        let cierre = format!("respuesta {} en {to}", result.id);
-        relay_log::compromiso::responder(&base, req.sender, id, &cierre, req.when)
-            .map_err(|e| e.to_string())?;
-        // La respuesta que cita la copia cierra el original y viceversa:
-        // el grupo enlazado por `(orig <buzon> <M-NNN>)` cierra junto. El
-        // cierre principal sigue siendo por (remitente, id).
-        for (b, i) in grupo_copia_de(inbox, req.sender, id) {
-            if b.as_str() == req.sender && i.as_str() == id {
-                continue;
-            }
-            let cierre_grupo = format!("respuesta {} en {to} (grupo {id})", result.id);
-            relay_log::compromiso::responder(&base, &b, &i, &cierre_grupo, req.when)
-                .map_err(|e| e.to_string())?;
+        // A system sender takes no reply (its `inbox send` is refused),
+        // so `--re` citing its row never closes it: the message is still
+        // delivered, and the commitment waits for its event
+        // (COMPROMISO-SIN-SALIDA). Only a person-sent row closes by answer.
+        let de_sistema = relay_log::compromiso::obtener(&base, req.sender, id)
+            .map_err(|e| e.to_string())?
+            .is_some_and(|fila| relay_avisos::ruteo::es_sistema(&fila.de));
+        if !de_sistema {
+            responder_grupo(inbox, &base, to, req, result, id)?;
         }
     }
     if abre {
         relay_log::compromiso::abrir(&base, to, &result.id, req.sender, req.when, objeto)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Close the answered row and its linked copies (`orig <buzon> <M-NNN>`
+/// group, M-2924): the answer citing the copy closes the original and
+/// vice versa. The main close is still by (sender, id).
+fn responder_grupo(
+    inbox: &Path,
+    base: &rusqlite::Connection,
+    to: &str,
+    req: &SendRequest<'_>,
+    result: &SendResult,
+    id: &str,
+) -> Result<(), String> {
+    let cierre = format!("respuesta {} en {to}", result.id);
+    relay_log::compromiso::responder(base, req.sender, id, &cierre, req.when)
+        .map_err(|e| e.to_string())?;
+    for (b, i) in grupo_copia_de(inbox, req.sender, id) {
+        if b.as_str() == req.sender && i.as_str() == id {
+            continue;
+        }
+        let cierre_grupo = format!("respuesta {} en {to} (grupo {id})", result.id);
+        relay_log::compromiso::responder(base, &b, &i, &cierre_grupo, req.when)
             .map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -318,5 +341,59 @@ mod pruebas {
             None,
             "a non-dev destination never closes"
         );
+    }
+
+    fn respuesta_a(re: &str) -> (relay_notify::mailbox::SendRequest<'_>, super::Encargo<'_>) {
+        (
+            relay_notify::mailbox::SendRequest {
+                sender: "PM-x",
+                text: "[respuesta] listo",
+                when: CUANDO,
+                ticket: "",
+                event: None,
+            },
+            super::Encargo {
+                re: Some(re),
+                objeto: None,
+            },
+        )
+    }
+
+    fn resultado() -> relay_notify::mailbox::SendResult {
+        relay_notify::mailbox::SendResult {
+            id: "M-50".to_string(),
+            duplicated: false,
+        }
+    }
+
+    #[test]
+    fn re_citing_a_system_row_never_closes_it() {
+        // M-18433: `gate-cola` takes no reply, so answering its row to a
+        // third party delivers the message but leaves the commitment for
+        // its event (the green gate verdict).
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let inbox = tmp.path();
+        let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db connects");
+        relay_log::compromiso::abrir(
+            &base,
+            "PM-x",
+            "M-9",
+            "gate-cola",
+            CUANDO,
+            Some("gate-test:demo:m::wobbly"),
+        )
+        .expect("open");
+        let (req, e) = respuesta_a("M-9");
+        super::registrar(inbox, "PO", &req, &resultado(), &e).expect("register");
+        assert!(abierta(inbox, "M-9"), "a reply closed the system row");
+    }
+
+    #[test]
+    fn re_citing_a_person_row_still_closes_it() {
+        let tmp = mundo("claude", "M-1");
+        let inbox = tmp.path();
+        let (req, e) = respuesta_a("M-1");
+        super::registrar(inbox, "PO", &req, &resultado(), &e).expect("register");
+        assert!(!abierta(inbox, "M-1"), "a reply left the person row open");
     }
 }

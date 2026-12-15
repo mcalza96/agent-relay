@@ -749,6 +749,116 @@ fn a_red_obligation_without_movement_stays_open() {
     assert_eq!(abiertos(&db).expect("rows").len(), 1, "still owed");
 }
 
+/// One gate run of project `demo` with this verdict on `m::wobbly`,
+/// through the live path: a `gate.finished` event like the gate writer
+/// records.
+fn gate_run(base: &mut Connection, tree: &str, resultado: &str, estado_test: &str) {
+    relay_log::gate::registrar(
+        base,
+        &json!({
+            "inicio": "2026-12-12T00:00:00Z",
+            "proyecto": "demo",
+            "tree": tree,
+            "sha": tree,
+            "etapa": "mergear",
+            "resultado": resultado,
+            "pruebas": [{"id": "m::wobbly", "seconds": 1.0, "status": estado_test, "flaky": false}],
+            "fallos": [],
+        }),
+    )
+    .expect("gate row");
+}
+
+/// COMPROMISO-SIN-SALIDA (M-18433): `gate-cola` opens a flaky-test
+/// `[encargo]` with `--objeto gate-test:…`; no reply can ever close it
+/// (`inbox send --to gate-cola` is refused), so the green gate verdict
+/// after the watermark must.
+#[test]
+fn a_green_gate_verdict_ends_the_system_gate_test_commitment() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut db = base(tmp.path());
+    abrir(
+        &db,
+        "PM-x",
+        "M-1",
+        "gate-cola",
+        TS,
+        Some("gate-test:demo:m::wobbly"),
+    )
+    .expect("open");
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-1")).expect("q"),
+        Movimiento::Quieto,
+        "no gate word yet"
+    );
+    gate_run(&mut db, "tree-b", "ok", "passed");
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-1")).expect("q"),
+        Movimiento::Hecho("test m::wobbly verde en el gate (tree-b)".to_string())
+    );
+    sin_escrito(&db);
+}
+
+/// A full-suite green run without per-test detail implies the test passed
+/// and ends the commitment too.
+#[test]
+fn a_full_suite_green_run_without_test_detail_ends_it_too() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut db = base(tmp.path());
+    abrir(
+        &db,
+        "PM-x",
+        "M-1",
+        "gate-cola",
+        TS,
+        Some("gate-test:demo:m::wobbly"),
+    )
+    .expect("open");
+    relay_log::gate::registrar(
+        &mut db,
+        &json!({
+            "inicio": "2026-12-12T00:00:00Z",
+            "proyecto": "demo",
+            "tree": "tree-d",
+            "sha": "tree-d",
+            "etapa": "mergear",
+            "resultado": "ok",
+            "fallos": [],
+        }),
+    )
+    .expect("gate row");
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-1")).expect("q"),
+        Movimiento::Hecho("test m::wobbly verde en el gate (tree-d)".to_string())
+    );
+    sin_escrito(&db);
+}
+
+/// A later gate failure keeps the commitment open: only the latest
+/// verdict after the watermark closes.
+#[test]
+fn a_later_gate_failure_keeps_the_gate_test_commitment_open() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut db = base(tmp.path());
+    abrir(
+        &db,
+        "PM-x",
+        "M-1",
+        "gate-cola",
+        TS,
+        Some("gate-test:demo:m::wobbly"),
+    )
+    .expect("open");
+    gate_run(&mut db, "tree-b", "ok", "passed");
+    gate_run(&mut db, "tree-c", "rojo", "failed");
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-1")).expect("q"),
+        Movimiento::Quieto,
+        "the latest verdict is red"
+    );
+    sin_escrito(&db);
+}
+
 /// A superseded request owes its PR while the relaunch is in flight, and
 /// stops owing it once the relaunch chain ends (12-12: #1618 replaced by
 /// #1642, merged, kept escalating to the owner).

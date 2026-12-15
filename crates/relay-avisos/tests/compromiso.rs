@@ -546,6 +546,105 @@ fn a_system_reminder_names_the_fact_and_the_blocker_path() {
 }
 
 #[test]
+fn a_system_question_names_the_event_never_the_refused_reply() {
+    // M-18433: the Stop hook rendered `inbox send --to gate-cola --re
+    // M-18433` for a `gate-test:` row, which `inbox send` refuses (system
+    // senders never receive). The reminder points at the event that closes
+    // it — the green gate run — and at the PO blocker path instead.
+    let fila = |objeto: Option<&str>| relay_log::compromiso::Encargo {
+        para: "PM-x".to_string(),
+        id: "M-9".to_string(),
+        de: "gate-cola".to_string(),
+        abierta_ts: ABIERTA.to_string(),
+        objeto: objeto.map(str::to_string),
+        desde: 0,
+        head: None,
+        progreso_ts: None,
+        empujes: 0,
+        hechos: None,
+        huella: None,
+        huella_n: 0,
+        huella_ts: None,
+        raiz: None,
+    };
+    for objeto in [Some("gate-test:demo:m::wobbly"), None] {
+        let texto = recordatorio(&fila(objeto), "inbox", "claude");
+        assert!(!texto.contains("--to gate-cola"), "{texto}");
+        assert!(!texto.contains("[respuesta]"), "{texto}");
+        assert!(texto.contains("[bloqueo]"), "{texto}");
+        assert!(texto.contains("--to claude"), "{texto}");
+        assert!(texto.contains("--re M-9"), "{texto}");
+    }
+    let texto = recordatorio(&fila(Some("gate-test:demo:m::wobbly")), "inbox", "claude");
+    assert!(texto.contains("gate"), "{texto}");
+    assert!(
+        texto.contains("--objeto gate-test:demo:m::wobbly"),
+        "{texto}"
+    );
+}
+
+#[test]
+fn the_pass_closes_a_green_gate_test_commitment_without_a_message() {
+    // M-18433 end to end: the drain pass closes the system `gate-test:`
+    // row on the green verdict and sends nobody anything — no reply, no
+    // reminder.
+    use serde_json::json;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::compromiso::abrir(
+        &base,
+        "PM-x",
+        "M-9",
+        "gate-cola",
+        ABIERTA,
+        Some("gate-test:demo:m::wobbly"),
+    )
+    .expect("open");
+    relay_log::gate::registrar(
+        &mut base,
+        &json!({
+            "inicio": "2026-12-12T00:00:00Z",
+            "proyecto": "demo",
+            "tree": "tree-b",
+            "sha": "tree-b",
+            "etapa": "mergear",
+            "resultado": "ok",
+            "pruebas": [{"id": "m::wobbly", "seconds": 1.0, "status": "passed", "flaky": false}],
+            "fallos": [],
+        }),
+    )
+    .expect("gate row");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    let reporte = pasar(
+        &base,
+        inbox,
+        t0 + 3 * PLAZO_SECS,
+        &Tecnica::default(),
+        &|_: &str| false,
+    )
+    .expect("pass");
+    assert!(
+        relay_log::compromiso::abiertos(&base)
+            .expect("rows")
+            .is_empty(),
+        "the green verdict closed it"
+    );
+    assert!(
+        reporte
+            .lineas
+            .iter()
+            .any(|l| l.contains("verde en el gate")),
+        "{:?}",
+        reporte.lineas
+    );
+    assert!(
+        textos(inbox, "PM-x").is_empty(),
+        "no reply asked, no message sent"
+    );
+}
+
+#[test]
 fn the_pass_lines_name_the_mailbox_to_wake() {
     use relay_avisos::{terminados, trabados};
     assert_eq!(

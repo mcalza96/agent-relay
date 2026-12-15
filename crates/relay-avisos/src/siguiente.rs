@@ -688,6 +688,26 @@ pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
             de = e.de,
             ts = e.abierta_ts,
         ),
+        // A question from a system sender: `inbox send --to {de}` is
+        // refused (system senders never receive), so the action never
+        // names it. The commitment closes on the event its object names
+        // (the green gate run for a `gate-test:` one); blockers go to the
+        // PO as `[bloqueo]` citing the id.
+        Accion::Question if es_sistema(&e.de) => {
+            let evento = match e.objeto.as_deref() {
+                Some(objeto) => format!("el gate registre su hecho (--objeto {objeto})"),
+                None => "su hecho quede registrado".to_string(),
+            };
+            format!(
+                "[encargo] {id} de {de} sigue abierto desde {ts}. No se cierra respondiendo: \
+                 {de} es un remitente de sistema y no recibe mensajes. Se cierra solo cuando \
+                 {evento}. Si te traba, avisa al PO: {bloqueo}. El ack no lo cierra; escribirlo \
+                 en tu turno tampoco.",
+                id = e.id,
+                de = e.de,
+                ts = e.abierta_ts,
+            )
+        }
         Accion::PrOwed | Accion::Question => format!(
             "[encargo] {id} de {de} sigue abierto desde {ts}. Hazlo y responde, o di qué te \
              traba: `relay inbox send {inbox} --to {de} --from {para} --re {id} \"[respuesta] ...\"` \
