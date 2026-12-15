@@ -11,9 +11,6 @@ use std::path::{Path, PathBuf};
 
 /// Newest `closed` rows kept live per STATUS (`archive.KEEP_CLOSED`).
 pub const KEEP_CLOSED: usize = 5;
-/// Mail older than this (hours) leaves the live mailbox (`INBOX_HOURS`).
-pub const INBOX_HOURS: f64 = 48.0;
-
 /// A live STATUS table with its header index and column map.
 pub struct Tabla {
     /// Line index of the header row.

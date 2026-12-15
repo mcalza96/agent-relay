@@ -9,9 +9,6 @@
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// Where the model writes its verdict.
-pub const SALIDA: &str = ".caza";
-
 /// Red words of a gate row.
 pub const ROJOS: &[&str] = &[
     "rojo",

@@ -1,8 +1,8 @@
 //! Atomic STATUS writes: directory lock, re-read, temp file, rename.
 //!
 //! Ports `board/status.py::_escribir_atomico`, `_escribir_celdas`,
-//! `_escribir_celda`, `_escribir_columna`, `_escribir_depende` and
-//! `archivar_filas`. One `antes` and one rename per file: foreign rows copy
+//! `_escribir_celda`, `_escribir_columna` and `_escribir_depende`.
+//! One `antes` and one rename per file: foreign rows copy
 //! untouched and any concurrent move is found under the lock.
 
 use std::os::unix::fs::PermissionsExt;
@@ -207,11 +207,4 @@ pub fn escribir_columna(
     // Rebuild keeping the exact paddings outside the cell.
     nuevas[idx[0]] = format!("{}{}{}", &orig[..ini + izq], valor, &orig[fin - der..]);
     escribir_atomico(ruta, &antes, &nuevas)
-}
-
-/// Replace a STATUS with the same lock as `marcar`/`alta` (PODA-LANZAR).
-pub fn archivar_filas(ruta: &Path, lineas: &[String]) -> Result<(), EscribirError> {
-    let antes = std::fs::read_to_string(ruta)
-        .map_err(|_| EscribirError::Error(ruta.display().to_string()))?;
-    escribir_atomico(ruta, &antes, lineas)
 }

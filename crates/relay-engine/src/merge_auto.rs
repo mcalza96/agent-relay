@@ -162,16 +162,6 @@ impl NoEncolado {
             ),
         }
     }
-
-    /// Both faces of "no hay PR registrada": nothing queued for this PR, so
-    /// the caller must exit non-zero (the signature itself stays saved).
-    #[must_use]
-    pub fn es_sin_registro(&self) -> bool {
-        matches!(
-            self,
-            NoEncolado::SinPr { .. } | NoEncolado::SinPedidos { .. }
-        )
-    }
 }
 
 /// What the automatic merge decided: it queues (`Procede`) or it says
