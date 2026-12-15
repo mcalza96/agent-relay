@@ -117,7 +117,7 @@
     },
     "FirmaCfg": {
       "additionalProperties": false,
-      "description": "`[firma]`: protected zones whose diffs still need the technical signature.\n\nA PR whose diff touches none of these globs merges with the PM's\n`revisar ok` plus a green gate, without `aprobar:tecnica`. Globs come\nfrom config, never from hard-coded paths. A missing or empty `zonas`\nfails closed: every PR keeps requiring the signature.",
+      "description": "`[firma]`: protected zones, retained for compatibility.\n\nFIRMA-SOLO-ROL: the merge enforces the role signature on every diff —\nzones no longer waive it. Globs come from config, never from hard-coded\npaths.",
       "properties": {
         "zonas": {
           "description": "Glob patterns (same matching as `ui`), relative to the repo root.",
@@ -405,7 +405,7 @@
               "type": "null"
             }
           ],
-          "description": "Protected zones (`[firma] zonas`): diffs outside them need no\ntechnical signature, only the PM's `revisar ok` plus a green gate."
+          "description": "Protected zones (`[firma] zonas`): retained for compatibility;\nthe merge no longer waives the role signature outside them."
         },
         "gate": {
           "anyOf": [

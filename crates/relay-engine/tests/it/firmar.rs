@@ -6,9 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_engine::firma_ops::{approve, candados, candados_stamp, ui};
-use relay_engine::firmar::{
-    cabeza_ok, doble_firma, politica, rol_firmante, Exigir,
-};
+use relay_engine::firmar::{cabeza_ok, doble_firma, politica, rol_firmante, Exigir};
 use serde_json::{json, Map, Value};
 
 const HEAD_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -141,10 +139,7 @@ fn politica_por_defecto_y_receta() {
 #[test]
 fn policy_requires_the_role_signature_on_any_diff() {
     // Without UI the technical signature is required, on any diff.
-    assert_eq!(
-        politica(false, None).unwrap(),
-        vec!["tecnica".to_string()]
-    );
+    assert_eq!(politica(false, None).unwrap(), vec!["tecnica".to_string()]);
     // With UI the preview rule applies, on any diff.
     assert_eq!(politica(true, None).unwrap(), vec!["po".to_string()]);
     assert_eq!(

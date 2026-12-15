@@ -200,7 +200,11 @@ fn pm_aprobar_leaves_no_firmada_while_tecnica_missing() {
     let head = c.head.clone();
     let e = aprobar_como(&c, PM, &head).unwrap_err();
     assert!(e.contains("sin identidad válida"), "{e}");
-    assert!(!tipos(&c).contains(&"Firmada".to_string()), "{:?}", tipos(&c));
+    assert!(
+        !tipos(&c).contains(&"Firmada".to_string()),
+        "{:?}",
+        tipos(&c)
+    );
     assert_eq!(estado(&c), "PrAbierta");
     assert!(cola(&c).is_empty());
 }
@@ -211,7 +215,12 @@ fn pm_aprobar_leaves_no_firmada_while_tecnica_missing() {
 fn pm_revisar_ok_queues_nothing_while_tecnica_missing() {
     let c = caso(ZONED_DIFF);
     let hecho = revisar_ok(&c);
-    assert_eq!(hecho.fila["merge_auto"], json!("merge-pendiente"), "{}", hecho.fila);
+    assert_eq!(
+        hecho.fila["merge_auto"],
+        json!("merge-pendiente"),
+        "{}",
+        hecho.fila
+    );
     assert!(
         !tipos(&c).contains(&"Firmada".to_string()),
         "{:?}",
@@ -228,7 +237,12 @@ fn pm_revisar_ok_queues_nothing_while_tecnica_missing() {
 fn pm_revisar_ok_on_unzoned_diff_queues_nothing_while_tecnica_missing() {
     let c = caso(UNZONED_DIFF);
     let hecho = revisar_ok(&c);
-    assert_eq!(hecho.fila["merge_auto"], json!("merge-pendiente"), "{}", hecho.fila);
+    assert_eq!(
+        hecho.fila["merge_auto"],
+        json!("merge-pendiente"),
+        "{}",
+        hecho.fila
+    );
     assert!(
         !tipos(&c).contains(&"Firmada".to_string()),
         "{:?}",
