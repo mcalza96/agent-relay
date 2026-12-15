@@ -6,6 +6,7 @@
 //! The flock file holds only the owner's pid: one line per take.
 
 use crate::plazos::{decidir, Arriendo, Decision};
+use relay_core::entorno::{Criador, Proceso};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -111,52 +112,54 @@ fn ruta_plazo(raiz: &Path, nombre: &str, candado: Option<&Path>) -> PathBuf {
     )
 }
 
-/// What a consumer event needs from the machine: doubles answer it in tests.
-pub trait Maquina {
-    fn epoch(&self) -> f64;
-    fn vivo(&self, pid: i32) -> bool;
-    fn matar(&self, pid: i32);
-    /// Launch `argv` detached in `cwd` with exactly `env`.
-    fn lanzar(&self, argv: &[String], env: &[(String, String)], cwd: &Path) -> bool;
-    fn yo(&self) -> u32;
+/// A detached child just launched: liveness probes, the tree kill ends it.
+/// Dropping never kills: the reaper thread in [`proceso::soltar`][relay_core::proceso::soltar]
+/// already owns the wait. No OS code here: every line delegates to the
+/// single process owner.
+pub struct HijoReal {
+    pid: u32,
 }
 
-/// The real machine.
-pub struct MaquinaReal;
+impl Proceso for HijoReal {
+    fn pid(&self) -> u32 {
+        self.pid
+    }
+    fn viva(&self) -> bool {
+        relay_core::proceso::viva_u64(u64::from(self.pid))
+    }
+    fn matar(&mut self) {
+        if let Ok(pid) = i32::try_from(self.pid) {
+            relay_core::proceso::terminar_arbol(pid);
+        }
+    }
+}
 
-impl Maquina for MaquinaReal {
-    fn epoch(&self) -> f64 {
-        relay_core::entorno::epoch_now()
-    }
-    fn vivo(&self, pid: i32) -> bool {
-        relay_core::proceso::viva(pid)
-    }
-    fn matar(&self, pid: i32) {
-        let _ = Command::new("kill")
-            .args(["-TERM", &pid.to_string()])
-            .stderr(Stdio::null())
-            .status();
-    }
-    fn lanzar(&self, argv: &[String], env: &[(String, String)], cwd: &Path) -> bool {
-        use std::os::unix::process::CommandExt;
-        let Some((prog, args)) = argv.split_first() else {
-            return false;
-        };
-        let mut mando = Command::new(prog);
+/// Production spawner for the consumer event: `argv` runs detached with the
+/// event's environment and directory (TARGET-COMPARTIDO: the caller-resolved
+/// env wins). Detach and the reaper live in the single process owner
+/// ([`proceso::soltar`][relay_core::proceso::soltar]): no OS code here.
+pub struct CriadorReal<'a> {
+    /// Environment of the child, under `env_clear`.
+    pub env: &'a [(String, String)],
+    /// Working directory of the child.
+    pub cwd: &'a Path,
+}
+
+impl Criador for CriadorReal<'_> {
+    type Hijo = HijoReal;
+    fn lanzar(&mut self, programa: &str, args: &[&str]) -> Result<HijoReal, String> {
+        let mut mando = Command::new(programa);
         mando
             .args(args)
             .env_clear()
-            .envs(env.iter().cloned())
-            .current_dir(cwd)
+            .envs(self.env.iter().cloned())
+            .current_dir(self.cwd)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0);
-        // A reaper thread waits for the child: no zombie stays behind.
-        relay_core::proceso::soltar(&mut mando).is_ok()
-    }
-    fn yo(&self) -> u32 {
-        std::process::id()
+            .stderr(Stdio::null());
+        relay_core::proceso::soltar(&mut mando)
+            .map(|pid| HijoReal { pid })
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -166,7 +169,6 @@ pub struct Evento<'a> {
     pub raiz: &'a Path,
     pub argv: &'a [String],
     pub log: Option<&'a Path>,
-    pub env: &'a [(String, String)],
     pub candado: Option<&'a Path>,
 }
 
@@ -182,7 +184,13 @@ pub enum Resultado {
 }
 
 /// Bumps the generation and launches unless an owner is in force.
-pub fn asegurar(e: &Evento, m: &dyn Maquina) -> Resultado {
+///
+/// `ahora` is the caller-read clock (epoch seconds); the lease-owner probe
+/// and cut go through the single process owner, so no OS code lives here.
+/// Spawns go through `criador`: production passes [`CriadorReal`], tests the
+/// [`FalsoCriador`][relay_core::testkit::FalsoCriador] double (launch count
+/// observed, nothing spawned).
+pub fn asegurar(e: &Evento, ahora: f64, criador: &mut impl Criador) -> Resultado {
     if !e.raiz.is_dir() {
         return Resultado::RaizInvalida;
     }
@@ -202,8 +210,8 @@ pub fn asegurar(e: &Evento, m: &dyn Maquina) -> Resultado {
     }
     let plazo = ruta_plazo(e.raiz, e.nombre, e.candado);
     let decision = Arriendo::leer(&plazo).map(|a| {
-        let vivo = m.vivo(a.pid);
-        (decidir(Some(&a), m.epoch(), vivo), a, vivo)
+        let vivo = relay_core::proceso::viva(a.pid);
+        (decidir(Some(&a), ahora, vivo), a, vivo)
     });
     let candado = e
         .candado
@@ -232,7 +240,7 @@ pub fn asegurar(e: &Evento, m: &dyn Maquina) -> Resultado {
             }
             let _ = f.set_len(0);
             let _ = f.rewind();
-            let _ = writeln!(f, "{}", m.yo());
+            let _ = writeln!(f, "{}", std::process::id());
             guarda = Some(f);
             Resultado::Lanza(g)
         }
@@ -241,8 +249,8 @@ pub fn asegurar(e: &Evento, m: &dyn Maquina) -> Resultado {
             return Resultado::Ocupado(g);
         }
         Some((Decision::Relevo(causa), a, vivo)) => {
-            if vivo && u32::try_from(a.pid).ok() != Some(m.yo()) {
-                m.matar(a.pid);
+            if vivo && u32::try_from(a.pid).ok() != Some(std::process::id()) {
+                relay_core::proceso::senal_suave(a.pid);
             }
             linea(&log, &format!("relevo g={g} ({})", causa.texto()));
             Resultado::Relevo(g, causa.texto())
@@ -250,7 +258,14 @@ pub fn asegurar(e: &Evento, m: &dyn Maquina) -> Resultado {
     };
     // Release the flock before launching: the child takes it.
     drop(guarda);
-    if m.lanzar(e.argv, e.env, e.raiz) {
+    let lanzado = match e.argv.split_first() {
+        Some((programa, resto)) => {
+            let args: Vec<&str> = resto.iter().map(String::as_str).collect();
+            criador.lanzar(programa, &args).is_ok()
+        }
+        None => false,
+    };
+    if lanzado {
         linea(&log, &format!("lanza g={g}"));
     }
     resultado

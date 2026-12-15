@@ -2,7 +2,7 @@
 //! `lanzar` event so the launcher consumer runs now.
 
 use relay_core::entorno::Sistema;
-use relay_engine::consumidor::{asegurar, Evento, MaquinaReal};
+use relay_engine::consumidor::{asegurar, CriadorReal, Evento};
 use relay_engine::lanzador::encolar::{encolar, Pedido, PuertoOpencode};
 use relay_harness::sesion::Opencode;
 use std::path::{Path, PathBuf};
@@ -52,10 +52,10 @@ pub fn evento_lanzar(root: &Path) {
         raiz: root,
         argv: &argv,
         log: Some(&log),
-        env: &env,
         candado: Some(&candado),
     };
-    let _ = asegurar(&e, &MaquinaReal);
+    let mut criador = CriadorReal { env: &env, cwd: root };
+    let _ = asegurar(&e, relay_core::entorno::epoch_now(), &mut criador);
 }
 
 pub fn run(args: &[String]) -> i32 {

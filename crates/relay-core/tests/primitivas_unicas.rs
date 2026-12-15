@@ -364,10 +364,6 @@ fn no_os_process_api_outside_proceso() {
             "process_group spawn; moves to detach/soltar in P2",
         ),
         (
-            "relay-engine/src/consumidor.rs",
-            "process_group spawn; moves to detach/soltar in P2",
-        ),
-        (
             "relay-engine/src/lanzador/real.rs",
             "process_group spawn; moves to detach/soltar in P2",
         ),

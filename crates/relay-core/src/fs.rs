@@ -52,19 +52,39 @@ pub fn temp_roots() -> Vec<PathBuf> {
 
 /// Free GB on the volume of `ruta`; infinite when it cannot be read
 /// (fail-open: an unreadable disk never blocks or alarms). Unix reads
-/// `statvfs`, Windows `GetDiskFreeSpaceExW`.
+/// `statvfs` through `libc` (kept out of `nix` so the process lock stays
+/// process-only); Windows reads `GetDiskFreeSpaceExW`.
 #[must_use]
 pub fn espacio_libre_gb(ruta: &Path) -> f64 {
     #[cfg(unix)]
     {
-        nix::sys::statvfs::statvfs(ruta).ok().map_or(f64::INFINITY, |v| {
-            v.blocks_available() as f64 * v.fragment_size() as f64 / 1_000_000_000.0
-        })
+        espacio_libre_gb_unix(ruta)
     }
     #[cfg(windows)]
     {
         espacio_libre_gb_windows(ruta)
     }
+}
+
+/// The unix half of [`espacio_libre_gb`]: `f_bavail` blocks times the
+/// fragment size, exactly the old `nix::statvfs` formula.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn espacio_libre_gb_unix(ruta: &Path) -> f64 {
+    use std::ffi::CString;
+    use std::mem::MaybeUninit;
+    let Ok(camino) = CString::new(ruta.as_os_str().as_encoded_bytes()) else {
+        return f64::INFINITY;
+    };
+    let mut datos = MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `datos` is a valid out-pointer for `statvfs`, read only on
+    // success; `camino` is a live NUL-terminated path.
+    let ok = unsafe { libc::statvfs(camino.as_ptr(), datos.as_mut_ptr()) };
+    if ok != 0 {
+        return f64::INFINITY;
+    }
+    let datos = unsafe { datos.assume_init() };
+    datos.f_bavail as f64 * datos.f_frsize as f64 / 1_000_000_000.0
 }
 
 /// The Windows half of [`espacio_libre_gb`].

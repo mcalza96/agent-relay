@@ -10,12 +10,16 @@
 //! `ps`; on Windows it uses Job Objects (a kill-on-close job holds every
 //! detached child, so orphans die with the launcher) plus a ToolHelp ppid
 //! walk for trees started elsewhere. No caller knows which OS it runs on.
+//! Raw `unsafe` lives only behind `#[allow]` here (the Windows calls) and in
+//! `fs.rs` (the unix `statvfs` read): no second process module may grow
+//! elsewhere (see `primitivas_unicas`).
 
 #![deny(unsafe_code)]
-// The only `unsafe` in the workspace lives in the `windows` module below
+// The only `unsafe` in this module lives in the `windows` submodule below
 // (raw OS calls have no safe wrapper, explicitly allowed there); unix has
 // no `unsafe` at all, and no second process module may grow elsewhere
-// (see `primitivas_unicas`).
+// (see `primitivas_unicas`). `fs.rs` holds the workspace's other scoped
+// `unsafe` (the unix `statvfs` read).
 
 #[cfg(unix)]
 use std::collections::{HashMap, HashSet};
@@ -177,8 +181,13 @@ mod windows {
             let mut salida: FILETIME = std::mem::zeroed();
             let mut nucleo: FILETIME = std::mem::zeroed();
             let mut usuario: FILETIME = std::mem::zeroed();
-            if GetProcessTimes(proceso, &mut creacion, &mut salida, &mut nucleo, &mut usuario)
-                == 0
+            if GetProcessTimes(
+                proceso,
+                &mut creacion,
+                &mut salida,
+                &mut nucleo,
+                &mut usuario,
+            ) == 0
             {
                 return super::Uso {
                     cpu_ms: 0.0,
@@ -615,7 +624,8 @@ pub fn uso_hijos() -> Uso {
 /// The unix wait-scope read behind [`uso_propio`] and [`uso_hijos`].
 #[cfg(unix)]
 fn uso_de(quien: nix::sys::resource::UsageWho) -> Uso {
-    let ms = |tv: nix::sys::time::TimeVal| tv.tv_sec() as f64 * 1000.0 + tv.tv_usec() as f64 / 1000.0;
+    let ms =
+        |tv: nix::sys::time::TimeVal| tv.tv_sec() as f64 * 1000.0 + tv.tv_usec() as f64 / 1000.0;
     nix::sys::resource::getrusage(quien).map_or(
         Uso {
             cpu_ms: 0.0,
@@ -649,10 +659,7 @@ pub fn reemplazar(programa: &std::path::Path, args: &[&str]) -> std::io::Error {
     #[cfg(not(unix))]
     {
         let _ = (programa, args);
-        std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "sin exec fuera de unix",
-        )
+        std::io::Error::new(std::io::ErrorKind::Unsupported, "sin exec fuera de unix")
     }
 }
 
