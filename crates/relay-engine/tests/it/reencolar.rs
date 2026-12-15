@@ -190,6 +190,14 @@ fn entrega_verde(c: &Caso, tests: &[&str]) {
 
 /// Fila de merge en rojo sobre el head con el detalle del gate.
 fn fila_roja(c: &Caso, fallos: &str) {
+    fila_roja_con(
+        c,
+        &format!("gate rechazado (1); se conserva el worktree; tests fallidos: {fallos}"),
+    );
+}
+
+/// Fila de merge en rojo sobre el head con un detalle literal.
+fn fila_roja_con(c: &Caso, detalle: &str) {
     let nuevo = relay_gate::cola::Nuevo {
         proyecto: c.project.display().to_string(),
         nombre: "app".into(),
@@ -206,8 +214,7 @@ fn fila_roja(c: &Caso, fallos: &str) {
         ahora_iso: AHORA.into(),
     };
     let salida = relay_gate::cola_io::enqueue(&c.gestion, nuevo, AHORA).expect("encola");
-    let detalle = format!("gate rechazado (1); se conserva el worktree; tests fallidos: {fallos}");
-    relay_gate::cola_io::record_verdict(&c.gestion, &salida.fila.id, "rojo", &detalle, 0.0)
+    relay_gate::cola_io::record_verdict(&c.gestion, &salida.fila.id, "rojo", detalle, 0.0)
         .expect("veredicto");
     // Como el worker tras el rojo: la fila queda en `rojo` (terminal, con
     // historia). Sin esto el reencolado dedupplicaría sobre la fila viva en
@@ -403,4 +410,25 @@ fn el_reencolado_exige_al_pm_o_al_po() {
     let e = relay_engine::reencolar::dictamen(&criterio(Some("dev-ajeno")))
         .expect_err("un tercero no reencola");
     assert!(e.contains("solo el PM del pedido o el PO"), "{e}");
+}
+
+/// Un rojo sin resultados (JUnit ausente: la corrida no juzgó ningún test)
+/// se reencola sobre el mismo head; un rojo sin detalle de otro tipo sigue
+/// rechazado.
+#[test]
+fn el_rojo_sin_resultados_reencola_y_el_rojo_mudo_no() {
+    let c = caso();
+    lanzar(&c);
+    recibo(&c);
+    let f = FalsoGitHub::default();
+    primer_encolado(&c, &f);
+    rojo_merge(&c, 1);
+    entrega_verde(&c, &[TEST_ENTREGA]);
+    fila_roja_con(&c, "gate rechazado (1); se conserva el worktree");
+    let e = mergear(&por_pr(&c, &f)).expect_err("un rojo mudo no reencola");
+    assert!(e.contains("no nombra tests fallidos"), "{e}");
+    fila_roja_con(&c, relay_gate::delivery::NO_RESULTS_FULL);
+    let salida = mergear(&por_pr(&c, &f)).expect("el rojo sin resultados reencola");
+    assert_eq!(salida["estado"], "merge-encolado", "{salida}");
+    assert_eq!(encoladas_merge(&c), 2, "registra EncoladaMerge");
 }
