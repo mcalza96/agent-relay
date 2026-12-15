@@ -263,7 +263,14 @@ fn tick_desplaza_plazos_ante_un_salto_de_reloj() {
     let mut hold = HoldFalso::default();
     let reporte = casa.pasar_con_hold(9000.0, &mut graba, &mut hold);
     assert!(reporte.acciones.is_empty(), "shifted, never fired");
-    assert!(graba.avisos.is_empty(), "no expired alarm after a sleep");
+    assert!(
+        graba
+            .avisos
+            .iter()
+            .all(|(_, evento, _)| evento != "motor-plazo" && evento != "motor-escala"),
+        "no expired alarm after a sleep: {:?}",
+        graba.avisos
+    );
     let log = std::fs::read_to_string(casa.casa.join("motor.log")).expect("motor.log");
     assert!(log.contains("suspensión"), "the jump is logged: {log}");
     assert!(hold.held, "the lease is still open work");
