@@ -74,10 +74,14 @@ impl State {
     /// file of the tree is missing in the project or differs from it.
     pub fn needs_install(&self, project: &Path, tree: &Path) -> bool {
         self.install.is_some()
-            && self
+            && (self
                 .keys
                 .iter()
                 .any(|k| std::fs::read(tree.join(k)).ok() != std::fs::read(project.join(k)).ok())
+                || self
+                    .dependencies
+                    .iter()
+                    .any(|r| !tree.join(r).is_dir() || tree.join(r).is_symlink()))
     }
 }
 
@@ -306,25 +310,34 @@ fn copy_tree(from: &Path, to: &Path) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-/// Clone the declared dependencies and the caches of the current key into `tree`.
-/// Seed `tree` with the project's `[estado]`: dependencies cloned (or linked), caches
+/// Seed `tree` with the project's `[estado]`: dependencies cloned, caches
 /// from the store of the current key. Only git-ignored paths are touched.
+///
+/// Never a link into the project: a linked dependency made the tree's
+/// install write into the project's own checkout (costos, 2026-12-14: a
+/// `node_modules/node_modules` self-link in the checkout broke every gate
+/// build). A failed clone leaves the path absent, and
+/// [`State::needs_install`] then installs it; a link left by an older
+/// version is removed and recloned.
 pub fn clone_state(project: &Path, tree: &Path, state: &State) {
     if state.is_empty() {
         return;
     }
     let cached = store(project, tree, &state.keys).map(|(_, dir)| dir);
-    let mut sources: Vec<(PathBuf, &String, bool)> = state
+    let mut sources: Vec<(PathBuf, &String)> = state
         .dependencies
         .iter()
-        .map(|r| (project.join(r), r, true))
+        .map(|r| (project.join(r), r))
         .collect();
     if let Some(dir) = &cached {
-        sources.extend(state.caches.iter().map(|r| (dir.join(r), r, false)));
+        sources.extend(state.caches.iter().map(|r| (dir.join(r), r)));
     }
-    for (origin, relative, link) in sources {
+    for (origin, relative) in sources {
         let target = tree.join(relative);
-        if !origin.exists() || target.exists() || target.is_symlink() {
+        if target.is_symlink() {
+            let _ = std::fs::remove_file(&target);
+        }
+        if !origin.exists() || target.exists() {
             continue;
         }
         let ignored = Command::new("git")
@@ -338,9 +351,6 @@ pub fn clone_state(project: &Path, tree: &Path, state: &State) {
         }
         if !copy_tree(&origin, &target) {
             let _ = std::fs::remove_dir_all(&target);
-            if link {
-                let _ = std::os::unix::fs::symlink(&origin, &target);
-            }
         }
     }
 }
@@ -575,13 +585,6 @@ pub fn run(setup: &Setup, git: &dyn Git) -> Result<Ran, Error> {
         clone_state(&setup.project, &tree, &setup.state);
         let install = setup.state.needs_install(&setup.project, &tree);
         if install {
-            // The install rewrites the dependencies: a linked one would be the
-            // project's own, and the slot must recopy them next time.
-            for r in &setup.state.dependencies {
-                if tree.join(r).is_symlink() {
-                    let _ = std::fs::remove_file(tree.join(r));
-                }
-            }
             if let Some(w) = &warm {
                 let _ = std::fs::remove_file(&w.seals);
             }
