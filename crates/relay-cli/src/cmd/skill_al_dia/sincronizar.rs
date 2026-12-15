@@ -710,10 +710,10 @@ mod pruebas {
         assert_eq!(run(&["/g/inbox".to_string(), "--forzar.".to_string()]), 2);
     }
 
-    /// A temp skill checkout behind its origin by two commits, plus an
-    /// inbox for the background run.
+    /// A temp skill checkout behind its origin by two commits, plus the
+    /// seed holding the latest main and an inbox for the background run.
     #[cfg(unix)]
-    fn skill_behind_origin() -> (tempfile::TempDir, String, String) {
+    fn skill_behind_origin() -> (tempfile::TempDir, String, String, String) {
         let base = tempfile::tempdir().unwrap();
         let origin = base.path().join("origin").to_string_lossy().into_owned();
         let seed = base.path().join("seed").to_string_lossy().into_owned();
@@ -733,7 +733,7 @@ mod pruebas {
         git(&seed, &["push", "-q", "origin", "main"]).unwrap();
         let _ = commit(&seed, "f3.txt");
         git(&seed, &["push", "-q", "origin", "main"]).unwrap();
-        (base, skill, inbox)
+        (base, skill, inbox, seed)
     }
 
     #[cfg(unix)]
@@ -753,16 +753,18 @@ mod pruebas {
     #[cfg(unix)]
     #[test]
     fn fondo_avanza_al_ultimo_main() {
-        let (_base, skill, inbox) = skill_behind_origin();
+        let (_base, skill, inbox, seed) = skill_behind_origin();
         let antes = git(&skill, &["rev-parse", "HEAD"]).unwrap();
         let remoto = git(&skill, &["rev-parse", "origin/main"]).unwrap();
-        assert_ne!(antes, remoto, "the checkout starts behind");
+        assert_eq!(antes, remoto, "the clone lands on the first push");
+        let ultimo = git(&seed, &["rev-parse", "main"]).unwrap();
+        assert_ne!(antes, ultimo, "the checkout starts behind");
         with_suite_env(|| {
             assert_eq!(run_background_in(&skill, &inbox), 0);
         });
         assert_eq!(
             git(&skill, &["rev-parse", "HEAD"]).unwrap(),
-            remoto,
+            ultimo,
             "the background run takes the latest main"
         );
     }
