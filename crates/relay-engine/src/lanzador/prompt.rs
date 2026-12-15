@@ -180,6 +180,7 @@ mod pruebas {
             base: "main",
             helper: "/s/bin/relay dev_worktree",
             mapa: None,
+            area: None,
             solo_lectura: None,
             devoluciones: &[],
         };
