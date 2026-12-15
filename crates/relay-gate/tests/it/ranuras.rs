@@ -1,7 +1,7 @@
 //! RESOURCES-SLOTS criteria 1 and 3 over the slot locks.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_gate::ranuras::{es_pesado, limite_maquina, take_slot, take_slot_como};
+use relay_gate::ranuras::{es_pesado, limite_maquina, take_slot, take_slot_como, take_slot_skill};
 use std::time::{Duration, Instant};
 
 fn prefijos(p: &[&str]) -> Vec<String> {
@@ -157,6 +157,134 @@ fn a_stale_gate_marker_never_blocks_a_dev() {
     assert_eq!(r.indice, 0);
     assert!(
         !dir.path().join(format!(".espera-gate-{pid}-0")).exists(),
+        "the stale marker is swept"
+    );
+}
+
+// SKILL-INSTALA-SIN-COLA: with one slot held, a waiting skill install takes
+// the freed slot before a waiting dev, and the dev still announces its wait.
+#[test]
+fn a_waiting_skill_takes_the_freed_slot_before_a_waiting_dev() {
+    use std::sync::{Arc, Barrier, Mutex};
+    let dir = tempfile::tempdir().unwrap();
+    let primera = take_slot(dir.path(), 1, Duration::from_millis(10), &mut |_| {}).unwrap();
+    let ruta = dir.path().to_path_buf();
+    let listos = Arc::new(Barrier::new(3));
+    let orden: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+    let esperar_dev = |listos: Arc<Barrier>, orden: Arc<Mutex<Vec<&'static str>>>, ruta: std::path::PathBuf| {
+        std::thread::spawn(move || {
+            listos.wait();
+            let mut espero = false;
+            let r = take_slot_como(&ruta, 1, false, Duration::from_millis(10), &mut |_| {
+                espero = true;
+            })
+            .unwrap();
+            orden.lock().unwrap().push("dev");
+            assert!(espero, "dev must announce its wait");
+            drop(r);
+        })
+    };
+    let dev = esperar_dev(Arc::clone(&listos), Arc::clone(&orden), ruta.clone());
+    let listos_skill = Arc::clone(&listos);
+    let orden_skill = Arc::clone(&orden);
+    let ruta_skill = ruta.clone();
+    let skill = std::thread::spawn(move || {
+        listos_skill.wait();
+        let mut espero = false;
+        let r = take_slot_skill(&ruta_skill, 1, Duration::from_millis(10), &mut |_| {
+            espero = true;
+        })
+        .unwrap();
+        orden_skill.lock().unwrap().push("skill");
+        assert!(espero, "skill must announce its wait");
+        drop(r);
+    });
+    listos.wait();
+    // Both waiters run before the holder frees the slot: the skill's marker
+    // is on disk, so the dev yields the freed slot to it.
+    let limite = Instant::now() + Duration::from_secs(10);
+    let hay_marca = || {
+        dir.path()
+            .read_dir()
+            .map(|d| {
+                d.flatten().any(|e| {
+                    e.file_name()
+                        .to_string_lossy()
+                        .starts_with(".espera-skill-")
+                })
+            })
+            .unwrap_or(false)
+    };
+    while !hay_marca() {
+        assert!(Instant::now() < limite, "the skill never announced its wait");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    drop(primera);
+    dev.join().unwrap();
+    skill.join().unwrap();
+    assert_eq!(
+        orden.lock().unwrap().as_slice(),
+        ["skill", "dev"],
+        "the freed slot goes to the skill first"
+    );
+}
+
+// SKILL-INSTALA-SIN-COLA: a dev never takes the last free slot while a live
+// skill marker is announced — it keeps announcing its wait instead.
+#[test]
+fn a_dev_yields_while_a_live_skill_marker_is_announced() {
+    let dir = tempfile::tempdir().unwrap();
+    let marca = dir
+        .path()
+        .join(format!(".espera-skill-{}-0", std::process::id()));
+    std::fs::write(&marca, "").unwrap();
+    let ruta = dir.path().to_path_buf();
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let hilo = std::thread::spawn(move || {
+        let mut espero = false;
+        let r = take_slot_como(&ruta, 1, false, Duration::from_millis(10), &mut |_| {
+            espero = true;
+        })
+        .unwrap();
+        assert!(espero, "the dev must announce its wait");
+        tx.send(()).unwrap();
+        drop(r);
+    });
+    assert!(
+        rx.recv_timeout(Duration::from_millis(300)).is_err(),
+        "the dev took the free slot while a skill install waited"
+    );
+    std::fs::remove_file(&marca).unwrap();
+    rx.recv_timeout(Duration::from_secs(10))
+        .expect("the dev takes the slot once the skill marker is gone");
+    hilo.join().unwrap();
+}
+
+// SKILL-INSTALA-SIN-COLA: a stale skill marker of a dead waiter never blocks
+// a dev.
+#[test]
+fn a_stale_skill_marker_never_blocks_a_dev() {
+    let dir = tempfile::tempdir().unwrap();
+    // A surely-dead pid: the marker names a waiter nothing holds.
+    let pid: i32 = 2_000_000_000;
+    assert!(
+        !relay_core::proceso::viva(pid),
+        "the stale-marker pid must be dead"
+    );
+    std::fs::write(dir.path().join(format!(".espera-skill-{pid}-0")), "").unwrap();
+    let mut espero = false;
+    let r = take_slot_como(dir.path(), 1, false, Duration::from_millis(10), &mut |_| {
+        espero = true;
+    })
+    .unwrap();
+    assert!(
+        !espero,
+        "no live skill waits, the dev takes the slot at once"
+    );
+    assert_eq!(r.indice, 0);
+    assert!(
+        !dir.path().join(format!(".espera-skill-{pid}-0")).exists(),
         "the stale marker is swept"
     );
 }

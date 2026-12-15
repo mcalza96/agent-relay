@@ -21,7 +21,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use thiserror::Error;
 
 /// Fixed identifier the installed binary keeps across versions.
@@ -174,13 +174,108 @@ pub fn compile(skill: &Path) -> Result<PathBuf, Error> {
     compile_in(skill, Path::new("cargo"), BUILD_TIMEOUT)
 }
 
+/// Slot a skill build pre-takes before compiling: slot dir and budget.
+/// `None` (production) resolves the machine slot dir; tests pass their own.
+#[derive(Debug, Clone)]
+pub struct BuildSlot {
+    /// Slot lock dir ([`relay_gate::ranuras::dir_ranuras`] in production).
+    pub dir: PathBuf,
+    /// Slot budget ([`relay_gate::ranuras::limite_maquina`] in production).
+    pub limit: usize,
+}
+
+/// Whether `cargo` resolves through `PATH` (a bare name): only then can the
+/// slot shims intercept it; an absolute or `./`-relative path bypasses them.
+fn cargo_por_path(cargo: &Path) -> bool {
+    cargo.components().count() == 1
+}
+
+/// Whether the child `cargo` runs through the slot shims: its `PATH` names
+/// the shim dir, so without a pre-taken slot the shim would wait inside the
+/// build timeout.
+fn cargo_por_ranura(env: &BTreeMap<String, String>) -> bool {
+    let por_env = env.get("PATH").map(String::as_str).unwrap_or("");
+    if por_env.contains(relay_config::pesado::SHIMS) {
+        return true;
+    }
+    std::env::var_os("PATH").is_some_and(|path| {
+        path.to_string_lossy()
+            .contains(relay_config::pesado::SHIMS)
+    })
+}
+
+/// Slot the build pre-takes with skill priority (SKILL-INSTALA-SIN-COLA):
+/// the machine slot when the child `cargo` would wait in a shim, the given
+/// one in tests, `None` when no slot applies. The wait happens here, before
+/// the clock starts, so [`BUILD_TIMEOUT`] bounds only the compilation — a
+/// slot wait longer than the limit never cuts the build.
+fn tomar_ranura(
+    cargo: &Path,
+    env: &BTreeMap<String, String>,
+    slot: Option<&BuildSlot>,
+) -> Result<Option<relay_gate::ranuras::Ranura>, Error> {
+    let (dir, limite) = match slot {
+        Some(dado) => (dado.dir.clone(), dado.limit),
+        None => {
+            if !cargo_por_path(cargo) || !cargo_por_ranura(env) {
+                return Ok(None);
+            }
+            let Some(casa) = relay_core::entorno::casa() else {
+                return Ok(None);
+            };
+            (
+                relay_gate::ranuras::dir_ranuras(&casa),
+                relay_gate::ranuras::limite_maquina(&casa),
+            )
+        }
+    };
+    let mut espero = false;
+    let mut aviso = |_: usize| {
+        espero = true;
+        eprintln!("relay: esperando una ranura pesada para compilar la skill");
+    };
+    match relay_gate::ranuras::take_slot_skill(
+        &dir,
+        limite,
+        Duration::from_millis(500),
+        &mut aviso,
+    ) {
+        Ok(ranura) => {
+            let _ = espero;
+            Ok(Some(ranura))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Err(Error::Build {
+            step: "slot",
+            detail: "slot wait abandoned: launcher gone".to_string(),
+        }),
+        Err(e) => {
+            // Fail open like the shim: without a slot the build still runs.
+            eprintln!("relay: sin ranura ({e}); compila sin esperar");
+            Ok(None)
+        }
+    }
+}
+
 /// [`compile`] with its program and bound injected (tests).
 ///
 /// The child runs with the skill's `[resources]` env ([`entorno_recursos`])
-/// at niceness [`NICE_BUILD`] (fail-open without `nice`); the wait (slot
-/// included, when the shims route `cargo` through one) is bounded by
-/// `timeout`, like the build itself.
+/// at niceness [`NICE_BUILD`] (fail-open without `nice`). The machine slot
+/// (when the shims route `cargo` through one) is pre-taken here with skill
+/// priority, before the clock starts: `timeout` bounds only the compilation.
+/// See [`compile_in_with_slot`] for the slot-injecting variant.
 pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathBuf, Error> {
+    compile_in_with_slot(skill, cargo, timeout, None)
+}
+
+/// [`compile_in`] with the pre-taken slot's dir and budget injected (tests):
+/// `Some` pre-takes there with skill priority, `None` resolves the machine
+/// slot like production.
+pub fn compile_in_with_slot(
+    skill: &Path,
+    cargo: &Path,
+    timeout: Duration,
+    slot: Option<&BuildSlot>,
+) -> Result<PathBuf, Error> {
     if !skill.is_dir() {
         return Err(Error::Build {
             step: "spawn",
@@ -200,6 +295,16 @@ pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathB
         "RELAY_BUILD_HEAD".to_string(),
         cabeza(skill).unwrap_or_default(),
     );
+    // The slot is already held when one applies (skill priority, taken
+    // above): the child inherits the hold and its shim runs straight
+    // through instead of waiting for a second slot.
+    let ranura = tomar_ranura(cargo, &env, slot)?;
+    if ranura.is_some() {
+        env.insert(
+            relay_gate::ranuras::HELD_ENV.to_string(),
+            "1".to_string(),
+        );
+    }
     let log = std::env::temp_dir().join(format!(
         "relay-build-{}-{}.log",
         std::process::id(),
@@ -214,7 +319,9 @@ pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathB
         detail: e.to_string(),
     })?;
     let mut hijo = desovar(cargo, skill, &env, salida, error)?;
-    let inicio = std::time::Instant::now();
+    // The clock starts at slot acquisition (here): a slot wait longer than
+    // `timeout` never cuts the build, only the compilation is bounded.
+    let inicio = Instant::now();
     let estado = loop {
         match hijo.try_wait().map_err(|e| Error::Build {
             step: "build",
@@ -223,7 +330,12 @@ pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathB
             Some(estado) => break estado,
             None => {
                 if inicio.elapsed() >= timeout {
-                    let _ = hijo.kill();
+                    // Kill the whole tree, not the direct child: the build
+                    // may run under `nice` or a shim, and killing only the
+                    // wrapper orphans the compile over the same directory.
+                    if let Ok(pid) = i32::try_from(hijo.id()) {
+                        relay_core::proceso::terminar_arbol(pid);
+                    }
                     let _ = hijo.wait();
                     let _ = std::fs::remove_file(&log);
                     return Err(Error::Build {
@@ -238,6 +350,7 @@ pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathB
             }
         }
     };
+    drop(ranura);
     let texto = std::fs::read_to_string(&log).unwrap_or_default();
     let _ = std::fs::remove_file(&log);
     if !estado.success() {
@@ -396,8 +509,25 @@ pub fn publish_in(
     let Ok(candado) = File::create(gitdir.join(BLOQUEO_BUILD)) else {
         return publicar(skill, identity, cargo, timeout);
     };
-    if candado.lock().is_err() {
-        return publicar(skill, identity, cargo, timeout);
+    // One build per burst: the second concurrent publish waits on the first
+    // up to `timeout`, then exits with «instalación en curso» instead of
+    // compiling twice or hanging forever. A lock that cannot be probed
+    // builds directly, as today (fail open).
+    let tope = Instant::now() + timeout;
+    loop {
+        match relay_core::fs::try_acquire(&candado) {
+            Ok(()) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if Instant::now() >= tope {
+                    return Err(Error::Install {
+                        step: "lock",
+                        detail: "instalación en curso".to_string(),
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(_) => return publicar(skill, identity, cargo, timeout),
+        }
     }
     let _dueño = candado;
     if let Some(vigente) = binario_vigente(skill) {
