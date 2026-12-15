@@ -99,21 +99,29 @@ touched `main`. Across ~3,000 merges to `main`, 2 were reverted.
 
 ## Install
 
-Download the latest release for your platform (`relay-macos-universal` or
-`relay-linux-x86_64`, each with its `.sha256`) from
-[agent-relay releases](https://github.com/mcalza96/agent-relay/releases),
-verify the checksum, and put the binary on your `PATH` as `relay`:
-
-```sh
-shasum -a 256 -c relay-macos-universal.sha256
-mv relay-macos-universal ~/.local/bin/relay
-```
-
-`git clone` stays for contributors who hack on the repo itself:
+A new install comes from the checkout:
 
 ```sh
 git clone https://github.com/mcalza96/agent-relay ~/.agents/skills/scrum-kanban-agents
 ~/.agents/skills/scrum-kanban-agents/bin/relay install /path/to/project
+```
+
+The install needs `adapters/`, `SKILL.md` and `references/` from the
+checkout, so the release binary alone is not an install. Release assets
+(`relay-macos-universal` or `relay-linux-x86_64`, each with its
+`.sha256`) from
+[agent-relay releases](https://github.com/mcalza96/agent-relay/releases)
+are what `relay dist update` downloads to bring an already installed
+checkout up to date:
+
+```sh
+relay dist update
+```
+
+You can still verify the download against its sidecar:
+
+```sh
+shasum -a 256 -c relay-macos-universal.sha256
 ```
 
 The skill id stays `scrum-kanban-agents` for compatibility. `bin/relay` is the only entry point.
