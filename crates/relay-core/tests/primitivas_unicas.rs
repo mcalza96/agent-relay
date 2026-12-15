@@ -353,10 +353,6 @@ fn no_os_process_api_outside_proceso() {
         ),
         // Raw signals and liveness probes: move to the owner in P2.
         (
-            "relay-engine/src/daemon.rs",
-            "raw signal kill; moves to the owner in P2",
-        ),
-        (
             "relay-engine/src/lanzador/consumo.rs",
             "raw SIGTERM kill; moves to senal_suave in P2",
         ),
