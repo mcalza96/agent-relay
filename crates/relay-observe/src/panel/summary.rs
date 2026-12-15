@@ -260,12 +260,24 @@ pub fn foto_maquina(detalles: &[Value], tope: &Value) -> Value {
             lineas_hoy.extend(filas.iter().cloned());
         }
     }
+    // Per-project PR efficiency blocks (PANEL-EFICIENCIA-PR): the bridge
+    // computes them, the machine photo only carries them through.
+    let prs: Vec<Value> = detalles
+        .iter()
+        .map(|d| {
+            json!({
+                "nombre": d.get("nombre").unwrap_or(&Value::Null),
+                "bloque": d.get("prs_bloque").unwrap_or(&Value::Null),
+            })
+        })
+        .collect();
     json!({
         "proyectos": proyectos,
         "roles": roles,
         "gates": puertas(&filas, tope),
         "mes": {"parcial": parcial, "anterior": {"parcial": anterior}},
         "lineas": {"hoy": lineas_hoy},
+        "prs": prs,
     })
 }
 
