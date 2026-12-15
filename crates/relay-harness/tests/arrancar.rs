@@ -147,6 +147,22 @@ fn the_child_inherits_only_the_given_env() {
         Duration::from_secs(10),
     )
     .unwrap();
+    assert_eq!(sid, "ses_aislado");
+    let mut visto = String::new();
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        visto = std::fs::read_to_string(&out).unwrap_or_default();
+        if visto.contains("RELAY_AISLAMIENTO_X=solo-este") {
+            break;
+        }
+    }
+    assert!(visto.contains("RELAY_AISLAMIENTO_X=solo-este"), "{visto}");
+    assert!(
+        !visto.contains("CARGO_MANIFEST_DIR"),
+        "the child starts clean: {visto}"
+    );
+    assert!(!visto.contains("GH_TOKEN"), "no launcher credential leaks");
+}
 /// The launched dev runs at niceness 10 and its children inherit it
 /// (DEV-RECURSOS-ACOTADOS): the `ps -o nice=` check of the ticket.
 #[test]
@@ -165,22 +181,6 @@ fn the_launched_dev_starts_at_niceness_ten_and_children_inherit() {
         Duration::from_secs(10),
     )
     .unwrap();
-    assert_eq!(sid, "ses_aislado");
-    let mut visto = String::new();
-    for _ in 0..50 {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        visto = std::fs::read_to_string(&out).unwrap_or_default();
-        if visto.contains("RELAY_AISLAMIENTO_X=solo-este") {
-            break;
-        }
-    }
-    assert!(visto.contains("RELAY_AISLAMIENTO_X=solo-este"), "{visto}");
-    assert!(
-        !visto.contains("CARGO_MANIFEST_DIR"),
-        "the child starts clean: {visto}"
-    );
-    assert!(!visto.contains("GH_TOKEN"), "no launcher credential leaks");
-}
     let nice_of = |p: u32| {
         let out = Command::new("ps")
             .args(["-o", "nice=", "-p", &p.to_string()])
@@ -212,5 +212,4 @@ fn the_launched_dev_starts_at_niceness_ten_and_children_inherit() {
         hijos.iter().all(|nice| *nice == "10"),
         "every later fork inherits niceness 10: {tabla}"
     );
-}
 }
