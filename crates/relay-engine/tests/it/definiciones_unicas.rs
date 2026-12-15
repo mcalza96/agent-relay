@@ -50,6 +50,10 @@ const TABLE: &[(&str, &[&str])] = &[
     // (reconciliar rule: blank strings read as absent); the reconciliar
     // and cola copies died here.
     ("es_verdad", &["relay-core/src/json.rs"]),
+    // NR-HOMONIMOS-A1: `es_fin_ancla` lives in `relay-board/src/ancla.rs`
+    // (exact `## Archived`/`## Log` marker, as the writer emits it);
+    // the tolerant `focus` copy died here.
+    ("es_fin_ancla", &["relay-board/src/ancla.rs"]),
     (
         "depende_declarada",
         &["relay-engine/src/proyeccion/tickets.rs"],

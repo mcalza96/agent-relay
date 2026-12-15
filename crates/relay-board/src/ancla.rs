@@ -37,7 +37,12 @@ pub fn estado(texto: &str) -> Option<String> {
 }
 
 /// End of the anchor: `## Archived` or a legacy `## Log` line.
-fn es_fin_ancla(linea: &str) -> bool {
+///
+/// Single home of the `ancla`/`focus` homonym (NR-HOMONIMOS-A1): the marker
+/// is machine-written in this exact form (`foco_mantener` writes
+/// `"\n## Archived\n\n"`), so indented, `###`-deep or lowercase variants
+/// do not split the anchor.
+pub(crate) fn es_fin_ancla(linea: &str) -> bool {
     let Some(resto) = linea.strip_prefix("##") else {
         return false;
     };
@@ -234,4 +239,22 @@ pub fn ancla_pm(
         ));
     }
     ancla_en(foco, &lineas)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn fin_ancla_solo_marca_exacta() {
+        assert!(es_fin_ancla("## Archived"));
+        assert!(es_fin_ancla("## Log"));
+        assert!(es_fin_ancla("## Archived  "));
+        assert!(!es_fin_ancla("## archived"));
+        assert!(!es_fin_ancla("##Archived"));
+        assert!(!es_fin_ancla("### Archived"));
+        assert!(!es_fin_ancla("  ## Archived"));
+        assert!(!es_fin_ancla("## Archive"));
+        assert_eq!(lineas_ancla("a\n## Archived\nb"), vec!["a"]);
+    }
 }

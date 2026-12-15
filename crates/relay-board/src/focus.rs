@@ -9,15 +9,7 @@
 
 use std::collections::HashMap;
 
-/// End of the anchor: everything from here on is history (`## Archived`/`## Log`).
-pub fn es_fin_ancla(linea: &str) -> bool {
-    let t = linea.trim();
-    if !t.starts_with("##") {
-        return false;
-    }
-    let titulo = t.trim_start_matches('#').trim().to_lowercase();
-    titulo == "archived" || titulo == "log"
-}
+use crate::ancla::es_fin_ancla;
 
 /// Anchor lines: everything above `## Archived` (or legacy `## Log`).
 pub fn anchor_lines(texto: &str) -> Vec<&str> {
