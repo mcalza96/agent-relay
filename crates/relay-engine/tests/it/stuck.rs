@@ -965,3 +965,30 @@ fn aborted_lanzado_sin_entrega_lands_caido_by_event() {
         .unwrap();
     assert_eq!(vigente.estado().nombre(), "Caido");
 }
+
+/// GATE-RANURA-UNICA: a dev that queued its delivery and then ended is not
+/// a dead dev. While its gate row lives, or after a green verdict, the
+/// `lanzado` receipt stays; a red verdict or no gate at all still lets it
+/// fall to `Caido` past the short grace.
+#[test]
+fn dead_lanzado_with_a_queued_or_green_gate_keeps_its_receipt() {
+    let age = stuck::DEAD_DEV_GRACE_S + 60.0;
+    let old = receipt("r1", "lanzado", age);
+    let input = |gate_live, verdict| stuck::Input {
+        state: "lanzado",
+        session_alive: false,
+        work_on_disk: false,
+        queue_held: false,
+        gate_live,
+        gate_verdict: verdict,
+        started: Some(NOW - age),
+        now: NOW,
+    };
+    assert_eq!(stuck::decide(&input(true, None), &old), None);
+    assert_eq!(
+        stuck::decide(&input(false, Some(stuck::GateVerdict::Green)), &old),
+        None
+    );
+    assert!(stuck::decide(&input(false, Some(stuck::GateVerdict::Red)), &old).is_some());
+    assert!(stuck::decide(&input(false, None), &old).is_some());
+}

@@ -50,6 +50,7 @@ fn esperada(fase: Fase, paso: &Paso) -> Option<Fase> {
         (Fase::Entregado, Paso::Arrancar) => va(Fase::Trabajando),
         (Fase::Trabajando, Paso::Entregar) => va(Fase::Entregado),
         (Fase::Entregado, Paso::Entregar) => va(Fase::Entregado),
+        (Fase::Caido, Paso::Entregar) => va(Fase::Entregado),
         (Fase::Entregado, Paso::Revisar) => va(Fase::EnRevision),
         (Fase::EnRevision, Paso::AbrirPr) => va(Fase::PrAbierta),
         (Fase::PrAbierta, Paso::AbrirPr) => va(Fase::PrAbierta),

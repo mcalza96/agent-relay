@@ -173,11 +173,12 @@ pub struct Input<'a> {
     /// `encolado`): `.json`, `.json.claim` or `.json.blocked`. Waiting for
     /// quota or a dependency is legitimate, however old.
     pub queue_held: bool,
-    /// Whether a live `entrega` of the request waits in the gate queue (only
-    /// gates `en_gate`: a running gate still owns the verdict).
+    /// Whether a live `entrega` of the request waits in the gate queue
+    /// (gates `en_gate` and `lanzado`: a running gate still owns the
+    /// verdict, also after the dev that queued it ended).
     pub gate_live: bool,
-    /// The gate's latest verdict for the pedido (only gates `en_gate` with
-    /// no live row): a green verdict still owns the receipt, a red one or
+    /// The gate's latest verdict for the pedido (gates `en_gate` and
+    /// `lanzado` with no live row): a green verdict still owns the receipt, a red one or
     /// no verdict at all (the gate died mid-run, case 72913) lets it go.
     pub gate_verdict: Option<GateVerdict>,
     /// Start of the stuck clock (launch, delivery or resume mark); `None`
@@ -208,6 +209,10 @@ pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
     // A `lanzado` with a dead session only gets the short grace
     // (DEV-MUERTO-PRONTO); every other case keeps the owner-wide 6 h.
     // A live `lanzado` still never goes, however old.
+    let entregado_a_cola = input.gate_live || input.gate_verdict == Some(GateVerdict::Green);
+    if name == "lanzado" && entregado_a_cola {
+        return None;
+    }
     let sin_dev = name == "lanzado" && !input.session_alive;
     let deadline = if sin_dev {
         DEAD_DEV_GRACE_S
@@ -220,7 +225,7 @@ pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
     match name {
         "encolado" if input.queue_held => None,
         "lanzado" if input.session_alive => None,
-        "en_gate" if input.gate_live || input.gate_verdict == Some(GateVerdict::Green) => None,
+        "en_gate" if entregado_a_cola => None,
         _ => reason_for(name),
     }
 }
