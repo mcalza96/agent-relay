@@ -214,3 +214,61 @@ fn a_session_that_never_worked_reports_its_last_activity() {
     assert_eq!(o.sin_trabajo_desde("shell"), None);
     assert_eq!(o.sin_trabajo_desde("done"), None);
 }
+
+/// Current opencode keeps tool calls in `session_part` and leaves the
+/// assistant `content` empty: a long silent command is still a running tool
+/// (the watcher must not cut it), and a shell call there means the session
+/// worked.
+#[test]
+fn tool_calls_in_session_part_count_as_running_and_as_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opencode.db");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "create table session_message (session_id text, type text, data text, time_created integer);
+         create table session_part (message_id text, session_id text, ordinal integer, type text, \
+         call_id text, time_created integer, time_updated integer, data text);",
+    )
+    .unwrap();
+    for (sid, t) in [("build", 7), ("finished", 7)] {
+        db.execute(
+            "insert into session_message values (?1, 'assistant', '{\"content\":[]}', ?2)",
+            rusqlite::params![sid, t],
+        )
+        .unwrap();
+    }
+    let parts = [
+        (
+            "build",
+            0,
+            10,
+            r#"{"type":"tool","name":"shell","state":{"status":"completed","input":{"command":"ls"}}}"#,
+        ),
+        (
+            "build",
+            1,
+            20,
+            r#"{"type":"tool","name":"shell","state":{"status":"running","input":{"command":"cargo build"}}}"#,
+        ),
+        (
+            "finished",
+            0,
+            10,
+            r#"{"type":"tool","name":"shell","state":{"status":"completed","input":{"command":"cargo build"}}}"#,
+        ),
+    ];
+    for (sid, ordinal, t, data) in parts {
+        db.execute(
+            "insert into session_part values ('m', ?1, ?2, 'tool', null, ?3, ?3, ?4)",
+            rusqlite::params![sid, ordinal, t, data],
+        )
+        .unwrap();
+    }
+    let o = Opencode::en(&path);
+    assert_eq!(
+        o.herramienta_en_curso("build"),
+        Some(("shell".to_string(), 20))
+    );
+    assert_eq!(o.herramienta_en_curso("finished"), None);
+    assert_eq!(o.sin_trabajo_desde("finished"), None);
+}
