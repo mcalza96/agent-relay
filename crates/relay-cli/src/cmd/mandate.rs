@@ -95,8 +95,19 @@ fn scope_tickets(inbox: &Path, m: &Mandato) -> Vec<String> {
     let gestion = inbox.parent().unwrap_or(inbox);
     let status = std::fs::read_to_string(gestion.join(epic).join("STATUS.md")).unwrap_or_default();
     let mut tickets = Vec::new();
+    // The `Estado` column moves per board (`Linea|PM|Fase|Lane|Estado`
+    // keeps it last): the header says where it is. Without a header the
+    // legacy cell 4 stays as the fallback.
+    let mut estado_en: Option<usize> = None;
     for linea in status.lines().filter(|l| l.starts_with("| ")) {
         let celdas: Vec<&str> = linea.split('|').map(str::trim).collect();
+        if let Some(i) = celdas.iter().position(|c| {
+            c.trim_matches(|ch| ch == '*' || ch == ' ')
+                .eq_ignore_ascii_case("estado")
+        }) {
+            estado_en = Some(i);
+            continue;
+        }
         let Some(ticket) = celdas
             .get(1)
             .and_then(|c| c.split_whitespace().next())
@@ -106,7 +117,10 @@ fn scope_tickets(inbox: &Path, m: &Mandato) -> Vec<String> {
         else {
             continue;
         };
-        let estado = celdas.get(4).copied().unwrap_or("");
+        let estado = estado_en
+            .and_then(|i| celdas.get(i))
+            .copied()
+            .unwrap_or_else(|| celdas.get(4).copied().unwrap_or(""));
         let ended = ["closed", "dropped", "deferred"]
             .iter()
             .any(|f| estado.to_lowercase().starts_with(f));

@@ -102,12 +102,25 @@ pub fn estado_ticket(ticket: &str, root: &Path) -> Option<String> {
     patrones.sort();
     for ruta in patrones {
         let texto = std::fs::read_to_string(&ruta).unwrap_or_default();
+        // The `Estado` column moves per board (`Linea|PM|Fase|Lane|Estado`
+        // keeps it last): the header says where it is, like `filas_status`.
+        // Without a header the legacy cell 3 stays as the fallback.
+        let mut estado_en: Option<usize> = None;
         for linea in texto.lines() {
+            let celdas: Vec<&str> = linea.split('|').collect();
+            if let Some(i) = celdas.iter().position(|c| {
+                c.trim()
+                    .trim_matches(|ch| ch == '*' || ch == ' ')
+                    .eq_ignore_ascii_case("estado")
+            }) {
+                estado_en = Some(i);
+                continue;
+            }
             if !contiene_palabra(linea, ticket) {
                 continue;
             }
-            let celdas: Vec<&str> = linea.split('|').collect();
-            if let Some(estado) = celdas.get(3).map(|c| c.trim()).filter(|c| !c.is_empty()) {
+            let i = estado_en.unwrap_or(3);
+            if let Some(estado) = celdas.get(i).map(|c| c.trim()).filter(|c| !c.is_empty()) {
                 let primero: String = estado
                     .split_whitespace()
                     .next()
@@ -297,5 +310,28 @@ mod pruebas {
             Some(Evidencia("ticket ABC-123 closed".to_string()))
         );
         assert_eq!(evidencia_ticket("ABC-9", &inbox), None);
+    }
+
+    #[test]
+    fn estado_ticket_follows_the_header_on_reordered_boards() {
+        let dir = tempfile::Builder::new()
+            .prefix("resuelto-io-header-")
+            .tempdir()
+            .expect("tempdir");
+        let gest = dir.path().join("g");
+        std::fs::create_dir_all(gest.join("epic-optim")).expect("epic");
+        std::fs::write(
+            gest.join("epic-optim").join("STATUS.md"),
+            "| Linea | PM | Fase | Lane | Estado |\n|---|---|---|---|---|\n\
+             | D-319 | PM-calidad | f | pm/b | closed |\n",
+        )
+        .expect("status");
+        let inbox = gest.join("inbox");
+        std::fs::create_dir_all(&inbox).expect("inbox");
+        assert_eq!(estado_ticket("D-319", &inbox).as_deref(), Some("closed"));
+        assert_eq!(
+            evidencia_ticket("D-319", &inbox),
+            Some(Evidencia("ticket D-319 closed".to_string()))
+        );
     }
 }
