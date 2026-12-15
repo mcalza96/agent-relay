@@ -5,7 +5,7 @@
 //! refresh are parsed), the state files are re-read only when their
 //! signature changes, and the photo is derived and drawn in-process by
 //! `relay-observe`. The panel draws only the global view: machine table,
-//! projects and compact roles.
+//! projects, compact roles and the per-PR efficiency block.
 //!
 //! Modes: one photo with `--una-vez` or without a TTY; one JSON line per
 //! refresh with `--json`; `--refrescos N` stops after N refreshes.
@@ -21,11 +21,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
 use relay_harness::totales_disco::{SesionRef, Tienda};
-use relay_observe::metricas::despliegue::session_registry;
+use relay_observe::metricas::despliegue::{session_registry, LectorTokens};
+use relay_observe::metricas::{fecha::Ts, fuentes::Fuentes, por_pr, Gh, Ventana};
+use relay_observe::observar::tokens::{self, Puerto};
 use relay_observe::panel::summary::{ahora_vivo, foto_maquina};
 use relay_observe::panel::views::render_global;
 use relay_observe::pulso::foto::foto;
-use relay_observe::pulso::sellos::epocho;
+use relay_observe::pulso::sellos::{epocho, pr_de_merge};
 use relay_observe::style::Mode;
 use serde_json::{json, Map, Value};
 
@@ -439,6 +441,95 @@ fn read_state(gestion: &Path) -> State {
 // aggregates them there instead of cloning and sorting the full history on
 // every refresh. See `Pulse::photo`.
 
+/// Token port over the shared on-disk store (PANEL-EFICIENCIA-PR): every
+/// per-session window total comes from [`Tienda::suma_ventana`] (and the
+/// model split from [`Tienda::suma_ventana_por_modelo`]), the API
+/// PANEL-TOTALES-DISCO added for exactly this consumer. Sessions without a
+/// recorded harness read as `opencode`, like the sampler port.
+struct PuertoTienda<'a> {
+    tienda: &'a Tienda,
+    harness_de: HashMap<String, String>,
+}
+
+impl Puerto for PuertoTienda<'_> {
+    fn totales(&self, _sid: &str) -> Option<tokens::Totales> {
+        None
+    }
+
+    fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
+        false
+    }
+
+    fn totales_ventana(&self, sid: &str, desde_s: f64, hasta_s: f64) -> Option<(i64, i64, i64)> {
+        let harness = self.harness_de.get(sid).map_or("opencode", String::as_str);
+        self.tienda
+            .suma_ventana(harness, sid, desde_s, hasta_s)
+            .map(|t| (t.entrada, t.cache, t.salida))
+    }
+
+    fn ventana_por_modelo(
+        &self,
+        sid: &str,
+        desde_s: f64,
+        hasta_s: f64,
+    ) -> Vec<(Option<String>, (i64, i64, i64))> {
+        let harness = self.harness_de.get(sid).map_or("opencode", String::as_str);
+        self.tienda
+            .suma_ventana_por_modelo(harness, sid, desde_s, hasta_s)
+            .into_iter()
+            .map(|(m, t)| {
+                (
+                    if m.is_empty() { None } else { Some(m) },
+                    (t.entrada, t.cache, t.salida),
+                )
+            })
+            .collect()
+    }
+}
+
+/// Null `gh` for the PR block: the block never reads releases, so gathering
+/// it stays read-only without spawning `gh`.
+struct GhNulo;
+
+impl Gh for GhNulo {
+    fn releases(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Cached PR efficiency block of one project: recomputed only when the PR
+/// set changes or a minute passes, never on every refresh.
+struct PrsCache {
+    clave: String,
+    at: Instant,
+    bloque: Value,
+}
+
+/// Cache key of the PR block: the shown count plus the merged and open PR
+/// sets, newest-first for the merged ones. The key changes exactly when the
+/// block inputs change, so a refresh reuses the block otherwise.
+fn clave_prs(n: usize, mergeadas: &[(i64, f64)], abiertas: &[i64]) -> String {
+    format!(
+        "{n}|{}|{}",
+        mergeadas
+            .iter()
+            .map(|(p, _)| p.to_string())
+            .collect::<Vec<_>>()
+            .join(","),
+        abiertas
+            .iter()
+            .map(|p| p.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    )
+}
+
+/// A cached block stays fresh while its key matches and under a minute has
+/// passed since it was computed.
+fn prs_cache_vigente(cache: &PrsCache, clave: &str) -> bool {
+    cache.clave == clave && cache.at.elapsed() < Duration::from_secs(60)
+}
+
 // ---------------------------------------------------------------- mailboxes
 
 /// Per mailbox: its mtime and `(sent epoch, unread)` of each message.
@@ -543,39 +634,31 @@ struct Pulse {
     tienda: Tienda,
     /// Last time the totals were flushed to disk.
     tienda_guardada: Option<Instant>,
+    /// Merged PRs shown in the efficiency block (`[topes].panel_prs_n).
+    prs_n: usize,
+    /// Cached PR efficiency block (see [`PrsCache`]).
+    prs_cache: Option<PrsCache>,
 }
 
-/// Provider tariffs for one project: its gestion config, then its repo,
-/// then the first declared table in registry order. Tariffs are provider
-/// prices with a documented source (see the `[precios]` comments), identical
-/// across projects; a project without its own table reads the shared one
-/// instead of staying blind. A project that declares any tariff keeps only
-/// its own.
+/// Provider tariffs for one project: the machine table
+/// (`[precios]` of `~/.agent-relay/config.toml`, TARIFAS-UNA-FUENTE) as
+/// base, with the project's own tables overriding per entry (its repo,
+/// then its gestion config). A project without its own table values off
+/// the shared one instead of staying blind. Tariffs are provider prices
+/// with a documented source (see the `[precios]` comments), identical
+/// across projects.
 fn precios_para(gestion: &Path, repo: Option<&Path>, home: &Path) -> Value {
-    let mut config = relay_engine::avisos_real::config_de(gestion);
-    if config.precios.is_empty() {
-        if let Some(r) = repo {
-            config.precios = relay_engine::avisos_real::config_de(r).precios;
-        }
-    }
-    if !config.precios.is_empty() {
-        return serde_json::to_value(&config.precios).unwrap_or_else(|_| json!({}));
-    }
     let base = std::env::var_os("AGENT_RELAY_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".agent-relay"));
-    let registro =
-        relay_config::registro::leer_registro(&base.join("proyectos.toml")).unwrap_or_default();
-    let mut repos: Vec<String> = registro.lista().iter().map(|e| e.repo.clone()).collect();
-    repos.sort();
-    repos.dedup();
-    for r in repos {
-        let tabla = relay_engine::avisos_real::config_de(Path::new(&r)).precios;
-        if !tabla.is_empty() {
-            return serde_json::to_value(&tabla).unwrap_or_else(|_| json!({}));
-        }
+    let mut tabla = relay_config::precios_maquina_en(&base);
+    for proyecto in repo.into_iter().chain(std::iter::once(gestion)) {
+        tabla.extend(relay_engine::avisos_real::config_de(proyecto).precios);
     }
-    json!({})
+    if tabla.is_empty() {
+        return json!({});
+    }
+    serde_json::to_value(&tabla).unwrap_or_else(|_| json!({}))
 }
 
 impl Pulse {
@@ -603,6 +686,8 @@ impl Pulse {
             raiz_claude: home.join(".claude/projects"),
             tienda: Tienda::abrir(&tienda_ruta),
             tienda_guardada: None,
+            prs_n: (config.topes.panel_prs_n.max(1.0).round() as usize).max(1),
+            prs_cache: None,
         }
     }
 
@@ -667,6 +752,195 @@ impl Pulse {
     fn guardar_tienda(&mut self) {
         self.tienda.guardar();
         self.tienda_guardada = Some(Instant::now());
+    }
+
+    /// `(merged PRs newest-first, open PRs)` of this project for the block
+    /// key: merged numbers come from the cached `git_log`, open ones from
+    /// the open receipts with a PR number not yet merged. Cheap: no git
+    /// spawn, no database read.
+    fn prs_conjunto(&mut self) -> (Vec<(i64, f64)>, Vec<i64>) {
+        let mut mergeadas: Vec<(i64, f64)> = Vec::new();
+        if let Some(lineas) = self.git_log() {
+            for linea in &lineas {
+                let (sello, asunto) = match linea.split_once('\t') {
+                    Some(par) => par,
+                    None => continue,
+                };
+                let Ok(t) = sello.trim().parse::<f64>() else {
+                    continue;
+                };
+                if let Some(pr) = pr_de_merge(asunto) {
+                    if !mergeadas.iter().any(|(p, _)| *p == pr) {
+                        mergeadas.push((pr, t));
+                    }
+                }
+            }
+        }
+        mergeadas.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        let en_mergeadas: std::collections::HashSet<i64> =
+            mergeadas.iter().map(|(p, _)| *p).collect();
+        let mut abiertas: Vec<i64> = Vec::new();
+        if let Some(filas) = self.state.open.as_array() {
+            for fila in filas {
+                let pr = fila
+                    .get(2)
+                    .and_then(|d| d.get("pr"))
+                    .and_then(Value::as_u64)
+                    .map(|n| n as i64);
+                if let Some(pr) = pr {
+                    if !en_mergeadas.contains(&pr) && !abiertas.contains(&pr) {
+                        abiertas.push(pr);
+                    }
+                }
+            }
+        }
+        abiertas.sort();
+        (mergeadas, abiertas)
+    }
+
+    /// Net added lines of a merge diff (`sha^1..sha`), or `None` when git
+    /// does not answer: the cell then says `sin dato`, it is never zero.
+    fn lineas_pr(&self, sha: &str) -> Option<i64> {
+        let repo = self.repo.as_deref()?;
+        if sha.is_empty() {
+            return None;
+        }
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["diff", "--numstat", &format!("{sha}^1"), sha])
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let mut net = 0i64;
+        let mut alguna = false;
+        for linea in String::from_utf8_lossy(&out.stdout).lines() {
+            let mut partes = linea.split('\t');
+            let (a, d) = (partes.next().unwrap_or(""), partes.next().unwrap_or(""));
+            let (Ok(a), Ok(d)) = (a.parse::<i64>(), d.parse::<i64>()) else {
+                continue;
+            };
+            net += a - d;
+            alguna = true;
+        }
+        alguna.then_some(net)
+    }
+
+    /// PR efficiency block of this project (PANEL-EFICIENCIA-PR): recomputed
+    /// only when the PR set changes or a minute passes, never on every
+    /// refresh. The numbers reuse the m2/m4 functions over the same store
+    /// the token section reads.
+    fn foto_prs(&mut self, clock: &Clock) -> Value {
+        let n = self.prs_n;
+        let (mergeadas, abiertas) = self.prs_conjunto();
+        let clave = clave_prs(n, &mergeadas, &abiertas);
+        if let Some(c) = &self.prs_cache {
+            if prs_cache_vigente(c, &clave) {
+                return c.bloque.clone();
+            }
+        }
+        let bloque = self.construir_prs(n, &mergeadas, &abiertas, clock);
+        self.prs_cache = Some(PrsCache {
+            clave,
+            at: Instant::now(),
+            bloque: bloque.clone(),
+        });
+        bloque
+    }
+
+    /// Gathers the block inputs (merges and launches from the shared
+    /// [`Fuentes`], net lines from git) and runs the shared per-PR
+    /// computation over the on-disk store.
+    fn construir_prs(
+        &self,
+        n: usize,
+        mergeadas: &[(i64, f64)],
+        abiertas: &[i64],
+        clock: &Clock,
+    ) -> Value {
+        #[allow(clippy::cast_possible_truncation)]
+        let ahora = Ts {
+            utc: clock.now as i64,
+            off: clock.tz as i32,
+        };
+        let ventana = Ventana::nueva(365, ahora);
+        let f = Fuentes::reunir(
+            &self.gestion,
+            self.repo.as_deref(),
+            &ventana,
+            &relay_git::GitCli,
+            &GhNulo,
+        );
+        let mut entradas: Vec<por_pr::EntradaPr> = Vec::new();
+        for (pr, ts_log) in mergeadas.iter().take(n) {
+            let m = f.merges.iter().rev().find(|m| m.pr == *pr);
+            let ticket = m.and_then(|m| m.ticket.clone());
+            let merge_s = m.and_then(|m| m.ts).map(|t| t.utc as f64).or(Some(*ts_log));
+            let lanzamiento_s = ticket
+                .as_deref()
+                .and_then(|t| f.altas.get(t))
+                .map(|t| t.utc as f64);
+            let lineas_netas = m.map(|m| self.lineas_pr(&m.sha)).unwrap_or(None);
+            entradas.push(por_pr::EntradaPr {
+                pr: *pr,
+                ticket,
+                abierta: false,
+                merge_s,
+                lanzamiento_s,
+                lineas_netas,
+            });
+        }
+        for pr in abiertas {
+            let mut ticket = None;
+            let mut lanzamiento_s = None;
+            if let Some(filas) = self.state.open.as_array() {
+                for fila in filas {
+                    let p = fila
+                        .get(2)
+                        .and_then(|d| d.get("pr"))
+                        .and_then(Value::as_u64)
+                        .map(|x| x as i64);
+                    if p == Some(*pr) {
+                        ticket = fila.get(4).and_then(Value::as_str).map(str::to_string);
+                        lanzamiento_s = fila.get(2).and_then(|d| d.get("created")).and_then(epocho);
+                        break;
+                    }
+                }
+            }
+            entradas.push(por_pr::EntradaPr {
+                pr: *pr,
+                ticket,
+                abierta: true,
+                merge_s: None,
+                lanzamiento_s,
+                lineas_netas: None,
+            });
+        }
+        let inbox = self.gestion.join("inbox");
+        let po = relay_engine::avisos_real::buzon_de_rol(&inbox, "po")
+            .unwrap_or_else(|| "PO".to_string());
+        let pm_po = session_registry(&self.gestion, &po);
+        let mut harness_de: HashMap<String, String> = HashMap::new();
+        for (sid, h) in &f.sesiones_harness {
+            harness_de.insert(sid.clone(), h.clone());
+        }
+        for e in &pm_po {
+            harness_de
+                .entry(e.sesion.clone())
+                .or_insert_with(|| e.harness.clone());
+        }
+        let puerto = PuertoTienda {
+            tienda: &self.tienda,
+            harness_de,
+        };
+        let lector = LectorTokens {
+            harness: "opencode",
+            puerto: &puerto,
+        };
+        por_pr::calcular(&entradas, &f, Some(lector), &self.prices, &pm_po, clock.now)
     }
 
     /// Drains the logs and the state, then derives the native photo.
@@ -856,6 +1130,7 @@ impl Pulse {
             payload["git_log"] = json!(log);
         }
         let mut native = foto(&payload);
+        native["prs_bloque"] = self.foto_prs(clock);
         native["tope"] = json!({"factor": crate::pulso_vistas::tope(&native)});
         native
     }
@@ -1284,6 +1559,7 @@ impl Whole {
                 "tope": factor(&h.nativo),
                 "sesiones": h.nativo.get("sesiones").cloned().unwrap_or(Value::Null),
                 "prs": h.prs,
+                "prs_bloque": h.nativo.get("prs_bloque").cloned().unwrap_or(Value::Null),
             }));
         }
         self.factor = factor_max;
@@ -1725,5 +2001,38 @@ mod tests {
             ],
             "{claves:?}"
         );
+    }
+
+    /// The PR block recomputes only when the PR set changes or a minute
+    /// passes (PANEL-EFICIENCIA-PR): the key moves with the sets, and a
+    /// fresh cache holds within the minute.
+    #[test]
+    fn prs_cache_key_moves_with_the_set_and_holds_within_the_minute() {
+        let mergeadas = vec![(10, 1_796_772_600.0), (11, 1_796_772_000.0)];
+        let base = clave_prs(10, &mergeadas, &[99]);
+        assert_eq!(base, "10|10,11|99");
+        // A new merge, a new open PR or another `n` all change the key, so
+        // the next refresh recomputes.
+        assert_ne!(
+            base,
+            clave_prs(10, &[(12, 1_796_773_000.0), (10, 1_796_772_600.0)], &[99])
+        );
+        assert_ne!(base, clave_prs(10, &mergeadas, &[99, 100]));
+        assert_ne!(base, clave_prs(5, &mergeadas, &[99]));
+        // Same key within the minute: reuse; another PR or an aged entry:
+        // recompute.
+        let fresca = PrsCache {
+            clave: base.clone(),
+            at: Instant::now(),
+            bloque: json!({}),
+        };
+        assert!(prs_cache_vigente(&fresca, &base));
+        assert!(!prs_cache_vigente(&fresca, "10|10,11|100"));
+        let vieja = PrsCache {
+            clave: base.clone(),
+            at: Instant::now() - Duration::from_secs(61),
+            bloque: json!({}),
+        };
+        assert!(!prs_cache_vigente(&vieja, &base));
     }
 }

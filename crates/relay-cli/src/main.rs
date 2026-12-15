@@ -62,6 +62,8 @@ mod dev_worktree_descartar;
 mod dev_worktree_descartar_linea;
 #[path = "cmd/dev_worktree_entregar.rs"]
 mod dev_worktree_entregar;
+#[path = "cmd/dev_worktree_entregar_encolado.rs"]
+mod dev_worktree_entregar_encolado;
 #[path = "cmd/dev_worktree_entregar_pasos.rs"]
 mod dev_worktree_entregar_pasos;
 #[path = "cmd/dev_worktree_fusionar.rs"]
@@ -130,6 +132,8 @@ mod inbox_traza;
 mod lanzables;
 #[path = "cmd/lanzar.rs"]
 mod lanzar;
+#[path = "cmd/lectura.rs"]
+mod lectura;
 #[path = "cmd/log.rs"]
 mod log;
 #[path = "cmd/mandate.rs"]
@@ -207,6 +211,9 @@ const EXENTOS_PUERTA: &[&str] = &[
     // a freshness check there would fail the map (and slow every read)
     // whenever the skill copy lags, so it stays local plumbing.
     "mapa",
+    // LECTURA-ACOTADA: the guard calls `lectura decidir` before every dev
+    // read; same fail-open local plumbing as `mapa racha` above.
+    "lectura",
     "fusionar-registro",
     "verificar",
     "quien",
@@ -583,6 +590,7 @@ fn cli() -> Command {
         "gate",
         "gate_cola",
         "lanzar",
+        "lectura",
         "mapa",
         "pendientes",
         "publicar",
@@ -608,6 +616,7 @@ fn cli() -> Command {
             "gate" => "native gate: deliver|tree-run|full|inherited",
             "gate_cola" => "merge queue (native): paso|ejecutar",
             "lanzar" => "launcher (native)",
+            "lectura" => "bounded-read verdict (native): decidir",
             "mapa" => "exploration map query + read streak (native): consulta|racha",
             "pendientes" => "pending projection (native)",
             "publicar" => "dist alias (native)",
@@ -773,6 +782,8 @@ fn main() {
         "maquina" => tiempos::salir(maquina::run(&remaining(&matches, subcommand))),
         // MAPA-EXPLORACION: `mapa consulta|racha` is native and fail-open.
         "mapa" => tiempos::salir(mapa::run(&remaining(&matches, subcommand))),
+        // LECTURA-ACOTADA: `lectura decidir` is native and fail-open.
+        "lectura" => tiempos::salir(lectura::run(&remaining(&matches, subcommand))),
         "metricas" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(metricas::run(&args));

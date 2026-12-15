@@ -6,6 +6,7 @@ use std::path::Path;
 
 use relay_avisos::compromiso::{Compromiso, Situacion, Titular};
 use relay_avisos::drenar::Ejecutor;
+use serde_json::Value;
 
 /// Effects runner over the inbox root `raiz`.
 pub struct EfectosMotor<'a> {
@@ -67,17 +68,71 @@ impl Ejecutor for EfectosMotor<'_> {
     }
 }
 
-/// Receipt states where an attempt holds the ticket (queued, launching,
-/// launched, in gate), in either spelling.
-const EN_CURSO: [&str; 7] = [
-    "queued",
-    "encolado",
-    "launching",
-    "launched",
-    "lanzado",
-    "in_gate",
-    "en_gate",
-];
+/// Receipt states where a running attempt holds the ticket (launching,
+/// launched, in gate), in either spelling. Queue states (`queued`,
+/// `encolado`) are not read here: a launcher queue file holds the ticket
+/// (see [`cola_con_espera_normal`]), so a stale receipt alone never counts.
+const EN_CURSO: [&str; 5] = ["launching", "launched", "lanzado", "in_gate", "en_gate"];
+
+/// Receipt states of a launched attempt whose session must still run to
+/// hold the ticket. A dead session stops holding: the commitment shows
+/// again instead of waiting on nobody.
+const CON_SESION: [&str; 3] = ["launching", "launched", "lanzado"];
+
+/// The one liveness question the launcher and the motor already use for
+/// `sin-dev-vivo` (see `motor_real::sesion_viva`): the harness runs this
+/// receipt's session right now (`Puerto::estado`, never the shape of the
+/// datum). Only `ocupada` on the entry's own harness is alive;
+/// `inactiva`/`muerta` are not. An unanswerable harness stays alive
+/// (fail closed: a working dev is never declared stopped).
+#[must_use]
+pub fn sesion_viva(raiz: &Path, datos: &Value) -> bool {
+    use relay_core::entorno::Sistema;
+    use relay_harness::sesion::Opencode;
+    let puerto = crate::lanzador::encolar::PuertoOpencode {
+        root: raiz.to_path_buf(),
+        opencode: Opencode::del_entorno(&Sistema),
+    };
+    !matches!(
+        crate::reacciones::viveza(
+            datos.get("session"),
+            datos.get("harness").and_then(Value::as_str),
+            Some(&puerto),
+            relay_core::proceso::viva
+        ),
+        crate::reacciones::Viveza::Muerta
+    )
+}
+
+/// Whether a launcher queue file still holds `ticket` inside its normal
+/// wait (COMPROMISO-DEV-VIVO): the PM's launch is done, so the commitment
+/// does not push while the order waits for a slot. Past the owner's
+/// normal queue wait ([`crate::stuck::STUCK_TIMEOUT_S`], the same deadline
+/// the stuck sweep uses for `encolado`) the wait is no longer normal and
+/// the commitment shows again. Fail-closed: an unreadable stamp keeps the
+/// hold instead of inventing a wait away.
+#[must_use]
+pub fn cola_con_espera_normal(raiz: &Path, ticket: &str) -> bool {
+    let base = crate::receipt_base::base(raiz);
+    let ahora = relay_core::entorno::epoch_now();
+    relay_log::show_queue(base.as_ref(), raiz)
+        .into_iter()
+        .any(|e| {
+            if ![".json", ".json.claim", ".json.blocked"].contains(&e.suffix.as_str()) {
+                return false;
+            }
+            if e.data.get("ticket").and_then(Value::as_str) != Some(ticket) {
+                return false;
+            }
+            let inicio = relay_core::reloj::epoch_of(&e.ts)
+                .map(|s| s as f64)
+                .or_else(|| relay_core::tiempo::parsear_iso(&e.ts));
+            match inicio {
+                Some(i) => ahora - i <= crate::stuck::STUCK_TIMEOUT_S,
+                None => true,
+            }
+        })
+}
 
 /// COMPROMISO C1: where `ticket` stands, from the board, its receipts and
 /// main. Done means integrated (the derivation the launch check uses) or
@@ -107,11 +162,21 @@ pub fn situacion_ticket(raiz: &Path, ticket: &str) -> Situacion {
     if estados.iter().any(|e| e.as_deref() == Some("deferred")) {
         return Situacion::Fuera;
     }
+    // COMPROMISO-DEV-VIVO: a queued launcher order holds the ticket while it
+    // waits for a slot inside the normal wait; the PM's launch is done.
+    if cola_con_espera_normal(raiz, ticket) {
+        return Situacion::Fuera;
+    }
     let vivo = recibos
         .values()
         .filter(|d| d.get("ticket").and_then(|v| v.as_str()) == Some(ticket))
         .any(|d| {
             let estado = d.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            // A launched attempt only holds while its session still runs;
+            // a dead session without delivery shows again.
+            if CON_SESION.contains(&estado) {
+                return sesion_viva(raiz, d);
+            }
             EN_CURSO.contains(&estado)
                 || (estado == "delivered" && d.get("pr").is_some_and(|p| !p.is_null()))
         });

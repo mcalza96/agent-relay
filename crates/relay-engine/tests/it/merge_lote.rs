@@ -25,10 +25,24 @@ fn git(dir: &Path, args: &str) -> String {
 
 /// Repo with `main` on a bare remote plus one head commit per file: PR
 /// 100+i touches `archivos[i]` with content `pr{i}`.
+///
+/// El repo vive siempre bajo el tempdir del test: si alguna refactorización
+/// lo saca (p. ej. al cwd del checkout), pánico antes de escribir nada.
+/// Así un `write` copiado a mano fuera del tempdir nunca ensucia el repo.
+fn afirmar_en_tempdir(tmp: &tempfile::TempDir, repo: &Path) {
+    let base = tmp.path().canonicalize().unwrap();
+    let repo_canon = repo.canonicalize().unwrap_or_else(|_| repo.to_path_buf());
+    assert!(
+        repo_canon.starts_with(&base),
+        "el repo del test debe vivir bajo su tempdir: {repo_canon:?} fuera de {base:?}",
+    );
+}
+
 fn nuevo(archivos: &[&str]) -> (tempfile::TempDir, PathBuf, String, Vec<(u64, String)>) {
     let tmp = tempfile::tempdir().unwrap();
     let base = tmp.path().canonicalize().unwrap();
     let repo = base.join("repo");
+    afirmar_en_tempdir(&tmp, &repo);
     git(
         &base,
         &format!("init -q --bare {}", base.join("o.git").display()),
@@ -126,6 +140,37 @@ fn miembros<'a>(
 #[test]
 fn tope_del_lote_en_cuatro() {
     assert_eq!(TOPE_LOTE, 4);
+}
+
+#[test]
+fn repo_de_test_siempre_en_tempdir() {
+    // Candado: el helper nunca resuelve el repo fuera de su tempdir.
+    let (tmp, repo, _main, _prs) = nuevo(&["a"]);
+    let base = tmp.path().canonicalize().unwrap();
+    let repo_canon = repo.canonicalize().unwrap();
+    assert!(
+        repo_canon.starts_with(&base),
+        "{repo_canon:?} fuera de {base:?}"
+    );
+    let temp = std::env::temp_dir().canonicalize().unwrap();
+    assert!(
+        repo_canon.starts_with(&temp),
+        "{repo_canon:?} fuera del temp del sistema {temp:?}",
+    );
+    let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+    assert!(
+        !repo_canon.starts_with(&cwd),
+        "{repo_canon:?} dentro del checkout {cwd:?}",
+    );
+}
+
+#[test]
+#[should_panic(expected = "bajo su tempdir")]
+fn repo_fuera_de_tempdir_panico_antes_de_escribir() {
+    // Candado: el guard pánica ante una ruta fuera del tempdir (p. ej. `a`
+    // en el cwd), así el fallo es local y nunca un commit basura.
+    let tmp = tempfile::tempdir().unwrap();
+    afirmar_en_tempdir(&tmp, Path::new("a"));
 }
 
 #[test]

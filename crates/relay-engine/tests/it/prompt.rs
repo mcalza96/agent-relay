@@ -53,6 +53,22 @@ fn armar_without_a_close_step_adds_no_listo_and_no_inbox_send_to_the_pm() {
     );
 }
 
+/// TURNOS-AGRUPADOS: the launch prompt asks the dev to batch independent
+/// work in one turn, with parallel calls where the harness allows it (one
+/// short paragraph, harness-neutral wording, never a rejection rule).
+#[test]
+fn armar_pide_agrupar_el_trabajo_por_turnos() {
+    let p = prompt_sin_cierre();
+    assert!(
+        p.contains("Agrupa tu trabajo por turnos:"),
+        "the batching paragraph is missing: {p}"
+    );
+    assert!(
+        p.contains("con llamadas en paralelo donde el harness lo permita"),
+        "the batching paragraph must stay harness-neutral: {p}"
+    );
+}
+
 /// Double-quoted `[label] ...` payloads on the prompt's `inbox send` lines.
 fn inbox_send_payloads(prompt: &str) -> Vec<String> {
     let mut out = Vec::new();

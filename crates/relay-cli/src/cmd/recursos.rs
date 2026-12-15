@@ -153,6 +153,18 @@ fn free_by_marker(dir: &Path, keep_branch: bool) -> (String, Option<String>) {
                 .map(|t| t.trim().to_string())
                 .unwrap_or_default();
             if !tip.is_empty() {
+                // RETIRO-SIN-PERDER-COMMITS: a tip no remote holds is never
+                // deleted. The worktree still goes; the branch stays.
+                if !relay_git::punta_a_salvo(&GitCli, &project, &tip) {
+                    eprintln!(
+                        "no se borra {reference} (tip {tip}): el tip no está en origin/main ni en \
+                         ninguna rama remota; se conserva la rama"
+                    );
+                    return (
+                        "free-worktree".to_string(),
+                        Some(recursos::BRANCH_KEPT.to_string()),
+                    );
+                }
                 let _ = GitCli.correr(&project, &["update-ref", "-d", &reference, &tip]);
             }
         }
@@ -279,7 +291,10 @@ fn slot(args: &[String]) -> i32 {
     let _ranura = if !ya && ranuras::es_pesado(&prefijos, resto) {
         let limite = ranuras::limite_maquina(&home);
         let dir = ranuras::dir_ranuras(&home);
+        let inicio = std::time::Instant::now();
+        let mut espero = false;
         let mut aviso = |n: usize| {
+            espero = true;
             eprintln!("relay: esperando una ranura pesada ({n}/{n} ocupadas en la máquina)");
         };
         match ranuras::take_slot(
@@ -288,7 +303,18 @@ fn slot(args: &[String]) -> i32 {
             std::time::Duration::from_millis(500),
             &mut aviso,
         ) {
-            Ok(r) => Some(r),
+            Ok(r) => {
+                if espero {
+                    // Machine-readable wait: the gate log carries it and the
+                    // gate sums every such line into its row.
+                    eprintln!(
+                        "{}{:.1} s",
+                        relay_core::entorno::SLOT_WAIT_PREFIX,
+                        inicio.elapsed().as_secs_f64()
+                    );
+                }
+                Some(r)
+            }
             Err(e) => {
                 eprintln!("relay: sin ranura ({e}); corre sin esperar");
                 None

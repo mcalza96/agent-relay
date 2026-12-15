@@ -4,7 +4,7 @@
 
 use relay_notify::format::normalize;
 use relay_notify::mailbox::token_delivered;
-use relay_notify::{check, number, Key, Mailbox, SendRequest};
+use relay_notify::{check, number, AckEstado, Key, Mailbox, SendRequest};
 use std::collections::HashSet;
 use std::env;
 use std::path::Path;
@@ -63,7 +63,10 @@ fn parity_send_read_ack() {
     );
 
     let id1 = vec!["M-1".to_string()];
-    assert!(mailbox.ack(&id1, WHEN, "PM-rust").expect("ack").is_empty());
+    assert_eq!(
+        mailbox.ack(&id1, WHEN, "PM-rust").expect("ack"),
+        vec![("M-1".to_string(), AckEstado::Ok)]
+    );
     insta::assert_snapshot!(
         "archivo_tras_ack",
         std::fs::read_to_string(mailbox.path()).expect("file")
@@ -76,7 +79,7 @@ fn parity_send_read_ack() {
         mailbox
             .ack(&["M-404".to_string()], WHEN, "PM-rust")
             .expect("ack"),
-        vec!["M-404".to_string()]
+        vec![("M-404".to_string(), AckEstado::NoExiste)]
     );
 }
 
@@ -235,10 +238,12 @@ fn stamped_rows_survive_parse_and_ack() {
     )
     .expect("fixture");
     let mailbox = Mailbox::new(root, "PM-rust").expect("mailbox");
-    assert!(mailbox
-        .ack(&["M-1".to_string()], WHEN, "actor=PM-rust")
-        .expect("ack")
-        .is_empty());
+    assert_eq!(
+        mailbox
+            .ack(&["M-1".to_string()], WHEN, "actor=PM-rust")
+            .expect("ack"),
+        vec![("M-1".to_string(), AckEstado::Ok)]
+    );
     let messages = mailbox.messages().expect("messages");
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].ack_by, "actor=PM-rust");
@@ -307,7 +312,66 @@ fn token_delivered_po_archived_and_any_mailbox() {
     assert!(token_delivered(root, "PO", "pr/10@bbb", false).expect("live po"));
 }
 
-/// Worker process: launched four times by `thousand_sends_four_processes`.
+/// Regression (ACK-POR-GENERACION): `ack` answers per id — one line each,
+/// one bad id never aborts the rest — and an already-read or unknown id
+/// never reports `ok`.
+#[test]
+fn ack_answers_every_id_one_by_one() {
+    let dir = tempdir("avisos-ack-uno-por-uno-");
+    let mailbox = Mailbox::new(dir.path(), "PM-x").expect("mailbox");
+    send_message(&mailbox, "dev-A", "[aviso] a", "T1");
+    send_message(&mailbox, "dev-B", "[aviso] b", "T2");
+    mailbox
+        .ack(&["M-1".to_string()], WHEN, "PM-x")
+        .expect("first ack");
+    assert_eq!(
+        mailbox
+            .ack(
+                &["M-1".to_string(), "M-404".to_string(), "M-2".to_string(),],
+                WHEN,
+                "PM-x"
+            )
+            .expect("ack"),
+        vec![
+            ("M-1".to_string(), AckEstado::YaLeido),
+            ("M-404".to_string(), AckEstado::NoExiste),
+            ("M-2".to_string(), AckEstado::Ok),
+        ]
+    );
+    let rows = mailbox.messages().expect("messages");
+    assert!(rows.iter().all(|m| !m.unread()), "{rows:?}");
+}
+
+/// Regression (ACK-POR-GENERACION): an old generation acked and archived
+/// does not swallow the ack of the live row with the same id. The legacy
+/// files below mirror portafolio `buzon:PO` M-187..M-196: the archived
+/// 2026-11-03 row is read, the live 2026-11-04 row is unread.
+#[test]
+fn ack_marks_the_live_row_when_an_old_generation_was_acked() {
+    let dir = tempdir("avisos-ack-generacion-");
+    let root = dir.path();
+    std::fs::write(
+        root.join("PO.md"),
+        "# Inbox of PO\n\n| Id | From | Sent | Message | Read |\n|---|---|---|---|---|\n\
+         | M-1 | PM-nucleo | 2026-11-04 10:16 -0300 | [encargo] nuevo | unread |\n",
+    )
+    .expect("live fixture");
+    std::fs::create_dir(root.join("archivo")).expect("archivo");
+    std::fs::write(
+        root.join("archivo").join("PO-2026-11.md"),
+        "| M-1 | Director-entrega | 2026-11-03 15:19 -0300 | [decisión] vieja | 2026-11-03 16:00 -0300 |\n",
+    )
+    .expect("archived fixture");
+    let mailbox = Mailbox::new(root, "PO").expect("mailbox");
+    assert_eq!(
+        mailbox.ack(&["M-1".to_string()], WHEN, "PO").expect("ack"),
+        vec![("M-1".to_string(), AckEstado::Ok)]
+    );
+    let rows = mailbox.messages().expect("messages");
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].unread(), "{rows:?}");
+    assert_eq!(rows[0].text, "[encargo] nuevo");
+}
 #[test]
 fn worker_sends() {
     let Ok(root) = env::var("RELAY_MAILBOX_WORKER_ROOT") else {

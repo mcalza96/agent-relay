@@ -89,24 +89,58 @@ fn total_nombra_los_modelos_sin_tarifa() {
     assert!(!texto.contains("tokens sin tarifa"), "{texto}");
 }
 
-/// TARIFAS-COMPLETAS: with the example stores, every seen model has a tariff
-/// or appears named under `sin tarifa`.
+// TARIFAS-UNA-FUENTE: `detalle` is the last column, so the numeric columns
+// line up the same across projects with different model lists.
+#[test]
+fn detalle_va_al_final_y_los_numeros_quedan_alineados() {
+    let foto = json!({"roles": [{"nombre": "proy-a", "filas": [
+        fila_usd("pm", "PM-a", "m-detalle-largo", json!(5.0), json!(50.0)),
+    ]}]});
+    let texto = block_roles(&foto, 120, plain()).join("\n");
+    let cab = texto
+        .lines()
+        .find(|l| l.contains("detalle") && l.contains("USD mes"))
+        .expect("cabecera");
+    let (i_usd, i_det) = (cab.find("USD mes"), cab.find("detalle"));
+    assert!(
+        i_usd < i_det,
+        "detalle renders after the USD columns: {texto}"
+    );
+    let pm = texto.lines().find(|l| l.contains("PM+")).expect("PM+");
+    let (i_num, i_det) = (pm.find('$'), pm.find("m-detalle"));
+    assert!(
+        i_num < i_det,
+        "detail renders after the numeric cells: {texto}"
+    );
+}
+
+/// TARIFAS-UNA-FUENTE: with the example stores, every seen model has a
+/// tariff or appears named under `sin tarifa`.
 ///
 /// The drained payload mirrors what the example stores record: opencode dev
 /// rows with bare model ids, sampler rows with registry-card models
 /// (`provider/id`), the claude rows, and the `<synthetic>` sampler mark
-/// (which the reader drops). Tariffs come from the workspace
-/// `.agent-relay/proyecto.toml`, so adding a tariff (like
-/// `claude-sonnet-5-5`) moves its model from the named set to the costed
-/// set without touching this test.
+/// (which the reader drops). Tariffs come from the effective table (the
+/// machine table with the project overriding per entry), so adding a
+/// tariff (like `claude-sonnet-5-5`) moves its model from the named set to
+/// the costed set without touching this test.
 #[test]
 fn every_seen_model_has_a_tariff_or_is_named() {
     use relay_observe::pulso::tokens::seccion_tokens;
     use std::collections::BTreeSet;
     use std::path::PathBuf;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    let config = relay_config::proyecto::leer(&root).expect("workspace proyecto.toml");
-    let precios: Value = serde_json::to_value(&config.precios).expect("precios");
+    let maquina = tempfile::tempdir().expect("machine dir");
+    std::fs::write(
+        maquina.path().join("config.toml"),
+        "[precios.\"muse-spark-1.3-contributor\"]\nentrada = 0.10\ncache = 0.002\nsalida = 0.20\n\
+         [precios.\"muse-ember-1.1-free\"]\nentrada = 0.0\ncache = 0.0\nsalida = 0.0\n\
+         [precios.claude-opus-5-5]\nentrada = 4.0\ncache = 0.20\nsalida = 20.0\n\
+         [precios.claude-sonnet-5-5]\nentrada = 2.0\ncache = 0.10\nsalida = 10.0\n",
+    )
+    .expect("machine tariffs");
+    let tabla = relay_config::precios_efectivos_en(&root, maquina.path());
+    let precios: Value = serde_json::to_value(&tabla).expect("precios");
     let (ahora, hoy) = (1_007_200.0, 1_000_000.0);
     // One row per store model; the synthetic mark drops, while the row
     // without a model still counts as model None.

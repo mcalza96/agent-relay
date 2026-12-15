@@ -295,3 +295,31 @@ fn sin_vinculo_de_relanzamiento_sigue_rechazado() {
     assert_eq!(leer(&c, A)["status"], json!("delivered"));
     assert!(leer(&c, B).get("pr").is_none());
 }
+
+/// A relaunch that pushes a branch of its own (not the inherited PR's) has
+/// nothing to lease: the fresh branch never held the PR head, so the push
+/// is plain and succeeds (mcview T-RUST-19J, 2026-12-15: the lease named the
+/// new branch with the old PR head and every push was rejected).
+#[test]
+fn el_relanzamiento_en_rama_propia_empuja_sin_lease() {
+    let (c, rama, viejo, nuevo, _tercero) = caso_remoto();
+    let recibos = recibos_remotos(&c, &viejo, &nuevo);
+    sembrar_remoto(&c, &rama, &viejo);
+    let (_, propia) = ubicacion(&c.project, B);
+    git(
+        &c.project,
+        &["update-ref", &format!("refs/heads/{propia}"), &nuevo],
+    );
+    empujar_rama(
+        c.project.to_str().unwrap(),
+        &propia,
+        &nuevo,
+        &c.root,
+        B,
+        &recibos,
+        false,
+    )
+    .unwrap();
+    assert_eq!(head_remoto(&c, &propia), nuevo);
+    assert_eq!(head_remoto(&c, &rama), viejo, "the PR branch is untouched");
+}

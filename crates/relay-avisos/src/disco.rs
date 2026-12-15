@@ -6,8 +6,25 @@
 
 use std::path::Path;
 
-/// Free-disk floor under which no dev is launched (GB).
+/// Default free-disk floor under which no dev is launched (GB).
 pub const DISCO_MIN_GB: f64 = 20.0;
+
+/// Free-disk floor of this machine: `[topes] gate_disco_min_gb` of the
+/// machine config, else [`DISCO_MIN_GB`]. The launcher and the daily notice
+/// read this one value (owner 2026-12-15: 20 → 15 while the disk sits at
+/// 17 GB and the rest of the usage is shared APFS clones).
+#[must_use]
+pub fn minimo() -> f64 {
+    minimo_en(relay_core::entorno::agent_relay_dir().as_deref())
+}
+
+/// [`minimo`] with the machine dir injected (tests).
+#[must_use]
+pub fn minimo_en(dir: Option<&Path>) -> f64 {
+    dir.and_then(|d| relay_config::tope_maquina_en(d, "gate_disco_min_gb"))
+        .filter(|gb| *gb > 0.0)
+        .unwrap_or(DISCO_MIN_GB)
+}
 
 /// Free GB on the volume of `ruta`; infinite when it cannot be read
 /// (fail-open: an unreadable disk never blocks or alarms).

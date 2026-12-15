@@ -84,6 +84,15 @@ fn mismo_pedido(p: &Pedido, e: &Evento) -> Result<(), Rechazo> {
     }
 }
 
+/// Estado final del recibo (`closed`/`discarded`/`superseded`): el único
+/// destino que acepta el cierre histórico.
+fn es_final(estado: &Estado) -> bool {
+    matches!(
+        estado,
+        Estado::Cerrado | Estado::Devuelto | Estado::Descartado
+    )
+}
+
 fn intento_nuevo(p: &Pedido, id: &IntentoId) -> Result<(), Rechazo> {
     if p.intentos().iter().any(|i| i.id() == id) {
         Err(Rechazo::IntentoDuplicado)
@@ -172,10 +181,17 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
         },
         Evento::EncoladaMerge { .. } => match p.estado() {
             Estado::Firmada { .. } | Estado::EnColaMerge => pr::encolar(p),
+            // MERGE-REENCOLAR-MISMO-HEAD: el rojo del gate de merge devuelve
+            // el pedido, pero el head sigue firmado y verde en entrega; el PM
+            // o el PO lo reencolan sobre el mismo head por el camino
+            // existente (`mergear --pr N`, o `revisar ok` de nuevo). La tabla
+            // abre la puerta; las condiciones (mismo head firmado, entrega
+            // verde, origen merge, actor y tope) las exige `encolar_merge`.
+            Estado::Devuelto => pr::reencolar(p),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
             Estado::PrAbierta { .. } | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
-            Estado::Detenido | Estado::Caido | Estado::Devuelto => Err(invalida(p, e)),
+            Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
         },
         Evento::Mergeada { .. } => match p.estado() {
@@ -244,6 +260,26 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
             Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
+        },
+        Evento::CierreHistorico { estado, .. } => match (p.estado(), estado) {
+            // Cierre histórico del reconcile: una proyección que avanzó y
+            // nunca se cerró converge al final que el recibo ya dice. Nunca
+            // desde `Alta` (sin proyección no hay qué cerrar) ni desde un
+            // final (un final no se reescribe), y solo hacia un final.
+            (
+                Estado::Encolado
+                | Estado::Trabajando
+                | Estado::Entregado
+                | Estado::EnRevision
+                | Estado::PrAbierta { .. }
+                | Estado::Firmada { .. }
+                | Estado::EnColaMerge
+                | Estado::Mergeado
+                | Estado::Detenido
+                | Estado::Caido,
+                destino,
+            ) if es_final(destino) => Ok(mover(p, destino.clone(), vec![])),
+            _ => Err(invalida(p, e)),
         },
         Evento::GateTerminado { head, verde, .. } => match p.estado() {
             Estado::EnColaMerge => pr::terminar_gate(p, head, *verde),

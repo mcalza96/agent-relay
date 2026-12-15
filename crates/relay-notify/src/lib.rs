@@ -12,7 +12,7 @@ pub(crate) mod semilla;
 pub mod sin_registro;
 
 pub use format::Message;
-pub use mailbox::{check, mailboxes, number, Key, Mailbox, SendRequest, SendResult};
+pub use mailbox::{check, mailboxes, number, AckEstado, Key, Mailbox, SendRequest, SendResult};
 
 /// Library errors (`anyhow` only lives in `relay-cli`).
 #[derive(Debug, thiserror::Error)]

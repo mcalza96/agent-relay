@@ -63,6 +63,9 @@ fn esperada(fase: Fase, paso: &Paso) -> Option<Fase> {
         // DEVUELVE-CANCELA-MERGE: reparación de un `Devuelto` cuyo head
         // igual llegó a main.
         (Fase::Devuelto, Paso::Mergar) => va(Fase::Mergeado),
+        // MERGE-REENCOLAR-MISMO-HEAD: el PM o el PO reencolan el mismo head
+        // tras un rojo ajeno a la PR (las condiciones las exige el motor).
+        (Fase::Devuelto, Paso::Encolar) => va(Fase::EnColaMerge),
         (
             Fase::Entregado
             | Fase::EnRevision

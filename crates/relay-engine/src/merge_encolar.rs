@@ -224,6 +224,50 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         ahora_iso: ahora.clone(),
     };
     let quien = e.pm.unwrap_or("mergear");
+    // MERGE-REENCOLAR-MISMO-HEAD: un pedido `Devuelto` solo reencola el
+    // mismo head con el dictamen (firmado, entrega verde, origen merge,
+    // ajenos, actor, tope). Sin base tipada no hay proyección que leer y
+    // el camino sigue como hoy; con base, la siembra es la misma historia
+    // que el registrador usaría, así que el dictamen ve lo que la tabla
+    // vería. El rechazo no encola ni corre tests, como cualquier precheck.
+    if relay_log::connect_if_present(&relay_log::ruta_db(p.root)).is_some() {
+        let mut base =
+            relay_log::conectar(&relay_log::ruta_db(p.root)).map_err(|e| e.to_string())?;
+        for id in crate::receipt_base::pedidos_de_pr(p.root, p.pr) {
+            let pid = relay_core::ids::PedidoId::nuevo(id.as_str()).map_err(|e| e.to_string())?;
+            if let Some(doc) = crate::receipt_base::show(p.root, &id) {
+                crate::receipt_base::sembrar_si_sin_proyeccion(
+                    &mut base, p.root, &pid, &doc, &ahora, quien, "mergear",
+                )?;
+            }
+            let devuelto = relay_log::proyeccion::leer(&base, &pid)
+                .map_err(|e| e.to_string())?
+                .is_some_and(|proy| proy.estado() == &relay_core::estado::Estado::Devuelto);
+            if !devuelto {
+                continue;
+            }
+            let actor_env = std::env::var("AGENT_RELAY_BUZON").ok();
+            let criterio = crate::reencolar::Criterio {
+                root: p.root,
+                gestion: p.gestion,
+                pedido: &id,
+                pr: p.pr,
+                head,
+                pm: e.pm,
+                actor: actor_env.as_deref(),
+            };
+            if let Err(motivo) = crate::reencolar::dictamen(&criterio) {
+                let fila: Entrada = serde_json::from_value(json!({
+                    "id": e.ticket.unwrap_or_default(), "pr": p.pr, "head": head,
+                    "quien": e.pm, "merge_auto": p.merge_auto,
+                }))
+                .map_err(|x| x.to_string())?;
+                let mundo = MundoAlarma::nuevo(p.root, Some(e.relay.to_path_buf()), PathBuf::new());
+                alarmas::alarma_merge_rojo(p.root, &fila, "rechazado", &motivo, &mundo)?;
+                return Ok(Salida::Rechazado(motivo));
+            }
+        }
+    }
     // Queueing for merge stands on the signature at `head` (already
     // verified above from the approvals): record it if the typed walk has
     // not got it yet — idempotent when `aprobar` recorded it first, and

@@ -427,3 +427,48 @@ fn refuses_the_gestion_as_the_application_repo() {
     assert!(err.contains("es la gestión, no la aplicación"), "{err}");
     assert!(cola(&m.root, ".json").is_empty());
 }
+
+/// RETRY-CON-DEV-VIVO: `lanzar --retry` refuses while the original's
+/// session is alive (same `sesion_viva` the motor uses for
+/// `sin-dev-vivo`), naming `descartar --detener`. Nothing is enqueued and
+/// the original is not discarded.
+#[test]
+fn retry_refuses_under_a_live_dev_without_discarding() {
+    let m = mundo();
+    let p = m.prompt.to_str().unwrap();
+    let viejo = encolar(&pedido(&m, p, false, None), &Caido).unwrap();
+    // The original dev launched with a live session. `sin-lector` is not
+    // consultable, so the fail-closed liveness counts it as alive — the
+    // same answer the motor's `sin-dev-vivo` gives without a live harness.
+    // Seeded through the importer, like a launched predecessor.
+    let doc = json!({"id": viejo, "ticket": "T-1", "pm": "PM-x",
+        "project": m.project, "branch": format!("dev/{viejo}"),
+        "base": "0".repeat(40), "session": "ses_viva_1",
+        "harness": "sin-lector", "status": "lanzado"});
+    let pid = relay_core::ids::PedidoId::nuevo(&viejo).unwrap();
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    relay_log::importar_recibo(
+        &mut base,
+        &m.root,
+        &pid,
+        &doc,
+        "2026-12-01T12:00:00-03:00",
+        "lanzar",
+        "test.vivo/sesion-viva",
+    )
+    .unwrap();
+    drop(base);
+    std::fs::write(
+        m.root.join(".lanzar/log"),
+        format!(
+            "{}\n",
+            json!({"id": viejo, "ticket": "T-1", "session": "ses_viva_1"})
+        ),
+    )
+    .unwrap();
+    let err = encolar(&pedido(&m, p, true, Some("bug-flujo")), &Caido).unwrap_err();
+    assert!(err.contains("tiene su dev vivo"), "{err}");
+    assert!(err.contains("descartar --detener"), "{err}");
+    assert_eq!(cola(&m.root, ".json"), vec![format!("{viejo}.json")]);
+    assert_eq!(fila(&m.root, &viejo)["status"], json!("lanzado"));
+}

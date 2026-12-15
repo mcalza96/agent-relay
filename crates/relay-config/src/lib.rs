@@ -80,7 +80,8 @@ pub struct RelayConfigV1 {
     pub registro: EntradaRegistro,
 }
 
-/// Machine config file holding the `[dist]` section (RUST-FIRMA-ESTABLE).
+/// Machine config file holding the `[dist]` section (RUST-FIRMA-ESTABLE)
+/// and the single machine tariff table (`[precios]`, TARIFAS-UNA-FUENTE).
 const MAQUINA_CONFIG: &str = ".agent-relay/config.toml";
 
 /// Configured `codesign` identity (`[dist] codesign_identity` of the machine
@@ -106,4 +107,75 @@ pub fn codesign_identity_en(home: &Path) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
+}
+
+/// Machine tariff table (`[precios]` of the machine config): the single
+/// source of tariffs every project reads, overridden per entry by its own
+/// `.agent-relay/proyecto.toml` (TARIFAS-UNA-FUENTE). A tariff is a number
+/// or a table (`entrada`/`cache`/`salida`), the same shapes
+/// [`ProyectoConfig::precios`] holds.
+///
+/// Fail-open like [`codesign_identity`]: a missing file, a broken one or
+/// no `[precios]` table reads as no machine tariff, never red.
+#[must_use]
+pub fn precios_maquina() -> std::collections::HashMap<String, serde_json::Value> {
+    let Some(dir) = relay_core::entorno::agent_relay_dir() else {
+        return std::collections::HashMap::new();
+    };
+    precios_maquina_en(&dir)
+}
+
+/// [`precios_maquina`] with its machine dir injected (tests).
+#[must_use]
+pub fn precios_maquina_en(dir: &Path) -> std::collections::HashMap<String, serde_json::Value> {
+    let Ok(texto) = std::fs::read_to_string(dir.join("config.toml")) else {
+        return std::collections::HashMap::new();
+    };
+    let Ok(tabla) = texto.parse::<toml::Table>() else {
+        return std::collections::HashMap::new();
+    };
+    let Some(precios) = tabla.get("precios").and_then(toml::Value::as_table) else {
+        return std::collections::HashMap::new();
+    };
+    precios
+        .iter()
+        .filter_map(|(k, v)| serde_json::to_value(v).ok().map(|json| (k.clone(), json)))
+        .collect()
+}
+
+/// Number under `[topes] <clave>` of the machine config in `dir`; `None`
+/// when the file, the table or the key is missing or not a number
+/// (fail-open: the caller keeps its default).
+#[must_use]
+pub fn tope_maquina_en(dir: &Path, clave: &str) -> Option<f64> {
+    let texto = std::fs::read_to_string(dir.join("config.toml")).ok()?;
+    let tabla: toml::Table = texto.parse().ok()?;
+    let v = tabla.get("topes")?.get(clave)?;
+    v.as_float().or_else(|| v.as_integer().map(|n| n as f64))
+}
+
+/// Effective tariff table for `proyecto`: the machine table as base, with
+/// the project's own `[precios]` winning per entry (TARIFAS-UNA-FUENTE).
+/// A project without its own table values entirely off the machine one.
+#[must_use]
+pub fn precios_efectivos(proyecto: &Path) -> std::collections::HashMap<String, serde_json::Value> {
+    let Some(dir) = relay_core::entorno::agent_relay_dir() else {
+        return proyecto::leer(proyecto)
+            .map(|c| c.precios)
+            .unwrap_or_default();
+    };
+    precios_efectivos_en(proyecto, &dir)
+}
+
+/// [`precios_efectivos`] with its machine dir injected (tests).
+#[must_use]
+pub fn precios_efectivos_en(
+    proyecto: &Path,
+    dir_maquina: &Path,
+) -> std::collections::HashMap<String, serde_json::Value> {
+    let mut tabla = precios_maquina_en(dir_maquina);
+    if let Ok(config) = proyecto::leer(proyecto) {
+        tabla.extend(config.precios);
+    }
+    tabla
 }

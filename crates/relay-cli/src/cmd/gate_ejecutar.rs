@@ -161,6 +161,11 @@ impl Puertas for Produccion {
             numero: pr,
             fila: fila.id.clone(),
             candados_ok: texto(fila, "candados_ok"),
+            espera_s: fila
+                .resto
+                .get("espera_s")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0),
         };
         let vista = relay_git::fusion::VistaPr::default();
         let paso = relay_engine::merge_cadena::Paso {
@@ -480,6 +485,8 @@ struct MundoFusion {
     fila: String,
     /// The queue row's `candados_ok` seal, when enqueued with one.
     candados_ok: Option<String>,
+    /// The queue row's wait in seconds, for the book row.
+    espera_s: f64,
 }
 
 impl relay_engine::merge_cadena::Mundo for MundoFusion {
@@ -496,6 +503,7 @@ impl relay_engine::merge_cadena::Mundo for MundoFusion {
             numero: self.numero,
             ticket: None,
             candados_ok: self.candados_ok.clone(),
+            espera_s: self.espera_s,
         };
         relay_engine::merge_cadena::puerta_completa(&g, fusion, base, desde)
     }
@@ -563,6 +571,10 @@ impl relay_engine::merge_lote::MundoLote for MundoLoteProd {
                 .iter()
                 .find(|(_, n, _)| *n == numero)
                 .and_then(|(_, _, c)| c.clone()),
+            // `espera_s` llegó en main tras el ticket (merge_cadena): el lote
+            // no acarrea la espera de cada fila en `sellos`, así que usa el
+            // mismo 0.0 de `fusionar` fuera de la cola.
+            espera_s: 0.0,
         };
         relay_engine::merge_cadena::puerta_completa(&g, fusion, base, None)
     }
@@ -774,13 +786,43 @@ fn clasificar(gestion: &Path, fila: &Entrada, estado: &str) -> String {
     }
 }
 
+/// Refusal of a manual run outside the queue: a row that is neither queued
+/// nor running under this runner owes no gate — running it would hold a
+/// heavy slot (and push merges) for a result nobody uses. Names the state
+/// and how to requeue it.
+fn rehusar_fuera_de_cola(fila: &Entrada) -> String {
+    let estado = if fila.estado.is_empty() {
+        "?"
+    } else {
+        fila.estado.as_str()
+    };
+    let reencolar = if fila.tipo == "merge" {
+        "para reencolar un merge usa `mergear`"
+    } else {
+        "para reencolar una entrega re-entrega el pedido"
+    };
+    format!(
+        "fila {} en estado '{estado}': solo se corre una fila encolada o corriendo por este corredor; nada se corrió; {reencolar}",
+        fila.id
+    )
+}
+
 /// Claim the row: owner, start and wait under the lock, like `_ejecutar_hijo`.
+///
+/// Refuses a row that is neither `encolado` nor `corriendo` by this own
+/// runner: a finished row run by hand (2026-12-14: a `rojo` row run by an
+/// opencode session held a heavy slot 10+ minutes for a result nothing
+/// used). The row is left untouched.
 fn reclamar(gestion: &Path, id: &str, dueno: u32) -> Result<(Entrada, f64), String> {
     let ahora = relay_core::entorno::epoch_now();
     cola_io::con_bloqueo(gestion, || {
         let mut filas = cola_io::leer(gestion)?;
         let Some(fila) = filas.iter_mut().find(|p| p.id == id) else {
             return Err(relay_gate::Error::Payload("pedido ausente".to_string()));
+        };
+        let propio = fila.resto.get("dueno").and_then(Value::as_i64) == Some(i64::from(dueno));
+        if fila.estado != "encolado" && !(fila.estado == "corriendo" && propio) {
+            return Err(relay_gate::Error::Payload(rehusar_fuera_de_cola(fila)));
         };
         fila.resto.insert("dueno".into(), json!(dueno));
         fila.resto
@@ -877,6 +919,7 @@ pub(crate) fn ejecutar_una(
     let (fila, inicio_ts) = match reclamar(gestion, id, dueno) {
         Ok(claimed) => claimed,
         Err(e) => {
+            eprintln!("gate_cola ejecutar: {e}");
             if let Some(relay) = relay {
                 relay_engine::merge_encolar::despertar_drenador(gestion, relay);
             }
@@ -1367,6 +1410,158 @@ mod tests {
         let (estado, _) = ejecutar_una(&gestion, "G-9", &falsas, None, Path::new("/fake/tool"))
             .expect("worker runs");
         assert_eq!(estado, "error");
+    }
+
+    /// A row rewritten behind the door: estado and owner, like the queue
+    /// leaves them.
+    fn reescribir(gestion: &Path, id: &str, estado: &str, dueno: Option<i64>) {
+        cola_io::con_bloqueo(gestion, || {
+            let mut filas = cola_io::leer(gestion).expect("queue reads");
+            let fila = filas.iter_mut().find(|p| p.id == id).expect("row");
+            fila.estado = estado.to_string();
+            match dueno {
+                Some(pid) => {
+                    fila.resto.insert("dueno".into(), json!(pid));
+                }
+                None => {
+                    fila.resto.remove("dueno");
+                }
+            }
+            cola_io::escribir(gestion, &filas).expect("queue writes");
+            Ok(())
+        })
+        .expect("rewrite");
+    }
+
+    /// Gates that panic when called: a refused run must never reach them.
+    fn ciegas() -> Falsas {
+        Falsas {
+            forja: FalsoGitHub::default(),
+            git: FalsoGit::default(),
+            entrega: ("ok".to_string(), String::new()),
+            fusion: ("ok".to_string(), String::new()),
+        }
+    }
+
+    fn cola_nueva(dir: &tempfile::TempDir) -> (PathBuf, PathBuf) {
+        let gestion = dir.path().join("gestion");
+        let root = dir.path().join("inbox");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&gestion).unwrap();
+        (gestion, root)
+    }
+
+    // GATE-PRIORIDAD-RANURA: `gate_cola ejecutar` on a `rojo` row refuses
+    // and runs nothing (2026-12-14: a hand-run red row held a heavy slot
+    // 10+ minutes for a result nothing used).
+    #[test]
+    fn ejecutar_rechaza_fila_roja_sin_correr_nada() {
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let (gestion, root) = cola_nueva(&dir);
+        let id = cola_io::enqueue(
+            &gestion,
+            nuevo_entrega("/fake/proj", "abc123", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        reescribir(&gestion, &id, "rojo", None);
+        let (estado, detalle) =
+            ejecutar_una(&gestion, &id, &ciegas(), None, Path::new("/fake/tool"))
+                .expect("worker answers");
+        assert_eq!(estado, "error");
+        assert!(detalle.contains("rojo"), "{detalle}");
+        assert!(detalle.contains("re-entrega"), "{detalle}");
+        assert_eq!(fila(&gestion, &id).estado, "rojo", "the row is untouched");
+    }
+
+    // GATE-PRIORIDAD-RANURA: the merge refusal names `mergear`.
+    #[test]
+    fn ejecutar_rechaza_merge_rojo_diciendo_mergear() {
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let (gestion, root) = cola_nueva(&dir);
+        let id = cola_io::enqueue(
+            &gestion,
+            nuevo_merge("/fake/proj", "f00f00", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        reescribir(&gestion, &id, "rojo", None);
+        let (estado, detalle) =
+            ejecutar_una(&gestion, &id, &ciegas(), None, Path::new("/fake/tool"))
+                .expect("worker answers");
+        assert_eq!(estado, "error");
+        assert!(detalle.contains("mergear"), "{detalle}");
+        assert_eq!(fila(&gestion, &id).estado, "rojo", "the row is untouched");
+    }
+
+    // GATE-PRIORIDAD-RANURA: `corriendo` by another owner is not ours.
+    #[test]
+    fn ejecutar_rechaza_corriendo_de_otro_dueno() {
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let (gestion, root) = cola_nueva(&dir);
+        let id = cola_io::enqueue(
+            &gestion,
+            nuevo_entrega("/fake/proj", "abc123", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        let ajeno = i64::from(u32::MAX);
+        assert_ne!(ajeno, i64::from(std::process::id()));
+        reescribir(&gestion, &id, "corriendo", Some(ajeno));
+        let (estado, detalle) =
+            ejecutar_una(&gestion, &id, &ciegas(), None, Path::new("/fake/tool"))
+                .expect("worker answers");
+        assert_eq!(estado, "error");
+        assert!(detalle.contains("corriendo"), "{detalle}");
+        let fila = fila(&gestion, &id);
+        assert_eq!(fila.estado, "corriendo", "the row is untouched");
+        assert_eq!(
+            fila.resto.get("dueno").and_then(Value::as_i64),
+            Some(ajeno),
+            "the owner is untouched"
+        );
+    }
+
+    // GATE-PRIORIDAD-RANURA: `corriendo` by this own runner still runs (the
+    // paso flow: claim, launch, the child runs its own row).
+    #[test]
+    fn ejecutar_acepta_corriendo_del_propio_corredor() {
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let (gestion, root) = cola_nueva(&dir);
+        let falsas = Falsas {
+            forja: FalsoGitHub::default(),
+            git: FalsoGit::default().con("rev-parse --verify abc123^{commit}", Ok("abc123")),
+            entrega: ("ok".to_string(), String::new()),
+            fusion: ("ok".to_string(), String::new()),
+        };
+        let id = cola_io::enqueue(
+            &gestion,
+            nuevo_entrega("/fake/proj", "abc123", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        reescribir(
+            &gestion,
+            &id,
+            "corriendo",
+            Some(i64::from(std::process::id())),
+        );
+        let (estado, _) = ejecutar_una(&gestion, &id, &falsas, None, Path::new("/fake/tool"))
+            .expect("worker runs");
+        assert_eq!(estado, "ok");
+        assert_eq!(fila(&gestion, &id).estado, "ok");
     }
 
     /// The production delivery gate through the queue: a real repo, the real

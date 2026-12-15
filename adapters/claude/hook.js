@@ -10,10 +10,17 @@ const ADAPTACION = { herramientaSubagente: "Agent", campoBackground: "run_in_bac
 
 function eventoDesdePayload(payload) {
   const nombre = String(payload?.tool_name || "").toLowerCase();
+  // LECTURA-ACOTADA: `read` flows through the shared guard so the nucleus
+  // verdict applies here exactly like in opencode (shell/bash/edit/write
+  // keep their rules; anything else stays untranslated).
   const tool = ["shell", "bash", "edit", "write"].includes(nombre) ? nombre
+    : nombre === "read" ? "read"
     : nombre === "agent" ? ADAPTACION.herramientaSubagente : "";
   if (!tool) return null;
   const input = Object.assign({}, payload.tool_input || {});
+  // Claude sends `file_path`; the shared guard reads `filePath` (opencode)
+  // or `path`: normalize once at the edge, never in the policy.
+  if (tool === "read" && input.file_path && !input.filePath) input.filePath = input.file_path;
   if ((tool === "shell" || tool === "bash") && payload.cwd && !input.workdir) input.workdir = payload.cwd;
   return { tool, input, sessionID: payload.session_id || "unknown" };
 }
@@ -45,17 +52,44 @@ function _segundoPlano(payload) {
   } };
 }
 
+// FILTERED-TESTS (devolución): `aplicarReglasCompartidas` reescribe el
+// comando en el evento mutado, pero el hook solo transmitía throws y su
+// propio segundo plano: el comando filtrado se perdía. Si el comando
+// cambió, viaja en `hookSpecificOutput.updatedInput.command`; con segundo
+// plano se combinan (el fondo corre sobre el comando ya filtrado).
+export function salidaTrasReglas(payload, e) {
+  const original = payload?.tool_input?.command;
+  const filtrado = e?.input?.command;
+  const reescrito = (e?.tool === "bash" || e?.tool === "shell") &&
+    typeof filtrado === "string" && filtrado !== original ? filtrado : null;
+  const efectivo = reescrito === null ? payload
+    : { ...payload, tool_input: { ...(payload.tool_input || {}), command: reescrito } };
+  const fondo = _segundoPlano(efectivo);
+  if (fondo) return fondo;
+  if (reescrito === null) return null;
+  return { hookSpecificOutput: {
+    hookEventName: "PreToolUse", permissionDecision: "allow",
+    updatedInput: { ...(payload.tool_input || {}), command: reescrito },
+  } };
+}
+
+// Tubería completa sin E/S: traduce, aplica las reglas compartidas sobre el
+// evento y combina la salida (lo que el guard imprime por stdout).
+export function procesar(payload) {
+  const e = eventoDesdePayload(payload);
+  if (!e) return null;
+  const dir = payload.cwd || e.input.workdir || "";
+  aplicarReglasCompartidas(inboxRoot(dir), e, dir, BINARIO_PM, ADAPTACION);
+  return salidaTrasReglas(payload, e);
+}
+
 export function crear() {
   const estado = () => leerPayload(payload => {
     const e = eventoDesdePayload(payload);
     if (e) enforceStatusSoloStatuspy(inboxRoot(e.input.workdir || ""), e);
   });
   const guard = () => leerPayload(payload => {
-    const e = eventoDesdePayload(payload);
-    if (!e) return;
-    const dir = payload.cwd || e.input.workdir || "";
-    aplicarReglasCompartidas(inboxRoot(dir), e, dir, BINARIO_PM, ADAPTACION);
-    const salida = _segundoPlano(payload);
+    const salida = procesar(payload);
     if (salida) console.log(JSON.stringify(salida));
   });
   return { id: "scrum-kanban-agents.hook", traducir: eventoDesdePayload, estado, guard, segundoPlano: _segundoPlano };

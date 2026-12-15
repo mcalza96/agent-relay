@@ -721,6 +721,44 @@
         },
         {
           "additionalProperties": false,
+          "description": "Cierre histórico del reconcile: la proyección viva converge al\nfinal que el recibo ya dice. Solo `reconcile` lo emite (con el\nrecibo final como testigo y su motivo); los caminos vivos\n(`one_event`, `request transition`) nunca lo construyen, así que\nel supersede en cola sigue rechazado.",
+          "properties": {
+            "CierreHistorico": {
+              "additionalProperties": false,
+              "properties": {
+                "actor": {
+                  "$ref": "#/$defs/Actor"
+                },
+                "en": {
+                  "$ref": "#/$defs/Instante"
+                },
+                "estado": {
+                  "$ref": "#/$defs/Estado"
+                },
+                "motivo": {
+                  "type": "string"
+                },
+                "pedido": {
+                  "$ref": "#/$defs/PedidoId"
+                }
+              },
+              "required": [
+                "pedido",
+                "estado",
+                "motivo",
+                "actor",
+                "en"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "CierreHistorico"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "The merge gate finished over `head`: green keeps the queue, red\nreturns the order to its PM (MD-7: a red verdict is a transition).",
           "properties": {
             "GateTerminado": {

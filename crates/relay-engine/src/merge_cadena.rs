@@ -154,6 +154,7 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
         pr: Some(g.numero),
         gate_base: Some(base.to_string()),
         class: "mejora".to_string(),
+        wait_s: g.espera_s,
         stage: Some("mergear".to_string()),
         seleccion_desde: desde.map(str::to_string),
         candados_ok: g.candados_ok.clone(),
@@ -203,6 +204,8 @@ pub struct PuertaMerge<'a> {
     /// The `candados-ok` seal over this head, when enqueued/authorized
     /// with one: a merge changing gate keys against main needs it.
     pub candados_ok: Option<String>,
+    /// Queue wait in seconds the book row carries (0.0 outside the queue).
+    pub espera_s: f64,
 }
 
 /// What the row ahead says to a chain built on `base` (`turno_fila`).

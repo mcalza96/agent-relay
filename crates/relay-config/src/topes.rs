@@ -75,6 +75,8 @@ pub struct Topes {
     pub gate_disco_min_gb: f64,
     pub relay_procesos_alarma: f64,
     pub pr_quieta_min: f64,
+    /// Merged PRs shown per project in the panel efficiency block.
+    pub panel_prs_n: f64,
 }
 
 impl Default for Topes {
@@ -132,6 +134,7 @@ impl Default for Topes {
             gate_disco_min_gb: 20.0,
             relay_procesos_alarma: 200.0,
             pr_quieta_min: 30.0,
+            panel_prs_n: 10.0,
         }
     }
 }
@@ -189,6 +192,7 @@ pub const CLAVES: &[&str] = &[
     "gate_disco_min_gb",
     "relay_procesos_alarma",
     "pr_quieta_min",
+    "panel_prs_n",
 ];
 
 /// Número no negativo desde un valor TOML, o el motivo para el aviso.
@@ -271,6 +275,7 @@ impl<'de> Deserialize<'de> for Topes {
         tope!(mapa, salida, gate_disco_min_gb);
         tope!(mapa, salida, relay_procesos_alarma);
         tope!(mapa, salida, pr_quieta_min);
+        tope!(mapa, salida, panel_prs_n);
         if let Some(clave) = mapa.keys().next() {
             return Err(D::Error::custom(format!("umbral desconocido {clave:?}")));
         }
@@ -348,6 +353,7 @@ impl Serialize for Topes {
         campo!(gate_disco_min_gb);
         campo!(relay_procesos_alarma);
         campo!(pr_quieta_min);
+        campo!(panel_prs_n);
         estado.end()
     }
 }

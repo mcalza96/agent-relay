@@ -9,6 +9,21 @@ pub const AGENTE_SOLO_LECTURA: &str = "caza-solo-lectura";
 /// Profile name a request carries to get [`AGENTE_SOLO_LECTURA`].
 pub const SOLO_LECTURA: &str = "solo_lectura";
 
+/// Tokens of conversation kept free below the model's window before
+/// automatic compaction (TURNOS-AGRUPADOS): opencode compacts once the
+/// conversation fills the window minus this buffer, so a dev session stays
+/// usable around 100k. A buffer at or above the window is ignored and the
+/// default (15 %, at least 16k) applies.
+pub const COMPACTACION_BUFFER_TOKENS: u32 = 100_000;
+
+/// `{"compaction":{"buffer":N}}` merged over the file config:
+/// `OPENCODE_CONFIG_CONTENT` is a runtime override (later sources win on
+/// shared keys, the rest is preserved), never a replacement.
+#[must_use]
+pub fn config_compactacion() -> String {
+    serde_json::json!({"compaction": {"buffer": COMPACTACION_BUFFER_TOKENS}}).to_string()
+}
+
 /// `OPENCODE_CONFIG_CONTENT` of the read-only profile: every action denied
 /// but editing `expected`.
 #[must_use]
@@ -23,7 +38,7 @@ pub fn config_solo_lectura(expected: &str) -> String {
         regla("edit", expected, "allow"),
     ];
     let agente = json!({"description": "Caza bugs de solo lectura", "mode": "primary", "permissions": reglas});
-    json!({"agents": {AGENTE_SOLO_LECTURA: agente}}).to_string()
+    json!({"agents": {AGENTE_SOLO_LECTURA: agente}, "compaction": {"buffer": COMPACTACION_BUFFER_TOKENS}}).to_string()
 }
 
 /// The argv (without the prompt) that starts the dev titled `titulo`.
@@ -37,7 +52,16 @@ pub fn comando(
 ) -> Result<Vec<String>, String> {
     let banderas = ["--title", titulo, "--format", "json"].map(str::to_string);
     if perfil != Some(SOLO_LECTURA) {
-        return Ok([vec![binario.to_string(), "run".into()], banderas.to_vec()].concat());
+        return Ok([
+            vec![
+                "env".to_string(),
+                format!("OPENCODE_CONFIG_CONTENT={}", config_compactacion()),
+                binario.to_string(),
+                "run".into(),
+            ],
+            banderas.to_vec(),
+        ]
+        .concat());
     }
     let expected = expected
         .filter(|e| !e.is_empty())

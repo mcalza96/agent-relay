@@ -9,6 +9,7 @@ import { enforceCopiaRepo, enforceEscrituraPrincipal, enforceEsperaVacia, enforc
 } from "./reglas_shell.js";
 import { enforceHarnessDev } from "./regla_harness_dev.js";
 import { enforceSuiteDev } from "./regla_suite_dev.js";
+import { enforceFilteredTests } from "./filtered_tests.js";
 
 // Formato de `.bloqueos.log`: `fecha sid "cmd" regla [extra]`.
 // El lector es `scripts/firmas.py::_linea_bloqueo` (`"([^"]*)"`): no entiende
@@ -621,6 +622,45 @@ export function acotarLectura(event) {
   event.input = { ...event.input, limit: LECTURA_LIMITE };
 }
 
+// LECTURA-ACOTADA: the nucleus decides (`relay lectura decidir --sesion
+// --archivo [--offset] [--limit]`), the hook only forwards its verdict —
+// no policy is copied here, so every harness enforces the same rule. Only
+// dev worktrees are gated (like `enforceSuiteDev`): PM, PO, and the main
+// checkout keep the old cap. Fail-open: a spawn error, a timeout, or any
+// output without a `bloqueado:` line lets the read through (the cap above
+// still applies as a backstop).
+export function enforceBoundedRead(root, event, projectDir, ejecutar = null) {
+  if (event?.tool !== "read" || !event.input || typeof event.input !== "object") return;
+  if (!devWorktree(projectDir)) return;
+  const archivo = String(event.input.filePath || event.input.file_path || event.input.path || "").trim();
+  if (!archivo) return;
+  const args = ["lectura", "decidir",
+    "--sesion", event.sessionID || "unknown", "--archivo", archivo];
+  for (const [flag, valor] of [["--offset", event.input.offset], ["--limit", event.input.limit]]) {
+    if (valor !== undefined && valor !== null && String(valor) !== "") args.push(flag, String(valor));
+  }
+  let veredicto = "";
+  try {
+    veredicto = String((ejecutar || ((a) => ejecutarRelayLectura(projectDir, a)))(args) || "").trim();
+  } catch { return; }
+  if (!veredicto.startsWith("bloqueado:")) return;
+  const regla = (veredicto.match(/^bloqueado:\s*([^\s(]+)/) || [])[1] || "lectura-acotada";
+  logBloqueo(root, event.sessionID || "unknown", `read ${archivo}`, regla);
+  throw new Error(veredicto);
+}
+
+function ejecutarRelayLectura(projectDir, args) {
+  try {
+    const ancla = fileURLToPath(new URL("../../bin/relay", import.meta.url));
+    const cmd = relayCmdPara(projectDir, ancla, ...args);
+    const res = spawnSync(cmd[0], cmd.slice(1), {
+      encoding: "utf8", timeout: 15000, cwd: projectDir, maxBuffer: 1024 * 1024,
+    });
+    if (res.error) return "";
+    return String(res.stdout || "");
+  } catch { return ""; }
+}
+
 // MAPA-EXPLORACION: el adapter solo reenvía. Clasifica el evento (lectura
 // u edición), llama a `relay mapa racha` —la cuenta vive en el núcleo— y,
 // si devuelve texto, lo adjunta al resultado de la herramienta. Nunca
@@ -710,6 +750,7 @@ export function aplicarReglasCompartidas(root, event, projectDir = "", binario =
   const pidsLanzados = adaptacion.pidsLanzados;
   enforceSubagenteRol(root, event, herramienta);
   enforceQuestion(root, event, dir);
+  enforceBoundedRead(root, event, dir);
   acotarLectura(event);
   adjuntarMapa(event, dir);
   if (event?.tool === "write" || event?.tool === "edit") {
@@ -729,6 +770,7 @@ export function aplicarReglasCompartidas(root, event, projectDir = "", binario =
   enforceMergearSoloPo(root, event, dir);
   enforceHarnessDev(root, event, dir);
   enforceSuiteDev(root, event, dir);
+  enforceFilteredTests(root, event, dir);
   enforceStatusSoloStatuspy(root, event);
   enforceServidor(root, event, dir);
   enforceSleep(root, event);

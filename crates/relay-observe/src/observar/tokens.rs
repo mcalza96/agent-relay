@@ -132,6 +132,21 @@ pub struct FilaMensaje {
     pub salida: i64,
 }
 
+/// Per-session turn summary for measure 8 (TURNOS-AGRUPADOS): how many
+/// assistant turns the harness store holds for one session, the context of
+/// the first and the last turn, and the total tool calls across turns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResumenTurnos {
+    /// Assistant turns in the store (`0` when none names this session).
+    pub turnos: usize,
+    /// Context of the first turn (`None` when the store names none).
+    pub contexto_inicial: Option<i64>,
+    /// Context of the last turn (`None` when the store names none).
+    pub contexto_final: Option<i64>,
+    /// Tool calls across every turn.
+    pub llamadas: usize,
+}
+
 /// Puerto del harness para el muestreo: totales y relevo llegan inyectados;
 /// el núcleo no nombra harnesses ni abre bases ni lanza procesos.
 pub trait Puerto {
@@ -186,6 +201,41 @@ pub trait Puerto {
             }
         }
         vistos.into_iter().collect()
+    }
+
+    /// Turn summary of `sid` for measure 8 (TURNOS-AGRUPADOS): turns and
+    /// their first/last context straight from the harness store. `None`
+    /// without a single turn row (blind, never zero). The default answers
+    /// none, so ports without turn detail keep compiling and read blind.
+    fn resumen_turnos(&self, _sid: &str) -> Option<ResumenTurnos> {
+        None
+    }
+
+    /// `(input, cache, output)` of `sid` inside `[desde_s, hasta_s]` for one
+    /// window, grouped by model (`None` when the store named none). The
+    /// default groups [`Self::mensajes`], so fake ports keep their numbers;
+    /// store-backed ports answer from their totals instead of re-reading the
+    /// rows. Empty without a single window row (blind, never zero). The
+    /// groups partition the same rows [`Self::totales_ventana`] sums, so
+    /// adding them up answers the same total.
+    fn ventana_por_modelo(
+        &self,
+        sid: &str,
+        desde_s: f64,
+        hasta_s: f64,
+    ) -> Vec<(Option<String>, (i64, i64, i64))> {
+        let mut grupos: std::collections::BTreeMap<Option<String>, (i64, i64, i64)> =
+            std::collections::BTreeMap::new();
+        for m in self.mensajes(sid, Some(desde_s)) {
+            if m.ts > hasta_s {
+                continue;
+            }
+            let b = grupos.entry(m.modelo.clone()).or_default();
+            b.0 += m.entrada;
+            b.1 += m.cache;
+            b.2 += m.salida;
+        }
+        grupos.into_iter().collect()
     }
 }
 

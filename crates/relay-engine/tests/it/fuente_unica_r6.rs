@@ -612,12 +612,14 @@ fn pm_destination_and_ticket_situation_read_base_rows() {
     use relay_engine::avisos_real::EntornoReal;
     use relay_engine::efectos_motor::situacion_ticket;
     let (_tmp, root) = inbox();
+    // COMPROMISO-DEV-VIVO: a `lanzado` row holds only with a live session.
+    let vivo = std::process::id() as i64;
     stage_row(
         &root,
         "T-1--PM-x--1",
         "lanzado",
         ".delivery",
-        json!({"ticket": "T-1", "pm": "PM-x"}),
+        json!({"ticket": "T-1", "pm": "PM-x", "session": vivo}),
     );
     let env = EntornoReal {
         root: root.clone(),
