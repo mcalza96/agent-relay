@@ -46,6 +46,10 @@ const TABLE: &[(&str, &[&str])] = &[
     // (the lowest crate both board and request already share); the board and
     // request copies died here.
     ("ticket_de_pedido", &["relay-rules/src/trailer.rs"]),
+    // NR-HOMONIMOS-A1: `es_verdad` lives in `relay-core/src/json.rs`
+    // (reconciliar rule: blank strings read as absent); the reconciliar
+    // and cola copies died here.
+    ("es_verdad", &["relay-core/src/json.rs"]),
     (
         "depende_declarada",
         &["relay-engine/src/proyeccion/tickets.rs"],
