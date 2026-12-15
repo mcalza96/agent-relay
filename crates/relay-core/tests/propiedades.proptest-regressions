@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 5398427f87bb1f8fe980d99271dc6bf9484972d36147f1c15964b01df4dfabf0 # shrinks to (initial_state, transitions, seen_counter) = (Alta, [Lanzar, Arrancar, Entregar, Devolver, Mergar], None)
+cc 6635b43443413c0fbbc995e8e0018f75efb666d130a2cc83e67e4dbd956a8488 # shrinks to (initial_state, transitions, seen_counter) = (Alta, [Lanzar, Caer, Entregar, Devolver, Encolar, AbrirPr], None)

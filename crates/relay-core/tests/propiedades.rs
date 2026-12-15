@@ -55,6 +55,11 @@ fn esperada(fase: Fase, paso: &Paso) -> Option<Fase> {
         (Fase::EnRevision, Paso::AbrirPr) => va(Fase::PrAbierta),
         (Fase::PrAbierta, Paso::AbrirPr) => va(Fase::PrAbierta),
         (Fase::Firmada, Paso::AbrirPr) => va(Fase::PrAbierta),
+        // COLA-HEAD-NUEVO: registrar la PR con un head nuevo es la
+        // salida de la cola (MAQUINA.md §3: `EnColaMerge` + `PrAbierta`
+        // es `x`); tambien cubre el primer registro desde la cola
+        // (Devuelto --reencolar--> EnColaMerge, sin firma previa).
+        (Fase::EnColaMerge, Paso::AbrirPr) => va(Fase::PrAbierta),
         (Fase::PrAbierta, Paso::Firmar) => va(Fase::Firmada),
         (Fase::Firmada, Paso::Firmar) => va(Fase::Firmada),
         (Fase::Firmada, Paso::Encolar) => va(Fase::EnColaMerge),
