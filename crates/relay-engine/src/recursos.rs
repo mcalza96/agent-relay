@@ -1605,17 +1605,14 @@ pub fn sweep_tmp_orphans(
     lines
 }
 
-/// Daemon pass over the machine temp roots (TMP-HUERFANOS): the live
-/// request ids of every registered project guard their names, and the
-/// machine threshold guards the age. An unreadable receipt base stops the
-/// whole pass: unknown liveness keeps everything (fail closed).
-#[must_use]
-pub fn prune_tmp_orphans(casa: &Path, projects: &[(PathBuf, PathBuf)]) -> Vec<String> {
+/// Live (non-terminal) request ids guarding temp names; `None` when a
+/// receipt base is unreadable (fail closed: unknown liveness keeps all).
+fn live_ids_of(projects: &[(PathBuf, PathBuf)]) -> Option<std::collections::HashSet<String>> {
     let mut live_ids = std::collections::HashSet::new();
     for (_, gestion) in projects {
         let root = relay_config::raiz_inbox(Path::new(gestion));
         let Ok(receipts) = receipts_by_id_legible(&root) else {
-            return Vec::new();
+            return None;
         };
         for (id, receipt) in &receipts {
             if !is_terminal(text(receipt, "status")) {
@@ -1623,6 +1620,18 @@ pub fn prune_tmp_orphans(casa: &Path, projects: &[(PathBuf, PathBuf)]) -> Vec<St
             }
         }
     }
+    Some(live_ids)
+}
+
+/// Daemon pass over the machine temp roots (TMP-HUERFANOS): the live
+/// request ids of every registered project guard their names, and the
+/// machine threshold guards the age. An unreadable receipt base stops the
+/// whole pass: unknown liveness keeps everything (fail closed).
+#[must_use]
+pub fn prune_tmp_orphans(casa: &Path, projects: &[(PathBuf, PathBuf)]) -> Vec<String> {
+    let Some(live_ids) = live_ids_of(projects) else {
+        return Vec::new();
+    };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
@@ -1632,6 +1641,56 @@ pub fn prune_tmp_orphans(casa: &Path, projects: &[(PathBuf, PathBuf)]) -> Vec<St
         tmp_orphan_h(Some(casa)),
         now,
     )
+}
+
+/// Disk relief before giving up (MAQUINA-DESPIERTA-DISCO): orphan gate
+/// trees, orphan tmp build dirs and foreign skill-target profiles go, in
+/// that order. Returns one line per action for the tick log. Only
+/// relay-created paths go; owner checkouts, live trees and the `skill`
+/// profile output stay.
+#[must_use]
+pub fn relieve_disk(
+    casa: &Path,
+    projects: &[(PathBuf, PathBuf)],
+    skill: &Path,
+    tmp_roots: &[PathBuf],
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    let git = relay_git::arbol::GitCli;
+    for (repo, _) in projects {
+        let (removed, freed) = relay_gate::tree::retire_orphans(Path::new(repo), &git, tmp_roots);
+        if removed > 0 {
+            lines.push(format!(
+                "alivio-disco: árboles huérfanos de {}: retiró {removed}, liberó {:.1} MB",
+                repo.display(),
+                freed as f64 / 1_048_576.0
+            ));
+        }
+    }
+    if let Some(live_ids) = live_ids_of(projects) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        lines.extend(sweep_tmp_orphans(
+            tmp_roots,
+            &live_ids,
+            tmp_orphan_h(Some(casa)),
+            now,
+        ));
+    }
+    let freed = relay_core::fs::trim_target_profile(
+        &skill.join("target"),
+        relay_core::fs::SKILL_PROFILE,
+    );
+    if freed > 0 {
+        lines.push(format!(
+            "alivio-disco: target de la skill {}: recortado a {:.1} MB liberadas (perfil {})",
+            skill.display(),
+            freed as f64 / 1_048_576.0,
+            relay_core::fs::SKILL_PROFILE
+        ));
+    }
+    lines
 }
 
 /// Receipts by request id for the sweep.

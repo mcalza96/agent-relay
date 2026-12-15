@@ -84,6 +84,9 @@ pub struct Tick<'a> {
     pub relay_procesos: usize,
     /// Storm alarm threshold (config `relay_procesos_alarma`).
     pub relay_umbral: usize,
+    /// Sleep assertion while work remains (`None` leaves it alone);
+    /// production passes the file hold of `casa`, tests a fake.
+    pub sleep_hold: Option<&'a mut dyn relay_core::wake::SleepHold>,
     /// Legacy pass (`relay barrido --pass`); `None` skips the step.
     pub legacy: Option<crate::legacy_pass::LegacyPass<'a>>,
     /// Receipts already in main; `None` skips the step.
@@ -150,6 +153,23 @@ fn poda_finales(raiz: &Path, repo: &str, ahora: f64) -> Vec<String> {
         }
     }
     lineas
+}
+
+/// Pending machine work while the sleep assertion holds
+/// (MAQUINA-DESPIERTA): a queued gate, a live dev, a launchable pedido or
+/// an open deadline lease in any project. Local reads only; an unreadable
+/// project reads as idle.
+fn trabajo_pendiente(validas: &[&relay_config::EntradaRegistro]) -> bool {
+    validas.iter().any(|entrada| {
+        let gestion = Path::new(&entrada.gestion);
+        let raiz = raiz_inbox(gestion);
+        !relay_gate::cola_io::leer(gestion)
+            .unwrap_or_default()
+            .is_empty()
+            || !arriendos_de(&entrada.gestion).is_empty()
+            || !crate::lanzador::elegir::cola_pendiente(&raiz).is_empty()
+            || !crate::lanzador::vivos::vivos_en(&raiz, &|_| None).is_empty()
+    })
 }
 
 /// Last heartbeat epoch, or 0 without one.
@@ -265,6 +285,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         avisos,
         relay_procesos,
         relay_umbral,
+        sleep_hold,
         legacy,
         mut reconciliar,
         mut motor,
@@ -287,6 +308,16 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         .into_iter()
         .filter(|entrada| Path::new(&entrada.repo).is_dir() && registro.pausada(&entrada.gestion))
         .collect();
+    // Sleep assertion while work remains (MAQUINA-DESPIERTA): held when a
+    // gate queues, a dev lives, a pedido awaits spawn or a lease is open;
+    // released on an idle machine.
+    if let Some(hold) = sleep_hold {
+        relay_core::wake::sync_hold(
+            hold,
+            trabajo_pendiente(&validas),
+            std::process::id(),
+        );
+    }
     // Build-cache cap (PODA-PAREJA): once per tick, machine-wide, LRU trim
     // over every registered project's caches. No cap declared, no trim.
     if let Some(max) = crate::lanzador::cupo_maquina::cache_cap_bytes(casa) {
@@ -349,6 +380,30 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         .unwrap_or(ahora);
     let mut plazos = Plazos::cargar(&casa.join(DIR_ESTADO).join("plazos.json"));
     plazos.descontar_reposo(ultimo, ahora, fuente);
+    // Wall-clock jump the sleep source missed (MAQUINA-DESPIERTA): a Mac
+    // that slept with no pmset trail still shifts open deadlines by the
+    // hidden span, so no expired alarm fires for hours nobody could serve.
+    {
+        let cubierto: f64 = relay_core::reloj::recortar(
+            &fuente.intervalos(ultimo, ahora),
+            ultimo,
+            ahora,
+        )
+        .iter()
+        .map(|(ini, fin)| fin - ini)
+        .sum();
+        if let Some(tramo) =
+            relay_core::wake::suspend_span(ultimo, ahora, cubierto, relay_core::wake::SLEEP_GAP_MIN)
+        {
+            plazos.shift(tramo);
+            anotar_log(
+                casa,
+                &[format!(
+                    "suspensión: el reloj saltó {tramo:.0} s entre ticks; plazos desplazados"
+                )],
+            );
+        }
+    }
     for entrada in &validas {
         let nombre = nombre_proyecto(&entrada.repo);
         reporte.proyectos.push(nombre.clone());

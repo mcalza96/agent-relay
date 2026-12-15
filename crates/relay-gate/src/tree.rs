@@ -547,23 +547,25 @@ fn registered_worktrees(project: &Path, git: &dyn Git) -> Vec<(PathBuf, PathBuf)
         .collect()
 }
 
-/// Retire the temporary trees of dead gate processes before this run
-/// creates its own (GATE-ARBOL-HUERFANO): a process killed mid-run leaves
-/// its `g-<pid>-*` tree — `target/` included — and its `git worktree list`
-/// entry behind. Trees of live pids, unreadable pids and foreign names
-/// are never touched; the prune runs last.
-fn sweep_orphan_trees(project: &Path, git: &dyn Git) {
-    let registered = registered_worktrees(project, git);
+/// Retire pass over `roots`: dead `g-<pid>-*` trees go whole with their
+/// worktree entries; trees of live pids, unreadable pids and foreign names
+/// stay. Returns `(retired, freed bytes)`.
+fn retire_in(
+    roots: &[PathBuf],
+    registered: &[(PathBuf, PathBuf)],
+    project: &Path,
+    git: &dyn Git,
+) -> (usize, u64) {
     let mut seen_roots: Vec<PathBuf> = Vec::new();
     let mut removed: usize = 0;
     let mut freed: u64 = 0;
-    for root in relay_core::fs::temp_roots() {
-        let key = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+    for root in roots {
+        let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
         if seen_roots.contains(&key) {
             continue;
         }
-        seen_roots.push(key);
-        let Ok(entries) = std::fs::read_dir(&root) else {
+        seen_roots.push(key.clone());
+        let Ok(entries) = std::fs::read_dir(&key) else {
             continue;
         };
         for entry in entries.flatten() {
@@ -582,7 +584,7 @@ fn sweep_orphan_trees(project: &Path, git: &dyn Git) {
             }
             let bytes = tree_bytes(&path);
             let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-            for (listed, wt) in &registered {
+            for (listed, wt) in registered {
                 if wt == &canon || wt.starts_with(&canon) {
                     let text = listed.display().to_string();
                     let _ = git.correr(project, &["worktree", "remove", "--force", &text]);
@@ -595,11 +597,51 @@ fn sweep_orphan_trees(project: &Path, git: &dyn Git) {
             }
         }
     }
-    let _ = git.correr(project, &["worktree", "prune"]);
-    crate::runner::anotar_en_vivo(&format!(
+    (removed, freed)
+}
+
+/// One line for a retire pass (MAQUINA-DESPIERTA-DISCO): retired count and
+/// freed MB, the same words the gate logs at start.
+fn retire_line(removed: usize, freed: u64) -> String {
+    format!(
         "[gate] barrido de árboles huérfanos: retiró {removed}, liberó {:.1} MB",
         freed as f64 / 1_048_576.0
-    ));
+    )
+}
+
+/// Retire the temporary trees of dead gate processes before this run
+/// creates its own (GATE-ARBOL-HUERFANO): a process killed mid-run leaves
+/// its `g-<pid>-*` tree — `target/` included — and its `git worktree list`
+/// entry behind. Trees of live pids, unreadable pids and foreign names
+/// are never touched; the prune runs last.
+fn sweep_orphan_trees(project: &Path, git: &dyn Git) {
+    let registered = registered_worktrees(project, git);
+    let (removed, freed) = retire_in(&relay_core::fs::temp_roots(), &registered, project, git);
+    let _ = git.correr(project, &["worktree", "prune"]);
+    crate::runner::anotar_en_vivo(&retire_line(removed, freed));
+}
+
+/// Retire pass over `roots` (MAQUINA-DESPIERTA-DISCO): the same dead
+/// `g-<pid>-*` retire the gate runs at start, reusable by the disk relief
+/// without starting a gate. Only relay-created temp names go; owner
+/// checkouts and live trees are never touched. Returns `(retired, freed)`.
+#[must_use]
+pub fn retire_orphans(project: &Path, git: &dyn Git, roots: &[PathBuf]) -> (usize, u64) {
+    let registered = registered_worktrees(project, git);
+    let (removed, freed) = retire_in(roots, &registered, project, git);
+    let _ = git.correr(project, &["worktree", "prune"]);
+    (removed, freed)
+}
+
+/// Free-disk floor (GB) under which no gate tree starts compiling: the
+/// machine `[topes] gate_disco_min_gb`, else 20 GB. Same key the launcher
+/// and the daily notice read.
+#[must_use]
+fn disco_min() -> f64 {
+    relay_core::entorno::agent_relay_dir()
+        .and_then(|d| relay_config::tope_maquina_en(&d, "gate_disco_min_gb"))
+        .filter(|gb| *gb > 0.0)
+        .unwrap_or(20.0)
 }
 
 /// Run `setup.phases` in a clean tree of `setup.tip` and retire it.
@@ -607,6 +649,28 @@ fn sweep_orphan_trees(project: &Path, git: &dyn Git) {
 /// Errors are git or filesystem failures before running: nothing ran.
 pub fn run(setup: &Setup, git: &dyn Git) -> Result<Ran, Error> {
     sweep_orphan_trees(&setup.project, git);
+    // Low disk trims before giving up (MAQUINA-DESPIERTA-DISCO): dead
+    // trees already retired above, foreign skill-target profiles go next;
+    // a still-full disk refuses cleanly instead of dying mid-compile.
+    if relay_core::fs::free_gb(&std::env::temp_dir()) < disco_min() {
+        let freed = relay_core::fs::trim_target_profile(
+            &relay_core::fs::skill_dir().join("target"),
+            relay_core::fs::SKILL_PROFILE,
+        );
+        if freed > 0 {
+            crate::runner::anotar_en_vivo(&format!(
+                "[gate] disco bajo: target de la skill recortado, liberó {:.1} MB",
+                freed as f64 / 1_048_576.0
+            ));
+        }
+        if relay_core::fs::free_gb(&std::env::temp_dir()) < disco_min() {
+            return Err(Error::Payload(format!(
+                "disco bajo: {:.1} GB libres < {:.0} GB, el gate no compila sin espacio",
+                relay_core::fs::free_gb(&std::env::temp_dir()),
+                disco_min()
+            )));
+        }
+    }
     let base = temp_root();
     let tmpdir = base.join("tmp");
     std::fs::create_dir_all(&tmpdir).map_err(|e| io(&tmpdir, e))?;

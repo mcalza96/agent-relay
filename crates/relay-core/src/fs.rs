@@ -121,6 +121,111 @@ fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Cargo profile the installed skill builds with (`[profile.skill]`):
+/// `target/skill` is what a trim must keep.
+pub const SKILL_PROFILE: &str = "skill";
+
+/// Free GB on the volume of `ruta`; infinite when it cannot be read
+/// (fail-open: an unreadable disk never blocks or alarms).
+#[must_use]
+pub fn free_gb(ruta: &Path) -> f64 {
+    #[cfg(unix)]
+    {
+        nix::sys::statvfs::statvfs(ruta)
+            .ok()
+            .map_or(f64::INFINITY, |v| {
+                v.blocks_available() as f64 * v.fragment_size() as f64 / 1_000_000_000.0
+            })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = ruta;
+        f64::INFINITY
+    }
+}
+
+/// The installed skill (`SCRUM_SKILL` or
+/// `~/.agents/skills/scrum-kanban-agents`): the single owner of this path,
+/// so the launcher, the gate and the disk relief name the same dir.
+#[must_use]
+pub fn skill_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("SCRUM_SKILL") {
+        if !dir.trim().is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
+    crate::entorno::casa()
+        .unwrap_or_default()
+        .join(".agents/skills/scrum-kanban-agents")
+}
+
+/// Bytes under `dir`, without following symlinks.
+fn target_bytes(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(top) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&top) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            } else if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+/// Trims a cargo `target/` dir to what profile `keep` needs
+/// (MAQUINA-DESPIERTA-DISCO): every sibling profile dir goes whole, the
+/// `keep` dir and the top-level marker files stay. Only direct children of
+/// `target` are judged, never symlinks, never anything outside. Returns
+/// freed bytes, best-effort.
+#[must_use]
+pub fn trim_target_profile(target: &Path, keep: &str) -> u64 {
+    let Ok(entries) = std::fs::read_dir(target) else {
+        return 0;
+    };
+    let mut freed = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        if path.file_name().and_then(|n| n.to_str()) == Some(keep) {
+            continue;
+        }
+        // Never leave the target: the child must resolve inside it, so a
+        // swapped symlink cannot smuggle a target in.
+        let canon_target = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+        let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if canon.parent() != Some(canon_target.as_path()) {
+            continue;
+        }
+        freed = freed.saturating_add({
+            let before = target_bytes(&canon);
+            let _ = std::fs::remove_dir_all(&canon);
+            let after = if canon.exists() {
+                target_bytes(&canon)
+            } else {
+                0
+            };
+            before.saturating_sub(after)
+        });
+    }
+    freed
+}
+
 /// Marks `path` executable (`0o755` on Unix; a no-op where the bit does
 /// not exist). Returns `Ok` on Windows so callers stay branch-free.
 pub fn make_executable(path: &Path) -> io::Result<()> {
@@ -438,5 +543,31 @@ mod pruebas {
         assert!(matches!(outcome, CowClone::Unsupported(_)));
         assert!(!d.join("dst").exists(), "unsupported leaves no seed behind");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn trim_keeps_the_profile_and_skips_symlinks() {
+        let base = tempfile::tempdir().unwrap();
+        let target = base.path().join("target");
+        for perfil in ["skill", "debug"] {
+            let dir = target.join(perfil);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("blob.rlib"), vec![9u8; 512]).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/tmp", target.join("enlace")).unwrap();
+        }
+        let freed = trim_target_profile(&target, SKILL_PROFILE);
+        assert!(freed > 0, "the foreign profile frees bytes");
+        assert!(target.join("skill").is_dir(), "the skill profile stays");
+        assert!(!target.join("debug").exists(), "foreign profiles go");
+        #[cfg(unix)]
+        {
+            assert!(
+                target.join("enlace").is_symlink(),
+                "links are never judged"
+            );
+        }
     }
 }

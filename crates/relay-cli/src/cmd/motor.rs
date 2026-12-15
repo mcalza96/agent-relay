@@ -130,6 +130,7 @@ pub fn run(args: &[String]) -> i32 {
                 relay: exe,
                 listadas: None,
             };
+            let mut hold = relay_core::wake::FileHold::for_casa(&casa);
             let reporte = daemon::tick(Tick {
                 casa: &casa,
                 ahora,
@@ -139,6 +140,7 @@ pub fn run(args: &[String]) -> i32 {
                 avisos: &mut buzon,
                 relay_procesos,
                 relay_umbral,
+                sleep_hold: Some(&mut hold),
                 legacy: None,
                 reconciliar: Some(&mut paso),
                 motor: Some(&mut reglas),
@@ -348,6 +350,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 listadas: None,
             };
             let inicio = std::time::Instant::now();
+            let mut hold = relay_core::wake::FileHold::for_casa(casa);
             let reporte = daemon::tick(Tick {
                 casa,
                 ahora,
@@ -357,6 +360,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 avisos: &mut buzon,
                 relay_procesos,
                 relay_umbral,
+                sleep_hold: Some(&mut hold),
                 legacy: None,
                 reconciliar: Some(&mut paso),
                 motor: Some(&mut reglas),

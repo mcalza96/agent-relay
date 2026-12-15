@@ -296,6 +296,7 @@ impl Home {
             avisos: alarms,
             relay_procesos: 0,
             relay_umbral: relay_engine::daemon::RELAY_PROCESOS_ALARMA,
+            sleep_hold: None,
             legacy: Some(LegacyPass {
                 runner,
                 argv: vec![

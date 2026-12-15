@@ -333,6 +333,39 @@ fn reposo_descuenta_el_vencimiento() {
 }
 
 #[test]
+fn salto_de_reloj_desplaza_sin_escalar() {
+    // MAQUINA-DESPIERTA-Y-DISCO: a hidden wall-clock jump (no pmset trail)
+    // shifts the open obligation by the span instead of firing it: nobody
+    // could have served the hours the machine slept.
+    let mut plazos = Plazos::nuevos();
+    plazos.registrar(vec![Plazo {
+        id: "tick".to_string(),
+        fin_base: 2000.0,
+        dueno: Some(1),
+    }]);
+    plazos.shift(9000.0);
+    assert!(plazos.tick(9000.0).is_empty(), "shifted, not fired");
+    assert!(plazos.tick(10_999.0).is_empty(), "still open");
+    let acciones = plazos.tick(11_000.0);
+    assert!(acciones.contains(&Accion::Vence("tick".to_string())));
+    assert!(acciones.contains(&Accion::Escala("tick".to_string())));
+}
+
+#[test]
+fn shift_ignora_tramos_no_positivos() {
+    let mut plazos = Plazos::nuevos();
+    plazos.registrar(vec![Plazo {
+        id: "tick".to_string(),
+        fin_base: 1000.0,
+        dueno: None,
+    }]);
+    plazos.shift(0.0);
+    plazos.shift(-50.0);
+    assert!(plazos.tick(999.0).is_empty());
+    assert!(plazos.tick(1000.0).contains(&Accion::Vence("tick".to_string())));
+}
+
+#[test]
 fn autoexec_solo_ante_binario_nuevo() {
     let dir = tempfile::tempdir().expect("tempdir");
     let bin = dir.path().join("relay");

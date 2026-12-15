@@ -91,10 +91,56 @@ impl Casa {
             avisos,
             relay_procesos,
             relay_umbral,
+            sleep_hold: None,
             legacy: None,
             reconciliar: None,
             motor: None,
         })
+    }
+
+    fn pasar_con_hold(
+        &self,
+        ahora: f64,
+        avisos: &mut Graba,
+        hold: &mut dyn relay_core::wake::SleepHold,
+    ) -> ReporteTick {
+        let fuente: Vec<(f64, f64)> = Vec::new();
+        tick(Tick {
+            casa: &self.casa,
+            ahora,
+            sin_latido_min: relay_engine::daemon::SIN_LATIDO_MIN,
+            drenar: false,
+            fuente: &fuente,
+            avisos,
+            relay_procesos: 0,
+            relay_umbral: relay_engine::daemon::RELAY_PROCESOS_ALARMA,
+            sleep_hold: Some(hold),
+            legacy: None,
+            reconciliar: None,
+            motor: None,
+        })
+    }
+}
+
+/// Injected platform hold: records takes and releases.
+#[derive(Default)]
+struct HoldFalso {
+    held: bool,
+    holds: usize,
+    releases: usize,
+}
+
+impl relay_core::wake::SleepHold for HoldFalso {
+    fn hold(&mut self, _pid: u32) {
+        self.holds += 1;
+        self.held = true;
+    }
+    fn release(&mut self) {
+        self.releases += 1;
+        self.held = false;
+    }
+    fn is_held(&self) -> bool {
+        self.held
     }
 }
 
@@ -170,8 +216,62 @@ fn plazo_vence_y_escala_una_vez_entre_reinicios() {
 }
 
 #[test]
-fn instalar_imprime_un_plist_para_toda_la_maquina() {
-    let casa = Casa::nueva(2);
+fn tick_toma_la_aseveracion_con_trabajo_y_la_suelta_sin_el() {
+    // MAQUINA-DESPIERTA-Y-DISCO: the platform process is injected, so the
+    // test asserts the hold/release decision, never a real `caffeinate`.
+    let casa = Casa::nueva(1);
+    let mut graba = Graba::default();
+    // Idle machine: a held assertion releases.
+    let mut hold = HoldFalso {
+        held: true,
+        ..Default::default()
+    };
+    casa.pasar_con_hold(1000.0, &mut graba, &mut hold);
+    assert!(!hold.held, "nothing pending releases the hold");
+    assert_eq!(hold.releases, 1);
+    // An open lease is pending work: the hold is taken, once.
+    let dir = casa.gestion(0).join(".sesiones").join(".consumidores");
+    std::fs::create_dir_all(&dir).expect("consumidores");
+    std::fs::write(
+        dir.join("t.plazo"),
+        serde_json::json!({"pid": 2_000_000_000, "fin": 2000.0}).to_string(),
+    )
+    .expect("arriendo");
+    casa.pasar_con_hold(1000.0, &mut graba, &mut hold);
+    casa.pasar_con_hold(1000.0, &mut graba, &mut hold);
+    assert!(hold.held, "an open lease keeps the machine awake");
+    assert_eq!(hold.holds, 1, "one take while work remains");
+    assert!(graba.avisos.is_empty(), "an open lease fires no alarm");
+}
+
+#[test]
+fn tick_desplaza_plazos_ante_un_salto_de_reloj() {
+    // MAQUINA-DESPIERTA-Y-DISCO: the Mac slept with no pmset trail (a wall
+    // jump of 9000 s between ticks). The open obligation shifts instead of
+    // firing at the owner, and the jump is logged.
+    let casa = Casa::nueva(1);
+    let dir = casa.gestion(0).join(".sesiones").join(".consumidores");
+    std::fs::create_dir_all(&dir).expect("consumidores");
+    std::fs::write(
+        dir.join("t.plazo"),
+        serde_json::json!({"pid": 2_000_000_000, "fin": 2000.0}).to_string(),
+    )
+    .expect("arriendo");
+    std::fs::create_dir_all(casa.casa.join("motor")).expect("estado");
+    std::fs::write(casa.casa.join("motor").join("ultimo.json"), r#"{"ts":0.0}"#)
+        .expect("ultimo");
+    let mut graba = Graba::default();
+    let mut hold = HoldFalso::default();
+    let reporte = casa.pasar_con_hold(9000.0, &mut graba, &mut hold);
+    assert!(reporte.acciones.is_empty(), "shifted, never fired");
+    assert!(graba.avisos.is_empty(), "no expired alarm after a sleep");
+    let log = std::fs::read_to_string(casa.casa.join("motor.log")).expect("motor.log");
+    assert!(log.contains("suspensión"), "the jump is logged: {log}");
+    assert!(hold.held, "the lease is still open work");
+}
+
+#[test]
+fn instalar_imprime_un_plist_para_toda_la_maquina() {    let casa = Casa::nueva(2);
     let proyectos = proyectos_de(&casa.casa);
     assert_eq!(proyectos.len(), 2);
     let texto = plist(

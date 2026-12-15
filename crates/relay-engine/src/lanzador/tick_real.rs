@@ -67,6 +67,26 @@ impl<G: Git> TickReal<'_, G> {
         super::elegir::default_dev_harness(&self.project_path(c))
     }
 
+    fn avisar_po_disco(&self, motivo: &str, libre: f64, minimo: f64) {
+        let texto = format!(
+            "[lanzador] disco bajo: {motivo}; se limpiaron huérfanos y el target de la skill \
+             ({libre:.1} GB libres < {minimo:.0} GB), el lanzador no arranca devs hasta recuperar."
+        );
+        let envio = relay_avisos::envio::Envio {
+            clase: "tecnico",
+            remitente: "lanzador",
+            texto: &texto,
+            ticket: None,
+            pm: None,
+            ..relay_avisos::envio::Envio::default()
+        };
+        let entorno = crate::avisos_real::EntornoReal {
+            root: self.root.to_path_buf(),
+            relay: self.relay.map(Path::to_path_buf),
+        };
+        let _ = relay_avisos::envio::enviar(self.root, &envio, &entorno);
+    }
+
     fn enviar(&self, clase: &str, entry: &Value, texto: &str) {
         let envio = relay_avisos::envio::Envio {
             clase,
@@ -161,13 +181,34 @@ impl<G: Git> Tick for TickReal<'_, G> {
         (vivos.len(), desconocidos)
     }
     fn puede(&mut self, vivos_local: usize) -> (bool, Option<String>) {
+        // Low disk cleans before refusing (MAQUINA-DESPIERTA-DISCO): orphan
+        // gate/dev trees and foreign skill-target profiles go first; the PO
+        // hears once per episode with the measurement.
+        let minimo = relay_avisos::disco::minimo();
+        if relay_avisos::disco::libre_gb(&self.gestion) < minimo {
+            let proyectos = super::cupo_maquina::proyectos();
+            let casa = relay_core::entorno::agent_relay_dir();
+            let tmp_roots = relay_avisos::disco::temp_roots();
+            for linea in crate::recursos::relieve_disk(
+                casa.as_deref().unwrap_or(&self.gestion),
+                &proyectos,
+                &super::comprobar::skill(),
+                &tmp_roots,
+            ) {
+                self.omitir(&linea);
+            }
+        }
         let corriendo = self.corriendo();
-        super::cupo_maquina::puede(
-            &self.gestion,
-            vivos_local,
-            &corriendo,
-            &crate::cupo::sondear(&self.gestion),
-        )
+        let recursos = crate::cupo::sondear(&self.gestion);
+        let (puede, razon) =
+            super::cupo_maquina::puede(&self.gestion, vivos_local, &corriendo, &recursos);
+        if !puede && recursos.disco_libre_gb < minimo {
+            let motivo = razon.clone().unwrap_or_else(|| "disco bajo".to_string());
+            if super::tick::disco_bajo(self.root, &motivo).is_some() {
+                self.avisar_po_disco(&motivo, recursos.disco_libre_gb, minimo);
+            }
+        }
+        (puede, razon)
     }
     fn cupo_lleno(&mut self, vivos: usize, desconocidos: usize, razon: Option<&str>) {
         super::tick::cupo_lleno(
@@ -183,6 +224,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
     }
     fn cupo_libre(&mut self) {
         super::tick::cupo_libre(self.root);
+        super::tick::disco_ok(self.root);
         super::reintento::limpiar(self.root);
     }
     fn cola(&mut self) -> Vec<Candidato> {
