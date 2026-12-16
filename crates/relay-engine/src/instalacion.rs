@@ -290,7 +290,11 @@ fn install_service_unix(spec: &ServiceSpec) -> Result<(), String> {
     }
     std::fs::write(&dest, plist_from_spec(spec))
         .map_err(|e| format!("cannot write {} ({e})", dest.display()))?;
-    let estado = launchctl(&["load".to_string(), "-w".to_string(), dest.to_string_lossy().into_owned()])?;
+    let estado = launchctl(&[
+        "load".to_string(),
+        "-w".to_string(),
+        dest.to_string_lossy().into_owned(),
+    ])?;
     if !estado.success() {
         return Err(format!("launchctl load failed for {}", dest.display()));
     }
@@ -414,8 +418,7 @@ fn schtasks(args: &[&str]) -> Result<std::process::Output, String> {
 fn install_service_windows(spec: &ServiceSpec) -> Result<(), String> {
     let xml = task_xml(spec)?;
     let ruta = std::env::temp_dir().join(format!("relay-service-{}.xml", std::process::id()));
-    std::fs::write(&ruta, xml)
-        .map_err(|e| format!("cannot write {} ({e})", ruta.display()))?;
+    std::fs::write(&ruta, xml).map_err(|e| format!("cannot write {} ({e})", ruta.display()))?;
     let salida = schtasks(&[
         "/Create",
         "/TN",
@@ -455,8 +458,7 @@ fn uninstall_service_windows(spec: &ServiceSpec) -> Result<(), String> {
 /// here instead of parsing `schtasks /Query` output).
 #[cfg(windows)]
 fn service_exists_windows(label: &str) -> bool {
-    schtasks(&["/Query", "/TN", label])
-        .is_ok_and(|salida| salida.status.success())
+    schtasks(&["/Query", "/TN", label]).is_ok_and(|salida| salida.status.success())
 }
 
 #[cfg(test)]
@@ -479,7 +481,10 @@ mod tests {
         assert!(xml.contains("<LogonTrigger>"), "{xml}");
         assert!(xml.contains("<RestartOnFailure>"), "{xml}");
         assert!(xml.contains("<Count>3</Count>"), "{xml}");
-        assert!(xml.contains("set &quot;AGENT_RELAY_DIR=C:\\relay&quot;"), "{xml}");
+        assert!(
+            xml.contains("set &quot;AGENT_RELAY_DIR=C:\\relay&quot;"),
+            "{xml}"
+        );
         assert!(xml.contains("&gt;&gt;"), "{xml}");
     }
 

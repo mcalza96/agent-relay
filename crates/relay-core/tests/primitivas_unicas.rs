@@ -693,7 +693,10 @@ fn no_ps_lsof_pgrep_anywhere_and_launchctl_only_in_instalacion_unix() {
             }
         }
     }
-    assert!(owner_hits > 0, "instalacion unix impl names no launchctl (stale?)");
+    assert!(
+        owner_hits > 0,
+        "instalacion unix impl names no launchctl (stale?)"
+    );
     assert!(
         violations.is_empty(),
         "inspect processes only through relay_core::proceso::listar:\n{}",
