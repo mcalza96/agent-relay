@@ -383,8 +383,7 @@ fn advance_once(
 
 /// Background log of the detached advance, next to the other gate logs.
 fn background_log(root: &Path) -> Option<PathBuf> {
-    let dir = relay_config::gestion_de(root).join(".sesiones");
-    std::fs::create_dir_all(&dir).ok()?;
+    let dir = relay_config::rutas::sesiones_de(&relay_config::gestion_de(root)).ok()?;
     Some(dir.join("skill-fondo.log"))
 }
 
