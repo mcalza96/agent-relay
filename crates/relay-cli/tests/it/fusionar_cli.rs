@@ -66,7 +66,12 @@ if [ "$1" = "api" ]; then
   exit 0
 fi
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
-  printf '{"state":"%s","mergeCommit":null}' "$(cat "$GH_DIR/state")"
+  cabeza=$(cat "$GH_DIR/head_$3" 2>/dev/null)
+  if [ "$(cat "$GH_DIR/state")" != "OPEN" ] && [ -n "$cabeza" ] && git --git-dir="$GH_DIR/../origin.git" log --merges --format=%P main 2>/dev/null | awk -v h="$cabeza" 'NF>1 && $2==h {f=1} END{exit !f}'; then
+    printf '{"state":"MERGED","mergeCommit":null}'
+  else
+    printf '{"state":"OPEN","mergeCommit":null}'
+  fi
   exit 0
 fi
 echo "unexpected gh call: $*" >&2
