@@ -480,6 +480,9 @@ pub fn run_phases_con_corte(
     let mut code = 0;
     let mut signaled = false;
     let mut timings = Vec::new();
+    let shell = relay_core::proceso::shell()
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(Error::Payload)?;
     for (i, phase) in phases.iter().enumerate() {
         if let Some(detalle) = antes_de_fase() {
             output.push_str(&format!("\n[gate-cancelada] {detalle}\n"));
@@ -495,7 +498,7 @@ pub fn run_phases_con_corte(
         let cut: String = phase.chars().take(120).collect();
         runner::anotar_en_vivo(&format!("[gate] fase {}/{}: {cut}", i + 1, phases.len()));
         let started = std::time::Instant::now();
-        let argv = vec!["sh".to_string(), "-c".to_string(), phase.clone()];
+        let argv = vec![shell.clone(), "-c".to_string(), phase.clone()];
         let Corrida {
             codigo,
             salida,
