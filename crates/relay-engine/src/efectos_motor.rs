@@ -102,6 +102,17 @@ impl Ejecutor for EfectosMotor<'_> {
         relay_harness::fabrica::detener_de_recibo(&harness, sesion, pedido)
     }
 
+    fn retirar_worktree(&self, pedido: &str) -> Result<Option<String>, String> {
+        let puerto = crate::recursos::puerto_real(self.raiz);
+        let retiro = crate::recursos::retirar_de_transicion(
+            self.raiz,
+            pedido,
+            &relay_git::arbol::GitCli,
+            Some(&puerto),
+        );
+        Ok(retiro.aviso)
+    }
+
     fn situacion_ticket(&self, ticket: &str) -> Situacion {
         situacion_con(self.raiz, ticket, &self.lecturas())
     }
