@@ -186,19 +186,27 @@ fn anotar_despertados(inbox: &Path, buzon: &str, sid: &str, ids: &[&str]) {
     }
 }
 
-/// The model `proyecto.toml` declares for `buzon`'s role (`po` for the PO
-/// mailbox, `pm` for the rest) when that role runs on this harness.
+/// The model `proyecto.toml` declares for `buzon` when it runs on this
+/// harness: a role bound to that very mailbox (`buzon = "PM-x"`) first, so
+/// one PM can switch model alone; else `po` for the PO mailbox and `pm`
+/// for the rest.
 fn modelo_del_rol(gestion: &Path, buzon: &str) -> Option<String> {
     let cfg = relay_engine::wakeup_config::leer_para(Some(gestion)).ok()?;
-    let rol = if buzon == relay_config::po_de(&cfg) {
+    let general = if buzon == relay_config::po_de(&cfg) {
         "po"
     } else {
         "pm"
     };
-    match relay_engine::wakeup_config::harness_modelo(rol, &cfg) {
-        (Some(h), Some(m)) if h == HARNESS && !m.is_empty() => Some(m),
-        _ => None,
-    }
+    relay_config::roles::roles_de_buzon(buzon, &cfg)
+        .iter()
+        .map(String::as_str)
+        .chain([general])
+        .find_map(
+            |rol| match relay_engine::wakeup_config::harness_modelo(rol, &cfg) {
+                (Some(h), Some(m)) if h == HARNESS && !m.is_empty() => Some(m),
+                _ => None,
+            },
+        )
 }
 
 /// One wake attempt; returns the decision line.

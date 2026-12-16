@@ -292,6 +292,7 @@ pub fn lanzar_auto(
             // The dev's harness is the project's `[roles.dev].harness`,
             // resolved by `encolar`; never the PM's own session harness.
             harness: None,
+            modelo: None,
         };
         let Ok(qid) = encolar(&q, p) else { continue };
         if es_canonico {
