@@ -846,10 +846,7 @@ pub fn ancestros(tabla: &[ProcesoInfo], pid: u32) -> Vec<u32> {
     let padres: HashMap<u32, u32> = tabla.iter().map(|p| (p.pid, p.ppid)).collect();
     let mut cadena = vec![pid];
     let mut actual = pid;
-    loop {
-        let Some(&ppid) = padres.get(&actual) else {
-            break;
-        };
+    while let Some(&ppid) = padres.get(&actual) {
         if ppid <= 1 || cadena.contains(&ppid) {
             break;
         }
