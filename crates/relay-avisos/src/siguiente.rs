@@ -252,15 +252,19 @@ pub fn espera_po_vivo(
     pr_viva_del_ticket(base, titular, objeto, ticket, po)
 }
 
-/// The live gate row (`G-NNNN`) holding `ticket`'s delivered pedido, if any
-/// (ALARMA-ESPERA-GATE): a ticket whose `Entregado` pedido still stands in
-/// the gate queue (`encolado`, `corriendo` or `espera`) for the pedido's
-/// current head is a quiet wait, like a dependency — never a `TicketOwed`
-/// escalation. A finished row (green or red) frees the quiet clock again;
-/// a red follows its own path. Reads the delivered pedidos from the
-/// projection, their current heads from `eventos`, and the live rows from
-/// the existing queue file — no new source. Fail-open (`None`): an
-/// unreadable store or queue keeps today's ladder instead of silencing it.
+/// The live gate row (`G-NNNN`) holding `ticket`'s delivery, if any
+/// (ALARMA-ESPERA-GATE, ALARMA-TABLERO-VE-GATE): a ticket whose pedido still
+/// stands in the gate queue (`encolado`, `corriendo` or `espera`) is a quiet
+/// wait, like a dependency — never a `TicketOwed` escalation. The delivery
+/// lane enqueues the gate without writing a receipt, so the store may still
+/// show the attempt as launched with no `Entregado` event: then the live row
+/// itself names the pedido (request id) or, when no pedido is projected, the
+/// ticket. A finished row (green or red) frees the quiet clock again; a red
+/// follows its own path. Reads the pedidos from the projection, their heads
+/// from `eventos`, and the live rows from the existing queue file (the same
+/// `gate-cola.jsonl` `vida_lecturas::en_gate` reads) — no new source.
+/// Fail-open (`None`): an unreadable store or queue keeps today's ladder
+/// instead of silencing it.
 #[must_use]
 pub fn gate_en_espera_vivo(
     base: &rusqlite::Connection,
@@ -281,12 +285,14 @@ pub fn gate_en_espera_vivo(
     let filas = consulta
         .query_map([ticket], |fila| fila.get::<_, String>(0))
         .ok()?;
+    let mut pedidos: Vec<String> = Vec::new();
     let mut cabezas: Vec<(String, String)> = Vec::new();
     for fila in filas {
         let Ok(texto) = fila else { continue };
         let Ok(id) = relay_core::ids::PedidoId::nuevo(texto) else {
             continue;
         };
+        pedidos.push(id.as_str().to_string());
         let Ok(Some(pedido)) = relay_log::proyeccion::leer(base, &id) else {
             continue;
         };
@@ -298,18 +304,33 @@ pub fn gate_en_espera_vivo(
         };
         cabezas.push((id.as_str().to_string(), head));
     }
-    if cabezas.is_empty() {
-        return None;
-    }
     let filas_gate = filas_gate(raiz)?;
+    let id_de = |fila: &serde_json::Value| {
+        fila.get("id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    };
     for (pedido, head) in &cabezas {
         for fila in &filas_gate {
             if fila_es_del_pedido(fila, pedido, ticket, head) {
-                return fila
-                    .get("id")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_string);
+                return id_de(fila);
             }
+        }
+    }
+    // No `Entregado` event for the attempt: match the live row against the
+    // pedidos without a known head, or the ticket when none is projected.
+    for fila in &filas_gate {
+        if !fila_viva_entrega(fila) {
+            continue;
+        }
+        let req = request_id_de(fila);
+        let por_pedido = req.is_some_and(|r| {
+            pedidos.iter().any(|p| p == r) && !cabezas.iter().any(|(c, _)| c == r)
+        });
+        let por_ticket = cabezas.is_empty()
+            && fila.get("ticket").and_then(serde_json::Value::as_str) == Some(ticket);
+        if por_pedido || por_ticket {
+            return id_de(fila);
         }
     }
     None
@@ -378,23 +399,33 @@ fn filas_gate(raiz: &std::path::Path) -> Option<Vec<serde_json::Value>> {
     Some(filas)
 }
 
-/// Whether a gate queue row holds `pedido`'s delivery at `head`: a live
-/// entrega row (`encolado`, `corriendo` or `espera`) whose queued sha is the
-/// pedido's current head and whose ticket or request linkage names it. A row
-/// of another head or ticket never matches.
-fn fila_es_del_pedido(fila: &serde_json::Value, pedido: &str, ticket: &str, head: &str) -> bool {
+/// Whether a gate row is a live delivery (`encolado`, `corriendo`, `espera`):
+/// the states in which the gate still holds an attempt.
+fn fila_viva_entrega(fila: &serde_json::Value) -> bool {
     let estado = fila
         .get("estado")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("");
-    if !matches!(estado, "encolado" | "corriendo" | "espera" | "esperando") {
-        return false;
-    }
-    if fila
-        .get("tipo")
+    matches!(estado, "encolado" | "corriendo" | "espera" | "esperando")
+        && !fila
+            .get("tipo")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|t| t != "entrega")
+}
+
+/// `request_id` a gate row links, at top level or under `origen`.
+fn request_id_de(fila: &serde_json::Value) -> Option<&str> {
+    fila.get("request_id")
         .and_then(serde_json::Value::as_str)
-        .is_some_and(|t| t != "entrega")
-    {
+        .or_else(|| fila.get("origen")?.get("request_id")?.as_str())
+}
+
+/// Whether a gate queue row holds `pedido`'s delivery at `head`: a live
+/// entrega row whose queued sha is the pedido's current head and whose
+/// ticket or request linkage names it. A row of another head or ticket
+/// never matches.
+fn fila_es_del_pedido(fila: &serde_json::Value, pedido: &str, ticket: &str, head: &str) -> bool {
+    if !fila_viva_entrega(fila) {
         return false;
     }
     if fila.get("sha").and_then(serde_json::Value::as_str) != Some(head) {
@@ -403,13 +434,7 @@ fn fila_es_del_pedido(fila: &serde_json::Value, pedido: &str, ticket: &str, head
     if fila.get("ticket").and_then(serde_json::Value::as_str) == Some(ticket) {
         return true;
     }
-    let pedido_id = Some(pedido);
-    fila.get("request_id").and_then(serde_json::Value::as_str) == pedido_id
-        || fila
-            .get("origen")
-            .and_then(|o| o.get("request_id"))
-            .and_then(serde_json::Value::as_str)
-            == pedido_id
+    request_id_de(fila) == Some(pedido)
 }
 
 /// Whether an open red-merge notice already stands owed by `titular` on
