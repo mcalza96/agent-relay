@@ -34,16 +34,6 @@ fn resto<'a>(p: &'a Entrada, k: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-fn primera(texto: &str, vacio: &str) -> String {
-    texto
-        .trim()
-        .lines()
-        .next()
-        .filter(|l| !l.is_empty())
-        .unwrap_or(vacio)
-        .to_string()
-}
-
 fn head_de(p: &Entrada) -> String {
     p.head
         .clone()
@@ -146,7 +136,10 @@ fn sufijo_log(m: &dyn Mundo, p: &Entrada) -> String {
 /// authorization hint appended later to the technical copy.
 fn base_rechazo(pr_txt: &str, sufijo: &str, detalle: &str, reserva: usize) -> String {
     const MAX: usize = 160;
-    let mut motivo = llano(&primera(detalle, "rechazado sin detalle"));
+    let mut motivo = llano(&relay_core::texto::primera_linea(
+        detalle,
+        "rechazado sin detalle",
+    ));
     let prefijo = format!("[bloqueo] #{pr_txt} merge rechazado · ");
     let sufijo = format!(" · {sufijo}");
     let cupo = MAX.saturating_sub(prefijo.len() + sufijo.len() + reserva);
@@ -295,7 +288,7 @@ pub fn alarma_infra_interrumpida(
     }
     let texto = format!(
         "[aviso] interrumpido por infraestructura, reintentado: {}; sin firma ni devolución al PM",
-        primera(causa, "sin causa")
+        relay_core::texto::primera_linea(causa, "sin causa")
     );
     envio::enviar(
         root,
