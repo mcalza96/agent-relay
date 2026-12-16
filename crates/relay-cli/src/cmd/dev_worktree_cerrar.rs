@@ -4,14 +4,14 @@
 //! receipt `verified` then `closed`. No suites (the gate ran at merge).
 
 use crate::args::{flag, flag_present, posicional};
-use crate::dev_worktree_cerrar_pasos::{
-    borrar_rama_si_libre, cabeza_o_huerfano, leer_recibo, manual, preview_extra, releer_ya_cerrado,
-    retirar_worktree, transicionar, ya_cerrado,
-};
 use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
 use relay_core::json::texto;
 use relay_engine::cierre_git::{esperados, integrado, marker_coincide};
 use relay_engine::cierre_main::{fusion_vacia, sincronizar};
+use relay_engine::cierre_pasos::{
+    borrar_rama_si_libre, cabeza_o_huerfano, manual, preview_extra, releer_ya_cerrado,
+    retirar_worktree, transicionar, ya_cerrado,
+};
 use relay_engine::delivery::{dirty, resolve};
 use relay_engine::lanzamiento::{entrada, ubicacion, vinculo};
 use relay_git::arbol::{Git, GitCli};
@@ -125,7 +125,7 @@ pub fn cerrar(
         }
         Err(e) => return Err(e),
     };
-    let data = leer_recibo(root, id).ok_or("falta una entrega con commit")?;
+    let data = relay_log::receipt_at(root, id).ok_or("falta una entrega con commit")?;
     if identidad_contradice(&entry, &data) {
         return Err("la entrega no corresponde al lanzamiento".into());
     }

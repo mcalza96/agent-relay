@@ -4,7 +4,6 @@
 //! `worktree/close.py::rebase`. Only on conflict: a registered PR whose
 //! merge with main is clean is integrated by the merge row (SOLO-CONFLICTO).
 
-use crate::dev_worktree_cerrar_pasos::leer_recibo;
 use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
 use crate::dev_worktree_sin_merge::exigir_limpio;
 use relay_core::json::texto;
@@ -94,7 +93,7 @@ fn exigir_devuelto_por_merge(root: &Path, id: &str, commit: &str) -> Result<(), 
 /// Starts, continues or aborts the move of request `id` onto origin/main.
 pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Value, String> {
     let entry = entrada(root, id, git)?;
-    let mut data = leer_recibo(root, id).ok_or("falta una entrega con commit")?;
+    let mut data = relay_log::receipt_at(root, id).ok_or("falta una entrega con commit")?;
     if identidad_contradice(&entry, &data) {
         return Err("la entrega no corresponde al lanzamiento".into());
     }

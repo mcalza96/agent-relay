@@ -20,6 +20,7 @@ pub mod caza;
 pub mod checks_registro;
 pub mod cierre_git;
 pub mod cierre_main;
+pub mod cierre_pasos;
 pub mod cohorte_eventos;
 pub mod cola_lanzar;
 pub mod consumidor;

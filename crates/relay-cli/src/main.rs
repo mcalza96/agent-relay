@@ -52,8 +52,6 @@ mod dev_worktree_aprobar;
 mod dev_worktree_cerrar;
 #[path = "cmd/dev_worktree_cerrar_linea.rs"]
 mod dev_worktree_cerrar_linea;
-#[path = "cmd/dev_worktree_cerrar_pasos.rs"]
-mod dev_worktree_cerrar_pasos;
 #[path = "cmd/dev_worktree_descartar.rs"]
 mod dev_worktree_descartar;
 #[path = "cmd/dev_worktree_descartar_linea.rs"]
@@ -80,8 +78,6 @@ mod dev_worktree_preview;
 mod dev_worktree_registrar;
 #[path = "cmd/dev_worktree_retirar_ticket.rs"]
 mod dev_worktree_retirar_ticket;
-#[path = "cmd/dev_worktree_retiro.rs"]
-mod dev_worktree_retiro;
 #[path = "cmd/dev_worktree_retocar.rs"]
 mod dev_worktree_retocar;
 #[path = "cmd/dev_worktree_reubicar.rs"]
