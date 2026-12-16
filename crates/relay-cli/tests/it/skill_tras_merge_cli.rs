@@ -283,13 +283,11 @@ impl Mundo {
         // schedules: under the suite the spawn itself is skipped, so the
         // test drives the same command directly, with the same environment.
         let path = format!("{}:{}", self.gh.display(), std::env::var("PATH").unwrap());
+        let inbox = self.gestion.join("inbox");
         let out = Command::new(env!("CARGO_BIN_EXE_relay"))
             .current_dir(&self.app)
-            .args([
-                "skill_al_dia",
-                "--fondo",
-                &self.gestion.join("inbox").to_string_lossy().into_owned(),
-            ])
+            .args(["skill_al_dia", "--fondo"])
+            .arg(&inbox)
             .env("PATH", path)
             .env("HOME", &self.home)
             .env("SCRUM_SKILL", &self.skill)
