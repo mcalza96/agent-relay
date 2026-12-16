@@ -115,6 +115,25 @@ pub fn rechazo_candado_gate(
     ))
 }
 
+/// [`rechazo_candado_gate`] over what the PR itself changes: its merge base
+/// with `main` against `head`. A PR behind main carries main's older gate
+/// config without changing it; comparing `head` with `main` would charge it
+/// main's own advance (CANDADO-GATE-SOLO-PR). Without a merge base it falls
+/// back to `main`, the stricter reading.
+pub fn rechazo_candado_pr(
+    git: &dyn relay_git::arbol::Git,
+    project: &Path,
+    main: &str,
+    head: &str,
+    candados_ok: Option<&str>,
+) -> Result<Option<String>, Error> {
+    let base = git
+        .correr(project, &["merge-base", main, head])
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| main.to_string());
+    rechazo_candado_gate(git, project, &base, head, candados_ok)
+}
+
 /// Motive of a run without results (JUnit missing, invalid or empty).
 pub const NO_RESULTS: &str =
     "gate incremental sin resultados: JUnit declarado ausente, inválido o vacío";

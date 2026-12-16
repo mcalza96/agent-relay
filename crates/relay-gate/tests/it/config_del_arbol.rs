@@ -7,7 +7,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_gate::delivery::{
-    claves_gate_cambiadas, deliver, full, rechazo_candado, FullRequest, Outcome, Request, NO_JUNIT,
+    claves_gate_cambiadas, deliver, full, rechazo_candado, rechazo_candado_gate,
+    rechazo_candado_pr, FullRequest, Outcome, Request, NO_JUNIT,
 };
 use relay_git::arbol::GitCli;
 use serde_json::Value;
@@ -241,4 +242,44 @@ fn the_lock_rule_names_keys_and_honours_the_seal() {
         "unchanged gate config refuses nothing"
     );
     assert_eq!(rechazo_candado(&[], None), None);
+}
+
+/// CANDADO-GATE-SOLO-PR: a PR behind main that never touched the gate
+/// config is not charged main's own change to it (#1845 after #1856); a PR
+/// that does change it still needs the seal.
+#[test]
+fn a_pr_behind_main_is_judged_by_its_own_gate_change() {
+    let (_r, _g, p, base) = repo("gate = \"true\"\n");
+    git(&p, &["checkout", "-q", "-b", "dev"]);
+    std::fs::write(p.join("otro.txt"), "x").unwrap();
+    git(&p, &["add", "."]);
+    git(&p, &["commit", "-q", "-m", "pr sin config"]);
+    let limpia = git(&p, &["rev-parse", "HEAD"]);
+    git(&p, &["checkout", "-q", "-b", "cambia", &base]);
+    std::fs::write(p.join(".agent-relay/proyecto.toml"), "gate = \"false\"\n").unwrap();
+    git(&p, &["add", "."]);
+    git(&p, &["commit", "-q", "-m", "pr con config"]);
+    let sucia = git(&p, &["rev-parse", "HEAD"]);
+    git(&p, &["checkout", "-q", "main"]);
+    std::fs::write(p.join(".agent-relay/proyecto.toml"), "gate = \"make\"\n").unwrap();
+    git(&p, &["add", "."]);
+    git(&p, &["commit", "-q", "-m", "main cambia el gate"]);
+    let main = git(&p, &["rev-parse", "HEAD"]);
+    assert!(
+        rechazo_candado_gate(&GitCli, &p, &main, &limpia, None)
+            .unwrap()
+            .is_some(),
+        "head against main charges the PR main's change (the old reading)"
+    );
+    assert_eq!(
+        rechazo_candado_pr(&GitCli, &p, &main, &limpia, None).unwrap(),
+        None,
+        "the PR changed no gate key"
+    );
+    assert!(
+        rechazo_candado_pr(&GitCli, &p, &main, &sucia, None)
+            .unwrap()
+            .is_some(),
+        "a PR that changes the gate still needs the seal"
+    );
 }
