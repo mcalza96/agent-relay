@@ -98,6 +98,7 @@ pub mod seed;
 pub mod sondeo;
 pub mod stuck;
 pub mod supervisor;
+pub mod tablero;
 pub mod trabados_pase;
 pub mod vida;
 pub mod vida_lecturas;

@@ -19,6 +19,7 @@ path = "tests/it/main.rs"
 workspace = true
 
 [dependencies]
+relay-board = { path = "../relay-board" }
 dhat = { version = "0.3", optional = true }
 relay-avisos = { path = "../relay-avisos" }
 relay-config = { path = "../relay-config" }
