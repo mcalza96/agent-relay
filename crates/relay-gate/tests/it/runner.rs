@@ -421,7 +421,10 @@ fn cubre_tope_mata_grupo_sin_huerfanos() {
         .collect();
     assert_eq!(pids.len(), 2);
     for pid in pids {
-        assert!(!relay_core::proceso::viva(pid), "pid {pid} outlived the sweep");
+        assert!(
+            !relay_core::proceso::viva(pid),
+            "pid {pid} outlived the sweep"
+        );
     }
 }
 
