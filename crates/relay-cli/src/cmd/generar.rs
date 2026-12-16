@@ -8,7 +8,7 @@
 //!
 //! Intentional deviations from Python (listed in the R1 report):
 //! - No post-generation row repair (`_reparar_tras_generar` needed the motor
-//!   bridge): rows re-register with `relay wake --pm`.
+//!   bridge): rows re-register with `relay registrar --rol <role>`.
 //!
 //! The config is validated with the strict reader
 //! (`relay_config::proyecto::leer_estricto`) before anything is written: a
