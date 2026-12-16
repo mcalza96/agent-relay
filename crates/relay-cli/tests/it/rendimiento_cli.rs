@@ -332,7 +332,7 @@ fn disco_mide_las_rutas_administradas() {
         de("target (CARGO_TARGET_DIR)")["bytes"],
         serde_json::json!(500)
     );
-    assert_eq!(de(".sesiones")["bytes"], serde_json::json!(100));
+    assert_eq!(de("sesiones")["bytes"], serde_json::json!(100));
     assert_eq!(de("inbox/.relay")["bytes"], serde_json::json!(200));
     assert_eq!(de("~/.agent-relay")["bytes"], serde_json::json!(300));
     assert!(v["disco"]["libre_gb"].as_f64().unwrap_or(0.0) > 0.0);

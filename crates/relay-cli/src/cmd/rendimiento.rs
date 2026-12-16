@@ -588,7 +588,7 @@ fn disco(gestion: &Path, repo: Option<&Path>) -> (Vec<FilaDisco>, f64) {
     let rutas = vec![
         entrada("worktrees", Some(raiz_worktrees())),
         entrada("target (CARGO_TARGET_DIR)", target_efectivo(repo)),
-        entrada(".sesiones", Some(gestion.join(".sesiones"))),
+        entrada("sesiones", relay_config::rutas::sesiones_de(gestion).ok()),
         entrada("inbox/.relay", Some(gestion.join("inbox").join(".relay"))),
         entrada("~/.agent-relay", agent_relay_dir()),
     ];
@@ -686,7 +686,7 @@ impl Informe {
         })
     }
 
-    fn texto(&self) -> String {
+    fn render(&self) -> String {
         let mut out = String::new();
         let sin = "sin dato";
         let minutos = |s: Option<f64>| match s {
@@ -878,7 +878,7 @@ fn imprimir(gestion: &str, dias: Option<i64>, json: bool) -> i32 {
     if json {
         println!("{:#}", informe.json());
     } else {
-        print!("{}", informe.texto());
+        print!("{}", informe.render());
     }
     0
 }
