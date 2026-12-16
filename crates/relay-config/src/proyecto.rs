@@ -1322,7 +1322,10 @@ fn start_server(server: &str, dir: &str, env: &BTreeMap<String, String>) {
     if std::fs::create_dir_all(&tmp).is_err() {
         return;
     }
-    let _ = std::process::Command::new("sh")
+    let Ok(shell) = relay_core::proceso::shell() else {
+        return;
+    };
+    let _ = std::process::Command::new(shell)
         .arg("-c")
         .arg(server)
         .envs(env)
