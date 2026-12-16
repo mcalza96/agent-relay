@@ -43,10 +43,12 @@ use crate::Error;
 /// residual per-gestion state files — the away window, the macOS sleep
 /// cache, the token-sample baseline — leave `.sesiones/` for the event
 /// store through [`crate::estado`]).
-/// KERNEL-PASADA-ACOTADA raises it to 7 for `buzon_contador` (the next
+/// EVENTOS-SIN-COPIAS raises it to 7 for `crate::reducir` (one migration
+/// trims the old event rows down to what the readers use).
+/// KERNEL-PASADA-ACOTADA raises it to 8 for `buzon_contador` (the next
 /// `M-NNN` of a mailbox is one counter row, not a walk over its sent events)
-/// and to 8 for the one-off dev-log retention of terminal requests.
-pub const VERSION_ESQUEMA: i64 = 8;
+/// and to 9 for the one-off dev-log retention of terminal requests.
+pub const VERSION_ESQUEMA: i64 = 9;
 
 /// Nombre del archivo bajo `<raiz de inbox>/.relay/`.
 pub const NOMBRE_DB: &str = "eventos.db";
@@ -527,7 +529,8 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
     let version: i64 = base.query_row("PRAGMA user_version", [], |fila| fila.get(0))?;
     if version < VERSION_ESQUEMA {
         migrar(&mut base)?;
-        if version < 8 {
+        crate::reducir::reducir(&mut base)?;
+        if version < 9 {
             crate::retencion::migrar_logs(&base, raiz_de_ruta(ruta))?;
         }
     }

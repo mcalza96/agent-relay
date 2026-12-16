@@ -1101,7 +1101,7 @@ fn schema_migration_applies_retention_once_to_existing_terminals() {
             &cola_marcada(100 * 1024),
         );
     }
-    valor(base.pragma_update(None, "user_version", 7));
+    valor(base.pragma_update(None, "user_version", 8));
     drop(base);
     let _otra = valor(conectar(&ruta_db(&raiz)));
     assert!(!lanzar.join("T-1.out").exists());

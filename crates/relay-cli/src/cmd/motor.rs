@@ -265,16 +265,29 @@ pub fn run(args: &[String]) -> i32 {
                 .unwrap_or_else(|_| "relay".to_string());
             let path_gate = Sistema.var("PATH").unwrap_or_default();
             let home = PathBuf::from(Sistema.var("HOME").unwrap_or_default());
-            let plan = instalacion::install_plan(
-                &home,
-                &binario,
-                &casa.to_string_lossy(),
-                &path_gate,
-                &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
-                resto.iter().any(|a| a == "--retirar-fondo"),
-            );
             if resto.iter().any(|a| a == "--seco") {
-                crate::motor_install::print_plan(&plan);
+                #[cfg(target_os = "linux")]
+                crate::motor_install::print_unit(
+                    &home,
+                    &instalacion::motor_spec(
+                        &binario,
+                        &casa.to_string_lossy(),
+                        &path_gate,
+                        &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+                    ),
+                );
+                #[cfg(not(target_os = "linux"))]
+                {
+                    let plan = instalacion::install_plan(
+                        &home,
+                        &binario,
+                        &casa.to_string_lossy(),
+                        &path_gate,
+                        &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+                        resto.iter().any(|a| a == "--retirar-fondo"),
+                    );
+                    crate::motor_install::print_plan(&plan);
+                }
                 let _ = instalacion::proyectos_de(&casa);
                 return 0;
             }

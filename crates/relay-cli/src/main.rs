@@ -167,6 +167,8 @@ mod pendientes;
 mod pendientes_secciones;
 #[path = "cmd/pr_watch.rs"]
 mod pr_watch;
+#[path = "cmd/presupuesto.rs"]
+mod presupuesto;
 #[path = "cmd/pulso.rs"]
 mod pulso;
 #[path = "cmd/pulso_vistas.rs"]
@@ -457,6 +459,19 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("medir")
             .about("mailbox and post-merge red metrics (native): buzon|rojos-post-merge <gestion> [...]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    toplevel = toplevel.subcommand(
+        Command::new("presupuesto")
+            .about("tokens per dev intento and per PM per day (read-only): <gestion> [--dias N] [--json]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -857,6 +872,7 @@ fn main() {
         }
         "away" => tiempos::salir(away::run(&remaining(&matches, subcommand))),
         "trinquete" => tiempos::salir(trinquete::run(&remaining(&matches, subcommand))),
+        "presupuesto" => tiempos::salir(presupuesto::run(&remaining(&matches, subcommand))),
         "motor" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(motor::run(&args));
