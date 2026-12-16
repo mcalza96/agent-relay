@@ -336,8 +336,10 @@ fn no_create_dir_all_sobre_sesiones_fuera_de_la_primitiva() {
 /// WIN-PROCESOS-P1: every OS process primitive lives in the single owner
 /// (`relay-core/src/proceso.rs`). A production line outside it containing
 /// `nix::`, `libc::kill`, `std::os::unix::process`, `setsid`,
-/// `process_group` or `pre_exec` fails, unless the file is in the P2
-/// migration list below. The list only shrinks: the tail assertion fails
+/// `process_group`, `pre_exec` or a raw shell spawn (`Command::new("sh"`,
+/// `Command::new("bash"`, `Command::new("/bin/sh"` — the shell comes from
+/// `relay_core::proceso::shell`, WIN-SHELL) fails, unless the file is in
+/// the P2 migration list below. The list only shrinks: the tail assertion fails
 /// while a listed file no longer matches, so a migrated file must be
 /// removed; entries are never added. Production lines only: `#[cfg(test)]`
 /// to end of file is out of scope, like the locks above.
@@ -354,6 +356,9 @@ fn no_os_process_api_outside_proceso() {
         "setsid",
         "process_group",
         "pre_exec",
+        "Command::new(\"sh\"",
+        "Command::new(\"bash\"",
+        "Command::new(\"/bin/sh\"",
     ];
     /// Whether `line` uses `pat`. `nix::` needs a non-identifier char
     /// before it, so `std::os::unix::fs` (which contains the letters
