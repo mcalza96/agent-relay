@@ -73,7 +73,7 @@ fn firma_json(f: (&str, &str, &str)) -> Value {
 /// next one.
 #[derive(Debug)]
 pub struct PedidoLock {
-    _archivo: std::fs::File,
+    _file: std::fs::File,
 }
 
 /// Takes the registration lock of `id` without waiting. Two `registrar-pr`
@@ -82,7 +82,7 @@ pub struct PedidoLock {
 /// different files and proceed in parallel.
 pub fn pedido_lock(root: &Path, id: &str) -> Result<PedidoLock, String> {
     use std::fs::TryLockError;
-    let seguro: String = id
+    let safe: String = id
         .chars()
         .map(|c| {
             if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') {
@@ -92,14 +92,14 @@ pub fn pedido_lock(root: &Path, id: &str) -> Result<PedidoLock, String> {
             }
         })
         .collect();
-    let ruta = root.join(format!(".registrar-pr-{seguro}.lock"));
-    let archivo = std::fs::OpenOptions::new()
+    let path = root.join(format!(".registrar-pr-{safe}.lock"));
+    let file = std::fs::OpenOptions::new()
         .create(true)
         .write(true)
-        .open(&ruta)
+        .open(&path)
         .map_err(|e| format!("registrar-pr: cannot lock {id} ({e})"))?;
-    match archivo.try_lock() {
-        Ok(()) => Ok(PedidoLock { _archivo: archivo }),
+    match file.try_lock() {
+        Ok(()) => Ok(PedidoLock { _file: file }),
         Err(TryLockError::WouldBlock) => Err(format!(
             "registrar-pr for {id} already in course: another registrar-pr holds the pedido lock"
         )),
