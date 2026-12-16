@@ -1806,9 +1806,7 @@ mod signal_probes {
         let sin_log = FalsoGit::default()
             .con("rev-parse --verify dev", Ok("abc"))
             .con("log -1 --format=%ct dev", Err("broken"));
-        assert!(recent_commit(
-            &sin_log, project, "dev", dir, 1_800.0, ahora
-        ));
+        assert!(recent_commit(&sin_log, project, "dev", dir, 1_800.0, ahora));
     }
 
     #[test]
