@@ -154,6 +154,20 @@ pub struct HeavyResources {
     pub commands: Vec<String>,
 }
 
+/// `[dev_limits]`: bounds of every dev child of the project
+/// (DEV-RECURSOS-ACOTADOS). Absent, the launcher computes the thread cap
+/// from the machine (`relay_core::dev_limits::threads_for`); with
+/// `threads`, that value rules for every capped variable the project does
+/// not pin itself in `[entorno_dev]`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DevLimitsCfg {
+    /// Thread cap for every dev child; absent (or zero, which warns and
+    /// falls back) the launcher computes it from the machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<u64>,
+}
+
 /// `[resources]`: project-declared resource locations: shared stores plus
 /// build output. The core never names a language: each language lists its
 /// own build output under `build_dirs` (`target`, `node_modules/.cache`,
@@ -562,6 +576,10 @@ pub struct ProyectoConfig {
     /// A non-string value fails the read closed (malformed table).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub entorno_dev: BTreeMap<String, String>,
+    /// `[dev_limits]`: thread cap of every dev child; absent, the launcher
+    /// computes it from the machine (DEV-RECURSOS-ACOTADOS).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dev_limits: Option<DevLimitsCfg>,
     /// Known-failures list, relative inside the gate tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallos_conocidos: Option<String>,
@@ -638,6 +656,7 @@ impl Default for ProyectoConfig {
             gate_tests: None,
             mapa: None,
             entorno_dev: BTreeMap::new(),
+            dev_limits: None,
         }
     }
 }
@@ -1179,6 +1198,60 @@ pub fn dev_env(config: &ProyectoConfig) -> BTreeMap<String, String> {
 #[must_use]
 pub fn dev_env_en(project: &Path) -> BTreeMap<String, String> {
     leer(project).map(|c| dev_env(&c)).unwrap_or_default()
+}
+
+/// Thread cap N of one dev child of `config` (DEV-RECURSOS-ACOTADOS): the
+/// declared `[dev_limits] threads` when positive, else the machine
+/// computation (`cores` over `dev_quota`, floored). A zero value warns on
+/// stderr and falls back to the computation; the strict reader already
+/// refuses a non-integer.
+#[must_use]
+pub fn dev_thread_count(config: &ProyectoConfig, cores: usize, dev_quota: usize) -> usize {
+    match config.dev_limits.as_ref().and_then(|l| l.threads) {
+        Some(n) if n > 0 => n.min(usize::MAX as u64) as usize,
+        Some(_) => {
+            eprintln!("[aviso] [dev_limits] threads must be above 0; using the computed cap");
+            relay_core::dev_limits::threads_for(cores, dev_quota)
+        }
+        None => relay_core::dev_limits::threads_for(cores, dev_quota),
+    }
+}
+
+/// Final thread-cap environment of one dev child: the capped variables at
+/// the resolved N, with the declared `[entorno_dev]` keys winning per
+/// variable (a project that already pins e.g. `CARGO_BUILD_JOBS` keeps it).
+#[must_use]
+pub fn dev_launch_env(
+    config: &ProyectoConfig,
+    cores: usize,
+    dev_quota: usize,
+) -> BTreeMap<String, String> {
+    let mut env = dev_env(config);
+    for (k, v) in relay_core::dev_limits::thread_env(dev_thread_count(config, cores, dev_quota)) {
+        env.entry(k).or_insert(v);
+    }
+    env
+}
+
+/// [`dev_launch_env`] of the project at `project`, fail-open: an unreadable
+/// project still gets the computed caps (no declared values to honor, no
+/// override to respect), so the limits apply to every dev either way.
+#[must_use]
+pub fn dev_launch_env_en(
+    project: &Path,
+    cores: usize,
+    dev_quota: usize,
+) -> BTreeMap<String, String> {
+    leer(project).map_or_else(
+        |_| {
+            relay_core::dev_limits::thread_env(relay_core::dev_limits::threads_for(
+                cores, dev_quota,
+            ))
+            .into_iter()
+            .collect()
+        },
+        |c| dev_launch_env(&c, cores, dev_quota),
+    )
 }
 
 /// Resolved `[resources.cache]` env and warnings (fail-open).

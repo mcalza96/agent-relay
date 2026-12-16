@@ -136,6 +136,28 @@ pub fn make_executable(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Windows priority class of a spawned dev child: one step below normal,
+/// so dev trees yield to gates and interactive work like niceness 10 does
+/// on Unix (DEV-RECURSOS-ACOTADOS).
+#[cfg(windows)]
+pub const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+
+/// Windows own-group flag for a spawned dev child: the
+/// `CREATE_NEW_PROCESS_GROUP` twin of Unix `process_group(0)`, so a group
+/// kill of the launcher never reaches the dev.
+#[cfg(windows)]
+pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+/// Bakes low priority and the own process group into a spawn on Windows
+/// (DEV-RECURSOS-ACOTADOS): raw `os::windows` surface lives in this module
+/// (WIN-ARCHIVOS), so the dev-limits platform layer calls here instead of
+/// naming the OS itself.
+#[cfg(windows)]
+pub fn apply_dev_spawn_flags(cmd: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt as _;
+    cmd.creation_flags(BELOW_NORMAL_PRIORITY_CLASS | CREATE_NEW_PROCESS_GROUP);
+}
+
 /// True when `path` is runnable: executable bit on Unix, plain existence
 /// elsewhere (no bit to read).
 #[must_use]
