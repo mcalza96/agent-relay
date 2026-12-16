@@ -898,6 +898,157 @@ pub fn on_terminal(
     json!({"freed": freed, "kept": Value::Null})
 }
 
+/// What the transition's retire effect did: one line for `motor.log` and,
+/// when the worktree was kept, the notice for its PM.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Retiro {
+    /// Line for the motor log (never empty).
+    pub linea: String,
+    /// Notice for the PM when nothing was removed.
+    pub aviso: Option<String>,
+}
+
+/// Commits reachable from `tip` but from no remote ref, abbreviated; empty
+/// when the tip already reached some remote. A git failure names the tip
+/// itself: fail closed, the retire never reads as safe.
+fn commits_fuera_de_remoto(git: &dyn Git, project: &Path, tip: &str) -> Vec<String> {
+    if tip.is_empty() {
+        return Vec::new();
+    }
+    match git.correr(
+        project,
+        &["rev-list", "--abbrev-commit", tip, "--not", "--remotes"],
+    ) {
+        Ok(salida) => salida
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect(),
+        Err(_) => vec![tip.to_string()],
+    }
+}
+
+/// The retire effect of a terminal transition (WORKTREE-AL-CERRAR): the
+/// request's worktree, its `target` and its local branch go only when the
+/// tree is clean and its tip reached some remote. Otherwise nothing is
+/// removed: the notice names the path and the commits outside every remote,
+/// so the PM can push or discard them. Idempotent: a missing worktree and
+/// branch complete the retire.
+pub fn retirar_de_transicion(
+    root: &Path,
+    id: &str,
+    git: &dyn Git,
+    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+) -> Retiro {
+    let Some((entry, receipt)) = entry_and_receipt(root, id, git) else {
+        return Retiro {
+            linea: format!("retirar {id}: sin lanzamiento"),
+            aviso: None,
+        };
+    };
+    let project = PathBuf::from(text(&entry, "project"));
+    let dir = PathBuf::from(text(&entry, "directory"));
+    let branch = text(&entry, "branch").to_string();
+    let referencia = format!("refs/heads/{branch}");
+    let rama_existe = !branch.is_empty()
+        && git
+            .correr(&project, &["rev-parse", "--verify", &referencia])
+            .is_ok();
+    if !dir.is_dir() && !rama_existe {
+        return Retiro {
+            linea: format!("retirar {id}: ya retirado"),
+            aviso: None,
+        };
+    }
+    let ticket = {
+        let t = text(&receipt, "ticket");
+        if t.is_empty() {
+            id.to_string()
+        } else {
+            t.to_string()
+        }
+    };
+    let conserva = |motivo: &str, commits: &[String]| Retiro {
+        linea: format!("retirar {id}: conservado ({motivo})"),
+        aviso: Some(format!(
+            "[aviso] {ticket}: el worktree de {id} se conserva: {motivo} ({}).{} Haz push o \
+             descarta; al reintentar se retira.",
+            dir.display(),
+            if commits.is_empty() {
+                String::new()
+            } else {
+                format!(" Commits fuera de remoto: {}.", commits.join(" "))
+            }
+        )),
+    };
+    match crate::reacciones::viveza(
+        entry.get("session"),
+        entry.get("harness").and_then(Value::as_str),
+        puerto,
+        pid_vivo_real,
+    ) {
+        crate::reacciones::Viveza::Viva => return conserva(SESION_EN_CURSO, &[]),
+        crate::reacciones::Viveza::NoConsultable => return conserva(HARNESS_NO_CONSULTABLE, &[]),
+        crate::reacciones::Viveza::Muerta => {}
+    }
+    let tip = if rama_existe {
+        git.correr(&project, &["rev-parse", &referencia])
+            .map(|t| t.trim().to_string())
+            .unwrap_or_default()
+    } else {
+        git.correr(&dir, &["rev-parse", "HEAD"])
+            .map(|t| t.trim().to_string())
+            .unwrap_or_default()
+    };
+    let fuera = commits_fuera_de_remoto(git, &project, &tip);
+    // Uncommitted changes keep the worktree: a git failure reads as dirty.
+    // Any commit outside the remotes rides along in the notice.
+    if dir.is_dir() && crate::delivery::dirty(git, &dir).is_err() {
+        return conserva("uncommitted changes in the worktree", &fuera);
+    }
+    if !fuera.is_empty() {
+        return conserva("commits fuera de algún remoto", &fuera);
+    }
+    let mut hecho: Vec<&str> = Vec::new();
+    if dir.is_dir() {
+        terminate_under(&dir);
+        let _ = on_pr_registered(&project, &dir);
+        let _ = liberar_target(&dir);
+        if relay_git::worktree::remove(git, &project, &dir).is_err() {
+            return conserva("worktree remove refused", &[]);
+        }
+        hecho.push("worktree");
+    }
+    if rama_existe {
+        let porcelain = git
+            .correr(&project, &["worktree", "list", "--porcelain"])
+            .unwrap_or_default();
+        if let Some(otro) = relay_request::retiro::guardia_porcelana(
+            &porcelain,
+            &referencia,
+            Some(&dir.to_string_lossy()),
+        ) {
+            return Retiro {
+                linea: format!("retirar {id}: rama conservada (sigue en checkout en {otro})"),
+                aviso: Some(format!(
+                    "[aviso] {ticket}: la rama {referencia} de {id} se conserva: sigue en \
+                     checkout en {otro}."
+                )),
+            };
+        }
+        if delete_branch_ref(git, &project, &branch, &tip) {
+            hecho.push("branch");
+        } else {
+            return conserva("git rechazo el borrado de la rama", &[]);
+        }
+    }
+    Retiro {
+        linea: format!("retirar {id}: retirado ({})", hecho.join(", ")),
+        aviso: None,
+    }
+}
+
 /// The `superseded` name callers already use (`entregar`, the launcher
 /// supersede): the same terminal effect, now for every final state.
 pub fn on_superseded(

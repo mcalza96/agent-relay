@@ -89,6 +89,15 @@ pub trait Ejecutor {
     fn detener_sesion(&self, _pedido: &str, _sesion: &str) -> Result<(), String> {
         Ok(())
     }
+    /// Retires the worktree, its build output and the local branch of a
+    /// closed, dropped or discarded request. Returns the notice for its PM
+    /// when nothing was removed (path and commits outside every remote), so
+    /// the drainer can deliver it; `None` when it retired or had nothing to
+    /// do. Idempotent: a second run completes a retire already done. The
+    /// default does nothing, for executors that own no worktrees.
+    fn retirar_worktree(&self, _pedido: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
     /// Wakes the session of `buzon` after a new message lands there. A
     /// message written without a wake waits for the next one: a PM that was
     /// busy when the original arrived never sees its reminder.
@@ -209,6 +218,54 @@ fn marcar_entregado(base: &Connection, cuando: &str, aviso: &Aviso) -> Result<()
     )
     .map(|_| ())
     .map_err(|e| e.to_string())
+}
+
+/// Retire one request's worktree and branch; when kept, deliver the PM's
+/// notice. The row lands delivered either way: a kept worktree is a
+/// decision with its notice (the periodic sweep retries later), not a
+/// failure to repeat every pass.
+fn retirar_worktree(
+    base: &Connection,
+    raiz: &Path,
+    cuando: &str,
+    aviso: &Aviso,
+    rama: &str,
+    ejecutor: &dyn Ejecutor,
+    reporte: &mut Reporte,
+) {
+    let hecho = match ejecutor.retirar_worktree(&aviso.pedido) {
+        Ok(hecho) => hecho,
+        Err(e) => {
+            reporte.omitidas += 1;
+            reporte
+                .lineas
+                .push(format!("retirar: {} sin retirar ({e})", aviso.pedido));
+            return;
+        }
+    };
+    if let Some(texto) = hecho {
+        let buzon = buzon_de("pm", rama, ejecutor);
+        let clave = format!("{}:aviso", aviso.clave);
+        if let Err(e) = enviar(raiz, &buzon, &texto, cuando, &aviso.pedido, &clave, reporte) {
+            reporte.omitidas += 1;
+            reporte
+                .lineas
+                .push(format!("retirar: {} sin avisar ({e})", aviso.pedido));
+            return;
+        }
+    }
+    match marcar_entregado(base, cuando, aviso) {
+        Ok(()) => {
+            reporte.entregados += 1;
+            reporte.lineas.push(format!("retirar: {}", aviso.pedido));
+        }
+        Err(e) => {
+            reporte.omitidas += 1;
+            reporte
+                .lineas
+                .push(format!("retirar: {} sin marcar ({e})", aviso.pedido));
+        }
+    }
 }
 
 /// Ask the harness to stop one attempt's session; a failure stays pending.
@@ -400,6 +457,10 @@ pub fn entregar_avisos(
         }
         if aviso.destinatario == relay_core::efecto::DESTINO_DETENER {
             detener_sesion(base, &cuando, &aviso, ejecutor, &mut reporte);
+            continue;
+        }
+        if aviso.destinatario == relay_core::efecto::DESTINO_RETIRAR {
+            retirar_worktree(base, raiz, &cuando, &aviso, &rama, ejecutor, &mut reporte);
             continue;
         }
         let buzon = buzon_de(&aviso.destinatario, &rama, ejecutor);
