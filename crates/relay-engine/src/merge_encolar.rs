@@ -155,15 +155,16 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         candados_ok: candados.as_deref(),
         ..*p
     };
-    // Lock rule (rule 4): a head that changes gate-defining keys against
-    // origin/main needs the same `candados-ok` seal over this head, or the
+    // Lock rule (rule 4): a head that changes gate-defining keys (against
+    // its merge base with origin/main: main's own advance is not the PR's)
+    // needs the same `candados-ok` seal over this head, or the
     // merge refuses here naming the keys — a PR never loosens its own gate
     // unsigned. Without a known main the worker decides, as in precheck.
     let candado_gate = match p.git.correr(
         p.project,
         &["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
     ) {
-        Ok(main) => relay_gate::delivery::rechazo_candado_gate(
+        Ok(main) => relay_gate::delivery::rechazo_candado_pr(
             p.git,
             p.project,
             main.trim(),
