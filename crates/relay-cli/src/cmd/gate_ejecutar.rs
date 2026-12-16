@@ -1593,7 +1593,10 @@ mod tests {
 
     impl Puertas for FalsasLote {
         fn entrega(&self, _gestion: &Path, _fila: &Entrada) -> (String, String) {
-            ("error".to_string(), "a batch turn never delivers".to_string())
+            (
+                "error".to_string(),
+                "a batch turn never delivers".to_string(),
+            )
         }
 
         fn fusion(&self, _gestion: &Path, _fila: &Entrada) -> (String, String) {
@@ -1721,9 +1724,8 @@ mod tests {
             lider: ("ok".to_string(), "F a".to_string()),
             programados: std::sync::Arc::clone(&programados),
         };
-        let (estado, _) =
-            ejecutar_una(&gestion, &lider, &falsas, None, Path::new("/fake/tool"))
-                .expect("worker runs");
+        let (estado, _) = ejecutar_una(&gestion, &lider, &falsas, None, Path::new("/fake/tool"))
+            .expect("worker runs");
         assert_eq!(estado, "ok");
         assert_eq!(
             programados.load(Ordering::SeqCst),
@@ -1769,9 +1771,8 @@ mod tests {
         .expect("enqueue")
         .fila
         .id;
-        let (estado, _) =
-            ejecutar_una(&gestion, &id, &falsas, None, Path::new("/fake/tool"))
-                .expect("worker runs");
+        let (estado, _) = ejecutar_una(&gestion, &id, &falsas, None, Path::new("/fake/tool"))
+            .expect("worker runs");
         assert_eq!(estado, "rojo");
         assert_eq!(fila(&gestion, &id).estado, "rojo");
         assert_eq!(
@@ -1843,9 +1844,8 @@ mod tests {
             .id;
             let t0 = Instant::now();
             let vieja = Vieja { falsas: falsas() };
-            let (estado, _) =
-                ejecutar_una(&gestion, &id, &vieja, None, Path::new("/fake/tool"))
-                    .expect("worker runs");
+            let (estado, _) = ejecutar_una(&gestion, &id, &vieja, None, Path::new("/fake/tool"))
+                .expect("worker runs");
             assert_eq!(estado, "ok");
             eprintln!("ANTES merge {i}: push->close {:?}", t0.elapsed());
         }
@@ -1869,7 +1869,13 @@ mod tests {
             let gestion_hilo = gestion.clone();
             let id_hilo = id.clone();
             let hilo = std::thread::spawn(move || {
-                ejecutar_una(&gestion_hilo, &id_hilo, &nueva, None, Path::new("/fake/tool"))
+                ejecutar_una(
+                    &gestion_hilo,
+                    &id_hilo,
+                    &nueva,
+                    None,
+                    Path::new("/fake/tool"),
+                )
             });
             rx.recv_timeout(Duration::from_secs(30))
                 .expect("the slow advance starts");

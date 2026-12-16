@@ -342,7 +342,14 @@ pub fn synchronize(
     }
     // The lock is already held: the gate below must not take it again.
     let _held = take_lock(&skill);
-    advance_once(&skill, mailbox, root.as_deref(), force, consumer, started_ms)
+    advance_once(
+        &skill,
+        mailbox,
+        root.as_deref(),
+        force,
+        consumer,
+        started_ms,
+    )
 }
 
 /// One fetch plus gate without taking the clone lock: the caller holds it
@@ -412,9 +419,13 @@ pub(crate) fn schedule_detached_advance_in(skill: &str, root: &Path) -> String {
         .arg(root)
         .stdin(std::process::Stdio::null());
     let nulo = || std::process::Stdio::null();
-    match background_log(root)
-        .and_then(|path| std::fs::OpenOptions::new().create(true).append(true).open(path).ok())
-    {
+    match background_log(root).and_then(|path| {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()
+    }) {
         Some(log) => {
             match log.try_clone() {
                 Ok(salida) => {
