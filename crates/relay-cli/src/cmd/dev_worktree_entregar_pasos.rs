@@ -285,6 +285,7 @@ pub(crate) fn rojo_de_base_con(
         &tool,
         &base_de_main(&GitCli, &project, sha, base).unwrap_or_default(),
         &pruebas,
+        relay_gate::tree::Disco::Maquina,
     ) {
         Ok(p) => p,
         Err(_) => return Ok(None),
@@ -603,6 +604,7 @@ pub(crate) fn remate_entrega(
                     sha_dev: None,
                     candados_ok: None,
                     seleccion_desde: None,
+                    disco: relay_gate::tree::Disco::Maquina,
                 },
                 &git,
                 &crate::raiz::raiz_repo().unwrap_or_else(|| project.clone()),

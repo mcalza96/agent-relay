@@ -163,6 +163,74 @@ fn without_a_worktree_nothing_is_aborted() {
     );
 }
 
+/// No harness answers in these fixtures: every session reads dead.
+struct SinHarness;
+impl relay_engine::lanzador::encolar::Puerto for SinHarness {
+    fn corriendo(&self, _entry: &serde_json::Value) -> Option<bool> {
+        Some(false)
+    }
+    fn estado(&self, _sid: &str) -> Option<&'static str> {
+        Some("muerta")
+    }
+    fn turno_ok(&self, _sid: &str) -> bool {
+        false
+    }
+}
+
+/// ENCOLADO-HUERFANO: an `encolado` stub whose worktree was never created
+/// (or is gone) has no dev to stop and nothing to retire: the discard
+/// terminalizes it through the receipt writer and frees the ticket.
+#[test]
+fn an_encolado_stub_without_a_worktree_is_discarded() {
+    let m = Mundo::nuevo();
+    let d = m.dir.to_string_lossy().to_string();
+    correr(&m.app, "git", &["worktree", "remove", "--force", &d]);
+    // La fila real de la evidencia: `.delivery` en la tabla, sin sesión.
+    let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', '.delivery', '2026-12-08T00:00:00Z')",
+        rusqlite::params![
+            ID,
+            json!({"id": ID, "ticket": "TK-1", "status": "encolado"}).to_string()
+        ],
+    )
+    .unwrap();
+    drop(base);
+    let puerto = SinHarness;
+    assert_eq!(
+        relay_engine::lanzador::encolar::abierto(&m.root, "TK-1", false, &puerto),
+        Some(ID.to_string()),
+        "el pedido encolado retiene el ticket"
+    );
+    let (code, v, err) = m.descartar(ID, "bug-flujo");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        v["status"].as_str().map(relay_log::consultas::normalizar),
+        Some("discarded")
+    );
+    assert_eq!(
+        m.recibo()["status"]
+            .as_str()
+            .map(relay_log::consultas::normalizar),
+        Some("discarded")
+    );
+    assert_eq!(
+        relay_engine::lanzador::encolar::abierto(&m.root, "TK-1", false, &puerto),
+        None,
+        "tras el descarte el ticket se puede lanzar de nuevo"
+    );
+    // La máquina de estados lo movió por evento, no por edición del recibo.
+    let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    let eventos: i64 = base
+        .query_row(
+            "SELECT COUNT(*) FROM eventos WHERE pedido = ?1 AND tipo = 'Descartado'",
+            rusqlite::params![ID],
+            |f| f.get(0),
+        )
+        .unwrap();
+    assert_eq!(eventos, 1, "el descarte queda como evento Descartado");
+}
+
 /// Was `test_con_recibo_no_delega_en_abort` and
 /// `DescartarReciboConCommitTest`: a delivered commit is retired over its tip
 /// and the receipt moves to `descartado`, keeping its commit.

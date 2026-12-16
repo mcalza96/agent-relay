@@ -382,8 +382,7 @@ CREATE VIEW v_pendientes AS SELECT para, id, de, abierta_ts, objeto, desde, head
 ";
 
 /// Borra las vistas para recrearlas (su definicion puede haber cambiado).
-const DROP_VISTAS: &str =
-    "DROP VIEW IF EXISTS v_pedido; DROP VIEW IF EXISTS v_ticket; DROP VIEW IF EXISTS v_pr; DROP VIEW IF EXISTS v_pendientes;";
+const DROP_VISTAS: &str = "DROP VIEW IF EXISTS v_pedido; DROP VIEW IF EXISTS v_ticket; DROP VIEW IF EXISTS v_pr; DROP VIEW IF EXISTS v_pendientes;";
 
 /// `eventos` para reconstruir una base vieja (misma definicion que en `DDL`,
 /// con otro nombre: SQLite no deja añadir una STORED con ALTER).
@@ -515,7 +514,20 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
         crate::reducir::reducir(&mut base)?;
     }
     crate::compromiso::migrar(&base)?;
+    activar_vacio_incremental(&base);
     Ok(base)
+}
+
+/// EVENTOS-RETENCION: turns on `auto_vacuum=INCREMENTAL` once on a database
+/// created without it (the mode only takes effect after a `VACUUM`). Best
+/// effort: a busy database keeps its mode and the next connect retries.
+fn activar_vacio_incremental(base: &Connection) {
+    let modo: i64 = base
+        .query_row("PRAGMA auto_vacuum", [], |f| f.get(0))
+        .unwrap_or(2);
+    if modo != 2 {
+        let _ = base.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;");
+    }
 }
 
 /// Opens the DB at `ruta` only when the file already exists (FUENTE-UNICA-R3:

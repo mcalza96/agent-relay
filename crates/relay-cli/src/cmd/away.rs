@@ -443,6 +443,7 @@ impl Mundo for MundoReal {
             wait_s: 0.0,
             sha_dev: None,
             home: None,
+            disco: relay_gate::tree::Disco::Maquina,
         };
         let tool = crate::raiz::raiz_repo().unwrap_or_else(|| proyecto.to_path_buf());
         match relay_gate::delivery::deliver(&req, &relay_git::arbol::GitCli, &tool) {

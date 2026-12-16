@@ -18,6 +18,7 @@ use relay_gate::cola::{self, Entrada};
 use relay_gate::{
     cola_estado, cola_io, cola_linea, cola_reintento, delivery,
     evidencia::{self, FilaJuez},
+    tree::Disco,
 };
 use relay_git::arbol::{Git, GitCli};
 use relay_git::fusion::{es_fallo_credenciales, traer_main, FETCH_SIN_CREDENCIALES};
@@ -35,13 +36,7 @@ fn texto(fila: &Entrada, clave: &str) -> Option<String> {
 }
 
 fn primera(texto: &str) -> String {
-    texto
-        .trim()
-        .lines()
-        .next()
-        .filter(|l| !l.is_empty())
-        .unwrap_or("error")
-        .to_string()
+    relay_core::texto::primera_linea(texto, "error")
 }
 
 /// A fetch failure as a queue outcome (GATE-FETCH-ESPERA): a
@@ -102,6 +97,10 @@ pub(crate) struct Produccion {
     /// Isolated home for the slot budget (tests): reaches the phases as
     /// `HOME` through the request, never the process environment.
     pub(crate) home: Option<PathBuf>,
+    /// Free-disk measurement and floor of the delivery gate: the queue
+    /// passes [`Disco::Maquina`]; unit tests inject, so no test reads the
+    /// host disk (GATE-DISCO-AISLADO).
+    pub(crate) disco: Disco,
 }
 
 fn proyecto_de(fila: &Entrada) -> PathBuf {
@@ -135,6 +134,7 @@ impl Puertas for Produccion {
                 .unwrap_or(0.0),
             sha_dev: texto(fila, "sha_dev"),
             home: self.home.clone(),
+            disco: self.disco,
             ..delivery::Request::default()
         };
         let informe = match delivery::deliver(&req, &GitCli, &self.tool) {
@@ -185,10 +185,12 @@ impl Puertas for Produccion {
             },
         };
         let mundo = MundoFusion {
-            project: project.clone(),
-            gestion: gestion.to_path_buf(),
-            root: root.clone(),
-            tool: self.tool.clone(),
+            lugar: Lugar {
+                project: project.clone(),
+                gestion: gestion.to_path_buf(),
+                root: root.clone(),
+                tool: self.tool.clone(),
+            },
             numero: pr,
             fila: fila.id.clone(),
             candados_ok: texto(fila, "candados_ok"),
@@ -414,10 +416,12 @@ fn lote_turno(tool: &Path, gestion: &Path, fila: &Entrada) -> Option<LoteEjecuta
         })
         .collect();
     let mundo = MundoLoteProd {
-        project: project.clone(),
-        gestion: gestion.to_path_buf(),
-        root: root.clone(),
-        tool: tool.to_path_buf(),
+        lugar: Lugar {
+            project: project.clone(),
+            gestion: gestion.to_path_buf(),
+            root: root.clone(),
+            tool: tool.to_path_buf(),
+        },
         sellos: sellos
             .iter()
             .map(|(id, n, _, c)| (id.clone(), *n, c.clone()))
@@ -514,12 +518,68 @@ fn cerrada_fuera(pr: u64, e: &relay_git::Error) -> Option<String> {
     })
 }
 
-/// The gate behind a merge chain: the full suite, like `fusionar` runs it.
-struct MundoFusion {
+/// Where a merge runs: the project, its management and the skill tree the
+/// gate runs under. The single and the batch world share every effect
+/// through it (full-suite gate, live head, veto, row fields).
+struct Lugar {
     project: PathBuf,
     gestion: PathBuf,
     root: PathBuf,
     tool: PathBuf,
+}
+
+impl Lugar {
+    fn puerta(
+        &self,
+        numero: u64,
+        candados_ok: Option<String>,
+        espera_s: f64,
+        (fusion, base, desde): (&str, &str, Option<&str>),
+    ) -> relay_engine::merge_cadena::Puerta {
+        let g = relay_engine::merge_cadena::PuertaMerge {
+            project: &self.project,
+            gestion: &self.gestion,
+            tool: &self.tool,
+            numero,
+            ticket: None,
+            candados_ok,
+            espera_s,
+        };
+        relay_engine::merge_cadena::puerta_completa(&g, fusion, base, desde)
+    }
+
+    fn head_actual(&self, numero: u64) -> Option<String> {
+        relay_git::github::pulls::identidad(
+            &relay_git::github::GhCli,
+            self.project.to_str()?,
+            numero,
+            false,
+        )
+        .ok()
+        .map(|id| id.head.as_str().to_string())
+    }
+
+    fn veto(&self, numero: u64, fila: &str) -> Option<String> {
+        relay_engine::merge_veto::veto_merge(&self.root, &self.gestion, numero, Some(fila))
+    }
+
+    fn publicar(&self, fila: &str, campos: Value) {
+        let Value::Object(campos) = campos else {
+            return;
+        };
+        let _ = cola_io::con_bloqueo(&self.gestion, || {
+            let mut filas = cola_io::leer(&self.gestion)?;
+            for f in filas.iter_mut().filter(|f| f.id == fila) {
+                f.resto.extend(campos.clone());
+            }
+            cola_io::escribir(&self.gestion, &filas)
+        });
+    }
+}
+
+/// The gate behind a merge chain: the full suite.
+struct MundoFusion {
+    lugar: Lugar,
     numero: u64,
     fila: String,
     /// The queue row's `candados_ok` seal, when enqueued with one.
@@ -535,27 +595,16 @@ impl relay_engine::merge_cadena::Mundo for MundoFusion {
         base: &str,
         desde: Option<&str>,
     ) -> relay_engine::merge_cadena::Puerta {
-        let g = relay_engine::merge_cadena::PuertaMerge {
-            project: &self.project,
-            gestion: &self.gestion,
-            tool: &self.tool,
-            numero: self.numero,
-            ticket: None,
-            candados_ok: self.candados_ok.clone(),
-            espera_s: self.espera_s,
-        };
-        relay_engine::merge_cadena::puerta_completa(&g, fusion, base, desde)
+        self.lugar.puerta(
+            self.numero,
+            self.candados_ok.clone(),
+            self.espera_s,
+            (fusion, base, desde),
+        )
     }
 
     fn head_actual(&self) -> Option<String> {
-        relay_git::github::pulls::identidad(
-            &relay_git::github::GhCli,
-            self.project.to_str()?,
-            self.numero,
-            false,
-        )
-        .ok()
-        .map(|id| id.head.as_str().to_string())
+        self.lugar.head_actual(self.numero)
     }
 
     fn turno(&self, _base: &str) -> Option<String> {
@@ -563,95 +612,46 @@ impl relay_engine::merge_cadena::Mundo for MundoFusion {
     }
 
     fn veto(&self) -> Option<String> {
-        relay_engine::merge_veto::veto_merge(
-            &self.root,
-            &self.gestion,
-            self.numero,
-            Some(&self.fila),
-        )
+        self.lugar.veto(self.numero, &self.fila)
     }
 
     fn publicar(&self, campos: Value) {
-        let Value::Object(campos) = campos else {
-            return;
-        };
-        let (gestion, id) = (self.gestion.clone(), self.fila.clone());
-        let _ = cola_io::con_bloqueo(&gestion, || {
-            let mut filas = cola_io::leer(&gestion)?;
-            for fila in filas.iter_mut().filter(|f| f.id == id) {
-                fila.resto.extend(campos.clone());
-            }
-            cola_io::escribir(&gestion, &filas)
-        });
+        self.lugar.publicar(&self.fila, campos);
     }
 }
 
-/// The world of a batch (MERGE-EN-LOTE): the full suite per Fi, like
-/// `fusionar` runs it, attributed to the Fi's own PR.
+/// The world of a batch (MERGE-EN-LOTE): the full suite per Fi,
+/// attributed to the Fi's own PR.
 struct MundoLoteProd {
-    project: PathBuf,
-    gestion: PathBuf,
-    root: PathBuf,
-    tool: PathBuf,
+    lugar: Lugar,
     /// `(fila, pr, candados_ok)` of every attempted member, in queue order.
     sellos: Vec<(String, u64, Option<String>)>,
 }
 
 impl relay_engine::merge_lote::MundoLote for MundoLoteProd {
     fn puerta(&self, numero: u64, fusion: &str, base: &str) -> relay_engine::merge_cadena::Puerta {
-        let g = relay_engine::merge_cadena::PuertaMerge {
-            project: &self.project,
-            gestion: &self.gestion,
-            tool: &self.tool,
-            numero,
-            ticket: None,
-            candados_ok: self
-                .sellos
-                .iter()
-                .find(|(_, n, _)| *n == numero)
-                .and_then(|(_, _, c)| c.clone()),
-            // `espera_s` llegó en main tras el ticket (merge_cadena): el lote
-            // no acarrea la espera de cada fila en `sellos`, así que usa el
-            // mismo 0.0 de `fusionar` fuera de la cola.
-            espera_s: 0.0,
-        };
-        relay_engine::merge_cadena::puerta_completa(&g, fusion, base, None)
+        let candados_ok = self
+            .sellos
+            .iter()
+            .find(|(_, n, _)| *n == numero)
+            .and_then(|(_, _, c)| c.clone());
+        // The batch carries no per-row wait in `sellos`: 0.0.
+        self.lugar
+            .puerta(numero, candados_ok, 0.0, (fusion, base, None))
     }
 
     fn head_actual(&self, numero: u64) -> Option<String> {
-        relay_git::github::pulls::identidad(
-            &relay_git::github::GhCli,
-            self.project.to_str()?,
-            numero,
-            false,
-        )
-        .ok()
-        .map(|id| id.head.as_str().to_string())
+        self.lugar.head_actual(numero)
     }
 
     fn veto(&self) -> Option<String> {
-        for (fila, numero, _) in &self.sellos {
-            if let Some(detalle) =
-                relay_engine::merge_veto::veto_merge(&self.root, &self.gestion, *numero, Some(fila))
-            {
-                return Some(detalle);
-            }
-        }
-        None
+        self.sellos
+            .iter()
+            .find_map(|(fila, numero, _)| self.lugar.veto(*numero, fila))
     }
 
     fn publicar(&self, fila: &str, campos: Value) {
-        let Value::Object(campos) = campos else {
-            return;
-        };
-        let (gestion, id) = (self.gestion.clone(), fila.to_string());
-        let _ = cola_io::con_bloqueo(&gestion, || {
-            let mut filas = cola_io::leer(&gestion)?;
-            for fila in filas.iter_mut().filter(|f| f.id == id) {
-                fila.resto.extend(campos.clone());
-            }
-            cola_io::escribir(&gestion, &filas)
-        });
+        self.lugar.publicar(fila, campos);
     }
 }
 
@@ -1236,6 +1236,7 @@ pub fn run(args: &[String]) -> i32 {
     let produccion = Produccion {
         tool: tool.clone(),
         home: None,
+        disco: Disco::Maquina,
     };
     match ejecutar_una(&gestion, &args[2], &produccion, Some(&relay), &tool) {
         Ok(_) => 0,
@@ -2023,6 +2024,11 @@ mod tests {
         let produccion = Produccion {
             tool: p.to_path_buf(),
             home: Some(home.path().to_path_buf()),
+            // Injected: the unit test never reads the host disk.
+            disco: Disco::Fija {
+                libre_gb: f64::INFINITY,
+                min_gb: 0.0,
+            },
         };
         let id = cola_io::enqueue(
             gestion.path(),

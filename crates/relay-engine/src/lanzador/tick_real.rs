@@ -15,8 +15,6 @@ use super::vivos::{corriendo_opencode, vivos_en};
 use crate::consumidor::ahora_iso;
 use crate::vida_lecturas::procesados;
 use relay_git::arbol::Git;
-use relay_harness::lanzar_claude::LanzarClaude;
-use relay_harness::lanzar_opencode::{Lanzar, LanzarOpencode};
 use relay_harness::sesion::Opencode;
 use relay_request::recibo_escritor::{actualizar, Cambio};
 use serde_json::{json, Value};
@@ -62,11 +60,8 @@ impl<G: Git> TickReal<'_, G> {
     /// Asks the adapter of `harness` whether it offers `modelo`; the same
     /// adapter choice `lanzar` makes.
     fn ofrece_modelo(&self, harness: &str, modelo: &str) -> Option<bool> {
-        if harness == "claude" {
-            LanzarClaude::real(&skill(), "claude").ofrece_modelo(modelo)
-        } else {
-            LanzarOpencode.ofrece_modelo(modelo)
-        }
+        let binario = relay_harness::fabrica::binario_de(harness);
+        relay_harness::fabrica::lanzar_con(harness, &binario, &skill()).ofrece_modelo(modelo)
     }
 
     fn avisar_po_disco(&self, motivo: &str, libre: f64, minimo: f64) {
@@ -376,29 +371,26 @@ impl<G: Git> Tick for TickReal<'_, G> {
         let harness = self.harness(&c);
         let project = PathBuf::from(s(&entry, "project"));
         let config = crate::avisos_real::config_de(&project);
+        // A request that names its own harness does not inherit the dev
+        // role's model: that model belongs to the default harness.
+        let del_rol = c
+            .campo("harness")
+            .filter(|h| !h.is_empty())
+            .map_or_else(|| config.modelo_dev(), |_| None);
         let modelo = modelo_dev(
             Some(s(&entry, "modelo")),
-            config.modelo_dev().as_deref(),
+            del_rol.as_deref(),
             config.modelo_claude.as_deref(),
             &harness,
         );
-        let binario = if harness == "claude" {
-            "claude".to_string()
-        } else {
-            relay_harness::lanzar_opencode::binario()
-        };
-        let claude = LanzarClaude::real(&skill(), &binario);
-        let adapter: &dyn Lanzar = if harness == "claude" {
-            &claude
-        } else {
-            &LanzarOpencode
-        };
+        let binario = relay_harness::fabrica::binario_de(&harness);
+        let adapter = relay_harness::fabrica::lanzar_con(&harness, &binario, &skill());
         let corriendo = self.corriendo();
         let mut real = Real {
             root: self.root,
             relay: self.relay,
             git: self.git,
-            adapter,
+            adapter: adapter.as_ref(),
             harness: &harness,
             binario: &binario,
             modelo: modelo.as_deref(),

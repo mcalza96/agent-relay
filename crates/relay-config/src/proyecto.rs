@@ -486,6 +486,14 @@ pub struct ProyectoConfig {
     pub gate: Option<StrOLista>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_entrega: Option<ListaFases>,
+    /// Tests that read the whole tree (`crates/`) and judge any crate, as
+    /// nextest selectors appended to `cargo nextest run --profile ci`
+    /// (`-p <crate> --test <bin>`, optional `-E` filter). The delivery
+    /// selection runs them always, whatever crates the diff touches, and
+    /// `entregar` runs them in its quick phase before queueing a gate. Empty:
+    /// nothing extra runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tests_arbol: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_reglas: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -617,6 +625,7 @@ impl Default for ProyectoConfig {
             ruta: None,
             gate: None,
             gate_entrega: None,
+            tests_arbol: Vec::new(),
             gate_reglas: None,
             gate_siempre: Vec::new(),
             checks_registro: Vec::new(),

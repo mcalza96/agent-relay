@@ -1,0 +1,65 @@
+// Hook de grok: traduce el payload camelCase al evento común, aplica las
+// reglas compartidas y devuelve la respuesta en el formato que grok acepta.
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { procesar, procesarEvento } from "./hook.js";
+import { FULL_LOG_MARKER } from "../lib/filtered_tests.js";
+
+// Un worktree de dev: `.git` apunta al gitdir con el marcador, como deja
+// `relay dev_worktree` en el gitdir de un worktree gestionado.
+function scratchDev() {
+  const base = mkdtempSync(join(tmpdir(), "hook-grok-"));
+  const repo = join(base, "repo");
+  const gitdir = join(base, "gitdir");
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(gitdir, { recursive: true });
+  writeFileSync(join(repo, ".git"), `gitdir: ${gitdir}`);
+  writeFileSync(join(gitdir, "scrum-dev.json"), JSON.stringify({ id: "T-1" }));
+  return { base, repo };
+}
+
+const shell = (repo, command) => ({
+  toolName: "run_terminal_command",
+  toolInput: { command },
+  cwd: repo,
+  sessionId: "s",
+});
+
+test("un comando de tests desnudo trae el comando envuelto en updatedInput", () => {
+  const { repo } = scratchDev();
+  const salida = procesar(shell(repo, "cargo test -p x"));
+  const updated = salida?.hookSpecificOutput?.updatedInput;
+  assert.ok(updated && typeof updated.command === "string", JSON.stringify(salida));
+  assert.ok(updated.command.includes("cargo test -p x"), updated.command);
+  assert.ok(updated.command.includes(FULL_LOG_MARKER), updated.command);
+});
+
+test("un comando prohibido vuelve deny: exit 2 con el motivo en stderr", () => {
+  const { repo } = scratchDev();
+  const url = pathToFileURL(join(import.meta.dirname, "hook.js")).href;
+  const entrada = `const g = await import(${JSON.stringify(url)}); g.default.guard();`;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", entrada], {
+    input: JSON.stringify(shell(repo, "rm -rf /Users/x/.agents/skills/scrum-kanban-agents")),
+    encoding: "utf8",
+  });
+  assert.equal(r.status, 2, `stderr: ${r.stderr}`);
+  assert.match(r.stderr, /bloqueado: skill-instalada/);
+});
+
+test("read_file fuera del worktree pasa por la regla común de lectura acotada", () => {
+  const { repo } = scratchDev();
+  const e = procesarEvento({
+    toolName: "read_file",
+    toolInput: { file_path: "/etc/hosts" },
+    cwd: repo,
+    sessionId: "s",
+  });
+  assert.equal(e?.tool, "read");
+  assert.equal(e.input.filePath, "/etc/hosts");
+  assert.equal(e.input.limit, 300);
+});

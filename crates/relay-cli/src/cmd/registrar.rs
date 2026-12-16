@@ -1,0 +1,91 @@
+//! `relay registrar --rol <rol>`: register the calling session.
+//!
+//! Harness-agnostic: the harness comes from `--harness` or
+//! `AGENT_RELAY_HARNESS`, the id from `--sesion`, `AGENT_RELAY_SESION` or a
+//! fresh one. It demands the current hash of `.agent-relay/` (as FLUJO says)
+//! and writes the same session row `wake` and the engine read, through the
+//! single writer `relay_log::sesiones::registrar`.
+
+use crate::args::tomar;
+use relay_core::entorno::{Entorno, Sistema};
+use std::path::Path;
+
+const USO: &str = "uso: relay registrar --rol <rol> [--harness H] [--sesion ID] [cwd]";
+
+pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        return crate::salida::uso(USO);
+    }
+    let Some(rol) = tomar(args, "--rol").map(|r| r.to_lowercase()) else {
+        return crate::salida::uso(USO);
+    };
+    let cwd = args
+        .iter()
+        .enumerate()
+        .find(|(i, a)| {
+            !a.starts_with('-')
+                && (*i == 0 || !matches!(args[i - 1].as_str(), "--rol" | "--harness" | "--sesion"))
+        })
+        .map(|(_, a)| a.clone())
+        .or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .map(|d| d.display().to_string())
+        })
+        .or_else(|| sistema.var("PWD"))
+        .unwrap_or_else(|| ".".to_string());
+    let tope = super::quien::tope_git(&cwd).unwrap_or(cwd);
+    let Some(arbol) = super::verificar::arbol_vigente(Path::new(&tope)) else {
+        return crate::salida::falla(
+            "relay registrar",
+            "no `.agent-relay/` found; run `relay generar .` first",
+        );
+    };
+    let hash = match relay_gate::arbol_generado::verificar(&arbol) {
+        Ok(h) => h,
+        Err(e) => {
+            return crate::salida::falla("relay registrar", &format!("stale `.agent-relay/`: {e}"))
+        }
+    };
+    let gestion = match super::verificar::raiz_gestion(sistema, &arbol) {
+        Ok(g) => g,
+        Err(e) => return crate::salida::falla("relay registrar", &e),
+    };
+    let inbox = gestion.join("inbox");
+    if !inbox.is_dir() {
+        return crate::salida::falla(
+            "relay registrar",
+            &format!(
+                "no inbox at {}; run `relay init {}`",
+                inbox.display(),
+                gestion.display()
+            ),
+        );
+    }
+    let harness = tomar(args, "--harness")
+        .or_else(|| sistema.var("AGENT_RELAY_HARNESS"))
+        .unwrap_or_else(|| "unknown".to_string());
+    let sesion = tomar(args, "--sesion")
+        .or_else(|| sistema.var("AGENT_RELAY_SESION"))
+        .unwrap_or_else(super::wake_pm::fresco);
+    let config =
+        relay_config::leer(&arbol).unwrap_or_else(|_| relay_config::ProyectoConfig::vacia());
+    let roles = config.roles_vigentes();
+    let buzon = relay_config::roles::buzon_de_rol(&roles, &rol).map(str::to_string);
+    let base = match relay_log::conectar(&relay_log::ruta_db(&inbox)) {
+        Ok(b) => b,
+        Err(e) => return crate::salida::falla("relay registrar", &format!("event store: {e}")),
+    };
+    let ts = relay_core::tiempo::ahora_iso();
+    if let Err(e) =
+        relay_log::sesiones::registrar(&base, &rol, &hash, buzon.as_deref(), &harness, &sesion, &ts)
+    {
+        return crate::salida::falla("relay registrar", &format!("cannot register: {e}"));
+    }
+    println!("registered {sesion} as {rol} ({harness}); export AGENT_RELAY_SESION={sesion}");
+    0
+}
+
+pub fn run(args: &[String]) -> i32 {
+    ejecutar(args, &Sistema)
+}

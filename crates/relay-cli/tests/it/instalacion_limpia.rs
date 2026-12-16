@@ -1,0 +1,368 @@
+//! INSTALACION-LIMPIA: from an empty machine to a merge, using only commands
+//! that exist. The generated README and FLUJO name commands; every one must
+//! exist in the binary. The end-to-end walk runs in an empty temp directory
+//! and never touches the real home.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const GH: &str = r#"#!/bin/sh
+if [ "$1" = "api" ]; then
+  n=$(printf '%s' "$2" | sed 's#.*/pulls/##')
+  head=$(cat "$GH_DIR/head_$n")
+  printf '{"number":%s,"state":"open","draft":false,"merged":false,"title":"T-%s","html_url":"https://github.com/o/app/pull/%s","base":{"ref":"main","repo":{"full_name":"o/app"}},"head":{"ref":"rama-%s","sha":"%s","repo":{"full_name":"o/app"}}}' "$n" "$n" "$n" "$n" "$head"
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  printf '{"state":"OPEN","mergeCommit":null}'
+  exit 0
+fi
+echo "unexpected gh call: $*" >&2
+exit 1
+"#;
+
+fn relay(args: &[&str], cwd: &Path, envs: &[(&str, &str)]) -> Output {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_relay"));
+    c.args(args).current_dir(cwd);
+    for k in [
+        "AGENT_RELAY_SESION",
+        "AGENT_RELAY_HARNESS",
+        "AGENT_RELAY_BUZON",
+    ] {
+        c.env_remove(k);
+    }
+    for (k, v) in envs {
+        c.env(k, v);
+    }
+    c.output().unwrap()
+}
+
+fn texto(o: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn mundo() -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(tmp.path()).unwrap();
+    (tmp, base)
+}
+
+/// An app repo with a generated `.agent-relay/` pointing at `gestion`.
+fn app_con_arbol(base: &Path, gestion: &Path) -> PathBuf {
+    let app = base.join("app");
+    std::fs::create_dir_all(app.join(".agent-relay")).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(
+        app.join(".agent-relay/proyecto.toml"),
+        format!("ui = false\ngestion = \"{}\"\n", gestion.display()),
+    )
+    .unwrap();
+    let g = relay(&["generar", app.to_str().unwrap()], base, &[]);
+    assert!(g.status.success(), "{}", texto(&g));
+    std::fs::write(app.join("a.txt"), "uno\n").unwrap();
+    git(&app, &["add", "-A"]);
+    git(&app, &["commit", "-qm", "base"]);
+    app
+}
+
+/// Every `relay …` snippet between backticks in the generated README and
+/// FLUJO: the leading run of plain words is the command path.
+fn comandos_nombrados(app: &Path) -> Vec<Vec<String>> {
+    let mut out: Vec<Vec<String>> = Vec::new();
+    for f in ["README.md", "FLUJO.md"] {
+        let t = std::fs::read_to_string(app.join(".agent-relay").join(f)).unwrap();
+        for (i, trozo) in t.split('`').enumerate() {
+            if i % 2 == 0 {
+                continue;
+            }
+            let mut it = trozo.split_whitespace();
+            if it.next() != Some("relay") {
+                continue;
+            }
+            let mut ruta = Vec::new();
+            for w in it {
+                let plano = !w.is_empty()
+                    && w.chars().next().unwrap().is_ascii_lowercase()
+                    && w.chars()
+                        .all(|c| c.is_ascii_lowercase() || c == '_' || c == '-');
+                if !plano {
+                    break;
+                }
+                ruta.push(w.to_string());
+                if ruta.len() == 2 {
+                    break;
+                }
+            }
+            if !ruta.is_empty() && !out.contains(&ruta) {
+                out.push(ruta);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn every_command_named_in_the_generated_readme_and_flujo_exists() {
+    let (_t, base) = mundo();
+    let app = app_con_arbol(&base, &base.join("gestion"));
+    let cmds = comandos_nombrados(&app);
+    assert!(cmds.len() >= 5, "too few commands found: {cmds:?}");
+    let mut faltan = Vec::new();
+    for ruta in &cmds {
+        let mut args: Vec<&str> = ruta.iter().map(String::as_str).collect();
+        args.push("--help");
+        let o = relay(&args, &base, &[]);
+        if texto(&o).contains("unrecognized subcommand") {
+            faltan.push(ruta.join(" "));
+        }
+        // A second word of a two-word command must be a live action too.
+        if ruta.len() == 2 {
+            let o = relay(&args, &base, &[]);
+            let t = texto(&o);
+            if t.contains("live actions") {
+                faltan.push(ruta.join(" "));
+            }
+        }
+    }
+    assert!(
+        faltan.is_empty(),
+        "named but absent: {faltan:?} (of {cmds:?})"
+    );
+    for esperado in [
+        vec!["init"],
+        vec!["registrar"],
+        vec!["trinquete"],
+        vec!["dev_worktree", "mergear"],
+    ] {
+        assert!(
+            cmds.contains(&esperado.iter().map(|s| s.to_string()).collect()),
+            "{cmds:?}"
+        );
+    }
+}
+
+#[test]
+fn generated_docs_use_the_path_and_never_an_absolute_binary() {
+    let (_t, base) = mundo();
+    let app = app_con_arbol(&base, &base.join("gestion"));
+    for f in ["README.md", "FLUJO.md"] {
+        let t = std::fs::read_to_string(app.join(".agent-relay").join(f)).unwrap();
+        assert!(!t.contains("/bin/relay"), "{f} names an absolute binary");
+        assert!(!t.contains("wake --pm"), "{f} still names the old path");
+    }
+    let readme = std::fs::read_to_string(app.join(".agent-relay/README.md")).unwrap();
+    assert!(readme.contains("`relay trinquete`"), "{readme}");
+}
+
+#[test]
+fn inbox_usage_no_longer_says_routed_to_python() {
+    let (_t, base) = mundo();
+    let o = relay(&["inbox", "--help"], &base, &[]);
+    assert!(!texto(&o).contains("routed to Python"), "{}", texto(&o));
+}
+
+#[test]
+fn init_is_idempotent_and_builds_the_event_store_and_mailboxes() {
+    let (_t, base) = mundo();
+    let gestion = base.join("gestion");
+    let o = relay(&["init", gestion.to_str().unwrap()], &base, &[]);
+    assert!(o.status.success(), "{}", texto(&o));
+    assert!(gestion.join("inbox/.relay/eventos.db").is_file());
+    assert!(gestion.join("inbox/po/.relay").is_dir());
+    let antes = std::fs::metadata(gestion.join("inbox/.relay/eventos.db"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    let o2 = relay(&["init", gestion.to_str().unwrap()], &base, &[]);
+    assert!(o2.status.success(), "{}", texto(&o2));
+    assert!(texto(&o2).contains("already initialised"), "{}", texto(&o2));
+    let despues = std::fs::metadata(gestion.join("inbox/.relay/eventos.db"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert_eq!(antes, despues);
+}
+
+#[test]
+fn registrar_enrolls_the_calling_session_with_its_harness() {
+    let (_t, base) = mundo();
+    let gestion = base.join("gestion");
+    let app = app_con_arbol(&base, &gestion);
+    let sin_init = relay(&["registrar", "--rol", "po"], &app, &[]);
+    assert!(!sin_init.status.success(), "{}", texto(&sin_init));
+    assert!(
+        texto(&sin_init).contains("relay init"),
+        "{}",
+        texto(&sin_init)
+    );
+    assert!(relay(&["init", gestion.to_str().unwrap()], &base, &[])
+        .status
+        .success());
+    let o = relay(
+        &[
+            "registrar",
+            "--rol",
+            "po",
+            "--harness",
+            "miharness",
+            "--sesion",
+            "s-1",
+        ],
+        &app,
+        &[],
+    );
+    assert!(o.status.success(), "{}", texto(&o));
+    assert!(
+        texto(&o).contains("registered s-1 as po (miharness)"),
+        "{}",
+        texto(&o)
+    );
+}
+
+#[test]
+fn verificar_fails_with_the_update_hint_when_the_skill_is_older_than_skill_min() {
+    let (_t, base) = mundo();
+    let app = app_con_arbol(&base, &base.join("gestion"));
+    let o = relay(
+        &["verificar", app.to_str().unwrap()],
+        &app,
+        &[
+            ("RELAY_SKILL_VERSION", "0.0.1"),
+            ("RELAY_SKILL_MIN", "9.0.0"),
+        ],
+    );
+    assert!(!o.status.success(), "{}", texto(&o));
+    let t = texto(&o);
+    assert!(
+        t.contains("older than skill_min") && t.contains("relay update"),
+        "{t}"
+    );
+}
+
+#[test]
+fn from_an_empty_directory_to_a_merge_reaching_the_gate() {
+    let (_t, base) = mundo();
+    let gestion = base.join("gestion");
+    let app = app_con_arbol(&base, &gestion);
+    assert!(relay(&["init", gestion.to_str().unwrap()], &base, &[])
+        .status
+        .success());
+    let r = relay(
+        &[
+            "registrar",
+            "--rol",
+            "po",
+            "--harness",
+            "h",
+            "--sesion",
+            "s-po",
+        ],
+        &app,
+        &[],
+    );
+    assert!(r.status.success(), "{}", texto(&r));
+
+    // A simulated PR: base on origin/main, one commit ahead.
+    let main = git(&app, &["rev-parse", "HEAD"]);
+    git(&app, &["update-ref", "refs/remotes/origin/main", &main]);
+    git(
+        &app,
+        &["remote", "add", "origin", "https://github.com/o/app.git"],
+    );
+    std::fs::write(app.join("a.txt"), "dos\n").unwrap();
+    git(&app, &["commit", "-qam", "pr"]);
+    let head = git(&app, &["rev-parse", "HEAD"]);
+
+    let root = gestion.join("inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
+    std::fs::write(
+        gestion.join(".sesiones/aprobaciones.jsonl"),
+        format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
+    )
+    .unwrap();
+    let id = "T-1";
+    let dir = base.join(".scrum-worktrees").join("app").join(id);
+    std::fs::write(
+        root.join(".lanzar/log"),
+        format!(
+            "{}\n",
+            json!({"id": id, "ticket": "T", "pm": "PM-x", "project": app,
+                   "directory": dir, "branch": format!("dev/{id}"), "base": "main"})
+        ),
+    )
+    .unwrap();
+    let datos = json!({"id": id, "pr": 7, "status": "delivered", "pr_head": head,
+               "project": app, "commit": "c1", "pm": "PM-x", "preview": ""})
+    .to_string();
+    std::fs::write(root.join(format!(".lanzar/{id}.delivery")), &datos).unwrap();
+    // The event store `init` built is the source of truth once it exists.
+    let base_db = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
+    base_db
+        .execute(
+            "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', '.delivery', '2026-12-16T00:00:00Z')",
+            rusqlite::params![id, datos],
+        )
+        .unwrap();
+
+    let ghbin = base.join("ghbin");
+    std::fs::create_dir_all(&ghbin).unwrap();
+    std::fs::write(ghbin.join("gh"), GH).unwrap();
+    std::fs::write(ghbin.join("head_7"), &head).unwrap();
+    Command::new("chmod")
+        .arg("+x")
+        .arg(ghbin.join("gh"))
+        .output()
+        .unwrap();
+    let path = format!("{}:{}", ghbin.display(), std::env::var("PATH").unwrap());
+    let o = relay(
+        &[
+            "dev_worktree",
+            "mergear",
+            root.to_str().unwrap(),
+            "--pr",
+            "7",
+            "--completo",
+        ],
+        &app,
+        &[("PATH", &path), ("GH_DIR", ghbin.to_str().unwrap())],
+    );
+    let v: Value =
+        serde_json::from_slice(&o.stdout).unwrap_or_else(|_| json!({"salida": texto(&o)}));
+    assert_eq!(v["estado"], "merge-encolado", "{v}");
+    assert!(
+        v["gate_pedido"].as_str().is_some_and(|g| !g.is_empty()),
+        "{v}"
+    );
+}

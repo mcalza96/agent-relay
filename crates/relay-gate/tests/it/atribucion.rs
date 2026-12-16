@@ -52,6 +52,7 @@ fn pedido(root: &Path, gestion: &Path, base: &str, rojo: Option<&str>) -> Pedido
         junit: vec!["out/r.xml".to_string()],
         state: State::default(),
         timeout_s: 60.0,
+        disco: Default::default(),
     }
 }
 

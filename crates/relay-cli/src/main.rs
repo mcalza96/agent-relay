@@ -11,8 +11,6 @@ mod alarma;
 mod ancla;
 #[path = "cmd/archivar.rs"]
 mod archivar;
-#[path = "cmd/archivar_cola.rs"]
-mod archivar_cola;
 #[path = "cmd/archivar_piernas.rs"]
 mod archivar_piernas;
 #[path = "cmd/archivar_tableros.rs"]
@@ -66,8 +64,6 @@ mod dev_worktree_entregar;
 mod dev_worktree_entregar_encolado;
 #[path = "cmd/dev_worktree_entregar_pasos.rs"]
 mod dev_worktree_entregar_pasos;
-#[path = "cmd/dev_worktree_fusionar.rs"]
-mod dev_worktree_fusionar;
 #[path = "cmd/dev_worktree_help.rs"]
 mod dev_worktree_help;
 #[path = "cmd/dev_worktree_integrar.rs"]
@@ -106,8 +102,6 @@ mod focus_escrituras;
 mod focus_revision;
 #[path = "cmd/fusionar_registro.rs"]
 mod fusionar_registro;
-#[path = "cmd/gate.rs"]
-mod gate;
 #[path = "cmd/gate_deliver.rs"]
 mod gate_deliver;
 #[path = "cmd/gate_ejecutar.rs"]
@@ -130,6 +124,8 @@ mod inbox_lanzar;
 mod inbox_relevada;
 #[path = "cmd/inbox_traza.rs"]
 mod inbox_traza;
+#[path = "cmd/init.rs"]
+mod init;
 #[path = "cmd/lanzables.rs"]
 mod lanzables;
 #[path = "cmd/lanzar.rs"]
@@ -178,6 +174,8 @@ mod quien;
 mod raiz;
 #[path = "cmd/recursos.rs"]
 mod recursos;
+#[path = "cmd/registrar.rs"]
+mod registrar;
 #[path = "cmd/request.rs"]
 mod request;
 mod salida;
@@ -231,6 +229,8 @@ const EXENTOS_PUERTA: &[&str] = &[
     "fusionar-registro",
     "verificar",
     "quien",
+    "init",
+    "registrar",
 ];
 
 fn cli() -> Command {
@@ -629,6 +629,8 @@ fn cli() -> Command {
         "generar",
         "fusionar-registro",
         "quien",
+        "init",
+        "registrar",
         "verificar",
     ] {
         let texto = match name {
@@ -657,6 +659,10 @@ fn cli() -> Command {
             "generar" => "generated tree (native): [proyecto]",
             "fusionar-registro" => "git merge driver (native): BASE OURS THEIRS [PATH]",
             "quien" => "session mailbox (native): [cwd] [--sesion SID]",
+            "init" => "create a management directory (native, idempotent): <gestion>",
+            "registrar" => {
+                "register this session (native): --rol <rol> [--harness H] [--sesion ID]"
+            }
             "verificar" => "session gate (native): [proyecto]",
             _ => "native",
         };
@@ -763,10 +769,6 @@ fn main() {
         }
         "gate" => {
             let args = remaining(&matches, subcommand);
-            // Python unittest runner as a gate phase.
-            if args.first().map(String::as_str) == Some("python-unittest") {
-                tiempos::salir(gate::python_unittest(&args[1..]));
-            }
             if args.first().map(String::as_str) == Some("deliver") {
                 tiempos::salir(gate_deliver::ejecutar(&args[1..], false));
             }
@@ -938,6 +940,12 @@ fn main() {
         }
         "fusionar-registro" => {
             tiempos::salir(fusionar_registro::run(&remaining(&matches, subcommand)));
+        }
+        "init" => {
+            tiempos::salir(init::run(&remaining(&matches, subcommand)));
+        }
+        "registrar" => {
+            tiempos::salir(registrar::run(&remaining(&matches, subcommand)));
         }
         "quien" => {
             tiempos::salir(quien::run(&remaining(&matches, subcommand)));
