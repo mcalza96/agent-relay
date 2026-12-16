@@ -7,10 +7,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::dev_worktree_integrar::{harness_propio, lector};
 use relay_core::json::texto;
 use relay_engine::cierre_main::sincronizar;
 use relay_engine::proyeccion::recibos::{devs_procesados, leer_registro, vivos_por_linea};
+use relay_engine::sesion_dev::{harness_propio, lector};
 use relay_git::arbol::GitCli;
 use relay_harness::sesion::Estado;
 use relay_request::lineas_cierre::{decidir_cierre, verificar_integrada};

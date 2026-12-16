@@ -167,7 +167,7 @@ mod pulso;
 mod pulso_vistas;
 #[path = "cmd/quien.rs"]
 mod quien;
-mod raiz;
+use relay_core::raiz;
 #[path = "cmd/recursos.rs"]
 mod recursos;
 #[path = "cmd/registrar.rs"]

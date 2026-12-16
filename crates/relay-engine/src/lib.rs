@@ -95,6 +95,7 @@ pub mod revisar;
 pub mod revisar_aplicar;
 pub mod rotar;
 pub mod seed;
+pub mod sesion_dev;
 pub mod sondeo;
 pub mod stuck;
 pub mod supervisor;
