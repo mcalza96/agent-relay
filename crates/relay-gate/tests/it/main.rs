@@ -34,5 +34,6 @@ mod runner;
 mod seeds_c;
 mod session_env;
 mod single_binary_layout;
+mod tests_arbol;
 mod tipos_test;
 mod verdict;

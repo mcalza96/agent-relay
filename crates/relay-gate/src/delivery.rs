@@ -277,6 +277,41 @@ pub fn quick_phases(command: &Value) -> Vec<String> {
     }
 }
 
+/// Nextest command every declared tree test runs under.
+const NEXTEST: &str = "cargo nextest run --profile ci";
+
+/// The declared tree tests as phases: each selector of
+/// [`ProyectoConfig::tests_arbol`] appended to [`NEXTEST`]. They read the whole
+/// tree and judge any crate, so the delivery selection runs them whatever
+/// crates the diff touches (SELECCION-ARBOL).
+#[must_use]
+pub fn tests_arbol_phases(config: &ProyectoConfig) -> Vec<String> {
+    config
+        .tests_arbol
+        .iter()
+        .map(|selector| format!("{NEXTEST} {selector}"))
+        .collect()
+}
+
+/// The delivery selection: the declared tree tests first, then `gate_entrega`
+/// as declared. The phase list and the book row both read it, so the per-crate
+/// selection can never leave a tree test out.
+#[must_use]
+pub fn selection(config: &ProyectoConfig) -> Value {
+    let mut items: Vec<Value> = tests_arbol_phases(config)
+        .into_iter()
+        .map(Value::String)
+        .collect();
+    if let Some(entrega) = config.gate_entrega.as_ref() {
+        match serde_json::to_value(entrega) {
+            Ok(Value::Array(fases)) => items.extend(fases),
+            Ok(otra) => items.push(otra),
+            Err(_) => {}
+        }
+    }
+    Value::Array(items)
+}
+
 /// Output and exit of the phases, cut at the first red (GATE-FAIL-FAST).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PhasesRun {
@@ -1534,11 +1569,7 @@ pub fn deliver(
     // The config comes from the judged tree (the fusion, else the tip),
     // never from the main checkout.
     let (config, origen) = config_del_arbol(git, &req.project, probado.as_deref().unwrap_or(&tip))?;
-    let command = config
-        .gate_entrega
-        .as_ref()
-        .map(|c| serde_json::to_value(c).unwrap_or(Value::Null))
-        .unwrap_or(Value::Null);
+    let command = selection(&config);
     let project_name = req
         .project
         .canonicalize()
@@ -1850,8 +1881,8 @@ fn selection_since(
     tip: &str,
 ) -> Option<(String, Vec<String>)> {
     let desde = req.seleccion_desde.as_deref()?;
-    let command = serde_json::to_value(config.gate_entrega.as_ref()?).ok()?;
-    let steps = phases(&command);
+    config.gate_entrega.as_ref()?;
+    let steps = phases(&selection(config));
     if steps.is_empty() || steps.iter().any(|c| bare_gate_var(c).is_some()) {
         return None;
     }
@@ -2387,5 +2418,30 @@ mod tests {
         );
         assert!((espera_ranuras(&salida) - 12.7).abs() < 1e-9);
         assert_eq!(espera_ranuras("clean output\n"), 0.0);
+    }
+
+    // SELECCION-ARBOL: the declared tree tests go first and always, so a diff
+    // that touches only one crate cannot leave them out.
+    #[test]
+    fn la_seleccion_antepone_los_tests_de_arbol_al_gate_de_entrega() {
+        let config = ProyectoConfig {
+            tests_arbol: vec!["-p relay-log --test arch_s9".to_string()],
+            gate_entrega: Some(relay_config::proyecto::ListaFases::Varias(vec![
+                relay_config::proyecto::FaseEntrega::Lenta("echo seleccion".to_string()),
+            ])),
+            ..ProyectoConfig::default()
+        };
+        assert_eq!(
+            phases(&selection(&config)),
+            vec![
+                "cargo nextest run --profile ci -p relay-log --test arch_s9".to_string(),
+                "echo seleccion".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn sin_tests_de_arbol_ni_gate_de_entrega_la_seleccion_es_vacia() {
+        assert!(phases(&selection(&ProyectoConfig::default())).is_empty());
     }
 }
