@@ -92,6 +92,19 @@ pub fn sesion_de_linea(linea: &str) -> Option<String> {
     sid.starts_with("ses_").then(|| sid.to_string())
 }
 
+/// Whether `modelo` is one of the lines `opencode models` printed. A
+/// `#variant` suffix selects a variant of the same model, so the base id
+/// counts as offered; the comparison never guesses a provider.
+#[must_use]
+pub fn modelos_contiene(salida: &str, modelo: &str) -> bool {
+    let base = modelo.split('#').next().unwrap_or(modelo);
+    salida
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .any(|l| l == modelo || l == base)
+}
+
 /// What a request asks the launcher to start.
 #[derive(Debug, Clone, Default)]
 pub struct Arranque<'a> {
@@ -112,6 +125,11 @@ pub trait Lanzar {
     fn comando(&self, a: &Arranque) -> Result<Vec<String>, String>;
     /// The session id one stdout line carries, if any.
     fn sesion_de_linea(&self, linea: &str) -> Option<String>;
+    /// Whether the harness offers `modelo`: `Some(false)` refuses the
+    /// launch, `None` means the harness cannot answer and nothing blocks.
+    fn ofrece_modelo(&self, _modelo: &str) -> Option<bool> {
+        None
+    }
     /// Whether the CLI output says this provider's quota ran out (the text
     /// lives only in the adapter; the core gets a yes or no).
     fn cuota_agotada(&self, _salida: &str) -> bool {
@@ -142,10 +160,26 @@ pub struct LanzarOpencode;
 
 impl Lanzar for LanzarOpencode {
     fn comando(&self, a: &Arranque) -> Result<Vec<String>, String> {
-        comando(a.binario, a.titulo, a.perfil, a.expected)
+        let mut cmd = comando(a.binario, a.titulo, a.perfil, a.expected)?;
+        if let Some(modelo) = a.modelo.filter(|m| !m.is_empty()) {
+            cmd.push("--model".to_string());
+            cmd.push(modelo.to_string());
+        }
+        Ok(cmd)
     }
     fn sesion_de_linea(&self, linea: &str) -> Option<String> {
         sesion_de_linea(linea)
+    }
+    fn ofrece_modelo(&self, modelo: &str) -> Option<bool> {
+        let salida = std::process::Command::new(binario())
+            .arg("models")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        salida
+            .status
+            .success()
+            .then(|| modelos_contiene(&String::from_utf8_lossy(&salida.stdout), modelo))
     }
     fn cuota_agotada(&self, salida: &str) -> bool {
         salida.to_lowercase().contains("usage limit reached")

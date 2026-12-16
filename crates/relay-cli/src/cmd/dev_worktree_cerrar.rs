@@ -167,7 +167,8 @@ pub fn cerrar(
     let validos = esperados(&git, &project, &tip, &data)?;
     let aviso = sincroniza
         .then(|| sincronizar(&git, &project))
-        .transpose()?;
+        .transpose()?
+        .and_then(|s| s.aviso().map(str::to_string));
     let (merge_forja, head_rebasado) = merge_por_forja(&git, &project, &data, &tip, &sha);
     let por_forja = !relay_git::en_main(&git, &project, &tip) && merge_forja;
     // A delivery whose content already landed under another commit (a
@@ -353,7 +354,8 @@ fn cerrar_manual(
     integrado(&git, &project, &sha, &tip, texto(&entry, "base"))?;
     let aviso = sincroniza
         .then(|| sincronizar(&git, &project))
-        .transpose()?;
+        .transpose()?
+        .and_then(|s| s.aviso().map(str::to_string));
     if !relay_git::en_main(&git, &project, &sha) {
         return Err(format!(
             "--integrado {} no está en main: usa un SHA de main que contenga la entrega (el tip \

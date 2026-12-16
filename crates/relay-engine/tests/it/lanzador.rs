@@ -2,7 +2,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_engine::lanzador::elegir::{
-    cola_pendiente, prompt_dev, rechazo_entrega_en_cola, rechazo_harness,
+    cola_pendiente, modelo_dev, prompt_dev, rechazo_entrega_en_cola, rechazo_harness,
+    rechazo_modelo,
 };
 use serde_json::json;
 use std::time::{Duration, SystemTime};
@@ -123,6 +124,45 @@ fn a_harness_launches_only_with_its_port_and_guard_unless_it_is_the_default() {
     assert_eq!(
         rechazo_harness(a2.path(), PUERTO, Some("singuard"), "singuard", &other).unwrap(),
         "singuard: su puerto no declara la capacidad guard (la cubre G-1); no se lanza sin guard"
+    );
+}
+
+#[test]
+fn the_role_model_is_the_single_source_even_with_an_explicit_harness() {
+    assert_eq!(
+        modelo_dev(None, Some("opencode-go/rol"), Some("legacy"), "opencode").as_deref(),
+        Some("opencode-go/rol")
+    );
+    assert_eq!(
+        modelo_dev(Some("pedido"), Some("rol"), Some("legacy"), "opencode").as_deref(),
+        Some("pedido")
+    );
+    assert_eq!(
+        modelo_dev(None, None, Some("legacy"), "claude").as_deref(),
+        Some("legacy")
+    );
+    assert_eq!(modelo_dev(None, None, Some("legacy"), "opencode"), None);
+}
+
+#[test]
+fn an_offered_model_is_never_refused_and_an_unknown_one_never_blocks() {
+    let ruta = std::path::Path::new("/app/.agent-relay/proyecto.toml");
+    assert_eq!(
+        rechazo_modelo("opencode", Some("opencode-go/x"), Some(ruta), Some(true)),
+        None
+    );
+    assert_eq!(
+        rechazo_modelo("opencode", Some("opencode-go/x"), Some(ruta), None),
+        None,
+        "a harness that cannot answer never blocks"
+    );
+    let e = rechazo_modelo("opencode", Some("opencode-go/x"), Some(ruta), Some(false)).unwrap();
+    assert!(e.contains("opencode-go/x"), "{e}");
+    assert!(e.contains("/app/.agent-relay/proyecto.toml"), "{e}");
+    assert!(e.contains("no disponible"), "{e}");
+    assert_eq!(
+        rechazo_modelo("opencode", None, Some(ruta), Some(false)),
+        None
     );
 }
 
