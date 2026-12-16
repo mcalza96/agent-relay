@@ -612,6 +612,27 @@ impl AvisoAbierto {
         abierto
     }
 
+    /// Merge another row's evidence into this one: the union of announced
+    /// runs and the first known test name. Several rows on one object
+    /// (duplicates from before one-open-per-object) cover together what any
+    /// of them announced.
+    pub fn absorber(&mut self, otro: &Self) {
+        if self.prueba.is_none() {
+            self.prueba.clone_from(&otro.prueba);
+        }
+        self.corridas.extend(otro.corridas.iter().cloned());
+    }
+
+    /// Whether every run in `corridas` was already announced for `prueba`:
+    /// nothing in it is fresh evidence.
+    #[must_use]
+    pub fn cubre(&self, prueba: &str, corridas: &[String]) -> bool {
+        self.prueba.as_deref() == Some(prueba)
+            && corridas
+                .iter()
+                .all(|corrida| self.corridas.contains(corrida))
+    }
+
     /// Facts to store on the commitment when its notice goes out.
     #[must_use]
     pub fn hechos(&self) -> String {
@@ -625,9 +646,9 @@ impl AvisoAbierto {
 
 /// Notices the analysis earns under `thresholds`: a new flaky test (or the
 /// same test on new runs), or a slow test at or above its share of the
-/// suite. A flaky test with an open `[encargo]` over the same object, test
-/// and run set never repeats: same evidence, no new notice. Nothing without
-/// data.
+/// suite. A flaky test with an `[encargo]` that already announced every run
+/// it shows never repeats: only a run nobody was told about is fresh
+/// evidence (a run that left the window is not new). Nothing without data.
 pub fn plan(
     report: &ProjectReport,
     thresholds: &Thresholds,
@@ -655,10 +676,7 @@ pub fn plan(
                 None => false,
                 // Legacy rows carry no evidence: the object alone suppresses.
                 Some(abierto) if abierto.prueba.is_none() => true,
-                Some(abierto) => {
-                    abierto.prueba.as_deref() == Some(flaky.name.as_str())
-                        && abierto.corridas.iter().cloned().collect::<Vec<_>>() == flaky.trees
-                }
+                Some(abierto) => abierto.cubre(&flaky.name, &flaky.trees),
             };
             if !repetido {
                 notices.push(notice);
@@ -1131,6 +1149,72 @@ mod tests {
         let legacy: BTreeMap<String, AvisoAbierto> =
             BTreeMap::from([(objeto.clone(), AvisoAbierto::solo_objeto(&objeto))]);
         assert!(plan(report, &Thresholds::default(), &legacy).is_empty());
+    }
+
+    #[test]
+    fn announced_runs_cover_and_only_a_new_run_fires() {
+        // The same test fails on two trees. An aviso that already named both
+        // silences it; one that named runs no longer in the window still
+        // covers what is left (nothing is fresh); a tree nobody was told
+        // about is fresh evidence.
+        let par = |tree: &str| {
+            [
+                gate(
+                    "2026-12-14T10:00:00Z",
+                    row(
+                        tree,
+                        1.0,
+                        &[("suite", 10.0)],
+                        json!([case("m::wobbly", 1.0, "failed", false)]),
+                    ),
+                ),
+                gate(
+                    "2026-12-14T11:00:00Z",
+                    row(
+                        tree,
+                        1.0,
+                        &[("suite", 10.0)],
+                        json!([case("m::wobbly", 1.0, "passed", false)]),
+                    ),
+                ),
+            ]
+        };
+        let mut gates = Vec::new();
+        gates.extend(par("tree-a"));
+        gates.extend(par("tree-b"));
+        let reports = analyze(&gates, &window(), &|_, _| true);
+        let report = &reports[0];
+        assert_eq!(
+            report.flaky[0].trees,
+            vec!["tree-a".to_string(), "tree-b".to_string()]
+        );
+        let objeto = "gate-test:demo:m::wobbly".to_string();
+        let open = |corridas: &[&str]| {
+            BTreeMap::from([(
+                objeto.clone(),
+                AvisoAbierto {
+                    objeto: objeto.clone(),
+                    prueba: Some("m::wobbly".to_string()),
+                    corridas: corridas.iter().map(ToString::to_string).collect(),
+                },
+            )])
+        };
+        assert!(
+            plan(report, &Thresholds::default(), &open(&["tree-a", "tree-b"])).is_empty(),
+            "every run already announced: nothing new"
+        );
+        assert!(
+            plan(
+                report,
+                &Thresholds::default(),
+                &open(&["tree-a", "tree-b", "tree-c"])
+            )
+            .is_empty(),
+            "an announced run that left the window is not fresh evidence"
+        );
+        let nuevas = plan(report, &Thresholds::default(), &open(&["tree-a"]));
+        assert_eq!(nuevas.len(), 1, "tree-b is fresh evidence");
+        assert_eq!(nuevas[0].object(), objeto);
     }
 
     #[test]
