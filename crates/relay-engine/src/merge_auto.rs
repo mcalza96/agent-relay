@@ -9,6 +9,7 @@ use crate::merge_encolar::{encolar_merge, Encargo, Salida};
 use crate::merge_previo::Previo;
 use crate::proyeccion::recibos::leer_registro;
 use relay_core::json::texto_lleno;
+use relay_core::texto::corto;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
 use relay_request::recibos;
@@ -185,10 +186,6 @@ impl NoEncolado {
 pub enum Veredicto {
     Procede(Resultado),
     NoProcede(NoEncolado),
-}
-
-fn corto(s: &str) -> &str {
-    s.get(..12).unwrap_or(s)
 }
 
 /// The verdict: the outcome when there is something to merge, else the

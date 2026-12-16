@@ -1,6 +1,6 @@
 //! Text primitives (CONS-PRIMITIVAS): the single `es_palabra`
 //! family every crate used to copy, in its three semantic variants, and
-//! the one-line motive `primera_linea`.
+//! the one-line motive `primera_linea` and the 12-char sha `corto`.
 
 /// Word char for token-boundary scans: alphanumeric (Unicode) or `_`.
 #[must_use]
@@ -33,4 +33,11 @@ pub fn primera_linea(t: &str, vacio: &str) -> String {
         .filter(|l| !l.is_empty())
         .unwrap_or(vacio)
         .to_string()
+}
+
+/// The first 12 bytes of a sha (or the whole text when shorter), as every
+/// message shows it.
+#[must_use]
+pub fn corto(sha: &str) -> &str {
+    sha.get(..12).unwrap_or(sha)
 }

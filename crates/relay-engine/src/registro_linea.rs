@@ -3,15 +3,12 @@
 //! commits on its first-parent history; main's commits enter by the second
 //! parent and `Reintegra` counts as integrating.
 
+use relay_core::json::texto;
 use relay_git::arbol::Git;
 use serde_json::Value;
 use std::path::Path;
 
 const ADMITIDOS: [&str; 4] = ["Integra ", "Reintegra ", "Sincroniza ", "Revierte integra "];
-
-fn campo<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
 
 /// The line record (`records.line`): from `eventos.db` since
 /// FUENTE-UNICA-S8, with the frozen `.lineas/<name>.json` as fallback.
@@ -22,9 +19,9 @@ pub fn linea(root: &Path, name: &str) -> Result<Value, String> {
 /// Rejects a line whose first-parent history has a direct commit.
 pub fn exigir_solo_codigo(root: &Path, name: &str, git: &dyn Git) -> Result<(), String> {
     let ln = linea(root, name)?;
-    let project = Path::new(campo(&ln, "project"));
-    let rama = campo(&ln, "branch");
-    let base = campo(&ln, "base");
+    let project = Path::new(texto(&ln, "project"));
+    let rama = texto(&ln, "branch");
+    let base = texto(&ln, "base");
     let head = git
         .correr(project, &["rev-parse", &format!("refs/heads/{rama}")])
         .map_err(|e| e.to_string())?;
