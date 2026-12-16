@@ -21,21 +21,33 @@ pub const TOKEN_ENV: &str = "AGENT_RELAY_RELEASES_TOKEN";
 /// Forge API root (parity).
 pub const API: &str = "https://api.github.com";
 
-/// Binary asset of this platform: the `lipo` universal binary on macOS,
-/// the x86_64 build on Linux (Windows waits for epic-windows).
+/// Binary asset for an (`os`, `arch`) pair: the `lipo` universal binary
+/// on macOS (any arch), the x86_64 build on Linux, nothing elsewhere
+/// (Windows waits for epic-windows). Pure so the table is testable.
 #[must_use]
-pub fn activo_objetivo() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "relay-macos-universal"
+pub fn activo_para(os: &str, arch: &str) -> Option<&'static str> {
+    if os == "macos" {
+        Some("relay-macos-universal")
+    } else if os == "linux" && arch == "x86_64" {
+        Some("relay-linux-x86_64")
     } else {
-        "relay-linux-x86_64"
+        None
     }
 }
 
+/// Binary asset of this platform; fails on platforms with no published
+/// binary (Linux aarch64, Windows) before touching the disk.
+pub fn activo_objetivo() -> Result<&'static str, Error> {
+    let os = std::env::consts::OS;
+    let arch = std::env::consts::ARCH;
+    activo_para(os, arch).ok_or_else(|| Error::Release {
+        detalle: format!("sin binario publicado para {os}-{arch}; sin cambios"),
+    })
+}
+
 /// `.sha256` sidecar of [`activo_objetivo`].
-#[must_use]
-pub fn sha_objetivo() -> String {
-    format!("{}.sha256", activo_objetivo())
+pub fn sha_objetivo() -> Result<String, Error> {
+    Ok(format!("{}.sha256", activo_objetivo()?))
 }
 
 /// What can fail while updating.
@@ -233,6 +245,9 @@ pub fn actualizar(
     token: Option<&str>,
     api: &str,
 ) -> Result<String, String> {
+    // Fail first on platforms with no published binary: nothing on disk
+    // is created, moved or removed past this point.
+    let objetivo = activo_objetivo().map_err(|e| e.to_string())?;
     let padre = destino
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -253,12 +268,12 @@ pub fn actualizar(
             destino
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| activo_objetivo().to_string())
+                .unwrap_or_else(|| objetivo.to_string())
         ));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base)
         .map_err(|e| format!("no hay temporal para descargar ({e}); sin cambios"))?;
-    let resultado = actualizar_en(forge, &base, destino, gh, releases, token, api);
+    let resultado = actualizar_en(forge, &base, destino, gh, releases, token, api, objetivo);
     let _ = std::fs::remove_dir_all(&base);
     resultado
 }
@@ -272,6 +287,7 @@ fn actualizar_en(
     releases: &str,
     token: Option<&str>,
     api: &str,
+    objetivo: &str,
 ) -> Result<String, String> {
     if forge.hay_gh(gh) {
         let tag = ultimo_tag_gh(forge, gh, releases)?;
@@ -292,8 +308,9 @@ fn actualizar_en(
         return Ok(tag);
     }
     if let Some(token) = token {
-        let (tag, binario, sha_nombre, sha_cuerpo) = descarga_token(forge, releases, token, api)?;
-        let pyz = base.join(activo_objetivo());
+        let (tag, binario, sha_nombre, sha_cuerpo) =
+            descarga_token(forge, releases, token, api, objetivo)?;
+        let pyz = base.join(objetivo);
         let sha = base.join(&sha_nombre);
         std::fs::write(&pyz, &binario)
             .map_err(|e| format!("la descarga quedó ilegible ({e}); sin cambios"))?;
@@ -340,6 +357,7 @@ fn descarga_token(
     releases: &str,
     token: &str,
     api: &str,
+    objetivo: &str,
 ) -> Result<(String, Vec<u8>, String, Vec<u8>), String> {
     let cuerpo = forge
         .http_get(
@@ -360,7 +378,7 @@ fn descarga_token(
         .rsplit('/')
         .next()
         .filter(|n| n.ends_with(".sha256"))
-        .unwrap_or(&sha_objetivo())
+        .unwrap_or(&format!("{objetivo}.sha256"))
         .to_string();
     Ok((ultimo.tag, binario, sha_nombre, sha_cuerpo))
 }

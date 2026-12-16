@@ -60,8 +60,8 @@ pub fn cache_candidates(proyectos: &[(PathBuf, PathBuf)]) -> Vec<crate::recursos
     let mut en_uso: HashMap<PathBuf, bool> = HashMap::new();
     let compartida_en_uso = |dir: &Path, cache: &mut HashMap<PathBuf, bool>| {
         *cache.entry(dir.to_path_buf()).or_insert_with(|| {
-            let slot_vivo = relay_core::entorno::casa().is_none_or(|home| {
-                relay_gate::ranuras::hay_titular(&relay_gate::ranuras::dir_ranuras(&home))
+            let slot_vivo = relay_core::entorno::agent_relay_dir().is_none_or(|maquina| {
+                relay_gate::ranuras::hay_titular(&relay_gate::ranuras::dir_ranuras(&maquina))
             });
             slot_vivo || crate::recursos::proceso_usa_cargo_target_dir(dir)
         })
