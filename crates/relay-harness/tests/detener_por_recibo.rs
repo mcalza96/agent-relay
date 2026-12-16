@@ -1,6 +1,10 @@
 //! SESION-DETENER-AL-CERRAR: the receipt's harness picks how a session stops.
 //! The claude binary is a shell double that records its argv: no real process.
 
+// The double is a `#!/bin/sh` script; Windows has no `sh` (WIN-CI-BLOQUEANTE).
+// The stop primitive itself is covered on Windows by relay-core's cfg tests.
+#![cfg(unix)]
+
 use relay_harness::fabrica::detener_con;
 
 fn doble(codigo: i32) -> (tempfile::TempDir, String, std::path::PathBuf) {

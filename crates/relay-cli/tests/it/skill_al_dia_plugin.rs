@@ -5,6 +5,10 @@
 //! unrelated settings survive. Also the plugin version lock: `hooks/`
 //! changes only land together with a version bump.
 
+// The installed-skill doubles are `#!/bin/sh` scripts; Windows has no `sh`
+// (WIN-CI-BLOQUEANTE).
+#![cfg(unix)]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

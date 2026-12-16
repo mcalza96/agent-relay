@@ -10,6 +10,9 @@
 //! skipped, so the tests drive the same `--fondo` command directly.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// The `gh` and gate doubles are `#!/bin/sh` scripts; Windows has no `sh`
+// (WIN-CI-BLOQUEANTE).
+#![cfg(unix)]
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};

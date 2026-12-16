@@ -9,6 +9,9 @@
 //! answers `session.active` with the busy list minus the stopped ones (or
 //! the full list when `OPENCODE_FAKE_FLIP=0`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// The fake `opencode` service double is a `#!/bin/sh` script and one test
+// spawns `sh -c "exec -a ..."`; Windows has no `sh` (WIN-CI-BLOQUEANTE).
+#![cfg(unix)]
 
 use relay_harness::sesion::pids_corrida;
 use rusqlite::Connection;
