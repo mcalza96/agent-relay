@@ -305,4 +305,31 @@ impl Harness for CliHarness {
     fn sesion_fallida(&self, sesion: &str) -> Option<String> {
         self.sesiones.sesion_fallida(sesion)
     }
+
+    /// Claude stops with `claude stop <short id>`: the short id is the first
+    /// eight characters of the session id the receipt keeps. Codex has no
+    /// interrupt and keeps the trait default.
+    fn detener(&self, sesion: &str) -> Result<(), String> {
+        if self.sabor != Sabor::Claude {
+            return Err("el harness no soporta interrumpir".to_string());
+        }
+        let corto: String = sesion.chars().take(8).collect();
+        if corto.is_empty() {
+            return Err("sin sesion que detener".to_string());
+        }
+        let out = std::process::Command::new(&self.binario)
+            .args(["stop", &corto])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("{} stop {corto}: {e}", self.binario))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "{} stop {corto}: {}",
+                self.binario,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ))
+        }
+    }
 }

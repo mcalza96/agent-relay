@@ -95,17 +95,11 @@ impl Ejecutor for EfectosMotor<'_> {
     }
 
     fn detener_sesion(&self, pedido: &str, sesion: &str) -> Result<(), String> {
-        // The harness is the receipt's own; none recorded means opencode
-        // (the only one with an interrupt). Another harness stops nothing
-        // and says why: the drainer logs the reason to `motor.log`.
+        // The harness is the receipt's own; the factory resolves it by name.
         let harness = crate::receipt_base::show(self.raiz, pedido)
             .and_then(|d| d.get("harness").and_then(Value::as_str).map(str::to_string))
             .unwrap_or_default();
-        if harness.is_empty() || harness == "opencode" {
-            relay_harness::sesion::detener_sesion_opencode(sesion, pedido)
-        } else {
-            Err(format!("el harness {harness} no soporta interrumpir"))
-        }
+        relay_harness::fabrica::detener_de_recibo(&harness, sesion, pedido)
     }
 
     fn situacion_ticket(&self, ticket: &str) -> Situacion {
@@ -537,5 +531,48 @@ mod tests {
             EfectosMotor::new(&inbox).pm_del_ticket("T-1").as_deref(),
             Some("PM-y")
         );
+    }
+
+    /// SESION-DETENER-AL-CERRAR: the receipt's harness, not a literal in the
+    /// engine, picks how the session stops. A claude receipt runs
+    /// `claude stop <short id>` (a PATH double records it); a codex receipt
+    /// stops nothing and says why.
+    #[test]
+    fn the_receipt_harness_picks_how_the_session_stops() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("inbox");
+        let lanzar = inbox.join(".lanzar");
+        std::fs::create_dir_all(&lanzar).unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let log = dir.path().join("argv.log");
+        let claude = bin.join("claude");
+        std::fs::write(
+            &claude,
+            format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let recibo = |id: &str, harness: &str| {
+            let ruta = relay_log::live_receipt_path(&inbox, id);
+            std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+            std::fs::write(ruta, format!("{{\"harness\":\"{harness}\"}}")).unwrap();
+        };
+        recibo("P-claude", "claude");
+        recibo("P-codex", "codex");
+        let path = std::env::var("PATH").unwrap_or_default();
+        std::env::set_var("PATH", format!("{}:{path}", bin.display()));
+        let motor = EfectosMotor::new(&inbox);
+        let claude_res = motor.detener_sesion("P-claude", "c8563b52-cb63-4878");
+        let codex_res = motor.detener_sesion("P-codex", "thread-1");
+        std::env::set_var("PATH", path);
+        assert_eq!(claude_res, Ok(()));
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap().trim(),
+            "stop c8563b52"
+        );
+        assert!(codex_res.unwrap_err().contains("no soporta interrumpir"));
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
     }
 }
