@@ -264,6 +264,12 @@ const TABLE: &[(&str, &[&str])] = &[
     // so it keeps its own name by concept.
     ("leer_log", &["relay-engine/src/despertar.rs"]),
     ("leer_log_o_error", &["relay-gate/src/ratchet.rs"]),
+    // NR-HOMONIMOS-A2: one env/home/temp state-dir pattern
+    // (`cli::mapa::dir_estado_en`); the lectura copy is gone and the
+    // daemon's per-gestion dir keeps its own name by concept.
+    ("dir_estado", &["relay-cli/src/cmd/mapa.rs"]),
+    ("dir_estado_en", &["relay-cli/src/cmd/mapa.rs"]),
+    ("dir_estado_gestion", &["relay-engine/src/daemon.rs"]),
 ];
 
 fn workspace_root() -> PathBuf {
