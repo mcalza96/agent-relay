@@ -259,17 +259,14 @@ fn pmset() -> Option<String> {
 
 /// Storm inputs of the pass: live `relay` processes plus the alarm floor.
 ///
-/// One bounded `ps`; the floor comes from the first registered project's
-/// config, defaulting to [`daemon::RELAY_PROCESOS_ALARMA`].
+/// One bounded snapshot; the floor comes from the first registered
+/// project's config, defaulting to [`daemon::RELAY_PROCESOS_ALARMA`].
 fn recursos_paso(casa: &Path) -> (usize, usize) {
-    let comandos: Vec<String> = std::process::Command::new("ps")
-        .args(["-ax", "-o", "command="])
-        .output()
-        .ok()
-        .map(|salida| {
-            String::from_utf8_lossy(&salida.stdout)
-                .lines()
-                .map(str::to_string)
+    let comandos: Vec<String> = relay_core::proceso::listar()
+        .map(|tabla| {
+            tabla
+                .iter()
+                .map(relay_core::proceso::ProcesoInfo::command_line)
                 .collect()
         })
         .unwrap_or_default();
