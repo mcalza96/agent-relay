@@ -3,7 +3,6 @@
 //! The mark keeps the live sessions of that harness (they come back on
 //! resume); the notice goes once, to the owner's assistant and the PO.
 
-use super::cuota::registros;
 use super::vivos::con_vida;
 use crate::despertar_cuota::{cuota_atender, ruta_cuota};
 use serde_json::Value;
@@ -21,7 +20,7 @@ pub fn atender(
     let previa: Option<Value> = std::fs::read_to_string(&ruta)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok());
-    let del_harness: Vec<Value> = registros(root)
+    let del_harness: Vec<Value> = relay_log::launches_at(root)
         .into_iter()
         .filter(|e| e.get("harness").and_then(Value::as_str) == Some(harness))
         .filter(|e| {

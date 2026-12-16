@@ -6,7 +6,6 @@
 
 use crate::delivery::dirty;
 use crate::lanzamiento::ubicacion;
-use crate::proyeccion::recibos::leer_registro;
 use crate::recursos::{terminate_inside, ProcessTable, SystemProcesses};
 use relay_core::json::texto;
 use relay_git::arbol::Git;
@@ -183,7 +182,7 @@ fn proyectos(root: &Path) -> Vec<String> {
             vistos.push(proyecto.to_string());
         }
     };
-    for v in leer_registro(root) {
+    for v in relay_log::launches_at(root) {
         agrega(&mut vistos, texto(&v, "project"));
     }
     for (_, _, datos) in relay_log::receipts_with_path_at(root) {

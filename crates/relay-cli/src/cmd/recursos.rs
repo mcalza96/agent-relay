@@ -33,7 +33,7 @@ fn projects(root: &Path) -> Vec<String> {
             seen.push(p.to_string());
         }
     };
-    for e in relay_engine::proyeccion::recibos::leer_registro(root) {
+    for e in relay_log::launches_at(root) {
         add(&e);
     }
     let db = root.join(".relay").join("eventos.db");

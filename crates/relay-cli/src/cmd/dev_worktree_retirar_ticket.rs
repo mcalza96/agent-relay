@@ -3,7 +3,6 @@
 
 use crate::dev_worktree_descartar::{descartar, retirar_restos};
 use relay_core::json::texto;
-use relay_engine::proyeccion::recibos::leer_registro;
 use relay_git::arbol::{Git, GitCli};
 use relay_request::lineas_sync::metadata;
 use serde_json::{json, Value};
@@ -33,7 +32,7 @@ pub fn retirar_ticket(
         Vec::<String>::new(),
         Vec::<String>::new(),
     );
-    for entry in leer_registro(root) {
+    for entry in relay_log::launches_at(root) {
         let id = texto(&entry, "id");
         if texto(&entry, "ticket") != ticket
             || id.is_empty()

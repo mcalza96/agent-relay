@@ -12,7 +12,6 @@
 use relay_core::json::texto;
 use relay_engine::delivery;
 use relay_engine::delivery_check::{quick, reglas, Reglas};
-use relay_engine::proyeccion::recibos::leer_registro;
 use relay_git::arbol::{Git, GitCli};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -108,7 +107,10 @@ pub(crate) fn entregar_encolado(
     let git = GitCli;
     // A launch record means a dev owns the request: only the worktree lane
     // delivers it, and it already refused above.
-    if leer_registro(root).iter().any(|e| texto(e, "id") == id) {
+    if relay_log::launches_at(root)
+        .iter()
+        .any(|e| texto(e, "id") == id)
+    {
         return Err("[regla:pedido-vivo] pedido sin worktree administrado verificable: el pedido tiene lanzamiento; entrega desde su worktree".to_string());
     }
     let qe = relay_log::queue_entry_at(root, id)
@@ -141,7 +143,7 @@ pub(crate) fn entregar_encolado(
         .unwrap_or_default()
         .into_iter()
         .collect();
-    let registros = leer_registro(root);
+    let registros = relay_log::launches_at(root);
     let mapa = ramas(&registros, &recibos);
     let contiene = git
         .correr(

@@ -53,10 +53,7 @@ fn texto(e: &Value, k: &str) -> String {
 /// to `.failed`, so a death is reported once.
 pub fn muertos(root: &Path, fallida: &dyn Fn(&str) -> Option<String>) -> Vec<Muerto> {
     let q = qdir(root);
-    let registros = relay_log::lanzamientos_todos(
-        relay_log::connect_if_present(&relay_log::ruta_db(root)).as_ref(),
-        root,
-    );
+    let registros = relay_log::launches_at(root);
     let marca = q.join(FALLIDAS);
     let mut vistas: BTreeSet<String> = std::fs::read_to_string(&marca)
         .unwrap_or_default()

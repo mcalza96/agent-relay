@@ -20,10 +20,7 @@ use super::destinatario::{
 /// skipped, like Python.
 pub fn lanzamientos_de(inbox: &Path) -> Vec<Lanzamiento> {
     let mut salida = Vec::new();
-    for valor in relay_log::lanzamientos_todos(
-        relay_log::connect_if_present(&relay_log::ruta_db(inbox)).as_ref(),
-        inbox,
-    ) {
+    for valor in relay_log::launches_at(inbox) {
         if !valor.is_object() {
             continue;
         }

@@ -3,7 +3,6 @@
 use crate::avisos_real::{config_de, EntornoReal};
 use crate::cierre::cerrar;
 use crate::cierre_linea::cerrar_linea;
-use crate::proyeccion::recibos::leer_registro;
 use relay_avisos::envio::{enviar, hecho_merge, Entorno, Envio};
 use relay_config::roles::{buzon_de_rol, PO_POR_DEFECTO};
 use relay_core::json::texto;
@@ -72,7 +71,7 @@ fn avisar(root: &Path, base: Envio<'_>, pr: u64, head: &str, detalle: &str) {
 
 /// Closes `m.id` after its merge in main and notifies its PM once.
 pub fn cerrar_tras_merge(root: &Path, m: &Merge) -> Result<Value, String> {
-    let entry = leer_registro(root)
+    let entry = relay_log::launches_at(root)
         .into_iter()
         .rev()
         .find(|e| texto(e, "id") == m.id)
@@ -139,7 +138,7 @@ pub fn cerrar_tras_merge_linea(
     let result = cerrar_linea(root, linea, m.sha, true, pr_head).map_err(|e| format!(
         "merge hecho ({corto}) pero el cierre de la línea quedó pendiente: {e}. Cuando se resuelva: relay dev_worktree cerrar {} --linea {linea} --integrado {} --sincronizar",
         root.display(), m.sha))?;
-    let Some(entry) = leer_registro(root)
+    let Some(entry) = relay_log::launches_at(root)
         .into_iter()
         .rev()
         .find(|e| texto(e, "id") == m.id)

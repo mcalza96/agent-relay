@@ -1430,7 +1430,7 @@ fn ids_con_entrada_final(
             out.insert(id.clone());
         }
     }
-    for registro in crate::proyeccion::recibos::leer_registro(root) {
+    for registro in relay_log::launches_at(root) {
         if registro
             .get("status")
             .and_then(Value::as_str)

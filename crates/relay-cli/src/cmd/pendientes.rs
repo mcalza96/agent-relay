@@ -36,7 +36,7 @@ pub(crate) struct Lanz {
 pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
     let root = gestion.join("inbox");
     let recibos = relay_log::receipts_at(&root);
-    let lanzamientos = reunir::leer_lanzamientos(&root);
+    let lanzamientos = relay_log::launches_at(&root);
     let en_log: BTreeSet<String> = lanzamientos
         .iter()
         .filter_map(|e| e.get("id").and_then(|v| v.as_str()).map(str::to_string))

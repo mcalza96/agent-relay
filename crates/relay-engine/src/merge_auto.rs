@@ -7,7 +7,6 @@
 use crate::firma_nativa::{self, Juicio};
 use crate::merge_encolar::{encolar_merge, Encargo, Salida};
 use crate::merge_previo::Previo;
-use crate::proyeccion::recibos::leer_registro;
 use relay_core::json::texto_lleno;
 use relay_core::texto::corto;
 use relay_core::GitHub;
@@ -30,7 +29,7 @@ pub fn linea_del_pedido(root: &Path, request_id: &str) -> Option<String> {
     if let Some(l) = crate::receipt_base::show(root, request_id).and_then(|d| s(&d)) {
         return Some(l);
     }
-    let hallados: Vec<Value> = leer_registro(root)
+    let hallados: Vec<Value> = relay_log::launches_at(root)
         .into_iter()
         .filter(|e| e.get("id").and_then(Value::as_str) == Some(request_id))
         .collect();
@@ -206,7 +205,7 @@ pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
             registrado: head.clone(),
         }));
     }
-    let lanzamientos: Vec<Value> = leer_registro(a.root)
+    let lanzamientos: Vec<Value> = relay_log::launches_at(a.root)
         .into_iter()
         .filter(|e| texto_lleno(e, "project").is_some())
         .collect();

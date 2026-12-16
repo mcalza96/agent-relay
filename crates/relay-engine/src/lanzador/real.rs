@@ -212,7 +212,7 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn registrada(&mut self, id: &str) -> Option<String> {
-        super::cuota::registros(self.root)
+        relay_log::launches_at(self.root)
             .into_iter()
             .find(|e| s(e, "id") == id)
             .and_then(|e| e.get("session")?.as_str().map(str::to_string))

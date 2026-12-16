@@ -478,7 +478,7 @@ pub fn decidir_huerfanos(
 
 /// Owner PM per request id from the launch log (receipts carry no `pm`).
 fn duenos_del_registro(inbox: &Path) -> BTreeMap<String, String> {
-    crate::proyeccion::recibos::leer_registro(inbox)
+    relay_log::launches_at(inbox)
         .into_iter()
         .filter_map(|e| {
             Some((
@@ -857,7 +857,7 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
         let Some(gestion) = self.gestion.as_deref() else {
             return false;
         };
-        crate::proyeccion::recibos::leer_registro(&gestion.join("inbox"))
+        relay_log::launches_at(&gestion.join("inbox"))
             .into_iter()
             .any(|e| {
                 e.get("id").and_then(Value::as_str) == Some(id)

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::cierre_main::sincronizar;
-use crate::proyeccion::recibos::{devs_procesados, leer_registro, vivos_por_linea};
+use crate::proyeccion::recibos::{devs_procesados, vivos_por_linea};
 use crate::sesion_dev::{harness_propio, lector};
 use relay_core::json::texto;
 use relay_git::arbol::GitCli;
@@ -26,7 +26,7 @@ fn muertos_del_harness(root: &Path, nombre: &str, project: &Path) -> BTreeMap<St
     let procesados = devs_procesados(root);
     let propio = harness_propio(project);
     let mut muertos = BTreeMap::new();
-    for e in leer_registro(root) {
+    for e in relay_log::launches_at(root) {
         let (id, sesion) = (texto(&e, "id"), texto(&e, "session"));
         if texto(&e, "linea") != nombre || id.is_empty() || sesion.is_empty() {
             continue;
