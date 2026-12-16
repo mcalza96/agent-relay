@@ -66,8 +66,6 @@ mod dev_worktree_entregar;
 mod dev_worktree_entregar_encolado;
 #[path = "cmd/dev_worktree_entregar_pasos.rs"]
 mod dev_worktree_entregar_pasos;
-#[path = "cmd/dev_worktree_fusionar.rs"]
-mod dev_worktree_fusionar;
 #[path = "cmd/dev_worktree_help.rs"]
 mod dev_worktree_help;
 #[path = "cmd/dev_worktree_integrar.rs"]
