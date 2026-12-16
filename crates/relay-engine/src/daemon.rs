@@ -96,7 +96,7 @@ pub struct Tick<'a> {
 }
 
 /// Motor state dir of a gestion (`<gestion>/.sesiones/motor`).
-fn dir_estado(gestion: &str) -> PathBuf {
+fn dir_estado_gestion(gestion: &str) -> PathBuf {
     Path::new(gestion).join(".sesiones").join(DIR_ESTADO)
 }
 
@@ -421,7 +421,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     for entrada in &validas {
         let nombre = nombre_proyecto(&entrada.repo);
         reporte.proyectos.push(nombre.clone());
-        let estado = dir_estado(&entrada.gestion);
+        let estado = dir_estado_gestion(&entrada.gestion);
         let po = relay_config::po_que_mergea(&entrada.repo);
         let raiz = raiz_inbox(Path::new(&entrada.gestion));
         let ticket = format!("motor-{nombre}");

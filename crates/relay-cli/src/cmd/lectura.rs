@@ -31,20 +31,6 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
-/// State directory of the ledgers: `AGENT_RELAY_LECTURA_DIR` wins (the
-/// tests pin it), else `~/.agent-relay/lectura`, else the temp dir.
-pub(crate) fn dir_estado() -> PathBuf {
-    if let Ok(dir) = std::env::var("AGENT_RELAY_LECTURA_DIR") {
-        if !dir.trim().is_empty() {
-            return PathBuf::from(dir);
-        }
-    }
-    if let Some(home) = relay_core::entorno::casa() {
-        return home.join(".agent-relay").join("lectura");
-    }
-    std::env::temp_dir().join("agent-relay-lectura")
-}
-
 /// Cap for this project: `[lectura] max_sin_rango`, else the nucleus default.
 fn tope(cwd: &Path) -> u64 {
     relay_config::proyecto::leer(cwd)
@@ -148,7 +134,8 @@ fn decidir(args: &[String]) -> i32 {
     let Some(lineas) = contar_lineas(&ruta) else {
         return 0;
     };
-    let dir = dir_estado();
+    let dir =
+        crate::mapa::dir_estado_en("AGENT_RELAY_LECTURA_DIR", "lectura", "agent-relay-lectura");
     let mut ledger = leer_ledger(&dir, &sesion);
     let clave = ruta.to_string_lossy().into_owned();
     let previo = ledger.get(&clave);
