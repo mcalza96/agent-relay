@@ -203,9 +203,18 @@ fn graft_ticket(id: &str, datos: &mut Value) {
 /// Read-only: never creates the base.
 #[must_use]
 pub fn receipt_at(root: &Path, id: &str) -> Option<Value> {
+    let base = crate::connect_if_present(&crate::ruta_db(root));
+    receipt_at_en(base.as_ref(), root, id)
+}
+
+/// [`receipt_at`] over a connection the caller already holds: a loop over
+/// many receipts opens the base once instead of once per id (each open
+/// re-runs the pragmas, re-reads the schema and maps the WAL index).
+#[must_use]
+pub fn receipt_at_en(base: Option<&Connection>, root: &Path, id: &str) -> Option<Value> {
     let pid = PedidoId::nuevo(id).ok()?;
-    if let Some(base) = crate::connect_if_present(&crate::ruta_db(root)) {
-        if let Ok(Some(valor)) = mostrar_recibo(&base, root, &pid) {
+    if let Some(base) = base {
+        if let Ok(Some(valor)) = mostrar_recibo(base, root, &pid) {
             return Some(valor);
         }
     }

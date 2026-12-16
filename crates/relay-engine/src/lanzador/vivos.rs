@@ -47,6 +47,9 @@ pub fn con_vida(
 ) -> Vec<Value> {
     let hechos = procesados(root);
     let leido = Lecturas::leer(root);
+    // One connection for the whole log: opening the base per receipt
+    // dominated the motor pass (MOTOR-UNA-CONEXION).
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
     log.iter()
         .filter(|e| {
             let campo = |k: &str| e.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
@@ -54,7 +57,7 @@ pub fn con_vida(
             // FUENTE-UNICA-R4: through the shared reader (never creates the
             // base): no DB file yet answers from the legacy files, a base
             // answers from the table only.
-            let recibo = pid.and_then(|p| crate::receipt_base::show(root, p));
+            let recibo = pid.and_then(|p| relay_log::receipt_at_en(base.as_ref(), root, p));
             let o = Observado {
                 recibo: recibo.as_ref(),
                 en_cola: &|| leido.en_cola(pid, ticket),
