@@ -984,41 +984,80 @@ fn a_delivery_over_a_caido_receipt_with_the_pedido_commit_lands_entregado() {
     );
 }
 
-/// KERNEL-PASADA-ACOTADA point 1: with a base, the path comes from the row's
-/// `sufijo` and no file under `.lanzar/` is opened; terminal rows stay out of
-/// the live pass.
+/// KERNEL-PASADA-ACOTADA rework: `recibos_con_ruta` is main's union, the
+/// table rows plus the files; a row keeps its own document while the file
+/// supplies the path, and a file-only receipt still answers.
 #[test]
-fn recibos_con_ruta_derives_path_from_row_without_reading_files() {
-    let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-sin-leer");
+fn recibos_con_ruta_unions_table_rows_and_files() {
+    let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-union");
     let lanzar = raiz.join(".lanzar");
     valor(std::fs::create_dir_all(&lanzar));
-    for (id, estado, sufijo) in [
-        ("B-1", "pending", ".json.claim"),
-        ("C-1", "closed", ".delivery"),
-        ("D-1", "discarded", ".json.discarded"),
-    ] {
-        let fila = json!({"id": id, "status": estado}).to_string();
-        valor(base.execute(
-            "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', ?3, '2026-12-05T00:00:00Z')",
-            rusqlite::params![id, fila, sufijo],
-        ));
-        // A file whose content diverges from the row: reading it gives the wrong status.
-        valor(std::fs::write(
-            lanzar.join(format!("{id}{sufijo}")),
-            format!("{{\"id\":\"{id}\",\"status\":\"zzz-file\"}}"),
-        ));
-    }
+    let fila = json!({"id": "B-1", "status": "pending"}).to_string();
+    valor(base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', ?3, '2026-12-05T00:00:00Z')",
+        rusqlite::params!["B-1", fila, ".delivery"],
+    ));
+    // A file whose content diverges from the row: the row always wins.
+    valor(std::fs::write(
+        lanzar.join("B-1.delivery"),
+        "{\"id\":\"B-1\",\"status\":\"zzz-file\"}",
+    ));
+    // Only on disk, written after the last import.
+    valor(std::fs::write(
+        lanzar.join("E-1.delivery"),
+        "{\"id\":\"E-1\",\"status\":\"delivered\"}",
+    ));
     let todas = valor(recibos_con_ruta(Some(&base), &raiz));
     let b = opcion(todas.iter().find(|(id, _, _)| id == "B-1"));
-    assert_eq!(b.1, lanzar.join("B-1.json.claim"));
+    assert_eq!(b.1, lanzar.join("B-1.delivery"));
     assert_eq!(b.2["status"], "pending");
+    let e = opcion(todas.iter().find(|(id, _, _)| id == "E-1"));
+    assert_eq!(e.1, lanzar.join("E-1.delivery"));
+    assert_eq!(e.2["status"], "delivered");
+}
+
+/// KERNEL-PASADA-ACOTADA rework point 2: the live pass keeps a pedido that
+/// only exists as a file (written after the last import) and drops a
+/// terminal one, reading the file-only ids one by one.
+#[test]
+fn recibos_vivos_con_ruta_keeps_file_only_live_receipt() {
+    let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-vivos");
+    let lanzar = raiz.join(".lanzar");
+    valor(std::fs::create_dir_all(&lanzar));
+    let fila = json!({"id": "C-1", "status": "closed"}).to_string();
+    valor(base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', ?3, '2026-12-05T00:00:00Z')",
+        rusqlite::params!["C-1", fila, ".delivery"],
+    ));
+    // The row is terminal: its leftover file must not resurrect it.
+    valor(std::fs::write(
+        lanzar.join("C-1.delivery"),
+        "{\"id\":\"C-1\",\"status\":\"delivered\"}",
+    ));
+    valor(std::fs::write(
+        lanzar.join("E-1.delivery"),
+        "{\"id\":\"E-1\",\"status\":\"delivered\"}",
+    ));
+    valor(std::fs::write(
+        lanzar.join("F-1.delivery"),
+        "{\"id\":\"F-1\",\"status\":\"closed\"}",
+    ));
     let vivas: Vec<String> = valor(recibos_vivos_con_ruta(Some(&base), &raiz))
         .into_iter()
         .map(|(id, _, _)| id)
         .collect();
-    assert!(vivas.contains(&"B-1".to_string()));
-    assert!(!vivas.contains(&"C-1".to_string()), "closed is terminal");
-    assert!(!vivas.contains(&"D-1".to_string()), "discarded is terminal");
+    assert!(
+        vivas.contains(&"E-1".to_string()),
+        "file-only live receipt is kept: {vivas:?}"
+    );
+    assert!(
+        !vivas.contains(&"F-1".to_string()),
+        "file-only terminal stays out"
+    );
+    assert!(
+        !vivas.contains(&"C-1".to_string()),
+        "terminal row stays out"
+    );
 }
 
 fn escribir(ruta: &std::path::Path, bytes: &[u8]) {

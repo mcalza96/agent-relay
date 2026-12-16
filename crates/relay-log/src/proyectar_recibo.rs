@@ -376,34 +376,83 @@ pub fn mostrar_todos(
     Ok(out)
 }
 
-/// `(id, path, data)` of every receipt row, sorted by path. With a table
-/// the rows are the whole truth and no file under `.lanzar/` is opened:
-/// the path derives from the row's id and `sufijo` column. Without a table
-/// the legacy files answer (same enumeration as [`mostrar_todos`]).
+/// `(id, path, data)` over the same enumeration as [`mostrar_todos`]: the
+/// single path-aware reader. The path is the live file when it exists,
+/// else the archived one, else the canonical live path. Sorted by path.
 pub fn recibos_con_ruta(
     base: Option<&Connection>,
     raiz: &Path,
 ) -> Result<Vec<(String, PathBuf, Value)>, Error> {
-    match base {
-        Some(base) => filas_con_ruta(base, raiz, false),
-        None => Ok(archivos_con_ruta(raiz)),
+    let archivos = rutas_recibos(raiz);
+    let mut por_archivo: BTreeMap<String, (PathBuf, Value)> = BTreeMap::new();
+    for ruta in &archivos {
+        if let Some(datos) = leer_json(ruta) {
+            por_archivo.insert(id_de(ruta, &datos), (ruta.clone(), datos));
+        }
     }
+    let mut filas: BTreeMap<String, Value> = BTreeMap::new();
+    if let Some(base) = base {
+        filas = crate::consultas::json_rows(base, "SELECT id, datos FROM recibos ORDER BY id", [])?
+            .into_iter()
+            .collect();
+    }
+    let mut out = Vec::new();
+    for (id, datos) in &filas {
+        let ruta = por_archivo
+            .get(id)
+            .map(|(ruta, _)| ruta.clone())
+            .unwrap_or_else(|| raiz.join(".lanzar").join(format!("{id}.delivery")));
+        out.push((id.clone(), ruta, datos.clone()));
+    }
+    for (id, (ruta, datos)) in &por_archivo {
+        if !filas.contains_key(id) {
+            out.push((id.clone(), ruta.clone(), datos.clone()));
+        }
+    }
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    Ok(out)
 }
 
 /// Like [`recibos_con_ruta`] but without the terminal receipts (closed,
 /// discarded, superseded, dropped, integrated): the set the engine pass
-/// reasons over. The filter runs in SQL, so a terminal row is never parsed.
+/// reasons over. Table rows are filtered in SQL, so a terminal row is never
+/// parsed; a receipt that only exists as a file is read one by one and kept
+/// only while it is live, so a pedido written after the last import does not
+/// vanish from the pass.
 pub fn recibos_vivos_con_ruta(
     base: Option<&Connection>,
     raiz: &Path,
 ) -> Result<Vec<(String, PathBuf, Value)>, Error> {
-    match base {
-        Some(base) => filas_con_ruta(base, raiz, true),
-        None => Ok(archivos_con_ruta(raiz)
+    let Some(base) = base else {
+        return Ok(archivos_con_ruta(raiz)
             .into_iter()
             .filter(|(_, _, d)| !es_terminal_recibo(d))
-            .collect()),
+            .collect());
+    };
+    let mut out = filas_vivas_con_ruta(base, raiz)?;
+    let conocidos = ids_tabla(base)?;
+    let mut sueltos: BTreeMap<String, (PathBuf, Value)> = BTreeMap::new();
+    for ruta in rutas_recibos(raiz) {
+        let Some(tallo) = ruta.file_stem().map(|n| n.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        if conocidos.contains(&tallo) {
+            continue;
+        }
+        let Some(datos) = leer_json(&ruta) else {
+            continue;
+        };
+        if !es_terminal_recibo(&datos) {
+            sueltos.insert(id_de(&ruta, &datos), (ruta, datos));
+        }
     }
+    out.extend(
+        sueltos
+            .into_iter()
+            .map(|(id, (ruta, datos))| (id, ruta, datos)),
+    );
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    Ok(out)
 }
 
 /// Receipt `status` values that end a pedido's life for the engine pass.
@@ -424,19 +473,25 @@ fn es_terminal_recibo(datos: &Value) -> bool {
         .is_some_and(|s| ESTADOS_TERMINALES_RECIBO.contains(&s))
 }
 
-fn filas_con_ruta(
+/// Every id the table knows, whatever its status: a file for one of them is
+/// a copy the row already projects, never a receipt to resurrect.
+fn ids_tabla(base: &Connection) -> Result<std::collections::BTreeSet<String>, Error> {
+    let mut consulta = base.prepare("SELECT id FROM recibos")?;
+    let filas = consulta.query_map([], |f| f.get::<_, String>(0))?;
+    let mut out = std::collections::BTreeSet::new();
+    for fila in filas {
+        out.insert(fila?);
+    }
+    Ok(out)
+}
+
+fn filas_vivas_con_ruta(
     base: &Connection,
     raiz: &Path,
-    solo_vivos: bool,
 ) -> Result<Vec<(String, PathBuf, Value)>, Error> {
-    let filtro = if solo_vivos {
-        " WHERE COALESCE(json_extract(datos, '$.status'), '') NOT IN \
-         ('closed','cerrado','discarded','descartado','dropped','superseded','integrated')"
-    } else {
-        ""
-    };
-    let sql = format!("SELECT id, datos, sufijo FROM recibos{filtro}");
-    let mut consulta = base.prepare(&sql)?;
+    let sql = "SELECT id, datos, sufijo FROM recibos WHERE COALESCE(json_extract(datos, '$.status'), '') NOT IN \
+         ('closed','cerrado','discarded','descartado','dropped','superseded','integrated')";
+    let mut consulta = base.prepare(sql)?;
     let filas = consulta.query_map([], |f| {
         Ok((
             f.get::<_, String>(0)?,
