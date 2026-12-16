@@ -485,3 +485,40 @@ fn a_buzon_first_database_still_auto_imports_legacy_receipts() {
     relay_log::registrar(&mut base, &evento, "origen-nuevo", None)
         .expect("the legacy receipt imports before the first real event");
 }
+
+#[test]
+fn next_number_comes_from_the_counter_not_from_walking_events() {
+    let (_dir, base) = mundo();
+    buzon::record_sent(
+        &base,
+        "PM-c",
+        "M-7",
+        "dev-A",
+        "[aviso] a",
+        "2026-12-16 10:00 +0000",
+        0,
+    )
+    .expect("history");
+    // First reserve seeds the counter once from the history: 7 + 1.
+    let (first, fresh) = buzon::reservar(&base, "PM-c", "k-1").expect("first");
+    assert_eq!((first.as_str(), fresh), ("M-8", true));
+    // A sent event written behind the counter's back is not walked: the
+    // counter is the single source of the next number.
+    buzon::record_sent(
+        &base,
+        "PM-c",
+        "M-40",
+        "dev-A",
+        "[aviso] b",
+        "2026-12-16 10:01 +0000",
+        0,
+    )
+    .expect("foreign");
+    let (second, _) = buzon::reservar(&base, "PM-c", "k-2").expect("second");
+    assert_eq!(second, "M-9");
+    // The same key still returns its recorded id without moving the counter.
+    let (again, fresh) = buzon::reservar(&base, "PM-c", "k-2").expect("again");
+    assert_eq!((again.as_str(), fresh), ("M-9", false));
+    let (third, _) = buzon::reservar(&base, "PM-c", "k-3").expect("third");
+    assert_eq!(third, "M-10");
+}

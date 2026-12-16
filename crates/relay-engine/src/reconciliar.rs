@@ -158,6 +158,9 @@ fn huella_valor(valor: &Value) -> String {
     format!("{estado:016x}")
 }
 
+/// Most failure keys [`MemoriaFallos`] keeps; the heap must not grow with the hours.
+pub const MAX_FALLOS_RECORDADOS: usize = 256;
+
 /// In-process memory of failed effects.
 ///
 /// After an [`Ejecutor`] error the `(effect, receipt)` pair is recorded;
@@ -165,7 +168,7 @@ fn huella_valor(valor: &Value) -> String {
 /// logged. The key drops the failure bookkeeping (`excepcion`,
 /// `avisado_ts`) the motor itself writes, so that bookkeeping alone does
 /// not re-arm the effect; any other receipt change does. Memory only: a
-/// restart retries once, which is fine.
+/// restart retries once, which is fine. Bounded by [`MAX_FALLOS_RECORDADOS`].
 #[derive(Debug, Default)]
 pub struct MemoriaFallos {
     fallos: HashSet<String>,
@@ -196,7 +199,24 @@ impl MemoriaFallos {
 
     /// Records the failure of this effect over these receipt contents.
     pub fn recordar(&mut self, efecto: &Efecto, datos: &Value) {
+        // Every distinct receipt content is a new key and terminal receipts never
+        // come back: past the cap, forget all (a failure is retried once, not leaked).
+        if self.fallos.len() >= MAX_FALLOS_RECORDADOS {
+            self.fallos.clear();
+        }
         self.fallos.insert(Self::clave(efecto, datos));
+    }
+
+    /// Failures remembered right now.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.fallos.len()
+    }
+
+    /// Whether nothing is remembered.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.fallos.is_empty()
     }
 }
 
@@ -536,7 +556,7 @@ pub fn pasar_en(
     memoria: &mut MemoriaFallos,
     alcance: Option<&crate::novedades::Alcance>,
 ) -> SalidaPaso {
-    let recibos: Vec<(String, Value)> = crate::receipt_base::con_ruta(inbox)
+    let recibos: Vec<(String, Value)> = crate::receipt_base::con_ruta_vivos(inbox)
         .into_iter()
         .filter(|(id, _, datos)| alcance.is_none_or(|a| a.incluye(id, datos)))
         .map(|(id, ruta, mut datos)| {

@@ -376,41 +376,103 @@ pub fn mostrar_todos(
     Ok(out)
 }
 
-/// `(id, path, data)` over the same enumeration as [`mostrar_todos`]: the
-/// single path-aware reader. The path is the live file when it exists,
-/// else the archived one, else the canonical live path. Sorted by path.
+/// `(id, path, data)` of every receipt row, sorted by path. With a table
+/// the rows are the whole truth and no file under `.lanzar/` is opened:
+/// the path derives from the row's id and `sufijo` column. Without a table
+/// the legacy files answer (same enumeration as [`mostrar_todos`]).
 pub fn recibos_con_ruta(
     base: Option<&Connection>,
     raiz: &Path,
 ) -> Result<Vec<(String, PathBuf, Value)>, Error> {
-    let archivos = rutas_recibos(raiz);
-    let mut por_archivo: BTreeMap<String, (PathBuf, Value)> = BTreeMap::new();
-    for ruta in &archivos {
-        if let Some(datos) = leer_json(ruta) {
-            por_archivo.insert(id_de(ruta, &datos), (ruta.clone(), datos));
-        }
+    match base {
+        Some(base) => filas_con_ruta(base, raiz, false),
+        None => Ok(archivos_con_ruta(raiz)),
     }
-    let mut filas: BTreeMap<String, Value> = BTreeMap::new();
-    if let Some(base) = base {
-        filas = crate::consultas::json_rows(base, "SELECT id, datos FROM recibos ORDER BY id", [])?
+}
+
+/// Like [`recibos_con_ruta`] but without the terminal receipts (closed,
+/// discarded, superseded, dropped, integrated): the set the engine pass
+/// reasons over. The filter runs in SQL, so a terminal row is never parsed.
+pub fn recibos_vivos_con_ruta(
+    base: Option<&Connection>,
+    raiz: &Path,
+) -> Result<Vec<(String, PathBuf, Value)>, Error> {
+    match base {
+        Some(base) => filas_con_ruta(base, raiz, true),
+        None => Ok(archivos_con_ruta(raiz)
             .into_iter()
-            .collect();
+            .filter(|(_, _, d)| !es_terminal_recibo(d))
+            .collect()),
     }
+}
+
+/// Receipt `status` values that end a pedido's life for the engine pass.
+const ESTADOS_TERMINALES_RECIBO: [&str; 7] = [
+    "closed",
+    "cerrado",
+    "discarded",
+    "descartado",
+    "dropped",
+    "superseded",
+    "integrated",
+];
+
+fn es_terminal_recibo(datos: &Value) -> bool {
+    datos
+        .get("status")
+        .and_then(Value::as_str)
+        .is_some_and(|s| ESTADOS_TERMINALES_RECIBO.contains(&s))
+}
+
+fn filas_con_ruta(
+    base: &Connection,
+    raiz: &Path,
+    solo_vivos: bool,
+) -> Result<Vec<(String, PathBuf, Value)>, Error> {
+    let filtro = if solo_vivos {
+        " WHERE COALESCE(json_extract(datos, '$.status'), '') NOT IN \
+         ('closed','cerrado','discarded','descartado','dropped','superseded','integrated')"
+    } else {
+        ""
+    };
+    let sql = format!("SELECT id, datos, sufijo FROM recibos{filtro}");
+    let mut consulta = base.prepare(&sql)?;
+    let filas = consulta.query_map([], |f| {
+        Ok((
+            f.get::<_, String>(0)?,
+            f.get::<_, String>(1)?,
+            f.get::<_, String>(2)?,
+        ))
+    })?;
     let mut out = Vec::new();
-    for (id, datos) in &filas {
-        let ruta = por_archivo
-            .get(id)
-            .map(|(ruta, _)| ruta.clone())
-            .unwrap_or_else(|| raiz.join(".lanzar").join(format!("{id}.delivery")));
-        out.push((id.clone(), ruta, datos.clone()));
-    }
-    for (id, (ruta, datos)) in &por_archivo {
-        if !filas.contains_key(id) {
-            out.push((id.clone(), ruta.clone(), datos.clone()));
-        }
+    for fila in filas {
+        let (id, texto, sufijo) = fila?;
+        let datos: Value = serde_json::from_str(&texto).map_err(|e| Error::Json {
+            motivo: e.to_string(),
+        })?;
+        let sufijo = if sufijo.is_empty() {
+            DELIVERY_SUFFIX
+        } else {
+            sufijo.as_str()
+        };
+        let ruta = ruta_recibo(raiz, &id, sufijo);
+        out.push((id, ruta, datos));
     }
     out.sort_by(|a, b| a.1.cmp(&b.1));
     Ok(out)
+}
+
+/// Legacy enumeration (no `eventos.db`): the receipt files themselves.
+fn archivos_con_ruta(raiz: &Path) -> Vec<(String, PathBuf, Value)> {
+    let mut out: Vec<(String, PathBuf, Value)> = rutas_recibos(raiz)
+        .into_iter()
+        .filter_map(|ruta| {
+            let datos = leer_json(&ruta)?;
+            Some((id_de(&ruta, &datos), ruta, datos))
+        })
+        .collect();
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    out
 }
 
 /// Queue suffixes the launch queue readers enumerate (FUENTE-UNICA-R3),

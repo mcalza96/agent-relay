@@ -898,6 +898,9 @@ fn registrar_recibo_modo(
         params![id.as_str(), texto, huella_actual, extension, ts],
     )?;
     tx.commit()?;
+    if !historial {
+        crate::retencion::retener_logs(raiz, id.as_str(), status);
+    }
     Ok(Value::Object(recibo))
 }
 

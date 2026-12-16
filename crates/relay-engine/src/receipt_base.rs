@@ -95,6 +95,21 @@ pub(crate) fn con_ruta(root: &Path) -> Vec<(String, PathBuf, Value)> {
         .collect()
 }
 
+/// [`con_ruta`] without the terminal receipts (closed, discarded,
+/// superseded, dropped, integrated): what the engine pass reasons over. A
+/// terminal row is filtered in SQL, never parsed.
+pub(crate) fn con_ruta_vivos(root: &Path) -> Vec<(String, PathBuf, Value)> {
+    let base = base(root);
+    relay_log::recibos_vivos_con_ruta(base.as_ref(), root)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, ruta, mut datos)| {
+            injertar_ticket(&id, &mut datos);
+            (id, ruta, datos)
+        })
+        .collect()
+}
+
 /// Every `.delivery` document by id, verbatim (no ticket graft): the table
 /// `.delivery` rows plus the legacy files that fill the gaps, deduplicated
 /// by id with the row winning, sorted by id. Readers that need the delivery

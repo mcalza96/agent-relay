@@ -43,7 +43,10 @@ use crate::Error;
 /// residual per-gestion state files — the away window, the macOS sleep
 /// cache, the token-sample baseline — leave `.sesiones/` for the event
 /// store through [`crate::estado`]).
-pub const VERSION_ESQUEMA: i64 = 6;
+/// KERNEL-PASADA-ACOTADA raises it to 7 for `buzon_contador` (the next
+/// `M-NNN` of a mailbox is one counter row, not a walk over its sent events)
+/// and to 8 for the one-off dev-log retention of terminal requests.
+pub const VERSION_ESQUEMA: i64 = 8;
 
 /// Nombre del archivo bajo `<raiz de inbox>/.relay/`.
 pub const NOMBRE_DB: &str = "eventos.db";
@@ -100,6 +103,14 @@ pub const ESQUEMA: &[Objeto] = &[
             Columna("clave", "idempotencia (PK)"),
             Columna("buzon", "mailbox holding the id"),
             Columna("id", "stable M-NNN row"),
+        ],
+    ),
+    Objeto(
+        "buzon_contador",
+        "last M-NNN number handed out per mailbox (KERNEL-PASADA-ACOTADA)",
+        &[
+            Columna("buzon", "mailbox (PK)"),
+            Columna("ultimo", "highest number reserved so far"),
         ],
     ),
     Objeto(
@@ -284,6 +295,10 @@ CREATE TABLE IF NOT EXISTS buzon_claves(
   clave TEXT PRIMARY KEY,
   buzon TEXT NOT NULL,
   id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS buzon_contador(
+  buzon TEXT PRIMARY KEY,
+  ultimo INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS aviso_dev(
   sesion TEXT PRIMARY KEY,
@@ -512,6 +527,9 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
     let version: i64 = base.query_row("PRAGMA user_version", [], |fila| fila.get(0))?;
     if version < VERSION_ESQUEMA {
         migrar(&mut base)?;
+        if version < 8 {
+            crate::retencion::migrar_logs(&base, &raiz_de_ruta(ruta))?;
+        }
     }
     crate::compromiso::migrar(&base)?;
     Ok(base)

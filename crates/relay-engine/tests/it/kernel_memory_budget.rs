@@ -155,7 +155,9 @@ fn sembrar_gestion(inbox: &Path) {
     tx.commit().expect("commit");
 }
 
-fn medir() {
+/// Runs `pasadas` engine passes over the seeded gestion and returns the
+/// resting heap (Rust + SQLite) after each one, plus the worst pass peak.
+fn medir_pasadas(pasadas: usize) -> (Vec<i64>, i64) {
     let tmp = tempfile::tempdir().unwrap();
     let casa = tmp.path().join("casa");
     let repo = tmp.path().join("repo");
@@ -194,8 +196,8 @@ fn medir() {
     let relay: PathBuf = PathBuf::from("relay");
     let mut memoria = MemoriaFallos::default();
     let mut pico_pasada: i64 = 0;
-    let mut reposo: i64 = 0;
-    for _ in 0..PASADAS {
+    let mut reposos: Vec<i64> = Vec::new();
+    for _ in 0..pasadas {
         let antes = ACTUAL.load(Ordering::Relaxed) as i64 + sqlite_usado();
         PICO.store(ACTUAL.load(Ordering::Relaxed), Ordering::Relaxed);
         sqlite_pico();
@@ -239,7 +241,8 @@ fn medir() {
             pico_sql / 1024
         );
         let pico = pico_rust + pico_sql;
-        reposo = ACTUAL.load(Ordering::Relaxed) as i64 + sqlite_usado();
+        let reposo = ACTUAL.load(Ordering::Relaxed) as i64 + sqlite_usado();
+        reposos.push(reposo);
         pico_pasada = pico_pasada.max(pico - antes);
         eprintln!(
             "kernel-budget: resting={} KiB, pass peak over resting={} KiB",
@@ -255,6 +258,12 @@ fn medir() {
             s.max_bytes, s.curr_bytes
         );
     }
+    (reposos, pico_pasada)
+}
+
+fn medir() {
+    let (reposos, pico_pasada) = medir_pasadas(PASADAS);
+    let reposo = *reposos.last().unwrap();
     assert!(
         reposo <= REPOSO_MAX,
         "resting memory {reposo} B over the {REPOSO_MAX} B budget"
@@ -293,6 +302,33 @@ fn kernel_stays_inside_the_memory_budget() {
     correr_hijo(
         "kernel_memory_budget::kernel_stays_inside_the_memory_budget",
         "presupuesto",
+        raiz.path(),
+    );
+}
+
+/// Passes the stability test runs, and the two it compares.
+const PASADAS_ESTABILIDAD: usize = 500;
+const PASADA_BASE: usize = 50;
+/// The resting heap after pass 500 may exceed pass 50's by at most this.
+const CRECIMIENTO_MAX: i64 = 1024 * 1024;
+
+#[test]
+fn heap_is_stable_across_500_passes() {
+    if std::env::var_os(HIJO).is_some() {
+        let (reposos, _) = medir_pasadas(PASADAS_ESTABILIDAD);
+        let base = reposos[PASADA_BASE - 1];
+        let fin = reposos[PASADAS_ESTABILIDAD - 1];
+        eprintln!("kernel-budget: heap pass 50={base} B, pass 500={fin} B");
+        assert!(
+            fin <= base + CRECIMIENTO_MAX,
+            "heap grew with the passes: {base} B after pass 50, {fin} B after pass 500"
+        );
+        return;
+    }
+    let raiz = tempfile::tempdir().unwrap();
+    correr_hijo(
+        "kernel_memory_budget::heap_is_stable_across_500_passes",
+        "estabilidad",
         raiz.path(),
     );
 }
