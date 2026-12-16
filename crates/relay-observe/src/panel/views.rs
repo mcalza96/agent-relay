@@ -3,12 +3,10 @@
 
 use super::machine::project_rows;
 use super::machine_table::block_machine_table;
-use super::prs::block_prs;
-use super::roles::block_roles;
 use crate::style::{self, Mode};
 use serde_json::Value;
 
-/// Global view: machine table, projects and compact roles.
+/// Global view: machine table and projects.
 pub fn render_global(foto: &Value, width: usize, mode: Option<Mode>, gates: &Value) -> String {
     let width = width.max(24);
     let mut lineas: Vec<String> = block_machine_table(
@@ -29,7 +27,5 @@ pub fn render_global(foto: &Value, width: usize, mode: Option<Mode>, gates: &Val
         width,
         mode,
     ));
-    lineas.extend(block_roles(foto, width, mode));
-    lineas.extend(block_prs(foto, width, mode));
     lineas.join("\n").trim_end().to_string()
 }

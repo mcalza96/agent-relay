@@ -16,7 +16,6 @@ pub mod sesiones;
 pub mod sesiones_decision;
 pub mod testkit;
 pub mod tienda;
-pub mod totales_disco;
 pub mod trait_harness;
 
 pub use trait_harness::Harness;
