@@ -549,6 +549,7 @@ fn after_an_outside_advance_only_the_selection_since_the_green_base_runs() {
 /// linked `node_modules` let the tree's install write into the checkout and
 /// a `node_modules/node_modules` self-link broke every gate build). A link
 /// left by an older version is replaced by a clone.
+#[cfg(unix)] // needs a real symlink to be stale; Windows `enlazar` copies
 #[test]
 fn a_linked_dependency_is_replaced_by_a_clone_never_kept() {
     use relay_gate::tree::clone_state;
@@ -566,6 +567,7 @@ fn a_linked_dependency_is_replaced_by_a_clone_never_kept() {
     assert!(tree.join("deps/pkg/x.js").is_file(), "cloned, not linked");
 }
 
+#[cfg(unix)] // real symlinks: on Windows `enlazar` copies, so "a link is not a dependency" cannot arise
 #[test]
 fn a_missing_or_linked_dependency_needs_the_install() {
     let base = tempfile::tempdir().unwrap();

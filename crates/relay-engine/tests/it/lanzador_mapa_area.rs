@@ -94,8 +94,7 @@ fn tope_de_lineas_se_respeta() {
     let d = tempfile::tempdir().unwrap();
     let guion = d.path().join("orient-largo.sh");
     std::fs::write(&guion, "#!/bin/sh\nseq 1 100\n").unwrap();
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(&guion, std::fs::Permissions::from_mode(0o755)).unwrap();
+    relay_core::fs::make_executable(&guion).unwrap();
     let ticket = "# T\n\nToca `crates/m/a.rs`.\n";
     let (seccion, _) = mapa::generar_area_con(
         ticket,

@@ -6,7 +6,6 @@
 //! even while the only slot is held.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -31,11 +30,7 @@ fn home_with_one_slot() -> tempfile::TempDir {
 fn heavy_program(dir: &Path) -> PathBuf {
     let heavy = dir.join("heavy");
     std::fs::write(&heavy, "#!/bin/sh\nsleep 60\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&heavy, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    relay_core::fs::make_executable(&heavy).unwrap();
     heavy
 }
 
@@ -90,25 +85,14 @@ fn wait_exit(child: &mut Child, budget: Duration, what: &str) -> std::process::E
 /// `sleep` it runs instead of orphaning it (an orphan is a LEAK).
 fn spawn_holder(home: &Path, program: &str) -> Child {
     let mut cmd = slot(home, "burn", program, &["burn"]);
-    // SAFETY: `setsid` only starts a new session in the forked child.
-    unsafe {
-        cmd.pre_exec(|| {
-            nix::unistd::setsid()
-                .map(|_| ())
-                .map_err(|_| std::io::Error::new(std::io::ErrorKind::Unsupported, "setsid failed"))
-        });
-    }
+    relay_core::proceso::detach(&mut cmd);
     cmd.spawn().unwrap()
 }
 
 /// SIGKILL the whole holder group: relay and its `sleep` die together, the
 /// file lock dies with relay, and nothing outlives the test.
 fn kill_holder(child: &mut Child) {
-    use nix::sys::signal::{killpg, Signal};
-    let _ = killpg(
-        nix::unistd::Pid::from_raw(child.id() as i32),
-        Signal::SIGKILL,
-    );
+    relay_core::proceso::terminar_arbol(child.id() as i32);
     let _ = child.wait();
 }
 
