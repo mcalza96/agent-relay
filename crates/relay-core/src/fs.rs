@@ -53,6 +53,66 @@ pub fn temp_roots() -> Vec<PathBuf> {
     seen
 }
 
+/// Free GB on the volume of `ruta`; infinite when it cannot be read
+/// (fail-open: an unreadable disk never blocks or alarms). Unix reads
+/// `statvfs` through `libc` (kept out of `nix` so the process lock stays
+/// process-only); Windows reads `GetDiskFreeSpaceExW`.
+#[must_use]
+pub fn espacio_libre_gb(ruta: &Path) -> f64 {
+    #[cfg(unix)]
+    {
+        espacio_libre_gb_unix(ruta)
+    }
+    #[cfg(windows)]
+    {
+        espacio_libre_gb_windows(ruta)
+    }
+}
+
+/// The unix half of [`espacio_libre_gb`]: `f_bavail` blocks times the
+/// fragment size, exactly the old `statvfs` formula.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn espacio_libre_gb_unix(ruta: &Path) -> f64 {
+    use std::ffi::CString;
+    use std::mem::MaybeUninit;
+    let Ok(camino) = CString::new(ruta.as_os_str().as_encoded_bytes()) else {
+        return f64::INFINITY;
+    };
+    let mut datos = MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `datos` is a valid out-pointer for `statvfs`, read only on
+    // success; `camino` is a live NUL-terminated path.
+    let ok = unsafe { libc::statvfs(camino.as_ptr(), datos.as_mut_ptr()) };
+    if ok != 0 {
+        return f64::INFINITY;
+    }
+    let datos = unsafe { datos.assume_init() };
+    datos.f_bavail as f64 * datos.f_frsize as f64 / 1_000_000_000.0
+}
+
+/// The Windows half of [`espacio_libre_gb`].
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn espacio_libre_gb_windows(ruta: &Path) -> f64 {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let ancha: Vec<u16> = ruta.as_os_str().encode_wide().chain([0]).collect();
+    let mut libres: u64 = 0;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            ancha.as_ptr(),
+            &mut libres as *mut u64,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        f64::INFINITY
+    } else {
+        libres as f64 / 1_000_000_000.0
+    }
+}
+
 /// Short temp dir for path-length-sensitive trees (gate worktrees quote
 /// their paths in warnings). `/tmp` on Unix, `temp_dir` elsewhere: the one
 /// `/tmp` literal left in production lives here.

@@ -344,85 +344,9 @@ fn no_create_dir_all_sobre_sesiones_fuera_de_la_primitiva() {
 #[test]
 fn no_os_process_api_outside_proceso() {
     const OWNER: &str = "relay-core/src/proceso.rs";
-    /// (file, why P2 still owns it).
-    const EXCEPTIONS: &[(&str, &str)] = &[
-        // Detached spawns: move to `proceso::detach`/`soltar` in P2.
-        (
-            "relay-cli/src/cmd/gate_paso.rs",
-            "RUTA-NO-ES-BUZON in flight, untouchable in P1; spawn moves to detach in P2",
-        ),
-        (
-            "relay-cli/src/cmd/inbox.rs",
-            "RUTA-NO-ES-BUZON in flight, untouchable in P1; spawn moves to detach in P2",
-        ),
-        (
-            "relay-cli/src/cmd/motor.rs",
-            "RUTA-NO-ES-BUZON in flight, untouchable in P1; spawn moves to detach in P2",
-        ),
-        (
-            "relay-engine/src/avisos_real.rs",
-            "process_group spawn; moves to detach/soltar in P2",
-        ),
-        (
-            "relay-engine/src/consumidor.rs",
-            "process_group spawn; moves to detach/soltar in P2",
-        ),
-        (
-            "relay-engine/src/merge_encolar.rs",
-            "process_group spawn plus killpg/SIGKILL; moves to detach/soltar/terminar_arbol in P2",
-        ),
-        (
-            "relay-gate/src/runner.rs",
-            "setsid/pre_exec spawn plus SIGKILL; moves to detach/soltar/terminar_arbol in P2",
-        ),
-        // Raw signals and liveness probes: move to the owner in P2.
-        (
-            "relay-avisos/src/limpieza.rs",
-            "raw SIGTERM kill; moves to senal_suave/terminar_arbol in P2",
-        ),
-        (
-            "relay-engine/src/daemon.rs",
-            "raw signal kill; moves to the owner in P2",
-        ),
-        (
-            "relay-engine/src/lanzador/consumo.rs",
-            "raw SIGTERM kill; moves to senal_suave in P2",
-        ),
-        (
-            "relay-engine/src/lanzador/cupo_maquina.rs",
-            "kill(pid, None) liveness probe; moves to viva in P2",
-        ),
-        (
-            "relay-engine/src/recursos.rs",
-            "kill(pid, None) liveness probe; moves to viva in P2",
-        ),
-        (
-            "relay-engine/src/supervisor.rs",
-            "raw killpg; moves to terminar_arbol in P2",
-        ),
-        (
-            "relay-gate/src/cola_io.rs",
-            "raw SIGTERM kill; moves to senal_suave in P2",
-        ),
-        // Non-signal `nix::` (`nix` stays proceso-only): P2 moves these off `nix`.
-        (
-            "relay-avisos/src/disco.rs",
-            "statvfs via nix; P2 moves it to a portable owner",
-        ),
-        // `parent_id`/`getrusage` under the frozen cmd tree: P2, after RUTA-NO-ES-BUZON lands.
-        (
-            "relay-cli/src/cmd/costo_fondo.rs",
-            "RUTA-NO-ES-BUZON in flight, untouchable in P1; parent_id moves to the owner in P2",
-        ),
-        (
-            "relay-cli/src/cmd/panel_live.rs",
-            "RUTA-NO-ES-BUZON in flight, untouchable in P1; getrusage moves off nix in P2",
-        ),
-        (
-            "relay-cli/src/cmd/skill_al_dia/sincronizar.rs",
-            "RUTA-NO-ES-BUZON in flight, untouchable in P1; parent_id/getrusage move out in P2",
-        ),
-    ];
+    /// (file, why P2 still owns it). Empty since P2 migrated every file: the
+    /// list only shrinks, never grows back.
+    const EXCEPTIONS: &[(&str, &str)] = &[];
     const PATTERNS: &[&str] = &[
         "nix::",
         "libc::kill",

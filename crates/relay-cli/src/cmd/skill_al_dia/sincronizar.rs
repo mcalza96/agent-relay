@@ -186,7 +186,7 @@ fn note_cost(raiz: Option<&str>, started_ms: Option<f64>, resultado: &str) {
         "inicio_s": t0 / 1000.0,
         "duracion_ms": ((now_ms - t0) * 1000.0).round() / 1000.0,
         "resultado": resultado,
-        "ppid": std::os::unix::process::parent_id(),
+        "ppid": relay_core::proceso::padre(),
     });
     if let Some((cpu, rss)) = self_usage() {
         row["cpu_ms"] = cpu.into();
@@ -210,28 +210,15 @@ fn note_cost(raiz: Option<&str>, started_ms: Option<f64>, resultado: &str) {
 }
 
 fn self_usage() -> Option<(f64, f64)> {
-    use nix::sys::resource::{getrusage, UsageWho};
-    let ms =
-        |tv: nix::sys::time::TimeVal| tv.tv_sec() as f64 * 1000.0 + tv.tv_usec() as f64 / 1000.0;
-    let mut cpu = 0.0;
-    let mut rss: i64 = 0;
-    let mut ok = false;
-    for who in [UsageWho::RUSAGE_SELF, UsageWho::RUSAGE_CHILDREN] {
-        if let Ok(u) = getrusage(who) {
-            ok = true;
-            cpu += ms(u.user_time()) + ms(u.system_time());
-            rss = rss.max(u.max_rss());
-        }
-    }
-    if !ok {
-        return None;
-    }
-    let mb = if cfg!(target_os = "macos") {
-        (rss as f64 / (1024.0 * 1024.0) * 1000.0).round() / 1000.0
-    } else {
-        (rss as f64 / 1024.0 * 1000.0).round() / 1000.0
-    };
+    let propio = relay_core::proceso::uso_propio();
+    let hijos = relay_core::proceso::uso_hijos();
+    let cpu = propio.cpu_ms + hijos.cpu_ms;
+    let rss = propio
+        .rss_mb
+        .unwrap_or(0.0)
+        .max(hijos.rss_mb.unwrap_or(0.0));
     let cpu_ms: f64 = ((cpu * 1000.0).round()) / 1000.0;
+    let mb: f64 = (rss * 1000.0).round() / 1000.0;
     Some((cpu_ms, mb))
 }
 

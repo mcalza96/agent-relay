@@ -138,7 +138,6 @@ pub fn limpiar(
     directorio: Option<&str>,
     cuando: &str,
 ) {
-    use nix::sys::signal::{kill, Signal};
     let Some(dir) = directorio.filter(|d| !d.is_empty()) else {
         return;
     };
@@ -155,10 +154,13 @@ pub fn limpiar(
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| dir.to_string());
     for pid in candidatos(&tope) {
-        let vivo = nix::unistd::Pid::from_raw(pid as i32);
-        if kill(vivo, Signal::SIGTERM).is_err() {
+        let Ok(pid32) = i32::try_from(pid) else {
+            continue;
+        };
+        if !relay_core::proceso::viva(pid32) {
             continue;
         }
+        relay_core::proceso::senal_suave(pid32);
         if espero(pid, 20) {
             registra_log(
                 raiz,
@@ -168,7 +170,7 @@ pub fn limpiar(
             );
             continue;
         }
-        let _ = kill(vivo, Signal::SIGKILL);
+        relay_core::proceso::terminar_arbol(pid32);
         registra_log(
             raiz,
             buzon,

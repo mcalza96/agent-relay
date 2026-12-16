@@ -282,9 +282,7 @@ fn arriendos_de(gestion: &str) -> Vec<Plazo> {
 
 /// Cuts an expired live owner, best-effort.
 fn cortar(pid: i32) {
-    use nix::sys::signal::{kill, Signal};
-    use nix::unistd::Pid;
-    let _ = kill(Pid::from_raw(pid), Signal::SIGTERM);
+    relay_core::proceso::senal_suave(pid);
 }
 
 /// One pass over every registered project.

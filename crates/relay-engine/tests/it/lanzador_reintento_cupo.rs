@@ -8,7 +8,8 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_engine::consumidor::Maquina;
+use relay_core::entorno::Criador;
+use relay_core::testkit::{FalsoCriador, FalsoProceso};
 use relay_engine::cupo::{puede_lanzar, reparto, Recursos};
 use relay_engine::lanzador::elegir::Candidato;
 use relay_engine::lanzador::reintento;
@@ -127,25 +128,21 @@ fn rechazo_por_disco_deja_plazo_y_al_recuperarse_permite() {
         .exists());
 }
 
+/// Test spawner: records argv, hands out the shared fake child.
 #[derive(Default)]
-struct Falsa {
+struct Registra {
+    criador: FalsoCriador,
     lanzados: Mutex<Vec<Vec<String>>>,
 }
 
-impl Maquina for Falsa {
-    fn epoch(&self) -> f64 {
-        1_000.0
-    }
-    fn vivo(&self, _: i32) -> bool {
-        false
-    }
-    fn matar(&self, _: i32) {}
-    fn lanzar(&self, argv: &[String], _: &[(String, String)], _: &Path) -> bool {
-        self.lanzados.lock().unwrap().push(argv.to_vec());
-        true
-    }
-    fn yo(&self) -> u32 {
-        1
+impl Criador for Registra {
+    type Hijo = FalsoProceso;
+
+    fn lanzar(&mut self, programa: &str, args: &[&str]) -> Result<FalsoProceso, String> {
+        let mut v = vec![programa.to_string()];
+        v.extend(args.iter().map(|a| (*a).to_string()));
+        self.lanzados.lock().unwrap().push(v);
+        self.criador.lanzar(programa, args)
     }
 }
 
@@ -157,8 +154,8 @@ fn el_plazo_vencido_dispara_el_lanzar_del_buzon() {
     let inbox = inbox(tmp.path());
     let relay = tmp.path().join("relay");
     std::fs::write(&relay, "").unwrap();
-    let m = Falsa::default();
-    assert!(reintento::disparar_con(&inbox, &relay, &m));
+    let mut m = Registra::default();
+    assert!(reintento::disparar_con(&inbox, &relay, 1_000.0, &mut m));
     let lanzados = m.lanzados.lock().unwrap();
     assert_eq!(lanzados.len(), 1);
     assert_eq!(
@@ -172,7 +169,8 @@ fn el_plazo_vencido_dispara_el_lanzar_del_buzon() {
     assert!(!reintento::disparar_con(
         &inbox,
         &tmp.path().join("sin-relay"),
-        &m
+        1_000.0,
+        &mut Registra::default()
     ));
 }
 
@@ -203,15 +201,18 @@ fn fin_de_dev_despierta_al_rechazado_por_cupo() {
     assert_eq!(reintento::rechazados(Some(&casa)).len(), 1);
     let relay = tmp.path().join("relay");
     std::fs::write(&relay, "").unwrap();
-    let m = Falsa::default();
+    let m = Mutex::new(Registra::default());
     let disparados: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     let despiertos = reintento::despertar_con(Some(&casa), &|inbox| {
         disparados.lock().unwrap().push(inbox.to_path_buf());
-        reintento::disparar_con(inbox, &relay, &m);
+        reintento::disparar_con(inbox, &relay, 1_000.0, &mut *m.lock().unwrap());
     });
     assert_eq!(despiertos, 1);
     assert_eq!(*disparados.lock().unwrap(), vec![inbox_b.clone()]);
-    assert!(m.lanzados.lock().unwrap().len() == 1, "B relanza su tick");
+    assert!(
+        m.lock().unwrap().lanzados.lock().unwrap().len() == 1,
+        "B relanza su tick"
+    );
     assert!(
         !inbox_b.join(".lanzar").join(".cupo-rechazado").exists(),
         "despertó: no vuelve a despertar sin un rechazo nuevo"

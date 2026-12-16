@@ -307,7 +307,7 @@ pub fn puerto_real(root: &Path) -> crate::lanzador::encolar::PuertoOpencode {
 }
 
 fn pid_vivo_real(pid: i32) -> bool {
-    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
+    relay_core::proceso::viva(pid)
 }
 
 /// Does the branch hold commits neither pushed nor integrated? The tip past

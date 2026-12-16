@@ -10,6 +10,8 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+use relay_core::entorno::Proceso;
+
 /// Why an interrupt did not happen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoInterrumpe {
@@ -17,23 +19,49 @@ pub enum NoInterrumpe {
     Fallo(String),
 }
 
-/// What the watcher observes and does, one method per effect.
+/// What the watcher observes and does, one method per effect. Liveness and
+/// the kill are not here: they ride the shared [`Proceso`] handle the caller
+/// passes next to these eyes, so no watcher twin of the process owner grows.
 pub trait Ojos {
     /// Bytes the CLI wrote so far.
     fn tamano(&self) -> u64;
-    /// Whether the CLI process still runs.
-    fn vivo(&self) -> bool;
     /// `None` without history (cannot tell: never cut); `Some(tool)` else.
     fn herramienta(&self) -> Option<Option<(String, i64)>>;
     fn interrumpir(&mut self) -> Result<(), NoInterrumpe>;
-    /// Terminates the watched process (the launcher's child) when a cut had
-    /// no effect: alive and quiet past the grace period.
-    fn terminar(&mut self);
     fn avisar(&mut self, clase: &str, texto: &str);
     /// One line of `.vigilante-turnos.log`.
     fn registrar(&mut self, sin_s: u64, accion: &str, detalle: &str);
     fn ahora_ms(&self) -> i64;
     fn dormir(&mut self, d: Duration);
+}
+
+/// A watched foreign pid as an owned-style handle: the vigia never spawned
+/// it, so dropping never kills. Liveness probes, the tree kill ends it.
+/// No OS code here: every line delegates to the single process owner.
+pub struct Vigilado {
+    pid: u64,
+}
+
+impl Vigilado {
+    /// Watches `pid`: the launcher's child the vigia follows until it ends.
+    #[must_use]
+    pub fn nuevo(pid: u64) -> Self {
+        Self { pid }
+    }
+}
+
+impl Proceso for Vigilado {
+    fn pid(&self) -> u32 {
+        u32::try_from(self.pid).unwrap_or(0)
+    }
+    fn viva(&self) -> bool {
+        relay_core::proceso::viva_u64(self.pid)
+    }
+    fn matar(&mut self) {
+        if let Ok(pid) = i32::try_from(self.pid) {
+            relay_core::proceso::terminar_arbol(pid);
+        }
+    }
 }
 
 /// The watcher of one dev.
@@ -90,11 +118,12 @@ impl Vigia {
         (self.callado * self.plazo_s + 30) / 60
     }
 
-    /// One more quiet period.
-    pub fn silencio(&mut self, o: &mut impl Ojos) {
+    /// One more quiet period. The watched process rides `p`: liveness and
+    /// the grace-period kill are the shared handle, everything else `o`.
+    pub fn silencio(&mut self, o: &mut impl Ojos, p: &mut impl Proceso) {
         self.callado += 1;
         if self.cortado.is_some() {
-            self.verificar_corte(o);
+            self.verificar_corte(o, p);
             return;
         }
         let Some(herramienta) = o.herramienta() else {
@@ -150,14 +179,14 @@ impl Vigia {
 
     /// After a cut: if the CLI is still alive and the output still quiet
     /// past the grace period, terminate the watched process, once.
-    fn verificar_corte(&mut self, o: &mut impl Ojos) {
+    fn verificar_corte(&mut self, o: &mut impl Ojos, p: &mut impl Proceso) {
         if self.cortado != Some("corte") || self.terminado {
             return;
         }
         let Some(corte_ms) = self.corte_ms else {
             return;
         };
-        if !o.vivo() {
+        if !p.viva() {
             return;
         }
         let tam = o.tamano();
@@ -167,7 +196,7 @@ impl Vigia {
             return;
         }
         if o.ahora_ms() - corte_ms >= (self.gracia_s * 1000) as i64 {
-            o.terminar();
+            p.matar();
             self.terminado = true;
             o.registrar(
                 self.callado * self.plazo_s,
@@ -194,18 +223,21 @@ impl Vigia {
         }
     }
 
-    /// Watches until the CLI ends, checking every `paso`.
-    pub fn vigilar(&mut self, o: &mut impl Ojos, paso: Duration) {
+    /// Watches until the CLI ends, checking every `paso`. The fake clock of
+    /// a double advances with the eyes: the live handle ignores `fijar_ahora`
+    /// and the fake sleep ends exactly when the test says.
+    pub fn vigilar(&mut self, o: &mut impl Ojos, p: &mut impl Proceso, paso: Duration) {
         let mut tamano = o.tamano();
         let mut desde = o.ahora_ms();
-        while o.vivo() {
+        while p.viva() {
             o.dormir(paso);
+            p.fijar_ahora(o.ahora_ms() as f64 / 1000.0);
             let ahora = o.tamano();
             if ahora != tamano {
                 tamano = ahora;
                 desde = o.ahora_ms();
             } else if o.ahora_ms() - desde >= (self.plazo_s * 1000) as i64 {
-                self.silencio(o);
+                self.silencio(o, p);
                 desde = o.ahora_ms();
             }
         }

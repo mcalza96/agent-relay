@@ -42,14 +42,11 @@ pub fn minimo_en(dir: Option<&Path>) -> f64 {
 }
 
 /// Free GB on the volume of `ruta`; infinite when it cannot be read
-/// (fail-open: an unreadable disk never blocks or alarms).
+/// (fail-open: an unreadable disk never blocks or alarms). Owned by
+/// `relay-core::fs` (`espacio_libre_gb`): no `nix` here.
 #[must_use]
 pub fn libre_gb(ruta: &Path) -> f64 {
-    nix::sys::statvfs::statvfs(ruta)
-        .ok()
-        .map_or(f64::INFINITY, |v| {
-            v.blocks_available() as f64 * v.fragment_size() as f64 / 1_000_000_000.0
-        })
+    relay_core::fs::espacio_libre_gb(ruta)
 }
 
 /// Candidate dirs the notice sizes: the direct children of the user's home,

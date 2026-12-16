@@ -284,10 +284,7 @@ pub fn purge_closed_prs(
     })?;
     for pid in duenos.into_iter().filter(|p| *p > 1) {
         if let Ok(pid) = i32::try_from(pid) {
-            let _ = nix::sys::signal::kill(
-                nix::unistd::Pid::from_raw(pid),
-                nix::sys::signal::Signal::SIGTERM,
-            );
+            relay_core::proceso::senal_suave(pid);
         }
     }
     Ok(ids)
