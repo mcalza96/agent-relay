@@ -274,6 +274,30 @@ fn cadence_skips_the_head_lookup_too() {
 }
 
 #[test]
+fn a_new_head_is_noticed_after_the_cadence_window() {
+    let viejo = "a".repeat(40);
+    let nuevo = "b".repeat(40);
+    let e = inbox_con(&recibo(ID, 7, &viejo, Some(espera(&viejo, 1000, 1000))));
+    let f = Cuenta::nueva(forja(&nuevo, "open", "[]"));
+    let mut g = Graba::default();
+    // Inside the window nothing is asked and the wait keeps the old head.
+    assert!(preview_espera::pasar(&e.root, 1030, CUANDO, &f, &mut g).is_empty());
+    assert_eq!(f.todas.get(), 0, "no lookup within 60 s");
+    assert_eq!(leido(&e)["preview_wait"]["sha"], json!(viejo));
+    // Past it the lookup runs, the wait restarts on the new head with no
+    // poll due (`ultimo = 0`), so the next pass polls that head, silently.
+    let lineas = preview_espera::pasar(&e.root, 1061, CUANDO, &f, &mut g);
+    assert_eq!(f.todas.get(), 1, "one head lookup after 60 s");
+    assert!(
+        lineas.iter().any(|l| l.contains("nuevo head")),
+        "{lineas:?}"
+    );
+    assert_eq!(leido(&e)["preview_wait"]["sha"], json!(nuevo));
+    assert_eq!(leido(&e)["preview_wait"]["ultimo"], json!(0));
+    assert!(g.avisos.is_empty(), "no notice for a head change");
+}
+
+#[test]
 fn wait_cap_sends_bloqueo_once() {
     let sha = "a".repeat(40);
     let e = inbox_con(&recibo(ID, 7, &sha, Some(espera(&sha, 0, 0))));
