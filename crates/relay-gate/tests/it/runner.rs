@@ -315,6 +315,8 @@ fn cubre_soporte_y_prosa() {
     assert!(runner::es_soporte("scripts/tests/__init__.py"));
     assert!(runner::es_soporte("scripts/tests/conftest.py"));
     assert!(!runner::es_soporte("scripts/tests/test_x.py"));
+    assert!(!runner::es_soporte("conftest"));
+    assert!(!runner::es_soporte("pkg/__init__"));
     assert!(runner::es_prosa("notas.md"));
     assert!(!runner::es_prosa("scripts/gate/runner.py"));
 }
