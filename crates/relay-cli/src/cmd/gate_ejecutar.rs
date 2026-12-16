@@ -36,13 +36,7 @@ fn texto(fila: &Entrada, clave: &str) -> Option<String> {
 }
 
 fn primera(texto: &str) -> String {
-    texto
-        .trim()
-        .lines()
-        .next()
-        .filter(|l| !l.is_empty())
-        .unwrap_or("error")
-        .to_string()
+    relay_core::texto::primera_linea(texto, "error")
 }
 
 /// A fetch failure as a queue outcome (GATE-FETCH-ESPERA): a

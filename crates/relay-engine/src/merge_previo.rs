@@ -5,6 +5,7 @@
 //! `register`), which checks it again before anything reaches main.
 
 use crate::firma_nativa::{self, Juicio};
+use relay_core::texto::primera_linea;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
 use relay_request::recibos;
@@ -25,15 +26,6 @@ pub struct Previo<'a> {
     pub linea: Option<&'a str>,
     pub git: &'a dyn Git,
     pub forja: &'a dyn GitHub,
-}
-
-fn primera(t: &str, vacio: &str) -> String {
-    t.trim()
-        .lines()
-        .next()
-        .filter(|l| !l.is_empty())
-        .unwrap_or(vacio)
-        .to_string()
 }
 
 /// Whether a receipt of the PR has no preview registered (neither real
@@ -93,7 +85,7 @@ pub(crate) fn en_conflicto(git: &dyn Git, project: &Path, main: &str, head: &str
 pub fn prechequear(p: &Previo) -> Option<String> {
     let cfg = match relay_config::proyecto::leer(p.project) {
         Ok(c) => c,
-        Err(e) => return Some(primera(&e.to_string(), "rechazado sin detalle")),
+        Err(e) => return Some(primera_linea(&e.to_string(), "rechazado sin detalle")),
     };
     if recibos::pedidos_de_pr(p.root, p.pr).is_empty() {
         return Some(format!(
@@ -120,7 +112,7 @@ pub fn prechequear(p: &Previo) -> Option<String> {
     let head = p.head.map(str::to_string).or(actual)?;
     let ui = match firma_nativa::ui_de_pr(p.root, p.pr, p.git) {
         Ok(u) => u != Some(false),
-        Err(e) => return Some(primera(&e, "rechazado sin detalle")),
+        Err(e) => return Some(primera_linea(&e, "rechazado sin detalle")),
     };
     let juicio = Juicio {
         project: p.project,
@@ -179,7 +171,9 @@ vuelve a registrar",
         .unwrap_or_else(|| relay_rules::red::TESTS_GLOB_DEFAULT.to_string());
     match relay_gate::borrados::revisar(p.git, p.project, &head, p.candados_ok, &globs) {
         Ok(relay_gate::borrados::Salida::Pasa(_)) => None,
-        Ok(relay_gate::borrados::Salida::Rechazo(t)) => Some(primera(&t, "rechazado sin detalle")),
-        Err(e) => Some(primera(&e, "rechazado sin detalle")),
+        Ok(relay_gate::borrados::Salida::Rechazo(t)) => {
+            Some(primera_linea(&t, "rechazado sin detalle"))
+        }
+        Err(e) => Some(primera_linea(&e, "rechazado sin detalle")),
     }
 }
