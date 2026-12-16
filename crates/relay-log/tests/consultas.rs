@@ -478,3 +478,36 @@ fn linea_plan_uses_the_index() {
         "barre la tabla: {detalle}"
     );
 }
+
+/// DRENAR-MEMO-PASADA: the drain reads the open commitments of one object
+/// once per commitment and pass; the partial indices keep those readers
+/// off the closed history.
+#[test]
+fn compromisos_abiertos_no_barren_la_tabla() {
+    let (_tmp, base) = base();
+    for (nombre, sql, parametros) in [
+        (
+            "objeto",
+            "SELECT id FROM compromiso WHERE objeto = ?1 AND cerrada_ts IS NULL
+             ORDER BY abierta_ts, para, id",
+            rusqlite::params!["pr:7"],
+        ),
+        (
+            "para-objeto",
+            "SELECT EXISTS(SELECT 1 FROM compromiso
+              WHERE para = ?1 AND objeto = ?2 AND cerrada_ts IS NULL)",
+            rusqlite::params!["PM-x", "pr:7"],
+        ),
+        (
+            "abiertos",
+            "SELECT id FROM compromiso WHERE cerrada_ts IS NULL ORDER BY abierta_ts, para, id",
+            rusqlite::params![],
+        ),
+    ] {
+        let detalle = plan(&base, sql, parametros);
+        assert!(
+            detalle.contains("idx_compromiso_abierto"),
+            "{nombre} sin indice parcial: {detalle}"
+        );
+    }
+}

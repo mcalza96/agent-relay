@@ -163,8 +163,37 @@ pub(crate) fn migrar(base: &Connection) -> Result<(), Error> {
             base.execute_batch(&format!("ALTER TABLE compromiso ADD COLUMN {col} {tipo}"))?;
         }
     }
+    // DRENAR-MEMO-PASADA: the drain asks for the open rows of one object
+    // once per commitment and pass; without these the table (every row
+    // ever closed included) is swept each time. Partial: only open rows.
+    // Created after the columns above exist, and only when missing, so an
+    // up-to-date base opens without writing.
+    for (nombre, ddl) in INDICES_ABIERTOS {
+        let hay: bool = base.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+            params![nombre],
+            |f| f.get(0),
+        )?;
+        if !hay {
+            base.execute_batch(ddl)?;
+        }
+    }
     Ok(())
 }
+
+/// Partial indices over the open commitments (`cerrada_ts IS NULL`).
+const INDICES_ABIERTOS: [(&str, &str); 2] = [
+    (
+        "idx_compromiso_abierto_objeto",
+        "CREATE INDEX IF NOT EXISTS idx_compromiso_abierto_objeto
+           ON compromiso(objeto) WHERE cerrada_ts IS NULL",
+    ),
+    (
+        "idx_compromiso_abierto_orden",
+        "CREATE INDEX IF NOT EXISTS idx_compromiso_abierto_orden
+           ON compromiso(abierta_ts, para, id) WHERE cerrada_ts IS NULL",
+    ),
+];
 
 /// Whether `objeto` names a ticket: owed until the ticket's outcome.
 /// COMPROMISO C1: the ticket a row is owed on by outcome. A `ticket:` object
