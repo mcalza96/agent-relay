@@ -1092,13 +1092,22 @@ fn a_commitment_not_yet_due_is_not_read_by_the_pass() {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     relay_log::compromiso::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None).expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
-    base.execute("UPDATE compromiso SET vence_ts = ?1", [t0 + 100 * PLAZO_SECS])
-        .expect("push the due time");
+    base.execute(
+        "UPDATE compromiso SET vence_ts = ?1",
+        [t0 + 100 * PLAZO_SECS],
+    )
+    .expect("push the due time");
     assert!(relay_log::compromiso::vencidos(&base, t0 + 10 * PLAZO_SECS)
         .expect("due")
         .is_empty());
-    pasar(&base, inbox, t0 + 10 * PLAZO_SECS, &tecnica, &|_: &str| false).expect("pass");
-    assert!(textos(inbox, "PM-x").is_empty(), "read a commitment not due");
+    pasar(&base, inbox, t0 + 10 * PLAZO_SECS, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
+    assert!(
+        textos(inbox, "PM-x").is_empty(),
+        "read a commitment not due"
+    );
 }
 
 /// With a fake clock the push leaves exactly at the stored due time.
@@ -1111,7 +1120,10 @@ fn the_push_leaves_exactly_at_the_due_time() {
     relay_log::compromiso::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None).expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
     let vence = t0 + PLAZO_SECS;
-    assert_eq!(relay_log::compromiso::min_vence(&base).expect("min"), Some(vence));
+    assert_eq!(
+        relay_log::compromiso::min_vence(&base).expect("min"),
+        Some(vence)
+    );
     assert!(relay_log::compromiso::vencidos(&base, vence - 1)
         .expect("due")
         .is_empty());
