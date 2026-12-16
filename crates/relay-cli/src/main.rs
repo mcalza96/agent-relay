@@ -699,13 +699,11 @@ fn main() {
         // contend or pre-advance the detached skill advance
         // (MERGE-CIERRA-ANTES-DE-SKILL: the fondo run below notes the
         // single row; a silent pre-advance here would eat it).
-        let cola =
-            canonical == "gate_cola" && (primero == "ejecutar" || primero == "paso");
+        let cola = canonical == "gate_cola" && (primero == "ejecutar" || primero == "paso");
         // The detached advance is the accounted advancer itself: gating
         // it would advance silently here and leave the fondo run with
         // nothing to note.
-        let fondo =
-            canonical == "skill_al_dia" && resto.iter().any(|a| a == "--fondo");
+        let fondo = canonical == "skill_al_dia" && resto.iter().any(|a| a == "--fondo");
         if !cola && !fondo {
             let veredicto = skill_al_dia::verify(None, None, false);
             if let Some(rechazo) = veredicto.rejection {
