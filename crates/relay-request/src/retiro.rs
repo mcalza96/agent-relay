@@ -1,11 +1,8 @@
-//! Idempotent worktree/branch retire effect (RUST-64, I2).
+//! Worktree/branch retire guards (RUST-64).
 //!
-//! Guard decisions and the retire effect behind the native close: the
-//! porcelain half, the live-request half and the `Git` effect live here, so
-//! `close` stays decision-only. Spanish recipes keep the exact Python wording.
+//! Branch-guard decisions for retiring a worktree: the porcelain half and
+//! the live-request half. Spanish recipes keep the exact Python wording.
 
-use super::close::Error;
-use relay_git::Git;
 use std::path::PathBuf;
 
 /// Parse one `worktree <dir>` / `branch <ref>` porcelain block pair.
@@ -115,94 +112,6 @@ pub fn motivo_pedido_vivo(ref_: &str, retira: &str, vivos: &[PedidoVivo]) -> Opt
         }
     }
     None
-}
-
-/// What the retire effect did (idempotent: a second run reports `false`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Hecho {
-    /// A worktree dir existed and was removed.
-    pub worktree_quitado: bool,
-    /// The branch ref existed, was free, and was deleted.
-    pub rama_borrada: bool,
-    /// The branch stays: who keeps it (porcelain checkout or live request).
-    pub rama_conservada: Option<String>,
-}
-
-/// What to retire: the request worktree and its branch.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Retiro {
-    /// Checkout holding the repo (for `git -C`).
-    pub proyecto: PathBuf,
-    /// Worktree dir; missing is not a failure (I2).
-    pub dir: PathBuf,
-    /// Full branch ref (`refs/heads/...`).
-    pub rama_ref: String,
-    /// Expected tip for `update-ref -d` (`None` deletes any tip).
-    pub tip: Option<String>,
-    /// Retiring request id: its own receipts never keep the branch.
-    pub retira: String,
-}
-
-/// Idempotent retire: remove the worktree when present, delete the branch
-/// ref only when no other checkout or live request holds it and its tip
-/// reaches some remote ref (a local-only tip is never deleted). A missing
-/// worktree or ref completes the retire all the same.
-pub fn retirar(git: &impl Git, retiro: &Retiro, vivos: &[PedidoVivo]) -> Result<Hecho, Error> {
-    let mut hecho = Hecho {
-        worktree_quitado: false,
-        rama_borrada: false,
-        rama_conservada: None,
-    };
-    if retiro.dir.exists() {
-        let dir = retiro.dir.to_string_lossy().to_string();
-        let _ = git.correr(&retiro.proyecto, &["worktree", "unlock", &dir]);
-        git.correr(&retiro.proyecto, &["worktree", "remove", "--force", &dir])?;
-        hecho.worktree_quitado = true;
-    }
-    let existe = git
-        .correr(
-            &retiro.proyecto,
-            &["rev-parse", "--verify", &retiro.rama_ref],
-        )
-        .is_ok();
-    if !existe {
-        return Ok(hecho);
-    }
-    let porcelana = git.correr(&retiro.proyecto, &["worktree", "list", "--porcelain"])?;
-    let dir = retiro.dir.to_string_lossy().to_string();
-    if let Some(ajeno) = guardia_porcelana(&porcelana, &retiro.rama_ref, Some(&dir)) {
-        hecho.rama_conservada = Some(format!(
-            "no se borra {}: sigue en checkout en {ajeno}",
-            retiro.rama_ref
-        ));
-        return Ok(hecho);
-    }
-    if let Some(motivo) = motivo_pedido_vivo(&retiro.rama_ref, &retiro.retira, vivos) {
-        hecho.rama_conservada = Some(motivo);
-        return Ok(hecho);
-    }
-    let actual = git
-        .correr(
-            &retiro.proyecto,
-            &["rev-parse", "--verify", &retiro.rama_ref],
-        )
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default();
-    if !relay_git::punta_a_salvo(git, &retiro.proyecto, &actual) {
-        hecho.rama_conservada = Some(format!(
-            "no se borra {} (tip {actual}): el tip no está en origin/main ni en ninguna \
-             rama remota; se conserva la rama",
-            retiro.rama_ref
-        ));
-        return Ok(hecho);
-    }
-    let mut args = vec!["update-ref", "-d", retiro.rama_ref.as_str()];
-    if let Some(tip) = retiro.tip.as_deref() {
-        args.push(tip);
-    }
-    git.correr(&retiro.proyecto, &args)?;
-    hecho.rama_borrada = true;
-    Ok(hecho)
 }
 
 #[cfg(test)]
@@ -338,31 +247,5 @@ mod pruebas {
             None
         );
         assert!(motivo_pedido_vivo(GUARD_REF, "A", &[live_request("B")]).is_some());
-    }
-
-    #[test]
-    fn retirar_keeps_a_branch_whose_tip_is_local_only() {
-        use relay_git::arbol::FalsoGit;
-        // A missing dir skips the worktree ops; unscripted git reads fail,
-        // so no remote holds the tip and the branch must stay.
-        let git = FalsoGit::default()
-            .con("rev-parse --verify refs/heads/dev/R", Ok(GUARD_TIP))
-            .con(
-                "worktree list --porcelain",
-                Ok("worktree /repo\nHEAD xxx\nbranch refs/heads/main\n"),
-            );
-        let retiro = Retiro {
-            proyecto: PathBuf::from("/repo"),
-            dir: PathBuf::from("/wt-ausente"),
-            rama_ref: GUARD_REF.to_string(),
-            tip: Some(GUARD_TIP.to_string()),
-            retira: "A".to_string(),
-        };
-        let hecho = retirar(&git, &retiro, &[]).expect("retire keeps");
-        assert!(!hecho.worktree_quitado);
-        assert!(!hecho.rama_borrada);
-        let motivo = hecho.rama_conservada.expect("a keep reason");
-        assert!(motivo.contains(GUARD_REF), "names the branch: {motivo}");
-        assert!(motivo.contains("se conserva la rama"), "{motivo}");
     }
 }
