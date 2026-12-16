@@ -149,7 +149,7 @@ impl MundoReal<'_> {
             .to_string_lossy()
             .into_owned();
         Some(
-            relay_log::gate::rows_for(&self.gestion())
+            relay_log::gate::rows_resumen_for(&self.gestion())
                 .into_iter()
                 .filter(|f| texto(f, "proyecto") == Some(nombre.as_str()))
                 .collect(),
