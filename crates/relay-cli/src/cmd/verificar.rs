@@ -304,7 +304,7 @@ fn version_instalada(sistema: &impl Entorno) -> Option<String> {
     {
         return Some(v.trim().to_string());
     }
-    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let exe = relay_core::entorno::exe_real()?;
     let skill = exe.parent()?.parent()?.join("SKILL.md");
     version_de_skill(&std::fs::read_to_string(skill).ok()?)
 }
