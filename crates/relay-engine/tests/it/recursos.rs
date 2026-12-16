@@ -8,8 +8,8 @@
 
 use relay_config::ProyectoConfig;
 use relay_engine::recursos::{
-    build_dirs, liberar_target, low_disk_line, plan, plan_sweep, remove_build_dirs, Candidate,
-    Transition,
+    build_dirs, liberar_target, low_disk_line, plan, plan_sweep, relieve_disk, remove_build_dirs,
+    Candidate, Transition,
 };
 use serde_json::json;
 use std::path::PathBuf;
@@ -640,4 +640,51 @@ fn delivered_con_sesion_viva_conserva_target() {
         "build output stays"
     );
     assert!(m.dir.join("kept.rs").is_file(), "tracked files stay");
+}
+
+// MAQUINA-DESPIERTA-Y-DISCO: with simulated low disk the relief deletes
+// the orphan gate tree and keeps the live one, and trims the installed
+// skill target to the `skill` profile.
+#[test]
+fn relieve_disk_retira_huerfanos_y_recorta_el_target() {
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("tmp");
+    std::fs::create_dir_all(&root).unwrap();
+    // Orphan: a surely-dead pid in the gate-tree shape, with payload.
+    let huerfano = root.join("g-2147483647-abc");
+    std::fs::create_dir_all(huerfano.join("target")).unwrap();
+    std::fs::write(huerfano.join("target").join("a.o"), vec![7u8; 1024]).unwrap();
+    // Live: this process's own pid stays, with its payload.
+    let vivo = root.join(format!("g-{}-abc", std::process::id()));
+    std::fs::create_dir_all(vivo.join("target")).unwrap();
+    std::fs::write(vivo.join("target").join("a.o"), vec![7u8; 1024]).unwrap();
+    // A foreign name is never relay prey.
+    let ajeno = root.join("owner-checkout");
+    std::fs::create_dir_all(&ajeno).unwrap();
+    // Installed skill with three profile dirs.
+    let skill = base.path().join("skill");
+    for perfil in ["skill", "debug", "release"] {
+        let dir = skill.join("target").join(perfil);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("blob.rlib"), vec![9u8; 2048]).unwrap();
+    }
+    let repo = base.path().join("repo");
+    let gestion = base.path().join("gestion");
+    std::fs::create_dir_all(gestion.join("inbox")).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    let lineas = relieve_disk(base.path(), &[(repo, gestion)], &skill, &[root]);
+    assert!(!huerfano.exists(), "the orphan gate tree goes: {lineas:?}");
+    assert!(vivo.is_dir(), "the live tree stays: {lineas:?}");
+    assert!(ajeno.is_dir(), "foreign names stay: {lineas:?}");
+    assert!(!skill.join("target").join("debug").exists());
+    assert!(!skill.join("target").join("release").exists());
+    assert!(
+        skill.join("target").join("skill").is_dir(),
+        "the skill profile stays: {lineas:?}"
+    );
+    assert!(lineas.iter().any(|l| l.contains("huérfanos")), "{lineas:?}");
+    assert!(
+        lineas.iter().any(|l| l.contains("target de la skill")),
+        "{lineas:?}"
+    );
 }

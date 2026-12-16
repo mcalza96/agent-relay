@@ -529,6 +529,47 @@ pub fn soltar(cmd: &mut Command) -> io::Result<u32> {
     Ok(pid)
 }
 
+/// Free bytes available to the caller on the volume of `path` (`statvfs`
+/// on unix; `None` elsewhere or when the volume cannot be read).
+/// Fail-open: callers map `None` to infinity, so an unreadable disk never
+/// blocks or alarms. The single owner of the `statvfs` syscall: `fs.rs`
+/// and the disk notice read through here, never `nix::` directly.
+#[must_use]
+pub fn filesystem_free_bytes(path: &std::path::Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        nix::sys::statvfs::statvfs(path).ok().map(|v| {
+            u64::try_from((v.blocks_available() as u128).saturating_mul(v.fragment_size() as u128))
+                .unwrap_or(u64::MAX)
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Non-blocking reap of own child `pid` (`waitpid` with `WNOHANG` on unix;
+/// a no-op elsewhere). Best-effort: every error is ignored (a pid that was
+/// never our child, or one already reaped, is not evidence). The single
+/// owner of `waitpid`, so the sleep hold never names `nix::` directly.
+pub fn reap_child(pid: i32) {
+    #[cfg(unix)]
+    {
+        if pid > 0 {
+            let _ = nix::sys::wait::waitpid(
+                nix::unistd::Pid::from_raw(pid),
+                Some(nix::sys::wait::WaitPidFlag::WNOHANG),
+            );
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {

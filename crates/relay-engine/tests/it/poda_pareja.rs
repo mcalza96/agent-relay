@@ -661,6 +661,7 @@ fn proyecto_pausado_poda_finales_en_el_tick() -> Result<(), String> {
         avisos: &mut graba,
         relay_procesos: 0,
         relay_umbral: RELAY_PROCESOS_ALARMA,
+        sleep_hold: None,
         legacy: None,
         reconciliar: None,
         motor: None,
