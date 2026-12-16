@@ -98,6 +98,13 @@ pub fn entorno_git() -> std::process::Command {
 /// never queues for a slot (SKILL-SIN-RANURA).
 pub const SLOT_HELD: &str = "RELAY_SLOT_HELD";
 
+/// Head a skill build compiles (`firma::compile_in` sets it for the build's
+/// children). At runtime it marks a descendant of a skill publish: such a
+/// process (the cargo slot shim, a build script) never runs the skill
+/// freshness gate, which would publish again and wait forever on the build
+/// lock its own ancestor holds (PUERTA-DENTRO-DE-BUILD).
+pub const BUILD_HEAD: &str = "RELAY_BUILD_HEAD";
+
 /// Heavy-slot gate marker: the gate runner sets [`SLOT_GATE`] in the
 /// environment its phases inherit, so a heavy command shim
 /// (`relay recursos slot`) knows its caller is a gate and the slot queue

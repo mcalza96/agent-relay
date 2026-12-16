@@ -280,6 +280,62 @@ fn an_old_binary_without_build_head_is_recompiled() {
     );
 }
 
+/// `relay recursos slot build -- true` (the cargo shim) against a stale
+/// skill; `build_head` set as a skill build sets it for its children.
+fn shim(skill: &Path, casa: &Path, base: &Path, cwd: &Path, build_head: bool) -> Salida {
+    let mut cmd = Command::new(binario());
+    cmd.args(["recursos", "slot", "build", "--", "true"])
+        .current_dir(cwd)
+        .env("SCRUM_SKILL", skill)
+        .env("AGENT_RELAY_DIR", casa)
+        .env("HOME", base.join("home"))
+        .env(relay_core::entorno::SLOT_HELD, "skill");
+    for var in [
+        "SCRUM_GESTION",
+        "GESTION",
+        "SCRUM_TEST_REPO",
+        "AGENT_RELAY_BUZON",
+        "CLAUDE_CODE_SESSION_ID",
+        relay_core::entorno::BUILD_HEAD,
+    ] {
+        cmd.env_remove(var);
+    }
+    if build_head {
+        cmd.env(relay_core::entorno::BUILD_HEAD, "cualquiera");
+    }
+    let salida = cmd.output().unwrap();
+    (
+        salida.status.code().unwrap_or(1),
+        String::from_utf8_lossy(&salida.stdout).into_owned(),
+        String::from_utf8_lossy(&salida.stderr).into_owned(),
+    )
+}
+
+/// PUERTA-DENTRO-DE-BUILD: the cargo shim under a skill build never runs
+/// the freshness gate. Its ancestor holds the build lock while it publishes,
+/// so a second publish from the shim waited on that lock until the build
+/// timed out, and the installed skill never advanced.
+#[test]
+fn the_shim_inside_a_skill_build_skips_the_freshness_gate() {
+    let base = tempfile::tempdir().unwrap();
+    let skill = skill_clone(base.path());
+    let (project, _inbox, casa) = proyecto(base.path());
+    instalar_doble(&skill, "#!/bin/sh\necho viejo0000\n");
+    let candado = skill.join(".git/relay-bin-build.lock");
+    let (rc, stdout, stderr) = shim(&skill, &casa, base.path(), &project, true);
+    assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        !candado.exists(),
+        "inside a skill build the shim never reaches publish (build lock untouched)"
+    );
+    // Control: outside a build the same stale skill does go to publish.
+    let _ = shim(&skill, &casa, base.path(), &project, false);
+    assert!(
+        candado.exists(),
+        "outside a build the gate recompiles the stale skill"
+    );
+}
+
 /// Plugin version lock (BUZON-RELAY-NATIVO step 3): the marketplace only
 /// refreshes the installed cache when the version moves, so `hooks/`
 /// changes must land with a bump. Changing `hooks/` without touching

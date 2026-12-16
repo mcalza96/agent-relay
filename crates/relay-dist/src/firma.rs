@@ -200,7 +200,7 @@ pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathB
     // value still overrides any inherited one (fail closed: `--build-head`
     // prints nothing and the next freshness check recompiles).
     env.insert(
-        "RELAY_BUILD_HEAD".to_string(),
+        relay_core::entorno::BUILD_HEAD.to_string(),
         cabeza(skill).unwrap_or_default(),
     );
     // The shim under `cargo` sees a slot already held and runs straight
