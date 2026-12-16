@@ -884,7 +884,11 @@ pub fn prioridad(pid: u32) -> Option<i32> {
         // SAFETY: PRIO_PROCESS on a caller-supplied pid is a plain read;
         // the -1 error sentinel is told from a real -1 by errno.
         let valor = unsafe { libc::getpriority(libc::PRIO_PROCESS, pid) };
-        if valor == -1 && std::io::Error::last_os_error().raw_os_error().is_some_and(|e| e != 0) {
+        if valor == -1
+            && std::io::Error::last_os_error()
+                .raw_os_error()
+                .is_some_and(|e| e != 0)
+        {
             return None;
         }
         Some(valor)

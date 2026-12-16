@@ -190,7 +190,11 @@ fn the_launched_dev_starts_at_niceness_ten_and_children_inherit() {
         .map(|p| relay_core::proceso::prioridad(p.pid).unwrap_or(-99))
         .collect();
     let _ = Command::new("kill").arg(pid.to_string()).status();
-    assert_eq!(propio, Some(10), "the dev harness process runs at niceness 10");
+    assert_eq!(
+        propio,
+        Some(10),
+        "the dev harness process runs at niceness 10"
+    );
     assert!(
         hijos.iter().all(|nice| *nice == 10),
         "every later fork inherits niceness 10: {tabla:?}"

@@ -82,12 +82,7 @@ impl Sistema for SistemaReal {
         Some(
             tabla
                 .into_iter()
-                .map(|p| {
-                    (
-                        p.pid.to_string(),
-                        (i64::from(p.ppid), p.command_line()),
-                    )
-                })
+                .map(|p| (p.pid.to_string(), (i64::from(p.ppid), p.command_line())))
                 .collect(),
         )
     }
@@ -96,7 +91,9 @@ impl Sistema for SistemaReal {
             return None;
         }
         let pid = u32::try_from(pid).ok()?;
-        let fila = relay_core::proceso::listar()?.into_iter().find(|p| p.pid == pid)?;
+        let fila = relay_core::proceso::listar()?
+            .into_iter()
+            .find(|p| p.pid == pid)?;
         (fila.start_time > 0).then(|| fila.start_time.to_string())
     }
 }

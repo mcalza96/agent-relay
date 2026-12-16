@@ -793,7 +793,11 @@ mod tests_corridas {
         assert!(cache.vivas(&runner).is_some());
         assert!(cache.vivas(&runner).is_some());
         assert!(cache.vivas(&runner).is_some());
-        assert_eq!(llamadas.get(), 1, "tres lecturas en la ventana: un solo listar");
+        assert_eq!(
+            llamadas.get(),
+            1,
+            "tres lecturas en la ventana: un solo listar"
+        );
     }
 
     #[test]
