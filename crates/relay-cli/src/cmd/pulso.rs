@@ -574,7 +574,10 @@ impl Maquina {
         if gestion.as_os_str().is_empty() {
             return Self::default();
         }
-        let ruta = gestion.join(".sesiones").join("carga.jsonl");
+        let Ok(dir) = relay_config::rutas::sesiones_de(gestion) else {
+            return Self::default();
+        };
+        let ruta = dir.join("carga.jsonl");
         let Ok(bytes) = std::fs::read(&ruta) else {
             return Self::default();
         };
