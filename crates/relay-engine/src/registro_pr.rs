@@ -68,6 +68,46 @@ fn firma_json(f: (&str, &str, &str)) -> Value {
     json!({"buzon": f.0, "harness": f.1, "sesion": f.2})
 }
 
+/// A held per-pedido registration lock: the file lives in the inbox root
+/// and its lock dies with this process, so a crashed run never blocks the
+/// next one.
+#[derive(Debug)]
+pub struct PedidoLock {
+    _file: std::fs::File,
+}
+
+/// Takes the registration lock of `id` without waiting. Two `registrar-pr`
+/// of the same pedido never run together: the second one reports that the
+/// first is still in course and does no work. Different pedidos lock
+/// different files and proceed in parallel.
+pub fn pedido_lock(root: &Path, id: &str) -> Result<PedidoLock, String> {
+    use std::fs::TryLockError;
+    let safe: String = id
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let path = root.join(format!(".registrar-pr-{safe}.lock"));
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("registrar-pr: cannot lock {id} ({e})"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(PedidoLock { _file: file }),
+        Err(TryLockError::WouldBlock) => Err(format!(
+            "registrar-pr for {id} already in course: another registrar-pr holds the pedido lock"
+        )),
+        Err(TryLockError::Error(e)) => Err(format!("registrar-pr: cannot lock {id} ({e})")),
+    }
+}
+
 /// PR-UNICA-POR-CABEZA for a request PR (`open_pr.exigir_unica`).
 fn unica(r: &mut Registro<'_>, entry: &Value) -> Result<(), String> {
     let project = campo(entry, "project");
@@ -113,6 +153,10 @@ fn reemplazo_cuerpo(forja: &dyn GitHub, project: &Path, pr: u64) -> Result<Strin
 /// Phase 1; answers the receipt as phase 2 wrote it.
 pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
     let (root, id, pr) = (r.root, r.request_id, r.pr);
+    // One registration per pedido at a time: the guard lives until this
+    // returns, so the second of two concurrent runs exits here, before any
+    // work.
+    let _pedido_lock = pedido_lock(root, id)?;
     let entry = entrada(root, id, r.git)?;
     let linea = Some(campo(&entry, "linea")).filter(|l| !l.is_empty());
     if let (Some(l), false) = (linea, r.via_linea) {

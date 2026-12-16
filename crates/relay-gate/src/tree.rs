@@ -604,8 +604,13 @@ fn sweep_orphan_trees(project: &Path, git: &dyn Git) {
 
 /// Run `setup.phases` in a clean tree of `setup.tip` and retire it.
 ///
+/// `gate` marks a gate phase run: it holds one gate-priority slot for the
+/// whole run and exports the gate marker to its phases. Dev runs (the
+/// `registrar-pr` checks) pass `false`: they hold no slot and a heavy
+/// command under them waits as a dev, with no gate marker.
+///
 /// Errors are git or filesystem failures before running: nothing ran.
-pub fn run(setup: &Setup, git: &dyn Git) -> Result<Ran, Error> {
+pub fn run(setup: &Setup, git: &dyn Git, gate: bool) -> Result<Ran, Error> {
     sweep_orphan_trees(&setup.project, git);
     let base = temp_root();
     let tmpdir = base.join("tmp");
@@ -677,7 +682,7 @@ pub fn run(setup: &Setup, git: &dyn Git) -> Result<Ran, Error> {
                     .map(|p| from_tool(p, &tree, &setup.tool)),
             )
             .collect();
-        let run = run_phases(&phases, &tree, &env, &extra, &tmpdir, setup.timeout_s)?;
+        let run = run_phases(&phases, &tree, &env, &extra, &tmpdir, setup.timeout_s, gate)?;
         if run.code == 0 || setup.junit.iter().any(|j| tree.join(j).is_file()) {
             publish_state(&setup.project, &tree, &setup.state);
         }
@@ -708,7 +713,9 @@ pub fn run(setup: &Setup, git: &dyn Git) -> Result<Ran, Error> {
 /// Runs the phases in the project checkout itself, with no tree of `tip`: the
 /// legacy `scripts/verificar-commit.sh <sha>` gate of projects that declare no
 /// `gate`. The declared JUnit is read from the project root.
-pub fn in_place(setup: &Setup) -> Result<Ran, Error> {
+///
+/// `gate` marks a gate phase run (see [`run`]).
+pub fn in_place(setup: &Setup, gate: bool) -> Result<Ran, Error> {
     let base = temp_root();
     let tmpdir = base.join("tmp");
     std::fs::create_dir_all(&tmpdir).map_err(|e| io(&tmpdir, e))?;
@@ -721,6 +728,7 @@ pub fn in_place(setup: &Setup) -> Result<Ran, Error> {
         &extra,
         &tmpdir,
         setup.timeout_s,
+        gate,
     );
     let _ = std::fs::remove_dir_all(&base);
     let run = run?;
