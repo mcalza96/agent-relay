@@ -191,7 +191,26 @@ fn anotar_despertados(inbox: &Path, buzon: &str, sid: &str, ids: &[&str]) {
 /// one PM can switch model alone; else `po` for the PO mailbox and `pm`
 /// for the rest.
 fn modelo_del_rol(gestion: &Path, buzon: &str) -> Option<String> {
-    let cfg = relay_engine::wakeup_config::leer_para(Some(gestion)).ok()?;
+    modelo_del_rol_en(
+        gestion,
+        relay_core::entorno::agent_relay_dir().as_deref(),
+        buzon,
+    )
+}
+
+/// [`modelo_del_rol`] with the projects registry dir (`casa`) explicit.
+/// The roles live in the app checkout registered for `gestion`, the config
+/// the launcher reads; the gestion's own file declares no PM role, so
+/// reading only it never applied a role model and a PM stayed on a model
+/// the service had retired (PM-ejecutable, 2026-12-16). Without a
+/// registered app the gestion's file still answers.
+fn modelo_del_rol_en(gestion: &Path, casa: Option<&Path>, buzon: &str) -> Option<String> {
+    let app = casa
+        .and_then(|c| relay_config::rutas::repo_de_registro(gestion, c))
+        .map(std::path::PathBuf::from)
+        .filter(|r| r.is_dir());
+    let cfg =
+        relay_engine::wakeup_config::leer_para(Some(app.as_deref().unwrap_or(gestion))).ok()?;
     let general = if buzon == relay_config::po_de(&cfg) {
         "po"
     } else {
@@ -491,6 +510,45 @@ fn leer_log(inbox: &Path) -> String {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_role_model_comes_from_the_registered_app_checkout() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (gestion, app, casa) = (
+            dir.path().join("gestion"),
+            dir.path().join("app"),
+            dir.path().join("casa"),
+        );
+        for d in [&gestion, &app, &casa] {
+            std::fs::create_dir_all(d.join(".agent-relay")).expect("dir");
+        }
+        std::fs::write(
+            gestion.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"claude\"\n",
+        )
+        .expect("gestion");
+        std::fs::write(
+            app.join(".agent-relay/proyecto.toml"),
+            format!(
+                "[roles.pm]\nharness = \"{HARNESS}\"\nmodelo = \"p/general\"\n\
+                 [roles.pm-x]\nbuzon = \"PM-x\"\nharness = \"{HARNESS}\"\nmodelo = \"p/propio\"\n"
+            ),
+        )
+        .expect("app");
+        std::fs::write(
+            casa.join("proyectos.toml"),
+            format!(
+                "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+                app.display(),
+                gestion.display()
+            ),
+        )
+        .expect("registro");
+        let modelo = |buzon| modelo_del_rol_en(&gestion, Some(&casa), buzon);
+        assert_eq!(modelo("PM-x").as_deref(), Some("p/propio"));
+        assert_eq!(modelo("PM-y").as_deref(), Some("p/general"));
+        assert_eq!(modelo_del_rol_en(&gestion, None, "PM-y"), None);
+    }
 
     #[test]
     fn a_paused_inbox_wakes_only_its_owner() {
