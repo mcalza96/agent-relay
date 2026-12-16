@@ -318,7 +318,7 @@ fn read_state(gestion: &Path, store: &Option<Opencode>) -> State {
                 .count() as u64
         })
         .unwrap_or(0);
-    let waiting_prs = relay_request::recibos::leer_recibos(&inbox)
+    let waiting_prs = relay_log::receipts_at(&inbox)
         .values()
         .filter(|d| {
             d.get("pr").is_some_and(Value::is_u64)

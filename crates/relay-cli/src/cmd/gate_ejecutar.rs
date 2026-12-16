@@ -696,7 +696,7 @@ fn blame_id(fila: &Entrada, root: &Path, pr: u64) -> String {
         }
         if origen.get("linea").and_then(Value::as_str).is_some() {
             let pedidos = relay_request::recibos::pedidos_de_pr(root, pr);
-            let todos = relay_request::recibos::leer_recibos(root);
+            let todos = relay_log::receipts_at(root);
             let linea = linea_origen(fila).unwrap_or_default();
             if let Some(id) = pedidos.into_iter().find(|id| {
                 todos

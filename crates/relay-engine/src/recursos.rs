@@ -1349,7 +1349,7 @@ pub fn reconcile_terminal_con_tope(
     ahora: f64,
     tope: usize,
 ) -> PruneOutcome {
-    let Ok(recibos) = receipts_by_id_legible(root) else {
+    let Ok(recibos) = relay_log::receipts_at_strict(root) else {
         return PruneOutcome::default();
     };
     let mut salida = PruneOutcome::default();
@@ -1581,7 +1581,7 @@ pub fn sweep_orphans_con_tope(
     let Ok(rd) = std::fs::read_dir(&raiz) else {
         return PruneOutcome::default();
     };
-    let Ok(receipts) = receipts_by_id_legible(root) else {
+    let Ok(receipts) = relay_log::receipts_at_strict(root) else {
         return PruneOutcome::default();
     };
     let mut dirs: Vec<PathBuf> = rd
@@ -1999,7 +1999,7 @@ fn live_ids_of(projects: &[(PathBuf, PathBuf)]) -> Option<std::collections::Hash
     let mut live_ids = std::collections::HashSet::new();
     for (_, gestion) in projects {
         let root = relay_config::raiz_inbox(Path::new(gestion));
-        let Ok(receipts) = receipts_by_id_legible(&root) else {
+        let Ok(receipts) = relay_log::receipts_at_strict(&root) else {
             return None;
         };
         for (id, receipt) in &receipts {
@@ -2077,19 +2077,6 @@ pub fn relieve_disk(
         ));
     }
     lines
-}
-
-/// Receipts by request id for the sweep.
-#[must_use]
-pub fn receipts_by_id(root: &Path) -> BTreeMap<String, Value> {
-    crate::receipt_base::todos(root)
-}
-
-/// Receipts by request id, failing when they cannot be read: the sweep
-/// and the terminal reconcile act on absence, so an unreadable event
-/// base must stop them instead of answering an empty map.
-pub fn receipts_by_id_legible(root: &Path) -> Result<BTreeMap<String, Value>, String> {
-    crate::receipt_base::todos_legible(root)
 }
 
 /// Status of one request receipt, if it has one.

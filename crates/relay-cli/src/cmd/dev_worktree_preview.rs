@@ -7,7 +7,6 @@ use crate::args::{flag, flag_present, posicional};
 use relay_engine::registro_preview::registrar_sin_preview;
 use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
-use relay_request::recibos::leer_recibos;
 use serde_json::Value;
 use std::path::Path;
 
@@ -23,7 +22,7 @@ fn integrada(d: &Value) -> bool {
 
 /// Live requests of line `nombre` already integrated into it.
 pub fn pedidos_de_linea(root: &Path, nombre: &str) -> Vec<String> {
-    leer_recibos(root)
+    relay_log::receipts_at(root)
         .into_iter()
         .filter(|(_, d)| {
             d.get("linea").and_then(Value::as_str) == Some(nombre)

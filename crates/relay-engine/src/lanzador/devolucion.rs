@@ -76,7 +76,7 @@ fn corte_integrado(root: &Path, ticket: &str) -> Option<(String, String)> {
             corte = Some(clave);
         }
     };
-    let todos = crate::receipt_base::todos(root);
+    let todos = relay_log::receipts_at(root);
     for (id, doc) in &todos {
         if doc.get("ticket").and_then(Value::as_str) != Some(ticket) {
             continue;
@@ -122,7 +122,7 @@ pub fn previas(root: &Path, ticket: &str, excluir: Option<&str>) -> Vec<Devoluci
     }
     let mut salida: Vec<(String, String, Devolucion)> = Vec::new();
     let corte = corte_integrado(root, ticket);
-    for (id, doc) in crate::receipt_base::todos(root) {
+    for (id, doc) in relay_log::receipts_at(root) {
         if excluir == Some(id.as_str()) {
             continue;
         }

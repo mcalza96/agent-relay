@@ -109,7 +109,7 @@ pub fn pedido_lock(root: &Path, id: &str) -> Result<PedidoLock, String> {
 fn unica(r: &mut Registro<'_>, entry: &Value) -> Result<(), String> {
     let project = texto(entry, "project");
     let (_, pulls) = relay_git::abiertas(&*r.forja, project).map_err(|e| e.to_string())?;
-    let recibos: Vec<(String, Value)> = crate::receipt_base::con_ruta(r.root)
+    let recibos: Vec<(String, Value)> = relay_log::receipts_with_path_at(r.root)
         .into_iter()
         .map(|(id, _, d)| (id, d))
         .collect();

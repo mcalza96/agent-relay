@@ -536,7 +536,7 @@ pub fn pasar_en(
     memoria: &mut MemoriaFallos,
     alcance: Option<&crate::novedades::Alcance>,
 ) -> SalidaPaso {
-    let recibos: Vec<(String, Value)> = crate::receipt_base::con_ruta(inbox)
+    let recibos: Vec<(String, Value)> = relay_log::receipts_with_path_at(inbox)
         .into_iter()
         .filter(|(id, _, datos)| alcance.is_none_or(|a| a.incluye(id, datos)))
         .map(|(id, ruta, mut datos)| {

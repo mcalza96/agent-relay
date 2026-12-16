@@ -12,7 +12,7 @@ use super::diffs::Diffs;
 use super::lineas::leer_lineas;
 use super::lineas::{buzones_gestionados, leer_sesiones};
 use super::recibos::{
-    estados_cola, leer_recibos, leer_registro, pedido_para_ticket, pedidos_vivos, prs_mergeadas,
+    estados_cola, leer_registro, pedido_para_ticket, pedidos_vivos, prs_mergeadas,
     recibos_por_ticket,
 };
 use super::rutas::repo_registrado;
@@ -82,7 +82,7 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     }
     let (archivados, _) = tickets_de_status(gestion);
     cerrados.extend(archivados);
-    let recibos = leer_recibos(&root);
+    let recibos = relay_log::receipts_at(&root);
     for (ticket, datos) in recibos_por_ticket(&recibos) {
         if datos.get("status").and_then(|s| s.as_str()) == Some("closed") {
             cerrados.insert(ticket);
@@ -233,7 +233,7 @@ fn entregas_ids<'a>(
         .filter(|(pid, d)| {
             !es_sin_entrega(d.get("status").and_then(|v| v.as_str()).unwrap_or(""))
                 && (d.get("ticket").and_then(|v| v.as_str()) == Some(ticket)
-                    || relay_rules::trailer::ticket_de_pedido(pid).as_deref() == Some(ticket))
+                    || relay_core::ticket_id::ticket_de_pedido(pid).as_deref() == Some(ticket))
         })
         .map(|(pid, _)| pid.as_str())
         .collect()
@@ -334,7 +334,7 @@ pub fn cerrados_oportunidades(
         .collect();
     if let Some(root) = root {
         let lineas_leidas = leer_lineas(root, &super::diffs::CacheDiffs::persistente(root));
-        let recibos = leer_recibos(root);
+        let recibos = relay_log::receipts_at(root);
         for nombre in lineas {
             let activa = lineas_leidas
                 .iter()
