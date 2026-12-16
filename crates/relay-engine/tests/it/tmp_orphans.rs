@@ -15,18 +15,15 @@ fn now() -> f64 {
         .as_secs_f64()
 }
 
-fn lsof_available() -> bool {
-    Command::new("lsof")
-        .arg("-v")
-        .output()
-        .is_ok_and(|o| o.status.success())
+fn snapshot_available() -> bool {
+    relay_core::proceso::listar().is_some()
 }
 
-fn require_lsof() -> bool {
-    if lsof_available() {
+fn require_snapshot() -> bool {
+    if snapshot_available() {
         true
     } else {
-        eprintln!("skip: no lsof, the holder probe fails closed");
+        eprintln!("skip: no process snapshot, the holder probe fails closed");
         false
     }
 }
@@ -77,7 +74,7 @@ fn age(dir: &Path) {
 /// An old tagged dir with no holder goes, with path and size in the line.
 #[test]
 fn old_tagged_dir_without_holder_goes() {
-    if !require_lsof() {
+    if !require_snapshot() {
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -94,7 +91,7 @@ fn old_tagged_dir_without_holder_goes() {
 /// A tag in a direct child counts as a build dir and goes when old.
 #[test]
 fn nested_tag_in_direct_child_goes_when_old() {
-    if !require_lsof() {
+    if !require_snapshot() {
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -124,7 +121,7 @@ fn tagged_dir_with_a_holder_stays() {
 /// A fresh tagged dir stays, even with nothing holding it.
 #[test]
 fn fresh_tagged_dir_stays() {
-    if !require_lsof() {
+    if !require_snapshot() {
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -137,7 +134,7 @@ fn fresh_tagged_dir_stays() {
 /// An old dir without the marker stays: the rule never matches on names.
 #[test]
 fn untagged_dir_stays() {
-    if !require_lsof() {
+    if !require_snapshot() {
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -153,7 +150,7 @@ fn untagged_dir_stays() {
 /// An old tagged dir whose name carries a live request id stays.
 #[test]
 fn dir_carrying_a_live_request_id_stays() {
-    if !require_lsof() {
+    if !require_snapshot() {
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -168,7 +165,7 @@ fn dir_carrying_a_live_request_id_stays() {
 /// trees, `agent-relay-*` files and the gate python scratch dirs.
 #[test]
 fn flow_owned_names_stay() {
-    if !require_lsof() {
+    if !require_snapshot() {
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -186,7 +183,7 @@ fn flow_owned_names_stay() {
 /// from here (their parent is judged, never the grandchild).
 #[test]
 fn nested_build_dirs_are_not_swept_directly() {
-    if !require_lsof() {
+    if !require_snapshot() {
         return;
     }
     let root = tempfile::tempdir().unwrap();

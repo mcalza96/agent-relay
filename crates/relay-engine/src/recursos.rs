@@ -13,7 +13,6 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use relay_git::arbol::Git;
@@ -373,7 +372,7 @@ pub fn recent_commit(
 
 /// Whether any live process outside this process's own chain runs
 /// `entregar` for `id` (VIGIA-SIN-FALSO-CAIDO): the dev's delivery is in
-/// flight, even when its harness session reads dead. Best-effort `ps`
+/// flight, even when its harness session reads dead. Best-effort snapshot
 /// scan, like the target-dir guard below: a missed process only fails to
 /// add this protection, it never sweeps anything by itself.
 #[must_use]
@@ -381,26 +380,15 @@ pub fn delivery_in_flight(id: &str) -> bool {
     if id.is_empty() {
         return false;
     }
-    let chain = own_chain();
-    let Some(dump) = run("ps", &["-ax", "-o", "pid=,command="]) else {
+    let Some(tabla) = relay_core::proceso::listar() else {
         return false;
     };
-    for linea in dump.lines() {
-        let mut partes = linea.splitn(2, char::is_whitespace);
-        let (Some(pid_txt), Some(mando)) = (partes.next(), partes.next()) else {
-            continue;
-        };
-        let Ok(pid) = pid_txt.trim().parse::<u32>() else {
-            continue;
-        };
-        if chain.contains(&pid) {
-            continue;
-        }
-        if mando.contains("entregar") && mando.contains(id) {
-            return true;
-        }
-    }
-    false
+    let chain = relay_core::proceso::ancestros(&tabla, std::process::id());
+    tabla.iter().any(|p| {
+        !chain.contains(&p.pid)
+            && p.command_line().contains("entregar")
+            && p.command_line().contains(id)
+    })
 }
 
 /// Whether anything under `dir` was written within `ventana_s`
@@ -417,49 +405,24 @@ pub fn recently_modified(dir: &Path, ventana_s: f64, ahora: f64) -> bool {
     nuevo > 0.0 && ahora - nuevo <= ventana_s
 }
 
-fn run(cmd: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(cmd).args(args).output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+/// Pids of this process and its ancestors in `tabla`: never signalled.
+fn own_chain(tabla: &[relay_core::proceso::ProcesoInfo]) -> Vec<u32> {
+    relay_core::proceso::ancestros(tabla, std::process::id())
 }
 
-/// Pids of this process and its ancestors: never signalled.
-fn own_chain() -> Vec<u32> {
-    let mut chain = vec![std::process::id()];
-    while let Some(ppid) = run(
-        "ps",
-        &["-o", "ppid=", "-p", &chain[chain.len() - 1].to_string()],
-    )
-    .and_then(|s| s.trim().parse::<u32>().ok())
-    .filter(|p| *p > 1 && !chain.contains(p))
-    {
-        chain.push(ppid);
-    }
-    chain
-}
-
-/// Pids with their cwd under `dir`, or `None` when the `lsof` probe itself
-/// fails (the caller keeps the dir: an unrunnable probe never frees).
+/// Pids with their cwd under `dir`, or `None` when the snapshot itself
+/// cannot be read (the caller keeps the dir: an unrunnable probe never
+/// frees). A process whose cwd the platform does not expose reads as
+/// nowhere, like the old probe missing it.
 fn live_pids_bajo(dir: &Path) -> Option<Vec<u32>> {
     let top = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    let chain = own_chain();
-    let mut pid = 0u32;
-    let mut rows: Vec<(u32, PathBuf)> = Vec::new();
-    let salida = run("lsof", relay_avisos::limpieza::LSOF_CWD)?;
-    for line in salida.lines() {
-        match (line.strip_prefix('p'), line.strip_prefix('n')) {
-            (Some(id), _) => pid = id.parse().unwrap_or(0),
-            (_, Some(cwd)) if pid != 0 && !chain.contains(&pid) => {
-                let path = PathBuf::from(cwd);
-                if path.starts_with(&top) {
-                    rows.push((pid, path));
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut pids: Vec<u32> = rows.into_iter().map(|(p, _)| p).collect();
+    let tabla = relay_core::proceso::listar()?;
+    let chain = own_chain(&tabla);
+    let mut pids: Vec<u32> = tabla
+        .iter()
+        .filter(|p| !chain.contains(&p.pid) && p.cwd.starts_with(&top))
+        .map(|p| p.pid)
+        .collect();
     pids.sort_unstable();
     pids.dedup();
     Some(pids)
@@ -485,75 +448,36 @@ fn mismo_directorio(dir: &Path, valor: &str) -> bool {
 
 /// Whether any live process outside this process's own chain carries
 /// `CARGO_TARGET_DIR` naming `dir` (the shared build cache is being
-/// written right now). Best-effort by platform: `/proc/<pid>/environ` on
-/// Linux, one `ps -axew` dump elsewhere (macOS shows the environment
-/// there only for some processes — a miss never deletes anything by
-/// itself, it only fails to add this protection; the slot-holder check
-/// in `cupo_maquina` is the primary guard). Any probe failure reads as
-/// "not found" for this guard alone.
+/// written right now). Best-effort by platform: the environment comes
+/// from the snapshot where the platform exposes it (Linux reads
+/// `/proc/<pid>/environ` inside `sysinfo`; macOS exposes no foreign
+/// environ — a miss never deletes anything by itself, it only fails to
+/// add this protection; the slot-holder check in `cupo_maquina` is the
+/// primary guard). Any probe failure reads as "not found" for this
+/// guard alone.
 #[must_use]
 pub fn proceso_usa_cargo_target_dir(dir: &Path) -> bool {
-    let chain = own_chain();
-    // Linux: the environment is a plain file per process.
-    if Path::new("/proc").is_dir() {
-        if let Ok(rd) = std::fs::read_dir("/proc") {
-            for entry in rd.flatten() {
-                let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
-                    continue;
-                };
-                if chain.contains(&pid) {
-                    continue;
-                }
-                let Ok(env_bytes) = std::fs::read(entry.path().join("environ")) else {
-                    continue;
-                };
-                for par in env_bytes.split(|b| *b == 0) {
-                    let Ok(par) = std::str::from_utf8(par) else {
-                        continue;
-                    };
-                    if let Some(valor) = par.strip_prefix("CARGO_TARGET_DIR=") {
-                        if mismo_directorio(dir, valor) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        return false;
-    }
-    // Elsewhere: one wide `ps` dump carries `pid`, command and (where the
-    // platform allows it) the environment after the command.
-    let Some(dump) = run("ps", &["-axew", "-o", "pid=,command="]) else {
+    let Some(tabla) = relay_core::proceso::listar() else {
         return false;
     };
-    for linea in dump.lines() {
-        let mut partes = linea.splitn(2, char::is_whitespace);
-        let Some(pid_txt) = partes.next() else {
-            continue;
-        };
-        let Ok(pid) = pid_txt.trim().parse::<u32>() else {
-            continue;
-        };
-        if chain.contains(&pid) {
-            continue;
-        }
-        for token in linea.split_whitespace() {
-            if let Some(valor) = token
-                .strip_prefix("CARGO_TARGET_DIR=")
-                .map(|v| v.trim_end_matches(';'))
-            {
-                if mismo_directorio(dir, valor) {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+    let chain = own_chain(&tabla);
+    tabla
+        .iter()
+        .filter(|p| !chain.contains(&p.pid))
+        .flat_map(|p| &p.environ)
+        .filter_map(|par| par.strip_prefix("CARGO_TARGET_DIR="))
+        .any(|valor| mismo_directorio(dir, valor.trim_end_matches(';')))
 }
 
 fn signal(pid: u32, kill: bool) {
-    let flag = if kill { "-KILL" } else { "-TERM" };
-    let _ = Command::new("kill").args([flag, &pid.to_string()]).output();
+    let Ok(pid) = i32::try_from(pid) else {
+        return;
+    };
+    if kill {
+        relay_core::proceso::senal_dura(pid);
+    } else {
+        relay_core::proceso::senal_suave(pid);
+    }
 }
 
 /// Ends processes with their cwd under `dir` (SIGTERM, short grace, then
@@ -1778,48 +1702,19 @@ fn newest_shallow(dir: &Path) -> f64 {
     newest
 }
 
-/// Pids with a file open under `dir` (`lsof +D` scoped to the dir), or
-/// `None` when the probe itself cannot run, so the caller keeps the dir
-/// (fail closed). This process's own chain never counts.
-///
-/// `+D` must lead the options, and its exit status is useless (this lsof
-/// answers 1 with correct output in hand): success is "it ran", failure is
-/// "it complained on stderr".
-fn open_pids_under(dir: &Path) -> Option<Vec<u32>> {
-    let out = Command::new("lsof")
-        .args(["+D", &dir.to_string_lossy(), "-b", "-w", "-Fpn"])
-        .output()
-        .ok()?;
-    if !String::from_utf8_lossy(&out.stderr).trim().is_empty() {
-        return None;
-    }
-    let chain = own_chain();
-    let mut pid = 0u32;
-    let mut pids = Vec::new();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        match (line.strip_prefix('p'), line.strip_prefix('n')) {
-            (Some(id), _) => pid = id.parse().unwrap_or(0),
-            (_, Some(_)) if pid != 0 && !chain.contains(&pid) => pids.push(pid),
-            _ => {}
-        }
-    }
-    pids.sort_unstable();
-    pids.dedup();
-    Some(pids)
-}
-
-/// Whether a process holds `dir`: its cwd sits under it, it has a file
-/// open under it, or it names the dir as its live `CARGO_TARGET_DIR` (a
-/// build writing there right now). Any unrunnable probe reads as held
-/// (fail closed).
+/// Whether a process holds `dir`: its cwd sits under it or it names the
+/// dir as its live `CARGO_TARGET_DIR` (a build writing there right now).
+/// The snapshot probe failing reads as held (fail closed). The open-files
+/// probe (`pids_con_archivos_bajo`) answers `None` on every platform —
+/// `sysinfo` has no open-file paths — and this caller proceeds without
+/// that datum, on the cwd and environment probes alone.
 fn tmp_dir_held(dir: &Path) -> bool {
     match live_pids_bajo(dir) {
         None => return true,
         Some(pids) if !pids.is_empty() => return true,
         _ => {}
     }
-    match open_pids_under(dir) {
-        None => return true,
+    match relay_core::proceso::pids_con_archivos_bajo(dir) {
         Some(pids) if !pids.is_empty() => return true,
         _ => {}
     }
