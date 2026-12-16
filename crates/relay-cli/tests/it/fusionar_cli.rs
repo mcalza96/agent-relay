@@ -66,9 +66,8 @@ if [ "$1" = "api" ]; then
   exit 0
 fi
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
-  if [ "$(cat "$GH_DIR/state")" = "OPEN" ]; then
-    printf '{"state":"OPEN","mergeCommit":null}'
-  elif [ -n "$(cat "$GH_DIR/head_$3" 2>/dev/null)" ] && git --git-dir="$GH_DIR/../origin.git" merge-base --is-ancestor "$(cat "$GH_DIR/head_$3")" main 2>/dev/null; then
+  cabeza=$(cat "$GH_DIR/head_$3" 2>/dev/null)
+  if [ "$(cat "$GH_DIR/state")" != "OPEN" ] && [ -n "$cabeza" ] && git --git-dir="$GH_DIR/../origin.git" log --merges --format=%P main 2>/dev/null | awk -v h="$cabeza" 'NF>1 && $2==h {f=1} END{exit !f}'; then
     printf '{"state":"MERGED","mergeCommit":null}'
   else
     printf '{"state":"OPEN","mergeCommit":null}'
