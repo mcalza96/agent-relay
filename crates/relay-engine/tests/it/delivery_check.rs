@@ -400,9 +400,11 @@ fn quick_runs_the_declared_tree_tests_and_rejects_their_red() {
     )
     .unwrap();
     // A one-file project whose only test is red: the declared tree test.
+    // `[workspace]` stops cargo from climbing to a parent manifest (e.g. a
+    // stray /private/tmp/Cargo.toml on the machine): the fixture is hermetic.
     std::fs::write(
         app.join("Cargo.toml"),
-        "[package]\nname = \"mini\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        "[package]\nname = \"mini\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
     )
     .unwrap();
     std::fs::create_dir_all(app.join("src")).unwrap();
