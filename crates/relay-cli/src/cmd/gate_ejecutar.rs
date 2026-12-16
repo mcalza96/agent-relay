@@ -668,13 +668,13 @@ fn veredicto_tipado(root: &Path, pr: u64, head: &str, verde: bool) -> usize {
 
 /// Close after the push: the line or the request, natively.
 fn cerrar_merge(fila: &Entrada, root: &Path, pr: u64, fusion: &str) -> Result<String, String> {
-    use crate::dev_worktree_tras_merge::Merge;
+    use relay_engine::tras_merge::Merge;
     let id = blame_id(fila, root, pr);
     let candados = texto(fila, "origen_candados").or_else(|| texto(fila, "candados_ok"));
     let cierre = Merge::nuevo(&id, pr, fusion, candados.as_deref());
     if let Some(linea) = linea_origen(fila) {
         let head = fila.head.clone().filter(|h| !h.is_empty());
-        return crate::dev_worktree_tras_merge::cerrar_tras_merge_linea(
+        return relay_engine::tras_merge::cerrar_tras_merge_linea(
             root,
             &linea,
             &cierre,
@@ -682,7 +682,7 @@ fn cerrar_merge(fila: &Entrada, root: &Path, pr: u64, fusion: &str) -> Result<St
         )
         .map(constancia);
     }
-    crate::dev_worktree_tras_merge::cerrar_tras_merge(root, &cierre).map(constancia)
+    relay_engine::tras_merge::cerrar_tras_merge(root, &cierre).map(constancia)
 }
 
 /// The request the push closes: the origin's request, else the line's first.

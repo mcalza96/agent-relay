@@ -7,10 +7,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::cierre_main::sincronizar;
+use crate::proyeccion::recibos::{devs_procesados, leer_registro, vivos_por_linea};
+use crate::sesion_dev::{harness_propio, lector};
 use relay_core::json::texto;
-use relay_engine::cierre_main::sincronizar;
-use relay_engine::proyeccion::recibos::{devs_procesados, leer_registro, vivos_por_linea};
-use relay_engine::sesion_dev::{harness_propio, lector};
 use relay_git::arbol::GitCli;
 use relay_harness::sesion::Estado;
 use relay_request::lineas_cierre::{decidir_cierre, verificar_integrada};
@@ -101,7 +101,7 @@ pub fn cerrar_linea(
         .flatten()
         .filter_map(Value::as_str)
     {
-        let hecho = crate::dev_worktree_cerrar::cerrar(root, pid, &sha, false)?;
+        let hecho = crate::cierre::cerrar(root, pid, &sha, false)?;
         cerrados.push(hecho.get("id").cloned().unwrap_or_else(|| json!(pid)));
     }
     let (quedan, vivos_tras) = (lista("quedan"), lista("vivos"));
