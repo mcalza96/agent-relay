@@ -6,6 +6,7 @@
 //! still the photo that was observed.
 
 use crate::lanzamiento;
+use relay_core::json::texto_opt;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
 use relay_git::github::pulls;
@@ -14,10 +15,6 @@ use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::register_pr::validacion::{validar_registro, Observada};
 use serde_json::{json, Map, Value};
 use std::path::Path;
-
-fn texto<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
-    v.get(k).and_then(Value::as_str)
-}
 
 /// `rev-parse <sha>^{commit}` of a 7–40 hex sha.
 pub fn commit(git: &dyn Git, project: &Path, valor: &str) -> Result<String, String> {
@@ -95,7 +92,7 @@ pub fn observar(
     if identidad_contradice(entry, data) {
         return Err("la entrega no corresponde al lanzamiento".into());
     }
-    let project = Path::new(texto(entry, "project").unwrap_or_default());
+    let project = Path::new(texto_opt(entry, "project").unwrap_or_default());
     let repo = project.to_string_lossy();
     let ver = |n: u64| pulls::identidad(forja, &repo, n, false).map_err(|e| e.to_string());
     let pr_dato = data.get("pr").and_then(Value::as_u64);
@@ -115,15 +112,15 @@ pub fn observar(
     }
     git.correr(project, &["check-ref-format", "--branch", &observada.rama])
         .map_err(|e| e.to_string())?;
-    let estado = texto(data, "status").unwrap_or_default();
+    let estado = texto_opt(data, "status").unwrap_or_default();
     let contiene = if estado == "delivered"
         && data
             .get("reubicando")
             .is_none_or(|r| r.is_null() || r == &json!(false))
     {
         let head = commit(git, project, observada.head.as_str())?;
-        let tip = texto(data, "commit").unwrap_or_default();
-        let base = texto(entry, "base").unwrap_or_default();
+        let tip = texto_opt(data, "commit").unwrap_or_default();
+        let base = texto_opt(entry, "base").unwrap_or_default();
         Some(integrado(git, project, base, &head, tip)?)
     } else {
         None
@@ -147,7 +144,7 @@ pub fn observar(
         None,
         data.get("reubicando")
             .is_some_and(|r| !r.is_null() && r != &json!(false)),
-        texto(data, "pr_repo"),
+        texto_opt(data, "pr_repo"),
         &Observada {
             numero: pr,
             repo: observada.repo.clone(),
@@ -159,8 +156,8 @@ pub fn observar(
         mismo_head,
         contiene,
         mergeada,
-        texto(entry, "id").unwrap_or_default(),
-        texto(entry, "linea"),
+        texto_opt(entry, "id").unwrap_or_default(),
+        texto_opt(entry, "linea"),
     )?;
     let mut fuera = Map::new();
     fuera.insert("pr".into(), json!(pr));

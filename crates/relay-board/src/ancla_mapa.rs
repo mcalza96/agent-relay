@@ -150,8 +150,7 @@ pub fn mapa_lineas(ent: &dyn Entorno, raiz: &Path, foco: &Path) -> Result<String
     }
     {
         let inbox = gd.join("inbox");
-        let registros =
-            relay_log::lineas_todas(relay_log::lineas::connection_for(&inbox).as_ref(), &inbox);
+        let registros = relay_log::lineas_todas(relay_log::connection_for(&inbox).as_ref(), &inbox);
         for d in &registros {
             let abierto = d.get("status").and_then(|v| v.as_str()) == Some("open");
             let pr = d

@@ -2,7 +2,8 @@ use std::cell::RefCell;
 
 use serde_json::{json, Value};
 
-use crate::avanzar::{texto, Contexto, Falla, Regla, FINAL};
+use crate::avanzar::{Contexto, Falla, Regla, FINAL};
+use relay_core::json::texto_lleno;
 
 use super::{verdadero, Mundo};
 
@@ -29,18 +30,20 @@ impl Regla for Integrar<'_> {
         entry: &Value,
         datos: &mut Value,
     ) -> Result<bool, Falla> {
-        let Some(nombre) = texto(entry, "linea") else {
+        let Some(nombre) = texto_lleno(entry, "linea") else {
             return Ok(false);
         };
-        if texto(datos, "status") != Some("delivered") || verdadero(datos, "linea_integrada") {
+        if texto_lleno(datos, "status") != Some("delivered") || verdadero(datos, "linea_integrada")
+        {
             return Ok(false);
         }
         // Without a record there is nothing to check: `integrate` says the line is gone.
         if let Some(ln) = self.mundo.borrow().linea(nombre) {
             let viva = !matches!(
-                relay_log::consultas::normalizar(texto(&ln, "status").unwrap_or("")),
+                relay_log::consultas::normalizar(texto_lleno(&ln, "status").unwrap_or("")),
                 "closed" | "discarded"
-            ) && texto(&ln, "directory").is_some_and(|d| self.mundo.borrow().existe(d));
+            ) && texto_lleno(&ln, "directory")
+                .is_some_and(|d| self.mundo.borrow().existe(d));
             if !viva {
                 return Ok(false);
             }
@@ -59,7 +62,7 @@ impl Regla for Integrar<'_> {
         _entry: &Value,
         datos: &mut Value,
     ) -> Result<(), Falla> {
-        let id = texto(datos, "id").unwrap_or("").to_string();
+        let id = texto_lleno(datos, "id").unwrap_or("").to_string();
         let inbox = ctx.inbox.display().to_string();
         match self
             .mundo
@@ -70,7 +73,7 @@ impl Regla for Integrar<'_> {
             Err(Falla::Error(motivo)) if PASAJERAS.iter().any(|p| motivo.contains(p)) => {
                 Err(Falla::Espera {
                     tipo: "linea".into(),
-                    de: json!(texto(datos, "linea")),
+                    de: json!(texto_lleno(datos, "linea")),
                     motivo,
                 })
             }

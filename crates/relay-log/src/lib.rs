@@ -116,3 +116,11 @@ pub enum Error {
         motivo: String,
     },
 }
+
+/// The event store of the gestion or inbox at `root`, when it exists: the
+/// one opener every root-keyed reader shares.
+#[must_use]
+pub fn connection_for(root: &std::path::Path) -> Option<rusqlite::Connection> {
+    let inbox = relay_core::inbox::resolve_inbox(root);
+    connect_if_present(&ruta_db(&inbox))
+}

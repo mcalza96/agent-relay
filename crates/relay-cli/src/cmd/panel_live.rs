@@ -77,7 +77,7 @@ const GATE_KEEP: &[&str] = &[
 /// pruning (PANEL-LIVIANO: re-reading the window every refresh was the
 /// panel's top CPU cost).
 fn gate_events(gestion: &Path, floor: f64, cache: &mut GateCache) -> (Vec<Value>, Value) {
-    let absent = relay_log::gate::connection_for(gestion).is_none();
+    let absent = relay_log::connection_for(gestion).is_none();
     // The window and the dropped per-test list are applied in SQL: the
     // `YYYY-MM-DDTHH:MM:SS` prefix of the floor sorts before any stamp of
     // that second, so no row at the floor is lost.

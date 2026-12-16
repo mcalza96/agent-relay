@@ -6,6 +6,7 @@
 //! harness answer) and gets one of [`Estado`]. Reading those sources lives
 //! with the caller.
 
+use relay_core::json::texto_lleno;
 use serde_json::Value;
 
 /// One state of the request machine (`store.ESTADOS`).
@@ -87,10 +88,6 @@ pub struct Observado<'a> {
     pub nacio_muerta: &'a dyn Fn() -> bool,
 }
 
-fn texto<'v>(v: &'v Value, k: &str) -> Option<&'v str> {
-    v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
-}
-
 fn sin_entrega(status: &str) -> Option<Estado> {
     match relay_log::consultas::normalizar(status) {
         "superseded" => Some(Estado::Superseded),
@@ -104,11 +101,11 @@ fn sin_entrega(status: &str) -> Option<Estado> {
 /// or `{id}`). `observed` is false when the harness could not answer, which
 /// makes the life [`Vida::Desconocido`].
 pub fn estado(entry: &Value, o: &Observado) -> (Estado, bool) {
-    let pid = texto(entry, "id");
-    let sid = texto(entry, "session");
-    let mut sit = texto(entry, "status").unwrap_or("").to_string();
+    let pid = texto_lleno(entry, "id");
+    let sid = texto_lleno(entry, "session");
+    let mut sit = texto_lleno(entry, "status").unwrap_or("").to_string();
     if let Some(d) = o.recibo {
-        let st = texto(d, "status").unwrap_or("");
+        let st = texto_lleno(d, "status").unwrap_or("");
         // `lanzado` with a session does not say whether the dev lives: the harness does.
         if !(sid.is_some() && st == "lanzado") {
             return (de_recibo(d, st, o), true);
