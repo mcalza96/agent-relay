@@ -22,7 +22,6 @@
 //! harness and its `opencode run` tree is terminated, then the discard runs.
 
 use crate::args::flag;
-use crate::dev_worktree_integrar::{bloqueo_revert, exigir_idle, harness_propio};
 use crate::dev_worktree_integrar_pr::sigue_abierta;
 use relay_core::json::texto;
 use relay_engine::cierre_git::marker_coincide;
@@ -31,6 +30,7 @@ use relay_engine::consumidor::ahora_iso;
 use relay_engine::delivery::{live_entry, resolve};
 use relay_engine::lanzamiento::entrada;
 use relay_engine::proyeccion::recibos::vivos_por_linea;
+use relay_engine::sesion_dev::{bloqueo_revert, exigir_idle, harness_propio};
 use relay_engine::stuck::{self, DISCARDED_STATUS};
 use relay_git::arbol::{Git, GitCli};
 use relay_request::integrar_reglas::IDENTIDAD;
