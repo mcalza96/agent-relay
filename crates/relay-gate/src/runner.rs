@@ -95,9 +95,7 @@ pub fn revisar_head(
     })
 }
 
-/// Support files are the package, not tests: `__init__`/conftest stems.
-/// The single rule lives in `relay_rules::red`; this path re-exports it
-/// so `runner::es_soporte` callers keep working.
+/// Support files are the package, not tests; the rule lives in `relay_rules::red`.
 pub use relay_rules::red::es_soporte;
 
 /// Prose is not production: `.md` files never drive the red.

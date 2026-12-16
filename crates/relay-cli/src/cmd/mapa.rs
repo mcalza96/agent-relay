@@ -97,9 +97,7 @@ fn consulta(args: &[String]) -> i32 {
     0
 }
 
-/// State directory under `env_var` when set (the tests pin it), else
-/// `~/.agent-relay/<subdir>`, else the temp dir `<temp_name>`. One
-/// pattern for the mapa streaks and the lectura ledger.
+/// State dir: `env_var` wins, else `~/.agent-relay/<subdir>`, else temp.
 pub(crate) fn dir_estado_en(env_var: &str, subdir: &str, temp_name: &str) -> PathBuf {
     if let Ok(dir) = std::env::var(env_var) {
         if !dir.trim().is_empty() {
@@ -112,7 +110,6 @@ pub(crate) fn dir_estado_en(env_var: &str, subdir: &str, temp_name: &str) -> Pat
     std::env::temp_dir().join(temp_name)
 }
 
-/// State directory of the streaks (`AGENT_RELAY_MAPA_DIR` wins).
 pub(crate) fn dir_estado() -> PathBuf {
     dir_estado_en(
         "AGENT_RELAY_MAPA_DIR",

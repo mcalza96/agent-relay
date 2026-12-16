@@ -22,6 +22,7 @@ use std::time::UNIX_EPOCH;
 use relay_core::lectura_acotada::{self, ReadDecision, ReadFingerprint, MAX_LINES_WITHOUT_RANGE};
 
 use crate::args::tomar_o_igual as valor;
+use crate::mapa::dir_estado_en;
 
 /// `relay lectura decidir ...`: always 0 (fail-open, see above).
 pub fn run(args: &[String]) -> i32 {
@@ -134,8 +135,7 @@ fn decidir(args: &[String]) -> i32 {
     let Some(lineas) = contar_lineas(&ruta) else {
         return 0;
     };
-    let dir =
-        crate::mapa::dir_estado_en("AGENT_RELAY_LECTURA_DIR", "lectura", "agent-relay-lectura");
+    let dir = dir_estado_en("AGENT_RELAY_LECTURA_DIR", "lectura", "agent-relay-lectura");
     let mut ledger = leer_ledger(&dir, &sesion);
     let clave = ruta.to_string_lossy().into_owned();
     let previo = ledger.get(&clave);
