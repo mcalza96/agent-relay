@@ -38,6 +38,13 @@ pub const STUCK_TIMEOUT_S: f64 = 21_600.0;
 /// being reported alive.
 pub const DEAD_DEV_GRACE_S: f64 = 600.0;
 
+/// Window a commit or worktree write still counts as a sign of life
+/// (30 min): a dev that committed or wrote that recently is working, even
+/// when its harness session already reads dead (the watcher cuts without
+/// warning). Covers a full deliver cycle after the session record goes
+/// stale, without pinning a truly abandoned dev forever.
+pub const RECENT_ACTIVITY_S: f64 = 1_800.0;
+
 /// Mark on a `lanzado` receipt whose dead dev left work on disk: its one
 /// `[encargo]` to the PM already went out (DEV-MUERTO-PRONTO), so later
 /// sweeps stay silent.
@@ -184,6 +191,12 @@ pub struct Input<'a> {
     /// Start of the stuck clock (launch, delivery or resume mark); `None`
     /// never expires (fail closed).
     pub started: Option<f64>,
+    /// Recent signs of life beyond the harness session (only gates
+    /// `lanzado`): a fresh commit on the request's branch, a live
+    /// `entregar` process for the pedido, or recent worktree activity. A
+    /// dev showing these is working with a stale session record, never a
+    /// dead dev: the sweep keeps its receipt however old.
+    pub recent_activity: bool,
     /// Now, in epoch seconds.
     pub now: f64,
 }
@@ -191,9 +204,10 @@ pub struct Input<'a> {
 /// The discard-or-Caido reason, or `None` when the receipt stays.
 ///
 /// Age is only the minimum threshold: past it, only a fact without an owner
-/// leaves limbo. A live dev (`lanzado`), a queue file (`encolado`), a live
-/// gate row or a green verdict (`en_gate`) owns the receipt; a dead end past
-/// the deadline does not. A dead `lanzado` past the grace always leaves to
+/// leaves limbo. A live dev (`lanzado`), recent signs of life on a `lanzado`
+/// whose session reads dead, a queue file (`encolado`), a live gate row or
+/// a green verdict (`en_gate`) owns the receipt; a dead end past the
+/// deadline does not. A dead `lanzado` past the grace always leaves to
 /// `Caido`, with or without work on disk (the work only changes the PM
 /// notice to an `[encargo]`).
 #[must_use]
@@ -211,6 +225,12 @@ pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
     // A live `lanzado` still never goes, however old.
     let entregado_a_cola = input.gate_live || input.gate_verdict == Some(GateVerdict::Green);
     if name == "lanzado" && entregado_a_cola {
+        return None;
+    }
+    // VIGIA-SIN-FALSO-CAIDO: a `lanzado` showing recent signs of life is a
+    // dev with a stale harness session, not a dead one. The watcher's cut
+    // lands while the dev commits or runs `entregar`; the receipt stays.
+    if name == "lanzado" && input.recent_activity {
         return None;
     }
     let sin_dev = name == "lanzado" && !input.session_alive;
