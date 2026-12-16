@@ -63,6 +63,7 @@ pub mod merge_previo;
 pub mod merge_veto;
 pub mod merged_watch;
 pub mod motor_real;
+pub mod novedades;
 pub mod ops;
 pub mod ops_worktree;
 pub mod plazos;

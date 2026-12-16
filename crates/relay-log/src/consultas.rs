@@ -13,7 +13,7 @@
 //! `.json.discarded`), by `ts` day.
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use rusqlite::Connection;
@@ -117,6 +117,44 @@ pub fn ultimo_evento(
         None => Ok(None),
         Some(fila) => fila.map(Some).map_err(Error::Sql),
     }
+}
+
+/// Event families that never move an order: mailbox traffic and notice
+/// bookkeeping (`mensaje.*`, `aviso.*`). The motor's event wake ignores
+/// them (MOTOR-SIN-PASADA T1): about four of every five rows are these.
+pub const PREFIJOS_SIN_PEDIDO: [&str; 2] = ["mensaje.", "aviso."];
+
+/// Highest event id, 0 on an empty log: the motor's starting cursor.
+pub fn ultimo_id_evento(base: &Connection) -> Result<i64, Error> {
+    Ok(base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?)
+}
+
+/// Tickets touched by order events after id `desde` (MOTOR-SIN-PASADA
+/// T1), with the new cursor: the highest id read, or `desde` when none.
+/// A rowid range scan: O(new rows), whatever the log size. Rows in
+/// [`PREFIJOS_SIN_PEDIDO`] advance the cursor but name no ticket.
+pub fn tickets_desde(base: &Connection, desde: i64) -> Result<(i64, BTreeSet<String>), Error> {
+    let mut consulta = base.prepare("SELECT id, tipo, ticket FROM eventos WHERE id > ?1")?;
+    let filas = consulta.query_map(rusqlite::params![desde], |fila| {
+        Ok((
+            fila.get::<_, i64>(0)?,
+            fila.get::<_, String>(1)?,
+            fila.get::<_, Option<String>>(2)?,
+        ))
+    })?;
+    let mut cursor = desde;
+    let mut tickets = BTreeSet::new();
+    for fila in filas {
+        let (id, tipo, ticket) = fila?;
+        cursor = cursor.max(id);
+        if PREFIJOS_SIN_PEDIDO.iter().any(|p| tipo.starts_with(p)) {
+            continue;
+        }
+        if let Some(t) = ticket.filter(|t| !t.is_empty()) {
+            tickets.insert(t);
+        }
+    }
+    Ok((cursor, tickets))
 }
 
 /// Whether the order already carries a `Mergeada` event (the close of a

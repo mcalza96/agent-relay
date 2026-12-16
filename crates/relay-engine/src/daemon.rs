@@ -285,6 +285,128 @@ fn cortar(pid: i32) {
     relay_core::proceso::senal_suave(pid);
 }
 
+/// The two pass steps of one project, full or scoped.
+struct Pasos<'p, 'a> {
+    pasos: [Option<&'p mut (dyn crate::reconciliar::Paso + 'a)>; 2],
+    alcance: Option<&'p crate::novedades::Alcance>,
+    casa: &'p Path,
+    raiz: &'p Path,
+    repo: &'p str,
+    ahora: f64,
+    cuando: &'p str,
+}
+
+/// Runs reconcile then the motor rules over one project, sharing the
+/// pass's open-PR listing (one `abiertas` per project per pass), logging
+/// applied work and delivering the steps' notices.
+fn correr_pasos(
+    p: Pasos<'_, '_>,
+    avisos: &mut dyn Avisar,
+    reporte: &mut ReporteTick,
+    ms_reconciliar: &mut Duration,
+    ms_reglas: &mut Duration,
+) {
+    let listadas = crate::forja_memo::ListadoForja::compartido();
+    for paso in p.pasos.into_iter().flatten() {
+        paso.forja_compartida(std::rc::Rc::clone(&listadas));
+        let marca_paso = Instant::now();
+        let salida = match p.alcance {
+            None => paso.pasar(p.raiz, p.repo, p.ahora, p.cuando),
+            Some(a) => paso.pasar_acotado(p.raiz, p.repo, p.ahora, p.cuando, a),
+        };
+        match paso.evento() {
+            "motor-avanzar" => *ms_reglas += marca_paso.elapsed(),
+            _ => *ms_reconciliar += marca_paso.elapsed(),
+        }
+        reporte.efectos_ok += salida.ok;
+        reporte.efectos_fallidos += salida.fallidos;
+        reporte.efectos_omitidos += salida.omitidos;
+        anotar_log(p.casa, &salida.lineas);
+        let evento = paso.evento();
+        for (buzon, ticket, texto) in salida.avisos {
+            avisos.avisar(p.raiz, &buzon, &ticket, Some(evento), &texto, p.cuando);
+            reporte.alarmas += 1;
+        }
+    }
+}
+
+/// Knobs of an event-scoped pass (MOTOR-SIN-PASADA T1).
+pub struct TickAcotado<'a> {
+    /// `~/.agent-relay`.
+    pub casa: &'a Path,
+    /// Now, epoch seconds.
+    pub ahora: f64,
+    /// Projects with new order events and the tickets they name.
+    pub novedades: &'a [crate::novedades::Novedad],
+    /// Alarm sink.
+    pub avisos: &'a mut dyn Avisar,
+    /// Receipts already in main, scoped; `None` skips.
+    pub reconciliar: Option<&'a mut dyn crate::reconciliar::Paso>,
+    /// Motor rules, scoped; `None` skips.
+    pub motor: Option<&'a mut dyn crate::reconciliar::Paso>,
+}
+
+/// One pass over the projects with new order events, only over the
+/// tickets those events name: deliver the notices the transitions queued,
+/// then reconcile and advance those receipts. No heartbeat, alarm, lease,
+/// cache trim or time-driven sweep: the periodic [`tick`] keeps them.
+pub fn tick_acotado(cfg: TickAcotado<'_>) -> ReporteTick {
+    let TickAcotado {
+        casa,
+        ahora,
+        novedades,
+        avisos,
+        mut reconciliar,
+        mut motor,
+    } = cfg;
+    let mut reporte = ReporteTick::default();
+    let inicio = Instant::now();
+    let (mut ms_drenar, mut ms_reconciliar, mut ms_reglas) =
+        (Duration::ZERO, Duration::ZERO, Duration::ZERO);
+    let cuando = instante_de(ahora);
+    for novedad in novedades {
+        reporte.proyectos.push(nombre_proyecto(&novedad.repo));
+        let raiz = raiz_inbox(&novedad.gestion);
+        let marca_drenar = Instant::now();
+        let ruta = relay_log::ruta_db(&raiz);
+        if ruta.is_file() {
+            if let Ok(base) = relay_log::conectar(&ruta) {
+                let efectos = crate::efectos_motor::EfectosMotor::new(&raiz);
+                if let Ok(entrega) =
+                    relay_avisos::drenar::entregar_avisos(&base, &raiz, ahora as i64, &efectos)
+                {
+                    for buzon in &entrega.despertar {
+                        relay_avisos::drenar::Ejecutor::despertar(&efectos, buzon);
+                    }
+                }
+            }
+        }
+        ms_drenar += marca_drenar.elapsed();
+        correr_pasos(
+            Pasos {
+                pasos: [reconciliar.as_deref_mut(), motor.as_deref_mut()],
+                alcance: Some(&novedad.alcance),
+                casa,
+                raiz: &raiz,
+                repo: &novedad.repo,
+                ahora,
+                cuando: &cuando,
+            },
+            &mut *avisos,
+            &mut reporte,
+            &mut ms_reconciliar,
+            &mut ms_reglas,
+        );
+    }
+    reporte.ms.insert("drenar".into(), ms_totales(ms_drenar));
+    reporte
+        .ms
+        .insert("reconciliar".into(), ms_totales(ms_reconciliar));
+    reporte.ms.insert("reglas".into(), ms_totales(ms_reglas));
+    reporte.dur_ms = ms_totales(inicio.elapsed());
+    reporte
+}
+
 /// One pass over every registered project.
 pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     let Tick {
@@ -526,38 +648,21 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         // 3c. then the motor rules advance the open ones. Both steps share
         // the pass's open-PR listing: one `abiertas` per project per pass
         // for `conversacion`, `pr_de_forja` and `relevo` together.
-        let listadas = crate::forja_memo::ListadoForja::compartido();
-        for paso in [reconciliar.as_deref_mut(), motor.as_deref_mut()]
-            .into_iter()
-            .flatten()
-        {
-            paso.forja_compartida(std::rc::Rc::clone(&listadas));
-            let marca_paso = Instant::now();
-            let salida = paso.pasar(&raiz, &entrada.repo, ahora, &cuando);
-            match paso.evento() {
-                "motor-avanzar" => ms_reglas += marca_paso.elapsed(),
-                _ => ms_reconciliar += marca_paso.elapsed(),
-            }
-            reporte.efectos_ok += salida.ok;
-            reporte.efectos_fallidos += salida.fallidos;
-            reporte.efectos_omitidos += salida.omitidos;
-            let (salidas, pendientes) = (salida.lineas, salida.avisos);
-            if !salidas.is_empty() {
-                use std::io::Write;
-                if let Ok(mut log) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(casa.join("motor.log"))
-                {
-                    let _ = writeln!(log, "{}", salidas.join("\n"));
-                }
-            }
-            let evento = paso.evento();
-            for (buzon, ticket, texto) in pendientes {
-                avisos.avisar(&raiz, &buzon, &ticket, Some(evento), &texto, &cuando);
-                reporte.alarmas += 1;
-            }
-        }
+        correr_pasos(
+            Pasos {
+                pasos: [reconciliar.as_deref_mut(), motor.as_deref_mut()],
+                alcance: None,
+                casa,
+                raiz: &raiz,
+                repo: &entrada.repo,
+                ahora,
+                cuando: &cuando,
+            },
+            &mut *avisos,
+            &mut reporte,
+            &mut ms_reconciliar,
+            &mut ms_reglas,
+        );
         // 4. Sleep-discounted deadlines: warn once, cut once. A fired
         // launcher-retry deadline wakes that inbox's launcher instead of
         // alarming: the tick records a fresh deadline when it refuses again

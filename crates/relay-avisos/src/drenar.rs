@@ -298,37 +298,8 @@ pub fn pasar(
     ejecutor: &dyn Ejecutor,
     terminado: &dyn Fn(&str) -> bool,
 ) -> Result<Reporte, Error> {
-    let mut reporte = Reporte::default();
+    let mut reporte = entregar_avisos(base, raiz, ahora, ejecutor)?;
     let cuando = relay_core::fmt_cuando(ahora);
-    let mapa = fases(base)?;
-    for aviso in avisos_pendientes(base)? {
-        let Some((_, rama)) = mapa.get(&aviso.pedido).cloned() else {
-            reporte.omitidas += 1;
-            continue;
-        };
-        if aviso.destinatario == relay_core::efecto::DESTINO_GITHUB {
-            publicar(base, &cuando, &aviso, ejecutor, &mut reporte);
-            continue;
-        }
-        let buzon = buzon_de(&aviso.destinatario, &rama, ejecutor);
-        let texto = format!(
-            "[aviso] pedido {}: {} para {}",
-            aviso.pedido, aviso.tipo, aviso.destinatario
-        );
-        let antes = reporte.lineas.len();
-        enviar(
-            raiz,
-            &buzon,
-            &texto,
-            &cuando,
-            &aviso.pedido,
-            &aviso.clave,
-            &mut reporte,
-        )?;
-        if reporte.lineas.len() > antes {
-            reporte.entregados += 1;
-        }
-    }
     pasar_compromisos(
         base,
         raiz,
@@ -364,6 +335,50 @@ pub fn pasar(
     ));
     for buzon in &reporte.despertar {
         ejecutor.despertar(buzon);
+    }
+    Ok(reporte)
+}
+
+/// Only the outbox delivery of [`pasar`] (MOTOR-SIN-PASADA T1): the
+/// event-scoped pass hands out the notices a transition just queued and
+/// leaves the time-driven ladder (commitments, finished devs, disk) to
+/// the periodic pass. Wakes nobody: the caller does, once per pass.
+pub fn entregar_avisos(
+    base: &Connection,
+    raiz: &Path,
+    ahora: i64,
+    ejecutor: &dyn Ejecutor,
+) -> Result<Reporte, Error> {
+    let mut reporte = Reporte::default();
+    let cuando = relay_core::fmt_cuando(ahora);
+    let mapa = fases(base)?;
+    for aviso in avisos_pendientes(base)? {
+        let Some((_, rama)) = mapa.get(&aviso.pedido).cloned() else {
+            reporte.omitidas += 1;
+            continue;
+        };
+        if aviso.destinatario == relay_core::efecto::DESTINO_GITHUB {
+            publicar(base, &cuando, &aviso, ejecutor, &mut reporte);
+            continue;
+        }
+        let buzon = buzon_de(&aviso.destinatario, &rama, ejecutor);
+        let texto = format!(
+            "[aviso] pedido {}: {} para {}",
+            aviso.pedido, aviso.tipo, aviso.destinatario
+        );
+        let antes = reporte.lineas.len();
+        enviar(
+            raiz,
+            &buzon,
+            &texto,
+            &cuando,
+            &aviso.pedido,
+            &aviso.clave,
+            &mut reporte,
+        )?;
+        if reporte.lineas.len() > antes {
+            reporte.entregados += 1;
+        }
     }
     Ok(reporte)
 }
