@@ -23,13 +23,13 @@ impl Alcance {
     /// `ticket` field, else the id up to the first `--`.
     #[must_use]
     pub fn incluye(&self, id: &str, datos: &Value) -> bool {
-        self.0.contains(ticket_de(id, datos))
+        self.0.contains(ticket_del_recibo(id, datos))
     }
 }
 
 /// Ticket of receipt `id`: the `ticket` field, else the id's prefix.
 #[must_use]
-pub fn ticket_de<'a>(id: &'a str, datos: &'a Value) -> &'a str {
+pub fn ticket_del_recibo<'a>(id: &'a str, datos: &'a Value) -> &'a str {
     datos
         .get("ticket")
         .and_then(Value::as_str)
