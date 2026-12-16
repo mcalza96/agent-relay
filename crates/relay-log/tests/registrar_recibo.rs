@@ -1005,7 +1005,7 @@ fn recibos_con_ruta_derives_path_from_row_without_reading_files() {
         // A file whose content diverges from the row: reading it gives the wrong status.
         valor(std::fs::write(
             lanzar.join(format!("{id}{sufijo}")),
-            &format!("{{\"id\":\"{id}\",\"status\":\"zzz-file\"}}"),
+            format!("{{\"id\":\"{id}\",\"status\":\"zzz-file\"}}"),
         ));
     }
     let todas = valor(recibos_con_ruta(Some(&base), &raiz));

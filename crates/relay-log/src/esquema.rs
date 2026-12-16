@@ -528,7 +528,7 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
     if version < VERSION_ESQUEMA {
         migrar(&mut base)?;
         if version < 8 {
-            crate::retencion::migrar_logs(&base, &raiz_de_ruta(ruta))?;
+            crate::retencion::migrar_logs(&base, raiz_de_ruta(ruta))?;
         }
     }
     crate::compromiso::migrar(&base)?;
