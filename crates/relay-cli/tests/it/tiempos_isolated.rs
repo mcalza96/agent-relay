@@ -2,7 +2,7 @@
 //! leaves its timing line there, never in `HOME/.agent-relay`.
 //!
 //! This test pins both variables explicitly on the child command, so it
-//! does not depend on the nextest setup script (`.config/aislar-maquina.sh`)
+//! does not depend on the nextest setup binary (`relay-test-setup`)
 //! that isolates the rest of the suite: the override wins over any inherited
 //! value. `verificar --help` is the probe: it is exempt from the skill
 //! freshness gate, touches no checkout, and still goes through

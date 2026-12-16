@@ -16,8 +16,11 @@
 # and the rest of the machine registry never touch the real `~/.agent-relay`.
 experimental = ["setup-scripts"]
 
+# WIN-SHELL: the setup is a Rust binary (crates/relay-core/src/bin/
+# relay-test-setup.rs), run via `cargo run` on demand: nextest execs the
+# setup command directly, so a `.sh` would need a shell on every platform.
 [scripts.setup.aislar-maquina]
-command = { command-line = ".config/aislar-maquina.sh", relative-to = "workspace-root" }
+command = "cargo run --quiet -p relay-core --bin relay-test-setup"
 
 # TESTS-SIN-CASA-REAL: relay-gate runs gate phases in-process; a test that
 # left HOME alone took (and waited on) the real machine slot and wrote
