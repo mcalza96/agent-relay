@@ -655,6 +655,23 @@ fn pasar_compromisos(
                 reporte
                     .lineas
                     .push(format!("compromiso {} de {}: {cierre}", e.id, e.para));
+                // A gate-test notice is one per object: the green verdict ends
+                // every row left open on it (duplicates opened by old
+                // re-sends), not only the one that was due.
+                if let Some(objeto) = e.objeto.as_deref().filter(|o| o.starts_with("gate-test:")) {
+                    for otra in relay_log::compromiso::abiertas_objeto(base, objeto)? {
+                        if otra.para == e.para && otra.id == e.id {
+                            continue;
+                        }
+                        if relay_log::compromiso::cerrar(
+                            base, &otra.para, &otra.id, &cierre, cuando,
+                        )? {
+                            reporte
+                                .lineas
+                                .push(format!("compromiso {} de {}: {cierre}", otra.id, otra.para));
+                        }
+                    }
+                }
                 continue;
             }
             Movimiento::Avance(evento, nota) => {
