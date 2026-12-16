@@ -147,14 +147,8 @@ impl SleepHold for FileHold {
     fn release(&mut self) {
         if let Some(pid) = latched_pid(&self.latch) {
             crate::proceso::senal_suave(pid);
-            #[cfg(unix)]
-            {
-                // Reap our own child when it was ours: no zombie per episode.
-                let _ = nix::sys::wait::waitpid(
-                    nix::unistd::Pid::from_raw(pid),
-                    Some(nix::sys::wait::WaitPidFlag::WNOHANG),
-                );
-            }
+            // Reap our own child when it was ours: no zombie per episode.
+            crate::proceso::reap_child(pid);
         }
         let _ = std::fs::remove_file(&self.latch);
         self.held = false;

@@ -126,22 +126,12 @@ fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
 pub const SKILL_PROFILE: &str = "skill";
 
 /// Free GB on the volume of `ruta`; infinite when it cannot be read
-/// (fail-open: an unreadable disk never blocks or alarms).
+/// (fail-open: an unreadable disk never blocks or alarms). Reads through
+/// [`crate::proceso::filesystem_free_bytes`], the single `statvfs` owner.
 #[must_use]
 pub fn free_gb(ruta: &Path) -> f64 {
-    #[cfg(unix)]
-    {
-        nix::sys::statvfs::statvfs(ruta)
-            .ok()
-            .map_or(f64::INFINITY, |v| {
-                v.blocks_available() as f64 * v.fragment_size() as f64 / 1_000_000_000.0
-            })
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = ruta;
-        f64::INFINITY
-    }
+    crate::proceso::filesystem_free_bytes(ruta)
+        .map_or(f64::INFINITY, |bytes| bytes as f64 / 1_000_000_000.0)
 }
 
 /// The installed skill (`SCRUM_SKILL` or
