@@ -781,6 +781,58 @@ impl Opencode {
     }
 }
 
+/// Stops the opencode session `sesion` and its child sessions, then the
+/// `opencode run` processes marked `marca` (the request id; empty for none).
+/// The one stop primitive: `descartar --detener` and the motor's `Detener`
+/// effect both call it. Idempotent: no session and no process is `Ok`.
+///
+/// # Errors
+/// A session or process tree that is still alive after the attempt.
+pub fn detener_sesion_opencode(sesion: &str, marca: &str) -> Result<(), String> {
+    if sesion.is_empty() && pids_corrida(marca).is_empty() {
+        return Ok(());
+    }
+    if !sesion.is_empty() {
+        let binario = crate::lanzar_opencode::binario();
+        match Opencode::del_entorno(&relay_core::entorno::Sistema) {
+            Some(tienda) => {
+                detener_arbol(
+                    &tienda,
+                    sesion,
+                    &|s| interrumpir_opencode(&binario, s),
+                    &|s| matches!(tienda.estado(s), Ok(Estado::Ocupada)),
+                )?;
+                // The service half, read after the interrupts: service devs
+                // leave no `opencode run` behind, so only the service sees them.
+                let objetivos = arbol_sesiones(&tienda, sesion);
+                if let Some(activas) = activas_opencode(&binario) {
+                    let vivas: Vec<String> = objetivos
+                        .into_iter()
+                        .filter(|s| activas.contains(s))
+                        .collect();
+                    if !vivas.is_empty() {
+                        return Err(format!("siguen {vivas:?}; repite"));
+                    }
+                }
+            }
+            // Without a store the tree cannot be listed: the session is
+            // still interrupted, best effort.
+            None => {
+                let _ = interrumpir_opencode(&binario, sesion);
+            }
+        }
+    }
+    pids_corrida(marca)
+        .into_iter()
+        .for_each(relay_core::proceso::terminar_arbol);
+    let quedan = pids_corrida(marca);
+    if quedan.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("siguen vivos {quedan:?}; repite"))
+    }
+}
+
 #[cfg(test)]
 mod tests_corridas {
     #![allow(clippy::unwrap_used)]
@@ -840,57 +892,5 @@ mod tests_corridas {
         });
         assert_eq!(vivas, Some(vec![corrida_nueva.to_string()]));
         assert_eq!(llamadas.get(), 2, "tras invalidar vuelve a preguntar");
-    }
-}
-
-/// Stops the opencode session `sesion` and its child sessions, then the
-/// `opencode run` processes marked `marca` (the request id; empty for none).
-/// The one stop primitive: `descartar --detener` and the motor's `Detener`
-/// effect both call it. Idempotent: no session and no process is `Ok`.
-///
-/// # Errors
-/// A session or process tree that is still alive after the attempt.
-pub fn detener_sesion_opencode(sesion: &str, marca: &str) -> Result<(), String> {
-    if sesion.is_empty() && pids_corrida(marca).is_empty() {
-        return Ok(());
-    }
-    if !sesion.is_empty() {
-        let binario = crate::lanzar_opencode::binario();
-        match Opencode::del_entorno(&relay_core::entorno::Sistema) {
-            Some(tienda) => {
-                detener_arbol(
-                    &tienda,
-                    sesion,
-                    &|s| interrumpir_opencode(&binario, s),
-                    &|s| matches!(tienda.estado(s), Ok(Estado::Ocupada)),
-                )?;
-                // The service half, read after the interrupts: service devs
-                // leave no `opencode run` behind, so only the service sees them.
-                let objetivos = arbol_sesiones(&tienda, sesion);
-                if let Some(activas) = activas_opencode(&binario) {
-                    let vivas: Vec<String> = objetivos
-                        .into_iter()
-                        .filter(|s| activas.contains(s))
-                        .collect();
-                    if !vivas.is_empty() {
-                        return Err(format!("siguen {vivas:?}; repite"));
-                    }
-                }
-            }
-            // Without a store the tree cannot be listed: the session is
-            // still interrupted, best effort.
-            None => {
-                let _ = interrumpir_opencode(&binario, sesion);
-            }
-        }
-    }
-    pids_corrida(marca)
-        .into_iter()
-        .for_each(relay_core::proceso::terminar_arbol);
-    let quedan = pids_corrida(marca);
-    if quedan.is_empty() {
-        Ok(())
-    } else {
-        Err(format!("siguen vivos {quedan:?}; repite"))
     }
 }
