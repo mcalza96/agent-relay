@@ -379,7 +379,7 @@ fn a_confirmed_merge_advances_the_installed_skill_and_notes_the_cost_row() {
         fondo
             .lines()
             .any(|l| l == format!("avanzó {}", &fusion[..12])),
-        "one advance line on stdout: {fondo}"
+        "one advance line on stdout: {fondo}\nstderr: {err}"
     );
     let rows = m.costo_rows();
     assert_eq!(rows.len(), 1, "one tarea=skill row: {rows:?}");
@@ -422,7 +422,7 @@ fn a_dirty_skill_keeps_the_merge_intact_and_is_not_retried() {
     );
     assert!(
         fondo.contains("[bloqueo] skill atrasada"),
-        "the held line is printed once: {fondo}"
+        "the held line is printed once: {fondo}\nstderr: {err}"
     );
     let rows = m.costo_rows();
     assert_eq!(rows.len(), 1, "one tarea=skill row, no loop: {rows:?}");
