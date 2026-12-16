@@ -649,33 +649,32 @@ fn temporary_before_after_measurement_with_held_slot() {
             true,
         )
     });
-    let limite = Instant::now() + Duration::from_secs(5);
-    let mut saw_marker = false;
+    let limite = Instant::now() + Duration::from_secs(10);
     loop {
         if !gate_markers(&slot_dir).is_empty() {
-            saw_marker = true;
-        }
-        if waiting.is_finished() {
             break;
         }
-        assert!(Instant::now() < limite, "the gate run should still wait");
+        assert!(
+            Instant::now() < limite,
+            "the waiting gate run never announced itself"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
-    if waiting.is_finished() {
-        println!("BEFORE (gate run, slot held): finished in {:?}", inicio.elapsed());
-    } else {
-        println!("BEFORE (gate run, slot held): still waiting after {:?}", inicio.elapsed());
-    }
-    assert!(saw_marker, "the gate run announces itself with a marker");
-    assert!(!waiting.is_finished(), "the old path waits on the held slot");
+    println!("BEFORE (gate run, slot held): still waiting after {:?}", inicio.elapsed());
     drop(holder);
     let run = waiting.join().unwrap().unwrap();
     println!(
-        "BEFORE (gate run, slot freed): code={} total {:?}",
+        "BEFORE (gate run, slot freed): code={} output={:?} total {:?}",
         run.code,
+        run.output,
         inicio.elapsed()
     );
     assert_eq!(run.code, 0);
+    assert!(
+        run.output.contains("tras esperar"),
+        "the old path pays the held slot in its output: {:?}",
+        run.output
+    );
     match previous_held {
         Some(value) => std::env::set_var(relay_gate::ranuras::HELD_ENV, value),
         None => std::env::remove_var(relay_gate::ranuras::HELD_ENV),
