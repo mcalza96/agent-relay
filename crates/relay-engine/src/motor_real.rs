@@ -1071,6 +1071,35 @@ impl Paso for PasoMotor<'_> {
     }
 
     fn pasar(&mut self, inbox: &Path, repo: &str, ahora: f64, cuando: &str) -> SalidaPaso {
+        self.pasar_en(inbox, repo, ahora, cuando, None)
+    }
+
+    fn pasar_acotado(
+        &mut self,
+        inbox: &Path,
+        repo: &str,
+        ahora: f64,
+        cuando: &str,
+        alcance: &crate::novedades::Alcance,
+    ) -> SalidaPaso {
+        self.pasar_en(inbox, repo, ahora, cuando, Some(alcance))
+    }
+}
+
+impl PasoMotor<'_> {
+    /// The motor rules over every receipt (`alcance` `None`), or only the
+    /// receipts of the tickets in `alcance` (MOTOR-SIN-PASADA T1): a
+    /// scoped pass runs the per-receipt rules and the launcher (a closed
+    /// request frees a slot or a dependency) but not the time-driven
+    /// sweeps — quiet PRs and idle PMs stay with the periodic pass.
+    fn pasar_en(
+        &mut self,
+        inbox: &Path,
+        repo: &str,
+        ahora: f64,
+        cuando: &str,
+        alcance: Option<&crate::novedades::Alcance>,
+    ) -> SalidaPaso {
         let gestion = inbox
             .parent()
             .map_or_else(|| inbox.to_path_buf(), Path::to_path_buf);
@@ -1093,6 +1122,7 @@ impl Paso for PasoMotor<'_> {
                 Some(p) => mismo_repo(p, repo),
                 None => texto(d, "status") == Some("delivered"),
             })
+            .filter(|(id, _, d)| alcance.is_none_or(|a| a.incluye(id, d)))
             .map(|(id, _, d)| (id, d))
             .collect();
         let mut entradas = entradas_unicas(&crate::proyeccion::recibos::leer_registro(inbox));
@@ -1171,7 +1201,11 @@ impl Paso for PasoMotor<'_> {
         // retires the PR on the forge (2026-12-10: 7 h open with an empty
         // diff and a `closed` receipt). The rule above never sees final
         // receipts, so this sweep reads them directly, fail closed.
-        let salidas_quieta = PrQuieta::barrer(&recibos, &mundo, &po, &mut efectos.avisos);
+        let salidas_quieta = if alcance.is_some() {
+            Vec::new()
+        } else {
+            PrQuieta::barrer(&recibos, &mundo, &po, &mut efectos.avisos)
+        };
         // LANZAR (corte A): one native launch tick when the `lanzables`
         // projection leaves a row unblocked. Same tick `relay lanzar` runs,
         // once per motor tick: single launcher under the queue lock, quota,
@@ -1204,12 +1238,14 @@ impl Paso for PasoMotor<'_> {
         } else {
             Vec::new()
         };
-        salidas.extend(crate::empujon::pasar_inactivos(
-            inbox,
-            repo,
-            ahora,
-            &mut efectos,
-        ));
+        if alcance.is_none() {
+            salidas.extend(crate::empujon::pasar_inactivos(
+                inbox,
+                repo,
+                ahora,
+                &mut efectos,
+            ));
+        }
         salidas.extend(salidas_quieta);
         // Rule failures surface as notices (counted as alarms by the tick),
         // so every line here is applied work.

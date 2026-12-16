@@ -39,7 +39,8 @@ pub use consultas::{
     ids_eventos, ids_recibos, lanzamientos, lanzamientos_todos, linea_pedido, lineas, lineas_todas,
     mergeada_registrada, next_event_id, pedidos_de_pr, pendientes_de, por_linea, queue_rows,
     recibos_de_linea, resumen_pr, resumen_ticket, rojos_merge, row_suffix, row_ts, sesiones,
-    sesiones_todas, ultimo_evento, ultimo_gate_terminado, vivos, QueueRow, ReciboLinea,
+    sesiones_todas, tickets_desde, ultimo_evento, ultimo_gate_terminado, ultimo_id_evento, vivos,
+    QueueRow, ReciboLinea,
 };
 pub use decision::{latest_ticket_decisions, record_ticket_decision, TicketDecision};
 pub use esquema::{conectar, connect_if_present, ruta_db};

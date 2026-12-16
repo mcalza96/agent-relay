@@ -521,8 +521,24 @@ pub fn pasar_con_memoria(
     gracia_s: f64,
     memoria: &mut MemoriaFallos,
 ) -> SalidaPaso {
+    pasar_en(inbox, vista, ejecutor, ahora, gracia_s, memoria, None)
+}
+
+/// [`pasar_con_memoria`] over the receipts of `alcance` only, or every
+/// receipt with `None`. A scoped pass skips the orphan sweep: orphans have
+/// no new event by definition, the periodic pass finds them.
+pub fn pasar_en(
+    inbox: &Path,
+    vista: &dyn Vista,
+    ejecutor: &mut dyn Ejecutor,
+    ahora: f64,
+    gracia_s: f64,
+    memoria: &mut MemoriaFallos,
+    alcance: Option<&crate::novedades::Alcance>,
+) -> SalidaPaso {
     let recibos: Vec<(String, Value)> = crate::receipt_base::con_ruta(inbox)
         .into_iter()
+        .filter(|(id, _, datos)| alcance.is_none_or(|a| a.incluye(id, datos)))
         .map(|(id, ruta, mut datos)| {
             if let Some(mapa) = datos.as_object_mut() {
                 mapa.insert("_ruta".into(), json!(ruta.display().to_string()));
@@ -532,7 +548,11 @@ pub fn pasar_con_memoria(
         .collect();
     let mut salida = SalidaPaso::default();
     let pms = duenos_del_registro(inbox);
-    let huerfanos = decidir_huerfanos(&recibos, vista, inbox.parent().unwrap_or(inbox));
+    let huerfanos = if alcance.is_some() {
+        Vec::new()
+    } else {
+        decidir_huerfanos(&recibos, vista, inbox.parent().unwrap_or(inbox))
+    };
     for efecto in decidir(&recibos, vista, ahora, gracia_s)
         .into_iter()
         .chain(huerfanos)
@@ -1029,6 +1049,19 @@ pub trait Paso {
     fn forja_compartida(&mut self, _lista: std::rc::Rc<ListadoForja>) {}
     /// One pass over `inbox` (gestion of `repo`), with effect counters.
     fn pasar(&mut self, inbox: &Path, repo: &str, ahora: f64, cuando: &str) -> SalidaPaso;
+    /// Event-scoped pass (MOTOR-SIN-PASADA T1): only the receipts of the
+    /// tickets in `alcance`, without the time-driven sweeps. A step with
+    /// no scoped form runs nothing here: the periodic pass covers it.
+    fn pasar_acotado(
+        &mut self,
+        _inbox: &Path,
+        _repo: &str,
+        _ahora: f64,
+        _cuando: &str,
+        _alcance: &crate::novedades::Alcance,
+    ) -> SalidaPaso {
+        SalidaPaso::default()
+    }
 }
 
 /// Production step: `git` and `gh` evidence, the `relay` CLI for effects.
@@ -1052,6 +1085,30 @@ impl Paso for PasoReal<'_> {
     }
 
     fn pasar(&mut self, inbox: &Path, repo: &str, ahora: f64, cuando: &str) -> SalidaPaso {
+        self.pasar_real(inbox, repo, ahora, cuando, None)
+    }
+
+    fn pasar_acotado(
+        &mut self,
+        inbox: &Path,
+        repo: &str,
+        ahora: f64,
+        cuando: &str,
+        alcance: &crate::novedades::Alcance,
+    ) -> SalidaPaso {
+        self.pasar_real(inbox, repo, ahora, cuando, Some(alcance))
+    }
+}
+
+impl PasoReal<'_> {
+    fn pasar_real(
+        &mut self,
+        inbox: &Path,
+        repo: &str,
+        ahora: f64,
+        cuando: &str,
+        alcance: Option<&crate::novedades::Alcance>,
+    ) -> SalidaPaso {
         let gracia_min =
             relay_config::leer(Path::new(repo)).map_or(30.0, |cfg| cfg.topes.gracia_cierre_min);
         let gh = relay_git::GhCli;
@@ -1068,13 +1125,14 @@ impl Paso for PasoReal<'_> {
             inbox: inbox.to_path_buf(),
             cuando: cuando.to_string(),
         };
-        let salida = pasar_con_memoria(
+        let salida = pasar_en(
             inbox,
             &vista,
             &mut ejecutor,
             ahora,
             gracia_min * 60.0,
             &mut *self.memoria,
+            alcance,
         );
         self.omitidos = salida.omitidos;
         salida

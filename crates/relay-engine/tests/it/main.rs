@@ -71,6 +71,7 @@ mod motor_origen;
 mod motor_pasada_barata;
 mod motor_pr_unica;
 mod motor_reglas;
+mod novedades;
 mod obligacion_dev_terminado;
 mod plazos;
 mod poda_pareja;
