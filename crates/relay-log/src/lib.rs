@@ -31,6 +31,7 @@ pub mod proyeccion;
 pub mod proyectar_recibo;
 pub mod registrar;
 pub mod relaunch_cause;
+pub mod retiro;
 pub mod sesiones;
 
 pub use consultas::{
