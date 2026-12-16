@@ -73,7 +73,7 @@ pub fn run(args: &[String]) -> i32 {
     if args.iter().any(|a| a == "--json") {
         println!("{}", informe.json());
     } else {
-        print!("{}", informe.texto(&ventana));
+        print!("{}", informe.render(&ventana));
     }
     0
 }

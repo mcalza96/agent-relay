@@ -213,7 +213,7 @@ fn num(x: Option<i64>) -> String {
 
 impl Informe {
     #[must_use]
-    pub fn texto(&self, v: &Ventana) -> String {
+    pub fn render(&self, v: &Ventana) -> String {
         let mut s = format!(
             "presupuesto de tokens ({}), entrada+salida por intento\n",
             v.texto()

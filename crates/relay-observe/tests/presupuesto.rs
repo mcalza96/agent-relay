@@ -111,7 +111,7 @@ fn suma_sesiones_por_intento_y_clasifica() {
         .pm_dias
         .iter()
         .all(|d| d.buzon == "PM-x" && d.tokens.entrada == 20));
-    assert!(inf.texto(&v).contains("sin dato"));
+    assert!(inf.render(&v).contains("sin dato"));
 }
 
 #[test]
