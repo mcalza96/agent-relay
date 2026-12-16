@@ -26,7 +26,7 @@ pub const NOTA_INTEGRADO_TRAS_DEVOLUCION: &str = "integrado tras devolución";
 /// as `delivered` while its receipt lands, so the typed check below still
 /// catches the race; an already-superseded one is history.
 fn vivos_de_linea(root: &Path, linea: &str) -> Vec<String> {
-    crate::receipt_base::todos(root)
+    relay_log::receipts_at(root)
         .into_iter()
         .filter(|(_, d)| {
             d.get("linea").and_then(Value::as_str) == Some(linea)
@@ -40,7 +40,7 @@ fn vivos_de_linea(root: &Path, linea: &str) -> Vec<String> {
 /// the same coverage the old receipt-brake check had, so nothing new can
 /// veto here — the typed check only adds the crash window.
 fn vivos_de_pr(root: &Path, pr: u64) -> Vec<String> {
-    crate::receipt_base::todos(root)
+    relay_log::receipts_at(root)
         .into_iter()
         .filter(|(_, d)| {
             d.get("pr").and_then(Value::as_u64) == Some(pr)

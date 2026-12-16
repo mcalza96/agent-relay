@@ -238,7 +238,7 @@ pub fn refusal(gestion: &Path, ticket: &str, linea: Option<&str>, retry: bool) -
         // The written cell lags since nothing syncs STATUS anymore
         // (SWEEP-OFF): a predecessor whose delivery is integrated in main
         // is closed by derivation, like the launchables see it.
-        let recibos = crate::receipt_base::todos(&gestion.join("inbox"));
+        let recibos = relay_log::receipts_at(&gestion.join("inbox"));
         // A dropped predecessor no longer exists as work: it never closes
         // by delivery (2026-12-09: RUST-90-HARNESS dropped premise-false
         // held RUST-91C).

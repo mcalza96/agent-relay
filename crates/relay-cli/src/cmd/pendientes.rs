@@ -35,7 +35,7 @@ pub(crate) struct Lanz {
 /// (`en_vuelo` never fires), which is why the CLI must hand them over.
 pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
     let root = gestion.join("inbox");
-    let recibos = reunir::leer_recibos(&root);
+    let recibos = relay_log::receipts_at(&root);
     let lanzamientos = reunir::leer_lanzamientos(&root);
     let en_log: BTreeSet<String> = lanzamientos
         .iter()

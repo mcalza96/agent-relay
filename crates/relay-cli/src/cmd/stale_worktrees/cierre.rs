@@ -37,7 +37,7 @@ pub(crate) fn sweep_close(
     let data: BTreeMap<String, serde_json::Value> = if root.as_os_str().is_empty() {
         BTreeMap::new()
     } else {
-        relay_request::recibos::leer_recibos(&root)
+        relay_log::receipts_at(&root)
     };
     let receipt = data.get(id);
     let entry = if root.as_os_str().is_empty() {

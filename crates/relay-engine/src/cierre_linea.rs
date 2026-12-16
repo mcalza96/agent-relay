@@ -16,14 +16,13 @@ use relay_harness::sesion::Estado;
 use relay_request::lineas_cierre::{decidir_cierre, verificar_integrada};
 use relay_request::lineas_descarte::candado_lanzar;
 use relay_request::lineas_retiro::retirar_linea;
-use relay_request::recibos::leer_recibos;
 use serde_json::{json, Value};
 
 /// Requests of the line launched with a session the files cannot settle
 /// (no receipt, or a `lanzado` one) whose session the harness sees gone are
 /// `sin_entrega`. A session the harness cannot observe stays open (fail-closed).
 fn muertos_del_harness(root: &Path, nombre: &str, project: &Path) -> BTreeMap<String, String> {
-    let recibos = leer_recibos(root);
+    let recibos = relay_log::receipts_at(root);
     let procesados = devs_procesados(root);
     let propio = harness_propio(project);
     let mut muertos = BTreeMap::new();

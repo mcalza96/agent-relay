@@ -9,18 +9,6 @@ use std::path::{Path, PathBuf};
 
 use relay_core::names::{board_state_of, BOARD_STATES};
 
-/// `auto_close.TICKET_RE`: `^[A-Za-z0-9][A-Za-z0-9._-]*$`.
-pub fn es_ticket(texto: &str) -> bool {
-    let mut bytes = texto.bytes();
-    match bytes.next() {
-        Some(b) if b.is_ascii_alphanumeric() => (),
-        _ => return false,
-    }
-    texto
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
-}
-
 /// Split a STATUS row on unescaped pipes (`auto_close._celdas`).
 pub fn celdas(linea: &str) -> Option<Vec<String>> {
     let texto = linea.trim();

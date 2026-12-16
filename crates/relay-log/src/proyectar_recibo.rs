@@ -178,21 +178,61 @@ pub fn mostrar_recibos(
 
 /// Grafts the ticket of the id prefix when the document carries none
 /// (every reader matches by `ticket`, and many receipts carry none).
+/// The root-based enumerations ([`receipts_at`], [`receipts_at_strict`],
+/// [`receipts_with_path_at`]) apply it, so no reader re-derives the
+/// ticket. The raw forms ([`mostrar_todos`], [`recibos_con_ruta`],
+/// [`show_deliveries`], [`receipt_at`]) answer the stored document
+/// verbatim for readers that write it back or hold the id.
 fn graft_ticket(id: &str, datos: &mut Value) {
     if datos.get("ticket").and_then(Value::as_str).is_some() {
         return;
     }
-    let prefijo = id.split("--").next().unwrap_or("");
-    let mut bytes = prefijo.bytes();
-    let valido = matches!(bytes.next(), Some(b) if b.is_ascii_alphanumeric())
-        && prefijo
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-');
-    if valido {
-        if let Some(mapa) = datos.as_object_mut() {
-            mapa.insert("ticket".to_string(), Value::String(prefijo.to_string()));
-        }
+    if let (Some(ticket), Some(mapa)) = (
+        relay_core::ticket_id::ticket_de_pedido(id),
+        datos.as_object_mut(),
+    ) {
+        mapa.insert("ticket".to_string(), Value::String(ticket));
     }
+}
+
+/// Every receipt by id under the inbox root `root` ([`mostrar_todos`]
+/// over the base when it exists): the single root-based enumeration.
+/// An unreadable base answers empty; readers that act on absence use
+/// [`receipts_at_strict`]. Read-only: never creates the base.
+#[must_use]
+pub fn receipts_at(root: &Path) -> BTreeMap<String, Value> {
+    let base = crate::connect_if_present(&crate::ruta_db(root));
+    con_ticket(mostrar_todos(base.as_ref(), root).unwrap_or_default())
+}
+
+/// The enumeration with empty ids dropped and the ticket grafted.
+fn con_ticket(mut todos: BTreeMap<String, Value>) -> BTreeMap<String, Value> {
+    todos.retain(|id, _| !id.is_empty());
+    for (id, datos) in &mut todos {
+        graft_ticket(id, datos);
+    }
+    todos
+}
+
+/// [`receipts_at`], failing when the base cannot be read.
+///
+/// An empty map from an occupied or unreadable base would make every
+/// worktree look receipt-less to a reader that retires on absence (the
+/// orphan sweep, the terminal reconcile). When the DB file exists it must
+/// open and answer; only a fresh inbox without one reads the files.
+pub fn receipts_at_strict(root: &Path) -> Result<BTreeMap<String, Value>, String> {
+    let ruta = crate::ruta_db(root);
+    let base = if ruta.is_file() {
+        Some(
+            crate::conectar(&ruta)
+                .map_err(|e| format!("event base {} unreadable: {e}", ruta.display()))?,
+        )
+    } else {
+        None
+    };
+    mostrar_todos(base.as_ref(), root)
+        .map(con_ticket)
+        .map_err(|e| e.to_string())
 }
 
 /// The receipt of `id` under the inbox root `root`: the `recibos` table
@@ -230,7 +270,7 @@ pub fn live_receipt_path(root: &Path, id: &str) -> PathBuf {
 }
 
 /// Every receipt with its path, sorted by path, documents verbatim (no
-/// ticket graft): the enumeration the preview/reconcile readers consume.
+/// ticket graft: these readers write the document back): the enumeration the preview/reconcile readers consume.
 pub fn receipts_with_paths(
     base: Option<&Connection>,
     raiz: &Path,
@@ -364,11 +404,14 @@ pub fn mostrar_todos(
             por_archivo.insert(id_de(ruta, &datos), datos);
         }
     }
-    let Some(base) = base else {
-        return Ok(por_archivo);
+    let mut out: BTreeMap<String, Value> = match base {
+        Some(base) => {
+            crate::consultas::json_rows(base, "SELECT id, datos FROM recibos ORDER BY id", [])?
+                .into_iter()
+                .collect()
+        }
+        None => BTreeMap::new(),
     };
-    let filas = crate::consultas::json_rows(base, "SELECT id, datos FROM recibos ORDER BY id", [])?;
-    let mut out: BTreeMap<String, Value> = filas.into_iter().collect();
     // Receipts without a row fill the gaps; rows always win.
     for (id, datos) in por_archivo {
         out.entry(id).or_insert(datos);

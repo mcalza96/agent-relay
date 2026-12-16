@@ -223,7 +223,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ),
     ("es_verdad", &["relay-core/src/json.rs"]),
     ("evidencia_ticket", &["relay-avisos/src/resuelto.rs"]),
-    ("ticket_de_pedido", &["relay-rules/src/trailer.rs"]),
+    ("ticket_de_pedido", &["relay-core/src/ticket_id.rs"]),
     ("es_fin_ancla", &["relay-board/src/focus.rs"]),
 ];
 

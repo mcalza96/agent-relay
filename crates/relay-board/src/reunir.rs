@@ -68,21 +68,6 @@ pub fn leer_lanzamientos(inbox: &Path) -> Vec<serde_json::Value> {
     )
 }
 
-/// Read every receipt: the table answers when it exists, the files
-/// otherwise. The launch log stays file-side (step 6 owns it).
-pub fn leer_recibos(inbox: &Path) -> BTreeMap<String, serde_json::Value> {
-    let db = inbox.join(".relay").join("eventos.db");
-    let base = db
-        .is_file()
-        .then(|| relay_log::conectar(&db).ok())
-        .flatten();
-    relay_log::mostrar_todos(base.as_ref(), inbox)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(id, _)| !id.is_empty())
-        .collect()
-}
-
 /// Ticket of a receipt: `datos.ticket`, or the id prefix before `--`.
 pub fn ticket_de_datos(id: &str, datos: &serde_json::Value) -> Option<String> {
     if let Some(t) = datos.get("ticket").and_then(|v| v.as_str()) {
@@ -90,7 +75,7 @@ pub fn ticket_de_datos(id: &str, datos: &serde_json::Value) -> Option<String> {
             return Some(t.to_string());
         }
     }
-    relay_rules::trailer::ticket_de_pedido(id)
+    relay_core::ticket_id::ticket_de_pedido(id)
 }
 
 /// `(ruta, ticket, celdas, derivado, motivo)` of every stale row.
