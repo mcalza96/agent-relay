@@ -149,6 +149,26 @@ pub fn resolve_alias(ruta: &str) -> String {
     }
 }
 
+/// Change-detection stamp of a file, `(inode, mtime_ns)`, from its metadata
+/// alone (never opened). Windows has no stable inode in `std`, so it reads 0
+/// there and the mtime and size carry the comparison.
+#[must_use]
+pub fn file_stamp(md: &std::fs::Metadata) -> (u64, i128) {
+    let mtime_ns = md
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| i128::try_from(d.as_nanos()).unwrap_or(i128::MAX));
+    #[cfg(unix)]
+    let inode = {
+        use std::os::unix::fs::MetadataExt;
+        md.ino()
+    };
+    #[cfg(not(unix))]
+    let inode = 0;
+    (inode, mtime_ns)
+}
+
 /// Creates `dst` pointing at `src` (the ticket's `enlazar`): a symlink on
 /// Unix; on Windows a plain copy (file) or recursive copy (dir), since
 /// junctions need no extra dependency to stay honest about. Fails when `dst`
@@ -747,5 +767,23 @@ mod pruebas {
         {
             assert!(target.join("enlace").is_symlink(), "links are never judged");
         }
+    }
+}
+
+#[cfg(test)]
+mod stamp_tests {
+    #[test]
+    fn file_stamp_changes_with_the_mtime() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let ruta = dir.path().join("f");
+        std::fs::write(&ruta, "a")?;
+        let antes = super::file_stamp(&std::fs::metadata(&ruta)?);
+        let f = std::fs::File::options().write(true).open(&ruta)?;
+        f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000))?;
+        let despues = super::file_stamp(&std::fs::metadata(&ruta)?);
+        assert_eq!(despues.1, 1_000_000_000_000);
+        assert_ne!(antes.1, despues.1);
+        assert_eq!(antes.0, despues.0, "same file, same inode");
+        Ok(())
     }
 }
