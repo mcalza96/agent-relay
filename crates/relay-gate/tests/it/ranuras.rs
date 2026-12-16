@@ -310,13 +310,30 @@ fn only_declared_prefixes_are_heavy() {
 
 #[test]
 fn the_machine_limit_comes_from_config_or_half_the_cores() {
-    let home = tempfile::tempdir().unwrap();
-    assert!(limite_maquina(home.path()) >= 1);
-    std::fs::create_dir_all(home.path().join(".agent-relay")).unwrap();
+    let maquina = tempfile::tempdir().unwrap();
+    assert!(limite_maquina(maquina.path()) >= 1);
     std::fs::write(
-        home.path().join(".agent-relay/config.toml"),
+        maquina.path().join("config.toml"),
         "[topes]\ngate_concurrencia = 1\n\n[resources]\nheavy_slots = 3\n",
     )
     .unwrap();
-    assert_eq!(limite_maquina(home.path()), 3);
+    assert_eq!(limite_maquina(maquina.path()), 3);
+}
+
+/// TESTS-SIN-CASA-REAL: under the suite the machine registry dir, and with
+/// it the heavy slot dir, is a scratch dir, never the real
+/// `~/.agent-relay`: a gate phase run in-process by a test must not take
+/// or wait on the machine slot the real gates hold.
+#[test]
+fn the_suite_never_resolves_the_real_machine_dir() {
+    if std::env::var_os("NEXTEST_RUN_ID").is_none() {
+        return;
+    }
+    let maquina = relay_core::entorno::agent_relay_dir().expect("machine dir");
+    let real = relay_core::entorno::casa().map(|h| h.join(".agent-relay"));
+    assert_ne!(Some(maquina.clone()), real, "suite on the real machine dir");
+    assert_ne!(
+        Some(relay_gate::ranuras::dir_ranuras(&maquina)),
+        real.map(|r| r.join("slots")),
+    );
 }

@@ -10,6 +10,7 @@ pub mod devolucion;
 pub mod elegir;
 pub mod encolar;
 pub mod encolar_reglas;
+pub mod entorno_dev;
 pub mod lanzar;
 pub mod mapa;
 pub mod pausa;

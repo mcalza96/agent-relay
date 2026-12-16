@@ -52,6 +52,7 @@ fn slot(home: &Path, prefixes: &str, program: &str, args: &[&str]) -> Command {
         .arg(program)
         .args(args)
         .env("HOME", home)
+        .env("AGENT_RELAY_DIR", home.join(".agent-relay"))
         .env_remove(relay_gate::ranuras::HELD_ENV);
     cmd
 }

@@ -247,28 +247,42 @@ fn reuses_ancestor_slot(env: &BTreeMap<String, String>, extra: &BTreeMap<String,
     if !ambient_slot_held() {
         return false;
     }
-    let Some(home) = slot_home(env, extra) else {
+    let Some(maquina) = slot_machine_dir(env, extra) else {
         return false;
     };
-    crate::ranuras::hay_titular(&crate::ranuras::dir_ranuras(&home))
+    crate::ranuras::hay_titular(&crate::ranuras::dir_ranuras(&maquina))
 }
 
-/// Home the slot budget is read from: the `HOME` the phases inherit (so the
-/// held slot and the shims under the phases resolve the same slot dir),
-/// else the process home.
-fn slot_home(env: &BTreeMap<String, String>, extra: &BTreeMap<String, String>) -> Option<PathBuf> {
-    extra
-        .get("HOME")
-        .map(PathBuf::from)
-        .filter(|p| !p.as_os_str().is_empty())
-        .or_else(|| env.get("HOME").map(PathBuf::from))
-        .filter(|p| !p.as_os_str().is_empty())
-        .or_else(relay_core::entorno::casa)
+/// Machine registry dir the slot budget is read from, resolved the way
+/// [`relay_core::entorno::agent_relay_dir`] resolves it but over the
+/// environment the phases inherit, so the held slot and the shims under
+/// the phases name the same slot dir: per map (`extra` first, then `env`),
+/// `AGENT_RELAY_DIR` when non-blank, else `HOME/.agent-relay`; else the
+/// process registry dir. Reading only `HOME` ignored `AGENT_RELAY_DIR`, so
+/// a test suite on a scratch registry took the real machine slot
+/// (TESTS-SIN-CASA-REAL).
+fn slot_machine_dir(
+    env: &BTreeMap<String, String>,
+    extra: &BTreeMap<String, String>,
+) -> Option<PathBuf> {
+    let de = |mapa: &BTreeMap<String, String>| {
+        mapa.get("AGENT_RELAY_DIR")
+            .filter(|d| !d.trim().is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                mapa.get("HOME")
+                    .filter(|h| !h.is_empty())
+                    .map(|h| PathBuf::from(h).join(".agent-relay"))
+            })
+    };
+    de(extra)
+        .or_else(|| de(env))
+        .or_else(relay_core::entorno::agent_relay_dir)
 }
 
 /// Take one heavy slot as a gate waiter and hold it for the whole run.
 /// `None` when there is nothing to hold for (the run reuses an ancestor's
-/// hold, no home to read the budget from) or the take itself fails. A wait
+/// hold, no registry dir to read the budget from) or the take itself fails. A wait
 /// longer than one probe is recorded in `output` with the same marker the
 /// shims print, so the gate log shows the wait once, before phase 1, and
 /// the slot accounting keeps counting it.
@@ -284,11 +298,11 @@ fn hold_gate_slot(
     if reuses_ancestor_slot(env, extra) {
         return Ok(None);
     }
-    let Some(home) = slot_home(env, extra) else {
+    let Some(maquina) = slot_machine_dir(env, extra) else {
         return Ok(None);
     };
-    let dir = crate::ranuras::dir_ranuras(&home);
-    let limit = crate::ranuras::limite_maquina(&home);
+    let dir = crate::ranuras::dir_ranuras(&maquina);
+    let limit = crate::ranuras::limite_maquina(&maquina);
     let start = std::time::Instant::now();
     let mut waited = false;
     let mut announce = |_: usize| {
