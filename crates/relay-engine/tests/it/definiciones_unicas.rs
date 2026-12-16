@@ -259,6 +259,11 @@ const TABLE: &[(&str, &[&str])] = &[
     // NR-HOMONIMOS-A2: one support-file rule (`rules::red`, only stems
     // carrying an extension); `runner` re-exports it.
     ("es_soporte", &["relay-rules/src/red.rs"]),
+    // NR-HOMONIMOS-A2: one wake-log reader (`engine::despertar`); the cli
+    // copy is gone. The gate reader takes any path and fails with `Err`,
+    // so it keeps its own name by concept.
+    ("leer_log", &["relay-engine/src/despertar.rs"]),
+    ("leer_log_o_error", &["relay-gate/src/ratchet.rs"]),
 ];
 
 fn workspace_root() -> PathBuf {

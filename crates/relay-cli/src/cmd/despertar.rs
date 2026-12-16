@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use relay_core::entorno::Sistema;
 use relay_engine::despertar::{bucle, NoLeido, Puerta};
-use relay_engine::despertar::{cola_log, ids_anunciados, registrar, ruta_log};
+use relay_engine::despertar::{cola_log, ids_anunciados, leer_log, registrar};
 use relay_engine::despertar_ancla::{
     anclas_entregadas, anotar_ancla, anotar_mapa, debe_traer_ancla, diferencia, filas_ancla,
     huella, motivo_ancla, MotivoAncla,
@@ -471,12 +471,6 @@ pub fn run(args: &[String]) -> i32 {
     retomar_pendientes(&inbox, buzon);
     println!("{linea}");
     0
-}
-
-fn leer_log(inbox: &Path) -> String {
-    std::fs::read(ruta_log(inbox))
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]
