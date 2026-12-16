@@ -393,14 +393,22 @@ fn worker_sends() {
 fn thousand_sends_four_processes() {
     let dir = tempdir("avisos-concurrencia-");
     let root = dir.path().to_string_lossy().to_string();
-    for process in 0..4 {
-        let status = Command::new(env::current_exe().expect("test binary"))
-            .args(["--exact", "worker_sends", "--nocapture"])
-            .env("RELAY_MAILBOX_WORKER_ROOT", &root)
-            .env("RELAY_MAILBOX_WORKER_PRE", format!("p{process}"))
-            .env("RELAY_MAILBOX_WORKER_N", "250")
-            .status()
-            .expect("worker");
+    // The four workers run at once: `.status()` in the loop ran them one
+    // after the other, so the test never exercised concurrent senders and
+    // paid four serial runs (TESTS-LENTOS).
+    let workers: Vec<_> = (0..4)
+        .map(|process| {
+            Command::new(env::current_exe().expect("test binary"))
+                .args(["--exact", "worker_sends", "--nocapture"])
+                .env("RELAY_MAILBOX_WORKER_ROOT", &root)
+                .env("RELAY_MAILBOX_WORKER_PRE", format!("p{process}"))
+                .env("RELAY_MAILBOX_WORKER_N", "250")
+                .spawn()
+                .expect("worker")
+        })
+        .collect();
+    for (process, mut worker) in workers.into_iter().enumerate() {
+        let status = worker.wait().expect("worker exits");
         assert!(status.success(), "worker {process} failed");
     }
     let mailbox = Mailbox::new(dir.path(), "PM-rust").expect("mailbox");
