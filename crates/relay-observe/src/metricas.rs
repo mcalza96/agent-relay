@@ -13,7 +13,6 @@ pub mod linea;
 pub mod medidas;
 pub mod medir;
 pub mod mensajes;
-pub mod por_pr;
 pub mod turnos;
 
 use fecha::Ts;

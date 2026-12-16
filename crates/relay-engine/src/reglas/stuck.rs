@@ -98,12 +98,24 @@ impl Stuck<'_> {
                 queue_held: held,
                 gate_live: live,
                 gate_verdict: verdict,
+                // VIGIA-SIN-FALSO-CAIDO: signs of life are probed below,
+                // only when the sweep would otherwise take the receipt.
+                recent_activity: false,
                 started: Some(inicio),
                 now: ahora,
             },
             datos,
         )?;
-        Some((nombre.to_string(), decision))
+        // A dead harness session must not bury a dev that still shows
+        // signs of life (fresh commit, live `entregar`, recent worktree
+        // writes): the watcher cuts without warning and the session
+        // record goes stale mid-delivery. The probe runs here, once per
+        // would-be sweep — never as a per-tick walk over every dev.
+        if nombre == "lanzado" && !vivo && self.mundo.borrow().recent_activity(entry, datos) {
+            None
+        } else {
+            Some((nombre.to_string(), decision))
+        }
     }
 }
 

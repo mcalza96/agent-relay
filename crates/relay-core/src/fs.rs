@@ -1,8 +1,11 @@
 //! Portable file primitives (WIN-ARCHIVOS): the single owner of
-//! inter-process file locks, machine temp roots, links and the executable
-//! bit. Portable `std` only (`File::lock` works through `LockFileEx` on
-//! Windows); every `cfg` in the workspace for these four lives here, so no
-//! caller names the OS it runs on.
+//! inter-process file locks, machine temp roots, links, the executable
+//! bit, and home/root spellings. Portable `std` only (`File::lock` works
+//! through `LockFileEx` on Windows); every `cfg` in the workspace for
+//! these four lives here, so no caller names the OS it runs on. Path
+//! spellings below are `cfg`-free string rewrites on purpose: a hook must
+//! recognize `%USERPROFILE%` and `C:\` even when it runs on Unix (tests)
+//! and `~`/`$HOME` when it runs on Windows.
 
 use std::fs::File;
 use std::io;
@@ -231,6 +234,28 @@ pub fn make_executable(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Windows priority class of a spawned dev child: one step below normal,
+/// so dev trees yield to gates and interactive work like niceness 10 does
+/// on Unix (DEV-RECURSOS-ACOTADOS).
+#[cfg(windows)]
+pub const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+
+/// Windows own-group flag for a spawned dev child: the
+/// `CREATE_NEW_PROCESS_GROUP` twin of Unix `process_group(0)`, so a group
+/// kill of the launcher never reaches the dev.
+#[cfg(windows)]
+pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+/// Bakes low priority and the own process group into a spawn on Windows
+/// (DEV-RECURSOS-ACOTADOS): raw `os::windows` surface lives in this module
+/// (WIN-ARCHIVOS), so the dev-limits platform layer calls here instead of
+/// naming the OS itself.
+#[cfg(windows)]
+pub fn apply_dev_spawn_flags(cmd: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt as _;
+    cmd.creation_flags(BELOW_NORMAL_PRIORITY_CLASS | CREATE_NEW_PROCESS_GROUP);
+}
+
 /// True when `path` is runnable: executable bit on Unix, plain existence
 /// elsewhere (no bit to read).
 #[must_use]
@@ -244,6 +269,112 @@ pub fn is_executable(path: &Path) -> bool {
     {
         path.is_file()
     }
+}
+
+/// Portable home directory, owned by [`crate::entorno::casa`]:
+/// `HOME`, then `USERPROFILE`, then `HOMEDRIVE`/`HOMEPATH` (the Windows
+/// spellings of the same place). Thin alias so scan callers keep their
+/// `fs::` path without reading the environment directly (the
+/// `primitivas_unicas` lock only allows raw `HOME` reads in `entorno`).
+/// No `cfg`: every platform resolves the same way.
+#[must_use]
+pub fn home_dir() -> Option<PathBuf> {
+    crate::entorno::casa()
+}
+
+/// Separators as one spelling: backslashes become slashes, so `C:\Users`
+/// and `C:/Users` compare equal without naming the OS.
+#[must_use]
+pub fn slash_path(text: &str) -> String {
+    text.replace('\\', "/")
+}
+
+/// True for filesystem roots in either spelling: `/`, `\`, and drive
+/// roots like `C:`, `C:\`, `C:/` (drive letter case-insensitive).
+#[must_use]
+pub fn is_filesystem_root(text: &str) -> bool {
+    let path = slash_path(text);
+    if path == "/" {
+        return true;
+    }
+    let bytes = path.as_bytes();
+    if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return true;
+    }
+    bytes.len() == 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/'
+}
+
+/// Tail after a leading home reference (`~`, `~/x`, `$HOME`, `${HOME}`,
+/// `%USERPROFILE%`, with either separator after it): `Some("")` for the
+/// bare root, `None` when the text names no home root (`~other` is another
+/// user's home and stays unresolved). Single quotes stop the `$` forms;
+/// any quoting or escape stops `~` (quotes stop tilde expansion in every
+/// shell); only an escape stops the `%` form (as in `cmd.exe`).
+fn home_tail(text: &str, single_quoted: bool, quoted: bool, escaped: bool) -> Option<&str> {
+    if escaped {
+        return None;
+    }
+    if !quoted {
+        if let Some(tail) = text.strip_prefix('~') {
+            return check_tail(tail);
+        }
+    }
+    if !single_quoted {
+        if let Some(tail) = text
+            .strip_prefix("${HOME}")
+            .or_else(|| text.strip_prefix("$HOME"))
+        {
+            return check_tail(tail);
+        }
+    }
+    let rest = text.strip_prefix('%')?;
+    let end = rest.find('%')?;
+    let (name, tail) = rest.split_at(end);
+    if !name.eq_ignore_ascii_case("USERPROFILE") {
+        return None;
+    }
+    check_tail(&tail[1..])
+}
+
+/// A home-reference tail is empty (the root itself) or starts with a
+/// separator in either spelling; anything else (`~other`, `$HOMEx`) names
+/// something else entirely.
+fn check_tail(tail: &str) -> Option<&str> {
+    if tail.is_empty() || tail.starts_with('/') || tail.starts_with('\\') {
+        Some(tail)
+    } else {
+        None
+    }
+}
+
+/// True when `text` spells a home root without needing its value (`~`,
+/// `$HOME`, `${HOME}`, `%USERPROFILE%`, bare or with a trailing path).
+/// The hook blocks on the spelling alone when the home value is unknown.
+#[must_use]
+pub fn is_home_spelling(text: &str, single_quoted: bool, quoted: bool, escaped: bool) -> bool {
+    home_tail(text, single_quoted, quoted, escaped).is_some()
+}
+
+/// Expands a leading home reference against `home`, returning the joined
+/// path with slashes (`None` when the text names no home root or `home`
+/// is empty: the caller then falls back to [`is_home_spelling`]).
+#[must_use]
+pub fn expand_home_ref(
+    text: &str,
+    home: &str,
+    single_quoted: bool,
+    quoted: bool,
+    escaped: bool,
+) -> Option<String> {
+    let tail = home_tail(text, single_quoted, quoted, escaped)?;
+    let home = slash_path(home.trim_end_matches(['/', '\\']));
+    if home.is_empty() {
+        return None;
+    }
+    if tail.is_empty() {
+        return Some(home);
+    }
+    Some(format!("{home}{}", slash_path(tail)))
 }
 
 /// Outcome of [`clone_dir_cow`]: cloned, or left alone with the reason.

@@ -175,7 +175,7 @@ fn dead_pid_registered_worktree_disappears_on_next_run() {
     holder.kill().unwrap();
     holder.wait().unwrap();
 
-    run(&setup(&project, gestion.path(), &head), &CleanGit).unwrap();
+    run(&setup(&project, gestion.path(), &head), &CleanGit, true).unwrap();
 
     assert!(!orphan.exists(), "the dead pid's tree is gone");
     assert!(
@@ -192,7 +192,7 @@ fn live_pid_tree_stays_intact() {
     std::fs::create_dir_all(&live).unwrap();
     std::fs::write(live.join("marca.txt"), "vivo").unwrap();
 
-    run(&setup(&project, gestion.path(), &head), &CleanGit).unwrap();
+    run(&setup(&project, gestion.path(), &head), &CleanGit, true).unwrap();
 
     assert_eq!(
         std::fs::read_to_string(live.join("marca.txt")).unwrap(),
@@ -213,7 +213,7 @@ fn foreign_names_stay_intact() {
         std::fs::write(dir.join("marca.txt"), "quieto").unwrap();
     }
 
-    run(&setup(&project, gestion.path(), &head), &CleanGit).unwrap();
+    run(&setup(&project, gestion.path(), &head), &CleanGit, true).unwrap();
 
     for dir in [&unreadable, &plain] {
         assert_eq!(

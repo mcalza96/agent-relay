@@ -1,7 +1,9 @@
 //! Tree checks of `registrar-pr` (RUST-66 B, owner 2026-12-07: «frontera y
 //! freno como checks»). The project declares them in `checks_registro`; the
 //! binary runs them in a clean tree of the head, like the gate runs its
-//! phases, and a red one stops the registration with its own words.
+//! phases, but as a dev run: no slot is held and no gate priority is
+//! exported, so a check that neither compiles nor tests never waits on a
+//! held slot. A red one stops the registration with its own words.
 
 use relay_gate::tree::{run, Setup};
 use relay_git::arbol::Git;
@@ -82,7 +84,7 @@ pub fn exigir(project: &Path, git: &dyn Git, c: &Contexto<'_>) -> Result<(), Str
         timeout_s: 600.0,
         ..Setup::default()
     };
-    let corrida = run(&setup, git).map_err(|e| format!("checks: no corrió ({e})"))?;
+    let corrida = run(&setup, git, false).map_err(|e| format!("checks: no corrió ({e})"))?;
     if corrida.run.code == 0 {
         return Ok(());
     }

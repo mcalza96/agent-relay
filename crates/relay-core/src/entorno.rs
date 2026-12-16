@@ -92,6 +92,32 @@ pub fn entorno_git() -> std::process::Command {
     cmd
 }
 
+/// Test-suite marker: a process running under the test suite (the nextest
+/// setup script exports it, tests pin it per command). Under the suite
+/// relay launches nothing detached and skips real waits on outside services.
+pub const SUITE: &str = "SCRUM_TEST_REPO";
+
+/// Whether this process runs under the test suite ([`SUITE`] set and not
+/// blank). The single reading every "nothing real under the suite" branch
+/// shares.
+#[must_use]
+pub fn en_suite() -> bool {
+    std::env::var(SUITE).is_ok_and(|v| !v.trim().is_empty())
+}
+
+/// Heavy-slot hold marker: set for the children of a slot holder, so a heavy
+/// command under it (cargo test running cargo build) runs straight through
+/// instead of waiting for a second slot. The skill build sets it too: it
+/// never queues for a slot (SKILL-SIN-RANURA).
+pub const SLOT_HELD: &str = "RELAY_SLOT_HELD";
+
+/// Head a skill build compiles (`firma::compile_in` sets it for the build's
+/// children). At runtime it marks a descendant of a skill publish: such a
+/// process (the cargo slot shim, a build script) never runs the skill
+/// freshness gate, which would publish again and wait forever on the build
+/// lock its own ancestor holds (PUERTA-DENTRO-DE-BUILD).
+pub const BUILD_HEAD: &str = "RELAY_BUILD_HEAD";
+
 /// Heavy-slot gate marker: the gate runner sets [`SLOT_GATE`] in the
 /// environment its phases inherit, so a heavy command shim
 /// (`relay recursos slot`) knows its caller is a gate and the slot queue
@@ -104,18 +130,39 @@ pub const SLOT_GATE: &str = "RELAY_SLOT_GATE";
 /// row, so the panel and the metrics show the gate time lost to slots.
 pub const SLOT_WAIT_PREFIX: &str = "relay: ranura pesada tras esperar ";
 
-/// The user's home: `HOME` when set and non-empty, else the account's home
-/// directory from the system user database.
+/// The user's home: `HOME`, then `USERPROFILE`, then
+/// `HOMEDRIVE`/`HOMEPATH` (the Windows spellings of the same place),
+/// else the account's home directory from the system user database.
+/// No `cfg`: every platform reads the same variables in the same order,
+/// so `~` and `$HOME` resolve to the same directory on Windows and Unix.
 ///
 /// A process started by launchd or another supervisor may run without
-/// `HOME`; joining onto an empty one silently yields a path relative to the
-/// working directory (the native launcher then found no harness adapter and
-/// blocked every launch). `None` only when neither source knows the user.
+/// any of them; joining onto an empty one silently yields a path
+/// relative to the working directory (the native launcher then found no
+/// harness adapter and blocked every launch). `None` only when no source
+/// knows the user.
 #[must_use]
 pub fn casa() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .filter(|h| !h.is_empty())
+                .map(std::path::PathBuf::from)
+        })
+        .or_else(|| {
+            let drive = std::env::var_os("HOMEDRIVE");
+            let path = std::env::var_os("HOMEPATH");
+            match (drive, path) {
+                (Some(drive), Some(path)) if !drive.is_empty() && !path.is_empty() => {
+                    let mut home = drive;
+                    home.push(path);
+                    Some(std::path::PathBuf::from(home))
+                }
+                _ => None,
+            }
+        })
         .or_else(std::env::home_dir)
         .filter(|h| !h.as_os_str().is_empty())
 }

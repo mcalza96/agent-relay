@@ -149,7 +149,7 @@ impl MundoReal<'_> {
             .to_string_lossy()
             .into_owned();
         Some(
-            relay_log::gate::rows_for(&self.gestion())
+            relay_log::gate::rows_resumen_for(&self.gestion())
                 .into_iter()
                 .filter(|f| texto(f, "proyecto") == Some(nombre.as_str()))
                 .collect(),
@@ -493,6 +493,42 @@ impl Mundo for MundoReal<'_> {
             && Path::new(dir).is_dir()
             && crate::delivery::dirty(&GitCli, Path::new(dir)).is_err();
         commits || dirty
+    }
+
+    fn recent_activity(&self, entry: &Value, datos: &Value) -> bool {
+        // VIGIA-SIN-FALSO-CAIDO: the harness session may read dead while
+        // the dev is alive (the watcher cuts without warning): a fresh
+        // commit on its branch, a live `entregar` process for the pedido,
+        // or recent worktree writes keep the receipt. Every probe fails
+        // open (a broken probe never buries a live dev), like
+        // `unpushed_unintegrated` and the unanswerable harness.
+        let campo = |clave: &str| {
+            texto(entry, clave)
+                .or_else(|| texto(datos, clave))
+                .unwrap_or("")
+        };
+        let id = campo("id");
+        if !id.is_empty() && crate::recursos::delivery_in_flight(id) {
+            return true;
+        }
+        let (project, branch, dir) = (campo("project"), campo("branch"), campo("directory"));
+        let ahora = relay_core::entorno::epoch_now();
+        if crate::recursos::recent_commit(
+            &GitCli,
+            Path::new(project),
+            branch,
+            Path::new(dir),
+            crate::stuck::RECENT_ACTIVITY_S,
+            ahora,
+        ) {
+            return true;
+        }
+        !dir.is_empty()
+            && crate::recursos::recently_modified(
+                Path::new(dir),
+                crate::stuck::RECENT_ACTIVITY_S,
+                ahora,
+            )
     }
 
     fn tope_detenido_s(&self, proyecto: &str) -> f64 {

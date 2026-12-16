@@ -159,7 +159,7 @@ impl Entorno for EntornoReal {
 /// Wakes the session of `buzon` with `relay despertar` (detached, own
 /// process group): the one wake every engine writer shares.
 pub fn despertar_buzon(exe: &Path, root: &Path, buzon: &str) {
-    if std::env::var("SCRUM_TEST_REPO").is_ok_and(|v| !v.trim().is_empty()) {
+    if relay_core::entorno::en_suite() {
         return;
     }
     use std::os::unix::process::CommandExt;

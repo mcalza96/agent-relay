@@ -58,6 +58,16 @@ fn otro_merge(repo: &Path, archivo: &str) -> String {
     git(repo, "rev-parse HEAD")
 }
 
+/// Pushes an empty commit onto the remote main, as a merge with no content
+/// change would: same tree, new sha.
+fn otro_merge_vacio(repo: &Path) -> String {
+    git(repo, "fetch -q origin main");
+    git(repo, "checkout -q -B otro origin/main");
+    git(repo, "commit -q --allow-empty -m otro");
+    git(repo, "push -q origin otro:main");
+    git(repo, "rev-parse HEAD")
+}
+
 #[derive(Default)]
 struct Falso {
     puertas: RefCell<Vec<(String, String)>>,
@@ -180,6 +190,36 @@ fn main_moving_during_the_gate_rebuilds_f_on_the_new_main() {
         vec![None, Some(main.clone())],
         "the F rebuilt after an outside advance runs only the selection since the green base"
     );
+}
+
+/// SUITE-UNA-VEZ: main moves with no content change during the gate, so the
+/// rebuilt F lands on the same tree the suite already passed: the verdict is
+/// reused and the suite runs once, not twice.
+#[test]
+fn a_rebuilt_f_on_the_same_tree_reuses_the_green_verdict() {
+    let (_t, repo, main, head) = nuevo();
+    let r = repo.clone();
+    let base0 = main.clone();
+    let hecho = RefCell::new(None);
+    let m = Falso {
+        al_gate: Some(Box::new(move || {
+            if hecho.borrow().is_none() {
+                let vacio = otro_merge_vacio(&r);
+                assert_ne!(vacio, base0, "the empty push really moved main");
+                *hecho.borrow_mut() = Some(vacio);
+            }
+        })),
+        ..Falso::default()
+    };
+    let Ok(Fin::Empujado(f)) = correr(&repo, &head, &main, &m) else {
+        panic!()
+    };
+    let puertas = m.puertas.borrow();
+    assert_eq!(puertas.len(), 1, "one suite per tree: {puertas:?}");
+    let primero = git(&repo, &format!("rev-parse {}^{{tree}}", puertas[0].0));
+    let empujado = git(&repo, &format!("rev-parse {f}^{{tree}}"));
+    assert_eq!(primero, empujado, "the pushed F keeps the gated tree");
+    assert_eq!(remoto(&repo), f);
 }
 
 #[test]

@@ -262,6 +262,7 @@ fn the_gate_child_sees_the_declared_shared_target() {
             state(&[]),
         ),
         &GitCli,
+        true,
     )
     .unwrap();
     if let Some(v) = previo {
@@ -289,6 +290,7 @@ fn the_gate_child_keeps_the_trees_own_target_without_the_key() {
             state(&[]),
         ),
         &GitCli,
+        true,
     )
     .unwrap();
     if let Some(v) = previo {
@@ -319,6 +321,7 @@ fn the_tree_gets_a_copy_of_the_declared_dependency_and_never_writes_back() {
             state(&["vendor"]),
         ),
         &GitCli,
+        true,
     )
     .unwrap();
     assert_eq!(ran.run.code, 0, "{}", ran.run.output);
@@ -339,6 +342,7 @@ fn the_warm_tree_is_reused_clean_and_a_busy_slot_takes_another() {
         let ran = run(
             &setup(r.path(), g.path(), &head, phase, state(&["vendor"])),
             &GitCli,
+            true,
         )
         .unwrap();
         assert_eq!(ran.run.code, 0, "{}", ran.run.output);
@@ -404,6 +408,7 @@ fn installing(key_in_project: &str) -> String {
     let ran = run(
         &setup(r.path(), g.path(), &head, "cat vendor/v.txt", state),
         &GitCli,
+        true,
     )
     .unwrap();
     assert_eq!(ran.run.code, 0, "{}", ran.run.output);

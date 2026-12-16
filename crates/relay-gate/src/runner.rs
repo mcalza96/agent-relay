@@ -325,8 +325,15 @@ pub fn correr(
     // A setsid child inherits stdout and outlives the tree kill: waiting
     // for EOF would hang the gate. Bound the reader join (like the second
     // `communicate(timeout=5)` before it) and keep what arrived so far.
-    // Abandoned readers end when the orphan exits.
-    let limite = Instant::now() + Duration::from_secs(5);
+    // Abandoned readers end when the orphan exits. After a timeout the tree
+    // was already swept, so a reader still open is held by such an orphan:
+    // drain what is in the pipe briefly instead of 5 s more (TESTS-LENTOS).
+    let espera_lectores = if expiro {
+        Duration::from_millis(500)
+    } else {
+        Duration::from_secs(5)
+    };
+    let limite = Instant::now() + espera_lectores;
     while !(lector_fuera.is_finished() && lector_error.is_finished()) {
         if Instant::now() >= limite {
             break;

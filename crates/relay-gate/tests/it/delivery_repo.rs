@@ -311,3 +311,44 @@ fn the_gate_presets_read_the_vars() {
         }
     }
 }
+
+/// GATE-SIN-PYTHON-AJENO: a TypeScript tree whose whole selection invokes
+/// the Python runner skips without spawning a phase: `NoResults`
+/// (fail-closed, no verdict) with a motive naming the entry check.
+#[test]
+fn seleccion_solo_python_en_arbol_typescript_se_omite_sin_veredicto() {
+    let project = tempfile::tempdir().unwrap();
+    let gestion = tempfile::tempdir().unwrap();
+    let p = project.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    git(p, &["config", "user.email", "t@t"]);
+    git(p, &["config", "user.name", "t"]);
+    std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
+    std::fs::write(
+        p.join(".agent-relay/proyecto.toml"),
+        "gate_entrega = [\"relay gate python-unittest afectados --junit r/j.xml\"]\n\
+         junit = [\"r/j.xml\"]\n",
+    )
+    .unwrap();
+    std::fs::write(p.join("package.json"), "{\"name\": \"fx\"}\n").unwrap();
+    relay_gate::arbol_generado::escribir_vigente(p).unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "base"]);
+    let head = git(p, &["rev-parse", "HEAD"]);
+    let report = run(p, gestion.path(), &head);
+    assert!(
+        matches!(report.outcome, Outcome::NoResults { .. }),
+        "fail-closed without verdict: {:?}",
+        report.outcome
+    );
+    let Outcome::NoResults { detail } = report.outcome else {
+        unreachable!();
+    };
+    assert!(detail.contains("lenguaje-marcas-del-arbol"), "{detail}");
+    assert!(detail.contains("node"), "{detail}");
+    let rows = book(gestion.path());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["resultado"], "rojo");
+    assert_eq!(rows[0]["motivo"].as_str().unwrap(), detail);
+    assert!(rows[0]["fallos"].as_array().unwrap().is_empty());
+}

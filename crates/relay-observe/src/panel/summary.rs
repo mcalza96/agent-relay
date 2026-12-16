@@ -93,53 +93,6 @@ pub fn resumen(detalle: &Value, tope: &Value, prs: u64) -> Value {
     })
 }
 
-/// Compact role entry of one photo, mirroring `panel._roles`.
-pub fn rol(detalle: &Value) -> Value {
-    let foto = detalle.get("foto").unwrap_or(&Value::Null);
-    let tokens = detalle.get("tokens").unwrap_or(&Value::Null);
-    let uno = &foto["ventanas"]["1h"]["devs"];
-    let hoy = &foto["ventanas"]["hoy"]["devs"];
-    let mut modelos: Vec<String> = uno
-        .get("modelos")
-        .and_then(Value::as_object)
-        .map(|m| m.keys().cloned().collect())
-        .unwrap_or_default();
-    let mut hoy_modelos: Vec<String> = hoy
-        .get("modelos")
-        .and_then(Value::as_object)
-        .map(|m| m.keys().cloned().collect())
-        .unwrap_or_default();
-    modelos.append(&mut hoy_modelos);
-    modelos.sort();
-    modelos.dedup();
-    let filas: Vec<Value> = modelos
-        .iter()
-        .map(|m| {
-            let en_uno = uno
-                .get("modelos")
-                .and_then(|x| x.get(m))
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0);
-            let en_hoy = hoy
-                .get("modelos")
-                .and_then(|x| x.get(m))
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0);
-            json!({"modelo": m, "1h": en_uno, "hoy": en_hoy})
-        })
-        .collect();
-    json!({
-        "nombre": detalle.get("nombre").unwrap_or(&Value::Null),
-        "sesiones": {
-            "1h": uno.get("sesiones").unwrap_or(&Value::Null),
-            "hoy": hoy.get("sesiones").unwrap_or(&Value::Null),
-        },
-        "modelos": filas,
-        "filas": tokens.get("roles").unwrap_or(&Value::Null),
-        "mes": tokens.get("mes").unwrap_or(&Value::Null),
-    })
-}
-
 /// Merged machine gate row over every per-project queue, mirroring the
 /// `PanelMaquina.refresco` merge: running and queued add up once per
 /// project, the oldest wait wins, any blind project blinds the row. A queue
@@ -195,8 +148,9 @@ fn registro_actual() -> relay_config::Registro {
 
 /// Whole machine photo from per-project photos, mirroring the
 /// `PanelMaquina.refresco` assembly minus the cost accounting (the Python
-/// side keeps that measurement): summaries, role entries, the merged gate
-/// row, the month flags and the concatenated today lines.
+/// side keeps that measurement): summaries, the merged gate row and the
+/// concatenated today lines (PANEL-LIVIANO dropped the token roles, the
+/// month flags and the per-PR blocks: `relay metricas` keeps the costs).
 pub fn foto_maquina(detalles: &[Value], tope: &Value) -> Value {
     let registro = registro_actual();
     let pausada_de = |d: &Value| {
@@ -216,7 +170,6 @@ pub fn foto_maquina(detalles: &[Value], tope: &Value) -> Value {
             }
         })
         .collect();
-    let roles: Vec<Value> = detalles.iter().map(rol).collect();
     let filas: Vec<Value> = detalles
         .iter()
         .map(|d| {
@@ -232,24 +185,6 @@ pub fn foto_maquina(detalles: &[Value], tope: &Value) -> Value {
             fila
         })
         .collect();
-    let meses: Vec<Value> = detalles
-        .iter()
-        .map(|d| {
-            d.get("tokens")
-                .and_then(|t| t.get("mes"))
-                .unwrap_or(&Value::Null)
-                .clone()
-        })
-        .collect();
-    let parcial = meses
-        .iter()
-        .any(|m| m.get("parcial").and_then(Value::as_bool).unwrap_or(false));
-    let anterior = meses.iter().any(|m| {
-        m.get("anterior")
-            .and_then(|a| a.get("parcial"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-    });
     let mut lineas_hoy = Vec::new();
     for d in detalles {
         if let Some(filas) = d
@@ -260,24 +195,10 @@ pub fn foto_maquina(detalles: &[Value], tope: &Value) -> Value {
             lineas_hoy.extend(filas.iter().cloned());
         }
     }
-    // Per-project PR efficiency blocks (PANEL-EFICIENCIA-PR): the bridge
-    // computes them, the machine photo only carries them through.
-    let prs: Vec<Value> = detalles
-        .iter()
-        .map(|d| {
-            json!({
-                "nombre": d.get("nombre").unwrap_or(&Value::Null),
-                "bloque": d.get("prs_bloque").unwrap_or(&Value::Null),
-            })
-        })
-        .collect();
     json!({
         "proyectos": proyectos,
-        "roles": roles,
         "gates": puertas(&filas, tope),
-        "mes": {"parcial": parcial, "anterior": {"parcial": anterior}},
         "lineas": {"hoy": lineas_hoy},
-        "prs": prs,
     })
 }
 
@@ -328,7 +249,6 @@ mod tests {
                             "flujo": {"merges": 7}},
                 },
             },
-            "tokens": {"roles": [{"rol": "pm"}], "mes": {"parcial": true}},
             "lineas": {"hoy": [{"pm": "PM-uno"}]},
             "sesiones": null,
         })
@@ -357,20 +277,6 @@ mod tests {
     }
 
     #[test]
-    fn rol_une_los_modelos_de_1h_y_hoy() {
-        let entrada = rol(&detalle());
-        assert_eq!(entrada["nombre"], json!("app"));
-        assert_eq!(
-            entrada["modelos"],
-            json!([
-                {"modelo": "opus", "1h": 0, "hoy": 1},
-                {"modelo": "sonnet", "1h": 2, "hoy": 5},
-            ])
-        );
-        assert_eq!(entrada["sesiones"], json!({"1h": 1, "hoy": 3}));
-    }
-
-    #[test]
     fn puertas_suman_una_vez_y_el_mas_antiguo_gana() {
         let g = puertas(
             &[
@@ -395,16 +301,12 @@ mod tests {
     }
 
     #[test]
-    fn foto_maquina_une_proyectos_roles_puertas_mes_y_lineas() {
+    fn foto_maquina_une_proyectos_puertas_y_lineas() {
         let foto = foto_maquina(&[detalle()], &json!(3));
         assert_eq!(foto["proyectos"][0]["nombre"], json!("app"));
-        assert_eq!(foto["roles"][0]["nombre"], json!("app"));
         assert_eq!(foto["gates"]["encolados"], json!(2));
-        assert_eq!(
-            foto["mes"],
-            json!({"parcial": true, "anterior": {"parcial": false}})
-        );
         assert_eq!(foto["lineas"], json!({"hoy": [{"pm": "PM-uno"}]}));
+        assert!(foto.get("roles").is_none() && foto.get("prs").is_none());
     }
 
     #[test]

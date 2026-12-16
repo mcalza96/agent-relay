@@ -104,6 +104,39 @@ pub struct Paso {
     pub fallidos: Vec<(String, String)>,
 }
 
+/// A claimed `entrega` row whose receipt is already final leaves at once
+/// (VIGIA-SIN-FALSO-CAIDO): a `closed` (or otherwise final) receipt accepts
+/// no final transition, so running the phases only burns the slot (G-3929
+/// held it 28 min to end "el recibo está en «closed»"). The caller closes
+/// the row with this reason and starts no child, so its log stays empty.
+/// Only `entrega` rows naming their request and root answer; anything else
+/// — and a missing or unreadable receipt — passes through, failing open
+/// exactly as today.
+#[must_use]
+pub fn final_receipt(fila: &Entrada) -> Option<String> {
+    if fila.tipo != "entrega" {
+        return None;
+    }
+    let id = fila
+        .resto
+        .get("request_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    let root = fila
+        .resto
+        .get("root")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    let recibo = relay_log::receipt_at(Path::new(root), id)?;
+    let estado = recibo.get("status").and_then(Value::as_str).unwrap_or("");
+    if !relay_log::consultas::es_final(estado) {
+        return None;
+    }
+    Some(format!(
+        "el recibo está en «{estado}»: no acepta la transición final; la fila sale sin correr fases"
+    ))
+}
+
 /// Claims and launches until no slot or no queued row is left.
 ///
 /// `yo` is this step's pid: it owns a claimed row only until the child's
@@ -122,6 +155,27 @@ pub fn paso(
         cupo.entregas_primero,
         yo,
     )? {
+        if let Some(motivo) = final_receipt(&fila) {
+            let inicio_ts = fila
+                .resto
+                .get("inicio_ts")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            cola_io::con_bloqueo(gestion, || {
+                let mut filas = cola_io::leer(gestion)?;
+                crate::cola_estado::terminar(
+                    &mut filas,
+                    &fila.id,
+                    "error",
+                    Some(motivo.clone()),
+                    inicio_ts,
+                );
+                cola_io::escribir(gestion, &filas)?;
+                Ok(())
+            })?;
+            hecho.fallidos.push((fila.id, motivo));
+            continue;
+        }
         match lanzador.lanzar(gestion, &fila) {
             Ok(pid) => {
                 cola_io::anotar_dueno(gestion, &fila.id, pid)?;

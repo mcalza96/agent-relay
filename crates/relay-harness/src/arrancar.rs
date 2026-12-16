@@ -8,7 +8,6 @@
 //! group kill never reaches it.
 
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -75,6 +74,13 @@ pub fn arrancar(
         salida,
         codigo: None,
     };
+    // The dev harness process starts at low priority (its children inherit
+    // it); the gate never goes through here. On Unix the child renices
+    // itself before execing the command, so even its earliest forks inherit
+    // it; the post-spawn check below only reports when lowering was
+    // impossible. Fail-open: the dev still launches and the launcher log
+    // notes it.
+    let cmd = relay_core::dev_limits::low_priority_argv(cmd);
     let (programa, args) = cmd
         .split_first()
         .ok_or_else(|| falla("empty command".into()))?;
@@ -82,7 +88,8 @@ pub fn arrancar(
     let out = std::fs::File::create(salida).map_err(|e| falla(e.to_string()))?;
     let err = std::fs::File::create(&err_ruta).map_err(|e| falla(e.to_string()))?;
     let ruta = resolver(programa);
-    let mut hijo = Command::new(&ruta)
+    let mut mando = Command::new(&ruta);
+    mando
         .args(args)
         .arg(prompt)
         .current_dir(dir)
@@ -90,10 +97,14 @@ pub fn arrancar(
         .envs(env.iter().cloned())
         .stdin(Stdio::null())
         .stdout(out)
-        .stderr(err)
-        .process_group(0)
-        .spawn()
-        .map_err(|e| falla(e.to_string()))?;
+        .stderr(err);
+    // Windows bakes low priority into the spawn; Unix renices above.
+    relay_core::dev_limits::apply_spawn_low_priority(&mut mando);
+    relay_core::proceso::detach(&mut mando);
+    let mut hijo = mando.spawn().map_err(|e| falla(e.to_string()))?;
+    if let Err(nota) = relay_core::dev_limits::lower_child_priority(hijo.id()) {
+        eprintln!("[aviso] dev keeps the launcher priority ({nota}); launching anyway");
+    }
     let mut lector = BufReader::new(std::fs::File::open(salida).map_err(|e| falla(e.to_string()))?);
     let mut leido = String::new();
     let mut linea = String::new();

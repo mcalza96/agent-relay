@@ -203,6 +203,21 @@ impl Mailbox {
         })
     }
 
+    /// Appends one row to an existing view; `false` (nothing written) when
+    /// there is no view yet or it does not end in a newline, so the caller
+    /// regenerates it whole instead.
+    fn append_row(&self, fila: &Message) -> bool {
+        use std::io::{Read, Seek, SeekFrom, Write};
+        let Ok(mut file) = OpenOptions::new().read(true).append(true).open(self.path()) else {
+            return false;
+        };
+        let mut last = [0u8; 1];
+        let termina_bien = file.seek(SeekFrom::End(-1)).is_ok()
+            && file.read_exact(&mut last).is_ok()
+            && last[0] == b'\n';
+        termina_bien && writeln!(file, "{}", fila.row()).is_ok()
+    }
+
     /// Send a message. The ID is reserved in the single `eventos.db`
     /// outbox; a resend with the same key adds no row and returns the
     /// original ID. The row enters as a `mensaje.enviado` fact and the view
@@ -257,9 +272,31 @@ impl Mailbox {
                 duplicated: true,
             });
         }
-        relay_log::buzon::record_sent(&base, &self.pm, &id, request.sender, text, request.when, 0)?;
-        let rendered = self.live_rows_from(&base)?;
-        self.render(&rendered)?;
+        let nueva = relay_log::buzon::record_sent(
+            &base,
+            &self.pm,
+            &id,
+            request.sender,
+            text,
+            request.when,
+            0,
+        )?;
+        // A send only adds the newest row: append it to the view instead of
+        // folding the whole history and rewriting the file, which made every
+        // send O(mailbox) and N sends O(N^2) (BUZON-INCREMENTAL). Rows that
+        // change (ack, rewrite, archive) still regenerate the view.
+        let fila = Message {
+            id: id.clone(),
+            sender: request.sender.to_string(),
+            sent: request.when.to_string(),
+            text: text.to_string(),
+            read: "unread".to_string(),
+            ack_by: String::new(),
+        };
+        if !(nueva && self.append_row(&fila)) {
+            let rendered = self.live_rows_from(&base)?;
+            self.render(&rendered)?;
+        }
         Ok(SendResult {
             id,
             duplicated: false,

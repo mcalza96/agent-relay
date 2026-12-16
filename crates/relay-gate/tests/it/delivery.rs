@@ -14,12 +14,17 @@ fn env() -> BTreeMap<String, String> {
     std::env::vars().collect()
 }
 
-/// The process environment with `HOME` pointed at `home`: the gate reads
-/// its slot budget from the `HOME` its phases inherit, so tests hold fake
-/// slots instead of the machine ones.
+/// The process environment with `HOME` pointed at `home` and the machine
+/// registry at `home/.agent-relay`: the gate reads its slot budget from the
+/// registry its phases inherit, so tests hold fake slots instead of the
+/// machine ones.
 fn env_with_home(home: &std::path::Path) -> BTreeMap<String, String> {
     let mut env = env();
     env.insert("HOME".to_string(), home.display().to_string());
+    env.insert(
+        "AGENT_RELAY_DIR".to_string(),
+        home.join(".agent-relay").display().to_string(),
+    );
     env
 }
 
@@ -53,6 +58,7 @@ fn the_first_red_phase_stops_the_run_and_is_named() {
         &BTreeMap::new(),
         dir.path(),
         30.0,
+        true,
     )
     .unwrap();
     assert_eq!(run.code, 3);
@@ -75,6 +81,7 @@ fn a_stdout_only_red_keeps_its_output_after_the_marker() {
         &BTreeMap::new(),
         dir.path(),
         30.0,
+        true,
     )
     .unwrap();
     assert_eq!(run.code, 1);
@@ -95,6 +102,7 @@ fn green_phases_pass_the_extra_environment() {
         &extra,
         dir.path(),
         30.0,
+        true,
     )
     .unwrap();
     assert_eq!(run.code, 0);
@@ -112,6 +120,7 @@ fn a_phase_past_the_timeout_is_a_timeout_not_a_red() {
         &BTreeMap::new(),
         dir.path(),
         0.2,
+        true,
     )
     .unwrap();
     assert!(run.timed_out);
@@ -147,7 +156,7 @@ fn the_gate_holds_one_slot_across_both_phases() {
     let env = env_with_home(home.path());
     // The waiter starts once phase 1 runs, then blocks on the only slot.
     // It must announce its wait and only get in after phase 2 ended.
-    let slot_dir = relay_gate::ranuras::dir_ranuras(home.path());
+    let slot_dir = relay_gate::ranuras::dir_ranuras(&home.path().join(".agent-relay"));
     let (tx, rx) = mpsc::channel::<(bool, bool)>();
     let waiter = std::thread::spawn(move || {
         while !phase1.is_file() {
@@ -170,6 +179,7 @@ fn the_gate_holds_one_slot_across_both_phases() {
         &BTreeMap::new(),
         dir.path(),
         30.0,
+        true,
     )
     .unwrap();
     assert_eq!(run.code, 0);
@@ -201,6 +211,7 @@ fn a_phase_sees_the_held_slot_like_the_shim_does() {
         &BTreeMap::new(),
         dir.path(),
         30.0,
+        true,
     )
     .unwrap();
     assert_eq!(
@@ -225,6 +236,7 @@ fn a_run_under_an_held_slot_does_not_take_a_second_one() {
         &extra,
         dir.path(),
         30.0,
+        true,
     )
     .unwrap();
     assert_eq!(
@@ -246,19 +258,30 @@ fn a_red_first_phase_frees_the_slot_for_the_next_waiter() {
         &BTreeMap::new(),
         dir.path(),
         30.0,
+        true,
     )
     .unwrap();
     assert_eq!(run.code, 3);
     // The gate dropped its slot on the red: the next waiter takes it at once.
+    // A sibling test's phase child can hold an inherited duplicate of this
+    // very lock file across its fork-exec window (same open description: the
+    // close on our drop only frees the lock once the child execs past
+    // CLOEXEC), so one poll round may report a wait under a parallel suite.
+    // That noise is milliseconds; a leaked slot would hold back this
+    // blocking take for the whole deadline instead.
+    let inicio = std::time::Instant::now();
     let mut waited = false;
     let slot = relay_gate::ranuras::take_slot(
-        &relay_gate::ranuras::dir_ranuras(home.path()),
+        &relay_gate::ranuras::dir_ranuras(&home.path().join(".agent-relay")),
         1,
         Duration::from_millis(10),
         &mut |_| waited = true,
     )
     .unwrap();
-    assert!(!waited, "the red run must have freed the slot");
+    assert!(
+        !waited || inicio.elapsed() < Duration::from_secs(2),
+        "the red run must have freed the slot (transient fork-exec noise is ms-scale)"
+    );
     assert_eq!(slot.indice, 0);
     drop(slot);
 }
@@ -276,19 +299,26 @@ fn a_timed_out_run_frees_the_slot_for_the_next_waiter() {
         &BTreeMap::new(),
         dir.path(),
         0.2,
+        true,
     )
     .unwrap();
     assert!(run.timed_out);
-    // The timeout drops the guard: the next waiter takes the slot at once.
+    // The timeout drops the guard: the next waiter takes the slot at once
+    // (same fork-exec noise tolerance as the red-run test above: a sibling
+    // phase child in flight may cost one poll round, never the deadline).
+    let inicio = std::time::Instant::now();
     let mut waited = false;
     let slot = relay_gate::ranuras::take_slot(
-        &relay_gate::ranuras::dir_ranuras(home.path()),
+        &relay_gate::ranuras::dir_ranuras(&home.path().join(".agent-relay")),
         1,
         Duration::from_millis(10),
         &mut |_| waited = true,
     )
     .unwrap();
-    assert!(!waited, "the timed-out run must have freed the slot");
+    assert!(
+        !waited || inicio.elapsed() < Duration::from_secs(2),
+        "the timed-out run must have freed the slot"
+    );
     assert_eq!(slot.indice, 0);
     drop(slot);
 }
@@ -307,7 +337,7 @@ fn a_nested_run_on_the_held_dir_reuses_it_instead_of_waiting() {
     // The ancestor holds the only slot of this dir (same file lock an
     // outer gate run would hold while its phases run their tests).
     let ancestor = relay_gate::ranuras::take_slot(
-        &relay_gate::ranuras::dir_ranuras(home.path()),
+        &relay_gate::ranuras::dir_ranuras(&home.path().join(".agent-relay")),
         1,
         Duration::from_millis(10),
         &mut |_| panic!("the ancestor takes the free slot at once"),
@@ -328,6 +358,7 @@ fn a_nested_run_on_the_held_dir_reuses_it_instead_of_waiting() {
         &BTreeMap::new(),
         dir.path(),
         5.0,
+        true,
     )
     .unwrap();
     // Restore the ambient marker instead of clearing it: under an outer
@@ -346,6 +377,131 @@ fn a_nested_run_on_the_held_dir_reuses_it_instead_of_waiting() {
         "the nested run must not wait on its own hold: {}",
         run.output
     );
+}
+
+fn gate_markers(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with(".espera-gate-"))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+// LIVIANO-SIN-RANURA: a dev run holds no slot, so it never waits on a held
+// one and never announces itself as a gate.
+#[test]
+fn a_dev_run_takes_no_slot_and_leaves_no_gate_marker() {
+    use std::time::{Duration, Instant};
+    // Like AMBIENT_MARKER_LOCK below: the nested test sets the process-wide
+    // held marker, which would make this run reuse an ancestor hold instead
+    // of proving it takes none.
+    let _ambient = AMBIENT_MARKER_LOCK.lock().unwrap();
+    let previous_held = std::env::var_os(relay_gate::ranuras::HELD_ENV);
+    std::env::remove_var(relay_gate::ranuras::HELD_ENV);
+    let home = home_with_one_slot();
+    let slot_dir = relay_gate::ranuras::dir_ranuras(&home.path().join(".agent-relay"));
+    let holder =
+        relay_gate::ranuras::take_slot(&slot_dir, 1, Duration::from_millis(10), &mut |_| {
+            panic!("the holder takes the free slot at once")
+        })
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let inicio = Instant::now();
+    let run = run_phases(
+        &["true".to_string()],
+        dir.path(),
+        &env_with_home(home.path()),
+        &BTreeMap::new(),
+        dir.path(),
+        30.0,
+        false,
+    )
+    .unwrap();
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(
+        inicio.elapsed() < Duration::from_secs(10),
+        "a dev run with no build must not wait on the held slot"
+    );
+    assert!(
+        !run.output.contains("esperando una ranura pesada"),
+        "no wait happened: {}",
+        run.output
+    );
+    assert!(
+        gate_markers(&slot_dir).is_empty(),
+        "a dev run leaves no gate wait marker"
+    );
+    drop(holder);
+    assert!(
+        gate_markers(&slot_dir).is_empty(),
+        "nothing lingers after a dev run"
+    );
+    match previous_held {
+        Some(value) => std::env::set_var(relay_gate::ranuras::HELD_ENV, value),
+        None => std::env::remove_var(relay_gate::ranuras::HELD_ENV),
+    }
+}
+
+// LIVIANO-SIN-RANURA: only a gate phase run waits with gate priority, so
+// only it leaves a `.espera-gate-*` marker behind.
+#[test]
+fn only_a_gate_run_leaves_a_gate_wait_marker() {
+    use std::time::Duration;
+    // Serialized with the nested ambient-marker test (see above): an
+    // ambient held marker would make this run reuse an ancestor hold and
+    // never announce itself.
+    let _ambient = AMBIENT_MARKER_LOCK.lock().unwrap();
+    let previous_held = std::env::var_os(relay_gate::ranuras::HELD_ENV);
+    std::env::remove_var(relay_gate::ranuras::HELD_ENV);
+    let home = home_with_one_slot();
+    let slot_dir = relay_gate::ranuras::dir_ranuras(&home.path().join(".agent-relay"));
+    let holder =
+        relay_gate::ranuras::take_slot(&slot_dir, 1, Duration::from_millis(10), &mut |_| {
+            panic!("the holder takes the free slot at once")
+        })
+        .unwrap();
+    let env = env_with_home(home.path());
+    let dir = tempfile::tempdir().unwrap();
+    let dir_path = dir.path().to_path_buf();
+    let waiting = std::thread::spawn(move || {
+        run_phases(
+            &["true".to_string()],
+            &dir_path,
+            &env,
+            &BTreeMap::new(),
+            &dir_path,
+            30.0,
+            true,
+        )
+    });
+    let limite = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if !gate_markers(&slot_dir).is_empty() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < limite,
+            "the waiting gate never announced itself"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(holder);
+    let run = waiting.join().unwrap().unwrap();
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(
+        gate_markers(&slot_dir).is_empty(),
+        "the marker goes away on acquisition"
+    );
+    match previous_held {
+        Some(value) => std::env::set_var(relay_gate::ranuras::HELD_ENV, value),
+        None => std::env::remove_var(relay_gate::ranuras::HELD_ENV),
+    }
 }
 
 #[test]

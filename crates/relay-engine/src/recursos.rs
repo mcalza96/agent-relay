@@ -311,9 +311,6 @@ fn pid_vivo_real(pid: i32) -> bool {
 }
 
 /// Does the branch hold commits neither pushed nor integrated? The tip past
-/// `base` and outside `origin/main` means unpushed work; any git failure
-/// reads as unpushed (fail closed).
-/// Does the branch hold commits neither pushed nor integrated? The tip past
 /// `base` and outside `origin/main` means unpushed work; a missing branch
 /// holds nothing to protect. Any other git failure reads as unpushed
 /// (fail closed).
@@ -331,6 +328,93 @@ pub fn unpushed_unintegrated(git: &dyn Git, project: &Path, branch: &str, base: 
         Ok(false) => true,
         Err(_) => true,
     }
+}
+
+/// Whether the branch (in `project`) or the worktree HEAD (in `dir`) has a
+/// commit newer than `ventana_s` (VIGIA-SIN-FALSO-CAIDO): a dev that
+/// committed that recently is working, even when its harness session reads
+/// dead. An unknown revision is no evidence (try the next candidate); an
+/// answered-but-unreadable repo reads as recent (fail open: a broken probe
+/// never buries a live dev, like `unpushed_unintegrated`).
+#[must_use]
+pub fn recent_commit(
+    git: &dyn Git,
+    project: &Path,
+    branch: &str,
+    dir: &Path,
+    ventana_s: f64,
+    ahora: f64,
+) -> bool {
+    let mut candidatos: Vec<(&Path, &str)> = Vec::new();
+    if !project.as_os_str().is_empty() && !branch.is_empty() {
+        candidatos.push((project, branch));
+    }
+    if dir.is_dir() {
+        candidatos.push((dir, "HEAD"));
+    }
+    for (repo, rev) in candidatos {
+        if git.correr(repo, &["rev-parse", "--verify", rev]).is_err() {
+            continue;
+        }
+        match git.correr(repo, &["log", "-1", "--format=%ct", rev]) {
+            Ok(salida) => match salida.trim().parse::<f64>() {
+                Ok(ts) => {
+                    if ahora - ts <= ventana_s {
+                        return true;
+                    }
+                }
+                Err(_) => return true,
+            },
+            Err(_) => return true,
+        }
+    }
+    false
+}
+
+/// Whether any live process outside this process's own chain runs
+/// `entregar` for `id` (VIGIA-SIN-FALSO-CAIDO): the dev's delivery is in
+/// flight, even when its harness session reads dead. Best-effort `ps`
+/// scan, like the target-dir guard below: a missed process only fails to
+/// add this protection, it never sweeps anything by itself.
+#[must_use]
+pub fn delivery_in_flight(id: &str) -> bool {
+    if id.is_empty() {
+        return false;
+    }
+    let chain = own_chain();
+    let Some(dump) = run("ps", &["-ax", "-o", "pid=,command="]) else {
+        return false;
+    };
+    for linea in dump.lines() {
+        let mut partes = linea.splitn(2, char::is_whitespace);
+        let (Some(pid_txt), Some(mando)) = (partes.next(), partes.next()) else {
+            continue;
+        };
+        let Ok(pid) = pid_txt.trim().parse::<u32>() else {
+            continue;
+        };
+        if chain.contains(&pid) {
+            continue;
+        }
+        if mando.contains("entregar") && mando.contains(id) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether anything under `dir` was written within `ventana_s`
+/// (VIGIA-SIN-FALSO-CAIDO): recent worktree activity from a dev whose
+/// harness session reads dead. The newest mtime is the build-cache LRU
+/// clock above, so a dev compiling or testing counts as active. A missing
+/// worktree holds no activity.
+#[must_use]
+pub fn recently_modified(dir: &Path, ventana_s: f64, ahora: f64) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    let nuevo = dir_stats(dir).1;
+    nuevo > 0.0 && ahora - nuevo <= ventana_s
 }
 
 fn run(cmd: &str, args: &[&str]) -> Option<String> {
@@ -1017,6 +1101,95 @@ pub fn plan_sweep(
     rows
 }
 
+/// Cap of worktree retirements one motor pass performs (the ticket's N):
+/// removals are the expensive step, so the pass stops once it retired
+/// `tope` worktrees. Kept worktrees are evaluated but never consume the
+/// cap, so a removable worktree behind any number of kept ones is still
+/// reached in the same pass. A kept worktree whose directory did not
+/// change skips its git re-check until [`INTERVALO_PODA_S`] passes.
+pub const PRUNE_PASS_CAP: usize = 10;
+
+/// A once-only notice for the owning PM of a kept worktree.
+#[derive(Debug)]
+pub struct PruneNotice {
+    /// Request the worktree belongs to.
+    pub request: String,
+    /// Owning PM mailbox (`PO` when no entry names one).
+    pub pm: String,
+    /// Request ticket (or the id when nothing names one).
+    pub ticket: String,
+    /// Spanish one-liner with the keep reason.
+    pub text: String,
+}
+
+/// Outcome of one prune pass: motor-log lines plus PM notices.
+#[derive(Debug, Default)]
+pub struct PruneOutcome {
+    /// One line per retirement or newly kept worktree, for `motor.log`.
+    pub lines: Vec<String>,
+    /// One notice per newly kept worktree, for its owning PM.
+    pub notices: Vec<PruneNotice>,
+    /// Worktrees retired against the pass cap (kept worktrees are
+    /// evaluated but never consume it).
+    pub reviewed: usize,
+}
+
+/// The keep reason of a terminal effect, when the worktree was kept.
+fn kept_reason(out: &Value) -> Option<&str> {
+    out.get("kept")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+/// Whether a terminal outcome retired the worktree: the pass cap
+/// counts these only, so kept worktrees never starve the ones behind.
+fn retired_worktree(out: &Value) -> bool {
+    out.get("freed")
+        .and_then(Value::as_array)
+        .is_some_and(|f| f.iter().any(|x| x == "worktree"))
+}
+
+/// Owning PM and ticket of a prune candidate: the receipt first (the
+/// reconciliar failure notice reads the same fields), then the launch
+/// entry, then the id itself.
+fn owner_of(entry: Option<&Value>, receipt: Option<&Value>, id: &str) -> (String, String) {
+    let campo = |clave: &str| {
+        receipt
+            .and_then(|r| r.get(clave))
+            .or_else(|| entry.and_then(|e| e.get(clave)))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    let pm = campo("pm").unwrap_or("PO").to_string();
+    let ticket = campo("ticket").unwrap_or(id).to_string();
+    (pm, ticket)
+}
+
+/// Records a newly reported keep as a PM notice (the log line alone never
+/// reaches the owner). Called only when [`KeptMemory`] reported the line,
+/// so the notice fires once per reason like the line does.
+fn push_notice(
+    destino: &mut PruneOutcome,
+    id: &str,
+    dir: &Path,
+    out: &Value,
+    dueno: (String, String),
+) {
+    let Some(motivo) = kept_reason(out) else {
+        return;
+    };
+    let (pm, ticket) = dueno;
+    destino.notices.push(PruneNotice {
+        request: id.to_string(),
+        pm,
+        ticket: ticket.clone(),
+        text: format!(
+            "[aviso] {ticket}: el worktree de {id} se conserva: {motivo} ({}). Libéralo (haz push o descarta) y la poda lo retira sola.",
+            dir.display()
+        ),
+    });
+}
+
 /// Terminal receipts whose worktree outlived its transition effect.
 ///
 /// The effect runs on the transition, but fails closed while the dev's
@@ -1030,28 +1203,37 @@ pub fn plan_sweep(
 /// kept reason is not reported again on the next ticks (see
 /// [`KeptMemory`]). Unreadable receipts reconcile nothing: absence must
 /// never read as final (the sweep's fail-closed rule, same reader).
+/// The pass retires at most `tope` worktrees: kept ones are evaluated
+/// but never consume the cap, so a removable worktree behind any number
+/// of kept ones is still reached in the same pass.
 pub fn reconcile_terminal(
     root: &Path,
     git: &dyn Git,
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
 ) -> Vec<String> {
-    reconcile_terminal_con_reloj(root, git, puerto, relay_core::entorno::epoch_now())
+    reconcile_terminal_con_tope(
+        root,
+        git,
+        puerto,
+        relay_core::entorno::epoch_now(),
+        PRUNE_PASS_CAP,
+    )
+    .lines
 }
 
-/// [`reconcile_terminal`] with the tick clock injected: a kept worktree
-/// whose directory did not change since its last review is not re-checked
-/// with git until [`INTERVALO_PODA_S`] passes (MOTOR-PASADA-BARATA §5).
-/// Freed requests forget their review, so the next tick checks again.
-pub fn reconcile_terminal_con_reloj(
+/// [`reconcile_terminal`] over at most `tope` worktree retirements, also
+/// returning the once-only PM notices of newly kept worktrees.
+pub fn reconcile_terminal_con_tope(
     root: &Path,
     git: &dyn Git,
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
     ahora: f64,
-) -> Vec<String> {
+    tope: usize,
+) -> PruneOutcome {
     let Ok(recibos) = receipts_by_id_legible(root) else {
-        return Vec::new();
+        return PruneOutcome::default();
     };
-    let mut lines = Vec::new();
+    let mut salida = PruneOutcome::default();
     let mut memoria = KeptMemory::cargar(root);
     let mut revision = PodaRevision::cargar(root);
     for (id, receipt) in recibos {
@@ -1066,30 +1248,51 @@ pub fn reconcile_terminal_con_reloj(
             if revision.fresca(&id, mtime, ahora) {
                 continue;
             }
+            if salida.reviewed >= tope {
+                break;
+            }
             let out = on_terminal(root, &id, git, puerto);
-            let kept = out
-                .get("kept")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .is_some();
-            if kept {
-                revision.anotar(&id, mtime, ahora);
-            } else {
+            if retired_worktree(&out) {
+                salida.reviewed += 1;
                 revision.olvidar(&id);
+            } else {
+                revision.anotar(&id, mtime, ahora);
             }
             if let Some(line) = memoria.informa(&id, &out) {
-                lines.push(line);
+                salida.lines.push(line);
+                let entry = crate::lanzamiento::entrada(root, &id, git).ok();
+                push_notice(
+                    &mut salida,
+                    &id,
+                    Path::new(dir),
+                    &out,
+                    owner_of(entry.as_ref(), Some(&receipt), &id),
+                );
             }
             continue;
         }
+        if salida.reviewed >= tope {
+            break;
+        }
         let out = on_terminal(root, &id, git, puerto);
+        if retired_worktree(&out) {
+            salida.reviewed += 1;
+        }
         if let Some(line) = memoria.informa(&id, &out) {
-            lines.push(line);
+            salida.lines.push(line);
+            let entry = crate::lanzamiento::entrada(root, &id, git).ok();
+            push_notice(
+                &mut salida,
+                &id,
+                Path::new(dir),
+                &out,
+                owner_of(entry.as_ref(), Some(&receipt), &id),
+            );
         }
     }
     memoria.guardar();
     revision.guardar();
-    lines
+    salida
 }
 
 /// Ids judged final without walking the mailbox queue: a terminal
@@ -1239,12 +1442,17 @@ fn retire_orphan(
 /// answer an empty map, so every worktree looked receipt-less — and a
 /// dev launched moments earlier, still at its base tip (= main), was
 /// swept and had its processes terminated.
-pub fn sweep_orphans(
+/// The pass retires at most `tope` worktrees: kept ones are evaluated
+/// but never consume the cap, and a recently reviewed kept worktree
+/// skips its git re-check until [`INTERVALO_PODA_S`] passes.
+pub fn sweep_orphans_con_tope(
     root: &Path,
     project: &Path,
     git: &dyn Git,
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
-) -> Vec<String> {
+    ahora: f64,
+    tope: usize,
+) -> PruneOutcome {
     let nombre = project
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -1252,10 +1460,10 @@ pub fn sweep_orphans(
     let padre = project.parent().unwrap_or(project);
     let raiz = padre.join(".scrum-worktrees").join(nombre);
     let Ok(rd) = std::fs::read_dir(&raiz) else {
-        return Vec::new();
+        return PruneOutcome::default();
     };
     let Ok(receipts) = receipts_by_id_legible(root) else {
-        return Vec::new();
+        return PruneOutcome::default();
     };
     let mut dirs: Vec<PathBuf> = rd
         .flatten()
@@ -1263,8 +1471,9 @@ pub fn sweep_orphans(
         .filter(|p| p.is_dir())
         .collect();
     dirs.sort();
-    let mut lines = Vec::new();
+    let mut salida = PruneOutcome::default();
     let mut memoria = KeptMemory::cargar(root);
+    let mut revision = PodaRevision::cargar(root);
     let finales_lanzamiento = ids_con_entrada_final(root, &receipts);
     for dir in dirs {
         let nombre_dir = dir
@@ -1282,6 +1491,14 @@ pub fn sweep_orphans(
             .and_then(Value::as_str)
             .map(str::to_string)
             .unwrap_or_else(|| nombre_dir.clone());
+        // A recently reviewed kept worktree skips its git re-check; it
+        // never consumed the cap either way.
+        let mtime = mtime_ms(&dir);
+        if let Some(mtime) = mtime {
+            if revision.fresca(&id, mtime, ahora) {
+                continue;
+            }
+        }
         let receipt = receipts.get(&id);
         let Some(receipt) = receipt else {
             // No receipt: only a managed worktree (its marker stands) whose
@@ -1289,6 +1506,9 @@ pub fn sweep_orphans(
             let Some(marker) = &marker else {
                 continue;
             };
+            if salida.reviewed >= tope {
+                break;
+            }
             let proyecto = PathBuf::from(text(marker, "project"));
             let out = retire_orphan(
                 git,
@@ -1304,18 +1524,48 @@ pub fn sweep_orphans(
                     puerto,
                 },
             );
+            if retired_worktree(&out) {
+                salida.reviewed += 1;
+                revision.olvidar(&id);
+            } else if let Some(mtime) = mtime {
+                revision.anotar(&id, mtime, ahora);
+            }
             if let Some(line) = memoria.informa(&id, &out) {
-                lines.push(line);
+                salida.lines.push(line);
+                push_notice(
+                    &mut salida,
+                    &id,
+                    &dir,
+                    &out,
+                    owner_of(None, Some(marker), &id),
+                );
             }
             continue;
         };
         if !is_terminal(text(receipt, "status")) {
             continue;
         }
+        if salida.reviewed >= tope {
+            break;
+        }
         if crate::lanzamiento::entrada(root, &id, git).is_ok() {
             let out = on_terminal(root, &id, git, puerto);
+            if retired_worktree(&out) {
+                salida.reviewed += 1;
+                revision.olvidar(&id);
+            } else if let Some(mtime) = mtime {
+                revision.anotar(&id, mtime, ahora);
+            }
             if let Some(line) = memoria.informa(&id, &out) {
-                lines.push(line);
+                salida.lines.push(line);
+                let entry = crate::lanzamiento::entrada(root, &id, git).ok();
+                push_notice(
+                    &mut salida,
+                    &id,
+                    &dir,
+                    &out,
+                    owner_of(entry.as_ref(), Some(receipt), &id),
+                );
             }
             continue;
         }
@@ -1351,12 +1601,55 @@ pub fn sweep_orphans(
                 puerto,
             },
         );
+        if retired_worktree(&out) {
+            salida.reviewed += 1;
+            revision.olvidar(&id);
+        } else if let Some(mtime) = mtime {
+            revision.anotar(&id, mtime, ahora);
+        }
         if let Some(line) = memoria.informa(&id, &out) {
-            lines.push(line);
+            salida.lines.push(line);
+            push_notice(
+                &mut salida,
+                &id,
+                &dir,
+                &out,
+                owner_of(None, Some(receipt), &id),
+            );
         }
     }
     memoria.guardar();
-    lines
+    revision.guardar();
+    salida
+}
+
+/// One motor pass over final worktrees (the ticket's pass): terminal
+/// receipts left unclosed first, then managed orphans — one shared cap
+/// of worktree retirements, one notice per request (the first reason
+/// wins when both halves see the same worktree).
+pub fn prune_finals(
+    root: &Path,
+    project: &Path,
+    git: &dyn Git,
+    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+    ahora: f64,
+    tope: usize,
+) -> PruneOutcome {
+    let mut salida = reconcile_terminal_con_tope(root, git, puerto, ahora, tope);
+    let resto = tope.saturating_sub(salida.reviewed);
+    let mas = sweep_orphans_con_tope(root, project, git, puerto, ahora, resto);
+    salida.reviewed += mas.reviewed;
+    for line in mas.lines {
+        if !salida.lines.contains(&line) {
+            salida.lines.push(line);
+        }
+    }
+    for aviso in mas.notices {
+        if !salida.notices.iter().any(|n| n.request == aviso.request) {
+            salida.notices.push(aviso);
+        }
+    }
+    salida
 }
 
 /// One build-cache directory the machine cap judges: a project's shared
@@ -1719,4 +2012,94 @@ pub fn receipt_status(receipts: &BTreeMap<String, Value>, id: &str) -> Option<St
 pub fn request_of_worktree(dir: &Path) -> Option<String> {
     let marker = crate::delivery::marker(dir).ok()??;
     marker.get("id").and_then(Value::as_str).map(str::to_string)
+}
+
+#[cfg(test)]
+mod signal_probes {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::{recent_commit, recently_modified};
+    use relay_git::arbol::FalsoGit;
+    use std::path::Path;
+
+    /// VIGIA-SIN-FALSO-CAIDO: locks on the probes the sweep trusts. The
+    /// rule-level tests double `recent_activity` away, so a regression
+    /// making a probe always-false would bury live devs again uncaught —
+    /// these pin the probe itself.
+    fn git_con(ts: &str) -> FalsoGit {
+        FalsoGit::default()
+            .con("rev-parse --verify dev", Ok("abc"))
+            .con("log -1 --format=%ct dev", Ok(ts))
+    }
+
+    #[test]
+    fn recent_commit_reads_the_window() {
+        let ahora = 1_700_000_000.0;
+        let project = Path::new("/nonexistent-project");
+        let dir = Path::new("/nonexistent-dir");
+        // A commit a minute ago is a sign of life.
+        assert!(recent_commit(
+            &git_con("1699999940"),
+            project,
+            "dev",
+            dir,
+            1_800.0,
+            ahora
+        ));
+        // A commit two hours ago is not.
+        assert!(!recent_commit(
+            &git_con("1699992800"),
+            project,
+            "dev",
+            dir,
+            1_800.0,
+            ahora
+        ));
+    }
+
+    #[test]
+    fn recent_commit_fails_open() {
+        let ahora = 1_700_000_000.0;
+        let project = Path::new("/nonexistent-project");
+        let dir = Path::new("/nonexistent-dir");
+        // An unknown revision is no evidence: with nothing else answering,
+        // there is no sign of life.
+        let rota = FalsoGit::default().con("rev-parse --verify dev", Err("no repo"));
+        assert!(!recent_commit(&rota, project, "dev", dir, 1_800.0, ahora));
+        // An answered-but-unreadable repo reads as recent: a broken probe
+        // never buries a live dev.
+        let ilegible = FalsoGit::default()
+            .con("rev-parse --verify dev", Ok("abc"))
+            .con("log -1 --format=%ct dev", Ok("not-a-time"));
+        assert!(recent_commit(
+            &ilegible, project, "dev", dir, 1_800.0, ahora
+        ));
+        let sin_log = FalsoGit::default()
+            .con("rev-parse --verify dev", Ok("abc"))
+            .con("log -1 --format=%ct dev", Err("broken"));
+        assert!(recent_commit(&sin_log, project, "dev", dir, 1_800.0, ahora));
+    }
+
+    #[test]
+    fn recently_modified_reads_the_mtime() {
+        let temporal = tempfile::tempdir().unwrap();
+        let dir = temporal.path();
+        // Just-written work counts as activity.
+        let ahora = relay_core::entorno::epoch_now();
+        assert!(recently_modified(dir, 1_800.0, ahora));
+        // A worktree untouched for an hour is quiet.
+        let viejo = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
+        std::fs::File::open(dir)
+            .unwrap()
+            .set_modified(viejo)
+            .unwrap();
+        let ahora = relay_core::entorno::epoch_now();
+        assert!(!recently_modified(dir, 1_800.0, ahora));
+        // A missing worktree holds no activity.
+        assert!(!recently_modified(
+            Path::new("/nonexistent-wt"),
+            1_800.0,
+            ahora
+        ));
+    }
 }
