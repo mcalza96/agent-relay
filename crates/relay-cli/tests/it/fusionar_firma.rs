@@ -53,7 +53,13 @@ if [ "$1" = "api" ]; then
   exit 0
 fi
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
-  printf '{"state":"%s","mergeCommit":null}' "$(cat "$GH_DIR/state")"
+  if [ "$(cat "$GH_DIR/state")" = "OPEN" ]; then
+    printf '{"state":"OPEN","mergeCommit":null}'
+  elif [ -n "$(cat "$GH_DIR/head_$3" 2>/dev/null)" ] && git --git-dir="$GH_DIR/../origin.git" merge-base --is-ancestor "$(cat "$GH_DIR/head_$3")" main 2>/dev/null; then
+    printf '{"state":"MERGED","mergeCommit":null}'
+  else
+    printf '{"state":"OPEN","mergeCommit":null}'
+  fi
   exit 0
 fi
 echo "unexpected gh call: $*" >&2
