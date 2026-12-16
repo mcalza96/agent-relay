@@ -1,13 +1,23 @@
 name: CI
 
 on:
+  # PR branches run once, through pull_request; main runs on push.
   push:
+    branches: [main]
   pull_request:
+
+# A new push to the same ref cancels the run it supersedes: macOS hosted
+# runners are scarce, and a queued run nobody will read only delays others.
+# Every main commit keeps its own run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   suite:
     name: suite (macos-latest)
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       # CI-COMO-GATE: the suite runs exactly what the local gate runs (one
@@ -29,6 +39,7 @@ jobs:
   windows-check:
     name: check (windows-latest)
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       # Non-mandatory while epic-windows has not declared this job
