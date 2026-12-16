@@ -822,3 +822,75 @@ fn one_pass_fetches_each_pr_once() {
     assert_eq!(vista.pr_cerrada(&datos), None);
     assert_eq!(gh.llamadas.get(), 1);
 }
+
+/// C5 over the real state machine: an orphan that fell without delivering
+/// (`Caido`) on a closed ticket is retired as `Descartado`. Before, the
+/// effect projected `superseded` (= `Devuelto`, only valid after a
+/// delivery) and failed on every orphan, every pass (2026-12-16: 341
+/// failures in the motor log).
+#[test]
+fn superseder_retira_al_huerfano_caido_como_descartado() {
+    use relay_core::estado::Fase;
+    use relay_engine::reconciliar::EjecutorReal;
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = dir.path().join("inbox");
+    std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
+    let pedido = "T-HUERFANO--PM-x--20261216000000-1";
+    let id = relay_core::ids::PedidoId::nuevo(pedido).unwrap();
+    let ruta = inbox.join(".lanzar").join(format!("{pedido}.delivery"));
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+    let mut ultimo = json!({});
+    for (n, estado) in ["pending", "lanzado", "sin_entrega"]
+        .into_iter()
+        .enumerate()
+    {
+        ultimo = json!({
+            "id": pedido, "ticket": "T-HUERFANO", "branch": format!("dev/{pedido}"),
+            "base": "a".repeat(40), "intento": "I-1", "session": "ses-1",
+            "status": estado, "motivo": "atascado", "por": "test", "_ruta": ruta.to_string_lossy(),
+        });
+        relay_log::registrar_recibo(
+            &mut base,
+            &inbox,
+            &id,
+            &ultimo,
+            "2026-12-16T00:00:00Z",
+            "test",
+            &format!("h-{n}"),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        relay_log::proyeccion::leer(&base, &id)
+            .unwrap()
+            .unwrap()
+            .estado()
+            .fase(),
+        Fase::Caido
+    );
+    let mut runner = RunnerFalso { argv: Vec::new() };
+    let mut ejecutor = EjecutorReal {
+        runner: &mut runner,
+        relay: std::path::PathBuf::from("relay"),
+        inbox: inbox.clone(),
+        cuando: "2026-12-16T00:01:00Z".into(),
+    };
+    ejecutor
+        .aplicar(
+            &Efecto::Superseder {
+                id: pedido.into(),
+                motivo: "ticket cerrado sin commits".into(),
+            },
+            &ultimo,
+        )
+        .unwrap();
+    assert!(runner.argv.is_empty(), "no child: a projection");
+    assert_eq!(
+        relay_log::proyeccion::leer(&base, &id)
+            .unwrap()
+            .unwrap()
+            .estado()
+            .fase(),
+        Fase::Descartado
+    );
+}

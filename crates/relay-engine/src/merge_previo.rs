@@ -5,6 +5,7 @@
 //! `register`), which checks it again before anything reaches main.
 
 use crate::firma_nativa::{self, Juicio};
+use relay_core::texto::primera_linea;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
 use relay_request::recibos;
@@ -25,15 +26,6 @@ pub struct Previo<'a> {
     pub linea: Option<&'a str>,
     pub git: &'a dyn Git,
     pub forja: &'a dyn GitHub,
-}
-
-fn primera(t: &str, vacio: &str) -> String {
-    t.trim()
-        .lines()
-        .next()
-        .filter(|l| !l.is_empty())
-        .unwrap_or(vacio)
-        .to_string()
 }
 
 /// Whether a receipt of the PR has no preview registered (neither real
@@ -68,7 +60,7 @@ fn vista(p: &Previo) -> Option<(String, String)> {
 
 /// Paths both sides touched since their base: the candidates for a text
 /// conflict, for the message only.
-pub(crate) fn en_conflicto(git: &dyn Git, project: &Path, main: &str, head: &str) -> Vec<String> {
+fn en_conflicto(git: &dyn Git, project: &Path, main: &str, head: &str) -> Vec<String> {
     let Ok(base) = git.correr(project, &["merge-base", main, head]) else {
         return Vec::new();
     };
@@ -84,6 +76,29 @@ pub(crate) fn en_conflicto(git: &dyn Git, project: &Path, main: &str, head: &str
         .collect()
 }
 
+/// `(clean, conflicted files)` of merging `head` onto `main`, untouched tree.
+pub fn previa_fusion(
+    git: &dyn Git,
+    project: &Path,
+    main: &str,
+    head: &str,
+) -> Result<(bool, Vec<String>), String> {
+    match git.correr(
+        project,
+        &["merge-tree", "--write-tree", "--no-messages", main, head],
+    ) {
+        Ok(_) => Ok((true, Vec::new())),
+        Err(relay_git::Error::Git { detalle, .. })
+            if detalle.is_empty() || detalle.contains("conflict") =>
+        {
+            Ok((false, en_conflicto(git, project, main, head)))
+        }
+        Err(e) => Err(format!(
+            "no se pudo pre-chequear la fusión ({e}); no se mergeó"
+        )),
+    }
+}
+
 /// `None` when the merge may queue; else the reason of the first check
 /// that fails. Order: config, the PR's request, the open PR on that head
 /// (already merged is no refusal), signatures, preview (manual merge with
@@ -93,7 +108,7 @@ pub(crate) fn en_conflicto(git: &dyn Git, project: &Path, main: &str, head: &str
 pub fn prechequear(p: &Previo) -> Option<String> {
     let cfg = match relay_config::proyecto::leer(p.project) {
         Ok(c) => c,
-        Err(e) => return Some(primera(&e.to_string(), "rechazado sin detalle")),
+        Err(e) => return Some(primera_linea(&e.to_string(), "rechazado sin detalle")),
     };
     if recibos::pedidos_de_pr(p.root, p.pr).is_empty() {
         return Some(format!(
@@ -120,7 +135,7 @@ pub fn prechequear(p: &Previo) -> Option<String> {
     let head = p.head.map(str::to_string).or(actual)?;
     let ui = match firma_nativa::ui_de_pr(p.root, p.pr, p.git) {
         Ok(u) => u != Some(false),
-        Err(e) => return Some(primera(&e, "rechazado sin detalle")),
+        Err(e) => return Some(primera_linea(&e, "rechazado sin detalle")),
     };
     let juicio = Juicio {
         project: p.project,
@@ -153,15 +168,9 @@ pub fn prechequear(p: &Previo) -> Option<String> {
         .ok()?;
     let al_dia = relay_git::ancestro(p.git, p.project, main, &head).unwrap_or(false);
     if !al_dia {
-        match p.git.correr(
-            p.project,
-            &["merge-tree", "--write-tree", "--no-messages", main, &head],
-        ) {
-            Ok(_) => {}
-            Err(relay_git::Error::Git { detalle, .. })
-                if detalle.is_empty() || detalle.contains("conflict") =>
-            {
-                let archivos = en_conflicto(p.git, p.project, main, &head);
+        match previa_fusion(p.git, p.project, main, &head) {
+            Ok((true, _)) => {}
+            Ok((false, archivos)) => {
                 let lista: Vec<&str> = archivos.iter().take(5).map(String::as_str).collect();
                 return Some(format!(
                     "el PR #{} atrasa origin/main con conflictos de texto ({}): ponla al día y \
@@ -179,7 +188,9 @@ vuelve a registrar",
         .unwrap_or_else(|| relay_rules::red::TESTS_GLOB_DEFAULT.to_string());
     match relay_gate::borrados::revisar(p.git, p.project, &head, p.candados_ok, &globs) {
         Ok(relay_gate::borrados::Salida::Pasa(_)) => None,
-        Ok(relay_gate::borrados::Salida::Rechazo(t)) => Some(primera(&t, "rechazado sin detalle")),
-        Err(e) => Some(primera(&e, "rechazado sin detalle")),
+        Ok(relay_gate::borrados::Salida::Rechazo(t)) => {
+            Some(primera_linea(&t, "rechazado sin detalle"))
+        }
+        Err(e) => Some(primera_linea(&e, "rechazado sin detalle")),
     }
 }

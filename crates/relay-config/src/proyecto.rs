@@ -486,6 +486,14 @@ pub struct ProyectoConfig {
     pub gate: Option<StrOLista>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_entrega: Option<ListaFases>,
+    /// Tests that read the whole tree (`crates/`) and judge any crate, as
+    /// nextest selectors appended to `cargo nextest run --profile ci`
+    /// (`-p <crate> --test <bin>`, optional `-E` filter). The delivery
+    /// selection runs them always, whatever crates the diff touches, and
+    /// `entregar` runs them in its quick phase before queueing a gate. Empty:
+    /// nothing extra runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tests_arbol: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_reglas: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -617,6 +625,7 @@ impl Default for ProyectoConfig {
             ruta: None,
             gate: None,
             gate_entrega: None,
+            tests_arbol: Vec::new(),
             gate_reglas: None,
             gate_siempre: Vec::new(),
             checks_registro: Vec::new(),
@@ -684,12 +693,41 @@ impl ProyectoConfig {
         crate::roles::vigentes(&self.por_defecto, &self.roles)
     }
 
+    /// The dev model this config makes effective.
+    #[must_use]
+    pub fn modelo_dev(&self) -> Option<String> {
+        crate::roles::modelo(&self.roles_vigentes(), "dev").map(str::to_string)
+    }
+
     /// La config como JSON: lo que imprime `relay config show --json`.
     pub fn a_json(&self) -> Result<String, Error> {
         serde_json::to_string_pretty(self).map_err(|e| Error::Json {
             motivo: e.to_string(),
         })
     }
+}
+
+/// Notice when the app checkout and the gestión declare different
+/// `[roles.dev].modelo`: the launcher reads the app, so the gestión copy kept
+/// for compatibility must not stay silent with another value. Names both
+/// files and both models; `None` when one side is silent or they agree.
+#[must_use]
+pub fn aviso_modelo_dev(app: &ProyectoConfig, gestion: &ProyectoConfig) -> Option<String> {
+    let (de_app, de_gestion) = (app.modelo_dev()?, gestion.modelo_dev()?);
+    if de_app == de_gestion {
+        return None;
+    }
+    let ruta = |c: &ProyectoConfig| {
+        c.ruta
+            .as_deref()
+            .map_or_else(|| "sin archivo".to_string(), |r| r.display().to_string())
+    };
+    Some(format!(
+        "[roles.dev].modelo no coincide: {} declara {de_app} y {} declara {de_gestion}; \
+         manda el checkout de la app",
+        ruta(app),
+        ruta(gestion)
+    ))
 }
 
 /// Whether the project at `project` opted in to the `## Transiciones`

@@ -1,9 +1,10 @@
-//! One CLI harness for the claude and codex adapters (RUST-91C-CLAUDE-CODEX).
+//! One CLI harness for the claude, codex and grok adapters (RUST-91C-CLAUDE-CODEX).
 //!
-//! Ports the launch paths of `adapters/claude/{harness,wake}.py` and
-//! `adapters/codex/{harness,wake}.py`: a single [`CliHarness`] parametrized
-//! by binary and flags, with one instance per adapter ([`CliHarness::claude`]
-//! and [`CliHarness::codex`]). The hooks stay in JS; only argv shapes port.
+//! Ports the launch paths of `adapters/claude/{harness,wake}.py`,
+//! `adapters/codex/{harness,wake}.py` and the grok CLI shape of the ticket:
+//! a single [`CliHarness`] parametrized by binary and flags, with one
+//! instance per adapter ([`CliHarness::claude`], [`CliHarness::codex`] and
+//! [`CliHarness::grok`]). The hooks stay in JS; only argv shapes port.
 //!
 //! The two Python harnesses share nothing but their wake entry point, and
 //! the launch argv is where they differ (claude `--bg` with a guard hook vs
@@ -37,6 +38,8 @@ pub enum Sabor {
     Claude,
     /// `codex exec` with the sandbox bypass flags.
     Codex,
+    /// `grok -p` headless with the shared guard through `GROK_CONFIG`.
+    Grok,
 }
 
 /// Default codex model (`MODELO_POR_DEFECTO`).
@@ -57,6 +60,14 @@ pub const SANDBOX_CODEX: &[&str] = &["--dangerously-bypass-approvals-and-sandbox
 
 /// Tools the claude guard hook watches (`_MATCHER`).
 pub const MATCHER_CLAUDE: &str = "Edit|Write|MultiEdit|Bash";
+
+/// Tools the grok guard hook watches: grok's matcher maps these Claude names
+/// to `run_terminal_command`, `read_file` and `search_replace`/`write`.
+pub const MATCHER_GROK: &str = "Bash|Read|Edit|Write";
+
+/// Permission mode of a grok dev: always-approve, so the `PreToolUse` hook is
+/// the only gate (deny rules and hooks still apply, 22-permissions-and-safety).
+pub const PERMISO_GROK: &str = "bypassPermissions";
 
 /// Resolves a short agent id to its full session id.
 pub type BuscarAgente = Box<dyn Fn(&str) -> Option<String>>;
@@ -90,6 +101,18 @@ impl CliHarness {
             sabor: Sabor::Codex,
             binario: binario.to_string(),
             hook_js: None,
+            agente: None,
+            sesiones: Ficticio::nuevo(),
+        }
+    }
+
+    /// The grok instance: headless `grok -p` with the shared guard injected
+    /// through `GROK_CONFIG` (the per-process overlay, like `claude --settings`).
+    pub fn grok(binario: &str, hook_js: PathBuf) -> Self {
+        Self {
+            sabor: Sabor::Grok,
+            binario: binario.to_string(),
+            hook_js: Some(hook_js),
             agente: None,
             sesiones: Ficticio::nuevo(),
         }
@@ -143,12 +166,25 @@ impl CliHarness {
                 ]);
                 cmd
             }
+            Sabor::Grok => [
+                self.binario.clone(),
+                "-p".to_string(),
+                aviso.to_string(),
+                "--resume".to_string(),
+                sesion.to_string(),
+                "--output-format".to_string(),
+                "json".to_string(),
+            ]
+            .to_vec(),
         }
     }
 
     /// The `node` command running the adapter hook entry on stdin payload.
     fn hook(&self) -> String {
-        hook_claude(self.hook_js.as_deref().unwrap_or(Path::new("")))
+        match self.sabor {
+            Sabor::Grok => hook_grok(self.hook_js.as_deref().unwrap_or(Path::new(""))),
+            _ => hook_claude(self.hook_js.as_deref().unwrap_or(Path::new(""))),
+        }
     }
 }
 
@@ -159,6 +195,23 @@ pub fn hook_claude(hook_js: &Path) -> String {
     let js = format!(
         "// guard-puerto (reglas compartidas): enforceStatusSoloStatuspy sobre \
          eventoDesdeClaude / hookClaudeGuard (shell_guard.js)\n\
+         const g = await import({}); g.default.guard();",
+        json!(uri)
+    );
+    format!(
+        "node --input-type=module -e '{}'",
+        js.replace('\'', r"'\''")
+    )
+}
+
+/// The `node` command running the grok adapter hook entry on stdin payload
+/// (its `guard` reads grok's camelCase event and applies the shared rules).
+#[must_use]
+pub fn hook_grok(hook_js: &Path) -> String {
+    let uri = format!("file://{}", hook_js.display());
+    let js = format!(
+        "// guard-puerto (reglas compartidas): eventoDesdePayload sobre el \
+         payload de grok; aplicarReglasCompartidas en adapters/lib\n\
          const g = await import({}); g.default.guard();",
         json!(uri)
     );
@@ -250,6 +303,78 @@ pub fn comando_codex(binario: &str, modelo: Option<&str>) -> Vec<String> {
     cmd
 }
 
+/// A fresh UUID-shaped session id for `grok --session-id`: the CLI fixes the
+/// id of a new conversation, so the launcher knows it before reading stdout.
+/// Time, pid and a counter make it unique without a dependency; only the
+/// shape is a contract (the CLI owns the id afterwards).
+#[must_use]
+pub fn uuid_sesion() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CONTADOR: AtomicU64 = AtomicU64::new(0);
+    let mut x = relay_core::entorno::epoch_now_millis().unsigned_abs()
+        ^ (u64::from(std::process::id()) << 32)
+        ^ CONTADOR.fetch_add(1, Ordering::Relaxed);
+    // splitmix64: spreads the three sources over all 128 bits.
+    let mut siguiente = || {
+        x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = x;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    let (a, b) = (siguiente(), siguiente());
+    let hex: String = format!("{a:016x}{b:016x}").chars().take(32).collect();
+    format!(
+        "{}-{}-4{}-a{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[13..16],
+        &hex[17..20],
+        &hex[20..32]
+    )
+}
+
+/// The argv (without the prompt) starting the grok dev: headless `-p`
+/// (the launcher appends the prompt), a fixed session id, JSON output, the
+/// always-approve permission mode, the project model and the worktree cwd.
+/// `GROK_CONFIG` carries the `PreToolUse` guard and `AGENT_RELAY_BUZON` the
+/// mailbox, both in front of the binary so grok and its hooks see them.
+pub fn comando_grok(
+    binario: &str,
+    sesion: &str,
+    buzon: &str,
+    modelo: Option<&str>,
+    directorio: Option<&str>,
+    hook: &str,
+) -> Vec<String> {
+    let gancho = json!({"type": "command", "command": hook});
+    let ajustes = json!({
+        "hooks": {"PreToolUse": [{"matcher": MATCHER_GROK, "hooks": [gancho]}]},
+    });
+    let mut cmd = [
+        "env".to_string(),
+        format!("AGENT_RELAY_BUZON={buzon}"),
+        format!("GROK_CONFIG={ajustes}"),
+        binario.to_string(),
+        "--session-id".to_string(),
+        sesion.to_string(),
+        "--output-format".to_string(),
+        "json".to_string(),
+        "--permission-mode".to_string(),
+        PERMISO_GROK.to_string(),
+    ]
+    .to_vec();
+    if let Some(m) = modelo.filter(|m| !m.is_empty()) {
+        cmd.extend(["-m".to_string(), m.to_string()]);
+    }
+    if let Some(d) = directorio.filter(|d| !d.is_empty()) {
+        cmd.extend(["--cwd".to_string(), d.to_string()]);
+    }
+    // `-p` last: arrancar appends the prompt as the next argument.
+    cmd.push("-p".to_string());
+    cmd
+}
+
 impl Lanzar for CliHarness {
     fn comando(&self, a: &Arranque) -> Result<Vec<String>, String> {
         match self.sabor {
@@ -261,6 +386,14 @@ impl Lanzar for CliHarness {
                 &self.hook(),
             )),
             Sabor::Codex => Ok(comando_codex(&self.binario, a.modelo)),
+            Sabor::Grok => Ok(comando_grok(
+                &self.binario,
+                &uuid_sesion(),
+                a.buzon,
+                a.modelo,
+                a.directorio,
+                &self.hook(),
+            )),
         }
     }
 
@@ -271,11 +404,13 @@ impl Lanzar for CliHarness {
                 .as_ref()
                 .and_then(|agente| sesion_claude(linea, agente)),
             Sabor::Codex => sesion_hilo(linea),
+            Sabor::Grok => sesion_json(linea),
         }
     }
 
     /// Only codex names its quota in the output (`usage limit`); claude has
-    /// no quota probe in the Python harness, so it never reports one.
+    /// no quota probe in the Python harness, so it never reports one. grok's
+    /// wording is unknown until the ensayo, so it never claims a quota.
     fn cuota_agotada(&self, salida: &str) -> bool {
         self.sabor == Sabor::Codex && salida.to_lowercase().contains("usage limit")
     }

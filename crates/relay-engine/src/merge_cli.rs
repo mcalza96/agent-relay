@@ -5,14 +5,14 @@
 //! error here.
 
 use crate::lanzamiento::entrada;
-use crate::merge_auto::linea_del_pedido;
+use crate::merge_auto::linea_comun;
 use crate::merge_encolar::{encolar_merge, Encargo, Salida};
 use crate::merge_previo::Previo;
+use relay_core::json::texto_lleno;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
 use relay_request::recibos;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
 use std::path::Path;
 
 pub const MSJ_SIN_ROJO_CON_PEDIDO: &str =
@@ -32,10 +32,6 @@ pub struct Mergear<'a> {
     pub relay: &'a Path,
 }
 
-fn texto<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
-    v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
-}
-
 /// The request and line to merge: an explicit request, the PR's single
 /// line, or the PR's single request.
 fn resolver(m: &Mergear) -> Result<(String, Option<String>), String> {
@@ -49,12 +45,8 @@ fn resolver(m: &Mergear) -> Result<(String, Option<String>), String> {
             "PR #{pr} sin pedido: no hay retoque propio; crea el pedido con un PM"
         ));
     }
-    let lineas: BTreeSet<Option<String>> = hallados
-        .iter()
-        .map(|i| linea_del_pedido(m.root, i))
-        .collect();
-    if let [Some(l)] = lineas.iter().collect::<Vec<_>>()[..] {
-        return Ok((hallados[0].clone(), Some(l.clone())));
+    if let Some(l) = linea_comun(m.root, &hallados) {
+        return Ok((hallados[0].clone(), Some(l)));
     }
     match hallados.as_slice() {
         [uno] => Ok((uno.clone(), None)),
@@ -83,7 +75,7 @@ pub fn mergear(m: &Mergear) -> Result<Value, String> {
         None => recibos::head_registrado(m.root, pr)?
             .ok_or_else(|| format!("PR #{pr}: sin head registrado; repite registrar-pr"))?,
     };
-    let project = Path::new(texto(&entry, "project").unwrap_or_default());
+    let project = Path::new(texto_lleno(&entry, "project").unwrap_or_default());
     let encargo = Encargo {
         previo: Previo {
             project,
@@ -97,8 +89,8 @@ pub fn mergear(m: &Mergear) -> Result<Value, String> {
             git: m.git,
             forja: m.forja,
         },
-        ticket: texto(&entry, "ticket"),
-        pm: texto(&entry, "pm"),
+        ticket: texto_lleno(&entry, "ticket"),
+        pm: texto_lleno(&entry, "pm"),
         request_id: if linea.is_some() {
             None
         } else {

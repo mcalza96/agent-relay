@@ -269,14 +269,7 @@ pub fn juzgar(j: &Juicio) -> Result<Vec<FirmaUsada>, String> {
 pub fn motivo_pendiente(j: &Juicio) -> Option<String> {
     match juzgar(j) {
         Ok(_) => None,
-        Err(m) => Some(
-            m.trim()
-                .lines()
-                .next()
-                .filter(|l| !l.is_empty())
-                .unwrap_or("política sin cumplir")
-                .to_string(),
-        ),
+        Err(m) => Some(relay_core::texto::primera_linea(&m, "política sin cumplir")),
     }
 }
 

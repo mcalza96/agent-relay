@@ -10,7 +10,6 @@ const KNOWN: &[&str] = &[
     "cerrar_tras_merge",
     "descartar",
     "entregar",
-    "fusionar",
     "integrar",
     "linea",
     "mergear",
@@ -34,7 +33,6 @@ live actions, one per line:
   cerrar_tras_merge <root> --pedido ID --pr N --sha SHA: close after the merge lands
   descartar <root> --pedido ID --causa CAUSA: discard a delivery
   entregar <root> --pedido ID --commit SHA: deliver a commit for a request
-  fusionar <root> --project P --pr N --head H: run the merge chain of one PR
   integrar <root> --pedido ID: integrate a delivery
   linea abrir <root> --linea L --pm P --repo R: open a line worktree
   linea descartar <root> --linea L --motivo M: discard a line

@@ -38,13 +38,7 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-engine/src/revisar_aplicar.rs",
         ],
     ),
-    (
-        "leer_recibo",
-        &[
-            "relay-cli/src/cmd/dev_worktree_cerrar_pasos.rs",
-            "relay-engine/src/registro_pr.rs",
-        ],
-    ),
+    ("leer_recibo", &["relay-engine/src/registro_pr.rs"]),
     ("recibos", &[]),
     ("recibos_de", &["relay-engine/src/resuelto_io.rs"]),
     ("temp_dirs_for", &[]),

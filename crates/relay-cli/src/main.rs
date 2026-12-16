@@ -11,8 +11,6 @@ mod alarma;
 mod ancla;
 #[path = "cmd/archivar.rs"]
 mod archivar;
-#[path = "cmd/archivar_cola.rs"]
-mod archivar_cola;
 #[path = "cmd/archivar_piernas.rs"]
 mod archivar_piernas;
 #[path = "cmd/archivar_tableros.rs"]
@@ -54,8 +52,6 @@ mod dev_worktree_aprobar;
 mod dev_worktree_cerrar;
 #[path = "cmd/dev_worktree_cerrar_linea.rs"]
 mod dev_worktree_cerrar_linea;
-#[path = "cmd/dev_worktree_cerrar_pasos.rs"]
-mod dev_worktree_cerrar_pasos;
 #[path = "cmd/dev_worktree_descartar.rs"]
 mod dev_worktree_descartar;
 #[path = "cmd/dev_worktree_descartar_linea.rs"]
@@ -66,8 +62,6 @@ mod dev_worktree_entregar;
 mod dev_worktree_entregar_encolado;
 #[path = "cmd/dev_worktree_entregar_pasos.rs"]
 mod dev_worktree_entregar_pasos;
-#[path = "cmd/dev_worktree_fusionar.rs"]
-mod dev_worktree_fusionar;
 #[path = "cmd/dev_worktree_help.rs"]
 mod dev_worktree_help;
 #[path = "cmd/dev_worktree_integrar.rs"]
@@ -84,8 +78,6 @@ mod dev_worktree_preview;
 mod dev_worktree_registrar;
 #[path = "cmd/dev_worktree_retirar_ticket.rs"]
 mod dev_worktree_retirar_ticket;
-#[path = "cmd/dev_worktree_retiro.rs"]
-mod dev_worktree_retiro;
 #[path = "cmd/dev_worktree_retocar.rs"]
 mod dev_worktree_retocar;
 #[path = "cmd/dev_worktree_reubicar.rs"]
@@ -106,8 +98,6 @@ mod focus_escrituras;
 mod focus_revision;
 #[path = "cmd/fusionar_registro.rs"]
 mod fusionar_registro;
-#[path = "cmd/gate.rs"]
-mod gate;
 #[path = "cmd/gate_deliver.rs"]
 mod gate_deliver;
 #[path = "cmd/gate_ejecutar.rs"]
@@ -177,7 +167,7 @@ mod pulso;
 mod pulso_vistas;
 #[path = "cmd/quien.rs"]
 mod quien;
-mod raiz;
+use relay_core::raiz;
 #[path = "cmd/recursos.rs"]
 mod recursos;
 #[path = "cmd/registrar.rs"]
@@ -775,10 +765,6 @@ fn main() {
         }
         "gate" => {
             let args = remaining(&matches, subcommand);
-            // Python unittest runner as a gate phase.
-            if args.first().map(String::as_str) == Some("python-unittest") {
-                tiempos::salir(gate::python_unittest(&args[1..]));
-            }
             if args.first().map(String::as_str) == Some("deliver") {
                 tiempos::salir(gate_deliver::ejecutar(&args[1..], false));
             }

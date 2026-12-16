@@ -26,15 +26,51 @@ pub fn fusion_vacia(git: &dyn Git, project: &Path, commit: &str) -> bool {
     }
 }
 
+/// Outcome of [`sincronizar`]: one line for the caller, no second reader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sincronizacion {
+    /// Local main already holds `origin/main` (or is ahead of it).
+    AlDia,
+    /// Fast-forwarded; carries the new head.
+    Avanzo(String),
+    /// The checkout holding main has tracked changes: it was left alone and
+    /// the notice says so.
+    SinSincronizar(String),
+}
+
+impl Sincronizacion {
+    /// The unsynced notice, for a report's `sin-sincronizar` field.
+    #[must_use]
+    pub fn aviso(&self) -> Option<&str> {
+        match self {
+            Self::SinSincronizar(aviso) => Some(aviso),
+            Self::AlDia | Self::Avanzo(_) => None,
+        }
+    }
+
+    /// One human line: the same text every caller prints.
+    #[must_use]
+    pub fn linea(&self) -> String {
+        match self {
+            Self::AlDia => "checkout principal al día".to_string(),
+            Self::Avanzo(cabeza) => format!(
+                "checkout principal avanzó a {}",
+                cabeza.get(..12).unwrap_or(cabeza)
+            ),
+            Self::SinSincronizar(aviso) => aviso.clone(),
+        }
+    }
+}
+
 /// Fetch `origin/main` (a concurrent fetch's `cannot lock ref` retries up to
 /// three times) and fast-forward the local main to it.
 ///
-/// `Ok(Some(aviso))` when the checkout holding main has tracked changes: the
-/// close goes on, unsynced, and says so.
+/// `SinSincronizar(aviso)` when the checkout holding main has tracked
+/// changes: the caller goes on, unsynced, and says so.
 ///
 /// # Errors
 /// The fetch failed for another reason, or the local main diverged.
-pub fn sincronizar(git: &dyn Git, project: &Path) -> Result<Option<String>, String> {
+pub fn sincronizar(git: &dyn Git, project: &Path) -> Result<Sincronizacion, String> {
     let mut intento = 0;
     loop {
         match git.correr(project, &["fetch", "origin", "main"]) {
@@ -49,7 +85,7 @@ pub fn sincronizar(git: &dyn Git, project: &Path) -> Result<Option<String>, Stri
     avanzar(git, project, remoto.trim())
 }
 
-fn avanzar(git: &dyn Git, project: &Path, remoto: &str) -> Result<Option<String>, String> {
+fn avanzar(git: &dyn Git, project: &Path, remoto: &str) -> Result<Sincronizacion, String> {
     let viejo = git
         .correr(project, &["rev-parse", LOCAL])
         .map_err(|e| e.to_string())?;
@@ -57,7 +93,7 @@ fn avanzar(git: &dyn Git, project: &Path, remoto: &str) -> Result<Option<String>
     if viejo == remoto
         || relay_git::ancestro(git, project, remoto, viejo).map_err(|e| e.to_string())?
     {
-        return Ok(None);
+        return Ok(Sincronizacion::AlDia);
     }
     if !relay_git::ancestro(git, project, viejo, remoto)
         .map_err(|_| "no se pudo comprobar el avance directo de main".to_string())?
@@ -85,18 +121,18 @@ fn avanzar(git: &dyn Git, project: &Path, remoto: &str) -> Result<Option<String>
             .correr(dir, &["status", "--porcelain", "--untracked-files=no"])
             .map_err(|e| e.to_string())?;
         if !cambios.trim().is_empty() {
-            return Ok(Some(format!(
+            return Ok(Sincronizacion::SinSincronizar(format!(
                 "checkout {checkout} sin sincronizar: tiene cambios rastreados; sincronízalo \
                  allí sin descartarlos"
             )));
         }
         git.correr(dir, &["merge", "--ff-only", remoto])
             .map_err(|e| e.to_string())?;
-        return Ok(None);
+        return Ok(Sincronizacion::Avanzo(remoto.to_string()));
     }
     git.correr(project, &["update-ref", LOCAL, remoto, viejo])
         .map_err(|e| e.to_string())?;
-    Ok(None)
+    Ok(Sincronizacion::Avanzo(remoto.to_string()))
 }
 
 #[cfg(test)]
@@ -141,7 +177,21 @@ mod tests {
                 Ok("worktree /wt\nbranch refs/heads/dev/x"),
             )
             .con(&format!("update-ref {LOCAL} {NUEVO} {VIEJO}"), Ok(""));
-        assert_eq!(sincronizar(&git, Path::new("/p")), Ok(None));
+        assert_eq!(
+            sincronizar(&git, Path::new("/p")),
+            Ok(Sincronizacion::Avanzo(NUEVO.to_string()))
+        );
+    }
+
+    #[test]
+    fn a_main_already_ahead_stays_and_moves_nothing() {
+        let git = base()
+            .con(&format!("merge-base --is-ancestor {VIEJO} {NUEVO}"), Ok(""))
+            .con(&format!("merge-base --is-ancestor {NUEVO} {VIEJO}"), Ok(""));
+        assert_eq!(
+            sincronizar(&git, Path::new("/p")),
+            Ok(Sincronizacion::AlDia)
+        );
     }
 
     #[test]
@@ -153,8 +203,9 @@ mod tests {
                 Ok("worktree /repo\nbranch refs/heads/main"),
             )
             .con("status --porcelain --untracked-files=no", Ok(" M a.txt"));
-        assert!(sincronizar(&git, Path::new("/p"))
-            .is_ok_and(|a| a.is_some_and(|t| t.contains("checkout /repo sin sincronizar"))));
+        assert!(sincronizar(&git, Path::new("/p")).is_ok_and(|s| s
+            .aviso()
+            .is_some_and(|t| t.contains("checkout /repo sin sincronizar"))));
     }
 
     /// Fails the first `fetch` with `cannot lock ref`, then answers as `base()`.
@@ -188,7 +239,10 @@ mod tests {
                 .con(&format!("update-ref {LOCAL} {NUEVO} {VIEJO}"), Ok("")),
             std::cell::Cell::new(0),
         );
-        assert_eq!(sincronizar(&git, Path::new("/p")), Ok(None));
+        assert_eq!(
+            sincronizar(&git, Path::new("/p")),
+            Ok(Sincronizacion::Avanzo(NUEVO.to_string()))
+        );
         assert_eq!(git.1.get(), 2, "one retry");
     }
 

@@ -184,14 +184,7 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
         candados_ok: g.candados_ok.clone(),
         ..FullRequest::default()
     };
-    let primera = |d: &str| {
-        d.trim()
-            .lines()
-            .next()
-            .filter(|l| !l.is_empty())
-            .unwrap_or("rojo")
-            .to_string()
-    };
+    let primera = |d: &str| relay_core::texto::primera_linea(d, "rojo");
     let cli = relay_git::arbol::GitCli;
     match full(&req, &cli, g.tool).map(|r| r.outcome) {
         Ok(Outcome::Ok) => Puerta::Verde,

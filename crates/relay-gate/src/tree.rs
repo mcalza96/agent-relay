@@ -1153,7 +1153,6 @@ fn run_inner(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Resul
             &tree,
             &setup.junit,
             setup.known_failures.as_deref(),
-            &setup.gestion,
             (setup.test_max_s, setup.failures_max),
         );
         Ok(Ran {
@@ -1211,7 +1210,6 @@ fn in_place_inner(setup: &Setup, gate: bool, pr: Option<u64>) -> Result<Ran, Err
         &setup.project,
         &setup.junit,
         setup.known_failures.as_deref(),
-        &setup.gestion,
         (setup.test_max_s, setup.failures_max),
     );
     Ok(Ran {
