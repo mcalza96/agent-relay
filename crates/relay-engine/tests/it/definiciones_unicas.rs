@@ -234,6 +234,17 @@ const TABLE: &[(&str, &[&str])] = &[
     ("evidencia_ticket", &["relay-avisos/src/resuelto.rs"]),
     ("ticket_de_pedido", &["relay-rules/src/trailer.rs"]),
     ("es_fin_ancla", &["relay-board/src/focus.rs"]),
+    // NR-HOMONIMOS-A2: one registry-session rule (`engine::destinatario`);
+    // the panel copy is gone. `dist` builds a publish `Sesion` from
+    // repo/mailbox, a different question with the same name.
+    (
+        "sesion_de",
+        &[
+            "relay-cli/src/cmd/dist.rs",
+            "relay-dist/src/publish.rs",
+            "relay-engine/src/destinatario.rs",
+        ],
+    ),
 ];
 
 fn workspace_root() -> PathBuf {
