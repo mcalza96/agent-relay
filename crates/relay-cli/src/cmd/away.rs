@@ -319,6 +319,9 @@ pub trait Mundo {
     fn fusionar(&self, proyecto: &Path, numero: u64, head: &str) -> Result<(), String>;
     /// Best-effort fast-forward of the installed skill; the new HEAD.
     fn skill(&self) -> Option<String>;
+    /// Bring the app's main checkout to `origin/main` (the same
+    /// `cierre_main::sincronizar` the close uses); one line to report.
+    fn sincronizar(&self, proyecto: &Path) -> Result<String, String>;
     /// Mailbox that merges in the project: the role holding `mergear`
     /// (since 2026-11-24 the PO and the technical role are one, `tecnica`),
     /// else the PO.
@@ -440,6 +443,7 @@ impl Mundo for MundoReal {
             wait_s: 0.0,
             sha_dev: None,
             home: None,
+            disco: relay_gate::tree::Disco::Maquina,
         };
         let tool = crate::raiz::raiz_repo().unwrap_or_else(|| proyecto.to_path_buf());
         match relay_gate::delivery::deliver(&req, &relay_git::arbol::GitCli, &tool) {
@@ -494,6 +498,11 @@ impl Mundo for MundoReal {
         }
         git(&["merge", "--ff-only", "-q", "origin/main"])?;
         git(&["rev-parse", "HEAD"]).filter(|head| !head.is_empty())
+    }
+
+    fn sincronizar(&self, proyecto: &Path) -> Result<String, String> {
+        relay_engine::cierre_main::sincronizar(&relay_git::arbol::GitCli, proyecto)
+            .map(|resultado| resultado.linea())
     }
 
     fn po_mailbox(&self, proyecto: &Path) -> String {
@@ -574,6 +583,14 @@ pub fn merge_con(mundo: &dyn Mundo, inbox: &str, numero: u64, proyecto: &Path) -
         eprintln!("away merge #{numero}: error: {e}");
         return 1;
     }
+    // Same fast-forward the close runs: a direct merge leaves the shared
+    // checkout behind until someone pulls by hand. A refusal is informed,
+    // never fatal: the PR is already merged.
+    let checkout = match mundo.sincronizar(proyecto) {
+        Ok(linea) => linea,
+        Err(e) => format!("checkout sin sincronizar: {e}"),
+    };
+    println!("{checkout}");
     println!(
         "skill: {}",
         mundo.skill().as_deref().unwrap_or("not advanced")
@@ -591,7 +608,8 @@ pub fn merge_con(mundo: &dyn Mundo, inbox: &str, numero: u64, proyecto: &Path) -
     }
     let head12 = pr.head.get(..12).unwrap_or(&pr.head);
     let linea = format!(
-        "- {} #{numero} {} {head12}: merged by the PO while away (delivery gate green)\n",
+        "- {} #{numero} {} {head12}: merged by the PO while away (delivery gate green); \
+         {checkout}\n",
         muestra(reloj.epoch, reloj.offset),
         pr.rama,
     );

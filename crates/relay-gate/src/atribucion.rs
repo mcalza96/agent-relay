@@ -4,7 +4,7 @@
 //! base, with the declared `rojo` template in the gate's clean tree; the
 //! suite never runs. Fail-closed: anything unclear is `no-concluyente`.
 
-use crate::tree::{self, Setup, State};
+use crate::tree::{self, Disco, Setup, State};
 use relay_git::arbol::Git;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -107,6 +107,8 @@ pub struct Pedido {
     pub junit: Vec<String>,
     pub state: State,
     pub timeout_s: f64,
+    /// Free-disk measurement and floor of the runs this attribution makes.
+    pub disco: Disco,
 }
 
 /// `(veredicto, detalle)`: `main-rojo` with the tests red on the base,
@@ -176,6 +178,7 @@ pub fn repeat_on(
         test_max_s: f64::INFINITY,
         failures_max: f64::INFINITY,
         clean_junit: true,
+        disco: p.disco,
     };
     let ran = tree::run(&setup, git, true).map_err(|e| {
         e.to_string()

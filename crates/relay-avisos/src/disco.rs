@@ -12,8 +12,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// Default free-disk floor under which no dev is launched (GB).
-pub const DISCO_MIN_GB: f64 = 20.0;
+/// Default free-disk floor under which no dev is launched (GB): owned by
+/// `relay-config` so the gate reads the same single floor (GATE-DISCO-AISLADO).
+pub use relay_config::topes::DISCO_MIN_GB;
 
 /// How many big dirs the low-disk notice names.
 pub const TOP_DIRS: usize = 5;
@@ -25,20 +26,19 @@ pub const DU_TIMEOUT: Duration = Duration::from_secs(5);
 pub const DU_BUDGET: Duration = Duration::from_secs(30);
 
 /// Free-disk floor of this machine: `[topes] gate_disco_min_gb` of the
-/// machine config, else [`DISCO_MIN_GB`]. The launcher and the daily notice
-/// read this one value (owner 2026-12-15: 20 → 15 while the disk sits at
-/// 17 GB and the rest of the usage is shared APFS clones).
+/// machine config, else [`DISCO_MIN_GB`], owned by `relay-config`. The
+/// launcher, the daily notice and the gate read this one value (owner
+/// 2026-12-15: 20 → 15 while the disk sits at 17 GB and the rest of the
+/// usage is shared APFS clones).
 #[must_use]
 pub fn minimo() -> f64 {
-    minimo_en(relay_core::entorno::agent_relay_dir().as_deref())
+    relay_config::topes::disco_min_gb()
 }
 
 /// [`minimo`] with the machine dir injected (tests).
 #[must_use]
 pub fn minimo_en(dir: Option<&Path>) -> f64 {
-    dir.and_then(|d| relay_config::tope_maquina_en(d, "gate_disco_min_gb"))
-        .filter(|gb| *gb > 0.0)
-        .unwrap_or(DISCO_MIN_GB)
+    relay_config::topes::disco_min_gb_en(dir)
 }
 
 /// Free GB on the volume of `ruta`; infinite when it cannot be read

@@ -6,15 +6,11 @@
 //! decides; every recipe keeps the exact Spanish wording, so the pinned
 //! tests keep passing.
 
+use relay_core::texto::corto;
 use serde_json::{Map, Value};
 
 /// Signature roles, in mailbox order.
 pub const ROLES: [&str; 2] = ["po", "tecnica"];
-
-/// First 12 hex chars, as the recipes show.
-fn corto(sha: &str) -> &str {
-    sha.get(..12).unwrap_or(sha)
-}
 
 /// A 40-char lowercase hex SHA (`_SHA`).
 #[must_use]

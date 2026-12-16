@@ -21,6 +21,7 @@
 //! this module. A PR whose fusion conflicts stays out of the batch and keeps
 //! its own row; members after it stay out too, in queue order.
 
+use relay_core::texto::primera_linea;
 use relay_git::arbol::Git;
 use relay_git::fusion::{empujar, fusion, VistaPr};
 use relay_git::Error;
@@ -199,7 +200,7 @@ pub fn fusionar_lote(
             );
             if error.is_none() {
                 salida[primera] = DestinoMiembro::Rojo {
-                    detalle: primera_linea(&detalle_primera),
+                    detalle: primera_linea(&detalle_primera, "rojo"),
                     fusion: fusiones[primera].clone(),
                 };
                 m.publicar(
@@ -218,7 +219,7 @@ pub fn fusionar_lote(
                 error,
             })
         }
-        Puerta::Tope(detalle) => Err(primera_linea(&detalle)),
+        Puerta::Tope(detalle) => Err(primera_linea(&detalle, "rojo")),
     }
 }
 
@@ -229,15 +230,6 @@ fn base_de(base: &str, fusiones: &[String], i: usize) -> String {
     } else {
         fusiones[i - 1].clone()
     }
-}
-
-fn primera_linea(t: &str) -> String {
-    t.trim()
-        .lines()
-        .next()
-        .filter(|l| !l.is_empty())
-        .unwrap_or("rojo")
-        .to_string()
 }
 
 /// Bisect to the first red Fi: tests F⌈n/2⌉ and recurses. Returns the index

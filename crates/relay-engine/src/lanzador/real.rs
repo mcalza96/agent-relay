@@ -154,6 +154,7 @@ impl<G: Git> Mundo for Real<'_, G> {
             expected: entry.get("expected").and_then(Value::as_str),
             buzon: &format!("dev-{}", s(entry, "ticket")),
             modelo: self.modelo,
+            directorio: entry.get("directory").and_then(Value::as_str),
         };
         let cmd = self.adapter.comando(&a).map_err(FallaCli::Otra)?;
         let salida = qdir(self.root).join(format!("{}.out", s(entry, "id")));

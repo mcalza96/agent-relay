@@ -3,6 +3,7 @@
 
 use relay_avisos::envio::{enviar, Entorno, Envio};
 use relay_core::ids::PedidoId;
+use relay_core::json::texto_lleno;
 use relay_git::arbol::Git;
 use relay_request::recibo_escritor::{self, Cambio};
 use relay_rules::presign::Salida;
@@ -34,10 +35,6 @@ pub fn texto_con(texto: &str, s: &Salida) -> String {
     }
 }
 
-fn campo<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
-    v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
-}
-
 /// The PR returns to its PM with the literal finding; never to the PO.
 /// It opens an obligation on `pr:<repo>#<N>@<head>` (PR-AVISO-OBLIGACION):
 /// the ack never closes it, a new registered head, the merge or the close
@@ -61,24 +58,24 @@ pub fn devolucion(
         "[bloqueo] prefirma: la PR #{pr_txt} vuelve al PM; {}",
         s.devoluciones.join(" · ")
     );
-    let head = campo(data, "pr_head")
-        .or_else(|| campo(data, "commit"))
+    let head = texto_lleno(data, "pr_head")
+        .or_else(|| texto_lleno(data, "commit"))
         .unwrap_or("");
-    let repo = campo(data, "pr_repo").unwrap_or("");
+    let repo = texto_lleno(data, "pr_repo").unwrap_or("");
     let objeto = match (repo, pr.filter(|n| *n > 0)) {
         (r, Some(n)) if !r.is_empty() && !head.is_empty() => {
             format!("pr:{r}#{n}@{head}")
         }
         (_, Some(n)) if !head.is_empty() => format!("pr:{n}@{head}"),
-        _ => campo(data, "objeto").map_or(format!("#{pr_txt}"), str::to_string),
+        _ => texto_lleno(data, "objeto").map_or(format!("#{pr_txt}"), str::to_string),
     };
-    let pm = campo(data, "pm").or_else(|| campo(entry, "pm"));
+    let pm = texto_lleno(data, "pm").or_else(|| texto_lleno(entry, "pm"));
     let buzon_pm = pm.filter(|p| !p.is_empty());
     let envio = Envio {
         clase: "tecnico",
         remitente: "registrar-pr",
         texto: &texto,
-        ticket: campo(entry, "id"),
+        ticket: texto_lleno(entry, "id"),
         pr,
         pm: buzon_pm,
         objeto: Some(&objeto),
@@ -126,7 +123,7 @@ pub fn aplicar(
 ) -> Result<Option<Salida>, String> {
     let s = crate::prefirma::prefirma_de_pr(git, entry, data);
     if !(s.detalles.is_empty() && s.avisos.is_empty()) {
-        if let Some(id) = campo(entry, "id") {
+        if let Some(id) = texto_lleno(entry, "id") {
             PedidoId::nuevo(id).map_err(|x| format!("id inválido ({x})"))?;
             if crate::receipt_base::estado_fila(root, id).is_some() {
                 let mut datos = Map::new();

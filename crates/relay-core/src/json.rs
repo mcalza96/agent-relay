@@ -7,6 +7,13 @@ pub fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
+/// The field when it is a non-empty string; `None` when missing, not a
+/// string or empty.
+#[must_use]
+pub fn texto_lleno<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
+    v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
 /// A truthy JSON value: anything but null, false, zero or blank.
 #[must_use]
 pub fn es_verdad(valor: Option<&Value>) -> bool {

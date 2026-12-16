@@ -30,8 +30,6 @@ mod entregar_encolado;
 mod estado_cli;
 mod estado_rapido;
 mod flag_sin_valor;
-mod fusionar_cli;
-mod fusionar_firma;
 mod gate_rojo_recibo;
 mod gate_tests_avisar;
 mod generar_estricto;

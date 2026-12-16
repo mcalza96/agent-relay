@@ -4,13 +4,13 @@
 //! integra is reverted, the worktree and the anchor branch are retired and
 //! the receipt is written `closed` with `sin_merge` and the report.
 
-use crate::dev_worktree_cerrar_pasos::{borrar_rama_si_libre, leer_recibo, retirar_worktree};
 use crate::dev_worktree_descartar::revertir;
-use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
 use relay_core::json::texto;
 use relay_engine::cierre_git::marker_coincide;
+use relay_engine::cierre_pasos::{borrar_rama_si_libre, retirar_worktree};
 use relay_engine::lanzamiento::entrada;
 use relay_engine::proyeccion::status::{lane, SOLO_LECTURA};
+use relay_engine::sesion_dev::{exigir_idle, harness_propio};
 use relay_git::arbol::Git;
 use relay_request::integrar_reglas::{identidad_contradice, IDENTIDAD};
 use relay_request::lineas_sync::metadata;
@@ -165,7 +165,7 @@ pub fn cerrar_sin_merge(
     git: &dyn Git,
 ) -> Result<Value, String> {
     let entry = entrada(root, id, git)?;
-    let previo = leer_recibo(root, id);
+    let previo = relay_log::receipt_at(root, id);
     let data = previo.clone().unwrap_or_else(|| {
         IDENTIDAD
             .iter()
