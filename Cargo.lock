@@ -1717,6 +1717,7 @@ dependencies = [
 name = "relay-core"
 version = "0.2.0"
 dependencies = [
+ "libc",
  "nix 0.29.0",
  "proptest",
  "proptest-state-machine",
