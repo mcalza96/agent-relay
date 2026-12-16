@@ -65,15 +65,16 @@ impl Opencode {
 
     /// Store the running opencode uses: `$OPENCODE_DB`, else
     /// `~/.local/share/opencode/opencode.db`. `None` without a home.
-    /// Spawns one `ps` for the live-run titles (see [`corridas_vivas`]); the
-    /// panel computes that once per refresh and shares it instead.
+    /// Reads one process snapshot for the live-run titles (see
+    /// [`corridas_vivas`]); the panel computes that once per refresh and
+    /// shares it instead.
     pub fn del_entorno(entorno: &dyn Entorno) -> Option<Self> {
         let db = Self::ruta_del_entorno(entorno)?;
         Some(Self::en(db).con_procesos(corridas_vivas()))
     }
 
     /// Store path without the live-run scan: state readers that never judge
-    /// orphaned dev turns (receipt slots, totals) skip the `ps` spawn.
+    /// orphaned dev turns (receipt slots, totals) skip the snapshot.
     pub fn ruta_del_entorno(entorno: &dyn Entorno) -> Option<PathBuf> {
         if let Some(db) = entorno.var("OPENCODE_DB").filter(|v| !v.is_empty()) {
             return Some(PathBuf::from(db));
@@ -395,26 +396,25 @@ pub fn pids_corrida(marca: &str) -> Vec<i32> {
     if marca.is_empty() {
         return Vec::new();
     }
-    let Ok(out) = std::process::Command::new("ps")
-        .args(["-Ao", "pid=,args="])
-        .stdin(std::process::Stdio::null())
-        .output()
-    else {
+    let Some(tabla) = relay_core::proceso::listar() else {
         return Vec::new();
     };
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|l| {
-            let (pid, args) = l.trim_start().split_once(' ')?;
-            let mut partes = args.split_whitespace();
-            let es_run = partes.next().is_some_and(|p| {
-                p.rsplit('/')
-                    .next()
-                    .is_some_and(|n| n.starts_with("opencode"))
-            }) && partes.next() == Some("run");
-            (es_run && args.contains(marca)).then(|| pid.parse().ok())?
-        })
+    tabla
+        .iter()
+        .filter(|p| es_corrida(&p.cmdline) && p.command_line().contains(marca))
+        .filter_map(|p| i32::try_from(p.pid).ok())
         .collect()
+}
+
+/// Whether an argv is an `opencode run` launch (argv[0] basename starts
+/// with `opencode`, argv[1] is `run`).
+fn es_corrida(argv: &[String]) -> bool {
+    let mut partes = argv.iter();
+    partes.next().is_some_and(|p| {
+        p.rsplit('/')
+            .next()
+            .is_some_and(|n| n.starts_with("opencode"))
+    }) && partes.next().is_some_and(|p| p == "run")
 }
 
 /// Live children of `sesion`: `session_v2` rows whose `parent_id` is it and
@@ -543,28 +543,28 @@ pub fn activas_opencode(binario: &str) -> Option<Vec<String>> {
     })
 }
 
-/// Process-wide cache of the live-run `ps` reading: one spawn per
+/// Process-wide cache of the live-run snapshot: one read per
 /// window at most, however many ports the pass builds, and a fresh read
 /// right after a launch ([`invalidar_corridas`]).
 static CACHE: std::sync::Mutex<Option<CorridasCache>> = std::sync::Mutex::new(None);
 
-/// Command lines of the live `opencode run` processes; `None` when `ps`
-/// cannot answer (then no busy session is judged orphaned). Public so the
-/// panel runs it once per refresh and shares the lines across projects
-/// instead of spawning one `ps` per project.
+/// Command lines of the live `opencode run` processes; `None` when the
+/// snapshot cannot be read (then no busy session is judged orphaned).
+/// Public so the panel runs it once per refresh and shares the lines
+/// across projects instead of reading one snapshot per project.
 ///
 /// The motor pass asks through [`Opencode::del_entorno`], once per port it
-/// builds; the process-wide cache below turns those into a single `ps` per
+/// builds; the process-wide cache below turns those into a single read per
 /// [`CORRIDAS_TTL`] window (MOTOR-PASADA-BARATA §4). A launch drops the
 /// cached reading ([`invalidar_corridas`]) so the next pass counts the new
 /// dev instead of waiting out the window.
 pub fn corridas_vivas() -> Option<Vec<String>> {
     let mut guardia = CACHE.lock().ok()?;
     let cache = guardia.get_or_insert_with(CorridasCache::nuevo);
-    cache.vivas(&corridas_de_ps)
+    cache.vivas(&corridas_de_listar)
 }
 
-/// Drop the cached `ps` reading: the next [`corridas_vivas`] spawns
+/// Drop the cached snapshot: the next [`corridas_vivas`] reads
 /// again. Call after launching a dev so the next pass counts it in the
 /// machine quota instead of reusing a reading from before the launch.
 pub fn invalidar_corridas() {
@@ -573,12 +573,12 @@ pub fn invalidar_corridas() {
     }
 }
 
-/// Freshness window of the shared `ps` reading: one spawn per window at
+/// Freshness window of the shared snapshot: one read per window at
 /// most, however many ports the pass builds.
 pub const CORRIDAS_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// One `ps` per window: the first `vivas` call spawns, later calls in the
-/// window share its lines. The runner is injected so tests count spawns.
+/// One read per window: the first `vivas` call reads, later calls in the
+/// window share its lines. The runner is injected so tests count reads.
 pub struct CorridasCache {
     ttl: std::time::Duration,
     cuando: Option<std::time::Instant>,
@@ -626,25 +626,13 @@ impl CorridasCache {
     }
 }
 
-fn corridas_de_ps() -> Option<Vec<String>> {
-    let out = std::process::Command::new("ps")
-        .args(["-Ao", "args="])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
+fn corridas_de_listar() -> Option<Vec<String>> {
+    let tabla = relay_core::proceso::listar()?;
     Some(
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter(|l| {
-                let mut partes = l.split_whitespace();
-                partes.next().is_some_and(|p| {
-                    p.rsplit('/')
-                        .next()
-                        .is_some_and(|n| n.starts_with("opencode"))
-                }) && partes.next() == Some("run")
-            })
-            .map(str::to_string)
+        tabla
+            .iter()
+            .filter(|p| es_corrida(&p.cmdline))
+            .map(relay_core::proceso::ProcesoInfo::command_line)
             .collect(),
     )
 }
@@ -795,7 +783,7 @@ mod tests_corridas {
     use std::time::Duration;
 
     #[test]
-    fn una_ventana_hace_un_solo_ps() {
+    fn una_ventana_hace_un_solo_listar() {
         let llamadas = Cell::new(0_u32);
         let runner = || {
             llamadas.set(llamadas.get() + 1);
@@ -805,7 +793,7 @@ mod tests_corridas {
         assert!(cache.vivas(&runner).is_some());
         assert!(cache.vivas(&runner).is_some());
         assert!(cache.vivas(&runner).is_some());
-        assert_eq!(llamadas.get(), 1, "tres lecturas en la ventana: un solo ps");
+        assert_eq!(llamadas.get(), 1, "tres lecturas en la ventana: un solo listar");
     }
 
     #[test]
@@ -826,14 +814,14 @@ mod tests_corridas {
         let corrida_nueva = "opencode run --title \"dev NUEVO [NUEVO--PM-x--1]\"";
         let llamadas = Cell::new(0_u32);
         let mut cache = CorridasCache::con_ttl(CORRIDAS_TTL);
-        // Pasada sin el dev: `ps` no lo trae y queda cacheado.
+        // Pasada sin el dev: la foto no lo trae y queda cacheado.
         let vivas = cache.vivas(&|| {
             llamadas.set(llamadas.get() + 1);
             Some(Vec::new())
         });
         assert_eq!(vivas, Some(Vec::new()));
         assert_eq!(llamadas.get(), 1);
-        // El lanzamiento invalida: la pasada siguiente vuelve a `ps` y
+        // El lanzamiento invalida: la pasada siguiente vuelve a listar y
         // ya ve la corrida del dev recién lanzado.
         cache.invalidar();
         let vivas = cache.vivas(&|| {
