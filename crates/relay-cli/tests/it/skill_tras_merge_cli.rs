@@ -357,3 +357,93 @@ fn a_dirty_skill_keeps_the_merge_intact_and_is_not_retried() {
         "the row reads the refusal: {resultado}"
     );
 }
+
+/// Signs and queues the request over `head` (typed events), as aprobar
+/// and mergear leave it before the queue runs; the receipt already
+/// projects it to `PrAbierta`.
+fn en_cola_de_merge(root: &Path, head: &str) {
+    use relay_core::evento::{Actor, Evento, Instante};
+    use relay_core::ids::{PedidoId, Sha};
+    let id = PedidoId::nuevo(REQUEST_ID.to_string()).unwrap();
+    let actor = || Actor::nuevo("prueba").unwrap();
+    let en = || Instante::nuevo("2026-12-16T00:00:00Z").unwrap();
+    let mut base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+    let eventos = vec![
+        Evento::Firmada {
+            pedido: id.clone(),
+            head: Sha::nuevo(head.to_string()).unwrap(),
+            actor: actor(),
+            en: en(),
+            harness: None,
+            sesion: None,
+            nota: None,
+        },
+        Evento::EncoladaMerge {
+            pedido: id,
+            actor: actor(),
+            en: en(),
+        },
+    ];
+    for (n, evento) in eventos.into_iter().enumerate() {
+        relay_log::registrar(&mut base, &evento, &format!("t/{REQUEST_ID}#{n}"), None).unwrap();
+    }
+}
+
+/// CONFLICTO-DEVUELVE: a merge that conflicts with main returns the request
+/// (`Devuelto`, a red verdict), so the PM can rebase and register the new
+/// head. Before, the queue row ended `error` with no verdict and the
+/// request stayed `EnColaMerge`, where no signature or requeue moves it.
+#[test]
+fn a_text_conflict_with_main_returns_the_request() {
+    let m = Mundo::nuevo(false);
+    let head = std::fs::read_to_string(m.gh.join(format!("head_{PR}"))).unwrap();
+    // main moves the same line the PR changed.
+    let otro = m._tmp.path().join("otro");
+    git(
+        &m.home,
+        m._tmp.path(),
+        &[
+            "clone",
+            "-q",
+            "-b",
+            "main",
+            &m.bare.to_string_lossy(),
+            &otro.to_string_lossy(),
+        ],
+    );
+    for args in [
+        vec!["config", "user.email", "t@t"],
+        vec!["config", "user.name", "t"],
+        vec!["config", "commit.gpgsign", "false"],
+    ] {
+        git(&m.home, &otro, &args);
+    }
+    std::fs::write(otro.join("a.txt"), "tres\n").unwrap();
+    git(&m.home, &otro, &["commit", "-q", "-am", "main"]);
+    git(&m.home, &otro, &["push", "-q", "origin", "main"]);
+    let main_movido = m.bare_main();
+    let root = m.gestion.join("inbox");
+    // The request is still open: its receipt reports the PR, not a close.
+    let recibo = root.join(".lanzar").join(format!("{REQUEST_ID}.delivery"));
+    let mut abierto: Value =
+        serde_json::from_str(&std::fs::read_to_string(&recibo).unwrap()).unwrap();
+    abierto["status"] = json!("delivered");
+    std::fs::write(&recibo, abierto.to_string()).unwrap();
+    en_cola_de_merge(&root, head.trim());
+
+    let (code, out, err) = m.ejecutar();
+    assert_eq!(m.fila_estado(), "error", "code {code}\n{out}\n{err}");
+    assert_eq!(m.bare_main(), main_movido, "main untouched");
+    let base = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
+    let id = relay_core::ids::PedidoId::nuevo(REQUEST_ID.to_string()).unwrap();
+    let estado = relay_log::proyeccion::leer(&base, &id)
+        .unwrap()
+        .unwrap()
+        .estado()
+        .clone();
+    assert_eq!(
+        estado,
+        relay_core::estado::Estado::Devuelto,
+        "the conflict returns the request\n{out}\n{err}"
+    );
+}
