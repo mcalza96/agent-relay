@@ -12,6 +12,7 @@
 //! consume ese evento.
 #![forbid(unsafe_code)]
 
+pub mod acotar;
 pub mod aviso;
 pub mod buzon;
 pub mod compromiso;
@@ -29,6 +30,7 @@ pub mod notice;
 pub mod objeto;
 pub mod proyeccion;
 pub mod proyectar_recibo;
+mod reducir;
 pub mod registrar;
 pub mod relaunch_cause;
 pub mod sesiones;

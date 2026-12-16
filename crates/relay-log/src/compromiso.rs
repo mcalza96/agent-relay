@@ -683,22 +683,21 @@ fn veredicto_sobre(fila: &serde_json::Value, proyecto: &str, test: &str) -> Opti
         return None;
     }
     let arbol = arbol_de(fila);
-    if let Some(casos) = fila.get("pruebas").and_then(serde_json::Value::as_array) {
-        for caso in casos {
-            if caso.get("id").and_then(serde_json::Value::as_str) != Some(test) {
-                continue;
-            }
-            let estado = caso
-                .get("status")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("");
-            let mal = matches!(estado, "failed" | "error")
-                || caso
-                    .get("flaky")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false);
-            return Some((!mal, arbol));
+    let casos = crate::gate::pruebas_de(fila);
+    for caso in &casos {
+        if caso.get("id").and_then(serde_json::Value::as_str) != Some(test) {
+            continue;
         }
+        let estado = caso
+            .get("status")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let mal = matches!(estado, "failed" | "error")
+            || caso
+                .get("flaky")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+        return Some((!mal, arbol));
     }
     let fallos = fila
         .get("fallos")

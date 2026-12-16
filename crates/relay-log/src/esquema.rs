@@ -43,7 +43,7 @@ use crate::Error;
 /// residual per-gestion state files — the away window, the macOS sleep
 /// cache, the token-sample baseline — leave `.sesiones/` for the event
 /// store through [`crate::estado`]).
-pub const VERSION_ESQUEMA: i64 = 6;
+pub const VERSION_ESQUEMA: i64 = 7;
 
 /// Nombre del archivo bajo `<raiz de inbox>/.relay/`.
 pub const NOMBRE_DB: &str = "eventos.db";
@@ -512,6 +512,7 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
     let version: i64 = base.query_row("PRAGMA user_version", [], |fila| fila.get(0))?;
     if version < VERSION_ESQUEMA {
         migrar(&mut base)?;
+        crate::reducir::reducir(&mut base)?;
     }
     crate::compromiso::migrar(&base)?;
     Ok(base)

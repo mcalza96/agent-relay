@@ -192,9 +192,7 @@ struct Case {
 }
 
 fn cases_of(row: &Value) -> Vec<Case> {
-    let Some(list) = row.get("pruebas").and_then(Value::as_array) else {
-        return Vec::new();
-    };
+    let list = relay_log::gate::pruebas_de(row);
     list.iter()
         .filter_map(|c| {
             let id = c.get("id").and_then(Value::as_str)?;
