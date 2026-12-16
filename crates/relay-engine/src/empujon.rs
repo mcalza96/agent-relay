@@ -97,7 +97,7 @@ fn inactivo_s(inbox: &Path, buzon: &str, ahora: f64) -> f64 {
     (ahora - mtime).max(0.0)
 }
 
-fn sin_leer(inbox: &Path, buzon: &str) -> bool {
+fn hay_sin_leer(inbox: &Path, buzon: &str) -> bool {
     relay_notify::mailbox::Mailbox::new(inbox, buzon)
         .and_then(|m| m.messages())
         .map(|ms| ms.iter().any(|m| m.unread()))
@@ -170,7 +170,7 @@ pub fn pasar_inactivos(
             .count();
         let estado = Estado {
             buzon: buzon.clone(),
-            sin_leer: sin_leer(inbox, buzon),
+            sin_leer: hay_sin_leer(inbox, buzon),
             inactivo_s: inactivo_s(inbox, buzon, ahora),
             lanzables: propios_pend.len(),
             en_curso: propios_curso.len(),

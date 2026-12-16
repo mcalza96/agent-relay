@@ -7,23 +7,22 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::cierre_main::sincronizar;
+use crate::proyeccion::recibos::{devs_procesados, leer_registro, vivos_por_linea};
+use crate::sesion_dev::{harness_propio, lector};
 use relay_core::json::texto;
-use relay_engine::cierre_main::sincronizar;
-use relay_engine::proyeccion::recibos::{devs_procesados, leer_registro, vivos_por_linea};
-use relay_engine::sesion_dev::{harness_propio, lector};
 use relay_git::arbol::GitCli;
 use relay_harness::sesion::Estado;
 use relay_request::lineas_cierre::{decidir_cierre, verificar_integrada};
 use relay_request::lineas_descarte::candado_lanzar;
 use relay_request::lineas_retiro::retirar_linea;
-use relay_request::recibos::leer_recibos;
 use serde_json::{json, Value};
 
 /// Requests of the line launched with a session the files cannot settle
 /// (no receipt, or a `lanzado` one) whose session the harness sees gone are
 /// `sin_entrega`. A session the harness cannot observe stays open (fail-closed).
 fn muertos_del_harness(root: &Path, nombre: &str, project: &Path) -> BTreeMap<String, String> {
-    let recibos = leer_recibos(root);
+    let recibos = relay_log::receipts_at(root);
     let procesados = devs_procesados(root);
     let propio = harness_propio(project);
     let mut muertos = BTreeMap::new();
@@ -101,7 +100,7 @@ pub fn cerrar_linea(
         .flatten()
         .filter_map(Value::as_str)
     {
-        let hecho = crate::dev_worktree_cerrar::cerrar(root, pid, &sha, false)?;
+        let hecho = crate::cierre::cerrar(root, pid, &sha, false)?;
         cerrados.push(hecho.get("id").cloned().unwrap_or_else(|| json!(pid)));
     }
     let (quedan, vivos_tras) = (lista("quedan"), lista("vivos"));

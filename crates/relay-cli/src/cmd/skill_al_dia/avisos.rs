@@ -151,7 +151,7 @@ fn has_activity(raiz: &str, buzon: &str) -> bool {
         .unwrap_or(false);
     let base_real = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
     let gestion = relay_config::gestion_de(&base_real);
-    let receipts = relay_request::recibos::leer_recibos(base);
+    let receipts = relay_log::receipts_at(base);
     for entry in crate::stale_worktrees::launch_records(base) {
         if is_pm && entry.get("pm").and_then(|p| p.as_str()) != Some(buzon) {
             continue;

@@ -144,6 +144,14 @@ harness = "opencode"
 modelo = "opencode-go/subq-savant-1.4-free"
 acciones = ["asignar"]
 
+# 2026-12-16 22:1x -03: dueño «Si un pm o dev no responde cámbialo por grok».
+# grok sin cuota Go (límite semanal); dueño «B»: modelo gratuito. PM-ejecutable dejó de responder:
+# su buzón despierta con iceman-contributor-free; el resto sigue en [roles.pm].
+[roles.pm-ejecutable]
+buzon = "PM-ejecutable"
+harness = "opencode"
+modelo = "opencode-go/iceman-contributor-free"
+
 # 2026-12-16 07:33 -03: opencode-go/muse-ember-1.1-free dejó de existir
 # (ModelUnavailableError); dueño: «agentes sonnet con claude en vez de opencode».
 # 2026-12-16 12:0x -03: vuelven a opencode con subq-savant-1.4-free (dueño).

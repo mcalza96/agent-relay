@@ -55,7 +55,7 @@ impl<'a> EfectosMotor<'a> {
             recibos: self
                 .memo
                 .recibos
-                .get_or_init(|| crate::receipt_base::todos(self.raiz)),
+                .get_or_init(|| relay_log::receipts_at(self.raiz)),
             diffs: self
                 .memo
                 .diffs

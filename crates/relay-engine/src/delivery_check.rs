@@ -837,8 +837,15 @@ pub struct Quick {
 /// instead of spending a gate (SELECCION-ARBOL). A project with neither runs
 /// nothing and answers ok. The caller rejects at once with the output; the
 /// gate still runs every phase on the queued tree.
+///
+/// The phases come from the judged tree's own `proyecto.toml` (`HEAD` of
+/// `directory`), like the gate: main's checkout once asked a branch cut
+/// before `tests_arbol` grew an entry for a test it did not have yet, and
+/// refused the delivery with `no tests to run` (#1939, 2026-12-16).
 pub fn quick(project: &Path, directory: &Path) -> Result<Quick, String> {
-    let config = relay_config::proyecto::leer(project).map_err(|e| e.to_string())?;
+    let (config, _) =
+        relay_gate::delivery::config_del_arbol(&relay_git::arbol::GitCli, directory, "HEAD")
+            .map_err(|e| e.to_string())?;
     let mut quick = relay_gate::delivery::tests_arbol_phases(&config);
     let command = serde_json::to_value(config.gate_entrega).unwrap_or(Value::Null);
     quick.extend(relay_gate::delivery::quick_phases(&command));

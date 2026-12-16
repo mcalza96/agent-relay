@@ -99,7 +99,7 @@ fn fusion_vacia(repo: &str, sha: &str) -> bool {
 pub fn tablero_de(gestion: &Path) -> reunir::Tablero {
     let inbox = gestion.join("inbox");
     let filas = filas::filas(gestion, None, "STATUS.md");
-    let crudos = reunir::leer_recibos(&inbox);
+    let crudos = relay_log::receipts_at(&inbox);
     let lanzamientos = reunir::leer_lanzamientos(&inbox);
     let en_log: BTreeSet<String> = lanzamientos
         .iter()
@@ -202,7 +202,7 @@ pub fn ticket_de(root: &Path, id: &str) -> String {
         .and_then(|d| d.get("ticket").and_then(Value::as_str).map(str::to_string))
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| {
-            relay_rules::trailer::ticket_de_pedido(id).unwrap_or_else(|| id.to_string())
+            relay_core::ticket_id::ticket_de_pedido(id).unwrap_or_else(|| id.to_string())
         })
 }
 

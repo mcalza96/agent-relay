@@ -33,7 +33,7 @@ const TABLE: &[(&str, &[&str])] = &[
         "recibo",
         &[
             "relay-cli/src/cmd/dev_worktree_descartar.rs",
-            "relay-cli/src/cmd/dev_worktree_tras_merge.rs",
+            "relay-engine/src/tras_merge.rs",
             "relay-engine/src/aprobar.rs",
             "relay-engine/src/revisar_aplicar.rs",
         ],
@@ -185,10 +185,7 @@ const TABLE: &[(&str, &[&str])] = &[
         "cerrar_sin_merge",
         &["relay-cli/src/cmd/dev_worktree_sin_merge.rs"],
     ),
-    (
-        "cerrar_linea",
-        &["relay-cli/src/cmd/dev_worktree_cerrar_linea.rs"],
-    ),
+    ("cerrar_linea", &["relay-engine/src/cierre_linea.rs"]),
     // NR-HOMONIMOS-A1: one anchor-end rule (`focus.rs`, case-insensitive);
     // the strict `ancla.rs` copy now reuses it.
     // NR-HOMONIMOS-A1: one pedido-ticket rule (`rules::trailer`);
@@ -226,8 +223,62 @@ const TABLE: &[(&str, &[&str])] = &[
     ),
     ("es_verdad", &["relay-core/src/json.rs"]),
     ("evidencia_ticket", &["relay-avisos/src/resuelto.rs"]),
-    ("ticket_de_pedido", &["relay-rules/src/trailer.rs"]),
+    ("ticket_de_pedido", &["relay-core/src/ticket_id.rs"]),
     ("es_fin_ancla", &["relay-board/src/focus.rs"]),
+    // NR-HOMONIMOS-A2: registry-session rule in engine::destinatario;
+    // dist (publish role) and the cli adapter name another question.
+    (
+        "sesion_de",
+        &[
+            "relay-cli/src/cmd/dist.rs",
+            "relay-dist/src/publish.rs",
+            "relay-engine/src/destinatario.rs",
+        ],
+    ),
+    // NR-HOMONIMOS-A2: payload-field rule in dist::skill; fuentes
+    // (`str(value)`) and pulso (display scalar) are other readers.
+    (
+        "texto_de",
+        &[
+            "relay-cli/src/cmd/pulso.rs",
+            "relay-dist/src/skill.rs",
+            "relay-observe/src/metricas/fuentes.rs",
+        ],
+    ),
+    // NR-HOMONIMOS-A2: one cli state-dir rule (`mapa`, parameterized);
+    // the motor's gestion dir is another concept.
+    ("dir_estado", &["relay-cli/src/cmd/mapa.rs"]),
+    ("dir_estado_en", &["relay-cli/src/cmd/mapa.rs"]),
+    ("dir_estado_gestion", &["relay-engine/src/daemon.rs"]),
+    // NR-HOMONIMOS-A2: three unread questions, renamed by concept
+    // (recent window, any, concrete mid); the bare name is ambiguous.
+    ("sin_leer", &[]),
+    ("sin_leer_reciente", &["relay-cli/src/cmd/turn_end.rs"]),
+    ("hay_sin_leer", &["relay-engine/src/empujon.rs"]),
+    ("mid_sin_leer", &["relay-request/src/alarmas.rs"]),
+    // NR-HOMONIMOS-A2: ticket_de names ten questions (pedido prefix,
+    // launch/queue record, receipt map, commitment outcome/object, board
+    // cell, first live ticket); legitimate set, locked like es_id in A1.
+    (
+        "ticket_de",
+        &[
+            "relay-avisos/src/compromiso.rs",
+            "relay-avisos/src/siguiente.rs",
+            "relay-board/src/ancla_mapa.rs",
+            "relay-cli/src/cmd/dev_worktree_entregar_encolado.rs",
+            "relay-engine/src/avanzar.rs",
+            "relay-engine/src/empujon.rs",
+            "relay-engine/src/novedades.rs",
+            "relay-engine/src/registro_completar.rs",
+            "relay-engine/src/tablero.rs",
+            "relay-request/src/register_pr.rs",
+        ],
+    ),
+    // NR-HOMONIMOS-A2: whole log text with an empty default; the gate's
+    // reader keeps the error instead.
+    ("leer_log", &["relay-engine/src/despertar.rs"]),
+    ("leer_log_o_error", &["relay-gate/src/ratchet.rs"]),
+    ("es_soporte", &["relay-rules/src/red.rs"]),
 ];
 
 fn workspace_root() -> PathBuf {

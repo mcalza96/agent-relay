@@ -6,7 +6,7 @@
 //! own way.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::Value;
 
@@ -22,92 +22,6 @@ pub(crate) fn base(root: &Path) -> Option<rusqlite::Connection> {
 /// id is not a pedido id or the answering source holds nothing.
 pub(crate) fn show(root: &Path, id: &str) -> Option<Value> {
     relay_log::receipt_at(root, id)
-}
-
-/// The ticket-default graft `relay-request` applied over `mostrar_*`: every
-/// reader matches by `ticket`, and many receipts carry none (the id always
-/// starts with it). Pure over the id, so the migrated enumerations below
-/// answer exactly what `leer_recibos`/`recibos_con_ruta` answered.
-fn injertar_ticket(id: &str, datos: &mut Value) {
-    if datos.get("ticket").and_then(Value::as_str).is_none() {
-        if let (Some(ticket), Some(mapa)) = (
-            relay_rules::trailer::ticket_de_pedido(id),
-            datos.as_object_mut(),
-        ) {
-            mapa.insert("ticket".to_string(), Value::String(ticket));
-        }
-    }
-}
-
-/// Every receipt document by id: `mostrar_todos` (table rows plus file gaps
-/// inside relay-log) with the ticket graft. Same answer the file walk gave
-/// through `relay-request::recibos::leer_recibos`.
-pub(crate) fn todos(root: &Path) -> BTreeMap<String, Value> {
-    let base = base(root);
-    let mut out = BTreeMap::new();
-    for (id, mut datos) in relay_log::mostrar_todos(base.as_ref(), root).unwrap_or_default() {
-        injertar_ticket(&id, &mut datos);
-        out.insert(id, datos);
-    }
-    out
-}
-
-/// Every receipt document by id, failing when the event base cannot be read.
-///
-/// [`todos`] swallows the error into an empty map, which a reader that
-/// *acts* on absence (the orphan sweep) must never see: an occupied or
-/// unreadable base would make every worktree look receipt-less. When the
-/// DB file exists it must open and answer; only a fresh inbox without one
-/// falls back to the file enumeration. Callers that retire worktrees on
-/// this answer use this and retire nothing on `Err`.
-pub(crate) fn todos_legible(root: &Path) -> Result<BTreeMap<String, Value>, String> {
-    let ruta = relay_log::ruta_db(root);
-    let base = if ruta.is_file() {
-        Some(
-            relay_log::conectar(&ruta)
-                .map_err(|e| format!("event base {} unreadable: {e}", ruta.display()))?,
-        )
-    } else {
-        None
-    };
-    let mut out = BTreeMap::new();
-    for (id, mut datos) in
-        relay_log::mostrar_todos(base.as_ref(), root).map_err(|e| e.to_string())?
-    {
-        injertar_ticket(&id, &mut datos);
-        out.insert(id, datos);
-    }
-    Ok(out)
-}
-
-/// Every receipt with its path (`relay_log::receipts_with_paths`, sorted
-/// by path), ticket graft included: the enumeration the nota/reconcile
-/// readers consume verbatim.
-pub(crate) fn con_ruta(root: &Path) -> Vec<(String, PathBuf, Value)> {
-    let base = base(root);
-    relay_log::receipts_with_paths(base.as_ref(), root)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(id, ruta, mut datos)| {
-            injertar_ticket(&id, &mut datos);
-            (id, ruta, datos)
-        })
-        .collect()
-}
-
-/// [`con_ruta`] without the terminal receipts (closed, discarded,
-/// superseded, dropped, integrated): what the engine pass reasons over. A
-/// terminal row is filtered in SQL, never parsed.
-pub(crate) fn con_ruta_vivos(root: &Path) -> Vec<(String, PathBuf, Value)> {
-    let base = base(root);
-    relay_log::recibos_vivos_con_ruta(base.as_ref(), root)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(id, ruta, mut datos)| {
-            injertar_ticket(&id, &mut datos);
-            (id, ruta, datos)
-        })
-        .collect()
 }
 
 /// Every `.delivery` document by id, verbatim (no ticket graft): the table

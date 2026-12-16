@@ -1,15 +1,16 @@
 //! `Cierra:` trailer and PR-title close rules (RUST-64).
 //!
 //! Pure half of `board/closes_trailer.py` (`leer` parse), `board/pr_close.py`
-//! (`declara_parte`, the title match, the `(parte n/m)` rule) and the two
-//! pedido-id parsers of `board/auto_close.py` (`ticket_de_pedido`,
-//! `pm_de_pedido`). The caller gathers: `git log` text, the forge PR list
+//! (`declara_parte`, the title match, the `(parte n/m)` rule). The pedido-id
+//! parsers live in `relay_core::ticket_id`. The caller gathers: `git log` text, the forge PR list
 //! with per-PR `en_main`, and the declared `## Partes` count. Spanish
 //! wording is kept byte-identical; there is no `regex` crate in the
 //! workspace (RUST-00 freezes `Cargo.toml`), so the three small patterns
 //! are matched by hand.
 
 use std::collections::BTreeSet;
+
+use relay_core::ticket_id::es_ticket;
 
 /// Tickets closed by a `Cierra: <TICKET>` line in `git log --format=%x00%B` text.
 ///
@@ -25,34 +26,6 @@ pub fn tickets_con_cierra(salida_log: &str) -> BTreeSet<String> {
         .filter(|t| es_ticket(t))
         .map(str::to_string)
         .collect()
-}
-
-/// `TICKET_RE`: `^[A-Za-z0-9][A-Za-z0-9._-]*$`.
-#[must_use]
-pub fn es_ticket(texto: &str) -> bool {
-    let mut letras = texto.chars();
-    if !letras.next().is_some_and(|c| c.is_ascii_alphanumeric()) {
-        return false;
-    }
-    texto
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
-}
-
-/// The ticket is the pedido-id prefix before the first `--`.
-#[must_use]
-pub fn ticket_de_pedido(pedido_id: &str) -> Option<String> {
-    let ticket = pedido_id.split("--").next().unwrap_or("");
-    es_ticket(ticket).then(|| ticket.to_string())
-}
-
-/// The PM is the second `--` segment of the pedido id.
-#[must_use]
-pub fn pm_de_pedido(pedido_id: &str) -> Option<String> {
-    let mut partes = pedido_id.split("--");
-    partes.next()?;
-    let pm = partes.next().unwrap_or("");
-    es_ticket(pm).then(|| pm.to_string())
 }
 
 /// `SHA_RE`: `[0-9a-fA-F]{7,40}` anchored at both ends.
@@ -258,15 +231,6 @@ mod pruebas {
             BTreeSet::from(["RUST-64-CERRAR".to_string(), "RUST-65-MOTOR".to_string()])
         );
         assert!(tickets_con_cierra("").is_empty());
-    }
-
-    #[test]
-    fn pedido_id_da_ticket_y_pm() {
-        assert_eq!(ticket_de_pedido("T-1--PM-x--001").as_deref(), Some("T-1"));
-        assert_eq!(pm_de_pedido("T-1--PM-x--001").as_deref(), Some("PM-x"));
-        assert_eq!(ticket_de_pedido("").as_deref(), None);
-        assert_eq!(pm_de_pedido("T-1").as_deref(), None);
-        assert_eq!(ticket_de_pedido("--PM-x").as_deref(), None);
     }
 
     #[test]

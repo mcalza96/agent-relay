@@ -373,6 +373,54 @@ fn quick_red_rejects_at_once_and_plain_strings_run_nothing() {
     assert!(nada.ok && nada.output.is_empty(), "{}", nada.output);
 }
 
+// The quick phases are the judged tree's, not main's checkout: a branch cut
+// before main declared a new phase must not run it (#1939, 2026-12-16).
+#[test]
+fn quick_reads_the_phases_of_the_judged_tree_not_the_checkout() {
+    let _isolated_home = isolated_home_with_one_slot();
+    use relay_engine::delivery_check::quick;
+    let tmp = tempfile::tempdir().unwrap();
+    let (main, arbol) = (tmp.path().join("main"), tmp.path().join("arbol"));
+    for (dir, entrega) in [
+        (
+            &main,
+            r#"[{cmd = "printf 'fase-de-main\\n'; exit 1", quick = true}]"#,
+        ),
+        (&arbol, r#"[{cmd = "exit 0", quick = true}]"#),
+    ] {
+        std::fs::create_dir_all(dir.join(".agent-relay")).unwrap();
+        std::fs::write(
+            dir.join(".agent-relay/proyecto.toml"),
+            format!("gate_entrega = {entrega}\n"),
+        )
+        .unwrap();
+    }
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&arbol)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-qm",
+        "arbol",
+    ]);
+    let r = quick(&main, &arbol).unwrap();
+    assert!(r.ok, "corre la fase de main: {}", r.output);
+    assert!(!r.output.contains("fase-de-main"), "{}", r.output);
+}
+
 // SELECCION-ARBOL: the declared tree tests are quick phases too. A red one
 // (a one-file project whose only test fails) rejects the delivery at once,
 // before any gate is queued.

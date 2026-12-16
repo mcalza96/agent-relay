@@ -20,6 +20,7 @@ Coordina las líneas y presenta localhost + cambios al dueño. Es el cuello secu
 - dueno · sin-rojo, candados-ok
 - patrulla · harness opencode
 - pm · harness opencode · asignar
+- pm-ejecutable · harness opencode · buzón PM-ejecutable
 - po · harness codex · aprobar:po, asignar
 - tecnica · harness claude · aprobar:tecnica, mergear, cerrar, autoriza:sin-rojo, autoriza:candados-ok, autoriza:tope
 

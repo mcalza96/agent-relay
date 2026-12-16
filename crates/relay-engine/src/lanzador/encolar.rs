@@ -45,6 +45,8 @@ pub struct Pedido<'a> {
     pub project: Option<&'a str>,
     pub linea: Option<&'a str>,
     pub harness: Option<&'a str>,
+    /// Model this one request runs on, over `[roles.dev].modelo`.
+    pub modelo: Option<&'a str>,
 }
 
 const FINAL: [&str; 4] = ["discarded", "superseded", "dropped", "closed"];
@@ -483,6 +485,9 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             "created": local("%Y-%m-%d %H:%M %z"), "status": "pending", "retry": q.retry, "project": project, "harness": q.harness});
         if let Some(sha) = q.retry_sha.filter(|s| !s.is_empty()) {
             data["retry_sha"] = json!(sha);
+        }
+        if let Some(modelo) = q.modelo.filter(|m| !m.is_empty()) {
+            data["modelo"] = json!(modelo);
         }
         if let Some(e) = esperado(q.ticket, &prompt) {
             data["expected"] = json!(e);

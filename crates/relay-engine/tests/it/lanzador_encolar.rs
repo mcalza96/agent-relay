@@ -76,6 +76,7 @@ fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool, cause: Option<&'a str>
         project: m.project.to_str(),
         linea: None,
         harness: None,
+        modelo: None,
     }
 }
 
@@ -116,6 +117,18 @@ fn writes_the_request_with_its_id_and_fields() {
     assert_eq!(datos["from"], "PM-x");
     assert_eq!(datos["project"], json!(m.project));
     assert_eq!(datos["expected"], "epic-ui/reports/T-1.md");
+}
+
+#[test]
+fn a_request_model_rides_in_its_row_and_none_writes_no_field() {
+    let m = mundo();
+    let epic = m.root.parent().unwrap().join("epic-ui/prompts/T-1.md");
+    std::fs::create_dir_all(epic.parent().unwrap()).unwrap();
+    std::fs::write(&epic, "TO: dev T-1\n").unwrap();
+    let mut q = pedido(&m, epic.to_str().unwrap(), false, None);
+    q.modelo = Some("opencode-go/grok-4.7");
+    let id = encolar(&q, &Caido).unwrap();
+    assert_eq!(fila(&m.root, &id)["modelo"], "opencode-go/grok-4.7");
 }
 
 #[test]
@@ -246,7 +259,7 @@ fn refuses_a_harness_without_its_mark() {
 
 /// The exact usage refusing a retry without a closed cause (RETRY-CAUSA-REVISION:
 /// the retry accepts the review list).
-const RETRY_USAGE: &str = "usage: relay inbox lanzar ROOT --pm PM --ticket T --prompt P [--from X] [--repo R] [--linea L] [--harness H] [--retry [SHA] --causa {rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa|revision-alcance|revision-calidad}]";
+const RETRY_USAGE: &str = "usage: relay inbox lanzar ROOT --pm PM --ticket T --prompt P [--from X] [--repo R] [--linea L] [--harness H] [--modelo M] [--retry [SHA] --causa {rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa|revision-alcance|revision-calidad}]";
 
 #[test]
 fn a_retry_without_a_cause_refuses_with_the_exact_usage() {

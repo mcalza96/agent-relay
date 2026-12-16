@@ -86,7 +86,7 @@ fn readers_match_the_file_walk_without_a_base() {
         "no base in this phase"
     );
     let (todos, de_pr7) = esperados();
-    let recibos = relay_request::recibos::leer_recibos(&root);
+    let recibos = relay_log::receipts_at(&root);
     assert_eq!(claves(&recibos), todos, "live plus archived");
     assert_eq!(relay_request::recibos::pedidos_de_pr(&root, 7), de_pr7);
     assert_eq!(
@@ -125,7 +125,7 @@ fn readers_match_the_file_walk_from_the_table() {
     assert!(informe.sin_mapear.is_empty(), "{informe:?}");
     drop(base);
     let (todos, de_pr7) = esperados();
-    let recibos = relay_request::recibos::leer_recibos(&root);
+    let recibos = relay_log::receipts_at(&root);
     assert_eq!(
         claves(&recibos),
         todos,

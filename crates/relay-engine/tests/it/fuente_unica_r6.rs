@@ -857,7 +857,7 @@ fn launch_check_reads_base_rows() {
 #[test]
 fn recursos_reads_base_rows() {
     use relay_engine::lanzador::encolar::Puerto;
-    use relay_engine::recursos::{on_superseded, receipts_by_id};
+    use relay_engine::recursos::on_superseded;
     use relay_git::arbol::FalsoGit;
     struct Ocupada;
     impl Puerto for Ocupada {
@@ -904,7 +904,7 @@ fn recursos_reads_base_rows() {
         ".delivery",
         json!({"base": "abc123", "branch": format!("dev/{id}")}),
     );
-    assert!(receipts_by_id(&root).contains_key(id));
+    assert!(relay_log::receipts_at(&root).contains_key(id));
     let top = project.to_string_lossy().to_string();
     let porcelain = format!("worktree {top}\n");
     let git = FalsoGit::default()
