@@ -8,6 +8,7 @@ use crate::aviso_pr::{avisar, Aviso};
 use crate::lanzamiento::entrada;
 use crate::merge_auto::{merge_si_cumple, Auto, Resultado, Veredicto};
 use relay_avisos::envio::Entorno;
+use relay_core::texto::corto;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
 use relay_request::recibo_escritor::{self, Cambio};
@@ -45,10 +46,6 @@ fn campo<'a>(v: &'a Value, k: &str) -> &'a Value {
 
 fn linea(v: &Value) -> Option<&str> {
     v.get("linea").and_then(Value::as_str)
-}
-
-fn corto(s: &str) -> &str {
-    s.get(..12).unwrap_or(s)
 }
 
 /// The ticket of a launch record: its `ticket` field, else the id prefix

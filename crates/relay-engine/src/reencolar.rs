@@ -22,6 +22,7 @@
 //! y este dictamen es la única vía de vuelta (un `Reintentado` sigue
 //! naciendo solo de una acción explícita).
 
+use relay_core::texto::corto;
 use std::path::Path;
 
 /// Reencolados por head antes de cerrar la vía: al tercer rojo el pedido
@@ -38,10 +39,6 @@ pub struct Criterio<'a> {
     pub pm: Option<&'a str>,
     /// `AGENT_RELAY_BUZON` del invocador, si lo trae.
     pub actor: Option<&'a str>,
-}
-
-fn corto(s: &str) -> String {
-    s.chars().take(12).collect::<String>()
 }
 
 /// Detalle de la última fila de merge en rojo de la PR sobre `head`:

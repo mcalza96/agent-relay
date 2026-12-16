@@ -60,7 +60,7 @@ fn vista(p: &Previo) -> Option<(String, String)> {
 
 /// Paths both sides touched since their base: the candidates for a text
 /// conflict, for the message only.
-pub(crate) fn en_conflicto(git: &dyn Git, project: &Path, main: &str, head: &str) -> Vec<String> {
+fn en_conflicto(git: &dyn Git, project: &Path, main: &str, head: &str) -> Vec<String> {
     let Ok(base) = git.correr(project, &["merge-base", main, head]) else {
         return Vec::new();
     };
@@ -74,6 +74,29 @@ pub(crate) fn en_conflicto(git: &dyn Git, project: &Path, main: &str, head: &str
         .into_iter()
         .filter(|f| de_main.contains(f))
         .collect()
+}
+
+/// `(clean, conflicted files)` of merging `head` onto `main`, untouched tree.
+pub fn previa_fusion(
+    git: &dyn Git,
+    project: &Path,
+    main: &str,
+    head: &str,
+) -> Result<(bool, Vec<String>), String> {
+    match git.correr(
+        project,
+        &["merge-tree", "--write-tree", "--no-messages", main, head],
+    ) {
+        Ok(_) => Ok((true, Vec::new())),
+        Err(relay_git::Error::Git { detalle, .. })
+            if detalle.is_empty() || detalle.contains("conflict") =>
+        {
+            Ok((false, en_conflicto(git, project, main, head)))
+        }
+        Err(e) => Err(format!(
+            "no se pudo pre-chequear la fusión ({e}); no se mergeó"
+        )),
+    }
 }
 
 /// `None` when the merge may queue; else the reason of the first check
@@ -145,15 +168,9 @@ pub fn prechequear(p: &Previo) -> Option<String> {
         .ok()?;
     let al_dia = relay_git::ancestro(p.git, p.project, main, &head).unwrap_or(false);
     if !al_dia {
-        match p.git.correr(
-            p.project,
-            &["merge-tree", "--write-tree", "--no-messages", main, &head],
-        ) {
-            Ok(_) => {}
-            Err(relay_git::Error::Git { detalle, .. })
-                if detalle.is_empty() || detalle.contains("conflict") =>
-            {
-                let archivos = en_conflicto(p.git, p.project, main, &head);
+        match previa_fusion(p.git, p.project, main, &head) {
+            Ok((true, _)) => {}
+            Ok((false, archivos)) => {
                 let lista: Vec<&str> = archivos.iter().take(5).map(String::as_str).collect();
                 return Some(format!(
                     "el PR #{} atrasa origin/main con conflictos de texto ({}): ponla al día y \
