@@ -401,20 +401,26 @@ pub fn pids_corrida(marca: &str) -> Vec<i32> {
     };
     tabla
         .iter()
-        .filter(|p| es_corrida(&p.cmdline) && p.command_line().contains(marca))
+        .filter(|p| {
+            let linea = p.command_line();
+            es_corrida(&linea) && linea.contains(marca)
+        })
         .filter_map(|p| i32::try_from(p.pid).ok())
         .collect()
 }
 
-/// Whether an argv is an `opencode run` launch (argv[0] basename starts
-/// with `opencode`, argv[1] is `run`).
-fn es_corrida(argv: &[String]) -> bool {
-    let mut partes = argv.iter();
+/// Whether a command line is an `opencode run` launch (first token's
+/// basename starts with `opencode`, second token is `run`). Tokenized on
+/// whitespace like the `ps` reading it replaced: a launch whose argv[0]
+/// itself carries the title (`exec -a 'opencode run --title …'`) still
+/// reads as a run, exactly as the `ps` args column showed it.
+fn es_corrida(linea: &str) -> bool {
+    let mut partes = linea.split_whitespace();
     partes.next().is_some_and(|p| {
         p.rsplit('/')
             .next()
             .is_some_and(|n| n.starts_with("opencode"))
-    }) && partes.next().is_some_and(|p| p == "run")
+    }) && partes.next() == Some("run")
 }
 
 /// Live children of `sesion`: `session_v2` rows whose `parent_id` is it and
@@ -631,7 +637,7 @@ fn corridas_de_listar() -> Option<Vec<String>> {
     Some(
         tabla
             .iter()
-            .filter(|p| es_corrida(&p.cmdline))
+            .filter(|p| es_corrida(&p.command_line()))
             .map(relay_core::proceso::ProcesoInfo::command_line)
             .collect(),
     )
