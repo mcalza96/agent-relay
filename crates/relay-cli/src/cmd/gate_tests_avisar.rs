@@ -168,6 +168,7 @@ pub(crate) fn pasar(gestion: &Path, dias: i64, casa: Option<&Path>, callado: boo
                         "gate-cola",
                         &ts,
                         Some(&objeto),
+                        relay_log::compromiso::PLAZO_SECS,
                     );
                     // The evidence this notice went out for: the next pass
                     // re-sends only on new runs, never on the same set.

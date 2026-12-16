@@ -64,7 +64,12 @@ pub fn pasar(
         Err(e) => return vec![format!("trabados: {e}")],
     }
     let mut lineas = Vec::new();
-    if let Err(e) = soltar(base, &vigentes) {
+    if let Err(e) = soltar(
+        base,
+        &vigentes,
+        ahora,
+        ejecutor.compromiso().plazo_secs.max(1),
+    ) {
         lineas.push(format!("trabados: {e}"));
     }
     match abrir(base, raiz, &vigentes, &tecnica, cuando, &po) {

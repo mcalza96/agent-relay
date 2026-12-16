@@ -147,6 +147,10 @@ pub const ESQUEMA: &[Objeto] = &[
             Columna("huella_n", "consecutive pushes with the same fingerprint"),
             Columna("huella_ts", "when the last fingerprint push was counted"),
             Columna("raiz", "generating mandate MD-N (COMPROMISO-C2)"),
+            Columna(
+                "vence_ts",
+                "epoch seconds when the commitment next needs attention (quiet-since + plazo)",
+            ),
         ],
     ),
     Objeto(
@@ -313,6 +317,7 @@ CREATE TABLE IF NOT EXISTS compromiso(
   huella_n INTEGER NOT NULL DEFAULT 0,
   huella_ts TEXT,
   raiz TEXT,
+  vence_ts INTEGER,
   PRIMARY KEY(para, id)
 );
 CREATE TABLE IF NOT EXISTS recibos(

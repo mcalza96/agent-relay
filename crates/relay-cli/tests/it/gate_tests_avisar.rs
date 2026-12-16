@@ -188,6 +188,7 @@ fn tests_avisar_sends_once_per_test_and_closes_stale() {
         "gate-cola",
         "2026-12-10T10:00:00Z",
         Some("gate-test:demo:m::gone"),
+        relay_log::compromiso::PLAZO_SECS,
     )
     .unwrap();
     // m::hog already owed: its notice must not repeat.
@@ -198,6 +199,7 @@ fn tests_avisar_sends_once_per_test_and_closes_stale() {
         "gate-cola",
         "2026-12-10T10:00:00Z",
         Some("gate-test:demo:m::hog"),
+        relay_log::compromiso::PLAZO_SECS,
     )
     .unwrap();
     drop(base);

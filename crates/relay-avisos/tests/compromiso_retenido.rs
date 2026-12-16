@@ -75,8 +75,16 @@ fn recibo(
 
 fn abrir_ticket(inbox: &std::path::Path) {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::compromiso::abrir(&base, "PM-x", "M-9", "lanzador", ABIERTA, Some("ticket:T"))
-        .expect("open");
+    relay_log::compromiso::abrir(
+        &base,
+        "PM-x",
+        "M-9",
+        "lanzador",
+        ABIERTA,
+        Some("ticket:T"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
 }
 
 fn pasa(inbox: &std::path::Path, tecnica: &Tecnica, t: i64) -> relay_avisos::drenar::Reporte {
@@ -134,8 +142,8 @@ fn un_compromiso_retenido_no_escala_aunque_pasen_cuatro_plazos() {
     let t0 = epoch_of(ABIERTA).expect("epoch");
 
     // The launch is progress; the pass after it stamps the retention fact.
-    pasa(inbox, &tecnica, t0 + 60);
-    pasa(inbox, &tecnica, t0 + 120);
+    pasa(inbox, &tecnica, t0 + PLAZO_SECS);
+    pasa(inbox, &tecnica, t0 + 3 * PLAZO_SECS);
     let e = abierto(inbox);
     assert_eq!(
         relay_avisos::siguiente::hechos_de(&e).retenido.as_deref(),
@@ -183,7 +191,7 @@ fn sin_retenido_el_mismo_caso_escala_igual_que_hoy() {
     recibo(inbox, "T--PM-x--1", "T", "lanzado", None, 1);
     let t0 = epoch_of(ABIERTA).expect("epoch");
 
-    pasa(inbox, &tecnica, t0 + 60);
+    pasa(inbox, &tecnica, t0 + PLAZO_SECS);
     let e = abierto(inbox);
     assert!(relay_avisos::siguiente::hechos_de(&e).retenido.is_none());
     let quieto = epoch_of(e.quieto_desde()).expect("epoch");
@@ -222,12 +230,12 @@ fn soltar_reinicia_el_plazo_desde_el_soltar() {
     );
     let t0 = epoch_of(ABIERTA).expect("epoch");
 
-    pasa(inbox, &tecnica, t0 + 60);
-    pasa(inbox, &tecnica, t0 + 120);
+    pasa(inbox, &tecnica, t0 + PLAZO_SECS);
+    pasa(inbox, &tecnica, t0 + 3 * PLAZO_SECS);
     assert!(textos(inbox, "PM-x").is_empty());
 
     // `soltar`: the receipt loses `retenido` with no status change.
-    let suelto = t0 + 3600;
+    let suelto = t0 + 6 * PLAZO_SECS;
     recibo(inbox, "T--PM-x--1", "T", "lanzado", None, 2);
     let reporte = pasa(inbox, &tecnica, suelto);
     assert!(

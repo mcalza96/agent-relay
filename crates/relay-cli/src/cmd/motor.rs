@@ -76,7 +76,7 @@ fn cada_s(args: &[String]) -> u64 {
         }
         i += 1;
     }
-    60
+    600
 }
 
 /// Usage of the command, printed by `--help`/`-h` (stdout, exit 0) and
@@ -524,6 +524,13 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             let fin = std::time::Instant::now() + std::time::Duration::from_secs(cada);
             while std::time::Instant::now() < fin {
                 tokio::time::sleep(SONDEO).await;
+                // MOTOR-TIEMPO-DATOS: the next wake-up is `min(vence_ts)`.
+                // `drenar` leaves no open row with `vence_ts` in the past, so
+                // a due row wakes the pass once and then moves on.
+                let ahora_s = relay_core::entorno::epoch_now() as i64;
+                if cursores.vencido(casa, ahora_s).is_some() {
+                    break;
+                }
                 let novedades = cursores.novedades(casa);
                 if !novedades.is_empty() {
                     pasada_acotada(casa, &exe, &mut memoria, &novedades);

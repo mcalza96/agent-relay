@@ -203,8 +203,16 @@ pub fn registrar(
         }
     }
     if abre {
-        relay_log::compromiso::abrir(&base, to, &result.id, req.sender, req.when, objeto)
-            .map_err(|e| e.to_string())?;
+        relay_log::compromiso::abrir(
+            &base,
+            to,
+            &result.id,
+            req.sender,
+            req.when,
+            objeto,
+            relay_log::compromiso::PLAZO_SECS,
+        )
+        .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -221,15 +229,29 @@ fn responder_grupo(
     id: &str,
 ) -> Result<(), String> {
     let cierre = format!("respuesta {} en {to}", result.id);
-    relay_log::compromiso::responder(base, req.sender, id, &cierre, req.when)
-        .map_err(|e| e.to_string())?;
+    relay_log::compromiso::responder(
+        base,
+        req.sender,
+        id,
+        &cierre,
+        req.when,
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .map_err(|e| e.to_string())?;
     for (b, i) in grupo_copia_de(inbox, req.sender, id) {
         if b.as_str() == req.sender && i.as_str() == id {
             continue;
         }
         let cierre_grupo = format!("respuesta {} en {to} (grupo {id})", result.id);
-        relay_log::compromiso::responder(base, &b, &i, &cierre_grupo, req.when)
-            .map_err(|e| e.to_string())?;
+        relay_log::compromiso::responder(
+            base,
+            &b,
+            &i,
+            &cierre_grupo,
+            req.when,
+            relay_log::compromiso::PLAZO_SECS,
+        )
+        .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -258,8 +280,15 @@ pub fn cerrar_para_terminado(
         return Ok(None);
     }
     let cierre = format!("solicitante terminado: --re {re} sin entrega a {to}");
-    relay_log::compromiso::responder(&base, sender, re, &cierre, cuando)
-        .map_err(|e| e.to_string())?;
+    relay_log::compromiso::responder(
+        &base,
+        sender,
+        re,
+        &cierre,
+        cuando,
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .map_err(|e| e.to_string())?;
     Ok(Some(format!(
         "{re}: obligación cerrada (solicitante terminado, sin entrega a {to})"
     )))
@@ -274,7 +303,16 @@ mod pruebas {
     fn mundo(de: &str, id: &str) -> tempfile::TempDir {
         let tmp = tempfile::tempdir().expect("tempdir");
         let base = relay_log::conectar(&relay_log::ruta_db(tmp.path())).expect("db connects");
-        relay_log::compromiso::abrir(&base, "PM-x", id, de, CUANDO, None).expect("open");
+        relay_log::compromiso::abrir(
+            &base,
+            "PM-x",
+            id,
+            de,
+            CUANDO,
+            None,
+            relay_log::compromiso::PLAZO_SECS,
+        )
+        .expect("open");
         tmp
     }
 
@@ -381,6 +419,7 @@ mod pruebas {
             "gate-cola",
             CUANDO,
             Some("gate-test:demo:m::wobbly"),
+            relay_log::compromiso::PLAZO_SECS,
         )
         .expect("open");
         let (req, e) = respuesta_a("M-9");
