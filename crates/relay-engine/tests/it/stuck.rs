@@ -75,7 +75,7 @@ impl Mundo for Fake {
     fn trabajo_en_disco(&self, _entry: &Value, _receipt: &Value) -> bool {
         self.work
     }
-    fn actividad_reciente(&self, _entry: &Value, _receipt: &Value) -> bool {
+    fn recent_activity(&self, _entry: &Value, _receipt: &Value) -> bool {
         self.actividad
     }
     fn tope_detenido_s(&self, _project: &str) -> f64 {
@@ -260,7 +260,7 @@ fn old_queued_receipt_with_a_live_queue_file_keeps_its_receipt() {
             queue_held: true,
             gate_live: false,
             gate_verdict: None,
-            actividad_reciente: false,
+            recent_activity: false,
             started: Some(NOW - age),
             now: NOW,
         };
@@ -405,7 +405,7 @@ fn old_en_gate_receipt_with_a_green_verdict_and_no_live_row_keeps_its_receipt() 
         queue_held: false,
         gate_live: false,
         gate_verdict: verdict,
-        actividad_reciente: false,
+        recent_activity: false,
         started: Some(NOW - age),
         now: NOW,
     };
@@ -623,7 +623,7 @@ fn live_dev_fresh_receipt_or_live_gate_keep_theirs() {
         queue_held: false,
         gate_live: true,
         gate_verdict: None,
-        actividad_reciente: false,
+        recent_activity: false,
         started: Some(NOW - age),
         now: NOW,
     };
@@ -992,7 +992,7 @@ fn dead_lanzado_with_a_queued_or_green_gate_keeps_its_receipt() {
         queue_held: false,
         gate_live,
         gate_verdict: verdict,
-        actividad_reciente: false,
+        recent_activity: false,
         started: Some(NOW - age),
         now: NOW,
     };
@@ -1019,7 +1019,7 @@ fn a_lanzado_with_recent_signs_of_life_never_goes_caido() {
         queue_held: false,
         gate_live: false,
         gate_verdict: None,
-        actividad_reciente: actividad,
+        recent_activity: actividad,
         started: Some(NOW - age),
         now: NOW,
     };

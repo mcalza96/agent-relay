@@ -113,7 +113,7 @@ pub struct Paso {
 /// — and a missing or unreadable receipt — passes through, failing open
 /// exactly as today.
 #[must_use]
-pub fn recibo_final(fila: &Entrada) -> Option<String> {
+pub fn final_receipt(fila: &Entrada) -> Option<String> {
     if fila.tipo != "entrega" {
         return None;
     }
@@ -155,7 +155,7 @@ pub fn paso(
         cupo.entregas_primero,
         yo,
     )? {
-        if let Some(motivo) = recibo_final(&fila) {
+        if let Some(motivo) = final_receipt(&fila) {
             let inicio_ts = fila
                 .resto
                 .get("inicio_ts")

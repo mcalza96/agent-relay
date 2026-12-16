@@ -332,7 +332,7 @@ pub fn unpushed_unintegrated(git: &dyn Git, project: &Path, branch: &str, base: 
 /// answered-but-unreadable repo reads as recent (fail open: a broken probe
 /// never buries a live dev, like `unpushed_unintegrated`).
 #[must_use]
-pub fn commit_reciente(
+pub fn recent_commit(
     git: &dyn Git,
     project: &Path,
     branch: &str,
@@ -372,7 +372,7 @@ pub fn commit_reciente(
 /// scan, like the target-dir guard below: a missed process only fails to
 /// add this protection, it never sweeps anything by itself.
 #[must_use]
-pub fn entrega_en_curso(id: &str) -> bool {
+pub fn delivery_in_flight(id: &str) -> bool {
     if id.is_empty() {
         return false;
     }
@@ -404,7 +404,7 @@ pub fn entrega_en_curso(id: &str) -> bool {
 /// clock above, so a dev compiling or testing counts as active. A missing
 /// worktree holds no activity.
 #[must_use]
-pub fn modificado_reciente(dir: &Path, ventana_s: f64, ahora: f64) -> bool {
+pub fn recently_modified(dir: &Path, ventana_s: f64, ahora: f64) -> bool {
     if !dir.is_dir() {
         return false;
     }
@@ -1744,15 +1744,15 @@ pub fn request_of_worktree(dir: &Path) -> Option<String> {
 }
 
 #[cfg(test)]
-mod pruebas_senales {
+mod signal_probes {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use super::{commit_reciente, modificado_reciente};
+    use super::{recent_commit, recently_modified};
     use relay_git::arbol::FalsoGit;
     use std::path::Path;
 
     /// VIGIA-SIN-FALSO-CAIDO: locks on the probes the sweep trusts. The
-    /// rule-level tests double `actividad_reciente` away, so a regression
+    /// rule-level tests double `recent_activity` away, so a regression
     /// making a probe always-false would bury live devs again uncaught —
     /// these pin the probe itself.
     fn git_con(ts: &str) -> FalsoGit {
@@ -1762,12 +1762,12 @@ mod pruebas_senales {
     }
 
     #[test]
-    fn commit_reciente_reads_the_window() {
+    fn recent_commit_reads_the_window() {
         let ahora = 1_700_000_000.0;
         let project = Path::new("/nonexistent-project");
         let dir = Path::new("/nonexistent-dir");
         // A commit a minute ago is a sign of life.
-        assert!(commit_reciente(
+        assert!(recent_commit(
             &git_con("1699999940"),
             project,
             "dev",
@@ -1776,7 +1776,7 @@ mod pruebas_senales {
             ahora
         ));
         // A commit two hours ago is not.
-        assert!(!commit_reciente(
+        assert!(!recent_commit(
             &git_con("1699992800"),
             project,
             "dev",
@@ -1787,37 +1787,37 @@ mod pruebas_senales {
     }
 
     #[test]
-    fn commit_reciente_fails_open() {
+    fn recent_commit_fails_open() {
         let ahora = 1_700_000_000.0;
         let project = Path::new("/nonexistent-project");
         let dir = Path::new("/nonexistent-dir");
         // An unknown revision is no evidence: with nothing else answering,
         // there is no sign of life.
         let rota = FalsoGit::default().con("rev-parse --verify dev", Err("no repo"));
-        assert!(!commit_reciente(&rota, project, "dev", dir, 1_800.0, ahora));
+        assert!(!recent_commit(&rota, project, "dev", dir, 1_800.0, ahora));
         // An answered-but-unreadable repo reads as recent: a broken probe
         // never buries a live dev.
         let ilegible = FalsoGit::default()
             .con("rev-parse --verify dev", Ok("abc"))
             .con("log -1 --format=%ct dev", Ok("not-a-time"));
-        assert!(commit_reciente(
+        assert!(recent_commit(
             &ilegible, project, "dev", dir, 1_800.0, ahora
         ));
         let sin_log = FalsoGit::default()
             .con("rev-parse --verify dev", Ok("abc"))
             .con("log -1 --format=%ct dev", Err("broken"));
-        assert!(commit_reciente(
+        assert!(recent_commit(
             &sin_log, project, "dev", dir, 1_800.0, ahora
         ));
     }
 
     #[test]
-    fn modificado_reciente_reads_the_mtime() {
+    fn recently_modified_reads_the_mtime() {
         let temporal = tempfile::tempdir().unwrap();
         let dir = temporal.path();
         // Just-written work counts as activity.
         let ahora = relay_core::entorno::epoch_now();
-        assert!(modificado_reciente(dir, 1_800.0, ahora));
+        assert!(recently_modified(dir, 1_800.0, ahora));
         // A worktree untouched for an hour is quiet.
         let viejo = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
         std::fs::File::open(dir)
@@ -1825,9 +1825,9 @@ mod pruebas_senales {
             .set_modified(viejo)
             .unwrap();
         let ahora = relay_core::entorno::epoch_now();
-        assert!(!modificado_reciente(dir, 1_800.0, ahora));
+        assert!(!recently_modified(dir, 1_800.0, ahora));
         // A missing worktree holds no activity.
-        assert!(!modificado_reciente(
+        assert!(!recently_modified(
             Path::new("/nonexistent-wt"),
             1_800.0,
             ahora

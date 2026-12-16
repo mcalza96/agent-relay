@@ -100,7 +100,7 @@ impl Stuck<'_> {
                 gate_verdict: verdict,
                 // VIGIA-SIN-FALSO-CAIDO: signs of life are probed below,
                 // only when the sweep would otherwise take the receipt.
-                actividad_reciente: false,
+                recent_activity: false,
                 started: Some(inicio),
                 now: ahora,
             },
@@ -111,7 +111,7 @@ impl Stuck<'_> {
         // writes): the watcher cuts without warning and the session
         // record goes stale mid-delivery. The probe runs here, once per
         // would-be sweep — never as a per-tick walk over every dev.
-        if nombre == "lanzado" && !vivo && self.mundo.borrow().actividad_reciente(entry, datos) {
+        if nombre == "lanzado" && !vivo && self.mundo.borrow().recent_activity(entry, datos) {
             None
         } else {
             Some((nombre.to_string(), decision))

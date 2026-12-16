@@ -43,7 +43,7 @@ pub const DEAD_DEV_GRACE_S: f64 = 600.0;
 /// when its harness session already reads dead (the watcher cuts without
 /// warning). Covers a full deliver cycle after the session record goes
 /// stale, without pinning a truly abandoned dev forever.
-pub const ACTIVIDAD_RECIENTE_S: f64 = 1_800.0;
+pub const RECENT_ACTIVITY_S: f64 = 1_800.0;
 
 /// Mark on a `lanzado` receipt whose dead dev left work on disk: its one
 /// `[encargo]` to the PM already went out (DEV-MUERTO-PRONTO), so later
@@ -196,7 +196,7 @@ pub struct Input<'a> {
     /// `entregar` process for the pedido, or recent worktree activity. A
     /// dev showing these is working with a stale session record, never a
     /// dead dev: the sweep keeps its receipt however old.
-    pub actividad_reciente: bool,
+    pub recent_activity: bool,
     /// Now, in epoch seconds.
     pub now: f64,
 }
@@ -230,7 +230,7 @@ pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
     // VIGIA-SIN-FALSO-CAIDO: a `lanzado` showing recent signs of life is a
     // dev with a stale harness session, not a dead one. The watcher's cut
     // lands while the dev commits or runs `entregar`; the receipt stays.
-    if name == "lanzado" && input.actividad_reciente {
+    if name == "lanzado" && input.recent_activity {
         return None;
     }
     let sin_dev = name == "lanzado" && !input.session_alive;

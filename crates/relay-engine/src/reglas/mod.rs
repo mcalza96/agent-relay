@@ -95,7 +95,7 @@ pub trait Mundo {
     /// sweep as a dead dev. Default: no signs (doubles decide; the
     /// production world probes git, the process table and the worktree
     /// through `recursos`).
-    fn actividad_reciente(&self, entry: &Value, datos: &Value) -> bool {
+    fn recent_activity(&self, entry: &Value, datos: &Value) -> bool {
         let _ = (entry, datos);
         false
     }

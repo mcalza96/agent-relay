@@ -495,7 +495,7 @@ impl Mundo for MundoReal<'_> {
         commits || dirty
     }
 
-    fn actividad_reciente(&self, entry: &Value, datos: &Value) -> bool {
+    fn recent_activity(&self, entry: &Value, datos: &Value) -> bool {
         // VIGIA-SIN-FALSO-CAIDO: the harness session may read dead while
         // the dev is alive (the watcher cuts without warning): a fresh
         // commit on its branch, a live `entregar` process for the pedido,
@@ -508,25 +508,25 @@ impl Mundo for MundoReal<'_> {
                 .unwrap_or("")
         };
         let id = campo("id");
-        if !id.is_empty() && crate::recursos::entrega_en_curso(id) {
+        if !id.is_empty() && crate::recursos::delivery_in_flight(id) {
             return true;
         }
         let (project, branch, dir) = (campo("project"), campo("branch"), campo("directory"));
         let ahora = relay_core::entorno::epoch_now();
-        if crate::recursos::commit_reciente(
+        if crate::recursos::recent_commit(
             &GitCli,
             Path::new(project),
             branch,
             Path::new(dir),
-            crate::stuck::ACTIVIDAD_RECIENTE_S,
+            crate::stuck::RECENT_ACTIVITY_S,
             ahora,
         ) {
             return true;
         }
         !dir.is_empty()
-            && crate::recursos::modificado_reciente(
+            && crate::recursos::recently_modified(
                 Path::new(dir),
-                crate::stuck::ACTIVIDAD_RECIENTE_S,
+                crate::stuck::RECENT_ACTIVITY_S,
                 ahora,
             )
     }
