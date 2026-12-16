@@ -337,16 +337,31 @@ fn ultimo_head_entregado(base: &rusqlite::Connection, pedido: &str) -> Option<St
         .map(str::to_string)
 }
 
+/// Queue file under one gestion dir, through the shared layout primitives:
+/// [`relay_config::rutas::sesiones_de`] owns the `.sesiones` dir and
+/// [`relay_gate::cola_io::COLA`] owns the file name, so this reader names
+/// neither literal itself (arch_s9). A dir `sesiones_de` refuses (missing
+/// or flag-shaped) simply contributes no queue file.
+fn ruta_cola(gestion: &std::path::Path) -> Option<std::path::PathBuf> {
+    relay_config::rutas::sesiones_de(gestion)
+        .ok()
+        .map(|dir| dir.join(relay_gate::cola_io::COLA))
+}
+
 /// Live rows of the existing gate queue, oldest first. The queue file lives
 /// under the gestion: the inbox root's parent, or the root itself in tests
 /// and single-dir inboxes. Missing files read as empty; an existing file
 /// that cannot be read or parsed fails open (`None`).
 fn filas_gate(raiz: &std::path::Path) -> Option<Vec<serde_json::Value>> {
-    let mut candidatos = vec![raiz.join(".sesiones").join("gate-cola.jsonl")];
+    let mut candidatos: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(ruta) = ruta_cola(raiz) {
+        candidatos.push(ruta);
+    }
     if let Some(padre) = raiz.parent() {
-        let ruta = padre.join(".sesiones").join("gate-cola.jsonl");
-        if ruta != candidatos[0] {
-            candidatos.push(ruta);
+        if let Some(ruta) = ruta_cola(padre) {
+            if !candidatos.contains(&ruta) {
+                candidatos.push(ruta);
+            }
         }
     }
     let mut filas = Vec::new();

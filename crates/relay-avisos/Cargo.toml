@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 relay-config = { path = "../relay-config" }
 relay-core = { path = "../relay-core" }
+relay-gate = { path = "../relay-gate" }
 relay-harness = { path = "../relay-harness" }
 relay-notify = { path = "../relay-notify" }
 relay-log = { path = "../relay-log" }
