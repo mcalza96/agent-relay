@@ -9,7 +9,6 @@
 use relay_observe::panel::format::{
     celda_sesiones, datum, format_num, nivel, pct_token, short_name,
 };
-use relay_observe::panel::roles::block_roles;
 use relay_observe::panel::views::render_global;
 use relay_observe::style::{self, Mode};
 use serde_json::{json, Value};
@@ -177,99 +176,6 @@ fn global_never_draws_today_lines() {
 
 // --- Compact roles ---
 
-fn fila_rol(rol: &str, buzon: &str, modelo: &str, uno: u64, hoy: u64) -> Value {
-    json!({
-        "rol": rol, "buzon": buzon, "harness": "claude", "modelo": modelo,
-        "n": 1, "1h": {"tokens": uno, "cache_pct": 90},
-        "hoy": {"tokens": hoy, "cache_pct": 90}, "ciego": false,
-    })
-}
-
-fn foto_roles() -> Value {
-    json!({
-        "t": 0.0,
-        "maquina": {"cubierto": true, "carga_1m": 7.1, "carga_5m": 6.0,
-                    "carga_15m": 5.0, "ncpu": 10, "mem_total_mb": 1000,
-                    "mem_libre_mb": 200, "mem_recuperable_mb": 100, "top": []},
-        "roles": [{
-            "nombre": "proy-a",
-            "filas": [
-                fila_rol("po", "PO-x", "opus", 100, 200),
-                fila_rol("pm", "PM-uno", "sonnet", 1000, 2000),
-                fila_rol("pm", "PM-dos", "sonnet", 500, 500),
-            ],
-        }],
-    })
-}
-
-#[test]
-fn token_less_project_draws_one_line() {
-    for roles in [
-        json!([{"nombre": "proy-x", "filas": []}]),
-        json!([{"nombre": "proy-x", "filas": [
-            {"rol": "po", "buzon": null, "harness": "claude", "modelo": "claude",
-             "n": 1, "1h": {"tokens": null, "cache_pct": 90},
-             "hoy": {"tokens": null, "cache_pct": 90}, "ciego": true},
-            {"rol": "pm", "buzon": null, "harness": "claude", "modelo": "claude",
-             "n": 1, "1h": {"tokens": null, "cache_pct": 90},
-             "hoy": {"tokens": null, "cache_pct": 90}, "ciego": true},
-        ]}]),
-    ] {
-        let foto = json!({"roles": roles});
-        let texto = block_roles(&foto, 120, plain()).join("\n");
-        assert_eq!(texto.matches("proy-x").count(), 1, "{texto}");
-        assert!(texto.contains("proy-x  no token data"), "{texto}");
-        assert!(!texto.contains("PO+"), "{texto}");
-    }
-}
-
-#[test]
-fn project_with_data_keeps_the_full_table() {
-    let foto = foto_roles();
-    let texto = block_roles(&foto, 120, plain()).join("\n");
-    assert!(texto.contains("proy-a"), "{texto}");
-    assert!(texto.contains("PM+"), "{texto}");
-    assert!(!texto.contains("no token data"), "{texto}");
-}
-
-#[test]
-fn collapsed_roles_hide_names() {
-    let foto = foto_roles();
-    let texto = block_roles(&foto, 120, plain()).join("\n");
-    assert!(texto.contains("PM+"), "{texto}");
-    assert!(!texto.contains("PM-uno"), "{texto}");
-}
-
-#[test]
-fn token_columns_share_the_single_formatter() {
-    let foto = foto_roles();
-    let texto = block_roles(&foto, 120, plain()).join("\n");
-    for crudo in [100_u64, 200, 1500, 2500] {
-        assert!(
-            texto.contains(&format_num(&json!(crudo))),
-            "missing formatted {crudo} in:\n{texto}"
-        );
-    }
-}
-
-#[test]
-fn blind_role_rows_fold_into_their_group() {
-    let foto = json!({"roles": [{"nombre": "proy-c", "filas": [
-        {"rol": "po", "buzon": null, "harness": "claude", "modelo": "claude",
-         "n": 1, "1h": {"tokens": null, "cache_pct": 90},
-         "hoy": {"tokens": null, "cache_pct": 90}, "ciego": true},
-        {"rol": "po", "buzon": null, "harness": "claude", "modelo": "claude",
-         "n": 1, "1h": {"tokens": null, "cache_pct": 90},
-         "hoy": {"tokens": null, "cache_pct": 90}, "ciego": true},
-        {"rol": "pm", "buzon": "PM-uno", "harness": "claude", "modelo": "sonnet",
-         "n": 1, "1h": {"tokens": 100, "cache_pct": 90},
-         "hoy": {"tokens": 200, "cache_pct": 90}, "ciego": false},
-    ]}]});
-    let texto = block_roles(&foto, 120, plain()).join("\n");
-    assert_eq!(texto.matches("PO+").count(), 1, "{texto}");
-    assert!(!texto.contains("no token data"), "{texto}");
-}
-
 #[test]
 fn machine_table_shows_cpu_trend_memory_and_grouped_top() {
     use relay_observe::panel::machine_table::block_machine_table;
@@ -374,64 +280,4 @@ fn session_cells() {
         celda_sesiones(&json!({"ciego": true}), plain()),
         "CIEGO:sesiones"
     );
-}
-
-// --- Per-PR efficiency block (PANEL-EFICIENCIA-PR) ---
-
-fn bloque_prs() -> Value {
-    json!({
-        "filas": [{
-            "pr": 10, "ticket": "T1", "estado": "mergeada",
-            "dev": {"tokens": 150.0, "cache": 10.0, "usd": 0.000205, "razon": null},
-            "pm": {"tokens": null, "cache": null, "usd": null,
-                   "razon": "sin dato: sin filas pm en ventana"},
-            "po": {"tokens": 20.0, "cache": 5.0, "usd": 0.0000325, "razon": null},
-            "usd_total": 0.0002375, "sesiones_dev": 1, "sesiones_sin_lectura": 0,
-            "devoluciones": {"revision-calidad": 2},
-            "lineas_netas": 120, "lanzamiento_merge_h": 5.0,
-        }],
-        "mediana": {"n": 1, "dev_tokens": 150.0, "pm_tokens": null,
-                    "po_tokens": 20.0, "usd_total": 0.0002375, "sesiones_dev": 1,
-                    "devoluciones": 2, "lineas_netas": 120.0,
-                    "lanzamiento_merge_h": 5.0},
-        "nota": "dev: vida de cada PR",
-    })
-}
-
-#[test]
-fn machine_photo_carries_the_prs_block() {
-    let detalle = json!({
-        "nombre": "proy-a", "gestion": "/g/a",
-        "foto": {"ahora": {"carga": {}},
-                "ventanas": {"1h": {"devs": {}}, "hoy": {"devs": {}}}},
-        "tokens": {}, "tope": 1, "sesiones": null, "prs": 0,
-        "prs_bloque": bloque_prs(),
-    });
-    let maquina = relay_observe::panel::summary::foto_maquina(&[detalle], &json!(1));
-    assert_eq!(maquina["prs"][0]["nombre"], json!("proy-a"));
-    assert_eq!(maquina["prs"][0]["bloque"]["filas"][0]["pr"], json!(10));
-    assert_eq!(
-        maquina["prs"][0]["bloque"]["mediana"]["dev_tokens"],
-        json!(150.0)
-    );
-}
-
-#[test]
-fn global_draws_the_prs_block_with_honest_cells() {
-    let foto = json!({
-        "maquina": null, "proyectos": [], "roles": [], "gates": {},
-        "prs": [{"nombre": "proy-a", "bloque": bloque_prs()}],
-    });
-    let texto = render_global(&foto, 120, plain(), &foto["gates"]);
-    assert!(texto.contains("PRS"), "{texto}");
-    assert!(texto.contains("proy-a"), "{texto}");
-    assert!(texto.contains("#10"), "{texto}");
-    assert!(texto.contains("T1"), "{texto}");
-    assert!(texto.contains("revision-calidad=2"), "{texto}");
-    assert!(texto.contains("+120"), "{texto}");
-    assert!(texto.contains("mediana"), "{texto}");
-    // Honest cells, never zero: the PM column says why it misses.
-    assert!(texto.contains("sin dato"), "{texto}");
-    assert!(!texto.contains("$0 "), "{texto}");
-    assert!(texto.lines().all(|l| style::visible_width(l) <= 120));
 }

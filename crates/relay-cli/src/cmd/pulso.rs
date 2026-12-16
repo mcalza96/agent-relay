@@ -229,8 +229,10 @@ pub fn foto(gestion: &Path, nombre: &str) -> Foto {
 
     let mut veredictos: BTreeMap<String, String> = BTreeMap::new();
     if let Some(base) = referencia {
-        if let Ok(filas) = relay_log::consultas::gate_rows(base) {
-            for fila in filas.iter().rev().take(TOP_GATE).rev() {
+        // The newest TOP_GATE rows without their per-test list: SQLite
+        // windows them, so a redraw never parses the whole gate history.
+        if let Ok(filas) = relay_log::consultas::gate_rows_resumen(base, None, Some(TOP_GATE)) {
+            for fila in &filas {
                 let pedido = fila
                     .get("ticket")
                     .or_else(|| fila.get("id"))
