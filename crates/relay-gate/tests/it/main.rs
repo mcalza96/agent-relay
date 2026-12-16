@@ -22,7 +22,6 @@ mod firma_combina;
 mod full_repo;
 mod hash_paridad;
 mod junit;
-mod medicion_liviano;
 mod paso;
 mod python_runner;
 mod ranuras;
