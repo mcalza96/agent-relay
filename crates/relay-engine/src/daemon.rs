@@ -728,6 +728,8 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             reporte.acciones.push((id, accion));
         }
         ms_alarmas += marca_plazos.elapsed();
+        // Machine-load sample: one row per minute for `relay pulso`.
+        crate::carga_pase::muestrear(Path::new(&entrada.gestion), ahora);
     }
     // Paused projects (PODA-PAREJA point 4): no heartbeat, no rules and no
     // launch, but the prune of final receipts still runs — freeing disk is
