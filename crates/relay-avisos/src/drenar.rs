@@ -1,7 +1,8 @@
 //! One pass over the notice outbox and the open commitments.
 //!
 //! `pasar` delivers every pending `Avisar` row to its mailbox, then runs
-//! `pasar_compromisos`: commitments whose outcome happened close, the rest
+//! `pasar_compromisos`: expired commitments (`vence_ts` reached) are looked
+//! at: those whose outcome happened close, the rest
 //! record progress, and the quiet ones climb the ladder (holder, technical
 //! role, owner), once per quiet stretch. Writes go through `relay-notify`,
 //! whose idempotency keys turn a resend into a no-op: running the pass N
@@ -549,7 +550,13 @@ fn pasar_compromisos(
     // a PM ensures its `ticket:` commitment; an ended row closes the
     // board's row and a reassigned lane moves it.
     asegurar_tablero(base, cuando, ejecutor, reporte)?;
-    for e in relay_log::compromiso::abiertos(base)? {
+    // COMPROMISO-VENCE: time is data. Only the commitments whose `vence_ts`
+    // has passed (`CompromisoVencido`) are looked at; there is no walk over
+    // every open row on each pass.
+    for v in relay_log::compromiso::vencidos(base, ahora)? {
+        let Some(e) = relay_log::compromiso::obtener(base, &v.para, &v.id)? else {
+            continue;
+        };
         match relay_log::compromiso::movimiento(base, &e)? {
             Movimiento::Hecho(cierre) => {
                 relay_log::compromiso::cerrar(base, &e.para, &e.id, &cierre, cuando)?;

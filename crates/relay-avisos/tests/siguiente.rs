@@ -432,8 +432,8 @@ fn gate_encolado_quiets_the_ticket() {
     );
     let t0 = epoch_of(CUANDO).expect("epoch");
 
-    pasa_t(inbox, t0 + 60);
-    pasa_t(inbox, t0 + 120);
+    pasa_t(inbox, t0 + PLAZO_SECS);
+    pasa_t(inbox, t0 + 3 * PLAZO_SECS);
     let e = abierto_t(inbox);
     let quieto = epoch_of(e.quieto_desde()).expect("epoch");
 
@@ -458,7 +458,7 @@ fn gate_row_closed_green_escalates_as_today() {
     cola_gate(inbox, &[fila_gate("G-3926", "ok", "T", "T--PM-x--1", HEAD)]);
     let t0 = epoch_of(CUANDO).expect("epoch");
 
-    pasa_t(inbox, t0 + 60);
+    pasa_t(inbox, t0 + PLAZO_SECS);
     let e = abierto_t(inbox);
     let quieto = epoch_of(e.quieto_desde()).expect("epoch");
 
@@ -481,7 +481,7 @@ fn gate_row_closed_red_returns_to_today() {
     );
     let t0 = epoch_of(CUANDO).expect("epoch");
 
-    pasa_t(inbox, t0 + 60);
+    pasa_t(inbox, t0 + PLAZO_SECS);
     let e = abierto_t(inbox);
     let quieto = epoch_of(e.quieto_desde()).expect("epoch");
 
@@ -505,8 +505,8 @@ fn gate_live_states_quiet_the_ticket() {
         );
         let t0 = epoch_of(CUANDO).expect("epoch");
 
-        pasa_t(inbox, t0 + 60);
-        pasa_t(inbox, t0 + 120);
+        pasa_t(inbox, t0 + PLAZO_SECS);
+        pasa_t(inbox, t0 + 3 * PLAZO_SECS);
         let e = abierto_t(inbox);
         let quieto = epoch_of(e.quieto_desde()).expect("epoch");
 
@@ -535,8 +535,8 @@ fn gate_row_finished_restarts_the_quiet_clock() {
     );
     let t0 = epoch_of(CUANDO).expect("epoch");
 
-    pasa_t(inbox, t0 + 60);
-    pasa_t(inbox, t0 + 120);
+    pasa_t(inbox, t0 + PLAZO_SECS);
+    pasa_t(inbox, t0 + 3 * PLAZO_SECS);
     let e = abierto_t(inbox);
     let quieto = epoch_of(e.quieto_desde()).expect("epoch");
 
@@ -586,7 +586,7 @@ fn gate_row_other_head_does_not_silence() {
     );
     let t0 = epoch_of(CUANDO).expect("epoch");
 
-    pasa_t(inbox, t0 + 60);
+    pasa_t(inbox, t0 + PLAZO_SECS);
     let e = abierto_t(inbox);
     let quieto = epoch_of(e.quieto_desde()).expect("epoch");
 
@@ -614,7 +614,7 @@ fn gate_row_other_ticket_does_not_silence() {
     );
     let t0 = epoch_of(CUANDO).expect("epoch");
 
-    pasa_t(inbox, t0 + 60);
+    pasa_t(inbox, t0 + PLAZO_SECS);
     let e = abierto_t(inbox);
     let quieto = epoch_of(e.quieto_desde()).expect("epoch");
 

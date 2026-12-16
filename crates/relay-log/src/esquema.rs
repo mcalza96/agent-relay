@@ -313,6 +313,7 @@ CREATE TABLE IF NOT EXISTS compromiso(
   huella_n INTEGER NOT NULL DEFAULT 0,
   huella_ts TEXT,
   raiz TEXT,
+  vence_ts INTEGER,
   PRIMARY KEY(para, id)
 );
 CREATE TABLE IF NOT EXISTS recibos(

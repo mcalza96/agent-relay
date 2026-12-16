@@ -158,11 +158,14 @@ pub(crate) fn migrar(base: &Connection) -> Result<(), Error> {
         ("huella_n", "INTEGER NOT NULL DEFAULT 0"),
         ("huella_ts", "TEXT"),
         ("raiz", "TEXT"),
+        ("vence_ts", "INTEGER"),
     ] {
         if !cols.iter().any(|c| c == col) {
             base.execute_batch(&format!("ALTER TABLE compromiso ADD COLUMN {col} {tipo}"))?;
         }
     }
+    // MOTOR-TIEMPO-DATOS: existing open rows get their due instant now.
+    rellenar_vence(base)?;
     // DRENAR-MEMO-PASADA: the drain asks for the open rows of one object
     // once per commitment and pass; without these the table (every row
     // ever closed included) is swept each time. Partial: only open rows.
@@ -181,8 +184,76 @@ pub(crate) fn migrar(base: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+/// Seconds a commitment may stay quiet before it is due (the default
+/// term; the drain applies the configured one when it handles the row).
+pub const PLAZO_SECS: i64 = 30 * 60;
+
+/// Due instant (epoch seconds) of a row whose quiet clock restarted at `ts`.
+fn vence_de(ts: &str) -> Option<i64> {
+    relay_core::epoch_of(ts).map(|t| t + PLAZO_SECS)
+}
+
+/// Fill `vence_ts` on open rows that lack it, from their quiet clock.
+fn rellenar_vence(base: &Connection) -> Result<(), Error> {
+    let mut stmt = base.prepare(
+        "SELECT para, id, COALESCE(progreso_ts, abierta_ts) FROM compromiso
+          WHERE cerrada_ts IS NULL AND vence_ts IS NULL",
+    )?;
+    let filas = stmt
+        .query_map([], |f| {
+            Ok((f.get::<_, String>(0)?, f.get::<_, String>(1)?, f.get::<_, String>(2)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (para, id, quieto) in filas {
+        if let Some(v) = vence_de(&quieto) {
+            base.execute(
+                "UPDATE compromiso SET vence_ts = ?3 WHERE para = ?1 AND id = ?2",
+                params![para, id, v],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// A commitment whose quiet term ran out: the event the motor emits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompromisoVencido {
+    /// Who owes it.
+    pub para: String,
+    /// Its id.
+    pub id: String,
+}
+
+/// Earliest due instant among the open commitments (the motor's next wake).
+pub fn min_vence(base: &Connection) -> Result<Option<i64>, Error> {
+    Ok(base.query_row(
+        "SELECT MIN(vence_ts) FROM compromiso WHERE cerrada_ts IS NULL",
+        [],
+        |f| f.get::<_, Option<i64>>(0),
+    )?)
+}
+
+/// Open commitments due at `ahora` (epoch seconds), oldest due first.
+pub fn vencidos(base: &Connection, ahora: i64) -> Result<Vec<CompromisoVencido>, Error> {
+    let mut stmt = base.prepare(
+        "SELECT para, id FROM compromiso
+          WHERE cerrada_ts IS NULL AND vence_ts <= ?1 ORDER BY vence_ts, para, id",
+    )?;
+    let v = stmt
+        .query_map(params![ahora], |f| {
+            Ok(CompromisoVencido { para: f.get(0)?, id: f.get(1)? })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(v)
+}
+
 /// Partial indices over the open commitments (`cerrada_ts IS NULL`).
-const INDICES_ABIERTOS: [(&str, &str); 2] = [
+const INDICES_ABIERTOS: [(&str, &str); 3] = [
+    (
+        "idx_compromiso_abierto_vence",
+        "CREATE INDEX IF NOT EXISTS idx_compromiso_abierto_vence
+           ON compromiso(vence_ts) WHERE cerrada_ts IS NULL",
+    ),
     (
         "idx_compromiso_abierto_objeto",
         "CREATE INDEX IF NOT EXISTS idx_compromiso_abierto_objeto
@@ -248,9 +319,9 @@ pub fn abrir(
     }
     let head_fila = if objeto_fila.is_some() { head } else { None };
     base.execute(
-        "INSERT OR IGNORE INTO compromiso(para, id, de, abierta_ts, objeto, desde, head)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![para, id, de, ts, objeto_fila, desde, head_fila],
+        "INSERT OR IGNORE INTO compromiso(para, id, de, abierta_ts, objeto, desde, head, vence_ts)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![para, id, de, ts, objeto_fila, desde, head_fila, vence_de(ts)],
     )?;
     Ok(())
 }
@@ -331,8 +402,8 @@ pub fn responder(
     };
     if !remitente_lo_debe && por_resultado(&e.para, &e.de, e.objeto.as_deref()).is_some() {
         base.execute(
-            "UPDATE compromiso SET progreso_ts = ?3, empujes = 0, huella = NULL, huella_n = 0, huella_ts = NULL WHERE para = ?1 AND id = ?2",
-            params![quien, id, ts],
+            "UPDATE compromiso SET progreso_ts = ?3, vence_ts = ?4, empujes = 0, huella = NULL, huella_n = 0, huella_ts = NULL WHERE para = ?1 AND id = ?2",
+            params![quien, id, ts, vence_de(ts)],
         )?;
         return Ok(true);
     }
@@ -343,10 +414,10 @@ pub fn responder(
 /// quiet clock restarts at `ts`.
 pub fn avanzar(base: &Connection, e: &Encargo, evento: i64, ts: &str) -> Result<(), Error> {
     base.execute(
-        "UPDATE compromiso SET desde = ?3, progreso_ts = ?4, empujes = 0,
+        "UPDATE compromiso SET desde = ?3, progreso_ts = ?4, vence_ts = ?5, empujes = 0,
            huella = NULL, huella_n = 0, huella_ts = NULL
           WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
-        params![e.para, e.id, evento, ts],
+        params![e.para, e.id, evento, ts, vence_de(ts)],
     )?;
     Ok(())
 }
@@ -356,10 +427,10 @@ pub fn avanzar(base: &Connection, e: &Encargo, evento: i64, ts: &str) -> Result<
 /// survives passes until progress resets it ([`avanzar`], [`responder`]).
 pub fn empujar(base: &Connection, e: &Encargo, ts: &str) -> Result<(), Error> {
     base.execute(
-        "UPDATE compromiso SET empujes = empujes + 1, progreso_ts = ?3,
+        "UPDATE compromiso SET empujes = empujes + 1, progreso_ts = ?3, vence_ts = ?4,
            huella = NULL, huella_n = 0, huella_ts = NULL
           WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
-        params![e.para, e.id, ts],
+        params![e.para, e.id, ts, vence_de(ts)],
     )?;
     Ok(())
 }

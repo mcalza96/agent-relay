@@ -74,6 +74,25 @@ impl Cursores {
         }
     }
 
+    /// The earliest `vence_ts` at or before `ahora` among the projects
+    /// (MOTOR-TIEMPO-DATOS): the next wake-up is `min(vence_ts)`, so the
+    /// full pass runs when it arrives, not on a fixed clock. A database that
+    /// cannot be read counts as nothing due.
+    pub fn vencido(&mut self, casa: &Path, ahora: i64) -> Option<i64> {
+        let mut salida: Option<i64> = None;
+        for (gestion, _) in proyectos(casa) {
+            let Some(base) = abrir(&mut self.bases, &gestion) else {
+                continue;
+            };
+            if let Ok(Some(min)) = relay_log::compromiso::min_vence(base) {
+                if min <= ahora {
+                    salida = Some(salida.map_or(min, |m| m.min(min)));
+                }
+            }
+        }
+        salida
+    }
+
     /// Projects with order events past their cursor, advancing it. A
     /// gestion seen for the first time only sets its cursor; a database
     /// that cannot be read is skipped (the periodic pass still covers it).

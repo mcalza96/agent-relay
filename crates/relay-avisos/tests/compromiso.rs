@@ -1081,3 +1081,63 @@ fn an_ended_board_row_closes_every_commitment_on_its_ticket() {
     // A live row keeps the question on it open.
     assert!(relay_log::compromiso::abierto(&base, "claude", "M-3").expect("abierto"));
 }
+
+/// MOTOR-TIEMPO-DATOS: the term is data. A commitment whose stored
+/// `vence_ts` is still ahead is not read by the pass, however old it looks.
+#[test]
+fn a_commitment_not_yet_due_is_not_read_by_the_pass() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let tecnica = Tecnica::default();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::compromiso::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None).expect("open");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    base.execute("UPDATE compromiso SET vence_ts = ?1", [t0 + 100 * PLAZO_SECS])
+        .expect("push the due time");
+    assert!(relay_log::compromiso::vencidos(&base, t0 + 10 * PLAZO_SECS)
+        .expect("due")
+        .is_empty());
+    pasar(&base, inbox, t0 + 10 * PLAZO_SECS, &tecnica, &|_: &str| false).expect("pass");
+    assert!(textos(inbox, "PM-x").is_empty(), "read a commitment not due");
+}
+
+/// With a fake clock the push leaves exactly at the stored due time.
+#[test]
+fn the_push_leaves_exactly_at_the_due_time() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let tecnica = Tecnica::default();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::compromiso::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None).expect("open");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    let vence = t0 + PLAZO_SECS;
+    assert_eq!(relay_log::compromiso::min_vence(&base).expect("min"), Some(vence));
+    assert!(relay_log::compromiso::vencidos(&base, vence - 1)
+        .expect("due")
+        .is_empty());
+    let v = relay_log::compromiso::vencidos(&base, vence).expect("due");
+    assert_eq!((v[0].para.as_str(), v[0].id.as_str()), ("PM-x", "M-7"));
+    pasar(&base, inbox, vence - 1, &tecnica, &|_: &str| false).expect("pass");
+    assert!(textos(inbox, "PM-x").is_empty(), "pushed before it was due");
+    pasar(&base, inbox, vence, &tecnica, &|_: &str| false).expect("pass");
+    assert_eq!(textos(inbox, "PM-x").len(), 1, "no push at the due time");
+}
+
+/// The migration fills `vence_ts` for the open commitments of an old base.
+#[test]
+fn migration_fills_the_due_time_of_open_commitments() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::compromiso::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None).expect("open");
+    base.execute("UPDATE compromiso SET vence_ts = NULL", [])
+        .expect("simulate an old row");
+    assert_eq!(relay_log::compromiso::min_vence(&base).expect("min"), None);
+    drop(base);
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("reopen");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    assert_eq!(
+        relay_log::compromiso::min_vence(&base).expect("min"),
+        Some(t0 + PLAZO_SECS)
+    );
+}
