@@ -1031,6 +1031,34 @@ fn cola_marcada(n: usize) -> Vec<u8> {
     v
 }
 
+/// The writer's own names (`relay-harness::arrancar`), never a literal:
+/// `<id>.out` and its stderr `<id>.err`.
+fn logs(lanzar: &std::path::Path, id: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let out = relay_core::logs_dev::ruta_out(lanzar, id);
+    let err = relay_core::logs_dev::ruta_err(&out);
+    (out, err)
+}
+
+/// A discarded request keeps the tail of the stderr log the writer really
+/// creates. The old retention deleted `<id>.err` as legacy and truncated an
+/// empty `<id>.out.err`, so this fails on it as an assertion, not a panic.
+#[test]
+fn discarded_keeps_the_err_tail_of_the_name_the_writer_uses() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path().to_path_buf();
+    let lanzar = raiz.join(".lanzar");
+    valor(std::fs::create_dir_all(&lanzar));
+    let (out, err) = logs(&lanzar, "C-7");
+    escribir(&out, b"out");
+    escribir(&err, &cola_marcada(200 * 1024));
+    relay_log::retencion::retener_logs(&raiz, "C-7", "discarded");
+    assert!(!out.exists(), ".out must be gone");
+    assert!(err.exists(), "the err tail must survive a discard");
+    let cola = std::fs::read(&err).unwrap_or_default();
+    assert_eq!(cola.len(), relay_log::retencion::COLA_ERR_MAX as usize);
+    assert!(cola.ends_with(b"FINALTAG"), "the tail is the last bytes");
+}
+
 #[test]
 fn terminal_receipt_drops_dev_logs_and_keeps_err_tail_on_error() {
     let temporal = valor(tempdir());
@@ -1038,13 +1066,10 @@ fn terminal_receipt_drops_dev_logs_and_keeps_err_tail_on_error() {
     let lanzar = raiz.join(".lanzar");
     valor(std::fs::create_dir_all(&lanzar));
     let mut base = valor(conectar(&ruta_db(&raiz)));
-    // Discarded with a crashed session: `.out` goes, `.out.err` shrinks to 64 KB.
-    escribir(&lanzar.join(format!("{ID}.out")), &[b'o'; 4096]);
-    escribir(&lanzar.join(format!("{ID}.err")), b"err");
-    escribir(
-        &lanzar.join(format!("{ID}.out.err")),
-        &cola_marcada(200 * 1024),
-    );
+    // Discarded with a crashed session: `.out` goes, `.err` shrinks to 64 KB.
+    let (out, err) = logs(&lanzar, ID);
+    escribir(&out, &[b'o'; 4096]);
+    escribir(&err, &cola_marcada(200 * 1024));
     let id = valor(PedidoId::nuevo(ID));
     let ruta = lanzar.join(format!("{ID}.json.discarded"));
     let carga = json!({"id": ID, "status": "descartado", "por": "dev-test",
@@ -1058,29 +1083,27 @@ fn terminal_receipt_drops_dev_logs_and_keeps_err_tail_on_error() {
         "dev-test",
         "origen-retencion",
     ));
-    assert!(
-        !lanzar.join(format!("{ID}.out")).exists(),
-        ".out must be gone"
-    );
-    assert!(
-        !lanzar.join(format!("{ID}.err")).exists(),
-        ".err must be gone"
-    );
-    let cola = valor(std::fs::read(lanzar.join(format!("{ID}.out.err"))));
-    assert_eq!(cola.len(), 64 * 1024);
+    assert!(!out.exists(), ".out must be gone");
+    assert!(err.exists(), "the err tail must survive a discard");
+    let cola = std::fs::read(&err).unwrap_or_default();
+    assert_eq!(cola.len(), relay_log::retencion::COLA_ERR_MAX as usize);
     assert!(cola.ends_with(b"FINALTAG"), "the tail is the last bytes");
 
     // Closed (clean end): nothing of the logs stays.
-    escribir(&lanzar.join("B-9.out"), b"x");
-    escribir(&lanzar.join("B-9.out.err"), b"y");
+    let (out, err) = logs(&lanzar, "B-9");
+    escribir(&out, b"x");
+    escribir(&err, b"y");
     relay_log::retencion::retener_logs(&raiz, "B-9", "closed");
-    assert!(!lanzar.join("B-9.out").exists());
-    assert!(!lanzar.join("B-9.out.err").exists());
+    assert!(!out.exists());
+    assert!(!err.exists());
 
     // A live request keeps its logs.
-    escribir(&lanzar.join("V-1.out"), b"x");
+    let (out, err) = logs(&lanzar, "V-1");
+    escribir(&out, b"x");
+    escribir(&err, b"y");
     relay_log::retencion::retener_logs(&raiz, "V-1", "lanzado");
-    assert!(lanzar.join("V-1.out").exists());
+    assert!(out.exists());
+    assert!(err.exists());
 }
 
 #[test]
@@ -1095,26 +1118,27 @@ fn schema_migration_applies_retention_once_to_existing_terminals() {
             "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', '.json', '2026-12-05T00:00:00Z')",
             rusqlite::params![id, json!({"id": id, "status": estado}).to_string()],
         ));
-        escribir(&lanzar.join(format!("{id}.out")), b"salida");
-        escribir(
-            &lanzar.join(format!("{id}.out.err")),
-            &cola_marcada(100 * 1024),
-        );
+        let (out, err) = logs(&lanzar, id);
+        escribir(&out, b"salida");
+        escribir(&err, &cola_marcada(100 * 1024));
     }
     valor(base.pragma_update(None, "user_version", 8));
     drop(base);
     let _otra = valor(conectar(&ruta_db(&raiz)));
-    assert!(!lanzar.join("T-1.out").exists());
-    assert!(!lanzar.join("T-1.out.err").exists());
-    assert!(!lanzar.join("T-2.out").exists());
+    let (t1_out, t1_err) = logs(&lanzar, "T-1");
+    let (t2_out, t2_err) = logs(&lanzar, "T-2");
+    let (l1_out, _) = logs(&lanzar, "L-1");
+    assert!(!t1_out.exists());
+    assert!(!t1_err.exists());
+    assert!(!t2_out.exists());
     assert_eq!(
-        valor(std::fs::metadata(lanzar.join("T-2.out.err"))).len(),
-        64 * 1024
+        valor(std::fs::metadata(&t2_err)).len(),
+        relay_log::retencion::COLA_ERR_MAX
     );
-    assert!(lanzar.join("L-1.out").exists(), "live request untouched");
+    assert!(l1_out.exists(), "live request untouched");
     // Second connection: version is current, the migration does not run again.
-    escribir(&lanzar.join("T-1.out"), b"nuevo");
+    escribir(&t1_out, b"nuevo");
     drop(_otra);
     let _tercera = valor(conectar(&ruta_db(&raiz)));
-    assert!(lanzar.join("T-1.out").exists(), "migration runs only once");
+    assert!(t1_out.exists(), "migration runs only once");
 }

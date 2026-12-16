@@ -1,4 +1,4 @@
-//! Retention of dev session logs (`<id>.out` / `<id>.out.err`).
+//! Retention of dev session logs (`<id>.out` / `<id>.err`).
 //!
 //! When a request reaches a terminal state its session logs are no longer
 //! needed. They are deleted, except the last [`COLA_ERR_MAX`] bytes of the
@@ -13,6 +13,7 @@ use std::path::Path;
 
 use crate::consultas::{es_final, normalizar};
 use crate::Error;
+use relay_core::logs_dev;
 
 /// Bytes of the `.err` tail kept after an errored session.
 pub const COLA_ERR_MAX: u64 = 64 * 1024;
@@ -23,10 +24,9 @@ pub fn retener_logs(raiz: &Path, id: &str, status: &str) {
         return;
     }
     let dir = raiz.join(".lanzar");
-    let _ = fs::remove_file(dir.join(format!("{id}.out")));
-    let err = dir.join(format!("{id}.out.err"));
-    let legado = dir.join(format!("{id}.err"));
-    let _ = fs::remove_file(&legado);
+    let out = logs_dev::ruta_out(&dir, id);
+    let err = logs_dev::ruta_err(&out);
+    let _ = fs::remove_file(&out);
     if normalizar(status) == "discarded" {
         let _ = truncar_a_cola(&err);
     } else {

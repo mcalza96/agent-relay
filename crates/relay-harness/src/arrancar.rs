@@ -84,7 +84,7 @@ pub fn arrancar(
     let (programa, args) = cmd
         .split_first()
         .ok_or_else(|| falla("empty command".into()))?;
-    let err_ruta = salida.with_extension("err");
+    let err_ruta = relay_core::logs_dev::ruta_err(salida);
     let out = std::fs::File::create(salida).map_err(|e| falla(e.to_string()))?;
     let err = std::fs::File::create(&err_ruta).map_err(|e| falla(e.to_string()))?;
     let ruta = resolver(programa);
