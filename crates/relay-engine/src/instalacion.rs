@@ -121,6 +121,64 @@ pub fn plist_from_spec(spec: &ServiceSpec) -> String {
     )
 }
 
+/// Quotes one word of an `ExecStart=`/`Environment=` line for systemd:
+/// double quotes, with `\\`, `"` escaped and `%` doubled (specifiers).
+fn systemd_quote(word: &str) -> String {
+    let mut out = String::with_capacity(word.len() + 2);
+    out.push('"');
+    for c in word.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '%' => out.push_str("%%"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The systemd `--user` rendering of a spec: same label, command, env and
+/// log as launchd and the Task Scheduler. Restarts always (launchd's
+/// KeepAlive) and starts at login (`default.target`, launchd's RunAtLoad).
+#[must_use]
+pub fn systemd_unit_from_spec(spec: &ServiceSpec) -> String {
+    let exec: Vec<String> = spec.command.iter().map(|a| systemd_quote(a)).collect();
+    let env: String = spec
+        .env
+        .iter()
+        .map(|(k, v)| format!("Environment={}\n", systemd_quote(&format!("{k}={v}"))))
+        .collect();
+    let log = spec.log.as_ref().map_or_else(String::new, |l| {
+        let l = l.display();
+        format!("StandardOutput=append:{l}\nStandardError=append:{l}\n")
+    });
+    let label = &spec.label;
+    let exec = exec.join(" ");
+    format!(
+        "[Unit]\nDescription={label}\n\n[Service]\nExecStart={exec}\n{env}{log}Restart=always\n\n[Install]\nWantedBy=default.target\n"
+    )
+}
+
+/// The unit file name of `spec`: `relay-motor.service` for the motor.
+#[must_use]
+pub fn systemd_unit_name(spec: &ServiceSpec) -> String {
+    if spec.label == MOTOR_LABEL {
+        "relay-motor.service".to_string()
+    } else {
+        format!("{}.service", spec.label)
+    }
+}
+
+/// Where the user unit of `spec` lives: `~/.config/systemd/user/`.
+#[must_use]
+pub fn systemd_unit_path(home: &Path, spec: &ServiceSpec) -> PathBuf {
+    home.join(".config")
+        .join("systemd")
+        .join("user")
+        .join(systemd_unit_name(spec))
+}
+
 /// The single per-machine plist: every registered project is served by one
 /// daemon reading the same registry. Printing only; never writes.
 /// `self_hosted` carries `SCRUM_SELF_HOSTED` to the launcher the motor runs:
@@ -221,20 +279,24 @@ pub fn describe(action: &InstallAction) -> String {
     }
 }
 
-/// Installs `spec` as a service: launchd on unix (the plist, then
-/// `launchctl load -w`), a Task Scheduler task on Windows. The one
+/// Installs `spec` as a service: launchd on macOS (the plist, then
+/// `launchctl load -w`), a systemd `--user` unit on Linux, a Task Scheduler task on Windows. The one
 /// function both `relay motor install` and the legacy sweep go through;
 /// no other code names the platform's service machinery.
 pub fn install_service(spec: &ServiceSpec) -> Result<(), String> {
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
     {
-        install_service_unix(spec)
+        install_service_macos(spec)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        install_service_linux(spec)
     }
     #[cfg(windows)]
     {
         install_service_windows(spec)
     }
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = spec;
         Err("service install is not supported on this platform".to_string())
@@ -242,18 +304,22 @@ pub fn install_service(spec: &ServiceSpec) -> Result<(), String> {
 }
 
 /// Removes `spec`'s service: launchd unloads and forgets the plist on
-/// unix (an unload failure is best-effort, like the old legacy sweep),
+/// macOS, systemd disables and removes the unit on Linux (an unload failure is best-effort, like the old legacy sweep),
 /// Task Scheduler deletes the task on Windows.
 pub fn uninstall_service(spec: &ServiceSpec) -> Result<(), String> {
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
     {
-        uninstall_service_unix(spec)
+        uninstall_service_macos(spec)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        uninstall_service_linux(spec)
     }
     #[cfg(windows)]
     {
         uninstall_service_windows(spec)
     }
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = spec;
         Err("service uninstall is not supported on this platform".to_string())
@@ -261,18 +327,18 @@ pub fn uninstall_service(spec: &ServiceSpec) -> Result<(), String> {
 }
 
 /// The plist path of `spec` under `home`'s LaunchAgents.
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 fn plist_path(home: &Path, spec: &ServiceSpec) -> PathBuf {
     agents_dir(home).join(format!("{}.plist", spec.label))
 }
 
-#[cfg(unix)]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn servicio_home() -> Result<PathBuf, String> {
     relay_core::entorno::casa().ok_or_else(|| "no home directory".to_string())
 }
 
 /// The only `launchctl` in the workspace: load the freshly written plist.
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 fn launchctl(args: &[String]) -> Result<std::process::ExitStatus, String> {
     std::process::Command::new("launchctl")
         .args(args)
@@ -280,8 +346,8 @@ fn launchctl(args: &[String]) -> Result<std::process::ExitStatus, String> {
         .map_err(|e| format!("cannot run launchctl ({e})"))
 }
 
-#[cfg(unix)]
-fn install_service_unix(spec: &ServiceSpec) -> Result<(), String> {
+#[cfg(target_os = "macos")]
+fn install_service_macos(spec: &ServiceSpec) -> Result<(), String> {
     let home = servicio_home()?;
     let dest = plist_path(&home, spec);
     if let Some(padre) = dest.parent() {
@@ -301,8 +367,8 @@ fn install_service_unix(spec: &ServiceSpec) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(unix)]
-fn uninstall_service_unix(spec: &ServiceSpec) -> Result<(), String> {
+#[cfg(target_os = "macos")]
+fn uninstall_service_macos(spec: &ServiceSpec) -> Result<(), String> {
     let home = servicio_home()?;
     let dest = plist_path(&home, spec);
     // Best-effort: the job may not be loaded.
@@ -316,6 +382,51 @@ fn uninstall_service_unix(spec: &ServiceSpec) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("cannot remove {} ({e})", dest.display())),
     }
+}
+
+/// The only `systemctl` in the workspace.
+#[cfg(target_os = "linux")]
+fn systemctl(args: &[&str]) -> Result<std::process::ExitStatus, String> {
+    std::process::Command::new("systemctl")
+        .arg("--user")
+        .args(args)
+        .status()
+        .map_err(|e| format!("cannot run systemctl ({e})"))
+}
+
+#[cfg(target_os = "linux")]
+fn install_service_linux(spec: &ServiceSpec) -> Result<(), String> {
+    let home = servicio_home()?;
+    let dest = systemd_unit_path(&home, spec);
+    if let Some(padre) = dest.parent() {
+        std::fs::create_dir_all(padre)
+            .map_err(|e| format!("cannot create {} ({e})", padre.display()))?;
+    }
+    std::fs::write(&dest, systemd_unit_from_spec(spec))
+        .map_err(|e| format!("cannot write {} ({e})", dest.display()))?;
+    let nombre = systemd_unit_name(spec);
+    if !systemctl(&["daemon-reload"])?.success() {
+        return Err("systemctl --user daemon-reload failed".to_string());
+    }
+    if !systemctl(&["enable", "--now", &nombre])?.success() {
+        return Err(format!("systemctl --user enable --now {nombre} failed"));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn uninstall_service_linux(spec: &ServiceSpec) -> Result<(), String> {
+    let home = servicio_home()?;
+    let dest = systemd_unit_path(&home, spec);
+    // Best-effort: the unit may not be enabled.
+    let _ = systemctl(&["disable", "--now", &systemd_unit_name(spec)]);
+    match std::fs::remove_file(&dest) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("cannot remove {} ({e})", dest.display())),
+    }
+    let _ = systemctl(&["daemon-reload"]);
+    Ok(())
 }
 
 /// XML-escapes one text node for the task definition.
@@ -464,7 +575,51 @@ fn service_exists_windows(label: &str) -> bool {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::{task_xml, ServiceSpec};
+    use super::{motor_spec, systemd_unit_from_spec, systemd_unit_path, task_xml, ServiceSpec};
+
+    #[test]
+    fn systemd_unit_of_the_motor_is_golden() {
+        let spec = motor_spec(
+            "/opt/relay bin/relay",
+            "/home/po/.relay",
+            "/usr/bin:/bin",
+            "1",
+        );
+        let esperado = concat!(
+            "[Unit]\n",
+            "Description=cl.jitdata.relay.motor\n",
+            "\n",
+            "[Service]\n",
+            "ExecStart=\"/opt/relay bin/relay\" \"motor\"\n",
+            "Environment=\"AGENT_RELAY_DIR=/home/po/.relay\"\n",
+            "Environment=\"PATH=/usr/bin:/bin\"\n",
+            "Environment=\"SCRUM_SELF_HOSTED=1\"\n",
+            "StandardOutput=append:/home/po/.relay/motor.log\n",
+            "StandardError=append:/home/po/.relay/motor.log\n",
+            "Restart=always\n",
+            "\n",
+            "[Install]\n",
+            "WantedBy=default.target\n",
+        );
+        assert_eq!(systemd_unit_from_spec(&spec), esperado);
+        assert_eq!(
+            systemd_unit_path(std::path::Path::new("/home/po"), &spec),
+            std::path::PathBuf::from("/home/po/.config/systemd/user/relay-motor.service")
+        );
+    }
+
+    #[test]
+    fn systemd_unit_escapes_percent_and_quotes() {
+        let spec = ServiceSpec {
+            label: "x".to_string(),
+            command: vec!["a\"b".to_string(), "100%".to_string()],
+            env: Vec::new(),
+            log: None,
+        };
+        let unit = systemd_unit_from_spec(&spec);
+        assert!(unit.contains("ExecStart=\"a\\\"b\" \"100%%\"\n"), "{unit}");
+        assert!(!unit.contains("StandardOutput"), "{unit}");
+    }
 
     #[test]
     fn task_xml_pide_reinicio_tras_caida_y_logon() {
