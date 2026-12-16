@@ -101,8 +101,13 @@ pub fn apply_spawn_low_priority(cmd: &mut std::process::Command) {
 pub fn low_priority_argv(cmd: &[String]) -> Vec<String> {
     #[cfg(unix)]
     {
+        // `shell()` never fails on unix (`/bin/sh`); the fallback only keeps
+        // this argv builder infallible across the cfg shapes below.
+        let shell = crate::proceso::shell()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| "sh".to_string());
         let mut argv = vec![
-            "sh".to_string(),
+            shell,
             "-c".to_string(),
             format!("renice {DEV_NICENESS} -p $$ >/dev/null 2>&1; exec \"$@\""),
             "relay-dev".to_string(),
@@ -197,6 +202,15 @@ mod tests {
         assert!(machine_cores() >= 1);
     }
 
+    /// The `sh` the wrapper execs through: the single owner's answer.
+    #[cfg(unix)]
+    fn shell_name() -> String {
+        crate::proceso::shell()
+            .expect("unix shell")
+            .to_string_lossy()
+            .into_owned()
+    }
+
     /// Unix wraps the command so the child renices itself before execing:
     /// the original argv travels intact behind `"$@"`, so session watchers
     /// keep matching on it.
@@ -208,7 +222,7 @@ mod tests {
         assert_eq!(
             &argv[..4],
             [
-                "sh",
+                shell_name().as_str(),
                 "-c",
                 "renice 10 -p $$ >/dev/null 2>&1; exec \"$@\"",
                 "relay-dev"
@@ -235,7 +249,11 @@ mod tests {
         let argv = super::low_priority_argv(&cmd);
         assert_eq!(
             &argv[..3],
-            ["sh", "-c", "renice 10 -p $$ >/dev/null 2>&1; exec \"$@\""]
+            [
+                shell_name().as_str(),
+                "-c",
+                "renice 10 -p $$ >/dev/null 2>&1; exec \"$@\""
+            ]
         );
         assert_eq!(&argv[4..], cmd.as_slice());
     }
@@ -249,7 +267,11 @@ mod tests {
         let argv = super::low_priority_argv(&cmd);
         assert_eq!(
             &argv[..3],
-            ["sh", "-c", "renice 10 -p $$ >/dev/null 2>&1; exec \"$@\""]
+            [
+                shell_name().as_str(),
+                "-c",
+                "renice 10 -p $$ >/dev/null 2>&1; exec \"$@\""
+            ]
         );
         assert_eq!(&argv[4..], cmd.as_slice());
     }
@@ -269,7 +291,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn a_lowered_child_reads_back_at_niceness_ten() {
-        let mut hijo = std::process::Command::new("sh")
+        let mut hijo = std::process::Command::new(crate::proceso::shell().expect("unix shell"))
             .args(["-c", "sleep 30"])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
