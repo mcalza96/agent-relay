@@ -390,19 +390,22 @@ fn worker_sends() {
 }
 
 #[test]
-fn thousand_sends_four_processes() {
+fn concurrent_sends_four_processes() {
     let dir = tempdir("avisos-concurrencia-");
     let root = dir.path().to_string_lossy().to_string();
     // The four workers run at once: `.status()` in the loop ran them one
     // after the other, so the test never exercised concurrent senders and
-    // paid four serial runs (TESTS-LENTOS).
+    // paid four serial runs (TESTS-LENTOS). Fifty sends each keep the
+    // interleaving (every send takes the lock against three live peers)
+    // at a fifth of the cost: a send rereads the mailbox, so the cost of
+    // 4x250 grew with the square of the total (SUITE-MITAD).
     let workers: Vec<_> = (0..4)
         .map(|process| {
             Command::new(env::current_exe().expect("test binary"))
                 .args(["--exact", "worker_sends", "--nocapture"])
                 .env("RELAY_MAILBOX_WORKER_ROOT", &root)
                 .env("RELAY_MAILBOX_WORKER_PRE", format!("p{process}"))
-                .env("RELAY_MAILBOX_WORKER_N", "250")
+                .env("RELAY_MAILBOX_WORKER_N", "50")
                 .spawn()
                 .expect("worker")
         })
@@ -413,10 +416,10 @@ fn thousand_sends_four_processes() {
     }
     let mailbox = Mailbox::new(dir.path(), "PM-rust").expect("mailbox");
     let messages = mailbox.messages().expect("messages");
-    assert_eq!(messages.len(), 1000);
+    assert_eq!(messages.len(), 200);
     let numbers: Vec<i64> = messages.iter().filter_map(|m| number(&m.id)).collect();
-    assert_eq!(numbers.len(), 1000);
-    assert_eq!(numbers.iter().copied().collect::<HashSet<_>>().len(), 1000);
+    assert_eq!(numbers.len(), 200);
+    assert_eq!(numbers.iter().copied().collect::<HashSet<_>>().len(), 200);
     assert!(
         numbers.windows(2).all(|pair| pair[0] < pair[1]),
         "IDs not increasing"
