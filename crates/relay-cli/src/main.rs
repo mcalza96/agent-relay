@@ -11,8 +11,6 @@ mod alarma;
 mod ancla;
 #[path = "cmd/archivar.rs"]
 mod archivar;
-#[path = "cmd/archivar_cola.rs"]
-mod archivar_cola;
 #[path = "cmd/archivar_piernas.rs"]
 mod archivar_piernas;
 #[path = "cmd/archivar_tableros.rs"]
@@ -106,8 +104,6 @@ mod focus_escrituras;
 mod focus_revision;
 #[path = "cmd/fusionar_registro.rs"]
 mod fusionar_registro;
-#[path = "cmd/gate.rs"]
-mod gate;
 #[path = "cmd/gate_deliver.rs"]
 mod gate_deliver;
 #[path = "cmd/gate_ejecutar.rs"]
@@ -775,10 +771,6 @@ fn main() {
         }
         "gate" => {
             let args = remaining(&matches, subcommand);
-            // Python unittest runner as a gate phase.
-            if args.first().map(String::as_str) == Some("python-unittest") {
-                tiempos::salir(gate::python_unittest(&args[1..]));
-            }
             if args.first().map(String::as_str) == Some("deliver") {
                 tiempos::salir(gate_deliver::ejecutar(&args[1..], false));
             }
