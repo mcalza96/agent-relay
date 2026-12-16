@@ -1637,6 +1637,7 @@ dependencies = [
  "proptest",
  "relay-config",
  "relay-core",
+ "relay-gate",
  "relay-harness",
  "relay-log",
  "relay-notify",

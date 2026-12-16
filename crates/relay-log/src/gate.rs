@@ -93,6 +93,30 @@ pub fn rows_for(root: &Path) -> Vec<Value> {
     crate::consultas::gate_rows(&base).unwrap_or_default()
 }
 
+/// Every gate row under `root`, oldest first, without the bulky
+/// `pruebas`/`avisos`/`comando` keys (each `pruebas` runs to hundreds of
+/// KB): for readers that only decide on the verdict fields. An absent
+/// database reads as an empty book.
+#[must_use]
+pub fn rows_resumen_for(root: &Path) -> Vec<Value> {
+    let Some(base) = connection_for(root) else {
+        return Vec::new();
+    };
+    crate::consultas::gate_rows_resumen(&base, None, None).unwrap_or_default()
+}
+
+/// Summary gate rows under `root` after event id `tras` and at or after
+/// `desde` (ISO UTC text), oldest first, with their ids (see
+/// [`crate::consultas::gate_rows_resumen_tras`]); an absent database
+/// reads as an empty book.
+#[must_use]
+pub fn rows_resumen_tras(root: &Path, desde: &str, tras: i64) -> Vec<(i64, Value)> {
+    let Some(base) = connection_for(root) else {
+        return Vec::new();
+    };
+    crate::consultas::gate_rows_resumen_tras(&base, desde, tras).unwrap_or_default()
+}
+
 /// Gate rows of one mode under `root`, oldest first; an absent database
 /// reads as an empty book. `modo` is decided by the generated column.
 #[must_use]

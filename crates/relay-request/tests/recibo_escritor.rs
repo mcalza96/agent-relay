@@ -92,6 +92,18 @@ fn moving_back_to_open_only_from_the_allowed_sources() {
     );
 }
 
+/// VIGIA-SIN-FALSO-CAIDO: a delivery merges onto a `Caido` receipt — the
+/// gate's green verdict still records its delivery instead of relaunching.
+#[test]
+fn a_delivery_merges_onto_a_caido_receipt() {
+    let ok = aplicar(
+        "p",
+        json!({"status": "sin_entrega"}),
+        &cambio(Some("delivered"), json!({"commit": "c1"})),
+    );
+    assert_eq!(ok.map(|m| m["status"].clone()), Ok(json!("delivered")));
+}
+
 #[test]
 fn closing_needs_a_verified_retirement_or_no_merge() {
     let err = aplicar(

@@ -137,6 +137,24 @@ fn temporal(ruta: &str) -> bool {
         .any(|t| r.starts_with(t))
 }
 
+/// `(repo, gestion)` pairs registered on this machine: real, existing,
+/// deduplicated by gestion. The gate/dev retire of the disk relief walks
+/// these; [`gestiones`] is the gestion-only view the quota counts.
+#[must_use]
+pub fn proyectos() -> Vec<(PathBuf, PathBuf)> {
+    let casa = relay_core::entorno::agent_relay_dir();
+    let registro_real = relay_core::entorno::casa()
+        .is_some_and(|h| casa.as_deref().map(real) == Some(real(&h.join(".agent-relay"))));
+    let mut vistas: Vec<(PathBuf, PathBuf)> = proyectos_registrados(casa.as_deref())
+        .into_iter()
+        .filter(|(repo, g)| Path::new(g).is_dir() && !(registro_real && temporal(repo)))
+        .map(|(repo, g)| (real(Path::new(&repo)), real(Path::new(&g))))
+        .collect();
+    vistas.sort();
+    vistas.dedup();
+    vistas
+}
+
 /// `projects.gestiones`: real, existing, deduplicated.
 #[must_use]
 pub fn gestiones() -> Vec<PathBuf> {

@@ -390,19 +390,20 @@ fn worker_sends() {
 }
 
 #[test]
-fn thousand_sends_four_processes() {
+fn concurrent_sends_two_processes() {
     let dir = tempdir("avisos-concurrencia-");
     let root = dir.path().to_string_lossy().to_string();
-    // The four workers run at once: `.status()` in the loop ran them one
-    // after the other, so the test never exercised concurrent senders and
-    // paid four serial runs (TESTS-LENTOS).
-    let workers: Vec<_> = (0..4)
+    // The workers run at once: `.status()` in the loop ran them one after
+    // the other, so the test never exercised concurrent senders
+    // (TESTS-LENTOS). Two processes are enough for the cross-process race
+    // on the lock; more only add binary launches (BUZON-INCREMENTAL).
+    let workers: Vec<_> = (0..2)
         .map(|process| {
             Command::new(env::current_exe().expect("test binary"))
                 .args(["--exact", "worker_sends", "--nocapture"])
                 .env("RELAY_MAILBOX_WORKER_ROOT", &root)
                 .env("RELAY_MAILBOX_WORKER_PRE", format!("p{process}"))
-                .env("RELAY_MAILBOX_WORKER_N", "250")
+                .env("RELAY_MAILBOX_WORKER_N", "50")
                 .spawn()
                 .expect("worker")
         })
@@ -413,10 +414,10 @@ fn thousand_sends_four_processes() {
     }
     let mailbox = Mailbox::new(dir.path(), "PM-rust").expect("mailbox");
     let messages = mailbox.messages().expect("messages");
-    assert_eq!(messages.len(), 1000);
+    assert_eq!(messages.len(), 100);
     let numbers: Vec<i64> = messages.iter().filter_map(|m| number(&m.id)).collect();
-    assert_eq!(numbers.len(), 1000);
-    assert_eq!(numbers.iter().copied().collect::<HashSet<_>>().len(), 1000);
+    assert_eq!(numbers.len(), 100);
+    assert_eq!(numbers.iter().copied().collect::<HashSet<_>>().len(), 100);
     assert!(
         numbers.windows(2).all(|pair| pair[0] < pair[1]),
         "IDs not increasing"
@@ -558,4 +559,30 @@ fn rewrite_unread_suffix_keeps_the_row_unread() {
     assert_eq!(rows.len(), 1);
     assert!(rows[0].unread());
     assert_eq!(rows[0].text, "[aviso] a · [aviso] b {clase:x}");
+}
+
+/// BUZON-INCREMENTAL: a send appends its row to the view instead of
+/// regenerating it, and the appended view is byte-identical to the full
+/// regeneration, also across an ack (which still regenerates) and a
+/// deleted view (which the next send rebuilds whole).
+#[test]
+fn appended_view_matches_the_full_regeneration() {
+    let dir = tempdir("avisos-incremental-");
+    let mailbox = Mailbox::new(dir.path(), "PM-rust").expect("mailbox");
+    let regenerada =
+        |m: &Mailbox| relay_notify::format::render("PM-rust", &m.messages().expect("messages"));
+    let primero = send_message(&mailbox, "dev-A", "[aviso] uno", "T1");
+    send_message(&mailbox, "dev-B", "[aviso] dos | con pipe", "T2");
+    let vista = std::fs::read_to_string(mailbox.path()).expect("view");
+    assert_eq!(vista, regenerada(&mailbox));
+    mailbox.ack(&[primero], WHEN, "PM-rust").expect("ack");
+    send_message(&mailbox, "dev-A", "[aviso] tres", "T3");
+    let vista = std::fs::read_to_string(mailbox.path()).expect("view");
+    assert_eq!(vista, regenerada(&mailbox));
+    assert_eq!(vista.matches("| unread |").count(), 2, "{vista}");
+    std::fs::remove_file(mailbox.path()).expect("rm view");
+    send_message(&mailbox, "dev-A", "[aviso] cuatro", "T4");
+    let vista = std::fs::read_to_string(mailbox.path()).expect("view");
+    assert_eq!(vista, regenerada(&mailbox));
+    assert_eq!(mailbox.messages().expect("messages").len(), 4);
 }

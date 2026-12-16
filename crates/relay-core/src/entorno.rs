@@ -130,18 +130,39 @@ pub const SLOT_GATE: &str = "RELAY_SLOT_GATE";
 /// row, so the panel and the metrics show the gate time lost to slots.
 pub const SLOT_WAIT_PREFIX: &str = "relay: ranura pesada tras esperar ";
 
-/// The user's home: `HOME` when set and non-empty, else the account's home
-/// directory from the system user database.
+/// The user's home: `HOME`, then `USERPROFILE`, then
+/// `HOMEDRIVE`/`HOMEPATH` (the Windows spellings of the same place),
+/// else the account's home directory from the system user database.
+/// No `cfg`: every platform reads the same variables in the same order,
+/// so `~` and `$HOME` resolve to the same directory on Windows and Unix.
 ///
 /// A process started by launchd or another supervisor may run without
-/// `HOME`; joining onto an empty one silently yields a path relative to the
-/// working directory (the native launcher then found no harness adapter and
-/// blocked every launch). `None` only when neither source knows the user.
+/// any of them; joining onto an empty one silently yields a path
+/// relative to the working directory (the native launcher then found no
+/// harness adapter and blocked every launch). `None` only when no source
+/// knows the user.
 #[must_use]
 pub fn casa() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .filter(|h| !h.is_empty())
+                .map(std::path::PathBuf::from)
+        })
+        .or_else(|| {
+            let drive = std::env::var_os("HOMEDRIVE");
+            let path = std::env::var_os("HOMEPATH");
+            match (drive, path) {
+                (Some(drive), Some(path)) if !drive.is_empty() && !path.is_empty() => {
+                    let mut home = drive;
+                    home.push(path);
+                    Some(std::path::PathBuf::from(home))
+                }
+                _ => None,
+            }
+        })
         .or_else(std::env::home_dir)
         .filter(|h| !h.as_os_str().is_empty())
 }

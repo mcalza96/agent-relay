@@ -318,3 +318,22 @@ fn poda_sin_cambios_no_vuelve_a_git_antes_del_intervalo() {
     );
     assert!(f.dir.is_dir(), "el worktree sigue conservado");
 }
+
+/// MOTOR-MENOS-FORJA: a PR open in the pass's listing on its registered
+/// branch is neither closed nor merged; the pass answers from the listing
+/// and never asks the forge for `pulls/<n>` one by one.
+#[test]
+fn una_pr_abierta_en_el_listado_no_se_consulta_una_por_una() {
+    let tmp = tempfile::tempdir().unwrap();
+    let gh = ForjaContada::abiertas();
+    let vista = VistaReal::new(&gh).con_gestion(tmp.path());
+    let datos = json!({"id": ID, "pr": 11, "pr_repo": "o/a", "pr_branch": "otra",
+                       "project": "/p", "status": "delivered"});
+    assert_eq!(vista.pr_cerrada(&datos), None);
+    assert_eq!(vista.pr_mergeada(&datos), None);
+    assert_eq!(
+        gh.llamadas.get(),
+        1,
+        "only the open listing reaches the forge"
+    );
+}

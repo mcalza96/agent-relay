@@ -84,6 +84,9 @@ pub struct Tick<'a> {
     pub relay_procesos: usize,
     /// Storm alarm threshold (config `relay_procesos_alarma`).
     pub relay_umbral: usize,
+    /// Sleep assertion while work remains (`None` leaves it alone);
+    /// production passes the file hold of `casa`, tests a fake.
+    pub sleep_hold: Option<&'a mut dyn relay_core::wake::SleepHold>,
     /// Legacy pass (`relay barrido --pass`); `None` skips the step.
     pub legacy: Option<crate::legacy_pass::LegacyPass<'a>>,
     /// Receipts already in main; `None` skips the step.
@@ -125,31 +128,61 @@ fn anotar_log(casa: &Path, lineas: &[String]) {
     }
 }
 
-/// The prune of final receipts: terminal receipts whose
-/// worktree outlived their transition, plus the orphan sweep over the
-/// project's managed worktrees. Same guards both ways; every keep is
-/// reported with its reason.
-fn poda_finales(raiz: &Path, repo: &str, ahora: f64) -> Vec<String> {
+/// The prune of final receipts (the ticket's pass): terminal receipts
+/// whose worktree outlived their transition, plus the orphan sweep over
+/// the project's managed worktrees — one shared cap per pass. Same
+/// guards both ways; every keep is reported with its reason, and newly
+/// kept worktrees also notify their owning PM once.
+fn poda_finales(raiz: &Path, repo: &str, ahora: f64) -> crate::recursos::PruneOutcome {
     let puerto = crate::recursos::puerto_real(raiz);
-    let mut lineas = crate::recursos::reconcile_terminal_con_reloj(
-        raiz,
-        &relay_git::arbol::GitCli,
-        Some(&puerto),
-        ahora,
-    );
-    // A final receipt with a launch entry is judged by both passes; the
-    // identical line is reported once.
-    for linea in crate::recursos::sweep_orphans(
+    crate::recursos::prune_finals(
         raiz,
         Path::new(repo),
         &relay_git::arbol::GitCli,
         Some(&puerto),
-    ) {
-        if !lineas.contains(&linea) {
-            lineas.push(linea);
-        }
+        ahora,
+        crate::recursos::PRUNE_PASS_CAP,
+    )
+}
+
+/// Routes a prune outcome: lines to `motor.log`, kept-worktree notices to
+/// their owning PM.
+fn informar_poda(
+    salida: &crate::recursos::PruneOutcome,
+    raiz: &Path,
+    avisos: &mut dyn Avisar,
+    cuando: &str,
+    reporte: &mut ReporteTick,
+) -> Vec<String> {
+    for aviso in &salida.notices {
+        avisos.avisar(
+            raiz,
+            &aviso.pm,
+            &aviso.ticket,
+            Some("motor-poda"),
+            &aviso.text,
+            cuando,
+        );
+        reporte.alarmas += 1;
     }
-    lineas
+    salida.lines.clone()
+}
+
+/// Pending machine work while the sleep assertion holds
+/// (MAQUINA-DESPIERTA): a queued gate, a live dev, a launchable pedido or
+/// an open deadline lease in any project. Local reads only; an unreadable
+/// project reads as idle.
+fn trabajo_pendiente(validas: &[&relay_config::EntradaRegistro]) -> bool {
+    validas.iter().any(|entrada| {
+        let gestion = Path::new(&entrada.gestion);
+        let raiz = raiz_inbox(gestion);
+        !relay_gate::cola_io::leer(gestion)
+            .unwrap_or_default()
+            .is_empty()
+            || !arriendos_de(&entrada.gestion).is_empty()
+            || !crate::lanzador::elegir::cola_pendiente(&raiz).is_empty()
+            || !crate::lanzador::vivos::vivos_en(&raiz, &|_| None).is_empty()
+    })
 }
 
 /// Last heartbeat epoch, or 0 without one.
@@ -263,6 +296,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         avisos,
         relay_procesos,
         relay_umbral,
+        sleep_hold,
         legacy,
         mut reconciliar,
         mut motor,
@@ -285,6 +319,12 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         .into_iter()
         .filter(|entrada| Path::new(&entrada.repo).is_dir() && registro.pausada(&entrada.gestion))
         .collect();
+    // Sleep assertion while work remains (MAQUINA-DESPIERTA): held when a
+    // gate queues, a dev lives, a pedido awaits spawn or a lease is open;
+    // released on an idle machine.
+    if let Some(hold) = sleep_hold {
+        relay_core::wake::sync_hold(hold, trabajo_pendiente(&validas), std::process::id());
+    }
     // Build-cache cap (PODA-PAREJA): once per tick, machine-wide, LRU trim
     // over every registered project's caches. No cap declared, no trim.
     if let Some(max) = crate::lanzador::cupo_maquina::cache_cap_bytes(casa) {
@@ -346,7 +386,38 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         .and_then(|v| v.get("ts")?.as_f64())
         .unwrap_or(ahora);
     let mut plazos = Plazos::cargar(&casa.join(DIR_ESTADO).join("plazos.json"));
+    // Pre-register every watched lease so the sleep discounts below land
+    // on leases first seen after a restart: a fresh estado would otherwise
+    // drop the shift and the deadline would fire for hours nobody served.
+    {
+        let mut vistos = Vec::new();
+        for entrada in &validas {
+            vistos.extend(arriendos_de(&entrada.gestion));
+        }
+        plazos.registrar(vistos);
+    }
     plazos.descontar_reposo(ultimo, ahora, fuente);
+    // Wall-clock jump the sleep source missed (MAQUINA-DESPIERTA): a Mac
+    // that slept with no pmset trail still shifts open deadlines by the
+    // hidden span, so no expired alarm fires for hours nobody could serve.
+    {
+        let cubierto: f64 =
+            relay_core::reloj::recortar(&fuente.intervalos(ultimo, ahora), ultimo, ahora)
+                .iter()
+                .map(|(ini, fin)| fin - ini)
+                .sum();
+        if let Some(tramo) =
+            relay_core::wake::suspend_span(ultimo, ahora, cubierto, relay_core::wake::SLEEP_GAP_MIN)
+        {
+            plazos.shift(tramo);
+            anotar_log(
+                casa,
+                &[format!(
+                    "suspensión: el reloj saltó {tramo:.0} s entre ticks; plazos desplazados"
+                )],
+            );
+        }
+    }
     for entrada in &validas {
         let nombre = nombre_proyecto(&entrada.repo);
         reporte.proyectos.push(nombre.clone());
@@ -398,7 +469,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             let ruta = relay_log::ruta_db(&raiz);
             if ruta.is_file() {
                 if let Ok(base) = relay_log::conectar(&ruta) {
-                    let efectos = crate::efectos_motor::EfectosMotor { raiz: &raiz };
+                    let efectos = crate::efectos_motor::EfectosMotor::new(&raiz);
                     let terminado = |de: &str| crate::destinatario_envio::dev_terminado(&raiz, de);
                     let _ = relay_avisos::drenar::pasar(
                         &base,
@@ -419,8 +490,15 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                     // 3b. Terminal requests whose worktree outlived the
                     // transition effect (live session at the time) free it
                     // once the guards allow, and the orphan sweep retires
-                    // managed worktrees no receipt reaches any more.
-                    lineas.extend(poda_finales(&raiz, &entrada.repo, ahora));
+                    // managed worktrees no receipt reaches any more — one
+                    // shared cap per pass, keeps notified to their PM once.
+                    lineas.extend(informar_poda(
+                        &poda_finales(&raiz, &entrada.repo, ahora),
+                        &raiz,
+                        &mut *avisos,
+                        &cuando,
+                        &mut reporte,
+                    ));
                     // 3c. PR preview waits: poll the deploy status, tell the
                     // PO once the preview is ready (PREVIEW-LISTA-AVISA).
                     lineas.extend(crate::preview_espera::pasar(
@@ -538,7 +616,8 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     // exactly what a paused project needs from the motor.
     for entrada in &pausadas {
         let raiz = raiz_inbox(Path::new(&entrada.gestion));
-        let lineas = poda_finales(&raiz, &entrada.repo, ahora);
+        let salida = poda_finales(&raiz, &entrada.repo, ahora);
+        let lineas = informar_poda(&salida, &raiz, &mut *avisos, &cuando, &mut reporte);
         anotar_log(casa, &lineas);
     }
     let _ = plazos.guardar(&casa.join(DIR_ESTADO).join("plazos.json"));

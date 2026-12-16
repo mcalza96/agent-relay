@@ -82,6 +82,10 @@ impl Mundo {
     /// pushed. `session` is the launch entry's session (`""` = the dev is
     /// gone; a named `ses_…` session counts as alive, fail closed).
     fn nuevo(session: &str, integrado: bool) -> Result<Self, String> {
+        Self::nuevo_con(ID, session, integrado)
+    }
+
+    fn nuevo_con(id: &str, session: &str, integrado: bool) -> Result<Self, String> {
         let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
         let base = std::fs::canonicalize(tmp.path()).map_err(|e| e.to_string())?;
         let app = base.join("app");
@@ -100,8 +104,8 @@ impl Mundo {
         let remoto = base.join("origin.git");
         let remoto_s = remoto.to_string_lossy().to_string();
         std::fs::create_dir_all(&app).map_err(|e| e.to_string())?;
-        correr(&base, "git", &["init", "-q", "--bare", "origin.git"])?;
         for args in [
+            &["init", "-q", "--bare", "origin.git"][..],
             &["init", "-q", "-b", "main"][..],
             &["config", "user.email", "t@example.test"],
             &["config", "user.name", "T"],
@@ -111,58 +115,91 @@ impl Mundo {
             &["push", "-q", "origin", "main"],
             &["fetch", "-q", "origin"],
         ] {
-            correr(&app, "git", args)?;
+            if args[0] == "init" && args.contains(&"--bare") {
+                correr(&base, "git", args)?;
+            } else {
+                correr(&app, "git", args)?;
+            }
         }
-        let base_sha = correr(&app, "git", &["rev-parse", "HEAD"])?;
-        let dir = base.join(".scrum-worktrees").join("app").join(ID);
-        let rama = format!("dev/{ID}");
+        let m = Mundo {
+            _tmp: tmp,
+            base,
+            app,
+            gestion,
+            root,
+            dir: PathBuf::new(),
+            rama: String::new(),
+        };
+        let (dir, rama) = m.agregar(id, session, integrado)?;
+        Ok(Mundo { dir, rama, ..m })
+    }
+
+    /// One more delivered request in the same repo and gestion (its own
+    /// worktree, launch record and receipt). Returns its directory and
+    /// branch. Appends to the launch log, never rewrites it.
+    fn agregar(
+        &self,
+        id: &str,
+        session: &str,
+        integrado: bool,
+    ) -> Result<(PathBuf, String), String> {
+        correr(&self.app, "git", &["fetch", "-q", "origin"])?;
+        let base_sha = correr(&self.app, "git", &["rev-parse", "origin/main"])?;
+        let dir = self.base.join(".scrum-worktrees").join("app").join(id);
+        let rama = format!("dev/{id}");
         let dir_s = dir.to_string_lossy().to_string();
+        // From `origin/main`, not local `main`: an integrated push lands
+        // straight on the remote ref, so local `main` is stale afterwards
+        // and a second request branched from it would not fast-forward.
         correr(
-            &app,
+            &self.app,
             "git",
-            &["worktree", "add", "-q", "-b", &rama, &dir_s, "main"],
+            &["worktree", "add", "-q", "-b", &rama, &dir_s, "origin/main"],
         )?;
-        std::fs::write(dir.join("hecho.txt"), "x").map_err(|e| e.to_string())?;
+        // Per-request content: a later request branches from the integrated
+        // tip, which already holds an earlier `hecho.txt`, so identical
+        // content would leave nothing to commit.
+        std::fs::write(dir.join("hecho.txt"), id).map_err(|e| e.to_string())?;
         correr(&dir, "git", &["add", "hecho.txt"])?;
         correr(&dir, "git", &["commit", "-q", "-m", "entrega"])?;
         correr(&dir, "git", &["push", "-q", "origin", &rama])?;
         let tip = correr(&dir, "git", &["rev-parse", "HEAD"])?;
         if integrado {
             correr(
-                &app,
+                &self.app,
                 "git",
                 &["push", "-q", "origin", &format!("{tip}:refs/heads/main")],
             )?;
-            correr(&app, "git", &["fetch", "-q", "origin"])?;
+            correr(&self.app, "git", &["fetch", "-q", "origin"])?;
         }
         std::fs::create_dir_all(dir.join("target")).map_err(|e| e.to_string())?;
         std::fs::write(dir.join("target").join("blob.o"), b"output").map_err(|e| e.to_string())?;
-        let app_s = app.to_string_lossy().to_string();
-        let entry = json!({"id": ID, "project": app_s, "branch": rama, "base": base_sha,
-            "gestion": gestion.to_string_lossy(), "directory": dir_s, "session": session,
-            "ticket": "TK-1", "pm": "PM-a"});
-        let gitdir = app.join(".git").join("worktrees").join(ID);
+        let app_s = self.app.to_string_lossy().to_string();
+        let ticket = id.split("--").next().unwrap_or(id).to_string();
+        let entry = json!({"id": id, "project": app_s, "branch": rama, "base": base_sha,
+            "gestion": self.gestion.to_string_lossy(), "directory": dir_s, "session": session,
+            "ticket": ticket, "pm": "PM-a"});
+        let gitdir = self.app.join(".git").join("worktrees").join(id);
         std::fs::write(gitdir.join("scrum-dev.json"), entry.to_string())
             .map_err(|e| e.to_string())?;
-        std::fs::write(root.join(".lanzar").join("log"), format!("{entry}\n"))
-            .map_err(|e| e.to_string())?;
+        {
+            use std::io::Write;
+            let mut log = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.root.join(".lanzar").join("log"))
+                .map_err(|e| e.to_string())?;
+            writeln!(log, "{entry}").map_err(|e| e.to_string())?;
+        }
         let mut recibo = entry.clone();
         recibo["status"] = json!("delivered");
         recibo["commit"] = json!(tip);
         std::fs::write(
-            root.join(".lanzar").join(format!("{ID}.delivery")),
+            self.root.join(".lanzar").join(format!("{id}.delivery")),
             recibo.to_string(),
         )
         .map_err(|e| e.to_string())?;
-        Ok(Mundo {
-            _tmp: tmp,
-            base,
-            app,
-            gestion,
-            root,
-            dir,
-            rama,
-        })
+        Ok((dir, rama))
     }
 
     /// The receipt reaches `discarded` through the single writer
@@ -170,6 +207,12 @@ impl Mundo {
     /// carrying `motivo` and `causa`, which the live projection requires
     /// for the `Descartado` transition (fail-closed otherwise).
     fn descartar_por_escritor(&self) -> Result<Value, String> {
+        self.descartar_para(ID)
+    }
+
+    /// The receipt `id` reaches `discarded` through the single writer,
+    /// the way a repair or `descartar` writes it.
+    fn descartar_para(&self, id: &str) -> Result<Value, String> {
         let mut datos = serde_json::Map::new();
         datos.insert("motivo".into(), json!("poda-test: stale launch retired"));
         datos.insert("causa".into(), json!("poda-test: stale launch retired"));
@@ -178,18 +221,22 @@ impl Mundo {
             datos,
             ..Default::default()
         };
-        relay_request::recibo_escritor::actualizar(&self.root, ID, &cambio, "poda-test")
+        relay_request::recibo_escritor::actualizar(&self.root, id, &cambio, "poda-test")
     }
 
     fn rama_existe(&self) -> bool {
+        Self::rama_existe_en(&self.app, &self.rama)
+    }
+
+    fn rama_existe_para(&self, rama: &str) -> bool {
+        Self::rama_existe_en(&self.app, rama)
+    }
+
+    fn rama_existe_en(app: &Path, rama: &str) -> bool {
         correr(
-            &self.app,
+            app,
             "git",
-            &[
-                "rev-parse",
-                "--verify",
-                &format!("refs/heads/{}", self.rama),
-            ],
+            &["rev-parse", "--verify", &format!("refs/heads/{rama}")],
         )
         .is_ok()
     }
@@ -415,8 +462,15 @@ fn huerfano_sin_recibo_con_rama_en_main_es_barrido() -> Result<(), String> {
     let m = Mundo::nuevo("", true)?;
     sin_recibo(&m)?;
     assert!(m.dir.is_dir());
-    let lineas =
-        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
+    let lineas = relay_engine::recursos::sweep_orphans_con_tope(
+        &m.root,
+        &m.app,
+        &relay_git::arbol::GitCli,
+        None,
+        1_700_000_000.0,
+        relay_engine::recursos::PRUNE_PASS_CAP,
+    )
+    .lines;
     assert!(!m.dir.exists(), "swept: {lineas:?}");
     assert!(!m.rama_existe(), "branch swept too: {lineas:?}");
     assert!(
@@ -433,8 +487,15 @@ fn huerfano_sin_recibo_con_rama_en_main_es_barrido() -> Result<(), String> {
 fn huerfano_sin_recibo_con_rama_fuera_de_main_se_conserva() -> Result<(), String> {
     let m = Mundo::nuevo("", false)?;
     sin_recibo(&m)?;
-    let lineas =
-        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
+    let lineas = relay_engine::recursos::sweep_orphans_con_tope(
+        &m.root,
+        &m.app,
+        &relay_git::arbol::GitCli,
+        None,
+        1_700_000_000.0,
+        relay_engine::recursos::PRUNE_PASS_CAP,
+    )
+    .lines;
     assert!(m.dir.is_dir(), "kept: {lineas:?}");
     assert!(
         lineas
@@ -452,8 +513,15 @@ fn huerfano_con_recibo_final_sin_entrada_es_barrido() -> Result<(), String> {
     let m = Mundo::nuevo("", true)?;
     m.descartar_por_escritor()?;
     std::fs::remove_file(m.root.join(".lanzar").join("log")).map_err(|e| e.to_string())?;
-    let lineas =
-        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
+    let lineas = relay_engine::recursos::sweep_orphans_con_tope(
+        &m.root,
+        &m.app,
+        &relay_git::arbol::GitCli,
+        None,
+        1_700_000_000.0,
+        relay_engine::recursos::PRUNE_PASS_CAP,
+    )
+    .lines;
     assert!(!m.dir.exists(), "swept through the marker: {lineas:?}");
     assert!(!m.rama_existe(), "{lineas:?}");
     Ok(())
@@ -593,6 +661,7 @@ fn proyecto_pausado_poda_finales_en_el_tick() -> Result<(), String> {
         avisos: &mut graba,
         relay_procesos: 0,
         relay_umbral: RELAY_PROCESOS_ALARMA,
+        sleep_hold: None,
         legacy: None,
         reconciliar: None,
         motor: None,
@@ -635,8 +704,15 @@ fn recibos_ilegibles_no_barren_nada() -> Result<(), String> {
         base.execute_batch("DROP TABLE recibos")
             .map_err(|e| e.to_string())?;
     }
-    let lineas =
-        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
+    let lineas = relay_engine::recursos::sweep_orphans_con_tope(
+        &m.root,
+        &m.app,
+        &relay_git::arbol::GitCli,
+        None,
+        1_700_000_000.0,
+        relay_engine::recursos::PRUNE_PASS_CAP,
+    )
+    .lines;
     assert!(
         m.dir.is_dir(),
         "unreadable receipts sweep nothing: {lineas:?}"
@@ -666,8 +742,15 @@ fn recien_lanzado_sin_session_y_sin_commit_propio_se_conserva() -> Result<(), St
         .expect("the marker is an object")
         .remove("session");
     std::fs::write(&ruta, marcador.to_string()).map_err(|e| e.to_string())?;
-    let lineas =
-        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
+    let lineas = relay_engine::recursos::sweep_orphans_con_tope(
+        &m.root,
+        &m.app,
+        &relay_git::arbol::GitCli,
+        None,
+        1_700_000_000.0,
+        relay_engine::recursos::PRUNE_PASS_CAP,
+    )
+    .lines;
     assert!(m.dir.is_dir(), "kept: {lineas:?}");
     assert!(m.rama_existe(), "and its branch: {lineas:?}");
     assert!(
@@ -704,8 +787,15 @@ fn huerfano_sin_commit_propio_con_entrada_final_en_el_registro_es_barrido() -> R
             .map_err(|e| e.to_string())?;
     entrada["status"] = json!("discarded");
     std::fs::write(&ruta_log, format!("{entrada}\n")).map_err(|e| e.to_string())?;
-    let lineas =
-        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
+    let lineas = relay_engine::recursos::sweep_orphans_con_tope(
+        &m.root,
+        &m.app,
+        &relay_git::arbol::GitCli,
+        None,
+        1_700_000_000.0,
+        relay_engine::recursos::PRUNE_PASS_CAP,
+    )
+    .lines;
     assert!(!m.dir.exists(), "swept on the final log record: {lineas:?}");
     assert!(!m.rama_existe(), "branch swept too: {lineas:?}");
     Ok(())
@@ -828,6 +918,145 @@ fn kept_no_se_repite_con_el_mismo_motivo() -> Result<(), String> {
             .iter()
             .any(|l| l.contains(ID) && l.contains("uncommitted")),
         "a new reason reports again: {tercera:?}"
+    );
+    Ok(())
+}
+
+// WORKTREES-CERRADOS: the pass collects at most N per pass, oldest first;
+// the rest waits for the next pass. An integrated pedido loses its
+// worktree in the pass.
+#[test]
+fn poda_con_tope_retira_n_por_pasada() -> Result<(), String> {
+    use relay_engine::recursos::reconcile_terminal_con_tope;
+    const ID2: &str = "TK-7--PM-a--002";
+    const ID3: &str = "TK-8--PM-a--003";
+    let m = Mundo::nuevo("", true)?;
+    let (dir2, rama2) = m.agregar(ID2, "", true)?;
+    let (dir3, rama3) = m.agregar(ID3, "", true)?;
+    for id in [ID, ID2, ID3] {
+        m.descartar_para(id)?;
+    }
+    let git = &relay_git::arbol::GitCli;
+    let ahora = 1_700_000_000.0;
+    let primera = reconcile_terminal_con_tope(&m.root, git, None, ahora, 2);
+    assert_eq!(primera.reviewed, 2, "the cap stops the pass: {primera:?}");
+    assert_eq!(primera.lines.len(), 2);
+    assert!(!m.dir.exists(), "oldest first: {primera:?}");
+    assert!(!dir2.exists(), "second: {primera:?}");
+    assert!(!m.rama_existe_para(&rama2), "its branch: {primera:?}");
+    assert!(dir3.is_dir(), "over the cap it waits");
+    assert!(m.rama_existe_para(&rama3), "and its branch");
+    let segunda = reconcile_terminal_con_tope(&m.root, git, None, ahora, 2);
+    assert_eq!(
+        segunda.reviewed, 1,
+        "the next pass retires the rest: {segunda:?}"
+    );
+    assert!(!dir3.exists(), "an integrated pedido loses its worktree");
+    assert!(!m.rama_existe_para(&rama3), "and its branch: {segunda:?}");
+    Ok(())
+}
+
+// WORKTREES-CERRADOS rework, point 1 (starvation): kept worktrees never
+// consume the pass cap, so a removable worktree sorted behind any number
+// of kept ones is still retired in the first pass — the cap counts
+// removals only.
+#[test]
+fn poda_con_tope_alcanza_al_ultimo_tras_conservados() -> Result<(), String> {
+    use relay_engine::recursos::reconcile_terminal_con_tope;
+    let m = Mundo::nuevo("", true)?;
+    // The fixture's own request stays dirty (kept) ...
+    std::fs::write(m.dir.join("suelto.txt"), "wip").map_err(|e| e.to_string())?;
+    m.descartar_por_escritor()?;
+    // ... plus four more kept ahead of the removable one ...
+    for i in 2..=5 {
+        let id = format!("TK-{i}--PM-a--00{i}");
+        let (dir, _) = m.agregar(&id, "", true)?;
+        std::fs::write(dir.join("suelto.txt"), "wip").map_err(|e| e.to_string())?;
+        m.descartar_para(&id)?;
+    }
+    // ... and the removable one sorts last.
+    const FIN: &str = "TK-9--PM-a--009";
+    let (dir_fin, rama_fin) = m.agregar(FIN, "", true)?;
+    m.descartar_para(FIN)?;
+    let git = &relay_git::arbol::GitCli;
+    let primera = reconcile_terminal_con_tope(&m.root, git, None, 1_700_000_000.0, 2);
+    assert!(
+        !dir_fin.exists(),
+        "the last removable goes in the first pass: {primera:?}"
+    );
+    assert!(
+        !m.rama_existe_para(&rama_fin),
+        "and its branch: {primera:?}"
+    );
+    assert_eq!(
+        primera.reviewed, 1,
+        "the cap counts removals only: {primera:?}"
+    );
+    assert!(m.dir.is_dir(), "the kept stay: {primera:?}");
+    assert_eq!(
+        primera.notices.len(),
+        5,
+        "each kept is still reported once: {primera:?}"
+    );
+    Ok(())
+}
+
+// WORKTREES-CERRADOS: a worktree with uncommitted changes is kept and its
+// owning PM is notified once; the next pass stays silent.
+#[test]
+fn poda_avisa_al_pm_una_vez() -> Result<(), String> {
+    use relay_engine::recursos::reconcile_terminal_con_tope;
+    let m = Mundo::nuevo("", true)?;
+    std::fs::write(m.dir.join("suelto.txt"), "wip").map_err(|e| e.to_string())?;
+    m.descartar_por_escritor()?;
+    let git = &relay_git::arbol::GitCli;
+    let ahora = 1_700_000_000.0;
+    let primera = reconcile_terminal_con_tope(&m.root, git, None, ahora, 10);
+    assert!(m.dir.is_dir(), "dirty worktree stays");
+    assert_eq!(primera.notices.len(), 1, "the PM is notified: {primera:?}");
+    let aviso = &primera.notices[0];
+    assert_eq!(aviso.pm, "PM-a", "owning PM: {aviso:?}");
+    assert_eq!(aviso.ticket, "TK-1", "its ticket: {aviso:?}");
+    assert!(
+        aviso.text.contains(ID) && aviso.text.contains("uncommitted"),
+        "names the request and the reason: {}",
+        aviso.text
+    );
+    let segunda = reconcile_terminal_con_tope(&m.root, git, None, ahora + 700.0, 10);
+    assert!(
+        segunda.notices.is_empty(),
+        "same reason, next pass: no new notice: {}",
+        segunda
+            .notices
+            .iter()
+            .map(|n| n.text.clone())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    );
+    assert!(m.dir.is_dir(), "still kept");
+    Ok(())
+}
+
+// WORKTREES-CERRADOS: a worktree with a live process is kept and noticed.
+#[test]
+fn poda_avisa_sesion_viva_al_pm() -> Result<(), String> {
+    use relay_engine::recursos::reconcile_terminal_con_tope;
+    let m = Mundo::nuevo("ses_viva123", true)?;
+    m.descartar_por_escritor()?;
+    let salida = reconcile_terminal_con_tope(
+        &m.root,
+        &relay_git::arbol::GitCli,
+        Some(&ocupada()),
+        1_700_000_000.0,
+        10,
+    );
+    assert!(m.dir.is_dir(), "a live process keeps the worktree");
+    assert_eq!(salida.notices.len(), 1, "the PM is notified: {salida:?}");
+    assert_eq!(salida.notices[0].pm, "PM-a");
+    assert!(
+        salida.notices[0].text.contains("live session"),
+        "with the reason: {}",
+        salida.notices[0].text
     );
     Ok(())
 }

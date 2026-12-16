@@ -293,6 +293,8 @@ pub fn purge_closed_prs(
 /// Claims the next queued row under the lock and marks it `corriendo` with
 /// the drainer's pid. The order is `cola::orden_por_defecto`; under high load
 /// (`entregas_primero`) deliveries go before merges, the rest unchanged.
+/// Rows still inside their retry wait (`no_antes_de` in the future,
+/// GATE-FETCH-ESPERA) are skipped: they keep their turn, they are not claimed.
 pub fn claim(
     gestion: &Path,
     concurrencia: usize,
@@ -302,6 +304,7 @@ pub fn claim(
 ) -> Result<Option<Entrada>, Error> {
     con_bloqueo(gestion, || {
         let mut filas = leer(gestion)?;
+        let ahora = relay_core::entorno::epoch_now();
         let mut orden = cola::orden_por_defecto(&filas);
         if entregas_primero {
             let es_merge = |id: &String| filas.iter().any(|p| &p.id == id && p.tipo == "merge");
@@ -309,7 +312,7 @@ pub fn claim(
                 orden.into_iter().partition(|id| es_merge(id));
             orden = entregas.into_iter().chain(merges).collect();
         }
-        let Some(i) = cola::reclamar(&mut filas, &orden, concurrencia, carril) else {
+        let Some(i) = cola::reclamar(&mut filas, &orden, concurrencia, carril, ahora) else {
             return Ok(None);
         };
         filas[i]

@@ -647,39 +647,36 @@ fn read_tail(path: &Path, window_start_utc: i64) -> std::io::Result<(String, u64
         return Ok((String::new(), 0));
     }
     let mut pos = len;
-    let mut tail: Vec<u8> = Vec::new();
+    // Chunks newest first: prepending each chunk to one buffer and
+    // decoding the whole buffer per chunk was quadratic in the tail size
+    // (PANEL-LIVIANO measured it as the panel's top CPU cost).
+    let mut chunks: Vec<Vec<u8>> = Vec::new();
     loop {
         let take = CHUNK.min(pos);
         pos -= take;
         let mut buf = vec![0u8; take as usize];
         file.seek(SeekFrom::Start(pos))?;
         file.read_exact(&mut buf)?;
-        let mut grown = buf;
-        grown.extend_from_slice(&tail);
-        tail = grown;
-        // A chunk boundary may split a line: the bytes before the first
-        // newline belong to a line whose start was not read yet, so only
-        // the lines after it are complete (the whole file when at offset 0).
-        let start = if pos == 0 {
-            0
-        } else {
-            match tail.iter().position(|&b| b == b'\n') {
-                Some(i) => i + 1,
-                None => continue,
-            }
-        };
         if pos == 0 {
+            chunks.push(buf);
             break;
         }
-        let text = String::from_utf8_lossy(&tail[start..]);
-        let mut lines = text.lines();
-        let Some(first) = lines.next() else {
+        // A chunk boundary may split a line: the bytes before the first
+        // newline belong to a line whose start was not read yet, so the
+        // oldest complete line starts right after it.
+        let primera = buf
+            .iter()
+            .position(|&b| b == b'\n')
+            .map(|i| primera_linea(&buf[i + 1..], &chunks));
+        chunks.push(buf);
+        let Some(first) = primera else {
             continue;
         };
+        let first = String::from_utf8_lossy(&first);
         if first.trim().is_empty() {
             continue;
         }
-        let older = serde_json::from_str::<Value>(first)
+        let older = serde_json::from_str::<Value>(&first)
             .ok()
             .and_then(|row| super::fecha::Ts::de_valor(row.get("ts").unwrap_or(&Value::Null)))
             .is_some_and(|ts| ts.utc < window_start_utc);
@@ -688,7 +685,27 @@ fn read_tail(path: &Path, window_start_utc: i64) -> std::io::Result<(String, u64
         }
     }
     let scanned = len - pos;
+    let mut tail = Vec::with_capacity(usize::try_from(scanned).unwrap_or(0));
+    for chunk in chunks.iter().rev() {
+        tail.extend_from_slice(chunk);
+    }
     Ok((String::from_utf8_lossy(&tail).into_owned(), scanned))
+}
+
+/// The bytes of the line that starts at `inicio` and may continue into the
+/// newer chunks (`siguientes`, newest first), up to its newline.
+fn primera_linea(inicio: &[u8], siguientes: &[Vec<u8>]) -> Vec<u8> {
+    let mut linea = Vec::new();
+    for parte in std::iter::once(inicio).chain(siguientes.iter().rev().map(Vec::as_slice)) {
+        match parte.iter().position(|&b| b == b'\n') {
+            Some(i) => {
+                linea.extend_from_slice(&parte[..i]);
+                return linea;
+            }
+            None => linea.extend_from_slice(parte),
+        }
+    }
+    linea
 }
 
 /// The `trabajo` station with the most hours in the last 24 h, for the one

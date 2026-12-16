@@ -81,7 +81,6 @@ pub struct PedidoLock {
 /// first is still in course and does no work. Different pedidos lock
 /// different files and proceed in parallel.
 pub fn pedido_lock(root: &Path, id: &str) -> Result<PedidoLock, String> {
-    use std::fs::TryLockError;
     let safe: String = id
         .chars()
         .map(|c| {
@@ -99,12 +98,12 @@ pub fn pedido_lock(root: &Path, id: &str) -> Result<PedidoLock, String> {
         .write(true)
         .open(&path)
         .map_err(|e| format!("registrar-pr: cannot lock {id} ({e})"))?;
-    match file.try_lock() {
+    match relay_core::fs::try_acquire(&file) {
         Ok(()) => Ok(PedidoLock { _file: file }),
-        Err(TryLockError::WouldBlock) => Err(format!(
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Err(format!(
             "registrar-pr for {id} already in course: another registrar-pr holds the pedido lock"
         )),
-        Err(TryLockError::Error(e)) => Err(format!("registrar-pr: cannot lock {id} ({e})")),
+        Err(e) => Err(format!("registrar-pr: cannot lock {id} ({e})")),
     }
 }
 

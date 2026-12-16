@@ -412,14 +412,12 @@ pub fn descendientes(raiz: i32) -> Vec<i32> {
     }
 }
 
-/// The unix walk, from the `ps` process table.
+/// One `ps` snapshot: `(pid, ppid, zombie)` per process. Best-effort: an
+/// unreadable table reads as empty.
 #[cfg(unix)]
-fn descendientes_unix(raiz: i32) -> Vec<i32> {
-    if raiz <= 0 {
-        return Vec::new();
-    }
+fn tabla_unix() -> Vec<(i32, i32, bool)> {
     let salida = std::process::Command::new("ps")
-        .args(["-A", "-o", "pid=", "-o", "ppid="])
+        .args(["-A", "-o", "pid=", "-o", "ppid=", "-o", "stat="])
         .output();
     let Ok(salida) = salida else {
         return Vec::new();
@@ -427,16 +425,33 @@ fn descendientes_unix(raiz: i32) -> Vec<i32> {
     if !salida.status.success() {
         return Vec::new();
     }
+    String::from_utf8_lossy(&salida.stdout)
+        .lines()
+        .filter_map(|linea| {
+            let mut partes = linea.split_whitespace();
+            let pid = partes.next()?.parse::<i32>().ok()?;
+            let ppid = partes.next()?.parse::<i32>().ok()?;
+            let zombi = partes.next().is_some_and(|stat| stat.starts_with('Z'));
+            Some((pid, ppid, zombi))
+        })
+        .collect()
+}
+
+/// The unix walk, from the `ps` process table.
+#[cfg(unix)]
+fn descendientes_unix(raiz: i32) -> Vec<i32> {
+    if raiz <= 0 {
+        return Vec::new();
+    }
+    arbol_de(raiz, &tabla_unix())
+}
+
+/// Descendants of `raiz` in one snapshot (ppid walk; `raiz` excluded).
+#[cfg(unix)]
+fn arbol_de(raiz: i32, tabla: &[(i32, i32, bool)]) -> Vec<i32> {
     let mut hijos: HashMap<i32, Vec<i32>> = HashMap::new();
-    for linea in String::from_utf8_lossy(&salida.stdout).lines() {
-        let mut partes = linea.split_whitespace();
-        let (Some(pid), Some(ppid)) = (partes.next(), partes.next()) else {
-            continue;
-        };
-        let (Ok(pid), Ok(ppid)) = (pid.parse::<i32>(), ppid.parse::<i32>()) else {
-            continue;
-        };
-        hijos.entry(ppid).or_default().push(pid);
+    for (pid, ppid, _) in tabla {
+        hijos.entry(*ppid).or_default().push(*pid);
     }
     let mut vistos: HashSet<i32> = HashSet::from([raiz]);
     let mut cola = vec![raiz];
@@ -454,6 +469,40 @@ fn descendientes_unix(raiz: i32) -> Vec<i32> {
     arbol
 }
 
+/// Members of the tree (descendants plus the root) still running. A zombie
+/// is dead: it has exited and only waits for its parent to reap it. When
+/// the root is the caller's own unreaped child, `kill(pid, 0)` still
+/// succeeds on it, so [`viva`] alone kept the loop waiting the whole grace
+/// and then [`LIMITE_KILL`] on a tree that was already gone (SUITE-MITAD).
+/// `conocidos` keeps every pid ever seen in the tree: once the root exits,
+/// its orphans are reparented and the ppid walk no longer finds them.
+#[cfg(unix)]
+fn vivos_del_arbol(raiz: i32, conocidos: &mut Vec<i32>) -> Vec<i32> {
+    let tabla = tabla_unix();
+    for pid in arbol_de(raiz, &tabla) {
+        if !conocidos.contains(&pid) {
+            conocidos.push(pid);
+        }
+    }
+    let zombi: HashSet<i32> = tabla.iter().filter(|f| f.2).map(|f| f.0).collect();
+    conocidos
+        .iter()
+        .copied()
+        .filter(|pid| !zombi.contains(pid) && viva(*pid))
+        .collect()
+}
+
+/// Members of the tree still running, on Windows (no zombies there).
+#[cfg(windows)]
+fn vivos_del_arbol(raiz: i32, conocidos: &mut Vec<i32>) -> Vec<i32> {
+    for pid in descendientes(raiz) {
+        if !conocidos.contains(&pid) {
+            conocidos.push(pid);
+        }
+    }
+    conocidos.iter().copied().filter(|pid| viva(*pid)).collect()
+}
+
 /// Ends the whole tree: a soft signal to every descendant and the root,
 /// then the hard kill to whoever is still alive past [`GRACIA`]. A fresh
 /// scan each round covers children spawned after the first signal. Never
@@ -464,20 +513,16 @@ pub fn terminar_arbol(raiz: i32) {
     if raiz <= 0 {
         return;
     }
-    for pid in descendientes(raiz) {
-        suave(pid);
+    let mut conocidos = descendientes(raiz);
+    for pid in &conocidos {
+        suave(*pid);
     }
     suave(raiz);
+    conocidos.push(raiz);
     let termino = Instant::now() + GRACIA;
     loop {
         std::thread::sleep(PASO);
-        let mut vivos: Vec<i32> = descendientes(raiz)
-            .into_iter()
-            .filter(|pid| viva(*pid))
-            .collect();
-        if viva(raiz) {
-            vivos.push(raiz);
-        }
+        let vivos = vivos_del_arbol(raiz, &mut conocidos);
         if vivos.is_empty() {
             return;
         }
@@ -488,7 +533,7 @@ pub fn terminar_arbol(raiz: i32) {
             let fin = Instant::now() + LIMITE_KILL;
             loop {
                 std::thread::sleep(PASO);
-                if vivos.iter().all(|pid| !viva(*pid)) {
+                if vivos_del_arbol(raiz, &mut conocidos).is_empty() {
                     return;
                 }
                 if Instant::now() >= fin {
@@ -660,6 +705,47 @@ pub fn reemplazar(programa: &std::path::Path, args: &[&str]) -> std::io::Error {
     {
         let _ = (programa, args);
         std::io::Error::new(std::io::ErrorKind::Unsupported, "sin exec fuera de unix")
+    }
+}
+
+/// Free bytes available to the caller on the volume of `path` (`statvfs`
+/// on unix; `None` elsewhere or when the volume cannot be read).
+/// Fail-open: callers map `None` to infinity, so an unreadable disk never
+/// blocks or alarms. The single owner of the `statvfs` syscall: `fs.rs`
+/// and the disk notice read through here, never `nix::` directly.
+#[must_use]
+pub fn filesystem_free_bytes(path: &std::path::Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        nix::sys::statvfs::statvfs(path).ok().map(|v| {
+            u64::try_from((v.blocks_available() as u128).saturating_mul(v.fragment_size() as u128))
+                .unwrap_or(u64::MAX)
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Non-blocking reap of own child `pid` (`waitpid` with `WNOHANG` on unix;
+/// a no-op elsewhere). Best-effort: every error is ignored (a pid that was
+/// never our child, or one already reaped, is not evidence). The single
+/// owner of `waitpid`, so the sleep hold never names `nix::` directly.
+pub fn reap_child(pid: i32) {
+    #[cfg(unix)]
+    {
+        if pid > 0 {
+            let _ = nix::sys::wait::waitpid(
+                nix::unistd::Pid::from_raw(pid),
+                Some(nix::sys::wait::WaitPidFlag::WNOHANG),
+            );
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
     }
 }
 

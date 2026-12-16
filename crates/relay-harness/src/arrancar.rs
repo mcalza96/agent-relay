@@ -74,13 +74,20 @@ pub fn arrancar(
         salida,
         codigo: None,
     };
+    // The dev harness process starts at low priority (its children inherit
+    // it); the gate never goes through here. On Unix the child renices
+    // itself before execing the command, so even its earliest forks inherit
+    // it; the post-spawn check below only reports when lowering was
+    // impossible. Fail-open: the dev still launches and the launcher log
+    // notes it.
+    let cmd = relay_core::dev_limits::low_priority_argv(cmd);
     let (programa, args) = cmd
         .split_first()
         .ok_or_else(|| falla("empty command".into()))?;
     let err_ruta = salida.with_extension("err");
     let out = std::fs::File::create(salida).map_err(|e| falla(e.to_string()))?;
     let err = std::fs::File::create(&err_ruta).map_err(|e| falla(e.to_string()))?;
-<    let ruta = resolver(programa);
+    let ruta = resolver(programa);
     let mut mando = Command::new(&ruta);
     mando
         .args(args)
@@ -91,8 +98,13 @@ pub fn arrancar(
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err);
+    // Windows bakes low priority into the spawn; Unix renices above.
+    relay_core::dev_limits::apply_spawn_low_priority(&mut mando);
     relay_core::proceso::detach(&mut mando);
     let mut hijo = mando.spawn().map_err(|e| falla(e.to_string()))?;
+    if let Err(nota) = relay_core::dev_limits::lower_child_priority(hijo.id()) {
+        eprintln!("[aviso] dev keeps the launcher priority ({nota}); launching anyway");
+    }
     let mut lector = BufReader::new(std::fs::File::open(salida).map_err(|e| falla(e.to_string()))?);
     let mut leido = String::new();
     let mut linea = String::new();

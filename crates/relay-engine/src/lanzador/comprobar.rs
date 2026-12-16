@@ -14,17 +14,7 @@ const MAIN: &str = "refs/remotes/origin/main^{commit}";
 /// The installed skill (`SCRUM_SKILL` or `~/.agents/skills/scrum-kanban-agents`).
 #[must_use]
 pub fn skill() -> PathBuf {
-    std::env::var("SCRUM_SKILL")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .map_or_else(
-            || {
-                relay_core::entorno::casa()
-                    .unwrap_or_default()
-                    .join(".agents/skills/scrum-kanban-agents")
-            },
-            PathBuf::from,
-        )
+    relay_core::fs::skill_dir()
 }
 
 /// `installation.modo_auto_hospedado`: only `SCRUM_SELF_HOSTED` naming the

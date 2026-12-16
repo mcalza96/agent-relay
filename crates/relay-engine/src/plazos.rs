@@ -258,6 +258,29 @@ impl Plazos {
         }
     }
 
+    /// Shifts every watched deadline by an explicit span (MAQUINA-DESPIERTA):
+    /// the wall-clock jump between two ticks minus what the sleep source
+    /// already discounted. Same mechanics as [`Plazos::descontar_reposo`].
+    pub fn shift(&mut self, span_s: f64) {
+        if span_s <= 0.0 {
+            return;
+        }
+        for entrada in self.estado.values_mut() {
+            entrada.dormido_s += span_s;
+        }
+        let monton: Vec<PorVencer> = self
+            .pendientes
+            .drain()
+            .map(|mut p| {
+                if let Some(e) = self.estado.get(&p.id) {
+                    p.fin = e.fin_base + e.dormido_s;
+                }
+                p
+            })
+            .collect();
+        self.pendientes.extend(monton);
+    }
+
     /// Fires what expired: each id warns once and escalates once, ever.
     pub fn tick(&mut self, ahora: f64) -> Vec<Accion> {
         let mut acciones = Vec::new();

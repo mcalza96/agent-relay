@@ -562,14 +562,22 @@ pub fn lote_candidatos(
 }
 
 /// The first queued entry by priority takes `corriendo` (atomic here).
+/// Rows still inside their retry wait (`no_antes_de` in the future,
+/// GATE-FETCH-ESPERA) keep their turn but are not claimed: the wait is
+/// enforced here, the single `encolado → corriendo` door, so no caller
+/// re-implements it.
 pub fn reclamar(
     pedidos: &mut [Entrada],
     orden: &[String],
     concurrencia: usize,
     carril: usize,
+    ahora: f64,
 ) -> Option<usize> {
+    // Waiting retries never take a slot: they are out of the candidate
+    // set, while `corriendo` rows still count for the quota below.
     let vistas: Vec<carriles::Pedido> = pedidos
         .iter()
+        .filter(|p| p.estado != "encolado" || crate::cola_reintento::debida(p, ahora))
         .map(|p| carriles::Pedido {
             id: p.id.clone(),
             estado: p.estado.clone(),

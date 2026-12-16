@@ -37,6 +37,7 @@ fn options(base: &Path) -> RunOptions {
 }
 
 fn ok_fixture(base: &Path) {
+    write(base, "pyproject.toml", "[project]\nname = \"fx\"\n");
     write(base, "tests/__init__.py", "");
     write(
         base,
@@ -46,6 +47,7 @@ fn ok_fixture(base: &Path) {
 }
 
 fn bad_fixture(base: &Path) {
+    write(base, "pyproject.toml", "[project]\nname = \"fx\"\n");
     write(base, "tests/__init__.py", "");
     write(
         base,
@@ -140,6 +142,7 @@ fn serial_failure_reporting_matches_python_counts() {
 #[test]
 fn empty_suite_exits_5_with_empty_junit() {
     let base = tempfile::tempdir().expect("tempdir");
+    write(base.path(), "pyproject.toml", "[project]\nname = \"fx\"\n");
     write(base.path(), "tests/__init__.py", "");
     let mut opts = options(base.path());
     opts.targets = vec![
@@ -224,6 +227,7 @@ fn parallel_run_merges_counts_and_prints_traces() {
 #[test]
 fn parallel_load_failure_exits_1_with_carga_rota() {
     let base = tempfile::tempdir().expect("tempdir");
+    write(base.path(), "pyproject.toml", "[project]\nname = \"fx\"\n");
     write(base.path(), "tests/__init__.py", "");
     write(
         base.path(),
@@ -393,4 +397,147 @@ fn rojo_runs_targets_with_declared_junit() {
     let outcome = run_rojo(&opts, &["tests/test_ok.py".to_string()]).expect("rojo");
     assert_eq!(outcome.code, 0, "{}", outcome.output);
     assert!(opts.junit.is_file());
+}
+
+/// GATE-SIN-PYTHON-AJENO: a TypeScript tree (`package.json`, no Python
+/// marks) skips the runner with a motive naming the entry check: exit 0
+/// with no counts (not red), no JUnit written, no suite spawned.
+#[test]
+fn proyecto_typescript_omite_runner_sin_correr_suite() {
+    let base = tempfile::tempdir().expect("tempdir");
+    write(base.path(), "package.json", "{\"name\": \"fx\"}\n");
+    write(base.path(), "tests/__init__.py", "");
+    write(
+        base.path(),
+        "tests/test_roto.py",
+        "import unittest\n\n\nclass TestRoto(unittest.TestCase):\n    def test_falla(self):\n        self.assertEqual(1, 2)\n",
+    );
+    let mut opts = options(base.path());
+    opts.targets = vec![
+        "discover".to_string(),
+        "-s".to_string(),
+        "tests".to_string(),
+    ];
+    let outcome = run_unittest(&opts).expect("skip");
+    assert_eq!(outcome.code, 0, "{}", outcome.output);
+    assert_eq!((outcome.cases, outcome.failures, outcome.errors), (0, 0, 0));
+    assert!(
+        outcome.output.contains("lenguaje-marcas-del-arbol"),
+        "{}",
+        outcome.output
+    );
+    assert!(outcome.output.contains("node"), "{}", outcome.output);
+    assert!(
+        !opts.junit.exists(),
+        "a skipped run writes no JUnit at {}",
+        opts.junit.display()
+    );
+}
+
+/// GATE-SIN-PYTHON-AJENO: a tree with no language marks and no declared
+/// test command stays unavailable (fail-closed, no verdict), naming the
+/// same entry check instead of a false red.
+#[test]
+fn proyecto_sin_marcas_ni_comando_queda_no_disponible() {
+    let base = tempfile::tempdir().expect("tempdir");
+    let mut opts = options(base.path());
+    opts.targets = vec![
+        "discover".to_string(),
+        "-s".to_string(),
+        "tests".to_string(),
+    ];
+    let outcome = run_unittest(&opts).expect("skip");
+    assert_eq!(outcome.code, 0, "{}", outcome.output);
+    assert_eq!((outcome.cases, outcome.failures, outcome.errors), (0, 0, 0));
+    assert!(
+        outcome.output.contains("lenguaje-marcas-del-arbol"),
+        "{}",
+        outcome.output
+    );
+    assert!(
+        outcome.output.contains("no-disponible"),
+        "{}",
+        outcome.output
+    );
+    assert!(
+        outcome.output.contains("sin veredicto"),
+        "{}",
+        outcome.output
+    );
+    assert!(
+        !opts.junit.exists(),
+        "a skipped run writes no JUnit at {}",
+        opts.junit.display()
+    );
+}
+
+/// GATE-SIN-PYTHON-AJENO: a Python project by marks still runs its suite
+/// (no regression on the guarded path).
+#[test]
+fn proyecto_python_con_marcas_corre_su_suite() {
+    let base = tempfile::tempdir().expect("tempdir");
+    ok_fixture(base.path());
+    let mut opts = options(base.path());
+    opts.targets = vec![
+        "discover".to_string(),
+        "-s".to_string(),
+        "tests".to_string(),
+    ];
+    let outcome = run_unittest(&opts).expect("serial run");
+    assert_eq!(outcome.code, 0, "{}", outcome.output);
+    assert_eq!(outcome.cases, 2);
+    assert!(opts.junit.is_file());
+}
+
+/// GATE-SIN-PYTHON-AJENO: a declared test command that invokes Python
+/// counts as a Python project even without tree marks.
+#[test]
+fn comando_declarado_python_cuenta_como_proyecto_python() {
+    let base = tempfile::tempdir().expect("tempdir");
+    ok_fixture(base.path());
+    std::fs::remove_file(base.path().join("pyproject.toml")).expect("remove mark");
+    write(
+        base.path(),
+        ".agent-relay/proyecto.toml",
+        "gate = \"pytest tests\"\n",
+    );
+    let mut opts = options(base.path());
+    opts.targets = vec![
+        "discover".to_string(),
+        "-s".to_string(),
+        "tests".to_string(),
+    ];
+    let outcome = run_unittest(&opts).expect("serial run");
+    assert_eq!(outcome.code, 0, "{}", outcome.output);
+    assert_eq!(outcome.cases, 2);
+}
+
+/// GATE-SIN-PYTHON-AJENO: the gate's own `relay gate python-unittest`
+/// wrapper is the runner being guarded, never evidence the project is
+/// Python: a TypeScript tree with that stale default still skips.
+#[test]
+fn wrapper_del_runner_no_cuenta_como_comando_python() {
+    let base = tempfile::tempdir().expect("tempdir");
+    ok_fixture(base.path());
+    std::fs::remove_file(base.path().join("pyproject.toml")).expect("remove mark");
+    write(base.path(), "package.json", "{\"name\": \"fx\"}\n");
+    write(
+        base.path(),
+        ".agent-relay/proyecto.toml",
+        "gate_entrega = [\"relay gate python-unittest afectados --junit r/j.xml\"]\n",
+    );
+    let mut opts = options(base.path());
+    opts.targets = vec![
+        "discover".to_string(),
+        "-s".to_string(),
+        "tests".to_string(),
+    ];
+    let outcome = run_unittest(&opts).expect("skip");
+    assert_eq!(outcome.code, 0, "{}", outcome.output);
+    assert_eq!((outcome.cases, outcome.failures, outcome.errors), (0, 0, 0));
+    assert!(
+        outcome.output.contains("lenguaje-marcas-del-arbol"),
+        "{}",
+        outcome.output
+    );
 }
