@@ -144,6 +144,42 @@ fn sidecar_of(log: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(format!("{log}.pruebas.json"))
 }
 
+/// Most cases the event keeps of the per-test detail.
+const TOP_MAX: usize = 30;
+
+/// Reduced per-test detail kept in the event when the log's sidecar is not
+/// there: every failed/flaky case plus the slowest ones, as
+/// `{id, seconds, status, flaky}`, at most [`TOP_MAX`].
+fn reduce_cases(cases: &[Value]) -> Vec<Value> {
+    let secs = |c: &Value| c.get("seconds").and_then(Value::as_f64).unwrap_or(0.0);
+    let bad = |c: &Value| {
+        matches!(
+            c.get("status").and_then(Value::as_str),
+            Some("failed" | "error")
+        ) || c.get("flaky").and_then(Value::as_bool).unwrap_or(false)
+    };
+    let mut ranked: Vec<&Value> = cases.iter().filter(|c| c.get("id").is_some()).collect();
+    ranked.sort_by(|a, b| {
+        bad(b).cmp(&bad(a)).then(
+            secs(b)
+                .partial_cmp(&secs(a))
+                .unwrap_or(std::cmp::Ordering::Equal),
+        )
+    });
+    ranked
+        .into_iter()
+        .take(TOP_MAX)
+        .map(|c| {
+            serde_json::json!({
+                "id": c["id"],
+                "seconds": secs(c),
+                "status": c.get("status").cloned().unwrap_or(Value::Null),
+                "flaky": c.get("flaky").and_then(Value::as_bool).unwrap_or(false),
+            })
+        })
+        .collect()
+}
+
 fn cut(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_string();
@@ -177,14 +213,18 @@ pub fn compactar(row: &Value) -> Value {
             })
             .filter_map(|c| c.get("id").cloned())
             .collect();
-        if let Some(Value::Array(f)) = map.get_mut("fallos") {
-            for id in failed {
-                if !f.contains(&id) {
-                    f.push(id);
-                }
-            }
-        } else if !failed.is_empty() {
+        // `fallos` already names the failures (display form) when the row
+        // carries it; the ids are only a fallback, never a second spelling.
+        let has_fallos = map
+            .get("fallos")
+            .and_then(Value::as_array)
+            .is_some_and(|f| !f.is_empty());
+        if !has_fallos && !failed.is_empty() {
             map.insert("fallos".into(), Value::Array(failed));
+        }
+        let reduced = reduce_cases(cases);
+        if !reduced.is_empty() {
+            map.insert("pruebas_top".into(), Value::Array(reduced));
         }
         let log = map.get("log").and_then(Value::as_str).unwrap_or("");
         if !log.is_empty() && std::path::Path::new(log).parent().is_some_and(Path::is_dir) {
@@ -210,22 +250,21 @@ pub fn compactar(row: &Value) -> Value {
 }
 
 /// Per-test cases of a gate row: inline `pruebas` for legacy rows, else the
-/// sidecar written beside its `log`; empty when neither exists (callers then
+/// sidecar written beside its `log`, else the reduced `pruebas_top`; empty when neither exists (callers then
 /// fall back to `fallos`).
 #[must_use]
 pub fn pruebas_de(row: &Value) -> Vec<Value> {
     if let Some(Value::Array(cases)) = row.get("pruebas") {
         return cases.clone();
     }
-    let Some(log) = row
+    let from_sidecar = row
         .get("log")
         .and_then(Value::as_str)
         .filter(|l| !l.is_empty())
-    else {
-        return Vec::new();
-    };
-    std::fs::read_to_string(sidecar_of(log))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Vec<Value>>(&t).ok())
-        .unwrap_or_default()
+        .and_then(|log| std::fs::read_to_string(sidecar_of(log)).ok())
+        .and_then(|t| serde_json::from_str::<Vec<Value>>(&t).ok());
+    from_sidecar.unwrap_or_else(|| match row.get("pruebas_top") {
+        Some(Value::Array(top)) => top.clone(),
+        _ => Vec::new(),
+    })
 }
