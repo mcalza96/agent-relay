@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use relay_git::worktree::{self, Class};
 use relay_git::{Git, GitCli};
@@ -86,16 +85,13 @@ fn parse(args: &[String]) -> Option<Args> {
     })
 }
 
-/// Directories some process has as its cwd (`lsof -a -d cwd -Fn`).
+/// Directories some process has as its cwd (one process snapshot).
 fn in_use() -> BTreeSet<PathBuf> {
-    let out = Command::new("lsof")
-        .args(["-a", "-d", "cwd", "-Fn"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-    out.lines()
-        .filter_map(|l| l.strip_prefix('n'))
-        .map(PathBuf::from)
+    relay_core::proceso::listar()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| !p.cwd.as_os_str().is_empty())
+        .map(|p| p.cwd)
         .collect()
 }
 

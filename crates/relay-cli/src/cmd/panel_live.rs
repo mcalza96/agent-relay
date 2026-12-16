@@ -757,23 +757,32 @@ fn memory() -> Map<String, Value> {
 }
 
 fn top() -> Value {
-    let Some(text) = run_text("ps", &["-axo", "pid,pcpu,rss,comm"]) else {
+    let Some(tabla) = relay_core::proceso::listar() else {
         return Value::Null;
     };
-    let mut rows: Vec<(f64, Value)> = text
-        .lines()
-        .skip(1)
-        .filter_map(|l| {
-            let mut p = l.split_whitespace();
-            let pid: i64 = p.next()?.parse().ok()?;
-            let cpu: f64 = p.next()?.parse().ok()?;
-            let rss: f64 = p.next()?.parse().ok()?;
-            let comm = p.next()?;
-            let name = Path::new(comm).file_name()?.to_string_lossy().to_string();
-            Some((
+    let mut rows: Vec<(f64, Value)> = tabla
+        .iter()
+        .map(|p| {
+            let cpu = f64::from(p.cpu_percent);
+            let name = if p.name.is_empty() {
+                p.exe
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            } else {
+                Path::new(&p.name)
+                    .file_name()
+                    .map_or_else(|| p.name.clone(), |n| n.to_string_lossy().into_owned())
+            };
+            (
                 cpu,
-                json!({"pid": pid, "cpu": cpu, "rss_mb": round1(rss / 1024.0), "nombre": name}),
-            ))
+                json!({
+                    "pid": i64::from(p.pid),
+                    "cpu": round1(cpu),
+                    "rss_mb": round1(p.rss_bytes as f64 / 1024.0 / 1024.0),
+                    "nombre": name,
+                }),
+            )
         })
         .collect();
     rows.sort_by(|a, b| b.0.total_cmp(&a.0));
