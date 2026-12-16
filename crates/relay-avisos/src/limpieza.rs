@@ -7,7 +7,7 @@
 //! `relay_engine::watch_sweep` (PY-RESIDUO-SWEEP), which reads the
 //! `aviso_dev` table right after this pass marks it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 /// Appends one decision line to `.wakes.log`, locked.
 fn registra_log(raiz: &std::path::Path, buzon: &str, cuando: &str, que: &str) {
@@ -32,13 +32,6 @@ fn dentro(ruta: &str, top: &str) -> bool {
     ruta == top || ruta.starts_with(&format!("{top}/"))
 }
 
-/// `lsof` arguments listing every process cwd without touching it: `-b`
-/// skips the `stat`/`lstat`/`readlink` lsof makes on each path, so a
-/// process whose cwd is another app's data never makes macOS ask the user
-/// for a privacy permission (TCC) on relay's behalf; `-w` drops the
-/// warnings `-b` prints. The paths still come from the kernel.
-pub const LSOF_CWD: &[&str] = &["-b", "-w", "-a", "-d", "cwd", "-Fpn"];
-
 /// The macOS firmlink aliases (`/tmp`, `/var`, `/etc`) spelled as their
 /// real `/private` path, without touching the filesystem: resolving other
 /// processes' paths is exactly what reaches other apps' data. The table
@@ -48,42 +41,22 @@ fn sin_alias(ruta: &str) -> String {
 }
 
 /// Pids whose cwd or script path sits in `top`, minus this process tree.
+/// One `sysinfo` snapshot through the process owner: an unreadable table
+/// reads as no candidates (the pass then ends nothing), like the old
+/// probes failing open.
 fn candidatos(top: &str) -> Vec<i64> {
-    let mut vistos: HashMap<i64, String> = HashMap::new();
-    if let Ok(salida) = std::process::Command::new("lsof").args(LSOF_CWD).output() {
-        let mut pid = 0i64;
-        for linea in String::from_utf8_lossy(&salida.stdout).lines() {
-            match (linea.strip_prefix('p'), linea.strip_prefix('n')) {
-                (Some(id), _) => pid = id.parse().unwrap_or(0),
-                (_, Some(ruta)) if pid != 0 => {
-                    vistos.insert(pid, sin_alias(ruta));
-                }
-                _ => {}
-            }
-        }
-    }
-    let mut arbol: HashMap<i64, (i64, String)> = HashMap::new();
-    if let Ok(salida) = std::process::Command::new("ps")
-        .args(["-A", "-o", "pid=,ppid=,command="])
-        .output()
-    {
-        for linea in String::from_utf8_lossy(&salida.stdout).lines() {
-            let mut trozos = linea.split_whitespace();
-            if let (Some(pid), Some(ppid)) = (trozos.next(), trozos.next()) {
-                if let (Ok(pid), Ok(ppid)) = (pid.parse::<i64>(), ppid.parse::<i64>()) {
-                    arbol.insert(pid, (ppid, trozos.collect::<Vec<_>>().join(" ")));
-                }
-            }
-        }
-    }
+    let Some(tabla) = relay_core::proceso::listar() else {
+        return Vec::new();
+    };
     let mut fuera: HashSet<i64> = HashSet::new();
-    for (pid, cwd) in &vistos {
-        if dentro(cwd, top) {
-            fuera.insert(*pid);
+    for fila in &tabla {
+        let pid = i64::from(fila.pid);
+        let cwd = fila.cwd.to_string_lossy();
+        if !cwd.is_empty() && dentro(&sin_alias(&cwd), top) {
+            fuera.insert(pid);
         }
-    }
-    for (pid, (_, comando)) in &arbol {
-        let mut trozos = comando.split_whitespace();
+        let linea = fila.command_line();
+        let mut trozos = linea.split_whitespace();
         let mut rutas = Vec::new();
         if let Some(primero) = trozos.next() {
             rutas.push(primero);
@@ -99,20 +72,12 @@ fn candidatos(top: &str) -> Vec<i64> {
                 continue;
             }
             if dentro(&sin_alias(ruta), top) {
-                fuera.insert(*pid);
+                fuera.insert(pid);
             }
         }
     }
-    let mut yo = std::process::id() as i64;
-    loop {
-        fuera.remove(&yo);
-        let Some((ppid, _)) = arbol.get(&yo) else {
-            break;
-        };
-        if *ppid <= 1 || *ppid == yo {
-            break;
-        }
-        yo = *ppid;
+    for pid in relay_core::proceso::ancestros(&tabla, std::process::id()) {
+        fuera.remove(&i64::from(pid));
     }
     let mut lista: Vec<i64> = fuera.into_iter().collect();
     lista.sort_unstable();
