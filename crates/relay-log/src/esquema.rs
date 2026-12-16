@@ -485,7 +485,10 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
     base.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA busy_timeout=5000;
-         PRAGMA foreign_keys=ON;",
+         PRAGMA foreign_keys=ON;
+         PRAGMA cache_size=-512;
+         PRAGMA mmap_size=0;
+         PRAGMA journal_size_limit=4194304;",
     )?;
     // COMPROMISO-C2: the commitments table takes its new name on every
     // connect, before any migration can create an empty table beside the

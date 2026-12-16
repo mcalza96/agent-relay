@@ -19,6 +19,7 @@ path = "tests/it/main.rs"
 workspace = true
 
 [dependencies]
+dhat = { version = "0.3", optional = true }
 relay-avisos = { path = "../relay-avisos" }
 relay-config = { path = "../relay-config" }
 relay-core = { path = "../relay-core" }
@@ -37,6 +38,10 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+
+[features]
+# KERNEL-50MB: heap profiling for the memory budget (cargo test --features dhat-heap).
+dhat-heap = ["dep:dhat"]
 
 [dev-dependencies]
 proptest.workspace = true
