@@ -303,9 +303,6 @@ fn pid_vivo_real(pid: i32) -> bool {
 }
 
 /// Does the branch hold commits neither pushed nor integrated? The tip past
-/// `base` and outside `origin/main` means unpushed work; any git failure
-/// reads as unpushed (fail closed).
-/// Does the branch hold commits neither pushed nor integrated? The tip past
 /// `base` and outside `origin/main` means unpushed work; a missing branch
 /// holds nothing to protect. Any other git failure reads as unpushed
 /// (fail closed).
