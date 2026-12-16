@@ -369,10 +369,21 @@ fn detener_ultimo(p: &Pedido) -> Vec<Efecto> {
     p.intentos().last().map(efecto_detener).unwrap_or_default()
 }
 
+/// Effects of a terminal transition: stop the latest attempt's session and
+/// retire the request's worktree. Both are deduplicated by their outbox key
+/// (WORKTREE-AL-CERRAR: one effect, shared by close, drop and discard).
+fn terminales(p: &Pedido) -> Vec<Efecto> {
+    let mut efectos = detener_ultimo(p);
+    efectos.push(Efecto::RetirarWorktree {
+        pedido: p.id().clone(),
+    });
+    efectos
+}
+
 fn cerrar(p: &Pedido) -> Result<Transicion, Rechazo> {
-    // Idempotente (I2): cerrar lo cerrado no cambia nada; the session stop is
-    // deduplicated by its outbox key.
-    Ok(mover(p, Estado::Cerrado, detener_ultimo(p)))
+    // Idempotente (I2): cerrar lo cerrado no cambia nada; the session stop and
+    // the worktree retire are deduplicated by their outbox keys.
+    Ok(mover(p, Estado::Cerrado, terminales(p)))
 }
 
 fn detener(p: &Pedido) -> Result<Transicion, Rechazo> {
@@ -383,7 +394,11 @@ fn caer(p: &Pedido, intento: &IntentoId) -> Result<Transicion, Rechazo> {
     let Some(caido) = p.intentos().iter().find(|i| i.id() == intento) else {
         return Err(Rechazo::IntentoDesconocido);
     };
-    Ok(mover(p, Estado::Caido, efecto_detener(caido)))
+    let mut efectos = efecto_detener(caido);
+    efectos.push(Efecto::RetirarWorktree {
+        pedido: p.id().clone(),
+    });
+    Ok(mover(p, Estado::Caido, efectos))
 }
 
 fn devolver(p: &Pedido) -> Result<Transicion, Rechazo> {
@@ -391,7 +406,8 @@ fn devolver(p: &Pedido) -> Result<Transicion, Rechazo> {
 }
 
 fn descartar(p: &Pedido) -> Result<Transicion, Rechazo> {
-    Ok(mover(p, Estado::Descartado, detener_ultimo(p)))
+    // Same terminal effects as close and drop: no twin path.
+    Ok(mover(p, Estado::Descartado, terminales(p)))
 }
 
 fn reintentar(p: &Pedido, intento: &IntentoId, base: &Sha) -> Result<Transicion, Rechazo> {

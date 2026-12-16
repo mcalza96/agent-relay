@@ -506,6 +506,145 @@ pub struct App {
     pub con_notify: bool,
     /// Hay que redibujar (tecla o foto nueva).
     pub sucia: bool,
+    /// Machine load read from `<gestion>/.sesiones/carga.jsonl`.
+    pub maquina: Maquina,
+}
+
+/// One machine-load sample (a `carga.jsonl` row). Every figure the row
+/// lacks stays `None`: nothing is invented.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Muestra {
+    pub ts: f64,
+    pub carga_1m: Option<f64>,
+    pub ncpu: Option<u64>,
+    pub mem_libre_mb: Option<f64>,
+    pub mem_total_mb: Option<f64>,
+    pub devs: Option<u64>,
+    pub suites: Option<u64>,
+    /// Top consumers: `(name, cpu %, rss MB)`.
+    pub top: Vec<(String, f64, f64)>,
+}
+
+/// The machine section: samples of the last hour, oldest first.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Maquina {
+    pub muestras: Vec<Muestra>,
+}
+
+/// Window the sparkline covers.
+const VENTANA_MAQUINA_S: f64 = 3600.0;
+
+fn muestra_de_linea(linea: &str) -> Option<Muestra> {
+    let v: serde_json::Value = serde_json::from_str(linea).ok()?;
+    let ts = relay_core::tiempo::parsear_iso(v.get("ts")?.as_str()?)?;
+    let num = |k: &str| v.get(k).and_then(serde_json::Value::as_f64);
+    let ent = |k: &str| v.get(k).and_then(serde_json::Value::as_u64);
+    let top = v
+        .get("top")
+        .and_then(serde_json::Value::as_array)
+        .map(|a| {
+            a.iter()
+                .take(3)
+                .filter_map(|p| {
+                    Some((
+                        p.get("nombre")?.as_str()?.to_string(),
+                        p.get("cpu")?.as_f64()?,
+                        p.get("rss_mb")?.as_f64()?,
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(Muestra {
+        ts,
+        carga_1m: num("carga_1m"),
+        ncpu: ent("ncpu"),
+        mem_libre_mb: num("mem_libre_mb"),
+        mem_total_mb: num("mem_total_mb"),
+        devs: ent("devs"),
+        suites: ent("suites"),
+        top,
+    })
+}
+
+impl Maquina {
+    /// Reads `<gestion>/.sesiones/carga.jsonl`; a missing, empty or
+    /// unreadable file gives no samples. Corrupt lines are skipped.
+    pub fn leer(gestion: &Path) -> Self {
+        if gestion.as_os_str().is_empty() {
+            return Self::default();
+        }
+        let Ok(dir) = relay_config::rutas::sesiones_de(gestion) else {
+            return Self::default();
+        };
+        let ruta = dir.join("carga.jsonl");
+        let Ok(bytes) = std::fs::read(&ruta) else {
+            return Self::default();
+        };
+        let texto = String::from_utf8_lossy(&bytes);
+        let mut muestras: Vec<Muestra> = texto.lines().filter_map(muestra_de_linea).collect();
+        let Some(ultimo) = muestras.last().map(|m| m.ts) else {
+            return Self::default();
+        };
+        muestras.retain(|m| m.ts >= ultimo - VENTANA_MAQUINA_S);
+        Self { muestras }
+    }
+}
+
+/// Sparkline of `carga_1m` over the samples, one block per sample.
+fn sparkline(valores: &[f64]) -> String {
+    const BLOQUES: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    let max = valores.iter().cloned().fold(0.0_f64, f64::max);
+    valores
+        .iter()
+        .map(|v| {
+            if max <= 0.0 {
+                BLOQUES[0]
+            } else {
+                BLOQUES[((v / max) * 7.0).round().clamp(0.0, 7.0) as usize]
+            }
+        })
+        .collect()
+}
+
+fn lineas_maquina(m: &Maquina) -> Vec<Line<'static>> {
+    let Some(u) = m.muestras.last() else {
+        return vec![Line::from(Span::raw("sin muestras"))];
+    };
+    let carga = match (u.carga_1m, u.ncpu) {
+        (Some(c), Some(n)) => format!("carga {c:.2} / {n} cpu"),
+        (Some(c), None) => format!("carga {c:.2}"),
+        _ => "carga sin dato".to_string(),
+    };
+    let mem = match (u.mem_libre_mb, u.mem_total_mb) {
+        (Some(l), Some(t)) => format!("mem libre {l:.0} / {t:.0} MB"),
+        (Some(l), None) => format!("mem libre {l:.0} MB"),
+        _ => "mem sin dato".to_string(),
+    };
+    let cuenta = |k: &str, v: Option<u64>| match v {
+        Some(n) => format!("{k} {n}"),
+        None => format!("{k} ?"),
+    };
+    let serie: Vec<f64> = m.muestras.iter().filter_map(|x| x.carga_1m).collect();
+    let mut lineas = vec![
+        Line::from(Span::raw(format!(
+            "{carga} · {mem} · {} · {}",
+            cuenta("devs", u.devs),
+            cuenta("suites", u.suites)
+        ))),
+        Line::from(Span::raw(format!("carga 60 min {}", sparkline(&serie)))),
+    ];
+    let top: Vec<String> = u
+        .top
+        .iter()
+        .map(|(n, cpu, rss)| format!("{n} {cpu:.0}% {rss:.0}MB"))
+        .collect();
+    lineas.push(Line::from(Span::raw(if top.is_empty() {
+        "top sin dato".to_string()
+    } else {
+        format!("top {}", top.join(" · "))
+    })));
+    lineas
 }
 
 impl App {
@@ -532,6 +671,7 @@ impl App {
             foto(&gestiones[actual].ruta, &gestiones[actual].nombre.clone())
         };
         let marca = foto.marca;
+        let maquina = Maquina::leer(&gestiones[actual].ruta);
         App {
             gestiones,
             actual,
@@ -541,6 +681,7 @@ impl App {
             cursores: [0; 4],
             con_notify,
             sucia: true,
+            maquina,
         }
     }
 
@@ -594,7 +735,17 @@ impl App {
         self.foto = foto(&g.ruta, &g.nombre.clone());
         self.marca = self.foto.marca;
         self.cursores = [0; 4];
+        self.maquina = Maquina::leer(&g.ruta);
         self.sucia = true;
+    }
+
+    /// Rereads `carga.jsonl` (the OS told us it changed).
+    pub fn recargar_maquina(&mut self) {
+        let nueva = Maquina::leer(&self.gestiones[self.actual].ruta);
+        if nueva != self.maquina {
+            self.maquina = nueva;
+            self.sucia = true;
+        }
     }
 }
 
@@ -731,6 +882,13 @@ pub fn dibujar(frame: &mut Frame, app: &App) {
     .block(Block::default().borders(Borders::ALL));
     frame.render_widget(cabeza, filas[0]);
 
+    let zonas = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(8), Constraint::Length(5)])
+        .split(filas[1]);
+    let maquina = Paragraph::new(lineas_maquina(&app.maquina)).block(bloque("máquina", false));
+    frame.render_widget(maquina, zonas[1]);
+
     let cuerpo = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -739,7 +897,7 @@ pub fn dibujar(frame: &mut Frame, app: &App) {
             Constraint::Percentage(25),
             Constraint::Percentage(20),
         ])
-        .split(filas[1]);
+        .split(zonas[0]);
     let titulos = ["pedidos por estado", "cola del gate", "prs", "pms y devs"];
     let listas = [
         filas_pedidos(&app.foto, app.cursores[0]),
@@ -783,21 +941,38 @@ pub fn correr_foto() -> i32 {
     0
 }
 
-/// Mira `<inbox>/.relay`: avisa cuando `eventos.db` (o su WAL) cambia.
-fn vigilar(relay: &Path) -> Option<(notify::RecommendedWatcher, std::sync::mpsc::Receiver<bool>)> {
+/// What the OS watcher reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Aviso {
+    /// `eventos.db` (or its WAL) changed.
+    Base,
+    /// `.sesiones/carga.jsonl` changed.
+    Carga,
+}
+
+/// Watches `<inbox>/.relay` (`eventos.db`) and `<gestion>/.sesiones`
+/// (`carga.jsonl`) with the OS notifier; no polling.
+fn vigilar(
+    relay: &Path,
+    gestion: &Path,
+) -> Option<(notify::RecommendedWatcher, std::sync::mpsc::Receiver<Aviso>)> {
     use notify::{RecursiveMode, Watcher as _};
-    let (tx, rx) = std::sync::mpsc::channel::<bool>();
+    let (tx, rx) = std::sync::mpsc::channel::<Aviso>();
     let mut observador = notify::RecommendedWatcher::new(
         move |res: Result<notify::Event, notify::Error>| {
-            let toca = res.is_ok_and(|ev| {
+            let Ok(ev) = res else { return };
+            let nombre = |n: &str| {
                 ev.paths.iter().any(|p| {
                     p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.starts_with("eventos.db"))
+                        .and_then(|f| f.to_str())
+                        .is_some_and(|f| f.starts_with(n))
                 })
-            });
-            if toca {
-                let _ = tx.send(true);
+            };
+            if nombre("eventos.db") {
+                let _ = tx.send(Aviso::Base);
+            }
+            if nombre("carga.jsonl") {
+                let _ = tx.send(Aviso::Carga);
             }
         },
         notify::Config::default(),
@@ -806,6 +981,10 @@ fn vigilar(relay: &Path) -> Option<(notify::RecommendedWatcher, std::sync::mpsc:
     observador
         .watch(&relay.join(".relay"), RecursiveMode::NonRecursive)
         .ok()?;
+    // The load file is optional: a gestion without `.sesiones` still works.
+    if let Ok(sesiones) = relay_config::rutas::sesiones_de(gestion) {
+        let _ = observador.watch(&sesiones, RecursiveMode::NonRecursive);
+    }
     Some((observador, rx))
 }
 
@@ -820,13 +999,12 @@ pub fn correr(args: &Args) -> i32 {
     let actual = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let lista = gestiones(&relay_core::entorno::casa().unwrap_or_default());
     let idx = elegir(&lista, &actual);
-    let inbox = relay_core::inbox::resolve_inbox(
-        lista
-            .get(idx)
-            .map(|g| g.ruta.as_path())
-            .unwrap_or(Path::new(".")),
-    );
-    let vigia = vigilar(&inbox);
+    let gestion_ruta = lista
+        .get(idx)
+        .map(|g| g.ruta.clone())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let inbox = relay_core::inbox::resolve_inbox(&gestion_ruta);
+    let vigia = vigilar(&inbox, &gestion_ruta);
     let con_notify = vigia.is_some();
     // El observador vive hasta el final del bucle: soltarlo calla el aviso.
     let (_guardia, rx) = match vigia {
@@ -853,12 +1031,20 @@ pub fn correr(args: &Args) -> i32 {
             }
         }
         let mut toco_base = false;
-        while rx.as_ref().is_some_and(|r| r.try_recv().is_ok()) {
-            toco_base = true;
+        let mut toco_carga = false;
+        while let Some(aviso) = rx.as_ref().and_then(|r| r.try_recv().ok()) {
+            match aviso {
+                Aviso::Base => toco_base = true,
+                Aviso::Carga => toco_carga = true,
+            }
+        }
+        if toco_carga {
+            app.recargar_maquina();
         }
         if !con_notify && ultimo_respaldo.elapsed() >= cada {
             ultimo_respaldo = std::time::Instant::now();
             toco_base = true;
+            app.recargar_maquina();
         }
         if toco_base {
             let g = app.gestiones[app.actual].clone();
@@ -1042,6 +1228,7 @@ mod tests {
             cursores: [0; 4],
             con_notify: true,
             sucia: true,
+            maquina: Maquina::default(),
         };
         let app_despues = App {
             gestiones: vec![gestion],
@@ -1052,6 +1239,7 @@ mod tests {
             cursores: [0; 4],
             con_notify: true,
             sucia: true,
+            maquina: Maquina::default(),
         };
         let texto_antes = pantalla(&app_antes, 100, 30);
         let texto_despues = pantalla(&app_despues, 100, 30);
@@ -1067,5 +1255,69 @@ mod tests {
             texto_despues.contains("cola del gate"),
             "la seccion de cola existe:\n{texto_despues}"
         );
+    }
+
+    fn app_en(dir: &Path) -> App {
+        let g = Gestion {
+            nombre: "g".to_string(),
+            ruta: dir.to_path_buf(),
+        };
+        App::nueva(vec![g], 0, true)
+    }
+
+    fn escribe_carga(dir: &Path, filas: &[String]) {
+        let sesiones = dir.join(".sesiones");
+        std::fs::create_dir_all(&sesiones).expect("sesiones");
+        std::fs::write(sesiones.join("carga.jsonl"), filas.join("\n") + "\n").expect("carga");
+    }
+
+    fn fila_carga(ts: &str, carga: f64, devs: u64) -> String {
+        serde_json::json!({
+            "ts": ts, "carga_1m": carga, "ncpu": 10, "mem_total_mb": 16384.0,
+            "mem_libre_mb": 4321.0, "devs": devs, "suites": 1,
+            "top": [{"pid": 1, "cpu": 45.6, "rss_mb": 90.9, "nombre": "cargo"}]
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn la_maquina_sin_carga_dice_sin_muestras() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let app = app_en(dir.path());
+        let texto = pantalla(&app, 100, 36);
+        assert!(texto.contains("máquina"), "la sección existe:\n{texto}");
+        assert!(texto.contains("sin muestras"), "ausente:\n{texto}");
+        escribe_carga(dir.path(), &[]);
+        let mut app = app_en(dir.path());
+        app.recargar_maquina();
+        let texto = pantalla(&app, 100, 36);
+        assert!(texto.contains("sin muestras"), "vacío:\n{texto}");
+    }
+
+    #[test]
+    fn una_fila_nueva_de_carga_se_redibuja_con_su_dato() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        escribe_carga(dir.path(), &[fila_carga("2026-12-16T10:00:00Z", 2.5, 3)]);
+        let mut app = app_en(dir.path());
+        let antes = pantalla(&app, 110, 36);
+        assert!(antes.contains("carga 2.50 / 10 cpu"), "{antes}");
+        assert!(antes.contains("devs 3"), "{antes}");
+        assert!(antes.contains("cargo 46%"), "{antes}");
+
+        escribe_carga(
+            dir.path(),
+            &[
+                fila_carga("2026-12-16T10:00:00Z", 2.5, 3),
+                "basura que no es json".to_string(),
+                fila_carga("2026-12-16T10:01:00Z", 7.25, 4),
+            ],
+        );
+        app.sucia = false;
+        app.recargar_maquina();
+        assert!(app.sucia, "una fila nueva pide redibujar");
+        let despues = pantalla(&app, 110, 36);
+        assert!(despues.contains("carga 7.25 / 10 cpu"), "{despues}");
+        assert!(despues.contains("devs 4"), "{despues}");
+        assert_eq!(app.maquina.muestras.len(), 2);
     }
 }

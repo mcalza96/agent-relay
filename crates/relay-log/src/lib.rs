@@ -34,6 +34,7 @@ mod reducir;
 pub mod registrar;
 pub mod relaunch_cause;
 pub mod retencion;
+pub mod retiro;
 pub mod sesiones;
 
 pub use consultas::{

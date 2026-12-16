@@ -38,7 +38,6 @@ fn a_sent_message_folds_back_verbatim() {
     assert_eq!(r.text, "[encargo] haz");
     assert_eq!(r.sent, "2026-12-08 10:00 +0000");
     assert_eq!(r.read, None);
-    assert_eq!(r.archived_month, None);
     // The fact carries no ticket/pr keys: the generated columns stay null.
     let (ticket, pr): (Option<String>, Option<i64>) = base
         .query_row(
@@ -209,16 +208,6 @@ fn an_old_generation_ack_never_swallows_the_live_row_ack() {
         "PO",
     )
     .expect("old ack");
-    buzon::record_archived(
-        &base,
-        "PO",
-        "M-187",
-        "2026-11-03 14:56 -0300",
-        "2026-11",
-        "sistema",
-        "2026-11-03 15:01 -0300",
-    )
-    .expect("archive");
     // New generation with the same id, live and unread.
     buzon::record_sent(
         &base,
@@ -241,10 +230,16 @@ fn an_old_generation_ack_never_swallows_the_live_row_ack() {
     )
     .expect("new ack"));
     let live = buzon::live(&base, "PO").expect("live");
-    assert_eq!(live.len(), 1);
-    assert_eq!(live[0].id, "M-187");
-    assert_eq!(live[0].text, "[encargo] nuevo");
-    assert!(live[0].read.is_some(), "the live row is read now");
+    assert_eq!(
+        live.len(),
+        2,
+        "both generations fold; nothing is archived away"
+    );
+    let nuevo = live
+        .iter()
+        .find(|m| m.text == "[encargo] nuevo")
+        .expect("new row");
+    assert!(nuevo.read.is_some(), "the live row is read now");
 }
 
 #[test]
@@ -292,8 +287,10 @@ fn last_note_wins_for_the_text() {
     assert_eq!(rows[0].text, "[aviso] a · b {clase:x} · c {clase:y}");
 }
 
+/// A legacy `mensaje.archivado` fact (written before EVENTOS-RETENCION) is
+/// read-only history: it folds as "read" and nothing writes a new one.
 #[test]
-fn archived_rows_leave_the_live_fold() {
+fn a_legacy_archived_fact_folds_as_read() {
     let (_dir, base) = mundo();
     buzon::record_sent(
         &base,
@@ -305,57 +302,17 @@ fn archived_rows_leave_the_live_fold() {
         0,
     )
     .expect("sent 1");
-    buzon::record_ack(
-        &base,
-        "PM-x",
-        "M-1",
-        "2026-11-04 10:00 +0000",
-        "2026-11-04 11:00 +0000",
-        "PM-x",
+    base.execute(
+        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES \
+         ('buzon:PM-x', 'mensaje.archivado', \
+          '{\"id\":\"M-1\",\"mes\":\"2026-11\",\"sent\":\"2026-11-04 10:00 +0000\"}', \
+          's', '2026-12-09 10:00 +0000', 'legacy-archived-1')",
+        [],
     )
-    .expect("ack 1");
-    buzon::record_sent(
-        &base,
-        "PM-x",
-        "M-2",
-        "dev-B",
-        "[aviso] b",
-        "2026-12-08 10:00 +0000",
-        0,
-    )
-    .expect("sent 2");
-    assert!(buzon::record_archived(
-        &base,
-        "PM-x",
-        "M-1",
-        "2026-11-04 10:00 +0000",
-        "2026-11",
-        "s",
-        "2026-12-09 10:00 +0000"
-    )
-    .expect("archive"));
-    // Archiving twice is a no-op.
-    assert!(!buzon::record_archived(
-        &base,
-        "PM-x",
-        "M-1",
-        "2026-11-04 10:00 +0000",
-        "2026-11",
-        "s",
-        "2026-12-09 10:00 +0000"
-    )
-    .expect("re-archive"));
-    let live = buzon::live(&base, "PM-x").expect("live");
-    assert_eq!(
-        live.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
-        vec!["M-2"]
-    );
-    let old = buzon::archived(&base, "PM-x").expect("archived");
-    assert_eq!(old.len(), 1);
-    assert_eq!(old[0].id, "M-1");
-    assert_eq!(old[0].archived_month.as_deref(), Some("2026-11"));
-    let all = buzon::all(&base, "PM-x").expect("all");
-    assert_eq!(all.len(), 2);
+    .expect("legacy row");
+    let rows = buzon::live(&base, "PM-x").expect("live");
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].read.is_some(), "a legacy archive counts as read");
 }
 
 #[test]
@@ -410,17 +367,7 @@ fn mailboxes_lists_fact_holders_and_max_id_covers_archived() {
         vec!["PM-a".to_string(), "PM-b".to_string()]
     );
     assert_eq!(buzon::max_id(&base, "PM-a").expect("max"), 7);
-    buzon::record_archived(
-        &base,
-        "PM-a",
-        "M-7",
-        "2026-12-08 10:00 +0000",
-        "2026-12",
-        "s",
-        "2026-12-09 10:00 +0000",
-    )
-    .expect("archive");
-    assert_eq!(buzon::max_id(&base, "PM-a").expect("max archived"), 7);
+    assert_eq!(buzon::max_id(&base, "PM-a").expect("max again"), 7);
     assert_eq!(buzon::max_id(&base, "PM-nobody").expect("max empty"), 0);
 }
 

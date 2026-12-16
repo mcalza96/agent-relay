@@ -224,7 +224,11 @@ pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
     // (DEV-MUERTO-PRONTO); every other case keeps the owner-wide 6 h.
     // A live `lanzado` still never goes, however old.
     let entregado_a_cola = input.gate_live || input.gate_verdict == Some(GateVerdict::Green);
-    if name == "lanzado" && entregado_a_cola {
+    // ROJO-NO-ES-CAIDO: a `lanzado` whose delivery the gate judged red is
+    // a delivered dev awaiting rework, not a dead one. The red verdict
+    // already opened the PM's obligation; `Caido` ("lanzado sin dev")
+    // would only misname it and send a second, wrong notice.
+    if name == "lanzado" && (entregado_a_cola || input.gate_verdict == Some(GateVerdict::Red)) {
         return None;
     }
     // VIGIA-SIN-FALSO-CAIDO: a `lanzado` showing recent signs of life is a
