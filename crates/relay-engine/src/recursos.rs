@@ -1006,24 +1006,12 @@ pub fn plan_sweep(
     rows
 }
 
-/// Terminal receipts whose worktree outlived its transition effect.
-///
-/// The effect runs on the transition, but fails closed while the dev's
-/// session is still alive (a relaunch supersedes a running dev), the
-/// worktree is dirty, or a `worktree remove` is refused; nothing retried
-/// it, so those worktrees stayed forever. The motor calls this on each
-/// pass: only final receipts (either spelling) whose `directory` still
-/// exists get the same terminal effect again, under the same guards.
-/// Returns one line per request that freed something or was kept, naming
-/// the reason — a kept worktree is reported, never silent; an unchanged
-/// kept reason is not reported again on the next ticks (see
-/// [`KeptMemory`]). Unreadable receipts reconcile nothing: absence must
-/// never read as final (the sweep's fail-closed rule, same reader).
-/// Cap of worktree candidates one motor pass evaluates (the ticket's N):
-/// each candidate costs git reads and process probes, so an unbounded
-/// pass stalls the tick on a full disk. Iteration order is deterministic
-/// (receipt ids, then directory names), so the next pass resumes where
-/// this one stopped.
+/// Cap of worktree retirements one motor pass performs (the ticket's N):
+/// removals are the expensive step, so the pass stops once it retired
+/// `tope` worktrees. Kept worktrees are evaluated but never consume the
+/// cap, so a removable worktree behind any number of kept ones is still
+/// reached in the same pass. A kept worktree whose directory did not
+/// change skips its git re-check until [`INTERVALO_PODA_S`] passes.
 pub const PRUNE_PASS_CAP: usize = 10;
 
 /// A once-only notice for the owning PM of a kept worktree.
@@ -1046,7 +1034,8 @@ pub struct PruneOutcome {
     pub lines: Vec<String>,
     /// One notice per newly kept worktree, for its owning PM.
     pub notices: Vec<PruneNotice>,
-    /// Candidates evaluated (retired or kept) against the pass cap.
+    /// Worktrees retired against the pass cap (kept worktrees are
+    /// evaluated but never consume it).
     pub reviewed: usize,
 }
 
@@ -1055,6 +1044,14 @@ fn kept_reason(out: &Value) -> Option<&str> {
     out.get("kept")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
+}
+
+/// Whether a terminal outcome retired the worktree: the pass cap
+/// counts these only, so kept worktrees never starve the ones behind.
+fn retired_worktree(out: &Value) -> bool {
+    out.get("freed")
+        .and_then(Value::as_array)
+        .is_some_and(|f| f.iter().any(|x| x == "worktree"))
 }
 
 /// Owning PM and ticket of a prune candidate: the receipt first (the
@@ -1092,34 +1089,44 @@ fn push_notice(
         pm,
         ticket: ticket.clone(),
         text: format!(
-            "[encargo] {ticket}: el worktree de {id} se conserva: {motivo} ({}). La poda lo retira sola cuando se libere.",
+            "[aviso] {ticket}: el worktree de {id} se conserva: {motivo} ({}). Libéralo (haz push o descarta) y la poda lo retira sola.",
             dir.display()
         ),
     });
 }
 
+/// Terminal receipts whose worktree outlived its transition effect.
+///
+/// The effect runs on the transition, but fails closed while the dev's
+/// session is still alive (a relaunch supersedes a running dev), the
+/// worktree is dirty, or a `worktree remove` is refused; nothing retried
+/// it, so those worktrees stayed forever. The motor calls this on each
+/// pass: only final receipts (either spelling) whose `directory` still
+/// exists get the same terminal effect again, under the same guards.
+/// Returns one line per request that freed something or was kept, naming
+/// the reason — a kept worktree is reported, never silent; an unchanged
+/// kept reason is not reported again on the next ticks (see
+/// [`KeptMemory`]). Unreadable receipts reconcile nothing: absence must
+/// never read as final (the sweep's fail-closed rule, same reader).
+/// The pass retires at most `tope` worktrees: kept ones are evaluated
+/// but never consume the cap, so a removable worktree behind any number
+/// of kept ones is still reached in the same pass.
 pub fn reconcile_terminal(
     root: &Path,
     git: &dyn Git,
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
 ) -> Vec<String> {
-    reconcile_terminal_con_reloj(root, git, puerto, relay_core::entorno::epoch_now())
+    reconcile_terminal_con_tope(
+        root,
+        git,
+        puerto,
+        relay_core::entorno::epoch_now(),
+        PRUNE_PASS_CAP,
+    )
+    .lines
 }
 
-/// [`reconcile_terminal`] with the tick clock injected: a kept worktree
-/// whose directory did not change since its last review is not re-checked
-/// with git until [`INTERVALO_PODA_S`] passes (MOTOR-PASADA-BARATA §5).
-/// Freed requests forget their review, so the next tick checks again.
-pub fn reconcile_terminal_con_reloj(
-    root: &Path,
-    git: &dyn Git,
-    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
-    ahora: f64,
-) -> Vec<String> {
-    reconcile_terminal_con_tope(root, git, puerto, ahora, PRUNE_PASS_CAP).lines
-}
-
-/// [`reconcile_terminal_con_reloj`] over at most `tope` candidates, also
+/// [`reconcile_terminal`] over at most `tope` worktree retirements, also
 /// returning the once-only PM notices of newly kept worktrees.
 pub fn reconcile_terminal_con_tope(
     root: &Path,
@@ -1149,12 +1156,12 @@ pub fn reconcile_terminal_con_tope(
             if salida.reviewed >= tope {
                 break;
             }
-            salida.reviewed += 1;
             let out = on_terminal(root, &id, git, puerto);
-            if kept_reason(&out).is_some() {
-                revision.anotar(&id, mtime, ahora);
-            } else {
+            if retired_worktree(&out) {
+                salida.reviewed += 1;
                 revision.olvidar(&id);
+            } else {
+                revision.anotar(&id, mtime, ahora);
             }
             if let Some(line) = memoria.informa(&id, &out) {
                 salida.lines.push(line);
@@ -1172,8 +1179,10 @@ pub fn reconcile_terminal_con_tope(
         if salida.reviewed >= tope {
             break;
         }
-        salida.reviewed += 1;
         let out = on_terminal(root, &id, git, puerto);
+        if retired_worktree(&out) {
+            salida.reviewed += 1;
+        }
         if let Some(line) = memoria.informa(&id, &out) {
             salida.lines.push(line);
             let entry = crate::lanzamiento::entrada(root, &id, git).ok();
@@ -1338,22 +1347,15 @@ fn retire_orphan(
 /// answer an empty map, so every worktree looked receipt-less — and a
 /// dev launched moments earlier, still at its base tip (= main), was
 /// swept and had its processes terminated.
-pub fn sweep_orphans(
-    root: &Path,
-    project: &Path,
-    git: &dyn Git,
-    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
-) -> Vec<String> {
-    sweep_orphans_con_tope(root, project, git, puerto, PRUNE_PASS_CAP).lines
-}
-
-/// [`sweep_orphans`] over at most `tope` worktrees, also returning the
-/// once-only PM notices of newly kept worktrees.
+/// The pass retires at most `tope` worktrees: kept ones are evaluated
+/// but never consume the cap, and a recently reviewed kept worktree
+/// skips its git re-check until [`INTERVALO_PODA_S`] passes.
 pub fn sweep_orphans_con_tope(
     root: &Path,
     project: &Path,
     git: &dyn Git,
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+    ahora: f64,
     tope: usize,
 ) -> PruneOutcome {
     let nombre = project
@@ -1376,6 +1378,7 @@ pub fn sweep_orphans_con_tope(
     dirs.sort();
     let mut salida = PruneOutcome::default();
     let mut memoria = KeptMemory::cargar(root);
+    let mut revision = PodaRevision::cargar(root);
     let finales_lanzamiento = ids_con_entrada_final(root, &receipts);
     for dir in dirs {
         let nombre_dir = dir
@@ -1393,6 +1396,14 @@ pub fn sweep_orphans_con_tope(
             .and_then(Value::as_str)
             .map(str::to_string)
             .unwrap_or_else(|| nombre_dir.clone());
+        // A recently reviewed kept worktree skips its git re-check; it
+        // never consumed the cap either way.
+        let mtime = mtime_ms(&dir);
+        if let Some(mtime) = mtime {
+            if revision.fresca(&id, mtime, ahora) {
+                continue;
+            }
+        }
         let receipt = receipts.get(&id);
         let Some(receipt) = receipt else {
             // No receipt: only a managed worktree (its marker stands) whose
@@ -1403,7 +1414,6 @@ pub fn sweep_orphans_con_tope(
             if salida.reviewed >= tope {
                 break;
             }
-            salida.reviewed += 1;
             let proyecto = PathBuf::from(text(marker, "project"));
             let out = retire_orphan(
                 git,
@@ -1419,6 +1429,12 @@ pub fn sweep_orphans_con_tope(
                     puerto,
                 },
             );
+            if retired_worktree(&out) {
+                salida.reviewed += 1;
+                revision.olvidar(&id);
+            } else if let Some(mtime) = mtime {
+                revision.anotar(&id, mtime, ahora);
+            }
             if let Some(line) = memoria.informa(&id, &out) {
                 salida.lines.push(line);
                 push_notice(
@@ -1437,10 +1453,14 @@ pub fn sweep_orphans_con_tope(
         if salida.reviewed >= tope {
             break;
         }
-        salida.reviewed += 1;
         if crate::lanzamiento::entrada(root, &id, git).is_ok() {
             let out = on_terminal(root, &id, git, puerto);
-            if let Some(line) = memoria.informa(&id, &out) {
+            if retired_worktree(&out) {
+                salida.reviewed += 1;
+                revision.olvidar(&id);
+            } else if let Some(mtime) = mtime {
+                revision.anotar(&id, mtime, ahora);
+            }
                 salida.lines.push(line);
                 let entry = crate::lanzamiento::entrada(root, &id, git).ok();
                 push_notice(
@@ -1485,6 +1505,12 @@ pub fn sweep_orphans_con_tope(
                 puerto,
             },
         );
+        if retired_worktree(&out) {
+            salida.reviewed += 1;
+            revision.olvidar(&id);
+        } else if let Some(mtime) = mtime {
+            revision.anotar(&id, mtime, ahora);
+        }
         if let Some(line) = memoria.informa(&id, &out) {
             salida.lines.push(line);
             push_notice(
@@ -1497,13 +1523,14 @@ pub fn sweep_orphans_con_tope(
         }
     }
     memoria.guardar();
+    revision.guardar();
     salida
 }
 
 /// One motor pass over final worktrees (the ticket's pass): terminal
-/// receipts left unclosed first, then managed orphans — one shared cap,
-/// one notice per request (the first reason wins when both halves see
-/// the same worktree).
+/// receipts left unclosed first, then managed orphans — one shared cap
+/// of worktree retirements, one notice per request (the first reason
+/// wins when both halves see the same worktree).
 pub fn prune_finals(
     root: &Path,
     project: &Path,
@@ -1514,7 +1541,7 @@ pub fn prune_finals(
 ) -> PruneOutcome {
     let mut salida = reconcile_terminal_con_tope(root, git, puerto, ahora, tope);
     let resto = tope.saturating_sub(salida.reviewed);
-    let mas = sweep_orphans_con_tope(root, project, git, puerto, resto);
+    let mas = sweep_orphans_con_tope(root, project, git, puerto, ahora, resto);
     salida.reviewed += mas.reviewed;
     for line in mas.lines {
         if !salida.lines.contains(&line) {

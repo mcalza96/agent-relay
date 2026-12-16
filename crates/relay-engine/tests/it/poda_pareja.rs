@@ -463,7 +463,15 @@ fn huerfano_sin_recibo_con_rama_en_main_es_barrido() -> Result<(), String> {
     sin_recibo(&m)?;
     assert!(m.dir.is_dir());
     let lineas =
-        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
+        relay_engine::recursos::sweep_orphans_con_tope(
+            &m.root,
+            &m.app,
+            &relay_git::arbol::GitCli,
+            None,
+            1_700_000_000.0,
+            relay_engine::recursos::PRUNE_PASS_CAP,
+        )
+        .lines;
     assert!(!m.dir.exists(), "swept: {lineas:?}");
     assert!(!m.rama_existe(), "branch swept too: {lineas:?}");
     assert!(
@@ -481,7 +489,15 @@ fn huerfano_sin_recibo_con_rama_fuera_de_main_se_conserva() -> Result<(), String
     let m = Mundo::nuevo("", false)?;
     sin_recibo(&m)?;
     let lineas =
-        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
+        relay_engine::recursos::sweep_orphans_con_tope(
+            &m.root,
+            &m.app,
+            &relay_git::arbol::GitCli,
+            None,
+            1_700_000_000.0,
+            relay_engine::recursos::PRUNE_PASS_CAP,
+        )
+        .lines;
     assert!(m.dir.is_dir(), "kept: {lineas:?}");
     assert!(
         lineas
@@ -500,7 +516,15 @@ fn huerfano_con_recibo_final_sin_entrada_es_barrido() -> Result<(), String> {
     m.descartar_por_escritor()?;
     std::fs::remove_file(m.root.join(".lanzar").join("log")).map_err(|e| e.to_string())?;
     let lineas =
-        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
+        relay_engine::recursos::sweep_orphans_con_tope(
+            &m.root,
+            &m.app,
+            &relay_git::arbol::GitCli,
+            None,
+            1_700_000_000.0,
+            relay_engine::recursos::PRUNE_PASS_CAP,
+        )
+        .lines;
     assert!(!m.dir.exists(), "swept through the marker: {lineas:?}");
     assert!(!m.rama_existe(), "{lineas:?}");
     Ok(())
@@ -683,7 +707,15 @@ fn recibos_ilegibles_no_barren_nada() -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     let lineas =
-        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
+        relay_engine::recursos::sweep_orphans_con_tope(
+            &m.root,
+            &m.app,
+            &relay_git::arbol::GitCli,
+            None,
+            1_700_000_000.0,
+            relay_engine::recursos::PRUNE_PASS_CAP,
+        )
+        .lines;
     assert!(
         m.dir.is_dir(),
         "unreadable receipts sweep nothing: {lineas:?}"
@@ -714,7 +746,15 @@ fn recien_lanzado_sin_session_y_sin_commit_propio_se_conserva() -> Result<(), St
         .remove("session");
     std::fs::write(&ruta, marcador.to_string()).map_err(|e| e.to_string())?;
     let lineas =
-        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
+        relay_engine::recursos::sweep_orphans_con_tope(
+            &m.root,
+            &m.app,
+            &relay_git::arbol::GitCli,
+            None,
+            1_700_000_000.0,
+            relay_engine::recursos::PRUNE_PASS_CAP,
+        )
+        .lines;
     assert!(m.dir.is_dir(), "kept: {lineas:?}");
     assert!(m.rama_existe(), "and its branch: {lineas:?}");
     assert!(
@@ -752,7 +792,15 @@ fn huerfano_sin_commit_propio_con_entrada_final_en_el_registro_es_barrido() -> R
     entrada["status"] = json!("discarded");
     std::fs::write(&ruta_log, format!("{entrada}\n")).map_err(|e| e.to_string())?;
     let lineas =
-        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
+        relay_engine::recursos::sweep_orphans_con_tope(
+            &m.root,
+            &m.app,
+            &relay_git::arbol::GitCli,
+            None,
+            1_700_000_000.0,
+            relay_engine::recursos::PRUNE_PASS_CAP,
+        )
+        .lines;
     assert!(!m.dir.exists(), "swept on the final log record: {lineas:?}");
     assert!(!m.rama_existe(), "branch swept too: {lineas:?}");
     Ok(())
@@ -904,9 +952,54 @@ fn poda_con_tope_retira_n_por_pasada() -> Result<(), String> {
     assert!(dir3.is_dir(), "over the cap it waits");
     assert!(m.rama_existe_para(&rama3), "and its branch");
     let segunda = reconcile_terminal_con_tope(&m.root, git, None, ahora, 2);
-    assert_eq!(segunda.reviewed, 1, "the next pass resumes: {segunda:?}");
+    assert_eq!(segunda.reviewed, 1, "the next pass retires the rest: {segunda:?}");
     assert!(!dir3.exists(), "an integrated pedido loses its worktree");
     assert!(!m.rama_existe_para(&rama3), "and its branch: {segunda:?}");
+    Ok(())
+}
+
+// WORKTREES-CERRADOS rework, point 1 (starvation): kept worktrees never
+// consume the pass cap, so a removable worktree sorted behind any number
+// of kept ones is still retired in the first pass — the cap counts
+// removals only.
+#[test]
+fn poda_con_tope_alcanza_al_ultimo_tras_conservados() -> Result<(), String> {
+    use relay_engine::recursos::reconcile_terminal_con_tope;
+    let m = Mundo::nuevo("", true)?;
+    // The fixture's own request stays dirty (kept) ...
+    std::fs::write(m.dir.join("suelto.txt"), "wip").map_err(|e| e.to_string())?;
+    m.descartar_por_escritor()?;
+    // ... plus four more kept ahead of the removable one ...
+    for i in 2..=5 {
+        let id = format!("TK-{i}--PM-a--00{i}");
+        let (dir, _) = m.agregar(&id, "", true)?;
+        std::fs::write(dir.join("suelto.txt"), "wip").map_err(|e| e.to_string())?;
+        m.descartar_para(&id)?;
+    }
+    // ... and the removable one sorts last.
+    const FIN: &str = "TK-9--PM-a--009";
+    let (dir_fin, rama_fin) = m.agregar(FIN, "", true)?;
+    m.descartar_para(FIN)?;
+    let git = &relay_git::arbol::GitCli;
+    let primera = reconcile_terminal_con_tope(&m.root, git, None, 1_700_000_000.0, 2);
+    assert!(
+        !dir_fin.exists(),
+        "the last removable goes in the first pass: {primera:?}"
+    );
+    assert!(
+        !m.rama_existe_para(&rama_fin),
+        "and its branch: {primera:?}"
+    );
+    assert_eq!(
+        primera.reviewed, 1,
+        "the cap counts removals only: {primera:?}"
+    );
+    assert!(m.dir.is_dir(), "the kept stay: {primera:?}");
+    assert_eq!(
+        primera.notices.len(),
+        5,
+        "each kept is still reported once: {primera:?}"
+    );
     Ok(())
 }
 
