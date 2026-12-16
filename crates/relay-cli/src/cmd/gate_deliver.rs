@@ -58,6 +58,7 @@ pub fn ejecutar(args: &[String], full: bool) -> i32 {
             sha_dev: option(args, "--sha-dev"),
             candados_ok: option(args, "--candados-ok"),
             seleccion_desde: None,
+            disco: relay_gate::tree::Disco::Maquina,
         };
         delivery::full(&req, &GitCli, &tool)
     } else {
@@ -73,6 +74,7 @@ pub fn ejecutar(args: &[String], full: bool) -> i32 {
             wait_s,
             sha_dev: option(args, "--sha-dev"),
             home: None,
+            disco: relay_gate::tree::Disco::Maquina,
         };
         delivery::deliver(&req, &GitCli, &tool)
     };
@@ -165,6 +167,7 @@ pub fn tree_run(args: &[String]) -> i32 {
         test_max_s: config.topes.pt_test_max_s,
         failures_max: config.topes.pt_fallos_max,
         clean_junit: false,
+        disco: relay_gate::tree::Disco::Maquina,
     };
     match relay_gate::tree::run(&setup, &GitCli, true) {
         Ok(ran) => {
@@ -202,7 +205,14 @@ pub fn inherited(args: &[String]) -> i32 {
     let tests = options(args, "--test");
     let gestion = relay_config::gestion_declarada(&project);
     let tool = crate::raiz::raiz_repo().unwrap_or_else(|| project.clone());
-    let p = pedido(&project, &gestion, &tool, &base, &tests);
+    let p = pedido(
+        &project,
+        &gestion,
+        &tool,
+        &base,
+        &tests,
+        relay_gate::tree::Disco::Maquina,
+    );
     let en_base = p.ok().and_then(|p| fallan_en_base(&p, &GitCli));
     println!("{}", serde_json::json!(heredados(&tests, en_base.as_ref())));
     0

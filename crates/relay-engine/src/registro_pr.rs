@@ -311,6 +311,7 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
         inbox: root,
         candados_ok: r.candados_ok,
         estado_ok: r.estado_ok,
+        disco: relay_gate::tree::Disco::Maquina,
     };
     checks_registro::exigir(project, r.git, &contexto)
         .map_err(|e| format!("registrar-pr no registra el PR #{pr}: {e}"))?;

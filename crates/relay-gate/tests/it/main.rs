@@ -16,6 +16,7 @@ mod cola_reintento;
 mod config_del_arbol;
 mod delivery;
 mod delivery_repo;
+mod disco;
 mod environment;
 mod evidencia_nulos;
 mod firma_combina;

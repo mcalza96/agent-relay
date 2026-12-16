@@ -5,7 +5,7 @@
 //! exported, so a check that neither compiles nor tests never waits on a
 //! held slot. A red one stops the registration with its own words.
 
-use relay_gate::tree::{run, Setup};
+use relay_gate::tree::{run, Disco, Setup};
 use relay_git::arbol::Git;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -18,6 +18,9 @@ pub struct Contexto<'a> {
     pub inbox: &'a Path,
     pub candados_ok: Option<&'a str>,
     pub estado_ok: Option<&'a str>,
+    /// Free-disk measurement and floor of the tree run: the queue passes
+    /// [`Disco::Maquina`]; tests inject, so no test reads the host disk.
+    pub disco: Disco,
 }
 
 /// Last non-empty lines of a red check: the rejection quotes the check.
@@ -82,6 +85,7 @@ pub fn exigir(project: &Path, git: &dyn Git, c: &Contexto<'_>) -> Result<(), Str
         phases: checks.clone(),
         extra,
         timeout_s: 600.0,
+        disco: c.disco,
         ..Setup::default()
     };
     let corrida = run(&setup, git, false).map_err(|e| format!("checks: no corrió ({e})"))?;

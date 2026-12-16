@@ -210,8 +210,18 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
                     primera(&detail)
                 ));
             }
-            let pedido =
-                relay_gate::heredado::pedido(g.project, g.gestion, g.tool, base, &failures);
+            // GATE-DISCO-AISLADO: this chain runs from both the queue and
+            // `dev_worktree fusionar` (shared with tests), so the disk guard
+            // is the entry's (launcher/queue admission and the gate CLI);
+            // the inner base run takes the injectable default.
+            let pedido = relay_gate::heredado::pedido(
+                g.project,
+                g.gestion,
+                g.tool,
+                base,
+                &failures,
+                relay_gate::tree::Disco::default(),
+            );
             let en_base = pedido
                 .ok()
                 .and_then(|p| relay_gate::heredado::fallan_en_base(&p, &cli));

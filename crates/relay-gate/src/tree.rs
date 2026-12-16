@@ -92,6 +92,65 @@ pub fn relative(path: &str) -> bool {
     !path.is_empty() && !path.starts_with('/') && !path.split('/').any(|p| p == "..")
 }
 
+/// Free-disk measurement and floor the gate guard reads.
+///
+/// The guard never measures the host by itself: the entry point (gate queue
+/// or CLI) passes [`Disco::Maquina`]; tests pass [`Disco::Fija`], so no test
+/// depends on the free space of the machine (GATE-DISCO-AISLADO). `Default`
+/// is the injected form with no limit: a setup that does not say how to
+/// measure never refuses for disk.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Disco {
+    /// The host volume of the gate temp dir and the machine floor: the one
+    /// `relay_config::topes::disco_min_gb` the launcher and notice also read.
+    Maquina,
+    /// Injected free GB and floor (tests): no host read, no relief.
+    Fija { libre_gb: f64, min_gb: f64 },
+}
+
+impl Disco {
+    /// Free GB now: measured on the host, or the injected value.
+    #[must_use]
+    pub fn libre_gb(self) -> f64 {
+        match self {
+            Self::Maquina => relay_core::fs::free_gb(&std::env::temp_dir()),
+            Self::Fija { libre_gb, .. } => libre_gb,
+        }
+    }
+
+    /// Floor in GB: the machine's single floor, or the injected one.
+    #[must_use]
+    pub fn min_gb(self) -> f64 {
+        match self {
+            Self::Maquina => relay_config::topes::disco_min_gb(),
+            Self::Fija { min_gb, .. } => min_gb,
+        }
+    }
+
+    /// Whether the tree may start compiling.
+    #[must_use]
+    pub fn alcanza(self) -> bool {
+        self.libre_gb() >= self.min_gb()
+    }
+
+    /// Whether the low-disk relief applies: trimming the installed skill
+    /// target is a host action, never a test side effect.
+    #[must_use]
+    pub fn es_maquina(self) -> bool {
+        matches!(self, Self::Maquina)
+    }
+}
+
+impl Default for Disco {
+    /// No host read: an unset measurement never blocks.
+    fn default() -> Self {
+        Self::Fija {
+            libre_gb: f64::INFINITY,
+            min_gb: 0.0,
+        }
+    }
+}
+
 /// One run in a clean tree.
 #[derive(Debug, Clone, Default)]
 pub struct Setup {
@@ -114,6 +173,8 @@ pub struct Setup {
     /// Delete the declared JUnit files before running: a report committed in
     /// the tree must never stand for this run (the red run reads only its own).
     pub clean_junit: bool,
+    /// Free-disk measurement and floor of the guard (see [`Disco`]).
+    pub disco: Disco,
 }
 
 /// What a run in a tree leaves: the phases, the merged JUnit and the
@@ -947,17 +1008,6 @@ pub fn retire_orphans(project: &Path, git: &dyn Git, roots: &[PathBuf]) -> (usiz
     (removed, freed)
 }
 
-/// Free-disk floor (GB) under which no gate tree starts compiling: the
-/// machine `[topes] gate_disco_min_gb`, else 20 GB. Same key the launcher
-/// and the daily notice read.
-#[must_use]
-fn disco_min() -> f64 {
-    relay_core::entorno::agent_relay_dir()
-        .and_then(|d| relay_config::tope_maquina_en(&d, "gate_disco_min_gb"))
-        .filter(|gb| *gb > 0.0)
-        .unwrap_or(20.0)
-}
-
 /// Run `setup.phases` in a clean tree of `setup.tip` and retire it.
 ///
 /// `gate` marks a gate phase run: it holds one gate-priority slot for the
@@ -982,23 +1032,27 @@ fn run_inner(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Resul
     sweep_orphan_trees(&setup.project, git);
     // Low disk trims before giving up (MAQUINA-DESPIERTA-DISCO): dead
     // trees already retired above, foreign skill-target profiles go next;
-    // a still-full disk refuses cleanly instead of dying mid-compile.
-    if relay_core::fs::free_gb(&std::env::temp_dir()) < disco_min() {
-        let freed = relay_core::fs::trim_target_profile(
-            &relay_core::fs::skill_dir().join("target"),
-            relay_core::fs::SKILL_PROFILE,
-        );
-        if freed > 0 {
-            crate::runner::anotar_en_vivo(&format!(
-                "[gate] disco bajo: target de la skill recortado, liberó {:.1} MB",
-                freed as f64 / 1_048_576.0
-            ));
+    // a still-full disk refuses cleanly instead of dying mid-compile. The
+    // measurement is the setup's (GATE-DISCO-AISLADO): only a real host
+    // reading trims or refuses, so tests never depend on the machine disk.
+    if !setup.disco.alcanza() {
+        if setup.disco.es_maquina() {
+            let freed = relay_core::fs::trim_target_profile(
+                &relay_core::fs::skill_dir().join("target"),
+                relay_core::fs::SKILL_PROFILE,
+            );
+            if freed > 0 {
+                crate::runner::anotar_en_vivo(&format!(
+                    "[gate] disco bajo: target de la skill recortado, liberó {:.1} MB",
+                    freed as f64 / 1_048_576.0
+                ));
+            }
         }
-        if relay_core::fs::free_gb(&std::env::temp_dir()) < disco_min() {
+        if !setup.disco.alcanza() {
             return Err(Error::Payload(format!(
                 "disco bajo: {:.1} GB libres < {:.0} GB, el gate no compila sin espacio",
-                relay_core::fs::free_gb(&std::env::temp_dir()),
-                disco_min()
+                setup.disco.libre_gb(),
+                setup.disco.min_gb()
             )));
         }
     }
