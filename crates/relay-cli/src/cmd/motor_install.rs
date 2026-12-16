@@ -20,6 +20,14 @@ pub fn print_plan(plan: &[InstallAction]) {
     }
 }
 
+/// Linux `--seco`: the unit path and text, nothing written.
+#[cfg(target_os = "linux")]
+pub fn print_unit(home: &std::path::Path, spec: &ServiceSpec) {
+    use relay_engine::instalacion::{systemd_unit_from_spec, systemd_unit_path};
+    println!("write {}", systemd_unit_path(home, spec).display());
+    print!("{}", systemd_unit_from_spec(spec));
+}
+
 /// Installs `spec`; with `remove_legacy` the retired job comes out too.
 /// Returns the process exit code.
 pub fn execute(spec: &ServiceSpec, remove_legacy: bool) -> i32 {
