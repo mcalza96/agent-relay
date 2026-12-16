@@ -164,7 +164,7 @@ fn the_child_inherits_only_the_given_env() {
     assert!(!visto.contains("GH_TOKEN"), "no launcher credential leaks");
 }
 /// The launched dev runs at niceness 10 and its children inherit it
-/// (DEV-RECURSOS-ACOTADOS): the `ps -o nice=` check of the ticket.
+/// (DEV-RECURSOS-ACOTADOS), read back through the process owner.
 #[test]
 #[cfg(unix)]
 fn the_launched_dev_starts_at_niceness_ten_and_children_inherit() {
@@ -181,35 +181,22 @@ fn the_launched_dev_starts_at_niceness_ten_and_children_inherit() {
         Duration::from_secs(10),
     )
     .unwrap();
-    let nice_of = |p: u32| {
-        let out = Command::new("ps")
-            .args(["-o", "nice=", "-p", &p.to_string()])
-            .stdin(std::process::Stdio::null())
-            .output()
-            .expect("ps runs");
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    };
-    let propio = nice_of(pid);
-    // Every live row as (pid, ppid, nice): a later fork of the dev reads
-    // the same niceness.
-    let tabla = Command::new("ps")
-        .args(["-A", "-o", "pid=,ppid=,nice="])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .expect("ps runs");
-    let tabla = String::from_utf8_lossy(&tabla.stdout).into_owned();
-    let _ = Command::new("kill").arg(pid.to_string()).status();
-    assert_eq!(propio, "10", "the dev harness process runs at niceness 10");
-    let hijos: Vec<&str> = tabla
-        .lines()
-        .filter_map(|linea| {
-            let mut partes = linea.split_whitespace();
-            let (_hijo, padre, nice) = (partes.next()?, partes.next()?, partes.next()?);
-            (padre == pid.to_string().as_str()).then_some(nice)
-        })
+    // Every live child of the dev: a later fork reads the same niceness.
+    let tabla = relay_core::proceso::listar().expect("snapshot runs");
+    let propio = relay_core::proceso::prioridad(pid);
+    let hijos: Vec<i32> = tabla
+        .iter()
+        .filter(|p| p.ppid == pid)
+        .map(|p| relay_core::proceso::prioridad(p.pid).unwrap_or(-99))
         .collect();
+    let _ = Command::new("kill").arg(pid.to_string()).status();
+    assert_eq!(
+        propio,
+        Some(10),
+        "the dev harness process runs at niceness 10"
+    );
     assert!(
-        hijos.iter().all(|nice| *nice == "10"),
-        "every later fork inherits niceness 10: {tabla}"
+        hijos.iter().all(|nice| *nice == 10),
+        "every later fork inherits niceness 10: {tabla:?}"
     );
 }

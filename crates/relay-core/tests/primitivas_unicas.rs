@@ -636,6 +636,74 @@ fn no_raw_file_lock_outside_fs() {
     );
 }
 
+/// WIN-SERVICIO: process inspection goes through the owner
+/// (`relay_core::proceso::listar` over `sysinfo`), and service
+/// installation through `instalacion::install_service`. Production lines
+/// naming the inspection binaries `"ps"`/`"lsof"`/`"pgrep"` fail
+/// everywhere — the owner included, it reads `sysinfo` now — and
+/// `"launchctl"` lives only in the unix implementation inside
+/// `relay-engine/src/instalacion.rs`. No exceptions: the list starts
+/// empty and only shrinks (it cannot grow back). Production lines only:
+/// `#[cfg(test)]` to end of file is out of scope, like the locks above.
+#[test]
+fn no_ps_lsof_pgrep_anywhere_and_launchctl_only_in_instalacion_unix() {
+    const SERVICE_OWNER: &str = "relay-engine/src/instalacion.rs";
+    const BANNED: &[&str] = &["\"ps\"", "\"lsof\"", "\"pgrep\""];
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut violations: Vec<String> = vec![];
+    let mut owner_hits = 0usize;
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !rel.starts_with("relay-") || !rel.contains("/src/") {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        for (i, line) in text.lines().enumerate() {
+            if line.contains("#[cfg(test)]") {
+                break;
+            }
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            for pattern in BANNED {
+                if line.contains(pattern) {
+                    violations.push(format!(
+                        "{rel}:{}: `{pattern}` outside proceso (use relay_core::proceso::listar)",
+                        i + 1
+                    ));
+                }
+            }
+            if line.contains("\"launchctl\"") {
+                if rel == SERVICE_OWNER {
+                    owner_hits += 1;
+                } else {
+                    violations.push(format!(
+                        "{rel}:{}: `\"launchctl\"` outside instalacion::install_service (unix)",
+                        i + 1
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        owner_hits > 0,
+        "instalacion unix impl names no launchctl (stale?)"
+    );
+    assert!(
+        violations.is_empty(),
+        "inspect processes only through relay_core::proceso::listar:\n{}",
+        violations.join("\n")
+    );
+}
+
 /// WIN-ARCHIVOS: symlink creation, the executable bit and `/tmp` literals
 /// live only in `relay-core::fs` (`enlazar`, `make_executable`,
 /// `is_executable`, `temp_roots`, `short_temp_dir`, `resolve_alias`).

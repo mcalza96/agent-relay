@@ -31,18 +31,73 @@ pub fn recortar_log(camino: &Path, tope: usize) {
     }
 }
 
-/// The single per-machine plist: every registered project is served by one
-/// daemon reading the same registry. Printing only; never writes.
-/// `self_hosted` carries `SCRUM_SELF_HOSTED` to the launcher the motor runs:
-/// without it a self-hosted project fails the canonical-entries check.
+/// One service the same way on every platform: label, command, env and
+/// log. launchd renders it as a plist (the log is launchd's business
+/// there and stays out of the plist, byte for byte); the Windows Task
+/// Scheduler renders it as a task definition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceSpec {
+    /// Service/task name (`MOTOR_LABEL` for the motor).
+    pub label: String,
+    /// Program and arguments (`[binary, "motor"]` for the motor).
+    pub command: Vec<String>,
+    /// Environment handed to the command, in order.
+    pub env: Vec<(String, String)>,
+    /// File the command's output is appended to (Windows task only;
+    /// `None` leaves the task's output nowhere).
+    pub log: Option<PathBuf>,
+}
+
+/// The motor as a [`ServiceSpec`]: one daemon for the whole machine,
+/// reading the registry at `casa`. `self_hosted` carries
+/// `SCRUM_SELF_HOSTED` to the launcher the motor runs: without it a
+/// self-hosted project fails the canonical-entries check.
 #[must_use]
-pub fn plist(binario: &str, casa: &str, path_gate: &str, self_hosted: &str) -> String {
-    let label = MOTOR_LABEL;
-    let auto = if self_hosted.is_empty() {
-        String::new()
-    } else {
-        format!("\t\t<key>SCRUM_SELF_HOSTED</key>\n\t\t<string>{self_hosted}</string>\n")
-    };
+pub fn motor_spec(binary: &str, casa: &str, path_gate: &str, self_hosted: &str) -> ServiceSpec {
+    let mut env = vec![
+        ("AGENT_RELAY_DIR".to_string(), casa.to_string()),
+        ("PATH".to_string(), path_gate.to_string()),
+    ];
+    if !self_hosted.is_empty() {
+        env.push(("SCRUM_SELF_HOSTED".to_string(), self_hosted.to_string()));
+    }
+    ServiceSpec {
+        label: MOTOR_LABEL.to_string(),
+        command: vec![binary.to_string(), "motor".to_string()],
+        env,
+        log: Some(PathBuf::from(casa).join("motor.log")),
+    }
+}
+
+/// The retired Python job as a spec (label only: uninstalling needs
+/// nothing else).
+#[must_use]
+pub fn legacy_spec() -> ServiceSpec {
+    ServiceSpec {
+        label: LEGACY_LABEL.to_string(),
+        command: Vec::new(),
+        env: Vec::new(),
+        log: None,
+    }
+}
+
+/// The launchd rendering of a spec. For [`motor_spec`] this is byte for
+/// byte the plist the installer has always written (golden test in
+/// `legacy_pass`): label, program arguments, environment, KeepAlive,
+/// RunAtLoad.
+#[must_use]
+pub fn plist_from_spec(spec: &ServiceSpec) -> String {
+    let args: String = spec
+        .command
+        .iter()
+        .map(|a| format!("\t\t<string>{a}</string>\n"))
+        .collect();
+    let env: String = spec
+        .env
+        .iter()
+        .map(|(k, v)| format!("\t\t<key>{k}</key>\n\t\t<string>{v}</string>\n"))
+        .collect();
+    let label = &spec.label;
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -52,16 +107,10 @@ pub fn plist(binario: &str, casa: &str, path_gate: &str, self_hosted: &str) -> S
 	<string>{label}</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>{binario}</string>
-		<string>motor</string>
-	</array>
+{args}	</array>
 	<key>EnvironmentVariables</key>
 	<dict>
-		<key>AGENT_RELAY_DIR</key>
-		<string>{casa}</string>
-		<key>PATH</key>
-		<string>{path_gate}</string>
-{auto}	</dict>
+{env}	</dict>
 	<key>KeepAlive</key>
 	<true/>
 	<key>RunAtLoad</key>
@@ -70,6 +119,15 @@ pub fn plist(binario: &str, casa: &str, path_gate: &str, self_hosted: &str) -> S
 </plist>
 "#
     )
+}
+
+/// The single per-machine plist: every registered project is served by one
+/// daemon reading the same registry. Printing only; never writes.
+/// `self_hosted` carries `SCRUM_SELF_HOSTED` to the launcher the motor runs:
+/// without it a self-hosted project fails the canonical-entries check.
+#[must_use]
+pub fn plist(binario: &str, casa: &str, path_gate: &str, self_hosted: &str) -> String {
+    plist_from_spec(&motor_spec(binario, casa, path_gate, self_hosted))
 }
 
 /// Registry decoded for the `--seco` preview.
@@ -160,5 +218,296 @@ pub fn describe(action: &InstallAction) -> String {
         InstallAction::LoadMotor { dest } => format!("load -w {}", dest.display()),
         InstallAction::UnloadLegacy { dest } => format!("unload -w {}", dest.display()),
         InstallAction::RemoveLegacy { dest } => format!("remove {}", dest.display()),
+    }
+}
+
+/// Installs `spec` as a service: launchd on unix (the plist, then
+/// `launchctl load -w`), a Task Scheduler task on Windows. The one
+/// function both `relay motor install` and the legacy sweep go through;
+/// no other code names the platform's service machinery.
+pub fn install_service(spec: &ServiceSpec) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        install_service_unix(spec)
+    }
+    #[cfg(windows)]
+    {
+        install_service_windows(spec)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = spec;
+        Err("service install is not supported on this platform".to_string())
+    }
+}
+
+/// Removes `spec`'s service: launchd unloads and forgets the plist on
+/// unix (an unload failure is best-effort, like the old legacy sweep),
+/// Task Scheduler deletes the task on Windows.
+pub fn uninstall_service(spec: &ServiceSpec) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        uninstall_service_unix(spec)
+    }
+    #[cfg(windows)]
+    {
+        uninstall_service_windows(spec)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = spec;
+        Err("service uninstall is not supported on this platform".to_string())
+    }
+}
+
+/// The plist path of `spec` under `home`'s LaunchAgents.
+#[cfg(unix)]
+fn plist_path(home: &Path, spec: &ServiceSpec) -> PathBuf {
+    agents_dir(home).join(format!("{}.plist", spec.label))
+}
+
+#[cfg(unix)]
+fn servicio_home() -> Result<PathBuf, String> {
+    relay_core::entorno::casa().ok_or_else(|| "no home directory".to_string())
+}
+
+/// The only `launchctl` in the workspace: load the freshly written plist.
+#[cfg(unix)]
+fn launchctl(args: &[String]) -> Result<std::process::ExitStatus, String> {
+    std::process::Command::new("launchctl")
+        .args(args)
+        .status()
+        .map_err(|e| format!("cannot run launchctl ({e})"))
+}
+
+#[cfg(unix)]
+fn install_service_unix(spec: &ServiceSpec) -> Result<(), String> {
+    let home = servicio_home()?;
+    let dest = plist_path(&home, spec);
+    if let Some(padre) = dest.parent() {
+        std::fs::create_dir_all(padre)
+            .map_err(|e| format!("cannot create {} ({e})", padre.display()))?;
+    }
+    std::fs::write(&dest, plist_from_spec(spec))
+        .map_err(|e| format!("cannot write {} ({e})", dest.display()))?;
+    let estado = launchctl(&[
+        "load".to_string(),
+        "-w".to_string(),
+        dest.to_string_lossy().into_owned(),
+    ])?;
+    if !estado.success() {
+        return Err(format!("launchctl load failed for {}", dest.display()));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn uninstall_service_unix(spec: &ServiceSpec) -> Result<(), String> {
+    let home = servicio_home()?;
+    let dest = plist_path(&home, spec);
+    // Best-effort: the job may not be loaded.
+    let _ = launchctl(&[
+        "unload".to_string(),
+        "-w".to_string(),
+        dest.to_string_lossy().into_owned(),
+    ]);
+    match std::fs::remove_file(&dest) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("cannot remove {} ({e})", dest.display())),
+    }
+}
+
+/// XML-escapes one text node for the task definition.
+#[cfg(any(windows, test))]
+fn xml_escape(texto: &str) -> String {
+    texto
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// The Task Scheduler definition of `spec`: a logon trigger (the machine
+/// comes up with the motor), restart-on-failure (a crash revives the
+/// motor without a logon — the piece plain `schtasks /SC ONLOGON`
+/// cannot ask for, which is why the definition goes through `/XML`
+/// instead of the trigger shortcut), unlimited runtime, and the command
+/// wrapped so the spec's env and log survive: Task Scheduler actions
+/// carry no environment block. A `"` or newline in any piece cannot be
+/// quoted safely for `cmd`, so it is rejected instead of mangled.
+#[cfg(any(windows, test))]
+fn task_xml(spec: &ServiceSpec) -> Result<String, String> {
+    if spec.command.is_empty() {
+        return Err("service spec has no command".to_string());
+    }
+    let mut piezas: Vec<&str> = spec.command.iter().map(String::as_str).collect();
+    piezas.extend(spec.env.iter().flat_map(|(k, v)| [k.as_str(), v.as_str()]));
+    let log_txt = spec.log.as_ref().map(|l| l.to_string_lossy().into_owned());
+    if let Some(log) = &log_txt {
+        piezas.push(log);
+    }
+    if let Some(mala) = piezas
+        .iter()
+        .find(|p| p.contains('"') || p.contains('\n') || p.contains('\r'))
+    {
+        return Err(format!(
+            "service spec piece cannot be quoted for the task: {mala:?}"
+        ));
+    }
+    let mut linea = String::new();
+    for (clave, valor) in &spec.env {
+        linea.push_str(&format!("set \"{clave}={valor}\"&& "));
+    }
+    linea.push_str(
+        &spec
+            .command
+            .iter()
+            .map(|a| format!("\"{a}\""))
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
+    if let Some(log) = &spec.log {
+        linea.push_str(&format!(" >> \"{}\" 2>&1", log.display()));
+    }
+    let argumentos = xml_escape(&linea);
+    Ok(format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+    </LogonTrigger>
+  </Triggers>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>3</Count>
+    </RestartOnFailure>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>cmd.exe</Command>
+      <Arguments>{argumentos}</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+"#
+    ))
+}
+
+#[cfg(windows)]
+fn schtasks(args: &[&str]) -> Result<std::process::Output, String> {
+    std::process::Command::new("schtasks")
+        .args(args)
+        .output()
+        .map_err(|e| format!("cannot run schtasks ({e})"))
+}
+
+#[cfg(windows)]
+fn install_service_windows(spec: &ServiceSpec) -> Result<(), String> {
+    let xml = task_xml(spec)?;
+    let ruta = std::env::temp_dir().join(format!("relay-service-{}.xml", std::process::id()));
+    std::fs::write(&ruta, xml).map_err(|e| format!("cannot write {} ({e})", ruta.display()))?;
+    let salida = schtasks(&[
+        "/Create",
+        "/TN",
+        &spec.label,
+        "/F",
+        "/XML",
+        &ruta.to_string_lossy(),
+    ]);
+    let _ = std::fs::remove_file(&ruta);
+    let salida = salida?;
+    if salida.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "schtasks /Create failed for {}: {}",
+            spec.label,
+            String::from_utf8_lossy(&salida.stderr).trim()
+        ))
+    }
+}
+
+#[cfg(windows)]
+fn uninstall_service_windows(spec: &ServiceSpec) -> Result<(), String> {
+    let salida = schtasks(&["/Delete", "/TN", &spec.label, "/F"])?;
+    if salida.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "schtasks /Delete failed for {}: {}",
+            spec.label,
+            String::from_utf8_lossy(&salida.stderr).trim()
+        ))
+    }
+}
+
+/// Whether the task exists (the Windows round-trip test queries through
+/// here instead of parsing `schtasks /Query` output).
+#[cfg(windows)]
+fn service_exists_windows(label: &str) -> bool {
+    schtasks(&["/Query", "/TN", label]).is_ok_and(|salida| salida.status.success())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::{task_xml, ServiceSpec};
+
+    #[test]
+    fn task_xml_pide_reinicio_tras_caida_y_logon() {
+        let spec = ServiceSpec {
+            label: "cl.jitdata.relay.motor".to_string(),
+            command: vec!["C:\\relay\\relay.exe".to_string(), "motor".to_string()],
+            env: vec![
+                ("AGENT_RELAY_DIR".to_string(), "C:\\relay".to_string()),
+                ("PATH".to_string(), "C:\\Windows".to_string()),
+            ],
+            log: Some(std::path::PathBuf::from("C:\\relay\\motor.log")),
+        };
+        let xml = task_xml(&spec).expect("xml");
+        assert!(xml.contains("<LogonTrigger>"), "{xml}");
+        assert!(xml.contains("<RestartOnFailure>"), "{xml}");
+        assert!(xml.contains("<Count>3</Count>"), "{xml}");
+        assert!(
+            xml.contains("set &quot;AGENT_RELAY_DIR=C:\\relay&quot;"),
+            "{xml}"
+        );
+        assert!(xml.contains("&gt;&gt;"), "{xml}");
+    }
+
+    /// Windows: create the task, query it, delete it (the motor spec in
+    /// harmless form: `cmd /C exit 0` under a throwaway label).
+    #[test]
+    #[cfg(windows)]
+    fn task_round_trips_create_query_delete() {
+        use super::{install_service, service_exists_windows, uninstall_service};
+        let spec = ServiceSpec {
+            label: format!("cl.jitdata.relay.motor.test{}", std::process::id()),
+            command: vec![
+                "cmd.exe".to_string(),
+                "/C".to_string(),
+                "exit 0".to_string(),
+            ],
+            env: Vec::new(),
+            log: None,
+        };
+        let _ = uninstall_service(&spec);
+        install_service(&spec).expect("create the task");
+        assert!(service_exists_windows(&spec.label), "the task queries back");
+        uninstall_service(&spec).expect("delete the task");
+        assert!(!service_exists_windows(&spec.label), "the task is gone");
     }
 }

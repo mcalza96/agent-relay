@@ -154,7 +154,7 @@ pub fn run(args: &[String]) -> i32 {
             );
             0
         }
-        Some("instalar") => {
+        Some("instalar") | Some("install") => {
             let resto = &args[1..];
             let casa = casa_de(resto);
             let binario = std::env::current_exe()
@@ -175,12 +175,36 @@ pub fn run(args: &[String]) -> i32 {
                 let _ = instalacion::proyectos_de(&casa);
                 return 0;
             }
-            crate::motor_install::execute(&plan)
+            let spec = instalacion::motor_spec(
+                &binario,
+                &casa.to_string_lossy(),
+                &path_gate,
+                &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+            );
+            crate::motor_install::execute(&spec, resto.iter().any(|a| a == "--retirar-fondo"))
+        }
+        Some("desinstalar") | Some("uninstall") => {
+            let resto = &args[1..];
+            let casa = casa_de(resto);
+            let binario = std::env::current_exe()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| "relay".to_string());
+            let spec = instalacion::motor_spec(
+                &binario,
+                &casa.to_string_lossy(),
+                &Sistema.var("PATH").unwrap_or_default(),
+                &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+            );
+            if resto.iter().any(|a| a == "--seco") {
+                println!("remove {}", spec.label);
+                return 0;
+            }
+            crate::motor_install::execute_uninstall(&spec)
         }
         Some("run") | None => correr(&casa_de(args), cada_s(args)),
         Some(flag) if flag.starts_with('-') => correr(&casa_de(args), cada_s(args)),
         Some(otro) => {
-            eprintln!("uso: relay motor [run] [tick] [instalar --seco] [--casa DIR]");
+            eprintln!("uso: relay motor [run] [tick] [instalar --seco] [desinstalar] [--casa DIR]");
             eprintln!("relay motor: subcomando desconocido ({otro})");
             2
         }
@@ -259,17 +283,14 @@ fn pmset() -> Option<String> {
 
 /// Storm inputs of the pass: live `relay` processes plus the alarm floor.
 ///
-/// One bounded `ps`; the floor comes from the first registered project's
-/// config, defaulting to [`daemon::RELAY_PROCESOS_ALARMA`].
+/// One bounded snapshot; the floor comes from the first registered
+/// project's config, defaulting to [`daemon::RELAY_PROCESOS_ALARMA`].
 fn recursos_paso(casa: &Path) -> (usize, usize) {
-    let comandos: Vec<String> = std::process::Command::new("ps")
-        .args(["-ax", "-o", "command="])
-        .output()
-        .ok()
-        .map(|salida| {
-            String::from_utf8_lossy(&salida.stdout)
-                .lines()
-                .map(str::to_string)
+    let comandos: Vec<String> = relay_core::proceso::listar()
+        .map(|tabla| {
+            tabla
+                .iter()
+                .map(relay_core::proceso::ProcesoInfo::command_line)
                 .collect()
         })
         .unwrap_or_default();

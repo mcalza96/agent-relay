@@ -4,18 +4,10 @@ use std::time::UNIX_EPOCH;
 
 /// `(pid, ppid, command)` rows of the process table.
 fn processes() -> Vec<(u32, u32, String)> {
-    let out = Command::new("ps")
-        .args(["-axo", "pid=,ppid=,command="])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-    out.lines()
-        .filter_map(|line| {
-            let mut parts = line.split_whitespace();
-            let pid: u32 = parts.next()?.parse().ok()?;
-            let ppid: u32 = parts.next()?.parse().ok()?;
-            Some((pid, ppid, parts.collect::<Vec<_>>().join(" ")))
-        })
+    relay_core::proceso::listar()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| (p.pid, p.ppid, p.command_line()))
         .collect()
 }
 
