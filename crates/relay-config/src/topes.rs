@@ -9,6 +9,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::Path;
 
 /// Origen que nombra el aviso, igual que Python (`contrato.RUTA_CONFIG`).
 pub const RUTA_TOPES: &str = ".agent-relay/proyecto.toml";
@@ -17,6 +18,25 @@ pub const RUTA_TOPES: &str = ".agent-relay/proyecto.toml";
 /// máquina, no clave de `[topes]`. Hogar único en Rust (M-92714): los
 /// puertos la importan de aquí en vez de congelar cada uno su copia.
 pub const LINEA_QUIETA_MIN: f64 = 30.0;
+
+/// Default free-disk floor (GB) under which no gate compiles nor dev starts.
+pub const DISCO_MIN_GB: f64 = 20.0;
+
+/// Free-disk floor of this machine: `[topes] gate_disco_min_gb` of the
+/// machine config, else [`DISCO_MIN_GB`]. Single owner (GATE-DISCO-AISLADO):
+/// the gate, the launcher and the daily notice read this one function.
+#[must_use]
+pub fn disco_min_gb() -> f64 {
+    disco_min_gb_en(relay_core::entorno::agent_relay_dir().as_deref())
+}
+
+/// [`disco_min_gb`] with the machine dir injected (tests).
+#[must_use]
+pub fn disco_min_gb_en(dir: Option<&Path>) -> f64 {
+    dir.and_then(|d| crate::tope_maquina_en(d, "gate_disco_min_gb"))
+        .filter(|gb| *gb > 0.0)
+        .unwrap_or(DISCO_MIN_GB)
+}
 
 /// Umbrales efectivos: defaults históricos salvo lo declarado en `[topes]`.
 ///

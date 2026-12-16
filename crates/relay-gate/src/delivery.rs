@@ -856,6 +856,10 @@ pub struct Request {
     /// phase `extra` as `HOME`, ahead of the process home. `None` in
     /// production: the process home rules, as before.
     pub home: Option<std::path::PathBuf>,
+    /// Free-disk measurement and floor of the gate guard: production entry
+    /// points pass [`crate::tree::Disco::Maquina`]; tests leave the default
+    /// (no host read). See [`crate::tree::Disco`].
+    pub disco: crate::tree::Disco,
 }
 
 /// What the delivery gate leaves: the outcome, the book row and the run output.
@@ -1677,6 +1681,7 @@ pub fn deliver(
         test_max_s: config.topes.pt_test_max_s,
         failures_max: config.topes.pt_fallos_max,
         clean_junit: false,
+        disco: req.disco,
     };
     let started = std::time::Instant::now();
     let crate::tree::Ran {
@@ -1703,7 +1708,14 @@ pub fn deliver(
     let rerun_tree = probado.clone().unwrap_or_else(|| tip.clone());
     let isolation = match (&outcome, &names) {
         (Outcome::Red { .. }, Some(failed)) if !failed.is_empty() => {
-            match crate::heredado::pedido(&req.project, &req.gestion, tool, &rerun_tree, failed) {
+            match crate::heredado::pedido(
+                &req.project,
+                &req.gestion,
+                tool,
+                &rerun_tree,
+                failed,
+                req.disco,
+            ) {
                 Ok(order) => isolate_same_tree(&order, failed, git),
                 Err(_) => Isolation::Unavailable,
             }
@@ -1817,6 +1829,10 @@ pub struct FullRequest {
     /// suite; when the head contains it and the project declares
     /// `gate_entrega`, only that selection over `desde..head` runs.
     pub seleccion_desde: Option<String>,
+    /// Free-disk measurement and floor of the gate guard: production entry
+    /// points pass [`crate::tree::Disco::Maquina`]; tests leave the default
+    /// (no host read). See [`crate::tree::Disco`].
+    pub disco: crate::tree::Disco,
 }
 
 /// Motive of a merge gate that ran the selection after main moved outside
@@ -2205,6 +2221,7 @@ pub fn full(
         test_max_s: config.topes.pt_test_max_s,
         failures_max: config.topes.pt_fallos_max,
         clean_junit: false,
+        disco: req.disco,
     };
     let started = std::time::Instant::now();
     let crate::tree::Ran {
@@ -2251,7 +2268,8 @@ pub fn full(
     // passes alone is machine-dependent, not a regression of the PR.
     let isolation = match (&outcome, &names) {
         (Outcome::Red { .. }, Some(failed)) if !failed.is_empty() => {
-            match crate::heredado::pedido(&req.project, &req.gestion, tool, &tip, failed) {
+            match crate::heredado::pedido(&req.project, &req.gestion, tool, &tip, failed, req.disco)
+            {
                 Ok(order) => isolate_same_tree(&order, failed, git),
                 Err(_) => Isolation::Unavailable,
             }

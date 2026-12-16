@@ -128,6 +128,7 @@ fn setup(project: &Path, gestion: &Path, tip: &str) -> Setup {
         test_max_s: 10.0,
         failures_max: 50.0,
         clean_junit: false,
+        disco: Default::default(),
     }
 }
 

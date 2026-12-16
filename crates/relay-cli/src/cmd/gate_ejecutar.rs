@@ -18,6 +18,7 @@ use relay_gate::cola::{self, Entrada};
 use relay_gate::{
     cola_estado, cola_io, cola_linea, cola_reintento, delivery,
     evidencia::{self, FilaJuez},
+    tree::Disco,
 };
 use relay_git::arbol::{Git, GitCli};
 use relay_git::fusion::{es_fallo_credenciales, traer_main, FETCH_SIN_CREDENCIALES};
@@ -102,6 +103,10 @@ pub(crate) struct Produccion {
     /// Isolated home for the slot budget (tests): reaches the phases as
     /// `HOME` through the request, never the process environment.
     pub(crate) home: Option<PathBuf>,
+    /// Free-disk measurement and floor of the delivery gate: the queue
+    /// passes [`Disco::Maquina`]; unit tests inject, so no test reads the
+    /// host disk (GATE-DISCO-AISLADO).
+    pub(crate) disco: Disco,
 }
 
 fn proyecto_de(fila: &Entrada) -> PathBuf {
@@ -135,6 +140,7 @@ impl Puertas for Produccion {
                 .unwrap_or(0.0),
             sha_dev: texto(fila, "sha_dev"),
             home: self.home.clone(),
+            disco: self.disco,
             ..delivery::Request::default()
         };
         let informe = match delivery::deliver(&req, &GitCli, &self.tool) {
@@ -1236,6 +1242,7 @@ pub fn run(args: &[String]) -> i32 {
     let produccion = Produccion {
         tool: tool.clone(),
         home: None,
+        disco: Disco::Maquina,
     };
     match ejecutar_una(&gestion, &args[2], &produccion, Some(&relay), &tool) {
         Ok(_) => 0,
@@ -2023,6 +2030,11 @@ mod tests {
         let produccion = Produccion {
             tool: p.to_path_buf(),
             home: Some(home.path().to_path_buf()),
+            // Injected: the unit test never reads the host disk.
+            disco: Disco::Fija {
+                libre_gb: f64::INFINITY,
+                min_gb: 0.0,
+            },
         };
         let id = cola_io::enqueue(
             gestion.path(),

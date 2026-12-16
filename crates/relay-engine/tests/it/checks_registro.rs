@@ -89,6 +89,11 @@ fn contexto<'a>(head: &'a str, inbox: &'a Path) -> Contexto<'a> {
         inbox,
         candados_ok: Some("OK del dueño M-1: x"),
         estado_ok: None,
+        // Injected: no test reads the host disk (GATE-DISCO-AISLADO).
+        disco: relay_gate::tree::Disco::Fija {
+            libre_gb: f64::INFINITY,
+            min_gb: 0.0,
+        },
     }
 }
 

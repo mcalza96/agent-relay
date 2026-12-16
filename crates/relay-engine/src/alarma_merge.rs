@@ -89,7 +89,14 @@ impl Mundo for MundoAlarma {
             Err(r) => return no(r),
         };
         let gestion = self.gestion(p);
-        match heredado::pedido(&project, &gestion, &self.tool, &base, tests) {
+        match heredado::pedido(
+            &project,
+            &gestion,
+            &self.tool,
+            &base,
+            tests,
+            relay_gate::tree::Disco::Maquina,
+        ) {
             Ok(pedido) => {
                 let (veredicto, razon) = atribucion::atribuir_rojo(&pedido, &GitCli);
                 (veredicto, razon, base)
