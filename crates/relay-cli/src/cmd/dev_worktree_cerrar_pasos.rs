@@ -76,6 +76,9 @@ pub(crate) fn transicionar(
 }
 
 /// The worktree's HEAD, or an orphan (HEAD on a missing ref) when `permitir`.
+/// When `permitir` the delivered tip is already in main, so merge-step
+/// residue must not block the close: merged implies integrado and the
+/// forced retire below discards the dirt.
 pub(crate) fn cabeza_o_huerfano(
     git: &dyn Git,
     dir: &Path,
@@ -87,7 +90,11 @@ pub(crate) fn cabeza_o_huerfano(
         }
         return Ok((None, true));
     };
-    dirty(git, dir)?;
+    if let Err(e) = dirty(git, dir) {
+        if !permitir {
+            return Err(e);
+        }
+    }
     Ok((Some(cabeza.trim().to_string()), false))
 }
 
@@ -249,6 +256,24 @@ mod tests {
         );
         assert!(cabeza_o_huerfano(&git, Path::new("/wt"), false)
             .is_err_and(|e| e.contains("cambios sin commit")));
+    }
+
+    #[test]
+    fn merged_tip_ignores_merge_step_residue() {
+        let dirty_wt = || {
+            FalsoGit::default()
+                .con("rev-parse HEAD", Ok("abc1234\n"))
+                .con(
+                    "status --porcelain --untracked-files=all :!target/",
+                    Ok(" M crates/relay-request/src/lineas.rs\n"),
+                )
+        };
+        assert!(cabeza_o_huerfano(&dirty_wt(), Path::new("/wt"), false)
+            .is_err_and(|e| e.contains("[regla:limpio]")));
+        assert_eq!(
+            cabeza_o_huerfano(&dirty_wt(), Path::new("/wt"), true),
+            Ok((Some("abc1234".to_string()), false))
+        );
     }
 
     #[test]

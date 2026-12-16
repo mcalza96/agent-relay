@@ -31,6 +31,7 @@ fn config_with(dirs: &[&str]) -> ProyectoConfig {
         cache: None,
         build_dirs: dirs.iter().map(|s| (*s).to_string()).collect(),
         heavy: None,
+        seed_build_dirs: None,
     });
     config
 }

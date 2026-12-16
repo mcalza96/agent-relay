@@ -300,6 +300,18 @@ pub const CONFIRM_READS: u32 = 6;
 /// Wait between confirmation reads: like `merge_row.ESPERA_CONFIRMACION_S`.
 pub const CONFIRM_WAIT_SECS: f64 = 2.0;
 
+/// The wait between confirmation reads: [`CONFIRM_WAIT_SECS`], except under
+/// the test suite, where the forge is a local fake that never lags, so the
+/// reads still all happen but 10 s of sleeping per refused confirmation do
+/// not (TESTS-LENTOS).
+fn confirm_wait() -> std::time::Duration {
+    if relay_core::entorno::en_suite() {
+        std::time::Duration::from_millis(20)
+    } else {
+        std::time::Duration::from_secs_f64(CONFIRM_WAIT_SECS)
+    }
+}
+
 /// `(state, merge_commit)` of one `gh pr view --json state,mergeCommit`
 /// body: `mergeCommit` is null or carries the merge `oid`. `None` when the
 /// body does not parse.
@@ -341,7 +353,7 @@ pub fn confirm_merged(
             }
         }
         if i + 1 < CONFIRM_READS {
-            std::thread::sleep(std::time::Duration::from_secs_f64(CONFIRM_WAIT_SECS));
+            std::thread::sleep(confirm_wait());
         }
     }
     Err(format!(

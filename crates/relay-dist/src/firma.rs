@@ -177,9 +177,12 @@ pub fn compile(skill: &Path) -> Result<PathBuf, Error> {
 /// [`compile`] with its program and bound injected (tests).
 ///
 /// The child runs with the skill's `[resources]` env ([`entorno_recursos`])
-/// at niceness [`NICE_BUILD`] (fail-open without `nice`); the wait (slot
-/// included, when the shims route `cargo` through one) is bounded by
-/// `timeout`, like the build itself.
+/// at niceness [`NICE_BUILD`] (fail-open without `nice`). It never queues for
+/// the heavy slot (SKILL-SIN-RANURA, dueño 2026-12-15): the incremental
+/// build takes seconds, and waiting behind the gate queue made every
+/// install time out, so merged fixes never reached the skill. `timeout`
+/// bounds the compilation alone; past it the whole tree is ended, so no
+/// descendant outlives the attempt.
 pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathBuf, Error> {
     if !skill.is_dir() {
         return Err(Error::Build {
@@ -197,8 +200,14 @@ pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathB
     // value still overrides any inherited one (fail closed: `--build-head`
     // prints nothing and the next freshness check recompiles).
     env.insert(
-        "RELAY_BUILD_HEAD".to_string(),
+        relay_core::entorno::BUILD_HEAD.to_string(),
         cabeza(skill).unwrap_or_default(),
+    );
+    // The shim under `cargo` sees a slot already held and runs straight
+    // through: the skill build is outside the slot queue.
+    env.insert(
+        relay_core::entorno::SLOT_HELD.to_string(),
+        "skill".to_string(),
     );
     let log = std::env::temp_dir().join(format!(
         "relay-build-{}-{}.log",
@@ -223,6 +232,7 @@ pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathB
             Some(estado) => break estado,
             None => {
                 if inicio.elapsed() >= timeout {
+                    relay_core::proceso::terminar_arbol(hijo.id() as i32);
                     let _ = hijo.kill();
                     let _ = hijo.wait();
                     let _ = std::fs::remove_file(&log);

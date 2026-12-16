@@ -287,10 +287,10 @@ fn slot(args: &[String]) -> i32 {
         return 2;
     };
     let ya = std::env::var_os(ranuras::HELD_ENV).is_some();
-    let home = relay_core::entorno::casa().unwrap_or_default();
+    let maquina = relay_core::entorno::agent_relay_dir().unwrap_or_default();
     let _ranura = if !ya && ranuras::es_pesado(&prefijos, resto) {
-        let limite = ranuras::limite_maquina(&home);
-        let dir = ranuras::dir_ranuras(&home);
+        let limite = ranuras::limite_maquina(&maquina);
+        let dir = ranuras::dir_ranuras(&maquina);
         let inicio = std::time::Instant::now();
         let mut espero = false;
         let mut aviso = |n: usize| {

@@ -13,7 +13,6 @@ use std::process::{Command, Stdio};
 const LOG_MAX: usize = 2000;
 const LOG_RECORTE_BYTES: u64 = 256 * 1024;
 const MARCA_DEV: &str = "scrum-dev.json";
-const ENV_SUITE: &str = "SCRUM_TEST_REPO";
 
 /// `<raiz>/.consumidores/<nombre>.<ext>`; creates only the leaf folder.
 #[must_use]
@@ -190,7 +189,7 @@ pub fn asegurar(e: &Evento, m: &dyn Maquina) -> Resultado {
     let log = e
         .log
         .map_or_else(|| ruta(e.raiz, e.nombre, "log"), Path::to_path_buf);
-    if std::env::var(ENV_SUITE).is_ok_and(|v| !v.trim().is_empty()) {
+    if relay_core::entorno::en_suite() {
         linea(&ruta(e.raiz, e.nombre, "log"), "en suite: no se lanza");
         return Resultado::EnSuite;
     }

@@ -3,6 +3,11 @@
 variables_sesion = ["CODEX_THREAD_ID"]
 ejecutables = ["codex"]
 
+# Dev child model key (DEV-SIN-CREDENCIALES): the only model credential the
+# launcher passes to a dev child of this adapter; every other known model
+# key never passes. Session vars above pass too.
+llave_modelo = "OPENAI_API_KEY"
+
 # Capability matrix of the adapter (ADAPTER-MARCA-TOML): this file is the
 # port mark. States mirror the [matriz.*] states below (HARNESS-MATRIZ-F2).
 [matriz.basica]

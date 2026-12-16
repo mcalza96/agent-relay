@@ -279,6 +279,24 @@ fn a_dirty_worktree_is_refused_and_kept() -> Result<(), String> {
 }
 
 #[test]
+fn a_merged_delivery_with_merge_step_residue_still_closes() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    m.integrar()?;
+    let main = main_avanza(&m, "de-main.txt")?;
+    // The merge step leaves the worktree on merged main with the PR-head
+    // tree stamped over it: HEAD moved past the tip, the other files read
+    // as dirt. Merged implies integrado, so the close still lands.
+    correr(&m.dir, "git", &["fetch", "-q", "origin"])?;
+    correr(&m.dir, "git", &["checkout", "-q", &main])?;
+    std::fs::remove_file(m.dir.join("de-main.txt")).map_err(|e| e.to_string())?;
+    let (rc, salida) = m.cerrar(&main);
+    assert_eq!(rc, 0, "{salida}");
+    assert_eq!(m.recibo()["status"], "closed");
+    assert!(!m.dir.exists(), "residue retired with the worktree");
+    Ok(())
+}
+
+#[test]
 fn an_integrated_sha_outside_origin_main_gets_the_recipe() -> Result<(), String> {
     let m = Mundo::nuevo()?;
     let (rc, salida) = m.cerrar(&m.tip);

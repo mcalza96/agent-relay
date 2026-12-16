@@ -197,7 +197,11 @@ pub fn cerrar(
         if !reanudado {
             (cabeza, huerfano) = cabeza_o_huerfano(&git, &directory, tip_en_main)?;
             if let Some(c) = cabeza.as_deref().filter(|_| !huerfano) {
-                if !validos.contains(c) && !ya_en_main(&git, &project, c, &tip, tip_en_main) {
+                if validos.contains(c) {
+                    // HEAD still at the delivered tip: dirt is the dev's own,
+                    // not the merge step's. Merged still refuses it.
+                    dirty(&git, &directory)?;
+                } else if !ya_en_main(&git, &project, c, &tip, tip_en_main) {
                     return Err("el worktree avanzó después de entregar".into());
                 }
             }
@@ -259,7 +263,7 @@ pub fn cerrar(
         git.correr(&project, &["worktree", "remove", &dir.to_string_lossy()])
             .map_err(|e| e.to_string())?;
     }
-    retirar_worktree(&git, &project, &directory, huerfano)?;
+    retirar_worktree(&git, &project, &directory, huerfano || tip_en_main)?;
     if let Some(a) = &actual {
         borrar_rama_si_libre(
             &git,

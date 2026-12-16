@@ -173,10 +173,9 @@ pub fn evidencia_pr(
 }
 
 /// Ticket evidence from the `STATUS.md` scan next to `root`.
-pub fn evidencia_ticket(ticket: &str, root: &Path) -> Option<Evidencia> {
+pub fn evidencia_ticket_en_raiz(ticket: &str, root: &Path) -> Option<Evidencia> {
     let estado = estado_ticket(ticket, root)?;
-    matches!(estado.as_str(), "closed" | "dropped")
-        .then(|| Evidencia(format!("ticket {ticket} {estado}")))
+    relay_avisos::resuelto::evidencia_ticket(ticket, &estado)
 }
 
 /// Live returns on this sha: `(pid, pm, true)` with a recent wake.
@@ -279,10 +278,10 @@ mod pruebas {
         assert_eq!(estado_ticket("ABC-9", &inbox).as_deref(), Some("open"));
         assert_eq!(estado_ticket("ABC-404", &inbox), None);
         assert_eq!(
-            evidencia_ticket("ABC-123", &inbox),
+            evidencia_ticket_en_raiz("ABC-123", &inbox),
             Some(Evidencia("ticket ABC-123 closed".to_string()))
         );
-        assert_eq!(evidencia_ticket("ABC-9", &inbox), None);
+        assert_eq!(evidencia_ticket_en_raiz("ABC-9", &inbox), None);
     }
 
     #[test]
@@ -303,7 +302,7 @@ mod pruebas {
         std::fs::create_dir_all(&inbox).expect("inbox");
         assert_eq!(estado_ticket("D-319", &inbox).as_deref(), Some("closed"));
         assert_eq!(
-            evidencia_ticket("D-319", &inbox),
+            evidencia_ticket_en_raiz("D-319", &inbox),
             Some(Evidencia("ticket D-319 closed".to_string()))
         );
     }

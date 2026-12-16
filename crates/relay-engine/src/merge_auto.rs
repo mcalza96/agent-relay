@@ -10,6 +10,7 @@ use crate::merge_previo::Previo;
 use crate::proyeccion::recibos::leer_registro;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
+use relay_request::recibos;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -183,11 +184,11 @@ fn texto<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 /// The verdict: the outcome when there is something to merge, else the
 /// exact motive why nothing queued.
 pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
-    let pedidos = crate::receipt_base::pedidos_de_pr(a.root, a.pr);
+    let pedidos = recibos::pedidos_de_pr(a.root, a.pr);
     if pedidos.is_empty() {
         return Ok(Veredicto::NoProcede(NoEncolado::SinPedidos { pr: a.pr }));
     }
-    let head = match crate::receipt_base::head_registrado(a.root, a.pr)? {
+    let head = match recibos::head_registrado(a.root, a.pr)? {
         Some(head) => head,
         None => return Ok(Veredicto::NoProcede(NoEncolado::SinPr { pr: a.pr })),
     };

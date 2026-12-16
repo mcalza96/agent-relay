@@ -109,8 +109,8 @@ impl Forge for ForgeCli {
         tag: &str,
         destino: &Path,
     ) -> Result<Descarga, String> {
-        let esperado = super::update::activo_objetivo();
-        let sha_esperado = super::update::sha_objetivo();
+        let esperado = super::update::activo_objetivo().map_err(|e| e.to_string())?;
+        let sha_esperado = super::update::sha_objetivo().map_err(|e| e.to_string())?;
         Self::correr(
             gh,
             &[

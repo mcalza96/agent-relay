@@ -363,6 +363,51 @@ fn compile_con_resources_inyecta_cache_y_shims() {
         primero.contains("shims"),
         "los shims de ranura van primero en PATH: {primero}"
     );
+    assert_eq!(
+        entorno
+            .get(relay_core::entorno::SLOT_HELD)
+            .map(String::as_str),
+        Some("skill"),
+        "SKILL-SIN-RANURA: the shim runs the skill build straight through"
+    );
+}
+
+/// SKILL-SIN-RANURA: a build past its bound ends with its whole tree; no
+/// descendant (a slot waiter, a rustc) outlives the attempt.
+#[cfg(unix)]
+#[test]
+fn a_timed_out_build_ends_its_whole_tree() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = skill_dir();
+    let doble = tmp.path().join("doble");
+    std::fs::create_dir_all(&doble).expect("doble dir");
+    let cargo = doble.join("cargo");
+    let pidfile = doble.join("nieto.pid");
+    std::fs::write(
+        &cargo,
+        format!(
+            "#!/bin/sh\nsleep 60 &\necho $! > \"{}\"\nwait\n",
+            pidfile.display()
+        ),
+    )
+    .expect("fake cargo");
+    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    // 3 s: under a loaded machine `nice sh` may take a while to fork the
+    // grandchild; the bound must come after it exists.
+    let err = firma::compile_in(tmp.path(), &cargo, std::time::Duration::from_secs(3))
+        .expect_err("past the bound");
+    assert!(err.to_string().contains("past"), "{err}");
+    let nieto = std::fs::read_to_string(&pidfile).expect("grandchild pid");
+    let vivo = std::process::Command::new("kill")
+        .args(["-0", nieto.trim()])
+        .status()
+        .expect("kill -0")
+        .success();
+    assert!(
+        !vivo,
+        "the grandchild {} outlived the timeout",
+        nieto.trim()
+    );
 }
 
 #[cfg(unix)]

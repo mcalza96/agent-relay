@@ -298,3 +298,24 @@ pub fn check_texto(nombre: &str, texto: &str) -> Vec<String> {
         .map(|f| format!("{nombre}: {f}"))
         .collect()
 }
+
+#[cfg(test)]
+mod pruebas {
+    use super::es_fin_ancla;
+
+    #[test]
+    fn fin_ancla_unica_cierra_archivo_y_bitacora() {
+        for fin in [
+            "## Archived",
+            "## Log",
+            "## archived",
+            "  ## Log  ",
+            "##LOG",
+        ] {
+            assert!(es_fin_ancla(fin), "{fin:?} cierra el ancla");
+        }
+        for dentro in ["## Estado", "# Archived", "## Archivo", "texto"] {
+            assert!(!es_fin_ancla(dentro), "{dentro:?} sigue en el ancla");
+        }
+    }
+}

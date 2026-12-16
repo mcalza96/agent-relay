@@ -14,6 +14,7 @@ fn con_pesados(comandos: &[&str]) -> ProyectoConfig {
             commands: comandos.iter().map(|s| (*s).to_string()).collect(),
         }),
         build_dirs: Vec::new(),
+        seed_build_dirs: None,
     });
     c
 }

@@ -337,7 +337,7 @@ pub fn empujar_rama(
                 return None;
             }
             Some(
-                crate::receipt_base::head_registrado(inbox, pr)
+                relay_request::recibos::head_registrado(inbox, pr)
                     .ok()
                     .flatten()
                     .unwrap_or(cabeza),
@@ -1035,6 +1035,14 @@ impl Paso for PasoMotor<'_> {
     }
 
     fn pasar(&mut self, inbox: &Path, repo: &str, ahora: f64, cuando: &str) -> SalidaPaso {
+        let gestion = inbox
+            .parent()
+            .map_or_else(|| inbox.to_path_buf(), Path::to_path_buf);
+        // GATE-PASO backstop: a lost wakeup (dead, hung or slow child)
+        // stalls the queue with no bound, so every pass re-wakes the
+        // drainer of each gestion with queued rows. Detached, never blocks
+        // the tick; an empty queue spawns nothing.
+        crate::gate_respaldo::pasar(&gestion, &self.relay);
         let cfg = relay_config::leer(Path::new(repo)).ok();
         if !cfg.as_ref().is_some_and(|c| c.motor == Some(true)) {
             return SalidaPaso::default();
@@ -1052,9 +1060,6 @@ impl Paso for PasoMotor<'_> {
             .map(|(id, _, d)| (id, d))
             .collect();
         let mut entradas = entradas_unicas(&crate::proyeccion::recibos::leer_registro(inbox));
-        let gestion = inbox
-            .parent()
-            .map_or_else(|| inbox.to_path_buf(), Path::to_path_buf);
         for (id, d) in &recibos {
             let espera_resume = d.pointer("/espera/regla").and_then(Value::as_str)
                 == Some(crate::reacciones::RESUME);

@@ -179,6 +179,44 @@ pub fn warm_root(project: &Path) -> PathBuf {
         .join(".gate-tibio")
 }
 
+/// A warm slot held for reading (TARGET-CLONADO): the slot lock stays
+/// ours until drop, so the gate fails over to another slot (or a temp
+/// tree) instead of rewriting the seed mid-clone. The slot is read, never
+/// written: devs build in their own worktrees.
+pub struct SeedSlot {
+    /// The slot directory: a main tree the gate already compiled.
+    pub path: PathBuf,
+    _lock: std::fs::File,
+}
+
+/// First warm slot directory, locked without blocking: `None` when every
+/// slot is busy or the project keeps none (no `[estado]` dependencies).
+/// The caller holds the guard while cloning; dropping it frees the slot.
+#[must_use]
+pub fn locked_seed_slot(project: &Path) -> Option<SeedSlot> {
+    let base = warm_root(project);
+    for i in 0..SLOTS {
+        let Ok(lock) = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(base.join(format!("{i}.lock")))
+        else {
+            continue;
+        };
+        if relay_core::fs::try_acquire(&lock).is_err() {
+            continue;
+        }
+        let path = base.join(i.to_string());
+        if !path.is_dir() {
+            continue;
+        }
+        return Some(SeedSlot { path, _lock: lock });
+    }
+    None
+}
+
 fn common_dir(dir: &Path) -> Option<PathBuf> {
     git_ok(
         dir,
@@ -566,8 +604,13 @@ fn sweep_orphan_trees(project: &Path, git: &dyn Git) {
 
 /// Run `setup.phases` in a clean tree of `setup.tip` and retire it.
 ///
+/// `gate` marks a gate phase run: it holds one gate-priority slot for the
+/// whole run and exports the gate marker to its phases. Dev runs (the
+/// `registrar-pr` checks) pass `false`: they hold no slot and a heavy
+/// command under them waits as a dev, with no gate marker.
+///
 /// Errors are git or filesystem failures before running: nothing ran.
-pub fn run(setup: &Setup, git: &dyn Git) -> Result<Ran, Error> {
+pub fn run(setup: &Setup, git: &dyn Git, gate: bool) -> Result<Ran, Error> {
     sweep_orphan_trees(&setup.project, git);
     let base = temp_root();
     let tmpdir = base.join("tmp");
@@ -639,7 +682,7 @@ pub fn run(setup: &Setup, git: &dyn Git) -> Result<Ran, Error> {
                     .map(|p| from_tool(p, &tree, &setup.tool)),
             )
             .collect();
-        let run = run_phases(&phases, &tree, &env, &extra, &tmpdir, setup.timeout_s)?;
+        let run = run_phases(&phases, &tree, &env, &extra, &tmpdir, setup.timeout_s, gate)?;
         if run.code == 0 || setup.junit.iter().any(|j| tree.join(j).is_file()) {
             publish_state(&setup.project, &tree, &setup.state);
         }
@@ -670,7 +713,9 @@ pub fn run(setup: &Setup, git: &dyn Git) -> Result<Ran, Error> {
 /// Runs the phases in the project checkout itself, with no tree of `tip`: the
 /// legacy `scripts/verificar-commit.sh <sha>` gate of projects that declare no
 /// `gate`. The declared JUnit is read from the project root.
-pub fn in_place(setup: &Setup) -> Result<Ran, Error> {
+///
+/// `gate` marks a gate phase run (see [`run`]).
+pub fn in_place(setup: &Setup, gate: bool) -> Result<Ran, Error> {
     let base = temp_root();
     let tmpdir = base.join("tmp");
     std::fs::create_dir_all(&tmpdir).map_err(|e| io(&tmpdir, e))?;
@@ -683,6 +728,7 @@ pub fn in_place(setup: &Setup) -> Result<Ran, Error> {
         &extra,
         &tmpdir,
         setup.timeout_s,
+        gate,
     );
     let _ = std::fs::remove_dir_all(&base);
     let run = run?;
