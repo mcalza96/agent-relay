@@ -270,6 +270,14 @@ const TABLE: &[(&str, &[&str])] = &[
     ("dir_estado", &["relay-cli/src/cmd/mapa.rs"]),
     ("dir_estado_en", &["relay-cli/src/cmd/mapa.rs"]),
     ("dir_estado_gestion", &["relay-engine/src/daemon.rs"]),
+    // NR-HOMONIMOS-A2: three unread questions, three names by concept —
+    // a recent-window unread (cli turn_end), any unread (engine
+    // empujon) and one concrete mid (request alarmas). The bare name
+    // must not come back.
+    ("sin_leer", &[]),
+    ("sin_leer_reciente", &["relay-cli/src/cmd/turn_end.rs"]),
+    ("hay_sin_leer", &["relay-engine/src/empujon.rs"]),
+    ("mid_sin_leer", &["relay-request/src/alarmas.rs"]),
 ];
 
 fn workspace_root() -> PathBuf {
