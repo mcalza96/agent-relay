@@ -12,8 +12,6 @@ const CLONE_LOCK: &str = "skill_al_dia.lock";
 /// Lock wait bound for the blocking consumer.
 const LOCK_WAIT_SECS: u64 = 120;
 
-/// Suite marker: no real processes under the suite.
-
 /// `<git-dir>/skill_al_dia.lock`, resolved from the filesystem (no git call);
 /// `None` when the skill is not a checkout. Same file the gate held through
 /// `rev-parse --git-dir` before.
