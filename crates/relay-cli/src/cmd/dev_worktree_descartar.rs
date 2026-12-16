@@ -22,13 +22,11 @@
 //! harness and its `opencode run` tree is terminated, then the discard runs.
 
 use crate::args::flag;
-use crate::dev_worktree_cerrar_pasos::{
-    borrar_rama_si_libre, leer_recibo, preview_extra, retirar_worktree,
-};
 use crate::dev_worktree_integrar::{bloqueo_revert, exigir_idle, harness_propio};
 use crate::dev_worktree_integrar_pr::sigue_abierta;
 use relay_core::json::texto;
 use relay_engine::cierre_git::marker_coincide;
+use relay_engine::cierre_pasos::{borrar_rama_si_libre, preview_extra, retirar_worktree};
 use relay_engine::consumidor::ahora_iso;
 use relay_engine::delivery::{live_entry, resolve};
 use relay_engine::lanzamiento::entrada;
@@ -118,7 +116,7 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str, cause: &str) -> Resu
         .as_ref()
         .filter(|e| e.suffix == pendiente || e.suffix == bloqueado);
     let Some(entrada_cola) = en_cola else {
-        if let Some(actual) = leer_recibo(root, id) {
+        if let Some(actual) = relay_log::receipt_at(root, id) {
             return descartar_huerfano(root, id, cause, actual);
         }
         return entrada
@@ -372,7 +370,7 @@ fn sin_entrega(
         let entry = entrada(root, id, git)?;
         // FUENTE-UNICA-R4: a delivery is a non-stub receipt (row first),
         // not the legacy file the projector no longer writes.
-        if leer_recibo(root, id).is_some_and(|d| !es_stub(&d)) {
+        if relay_log::receipt_at(root, id).is_some_and(|d| !es_stub(&d)) {
             return Err(
                 "el pedido ya tiene una entrega con commit; no se aborta: usa descartar o cerrar"
                     .into(),
@@ -400,7 +398,7 @@ fn sin_entrega(
         }
     };
     let entry = entrada(root, id, git)?;
-    if let Some(data) = leer_recibo(root, id).filter(|d| !es_stub(d)) {
+    if let Some(data) = relay_log::receipt_at(root, id).filter(|d| !es_stub(d)) {
         if relay_log::consultas::normalizar(texto(&data, "status")) == "discarded" {
             return Ok(con_ramas(data, &[]));
         }
@@ -451,7 +449,7 @@ fn otra_entrega_viva(root: &Path, id: &str) -> bool {
 /// A pending or superseded delivery is retired over its commit.
 fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
     let entry = entrada(root, id, git)?;
-    let data = leer_recibo(root, id).ok_or("falta una entrega con commit")?;
+    let data = relay_log::receipt_at(root, id).ok_or("falta una entrega con commit")?;
     // Legacy damage: an identity field absent from the receipt is not a
     // mismatch; a field present in both and different still refuses. Any
     // absent field makes the receipt legacy, and legacy acceptance also
@@ -594,7 +592,7 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
                 // `leer_recibo`), not the legacy file: since the write cut
                 // a terminalized receipt lives only in the table, and a
                 // retry must still see it (idempotent discard).
-                let actual = leer_recibo(root, id);
+                let actual = relay_log::receipt_at(root, id);
                 let stub = actual.as_ref().is_some_and(es_stub);
                 // ENCOLADO-HUERFANO: read before the stub file is retired;
                 // a never-launched `encolado` may discard without a worktree.

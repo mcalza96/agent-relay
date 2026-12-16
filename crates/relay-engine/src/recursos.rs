@@ -469,35 +469,79 @@ pub fn proceso_usa_cargo_target_dir(dir: &Path) -> bool {
         .any(|valor| mismo_directorio(dir, valor.trim_end_matches(';')))
 }
 
-fn signal(pid: u32, kill: bool) {
-    let Ok(pid) = i32::try_from(pid) else {
-        return;
-    };
-    if kill {
-        relay_core::proceso::senal_dura(pid);
-    } else {
-        relay_core::proceso::senal_suave(pid);
+/// Lists `(pid, cwd)` rows and signals processes: the seam the process
+/// cleanup runs on, so tests drive it without touching real processes.
+pub trait ProcessTable {
+    fn list(&self) -> Option<Vec<(u32, PathBuf)>>;
+    fn signal(&self, pid: u32, kill: bool) -> bool;
+}
+
+/// Production table: one `sysinfo` snapshot through the process owner;
+/// this process and its ancestors never show up in the listing.
+pub struct SystemProcesses;
+
+impl ProcessTable for SystemProcesses {
+    fn list(&self) -> Option<Vec<(u32, PathBuf)>> {
+        let tabla = relay_core::proceso::listar()?;
+        let chain = own_chain(&tabla);
+        Some(
+            tabla
+                .into_iter()
+                .filter(|p| !chain.contains(&p.pid) && !p.cwd.as_os_str().is_empty())
+                .map(|p| (p.pid, p.cwd))
+                .collect(),
+        )
+    }
+    fn signal(&self, pid: u32, kill: bool) -> bool {
+        let Ok(pid) = i32::try_from(pid) else {
+            return false;
+        };
+        if kill {
+            relay_core::proceso::senal_dura(pid)
+        } else {
+            relay_core::proceso::senal_suave(pid);
+            true
+        }
     }
 }
 
-/// Ends processes with their cwd under `dir` (SIGTERM, short grace, then
-/// SIGKILL survivors) and returns the signalled pids. Best-effort: listing
-/// or signalling failures never fail the caller.
-pub fn terminate_under(dir: &Path) -> Vec<u32> {
-    let mut pids = live_pids_under(dir);
-    if pids.is_empty() {
+/// Ends processes with their cwd under `dir`: SIGTERM, `grace`, then
+/// SIGKILL to the survivors, which it returns. Best-effort: listing or
+/// signalling failures never fail the caller (a failed signal is a
+/// warning on stderr).
+pub fn terminate_inside(dir: &Path, ps: &dyn ProcessTable, grace: Duration) -> Vec<u32> {
+    let top = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let inside = || {
+        ps.list().map(|rows| {
+            let mut pids: Vec<u32> = rows
+                .into_iter()
+                .filter(|(_, cwd)| cwd.starts_with(&top))
+                .map(|(pid, _)| pid)
+                .collect();
+            pids.sort_unstable();
+            pids.dedup();
+            pids
+        })
+    };
+    let send = |pid, kill| {
+        if !ps.signal(pid, kill) {
+            eprintln!("warning: signal to {pid} failed");
+        }
+    };
+    let Some(mut pids) = inside().filter(|p| !p.is_empty()) else {
         return Vec::new();
-    }
-    for pid in &pids {
-        signal(*pid, false);
-    }
-    std::thread::sleep(Duration::from_millis(250));
-    let alive = live_pids_under(dir);
+    };
+    pids.iter().for_each(|&p| send(p, false));
+    std::thread::sleep(grace);
+    let alive = inside().unwrap_or_default();
     pids.retain(|p| alive.contains(p));
-    for pid in &pids {
-        signal(*pid, true);
-    }
+    pids.iter().for_each(|&p| send(p, true));
     pids
+}
+
+/// [`terminate_inside`] over the real process table with a short grace.
+pub fn terminate_under(dir: &Path) -> Vec<u32> {
+    terminate_inside(dir, &SystemProcesses, Duration::from_millis(250))
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {

@@ -1,7 +1,7 @@
 //! Phase 2 and the red-base lane of native `entregar` (RUST-ENTREGAR-NATIVO):
 //! `completar` (receipt write, `[listo]` notice, supersede) and
 //! `base_red.entregar_heredando` (receipt with `rojo_base` when the whole red
-//! already fails on main). Same split as `dev_worktree_cerrar_pasos`.
+//! already fails on main). Same split as `relay_engine::cierre_pasos`.
 
 #![forbid(unsafe_code)]
 
