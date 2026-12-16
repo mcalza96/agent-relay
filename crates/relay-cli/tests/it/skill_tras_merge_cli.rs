@@ -356,6 +356,11 @@ fn a_confirmed_merge_advances_the_installed_skill_and_notes_the_cost_row() {
         1,
         "one scheduled notice on stdout: {out}"
     );
+    assert_eq!(
+        m.skill_head_now(),
+        m.skill_head,
+        "the row closes before the background advance lands"
+    );
 
     // The scheduled background advance, driven the way the detached spawn
     // runs it.
