@@ -361,6 +361,42 @@ fn two_clean_prs_that_break_together_leave_the_second_red() {
     assert!(m.filas().iter().find(|f| f["id"] == "G-2").unwrap()["empujado"].is_null());
 }
 
+/// A red the base also has is inherited only when main holds that base.
+/// The fusion of a row ahead has no verdict yet: 12-16, #1887 passed with
+/// the red of #1886's fusion as "inherited" and its push carried #1886
+/// into main, which stayed red 6.5 h.
+#[test]
+fn a_red_shared_with_an_unmerged_base_waits_and_pushes_nothing() {
+    let m = Mundo::nuevo();
+    git(&m.app, &["checkout", "-q", "-b", "adelante"]);
+    commit_file(&m.app, "a.txt", "a");
+    let adelante = commit_file(&m.app, "b.txt", "b");
+    git(&m.app, &["checkout", "-q", "main"]);
+    let head = commit_file(&m.app, "c.txt", "c");
+    m.cabezas(&[("2", &head)]);
+    let (code, _, err) = m.correr(
+        &[
+            "--pr",
+            "2",
+            "--head",
+            head.as_str(),
+            "--base",
+            adelante.as_str(),
+        ],
+        &[],
+    );
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("fusión de adelante"), "{err}");
+    assert_eq!(
+        git(&m.app, &["ls-remote", "origin", "refs/heads/main"])
+            .split_whitespace()
+            .next()
+            .unwrap_or(""),
+        m.main,
+        "neither the fusion nor the unverified base enters main"
+    );
+}
+
 #[test]
 fn an_outside_advance_rebuilds_from_the_first_fusion_and_enters() {
     let m = Mundo::nuevo();
