@@ -143,8 +143,26 @@ fn an_unanswered_encargo_reminds_then_escalates_once() {
     let inbox = tmp.path();
     let tecnica = Tecnica::default();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::compromiso::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None).expect("open");
-    relay_log::compromiso::abrir(&base, "PM-x", "M-8", "claude", ABIERTA, None).expect("open");
+    relay_log::compromiso::abrir(
+        &base,
+        "PM-x",
+        "M-7",
+        "claude",
+        ABIERTA,
+        None,
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
+    relay_log::compromiso::abrir(
+        &base,
+        "PM-x",
+        "M-8",
+        "claude",
+        ABIERTA,
+        None,
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     relay_log::compromiso::cerrar(&base, "PM-x", "M-8", "respuesta M-9 en claude", ABIERTA)
         .expect("close");
     let t0 = epoch_of(ABIERTA).expect("epoch");
@@ -207,8 +225,16 @@ fn an_encargo_whose_object_moved_closes_instead_of_reminding() {
     let inbox = tmp.path();
     let tecnica = Tecnica::default();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::compromiso::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, Some("pr:5"))
-        .expect("open");
+    relay_log::compromiso::abrir(
+        &base,
+        "PM-x",
+        "M-7",
+        "claude",
+        ABIERTA,
+        Some("pr:5"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     // The PR opens at a new head through the live path (typed events only):
     // the delivery names the PR by opening it, so the feed sees PR 5.
     abrir_pr_feed(inbox, "T--1", "T", 5, HEAD5);
@@ -264,7 +290,16 @@ fn a_system_bloqueo_opens_nothing_and_reminds_nobody() {
     let inbox = tmp.path();
     let tecnica = Tecnica::default();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::compromiso::abrir(&base, "PM-x", "M-7", "relay", ABIERTA, None).expect("open");
+    relay_log::compromiso::abrir(
+        &base,
+        "PM-x",
+        "M-7",
+        "relay",
+        ABIERTA,
+        None,
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
     pasar(&base, inbox, t0 + 3 * PLAZO_SECS, &tecnica, &|_: &str| {
         false
@@ -368,8 +403,16 @@ fn a_ticket_commitment_climbs_the_ladder_until_its_outcome() {
     let inbox = tmp.path();
     let ticket = Ticket(std::cell::RefCell::new(Situacion::Fuera));
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::compromiso::abrir(&base, "PM-x", "M-9", "lanzador", ABIERTA, Some("ticket:T"))
-        .expect("open");
+    relay_log::compromiso::abrir(
+        &base,
+        "PM-x",
+        "M-9",
+        "lanzador",
+        ABIERTA,
+        Some("ticket:T"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
     let pasa = |t: i64| pasar(&base, inbox, t, &ticket, &|_: &str| true).expect("pass");
 
@@ -457,6 +500,7 @@ fn a_system_pr_obligation_reminds_and_still_closes_on_its_fact() {
         "mergear",
         ABIERTA,
         Some("pr:owner/app#7@abc"),
+        relay_log::compromiso::PLAZO_SECS,
     )
     .expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
@@ -604,6 +648,7 @@ fn the_pass_closes_a_green_gate_test_commitment_without_a_message() {
         "gate-cola",
         ABIERTA,
         Some("gate-test:demo:m::wobbly"),
+        relay_log::compromiso::PLAZO_SECS,
     )
     .expect("open");
     relay_log::gate::registrar(
@@ -696,7 +741,16 @@ fn same_fingerprint_n_arriba_times_climbs_once() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::compromiso::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None).expect("open");
+    relay_log::compromiso::abrir(
+        &base,
+        "PM-x",
+        "M-7",
+        "claude",
+        ABIERTA,
+        None,
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
     let pasa = |t: i64| pasar(&base, inbox, t, &ArribaUnaVez, &|_: &str| false).expect("pass");
 
@@ -1017,8 +1071,16 @@ fn a_waiting_ticket_closes_every_commitment_but_the_dependency_fact() {
     board.0.borrow_mut()[0].waiting = true;
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     let t0 = epoch_of(ABIERTA).expect("epoch");
-    relay_log::compromiso::abrir(&base, "claude", "M-1", "PM-x", ABIERTA, Some("ticket:T-1"))
-        .expect("bloqueo");
+    relay_log::compromiso::abrir(
+        &base,
+        "claude",
+        "M-1",
+        "PM-x",
+        ABIERTA,
+        Some("ticket:T-1"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("bloqueo");
     let dep = relay_avisos::trabados::de_lanzables(
         &[relay_avisos::trabados::Fila {
             ticket: "T-1".to_string(),
@@ -1065,7 +1127,16 @@ fn an_ended_board_row_closes_every_commitment_on_its_ticket() {
         ("claude", "M-1", "PM-x", "ticket:T-2"),
         ("claude", "M-3", "PM-x", "ticket:T-3"),
     ] {
-        relay_log::compromiso::abrir(&base, para, id, de, ABIERTA, Some(objeto)).expect("open");
+        relay_log::compromiso::abrir(
+            &base,
+            para,
+            id,
+            de,
+            ABIERTA,
+            Some(objeto),
+            relay_log::compromiso::PLAZO_SECS,
+        )
+        .expect("open");
     }
     let t0 = epoch_of(ABIERTA).expect("epoch");
     pasar(&base, inbox, t0 + 60, &board, &|_: &str| false).expect("pass");
@@ -1090,7 +1161,16 @@ fn a_commitment_not_yet_due_is_not_read_by_the_pass() {
     let inbox = tmp.path();
     let tecnica = Tecnica::default();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::compromiso::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None).expect("open");
+    relay_log::compromiso::abrir(
+        &base,
+        "PM-x",
+        "M-7",
+        "claude",
+        ABIERTA,
+        None,
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
     base.execute(
         "UPDATE compromiso SET vence_ts = ?1",
@@ -1117,7 +1197,16 @@ fn the_push_leaves_exactly_at_the_due_time() {
     let inbox = tmp.path();
     let tecnica = Tecnica::default();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::compromiso::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None).expect("open");
+    relay_log::compromiso::abrir(
+        &base,
+        "PM-x",
+        "M-7",
+        "claude",
+        ABIERTA,
+        None,
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
     let vence = t0 + PLAZO_SECS;
     assert_eq!(
@@ -1141,7 +1230,16 @@ fn migration_fills_the_due_time_of_open_commitments() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::compromiso::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None).expect("open");
+    relay_log::compromiso::abrir(
+        &base,
+        "PM-x",
+        "M-7",
+        "claude",
+        ABIERTA,
+        None,
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     base.execute("UPDATE compromiso SET vence_ts = NULL", [])
         .expect("simulate an old row");
     assert_eq!(relay_log::compromiso::min_vence(&base).expect("min"), None);
@@ -1152,4 +1250,102 @@ fn migration_fills_the_due_time_of_open_commitments() {
         relay_log::compromiso::min_vence(&base).expect("min"),
         Some(t0 + PLAZO_SECS)
     );
+}
+
+/// A double whose project configures its own term.
+struct ConPlazo(i64, Tecnica);
+
+impl Ejecutor for ConPlazo {
+    fn buzon_de_rol(&self, rol: &str) -> Option<String> {
+        self.1.buzon_de_rol(rol)
+    }
+    fn publicar_estado(&self, a: &str, b: &str, c: bool) -> Result<(), String> {
+        self.1.publicar_estado(a, b, c)
+    }
+    fn libre_gb(&self, p: &std::path::Path) -> f64 {
+        self.1.libre_gb(p)
+    }
+    fn despertar(&self, buzon: &str) {
+        self.1.despertar(buzon)
+    }
+    fn compromiso(&self) -> relay_avisos::compromiso::Compromiso {
+        relay_avisos::compromiso::Compromiso {
+            plazo_secs: self.0,
+            ..Default::default()
+        }
+    }
+}
+
+fn abiertas_vencidas(base: &rusqlite::Connection, ahora: i64) -> i64 {
+    base.query_row(
+        "SELECT COUNT(*) FROM compromiso WHERE cerrada_ts IS NULL \
+         AND vence_ts IS NOT NULL AND vence_ts <= ?1",
+        [ahora],
+        |r| r.get(0),
+    )
+    .expect("count")
+}
+
+/// One source for the term: a configured term other than 30 minutes sets
+/// the due time, and the pass re-arms the row at `now + term`.
+#[test]
+fn the_due_time_follows_the_configured_term() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let ej = ConPlazo(600, Tecnica::default());
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::compromiso::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None, 600).expect("open");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    assert_eq!(
+        relay_log::compromiso::min_vence(&base).expect("min"),
+        Some(t0 + 600)
+    );
+    pasar(&base, inbox, t0 + 600, &ej, &|_: &str| false).expect("pass");
+    assert_eq!(textos(inbox, "PM-x").len(), 1, "no push at the term");
+    assert_eq!(
+        relay_log::compromiso::min_vence(&base).expect("min"),
+        Some(t0 + 1200),
+        "the next push is one configured term later"
+    );
+    assert_eq!(abiertas_vencidas(&base, t0 + 600), 0);
+}
+
+/// A quiet row that is not yet due by the real term leaves the engine's
+/// minimum at its own next instant, so a later row wakes it on time.
+#[test]
+fn a_quiet_row_does_not_hide_a_later_one() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let ej = ConPlazo(3600, Tecnica::default());
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    // A producer that did not know the configured term armed it at 30 min.
+    relay_log::compromiso::abrir(&base, "PM-a", "M-1", "claude", ABIERTA, None, PLAZO_SECS)
+        .expect("open a");
+    relay_log::compromiso::abrir(
+        &base,
+        "PM-b",
+        "M-2",
+        "claude",
+        "2026-12-08 15:21 +0000",
+        None,
+        3600,
+    )
+    .expect("open b");
+    let b_vence = t0 + 17 * 60 + 3600;
+    let ahora = t0 + PLAZO_SECS;
+    pasar(&base, inbox, ahora, &ej, &|_: &str| false).expect("pass");
+    assert!(textos(inbox, "PM-a").is_empty(), "pushed before the term");
+    assert_eq!(abiertas_vencidas(&base, ahora), 0, "a row kept a past due");
+    assert_eq!(
+        relay_log::compromiso::min_vence(&base).expect("min"),
+        Some(t0 + 3600),
+        "the minimum must advance past the quiet row"
+    );
+    assert!(relay_log::compromiso::min_vence(&base)
+        .expect("min")
+        .is_some_and(|m| m < b_vence));
+    pasar(&base, inbox, t0 + 3600, &ej, &|_: &str| false).expect("pass");
+    assert_eq!(textos(inbox, "PM-a").len(), 1, "the first row never woke");
+    assert_eq!(abiertas_vencidas(&base, t0 + 3600), 0);
 }

@@ -62,7 +62,16 @@ fn fondo_ocupado() -> &'static std::path::Path {
 }
 
 fn abrir(base: &rusqlite::Connection, para: &str, id: &str, de: &str) {
-    relay_log::compromiso::abrir(base, para, id, de, ABIERTA, None).expect("open");
+    relay_log::compromiso::abrir(
+        base,
+        para,
+        id,
+        de,
+        ABIERTA,
+        None,
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
 }
 
 fn lanzamiento(inbox: &std::path::Path, id: &str, sesion: &str, estado: &str, ticket: &str) {

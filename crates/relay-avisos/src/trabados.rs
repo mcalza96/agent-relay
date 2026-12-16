@@ -265,8 +265,14 @@ pub fn abrir(
 /// longer stuck: the commitment outlives its condition, but a stale fact
 /// kept pushing «está lanzable» on a ticket already delivered (12-12:
 /// NR-ENGINE-DESPERTAR, R2 delivered 20:48, alarm at 21:19). Returns how
-/// many rows changed.
-pub fn soltar(base: &Connection, vigentes: &[Trabado]) -> Result<usize, Error> {
+/// many rows changed. A released row is re-armed (`vence_ts = ahora + plazo`):
+/// while retained it had none.
+pub fn soltar(
+    base: &Connection,
+    vigentes: &[Trabado],
+    ahora: i64,
+    plazo: i64,
+) -> Result<usize, Error> {
     let mut cambiadas = 0;
     for e in relay_log::compromiso::abiertos(base)? {
         let Some(ticket) = e.objeto.as_deref().and_then(|o| o.strip_prefix("ticket:")) else {
@@ -279,6 +285,7 @@ pub fn soltar(base: &Connection, vigentes: &[Trabado]) -> Result<usize, Error> {
         hechos.stuck = None;
         let json = serde_json::to_string(&hechos).map_err(|x| Error::Drenaje(x.to_string()))?;
         relay_log::compromiso::fijar_hechos(base, &e, &json)?;
+        relay_log::compromiso::fijar_vence(base, &e, Some(ahora.saturating_add(plazo)))?;
         cambiadas += 1;
     }
     Ok(cambiadas)

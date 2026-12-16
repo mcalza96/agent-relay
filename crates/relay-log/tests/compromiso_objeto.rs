@@ -190,7 +190,16 @@ fn a_new_head_of_the_pr_ends_the_commitment_while_other_repos_stay_quiet() {
     escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
 
     // A legacy `pr:N` object opens with the head the typed feed names.
-    abrir(&db, "PM-x", "M-1", "mergear", TS, Some("pr:owner/app#7")).expect("open");
+    abrir(
+        &db,
+        "PM-x",
+        "M-1",
+        "mergear",
+        TS,
+        Some("pr:owner/app#7"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     let e = uno(&db, "M-1");
     assert_eq!(
         e.head.as_deref(),
@@ -303,13 +312,31 @@ fn a_finished_pr_ends_the_commitment() {
     d["pr_head"] = json!(H1);
     d["pr_repo"] = json!("owner/app");
     escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
-    abrir(&db, "PM-x", "M-1", "mergear", TS, Some("pr:7")).expect("open");
+    abrir(
+        &db,
+        "PM-x",
+        "M-1",
+        "mergear",
+        TS,
+        Some("pr:7"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     assert_eq!(
         uno(&db, "M-1").head.as_deref(),
         Some(H1),
         "opening head comes from the typed feed"
     );
-    abrir(&db, "PM-x", "M-2", "mergear", TS, None).expect("open");
+    abrir(
+        &db,
+        "PM-x",
+        "M-2",
+        "mergear",
+        TS,
+        None,
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     assert_eq!(
         movimiento(&db, &uno(&db, "M-2")).expect("q"),
         Movimiento::Quieto,
@@ -354,7 +381,16 @@ fn a_pre_rename_table_gains_the_object_columns_on_connect() {
     let e = uno(&db, "M-1");
     assert_eq!((e.objeto, e.desde, e.head), (None, 0, None));
     assert_eq!(e.raiz, None);
-    abrir(&db, "PM-x", "M-2", "c", TS, Some("pr:1")).expect("open after migration");
+    abrir(
+        &db,
+        "PM-x",
+        "M-2",
+        "c",
+        TS,
+        Some("pr:1"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open after migration");
     drop(db);
     let db = base(tmp.path());
     assert_eq!(
@@ -368,7 +404,16 @@ fn a_pre_rename_table_gains_the_object_columns_on_connect() {
 fn an_integrated_ticket_walked_as_typed_events_ends_the_commitment() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let mut db = base(tmp.path());
-    abrir(&db, "PM-r", "M-1", "claude", TS, Some("ticket:RUST-9")).expect("open");
+    abrir(
+        &db,
+        "PM-r",
+        "M-1",
+        "claude",
+        TS,
+        Some("ticket:RUST-9"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     for status in ["pending", "lanzado", "en_gate", "verified"] {
         escribir(
             &mut db,
@@ -404,7 +449,16 @@ fn an_integrated_ticket_walked_as_typed_events_ends_the_commitment() {
 fn ticket_progress_is_avance_and_a_payload_rewrite_is_quiet() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let mut db = base(tmp.path());
-    abrir(&db, "PM-r", "M-4", "claude", TS, Some("ticket:RUST-9")).expect("open");
+    abrir(
+        &db,
+        "PM-r",
+        "M-4",
+        "claude",
+        TS,
+        Some("ticket:RUST-9"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
 
     // A launch is progress: the watermark moves and the quiet clock restarts.
     escribir(
@@ -417,8 +471,14 @@ fn ticket_progress_is_avance_and_a_payload_rewrite_is_quiet() {
         panic!("a launch is progress");
     };
     assert_eq!(nota, "ticket RUST-9 encolado (RUST-9--PM-r--1)");
-    relay_log::compromiso::avanzar(&db, &uno(&db, "M-4"), evento, "2026-12-08 19:00 +0000")
-        .expect("advance");
+    relay_log::compromiso::avanzar(
+        &db,
+        &uno(&db, "M-4"),
+        evento,
+        "2026-12-08 19:00 +0000",
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("advance");
     assert_eq!(
         movimiento(&db, &uno(&db, "M-4")).expect("q"),
         Movimiento::Quieto
@@ -435,8 +495,14 @@ fn ticket_progress_is_avance_and_a_payload_rewrite_is_quiet() {
         panic!("starting work is progress");
     };
     assert_eq!(nota, "ticket RUST-9 lanzado (RUST-9--PM-r--1)");
-    relay_log::compromiso::avanzar(&db, &uno(&db, "M-4"), evento, "2026-12-08 19:00 +0000")
-        .expect("advance");
+    relay_log::compromiso::avanzar(
+        &db,
+        &uno(&db, "M-4"),
+        evento,
+        "2026-12-08 19:00 +0000",
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("advance");
 
     // Another ticket stays quiet: the prefix is the ticket plus `--`.
     escribir(
@@ -469,8 +535,14 @@ fn ticket_progress_is_avance_and_a_payload_rewrite_is_quiet() {
         panic!("a dead attempt is progress");
     };
     assert_eq!(nota, "ticket RUST-9 sin_entrega (RUST-9--PM-r--1)");
-    relay_log::compromiso::avanzar(&db, &uno(&db, "M-4"), evento, "2026-12-08 19:00 +0000")
-        .expect("advance");
+    relay_log::compromiso::avanzar(
+        &db,
+        &uno(&db, "M-4"),
+        evento,
+        "2026-12-08 19:00 +0000",
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("advance");
     assert_eq!(
         movimiento(&db, &uno(&db, "M-4")).expect("q"),
         Movimiento::Quieto
@@ -487,9 +559,36 @@ fn ticket_progress_is_avance_and_a_payload_rewrite_is_quiet() {
 fn one_ticket_commitment_per_holder_and_an_answer_never_closes_it() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let db = base(tmp.path());
-    abrir(&db, "PM-r", "M-1", "lanzador", TS, Some("ticket:RUST-7")).expect("open");
-    abrir(&db, "PM-r", "M-2", "claude", TS, Some("ticket:RUST-7")).expect("dedup");
-    abrir(&db, "PM-s", "M-3", "claude", TS, Some("ticket:RUST-7")).expect("other holder");
+    abrir(
+        &db,
+        "PM-r",
+        "M-1",
+        "lanzador",
+        TS,
+        Some("ticket:RUST-7"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
+    abrir(
+        &db,
+        "PM-r",
+        "M-2",
+        "claude",
+        TS,
+        Some("ticket:RUST-7"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("dedup");
+    abrir(
+        &db,
+        "PM-s",
+        "M-3",
+        "claude",
+        TS,
+        Some("ticket:RUST-7"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("other holder");
     let ids: Vec<String> = abiertos(&db)
         .expect("rows")
         .into_iter()
@@ -501,18 +600,28 @@ fn one_ticket_commitment_per_holder_and_an_answer_never_closes_it() {
     assert_eq!(ids, ["M-1", "M-2", "M-3"]);
     assert_eq!(uno(&db, "M-2").objeto, None);
 
-    assert!(
-        relay_log::compromiso::responder(&db, "PM-r", "M-1", "respuesta M-9 en x", TS)
-            .expect("answer")
-    );
+    assert!(relay_log::compromiso::responder(
+        &db,
+        "PM-r",
+        "M-1",
+        "respuesta M-9 en x",
+        TS,
+        relay_log::compromiso::PLAZO_SECS
+    )
+    .expect("answer"));
     assert_eq!(uno(&db, "M-1").progreso_ts.as_deref(), Some(TS));
 
     // Answering the deduped message closes only that message row; the
     // per-object commitment (M-1) stays open until the object's outcome.
-    assert!(
-        relay_log::compromiso::responder(&db, "PM-r", "M-2", "respuesta M-10 en x", TS)
-            .expect("answer")
-    );
+    assert!(relay_log::compromiso::responder(
+        &db,
+        "PM-r",
+        "M-2",
+        "respuesta M-10 en x",
+        TS,
+        relay_log::compromiso::PLAZO_SECS
+    )
+    .expect("answer"));
     assert_eq!(
         abiertos(&db)
             .expect("rows")
@@ -522,11 +631,25 @@ fn one_ticket_commitment_per_holder_and_an_answer_never_closes_it() {
         ["M-1", "M-3"]
     );
 
-    abrir(&db, "PM-r", "M-4", "claude", TS, None).expect("question");
-    assert!(
-        relay_log::compromiso::responder(&db, "PM-r", "M-4", "respuesta M-10 en x", TS)
-            .expect("answer")
-    );
+    abrir(
+        &db,
+        "PM-r",
+        "M-4",
+        "claude",
+        TS,
+        None,
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("question");
+    assert!(relay_log::compromiso::responder(
+        &db,
+        "PM-r",
+        "M-4",
+        "respuesta M-10 en x",
+        TS,
+        relay_log::compromiso::PLAZO_SECS
+    )
+    .expect("answer"));
     assert!(
         abiertos(&db).expect("rows").iter().all(|e| e.id != "M-4"),
         "an answer still closes a question"
@@ -551,7 +674,16 @@ fn a_pr_whose_requests_already_ended_owes_nothing_without_new_events() {
         "T--PM-r--1",
         r#"{"status":"closed","pr":3,"pr_head":"a328bb5"}"#,
     );
-    abrir(&db, "PM-r", "M-1", "gate", TS, Some("pr:3@a328bb5")).expect("open");
+    abrir(
+        &db,
+        "PM-r",
+        "M-1",
+        "gate",
+        TS,
+        Some("pr:3@a328bb5"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     let m = movimiento(&db, &uno(&db, "M-1")).expect("move");
     assert!(
         matches!(m, Movimiento::Hecho(ref n) if n.contains("sin pedido vivo")),
@@ -574,13 +706,31 @@ fn a_live_request_at_the_opening_head_keeps_the_pr_commitment() {
         "T--PM-r--2",
         r#"{"status":"delivered","pr":9,"pr_head":"h1"}"#,
     );
-    abrir(&db, "PM-r", "M-1", "gate", TS, Some("pr:9@h1")).expect("open");
+    abrir(
+        &db,
+        "PM-r",
+        "M-1",
+        "gate",
+        TS,
+        Some("pr:9@h1"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     assert!(matches!(
         movimiento(&db, &uno(&db, "M-1")).expect("move"),
         Movimiento::Quieto
     ));
     // The live request already registered another head: done.
-    abrir(&db, "PM-r", "M-2", "gate", TS, Some("pr:9@h0")).expect("open");
+    abrir(
+        &db,
+        "PM-r",
+        "M-2",
+        "gate",
+        TS,
+        Some("pr:9@h0"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     let m = movimiento(&db, &uno(&db, "M-2")).expect("move");
     assert!(
         matches!(m, Movimiento::Hecho(ref n) if n.contains("registrada en h1")),
@@ -593,7 +743,16 @@ fn a_ticket_already_integrated_in_the_projection_is_done_without_events() {
     let dir = tempfile::tempdir().expect("tmp");
     let db = base(dir.path());
     fila(&db, "RUST-9--PM-r--1", r#"{"status":"closed"}"#);
-    abrir(&db, "PM-r", "M-1", "claude", TS, Some("ticket:RUST-9")).expect("open");
+    abrir(
+        &db,
+        "PM-r",
+        "M-1",
+        "claude",
+        TS,
+        Some("ticket:RUST-9"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     let m = movimiento(&db, &uno(&db, "M-1")).expect("move");
     assert!(
         matches!(m, Movimiento::Hecho(ref n) if n.contains("integrado")),
@@ -609,17 +768,54 @@ fn a_ticket_already_integrated_in_the_projection_is_done_without_events() {
 fn an_answer_hands_the_ticket_back_to_a_sender_that_still_owes_it() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let db = base(tmp.path());
-    abrir(&db, "PM-r", "M-1", "tablero", TS, Some("ticket:RUST-7")).expect("board");
-    abrir(&db, "claude", "M-2", "PM-r", TS, Some("ticket:RUST-7")).expect("question");
-    abrir(&db, "claude", "M-3", "PM-s", TS, Some("ticket:RUST-8")).expect("other");
-    assert!(
-        relay_log::compromiso::responder(&db, "claude", "M-2", "respuesta M-9", TS)
-            .expect("answer")
-    );
-    assert!(
-        relay_log::compromiso::responder(&db, "claude", "M-3", "respuesta M-10", TS)
-            .expect("answer")
-    );
+    abrir(
+        &db,
+        "PM-r",
+        "M-1",
+        "tablero",
+        TS,
+        Some("ticket:RUST-7"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("board");
+    abrir(
+        &db,
+        "claude",
+        "M-2",
+        "PM-r",
+        TS,
+        Some("ticket:RUST-7"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("question");
+    abrir(
+        &db,
+        "claude",
+        "M-3",
+        "PM-s",
+        TS,
+        Some("ticket:RUST-8"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("other");
+    assert!(relay_log::compromiso::responder(
+        &db,
+        "claude",
+        "M-2",
+        "respuesta M-9",
+        TS,
+        relay_log::compromiso::PLAZO_SECS
+    )
+    .expect("answer"));
+    assert!(relay_log::compromiso::responder(
+        &db,
+        "claude",
+        "M-3",
+        "respuesta M-10",
+        TS,
+        relay_log::compromiso::PLAZO_SECS
+    )
+    .expect("answer"));
     let ids: Vec<String> = abiertos(&db)
         .expect("rows")
         .into_iter()
@@ -662,6 +858,7 @@ fn a_retry_delivery_at_a_new_head_closes_the_red_obligation() {
         "mergear",
         TS,
         Some(&format!("pr:owner/app#7@{H1}")),
+        relay_log::compromiso::PLAZO_SECS,
     )
     .expect("open");
     assert_eq!(
@@ -705,6 +902,7 @@ fn a_merged_pr_closes_the_red_obligation_without_a_closed_receipt() {
         "mergear",
         TS,
         Some(&format!("pr:owner/app#7@{H1}")),
+        relay_log::compromiso::PLAZO_SECS,
     )
     .expect("open");
     assert_eq!(
@@ -740,6 +938,7 @@ fn a_red_obligation_without_movement_stays_open() {
         "mergear",
         TS,
         Some(&format!("pr:owner/app#7@{H1}")),
+        relay_log::compromiso::PLAZO_SECS,
     )
     .expect("open");
     assert_eq!(
@@ -784,6 +983,7 @@ fn a_green_gate_verdict_ends_the_system_gate_test_commitment() {
         "gate-cola",
         TS,
         Some("gate-test:demo:m::wobbly"),
+        relay_log::compromiso::PLAZO_SECS,
     )
     .expect("open");
     assert_eq!(
@@ -812,6 +1012,7 @@ fn a_full_suite_green_run_without_test_detail_ends_it_too() {
         "gate-cola",
         TS,
         Some("gate-test:demo:m::wobbly"),
+        relay_log::compromiso::PLAZO_SECS,
     )
     .expect("open");
     relay_log::gate::registrar(
@@ -847,6 +1048,7 @@ fn a_later_gate_failure_keeps_the_gate_test_commitment_open() {
         "gate-cola",
         TS,
         Some("gate-test:demo:m::wobbly"),
+        relay_log::compromiso::PLAZO_SECS,
     )
     .expect("open");
     gate_run(&mut db, "tree-b", "ok", "passed");
@@ -877,7 +1079,16 @@ fn a_superseded_pr_request_ends_when_its_relaunch_chain_ends() {
         r#"{"status":"superseded","superseded_by":"T--PM-r--3"}"#,
     );
     fila(&db, "T--PM-r--3", r#"{"status":"delivered","pr":4}"#);
-    abrir(&db, "PM-r", "M-1", "motor", TS, Some("pr:3@a328bb5")).expect("open");
+    abrir(
+        &db,
+        "PM-r",
+        "M-1",
+        "motor",
+        TS,
+        Some("pr:3@a328bb5"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     let m = movimiento(&db, &uno(&db, "M-1")).expect("move");
     assert!(
         !matches!(m, Movimiento::Hecho(_)),

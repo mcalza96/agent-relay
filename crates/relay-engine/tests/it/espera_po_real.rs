@@ -96,7 +96,16 @@ fn camina_a_pr_abierta(
 /// The PO's return on the ticket, as an open `[encargo]` the PO sent
 /// (M-3826 over #1801): owed by the PM, still without an answer.
 fn encargo_po(base: &rusqlite::Connection) {
-    relay_log::compromiso::abrir(base, TITULAR, "M-3826", PO, CUANDO, Some(OBJETO)).unwrap();
+    relay_log::compromiso::abrir(
+        base,
+        TITULAR,
+        "M-3826",
+        PO,
+        CUANDO,
+        Some(OBJETO),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .unwrap();
 }
 
 /// A live rework pedido of the same ticket: launched, still working.

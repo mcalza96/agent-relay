@@ -75,8 +75,16 @@ fn recibo(
 
 fn abrir_ticket(inbox: &std::path::Path) {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::compromiso::abrir(&base, "PM-x", "M-9", "lanzador", ABIERTA, Some("ticket:T"))
-        .expect("open");
+    relay_log::compromiso::abrir(
+        &base,
+        "PM-x",
+        "M-9",
+        "lanzador",
+        ABIERTA,
+        Some("ticket:T"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
 }
 
 fn pasa(inbox: &std::path::Path, tecnica: &Tecnica, t: i64) -> relay_avisos::drenar::Reporte {

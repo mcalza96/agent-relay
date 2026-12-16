@@ -448,7 +448,6 @@ fn correr(casa: &Path, cada: u64) -> i32 {
         let propio = relay_engine::autoexec::hash_de(&exe).unwrap_or_default();
         let mut memoria = relay_engine::reconciliar::MemoriaFallos::nuevo();
         let mut cursores = relay_engine::novedades::Cursores::nuevo();
-        let mut atendido: Option<i64> = None;
         loop {
             if relay_engine::autoexec::debe_autoexec(&exe, &propio) {
                 let casa_s = casa.to_string_lossy();
@@ -526,14 +525,11 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             while std::time::Instant::now() < fin {
                 tokio::time::sleep(SONDEO).await;
                 // MOTOR-TIEMPO-DATOS: the next wake-up is `min(vence_ts)`.
-                // A due row the pass left untouched keeps its `vence_ts`: it
-                // wakes the pass once, not on every look.
+                // `drenar` leaves no open row with `vence_ts` in the past, so
+                // a due row wakes the pass once and then moves on.
                 let ahora_s = relay_core::entorno::epoch_now() as i64;
-                if let Some(min) = cursores.vencido(casa, ahora_s) {
-                    if atendido != Some(min) {
-                        atendido = Some(min);
-                        break;
-                    }
+                if cursores.vencido(casa, ahora_s).is_some() {
+                    break;
                 }
                 let novedades = cursores.novedades(casa);
                 if !novedades.is_empty() {

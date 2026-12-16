@@ -122,7 +122,7 @@ fn a_stuck_ticket_opens_one_commitment_that_reminds_and_outlives_the_condition()
     let abiertas = abrir(&base, inbox, &vigentes, "claude", CUANDO, "PO").expect("open");
     assert_eq!(abiertas.len(), 1, "{abiertas:?}");
     // A second pass with the same condition opens nothing more.
-    assert!(abrir(&base, inbox, &vigentes, "claude", CUANDO, "PO")
+    assert!(abrir(&base, inbox, &vigentes, "claude", CUANDO, "PO",)
         .expect("again")
         .is_empty());
     let recibidos = textos(inbox, "PM-x");
@@ -138,7 +138,7 @@ fn a_stuck_ticket_opens_one_commitment_that_reminds_and_outlives_the_condition()
 
     // No longer stuck, but the ticket is still owed until its
     // outcome; nothing but the outcome closes it.
-    assert!(abrir(&base, inbox, &[], "claude", CUANDO, "PO")
+    assert!(abrir(&base, inbox, &[], "claude", CUANDO, "PO",)
         .expect("unstuck")
         .is_empty());
     assert_eq!(
@@ -162,7 +162,8 @@ fn an_answer_records_progress_and_never_closes_the_ticket() {
         "PM-x",
         &id,
         "respuesta M-9 en claude",
-        CUANDO
+        CUANDO,
+        relay_log::compromiso::PLAZO_SECS
     )
     .expect("answer"));
 
@@ -170,7 +171,7 @@ fn an_answer_records_progress_and_never_closes_the_ticket() {
     assert_eq!(filas.len(), 1, "an answer closed a ticket commitment");
     assert_eq!(filas[0].progreso_ts.as_deref(), Some(CUANDO));
     assert!(
-        abrir(&base, inbox, &vigentes, "claude", CUANDO, "PO")
+        abrir(&base, inbox, &vigentes, "claude", CUANDO, "PO",)
             .expect("again")
             .is_empty(),
         "a second commitment opened for the same holder and ticket"
@@ -219,9 +220,9 @@ fn a_ticket_no_longer_stuck_drops_its_stale_fact() {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     let vigentes = de_lanzables(&[fila("A", Some("PM-x"), None)], "claude");
     abrir(&base, inbox, &vigentes, "claude", CUANDO, "PO").expect("open");
-    assert_eq!(soltar(&base, &vigentes).expect("still stuck"), 0);
+    assert_eq!(soltar(&base, &vigentes, 0, 1800).expect("still stuck"), 0);
 
-    assert_eq!(soltar(&base, &[]).expect("unstuck"), 1);
+    assert_eq!(soltar(&base, &[], 0, 1800).expect("unstuck"), 1);
     let filas = relay_log::compromiso::abiertos(&base).expect("rows");
     assert_eq!(filas.len(), 1, "the commitment must outlive the condition");
     let hechos = relay_avisos::siguiente::hechos_de(&filas[0]);

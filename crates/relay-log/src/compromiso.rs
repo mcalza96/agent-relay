@@ -184,13 +184,27 @@ pub(crate) fn migrar(base: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-/// Seconds a commitment may stay quiet before it is due (the default
-/// term; the drain applies the configured one when it handles the row).
+/// Default seconds a commitment may stay quiet before it is due. The one
+/// definition: whoever writes `vence_ts` passes the effective term (the
+/// configured one, or this when none is set) — see [`vence_de`].
 pub const PLAZO_SECS: i64 = 30 * 60;
 
-/// Due instant (epoch seconds) of a row whose quiet clock restarted at `ts`.
-fn vence_de(ts: &str) -> Option<i64> {
-    relay_core::epoch_of(ts).map(|t| t + PLAZO_SECS)
+/// Due instant (epoch seconds) of a row whose quiet clock restarted at
+/// `ts`, for the effective term `plazo` (seconds).
+#[must_use]
+pub fn vence_de(ts: &str, plazo: i64) -> Option<i64> {
+    relay_core::epoch_of(ts).map(|t| t + plazo)
+}
+
+/// Set (or clear with `None`) the due instant of an open row. `None` means
+/// nothing is due: the row waits on a condition that wakes it by writing
+/// its due instant again.
+pub fn fijar_vence(base: &Connection, e: &Encargo, vence: Option<i64>) -> Result<(), Error> {
+    base.execute(
+        "UPDATE compromiso SET vence_ts = ?3 WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
+        params![e.para, e.id, vence],
+    )?;
+    Ok(())
 }
 
 /// Fill `vence_ts` on open rows that lack it, from their quiet clock.
@@ -209,7 +223,7 @@ fn rellenar_vence(base: &Connection) -> Result<(), Error> {
         })?
         .collect::<Result<Vec<_>, _>>()?;
     for (para, id, quieto) in filas {
-        if let Some(v) = vence_de(&quieto) {
+        if let Some(v) = vence_de(&quieto, PLAZO_SECS) {
             base.execute(
                 "UPDATE compromiso SET vence_ts = ?3 WHERE para = ?1 AND id = ?2",
                 params![para, id, v],
@@ -302,6 +316,7 @@ pub fn abrir(
     de: &str,
     ts: &str,
     objeto: Option<&str>,
+    plazo: i64,
 ) -> Result<(), Error> {
     let desde: i64 =
         base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?;
@@ -336,7 +351,7 @@ pub fn abrir(
             objeto_fila,
             desde,
             head_fila,
-            vence_de(ts)
+            vence_de(ts, plazo)
         ],
     )?;
     Ok(())
@@ -403,6 +418,7 @@ pub fn responder(
     id: &str,
     cierre: &str,
     ts: &str,
+    plazo: i64,
 ) -> Result<bool, Error> {
     let Some(e) = obtener(base, quien, id)? else {
         return Ok(false);
@@ -419,7 +435,7 @@ pub fn responder(
     if !remitente_lo_debe && por_resultado(&e.para, &e.de, e.objeto.as_deref()).is_some() {
         base.execute(
             "UPDATE compromiso SET progreso_ts = ?3, vence_ts = ?4, empujes = 0, huella = NULL, huella_n = 0, huella_ts = NULL WHERE para = ?1 AND id = ?2",
-            params![quien, id, ts, vence_de(ts)],
+            params![quien, id, ts, vence_de(ts, plazo)],
         )?;
         return Ok(true);
     }
@@ -428,12 +444,18 @@ pub fn responder(
 
 /// Record progress on `e`'s object: the watermark moves to `evento` and the
 /// quiet clock restarts at `ts`.
-pub fn avanzar(base: &Connection, e: &Encargo, evento: i64, ts: &str) -> Result<(), Error> {
+pub fn avanzar(
+    base: &Connection,
+    e: &Encargo,
+    evento: i64,
+    ts: &str,
+    plazo: i64,
+) -> Result<(), Error> {
     base.execute(
         "UPDATE compromiso SET desde = ?3, progreso_ts = ?4, vence_ts = ?5, empujes = 0,
            huella = NULL, huella_n = 0, huella_ts = NULL
           WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
-        params![e.para, e.id, evento, ts, vence_de(ts)],
+        params![e.para, e.id, evento, ts, vence_de(ts, plazo)],
     )?;
     Ok(())
 }
@@ -441,12 +463,12 @@ pub fn avanzar(base: &Connection, e: &Encargo, evento: i64, ts: &str) -> Result<
 /// Count one push of the dev rung (COMPROMISO C3) on `e` and restart its
 /// quiet clock at `ts`: the next push is a whole term away, and the count
 /// survives passes until progress resets it ([`avanzar`], [`responder`]).
-pub fn empujar(base: &Connection, e: &Encargo, ts: &str) -> Result<(), Error> {
+pub fn empujar(base: &Connection, e: &Encargo, ts: &str, plazo: i64) -> Result<(), Error> {
     base.execute(
         "UPDATE compromiso SET empujes = empujes + 1, progreso_ts = ?3, vence_ts = ?4,
            huella = NULL, huella_n = 0, huella_ts = NULL
           WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
-        params![e.para, e.id, ts, vence_de(ts)],
+        params![e.para, e.id, ts, vence_de(ts, plazo)],
     )?;
     Ok(())
 }

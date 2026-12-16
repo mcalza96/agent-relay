@@ -243,7 +243,13 @@ fn marcar_retenido(root: &Path, pedido: &str, motivo: Option<&str>) {
             continue;
         };
         let _ = relay_log::compromiso::fijar_hechos(&base, &e, &json);
-        let _ = relay_log::compromiso::avanzar(&base, &e, maximo, &ahora);
+        let _ = relay_log::compromiso::avanzar(
+            &base,
+            &e,
+            maximo,
+            &ahora,
+            relay_log::compromiso::PLAZO_SECS,
+        );
     }
 }
 
