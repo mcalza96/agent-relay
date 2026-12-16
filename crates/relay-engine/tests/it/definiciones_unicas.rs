@@ -234,9 +234,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("evidencia_ticket", &["relay-avisos/src/resuelto.rs"]),
     ("ticket_de_pedido", &["relay-rules/src/trailer.rs"]),
     ("es_fin_ancla", &["relay-board/src/focus.rs"]),
-    // NR-HOMONIMOS-A2: one registry-session rule (`engine::destinatario`);
-    // the panel copy is gone. `dist` builds a publish `Sesion` from
-    // repo/mailbox, a different question with the same name.
+    // NR-HOMONIMOS-A2: registry-session rule in engine::destinatario; dist names another question.
     (
         "sesion_de",
         &[
@@ -245,9 +243,7 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-engine/src/destinatario.rs",
         ],
     ),
-    // NR-HOMONIMOS-A2: one payload-field rule (`dist::skill`); the
-    // `firma` copy is gone. `fuentes` (an `Option<&Value>` display) and
-    // the cli `pulso` reader (a `Value` display) answer other questions.
+    // NR-HOMONIMOS-A2: payload-field rule in dist::skill; fuentes/pulso are other readers.
     (
         "texto_de",
         &[
@@ -256,28 +252,32 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-observe/src/metricas/fuentes.rs",
         ],
     ),
-    // NR-HOMONIMOS-A2: one support-file rule (`rules::red`, only stems
-    // carrying an extension); `runner` re-exports it.
     ("es_soporte", &["relay-rules/src/red.rs"]),
-    // NR-HOMONIMOS-A2: one wake-log reader (`engine::despertar`); the cli
-    // copy is gone. The gate reader takes any path and fails with `Err`,
-    // so it keeps its own name by concept.
     ("leer_log", &["relay-engine/src/despertar.rs"]),
     ("leer_log_o_error", &["relay-gate/src/ratchet.rs"]),
-    // NR-HOMONIMOS-A2: one env/home/temp state-dir pattern
-    // (`cli::mapa::dir_estado_en`); the lectura copy is gone and the
-    // daemon's per-gestion dir keeps its own name by concept.
     ("dir_estado", &["relay-cli/src/cmd/mapa.rs"]),
     ("dir_estado_en", &["relay-cli/src/cmd/mapa.rs"]),
     ("dir_estado_gestion", &["relay-engine/src/daemon.rs"]),
-    // NR-HOMONIMOS-A2: three unread questions, three names by concept —
-    // a recent-window unread (cli turn_end), any unread (engine
-    // empujon) and one concrete mid (request alarmas). The bare name
-    // must not come back.
+    // NR-HOMONIMOS-A2: three unread questions renamed by concept; bare name banned.
     ("sin_leer", &[]),
     ("sin_leer_reciente", &["relay-cli/src/cmd/turn_end.rs"]),
     ("hay_sin_leer", &["relay-engine/src/empujon.rs"]),
     ("mid_sin_leer", &["relay-request/src/alarmas.rs"]),
+    // NR-HOMONIMOS-A2: ticket_de names nine questions; legitimate set locked like es_id in A1.
+    (
+        "ticket_de",
+        &[
+            "relay-avisos/src/compromiso.rs",
+            "relay-avisos/src/siguiente.rs",
+            "relay-board/src/ancla_mapa.rs",
+            "relay-cli/src/cmd/dev_worktree_entregar_encolado.rs",
+            "relay-cli/src/cmd/status.rs",
+            "relay-engine/src/avanzar.rs",
+            "relay-engine/src/empujon.rs",
+            "relay-engine/src/registro_completar.rs",
+            "relay-request/src/register_pr.rs",
+        ],
+    ),
 ];
 
 fn workspace_root() -> PathBuf {
