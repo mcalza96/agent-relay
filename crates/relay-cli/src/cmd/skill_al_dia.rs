@@ -18,4 +18,4 @@ pub mod sincronizar;
 
 pub use origen::avanzar_si_forzar;
 pub use puerta::verify;
-pub use sincronizar::{avanzar_tras_merge, run};
+pub use sincronizar::{run, schedule_detached_advance};

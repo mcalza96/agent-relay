@@ -699,14 +699,23 @@ fn main() {
     // Rejection stops the action with the same `relay: …` line. Gate child
     // (`gate_cola ejecutar`) runs from a snapshot, not the live skill.
     if !EXENTOS_PUERTA.contains(&canonical) {
-        let primero = matches
+        let resto: Vec<String> = matches
             .subcommand_matches(subcommand)
             .and_then(|m| m.get_many::<String>("resto"))
-            .and_then(|mut v| v.next())
-            .cloned()
+            .map(|v| v.cloned().collect())
             .unwrap_or_default();
-        let hijo_del_gate = canonical == "gate_cola" && primero == "ejecutar";
-        if !hijo_del_gate {
+        let primero = resto.first().cloned().unwrap_or_default();
+        // Queue-stepping plumbing never freshness-gates: `ejecutar`
+        // already skips (snapshot), and the woken `paso` daemon must not
+        // contend or pre-advance the detached skill advance
+        // (MERGE-CIERRA-ANTES-DE-SKILL: the fondo run below notes the
+        // single row; a silent pre-advance here would eat it).
+        let cola = canonical == "gate_cola" && (primero == "ejecutar" || primero == "paso");
+        // The detached advance is the accounted advancer itself: gating
+        // it would advance silently here and leave the fondo run with
+        // nothing to note.
+        let fondo = canonical == "skill_al_dia" && resto.iter().any(|a| a == "--fondo");
+        if !cola && !fondo {
             let veredicto = skill_al_dia::verify(None, None, false);
             if let Some(rechazo) = veredicto.rejection {
                 eprintln!("relay: {rechazo}");
