@@ -164,10 +164,11 @@ fn checks_without_build_do_not_wait_on_the_held_slot() {
     let previous_registry = std::env::var_os("AGENT_RELAY_DIR");
     std::env::set_var("AGENT_RELAY_DIR", home.join(".agent-relay"));
     let slot_dir = relay_gate::ranuras::dir_ranuras(&home.join(".agent-relay"));
-    let holder = relay_gate::ranuras::take_slot(&slot_dir, 1, Duration::from_millis(10), &mut |_| {
-        panic!("the holder takes the free slot at once")
-    })
-    .unwrap();
+    let holder =
+        relay_gate::ranuras::take_slot(&slot_dir, 1, Duration::from_millis(10), &mut |_| {
+            panic!("the holder takes the free slot at once")
+        })
+        .unwrap();
     let (d, head) = proyecto("'true'");
     let inbox = tempfile::tempdir().unwrap();
     let inicio = Instant::now();
@@ -182,9 +183,7 @@ fn checks_without_build_do_not_wait_on_the_held_slot() {
     let marcas: Vec<_> = std::fs::read_dir(&slot_dir)
         .map(|rd| {
             rd.flatten()
-                .filter(|e| {
-                    e.file_name().to_string_lossy().starts_with(".espera-gate-")
-                })
+                .filter(|e| e.file_name().to_string_lossy().starts_with(".espera-gate-"))
                 .collect()
         })
         .unwrap_or_default();

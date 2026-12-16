@@ -406,10 +406,11 @@ fn a_dev_run_takes_no_slot_and_leaves_no_gate_marker() {
     std::env::remove_var(relay_gate::ranuras::HELD_ENV);
     let home = home_with_one_slot();
     let slot_dir = relay_gate::ranuras::dir_ranuras(&home.path().join(".agent-relay"));
-    let holder = relay_gate::ranuras::take_slot(&slot_dir, 1, Duration::from_millis(10), &mut |_| {
-        panic!("the holder takes the free slot at once")
-    })
-    .unwrap();
+    let holder =
+        relay_gate::ranuras::take_slot(&slot_dir, 1, Duration::from_millis(10), &mut |_| {
+            panic!("the holder takes the free slot at once")
+        })
+        .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let inicio = Instant::now();
     let run = run_phases(
@@ -460,10 +461,11 @@ fn only_a_gate_run_leaves_a_gate_wait_marker() {
     std::env::remove_var(relay_gate::ranuras::HELD_ENV);
     let home = home_with_one_slot();
     let slot_dir = relay_gate::ranuras::dir_ranuras(&home.path().join(".agent-relay"));
-    let holder = relay_gate::ranuras::take_slot(&slot_dir, 1, Duration::from_millis(10), &mut |_| {
-        panic!("the holder takes the free slot at once")
-    })
-    .unwrap();
+    let holder =
+        relay_gate::ranuras::take_slot(&slot_dir, 1, Duration::from_millis(10), &mut |_| {
+            panic!("the holder takes the free slot at once")
+        })
+        .unwrap();
     let env = env_with_home(home.path());
     let dir = tempfile::tempdir().unwrap();
     let dir_path = dir.path().to_path_buf();
@@ -598,4 +600,3 @@ fn the_row_keeps_the_book_keys_and_the_dev_sha() {
     assert_eq!(row["sha_dev"], "d");
     assert_eq!(row["salida_por_hilo"], true);
 }
-

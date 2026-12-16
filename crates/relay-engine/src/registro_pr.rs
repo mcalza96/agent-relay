@@ -104,9 +104,7 @@ pub fn pedido_lock(root: &Path, id: &str) -> Result<PedidoLock, String> {
         Err(TryLockError::WouldBlock) => Err(format!(
             "registrar-pr for {id} already in course: another registrar-pr holds the pedido lock"
         )),
-        Err(TryLockError::Error(e)) => {
-            Err(format!("registrar-pr: cannot lock {id} ({e})"))
-        }
+        Err(TryLockError::Error(e)) => Err(format!("registrar-pr: cannot lock {id} ({e})")),
     }
 }
 
