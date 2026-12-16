@@ -57,6 +57,7 @@ pub fn registrar(base: &mut Connection, row: &Value) -> Result<i64, Error> {
         .filter(|s| !s.is_empty())
         .unwrap_or(EPOCA)
         .to_string();
+    let compact = compactar(row);
     let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let id = crate::consultas::next_event_id(&tx)?;
     tx.execute(
@@ -65,7 +66,7 @@ pub fn registrar(base: &mut Connection, row: &Value) -> Result<i64, Error> {
         params![
             key_for(row),
             TIPO,
-            row.to_string(),
+            compact.to_string(),
             ACTOR,
             ts,
             format!("{TIPO}:{id}"),
@@ -133,4 +134,98 @@ pub fn record_at(root: &Path, row: &Value) -> Result<i64, Error> {
     let inbox = relay_core::inbox::resolve_inbox(root);
     let mut base = crate::conectar(&crate::ruta_db(&inbox))?;
     registrar(&mut base, row)
+}
+
+/// Most failed-test names a `gate.finished` event keeps.
+const FALLOS_MAX: usize = 50;
+
+/// Sidecar next to the gate log holding the per-test detail (`pruebas`).
+fn sidecar_of(log: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(format!("{log}.pruebas.json"))
+}
+
+fn cut(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &text[..end])
+}
+
+/// The slim form of a gate row stored in `eventos.datos`: verdict, failed
+/// test names (at most [`FALLOS_MAX`]) and the log path. The per-test detail
+/// (`pruebas`) moves to a sidecar file beside the log; the event never
+/// exceeds [`crate::acotar::TOPE_EVENTO`].
+#[must_use]
+pub fn compactar(row: &Value) -> Value {
+    let mut slim = row.clone();
+    let Some(map) = slim.as_object_mut() else {
+        return slim;
+    };
+    let pruebas = map.remove("pruebas");
+    if let Some(Value::Array(cases)) = &pruebas {
+        let failed: Vec<Value> = cases
+            .iter()
+            .filter(|c| {
+                matches!(
+                    c.get("status").and_then(Value::as_str),
+                    Some("failed" | "error")
+                ) || c.get("flaky").and_then(Value::as_bool).unwrap_or(false)
+            })
+            .filter_map(|c| c.get("id").cloned())
+            .collect();
+        if let Some(Value::Array(f)) = map.get_mut("fallos") {
+            for id in failed {
+                if !f.contains(&id) {
+                    f.push(id);
+                }
+            }
+        } else if !failed.is_empty() {
+            map.insert("fallos".into(), Value::Array(failed));
+        }
+        let log = map.get("log").and_then(Value::as_str).unwrap_or("");
+        if !log.is_empty() && std::path::Path::new(log).parent().is_some_and(Path::is_dir) {
+            let _ = std::fs::write(sidecar_of(log), Value::Array(cases.clone()).to_string());
+        }
+    }
+    if let Some(Value::Array(f)) = map.get_mut("fallos") {
+        f.truncate(FALLOS_MAX);
+    }
+    if let Some(Value::String(c)) = map.get_mut("comando") {
+        *c = cut(c, 500);
+    }
+    if let Some(Value::Array(a)) = map.get_mut("avisos") {
+        a.truncate(20);
+        for item in a.iter_mut() {
+            if let Value::String(s) = item {
+                *s = cut(s, 200);
+            }
+        }
+    }
+    crate::acotar::acotar(&mut slim);
+    slim
+}
+
+/// Per-test cases of a gate row: inline `pruebas` for legacy rows, else the
+/// sidecar written beside its `log`; empty when neither exists (callers then
+/// fall back to `fallos`).
+#[must_use]
+pub fn pruebas_de(row: &Value) -> Vec<Value> {
+    if let Some(Value::Array(cases)) = row.get("pruebas") {
+        return cases.clone();
+    }
+    let Some(log) = row
+        .get("log")
+        .and_then(Value::as_str)
+        .filter(|l| !l.is_empty())
+    else {
+        return Vec::new();
+    };
+    std::fs::read_to_string(sidecar_of(log))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Vec<Value>>(&t).ok())
+        .unwrap_or_default()
 }
