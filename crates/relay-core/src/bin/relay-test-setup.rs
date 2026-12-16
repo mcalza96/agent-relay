@@ -40,8 +40,7 @@ fn run() -> Result<(), String> {
         .join("target")
         .join("tmp")
         .join("agent-relay-tests");
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let env_path = PathBuf::from(&env_file);
     let mut file = std::fs::OpenOptions::new()
         .append(true)
