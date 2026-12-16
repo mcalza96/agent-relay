@@ -411,7 +411,7 @@ pub(crate) fn schedule_detached_advance_in(skill: &str, root: &Path) -> String {
     if try_lock(skill).is_none() {
         return BUSY_LINE.to_string();
     }
-    if std::env::var(SUITE_ENV).is_ok_and(|v| !v.trim().is_empty()) {
+    if relay_core::entorno::en_suite() {
         return SCHEDULED_LINE.to_string();
     }
     let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
@@ -763,11 +763,11 @@ mod pruebas {
     fn with_isolated_skill_env(f: impl FnOnce()) {
         let prev_dir = std::env::var_os("AGENT_RELAY_DIR");
         let prev_self = std::env::var_os("SCRUM_SELF_HOSTED");
-        let prev_suite = std::env::var(SUITE_ENV).ok();
+        let prev_suite = std::env::var(relay_core::entorno::SUITE).ok();
         let sandbox = tempfile::tempdir().unwrap();
         std::env::set_var("AGENT_RELAY_DIR", sandbox.path());
         std::env::remove_var("SCRUM_SELF_HOSTED");
-        std::env::set_var(SUITE_ENV, "1");
+        std::env::set_var(relay_core::entorno::SUITE, "1");
         f();
         match prev_dir {
             Some(v) => std::env::set_var("AGENT_RELAY_DIR", v),
@@ -778,8 +778,8 @@ mod pruebas {
             None => std::env::remove_var("SCRUM_SELF_HOSTED"),
         }
         match prev_suite {
-            Some(v) => std::env::set_var(SUITE_ENV, v),
-            None => std::env::remove_var(SUITE_ENV),
+            Some(v) => std::env::set_var(relay_core::entorno::SUITE, v),
+            None => std::env::remove_var(relay_core::entorno::SUITE),
         }
     }
 
