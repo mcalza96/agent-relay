@@ -164,7 +164,7 @@ fn an_absent_database_reads_as_an_empty_book() {
     let gestion = tmp.path().join("gestion");
     std::fs::create_dir_all(gestion.join("inbox")).expect("inbox");
     assert!(relay_log::gate::rows_for(&gestion).is_empty());
-    assert!(relay_log::gate::connection_for(&gestion).is_none());
+    assert!(relay_log::connection_for(&gestion).is_none());
     // Recording through the root door creates the single database.
     let fila = row("2026-12-01T00:00:00+00:00", "ok");
     relay_log::gate::record_at(&gestion, &fila).expect("record");

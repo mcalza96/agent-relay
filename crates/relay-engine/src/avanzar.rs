@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use relay_core::json::texto_lleno;
 use serde_json::{json, Value};
 
 /// Base spacing of a transient retry, doubled per attempt.
@@ -93,13 +94,6 @@ pub struct Proyecto {
     pub tope_s: f64,
 }
 
-pub(crate) fn texto<'a>(datos: &'a Value, clave: &str) -> Option<&'a str> {
-    datos
-        .get(clave)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-}
-
 /// A key's value, a missing key read as `null` (Python's `dict.get`).
 fn campo<'a>(datos: &'a Value, clave: &str) -> &'a Value {
     static NULO: Value = Value::Null;
@@ -112,15 +106,15 @@ fn num(datos: &Value, clave: &str) -> Option<f64> {
 
 /// `pm` of the launch record, else of the receipt, else the PO.
 pub fn pm_de<'a>(entry: &'a Value, datos: &'a Value, po: &'a str) -> &'a str {
-    texto(entry, "pm")
-        .or_else(|| texto(datos, "pm"))
+    texto_lleno(entry, "pm")
+        .or_else(|| texto_lleno(datos, "pm"))
         .unwrap_or(po)
 }
 
 /// Ticket of the launch record, else of the receipt, else its id.
 pub fn ticket_de<'a>(entry: &'a Value, datos: &'a Value, id: &'a str) -> &'a str {
-    texto(entry, "ticket")
-        .or_else(|| texto(datos, "ticket"))
+    texto_lleno(entry, "ticket")
+        .or_else(|| texto_lleno(datos, "ticket"))
         .unwrap_or(id)
 }
 
@@ -178,7 +172,7 @@ pub fn excepcion(
 /// Is a reminder or an escalation due for the current exception?
 pub fn vence_seguimiento(datos: &Value, ahora: f64, tope: f64) -> bool {
     let exc = datos.get("excepcion").cloned().unwrap_or(Value::Null);
-    if texto(&exc, "regla").is_none() || campo(&exc, "commit") != campo(datos, "commit") {
+    if texto_lleno(&exc, "regla").is_none() || campo(&exc, "commit") != campo(datos, "commit") {
         return false;
     }
     let Some(avisado) = num(datos, "avisado_ts") else {
@@ -202,8 +196,8 @@ pub fn seguimiento(
         return false;
     }
     let exc = datos.get("excepcion").cloned().unwrap_or(Value::Null);
-    let regla = texto(&exc, "regla").unwrap_or("").to_string();
-    let motivo = texto(&exc, "motivo").unwrap_or("").to_string();
+    let regla = texto_lleno(&exc, "regla").unwrap_or("").to_string();
+    let motivo = texto_lleno(&exc, "motivo").unwrap_or("").to_string();
     if datos.get("recordado_ts").is_none() {
         *datos = ctx.proyectar(datos, json!({"recordado_ts": ctx.ahora}), &[]);
         let motivo = if relay_request::register_pr::es_reintentable(&regla, &motivo) {
@@ -230,7 +224,7 @@ pub fn seguimiento(
 fn viva(recibos: &[(String, Value)], de: &Value) -> bool {
     recibos
         .iter()
-        .any(|(_, d)| d.get("pr") == Some(de) && texto(d, "status") == Some("delivered"))
+        .any(|(_, d)| d.get("pr") == Some(de) && texto_lleno(d, "status") == Some("delivered"))
 }
 
 /// Stores the wait; a transient one past its cap becomes an exception.
@@ -243,7 +237,7 @@ pub fn aplazar(
     (tipo, de, motivo): (&str, &Value, &str),
 ) {
     let previa = datos.get("espera").cloned().unwrap_or(Value::Null);
-    let repetida = texto(&previa, "tipo") == Some(tipo)
+    let repetida = texto_lleno(&previa, "tipo") == Some(tipo)
         && campo(&previa, "de") == de
         && campo(&previa, "commit") == campo(datos, "commit");
     let desde = if repetida {
@@ -396,7 +390,7 @@ fn aviso_sin_project(ctx: &mut Contexto, id: &str, datos: &mut Value) -> bool {
     if datos.get(MARCA_SIN_PROJECT).is_some_and(|m| !m.is_null()) {
         return false;
     }
-    let ticket = texto(datos, "ticket").unwrap_or(id).to_string();
+    let ticket = texto_lleno(datos, "ticket").unwrap_or(id).to_string();
     let objeto = format!("ticket:{ticket}");
     if !relay_log::compromiso::objeto_valido(&objeto) {
         return false;
@@ -461,16 +455,16 @@ pub fn pasar(
     let mut vistos: BTreeMap<String, Proyecto> = BTreeMap::new();
     for (id, original) in recibos {
         let mut datos = original.clone();
-        let Some(dir) = texto(&datos, "project").map(str::to_string) else {
+        let Some(dir) = texto_lleno(&datos, "project").map(str::to_string) else {
             // RECIBO-STUB-GATE: never skip a delivered receipt silently.
-            if texto(&datos, "status") == Some("delivered")
+            if texto_lleno(&datos, "status") == Some("delivered")
                 && aviso_sin_project(ctx, id, &mut datos)
             {
                 avance = true;
             }
             continue;
         };
-        if texto(&datos, "status")
+        if texto_lleno(&datos, "status")
             .is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
             || datos
                 .get("retenido")
@@ -503,7 +497,7 @@ pub fn pasar(
             avance = true;
         }
         let vigente = datos.get("excepcion").cloned().unwrap_or(Value::Null);
-        let mut pendiente_pm = texto(&vigente, "regla").is_some()
+        let mut pendiente_pm = texto_lleno(&vigente, "regla").is_some()
             && campo(&vigente, "commit") == campo(&datos, "commit");
         let reintento = pendiente_pm && vence_seguimiento(&datos, ctx.ahora, ajustes.tope_s);
         if reintento {
@@ -515,11 +509,11 @@ pub fn pasar(
         for regla in reglas.iter_mut() {
             let nombre = regla.nombre();
             let espera = datos.get("espera").cloned().unwrap_or(Value::Null);
-            if texto(&espera, "regla") == Some(nombre)
-                && texto(&espera, "tipo").is_some()
+            if texto_lleno(&espera, "regla") == Some(nombre)
+                && texto_lleno(&espera, "tipo").is_some()
                 && campo(&espera, "commit") == campo(&datos, "commit")
                 && num(&espera, "proximo").is_some_and(|p| ctx.ahora < p)
-                && (texto(&espera, "tipo") != Some("merge")
+                && (texto_lleno(&espera, "tipo") != Some("merge")
                     || viva(recibos, espera.get("de").unwrap_or(&Value::Null)))
             {
                 continue;

@@ -3,7 +3,8 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use crate::avanzar::{pm_de, texto, ticket_de, Contexto, Falla, Regla};
+use crate::avanzar::{pm_de, ticket_de, Contexto, Falla, Regla};
+use relay_core::json::texto_lleno;
 
 use super::Mundo;
 
@@ -23,7 +24,7 @@ impl<'a> Reanudar<'a> {
 }
 
 fn salidas(inbox: &Path, entry: &Value, pid: &str, ticket: &str, motivo: &str) -> String {
-    let pm = texto(entry, "pm").unwrap_or("");
+    let pm = texto_lleno(entry, "pm").unwrap_or("");
     format!(
         "relanza con `relay inbox lanzar {i} --pm {pm} --ticket {ticket} --retry --causa CAUSA` \
          o descarta con `relay dev_worktree descartar {i} --pedido {pid} --causa CAUSA` \
@@ -50,11 +51,11 @@ impl Regla for Reanudar<'_> {
             .and_then(|e| e.get("regla"))
             .and_then(Value::as_str)
             == Some(crate::reacciones::RESUME);
-        if texto(datos, "status") != Some("lanzado") && !propia {
+        if texto_lleno(datos, "status") != Some("lanzado") && !propia {
             return Ok(false);
         }
-        let proyecto = texto(entry, "project")
-            .or_else(|| texto(datos, "project"))
+        let proyecto = texto_lleno(entry, "project")
+            .or_else(|| texto_lleno(datos, "project"))
             .unwrap_or("");
         let nulo = Value::Null;
         let de = entry
@@ -111,7 +112,7 @@ impl Regla for Reanudar<'_> {
         entry: &Value,
         datos: &mut Value,
     ) -> Result<(), Falla> {
-        let id = texto(datos, "id").unwrap_or("").to_string();
+        let id = texto_lleno(datos, "id").unwrap_or("").to_string();
         let ticket = ticket_de(entry, datos, &id).to_string();
         let pm = pm_de(entry, datos, ctx.po).to_string();
         match self.decision.take() {

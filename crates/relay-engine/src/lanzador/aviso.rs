@@ -3,13 +3,10 @@
 //! technical role with the relaunch and discard commands; anything else
 //! (an uncertain start) is a result notice to the request's PM.
 
+use relay_core::json::texto as campo;
 use relay_gate::runner::citar;
 use serde_json::Value;
 use std::path::Path;
-
-fn s<'a>(e: &'a Value, k: &str) -> &'a str {
-    e.get(k).and_then(Value::as_str).unwrap_or("")
-}
 
 fn cita(args: &[&str]) -> String {
     let mut t = "relay".to_string();
@@ -23,12 +20,12 @@ fn cita(args: &[&str]) -> String {
 /// `(class, text)` of the notice for `entry` and `msg`.
 #[must_use]
 pub fn texto(root: &Path, entry: &Value, msg: &str) -> (&'static str, String) {
-    let (ticket, pm) = (s(entry, "ticket"), s(entry, "pm"));
-    if s(entry, "status") != "blocked" {
+    let (ticket, pm) = (campo(entry, "ticket"), campo(entry, "pm"));
+    if campo(entry, "status") != "blocked" {
         return ("resultado", format!("[bloqueo] {ticket}: {msg}"));
     }
     let r = root.to_string_lossy();
-    let prompt = Some(s(entry, "prompt"))
+    let prompt = Some(campo(entry, "prompt"))
         .filter(|p| !p.is_empty())
         .unwrap_or("<prompt>");
     // Both commands need a closed cause (RELANZAR-MOTIVO): the PM picks one
@@ -44,7 +41,7 @@ pub fn texto(root: &Path, entry: &Value, msg: &str) -> (&'static str, String) {
         "descartar",
         &r,
         "--pedido",
-        s(entry, "id"),
+        campo(entry, "id"),
         "--causa",
         &causas,
     ]);
@@ -64,8 +61,8 @@ pub fn avisar(root: &Path, relay: Option<&Path>, entry: &Value, msg: &str) {
         clase,
         remitente: "lanzador",
         texto: &texto,
-        ticket: Some(s(entry, "ticket")).filter(|t| !t.is_empty()),
-        pm: Some(s(entry, "pm")).filter(|p| !p.is_empty()),
+        ticket: Some(campo(entry, "ticket")).filter(|t| !t.is_empty()),
+        pm: Some(campo(entry, "pm")).filter(|p| !p.is_empty()),
         ..relay_avisos::envio::Envio::default()
     };
     let entorno = crate::avisos_real::EntornoReal {

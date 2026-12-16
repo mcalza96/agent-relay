@@ -6,6 +6,7 @@
 
 use crate::delivery::{marker, MARKER};
 use crate::lanzamiento::ubicacion;
+use relay_core::json::texto;
 use relay_git::arbol::Git;
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -23,10 +24,6 @@ pub trait Comprobaciones {
     fn sembrar(&self, project: &Path, dir: &Path);
 }
 
-fn s<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
-
 /// The marker of the request's worktree, created if absent.
 pub fn preparar(
     git: &impl Git,
@@ -35,11 +32,11 @@ pub fn preparar(
     project: &Path,
     entry: &Value,
 ) -> Result<Value, String> {
-    let id = s(entry, "id");
+    let id = texto(entry, "id");
     let gestion = root.canonicalize().map_err(|e| e.to_string())?;
     let gestion = gestion.parent().unwrap_or(&gestion).to_path_buf();
     let main = c.main_fresco(project)?;
-    let rama_pr = s(entry, "rama_pr");
+    let rama_pr = texto(entry, "rama_pr");
     let (dir, mut rama) = ubicacion(project, id);
     if !rama_pr.is_empty() {
         rama = rama_pr.to_string();
@@ -58,7 +55,7 @@ pub fn preparar(
                 ("gestion", &gs),
                 ("directory", &ds),
             ];
-            if esperado.iter().any(|(k, v)| s(&actual, k) != *v) {
+            if esperado.iter().any(|(k, v)| texto(&actual, k) != *v) {
                 return Err("el directorio existente pertenece a otro pedido".into());
             }
             // A reused tree predates the cache (or its config): add what is missing.
@@ -75,7 +72,7 @@ pub fn preparar(
     let g = |args: &[&str]| git.correr(project, args).map_err(|e| e.to_string());
     // DELIVER-NATIVE-UNBLOCK C2: a `--retry <sha>` worktree resumes at the
     // rescued commit; its base is the parent, so the rescued head delivers.
-    let rescate = s(entry, "retry_sha");
+    let rescate = texto(entry, "retry_sha");
     let rescate = (!rescate.is_empty()).then(|| {
         let sha = g(&["rev-parse", &format!("{rescate}^{{commit}}")])?;
         let base = g(&["rev-parse", &format!("{sha}^{{commit}}^")])?;
@@ -92,7 +89,7 @@ pub fn preparar(
         base
     } else if !rama_pr.is_empty() {
         g(&["rev-parse", &format!("refs/heads/{rama}^{{commit}}")])?
-    } else if !s(entry, "linea").is_empty() {
+    } else if !texto(entry, "linea").is_empty() {
         let rama_linea = c.linea_al_dia(entry, project, &main)?;
         g(&["rev-parse", &format!("refs/heads/{rama_linea}^{{commit}}")])?
     } else {

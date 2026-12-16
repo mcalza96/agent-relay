@@ -9,8 +9,9 @@
 //! later. A close failure lands in `cierre_pr_fallido`; opening never waits
 //! on a dead forge because no forge call happens on this path.
 
-use crate::avanzar::{texto, Falla};
+use crate::avanzar::Falla;
 use crate::motor_real::{recibo_lite, tickets_por_id, Objetivo};
+use relay_core::json::texto_lleno;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -73,8 +74,8 @@ pub fn exigir_unica_cabeza(
         .iter()
         .map(|(id, e)| relay_request::register_pr::Lanzamiento {
             id: id.clone(),
-            ticket: texto(e, "ticket").map(str::to_string),
-            rama: texto(e, "branch").map(str::to_string),
+            ticket: texto_lleno(e, "ticket").map(str::to_string),
+            rama: texto_lleno(e, "branch").map(str::to_string),
         })
         .collect();
     let por_id = tickets_por_id(entradas);

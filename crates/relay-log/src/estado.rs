@@ -16,20 +16,12 @@ use rusqlite::{params, Connection};
 
 use crate::Error;
 
-/// Opens the event database of `root` (a gestion or an inbox root) only
-/// when the file already exists; readers never create it.
-#[must_use]
-pub fn connection_for(root: &Path) -> Option<Connection> {
-    let inbox = relay_core::inbox::resolve_inbox(root);
-    crate::connect_if_present(&crate::ruta_db(&inbox))
-}
-
 /// The state payload stored under `clave`, or `None` when the database
 /// or the row is absent (callers may then fall back to the frozen legacy
 /// file, which the first [`guardar`] supersedes).
 #[must_use]
 pub fn leer(root: &Path, clave: &str) -> Option<String> {
-    let base = connection_for(root)?;
+    let base = crate::connection_for(root)?;
     base.query_row(
         "SELECT datos FROM estado_residual WHERE clave = ?1",
         [clave],
