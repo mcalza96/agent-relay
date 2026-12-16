@@ -494,9 +494,8 @@ pub fn filesystem_free_bytes(path: &std::path::Path) -> Option<u64> {
     #[cfg(unix)]
     {
         nix::sys::statvfs::statvfs(path).ok().map(|v| {
-            u64::try_from(v.blocks_available())
+            u64::try_from((v.blocks_available() as u128).saturating_mul(v.fragment_size() as u128))
                 .unwrap_or(u64::MAX)
-                .saturating_mul(v.fragment_size())
         })
     }
     #[cfg(not(unix))]
