@@ -139,6 +139,7 @@ pub fn registrar_mergeada_si_falta(
     // (#1672, #1685, #1679), so the rebuilt signature says so instead of
     // passing as a real one.
     if !previos.is_empty() {
+        alinear_head_de_pr(root, &base, &previos, head, actor, en)?;
         registrar_firmada_y_encolada_pedidos(
             root,
             &previos,
@@ -156,6 +157,54 @@ pub fn registrar_mergeada_si_falta(
             nota: None,
         }
     })
+}
+
+/// The forge merged a head the machine never saw: the PR moved past its
+/// last `PrAbierta` (a re-place pushed after the record, #1672). Records
+/// `PrAbierta{pr, head}` for every order whose projection stands on that PR
+/// with another head, the same head-change step the motor records, so the
+/// rebuilt `Firmada{head}` that follows binds to the merged head (I3)
+/// instead of being refused on every reconcile pass.
+fn alinear_head_de_pr(
+    root: &Path,
+    base: &rusqlite::Connection,
+    pedidos: &[String],
+    head: &str,
+    actor: &str,
+    en: &str,
+) -> Result<usize, String> {
+    let head_sha = Sha::nuevo(head).map_err(|e| e.to_string())?;
+    let mut por_pr: Vec<(String, relay_core::ids::NumeroPr)> = Vec::new();
+    for id in pedidos {
+        let Ok(pid) = PedidoId::nuevo(id.clone()) else {
+            continue;
+        };
+        let Ok(Some(p)) = relay_log::proyeccion::leer(base, &pid) else {
+            continue;
+        };
+        let visto = match p.estado() {
+            Estado::PrAbierta { head: h, .. } | Estado::Firmada { head: h } => h.clone(),
+            _ => continue,
+        };
+        if let (Some(pr), Some(visto)) = (p.pr(), visto) {
+            if visto != head_sha {
+                por_pr.push((id.clone(), pr));
+            }
+        }
+    }
+    let mut n = 0;
+    for (id, pr) in por_pr {
+        n += registrar_pedidos(root, &[id], actor, en, |pedido, actor, en| {
+            Evento::PrAbierta {
+                pedido,
+                pr,
+                head: head_sha.clone(),
+                actor,
+                en,
+            }
+        })?;
+    }
+    Ok(n)
 }
 
 /// Builds and records one event per order of PR `pr`; a step the table
