@@ -2,8 +2,9 @@
 //!
 //! Native front over [`relay_observe::check`]: parses the flags, reads the
 //! report and prints the check output. `--run` executes the commands through
-//! `bash -c` with a per-command timeout, like the Python did; a timeout or a
-//! mismatch reads `timeout after Ns` / `DIFFERS` with the unified diff.
+//! the shell (`sh -c`, found by `relay_core::proceso::shell`) with a
+//! per-command timeout, like the Python did; a timeout or a mismatch reads
+//! `timeout after Ns` / `DIFFERS` with the unified diff.
 //!
 //! Exit codes mirror the Python: 0 clean, 1 flagged or mismatched, 2 on
 //! usage errors or an unreadable report. `--help` is not special here: it
@@ -14,8 +15,8 @@ use relay_observe::check::{run_report, Mask, Options, RunFail, Runner};
 use std::sync::mpsc;
 use std::time::Duration;
 
-/// `bash -c` with inherited stdio and a per-command timeout.
-struct Bash {
+/// `sh -c` through the single shell owner, with a per-command timeout.
+struct Shell {
     cwd: Option<String>,
     timeout: u64,
 }
@@ -29,11 +30,20 @@ fn split_lines(text: &str) -> Vec<String> {
     v
 }
 
-impl Runner for Bash {
+impl Runner for Shell {
     fn run(&self, cmd: &str, _cwd: Option<&str>, _timeout: u64) -> Result<Vec<String>, RunFail> {
         use std::io::Read;
         use std::process::{Command, Stdio};
-        let mut child = Command::new("bash");
+        // No shell to run through (Windows without Git for Windows): name
+        // the install on stderr, then read as a timeout like a spawn error.
+        let shell = match relay_core::proceso::shell() {
+            Ok(shell) => shell,
+            Err(e) => {
+                eprintln!("check_report: {e}");
+                return Err(RunFail::Timeout);
+            }
+        };
+        let mut child = Command::new(shell);
         child
             .arg("-c")
             .arg(cmd)
@@ -164,7 +174,7 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let runner = Bash {
+    let runner = Shell {
         cwd: opts.cwd.clone(),
         timeout: opts.timeout_secs,
     };

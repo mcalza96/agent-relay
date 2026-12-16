@@ -67,8 +67,9 @@ pub fn read_commands(project: &Path) -> Result<Option<Vec<String>>, String> {
 
 /// Runs shell commands with `sh -c` in `dir`, stopping at the first red one.
 pub fn run_commands(dir: &Path, commands: &[String]) -> Result<(), String> {
+    let shell = relay_core::proceso::shell()?;
     for comando in commands {
-        let salida = std::process::Command::new("sh")
+        let salida = std::process::Command::new(&shell)
             .arg("-c")
             .arg(comando)
             .current_dir(dir)
