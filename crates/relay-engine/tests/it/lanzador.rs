@@ -127,6 +127,45 @@ fn a_harness_launches_only_with_its_port_and_guard_unless_it_is_the_default() {
 }
 
 #[test]
+fn grok_launches_only_after_its_port_verifies_lanzar_and_guard() {
+    let real = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../adapters");
+    let base = tempfile::tempdir().unwrap();
+    let otro = project_with_dev_harness(base.path(), "otro");
+    // The real grok mark stays pending until the headless ensayo: refused.
+    let rechazo = rechazo_harness(&real, PUERTO, Some("grok"), "grok", &otro).unwrap();
+    assert!(
+        rechazo.contains("grok: su puerto no declara la capacidad lanzar"),
+        "{rechazo}"
+    );
+    // With lanzar and guard verified the same request launches.
+    let con_puerto = tempfile::tempdir().unwrap();
+    adapter(
+        con_puerto.path(),
+        "grok",
+        &format!("{}{}", verificado("lanzar"), verificado("guard")),
+    );
+    assert_eq!(
+        rechazo_harness(con_puerto.path(), PUERTO, Some("grok"), "grok", &otro),
+        None
+    );
+    // A verified launch without guard is still refused, naming the ticket.
+    let sin_guard = tempfile::tempdir().unwrap();
+    adapter(
+        sin_guard.path(),
+        "grok",
+        &format!(
+            "{}{}",
+            verificado("lanzar"),
+            pendiente("guard", "GROK-ENSAYO")
+        ),
+    );
+    assert_eq!(
+        rechazo_harness(sin_guard.path(), PUERTO, Some("grok"), "grok", &otro).unwrap(),
+        "grok: su puerto no declara la capacidad guard (la cubre GROK-ENSAYO); no se lanza sin guard"
+    );
+}
+
+#[test]
 fn a_ticket_with_a_live_delivery_in_the_gate_queue_is_not_relaunched() {
     let gate = [
         json!({"id": "G-1", "tipo": "entrega", "ticket": "T", "estado": "hecho"}),

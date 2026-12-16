@@ -14,8 +14,6 @@ use super::vivos::{corriendo_opencode, vivos_en};
 use crate::consumidor::ahora_iso;
 use crate::vida_lecturas::procesados;
 use relay_git::arbol::Git;
-use relay_harness::lanzar_claude::LanzarClaude;
-use relay_harness::lanzar_opencode::{Lanzar, LanzarOpencode};
 use relay_harness::sesion::Opencode;
 use relay_request::recibo_escritor::{actualizar, Cambio};
 use serde_json::{json, Value};
@@ -363,23 +361,14 @@ impl<G: Git> Tick for TickReal<'_, G> {
                     .filter(|h| !h.is_empty())
                     .map_or(modelo_dev, |_| None)
             });
-        let binario = if harness == "claude" {
-            "claude".to_string()
-        } else {
-            relay_harness::lanzar_opencode::binario()
-        };
-        let claude = LanzarClaude::real(&skill(), &binario);
-        let adapter: &dyn Lanzar = if harness == "claude" {
-            &claude
-        } else {
-            &LanzarOpencode
-        };
+        let binario = relay_harness::fabrica::binario_de(&harness);
+        let adapter = relay_harness::fabrica::lanzar_con(&harness, &binario, &skill());
         let corriendo = self.corriendo();
         let mut real = Real {
             root: self.root,
             relay: self.relay,
             git: self.git,
-            adapter,
+            adapter: adapter.as_ref(),
             harness: &harness,
             binario: &binario,
             modelo: modelo.as_deref(),

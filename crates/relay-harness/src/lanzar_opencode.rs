@@ -101,8 +101,12 @@ pub struct Arranque<'a> {
     pub expected: Option<&'a str>,
     /// Mailbox the dev reports to (claude: `AGENT_RELAY_BUZON`).
     pub buzon: &'a str,
-    /// Project model, if it pins one (claude: `--model`).
+    /// Project model, if it pins one (claude: `--model`; grok: `-m`).
     pub modelo: Option<&'a str>,
+    /// Working directory the CLI runs in (grok: `--cwd`); the launcher already
+    /// sets the child's cwd, so a harness that repeats it only does so when
+    /// its own CLI needs the flag.
+    pub directorio: Option<&'a str>,
 }
 
 /// The only per-harness part of a launch: one launcher
