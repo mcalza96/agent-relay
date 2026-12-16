@@ -99,3 +99,29 @@ fn el_prompt_auto_trae_el_entregar_exacto_del_pedido_lanzado() {
         "falta la línea exacta {exacta:?} en el prompt auto:\n{texto}"
     );
 }
+
+/// AUTO-DEV-HARNESS: a PM registered on another harness never decides the
+/// dev's harness. The automatic launch leaves it to the project's
+/// `[roles.dev].harness` (2026-12-16: PM-ejecutable on opencode sent two
+/// auto launches to opencode while the project ran devs on claude).
+#[test]
+fn el_lanzamiento_auto_no_hereda_el_harness_del_pm() {
+    let (_tmp, project, root) = mundo();
+    std::fs::write(
+        root.join(".pm-sessions.json"),
+        r#"{"PM-x": {"id": "ses-pm", "harness": "opencode"}}"#,
+    )
+    .unwrap();
+    let ids = lanzar_auto(&root, Some(&project), None, 0, &Falso);
+    assert_eq!(
+        ids.len(),
+        1,
+        "lanzar_auto encola el ticket lanzable: {ids:?}"
+    );
+    let v = relay_log::receipt_at(&root, &ids[0]).expect("pedido encolado");
+    assert_eq!(
+        v.get("harness"),
+        Some(&Value::Null),
+        "el pedido auto tomó el harness del PM: {v}"
+    );
+}
