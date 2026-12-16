@@ -109,7 +109,8 @@ pub fn contenidos(f: &Fuente) -> BTreeMap<String, String> {
         "# .agent-relay\n\nEste proyecto usa **agent-relay** (skill \
          `scrum-kanban-agents`, versión mínima `{minimo}`).\n\nAntes de tocar \
          nada:\n\n1. Carga la skill (versión mínima `{minimo}`).\n2. Regístrate: \
-         `relay registrar --rol <rol>`.\n3. Lee `ORG.md` y `FLUJO.md`.\n\n{aviso}\n\n"
+         `relay registrar --rol <rol>`.\n3. Lee `ORG.md` y `FLUJO.md`.\n\nLos comandos se invocan como `relay …` desde el PATH (`relay trinquete`, \
+         `relay init <gestion>` en una máquina limpia), nunca con una ruta absoluta.\n\n{aviso}\n\n"
     );
     let mut org = format!(
         "# ORG.md (generado)\n\n> {aviso}\n\n## Dueño\n\nEl dueño del proyecto. \
@@ -142,7 +143,7 @@ pub fn contenidos(f: &Fuente) -> BTreeMap<String, String> {
          una tarea por sesión; el dev trabaja en su propio worktree.\n2. \
          **Worktree:** el dev entrega un commit; no hace push, PR ni \
          merge.\n3. **Gate:** la suite completa corre una vez por árbol en \
-         `entregar`, `registrar-pr` y `mergear`; el dev corre solo los tests \
+         `relay dev_worktree entregar`, `relay dev_worktree registrar-pr` y `relay dev_worktree mergear`; el dev corre solo los tests \
          de lo que tocó.\n4. **PR:** el PM verifica con evidencia y abre una \
          PR por línea; la técnica firma sobre el head exacto.\n5. \
          **Aceptación:** el PO presenta los cambios al dueño; {portavoz} \

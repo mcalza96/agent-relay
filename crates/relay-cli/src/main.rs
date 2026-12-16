@@ -130,6 +130,8 @@ mod inbox_lanzar;
 mod inbox_relevada;
 #[path = "cmd/inbox_traza.rs"]
 mod inbox_traza;
+#[path = "cmd/init.rs"]
+mod init;
 #[path = "cmd/lanzables.rs"]
 mod lanzables;
 #[path = "cmd/lanzar.rs"]
@@ -176,6 +178,8 @@ mod quien;
 mod raiz;
 #[path = "cmd/recursos.rs"]
 mod recursos;
+#[path = "cmd/registrar.rs"]
+mod registrar;
 #[path = "cmd/request.rs"]
 mod request;
 mod salida;
@@ -229,6 +233,8 @@ const EXENTOS_PUERTA: &[&str] = &[
     "fusionar-registro",
     "verificar",
     "quien",
+    "init",
+    "registrar",
 ];
 
 fn cli() -> Command {
@@ -614,6 +620,8 @@ fn cli() -> Command {
         "generar",
         "fusionar-registro",
         "quien",
+        "init",
+        "registrar",
         "verificar",
     ] {
         let texto = match name {
@@ -642,6 +650,10 @@ fn cli() -> Command {
             "generar" => "generated tree (native): [proyecto]",
             "fusionar-registro" => "git merge driver (native): BASE OURS THEIRS [PATH]",
             "quien" => "session mailbox (native): [cwd] [--sesion SID]",
+            "init" => "create a management directory (native, idempotent): <gestion>",
+            "registrar" => {
+                "register this session (native): --rol <rol> [--harness H] [--sesion ID]"
+            }
             "verificar" => "session gate (native): [proyecto]",
             _ => "native",
         };
@@ -922,6 +934,12 @@ fn main() {
         }
         "fusionar-registro" => {
             tiempos::salir(fusionar_registro::run(&remaining(&matches, subcommand)));
+        }
+        "init" => {
+            tiempos::salir(init::run(&remaining(&matches, subcommand)));
+        }
+        "registrar" => {
+            tiempos::salir(registrar::run(&remaining(&matches, subcommand)));
         }
         "quien" => {
             tiempos::salir(quien::run(&remaining(&matches, subcommand)));

@@ -263,7 +263,7 @@ fn propio(root: &Path, repo: Option<&Path>, entrada: Option<&Value>) -> Result<S
     crate::sesiones::propio(root).or_else(|e| de_repo().or_else(de_ficha).ok_or(e))
 }
 
-fn fresco() -> String {
+pub(crate) fn fresco() -> String {
     let mut bytes = [0u8; 16];
     let leido = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes));
     if leido.is_err() {

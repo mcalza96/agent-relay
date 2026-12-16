@@ -3,7 +3,7 @@
 //! misuse exits 2.
 //!
 //! - No auto-repair: a stale row is rejected and the session re-registers
-//!   with `relay wake --pm`.
+//!   with `relay registrar --rol <rol>`.
 //! - Identity comes from `AGENT_RELAY_SESION` only.
 //! - The liveness probe is the archived mark plus the opencode store
 //!   (`relay-harness::tienda::muerta`).
@@ -51,14 +51,14 @@ fn pasos(sistema: &impl Entorno) -> String {
         .unwrap_or_else(|| relay_gate::arbol_fuente::SKILL_MIN.to_string());
     format!(
         "1) carga la skill (versión mínima {min}), \
-         2) regístrate (`relay wake --pm`), \
+         2) regístrate (`relay registrar --rol <rol>`), \
          3) lee `.agent-relay/ORG.md` y `.agent-relay/FLUJO.md`"
     )
 }
 
 /// `.agent-relay/` of `partida` or the closest parent that has the three
 /// generated files.
-fn arbol_vigente(partida: &Path) -> Option<PathBuf> {
+pub(crate) fn arbol_vigente(partida: &Path) -> Option<PathBuf> {
     let mut nivel = if partida.is_file() {
         partida
             .parent()
@@ -207,6 +207,9 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
         return 0;
     }
     let pasos = pasos(sistema);
+    if let Some(motivo) = skill_vieja(sistema) {
+        return rechazo(&motivo);
+    }
     let actual = match relay_gate::arbol_generado::verificar(&arbol) {
         Ok(hash) => hash,
         Err(_) => return rechazo(&format!("sin `.agent-relay/` vigente: {pasos}")),
@@ -252,7 +255,7 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     {
         return rechazo(&format!(
             "hash viejo de `.agent-relay/` (regenerado): {pasos}; \
-             vuelve a registrarte con `relay wake --pm` para seguir actuando"
+             vuelve a registrarte con `relay registrar --rol <rol>` para seguir actuando"
         ));
     }
     let _ = actual;
@@ -265,6 +268,62 @@ pub fn run(args: &[String]) -> i32 {
     ejecutar(args, &Sistema)
 }
 
+/// Parse `a.b.c` into comparable parts; non-numeric tails count as 0.
+fn partes(version: &str) -> Vec<u64> {
+    version
+        .trim()
+        .split('.')
+        .map(|p| {
+            p.chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+                .parse()
+                .unwrap_or(0)
+        })
+        .collect()
+}
+
+/// `metadata.version` from a SKILL.md frontmatter.
+pub(crate) fn version_de_skill(texto: &str) -> Option<String> {
+    let cuerpo = texto.strip_prefix("---")?;
+    let cabecera = cuerpo.split("\n---").next()?;
+    cabecera.lines().find_map(|l| {
+        l.trim()
+            .strip_prefix("version:")
+            .map(|v| v.trim().trim_matches('"').to_string())
+    })
+}
+
+/// The installed skill version: `RELAY_SKILL_VERSION` (test seam), else the
+/// `SKILL.md` beside `<skill>/bin/relay`. `None` when neither exists (dev
+/// builds), so a checkout never fails this gate.
+fn version_instalada(sistema: &impl Entorno) -> Option<String> {
+    if let Some(v) = sistema
+        .var("RELAY_SKILL_VERSION")
+        .filter(|v| !v.trim().is_empty())
+    {
+        return Some(v.trim().to_string());
+    }
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let skill = exe.parent()?.parent()?.join("SKILL.md");
+    version_de_skill(&std::fs::read_to_string(skill).ok()?)
+}
+
+/// Rejection text when the installed skill is older than `skill_min`.
+fn skill_vieja(sistema: &impl Entorno) -> Option<String> {
+    let min = sistema
+        .var("RELAY_SKILL_MIN")
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| relay_gate::arbol_fuente::SKILL_MIN.to_string());
+    let tengo = version_instalada(sistema)?;
+    (partes(&tengo) < partes(&min)).then(|| {
+        format!(
+            "skill {tengo} is older than skill_min {min} (binary {}): \
+             update with `relay update`, then re-run `relay registrar --rol <rol>`",
+            env!("CARGO_PKG_VERSION")
+        )
+    })
+}
 #[cfg(test)]
 mod pruebas {
     use super::*;
