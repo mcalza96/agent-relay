@@ -177,48 +177,6 @@ pub fn motivo_pr_mergeada(pr: u64) -> String {
     )
 }
 
-/// Whether a delivery phase invokes the Python runner (GATE-SIN-PYTHON-AJENO).
-/// The gate's own `relay gate python-unittest` wrapper, never a bare
-/// `python3`/`pytest` a project declares as its own test command (that one
-/// is evidence the project is Python and must run).
-#[must_use]
-pub fn fase_es_python_runner(fase: &str) -> bool {
-    fase.contains("python-unittest")
-}
-
-/// Why the Python selection must not run over the judged tree, if anything:
-/// `None` when the tree is Python (marks in `rev` or a declared Python test
-/// command in the judged config), else the skip motive naming the entry
-/// check. Marks come from the judged tree via `git show`, never from the
-/// checkout: a PR that drops the Python marks is judged by the tree it
-/// leaves, and the declared commands come from the judged config for the
-/// same reason.
-fn motivo_omitido_arbol(
-    git: &dyn relay_git::arbol::Git,
-    project: &Path,
-    rev: &str,
-    declarados: &[String],
-) -> Option<String> {
-    if crate::python_runner::comando_declara_python(declarados) {
-        return None;
-    }
-    let mut visto: Option<(&str, &str)> = None;
-    for lenguaje in crate::python_runner::LENGUAJES {
-        for marca in lenguaje.marcas {
-            let ruta = format!("{rev}:{marca}");
-            if git.correr(project, &["show", &ruta]).is_ok() {
-                if lenguaje.nombre == "python" {
-                    return None;
-                }
-                if visto.is_none() {
-                    visto = Some((lenguaje.nombre, marca));
-                }
-            }
-        }
-    }
-    Some(crate::python_runner::motivo_desde(visto))
-}
-
 /// Outcome of the delivery gate, as the queue worker reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
@@ -692,32 +650,6 @@ pub fn junit_warnings(summary: &Summary, failures_max: f64, test_max_s: f64) -> 
     out
 }
 
-/// Median of the last `window` runs per test over its cap, in ms (notice only).
-#[must_use]
-pub fn time_warnings(
-    history: &BTreeMap<String, Vec<f64>>,
-    window: usize,
-    cap_ms: f64,
-) -> Vec<String> {
-    history
-        .iter()
-        .filter(|(_, values)| values.len() >= window && window > 0)
-        .filter_map(|(id, values)| {
-            let mut last: Vec<f64> = values[values.len() - window..].to_vec();
-            last.sort_by(f64::total_cmp);
-            let mid = last.len() / 2;
-            let median = if last.len() % 2 == 1 {
-                last[mid]
-            } else {
-                (last[mid - 1] + last[mid]) / 2.0
-            };
-            (median > cap_ms).then(|| {
-                format!("{id}: mediana {median} ms en {window} corridas sobre {cap_ms} ms")
-            })
-        })
-        .collect()
-}
-
 /// Seconds since the epoch as `YYYY-MM-DDTHH:MM:SS+00:00`.
 #[must_use]
 pub fn iso_utc(secs: u64) -> String {
@@ -867,12 +799,6 @@ pub fn row(head: &RowHead, result: &str, duration_s: u64) -> Map<String, Value> 
 
 /// Warnings kept per book row (`libro_gate_avisos_k`).
 pub const BOOK_WARNINGS: usize = 20;
-/// Runs per test the time median looks at (`VENTANA_TEST`).
-pub const TIME_WINDOW: usize = 5;
-/// Per-test time cap in ms (`TOPE_TEST_MS`, owner 2026-11-24).
-pub const TIME_CAP_MS: f64 = 10.0;
-/// Per-test times JSONL (history for the time warnings, not gate results).
-pub const DURATIONS: &str = "duraciones-tests.jsonl";
 
 /// One delivery gate request.
 #[derive(Debug, Clone, Default)]
@@ -1022,31 +948,6 @@ pub fn record(gestion: &Path, row: &Map<String, Value>) -> Result<(), Error> {
     Ok(())
 }
 
-/// Per-test times: append this run, read the history, warn on medians.
-fn times(gestion: &Path, run: &BTreeMap<String, Vec<f64>>) -> Vec<String> {
-    let path = gestion.join(".sesiones").join(DURATIONS);
-    for (id, values) in run {
-        for ms in values {
-            let _ = append_line(&path, &json!({"id": id, "ms": ms}).to_string());
-        }
-    }
-    let mut history: BTreeMap<String, Vec<f64>> = BTreeMap::new();
-    if let Ok(text) = std::fs::read_to_string(&path) {
-        for line in text.lines() {
-            let Ok(v) = serde_json::from_str::<Value>(line) else {
-                continue;
-            };
-            if let (Some(id), Some(ms)) = (
-                v.get("id").and_then(Value::as_str),
-                v.get("ms").and_then(Value::as_f64),
-            ) {
-                history.entry(id.to_string()).or_default().push(ms);
-            }
-        }
-    }
-    time_warnings(&history, TIME_WINDOW, TIME_CAP_MS)
-}
-
 /// Names in the `fallos_conocidos` file of the tested tree: one per line, `#` comments.
 fn known_failures(tree: &Path, file: Option<&str>) -> std::collections::BTreeSet<String> {
     file.filter(|f| crate::tree::relative(f))
@@ -1070,7 +971,6 @@ pub(crate) fn read_junits(
     tree: &Path,
     declared: &[String],
     known_file: Option<&str>,
-    gestion: &Path,
     limits: (f64, f64),
 ) -> (
     Option<Summary>,
@@ -1084,10 +984,9 @@ pub(crate) fn read_junits(
     let mut detail = Vec::new();
     let mut no_data: Vec<String> = Vec::new();
     let mut warnings = Vec::new();
-    let mut run = BTreeMap::new();
     for relative in declared {
         match crate::junit::parse_file(&tree.join(relative), test_max_s, &known) {
-            Ok((Some(summary), _, timing)) => {
+            Ok((Some(summary), _, _)) => {
                 let passing = known
                     .iter()
                     .filter(|k| !summary.conocidos.contains(k))
@@ -1098,7 +997,6 @@ pub(crate) fn read_junits(
                     ));
                 }
                 warnings.extend(junit_warnings(&summary, failures_max, test_max_s));
-                run.extend(timing);
                 merged = Some(crate::resumen::merge(merged, &summary));
                 let (cases, _) = crate::junit::read_details(&tree.join(relative));
                 detail = crate::resumen::merge_details(detail, &cases);
@@ -1113,7 +1011,6 @@ pub(crate) fn read_junits(
             }
         }
     }
-    warnings.extend(times(gestion, &run));
     if merged.is_none() && warnings.is_empty() {
         warnings.push("junit declarado y no generado".to_string());
     }
@@ -1645,45 +1542,6 @@ pub fn deliver(
             return Err(Error::Payload(format!(
                 "junit debe ser relativo dentro del árbol del gate: {relative:?}"
             )));
-        }
-    }
-    // GATE-SIN-PYTHON-AJENO: every phase invokes the Python runner but the
-    // judged tree is not Python: skip the selection without spawning a
-    // single phase (zero `python3`), fail-closed with no verdict. A mixed
-    // selection keeps running: the runner's own entry guard neutralizes
-    // its Python phases there with the same motive.
-    if steps.iter().all(|s| fase_es_python_runner(s)) {
-        let mut declarados = steps.clone();
-        if let Some(gate) = config.gate.as_ref() {
-            match gate {
-                relay_config::proyecto::StrOLista::Texto(s) => declarados.push(s.clone()),
-                relay_config::proyecto::StrOLista::Lista(v) => declarados.extend(v.clone()),
-            }
-        }
-        if let Some(reglas) = config.gate_reglas.as_ref() {
-            declarados.push(reglas.clone());
-        }
-        if let Some(rojo) = config.rojo.as_ref() {
-            declarados.push(rojo.clone());
-        }
-        if let Some(motivo) = motivo_omitido_arbol(
-            git,
-            &req.project,
-            probado.as_deref().unwrap_or(&tip),
-            &declarados,
-        ) {
-            let mut row = row(&head, "rojo", 0);
-            row.insert("tests".to_string(), Value::Null);
-            row.insert("fallos".to_string(), json!([]));
-            row.insert("motivo".to_string(), Value::from(motivo.clone()));
-            record(&req.gestion, &row)?;
-            return Ok(Report {
-                outcome: Outcome::NoResults {
-                    detail: motivo.clone(),
-                },
-                row,
-                output: format!("{motivo}\n"),
-            });
         }
     }
     let mut extra = gate_env(

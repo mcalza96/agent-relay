@@ -1,7 +1,5 @@
-//! Archive legs: records and durations. Old `append` records and
-//! `.wakes.log` move to monthly files; the durations window beyond
-//! `VENTANA_TEST` is discarded. Nothing is committed; `--dry-run` lists
-//! without writing.
+//! Archive leg: records. Old `append` records and `.wakes.log` move to
+//! monthly files. Nothing is committed; `--dry-run` lists without writing.
 
 use std::path::Path;
 

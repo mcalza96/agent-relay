@@ -37,7 +37,6 @@ pub fn run(args: &[String]) -> i32 {
         hechos.extend(super::archivar_tableros::estados(&repo, &gestion, seco));
         hechos.extend(super::archivar_tableros::directivas(&gestion, seco));
     }
-    hechos.extend(super::archivar_cola::duraciones(&gestion, seco));
     println!(
         "{}",
         if hechos.is_empty() {
