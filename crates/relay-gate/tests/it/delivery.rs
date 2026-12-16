@@ -405,7 +405,7 @@ fn a_dev_run_takes_no_slot_and_leaves_no_gate_marker() {
     let previous_held = std::env::var_os(relay_gate::ranuras::HELD_ENV);
     std::env::remove_var(relay_gate::ranuras::HELD_ENV);
     let home = home_with_one_slot();
-    let slot_dir = relay_gate::ranuras::dir_ranuras(home.path());
+    let slot_dir = relay_gate::ranuras::dir_ranuras(&home.path().join(".agent-relay"));
     let holder = relay_gate::ranuras::take_slot(&slot_dir, 1, Duration::from_millis(10), &mut |_| {
         panic!("the holder takes the free slot at once")
     })
@@ -459,7 +459,7 @@ fn only_a_gate_run_leaves_a_gate_wait_marker() {
     let previous_held = std::env::var_os(relay_gate::ranuras::HELD_ENV);
     std::env::remove_var(relay_gate::ranuras::HELD_ENV);
     let home = home_with_one_slot();
-    let slot_dir = relay_gate::ranuras::dir_ranuras(home.path());
+    let slot_dir = relay_gate::ranuras::dir_ranuras(&home.path().join(".agent-relay"));
     let holder = relay_gate::ranuras::take_slot(&slot_dir, 1, Duration::from_millis(10), &mut |_| {
         panic!("the holder takes the free slot at once")
     })

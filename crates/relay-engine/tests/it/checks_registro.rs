@@ -157,8 +157,13 @@ fn un_head_que_porta_su_check_se_juzga_con_su_propia_lista() {
 fn checks_without_build_do_not_wait_on_the_held_slot() {
     use std::time::{Duration, Instant};
     let _isolated_home = isolated_home_with_one_slot();
-    let home = std::env::var_os("HOME").expect("isolated HOME");
-    let slot_dir = relay_gate::ranuras::dir_ranuras(std::path::Path::new(&home));
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").expect("isolated HOME"));
+    // The run resolves its slot dir the way the shim does: AGENT_RELAY_DIR
+    // first, else HOME/.agent-relay. Pin both at the isolated registry so
+    // the holder below contends on the same dir the run would take.
+    let previous_registry = std::env::var_os("AGENT_RELAY_DIR");
+    std::env::set_var("AGENT_RELAY_DIR", home.join(".agent-relay"));
+    let slot_dir = relay_gate::ranuras::dir_ranuras(&home.join(".agent-relay"));
     let holder = relay_gate::ranuras::take_slot(&slot_dir, 1, Duration::from_millis(10), &mut |_| {
         panic!("the holder takes the free slot at once")
     })
@@ -184,5 +189,9 @@ fn checks_without_build_do_not_wait_on_the_held_slot() {
         })
         .unwrap_or_default();
     assert!(marcas.is_empty(), "checks leave no gate wait marker");
+    match previous_registry {
+        Some(value) => std::env::set_var("AGENT_RELAY_DIR", value),
+        None => std::env::remove_var("AGENT_RELAY_DIR"),
+    }
     drop(holder);
 }
