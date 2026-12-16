@@ -92,6 +92,19 @@ pub fn entorno_git() -> std::process::Command {
     cmd
 }
 
+/// Test-suite marker: a process running under the test suite (the nextest
+/// setup script exports it, tests pin it per command). Under the suite
+/// relay launches nothing detached and skips real waits on outside services.
+pub const SUITE: &str = "SCRUM_TEST_REPO";
+
+/// Whether this process runs under the test suite ([`SUITE`] set and not
+/// blank). The single reading every "nothing real under the suite" branch
+/// shares.
+#[must_use]
+pub fn en_suite() -> bool {
+    std::env::var(SUITE).is_ok_and(|v| !v.trim().is_empty())
+}
+
 /// Heavy-slot hold marker: set for the children of a slot holder, so a heavy
 /// command under it (cargo test running cargo build) runs straight through
 /// instead of waiting for a second slot. The skill build sets it too: it

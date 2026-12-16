@@ -22,7 +22,7 @@ const USO: &str = "usage: relay alarma infra-interrumpida <root> --id ID [--pr N
 /// The relay waking a mailbox: nothing under the suite (same rule as
 /// `inbox send`: `SCRUM_TEST_REPO` launches nothing).
 pub(crate) fn relay_para_despertar() -> Option<std::path::PathBuf> {
-    if std::env::var("SCRUM_TEST_REPO").is_ok_and(|v| !v.trim().is_empty()) {
+    if relay_core::entorno::en_suite() {
         return None;
     }
     std::env::current_exe().ok()
