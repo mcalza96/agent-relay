@@ -189,6 +189,12 @@ impl Puertas for Produccion {
                 return ("interrumpido".to_string(), primera(&detalle));
             }
             Ok(relay_engine::merge_cadena::Fin::Conflicto(detalle)) => {
+                // CONFLICTO-DEVUELVE: a text conflict with main is a merge
+                // verdict too. Without it the order stayed `EnColaMerge`:
+                // no signature, no re-registration and no requeue moved it
+                // again (mcview #154/#156, 2026-12-16). Red returns it to
+                // the PM, who rebases with `reubicar` and registers anew.
+                let _ = veredicto_tipado(&root, pr, &head, false);
                 return ("error".to_string(), primera(&detalle));
             }
             Err(e) if e.contains("durante el gate") || e.contains(" retirada: ") => {
