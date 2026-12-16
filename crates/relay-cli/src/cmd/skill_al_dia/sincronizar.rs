@@ -746,8 +746,8 @@ mod pruebas {
 
     /// Isolated skill env: an empty machine registry (no real projects, no
     /// self-hosted mode, no merge locks) and no real processes under the
-    /// suite. Everything is restored afterwards.
-    #[cfg(unix)]
+    /// suite. Everything is restored afterwards. Platform-neutral: it only
+    /// touches env vars and a tempdir, so its callers run on every target.
     fn with_isolated_skill_env(f: impl FnOnce()) {
         let prev_dir = std::env::var_os("AGENT_RELAY_DIR");
         let prev_self = std::env::var_os("SCRUM_SELF_HOSTED");
