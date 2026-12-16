@@ -595,3 +595,114 @@ fn a_missing_or_linked_dependency_needs_the_install() {
         "same key, cloned: no install"
     );
 }
+
+/// A fake `gh` on PATH: `pr view` says MERGED once `marker` exists and
+/// OPEN before, so a phase can merge its own PR mid-run.
+fn gh_falso(bin: &Path, marker: &Path) {
+    std::fs::create_dir_all(bin).unwrap();
+    let script = format!(
+        "#!/bin/sh\n\
+         if [ \"$1\" = pr ] && [ \"$2\" = view ]; then\n\
+         if [ -e '{}' ]; then printf '{{\"state\":\"MERGED\",\"mergeCommit\":null}}'; \
+         else printf '{{\"state\":\"OPEN\",\"mergeCommit\":null}}'; fi\n\
+         else echo 'gh falso: no' >&2; exit 1; fi\n",
+        marker.display()
+    );
+    let gh = bin.join("gh");
+    std::fs::write(&gh, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permisos = std::fs::metadata(&gh).unwrap().permissions();
+        permisos.set_mode(0o755);
+        std::fs::set_permissions(&gh, permisos).unwrap();
+    }
+}
+
+// GATE-CANCELA-MERGEADA: a PR merged mid-run aborts at the next phase
+// boundary with motive `pr-mergeada` and no verdict; an open PR and a
+// run without a PR go complete. One test on purpose: the fake `gh`
+// rides the process PATH, so the scenarios must not race each other.
+#[test]
+fn a_pr_merged_mid_run_aborts_at_the_next_phase_boundary() {
+    let bin = tempfile::tempdir().unwrap();
+    let bin = bin.path().join("bin");
+    let viejo = std::env::var("PATH").ok();
+    let con_gh = |marker: &Path| {
+        gh_falso(&bin, marker);
+        std::env::set_var(
+            "PATH",
+            format!("{}:{}", bin.display(), viejo.as_deref().unwrap_or_default()),
+        );
+    };
+    let sin_gh = |viejo: &Option<String>| match viejo {
+        Some(v) => std::env::set_var("PATH", v),
+        None => std::env::remove_var("PATH"),
+    };
+    let dos_fases = |out: &Path, marca: bool| {
+        let toca = if marca {
+            format!(" && touch {}", out.join("mergeada.txt").display())
+        } else {
+            String::new()
+        };
+        format!(
+            "gate = [\"mkdir -p r && cp fx/pass.xml r/a.xml{toca}\", \
+             \"echo fase2 >> {}\"]\njunit = \"r/a.xml\"\n",
+            out.join("segunda.txt").display()
+        )
+    };
+
+    // Merged between phase 1 and phase 2: abort there, no verdict.
+    let out_a = tempfile::tempdir().unwrap();
+    let (r, g, head) = repo(&dos_fases(out_a.path(), true), &[]);
+    con_gh(&out_a.path().join("mergeada.txt"));
+    let req = FullRequest {
+        pr: Some(9),
+        ..request(r.path(), g.path(), &head)
+    };
+    let corrida = full(&req, &GitCli, r.path());
+    sin_gh(&viejo);
+    let report = corrida.unwrap();
+    let Outcome::Timeout { detail } = &report.outcome else {
+        panic!(
+            "esperaba aborto de infraestructura, fue {:?}",
+            report.outcome
+        );
+    };
+    assert!(detail.contains("pr-mergeada"), "{detail}");
+    assert!(detail.contains("#9"), "{detail}");
+    assert!(
+        !out_a.path().join("segunda.txt").exists(),
+        "phase 2 never ran"
+    );
+    assert!(report.output.contains("#9"), "{}", report.output);
+    let row = &book(g.path())[0];
+    assert_eq!(row["motivo"], "pr-mergeada");
+    assert_eq!(row["resultado"], "tope", "infraestructura, sin veredicto");
+
+    // Open PR: the run goes complete.
+    let out_b = tempfile::tempdir().unwrap();
+    let (r, g, head) = repo(&dos_fases(out_b.path(), false), &[]);
+    con_gh(&out_b.path().join("mergeada.txt"));
+    let req = FullRequest {
+        pr: Some(9),
+        ..request(r.path(), g.path(), &head)
+    };
+    let corrida = full(&req, &GitCli, r.path());
+    sin_gh(&viejo);
+    let report = corrida.unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert!(out_b.path().join("segunda.txt").exists(), "phase 2 ran");
+    assert_eq!(book(g.path())[0]["resultado"], "ok");
+
+    // No PR (commit verification, base): never asks, runs complete even
+    // though the marker the forge would read as merged exists.
+    let out_c = tempfile::tempdir().unwrap();
+    let (r, g, head) = repo(&dos_fases(out_c.path(), true), &[]);
+    con_gh(&out_c.path().join("mergeada.txt"));
+    let corrida = full(&request(r.path(), g.path(), &head), &GitCli, r.path());
+    sin_gh(&viejo);
+    let report = corrida.unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert!(out_c.path().join("segunda.txt").exists(), "phase 2 ran");
+}

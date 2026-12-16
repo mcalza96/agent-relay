@@ -44,13 +44,17 @@ pub fn debida(pedido: &Entrada, ahora_ts: f64) -> bool {
 
 /// Whether the row failed for credentials and must not be retried
 /// (GATE-FETCH-ESPERA): a `fetch-sin-credenciales` motive or detail in
-/// the failed row means the single attempt already told the story.
+/// the failed row means the single attempt already told the story. A
+/// `pr-mergeada` detail (GATE-CANCELA-MERGEADA) neither: its PR is gone,
+/// so a retry row would only churn the queue for a closed request.
 #[must_use]
 pub fn es_fallo_sin_reintento(pedido: &Entrada) -> bool {
     let motivo = texto(pedido, "motivo").unwrap_or("");
     let detalle = texto(pedido, "detalle").unwrap_or("");
     motivo.contains(relay_git::fusion::FETCH_SIN_CREDENCIALES)
         || detalle.contains(relay_git::fusion::FETCH_SIN_CREDENCIALES)
+        || motivo.contains(crate::delivery::PR_MERGEADA)
+        || detalle.contains(crate::delivery::PR_MERGEADA)
 }
 
 /// Keys a retry does not inherit from the interrupted row. The owner pids

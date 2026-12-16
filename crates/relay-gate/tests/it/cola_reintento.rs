@@ -115,6 +115,27 @@ fn an_interrupted_row_is_retried_once_as_a_new_row() {
 }
 
 #[test]
+fn a_pr_mergeada_row_is_not_retried() {
+    // GATE-CANCELA-MERGEADA: the gate aborted because its PR is gone;
+    // an interrupted row carrying that motive gets no retry row.
+    let d = tempfile::tempdir().unwrap();
+    let id = merge(d.path(), 9, "abc");
+    cambiar(d.path(), &id, |p| {
+        p.estado = "interrumpido".into();
+        p.resto.insert(
+            "detalle".into(),
+            "pr-mergeada: PR #9 ya no está abierta".into(),
+        );
+        p.resto.insert("gate_base".into(), "m1".into());
+    });
+    let original = fila(d.path(), &id);
+    assert!(reintentar(d.path(), &original, 9.0, "t9")
+        .unwrap()
+        .is_none());
+    assert_eq!(cola_io::leer(d.path()).unwrap().len(), 1);
+}
+
+#[test]
 fn no_results_is_read_from_motive_detail_or_cause() {
     assert!(sin_resultados(None, "sin resultados: junit vacío"));
     assert!(!sin_resultados(None, "rojo con 3 fallos"));

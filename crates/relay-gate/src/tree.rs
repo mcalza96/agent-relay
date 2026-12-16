@@ -7,9 +7,10 @@
 //! dependencies are copied in, the caches come from the store keyed by the
 //! `clave` files and are published back after a run that left results.
 
-use crate::delivery::{from_tool, run_phases, PhasesRun};
+use crate::delivery::{from_tool, motivo_pr_mergeada, run_phases_con_corte, PhasesRun};
 use crate::junit::Summary;
 use crate::Error;
+use relay_core::GitHub;
 use relay_git::arbol::Git;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -143,6 +144,30 @@ fn git_ok(dir: &Path, args: &[&str]) -> Option<String> {
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Whether the forge still sees PR `pr` open, through the core forge
+/// seam ([`GitHub::pr_view`]: `gh pr view N --json state,mergeCommit` in
+/// `relay-git`), never a per-project `gh` (GATE-CANCELA-MERGEADA).
+/// `Some(false)` only when the forge says `MERGED` or `CLOSED`; a read
+/// failure or an odd shape is doubt (`None`) and the run goes on, like
+/// `cola_estado::sin_pr_abierta` keeps a row it cannot tell.
+#[must_use]
+pub fn pr_abierta(project: &Path, pr: u64) -> Option<bool> {
+    let repo = project.to_str()?;
+    let crudo = relay_git::GhCli.pr_view(repo, pr).ok()?;
+    let vista: Value = serde_json::from_str(&crudo).ok()?;
+    match vista.get("state")?.as_str()? {
+        "OPEN" => Some(true),
+        "MERGED" | "CLOSED" => Some(false),
+        _ => None,
+    }
+}
+
+/// The cutoff detail when PR `pr` (if any) is no longer open, naming it.
+fn corte_pr(project: &Path, pr: Option<u64>) -> Option<String> {
+    let pr = pr?;
+    (pr_abierta(project, pr) == Some(false)).then(|| motivo_pr_mergeada(pr))
 }
 
 /// Seal of a dependency: newest mtime of the directory and its direct children.
@@ -942,6 +967,18 @@ fn disco_min() -> f64 {
 ///
 /// Errors are git or filesystem failures before running: nothing ran.
 pub fn run(setup: &Setup, git: &dyn Git, gate: bool) -> Result<Ran, Error> {
+    run_inner(setup, git, gate, None)
+}
+
+/// [`run`] asked before each phase whether PR `pr` is still open
+/// (GATE-CANCELA-MERGEADA): merged or closed aborts the run at that
+/// phase boundary, with the motive in `run.cancelled`. `None` (a commit
+/// verification with no PR) never asks.
+pub fn run_con_pr(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Result<Ran, Error> {
+    run_inner(setup, git, gate, pr)
+}
+
+fn run_inner(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Result<Ran, Error> {
     sweep_orphan_trees(&setup.project, git);
     // Low disk trims before giving up (MAQUINA-DESPIERTA-DISCO): dead
     // trees already retired above, foreign skill-target profiles go next;
@@ -1043,7 +1080,18 @@ pub fn run(setup: &Setup, git: &dyn Git, gate: bool) -> Result<Ran, Error> {
                     .map(|p| from_tool(p, &tree, &setup.tool)),
             )
             .collect();
-        let run = run_phases(&phases, &tree, &env, &extra, &tmpdir, setup.timeout_s, gate)?;
+        let proyecto = setup.project.clone();
+        let antes_de_fase = move || corte_pr(&proyecto, pr);
+        let run = run_phases_con_corte(
+            &phases,
+            &tree,
+            &env,
+            &extra,
+            &tmpdir,
+            setup.timeout_s,
+            gate,
+            &antes_de_fase,
+        )?;
         if run.code == 0 || setup.junit.iter().any(|j| tree.join(j).is_file()) {
             publish_state(&setup.project, &tree, &setup.state);
         }
@@ -1077,12 +1125,23 @@ pub fn run(setup: &Setup, git: &dyn Git, gate: bool) -> Result<Ran, Error> {
 ///
 /// `gate` marks a gate phase run (see [`run`]).
 pub fn in_place(setup: &Setup, gate: bool) -> Result<Ran, Error> {
+    in_place_inner(setup, gate, None)
+}
+
+/// [`in_place`] with the phase-boundary PR cutoff of [`run_con_pr`].
+pub fn in_place_con_pr(setup: &Setup, gate: bool, pr: Option<u64>) -> Result<Ran, Error> {
+    in_place_inner(setup, gate, pr)
+}
+
+fn in_place_inner(setup: &Setup, gate: bool, pr: Option<u64>) -> Result<Ran, Error> {
     let base = temp_root();
     let tmpdir = base.join("tmp");
     std::fs::create_dir_all(&tmpdir).map_err(|e| io(&tmpdir, e))?;
     let env: BTreeMap<String, String> = std::env::vars().collect();
     let extra = con_entorno_dev(&setup.project, &setup.extra);
-    let run = run_phases(
+    let proyecto = setup.project.clone();
+    let antes_de_fase = move || corte_pr(&proyecto, pr);
+    let run = run_phases_con_corte(
         &setup.phases,
         &setup.project,
         &env,
@@ -1090,6 +1149,7 @@ pub fn in_place(setup: &Setup, gate: bool) -> Result<Ran, Error> {
         &tmpdir,
         setup.timeout_s,
         gate,
+        &antes_de_fase,
     );
     let _ = std::fs::remove_dir_all(&base);
     let run = run?;
