@@ -1890,6 +1890,7 @@ dependencies = [
  "nix 0.29.0",
  "proptest",
  "relay-avisos",
+ "relay-board",
  "relay-config",
  "relay-core",
  "relay-dist",

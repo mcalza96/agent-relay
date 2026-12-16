@@ -1,34 +1,10 @@
-//! The git facts `registrar-pr` reads: merge-tree precheck facts, revision
-//! fetch, and the class verdict of the ticket.
+//! The git facts `registrar-pr` reads: revision fetch and the class verdict
+//! of the ticket.
 
-use crate::merge_previo::en_conflicto;
 use crate::registro_preview::commit;
 use relay_config::ruta_ticket;
 use relay_git::arbol::Git;
 use std::path::Path;
-
-/// `(clean, conflicted files)` of merging `head` onto `main`, untouched tree.
-pub fn previa_fusion(
-    git: &dyn Git,
-    project: &Path,
-    main: &str,
-    head: &str,
-) -> Result<(bool, Vec<String>), String> {
-    match git.correr(
-        project,
-        &["merge-tree", "--write-tree", "--no-messages", main, head],
-    ) {
-        Ok(_) => Ok((true, Vec::new())),
-        Err(relay_git::Error::Git { detalle, .. })
-            if detalle.is_empty() || detalle.contains("conflict") =>
-        {
-            Ok((false, en_conflicto(git, project, main, head)))
-        }
-        Err(e) => Err(format!(
-            "no se pudo pre-chequear la fusión ({e}); no se mergeó"
-        )),
-    }
-}
 
 /// Fetches `pull/<pr>/head` when `head` is not local.
 pub fn traer_revision(git: &dyn Git, project: &Path, pr: u64, head: &str) -> Result<(), String> {

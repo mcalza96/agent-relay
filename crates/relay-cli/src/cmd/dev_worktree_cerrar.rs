@@ -4,16 +4,16 @@
 //! receipt `verified` then `closed`. No suites (the gate ran at merge).
 
 use crate::args::{flag, flag_present, posicional};
-use crate::dev_worktree_cerrar_pasos::{
-    borrar_rama_si_libre, cabeza_o_huerfano, leer_recibo, manual, preview_extra, releer_ya_cerrado,
-    retirar_worktree, transicionar, ya_cerrado,
-};
-use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
 use relay_core::json::texto;
 use relay_engine::cierre_git::{esperados, integrado, marker_coincide};
 use relay_engine::cierre_main::{fusion_vacia, sincronizar};
+use relay_engine::cierre_pasos::{
+    borrar_rama_si_libre, cabeza_o_huerfano, manual, preview_extra, releer_ya_cerrado,
+    retirar_worktree, transicionar, ya_cerrado,
+};
 use relay_engine::delivery::{dirty, resolve};
 use relay_engine::lanzamiento::{entrada, ubicacion, vinculo};
+use relay_engine::sesion_dev::{exigir_idle, harness_propio};
 use relay_git::arbol::{Git, GitCli};
 use relay_git::github::GhCli;
 use relay_request::close::{
@@ -125,7 +125,7 @@ pub fn cerrar(
         }
         Err(e) => return Err(e),
     };
-    let data = leer_recibo(root, id).ok_or("falta una entrega con commit")?;
+    let data = relay_log::receipt_at(root, id).ok_or("falta una entrega con commit")?;
     if identidad_contradice(&entry, &data) {
         return Err("la entrega no corresponde al lanzamiento".into());
     }
@@ -167,7 +167,8 @@ pub fn cerrar(
     let validos = esperados(&git, &project, &tip, &data)?;
     let aviso = sincroniza
         .then(|| sincronizar(&git, &project))
-        .transpose()?;
+        .transpose()?
+        .and_then(|s| s.aviso().map(str::to_string));
     let (merge_forja, head_rebasado) = merge_por_forja(&git, &project, &data, &tip, &sha);
     let por_forja = !relay_git::en_main(&git, &project, &tip) && merge_forja;
     // A delivery whose content already landed under another commit (a
@@ -353,7 +354,8 @@ fn cerrar_manual(
     integrado(&git, &project, &sha, &tip, texto(&entry, "base"))?;
     let aviso = sincroniza
         .then(|| sincronizar(&git, &project))
-        .transpose()?;
+        .transpose()?
+        .and_then(|s| s.aviso().map(str::to_string));
     if !relay_git::en_main(&git, &project, &sha) {
         return Err(format!(
             "--integrado {} no está en main: usa un SHA de main que contenga la entrega (el tip \

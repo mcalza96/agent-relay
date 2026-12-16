@@ -1181,3 +1181,49 @@ fn schema_migration_applies_retention_once_to_existing_terminals() {
     let _tercera = valor(conectar(&ruta_db(&raiz)));
     assert!(t1_out.exists(), "migration runs only once");
 }
+
+/// A typed `Descartado` (`relay request transition`) reexpresses the row:
+/// before, the event landed and the row kept `sin_entrega`, so the
+/// reconciler re-decided the receipt every pass (2026-12-16, mcview).
+#[test]
+fn descartado_tipado_reexpresa_el_recibo() {
+    const CAIDO: &str = "RUST22-CAIDO--PM-test--001";
+    let temporal = valor(tempdir());
+    let raiz = temporal.path().to_path_buf();
+    let mut base = valor(conectar(&ruta_db(&raiz)));
+    let id = valor(PedidoId::nuevo(CAIDO));
+    let ruta = raiz.join(".lanzar").join(format!("{CAIDO}.delivery"));
+    for (n, estado) in ["pending", "lanzado", "sin_entrega"]
+        .into_iter()
+        .enumerate()
+    {
+        let doc = json!({
+            "id": CAIDO, "ticket": "RUST22-CAIDO", "branch": format!("dev/{CAIDO}"),
+            "base": COMMIT, "intento": "I-1", "session": "ses-1", "status": estado, "motivo": "atascado",
+            "por": "test", "_ruta": ruta.to_string_lossy(),
+        });
+        valor(registrar_recibo(
+            &mut base,
+            &raiz,
+            &id,
+            &doc,
+            "2026-12-16T00:00:00Z",
+            "test",
+            &format!("c-{n}"),
+        ));
+    }
+    let evento = relay_core::evento::Evento::Descartado {
+        pedido: id.clone(),
+        motivo: "superseded por otro pedido".to_string(),
+        actor: valor(relay_core::evento::Actor::nuevo("PM-test")),
+        en: valor(relay_core::evento::Instante::nuevo("2026-12-16T00:01:00Z")),
+    };
+    valor(relay_log::registrar(
+        &mut base,
+        &evento,
+        "relay-cli-test",
+        None,
+    ));
+    let fila = opcion(valor(mostrar_recibo(&base, &raiz, &id)));
+    assert_eq!(fila["status"], json!("descartado"), "{fila}");
+}

@@ -1,7 +1,7 @@
 //! Phase 2 and the red-base lane of native `entregar` (RUST-ENTREGAR-NATIVO):
 //! `completar` (receipt write, `[listo]` notice, supersede) and
 //! `base_red.entregar_heredando` (receipt with `rojo_base` when the whole red
-//! already fails on main). Same split as `dev_worktree_cerrar_pasos`.
+//! already fails on main). Same split as `relay_engine::cierre_pasos`.
 
 #![forbid(unsafe_code)]
 
@@ -285,6 +285,7 @@ pub(crate) fn rojo_de_base_con(
         &tool,
         &base_de_main(&GitCli, &project, sha, base).unwrap_or_default(),
         &pruebas,
+        relay_gate::tree::Disco::Maquina,
     ) {
         Ok(p) => p,
         Err(_) => return Ok(None),
@@ -603,6 +604,7 @@ pub(crate) fn remate_entrega(
                     sha_dev: None,
                     candados_ok: None,
                     seleccion_desde: None,
+                    disco: relay_gate::tree::Disco::Maquina,
                 },
                 &git,
                 &crate::raiz::raiz_repo().unwrap_or_else(|| project.clone()),

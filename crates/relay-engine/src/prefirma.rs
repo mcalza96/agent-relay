@@ -2,7 +2,7 @@
 //! and `lock_scan.borrados_por_shas`. The seven checks themselves are
 //! `relay_rules::presign::chequear`.
 
-use crate::registro_git::previa_fusion;
+use crate::merge_previo::previa_fusion;
 use relay_git::arbol::Git;
 use relay_rules::presign::{self, Entrada, Salida, TextoRev};
 use std::collections::BTreeSet;

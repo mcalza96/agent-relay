@@ -982,7 +982,11 @@ impl Ejecutor for EjecutorReal<'_> {
                 self.correr(&["descartar", "--pedido", id, "--causa", "choque-pr"])
             }
             Efecto::Superseder { id, motivo } => {
-                self.proyectar(id, datos, json!({"status": "superseded", "motivo": motivo}))
+                // An orphan never delivered (C5: launched, queued, fallen or
+                // stopped): the state machine retires it with `Descartado`.
+                // `superseded` projects `Devuelto`, valid only after a
+                // delivery, so it failed on every orphan, every pass.
+                self.proyectar(id, datos, json!({"status": "descartado", "motivo": motivo}))
             }
             Efecto::Relevar { id, pr, nuevo } => {
                 self.proyectar(id, datos, json!({"pr": nuevo, "pr_reemplazado": pr}))

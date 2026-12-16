@@ -6,12 +6,14 @@
 
 use crate::checks_registro::{self, Contexto};
 use crate::lanzamiento::entrada;
+use crate::merge_previo::previa_fusion;
 use crate::motor_real::Objetivo;
 use crate::pr_unica::exigir_unica_cabeza;
 use crate::registro_completar::{ajenos, completar, Completar};
-use crate::registro_git::{previa_fusion, traer_revision};
+use crate::registro_git::traer_revision;
 use crate::registro_preview::{commit, observar};
 use relay_avisos::envio::Entorno;
+use relay_core::json::texto;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
 use relay_request::recibo_escritor::{self, Cambio};
@@ -41,10 +43,6 @@ pub struct Registro<'a> {
     pub forja: &'a mut dyn GitHub,
     pub relay: &'a Path,
     pub entorno: &'a dyn Entorno,
-}
-
-fn campo<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
 fn no_vacio(s: Option<&str>) -> Option<&str> {
@@ -109,7 +107,7 @@ pub fn pedido_lock(root: &Path, id: &str) -> Result<PedidoLock, String> {
 
 /// PR-UNICA-POR-CABEZA for a request PR (`open_pr.exigir_unica`).
 fn unica(r: &mut Registro<'_>, entry: &Value) -> Result<(), String> {
-    let project = campo(entry, "project");
+    let project = texto(entry, "project");
     let (_, pulls) = relay_git::abiertas(&*r.forja, project).map_err(|e| e.to_string())?;
     let recibos: Vec<(String, Value)> = crate::receipt_base::con_ruta(r.root)
         .into_iter()
@@ -117,9 +115,9 @@ fn unica(r: &mut Registro<'_>, entry: &Value) -> Result<(), String> {
         .collect();
     let entradas: BTreeMap<String, Value> = crate::proyeccion::recibos::leer_registro(r.root)
         .into_iter()
-        .map(|e| (campo(&e, "id").to_string(), e))
+        .map(|e| (texto(&e, "id").to_string(), e))
         .collect();
-    let ticket = Some(campo(entry, "ticket"))
+    let ticket = Some(texto(entry, "ticket"))
         .filter(|t| !t.is_empty())
         .unwrap_or(r.request_id);
     let pedidos = [(
@@ -129,7 +127,7 @@ fn unica(r: &mut Registro<'_>, entry: &Value) -> Result<(), String> {
     )];
     let o = Objetivo {
         proyecto: project,
-        rama: campo(entry, "branch"),
+        rama: texto(entry, "branch"),
         nombre: r.request_id,
         sha: r.sha,
         pedidos: &pedidos,
@@ -146,7 +144,7 @@ fn reemplazo_cuerpo(forja: &dyn GitHub, project: &Path, pr: u64) -> Result<Strin
     let nombre = forja.nombre_forja(&repo)?;
     let crudo = forja.api(&repo, &format!("repos/{nombre}/pulls/{pr}"))?;
     let v: Value = serde_json::from_str(&crudo).map_err(|_| "respuesta de PR inválida")?;
-    Ok(campo(&v, "body").to_string())
+    Ok(texto(&v, "body").to_string())
 }
 
 /// Phase 1; answers the receipt as phase 2 wrote it.
@@ -157,7 +155,7 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
     // work.
     let _pedido_lock = pedido_lock(root, id)?;
     let entry = entrada(root, id, r.git)?;
-    let linea = Some(campo(&entry, "linea")).filter(|l| !l.is_empty());
+    let linea = Some(texto(&entry, "linea")).filter(|l| !l.is_empty());
     if let (Some(l), false) = (linea, r.via_linea) {
         return Err(format!(
             "el pedido {id} está en la línea {l}: no se registra PR por pedido; el PM integra y \
@@ -178,16 +176,16 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
     if linea.is_none() {
         unica(r, &entry)?;
     }
-    let project = Path::new(campo(&entry, "project"));
+    let project = Path::new(texto(&entry, "project"));
     let mut observado = observar(&entry, &data, pr, r.git, &*r.forja)?;
-    let head = campo(&Value::Object(observado.clone()), "pr_head").to_string();
+    let head = texto(&Value::Object(observado.clone()), "pr_head").to_string();
     if commit(r.git, project, r.sha)? != head {
         return Err(MOTIVO_SHA_REVISADO.to_string());
     }
-    let ticket = campo(&entry, "ticket");
-    let gestion_entry = Path::new(campo(&entry, "gestion"));
+    let ticket = texto(&entry, "ticket");
+    let gestion_entry = Path::new(texto(&entry, "gestion"));
     if !ticket.is_empty() {
-        let titulo = campo(&Value::Object(observado.clone()), "pr_title").to_string();
+        let titulo = texto(&Value::Object(observado.clone()), "pr_title").to_string();
         if let Some(cal) = relay_rules::trailer::declara_parte(&titulo, ticket) {
             if crate::proyeccion::tickets::partes_de(gestion_entry, ticket).len() < 2 {
                 return Err(format!(
@@ -311,6 +309,7 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
         inbox: root,
         candados_ok: r.candados_ok,
         estado_ok: r.estado_ok,
+        disco: relay_gate::tree::Disco::Maquina,
     };
     checks_registro::exigir(project, r.git, &contexto)
         .map_err(|e| format!("registrar-pr no registra el PR #{pr}: {e}"))?;

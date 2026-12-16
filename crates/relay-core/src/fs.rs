@@ -541,63 +541,40 @@ fn macos_clone(src: &Path, dst: &Path) -> io::Result<CowClone> {
     Ok(CowClone::Cloned)
 }
 
-/// True when a `cp -c` probe beside `dst` shares blocks: an 8 MiB probe
-/// file cloned, the free space must barely move (under half the probe).
-/// The check retries twice: a concurrent writer over 4 MiB between the
-/// two `df` samples reads as unavailable, so a single sample is flaky on
-/// a busy machine. Persistent failure reads as unavailable (fail-open,
-/// the safe direction); the probe files are removed either way.
+/// True when the filesystem holding `dst` clones: `clonefile(2)` of a
+/// one-byte probe beside `dst` succeeds. The kernel answers the capability
+/// itself (`ENOTSUP`/`EXDEV` without it), so concurrent writers cannot
+/// skew it. The old probe compared `df` free space around an 8 MiB clone
+/// and read as unavailable on a busy machine (2026-12-16: a merge gate
+/// red in `seed_target::pruning_still_frees_the_cloned_build_dir` while
+/// six sibling clones on the same volume succeeded). Any failure reads as
+/// unavailable (fail-open, the safe direction); the probe files are
+/// removed either way.
 #[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
 fn cow_available(dst: &Path) -> io::Result<bool> {
-    for _ in 0..3 {
-        if probe_once(dst)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// One clone probe beside `dst`: write 8 MiB, clone it, compare free
-/// space before and after the clone.
-#[cfg(target_os = "macos")]
-fn probe_once(dst: &Path) -> io::Result<bool> {
+    use std::ffi::CString;
     let dir = dst.parent().unwrap_or(dst);
     let tag = format!(".relay-cow-probe-{}", std::process::id());
     let probe = dir.join(&tag);
     let probe_copy = dir.join(format!("{tag}-copy"));
-    std::fs::write(&probe, vec![0u8; 8 << 20])?;
-    let before = free_kib(dir);
-    let copied = std::process::Command::new("cp")
-        .arg("-c")
-        .arg(&probe)
-        .arg(&probe_copy)
-        .status()?
-        .success();
-    let after = free_kib(dir);
+    let _ = std::fs::remove_file(&probe_copy);
+    std::fs::write(&probe, [0u8])?;
+    let rutas = (
+        CString::new(probe.as_os_str().as_encoded_bytes()),
+        CString::new(probe_copy.as_os_str().as_encoded_bytes()),
+    );
+    let clona = match rutas {
+        // SAFETY: both pointers are live NUL-terminated paths for the
+        // duration of the call; `clonefile` only reads them.
+        (Ok(origen), Ok(destino)) => unsafe {
+            libc::clonefile(origen.as_ptr(), destino.as_ptr(), 0) == 0
+        },
+        _ => false,
+    };
     let _ = std::fs::remove_file(&probe);
     let _ = std::fs::remove_file(&probe_copy);
-    Ok(copied && before.saturating_sub(after) < 4096)
-}
-
-/// Free KiB on the filesystem holding `dir` (`df -k`); unknown when the
-/// probe cannot run (the caller then treats the seed as unavailable).
-#[cfg(target_os = "macos")]
-fn free_kib(dir: &Path) -> u64 {
-    std::process::Command::new("df")
-        .arg("-k")
-        .arg(dir)
-        .output()
-        .ok()
-        .and_then(|out| {
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .last()?
-                .split_whitespace()
-                .nth(3)?
-                .parse::<u64>()
-                .ok()
-        })
-        .unwrap_or(0)
+    Ok(clona)
 }
 
 /// Linux half of [`clone_dir_cow`]: `--reflink=always` fails closed
@@ -667,6 +644,35 @@ mod pruebas {
         let err = clone_dir_cow(&d.join("src.txt"), &d.join("dst")).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The capability answer ignores concurrent writers: a writer filling
+    /// the same volume beside the probe never turns it into «unavailable»
+    /// (the old free-space probe did, 2026-12-16).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cow_probe_holds_under_a_concurrent_writer() {
+        let d = std::env::temp_dir().join(format!("relay-cow-busy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let alto = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let escritor = {
+            let (d, alto) = (d.clone(), std::sync::Arc::clone(&alto));
+            std::thread::spawn(move || {
+                let bloque = vec![7u8; 16 << 20];
+                while !alto.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = std::fs::write(d.join("ruido"), &bloque);
+                    let _ = std::fs::remove_file(d.join("ruido"));
+                }
+            })
+        };
+        let respuestas: Vec<bool> = (0..8)
+            .map(|_| cow_available(&d.join("dst")).unwrap())
+            .collect();
+        alto.store(true, std::sync::atomic::Ordering::Relaxed);
+        escritor.join().unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(respuestas.iter().all(|r| *r), "{respuestas:?}");
     }
 
     #[cfg(target_os = "macos")]

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use relay_dist::checkout::{advance, Outcome};
+use relay_engine::cierre_main::sincronizar;
 
 use super::puerta::{git, Snapshot};
 
@@ -60,12 +60,8 @@ fn linea_avance(buzon: &Path, casa: &Path) -> Option<String> {
         return None;
     }
     let repo = checkout_principal(buzon, &registro)?;
-    match advance(&relay_git::GitCli, &repo) {
-        Ok(Outcome::Current) => Some("checkout principal al día".to_string()),
-        Ok(Outcome::Advanced(cabeza)) => Some(format!(
-            "checkout principal avanzó a {}",
-            cabeza.get(..12).unwrap_or(&cabeza)
-        )),
+    match sincronizar(&relay_git::GitCli, &repo) {
+        Ok(resultado) => Some(resultado.linea()),
         Err(aviso) => Some(aviso),
     }
 }

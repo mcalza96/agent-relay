@@ -62,6 +62,34 @@ fn the_read_only_profile_denies_all_but_its_output_and_needs_one() {
 }
 
 #[test]
+fn the_role_model_rides_the_argv() {
+    let a = Arranque {
+        binario: "oc",
+        titulo: "t",
+        modelo: Some("opencode-go/subq-savant-1.4-free"),
+        ..Default::default()
+    };
+    let cmd = LanzarOpencode.comando(&a).unwrap();
+    assert_eq!(
+        &cmd[cmd.len() - 2..],
+        ["--model", "opencode-go/subq-savant-1.4-free"]
+    );
+}
+
+#[test]
+fn a_model_is_offered_only_when_models_lists_it() {
+    use relay_harness::lanzar_opencode::modelos_contiene;
+    let salida = "opencode-go/muse-ember-1.1\nopencode-go/subq-savant-1.4-free\n";
+    assert!(modelos_contiene(salida, "opencode-go/subq-savant-1.4-free"));
+    assert!(modelos_contiene(
+        salida,
+        "opencode-go/subq-savant-1.4-free#fast"
+    ));
+    assert!(!modelos_contiene(salida, "opencode-go/muse-ember-1.1-free"));
+    assert!(!modelos_contiene("", "opencode-go/subq-savant-1.4-free"));
+}
+
+#[test]
 fn only_a_ses_id_in_a_json_line_is_a_session() {
     assert_eq!(
         sesion_de_linea(r#"{"sessionID":"ses_abc"}"#).as_deref(),

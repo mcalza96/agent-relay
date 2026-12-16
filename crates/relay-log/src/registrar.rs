@@ -205,8 +205,14 @@ pub fn registrar(
     // `delivered` es el conjunto vivo de la cola de merge
     // (`vivos_de_pr`/`vivos_de_linea`, `pedidos_de_pr`) y los eventos
     // `Firmada`/`EncoladaMerge`/`Devuelto` deben dejarlo quieto.
-    if matches!(vigente.estado(), Estado::Devuelto)
-        && matches!(transicion.nuevo_pedido().estado(), Estado::Mergeado)
+    // `Descartado` is reexpressed too: the receipt leaves every live set
+    // for good. Without it a typed transition (`relay request transition`)
+    // left the row on its old status and the reconciler re-decided that
+    // receipt every pass (2026-12-16, mcview: `Descartado` events over
+    // `sin_entrega` rows).
+    if matches!(transicion.nuevo_pedido().estado(), Estado::Descartado)
+        || matches!(vigente.estado(), Estado::Devuelto)
+            && matches!(transicion.nuevo_pedido().estado(), Estado::Mergeado)
     {
         let plano = serde_json::to_value(evento).map_err(|e| Error::Json {
             motivo: e.to_string(),

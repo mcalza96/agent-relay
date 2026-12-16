@@ -616,6 +616,20 @@ pub fn abiertas_objeto(base: &Connection, objeto: &str) -> Result<Vec<Encargo>, 
     Ok(filas.collect::<Result<Vec<_>, _>>()?)
 }
 
+/// Every commitment row on an object starting with `prefijo`, open or
+/// closed, oldest first. The notice pass reads back the evidence it already
+/// announced from here: closing a row (a green verdict) must not make the
+/// same runs fresh again.
+pub fn filas_con_objeto(base: &Connection, prefijo: &str) -> Result<Vec<Encargo>, Error> {
+    let mut stmt = base.prepare(&format!(
+        "SELECT {COLUMNAS} FROM compromiso
+          WHERE objeto IS NOT NULL AND substr(objeto, 1, length(?1)) = ?1
+          ORDER BY abierta_ts, para, id"
+    ))?;
+    let filas = stmt.query_map(params![prefijo], fila)?;
+    Ok(filas.collect::<Result<Vec<_>, _>>()?)
+}
+
 /// Stamp the generating mandate (`MD-N`) on an open row (COMPROMISO-C2).
 pub fn fijar_raiz(base: &Connection, e: &Encargo, raiz: &str) -> Result<(), Error> {
     base.execute(

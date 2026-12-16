@@ -184,14 +184,7 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
         candados_ok: g.candados_ok.clone(),
         ..FullRequest::default()
     };
-    let primera = |d: &str| {
-        d.trim()
-            .lines()
-            .next()
-            .filter(|l| !l.is_empty())
-            .unwrap_or("rojo")
-            .to_string()
-    };
+    let primera = |d: &str| relay_core::texto::primera_linea(d, "rojo");
     let cli = relay_git::arbol::GitCli;
     match full(&req, &cli, g.tool).map(|r| r.outcome) {
         Ok(Outcome::Ok) => Puerta::Verde,
@@ -210,8 +203,18 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
                     primera(&detail)
                 ));
             }
-            let pedido =
-                relay_gate::heredado::pedido(g.project, g.gestion, g.tool, base, &failures);
+            // GATE-DISCO-AISLADO: this chain runs from both the queue and
+            // `dev_worktree fusionar` (shared with tests), so the disk guard
+            // is the entry's (launcher/queue admission and the gate CLI);
+            // the inner base run takes the injectable default.
+            let pedido = relay_gate::heredado::pedido(
+                g.project,
+                g.gestion,
+                g.tool,
+                base,
+                &failures,
+                relay_gate::tree::Disco::default(),
+            );
             let en_base = pedido
                 .ok()
                 .and_then(|p| relay_gate::heredado::fallan_en_base(&p, &cli));

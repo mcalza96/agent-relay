@@ -2,7 +2,7 @@
 //! routing of every live action, over scratch inbox fixtures.
 //!
 //! The per-action success paths live in their own files (`cerrar_cli`,
-//! `descartar_cli`, `dev_worktree_cli`, `fusionar_cli`, `registrar_preview_cli`,
+//! `descartar_cli`, `dev_worktree_cli`, `registrar_preview_cli`,
 //! `reubicar_cli`, `retirar_ticket_cli`, ...); this file pins only the
 //! contract: the help text, which side answers each action (native or the
 //! Python bridge), and the usage errors. No `unwrap`/`expect`: failures are
@@ -35,7 +35,6 @@ live actions, one per line:
   cerrar_tras_merge <root> --pedido ID --pr N --sha SHA: close after the merge lands
   descartar <root> --pedido ID --causa CAUSA: discard a delivery
   entregar <root> --pedido ID --commit SHA: deliver a commit for a request
-  fusionar <root> --project P --pr N --head H: run the merge chain of one PR
   integrar <root> --pedido ID: integrate a delivery
   linea abrir <root> --linea L --pm P --repo R: open a line worktree
   linea descartar <root> --linea L --motivo M: discard a line

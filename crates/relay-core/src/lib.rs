@@ -24,6 +24,7 @@ pub mod maquina;
 pub mod medida;
 pub mod names;
 pub mod proceso;
+pub mod raiz;
 pub mod reloj;
 pub mod texto;
 pub mod ticket_id;
