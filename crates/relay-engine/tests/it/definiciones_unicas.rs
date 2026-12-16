@@ -256,6 +256,9 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-observe/src/metricas/fuentes.rs",
         ],
     ),
+    // NR-HOMONIMOS-A2: one support-file rule (`rules::red`, only stems
+    // carrying an extension); `runner` re-exports it.
+    ("es_soporte", &["relay-rules/src/red.rs"]),
 ];
 
 fn workspace_root() -> PathBuf {

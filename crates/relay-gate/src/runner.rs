@@ -96,15 +96,9 @@ pub fn revisar_head(
 }
 
 /// Support files are the package, not tests: `__init__`/conftest stems.
-///
-/// Mirrors `ES_SOPORTE` in the runner: rojo-sin-fix counts them as
-/// production, never as the change under test.
-#[must_use]
-pub fn es_soporte(ruta: &str) -> bool {
-    let base = ruta.rsplit('/').next().unwrap_or(ruta);
-    let tallo = base.rsplit('.').nth(1).unwrap_or(base);
-    tallo == "__init__" || tallo == "conftest"
-}
+/// The single rule lives in `relay_rules::red`; this path re-exports it
+/// so `runner::es_soporte` callers keep working.
+pub use relay_rules::red::es_soporte;
 
 /// Prose is not production: `.md` files never drive the red.
 #[must_use]
