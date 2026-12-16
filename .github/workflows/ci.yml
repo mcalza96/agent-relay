@@ -41,7 +41,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo check --workspace --all-targets 2>&1 | tee check-windows.log
+          cargo check --workspace --all-targets --keep-going 2>&1 | tee check-windows.log
       - name: Publish error summary
         if: always()
         shell: bash
@@ -55,7 +55,7 @@ jobs:
               echo "cargo check failed (does not fail the run). Errors:"
               echo ""
               echo '```'
-              grep -E "^error(\[|:)" check-windows.log | sort -u | head -30 || echo "(no error lines captured)"
+              grep -E "^error(\[|:)" check-windows.log | sort -u | head -80 || echo "(no error lines captured)"
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"

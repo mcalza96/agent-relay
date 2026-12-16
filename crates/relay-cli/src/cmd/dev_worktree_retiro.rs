@@ -4,7 +4,6 @@
 
 use relay_git::arbol::Git;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 /// Lists `(pid, cwd)` rows and signals processes.
@@ -13,45 +12,32 @@ pub(crate) trait ProcessTable {
     fn signal(&self, pid: u32, kill: bool) -> bool;
 }
 
-/// Production table: `lsof` plus `kill`; this process and its ancestors never
-/// show up in the listing.
+/// Production table: one `sysinfo` snapshot through the process owner;
+/// this process and its ancestors never show up in the listing.
 pub(crate) struct SystemProcesses;
-
-fn run(cmd: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(cmd).args(args).output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-}
 
 impl ProcessTable for SystemProcesses {
     fn list(&self) -> Option<Vec<(u32, PathBuf)>> {
-        let mut chain = vec![std::process::id()];
-        while let Some(ppid) = run(
-            "ps",
-            &["-o", "ppid=", "-p", &chain[chain.len() - 1].to_string()],
+        let tabla = relay_core::proceso::listar()?;
+        let chain = relay_core::proceso::ancestros(&tabla, std::process::id());
+        Some(
+            tabla
+                .into_iter()
+                .filter(|p| !chain.contains(&p.pid) && !p.cwd.as_os_str().is_empty())
+                .map(|p| (p.pid, p.cwd))
+                .collect(),
         )
-        .and_then(|s| s.trim().parse::<u32>().ok())
-        .filter(|p| *p > 1 && !chain.contains(p))
-        {
-            chain.push(ppid);
-        }
-        let (mut rows, mut pid) = (vec![], 0);
-        for line in run("lsof", relay_avisos::limpieza::LSOF_CWD)?.lines() {
-            match (line.strip_prefix('p'), line.strip_prefix('n')) {
-                (Some(id), _) => pid = id.parse().unwrap_or(0),
-                (_, Some(dir)) if !chain.contains(&pid) => rows.push((pid, dir.into())),
-                _ => {}
-            }
-        }
-        Some(rows)
     }
     fn signal(&self, pid: u32, kill: bool) -> bool {
-        run(
-            "kill",
-            &[if kill { "-KILL" } else { "-TERM" }, &pid.to_string()],
-        )
-        .is_some()
+        let Ok(pid) = i32::try_from(pid) else {
+            return false;
+        };
+        if kill {
+            relay_core::proceso::senal_dura(pid)
+        } else {
+            relay_core::proceso::senal_suave(pid);
+            true
+        }
     }
 }
 

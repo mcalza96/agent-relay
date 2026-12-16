@@ -133,7 +133,7 @@ pub(crate) fn repoint_entry(skill: &Path, entry: &Path) -> Option<PathBuf> {
     }
     let tmp = entry.with_extension("relay-tmp");
     let _ = std::fs::remove_file(&tmp);
-    std::os::unix::fs::symlink(&binary, &tmp).ok()?;
+    relay_core::fs::enlazar(&binary, &tmp).ok()?;
     std::fs::rename(&tmp, entry).ok()?;
     Some(binary)
 }
@@ -550,6 +550,7 @@ mod pruebas {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_dangling_entry_into_the_skill_is_repointed_to_the_binary() {
         let home = tempfile::tempdir().unwrap();
         let skill = home.path().join("skill");
@@ -564,6 +565,7 @@ mod pruebas {
     }
 
     #[test]
+    #[cfg(unix)]
     fn an_entry_outside_the_skill_is_left_alone() {
         let home = tempfile::tempdir().unwrap();
         let skill = home.path().join("skill");

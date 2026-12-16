@@ -400,6 +400,61 @@ fn install_plan_covers_both_plist_actions() {
     assert!(write_text.unwrap().contains(MOTOR_LABEL));
 }
 
+/// WIN-SERVICIO: the plist `motor install` writes on macOS is byte for
+/// byte the one it wrote before the service spec existed.
+#[test]
+fn plist_is_byte_for_byte_the_old_one() {
+    let esperado = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
+        "<plist version=\"1.0\">\n",
+        "<dict>\n",
+        "\t<key>Label</key>\n",
+        "\t<string>cl.jitdata.relay.motor</string>\n",
+        "\t<key>ProgramArguments</key>\n",
+        "\t<array>\n",
+        "\t\t<string>/opt/relay/bin/relay</string>\n",
+        "\t\t<string>motor</string>\n",
+        "\t</array>\n",
+        "\t<key>EnvironmentVariables</key>\n",
+        "\t<dict>\n",
+        "\t\t<key>AGENT_RELAY_DIR</key>\n",
+        "\t\t<string>/Users/po/.agent-relay</string>\n",
+        "\t\t<key>PATH</key>\n",
+        "\t\t<string>/usr/bin:/bin</string>\n",
+        "\t\t<key>SCRUM_SELF_HOSTED</key>\n",
+        "\t\t<string>/src/app</string>\n",
+        "\t</dict>\n",
+        "\t<key>KeepAlive</key>\n",
+        "\t<true/>\n",
+        "\t<key>RunAtLoad</key>\n",
+        "\t<true/>\n",
+        "</dict>\n",
+        "</plist>\n",
+    );
+    assert_eq!(
+        plist(
+            "/opt/relay/bin/relay",
+            "/Users/po/.agent-relay",
+            "/usr/bin:/bin",
+            "/src/app"
+        ),
+        esperado
+    );
+    let spec = relay_engine::instalacion::motor_spec(
+        "/opt/relay/bin/relay",
+        "/Users/po/.agent-relay",
+        "/usr/bin:/bin",
+        "/src/app",
+    );
+    assert_eq!(relay_engine::instalacion::plist_from_spec(&spec), esperado);
+    assert_eq!(spec.label, MOTOR_LABEL);
+    assert_eq!(
+        spec.command,
+        vec!["/opt/relay/bin/relay".to_string(), "motor".to_string()]
+    );
+}
+
 #[test]
 fn install_plan_without_retire_keeps_the_legacy_job() {
     let plan = install_plan(Path::new("/Users/po"), "relay", "casa", "PATH", "", false);

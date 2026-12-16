@@ -125,9 +125,11 @@ harness = "opencode"
 modelo = "opencode-go/muse-ember-1.1-free"
 acciones = ["asignar"]
 
+# 2026-12-16 07:33 -03: opencode-go/muse-ember-1.1-free dejó de existir
+# (ModelUnavailableError); dueño: «agentes sonnet con claude en vez de opencode».
+# Con harness claude el lanzador usa `modelo_claude`.
 [roles.dev]
-harness = "opencode"
-modelo = "opencode-go/muse-ember-1.1-free"
+harness = "claude"
 
 # CAZA-BUGS-MUSE: sesión efímera de solo lectura que caza bugs del flujo.
 # Ningún nombre de harness o modelo vive en el código: se resuelve aquí.

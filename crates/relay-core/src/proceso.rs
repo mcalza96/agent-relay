@@ -6,8 +6,8 @@
 //! alive past the grace period. `descartar --detener`, the watcher's cut and
 //! `lanzar::terminar` share this one function.
 //!
-//! Portable contract, one owner: on unix this file uses `nix` (signals) and
-//! `ps`; on Windows it uses Job Objects (a kill-on-close job holds every
+//! Portable contract, one owner: on unix this file uses `nix` (signals)
+//! and a `sysinfo` snapshot ([`listar`]); on Windows it uses Job Objects (a kill-on-close job holds every
 //! detached child, so orphans die with the launcher) plus a ToolHelp ppid
 //! walk for trees started elsewhere. No caller knows which OS it runs on.
 //! Raw `unsafe` lives only behind `#[allow]` here (the Windows calls) and in
@@ -21,8 +21,9 @@
 // (see `primitivas_unicas`). `fs.rs` holds the workspace's other scoped
 // `unsafe` (the unix `statvfs` read).
 
+use std::collections::HashMap;
 #[cfg(unix)]
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -228,18 +229,25 @@ mod windows {
 
     /// Hard end of one process. Never fails, never blocks.
     pub(super) fn terminar(pid: i32) {
+        let _ = terminar_seguro(pid);
+    }
+
+    /// Hard end of one process, reporting whether the kill was delivered.
+    pub(super) fn terminar_seguro(pid: i32) -> bool {
         if pid <= 0 {
-            return;
+            return false;
         }
-        if let Ok(pid) = u32::try_from(pid) {
-            unsafe {
-                let proceso = OpenProcess(PROCESS_TERMINATE, 0, pid);
-                if proceso.is_null() {
-                    return;
-                }
-                TerminateProcess(proceso, 1);
-                CloseHandle(proceso);
+        let Ok(pid) = u32::try_from(pid) else {
+            return false;
+        };
+        unsafe {
+            let proceso = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if proceso.is_null() {
+                return false;
             }
+            let entregado = TerminateProcess(proceso, 1) != 0;
+            CloseHandle(proceso);
+            entregado
         }
     }
 
@@ -412,32 +420,31 @@ pub fn descendientes(raiz: i32) -> Vec<i32> {
     }
 }
 
-/// One `ps` snapshot: `(pid, ppid, zombie)` per process. Best-effort: an
-/// unreadable table reads as empty.
+/// One cheap snapshot: `(pid, ppid, zombie)` per process, from `sysinfo`
+/// with no per-process extras (the tree poll reads this every round, so it
+/// must stay cheaper than a full [`listar`]). Best-effort: an unreadable
+/// table reads as empty.
 #[cfg(unix)]
 fn tabla_unix() -> Vec<(i32, i32, bool)> {
-    let salida = std::process::Command::new("ps")
-        .args(["-A", "-o", "pid=", "-o", "ppid=", "-o", "stat="])
-        .output();
-    let Ok(salida) = salida else {
-        return Vec::new();
-    };
-    if !salida.status.success() {
-        return Vec::new();
-    }
-    String::from_utf8_lossy(&salida.stdout)
-        .lines()
-        .filter_map(|linea| {
-            let mut partes = linea.split_whitespace();
-            let pid = partes.next()?.parse::<i32>().ok()?;
-            let ppid = partes.next()?.parse::<i32>().ok()?;
-            let zombi = partes.next().is_some_and(|stat| stat.starts_with('Z'));
+    use sysinfo::{ProcessRefreshKind, RefreshKind, System};
+    let sistema =
+        System::new_with_specifics(RefreshKind::new().with_processes(ProcessRefreshKind::new()));
+    sistema
+        .processes()
+        .values()
+        .filter_map(|p| {
+            let pid = i32::try_from(p.pid().as_u32()).ok()?;
+            let ppid = p
+                .parent()
+                .and_then(|ppid| i32::try_from(ppid.as_u32()).ok())
+                .unwrap_or(0);
+            let zombi = p.status() == sysinfo::ProcessStatus::Zombie;
             Some((pid, ppid, zombi))
         })
         .collect()
 }
 
-/// The unix walk, from the `ps` process table.
+/// The unix walk, from the snapshot process table.
 #[cfg(unix)]
 fn descendientes_unix(raiz: i32) -> Vec<i32> {
     if raiz <= 0 {
@@ -689,6 +696,205 @@ fn uso_de(quien: nix::sys::resource::UsageWho) -> Uso {
             }
         },
     )
+}
+
+/// One process row of a [`listar`] snapshot. Fields the platform or the
+/// owning user does not expose read as empty/zero (a foreign process's cwd
+/// or environ on macOS, for instance): the row exists, that field does not.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProcesoInfo {
+    /// Process id.
+    pub pid: u32,
+    /// Parent process id; 0 when there is none or it is unreadable.
+    pub ppid: u32,
+    /// Executable name as the kernel reports it.
+    pub name: String,
+    /// Executable path; empty when unreadable.
+    pub exe: std::path::PathBuf,
+    /// Argument vector as the platform hands it over (argv[0] first).
+    pub cmdline: Vec<String>,
+    /// Working directory; empty when unreadable.
+    pub cwd: std::path::PathBuf,
+    /// Environment entries (`KEY=value`); empty when the platform or the
+    /// owning user does not expose them.
+    pub environ: Vec<String>,
+    /// CPU usage percent since the previous snapshot of this process;
+    /// 0 on the first snapshot or when the interval is too short to tell.
+    pub cpu_percent: f32,
+    /// Resident memory, in bytes.
+    pub rss_bytes: u64,
+    /// Start time, epoch seconds; 0 when unreadable.
+    pub start_time: u64,
+    /// Terminated but not yet reaped by its parent.
+    pub zombie: bool,
+}
+
+impl ProcesoInfo {
+    /// The argument vector as one command line (the shape every `ps`
+    /// command-column reader matched against). Falls back to the
+    /// executable name when the platform hands over no argv.
+    #[must_use]
+    pub fn command_line(&self) -> String {
+        if self.cmdline.is_empty() {
+            self.name.clone()
+        } else {
+            self.cmdline.join(" ")
+        }
+    }
+}
+
+/// Process-wide `sysinfo` handle behind [`listar`]: kept between calls so
+/// CPU percentages are computed against the previous snapshot (the panel
+/// reads it on a slow cadence and gets real numbers; a first call in a
+/// process reads 0).
+static SISTEMA: std::sync::Mutex<Option<sysinfo::System>> = std::sync::Mutex::new(None);
+
+/// Every process on the machine, one `sysinfo` snapshot (`listar`): pid,
+/// ppid, name, exe, argv, cwd, environ, CPU, RSS and start time per row.
+/// `None` when the table itself cannot be read (empty snapshot or this
+/// process missing from it): callers map that to their own fail-closed or
+/// proceed-without behaviour, the primitive only says whether the data
+/// exists. Fields a platform does not expose per process (another user's
+/// cwd/environ on macOS) read empty on their row, never as missing rows.
+#[must_use]
+pub fn listar() -> Option<Vec<ProcesoInfo>> {
+    use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
+    let fresco = |sistema: &mut System| {
+        sistema.refresh_processes_specifics(
+            ProcessRefreshKind::new()
+                .with_cpu()
+                .with_memory()
+                .with_cwd(UpdateKind::Always)
+                .with_environ(UpdateKind::Always)
+                .with_cmd(UpdateKind::Always)
+                .with_exe(UpdateKind::Always),
+        );
+    };
+    let mut guardia = SISTEMA.lock().ok()?;
+    let recien_creado = guardia.is_none();
+    let sistema = guardia.get_or_insert_with(|| {
+        System::new_with_specifics(
+            RefreshKind::new().with_processes(
+                ProcessRefreshKind::new()
+                    .with_cpu()
+                    .with_memory()
+                    .with_cwd(UpdateKind::Always)
+                    .with_environ(UpdateKind::Always)
+                    .with_cmd(UpdateKind::Always)
+                    .with_exe(UpdateKind::Always),
+            ),
+        )
+    });
+    if !recien_creado {
+        fresco(sistema);
+    }
+    let propio = std::process::id();
+    let procesos = sistema.processes();
+    if procesos.is_empty() || !procesos.values().any(|p| p.pid().as_u32() == propio) {
+        return None;
+    }
+    Some(
+        procesos
+            .values()
+            .map(|p| ProcesoInfo {
+                pid: p.pid().as_u32(),
+                ppid: p.parent().map_or(0, |pp| pp.as_u32()),
+                name: p.name().to_string(),
+                exe: p
+                    .exe()
+                    .map_or_else(std::path::PathBuf::new, std::path::Path::to_path_buf),
+                cmdline: p.cmd().to_vec(),
+                cwd: p
+                    .cwd()
+                    .map_or_else(std::path::PathBuf::new, std::path::Path::to_path_buf),
+                environ: p.environ().to_vec(),
+                cpu_percent: p.cpu_usage(),
+                rss_bytes: p.memory(),
+                start_time: p.start_time(),
+                zombie: p.status() == sysinfo::ProcessStatus::Zombie,
+            })
+            .collect(),
+    )
+}
+
+/// Ports in use by `pid`. `sysinfo` exposes no socket ownership on any
+/// platform, so this always answers `None` («no data»): the primitive says
+/// so instead of inventing an empty answer, and the caller proceeds
+/// without the datum (the way the old `ps` misses behaved). A platform
+/// that learns socket ownership can fill this in without caller changes.
+#[must_use]
+pub fn puertos_de(pid: i32) -> Option<Vec<u16>> {
+    let _ = pid;
+    None
+}
+
+/// Pids with a file open under `dir`. `sysinfo` exposes no open-file paths
+/// (only counts), so this always answers `None` («no data»): callers that
+/// guard a directory proceed on their remaining probes (cwd, environment)
+/// instead of treating the missing probe as a failure.
+#[must_use]
+pub fn pids_con_archivos_bajo(dir: &std::path::Path) -> Option<Vec<u32>> {
+    let _ = dir;
+    None
+}
+
+/// `pid` and its ancestors in one snapshot, nearest first: the chain a
+/// sweep must never signal. Stops above pid 1 (init/launchd is never an
+/// ancestor worth naming) and on a cycle (a corrupt or racing table).
+#[must_use]
+pub fn ancestros(tabla: &[ProcesoInfo], pid: u32) -> Vec<u32> {
+    let padres: HashMap<u32, u32> = tabla.iter().map(|p| (p.pid, p.ppid)).collect();
+    let mut cadena = vec![pid];
+    let mut actual = pid;
+    while let Some(&ppid) = padres.get(&actual) {
+        if ppid <= 1 || cadena.contains(&ppid) {
+            break;
+        }
+        cadena.push(ppid);
+        actual = ppid;
+    }
+    cadena
+}
+
+/// Hard signal to one process: SIGKILL on unix, `TerminateProcess` on
+/// Windows. Returns whether the kill was delivered.
+pub fn senal_dura(pid: i32) -> bool {
+    #[cfg(unix)]
+    {
+        pid > 0 && kill(Pid::from_raw(pid), Signal::SIGKILL).is_ok()
+    }
+    #[cfg(windows)]
+    {
+        windows::terminar_seguro(pid)
+    }
+}
+
+/// Niceness of `pid` (unix `getpriority`). `None` when the pid is gone or
+/// unreadable, and always on Windows, where priority classes are not
+/// niceness values. The primitive exists so no test or caller spawns an
+/// inspection binary just to read a priority back.
+#[must_use]
+#[allow(unsafe_code)]
+pub fn prioridad(pid: u32) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        // SAFETY: PRIO_PROCESS on a caller-supplied pid is a plain read;
+        // the -1 error sentinel is told from a real -1 by errno.
+        let valor = unsafe { libc::getpriority(libc::PRIO_PROCESS, pid) };
+        if valor == -1
+            && std::io::Error::last_os_error()
+                .raw_os_error()
+                .is_some_and(|e| e != 0)
+        {
+            return None;
+        }
+        Some(valor)
+    }
+    #[cfg(windows)]
+    {
+        let _ = pid;
+        None
+    }
 }
 
 /// Replaces the current image with `programa args` (unix `exec`): the motor
@@ -994,6 +1200,46 @@ mod tests {
         let vivo = i64::from(std::process::id());
         let fila = serde_json::json!({"dueno": 999_999_999, "drenador": vivo});
         assert_eq!(duenos(&fila), Duenos::Vivo);
+    }
+
+    #[test]
+    fn listar_trae_el_proceso_propio() {
+        let tabla = super::listar().expect("snapshot readable");
+        let propio = std::process::id();
+        let fila = tabla
+            .iter()
+            .find(|p| p.pid == propio)
+            .expect("own pid in the snapshot");
+        assert!(!fila.name.is_empty(), "own row carries a name: {fila:?}");
+        assert!(fila.start_time > 0, "own row carries a start time");
+        assert_eq!(super::puertos_de(i32::try_from(propio).unwrap()), None);
+        assert_eq!(
+            super::pids_con_archivos_bajo(std::path::Path::new("/")),
+            None
+        );
+    }
+
+    #[test]
+    fn ancestros_suben_hasta_la_raiz_y_cortan_ciclos() {
+        use super::{ancestros, ProcesoInfo};
+        let fila = |pid: u32, ppid: u32| ProcesoInfo {
+            pid,
+            ppid,
+            name: String::new(),
+            exe: std::path::PathBuf::new(),
+            cmdline: Vec::new(),
+            cwd: std::path::PathBuf::new(),
+            environ: Vec::new(),
+            cpu_percent: 0.0,
+            rss_bytes: 0,
+            start_time: 0,
+            zombie: false,
+        };
+        let tabla = vec![fila(10, 9), fila(9, 1), fila(3, 2)];
+        assert_eq!(ancestros(&tabla, 10), vec![10, 9]);
+        assert_eq!(ancestros(&tabla, 99), vec![99]);
+        let ciclo = vec![fila(2, 3), fila(3, 2)];
+        assert_eq!(ancestros(&ciclo, 2), vec![2, 3]);
     }
 
     #[test]

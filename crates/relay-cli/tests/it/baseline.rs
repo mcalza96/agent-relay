@@ -5,9 +5,8 @@
 //! Python-only names answer the native clap error (never Python), and the
 //! surface stays English-only.
 //!
-//! `motor` is out of the codes map on purpose: `motor --help` runs the
-//! daemon loop instead of answering (pre-existing RUST-50 gap, noted in the
-//! R1 report). Its discovery is still pinned by the `--help` listing test.
+//! `motor --help` answers usage with exit 0 (MOTOR-UNICO: no flag ever
+//! starts a motor); its code is pinned in the snapshot below.
 
 #![allow(clippy::expect_used)]
 #![allow(clippy::unwrap_used)]
@@ -53,7 +52,7 @@ fn corre(nombre: &str, args: &[&str], tmp: &Path) -> (i32, String, String) {
     )
 }
 
-/// Every name the Python baseline knew, minus `motor` (see module docs).
+/// Every name the Python baseline knew, `motor` included.
 fn comandos() -> Vec<&'static str> {
     vec![
         "archivar",
@@ -77,6 +76,7 @@ fn comandos() -> Vec<&'static str> {
         "install",
         "lanzar",
         "medir",
+        "motor",
         "panel",
         "pendientes",
         "proyectos",
@@ -125,9 +125,10 @@ fn codigos_de_help_no_cambian() {
     generar 2
     harness 2
     inbox 0
-    install 2
+    install 0
     lanzar 2
     medir 2
+    motor 0
     panel 2
     pendientes 2
     proyectos 2
@@ -153,7 +154,6 @@ fn desconocidos_nunca_delegan_a_python() {
         "frontera",
         "gate_cola",
         "harness",
-        "install",
         "proyectos",
         "roles",
     ] {

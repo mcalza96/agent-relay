@@ -287,7 +287,7 @@ mod tests {
     }
 
     /// Unix: a spawned child reniced through [`super::lower_child_priority`]
-    /// reads back at niceness 10, so the launcher check `ps -o nice=` holds.
+    /// reads back at niceness 10 through `getpriority`.
     #[test]
     #[cfg(unix)]
     fn a_lowered_child_reads_back_at_niceness_ten() {
@@ -300,15 +300,11 @@ mod tests {
             .expect("spawn sleep");
         let pid = hijo.id();
         let rebaja = super::lower_child_priority(pid);
-        let nice = std::process::Command::new("ps")
-            .args(["-o", "nice=", "-p", &pid.to_string()])
-            .stdin(std::process::Stdio::null())
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        let nice = crate::proceso::prioridad(pid);
         let _ = hijo.kill();
         let _ = hijo.wait();
         assert!(rebaja.is_ok(), "lowering an owned child works: {rebaja:?}");
-        assert_eq!(nice.as_deref().unwrap_or(""), "10", "ps -o nice= reads 10");
+        assert_eq!(nice, Some(10), "prioridad reads back niceness 10");
     }
 
     /// Unix fail-open: lowering a pid that is gone (or never existed)

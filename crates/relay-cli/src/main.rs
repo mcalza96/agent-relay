@@ -606,6 +606,7 @@ fn cli() -> Command {
         "mapa",
         "pendientes",
         "publicar",
+        "install",
         "scan",
         "status",
         "trinquete",
@@ -633,6 +634,7 @@ fn cli() -> Command {
             "mapa" => "exploration map query + read streak (native): consulta|racha",
             "pendientes" => "pending projection (native)",
             "publicar" => "dist alias (native)",
+            "install" => "dist alias (native): [PROJECT]",
             "scan" => "bounded-scan verdict (native): decidir",
             "status" => "board (native)",
             "trinquete" => "ratchet (native)",
@@ -841,7 +843,7 @@ fn main() {
         }
         "lanzar" => tiempos::salir(lanzar::run(&remaining(&matches, subcommand))),
         "dist" => tiempos::salir(dist::run(&remaining(&matches, subcommand))),
-        "publicar" | "update" | "build" => {
+        "publicar" | "update" | "build" | "install" => {
             tiempos::salir(dist::alias(canonical, &remaining(&matches, subcommand)))
         }
         "away" => tiempos::salir(away::run(&remaining(&matches, subcommand))),
