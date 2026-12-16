@@ -265,40 +265,82 @@ fn medir() {
     );
 }
 
+/// Runs `nombre` of this test binary in a child process with `modo` in the
+/// child env var and `tmpdir` as its `TMPDIR`; returns the child's output.
+fn correr_hijo(nombre: &str, modo: &str, tmpdir: &Path) -> String {
+    let salida = Command::new(std::env::current_exe().unwrap())
+        .args([nombre, "--exact", "--test-threads=1", "--nocapture"])
+        .env(HIJO, modo)
+        .env("TMPDIR", tmpdir)
+        .output()
+        .expect("child");
+    let texto = String::from_utf8_lossy(&salida.stderr).to_string()
+        + &String::from_utf8_lossy(&salida.stdout);
+    println!("{texto}");
+    assert!(salida.status.success(), "child failed:\n{texto}");
+    texto
+}
+
 #[test]
 fn kernel_stays_inside_the_memory_budget() {
     if std::env::var_os(HIJO).is_some() {
         medir();
         return;
     }
-    // A busy temp root: the orphan sweep lists it on every pass, so it must
-    // not hold the whole listing in memory. Injected through TMPDIR so no
-    // production code changes for the test.
+    // Empty TMPDIR: the sweep scale is measured by its own test, so this one
+    // writes no files and stays cheap for the disk and `fseventsd`.
     let raiz = tempfile::tempdir().unwrap();
-    for n in 0..200_000 {
-        std::fs::write(
-            raiz.path()
-                .join(format!("plain-file-with-a-long-name-{n:06}.tmp")),
-            b"x",
-        )
-        .unwrap();
+    correr_hijo(
+        "kernel_memory_budget::kernel_stays_inside_the_memory_budget",
+        "presupuesto",
+        raiz.path(),
+    );
+}
+
+/// Peak bytes allocated by one `sweep_tmp_orphans` call over `raiz`.
+fn pico_barrido(raiz: &Path) -> usize {
+    let vivos = std::collections::HashSet::new();
+    let base = ACTUAL.load(Ordering::Relaxed);
+    PICO.store(base, Ordering::Relaxed);
+    let lineas =
+        relay_engine::recursos::sweep_tmp_orphans(&[raiz.to_path_buf()], &vivos, 1.0, AHORA);
+    assert!(lineas.is_empty());
+    PICO.load(Ordering::Relaxed).saturating_sub(base)
+}
+
+fn barrido_por_escala() {
+    let raiz = tempfile::tempdir().unwrap();
+    let escribir = |desde: usize, hasta: usize| {
+        for n in desde..hasta {
+            std::fs::write(
+                raiz.path()
+                    .join(format!("plain-file-with-a-long-name-{n:06}.tmp")),
+                b"x",
+            )
+            .unwrap();
+        }
+    };
+    escribir(0, 2_000);
+    let pico_2k = pico_barrido(raiz.path());
+    escribir(2_000, 8_000);
+    let pico_8k = pico_barrido(raiz.path());
+    eprintln!("kernel-sweep: peak(2k)={pico_2k} B peak(8k)={pico_8k} B");
+    assert!(
+        pico_8k <= pico_2k + 64 * 1024,
+        "sweep peak grows with the number of children: {pico_2k} B at 2k, {pico_8k} B at 8k"
+    );
+}
+
+#[test]
+fn tmp_sweep_peak_does_not_grow_with_children() {
+    if std::env::var_os(HIJO).is_some() {
+        barrido_por_escala();
+        return;
     }
-    for n in 0..2_000 {
-        std::fs::create_dir(raiz.path().join(format!("some-other-tool-dir-{n:05}"))).unwrap();
-    }
-    let salida = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "kernel_memory_budget::kernel_stays_inside_the_memory_budget",
-            "--exact",
-            "--test-threads=1",
-            "--nocapture",
-        ])
-        .env(HIJO, "1")
-        .env("TMPDIR", raiz.path())
-        .output()
-        .expect("child");
-    let texto = String::from_utf8_lossy(&salida.stderr).to_string()
-        + &String::from_utf8_lossy(&salida.stdout);
-    println!("{texto}");
-    assert!(salida.status.success(), "budget child failed:\n{texto}");
+    let raiz = tempfile::tempdir().unwrap();
+    correr_hijo(
+        "kernel_memory_budget::tmp_sweep_peak_does_not_grow_with_children",
+        "barrido",
+        raiz.path(),
+    );
 }
