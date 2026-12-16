@@ -708,6 +708,67 @@ pub fn reemplazar(programa: &std::path::Path, args: &[&str]) -> std::io::Error {
     }
 }
 
+/// The shell every `sh -c` caller runs through: the single owner of
+/// "where is `sh`". On unix it is always `/bin/sh`. On Windows, in order:
+/// `AGENT_RELAY_SH` (an explicit override, trusted as-is), the `sh.exe` of
+/// Git for Windows next to a `git.exe` on the PATH (`<git>/../bin/sh.exe`),
+/// then a `sh.exe` on the PATH itself. When nothing is found the error says
+/// how to install Git for Windows, whose Git Bash provides the shell.
+pub fn shell() -> Result<std::path::PathBuf, String> {
+    #[cfg(unix)]
+    {
+        Ok(std::path::PathBuf::from("/bin/sh"))
+    }
+    #[cfg(windows)]
+    {
+        shell_windows()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        Err("shell() is not supported on this platform: no sh location is known".to_string())
+    }
+}
+
+/// Windows half of [`shell`]: `AGENT_RELAY_SH`, then the `sh.exe` beside a
+/// PATH `git.exe` (`<root>/cmd/git.exe` -> `<root>/bin/sh.exe`), then a
+/// `sh.exe` on the PATH itself.
+#[cfg(windows)]
+fn shell_windows() -> Result<std::path::PathBuf, String> {
+    if let Ok(override_path) = std::env::var("AGENT_RELAY_SH") {
+        let override_path = override_path.trim();
+        if !override_path.is_empty() {
+            return Ok(std::path::PathBuf::from(override_path));
+        }
+    }
+    let dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    for dir in &dirs {
+        let git = dir.join("git.exe");
+        if git.is_file() {
+            if let Some(root) = git.parent().and_then(|cmd| cmd.parent()) {
+                let candidate = root.join("bin").join("sh.exe");
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
+    for dir in &dirs {
+        let candidate = dir.join("sh.exe");
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    Err(
+        "no shell found: relay runs its shell commands through `sh -c`, which Windows \
+         does not ship. Install Git for Windows from https://git-scm.com/download/win \
+         (its Git Bash provides sh.exe next to git.exe), or set AGENT_RELAY_SH to the \
+         full path of a sh.exe"
+            .to_string(),
+    )
+}
+
 /// Free bytes available to the caller on the volume of `path` (`statvfs`
 /// on unix; `None` elsewhere or when the volume cannot be read).
 /// Fail-open: callers map `None` to infinity, so an unreadable disk never
@@ -787,6 +848,30 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_unix_shell_is_bin_sh() {
+        assert_eq!(
+            super::shell().expect("unix shell"),
+            std::path::PathBuf::from("/bin/sh")
+        );
+    }
+
+    /// Windows: the found shell runs `echo ok` (Git for Windows provides it
+    /// on the CI runners; without one this test fails naming the install).
+    #[test]
+    #[cfg(windows)]
+    fn the_windows_shell_runs_echo_ok() {
+        let shell = super::shell().expect("a shell (install Git for Windows if missing)");
+        let salida = Command::new(shell)
+            .args(["-c", "echo ok"])
+            .stdin(Stdio::null())
+            .output()
+            .expect("run echo ok through the shell");
+        assert!(salida.status.success(), "echo ok failed: {salida:?}");
+        assert_eq!(String::from_utf8_lossy(&salida.stdout).trim(), "ok");
     }
 
     #[test]
