@@ -355,7 +355,9 @@ fn quick_red_rejects_at_once_and_plain_strings_run_nothing() {
         .unwrap();
     };
     toml(r#"[{cmd = "printf 'detalle-rojo\\n'; exit 1", quick = true}, "exit 0"]"#);
+    let t = std::time::Instant::now();
     let rojo = quick(&app, &app).unwrap();
+    eprintln!("QUICK {:?}\n{}", t.elapsed(), rojo.output);
     assert!(!rojo.ok, "{}", rojo.output);
     assert!(rojo.output.contains("detalle-rojo"), "{}", rojo.output);
     assert!(!rojo.timeout);
@@ -369,6 +371,61 @@ fn quick_red_rejects_at_once_and_plain_strings_run_nothing() {
     toml(r#""exit 0""#);
     let nada = quick(&app, &app).unwrap();
     assert!(nada.ok && nada.output.is_empty(), "{}", nada.output);
+}
+
+// SELECCION-ARBOL: the declared tree tests are quick phases too. A red one
+// (a one-file project whose only test fails) rejects the delivery at once,
+// before any gate is queued.
+#[test]
+fn quick_runs_the_declared_tree_tests_and_rejects_their_red() {
+    let real_home = std::env::var_os("HOME").unwrap_or_default();
+    let _isolated_home = isolated_home_with_one_slot();
+    use relay_engine::delivery_check::quick;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    std::fs::create_dir_all(app.join(".agent-relay")).unwrap();
+    // The nested cargo inherits the isolated HOME: `[entorno_dev]` pins the
+    // toolchain and cargo dirs to the real home, or rustup auto-installs a
+    // toolchain there (slow and networked).
+    std::fs::write(
+        app.join(".agent-relay/proyecto.toml"),
+        format!(
+            "gate_entrega = \"exit 0\"\n\
+             tests_arbol = [\"-E 'test(rojo)'\"]\n\
+             [entorno_dev]\n\
+             RUSTUP_HOME = \"{home}/.rustup\"\n\
+             CARGO_HOME = \"{home}/.cargo\"\n",
+            home = real_home.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    // A one-file project whose only test is red: the declared tree test.
+    std::fs::write(
+        app.join("Cargo.toml"),
+        "[package]\nname = \"mini\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("src/lib.rs"),
+        "#[test]\nfn rojo() {\n    assert_eq!(1, 2, \"rojo de árbol\");\n}\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(app.join(".config")).unwrap();
+    std::fs::write(app.join(".config/nextest.toml"), "[profile.ci]\n").unwrap();
+    let rojo = quick(&app, &app).unwrap();
+    assert!(
+        !rojo.ok,
+        "un test de árbol en rojo rechaza: {}",
+        rojo.output
+    );
+    assert!(rojo.output.contains("rojo de árbol"), "{}", rojo.output);
+    assert!(
+        rojo.phase.as_deref().unwrap_or("").contains("nextest"),
+        "{:?}",
+        rojo.phase
+    );
+    assert!(!rojo.timeout);
 }
 
 // The criteria table of `entregar`: one row per ticket point with the
