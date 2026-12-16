@@ -129,7 +129,7 @@ struct CandadoMotor {
 impl CandadoMotor {
     /// Non-blocking take. `Err` names the live pid when another motor
     /// already holds the casa.
-    fn tomar(casa: &Path) -> Result<Self, String> {
+    fn abrir_candado(casa: &Path) -> Result<Self, String> {
         if let Err(e) = std::fs::create_dir_all(casa) {
             return Err(format!("relay motor: no crea {} ({e})", casa.display()));
         }
@@ -203,7 +203,7 @@ pub fn run(args: &[String]) -> i32 {
     match destino(args.first().map(String::as_str)) {
         Destino::Paso => {
             let casa = casa_de(&args[1..]);
-            let _candado = match CandadoMotor::tomar(&casa) {
+            let _candado = match CandadoMotor::abrir_candado(&casa) {
                 Ok(candado) => candado,
                 Err(detalle) => {
                     eprintln!("{detalle}");
@@ -400,7 +400,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
     // One motor per casa: the open file below lives for the whole loop, so
     // the OS frees the lock when this process dies, even on crash. A second
     // `run` on the same casa exits here without one pass.
-    let _candado = match CandadoMotor::tomar(casa) {
+    let _candado = match CandadoMotor::abrir_candado(casa) {
         Ok(candado) => candado,
         Err(detalle) => {
             eprintln!("{detalle}");
@@ -579,15 +579,15 @@ mod pruebas_marca {
     fn second_take_fails_naming_the_live_pid() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let casa = tmp.path().join("casa");
-        let primero = CandadoMotor::tomar(&casa).expect("first take holds");
+        let primero = CandadoMotor::abrir_candado(&casa).expect("first take holds");
         let pid = std::process::id().to_string();
-        let err = CandadoMotor::tomar(&casa).expect_err("second take fails");
+        let err = CandadoMotor::abrir_candado(&casa).expect_err("second take fails");
         assert!(err.contains(&pid), "names the live pid: {err}");
         assert!(err.contains("otro motor vive"), "{err}");
         assert!(casa.join("motor.lock").is_file());
         drop(primero);
         assert!(
-            CandadoMotor::tomar(&casa).is_ok(),
+            CandadoMotor::abrir_candado(&casa).is_ok(),
             "retakes after the holder died"
         );
     }
