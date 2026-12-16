@@ -1740,9 +1740,14 @@ pub fn sweep_tmp_orphans(
         let Ok(entries) = std::fs::read_dir(&canon_root) else {
             continue;
         };
-        let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-        children.sort();
-        for child in children {
+        // KERNEL-50MB: walk the listing as a stream and look only at real
+        // directories; a busy temp root holds tens of thousands of plain
+        // files and none of them may be materialised on a pass.
+        for child in entries
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.path())
+        {
             let Ok(meta) = std::fs::symlink_metadata(&child) else {
                 continue;
             };
