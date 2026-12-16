@@ -154,7 +154,7 @@ fn un_head_que_porta_su_check_se_juzga_con_su_propia_lista() {
 // no slot: with the only slot held, they still finish at once and leave no
 // gate wait marker behind.
 #[test]
-fn los_checks_sin_build_no_esperan_la_ranura_ocupada() {
+fn checks_without_build_do_not_wait_on_the_held_slot() {
     use std::time::{Duration, Instant};
     let _isolated_home = isolated_home_with_one_slot();
     let home = std::env::var_os("HOME").expect("isolated HOME");

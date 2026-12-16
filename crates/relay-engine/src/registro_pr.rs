@@ -72,7 +72,7 @@ fn firma_json(f: (&str, &str, &str)) -> Value {
 /// and its lock dies with this process, so a crashed run never blocks the
 /// next one.
 #[derive(Debug)]
-pub struct CandadoPedido {
+pub struct PedidoLock {
     _archivo: std::fs::File,
 }
 
@@ -80,7 +80,7 @@ pub struct CandadoPedido {
 /// of the same pedido never run together: the second one reports that the
 /// first is still in course and does no work. Different pedidos lock
 /// different files and proceed in parallel.
-pub fn candado_pedido(root: &Path, id: &str) -> Result<CandadoPedido, String> {
+pub fn pedido_lock(root: &Path, id: &str) -> Result<PedidoLock, String> {
     use std::fs::TryLockError;
     let seguro: String = id
         .chars()
@@ -99,7 +99,7 @@ pub fn candado_pedido(root: &Path, id: &str) -> Result<CandadoPedido, String> {
         .open(&ruta)
         .map_err(|e| format!("registrar-pr: cannot lock {id} ({e})"))?;
     match archivo.try_lock() {
-        Ok(()) => Ok(CandadoPedido { _archivo: archivo }),
+        Ok(()) => Ok(PedidoLock { _archivo: archivo }),
         Err(TryLockError::WouldBlock) => Err(format!(
             "registrar-pr for {id} already in course: another registrar-pr holds the pedido lock"
         )),
@@ -157,7 +157,7 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
     // One registration per pedido at a time: the guard lives until this
     // returns, so the second of two concurrent runs exits here, before any
     // work.
-    let _candado = candado_pedido(root, id)?;
+    let _pedido_lock = pedido_lock(root, id)?;
     let entry = entrada(root, id, r.git)?;
     let linea = Some(campo(&entry, "linea")).filter(|l| !l.is_empty());
     if let (Some(l), false) = (linea, r.via_linea) {
