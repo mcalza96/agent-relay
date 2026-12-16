@@ -6,6 +6,7 @@
 
 mod alarma_merge;
 mod aprobar;
+mod auto_prompt;
 mod aviso_pr;
 mod aviso_pr_cubre;
 mod aviso_pr_mapa;
