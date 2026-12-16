@@ -81,7 +81,8 @@ pub fn cerrar_linea(
     let project = PathBuf::from(texto(&ln, "project"));
     let aviso = sincroniza
         .then(|| sincronizar(&GitCli, &project))
-        .transpose()?;
+        .transpose()?
+        .and_then(|s| s.aviso().map(str::to_string));
     let vivos = if prh.is_some() {
         let muertos = muertos_del_harness(root, nombre, &project);
         vivos_por_linea(root, Some(&muertos))

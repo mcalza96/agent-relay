@@ -4,7 +4,8 @@
 
 use super::comprobar::skill;
 use super::elegir::{
-    cola_pendiente, prompt_dev, rechazo_entrega_en_cola, rechazo_harness, Candidato,
+    cola_pendiente, modelo_dev, prompt_dev, rechazo_entrega_en_cola, rechazo_harness,
+    rechazo_modelo, Candidato,
 };
 use super::lanzar::lanzar;
 use super::real::Real;
@@ -21,15 +22,6 @@ use std::path::{Path, PathBuf};
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
-}
-
-/// `roles.harness_modelo("dev")` of a project.
-fn dev_config(project: &Path) -> (Option<String>, Option<String>) {
-    let roles = crate::avisos_real::config_de(project).roles_vigentes();
-    (
-        relay_config::roles::harness(&roles, "dev").map(str::to_string),
-        relay_config::roles::modelo(&roles, "dev").map(str::to_string),
-    )
 }
 
 /// The real world of one launcher tick.
@@ -63,6 +55,13 @@ impl<G: Git> TickReal<'_, G> {
 
     fn defecto(&self, c: &Candidato) -> String {
         super::elegir::default_dev_harness(&self.project_path(c))
+    }
+
+    /// Asks the adapter of `harness` whether it offers `modelo`; the same
+    /// adapter choice `lanzar` makes.
+    fn ofrece_modelo(&self, harness: &str, modelo: &str) -> Option<bool> {
+        let binario = relay_harness::fabrica::binario_de(harness);
+        relay_harness::fabrica::lanzar_con(harness, &binario, &skill()).ofrece_modelo(modelo)
     }
 
     fn avisar_po_disco(&self, motivo: &str, libre: f64, minimo: f64) {
@@ -286,6 +285,31 @@ impl<G: Git> Tick for TickReal<'_, G> {
                     .into(),
             );
         };
+        // The app checkout is the one source; a gestión declaration kept for
+        // compatibility is named when it disagrees, never read instead.
+        let config = crate::avisos_real::config_de(Path::new(&project));
+        let de_gestion = crate::avisos_real::config_de(&self.gestion);
+        if let Some(aviso) = relay_config::proyecto::aviso_modelo_dev(&config, &de_gestion) {
+            eprintln!("[lanzador] {aviso}");
+        }
+        // Before the claim and the worktree: a model the harness does not
+        // offer refuses the launch, it never dies at the first turn.
+        let modelo = modelo_dev(
+            c.campo("modelo"),
+            config.modelo_dev().as_deref(),
+            config.modelo_claude.as_deref(),
+            harness,
+        );
+        if let Some(e) = rechazo_modelo(
+            harness,
+            modelo.as_deref(),
+            config.ruta.as_deref(),
+            modelo
+                .as_deref()
+                .and_then(|m| self.ofrece_modelo(harness, m)),
+        ) {
+            return Some(e);
+        }
         let ticket = c.campo("ticket").unwrap_or("").to_string();
         let texto = match std::fs::read_to_string(c.campo("prompt").unwrap_or("")) {
             Ok(t) => prompt_dev(&t, &ticket),
@@ -346,21 +370,19 @@ impl<G: Git> Tick for TickReal<'_, G> {
         }
         let harness = self.harness(&c);
         let project = PathBuf::from(s(&entry, "project"));
-        let (_, modelo_dev) = dev_config(&project);
         let config = crate::avisos_real::config_de(&project);
-        let modelo = Some(s(&entry, "modelo"))
-            .filter(|m| !m.is_empty())
-            .map(str::to_string)
-            .or_else(|| {
-                (harness == "claude")
-                    .then(|| config.modelo_claude.clone())
-                    .flatten()
-            })
-            .or_else(|| {
-                c.campo("harness")
-                    .filter(|h| !h.is_empty())
-                    .map_or(modelo_dev, |_| None)
-            });
+        // A request that names its own harness does not inherit the dev
+        // role's model: that model belongs to the default harness.
+        let del_rol = c
+            .campo("harness")
+            .filter(|h| !h.is_empty())
+            .map_or_else(|| config.modelo_dev(), |_| None);
+        let modelo = modelo_dev(
+            Some(s(&entry, "modelo")),
+            del_rol.as_deref(),
+            config.modelo_claude.as_deref(),
+            &harness,
+        );
         let binario = relay_harness::fabrica::binario_de(&harness);
         let adapter = relay_harness::fabrica::lanzar_con(&harness, &binario, &skill());
         let corriendo = self.corriendo();
