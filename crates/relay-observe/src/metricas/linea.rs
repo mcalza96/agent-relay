@@ -72,7 +72,6 @@ pub fn estacion_de(cmd: &str) -> (&'static str, Tipo) {
         | "gate_cola"
         | "gate"
         | "gate deliver"
-        | "gate python-unittest"
         | "gate tests-avisar"
         | "gate veredicto"
         | "gate full"
@@ -1024,7 +1023,6 @@ mod tests {
             "gate_cola",
             "gate",
             "gate deliver",
-            "gate python-unittest",
             "gate tests-avisar",
             "gate veredicto",
             "gate full",

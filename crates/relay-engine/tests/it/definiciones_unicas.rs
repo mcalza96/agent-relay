@@ -33,18 +33,12 @@ const TABLE: &[(&str, &[&str])] = &[
         "recibo",
         &[
             "relay-cli/src/cmd/dev_worktree_descartar.rs",
-            "relay-cli/src/cmd/dev_worktree_tras_merge.rs",
+            "relay-engine/src/tras_merge.rs",
             "relay-engine/src/aprobar.rs",
             "relay-engine/src/revisar_aplicar.rs",
         ],
     ),
-    (
-        "leer_recibo",
-        &[
-            "relay-cli/src/cmd/dev_worktree_cerrar_pasos.rs",
-            "relay-engine/src/registro_pr.rs",
-        ],
-    ),
+    ("leer_recibo", &["relay-engine/src/registro_pr.rs"]),
     ("recibos", &[]),
     ("recibos_de", &["relay-engine/src/resuelto_io.rs"]),
     ("temp_dirs_for", &[]),
@@ -191,10 +185,7 @@ const TABLE: &[(&str, &[&str])] = &[
         "cerrar_sin_merge",
         &["relay-cli/src/cmd/dev_worktree_sin_merge.rs"],
     ),
-    (
-        "cerrar_linea",
-        &["relay-cli/src/cmd/dev_worktree_cerrar_linea.rs"],
-    ),
+    ("cerrar_linea", &["relay-engine/src/cierre_linea.rs"]),
     // NR-HOMONIMOS-A1: one anchor-end rule (`focus.rs`, case-insensitive);
     // the strict `ancla.rs` copy now reuses it.
     // NR-HOMONIMOS-A1: one pedido-ticket rule (`rules::trailer`);

@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+use relay_core::texto::corto;
 use std::path::Path;
 
 use relay_git::{Git, GitCli};
@@ -27,10 +28,6 @@ fn correr(dir: &Path, args: &[&str]) -> Result<String, String> {
 
 fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
-}
-
-fn corto(sha: &str) -> &str {
-    &sha[..12.min(sha.len())]
 }
 
 /// `_commit`: a hex SHA (7–40) resolved to its commit.

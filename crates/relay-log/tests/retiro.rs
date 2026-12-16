@@ -173,8 +173,10 @@ fn a_new_database_vacuums_incrementally() {
 /// the table never holds more than seven days of `mensaje.*` rows plus 10%,
 /// and no `M-NNN` repeats.
 #[test]
-fn thirty_days_of_ten_thousand_messages_a_day_stay_flat() {
-    const POR_DIA: usize = 10_000;
+fn thirty_days_of_messages_stay_flat() {
+    // Retention is a property of the window, not of the rate: the cap scales
+    // with `POR_DIA`, so a smaller day proves the same flatness.
+    const POR_DIA: usize = 1_000;
     let (_d, base) = mundo();
     // The simulation only measures rows and file growth: a durable fsync per
     // batch (the motor does not set this) would spend the test on disk.

@@ -2,7 +2,7 @@
 //! Python tests of `_previa_fusion`, `_ancestor` and `_exigir_neto_python`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::registro_git::previa_fusion;
+use relay_engine::merge_previo::previa_fusion;
 use relay_git::arbol::GitCli;
 use std::path::Path;
 use std::process::Command;
