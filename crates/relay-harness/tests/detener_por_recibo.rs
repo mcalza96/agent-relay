@@ -2,7 +2,6 @@
 //! The claude binary is a shell double that records its argv: no real process.
 
 use relay_harness::fabrica::detener_con;
-use std::os::unix::fs::PermissionsExt;
 
 fn doble(codigo: i32) -> (tempfile::TempDir, String, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -16,7 +15,7 @@ fn doble(codigo: i32) -> (tempfile::TempDir, String, std::path::PathBuf) {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    relay_core::fs::make_executable(&bin).unwrap();
     let ruta = bin.to_string_lossy().to_string();
     (dir, ruta, log)
 }

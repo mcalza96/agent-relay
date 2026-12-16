@@ -9,7 +9,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use serde_json::{json, Value};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -109,7 +108,7 @@ impl Mundo {
         )
         .unwrap();
         std::fs::write(gh.join("gh"), GH).unwrap();
-        std::fs::set_permissions(gh.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        relay_core::fs::make_executable(&gh.join("gh")).unwrap();
 
         git(
             &home,

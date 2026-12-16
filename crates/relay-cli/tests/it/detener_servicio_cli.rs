@@ -14,7 +14,6 @@ use relay_harness::sesion::pids_corrida;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -336,10 +335,10 @@ fn descartar_detener_refuses_while_the_turn_still_runs() {
     let titulo = format!("opencode run --title dev TK-9 [{}]", m.id);
     let mut hijo = Command::new("sh");
     hijo.args(["-c", &format!("exec -a '{titulo}' sleep 60")])
-        .process_group(0)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
+    relay_core::proceso::detach(&mut hijo);
     let mut hijo = hijo.spawn().unwrap();
     let limite = Instant::now() + Duration::from_secs(5);
     while pids_corrida(&m.id).is_empty() {

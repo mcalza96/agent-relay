@@ -105,6 +105,7 @@ fn measuring_entry_sizes_the_given_dirs() {
 
 /// The candidate list covers the engine extras next to the machine dirs,
 /// deduped and sorted, skipping vanished entries and symlinks.
+#[cfg(unix)] // needs a real symlink; Windows symlinks require privileges
 #[test]
 fn candidates_cover_the_engine_extras() {
     use relay_avisos::disco::top_candidates_en;

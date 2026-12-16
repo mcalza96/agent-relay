@@ -539,7 +539,6 @@ mod tests {
     /// stops nothing and says why.
     #[test]
     fn the_receipt_harness_picks_how_the_session_stops() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let inbox = dir.path().join("inbox");
         let lanzar = inbox.join(".lanzar");
@@ -553,7 +552,7 @@ mod tests {
             format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()),
         )
         .unwrap();
-        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        relay_core::fs::make_executable(&claude).unwrap();
         let recibo = |id: &str, harness: &str| {
             let ruta = relay_log::live_receipt_path(&inbox, id);
             std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
