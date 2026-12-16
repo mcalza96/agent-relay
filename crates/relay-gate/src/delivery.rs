@@ -143,6 +143,48 @@ pub fn bare_gate_var(command: &str) -> Option<&'static str> {
 /// decides at merge.
 pub const EMPTY_SELECTION: &str = "seleccion-vacia";
 
+/// Whether a delivery phase invokes the Python runner (GATE-SIN-PYTHON-AJENO).
+/// The gate's own `relay gate python-unittest` wrapper, never a bare
+/// `python3`/`pytest` a project declares as its own test command (that one
+/// is evidence the project is Python and must run).
+#[must_use]
+pub fn fase_es_python_runner(fase: &str) -> bool {
+    fase.contains("python-unittest")
+}
+
+/// Why the Python selection must not run over the judged tree, if anything:
+/// `None` when the tree is Python (marks in `rev` or a declared Python test
+/// command in the judged config), else the skip motive naming the entry
+/// check. Marks come from the judged tree via `git show`, never from the
+/// checkout: a PR that drops the Python marks is judged by the tree it
+/// leaves, and the declared commands come from the judged config for the
+/// same reason.
+fn motivo_omitido_arbol(
+    git: &dyn relay_git::arbol::Git,
+    project: &Path,
+    rev: &str,
+    declarados: &[String],
+) -> Option<String> {
+    if crate::python_runner::comando_declara_python(declarados) {
+        return None;
+    }
+    let mut visto: Option<(&str, &str)> = None;
+    for lenguaje in crate::python_runner::LENGUAJES {
+        for marca in lenguaje.marcas {
+            let ruta = format!("{rev}:{marca}");
+            if git.correr(project, &["show", &ruta]).is_ok() {
+                if lenguaje.nombre == "python" {
+                    return None;
+                }
+                if visto.is_none() {
+                    visto = Some((lenguaje.nombre, marca));
+                }
+            }
+        }
+    }
+    Some(crate::python_runner::motivo_desde(visto))
+}
+
 /// Outcome of the delivery gate, as the queue worker reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
@@ -1471,6 +1513,45 @@ pub fn deliver(
             return Err(Error::Payload(format!(
                 "junit debe ser relativo dentro del árbol del gate: {relative:?}"
             )));
+        }
+    }
+    // GATE-SIN-PYTHON-AJENO: every phase invokes the Python runner but the
+    // judged tree is not Python: skip the selection without spawning a
+    // single phase (zero `python3`), fail-closed with no verdict. A mixed
+    // selection keeps running: the runner's own entry guard neutralizes
+    // its Python phases there with the same motive.
+    if steps.iter().all(|s| fase_es_python_runner(s)) {
+        let mut declarados = steps.clone();
+        if let Some(gate) = config.gate.as_ref() {
+            match gate {
+                relay_config::proyecto::StrOLista::Texto(s) => declarados.push(s.clone()),
+                relay_config::proyecto::StrOLista::Lista(v) => declarados.extend(v.clone()),
+            }
+        }
+        if let Some(reglas) = config.gate_reglas.as_ref() {
+            declarados.push(reglas.clone());
+        }
+        if let Some(rojo) = config.rojo.as_ref() {
+            declarados.push(rojo.clone());
+        }
+        if let Some(motivo) = motivo_omitido_arbol(
+            git,
+            &req.project,
+            probado.as_deref().unwrap_or(&tip),
+            &declarados,
+        ) {
+            let mut row = row(&head, "rojo", 0);
+            row.insert("tests".to_string(), Value::Null);
+            row.insert("fallos".to_string(), json!([]));
+            row.insert("motivo".to_string(), Value::from(motivo.clone()));
+            record(&req.gestion, &row)?;
+            return Ok(Report {
+                outcome: Outcome::NoResults {
+                    detail: motivo.clone(),
+                },
+                row,
+                output: format!("{motivo}\n"),
+            });
         }
     }
     let mut extra = gate_env(

@@ -389,6 +389,160 @@ pub fn project_always(project: &Path) -> Vec<String> {
     }
 }
 
+/// One language the gate knows: its name and the tree marks that declare
+/// it. Adding a new language is adding a row, never a branch: detection
+/// iterates this table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lenguaje {
+    /// Stable name used in motives (`python`, `node`, …).
+    pub nombre: &'static str,
+    /// Files at the tree root whose presence declares the language.
+    pub marcas: &'static [&'static str],
+}
+
+/// Language → tree marks, in the nucleus (GATE-SIN-PYTHON-AJENO).
+pub const LENGUAJES: &[Lenguaje] = &[
+    Lenguaje {
+        nombre: "python",
+        marcas: &[
+            "pyproject.toml",
+            "setup.py",
+            "setup.cfg",
+            "requirements.txt",
+        ],
+    },
+    Lenguaje {
+        nombre: "node",
+        marcas: &["package.json"],
+    },
+    Lenguaje {
+        nombre: "rust",
+        marcas: &["Cargo.toml"],
+    },
+    Lenguaje {
+        nombre: "go",
+        marcas: &["go.mod"],
+    },
+];
+
+/// Name of the entry check the skip motive cites.
+pub const CHEQUEO_LENGUAJE: &str = "lenguaje-marcas-del-arbol";
+
+/// The gate's own wrapper: invoking `relay gate python-unittest` never
+/// counts as a declared Python test command (it is the runner, not the
+/// suite). A stale default in a non-Python project must not look like
+/// evidence of Python.
+const WRAPPER_RUNNER: &str = "relay gate python-unittest";
+
+/// Marks of a test command that really invokes Python.
+const COMANDOS_PYTHON: &[&str] = &["pytest", "python3", "python -m", "python -c", "tox", "pip "];
+
+/// The detected language and the mark that declared it, if any.
+#[must_use]
+pub fn detectar_lenguaje(project: &Path) -> Option<(&'static str, &'static str)> {
+    LENGUAJES.iter().find_map(|l| {
+        l.marcas
+            .iter()
+            .find(|m| project.join(m).is_file())
+            .map(|m| (l.nombre, *m))
+    })
+}
+
+/// Whether any declared test command invokes Python. The gate's own
+/// `relay gate python-unittest` wrapper is stripped first: it is the
+/// runner being guarded, not evidence the project is Python.
+#[must_use]
+pub fn comando_declara_python(comandos: &[String]) -> bool {
+    comandos.iter().any(|c| {
+        let sin_wrapper = c.replace(WRAPPER_RUNNER, "");
+        let minus = sin_wrapper.to_lowercase();
+        COMANDOS_PYTHON.iter().any(|m| minus.contains(m))
+    })
+}
+
+/// Every test command the project declares (`gate`, `gate_entrega`,
+/// `gate_reglas`, `rojo`); tolerant read, like [`project_junit`].
+#[must_use]
+pub fn comandos_declarados(project: &Path) -> Vec<String> {
+    let Ok(config) = relay_config::proyecto::leer_tolerante(project) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if let Some(gate) = config.gate.as_ref() {
+        match gate {
+            relay_config::proyecto::StrOLista::Texto(s) => out.push(s.clone()),
+            relay_config::proyecto::StrOLista::Lista(v) => out.extend(v.clone()),
+        }
+    }
+    if let Some(entrega) = config.gate_entrega.as_ref() {
+        out.extend(entrega.fases().into_iter().map(|(c, _)| c));
+    }
+    if let Some(reglas) = config.gate_reglas.as_ref() {
+        out.push(reglas.clone());
+    }
+    if let Some(rojo) = config.rojo.as_ref() {
+        out.push(rojo.clone());
+    }
+    out
+}
+
+/// Whether the tree marks declare Python.
+#[must_use]
+pub fn hay_marcas_python(project: &Path) -> bool {
+    LENGUAJES
+        .iter()
+        .find(|l| l.nombre == "python")
+        .is_some_and(|l| l.marcas.iter().any(|m| project.join(m).is_file()))
+}
+
+/// Whether the project is Python: by what its tree declares, or by a
+/// declared test command that invokes Python. Never a blind default: a
+/// project with no Python marks and no Python command is not Python.
+#[must_use]
+pub fn es_proyecto_python(project: &Path) -> bool {
+    hay_marcas_python(project) || comando_declara_python(&comandos_declarados(project))
+}
+
+/// The skip motive from detection evidence: which language the tree
+/// declares (if any) when the project is not Python.
+#[must_use]
+pub fn motivo_desde(detectado: Option<(&str, &str)>) -> String {
+    match detectado {
+        Some((lenguaje, marca)) => format!(
+            "python-unittest omitido (chequeo {CHEQUEO_LENGUAJE}): el árbol es \
+             {lenguaje} ({marca}) sin marcas python; etapa saltada sin correr python3"
+        ),
+        None => format!(
+            "python-unittest no-disponible (chequeo {CHEQUEO_LENGUAJE}): sin marcas \
+             de lenguaje ni comando de tests declarado; inconclusive, sin veredicto"
+        ),
+    }
+}
+
+/// Why the Python runner must not run here, if anything: `None` when the
+/// project is Python (marks or declared command), else the skip motive
+/// naming the entry check.
+#[must_use]
+pub fn motivo_omision(project: &Path) -> Option<String> {
+    if es_proyecto_python(project) {
+        return None;
+    }
+    Some(motivo_desde(detectar_lenguaje(project)))
+}
+
+/// A skipped run: exit 0 with the motive and no counts. Zero means the
+/// phase did nothing, not green: no JUnit is written, so the gate reads
+/// no results and gives no verdict (fail-closed, never a false red).
+fn omitido(motivo: &str) -> RunOutcome {
+    RunOutcome {
+        code: 0,
+        output: format!("{motivo}\n"),
+        cases: 0,
+        failures: 0,
+        errors: 0,
+    }
+}
+
 fn io_err(path: &Path, reason: impl std::fmt::Display) -> Error {
     Error::Io {
         path: path.display().to_string(),
@@ -447,6 +601,15 @@ fn count_junit(path: &Path) -> (usize, usize, usize) {
 /// as root attributes (the historical adapter semantics); parallel
 /// recomputes the merged counts from the cases.
 pub fn run_unittest(opts: &RunOptions) -> Result<RunOutcome, Error> {
+    // GATE-SIN-PYTHON-AJENO: the runner is chosen by what the project
+    // declares and what the tree contains, never by blind default. Every
+    // entry (`correr`, `afectados`, `reglas`, `rojo`) funnels through
+    // here, so this one guard covers them all: a non-Python tree skips
+    // with a motive instead of running an empty suite, spawning no
+    // `python3` and writing no JUnit.
+    if let Some(motivo) = motivo_omision(&opts.project_root) {
+        return Ok(omitido(&motivo));
+    }
     let workers = resolve_workers(&opts.workers, &opts.env);
     if workers <= 1 {
         return run_serial(opts);
