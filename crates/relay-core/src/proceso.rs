@@ -872,6 +872,30 @@ pub fn senal_dura(pid: i32) -> bool {
     }
 }
 
+/// Niceness of `pid` (unix `getpriority`). `None` when the pid is gone or
+/// unreadable, and always on Windows, where priority classes are not
+/// niceness values. The primitive exists so no test or caller spawns an
+/// inspection binary just to read a priority back.
+#[must_use]
+#[allow(unsafe_code)]
+pub fn prioridad(pid: u32) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        // SAFETY: PRIO_PROCESS on a caller-supplied pid is a plain read;
+        // the -1 error sentinel is told from a real -1 by errno.
+        let valor = unsafe { libc::getpriority(libc::PRIO_PROCESS, pid) };
+        if valor == -1 && std::io::Error::last_os_error().raw_os_error().is_some_and(|e| e != 0) {
+            return None;
+        }
+        Some(valor)
+    }
+    #[cfg(windows)]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 /// Replaces the current image with `programa args` (unix `exec`): the motor
 /// re-runs its fresh binary in place. Only returns when the replacement
 /// failed (unix) or is unsupported (elsewhere): the caller logs and exits,
