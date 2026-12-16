@@ -630,6 +630,19 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                         &relay_git::github::GhCli,
                         &mut *avisos,
                     ));
+                    // 3d. Retention (EVENTOS-RETENCION): read messages and
+                    // notices older than the term are deleted in batches,
+                    // without writing any event.
+                    if let Ok(r) =
+                        relay_log::retiro::retirar(&base, ahora as i64, relay_log::retiro::DIAS)
+                    {
+                        if r.mensajes + r.avisos > 0 {
+                            lineas.push(format!(
+                                "retiro: {} messages, {} notices deleted",
+                                r.mensajes, r.avisos
+                            ));
+                        }
+                    }
                     if !lineas.is_empty() {
                         use std::io::Write;
                         if let Ok(mut log) = std::fs::OpenOptions::new()
