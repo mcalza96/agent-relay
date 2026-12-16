@@ -52,6 +52,14 @@ fn codex_receipt_stops_nothing_and_says_why() {
 }
 
 #[test]
+fn grok_receipt_stops_nothing_and_says_why() {
+    let (_d, bin, log) = doble(0);
+    let r = detener_con("grok", &bin, "0190-sesion", "P-1");
+    assert!(r.unwrap_err().contains("no soporta interrumpir"));
+    assert!(!log.exists());
+}
+
+#[test]
 fn unknown_harness_is_not_guessed() {
     let (_d, bin, log) = doble(0);
     let r = detener_con("otro", &bin, "s", "P-1");
