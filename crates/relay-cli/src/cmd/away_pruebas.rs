@@ -374,7 +374,7 @@ fn fusion_feliz_escribe_el_reporte() {
 
 fn git(repo: &Path, args: &[&str]) {
     std::fs::create_dir_all(repo).expect("mkdir");
-    let salida = std::process::Command::new("git")
+    let salida = relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(repo)
         .args(args)
