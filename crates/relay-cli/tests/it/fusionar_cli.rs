@@ -375,7 +375,14 @@ fn a_red_shared_with_an_unmerged_base_waits_and_pushes_nothing() {
     let head = commit_file(&m.app, "c.txt", "c");
     m.cabezas(&[("2", &head)]);
     let (code, _, err) = m.correr(
-        &["--pr", "2", "--head", head.as_str(), "--base", adelante.as_str()],
+        &[
+            "--pr",
+            "2",
+            "--head",
+            head.as_str(),
+            "--base",
+            adelante.as_str(),
+        ],
         &[],
     );
     assert_eq!(code, 3, "{err}");
