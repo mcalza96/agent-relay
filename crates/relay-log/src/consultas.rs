@@ -908,6 +908,17 @@ fn texto_o_num(v: Option<&Value>) -> String {
 /// the frozen log line stays the authority for static launch fields,
 /// the table row owns live receipt state. Order: log order (duplicates
 /// kept), then table-only rows in table order.
+/// Every launch record under an inbox root: [`lanzamientos_todos`] over the
+/// root's own base, when it exists. The one root-based reader; callers no
+/// longer open the base themselves.
+#[must_use]
+pub fn launches_at(root: &Path) -> Vec<Value> {
+    lanzamientos_todos(
+        crate::connect_if_present(&crate::ruta_db(root)).as_ref(),
+        root,
+    )
+}
+
 #[must_use]
 pub fn lanzamientos_todos(base: Option<&Connection>, raiz: &Path) -> Vec<Value> {
     let tabla: BTreeMap<String, Value> = base

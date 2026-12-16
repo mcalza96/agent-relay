@@ -62,7 +62,7 @@ fn ticket_de(v: &Value) -> Option<String> {
 /// (those are the `previos` the relaunch superseded or kept). Fail-closed:
 /// a request with no such link has no ancestors.
 pub fn antecesores(root: &Path, id: &str) -> Vec<String> {
-    let registros = crate::proyeccion::recibos::leer_registro(root);
+    let registros = relay_log::launches_at(root);
     let mut orden: Vec<Value> = Vec::new();
     let mut posicion: BTreeMap<String, usize> = BTreeMap::new();
     for e in registros {

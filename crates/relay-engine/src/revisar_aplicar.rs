@@ -9,7 +9,6 @@
 
 use crate::avisos_real::buzon_de_rol;
 use crate::merge_auto::{merge_si_cumple, Auto, Resultado, Veredicto};
-use crate::proyeccion::recibos::leer_registro;
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::PedidoId;
 use relay_core::GitHub;
@@ -83,7 +82,7 @@ fn registrar_devuelto(root: &Path, id: &str, por: &str, revision: &Value) -> Res
 }
 
 pub fn revisar(r: &Revision) -> Result<Hecho, String> {
-    let entry = leer_registro(r.root)
+    let entry = relay_log::launches_at(r.root)
         .into_iter()
         .find(|e| texto(e, "id") == Some(r.id))
         .unwrap_or_else(|| json!({}));

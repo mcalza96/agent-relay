@@ -9,7 +9,6 @@ use crate::firma_nativa::{self, Juicio};
 use crate::firma_ops::{approve, candados_stamp};
 use crate::firmante::{sesion_registrada, Firmante};
 use crate::merge_auto::{merge_si_cumple, Auto, NoEncolado, Resultado, Veredicto};
-use crate::proyeccion::recibos::leer_registro;
 use crate::registro_preview::registrar_sin_preview;
 use relay_avisos::envio::{enviar, Envio};
 use relay_config::proyecto;
@@ -273,7 +272,7 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     }
     let ocupados = identidad(a.root, a.buzon)?;
     let firma = sesion_registrada(a.firmante, a.buzon)?;
-    let proyectos: BTreeSet<String> = leer_registro(a.root)
+    let proyectos: BTreeSet<String> = relay_log::launches_at(a.root)
         .iter()
         .filter_map(|e| e.get("project").and_then(Value::as_str))
         .filter(|p| !p.is_empty())

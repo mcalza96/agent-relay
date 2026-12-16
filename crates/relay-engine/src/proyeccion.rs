@@ -26,7 +26,6 @@ pub use armar::{
 };
 pub use diffs::{CacheDiffs, CliDiffs, Diffs};
 pub use lineas::{leer_lineas, LineaAbierta};
-pub use recibos::leer_registro;
 pub use rutas::{ruta_normal, ruta_relativa};
-pub use status::{celdas_de, estado_escrito, filas_status, tickets_de_status};
+pub use status::{estado_escrito, tickets_de_status};
 pub use tickets::linea_de;

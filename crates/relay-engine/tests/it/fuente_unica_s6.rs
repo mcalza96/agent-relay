@@ -212,13 +212,13 @@ fn launch_writes_receipt_and_session_row_no_files() {
     assert_eq!(sesiones[0]["harness"], json!("opencode"));
     assert_eq!(sesiones[0]["rol"], json!("dev"));
     // The launch-record readers answer the receipt row.
-    let registros = relay_engine::lanzador::cuota::registros(&root);
+    let registros = relay_log::launches_at(&root);
     assert_eq!(registros.len(), 1);
     assert_eq!(
         registros[0].get("session").and_then(Value::as_str),
         Some("ses_1")
     );
-    let leidos = relay_engine::proyeccion::recibos::leer_registro(&root);
+    let leidos = relay_log::launches_at(&root);
     assert_eq!(leidos.len(), 1);
     assert_eq!(leidos[0].get("id").and_then(Value::as_str), Some("P1"));
 }
@@ -237,13 +237,13 @@ fn log_readers_fall_back_to_frozen_files_without_a_base() {
     // No event base: the frozen-file fallback answers, so file-only
     // fixtures keep working.
     assert!(!relay_log::ruta_db(&root).is_file());
-    let registros = relay_engine::lanzador::cuota::registros(&root);
+    let registros = relay_log::launches_at(&root);
     assert_eq!(registros.len(), 1);
     assert_eq!(
         registros[0].get("session").and_then(Value::as_str),
         Some("s1")
     );
-    let leidos = relay_engine::proyeccion::recibos::leer_registro(&root);
+    let leidos = relay_log::launches_at(&root);
     assert_eq!(leidos.len(), 1);
     assert_eq!(leidos[0].get("id").and_then(Value::as_str), Some("P1"));
 }

@@ -2,7 +2,6 @@
 //! worktree, a base and a `dev/<id>` branch (or the retry's PR branch),
 //! in the main checkout of the application whose inbox is this one.
 
-use crate::proyeccion::recibos::leer_registro;
 use relay_core::ids::PedidoId;
 use relay_git::arbol::Git;
 use serde_json::Value;
@@ -95,7 +94,7 @@ fn texto<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 /// The single launch record of `id`, verified.
 pub fn entrada(root: &Path, id: &str, git: &dyn Git) -> Result<Value, String> {
     PedidoId::nuevo(id).map_err(|_| "id de pedido inválido".to_string())?;
-    let hallados: Vec<Value> = leer_registro(root)
+    let hallados: Vec<Value> = relay_log::launches_at(root)
         .into_iter()
         .filter(|e| texto(e, "id") == Some(id))
         .collect();

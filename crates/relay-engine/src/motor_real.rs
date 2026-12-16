@@ -550,7 +550,7 @@ impl Mundo for MundoReal<'_> {
     fn estado_fila(&self, entry: &Value) -> Option<String> {
         let ticket = texto(entry, "ticket")?;
         let gestion = texto(entry, "gestion").map_or_else(|| self.gestion(), PathBuf::from);
-        let filas: Vec<_> = crate::proyeccion::filas_status(&gestion)
+        let filas: Vec<_> = relay_core::status_table::board_rows(&gestion)
             .into_iter()
             .filter(|(_, id, _)| id == ticket)
             .collect();
@@ -1125,7 +1125,7 @@ impl PasoMotor<'_> {
             .filter(|(id, _, d)| alcance.is_none_or(|a| a.incluye(id, d)))
             .map(|(id, _, d)| (id, d))
             .collect();
-        let mut entradas = entradas_unicas(&crate::proyeccion::recibos::leer_registro(inbox));
+        let mut entradas = entradas_unicas(&relay_log::launches_at(inbox));
         for (id, d) in &recibos {
             let espera_resume = d.pointer("/espera/regla").and_then(Value::as_str)
                 == Some(crate::reacciones::RESUME);

@@ -51,7 +51,7 @@ impl<'a> EfectosMotor<'a> {
             filas: self
                 .memo
                 .filas
-                .get_or_init(|| crate::proyeccion::filas_status(self.gestion())),
+                .get_or_init(|| relay_core::status_table::board_rows(self.gestion())),
             recibos: self
                 .memo
                 .recibos
@@ -321,7 +321,7 @@ pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
         .collect();
     let mut seen = std::collections::BTreeSet::new();
     let mut rows = Vec::new();
-    for (_, ticket, celdas) in crate::proyeccion::filas_status(gestion) {
+    for (_, ticket, celdas) in relay_core::status_table::board_rows(gestion) {
         if !seen.insert(ticket.clone()) {
             continue;
         }
@@ -351,7 +351,7 @@ pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
 #[must_use]
 pub fn pm_del_ticket(raiz: &Path, ticket: &str) -> Option<String> {
     let gestion = raiz.parent().unwrap_or(raiz);
-    pm_de_filas(&crate::proyeccion::filas_status(gestion), ticket)
+    pm_de_filas(&relay_core::status_table::board_rows(gestion), ticket)
 }
 
 fn pm_de_filas(filas: &[(String, String, Vec<String>)], ticket: &str) -> Option<String> {

@@ -9,39 +9,7 @@ use std::path::{Path, PathBuf};
 
 use relay_core::names::{board_state_of, BOARD_STATES};
 
-/// Split a STATUS row on unescaped pipes (`auto_close._celdas`).
-pub fn celdas(linea: &str) -> Option<Vec<String>> {
-    let texto = linea.trim();
-    if !texto.starts_with('|') {
-        return None;
-    }
-    let mut partes = Vec::new();
-    let mut actual = String::new();
-    let mut chars = texto.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\\' && chars.peek() == Some(&'|') {
-            actual.push('|');
-            chars.next();
-        } else if c == '|' {
-            partes.push(actual.trim().to_string());
-            actual = String::new();
-        } else {
-            actual.push(c);
-        }
-    }
-    partes.push(actual.trim().to_string());
-    if partes.first().is_some_and(String::is_empty) {
-        partes.remove(0);
-    }
-    if partes.last().is_some_and(String::is_empty) {
-        partes.pop();
-    }
-    if partes.is_empty() {
-        None
-    } else {
-        Some(partes)
-    }
-}
+pub use relay_core::status_table::cells as celdas;
 
 /// Sorted `epic-*/<archivo>` under the gestion dir.
 pub fn tableros(gestion: &Path, archivo: &str) -> Vec<PathBuf> {

@@ -3,7 +3,6 @@
 //! writes `<id>.json` plus its `encolado` receipt. A retry supersedes the
 //! ticket's `.blocked` requests.
 
-use super::cuota::registros;
 use super::encolar_reglas::{congelado, linea_de, validar};
 use super::tick::qdir;
 use crate::cola_lanzar::{pedido_abierto, EntradaCola};
@@ -122,7 +121,7 @@ fn id_de(ruta: &Path, v: &Value) -> String {
 
 /// `pedido_abierto` over the gathered entries.
 pub fn abierto(root: &Path, ticket: &str, retry: bool, p: &dyn Puerto) -> Option<String> {
-    let log = registros(root);
+    let log = relay_log::launches_at(root);
     let ids: Vec<String> = log
         .iter()
         .filter_map(|e| s(e, "id").map(str::to_string))
@@ -389,7 +388,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         } else {
             Vec::new()
         };
-        let log = registros(&root);
+        let log = relay_log::launches_at(&root);
         if q.retry {
             // RETRY-CON-DEV-VIVO: sin descarte bajo un dev vivo. La misma
             // viveza que el motor usa para `sin-dev-vivo`

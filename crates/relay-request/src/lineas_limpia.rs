@@ -45,34 +45,6 @@ pub fn ticket_de_subject(subject: &str) -> Option<&str> {
         .map(|_| ticket)
 }
 
-/// Cells of a board row; `\|` stays inside its cell.
-fn celdas(linea: &str) -> Option<Vec<String>> {
-    let texto = linea.trim();
-    if !texto.starts_with('|') {
-        return None;
-    }
-    let mut cs = Vec::new();
-    let mut actual = String::new();
-    let mut previo = ' ';
-    for c in texto.chars() {
-        if c == '|' && previo != '\\' {
-            cs.push(actual.trim().to_string());
-            actual.clear();
-        } else {
-            actual.push(c);
-        }
-        previo = c;
-    }
-    cs.push(actual.trim().to_string());
-    if cs.first().is_some_and(String::is_empty) {
-        cs.remove(0);
-    }
-    if cs.last().is_some_and(String::is_empty) {
-        cs.pop();
-    }
-    Some(cs)
-}
-
 /// The final state (`dropped`/`closed`) a state cell opens with.
 fn estado_final(celda: &str) -> Option<&'static str> {
     let texto = celda.trim().trim_matches('*').trim();
@@ -108,7 +80,7 @@ pub fn estado_del_ticket(gestion: &Path, ticket: &str) -> Option<&'static str> {
             continue;
         };
         for linea in texto.split('\n') {
-            let Some(mut cs) = celdas(linea) else {
+            let Some(mut cs) = relay_core::status_table::cells(linea) else {
                 continue;
             };
             let propia = cs.first().is_some_and(|c| {
@@ -204,9 +176,5 @@ mod tests {
         assert_eq!(estado_final("dropped — dup"), Some("dropped"));
         assert_eq!(estado_final("closed-ish"), None);
         assert_eq!(estado_final("in progress"), None);
-        assert_eq!(
-            celdas("| a \\| b | c |"),
-            Some(vec!["a \\| b".into(), "c".into()])
-        );
     }
 }

@@ -218,7 +218,7 @@ fn vivos_cuenta_con(raiz: &Path, store: Option<&dyn ObservarSesion>) -> u64 {
     if vivos_db.is_empty() {
         return cuenta;
     }
-    let mut conocidos: BTreeSet<String> = crate::lanzador::cuota::registros(raiz)
+    let mut conocidos: BTreeSet<String> = relay_log::launches_at(raiz)
         .iter()
         .filter_map(|e| e.get("id").and_then(|v| v.as_str()).map(str::to_string))
         .collect();

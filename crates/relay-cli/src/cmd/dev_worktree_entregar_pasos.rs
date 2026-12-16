@@ -797,7 +797,7 @@ pub(crate) fn registrar_entrega(
         Retiro::Encolado { ruta_cola } => {
             // A dev claimed the order after the queue check: deliver from
             // its worktree instead of recording over a live attempt.
-            if relay_engine::proyeccion::recibos::leer_registro(root)
+            if relay_log::launches_at(root)
                 .iter()
                 .any(|e| texto(e, "id") == id)
             {
@@ -843,12 +843,7 @@ pub(crate) fn registrar_entrega(
         &git,
         Some(&relay_engine::recursos::puerto_real(root)),
     );
-    for prev in delivery::superseded(
-        root,
-        entry,
-        id,
-        &relay_engine::proyeccion::recibos::leer_registro(root),
-    ) {
+    for prev in delivery::superseded(root, entry, id, &relay_log::launches_at(root)) {
         let pid = texto(&prev, "id").to_string();
         let viva = relay_log::receipt_at(root, &pid)
             .and_then(|r| r.get("status").and_then(Value::as_str).map(str::to_string))

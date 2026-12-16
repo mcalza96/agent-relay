@@ -100,7 +100,7 @@ pub fn tablero_de(gestion: &Path) -> reunir::Tablero {
     let inbox = gestion.join("inbox");
     let filas = filas::filas(gestion, None, "STATUS.md");
     let crudos = relay_log::receipts_at(&inbox);
-    let lanzamientos = reunir::leer_lanzamientos(&inbox);
+    let lanzamientos = relay_log::launches_at(&inbox);
     let en_log: BTreeSet<String> = lanzamientos
         .iter()
         .filter_map(|e| e.get("id").and_then(|v| v.as_str()).map(str::to_string))
