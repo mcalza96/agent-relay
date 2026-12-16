@@ -92,6 +92,12 @@ pub fn entorno_git() -> std::process::Command {
     cmd
 }
 
+/// Heavy-slot hold marker: set for the children of a slot holder, so a heavy
+/// command under it (cargo test running cargo build) runs straight through
+/// instead of waiting for a second slot. The skill build sets it too: it
+/// never queues for a slot (SKILL-SIN-RANURA).
+pub const SLOT_HELD: &str = "RELAY_SLOT_HELD";
+
 /// Heavy-slot gate marker: the gate runner sets [`SLOT_GATE`] in the
 /// environment its phases inherit, so a heavy command shim
 /// (`relay recursos slot`) knows its caller is a gate and the slot queue

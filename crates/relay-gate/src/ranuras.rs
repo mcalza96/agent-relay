@@ -22,7 +22,7 @@ use std::time::Duration;
 
 /// Set for the child of a slot holder: a heavy command that starts another
 /// one (cargo test running cargo build) must not wait for a second slot.
-pub const HELD_ENV: &str = "RELAY_SLOT_HELD";
+pub const HELD_ENV: &str = relay_core::entorno::SLOT_HELD;
 
 /// Whether this process runs a gate's heavy command: the gate runner sets
 /// [`relay_core::entorno::SLOT_GATE`] for its phases, and the shim inherits
