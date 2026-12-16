@@ -345,3 +345,35 @@ fn a_plain_title_needs_no_parts() {
         assert!(!e.contains("## Partes"), "{e}");
     }
 }
+
+// LIVIANO-SIN-RANURA: the pedido lock is per pedido — the same pedido
+// twice refuses, another pedido proceeds, and the lock frees on drop.
+#[test]
+fn the_pedido_lock_is_per_pedido() {
+    use relay_engine::registro_pr::pedido_lock;
+    let root = tempfile::tempdir().unwrap();
+    let primero = pedido_lock(root.path(), "NR-HOMONIMOS-A1").unwrap();
+    let e = pedido_lock(root.path(), "NR-HOMONIMOS-A1").unwrap_err();
+    assert!(e.contains("already in course"), "{e}");
+    assert!(e.contains("NR-HOMONIMOS-A1"), "{e}");
+    // Another pedido locks its own file and proceeds in parallel.
+    let otro = pedido_lock(root.path(), "OTRO-1").unwrap();
+    drop(otro);
+    drop(primero);
+    // The lock dies with its holder: the next run takes it at once.
+    pedido_lock(root.path(), "NR-HOMONIMOS-A1").unwrap();
+}
+
+// LIVIANO-SIN-RANURA: a second `registrar-pr` of the same pedido exits
+// before any work, naming the pedido in course.
+#[test]
+fn a_second_registrar_of_the_same_pedido_exits_in_course() {
+    use relay_engine::registro_pr::pedido_lock;
+    let c = caso(None);
+    let _primero = pedido_lock(&c.root, "T-1").unwrap();
+    let mut gh = forja(&c.head);
+    let e = correr(&c, &c.head, false, &mut gh).unwrap_err();
+    assert!(e.contains("already in course"), "{e}");
+    assert!(e.contains("T-1"), "{e}");
+    assert!(gh.cerradas.is_empty(), "no work happened");
+}

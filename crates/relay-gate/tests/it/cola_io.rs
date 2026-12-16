@@ -441,3 +441,32 @@ fn a_merge_row_without_a_transitions_section_enqueues() {
     assert_eq!(cola_io::leer(dir.path()).unwrap().len(), 1);
     assert_eq!(hecha.fila.tipo, "merge");
 }
+
+#[test]
+fn claim_skips_a_retry_still_inside_its_backoff_wait() {
+    // GATE-FETCH-ESPERA: un reintento con `no_antes_de` futuro no se reclama;
+    // vencida la espera, la misma fila sale. Sin la espera, el claim pasaria
+    // de inmediato (asi falla en main: `is_none` sobre `Some`).
+    let dir = tempfile::tempdir().unwrap();
+    let hecha = cola_io::enqueue(dir.path(), merge_de_pr(Some("h0"), Some("h0")), "t").unwrap();
+    let mut filas = cola_io::leer(dir.path()).unwrap();
+    filas[0]
+        .resto
+        .insert("no_antes_de".into(), Value::from(9_000_000_000.0));
+    cola_io::escribir(dir.path(), &filas).unwrap();
+    assert!(cola_io::claim(dir.path(), 1, 0, false, 41)
+        .unwrap()
+        .is_none());
+    let mut filas = cola_io::leer(dir.path()).unwrap();
+    filas[0]
+        .resto
+        .insert("no_antes_de".into(), Value::from(1.0));
+    cola_io::escribir(dir.path(), &filas).unwrap();
+    assert_eq!(
+        cola_io::claim(dir.path(), 1, 0, false, 41)
+            .unwrap()
+            .unwrap()
+            .id,
+        hecha.fila.id
+    );
+}

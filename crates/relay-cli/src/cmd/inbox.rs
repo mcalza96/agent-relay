@@ -228,7 +228,7 @@ fn send(args: &Args, resolved: PathBuf) -> i32 {
 /// The native send wakes the addressee (`relay despertar <root> <to>`,
 /// detached); under the suite (`SCRUM_TEST_REPO`) nothing is launched.
 fn despertar(root: &str, to: &str) {
-    if std::env::var("SCRUM_TEST_REPO").is_ok_and(|v| !v.trim().is_empty()) {
+    if relay_core::entorno::en_suite() {
         return;
     }
     let Some(exe) = exe_real() else {
@@ -240,12 +240,7 @@ fn despertar(root: &str, to: &str) {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    let _ = cmd.spawn();
+    let _ = relay_core::proceso::soltar(&mut cmd);
 }
 
 /// `retract`: close what the sender opened by mistake (NO-ACK-NEEDED).

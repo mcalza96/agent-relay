@@ -69,6 +69,22 @@
       },
       "type": "object"
     },
+    "DevLimitsCfg": {
+      "additionalProperties": false,
+      "description": "`[dev_limits]`: bounds of every dev child of the project\n(DEV-RECURSOS-ACOTADOS). Absent, the launcher computes the thread cap\nfrom the machine (`relay_core::dev_limits::threads_for`); with\n`threads`, that value rules for every capped variable the project does\nnot pin itself in `[entorno_dev]`.",
+      "properties": {
+        "threads": {
+          "description": "Thread cap for every dev child; absent (or zero, which warns and\nfalls back) the launcher computes it from the machine.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "EntradaRegistro": {
       "additionalProperties": false,
       "description": "Un proyecto registrado: repo y gestión, nada más.",
@@ -378,6 +394,17 @@
             }
           ],
           "description": "`[compromiso]`: ladder terms of the commitments pass (COMPROMISO\nC3); absent changes nothing (defaults rule)."
+        },
+        "dev_limits": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DevLimitsCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[dev_limits]`: thread cap of every dev child; absent, the launcher\ncomputes it from the machine (DEV-RECURSOS-ACOTADOS)."
         },
         "entorno_dev": {
           "additionalProperties": {
@@ -769,6 +796,13 @@
             }
           ],
           "description": "Heavy commands that take a machine slot (`[resources.heavy]`,\nRESOURCES-SLOTS); absent changes nothing."
+        },
+        "seed_build_dirs": {
+          "description": "Seed new dev worktrees from a compiled main tree (TARGET-CLONADO):\n`false` opts the project out. Absent seeds whenever a compiled seed\nand copy-on-write exist, failing open otherwise.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "type": "object"

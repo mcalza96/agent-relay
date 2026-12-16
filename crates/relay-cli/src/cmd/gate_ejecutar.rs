@@ -19,7 +19,7 @@ use relay_gate::{
     evidencia::{self, FilaJuez},
 };
 use relay_git::arbol::{Git, GitCli};
-use relay_git::fusion::traer_main;
+use relay_git::fusion::{es_fallo_credenciales, traer_main, FETCH_SIN_CREDENCIALES};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -41,6 +41,26 @@ fn primera(texto: &str) -> String {
         .filter(|l| !l.is_empty())
         .unwrap_or("error")
         .to_string()
+}
+
+/// A fetch failure as a queue outcome (GATE-FETCH-ESPERA): a
+/// credentials/authentication failure is infrastructure with its motive
+/// on the first attempt (`interrumpido`, never retried); a transient
+/// failure goes back as `interrumpido` so the queue retries it with
+/// backoff. The classification lives in `relay-git`, never here.
+fn salida_fetch(detalle_crudo: &str) -> (String, String) {
+    let primero = primera(detalle_crudo);
+    if es_fallo_credenciales(detalle_crudo) {
+        (
+            "interrumpido".to_string(),
+            format!("{FETCH_SIN_CREDENCIALES}: {primero}"),
+        )
+    } else {
+        (
+            "interrumpido".to_string(),
+            format!("fetch transitorio, reintento con espera: {primero}"),
+        )
+    }
 }
 
 /// The two gates of the queue; production runs the native callees, tests
@@ -154,7 +174,7 @@ impl Puertas for Produccion {
             Some(base) => base,
             None => match traer_main(&GitCli, &project) {
                 Ok(sha) => sha.as_str().to_string(),
-                Err(e) => return ("error".to_string(), primera(&e.to_string())),
+                Err(e) => return salida_fetch(&e.to_string()),
             },
         };
         let mundo = MundoFusion {
@@ -189,11 +209,23 @@ impl Puertas for Produccion {
                 return ("interrumpido".to_string(), primera(&detalle));
             }
             Ok(relay_engine::merge_cadena::Fin::Conflicto(detalle)) => {
+                // CONFLICTO-DEVUELVE: a text conflict with main is a merge
+                // verdict too. Without it the order stayed `EnColaMerge`:
+                // no signature, no re-registration and no requeue moved it
+                // again (mcview #154/#156, 2026-12-16). Red returns it to
+                // the PM, who rebases with `reubicar` and registers anew.
+                let _ = veredicto_tipado(&root, pr, &head, false);
                 return ("error".to_string(), primera(&detalle));
             }
             Err(e) if e.contains("durante el gate") || e.contains(" retirada: ") => {
                 return ("reemplazado".to_string(), primera(&e));
             }
+            // Fetch failures from inside the chain classify like the base
+            // fetch above (GATE-FETCH-ESPERA); anything else keeps `error`.
+            Err(e) if e.contains("fetch") && es_fallo_credenciales(&e) => {
+                return salida_fetch(&e);
+            }
+            Err(e) if e.contains("fetch origin") => return salida_fetch(&e),
             Err(e) => return ("error".to_string(), primera(&e)),
         };
         // The cohort takes the verdict as an event; a legacy tree reports
@@ -941,8 +973,8 @@ pub(crate) fn ejecutar_una(
                 }
             }
             // Wake the queue first (PASO-ANTES-DE-AVISAR): the per-test
-            // notice pass below runs git per flaky test and can take many
-            // minutes; the next gate must not wait for it.
+            // notice pass below resolves git touches for the failing tests;
+            // the next gate must not wait for it.
             if let Some(relay) = relay {
                 relay_engine::merge_encolar::despertar_drenador(gestion, relay);
             }
@@ -963,7 +995,7 @@ pub(crate) fn ejecutar_una(
     };
     let salida = cerrar(gestion, &fila, &estado, &detalle, inicio_ts, relay, tool);
     // Wake the queue first (PASO-ANTES-DE-AVISAR): the per-test notice pass
-    // below runs git per flaky test and can take many minutes; the next gate
+    // below resolves git touches for the failing tests; the next gate
     // must not wait for it.
     if let Some(relay) = relay {
         relay_engine::merge_encolar::despertar_drenador(gestion, relay);

@@ -167,6 +167,8 @@ mod pendientes;
 mod pendientes_secciones;
 #[path = "cmd/pr_watch.rs"]
 mod pr_watch;
+#[path = "cmd/pulso.rs"]
+mod pulso;
 #[path = "cmd/pulso_vistas.rs"]
 mod pulso_vistas;
 #[path = "cmd/quien.rs"]
@@ -177,6 +179,8 @@ mod recursos;
 #[path = "cmd/request.rs"]
 mod request;
 mod salida;
+#[path = "cmd/scan.rs"]
+mod scan;
 #[path = "cmd/sesiones.rs"]
 mod sesiones;
 #[path = "cmd/skill_al_dia.rs"]
@@ -219,6 +223,9 @@ const EXENTOS_PUERTA: &[&str] = &[
     // LECTURA-ACOTADA: the guard calls `lectura decidir` before every dev
     // read; same fail-open local plumbing as `mapa racha` above.
     "lectura",
+    // ESCANEO-ACOTADO: the guard calls `scan decidir` before every dev
+    // shell command; same fail-open local plumbing.
+    "scan",
     "fusionar-registro",
     "verificar",
     "quien",
@@ -599,6 +606,7 @@ fn cli() -> Command {
         "mapa",
         "pendientes",
         "publicar",
+        "scan",
         "status",
         "trinquete",
         "update",
@@ -625,6 +633,7 @@ fn cli() -> Command {
             "mapa" => "exploration map query + read streak (native): consulta|racha",
             "pendientes" => "pending projection (native)",
             "publicar" => "dist alias (native)",
+            "scan" => "bounded-scan verdict (native): decidir",
             "status" => "board (native)",
             "trinquete" => "ratchet (native)",
             "update" => "dist alias (native)",
@@ -792,6 +801,8 @@ fn main() {
         "mapa" => tiempos::salir(mapa::run(&remaining(&matches, subcommand))),
         // LECTURA-ACOTADA: `lectura decidir` is native and fail-open.
         "lectura" => tiempos::salir(lectura::run(&remaining(&matches, subcommand))),
+        // ESCANEO-ACOTADO: `scan decidir` is native and fail-open.
+        "scan" => tiempos::salir(scan::run(&remaining(&matches, subcommand))),
         "metricas" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(metricas::run(&args));

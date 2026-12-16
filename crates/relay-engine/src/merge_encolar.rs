@@ -122,7 +122,6 @@ pub fn entorno_sin_identidad(relay: &Path) -> Vec<(String, String)> {
 /// detached. It claims what fits, launches the children and exits; no
 /// drainer stays waiting.
 pub fn despertar_drenador(gestion: &Path, relay: &Path) {
-    use std::os::unix::process::CommandExt;
     let ses = gestion.join(".sesiones");
     let _ = std::fs::create_dir_all(&ses);
     let log = std::fs::OpenOptions::new()
@@ -135,8 +134,7 @@ pub fn despertar_drenador(gestion: &Path, relay: &Path) {
         .arg(gestion)
         .env_clear()
         .envs(entorno_sin_identidad(relay))
-        .stdin(std::process::Stdio::null())
-        .process_group(0);
+        .stdin(std::process::Stdio::null());
     if let Ok(log) = log {
         if let Ok(otro) = log.try_clone() {
             cmd.stdout(otro);
@@ -155,15 +153,16 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         candados_ok: candados.as_deref(),
         ..*p
     };
-    // Lock rule (rule 4): a head that changes gate-defining keys against
-    // origin/main needs the same `candados-ok` seal over this head, or the
+    // Lock rule (rule 4): a head that changes gate-defining keys (against
+    // its merge base with origin/main: main's own advance is not the PR's)
+    // needs the same `candados-ok` seal over this head, or the
     // merge refuses here naming the keys — a PR never loosens its own gate
     // unsigned. Without a known main the worker decides, as in precheck.
     let candado_gate = match p.git.correr(
         p.project,
         &["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
     ) {
-        Ok(main) => relay_gate::delivery::rechazo_candado_gate(
+        Ok(main) => relay_gate::delivery::rechazo_candado_pr(
             p.git,
             p.project,
             main.trim(),
@@ -277,9 +276,9 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
     let salida =
         relay_gate::cola_io::enqueue(p.gestion, nuevo, &ahora).map_err(|x| x.to_string())?;
     if let Some(pid) = salida.dueno_reemplazado.filter(|p| *p > 0) {
-        let pid = nix::unistd::Pid::from_raw(pid as i32);
-        let _ = nix::sys::signal::killpg(pid, nix::sys::signal::Signal::SIGKILL);
-        let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
+        if let Ok(pid) = i32::try_from(pid) {
+            relay_core::proceso::terminar_arbol(pid);
+        }
     }
     despertar_drenador(p.gestion, e.relay);
     Ok(Salida::Encolado(salida.fila.id))

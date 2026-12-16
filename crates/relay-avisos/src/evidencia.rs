@@ -38,6 +38,10 @@ pub trait Sesiones {
 pub struct Tienda {
     db: PathBuf,
     observador: Opencode,
+    /// One read-only connection per store, opened on first use: a pass asks
+    /// turn, commits and jobs of every registered dev, and a fresh
+    /// connection per question re-parses the store schema each time.
+    conexion: std::cell::OnceCell<Option<Connection>>,
 }
 
 impl Tienda {
@@ -46,7 +50,11 @@ impl Tienda {
     pub fn del_entorno(entorno: &dyn relay_core::entorno::Entorno) -> Option<Self> {
         Opencode::del_entorno(entorno).map(|observador| {
             let db = observador.ruta().to_path_buf();
-            Self { db, observador }
+            Self {
+                db,
+                observador,
+                conexion: std::cell::OnceCell::new(),
+            }
         })
     }
 
@@ -56,13 +64,19 @@ impl Tienda {
         Self {
             observador: Opencode::en(db.clone()),
             db,
+            conexion: std::cell::OnceCell::new(),
         }
     }
 
-    fn abrir(&self) -> Option<Connection> {
-        let base = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-        let _ = base.busy_timeout(std::time::Duration::from_secs(5));
-        Some(base)
+    fn abrir(&self) -> Option<&Connection> {
+        self.conexion
+            .get_or_init(|| {
+                let base =
+                    Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+                let _ = base.busy_timeout(std::time::Duration::from_secs(5));
+                Some(base)
+            })
+            .as_ref()
     }
 }
 
@@ -89,10 +103,7 @@ impl Sesiones for Tienda {
                 |f| Ok(texto_fila(f, 0)),
             )
             .unwrap_or_default();
-        let shell: Vec<String> = comandos(&base, sesion)
-            .into_iter()
-            .map(|(c, _)| c)
-            .collect();
+        let shell: Vec<String> = comandos(base, sesion).into_iter().map(|(c, _)| c).collect();
         let mut stamp: Option<i64> = None;
         for columna in ["time_updated", "time_created"] {
             stamp = base
@@ -119,7 +130,7 @@ impl Sesiones for Tienda {
             return Vec::new();
         };
         let mut shas = Vec::new();
-        for (cmd, salida) in comandos(&base, sesion) {
+        for (cmd, salida) in comandos(base, sesion) {
             if es_commit(&cmd) {
                 shas.extend(shas_de(&salida));
             }

@@ -127,3 +127,76 @@ fn a_released_dev_that_ends_is_reaped_not_left_a_zombie() {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+/// DEV-SIN-CREDENCIALES: the child starts clean. It sees only the given
+/// env: a launcher variable (`CARGO_MANIFEST_DIR`, always set under cargo)
+/// never leaks in, so neither does any launcher credential.
+#[test]
+fn the_child_inherits_only_the_given_env() {
+    let d = tempfile::tempdir().unwrap();
+    let out = d.path().join("dev.out");
+    let script = r#"echo "{\"sessionID\":\"ses_aislado\"}"; env; sleep 2"#;
+    let env = [("RELAY_AISLAMIENTO_X".to_string(), "solo-este".to_string())];
+    let (sid, _) = arrancar(
+        &sh(script),
+        "p",
+        d.path(),
+        &out,
+        &env,
+        &sesion_de_linea,
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    assert_eq!(sid, "ses_aislado");
+    let mut visto = String::new();
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        visto = std::fs::read_to_string(&out).unwrap_or_default();
+        if visto.contains("RELAY_AISLAMIENTO_X=solo-este") {
+            break;
+        }
+    }
+    assert!(visto.contains("RELAY_AISLAMIENTO_X=solo-este"), "{visto}");
+    assert!(
+        !visto.contains("CARGO_MANIFEST_DIR"),
+        "the child starts clean: {visto}"
+    );
+    assert!(!visto.contains("GH_TOKEN"), "no launcher credential leaks");
+}
+/// The launched dev runs at niceness 10 and its children inherit it
+/// (DEV-RECURSOS-ACOTADOS), read back through the process owner.
+#[test]
+#[cfg(unix)]
+fn the_launched_dev_starts_at_niceness_ten_and_children_inherit() {
+    use std::process::Command;
+    let d = tempfile::tempdir().unwrap();
+    let out = d.path().join("dev.out");
+    let (_, pid) = arrancar(
+        &sh(r#"echo "{\"sessionID\":\"ses_$1\"}"; sleep 30"#),
+        "n1",
+        d.path(),
+        &out,
+        &[],
+        &sesion_de_linea,
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    // Every live child of the dev: a later fork reads the same niceness.
+    let tabla = relay_core::proceso::listar().expect("snapshot runs");
+    let propio = relay_core::proceso::prioridad(pid);
+    let hijos: Vec<i32> = tabla
+        .iter()
+        .filter(|p| p.ppid == pid)
+        .map(|p| relay_core::proceso::prioridad(p.pid).unwrap_or(-99))
+        .collect();
+    let _ = Command::new("kill").arg(pid.to_string()).status();
+    assert_eq!(
+        propio,
+        Some(10),
+        "the dev harness process runs at niceness 10"
+    );
+    assert!(
+        hijos.iter().all(|nice| *nice == 10),
+        "every later fork inherits niceness 10: {tabla:?}"
+    );
+}

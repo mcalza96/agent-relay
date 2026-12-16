@@ -344,93 +344,9 @@ fn no_create_dir_all_sobre_sesiones_fuera_de_la_primitiva() {
 #[test]
 fn no_os_process_api_outside_proceso() {
     const OWNER: &str = "relay-core/src/proceso.rs";
-    /// (file, why P2 still owns it).
-    const EXCEPTIONS: &[(&str, &str)] = &[
-        // Detached spawns: move to `proceso::detach`/`soltar` in P2.
-        (
-            "relay-cli/src/cmd/gate_paso.rs",
-            "RUTA-NO-ES-BUZON in flight, untouchable in P1; spawn moves to detach in P2",
-        ),
-        (
-            "relay-cli/src/cmd/inbox.rs",
-            "RUTA-NO-ES-BUZON in flight, untouchable in P1; spawn moves to detach in P2",
-        ),
-        (
-            "relay-cli/src/cmd/motor.rs",
-            "RUTA-NO-ES-BUZON in flight, untouchable in P1; spawn moves to detach in P2",
-        ),
-        (
-            "relay-engine/src/avisos_real.rs",
-            "process_group spawn; moves to detach/soltar in P2",
-        ),
-        (
-            "relay-engine/src/consumidor.rs",
-            "process_group spawn; moves to detach/soltar in P2",
-        ),
-        (
-            "relay-engine/src/lanzador/real.rs",
-            "process_group spawn; moves to detach/soltar in P2",
-        ),
-        (
-            "relay-engine/src/merge_encolar.rs",
-            "process_group spawn plus killpg/SIGKILL; moves to detach/soltar/terminar_arbol in P2",
-        ),
-        (
-            "relay-gate/src/runner.rs",
-            "setsid/pre_exec spawn plus SIGKILL; moves to detach/soltar/terminar_arbol in P2",
-        ),
-        (
-            "relay-harness/src/arrancar.rs",
-            "process_group spawn; moves to detach/soltar in P2",
-        ),
-        // Raw signals and liveness probes: move to the owner in P2.
-        (
-            "relay-avisos/src/limpieza.rs",
-            "raw SIGTERM kill; moves to senal_suave/terminar_arbol in P2",
-        ),
-        (
-            "relay-engine/src/daemon.rs",
-            "raw signal kill; moves to the owner in P2",
-        ),
-        (
-            "relay-engine/src/lanzador/consumo.rs",
-            "raw SIGTERM kill; moves to senal_suave in P2",
-        ),
-        (
-            "relay-engine/src/lanzador/cupo_maquina.rs",
-            "kill(pid, None) liveness probe; moves to viva in P2",
-        ),
-        (
-            "relay-engine/src/recursos.rs",
-            "kill(pid, None) liveness probe; moves to viva in P2",
-        ),
-        (
-            "relay-engine/src/supervisor.rs",
-            "raw killpg; moves to terminar_arbol in P2",
-        ),
-        (
-            "relay-gate/src/cola_io.rs",
-            "raw SIGTERM kill; moves to senal_suave in P2",
-        ),
-        // Non-signal `nix::` (`nix` stays proceso-only): P2 moves these off `nix`.
-        (
-            "relay-avisos/src/disco.rs",
-            "statvfs via nix; P2 moves it to a portable owner",
-        ),
-        // `parent_id`/`getrusage` under the frozen cmd tree: P2, after RUTA-NO-ES-BUZON lands.
-        (
-            "relay-cli/src/cmd/costo_fondo.rs",
-            "RUTA-NO-ES-BUZON in flight, untouchable in P1; parent_id moves to the owner in P2",
-        ),
-        (
-            "relay-cli/src/cmd/panel_live.rs",
-            "RUTA-NO-ES-BUZON in flight, untouchable in P1; getrusage moves off nix in P2",
-        ),
-        (
-            "relay-cli/src/cmd/skill_al_dia/sincronizar.rs",
-            "RUTA-NO-ES-BUZON in flight, untouchable in P1; parent_id/getrusage move out in P2",
-        ),
-    ];
+    /// (file, why P2 still owns it). Empty since P2 migrated every file: the
+    /// list only shrinks, never grows back.
+    const EXCEPTIONS: &[(&str, &str)] = &[];
     const PATTERNS: &[&str] = &[
         "nix::",
         "libc::kill",
@@ -716,6 +632,74 @@ fn no_raw_file_lock_outside_fs() {
     assert!(
         violations.is_empty(),
         "take file locks only through relay_core::fs:\n{}",
+        violations.join("\n")
+    );
+}
+
+/// WIN-SERVICIO: process inspection goes through the owner
+/// (`relay_core::proceso::listar` over `sysinfo`), and service
+/// installation through `instalacion::install_service`. Production lines
+/// naming the inspection binaries `"ps"`/`"lsof"`/`"pgrep"` fail
+/// everywhere — the owner included, it reads `sysinfo` now — and
+/// `"launchctl"` lives only in the unix implementation inside
+/// `relay-engine/src/instalacion.rs`. No exceptions: the list starts
+/// empty and only shrinks (it cannot grow back). Production lines only:
+/// `#[cfg(test)]` to end of file is out of scope, like the locks above.
+#[test]
+fn no_ps_lsof_pgrep_anywhere_and_launchctl_only_in_instalacion_unix() {
+    const SERVICE_OWNER: &str = "relay-engine/src/instalacion.rs";
+    const BANNED: &[&str] = &["\"ps\"", "\"lsof\"", "\"pgrep\""];
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut violations: Vec<String> = vec![];
+    let mut owner_hits = 0usize;
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !rel.starts_with("relay-") || !rel.contains("/src/") {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        for (i, line) in text.lines().enumerate() {
+            if line.contains("#[cfg(test)]") {
+                break;
+            }
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            for pattern in BANNED {
+                if line.contains(pattern) {
+                    violations.push(format!(
+                        "{rel}:{}: `{pattern}` outside proceso (use relay_core::proceso::listar)",
+                        i + 1
+                    ));
+                }
+            }
+            if line.contains("\"launchctl\"") {
+                if rel == SERVICE_OWNER {
+                    owner_hits += 1;
+                } else {
+                    violations.push(format!(
+                        "{rel}:{}: `\"launchctl\"` outside instalacion::install_service (unix)",
+                        i + 1
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        owner_hits > 0,
+        "instalacion unix impl names no launchctl (stale?)"
+    );
+    assert!(
+        violations.is_empty(),
+        "inspect processes only through relay_core::proceso::listar:\n{}",
         violations.join("\n")
     );
 }

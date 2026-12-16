@@ -282,6 +282,11 @@ fn a_system_bloqueo_opens_nothing_and_reminds_nobody() {
         tecnica.0.borrow().is_empty(),
         "woke anyone over a system bloqueo"
     );
+    // ...and it closes: no event can ever fulfil it (M-8237 stayed open a week).
+    assert!(
+        !relay_log::compromiso::abierto(&base, "PM-x", "M-7").expect("abierto"),
+        "a system row without an object stayed open"
+    );
 }
 
 /// A ticket reader whose answer the test sets.
@@ -1039,4 +1044,40 @@ fn a_waiting_ticket_closes_every_commitment_but_the_dependency_fact() {
         1,
         "the dependency fact row must stay"
     );
+}
+
+/// An ended row (deferred, closed, dropped) leaves nothing owed on its
+/// ticket by anyone: a question and a dependency wait on it close too, not
+/// only the board's own row (12-16: a deferred seed kept PM-rust's
+/// `espera-dep` open for days; a closed ticket kept a question to the PO).
+#[test]
+fn an_ended_board_row_closes_every_commitment_on_its_ticket() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let board = Tablero(std::cell::RefCell::new(vec![
+        board_row("T-1", Some("PM-x"), "deferred"),
+        board_row("T-2", Some("PM-x"), "closed"),
+        board_row("T-3", Some("PM-x"), "pending"),
+    ]));
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    for (para, id, de, objeto) in [
+        ("PM-x", "espera-dep:T-1", "claude", "ticket:T-1"),
+        ("claude", "M-1", "PM-x", "ticket:T-2"),
+        ("claude", "M-3", "PM-x", "ticket:T-3"),
+    ] {
+        relay_log::compromiso::abrir(&base, para, id, de, ABIERTA, Some(objeto)).expect("open");
+    }
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    pasar(&base, inbox, t0 + 60, &board, &|_: &str| false).expect("pass");
+
+    assert_eq!(
+        cierre_de(&base, "PM-x", "ticket:T-1").as_deref(),
+        Some("deferred")
+    );
+    assert_eq!(
+        cierre_de(&base, "claude", "ticket:T-2").as_deref(),
+        Some("closed")
+    );
+    // A live row keeps the question on it open.
+    assert!(relay_log::compromiso::abierto(&base, "claude", "M-3").expect("abierto"));
 }

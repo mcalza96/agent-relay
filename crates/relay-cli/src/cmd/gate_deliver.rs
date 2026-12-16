@@ -166,7 +166,7 @@ pub fn tree_run(args: &[String]) -> i32 {
         failures_max: config.topes.pt_fallos_max,
         clean_junit: false,
     };
-    match relay_gate::tree::run(&setup, &GitCli) {
+    match relay_gate::tree::run(&setup, &GitCli, true) {
         Ok(ran) => {
             let body = serde_json::json!({
                 "code": ran.run.code,

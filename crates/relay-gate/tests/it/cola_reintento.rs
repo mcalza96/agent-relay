@@ -115,6 +115,27 @@ fn an_interrupted_row_is_retried_once_as_a_new_row() {
 }
 
 #[test]
+fn a_pr_mergeada_row_is_not_retried() {
+    // GATE-CANCELA-MERGEADA: the gate aborted because its PR is gone;
+    // an interrupted row carrying that motive gets no retry row.
+    let d = tempfile::tempdir().unwrap();
+    let id = merge(d.path(), 9, "abc");
+    cambiar(d.path(), &id, |p| {
+        p.estado = "interrumpido".into();
+        p.resto.insert(
+            "detalle".into(),
+            "pr-mergeada: PR #9 ya no está abierta".into(),
+        );
+        p.resto.insert("gate_base".into(), "m1".into());
+    });
+    let original = fila(d.path(), &id);
+    assert!(reintentar(d.path(), &original, 9.0, "t9")
+        .unwrap()
+        .is_none());
+    assert_eq!(cola_io::leer(d.path()).unwrap().len(), 1);
+}
+
+#[test]
 fn no_results_is_read_from_motive_detail_or_cause() {
     assert!(sin_resultados(None, "sin resultados: junit vacío"));
     assert!(!sin_resultados(None, "rojo con 3 fallos"));
@@ -224,4 +245,70 @@ fn a_spent_retry_key_still_harvests_the_registered_ok() {
             .unwrap()
             .is_none());
     }
+}
+
+#[test]
+fn a_credentials_fetch_failure_is_infrastructure_and_never_retried() {
+    // GATE-FETCH-ESPERA: `could not read Username` en stderr -> un solo
+    // intento, motivo `fetch-sin-credenciales`, sin veredicto ni reintento.
+    let d = tempfile::tempdir().unwrap();
+    let id = merge(d.path(), 7, "abc");
+    cambiar(d.path(), &id, |p| {
+        p.estado = "interrumpido".into();
+        p.resto.insert(
+            "detalle".into(),
+            "fetch-sin-credenciales: git fetch origin main: fatal: could not read Username \
+             for 'https://github.com': terminal prompts disabled"
+                .into(),
+        );
+        p.resto.insert("gate_base".into(), "m1".into());
+    });
+    let original = fila(d.path(), &id);
+    assert!(reintentar(d.path(), &original, 9.0, "t9")
+        .unwrap()
+        .is_none());
+    assert_eq!(cola_io::leer(d.path()).unwrap().len(), 1);
+}
+
+#[test]
+fn a_transient_retry_waits_longer_with_every_failure() {
+    // GATE-FETCH-ESPERA: el reintento que si procede espera con backoff
+    // creciente entre intentos, en vez de encadenarlos sin pausa.
+    fn interrumpida_transitoria(g: &Path, reintentos: u64) -> relay_gate::cola::Entrada {
+        let id = merge(g, 7, "abc");
+        cambiar(g, &id, |p| {
+            p.estado = "interrumpido".into();
+            p.reintentos = reintentos;
+            p.resto.insert(
+                "detalle".into(),
+                "fetch transitorio, reintento con espera: git fetch origin main: \
+                 fatal: unable to connect: Connection reset by peer"
+                    .into(),
+            );
+            p.resto.insert("gate_base".into(), "m1".into());
+        });
+        fila(g, &id)
+    }
+    let d0 = tempfile::tempdir().unwrap();
+    let d2 = tempfile::tempdir().unwrap();
+    let f0 = interrumpida_transitoria(d0.path(), 0);
+    let f2 = interrumpida_transitoria(d2.path(), 2);
+    let n0 = reintentar(d0.path(), &f0, 100.0, "t").unwrap().unwrap();
+    let n2 = reintentar(d2.path(), &f2, 100.0, "t").unwrap().unwrap();
+    let gap = |n: &relay_gate::cola::Entrada| {
+        n.resto
+            .get("no_antes_de")
+            .and_then(Value::as_f64)
+            .map(|t| t - 100.0)
+    };
+    let g0 = gap(&n0);
+    let g2 = gap(&n2);
+    assert!(
+        g0.is_some_and(|g| g > 0.0),
+        "el primer reintento espera: {g0:?}"
+    );
+    assert!(
+        g2.is_some_and(|g| g > g0.unwrap_or(0.0)),
+        "el tercer intento espera mas que el primero: {g0:?} vs {g2:?}"
+    );
 }

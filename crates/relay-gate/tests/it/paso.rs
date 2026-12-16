@@ -338,3 +338,54 @@ fn rescue_leaves_a_signature_retry_failing_again_in_wait_instead_of_requeueing()
     );
     assert_eq!(hechos, vec![(tomada.id.clone(), "espera".to_string())]);
 }
+
+// ---------------------------------------------------------------------------
+// VIGIA-SIN-FALSO-CAIDO: a queued delivery whose receipt is already final
+// leaves before taking a slot — no child, no phases, no log — with the
+// reason on the row. A second row behind it still runs.
+#[test]
+fn a_row_with_a_final_receipt_leaves_before_the_slot_with_no_phases() {
+    let dir = tempfile::tempdir().unwrap();
+    let gestion = dir.path();
+    let inbox = gestion.join("inbox");
+    std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
+    // `receipt_at` reads the live file when no event base exists yet.
+    std::fs::write(
+        inbox.join(".lanzar").join("P-9.delivery"),
+        r#"{"id":"P-9","status":"closed"}"#,
+    )
+    .unwrap();
+    let mut cerrado = nuevo("aaa", "entrega", "T-9");
+    cerrado.extra.insert(
+        "root".into(),
+        Value::from(inbox.to_string_lossy().into_owned()),
+    );
+    cerrado
+        .extra
+        .insert("request_id".into(), Value::from("P-9"));
+    cola_io::enqueue(gestion, cerrado, "t").unwrap();
+    cola_io::enqueue(gestion, nuevo("bbb", "entrega", "T-1"), "t").unwrap();
+    let mut falso = Falso {
+        lanzados: Vec::new(),
+        falla_en: None,
+    };
+    let hecho = paso::paso(gestion, cupo(2, 0), &mut falso, 1).unwrap();
+    // The second row still ran; the closed one never started a child.
+    assert_eq!(falso.lanzados.len(), 1);
+    assert_eq!(hecho.lanzados.len(), 1);
+    assert_eq!(hecho.fallidos.len(), 1);
+    let (id, motivo) = &hecho.fallidos[0];
+    assert!(motivo.contains("closed"), "{motivo}");
+    assert!(motivo.contains("sin correr fases"), "{motivo}");
+    let filas = cola_io::leer(gestion).unwrap();
+    let fila = filas.iter().find(|p| &p.id == id).unwrap();
+    assert_eq!(fila.estado, "error");
+    assert_eq!(
+        fila.resto.get("detalle").and_then(Value::as_str),
+        Some(motivo.as_str())
+    );
+    // No child ever started for the refused row: its log stays empty.
+    assert!(!gestion.join(".sesiones").join("gate-logs").exists());
+    // And the refusal is terminal: the row never goes back to the queue.
+    assert!(filas.iter().all(|p| p.estado != "encolado" || p.id != *id));
+}

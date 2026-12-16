@@ -115,6 +115,25 @@ pub fn rechazo_candado_gate(
     ))
 }
 
+/// [`rechazo_candado_gate`] over what the PR itself changes: its merge base
+/// with `main` against `head`. A PR behind main carries main's older gate
+/// config without changing it; comparing `head` with `main` would charge it
+/// main's own advance (CANDADO-GATE-SOLO-PR). Without a merge base it falls
+/// back to `main`, the stricter reading.
+pub fn rechazo_candado_pr(
+    git: &dyn relay_git::arbol::Git,
+    project: &Path,
+    main: &str,
+    head: &str,
+    candados_ok: Option<&str>,
+) -> Result<Option<String>, Error> {
+    let base = git
+        .correr(project, &["merge-base", main, head])
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| main.to_string());
+    rechazo_candado_gate(git, project, &base, head, candados_ok)
+}
+
 /// Motive of a run without results (JUnit missing, invalid or empty).
 pub const NO_RESULTS: &str =
     "gate incremental sin resultados: JUnit declarado ausente, inválido o vacío";
@@ -142,6 +161,63 @@ pub fn bare_gate_var(command: &str) -> Option<&'static str> {
 /// Motive of a green delivery whose selection ran no test: the full suite
 /// decides at merge.
 pub const EMPTY_SELECTION: &str = "seleccion-vacia";
+
+/// Motive of a full run aborted because its PR was merged or closed
+/// mid-run (GATE-CANCELA-MERGEADA): infrastructure, never a verdict, and
+/// the queue does not retry it (`cola_reintento` reads this motive).
+pub const PR_MERGEADA: &str = "pr-mergeada";
+
+/// Detail of a run aborted at a phase boundary because PR `pr` is no
+/// longer open: names the PR, like every other gate refusal.
+#[must_use]
+pub fn motivo_pr_mergeada(pr: u64) -> String {
+    format!(
+        "{PR_MERGEADA}: PR #{pr} ya no está abierta (mergeada o cerrada fuera de la cola): \
+         gate cancelado sin veredicto"
+    )
+}
+
+/// Whether a delivery phase invokes the Python runner (GATE-SIN-PYTHON-AJENO).
+/// The gate's own `relay gate python-unittest` wrapper, never a bare
+/// `python3`/`pytest` a project declares as its own test command (that one
+/// is evidence the project is Python and must run).
+#[must_use]
+pub fn fase_es_python_runner(fase: &str) -> bool {
+    fase.contains("python-unittest")
+}
+
+/// Why the Python selection must not run over the judged tree, if anything:
+/// `None` when the tree is Python (marks in `rev` or a declared Python test
+/// command in the judged config), else the skip motive naming the entry
+/// check. Marks come from the judged tree via `git show`, never from the
+/// checkout: a PR that drops the Python marks is judged by the tree it
+/// leaves, and the declared commands come from the judged config for the
+/// same reason.
+fn motivo_omitido_arbol(
+    git: &dyn relay_git::arbol::Git,
+    project: &Path,
+    rev: &str,
+    declarados: &[String],
+) -> Option<String> {
+    if crate::python_runner::comando_declara_python(declarados) {
+        return None;
+    }
+    let mut visto: Option<(&str, &str)> = None;
+    for lenguaje in crate::python_runner::LENGUAJES {
+        for marca in lenguaje.marcas {
+            let ruta = format!("{rev}:{marca}");
+            if git.correr(project, &["show", &ruta]).is_ok() {
+                if lenguaje.nombre == "python" {
+                    return None;
+                }
+                if visto.is_none() {
+                    visto = Some((lenguaje.nombre, marca));
+                }
+            }
+        }
+    }
+    Some(crate::python_runner::motivo_desde(visto))
+}
 
 /// Outcome of the delivery gate, as the queue worker reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,6 +286,10 @@ pub struct PhasesRun {
     /// The last phase was ended by a signal, not by its own exit: only
     /// then is a run without results infrastructure and worth a retry.
     pub signaled: bool,
+    /// The run was aborted before a phase because its PR is no longer
+    /// open (GATE-CANCELA-MERGEADA): the detail names the PR. Neither a
+    /// verdict nor infrastructure worth a retry.
+    pub cancelled: Option<String>,
     /// Seconds per phase, keyed by the phase cut to 80 characters.
     pub timings: Vec<(String, f64)>,
 }
@@ -247,28 +327,42 @@ fn reuses_ancestor_slot(env: &BTreeMap<String, String>, extra: &BTreeMap<String,
     if !ambient_slot_held() {
         return false;
     }
-    let Some(home) = slot_home(env, extra) else {
+    let Some(maquina) = slot_machine_dir(env, extra) else {
         return false;
     };
-    crate::ranuras::hay_titular(&crate::ranuras::dir_ranuras(&home))
+    crate::ranuras::hay_titular(&crate::ranuras::dir_ranuras(&maquina))
 }
 
-/// Home the slot budget is read from: the `HOME` the phases inherit (so the
-/// held slot and the shims under the phases resolve the same slot dir),
-/// else the process home.
-fn slot_home(env: &BTreeMap<String, String>, extra: &BTreeMap<String, String>) -> Option<PathBuf> {
-    extra
-        .get("HOME")
-        .map(PathBuf::from)
-        .filter(|p| !p.as_os_str().is_empty())
-        .or_else(|| env.get("HOME").map(PathBuf::from))
-        .filter(|p| !p.as_os_str().is_empty())
-        .or_else(relay_core::entorno::casa)
+/// Machine registry dir the slot budget is read from, resolved the way
+/// [`relay_core::entorno::agent_relay_dir`] resolves it but over the
+/// environment the phases inherit, so the held slot and the shims under
+/// the phases name the same slot dir: per map (`extra` first, then `env`),
+/// `AGENT_RELAY_DIR` when non-blank, else `HOME/.agent-relay`; else the
+/// process registry dir. Reading only `HOME` ignored `AGENT_RELAY_DIR`, so
+/// a test suite on a scratch registry took the real machine slot
+/// (TESTS-SIN-CASA-REAL).
+fn slot_machine_dir(
+    env: &BTreeMap<String, String>,
+    extra: &BTreeMap<String, String>,
+) -> Option<PathBuf> {
+    let de = |mapa: &BTreeMap<String, String>| {
+        mapa.get("AGENT_RELAY_DIR")
+            .filter(|d| !d.trim().is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                mapa.get("HOME")
+                    .filter(|h| !h.is_empty())
+                    .map(|h| PathBuf::from(h).join(".agent-relay"))
+            })
+    };
+    de(extra)
+        .or_else(|| de(env))
+        .or_else(relay_core::entorno::agent_relay_dir)
 }
 
 /// Take one heavy slot as a gate waiter and hold it for the whole run.
 /// `None` when there is nothing to hold for (the run reuses an ancestor's
-/// hold, no home to read the budget from) or the take itself fails. A wait
+/// hold, no registry dir to read the budget from) or the take itself fails. A wait
 /// longer than one probe is recorded in `output` with the same marker the
 /// shims print, so the gate log shows the wait once, before phase 1, and
 /// the slot accounting keeps counting it.
@@ -280,9 +374,9 @@ fn hold_gate_slot(
     if reuses_ancestor_slot(env, extra) {
         return None;
     }
-    let home = slot_home(env, extra)?;
-    let dir = crate::ranuras::dir_ranuras(&home);
-    let limit = crate::ranuras::limite_maquina(&home);
+    let maquina = slot_machine_dir(env, extra)?;
+    let dir = crate::ranuras::dir_ranuras(&maquina);
+    let limit = crate::ranuras::limite_maquina(&maquina);
     let start = std::time::Instant::now();
     let mut waited = false;
     let mut announce = |_: usize| {
@@ -318,14 +412,19 @@ fn hold_gate_slot(
 ///
 /// Every phase gets the whole timeout, like the Python it ports.
 ///
-/// The gate holds one heavy slot for the whole run: the slot is taken
-/// before phase 1 (as a gate waiter, keeping the GATE-PRIORIDAD-RANURA
-/// priority over waiting dev commands) and dropped after the last phase,
-/// the first red, or the timeout. Every phase inherits both
-/// [`relay_core::entorno::SLOT_GATE`] and [`crate::ranuras::HELD_ENV`]:
+/// A gate run (`gate = true`) holds one heavy slot for the whole run: the
+/// slot is taken before phase 1 (as a gate waiter, keeping the
+/// GATE-PRIORIDAD-RANURA priority over waiting dev commands) and dropped
+/// after the last phase, the first red, or the timeout. Every phase inherits
+/// both [`relay_core::entorno::SLOT_GATE`] and [`crate::ranuras::HELD_ENV`]:
 /// the heavy command shims under a phase see a slot already held and run
 /// straight through instead of waiting for a second one. Both markers ride
 /// in `extra` because [`runner::ENTORNO_SUITE`] filters `env`.
+///
+/// A dev run (`gate = false`: `registrar-pr` checks, `entregar` quick
+/// phases) holds no slot and exports no gate marker: a heavy command under
+/// it still takes a slot through its shim, but as a dev waiter, with no
+/// priority and no `.espera-gate-*` marker.
 pub fn run_phases(
     phases: &[String],
     cwd: &Path,
@@ -333,29 +432,66 @@ pub fn run_phases(
     extra: &BTreeMap<String, String>,
     tmpdir: &Path,
     timeout_s: f64,
+    gate: bool,
+) -> Result<PhasesRun, Error> {
+    run_phases_con_corte(phases, cwd, env, extra, tmpdir, timeout_s, gate, &|| None)
+}
+
+/// [`run_phases`] with a cutoff asked before every phase, never inside
+/// one: `antes_de_fase` answers `Some(detail)` to abort the run there
+/// with that detail in [`PhasesRun::cancelled`] (GATE-CANCELA-MERGEADA:
+/// the full gate asks it whether its PR is still open). `None` runs the
+/// phase. A run with no phases never asks.
+#[allow(clippy::too_many_arguments)]
+pub fn run_phases_con_corte(
+    phases: &[String],
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    extra: &BTreeMap<String, String>,
+    tmpdir: &Path,
+    timeout_s: f64,
+    gate: bool,
+    antes_de_fase: &dyn Fn() -> Option<String>,
 ) -> Result<PhasesRun, Error> {
     let allow: Vec<String> = runner::ENTORNO_SUITE
         .iter()
         .map(|s| s.to_string())
         .collect();
     let mut extra_gate = extra.clone();
-    extra_gate.insert(relay_core::entorno::SLOT_GATE.to_string(), "1".to_string());
     let mut output = String::new();
-    // One slot for the whole run (GATE-RANURA-UNICA): taken before phase 1
-    // and held through every phase. The guard drops the slot after the last
-    // phase, the first red, or the timeout.
-    let held = if phases.is_empty() {
+    // One slot for the whole gate run (GATE-RANURA-UNICA): taken before
+    // phase 1 and held through every phase. The guard drops the slot after
+    // the last phase, the first red, or the timeout. A dev run holds
+    // nothing: its heavy commands take their own slot through the shim.
+    let _held = if !gate {
         None
     } else {
-        hold_gate_slot(env, extra, &mut output)
+        extra_gate.insert(relay_core::entorno::SLOT_GATE.to_string(), "1".to_string());
+        let held = if phases.is_empty() {
+            None
+        } else {
+            hold_gate_slot(env, extra, &mut output)
+        };
+        if held.is_some() || reuses_ancestor_slot(env, extra) {
+            extra_gate.insert(crate::ranuras::HELD_ENV.to_string(), "1".to_string());
+        }
+        held
     };
-    if held.is_some() || reuses_ancestor_slot(env, extra) {
-        extra_gate.insert(crate::ranuras::HELD_ENV.to_string(), "1".to_string());
-    }
     let mut code = 0;
     let mut signaled = false;
     let mut timings = Vec::new();
     for (i, phase) in phases.iter().enumerate() {
+        if let Some(detalle) = antes_de_fase() {
+            output.push_str(&format!("\n[gate-cancelada] {detalle}\n"));
+            return Ok(PhasesRun {
+                code,
+                output,
+                timed_out: false,
+                signaled: false,
+                cancelled: Some(detalle),
+                timings,
+            });
+        }
         let cut: String = phase.chars().take(120).collect();
         runner::anotar_en_vivo(&format!("[gate] fase {}/{}: {cut}", i + 1, phases.len()));
         let started = std::time::Instant::now();
@@ -389,6 +525,7 @@ pub fn run_phases(
                 output,
                 timed_out: true,
                 signaled: codigo.is_none(),
+                cancelled: None,
                 timings,
             });
         }
@@ -409,6 +546,7 @@ pub fn run_phases(
         output,
         timed_out: false,
         signaled,
+        cancelled: None,
         timings,
     })
 }
@@ -1049,6 +1187,18 @@ fn classify(
     no_results: &str,
     incremental: bool,
 ) -> (&'static str, Outcome, Value) {
+    if let Some(detalle) = &run.cancelled {
+        // Aborted at a phase boundary because its PR is gone: infra like
+        // a timeout (a book `tope`, never a verdict); the row motive
+        // names it (`pr-mergeada`) and the queue does not retry it.
+        return (
+            "tope",
+            Outcome::Timeout {
+                detail: detalle.clone(),
+            },
+            Value::Null,
+        );
+    }
     if run.timed_out {
         let detail = format!("gate sobre el tope de {timeout_s} s");
         return ("tope", Outcome::Timeout { detail }, Value::Null);
@@ -1459,6 +1609,45 @@ pub fn deliver(
             )));
         }
     }
+    // GATE-SIN-PYTHON-AJENO: every phase invokes the Python runner but the
+    // judged tree is not Python: skip the selection without spawning a
+    // single phase (zero `python3`), fail-closed with no verdict. A mixed
+    // selection keeps running: the runner's own entry guard neutralizes
+    // its Python phases there with the same motive.
+    if steps.iter().all(|s| fase_es_python_runner(s)) {
+        let mut declarados = steps.clone();
+        if let Some(gate) = config.gate.as_ref() {
+            match gate {
+                relay_config::proyecto::StrOLista::Texto(s) => declarados.push(s.clone()),
+                relay_config::proyecto::StrOLista::Lista(v) => declarados.extend(v.clone()),
+            }
+        }
+        if let Some(reglas) = config.gate_reglas.as_ref() {
+            declarados.push(reglas.clone());
+        }
+        if let Some(rojo) = config.rojo.as_ref() {
+            declarados.push(rojo.clone());
+        }
+        if let Some(motivo) = motivo_omitido_arbol(
+            git,
+            &req.project,
+            probado.as_deref().unwrap_or(&tip),
+            &declarados,
+        ) {
+            let mut row = row(&head, "rojo", 0);
+            row.insert("tests".to_string(), Value::Null);
+            row.insert("fallos".to_string(), json!([]));
+            row.insert("motivo".to_string(), Value::from(motivo.clone()));
+            record(&req.gestion, &row)?;
+            return Ok(Report {
+                outcome: Outcome::NoResults {
+                    detail: motivo.clone(),
+                },
+                row,
+                output: format!("{motivo}\n"),
+            });
+        }
+    }
     let mut extra = gate_env(
         git,
         &req.project,
@@ -1493,7 +1682,7 @@ pub fn deliver(
         detail,
         no_data,
         warnings: warnings_run,
-    } = crate::tree::run(&setup, git)?;
+    } = crate::tree::run(&setup, git, true)?;
     let mut warnings: Vec<String> = cache_warnings.into_iter().chain(warnings_run).collect();
     let elapsed_f64 = started.elapsed().as_secs_f64();
     let elapsed = elapsed_f64.round() as u64;
@@ -1805,6 +1994,7 @@ pub fn inherit_red_phase(
             ..setup.clone()
         },
         git,
+        true,
     )?;
     if on_base.run.code == 0 || on_base.run.timed_out {
         return Ok(None);
@@ -1827,6 +2017,7 @@ pub fn inherit_red_phase(
             ..setup.clone()
         },
         git,
+        true,
     )?;
     run.output.push_str(&after.run.output);
     run.timings.extend(after.run.timings);
@@ -2020,9 +2211,11 @@ pub fn full(
         no_data,
         warnings: warnings_run,
     } = if in_place {
-        crate::tree::in_place(&setup)?
+        // GATE-CANCELA-MERGEADA: before each phase the run asks whether
+        // the PR it judges is still open; merged or closed aborts there.
+        crate::tree::in_place_con_pr(&setup, true, req.pr)?
     } else {
-        crate::tree::run(&setup, git)?
+        crate::tree::run_con_pr(&setup, git, true, req.pr)?
     };
     let inherited = if in_place {
         None
@@ -2085,6 +2278,8 @@ pub fn full(
     }
     if matches!(settled.outcome, Outcome::NoResults { .. }) {
         row.insert("motivo".to_string(), Value::from("sin-resultados"));
+    } else if run.cancelled.is_some() {
+        row.insert("motivo".to_string(), Value::from(PR_MERGEADA));
     }
     // SLOT-WAIT: the queue wait plus every heavy slot this run waited for,
     // so the panel and the metrics show the gate time lost to slots.

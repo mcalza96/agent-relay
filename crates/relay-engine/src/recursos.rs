@@ -13,7 +13,6 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use relay_git::arbol::Git;
@@ -90,6 +89,18 @@ pub fn build_dirs(config: &relay_config::ProyectoConfig) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Whether `dir` names build output inside the worktree: relative, never
+/// absolute, never escaping with `..`. The single rule for seeding
+/// (`seed`) and freeing (`remove_build_dirs`) build dirs.
+#[must_use]
+pub fn is_relative_build_dir(dir: &str) -> bool {
+    let rel = Path::new(dir);
+    !rel.is_absolute()
+        && !rel
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+}
+
 /// Removes the declared build dirs inside `worktree`, returning the ones
 /// actually freed. Absolute entries and `..` escapes are skipped: the
 /// declaration may only name output inside the worktree. Tracked files are
@@ -101,14 +112,10 @@ pub fn build_dirs(config: &relay_config::ProyectoConfig) -> Vec<String> {
 pub fn remove_build_dirs(worktree: &Path, dirs: &[String]) -> Vec<String> {
     let mut removed = Vec::new();
     for dir in dirs {
-        let rel = Path::new(dir);
-        if rel.is_absolute()
-            || rel
-                .components()
-                .any(|c| c == std::path::Component::ParentDir)
-        {
+        if !is_relative_build_dir(dir) {
             continue;
         }
+        let rel = Path::new(dir);
         let target = worktree.join(rel);
         if !target.is_dir() {
             continue;
@@ -299,12 +306,9 @@ pub fn puerto_real(root: &Path) -> crate::lanzador::encolar::PuertoOpencode {
 }
 
 fn pid_vivo_real(pid: i32) -> bool {
-    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
+    relay_core::proceso::viva(pid)
 }
 
-/// Does the branch hold commits neither pushed nor integrated? The tip past
-/// `base` and outside `origin/main` means unpushed work; any git failure
-/// reads as unpushed (fail closed).
 /// Does the branch hold commits neither pushed nor integrated? The tip past
 /// `base` and outside `origin/main` means unpushed work; a missing branch
 /// holds nothing to protect. Any other git failure reads as unpushed
@@ -325,49 +329,100 @@ pub fn unpushed_unintegrated(git: &dyn Git, project: &Path, branch: &str, base: 
     }
 }
 
-fn run(cmd: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(cmd).args(args).output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-/// Pids of this process and its ancestors: never signalled.
-fn own_chain() -> Vec<u32> {
-    let mut chain = vec![std::process::id()];
-    while let Some(ppid) = run(
-        "ps",
-        &["-o", "ppid=", "-p", &chain[chain.len() - 1].to_string()],
-    )
-    .and_then(|s| s.trim().parse::<u32>().ok())
-    .filter(|p| *p > 1 && !chain.contains(p))
-    {
-        chain.push(ppid);
+/// Whether the branch (in `project`) or the worktree HEAD (in `dir`) has a
+/// commit newer than `ventana_s` (VIGIA-SIN-FALSO-CAIDO): a dev that
+/// committed that recently is working, even when its harness session reads
+/// dead. An unknown revision is no evidence (try the next candidate); an
+/// answered-but-unreadable repo reads as recent (fail open: a broken probe
+/// never buries a live dev, like `unpushed_unintegrated`).
+#[must_use]
+pub fn recent_commit(
+    git: &dyn Git,
+    project: &Path,
+    branch: &str,
+    dir: &Path,
+    ventana_s: f64,
+    ahora: f64,
+) -> bool {
+    let mut candidatos: Vec<(&Path, &str)> = Vec::new();
+    if !project.as_os_str().is_empty() && !branch.is_empty() {
+        candidatos.push((project, branch));
     }
-    chain
-}
-
-/// Pids with their cwd under `dir`, or `None` when the `lsof` probe itself
-/// fails (the caller keeps the dir: an unrunnable probe never frees).
-fn live_pids_bajo(dir: &Path) -> Option<Vec<u32>> {
-    let top = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    let chain = own_chain();
-    let mut pid = 0u32;
-    let mut rows: Vec<(u32, PathBuf)> = Vec::new();
-    let salida = run("lsof", relay_avisos::limpieza::LSOF_CWD)?;
-    for line in salida.lines() {
-        match (line.strip_prefix('p'), line.strip_prefix('n')) {
-            (Some(id), _) => pid = id.parse().unwrap_or(0),
-            (_, Some(cwd)) if pid != 0 && !chain.contains(&pid) => {
-                let path = PathBuf::from(cwd);
-                if path.starts_with(&top) {
-                    rows.push((pid, path));
+    if dir.is_dir() {
+        candidatos.push((dir, "HEAD"));
+    }
+    for (repo, rev) in candidatos {
+        if git.correr(repo, &["rev-parse", "--verify", rev]).is_err() {
+            continue;
+        }
+        match git.correr(repo, &["log", "-1", "--format=%ct", rev]) {
+            Ok(salida) => match salida.trim().parse::<f64>() {
+                Ok(ts) => {
+                    if ahora - ts <= ventana_s {
+                        return true;
+                    }
                 }
-            }
-            _ => {}
+                Err(_) => return true,
+            },
+            Err(_) => return true,
         }
     }
-    let mut pids: Vec<u32> = rows.into_iter().map(|(p, _)| p).collect();
+    false
+}
+
+/// Whether any live process outside this process's own chain runs
+/// `entregar` for `id` (VIGIA-SIN-FALSO-CAIDO): the dev's delivery is in
+/// flight, even when its harness session reads dead. Best-effort snapshot
+/// scan, like the target-dir guard below: a missed process only fails to
+/// add this protection, it never sweeps anything by itself.
+#[must_use]
+pub fn delivery_in_flight(id: &str) -> bool {
+    if id.is_empty() {
+        return false;
+    }
+    let Some(tabla) = relay_core::proceso::listar() else {
+        return false;
+    };
+    let chain = relay_core::proceso::ancestros(&tabla, std::process::id());
+    tabla.iter().any(|p| {
+        !chain.contains(&p.pid)
+            && p.command_line().contains("entregar")
+            && p.command_line().contains(id)
+    })
+}
+
+/// Whether anything under `dir` was written within `ventana_s`
+/// (VIGIA-SIN-FALSO-CAIDO): recent worktree activity from a dev whose
+/// harness session reads dead. The newest mtime is the build-cache LRU
+/// clock above, so a dev compiling or testing counts as active. A missing
+/// worktree holds no activity.
+#[must_use]
+pub fn recently_modified(dir: &Path, ventana_s: f64, ahora: f64) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    let nuevo = dir_stats(dir).1;
+    nuevo > 0.0 && ahora - nuevo <= ventana_s
+}
+
+/// Pids of this process and its ancestors in `tabla`: never signalled.
+fn own_chain(tabla: &[relay_core::proceso::ProcesoInfo]) -> Vec<u32> {
+    relay_core::proceso::ancestros(tabla, std::process::id())
+}
+
+/// Pids with their cwd under `dir`, or `None` when the snapshot itself
+/// cannot be read (the caller keeps the dir: an unrunnable probe never
+/// frees). A process whose cwd the platform does not expose reads as
+/// nowhere, like the old probe missing it.
+fn live_pids_bajo(dir: &Path) -> Option<Vec<u32>> {
+    let top = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let tabla = relay_core::proceso::listar()?;
+    let chain = own_chain(&tabla);
+    let mut pids: Vec<u32> = tabla
+        .iter()
+        .filter(|p| !chain.contains(&p.pid) && p.cwd.starts_with(&top))
+        .map(|p| p.pid)
+        .collect();
     pids.sort_unstable();
     pids.dedup();
     Some(pids)
@@ -393,75 +448,36 @@ fn mismo_directorio(dir: &Path, valor: &str) -> bool {
 
 /// Whether any live process outside this process's own chain carries
 /// `CARGO_TARGET_DIR` naming `dir` (the shared build cache is being
-/// written right now). Best-effort by platform: `/proc/<pid>/environ` on
-/// Linux, one `ps -axew` dump elsewhere (macOS shows the environment
-/// there only for some processes — a miss never deletes anything by
-/// itself, it only fails to add this protection; the slot-holder check
-/// in `cupo_maquina` is the primary guard). Any probe failure reads as
-/// "not found" for this guard alone.
+/// written right now). Best-effort by platform: the environment comes
+/// from the snapshot where the platform exposes it (Linux reads
+/// `/proc/<pid>/environ` inside `sysinfo`; macOS exposes no foreign
+/// environ — a miss never deletes anything by itself, it only fails to
+/// add this protection; the slot-holder check in `cupo_maquina` is the
+/// primary guard). Any probe failure reads as "not found" for this
+/// guard alone.
 #[must_use]
 pub fn proceso_usa_cargo_target_dir(dir: &Path) -> bool {
-    let chain = own_chain();
-    // Linux: the environment is a plain file per process.
-    if Path::new("/proc").is_dir() {
-        if let Ok(rd) = std::fs::read_dir("/proc") {
-            for entry in rd.flatten() {
-                let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
-                    continue;
-                };
-                if chain.contains(&pid) {
-                    continue;
-                }
-                let Ok(env_bytes) = std::fs::read(entry.path().join("environ")) else {
-                    continue;
-                };
-                for par in env_bytes.split(|b| *b == 0) {
-                    let Ok(par) = std::str::from_utf8(par) else {
-                        continue;
-                    };
-                    if let Some(valor) = par.strip_prefix("CARGO_TARGET_DIR=") {
-                        if mismo_directorio(dir, valor) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        return false;
-    }
-    // Elsewhere: one wide `ps` dump carries `pid`, command and (where the
-    // platform allows it) the environment after the command.
-    let Some(dump) = run("ps", &["-axew", "-o", "pid=,command="]) else {
+    let Some(tabla) = relay_core::proceso::listar() else {
         return false;
     };
-    for linea in dump.lines() {
-        let mut partes = linea.splitn(2, char::is_whitespace);
-        let Some(pid_txt) = partes.next() else {
-            continue;
-        };
-        let Ok(pid) = pid_txt.trim().parse::<u32>() else {
-            continue;
-        };
-        if chain.contains(&pid) {
-            continue;
-        }
-        for token in linea.split_whitespace() {
-            if let Some(valor) = token
-                .strip_prefix("CARGO_TARGET_DIR=")
-                .map(|v| v.trim_end_matches(';'))
-            {
-                if mismo_directorio(dir, valor) {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+    let chain = own_chain(&tabla);
+    tabla
+        .iter()
+        .filter(|p| !chain.contains(&p.pid))
+        .flat_map(|p| &p.environ)
+        .filter_map(|par| par.strip_prefix("CARGO_TARGET_DIR="))
+        .any(|valor| mismo_directorio(dir, valor.trim_end_matches(';')))
 }
 
 fn signal(pid: u32, kill: bool) {
-    let flag = if kill { "-KILL" } else { "-TERM" };
-    let _ = Command::new("kill").args([flag, &pid.to_string()]).output();
+    let Ok(pid) = i32::try_from(pid) else {
+        return;
+    };
+    if kill {
+        relay_core::proceso::senal_dura(pid);
+    } else {
+        relay_core::proceso::senal_suave(pid);
+    }
 }
 
 /// Ends processes with their cwd under `dir` (SIGTERM, short grace, then
@@ -1009,6 +1025,95 @@ pub fn plan_sweep(
     rows
 }
 
+/// Cap of worktree retirements one motor pass performs (the ticket's N):
+/// removals are the expensive step, so the pass stops once it retired
+/// `tope` worktrees. Kept worktrees are evaluated but never consume the
+/// cap, so a removable worktree behind any number of kept ones is still
+/// reached in the same pass. A kept worktree whose directory did not
+/// change skips its git re-check until [`INTERVALO_PODA_S`] passes.
+pub const PRUNE_PASS_CAP: usize = 10;
+
+/// A once-only notice for the owning PM of a kept worktree.
+#[derive(Debug)]
+pub struct PruneNotice {
+    /// Request the worktree belongs to.
+    pub request: String,
+    /// Owning PM mailbox (`PO` when no entry names one).
+    pub pm: String,
+    /// Request ticket (or the id when nothing names one).
+    pub ticket: String,
+    /// Spanish one-liner with the keep reason.
+    pub text: String,
+}
+
+/// Outcome of one prune pass: motor-log lines plus PM notices.
+#[derive(Debug, Default)]
+pub struct PruneOutcome {
+    /// One line per retirement or newly kept worktree, for `motor.log`.
+    pub lines: Vec<String>,
+    /// One notice per newly kept worktree, for its owning PM.
+    pub notices: Vec<PruneNotice>,
+    /// Worktrees retired against the pass cap (kept worktrees are
+    /// evaluated but never consume it).
+    pub reviewed: usize,
+}
+
+/// The keep reason of a terminal effect, when the worktree was kept.
+fn kept_reason(out: &Value) -> Option<&str> {
+    out.get("kept")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+/// Whether a terminal outcome retired the worktree: the pass cap
+/// counts these only, so kept worktrees never starve the ones behind.
+fn retired_worktree(out: &Value) -> bool {
+    out.get("freed")
+        .and_then(Value::as_array)
+        .is_some_and(|f| f.iter().any(|x| x == "worktree"))
+}
+
+/// Owning PM and ticket of a prune candidate: the receipt first (the
+/// reconciliar failure notice reads the same fields), then the launch
+/// entry, then the id itself.
+fn owner_of(entry: Option<&Value>, receipt: Option<&Value>, id: &str) -> (String, String) {
+    let campo = |clave: &str| {
+        receipt
+            .and_then(|r| r.get(clave))
+            .or_else(|| entry.and_then(|e| e.get(clave)))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    let pm = campo("pm").unwrap_or("PO").to_string();
+    let ticket = campo("ticket").unwrap_or(id).to_string();
+    (pm, ticket)
+}
+
+/// Records a newly reported keep as a PM notice (the log line alone never
+/// reaches the owner). Called only when [`KeptMemory`] reported the line,
+/// so the notice fires once per reason like the line does.
+fn push_notice(
+    destino: &mut PruneOutcome,
+    id: &str,
+    dir: &Path,
+    out: &Value,
+    dueno: (String, String),
+) {
+    let Some(motivo) = kept_reason(out) else {
+        return;
+    };
+    let (pm, ticket) = dueno;
+    destino.notices.push(PruneNotice {
+        request: id.to_string(),
+        pm,
+        ticket: ticket.clone(),
+        text: format!(
+            "[aviso] {ticket}: el worktree de {id} se conserva: {motivo} ({}). Libéralo (haz push o descarta) y la poda lo retira sola.",
+            dir.display()
+        ),
+    });
+}
+
 /// Terminal receipts whose worktree outlived its transition effect.
 ///
 /// The effect runs on the transition, but fails closed while the dev's
@@ -1022,28 +1127,37 @@ pub fn plan_sweep(
 /// kept reason is not reported again on the next ticks (see
 /// [`KeptMemory`]). Unreadable receipts reconcile nothing: absence must
 /// never read as final (the sweep's fail-closed rule, same reader).
+/// The pass retires at most `tope` worktrees: kept ones are evaluated
+/// but never consume the cap, so a removable worktree behind any number
+/// of kept ones is still reached in the same pass.
 pub fn reconcile_terminal(
     root: &Path,
     git: &dyn Git,
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
 ) -> Vec<String> {
-    reconcile_terminal_con_reloj(root, git, puerto, relay_core::entorno::epoch_now())
+    reconcile_terminal_con_tope(
+        root,
+        git,
+        puerto,
+        relay_core::entorno::epoch_now(),
+        PRUNE_PASS_CAP,
+    )
+    .lines
 }
 
-/// [`reconcile_terminal`] with the tick clock injected: a kept worktree
-/// whose directory did not change since its last review is not re-checked
-/// with git until [`INTERVALO_PODA_S`] passes (MOTOR-PASADA-BARATA §5).
-/// Freed requests forget their review, so the next tick checks again.
-pub fn reconcile_terminal_con_reloj(
+/// [`reconcile_terminal`] over at most `tope` worktree retirements, also
+/// returning the once-only PM notices of newly kept worktrees.
+pub fn reconcile_terminal_con_tope(
     root: &Path,
     git: &dyn Git,
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
     ahora: f64,
-) -> Vec<String> {
+    tope: usize,
+) -> PruneOutcome {
     let Ok(recibos) = receipts_by_id_legible(root) else {
-        return Vec::new();
+        return PruneOutcome::default();
     };
-    let mut lines = Vec::new();
+    let mut salida = PruneOutcome::default();
     let mut memoria = KeptMemory::cargar(root);
     let mut revision = PodaRevision::cargar(root);
     for (id, receipt) in recibos {
@@ -1058,30 +1172,51 @@ pub fn reconcile_terminal_con_reloj(
             if revision.fresca(&id, mtime, ahora) {
                 continue;
             }
+            if salida.reviewed >= tope {
+                break;
+            }
             let out = on_terminal(root, &id, git, puerto);
-            let kept = out
-                .get("kept")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .is_some();
-            if kept {
-                revision.anotar(&id, mtime, ahora);
-            } else {
+            if retired_worktree(&out) {
+                salida.reviewed += 1;
                 revision.olvidar(&id);
+            } else {
+                revision.anotar(&id, mtime, ahora);
             }
             if let Some(line) = memoria.informa(&id, &out) {
-                lines.push(line);
+                salida.lines.push(line);
+                let entry = crate::lanzamiento::entrada(root, &id, git).ok();
+                push_notice(
+                    &mut salida,
+                    &id,
+                    Path::new(dir),
+                    &out,
+                    owner_of(entry.as_ref(), Some(&receipt), &id),
+                );
             }
             continue;
         }
+        if salida.reviewed >= tope {
+            break;
+        }
         let out = on_terminal(root, &id, git, puerto);
+        if retired_worktree(&out) {
+            salida.reviewed += 1;
+        }
         if let Some(line) = memoria.informa(&id, &out) {
-            lines.push(line);
+            salida.lines.push(line);
+            let entry = crate::lanzamiento::entrada(root, &id, git).ok();
+            push_notice(
+                &mut salida,
+                &id,
+                Path::new(dir),
+                &out,
+                owner_of(entry.as_ref(), Some(&receipt), &id),
+            );
         }
     }
     memoria.guardar();
     revision.guardar();
-    lines
+    salida
 }
 
 /// Ids judged final without walking the mailbox queue: a terminal
@@ -1231,12 +1366,17 @@ fn retire_orphan(
 /// answer an empty map, so every worktree looked receipt-less — and a
 /// dev launched moments earlier, still at its base tip (= main), was
 /// swept and had its processes terminated.
-pub fn sweep_orphans(
+/// The pass retires at most `tope` worktrees: kept ones are evaluated
+/// but never consume the cap, and a recently reviewed kept worktree
+/// skips its git re-check until [`INTERVALO_PODA_S`] passes.
+pub fn sweep_orphans_con_tope(
     root: &Path,
     project: &Path,
     git: &dyn Git,
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
-) -> Vec<String> {
+    ahora: f64,
+    tope: usize,
+) -> PruneOutcome {
     let nombre = project
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -1244,10 +1384,10 @@ pub fn sweep_orphans(
     let padre = project.parent().unwrap_or(project);
     let raiz = padre.join(".scrum-worktrees").join(nombre);
     let Ok(rd) = std::fs::read_dir(&raiz) else {
-        return Vec::new();
+        return PruneOutcome::default();
     };
     let Ok(receipts) = receipts_by_id_legible(root) else {
-        return Vec::new();
+        return PruneOutcome::default();
     };
     let mut dirs: Vec<PathBuf> = rd
         .flatten()
@@ -1255,8 +1395,9 @@ pub fn sweep_orphans(
         .filter(|p| p.is_dir())
         .collect();
     dirs.sort();
-    let mut lines = Vec::new();
+    let mut salida = PruneOutcome::default();
     let mut memoria = KeptMemory::cargar(root);
+    let mut revision = PodaRevision::cargar(root);
     let finales_lanzamiento = ids_con_entrada_final(root, &receipts);
     for dir in dirs {
         let nombre_dir = dir
@@ -1274,6 +1415,14 @@ pub fn sweep_orphans(
             .and_then(Value::as_str)
             .map(str::to_string)
             .unwrap_or_else(|| nombre_dir.clone());
+        // A recently reviewed kept worktree skips its git re-check; it
+        // never consumed the cap either way.
+        let mtime = mtime_ms(&dir);
+        if let Some(mtime) = mtime {
+            if revision.fresca(&id, mtime, ahora) {
+                continue;
+            }
+        }
         let receipt = receipts.get(&id);
         let Some(receipt) = receipt else {
             // No receipt: only a managed worktree (its marker stands) whose
@@ -1281,6 +1430,9 @@ pub fn sweep_orphans(
             let Some(marker) = &marker else {
                 continue;
             };
+            if salida.reviewed >= tope {
+                break;
+            }
             let proyecto = PathBuf::from(text(marker, "project"));
             let out = retire_orphan(
                 git,
@@ -1296,18 +1448,48 @@ pub fn sweep_orphans(
                     puerto,
                 },
             );
+            if retired_worktree(&out) {
+                salida.reviewed += 1;
+                revision.olvidar(&id);
+            } else if let Some(mtime) = mtime {
+                revision.anotar(&id, mtime, ahora);
+            }
             if let Some(line) = memoria.informa(&id, &out) {
-                lines.push(line);
+                salida.lines.push(line);
+                push_notice(
+                    &mut salida,
+                    &id,
+                    &dir,
+                    &out,
+                    owner_of(None, Some(marker), &id),
+                );
             }
             continue;
         };
         if !is_terminal(text(receipt, "status")) {
             continue;
         }
+        if salida.reviewed >= tope {
+            break;
+        }
         if crate::lanzamiento::entrada(root, &id, git).is_ok() {
             let out = on_terminal(root, &id, git, puerto);
+            if retired_worktree(&out) {
+                salida.reviewed += 1;
+                revision.olvidar(&id);
+            } else if let Some(mtime) = mtime {
+                revision.anotar(&id, mtime, ahora);
+            }
             if let Some(line) = memoria.informa(&id, &out) {
-                lines.push(line);
+                salida.lines.push(line);
+                let entry = crate::lanzamiento::entrada(root, &id, git).ok();
+                push_notice(
+                    &mut salida,
+                    &id,
+                    &dir,
+                    &out,
+                    owner_of(entry.as_ref(), Some(receipt), &id),
+                );
             }
             continue;
         }
@@ -1343,12 +1525,55 @@ pub fn sweep_orphans(
                 puerto,
             },
         );
+        if retired_worktree(&out) {
+            salida.reviewed += 1;
+            revision.olvidar(&id);
+        } else if let Some(mtime) = mtime {
+            revision.anotar(&id, mtime, ahora);
+        }
         if let Some(line) = memoria.informa(&id, &out) {
-            lines.push(line);
+            salida.lines.push(line);
+            push_notice(
+                &mut salida,
+                &id,
+                &dir,
+                &out,
+                owner_of(None, Some(receipt), &id),
+            );
         }
     }
     memoria.guardar();
-    lines
+    revision.guardar();
+    salida
+}
+
+/// One motor pass over final worktrees (the ticket's pass): terminal
+/// receipts left unclosed first, then managed orphans — one shared cap
+/// of worktree retirements, one notice per request (the first reason
+/// wins when both halves see the same worktree).
+pub fn prune_finals(
+    root: &Path,
+    project: &Path,
+    git: &dyn Git,
+    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+    ahora: f64,
+    tope: usize,
+) -> PruneOutcome {
+    let mut salida = reconcile_terminal_con_tope(root, git, puerto, ahora, tope);
+    let resto = tope.saturating_sub(salida.reviewed);
+    let mas = sweep_orphans_con_tope(root, project, git, puerto, ahora, resto);
+    salida.reviewed += mas.reviewed;
+    for line in mas.lines {
+        if !salida.lines.contains(&line) {
+            salida.lines.push(line);
+        }
+    }
+    for aviso in mas.notices {
+        if !salida.notices.iter().any(|n| n.request == aviso.request) {
+            salida.notices.push(aviso);
+        }
+    }
+    salida
 }
 
 /// One build-cache directory the machine cap judges: a project's shared
@@ -1477,48 +1702,19 @@ fn newest_shallow(dir: &Path) -> f64 {
     newest
 }
 
-/// Pids with a file open under `dir` (`lsof +D` scoped to the dir), or
-/// `None` when the probe itself cannot run, so the caller keeps the dir
-/// (fail closed). This process's own chain never counts.
-///
-/// `+D` must lead the options, and its exit status is useless (this lsof
-/// answers 1 with correct output in hand): success is "it ran", failure is
-/// "it complained on stderr".
-fn open_pids_under(dir: &Path) -> Option<Vec<u32>> {
-    let out = Command::new("lsof")
-        .args(["+D", &dir.to_string_lossy(), "-b", "-w", "-Fpn"])
-        .output()
-        .ok()?;
-    if !String::from_utf8_lossy(&out.stderr).trim().is_empty() {
-        return None;
-    }
-    let chain = own_chain();
-    let mut pid = 0u32;
-    let mut pids = Vec::new();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        match (line.strip_prefix('p'), line.strip_prefix('n')) {
-            (Some(id), _) => pid = id.parse().unwrap_or(0),
-            (_, Some(_)) if pid != 0 && !chain.contains(&pid) => pids.push(pid),
-            _ => {}
-        }
-    }
-    pids.sort_unstable();
-    pids.dedup();
-    Some(pids)
-}
-
-/// Whether a process holds `dir`: its cwd sits under it, it has a file
-/// open under it, or it names the dir as its live `CARGO_TARGET_DIR` (a
-/// build writing there right now). Any unrunnable probe reads as held
-/// (fail closed).
+/// Whether a process holds `dir`: its cwd sits under it or it names the
+/// dir as its live `CARGO_TARGET_DIR` (a build writing there right now).
+/// The snapshot probe failing reads as held (fail closed). The open-files
+/// probe (`pids_con_archivos_bajo`) answers `None` on every platform —
+/// `sysinfo` has no open-file paths — and this caller proceeds without
+/// that datum, on the cwd and environment probes alone.
 fn tmp_dir_held(dir: &Path) -> bool {
     match live_pids_bajo(dir) {
         None => return true,
         Some(pids) if !pids.is_empty() => return true,
         _ => {}
     }
-    match open_pids_under(dir) {
-        None => return true,
+    match relay_core::proceso::pids_con_archivos_bajo(dir) {
         Some(pids) if !pids.is_empty() => return true,
         _ => {}
     }
@@ -1597,17 +1793,14 @@ pub fn sweep_tmp_orphans(
     lines
 }
 
-/// Daemon pass over the machine temp roots (TMP-HUERFANOS): the live
-/// request ids of every registered project guard their names, and the
-/// machine threshold guards the age. An unreadable receipt base stops the
-/// whole pass: unknown liveness keeps everything (fail closed).
-#[must_use]
-pub fn prune_tmp_orphans(casa: &Path, projects: &[(PathBuf, PathBuf)]) -> Vec<String> {
+/// Live (non-terminal) request ids guarding temp names; `None` when a
+/// receipt base is unreadable (fail closed: unknown liveness keeps all).
+fn live_ids_of(projects: &[(PathBuf, PathBuf)]) -> Option<std::collections::HashSet<String>> {
     let mut live_ids = std::collections::HashSet::new();
     for (_, gestion) in projects {
         let root = relay_config::raiz_inbox(Path::new(gestion));
         let Ok(receipts) = receipts_by_id_legible(&root) else {
-            return Vec::new();
+            return None;
         };
         for (id, receipt) in &receipts {
             if !is_terminal(text(receipt, "status")) {
@@ -1615,6 +1808,18 @@ pub fn prune_tmp_orphans(casa: &Path, projects: &[(PathBuf, PathBuf)]) -> Vec<St
             }
         }
     }
+    Some(live_ids)
+}
+
+/// Daemon pass over the machine temp roots (TMP-HUERFANOS): the live
+/// request ids of every registered project guard their names, and the
+/// machine threshold guards the age. An unreadable receipt base stops the
+/// whole pass: unknown liveness keeps everything (fail closed).
+#[must_use]
+pub fn prune_tmp_orphans(casa: &Path, projects: &[(PathBuf, PathBuf)]) -> Vec<String> {
+    let Some(live_ids) = live_ids_of(projects) else {
+        return Vec::new();
+    };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
@@ -1624,6 +1829,54 @@ pub fn prune_tmp_orphans(casa: &Path, projects: &[(PathBuf, PathBuf)]) -> Vec<St
         tmp_orphan_h(Some(casa)),
         now,
     )
+}
+
+/// Disk relief before giving up (MAQUINA-DESPIERTA-DISCO): orphan gate
+/// trees, orphan tmp build dirs and foreign skill-target profiles go, in
+/// that order. Returns one line per action for the tick log. Only
+/// relay-created paths go; owner checkouts, live trees and the `skill`
+/// profile output stay.
+#[must_use]
+pub fn relieve_disk(
+    casa: &Path,
+    projects: &[(PathBuf, PathBuf)],
+    skill: &Path,
+    tmp_roots: &[PathBuf],
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    let git = relay_git::arbol::GitCli;
+    for (repo, _) in projects {
+        let (removed, freed) = relay_gate::tree::retire_orphans(Path::new(repo), &git, tmp_roots);
+        if removed > 0 {
+            lines.push(format!(
+                "alivio-disco: árboles huérfanos de {}: retiró {removed}, liberó {:.1} MB",
+                repo.display(),
+                freed as f64 / 1_048_576.0
+            ));
+        }
+    }
+    if let Some(live_ids) = live_ids_of(projects) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        lines.extend(sweep_tmp_orphans(
+            tmp_roots,
+            &live_ids,
+            tmp_orphan_h(Some(casa)),
+            now,
+        ));
+    }
+    let freed =
+        relay_core::fs::trim_target_profile(&skill.join("target"), relay_core::fs::SKILL_PROFILE);
+    if freed > 0 {
+        lines.push(format!(
+            "alivio-disco: target de la skill {}: recortado a {:.1} MB liberadas (perfil {})",
+            skill.display(),
+            freed as f64 / 1_048_576.0,
+            relay_core::fs::SKILL_PROFILE
+        ));
+    }
+    lines
 }
 
 /// Receipts by request id for the sweep.
@@ -1654,4 +1907,94 @@ pub fn receipt_status(receipts: &BTreeMap<String, Value>, id: &str) -> Option<St
 pub fn request_of_worktree(dir: &Path) -> Option<String> {
     let marker = crate::delivery::marker(dir).ok()??;
     marker.get("id").and_then(Value::as_str).map(str::to_string)
+}
+
+#[cfg(test)]
+mod signal_probes {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::{recent_commit, recently_modified};
+    use relay_git::arbol::FalsoGit;
+    use std::path::Path;
+
+    /// VIGIA-SIN-FALSO-CAIDO: locks on the probes the sweep trusts. The
+    /// rule-level tests double `recent_activity` away, so a regression
+    /// making a probe always-false would bury live devs again uncaught —
+    /// these pin the probe itself.
+    fn git_con(ts: &str) -> FalsoGit {
+        FalsoGit::default()
+            .con("rev-parse --verify dev", Ok("abc"))
+            .con("log -1 --format=%ct dev", Ok(ts))
+    }
+
+    #[test]
+    fn recent_commit_reads_the_window() {
+        let ahora = 1_700_000_000.0;
+        let project = Path::new("/nonexistent-project");
+        let dir = Path::new("/nonexistent-dir");
+        // A commit a minute ago is a sign of life.
+        assert!(recent_commit(
+            &git_con("1699999940"),
+            project,
+            "dev",
+            dir,
+            1_800.0,
+            ahora
+        ));
+        // A commit two hours ago is not.
+        assert!(!recent_commit(
+            &git_con("1699992800"),
+            project,
+            "dev",
+            dir,
+            1_800.0,
+            ahora
+        ));
+    }
+
+    #[test]
+    fn recent_commit_fails_open() {
+        let ahora = 1_700_000_000.0;
+        let project = Path::new("/nonexistent-project");
+        let dir = Path::new("/nonexistent-dir");
+        // An unknown revision is no evidence: with nothing else answering,
+        // there is no sign of life.
+        let rota = FalsoGit::default().con("rev-parse --verify dev", Err("no repo"));
+        assert!(!recent_commit(&rota, project, "dev", dir, 1_800.0, ahora));
+        // An answered-but-unreadable repo reads as recent: a broken probe
+        // never buries a live dev.
+        let ilegible = FalsoGit::default()
+            .con("rev-parse --verify dev", Ok("abc"))
+            .con("log -1 --format=%ct dev", Ok("not-a-time"));
+        assert!(recent_commit(
+            &ilegible, project, "dev", dir, 1_800.0, ahora
+        ));
+        let sin_log = FalsoGit::default()
+            .con("rev-parse --verify dev", Ok("abc"))
+            .con("log -1 --format=%ct dev", Err("broken"));
+        assert!(recent_commit(&sin_log, project, "dev", dir, 1_800.0, ahora));
+    }
+
+    #[test]
+    fn recently_modified_reads_the_mtime() {
+        let temporal = tempfile::tempdir().unwrap();
+        let dir = temporal.path();
+        // Just-written work counts as activity.
+        let ahora = relay_core::entorno::epoch_now();
+        assert!(recently_modified(dir, 1_800.0, ahora));
+        // A worktree untouched for an hour is quiet.
+        let viejo = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
+        std::fs::File::open(dir)
+            .unwrap()
+            .set_modified(viejo)
+            .unwrap();
+        let ahora = relay_core::entorno::epoch_now();
+        assert!(!recently_modified(dir, 1_800.0, ahora));
+        // A missing worktree holds no activity.
+        assert!(!recently_modified(
+            Path::new("/nonexistent-wt"),
+            1_800.0,
+            ahora
+        ));
+    }
 }

@@ -266,6 +266,28 @@ pub fn traer_main(git: &impl Git, repo: &Path) -> Result<Sha, Error> {
     Sha::nuevo(primera_linea(&sha)).map_err(Error::Id)
 }
 
+/// Motive of a fetch that failed for credentials, never retried
+/// (GATE-FETCH-ESPERA): re-trying an authentication failure right away
+/// never fixes it, it only burns queue turns and log noise.
+pub const FETCH_SIN_CREDENCIALES: &str = "fetch-sin-credenciales";
+
+/// Whether a fetch stderr means credentials/authentication (permanent)
+/// rather than a transient network failure. Case-insensitive, over the
+/// raw stderr: the single classification point, so no fetch caller
+/// re-implements it (GATE-FETCH-ESPERA).
+#[must_use]
+pub fn es_fallo_credenciales(detalle: &str) -> bool {
+    let minusculas = detalle.to_lowercase();
+    [
+        "could not read username",
+        "could not read password",
+        "permission denied",
+        "authentication failed",
+    ]
+    .iter()
+    .any(|marca| minusculas.contains(marca))
+}
+
 /// R1: push `F` to the local main branch, no hooks.
 ///
 /// `MainAvanzo` when main moved underneath; anything else is `Git`.
@@ -299,6 +321,18 @@ pub fn confirmar_estado(estados: &[Option<&str>]) -> bool {
 pub const CONFIRM_READS: u32 = 6;
 /// Wait between confirmation reads: like `merge_row.ESPERA_CONFIRMACION_S`.
 pub const CONFIRM_WAIT_SECS: f64 = 2.0;
+
+/// The wait between confirmation reads: [`CONFIRM_WAIT_SECS`], except under
+/// the test suite, where the forge is a local fake that never lags, so the
+/// reads still all happen but 10 s of sleeping per refused confirmation do
+/// not (TESTS-LENTOS).
+fn confirm_wait() -> std::time::Duration {
+    if relay_core::entorno::en_suite() {
+        std::time::Duration::from_millis(20)
+    } else {
+        std::time::Duration::from_secs_f64(CONFIRM_WAIT_SECS)
+    }
+}
 
 /// `(state, merge_commit)` of one `gh pr view --json state,mergeCommit`
 /// body: `mergeCommit` is null or carries the merge `oid`. `None` when the
@@ -341,7 +375,7 @@ pub fn confirm_merged(
             }
         }
         if i + 1 < CONFIRM_READS {
-            std::thread::sleep(std::time::Duration::from_secs_f64(CONFIRM_WAIT_SECS));
+            std::thread::sleep(confirm_wait());
         }
     }
     Err(format!(
@@ -478,5 +512,40 @@ mod pruebas {
             view_text("OPEN", &None),
             "{\"state\": \"OPEN\", \"mergeCommit\": null}"
         );
+    }
+
+    #[test]
+    fn credenciales_son_las_cuatro_marcas_sin_mayusculas() {
+        assert!(es_fallo_credenciales(
+            "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+        ));
+        assert!(es_fallo_credenciales(
+            "fatal: could not read Password for 'https://x': terminal prompts disabled"
+        ));
+        assert!(es_fallo_credenciales(
+            "git@github.com: Permission denied (publickey)."
+        ));
+        assert!(es_fallo_credenciales(
+            "fatal: Authentication failed for 'https://github.com/o/r.git'"
+        ));
+    }
+
+    #[test]
+    fn transitorio_y_vacio_no_son_credenciales() {
+        assert!(!es_fallo_credenciales(""));
+        assert!(!es_fallo_credenciales(
+            "fatal: unable to connect to github.com: Connection reset by peer"
+        ));
+        assert!(!es_fallo_credenciales("error: 502 Bad Gateway"));
+    }
+
+    #[test]
+    fn fetch_verde_sigue_verde() {
+        let git = FalsoGit::default().con("fetch origin main", Ok("")).con(
+            "rev-parse refs/remotes/origin/main",
+            Ok("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        );
+        let sha = traer_main(&git, &repo());
+        assert!(matches!(&sha, Ok(s) if s.as_str() == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
     }
 }

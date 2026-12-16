@@ -60,8 +60,8 @@ pub fn cache_candidates(proyectos: &[(PathBuf, PathBuf)]) -> Vec<crate::recursos
     let mut en_uso: HashMap<PathBuf, bool> = HashMap::new();
     let compartida_en_uso = |dir: &Path, cache: &mut HashMap<PathBuf, bool>| {
         *cache.entry(dir.to_path_buf()).or_insert_with(|| {
-            let slot_vivo = relay_core::entorno::casa().is_none_or(|home| {
-                relay_gate::ranuras::hay_titular(&relay_gate::ranuras::dir_ranuras(&home))
+            let slot_vivo = relay_core::entorno::agent_relay_dir().is_none_or(|maquina| {
+                relay_gate::ranuras::hay_titular(&relay_gate::ranuras::dir_ranuras(&maquina))
             });
             slot_vivo || crate::recursos::proceso_usa_cargo_target_dir(dir)
         })
@@ -110,10 +110,7 @@ pub fn cache_candidates(proyectos: &[(PathBuf, PathBuf)]) -> Vec<crate::recursos
                             m.get("session"),
                             m.get("harness").and_then(Value::as_str),
                             Some(&puerto),
-                            |pid| {
-                                nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None)
-                                    .is_ok()
-                            }
+                            relay_core::proceso::viva
                         ),
                         crate::reacciones::Viveza::Muerta
                     )
@@ -138,6 +135,24 @@ fn temporal(ruta: &str) -> bool {
         .iter()
         .map(|t| real(t))
         .any(|t| r.starts_with(t))
+}
+
+/// `(repo, gestion)` pairs registered on this machine: real, existing,
+/// deduplicated by gestion. The gate/dev retire of the disk relief walks
+/// these; [`gestiones`] is the gestion-only view the quota counts.
+#[must_use]
+pub fn proyectos() -> Vec<(PathBuf, PathBuf)> {
+    let casa = relay_core::entorno::agent_relay_dir();
+    let registro_real = relay_core::entorno::casa()
+        .is_some_and(|h| casa.as_deref().map(real) == Some(real(&h.join(".agent-relay"))));
+    let mut vistas: Vec<(PathBuf, PathBuf)> = proyectos_registrados(casa.as_deref())
+        .into_iter()
+        .filter(|(repo, g)| Path::new(g).is_dir() && !(registro_real && temporal(repo)))
+        .map(|(repo, g)| (real(Path::new(&repo)), real(Path::new(&g))))
+        .collect();
+    vistas.sort();
+    vistas.dedup();
+    vistas
 }
 
 /// `projects.gestiones`: real, existing, deduplicated.

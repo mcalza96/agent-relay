@@ -95,7 +95,7 @@ fn aplica(pedidos: &mut Vec<Entrada>, op: &Op) {
         }
         Op::Reclamar => {
             let orden = orden_por_defecto(pedidos);
-            let _ = cola::reclamar(pedidos, &orden, 1, 1);
+            let _ = cola::reclamar(pedidos, &orden, 1, 1, 0.0);
         }
         Op::Terminar { cual, estado } => {
             if pedidos.is_empty() {
@@ -196,7 +196,7 @@ fn paridad_encolar_dedup_y_reemplazo() {
     assert!(cola::encolar(&mut pedidos, nuevo(&"d".repeat(40), "raro", None, None)).is_err());
     let primero = {
         let orden = orden_por_defecto(&pedidos);
-        cola::reclamar(&mut pedidos, &orden, 1, 0)
+        cola::reclamar(&mut pedidos, &orden, 1, 0, 0.0)
     };
     assert_eq!(primero, Some(e2.indice));
     assert_eq!(pedidos[primero.unwrap()].tipo, "merge");
@@ -502,9 +502,9 @@ fn reclamar_merge_antes_que_entrega() {
     encolar_fila(&mut pedidos, &"e".repeat(40), "entrega");
     encolar_fila(&mut pedidos, &"m".repeat(40), "merge");
     let orden = orden_por_defecto(&pedidos);
-    assert_eq!(cola::reclamar(&mut pedidos, &orden, 1, 0), Some(1));
+    assert_eq!(cola::reclamar(&mut pedidos, &orden, 1, 0, 0.0), Some(1));
     assert_eq!(pedidos[1].estado, "corriendo");
-    assert_eq!(cola::reclamar(&mut pedidos, &orden, 1, 0), None);
+    assert_eq!(cola::reclamar(&mut pedidos, &orden, 1, 0, 0.0), None);
 }
 
 #[test]
@@ -513,7 +513,7 @@ fn terminar_sin_veredicto_interrumpe() {
     let mut pedidos = Vec::new();
     encolar_fila(&mut pedidos, &"a".repeat(40), "merge");
     let orden = orden_por_defecto(&pedidos);
-    let i = cola::reclamar(&mut pedidos, &orden, 1, 1).unwrap();
+    let i = cola::reclamar(&mut pedidos, &orden, 1, 1, 0.0).unwrap();
     let id = pedidos[i].id.clone();
     let ts = pedidos[i].encolado_ts;
     let detalle = format!("hijo 1: {SIN_VEREDICTO}");
@@ -616,7 +616,7 @@ fn fixture_conflicto_queda_en_espera_con_motivo() {
     let mut pedidos = Vec::new();
     encolar_fila(&mut pedidos, &"c".repeat(40), "merge");
     let orden = orden_por_defecto(&pedidos);
-    let i = cola::reclamar(&mut pedidos, &orden, 1, 1).unwrap();
+    let i = cola::reclamar(&mut pedidos, &orden, 1, 1, 0.0).unwrap();
     let id = pedidos[i].id.clone();
     let fin = cola::esperar(&mut pedidos, &id, &main, vec!["t".to_string()]).unwrap();
     assert_eq!(pedidos[fin].estado, "espera");
@@ -759,7 +759,7 @@ fn running_merge(pedidos: &mut Vec<Entrada>) -> String {
     n.head = Some("head-7".to_string());
     cola::encolar(pedidos, n).expect("valid enqueue");
     let orden = orden_por_defecto(pedidos);
-    let i = cola::reclamar(pedidos, &orden, 1, 1).expect("claimed");
+    let i = cola::reclamar(pedidos, &orden, 1, 1, 0.0).expect("claimed");
     assert_eq!(pedidos[i].estado, "corriendo");
     pedidos[i].id.clone()
 }
@@ -924,7 +924,7 @@ fn merge_lote_fila(pedidos: &mut Vec<Entrada>, pr: u64, proyecto: &str, ts: f64)
 
 fn reclamar_lider(pedidos: &mut [Entrada], id: &str) {
     let orden = orden_por_defecto(pedidos);
-    let i = cola::reclamar(pedidos, &orden, 2, 0).expect("claimed");
+    let i = cola::reclamar(pedidos, &orden, 2, 0, 0.0).expect("claimed");
     assert_eq!(pedidos[i].id, id);
 }
 

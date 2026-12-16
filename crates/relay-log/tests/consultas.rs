@@ -478,3 +478,70 @@ fn linea_plan_uses_the_index() {
         "barre la tabla: {detalle}"
     );
 }
+
+/// DRENAR-MEMO-PASADA: the drain reads the open commitments of one object
+/// once per commitment and pass; the partial indices keep those readers
+/// off the closed history.
+#[test]
+fn compromisos_abiertos_no_barren_la_tabla() {
+    let (_tmp, base) = base();
+    for (nombre, sql, parametros) in [
+        (
+            "objeto",
+            "SELECT id FROM compromiso WHERE objeto = ?1 AND cerrada_ts IS NULL
+             ORDER BY abierta_ts, para, id",
+            rusqlite::params!["pr:7"],
+        ),
+        (
+            "para-objeto",
+            "SELECT EXISTS(SELECT 1 FROM compromiso
+              WHERE para = ?1 AND objeto = ?2 AND cerrada_ts IS NULL)",
+            rusqlite::params!["PM-x", "pr:7"],
+        ),
+        (
+            "abiertos",
+            "SELECT id FROM compromiso WHERE cerrada_ts IS NULL ORDER BY abierta_ts, para, id",
+            rusqlite::params![],
+        ),
+    ] {
+        let detalle = plan(&base, sql, parametros);
+        assert!(
+            detalle.contains("idx_compromiso_abierto"),
+            "{nombre} sin indice parcial: {detalle}"
+        );
+    }
+}
+
+/// MOTOR-SIN-PASADA T1: the event wake reads only the rows past its
+/// cursor, names the tickets of order events and skips mailbox traffic
+/// while still advancing over it.
+#[test]
+fn tickets_desde_names_order_events_past_the_cursor() {
+    let dir = valor(tempdir());
+    let raiz = dir.path().join("inbox");
+    valor(std::fs::create_dir_all(&raiz));
+    let base = valor(relay_log::conectar(&relay_log::ruta_db(&raiz)));
+    let fila = |n: u32, pedido: &str, tipo: &str| {
+        valor(base.execute(
+            "INSERT INTO eventos(pedido, intento, tipo, datos, actor, ts, origen)
+             VALUES (?1, NULL, ?2, '{}', 'test', '2026-12-16T00:00:00Z', ?3)",
+            rusqlite::params![pedido, tipo, format!("t#{n}")],
+        ));
+    };
+    assert_eq!(valor(relay_log::ultimo_id_evento(&base)), 0);
+    fila(1, "A--PM-x--1", "Lanzado");
+    let cursor = valor(relay_log::ultimo_id_evento(&base));
+    fila(2, "B--PM-x--2", "mensaje.enviado");
+    fila(3, "C--PM-x--3", "aviso.visto");
+    fila(4, "D--PM-x--4", "EncoladaMerge");
+    fila(5, "D--PM-x--5", "gate.finished");
+    let (hasta, tickets) = valor(relay_log::tickets_desde(&base, cursor));
+    assert_eq!(hasta, cursor + 4, "the cursor passes the mailbox rows too");
+    assert_eq!(
+        tickets.into_iter().collect::<Vec<_>>(),
+        vec!["D".to_string()],
+        "only order events name a ticket; A is before the cursor"
+    );
+    let (igual, nada) = valor(relay_log::tickets_desde(&base, hasta));
+    assert_eq!((igual, nada.len()), (hasta, 0), "no new rows: same cursor");
+}

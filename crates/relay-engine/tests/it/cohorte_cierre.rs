@@ -3,7 +3,9 @@
 //! signature over it is refused by the transition table (`Firmada` is
 //! invalid in `EnColaMerge`), so the close of a forge-merged PR whose head
 //! moved without updating the receipt used to fail instead of closing.
-//! Earlier orders still owe the full walk (signature plus queue).
+//! Earlier orders still owe the full walk (signature plus queue), and when
+//! the forge merged a head the machine never saw (#1672: the PR moved past
+//! its last `PrAbierta`), the walk first records that head.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::estado::{Estado, Pedido};
@@ -42,6 +44,11 @@ fn sembrar(base: &mut rusqlite::Connection, pedido: &str) {
 /// Drives `pedido` to `EnColaMerge` over the stale head through typed
 /// events, like the motor queue did before the forge merged the rework.
 fn encolar(base: &mut rusqlite::Connection, pedido: &str) {
+    llevar(base, pedido, usize::MAX);
+}
+
+/// The first `pasos` events of the queue walk (`5` stops at `PrAbierta`).
+fn llevar(base: &mut rusqlite::Connection, pedido: &str, pasos: usize) {
     let id = PedidoId::nuevo(pedido.to_string()).expect("pedido de prueba");
     let intento = IntentoId::nuevo("I-1".to_string()).expect("intento de prueba");
     let sesion = SesionId::nuevo("ses_1".to_string()).expect("sesion de prueba");
@@ -97,7 +104,7 @@ fn encolar(base: &mut rusqlite::Connection, pedido: &str) {
             en: en(),
         },
     ];
-    for (n, evento) in eventos.into_iter().enumerate() {
+    for (n, evento) in eventos.into_iter().take(pasos).enumerate() {
         relay_log::registrar(base, &evento, &format!("t/{pedido}#{n}"), None).expect("registra");
     }
 }
@@ -144,5 +151,40 @@ fn mergeada_si_falta_sobre_encolado_no_reconstruye_la_firma() {
     assert!(
         relay_log::mergeada_registrada(&base, "T-1").expect("registrada"),
         "Mergeada lands"
+    );
+}
+
+/// #1672: the PR stood on `STALE` in the machine, then moved to `HEAD`
+/// without a new `PrAbierta`, and the forge merged `HEAD`. The rebuilt
+/// signature over `HEAD` used to be refused (I3) on every reconcile pass;
+/// the walk now records the merged head first and closes the order.
+#[test]
+fn mergeada_si_falta_con_head_no_visto_registra_el_head_y_mergea() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).expect(".lanzar");
+    let ruta = relay_log::ruta_db(&root);
+    let mut base = relay_log::conectar(&ruta).expect("eventos.db");
+    sembrar(&mut base, "T-2");
+    llevar(&mut base, "T-2", 5);
+    drop(base);
+    assert!(matches!(
+        estado_de(&root, "T-2"),
+        Estado::PrAbierta { head: Some(h), .. } if h == sha(STALE)
+    ));
+
+    relay_engine::cohorte_eventos::registrar_mergeada_si_falta(
+        &root,
+        &["T-2".to_string()],
+        HEAD,
+        ACTOR,
+        AHORA,
+    )
+    .expect("the merged head is recorded before its rebuilt signature");
+    assert_eq!(estado_de(&root, "T-2"), Estado::Mergeado);
+    let base = relay_log::conectar(&ruta).expect("eventos.db");
+    assert!(
+        relay_log::firmada_cubre(&base, "T-2", HEAD).expect("cubre"),
+        "the rebuilt signature binds to the merged head"
     );
 }

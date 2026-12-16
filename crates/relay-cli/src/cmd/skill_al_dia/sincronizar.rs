@@ -12,9 +12,6 @@ const CLONE_LOCK: &str = "skill_al_dia.lock";
 /// Lock wait bound for the blocking consumer.
 const LOCK_WAIT_SECS: u64 = 120;
 
-/// Suite marker: no real processes under the suite.
-const SUITE_ENV: &str = "SCRUM_TEST_REPO";
-
 /// `<git-dir>/skill_al_dia.lock`, resolved from the filesystem (no git call);
 /// `None` when the skill is not a checkout. Same file the gate held through
 /// `rev-parse --git-dir` before.
@@ -63,7 +60,7 @@ pub(crate) fn binary_head(skill: &str) -> Option<String> {
 ///
 /// In-process, so no bridge timeout can roll a slow compile back.
 fn publish(skill: &str, viejo: &str) -> Result<String, String> {
-    if std::env::var(SUITE_ENV).is_ok_and(|v| !v.trim().is_empty()) {
+    if relay_core::entorno::en_suite() {
         // SUITE-SIN-HIJOS: no real processes under the suite and nothing
         // written anywhere; a test that needs a fresh binary uses a double
         // whose `--build-head` prints the head.
@@ -136,7 +133,7 @@ pub(crate) fn repoint_entry(skill: &Path, entry: &Path) -> Option<PathBuf> {
     }
     let tmp = entry.with_extension("relay-tmp");
     let _ = std::fs::remove_file(&tmp);
-    std::os::unix::fs::symlink(&binary, &tmp).ok()?;
+    relay_core::fs::enlazar(&binary, &tmp).ok()?;
     std::fs::rename(&tmp, entry).ok()?;
     Some(binary)
 }
@@ -189,7 +186,7 @@ fn note_cost(raiz: Option<&str>, started_ms: Option<f64>, resultado: &str) {
         "inicio_s": t0 / 1000.0,
         "duracion_ms": ((now_ms - t0) * 1000.0).round() / 1000.0,
         "resultado": resultado,
-        "ppid": std::os::unix::process::parent_id(),
+        "ppid": relay_core::proceso::padre(),
     });
     if let Some((cpu, rss)) = self_usage() {
         row["cpu_ms"] = cpu.into();
@@ -213,28 +210,15 @@ fn note_cost(raiz: Option<&str>, started_ms: Option<f64>, resultado: &str) {
 }
 
 fn self_usage() -> Option<(f64, f64)> {
-    use nix::sys::resource::{getrusage, UsageWho};
-    let ms =
-        |tv: nix::sys::time::TimeVal| tv.tv_sec() as f64 * 1000.0 + tv.tv_usec() as f64 / 1000.0;
-    let mut cpu = 0.0;
-    let mut rss: i64 = 0;
-    let mut ok = false;
-    for who in [UsageWho::RUSAGE_SELF, UsageWho::RUSAGE_CHILDREN] {
-        if let Ok(u) = getrusage(who) {
-            ok = true;
-            cpu += ms(u.user_time()) + ms(u.system_time());
-            rss = rss.max(u.max_rss());
-        }
-    }
-    if !ok {
-        return None;
-    }
-    let mb = if cfg!(target_os = "macos") {
-        (rss as f64 / (1024.0 * 1024.0) * 1000.0).round() / 1000.0
-    } else {
-        (rss as f64 / 1024.0 * 1000.0).round() / 1000.0
-    };
+    let propio = relay_core::proceso::uso_propio();
+    let hijos = relay_core::proceso::uso_hijos();
+    let cpu = propio.cpu_ms + hijos.cpu_ms;
+    let rss = propio
+        .rss_mb
+        .unwrap_or(0.0)
+        .max(hijos.rss_mb.unwrap_or(0.0));
     let cpu_ms: f64 = ((cpu * 1000.0).round()) / 1000.0;
+    let mb: f64 = (rss * 1000.0).round() / 1000.0;
     Some((cpu_ms, mb))
 }
 
@@ -544,12 +528,12 @@ mod pruebas {
         let mut antes = Vec::new();
         archivos_git(&gitdir, &gitdir, &mut antes);
         antes.sort();
-        let previo = std::env::var(SUITE_ENV).ok();
-        std::env::set_var(SUITE_ENV, "1");
+        let previo = std::env::var(relay_core::entorno::SUITE).ok();
+        std::env::set_var(relay_core::entorno::SUITE, "1");
         let publicado = publish(repo, &base);
         match previo {
-            Some(valor) => std::env::set_var(SUITE_ENV, valor),
-            None => std::env::remove_var(SUITE_ENV),
+            Some(valor) => std::env::set_var(relay_core::entorno::SUITE, valor),
+            None => std::env::remove_var(relay_core::entorno::SUITE),
         }
         assert_eq!(publicado, Ok(base));
         assert!(
@@ -559,10 +543,14 @@ mod pruebas {
         let mut despues = Vec::new();
         archivos_git(&gitdir, &gitdir, &mut despues);
         despues.sort();
-        assert_eq!(despues, antes, "publish under SUITE_ENV writes nothing");
+        assert_eq!(
+            despues, antes,
+            "publish under relay_core::entorno::SUITE writes nothing"
+        );
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_dangling_entry_into_the_skill_is_repointed_to_the_binary() {
         let home = tempfile::tempdir().unwrap();
         let skill = home.path().join("skill");
@@ -577,6 +565,7 @@ mod pruebas {
     }
 
     #[test]
+    #[cfg(unix)]
     fn an_entry_outside_the_skill_is_left_alone() {
         let home = tempfile::tempdir().unwrap();
         let skill = home.path().join("skill");

@@ -521,8 +521,24 @@ pub fn pasar_con_memoria(
     gracia_s: f64,
     memoria: &mut MemoriaFallos,
 ) -> SalidaPaso {
+    pasar_en(inbox, vista, ejecutor, ahora, gracia_s, memoria, None)
+}
+
+/// [`pasar_con_memoria`] over the receipts of `alcance` only, or every
+/// receipt with `None`. A scoped pass skips the orphan sweep: orphans have
+/// no new event by definition, the periodic pass finds them.
+pub fn pasar_en(
+    inbox: &Path,
+    vista: &dyn Vista,
+    ejecutor: &mut dyn Ejecutor,
+    ahora: f64,
+    gracia_s: f64,
+    memoria: &mut MemoriaFallos,
+    alcance: Option<&crate::novedades::Alcance>,
+) -> SalidaPaso {
     let recibos: Vec<(String, Value)> = crate::receipt_base::con_ruta(inbox)
         .into_iter()
+        .filter(|(id, _, datos)| alcance.is_none_or(|a| a.incluye(id, datos)))
         .map(|(id, ruta, mut datos)| {
             if let Some(mapa) = datos.as_object_mut() {
                 mapa.insert("_ruta".into(), json!(ruta.display().to_string()));
@@ -532,7 +548,11 @@ pub fn pasar_con_memoria(
         .collect();
     let mut salida = SalidaPaso::default();
     let pms = duenos_del_registro(inbox);
-    let huerfanos = decidir_huerfanos(&recibos, vista, inbox.parent().unwrap_or(inbox));
+    let huerfanos = if alcance.is_some() {
+        Vec::new()
+    } else {
+        decidir_huerfanos(&recibos, vista, inbox.parent().unwrap_or(inbox))
+    };
     for efecto in decidir(&recibos, vista, ahora, gracia_s)
         .into_iter()
         .chain(huerfanos)
@@ -624,6 +644,8 @@ pub struct VistaReal<'a, G: GitHub> {
     /// Forge client.
     pub gh: &'a G,
     prs: RefCell<BTreeMap<(String, u64), Option<Value>>>,
+    /// The gate book of the pass (summary rows), read once.
+    gates: RefCell<Option<std::rc::Rc<Vec<Value>>>>,
     /// Gestion dir: the rework checks read its launch log, gate book and
     /// gate queue. Empty in tests (fail closed); production sets it.
     gestion: Option<PathBuf>,
@@ -640,6 +662,7 @@ impl<'a, G: GitHub> VistaReal<'a, G> {
         Self {
             gh,
             prs: RefCell::new(BTreeMap::new()),
+            gates: RefCell::new(None),
             gestion: None,
             forja: RefCell::new(ForjaMemo::vacio()),
             listadas: ListadoForja::compartido(),
@@ -670,11 +693,45 @@ impl<'a, G: GitHub> VistaReal<'a, G> {
         })
     }
 
+    /// The gate book of the pass, without the bulky keys (the verdict
+    /// reads none of them), read once per pass instead of once per receipt.
+    fn libro_gate(&self, gestion: &Path) -> std::rc::Rc<Vec<Value>> {
+        if let Some(libro) = self.gates.borrow().as_ref() {
+            return std::rc::Rc::clone(libro);
+        }
+        let libro = std::rc::Rc::new(relay_log::gate::rows_resumen_for(gestion));
+        *self.gates.borrow_mut() = Some(std::rc::Rc::clone(&libro));
+        libro
+    }
+
+    /// The receipt's PR from the pass's open listing, when it is open
+    /// there on the registered branch: neither closed nor merged, which is
+    /// all `pr_cerrada` and `pr_mergeada` ask. Saves one `gh api` call per
+    /// open PR per pass (MOTOR-MENOS-FORJA).
+    fn abierta_listada(&self, datos: &Value, numero: u64) -> Option<Value> {
+        let proyecto = texto(datos, "project")?;
+        let rama = texto(datos, "pr_branch").or_else(|| texto(datos, "branch"))?;
+        let pull = self
+            .abiertas_de(proyecto)?
+            .into_iter()
+            .find(|p| p.numero == numero && p.rama == rama)?;
+        Some(serde_json::json!({
+            "number": numero,
+            "state": "open",
+            "merged_at": null,
+            "head": {"ref": rama, "sha": pull.head.to_string()},
+        }))
+    }
+
     fn pr(&self, datos: &Value) -> Option<Value> {
         let numero = datos.get("pr").and_then(Value::as_u64)?;
         let clave = (texto(datos, "pr_repo")?.to_string(), numero);
         if let Some(pr) = self.prs.borrow().get(&clave) {
             return pr.clone();
+        }
+        if let Some(abierta) = self.abierta_listada(datos, numero) {
+            self.prs.borrow_mut().insert(clave, Some(abierta.clone()));
+            return Some(abierta);
         }
         // Una PR que ya no está abierta se consultó una sola vez: su
         // estado final sale del memo sin tocar la forja.
@@ -823,7 +880,7 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
         let Some(gestion) = self.gestion.as_deref() else {
             return false;
         };
-        relay_log::gate::rows_for(gestion)
+        self.libro_gate(gestion)
             .iter()
             .filter(|fila| fila.get("etapa").and_then(Value::as_str) == Some("entrega"))
             .filter(|fila| fila.get("sha").and_then(Value::as_str) == Some(commit))
@@ -992,6 +1049,19 @@ pub trait Paso {
     fn forja_compartida(&mut self, _lista: std::rc::Rc<ListadoForja>) {}
     /// One pass over `inbox` (gestion of `repo`), with effect counters.
     fn pasar(&mut self, inbox: &Path, repo: &str, ahora: f64, cuando: &str) -> SalidaPaso;
+    /// Event-scoped pass (MOTOR-SIN-PASADA T1): only the receipts of the
+    /// tickets in `alcance`, without the time-driven sweeps. A step with
+    /// no scoped form runs nothing here: the periodic pass covers it.
+    fn pasar_acotado(
+        &mut self,
+        _inbox: &Path,
+        _repo: &str,
+        _ahora: f64,
+        _cuando: &str,
+        _alcance: &crate::novedades::Alcance,
+    ) -> SalidaPaso {
+        SalidaPaso::default()
+    }
 }
 
 /// Production step: `git` and `gh` evidence, the `relay` CLI for effects.
@@ -1015,6 +1085,30 @@ impl Paso for PasoReal<'_> {
     }
 
     fn pasar(&mut self, inbox: &Path, repo: &str, ahora: f64, cuando: &str) -> SalidaPaso {
+        self.pasar_real(inbox, repo, ahora, cuando, None)
+    }
+
+    fn pasar_acotado(
+        &mut self,
+        inbox: &Path,
+        repo: &str,
+        ahora: f64,
+        cuando: &str,
+        alcance: &crate::novedades::Alcance,
+    ) -> SalidaPaso {
+        self.pasar_real(inbox, repo, ahora, cuando, Some(alcance))
+    }
+}
+
+impl PasoReal<'_> {
+    fn pasar_real(
+        &mut self,
+        inbox: &Path,
+        repo: &str,
+        ahora: f64,
+        cuando: &str,
+        alcance: Option<&crate::novedades::Alcance>,
+    ) -> SalidaPaso {
         let gracia_min =
             relay_config::leer(Path::new(repo)).map_or(30.0, |cfg| cfg.topes.gracia_cierre_min);
         let gh = relay_git::GhCli;
@@ -1031,13 +1125,14 @@ impl Paso for PasoReal<'_> {
             inbox: inbox.to_path_buf(),
             cuando: cuando.to_string(),
         };
-        let salida = pasar_con_memoria(
+        let salida = pasar_en(
             inbox,
             &vista,
             &mut ejecutor,
             ahora,
             gracia_min * 60.0,
             &mut *self.memoria,
+            alcance,
         );
         self.omitidos = salida.omitidos;
         salida

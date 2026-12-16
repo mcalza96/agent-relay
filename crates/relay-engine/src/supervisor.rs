@@ -17,38 +17,8 @@
 use std::collections::HashMap;
 
 use relay_core::entorno::Proceso;
-use thiserror::Error;
 
 use crate::cupo::{Cupo, Rechazo};
-
-/// What can go wrong while stopping a child.
-#[derive(Debug, Error)]
-pub enum ErrorGrupo {
-    /// The process group cannot be signaled.
-    #[error("no se mata el grupo {grupo}: {detalle}")]
-    Senal { grupo: u32, detalle: String },
-}
-
-/// Kills the whole process group, so no orphan keeps a quota or a lock
-/// (family I: PID-ZOMBIE, LIDER-HIJO, TEST-PREVIEW-HUERFANO).
-#[cfg(unix)]
-pub fn matar_grupo(grupo: u32) -> Result<(), ErrorGrupo> {
-    use nix::sys::signal::{killpg, Signal};
-    use nix::unistd::Pid;
-    killpg(Pid::from_raw(grupo as i32), Signal::SIGKILL).map_err(|e| ErrorGrupo::Senal {
-        grupo,
-        detalle: e.to_string(),
-    })
-}
-
-/// No process groups off unix; the child handle alone owns the session.
-#[cfg(not(unix))]
-pub fn matar_grupo(grupo: u32) -> Result<(), ErrorGrupo> {
-    Err(ErrorGrupo::Senal {
-        grupo,
-        detalle: "sin grupos de procesos fuera de unix".to_string(),
-    })
-}
 
 /// Owned children by session: the quota counts these handles, never pids.
 pub struct Supervisor<P: Proceso> {
@@ -109,12 +79,11 @@ impl<P: Proceso> Supervisor<P> {
         Ok(())
     }
 
-    /// Stops a session: kills the whole group and frees its quota slot.
-    /// False when the session was not owned.
+    /// Stops a session: ends the owned child (its tree, through the shared
+    /// handle) and frees its quota slot. False when the session was not owned.
     pub fn detener(&mut self, sesion: &str) -> bool {
         if let Some(mut hijo) = self.hijos.remove(sesion) {
             hijo.matar();
-            let _ = matar_grupo(hijo.pid());
             self.cupo.liberar(sesion);
             true
         } else {

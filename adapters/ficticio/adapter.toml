@@ -2,3 +2,8 @@
 # The core names no harness: it asks each adapter for these.
 variables_sesion = ["FICTICIO_SESSION_ID"]
 ejecutables = []
+
+# Dev child model key (DEV-SIN-CREDENCIALES): the only model credential the
+# launcher passes to a dev child of this adapter; every other known model
+# key never passes. Session vars above pass too.
+llave_modelo = "FICTICIO_API_KEY"

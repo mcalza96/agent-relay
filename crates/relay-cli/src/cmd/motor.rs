@@ -82,7 +82,7 @@ fn cada_s(args: &[String]) -> u64 {
 /// Usage of the command, printed by `--help`/`-h` (stdout, exit 0) and
 /// by unknown flags or subcommands (stderr, exit 2). Printing it never
 /// touches the casa: no lock, no start, no side effect.
-const USO: &str = "uso: relay motor [run] [tick] [instalar --seco] [--casa DIR]";
+const USO: &str = "uso: relay motor [run] [tick] [instalar --seco] [desinstalar] [--casa DIR]";
 
 /// First-argument dispatch, pure so tests pin it: only `Correr` and `Paso`
 /// touch the casa. Any dash flag other than help is a usage error, never a
@@ -93,8 +93,10 @@ enum Destino {
     Correr,
     /// One pass: `tick`.
     Paso,
-    /// `instalar`.
+    /// `instalar` / `install`.
     Instalar,
+    /// `desinstalar` / `uninstall`.
+    Desinstalar,
     /// `--help` / `-h`.
     Ayuda,
     /// Unknown flag or subcommand, with its exit code and detail.
@@ -104,7 +106,8 @@ enum Destino {
 fn destino(primero: Option<&str>) -> Destino {
     match primero {
         Some("tick") => Destino::Paso,
-        Some("instalar") => Destino::Instalar,
+        Some("instalar") | Some("install") => Destino::Instalar,
+        Some("desinstalar") | Some("uninstall") => Destino::Desinstalar,
         Some("run") | None => Destino::Correr,
         Some("--help") | Some("-h") => Destino::Ayuda,
         Some(flag) if flag.starts_with('-') => Destino::Uso {
@@ -230,6 +233,7 @@ pub fn run(args: &[String]) -> i32 {
                 relay: exe,
                 listadas: None,
             };
+            let mut hold = relay_core::wake::FileHold::for_casa(&casa);
             let reporte = daemon::tick(Tick {
                 casa: &casa,
                 ahora,
@@ -239,6 +243,7 @@ pub fn run(args: &[String]) -> i32 {
                 avisos: &mut buzon,
                 relay_procesos,
                 relay_umbral,
+                sleep_hold: Some(&mut hold),
                 legacy: None,
                 reconciliar: Some(&mut paso),
                 motor: Some(&mut reglas),
@@ -273,7 +278,31 @@ pub fn run(args: &[String]) -> i32 {
                 let _ = instalacion::proyectos_de(&casa);
                 return 0;
             }
-            crate::motor_install::execute(&plan)
+            let spec = instalacion::motor_spec(
+                &binario,
+                &casa.to_string_lossy(),
+                &path_gate,
+                &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+            );
+            crate::motor_install::execute(&spec, resto.iter().any(|a| a == "--retirar-fondo"))
+        }
+        Destino::Desinstalar => {
+            let resto = &args[1..];
+            let casa = casa_de(resto);
+            let binario = std::env::current_exe()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| "relay".to_string());
+            let spec = instalacion::motor_spec(
+                &binario,
+                &casa.to_string_lossy(),
+                &Sistema.var("PATH").unwrap_or_default(),
+                &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+            );
+            if resto.iter().any(|a| a == "--seco") {
+                println!("remove {}", spec.label);
+                return 0;
+            }
+            crate::motor_install::execute_uninstall(&spec)
         }
         Destino::Correr => correr(&casa_de(args), cada_s(args)),
         Destino::Ayuda => {
@@ -359,17 +388,14 @@ fn pmset() -> Option<String> {
 
 /// Storm inputs of the pass: live `relay` processes plus the alarm floor.
 ///
-/// One bounded `ps`; the floor comes from the first registered project's
-/// config, defaulting to [`daemon::RELAY_PROCESOS_ALARMA`].
+/// One bounded snapshot; the floor comes from the first registered
+/// project's config, defaulting to [`daemon::RELAY_PROCESOS_ALARMA`].
 fn recursos_paso(casa: &Path) -> (usize, usize) {
-    let comandos: Vec<String> = std::process::Command::new("ps")
-        .args(["-ax", "-o", "command="])
-        .output()
-        .ok()
-        .map(|salida| {
-            String::from_utf8_lossy(&salida.stdout)
-                .lines()
-                .map(str::to_string)
+    let comandos: Vec<String> = relay_core::proceso::listar()
+        .map(|tabla| {
+            tabla
+                .iter()
+                .map(relay_core::proceso::ProcesoInfo::command_line)
                 .collect()
         })
         .unwrap_or_default();
@@ -421,25 +447,18 @@ fn correr(casa: &Path, cada: u64) -> i32 {
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
         let propio = relay_engine::autoexec::hash_de(&exe).unwrap_or_default();
         let mut memoria = relay_engine::reconciliar::MemoriaFallos::nuevo();
+        let mut cursores = relay_engine::novedades::Cursores::nuevo();
         loop {
             if relay_engine::autoexec::debe_autoexec(&exe, &propio) {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::process::CommandExt;
-                    let e = std::process::Command::new(&exe)
-                        .arg("motor")
-                        .arg("run")
-                        .arg("--casa")
-                        .arg(casa)
-                        .exec();
-                    eprintln!("relay motor: no re-ejecuta ({e})");
-                    return 1;
-                }
-                #[cfg(not(unix))]
-                {
+                let casa_s = casa.to_string_lossy();
+                let args = ["motor", "run", "--casa", casa_s.as_ref()];
+                let e = relay_core::proceso::reemplazar(&exe, &args);
+                if e.kind() == std::io::ErrorKind::Unsupported {
                     eprintln!("relay motor: binario nuevo, saliendo para actualizar");
                     return 0;
                 }
+                eprintln!("relay motor: no re-ejecuta ({e})");
+                return 1;
             }
             let ahora = relay_core::entorno::epoch_now();
             let fuente = fuente_paso(casa);
@@ -459,7 +478,11 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 relay: exe.clone(),
                 listadas: None,
             };
+            // The full pass covers every event so far: the scoped passes
+            // below start from here (MOTOR-SIN-PASADA T1).
+            cursores.al_dia(casa);
             let inicio = std::time::Instant::now();
+            let mut hold = relay_core::wake::FileHold::for_casa(casa);
             let reporte = daemon::tick(Tick {
                 casa,
                 ahora,
@@ -469,6 +492,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 avisos: &mut buzon,
                 relay_procesos,
                 relay_umbral,
+                sleep_hold: Some(&mut hold),
                 legacy: None,
                 reconciliar: Some(&mut paso),
                 motor: Some(&mut reglas),
@@ -493,9 +517,77 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 let _ = writeln!(log, "{linea}");
             }
             instalacion::recortar_log(&casa.join("motor.log"), instalacion::TOPE_LOG);
-            tokio::time::sleep(std::time::Duration::from_secs(cada)).await;
+            // MOTOR-SIN-PASADA T1: until the next full pass, wake on order
+            // events. A look is one rowid range scan per project; only a
+            // project with new order events runs a pass, scoped to the
+            // tickets they name.
+            let fin = std::time::Instant::now() + std::time::Duration::from_secs(cada);
+            while std::time::Instant::now() < fin {
+                tokio::time::sleep(SONDEO).await;
+                let novedades = cursores.novedades(casa);
+                if !novedades.is_empty() {
+                    pasada_acotada(casa, &exe, &mut memoria, &novedades);
+                }
+            }
         }
     })
+}
+
+/// How often the motor looks for new order events between full passes.
+const SONDEO: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// One event-scoped pass over `novedades`, logged like a full pass with
+/// `"acotada": true` and the tickets it covered.
+fn pasada_acotada(
+    casa: &Path,
+    exe: &Path,
+    memoria: &mut relay_engine::reconciliar::MemoriaFallos,
+    novedades: &[relay_engine::novedades::Novedad],
+) {
+    let ahora = relay_core::entorno::epoch_now();
+    let mut buzon = Buzon;
+    let mut runner_rec = relay_engine::legacy_pass::LiveRunner;
+    let mut paso = relay_engine::reconciliar::PasoReal {
+        runner: &mut runner_rec,
+        relay: exe.to_path_buf(),
+        memoria,
+        omitidos: 0,
+        listadas: None,
+    };
+    let mut runner_motor = relay_engine::legacy_pass::LiveRunner;
+    let mut reglas = relay_engine::motor_real::PasoMotor {
+        runner: &mut runner_motor,
+        relay: exe.to_path_buf(),
+        listadas: None,
+    };
+    let reporte = daemon::tick_acotado(daemon::TickAcotado {
+        casa,
+        ahora,
+        novedades,
+        avisos: &mut buzon,
+        reconciliar: Some(&mut paso),
+        motor: Some(&mut reglas),
+    });
+    let tickets: Vec<&String> = novedades.iter().flat_map(|n| n.alcance.0.iter()).collect();
+    let linea = serde_json::json!({
+        "ts": relay_core::tiempo::instante_de(ahora),
+        "acotada": true,
+        "tickets": tickets,
+        "dur_ms": reporte.dur_ms,
+        "ms": reporte.ms,
+        "efectos_ok": reporte.efectos_ok,
+        "efectos_fallidos": reporte.efectos_fallidos,
+        "proyectos": reporte.proyectos,
+        "alarmas": reporte.alarmas,
+    });
+    if let Ok(mut log) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(casa.join("motor.log"))
+    {
+        use std::io::Write as _;
+        let _ = writeln!(log, "{linea}");
+    }
 }
 
 #[cfg(test)]
@@ -530,6 +622,9 @@ mod pruebas_marca {
         assert_eq!(destino(Some("run")), Destino::Correr);
         assert_eq!(destino(Some("tick")), Destino::Paso);
         assert_eq!(destino(Some("instalar")), Destino::Instalar);
+        assert_eq!(destino(Some("install")), Destino::Instalar);
+        assert_eq!(destino(Some("desinstalar")), Destino::Desinstalar);
+        assert_eq!(destino(Some("uninstall")), Destino::Desinstalar);
         assert_eq!(destino(Some("--help")), Destino::Ayuda);
         assert_eq!(destino(Some("-h")), Destino::Ayuda);
     }

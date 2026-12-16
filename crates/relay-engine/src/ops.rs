@@ -7,27 +7,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-pub(crate) fn parsear_tabla(texto: &str) -> HashMap<String, (i64, String)> {
-    let mut tabla = HashMap::new();
-    for linea in texto.lines() {
-        // Split into two: the command keeps its arguments.
-        let Some((pid, resto)) = linea.trim_start().split_once(char::is_whitespace) else {
-            continue;
-        };
-        let Some((ppid, comando)) = resto.trim_start().split_once(char::is_whitespace) else {
-            continue;
-        };
-        let comando = comando.trim_start();
-        let (Ok(pid), Ok(ppid), false) =
-            (pid.parse::<i64>(), ppid.parse::<i64>(), comando.is_empty())
-        else {
-            continue;
-        };
-        tabla.insert(pid.to_string(), (ppid, comando.to_string()));
-    }
-    tabla
-}
-
 pub(crate) fn por_ejecutable(
     ejecutables: &HashSet<String>,
     tabla: &HashMap<String, (i64, String)>,
@@ -126,21 +105,9 @@ pub fn motivo_incierto(fase: &str) -> String {
 
 #[cfg(test)]
 mod tests_tabla {
-    use super::{base_de, contar_relay, parsear_tabla, por_ejecutable};
+    use super::{base_de, contar_relay, por_ejecutable};
 
     use std::collections::{HashMap, HashSet};
-
-    #[test]
-    fn keeps_commands_with_arguments() {
-        let tabla =
-            parsear_tabla("    1     0 /sbin/launchd\n 7897  6506 claude --resume\n 9  1 a  b");
-        assert_eq!(
-            tabla.get("7897"),
-            Some(&(6506, "claude --resume".to_string()))
-        );
-        assert_eq!(tabla.get("1"), Some(&(0, "/sbin/launchd".to_string())));
-        assert_eq!(tabla.get("9"), Some(&(1, "a  b".to_string())));
-    }
 
     #[test]
     fn counts_relay_binary() {

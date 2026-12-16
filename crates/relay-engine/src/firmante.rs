@@ -10,7 +10,6 @@ use relay_core::names::adapter_name_valid;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// Identity data of one adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,9 +59,11 @@ pub fn adapters(dir: &Path) -> Vec<Adapter> {
 pub trait Sistema {
     fn var(&self, nombre: &str) -> Option<String>;
     fn yo(&self) -> i64;
-    /// `{pid: (ppid, command)}`, or `None` when `ps` fails (fail closed).
+    /// `{pid: (ppid, command)}`, or `None` when the process table cannot
+    /// be read (fail closed).
     fn tabla(&self) -> Option<HashMap<String, (i64, String)>>;
-    /// Start time of `pid` (`ps -o lstart=` in the C locale).
+    /// Start time of `pid` as an opaque token (epoch seconds): stored in
+    /// the lease and compared against the same read on later calls.
     fn inicio(&self, pid: i64) -> Option<String>;
 }
 
@@ -77,28 +78,23 @@ impl Sistema for SistemaReal {
         i64::from(std::process::id())
     }
     fn tabla(&self) -> Option<HashMap<String, (i64, String)>> {
-        let o = Command::new("ps")
-            .args(["-A", "-o", "pid=,ppid=,command="])
-            .output()
-            .ok()?;
-        Some(crate::ops::parsear_tabla(&String::from_utf8_lossy(
-            &o.stdout,
-        )))
+        let tabla = relay_core::proceso::listar()?;
+        Some(
+            tabla
+                .into_iter()
+                .map(|p| (p.pid.to_string(), (i64::from(p.ppid), p.command_line())))
+                .collect(),
+        )
     }
     fn inicio(&self, pid: i64) -> Option<String> {
         if pid <= 1 {
             return None;
         }
-        let o = Command::new("ps")
-            .args(["-p", &pid.to_string(), "-o", "lstart="])
-            .env("LC_ALL", "C")
-            .output()
-            .ok()?;
-        if !matches!(o.status.code(), Some(0 | 1)) {
-            return None;
-        }
-        let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
-        (!t.is_empty()).then_some(t)
+        let pid = u32::try_from(pid).ok()?;
+        let fila = relay_core::proceso::listar()?
+            .into_iter()
+            .find(|p| p.pid == pid)?;
+        (fila.start_time > 0).then(|| fila.start_time.to_string())
     }
 }
 

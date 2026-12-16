@@ -35,11 +35,12 @@ pub mod sesiones;
 
 pub use consultas::{
     cause_counts_by_day, delivery_rows, firmada_cubre, firmas, firmas_de_pr, firmas_todas,
-    gate_rows, gate_rows_modo, gate_rows_since, ids_eventos, ids_recibos, lanzamientos,
-    lanzamientos_todos, linea_pedido, lineas, lineas_todas, mergeada_registrada, next_event_id,
-    pedidos_de_pr, pendientes_de, por_linea, queue_rows, recibos_de_linea, resumen_pr,
-    resumen_ticket, rojos_merge, row_suffix, row_ts, sesiones, sesiones_todas, ultimo_evento,
-    ultimo_gate_terminado, vivos, QueueRow, ReciboLinea,
+    gate_rows, gate_rows_modo, gate_rows_resumen, gate_rows_resumen_tras, gate_rows_since,
+    ids_eventos, ids_recibos, lanzamientos, lanzamientos_todos, linea_pedido, lineas, lineas_todas,
+    mergeada_registrada, next_event_id, pedidos_de_pr, pendientes_de, por_linea, queue_rows,
+    recibos_de_linea, resumen_pr, resumen_ticket, rojos_merge, row_suffix, row_ts, sesiones,
+    sesiones_todas, tickets_desde, ultimo_evento, ultimo_gate_terminado, ultimo_id_evento, vivos,
+    QueueRow, ReciboLinea,
 };
 pub use decision::{latest_ticket_decisions, record_ticket_decision, TicketDecision};
 pub use esquema::{conectar, connect_if_present, ruta_db};
@@ -47,9 +48,10 @@ pub use importar::{importar, importar_recibo, importar_seco, Informe, SinMapear}
 pub use proyeccion::{guardar, leer, sembrar};
 pub use proyectar_recibo::{
     discarded_queue_at, live_receipt_path, mostrar_recibo, mostrar_recibos, mostrar_todos,
-    proyectos_cola, queue_at, queue_entry_at, queue_sustains, receipt_at, receipts_with_path_at,
-    receipts_with_paths, recibos_con_ruta, show_deliveries, show_queue, terminal_ids_at, verificar,
-    Informe as InformeVerificacion, QueueEntry, CLAIM_SUFFIX, DELIVERY_SUFFIX,
+    proyectos_cola, queue_at, queue_entry_at, queue_sustains, receipt_at, receipt_at_en,
+    receipts_with_path_at, receipts_with_paths, recibos_con_ruta, show_deliveries, show_queue,
+    terminal_ids_at, verificar, Informe as InformeVerificacion, QueueEntry, CLAIM_SUFFIX,
+    DELIVERY_SUFFIX,
 };
 pub use registrar::{registrar, registrar_latido, registrar_recibo};
 pub use relaunch_cause::{

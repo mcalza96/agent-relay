@@ -53,7 +53,7 @@ mkdir -p r
 if [ -f a.txt ] && [ -f b.txt ] && [ ! -f junta-verde ]; then
   printf '%s' '<testsuite tests="1" failures="1" errors="0"><testcase classname="m" name="roto"><failure message="rompe">junta</failure></testcase></testsuite>' > r/a.xml
 else
-  if [ -f b.txt ] && [ -f junta-verde ]; then sleep 10; fi
+  if [ -f b.txt ] && [ -f lento ]; then sleep 2; fi
   printf '%s' '<testsuite tests="1" failures="0" errors="0"><testcase classname="m" name="ok"/></testsuite>' > r/a.xml
 fi
 "#;
@@ -66,7 +66,12 @@ if [ "$1" = "api" ]; then
   exit 0
 fi
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
-  printf '{"state":"%s","mergeCommit":null}' "$(cat "$GH_DIR/state")"
+  cabeza=$(cat "$GH_DIR/head_$3" 2>/dev/null)
+  if [ "$(cat "$GH_DIR/state")" != "OPEN" ] && [ -n "$cabeza" ] && git --git-dir="$GH_DIR/../origin.git" log --merges --format=%P main 2>/dev/null | awk -v h="$cabeza" 'NF>1 && $2==h {f=1} END{exit !f}'; then
+    printf '{"state":"MERGED","mergeCommit":null}'
+  else
+    printf '{"state":"OPEN","mergeCommit":null}'
+  fi
   exit 0
 fi
 echo "unexpected gh call: $*" >&2
@@ -387,7 +392,7 @@ fn parallel_merges_push_in_order() {
     // Two queue rows merge concurrently. Whichever fusion pushes first
     // becomes the base of the other (the push-time `MainAvanzo` rebuild),
     // so the final stack is F1-on-F2 only when G-1 wins the race: G-2's
-    // gate sleeps 10 s, and a G-1 stalled past that (load on the CI
+    // gate sleeps 2 s, and a G-1 stalled past that (load on the CI
     // runner did it in runs 49571854018 and 49588839361) lets G-2 push
     // first and G-1 rebuild on top. Both orders are a valid
     // serialization — no push is lost — so the test accepts either stack
@@ -395,6 +400,9 @@ fn parallel_merges_push_in_order() {
     let m = Mundo::nuevo();
     let h1 = commit_file(&m.app, "a.txt", "a");
     std::fs::write(m.app.join("junta-verde"), "ok").unwrap();
+    // Only this race slows G-2's gate (2 s): the other tests that commit
+    // b.txt + junta-verde paid 10 s per gate for nothing (TESTS-LENTOS).
+    std::fs::write(m.app.join("lento"), "ok").unwrap();
     let h2 = commit_file(&m.app, "b.txt", "b");
     m.cabezas(&[("1", &h1), ("2", &h2)]);
     m.fila("G-1", 1, 1, &h1);

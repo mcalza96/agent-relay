@@ -14,7 +14,6 @@ use relay_harness::lanzar_opencode::{Arranque, Lanzar};
 use relay_harness::sesion::Opencode;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -39,18 +38,20 @@ pub fn relay_para(project: &Path) -> String {
     relay_gate::runner::citar(&skill().join("bin/relay").to_string_lossy())
 }
 
-/// Child environment of a dev session: the project's `[entorno_dev]` under
-/// what the launcher already set (same rule as the seeded
-/// `.cargo/config.toml`), with the non-interactive session editor pinned:
-/// a headless dev must never hang on an editor.
+/// Declared dev environment with the thread caps filled in: the caps of
+/// this machine at the declared `[dev_limits]` (or the computed default)
+/// under the project's `[entorno_dev]` (declared keys win per variable).
+/// This is the `declarado` map for `super::entorno_dev`, which then applies
+/// the harness allowlist (launcher values win per key, credentials and
+/// foreign model keys never pass). The gate never goes through here, so its
+/// config and priority stay as they are.
 #[must_use]
-pub fn entorno_hijo(declarado: BTreeMap<String, String>) -> Vec<(String, String)> {
-    let mut entorno: Vec<(String, String)> = declarado
-        .into_iter()
-        .filter(|(k, _)| std::env::var(k).ok().filter(|v| !v.is_empty()).is_none())
-        .collect();
-    relay_core::entorno::pin_no_editor(&mut entorno);
-    entorno
+pub fn dev_child_env(project: &Path) -> BTreeMap<String, String> {
+    relay_config::proyecto::dev_launch_env_en(
+        project,
+        relay_core::dev_limits::machine_cores(),
+        super::cupo_maquina::tope(),
+    )
 }
 
 pub(crate) fn cita(partes: &[&str]) -> String {
@@ -102,8 +103,8 @@ impl<G: Git> Real<'_, G> {
             .arg(salida)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0);
+            .stderr(Stdio::null());
+        relay_core::proceso::detach(&mut mando);
         let _ = relay_core::proceso::soltar(&mut mando);
     }
 }
@@ -156,11 +157,14 @@ impl<G: Git> Mundo for Real<'_, G> {
         };
         let cmd = self.adapter.comando(&a).map_err(FallaCli::Otra)?;
         let salida = qdir(self.root).join(format!("{}.out", s(entry, "id")));
-        // TARGET-COMPARTIDO: the project's `[entorno_dev]` reaches the dev
-        // child; what the user already set on the launcher wins (same rule
-        // as the seeded `.cargo/config.toml`).
+        // TARGET-COMPARTIDO + DEV-SIN-CREDENCIALES + DEV-RECURSOS-ACOTADOS:
+        // the thread caps plus the project's `[entorno_dev]` reach the dev
+        // child through the explicit allowlist of the harness's
+        // `adapter.toml`; launcher credentials never do (known limit:
+        // `~/.ssh` stays visible, no real sandbox).
         let proyecto = Path::new(s(entry, "project"));
-        let entorno = entorno_hijo(relay_config::proyecto::dev_env_en(proyecto));
+        let entorno =
+            super::entorno_dev::entorno_dev_para(self.harness, self.relay, dev_child_env(proyecto));
         let adapter = self.adapter;
         match arrancar(
             &cmd,
@@ -359,9 +363,7 @@ impl<G: Git> Mundo for Real<'_, G> {
 
 #[cfg(test)]
 mod tests {
-    use super::entorno_hijo;
-    use std::collections::BTreeMap;
-
+    use super::dev_child_env;
     /// Without a project zipapp the dev and PM commands name the skill's
     /// native binary: `scripts/relay.py` is gone.
     #[test]
@@ -374,30 +376,34 @@ mod tests {
     }
 
     #[test]
-    fn the_dev_child_pins_a_non_interactive_editor() {
-        // A unique launcher-side variable passes through; the pinned
-        // editor wins over both the launcher and the declared project env.
-        let declarado = BTreeMap::from([
-            ("RELAY_TEST_ENTORNO_HIJO_X".to_string(), "1".to_string()),
-            ("GIT_EDITOR".to_string(), "vi".to_string()),
-        ]);
-        let entorno = entorno_hijo(declarado);
-        let git_editor = entorno
-            .iter()
-            .filter(|(k, _)| k == "GIT_EDITOR")
-            .collect::<Vec<_>>();
-        assert_eq!(
-            git_editor,
-            [("GIT_EDITOR".to_string(), "true".to_string())]
-                .iter()
-                .collect::<Vec<_>>()
-        );
-        assert!(entorno.contains(&("RELAY_TEST_ENTORNO_HIJO_X".to_string(), "1".to_string())));
-        for (k, v) in relay_core::entorno::SESSION_NO_EDITOR {
-            assert!(
-                entorno.contains(&(k.to_string(), v.to_string())),
-                "dev child pins {k}={v}"
-            );
+    fn the_dev_child_without_limits_gets_the_computed_caps() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let env = dev_child_env(dir.path());
+        let n = relay_core::dev_limits::dev_threads(super::super::cupo_maquina::tope());
+        for (k, v) in relay_core::dev_limits::thread_env(n) {
+            assert_eq!(env.get(&k), Some(&v), "{k}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn declared_limits_rule_and_declared_keys_win_per_variable() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir_all(dir.path().join(".agent-relay"))?;
+        std::fs::write(
+            dir.path().join(".agent-relay/proyecto.toml"),
+            "[dev_limits]\nthreads = 9\n[entorno_dev]\nCARGO_BUILD_JOBS = \"5\"\n",
+        )?;
+        let env = dev_child_env(dir.path());
+        assert_eq!(env.get("RAYON_NUM_THREADS").map(String::as_str), Some("9"));
+        assert_eq!(env.get("OMP_NUM_THREADS").map(String::as_str), Some("9"));
+        assert_eq!(env.get("MAKEFLAGS").map(String::as_str), Some("-j9"));
+        assert_eq!(env.get("UV_THREADPOOL_SIZE").map(String::as_str), Some("9"));
+        assert_eq!(
+            env.get("CARGO_BUILD_JOBS").map(String::as_str),
+            Some("5"),
+            "a declared key wins over the cap"
+        );
+        Ok(())
     }
 }

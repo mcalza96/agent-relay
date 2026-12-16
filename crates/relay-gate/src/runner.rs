@@ -140,66 +140,6 @@ pub fn expandir_plantilla(rutas: &[String], plantilla: &str) -> String {
     plantilla.replace("{tests}", &lista)
 }
 
-/// Live descendants of `raiz` from a `ps` snapshot, breadth-first.
-///
-/// Empty when `ps` is missing or fails: the caller still kills the direct
-/// child, it just cannot sweep grandchildren.
-fn descendientes(raiz: i32) -> Vec<i32> {
-    let salida = Command::new("ps").args(["-o", "pid=,ppid=", "-A"]).output();
-    let Ok(salida) = salida else {
-        return Vec::new();
-    };
-    if !salida.status.success() {
-        return Vec::new();
-    }
-    let mut hijos: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
-    for linea in String::from_utf8_lossy(&salida.stdout).lines() {
-        let mut partes = linea.split_whitespace();
-        let (Some(pid), Some(ppid)) = (partes.next(), partes.next()) else {
-            continue;
-        };
-        let (Ok(pid), Ok(ppid)) = (pid.parse::<i32>(), ppid.parse::<i32>()) else {
-            continue;
-        };
-        hijos.entry(ppid).or_default().push(pid);
-    }
-    let mut vistos = vec![raiz];
-    let mut cola = vec![raiz];
-    while let Some(actual) = cola.pop() {
-        if let Some(mas) = hijos.get(&actual) {
-            for pid in mas {
-                if !vistos.contains(pid) {
-                    vistos.push(*pid);
-                    cola.push(*pid);
-                }
-            }
-        }
-    }
-    vistos.remove(0);
-    vistos
-}
-
-/// SIGKILL the child and every live descendant, sweeping until the tree is
-/// empty (bounded): no orphans left behind past the timeout. The root goes
-/// in the same sweep, so the shell never reports its killed jobs.
-fn matar_arbol(raiz: i32) {
-    let limite = Instant::now() + Duration::from_secs(2);
-    loop {
-        let mut objetivos = descendientes(raiz);
-        objetivos.push(raiz);
-        for pid in objetivos {
-            let _ = nix::sys::signal::kill(
-                nix::unistd::Pid::from_raw(pid),
-                nix::sys::signal::Signal::SIGKILL,
-            );
-        }
-        std::thread::sleep(Duration::from_millis(50));
-        if descendientes(raiz).is_empty() || Instant::now() >= limite {
-            break;
-        }
-    }
-}
-
 /// Copy `tubo` into `buf` chunk by chunk until EOF.
 fn leer_en<R: Read + Send + 'static>(
     tubo: Option<R>,
@@ -304,12 +244,11 @@ pub fn correr(
             Some(_) => break,
             None => {
                 if inicio.elapsed() >= tope {
-                    // The Python runner killed the whole process group
-                    // (`start_new_session` + `killpg`); `pre_exec` is
-                    // unavailable under `forbid(unsafe_code)`, so the tree
-                    // is swept from a `ps` snapshot until empty, then the
-                    // direct child falls to `kill` either way.
-                    matar_arbol(hijo.id() as i32);
+                    // The run outlived its bound: end the whole tree through
+                    // the single process owner, then the direct child either
+                    // way. The child keeps no group of its own: the timeout
+                    // path never relied on one.
+                    relay_core::proceso::terminar_arbol(hijo.id() as i32);
                     let _ = hijo.kill();
                     expiro = true;
                     break;
@@ -322,11 +261,18 @@ pub fn correr(
         path: cwd.display().to_string(),
         reason: e.to_string(),
     })?;
-    // A setsid child inherits stdout and outlives the tree kill: waiting
+    // A detached child inherits stdout and outlives the tree kill: waiting
     // for EOF would hang the gate. Bound the reader join (like the second
     // `communicate(timeout=5)` before it) and keep what arrived so far.
-    // Abandoned readers end when the orphan exits.
-    let limite = Instant::now() + Duration::from_secs(5);
+    // Abandoned readers end when the orphan exits. After a timeout the tree
+    // was already swept, so a reader still open is held by such an orphan:
+    // drain what is in the pipe briefly instead of 5 s more (TESTS-LENTOS).
+    let espera_lectores = if expiro {
+        Duration::from_millis(500)
+    } else {
+        Duration::from_secs(5)
+    };
+    let limite = Instant::now() + espera_lectores;
     while !(lector_fuera.is_finished() && lector_error.is_finished()) {
         if Instant::now() >= limite {
             break;

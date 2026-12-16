@@ -447,14 +447,7 @@ pub fn anotar(a: &Anotacion) -> String {
 }
 
 fn ppid_por_defecto() -> u32 {
-    #[cfg(unix)]
-    {
-        std::os::unix::process::parent_id()
-    }
-    #[cfg(not(unix))]
-    {
-        std::process::id()
-    }
+    relay_core::proceso::padre()
 }
 
 fn numero_de(payload: &Map<String, Value>, clave: &str) -> Option<f64> {

@@ -19,8 +19,12 @@ experimental = ["setup-scripts"]
 [scripts.setup.aislar-maquina]
 command = { command-line = ".config/aislar-maquina.sh", relative-to = "workspace-root" }
 
+# TESTS-SIN-CASA-REAL: relay-gate runs gate phases in-process; a test that
+# left HOME alone took (and waited on) the real machine slot and wrote
+# `.espera-gate-*` markers into the real `~/.agent-relay/slots`. The slot dir
+# now follows AGENT_RELAY_DIR, so the same scratch dir isolates it.
 [[profile.default.scripts]]
-filter = "package(relay-cli)"
+filter = "package(relay-cli) | package(relay-gate)"
 setup = "aislar-maquina"
 
 [profile.default]

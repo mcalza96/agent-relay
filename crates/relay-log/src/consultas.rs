@@ -13,7 +13,7 @@
 //! `.json.discarded`), by `ts` day.
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use rusqlite::Connection;
@@ -117,6 +117,44 @@ pub fn ultimo_evento(
         None => Ok(None),
         Some(fila) => fila.map(Some).map_err(Error::Sql),
     }
+}
+
+/// Event families that never move an order: mailbox traffic and notice
+/// bookkeeping (`mensaje.*`, `aviso.*`). The motor's event wake ignores
+/// them (MOTOR-SIN-PASADA T1): about four of every five rows are these.
+pub const PREFIJOS_SIN_PEDIDO: [&str; 2] = ["mensaje.", "aviso."];
+
+/// Highest event id, 0 on an empty log: the motor's starting cursor.
+pub fn ultimo_id_evento(base: &Connection) -> Result<i64, Error> {
+    Ok(base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?)
+}
+
+/// Tickets touched by order events after id `desde` (MOTOR-SIN-PASADA
+/// T1), with the new cursor: the highest id read, or `desde` when none.
+/// A rowid range scan: O(new rows), whatever the log size. Rows in
+/// [`PREFIJOS_SIN_PEDIDO`] advance the cursor but name no ticket.
+pub fn tickets_desde(base: &Connection, desde: i64) -> Result<(i64, BTreeSet<String>), Error> {
+    let mut consulta = base.prepare("SELECT id, tipo, ticket FROM eventos WHERE id > ?1")?;
+    let filas = consulta.query_map(rusqlite::params![desde], |fila| {
+        Ok((
+            fila.get::<_, i64>(0)?,
+            fila.get::<_, String>(1)?,
+            fila.get::<_, Option<String>>(2)?,
+        ))
+    })?;
+    let mut cursor = desde;
+    let mut tickets = BTreeSet::new();
+    for fila in filas {
+        let (id, tipo, ticket) = fila?;
+        cursor = cursor.max(id);
+        if PREFIJOS_SIN_PEDIDO.iter().any(|p| tipo.starts_with(p)) {
+            continue;
+        }
+        if let Some(t) = ticket.filter(|t| !t.is_empty()) {
+            tickets.insert(t);
+        }
+    }
+    Ok((cursor, tickets))
 }
 
 /// Whether the order already carries a `Mergeada` event (the close of a
@@ -475,9 +513,56 @@ pub fn gate_rows_since(base: &Connection, desde: &str) -> Result<Vec<Value>, Err
     gate_rows_filtered(base, Some(desde))
 }
 
+/// Gate rows for a summary view: the newest `ultimas` (all when `None`)
+/// whose run start is at or after `desde` (all when `None`), oldest first,
+/// without the per-test list and the other bulky keys (`pruebas`,
+/// `avisos`, `comando`). A full run's `pruebas` is ~250 KB: a panel that
+/// read every row with it parsed tens of MB per refresh to show a verdict.
+/// SQLite drops the keys and applies the window before any row reaches
+/// Rust, so the cost follows the window, not the history.
+pub fn gate_rows_resumen(
+    base: &Connection,
+    desde: Option<&str>,
+    ultimas: Option<usize>,
+) -> Result<Vec<Value>, Error> {
+    let tope = ultimas.map_or(-1, |n| i64::try_from(n).unwrap_or(i64::MAX));
+    let mut consulta = base.prepare(
+        "SELECT json_remove(datos, '$.pruebas', '$.avisos', '$.comando'), modo
+           FROM eventos WHERE tipo = ?1 AND ts >= ?2
+          ORDER BY id DESC LIMIT ?3",
+    )?;
+    let filas = consulta.query_map(
+        rusqlite::params![crate::gate::TIPO, desde.unwrap_or(""), tope],
+        gate_row,
+    )?;
+    let mut filas = filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)?;
+    filas.reverse();
+    Ok(filas)
+}
+
 /// One gate row: its `datos` payload with `modo` sourced from the
 /// generated `modo` column (FUENTE-UNICA-S8), never dug out of the JSON:
 /// a row whose column is NULL carries no `modo` key here either.
+/// Summary gate rows (see [`gate_rows_resumen`]) newer than event id
+/// `tras` and at or after `desde`, oldest first, each with its event id: a
+/// live reader keeps the last id and only ever parses the rows after it
+/// (SQLite parses a row's whole JSON to drop the bulky keys).
+pub fn gate_rows_resumen_tras(
+    base: &Connection,
+    desde: &str,
+    tras: i64,
+) -> Result<Vec<(i64, Value)>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT json_remove(datos, '$.pruebas', '$.avisos', '$.comando'), modo, id
+           FROM eventos WHERE tipo = ?1 AND ts >= ?2 AND id > ?3
+          ORDER BY id",
+    )?;
+    let filas = consulta.query_map(rusqlite::params![crate::gate::TIPO, desde, tras], |f| {
+        Ok((f.get::<_, i64>(2)?, gate_row(f)?))
+    })?;
+    filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
+}
+
 fn gate_row(fila: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let texto: String = fila.get(0)?;
     let modo: Option<String> = fila.get(1)?;

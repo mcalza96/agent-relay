@@ -99,24 +99,59 @@ touched `main`. Across ~3,000 merges to `main`, 2 were reverted.
 
 ## Install
 
-Download the latest release for your platform (`relay-macos-universal` or
-`relay-linux-x86_64`, each with its `.sha256`) from
-[agent-relay releases](https://github.com/mcalza96/agent-relay/releases),
-verify the checksum, and put the binary on your `PATH` as `relay`:
-
-```sh
-shasum -a 256 -c relay-macos-universal.sha256
-mv relay-macos-universal ~/.local/bin/relay
-```
-
-`git clone` stays for contributors who hack on the repo itself:
+A new install starts from a checkout: clone the repo and run `relay install`:
 
 ```sh
 git clone https://github.com/mcalza96/agent-relay ~/.agents/skills/scrum-kanban-agents
 ~/.agents/skills/scrum-kanban-agents/bin/relay install /path/to/project
 ```
 
+The release binaries (`relay-macos-universal`, `relay-linux-x86_64`, each
+with its `.sha256`) are not installs: they are what `relay dist update`
+downloads to bring an already installed checkout up to date.
+
+```sh
+relay dist update
+```
+
+A bare binary on the `PATH` is not enough to run the skill
+(`adapters/`, `SKILL.md` and `references/` only exist in the checkout);
+shipping those alongside the binary is a later ticket.
+
 The skill id stays `scrum-kanban-agents` for compatibility. `bin/relay` is the only entry point.
+
+### macOS: keep system scanners out of the build loop
+
+A swarm compiles and runs tests all day, and every build writes thousands of
+new files and fresh executables. Two macOS services react to each of them and
+can end up using more CPU than the work itself. Measured on one machine with a
+gate, six `rustc` and three devs running: `syspolicyd` went from 163 % CPU to
+under 2 % after step 1.
+
+1. **Developer Tools permission.** Gatekeeper (`syspolicyd`) checks every new
+   executable a build or a test run produces. Open *System Settings → Privacy &
+   Security → Developer Tools* and add, with the switch on:
+   - your terminal app;
+   - the agent harness binary that launches the devs (for opencode, the real
+     binary, e.g. `~/.opencode/bin/opencode-real`, not a shell wrapper);
+   - `bin/relay` of the installed skill, which runs the motor and the gate.
+
+   In the file picker, press `Cmd+Shift+G` to type a hidden path. The
+   permission is per process tree: allowing only the terminal does not cover
+   gates and devs, because the motor and the harness start them.
+
+2. **Spotlight.** `mds_stores` indexes every file the builds write. Add these
+   folders under *System Settings → Spotlight → Search Privacy* (or
+   *Siri & Spotlight → Spotlight Privacy*):
+   - the dev worktrees (default `~/.scrum-worktrees`);
+   - the build caches (`~/.cache/agent-relay`, and `target/` if you build in
+     the project checkout);
+   - the management folder (`<project>-gestion`).
+
+To check: run `top -o cpu` while a gate runs. `syspolicyd` or `mds_stores`
+near the top means a folder or a binary is still missing. After `relay dist
+update` replaces `bin/relay`, check again: if `syspolicyd` climbs, add the
+binary once more.
 
 ## Layout
 
