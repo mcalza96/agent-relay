@@ -1461,6 +1461,7 @@ pub fn sweep_orphans_con_tope(
             } else if let Some(mtime) = mtime {
                 revision.anotar(&id, mtime, ahora);
             }
+            if let Some(line) = memoria.informa(&id, &out) {
                 salida.lines.push(line);
                 let entry = crate::lanzamiento::entrada(root, &id, git).ok();
                 push_notice(
