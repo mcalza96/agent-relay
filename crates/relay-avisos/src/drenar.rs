@@ -417,7 +417,11 @@ fn asegurar_tablero(
         let board_open: Vec<_> = abiertas
             .into_iter()
             .filter(|e| {
-                e.de == BOARD_SENDER || (row.waiting && !row.ended() && !integrado && en_espera(e))
+                // An ended row (closed, dropped, deferred) leaves nothing
+                // owed on its ticket by anyone: every open row on the
+                // object closes, not only the board's own (a dependency
+                // wait or a question on a deferred ticket stayed open).
+                e.de == BOARD_SENDER || row.ended() || (row.waiting && !integrado && en_espera(e))
             })
             .collect();
         let board_open = board_open.into_iter();
@@ -728,10 +732,16 @@ fn pasar_compromisos(
             ));
             continue;
         }
-        // A system sender takes no reply, so a row it opened without an
-        // object stays silent; with one (a PR or a ticket) it is a
-        // commitment like any other.
+        // A system sender takes no reply and, without an object, no event
+        // ever fulfils it: such a row (opened before `abre` refused them)
+        // closes instead of staying open forever. With an object (a PR or a
+        // ticket) it is a commitment like any other.
         if es_sistema(&e.de) && e.objeto.is_none() {
+            relay_log::compromiso::cerrar(base, &e.para, &e.id, "sistema sin objeto", cuando)?;
+            reporte.lineas.push(format!(
+                "compromiso {} de {}: sistema sin objeto",
+                e.id, e.para
+            ));
             continue;
         }
         let Some(quieto) = relay_core::epoch_of(e.quieto_desde()) else {
