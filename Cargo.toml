@@ -71,6 +71,11 @@ split-debuginfo = "unpacked"
 [profile.dev.package."*"]
 debug = false
 
+# The bundled SQLite is C: at opt-level 0 every database test pays for it
+# (relay-log::retiro went from 124 s to 69 s at 3).
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
 # SKILL-AL-DIA-LIVIANO: the installed skill's own build (`skill_al_dia`).
 # Incremental, lightly optimized: a CLI that waits on git/gh does not need
 # opt-level 3, and the per-merge rebuild drops from ~15 s to a few.
