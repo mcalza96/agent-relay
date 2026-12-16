@@ -624,6 +624,8 @@ pub struct VistaReal<'a, G: GitHub> {
     /// Forge client.
     pub gh: &'a G,
     prs: RefCell<BTreeMap<(String, u64), Option<Value>>>,
+    /// The gate book of the pass (summary rows), read once.
+    gates: RefCell<Option<std::rc::Rc<Vec<Value>>>>,
     /// Gestion dir: the rework checks read its launch log, gate book and
     /// gate queue. Empty in tests (fail closed); production sets it.
     gestion: Option<PathBuf>,
@@ -640,6 +642,7 @@ impl<'a, G: GitHub> VistaReal<'a, G> {
         Self {
             gh,
             prs: RefCell::new(BTreeMap::new()),
+            gates: RefCell::new(None),
             gestion: None,
             forja: RefCell::new(ForjaMemo::vacio()),
             listadas: ListadoForja::compartido(),
@@ -670,11 +673,45 @@ impl<'a, G: GitHub> VistaReal<'a, G> {
         })
     }
 
+    /// The gate book of the pass, without the bulky keys (the verdict
+    /// reads none of them), read once per pass instead of once per receipt.
+    fn libro_gate(&self, gestion: &Path) -> std::rc::Rc<Vec<Value>> {
+        if let Some(libro) = self.gates.borrow().as_ref() {
+            return std::rc::Rc::clone(libro);
+        }
+        let libro = std::rc::Rc::new(relay_log::gate::rows_resumen_for(gestion));
+        *self.gates.borrow_mut() = Some(std::rc::Rc::clone(&libro));
+        libro
+    }
+
+    /// The receipt's PR from the pass's open listing, when it is open
+    /// there on the registered branch: neither closed nor merged, which is
+    /// all `pr_cerrada` and `pr_mergeada` ask. Saves one `gh api` call per
+    /// open PR per pass (MOTOR-MENOS-FORJA).
+    fn abierta_listada(&self, datos: &Value, numero: u64) -> Option<Value> {
+        let proyecto = texto(datos, "project")?;
+        let rama = texto(datos, "pr_branch").or_else(|| texto(datos, "branch"))?;
+        let pull = self
+            .abiertas_de(proyecto)?
+            .into_iter()
+            .find(|p| p.numero == numero && p.rama == rama)?;
+        Some(serde_json::json!({
+            "number": numero,
+            "state": "open",
+            "merged_at": null,
+            "head": {"ref": rama, "sha": pull.head.to_string()},
+        }))
+    }
+
     fn pr(&self, datos: &Value) -> Option<Value> {
         let numero = datos.get("pr").and_then(Value::as_u64)?;
         let clave = (texto(datos, "pr_repo")?.to_string(), numero);
         if let Some(pr) = self.prs.borrow().get(&clave) {
             return pr.clone();
+        }
+        if let Some(abierta) = self.abierta_listada(datos, numero) {
+            self.prs.borrow_mut().insert(clave, Some(abierta.clone()));
+            return Some(abierta);
         }
         // Una PR que ya no está abierta se consultó una sola vez: su
         // estado final sale del memo sin tocar la forja.
@@ -823,7 +860,7 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
         let Some(gestion) = self.gestion.as_deref() else {
             return false;
         };
-        relay_log::gate::rows_for(gestion)
+        self.libro_gate(gestion)
             .iter()
             .filter(|fila| fila.get("etapa").and_then(Value::as_str) == Some("entrega"))
             .filter(|fila| fila.get("sha").and_then(Value::as_str) == Some(commit))
