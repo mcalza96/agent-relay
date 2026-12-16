@@ -194,5 +194,8 @@ pub fn sembrar_con(project: &Path, dir: &Path, usuario: Option<&str>) -> Result<
     let estado =
         relay_gate::tree::State::from_config(conf.estado.as_ref()).map_err(|e| e.to_string())?;
     relay_gate::tree::clone_state(project, dir, &estado);
+    if let Some(reason) = crate::seed::seed_build_dirs(project, dir) {
+        eprintln!("relay: build-dir seed skipped: {reason}");
+    }
     Ok(())
 }

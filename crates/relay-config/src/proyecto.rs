@@ -171,6 +171,11 @@ pub struct ResourcesCfg {
     /// Build output inside the request worktree, freed on PR registration.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub build_dirs: Vec<String>,
+    /// Seed new dev worktrees from a compiled main tree (TARGET-CLONADO):
+    /// `false` opts the project out. Absent seeds whenever a compiled seed
+    /// and copy-on-write exist, failing open otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed_build_dirs: Option<bool>,
 }
 
 /// Default share of the suite above which a slow test earns an `[encargo]`
@@ -634,6 +639,16 @@ impl Default for ProyectoConfig {
             mapa: None,
             entorno_dev: BTreeMap::new(),
         }
+    }
+}
+
+impl ResourcesCfg {
+    /// New dev worktrees seed their build dirs from a compiled main tree
+    /// (TARGET-CLONADO); only `seed_build_dirs = false` opts the project
+    /// out.
+    #[must_use]
+    pub fn seed_enabled(&self) -> bool {
+        self.seed_build_dirs.unwrap_or(true)
     }
 }
 
