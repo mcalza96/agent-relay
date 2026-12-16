@@ -260,6 +260,11 @@ pub(crate) fn verify_inner(skill: &str, mailbox: Option<&str>, force: bool) -> V
 
 /// Layer-2 gate (+ layer 3 and reconcile on update). `None` means go.
 pub fn verify(skill: Option<&str>, mailbox: Option<&str>, force: bool) -> Verdict {
+    // Inside a skill build (the cargo shim, a build script): the ancestor
+    // publishing holds the build lock, so publishing here would deadlock.
+    if std::env::var_os(relay_core::entorno::BUILD_HEAD).is_some() {
+        return unset();
+    }
     let skill = match skill.map(str::to_string).or_else(|| skill_dir().ok()) {
         Some(s) => s,
         None => {

@@ -3,9 +3,12 @@
 //!
 //! One step claims every queued row the slots allow and launches its child
 //! detached, then returns. It runs when a row is queued, when a child
-//! finishes (the child itself calls it) and on each motor tick as the
-//! backstop. Nothing loops, sleeps or polls: with no gate running the queue
-//! costs nothing. The launcher is injected so tests never spawn.
+//! finishes (the child itself calls it) and on each motor pass as the
+//! backstop: `relay_engine::gate_respaldo` re-wakes the drainer (`relay
+//! gate_cola paso <gestion>`, detached) whenever queued rows sit idle, so a
+//! dead, hung or slow child never stalls the queue with no bound. Nothing
+//! loops, sleeps or polls: with no gate running the queue costs nothing.
+//! The launcher is injected so tests never spawn.
 
 use std::path::Path;
 

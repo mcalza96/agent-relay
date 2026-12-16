@@ -12,9 +12,6 @@ const CLONE_LOCK: &str = "skill_al_dia.lock";
 /// Lock wait bound for the blocking consumer.
 const LOCK_WAIT_SECS: u64 = 120;
 
-/// Suite marker: no real processes under the suite.
-const SUITE_ENV: &str = "SCRUM_TEST_REPO";
-
 /// `<git-dir>/skill_al_dia.lock`, resolved from the filesystem (no git call);
 /// `None` when the skill is not a checkout. Same file the gate held through
 /// `rev-parse --git-dir` before.
@@ -63,7 +60,7 @@ pub(crate) fn binary_head(skill: &str) -> Option<String> {
 ///
 /// In-process, so no bridge timeout can roll a slow compile back.
 fn publish(skill: &str, viejo: &str) -> Result<String, String> {
-    if std::env::var(SUITE_ENV).is_ok_and(|v| !v.trim().is_empty()) {
+    if relay_core::entorno::en_suite() {
         // SUITE-SIN-HIJOS: no real processes under the suite and nothing
         // written anywhere; a test that needs a fresh binary uses a double
         // whose `--build-head` prints the head.
@@ -531,12 +528,12 @@ mod pruebas {
         let mut antes = Vec::new();
         archivos_git(&gitdir, &gitdir, &mut antes);
         antes.sort();
-        let previo = std::env::var(SUITE_ENV).ok();
-        std::env::set_var(SUITE_ENV, "1");
+        let previo = std::env::var(relay_core::entorno::SUITE).ok();
+        std::env::set_var(relay_core::entorno::SUITE, "1");
         let publicado = publish(repo, &base);
         match previo {
-            Some(valor) => std::env::set_var(SUITE_ENV, valor),
-            None => std::env::remove_var(SUITE_ENV),
+            Some(valor) => std::env::set_var(relay_core::entorno::SUITE, valor),
+            None => std::env::remove_var(relay_core::entorno::SUITE),
         }
         assert_eq!(publicado, Ok(base));
         assert!(
@@ -546,7 +543,10 @@ mod pruebas {
         let mut despues = Vec::new();
         archivos_git(&gitdir, &gitdir, &mut despues);
         despues.sort();
-        assert_eq!(despues, antes, "publish under SUITE_ENV writes nothing");
+        assert_eq!(
+            despues, antes,
+            "publish under relay_core::entorno::SUITE writes nothing"
+        );
     }
 
     #[test]

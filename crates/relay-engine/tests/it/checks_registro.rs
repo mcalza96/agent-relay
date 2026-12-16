@@ -149,3 +149,48 @@ fn un_head_que_porta_su_check_se_juzga_con_su_propia_lista() {
     let c = contexto(&head, p);
     assert_eq!(exigir(p, &GitCli, &c), Ok(()));
 }
+
+// LIVIANO-SIN-RANURA: the registrar-pr checks run no build, so they hold
+// no slot: with the only slot held, they still finish at once and leave no
+// gate wait marker behind.
+#[test]
+fn checks_without_build_do_not_wait_on_the_held_slot() {
+    use std::time::{Duration, Instant};
+    let _isolated_home = isolated_home_with_one_slot();
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").expect("isolated HOME"));
+    // The run resolves its slot dir the way the shim does: AGENT_RELAY_DIR
+    // first, else HOME/.agent-relay. Pin both at the isolated registry so
+    // the holder below contends on the same dir the run would take.
+    let previous_registry = std::env::var_os("AGENT_RELAY_DIR");
+    std::env::set_var("AGENT_RELAY_DIR", home.join(".agent-relay"));
+    let slot_dir = relay_gate::ranuras::dir_ranuras(&home.join(".agent-relay"));
+    let holder =
+        relay_gate::ranuras::take_slot(&slot_dir, 1, Duration::from_millis(10), &mut |_| {
+            panic!("the holder takes the free slot at once")
+        })
+        .unwrap();
+    let (d, head) = proyecto("'true'");
+    let inbox = tempfile::tempdir().unwrap();
+    let inicio = Instant::now();
+    let resultado = exigir(d.path(), &GitCli, &contexto(&head, inbox.path()));
+    let tardo = inicio.elapsed();
+    println!("checks with the slot held took {tardo:?}");
+    assert_eq!(resultado, Ok(()));
+    assert!(
+        tardo < Duration::from_secs(20),
+        "checks with no build must not wait on the held slot: {tardo:?}"
+    );
+    let marcas: Vec<_> = std::fs::read_dir(&slot_dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with(".espera-gate-"))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(marcas.is_empty(), "checks leave no gate wait marker");
+    match previous_registry {
+        Some(value) => std::env::set_var("AGENT_RELAY_DIR", value),
+        None => std::env::remove_var("AGENT_RELAY_DIR"),
+    }
+    drop(holder);
+}

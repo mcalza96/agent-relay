@@ -719,8 +719,8 @@ fn cache_compartida_con_titular_de_slot_vivo_no_se_toca() -> Result<(), String> 
     use relay_engine::lanzador::cupo_maquina::cache_candidates;
     use relay_gate::ranuras::{dir_ranuras, take_slot};
     let casa_slot = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let previo = std::env::var_os("HOME");
-    std::env::set_var("HOME", casa_slot.path());
+    let previo = std::env::var_os("AGENT_RELAY_DIR");
+    std::env::set_var("AGENT_RELAY_DIR", casa_slot.path());
     let titular = take_slot(
         &dir_ranuras(casa_slot.path()),
         1,
@@ -748,8 +748,8 @@ fn cache_compartida_con_titular_de_slot_vivo_no_se_toca() -> Result<(), String> 
     let lineas = relay_engine::recursos::trim_build_caches(1000, candidatos);
     drop(titular);
     match previo {
-        Some(v) => std::env::set_var("HOME", v),
-        None => std::env::remove_var("HOME"),
+        Some(v) => std::env::set_var("AGENT_RELAY_DIR", v),
+        None => std::env::remove_var("AGENT_RELAY_DIR"),
     }
     assert!(
         compartida.join("blob.o").is_file(),

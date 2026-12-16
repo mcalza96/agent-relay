@@ -9,6 +9,7 @@ use crate::consumidor;
 use crate::merge_previo::{prechequear, Previo};
 use relay_gate::cola::{Entrada, Nuevo};
 use relay_request::alarmas;
+use relay_request::recibos;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -41,7 +42,7 @@ pub fn candados_ok_vigente(
     explicito: Option<&str>,
     head: Option<&str>,
 ) -> Result<Option<String>, String> {
-    let ids = crate::receipt_base::pedidos_de_pr(root, pr);
+    let ids = recibos::pedidos_de_pr(root, pr);
     let docs = crate::receipt_base::docs_de(root, &ids);
     let lista: Vec<Value> = ids
         .iter()
@@ -152,15 +153,16 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         candados_ok: candados.as_deref(),
         ..*p
     };
-    // Lock rule (rule 4): a head that changes gate-defining keys against
-    // origin/main needs the same `candados-ok` seal over this head, or the
+    // Lock rule (rule 4): a head that changes gate-defining keys (against
+    // its merge base with origin/main: main's own advance is not the PR's)
+    // needs the same `candados-ok` seal over this head, or the
     // merge refuses here naming the keys — a PR never loosens its own gate
     // unsigned. Without a known main the worker decides, as in precheck.
     let candado_gate = match p.git.correr(
         p.project,
         &["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
     ) {
-        Ok(main) => relay_gate::delivery::rechazo_candado_gate(
+        Ok(main) => relay_gate::delivery::rechazo_candado_pr(
             p.git,
             p.project,
             main.trim(),
@@ -231,7 +233,7 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
     if relay_log::connect_if_present(&relay_log::ruta_db(p.root)).is_some() {
         let mut base =
             relay_log::conectar(&relay_log::ruta_db(p.root)).map_err(|e| e.to_string())?;
-        for id in crate::receipt_base::pedidos_de_pr(p.root, p.pr) {
+        for id in recibos::pedidos_de_pr(p.root, p.pr) {
             let pid = relay_core::ids::PedidoId::nuevo(id.as_str()).map_err(|e| e.to_string())?;
             if let Some(doc) = crate::receipt_base::show(p.root, &id) {
                 crate::receipt_base::sembrar_si_sin_proyeccion(

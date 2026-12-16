@@ -195,6 +195,45 @@ const TABLE: &[(&str, &[&str])] = &[
         "cerrar_linea",
         &["relay-cli/src/cmd/dev_worktree_cerrar_linea.rs"],
     ),
+    // NR-HOMONIMOS-A1: one anchor-end rule (`focus.rs`, case-insensitive);
+    // the strict `ancla.rs` copy now reuses it.
+    // NR-HOMONIMOS-A1: one pedido-ticket rule (`rules::trailer`);
+    // the `board` and `request` copies now reuse it.
+    // NR-HOMONIMOS-A1: one ticket-evidence rule (`avisos::resuelto`);
+    // the engine IO wrapper only scans STATUS.md and reuses it.
+    // NR-HOMONIMOS-A1: one delivered-ids rule per shape (SQL in `log`,
+    // root-based in `request`); the engine copy now reuses `request`.
+    // NR-HOMONIMOS-A1: one merge-head rule (`request::recibos`, over its
+    // own delivered-ids enumeration); the engine copy is gone.
+    // NR-HOMONIMOS-A1: legitimate homonyms, locked as a set. `sha_valido`
+    // is strict (40-char `_SHA`) in `firmar` and lenient (`SHA_RE` 7..40,
+    // short-sha prefix match) in `trailer`; merging either way breaks the
+    // other side's callers.
+    (
+        "sha_valido",
+        &["relay-engine/src/firmar.rs", "relay-rules/src/trailer.rs"],
+    ),
+    // `es_id` names four different domains: `D-<n>` directives
+    // (`ancla_check`), ticket ids (`core::ticket_id`), `M-N`/`D-N` word ids
+    // with prefix (`decision_dueno`) and identifier chars (`token`).
+    (
+        "es_id",
+        &[
+            "relay-board/src/ancla_check.rs",
+            "relay-core/src/ticket_id.rs",
+            "relay-engine/src/decision_dueno.rs",
+            "relay-rules/src/token.rs",
+        ],
+    ),
+    ("head_registrado", &["relay-request/src/recibos.rs"]),
+    (
+        "pedidos_de_pr",
+        &["relay-log/src/consultas.rs", "relay-request/src/recibos.rs"],
+    ),
+    ("es_verdad", &["relay-core/src/json.rs"]),
+    ("evidencia_ticket", &["relay-avisos/src/resuelto.rs"]),
+    ("ticket_de_pedido", &["relay-rules/src/trailer.rs"]),
+    ("es_fin_ancla", &["relay-board/src/focus.rs"]),
 ];
 
 fn workspace_root() -> PathBuf {

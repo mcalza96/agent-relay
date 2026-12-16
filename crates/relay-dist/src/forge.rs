@@ -67,8 +67,8 @@ pub struct Ultimo {
 
 /// Parses the `releases/latest` body; mirrors `update.descarga_token` errors.
 pub fn ultimo_de(cuerpo: &[u8], releases: &str) -> Result<Ultimo, super::update::Error> {
-    let esperado = super::update::activo_objetivo();
-    let sha_esperado = super::update::sha_objetivo();
+    let esperado = super::update::activo_objetivo()?;
+    let sha_esperado = super::update::sha_objetivo()?;
     let valor: serde_json::Value =
         serde_json::from_slice(cuerpo).map_err(|e| super::update::Error::Release {
             detalle: format!(
@@ -209,8 +209,8 @@ impl Forge for FakeForge {
         self.descargados
             .borrow_mut()
             .push((releases.to_string(), tag.to_string()));
-        let binario = destino.join(super::update::activo_objetivo());
-        let sha = destino.join(super::update::sha_objetivo());
+        let binario = destino.join(super::update::activo_objetivo().map_err(|e| e.to_string())?);
+        let sha = destino.join(super::update::sha_objetivo().map_err(|e| e.to_string())?);
         std::fs::write(&binario, &self.descarga_binario)
             .map_err(|e| format!("el doble no escribe: {e}"))?;
         std::fs::write(&sha, &self.descarga_sha)

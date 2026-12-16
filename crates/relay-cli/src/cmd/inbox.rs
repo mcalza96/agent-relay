@@ -228,7 +228,7 @@ fn send(args: &Args, resolved: PathBuf) -> i32 {
 /// The native send wakes the addressee (`relay despertar <root> <to>`,
 /// detached); under the suite (`SCRUM_TEST_REPO`) nothing is launched.
 fn despertar(root: &str, to: &str) {
-    if std::env::var("SCRUM_TEST_REPO").is_ok_and(|v| !v.trim().is_empty()) {
+    if relay_core::entorno::en_suite() {
         return;
     }
     let Some(exe) = exe_real() else {

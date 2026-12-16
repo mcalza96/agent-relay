@@ -90,6 +90,18 @@ pub fn build_dirs(config: &relay_config::ProyectoConfig) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Whether `dir` names build output inside the worktree: relative, never
+/// absolute, never escaping with `..`. The single rule for seeding
+/// (`seed`) and freeing (`remove_build_dirs`) build dirs.
+#[must_use]
+pub fn is_relative_build_dir(dir: &str) -> bool {
+    let rel = Path::new(dir);
+    !rel.is_absolute()
+        && !rel
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+}
+
 /// Removes the declared build dirs inside `worktree`, returning the ones
 /// actually freed. Absolute entries and `..` escapes are skipped: the
 /// declaration may only name output inside the worktree. Tracked files are
@@ -101,14 +113,10 @@ pub fn build_dirs(config: &relay_config::ProyectoConfig) -> Vec<String> {
 pub fn remove_build_dirs(worktree: &Path, dirs: &[String]) -> Vec<String> {
     let mut removed = Vec::new();
     for dir in dirs {
-        let rel = Path::new(dir);
-        if rel.is_absolute()
-            || rel
-                .components()
-                .any(|c| c == std::path::Component::ParentDir)
-        {
+        if !is_relative_build_dir(dir) {
             continue;
         }
+        let rel = Path::new(dir);
         let target = worktree.join(rel);
         if !target.is_dir() {
             continue;

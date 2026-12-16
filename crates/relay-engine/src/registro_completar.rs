@@ -11,6 +11,7 @@ use relay_avisos::envio::Entorno;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
 use relay_request::recibo_escritor::{self, Cambio};
+use relay_request::recibos;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
@@ -145,7 +146,7 @@ pub fn ajenos(
 ) -> Result<Vec<String>, String> {
     let antecesores = antecesores(root, id);
     let mut out = Vec::new();
-    for otro in crate::receipt_base::pedidos_de_pr(root, pr) {
+    for otro in recibos::pedidos_de_pr(root, pr) {
         if otro == id || antecesores.contains(&otro) {
             continue;
         }
@@ -277,7 +278,7 @@ pub fn completar(c: &Completar<'_>) -> Result<Value, String> {
     // REWORK-HEREDA-PR: relaunched predecessors registering this PR are
     // inherited, not foreign; once this registration lands they are
     // superseded by it below (no manual discard).
-    let registrantes = crate::receipt_base::pedidos_de_pr(c.root, c.pr);
+    let registrantes = recibos::pedidos_de_pr(c.root, c.pr);
     let heredados: Vec<String> = antecesores(c.root, c.request_id)
         .into_iter()
         .filter(|a| registrantes.contains(a))

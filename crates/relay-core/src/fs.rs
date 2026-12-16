@@ -210,3 +210,293 @@ pub fn is_executable(path: &Path) -> bool {
         path.is_file()
     }
 }
+
+/// Outcome of [`clone_dir_cow`]: cloned, or left alone with the reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CowClone {
+    /// `dst` now holds a copy-on-write clone of `src`.
+    Cloned,
+    /// No copy-on-write clone on this machine or filesystem: the caller
+    /// proceeds without a seed (fail-open). Carries the one-line reason.
+    Unsupported(String),
+}
+
+/// Clones `src` (file or directory) to `dst` sharing blocks with the
+/// source: the clone writes to its own blocks, so the seed never sees a
+/// dev write. Modification times survive (cargo compares mtimes) and
+/// symlinks stay symlinks.
+///
+/// Fail-open by design: without copy-on-write the result is
+/// [`CowClone::Unsupported`], never an error. `dst` must not exist; a
+/// partial `dst` after an error is removed best-effort.
+///
+/// One primitive, split by `cfg` (never an adapter):
+/// - macOS: `cp -cR -p`, after a `cp -c` probe proves the destination
+///   filesystem clones (free space barely moves); otherwise Unsupported.
+/// - Linux: `cp --reflink=always -a`, which fails closed without reflink.
+/// - elsewhere: Unsupported.
+pub fn clone_dir_cow(src: &Path, dst: &Path) -> io::Result<CowClone> {
+    if std::fs::symlink_metadata(src).is_err() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("clone source missing: {}", src.display()),
+        ));
+    }
+    if std::fs::symlink_metadata(dst).is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("clone destination exists: {}", dst.display()),
+        ));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos_clone(src, dst)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux_clone(src, dst)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (src, dst);
+        return Ok(CowClone::Unsupported(
+            "copy-on-write clone is only implemented on macOS and Linux".to_string(),
+        ));
+    }
+}
+
+/// Removes `path` best-effort, whether file, symlink or directory.
+fn remove_maybe(path: &Path) {
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink()) {
+        let _ = std::fs::remove_dir_all(path);
+    } else {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// macOS half of [`clone_dir_cow`]: probe, then `cp -cR -p`.
+#[cfg(target_os = "macos")]
+fn macos_clone(src: &Path, dst: &Path) -> io::Result<CowClone> {
+    if !cow_available(dst)? {
+        return Ok(CowClone::Unsupported(
+            "destination filesystem does not clone (no copy-on-write)".to_string(),
+        ));
+    }
+    let status = std::process::Command::new("cp")
+        .arg("-cR")
+        .arg("-p")
+        .arg(src)
+        .arg(dst)
+        .status()?;
+    if !status.success() {
+        remove_maybe(dst);
+        return Err(io::Error::other(format!("cp -cR -p failed: {status}")));
+    }
+    Ok(CowClone::Cloned)
+}
+
+/// True when a `cp -c` probe beside `dst` shares blocks: an 8 MiB probe
+/// file cloned, the free space must barely move (under half the probe).
+/// The check retries twice: a concurrent writer over 4 MiB between the
+/// two `df` samples reads as unavailable, so a single sample is flaky on
+/// a busy machine. Persistent failure reads as unavailable (fail-open,
+/// the safe direction); the probe files are removed either way.
+#[cfg(target_os = "macos")]
+fn cow_available(dst: &Path) -> io::Result<bool> {
+    for _ in 0..3 {
+        if probe_once(dst)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// One clone probe beside `dst`: write 8 MiB, clone it, compare free
+/// space before and after the clone.
+#[cfg(target_os = "macos")]
+fn probe_once(dst: &Path) -> io::Result<bool> {
+    let dir = dst.parent().unwrap_or(dst);
+    let tag = format!(".relay-cow-probe-{}", std::process::id());
+    let probe = dir.join(&tag);
+    let probe_copy = dir.join(format!("{tag}-copy"));
+    std::fs::write(&probe, vec![0u8; 8 << 20])?;
+    let before = free_kib(dir);
+    let copied = std::process::Command::new("cp")
+        .arg("-c")
+        .arg(&probe)
+        .arg(&probe_copy)
+        .status()?
+        .success();
+    let after = free_kib(dir);
+    let _ = std::fs::remove_file(&probe);
+    let _ = std::fs::remove_file(&probe_copy);
+    Ok(copied && before.saturating_sub(after) < 4096)
+}
+
+/// Free KiB on the filesystem holding `dir` (`df -k`); unknown when the
+/// probe cannot run (the caller then treats the seed as unavailable).
+#[cfg(target_os = "macos")]
+fn free_kib(dir: &Path) -> u64 {
+    std::process::Command::new("df")
+        .arg("-k")
+        .arg(dir)
+        .output()
+        .ok()
+        .and_then(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .last()?
+                .split_whitespace()
+                .nth(3)?
+                .parse::<u64>()
+                .ok()
+        })
+        .unwrap_or(0)
+}
+
+/// Linux half of [`clone_dir_cow`]: `--reflink=always` fails closed
+/// without reflink support, which is exactly the fail-open signal.
+#[cfg(target_os = "linux")]
+fn linux_clone(src: &Path, dst: &Path) -> io::Result<CowClone> {
+    let out = std::process::Command::new("cp")
+        .arg("--reflink=always")
+        .arg("-a")
+        .arg(src)
+        .arg(dst)
+        .output()?;
+    if out.status.success() {
+        return Ok(CowClone::Cloned);
+    }
+    remove_maybe(dst);
+    Ok(CowClone::Unsupported(format!(
+        "cp --reflink=always failed: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    )))
+}
+
+#[cfg(test)]
+mod pruebas {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+
+    fn mtime_of(path: &Path) -> std::time::SystemTime {
+        std::fs::metadata(path).unwrap().modified().unwrap()
+    }
+
+    fn seed_fixture(root: &Path) -> PathBuf {
+        let src = root.join("seed");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::write(src.join("a.txt"), "seed content").unwrap();
+        std::fs::write(src.join("sub").join("big.txt"), "nested").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("a.txt", src.join("link.txt")).unwrap();
+        // Old mtimes: the clone must carry them over (cargo compares mtimes).
+        let touched = std::process::Command::new("touch")
+            .arg("-t")
+            .arg("202001010101")
+            .arg(src.join("a.txt"))
+            .arg(src.join("sub").join("big.txt"))
+            .arg(src.join("sub"))
+            .arg(&src)
+            .status();
+        assert!(touched.is_ok_and(|s| s.success()));
+        src
+    }
+
+    #[test]
+    fn missing_source_is_an_error() {
+        let d = std::env::temp_dir().join(format!("relay-cow-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let err = clone_dir_cow(&d.join("nope"), &d.join("dst")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn existing_destination_is_an_error() {
+        let d = std::env::temp_dir().join(format!("relay-cow-exists-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("dst")).unwrap();
+        std::fs::write(d.join("src.txt"), "x").unwrap();
+        let err = clone_dir_cow(&d.join("src.txt"), &d.join("dst")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_clone_shares_blocks_and_keeps_mtimes() {
+        let d = std::env::temp_dir().join(format!("relay-cow-mac-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let src = seed_fixture(&d);
+        let dst = d.join("clone");
+        // `Cloned` already proves the probe measured shared blocks; a
+        // second free-space check here would race concurrent writers on a
+        // busy machine.
+        assert_eq!(clone_dir_cow(&src, &dst).unwrap(), CowClone::Cloned);
+        assert_eq!(
+            std::fs::read_to_string(dst.join("a.txt")).unwrap(),
+            "seed content"
+        );
+        assert_eq!(mtime_of(&dst.join("a.txt")), mtime_of(&src.join("a.txt")));
+        assert_eq!(
+            mtime_of(&dst.join("sub").join("big.txt")),
+            mtime_of(&src.join("sub").join("big.txt"))
+        );
+        assert_eq!(
+            std::fs::read_link(dst.join("link.txt"))
+                .unwrap()
+                .as_os_str(),
+            "a.txt"
+        );
+        // A dev write lands on the copy: the seed never sees it.
+        std::fs::write(dst.join("a.txt"), "dev change").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(src.join("a.txt")).unwrap(),
+            "seed content"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_clone_keeps_mtimes_or_reports_unsupported() {
+        let d = std::env::temp_dir().join(format!("relay-cow-linux-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let src = seed_fixture(&d);
+        let dst = d.join("clone");
+        match clone_dir_cow(&src, &dst).unwrap() {
+            CowClone::Cloned => {
+                assert_eq!(
+                    std::fs::read_to_string(dst.join("a.txt")).unwrap(),
+                    "seed content"
+                );
+                assert_eq!(mtime_of(&dst.join("a.txt")), mtime_of(&src.join("a.txt")));
+                std::fs::write(dst.join("a.txt"), "dev change").unwrap();
+                assert_eq!(
+                    std::fs::read_to_string(src.join("a.txt")).unwrap(),
+                    "seed content"
+                );
+            }
+            CowClone::Unsupported(_) => {
+                assert!(!dst.exists(), "unsupported leaves no seed behind");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[test]
+    fn other_platforms_report_unsupported() {
+        let d = std::env::temp_dir().join(format!("relay-cow-other-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("src.txt"), "x").unwrap();
+        let outcome = clone_dir_cow(&d.join("src.txt"), &d.join("dst")).unwrap();
+        assert!(matches!(outcome, CowClone::Unsupported(_)));
+        assert!(!d.join("dst").exists(), "unsupported leaves no seed behind");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

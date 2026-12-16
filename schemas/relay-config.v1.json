@@ -769,6 +769,13 @@
             }
           ],
           "description": "Heavy commands that take a machine slot (`[resources.heavy]`,\nRESOURCES-SLOTS); absent changes nothing."
+        },
+        "seed_build_dirs": {
+          "description": "Seed new dev worktrees from a compiled main tree (TARGET-CLONADO):\n`false` opts the project out. Absent seeds whenever a compiled seed\nand copy-on-write exist, failing open otherwise.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "type": "object"

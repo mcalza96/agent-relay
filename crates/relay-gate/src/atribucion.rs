@@ -156,7 +156,7 @@ pub fn repeat_on(
         failures_max: f64::INFINITY,
         clean_junit: true,
     };
-    let ran = tree::run(&setup, git).map_err(|e| {
+    let ran = tree::run(&setup, git, true).map_err(|e| {
         e.to_string()
             .lines()
             .next()
