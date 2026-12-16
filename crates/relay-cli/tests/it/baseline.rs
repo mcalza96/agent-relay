@@ -125,7 +125,7 @@ fn codigos_de_help_no_cambian() {
     generar 2
     harness 2
     inbox 0
-    install 2
+    install 0
     lanzar 2
     medir 2
     motor 0
@@ -154,7 +154,6 @@ fn desconocidos_nunca_delegan_a_python() {
         "frontera",
         "gate_cola",
         "harness",
-        "install",
         "proyectos",
         "roles",
     ] {
