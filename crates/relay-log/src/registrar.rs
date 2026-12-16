@@ -152,6 +152,16 @@ pub(crate) fn escribir(
                     params![clave, relay_core::efecto::DESTINO_DETENER, cuerpo],
                 )?;
             }
+            Efecto::RetirarWorktree { pedido } => {
+                let cuerpo =
+                    serde_json::json!({"pedido": pedido.as_str(), "tipo": "RetirarWorktree"})
+                        .to_string();
+                let clave = format!("{}:retirar-worktree", pedido.as_str());
+                tx.execute(
+                    "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts) VALUES(?1, ?2, ?3, NULL)",
+                    params![clave, relay_core::efecto::DESTINO_RETIRAR, cuerpo],
+                )?;
+            }
             _ => {}
         }
     }

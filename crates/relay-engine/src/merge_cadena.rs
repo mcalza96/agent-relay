@@ -197,6 +197,19 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
         Ok(Outcome::Ok) => Puerta::Verde,
         Ok(Outcome::Timeout { detail }) => Puerta::Tope(primera(&detail)),
         Ok(Outcome::Red { failures, detail }) => {
+            // A red is inherited only from a base main already holds. A
+            // base that is the fusion of a row ahead (anticipated queue)
+            // has no verdict yet: its red is not main's, and pushing this F
+            // would carry that unverified fusion into main (12-16: #1886
+            // entered red as the base of #1887; main stayed red 6.5 h).
+            // The row waits for the one ahead instead of being judged red.
+            if !base_en_main(&cli, g.project, base) {
+                return Puerta::Tope(format!(
+                    "rojo sobre la fusión de adelante {base:.12} aún sin veredicto: \
+                     se reintenta tras ella ({})",
+                    primera(&detail)
+                ));
+            }
             // GATE-DISCO-AISLADO: this chain runs from both the queue and
             // `dev_worktree fusionar` (shared with tests), so the disk guard
             // is the entry's (launcher/queue admission and the gate CLI);
@@ -226,6 +239,16 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
         Ok(Outcome::NoResults { detail }) => Puerta::Rojo(primera(&detail)),
         Err(e) => Puerta::Rojo(primera(&e.to_string())),
     }
+}
+
+/// Whether `base` is already in main, fetched now: only such a base can
+/// lend its reds to a fusion. A git failure answers `false` (fail closed:
+/// no red passes as inherited).
+fn base_en_main(git: &impl Git, project: &Path, base: &str) -> bool {
+    traer_main(git, project)
+        .ok()
+        .and_then(|main| relay_git::ancestro(git, project, base, main.as_str()).ok())
+        .unwrap_or(false)
 }
 
 /// Who a merge gate runs for.
