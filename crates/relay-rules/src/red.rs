@@ -186,6 +186,11 @@ mod pruebas {
         assert!(es_soporte("scripts/tests/__init__.py"));
         assert!(es_soporte("conftest.py"));
         assert!(!es_soporte("scripts/a.py"));
+        // The rule is the stem before an extension: a bare stem or a
+        // dotted file whose last stem is `conftest` is not support.
+        assert!(!es_soporte("conftest"));
+        assert!(!es_soporte("pkg/__init__"));
+        assert!(!es_soporte("pkg/foo.conftest.py"));
     }
 
     #[test]

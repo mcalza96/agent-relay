@@ -97,18 +97,24 @@ fn consulta(args: &[String]) -> i32 {
     0
 }
 
-/// State directory of the streaks: `AGENT_RELAY_MAPA_DIR` wins (the
-/// tests pin it), else `~/.agent-relay/mapa-racha`, else the temp dir.
-pub(crate) fn dir_estado() -> PathBuf {
-    if let Ok(dir) = std::env::var("AGENT_RELAY_MAPA_DIR") {
+/// State dir of a CLI feature: `env_var` wins (the tests pin it), else
+/// `~/.agent-relay/<subdir>`, else the temp dir.
+pub(crate) fn dir_estado_en(env_var: &str, subdir: &str) -> PathBuf {
+    if let Ok(dir) = std::env::var(env_var) {
         if !dir.trim().is_empty() {
             return PathBuf::from(dir);
         }
     }
     if let Some(home) = relay_core::entorno::casa() {
-        return home.join(".agent-relay").join("mapa-racha");
+        return home.join(".agent-relay").join(subdir);
     }
-    std::env::temp_dir().join("agent-relay-mapa-racha")
+    std::env::temp_dir().join(format!("agent-relay-{subdir}"))
+}
+
+/// State directory of the streaks: `AGENT_RELAY_MAPA_DIR` wins (the
+/// tests pin it), else `~/.agent-relay/mapa-racha`, else the temp dir.
+pub(crate) fn dir_estado() -> PathBuf {
+    dir_estado_en("AGENT_RELAY_MAPA_DIR", "mapa-racha")
 }
 
 fn racha(args: &[String]) -> i32 {

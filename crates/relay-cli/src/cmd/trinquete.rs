@@ -108,7 +108,7 @@ pub fn run(args: &[String]) -> i32 {
                 eprintln!("{USO}");
                 return 2;
             }
-            let log = match ratchet::leer_log(PathBuf::from(pos[0]).as_path()) {
+            let log = match ratchet::leer_log_o_error(PathBuf::from(pos[0]).as_path()) {
                 Ok(log) => log,
                 Err(e) => {
                     eprintln!("trinquete: {e}");
