@@ -162,6 +162,21 @@ pub fn bare_gate_var(command: &str) -> Option<&'static str> {
 /// decides at merge.
 pub const EMPTY_SELECTION: &str = "seleccion-vacia";
 
+/// Motive of a full run aborted because its PR was merged or closed
+/// mid-run (GATE-CANCELA-MERGEADA): infrastructure, never a verdict, and
+/// the queue does not retry it (`cola_reintento` reads this motive).
+pub const PR_MERGEADA: &str = "pr-mergeada";
+
+/// Detail of a run aborted at a phase boundary because PR `pr` is no
+/// longer open: names the PR, like every other gate refusal.
+#[must_use]
+pub fn motivo_pr_mergeada(pr: u64) -> String {
+    format!(
+        "{PR_MERGEADA}: PR #{pr} ya no está abierta (mergeada o cerrada fuera de la cola): \
+         gate cancelado sin veredicto"
+    )
+}
+
 /// Whether a delivery phase invokes the Python runner (GATE-SIN-PYTHON-AJENO).
 /// The gate's own `relay gate python-unittest` wrapper, never a bare
 /// `python3`/`pytest` a project declares as its own test command (that one
@@ -271,6 +286,10 @@ pub struct PhasesRun {
     /// The last phase was ended by a signal, not by its own exit: only
     /// then is a run without results infrastructure and worth a retry.
     pub signaled: bool,
+    /// The run was aborted before a phase because its PR is no longer
+    /// open (GATE-CANCELA-MERGEADA): the detail names the PR. Neither a
+    /// verdict nor infrastructure worth a retry.
+    pub cancelled: Option<String>,
     /// Seconds per phase, keyed by the phase cut to 80 characters.
     pub timings: Vec<(String, f64)>,
 }
@@ -415,6 +434,25 @@ pub fn run_phases(
     timeout_s: f64,
     gate: bool,
 ) -> Result<PhasesRun, Error> {
+    run_phases_con_corte(phases, cwd, env, extra, tmpdir, timeout_s, gate, &|| None)
+}
+
+/// [`run_phases`] with a cutoff asked before every phase, never inside
+/// one: `antes_de_fase` answers `Some(detail)` to abort the run there
+/// with that detail in [`PhasesRun::cancelled`] (GATE-CANCELA-MERGEADA:
+/// the full gate asks it whether its PR is still open). `None` runs the
+/// phase. A run with no phases never asks.
+#[allow(clippy::too_many_arguments)]
+pub fn run_phases_con_corte(
+    phases: &[String],
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    extra: &BTreeMap<String, String>,
+    tmpdir: &Path,
+    timeout_s: f64,
+    gate: bool,
+    antes_de_fase: &dyn Fn() -> Option<String>,
+) -> Result<PhasesRun, Error> {
     let allow: Vec<String> = runner::ENTORNO_SUITE
         .iter()
         .map(|s| s.to_string())
@@ -443,6 +481,17 @@ pub fn run_phases(
     let mut signaled = false;
     let mut timings = Vec::new();
     for (i, phase) in phases.iter().enumerate() {
+        if let Some(detalle) = antes_de_fase() {
+            output.push_str(&format!("\n[gate-cancelada] {detalle}\n"));
+            return Ok(PhasesRun {
+                code,
+                output,
+                timed_out: false,
+                signaled: false,
+                cancelled: Some(detalle),
+                timings,
+            });
+        }
         let cut: String = phase.chars().take(120).collect();
         runner::anotar_en_vivo(&format!("[gate] fase {}/{}: {cut}", i + 1, phases.len()));
         let started = std::time::Instant::now();
@@ -476,6 +525,7 @@ pub fn run_phases(
                 output,
                 timed_out: true,
                 signaled: codigo.is_none(),
+                cancelled: None,
                 timings,
             });
         }
@@ -496,6 +546,7 @@ pub fn run_phases(
         output,
         timed_out: false,
         signaled,
+        cancelled: None,
         timings,
     })
 }
@@ -1136,6 +1187,18 @@ fn classify(
     no_results: &str,
     incremental: bool,
 ) -> (&'static str, Outcome, Value) {
+    if let Some(detalle) = &run.cancelled {
+        // Aborted at a phase boundary because its PR is gone: infra like
+        // a timeout (a book `tope`, never a verdict); the row motive
+        // names it (`pr-mergeada`) and the queue does not retry it.
+        return (
+            "tope",
+            Outcome::Timeout {
+                detail: detalle.clone(),
+            },
+            Value::Null,
+        );
+    }
     if run.timed_out {
         let detail = format!("gate sobre el tope de {timeout_s} s");
         return ("tope", Outcome::Timeout { detail }, Value::Null);
@@ -2148,9 +2211,11 @@ pub fn full(
         no_data,
         warnings: warnings_run,
     } = if in_place {
-        crate::tree::in_place(&setup, true)?
+        // GATE-CANCELA-MERGEADA: before each phase the run asks whether
+        // the PR it judges is still open; merged or closed aborts there.
+        crate::tree::in_place_con_pr(&setup, true, req.pr)?
     } else {
-        crate::tree::run(&setup, git, true)?
+        crate::tree::run_con_pr(&setup, git, true, req.pr)?
     };
     let inherited = if in_place {
         None
@@ -2213,6 +2278,8 @@ pub fn full(
     }
     if matches!(settled.outcome, Outcome::NoResults { .. }) {
         row.insert("motivo".to_string(), Value::from("sin-resultados"));
+    } else if run.cancelled.is_some() {
+        row.insert("motivo".to_string(), Value::from(PR_MERGEADA));
     }
     // SLOT-WAIT: the queue wait plus every heavy slot this run waited for,
     // so the panel and the metrics show the gate time lost to slots.
