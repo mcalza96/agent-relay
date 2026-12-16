@@ -76,7 +76,7 @@ pub fn summary_seen(log: &str, summary_re: &str) -> Result<bool, String> {
 }
 
 /// Read a log file the way the suite check needs it (lossy, like `errors="replace"`).
-pub fn leer_log(ruta: &Path) -> Result<String, String> {
+pub fn leer_log_o_error(ruta: &Path) -> Result<String, String> {
     match std::fs::read(ruta) {
         Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
         Err(e) => Err(format!("cannot read {}: {e}", ruta.display())),
