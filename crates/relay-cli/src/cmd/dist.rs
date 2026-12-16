@@ -303,9 +303,10 @@ fn install_cli(args: &[String]) -> i32 {
     }
 }
 
-/// Legacy `relay publicar|update|build` (RUST-DIST-AWAY): direct aliases of
-/// `dist publish|update|build`. No logic is rewritten: the argv is mapped to
-/// the native subcommand and [`run`] does the rest.
+/// Legacy `relay publicar|update|build` (RUST-DIST-AWAY) and the README's
+/// `relay install [PROJECT]`: direct aliases of `dist publish|update|build|install`.
+/// No logic is rewritten: the argv is mapped to the native subcommand and
+/// [`run`] does the rest; `install`'s leading positional becomes `--repo`.
 pub fn alias(nombre: &str, args: &[String]) -> i32 {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         match nombre {
@@ -315,6 +316,9 @@ pub fn alias(nombre: &str, args: &[String]) -> i32 {
             "update" => println!(
                 "usage: relay update [--destino RUTA] [--releases R] [--gh G] [--token-env V] [--rollback]"
             ),
+            "install" => println!(
+                "usage: relay install [PROJECT] [--gestion G] [--adapters-dir D] [--check] (same as relay dist install --repo PROJECT)"
+            ),
             _ => println!("usage: relay build [--repo DIR] [--salida DIR]"),
         }
         return 0;
@@ -322,11 +326,19 @@ pub fn alias(nombre: &str, args: &[String]) -> i32 {
     let sub = match nombre {
         "publicar" => "publish",
         "update" => "update",
+        "install" => "install",
         _ => "build",
     };
-    let mut argv = Vec::with_capacity(args.len() + 1);
+    let mut argv = Vec::with_capacity(args.len() + 2);
     argv.push(sub.to_string());
-    argv.extend(args.iter().cloned());
+    match args.split_first() {
+        Some((proyecto, resto)) if sub == "install" && !proyecto.starts_with('-') => {
+            argv.push("--repo".to_string());
+            argv.push(proyecto.clone());
+            argv.extend(resto.iter().cloned());
+        }
+        _ => argv.extend(args.iter().cloned()),
+    }
     run(&argv)
 }
 

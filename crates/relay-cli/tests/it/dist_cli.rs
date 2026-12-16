@@ -203,3 +203,32 @@ fn install_en_home_temporal_deja_entradas_y_verifica() {
     let (code, _, err) = relay(&["--help"], &env);
     assert_eq!(code, 0, "{err}");
 }
+
+#[test]
+fn install_corto_con_proyecto_posicional_equivale_a_dist_install() {
+    // El README instala con `relay install /ruta/al/proyecto`: el alias
+    // pasa el proyecto como `--repo` y deja las mismas entradas.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&home).expect("home");
+    std::fs::create_dir_all(&repo).expect("repo");
+    let arg = repo.to_string_lossy().to_string();
+    let home_arg = home.to_string_lossy().to_string();
+    let env = [("HOME", home_arg.as_str())];
+    let (code, out, err) = relay(
+        &[
+            "install",
+            &arg,
+            "--adapters-dir",
+            "/tmp/ad-vacia-install-corto",
+        ],
+        &env,
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("instaladas"), "{out}");
+    assert!(repo.join("AGENTS.md").is_file());
+    let (code, out, err) = relay(&["install", &arg, "--check"], &env);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("verificadas"), "{out}");
+}
