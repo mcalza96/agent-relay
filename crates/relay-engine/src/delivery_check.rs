@@ -759,7 +759,17 @@ pub fn reglas(
         .iter()
         .map(|s| s.to_string())
         .collect();
-    let argv = ["sh".to_string(), "-c".to_string(), comando];
+    let shell = match relay_core::proceso::shell() {
+        Ok(shell) => shell.to_string_lossy().into_owned(),
+        Err(e) => {
+            return Ok(Reglas::Rechazo {
+                motivo: format!("[regla:gate-reglas] entrega rechazada: reglas no corrieron ({e}); revisa `gate_reglas` en `.agent-relay/proyecto.toml` y repite. {SUFIJO_REGLAS}"),
+                fallos: Vec::new(),
+                avisos: firma.avisos,
+            });
+        }
+    };
+    let argv = [shell, "-c".to_string(), comando];
     let tope = config.topes.reglas_entrega_s;
     let corrida = match relay_gate::runner::correr(
         &argv,
