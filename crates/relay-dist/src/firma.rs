@@ -489,15 +489,6 @@ fn binario_vigente(skill: &Path) -> Option<PathBuf> {
     binario.is_file().then_some(binario)
 }
 
-/// Reads an optional string field from a bridge payload.
-fn texto_de(carga: &Value, clave: &str) -> String {
-    carga
-        .get(clave)
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string()
-}
-
 /// Serves the `skill.publish_binary` bridge call; `Err` is a usage error.
 pub fn atender(payload: &Value) -> Result<Value, String> {
     let op = payload
@@ -506,7 +497,7 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
         .ok_or_else(|| "skill: payload carries {\"op\": …}".to_string())?;
     match op {
         "skill.publish_binary" => {
-            let skill = texto_de(payload, "skill");
+            let skill = crate::skill::texto_de(payload, "skill");
             if skill.trim().is_empty() {
                 return Err("skill: payload carries {\"skill\": …}".to_string());
             }
