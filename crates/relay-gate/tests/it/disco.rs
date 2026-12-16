@@ -149,3 +149,34 @@ fn above_the_floor_runs_the_phases() {
     assert_eq!(ran.run.timings.len(), 1);
     assert!(marker.exists(), "the phase ran");
 }
+
+#[test]
+fn the_unset_measurement_never_reads_the_host() {
+    // GATE-DISCO-AISLADO: the suite builds most setups without naming the
+    // disk. If `Default` went back to `Maquina`, every one of them would read
+    // the host again; `es_maquina` is false for the injected form whatever
+    // the host has free, so this assertion does not depend on the machine.
+    let disco = Disco::default();
+    assert!(!disco.es_maquina(), "the default must not measure the host");
+    assert!(disco.alcanza(), "an unset measurement never refuses");
+}
+
+#[test]
+fn the_injected_measurement_uses_its_own_values() {
+    // The host may have any free space: `Fija` must report exactly what was
+    // injected, so a test below the floor stays below it and a test above it
+    // stays above it, and the low-disk relief never runs for a test.
+    let bajo = Disco::Fija {
+        libre_gb: 1.0,
+        min_gb: 20.0,
+    };
+    assert_eq!(bajo.libre_gb(), 1.0);
+    assert_eq!(bajo.min_gb(), 20.0);
+    assert!(!bajo.alcanza());
+    assert!(!bajo.es_maquina(), "no relief for an injected measurement");
+    let alto = Disco::Fija {
+        libre_gb: 100.0,
+        min_gb: 20.0,
+    };
+    assert!(alto.alcanza());
+}
