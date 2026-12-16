@@ -14,12 +14,17 @@ fn env() -> BTreeMap<String, String> {
     std::env::vars().collect()
 }
 
-/// The process environment with `HOME` pointed at `home`: the gate reads
-/// its slot budget from the `HOME` its phases inherit, so tests hold fake
-/// slots instead of the machine ones.
+/// The process environment with `HOME` pointed at `home` and the machine
+/// registry at `home/.agent-relay`: the gate reads its slot budget from the
+/// registry its phases inherit, so tests hold fake slots instead of the
+/// machine ones.
 fn env_with_home(home: &std::path::Path) -> BTreeMap<String, String> {
     let mut env = env();
     env.insert("HOME".to_string(), home.display().to_string());
+    env.insert(
+        "AGENT_RELAY_DIR".to_string(),
+        home.join(".agent-relay").display().to_string(),
+    );
     env
 }
 
@@ -147,7 +152,7 @@ fn the_gate_holds_one_slot_across_both_phases() {
     let env = env_with_home(home.path());
     // The waiter starts once phase 1 runs, then blocks on the only slot.
     // It must announce its wait and only get in after phase 2 ended.
-    let slot_dir = relay_gate::ranuras::dir_ranuras(home.path());
+    let slot_dir = relay_gate::ranuras::dir_ranuras(&home.path().join(".agent-relay"));
     let (tx, rx) = mpsc::channel::<(bool, bool)>();
     let waiter = std::thread::spawn(move || {
         while !phase1.is_file() {
@@ -252,7 +257,7 @@ fn a_red_first_phase_frees_the_slot_for_the_next_waiter() {
     // The gate dropped its slot on the red: the next waiter takes it at once.
     let mut waited = false;
     let slot = relay_gate::ranuras::take_slot(
-        &relay_gate::ranuras::dir_ranuras(home.path()),
+        &relay_gate::ranuras::dir_ranuras(&home.path().join(".agent-relay")),
         1,
         Duration::from_millis(10),
         &mut |_| waited = true,
@@ -282,7 +287,7 @@ fn a_timed_out_run_frees_the_slot_for_the_next_waiter() {
     // The timeout drops the guard: the next waiter takes the slot at once.
     let mut waited = false;
     let slot = relay_gate::ranuras::take_slot(
-        &relay_gate::ranuras::dir_ranuras(home.path()),
+        &relay_gate::ranuras::dir_ranuras(&home.path().join(".agent-relay")),
         1,
         Duration::from_millis(10),
         &mut |_| waited = true,
@@ -307,7 +312,7 @@ fn a_nested_run_on_the_held_dir_reuses_it_instead_of_waiting() {
     // The ancestor holds the only slot of this dir (same file lock an
     // outer gate run would hold while its phases run their tests).
     let ancestor = relay_gate::ranuras::take_slot(
-        &relay_gate::ranuras::dir_ranuras(home.path()),
+        &relay_gate::ranuras::dir_ranuras(&home.path().join(".agent-relay")),
         1,
         Duration::from_millis(10),
         &mut |_| panic!("the ancestor takes the free slot at once"),

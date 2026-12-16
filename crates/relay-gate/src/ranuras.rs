@@ -42,11 +42,13 @@ pub fn es_pesado(prefijos: &[String], args: &[String]) -> bool {
     })
 }
 
-/// Machine limit: `[resources] heavy_slots` of `~/.agent-relay/config.toml`,
-/// else half the cores (at least 1).
+/// Machine limit: `[resources] heavy_slots` of `<maquina>/config.toml`,
+/// else half the cores (at least 1). `maquina` is the machine registry dir
+/// ([`relay_core::entorno::agent_relay_dir`]: `AGENT_RELAY_DIR`, else
+/// `~/.agent-relay`).
 #[must_use]
-pub fn limite_maquina(home: &Path) -> usize {
-    let declarado = std::fs::read_to_string(home.join(".agent-relay/config.toml"))
+pub fn limite_maquina(maquina: &Path) -> usize {
+    let declarado = std::fs::read_to_string(maquina.join("config.toml"))
         .ok()
         .and_then(|t| t.parse::<toml::Table>().ok())
         .and_then(|t| t.get("resources")?.get("heavy_slots")?.as_integer())
@@ -60,10 +62,13 @@ pub fn limite_maquina(home: &Path) -> usize {
     })
 }
 
-/// Directory of the machine's slot locks.
+/// Directory of the machine's slot locks under the machine registry dir
+/// `maquina` ([`relay_core::entorno::agent_relay_dir`]). Resolving it from
+/// `HOME` instead ignored `AGENT_RELAY_DIR`, so a test suite pointed at a
+/// scratch registry still took the real machine slot (TESTS-SIN-CASA-REAL).
 #[must_use]
-pub fn dir_ranuras(home: &Path) -> PathBuf {
-    home.join(".agent-relay/slots")
+pub fn dir_ranuras(maquina: &Path) -> PathBuf {
+    maquina.join("slots")
 }
 
 /// Whether any slot lock in `dir` is currently held by a live holder.

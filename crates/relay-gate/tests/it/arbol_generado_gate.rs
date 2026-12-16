@@ -28,6 +28,7 @@ struct IsolatedHome {
     _lock: std::sync::MutexGuard<'static, ()>,
     _home: tempfile::TempDir,
     previous: Option<std::ffi::OsString>,
+    previous_dir: Option<std::ffi::OsString>,
 }
 
 fn isolated_home_with_one_slot() -> IsolatedHome {
@@ -40,13 +41,18 @@ fn isolated_home_with_one_slot() -> IsolatedHome {
     )
     .unwrap();
     let previous = std::env::var_os("HOME");
+    let previous_dir = std::env::var_os("AGENT_RELAY_DIR");
     // The static lock above serializes every process-env mutation
-    // of `HOME` in this test binary.
+    // of `HOME` and `AGENT_RELAY_DIR` in this test binary. The slot dir
+    // follows the machine registry dir, which the suite points at a
+    // scratch dir: pin it to this home too.
     std::env::set_var("HOME", home.path());
+    std::env::set_var("AGENT_RELAY_DIR", home.path().join(".agent-relay"));
     IsolatedHome {
         _lock: lock,
         _home: home,
         previous,
+        previous_dir,
     }
 }
 
@@ -57,6 +63,10 @@ impl Drop for IsolatedHome {
         match self.previous.take() {
             Some(value) => std::env::set_var("HOME", value),
             None => std::env::remove_var("HOME"),
+        }
+        match self.previous_dir.take() {
+            Some(value) => std::env::set_var("AGENT_RELAY_DIR", value),
+            None => std::env::remove_var("AGENT_RELAY_DIR"),
         }
     }
 }
