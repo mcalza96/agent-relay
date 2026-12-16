@@ -53,17 +53,6 @@ fn esperado(gestion: &Path, ticket: &str) -> Option<String> {
     Some(format!("{epic}/reports/{ticket}.md"))
 }
 
-/// `_harness_de_pm`: the harness of the PM's registered session.
-fn harness_de_pm(root: &Path, pm: &str) -> Option<String> {
-    let t = std::fs::read_to_string(root.join(".pm-sessions.json")).ok()?;
-    let v: Value = serde_json::from_str(&t).ok()?;
-    v.get(pm)?
-        .get("harness")?
-        .as_str()
-        .filter(|h| !h.is_empty())
-        .map(str::to_string)
-}
-
 /// `_prompt_canonico`: the launcher's own prompt in `prompts-auto/`.
 /// The delivery line comes from the shared builder
 /// (`prompt::linea_entregar`), never written here: with `pedido` it is the
@@ -288,7 +277,6 @@ pub fn lanzar_auto(
                 },
             },
         };
-        let harness = harness_de_pm(root, pm);
         let (prompt_s, project_s) = (prompt.to_string_lossy(), project.to_string_lossy());
         let q = Pedido {
             root,
@@ -301,7 +289,9 @@ pub fn lanzar_auto(
             retry_sha: None,
             project: Some(&project_s),
             linea: None,
-            harness: harness.as_deref(),
+            // The dev's harness is the project's `[roles.dev].harness`,
+            // resolved by `encolar`; never the PM's own session harness.
+            harness: None,
         };
         let Ok(qid) = encolar(&q, p) else { continue };
         if es_canonico {
