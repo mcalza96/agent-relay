@@ -144,6 +144,14 @@ pub(crate) fn escribir(
                     params![clave, relay_core::efecto::DESTINO_GITHUB, cuerpo],
                 )?;
             }
+            Efecto::Detener { sesion } => {
+                let cuerpo = serde_json::json!({"pedido": evento.pedido().as_str(), "tipo": "Detener", "sesion": sesion.as_str()}).to_string();
+                let clave = format!("{}:detener:{}", evento.pedido().as_str(), sesion.as_str());
+                tx.execute(
+                    "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts) VALUES(?1, ?2, ?3, NULL)",
+                    params![clave, relay_core::efecto::DESTINO_DETENER, cuerpo],
+                )?;
+            }
             _ => {}
         }
     }

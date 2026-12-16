@@ -94,6 +94,20 @@ impl Ejecutor for EfectosMotor<'_> {
         relay_git::github::estado::publicar(Path::new(&proyecto), head, verde)
     }
 
+    fn detener_sesion(&self, pedido: &str, sesion: &str) -> Result<(), String> {
+        // The harness is the receipt's own; none recorded means opencode
+        // (the only one with an interrupt). Another harness stops nothing
+        // and says why: the drainer logs the reason to `motor.log`.
+        let harness = crate::receipt_base::show(self.raiz, pedido)
+            .and_then(|d| d.get("harness").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default();
+        if harness.is_empty() || harness == "opencode" {
+            relay_harness::sesion::detener_sesion_opencode(sesion, pedido)
+        } else {
+            Err(format!("el harness {harness} no soporta interrumpir"))
+        }
+    }
+
     fn situacion_ticket(&self, ticket: &str) -> Situacion {
         situacion_con(self.raiz, ticket, &self.lecturas())
     }

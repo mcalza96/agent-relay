@@ -356,26 +356,34 @@ fn revisar(p: &Pedido, arbol: &ArbolId) -> Result<Transicion, Rechazo> {
     ))
 }
 
+fn efecto_detener(i: &Intento) -> Vec<Efecto> {
+    i.sesion()
+        .cloned()
+        .map(|sesion| Efecto::Detener { sesion })
+        .into_iter()
+        .collect()
+}
+
+/// Stop effect for the session of the latest attempt, if it has one.
+fn detener_ultimo(p: &Pedido) -> Vec<Efecto> {
+    p.intentos().last().map(efecto_detener).unwrap_or_default()
+}
+
 fn cerrar(p: &Pedido) -> Result<Transicion, Rechazo> {
-    // Idempotente (I2): cerrar lo cerrado no cambia nada.
-    Ok(mover(p, Estado::Cerrado, vec![]))
+    // Idempotente (I2): cerrar lo cerrado no cambia nada; the session stop is
+    // deduplicated by its outbox key.
+    Ok(mover(p, Estado::Cerrado, detener_ultimo(p)))
 }
 
 fn detener(p: &Pedido) -> Result<Transicion, Rechazo> {
-    let sesion = p
-        .intentos()
-        .last()
-        .and_then(|i| i.sesion())
-        .cloned()
-        .map(|sesion| Efecto::Detener { sesion });
-    Ok(mover(p, Estado::Detenido, sesion.into_iter().collect()))
+    Ok(mover(p, Estado::Detenido, detener_ultimo(p)))
 }
 
 fn caer(p: &Pedido, intento: &IntentoId) -> Result<Transicion, Rechazo> {
-    if !p.intentos().iter().any(|i| i.id() == intento) {
+    let Some(caido) = p.intentos().iter().find(|i| i.id() == intento) else {
         return Err(Rechazo::IntentoDesconocido);
-    }
-    Ok(mover(p, Estado::Caido, vec![]))
+    };
+    Ok(mover(p, Estado::Caido, efecto_detener(caido)))
 }
 
 fn devolver(p: &Pedido) -> Result<Transicion, Rechazo> {
@@ -383,7 +391,7 @@ fn devolver(p: &Pedido) -> Result<Transicion, Rechazo> {
 }
 
 fn descartar(p: &Pedido) -> Result<Transicion, Rechazo> {
-    Ok(mover(p, Estado::Descartado, vec![]))
+    Ok(mover(p, Estado::Descartado, detener_ultimo(p)))
 }
 
 fn reintentar(p: &Pedido, intento: &IntentoId, base: &Sha) -> Result<Transicion, Rechazo> {

@@ -38,6 +38,16 @@ pub trait Harness {
         None
     }
 
+    /// Stop `sesion` and whatever it runs. Idempotent: a session already
+    /// stopped, or none, is `Ok`. The default is a harness without an
+    /// interrupt: it stops nothing (never a guessed PID) and says why.
+    ///
+    /// # Errors
+    /// The reason the session could not be stopped.
+    fn detener(&self, _sesion: &str) -> Result<(), String> {
+        Err("el harness no soporta interrumpir".to_string())
+    }
+
     /// Wake `sesion` of `buzon` with `aviso`. The engine runs `Despertar`
     /// effects through this single entry point, never through the pieces.
     fn despertar(&mut self, buzon: &str, sesion: &str, aviso: &str) -> bool {

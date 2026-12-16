@@ -27,7 +27,6 @@ use crate::dev_worktree_cerrar_pasos::{
 };
 use crate::dev_worktree_integrar::{bloqueo_revert, exigir_idle, harness_propio};
 use crate::dev_worktree_integrar_pr::sigue_abierta;
-use relay_core::entorno::Sistema;
 use relay_core::json::texto;
 use relay_engine::cierre_git::marker_coincide;
 use relay_engine::consumidor::ahora_iso;
@@ -36,7 +35,6 @@ use relay_engine::lanzamiento::entrada;
 use relay_engine::proyeccion::recibos::vivos_por_linea;
 use relay_engine::stuck::{self, DISCARDED_STATUS};
 use relay_git::arbol::{Git, GitCli};
-use relay_harness::sesion::ObservarSesion;
 use relay_request::integrar_reglas::IDENTIDAD;
 use relay_request::lineas::{self, GitCliLinea};
 use relay_request::lineas_descarte::{candado_lanzar, descartar_linea};
@@ -536,56 +534,9 @@ pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String
             "no se pudo detener el pedido {id}: el harness {harness} no soporta interrumpir"
         ));
     }
-    // Nothing running and no session: nothing to stop.
-    if sesion.is_empty() && pids.is_empty() {
-        return Ok(());
-    }
-    if !sesion.is_empty() {
-        let binario = relay_harness::lanzar_opencode::binario();
-        match relay_harness::sesion::Opencode::del_entorno(&Sistema) {
-            Some(tienda) => {
-                // The store half: still running per the harness store.
-                relay_harness::sesion::detener_arbol(
-                    &tienda,
-                    &sesion,
-                    &|s| relay_harness::sesion::interrumpir_opencode(&binario, s),
-                    &|s| matches!(tienda.estado(s), Ok(relay_harness::sesion::Estado::Ocupada)),
-                )?;
-                // The service half, read after the interrupts: still
-                // reported running by the service itself (service devs leave
-                // no `opencode run` behind, so the store half cannot see
-                // them).
-                let objetivos = relay_harness::sesion::arbol_sesiones(&tienda, &sesion);
-                if let Some(activas) = relay_harness::sesion::activas_opencode(&binario) {
-                    let vivas: Vec<String> = objetivos
-                        .into_iter()
-                        .filter(|s| activas.contains(s))
-                        .collect();
-                    if !vivas.is_empty() {
-                        return Err(format!(
-                            "no se pudo detener el pedido {id}: siguen {vivas:?}; repite"
-                        ));
-                    }
-                }
-            }
-            // Without a store the tree cannot be listed: the receipt's
-            // session is still interrupted, best effort.
-            None => {
-                let _ = relay_harness::sesion::interrumpir_opencode(&binario, &sesion);
-            }
-        }
-    }
-    relay_harness::sesion::pids_corrida(id)
-        .into_iter()
-        .for_each(relay_core::proceso::terminar_arbol);
-    let quedan = relay_harness::sesion::pids_corrida(id);
-    if quedan.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "no se pudo detener el pedido {id}: siguen vivos {quedan:?}; repite"
-        ))
-    }
+    // One stop primitive, shared with the motor's `Detener` effect.
+    relay_harness::sesion::detener_sesion_opencode(&sesion, id)
+        .map_err(|e| format!("no se pudo detener el pedido {id}: {e}"))
 }
 
 pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
