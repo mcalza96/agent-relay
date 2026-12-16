@@ -95,6 +95,7 @@ pub fn pedido_lock(root: &Path, id: &str) -> Result<PedidoLock, String> {
     let path = root.join(format!(".registrar-pr-{safe}.lock"));
     let file = std::fs::OpenOptions::new()
         .create(true)
+        .truncate(false)
         .write(true)
         .open(&path)
         .map_err(|e| format!("registrar-pr: cannot lock {id} ({e})"))?;
