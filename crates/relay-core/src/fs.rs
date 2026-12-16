@@ -29,6 +29,120 @@ pub fn release(file: &File) -> io::Result<()> {
     file.unlock()
 }
 
+/// Opens (creating it) the lock file at `path` with the access rights a
+/// file lock needs on every platform: `LockFileEx` on Windows refuses a
+/// handle without `GENERIC_READ` or `GENERIC_WRITE`, and an append-only
+/// handle only carries `FILE_APPEND_DATA` (`Access is denied`, os error
+/// 5). Never truncates: the file may name the live holder's pid.
+pub fn open_lock(path: &Path) -> io::Result<File> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)
+}
+
+/// [`open_lock`] plus a blocking exclusive lock; the returned file owns
+/// the lock until it drops.
+pub fn lock_path(path: &Path) -> io::Result<File> {
+    let file = open_lock(path)?;
+    acquire(&file)?;
+    Ok(file)
+}
+
+/// [`lock_path`] without waiting: `Err(WouldBlock)` when another process
+/// holds it.
+pub fn try_lock_path(path: &Path) -> io::Result<File> {
+    let file = open_lock(path)?;
+    try_acquire(&file)?;
+    Ok(file)
+}
+
+/// Locks a directory for a read-check-replace: Unix locks the directory
+/// inode itself (stable while files inside it are renamed); Windows cannot
+/// open or lock a directory, so it locks `<dir>/.relay.dir.lock`.
+pub fn lock_dir(dir: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    {
+        let file = File::open(dir)?;
+        acquire(&file)?;
+        Ok(file)
+    }
+    #[cfg(windows)]
+    {
+        lock_path(&dir.join(".relay.dir.lock"))
+    }
+}
+
+/// `path` without the Windows verbatim prefix (`\\?\`), the form external
+/// tools and printed messages can use; a no-op elsewhere.
+#[must_use]
+pub fn sin_verbatim(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let texto = path.to_string_lossy();
+        if let Some(rest) = texto.strip_prefix(r"\\?\") {
+            if let Some(unc) = rest.strip_prefix(r"UNC\") {
+                return PathBuf::from(format!(r"\\{unc}"));
+            }
+            return PathBuf::from(rest);
+        }
+        path.to_path_buf()
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_path_buf()
+    }
+}
+
+/// The resolved absolute path, without the Windows verbatim prefix.
+///
+/// Unix resolves symlinks like [`std::fs::canonicalize`] (the macOS
+/// firmlink aliases included). Windows keeps the caller's spelling and
+/// only absolutizes: resolving through the handle rewrites short names
+/// (`RUNNER~1` → `runneradmin`) and case, so a path a user typed comes
+/// back different; `\\?\` breaks external tools (git: "Invalid argument")
+/// and reads badly in messages.
+pub fn canonical(path: &Path) -> io::Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::path::absolute(path)
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::canonicalize(path)
+    }
+}
+
+/// `path` for an external tool's argv: the Windows verbatim prefix
+/// (`\\?\`) dropped and separators spelled `/`. Git cannot create a
+/// `\\?\` path ("Invalid argument") and reads a bare `C:\x` as a remote.
+#[must_use]
+pub fn ruta_externa(path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        sin_verbatim(path).to_string_lossy().replace('\\', "/")
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_string_lossy().into_owned()
+    }
+}
+
+/// A local path as a git URL: `file:///` plus the slash-spelled absolute
+/// path. A bare `C:\...` is read by git as `host:path` over ssh
+/// ("hostname contains invalid characters"); a UNC share becomes
+/// `file://server/share`.
+#[must_use]
+pub fn url_git_local(path: &Path) -> String {
+    let texto = ruta_externa(path);
+    if let Some(rest) = texto.strip_prefix("//") {
+        return format!("file://{rest}");
+    }
+    format!("file:///{}", texto.trim_start_matches('/'))
+}
+
 /// Machine temp roots, deduplicated by canonical path: `TMPDIR`/`TEMP` plus
 /// the well-known Unix spots macOS firmlinks resolve to. Callers scan every
 /// entry instead of naming `/tmp`.
@@ -349,6 +463,40 @@ pub fn is_executable(path: &Path) -> bool {
     {
         path.is_file()
     }
+}
+
+/// True when `programa` is an executable on PATH. Windows resolves it
+/// like `Command` does, trying each `PATHEXT` extension (`sh` is
+/// `sh.exe` there), so a probe agrees with a spawn; Unix uses the bare
+/// name and the executable bit.
+#[must_use]
+pub fn programa_en_path(programa: &str) -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    let nombres: Vec<String> = {
+        #[cfg(windows)]
+        {
+            let mut nombres = vec![programa.to_string()];
+            let exts =
+                std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+            nombres.extend(
+                exts.split(';')
+                    .filter(|ext| !ext.is_empty())
+                    .map(|ext| format!("{programa}{ext}")),
+            );
+            nombres
+        }
+        #[cfg(not(windows))]
+        {
+            vec![programa.to_string()]
+        }
+    };
+    std::env::split_paths(&path).any(|dir| {
+        nombres
+            .iter()
+            .any(|nombre| is_executable(&dir.join(nombre)))
+    })
 }
 
 /// Portable home directory, owned by [`crate::entorno::casa`]:
@@ -785,5 +933,64 @@ mod stamp_tests {
         assert_ne!(antes.1, despues.1);
         assert_eq!(antes.0, despues.0, "same file, same inode");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+
+    /// The lock file opens read+write, so a lock can be taken and it
+    /// excludes a second holder until the first drops (on Windows an
+    /// append-only handle cannot be locked at all).
+    #[test]
+    fn lock_path_excludes_a_second_holder_until_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let ruta = dir.path().join("x.lock");
+        let primero = lock_path(&ruta).unwrap();
+        let segundo = try_lock_path(&ruta);
+        assert_eq!(
+            segundo.unwrap_err().kind(),
+            io::ErrorKind::WouldBlock,
+            "a held lock is busy"
+        );
+        drop(primero);
+        assert!(try_lock_path(&ruta).is_ok(), "dropping releases it");
+    }
+
+    /// A directory lock works on every platform (Windows cannot open or
+    /// lock a directory: it locks a file inside it).
+    #[test]
+    fn lock_dir_locks_a_real_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let candado = lock_dir(dir.path());
+        assert!(candado.is_ok(), "directory lock: {candado:?}");
+    }
+
+    /// A local remote is a `file:///` URL with slashes: a bare path is
+    /// read by git as `host:path`.
+    #[test]
+    fn url_git_local_is_a_file_url_with_slashes() {
+        assert_eq!(url_git_local(Path::new("/tmp/x")), "file:///tmp/x");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn url_git_local_drops_the_verbatim_prefix() {
+        assert_eq!(
+            url_git_local(Path::new(r"\\?\C:\Users\dev\origin.git")),
+            "file:///C:/Users/dev/origin.git"
+        );
+    }
+
+    /// A bare `C:\...` remote is exactly what git cannot read; the
+    /// fixture remote built by `testkit` pushes through the fixed URL.
+    #[test]
+    fn con_remoto_pushes_over_the_local_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let resultado = crate::testkit::git::con_remoto(dir.path(), "app");
+        assert!(resultado.is_ok(), "{resultado:?}");
     }
 }

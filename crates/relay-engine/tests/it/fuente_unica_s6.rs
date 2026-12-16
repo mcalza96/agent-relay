@@ -45,7 +45,7 @@ struct Caso {
 
 fn caso() -> Caso {
     let d = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(d.path()).unwrap();
+    let base = relay_core::fs::canonical(d.path()).unwrap();
     let project = base.join("app");
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");
@@ -56,7 +56,7 @@ fn caso() -> Caso {
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
         format!(
-            "gestion = \"{}\"\nmerge_autoriza = [\"po\", \"tecnica\"]\n",
+            "gestion = '{}'\nmerge_autoriza = [\"po\", \"tecnica\"]\n",
             gestion.display()
         ),
     )

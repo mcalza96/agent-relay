@@ -53,7 +53,7 @@ impl Mundo {
     /// enqueue assertions stay deterministic.
     fn nuevo() -> Result<Self, String> {
         let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let base = std::fs::canonicalize(tmp.path()).map_err(|e| e.to_string())?;
+        let base = relay_core::fs::canonical(tmp.path()).map_err(|e| e.to_string())?;
         let (app, root) = (base.join("app"), base.join("gestion").join("inbox"));
         std::fs::create_dir_all(root.join(".lanzar")).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&app).map_err(|e| e.to_string())?;

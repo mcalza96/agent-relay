@@ -8,7 +8,6 @@
 use crate::ruteo::{self, Modo};
 use relay_notify::mailbox::{Mailbox, SendRequest};
 use serde_json::{json, Map, Value};
-use std::fs::OpenOptions;
 use std::io::{Read, Seek, Write};
 use std::path::Path;
 
@@ -56,12 +55,9 @@ fn bajo_candado(path: &Path, change: impl FnOnce(&str) -> String) -> Result<(), 
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
     }
-    let mut f = OpenOptions::new()
-        .create(true)
-        .read(true)
-        .append(true)
-        .open(path)
-        .map_err(|e| io(path, e))?;
+    // Read+write, never append: `LockFileEx` refuses an append-only
+    // handle on Windows, and the rewrite below truncates anyway.
+    let mut f = relay_core::fs::open_lock(path).map_err(|e| io(path, e))?;
     f.lock().map_err(|e| io(path, e))?;
     let mut old = String::new();
     f.read_to_string(&mut old).map_err(|e| io(path, e))?;

@@ -207,10 +207,7 @@ fn the_diff_is_three_dots_over_main_else_the_base() {
 fn a_copy_is_the_same_path_with_the_same_blob() {
     let g = gestion(None);
     std::fs::write(g.path().join("notes.md"), "x").unwrap_or_else(|e| panic!("write: {e}"));
-    let real = g
-        .path()
-        .canonicalize()
-        .unwrap_or_else(|_| g.path().to_path_buf());
+    let real = relay_core::fs::canonical(g.path()).unwrap_or_else(|_| g.path().to_path_buf());
     let local = format!("hash-object {}", real.join("notes.md").display());
     let d = delivery(g.path());
     let changed = paths(&["notes.md", "src/a.py"]);

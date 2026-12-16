@@ -40,7 +40,7 @@ fn paridad_sin_registro() {
     std::fs::write(
         casa.join("proyectos.toml"),
         format!(
-            "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n[[pausado]]\ngestion = \"{}\"\n",
+            "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n[[pausado]]\ngestion = '{}'\n",
             base.join("repo-reg").display(),
             reg.display(),
             paus.display()

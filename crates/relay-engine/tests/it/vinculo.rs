@@ -105,7 +105,10 @@ fn readable_config_with_matching_inbox_links() {
     )
     .expect("config");
     let linked = vinculo(&inbox, &project, &git_for(&project)).expect("matching inbox links");
-    assert_eq!(linked, std::fs::canonicalize(&project).expect("canonical"));
+    assert_eq!(
+        linked,
+        relay_core::fs::canonical(&project).expect("canonical")
+    );
 }
 
 /// A readable config pointing elsewhere keeps the mismatch error.

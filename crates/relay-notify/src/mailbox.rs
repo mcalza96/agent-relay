@@ -103,6 +103,16 @@ impl Mailbox {
         self.root.join(".relay").join(format!("{}.lock", self.pm))
     }
 
+    /// The shared lock file, opened so a lock can be taken on every
+    /// platform: an append-only handle carries only `FILE_APPEND_DATA`,
+    /// which `LockFileEx` refuses on Windows (`Access is denied`).
+    fn candado(&self) -> Result<std::fs::File, Error> {
+        relay_core::fs::open_lock(&self.lock_path()).map_err(|e| Error::Io {
+            path: self.lock_path().display().to_string(),
+            reason: e.to_string(),
+        })
+    }
+
     /// Opens the event database of this inbox.
     fn events(&self) -> Result<rusqlite::Connection, Error> {
         Ok(relay_log::conectar(&relay_log::ruta_db(&self.root))?)
@@ -240,14 +250,7 @@ impl Mailbox {
             path: self.root.display().to_string(),
             reason: e.to_string(),
         })?;
-        let lock_file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.lock_path())
-            .map_err(|e| Error::Io {
-                path: self.lock_path().display().to_string(),
-                reason: e.to_string(),
-            })?;
+        let lock_file = self.candado()?;
         lock_file.lock().map_err(|e| Error::Lock(e.to_string()))?;
         let result = self.send_locked(&text, request);
         lock_file.unlock().map_err(|e| Error::Lock(e.to_string()))?;
@@ -340,14 +343,7 @@ impl Mailbox {
             path: self.root.display().to_string(),
             reason: e.to_string(),
         })?;
-        let lock_file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.lock_path())
-            .map_err(|e| Error::Io {
-                path: self.lock_path().display().to_string(),
-                reason: e.to_string(),
-            })?;
+        let lock_file = self.candado()?;
         lock_file.lock().map_err(|e| Error::Lock(e.to_string()))?;
         let result = self.ack_locked(ids, when, actor);
         lock_file.unlock().map_err(|e| Error::Lock(e.to_string()))?;
@@ -416,14 +412,7 @@ impl Mailbox {
             path: self.root.display().to_string(),
             reason: e.to_string(),
         })?;
-        let lock_file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.lock_path())
-            .map_err(|e| Error::Io {
-                path: self.lock_path().display().to_string(),
-                reason: e.to_string(),
-            })?;
+        let lock_file = self.candado()?;
         lock_file.lock().map_err(|e| Error::Lock(e.to_string()))?;
         let result = self.rewrite_unread_locked(id, read, change);
         lock_file.unlock().map_err(|e| Error::Lock(e.to_string()))?;
@@ -474,14 +463,7 @@ impl Mailbox {
             path: self.root.display().to_string(),
             reason: e.to_string(),
         })?;
-        let lock_file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.lock_path())
-            .map_err(|e| Error::Io {
-                path: self.lock_path().display().to_string(),
-                reason: e.to_string(),
-            })?;
+        let lock_file = self.candado()?;
         lock_file.lock().map_err(|e| Error::Lock(e.to_string()))?;
         let result = self.archive_locked(retiradas);
         lock_file.unlock().map_err(|e| Error::Lock(e.to_string()))?;

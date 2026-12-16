@@ -221,9 +221,7 @@ mod tests {
         // A short retry absorbs the macOS transient where a concurrent spawn
         // in this process briefly holds the just-released lock (WouldBlock
         // with nobody else on the file); a stuck lock still fails below.
-        let otro = std::fs::OpenOptions::new()
-            .append(true)
-            .open(root.join(".lanzar").join(".lanzar.lock"))
+        let otro = relay_core::fs::open_lock(&root.join(".lanzar").join(".lanzar.lock"))
             .map_err(|e| e.to_string())?;
         let inicio = std::time::Instant::now();
         let r = loop {

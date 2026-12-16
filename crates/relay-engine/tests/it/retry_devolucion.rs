@@ -34,7 +34,7 @@ struct Montaje {
 
 fn montaje() -> Montaje {
     let tmp = tempfile::tempdir().unwrap();
-    let base = tmp.path().canonicalize().unwrap();
+    let base = relay_core::fs::canonical(tmp.path()).unwrap();
     let (project, gestion) = (base.join("app"), base.join("gestion"));
     let root = gestion.join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();

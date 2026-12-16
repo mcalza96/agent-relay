@@ -21,11 +21,7 @@ pub const TICK_LOG: &str = "tick.log";
 /// Non-blocking tick lock through the single file-lock primitive
 /// (`relay_core::fs`); `None` when another tick holds it.
 fn try_tick_lock(ruta: &Path) -> Option<File> {
-    let f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(ruta)
-        .ok()?;
+    let f = relay_core::fs::open_lock(ruta).ok()?;
     relay_core::fs::try_acquire(&f).ok()?;
     Some(f)
 }

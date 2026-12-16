@@ -36,7 +36,7 @@ struct Linea {
 /// Project with origin, line `x` on `pm/x` (cycle marker) with one commit.
 fn linea() -> Linea {
     let tmp = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(tmp.path()).unwrap();
+    let base = relay_core::fs::canonical(tmp.path()).unwrap();
     let (bare, repo, root) = (base.join("o.git"), base.join("app"), base.join("inbox"));
     std::fs::create_dir_all(root.join(".lineas")).unwrap();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
@@ -49,7 +49,7 @@ fn linea() -> Linea {
         &[
             "clone",
             "-q",
-            bare.to_str().unwrap(),
+            &relay_core::fs::url_git_local(&bare),
             repo.to_str().unwrap(),
         ],
     );

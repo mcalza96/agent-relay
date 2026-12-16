@@ -6,7 +6,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use fs4::FileExt;
 use relay_harness::Harness;
 
 /// Labels that may wait for the next wake when the mailbox woke recently.
@@ -274,15 +273,13 @@ pub fn registrar(
     ahora: f64,
     desplazamiento_s: i64,
 ) -> std::io::Result<()> {
-    let archivo = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(ruta_log(root))?;
-    archivo.lock()?;
-    use std::io::Write;
-    let mut archivo = archivo;
+    use std::io::{Seek, SeekFrom, Write};
+    // Read+write (an append-only handle cannot lock on Windows), then
+    // seek to the end so the line still appends.
+    let mut archivo = relay_core::fs::lock_path(&ruta_log(root))?;
+    archivo.seek(SeekFrom::End(0))?;
     let salida = writeln!(archivo, "{} {pm} {que}", estampa(ahora, desplazamiento_s));
-    FileExt::unlock(&archivo)?;
+    relay_core::fs::release(&archivo)?;
     salida
 }
 

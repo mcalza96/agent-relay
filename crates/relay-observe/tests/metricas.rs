@@ -70,7 +70,7 @@ struct Esc {
 impl Esc {
     fn vacio() -> Esc {
         let raiz = tempfile::tempdir().unwrap();
-        let r = raiz.path().canonicalize().unwrap();
+        let r = relay_core::fs::canonical(raiz.path()).unwrap();
         fs::create_dir_all(r.join("gestion/inbox/.lanzar")).unwrap();
         fs::create_dir_all(r.join("gestion/.sesiones")).unwrap();
         fs::create_dir_all(r.join("gestion/.git")).unwrap();
@@ -82,7 +82,9 @@ impl Esc {
     }
 
     fn gestion(&self) -> PathBuf {
-        self.raiz.path().canonicalize().unwrap().join("gestion")
+        relay_core::fs::canonical(self.raiz.path())
+            .unwrap()
+            .join("gestion")
     }
 
     fn escribe(&self, rel: &str, texto: &str) {

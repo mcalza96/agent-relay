@@ -81,7 +81,7 @@ fn prepare_creates_the_locked_worktree_once_and_refuses_another_requests_folder(
         fn sembrar(&self, _: &Path, _: &Path) {}
     }
     let d = tempfile::tempdir().unwrap();
-    let d = d.path().canonicalize().unwrap();
+    let d = relay_core::fs::canonical(d.path()).unwrap();
     let (repo, root) = (d.join("app"), d.join("g/inbox"));
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&repo).unwrap();
@@ -132,7 +132,10 @@ fn the_seed_pins_the_trees_own_target_and_keeps_a_versioned_config() {
     std::env::remove_var("CARGO_TARGET_DIR");
     sembrar(&app, &wt).unwrap();
     let c = std::fs::read_to_string(wt.join(".cargo/config.toml")).unwrap();
-    assert!(c.contains(&format!("{}/target", wt.canonicalize().unwrap().display())));
+    assert!(c.contains(&format!(
+        "{}/target",
+        relay_core::fs::canonical(&wt).unwrap().display()
+    )));
     std::fs::write(wt.join(".cargo/config.toml"), "propio").unwrap();
     sembrar(&app, &wt).unwrap();
     assert_eq!(
@@ -257,7 +260,10 @@ fn the_seed_keeps_the_trees_own_target_without_the_key() {
     sembrar_con(&app, &wt, None).unwrap();
     let c = std::fs::read_to_string(wt.join(".cargo/config.toml")).unwrap();
     assert!(
-        c.contains(&format!("{}/target", wt.canonicalize().unwrap().display())),
+        c.contains(&format!(
+            "{}/target",
+            relay_core::fs::canonical(&wt).unwrap().display()
+        )),
         "{c}"
     );
 }

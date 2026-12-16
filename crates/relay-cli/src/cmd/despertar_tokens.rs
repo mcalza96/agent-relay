@@ -364,14 +364,7 @@ impl tokens::Puerto for Puerto {
             .get(buzon)
             .map_or((false, false), |f| (f.gestionada, f.es_pm));
         let candado = self.inbox.join(format!(".wake-{buzon}.lock"));
-        let Ok(guardia) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&candado)
-        else {
-            return false;
-        };
-        let Ok(_libre) = guardia.try_lock() else {
+        let Ok(_guardia) = relay_core::fs::try_lock_path(&candado) else {
             return false;
         };
         let rota = should_rotate(

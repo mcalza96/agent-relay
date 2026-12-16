@@ -254,7 +254,7 @@ fn superseded_with_a_live_session_keeps_the_worktree_without_build_dirs() {
         }
     }
     let base = tempfile::tempdir().unwrap();
-    let base_path = std::fs::canonicalize(base.path()).unwrap();
+    let base_path = relay_core::fs::canonical(base.path()).unwrap();
     let project = base_path.join("app");
     let gestion = base_path.join("gestion");
     let root = gestion.join("inbox");
@@ -263,7 +263,7 @@ fn superseded_with_a_live_session_keeps_the_worktree_without_build_dirs() {
     std::fs::write(
         project.join(".agent-relay").join("proyecto.toml"),
         format!(
-            "gestion = \"{}\"\n[resources]\nbuild_dirs = [\"target\", \"dist\"]\n",
+            "gestion = '{}'\n[resources]\nbuild_dirs = [\"target\", \"dist\"]\n",
             gestion.display()
         ),
     )
@@ -308,7 +308,7 @@ fn superseded_with_a_live_session_keeps_the_worktree_without_build_dirs() {
     // Without `[resources]` the same live session keeps everything, as before.
     std::fs::write(
         project.join(".agent-relay").join("proyecto.toml"),
-        format!("gestion = \"{}\"\n", gestion.display()),
+        format!("gestion = '{}'\n", gestion.display()),
     )
     .unwrap();
     for d in ["target", "dist"] {
@@ -326,7 +326,7 @@ fn superseded_with_a_live_session_keeps_the_worktree_without_build_dirs() {
     std::fs::write(
         project.join(".agent-relay").join("proyecto.toml"),
         format!(
-            "gestion = \"{}\"\n[resources]\nbuild_dirs = [\"/abs\", \"../outside\"]\n",
+            "gestion = '{}'\n[resources]\nbuild_dirs = [\"/abs\", \"../outside\"]\n",
             gestion.display()
         ),
     )
@@ -516,7 +516,7 @@ fn git_en(dir: &std::path::Path, args: &[&str]) -> String {
 
 fn mundo_entregado(sesion: Option<serde_json::Value>) -> MundoEntregado {
     let base = tempfile::tempdir().unwrap();
-    let base_path = std::fs::canonicalize(base.path()).unwrap();
+    let base_path = relay_core::fs::canonical(base.path()).unwrap();
     let project = base_path.join("app");
     let gestion = base_path.join("gestion");
     let root = gestion.join("inbox");
@@ -525,7 +525,7 @@ fn mundo_entregado(sesion: Option<serde_json::Value>) -> MundoEntregado {
     std::fs::write(
         project.join(".agent-relay").join("proyecto.toml"),
         format!(
-            "gestion = \"{}\"\n[resources]\nbuild_dirs = [\"target\"]\n",
+            "gestion = '{}'\n[resources]\nbuild_dirs = [\"target\"]\n",
             gestion.display()
         ),
     )

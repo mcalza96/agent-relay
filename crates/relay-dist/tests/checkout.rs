@@ -129,7 +129,12 @@ fn real_behind_checkout_ends_at_origin_main() {
     relay_core::testkit::git::init(&seed, "f.txt", "one\n").expect("init");
     run_git(
         &seed,
-        &["remote", "add", "origin", &origin.to_string_lossy()],
+        &[
+            "remote",
+            "add",
+            "origin",
+            &relay_core::fs::url_git_local(&origin),
+        ],
     );
     run_git(&seed, &["push", "-q", "origin", "main"]);
     run_git(
@@ -137,7 +142,7 @@ fn real_behind_checkout_ends_at_origin_main() {
         &[
             "clone",
             "-q",
-            &origin.to_string_lossy(),
+            &relay_core::fs::url_git_local(&origin),
             &checkout.to_string_lossy(),
         ],
     );
@@ -163,7 +168,12 @@ fn real_dirty_checkout_stays_untouched() {
     relay_core::testkit::git::init(&seed, "f.txt", "one\n").expect("init");
     run_git(
         &seed,
-        &["remote", "add", "origin", &origin.to_string_lossy()],
+        &[
+            "remote",
+            "add",
+            "origin",
+            &relay_core::fs::url_git_local(&origin),
+        ],
     );
     run_git(&seed, &["push", "-q", "origin", "main"]);
     run_git(
@@ -171,7 +181,7 @@ fn real_dirty_checkout_stays_untouched() {
         &[
             "clone",
             "-q",
-            &origin.to_string_lossy(),
+            &relay_core::fs::url_git_local(&origin),
             &checkout.to_string_lossy(),
         ],
     );

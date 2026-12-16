@@ -49,7 +49,7 @@ struct Caso {
 /// test moves with `update-ref`, so `en_main` answers deterministically.
 fn caso() -> Caso {
     let d = tempfile::tempdir().unwrap();
-    let base: PathBuf = std::fs::canonicalize(d.path()).unwrap();
+    let base: PathBuf = relay_core::fs::canonical(d.path()).unwrap();
     let project = base.join("app");
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");
@@ -58,7 +58,7 @@ fn caso() -> Caso {
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = \"{}\"\n", gestion.display()),
+        format!("gestion = '{}'\n", gestion.display()),
     )
     .unwrap();
     git(&base, &["init", "-q", "-b", "main", "app"]);

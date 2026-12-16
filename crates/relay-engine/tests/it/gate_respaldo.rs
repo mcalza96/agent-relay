@@ -110,7 +110,7 @@ struct Mundo {
 impl Mundo {
     fn nuevo() -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let base = relay_core::fs::canonical(tmp.path()).unwrap();
         let repo = base.join("repo");
         let gestion = base.join("gestion");
         let inbox = gestion.join("inbox");

@@ -187,7 +187,7 @@ fn fin_de_dev_despierta_al_rechazado_por_cupo() {
     std::fs::write(
         casa.join("proyectos.toml"),
         format!(
-            "[[proyecto]]\nrepo = \"{}\ngestion = \"{}\"\n[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+            "[[proyecto]]\nrepo = \"{}\ngestion = '{}'\n[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
             tmp.path().join("a").display(),
             a.display(),
             tmp.path().join("b").display(),

@@ -64,7 +64,12 @@ fn linea(extra: Value) -> Linea {
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "base"]);
     git(
         &repo,
-        &["remote", "add", "origin", bare.to_str().expect("utf8")],
+        &[
+            "remote",
+            "add",
+            "origin",
+            &relay_core::fs::url_git_local(&bare),
+        ],
     );
     git(&repo, &["push", "-q", "origin", "main"]);
     git(&repo, &["fetch", "-q", "origin"]);
@@ -82,7 +87,7 @@ fn linea(extra: Value) -> Linea {
     );
     // The marker `linea abrir` leaves in the worktree's gitdir (identity check).
     let gitdir = git(&dir, &["rev-parse", "--absolute-git-dir"]);
-    let propio = std::fs::canonicalize(&dir).expect("canonical");
+    let propio = relay_core::fs::canonical(&dir).expect("canonical");
     let marca = json!({"directory": propio, "branch": "pm/repost"});
     std::fs::write(Path::new(&gitdir).join("scrum-dev.json"), marca.to_string()).expect("marker");
     let mut ln = json!({"linea": "repost", "project": repo, "branch": "pm/repost",

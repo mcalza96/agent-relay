@@ -319,13 +319,13 @@ mod pruebas_tablero {
     #[test]
     fn mergeada_pone_su_fila_en_closed_y_deja_el_resto_igual() -> Result<(), String> {
         let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let base = std::fs::canonicalize(tmp.path()).map_err(|e| e.to_string())?;
+        let base = relay_core::fs::canonical(tmp.path()).map_err(|e| e.to_string())?;
         let (app, gestion) = (base.join("app"), base.join("gestion"));
         let root = gestion.join("inbox");
         std::fs::create_dir_all(root.join(".lanzar")).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&app).map_err(|e| e.to_string())?;
         correr(&base, &["init", "-q", "--bare", "origin.git"]);
-        let remoto = base.join("origin.git").to_string_lossy().to_string();
+        let remoto = relay_core::fs::url_git_local(&base.join("origin.git"));
         for args in [
             &["init", "-q", "-b", "main"][..],
             &["config", "user.email", "t@example.test"],

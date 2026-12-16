@@ -55,7 +55,7 @@ struct Caso {
 
 fn caso(linea: Option<&str>) -> Caso {
     let d = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(d.path()).unwrap();
+    let base = relay_core::fs::canonical(d.path()).unwrap();
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");
     let project = base.join("app");
@@ -66,7 +66,7 @@ fn caso(linea: Option<&str>) -> Caso {
     git(&project, &["config", "user.name", "t"]);
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = \"{}\"\nui = false\n", gestion.display()),
+        format!("gestion = '{}'\nui = false\n", gestion.display()),
     )
     .unwrap();
     std::fs::write(project.join("a.txt"), "uno\n").unwrap();

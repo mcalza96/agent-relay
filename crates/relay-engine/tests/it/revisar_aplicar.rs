@@ -24,7 +24,7 @@ struct Caso {
 
 fn caso(recibo: Option<Value>) -> Caso {
     let d = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(d.path()).unwrap();
+    let base = relay_core::fs::canonical(d.path()).unwrap();
     let project = base.join("app");
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");
@@ -35,7 +35,7 @@ fn caso(recibo: Option<Value>) -> Caso {
     std::fs::write(gestion.join("epic-x/STATUS.md"), "| T-1 | reported |\n").unwrap();
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = \"{}\"\n", gestion.display()),
+        format!("gestion = '{}'\n", gestion.display()),
     )
     .unwrap();
     std::fs::write(
@@ -386,7 +386,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
 #[test]
 fn ok_with_a_rejecting_precheck_reports_the_motive() {
     let d = tempfile::TempDir::new().unwrap();
-    let base = std::fs::canonicalize(d.path()).unwrap();
+    let base = relay_core::fs::canonical(d.path()).unwrap();
     let project = base.join("app");
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");
@@ -419,7 +419,7 @@ fn ok_with_a_rejecting_precheck_reports_the_motive() {
     let head = git(&project, &["rev-parse", "HEAD"]);
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = \"{}\"\nui = false\n", gestion.display()),
+        format!("gestion = '{}'\nui = false\n", gestion.display()),
     )
     .unwrap();
     std::fs::write(

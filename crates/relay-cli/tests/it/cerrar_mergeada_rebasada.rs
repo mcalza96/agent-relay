@@ -45,13 +45,13 @@ impl Mundo {
     /// `origin/main`. `mergeada` sets what the `gh` stub reports.
     fn nuevo(mergeada: bool) -> Result<Self, String> {
         let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let base = std::fs::canonicalize(tmp.path()).map_err(|e| e.to_string())?;
+        let base = relay_core::fs::canonical(tmp.path()).map_err(|e| e.to_string())?;
         let (app, remoto) = (base.join("app"), base.join("origin.git"));
         let root = base.join("gestion").join("inbox");
         std::fs::create_dir_all(root.join(".lanzar")).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&app).map_err(|e| e.to_string())?;
         correr(&base, "git", &["init", "-q", "--bare", "origin.git"])?;
-        let remoto_s = remoto.to_string_lossy().to_string();
+        let remoto_s = relay_core::fs::url_git_local(&remoto);
         for args in [
             &["init", "-q", "-b", "main"][..],
             &["config", "user.email", "t@example.test"],

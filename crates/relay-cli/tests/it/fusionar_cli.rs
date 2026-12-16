@@ -89,7 +89,7 @@ struct Mundo {
 impl Mundo {
     fn nuevo() -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        let base: PathBuf = std::fs::canonicalize(tmp.path()).unwrap();
+        let base: PathBuf = relay_core::fs::canonical(tmp.path()).unwrap();
         let app = base.join("app");
         let bare = base.join("origin.git");
         let gh = base.join("ghbin");
@@ -119,7 +119,7 @@ impl Mundo {
             &app,
             &[
                 "config",
-                &format!("url.{}.insteadOf", bare.display()),
+                &format!("url.{}.insteadOf", relay_core::fs::url_git_local(&bare)),
                 "https://github.com/o/app.git",
             ],
         );

@@ -27,7 +27,7 @@ struct Mundo {
 impl Mundo {
     fn nuevo() -> Self {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let base = std::fs::canonicalize(tmp.path()).expect("canon");
+        let base = relay_core::fs::canonical(tmp.path()).expect("canon");
         let gestion = base.join("gestion");
         let machine = base.join("machine");
         let home = base.join("home");
@@ -35,7 +35,7 @@ impl Mundo {
         std::fs::create_dir_all(&machine).expect("machine");
         std::fs::create_dir_all(&home).expect("home");
         let registro = format!(
-            "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+            "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
             gestion.display(),
             gestion.display()
         );

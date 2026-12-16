@@ -67,13 +67,7 @@ pub struct Paso<'a> {
 pub fn candado(gestion: &Path) -> Result<std::fs::File, String> {
     let dir = gestion.join(".sesiones");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let archivo = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("merge.lock"))
-        .map_err(|e| e.to_string())?;
-    archivo.lock().map_err(|e| e.to_string())?;
-    Ok(archivo)
+    relay_core::fs::lock_path(&dir.join("merge.lock")).map_err(|e| e.to_string())
 }
 
 /// Run the chain from `base` until F is pushed or attributed red.

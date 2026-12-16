@@ -226,7 +226,7 @@ fn an_old_row_with_a_relative_root_reads_back_absolute_against_the_gestion() {
     )
     .unwrap();
     let fila = &cola_io::leer(dir.path()).unwrap()[0];
-    let esperada = fs::canonicalize(dir.path().join("inbox")).unwrap();
+    let esperada = relay_core::fs::canonical(&dir.path().join("inbox")).unwrap();
     assert_eq!(
         fila.resto.get("root"),
         Some(&Value::from(esperada.display().to_string()))

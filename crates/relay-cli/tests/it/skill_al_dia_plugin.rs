@@ -57,7 +57,12 @@ fn skill_clone(base: &Path) -> PathBuf {
     );
     git(
         &seed,
-        &["remote", "add", "origin", &origin.to_string_lossy()],
+        &[
+            "remote",
+            "add",
+            "origin",
+            &relay_core::fs::url_git_local(&origin),
+        ],
     );
     git(&seed, &["push", "-q", "origin", "main"]);
     let skill = base.join("skill");
@@ -88,7 +93,7 @@ fn proyecto(base: &Path) -> (PathBuf, PathBuf, PathBuf) {
     std::fs::write(
         casa.join("proyectos.toml"),
         format!(
-            "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+            "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
             project.display(),
             gestion.display()
         ),

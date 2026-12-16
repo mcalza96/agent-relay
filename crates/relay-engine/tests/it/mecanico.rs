@@ -154,7 +154,7 @@ fn relanzamiento_mecanico_se_rehusa_con_el_comando() {
     );
     // The bridge reads receipts, gates and [retoque] itself from fixtures.
     let d = tempfile::tempdir().unwrap();
-    let base = d.path().canonicalize().unwrap();
+    let base = relay_core::fs::canonical(d.path()).unwrap();
     let buzon = base.join("inbox");
     let proyecto = base.join("app");
     std::fs::create_dir_all(buzon.join(".lanzar")).unwrap();
@@ -206,7 +206,7 @@ fn relanzamiento_mecanico_se_rehusa_con_el_comando() {
 #[test]
 fn rojo_mecanico_sale_del_log_de_la_fila() {
     let d = tempfile::tempdir().unwrap();
-    let base = d.path().canonicalize().unwrap();
+    let base = relay_core::fs::canonical(d.path()).unwrap();
     let buzon = base.join("inbox");
     let proyecto = base.join("app");
     let intento = "T-2--PM-x--1";
@@ -267,7 +267,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
 #[test]
 fn retocar_corre_fija_y_entrega_de_nuevo() {
     let d = tempfile::tempdir().unwrap();
-    let project = d.path().canonicalize().unwrap().join("app");
+    let project = relay_core::fs::canonical(d.path()).unwrap().join("app");
     let root = project.join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(project.join(".agent-relay")).unwrap();

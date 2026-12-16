@@ -36,7 +36,7 @@ fn full_cache_reads_with_defaults() {
 fn minimal_cache_without_env_or_requires() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let dir = tmp.path().join("x-cache");
-    let texto = format!("[resources.cache]\ndir = \"{}\"\n", dir.display());
+    let texto = format!("[resources.cache]\ndir = '{}'\n", dir.display());
     std::fs::create_dir_all(tmp.path().join(".agent-relay")).expect("dir");
     std::fs::write(tmp.path().join(".agent-relay/proyecto.toml"), texto).expect("fixture");
     let config = relay_config::leer(tmp.path()).expect("the fixture reads");
@@ -153,6 +153,8 @@ fn missing_requires_injects_no_env_and_warns_once() {
 fn home_in_dir_expands_to_home() {
     let casa = tempfile::tempdir().expect("tempdir");
     std::env::set_var("HOME", casa.path());
+    #[cfg(windows)]
+    std::env::set_var("USERPROFILE", casa.path());
     let texto = "[resources.cache]\ndir = \"~/.cache/agent-relay/prueba\"\nrequires = \"sh\"\n";
     let (_tmp, config) = proyecto_con(texto);
     let (env, warnings) = cache_env(&config);

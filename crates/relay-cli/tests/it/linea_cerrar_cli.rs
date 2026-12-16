@@ -48,14 +48,22 @@ struct Linea {
 /// one commit ahead of main.
 fn linea() -> Linea {
     let tmp = tempfile::tempdir().expect("tmp");
-    let base = std::fs::canonicalize(tmp.path()).expect("canonical");
+    let base = relay_core::fs::canonical(tmp.path()).expect("canonical");
     let (bare, repo, root) = (base.join("o.git"), base.join("app"), base.join("inbox"));
     for d in [root.join(".lineas"), root.join(".lanzar")] {
         std::fs::create_dir_all(d).expect("dir");
     }
     let s = |p: &Path| p.to_str().expect("utf8").to_string();
     git(&base, &["init", "-q", "--bare", "-b", "main", &s(&bare)]);
-    git(&base, &["clone", "-q", &s(&bare), &s(&repo)]);
+    git(
+        &base,
+        &[
+            "clone",
+            "-q",
+            &relay_core::fs::url_git_local(&bare),
+            &s(&repo),
+        ],
+    );
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "base"]);
     git(&repo, &["push", "-q", "origin", "HEAD:main"]);
     let dir = base.join("linea-x");

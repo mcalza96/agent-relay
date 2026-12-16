@@ -18,7 +18,7 @@ fn casa_con_un_proyecto(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) 
     std::fs::write(
         casa.join("proyectos.toml"),
         format!(
-            "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+            "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
             repo.display(),
             gestion.display()
         ),

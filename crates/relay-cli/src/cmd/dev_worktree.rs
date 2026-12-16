@@ -454,7 +454,14 @@ mod tests {
         );
         assert_eq!(corto["estado"], "ok");
         assert_eq!(corto["head"], "abc");
-        assert_eq!(corto["recibo"], "/g/inbox/.lanzar/p1.delivery");
+        assert_eq!(
+            corto["recibo"],
+            Path::new("/g/inbox")
+                .join(".lanzar")
+                .join("p1.delivery")
+                .display()
+                .to_string()
+        );
         assert_eq!(corto["preview"], json!({"pid": 3}));
         assert_eq!(corto["despliegue"], "vivo");
         assert!(corto.get("ruido").is_none() && corto.get("pr").is_none());

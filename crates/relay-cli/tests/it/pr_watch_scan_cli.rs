@@ -1,4 +1,8 @@
 //! RUST-66-PR-WATCH-SCAN: `relay pr_watch <repo>` (was `pr_watch.scan`).
+//!
+//! Unix only: the fixture sets the world up through `sh` and the `gh`
+//! double is a `#!/bin/sh` script, which Windows cannot exec as a program.
+#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use serde_json::{json, Value};

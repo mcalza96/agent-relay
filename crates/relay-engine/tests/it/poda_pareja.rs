@@ -87,7 +87,7 @@ impl Mundo {
 
     fn nuevo_con(id: &str, session: &str, integrado: bool) -> Result<Self, String> {
         let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let base = std::fs::canonicalize(tmp.path()).map_err(|e| e.to_string())?;
+        let base = relay_core::fs::canonical(tmp.path()).map_err(|e| e.to_string())?;
         let app = base.join("app");
         let gestion = base.join("gestion");
         let root = gestion.join("inbox");
@@ -96,13 +96,13 @@ impl Mundo {
         std::fs::write(
             app.join(".agent-relay").join("proyecto.toml"),
             format!(
-                "gestion = \"{}\"\n[resources]\nbuild_dirs = [\"target\"]\n",
+                "gestion = '{}'\n[resources]\nbuild_dirs = [\"target\"]\n",
                 gestion.display()
             ),
         )
         .map_err(|e| e.to_string())?;
         let remoto = base.join("origin.git");
-        let remoto_s = remoto.to_string_lossy().to_string();
+        let remoto_s = relay_core::fs::url_git_local(&remoto);
         std::fs::create_dir_all(&app).map_err(|e| e.to_string())?;
         for args in [
             &["init", "-q", "--bare", "origin.git"][..],
@@ -642,8 +642,8 @@ fn proyecto_pausado_poda_finales_en_el_tick() -> Result<(), String> {
     std::fs::write(
         casa.join("proyectos.toml"),
         format!(
-            "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n\
-             [[pausado]]\ngestion = \"{}\"\n",
+            "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n\
+             [[pausado]]\ngestion = '{}'\n",
             m.app.display(),
             m.gestion.display(),
             m.gestion.display()
@@ -828,7 +828,7 @@ fn cache_compartida_con_titular_de_slot_vivo_no_se_toca() -> Result<(), String> 
         app.join(".agent-relay").join("proyecto.toml"),
         format!(
             "[resources]\nbuild_dirs = [\"target\"]\n\
-             [resources.cache]\ndir = \"{}\"\n",
+             [resources.cache]\ndir = '{}'\n",
             compartida.display()
         ),
     )
