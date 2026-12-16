@@ -344,6 +344,58 @@ fn el_rojo_en_un_test_tocado_devuelve_el_pedido_como_hoy() {
     assert_eq!(encoladas_merge(&c), 1, "sin EncoladaMerge nueva");
 }
 
+/// Main avanzó desde el rojo (la fusión roja ya no tiene a `origin/main`
+/// como base): el mismo head reencola aunque el rojo toque tests de la PR
+/// o no nombre tests; el gate vuelve a juzgar sobre el main nuevo.
+#[test]
+fn con_main_nuevo_el_rojo_propio_reencola_el_mismo_head() {
+    let c = caso();
+    lanzar(&c);
+    recibo(&c);
+    let f = FalsoGitHub::default();
+    primer_encolado(&c, &f);
+    rojo_merge(&c, 1);
+    entrega_verde(&c, &[TEST_ENTREGA]);
+    fila_roja(&c, FALLO_PROPIO);
+    let viejo = git(&c.project, &["rev-parse", "refs/remotes/origin/main"]);
+    std::fs::write(c.project.join("b.txt"), "arreglo en main\n").unwrap();
+    let arbol = git(&c.project, &["write-tree"]);
+    let nuevo = git(
+        &c.project,
+        &["commit-tree", &arbol, "-p", &viejo, "-m", "fix main"],
+    );
+    git(
+        &c.project,
+        &["update-ref", "refs/remotes/origin/main", &nuevo],
+    );
+    mergear(&por_pr(&c, &f)).expect("main nuevo reencola el mismo head");
+    assert_eq!(encoladas_merge(&c), 2, "una EncoladaMerge nueva");
+}
+
+/// El dictamen de main: base de la fusión distinta de `origin/main`.
+#[test]
+fn main_avanzo_compara_la_base_de_la_fusion_con_origin_main() {
+    let c = caso();
+    let base = git(&c.project, &["rev-parse", "refs/remotes/origin/main"]);
+    let gc = GitCli;
+    assert!(!relay_engine::reencolar::main_avanzo(
+        &gc, &c.project, &c.head
+    ));
+    git(
+        &c.project,
+        &["update-ref", "refs/remotes/origin/main", &c.head],
+    );
+    assert!(relay_engine::reencolar::main_avanzo(
+        &gc, &c.project, &c.head
+    ));
+    assert!(!relay_engine::reencolar::main_avanzo(
+        &gc,
+        &c.project,
+        "no-existe"
+    ));
+    let _ = base;
+}
+
 /// Una devolución de revisión no reencola: `revisar devuelve` sigue sin
 /// vía de vuelta aunque el head esté firmado y verde en entrega.
 #[test]
