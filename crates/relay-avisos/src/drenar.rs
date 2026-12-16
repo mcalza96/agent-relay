@@ -82,6 +82,12 @@ pub trait Ejecutor {
     fn buzon_de_rol(&self, rol: &str) -> Option<String>;
     /// Publishes the `agent-relay/gate` status of `head` for `pedido`.
     fn publicar_estado(&self, pedido: &str, head: &str, verde: bool) -> Result<(), String>;
+    /// Stops the harness session of a closed, dropped or discarded attempt.
+    /// Idempotent: a session with no live process is a success. The default
+    /// does nothing, for executors that own no harness.
+    fn detener_sesion(&self, _pedido: &str, _sesion: &str) -> Result<(), String> {
+        Ok(())
+    }
     /// Wakes the session of `buzon` after a new message lands there. A
     /// message written without a wake waits for the next one: a PM that was
     /// busy when the original arrived never sees its reminder.
@@ -180,14 +186,7 @@ fn publicar(
     };
     let hecho = ejecutor
         .publicar_estado(&aviso.pedido, head, verde)
-        .and_then(|()| {
-            base.execute(
-                "UPDATE outbox SET entregado_ts = ?1 WHERE clave = ?2",
-                rusqlite::params![cuando, aviso.clave],
-            )
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-        });
+        .and_then(|()| marcar_entregado(base, cuando, aviso));
     let linea = match hecho {
         Ok(()) => {
             reporte.entregados += 1;
@@ -196,6 +195,43 @@ fn publicar(
         Err(e) => {
             reporte.omitidas += 1;
             format!("github: {} sin publicar ({e})", aviso.pedido)
+        }
+    };
+    reporte.lineas.push(linea);
+}
+
+/// Lands delivery on the outbox row itself.
+fn marcar_entregado(base: &Connection, cuando: &str, aviso: &Aviso) -> Result<(), String> {
+    base.execute(
+        "UPDATE outbox SET entregado_ts = ?1 WHERE clave = ?2",
+        rusqlite::params![cuando, aviso.clave],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// Ask the harness to stop one attempt's session; a failure stays pending.
+fn detener_sesion(
+    base: &Connection,
+    cuando: &str,
+    aviso: &Aviso,
+    ejecutor: &dyn Ejecutor,
+    reporte: &mut Reporte,
+) {
+    let Some(sesion) = aviso.cuerpo.get("sesion").and_then(|v| v.as_str()) else {
+        return;
+    };
+    let hecho = ejecutor
+        .detener_sesion(&aviso.pedido, sesion)
+        .and_then(|()| marcar_entregado(base, cuando, aviso));
+    let linea = match hecho {
+        Ok(()) => {
+            reporte.entregados += 1;
+            format!("detener: {} {sesion}", aviso.pedido)
+        }
+        Err(e) => {
+            reporte.omitidas += 1;
+            format!("detener: {} sin detener ({e})", aviso.pedido)
         }
     };
     reporte.lineas.push(linea);
@@ -359,6 +395,10 @@ pub fn entregar_avisos(
         };
         if aviso.destinatario == relay_core::efecto::DESTINO_GITHUB {
             publicar(base, &cuando, &aviso, ejecutor, &mut reporte);
+            continue;
+        }
+        if aviso.destinatario == relay_core::efecto::DESTINO_DETENER {
+            detener_sesion(base, &cuando, &aviso, ejecutor, &mut reporte);
             continue;
         }
         let buzon = buzon_de(&aviso.destinatario, &rama, ejecutor);

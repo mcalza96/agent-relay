@@ -252,6 +252,10 @@ impl<A: ApiOpencode> Harness for OpencodeHarness<A> {
         Some(max.is_some_and(|m| m as f64 > ts))
     }
 
+    fn detener(&self, sesion: &str) -> Result<(), String> {
+        crate::sesion::detener_sesion_opencode(sesion, "")
+    }
+
     fn sesion_fallida(&self, sesion: &str) -> Option<String> {
         self.tienda.ultimo_fallo(sesion)
     }

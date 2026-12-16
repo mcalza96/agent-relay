@@ -12,6 +12,9 @@ use crate::ids::{ArbolId, IntentoId, SesionId, Sha};
 /// Outbox recipient of [`Efecto::PublicarEstado`]: the engine, not a mailbox.
 pub const DESTINO_GITHUB: &str = "github";
 
+/// Outbox recipient of [`Efecto::Detener`]: the engine stops the session.
+pub const DESTINO_DETENER: &str = "detener";
+
 /// Lo que una transicion le pide al motor, fuera del pedido.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
