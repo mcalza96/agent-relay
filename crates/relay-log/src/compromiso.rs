@@ -201,7 +201,11 @@ fn rellenar_vence(base: &Connection) -> Result<(), Error> {
     )?;
     let filas = stmt
         .query_map([], |f| {
-            Ok((f.get::<_, String>(0)?, f.get::<_, String>(1)?, f.get::<_, String>(2)?))
+            Ok((
+                f.get::<_, String>(0)?,
+                f.get::<_, String>(1)?,
+                f.get::<_, String>(2)?,
+            ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     for (para, id, quieto) in filas {
@@ -241,7 +245,10 @@ pub fn vencidos(base: &Connection, ahora: i64) -> Result<Vec<CompromisoVencido>,
     )?;
     let v = stmt
         .query_map(params![ahora], |f| {
-            Ok(CompromisoVencido { para: f.get(0)?, id: f.get(1)? })
+            Ok(CompromisoVencido {
+                para: f.get(0)?,
+                id: f.get(1)?,
+            })
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(v)
@@ -321,7 +328,16 @@ pub fn abrir(
     base.execute(
         "INSERT OR IGNORE INTO compromiso(para, id, de, abierta_ts, objeto, desde, head, vence_ts)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![para, id, de, ts, objeto_fila, desde, head_fila, vence_de(ts)],
+        params![
+            para,
+            id,
+            de,
+            ts,
+            objeto_fila,
+            desde,
+            head_fila,
+            vence_de(ts)
+        ],
     )?;
     Ok(())
 }

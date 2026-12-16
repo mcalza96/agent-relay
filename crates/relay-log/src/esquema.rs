@@ -147,6 +147,10 @@ pub const ESQUEMA: &[Objeto] = &[
             Columna("huella_n", "consecutive pushes with the same fingerprint"),
             Columna("huella_ts", "when the last fingerprint push was counted"),
             Columna("raiz", "generating mandate MD-N (COMPROMISO-C2)"),
+            Columna(
+                "vence_ts",
+                "epoch seconds when the commitment next needs attention (quiet-since + plazo)",
+            ),
         ],
     ),
     Objeto(
