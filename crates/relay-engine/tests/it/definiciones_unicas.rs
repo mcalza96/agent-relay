@@ -245,6 +245,17 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-engine/src/destinatario.rs",
         ],
     ),
+    // NR-HOMONIMOS-A2: one payload-field rule (`dist::skill`); the
+    // `firma` copy is gone. `fuentes` (an `Option<&Value>` display) and
+    // the cli `pulso` reader (a `Value` display) answer other questions.
+    (
+        "texto_de",
+        &[
+            "relay-cli/src/cmd/pulso.rs",
+            "relay-dist/src/skill.rs",
+            "relay-observe/src/metricas/fuentes.rs",
+        ],
+    ),
 ];
 
 fn workspace_root() -> PathBuf {
