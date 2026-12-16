@@ -364,7 +364,9 @@ fn advance_once(
 ) -> Verdict {
     if let Err(detail) = git(skill, &["fetch", "origin", EXPECTED_BRANCH]) {
         let message = format!("skill sin sincronizar: fetch de origin/main falló ({detail})");
-        note_cost(root, started_ms, &message);
+        if consumer {
+            note_cost(root, started_ms, &message);
+        }
         return Verdict {
             rejection: Some(message),
             cost: "al día".to_string(),
@@ -450,7 +452,10 @@ pub(crate) fn schedule_detached_advance_in(skill: &str, root: &Path) -> String {
 /// Background advance of the installed skill (`--fondo`): single-flight
 /// through the clone lock, then fetch plus gate until the skill stops
 /// moving, so a merge landing mid-build is taken by this same run and no
-/// second build queues up. One line out, exit 0 either way.
+/// second build queues up. One line out, one `tarea=skill` row, exit 0
+/// either way: the settle passes only confirm the checkout stopped moving,
+/// so the row below records the decisive line and a merge still yields a
+/// single row, like the old in-process advance.
 fn run_background(root: &str) -> i32 {
     let Ok(skill) = skill_dir() else {
         println!("skill al día");
@@ -467,16 +472,20 @@ fn run_background_in(skill: &str, root: &str) -> i32 {
     };
     let started = now_ms();
     let mut line = "skill al día".to_string();
-    for _ in 0..BACKGROUND_PASSES {
+    for i in 0..BACKGROUND_PASSES {
         let before = git(skill, &["rev-parse", "HEAD"]).ok();
-        let verdict = advance_once(skill, Some(root), Some(root), false, true, started);
+        // No per-pass row: one run notes one row (see below).
+        let verdict = advance_once(skill, Some(root), Some(root), false, false, started);
         super::plugin_claude::install_for_mailbox(root);
-        line = verdict_line(verdict);
         let after = git(skill, &["rev-parse", "HEAD"]).ok();
+        if i == 0 || before != after {
+            line = verdict_line(verdict);
+        }
         if before == after {
             break;
         }
     }
+    note_cost(Some(root), started, &line);
     println!("{line}");
     0
 }
