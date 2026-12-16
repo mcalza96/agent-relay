@@ -1,85 +1,18 @@
-//! Idempotent close and worktree/branch retirement (RUST-64, I2).
-//!
-//! Pure decisions over caller-gathered facts plus the idempotent retire
-//! effect through [`relay_git::Git`]. The Python bridge (`worktree/close.py`,
-//! `worktree/branch_guard.py`) keeps the receipt, preview, deploy and notice
-//! orchestration until RUST-61/62/65/66/68; what moves here is the close
-//! table (`Cerrado` only from `Mergeado`), the already-closed verdict, the
-//! `cerrado-por` stamp, the branch-guard decisions and the retire effect
-//! itself. Spanish recipes keep the exact Python wording.
+//! Close verdicts shared by the engine's close (`relay_engine::cierre`):
+//! the already-closed check, the `cerrado-por` stamp and the orphan-PR
+//! close. Spanish recipes keep the exact Python wording.
 
-use super::retiro::{retirar, PedidoVivo, Retiro};
-use relay_core::estado::{Estado, Pedido};
-use relay_core::evento::{Actor, Evento, Instante};
-use relay_core::ids::PedidoId;
-use relay_git::Git;
 use serde_json::Value;
-
-/// What the close table decides for one request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Accion {
-    /// Already `Cerrado`: return as-is, record no event (I2, single event).
-    Nada,
-    /// From `Mergeado`: retire the remains and record one `Cerrado`.
-    Cerrar,
-}
 
 /// What can fail when closing (library: `thiserror`, no `anyhow`).
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// Close is only valid from `Mergeado` (`Cerrado` is idempotent).
-    #[error("cerrar solo desde Mergeado: el pedido esta en {estado}")]
-    SoloDesdeMergeado {
-        /// State name (`Estado::nombre`).
-        estado: String,
-    },
     /// The verified receipt is not in main: same recipe as Python.
     #[error("{mensaje}")]
     VerificadoFueraDeMain {
         /// Full `--integrado ... sigue verified` recipe.
         mensaje: String,
     },
-    /// Git or filesystem failure while retiring.
-    #[error("retiro: {0}")]
-    Retiro(#[from] relay_git::Error),
-    /// Filesystem failure while retiring (missing dir is not a failure).
-    #[error("retiro en {ruta}: {motivo}")]
-    Fs {
-        /// Worktree dir that failed.
-        ruta: String,
-        /// OS message.
-        motivo: String,
-    },
-    /// Log failures of the native path (`cerrar`).
-    #[error("registro: {0}")]
-    Registro(#[from] relay_log::Error),
-    /// Bad actor or instant on the native path.
-    #[error("hecho invalido: {0}")]
-    Hecho(String),
-}
-
-/// `Cerrado` only from `Mergeado`; `Cerrado` itself is a no-op (I2).
-pub fn decidir(estado: &Estado) -> Result<Accion, Error> {
-    match estado {
-        Estado::Cerrado => Ok(Accion::Nada),
-        Estado::Mergeado => Ok(Accion::Cerrar),
-        otro => Err(Error::SoloDesdeMergeado {
-            estado: otro.nombre().to_string(),
-        }),
-    }
-}
-
-/// Legacy receipt half of [`decidir`]: `closed` is a no-op, `verified` (the
-/// delivery is in main) and `delivered` with the delivery integrated close;
-/// anything else is rejected with the same recipe.
-pub fn decidir_legado(estado_recibo: &str, integrado_en_main: bool) -> Result<Accion, Error> {
-    match estado_recibo {
-        "closed" => Ok(Accion::Nada),
-        "verified" | "delivered" if integrado_en_main => Ok(Accion::Cerrar),
-        otro => Err(Error::SoloDesdeMergeado {
-            estado: otro.to_string(),
-        }),
-    }
 }
 
 /// `_ya_cerrado`: a closed receipt only passes when its `verified` is still
@@ -163,51 +96,6 @@ pub fn sello_cierre(cuadro: &Cuadro) -> Option<String> {
         Some(format!("integracion-en-main {}", cuadro.sha))
     } else {
         None
-    }
-}
-
-/// Native-close inputs: the request, what to retire and who signs the event.
-pub struct CierreArgs<'a> {
-    /// Request being closed.
-    pub pedido: &'a PedidoId,
-    /// Worktree and branch to retire.
-    pub retiro: &'a Retiro,
-    /// Other live requests (their receipts may keep the branch).
-    pub vivos: &'a [PedidoVivo],
-    /// Event actor.
-    pub actor: &'a str,
-    /// Event instant (RFC 3339, caller clock).
-    pub ahora: &'a str,
-    /// Event origin key.
-    pub origen: &'a str,
-}
-
-/// Native close over the event log (RUST-65/68 caller; the Python bridge
-/// keeps receipt sync until then): decide from the projection, retire the
-/// remains, and record exactly one `Cerrado`. Re-closing is a no-op that
-/// records nothing: same state, single event.
-pub fn cerrar(
-    base: &mut rusqlite::Connection,
-    git: &impl Git,
-    args: &CierreArgs<'_>,
-) -> Result<Pedido, Error> {
-    let vigente = relay_log::leer(base, args.pedido)?
-        .ok_or_else(|| Error::Hecho(format!("pedido desconocido {}", args.pedido.as_str())))?;
-    match decidir(vigente.estado())? {
-        Accion::Nada => {
-            retirar(git, args.retiro, args.vivos)?;
-            Ok(vigente)
-        }
-        Accion::Cerrar => {
-            retirar(git, args.retiro, args.vivos)?;
-            let evento = Evento::Cerrado {
-                pedido: args.pedido.clone(),
-                actor: Actor::nuevo(args.actor).map_err(Error::Hecho)?,
-                en: Instante::nuevo(args.ahora).map_err(Error::Hecho)?,
-            };
-            let transicion = relay_log::registrar(base, &evento, args.origen, None)?;
-            Ok(transicion.nuevo_pedido().clone())
-        }
     }
 }
 
