@@ -45,8 +45,11 @@ impl Mundo {
     /// `main` advanced over the delivery, the PR head was rebased onto it
     /// with a resolved conflict (a different patch than the tip), and a
     /// merge commit with that head as second parent reached
-    /// `origin/main`. `mergeada` sets what the `gh` stub reports.
-    fn nuevo(mergeada: bool) -> Result<Self, String> {
+    /// `origin/main`. `mergeada` sets what the `gh` stub reports. `crecida`
+    /// builds the other forge shape: the PR grew on the worktree after the
+    /// receipt (whose `pr_head` stays the tip) and was squashed into a
+    /// single-parent commit (#1932).
+    fn nuevo(mergeada: bool, crecida: bool) -> Result<Self, String> {
         let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
         let base = relay_core::fs::canonical(tmp.path()).map_err(|e| e.to_string())?;
         let (app, remoto) = (base.join("app"), base.join("origin.git"));
@@ -84,48 +87,64 @@ impl Mundo {
         correr(&dir, "git", &["commit", "-q", "-m", "entrega"])?;
         correr(&dir, "git", &["push", "-q", "origin", &rama])?;
         let tip = correr(&dir, "git", &["rev-parse", "HEAD"])?;
-        // Main advances over the same file; the PR head is rebased onto it
-        // resolving the conflict to a third content: the head's patch is
-        // not the tip's, so neither cherry nor an empty fusion integrates
-        // the tip — only the forge merge witnesses the integration.
-        std::fs::write(app.join("hecho.txt"), "main2\n").map_err(|e| e.to_string())?;
-        correr(&app, "git", &["commit", "-q", "-am", "main2"])?;
-        correr(&app, "git", &["push", "-q", "origin", "main"])?;
-        let prhead = base.join("prhead");
-        correr(
-            &app,
-            "git",
-            &[
-                "worktree",
-                "add",
-                "-q",
-                "-b",
-                "pr-head",
-                &prhead.to_string_lossy(),
-                "main",
-            ],
-        )?;
-        std::fs::write(prhead.join("hecho.txt"), "entrega-rebasada\n")
-            .map_err(|e| e.to_string())?;
-        correr(&prhead, "git", &["commit", "-q", "-am", "entrega rebasada"])?;
-        correr(&prhead, "git", &["push", "-q", "origin", "pr-head"])?;
-        let head_rebasado = correr(&prhead, "git", &["rev-parse", "HEAD"])?;
-        // The forge merge: second parent is the rebased head.
-        correr(
-            &app,
-            "git",
-            &[
-                "merge",
-                "-q",
-                "--no-ff",
-                "-m",
-                "Merge pull request #7",
-                "pr-head",
-            ],
-        )?;
-        let merge_sha = correr(&app, "git", &["rev-parse", "HEAD"])?;
-        correr(&app, "git", &["push", "-q", "origin", "main"])?;
-        correr(&app, "git", &["fetch", "-q", "origin"])?;
+        let (pr_head, head_rebasado, merge_sha) = if crecida {
+            std::fs::write(dir.join("hecho.txt"), "crecida\n").map_err(|e| e.to_string())?;
+            correr(&dir, "git", &["commit", "-q", "-am", "retoque"])?;
+            std::fs::write(app.join("hecho.txt"), "crecida\n").map_err(|e| e.to_string())?;
+            correr(&app, "git", &["commit", "-q", "-am", "TK-1 (#7)"])?;
+            correr(&app, "git", &["push", "-q", "origin", "main"])?;
+            correr(&app, "git", &["fetch", "-q", "origin"])?;
+            let head = correr(&dir, "git", &["rev-parse", "HEAD"])?;
+            (
+                tip.clone(),
+                head,
+                correr(&app, "git", &["rev-parse", "HEAD"])?,
+            )
+        } else {
+            // Main advances over the same file; the PR head is rebased onto it
+            // resolving the conflict to a third content: the head's patch is
+            // not the tip's, so neither cherry nor an empty fusion integrates
+            // the tip — only the forge merge witnesses the integration.
+            std::fs::write(app.join("hecho.txt"), "main2\n").map_err(|e| e.to_string())?;
+            correr(&app, "git", &["commit", "-q", "-am", "main2"])?;
+            correr(&app, "git", &["push", "-q", "origin", "main"])?;
+            let prhead = base.join("prhead");
+            correr(
+                &app,
+                "git",
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    "pr-head",
+                    &prhead.to_string_lossy(),
+                    "main",
+                ],
+            )?;
+            std::fs::write(prhead.join("hecho.txt"), "entrega-rebasada\n")
+                .map_err(|e| e.to_string())?;
+            correr(&prhead, "git", &["commit", "-q", "-am", "entrega rebasada"])?;
+            correr(&prhead, "git", &["push", "-q", "origin", "pr-head"])?;
+            let head_rebasado = correr(&prhead, "git", &["rev-parse", "HEAD"])?;
+            // The forge merge: second parent is the rebased head.
+            correr(
+                &app,
+                "git",
+                &[
+                    "merge",
+                    "-q",
+                    "--no-ff",
+                    "-m",
+                    "Merge pull request #7",
+                    "pr-head",
+                ],
+            )?;
+            let merge_sha = correr(&app, "git", &["rev-parse", "HEAD"])?;
+            correr(&app, "git", &["push", "-q", "origin", "main"])?;
+            correr(&app, "git", &["fetch", "-q", "origin"])?;
+            (head_rebasado.clone(), head_rebasado, merge_sha)
+        };
         let app_s = app.to_string_lossy().to_string();
         let entry = json!({"id": ID, "project": app_s, "branch": rama, "base": base_sha,
             "gestion": base.join("gestion"), "directory": dir_s, "session": "ses-1",
@@ -147,7 +166,7 @@ impl Mundo {
         recibo["pr"] = json!(7);
         recibo["pr_repo"] = json!("owner/repo");
         recibo["pr_branch"] = json!("pr-head");
-        recibo["pr_head"] = json!(head_rebasado);
+        recibo["pr_head"] = json!(pr_head);
         std::fs::write(
             root.join(".lanzar").join(format!("{ID}.delivery")),
             recibo.to_string(),
@@ -250,7 +269,7 @@ impl Mundo {
 
 #[test]
 fn merged_con_head_rebasado_cierra_y_registra_mergeada_y_cerrado() -> Result<(), String> {
-    let m = Mundo::nuevo(true)?;
+    let m = Mundo::nuevo(true, false)?;
     let (rc, salida) = m.cerrar(&m.merge_sha);
     assert_eq!(rc, 0, "{salida}");
     let recibo = m.recibo();
@@ -309,7 +328,7 @@ fn merged_con_head_rebasado_cierra_y_registra_mergeada_y_cerrado() -> Result<(),
 
 #[test]
 fn abierta_con_head_que_no_contiene_la_entrega_sigue_rechazada() -> Result<(), String> {
-    let m = Mundo::nuevo(false)?;
+    let m = Mundo::nuevo(false, false)?;
     let (rc, salida) = m.cerrar(&m.merge_sha);
     assert_eq!(rc, 2, "{salida}");
     assert_eq!(m.recibo()["status"], "delivered");
@@ -319,5 +338,14 @@ fn abierta_con_head_que_no_contiene_la_entrega_sigue_rechazada() -> Result<(), S
         !eventos.iter().any(|t| t == "Mergeada" || t == "Cerrado"),
         "nothing recorded on refusal: {eventos:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn squash_de_una_pr_que_crecio_tras_el_recibo_cierra() -> Result<(), String> {
+    let m = Mundo::nuevo(true, true)?;
+    let (rc, salida) = m.cerrar(&m.merge_sha);
+    assert_eq!(rc, 0, "{salida}");
+    assert_eq!(m.recibo()["status"], "closed");
     Ok(())
 }
