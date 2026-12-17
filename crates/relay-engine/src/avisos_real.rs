@@ -64,7 +64,7 @@ pub fn asistente(root: &Path) -> String {
 
 /// The receipt of the request the notice is about: by ticket, else by PR.
 fn pedido(root: &Path, ticket: Option<&str>, pr: Option<u64>) -> Value {
-    let todos = crate::receipt_base::todos(root);
+    let todos = relay_log::receipts_at(root);
     if let Some(t) = ticket {
         if let Some(d) = todos.iter().find_map(|(id, d)| {
             (id == t || d.get("ticket").and_then(Value::as_str) == Some(t)).then_some(d)

@@ -1,13 +1,13 @@
 //! Steps of `relay dev_worktree cerrar --pedido` (RUST-66 step 2, MD-4):
 //! ports of `close._ya_cerrado`, `_releer_ya_cerrado`, `_preview_extra`,
-//! `state.cabeza_o_huerfano`, `dev_worktree_retiro::retire_with`, `_manual`
+//! `state.cabeza_o_huerfano`, `retire_with`, `_manual`
 //! and `branch_guard.delete_branch_if_free` (porcelain guard only, as `close`
 //! called it).
 
+use crate::delivery::dirty;
+use crate::lanzamiento::ubicacion;
+use crate::recursos::{terminate_inside, ProcessTable, SystemProcesses};
 use relay_core::json::texto;
-use relay_engine::delivery::dirty;
-use relay_engine::lanzamiento::ubicacion;
-use relay_engine::proyeccion::recibos::leer_registro;
 use relay_git::arbol::Git;
 use relay_request::close::verificar_cierre;
 use relay_request::lineas_sync::{gitdir, metadata};
@@ -15,24 +15,10 @@ use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::retiro::guardia_porcelana;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
-
-/// One receipt through the table first (FUENTE-UNICA-R2): the `recibos`
-/// table answers when the inbox has an event base, the live `.delivery`
-/// file (then the archived one) only fills the gaps. The callers below used
-/// to build `<root>/.lanzar/<id>.delivery` and read it straight from disk;
-/// the path construction and the direct read both move here, behind the
-/// single R1 reader.
-pub(crate) fn leer_recibo(root: &Path, id: &str) -> Option<Value> {
-    relay_log::receipt_at(root, id)
-}
+use std::time::Duration;
 
 /// A `closed` receipt: success untouched when its `verified` is in `sha`.
-pub(crate) fn ya_cerrado(
-    git: &dyn Git,
-    project: &Path,
-    data: Value,
-    sha: &str,
-) -> Result<Value, String> {
+pub fn ya_cerrado(git: &dyn Git, project: &Path, data: Value, sha: &str) -> Result<Value, String> {
     let verificado = Some(texto(&data, "verified")).filter(|v| !v.is_empty());
     let en_main = match verificado {
         Some(v) => relay_git::ancestro(git, project, v, sha).map_err(|e| e.to_string())?,
@@ -43,14 +29,14 @@ pub(crate) fn ya_cerrado(
 }
 
 /// Re-read before each final transition: another close that won returns its receipt.
-pub(crate) fn releer_ya_cerrado(
+pub fn releer_ya_cerrado(
     git: &dyn Git,
     root: &Path,
     id: &str,
     project: &Path,
     sha: &str,
 ) -> Result<Option<Value>, String> {
-    match leer_recibo(root, id) {
+    match relay_log::receipt_at(root, id) {
         Some(actual) if texto(&actual, "status") == "closed" => {
             ya_cerrado(git, project, actual, sha).map(Some)
         }
@@ -59,7 +45,7 @@ pub(crate) fn releer_ya_cerrado(
 }
 
 /// Moves the receipt to `a`, merging `datos`; `esperado` is the CAS photo.
-pub(crate) fn transicionar(
+pub fn transicionar(
     root: &Path,
     id: &str,
     a: &str,
@@ -79,7 +65,7 @@ pub(crate) fn transicionar(
 /// When `permitir` the delivered tip is already in main, so merge-step
 /// residue must not block the close: merged implies integrado and the
 /// forced retire below discards the dirt.
-pub(crate) fn cabeza_o_huerfano(
+pub fn cabeza_o_huerfano(
     git: &dyn Git,
     dir: &Path,
     permitir: bool,
@@ -99,7 +85,7 @@ pub(crate) fn cabeza_o_huerfano(
 }
 
 /// The preview's cwd when it is an extra detached worktree, checked.
-pub(crate) fn preview_extra(
+pub fn preview_extra(
     git: &dyn Git,
     entry: &Value,
     data: &Value,
@@ -126,27 +112,21 @@ pub(crate) fn preview_extra(
 /// Removes the worktree (and its own `target/`); `forzado` removes it dirty.
 /// A refused plain remove locks it «cierre incompleto» and fails. Processes
 /// living under `dir` are ended first, best-effort
-/// (`dev_worktree_retiro::retire_with`).
-pub(crate) fn retirar_worktree(
+/// (`retire_with`).
+pub fn retirar_worktree(
     git: &dyn Git,
     project: &Path,
     dir: &Path,
     forzado: bool,
 ) -> Result<(), String> {
-    crate::dev_worktree_retiro::retire_with(
-        git,
-        project,
-        dir,
-        forzado,
-        &crate::dev_worktree_retiro::SystemProcesses,
-    )
+    retire_with(git, project, dir, forzado, &SystemProcesses)
 }
 
 /// Deletes `referencia` at `tip` unless another checkout holds it. A tip
 /// that lives only locally (outside `origin/main` and every other remote
 /// ref) is never deleted: the branch stays with one line saying why.
 /// Returns whether the branch was deleted.
-pub(crate) fn borrar_rama_si_libre(
+pub fn borrar_rama_si_libre(
     git: &dyn Git,
     project: &Path,
     referencia: &str,
@@ -202,7 +182,7 @@ fn proyectos(root: &Path) -> Vec<String> {
             vistos.push(proyecto.to_string());
         }
     };
-    for v in leer_registro(root) {
+    for v in relay_log::launches_at(root) {
         agrega(&mut vistos, texto(&v, "project"));
     }
     for (_, _, datos) in relay_log::receipts_with_path_at(root) {
@@ -213,7 +193,7 @@ fn proyectos(root: &Path) -> Vec<String> {
     }
     // FUENTE-UNICA-S8: line records live in eventos.db (frozen legacy
     // `.lineas/*.json` records still answer through the same reader).
-    for v in relay_log::lineas_todas(relay_log::lineas::connection_for(root).as_ref(), root) {
+    for v in relay_log::lineas_todas(relay_log::connection_for(root).as_ref(), root) {
         agrega(&mut vistos, texto(&v, "project"));
     }
     vistos
@@ -221,7 +201,7 @@ fn proyectos(root: &Path) -> Vec<String> {
 
 /// The entry of a managed worktree with no launch nor receipt (DREAM-R1,
 /// D-12): only its marker brings project, base and directory.
-pub(crate) fn manual(root: &Path, id: &str) -> Option<Value> {
+pub fn manual(root: &Path, id: &str) -> Option<Value> {
     proyectos(root).into_iter().find_map(|project| {
         let (dir, rama) = ubicacion(Path::new(&project), id);
         let meta = metadata(&dir).ok().flatten()?;
@@ -242,7 +222,36 @@ pub(crate) fn manual(root: &Path, id: &str) -> Option<Value> {
     })
 }
 
+/// Removes the worktree (and its own `target/`); `forzado` removes it dirty.
+/// A refused plain remove locks it and fails. Processes under `dir` die first.
+pub fn retire_with(
+    git: &dyn Git,
+    project: &Path,
+    dir: &Path,
+    forzado: bool,
+    ps: &dyn ProcessTable,
+) -> Result<(), String> {
+    terminate_inside(dir, ps, Duration::from_millis(250));
+    let _ = std::fs::remove_dir_all(dir.join("target"));
+    if !dir.exists() {
+        return Ok(());
+    }
+    let d = dir.to_string_lossy();
+    let _ = git.correr(project, &["worktree", "unlock", &d]);
+    let mut args = vec!["worktree", "remove"];
+    if forzado {
+        args.push("--force");
+    }
+    args.push(&d);
+    git.correr(project, &args).map(|_| ()).map_err(|e| {
+        let lock = ["worktree", "lock", "--reason", "cierre incompleto", &d];
+        let _ = git.correr(project, &lock);
+        e.to_string()
+    })
+}
+
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use relay_git::arbol::FalsoGit;
@@ -455,5 +464,56 @@ mod tests {
         vistos.sort();
         assert_eq!(vistos, ["/pa", "/pb", "/pc", "/pd", "/pl"]);
         Ok(())
+    }
+
+    use {relay_git::arbol::FalsoGit as Falso, std::cell::RefCell};
+    /// Rows, signals seen, `[stubborn, deaf, blind]`: ignores SIGTERM, fails signals, fails to list.
+    type Rows = Vec<(u32, PathBuf)>;
+    struct Fake(RefCell<Rows>, RefCell<Vec<(u32, bool)>>, [bool; 3]);
+    impl ProcessTable for Fake {
+        fn list(&self) -> Option<Rows> {
+            (!self.2[2]).then(|| self.0.borrow().clone())
+        }
+        fn signal(&self, pid: u32, kill: bool) -> bool {
+            self.1.borrow_mut().push((pid, kill));
+            (kill || !self.2[0]).then(|| self.0.borrow_mut().retain(|r| r.0 != pid));
+            !self.2[1]
+        }
+    }
+    fn fake(rows: &[(u32, &str)], flags: [bool; 3]) -> Fake {
+        let rows = rows.iter().map(|(p, c)| (*p, c.into()));
+        Fake(RefCell::new(rows.collect()), RefCell::default(), flags)
+    }
+    fn retire(remove: Result<&str, &str>, flags: [bool; 3]) -> (Result<(), String>, Fake) {
+        let top = std::env::temp_dir().canonicalize().unwrap();
+        let ps = fake(&[(7, top.to_str().unwrap())], flags);
+        let git = Falso::default().con(&format!("worktree remove {}", top.display()), remove);
+        (retire_with(&git, Path::new("/p"), &top, false, &ps), ps)
+    }
+    #[test]
+    fn inside_dies_before_a_failing_remove() {
+        let (out, ps) = retire(Err("busy"), [false; 3]);
+        assert!(out.is_err() && *ps.1.borrow() == [(7, false)]);
+    }
+    #[test]
+    fn outside_and_lookalike_get_nothing_and_term_survivors_get_sigkill() {
+        let rows = [(11, "/wt-dev2"), (12, "/o"), (13, "/wt-dev/i")];
+        for stubborn in [false, true] {
+            let ps = fake(&rows, [stubborn, false, false]);
+            terminate_inside(Path::new("/wt-dev"), &ps, Duration::ZERO);
+            assert_eq!(ps.1.borrow().len(), 1 + stubborn as usize);
+            assert_eq!(ps.1.borrow().last(), Some(&(13, stubborn)));
+        }
+    }
+    #[test]
+    fn own_process_is_never_listed() {
+        let rows = SystemProcesses.list().unwrap_or_default();
+        assert!(rows.iter().all(|r| r.0 != std::process::id()));
+    }
+    #[test]
+    fn signal_or_listing_failures_and_a_missing_lock_never_block_the_retirement() {
+        for flags in [[false, true, false], [false, false, true]] {
+            assert!(retire(Ok(""), flags).0.is_ok());
+        }
     }
 }

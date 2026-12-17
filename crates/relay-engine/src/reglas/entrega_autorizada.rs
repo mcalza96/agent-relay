@@ -2,7 +2,8 @@ use std::cell::RefCell;
 
 use serde_json::{json, Value};
 
-use crate::avanzar::{pm_de, texto, ticket_de, Contexto, Falla, Regla};
+use crate::avanzar::{pm_de, ticket_de, Contexto, Falla, Regla};
+use relay_core::json::texto_lleno;
 
 use super::Mundo;
 
@@ -38,8 +39,8 @@ impl Regla for EntregaAutorizada<'_> {
         entry: &Value,
         datos: &mut Value,
     ) -> Result<(), Falla> {
-        let head = texto(datos, "commit").unwrap_or("").to_string();
-        let tipo = texto(datos, "espera_autorizacion")
+        let head = texto_lleno(datos, "commit").unwrap_or("").to_string();
+        let tipo = texto_lleno(datos, "espera_autorizacion")
             .unwrap_or("")
             .to_string();
         let pr = datos.get("pr").and_then(Value::as_u64).filter(|n| *n > 0);
@@ -54,7 +55,7 @@ impl Regla for EntregaAutorizada<'_> {
                 motivo: format!("entrega bloqueada: espera {tipo} sobre {head}"),
             });
         };
-        let id = texto(datos, "id").unwrap_or("").to_string();
+        let id = texto_lleno(datos, "id").unwrap_or("").to_string();
         let ticket = ticket_de(entry, datos, &id).to_string();
         let pm = pm_de(entry, datos, ctx.po).to_string();
         *datos = ctx.proyectar(

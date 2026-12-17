@@ -117,3 +117,35 @@ fn real_copy_is_trimmed() {
     println!("max(length(datos)) = {}", max_len(&base));
     assert!(max_len(&base) <= CAP);
 }
+
+/// The real base was left at 7 by the first migration: `migrar` had already
+/// written the version when the trailing `VACUUM` could not finish on a live
+/// base, so the trim never ran again. The next open must finish it.
+#[test]
+fn a_base_left_at_v7_is_trimmed_on_the_next_open() {
+    let dir = tempfile::tempdir().expect("test");
+    let ruta = dir.path().join("eventos.db");
+    let log = dir.path().join("old.log");
+    std::fs::write(&log, "raw").expect("test");
+    {
+        let base = esquema::conectar(&ruta).expect("test");
+        let fat = big_row(log.to_str().expect("test")).to_string();
+        base.execute(
+            "INSERT INTO eventos(pedido,intento,tipo,datos,actor,ts,origen) VALUES('P-1',NULL,'gate.finished',?1,'t','2026-12-16T10:00:00Z','t:1')",
+            rusqlite::params![fat],
+        )
+        .expect("test");
+        base.execute_batch("PRAGMA user_version = 7;")
+            .expect("test");
+    }
+    let base = esquema::conectar(&ruta).expect("test");
+    assert!(
+        max_len(&base) <= CAP,
+        "fat row survived: {}",
+        max_len(&base)
+    );
+    let version: i64 = base
+        .query_row("PRAGMA user_version", [], |f| f.get(0))
+        .expect("test");
+    assert_eq!(version, esquema::VERSION_ESQUEMA);
+}

@@ -177,48 +177,6 @@ pub fn motivo_pr_mergeada(pr: u64) -> String {
     )
 }
 
-/// Whether a delivery phase invokes the Python runner (GATE-SIN-PYTHON-AJENO).
-/// The gate's own `relay gate python-unittest` wrapper, never a bare
-/// `python3`/`pytest` a project declares as its own test command (that one
-/// is evidence the project is Python and must run).
-#[must_use]
-pub fn fase_es_python_runner(fase: &str) -> bool {
-    fase.contains("python-unittest")
-}
-
-/// Why the Python selection must not run over the judged tree, if anything:
-/// `None` when the tree is Python (marks in `rev` or a declared Python test
-/// command in the judged config), else the skip motive naming the entry
-/// check. Marks come from the judged tree via `git show`, never from the
-/// checkout: a PR that drops the Python marks is judged by the tree it
-/// leaves, and the declared commands come from the judged config for the
-/// same reason.
-fn motivo_omitido_arbol(
-    git: &dyn relay_git::arbol::Git,
-    project: &Path,
-    rev: &str,
-    declarados: &[String],
-) -> Option<String> {
-    if crate::python_runner::comando_declara_python(declarados) {
-        return None;
-    }
-    let mut visto: Option<(&str, &str)> = None;
-    for lenguaje in crate::python_runner::LENGUAJES {
-        for marca in lenguaje.marcas {
-            let ruta = format!("{rev}:{marca}");
-            if git.correr(project, &["show", &ruta]).is_ok() {
-                if lenguaje.nombre == "python" {
-                    return None;
-                }
-                if visto.is_none() {
-                    visto = Some((lenguaje.nombre, marca));
-                }
-            }
-        }
-    }
-    Some(crate::python_runner::motivo_desde(visto))
-}
-
 /// Outcome of the delivery gate, as the queue worker reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
@@ -275,6 +233,41 @@ pub fn quick_phases(command: &Value) -> Vec<String> {
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// Nextest command every declared tree test runs under.
+const NEXTEST: &str = "cargo nextest run --profile ci";
+
+/// The declared tree tests as phases: each selector of
+/// [`ProyectoConfig::tests_arbol`] appended to [`NEXTEST`]. They read the whole
+/// tree and judge any crate, so the delivery selection runs them whatever
+/// crates the diff touches (SELECCION-ARBOL).
+#[must_use]
+pub fn tests_arbol_phases(config: &ProyectoConfig) -> Vec<String> {
+    config
+        .tests_arbol
+        .iter()
+        .map(|selector| format!("{NEXTEST} {selector}"))
+        .collect()
+}
+
+/// The delivery selection: the declared tree tests first, then `gate_entrega`
+/// as declared. The phase list and the book row both read it, so the per-crate
+/// selection can never leave a tree test out.
+#[must_use]
+pub fn selection(config: &ProyectoConfig) -> Value {
+    let mut items: Vec<Value> = tests_arbol_phases(config)
+        .into_iter()
+        .map(Value::String)
+        .collect();
+    if let Some(entrega) = config.gate_entrega.as_ref() {
+        match serde_json::to_value(entrega) {
+            Ok(Value::Array(fases)) => items.extend(fases),
+            Ok(otra) => items.push(otra),
+            Err(_) => {}
+        }
+    }
+    Value::Array(items)
 }
 
 /// Output and exit of the phases, cut at the first red (GATE-FAIL-FAST).
@@ -657,32 +650,6 @@ pub fn junit_warnings(summary: &Summary, failures_max: f64, test_max_s: f64) -> 
     out
 }
 
-/// Median of the last `window` runs per test over its cap, in ms (notice only).
-#[must_use]
-pub fn time_warnings(
-    history: &BTreeMap<String, Vec<f64>>,
-    window: usize,
-    cap_ms: f64,
-) -> Vec<String> {
-    history
-        .iter()
-        .filter(|(_, values)| values.len() >= window && window > 0)
-        .filter_map(|(id, values)| {
-            let mut last: Vec<f64> = values[values.len() - window..].to_vec();
-            last.sort_by(f64::total_cmp);
-            let mid = last.len() / 2;
-            let median = if last.len() % 2 == 1 {
-                last[mid]
-            } else {
-                (last[mid - 1] + last[mid]) / 2.0
-            };
-            (median > cap_ms).then(|| {
-                format!("{id}: mediana {median} ms en {window} corridas sobre {cap_ms} ms")
-            })
-        })
-        .collect()
-}
-
 /// Seconds since the epoch as `YYYY-MM-DDTHH:MM:SS+00:00`.
 #[must_use]
 pub fn iso_utc(secs: u64) -> String {
@@ -832,12 +799,6 @@ pub fn row(head: &RowHead, result: &str, duration_s: u64) -> Map<String, Value> 
 
 /// Warnings kept per book row (`libro_gate_avisos_k`).
 pub const BOOK_WARNINGS: usize = 20;
-/// Runs per test the time median looks at (`VENTANA_TEST`).
-pub const TIME_WINDOW: usize = 5;
-/// Per-test time cap in ms (`TOPE_TEST_MS`, owner 2026-11-24).
-pub const TIME_CAP_MS: f64 = 10.0;
-/// Per-test times JSONL (history for the time warnings, not gate results).
-pub const DURATIONS: &str = "duraciones-tests.jsonl";
 
 /// One delivery gate request.
 #[derive(Debug, Clone, Default)]
@@ -856,6 +817,10 @@ pub struct Request {
     /// phase `extra` as `HOME`, ahead of the process home. `None` in
     /// production: the process home rules, as before.
     pub home: Option<std::path::PathBuf>,
+    /// Free-disk measurement and floor of the gate guard: production entry
+    /// points pass [`crate::tree::Disco::Maquina`]; tests leave the default
+    /// (no host read). See [`crate::tree::Disco`].
+    pub disco: crate::tree::Disco,
 }
 
 /// What the delivery gate leaves: the outcome, the book row and the run output.
@@ -983,31 +948,6 @@ pub fn record(gestion: &Path, row: &Map<String, Value>) -> Result<(), Error> {
     Ok(())
 }
 
-/// Per-test times: append this run, read the history, warn on medians.
-fn times(gestion: &Path, run: &BTreeMap<String, Vec<f64>>) -> Vec<String> {
-    let path = gestion.join(".sesiones").join(DURATIONS);
-    for (id, values) in run {
-        for ms in values {
-            let _ = append_line(&path, &json!({"id": id, "ms": ms}).to_string());
-        }
-    }
-    let mut history: BTreeMap<String, Vec<f64>> = BTreeMap::new();
-    if let Ok(text) = std::fs::read_to_string(&path) {
-        for line in text.lines() {
-            let Ok(v) = serde_json::from_str::<Value>(line) else {
-                continue;
-            };
-            if let (Some(id), Some(ms)) = (
-                v.get("id").and_then(Value::as_str),
-                v.get("ms").and_then(Value::as_f64),
-            ) {
-                history.entry(id.to_string()).or_default().push(ms);
-            }
-        }
-    }
-    time_warnings(&history, TIME_WINDOW, TIME_CAP_MS)
-}
-
 /// Names in the `fallos_conocidos` file of the tested tree: one per line, `#` comments.
 fn known_failures(tree: &Path, file: Option<&str>) -> std::collections::BTreeSet<String> {
     file.filter(|f| crate::tree::relative(f))
@@ -1031,7 +971,6 @@ pub(crate) fn read_junits(
     tree: &Path,
     declared: &[String],
     known_file: Option<&str>,
-    gestion: &Path,
     limits: (f64, f64),
 ) -> (
     Option<Summary>,
@@ -1045,10 +984,9 @@ pub(crate) fn read_junits(
     let mut detail = Vec::new();
     let mut no_data: Vec<String> = Vec::new();
     let mut warnings = Vec::new();
-    let mut run = BTreeMap::new();
     for relative in declared {
         match crate::junit::parse_file(&tree.join(relative), test_max_s, &known) {
-            Ok((Some(summary), _, timing)) => {
+            Ok((Some(summary), _, _)) => {
                 let passing = known
                     .iter()
                     .filter(|k| !summary.conocidos.contains(k))
@@ -1059,7 +997,6 @@ pub(crate) fn read_junits(
                     ));
                 }
                 warnings.extend(junit_warnings(&summary, failures_max, test_max_s));
-                run.extend(timing);
                 merged = Some(crate::resumen::merge(merged, &summary));
                 let (cases, _) = crate::junit::read_details(&tree.join(relative));
                 detail = crate::resumen::merge_details(detail, &cases);
@@ -1074,7 +1011,6 @@ pub(crate) fn read_junits(
             }
         }
     }
-    warnings.extend(times(gestion, &run));
     if merged.is_none() && warnings.is_empty() {
         warnings.push("junit declarado y no generado".to_string());
     }
@@ -1530,11 +1466,7 @@ pub fn deliver(
     // The config comes from the judged tree (the fusion, else the tip),
     // never from the main checkout.
     let (config, origen) = config_del_arbol(git, &req.project, probado.as_deref().unwrap_or(&tip))?;
-    let command = config
-        .gate_entrega
-        .as_ref()
-        .map(|c| serde_json::to_value(c).unwrap_or(Value::Null))
-        .unwrap_or(Value::Null);
+    let command = selection(&config);
     let project_name = req
         .project
         .canonicalize()
@@ -1612,45 +1544,6 @@ pub fn deliver(
             )));
         }
     }
-    // GATE-SIN-PYTHON-AJENO: every phase invokes the Python runner but the
-    // judged tree is not Python: skip the selection without spawning a
-    // single phase (zero `python3`), fail-closed with no verdict. A mixed
-    // selection keeps running: the runner's own entry guard neutralizes
-    // its Python phases there with the same motive.
-    if steps.iter().all(|s| fase_es_python_runner(s)) {
-        let mut declarados = steps.clone();
-        if let Some(gate) = config.gate.as_ref() {
-            match gate {
-                relay_config::proyecto::StrOLista::Texto(s) => declarados.push(s.clone()),
-                relay_config::proyecto::StrOLista::Lista(v) => declarados.extend(v.clone()),
-            }
-        }
-        if let Some(reglas) = config.gate_reglas.as_ref() {
-            declarados.push(reglas.clone());
-        }
-        if let Some(rojo) = config.rojo.as_ref() {
-            declarados.push(rojo.clone());
-        }
-        if let Some(motivo) = motivo_omitido_arbol(
-            git,
-            &req.project,
-            probado.as_deref().unwrap_or(&tip),
-            &declarados,
-        ) {
-            let mut row = row(&head, "rojo", 0);
-            row.insert("tests".to_string(), Value::Null);
-            row.insert("fallos".to_string(), json!([]));
-            row.insert("motivo".to_string(), Value::from(motivo.clone()));
-            record(&req.gestion, &row)?;
-            return Ok(Report {
-                outcome: Outcome::NoResults {
-                    detail: motivo.clone(),
-                },
-                row,
-                output: format!("{motivo}\n"),
-            });
-        }
-    }
     let mut extra = gate_env(
         git,
         &req.project,
@@ -1677,6 +1570,7 @@ pub fn deliver(
         test_max_s: config.topes.pt_test_max_s,
         failures_max: config.topes.pt_fallos_max,
         clean_junit: false,
+        disco: req.disco,
     };
     let started = std::time::Instant::now();
     let crate::tree::Ran {
@@ -1703,7 +1597,14 @@ pub fn deliver(
     let rerun_tree = probado.clone().unwrap_or_else(|| tip.clone());
     let isolation = match (&outcome, &names) {
         (Outcome::Red { .. }, Some(failed)) if !failed.is_empty() => {
-            match crate::heredado::pedido(&req.project, &req.gestion, tool, &rerun_tree, failed) {
+            match crate::heredado::pedido(
+                &req.project,
+                &req.gestion,
+                tool,
+                &rerun_tree,
+                failed,
+                req.disco,
+            ) {
                 Ok(order) => isolate_same_tree(&order, failed, git),
                 Err(_) => Isolation::Unavailable,
             }
@@ -1817,6 +1718,10 @@ pub struct FullRequest {
     /// suite; when the head contains it and the project declares
     /// `gate_entrega`, only that selection over `desde..head` runs.
     pub seleccion_desde: Option<String>,
+    /// Free-disk measurement and floor of the gate guard: production entry
+    /// points pass [`crate::tree::Disco::Maquina`]; tests leave the default
+    /// (no host read). See [`crate::tree::Disco`].
+    pub disco: crate::tree::Disco,
 }
 
 /// Motive of a merge gate that ran the selection after main moved outside
@@ -1834,8 +1739,8 @@ fn selection_since(
     tip: &str,
 ) -> Option<(String, Vec<String>)> {
     let desde = req.seleccion_desde.as_deref()?;
-    let command = serde_json::to_value(config.gate_entrega.as_ref()?).ok()?;
-    let steps = phases(&command);
+    config.gate_entrega.as_ref()?;
+    let steps = phases(&selection(config));
     if steps.is_empty() || steps.iter().any(|c| bare_gate_var(c).is_some()) {
         return None;
     }
@@ -2205,6 +2110,7 @@ pub fn full(
         test_max_s: config.topes.pt_test_max_s,
         failures_max: config.topes.pt_fallos_max,
         clean_junit: false,
+        disco: req.disco,
     };
     let started = std::time::Instant::now();
     let crate::tree::Ran {
@@ -2251,7 +2157,8 @@ pub fn full(
     // passes alone is machine-dependent, not a regression of the PR.
     let isolation = match (&outcome, &names) {
         (Outcome::Red { .. }, Some(failed)) if !failed.is_empty() => {
-            match crate::heredado::pedido(&req.project, &req.gestion, tool, &tip, failed) {
+            match crate::heredado::pedido(&req.project, &req.gestion, tool, &tip, failed, req.disco)
+            {
                 Ok(order) => isolate_same_tree(&order, failed, git),
                 Err(_) => Isolation::Unavailable,
             }
@@ -2369,5 +2276,30 @@ mod tests {
         );
         assert!((espera_ranuras(&salida) - 12.7).abs() < 1e-9);
         assert_eq!(espera_ranuras("clean output\n"), 0.0);
+    }
+
+    // SELECCION-ARBOL: the declared tree tests go first and always, so a diff
+    // that touches only one crate cannot leave them out.
+    #[test]
+    fn la_seleccion_antepone_los_tests_de_arbol_al_gate_de_entrega() {
+        let config = ProyectoConfig {
+            tests_arbol: vec!["-p relay-log --test arch_s9".to_string()],
+            gate_entrega: Some(relay_config::proyecto::ListaFases::Varias(vec![
+                relay_config::proyecto::FaseEntrega::Lenta("echo seleccion".to_string()),
+            ])),
+            ..ProyectoConfig::default()
+        };
+        assert_eq!(
+            phases(&selection(&config)),
+            vec![
+                "cargo nextest run --profile ci -p relay-log --test arch_s9".to_string(),
+                "echo seleccion".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn sin_tests_de_arbol_ni_gate_de_entrega_la_seleccion_es_vacia() {
+        assert!(phases(&selection(&ProyectoConfig::default())).is_empty());
     }
 }

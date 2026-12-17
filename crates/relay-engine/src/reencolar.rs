@@ -18,10 +18,17 @@
 //! - el actor es el PM del pedido o el PO (cuando hay identidad);
 //! - tope: máximo dos reencolados por head; al tercer rojo no hay vuelta.
 //!
+//! Main avanzó: si `origin/main` ya no es la base de la fusión que dio el
+//! rojo (primer padre de la fila), el rojo pudo venir de main y se arregló
+//! allá. Entonces no se exige que el rojo sea ajeno ni que nombre tests:
+//! el gate vuelve a correr sobre la fusión con el main nuevo y un rojo real
+//! de la PR sale rojo otra vez, dentro del mismo tope.
+//!
 //! El motor no relanza dev ante ese rojo: el aviso al PM pide reencolar,
 //! y este dictamen es la única vía de vuelta (un `Reintentado` sigue
 //! naciendo solo de una acción explícita).
 
+use relay_core::texto::corto;
 use std::path::Path;
 
 /// Reencolados por head antes de cerrar la vía: al tercer rojo el pedido
@@ -40,14 +47,10 @@ pub struct Criterio<'a> {
     pub actor: Option<&'a str>,
 }
 
-fn corto(s: &str) -> String {
-    s.chars().take(12).collect::<String>()
-}
-
-/// Detalle de la última fila de merge en rojo de la PR sobre `head`:
-/// ahí quedó el veredicto del gate (`tests fallidos: …`). `None` sin
+/// La última fila de merge en rojo de la PR sobre `head`: su detalle
+/// (`tests fallidos: …`) y la fusión juzgada. `None` sin
 /// fila roja: fail-closed, sin reencolado.
-fn detalle_rojo(gestion: &Path, pr: u64, head: &str) -> Option<String> {
+fn fila_roja(gestion: &Path, pr: u64, head: &str) -> Option<FilaRoja> {
     let filas = relay_gate::cola_io::leer(gestion).ok()?;
     filas.into_iter().rev().find_map(|f| {
         if f.tipo != "merge" || f.pr != Some(pr) {
@@ -61,8 +64,42 @@ fn detalle_rojo(gestion: &Path, pr: u64, head: &str) -> Option<String> {
         if veredicto.estado != "rojo" && veredicto.estado != "rojo-base" {
             return None;
         }
-        (!veredicto.detalle.is_empty()).then(|| veredicto.detalle.clone())
+        Some(FilaRoja {
+            detalle: veredicto.detalle.clone(),
+            fusion: f.sha.clone().filter(|s| !s.is_empty()),
+        })
     })
+}
+
+/// Lo que el dictamen usa de la fila roja.
+struct FilaRoja {
+    detalle: String,
+    fusion: Option<String>,
+}
+
+/// Checkout del proyecto del pedido, según su lanzamiento (la fila de la
+/// cola guarda solo el nombre corto).
+fn proyecto_del_pedido(root: &Path, pedido: &str) -> Option<std::path::PathBuf> {
+    relay_log::launches_at(root)
+        .into_iter()
+        .rev()
+        .find(|v| v.get("id").and_then(|i| i.as_str()) == Some(pedido))
+        .and_then(|v| v.get("project")?.as_str().map(std::path::PathBuf::from))
+}
+
+/// `origin/main` ya no es la base de la fusión roja (su primer padre).
+/// Sin fusión, sin proyecto o con git fallando: `false` (fail-closed).
+pub fn main_avanzo(git: &dyn relay_git::Git, proyecto: &Path, fusion: &str) -> bool {
+    let leer = |rev: &str| {
+        git.correr(proyecto, &["rev-parse", "--verify", rev])
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    match (leer(&format!("{fusion}^1")), leer("origin/main")) {
+        (Some(base), Some(main)) => base != main,
+        _ => false,
+    }
 }
 /// Rojo sin resultados: el gate no llegó a juzgar ningún test (JUnit
 /// ausente, inválido o vacío). No hay fallo que atribuir; si la PR rompe
@@ -118,16 +155,23 @@ pub fn dictamen(c: &Criterio) -> Result<(), String> {
             corto(c.head),
         )
     })?;
-    let detalle = detalle_rojo(c.gestion, c.pr, c.head).unwrap_or_default();
+    let roja = fila_roja(c.gestion, c.pr, c.head);
+    let fusion = roja.as_ref().and_then(|r| r.fusion.as_deref());
+    let avanzo = match (fusion, proyecto_del_pedido(c.root, c.pedido)) {
+        (Some(f), Some(proyecto)) => main_avanzo(&relay_git::arbol::GitCli, &proyecto, f),
+        _ => false,
+    };
+    let detalle = roja.map(|r| r.detalle).unwrap_or_default();
     let fallos = relay_gate::atribucion::tests_del_detalle(&detalle);
-    let sin_resultados = sin_resultados(&detalle);
-    if fallos.is_empty() && !sin_resultados {
+    // Sin resultados o con main nuevo no hay fallo que atribuir a la PR.
+    let sin_atribucion = sin_resultados(&detalle) || avanzo;
+    if fallos.is_empty() && !sin_atribucion {
         return Err(format!(
             "{}: la fila roja no nombra tests fallidos; sin detalle no hay reencolado",
             c.pedido,
         ));
     }
-    if !sin_resultados && !relay_gate::reencolable::solo_ajenos(&seleccion, true, &fallos) {
+    if !sin_atribucion && !relay_gate::reencolable::solo_ajenos(&seleccion, true, &fallos) {
         return Err(format!(
             "{}: el rojo toca tests de la PR ({}); el pedido vuelve como hoy, sin reencolado",
             c.pedido,

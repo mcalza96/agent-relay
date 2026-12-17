@@ -106,7 +106,12 @@ pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Re
         let mismo_arbol = arbol_verde
             .as_deref()
             .is_some_and(|t| arbol_de(git, p.project, &f).as_deref() == Some(t));
+        // A head already replaced on the forge never gets a gate: it could
+        // only end refused below, after a whole suite.
         if !mismo_arbol {
+            if let Some(e) = head_cambiado(m, p.head, n) {
+                return Err(e);
+            }
             match m.puerta(&f, &base, desde) {
                 Puerta::Verde => {
                     verde.get_or_insert_with(|| base.clone());
@@ -116,10 +121,8 @@ pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Re
                 Puerta::Tope(detalle) => return Ok(Fin::Tope(detalle)),
             }
         }
-        if m.head_actual().is_some_and(|h| h != p.head) {
-            return Err(format!(
-                "el head del PR #{n} cambió durante el gate; repite registrar-pr; no se mergeó"
-            ));
+        if let Some(e) = head_cambiado(m, p.head, n) {
+            return Err(e);
         }
         if let Some(detalle) = m.veto() {
             return Err(detalle);
@@ -144,6 +147,13 @@ pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Re
             Err(e) => return Err(e.to_string()),
         }
     }
+}
+
+/// The refusal when the forge head is no longer the row's head.
+fn head_cambiado(m: &dyn Mundo, head: &str, n: u64) -> Option<String> {
+    m.head_actual().filter(|h| h != head).map(|_| {
+        format!("el head del PR #{n} cambió durante el gate; repite registrar-pr; no se mergeó")
+    })
 }
 
 /// Whether `base` contains `verde` (main moved forward, never rewritten).
@@ -178,21 +188,37 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
         candados_ok: g.candados_ok.clone(),
         ..FullRequest::default()
     };
-    let primera = |d: &str| {
-        d.trim()
-            .lines()
-            .next()
-            .filter(|l| !l.is_empty())
-            .unwrap_or("rojo")
-            .to_string()
-    };
+    let primera = |d: &str| relay_core::texto::primera_linea(d, "rojo");
     let cli = relay_git::arbol::GitCli;
     match full(&req, &cli, g.tool).map(|r| r.outcome) {
         Ok(Outcome::Ok) => Puerta::Verde,
         Ok(Outcome::Timeout { detail }) => Puerta::Tope(primera(&detail)),
         Ok(Outcome::Red { failures, detail }) => {
-            let pedido =
-                relay_gate::heredado::pedido(g.project, g.gestion, g.tool, base, &failures);
+            // A red is inherited only from a base main already holds. A
+            // base that is the fusion of a row ahead (anticipated queue)
+            // has no verdict yet: its red is not main's, and pushing this F
+            // would carry that unverified fusion into main (12-16: #1886
+            // entered red as the base of #1887; main stayed red 6.5 h).
+            // The row waits for the one ahead instead of being judged red.
+            if !base_en_main(&cli, g.project, base) {
+                return Puerta::Tope(format!(
+                    "rojo sobre la fusión de adelante {base:.12} aún sin veredicto: \
+                     se reintenta tras ella ({})",
+                    primera(&detail)
+                ));
+            }
+            // GATE-DISCO-AISLADO: this chain runs from both the queue and
+            // `dev_worktree fusionar` (shared with tests), so the disk guard
+            // is the entry's (launcher/queue admission and the gate CLI);
+            // the inner base run takes the injectable default.
+            let pedido = relay_gate::heredado::pedido(
+                g.project,
+                g.gestion,
+                g.tool,
+                base,
+                &failures,
+                relay_gate::tree::Disco::default(),
+            );
             let en_base = pedido
                 .ok()
                 .and_then(|p| relay_gate::heredado::fallan_en_base(&p, &cli));
@@ -210,6 +236,16 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
         Ok(Outcome::NoResults { detail }) => Puerta::Rojo(primera(&detail)),
         Err(e) => Puerta::Rojo(primera(&e.to_string())),
     }
+}
+
+/// Whether `base` is already in main, fetched now: only such a base can
+/// lend its reds to a fusion. A git failure answers `false` (fail closed:
+/// no red passes as inherited).
+fn base_en_main(git: &impl Git, project: &Path, base: &str) -> bool {
+    traer_main(git, project)
+        .ok()
+        .and_then(|main| relay_git::ancestro(git, project, base, main.as_str()).ok())
+        .unwrap_or(false)
 }
 
 /// Who a merge gate runs for.

@@ -3,11 +3,12 @@
 //! taken before the checks, writes the receipt through the one writer, then
 //! sends the «PR listo» notice and tries the automatic merge.
 
-use crate::avanzar::texto;
 use crate::aviso_pr::{avisar, Aviso};
 use crate::lanzamiento::entrada;
 use crate::merge_auto::{merge_si_cumple, Auto, Resultado, Veredicto};
 use relay_avisos::envio::Entorno;
+use relay_core::json::texto_lleno;
+use relay_core::texto::corto;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
 use relay_request::recibo_escritor::{self, Cambio};
@@ -47,16 +48,12 @@ fn linea(v: &Value) -> Option<&str> {
     v.get("linea").and_then(Value::as_str)
 }
 
-fn corto(s: &str) -> &str {
-    s.get(..12).unwrap_or(s)
-}
-
 /// The ticket of a launch record: its `ticket` field, else the id prefix
 /// (`<ticket>--<pm>--<stamp>`).
 fn ticket_de(v: &Value) -> Option<String> {
-    texto(v, "ticket")
+    texto_lleno(v, "ticket")
         .map(str::to_string)
-        .or_else(|| texto(v, "id").map(|i| i.split("--").next().unwrap_or(i).to_string()))
+        .or_else(|| texto_lleno(v, "id").map(|i| i.split("--").next().unwrap_or(i).to_string()))
 }
 
 /// Requests `id` relaunched, transitively, through what the launcher
@@ -65,11 +62,11 @@ fn ticket_de(v: &Value) -> Option<String> {
 /// (those are the `previos` the relaunch superseded or kept). Fail-closed:
 /// a request with no such link has no ancestors.
 pub fn antecesores(root: &Path, id: &str) -> Vec<String> {
-    let registros = crate::proyeccion::recibos::leer_registro(root);
+    let registros = relay_log::launches_at(root);
     let mut orden: Vec<Value> = Vec::new();
     let mut posicion: BTreeMap<String, usize> = BTreeMap::new();
     for e in registros {
-        let Some(pid) = texto(&e, "id").map(str::to_string) else {
+        let Some(pid) = texto_lleno(&e, "id").map(str::to_string) else {
             continue;
         };
         if let std::collections::btree_map::Entry::Vacant(v) = posicion.entry(pid) {
@@ -82,8 +79,8 @@ pub fn antecesores(root: &Path, id: &str) -> Vec<String> {
     // never delivered lands as `Descartado` on its queue stage
     // (RETRY-DESDE-TRABAJANDO) and its pointer must still be followed.
     let mut por_sucesor: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (pid, doc) in crate::receipt_base::todos(root) {
-        if let Some(sucesor) = texto(&doc, "superseded_by") {
+    for (pid, doc) in relay_log::receipts_at(root) {
+        if let Some(sucesor) = texto_lleno(&doc, "superseded_by") {
             por_sucesor
                 .entry(sucesor.to_string())
                 .or_default()
@@ -112,7 +109,7 @@ pub fn antecesores(root: &Path, id: &str) -> Vec<String> {
             if ticket_de(previo).as_deref() != Some(ticket.as_str()) {
                 continue;
             }
-            if let Some(pid) = texto(previo, "id").map(str::to_string) {
+            if let Some(pid) = texto_lleno(previo, "id").map(str::to_string) {
                 if vistos.insert(pid.clone()) {
                     cola.push_back(pid);
                 }
@@ -123,7 +120,7 @@ pub fn antecesores(root: &Path, id: &str) -> Vec<String> {
     // Launch order first (only records the launcher wrote).
     let en_orden: Vec<String> = orden
         .iter()
-        .filter_map(|e| texto(e, "id").map(str::to_string))
+        .filter_map(|e| texto_lleno(e, "id").map(str::to_string))
         .filter(|pid| vistos.contains(pid))
         .collect();
     let mut fuera = en_orden.clone();

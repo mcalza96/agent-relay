@@ -51,11 +51,11 @@ impl<'a> EfectosMotor<'a> {
             filas: self
                 .memo
                 .filas
-                .get_or_init(|| crate::proyeccion::filas_status(self.gestion())),
+                .get_or_init(|| relay_core::status_table::board_rows(self.gestion())),
             recibos: self
                 .memo
                 .recibos
-                .get_or_init(|| crate::receipt_base::todos(self.raiz)),
+                .get_or_init(|| relay_log::receipts_at(self.raiz)),
             diffs: self
                 .memo
                 .diffs
@@ -100,6 +100,17 @@ impl Ejecutor for EfectosMotor<'_> {
             .and_then(|d| d.get("harness").and_then(Value::as_str).map(str::to_string))
             .unwrap_or_default();
         relay_harness::fabrica::detener_de_recibo(&harness, sesion, pedido)
+    }
+
+    fn retirar_worktree(&self, pedido: &str) -> Result<Option<String>, String> {
+        let puerto = crate::recursos::puerto_real(self.raiz);
+        let retiro = crate::recursos::retirar_de_transicion(
+            self.raiz,
+            pedido,
+            &relay_git::arbol::GitCli,
+            Some(&puerto),
+        );
+        Ok(retiro.aviso)
     }
 
     fn situacion_ticket(&self, ticket: &str) -> Situacion {
@@ -310,7 +321,7 @@ pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
         .collect();
     let mut seen = std::collections::BTreeSet::new();
     let mut rows = Vec::new();
-    for (_, ticket, celdas) in crate::proyeccion::filas_status(gestion) {
+    for (_, ticket, celdas) in relay_core::status_table::board_rows(gestion) {
         if !seen.insert(ticket.clone()) {
             continue;
         }
@@ -340,7 +351,7 @@ pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
 #[must_use]
 pub fn pm_del_ticket(raiz: &Path, ticket: &str) -> Option<String> {
     let gestion = raiz.parent().unwrap_or(raiz);
-    pm_de_filas(&crate::proyeccion::filas_status(gestion), ticket)
+    pm_de_filas(&relay_core::status_table::board_rows(gestion), ticket)
 }
 
 fn pm_de_filas(filas: &[(String, String, Vec<String>)], ticket: &str) -> Option<String> {

@@ -32,7 +32,7 @@ fn the_table_line_wins_over_the_frozen_file_and_legacy_files_still_answer() {
     let en_tabla = json!({"linea": "x", "pm": "PM-db", "project": "/p", "branch": "pm/x"});
     valor(relay_log::lineas::record_at(root, &en_tabla));
 
-    let base = relay_log::lineas::connection_for(root).expect("db");
+    let base = relay_log::connection_for(root).expect("db");
     let todas = relay_log::consultas::lineas_todas(Some(&base), root);
     let por_nombre = |n: &str| {
         todas

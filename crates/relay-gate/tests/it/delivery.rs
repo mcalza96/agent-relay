@@ -4,7 +4,7 @@
 
 use relay_gate::delivery::{
     from_tool, iso_utc, junit_warnings, log_stem, phases, profile, quick_phases, row, run_phases,
-    time_warnings, RowHead,
+    RowHead,
 };
 use relay_gate::junit::{Slow, Summary};
 use serde_json::json;
@@ -560,19 +560,6 @@ fn junit_warnings_name_empty_failing_flaky_and_slow() {
     assert!(warnings.contains(&"gate verde con 2 tests fallando en el JUnit".to_string()));
     assert!(warnings.contains(&"flaky: 1".to_string()));
     assert!(warnings.contains(&"1 tests sobre 10 s: t (12.0 s)".to_string()));
-}
-
-#[test]
-fn time_warning_needs_the_whole_window_over_the_cap() {
-    let history = BTreeMap::from([
-        ("slow".to_string(), vec![1.0, 20.0, 30.0, 40.0, 50.0]),
-        ("short".to_string(), vec![50.0; 4]),
-        ("fast".to_string(), vec![1.0; 5]),
-    ]);
-    assert_eq!(
-        time_warnings(&history, 5, 10.0),
-        vec!["slow: mediana 30 ms en 5 corridas sobre 10 ms"]
-    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Mailbox messages as events.
 //!
-//! Sends, acks, text annotations and archive moves are facts in the
+//! Sends, acks and text annotations are facts in the
 //! `eventos` table, keyed by mailbox in the `pedido` column. Like the
 //! `aviso`, `mandato` and `gate` facts, they never pass through the
 //! request state machine and never touch a projection: `registrar`
@@ -18,10 +18,9 @@
 //!   and still apply by id (first one wins, like before).
 //! - `mensaje.anotado`: a full replacement cell text (the `reemplazar` note
 //!   and the grouped-fact suffix); the last one wins.
-//! - `mensaje.archivado`: the archive month, keyed by the row generation
-//!   (`id` + `sent` stamp) like the ack; the row leaves the live view.
-//!   Archive facts recorded before the generation key carry no `sent`
-//!   and still apply by id (first one wins, like before).
+//! - `mensaje.archivado`: legacy, never written any more. Old rows still
+//!   fold as a read mark. Retention (`crate::retiro`) deletes old read
+//!   messages without writing any event.
 //!
 //! The `datos` JSON never carries `ticket`/`pr` keys, so the generated
 //! `ticket`/`pr` columns stay out of the way (`v_pr` needs a non-null `pr`,
@@ -40,8 +39,8 @@ pub const SENT: &str = "mensaje.enviado";
 pub const ACK: &str = "mensaje.ack";
 /// Event type of a cell-text replacement.
 pub const NOTED: &str = "mensaje.anotado";
-/// Event type of an archive move.
-pub const ARCHIVED: &str = "mensaje.archivado";
+/// Legacy event type of an archive move (read-only: folds as a read mark).
+const ARCHIVED: &str = "mensaje.archivado";
 
 /// `pedido` key scoping every fact of a mailbox.
 #[must_use]
@@ -73,8 +72,6 @@ pub struct Row {
     pub sent: String,
     /// First `ack`, if any.
     pub read: Option<ReadMark>,
-    /// Archive month (`YYYY-MM`), if archived.
-    pub archived_month: Option<String>,
 }
 
 fn field(data: &Value, name: &str) -> Result<String, Error> {
@@ -206,38 +203,6 @@ fn text_hash(text: &str) -> u64 {
     h
 }
 
-/// Records an archive move of the generation sent at `sent` to `month`;
-/// false when that generation was already archived (one archive fact per
-/// generation wins). The `sent` stamp tells generations apart like the ack
-/// key does: two rows may share an `id` (a pre-cut file reissued ids after
-/// archiving moved rows out of the live view), and archiving the live row
-/// must not collide with the old generation's fact.
-pub fn record_archived(
-    base: &Connection,
-    mailbox: &str,
-    id: &str,
-    sent: &str,
-    month: &str,
-    by: &str,
-    ts: &str,
-) -> Result<bool, Error> {
-    let data = serde_json::json!({
-        "buzon": mailbox,
-        "id": id,
-        "sent": sent,
-        "mes": month,
-    });
-    insert(
-        base,
-        mailbox,
-        ARCHIVED,
-        &data,
-        by,
-        ts,
-        &format!("{ARCHIVED}:{mailbox}:{id}:{sent}"),
-    )
-}
-
 /// Whether `mailbox` already holds any `mensaje.*` fact (the legacy-import
 /// guard: once seeded, the files are never parsed again).
 pub fn seeded(base: &Connection, mailbox: &str) -> Result<bool, Error> {
@@ -287,7 +252,6 @@ fn fold(base: &Connection, mailbox: &str) -> Result<Vec<Row>, Error> {
                     text: field(&fact.data, "text")?,
                     sent: field(&fact.data, "sent")?,
                     read: None,
-                    archived_month: None,
                 });
             }
             ACK => {
@@ -321,6 +285,8 @@ fn fold(base: &Connection, mailbox: &str) -> Result<Vec<Row>, Error> {
                     rows[i].text = text.clone();
                 }
             }
+            // Legacy fact: archiving is now just "read" (retention deletes
+            // old read rows), so an old archive move marks the row read.
             ARCHIVED => {
                 let id = field(&fact.data, "id")?;
                 let month = field(&fact.data, "mes")?;
@@ -330,7 +296,7 @@ fn fold(base: &Connection, mailbox: &str) -> Result<Vec<Row>, Error> {
                     .and_then(Value::as_str)
                     .map(str::to_string);
                 for &i in by_id.get(&id).map_or(&[][..], Vec::as_slice) {
-                    if rows[i].archived_month.is_some() {
+                    if rows[i].read.is_some() {
                         continue;
                     }
                     if let Some(ref s) = sent {
@@ -338,7 +304,10 @@ fn fold(base: &Connection, mailbox: &str) -> Result<Vec<Row>, Error> {
                             continue;
                         }
                     }
-                    rows[i].archived_month = Some(month.clone());
+                    rows[i].read = Some(ReadMark {
+                        when: month.clone(),
+                        by: "archivo".to_string(),
+                    });
                 }
             }
             _ => {}
@@ -348,25 +317,15 @@ fn fold(base: &Connection, mailbox: &str) -> Result<Vec<Row>, Error> {
     Ok(rows)
 }
 
-/// Live rows of `mailbox` (never archived), in numeric id order.
+/// Rows of `mailbox`, in numeric id order.
 pub fn live(base: &Connection, mailbox: &str) -> Result<Vec<Row>, Error> {
-    Ok(fold(base, mailbox)?
-        .into_iter()
-        .filter(|r| r.archived_month.is_none())
-        .collect())
-}
-
-/// Every row of `mailbox`, live and archived, in numeric id order.
-pub fn all(base: &Connection, mailbox: &str) -> Result<Vec<Row>, Error> {
     fold(base, mailbox)
 }
 
-/// Archived rows of `mailbox`, in numeric id order.
-pub fn archived(base: &Connection, mailbox: &str) -> Result<Vec<Row>, Error> {
-    Ok(fold(base, mailbox)?
-        .into_iter()
-        .filter(|r| r.archived_month.is_some())
-        .collect())
+/// Every row of `mailbox` (same as [`live`]: retention deletes, nothing is
+/// archived aside), in numeric id order.
+pub fn all(base: &Connection, mailbox: &str) -> Result<Vec<Row>, Error> {
+    fold(base, mailbox)
 }
 
 /// Mailboxes with at least one `mensaje.*` fact, ordered.
@@ -385,9 +344,9 @@ pub fn mailboxes(base: &Connection) -> Result<Vec<String>, Error> {
     Ok(out)
 }
 
-/// Highest numeric message id of `mailbox`, live or archived (0 when none).
-/// Only the sent facts carry ids that create rows, so acks, notes and
-/// archive moves are never read here.
+/// Highest numeric message id of `mailbox`, (0 when none).
+/// Only the sent facts carry ids that create rows, so acks and notes are
+/// never read here.
 pub fn max_id(base: &Connection, mailbox: &str) -> Result<i64, Error> {
     let sent = crate::consultas::json_rows(
         base,

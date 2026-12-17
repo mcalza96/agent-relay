@@ -34,14 +34,6 @@ pub fn registrar(base: &Connection, record: &Value, ts: &str) -> Result<(), Erro
     Ok(())
 }
 
-/// Opens the event database of `root` (a gestion or an inbox root) only
-/// when the file already exists; readers never create it.
-#[must_use]
-pub fn connection_for(root: &Path) -> Option<Connection> {
-    let inbox = relay_core::inbox::resolve_inbox(root);
-    crate::connect_if_present(&crate::ruta_db(&inbox))
-}
-
 /// Records one line in the database of `root` (creating it through the
 /// single schema owner when absent): the line writers' only door.
 pub fn record_at(root: &Path, record: &Value) -> Result<(), Error> {

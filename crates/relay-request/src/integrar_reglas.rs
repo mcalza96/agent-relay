@@ -2,6 +2,7 @@
 //! pure, except the lock wrapper and the `--candados-ok` receipt note. The CLI reads the launch
 //! record, the receipt and the line, and asks these in order.
 
+use relay_core::json::texto;
 use serde_json::Value;
 
 /// Keys a receipt must share with its launch record.
@@ -27,10 +28,6 @@ pub fn identidad_contradice(entry: &Value, data: &Value) -> bool {
     IDENTIDAD
         .iter()
         .any(|k| dato(data, k).is_some_and(|v| dato(entry, k).is_some_and(|e| v != e)))
-}
-
-fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
 /// The receipt matches its launch, is a pending delivery, is not held, and

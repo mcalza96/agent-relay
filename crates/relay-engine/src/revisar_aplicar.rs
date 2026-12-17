@@ -9,9 +9,9 @@
 
 use crate::avisos_real::buzon_de_rol;
 use crate::merge_auto::{merge_si_cumple, Auto, Resultado, Veredicto};
-use crate::proyeccion::recibos::leer_registro;
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::PedidoId;
+use relay_core::json::texto_opt;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
 use relay_request::recibo_escritor::{self, Cambio};
@@ -47,20 +47,18 @@ fn recibo(root: &Path, id: &str) -> Option<Value> {
     crate::receipt_base::show(root, id)
 }
 
-fn texto<'a>(v: &'a Value, clave: &str) -> Option<&'a str> {
-    v.get(clave).and_then(Value::as_str)
-}
-
 /// Records `Devuelto` through the single writer with the reviewer as actor:
 /// an invalid transition for the current state fails and nothing is
 /// written. Legacy receipts without a projection seed as history first
 /// (CONS-MAQUINA R2), exactly like the other live writers.
 fn registrar_devuelto(root: &Path, id: &str, por: &str, revision: &Value) -> Result<(), String> {
     let pid = PedidoId::nuevo(id).map_err(|e| e.to_string())?;
-    let fecha = texto(revision, "fecha").unwrap_or_default().to_string();
+    let fecha = texto_opt(revision, "fecha").unwrap_or_default().to_string();
     let evento = Evento::Devuelto {
         pedido: pid.clone(),
-        motivo: texto(revision, "motivo").unwrap_or_default().to_string(),
+        motivo: texto_opt(revision, "motivo")
+            .unwrap_or_default()
+            .to_string(),
         actor: Actor::nuevo(por).map_err(|e| e.to_string())?,
         en: Instante::nuevo(fecha.clone()).map_err(|e| e.to_string())?,
     };
@@ -83,13 +81,13 @@ fn registrar_devuelto(root: &Path, id: &str, por: &str, revision: &Value) -> Res
 }
 
 pub fn revisar(r: &Revision) -> Result<Hecho, String> {
-    let entry = leer_registro(r.root)
+    let entry = relay_log::launches_at(r.root)
         .into_iter()
-        .find(|e| texto(e, "id") == Some(r.id))
+        .find(|e| texto_opt(e, "id") == Some(r.id))
         .unwrap_or_else(|| json!({}));
     let datos = recibo(r.root, r.id);
     let actual = datos.clone().unwrap_or_else(|| json!({}));
-    let ticket = texto(&entry, "ticket").or_else(|| texto(&actual, "ticket"));
+    let ticket = texto_opt(&entry, "ticket").or_else(|| texto_opt(&actual, "ticket"));
     let po = buzon_de_rol(r.root, "po").unwrap_or_default();
     let es_pm = !r.por.is_empty() && (r.por == po || r.por.starts_with("PM-"));
     let respuesta = crate::revisar::review(
@@ -98,11 +96,11 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
         r.motivo,
         r.causa,
         r.por,
-        texto(&entry, "pm"),
+        texto_opt(&entry, "pm"),
         &po,
         es_pm,
         datos.is_some(),
-        texto(&actual, "commit"),
+        texto_opt(&actual, "commit"),
         ticket,
     )?;
     let mut revision = respuesta.revision;

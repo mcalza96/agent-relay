@@ -654,6 +654,13 @@
           ],
           "description": "`[suite-dev]`: full suite refused in dev sessions; absent changes nothing."
         },
+        "tests_arbol": {
+          "description": "Tests that read the whole tree (`crates/`) and judge any crate, as\nnextest selectors appended to `cargo nextest run --profile ci`\n(`-p <crate> --test <bin>`, optional `-E` filter). The delivery\nselection runs them always, whatever crates the diff touches, and\n`entregar` runs them in its quick phase before queueing a gate. Empty:\nnothing extra runs.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "tests_glob": {
           "type": [
             "string",

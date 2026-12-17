@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 
 use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
 
@@ -71,9 +71,7 @@ impl Tienda {
     fn abrir(&self) -> Option<&Connection> {
         self.conexion
             .get_or_init(|| {
-                let base =
-                    Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-                let _ = base.busy_timeout(std::time::Duration::from_secs(5));
+                let base = relay_harness::sesion::abrir_lectura(&self.db).ok()?;
                 Some(base)
             })
             .as_ref()
@@ -399,35 +397,6 @@ pub fn tope_job_ms(raiz: &Path) -> i64 {
         .unwrap_or(JOB_TOPE_MS)
 }
 
-/// Cells of a `| a | b |` row; `None` outside a table row.
-fn celdas(linea: &str) -> Option<Vec<String>> {
-    if !linea.trim().starts_with('|') {
-        return None;
-    }
-    let (mut cs, mut actual, mut esc) = (Vec::new(), String::new(), false);
-    for c in linea.trim().chars() {
-        if esc {
-            actual.push(c);
-            esc = false;
-        } else if c == '\\' {
-            esc = true;
-        } else if c == '|' {
-            cs.push(actual.trim().to_string());
-            actual = String::new();
-        } else {
-            actual.push(c);
-        }
-    }
-    cs.push(actual.trim().to_string());
-    if cs.first().is_some_and(String::is_empty) {
-        cs.remove(0);
-    }
-    if cs.last().is_some_and(String::is_empty) {
-        cs.pop();
-    }
-    (!cs.is_empty()).then_some(cs)
-}
-
 /// Whether the ticket's STATUS row reads `reported` (the cell wins).
 #[must_use]
 pub fn reportado(gestion: &Path, ticket: Option<&str>) -> bool {
@@ -454,7 +423,7 @@ pub fn reportado(gestion: &Path, ticket: Option<&str>) -> bool {
                 .unwrap_or_default()
                 .lines()
             {
-                let Some(mut cs) = celdas(linea) else {
+                let Some(mut cs) = relay_core::status_table::cells(linea) else {
                     continue;
                 };
                 if cs.len() < 2 || (cs[0] != t && !cs[0].starts_with(&format!("{t} "))) {

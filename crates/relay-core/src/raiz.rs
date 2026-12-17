@@ -8,7 +8,7 @@
 //! `bin/relay` in an installed skill). `RELAY_REPO` still pins it
 //! (only tests).
 
-use relay_core::entorno::exe_real;
+use crate::entorno::exe_real;
 use std::path::{Path, PathBuf};
 
 /// Root-not-found message, single-sourced for every caller of
@@ -21,7 +21,7 @@ pub const ROOT_NOT_FOUND: &str = "no se encontró la raíz de agent-relay \
 
 /// Dev-checkout marker only (not an installed skill): a binary built
 /// inside the tree must never be an update target.
-pub(crate) fn es_checkout_dev(dir: &Path) -> bool {
+pub fn es_checkout_dev(dir: &Path) -> bool {
     dir.join("crates").join("relay-cli").is_dir()
 }
 

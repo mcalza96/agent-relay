@@ -1,9 +1,10 @@
-//! One CLI harness for the claude and codex adapters (RUST-91C-CLAUDE-CODEX).
+//! One CLI harness for the claude, codex and grok adapters (RUST-91C-CLAUDE-CODEX).
 //!
-//! Ports the launch paths of `adapters/claude/{harness,wake}.py` and
-//! `adapters/codex/{harness,wake}.py`: a single [`CliHarness`] parametrized
-//! by binary and flags, with one instance per adapter ([`CliHarness::claude`]
-//! and [`CliHarness::codex`]). The hooks stay in JS; only argv shapes port.
+//! Ports the launch paths of `adapters/claude/{harness,wake}.py`,
+//! `adapters/codex/{harness,wake}.py` and the grok CLI shape of the ticket:
+//! a single [`CliHarness`] parametrized by binary and flags, with one
+//! instance per adapter ([`CliHarness::claude`], [`CliHarness::codex`] and
+//! [`CliHarness::grok`]). The hooks stay in JS; only argv shapes port.
 //!
 //! The two Python harnesses share nothing but their wake entry point, and
 //! the launch argv is where they differ (claude `--bg` with a guard hook vs
@@ -37,6 +38,8 @@ pub enum Sabor {
     Claude,
     /// `codex exec` with the sandbox bypass flags.
     Codex,
+    /// `grok -p` headless with the shared guard in grok's hooks directory.
+    Grok,
 }
 
 /// Default codex model (`MODELO_POR_DEFECTO`).
@@ -58,6 +61,14 @@ pub const SANDBOX_CODEX: &[&str] = &["--dangerously-bypass-approvals-and-sandbox
 /// Tools the claude guard hook watches (`_MATCHER`).
 pub const MATCHER_CLAUDE: &str = "Edit|Write|MultiEdit|Bash";
 
+/// Tools the grok guard hook watches: grok's matcher maps these Claude names
+/// to `run_terminal_command`, `read_file` and `search_replace`/`write`.
+pub const MATCHER_GROK: &str = "Bash|Read|Edit|Write";
+
+/// Permission mode of a grok dev: always-approve, so the `PreToolUse` hook is
+/// the only gate (deny rules and hooks still apply, 22-permissions-and-safety).
+pub const PERMISO_GROK: &str = "bypassPermissions";
+
 /// Resolves a short agent id to its full session id.
 pub type BuscarAgente = Box<dyn Fn(&str) -> Option<String>>;
 
@@ -68,6 +79,9 @@ pub struct CliHarness {
     hook_js: Option<PathBuf>,
     agente: Option<BuscarAgente>,
     sesiones: Ficticio,
+    /// grok's hooks directory; `None` resolves `$GROK_HOME/hooks` or
+    /// `~/.grok/hooks` at launch (tests point it at a temp dir).
+    hooks_grok: Option<PathBuf>,
 }
 
 impl CliHarness {
@@ -80,6 +94,7 @@ impl CliHarness {
             hook_js: Some(hook_js),
             agente: Some(agente),
             sesiones: Ficticio::nuevo(),
+            hooks_grok: None,
         }
     }
 
@@ -92,7 +107,29 @@ impl CliHarness {
             hook_js: None,
             agente: None,
             sesiones: Ficticio::nuevo(),
+            hooks_grok: None,
         }
+    }
+
+    /// The grok instance: headless `grok -p`; the launch installs the shared
+    /// guard as a file hook (see [`instalar_guard_grok`]).
+    pub fn grok(binario: &str, hook_js: PathBuf) -> Self {
+        Self {
+            sabor: Sabor::Grok,
+            binario: binario.to_string(),
+            hook_js: Some(hook_js),
+            agente: None,
+            sesiones: Ficticio::nuevo(),
+            hooks_grok: None,
+        }
+    }
+
+    /// Installs the grok guard file in `dir` instead of grok's own hooks
+    /// directory.
+    #[must_use]
+    pub fn con_hooks_grok(mut self, dir: PathBuf) -> Self {
+        self.hooks_grok = Some(dir);
+        self
     }
 
     /// Which CLI this instance drives.
@@ -143,12 +180,25 @@ impl CliHarness {
                 ]);
                 cmd
             }
+            Sabor::Grok => [
+                self.binario.clone(),
+                "-p".to_string(),
+                aviso.to_string(),
+                "--resume".to_string(),
+                sesion.to_string(),
+                "--output-format".to_string(),
+                "json".to_string(),
+            ]
+            .to_vec(),
         }
     }
 
     /// The `node` command running the adapter hook entry on stdin payload.
     fn hook(&self) -> String {
-        hook_claude(self.hook_js.as_deref().unwrap_or(Path::new("")))
+        match self.sabor {
+            Sabor::Grok => hook_grok(self.hook_js.as_deref().unwrap_or(Path::new(""))),
+            _ => hook_claude(self.hook_js.as_deref().unwrap_or(Path::new(""))),
+        }
     }
 }
 
@@ -159,6 +209,23 @@ pub fn hook_claude(hook_js: &Path) -> String {
     let js = format!(
         "// guard-puerto (reglas compartidas): enforceStatusSoloStatuspy sobre \
          eventoDesdeClaude / hookClaudeGuard (shell_guard.js)\n\
+         const g = await import({}); g.default.guard();",
+        json!(uri)
+    );
+    format!(
+        "node --input-type=module -e '{}'",
+        js.replace('\'', r"'\''")
+    )
+}
+
+/// The `node` command running the grok adapter hook entry on stdin payload
+/// (its `guard` reads grok's camelCase event and applies the shared rules).
+#[must_use]
+pub fn hook_grok(hook_js: &Path) -> String {
+    let uri = format!("file://{}", hook_js.display());
+    let js = format!(
+        "// guard-puerto (reglas compartidas): eventoDesdePayload sobre el \
+         payload de grok; aplicarReglasCompartidas en adapters/lib\n\
          const g = await import({}); g.default.guard();",
         json!(uri)
     );
@@ -250,6 +317,106 @@ pub fn comando_codex(binario: &str, modelo: Option<&str>) -> Vec<String> {
     cmd
 }
 
+/// A fresh UUID-shaped session id for `grok --session-id`: the CLI fixes the
+/// id of a new conversation, so the launcher knows it before reading stdout.
+/// Time, pid and a counter make it unique without a dependency; only the
+/// shape is a contract (the CLI owns the id afterwards).
+#[must_use]
+pub fn uuid_sesion() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CONTADOR: AtomicU64 = AtomicU64::new(0);
+    let mut x = relay_core::entorno::epoch_now_millis().unsigned_abs()
+        ^ (u64::from(std::process::id()) << 32)
+        ^ CONTADOR.fetch_add(1, Ordering::Relaxed);
+    // splitmix64: spreads the three sources over all 128 bits.
+    let mut siguiente = || {
+        x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = x;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    let (a, b) = (siguiente(), siguiente());
+    let hex: String = format!("{a:016x}{b:016x}").chars().take(32).collect();
+    format!(
+        "{}-{}-4{}-a{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[13..16],
+        &hex[17..20],
+        &hex[20..32]
+    )
+}
+
+/// File name of the guard hook inside grok's hooks directory.
+pub const ARCHIVO_GUARD_GROK: &str = "agent-relay.json";
+
+/// grok's hooks directory: `$GROK_HOME/hooks`, else `~/.grok/hooks`.
+#[must_use]
+pub fn dir_hooks_grok() -> Option<PathBuf> {
+    std::env::var_os("GROK_HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| relay_core::fs::home_dir().map(|h| h.join(".grok")))
+        .map(|h| h.join("hooks"))
+}
+
+/// Writes the `PreToolUse` guard into grok's hooks directory, only when its
+/// content changed. grok loads hooks from files alone: the `GROK_CONFIG`
+/// overlay drops them (GROK-ENSAYO, 2026-12-17). The file is global, so
+/// `hook.js` acts only inside a relay session and leaves the rest alone.
+pub fn instalar_guard_grok(dir: &Path, hook: &str) -> Result<(), String> {
+    let gancho = json!({"type": "command", "command": hook});
+    let ajustes = json!({
+        "hooks": {"PreToolUse": [{"matcher": MATCHER_GROK, "hooks": [gancho]}]},
+    });
+    let texto = format!("{ajustes}\n");
+    let ruta = dir.join(ARCHIVO_GUARD_GROK);
+    if std::fs::read_to_string(&ruta).is_ok_and(|v| v == texto) {
+        return Ok(());
+    }
+    let falla = |e: std::io::Error| format!("guard de grok en {}: {e}", ruta.display());
+    std::fs::create_dir_all(dir).map_err(falla)?;
+    let temporal = dir.join(format!(".{ARCHIVO_GUARD_GROK}.{}", std::process::id()));
+    std::fs::write(&temporal, texto).map_err(falla)?;
+    std::fs::rename(&temporal, &ruta).map_err(falla)
+}
+
+/// The argv (without the prompt) starting the grok dev: headless `-p`
+/// (the launcher appends the prompt), a fixed session id, JSON output, the
+/// always-approve permission mode, the project model and the worktree cwd.
+/// `AGENT_RELAY_BUZON` goes in front of the binary so grok and its hooks see
+/// the mailbox; the guard itself is a file hook ([`instalar_guard_grok`]).
+pub fn comando_grok(
+    binario: &str,
+    sesion: &str,
+    buzon: &str,
+    modelo: Option<&str>,
+    directorio: Option<&str>,
+) -> Vec<String> {
+    let mut cmd = [
+        "env".to_string(),
+        format!("AGENT_RELAY_BUZON={buzon}"),
+        binario.to_string(),
+        "--session-id".to_string(),
+        sesion.to_string(),
+        "--output-format".to_string(),
+        "json".to_string(),
+        "--permission-mode".to_string(),
+        PERMISO_GROK.to_string(),
+    ]
+    .to_vec();
+    if let Some(m) = modelo.filter(|m| !m.is_empty()) {
+        cmd.extend(["-m".to_string(), m.to_string()]);
+    }
+    if let Some(d) = directorio.filter(|d| !d.is_empty()) {
+        cmd.extend(["--cwd".to_string(), d.to_string()]);
+    }
+    // `-p` last: arrancar appends the prompt as the next argument.
+    cmd.push("-p".to_string());
+    cmd
+}
+
 impl Lanzar for CliHarness {
     fn comando(&self, a: &Arranque) -> Result<Vec<String>, String> {
         match self.sabor {
@@ -261,6 +428,21 @@ impl Lanzar for CliHarness {
                 &self.hook(),
             )),
             Sabor::Codex => Ok(comando_codex(&self.binario, a.modelo)),
+            Sabor::Grok => {
+                let dir = self
+                    .hooks_grok
+                    .clone()
+                    .or_else(dir_hooks_grok)
+                    .ok_or("sin HOME para el guard de grok")?;
+                instalar_guard_grok(&dir, &self.hook())?;
+                Ok(comando_grok(
+                    &self.binario,
+                    &uuid_sesion(),
+                    a.buzon,
+                    a.modelo,
+                    a.directorio,
+                ))
+            }
         }
     }
 
@@ -271,13 +453,16 @@ impl Lanzar for CliHarness {
                 .as_ref()
                 .and_then(|agente| sesion_claude(linea, agente)),
             Sabor::Codex => sesion_hilo(linea),
+            Sabor::Grok => sesion_json(linea),
         }
     }
 
-    /// Only codex names its quota in the output (`usage limit`); claude has
-    /// no quota probe in the Python harness, so it never reports one.
+    /// codex and grok name their quota in the output (`usage limit`; grok:
+    /// «You've hit your usage limit», GROK-ENSAYO); claude has no quota probe
+    /// in the Python harness, so it never reports one.
     fn cuota_agotada(&self, salida: &str) -> bool {
-        self.sabor == Sabor::Codex && salida.to_lowercase().contains("usage limit")
+        matches!(self.sabor, Sabor::Codex | Sabor::Grok)
+            && salida.to_lowercase().contains("usage limit")
     }
 }
 

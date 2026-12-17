@@ -9,29 +9,16 @@
 
 #![forbid(unsafe_code)]
 
+use relay_core::texto::corto;
 use std::path::Path;
 
-use relay_git::{Git, GitCli};
 use serde_json::{json, Value};
 
+use crate::lineas_sync::correr;
 use crate::lineas_sync::en_linea;
+use relay_core::json::texto;
 
 const MAIN: &str = "refs/remotes/origin/main";
-
-fn correr(dir: &Path, args: &[&str]) -> Result<String, String> {
-    GitCli
-        .correr(dir, args)
-        .map(|s| s.trim().to_string())
-        .map_err(|e| e.to_string())
-}
-
-fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
-
-fn corto(sha: &str) -> &str {
-    &sha[..12.min(sha.len())]
-}
 
 /// `_commit`: a hex SHA (7–40) resolved to its commit.
 fn commit(repo: &Path, valor: &str) -> Result<String, String> {

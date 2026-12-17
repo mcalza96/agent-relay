@@ -16,12 +16,9 @@ use serde_json::{json, Map, Value};
 use crate::lineas::{registro_activo, ruta, GitCliLinea};
 use crate::lineas_descarte::candado_lanzar;
 use crate::lineas_sync::gitdir;
+use relay_core::json::texto;
 
 const MARKER: &str = "scrum-dev.json";
-
-fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
 
 fn escribir(ruta: &Path, datos: &Value, bonito: bool) -> Result<(), String> {
     let mut cuerpo = if bonito {
@@ -41,16 +38,7 @@ fn escribir(ruta: &Path, datos: &Value, bonito: bool) -> Result<(), String> {
 /// Where a line's worktree lives: `<parent>/.scrum-worktrees/<repo>/linea-<name>`.
 #[must_use]
 pub fn directorio(project: &Path, nombre: &str) -> PathBuf {
-    let repo = project
-        .file_name()
-        .map(|n| n.to_os_string())
-        .unwrap_or_default();
-    project
-        .parent()
-        .unwrap_or(project)
-        .join(".scrum-worktrees")
-        .join(repo)
-        .join(format!("linea-{nombre}"))
+    relay_core::fs::worktrees_root(project).join(format!("linea-{nombre}"))
 }
 
 /// Opens line `nombre` for `pm` on `project` from `base` (`{linea, nueva: true}`),

@@ -1060,3 +1060,131 @@ fn poda_avisa_sesion_viva_al_pm() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// The transition's retire effect, end to end: a `Descartado` event queues
+/// the retire in the outbox and one drain pass runs it over the fixture.
+fn descartar_transicion(m: &Mundo) -> rusqlite::Connection {
+    let mut base = relay_log::esquema::conectar(&relay_log::ruta_db(&m.root)).expect("eventos.db");
+    let pid = relay_core::ids::PedidoId::nuevo(ID).expect("id");
+    let semilla = relay_core::estado::Pedido::nuevo(
+        pid.clone(),
+        relay_core::ids::Ticket::nuevo("TK-1").expect("ticket"),
+        m.rama.clone(),
+    );
+    let en = relay_core::evento::Instante::nuevo("2026-12-16T12:00:00Z").expect("instante");
+    let tx = base.transaction().expect("tx");
+    relay_log::sembrar(&tx, &semilla, en.as_str()).expect("sembrar");
+    tx.commit().expect("commit");
+    let evento = relay_core::evento::Evento::Descartado {
+        pedido: pid,
+        motivo: "poda-test".to_string(),
+        actor: relay_core::evento::Actor::nuevo("test").expect("actor"),
+        en,
+    };
+    relay_log::registrar(&mut base, &evento, "poda-test", None).expect("registrar");
+    base
+}
+
+fn drenar_efectos(m: &Mundo, base: &rusqlite::Connection) {
+    let efectos = relay_engine::efectos_motor::EfectosMotor::new(&m.root);
+    relay_avisos::drenar::entregar_avisos(base, &m.root, 1_800_000_000, &efectos)
+        .expect("entregar avisos");
+}
+
+// WORKTREE-AL-CERRAR: the discard transition itself retires a clean,
+// fully pushed worktree and its branch (no periodic sweep involved).
+#[test]
+fn la_transicion_descartado_retira_worktree_y_rama_limpios() -> Result<(), String> {
+    let m = Mundo::nuevo("", true)?;
+    let base = descartar_transicion(&m);
+    drenar_efectos(&m, &base);
+    assert!(!m.dir.exists(), "el worktree de un pedido limpio se retira");
+    assert!(!m.rama_existe(), "y su rama local");
+    Ok(())
+}
+
+// WORKTREE-AL-CERRAR: a commit outside every remote keeps the worktree and
+// leaves the PM a notice naming the path and the commit.
+#[test]
+fn la_transicion_descartado_conserva_y_avisa_con_commits_sin_remoto() -> Result<(), String> {
+    let m = Mundo::nuevo("", true)?;
+    std::fs::write(m.dir.join("pendiente.txt"), "sin push").map_err(|e| e.to_string())?;
+    correr(&m.dir, "git", &["add", "pendiente.txt"])?;
+    correr(&m.dir, "git", &["commit", "-q", "-m", "commit sin push"])?;
+    let sha = correr(
+        &m.dir,
+        "git",
+        &["rev-list", "--abbrev-commit", "HEAD", "--not", "--remotes"],
+    )?;
+    assert!(!sha.is_empty(), "el commit no está en remoto");
+    let base = descartar_transicion(&m);
+    drenar_efectos(&m, &base);
+    assert!(
+        m.dir.is_dir(),
+        "el worktree con commits sin remoto se conserva"
+    );
+    assert!(m.rama_existe(), "y también la rama");
+    let buzon = relay_notify::Mailbox::new(&m.root, "PM-a").map_err(|e| e.to_string())?;
+    let texto = buzon
+        .messages()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|msg| msg.text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        texto.contains(&m.dir.to_string_lossy().to_string()),
+        "el aviso nombra la ruta: {texto}"
+    );
+    assert!(texto.contains(&sha), "y el SHA {sha}: {texto}");
+    Ok(())
+}
+
+// WORKTREE-AL-CERRAR: the retire is idempotent: once the worktree and its
+// branch are gone, repeating it completes without a notice and recreates
+// nothing.
+#[test]
+fn la_transicion_descartado_retirar_es_idempotente() -> Result<(), String> {
+    let m = Mundo::nuevo("", true)?;
+    let base = descartar_transicion(&m);
+    drenar_efectos(&m, &base);
+    assert!(
+        !m.dir.exists() && !m.rama_existe(),
+        "el primer retiro completo"
+    );
+    let otra =
+        relay_engine::recursos::retirar_de_transicion(&m.root, ID, &relay_git::arbol::GitCli, None);
+    assert_eq!(otra.aviso, None, "repetir el retiro no avisa: {otra:?}");
+    assert!(
+        otra.linea.contains("ya retirado"),
+        "la segunda corrida lo reconoce: {}",
+        otra.linea
+    );
+    assert!(!m.dir.exists() && !m.rama_existe(), "y nada vuelve");
+    Ok(())
+}
+
+// WORKTREE-AL-CERRAR: only a clean tree is retired: uncommitted changes keep
+// the worktree and its branch, with the reason in the PM's notice.
+#[test]
+fn la_transicion_descartado_conserva_y_avisa_arbol_sucio() -> Result<(), String> {
+    let m = Mundo::nuevo("", true)?;
+    std::fs::write(m.dir.join("sin-commit.txt"), "wip").map_err(|e| e.to_string())?;
+    let base = descartar_transicion(&m);
+    drenar_efectos(&m, &base);
+    assert!(m.dir.is_dir(), "un árbol sucio conserva el worktree");
+    assert!(m.rama_existe(), "y también la rama");
+    let buzon = relay_notify::Mailbox::new(&m.root, "PM-a").map_err(|e| e.to_string())?;
+    let texto = buzon
+        .messages()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|msg| msg.text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        texto.contains("uncommitted changes"),
+        "el aviso dice por qué se conserva: {texto}"
+    );
+    Ok(())
+}

@@ -11,8 +11,6 @@ mod alarma;
 mod ancla;
 #[path = "cmd/archivar.rs"]
 mod archivar;
-#[path = "cmd/archivar_cola.rs"]
-mod archivar_cola;
 #[path = "cmd/archivar_piernas.rs"]
 mod archivar_piernas;
 #[path = "cmd/archivar_tableros.rs"]
@@ -52,10 +50,6 @@ mod dev_worktree_abrir;
 mod dev_worktree_aprobar;
 #[path = "cmd/dev_worktree_cerrar.rs"]
 mod dev_worktree_cerrar;
-#[path = "cmd/dev_worktree_cerrar_linea.rs"]
-mod dev_worktree_cerrar_linea;
-#[path = "cmd/dev_worktree_cerrar_pasos.rs"]
-mod dev_worktree_cerrar_pasos;
 #[path = "cmd/dev_worktree_descartar.rs"]
 mod dev_worktree_descartar;
 #[path = "cmd/dev_worktree_descartar_linea.rs"]
@@ -66,8 +60,6 @@ mod dev_worktree_entregar;
 mod dev_worktree_entregar_encolado;
 #[path = "cmd/dev_worktree_entregar_pasos.rs"]
 mod dev_worktree_entregar_pasos;
-#[path = "cmd/dev_worktree_fusionar.rs"]
-mod dev_worktree_fusionar;
 #[path = "cmd/dev_worktree_help.rs"]
 mod dev_worktree_help;
 #[path = "cmd/dev_worktree_integrar.rs"]
@@ -84,8 +76,6 @@ mod dev_worktree_preview;
 mod dev_worktree_registrar;
 #[path = "cmd/dev_worktree_retirar_ticket.rs"]
 mod dev_worktree_retirar_ticket;
-#[path = "cmd/dev_worktree_retiro.rs"]
-mod dev_worktree_retiro;
 #[path = "cmd/dev_worktree_retocar.rs"]
 mod dev_worktree_retocar;
 #[path = "cmd/dev_worktree_reubicar.rs"]
@@ -106,8 +96,6 @@ mod focus_escrituras;
 mod focus_revision;
 #[path = "cmd/fusionar_registro.rs"]
 mod fusionar_registro;
-#[path = "cmd/gate.rs"]
-mod gate;
 #[path = "cmd/gate_deliver.rs"]
 mod gate_deliver;
 #[path = "cmd/gate_ejecutar.rs"]
@@ -130,6 +118,8 @@ mod inbox_lanzar;
 mod inbox_relevada;
 #[path = "cmd/inbox_traza.rs"]
 mod inbox_traza;
+#[path = "cmd/init.rs"]
+mod init;
 #[path = "cmd/lanzables.rs"]
 mod lanzables;
 #[path = "cmd/lanzar.rs"]
@@ -175,9 +165,13 @@ mod pulso;
 mod pulso_vistas;
 #[path = "cmd/quien.rs"]
 mod quien;
-mod raiz;
+use relay_core::raiz;
 #[path = "cmd/recursos.rs"]
 mod recursos;
+#[path = "cmd/registrar.rs"]
+mod registrar;
+#[path = "cmd/rendimiento.rs"]
+mod rendimiento;
 #[path = "cmd/request.rs"]
 mod request;
 mod salida;
@@ -231,6 +225,8 @@ const EXENTOS_PUERTA: &[&str] = &[
     "fusionar-registro",
     "verificar",
     "quien",
+    "init",
+    "registrar",
 ];
 
 fn cli() -> Command {
@@ -470,6 +466,19 @@ fn cli() -> Command {
             ),
     );
     toplevel = toplevel.subcommand(
+        Command::new("rendimiento")
+            .about("read-only snapshot of time and resource use (native): <gestion> [--dias N] [--json]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    toplevel = toplevel.subcommand(
         Command::new("presupuesto")
             .about("tokens per dev intento and per PM per day (read-only): <gestion> [--dias N] [--json]")
             .disable_help_flag(true)
@@ -629,6 +638,8 @@ fn cli() -> Command {
         "generar",
         "fusionar-registro",
         "quien",
+        "init",
+        "registrar",
         "verificar",
     ] {
         let texto = match name {
@@ -657,6 +668,10 @@ fn cli() -> Command {
             "generar" => "generated tree (native): [proyecto]",
             "fusionar-registro" => "git merge driver (native): BASE OURS THEIRS [PATH]",
             "quien" => "session mailbox (native): [cwd] [--sesion SID]",
+            "init" => "create a management directory (native, idempotent): <gestion>",
+            "registrar" => {
+                "register this session (native): --rol <rol> [--harness H] [--sesion ID]"
+            }
             "verificar" => "session gate (native): [proyecto]",
             _ => "native",
         };
@@ -763,10 +778,6 @@ fn main() {
         }
         "gate" => {
             let args = remaining(&matches, subcommand);
-            // Python unittest runner as a gate phase.
-            if args.first().map(String::as_str) == Some("python-unittest") {
-                tiempos::salir(gate::python_unittest(&args[1..]));
-            }
             if args.first().map(String::as_str) == Some("deliver") {
                 tiempos::salir(gate_deliver::ejecutar(&args[1..], false));
             }
@@ -821,6 +832,10 @@ fn main() {
         "medir" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(medir::run(&args));
+        }
+        "rendimiento" => {
+            let args = remaining(&matches, subcommand);
+            tiempos::salir(rendimiento::run(&args));
         }
         "maquina" => tiempos::salir(maquina::run(&remaining(&matches, subcommand))),
         // MAPA-EXPLORACION: `mapa consulta|racha` is native and fail-open.
@@ -938,6 +953,12 @@ fn main() {
         }
         "fusionar-registro" => {
             tiempos::salir(fusionar_registro::run(&remaining(&matches, subcommand)));
+        }
+        "init" => {
+            tiempos::salir(init::run(&remaining(&matches, subcommand)));
+        }
+        "registrar" => {
+            tiempos::salir(registrar::run(&remaining(&matches, subcommand)));
         }
         "quien" => {
             tiempos::salir(quien::run(&remaining(&matches, subcommand)));

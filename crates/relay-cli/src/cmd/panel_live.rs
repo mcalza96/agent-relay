@@ -21,6 +21,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use relay_core::carga::{self, round1};
 use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
 use relay_observe::metricas::despliegue::session_registry;
 use relay_observe::panel::summary::{ahora_vivo, foto_maquina};
@@ -76,7 +77,7 @@ const GATE_KEEP: &[&str] = &[
 /// pruning (PANEL-LIVIANO: re-reading the window every refresh was the
 /// panel's top CPU cost).
 fn gate_events(gestion: &Path, floor: f64, cache: &mut GateCache) -> (Vec<Value>, Value) {
-    let absent = relay_log::gate::connection_for(gestion).is_none();
+    let absent = relay_log::connection_for(gestion).is_none();
     // The window and the dropped per-test list are applied in SQL: the
     // `YYYY-MM-DDTHH:MM:SS` prefix of the floor sorts before any stamp of
     // that second, so no row at the floor is lost.
@@ -317,7 +318,7 @@ fn read_state(gestion: &Path, store: &Option<Opencode>) -> State {
                 .count() as u64
         })
         .unwrap_or(0);
-    let waiting_prs = relay_request::recibos::leer_recibos(&inbox)
+    let waiting_prs = relay_log::receipts_at(&inbox)
         .values()
         .filter(|d| {
             d.get("pr").is_some_and(Value::is_u64)
@@ -683,116 +684,6 @@ fn factor(native: &Value) -> u64 {
 
 // ---------------------------------------------------------------- machine
 
-fn run_text(cmd: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(cmd)
-        .args(args)
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).to_string())
-}
-
-fn load_avg() -> Option<(f64, f64, f64)> {
-    let text = std::fs::read_to_string("/proc/loadavg")
-        .ok()
-        .or_else(|| run_text("sysctl", &["-n", "vm.loadavg"]))?;
-    let nums: Vec<f64> = text
-        .split_whitespace()
-        .filter_map(|t| t.trim_matches(|c| c == '{' || c == '}').parse().ok())
-        .collect();
-    (nums.len() >= 3).then(|| (nums[0], nums[1], nums[2]))
-}
-
-fn memory() -> Map<String, Value> {
-    let mut m = Map::new();
-    let mb = 1024.0 * 1024.0;
-    if let Ok(text) = std::fs::read_to_string("/proc/meminfo") {
-        let get = |k: &str| {
-            text.lines()
-                .find(|l| l.starts_with(k))
-                .and_then(|l| l.split_whitespace().nth(1))
-                .and_then(|v| v.parse::<f64>().ok())
-        };
-        if let (Some(t), Some(f)) = (get("MemTotal:"), get("MemFree:")) {
-            m.insert("mem_total_mb".into(), json!(round1(t / 1024.0)));
-            m.insert("mem_libre_mb".into(), json!(round1(f / 1024.0)));
-            m.insert(
-                "mem_recuperable_mb".into(),
-                json!(round1(get("Inactive:").unwrap_or(0.0) / 1024.0)),
-            );
-        }
-        return m;
-    }
-    let total =
-        run_text("sysctl", &["-n", "hw.memsize"]).and_then(|t| t.trim().parse::<f64>().ok());
-    let vm = run_text("vm_stat", &[]).unwrap_or_default();
-    let page = vm
-        .split("page size of ")
-        .nth(1)
-        .and_then(|r| r.split_whitespace().next())
-        .and_then(|n| n.parse::<f64>().ok());
-    let pages = |k: &str| {
-        vm.lines()
-            .find(|l| l.starts_with(&format!("Pages {k}:")))
-            .and_then(|l| l.split(':').nth(1))
-            .and_then(|v| v.trim().trim_end_matches('.').parse::<f64>().ok())
-            .unwrap_or(0.0)
-    };
-    if let (Some(total), Some(page)) = (total, page) {
-        m.insert("mem_total_mb".into(), json!(round1(total / mb)));
-        m.insert(
-            "mem_libre_mb".into(),
-            json!(round1(pages("free") * page / mb)),
-        );
-        m.insert(
-            "mem_recuperable_mb".into(),
-            json!(round1(
-                (pages("inactive") + pages("occupied by compressor")) * page / mb
-            )),
-        );
-    }
-    m
-}
-
-fn top() -> Value {
-    let Some(tabla) = relay_core::proceso::listar() else {
-        return Value::Null;
-    };
-    let mut rows: Vec<(f64, Value)> = tabla
-        .iter()
-        .map(|p| {
-            let cpu = f64::from(p.cpu_percent);
-            let name = if p.name.is_empty() {
-                p.exe
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            } else {
-                Path::new(&p.name)
-                    .file_name()
-                    .map_or_else(|| p.name.clone(), |n| n.to_string_lossy().into_owned())
-            };
-            (
-                cpu,
-                json!({
-                    "pid": i64::from(p.pid),
-                    "cpu": round1(cpu),
-                    "rss_mb": round1(p.rss_bytes as f64 / 1024.0 / 1024.0),
-                    "nombre": name,
-                }),
-            )
-        })
-        .collect();
-    rows.sort_by(|a, b| b.0.total_cmp(&a.0));
-    Value::Array(rows.into_iter().take(TOP_ROWS).map(|(_, v)| v).collect())
-}
-
-fn round1(x: f64) -> f64 {
-    (x * 10.0).round() / 10.0
-}
-
 /// The machine now, measured by whoever shows it (`carga.maquina`).
 struct Machine {
     top: Option<(Instant, Value)>,
@@ -805,7 +696,7 @@ impl Machine {
             .as_ref()
             .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(TOP_EVERY_S));
         if stale {
-            self.top = Some((Instant::now(), top()));
+            self.top = Some((Instant::now(), carga::top(TOP_ROWS)));
         }
         let mut row = Map::new();
         row.insert("cubierto".into(), json!(true));
@@ -814,16 +705,7 @@ impl Machine {
             "top".into(),
             self.top.as_ref().map_or(Value::Null, |(_, v)| v.clone()),
         );
-        if let Some((a, b, c)) = load_avg() {
-            row.insert("carga_1m".into(), json!(a));
-            row.insert("carga_5m".into(), json!(b));
-            row.insert("carga_15m".into(), json!(c));
-            let n = std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(0);
-            row.insert("ncpu".into(), json!(n));
-        }
-        row.extend(memory());
+        row.extend(carga::medir());
         Value::Object(row)
     }
 }

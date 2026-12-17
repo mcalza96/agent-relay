@@ -206,6 +206,10 @@ fn every_manifest_matches_its_python_adapter() {
                     Box::new(|_| None),
                 )),
                 "codex" => Some(CliHarness::codex(&a.ejecutables[0])),
+                "grok" => Some(CliHarness::grok(
+                    &a.ejecutables[0],
+                    Path::new("/fake/grok-hook.js").to_path_buf(),
+                )),
                 // Migrated (PY-CUT-OPENCODE): no `CliHarness` carries the
                 // opencode launch; the manifest is the source the store
                 // harness and the service resolve. The lock keeps it naming

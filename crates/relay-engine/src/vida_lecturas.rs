@@ -195,7 +195,7 @@ pub fn estado_pedido(
     };
     let gate_vivo = || en_gate(&gestion, pid, ticket);
     let lanzado = || {
-        super::lanzador::cuota::registros(root)
+        relay_log::launches_at(root)
             .iter()
             .any(|e| e.get("id").and_then(Value::as_str) == pid)
     };

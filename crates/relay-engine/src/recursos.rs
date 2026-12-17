@@ -469,35 +469,79 @@ pub fn proceso_usa_cargo_target_dir(dir: &Path) -> bool {
         .any(|valor| mismo_directorio(dir, valor.trim_end_matches(';')))
 }
 
-fn signal(pid: u32, kill: bool) {
-    let Ok(pid) = i32::try_from(pid) else {
-        return;
-    };
-    if kill {
-        relay_core::proceso::senal_dura(pid);
-    } else {
-        relay_core::proceso::senal_suave(pid);
+/// Lists `(pid, cwd)` rows and signals processes: the seam the process
+/// cleanup runs on, so tests drive it without touching real processes.
+pub trait ProcessTable {
+    fn list(&self) -> Option<Vec<(u32, PathBuf)>>;
+    fn signal(&self, pid: u32, kill: bool) -> bool;
+}
+
+/// Production table: one `sysinfo` snapshot through the process owner;
+/// this process and its ancestors never show up in the listing.
+pub struct SystemProcesses;
+
+impl ProcessTable for SystemProcesses {
+    fn list(&self) -> Option<Vec<(u32, PathBuf)>> {
+        let tabla = relay_core::proceso::listar()?;
+        let chain = own_chain(&tabla);
+        Some(
+            tabla
+                .into_iter()
+                .filter(|p| !chain.contains(&p.pid) && !p.cwd.as_os_str().is_empty())
+                .map(|p| (p.pid, p.cwd))
+                .collect(),
+        )
+    }
+    fn signal(&self, pid: u32, kill: bool) -> bool {
+        let Ok(pid) = i32::try_from(pid) else {
+            return false;
+        };
+        if kill {
+            relay_core::proceso::senal_dura(pid)
+        } else {
+            relay_core::proceso::senal_suave(pid);
+            true
+        }
     }
 }
 
-/// Ends processes with their cwd under `dir` (SIGTERM, short grace, then
-/// SIGKILL survivors) and returns the signalled pids. Best-effort: listing
-/// or signalling failures never fail the caller.
-pub fn terminate_under(dir: &Path) -> Vec<u32> {
-    let mut pids = live_pids_under(dir);
-    if pids.is_empty() {
+/// Ends processes with their cwd under `dir`: SIGTERM, `grace`, then
+/// SIGKILL to the survivors, which it returns. Best-effort: listing or
+/// signalling failures never fail the caller (a failed signal is a
+/// warning on stderr).
+pub fn terminate_inside(dir: &Path, ps: &dyn ProcessTable, grace: Duration) -> Vec<u32> {
+    let top = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let inside = || {
+        ps.list().map(|rows| {
+            let mut pids: Vec<u32> = rows
+                .into_iter()
+                .filter(|(_, cwd)| cwd.starts_with(&top))
+                .map(|(pid, _)| pid)
+                .collect();
+            pids.sort_unstable();
+            pids.dedup();
+            pids
+        })
+    };
+    let send = |pid, kill| {
+        if !ps.signal(pid, kill) {
+            eprintln!("warning: signal to {pid} failed");
+        }
+    };
+    let Some(mut pids) = inside().filter(|p| !p.is_empty()) else {
         return Vec::new();
-    }
-    for pid in &pids {
-        signal(*pid, false);
-    }
-    std::thread::sleep(Duration::from_millis(250));
-    let alive = live_pids_under(dir);
+    };
+    pids.iter().for_each(|&p| send(p, false));
+    std::thread::sleep(grace);
+    let alive = inside().unwrap_or_default();
     pids.retain(|p| alive.contains(p));
-    for pid in &pids {
-        signal(*pid, true);
-    }
+    pids.iter().for_each(|&p| send(p, true));
     pids
+}
+
+/// [`terminate_inside`] over the real process table with a short grace.
+pub fn terminate_under(dir: &Path) -> Vec<u32> {
+    terminate_inside(dir, &SystemProcesses, Duration::from_millis(250))
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -898,6 +942,157 @@ pub fn on_terminal(
     json!({"freed": freed, "kept": Value::Null})
 }
 
+/// What the transition's retire effect did: one line for `motor.log` and,
+/// when the worktree was kept, the notice for its PM.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Retiro {
+    /// Line for the motor log (never empty).
+    pub linea: String,
+    /// Notice for the PM when nothing was removed.
+    pub aviso: Option<String>,
+}
+
+/// Commits reachable from `tip` but from no remote ref, abbreviated; empty
+/// when the tip already reached some remote. A git failure names the tip
+/// itself: fail closed, the retire never reads as safe.
+fn commits_fuera_de_remoto(git: &dyn Git, project: &Path, tip: &str) -> Vec<String> {
+    if tip.is_empty() {
+        return Vec::new();
+    }
+    match git.correr(
+        project,
+        &["rev-list", "--abbrev-commit", tip, "--not", "--remotes"],
+    ) {
+        Ok(salida) => salida
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect(),
+        Err(_) => vec![tip.to_string()],
+    }
+}
+
+/// The retire effect of a terminal transition (WORKTREE-AL-CERRAR): the
+/// request's worktree, its `target` and its local branch go only when the
+/// tree is clean and its tip reached some remote. Otherwise nothing is
+/// removed: the notice names the path and the commits outside every remote,
+/// so the PM can push or discard them. Idempotent: a missing worktree and
+/// branch complete the retire.
+pub fn retirar_de_transicion(
+    root: &Path,
+    id: &str,
+    git: &dyn Git,
+    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+) -> Retiro {
+    let Some((entry, receipt)) = entry_and_receipt(root, id, git) else {
+        return Retiro {
+            linea: format!("retirar {id}: sin lanzamiento"),
+            aviso: None,
+        };
+    };
+    let project = PathBuf::from(text(&entry, "project"));
+    let dir = PathBuf::from(text(&entry, "directory"));
+    let branch = text(&entry, "branch").to_string();
+    let referencia = format!("refs/heads/{branch}");
+    let rama_existe = !branch.is_empty()
+        && git
+            .correr(&project, &["rev-parse", "--verify", &referencia])
+            .is_ok();
+    if !dir.is_dir() && !rama_existe {
+        return Retiro {
+            linea: format!("retirar {id}: ya retirado"),
+            aviso: None,
+        };
+    }
+    let ticket = {
+        let t = text(&receipt, "ticket");
+        if t.is_empty() {
+            id.to_string()
+        } else {
+            t.to_string()
+        }
+    };
+    let conserva = |motivo: &str, commits: &[String]| Retiro {
+        linea: format!("retirar {id}: conservado ({motivo})"),
+        aviso: Some(format!(
+            "[aviso] {ticket}: el worktree de {id} se conserva: {motivo} ({}).{} Haz push o \
+             descarta; al reintentar se retira.",
+            dir.display(),
+            if commits.is_empty() {
+                String::new()
+            } else {
+                format!(" Commits fuera de remoto: {}.", commits.join(" "))
+            }
+        )),
+    };
+    match crate::reacciones::viveza(
+        entry.get("session"),
+        entry.get("harness").and_then(Value::as_str),
+        puerto,
+        pid_vivo_real,
+    ) {
+        crate::reacciones::Viveza::Viva => return conserva(SESION_EN_CURSO, &[]),
+        crate::reacciones::Viveza::NoConsultable => return conserva(HARNESS_NO_CONSULTABLE, &[]),
+        crate::reacciones::Viveza::Muerta => {}
+    }
+    let tip = if rama_existe {
+        git.correr(&project, &["rev-parse", &referencia])
+            .map(|t| t.trim().to_string())
+            .unwrap_or_default()
+    } else {
+        git.correr(&dir, &["rev-parse", "HEAD"])
+            .map(|t| t.trim().to_string())
+            .unwrap_or_default()
+    };
+    let fuera = commits_fuera_de_remoto(git, &project, &tip);
+    // Uncommitted changes keep the worktree: a git failure reads as dirty.
+    // Any commit outside the remotes rides along in the notice.
+    if dir.is_dir() && crate::delivery::dirty(git, &dir).is_err() {
+        return conserva("uncommitted changes in the worktree", &fuera);
+    }
+    if !fuera.is_empty() {
+        return conserva("commits fuera de algún remoto", &fuera);
+    }
+    let mut hecho: Vec<&str> = Vec::new();
+    if dir.is_dir() {
+        terminate_under(&dir);
+        let _ = on_pr_registered(&project, &dir);
+        let _ = liberar_target(&dir);
+        if relay_git::worktree::remove(git, &project, &dir).is_err() {
+            return conserva("worktree remove refused", &[]);
+        }
+        hecho.push("worktree");
+    }
+    if rama_existe {
+        let porcelain = git
+            .correr(&project, &["worktree", "list", "--porcelain"])
+            .unwrap_or_default();
+        if let Some(otro) = relay_request::retiro::guardia_porcelana(
+            &porcelain,
+            &referencia,
+            Some(&dir.to_string_lossy()),
+        ) {
+            return Retiro {
+                linea: format!("retirar {id}: rama conservada (sigue en checkout en {otro})"),
+                aviso: Some(format!(
+                    "[aviso] {ticket}: la rama {referencia} de {id} se conserva: sigue en \
+                     checkout en {otro}."
+                )),
+            };
+        }
+        if delete_branch_ref(git, &project, &branch, &tip) {
+            hecho.push("branch");
+        } else {
+            return conserva("git rechazo el borrado de la rama", &[]);
+        }
+    }
+    Retiro {
+        linea: format!("retirar {id}: retirado ({})", hecho.join(", ")),
+        aviso: None,
+    }
+}
+
 /// The `superseded` name callers already use (`entregar`, the launcher
 /// supersede): the same terminal effect, now for every final state.
 pub fn on_superseded(
@@ -1154,7 +1349,7 @@ pub fn reconcile_terminal_con_tope(
     ahora: f64,
     tope: usize,
 ) -> PruneOutcome {
-    let Ok(recibos) = receipts_by_id_legible(root) else {
+    let Ok(recibos) = relay_log::receipts_at_strict(root) else {
         return PruneOutcome::default();
     };
     let mut salida = PruneOutcome::default();
@@ -1235,7 +1430,7 @@ fn ids_con_entrada_final(
             out.insert(id.clone());
         }
     }
-    for registro in crate::proyeccion::recibos::leer_registro(root) {
+    for registro in relay_log::launches_at(root) {
         if registro
             .get("status")
             .and_then(Value::as_str)
@@ -1377,16 +1572,11 @@ pub fn sweep_orphans_con_tope(
     ahora: f64,
     tope: usize,
 ) -> PruneOutcome {
-    let nombre = project
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let padre = project.parent().unwrap_or(project);
-    let raiz = padre.join(".scrum-worktrees").join(nombre);
+    let raiz = relay_core::fs::worktrees_root(project);
     let Ok(rd) = std::fs::read_dir(&raiz) else {
         return PruneOutcome::default();
     };
-    let Ok(receipts) = receipts_by_id_legible(root) else {
+    let Ok(receipts) = relay_log::receipts_at_strict(root) else {
         return PruneOutcome::default();
     };
     let mut dirs: Vec<PathBuf> = rd
@@ -1804,7 +1994,7 @@ fn live_ids_of(projects: &[(PathBuf, PathBuf)]) -> Option<std::collections::Hash
     let mut live_ids = std::collections::HashSet::new();
     for (_, gestion) in projects {
         let root = relay_config::raiz_inbox(Path::new(gestion));
-        let Ok(receipts) = receipts_by_id_legible(&root) else {
+        let Ok(receipts) = relay_log::receipts_at_strict(&root) else {
             return None;
         };
         for (id, receipt) in &receipts {
@@ -1882,19 +2072,6 @@ pub fn relieve_disk(
         ));
     }
     lines
-}
-
-/// Receipts by request id for the sweep.
-#[must_use]
-pub fn receipts_by_id(root: &Path) -> BTreeMap<String, Value> {
-    crate::receipt_base::todos(root)
-}
-
-/// Receipts by request id, failing when they cannot be read: the sweep
-/// and the terminal reconcile act on absence, so an unreadable event
-/// base must stop them instead of answering an empty map.
-pub fn receipts_by_id_legible(root: &Path) -> Result<BTreeMap<String, Value>, String> {
-    crate::receipt_base::todos_legible(root)
 }
 
 /// Status of one request receipt, if it has one.

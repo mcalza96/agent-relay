@@ -5,19 +5,21 @@
 
 use crate::atribucion::{clave, rojos_en, Pedido};
 use crate::delivery::{full, FullRequest};
-use crate::tree::State;
+use crate::tree::{Disco, State};
 use relay_git::arbol::Git;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// The attribution contract of `project` for tests run on `base`.
+/// The attribution contract of `project` for tests run on `base`, with the
+/// disk measurement of the runs it makes.
 pub fn pedido(
     project: &Path,
     gestion: &Path,
     tool: &Path,
     base: &str,
     tests: &[String],
+    disco: Disco,
 ) -> Result<Pedido, String> {
     let c = relay_config::proyecto::leer(project).map_err(|e| e.to_string())?;
     Ok(Pedido {
@@ -31,6 +33,7 @@ pub fn pedido(
         junit: c.junit.clone(),
         state: State::from_config(c.estado.as_ref()).map_err(|e| e.to_string())?,
         timeout_s: c.topes.gate_tope_s,
+        disco,
     })
 }
 
@@ -87,6 +90,7 @@ pub fn fallan_en_base(p: &Pedido, git: &dyn Git) -> Option<BTreeSet<String>> {
         // The base run judges main's own tree; no merge seal applies.
         candados_ok: None,
         seleccion_desde: None,
+        disco: p.disco,
     };
     let _ = full(&req, git, &p.tool);
     fallos_del_libro(&p.gestion, arbol.trim())

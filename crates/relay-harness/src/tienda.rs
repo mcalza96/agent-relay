@@ -16,8 +16,6 @@
 
 #![forbid(unsafe_code)]
 
-use rusqlite::{Connection, OpenFlags};
-
 use crate::sesion::{Estado, ObservarSesion, Opencode};
 
 /// The only harness this store belongs to: `session_v2` is opencode's own
@@ -49,8 +47,7 @@ pub struct Viva {
 /// rows without id never occur (the column is the primary key).
 #[must_use]
 pub fn vivas(tienda: &Opencode) -> Vec<Viva> {
-    let Ok(db) = Connection::open_with_flags(tienda.ruta(), OpenFlags::SQLITE_OPEN_READ_ONLY)
-    else {
+    let Ok(db) = crate::sesion::abrir_lectura(tienda.ruta()) else {
         return Vec::new();
     };
     let Ok(mut q) =

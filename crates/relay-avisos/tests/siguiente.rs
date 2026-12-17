@@ -382,6 +382,36 @@ fn recibo_entregado(inbox: &Path, pedido: &str, ticket: &str, head: &str, n: usi
     }
 }
 
+/// One launched attempt with no delivery event yet: pending then launched.
+/// The delivery lane enqueues the gate without writing a receipt, so this is
+/// what the store shows while the gate holds the delivery
+/// (ALARMA-TABLERO-VE-GATE).
+fn recibo_lanzado(inbox: &Path, pedido: &str, ticket: &str, n: usize) {
+    const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let id = relay_core::ids::PedidoId::nuevo(pedido).expect("pedido id");
+    let cuerpo = |status: &str| {
+        serde_json::json!({
+            "ticket": ticket, "branch": format!("dev/{pedido}"),
+            "base": BASE, "intento": "I-1", "session": "ses-1",
+            "status": status, "commit": BASE, "por": "test",
+            "_ruta": inbox.join(".lanzar").join(format!("{pedido}.delivery")).to_string_lossy(),
+        })
+    };
+    for (i, status) in ["pending", "lanzado"].into_iter().enumerate() {
+        relay_log::registrar_recibo(
+            &mut base,
+            inbox,
+            &id,
+            &cuerpo(status),
+            "2026-12-12T00:00:00Z",
+            "test",
+            &format!("l-{n}-{i}"),
+        )
+        .expect("receipt write");
+    }
+}
+
 /// Gate queue rows under the inbox, as the drain pass reads them.
 fn cola_gate(inbox: &Path, filas: &[serde_json::Value]) {
     let dir = inbox.join(".sesiones");
@@ -455,6 +485,91 @@ fn gate_encolado_quiets_the_ticket() {
         "escalated a ticket waiting in the gate"
     );
     assert_eq!(reporte.escalados, 0, "{reporte:?}");
+}
+
+#[test]
+fn gate_live_row_quiets_a_ticket_without_an_entregado_event() {
+    for estado in ["encolado", "corriendo"] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let inbox = tmp.path();
+        // Launched and delivered to the gate, but the delivery lane wrote no
+        // receipt: the store shows only the launch (ALARMA-TABLERO-VE-GATE).
+        recibo_lanzado(inbox, "T--PM-x--1", "T", 0);
+        abrir_ticket_t(inbox);
+        cola_gate(
+            inbox,
+            &[fila_gate("G-4063", estado, "T", "T--PM-x--1", HEAD)],
+        );
+        let t0 = epoch_of(CUANDO).expect("epoch");
+
+        pasa_t(inbox, t0 + PLAZO_SECS);
+        pasa_t(inbox, t0 + 3 * PLAZO_SECS);
+        let e = abierto_t(inbox);
+        let quieto = epoch_of(e.quieto_desde()).expect("epoch");
+
+        let reporte = pasa_t(inbox, quieto + 4 * PLAZO_SECS + 60);
+        assert!(
+            textos(inbox, "PM-x").is_empty(),
+            "reminded a ticket whose delivery waits in the gate ({estado})"
+        );
+        assert!(
+            textos(inbox, "claude").is_empty(),
+            "escalated a ticket whose delivery waits in the gate ({estado})"
+        );
+        assert_eq!(reporte.escalados, 0, "{reporte:?} ({estado})");
+    }
+}
+
+#[test]
+fn ticket_without_a_gate_row_still_escalates() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    recibo_lanzado(inbox, "T--PM-x--1", "T", 0);
+    abrir_ticket_t(inbox);
+    let t0 = epoch_of(CUANDO).expect("epoch");
+
+    let reporte = pasa_t(inbox, t0 + 4 * PLAZO_SECS + 60);
+    let pm = textos(inbox, "PM-x");
+    let tecnica = textos(inbox, "claude");
+    assert!(
+        pm.iter().any(|t| t.contains("sigue sin integrarse")),
+        "a launched ticket with no gate must still remind: {pm:?}"
+    );
+    assert!(
+        tecnica.iter().any(|t| t.contains("no mueve el ticket T")),
+        "a launched ticket with no gate must still escalate: {tecnica:?}"
+    );
+    assert!(reporte.escalados > 0, "{reporte:?}");
+}
+
+#[test]
+fn gate_verdict_after_launch_restarts_the_clock_without_an_entregado_event() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    recibo_lanzado(inbox, "T--PM-x--1", "T", 0);
+    abrir_ticket_t(inbox);
+    cola_gate(
+        inbox,
+        &[fila_gate("G-4063", "corriendo", "T", "T--PM-x--1", HEAD)],
+    );
+    let t0 = epoch_of(CUANDO).expect("epoch");
+
+    pasa_t(inbox, t0 + PLAZO_SECS);
+    let e = abierto_t(inbox);
+    let quieto = epoch_of(e.quieto_desde()).expect("epoch");
+
+    // The gate leaves its verdict: the wait clears and that is progress, so
+    // the clock runs again instead of firing at once.
+    let t1 = quieto + 4 * PLAZO_SECS + 120;
+    cola_gate(inbox, &[fila_gate("G-4063", "ok", "T", "T--PM-x--1", HEAD)]);
+    pasa_t(inbox, t1);
+    assert!(
+        textos(inbox, "PM-x").is_empty(),
+        "fired right after the verdict"
+    );
+    let e = abierto_t(inbox);
+    let nuevo = epoch_of(e.quieto_desde()).expect("epoch");
+    assert!(nuevo > quieto, "the clock did not restart: {e:?}");
 }
 
 #[test]

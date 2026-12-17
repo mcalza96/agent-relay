@@ -86,9 +86,37 @@ pub fn ids_en_prosa(texto: &str) -> Vec<String> {
     out
 }
 
+/// A ticket token: `[A-Za-z0-9][A-Za-z0-9._-]*` (`auto_close.TICKET_RE`).
+#[must_use]
+pub fn es_ticket(texto: &str) -> bool {
+    texto
+        .bytes()
+        .next()
+        .is_some_and(|b| b.is_ascii_alphanumeric())
+        && texto
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
+}
+
+/// The ticket of a pedido id: its first `--` segment, when it is a ticket token.
+#[must_use]
+pub fn ticket_de_pedido(pedido_id: &str) -> Option<String> {
+    let ticket = pedido_id.split("--").next().unwrap_or("");
+    es_ticket(ticket).then(|| ticket.to_string())
+}
+
+/// The PM of a pedido id: its second `--` segment, when it is a ticket token.
+#[must_use]
+pub fn pm_de_pedido(pedido_id: &str) -> Option<String> {
+    let mut partes = pedido_id.split("--");
+    partes.next()?;
+    let pm = partes.next().unwrap_or("");
+    es_ticket(pm).then(|| pm.to_string())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{es_id, ids_en_prosa, largo_id};
+    use super::{es_id, ids_en_prosa, largo_id, pm_de_pedido, ticket_de_pedido};
 
     #[test]
     fn ticket_id_table() {
@@ -153,5 +181,14 @@ mod tests {
     fn ids_en_prosa_sin_guion_ignorado() {
         assert!(ids_en_prosa("Depende de PRED y FOO").is_empty());
         assert!(ids_en_prosa("").is_empty());
+    }
+
+    #[test]
+    fn pedido_id_da_ticket_y_pm() {
+        assert_eq!(ticket_de_pedido("T-1--PM-x--001").as_deref(), Some("T-1"));
+        assert_eq!(pm_de_pedido("T-1--PM-x--001").as_deref(), Some("PM-x"));
+        assert_eq!(ticket_de_pedido("").as_deref(), None);
+        assert_eq!(pm_de_pedido("T-1").as_deref(), None);
+        assert_eq!(ticket_de_pedido("--PM-x").as_deref(), None);
     }
 }

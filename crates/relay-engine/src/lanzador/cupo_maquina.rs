@@ -83,9 +83,7 @@ pub fn cache_candidates(proyectos: &[(PathBuf, PathBuf)]) -> Vec<crate::recursos
         for bd in &build_dirs {
             agrega(&mut out, repo.join(bd), en_vivo);
         }
-        let nombre = repo.file_name().unwrap_or_default();
-        let padre = repo.parent().unwrap_or(repo);
-        let raiz = padre.join(".scrum-worktrees").join(nombre);
+        let raiz = relay_core::fs::worktrees_root(repo);
         let Ok(rd) = std::fs::read_dir(&raiz) else {
             continue;
         };

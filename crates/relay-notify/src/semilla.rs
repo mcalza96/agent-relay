@@ -105,10 +105,9 @@ pub(crate) fn ensure(root: &Path, buzon: &str) -> Result<(), Error> {
             if m.read != "unread" {
                 relay_log::buzon::record_ack(&base, buzon, &m.id, &m.sent, &m.read, &m.ack_by)?;
             }
-            if let Some(mes) = archived {
-                relay_log::buzon::record_archived(
-                    &base, buzon, &m.id, &m.sent, mes, "semilla", &m.sent,
-                )?;
+            // An archived legacy row is a read one: there is no archive fact.
+            if let (Some(mes), "unread") = (archived, m.read.as_str()) {
+                relay_log::buzon::record_ack(&base, buzon, &m.id, &m.sent, mes, "semilla")?;
             }
         }
         Ok(())

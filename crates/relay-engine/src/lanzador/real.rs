@@ -8,6 +8,7 @@ use super::lanzar::{FallaCli, Mundo};
 use super::prompt::{armar, Contexto};
 use super::tick::qdir;
 use crate::consumidor::ahora_iso;
+use relay_core::json::texto;
 use relay_git::arbol::Git;
 use relay_harness::arrancar::{arrancar, LIMITE_CLI};
 use relay_harness::lanzar_opencode::{Arranque, Lanzar};
@@ -19,10 +20,6 @@ use std::process::{Command, Stdio};
 
 /// Minutes a harness stays paused after a quota refusal (`cuota_reanudar`).
 pub const CUOTA_REANUDAR_MIN: u64 = 60;
-
-fn s<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
 
 /// The `relay` argv a dev or PM types: `python3 <pyz>` for a project that
 /// ships the zipapp, else the installed skill's native `bin/relay`
@@ -79,7 +76,7 @@ pub struct Real<'a, G: Git> {
 
 impl<G: Git> Real<'_, G> {
     fn ruta(entry: &Value) -> PathBuf {
-        PathBuf::from(s(entry, "_path"))
+        PathBuf::from(texto(entry, "_path"))
     }
 
     /// Spawns `relay lanzar vigia` detached from the launcher; a reaper
@@ -98,7 +95,12 @@ impl<G: Git> Real<'_, G> {
                 "--harness",
                 self.harness,
             ])
-            .args(["--ticket", s(entry, "ticket"), "--pm", s(entry, "pm")])
+            .args([
+                "--ticket",
+                texto(entry, "ticket"),
+                "--pm",
+                texto(entry, "pm"),
+            ])
             .arg("--salida")
             .arg(salida)
             .stdin(Stdio::null())
@@ -127,7 +129,7 @@ impl<G: Git> Mundo for Real<'_, G> {
             self.git,
             &c,
             self.root,
-            Path::new(s(entry, "project")),
+            Path::new(texto(entry, "project")),
             &pedido,
         )?;
         if let (Some(m), Some(e)) = (
@@ -149,27 +151,28 @@ impl<G: Git> Mundo for Real<'_, G> {
     fn arrancar(&mut self, entry: &Value, prompt: &str) -> Result<String, FallaCli> {
         let a = Arranque {
             binario: self.binario,
-            titulo: s(entry, "title"),
+            titulo: texto(entry, "title"),
             perfil: entry.get("perfil").and_then(Value::as_str),
             expected: entry.get("expected").and_then(Value::as_str),
-            buzon: &format!("dev-{}", s(entry, "ticket")),
+            buzon: &format!("dev-{}", texto(entry, "ticket")),
             modelo: self.modelo,
+            directorio: entry.get("directory").and_then(Value::as_str),
         };
         let cmd = self.adapter.comando(&a).map_err(FallaCli::Otra)?;
-        let salida = qdir(self.root).join(format!("{}.out", s(entry, "id")));
+        let salida = qdir(self.root).join(format!("{}.out", texto(entry, "id")));
         // TARGET-COMPARTIDO + DEV-SIN-CREDENCIALES + DEV-RECURSOS-ACOTADOS:
         // the thread caps plus the project's `[entorno_dev]` reach the dev
         // child through the explicit allowlist of the harness's
         // `adapter.toml`; launcher credentials never do (known limit:
         // `~/.ssh` stays visible, no real sandbox).
-        let proyecto = Path::new(s(entry, "project"));
+        let proyecto = Path::new(texto(entry, "project"));
         let entorno =
             super::entorno_dev::entorno_dev_para(self.harness, self.relay, dev_child_env(proyecto));
         let adapter = self.adapter;
         match arrancar(
             &cmd,
             prompt,
-            Path::new(s(entry, "directory")),
+            Path::new(texto(entry, "directory")),
             &salida,
             &entorno,
             &|l| adapter.sesion_de_linea(l),
@@ -201,7 +204,7 @@ impl<G: Git> Mundo for Real<'_, G> {
     fn sesion_recuperada(&mut self, entry: &Value) -> Option<String> {
         self.opencode
             .as_ref()?
-            .sesion_por_titulo(s(entry, "title"))
+            .sesion_por_titulo(texto(entry, "title"))
             .ok()
             .flatten()
     }
@@ -211,9 +214,9 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn registrada(&mut self, id: &str) -> Option<String> {
-        super::cuota::registros(self.root)
+        relay_log::launches_at(self.root)
             .into_iter()
-            .find(|e| s(e, "id") == id)
+            .find(|e| texto(e, "id") == id)
             .and_then(|e| e.get("session")?.as_str().map(str::to_string))
     }
 
@@ -262,10 +265,10 @@ impl<G: Git> Mundo for Real<'_, G> {
     fn prompt(&mut self, entry: &Value) -> String {
         let (root, project, id, ticket, pm) = (
             self.root.to_string_lossy().to_string(),
-            s(entry, "project"),
-            s(entry, "id"),
-            s(entry, "ticket"),
-            s(entry, "pm"),
+            texto(entry, "project"),
+            texto(entry, "id"),
+            texto(entry, "ticket"),
+            texto(entry, "pm"),
         );
         let relay = relay_para(Path::new(if project.is_empty() {
             root.as_str()
@@ -289,7 +292,7 @@ impl<G: Git> Mundo for Real<'_, G> {
                 "<ruta-del-reporte>"
             ])
         );
-        let solo = crate::proyeccion::status::lane(Path::new(s(entry, "gestion")), ticket)
+        let solo = crate::proyeccion::status::lane(Path::new(texto(entry, "gestion")), ticket)
             .as_deref()
             == Some(crate::proyeccion::status::SOLO_LECTURA);
         let mapa_cfg = if project.is_empty() {
@@ -299,17 +302,21 @@ impl<G: Git> Mundo for Real<'_, G> {
                 .ok()
                 .and_then(|c| c.mapa)
         };
-        let titulo = match s(entry, "title") {
+        let titulo = match texto(entry, "title") {
             "" => ticket,
             t => t,
         };
-        let (mapa, medicion) =
-            super::mapa::generar(mapa_cfg.as_ref(), titulo, s(entry, "directory"), project);
+        let (mapa, medicion) = super::mapa::generar(
+            mapa_cfg.as_ref(),
+            titulo,
+            texto(entry, "directory"),
+            project,
+        );
         super::mapa::registrar(self.root, &medicion);
         // MAPA-AREA-EN-ENCARGO: el encargo trae el mapa del área que cita
         // el ticket (orient por objetivo citado, fail-open con motivo).
         let (area, medicion_area) =
-            super::mapa::generar_area(s(entry, "_prompt_text"), s(entry, "directory"));
+            super::mapa::generar_area(texto(entry, "_prompt_text"), texto(entry, "directory"));
         super::mapa::registrar_area(self.root, &medicion_area);
         // LANZAR-TRAE-DEVOLUCION: todo lanzamiento del ticket trae las
         // devoluciones vigentes (también sin `--retry`): la devolución
@@ -331,7 +338,7 @@ impl<G: Git> Mundo for Real<'_, G> {
         // the dev fills one `## Criterios` row per point (`delivery_check`
         // refuses a missing row naming the point).
         let puntos = {
-            let gestion = s(entry, "gestion");
+            let gestion = texto(entry, "gestion");
             if ticket.is_empty() || gestion.is_empty() {
                 None
             } else {
@@ -339,17 +346,17 @@ impl<G: Git> Mundo for Real<'_, G> {
             }
         };
         armar(
-            s(entry, "_prompt_text"),
+            texto(entry, "_prompt_text"),
             &Contexto {
                 id,
                 ticket,
                 pm,
                 root: &root,
                 project,
-                gestion: s(entry, "gestion"),
-                directorio: s(entry, "directory"),
-                rama: s(entry, "branch"),
-                base: s(entry, "base"),
+                gestion: texto(entry, "gestion"),
+                directorio: texto(entry, "directory"),
+                rama: texto(entry, "branch"),
+                base: texto(entry, "base"),
                 helper: &helper,
                 mapa: mapa.as_deref(),
                 area: area.as_deref(),

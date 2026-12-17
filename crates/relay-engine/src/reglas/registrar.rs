@@ -2,13 +2,15 @@ use std::cell::RefCell;
 
 use serde_json::{json, Value};
 
-use crate::avanzar::{pm_de, texto, ticket_de, Contexto, Falla, Regla, FINAL};
+use crate::avanzar::{pm_de, ticket_de, Contexto, Falla, Regla, FINAL};
+use relay_core::json::texto_lleno;
 
 use super::{entero, verdadero, Mundo};
 
 /// Statuses whose request no longer lives.
 fn final_(datos: &Value) -> bool {
-    texto(datos, "status").is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
+    texto_lleno(datos, "status")
+        .is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
 }
 
 /// Live requests of `linea` not yet integrated.
@@ -16,7 +18,7 @@ fn pendientes(recibos: &[(String, Value)], linea: &str) -> Vec<String> {
     recibos
         .iter()
         .filter(|(_, d)| {
-            texto(d, "linea") == Some(linea) && !final_(d) && !verdadero(d, "linea_integrada")
+            texto_lleno(d, "linea") == Some(linea) && !final_(d) && !verdadero(d, "linea_integrada")
         })
         .map(|(id, _)| id.clone())
         .collect()
@@ -26,7 +28,7 @@ fn pendientes(recibos: &[(String, Value)], linea: &str) -> Vec<String> {
 fn pr_de_linea(recibos: &[(String, Value)], linea: &str) -> Option<u64> {
     recibos
         .iter()
-        .filter(|(_, d)| texto(d, "linea") == Some(linea) && !final_(d))
+        .filter(|(_, d)| texto_lleno(d, "linea") == Some(linea) && !final_(d))
         .filter_map(|(_, d)| entero(d, "pr"))
         .min()
 }
@@ -94,7 +96,7 @@ pub fn merge_del_dueno(comentarios: &Value, commits: &Value, dueno: &str) -> Opt
 /// LOTE-RETRY-PROPIO: the branch of the open PR the request works on.
 pub fn pr_propia(datos: &Value) -> Option<String> {
     if verdadero(datos, "pr_retry") || verdadero(datos, "rama_pr") {
-        return Some(texto(datos, "rama_pr").map_or_else(
+        return Some(texto_lleno(datos, "rama_pr").map_or_else(
             || {
                 format!(
                     "PR #{}",
@@ -106,12 +108,12 @@ pub fn pr_propia(datos: &Value) -> Option<String> {
     }
     let pr = entero(datos, "pr").or_else(|| entero(datos, "pr_abierta"));
     if let Some(pr) = pr {
-        if texto(datos, "linea").is_some_and(|l| l.starts_with(PREFIJO_LOTE)) {
+        if texto_lleno(datos, "linea").is_some_and(|l| l.starts_with(PREFIJO_LOTE)) {
             return Some(format!("PR #{pr}"));
         }
     }
-    let rama = texto(datos, "branch").unwrap_or("");
-    match texto(datos, "id") {
+    let rama = texto_lleno(datos, "branch").unwrap_or("");
+    match texto_lleno(datos, "id") {
         Some(id) if rama.starts_with("dev/") && rama != format!("dev/{id}") => {
             Some(rama.to_string())
         }
@@ -145,18 +147,18 @@ impl<'a> Registrar<'a> {
     }
 
     fn proyecto<'v>(entry: &'v Value, datos: &'v Value) -> &'v str {
-        texto(entry, "project")
-            .or_else(|| texto(datos, "project"))
+        texto_lleno(entry, "project")
+            .or_else(|| texto_lleno(datos, "project"))
             .unwrap_or("")
     }
 
     /// MOTOR-MERGE-DESDE-GITHUB: the owner's `/merge` bound to the head he saw.
     fn comentario_merge(&self, entry: &Value, datos: &Value) -> Result<Option<String>, Falla> {
-        let (Some(pr), Some(_)) = (entero(datos, "pr"), texto(datos, "pr_head")) else {
+        let (Some(pr), Some(_)) = (entero(datos, "pr"), texto_lleno(datos, "pr_head")) else {
             return Ok(None);
         };
         let proyecto = Self::proyecto(entry, datos);
-        let Some(nombre) = texto(datos, "pr_repo").filter(|_| !proyecto.is_empty()) else {
+        let Some(nombre) = texto_lleno(datos, "pr_repo").filter(|_| !proyecto.is_empty()) else {
             return Ok(None);
         };
         let Some(dueno) = nombre
@@ -187,13 +189,13 @@ impl<'a> Registrar<'a> {
         self.mundo.borrow().firmas().iter().any(|f| {
             f.get("pr") == pr
                 && f.get("sha") == head
-                && matches!(texto(f, "por"), Some("po" | "tecnica"))
-                && texto(f, "nota").is_some_and(|n| n.contains(url))
+                && matches!(texto_lleno(f, "por"), Some("po" | "tecnica"))
+                && texto_lleno(f, "nota").is_some_and(|n| n.contains(url))
         })
     }
 
     fn gate_vigente(&self, entry: &Value, datos: &Value, ahora: f64) -> bool {
-        let Some(head) = texto(datos, "pr_head") else {
+        let Some(head) = texto_lleno(datos, "pr_head") else {
             return false;
         };
         let proyecto = Self::proyecto(entry, datos);
@@ -206,7 +208,7 @@ impl<'a> Registrar<'a> {
         };
         let mut arbol: Option<Option<String>> = None;
         for fila in filas.iter().rev() {
-            let sha = texto(fila, "sha").or_else(|| texto(fila, "head"));
+            let sha = texto_lleno(fila, "sha").or_else(|| texto_lleno(fila, "head"));
             if sha != Some(head) || !verdadero(fila, "resultado") {
                 continue;
             }
@@ -218,7 +220,7 @@ impl<'a> Registrar<'a> {
             }
             let arbol =
                 arbol.get_or_insert_with(|| self.mundo.borrow().arbol_de_main(proyecto, head));
-            if arbol.is_some() && texto(fila, "tree") == arbol.as_deref() {
+            if arbol.is_some() && texto_lleno(fila, "tree") == arbol.as_deref() {
                 return true;
             }
         }
@@ -226,8 +228,8 @@ impl<'a> Registrar<'a> {
     }
 
     fn quieta(&self, entry: &Value, datos: &Value, ahora: f64) -> bool {
-        texto(entry, "linea").is_none()
-            && texto(datos, "status") == Some("delivered")
+        texto_lleno(entry, "linea").is_none()
+            && texto_lleno(datos, "status") == Some("delivered")
             && verdadero(datos, "pr")
             && verdadero(datos, "pr_head")
             && datos.get("commit") != datos.get("pr_head")
@@ -239,8 +241,8 @@ impl<'a> Registrar<'a> {
 
     /// Why it is not registered today, and whether only the PM can solve it.
     fn motivo_espera(&self, entry: &Value, datos: &Value) -> Option<(String, bool)> {
-        let linea = texto(entry, "linea");
-        let id = texto(datos, "id").unwrap_or("");
+        let linea = texto_lleno(entry, "linea");
+        let id = texto_lleno(datos, "id").unwrap_or("");
         let pendientes = linea.map_or(0, |l| {
             pendientes(self.recibos, l)
                 .iter()
@@ -249,7 +251,7 @@ impl<'a> Registrar<'a> {
         });
         let registro = linea.and_then(|l| self.mundo.borrow().linea(l));
         relay_request::register_pr::validacion::motivo_espera(
-            texto(datos, "status").unwrap_or(""),
+            texto_lleno(datos, "status").unwrap_or(""),
             entero(datos, "pr"),
             linea,
             id,
@@ -258,7 +260,7 @@ impl<'a> Registrar<'a> {
             linea.is_some()
                 && self.mundo.borrow().estado_fila(entry).as_deref() == Some("returned"),
             registro.is_some() || linea.is_none(),
-            registro.as_ref().and_then(|r| texto(r, "status")),
+            registro.as_ref().and_then(|r| texto_lleno(r, "status")),
             verdadero(datos, "linea_integrada"),
         )
     }
@@ -276,7 +278,7 @@ impl<'a> Registrar<'a> {
         }
         *datos = ctx.proyectar(datos, json!({"espera": nueva}), &[]);
         if salida {
-            let pid = texto(datos, "id").unwrap_or("").to_string();
+            let pid = texto_lleno(datos, "id").unwrap_or("").to_string();
             let ticket = ticket_de(entry, datos, &pid).to_string();
             let i = ctx.inbox.display().to_string();
             let texto = format!(
@@ -294,7 +296,7 @@ impl<'a> Registrar<'a> {
     fn pedir_firma(ctx: &mut Contexto, datos: &mut Value, url: &str) {
         let (pr, head) = (
             entero(datos, "pr").unwrap_or(0),
-            texto(datos, "pr_head").unwrap_or(""),
+            texto_lleno(datos, "pr_head").unwrap_or(""),
         );
         let marca = json!({"pr": pr, "head": head, "nota": url});
         if datos.get(MARCA_FIRMA_GITHUB) == Some(&marca) {
@@ -322,7 +324,7 @@ impl<'a> Registrar<'a> {
     ) -> Result<(), Falla> {
         let (pr, head) = (
             entero(datos, "pr").unwrap_or(0),
-            texto(datos, "pr_head").unwrap_or("").to_string(),
+            texto_lleno(datos, "pr_head").unwrap_or("").to_string(),
         );
         let detalle = detalle.trim();
         let motivo: String = detalle
@@ -373,12 +375,12 @@ impl<'a> Registrar<'a> {
         datos: &mut Value,
         pr_nueva: u64,
     ) {
-        if texto(entry, "linea").is_some() {
+        if texto_lleno(entry, "linea").is_some() {
             return;
         }
-        let id = texto(datos, "id").unwrap_or("").to_string();
+        let id = texto_lleno(datos, "id").unwrap_or("").to_string();
         let ticket_de_recibo = |pid: &str, d: &Value| {
-            texto(d, "ticket")
+            texto_lleno(d, "ticket")
                 .map(str::to_string)
                 .or_else(|| self.tickets.get(pid).cloned())
         };
@@ -398,15 +400,15 @@ impl<'a> Registrar<'a> {
             }
             let fresca = crate::receipt_base::show(ctx.inbox, pid);
             let vista = fresca.as_ref().unwrap_or(otro);
-            if texto(vista, "superseded_by") != Some(id.as_str()) {
+            if texto_lleno(vista, "superseded_by") != Some(id.as_str()) {
                 continue;
             }
-            let estado = texto(vista, "status").unwrap_or("");
+            let estado = texto_lleno(vista, "status").unwrap_or("");
             if estado != "superseded" && !FINAL.contains(&relay_log::consultas::normalizar(estado))
             {
                 continue;
             }
-            let proyecto = texto(otro, "project")
+            let proyecto = texto_lleno(otro, "project")
                 .unwrap_or(Self::proyecto(entry, datos))
                 .to_string();
             objetivos.push((anterior, proyecto));
@@ -431,7 +433,7 @@ impl<'a> Registrar<'a> {
 }
 
 fn texto_o(datos: &Value, clave: &str) -> String {
-    texto(datos, clave).unwrap_or("").to_string()
+    texto_lleno(datos, clave).unwrap_or("").to_string()
 }
 
 impl Regla for Registrar<'_> {
@@ -446,14 +448,14 @@ impl Regla for Registrar<'_> {
         datos: &mut Value,
     ) -> Result<bool, Falla> {
         self.comentario = None;
-        if texto(datos, "status") != Some("delivered") {
+        if texto_lleno(datos, "status") != Some("delivered") {
             return Ok(false);
         }
         if let Some(url) = self.comentario_merge(entry, datos)? {
             self.comentario = Some(url);
             return Ok(true);
         }
-        let linea = texto(entry, "linea");
+        let linea = texto_lleno(entry, "linea");
         // RE-REGISTRA-REUBICADA: a registered PR whose head changed.
         if linea.is_none()
             && verdadero(datos, "pr")
@@ -471,7 +473,7 @@ impl Regla for Registrar<'_> {
             return Ok(false);
         }
         // RETRY-PR-ABIERTA-REGISTRA: a batch retry with its own PR registers by itself.
-        if texto(datos, "linea").is_some_and(|l| l.starts_with(PREFIJO_LOTE))
+        if texto_lleno(datos, "linea").is_some_and(|l| l.starts_with(PREFIJO_LOTE))
             && pr_propia(datos).is_some()
         {
             return Ok(true);
@@ -538,7 +540,7 @@ impl Regla for Registrar<'_> {
                 Err(espera) => Err(espera),
             };
         }
-        let linea = texto(entry, "linea").map(str::to_string);
+        let linea = texto_lleno(entry, "linea").map(str::to_string);
         let quieta = self.quieta(entry, datos, ctx.ahora);
         let resultado = (|| {
             let (pr, sha) = if quieta {

@@ -6,8 +6,9 @@
 #![forbid(unsafe_code)]
 
 use crate::lanzables::deps_crudos;
+use crate::proyeccion::estado_escrito;
 use crate::proyeccion::rutas::glob_simple;
-use crate::proyeccion::{estado_escrito, filas_status};
+use relay_core::status_table::board_rows;
 use relay_git::arbol::Git;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -179,7 +180,7 @@ pub fn rechazo_orden(gestion: &Path, ticket: &str, depende: &str) -> Option<Stri
 /// fail-closed. `retry` skips the written state, never the rules above.
 #[must_use]
 pub fn refusal(gestion: &Path, ticket: &str, linea: Option<&str>, retry: bool) -> Option<String> {
-    let filas = filas_status(gestion);
+    let filas = board_rows(gestion);
     let mut by_ticket: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
     for (_, id, celdas) in &filas {
         by_ticket
@@ -238,7 +239,7 @@ pub fn refusal(gestion: &Path, ticket: &str, linea: Option<&str>, retry: bool) -
         // The written cell lags since nothing syncs STATUS anymore
         // (SWEEP-OFF): a predecessor whose delivery is integrated in main
         // is closed by derivation, like the launchables see it.
-        let recibos = crate::receipt_base::todos(&gestion.join("inbox"));
+        let recibos = relay_log::receipts_at(&gestion.join("inbox"));
         // A dropped predecessor no longer exists as work: it never closes
         // by delivery (2026-12-09: RUST-90-HARNESS dropped premise-false
         // held RUST-91C).
@@ -448,7 +449,7 @@ pub fn rechazo_objeto(gestion: &Path, ticket: &str) -> Option<String> {
              agrega la fila antes de encargar"
         ));
     }
-    let estados: Vec<String> = filas_status(gestion)
+    let estados: Vec<String> = board_rows(gestion)
         .into_iter()
         .filter(|(_, id, _)| id == ticket)
         .filter_map(|(_, _, celdas)| estado_escrito(cell(&celdas, 3)))
@@ -469,7 +470,7 @@ pub fn existe_ticket(gestion: &Path, ticket: &str) -> bool {
     if ticket.is_empty() {
         return false;
     }
-    if filas_status(gestion).iter().any(|(_, id, _)| id == ticket) {
+    if board_rows(gestion).iter().any(|(_, id, _)| id == ticket) {
         return true;
     }
     glob_simple(&gestion.join("epic-*"))
@@ -487,7 +488,7 @@ pub fn falta_fila(gestion: &Path, ticket: &str) -> Option<Value> {
     if !has_status(gestion) || ticket.is_empty() {
         return None;
     }
-    if filas_status(gestion).iter().any(|(_, id, _)| id == ticket) {
+    if board_rows(gestion).iter().any(|(_, id, _)| id == ticket) {
         return None;
     }
     Some(json!({"ticket": ticket, "titulo": titulo_ticket(gestion, ticket)}))

@@ -133,6 +133,138 @@ fn tests_avisar_resends_only_on_new_runs() {
     );
 }
 
+fn preparar() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let gestion = dir.path().join("gestion");
+    std::fs::create_dir_all(gestion.join("inbox")).unwrap();
+    let casa = dir.path().join("casa");
+    std::fs::create_dir_all(&casa).unwrap();
+    registered_repo(&casa, &gestion);
+    (dir, gestion, casa)
+}
+
+fn open_rows(gestion: &Path, objeto: &str) -> Vec<relay_log::compromiso::Encargo> {
+    let inbox = relay_core::inbox::resolve_inbox(gestion);
+    let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+    relay_log::compromiso::abiertas_objeto(&base, objeto).unwrap()
+}
+
+fn abrir_con_evidencia(gestion: &Path, id: &str, objeto: &str, corridas: &[&str]) {
+    let inbox = relay_core::inbox::resolve_inbox(gestion);
+    let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+    relay_log::compromiso::abrir(
+        &base,
+        "PO-merge",
+        id,
+        "gate-cola",
+        "2026-12-10T10:00:00Z",
+        Some(objeto),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .unwrap();
+    let e = relay_log::compromiso::obtener(&base, "PO-merge", id)
+        .unwrap()
+        .unwrap();
+    let hechos = json!({"prueba": "m::wobbly", "corridas": corridas}).to_string();
+    relay_log::compromiso::fijar_hechos(&base, &e, &hechos).unwrap();
+}
+
+#[test]
+fn tests_avisar_replaces_the_open_aviso_on_a_new_run() {
+    let (_dir, gestion, casa) = preparar();
+    seed_pair(&gestion, "tree-a");
+    let g = gestion.to_string_lossy().to_string();
+    let (code, _, err) = relay(&["gate", "tests-avisar", &g, "--dias", "3650"], &casa);
+    assert_eq!(code, 0, "tests-avisar must succeed: {err}");
+    assert_eq!(mailbox_rows(&gestion, "PO-merge").len(), 1);
+    let objeto = "gate-test:demo:m::wobbly";
+    assert_eq!(open_rows(&gestion, objeto).len(), 1);
+
+    // A new red run: the aviso goes out again, replacing the open one.
+    seed_pair(&gestion, "tree-b");
+    let (code2, _, err2) = relay(&["gate", "tests-avisar", &g, "--dias", "3650"], &casa);
+    assert_eq!(code2, 0, "second pass must succeed: {err2}");
+    assert_eq!(
+        mailbox_rows(&gestion, "PO-merge").len(),
+        2,
+        "the new run re-notifies"
+    );
+    let rows = open_rows(&gestion, objeto);
+    assert_eq!(rows.len(), 1, "one open commitment per object");
+    let hechos = rows[0].hechos.clone().unwrap_or_default();
+    assert!(
+        hechos.contains("tree-a") && hechos.contains("tree-b"),
+        "the open one carries every announced run: {hechos}"
+    );
+}
+
+#[test]
+fn tests_avisar_green_ends_the_aviso_and_the_same_runs_stay_quiet() {
+    let (_dir, gestion, casa) = preparar();
+    seed_pair(&gestion, "tree-a");
+    let g = gestion.to_string_lossy().to_string();
+    let (code, _, err) = relay(&["gate", "tests-avisar", &g, "--dias", "3650"], &casa);
+    assert_eq!(code, 0, "tests-avisar must succeed: {err}");
+    assert_eq!(mailbox_rows(&gestion, "PO-merge").len(), 1);
+    let objeto = "gate-test:demo:m::wobbly";
+    assert_eq!(open_rows(&gestion, objeto).len(), 1);
+
+    // A green on a clean tree after the aviso: it ends every open row.
+    let passing = json!([{"id": "m::wobbly", "seconds": 1.0, "status": "passed", "flaky": false}]);
+    relay_log::gate::record_at(&gestion, &gate_row("tree-b", passing)).unwrap();
+    let (code2, out2, err2) = relay(&["gate", "tests-avisar", &g, "--dias", "3650"], &casa);
+    assert_eq!(code2, 0, "green pass must succeed: {err2}");
+    assert!(out2.contains("0 sent"), "nothing new to send: {out2}");
+    assert_eq!(
+        mailbox_rows(&gestion, "PO-merge").len(),
+        1,
+        "no new message"
+    );
+    assert!(
+        open_rows(&gestion, objeto).is_empty(),
+        "the green verdict closed it"
+    );
+
+    // The old red runs are still in the window: not fresh evidence again.
+    let (code3, out3, err3) = relay(&["gate", "tests-avisar", &g, "--dias", "3650"], &casa);
+    assert_eq!(code3, 0, "third pass must succeed: {err3}");
+    assert!(out3.contains("0 sent"), "already announced: {out3}");
+    assert_eq!(mailbox_rows(&gestion, "PO-merge").len(), 1);
+    assert!(open_rows(&gestion, objeto).is_empty());
+
+    // A brand-new red run after the green is fresh evidence again.
+    seed_pair(&gestion, "tree-c");
+    let (code4, _, err4) = relay(&["gate", "tests-avisar", &g, "--dias", "3650"], &casa);
+    assert_eq!(code4, 0, "fourth pass must succeed: {err4}");
+    assert_eq!(mailbox_rows(&gestion, "PO-merge").len(), 2);
+    assert_eq!(open_rows(&gestion, objeto).len(), 1);
+}
+
+#[test]
+fn tests_avisar_consolidates_two_opens_without_a_resend() {
+    let (_dir, gestion, casa) = preparar();
+    seed_pair(&gestion, "tree-a");
+    let objeto = "gate-test:demo:m::wobbly";
+    abrir_con_evidencia(&gestion, "M-viejo", objeto, &["tree-a"]);
+    abrir_con_evidencia(&gestion, "M-nuevo", objeto, &["tree-a"]);
+    assert_eq!(open_rows(&gestion, objeto).len(), 2, "incident state");
+
+    let g = gestion.to_string_lossy().to_string();
+    let (code, out, err) = relay(&["gate", "tests-avisar", &g, "--dias", "3650"], &casa);
+    assert_eq!(code, 0, "tests-avisar must succeed: {err}");
+    assert!(out.contains("0 sent"), "no new run, no resend: {out}");
+    let rows = open_rows(&gestion, objeto);
+    assert_eq!(rows.len(), 1, "the pass leaves one open per object");
+    assert!(
+        rows[0]
+            .hechos
+            .clone()
+            .unwrap_or_default()
+            .contains("tree-a"),
+        "the kept row keeps the announced evidence"
+    );
+}
+
 fn open_objects(gestion: &Path) -> Vec<String> {
     let inbox = relay_core::inbox::resolve_inbox(gestion);
     let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();

@@ -11,8 +11,8 @@
 use crate::args::flag_present;
 use relay_core::json::texto;
 use relay_engine::recursos::{
-    self, live_pids_under, on_pr_registered, plan_sweep, receipt_status, receipts_by_id,
-    remove_temp_dirs, request_of_worktree, terminate_under, Candidate,
+    self, live_pids_under, on_pr_registered, plan_sweep, receipt_status, remove_temp_dirs,
+    request_of_worktree, terminate_under, Candidate,
 };
 use relay_git::arbol::{Git, GitCli};
 use serde_json::{json, Value};
@@ -33,7 +33,7 @@ fn projects(root: &Path) -> Vec<String> {
             seen.push(p.to_string());
         }
     };
-    for e in relay_engine::proyeccion::recibos::leer_registro(root) {
+    for e in relay_log::launches_at(root) {
         add(&e);
     }
     let db = root.join(".relay").join("eventos.db");
@@ -197,7 +197,7 @@ pub fn run(args: &[String]) -> i32 {
     let root = std::path::absolute(&root).unwrap_or_else(|_| PathBuf::from(&root));
     let dry = flag_present(args, "--dry-run");
     let as_json = flag_present(args, "--json");
-    let receipts = receipts_by_id(&root);
+    let receipts = relay_log::receipts_at(&root);
     let mut cands: Vec<Candidate> = Vec::new();
     for project in projects(&root) {
         for dir in worktrees(&GitCli, Path::new(&project)) {

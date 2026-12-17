@@ -38,7 +38,7 @@ pub fn run(args: &[String]) -> i32 {
         Err(texto) => return crate::salida::uso(&texto),
     };
     let project = flag(args, "--repo").map(PathBuf::from).or_else(|| {
-        relay_engine::lanzador::cuota::registros(&root)
+        relay_log::launches_at(&root)
             .iter()
             .filter_map(|e| e.get("project").and_then(Value::as_str).map(PathBuf::from))
             .find(|p| p.is_dir())

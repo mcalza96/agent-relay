@@ -6,6 +6,7 @@
 
 pub mod avisos_tabla;
 pub mod capacidad;
+pub mod carga;
 pub mod dev_limits;
 pub mod efecto;
 pub mod entorno;
@@ -22,7 +23,9 @@ pub mod maquina;
 pub mod medida;
 pub mod names;
 pub mod proceso;
+pub mod raiz;
 pub mod reloj;
+pub mod status_table;
 pub mod texto;
 pub mod ticket_id;
 pub mod transicion;

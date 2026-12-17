@@ -8,7 +8,6 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The event DB when `root` has one: readers never create it.
@@ -18,28 +17,6 @@ pub(crate) fn base_si_hay(root: &Path) -> Option<rusqlite::Connection> {
         return None;
     }
     relay_log::conectar(&db).ok()
-}
-
-/// Receipts by id: the table first, the files only for gap ids.
-pub fn leer_recibos(root: &Path) -> BTreeMap<String, serde_json::Value> {
-    let base = base_si_hay(root);
-    let todos = relay_log::mostrar_todos(base.as_ref(), root).unwrap_or_default();
-    let mut out = BTreeMap::new();
-    for (id, mut datos) in todos {
-        // 143 of 231 live receipts (2026-12-09) carry no `ticket`: every
-        // reader matches by it, so a closed RUST-91A-LANZADOR still read
-        // as an open predecessor. The id always starts with the ticket.
-        if datos.get("ticket").and_then(|v| v.as_str()).is_none() {
-            if let (Some(ticket), Some(mapa)) = (
-                relay_rules::trailer::ticket_de_pedido(&id),
-                datos.as_object_mut(),
-            ) {
-                mapa.insert("ticket".to_string(), serde_json::Value::String(ticket));
-            }
-        }
-        out.insert(id, datos);
-    }
-    out
 }
 
 /// Ids of the `delivered` receipts of PR `pr`, sorted (`records.pedidos_de_pr`).
@@ -68,7 +45,7 @@ pub fn pedidos_de_pr(root: &Path, pr: u64) -> Vec<String> {
 /// The head to merge of PR `pr`: the one `pr_head` of its delivered
 /// receipts, `None` with none, an error when they disagree (`head_de_pr`).
 pub fn head_registrado(root: &Path, pr: u64) -> Result<Option<String>, String> {
-    let recibos = leer_recibos(root);
+    let recibos = relay_log::receipts_at(root);
     let cabezas: Vec<Option<String>> = pedidos_de_pr(root, pr)
         .iter()
         .map(|id| {

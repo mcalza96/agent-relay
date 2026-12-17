@@ -507,7 +507,6 @@ One mailbox per PM so they can tell each other what they need to know
   traza <inbox> <mailbox> M-N       where a message got: written, decision, wake, seen, read
   lanzar <inbox> --pm PM-x --ticket ID --prompt <path> --repo <app> [--retry --causa CAUSA] [--linea L]
                                     queue a dev; the launcher starts it, never by hand
-  pending | hook | registrar        (still routed to Python)
 ";
 
 fn es_ayuda(args: &[String]) -> bool {

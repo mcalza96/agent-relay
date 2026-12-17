@@ -7,27 +7,26 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::dev_worktree_integrar::{harness_propio, lector};
+use crate::cierre_main::sincronizar;
+use crate::proyeccion::recibos::{devs_procesados, vivos_por_linea};
+use crate::sesion_dev::{harness_propio, lector};
 use relay_core::json::texto;
-use relay_engine::cierre_main::sincronizar;
-use relay_engine::proyeccion::recibos::{devs_procesados, leer_registro, vivos_por_linea};
 use relay_git::arbol::GitCli;
 use relay_harness::sesion::Estado;
 use relay_request::lineas_cierre::{decidir_cierre, verificar_integrada};
 use relay_request::lineas_descarte::candado_lanzar;
 use relay_request::lineas_retiro::retirar_linea;
-use relay_request::recibos::leer_recibos;
 use serde_json::{json, Value};
 
 /// Requests of the line launched with a session the files cannot settle
 /// (no receipt, or a `lanzado` one) whose session the harness sees gone are
 /// `sin_entrega`. A session the harness cannot observe stays open (fail-closed).
 fn muertos_del_harness(root: &Path, nombre: &str, project: &Path) -> BTreeMap<String, String> {
-    let recibos = leer_recibos(root);
+    let recibos = relay_log::receipts_at(root);
     let procesados = devs_procesados(root);
     let propio = harness_propio(project);
     let mut muertos = BTreeMap::new();
-    for e in leer_registro(root) {
+    for e in relay_log::launches_at(root) {
         let (id, sesion) = (texto(&e, "id"), texto(&e, "session"));
         if texto(&e, "linea") != nombre || id.is_empty() || sesion.is_empty() {
             continue;
@@ -38,10 +37,7 @@ fn muertos_del_harness(root: &Path, nombre: &str, project: &Path) -> BTreeMap<St
         if !sin_recibo || procesados.contains(sesion) {
             continue;
         }
-        let harness = match texto(&e, "harness") {
-            "" => propio.as_str(),
-            h => h,
-        };
+        let harness = crate::sesion_dev::harness_de(&e, &propio);
         if matches!(lector(harness).estado(sesion), Ok(Estado::Muerta)) {
             muertos.insert(id.to_string(), "sin_entrega".to_string());
         }
@@ -81,7 +77,8 @@ pub fn cerrar_linea(
     let project = PathBuf::from(texto(&ln, "project"));
     let aviso = sincroniza
         .then(|| sincronizar(&GitCli, &project))
-        .transpose()?;
+        .transpose()?
+        .and_then(|s| s.aviso().map(str::to_string));
     let vivos = if prh.is_some() {
         let muertos = muertos_del_harness(root, nombre, &project);
         vivos_por_linea(root, Some(&muertos))
@@ -100,7 +97,7 @@ pub fn cerrar_linea(
         .flatten()
         .filter_map(Value::as_str)
     {
-        let hecho = crate::dev_worktree_cerrar::cerrar(root, pid, &sha, false)?;
+        let hecho = crate::cierre::cerrar(root, pid, &sha, false)?;
         cerrados.push(hecho.get("id").cloned().unwrap_or_else(|| json!(pid)));
     }
     let (quedan, vivos_tras) = (lista("quedan"), lista("vivos"));

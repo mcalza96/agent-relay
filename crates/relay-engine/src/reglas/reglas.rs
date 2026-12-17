@@ -2,7 +2,8 @@ use std::cell::RefCell;
 
 use serde_json::{json, Value};
 
-use crate::avanzar::{texto, Contexto, Falla, Regla};
+use crate::avanzar::{Contexto, Falla, Regla};
+use relay_core::json::texto_lleno;
 
 use super::Mundo;
 
@@ -46,17 +47,17 @@ impl Regla for Reglas<'_> {
         entry: &Value,
         datos: &mut Value,
     ) -> Result<(), Falla> {
-        let proyecto = texto(entry, "project")
-            .or_else(|| texto(datos, "project"))
+        let proyecto = texto_lleno(entry, "project")
+            .or_else(|| texto_lleno(datos, "project"))
             .unwrap_or("")
             .to_string();
-        let base = texto(entry, "base")
-            .or_else(|| texto(datos, "base"))
+        let base = texto_lleno(entry, "base")
+            .or_else(|| texto_lleno(datos, "base"))
             .unwrap_or("")
             .to_string();
-        let head = texto(datos, "commit").unwrap_or("").to_string();
-        let dir = texto(entry, "directory")
-            .or_else(|| texto(datos, "directory"))
+        let head = texto_lleno(datos, "commit").unwrap_or("").to_string();
+        let dir = texto_lleno(entry, "directory")
+            .or_else(|| texto_lleno(datos, "directory"))
             .unwrap_or(&proyecto)
             .to_string();
         let revision = self

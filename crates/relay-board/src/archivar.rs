@@ -23,17 +23,14 @@ pub struct Tabla {
     pub actualizado: Option<usize>,
 }
 
-/// Split a row on unescaped pipes, like `archive.cells`.
-pub fn celdas(linea: &str) -> Option<Vec<String>> {
-    crate::filas::celdas(linea)
-}
-
 /// Find the header of a STATUS text: the `|…|` row naming State/Estado
 /// directly above the `|---` separator.
 pub fn tabla_de(texto: &str) -> Option<Tabla> {
     let lineas: Vec<&str> = texto.lines().collect();
     for (i, linea) in lineas.iter().enumerate() {
-        let Some(cs) = celdas(linea) else { continue };
+        let Some(cs) = crate::filas::celdas(linea) else {
+            continue;
+        };
         let nombra_estado = cs.iter().any(|c| c == "State" || c == "Estado");
         if !nombra_estado {
             continue;
@@ -77,7 +74,9 @@ pub fn filas_movibles(texto: &str) -> (Vec<usize>, Vec<String>) {
         if !linea.trim().starts_with('|') {
             continue;
         }
-        let Some(cs) = celdas(linea) else { continue };
+        let Some(cs) = crate::filas::celdas(linea) else {
+            continue;
+        };
         if cs.len() != tabla.columnas {
             avisos.push(format!(
                 "{} fila mal formada len {} != {}: {}",
@@ -125,8 +124,6 @@ pub fn ruta_archivo(vivo: &Path, nombre: &str, mes: &str) -> PathBuf {
 pub const RETENCION_DIAS: f64 = 7.0;
 /// Terminal receipts that never deliver (`records.FINAL`).
 pub const FINALES: [&str; 4] = ["descartado", "superseded", "dropped", "closed"];
-/// Durations kept per test (`frontera.VENTANA_TEST`).
-pub const VENTANA_TEST: usize = 5;
 
 /// Epoch UTC of a stamp value (`records.epoch`): number, ISO with offset or
 /// `Z`, or local `AAAA-MM-DD HH:MM ±ZZZZ`. A bare date is NOT a stamp.
@@ -312,48 +309,4 @@ pub fn sello_respaldo(epoch: f64) -> String {
         (resto / 60) % 60,
         resto % 60
     )
-}
-
-/// Keep the newest `VENTANA_TEST` line indexes per test id (`frontera`).
-pub fn indices_ventana(lineas: &[String], ventana: usize) -> std::collections::HashSet<usize> {
-    let mut por_id: std::collections::HashMap<String, Vec<usize>> = Default::default();
-    for (i, linea) in lineas.iter().enumerate() {
-        let id = serde_json::from_str::<serde_json::Value>(linea)
-            .ok()
-            .and_then(|f| f.get("id").and_then(|v| v.as_str()).map(str::to_string));
-        if let Some(id) = id {
-            por_id.entry(id).or_default().push(i);
-        }
-    }
-    por_id
-        .values()
-        .flat_map(|v| v.iter().rev().take(ventana).copied())
-        .collect()
-}
-
-#[cfg(test)]
-mod pruebas_ventana {
-    use super::indices_ventana;
-    use std::collections::HashSet;
-
-    fn lineas(ids: &[&str]) -> Vec<String> {
-        ids.iter().map(|id| format!(r#"{{"id":"{id}"}}"#)).collect()
-    }
-
-    #[test]
-    fn keeps_the_newest_window_per_id_and_skips_unreadable_lines() {
-        // `core/lecturas.py::indices_ventana_duraciones`: last `ventana`
-        // entries per id; lines without a string `id` never count.
-        let mut todas = lineas(&["a", "b", "a", "a", "b", "a"]);
-        todas.push("basura".to_string());
-        todas.push(r#"{"id":7}"#.to_string());
-        todas.push(r#"{"otro":1}"#.to_string());
-        let esperado: HashSet<usize> = HashSet::from([1, 3, 4, 5]);
-        assert_eq!(indices_ventana(&todas, 2), esperado);
-        assert_eq!(
-            indices_ventana(&todas, 5),
-            HashSet::from([0usize, 1, 2, 3, 4, 5])
-        );
-        assert!(indices_ventana(&[], 5).is_empty());
-    }
 }
