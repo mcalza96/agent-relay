@@ -735,7 +735,9 @@ fn constancia(valor: Value) -> String {
         .unwrap_or_default()
 }
 
-/// Mark the receipt delivered after a green selection.
+/// Mark the receipt delivered after a green selection, then release the
+/// dev and supersede earlier attempts like an inline delivery does
+/// (`tras_entregado`): the `[encargo]` line notice is the PM's notice.
 ///
 /// Goes through the receipt writer, which merges into the live receipt: the
 /// launch identity (`project`, `branch`, `base`, `directory`, `session`...)
@@ -754,7 +756,9 @@ fn proyectar_entregado(fila: &Entrada, sha: &str) -> Result<(), String> {
         datos,
         ..Default::default()
     };
-    relay_request::recibo_escritor::actualizar(&root, &id, &cambio, "gate-cola").map(|_| ())
+    let entry = relay_request::recibo_escritor::actualizar(&root, &id, &cambio, "gate-cola")?;
+    crate::dev_worktree_entregar_pasos::tras_entregado(&root, &id, &entry);
+    Ok(())
 }
 
 /// Whether the project motor integrates the delivery (MOTOR-ENCENDER).

@@ -22,9 +22,7 @@ use crate::avanzar::{self, Contexto, Efectos, Falla, Proyecto, FINAL};
 use crate::lanzador::tick_real::TickReal;
 use crate::legacy_pass::ChildRunner;
 use crate::reconciliar::{Aviso, Paso, SalidaPaso, TOPE_HIJO_S};
-use crate::reglas::{
-    EntregaAutorizada, Integrar, Mundo, PrQuieta, Reanudar, Registrar, Reglas, Stuck,
-};
+use crate::reglas::{EntregaAutorizada, Integrar, Mundo, PrQuieta, Reanudar, Registrar, Stuck};
 use relay_core::json::texto_lleno;
 
 /// The only main ref that is read (the background fetch keeps it fresh).
@@ -813,128 +811,6 @@ impl Mundo for MundoReal<'_> {
             .ok()
             .flatten()
     }
-
-    fn reglas_entrega(
-        &mut self,
-        proyecto: &str,
-        base: &str,
-        head: &str,
-        dir: &str,
-    ) -> Result<crate::reglas::RevisionReglas, String> {
-        match crate::delivery_check::reglas(Path::new(proyecto), base, head, Some(Path::new(dir)))?
-        {
-            crate::delivery_check::Reglas::Expiro { .. } => {
-                Ok(crate::reglas::RevisionReglas::Expiro)
-            }
-            crate::delivery_check::Reglas::Pasa { .. } => Ok(crate::reglas::RevisionReglas::Pasa),
-            crate::delivery_check::Reglas::Rechazo { motivo, .. } => Err(motivo),
-        }
-    }
-
-    fn encolar_gate(
-        &mut self,
-        inbox: &Path,
-        entry: &Value,
-        datos: &Value,
-    ) -> Result<String, String> {
-        let texto_o = |v: &Value, k: &str| {
-            v.get(k)
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("")
-                .to_string()
-        };
-        let proyecto = texto_o(entry, "project");
-        let sha = texto_o(datos, "commit");
-        let id = texto_o(datos, "id");
-        let ticket = texto_o(entry, "ticket");
-        let quien = texto_o(entry, "pm");
-        let gestion = inbox
-            .parent()
-            .map_or_else(|| inbox.to_path_buf(), Path::to_path_buf);
-        let linea = texto_o(entry, "linea");
-        let gate_base = if linea.is_empty() {
-            "refs/remotes/origin/main".to_string()
-        } else {
-            self.linea(&linea)
-                .as_ref()
-                .and_then(|l| texto_lleno(l, "branch"))
-                .filter(|b| !b.is_empty())
-                .map_or_else(
-                    || "refs/remotes/origin/main".to_string(),
-                    |b| format!("refs/heads/{b}"),
-                )
-        };
-        let nombre = Path::new(&proyecto)
-            .file_name()
-            .map_or_else(|| proyecto.clone(), |n| n.to_string_lossy().into_owned());
-        let ahora_ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64());
-        let ahora_iso = crate::consumidor::ahora_iso();
-        let mut extra = serde_json::Map::new();
-        for (k, v) in [
-            ("encolado", json!(ahora_iso.clone())),
-            ("gate_base", json!(gate_base)),
-            ("root", json!(inbox.to_string_lossy().to_string())),
-            ("request_id", json!(id.clone())),
-        ] {
-            extra.insert(k.into(), v);
-        }
-        if !linea.is_empty() {
-            extra.insert("linea".into(), json!(linea));
-        }
-        let clase = crate::merge_encolar::clase_del_pedido(
-            inbox,
-            &gestion,
-            (!ticket.is_empty()).then_some(ticket.as_str()),
-        );
-        let nuevo = relay_gate::cola::Nuevo {
-            proyecto: proyecto.clone(),
-            nombre,
-            sha: (!sha.is_empty()).then_some(sha),
-            tipo: "entrega".to_string(),
-            head: None,
-            pr: None,
-            ticket: (!ticket.is_empty()).then_some(ticket),
-            clase: Some(clase.to_string()),
-            quien: (!quien.is_empty()).then_some(quien),
-            etapa: Some("entrega".to_string()),
-            extra,
-            ahora_ts,
-            ahora_iso: ahora_iso.clone(),
-        };
-        let fila = relay_gate::cola_io::enqueue(&gestion, nuevo, &ahora_iso)
-            .map_err(|e| e.to_string())?
-            .fila;
-        // Wake the gate worker without holding the tick: a detached thread
-        // waits the `paso` child, so no zombie stays attached to the motor.
-        let relay = self.relay.clone();
-        let ruta = gestion.clone();
-        std::thread::spawn(move || {
-            let log = ruta.join(".sesiones").join("gate-paso.log");
-            let _ = relay_config::rutas::sesiones_de(&ruta);
-            let salida = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&log)
-                .ok();
-            let mut mando = std::process::Command::new(&relay);
-            mando
-                .args(["gate_cola", "paso"])
-                .arg(&ruta)
-                .stdin(std::process::Stdio::null());
-            if let Some(f) = salida {
-                // `try_clone` only fails on a closed handle we just opened.
-                if let Ok(fuera) = f.try_clone() {
-                    mando.stdout(fuera);
-                }
-                mando.stderr(f);
-            }
-            let _ = mando.status();
-        });
-        Ok(fila.id)
-    }
 }
 
 /// Writes `campos` over the current receipt, drops `quitar`, returns it as stored.
@@ -1186,7 +1062,6 @@ impl PasoMotor<'_> {
         let mut integrar = Integrar { mundo: &mundo };
         let mut registrar = Registrar::new(&mundo, &recibos, &tickets);
         let mut reanudar = Reanudar::new(&mundo);
-        let mut reglas = Reglas { mundo: &mundo };
         let mut autorizada = EntregaAutorizada { mundo: &mundo };
         let mut atascado = Stuck {
             mundo: &mundo,
@@ -1207,7 +1082,6 @@ impl PasoMotor<'_> {
                 &mut registrar,
                 &mut quieta,
                 &mut reanudar,
-                &mut reglas,
                 &mut autorizada,
             ],
         );

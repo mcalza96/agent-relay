@@ -18,8 +18,8 @@ use relay_engine::delivery::{self};
 use relay_engine::delivery_check::{quick, reglas, Reglas};
 use relay_engine::lanzamiento::entrada;
 use relay_git::arbol::GitCli;
-use relay_request::recibo_escritor::{self, Cambio};
-use serde_json::{json, Map, Value};
+
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 use crate::dev_worktree_entregar_pasos::{self as pasos, SUFIJO};
@@ -129,64 +129,30 @@ fn entregar(
     } else {
         reglas(&project, &base, &sha, Some(dir_ref))?
     };
-    let (reglas_avisos, es_roja_timeout, tope_txt, rechazo_txt, fallos_txt) = match &reglas {
-        Reglas::Pasa { avisos } => (avisos.clone(), None, String::new(), None, Vec::new()),
-        Reglas::Expiro { avisos, tope_s } => (
-            avisos.clone(),
-            Some(()),
-            tope_s.to_string(),
-            None,
-            Vec::new(),
-        ),
+    let (avisos, rechazo) = match reglas {
+        Reglas::Pasa { avisos } => (avisos, None),
+        Reglas::Expiro { avisos, tope_s } => {
+            for aviso in &avisos {
+                println!("{aviso}");
+            }
+            // FLUJO-ENTREGA-UN-PROCESO: a timeout is not a verdict and
+            // nothing else re-runs the rules (the motor is opt-in per
+            // project): the dev repeats, like the queued-request lane.
+            return Err(format!(
+                "[regla:gate-reglas] entrega no verificada: reglas excedieron el tope de {tope_s} s bajo carga; \
+                 repite `entregar --pedido {id} --commit {sha}`"
+            ));
+        }
         Reglas::Rechazo {
             motivo,
             fallos,
             avisos,
-        } => (
-            avisos.clone(),
-            None,
-            String::new(),
-            Some(motivo.clone()),
-            fallos.clone(),
-        ),
+        } => (avisos, Some((motivo, fallos))),
     };
-    for aviso in &reglas_avisos {
+    for aviso in &avisos {
         println!("{aviso}");
     }
-    if es_roja_timeout.is_some() || rechazo_txt.is_some() {
-        if es_roja_timeout.is_some() {
-            let tope = tope_txt;
-            if revisar {
-                return Err(format!(
-                    "[regla:gate-reglas] entrega no verificada: reglas excedieron el tope de {tope} s; \
-                     repite la revisión. {SUFIJO}"
-                ));
-            }
-            let mut datos = Map::new();
-            datos.insert("commit".into(), Value::String(sha.clone()));
-            datos.insert("reglas".into(), Value::from("revisar"));
-            datos.insert(
-                "motivo".into(),
-                Value::String(format!("reglas excedieron el tope de {tope} s bajo carga")),
-            );
-            let recibo = recibo_escritor::actualizar(
-                root,
-                id,
-                &Cambio {
-                    a: Some("queued".into()),
-                    datos,
-                    ..Cambio::default()
-                },
-                "relay-cli",
-            )?;
-            println!(
-                "queued: rules timed out under load [regla:gate-reglas]; the engine re-runs them and enqueues the gate on pass"
-            );
-            return Ok(recibo);
-        }
-        let refusal =
-            rechazo_txt.unwrap_or_else(|| "entrega rechazada: reglas en rojo".to_string());
-        let fallos = fallos_txt;
+    if let Some((refusal, fallos)) = rechazo {
         if revisar || fallos.is_empty() {
             return Err(refusal);
         }

@@ -15,9 +15,6 @@ mod integrar;
 mod pr_quieta;
 mod reanudar;
 mod registrar;
-// El ticket pide el archivo `reglas/reglas.rs`; el lint se permite solo aquí.
-#[allow(clippy::module_inception)]
-mod reglas;
 mod stuck;
 
 pub use self::entrega_autorizada::EntregaAutorizada;
@@ -28,7 +25,6 @@ pub use self::registrar::{
     epoch, merge_del_dueno, pr_propia, Registrar, MARCA_FIRMA_GITHUB, MARCA_RECHAZO_GITHUB,
     MARCA_REGISTRO, PREFIJO_LOTE,
 };
-pub use self::reglas::{Reglas, RevisionReglas};
 pub use self::stuck::Stuck;
 
 /// Outside world of the rules: child commands, git, the forge and files.
@@ -130,33 +126,6 @@ pub trait Mundo {
     fn diff_vacio(&self, proyecto: &str, head: &str) -> Option<bool> {
         let _ = (proyecto, head);
         None
-    }
-    /// Re-runs the delivery early rules (`delivery.reglas`) over `head`:
-    /// the presign on `base...head` plus the project's `gate_reglas` under
-    /// `reglas_entrega_s`. `Ok(Pasa)` is green, `Ok(Expiro)` exceeded the
-    /// tope again, `Err` is the red detail. Doubles decide (default refuses).
-    fn reglas_entrega(
-        &mut self,
-        proyecto: &str,
-        base: &str,
-        head: &str,
-        dir: &str,
-    ) -> Result<RevisionReglas, String> {
-        let _ = (proyecto, base, head, dir);
-        Err("mundo sin reglas de entrega".to_string())
-    }
-    /// Enqueues the delivery gate of the request (the same row `entregar`
-    /// queues: tipo `entrega`, etapa `entrega`, the line branch or main as
-    /// its base) and wakes the gate worker. Returns the queue row id.
-    /// Doubles decide (default refuses).
-    fn encolar_gate(
-        &mut self,
-        inbox: &Path,
-        entry: &Value,
-        datos: &Value,
-    ) -> Result<String, String> {
-        let _ = (inbox, entry, datos);
-        Err("mundo sin cola de gate".to_string())
     }
     /// The granted authorization of type `tipo` over `head`, if any
     /// (DELIVER-NATIVE-UNBLOCK C4): the `candados-ok` stamp in force comes
