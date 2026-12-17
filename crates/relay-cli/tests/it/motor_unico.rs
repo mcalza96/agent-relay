@@ -13,6 +13,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
+/// Upper bound for each wait. A pass that passes takes 5–27 s on the gate
+/// machine; under load (~30) the first pass alone went past the old 30 s
+/// and the test failed on PRs that do not touch the motor (#1942, #1995,
+/// KERNEL-PASADA-ACOTADA). A bound, not a target: a healthy run returns as
+/// soon as the condition holds.
+const TOPE_ESPERA: Duration = Duration::from_secs(120);
+
 fn binario() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_relay"))
 }
@@ -142,21 +149,18 @@ fn second_run_on_live_casa_exits_without_a_pass() {
 
     let primero = spawn("motor", &["run", "--cada", "3600"], tmp.path(), &casa);
     let pid_primero = primero.id().to_string();
-    esperar(
-        &casa,
-        Duration::from_secs(30),
-        "candado del primer motor",
-        || pid_del_candado(&casa).as_deref() == Some(pid_primero.as_str()),
-    );
+    esperar(&casa, TOPE_ESPERA, "candado del primer motor", || {
+        pid_del_candado(&casa).as_deref() == Some(pid_primero.as_str())
+    });
     // The first pass appends one line; `--cada 3600` keeps this motor to
     // that single line for the rest of the test.
-    esperar(&casa, Duration::from_secs(30), "primera pasada", || {
+    esperar(&casa, TOPE_ESPERA, "primera pasada", || {
         casa.join("motor.log").is_file()
     });
     let log_antes = std::fs::read(casa.join("motor.log")).expect("motor.log");
 
     let segundo = spawn("motor", &["run", "--cada", "3600"], tmp.path(), &casa);
-    let (codigo, stdout, stderr) = salir_con_tope(segundo, Duration::from_secs(20), "segundo run");
+    let (codigo, stdout, stderr) = salir_con_tope(segundo, TOPE_ESPERA, "segundo run");
     assert_ne!(
         codigo, 0,
         "second run must exit non-zero: {stdout} {stderr}"
@@ -174,8 +178,7 @@ fn second_run_on_live_casa_exits_without_a_pass() {
     assert!(!stdout.contains("tick:"), "{stdout}");
 
     let tick = spawn("motor", &["tick"], tmp.path(), &casa);
-    let (codigo, stdout, stderr) =
-        salir_con_tope(tick, Duration::from_secs(20), "tick con motor vivo");
+    let (codigo, stdout, stderr) = salir_con_tope(tick, TOPE_ESPERA, "tick con motor vivo");
     assert_ne!(
         codigo, 0,
         "tick must not run with a live motor: {stdout} {stderr}"
@@ -185,11 +188,8 @@ fn second_run_on_live_casa_exits_without_a_pass() {
     matar(primero, "primer motor");
     let tercero = spawn("motor", &["run", "--cada", "3600"], tmp.path(), &casa);
     let pid_tercero = tercero.id().to_string();
-    esperar(
-        &casa,
-        Duration::from_secs(30),
-        "candado del tercer motor",
-        || pid_del_candado(&casa).as_deref() == Some(pid_tercero.as_str()),
-    );
+    esperar(&casa, TOPE_ESPERA, "candado del tercer motor", || {
+        pid_del_candado(&casa).as_deref() == Some(pid_tercero.as_str())
+    });
     matar(tercero, "tercer motor");
 }
