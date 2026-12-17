@@ -230,12 +230,12 @@ pub struct Lanzamiento {
     pub ticket: String,
 }
 
-/// Queue states that never own a `dev-` mailbox anymore.
+/// States that never own a `dev-` mailbox anymore: every final state in any
+/// spelling ([`relay_log::consultas::es_final`], the one owner) plus the dev
+/// phases that already ended (`verified` is in review, `finished` the legacy
+/// queue end).
 pub fn es_terminal(estado: &str) -> bool {
-    matches!(
-        estado,
-        "cerrado" | "descartado" | "superseded" | "dropped" | "finished" | "verified"
-    )
+    relay_log::consultas::es_final(estado) || matches!(estado, "verified" | "finished")
 }
 
 /// Live dev behind `buzon` (`dev-<ticket>`): a standing request with a busy

@@ -15,16 +15,6 @@ use crate::despertar_cuota::cuota_reencolados;
 /// Prefix of the `<inbox>/.cuota-<harness>` marks.
 pub const CUOTA_PREFIJO: &str = ".cuota-";
 
-/// Every launch record ([`relay_log::lanzamientos_todos`], FUENTE-UNICA-S6):
-/// the table row overlaid on the frozen log line per id. A broken line is
-/// skipped.
-pub fn registros(root: &Path) -> Vec<Value> {
-    relay_log::lanzamientos_todos(
-        relay_log::connect_if_present(&relay_log::ruta_db(root)).as_ref(),
-        root,
-    )
-}
-
 /// The pause in force: `inbox/.pausa` = `<owner PM> <ticket> [why]`; the owner is `None` unless it starts with `PM`.
 pub fn pausa(root: &Path) -> Option<Option<String>> {
     let texto = std::fs::read_to_string(root.join(".pausa")).ok()?;
@@ -78,7 +68,7 @@ pub fn reanudar(root: &Path, harness: &str, ahora: f64, stamp: &str, cuando: &st
     if hasta > ahora {
         return Vec::new();
     }
-    let registros = registros(root);
+    let registros = relay_log::launches_at(root);
     let reencolados = cuota_reencolados(&marca, &registros);
     if std::fs::remove_file(&ruta).is_err() {
         return Vec::new();

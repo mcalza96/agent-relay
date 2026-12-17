@@ -7,7 +7,8 @@
 use crate::firma_nativa::{self, Juicio};
 use crate::merge_encolar::{encolar_merge, Encargo, Salida};
 use crate::merge_previo::Previo;
-use crate::proyeccion::recibos::leer_registro;
+use relay_core::json::texto_lleno;
+use relay_core::texto::corto;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
 use relay_request::recibos;
@@ -28,12 +29,25 @@ pub fn linea_del_pedido(root: &Path, request_id: &str) -> Option<String> {
     if let Some(l) = crate::receipt_base::show(root, request_id).and_then(|d| s(&d)) {
         return Some(l);
     }
-    let hallados: Vec<Value> = leer_registro(root)
+    let hallados: Vec<Value> = relay_log::launches_at(root)
         .into_iter()
         .filter(|e| e.get("id").and_then(Value::as_str) == Some(request_id))
         .collect();
     match hallados.as_slice() {
         [uno] => s(uno),
+        _ => None,
+    }
+}
+
+/// The line every request of the PR shares, when they all name the same
+/// one; `None` when any has none or they differ. The manual and the
+/// automatic merge both read the PR's line here.
+#[must_use]
+pub fn linea_comun(root: &Path, pedidos: &[String]) -> Option<String> {
+    let lineas: BTreeSet<Option<String>> =
+        pedidos.iter().map(|i| linea_del_pedido(root, i)).collect();
+    match lineas.into_iter().collect::<Vec<_>>().as_slice() {
+        [Some(l)] => Some(l.clone()),
         _ => None,
     }
 }
@@ -173,14 +187,6 @@ pub enum Veredicto {
     NoProcede(NoEncolado),
 }
 
-fn corto(s: &str) -> &str {
-    s.get(..12).unwrap_or(s)
-}
-
-fn texto<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
-    v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
-}
-
 /// The verdict: the outcome when there is something to merge, else the
 /// exact motive why nothing queued.
 pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
@@ -199,13 +205,13 @@ pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
             registrado: head.clone(),
         }));
     }
-    let lanzamientos: Vec<Value> = leer_registro(a.root)
+    let lanzamientos: Vec<Value> = relay_log::launches_at(a.root)
         .into_iter()
-        .filter(|e| texto(e, "project").is_some())
+        .filter(|e| texto_lleno(e, "project").is_some())
         .collect();
     let proyectos: BTreeSet<&str> = lanzamientos
         .iter()
-        .filter_map(|e| texto(e, "project"))
+        .filter_map(|e| texto_lleno(e, "project"))
         .collect();
     let n_proyectos = proyectos.len();
     let [project] = proyectos.into_iter().collect::<Vec<_>>()[..] else {
@@ -237,21 +243,14 @@ pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
     let lanzamiento = lanzamientos
         .iter()
         .rev()
-        .find(|e| texto(e, "id") == Some(primero.as_str()))
+        .find(|e| texto_lleno(e, "id") == Some(primero.as_str()))
         .cloned()
         .unwrap_or(Value::Null);
-    let ticket = texto(&lanzamiento, "ticket")
-        .or_else(|| texto(&datos, "ticket"))
+    let ticket = texto_lleno(&lanzamiento, "ticket")
+        .or_else(|| texto_lleno(&datos, "ticket"))
         .map(str::to_string);
-    let pm = texto(&lanzamiento, "pm").map(str::to_string);
-    let lineas: BTreeSet<Option<String>> = pedidos
-        .iter()
-        .map(|i| linea_del_pedido(a.root, i))
-        .collect();
-    let linea = match lineas.into_iter().collect::<Vec<_>>().as_slice() {
-        [Some(l)] => Some(l.clone()),
-        _ => None,
-    };
+    let pm = texto_lleno(&lanzamiento, "pm").map(str::to_string);
+    let linea = linea_comun(a.root, &pedidos);
     let encargo = Encargo {
         previo: Previo {
             project,

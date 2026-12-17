@@ -61,8 +61,8 @@ impl Gh for GhCli {
 /// missing or unreadable store reads as no data (the measure says `sin
 /// dato`, it never estimates). Sessions of another harness are refused
 /// here too: the core names them.
-struct PuertoTokens {
-    tienda: Option<Opencode>,
+pub(crate) struct PuertoTokens {
+    pub(crate) tienda: Option<Opencode>,
 }
 
 impl Puerto for PuertoTokens {

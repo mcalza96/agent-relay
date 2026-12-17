@@ -118,28 +118,96 @@ pub(crate) fn pasar(gestion: &Path, dias: i64, casa: Option<&Path>, callado: boo
             return 1;
         }
     };
-    let abiertos: BTreeMap<String, gate_tests::AvisoAbierto> =
-        relay_log::compromiso::abiertos(&base)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|e| {
-                e.objeto.clone().and_then(|objeto| {
-                    objeto.starts_with(gate_tests::OBJECT_PREFIX).then(|| {
-                        (
-                            objeto.clone(),
-                            gate_tests::AvisoAbierto::de_hechos(&objeto, e.hechos.as_deref()),
-                        )
-                    })
-                })
-            })
-            .collect();
-    let open: BTreeSet<String> = abiertos.keys().cloned().collect();
+    let ts = ventana.fin.iso();
+    // The rows still open on gate-test objects, grouped by object: the pass
+    // keeps at most one per object.
+    let mut abiertas: BTreeMap<String, Vec<relay_log::compromiso::Encargo>> = BTreeMap::new();
+    for e in relay_log::compromiso::abiertos(&base).unwrap_or_default() {
+        if let Some(objeto) = e
+            .objeto
+            .clone()
+            .filter(|o| o.starts_with(gate_tests::OBJECT_PREFIX))
+        {
+            abiertas.entry(objeto).or_default().push(e);
+        }
+    }
+    // Evidence already announced, from every row in the window (open or
+    // closed): a green ends the aviso, but the runs it named were told, and
+    // the next pass must not call them fresh again.
+    let mut memoria: BTreeMap<String, gate_tests::AvisoAbierto> = BTreeMap::new();
+    for e in relay_log::compromiso::filas_con_objeto(&base, gate_tests::OBJECT_PREFIX)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| Ts::parse(&e.abierta_ts).is_some_and(|t| t >= ventana.inicio))
+    {
+        let Some(objeto) = e.objeto.as_deref() else {
+            continue;
+        };
+        let aviso = gate_tests::AvisoAbierto::de_hechos(objeto, e.hechos.as_deref());
+        if aviso.prueba.is_none() && aviso.corridas.is_empty() {
+            continue;
+        }
+        memoria
+            .entry(objeto.to_string())
+            .or_insert_with(|| gate_tests::AvisoAbierto::solo_objeto(objeto))
+            .absorber(&aviso);
+    }
+    // Legacy rows carry no evidence: while one stays open, the object alone
+    // suppresses the notice, like before.
+    let mut abiertos = memoria.clone();
+    for (objeto, filas) in &abiertas {
+        if filas.iter().any(|e| {
+            let aviso = gate_tests::AvisoAbierto::de_hechos(objeto, e.hechos.as_deref());
+            aviso.prueba.is_none() && aviso.corridas.is_empty()
+        }) {
+            abiertos
+                .entry(objeto.clone())
+                .or_insert_with(|| gate_tests::AvisoAbierto::solo_objeto(objeto));
+        }
+    }
+    // A green verdict after the aviso ends every row of its object (old
+    // re-sends left several open); the evidence memory keeps the same runs
+    // from re-opening it on the next pass.
+    let mut verdes: BTreeSet<String> = BTreeSet::new();
+    let mut closed = 0;
+    for (objeto, filas) in &abiertas {
+        let con_evidencia = filas.iter().any(|e| {
+            gate_tests::AvisoAbierto::de_hechos(objeto, e.hechos.as_deref())
+                .prueba
+                .is_some()
+        });
+        if !con_evidencia {
+            continue;
+        }
+        let verde = filas
+            .iter()
+            .find_map(|e| match relay_log::compromiso::movimiento(&base, e) {
+                Ok(relay_log::compromiso::Movimiento::Hecho(cierre)) => Some(cierre),
+                _ => None,
+            });
+        let Some(cierre) = verde else {
+            continue;
+        };
+        for e in filas {
+            if relay_log::compromiso::cerrar(&base, &e.para, &e.id, &cierre, &ts).unwrap_or(false) {
+                closed += 1;
+            }
+        }
+        verdes.insert(objeto.clone());
+        if !callado {
+            println!("closed {objeto}");
+        }
+    }
+    let open: BTreeSet<String> = abiertas.keys().cloned().collect();
     let entorno = EntornoReal {
         root: inbox.clone(),
         relay: crate::alarma::relay_para_despertar(),
     };
-    let ts = ventana.fin.iso();
     let mut sent = 0;
+    let mut enviados: BTreeSet<String> = BTreeSet::new();
+    // Last message this pass opened per object: a second notice on the same
+    // object (flaky and slow) replaces the first instead of adding a row.
+    let mut nuevos: BTreeMap<String, String> = BTreeMap::new();
     for report in &reports {
         let thresholds = thresholds_map
             .get(&report.project)
@@ -168,6 +236,7 @@ pub(crate) fn pasar(gestion: &Path, dias: i64, casa: Option<&Path>, callado: boo
                         "gate-cola",
                         &ts,
                         Some(&objeto),
+                        relay_log::compromiso::PLAZO_SECS,
                     );
                     // The evidence this notice went out for: the next pass
                     // re-sends only on new runs, never on the same set.
@@ -190,6 +259,38 @@ pub(crate) fn pasar(gestion: &Path, dias: i64, casa: Option<&Path>, callado: boo
                             }
                         }
                     }
+                    // One open per object: the new aviso replaces whatever
+                    // was open on it (older re-sends, or the first notice of
+                    // this same pass).
+                    let mut viejas: Vec<(String, String)> = abiertas
+                        .get(&objeto)
+                        .map(|filas| {
+                            filas
+                                .iter()
+                                .map(|e| (e.para.clone(), e.id.clone()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if let Some(anterior) = nuevos.insert(objeto.clone(), mid.clone()) {
+                        viejas.push((po.clone(), anterior));
+                    }
+                    for (para, id) in viejas {
+                        if para == po && id == mid {
+                            continue;
+                        }
+                        if relay_log::compromiso::cerrar(
+                            &base,
+                            &para,
+                            &id,
+                            &format!("reemplazado por {mid}"),
+                            &ts,
+                        )
+                        .unwrap_or(false)
+                        {
+                            closed += 1;
+                        }
+                    }
+                    enviados.insert(objeto.clone());
                     if !callado {
                         println!("sent {mid} {objeto}");
                     }
@@ -203,12 +304,44 @@ pub(crate) fn pasar(gestion: &Path, dias: i64, casa: Option<&Path>, callado: boo
             }
         }
     }
+    // Objects left with several open rows and no new notice: keep the newest
+    // row (with the merged evidence) and close the rest, so the state always
+    // ends with one per object.
+    for (objeto, filas) in &abiertas {
+        if enviados.contains(objeto) || verdes.contains(objeto) || filas.len() < 2 {
+            continue;
+        }
+        let mut orden = filas.clone();
+        orden.sort_by(|a, b| {
+            (a.abierta_ts.as_str(), a.id.as_str()).cmp(&(b.abierta_ts.as_str(), b.id.as_str()))
+        });
+        let Some((keeper, resto)) = orden.split_last() else {
+            continue;
+        };
+        for e in resto {
+            if relay_log::compromiso::cerrar(
+                &base,
+                &e.para,
+                &e.id,
+                &format!("consolidado en {}", keeper.id),
+                &ts,
+            )
+            .unwrap_or(false)
+            {
+                closed += 1;
+            }
+        }
+        if let Some(aviso) = memoria.get(objeto) {
+            if aviso.prueba.is_some() {
+                let _ = relay_log::compromiso::fijar_hechos(&base, keeper, &aviso.hechos());
+            }
+        }
+    }
     let stale = gate_tests::stale_objects(
         &reports,
         &|p| thresholds_map.get(p).copied().unwrap_or_default(),
         &open,
     );
-    let mut closed = 0;
     for objeto in &stale {
         let rows = relay_log::compromiso::abiertas_objeto(&base, objeto).unwrap_or_default();
         for e in rows {

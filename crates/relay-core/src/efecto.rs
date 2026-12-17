@@ -7,10 +7,16 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{ArbolId, IntentoId, SesionId, Sha};
+use crate::ids::{ArbolId, IntentoId, PedidoId, SesionId, Sha};
 
 /// Outbox recipient of [`Efecto::PublicarEstado`]: the engine, not a mailbox.
 pub const DESTINO_GITHUB: &str = "github";
+
+/// Outbox recipient of [`Efecto::Detener`]: the engine stops the session.
+pub const DESTINO_DETENER: &str = "detener";
+
+/// Outbox recipient of [`Efecto::RetirarWorktree`]: the engine retires it.
+pub const DESTINO_RETIRAR: &str = "retirar-worktree";
 
 /// Lo que una transicion le pide al motor, fuera del pedido.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -29,6 +35,10 @@ pub enum Efecto {
     Lanzar { intento: IntentoId },
     /// Detiene la sesion que estaba corriendo (RUST-51 la ejecuta).
     Detener { sesion: SesionId },
+    /// Retira el worktree, su target y la rama local del pedido terminal, si
+    /// el arbol esta limpio y su punta llego a algun remoto; si no, no borra
+    /// nada y avisa a su PM con la ruta y los commits (WORKTREE-AL-CERRAR).
+    RetirarWorktree { pedido: PedidoId },
     /// Despierta la sesion dormida de un buzon con su aviso (RUST-54 la ejecuta
     /// via `Harness::despertar`; el ancla de foco la aporta el nucleo, no el adapter).
     Despertar { buzon: String, sesion: String },

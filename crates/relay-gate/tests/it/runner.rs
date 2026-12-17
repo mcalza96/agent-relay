@@ -421,11 +421,10 @@ fn cubre_tope_mata_grupo_sin_huerfanos() {
         .collect();
     assert_eq!(pids.len(), 2);
     for pid in pids {
-        let pid = nix::unistd::Pid::from_raw(pid);
-        assert!(matches!(
-            nix::sys::signal::kill(pid, None),
-            Err(nix::errno::Errno::ESRCH)
-        ));
+        assert!(
+            !relay_core::proceso::viva(pid),
+            "pid {pid} outlived the sweep"
+        );
     }
 }
 

@@ -162,6 +162,21 @@ pub fn bare_gate_var(command: &str) -> Option<&'static str> {
 /// decides at merge.
 pub const EMPTY_SELECTION: &str = "seleccion-vacia";
 
+/// Motive of a full run aborted because its PR was merged or closed
+/// mid-run (GATE-CANCELA-MERGEADA): infrastructure, never a verdict, and
+/// the queue does not retry it (`cola_reintento` reads this motive).
+pub const PR_MERGEADA: &str = "pr-mergeada";
+
+/// Detail of a run aborted at a phase boundary because PR `pr` is no
+/// longer open: names the PR, like every other gate refusal.
+#[must_use]
+pub fn motivo_pr_mergeada(pr: u64) -> String {
+    format!(
+        "{PR_MERGEADA}: PR #{pr} ya no está abierta (mergeada o cerrada fuera de la cola): \
+         gate cancelado sin veredicto"
+    )
+}
+
 /// Outcome of the delivery gate, as the queue worker reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
@@ -220,6 +235,41 @@ pub fn quick_phases(command: &Value) -> Vec<String> {
     }
 }
 
+/// Nextest command every declared tree test runs under.
+const NEXTEST: &str = "cargo nextest run --profile ci";
+
+/// The declared tree tests as phases: each selector of
+/// [`ProyectoConfig::tests_arbol`] appended to [`NEXTEST`]. They read the whole
+/// tree and judge any crate, so the delivery selection runs them whatever
+/// crates the diff touches (SELECCION-ARBOL).
+#[must_use]
+pub fn tests_arbol_phases(config: &ProyectoConfig) -> Vec<String> {
+    config
+        .tests_arbol
+        .iter()
+        .map(|selector| format!("{NEXTEST} {selector}"))
+        .collect()
+}
+
+/// The delivery selection: the declared tree tests first, then `gate_entrega`
+/// as declared. The phase list and the book row both read it, so the per-crate
+/// selection can never leave a tree test out.
+#[must_use]
+pub fn selection(config: &ProyectoConfig) -> Value {
+    let mut items: Vec<Value> = tests_arbol_phases(config)
+        .into_iter()
+        .map(Value::String)
+        .collect();
+    if let Some(entrega) = config.gate_entrega.as_ref() {
+        match serde_json::to_value(entrega) {
+            Ok(Value::Array(fases)) => items.extend(fases),
+            Ok(otra) => items.push(otra),
+            Err(_) => {}
+        }
+    }
+    Value::Array(items)
+}
+
 /// Output and exit of the phases, cut at the first red (GATE-FAIL-FAST).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PhasesRun {
@@ -229,6 +279,10 @@ pub struct PhasesRun {
     /// The last phase was ended by a signal, not by its own exit: only
     /// then is a run without results infrastructure and worth a retry.
     pub signaled: bool,
+    /// The run was aborted before a phase because its PR is no longer
+    /// open (GATE-CANCELA-MERGEADA): the detail names the PR. Neither a
+    /// verdict nor infrastructure worth a retry.
+    pub cancelled: Option<String>,
     /// Seconds per phase, keyed by the phase cut to 80 characters.
     pub timings: Vec<(String, f64)>,
 }
@@ -373,6 +427,25 @@ pub fn run_phases(
     timeout_s: f64,
     gate: bool,
 ) -> Result<PhasesRun, Error> {
+    run_phases_con_corte(phases, cwd, env, extra, tmpdir, timeout_s, gate, &|| None)
+}
+
+/// [`run_phases`] with a cutoff asked before every phase, never inside
+/// one: `antes_de_fase` answers `Some(detail)` to abort the run there
+/// with that detail in [`PhasesRun::cancelled`] (GATE-CANCELA-MERGEADA:
+/// the full gate asks it whether its PR is still open). `None` runs the
+/// phase. A run with no phases never asks.
+#[allow(clippy::too_many_arguments)]
+pub fn run_phases_con_corte(
+    phases: &[String],
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    extra: &BTreeMap<String, String>,
+    tmpdir: &Path,
+    timeout_s: f64,
+    gate: bool,
+    antes_de_fase: &dyn Fn() -> Option<String>,
+) -> Result<PhasesRun, Error> {
     let allow: Vec<String> = runner::ENTORNO_SUITE
         .iter()
         .map(|s| s.to_string())
@@ -400,11 +473,25 @@ pub fn run_phases(
     let mut code = 0;
     let mut signaled = false;
     let mut timings = Vec::new();
+    let shell = relay_core::proceso::shell()
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(Error::Payload)?;
     for (i, phase) in phases.iter().enumerate() {
+        if let Some(detalle) = antes_de_fase() {
+            output.push_str(&format!("\n[gate-cancelada] {detalle}\n"));
+            return Ok(PhasesRun {
+                code,
+                output,
+                timed_out: false,
+                signaled: false,
+                cancelled: Some(detalle),
+                timings,
+            });
+        }
         let cut: String = phase.chars().take(120).collect();
         runner::anotar_en_vivo(&format!("[gate] fase {}/{}: {cut}", i + 1, phases.len()));
         let started = std::time::Instant::now();
-        let argv = vec!["sh".to_string(), "-c".to_string(), phase.clone()];
+        let argv = vec![shell.clone(), "-c".to_string(), phase.clone()];
         let Corrida {
             codigo,
             salida,
@@ -434,6 +521,7 @@ pub fn run_phases(
                 output,
                 timed_out: true,
                 signaled: codigo.is_none(),
+                cancelled: None,
                 timings,
             });
         }
@@ -454,6 +542,7 @@ pub fn run_phases(
         output,
         timed_out: false,
         signaled,
+        cancelled: None,
         timings,
     })
 }
@@ -559,32 +648,6 @@ pub fn junit_warnings(summary: &Summary, failures_max: f64, test_max_s: f64) -> 
         ));
     }
     out
-}
-
-/// Median of the last `window` runs per test over its cap, in ms (notice only).
-#[must_use]
-pub fn time_warnings(
-    history: &BTreeMap<String, Vec<f64>>,
-    window: usize,
-    cap_ms: f64,
-) -> Vec<String> {
-    history
-        .iter()
-        .filter(|(_, values)| values.len() >= window && window > 0)
-        .filter_map(|(id, values)| {
-            let mut last: Vec<f64> = values[values.len() - window..].to_vec();
-            last.sort_by(f64::total_cmp);
-            let mid = last.len() / 2;
-            let median = if last.len() % 2 == 1 {
-                last[mid]
-            } else {
-                (last[mid - 1] + last[mid]) / 2.0
-            };
-            (median > cap_ms).then(|| {
-                format!("{id}: mediana {median} ms en {window} corridas sobre {cap_ms} ms")
-            })
-        })
-        .collect()
 }
 
 /// Seconds since the epoch as `YYYY-MM-DDTHH:MM:SS+00:00`.
@@ -736,12 +799,6 @@ pub fn row(head: &RowHead, result: &str, duration_s: u64) -> Map<String, Value> 
 
 /// Warnings kept per book row (`libro_gate_avisos_k`).
 pub const BOOK_WARNINGS: usize = 20;
-/// Runs per test the time median looks at (`VENTANA_TEST`).
-pub const TIME_WINDOW: usize = 5;
-/// Per-test time cap in ms (`TOPE_TEST_MS`, owner 2026-11-24).
-pub const TIME_CAP_MS: f64 = 10.0;
-/// Per-test times JSONL (history for the time warnings, not gate results).
-pub const DURATIONS: &str = "duraciones-tests.jsonl";
 
 /// One delivery gate request.
 #[derive(Debug, Clone, Default)]
@@ -760,6 +817,10 @@ pub struct Request {
     /// phase `extra` as `HOME`, ahead of the process home. `None` in
     /// production: the process home rules, as before.
     pub home: Option<std::path::PathBuf>,
+    /// Free-disk measurement and floor of the gate guard: production entry
+    /// points pass [`crate::tree::Disco::Maquina`]; tests leave the default
+    /// (no host read). See [`crate::tree::Disco`].
+    pub disco: crate::tree::Disco,
 }
 
 /// What the delivery gate leaves: the outcome, the book row and the run output.
@@ -887,31 +948,6 @@ pub fn record(gestion: &Path, row: &Map<String, Value>) -> Result<(), Error> {
     Ok(())
 }
 
-/// Per-test times: append this run, read the history, warn on medians.
-fn times(gestion: &Path, run: &BTreeMap<String, Vec<f64>>) -> Vec<String> {
-    let path = gestion.join(".sesiones").join(DURATIONS);
-    for (id, values) in run {
-        for ms in values {
-            let _ = append_line(&path, &json!({"id": id, "ms": ms}).to_string());
-        }
-    }
-    let mut history: BTreeMap<String, Vec<f64>> = BTreeMap::new();
-    if let Ok(text) = std::fs::read_to_string(&path) {
-        for line in text.lines() {
-            let Ok(v) = serde_json::from_str::<Value>(line) else {
-                continue;
-            };
-            if let (Some(id), Some(ms)) = (
-                v.get("id").and_then(Value::as_str),
-                v.get("ms").and_then(Value::as_f64),
-            ) {
-                history.entry(id.to_string()).or_default().push(ms);
-            }
-        }
-    }
-    time_warnings(&history, TIME_WINDOW, TIME_CAP_MS)
-}
-
 /// Names in the `fallos_conocidos` file of the tested tree: one per line, `#` comments.
 fn known_failures(tree: &Path, file: Option<&str>) -> std::collections::BTreeSet<String> {
     file.filter(|f| crate::tree::relative(f))
@@ -935,7 +971,6 @@ pub(crate) fn read_junits(
     tree: &Path,
     declared: &[String],
     known_file: Option<&str>,
-    gestion: &Path,
     limits: (f64, f64),
 ) -> (
     Option<Summary>,
@@ -949,10 +984,9 @@ pub(crate) fn read_junits(
     let mut detail = Vec::new();
     let mut no_data: Vec<String> = Vec::new();
     let mut warnings = Vec::new();
-    let mut run = BTreeMap::new();
     for relative in declared {
         match crate::junit::parse_file(&tree.join(relative), test_max_s, &known) {
-            Ok((Some(summary), _, timing)) => {
+            Ok((Some(summary), _, _)) => {
                 let passing = known
                     .iter()
                     .filter(|k| !summary.conocidos.contains(k))
@@ -963,7 +997,6 @@ pub(crate) fn read_junits(
                     ));
                 }
                 warnings.extend(junit_warnings(&summary, failures_max, test_max_s));
-                run.extend(timing);
                 merged = Some(crate::resumen::merge(merged, &summary));
                 let (cases, _) = crate::junit::read_details(&tree.join(relative));
                 detail = crate::resumen::merge_details(detail, &cases);
@@ -978,7 +1011,6 @@ pub(crate) fn read_junits(
             }
         }
     }
-    warnings.extend(times(gestion, &run));
     if merged.is_none() && warnings.is_empty() {
         warnings.push("junit declarado y no generado".to_string());
     }
@@ -1094,6 +1126,18 @@ fn classify(
     no_results: &str,
     incremental: bool,
 ) -> (&'static str, Outcome, Value) {
+    if let Some(detalle) = &run.cancelled {
+        // Aborted at a phase boundary because its PR is gone: infra like
+        // a timeout (a book `tope`, never a verdict); the row motive
+        // names it (`pr-mergeada`) and the queue does not retry it.
+        return (
+            "tope",
+            Outcome::Timeout {
+                detail: detalle.clone(),
+            },
+            Value::Null,
+        );
+    }
     if run.timed_out {
         let detail = format!("gate sobre el tope de {timeout_s} s");
         return ("tope", Outcome::Timeout { detail }, Value::Null);
@@ -1422,11 +1466,7 @@ pub fn deliver(
     // The config comes from the judged tree (the fusion, else the tip),
     // never from the main checkout.
     let (config, origen) = config_del_arbol(git, &req.project, probado.as_deref().unwrap_or(&tip))?;
-    let command = config
-        .gate_entrega
-        .as_ref()
-        .map(|c| serde_json::to_value(c).unwrap_or(Value::Null))
-        .unwrap_or(Value::Null);
+    let command = selection(&config);
     let project_name = req
         .project
         .canonicalize()
@@ -1530,6 +1570,7 @@ pub fn deliver(
         test_max_s: config.topes.pt_test_max_s,
         failures_max: config.topes.pt_fallos_max,
         clean_junit: false,
+        disco: req.disco,
     };
     let started = std::time::Instant::now();
     let crate::tree::Ran {
@@ -1556,7 +1597,14 @@ pub fn deliver(
     let rerun_tree = probado.clone().unwrap_or_else(|| tip.clone());
     let isolation = match (&outcome, &names) {
         (Outcome::Red { .. }, Some(failed)) if !failed.is_empty() => {
-            match crate::heredado::pedido(&req.project, &req.gestion, tool, &rerun_tree, failed) {
+            match crate::heredado::pedido(
+                &req.project,
+                &req.gestion,
+                tool,
+                &rerun_tree,
+                failed,
+                req.disco,
+            ) {
                 Ok(order) => isolate_same_tree(&order, failed, git),
                 Err(_) => Isolation::Unavailable,
             }
@@ -1670,6 +1718,10 @@ pub struct FullRequest {
     /// suite; when the head contains it and the project declares
     /// `gate_entrega`, only that selection over `desde..head` runs.
     pub seleccion_desde: Option<String>,
+    /// Free-disk measurement and floor of the gate guard: production entry
+    /// points pass [`crate::tree::Disco::Maquina`]; tests leave the default
+    /// (no host read). See [`crate::tree::Disco`].
+    pub disco: crate::tree::Disco,
 }
 
 /// Motive of a merge gate that ran the selection after main moved outside
@@ -1687,8 +1739,8 @@ fn selection_since(
     tip: &str,
 ) -> Option<(String, Vec<String>)> {
     let desde = req.seleccion_desde.as_deref()?;
-    let command = serde_json::to_value(config.gate_entrega.as_ref()?).ok()?;
-    let steps = phases(&command);
+    config.gate_entrega.as_ref()?;
+    let steps = phases(&selection(config));
     if steps.is_empty() || steps.iter().any(|c| bare_gate_var(c).is_some()) {
         return None;
     }
@@ -2058,6 +2110,7 @@ pub fn full(
         test_max_s: config.topes.pt_test_max_s,
         failures_max: config.topes.pt_fallos_max,
         clean_junit: false,
+        disco: req.disco,
     };
     let started = std::time::Instant::now();
     let crate::tree::Ran {
@@ -2067,9 +2120,11 @@ pub fn full(
         no_data,
         warnings: warnings_run,
     } = if in_place {
-        crate::tree::in_place(&setup, true)?
+        // GATE-CANCELA-MERGEADA: before each phase the run asks whether
+        // the PR it judges is still open; merged or closed aborts there.
+        crate::tree::in_place_con_pr(&setup, true, req.pr)?
     } else {
-        crate::tree::run(&setup, git, true)?
+        crate::tree::run_con_pr(&setup, git, true, req.pr)?
     };
     let inherited = if in_place {
         None
@@ -2102,7 +2157,8 @@ pub fn full(
     // passes alone is machine-dependent, not a regression of the PR.
     let isolation = match (&outcome, &names) {
         (Outcome::Red { .. }, Some(failed)) if !failed.is_empty() => {
-            match crate::heredado::pedido(&req.project, &req.gestion, tool, &tip, failed) {
+            match crate::heredado::pedido(&req.project, &req.gestion, tool, &tip, failed, req.disco)
+            {
                 Ok(order) => isolate_same_tree(&order, failed, git),
                 Err(_) => Isolation::Unavailable,
             }
@@ -2132,6 +2188,8 @@ pub fn full(
     }
     if matches!(settled.outcome, Outcome::NoResults { .. }) {
         row.insert("motivo".to_string(), Value::from("sin-resultados"));
+    } else if run.cancelled.is_some() {
+        row.insert("motivo".to_string(), Value::from(PR_MERGEADA));
     }
     // SLOT-WAIT: the queue wait plus every heavy slot this run waited for,
     // so the panel and the metrics show the gate time lost to slots.
@@ -2218,5 +2276,30 @@ mod tests {
         );
         assert!((espera_ranuras(&salida) - 12.7).abs() < 1e-9);
         assert_eq!(espera_ranuras("clean output\n"), 0.0);
+    }
+
+    // SELECCION-ARBOL: the declared tree tests go first and always, so a diff
+    // that touches only one crate cannot leave them out.
+    #[test]
+    fn la_seleccion_antepone_los_tests_de_arbol_al_gate_de_entrega() {
+        let config = ProyectoConfig {
+            tests_arbol: vec!["-p relay-log --test arch_s9".to_string()],
+            gate_entrega: Some(relay_config::proyecto::ListaFases::Varias(vec![
+                relay_config::proyecto::FaseEntrega::Lenta("echo seleccion".to_string()),
+            ])),
+            ..ProyectoConfig::default()
+        };
+        assert_eq!(
+            phases(&selection(&config)),
+            vec![
+                "cargo nextest run --profile ci -p relay-log --test arch_s9".to_string(),
+                "echo seleccion".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn sin_tests_de_arbol_ni_gate_de_entrega_la_seleccion_es_vacia() {
+        assert!(phases(&selection(&ProyectoConfig::default())).is_empty());
     }
 }

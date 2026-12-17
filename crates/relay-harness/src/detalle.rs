@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 
 use crate::sesion::{Estado, ObservarSesion, Opencode};
@@ -360,8 +360,8 @@ impl Opencode {
         if !self.ruta().is_file() {
             return Err(Desconocida(sid.to_string()));
         }
-        let db = Connection::open_with_flags(self.ruta(), OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|_| Desconocida(sid.to_string()))?;
+        let db =
+            crate::sesion::abrir_lectura(self.ruta()).map_err(|_| Desconocida(sid.to_string()))?;
         let nueva = fila_mapa(&db, "session", sid);
         let vieja = fila_mapa(&db, "session_v2", sid);
         if nueva.is_none() && vieja.is_none() {
@@ -381,7 +381,7 @@ impl Opencode {
         if !self.ruta().is_file() {
             return None;
         }
-        let db = Connection::open_with_flags(self.ruta(), OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        let db = crate::sesion::abrir_lectura(self.ruta()).ok()?;
         let data: String = db
             .query_row(
                 "select data from message where session_id = ?1 \

@@ -102,12 +102,22 @@ pub fn inbox_de_plazo(id: &str) -> Option<PathBuf> {
 /// fires nothing and the motor's own tick still takes the queue.
 pub fn disparar(root: &Path) {
     let relay = super::comprobar::skill().join("bin/relay");
-    disparar_con(root, &relay, &crate::consumidor::MaquinaReal);
+    let env = crate::merge_encolar::entorno_sin_identidad(&relay);
+    let mut criador = crate::consumidor::CriadorReal {
+        env: &env,
+        cwd: root,
+    };
+    disparar_con(root, &relay, relay_core::entorno::epoch_now(), &mut criador);
 }
 
-/// [`disparar`] with an injected relay binary and machine: the fire is
+/// [`disparar`] with an injected relay binary, clock and spawner: the fire is
 /// asserted without spawning in tests.
-pub fn disparar_con(root: &Path, relay: &Path, m: &dyn crate::consumidor::Maquina) -> bool {
+pub fn disparar_con<C: relay_core::entorno::Criador>(
+    root: &Path,
+    relay: &Path,
+    ahora: f64,
+    criador: &mut C,
+) -> bool {
     if !relay.is_file() {
         return false;
     }
@@ -119,16 +129,14 @@ pub fn disparar_con(root: &Path, relay: &Path, m: &dyn crate::consumidor::Maquin
     let qd = super::tick::qdir(root);
     let candado = qd.join(super::consumo::TICK_LOCK);
     let log = crate::consumidor::ruta(root, "lanzar", "log");
-    let env = crate::merge_encolar::entorno_sin_identidad(relay);
     let evento = crate::consumidor::Evento {
         nombre: "lanzar",
         raiz: root,
         argv: &argv,
         log: Some(&log),
-        env: &env,
         candado: Some(&candado),
     };
-    let _ = crate::consumidor::asegurar(&evento, m);
+    let _ = crate::consumidor::asegurar(&evento, ahora, criador);
     true
 }
 

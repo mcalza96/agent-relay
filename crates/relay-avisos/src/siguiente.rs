@@ -49,6 +49,13 @@ pub struct Hechos {
     /// its holder.
     #[serde(default)]
     pub waiting_po: Option<String>,
+    /// The ticket's delivered pedido waits in the gate queue (`G-NNNN`):
+    /// the entrega row for the pedido's current head stands `encolado`,
+    /// `corriendo` or `espera`. The drain pass syncs it from the existing
+    /// gate queue; while present the commitment neither reminds nor
+    /// escalates; setting or clearing it is progress.
+    #[serde(default)]
+    pub espera_gate: Option<String>,
 }
 
 /// How a ticket is stuck, and who can unstick it.
@@ -132,6 +139,7 @@ impl Hechos {
             && self.dev_idle_push.is_none()
             && self.retenido.is_none()
             && self.waiting_po.is_none()
+            && self.espera_gate.is_none()
     }
 
     /// Merge another producer's facts: each present field wins.
@@ -154,6 +162,9 @@ impl Hechos {
         }
         if other.waiting_po.is_some() {
             self.waiting_po.clone_from(&other.waiting_po);
+        }
+        if other.espera_gate.is_some() {
+            self.espera_gate.clone_from(&other.espera_gate);
         }
     }
 }
@@ -239,6 +250,191 @@ pub fn espera_po_vivo(
         }
     }
     pr_viva_del_ticket(base, titular, objeto, ticket, po)
+}
+
+/// The live gate row (`G-NNNN`) holding `ticket`'s delivery, if any
+/// (ALARMA-ESPERA-GATE, ALARMA-TABLERO-VE-GATE): a ticket whose pedido still
+/// stands in the gate queue (`encolado`, `corriendo` or `espera`) is a quiet
+/// wait, like a dependency — never a `TicketOwed` escalation. The delivery
+/// lane enqueues the gate without writing a receipt, so the store may still
+/// show the attempt as launched with no `Entregado` event: then the live row
+/// itself names the pedido (request id) or, when no pedido is projected, the
+/// ticket. A finished row (green or red) frees the quiet clock again; a red
+/// follows its own path. Reads the pedidos from the projection, their heads
+/// from `eventos`, and the live rows from the existing queue file (the same
+/// `gate-cola.jsonl` `vida_lecturas::en_gate` reads) — no new source.
+/// Fail-open (`None`): an unreadable store or queue keeps today's ladder
+/// instead of silencing it.
+#[must_use]
+pub fn gate_en_espera_vivo(
+    base: &rusqlite::Connection,
+    raiz: &std::path::Path,
+    ticket: &str,
+) -> Option<String> {
+    if ticket.is_empty() {
+        return None;
+    }
+    let mut consulta = base
+        .prepare(
+            "SELECT id FROM pedidos
+              WHERE substr(id, 1, length(?1) + 2) = ?1 || '--'
+                 OR json_extract(datos, '$.ticket') = ?1
+              ORDER BY id",
+        )
+        .ok()?;
+    let filas = consulta
+        .query_map([ticket], |fila| fila.get::<_, String>(0))
+        .ok()?;
+    let mut pedidos: Vec<String> = Vec::new();
+    let mut cabezas: Vec<(String, String)> = Vec::new();
+    for fila in filas {
+        let Ok(texto) = fila else { continue };
+        let Ok(id) = relay_core::ids::PedidoId::nuevo(texto) else {
+            continue;
+        };
+        pedidos.push(id.as_str().to_string());
+        let Ok(Some(pedido)) = relay_log::proyeccion::leer(base, &id) else {
+            continue;
+        };
+        if !matches!(pedido.estado(), relay_core::estado::Estado::Entregado) {
+            continue;
+        }
+        let Some(head) = ultimo_head_entregado(base, id.as_str()) else {
+            continue;
+        };
+        cabezas.push((id.as_str().to_string(), head));
+    }
+    let filas_gate = filas_gate(raiz)?;
+    let id_de = |fila: &serde_json::Value| {
+        fila.get("id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    };
+    for (pedido, head) in &cabezas {
+        for fila in &filas_gate {
+            if fila_es_del_pedido(fila, pedido, ticket, head) {
+                return id_de(fila);
+            }
+        }
+    }
+    // No `Entregado` event for the attempt: match the live row against the
+    // pedidos without a known head, or the ticket when none is projected.
+    for fila in &filas_gate {
+        if !fila_viva_entrega(fila) {
+            continue;
+        }
+        let req = request_id_de(fila);
+        let por_pedido = req.is_some_and(|r| {
+            pedidos.iter().any(|p| p == r) && !cabezas.iter().any(|(c, _)| c == r)
+        });
+        let por_ticket = cabezas.is_empty()
+            && fila.get("ticket").and_then(serde_json::Value::as_str) == Some(ticket);
+        if por_pedido || por_ticket {
+            return id_de(fila);
+        }
+    }
+    None
+}
+
+/// Head of the last `Entregado` event of `pedido`, if any: the delivery the
+/// gate queue holds while the pedido stands `Entregado`. Fail-open (`None`).
+fn ultimo_head_entregado(base: &rusqlite::Connection, pedido: &str) -> Option<String> {
+    let mut consulta = base
+        .prepare(
+            "SELECT datos FROM eventos
+              WHERE pedido = ?1 AND tipo = 'Entregado' ORDER BY id DESC LIMIT 1",
+        )
+        .ok()?;
+    let texto: String = consulta
+        .query_map([pedido], |fila| fila.get(0))
+        .ok()?
+        .filter_map(|r| r.ok())
+        .next()?;
+    let datos: serde_json::Value = serde_json::from_str(&texto).ok()?;
+    datos
+        .get("Entregado")?
+        .get("head")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Queue file under one gestion dir, through the shared layout primitives:
+/// [`relay_config::rutas::sesiones_de`] owns the `.sesiones` dir and
+/// [`relay_gate::cola_io::COLA`] owns the file name, so this reader names
+/// neither literal itself (arch_s9). A dir `sesiones_de` refuses (missing
+/// or flag-shaped) simply contributes no queue file.
+fn ruta_cola(gestion: &std::path::Path) -> Option<std::path::PathBuf> {
+    relay_config::rutas::sesiones_de(gestion)
+        .ok()
+        .map(|dir| dir.join(relay_gate::cola_io::COLA))
+}
+
+/// Live rows of the existing gate queue, oldest first. The queue file lives
+/// under the gestion: the inbox root's parent, or the root itself in tests
+/// and single-dir inboxes. Missing files read as empty; an existing file
+/// that cannot be read or parsed fails open (`None`).
+fn filas_gate(raiz: &std::path::Path) -> Option<Vec<serde_json::Value>> {
+    let mut candidatos: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(ruta) = ruta_cola(raiz) {
+        candidatos.push(ruta);
+    }
+    if let Some(padre) = raiz.parent() {
+        if let Some(ruta) = ruta_cola(padre) {
+            if !candidatos.contains(&ruta) {
+                candidatos.push(ruta);
+            }
+        }
+    }
+    let mut filas = Vec::new();
+    for ruta in candidatos {
+        let texto = match std::fs::read_to_string(&ruta) {
+            Ok(texto) => texto,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        for linea in texto.lines().filter(|l| !l.trim().is_empty()) {
+            filas.push(serde_json::from_str::<serde_json::Value>(linea).ok()?);
+        }
+    }
+    Some(filas)
+}
+
+/// Whether a gate row is a live delivery (`encolado`, `corriendo`, `espera`):
+/// the states in which the gate still holds an attempt.
+fn fila_viva_entrega(fila: &serde_json::Value) -> bool {
+    let estado = fila
+        .get("estado")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    matches!(estado, "encolado" | "corriendo" | "espera" | "esperando")
+        && !fila
+            .get("tipo")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|t| t != "entrega")
+}
+
+/// `request_id` a gate row links, at top level or under `origen`.
+fn request_id_de(fila: &serde_json::Value) -> Option<&str> {
+    fila.get("request_id")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| fila.get("origen")?.get("request_id")?.as_str())
+}
+
+/// Whether a gate queue row holds `pedido`'s delivery at `head`: a live
+/// entrega row whose queued sha is the pedido's current head and whose
+/// ticket or request linkage names it. A row of another head or ticket
+/// never matches.
+fn fila_es_del_pedido(fila: &serde_json::Value, pedido: &str, ticket: &str, head: &str) -> bool {
+    if !fila_viva_entrega(fila) {
+        return false;
+    }
+    if fila.get("sha").and_then(serde_json::Value::as_str) != Some(head) {
+        return false;
+    }
+    if fila.get("ticket").and_then(serde_json::Value::as_str) == Some(ticket) {
+        return true;
+    }
+    request_id_de(fila) == Some(pedido)
 }
 
 /// Whether an open red-merge notice already stands owed by `titular` on
@@ -492,6 +688,9 @@ pub enum Accion {
     QuietPr(QuietPr),
     /// An open dependency blocks the ticket: wait for `waiting_on`.
     WaitingDependency { ticket: String, waiting_on: String },
+    /// The ticket's delivered pedido waits in the gate queue (`gate`):
+    /// the commitment stays open but pushes nothing to its holder.
+    WaitingGate { ticket: String, gate: String },
     /// Launchable and nobody launched it.
     Launchable { ticket: String },
     /// A ticket nobody is working on: launch, rescope or drop.
@@ -532,6 +731,12 @@ pub fn siguiente(objeto: Option<&str>, hechos: &Hechos) -> Accion {
     if let Some(detalle) = &hechos.waiting_po {
         return Accion::WaitingPo {
             detalle: detalle.clone(),
+        };
+    }
+    if let Some(gate) = &hechos.espera_gate {
+        return Accion::WaitingGate {
+            ticket: ticket_de(objeto),
+            gate: gate.clone(),
         };
     }
     match &hechos.stuck {
@@ -698,6 +903,10 @@ pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
         Accion::WaitingDependency { ticket, waiting_on } => format!(
             "[encargo] {ticket}: espera {waiting_on}: dependencia abierta; \
              el compromiso queda quieto hasta que entre a main."
+        ),
+        Accion::WaitingGate { ticket, gate } => format!(
+            "[encargo] {ticket}: espera el gate {gate}: entrega en cola; \
+             el compromiso queda quieto hasta que el gate termine."
         ),
         Accion::Launchable { ticket } => format!(
             "[encargo] {ticket}: está lanzable y nadie lo lanzó: lánzalo, \

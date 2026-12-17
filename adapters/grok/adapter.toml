@@ -1,0 +1,75 @@
+# Identity data of the grok adapter (xAI CLI), read by the native signer.
+# The core names no harness: it asks each adapter for these.
+# GROK_SESSION_ID reaches hook processes (10-hooks.md, runner variables) and
+# the agent's own shell (GROK-ENSAYO, 2026-12-17).
+variables_sesion = ["GROK_SESSION_ID"]
+ejecutables = ["grok"]
+
+# Dev child model key (DEV-SIN-CREDENCIALES): the only model credential the
+# launcher passes to a dev child of this adapter; every other known model
+# key never passes. Session vars above pass too.
+llave_modelo = "XAI_API_KEY"
+
+# Capability matrix of the adapter (ADAPTER-MARCA-TOML): this file is the
+# port mark. `verificado` only with test or ensayo evidence; the rest stays
+# `pendiente` with a ticket or `no-soporta` with its motive (HARNESS-MATRIZ-F2).
+[matriz.basica]
+estado = "verificado"
+fecha = "2026-12-17"
+evidencia = "GROK-ENSAYO: grok 2.0.21 con el argv de comando_grok creó hola.txt y commiteó en un repo de prueba (38ce146 hola), exit 0, JSON type=result subtype=success"
+
+[matriz.historial]
+estado = "pendiente"
+ticket = "GROK-ENSAYO"
+
+[matriz.interrumpir]
+estado = "pendiente"
+ticket = "GROK-ENSAYO"
+
+[matriz.preguntas]
+estado = "pendiente"
+ticket = "GROK-ENSAYO"
+
+[matriz.borrar]
+estado = "pendiente"
+ticket = "GROK-ENSAYO"
+
+[matriz.lanzar]
+estado = "verificado"
+fecha = "2026-12-17"
+evidencia = "GROK-ENSAYO: env AGENT_RELAY_BUZON=… grok --session-id <uuid> --output-format json --permission-mode bypassPermissions --cwd <repo> -p <prompt> respetó el session id impuesto (sessionId del JSON = el pasado) y el cwd"
+
+[matriz.liberar]
+estado = "no-soporta"
+motivo = "sin estado que relance procesos: la regla por cwd retira"
+
+[matriz.guard]
+estado = "verificado"
+fecha = "2026-12-17"
+evidencia = "GROK-ENSAYO: con el guard en ~/.grok/hooks/agent-relay.json y AGENT_RELAY_BUZON en el entorno (repo sin worktree de dev), grok -m composer-2.5 recibió «Rejected: bloqueado: git-stash» y «bloqueado: espera-vacia»; el hook hereda el buzón. GROK_CONFIG descarta hooks (no sirve)"
+
+[matriz.entorno]
+estado = "verificado"
+fecha = "2026-12-17"
+evidencia = "GROK-ENSAYO: el agente imprimió SID=$GROK_SESSION_ID igual al session id impuesto por el lanzador"
+
+[matriz."permisos-resume"]
+estado = "pendiente"
+ticket = "GROK-ENSAYO"
+
+[matriz."modelo-por-rol"]
+estado = "pendiente"
+ticket = "GROK-ENSAYO"
+
+[matriz.cuota]
+estado = "verificado"
+fecha = "2026-12-17"
+evidencia = "GROK-ENSAYO: al agotarse la cuenta grok imprime {\"type\":\"error\",\"message\":\"You've hit your usage limit: …\"}; cuota_agotada lo reconoce (tests/cli_harness.rs)"
+
+[matriz."ancla-compactacion"]
+estado = "pendiente"
+ticket = "GROK-ENSAYO"
+
+[matriz.compactar]
+estado = "no-soporta"
+motivo = "sin API de compactación a pedido documentada en la guía local"

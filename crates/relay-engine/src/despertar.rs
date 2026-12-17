@@ -370,6 +370,6 @@ fn leer_bytes_log(root: &Path) -> Vec<u8> {
 }
 
 /// Whole log text (`""` when the mailbox never woke).
-fn leer_log(root: &Path) -> String {
+pub fn leer_log(root: &Path) -> String {
     String::from_utf8_lossy(&leer_bytes_log(root)).into_owned()
 }

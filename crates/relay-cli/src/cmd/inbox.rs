@@ -240,12 +240,7 @@ fn despertar(root: &str, to: &str) {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    let _ = cmd.spawn();
+    let _ = relay_core::proceso::soltar(&mut cmd);
 }
 
 /// `retract`: close what the sender opened by mistake (NO-ACK-NEEDED).
@@ -512,7 +507,6 @@ One mailbox per PM so they can tell each other what they need to know
   traza <inbox> <mailbox> M-N       where a message got: written, decision, wake, seen, read
   lanzar <inbox> --pm PM-x --ticket ID --prompt <path> --repo <app> [--retry --causa CAUSA] [--linea L]
                                     queue a dev; the launcher starts it, never by hand
-  pending | hook | registrar        (still routed to Python)
 ";
 
 fn es_ayuda(args: &[String]) -> bool {

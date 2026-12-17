@@ -37,6 +37,21 @@ pub trait ObservarSesion {
     fn estado(&self, sesion: &str) -> Result<Estado, NoObservada>;
 }
 
+/// How long a read waits on opencode writing its own store.
+const ESPERA_LECTURA: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Read-only connection to the opencode store at `db`: the single opener of
+/// that foreign base. It never writes nor creates the file, and waits
+/// [`ESPERA_LECTURA`] on a busy writer instead of failing at once.
+///
+/// # Errors
+/// The store is missing or unreadable.
+pub fn abrir_lectura(db: impl AsRef<Path>) -> rusqlite::Result<Connection> {
+    let base = Connection::open_with_flags(db.as_ref(), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    base.busy_timeout(ESPERA_LECTURA)?;
+    Ok(base)
+}
+
 /// opencode keeps its sessions in a SQLite file (`session_v2`).
 #[derive(Debug, Clone)]
 pub struct Opencode {
@@ -65,15 +80,16 @@ impl Opencode {
 
     /// Store the running opencode uses: `$OPENCODE_DB`, else
     /// `~/.local/share/opencode/opencode.db`. `None` without a home.
-    /// Spawns one `ps` for the live-run titles (see [`corridas_vivas`]); the
-    /// panel computes that once per refresh and shares it instead.
+    /// Reads one process snapshot for the live-run titles (see
+    /// [`corridas_vivas`]); the panel computes that once per refresh and
+    /// shares it instead.
     pub fn del_entorno(entorno: &dyn Entorno) -> Option<Self> {
         let db = Self::ruta_del_entorno(entorno)?;
         Some(Self::en(db).con_procesos(corridas_vivas()))
     }
 
     /// Store path without the live-run scan: state readers that never judge
-    /// orphaned dev turns (receipt slots, totals) skip the `ps` spawn.
+    /// orphaned dev turns (receipt slots, totals) skip the snapshot.
     pub fn ruta_del_entorno(entorno: &dyn Entorno) -> Option<PathBuf> {
         if let Some(db) = entorno.var("OPENCODE_DB").filter(|v| !v.is_empty()) {
             return Some(PathBuf::from(db));
@@ -112,7 +128,7 @@ impl Opencode {
                 self.db.display()
             )));
         }
-        let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        let db = abrir_lectura(&self.db)
             .map_err(|e| NoObservada(format!("sesion no observada por el puerto: {e}")))?;
         let _ = db.busy_timeout(std::time::Duration::from_secs(60));
         let patron = format!("%[{pedido}]%");
@@ -177,7 +193,7 @@ impl Opencode {
         if !self.db.is_file() {
             return None;
         }
-        let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        let db = abrir_lectura(&self.db).ok()?;
         let texto: String = db
             .query_row(
                 "select data from session_message where session_id = ?1 and type = 'idle' \
@@ -202,7 +218,7 @@ impl Opencode {
     /// legacy `content` shape still counts for older stores.
     #[must_use]
     pub fn herramienta_en_curso(&self, sesion: &str) -> Option<(String, i64)> {
-        let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        let db = abrir_lectura(&self.db).ok()?;
         if let Some(en_curso) = parte_en_curso(&db, sesion) {
             return Some(en_curso);
         }
@@ -298,7 +314,7 @@ impl Opencode {
         if self.ultimo_resultado(sesion).is_some() || self.herramienta_en_curso(sesion).is_some() {
             return None;
         }
-        let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        let db = abrir_lectura(&self.db).ok()?;
         let mut q = db
             .prepare(
                 "select data from session_message where session_id = ?1 and type = 'assistant'",
@@ -343,7 +359,7 @@ impl Opencode {
         if titulo.is_empty() || !self.db.is_file() {
             return Ok(None);
         }
-        let Ok(db) = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        let Ok(db) = abrir_lectura(&self.db) else {
             return Ok(None);
         };
         let Ok(mut q) = db.prepare("select id from session_v2 where title = ?1") else {
@@ -395,26 +411,31 @@ pub fn pids_corrida(marca: &str) -> Vec<i32> {
     if marca.is_empty() {
         return Vec::new();
     }
-    let Ok(out) = std::process::Command::new("ps")
-        .args(["-Ao", "pid=,args="])
-        .stdin(std::process::Stdio::null())
-        .output()
-    else {
+    let Some(tabla) = relay_core::proceso::listar() else {
         return Vec::new();
     };
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|l| {
-            let (pid, args) = l.trim_start().split_once(' ')?;
-            let mut partes = args.split_whitespace();
-            let es_run = partes.next().is_some_and(|p| {
-                p.rsplit('/')
-                    .next()
-                    .is_some_and(|n| n.starts_with("opencode"))
-            }) && partes.next() == Some("run");
-            (es_run && args.contains(marca)).then(|| pid.parse().ok())?
+    tabla
+        .iter()
+        .filter(|p| {
+            let linea = p.command_line();
+            es_corrida(&linea) && linea.contains(marca)
         })
+        .filter_map(|p| i32::try_from(p.pid).ok())
         .collect()
+}
+
+/// Whether a command line is an `opencode run` launch (first token's
+/// basename starts with `opencode`, second token is `run`). Tokenized on
+/// whitespace like the `ps` reading it replaced: a launch whose argv[0]
+/// itself carries the title (`exec -a 'opencode run --title …'`) still
+/// reads as a run, exactly as the `ps` args column showed it.
+fn es_corrida(linea: &str) -> bool {
+    let mut partes = linea.split_whitespace();
+    partes.next().is_some_and(|p| {
+        p.rsplit('/')
+            .next()
+            .is_some_and(|n| n.starts_with("opencode"))
+    }) && partes.next() == Some("run")
 }
 
 /// Live children of `sesion`: `session_v2` rows whose `parent_id` is it and
@@ -425,8 +446,7 @@ pub fn hijas(tienda: &Opencode, sesion: &str) -> Vec<String> {
     if sesion.is_empty() {
         return Vec::new();
     }
-    let Ok(db) = Connection::open_with_flags(tienda.ruta(), OpenFlags::SQLITE_OPEN_READ_ONLY)
-    else {
+    let Ok(db) = abrir_lectura(tienda.ruta()) else {
         return Vec::new();
     };
     let Ok(mut q) =
@@ -543,28 +563,28 @@ pub fn activas_opencode(binario: &str) -> Option<Vec<String>> {
     })
 }
 
-/// Process-wide cache of the live-run `ps` reading: one spawn per
+/// Process-wide cache of the live-run snapshot: one read per
 /// window at most, however many ports the pass builds, and a fresh read
 /// right after a launch ([`invalidar_corridas`]).
 static CACHE: std::sync::Mutex<Option<CorridasCache>> = std::sync::Mutex::new(None);
 
-/// Command lines of the live `opencode run` processes; `None` when `ps`
-/// cannot answer (then no busy session is judged orphaned). Public so the
-/// panel runs it once per refresh and shares the lines across projects
-/// instead of spawning one `ps` per project.
+/// Command lines of the live `opencode run` processes; `None` when the
+/// snapshot cannot be read (then no busy session is judged orphaned).
+/// Public so the panel runs it once per refresh and shares the lines
+/// across projects instead of reading one snapshot per project.
 ///
 /// The motor pass asks through [`Opencode::del_entorno`], once per port it
-/// builds; the process-wide cache below turns those into a single `ps` per
+/// builds; the process-wide cache below turns those into a single read per
 /// [`CORRIDAS_TTL`] window (MOTOR-PASADA-BARATA §4). A launch drops the
 /// cached reading ([`invalidar_corridas`]) so the next pass counts the new
 /// dev instead of waiting out the window.
 pub fn corridas_vivas() -> Option<Vec<String>> {
     let mut guardia = CACHE.lock().ok()?;
     let cache = guardia.get_or_insert_with(CorridasCache::nuevo);
-    cache.vivas(&corridas_de_ps)
+    cache.vivas(&corridas_de_listar)
 }
 
-/// Drop the cached `ps` reading: the next [`corridas_vivas`] spawns
+/// Drop the cached snapshot: the next [`corridas_vivas`] reads
 /// again. Call after launching a dev so the next pass counts it in the
 /// machine quota instead of reusing a reading from before the launch.
 pub fn invalidar_corridas() {
@@ -573,12 +593,12 @@ pub fn invalidar_corridas() {
     }
 }
 
-/// Freshness window of the shared `ps` reading: one spawn per window at
+/// Freshness window of the shared snapshot: one read per window at
 /// most, however many ports the pass builds.
 pub const CORRIDAS_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// One `ps` per window: the first `vivas` call spawns, later calls in the
-/// window share its lines. The runner is injected so tests count spawns.
+/// One read per window: the first `vivas` call reads, later calls in the
+/// window share its lines. The runner is injected so tests count reads.
 pub struct CorridasCache {
     ttl: std::time::Duration,
     cuando: Option<std::time::Instant>,
@@ -626,25 +646,13 @@ impl CorridasCache {
     }
 }
 
-fn corridas_de_ps() -> Option<Vec<String>> {
-    let out = std::process::Command::new("ps")
-        .args(["-Ao", "args="])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
+fn corridas_de_listar() -> Option<Vec<String>> {
+    let tabla = relay_core::proceso::listar()?;
     Some(
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter(|l| {
-                let mut partes = l.split_whitespace();
-                partes.next().is_some_and(|p| {
-                    p.rsplit('/')
-                        .next()
-                        .is_some_and(|n| n.starts_with("opencode"))
-                }) && partes.next() == Some("run")
-            })
-            .map(str::to_string)
+        tabla
+            .iter()
+            .filter(|p| es_corrida(&p.command_line()))
+            .map(relay_core::proceso::ProcesoInfo::command_line)
             .collect(),
     )
 }
@@ -690,7 +698,7 @@ impl Opencode {
         if sesiones.is_empty() || !self.db.is_file() {
             return out;
         }
-        let Ok(db) = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        let Ok(db) = abrir_lectura(&self.db) else {
             return out;
         };
         let _ = db.busy_timeout(std::time::Duration::from_secs(60));
@@ -769,7 +777,7 @@ impl Opencode {
     /// store does not see the session or it records no model.
     #[must_use]
     pub fn modelo(&self, sesion: &str) -> Option<String> {
-        let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        let db = abrir_lectura(&self.db).ok()?;
         let _ = db.busy_timeout(std::time::Duration::from_secs(60));
         let crudo: Option<String> = db
             .query_row(
@@ -787,6 +795,58 @@ impl Opencode {
     }
 }
 
+/// Stops the opencode session `sesion` and its child sessions, then the
+/// `opencode run` processes marked `marca` (the request id; empty for none).
+/// The one stop primitive: `descartar --detener` and the motor's `Detener`
+/// effect both call it. Idempotent: no session and no process is `Ok`.
+///
+/// # Errors
+/// A session or process tree that is still alive after the attempt.
+pub fn detener_sesion_opencode(sesion: &str, marca: &str) -> Result<(), String> {
+    if sesion.is_empty() && pids_corrida(marca).is_empty() {
+        return Ok(());
+    }
+    if !sesion.is_empty() {
+        let binario = crate::lanzar_opencode::binario();
+        match Opencode::del_entorno(&relay_core::entorno::Sistema) {
+            Some(tienda) => {
+                detener_arbol(
+                    &tienda,
+                    sesion,
+                    &|s| interrumpir_opencode(&binario, s),
+                    &|s| matches!(tienda.estado(s), Ok(Estado::Ocupada)),
+                )?;
+                // The service half, read after the interrupts: service devs
+                // leave no `opencode run` behind, so only the service sees them.
+                let objetivos = arbol_sesiones(&tienda, sesion);
+                if let Some(activas) = activas_opencode(&binario) {
+                    let vivas: Vec<String> = objetivos
+                        .into_iter()
+                        .filter(|s| activas.contains(s))
+                        .collect();
+                    if !vivas.is_empty() {
+                        return Err(format!("siguen {vivas:?}; repite"));
+                    }
+                }
+            }
+            // Without a store the tree cannot be listed: the session is
+            // still interrupted, best effort.
+            None => {
+                let _ = interrumpir_opencode(&binario, sesion);
+            }
+        }
+    }
+    pids_corrida(marca)
+        .into_iter()
+        .for_each(relay_core::proceso::terminar_arbol);
+    let quedan = pids_corrida(marca);
+    if quedan.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("siguen vivos {quedan:?}; repite"))
+    }
+}
+
 #[cfg(test)]
 mod tests_corridas {
     #![allow(clippy::unwrap_used)]
@@ -795,7 +855,7 @@ mod tests_corridas {
     use std::time::Duration;
 
     #[test]
-    fn una_ventana_hace_un_solo_ps() {
+    fn una_ventana_hace_un_solo_listar() {
         let llamadas = Cell::new(0_u32);
         let runner = || {
             llamadas.set(llamadas.get() + 1);
@@ -805,7 +865,11 @@ mod tests_corridas {
         assert!(cache.vivas(&runner).is_some());
         assert!(cache.vivas(&runner).is_some());
         assert!(cache.vivas(&runner).is_some());
-        assert_eq!(llamadas.get(), 1, "tres lecturas en la ventana: un solo ps");
+        assert_eq!(
+            llamadas.get(),
+            1,
+            "tres lecturas en la ventana: un solo listar"
+        );
     }
 
     #[test]
@@ -826,14 +890,14 @@ mod tests_corridas {
         let corrida_nueva = "opencode run --title \"dev NUEVO [NUEVO--PM-x--1]\"";
         let llamadas = Cell::new(0_u32);
         let mut cache = CorridasCache::con_ttl(CORRIDAS_TTL);
-        // Pasada sin el dev: `ps` no lo trae y queda cacheado.
+        // Pasada sin el dev: la foto no lo trae y queda cacheado.
         let vivas = cache.vivas(&|| {
             llamadas.set(llamadas.get() + 1);
             Some(Vec::new())
         });
         assert_eq!(vivas, Some(Vec::new()));
         assert_eq!(llamadas.get(), 1);
-        // El lanzamiento invalida: la pasada siguiente vuelve a `ps` y
+        // El lanzamiento invalida: la pasada siguiente vuelve a listar y
         // ya ve la corrida del dev recién lanzado.
         cache.invalidar();
         let vivas = cache.vivas(&|| {

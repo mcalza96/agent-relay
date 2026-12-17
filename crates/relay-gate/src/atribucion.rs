@@ -4,7 +4,7 @@
 //! base, with the declared `rojo` template in the gate's clean tree; the
 //! suite never runs. Fail-closed: anything unclear is `no-concluyente`.
 
-use crate::tree::{self, Setup, State};
+use crate::tree::{self, Disco, Setup, State};
 use relay_git::arbol::Git;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -26,8 +26,15 @@ pub fn tests_del_detalle(detalle: &str) -> Vec<String> {
         .collect()
 }
 
-/// JUnit names → test files the `rojo` template can run: the module of the
-/// name under the directory of the declared glob, with the glob's extension.
+/// JUnit names → test files the `rojo` template can run.
+///
+/// The JUnit `classname` (up to the first ` > `) already names the file in
+/// reporters that write paths there (vitest, pytest, go test): when it
+/// looks like a path (contains `/`) it is used as-is, dots and all, so
+/// `tests/capas.test.ts` never becomes `tests/capas/test/ts.ts`. Only when
+/// it does not look like a path does the dotted-module heuristic below run:
+/// the module of the name under the directory of the declared glob, with
+/// the glob's extension.
 #[must_use]
 pub fn selectores(tests_glob: &str, tests: &[String]) -> Vec<String> {
     let raiz = tests_glob.split(',').next().unwrap_or("").trim();
@@ -44,6 +51,10 @@ pub fn selectores(tests_glob: &str, tests: &[String]) -> Vec<String> {
         .iter()
         .map(|t| {
             let t = t.trim();
+            let classname = t.split(" > ").next().unwrap_or(t).trim();
+            if classname.contains('/') {
+                return classname.to_string();
+            }
             let partes: Vec<&str> = t.split('.').collect();
             let fin = partes
                 .iter()
@@ -96,6 +107,8 @@ pub struct Pedido {
     pub junit: Vec<String>,
     pub state: State,
     pub timeout_s: f64,
+    /// Free-disk measurement and floor of the runs this attribution makes.
+    pub disco: Disco,
 }
 
 /// `(veredicto, detalle)`: `main-rojo` with the tests red on the base,
@@ -136,10 +149,20 @@ pub fn repeat_on(
     let Some(template) = p.rojo.as_deref().filter(|c| c.contains("{tests}")) else {
         return Err("sin comando rojo declarado".into());
     };
-    let rutas: Vec<String> = selectores(&p.tests_glob, selection)
+    let filtros = selectores(&p.tests_glob, selection);
+    // Fail-closed before burning install + build: a literal candidate (no
+    // glob metacharacters) that exists nowhere under the project would only
+    // earn the runner's mute `No test files found`. Glob-shaped candidates
+    // (`**` from the declared glob) cannot be checked literally, so they
+    // run as today.
+    let concretos: Vec<&String> = filtros
         .iter()
-        .map(|s| citar(s))
+        .filter(|s| !s.contains(['*', '?', '[']))
         .collect();
+    if !concretos.is_empty() && concretos.iter().all(|s| !p.project.join(s).is_file()) {
+        return Err(format!("sin archivo para el filtro: {}", filtros.join(" ")));
+    }
+    let rutas: Vec<String> = filtros.iter().map(|s| citar(s)).collect();
     let setup = Setup {
         project: p.project.clone(),
         gestion: p.gestion.clone(),
@@ -155,6 +178,7 @@ pub fn repeat_on(
         test_max_s: f64::INFINITY,
         failures_max: f64::INFINITY,
         clean_junit: true,
+        disco: p.disco,
     };
     let ran = tree::run(&setup, git, true).map_err(|e| {
         e.to_string()

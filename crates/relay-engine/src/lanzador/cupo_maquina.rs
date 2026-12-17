@@ -83,9 +83,7 @@ pub fn cache_candidates(proyectos: &[(PathBuf, PathBuf)]) -> Vec<crate::recursos
         for bd in &build_dirs {
             agrega(&mut out, repo.join(bd), en_vivo);
         }
-        let nombre = repo.file_name().unwrap_or_default();
-        let padre = repo.parent().unwrap_or(repo);
-        let raiz = padre.join(".scrum-worktrees").join(nombre);
+        let raiz = relay_core::fs::worktrees_root(repo);
         let Ok(rd) = std::fs::read_dir(&raiz) else {
             continue;
         };
@@ -110,10 +108,7 @@ pub fn cache_candidates(proyectos: &[(PathBuf, PathBuf)]) -> Vec<crate::recursos
                             m.get("session"),
                             m.get("harness").and_then(Value::as_str),
                             Some(&puerto),
-                            |pid| {
-                                nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None)
-                                    .is_ok()
-                            }
+                            relay_core::proceso::viva
                         ),
                         crate::reacciones::Viveza::Muerta
                     )
@@ -138,6 +133,24 @@ fn temporal(ruta: &str) -> bool {
         .iter()
         .map(|t| real(t))
         .any(|t| r.starts_with(t))
+}
+
+/// `(repo, gestion)` pairs registered on this machine: real, existing,
+/// deduplicated by gestion. The gate/dev retire of the disk relief walks
+/// these; [`gestiones`] is the gestion-only view the quota counts.
+#[must_use]
+pub fn proyectos() -> Vec<(PathBuf, PathBuf)> {
+    let casa = relay_core::entorno::agent_relay_dir();
+    let registro_real = relay_core::entorno::casa()
+        .is_some_and(|h| casa.as_deref().map(real) == Some(real(&h.join(".agent-relay"))));
+    let mut vistas: Vec<(PathBuf, PathBuf)> = proyectos_registrados(casa.as_deref())
+        .into_iter()
+        .filter(|(repo, g)| Path::new(g).is_dir() && !(registro_real && temporal(repo)))
+        .map(|(repo, g)| (real(Path::new(&repo)), real(Path::new(&g))))
+        .collect();
+    vistas.sort();
+    vistas.dedup();
+    vistas
 }
 
 /// `projects.gestiones`: real, existing, deduplicated.

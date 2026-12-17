@@ -107,8 +107,16 @@ fn a_dev_bloqueo_closes_when_its_ticket_is_delivered() {
     let inbox = tmp.path();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     caminar(inbox, "T--PM-x--1", &["pending", "lanzado"], 0);
-    relay_log::compromiso::abrir(&base, "PM-x", "M-7", "dev-T", ABIERTA, Some("ticket:T"))
-        .expect("open");
+    relay_log::compromiso::abrir(
+        &base,
+        "PM-x",
+        "M-7",
+        "dev-T",
+        ABIERTA,
+        Some("ticket:T"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
 
     pasar(&base, inbox, t0 + PLAZO_SECS, &Tecnica, &|_: &str| false).expect("pass");
@@ -144,7 +152,16 @@ fn the_technical_role_own_obligation_escalates_to_the_owner() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::compromiso::abrir(&base, "claude", "M-7", "PM-x", ABIERTA, None).expect("open");
+    relay_log::compromiso::abrir(
+        &base,
+        "claude",
+        "M-7",
+        "PM-x",
+        ABIERTA,
+        None,
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
 
     pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &Tecnica, &|_: &str| {

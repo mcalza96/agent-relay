@@ -2,15 +2,15 @@
 //!
 //! Since FUENTE-UNICA-S3 the `mensaje.*` facts in `eventos.db` are the only
 //! source: `send` records `mensaje.enviado`, `ack` records `mensaje.ack`,
-//! annotations record `mensaje.anotado`, the archiver records
-//! `mensaje.archivado`, and every mutation regenerates the view file. The
+//! annotations record `mensaje.anotado`, and every mutation regenerates the
+//! view file. Retirement of old rows is `relay_log::retiro`. The
 //! legacy files are imported once by [`crate::semilla`] and never parsed
 //! anywhere else. The file lock covers ID reservation in the single
 //! `eventos.db` outbox (FUENTE-UNICA-S7: the per-mailbox `<pm>.avisos.db`
 //! files are retired), and the `(ticket, event, recipient)` key still makes
 //! a resend idempotent.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
@@ -178,18 +178,6 @@ impl Mailbox {
         self.live_rows_frias()
     }
 
-    /// Archived rows; a missing mailbox is empty.
-    pub fn archived(&self) -> Result<Vec<Message>, Error> {
-        semilla::ensure(&self.root, &self.pm)?;
-        let Some(base) = self.events_if_present() else {
-            return Ok(Vec::new());
-        };
-        Ok(relay_log::buzon::archived(&base, &self.pm)?
-            .iter()
-            .map(Self::view_row)
-            .collect())
-    }
-
     /// Every row, live and archived; a missing mailbox is empty.
     pub fn all_messages(&self) -> Result<Vec<Message>, Error> {
         self.every_row()
@@ -201,6 +189,21 @@ impl Mailbox {
             path: self.path().display().to_string(),
             reason: e.to_string(),
         })
+    }
+
+    /// Appends one row to an existing view; `false` (nothing written) when
+    /// there is no view yet or it does not end in a newline, so the caller
+    /// regenerates it whole instead.
+    fn append_row(&self, fila: &Message) -> bool {
+        use std::io::{Read, Seek, SeekFrom, Write};
+        let Ok(mut file) = OpenOptions::new().read(true).append(true).open(self.path()) else {
+            return false;
+        };
+        let mut last = [0u8; 1];
+        let termina_bien = file.seek(SeekFrom::End(-1)).is_ok()
+            && file.read_exact(&mut last).is_ok()
+            && last[0] == b'\n';
+        termina_bien && writeln!(file, "{}", fila.row()).is_ok()
     }
 
     /// Send a message. The ID is reserved in the single `eventos.db`
@@ -257,9 +260,31 @@ impl Mailbox {
                 duplicated: true,
             });
         }
-        relay_log::buzon::record_sent(&base, &self.pm, &id, request.sender, text, request.when, 0)?;
-        let rendered = self.live_rows_from(&base)?;
-        self.render(&rendered)?;
+        let nueva = relay_log::buzon::record_sent(
+            &base,
+            &self.pm,
+            &id,
+            request.sender,
+            text,
+            request.when,
+            0,
+        )?;
+        // A send only adds the newest row: append it to the view instead of
+        // folding the whole history and rewriting the file, which made every
+        // send O(mailbox) and N sends O(N^2) (BUZON-INCREMENTAL). Rows that
+        // change (ack, rewrite, archive) still regenerate the view.
+        let fila = Message {
+            id: id.clone(),
+            sender: request.sender.to_string(),
+            sent: request.when.to_string(),
+            text: text.to_string(),
+            read: "unread".to_string(),
+            ack_by: String::new(),
+        };
+        if !(nueva && self.append_row(&fila)) {
+            let rendered = self.live_rows_from(&base)?;
+            self.render(&rendered)?;
+        }
         Ok(SendResult {
             id,
             duplicated: false,
@@ -326,8 +351,6 @@ impl Mailbox {
         semilla::ensure(&self.root, &self.pm)?;
         let base = self.events()?;
         let live_rows = relay_log::buzon::live(&base, &self.pm)?;
-        let archived_rows = relay_log::buzon::archived(&base, &self.pm)?;
-        let archived: HashSet<&str> = archived_rows.iter().map(|r| r.id.as_str()).collect();
         let mut hechos = Vec::with_capacity(ids.len());
         for id in ids {
             // Each unread generation carries its own ack key (`id` + `sent`
@@ -338,8 +361,7 @@ impl Mailbox {
                 .map(|r| r.sent.as_str())
                 .collect();
             if pendientes.is_empty() {
-                let conocido =
-                    live_rows.iter().any(|r| r.id == *id) || archived.contains(id.as_str());
+                let conocido = live_rows.iter().any(|r| r.id == *id);
                 hechos.push((
                     id.clone(),
                     if conocido {
@@ -423,107 +445,6 @@ impl Mailbox {
         )?;
         self.render(&self.live_rows_from(&base)?)?;
         Ok(true)
-    }
-
-    /// Archives `(id, month)` rows under one lock: records the facts,
-    /// regenerates the live view and appends the rows to the monthly
-    /// archive views (same bytes as the old file move, deduplicated by the
-    /// facts: an already-archived id never appends twice).
-    pub fn archive(&self, retiradas: &[(String, String)]) -> Result<(), Error> {
-        if retiradas.is_empty() {
-            return Ok(());
-        }
-        std::fs::create_dir_all(self.root.join(".relay")).map_err(|e| Error::Io {
-            path: self.root.display().to_string(),
-            reason: e.to_string(),
-        })?;
-        let lock_file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.lock_path())
-            .map_err(|e| Error::Io {
-                path: self.lock_path().display().to_string(),
-                reason: e.to_string(),
-            })?;
-        lock_file.lock().map_err(|e| Error::Lock(e.to_string()))?;
-        let result = self.archive_locked(retiradas);
-        lock_file.unlock().map_err(|e| Error::Lock(e.to_string()))?;
-        result
-    }
-
-    fn archive_locked(&self, retiradas: &[(String, String)]) -> Result<(), Error> {
-        semilla::ensure(&self.root, &self.pm)?;
-        let base = self.events()?;
-        let mut rows: HashMap<String, Vec<Message>> = HashMap::new();
-        for m in self.live_rows_from(&base)? {
-            rows.entry(m.id.clone()).or_default().push(m);
-        }
-        let done: HashSet<(String, String)> = relay_log::buzon::archived(&base, &self.pm)?
-            .into_iter()
-            .map(|r| (r.id, r.sent))
-            .collect();
-        let mut por_mes: BTreeMap<String, Vec<Message>> = BTreeMap::new();
-        for (id, mes) in retiradas {
-            // Each archived generation carries its own fact (`id` + `sent`):
-            // a live row sharing its id with an old archived generation is
-            // still archivable; an already-archived generation is skipped.
-            let Some(filas) = rows.remove(id) else {
-                continue;
-            };
-            for fila in filas {
-                if done.contains(&(fila.id.clone(), fila.sent.clone())) {
-                    continue;
-                }
-                relay_log::buzon::record_archived(
-                    &base, &self.pm, &fila.id, &fila.sent, mes, "sistema", &fila.sent,
-                )?;
-                por_mes.entry(mes.clone()).or_default().push(fila);
-            }
-        }
-        let live = self.live_rows_from(&base)?;
-        self.render(&live)?;
-        for (mes, filas) in &por_mes {
-            self.append_archive(mes, filas)?;
-        }
-        Ok(())
-    }
-
-    /// Appends rows to the monthly archive view, creating it with the
-    /// legacy header when new (same bytes the old file move wrote).
-    fn append_archive(&self, mes: &str, filas: &[Message]) -> Result<(), Error> {
-        let destino = self
-            .root
-            .join("archivo")
-            .join(format!("{}-{mes}.md", self.pm));
-        if let Some(padre) = destino.parent() {
-            std::fs::create_dir_all(padre).map_err(|e| Error::Io {
-                path: padre.display().to_string(),
-                reason: e.to_string(),
-            })?;
-        }
-        let mut salida = String::new();
-        if !destino.is_file() {
-            salida.push_str(&format!(
-                "# Buzon {} (archivo {mes})\n\n| Id | De | Fecha | Texto | Leido |\n|---|---|---|---|---|\n",
-                self.pm
-            ));
-        } else {
-            salida.push_str(&std::fs::read_to_string(&destino).map_err(|e| Error::Io {
-                path: destino.display().to_string(),
-                reason: e.to_string(),
-            })?);
-            if !salida.ends_with('\n') {
-                salida.push('\n');
-            }
-        }
-        for f in filas {
-            salida.push_str(&f.row());
-            salida.push('\n');
-        }
-        std::fs::write(&destino, salida).map_err(|e| Error::Io {
-            path: destino.display().to_string(),
-            reason: e.to_string(),
-        })
     }
 }
 

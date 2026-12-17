@@ -64,7 +64,7 @@ pub fn asistente(root: &Path) -> String {
 
 /// The receipt of the request the notice is about: by ticket, else by PR.
 fn pedido(root: &Path, ticket: Option<&str>, pr: Option<u64>) -> Value {
-    let todos = crate::receipt_base::todos(root);
+    let todos = relay_log::receipts_at(root);
     if let Some(t) = ticket {
         if let Some(d) = todos.iter().find_map(|(id, d)| {
             (id == t || d.get("ticket").and_then(Value::as_str) == Some(t)).then_some(d)
@@ -162,7 +162,6 @@ pub fn despertar_buzon(exe: &Path, root: &Path, buzon: &str) {
     if relay_core::entorno::en_suite() {
         return;
     }
-    use std::os::unix::process::CommandExt;
     let mut mando = std::process::Command::new(exe);
     mando
         .arg("despertar")
@@ -171,7 +170,6 @@ pub fn despertar_buzon(exe: &Path, root: &Path, buzon: &str) {
         .current_dir(root)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .process_group(0);
+        .stderr(std::process::Stdio::null());
     let _ = relay_core::proceso::soltar(&mut mando);
 }

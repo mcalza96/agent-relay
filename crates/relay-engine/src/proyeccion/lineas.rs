@@ -23,7 +23,7 @@ pub struct LineaAbierta {
 /// `.lineas/*.json` records of lines opened before the cut as fallback.
 pub fn leer_lineas<D: Diffs>(root: &Path, diffs: &D) -> Vec<LineaAbierta> {
     let mut lineas = Vec::new();
-    let registros = relay_log::lineas_todas(relay_log::lineas::connection_for(root).as_ref(), root);
+    let registros = relay_log::lineas_todas(relay_log::connection_for(root).as_ref(), root);
     for datos in registros {
         let nombre = datos.get("linea").and_then(|v| v.as_str()).unwrap_or("");
         let proyecto = datos.get("project").and_then(|v| v.as_str()).unwrap_or("");

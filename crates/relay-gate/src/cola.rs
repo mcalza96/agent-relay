@@ -168,11 +168,8 @@ pub struct Encolado {
     pub reemplazo: Option<Entrada>,
 }
 
-/// Live-duplicate key of `encolar` (`approvals.mismo_pedido`).
-fn mismo_pedido(p: &Entrada, nuevo: &Nuevo) -> bool {
-    if nuevo.tipo != "merge" {
-        return p.sha == nuevo.sha && p.etapa.as_deref() == nuevo.etapa.as_deref();
-    }
+/// Whether `p` is a merge row of the same project, PR and stage as `nuevo`.
+fn misma_pr(p: &Entrada, nuevo: &Nuevo) -> bool {
     // The full project path rides in `resto["project"]` (`proyecto` is the
     // display basename); either matches the incoming project.
     let proyecto_vivo = p
@@ -180,10 +177,18 @@ fn mismo_pedido(p: &Entrada, nuevo: &Nuevo) -> bool {
         .get("project")
         .and_then(Value::as_str)
         .unwrap_or(p.proyecto.as_str());
-    if p.tipo != "merge" || proyecto_vivo != nuevo.proyecto || p.pr != nuevo.pr {
-        return false;
+    p.tipo == "merge"
+        && proyecto_vivo == nuevo.proyecto
+        && p.pr == nuevo.pr
+        && p.etapa.as_deref() == nuevo.etapa.as_deref()
+}
+
+/// Live-duplicate key of `encolar` (`approvals.mismo_pedido`).
+fn mismo_pedido(p: &Entrada, nuevo: &Nuevo) -> bool {
+    if nuevo.tipo != "merge" {
+        return p.sha == nuevo.sha && p.etapa.as_deref() == nuevo.etapa.as_deref();
     }
-    if p.etapa.as_deref() != nuevo.etapa.as_deref() {
+    if !misma_pr(p, nuevo) {
         return false;
     }
     match (fila_head(p), nuevo.head.as_deref()) {
@@ -401,10 +406,35 @@ pub fn encolar(pedidos: &mut Vec<Entrada>, nuevo: Nuevo) -> Result<Encolado, Err
             });
         }
     }
+    // A new head of the same PR replaces its waiting merge rows: the old
+    // head can only end in «el head cambió», after a whole gate. A running
+    // row is left alone; the chain refuses its stale head before the gate.
+    let mut reemplazo = None;
+    if nuevo.tipo == "merge" && nuevo.pr.is_some() {
+        if let Some(head) = nuevo.head.as_deref() {
+            for p in pedidos.iter_mut() {
+                if p.estado == "encolado"
+                    && misma_pr(p, &nuevo)
+                    && fila_head(p).is_some_and(|viejo| viejo != head)
+                {
+                    p.estado = REEMPLAZADO.to_string();
+                    p.resto.insert(
+                        "reemplazado_por".to_string(),
+                        Value::String(format!("G-{seq}")),
+                    );
+                    p.resto.insert(
+                        "detalle".to_string(),
+                        Value::String(format!("head {head} registrado en G-{seq}: sin gate")),
+                    );
+                    reemplazo.get_or_insert_with(|| p.clone());
+                }
+            }
+        }
+    }
     pedidos.push(nueva_fila(seq, &nuevo));
     Ok(Encolado {
         indice: pedidos.len() - 1,
-        reemplazo: None,
+        reemplazo,
     })
 }
 
@@ -562,14 +592,22 @@ pub fn lote_candidatos(
 }
 
 /// The first queued entry by priority takes `corriendo` (atomic here).
+/// Rows still inside their retry wait (`no_antes_de` in the future,
+/// GATE-FETCH-ESPERA) keep their turn but are not claimed: the wait is
+/// enforced here, the single `encolado → corriendo` door, so no caller
+/// re-implements it.
 pub fn reclamar(
     pedidos: &mut [Entrada],
     orden: &[String],
     concurrencia: usize,
     carril: usize,
+    ahora: f64,
 ) -> Option<usize> {
+    // Waiting retries never take a slot: they are out of the candidate
+    // set, while `corriendo` rows still count for the quota below.
     let vistas: Vec<carriles::Pedido> = pedidos
         .iter()
+        .filter(|p| p.estado != "encolado" || crate::cola_reintento::debida(p, ahora))
         .map(|p| carriles::Pedido {
             id: p.id.clone(),
             estado: p.estado.clone(),

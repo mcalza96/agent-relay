@@ -12,7 +12,7 @@ use serde_json::json;
 use std::path::Path;
 
 /// Git top level of `cwd`; `None` when it is not a repo checkout.
-fn tope_git(cwd: &str) -> Option<String> {
+pub(crate) fn tope_git(cwd: &str) -> Option<String> {
     let salida = relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(cwd)

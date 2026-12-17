@@ -5,6 +5,8 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use relay_core::status_table::{board_rows, cells};
+
 use super::rutas::glob_simple;
 
 /// Lane of a read-only ticket.
@@ -14,7 +16,7 @@ pub const SOLO_LECTURA: &str = "solo lectura";
 /// `None` without exactly one row.
 #[must_use]
 pub fn lane(gestion: &Path, ticket: &str) -> Option<String> {
-    let filas: Vec<_> = filas_status(gestion)
+    let filas: Vec<_> = board_rows(gestion)
         .into_iter()
         .filter(|(_, t, _)| t == ticket)
         .collect();
@@ -30,147 +32,6 @@ pub fn lane(gestion: &Path, ticket: &str) -> Option<String> {
             .collect::<Vec<_>>()
             .join(" "),
     )
-}
-
-/// Cell where every reader expects the written state (`Estado`).
-pub const STATE_CELL: usize = 3;
-
-/// Position of the `Estado` column in a header row, if `celdas` is one.
-/// A data row never holds a cell that is literally "estado".
-fn header_state_index(celdas: &[String]) -> Option<usize> {
-    celdas.iter().position(|c| {
-        c.trim()
-            .trim_matches('*')
-            .trim()
-            .eq_ignore_ascii_case("estado")
-    })
-}
-
-/// Moves the `Estado` cell to [`STATE_CELL`] so each reader can keep
-/// asking for cell 3 whatever the board's column order is
-/// (`Linea|PM|Fase|Lane|Estado` has it at 4, `epic-mensajes` at 2). Without
-/// a header, or with `Estado` already at 3, the row is returned as is.
-fn move_state_to_cell_3(mut celdas: Vec<String>, state_at: Option<usize>) -> Vec<String> {
-    let Some(i) = state_at.filter(|&i| i != STATE_CELL && i < celdas.len()) else {
-        return celdas;
-    };
-    let cell = celdas.remove(i);
-    while celdas.len() < STATE_CELL {
-        celdas.push(String::new());
-    }
-    celdas.insert(STATE_CELL, cell);
-    celdas
-}
-
-/// Normalized rows of one `STATUS.md` text: (ticket, cells). The `Estado`
-/// column is found by the table's header and always lands in cell 3 (see
-/// [`move_state_to_cell_3`]); without a header the row is returned as is.
-pub fn ticket_rows(texto: &str) -> Vec<(String, Vec<String>)> {
-    let mut filas = Vec::new();
-    // Each table can order its columns differently: the last header
-    // seen says where `Estado` is for the rows that follow it.
-    let mut state_at = None;
-    for linea in texto.lines() {
-        if !es_fila(linea) {
-            continue;
-        }
-        let celdas = celdas_de(linea);
-        if let Some(i) = header_state_index(&celdas) {
-            state_at = Some(i);
-            continue;
-        }
-        if celdas.first().is_some_and(|c| c.to_lowercase() == "ticket") {
-            continue;
-        }
-        let primero = celdas.first().cloned().unwrap_or_default();
-        if let Some(ticket) = id_ticket(&primero) {
-            filas.push((ticket, move_state_to_cell_3(celdas, state_at)));
-        }
-    }
-    filas
-}
-
-/// One board row: (epic, ticket, cells). The `Estado` column is found by
-/// the table's header and always lands in cell 3 (see [`move_state_to_cell_3`]).
-pub fn filas_status(gestion: &Path) -> Vec<(String, String, Vec<String>)> {
-    let mut filas = Vec::new();
-    let patron = gestion.join("epic-*");
-    let epicas = glob_simple(&patron).unwrap_or_default();
-    for epica in epicas {
-        let ruta = epica.join("STATUS.md");
-        let texto = match std::fs::read_to_string(&ruta) {
-            Ok(t) => t,
-            Err(_) => continue,
-        };
-        let nombre = epica
-            .file_name()
-            .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-        for (ticket, celdas) in ticket_rows(&texto) {
-            filas.push((nombre.clone(), ticket, celdas));
-        }
-    }
-    filas
-}
-
-fn es_fila(linea: &str) -> bool {
-    let t = linea.trim();
-    t.starts_with('|') && t.ends_with('|')
-}
-
-/// Split a STATUS row on unescaped pipes.
-pub fn celdas_de(linea: &str) -> Vec<String> {
-    let t = linea.trim();
-    let dentro = t
-        .strip_prefix('|')
-        .and_then(|s| s.strip_suffix('|'))
-        .unwrap_or(t);
-    let mut celdas = Vec::new();
-    let mut actual = String::new();
-    let mut chars = dentro.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\\' && chars.peek() == Some(&'|') {
-            actual.push('|');
-            chars.next();
-        } else if c == '|' {
-            celdas.push(actual.trim().to_string());
-            actual = String::new();
-        } else {
-            actual.push(c);
-        }
-    }
-    celdas.push(actual.trim().to_string());
-    celdas
-}
-
-/// Ticket id of the first cell (prefix match).
-fn id_ticket(primera: &str) -> Option<String> {
-    let bytes = primera.as_bytes();
-    let mut j = 0;
-    while j < bytes.len() && (bytes[j] as char).is_ascii_alphanumeric() {
-        j += 1;
-    }
-    if j == 0 {
-        return None;
-    }
-    loop {
-        if bytes.get(j) != Some(&b'-') {
-            break;
-        }
-        let mut k = j + 1;
-        let mut len = 0;
-        while k < bytes.len() && (bytes[k] as char).is_ascii_alphanumeric() {
-            k += 1;
-            len += 1;
-        }
-        if len == 0 {
-            break;
-        }
-        j = k;
-    }
-    if j == 0 {
-        return None;
-    }
-    Some(primera[..j].to_string())
 }
 
 /// Written state of a cell (`closed (auto: …)` → `closed`).
@@ -233,10 +94,12 @@ pub fn tickets_de_status(gestion: &Path) -> (BTreeSet<String>, BTreeSet<String>)
                 Err(_) => continue,
             };
             for linea in texto.lines() {
-                if !es_fila(linea) {
+                if !linea.trim().ends_with('|') {
                     continue;
                 }
-                let celdas = celdas_de(linea);
+                let Some(celdas) = cells(linea) else {
+                    continue;
+                };
                 let primera = celdas.first().cloned().unwrap_or_default();
                 if let Some(id) = id_archivo(&primera) {
                     destino.insert(id);
@@ -259,6 +122,7 @@ fn id_archivo(primera: &str) -> Option<String> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use relay_core::status_table::STATE_CELL;
 
     fn gestion_con(status: &str) -> tempfile::TempDir {
         let t = tempfile::tempdir().unwrap();
@@ -270,7 +134,7 @@ mod tests {
 
     fn row_cells(status: &str, ticket: &str) -> Vec<String> {
         let t = gestion_con(status);
-        filas_status(t.path())
+        board_rows(t.path())
             .into_iter()
             .find(|(_, id, _)| id == ticket)
             .map(|(_, _, c)| c)

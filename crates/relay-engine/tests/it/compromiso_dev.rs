@@ -88,6 +88,7 @@ fn an_idle_dev_gets_n_dev_pushes_then_the_pm_takes_over() {
         "PM-x",
         ABIERTA,
         Some("ticket:T"),
+        relay_log::compromiso::PLAZO_SECS,
     )
     .expect("open the dev commitment");
     let t0 = epoch_of(ABIERTA).expect("epoch");
@@ -174,8 +175,16 @@ fn a_gone_holder_closes_without_reaching_the_owner() {
         .borrow_mut()
         .insert("dev-GONE".to_string(), Titular::Terminado);
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::compromiso::abrir(&base, "PO", "M-1", "PM-x", ABIERTA, Some("ticket:T2"))
-        .expect("open ghost row");
+    relay_log::compromiso::abrir(
+        &base,
+        "PO",
+        "M-1",
+        "PM-x",
+        ABIERTA,
+        Some("ticket:T2"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open ghost row");
     relay_log::compromiso::abrir(
         &base,
         "dev-GONE",
@@ -183,6 +192,7 @@ fn a_gone_holder_closes_without_reaching_the_owner() {
         "PM-x",
         ABIERTA,
         Some("ticket:GONE"),
+        relay_log::compromiso::PLAZO_SECS,
     )
     .expect("open finished dev row");
     let t0 = epoch_of(ABIERTA).expect("epoch");
@@ -226,6 +236,7 @@ fn a_busy_dev_is_never_pushed() {
         "PM-x",
         ABIERTA,
         Some("ticket:T"),
+        relay_log::compromiso::PLAZO_SECS,
     )
     .expect("open the dev commitment");
     let t0 = epoch_of(ABIERTA).expect("epoch");

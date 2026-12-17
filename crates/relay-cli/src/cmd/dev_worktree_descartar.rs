@@ -22,21 +22,17 @@
 //! harness and its `opencode run` tree is terminated, then the discard runs.
 
 use crate::args::flag;
-use crate::dev_worktree_cerrar_pasos::{
-    borrar_rama_si_libre, leer_recibo, preview_extra, retirar_worktree,
-};
-use crate::dev_worktree_integrar::{bloqueo_revert, exigir_idle, harness_propio};
 use crate::dev_worktree_integrar_pr::sigue_abierta;
-use relay_core::entorno::Sistema;
 use relay_core::json::texto;
 use relay_engine::cierre_git::marker_coincide;
+use relay_engine::cierre_pasos::{borrar_rama_si_libre, preview_extra, retirar_worktree};
 use relay_engine::consumidor::ahora_iso;
 use relay_engine::delivery::{live_entry, resolve};
 use relay_engine::lanzamiento::entrada;
 use relay_engine::proyeccion::recibos::vivos_por_linea;
+use relay_engine::sesion_dev::{bloqueo_revert, exigir_idle, harness_propio};
 use relay_engine::stuck::{self, DISCARDED_STATUS};
 use relay_git::arbol::{Git, GitCli};
-use relay_harness::sesion::ObservarSesion;
 use relay_request::integrar_reglas::IDENTIDAD;
 use relay_request::lineas::{self, GitCliLinea};
 use relay_request::lineas_descarte::{candado_lanzar, descartar_linea};
@@ -120,7 +116,7 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str, cause: &str) -> Resu
         .as_ref()
         .filter(|e| e.suffix == pendiente || e.suffix == bloqueado);
     let Some(entrada_cola) = en_cola else {
-        if let Some(actual) = leer_recibo(root, id) {
+        if let Some(actual) = relay_log::receipt_at(root, id) {
             return descartar_huerfano(root, id, cause, actual);
         }
         return entrada
@@ -362,13 +358,19 @@ fn retirar_si_huerfana(root: &Path, entry: &Value, hecho: Value) -> Result<Value
 /// write, so a concurrent delivery cannot slip between the check and the
 /// write; it drops before `retirar_si_huerfana`, which takes the lock again
 /// to discard the line.
-fn sin_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
+fn sin_entrega(
+    root: &Path,
+    id: &str,
+    cause: &str,
+    git: &dyn Git,
+    encolado: bool,
+) -> Result<Value, String> {
     let (target_liberado, conservadas) = {
         let _candado = candado_lanzar(root)?;
         let entry = entrada(root, id, git)?;
         // FUENTE-UNICA-R4: a delivery is a non-stub receipt (row first),
         // not the legacy file the projector no longer writes.
-        if leer_recibo(root, id).is_some_and(|d| !es_stub(&d)) {
+        if relay_log::receipt_at(root, id).is_some_and(|d| !es_stub(&d)) {
             return Err(
                 "el pedido ya tiene una entrega con commit; no se aborta: usa descartar o cerrar"
                     .into(),
@@ -378,16 +380,25 @@ fn sin_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
         let liberado = free_kept_build_dirs(&project, Path::new(texto(&entry, "directory")));
         exigir_idle(root, &entry, None, &harness_propio(&project))?;
         if !Path::new(texto(&entry, "directory")).exists() {
-            return Err("el pedido no tiene worktree: nada que abortar".into());
+            // ENCOLADO-HUERFANO: an `encolado` stub that never got its
+            // worktree has no dev to stop and nothing to retire: it goes
+            // terminal below, like the orphan receipt path. Any other
+            // stage keeps refusing as before.
+            if !encolado {
+                return Err("el pedido no tiene worktree: nada que abortar".into());
+            }
+            (liberado, Vec::new())
+        } else {
+            let entry = live_entry(entry)?;
+            let rama = format!("refs/heads/{}^{{commit}}", texto(&entry, "branch"));
+            let tip = git.correr(&project, &["rev-parse", &rama]).ok();
+            let conservadas =
+                retirar_restos(root, git, &entry, tip.as_deref().map(str::trim), None)?;
+            (liberado, conservadas)
         }
-        let entry = live_entry(entry)?;
-        let rama = format!("refs/heads/{}^{{commit}}", texto(&entry, "branch"));
-        let tip = git.correr(&project, &["rev-parse", &rama]).ok();
-        let conservadas = retirar_restos(root, git, &entry, tip.as_deref().map(str::trim), None)?;
-        (liberado, conservadas)
     };
     let entry = entrada(root, id, git)?;
-    if let Some(data) = leer_recibo(root, id).filter(|d| !es_stub(d)) {
+    if let Some(data) = relay_log::receipt_at(root, id).filter(|d| !es_stub(d)) {
         if relay_log::consultas::normalizar(texto(&data, "status")) == "discarded" {
             return Ok(con_ramas(data, &[]));
         }
@@ -438,7 +449,7 @@ fn otra_entrega_viva(root: &Path, id: &str) -> bool {
 /// A pending or superseded delivery is retired over its commit.
 fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
     let entry = entrada(root, id, git)?;
-    let data = leer_recibo(root, id).ok_or("falta una entrega con commit")?;
+    let data = relay_log::receipt_at(root, id).ok_or("falta una entrega con commit")?;
     // Legacy damage: an identity field absent from the receipt is not a
     // mismatch; a field present in both and different still refuses. Any
     // absent field makes the receipt legacy, and legacy acceptance also
@@ -520,10 +531,8 @@ pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String
         r => r?,
     };
     let project = PathBuf::from(texto(&entry, "project"));
-    let harness = match texto(&entry, "harness") {
-        "" => harness_propio(&project),
-        h => h.to_string(),
-    };
+    let propio = harness_propio(&project);
+    let harness = relay_engine::sesion_dev::harness_de(&entry, &propio).to_string();
     let sesion = texto(&entry, "session").to_string();
     let pids = relay_harness::sesion::pids_corrida(id);
     // Another harness has no session interrupt: only its run processes can
@@ -536,56 +545,9 @@ pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String
             "no se pudo detener el pedido {id}: el harness {harness} no soporta interrumpir"
         ));
     }
-    // Nothing running and no session: nothing to stop.
-    if sesion.is_empty() && pids.is_empty() {
-        return Ok(());
-    }
-    if !sesion.is_empty() {
-        let binario = relay_harness::lanzar_opencode::binario();
-        match relay_harness::sesion::Opencode::del_entorno(&Sistema) {
-            Some(tienda) => {
-                // The store half: still running per the harness store.
-                relay_harness::sesion::detener_arbol(
-                    &tienda,
-                    &sesion,
-                    &|s| relay_harness::sesion::interrumpir_opencode(&binario, s),
-                    &|s| matches!(tienda.estado(s), Ok(relay_harness::sesion::Estado::Ocupada)),
-                )?;
-                // The service half, read after the interrupts: still
-                // reported running by the service itself (service devs leave
-                // no `opencode run` behind, so the store half cannot see
-                // them).
-                let objetivos = relay_harness::sesion::arbol_sesiones(&tienda, &sesion);
-                if let Some(activas) = relay_harness::sesion::activas_opencode(&binario) {
-                    let vivas: Vec<String> = objetivos
-                        .into_iter()
-                        .filter(|s| activas.contains(s))
-                        .collect();
-                    if !vivas.is_empty() {
-                        return Err(format!(
-                            "no se pudo detener el pedido {id}: siguen {vivas:?}; repite"
-                        ));
-                    }
-                }
-            }
-            // Without a store the tree cannot be listed: the receipt's
-            // session is still interrupted, best effort.
-            None => {
-                let _ = relay_harness::sesion::interrumpir_opencode(&binario, &sesion);
-            }
-        }
-    }
-    relay_harness::sesion::pids_corrida(id)
-        .into_iter()
-        .for_each(relay_core::proceso::terminar_arbol);
-    let quedan = relay_harness::sesion::pids_corrida(id);
-    if quedan.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "no se pudo detener el pedido {id}: siguen vivos {quedan:?}; repite"
-        ))
-    }
+    // One stop primitive, shared with the motor's `Detener` effect.
+    relay_harness::sesion::detener_sesion_opencode(&sesion, id)
+        .map_err(|e| format!("no se pudo detener el pedido {id}: {e}"))
 }
 
 pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
@@ -617,10 +579,10 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
     // the guard drops. Calling it under the lock would deadlock: it ends in
     // `recibo_escritor::actualizar`, which takes `candado_lanzar` again
     // (M-93571).
-    let sin_recibo: Option<bool> = {
+    let (sin_recibo, encolado): (Option<bool>, bool) = {
         let _candado = candado_lanzar(root)?;
         match entrada(root, id, git) {
-            Err(e) if e == SIN_LANZAMIENTO => None,
+            Err(e) if e == SIN_LANZAMIENTO => (None, false),
             Err(e) => return Err(e),
             Ok(entry) => {
                 let ruta = recibo(root, id);
@@ -628,8 +590,13 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
                 // `leer_recibo`), not the legacy file: since the write cut
                 // a terminalized receipt lives only in the table, and a
                 // retry must still see it (idempotent discard).
-                let actual = leer_recibo(root, id);
+                let actual = relay_log::receipt_at(root, id);
                 let stub = actual.as_ref().is_some_and(es_stub);
+                // ENCOLADO-HUERFANO: read before the stub file is retired;
+                // a never-launched `encolado` may discard without a worktree.
+                let encolado = actual.as_ref().is_some_and(|d| {
+                    es_stub(d) && relay_log::consultas::normalizar(texto(d, "status")) == "encolado"
+                });
                 if stub && ruta.exists() {
                     std::fs::remove_file(&ruta).map_err(|e| e.to_string())?;
                 }
@@ -637,7 +604,7 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
                 if sin {
                     revertir(root, &entry)?;
                 }
-                Some(sin)
+                (Some(sin), encolado)
             }
         }
     };
@@ -652,7 +619,7 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
         return Ok(hecho);
     };
     let hecho = if sin_recibo {
-        sin_entrega(root, id, cause, git)?
+        sin_entrega(root, id, cause, git, encolado)?
     } else {
         con_entrega(root, id, cause, git)?
     };

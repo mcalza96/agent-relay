@@ -161,6 +161,44 @@ pub fn rechazo_harness(
     }
 }
 
+/// The dev model the launcher starts: the request's own, else
+/// `[roles.dev].modelo`, else the legacy claude field. One role source,
+/// whatever harness the request names.
+#[must_use]
+pub fn modelo_dev(
+    del_pedido: Option<&str>,
+    del_rol: Option<&str>,
+    claude: Option<&str>,
+    harness: &str,
+) -> Option<String> {
+    let texto = |m: Option<&str>| m.filter(|m| !m.is_empty()).map(str::to_string);
+    texto(del_pedido)
+        .or_else(|| texto(del_rol))
+        .or_else(|| (harness == "claude").then(|| texto(claude)).flatten())
+}
+
+/// Why the harness cannot launch `modelo`, or `None`. The adapter answers
+/// [`Some`]`(false)` for a model it does not offer; `None` (it cannot tell)
+/// never blocks.
+#[must_use]
+pub fn rechazo_modelo(
+    harness: &str,
+    modelo: Option<&str>,
+    declarado: Option<&Path>,
+    ofrece: Option<bool>,
+) -> Option<String> {
+    let modelo = modelo?;
+    (ofrece == Some(false)).then(|| {
+        format!(
+            "modelo {modelo} no disponible en {harness}: lo declara {}; corrige [roles.dev].modelo o el adapter",
+            declarado.map_or_else(
+                || "la config del proyecto".to_string(),
+                |p| p.display().to_string()
+            )
+        )
+    })
+}
+
 /// ENTREGA-EN-COLA-VIVA: a ticket with a live delivery in the gate queue is not relaunched.
 pub fn rechazo_entrega_en_cola(ticket: Option<&str>, gate: &[Value]) -> Option<String> {
     let ticket = ticket.filter(|t| !t.is_empty())?;

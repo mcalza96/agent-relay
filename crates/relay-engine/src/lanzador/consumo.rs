@@ -95,10 +95,7 @@ pub fn tick(
         Decision::Relevo(causa) => {
             if let Some(a) = &actual {
                 if vivo && a.pid != yo {
-                    let _ = nix::sys::signal::kill(
-                        nix::unistd::Pid::from_raw(a.pid),
-                        nix::sys::signal::Signal::SIGTERM,
-                    );
+                    relay_core::proceso::senal_suave(a.pid);
                 }
                 omitido(
                     root,

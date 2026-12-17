@@ -202,10 +202,9 @@ fn cabeza(skill: &Path) -> String {
 
 /// Installed-binary double at `<skill>/bin/relay` running `guion`.
 fn instalar_doble(skill: &Path, guion: &str) {
-    use std::os::unix::fs::PermissionsExt;
     let binario = skill.join("bin/relay");
     std::fs::write(&binario, guion).unwrap();
-    std::fs::set_permissions(&binario, std::fs::Permissions::from_mode(0o755)).unwrap();
+    relay_core::fs::make_executable(&binario).unwrap();
 }
 
 /// The blocked-skill warning mark (`warn_blocked`, once per sha).

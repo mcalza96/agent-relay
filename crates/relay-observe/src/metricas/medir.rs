@@ -330,9 +330,6 @@ pub fn lee_buzon(gestion: &Path, buzon: &str, po_buzon: &str) -> Vec<Mensaje> {
     if let Ok(mb) = relay_notify::mailbox::Mailbox::new(&raiz, vivo) {
         salida.extend(mb.messages().unwrap_or_default().iter().map(en_fila));
     }
-    if let Ok(mb) = relay_notify::mailbox::Mailbox::new(&raiz, buzon) {
-        salida.extend(mb.archived().unwrap_or_default().iter().map(en_fila));
-    }
     salida
 }
 
@@ -881,11 +878,13 @@ mod pruebas {
             "| M-5 | x | 2026-11-08 10:00 +0000 | viejo | unread |\n",
         )
         .unwrap();
+        // Sin archivo, el alias `PO` solo cambia el buzón vivo (como
+        // `path_of`): no queda una segunda fuente de filas archivadas.
         let ids: Vec<_> = lee_buzon(g, "PO", "PM-a")
             .iter()
             .map(|m| m.id.clone())
             .collect();
-        assert_eq!(ids, ["M-1", "M-5"]);
+        assert_eq!(ids, ["M-1", "M-2", "M-3"]);
         assert_eq!(pm_archivado("PM-a-2026-11.md").as_deref(), Some("PM-a"));
         assert_eq!(pm_archivado("PM-a.md"), None);
         assert_eq!(buzones(g, None), ["PM-a", "PO", "otro"]);

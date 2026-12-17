@@ -3,7 +3,6 @@
 //! back to the queue (sure, retryable, expired) or stays uncertain with a
 //! single notice. The rules are [`crate::ops`]'s `reserva.*`.
 
-use super::cuota::registros;
 use crate::ops::{accion, motivo_incierto, titulo, vencida};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -38,7 +37,7 @@ fn fase(e: &Value) -> String {
 /// Runs over every claim of `root`, served from the table queue (fileless
 /// claim rows included); `ahora` in epoch seconds.
 pub fn reconciliar(r: &mut impl Reconcilio, root: &Path, ahora: f64) {
-    let log = registros(root);
+    let log = relay_log::launches_at(root);
     let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
     let reclamos: Vec<(PathBuf, String, Value)> = relay_log::show_queue(base.as_ref(), root)
         .into_iter()

@@ -11,8 +11,6 @@ mod alarma;
 mod ancla;
 #[path = "cmd/archivar.rs"]
 mod archivar;
-#[path = "cmd/archivar_cola.rs"]
-mod archivar_cola;
 #[path = "cmd/archivar_piernas.rs"]
 mod archivar_piernas;
 #[path = "cmd/archivar_tableros.rs"]
@@ -52,10 +50,6 @@ mod dev_worktree_abrir;
 mod dev_worktree_aprobar;
 #[path = "cmd/dev_worktree_cerrar.rs"]
 mod dev_worktree_cerrar;
-#[path = "cmd/dev_worktree_cerrar_linea.rs"]
-mod dev_worktree_cerrar_linea;
-#[path = "cmd/dev_worktree_cerrar_pasos.rs"]
-mod dev_worktree_cerrar_pasos;
 #[path = "cmd/dev_worktree_descartar.rs"]
 mod dev_worktree_descartar;
 #[path = "cmd/dev_worktree_descartar_linea.rs"]
@@ -66,8 +60,6 @@ mod dev_worktree_entregar;
 mod dev_worktree_entregar_encolado;
 #[path = "cmd/dev_worktree_entregar_pasos.rs"]
 mod dev_worktree_entregar_pasos;
-#[path = "cmd/dev_worktree_fusionar.rs"]
-mod dev_worktree_fusionar;
 #[path = "cmd/dev_worktree_help.rs"]
 mod dev_worktree_help;
 #[path = "cmd/dev_worktree_integrar.rs"]
@@ -84,8 +76,6 @@ mod dev_worktree_preview;
 mod dev_worktree_registrar;
 #[path = "cmd/dev_worktree_retirar_ticket.rs"]
 mod dev_worktree_retirar_ticket;
-#[path = "cmd/dev_worktree_retiro.rs"]
-mod dev_worktree_retiro;
 #[path = "cmd/dev_worktree_retocar.rs"]
 mod dev_worktree_retocar;
 #[path = "cmd/dev_worktree_reubicar.rs"]
@@ -106,8 +96,6 @@ mod focus_escrituras;
 mod focus_revision;
 #[path = "cmd/fusionar_registro.rs"]
 mod fusionar_registro;
-#[path = "cmd/gate.rs"]
-mod gate;
 #[path = "cmd/gate_deliver.rs"]
 mod gate_deliver;
 #[path = "cmd/gate_ejecutar.rs"]
@@ -130,6 +118,8 @@ mod inbox_lanzar;
 mod inbox_relevada;
 #[path = "cmd/inbox_traza.rs"]
 mod inbox_traza;
+#[path = "cmd/init.rs"]
+mod init;
 #[path = "cmd/lanzables.rs"]
 mod lanzables;
 #[path = "cmd/lanzar.rs"]
@@ -167,18 +157,26 @@ mod pendientes;
 mod pendientes_secciones;
 #[path = "cmd/pr_watch.rs"]
 mod pr_watch;
+#[path = "cmd/presupuesto.rs"]
+mod presupuesto;
 #[path = "cmd/pulso.rs"]
 mod pulso;
 #[path = "cmd/pulso_vistas.rs"]
 mod pulso_vistas;
 #[path = "cmd/quien.rs"]
 mod quien;
-mod raiz;
+use relay_core::raiz;
 #[path = "cmd/recursos.rs"]
 mod recursos;
+#[path = "cmd/registrar.rs"]
+mod registrar;
+#[path = "cmd/rendimiento.rs"]
+mod rendimiento;
 #[path = "cmd/request.rs"]
 mod request;
 mod salida;
+#[path = "cmd/scan.rs"]
+mod scan;
 #[path = "cmd/sesiones.rs"]
 mod sesiones;
 #[path = "cmd/skill_al_dia.rs"]
@@ -221,9 +219,14 @@ const EXENTOS_PUERTA: &[&str] = &[
     // LECTURA-ACOTADA: the guard calls `lectura decidir` before every dev
     // read; same fail-open local plumbing as `mapa racha` above.
     "lectura",
+    // ESCANEO-ACOTADO: the guard calls `scan decidir` before every dev
+    // shell command; same fail-open local plumbing.
+    "scan",
     "fusionar-registro",
     "verificar",
     "quien",
+    "init",
+    "registrar",
 ];
 
 fn cli() -> Command {
@@ -463,6 +466,32 @@ fn cli() -> Command {
             ),
     );
     toplevel = toplevel.subcommand(
+        Command::new("rendimiento")
+            .about("read-only snapshot of time and resource use (native): <gestion> [--dias N] [--json]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    toplevel = toplevel.subcommand(
+        Command::new("presupuesto")
+            .about("tokens per dev intento and per PM per day (read-only): <gestion> [--dias N] [--json]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    toplevel = toplevel.subcommand(
         Command::new("metricas")
             .about("honest metrics of a management (native): <gestion> [--dias N] [--json]")
             .disable_help_flag(true)
@@ -601,12 +630,16 @@ fn cli() -> Command {
         "mapa",
         "pendientes",
         "publicar",
+        "install",
+        "scan",
         "status",
         "trinquete",
         "update",
         "generar",
         "fusionar-registro",
         "quien",
+        "init",
+        "registrar",
         "verificar",
     ] {
         let texto = match name {
@@ -627,12 +660,18 @@ fn cli() -> Command {
             "mapa" => "exploration map query + read streak (native): consulta|racha",
             "pendientes" => "pending projection (native)",
             "publicar" => "dist alias (native)",
+            "install" => "dist alias (native): [PROJECT]",
+            "scan" => "bounded-scan verdict (native): decidir",
             "status" => "board (native)",
             "trinquete" => "ratchet (native)",
             "update" => "dist alias (native)",
             "generar" => "generated tree (native): [proyecto]",
             "fusionar-registro" => "git merge driver (native): BASE OURS THEIRS [PATH]",
             "quien" => "session mailbox (native): [cwd] [--sesion SID]",
+            "init" => "create a management directory (native, idempotent): <gestion>",
+            "registrar" => {
+                "register this session (native): --rol <rol> [--harness H] [--sesion ID]"
+            }
             "verificar" => "session gate (native): [proyecto]",
             _ => "native",
         };
@@ -690,14 +729,23 @@ fn main() {
     // Rejection stops the action with the same `relay: …` line. Gate child
     // (`gate_cola ejecutar`) runs from a snapshot, not the live skill.
     if !EXENTOS_PUERTA.contains(&canonical) {
-        let primero = matches
+        let resto: Vec<String> = matches
             .subcommand_matches(subcommand)
             .and_then(|m| m.get_many::<String>("resto"))
-            .and_then(|mut v| v.next())
-            .cloned()
+            .map(|v| v.cloned().collect())
             .unwrap_or_default();
-        let hijo_del_gate = canonical == "gate_cola" && primero == "ejecutar";
-        if !hijo_del_gate {
+        let primero = resto.first().cloned().unwrap_or_default();
+        // Queue-stepping plumbing never freshness-gates: `ejecutar`
+        // already skips (snapshot), and the woken `paso` daemon must not
+        // contend or pre-advance the detached skill advance
+        // (MERGE-CIERRA-ANTES-DE-SKILL: the fondo run below notes the
+        // single row; a silent pre-advance here would eat it).
+        let cola = canonical == "gate_cola" && (primero == "ejecutar" || primero == "paso");
+        // The detached advance is the accounted advancer itself: gating
+        // it would advance silently here and leave the fondo run with
+        // nothing to note.
+        let fondo = canonical == "skill_al_dia" && resto.iter().any(|a| a == "--fondo");
+        if !cola && !fondo {
             let veredicto = skill_al_dia::verify(None, None, false);
             if let Some(rechazo) = veredicto.rejection {
                 eprintln!("relay: {rechazo}");
@@ -730,10 +778,6 @@ fn main() {
         }
         "gate" => {
             let args = remaining(&matches, subcommand);
-            // Python unittest runner as a gate phase.
-            if args.first().map(String::as_str) == Some("python-unittest") {
-                tiempos::salir(gate::python_unittest(&args[1..]));
-            }
             if args.first().map(String::as_str) == Some("deliver") {
                 tiempos::salir(gate_deliver::ejecutar(&args[1..], false));
             }
@@ -789,11 +833,17 @@ fn main() {
             let args = remaining(&matches, subcommand);
             tiempos::salir(medir::run(&args));
         }
+        "rendimiento" => {
+            let args = remaining(&matches, subcommand);
+            tiempos::salir(rendimiento::run(&args));
+        }
         "maquina" => tiempos::salir(maquina::run(&remaining(&matches, subcommand))),
         // MAPA-EXPLORACION: `mapa consulta|racha` is native and fail-open.
         "mapa" => tiempos::salir(mapa::run(&remaining(&matches, subcommand))),
         // LECTURA-ACOTADA: `lectura decidir` is native and fail-open.
         "lectura" => tiempos::salir(lectura::run(&remaining(&matches, subcommand))),
+        // ESCANEO-ACOTADO: `scan decidir` is native and fail-open.
+        "scan" => tiempos::salir(scan::run(&remaining(&matches, subcommand))),
         "metricas" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(metricas::run(&args));
@@ -832,11 +882,12 @@ fn main() {
         }
         "lanzar" => tiempos::salir(lanzar::run(&remaining(&matches, subcommand))),
         "dist" => tiempos::salir(dist::run(&remaining(&matches, subcommand))),
-        "publicar" | "update" | "build" => {
+        "publicar" | "update" | "build" | "install" => {
             tiempos::salir(dist::alias(canonical, &remaining(&matches, subcommand)))
         }
         "away" => tiempos::salir(away::run(&remaining(&matches, subcommand))),
         "trinquete" => tiempos::salir(trinquete::run(&remaining(&matches, subcommand))),
+        "presupuesto" => tiempos::salir(presupuesto::run(&remaining(&matches, subcommand))),
         "motor" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(motor::run(&args));
@@ -902,6 +953,12 @@ fn main() {
         }
         "fusionar-registro" => {
             tiempos::salir(fusionar_registro::run(&remaining(&matches, subcommand)));
+        }
+        "init" => {
+            tiempos::salir(init::run(&remaining(&matches, subcommand)));
+        }
+        "registrar" => {
+            tiempos::salir(registrar::run(&remaining(&matches, subcommand)));
         }
         "quien" => {
             tiempos::salir(quien::run(&remaining(&matches, subcommand)));

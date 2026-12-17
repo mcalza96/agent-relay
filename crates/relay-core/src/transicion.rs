@@ -222,7 +222,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
         Evento::Cerrado { .. } => match p.estado() {
             // Delivered onward too: the integrated-elsewhere and manual
             // closes retire an order whose content already reached main
-            // without a forge merge event (`close::decidir_legado`).
+            // without a forge merge event (the receipt close in `relay_engine::cierre`).
             Estado::Entregado | Estado::EnRevision => cerrar(p),
             Estado::PrAbierta { .. } | Estado::Firmada { .. } => cerrar(p),
             Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => cerrar(p),
@@ -356,26 +356,49 @@ fn revisar(p: &Pedido, arbol: &ArbolId) -> Result<Transicion, Rechazo> {
     ))
 }
 
+fn efecto_detener(i: &Intento) -> Vec<Efecto> {
+    i.sesion()
+        .cloned()
+        .map(|sesion| Efecto::Detener { sesion })
+        .into_iter()
+        .collect()
+}
+
+/// Stop effect for the session of the latest attempt, if it has one.
+fn detener_ultimo(p: &Pedido) -> Vec<Efecto> {
+    p.intentos().last().map(efecto_detener).unwrap_or_default()
+}
+
+/// Effects of a terminal transition: stop the latest attempt's session and
+/// retire the request's worktree. Both are deduplicated by their outbox key
+/// (WORKTREE-AL-CERRAR: one effect, shared by close, drop and discard).
+fn terminales(p: &Pedido) -> Vec<Efecto> {
+    let mut efectos = detener_ultimo(p);
+    efectos.push(Efecto::RetirarWorktree {
+        pedido: p.id().clone(),
+    });
+    efectos
+}
+
 fn cerrar(p: &Pedido) -> Result<Transicion, Rechazo> {
-    // Idempotente (I2): cerrar lo cerrado no cambia nada.
-    Ok(mover(p, Estado::Cerrado, vec![]))
+    // Idempotente (I2): cerrar lo cerrado no cambia nada; the session stop and
+    // the worktree retire are deduplicated by their outbox keys.
+    Ok(mover(p, Estado::Cerrado, terminales(p)))
 }
 
 fn detener(p: &Pedido) -> Result<Transicion, Rechazo> {
-    let sesion = p
-        .intentos()
-        .last()
-        .and_then(|i| i.sesion())
-        .cloned()
-        .map(|sesion| Efecto::Detener { sesion });
-    Ok(mover(p, Estado::Detenido, sesion.into_iter().collect()))
+    Ok(mover(p, Estado::Detenido, detener_ultimo(p)))
 }
 
 fn caer(p: &Pedido, intento: &IntentoId) -> Result<Transicion, Rechazo> {
-    if !p.intentos().iter().any(|i| i.id() == intento) {
+    let Some(caido) = p.intentos().iter().find(|i| i.id() == intento) else {
         return Err(Rechazo::IntentoDesconocido);
-    }
-    Ok(mover(p, Estado::Caido, vec![]))
+    };
+    let mut efectos = efecto_detener(caido);
+    efectos.push(Efecto::RetirarWorktree {
+        pedido: p.id().clone(),
+    });
+    Ok(mover(p, Estado::Caido, efectos))
 }
 
 fn devolver(p: &Pedido) -> Result<Transicion, Rechazo> {
@@ -383,7 +406,8 @@ fn devolver(p: &Pedido) -> Result<Transicion, Rechazo> {
 }
 
 fn descartar(p: &Pedido) -> Result<Transicion, Rechazo> {
-    Ok(mover(p, Estado::Descartado, vec![]))
+    // Same terminal effects as close and drop: no twin path.
+    Ok(mover(p, Estado::Descartado, terminales(p)))
 }
 
 fn reintentar(p: &Pedido, intento: &IntentoId, base: &Sha) -> Result<Transicion, Rechazo> {

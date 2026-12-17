@@ -28,6 +28,7 @@ use serde_json::{json, Value};
 
 use crate::forja_memo::{ForjaMemo, ListadoForja};
 use crate::legacy_pass::ChildRunner;
+use relay_core::json::texto_lleno;
 
 /// The only main ref that is read (the background fetch keeps it fresh).
 pub const MAIN: &str = "refs/remotes/origin/main";
@@ -110,9 +111,9 @@ pub trait Vista {
 /// registered: same number, base `main` of the same repo, same head branch.
 pub fn pr_de_forja(gh: &dyn GitHub, datos: &Value) -> Option<Value> {
     let numero = datos.get("pr").and_then(Value::as_u64).filter(|n| *n > 0)?;
-    let nombre = texto(datos, "pr_repo")?;
-    let proyecto = texto(datos, "project")?;
-    let rama = texto(datos, "pr_branch").or_else(|| texto(datos, "branch"))?;
+    let nombre = texto_lleno(datos, "pr_repo")?;
+    let proyecto = texto_lleno(datos, "project")?;
+    let rama = texto_lleno(datos, "pr_branch").or_else(|| texto_lleno(datos, "branch"))?;
     let crudo = gh
         .api(proyecto, &format!("repos/{nombre}/pulls/{numero}"))
         .ok()?;
@@ -128,11 +129,11 @@ pub fn pr_de_forja(gh: &dyn GitHub, datos: &Value) -> Option<Value> {
 #[must_use]
 pub fn merge_de_forja(pr: &Value, tip: &str) -> Option<String> {
     let head = pr.pointer("/head/sha").and_then(Value::as_str)?;
-    texto(pr, "merged_at")?;
+    texto_lleno(pr, "merged_at")?;
     if head != tip {
         return None;
     }
-    texto(pr, "merge_commit_sha").map(str::to_string)
+    texto_lleno(pr, "merge_commit_sha").map(str::to_string)
 }
 
 /// Runs the effects; production uses [`EjecutorReal`].
@@ -244,8 +245,8 @@ fn fallo(
     };
     ejecutor.proyectar(id, datos, campos).ok()?;
     estrena.then(|| {
-        let ticket = texto(datos, "ticket").unwrap_or(id).to_string();
-        let pm = texto(datos, "pm").unwrap_or("PO").to_string();
+        let ticket = texto_lleno(datos, "ticket").unwrap_or(id).to_string();
+        let pm = texto_lleno(datos, "pm").unwrap_or("PO").to_string();
         let texto_aviso = format!(
             "[encargo] {ticket}: el motor no pudo aplicar {REGLA} a {id}: {motivo}. \
              Resuélvelo y corre `relay dev_worktree cerrar {} --pedido {id} --integrado <sha>`",
@@ -255,15 +256,8 @@ fn fallo(
     })
 }
 
-fn texto<'a>(datos: &'a Value, clave: &str) -> Option<&'a str> {
-    datos
-        .get(clave)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-}
-
 fn abierto(datos: &Value) -> bool {
-    matches!(texto(datos, "status"), Some("delivered" | "verified"))
+    matches!(texto_lleno(datos, "status"), Some("delivered" | "verified"))
 }
 
 /// Age order of a receipt: the `created` stamp when it parses, else 0, with
@@ -278,8 +272,11 @@ fn antiguedad<'a>(datos: &'a Value, id: &'a str) -> (f64, &'a str) {
 
 /// A merge younger than the grace is being closed by `mergear`.
 fn en_gracia(datos: &Value, ahora: f64, gracia_s: f64) -> bool {
-    let mergeado = texto(datos, "merged_at")
-        .or_else(|| datos.get("observado").and_then(|o| texto(o, "merged_at")));
+    let mergeado = texto_lleno(datos, "merged_at").or_else(|| {
+        datos
+            .get("observado")
+            .and_then(|o| texto_lleno(o, "merged_at"))
+    });
     mergeado
         .and_then(relay_core::epoch_of)
         .is_some_and(|cuando| ahora - (cuando as f64) < gracia_s)
@@ -290,12 +287,12 @@ fn punta_de_linea(recibos: &[(String, Value)], linea: &str, id: &str) -> bool {
     recibos
         .iter()
         .filter(|(_, d)| {
-            texto(d, "linea") == Some(linea)
+            texto_lleno(d, "linea") == Some(linea)
                 && !relay_log::consultas::FINALES.contains(&relay_log::consultas::normalizar(
-                    texto(d, "status").unwrap_or(""),
+                    texto_lleno(d, "status").unwrap_or(""),
                 ))
         })
-        .find(|(_, d)| texto(d, "pr_head").is_some())
+        .find(|(_, d)| texto_lleno(d, "pr_head").is_some())
         .is_none_or(|(otro, _)| otro == id)
 }
 
@@ -325,10 +322,10 @@ pub fn decidir(
                 continue;
             }
         }
-        let proyecto = texto(datos, "project").unwrap_or("");
+        let proyecto = texto_lleno(datos, "project").unwrap_or("");
         let Some(sha) = CANDIDATOS
             .iter()
-            .filter_map(|clave| texto(datos, clave))
+            .filter_map(|clave| texto_lleno(datos, clave))
             .find_map(|valor| vista.sha_on_main(proyecto, valor))
             .or_else(|| vista.pr_mergeada(datos))
         else {
@@ -342,7 +339,7 @@ pub fn decidir(
         if en_gracia(datos, ahora, gracia_s) {
             continue;
         }
-        match texto(datos, "linea") {
+        match texto_lleno(datos, "linea") {
             Some(linea) if punta_de_linea(recibos, linea, id) => {
                 if lineas.insert(linea.to_string()) {
                     efectos.push(Efecto::CerrarLinea {
@@ -386,13 +383,13 @@ fn decidir_reemplazos(
 ) -> Vec<Efecto> {
     let mut por_ticket: BTreeMap<String, Vec<(&String, &Value)>> = BTreeMap::new();
     for (id, datos) in recibos {
-        if tocados.contains(id) || texto(datos, "status") != Some("delivered") {
+        if tocados.contains(id) || texto_lleno(datos, "status") != Some("delivered") {
             continue;
         }
-        if texto(datos, "linea").is_some() {
+        if texto_lleno(datos, "linea").is_some() {
             continue;
         }
-        let ticket = texto(datos, "ticket").unwrap_or(id);
+        let ticket = texto_lleno(datos, "ticket").unwrap_or(id);
         por_ticket
             .entry(ticket.to_string())
             .or_default()
@@ -418,13 +415,13 @@ fn decidir_reemplazos(
             // cause (RETRY-CAUSA-REVISION: the review list, so a retry
             // `revision-*` is not dropped); a rework without one is left
             // to its PM (fail closed).
-            let Some(causa) = texto(nuevo, "causa").and_then(relay_log::parse_revision_cause)
+            let Some(causa) = texto_lleno(nuevo, "causa").and_then(relay_log::parse_revision_cause)
             else {
                 continue;
             };
             let viejo = ordenado.iter().find(|(vid, v)| {
                 *vid != *nuevo_id
-                    && texto(v, "status") == Some("delivered")
+                    && texto_lleno(v, "status") == Some("delivered")
                     && v.get("pr").and_then(Value::as_u64).is_some_and(|n| n > 0)
                     && anciano(v, vid, nuevo, nuevo_id)
                     && !vista.merge_en_cola(v)
@@ -463,7 +460,7 @@ pub fn decidir_huerfanos(
     recibos
         .iter()
         .filter(|(_, d)| {
-            let estado = relay_log::consultas::normalizar(texto(d, "status").unwrap_or(""));
+            let estado = relay_log::consultas::normalizar(texto_lleno(d, "status").unwrap_or(""));
             !matches!(estado, "delivered" | "verified")
                 && !relay_log::consultas::es_final(estado)
                 && estado != "en_gate"
@@ -478,7 +475,7 @@ pub fn decidir_huerfanos(
 
 /// Owner PM per request id from the launch log (receipts carry no `pm`).
 fn duenos_del_registro(inbox: &Path) -> BTreeMap<String, String> {
-    crate::proyeccion::recibos::leer_registro(inbox)
+    relay_log::launches_at(inbox)
         .into_iter()
         .filter_map(|e| {
             Some((
@@ -521,8 +518,24 @@ pub fn pasar_con_memoria(
     gracia_s: f64,
     memoria: &mut MemoriaFallos,
 ) -> SalidaPaso {
-    let recibos: Vec<(String, Value)> = crate::receipt_base::con_ruta(inbox)
+    pasar_en(inbox, vista, ejecutor, ahora, gracia_s, memoria, None)
+}
+
+/// [`pasar_con_memoria`] over the receipts of `alcance` only, or every
+/// receipt with `None`. A scoped pass skips the orphan sweep: orphans have
+/// no new event by definition, the periodic pass finds them.
+pub fn pasar_en(
+    inbox: &Path,
+    vista: &dyn Vista,
+    ejecutor: &mut dyn Ejecutor,
+    ahora: f64,
+    gracia_s: f64,
+    memoria: &mut MemoriaFallos,
+    alcance: Option<&crate::novedades::Alcance>,
+) -> SalidaPaso {
+    let recibos: Vec<(String, Value)> = relay_log::receipts_with_path_at(inbox)
         .into_iter()
+        .filter(|(id, _, datos)| alcance.is_none_or(|a| a.incluye(id, datos)))
         .map(|(id, ruta, mut datos)| {
             if let Some(mapa) = datos.as_object_mut() {
                 mapa.insert("_ruta".into(), json!(ruta.display().to_string()));
@@ -532,7 +545,11 @@ pub fn pasar_con_memoria(
         .collect();
     let mut salida = SalidaPaso::default();
     let pms = duenos_del_registro(inbox);
-    let huerfanos = decidir_huerfanos(&recibos, vista, inbox.parent().unwrap_or(inbox));
+    let huerfanos = if alcance.is_some() {
+        Vec::new()
+    } else {
+        decidir_huerfanos(&recibos, vista, inbox.parent().unwrap_or(inbox))
+    };
     for efecto in decidir(&recibos, vista, ahora, gracia_s)
         .into_iter()
         .chain(huerfanos)
@@ -559,11 +576,11 @@ pub fn pasar_con_memoria(
                 salida.ok += 1;
                 if let Efecto::Reemplazar { viejo, nuevo, .. } = &efecto {
                     let pr = datos.get("pr").and_then(Value::as_u64).unwrap_or(0);
-                    let ticket = texto(&datos, "ticket").unwrap_or(viejo).to_string();
+                    let ticket = texto_lleno(&datos, "ticket").unwrap_or(viejo).to_string();
                     let pm = pms
                         .get(viejo)
                         .cloned()
-                        .or_else(|| texto(&datos, "pm").map(str::to_string))
+                        .or_else(|| texto_lleno(&datos, "pm").map(str::to_string))
                         .unwrap_or_else(|| "PO".to_string());
                     salida.avisos.push((
                         pm,
@@ -604,8 +621,8 @@ pub fn cerrar_pr_del_viejo(gh: &mut dyn GitHub, datos: &Value, nuevo: &str) -> R
     if abierta.get("state").and_then(Value::as_str) != Some("open") {
         return Ok(());
     }
-    let proyecto = texto(datos, "project").unwrap_or("");
-    let nombre = texto(datos, "pr_repo")
+    let proyecto = texto_lleno(datos, "project").unwrap_or("");
+    let nombre = texto_lleno(datos, "pr_repo")
         .map(str::to_string)
         .or_else(|| gh.nombre_forja(proyecto).ok());
     let Some(nombre) = nombre else { return Ok(()) };
@@ -624,6 +641,8 @@ pub struct VistaReal<'a, G: GitHub> {
     /// Forge client.
     pub gh: &'a G,
     prs: RefCell<BTreeMap<(String, u64), Option<Value>>>,
+    /// The gate book of the pass (summary rows), read once.
+    gates: RefCell<Option<std::rc::Rc<Vec<Value>>>>,
     /// Gestion dir: the rework checks read its launch log, gate book and
     /// gate queue. Empty in tests (fail closed); production sets it.
     gestion: Option<PathBuf>,
@@ -640,6 +659,7 @@ impl<'a, G: GitHub> VistaReal<'a, G> {
         Self {
             gh,
             prs: RefCell::new(BTreeMap::new()),
+            gates: RefCell::new(None),
             gestion: None,
             forja: RefCell::new(ForjaMemo::vacio()),
             listadas: ListadoForja::compartido(),
@@ -670,11 +690,45 @@ impl<'a, G: GitHub> VistaReal<'a, G> {
         })
     }
 
+    /// The gate book of the pass, without the bulky keys (the verdict
+    /// reads none of them), read once per pass instead of once per receipt.
+    fn libro_gate(&self, gestion: &Path) -> std::rc::Rc<Vec<Value>> {
+        if let Some(libro) = self.gates.borrow().as_ref() {
+            return std::rc::Rc::clone(libro);
+        }
+        let libro = std::rc::Rc::new(relay_log::gate::rows_resumen_for(gestion));
+        *self.gates.borrow_mut() = Some(std::rc::Rc::clone(&libro));
+        libro
+    }
+
+    /// The receipt's PR from the pass's open listing, when it is open
+    /// there on the registered branch: neither closed nor merged, which is
+    /// all `pr_cerrada` and `pr_mergeada` ask. Saves one `gh api` call per
+    /// open PR per pass (MOTOR-MENOS-FORJA).
+    fn abierta_listada(&self, datos: &Value, numero: u64) -> Option<Value> {
+        let proyecto = texto_lleno(datos, "project")?;
+        let rama = texto_lleno(datos, "pr_branch").or_else(|| texto_lleno(datos, "branch"))?;
+        let pull = self
+            .abiertas_de(proyecto)?
+            .into_iter()
+            .find(|p| p.numero == numero && p.rama == rama)?;
+        Some(serde_json::json!({
+            "number": numero,
+            "state": "open",
+            "merged_at": null,
+            "head": {"ref": rama, "sha": pull.head.to_string()},
+        }))
+    }
+
     fn pr(&self, datos: &Value) -> Option<Value> {
         let numero = datos.get("pr").and_then(Value::as_u64)?;
-        let clave = (texto(datos, "pr_repo")?.to_string(), numero);
+        let clave = (texto_lleno(datos, "pr_repo")?.to_string(), numero);
         if let Some(pr) = self.prs.borrow().get(&clave) {
             return pr.clone();
+        }
+        if let Some(abierta) = self.abierta_listada(datos, numero) {
+            self.prs.borrow_mut().insert(clave, Some(abierta.clone()));
+            return Some(abierta);
         }
         // Una PR que ya no está abierta se consultó una sola vez: su
         // estado final sale del memo sin tocar la forja.
@@ -715,7 +769,8 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
     fn pr_cerrada(&self, datos: &Value) -> Option<(u64, String)> {
         let pr = self.pr(datos)?;
         let numero = pr.get("number").and_then(Value::as_u64)?;
-        let cerrada = texto(&pr, "state") == Some("closed") && texto(&pr, "merged_at").is_none();
+        let cerrada =
+            texto_lleno(&pr, "state") == Some("closed") && texto_lleno(&pr, "merged_at").is_none();
         let head = pr.pointer("/head/sha").and_then(Value::as_str)?;
         cerrada.then(|| (numero, head.to_string()))
     }
@@ -724,10 +779,10 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
         // El head se movió tras entregar y la forja mergeó el commit
         // entregado: se prueba el `pr_head` y luego el `commit`.
         let pr = self.pr(datos)?;
-        let proyecto = texto(datos, "project")?;
+        let proyecto = texto_lleno(datos, "project")?;
         if let Some(merge) = ["pr_head", "commit"]
             .into_iter()
-            .filter_map(|k| texto(datos, k))
+            .filter_map(|k| texto_lleno(datos, k))
             .find_map(|tip| {
                 let merge = merge_de_forja(&pr, tip)?;
                 self.sha_on_main(proyecto, &merge)
@@ -742,7 +797,7 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
         // merge commit and the merged head must be in main, otherwise this
         // stays fail-closed like before.
         let head = pr.pointer("/head/sha").and_then(Value::as_str)?;
-        texto(&pr, "merged_at")?;
+        texto_lleno(&pr, "merged_at")?;
         let merge = pr.get("merge_commit_sha").and_then(Value::as_str)?;
         self.sha_on_main(proyecto, merge)?;
         self.sha_on_main(proyecto, head)?;
@@ -750,7 +805,7 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
     }
 
     fn relevo(&self, datos: &Value, pr: u64, head: &str) -> Option<u64> {
-        let proyecto = texto(datos, "project")?;
+        let proyecto = texto_lleno(datos, "project")?;
         self.abiertas_de(proyecto)
             .into_iter()
             .flatten()
@@ -759,7 +814,7 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
     }
 
     fn ticket_cerrado(&self, datos: &Value, gestion: &Path) -> bool {
-        let ticket = texto(datos, "ticket").unwrap_or("");
+        let ticket = texto_lleno(datos, "ticket").unwrap_or("");
         matches!(
             relay_request::lineas_limpia::estado_del_ticket(gestion, ticket),
             Some("closed" | "dropped")
@@ -769,7 +824,7 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
     fn sin_trabajo(&self, datos: &Value) -> bool {
         let con_commit = ["commit", "pr_head", "linea_integrada"]
             .iter()
-            .any(|k| texto(datos, k).is_some_and(|v| !v.is_empty()))
+            .any(|k| texto_lleno(datos, k).is_some_and(|v| !v.is_empty()))
             || datos
                 .get("pr")
                 .and_then(Value::as_u64)
@@ -783,7 +838,7 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
         if con_commit {
             return false;
         }
-        match texto(datos, "directory") {
+        match texto_lleno(datos, "directory") {
             Some(dir) if !dir.is_empty() => !Path::new(dir).exists(),
             _ => true,
         }
@@ -793,14 +848,14 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
         if relay_core::json::es_verdad(datos.get("retry")) {
             return true;
         }
-        let id = texto(datos, "id").unwrap_or("");
+        let id = texto_lleno(datos, "id").unwrap_or("");
         if id.is_empty() {
             return false;
         }
         let Some(gestion) = self.gestion.as_deref() else {
             return false;
         };
-        crate::proyeccion::recibos::leer_registro(&gestion.join("inbox"))
+        relay_log::launches_at(&gestion.join("inbox"))
             .into_iter()
             .any(|e| {
                 e.get("id").and_then(Value::as_str) == Some(id)
@@ -809,7 +864,8 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
     }
 
     fn entrega_verde(&self, datos: &Value) -> bool {
-        let (Some(commit), Some(proyecto)) = (texto(datos, "commit"), texto(datos, "project"))
+        let (Some(commit), Some(proyecto)) =
+            (texto_lleno(datos, "commit"), texto_lleno(datos, "project"))
         else {
             return false;
         };
@@ -823,7 +879,7 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
         let Some(gestion) = self.gestion.as_deref() else {
             return false;
         };
-        relay_log::gate::rows_for(gestion)
+        self.libro_gate(gestion)
             .iter()
             .filter(|fila| fila.get("etapa").and_then(Value::as_str) == Some("entrega"))
             .filter(|fila| fila.get("sha").and_then(Value::as_str) == Some(commit))
@@ -833,7 +889,7 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
     }
 
     fn merge_en_cola(&self, datos: &Value) -> bool {
-        let id = texto(datos, "id").unwrap_or("");
+        let id = texto_lleno(datos, "id").unwrap_or("");
         if relay_core::json::es_verdad(datos.get("merge_queued"))
             || relay_core::json::es_verdad(datos.get("merge_encolado"))
             || datos.get("merge").is_some_and(|m| !m.is_null())
@@ -905,7 +961,11 @@ impl Ejecutor for EjecutorReal<'_> {
                 self.correr(&["descartar", "--pedido", id, "--causa", "choque-pr"])
             }
             Efecto::Superseder { id, motivo } => {
-                self.proyectar(id, datos, json!({"status": "superseded", "motivo": motivo}))
+                // An orphan never delivered (C5: launched, queued, fallen or
+                // stopped): the state machine retires it with `Descartado`.
+                // `superseded` projects `Devuelto`, valid only after a
+                // delivery, so it failed on every orphan, every pass.
+                self.proyectar(id, datos, json!({"status": "descartado", "motivo": motivo}))
             }
             Efecto::Relevar { id, pr, nuevo } => {
                 self.proyectar(id, datos, json!({"pr": nuevo, "pr_reemplazado": pr}))
@@ -992,6 +1052,19 @@ pub trait Paso {
     fn forja_compartida(&mut self, _lista: std::rc::Rc<ListadoForja>) {}
     /// One pass over `inbox` (gestion of `repo`), with effect counters.
     fn pasar(&mut self, inbox: &Path, repo: &str, ahora: f64, cuando: &str) -> SalidaPaso;
+    /// Event-scoped pass (MOTOR-SIN-PASADA T1): only the receipts of the
+    /// tickets in `alcance`, without the time-driven sweeps. A step with
+    /// no scoped form runs nothing here: the periodic pass covers it.
+    fn pasar_acotado(
+        &mut self,
+        _inbox: &Path,
+        _repo: &str,
+        _ahora: f64,
+        _cuando: &str,
+        _alcance: &crate::novedades::Alcance,
+    ) -> SalidaPaso {
+        SalidaPaso::default()
+    }
 }
 
 /// Production step: `git` and `gh` evidence, the `relay` CLI for effects.
@@ -1015,6 +1088,30 @@ impl Paso for PasoReal<'_> {
     }
 
     fn pasar(&mut self, inbox: &Path, repo: &str, ahora: f64, cuando: &str) -> SalidaPaso {
+        self.pasar_real(inbox, repo, ahora, cuando, None)
+    }
+
+    fn pasar_acotado(
+        &mut self,
+        inbox: &Path,
+        repo: &str,
+        ahora: f64,
+        cuando: &str,
+        alcance: &crate::novedades::Alcance,
+    ) -> SalidaPaso {
+        self.pasar_real(inbox, repo, ahora, cuando, Some(alcance))
+    }
+}
+
+impl PasoReal<'_> {
+    fn pasar_real(
+        &mut self,
+        inbox: &Path,
+        repo: &str,
+        ahora: f64,
+        cuando: &str,
+        alcance: Option<&crate::novedades::Alcance>,
+    ) -> SalidaPaso {
         let gracia_min =
             relay_config::leer(Path::new(repo)).map_or(30.0, |cfg| cfg.topes.gracia_cierre_min);
         let gh = relay_git::GhCli;
@@ -1031,13 +1128,14 @@ impl Paso for PasoReal<'_> {
             inbox: inbox.to_path_buf(),
             cuando: cuando.to_string(),
         };
-        let salida = pasar_con_memoria(
+        let salida = pasar_en(
             inbox,
             &vista,
             &mut ejecutor,
             ahora,
             gracia_min * 60.0,
             &mut *self.memoria,
+            alcance,
         );
         self.omitidos = salida.omitidos;
         salida

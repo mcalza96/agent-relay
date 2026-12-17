@@ -95,7 +95,7 @@ pub fn run(args: &[String]) -> i32 {
         // TURN-END-BUZON (owner 2026-12-07): an unread message is a prompt the
         // mailbox plugin is holding until the turn ends; keeping the turn
         // would starve it, so the close is let through.
-        (!sin_leer(&raiz, p, &relay_core::entorno::now_stamp())).then_some(())?;
+        (!sin_leer_reciente(&raiz, p, &relay_core::entorno::now_stamp())).then_some(())?;
         por_compromiso(&raiz, p, activo)
     });
     let promesa = if compromiso.is_none() {
@@ -115,7 +115,7 @@ pub const BUZON_RECIENTE_SEG: i64 = 30 * 60;
 
 /// `para` has an unread row sent in the last [`BUZON_RECIENTE_SEG`] before
 /// `ahora` (UTC RFC 3339); an unreadable mailbox or date counts as none.
-pub fn sin_leer(inbox: &std::path::Path, para: &str, ahora: &str) -> bool {
+pub fn sin_leer_reciente(inbox: &std::path::Path, para: &str, ahora: &str) -> bool {
     use relay_notify::mailbox::seconds;
     let Some(ahora) = seconds(ahora) else {
         return false;
@@ -173,6 +173,7 @@ pub fn por_compromiso(inbox: &std::path::Path, para: &str, activo: bool) -> Opti
             relay_avisos::siguiente::siguiente(e.objeto.as_deref(), &hechos),
             relay_avisos::siguiente::Accion::WaitingDependency { .. }
                 | relay_avisos::siguiente::Accion::WaitingPo { .. }
+                | relay_avisos::siguiente::Accion::WaitingGate { .. }
         ) {
             continue;
         }
@@ -410,7 +411,7 @@ mod tests {
     fn a_recent_unread_message_lets_the_turn_close() {
         let dir = tempfile::tempdir().expect("tempdir");
         let ahora = "2026-12-07T15:50:00Z";
-        assert!(!sin_leer(dir.path(), "claude", ahora));
+        assert!(!sin_leer_reciente(dir.path(), "claude", ahora));
         // Staged through the mailbox doors (FUENTE-UNICA-S3): the view file
         // is generated, so hand-writing it stages nothing anymore.
         let mb = relay_notify::Mailbox::new(dir.path(), "claude").expect("mailbox");
@@ -426,13 +427,13 @@ mod tests {
             .id
         };
         let id = send("2026-12-07 12:40 -0300");
-        assert!(sin_leer(dir.path(), "claude", ahora));
+        assert!(sin_leer_reciente(dir.path(), "claude", ahora));
         mb.ack(&[id], "2026-12-07 15:41 +0000", "claude")
             .expect("ack");
-        assert!(!sin_leer(dir.path(), "claude", ahora));
+        assert!(!sin_leer_reciente(dir.path(), "claude", ahora));
         // An old unread row was already delivered: the mandate push stays on.
         send("2026-12-04 20:34 -0300");
-        assert!(!sin_leer(dir.path(), "claude", ahora));
+        assert!(!sin_leer_reciente(dir.path(), "claude", ahora));
     }
 
     #[test]

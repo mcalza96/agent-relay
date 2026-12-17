@@ -102,6 +102,7 @@ fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool, cause: Option<&'a str>
         project: m.project.to_str(),
         linea: None,
         harness: None,
+        modelo: None,
     }
 }
 
@@ -355,7 +356,6 @@ fn cada_lector_con_lista_normaliza_contra_el_vocabulario_unico() {
         "../relay-log/src/consultas.rs",
         "../relay-log/src/compromiso.rs",
         "../relay-cli/src/cmd/dev_worktree_registrar.rs",
-        "../relay-cli/src/cmd/archivar_cola.rs",
         "../relay-cli/src/cmd/dev_worktree_descartar_linea.rs",
         "../relay-cli/src/cmd/dev_worktree_descartar.rs",
         "../relay-cli/src/cmd/dev_worktree_retirar_ticket.rs",

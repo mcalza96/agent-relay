@@ -1,7 +1,8 @@
 //! One pass over the notice outbox and the open commitments.
 //!
 //! `pasar` delivers every pending `Avisar` row to its mailbox, then runs
-//! `pasar_compromisos`: commitments whose outcome happened close, the rest
+//! `pasar_compromisos`: expired commitments (`vence_ts` reached) are looked
+//! at: those whose outcome happened close, the rest
 //! record progress, and the quiet ones climb the ladder (holder, technical
 //! role, owner), once per quiet stretch. Writes go through `relay-notify`,
 //! whose idempotency keys turn a resend into a no-op: running the pass N
@@ -82,6 +83,21 @@ pub trait Ejecutor {
     fn buzon_de_rol(&self, rol: &str) -> Option<String>;
     /// Publishes the `agent-relay/gate` status of `head` for `pedido`.
     fn publicar_estado(&self, pedido: &str, head: &str, verde: bool) -> Result<(), String>;
+    /// Stops the harness session of a closed, dropped or discarded attempt.
+    /// Idempotent: a session with no live process is a success. The default
+    /// does nothing, for executors that own no harness.
+    fn detener_sesion(&self, _pedido: &str, _sesion: &str) -> Result<(), String> {
+        Ok(())
+    }
+    /// Retires the worktree, its build output and the local branch of a
+    /// closed, dropped or discarded request. Returns the notice for its PM
+    /// when nothing was removed (path and commits outside every remote), so
+    /// the drainer can deliver it; `None` when it retired or had nothing to
+    /// do. Idempotent: a second run completes a retire already done. The
+    /// default does nothing, for executors that own no worktrees.
+    fn retirar_worktree(&self, _pedido: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
     /// Wakes the session of `buzon` after a new message lands there. A
     /// message written without a wake waits for the next one: a PM that was
     /// busy when the original arrived never sees its reminder.
@@ -180,14 +196,7 @@ fn publicar(
     };
     let hecho = ejecutor
         .publicar_estado(&aviso.pedido, head, verde)
-        .and_then(|()| {
-            base.execute(
-                "UPDATE outbox SET entregado_ts = ?1 WHERE clave = ?2",
-                rusqlite::params![cuando, aviso.clave],
-            )
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-        });
+        .and_then(|()| marcar_entregado(base, cuando, aviso));
     let linea = match hecho {
         Ok(()) => {
             reporte.entregados += 1;
@@ -196,6 +205,91 @@ fn publicar(
         Err(e) => {
             reporte.omitidas += 1;
             format!("github: {} sin publicar ({e})", aviso.pedido)
+        }
+    };
+    reporte.lineas.push(linea);
+}
+
+/// Lands delivery on the outbox row itself.
+fn marcar_entregado(base: &Connection, cuando: &str, aviso: &Aviso) -> Result<(), String> {
+    base.execute(
+        "UPDATE outbox SET entregado_ts = ?1 WHERE clave = ?2",
+        rusqlite::params![cuando, aviso.clave],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// Retire one request's worktree and branch; when kept, deliver the PM's
+/// notice. The row lands delivered either way: a kept worktree is a
+/// decision with its notice (the periodic sweep retries later), not a
+/// failure to repeat every pass.
+fn retirar_worktree(
+    base: &Connection,
+    raiz: &Path,
+    cuando: &str,
+    aviso: &Aviso,
+    rama: &str,
+    ejecutor: &dyn Ejecutor,
+    reporte: &mut Reporte,
+) {
+    let hecho = match ejecutor.retirar_worktree(&aviso.pedido) {
+        Ok(hecho) => hecho,
+        Err(e) => {
+            reporte.omitidas += 1;
+            reporte
+                .lineas
+                .push(format!("retirar: {} sin retirar ({e})", aviso.pedido));
+            return;
+        }
+    };
+    if let Some(texto) = hecho {
+        let buzon = buzon_de("pm", rama, ejecutor);
+        let clave = format!("{}:aviso", aviso.clave);
+        if let Err(e) = enviar(raiz, &buzon, &texto, cuando, &aviso.pedido, &clave, reporte) {
+            reporte.omitidas += 1;
+            reporte
+                .lineas
+                .push(format!("retirar: {} sin avisar ({e})", aviso.pedido));
+            return;
+        }
+    }
+    match marcar_entregado(base, cuando, aviso) {
+        Ok(()) => {
+            reporte.entregados += 1;
+            reporte.lineas.push(format!("retirar: {}", aviso.pedido));
+        }
+        Err(e) => {
+            reporte.omitidas += 1;
+            reporte
+                .lineas
+                .push(format!("retirar: {} sin marcar ({e})", aviso.pedido));
+        }
+    }
+}
+
+/// Ask the harness to stop one attempt's session; a failure stays pending.
+fn detener_sesion(
+    base: &Connection,
+    cuando: &str,
+    aviso: &Aviso,
+    ejecutor: &dyn Ejecutor,
+    reporte: &mut Reporte,
+) {
+    let Some(sesion) = aviso.cuerpo.get("sesion").and_then(|v| v.as_str()) else {
+        return;
+    };
+    let hecho = ejecutor
+        .detener_sesion(&aviso.pedido, sesion)
+        .and_then(|()| marcar_entregado(base, cuando, aviso));
+    let linea = match hecho {
+        Ok(()) => {
+            reporte.entregados += 1;
+            format!("detener: {} {sesion}", aviso.pedido)
+        }
+        Err(e) => {
+            reporte.omitidas += 1;
+            format!("detener: {} sin detener ({e})", aviso.pedido)
         }
     };
     reporte.lineas.push(linea);
@@ -298,37 +392,8 @@ pub fn pasar(
     ejecutor: &dyn Ejecutor,
     terminado: &dyn Fn(&str) -> bool,
 ) -> Result<Reporte, Error> {
-    let mut reporte = Reporte::default();
+    let mut reporte = entregar_avisos(base, raiz, ahora, ejecutor)?;
     let cuando = relay_core::fmt_cuando(ahora);
-    let mapa = fases(base)?;
-    for aviso in avisos_pendientes(base)? {
-        let Some((_, rama)) = mapa.get(&aviso.pedido).cloned() else {
-            reporte.omitidas += 1;
-            continue;
-        };
-        if aviso.destinatario == relay_core::efecto::DESTINO_GITHUB {
-            publicar(base, &cuando, &aviso, ejecutor, &mut reporte);
-            continue;
-        }
-        let buzon = buzon_de(&aviso.destinatario, &rama, ejecutor);
-        let texto = format!(
-            "[aviso] pedido {}: {} para {}",
-            aviso.pedido, aviso.tipo, aviso.destinatario
-        );
-        let antes = reporte.lineas.len();
-        enviar(
-            raiz,
-            &buzon,
-            &texto,
-            &cuando,
-            &aviso.pedido,
-            &aviso.clave,
-            &mut reporte,
-        )?;
-        if reporte.lineas.len() > antes {
-            reporte.entregados += 1;
-        }
-    }
     pasar_compromisos(
         base,
         raiz,
@@ -368,6 +433,58 @@ pub fn pasar(
     Ok(reporte)
 }
 
+/// Only the outbox delivery of [`pasar`] (MOTOR-SIN-PASADA T1): the
+/// event-scoped pass hands out the notices a transition just queued and
+/// leaves the time-driven ladder (commitments, finished devs, disk) to
+/// the periodic pass. Wakes nobody: the caller does, once per pass.
+pub fn entregar_avisos(
+    base: &Connection,
+    raiz: &Path,
+    ahora: i64,
+    ejecutor: &dyn Ejecutor,
+) -> Result<Reporte, Error> {
+    let mut reporte = Reporte::default();
+    let cuando = relay_core::fmt_cuando(ahora);
+    let mapa = fases(base)?;
+    for aviso in avisos_pendientes(base)? {
+        let Some((_, rama)) = mapa.get(&aviso.pedido).cloned() else {
+            reporte.omitidas += 1;
+            continue;
+        };
+        if aviso.destinatario == relay_core::efecto::DESTINO_GITHUB {
+            publicar(base, &cuando, &aviso, ejecutor, &mut reporte);
+            continue;
+        }
+        if aviso.destinatario == relay_core::efecto::DESTINO_DETENER {
+            detener_sesion(base, &cuando, &aviso, ejecutor, &mut reporte);
+            continue;
+        }
+        if aviso.destinatario == relay_core::efecto::DESTINO_RETIRAR {
+            retirar_worktree(base, raiz, &cuando, &aviso, &rama, ejecutor, &mut reporte);
+            continue;
+        }
+        let buzon = buzon_de(&aviso.destinatario, &rama, ejecutor);
+        let texto = format!(
+            "[aviso] pedido {}: {} para {}",
+            aviso.pedido, aviso.tipo, aviso.destinatario
+        );
+        let antes = reporte.lineas.len();
+        enviar(
+            raiz,
+            &buzon,
+            &texto,
+            &cuando,
+            &aviso.pedido,
+            &aviso.clave,
+            &mut reporte,
+        )?;
+        if reporte.lineas.len() > antes {
+            reporte.entregados += 1;
+        }
+    }
+    Ok(reporte)
+}
+
 /// COMPROMISO-C2 board pass: for every STATUS row, ensure the lane PM
 /// owes `ticket:<ID>` (sender [`BOARD_SENDER`]). An ended row
 /// (`dropped`/`closed`/`deferred`) closes the board's row on the ticket;
@@ -402,7 +519,11 @@ fn asegurar_tablero(
         let board_open: Vec<_> = abiertas
             .into_iter()
             .filter(|e| {
-                e.de == BOARD_SENDER || (row.waiting && !row.ended() && !integrado && en_espera(e))
+                // An ended row (closed, dropped, deferred) leaves nothing
+                // owed on its ticket by anyone: every open row on the
+                // object closes, not only the board's own (a dependency
+                // wait or a question on a deferred ticket stayed open).
+                e.de == BOARD_SENDER || row.ended() || (row.waiting && !integrado && en_espera(e))
             })
             .collect();
         let board_open = board_open.into_iter();
@@ -459,9 +580,39 @@ fn asegurar_tablero(
     Ok(())
 }
 
+/// How often a row waiting on an external fact (gate queue, PO) looks at it
+/// again. The fact lives outside the commitment, so its end is not an event
+/// of the row; this is a polling interval, never longer than the term.
+const REVISION_ESPERA_SECS: i64 = 60;
+
+fn revisar_espera(
+    base: &Connection,
+    e: &relay_log::compromiso::Encargo,
+    ahora: i64,
+    plazo: i64,
+) -> Result<(), Error> {
+    relay_log::compromiso::fijar_vence(
+        base,
+        e,
+        Some(ahora.saturating_add(REVISION_ESPERA_SECS.min(plazo))),
+    )?;
+    Ok(())
+}
+
 /// COMPROMISO C1: close the commitments whose outcome happened, record the
 /// progress of the rest, and push the quiet ones up the ladder (holder,
 /// technical role, owner), once per quiet stretch.
+/// The one effective term: the project's configured `plazo_secs`, else the
+/// default. Every `vence_ts` the pass writes is computed from it.
+fn plazo_efectivo(ejecutor: &dyn Ejecutor) -> i64 {
+    let plazo = ejecutor.compromiso().plazo_secs;
+    if plazo > 0 {
+        plazo
+    } else {
+        crate::compromiso::PLAZO_SECS
+    }
+}
+
 fn pasar_compromisos(
     base: &Connection,
     raiz: &Path,
@@ -478,11 +629,7 @@ fn pasar_compromisos(
     use relay_log::compromiso::Movimiento;
     let inbox = raiz.to_string_lossy();
     let cfg = ejecutor.compromiso();
-    let plazo = if cfg.plazo_secs > 0 {
-        cfg.plazo_secs
-    } else {
-        crate::compromiso::PLAZO_SECS
-    };
+    let plazo = plazo_efectivo(ejecutor);
     // The PO mailbox is the one the project declares for the `po`
     // role (same resolver as `inbox send` and `al-dueño`).
     let po = buzon_de("po", "", ejecutor);
@@ -490,17 +637,45 @@ fn pasar_compromisos(
     // a PM ensures its `ticket:` commitment; an ended row closes the
     // board's row and a reassigned lane moves it.
     asegurar_tablero(base, cuando, ejecutor, reporte)?;
-    for e in relay_log::compromiso::abiertos(base)? {
+    // COMPROMISO-VENCE: time is data. Only the commitments whose `vence_ts`
+    // has passed (`CompromisoVencido`) are looked at; there is no walk over
+    // every open row on each pass.
+    for v in relay_log::compromiso::vencidos(base, ahora)? {
+        let Some(e) = relay_log::compromiso::obtener(base, &v.para, &v.id)? else {
+            continue;
+        };
+        // No row leaves the pass with `vence_ts` in the past: by default a
+        // looked-at row is looked at again a term from now; the branches
+        // below that know a better instant (the moment its quiet clock
+        // really runs out, or none while retained) overwrite it.
+        relay_log::compromiso::fijar_vence(base, &e, Some(ahora.saturating_add(plazo)))?;
         match relay_log::compromiso::movimiento(base, &e)? {
             Movimiento::Hecho(cierre) => {
                 relay_log::compromiso::cerrar(base, &e.para, &e.id, &cierre, cuando)?;
                 reporte
                     .lineas
                     .push(format!("compromiso {} de {}: {cierre}", e.id, e.para));
+                // A gate-test notice is one per object: the green verdict ends
+                // every row left open on it (duplicates opened by old
+                // re-sends), not only the one that was due.
+                if let Some(objeto) = e.objeto.as_deref().filter(|o| o.starts_with("gate-test:")) {
+                    for otra in relay_log::compromiso::abiertas_objeto(base, objeto)? {
+                        if otra.para == e.para && otra.id == e.id {
+                            continue;
+                        }
+                        if relay_log::compromiso::cerrar(
+                            base, &otra.para, &otra.id, &cierre, cuando,
+                        )? {
+                            reporte
+                                .lineas
+                                .push(format!("compromiso {} de {}: {cierre}", otra.id, otra.para));
+                        }
+                    }
+                }
                 continue;
             }
             Movimiento::Avance(evento, nota) => {
-                relay_log::compromiso::avanzar(base, &e, evento, cuando)?;
+                relay_log::compromiso::avanzar(base, &e, evento, cuando, plazo)?;
                 reporte
                     .lineas
                     .push(format!("compromiso {} de {}: avance, {nota}", e.id, e.para));
@@ -524,7 +699,10 @@ fn pasar_compromisos(
                 relay_log::compromiso::fijar_hechos(base, &e, &json)?;
                 let maximo: i64 =
                     base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?;
-                relay_log::compromiso::avanzar(base, &e, maximo, cuando)?;
+                relay_log::compromiso::avanzar(base, &e, maximo, cuando, plazo)?;
+                if vivo.is_some() {
+                    relay_log::compromiso::fijar_vence(base, &e, None)?;
+                }
                 let nota = vivo.as_deref().unwrap_or("soltado");
                 reporte.lineas.push(format!(
                     "compromiso {} de {}: avance, retenido {nota}",
@@ -535,6 +713,8 @@ fn pasar_compromisos(
                 continue;
             }
             if vivo.is_some() {
+                // Retained: no instant; `soltar` re-arms it.
+                relay_log::compromiso::fijar_vence(base, &e, None)?;
                 continue;
             }
         }
@@ -555,7 +735,7 @@ fn pasar_compromisos(
                 relay_log::compromiso::fijar_hechos(base, &e, &json)?;
                 let maximo: i64 =
                     base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?;
-                relay_log::compromiso::avanzar(base, &e, maximo, cuando)?;
+                relay_log::compromiso::avanzar(base, &e, maximo, cuando, plazo)?;
                 let nota = vivo.as_deref().unwrap_or("soltado");
                 reporte.lineas.push(format!(
                     "compromiso {} de {}: avance, espera-po {nota}",
@@ -580,6 +760,35 @@ fn pasar_compromisos(
                     reporte.despertar.insert(po.clone());
                     reporte.escalados += 1;
                 }
+                revisar_espera(base, &e, ahora, plazo)?;
+                continue;
+            }
+        }
+        // ALARMA-ESPERA-GATE: a delivered pedido waiting in the gate queue
+        // neither reminds its holder nor climbs the ladder. The fact syncs
+        // like `retenido` (setting or clearing it is progress, so when the
+        // row finishes the quiet clock runs again); while it stands the row
+        // stays quiet, and a red follows its own path.
+        if let Some(ticket) = ticket_de(&e) {
+            let vivo = crate::siguiente::gate_en_espera_vivo(base, raiz, ticket);
+            let mut hechos = crate::siguiente::hechos_de(&e);
+            if hechos.espera_gate != vivo {
+                hechos.espera_gate = vivo.clone();
+                let json =
+                    serde_json::to_string(&hechos).map_err(|e| Error::Drenaje(e.to_string()))?;
+                relay_log::compromiso::fijar_hechos(base, &e, &json)?;
+                let maximo: i64 =
+                    base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?;
+                relay_log::compromiso::avanzar(base, &e, maximo, cuando, plazo)?;
+                let nota = vivo.as_deref().unwrap_or("soltado");
+                reporte.lineas.push(format!(
+                    "compromiso {} de {}: avance, espera-gate {nota}",
+                    e.id, e.para
+                ));
+                continue;
+            }
+            if vivo.is_some() {
+                revisar_espera(base, &e, ahora, plazo)?;
                 continue;
             }
         }
@@ -593,6 +802,7 @@ fn pasar_compromisos(
                 crate::siguiente::siguiente(e.objeto.as_deref(), &hechos),
                 crate::siguiente::Accion::WaitingDependency { .. }
                     | crate::siguiente::Accion::WaitingPo { .. }
+                    | crate::siguiente::Accion::WaitingGate { .. }
             ) {
                 continue;
             }
@@ -643,6 +853,11 @@ fn pasar_compromisos(
                     continue;
                 };
                 if ahora.saturating_sub(quieto) < plazo {
+                    relay_log::compromiso::fijar_vence(
+                        base,
+                        &e,
+                        Some(quieto.saturating_add(plazo)),
+                    )?;
                     continue;
                 }
                 if e.empujes >= i64::try_from(cfg.n_dev).unwrap_or(i64::MAX) {
@@ -670,7 +885,7 @@ fn pasar_compromisos(
                 let texto = crate::siguiente::texto(&accion_dev, &e, &inbox, &po);
                 let clave_dev = format!("{}:dev{}", clave(&e, ""), e.empujes + 1);
                 enviar(raiz, &e.para, &texto, cuando, ticket, &clave_dev, reporte)?;
-                relay_log::compromiso::empujar(base, &e, cuando)?;
+                relay_log::compromiso::empujar(base, &e, cuando, plazo)?;
                 reporte.escalados += reporte.lineas.len() - antes;
                 continue;
             }
@@ -685,10 +900,16 @@ fn pasar_compromisos(
             ));
             continue;
         }
-        // A system sender takes no reply, so a row it opened without an
-        // object stays silent; with one (a PR or a ticket) it is a
-        // commitment like any other.
+        // A system sender takes no reply and, without an object, no event
+        // ever fulfils it: such a row (opened before `abre` refused them)
+        // closes instead of staying open forever. With an object (a PR or a
+        // ticket) it is a commitment like any other.
         if es_sistema(&e.de) && e.objeto.is_none() {
+            relay_log::compromiso::cerrar(base, &e.para, &e.id, "sistema sin objeto", cuando)?;
+            reporte.lineas.push(format!(
+                "compromiso {} de {}: sistema sin objeto",
+                e.id, e.para
+            ));
             continue;
         }
         let Some(quieto) = relay_core::epoch_of(e.quieto_desde()) else {
@@ -697,6 +918,7 @@ fn pasar_compromisos(
         };
         let paso = paso(quieto, ahora, plazo);
         if paso == Paso::Nada {
+            relay_log::compromiso::fijar_vence(base, &e, Some(quieto.saturating_add(plazo)))?;
             continue;
         }
         let antes = reporte.lineas.len();
@@ -807,6 +1029,7 @@ fn asegurar_pm(
     ejecutor: &dyn Ejecutor,
     progreso: bool,
 ) -> Result<(), Error> {
+    let plazo = plazo_efectivo(ejecutor);
     let pm = ejecutor
         .pm_del_ticket(ticket)
         .or_else(|| e.de.starts_with("PM-").then(|| e.de.clone()));
@@ -827,7 +1050,7 @@ fn asegurar_pm(
     // owes the ticket (a producer ensured it), its facts merge instead of
     // opening a second row.
     let hechos = crate::siguiente::hechos_de(e);
-    let asegurado = crate::compromiso::asegurar_compromiso(
+    let asegurado = crate::compromiso::asegurar_con_plazo(
         base,
         &crate::compromiso::EnsureRequest {
             holder: &pm,
@@ -838,11 +1061,12 @@ fn asegurar_pm(
             origin: "asegurar-pm",
             facts: &hechos,
         },
+        plazo,
     )?;
     if progreso {
         let maximo: i64 =
             base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?;
-        relay_log::compromiso::avanzar(base, &asegurado.encargo, maximo, cuando)?;
+        relay_log::compromiso::avanzar(base, &asegurado.encargo, maximo, cuando, plazo)?;
     }
     Ok(())
 }

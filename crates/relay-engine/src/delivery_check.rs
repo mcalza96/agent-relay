@@ -759,7 +759,17 @@ pub fn reglas(
         .iter()
         .map(|s| s.to_string())
         .collect();
-    let argv = ["sh".to_string(), "-c".to_string(), comando];
+    let shell = match relay_core::proceso::shell() {
+        Ok(shell) => shell.to_string_lossy().into_owned(),
+        Err(e) => {
+            return Ok(Reglas::Rechazo {
+                motivo: format!("[regla:gate-reglas] entrega rechazada: reglas no corrieron ({e}); revisa `gate_reglas` en `.agent-relay/proyecto.toml` y repite. {SUFIJO_REGLAS}"),
+                fallos: Vec::new(),
+                avisos: firma.avisos,
+            });
+        }
+    };
+    let argv = [shell, "-c".to_string(), comando];
     let tope = config.topes.reglas_entrega_s;
     let corrida = match relay_gate::runner::correr(
         &argv,
@@ -822,13 +832,23 @@ pub struct Quick {
 
 /// The quick delivery phases (`gate_entrega` entries with `quick = true`)
 /// in `directory` of `project`: stops at the first red like the gate
-/// (fail-fast). A project with only plain-string phases runs nothing and
-/// answers ok. The caller rejects at once with the output; the gate still
-/// runs every phase on the queued tree.
+/// (fail-fast). The declared tree tests (`tests_arbol`) run too, before the
+/// quick gate phases: they judge the whole tree, so a red shows in seconds
+/// instead of spending a gate (SELECCION-ARBOL). A project with neither runs
+/// nothing and answers ok. The caller rejects at once with the output; the
+/// gate still runs every phase on the queued tree.
+///
+/// The phases come from the judged tree's own `proyecto.toml` (`HEAD` of
+/// `directory`), like the gate: main's checkout once asked a branch cut
+/// before `tests_arbol` grew an entry for a test it did not have yet, and
+/// refused the delivery with `no tests to run` (#1939, 2026-12-16).
 pub fn quick(project: &Path, directory: &Path) -> Result<Quick, String> {
-    let config = relay_config::proyecto::leer(project).map_err(|e| e.to_string())?;
+    let (config, _) =
+        relay_gate::delivery::config_del_arbol(&relay_git::arbol::GitCli, directory, "HEAD")
+            .map_err(|e| e.to_string())?;
+    let mut quick = relay_gate::delivery::tests_arbol_phases(&config);
     let command = serde_json::to_value(config.gate_entrega).unwrap_or(Value::Null);
-    let quick = relay_gate::delivery::quick_phases(&command);
+    quick.extend(relay_gate::delivery::quick_phases(&command));
     if quick.is_empty() {
         return Ok(Quick {
             ok: true,

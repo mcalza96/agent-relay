@@ -6,6 +6,7 @@
 
 mod alarma_merge;
 mod aprobar;
+mod auto_prompt;
 mod aviso_pr;
 mod aviso_pr_cubre;
 mod aviso_pr_mapa;
@@ -40,6 +41,7 @@ mod fuente_unica_r5;
 mod fuente_unica_r6;
 mod fuente_unica_s6;
 mod gate_respaldo;
+mod kernel_memory_budget;
 mod lanzables;
 mod lanzador;
 mod lanzador_arbol;
@@ -71,6 +73,7 @@ mod motor_origen;
 mod motor_pasada_barata;
 mod motor_pr_unica;
 mod motor_reglas;
+mod novedades;
 mod obligacion_dev_terminado;
 mod plazos;
 mod poda_pareja;

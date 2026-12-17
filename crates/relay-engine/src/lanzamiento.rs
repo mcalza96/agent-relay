@@ -2,8 +2,8 @@
 //! worktree, a base and a `dev/<id>` branch (or the retry's PR branch),
 //! in the main checkout of the application whose inbox is this one.
 
-use crate::proyeccion::recibos::leer_registro;
 use relay_core::ids::PedidoId;
+use relay_core::json::texto_opt;
 use relay_git::arbol::Git;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -11,10 +11,8 @@ use std::path::{Path, PathBuf};
 /// `(directory, branch)` of a request's managed worktree.
 #[must_use]
 pub fn ubicacion(project: &Path, id: &str) -> (PathBuf, String) {
-    let nombre = project.file_name().unwrap_or_default();
-    let padre = project.parent().unwrap_or(project);
     (
-        padre.join(".scrum-worktrees").join(nombre).join(id),
+        relay_core::fs::worktrees_root(project).join(id),
         format!("dev/{id}"),
     )
 }
@@ -26,17 +24,7 @@ fn real(p: &Path) -> PathBuf {
 /// Whether `ruta` is the installed skill or a gate snapshot of it.
 #[must_use]
 pub fn es_copia_de_skill(ruta: &Path) -> bool {
-    let skill = std::env::var("SCRUM_SKILL")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .map_or_else(
-            || {
-                relay_core::entorno::casa()
-                    .unwrap_or_else(|| PathBuf::from("/"))
-                    .join(".agents/skills/scrum-kanban-agents")
-            },
-            PathBuf::from,
-        );
+    let skill = relay_core::fs::skill_dir();
     let base = std::env::var("AGENT_RELAY_DIR")
         .ok()
         .filter(|s| !s.is_empty())
@@ -88,26 +76,22 @@ pub fn vinculo(root: &Path, project: &Path, git: &dyn Git) -> Result<PathBuf, St
     Ok(project)
 }
 
-fn texto<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
-    v.get(k).and_then(Value::as_str)
-}
-
 /// The single launch record of `id`, verified.
 pub fn entrada(root: &Path, id: &str, git: &dyn Git) -> Result<Value, String> {
     PedidoId::nuevo(id).map_err(|_| "id de pedido inválido".to_string())?;
-    let hallados: Vec<Value> = leer_registro(root)
+    let hallados: Vec<Value> = relay_log::launches_at(root)
         .into_iter()
-        .filter(|e| texto(e, "id") == Some(id))
+        .filter(|e| texto_opt(e, "id") == Some(id))
         .collect();
     let [entry] = hallados.as_slice() else {
         return Err("pedido sin lanzamiento único registrado".to_string());
     };
-    let project = Path::new(texto(entry, "project").unwrap_or_default());
+    let project = Path::new(texto_opt(entry, "project").unwrap_or_default());
     let (esperado, rama) = ubicacion(project, id);
-    let administrado = texto(entry, "directory") == esperado.to_str()
-        && texto(entry, "base").is_some_and(|b| !b.is_empty());
-    let rama_ok =
-        texto(entry, "branch").is_some_and(|b| b == rama || Some(b) == texto(entry, "rama_pr"));
+    let administrado = texto_opt(entry, "directory") == esperado.to_str()
+        && texto_opt(entry, "base").is_some_and(|b| !b.is_empty());
+    let rama_ok = texto_opt(entry, "branch")
+        .is_some_and(|b| b == rama || Some(b) == texto_opt(entry, "rama_pr"));
     if !administrado || !rama_ok {
         return Err("pedido sin worktree administrado verificable".to_string());
     }

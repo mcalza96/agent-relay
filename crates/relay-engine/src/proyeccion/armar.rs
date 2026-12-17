@@ -12,14 +12,14 @@ use super::diffs::Diffs;
 use super::lineas::leer_lineas;
 use super::lineas::{buzones_gestionados, leer_sesiones};
 use super::recibos::{
-    estados_cola, leer_recibos, leer_registro, pedido_para_ticket, pedidos_vivos, prs_mergeadas,
-    recibos_por_ticket,
+    estados_cola, pedido_para_ticket, pedidos_vivos, prs_mergeadas, recibos_por_ticket,
 };
 use super::rutas::repo_registrado;
-use super::status::{celda, estado_escrito, filas_status, tickets_de_status};
+use super::status::{celda, estado_escrito, tickets_de_status};
 use super::tickets::{
     derivacion, es_sin_entrega, linea_de, linea_integrada, siguiente_parte, Derivacion,
 };
+use relay_core::status_table::board_rows;
 
 /// What the gather needs: the gestion, the optional machine registry, the
 /// clock in local minutes, and the demand-memo directory (all resolved by the
@@ -62,7 +62,7 @@ fn por_ticket(filas: &[(String, String, Vec<String>)]) -> BTreeMap<String, Vec<V
 pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     let gestion = entrada.gestion;
     let root = gestion.join("inbox");
-    let filas = filas_status(gestion);
+    let filas = board_rows(gestion);
     let por_ticket = por_ticket(&filas);
     let mut cerrados = BTreeSet::new();
     let mut dropped = BTreeSet::new();
@@ -82,7 +82,7 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     }
     let (archivados, _) = tickets_de_status(gestion);
     cerrados.extend(archivados);
-    let recibos = leer_recibos(&root);
+    let recibos = relay_log::receipts_at(&root);
     for (ticket, datos) in recibos_por_ticket(&recibos) {
         if datos.get("status").and_then(|s| s.as_str()) == Some("closed") {
             cerrados.insert(ticket);
@@ -112,7 +112,7 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
         }
     }
     let cola = relay_log::queue_at(&root);
-    let registros = leer_registro(&root);
+    let registros = relay_log::launches_at(&root);
     let estados = estados_cola(&root, &cola, &registros, &recibos, entrada.estados.as_ref());
     let vivos = pedidos_vivos(&registros, &estados);
     let merges = prs_mergeadas(&recibos);
@@ -233,7 +233,7 @@ fn entregas_ids<'a>(
         .filter(|(pid, d)| {
             !es_sin_entrega(d.get("status").and_then(|v| v.as_str()).unwrap_or(""))
                 && (d.get("ticket").and_then(|v| v.as_str()) == Some(ticket)
-                    || relay_rules::trailer::ticket_de_pedido(pid).as_deref() == Some(ticket))
+                    || relay_core::ticket_id::ticket_de_pedido(pid).as_deref() == Some(ticket))
         })
         .map(|(pid, _)| pid.as_str())
         .collect()
@@ -261,7 +261,7 @@ pub struct EntregaAbierta {
 /// log, falling back to the line owner.
 #[must_use]
 pub fn entregas_abiertas(root: &Path) -> Vec<EntregaAbierta> {
-    let registros = leer_registro(root);
+    let registros = relay_log::launches_at(root);
     let por_id: BTreeMap<&str, &serde_json::Value> = registros
         .iter()
         .filter_map(|e| Some((e.get("id")?.as_str()?, e)))
@@ -334,7 +334,7 @@ pub fn cerrados_oportunidades(
         .collect();
     if let Some(root) = root {
         let lineas_leidas = leer_lineas(root, &super::diffs::CacheDiffs::persistente(root));
-        let recibos = leer_recibos(root);
+        let recibos = relay_log::receipts_at(root);
         for nombre in lineas {
             let activa = lineas_leidas
                 .iter()
@@ -374,7 +374,7 @@ pub fn cerrados_oportunidades(
 /// tickets; without an open or pending row there is nothing to wait for.
 #[must_use]
 pub fn dependencias_abiertas(gestion: &Path, ticket: &str) -> Vec<String> {
-    let filas = filas_status(gestion);
+    let filas = board_rows(gestion);
     let por_ticket = por_ticket(&filas);
     let es = |c: &[String], prefs: &[&str]| {
         estado_escrito(celda(c, 3)).is_some_and(|e| prefs.iter().any(|p| e == *p))

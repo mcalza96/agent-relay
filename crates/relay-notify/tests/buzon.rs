@@ -368,9 +368,21 @@ fn ack_marks_the_live_row_when_an_old_generation_was_acked() {
         vec![("M-1".to_string(), AckEstado::Ok)]
     );
     let rows = mailbox.messages().expect("messages");
-    assert_eq!(rows.len(), 1);
-    assert!(!rows[0].unread(), "{rows:?}");
-    assert_eq!(rows[0].text, "[encargo] nuevo");
+    assert_eq!(
+        rows.len(),
+        2,
+        "both generations fold; nothing is archived away"
+    );
+    let nuevo = rows
+        .iter()
+        .find(|m| m.text == "[encargo] nuevo")
+        .expect("live row");
+    assert!(!nuevo.unread(), "{rows:?}");
+    let viejo = rows
+        .iter()
+        .find(|m| m.text == "[decisión] vieja")
+        .expect("archived generation");
+    assert!(!viejo.unread(), "the archived generation is read");
 }
 #[test]
 fn worker_sends() {
@@ -390,19 +402,20 @@ fn worker_sends() {
 }
 
 #[test]
-fn thousand_sends_four_processes() {
+fn concurrent_sends_two_processes() {
     let dir = tempdir("avisos-concurrencia-");
     let root = dir.path().to_string_lossy().to_string();
-    // The four workers run at once: `.status()` in the loop ran them one
-    // after the other, so the test never exercised concurrent senders and
-    // paid four serial runs (TESTS-LENTOS).
-    let workers: Vec<_> = (0..4)
+    // The workers run at once: `.status()` in the loop ran them one after
+    // the other, so the test never exercised concurrent senders
+    // (TESTS-LENTOS). Two processes are enough for the cross-process race
+    // on the lock; more only add binary launches (BUZON-INCREMENTAL).
+    let workers: Vec<_> = (0..2)
         .map(|process| {
             Command::new(env::current_exe().expect("test binary"))
                 .args(["--exact", "worker_sends", "--nocapture"])
                 .env("RELAY_MAILBOX_WORKER_ROOT", &root)
                 .env("RELAY_MAILBOX_WORKER_PRE", format!("p{process}"))
-                .env("RELAY_MAILBOX_WORKER_N", "250")
+                .env("RELAY_MAILBOX_WORKER_N", "50")
                 .spawn()
                 .expect("worker")
         })
@@ -413,10 +426,10 @@ fn thousand_sends_four_processes() {
     }
     let mailbox = Mailbox::new(dir.path(), "PM-rust").expect("mailbox");
     let messages = mailbox.messages().expect("messages");
-    assert_eq!(messages.len(), 1000);
+    assert_eq!(messages.len(), 100);
     let numbers: Vec<i64> = messages.iter().filter_map(|m| number(&m.id)).collect();
-    assert_eq!(numbers.len(), 1000);
-    assert_eq!(numbers.iter().copied().collect::<HashSet<_>>().len(), 1000);
+    assert_eq!(numbers.len(), 100);
+    assert_eq!(numbers.iter().copied().collect::<HashSet<_>>().len(), 100);
     assert!(
         numbers.windows(2).all(|pair| pair[0] < pair[1]),
         "IDs not increasing"
@@ -449,60 +462,6 @@ fn escaped_backslash_before_pipe_stays_in_the_cell() {
     assert_eq!(msgs.len(), 1);
     assert_eq!(msgs[0].text, "a \\\\| b \\| c");
     assert!(msgs[0].unread());
-}
-
-/// Characterization (FUENTE-UNICA-S3): archiving moves read rows out of the
-/// live view into the monthly archive view, byte-identical to the old file
-/// move (same headers, same rows, dedup by id on re-archive).
-#[test]
-fn archive_moves_read_rows_to_the_monthly_view() {
-    let dir = tempdir("avisos-archivo-");
-    let root = dir.path();
-    let mailbox = Mailbox::new(root, "PM-x").expect("mailbox");
-    let m1 = send_message(&mailbox, "dev-A", "[aviso] a", "T1");
-    send_message(&mailbox, "dev-B", "[aviso] b", "T2");
-    mailbox
-        .ack(std::slice::from_ref(&m1), "2026-11-04 11:00 +0000", "PM-x")
-        .expect("ack");
-    mailbox
-        .archive(&[(m1.clone(), "2026-11".to_string())])
-        .expect("archive");
-    let live = std::fs::read_to_string(root.join("PM-x.md")).expect("live view");
-    assert_eq!(
-        live,
-        "# Inbox of PM-x\n\
-         \n\
-         Messages to PM-x. Read the unread ones, act, then `relay inbox ack`. Never edit other rows.\n\
-         \n\
-         | Id | From | Sent | Message | Read |\n\
-         |---|---|---|---|---|\n\
-         | M-2 | dev-B | 2026-12-04 10:00 +0000 | [aviso] b | unread |\n"
-    );
-    let archivo = std::fs::read_to_string(root.join("archivo").join("PM-x-2026-11.md"))
-        .expect("archive view");
-    assert_eq!(
-        archivo,
-        "# Buzon PM-x (archivo 2026-11)\n\
-         \n\
-         | Id | De | Fecha | Texto | Leido |\n\
-         |---|---|---|---|---|\n\
-         | M-1 | dev-A | 2026-12-04 10:00 +0000 | [aviso] a | 2026-11-04 11:00 +0000 | PM-x |\n"
-    );
-    // Re-archiving is a no-op: the id never appends twice.
-    mailbox
-        .archive(&[(m1, "2026-11".to_string())])
-        .expect("re-archive");
-    let archivo2 = std::fs::read_to_string(root.join("archivo").join("PM-x-2026-11.md"))
-        .expect("archive view");
-    assert_eq!(archivo2, archivo);
-    // Unknown ids change nothing.
-    mailbox
-        .archive(&[("M-99".to_string(), "2026-11".to_string())])
-        .expect("unknown");
-    assert_eq!(
-        std::fs::read_to_string(root.join("PM-x.md")).expect("live view"),
-        live
-    );
 }
 
 /// Characterization (FUENTE-UNICA-S3): the `reemplazar` note rewrites the
@@ -558,4 +517,57 @@ fn rewrite_unread_suffix_keeps_the_row_unread() {
     assert_eq!(rows.len(), 1);
     assert!(rows[0].unread());
     assert_eq!(rows[0].text, "[aviso] a · [aviso] b {clase:x}");
+}
+
+/// BUZON-INCREMENTAL: a send appends its row to the view instead of
+/// regenerating it, and the appended view is byte-identical to the full
+/// regeneration, also across an ack (which still regenerates) and a
+/// deleted view (which the next send rebuilds whole).
+#[test]
+fn appended_view_matches_the_full_regeneration() {
+    let dir = tempdir("avisos-incremental-");
+    let mailbox = Mailbox::new(dir.path(), "PM-rust").expect("mailbox");
+    let regenerada =
+        |m: &Mailbox| relay_notify::format::render("PM-rust", &m.messages().expect("messages"));
+    let primero = send_message(&mailbox, "dev-A", "[aviso] uno", "T1");
+    send_message(&mailbox, "dev-B", "[aviso] dos | con pipe", "T2");
+    let vista = std::fs::read_to_string(mailbox.path()).expect("view");
+    assert_eq!(vista, regenerada(&mailbox));
+    mailbox.ack(&[primero], WHEN, "PM-rust").expect("ack");
+    send_message(&mailbox, "dev-A", "[aviso] tres", "T3");
+    let vista = std::fs::read_to_string(mailbox.path()).expect("view");
+    assert_eq!(vista, regenerada(&mailbox));
+    assert_eq!(vista.matches("| unread |").count(), 2, "{vista}");
+    std::fs::remove_file(mailbox.path()).expect("rm view");
+    send_message(&mailbox, "dev-A", "[aviso] cuatro", "T4");
+    let vista = std::fs::read_to_string(mailbox.path()).expect("view");
+    assert_eq!(vista, regenerada(&mailbox));
+    assert_eq!(mailbox.messages().expect("messages").len(), 4);
+}
+
+/// EVENTOS-RETENCION: an archived legacy row imports as read (an ack), never
+/// as a new `mensaje.archivado` fact: archiving is gone, retention deletes.
+#[test]
+fn archived_legacy_rows_import_as_read_without_an_archive_fact() {
+    let dir = tempdir("avisos-sin-archivo-");
+    let root = dir.path();
+    std::fs::create_dir(root.join("archivo")).expect("archivo");
+    std::fs::write(
+        root.join("archivo").join("PM-x-2026-11.md"),
+        "| M-1 | dev-A | 2026-11-04 10:00 +0000 | [aviso] viejo | unread |\n",
+    )
+    .expect("fixture");
+    let mailbox = Mailbox::new(root, "PM-x").expect("mailbox");
+    let rows = mailbox.messages().expect("messages");
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].unread(), "an archived legacy row is read");
+    let base = relay_log::conectar(&relay_log::ruta_db(root)).expect("db");
+    let archivados: i64 = base
+        .query_row(
+            "SELECT COUNT(*) FROM eventos WHERE tipo = 'mensaje.archivado'",
+            [],
+            |f| f.get(0),
+        )
+        .expect("count");
+    assert_eq!(archivados, 0, "no new archive fact is written");
 }

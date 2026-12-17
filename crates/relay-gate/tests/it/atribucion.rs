@@ -52,6 +52,7 @@ fn pedido(root: &Path, gestion: &Path, base: &str, rojo: Option<&str>) -> Pedido
         junit: vec!["out/r.xml".to_string()],
         state: State::default(),
         timeout_s: 60.0,
+        disco: Default::default(),
     }
 }
 
@@ -62,6 +63,35 @@ fn the_notice_names_at_most_three_tests_as_selectors() {
     let d = "rojo · tests fallidos: a.B > t1, a.B > t2, c.D > t3, e.F > t4";
     assert_eq!(tests_del_detalle(d), vec!["a.B.t1", "a.B.t2", "c.D.t3"]);
     assert!(tests_del_detalle("rojo sin lista").is_empty());
+}
+
+#[test]
+fn selectors_keep_a_path_classname_with_its_dots() {
+    let s = selectores(
+        "tests/**/*.test.ts",
+        &["tests/capas.test.ts > ARQ-02 capas > aisla por archivo".to_string()],
+    );
+    assert_eq!(s, vec!["tests/capas.test.ts"]);
+}
+
+#[test]
+fn selectors_keep_resolving_dotted_python_names_as_before() {
+    let s = selectores(
+        "scripts/tests/**/test_*.py",
+        &["tests.test_x.Clase.test".to_string()],
+    );
+    assert_eq!(s, vec!["scripts/tests/**/tests/test_x.py"]);
+}
+
+#[test]
+fn a_missing_file_is_inconclusive_naming_the_filter() {
+    let (r, g, head) = repo(ROJO);
+    let mut p = pedido(r.path(), g.path(), &head, Some(PLANTILLA));
+    p.tests_glob = "tests/**/*.test.ts".to_string();
+    p.tests = vec!["tests/fantasma.test.ts > Algo > caso".to_string()];
+    let (v, d) = atribuir_rojo(&p, &GitCli);
+    assert_eq!(v, NO_CONCLUYENTE);
+    assert!(d.contains("tests/fantasma.test.ts"), "{d}");
 }
 
 #[test]

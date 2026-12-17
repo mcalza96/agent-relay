@@ -13,9 +13,10 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
-use crate::importar::{pr_de, sha_de, texto as texto_campo, texto_o};
+use crate::importar::{pr_de, sha_de, texto_o};
 use crate::proyectar_recibo::{estado_legacy, fila_cruda, huella, ruta_recibo, sufijo, SUFIJOS};
 use crate::{es_reservado, importar_derivar, proyeccion, Error, TIPO_LATIDO_CHECK};
+use relay_core::json::texto_opt;
 
 /// Cuerpo del evento (bajo el tag externo del enum) para leer un campo.
 fn cuerpo(plano: &serde_json::Value) -> Result<&serde_json::Value, Error> {
@@ -144,6 +145,24 @@ pub(crate) fn escribir(
                     params![clave, relay_core::efecto::DESTINO_GITHUB, cuerpo],
                 )?;
             }
+            Efecto::Detener { sesion } => {
+                let cuerpo = serde_json::json!({"pedido": evento.pedido().as_str(), "tipo": "Detener", "sesion": sesion.as_str()}).to_string();
+                let clave = format!("{}:detener:{}", evento.pedido().as_str(), sesion.as_str());
+                tx.execute(
+                    "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts) VALUES(?1, ?2, ?3, NULL)",
+                    params![clave, relay_core::efecto::DESTINO_DETENER, cuerpo],
+                )?;
+            }
+            Efecto::RetirarWorktree { pedido } => {
+                let cuerpo =
+                    serde_json::json!({"pedido": pedido.as_str(), "tipo": "RetirarWorktree"})
+                        .to_string();
+                let clave = format!("{}:retirar-worktree", pedido.as_str());
+                tx.execute(
+                    "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts) VALUES(?1, ?2, ?3, NULL)",
+                    params![clave, relay_core::efecto::DESTINO_RETIRAR, cuerpo],
+                )?;
+            }
             _ => {}
         }
     }
@@ -187,8 +206,14 @@ pub fn registrar(
     // `delivered` es el conjunto vivo de la cola de merge
     // (`vivos_de_pr`/`vivos_de_linea`, `pedidos_de_pr`) y los eventos
     // `Firmada`/`EncoladaMerge`/`Devuelto` deben dejarlo quieto.
-    if matches!(vigente.estado(), Estado::Devuelto)
-        && matches!(transicion.nuevo_pedido().estado(), Estado::Mergeado)
+    // `Descartado` is reexpressed too: the receipt leaves every live set
+    // for good. Without it a typed transition (`relay request transition`)
+    // left the row on its old status and the reconciler re-decided that
+    // receipt every pass (2026-12-16, mcview: `Descartado` events over
+    // `sin_entrega` rows).
+    if matches!(transicion.nuevo_pedido().estado(), Estado::Descartado)
+        || matches!(vigente.estado(), Estado::Devuelto)
+            && matches!(transicion.nuevo_pedido().estado(), Estado::Mergeado)
     {
         let plano = serde_json::to_value(evento).map_err(|e| Error::Json {
             motivo: e.to_string(),
@@ -561,9 +586,9 @@ fn one_event(
                 head,
                 actor: a(),
                 en: t(),
-                harness: texto_campo(datos, "harness").map(str::to_string),
-                sesion: texto_campo(datos, "sesion").map(str::to_string),
-                nota: texto_campo(datos, "nota").map(str::to_string),
+                harness: texto_opt(datos, "harness").map(str::to_string),
+                sesion: texto_opt(datos, "sesion").map(str::to_string),
+                nota: texto_opt(datos, "nota").map(str::to_string),
             })
         }
         Estado::EnColaMerge => Ok(Evento::EncoladaMerge {
@@ -575,7 +600,7 @@ fn one_event(
             pedido: p(),
             actor: a(),
             en: t(),
-            nota: texto_campo(datos, "nota").map(str::to_string),
+            nota: texto_opt(datos, "nota").map(str::to_string),
         }),
         Estado::Cerrado => Ok(Evento::Cerrado {
             pedido: p(),
@@ -728,8 +753,8 @@ fn registrar_recibo_modo(
     let en_t = match Instante::nuevo(ts.to_string()) {
         Ok(i) => i,
         Err(_) => {
-            let del_recibo = texto_campo(datos, "fecha")
-                .or_else(|| texto_campo(datos, "created"))
+            let del_recibo = texto_opt(datos, "fecha")
+                .or_else(|| texto_opt(datos, "created"))
                 .and_then(|t| Instante::nuevo(t.to_string()).ok());
             match del_recibo {
                 Some(i) => i,
@@ -762,7 +787,7 @@ fn registrar_recibo_modo(
     // `launching` claim is the launcher owning the queue entry before any
     // session exists: it never moves the machine state (the session lands
     // with `lanzado`, whose `Arrancado` carries it).
-    let es_launching = texto_campo(datos, "status") == Some("launching");
+    let es_launching = texto_opt(datos, "status") == Some("launching");
     let destino = if es_launching {
         vigente
             .as_ref()
@@ -844,8 +869,8 @@ fn registrar_recibo_modo(
                     .ok()
                     .filter(|_| !texto_o(datos, "intento", "").is_empty());
                 let base = sha_de(datos, &["base", "commit"]);
-                let ticket = texto_campo(datos, "ticket").filter(|t| !t.is_empty());
-                let branch = texto_campo(datos, "branch").filter(|t| !t.is_empty());
+                let ticket = texto_opt(datos, "ticket").filter(|t| !t.is_empty());
+                let branch = texto_opt(datos, "branch").filter(|t| !t.is_empty());
                 if let (Some(intento), Some(base), Some(ticket), Some(branch)) =
                     (intento, base, ticket, branch)
                 {

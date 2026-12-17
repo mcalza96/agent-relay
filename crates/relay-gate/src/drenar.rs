@@ -49,14 +49,16 @@ pub struct Firma {
 /// Read the signatures of the queue files.
 #[must_use]
 pub fn firmas(rutas: &[&Path]) -> HashMap<String, Firma> {
-    use std::os::unix::fs::MetadataExt;
     rutas
         .iter()
         .map(|ruta| {
-            let firma = std::fs::metadata(ruta).ok().map(|st| Firma {
-                inodo: st.ino(),
-                tamano: st.len(),
-                mtime_ns: i128::from(st.mtime()) * 1_000_000_000 + i128::from(st.mtime_nsec()),
+            let firma = std::fs::metadata(ruta).ok().map(|st| {
+                let (inodo, mtime_ns) = relay_core::fs::file_stamp(&st);
+                Firma {
+                    inodo,
+                    tamano: st.len(),
+                    mtime_ns,
+                }
             });
             (ruta.to_string_lossy().to_string(), firma)
         })

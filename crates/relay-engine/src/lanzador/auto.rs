@@ -3,7 +3,7 @@
 //! (`motivo` None), up to `lanzar_auto_por_tick` per pass, with the ticket's
 //! own prompt, its `## Prompt dev` or the canonical one.
 
-use super::cuota::{pausa, registros};
+use super::cuota::pausa;
 use super::encolar::{encolar, estado_de, Pedido, Puerto};
 use super::reserva::escribir;
 use super::tick::qdir;
@@ -53,19 +53,19 @@ fn esperado(gestion: &Path, ticket: &str) -> Option<String> {
     Some(format!("{epic}/reports/{ticket}.md"))
 }
 
-/// `_harness_de_pm`: the harness of the PM's registered session.
-fn harness_de_pm(root: &Path, pm: &str) -> Option<String> {
-    let t = std::fs::read_to_string(root.join(".pm-sessions.json")).ok()?;
-    let v: Value = serde_json::from_str(&t).ok()?;
-    v.get(pm)?
-        .get("harness")?
-        .as_str()
-        .filter(|h| !h.is_empty())
-        .map(str::to_string)
-}
-
 /// `_prompt_canonico`: the launcher's own prompt in `prompts-auto/`.
-fn canonico(root: &Path, gestion: &Path, ticket: &str) -> std::io::Result<PathBuf> {
+/// The delivery line comes from the shared builder
+/// (`prompt::linea_entregar`), never written here: with `pedido` it is the
+/// exact line for that request (inbox + `--pedido <id>` + worktree SHA);
+/// without it (the request does not exist yet — `encolar` mints its id)
+/// the builder's provisional variant, rewritten right after enqueueing.
+fn canonico(
+    root: &Path,
+    gestion: &Path,
+    ticket: &str,
+    pedido: Option<&str>,
+    project: Option<&Path>,
+) -> std::io::Result<PathBuf> {
     let skill = super::comprobar::skill();
     let abs = |p: PathBuf| {
         std::path::absolute(&p)
@@ -82,6 +82,20 @@ fn canonico(root: &Path, gestion: &Path, ticket: &str) -> std::io::Result<PathBu
         abs(skill.join("references/prompts.md")),
         abs(skill.join("bin/relay")),
     );
+    let helper = format!("{relay} dev_worktree");
+    let dir_pedido = match (pedido, project) {
+        (Some(id), Some(p)) => crate::lanzamiento::ubicacion(p, id)
+            .0
+            .to_string_lossy()
+            .to_string(),
+        _ => String::new(),
+    };
+    let entrega = super::prompt::linea_entregar(
+        &helper,
+        &abs(root.to_path_buf()),
+        pedido.unwrap_or(""),
+        &dir_pedido,
+    );
     let texto = format!(
         "TO: dev-{ticket}\n\n\
          Sesión nueva, un solo encargo, one-shot. No tienes memoria de trabajo anterior: \
@@ -90,7 +104,7 @@ fn canonico(root: &Path, gestion: &Path, ticket: &str) -> std::io::Result<PathBu
          2. Lee las reglas de la skill en {skill_md} y {prompts_md} antes de empezar (reporte y aviso al PM).\n\
          3. Entrega (D-26b): corre los tests de lo que tocaste; haz commit de tus archivos; nombra cada ruta tocada fuera del ticket en `## Decisiones fuera del ticket` con una línea de porqué; \
          escribe {reporte} citando el SHA (`git rev-parse HEAD`); regístralo con \
-         `{relay} dev_worktree entregar`. \
+         `{entrega}`. \
          Sin el SHA la entrega no vale. Un test nuevo debe fallar en main con una aserción sobre el resultado esperado, no con una excepción ni con un error de import. Si el bug es justo una excepción, el test la captura y verifica el resultado que debería haber.\n\
          4. Prohibido: push, PR, merge o preview; publicar; cambiar modelo o configuración; \
          editar `STATUS.md`: el tablero se deriva de tu entrega; leer sets ocultos. \
@@ -170,7 +184,7 @@ fn avisar_cumplidas(root: &Path, relay: Option<&Path>, fila: &Value) {
 /// The `lanzables()` rows with liveness resolved here (`_base`).
 fn filas(root: &Path, project: &Path, p: &dyn Puerto) -> Vec<Value> {
     let gestion = root.parent().unwrap_or(root);
-    let log = registros(root);
+    let log = relay_log::launches_at(root);
     let ids: Vec<String> = log
         .iter()
         .filter_map(|e| e.get("id").and_then(Value::as_str).map(str::to_string))
@@ -240,8 +254,9 @@ pub fn lanzar_auto(
         ) else {
             continue;
         };
-        let prompt = match primero(&gestion, "prompts", &format!("{ticket}-dev.md")) {
-            Some(propio) => propio,
+        let (prompt, es_canonico) = match primero(&gestion, "prompts", &format!("{ticket}-dev.md"))
+        {
+            Some(propio) => (propio, false),
             None => match crate::proyeccion::tickets::prompt_dev(&gestion, ticket) {
                 Some(dev) => {
                     let dir = qdir(root).join("prompts-auto");
@@ -252,15 +267,16 @@ pub fn lanzar_auto(
                     {
                         continue;
                     }
-                    ruta
+                    (ruta, false)
                 }
-                None => match canonico(root, &gestion, ticket) {
-                    Ok(r) => r,
+                // Provisional: `encolar` exige el archivo y acuña el id del
+                // pedido; tras encolar se reescribe con la línea exacta.
+                None => match canonico(root, &gestion, ticket, None, Some(project)) {
+                    Ok(r) => (r, true),
                     Err(_) => continue,
                 },
             },
         };
-        let harness = harness_de_pm(root, pm);
         let (prompt_s, project_s) = (prompt.to_string_lossy(), project.to_string_lossy());
         let q = Pedido {
             root,
@@ -273,9 +289,18 @@ pub fn lanzar_auto(
             retry_sha: None,
             project: Some(&project_s),
             linea: None,
-            harness: harness.as_deref(),
+            // The dev's harness is the project's `[roles.dev].harness`,
+            // resolved by `encolar`; never the PM's own session harness.
+            harness: None,
+            modelo: None,
         };
         let Ok(qid) = encolar(&q, p) else { continue };
+        if es_canonico {
+            // Con el id ya acuñado, el prompt auto trae la línea exacta de
+            // entrega (mismo constructor que `armar`); si la reescritura
+            // falla, el lanzamiento igual la agrega al entregar el prompt.
+            let _ = canonico(root, &gestion, ticket, Some(&qid), Some(project));
+        }
         let ruta = qdir(root).join(format!("{qid}.json"));
         if let Some(mut pedido) = std::fs::read_to_string(&ruta)
             .ok()

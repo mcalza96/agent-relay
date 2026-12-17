@@ -9,7 +9,7 @@ use relay_engine::lanzador::consumo::tick;
 use relay_engine::lanzador::encolar::PuertoOpencode;
 use relay_engine::lanzador::tick_real::TickReal;
 use relay_engine::lanzador::uno::{uno, Resultado};
-use relay_engine::lanzador::vigia::{NoInterrumpe, Ojos, Vigia};
+use relay_engine::lanzador::vigia::{NoInterrumpe, Ojos, Vigia, Vigilado};
 use relay_harness::sesion::{interrumpir_opencode, Opencode};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -38,7 +38,7 @@ pub fn run(args: &[String]) -> i32 {
         Err(texto) => return crate::salida::uso(&texto),
     };
     let project = flag(args, "--repo").map(PathBuf::from).or_else(|| {
-        relay_engine::lanzador::cuota::registros(&root)
+        relay_log::launches_at(&root)
             .iter()
             .filter_map(|e| e.get("project").and_then(Value::as_str).map(PathBuf::from))
             .find(|p| p.is_dir())
@@ -93,7 +93,6 @@ pub fn run(args: &[String]) -> i32 {
 struct OjosReales {
     root: PathBuf,
     salida: PathBuf,
-    pid: u64,
     sid: String,
     pm: String,
     ticket: String,
@@ -104,9 +103,6 @@ struct OjosReales {
 impl Ojos for OjosReales {
     fn tamano(&self) -> u64 {
         std::fs::metadata(&self.salida).map_or(0, |m| m.len())
-    }
-    fn vivo(&self) -> bool {
-        relay_engine::lanzador::reconciliar::pid_vivo(self.pid)
     }
     fn herramienta(&self) -> Option<Option<(String, i64)>> {
         let o = self
@@ -121,15 +117,6 @@ impl Ojos for OjosReales {
         }
         let binario = relay_harness::lanzar_opencode::binario();
         interrumpir_opencode(&binario, &self.sid).map_err(NoInterrumpe::Fallo)
-    }
-    fn terminar(&mut self) {
-        let Ok(raw) = i32::try_from(self.pid) else {
-            return;
-        };
-        if raw <= 0 || !relay_engine::lanzador::reconciliar::pid_vivo(self.pid) {
-            return;
-        }
-        relay_core::proceso::terminar_arbol(raw);
     }
     fn avisar(&mut self, clase: &str, texto: &str) {
         let e = Envio {
@@ -205,14 +192,13 @@ fn vigia(args: &[String]) -> i32 {
     let mut o = OjosReales {
         root: root.clone(),
         salida: Path::new(salida).to_path_buf(),
-        pid,
         sid: sid.into(),
         pm,
         ticket: flag(args, "--ticket").unwrap_or("").into(),
         harness: flag(args, "--harness").unwrap_or("").into(),
         opencode: Opencode::del_entorno(&Sistema),
     };
-    v.vigilar(&mut o, Duration::from_secs(5));
+    v.vigilar(&mut o, &mut Vigilado::nuevo(pid), Duration::from_secs(5));
     v.eof(&mut o);
     0
 }

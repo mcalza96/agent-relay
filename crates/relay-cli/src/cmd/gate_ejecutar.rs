@@ -4,8 +4,9 @@
 //! Dispatch over the native callees: `entrega` runs `delivery::deliver` and
 //! then projects the receipt; `merge` runs the fusion chain
 //! (`merge_cadena::fusionar`, the same chain `dev_worktree fusionar` runs)
-//! with the full suite as its gate, then `cerrar_tras_merge`, then the
-//! installed-skill advance (`skill_al_dia::avanzar_tras_merge`, best-effort:
+//! with the full suite as its gate, then `cerrar_tras_merge`. The
+//! installed-skill advance runs after the row already closed, detached and
+//! single-flight (`skill_al_dia::schedule_detached_advance`, best-effort:
 //! a failure there never touches the confirmed merge). Notices go
 //! through `relay-avisos::envio` (`linea_estado` text) and
 //! `relay-request::alarmas`; the row lifecycle (claim, record, terminar,
@@ -17,9 +18,10 @@ use relay_gate::cola::{self, Entrada};
 use relay_gate::{
     cola_estado, cola_io, cola_linea, cola_reintento, delivery,
     evidencia::{self, FilaJuez},
+    tree::Disco,
 };
 use relay_git::arbol::{Git, GitCli};
-use relay_git::fusion::traer_main;
+use relay_git::fusion::{es_fallo_credenciales, traer_main, FETCH_SIN_CREDENCIALES};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -34,13 +36,27 @@ fn texto(fila: &Entrada, clave: &str) -> Option<String> {
 }
 
 fn primera(texto: &str) -> String {
-    texto
-        .trim()
-        .lines()
-        .next()
-        .filter(|l| !l.is_empty())
-        .unwrap_or("error")
-        .to_string()
+    relay_core::texto::primera_linea(texto, "error")
+}
+
+/// A fetch failure as a queue outcome (GATE-FETCH-ESPERA): a
+/// credentials/authentication failure is infrastructure with its motive
+/// on the first attempt (`interrumpido`, never retried); a transient
+/// failure goes back as `interrumpido` so the queue retries it with
+/// backoff. The classification lives in `relay-git`, never here.
+fn salida_fetch(detalle_crudo: &str) -> (String, String) {
+    let primero = primera(detalle_crudo);
+    if es_fallo_credenciales(detalle_crudo) {
+        (
+            "interrumpido".to_string(),
+            format!("{FETCH_SIN_CREDENCIALES}: {primero}"),
+        )
+    } else {
+        (
+            "interrumpido".to_string(),
+            format!("fetch transitorio, reintento con espera: {primero}"),
+        )
+    }
 }
 
 /// The two gates of the queue; production runs the native callees, tests
@@ -57,6 +73,12 @@ pub(crate) trait Puertas {
     fn lote(&self, _gestion: &Path, _fila: &Entrada) -> Option<LoteEjecutado> {
         None
     }
+
+    /// Post-merge skill advance (MERGE-CIERRA-ANTES-DE-SKILL): detached and
+    /// single-flight, once the row already closed. Best-effort: a failure
+    /// there never touches the confirmed merge. Tests inject a slow or
+    /// recording advance here; production schedules the detached run.
+    fn schedule_skill_advance(&self, _root: &Path) {}
 }
 
 /// A batch turn already decided per member (MERGE-EN-LOTE): the terminal
@@ -75,6 +97,10 @@ pub(crate) struct Produccion {
     /// Isolated home for the slot budget (tests): reaches the phases as
     /// `HOME` through the request, never the process environment.
     pub(crate) home: Option<PathBuf>,
+    /// Free-disk measurement and floor of the delivery gate: the queue
+    /// passes [`Disco::Maquina`]; unit tests inject, so no test reads the
+    /// host disk (GATE-DISCO-AISLADO).
+    pub(crate) disco: Disco,
 }
 
 fn proyecto_de(fila: &Entrada) -> PathBuf {
@@ -108,6 +134,7 @@ impl Puertas for Produccion {
                 .unwrap_or(0.0),
             sha_dev: texto(fila, "sha_dev"),
             home: self.home.clone(),
+            disco: self.disco,
             ..delivery::Request::default()
         };
         let informe = match delivery::deliver(&req, &GitCli, &self.tool) {
@@ -154,14 +181,16 @@ impl Puertas for Produccion {
             Some(base) => base,
             None => match traer_main(&GitCli, &project) {
                 Ok(sha) => sha.as_str().to_string(),
-                Err(e) => return ("error".to_string(), primera(&e.to_string())),
+                Err(e) => return salida_fetch(&e.to_string()),
             },
         };
         let mundo = MundoFusion {
-            project: project.clone(),
-            gestion: gestion.to_path_buf(),
-            root: root.clone(),
-            tool: self.tool.clone(),
+            lugar: Lugar {
+                project: project.clone(),
+                gestion: gestion.to_path_buf(),
+                root: root.clone(),
+                tool: self.tool.clone(),
+            },
             numero: pr,
             fila: fila.id.clone(),
             candados_ok: texto(fila, "candados_ok"),
@@ -200,6 +229,12 @@ impl Puertas for Produccion {
             Err(e) if e.contains("durante el gate") || e.contains(" retirada: ") => {
                 return ("reemplazado".to_string(), primera(&e));
             }
+            // Fetch failures from inside the chain classify like the base
+            // fetch above (GATE-FETCH-ESPERA); anything else keeps `error`.
+            Err(e) if e.contains("fetch") && es_fallo_credenciales(&e) => {
+                return salida_fetch(&e);
+            }
+            Err(e) if e.contains("fetch origin") => return salida_fetch(&e),
             Err(e) => return ("error".to_string(), primera(&e)),
         };
         // The cohort takes the verdict as an event; a legacy tree reports
@@ -207,12 +242,9 @@ impl Puertas for Produccion {
         let _ = veredicto_tipado(&root, pr, &head, true);
         match cerrar_merge(fila, &root, pr, &fusion) {
             Ok(detalle) => {
-                // SKILL-TRAS-MERGE: the merge is confirmed and closed; bring
-                // the installed skill to main in this same process, directly
-                // (no subprocess). Best-effort: the advance only prints its
-                // one line; a held or dirty skill leaves the merge intact
-                // and the queue row still closes `ok` below.
-                println!("{}", crate::skill_al_dia::avanzar_tras_merge(&root));
+                // MERGE-CIERRA-ANTES-DE-SKILL: the merge is confirmed and
+                // closed here; the skill advance runs after the row closes
+                // (see `ejecutar_una`), never inside the lane.
                 // I4: a merge never lands silently; the fusion names the run
                 // when the close leaves no constancia of its own.
                 if detalle.is_empty() {
@@ -227,6 +259,10 @@ impl Puertas for Produccion {
 
     fn lote(&self, gestion: &Path, fila: &Entrada) -> Option<LoteEjecutado> {
         lote_turno(&self.tool, gestion, fila)
+    }
+
+    fn schedule_skill_advance(&self, root: &Path) {
+        println!("{}", crate::skill_al_dia::schedule_detached_advance(root));
     }
 }
 
@@ -380,10 +416,12 @@ fn lote_turno(tool: &Path, gestion: &Path, fila: &Entrada) -> Option<LoteEjecuta
         })
         .collect();
     let mundo = MundoLoteProd {
-        project: project.clone(),
-        gestion: gestion.to_path_buf(),
-        root: root.clone(),
-        tool: tool.to_path_buf(),
+        lugar: Lugar {
+            project: project.clone(),
+            gestion: gestion.to_path_buf(),
+            root: root.clone(),
+            tool: tool.to_path_buf(),
+        },
         sellos: sellos
             .iter()
             .map(|(id, n, _, c)| (id.clone(), *n, c.clone()))
@@ -413,12 +451,10 @@ fn lote_turno(tool: &Path, gestion: &Path, fila: &Entrada) -> Option<LoteEjecuta
     let frescas = cola_io::leer(gestion).unwrap_or_default();
     let mut cierres = Vec::new();
     let mut devoluciones = Vec::new();
-    let mut fusionados = 0;
     for (i, id) in ids.iter().enumerate() {
         let (numero, cabeza) = (sellos[i].1, sellos[i].2.clone());
         match &salida.miembros[i] {
             DestinoMiembro::Fusionado { fusion } => {
-                fusionados += 1;
                 let _ = veredicto_tipado(&root, numero, &cabeza, true);
                 let detalle = match frescas.iter().find(|p| &p.id == id) {
                     Some(fila_m) => match cerrar_merge(fila_m, &root, numero, fusion) {
@@ -459,9 +495,6 @@ fn lote_turno(tool: &Path, gestion: &Path, fila: &Entrada) -> Option<LoteEjecuta
             }
         }
     }
-    if fusionados > 0 {
-        println!("{}", crate::skill_al_dia::avanzar_tras_merge(&root));
-    }
     devolver_a_la_cola(gestion, &fila.id, &devoluciones);
     let lider = cierres
         .iter()
@@ -485,12 +518,68 @@ fn cerrada_fuera(pr: u64, e: &relay_git::Error) -> Option<String> {
     })
 }
 
-/// The gate behind a merge chain: the full suite, like `fusionar` runs it.
-struct MundoFusion {
+/// Where a merge runs: the project, its management and the skill tree the
+/// gate runs under. The single and the batch world share every effect
+/// through it (full-suite gate, live head, veto, row fields).
+struct Lugar {
     project: PathBuf,
     gestion: PathBuf,
     root: PathBuf,
     tool: PathBuf,
+}
+
+impl Lugar {
+    fn puerta(
+        &self,
+        numero: u64,
+        candados_ok: Option<String>,
+        espera_s: f64,
+        (fusion, base, desde): (&str, &str, Option<&str>),
+    ) -> relay_engine::merge_cadena::Puerta {
+        let g = relay_engine::merge_cadena::PuertaMerge {
+            project: &self.project,
+            gestion: &self.gestion,
+            tool: &self.tool,
+            numero,
+            ticket: None,
+            candados_ok,
+            espera_s,
+        };
+        relay_engine::merge_cadena::puerta_completa(&g, fusion, base, desde)
+    }
+
+    fn head_actual(&self, numero: u64) -> Option<String> {
+        relay_git::github::pulls::identidad(
+            &relay_git::github::GhCli,
+            self.project.to_str()?,
+            numero,
+            false,
+        )
+        .ok()
+        .map(|id| id.head.as_str().to_string())
+    }
+
+    fn veto(&self, numero: u64, fila: &str) -> Option<String> {
+        relay_engine::merge_veto::veto_merge(&self.root, &self.gestion, numero, Some(fila))
+    }
+
+    fn publicar(&self, fila: &str, campos: Value) {
+        let Value::Object(campos) = campos else {
+            return;
+        };
+        let _ = cola_io::con_bloqueo(&self.gestion, || {
+            let mut filas = cola_io::leer(&self.gestion)?;
+            for f in filas.iter_mut().filter(|f| f.id == fila) {
+                f.resto.extend(campos.clone());
+            }
+            cola_io::escribir(&self.gestion, &filas)
+        });
+    }
+}
+
+/// The gate behind a merge chain: the full suite.
+struct MundoFusion {
+    lugar: Lugar,
     numero: u64,
     fila: String,
     /// The queue row's `candados_ok` seal, when enqueued with one.
@@ -506,27 +595,16 @@ impl relay_engine::merge_cadena::Mundo for MundoFusion {
         base: &str,
         desde: Option<&str>,
     ) -> relay_engine::merge_cadena::Puerta {
-        let g = relay_engine::merge_cadena::PuertaMerge {
-            project: &self.project,
-            gestion: &self.gestion,
-            tool: &self.tool,
-            numero: self.numero,
-            ticket: None,
-            candados_ok: self.candados_ok.clone(),
-            espera_s: self.espera_s,
-        };
-        relay_engine::merge_cadena::puerta_completa(&g, fusion, base, desde)
+        self.lugar.puerta(
+            self.numero,
+            self.candados_ok.clone(),
+            self.espera_s,
+            (fusion, base, desde),
+        )
     }
 
     fn head_actual(&self) -> Option<String> {
-        relay_git::github::pulls::identidad(
-            &relay_git::github::GhCli,
-            self.project.to_str()?,
-            self.numero,
-            false,
-        )
-        .ok()
-        .map(|id| id.head.as_str().to_string())
+        self.lugar.head_actual(self.numero)
     }
 
     fn turno(&self, _base: &str) -> Option<String> {
@@ -534,95 +612,46 @@ impl relay_engine::merge_cadena::Mundo for MundoFusion {
     }
 
     fn veto(&self) -> Option<String> {
-        relay_engine::merge_veto::veto_merge(
-            &self.root,
-            &self.gestion,
-            self.numero,
-            Some(&self.fila),
-        )
+        self.lugar.veto(self.numero, &self.fila)
     }
 
     fn publicar(&self, campos: Value) {
-        let Value::Object(campos) = campos else {
-            return;
-        };
-        let (gestion, id) = (self.gestion.clone(), self.fila.clone());
-        let _ = cola_io::con_bloqueo(&gestion, || {
-            let mut filas = cola_io::leer(&gestion)?;
-            for fila in filas.iter_mut().filter(|f| f.id == id) {
-                fila.resto.extend(campos.clone());
-            }
-            cola_io::escribir(&gestion, &filas)
-        });
+        self.lugar.publicar(&self.fila, campos);
     }
 }
 
-/// The world of a batch (MERGE-EN-LOTE): the full suite per Fi, like
-/// `fusionar` runs it, attributed to the Fi's own PR.
+/// The world of a batch (MERGE-EN-LOTE): the full suite per Fi,
+/// attributed to the Fi's own PR.
 struct MundoLoteProd {
-    project: PathBuf,
-    gestion: PathBuf,
-    root: PathBuf,
-    tool: PathBuf,
+    lugar: Lugar,
     /// `(fila, pr, candados_ok)` of every attempted member, in queue order.
     sellos: Vec<(String, u64, Option<String>)>,
 }
 
 impl relay_engine::merge_lote::MundoLote for MundoLoteProd {
     fn puerta(&self, numero: u64, fusion: &str, base: &str) -> relay_engine::merge_cadena::Puerta {
-        let g = relay_engine::merge_cadena::PuertaMerge {
-            project: &self.project,
-            gestion: &self.gestion,
-            tool: &self.tool,
-            numero,
-            ticket: None,
-            candados_ok: self
-                .sellos
-                .iter()
-                .find(|(_, n, _)| *n == numero)
-                .and_then(|(_, _, c)| c.clone()),
-            // `espera_s` llegó en main tras el ticket (merge_cadena): el lote
-            // no acarrea la espera de cada fila en `sellos`, así que usa el
-            // mismo 0.0 de `fusionar` fuera de la cola.
-            espera_s: 0.0,
-        };
-        relay_engine::merge_cadena::puerta_completa(&g, fusion, base, None)
+        let candados_ok = self
+            .sellos
+            .iter()
+            .find(|(_, n, _)| *n == numero)
+            .and_then(|(_, _, c)| c.clone());
+        // The batch carries no per-row wait in `sellos`: 0.0.
+        self.lugar
+            .puerta(numero, candados_ok, 0.0, (fusion, base, None))
     }
 
     fn head_actual(&self, numero: u64) -> Option<String> {
-        relay_git::github::pulls::identidad(
-            &relay_git::github::GhCli,
-            self.project.to_str()?,
-            numero,
-            false,
-        )
-        .ok()
-        .map(|id| id.head.as_str().to_string())
+        self.lugar.head_actual(numero)
     }
 
     fn veto(&self) -> Option<String> {
-        for (fila, numero, _) in &self.sellos {
-            if let Some(detalle) =
-                relay_engine::merge_veto::veto_merge(&self.root, &self.gestion, *numero, Some(fila))
-            {
-                return Some(detalle);
-            }
-        }
-        None
+        self.sellos
+            .iter()
+            .find_map(|(fila, numero, _)| self.lugar.veto(*numero, fila))
     }
 
     fn publicar(&self, fila: &str, campos: Value) {
-        let Value::Object(campos) = campos else {
-            return;
-        };
-        let (gestion, id) = (self.gestion.clone(), fila.to_string());
-        let _ = cola_io::con_bloqueo(&gestion, || {
-            let mut filas = cola_io::leer(&gestion)?;
-            for fila in filas.iter_mut().filter(|f| f.id == id) {
-                fila.resto.extend(campos.clone());
-            }
-            cola_io::escribir(&gestion, &filas)
-        });
+        self.lugar.publicar(fila, campos);
     }
 }
 
@@ -639,13 +668,13 @@ fn veredicto_tipado(root: &Path, pr: u64, head: &str, verde: bool) -> usize {
 
 /// Close after the push: the line or the request, natively.
 fn cerrar_merge(fila: &Entrada, root: &Path, pr: u64, fusion: &str) -> Result<String, String> {
-    use crate::dev_worktree_tras_merge::Merge;
+    use relay_engine::tras_merge::Merge;
     let id = blame_id(fila, root, pr);
     let candados = texto(fila, "origen_candados").or_else(|| texto(fila, "candados_ok"));
     let cierre = Merge::nuevo(&id, pr, fusion, candados.as_deref());
     if let Some(linea) = linea_origen(fila) {
         let head = fila.head.clone().filter(|h| !h.is_empty());
-        return crate::dev_worktree_tras_merge::cerrar_tras_merge_linea(
+        return relay_engine::tras_merge::cerrar_tras_merge_linea(
             root,
             &linea,
             &cierre,
@@ -653,7 +682,7 @@ fn cerrar_merge(fila: &Entrada, root: &Path, pr: u64, fusion: &str) -> Result<St
         )
         .map(constancia);
     }
-    crate::dev_worktree_tras_merge::cerrar_tras_merge(root, &cierre).map(constancia)
+    relay_engine::tras_merge::cerrar_tras_merge(root, &cierre).map(constancia)
 }
 
 /// The request the push closes: the origin's request, else the line's first.
@@ -667,7 +696,7 @@ fn blame_id(fila: &Entrada, root: &Path, pr: u64) -> String {
         }
         if origen.get("linea").and_then(Value::as_str).is_some() {
             let pedidos = relay_request::recibos::pedidos_de_pr(root, pr);
-            let todos = relay_request::recibos::leer_recibos(root);
+            let todos = relay_log::receipts_at(root);
             let linea = linea_origen(fila).unwrap_or_default();
             if let Some(id) = pedidos.into_iter().find(|id| {
                 todos
@@ -952,6 +981,14 @@ pub(crate) fn ejecutar_una(
             if let Some(relay) = relay {
                 relay_engine::merge_encolar::despertar_drenador(gestion, relay);
             }
+            // MERGE-CIERRA-ANTES-DE-SKILL: every member row already closed
+            // above; one detached advance for the whole turn, never one per
+            // member and never before the close.
+            if lote.cierres.iter().any(|(_, e, _)| e == "ok") {
+                if let Some(root) = raiz_de(&fila) {
+                    puertas.schedule_skill_advance(&root);
+                }
+            }
             // The close of a gate run fires the per-test notice pass: the
             // rows are already recorded, and the pass itself caps repeats
             // while an encargo stays open.
@@ -973,6 +1010,14 @@ pub(crate) fn ejecutar_una(
     // must not wait for it.
     if let Some(relay) = relay {
         relay_engine::merge_encolar::despertar_drenador(gestion, relay);
+    }
+    // MERGE-CIERRA-ANTES-DE-SKILL: only after the row closed above; the
+    // detached advance never holds the lane, and a non-merge or non-green
+    // row schedules nothing.
+    if fila.tipo == "merge" && salida.0 == "ok" {
+        if let Some(root) = raiz_de(&fila) {
+            puertas.schedule_skill_advance(&root);
+        }
     }
     // The close of a gate run fires the per-test notice pass: the run's row
     // is already recorded, and the pass itself caps repeats while an encargo
@@ -1191,6 +1236,7 @@ pub fn run(args: &[String]) -> i32 {
     let produccion = Produccion {
         tool: tool.clone(),
         home: None,
+        disco: Disco::Maquina,
     };
     match ejecutar_una(&gestion, &args[2], &produccion, Some(&relay), &tool) {
         Ok(_) => 0,
@@ -1542,6 +1588,233 @@ mod tests {
         assert_eq!(estado, "error");
     }
 
+    /// Scripted gates plus a controllable post-merge advance
+    /// (MERGE-CIERRA-ANTES-DE-SKILL): the advance signals its start and then
+    /// waits for the test's release, so the test can watch the row close
+    /// while the advance is still running.
+    struct FalsasConAvance {
+        falsas: Falsas,
+        empezado: std::sync::mpsc::Sender<()>,
+        soltar: std::sync::mpsc::Receiver<()>,
+        programados: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Puertas for FalsasConAvance {
+        fn entrega(&self, gestion: &Path, fila: &Entrada) -> (String, String) {
+            self.falsas.entrega(gestion, fila)
+        }
+
+        fn fusion(&self, gestion: &Path, fila: &Entrada) -> (String, String) {
+            self.falsas.fusion(gestion, fila)
+        }
+
+        fn schedule_skill_advance(&self, _root: &Path) {
+            use std::sync::atomic::Ordering;
+            self.programados.fetch_add(1, Ordering::SeqCst);
+            let _ = self.empezado.send(());
+            let _ = self.soltar.recv();
+        }
+    }
+
+    /// Scripted batch plus a counting advance: the turn schedules one
+    /// advance for all its members, never one per member.
+    struct FalsasLote {
+        cierres: Vec<(String, String, String)>,
+        lider: (String, String),
+        programados: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Puertas for FalsasLote {
+        fn entrega(&self, _gestion: &Path, _fila: &Entrada) -> (String, String) {
+            (
+                "error".to_string(),
+                "a batch turn never delivers".to_string(),
+            )
+        }
+
+        fn fusion(&self, _gestion: &Path, _fila: &Entrada) -> (String, String) {
+            ("error".to_string(), "a batch turn never fuses".to_string())
+        }
+
+        fn lote(&self, _gestion: &Path, _fila: &Entrada) -> Option<LoteEjecutado> {
+            Some(LoteEjecutado {
+                cierres: self.cierres.clone(),
+                lider: self.lider.clone(),
+            })
+        }
+
+        fn schedule_skill_advance(&self, _root: &Path) {
+            use std::sync::atomic::Ordering;
+            self.programados.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// MERGE-CIERRA-ANTES-DE-SKILL: the merge row (verdict + terminar)
+    /// closes while the injected slow advance is still running; the advance
+    /// never holds the lane.
+    #[test]
+    fn la_fila_del_merge_termina_antes_que_el_avance_lento() {
+        use std::sync::atomic::Ordering;
+        use std::time::{Duration, Instant};
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path().join("gestion");
+        let root = dir.path().join("inbox");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&gestion).unwrap();
+        let (tx_emp, rx_emp) = std::sync::mpsc::channel();
+        let (tx_sol, rx_sol) = std::sync::mpsc::channel();
+        let programados = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let falsas = FalsasConAvance {
+            falsas: Falsas {
+                forja: FalsoGitHub::default().con(
+                    "api repos/o/a/pulls/7",
+                    Ok(r#"{"state":"open","head":{"sha":"f00f00"}}"#),
+                ),
+                git: FalsoGit::default(),
+                entrega: ("ok".to_string(), String::new()),
+                fusion: ("ok".to_string(), "F f00f00".to_string()),
+            },
+            empezado: tx_emp,
+            soltar: rx_sol,
+            programados: std::sync::Arc::clone(&programados),
+        };
+        let id = cola_io::enqueue(
+            &gestion,
+            nuevo_merge("/fake/proj", "f00f00", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        let gestion_hilo = gestion.clone();
+        let id_hilo = id.clone();
+        let hilo = std::thread::spawn(move || {
+            ejecutar_una(
+                &gestion_hilo,
+                &id_hilo,
+                &falsas,
+                None,
+                Path::new("/fake/tool"),
+            )
+        });
+        rx_emp
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the slow advance starts");
+        // The row closes while the advance is still blocked above.
+        let tope = Instant::now() + Duration::from_secs(10);
+        loop {
+            if fila(&gestion, &id).estado == "ok" {
+                break;
+            }
+            assert!(
+                Instant::now() < tope,
+                "the row stays open while the slow advance runs"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            programados.load(Ordering::SeqCst),
+            1,
+            "one advance scheduled for the merge"
+        );
+        tx_sol.send(()).expect("release the slow advance");
+        let (estado, _) = hilo.join().expect("worker joins").expect("worker runs");
+        assert_eq!(estado, "ok");
+        assert_eq!(fila(&gestion, &id).estado, "ok");
+    }
+
+    /// MERGE-CIERRA-ANTES-DE-SKILL: one batch turn, even with every member
+    /// fused, schedules a single advance after all rows closed.
+    #[test]
+    fn el_lote_programa_un_solo_avance_para_todos_sus_miembros() {
+        use std::sync::atomic::Ordering;
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let (gestion, root) = cola_nueva(&dir);
+        let lider = cola_io::enqueue(
+            &gestion,
+            nuevo_merge("/fake/proj", "f00f00", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        let miembro = cola_io::enqueue(
+            &gestion,
+            nuevo_merge("/fake/proj", "f00f01", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        let programados = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let falsas = FalsasLote {
+            cierres: vec![
+                (lider.clone(), "ok".to_string(), "F a".to_string()),
+                (miembro.clone(), "ok".to_string(), "F b".to_string()),
+            ],
+            lider: ("ok".to_string(), "F a".to_string()),
+            programados: std::sync::Arc::clone(&programados),
+        };
+        let (estado, _) = ejecutar_una(&gestion, &lider, &falsas, None, Path::new("/fake/tool"))
+            .expect("worker runs");
+        assert_eq!(estado, "ok");
+        assert_eq!(
+            programados.load(Ordering::SeqCst),
+            1,
+            "one advance for the whole turn"
+        );
+        assert_eq!(fila(&gestion, &lider).estado, "ok");
+        assert_eq!(fila(&gestion, &miembro).estado, "ok");
+    }
+
+    /// MERGE-CIERRA-ANTES-DE-SKILL: a red merge schedules no advance; the
+    /// row still closes red.
+    #[test]
+    fn un_merge_rojo_no_programa_avance() {
+        use std::sync::atomic::Ordering;
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let (gestion, root) = cola_nueva(&dir);
+        let programados = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let falsas = FalsasConAvance {
+            falsas: Falsas {
+                forja: FalsoGitHub::default().con(
+                    "api repos/o/a/pulls/7",
+                    Ok(r#"{"state":"open","head":{"sha":"f00f00"}}"#),
+                ),
+                git: FalsoGit::default(),
+                entrega: ("ok".to_string(), String::new()),
+                fusion: ("rojo".to_string(), "suite roja".to_string()),
+            },
+            empezado: std::sync::mpsc::channel().0,
+            soltar: {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let _ = tx.send(());
+                rx
+            },
+            programados: std::sync::Arc::clone(&programados),
+        };
+        let id = cola_io::enqueue(
+            &gestion,
+            nuevo_merge("/fake/proj", "f00f00", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        let (estado, _) = ejecutar_una(&gestion, &id, &falsas, None, Path::new("/fake/tool"))
+            .expect("worker runs");
+        assert_eq!(estado, "rojo");
+        assert_eq!(fila(&gestion, &id).estado, "rojo");
+        assert_eq!(
+            programados.load(Ordering::SeqCst),
+            0,
+            "no advance for a red merge"
+        );
+    }
+
     /// A row rewritten behind the door: estado and owner, like the queue
     /// leaves them.
     fn reescribir(gestion: &Path, id: &str, estado: &str, dueno: Option<i64>) {
@@ -1751,6 +2024,11 @@ mod tests {
         let produccion = Produccion {
             tool: p.to_path_buf(),
             home: Some(home.path().to_path_buf()),
+            // Injected: the unit test never reads the host disk.
+            disco: Disco::Fija {
+                libre_gb: f64::INFINITY,
+                min_gb: 0.0,
+            },
         };
         let id = cola_io::enqueue(
             gestion.path(),

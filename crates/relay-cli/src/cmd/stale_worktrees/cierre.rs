@@ -37,7 +37,7 @@ pub(crate) fn sweep_close(
     let data: BTreeMap<String, serde_json::Value> = if root.as_os_str().is_empty() {
         BTreeMap::new()
     } else {
-        relay_request::recibos::leer_recibos(&root)
+        relay_log::receipts_at(&root)
     };
     let receipt = data.get(id);
     let entry = if root.as_os_str().is_empty() {
@@ -99,7 +99,7 @@ pub(crate) fn sweep_close(
         ));
     }
     if action == "close" {
-        return match crate::dev_worktree_cerrar::cerrar(&root, id, commit, false) {
+        return match relay_engine::cierre::cerrar(&root, id, commit, false) {
             Ok(_) => Some(format!(
                 "closed {}: delivered worktree integrated in origin/main",
                 path.display()

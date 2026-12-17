@@ -2,7 +2,7 @@
 // Lee SCRUM_GESTION / GESTION del entorno y la config del proyecto (gestion = "gestion").
 // Por defecto es la raíz del repo. Uso: raizGestion(repo) -> /abs/path
 import { readFileSync, existsSync } from "node:fs";
-import { join, resolve, isAbsolute, normalize } from "node:path";
+import { dirname, join, resolve, isAbsolute, normalize } from "node:path";
 
 const ENV_VARS = ["SCRUM_GESTION", "GESTION"];
 // Mismo orden que core/config.leer: local (instalación) y proyecto antes que el
@@ -98,8 +98,23 @@ export function rutaBinario(repo) {
   return join(resolve(repo), BINARIO);
 }
 
+// The project root above `dir`: the nearest ancestor (itself included) with
+// a project config or a `.git` (directory or worktree pointer). Hooks pass
+// the tool's cwd, which may be a subdirectory: reading the config only there
+// took the subdirectory for the root, so the PO was not recognized and
+// `copia-repo` blocked it. Without any marker `dir` stays as given.
+export function raizProyecto(dir) {
+  const start = resolve(dir);
+  for (let d = start; ; ) {
+    if (existsSync(join(d, ".git")) || CONFIG_NAMES.some(n => existsSync(join(d, n)))) return d;
+    const up = dirname(d);
+    if (up === d) return start;
+    d = up;
+  }
+}
+
 export function raizGestion(repo) {
-  const base = resolve(repo);
+  const base = raizProyecto(repo);
   let raw = fromEnv();
   if (raw == null) raw = managedGestion(base);
   if (raw == null) raw = fromFile(base);

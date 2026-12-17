@@ -76,7 +76,103 @@ fn cada_s(args: &[String]) -> u64 {
         }
         i += 1;
     }
-    60
+    600
+}
+
+/// Usage of the command, printed by `--help`/`-h` (stdout, exit 0) and
+/// by unknown flags or subcommands (stderr, exit 2). Printing it never
+/// touches the casa: no lock, no start, no side effect.
+const USO: &str = "uso: relay motor [run] [tick] [instalar --seco] [desinstalar] [--casa DIR]";
+
+/// First-argument dispatch, pure so tests pin it: only `Correr` and `Paso`
+/// touch the casa. Any dash flag other than help is a usage error, never a
+/// start (2026-12-15: `motor --help` ran a second motor for 5.5 h).
+#[derive(Debug, PartialEq)]
+enum Destino {
+    /// The loop: `run`, or no arguments (what launchd runs).
+    Correr,
+    /// One pass: `tick`.
+    Paso,
+    /// `instalar` / `install`.
+    Instalar,
+    /// `desinstalar` / `uninstall`.
+    Desinstalar,
+    /// `--help` / `-h`.
+    Ayuda,
+    /// Unknown flag or subcommand, with its exit code and detail.
+    Uso { codigo: i32, detalle: String },
+}
+
+fn destino(primero: Option<&str>) -> Destino {
+    match primero {
+        Some("tick") => Destino::Paso,
+        Some("instalar") | Some("install") => Destino::Instalar,
+        Some("desinstalar") | Some("uninstall") => Destino::Desinstalar,
+        Some("run") | None => Destino::Correr,
+        Some("--help") | Some("-h") => Destino::Ayuda,
+        Some(flag) if flag.starts_with('-') => Destino::Uso {
+            codigo: 2,
+            detalle: format!("flag desconocido ({flag})"),
+        },
+        Some(otro) => Destino::Uso {
+            codigo: 2,
+            detalle: format!("subcomando desconocido ({otro})"),
+        },
+    }
+}
+
+/// Exclusive per-casa motor lock (`<casa>/motor.lock`), taken through the
+/// `relay-core` lock primitive. The open file lives as long as the guard,
+/// so the OS frees the lock when the process dies, even on crash.
+#[derive(Debug)]
+struct CandadoMotor {
+    _archivo: std::fs::File,
+}
+
+impl CandadoMotor {
+    /// Non-blocking take. `Err` names the live pid when another motor
+    /// already holds the casa.
+    fn abrir_candado(casa: &Path) -> Result<Self, String> {
+        if let Err(e) = std::fs::create_dir_all(casa) {
+            return Err(format!("relay motor: no crea {} ({e})", casa.display()));
+        }
+        let ruta = casa.join("motor.lock");
+        let mut archivo = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            // No truncate-on-open: the file may name the live holder, and
+            // it is truncated only below, once this process holds the lock.
+            .truncate(false)
+            .open(&ruta)
+            .map_err(|e| format!("relay motor: no abre {} ({e})", ruta.display()))?;
+        if relay_core::fs::try_acquire(&archivo).is_err() {
+            let pid = std::fs::read_to_string(&ruta)
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            let pid = if pid.is_empty() {
+                "desconocido".to_string()
+            } else {
+                pid
+            };
+            return Err(format!(
+                "relay motor: otro motor vive en {} (pid {pid})",
+                casa.display()
+            ));
+        }
+        // Claim the file with our pid so the next contender names us. The
+        // write races a contender's read (it may see the previous pid or an
+        // empty file); the lock itself never races.
+        let nuestro = std::process::id().to_string();
+        {
+            use std::io::{Seek as _, Write as _};
+            let _ = archivo.set_len(0);
+            let _ = archivo.seek(std::io::SeekFrom::Start(0));
+            let _ = archivo.write_all(nuestro.as_bytes());
+        }
+        Ok(Self { _archivo: archivo })
+    }
 }
 
 /// MAPA-PREPARAR §3: hourly review of every registered project's
@@ -107,9 +203,16 @@ fn preparar_mapa(casa: &Path) {
 
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
-    match args.first().map(String::as_str) {
-        Some("tick") => {
+    match destino(args.first().map(String::as_str)) {
+        Destino::Paso => {
             let casa = casa_de(&args[1..]);
+            let _candado = match CandadoMotor::abrir_candado(&casa) {
+                Ok(candado) => candado,
+                Err(detalle) => {
+                    eprintln!("{detalle}");
+                    return 1;
+                }
+            };
             let ahora = relay_core::entorno::epoch_now();
             let fuente = fuente_paso(&casa);
             let mut buzon = Buzon;
@@ -130,6 +233,7 @@ pub fn run(args: &[String]) -> i32 {
                 relay: exe,
                 listadas: None,
             };
+            let mut hold = relay_core::wake::FileHold::for_casa(&casa);
             let reporte = daemon::tick(Tick {
                 casa: &casa,
                 ahora,
@@ -139,6 +243,7 @@ pub fn run(args: &[String]) -> i32 {
                 avisos: &mut buzon,
                 relay_procesos,
                 relay_umbral,
+                sleep_hold: Some(&mut hold),
                 legacy: None,
                 reconciliar: Some(&mut paso),
                 motor: Some(&mut reglas),
@@ -152,7 +257,7 @@ pub fn run(args: &[String]) -> i32 {
             );
             0
         }
-        Some("instalar") => {
+        Destino::Instalar => {
             let resto = &args[1..];
             let casa = casa_de(resto);
             let binario = std::env::current_exe()
@@ -160,27 +265,66 @@ pub fn run(args: &[String]) -> i32 {
                 .unwrap_or_else(|_| "relay".to_string());
             let path_gate = Sistema.var("PATH").unwrap_or_default();
             let home = PathBuf::from(Sistema.var("HOME").unwrap_or_default());
-            let plan = instalacion::install_plan(
-                &home,
+            if resto.iter().any(|a| a == "--seco") {
+                #[cfg(target_os = "linux")]
+                crate::motor_install::print_unit(
+                    &home,
+                    &instalacion::motor_spec(
+                        &binario,
+                        &casa.to_string_lossy(),
+                        &path_gate,
+                        &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+                    ),
+                );
+                #[cfg(not(target_os = "linux"))]
+                {
+                    let plan = instalacion::install_plan(
+                        &home,
+                        &binario,
+                        &casa.to_string_lossy(),
+                        &path_gate,
+                        &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+                        resto.iter().any(|a| a == "--retirar-fondo"),
+                    );
+                    crate::motor_install::print_plan(&plan);
+                }
+                let _ = instalacion::proyectos_de(&casa);
+                return 0;
+            }
+            let spec = instalacion::motor_spec(
                 &binario,
                 &casa.to_string_lossy(),
                 &path_gate,
                 &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
-                resto.iter().any(|a| a == "--retirar-fondo"),
+            );
+            crate::motor_install::execute(&spec, resto.iter().any(|a| a == "--retirar-fondo"))
+        }
+        Destino::Desinstalar => {
+            let resto = &args[1..];
+            let casa = casa_de(resto);
+            let binario = std::env::current_exe()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| "relay".to_string());
+            let spec = instalacion::motor_spec(
+                &binario,
+                &casa.to_string_lossy(),
+                &Sistema.var("PATH").unwrap_or_default(),
+                &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
             );
             if resto.iter().any(|a| a == "--seco") {
-                crate::motor_install::print_plan(&plan);
-                let _ = instalacion::proyectos_de(&casa);
+                println!("remove {}", spec.label);
                 return 0;
             }
-            crate::motor_install::execute(&plan)
+            crate::motor_install::execute_uninstall(&spec)
         }
-        Some("run") | None => correr(&casa_de(args), cada_s(args)),
-        Some(flag) if flag.starts_with('-') => correr(&casa_de(args), cada_s(args)),
-        Some(otro) => {
-            eprintln!("uso: relay motor [run] [tick] [instalar --seco] [--casa DIR]");
-            eprintln!("relay motor: subcomando desconocido ({otro})");
-            2
+        Destino::Correr => correr(&casa_de(args), cada_s(args)),
+        Destino::Ayuda => {
+            println!("{USO}");
+            0
+        }
+        Destino::Uso { codigo, detalle } => {
+            eprintln!("{USO}\nrelay motor: {detalle}");
+            codigo
         }
     }
 }
@@ -257,17 +401,14 @@ fn pmset() -> Option<String> {
 
 /// Storm inputs of the pass: live `relay` processes plus the alarm floor.
 ///
-/// One bounded `ps`; the floor comes from the first registered project's
-/// config, defaulting to [`daemon::RELAY_PROCESOS_ALARMA`].
+/// One bounded snapshot; the floor comes from the first registered
+/// project's config, defaulting to [`daemon::RELAY_PROCESOS_ALARMA`].
 fn recursos_paso(casa: &Path) -> (usize, usize) {
-    let comandos: Vec<String> = std::process::Command::new("ps")
-        .args(["-ax", "-o", "command="])
-        .output()
-        .ok()
-        .map(|salida| {
-            String::from_utf8_lossy(&salida.stdout)
-                .lines()
-                .map(str::to_string)
+    let comandos: Vec<String> = relay_core::proceso::listar()
+        .map(|tabla| {
+            tabla
+                .iter()
+                .map(relay_core::proceso::ProcesoInfo::command_line)
                 .collect()
         })
         .unwrap_or_default();
@@ -295,6 +436,16 @@ impl FuenteReposo for FuentePaso {
 
 /// The loop under launchd: self-update, one pass, sleep.
 fn correr(casa: &Path, cada: u64) -> i32 {
+    // One motor per casa: the open file below lives for the whole loop, so
+    // the OS frees the lock when this process dies, even on crash. A second
+    // `run` on the same casa exits here without one pass.
+    let _candado = match CandadoMotor::abrir_candado(casa) {
+        Ok(candado) => candado,
+        Err(detalle) => {
+            eprintln!("{detalle}");
+            return 1;
+        }
+    };
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
@@ -309,25 +460,18 @@ fn correr(casa: &Path, cada: u64) -> i32 {
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
         let propio = relay_engine::autoexec::hash_de(&exe).unwrap_or_default();
         let mut memoria = relay_engine::reconciliar::MemoriaFallos::nuevo();
+        let mut cursores = relay_engine::novedades::Cursores::nuevo();
         loop {
             if relay_engine::autoexec::debe_autoexec(&exe, &propio) {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::process::CommandExt;
-                    let e = std::process::Command::new(&exe)
-                        .arg("motor")
-                        .arg("run")
-                        .arg("--casa")
-                        .arg(casa)
-                        .exec();
-                    eprintln!("relay motor: no re-ejecuta ({e})");
-                    return 1;
-                }
-                #[cfg(not(unix))]
-                {
+                let casa_s = casa.to_string_lossy();
+                let args = ["motor", "run", "--casa", casa_s.as_ref()];
+                let e = relay_core::proceso::reemplazar(&exe, &args);
+                if e.kind() == std::io::ErrorKind::Unsupported {
                     eprintln!("relay motor: binario nuevo, saliendo para actualizar");
                     return 0;
                 }
+                eprintln!("relay motor: no re-ejecuta ({e})");
+                return 1;
             }
             let ahora = relay_core::entorno::epoch_now();
             let fuente = fuente_paso(casa);
@@ -347,7 +491,11 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 relay: exe.clone(),
                 listadas: None,
             };
+            // The full pass covers every event so far: the scoped passes
+            // below start from here (MOTOR-SIN-PASADA T1).
+            cursores.al_dia(casa);
             let inicio = std::time::Instant::now();
+            let mut hold = relay_core::wake::FileHold::for_casa(casa);
             let reporte = daemon::tick(Tick {
                 casa,
                 ahora,
@@ -357,6 +505,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 avisos: &mut buzon,
                 relay_procesos,
                 relay_umbral,
+                sleep_hold: Some(&mut hold),
                 legacy: None,
                 reconciliar: Some(&mut paso),
                 motor: Some(&mut reglas),
@@ -382,9 +531,84 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 let _ = writeln!(log, "{linea}");
             }
             instalacion::recortar_log(&casa.join("motor.log"), instalacion::TOPE_LOG);
-            tokio::time::sleep(std::time::Duration::from_secs(cada)).await;
+            // MOTOR-SIN-PASADA T1: until the next full pass, wake on order
+            // events. A look is one rowid range scan per project; only a
+            // project with new order events runs a pass, scoped to the
+            // tickets they name.
+            let fin = std::time::Instant::now() + std::time::Duration::from_secs(cada);
+            while std::time::Instant::now() < fin {
+                tokio::time::sleep(SONDEO).await;
+                // MOTOR-TIEMPO-DATOS: the next wake-up is `min(vence_ts)`.
+                // `drenar` leaves no open row with `vence_ts` in the past, so
+                // a due row wakes the pass once and then moves on.
+                let ahora_s = relay_core::entorno::epoch_now() as i64;
+                if cursores.vencido(casa, ahora_s).is_some() {
+                    break;
+                }
+                let novedades = cursores.novedades(casa);
+                if !novedades.is_empty() {
+                    pasada_acotada(casa, &exe, &mut memoria, &novedades);
+                }
+            }
         }
     })
+}
+
+/// How often the motor looks for new order events between full passes.
+const SONDEO: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// One event-scoped pass over `novedades`, logged like a full pass with
+/// `"acotada": true` and the tickets it covered.
+fn pasada_acotada(
+    casa: &Path,
+    exe: &Path,
+    memoria: &mut relay_engine::reconciliar::MemoriaFallos,
+    novedades: &[relay_engine::novedades::Novedad],
+) {
+    let ahora = relay_core::entorno::epoch_now();
+    let mut buzon = Buzon;
+    let mut runner_rec = relay_engine::legacy_pass::LiveRunner;
+    let mut paso = relay_engine::reconciliar::PasoReal {
+        runner: &mut runner_rec,
+        relay: exe.to_path_buf(),
+        memoria,
+        omitidos: 0,
+        listadas: None,
+    };
+    let mut runner_motor = relay_engine::legacy_pass::LiveRunner;
+    let mut reglas = relay_engine::motor_real::PasoMotor {
+        runner: &mut runner_motor,
+        relay: exe.to_path_buf(),
+        listadas: None,
+    };
+    let reporte = daemon::tick_acotado(daemon::TickAcotado {
+        casa,
+        ahora,
+        novedades,
+        avisos: &mut buzon,
+        reconciliar: Some(&mut paso),
+        motor: Some(&mut reglas),
+    });
+    let tickets: Vec<&String> = novedades.iter().flat_map(|n| n.alcance.0.iter()).collect();
+    let linea = serde_json::json!({
+        "ts": relay_core::tiempo::instante_de(ahora),
+        "acotada": true,
+        "tickets": tickets,
+        "dur_ms": reporte.dur_ms,
+        "ms": reporte.ms,
+        "efectos_ok": reporte.efectos_ok,
+        "efectos_fallidos": reporte.efectos_fallidos,
+        "proyectos": reporte.proyectos,
+        "alarmas": reporte.alarmas,
+    });
+    if let Ok(mut log) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(casa.join("motor.log"))
+    {
+        use std::io::Write as _;
+        let _ = writeln!(log, "{linea}");
+    }
 }
 
 #[cfg(test)]
@@ -408,6 +632,79 @@ mod pruebas_marca {
             relay_avisos::ruteo::marcado(ya),
             ya,
             "a marked text is kept"
+        );
+    }
+
+    /// Only `run` — or no arguments — starts the motor. Every dash flag,
+    /// including `--help` and `-h`, resolves away from the loop.
+    #[test]
+    fn only_run_or_no_args_starts_the_motor() {
+        assert_eq!(destino(None), Destino::Correr);
+        assert_eq!(destino(Some("run")), Destino::Correr);
+        assert_eq!(destino(Some("tick")), Destino::Paso);
+        assert_eq!(destino(Some("instalar")), Destino::Instalar);
+        assert_eq!(destino(Some("install")), Destino::Instalar);
+        assert_eq!(destino(Some("desinstalar")), Destino::Desinstalar);
+        assert_eq!(destino(Some("uninstall")), Destino::Desinstalar);
+        assert_eq!(destino(Some("--help")), Destino::Ayuda);
+        assert_eq!(destino(Some("-h")), Destino::Ayuda);
+    }
+
+    /// The 2026-12-15 double motor: any flag used to start a motor. Now
+    /// every flag is a usage error (exit 2), never a start.
+    #[test]
+    fn no_flag_starts_the_motor() {
+        for flag in ["--casa", "--cada", "--seco", "--foo", "-x"] {
+            let Destino::Uso { codigo, .. } = destino(Some(flag)) else {
+                panic!("{flag} must not start the motor");
+            };
+            assert_eq!(codigo, 2, "{flag}");
+        }
+        let Destino::Uso { codigo, .. } = destino(Some("bogus")) else {
+            panic!("an unknown subcommand must not start the motor");
+        };
+        assert_eq!(codigo, 2);
+    }
+
+    /// The help text the `--help` path prints.
+    #[test]
+    fn usage_mentions_the_subcommands() {
+        assert!(USO.contains("run"), "{USO}");
+        assert!(USO.contains("tick"), "{USO}");
+        assert!(USO.contains("--casa"), "{USO}");
+    }
+
+    /// `--help` takes no lock and starts nothing: exit 0, and no
+    /// `motor.lock` appears in an existing casa.
+    #[test]
+    fn help_takes_no_lock_and_starts_nothing() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let casa = tmp.path().join("casa");
+        std::fs::create_dir_all(&casa).expect("casa dir");
+        let codigo = run(&["--help".to_string()]);
+        assert_eq!(codigo, 0);
+        assert!(
+            !casa.join("motor.lock").exists(),
+            "help must not take the lock"
+        );
+    }
+
+    /// One motor per casa: the second take fails naming the live pid, and
+    /// retakes once the first guard drops (the process died).
+    #[test]
+    fn second_take_fails_naming_the_live_pid() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let casa = tmp.path().join("casa");
+        let primero = CandadoMotor::abrir_candado(&casa).expect("first take holds");
+        let pid = std::process::id().to_string();
+        let err = CandadoMotor::abrir_candado(&casa).expect_err("second take fails");
+        assert!(err.contains(&pid), "names the live pid: {err}");
+        assert!(err.contains("otro motor vive"), "{err}");
+        assert!(casa.join("motor.lock").is_file());
+        drop(primero);
+        assert!(
+            CandadoMotor::abrir_candado(&casa).is_ok(),
+            "retakes after the holder died"
         );
     }
 }

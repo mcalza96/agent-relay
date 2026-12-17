@@ -238,6 +238,38 @@ fn texto_renders_the_action_the_producers_used_to_word() {
 }
 
 #[test]
+fn waiting_gate_is_a_quiet_wait_like_a_dependency() {
+    let hechos = Hechos {
+        espera_gate: Some("G-3926".to_string()),
+        ..Hechos::default()
+    };
+    assert!(!hechos.vacio());
+    assert_eq!(
+        siguiente(Some("ticket:B"), &hechos),
+        Accion::WaitingGate {
+            ticket: "B".to_string(),
+            gate: "G-3926".to_string(),
+        }
+    );
+    let fila =
+        relay_avisos::siguiente::fila_sintetica("PM-x", "lanzador", CUANDO, Some("ticket:B"));
+    let texto = texto(
+        &siguiente(Some("ticket:B"), &hechos),
+        &fila,
+        "inbox",
+        "claude",
+    );
+    assert!(texto.contains("espera el gate G-3926"), "{texto}");
+    assert!(!texto.contains("sigue sin integrarse"), "{texto}");
+    // The fact merges and old rows still parse without it.
+    let mut base = Hechos::default();
+    base.merge(&hechos);
+    assert_eq!(base.espera_gate.as_deref(), Some("G-3926"));
+    let viejos: Hechos = serde_json::from_str(r#"{"stuck":"Launchable"}"#).expect("old facts");
+    assert!(viejos.espera_gate.is_none());
+}
+
+#[test]
 fn huella_is_object_action_and_state() {
     let accion = Accion::TicketOwed {
         ticket: "B".to_string(),
@@ -313,6 +345,406 @@ fn textos(inbox: &Path, buzon: &str) -> Vec<String> {
         .into_iter()
         .map(|m| m.text)
         .collect()
+}
+
+const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const OTRO_HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+/// One delivery of `pedido` at `head` through the live path: pending,
+/// launched, then in-gate, so the projection stands `Entregado` with an
+/// `Entregado` event carrying the head.
+fn recibo_entregado(inbox: &Path, pedido: &str, ticket: &str, head: &str, n: usize) {
+    const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let id = relay_core::ids::PedidoId::nuevo(pedido).expect("pedido id");
+    let cuerpo = |status: &str, commit: &str| {
+        serde_json::json!({
+            "ticket": ticket, "branch": format!("dev/{pedido}"),
+            "base": BASE, "intento": "I-1", "session": "ses-1",
+            "status": status, "commit": commit, "por": "test",
+            "_ruta": inbox.join(".lanzar").join(format!("{pedido}.delivery")).to_string_lossy(),
+        })
+    };
+    for (i, (status, commit)) in [("pending", BASE), ("lanzado", BASE), ("en_gate", head)]
+        .into_iter()
+        .enumerate()
+    {
+        relay_log::registrar_recibo(
+            &mut base,
+            inbox,
+            &id,
+            &cuerpo(status, commit),
+            "2026-12-12T00:00:00Z",
+            "test",
+            &format!("e-{n}-{i}"),
+        )
+        .expect("receipt write");
+    }
+}
+
+/// One launched attempt with no delivery event yet: pending then launched.
+/// The delivery lane enqueues the gate without writing a receipt, so this is
+/// what the store shows while the gate holds the delivery
+/// (ALARMA-TABLERO-VE-GATE).
+fn recibo_lanzado(inbox: &Path, pedido: &str, ticket: &str, n: usize) {
+    const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let id = relay_core::ids::PedidoId::nuevo(pedido).expect("pedido id");
+    let cuerpo = |status: &str| {
+        serde_json::json!({
+            "ticket": ticket, "branch": format!("dev/{pedido}"),
+            "base": BASE, "intento": "I-1", "session": "ses-1",
+            "status": status, "commit": BASE, "por": "test",
+            "_ruta": inbox.join(".lanzar").join(format!("{pedido}.delivery")).to_string_lossy(),
+        })
+    };
+    for (i, status) in ["pending", "lanzado"].into_iter().enumerate() {
+        relay_log::registrar_recibo(
+            &mut base,
+            inbox,
+            &id,
+            &cuerpo(status),
+            "2026-12-12T00:00:00Z",
+            "test",
+            &format!("l-{n}-{i}"),
+        )
+        .expect("receipt write");
+    }
+}
+
+/// Gate queue rows under the inbox, as the drain pass reads them.
+fn cola_gate(inbox: &Path, filas: &[serde_json::Value]) {
+    let dir = inbox.join(".sesiones");
+    std::fs::create_dir_all(&dir).expect("sesiones");
+    let mut texto = String::new();
+    for fila in filas {
+        texto.push_str(&serde_json::to_string(fila).expect("row"));
+        texto.push('\n');
+    }
+    std::fs::write(dir.join("gate-cola.jsonl"), texto).expect("gate queue");
+}
+
+fn fila_gate(id: &str, estado: &str, ticket: &str, pedido: &str, sha: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "seq": 3926, "proyecto": "p", "tipo": "entrega",
+        "estado": estado, "encolado_ts": 0.0, "sha": sha,
+        "ticket": ticket, "request_id": pedido,
+    })
+}
+
+fn abrir_ticket_t(inbox: &Path) {
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::compromiso::abrir(
+        &base,
+        "PM-x",
+        "M-9",
+        "lanzador",
+        CUANDO,
+        Some("ticket:T"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
+}
+
+fn pasa_t(inbox: &Path, t: i64) -> relay_avisos::drenar::Reporte {
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    pasar(&base, inbox, t, &Tecnica, &|_: &str| false).expect("pass")
+}
+
+fn abierto_t(inbox: &Path) -> relay_log::compromiso::Encargo {
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let filas = relay_log::compromiso::abiertos(&base).expect("rows");
+    assert_eq!(filas.len(), 1, "the commitment stays open: {filas:?}");
+    filas.into_iter().next().expect("row")
+}
+
+#[test]
+fn gate_encolado_quiets_the_ticket() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    abrir_ticket_t(inbox);
+    recibo_entregado(inbox, "T--PM-x--1", "T", HEAD, 0);
+    cola_gate(
+        inbox,
+        &[fila_gate("G-3926", "encolado", "T", "T--PM-x--1", HEAD)],
+    );
+    let t0 = epoch_of(CUANDO).expect("epoch");
+
+    pasa_t(inbox, t0 + PLAZO_SECS);
+    pasa_t(inbox, t0 + 3 * PLAZO_SECS);
+    let e = abierto_t(inbox);
+    let quieto = epoch_of(e.quieto_desde()).expect("epoch");
+
+    let reporte = pasa_t(inbox, quieto + 4 * PLAZO_SECS + 60);
+    assert!(
+        textos(inbox, "PM-x").is_empty(),
+        "reminded a ticket waiting in the gate"
+    );
+    assert!(
+        textos(inbox, "claude").is_empty(),
+        "escalated a ticket waiting in the gate"
+    );
+    assert_eq!(reporte.escalados, 0, "{reporte:?}");
+}
+
+#[test]
+fn gate_live_row_quiets_a_ticket_without_an_entregado_event() {
+    for estado in ["encolado", "corriendo"] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let inbox = tmp.path();
+        // Launched and delivered to the gate, but the delivery lane wrote no
+        // receipt: the store shows only the launch (ALARMA-TABLERO-VE-GATE).
+        recibo_lanzado(inbox, "T--PM-x--1", "T", 0);
+        abrir_ticket_t(inbox);
+        cola_gate(
+            inbox,
+            &[fila_gate("G-4063", estado, "T", "T--PM-x--1", HEAD)],
+        );
+        let t0 = epoch_of(CUANDO).expect("epoch");
+
+        pasa_t(inbox, t0 + PLAZO_SECS);
+        pasa_t(inbox, t0 + 3 * PLAZO_SECS);
+        let e = abierto_t(inbox);
+        let quieto = epoch_of(e.quieto_desde()).expect("epoch");
+
+        let reporte = pasa_t(inbox, quieto + 4 * PLAZO_SECS + 60);
+        assert!(
+            textos(inbox, "PM-x").is_empty(),
+            "reminded a ticket whose delivery waits in the gate ({estado})"
+        );
+        assert!(
+            textos(inbox, "claude").is_empty(),
+            "escalated a ticket whose delivery waits in the gate ({estado})"
+        );
+        assert_eq!(reporte.escalados, 0, "{reporte:?} ({estado})");
+    }
+}
+
+#[test]
+fn ticket_without_a_gate_row_still_escalates() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    recibo_lanzado(inbox, "T--PM-x--1", "T", 0);
+    abrir_ticket_t(inbox);
+    let t0 = epoch_of(CUANDO).expect("epoch");
+
+    let reporte = pasa_t(inbox, t0 + 4 * PLAZO_SECS + 60);
+    let pm = textos(inbox, "PM-x");
+    let tecnica = textos(inbox, "claude");
+    assert!(
+        pm.iter().any(|t| t.contains("sigue sin integrarse")),
+        "a launched ticket with no gate must still remind: {pm:?}"
+    );
+    assert!(
+        tecnica.iter().any(|t| t.contains("no mueve el ticket T")),
+        "a launched ticket with no gate must still escalate: {tecnica:?}"
+    );
+    assert!(reporte.escalados > 0, "{reporte:?}");
+}
+
+#[test]
+fn gate_verdict_after_launch_restarts_the_clock_without_an_entregado_event() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    recibo_lanzado(inbox, "T--PM-x--1", "T", 0);
+    abrir_ticket_t(inbox);
+    cola_gate(
+        inbox,
+        &[fila_gate("G-4063", "corriendo", "T", "T--PM-x--1", HEAD)],
+    );
+    let t0 = epoch_of(CUANDO).expect("epoch");
+
+    pasa_t(inbox, t0 + PLAZO_SECS);
+    let e = abierto_t(inbox);
+    let quieto = epoch_of(e.quieto_desde()).expect("epoch");
+
+    // The gate leaves its verdict: the wait clears and that is progress, so
+    // the clock runs again instead of firing at once.
+    let t1 = quieto + 4 * PLAZO_SECS + 120;
+    cola_gate(inbox, &[fila_gate("G-4063", "ok", "T", "T--PM-x--1", HEAD)]);
+    pasa_t(inbox, t1);
+    assert!(
+        textos(inbox, "PM-x").is_empty(),
+        "fired right after the verdict"
+    );
+    let e = abierto_t(inbox);
+    let nuevo = epoch_of(e.quieto_desde()).expect("epoch");
+    assert!(nuevo > quieto, "the clock did not restart: {e:?}");
+}
+
+#[test]
+fn gate_row_closed_green_escalates_as_today() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    abrir_ticket_t(inbox);
+    recibo_entregado(inbox, "T--PM-x--1", "T", HEAD, 0);
+    cola_gate(inbox, &[fila_gate("G-3926", "ok", "T", "T--PM-x--1", HEAD)]);
+    let t0 = epoch_of(CUANDO).expect("epoch");
+
+    pasa_t(inbox, t0 + PLAZO_SECS);
+    let e = abierto_t(inbox);
+    let quieto = epoch_of(e.quieto_desde()).expect("epoch");
+
+    let reporte = pasa_t(inbox, quieto + 4 * PLAZO_SECS + 60);
+    let pm = textos(inbox, "PM-x");
+    assert_eq!(pm.len(), 1, "closed gate row must remind as today: {pm:?}");
+    assert!(pm[0].contains("el ticket T sigue sin integrarse"), "{pm:?}");
+    assert!(reporte.escalados > 0, "{reporte:?}");
+}
+
+#[test]
+fn gate_row_closed_red_returns_to_today() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    abrir_ticket_t(inbox);
+    recibo_entregado(inbox, "T--PM-x--1", "T", HEAD, 0);
+    cola_gate(
+        inbox,
+        &[fila_gate("G-3926", "rojo", "T", "T--PM-x--1", HEAD)],
+    );
+    let t0 = epoch_of(CUANDO).expect("epoch");
+
+    pasa_t(inbox, t0 + PLAZO_SECS);
+    let e = abierto_t(inbox);
+    let quieto = epoch_of(e.quieto_desde()).expect("epoch");
+
+    let reporte = pasa_t(inbox, quieto + 4 * PLAZO_SECS + 60);
+    let pm = textos(inbox, "PM-x");
+    assert_eq!(pm.len(), 1, "closed red row must remind as today: {pm:?}");
+    assert!(pm[0].contains("el ticket T sigue sin integrarse"), "{pm:?}");
+    assert!(reporte.escalados > 0, "{reporte:?}");
+}
+
+#[test]
+fn gate_live_states_quiet_the_ticket() {
+    for estado in ["encolado", "corriendo", "espera", "esperando"] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let inbox = tmp.path();
+        abrir_ticket_t(inbox);
+        recibo_entregado(inbox, "T--PM-x--1", "T", HEAD, 0);
+        cola_gate(
+            inbox,
+            &[fila_gate("G-3926", estado, "T", "T--PM-x--1", HEAD)],
+        );
+        let t0 = epoch_of(CUANDO).expect("epoch");
+
+        pasa_t(inbox, t0 + PLAZO_SECS);
+        pasa_t(inbox, t0 + 3 * PLAZO_SECS);
+        let e = abierto_t(inbox);
+        let quieto = epoch_of(e.quieto_desde()).expect("epoch");
+
+        let reporte = pasa_t(inbox, quieto + 4 * PLAZO_SECS + 60);
+        assert!(
+            textos(inbox, "PM-x").is_empty(),
+            "reminded a ticket with gate row {estado}"
+        );
+        assert!(
+            textos(inbox, "claude").is_empty(),
+            "escalated a ticket with gate row {estado}"
+        );
+        assert_eq!(reporte.escalados, 0, "{reporte:?} ({estado})");
+    }
+}
+
+#[test]
+fn gate_row_finished_restarts_the_quiet_clock() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    abrir_ticket_t(inbox);
+    recibo_entregado(inbox, "T--PM-x--1", "T", HEAD, 0);
+    cola_gate(
+        inbox,
+        &[fila_gate("G-3926", "encolado", "T", "T--PM-x--1", HEAD)],
+    );
+    let t0 = epoch_of(CUANDO).expect("epoch");
+
+    pasa_t(inbox, t0 + PLAZO_SECS);
+    pasa_t(inbox, t0 + 3 * PLAZO_SECS);
+    let e = abierto_t(inbox);
+    let quieto = epoch_of(e.quieto_desde()).expect("epoch");
+
+    // Past the old deadline the gate wait stays quiet.
+    pasa_t(inbox, quieto + 4 * PLAZO_SECS + 60);
+    assert!(textos(inbox, "PM-x").is_empty(), "reminded while waiting");
+    assert!(
+        textos(inbox, "claude").is_empty(),
+        "escalated while waiting"
+    );
+
+    // The row finishes: clearing the fact is progress, so the quiet clock
+    // runs again instead of firing at once.
+    let t1 = quieto + 4 * PLAZO_SECS + 120;
+    cola_gate(inbox, &[fila_gate("G-3926", "ok", "T", "T--PM-x--1", HEAD)]);
+    pasa_t(inbox, t1);
+    assert!(
+        textos(inbox, "PM-x").is_empty(),
+        "fired right after the row closed"
+    );
+    let e = abierto_t(inbox);
+    let nuevo = epoch_of(e.quieto_desde()).expect("epoch");
+    assert!(nuevo > quieto, "the clock did not restart: {e:?}");
+
+    let reporte = pasa_t(inbox, nuevo + 4 * PLAZO_SECS + 60);
+    let pm = textos(inbox, "PM-x");
+    assert_eq!(pm.len(), 1, "finished row must remind as today: {pm:?}");
+    assert!(pm[0].contains("el ticket T sigue sin integrarse"), "{pm:?}");
+    assert!(reporte.escalados > 0, "{reporte:?}");
+}
+
+#[test]
+fn gate_row_other_head_does_not_silence() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    abrir_ticket_t(inbox);
+    recibo_entregado(inbox, "T--PM-x--1", "T", HEAD, 0);
+    cola_gate(
+        inbox,
+        &[fila_gate(
+            "G-3926",
+            "encolado",
+            "T",
+            "T--PM-x--1",
+            OTRO_HEAD,
+        )],
+    );
+    let t0 = epoch_of(CUANDO).expect("epoch");
+
+    pasa_t(inbox, t0 + PLAZO_SECS);
+    let e = abierto_t(inbox);
+    let quieto = epoch_of(e.quieto_desde()).expect("epoch");
+
+    pasa_t(inbox, quieto + 4 * PLAZO_SECS + 60);
+    let pm = textos(inbox, "PM-x");
+    assert_eq!(pm.len(), 1, "another head must not silence: {pm:?}");
+    assert!(pm[0].contains("el ticket T sigue sin integrarse"), "{pm:?}");
+}
+
+#[test]
+fn gate_row_other_ticket_does_not_silence() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    abrir_ticket_t(inbox);
+    recibo_entregado(inbox, "T--PM-x--1", "T", HEAD, 0);
+    cola_gate(
+        inbox,
+        &[fila_gate(
+            "G-3926",
+            "encolado",
+            "OTRO",
+            "OTRO--PM-x--1",
+            HEAD,
+        )],
+    );
+    let t0 = epoch_of(CUANDO).expect("epoch");
+
+    pasa_t(inbox, t0 + PLAZO_SECS);
+    let e = abierto_t(inbox);
+    let quieto = epoch_of(e.quieto_desde()).expect("epoch");
+
+    pasa_t(inbox, quieto + 4 * PLAZO_SECS + 60);
+    let pm = textos(inbox, "PM-x");
+    assert_eq!(pm.len(), 1, "another ticket must not silence: {pm:?}");
+    assert!(pm[0].contains("el ticket T sigue sin integrarse"), "{pm:?}");
 }
 
 /// Criterion 2: the same ticket stuck and with a finished dev produces ONE

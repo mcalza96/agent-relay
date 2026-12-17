@@ -439,6 +439,7 @@ fn reporte_tick_carries_effect_counters_and_timing() {
         avisos: &mut graba,
         relay_procesos: 0,
         relay_umbral: relay_engine::daemon::RELAY_PROCESOS_ALARMA,
+        sleep_hold: None,
         legacy: None,
         reconciliar: Some(&mut reconciliar),
         motor: Some(&mut reglas),

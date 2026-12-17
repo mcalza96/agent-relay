@@ -15,8 +15,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Command;
 
-use rusqlite::{Connection, OpenFlags};
-
 use crate::detalle::Desconocida;
 use crate::sesion::{Estado, ObservarSesion, Opencode};
 use crate::trait_harness::Harness;
@@ -239,8 +237,7 @@ impl<A: ApiOpencode> Harness for OpencodeHarness<A> {
     fn compacto_desde(&self, sesion: &str, ts: f64) -> Option<bool> {
         // One bounded query; an unreadable store is None (the anchor-once
         // rule then skips condition c, same as a harness without the probe).
-        let db = Connection::open_with_flags(self.tienda.ruta(), OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .ok()?;
+        let db = crate::sesion::abrir_lectura(self.tienda.ruta()).ok()?;
         let max: Option<i64> = db
             .query_row(
                 "select max(time_created) from session_message \
@@ -250,6 +247,10 @@ impl<A: ApiOpencode> Harness for OpencodeHarness<A> {
             )
             .ok()?;
         Some(max.is_some_and(|m| m as f64 > ts))
+    }
+
+    fn detener(&self, sesion: &str) -> Result<(), String> {
+        crate::sesion::detener_sesion_opencode(sesion, "")
     }
 
     fn sesion_fallida(&self, sesion: &str) -> Option<String> {

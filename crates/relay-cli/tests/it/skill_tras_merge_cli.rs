@@ -1,17 +1,20 @@
-//! SKILL-TRAS-MERGE: a confirmed queue merge advances the installed skill
-//! in the same gate worker process. The production `gate_cola ejecutar`
-//! runs against a real project repo and a bare origin, with a throwaway
-//! installed skill cloned from that origin: after the merge lands, the
-//! skill sits at the new main head and the `tarea=skill` cost row is
-//! written. A dirty skill refuses the advance (one line, HEAD untouched)
-//! and the merge plus the closed queue row stay intact.
+//! SKILL-TRAS-MERGE: a confirmed queue merge closes its row while the
+//! installed-skill advance runs detached (`relay skill_al_dia --fondo`).
+//! The production `gate_cola ejecutar` runs against a real project repo and
+//! a bare origin, with a throwaway installed skill cloned from that origin:
+//! after the merge lands, the row is already closed `ok` and only the
+//! scheduled notice is on stdout; the fondo run then brings the skill to
+//! the new main head and writes the `tarea=skill` cost row. A dirty skill
+//! refuses the advance (one line, HEAD untouched) and the merge plus the
+//! closed queue row stay intact. Under the suite the spawn itself is
+//! skipped, so the tests drive the same `--fondo` command directly.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use serde_json::{json, Value};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 const REQUEST_ID: &str = "SK-1--PM-x--001";
 const PR: u64 = 7;
@@ -109,7 +112,7 @@ impl Mundo {
         )
         .unwrap();
         std::fs::write(gh.join("gh"), GH).unwrap();
-        std::fs::set_permissions(gh.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        relay_core::fs::make_executable(&gh.join("gh")).unwrap();
 
         git(
             &home,
@@ -274,6 +277,36 @@ impl Mundo {
         )
     }
 
+    fn ejecutar_fondo(&self) -> (i32, String, String) {
+        // The detached `relay skill_al_dia --fondo <root>` the gate
+        // schedules: under the suite the spawn itself is skipped, so the
+        // test drives the same command directly, with the same environment.
+        let path = format!("{}:{}", self.gh.display(), std::env::var("PATH").unwrap());
+        let inbox = self.gestion.join("inbox");
+        let out = Command::new(env!("CARGO_BIN_EXE_relay"))
+            .current_dir(&self.app)
+            .args(["skill_al_dia", "--fondo"])
+            .arg(&inbox)
+            .env("PATH", path)
+            .env("HOME", &self.home)
+            .env("SCRUM_SKILL", &self.skill)
+            .env("SCRUM_TEST_REPO", "1")
+            .env("AGENT_RELAY_DIR", &self.casa)
+            .env("GH_DIR", &self.gh)
+            .env_remove("AGENT_RELAY_BUZON")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("SCRUM_GESTION")
+            .env_remove("GESTION")
+            .env_remove("SCRUM_SELF_HOSTED")
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
     fn bare_main(&self) -> String {
         git(&self.home, &self.bare, &["rev-parse", "refs/heads/main"])
     }
@@ -310,18 +343,47 @@ fn a_confirmed_merge_advances_the_installed_skill_and_notes_the_cost_row() {
     let (code, out, err) = m.ejecutar();
     assert_eq!(code, 0, "stdout: {out}\nstderr: {err}");
 
+    // The detached contract: the merge lands and the row closes while the
+    // skill advance is only scheduled, not finished.
     let fusion = m.bare_main();
     assert_ne!(fusion, m.main, "the merge pushed a new main");
+    assert_eq!(m.fila_estado(), "ok", "the queue row closed green");
+    assert_eq!(
+        out.lines()
+            .filter(|l| *l == "avance de la skill en fondo")
+            .count(),
+        1,
+        "one scheduled notice on stdout: {out}"
+    );
     assert_eq!(
         m.skill_head_now(),
-        fusion,
-        "the installed skill sits at the new main head"
+        m.skill_head,
+        "the row closes before the background advance lands"
     );
-    assert_eq!(m.fila_estado(), "ok", "the queue row closed green");
+
+    // The scheduled background advance, driven the way the detached spawn
+    // runs it.
+    let (code, fondo, err) = m.ejecutar_fondo();
+    assert_eq!(code, 0, "stdout: {fondo}\nstderr: {err}");
+
+    // Timing-aware: the skill lands on the new head once the background
+    // advance finishes.
+    let tope = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        if m.skill_head_now() == fusion {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < tope,
+            "the installed skill sits at the new main head"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     assert!(
-        out.lines()
+        fondo
+            .lines()
             .any(|l| l == format!("avanzó {}", &fusion[..12])),
-        "one advance line on stdout: {out}"
+        "one advance line on stdout: {fondo}\nstderr: {err}"
     );
     let rows = m.costo_rows();
     assert_eq!(rows.len(), 1, "one tarea=skill row: {rows:?}");
@@ -345,9 +407,26 @@ fn a_dirty_skill_keeps_the_merge_intact_and_is_not_retried() {
         "the dirty skill stays where it was"
     );
     assert_eq!(m.fila_estado(), "ok", "the row closed once, no retry loop");
+    // The detached contract: the gate only schedules the background
+    // advance; the refusal below comes from the fondo run.
+    assert_eq!(
+        out.lines()
+            .filter(|l| *l == "avance de la skill en fondo")
+            .count(),
+        1,
+        "the scheduled line is printed once: {out}"
+    );
+
+    let (code, fondo, err) = m.ejecutar_fondo();
+    assert_eq!(code, 0, "stdout: {fondo}\nstderr: {err}");
+    assert_eq!(
+        m.skill_head_now(),
+        m.skill_head,
+        "the dirty skill stays where it was"
+    );
     assert!(
-        out.contains("[bloqueo] skill atrasada"),
-        "the held line is printed once: {out}"
+        fondo.contains("[bloqueo] skill atrasada"),
+        "the held line is printed once: {fondo}\nstderr: {err}"
     );
     let rows = m.costo_rows();
     assert_eq!(rows.len(), 1, "one tarea=skill row, no loop: {rows:?}");

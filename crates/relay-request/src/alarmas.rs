@@ -34,16 +34,6 @@ fn resto<'a>(p: &'a Entrada, k: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-fn primera(texto: &str, vacio: &str) -> String {
-    texto
-        .trim()
-        .lines()
-        .next()
-        .filter(|l| !l.is_empty())
-        .unwrap_or(vacio)
-        .to_string()
-}
-
 fn head_de(p: &Entrada) -> String {
     p.head
         .clone()
@@ -146,7 +136,10 @@ fn sufijo_log(m: &dyn Mundo, p: &Entrada) -> String {
 /// authorization hint appended later to the technical copy.
 fn base_rechazo(pr_txt: &str, sufijo: &str, detalle: &str, reserva: usize) -> String {
     const MAX: usize = 160;
-    let mut motivo = llano(&primera(detalle, "rechazado sin detalle"));
+    let mut motivo = llano(&relay_core::texto::primera_linea(
+        detalle,
+        "rechazado sin detalle",
+    ));
     let prefijo = format!("[bloqueo] #{pr_txt} merge rechazado · ");
     let sufijo = format!(" · {sufijo}");
     let cupo = MAX.saturating_sub(prefijo.len() + sufijo.len() + reserva);
@@ -156,7 +149,7 @@ fn base_rechazo(pr_txt: &str, sufijo: &str, detalle: &str, reserva: usize) -> St
     format!("{prefijo}{motivo}{sufijo}")
 }
 
-fn sin_leer(root: &Path, buzon: &str, mid: &str) -> bool {
+fn mid_sin_leer(root: &Path, buzon: &str, mid: &str) -> bool {
     Mailbox::new(root, buzon)
         .and_then(|b| b.messages())
         .map(|ms| ms.iter().any(|m| m.id == mid && m.unread()))
@@ -295,7 +288,7 @@ pub fn alarma_infra_interrumpida(
     }
     let texto = format!(
         "[aviso] interrumpido por infraestructura, reintentado: {}; sin firma ni devolución al PM",
-        primera(causa, "sin causa")
+        relay_core::texto::primera_linea(causa, "sin causa")
     );
     envio::enviar(
         root,
@@ -443,7 +436,7 @@ pub fn alarma_merge_rojo(
             // The main red supersedes earlier reds of this PR.
             for f in previas(root, &objeto) {
                 if let (Some(buzon), Some(mid)) = (s(&f, "buzon"), s(&f, "mid")) {
-                    if sin_leer(root, buzon, mid) {
+                    if mid_sin_leer(root, buzon, mid) {
                         envio::reemplazar(root, &f, &p.id, &cuando);
                     }
                 }
@@ -530,7 +523,7 @@ pub fn alarma_merge_rojo(
     // The newer red replaces the unread previous ones (any mailbox).
     for f in previas(root, &objeto) {
         if let (Some(buzon), Some(mid)) = (s(&f, "buzon"), s(&f, "mid")) {
-            if !sin_leer(root, buzon, mid) {
+            if !mid_sin_leer(root, buzon, mid) {
                 continue;
             }
             let por = hechas
@@ -576,7 +569,7 @@ pub fn retirar_rojos_mergeados(root: &Path, pr: u64, aviso: &str, cuando: &str) 
             continue;
         }
         if let (Some(buzon), Some(mid)) = (s(&f, "buzon"), s(&f, "mid")) {
-            if sin_leer(root, buzon, mid) {
+            if mid_sin_leer(root, buzon, mid) {
                 envio::reemplazar(root, &f, aviso, cuando);
                 n += 1;
             }

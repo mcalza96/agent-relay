@@ -22,7 +22,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 license = "AGPL-3.0-only"
 
@@ -32,6 +32,7 @@ clap = { version = "4", features = ["derive"] }
 crossterm = "0.29"
 fs4 = "1"
 insta = "1"
+libc = "0.2"
 nix = { version = "0.29", default-features = false, features = ["process", "signal", "fs"] }
 notify = "8"
 proptest = "1"
@@ -45,11 +46,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.10"
 sha2 = "0.11"
+sysinfo = "0.30"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "process", "time", "signal", "fs"] }
 toml = "1"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_Storage_FileSystem"] }
 
 # RUST-12 (M-79): fuera de tests ni `unwrap` ni `expect`; el manejo de
 # errores va con `?`/`thiserror`. Cada crate lo activa con
@@ -68,6 +70,11 @@ split-debuginfo = "unpacked"
 
 [profile.dev.package."*"]
 debug = false
+
+# The bundled SQLite is C: at opt-level 0 every database test pays for it
+# (relay-log::retiro went from 124 s to 69 s at 3).
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
 
 # SKILL-AL-DIA-LIVIANO: the installed skill's own build (`skill_al_dia`).
 # Incremental, lightly optimized: a CLI that waits on git/gh does not need

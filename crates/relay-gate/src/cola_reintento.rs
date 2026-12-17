@@ -14,6 +14,49 @@ use std::path::Path;
 /// Gate detail with no JUnit: infrastructure, never a verdict.
 pub const SIN_RESULTADOS: &str = "sin-resultados";
 
+/// Epoch seconds before which a retry row must not be claimed
+/// (GATE-FETCH-ESPERA): `reintentar` stamps it, `cola_io::claim` skips
+/// rows still waiting, so a retry waits instead of chaining at once.
+pub const NO_ANTES_DE: &str = "no_antes_de";
+
+/// Backoff between queue retries in seconds, growing with the failures
+/// the chain already has (GATE-FETCH-ESPERA): 10, 20, 40… capped at 300.
+/// Pure, so tests assert the growth without sleeping.
+#[must_use]
+pub fn espera_reintento(reintentos_previos: u64) -> f64 {
+    const BASE_S: f64 = 10.0;
+    const TOPE_S: f64 = 300.0;
+    (BASE_S * 2f64.powi(reintentos_previos.min(5) as i32)).min(TOPE_S)
+}
+
+/// Whether the row may be claimed now (GATE-FETCH-ESPERA): without a
+/// retry wait ([`NO_ANTES_DE`]) it is due; with one, only once the wait
+/// passed. Non-numeric or missing values stay due (fail-open: old rows
+/// never wedge the queue).
+#[must_use]
+pub fn debida(pedido: &Entrada, ahora_ts: f64) -> bool {
+    pedido
+        .resto
+        .get(NO_ANTES_DE)
+        .and_then(Value::as_f64)
+        .is_none_or(|t| t <= ahora_ts)
+}
+
+/// Whether the row failed for credentials and must not be retried
+/// (GATE-FETCH-ESPERA): a `fetch-sin-credenciales` motive or detail in
+/// the failed row means the single attempt already told the story. A
+/// `pr-mergeada` detail (GATE-CANCELA-MERGEADA) neither: its PR is gone,
+/// so a retry row would only churn the queue for a closed request.
+#[must_use]
+pub fn es_fallo_sin_reintento(pedido: &Entrada) -> bool {
+    let motivo = texto(pedido, "motivo").unwrap_or("");
+    let detalle = texto(pedido, "detalle").unwrap_or("");
+    motivo.contains(relay_git::fusion::FETCH_SIN_CREDENCIALES)
+        || detalle.contains(relay_git::fusion::FETCH_SIN_CREDENCIALES)
+        || motivo.contains(crate::delivery::PR_MERGEADA)
+        || detalle.contains(crate::delivery::PR_MERGEADA)
+}
+
 /// Keys a retry does not inherit from the interrupted row. The owner pids
 /// ride in [`CAMPOS_DUENO`][relay_core::proceso::CAMPOS_DUENO], not here.
 const NO_HEREDA: &[&str] = &[
@@ -212,7 +255,11 @@ pub(crate) fn clonar_para_firma(
 }
 
 /// An `interrumpido` row goes back once per `(pr, head, main)` as a new row;
-/// a retry of a retry, or a key already queued, gives `None`.
+/// a retry of a retry, a key already queued, or a credentials failure
+/// (`fetch-sin-credenciales`: one attempt, never retried) gives `None`.
+/// The new row waits [`espera_reintento`] seconds before it can be claimed
+/// ([`NO_ANTES_DE`]), so a transient failure retries with growing waits
+/// instead of chaining at once (GATE-FETCH-ESPERA).
 pub fn reintentar(
     gestion: &Path,
     pedido: &Entrada,
@@ -221,10 +268,12 @@ pub fn reintentar(
 ) -> Result<Option<Entrada>, Error> {
     if pedido.estado != "interrumpido"
         || pedido.resto.get("reencolado").and_then(Value::as_bool) == Some(true)
+        || es_fallo_sin_reintento(pedido)
     {
         return Ok(None);
     }
     let k = clave(pedido);
+    let espera_s = espera_reintento(pedido.reintentos);
     con_bloqueo(gestion, || {
         let mut filas = leer(gestion)?;
         if filas.iter().any(|p| p.id != pedido.id && clave(p) == k) {
@@ -249,6 +298,12 @@ pub fn reintentar(
         ] {
             nuevo.resto.insert(c.to_string(), v);
         }
+        nuevo
+            .resto
+            .insert(NO_ANTES_DE.into(), Value::from(ahora_ts + espera_s));
+        nuevo
+            .resto
+            .insert("espera_reintento_s".into(), Value::from(espera_s));
         filas.push(nuevo.clone());
         escribir(gestion, &filas)?;
         Ok(Some(nuevo))

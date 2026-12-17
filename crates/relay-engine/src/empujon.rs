@@ -97,7 +97,7 @@ fn inactivo_s(inbox: &Path, buzon: &str, ahora: f64) -> f64 {
     (ahora - mtime).max(0.0)
 }
 
-fn sin_leer(inbox: &Path, buzon: &str) -> bool {
+fn hay_sin_leer(inbox: &Path, buzon: &str) -> bool {
     relay_notify::mailbox::Mailbox::new(inbox, buzon)
         .and_then(|m| m.messages())
         .map(|ms| ms.iter().any(|m| m.unread()))
@@ -136,7 +136,7 @@ pub fn pasar_inactivos(
         .filter(|e| texto(&e.data, "project").is_some_and(|p| mismo_repo(&p, repo)))
         .map(|e| (texto(&e.data, "id").unwrap_or_default(), e.data))
         .collect();
-    let curso: Vec<(String, Value)> = crate::proyeccion::recibos::leer_registro(inbox)
+    let curso: Vec<(String, Value)> = relay_log::launches_at(inbox)
         .into_iter()
         .filter(|d| texto(d, "project").is_some_and(|p| mismo_repo(&p, repo)))
         .filter(|d| texto(d, "status").as_deref() == Some("lanzado"))
@@ -170,7 +170,7 @@ pub fn pasar_inactivos(
             .count();
         let estado = Estado {
             buzon: buzon.clone(),
-            sin_leer: sin_leer(inbox, buzon),
+            sin_leer: hay_sin_leer(inbox, buzon),
             inactivo_s: inactivo_s(inbox, buzon, ahora),
             lanzables: propios_pend.len(),
             en_curso: propios_curso.len(),

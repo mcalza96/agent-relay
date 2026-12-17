@@ -9,9 +9,76 @@ use relay_avisos::drenar::Ejecutor;
 use serde_json::Value;
 
 /// Effects runner over the inbox root `raiz`.
+///
+/// One runner serves one drain pass, and the pass asks it about every open
+/// commitment: the board, the receipts, the git memo, the launch records
+/// and the board rows are read once per pass and shared by every question
+/// (DRENAR-MEMO-PASADA). The drain only writes commitments and mailboxes,
+/// never these sources.
 pub struct EfectosMotor<'a> {
     /// Inbox root: receipts, registry lookup and the status ledger.
     pub raiz: &'a Path,
+    memo: Memo,
+}
+
+/// Per-pass reads of [`EfectosMotor`].
+#[derive(Default)]
+struct Memo {
+    filas: std::cell::OnceCell<Vec<(String, String, Vec<String>)>>,
+    recibos: std::cell::OnceCell<std::collections::BTreeMap<String, Value>>,
+    diffs: std::cell::OnceCell<crate::proyeccion::CacheDiffs>,
+    lanzamientos: std::cell::OnceCell<Vec<crate::destinatario::Lanzamiento>>,
+    procesados: std::cell::OnceCell<std::collections::HashSet<String>>,
+    tablero: std::cell::OnceCell<Vec<relay_avisos::drenar::BoardRow>>,
+}
+
+impl<'a> EfectosMotor<'a> {
+    /// A runner for one pass over `raiz`, with an empty memo.
+    #[must_use]
+    pub fn new(raiz: &'a Path) -> Self {
+        Self {
+            raiz,
+            memo: Memo::default(),
+        }
+    }
+
+    fn gestion(&self) -> &Path {
+        self.raiz.parent().unwrap_or(self.raiz)
+    }
+
+    fn lecturas(&self) -> Lecturas<'_> {
+        Lecturas {
+            filas: self
+                .memo
+                .filas
+                .get_or_init(|| relay_core::status_table::board_rows(self.gestion())),
+            recibos: self
+                .memo
+                .recibos
+                .get_or_init(|| relay_log::receipts_at(self.raiz)),
+            diffs: self
+                .memo
+                .diffs
+                .get_or_init(|| crate::proyeccion::CacheDiffs::persistente(self.gestion())),
+            lanzamientos: self
+                .memo
+                .lanzamientos
+                .get_or_init(|| crate::destinatario_envio::lanzamientos_de(self.raiz)),
+            procesados: self
+                .memo
+                .procesados
+                .get_or_init(|| crate::destinatario_envio::procesados_de(self.raiz)),
+        }
+    }
+}
+
+/// The shared reads one question needs.
+struct Lecturas<'m> {
+    filas: &'m [(String, String, Vec<String>)],
+    recibos: &'m std::collections::BTreeMap<String, Value>,
+    diffs: &'m crate::proyeccion::CacheDiffs,
+    lanzamientos: &'m [crate::destinatario::Lanzamiento],
+    procesados: &'m std::collections::HashSet<String>,
 }
 
 impl Ejecutor for EfectosMotor<'_> {
@@ -27,8 +94,27 @@ impl Ejecutor for EfectosMotor<'_> {
         relay_git::github::estado::publicar(Path::new(&proyecto), head, verde)
     }
 
+    fn detener_sesion(&self, pedido: &str, sesion: &str) -> Result<(), String> {
+        // The harness is the receipt's own; the factory resolves it by name.
+        let harness = crate::receipt_base::show(self.raiz, pedido)
+            .and_then(|d| d.get("harness").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default();
+        relay_harness::fabrica::detener_de_recibo(&harness, sesion, pedido)
+    }
+
+    fn retirar_worktree(&self, pedido: &str) -> Result<Option<String>, String> {
+        let puerto = crate::recursos::puerto_real(self.raiz);
+        let retiro = crate::recursos::retirar_de_transicion(
+            self.raiz,
+            pedido,
+            &relay_git::arbol::GitCli,
+            Some(&puerto),
+        );
+        Ok(retiro.aviso)
+    }
+
     fn situacion_ticket(&self, ticket: &str) -> Situacion {
-        situacion_ticket(self.raiz, ticket)
+        situacion_con(self.raiz, ticket, &self.lecturas())
     }
 
     fn compromiso(&self) -> Compromiso {
@@ -47,15 +133,18 @@ impl Ejecutor for EfectosMotor<'_> {
     }
 
     fn titular(&self, buzon: &str) -> Titular {
-        titular(self.raiz, buzon)
+        titular_con(self.raiz, buzon, &self.lecturas())
     }
 
     fn pm_del_ticket(&self, ticket: &str) -> Option<String> {
-        pm_del_ticket(self.raiz, ticket)
+        pm_de_filas(self.lecturas().filas, ticket)
     }
 
     fn board_rows(&self) -> Vec<relay_avisos::drenar::BoardRow> {
-        board_rows(self.raiz)
+        self.memo
+            .tablero
+            .get_or_init(|| board_rows(self.raiz))
+            .clone()
     }
 
     fn libre_gb(&self, raiz: &std::path::Path) -> f64 {
@@ -162,22 +251,22 @@ pub fn cola_con_espera_normal(raiz: &Path, ticket: &str) -> bool {
 /// a delivered PR in review, or a `deferred` row.
 #[must_use]
 pub fn situacion_ticket(raiz: &Path, ticket: &str) -> Situacion {
+    EfectosMotor::new(raiz).situacion_ticket(ticket)
+}
+
+fn situacion_con(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> Situacion {
     let gestion = raiz.parent().unwrap_or(raiz);
-    let estados: Vec<Option<String>> = crate::proyeccion::filas_status(gestion)
-        .into_iter()
+    let estados: Vec<Option<String>> = l
+        .filas
+        .iter()
         .filter(|(_, id, _)| id == ticket)
         .map(|(_, _, c)| crate::proyeccion::estado_escrito(c.get(3).map_or("", String::as_str)))
         .collect();
     if !estados.is_empty() && estados.iter().all(|e| e.as_deref() == Some("dropped")) {
         return Situacion::Hecho("dropped".to_string());
     }
-    let recibos = crate::receipt_base::todos(raiz);
-    let derivada = crate::proyeccion::tickets::derivacion(
-        ticket,
-        &recibos,
-        &crate::proyeccion::CacheDiffs::persistente(gestion),
-        gestion,
-    );
+    let recibos = l.recibos;
+    let derivada = crate::proyeccion::tickets::derivacion(ticket, recibos, l.diffs, gestion);
     if derivada == crate::proyeccion::tickets::Derivacion::Cerrada {
         return Situacion::Hecho("integrado".to_string());
     }
@@ -232,7 +321,7 @@ pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
         .collect();
     let mut seen = std::collections::BTreeSet::new();
     let mut rows = Vec::new();
-    for (_, ticket, celdas) in crate::proyeccion::filas_status(gestion) {
+    for (_, ticket, celdas) in relay_core::status_table::board_rows(gestion) {
         if !seen.insert(ticket.clone()) {
             continue;
         }
@@ -262,8 +351,12 @@ pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
 #[must_use]
 pub fn pm_del_ticket(raiz: &Path, ticket: &str) -> Option<String> {
     let gestion = raiz.parent().unwrap_or(raiz);
-    crate::proyeccion::filas_status(gestion)
-        .into_iter()
+    pm_de_filas(&relay_core::status_table::board_rows(gestion), ticket)
+}
+
+fn pm_de_filas(filas: &[(String, String, Vec<String>)], ticket: &str) -> Option<String> {
+    filas
+        .iter()
         .find(|(_, id, _)| id == ticket)
         .and_then(|(_, _, celdas)| celdas.get(1).cloned())
         .map(|c| {
@@ -284,11 +377,15 @@ pub fn pm_del_ticket(raiz: &Path, ticket: &str) -> Option<String> {
 /// fail-open as the send validation).
 #[must_use]
 pub fn titular(raiz: &Path, buzon: &str) -> Titular {
+    EfectosMotor::new(raiz).titular(buzon)
+}
+
+fn titular_con(raiz: &Path, buzon: &str, l: &Lecturas<'_>) -> Titular {
     if let Some(ticket) = buzon.strip_prefix("dev-") {
-        if dev_idle_sin_entrega(raiz, ticket) {
+        if dev_idle_sin_entrega(raiz, ticket, l) {
             return Titular::IdleSinEntrega;
         }
-        return if dev_titular_terminado(raiz, ticket) {
+        return if dev_titular_terminado(raiz, ticket, l) {
             Titular::Terminado
         } else {
             Titular::Existe
@@ -303,13 +400,11 @@ pub fn titular(raiz: &Path, buzon: &str) -> Titular {
 
 /// A live (not processed, not terminal) launch record of `ticket` whose
 /// receipt still says launched and whose session the harness sees idle.
-fn dev_idle_sin_entrega(raiz: &Path, ticket: &str) -> bool {
+fn dev_idle_sin_entrega(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> bool {
     use crate::destinatario::es_terminal;
-    use crate::destinatario_envio::{
-        estado_recibo, lanzamientos_de, procesados_de, sesion_inactiva,
-    };
-    let procesados = procesados_de(raiz);
-    lanzamientos_de(raiz).iter().any(|p| {
+    use crate::destinatario_envio::{estado_recibo, sesion_inactiva};
+    let procesados = l.procesados;
+    l.lanzamientos.iter().any(|p| {
         p.ticket == ticket
             && !p.sesion.is_empty()
             && !procesados.contains(&p.sesion)
@@ -326,11 +421,10 @@ fn dev_idle_sin_entrega(raiz: &Path, ticket: &str) -> bool {
 
 /// No live launch record and no queued request of `ticket`: the dev
 /// holder (`dev-<ticket>`) is gone for good.
-fn dev_titular_terminado(raiz: &Path, ticket: &str) -> bool {
+fn dev_titular_terminado(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> bool {
     use crate::destinatario::es_terminal;
-    use crate::destinatario_envio::{lanzamientos_de, procesados_de};
-    let procesados = procesados_de(raiz);
-    let vivo = lanzamientos_de(raiz).iter().any(|p| {
+    let procesados = l.procesados;
+    let vivo = l.lanzamientos.iter().any(|p| {
         p.ticket == ticket
             && !p.sesion.is_empty()
             && !procesados.contains(&p.sesion)
@@ -417,5 +511,78 @@ mod tests {
         assert!(rows[1].ended());
         assert_eq!(rows[2].ticket, "T-3");
         assert_eq!(rows[2].holder, None);
+    }
+
+    /// DRENAR-MEMO-PASADA: one runner is one pass; the board is read once
+    /// and every later question of the pass answers from that read. A new
+    /// runner (the next pass) sees the change.
+    #[test]
+    fn una_pasada_lee_el_tablero_una_vez() {
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path();
+        let status = gestion.join("epic-x").join("STATUS.md");
+        std::fs::create_dir_all(gestion.join("epic-x")).unwrap();
+        std::fs::write(
+            &status,
+            "| Ticket | Lane | Depends on | Estado |\n\
+             | T-1 algo | PM-x | x | pending |\n",
+        )
+        .unwrap();
+        let inbox = gestion.join("inbox");
+        let pasada = EfectosMotor::new(&inbox);
+        assert_eq!(pasada.pm_del_ticket("T-1").as_deref(), Some("PM-x"));
+        std::fs::write(
+            &status,
+            "| Ticket | Lane | Depends on | Estado |\n\
+             | T-1 algo | PM-y | x | pending |\n",
+        )
+        .unwrap();
+        assert_eq!(pasada.pm_del_ticket("T-1").as_deref(), Some("PM-x"));
+        assert_eq!(
+            EfectosMotor::new(&inbox).pm_del_ticket("T-1").as_deref(),
+            Some("PM-y")
+        );
+    }
+
+    /// SESION-DETENER-AL-CERRAR: the receipt's harness, not a literal in the
+    /// engine, picks how the session stops. A claude receipt runs
+    /// `claude stop <short id>` (a PATH double records it); a codex receipt
+    /// stops nothing and says why.
+    #[test]
+    fn the_receipt_harness_picks_how_the_session_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("inbox");
+        let lanzar = inbox.join(".lanzar");
+        std::fs::create_dir_all(&lanzar).unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let log = dir.path().join("argv.log");
+        let claude = bin.join("claude");
+        std::fs::write(
+            &claude,
+            format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()),
+        )
+        .unwrap();
+        relay_core::fs::make_executable(&claude).unwrap();
+        let recibo = |id: &str, harness: &str| {
+            let ruta = relay_log::live_receipt_path(&inbox, id);
+            std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+            std::fs::write(ruta, format!("{{\"harness\":\"{harness}\"}}")).unwrap();
+        };
+        recibo("P-claude", "claude");
+        recibo("P-codex", "codex");
+        let path = std::env::var("PATH").unwrap_or_default();
+        std::env::set_var("PATH", format!("{}:{path}", bin.display()));
+        let motor = EfectosMotor::new(&inbox);
+        let claude_res = motor.detener_sesion("P-claude", "c8563b52-cb63-4878");
+        let codex_res = motor.detener_sesion("P-codex", "thread-1");
+        std::env::set_var("PATH", path);
+        assert_eq!(claude_res, Ok(()));
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap().trim(),
+            "stop c8563b52"
+        );
+        assert!(codex_res.unwrap_err().contains("no soporta interrumpir"));
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
     }
 }

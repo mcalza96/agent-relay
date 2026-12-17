@@ -7,9 +7,10 @@
 //! dependencies are copied in, the caches come from the store keyed by the
 //! `clave` files and are published back after a run that left results.
 
-use crate::delivery::{from_tool, run_phases, PhasesRun};
+use crate::delivery::{from_tool, motivo_pr_mergeada, run_phases_con_corte, PhasesRun};
 use crate::junit::Summary;
 use crate::Error;
+use relay_core::GitHub;
 use relay_git::arbol::Git;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -91,6 +92,65 @@ pub fn relative(path: &str) -> bool {
     !path.is_empty() && !path.starts_with('/') && !path.split('/').any(|p| p == "..")
 }
 
+/// Free-disk measurement and floor the gate guard reads.
+///
+/// The guard never measures the host by itself: the entry point (gate queue
+/// or CLI) passes [`Disco::Maquina`]; tests pass [`Disco::Fija`], so no test
+/// depends on the free space of the machine (GATE-DISCO-AISLADO). `Default`
+/// is the injected form with no limit: a setup that does not say how to
+/// measure never refuses for disk.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Disco {
+    /// The host volume of the gate temp dir and the machine floor: the one
+    /// `relay_config::topes::disco_min_gb` the launcher and notice also read.
+    Maquina,
+    /// Injected free GB and floor (tests): no host read, no relief.
+    Fija { libre_gb: f64, min_gb: f64 },
+}
+
+impl Disco {
+    /// Free GB now: measured on the host, or the injected value.
+    #[must_use]
+    pub fn libre_gb(self) -> f64 {
+        match self {
+            Self::Maquina => relay_core::fs::free_gb(&std::env::temp_dir()),
+            Self::Fija { libre_gb, .. } => libre_gb,
+        }
+    }
+
+    /// Floor in GB: the machine's single floor, or the injected one.
+    #[must_use]
+    pub fn min_gb(self) -> f64 {
+        match self {
+            Self::Maquina => relay_config::topes::disco_min_gb(),
+            Self::Fija { min_gb, .. } => min_gb,
+        }
+    }
+
+    /// Whether the tree may start compiling.
+    #[must_use]
+    pub fn alcanza(self) -> bool {
+        self.libre_gb() >= self.min_gb()
+    }
+
+    /// Whether the low-disk relief applies: trimming the installed skill
+    /// target is a host action, never a test side effect.
+    #[must_use]
+    pub fn es_maquina(self) -> bool {
+        matches!(self, Self::Maquina)
+    }
+}
+
+impl Default for Disco {
+    /// No host read: an unset measurement never blocks.
+    fn default() -> Self {
+        Self::Fija {
+            libre_gb: f64::INFINITY,
+            min_gb: 0.0,
+        }
+    }
+}
+
 /// One run in a clean tree.
 #[derive(Debug, Clone, Default)]
 pub struct Setup {
@@ -113,6 +173,8 @@ pub struct Setup {
     /// Delete the declared JUnit files before running: a report committed in
     /// the tree must never stand for this run (the red run reads only its own).
     pub clean_junit: bool,
+    /// Free-disk measurement and floor of the guard (see [`Disco`]).
+    pub disco: Disco,
 }
 
 /// What a run in a tree leaves: the phases, the merged JUnit and the
@@ -145,6 +207,30 @@ fn git_ok(dir: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// Whether the forge still sees PR `pr` open, through the core forge
+/// seam ([`GitHub::pr_view`]: `gh pr view N --json state,mergeCommit` in
+/// `relay-git`), never a per-project `gh` (GATE-CANCELA-MERGEADA).
+/// `Some(false)` only when the forge says `MERGED` or `CLOSED`; a read
+/// failure or an odd shape is doubt (`None`) and the run goes on, like
+/// `cola_estado::sin_pr_abierta` keeps a row it cannot tell.
+#[must_use]
+pub fn pr_abierta(project: &Path, pr: u64) -> Option<bool> {
+    let repo = project.to_str()?;
+    let crudo = relay_git::GhCli.pr_view(repo, pr).ok()?;
+    let vista: Value = serde_json::from_str(&crudo).ok()?;
+    match vista.get("state")?.as_str()? {
+        "OPEN" => Some(true),
+        "MERGED" | "CLOSED" => Some(false),
+        _ => None,
+    }
+}
+
+/// The cutoff detail when PR `pr` (if any) is no longer open, naming it.
+fn corte_pr(project: &Path, pr: Option<u64>) -> Option<String> {
+    let pr = pr?;
+    (pr_abierta(project, pr) == Some(false)).then(|| motivo_pr_mergeada(pr))
+}
+
 /// Seal of a dependency: newest mtime of the directory and its direct children.
 #[must_use]
 pub fn seal(origin: &Path) -> i128 {
@@ -170,13 +256,7 @@ pub fn seal(origin: &Path) -> i128 {
 /// Warm slots root, next to the dev worktrees.
 #[must_use]
 pub fn warm_root(project: &Path) -> PathBuf {
-    let name = project.file_name().unwrap_or_default();
-    project
-        .parent()
-        .unwrap_or(project)
-        .join(".scrum-worktrees")
-        .join(name)
-        .join(".gate-tibio")
+    relay_core::fs::worktrees_root(project).join(".gate-tibio")
 }
 
 /// A warm slot held for reading (TARGET-CLONADO): the slot lock stays
@@ -246,6 +326,10 @@ fn prepare(
         return false;
     }
     seals.retain(|r, s| deps.contains(r) && *s == seal(&project.join(r)));
+    // NOTE (TARGET-SIN-RUTAS-AJENAS): the slot worktree keeps one stable
+    // path across runs, so a kept `target/` never goes foreign — no sanitize
+    // here. Only a `target/` copied to another path needs
+    // `sanitize_recycled_target` (TARGET-CLONADO).
     let mut args = vec!["clean".to_string(), "-ffdxq".to_string()];
     for r in seals.keys() {
         args.push("-e".to_string());
@@ -342,6 +426,280 @@ fn store(project: &Path, tree: &Path, keys: &[String]) -> Option<(PathBuf, PathB
     Some((root, dir))
 }
 
+/// Whether `unit` ran a build script: its `fingerprint/` carries the run
+/// unit's marker (`run-build-script-*`). Only units cargo would trust need
+/// sanitizing; a unit without fingerprints rebuilds on its own.
+fn is_build_unit(unit: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(unit.join("fingerprint")) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        name.starts_with("run-build-script") || name.starts_with("run_custom_build_script")
+    })
+}
+
+/// Removes `path` (file or dir), returning it on success for the caller's log.
+fn remove_any(path: &Path) -> Option<PathBuf> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    let ok = if meta.file_type().is_dir() {
+        std::fs::remove_dir_all(path).is_ok()
+    } else {
+        std::fs::remove_file(path).is_ok()
+    };
+    ok.then(|| path.to_path_buf())
+}
+
+/// Sanitize one `target/<profile>/build` of the current cargo layout
+/// (`<pkg>/<unit>/fingerprint/`): for every package with a build-script run,
+/// drop the run's `out/` and every fingerprint file of that package, so the
+/// script re-runs and its dependents recompile. rlibs and script-less
+/// packages stay warm.
+fn sanitize_new_layout(build: &Path, removed: &mut Vec<PathBuf>) {
+    let Ok(packages) = std::fs::read_dir(build) else {
+        return;
+    };
+    for package in packages.flatten() {
+        let package = package.path();
+        if !package.is_dir() {
+            continue;
+        }
+        let Ok(units) = std::fs::read_dir(&package) else {
+            continue;
+        };
+        let units: Vec<PathBuf> = units
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        if !units.iter().any(|u| is_build_unit(u)) {
+            continue;
+        }
+        for unit in &units {
+            if is_build_unit(unit) {
+                let out = unit.join("out");
+                if out.exists() {
+                    removed.extend(remove_any(&out));
+                }
+            }
+            let fingerprints = unit.join("fingerprint");
+            let Ok(files) = std::fs::read_dir(&fingerprints) else {
+                continue;
+            };
+            for f in files.flatten() {
+                if f.path().is_file() {
+                    removed.extend(remove_any(&f.path()));
+                }
+            }
+        }
+    }
+}
+
+/// Current (`<pkg>/<unit>/fingerprint`) or legacy (flat `build/<pkg>-<hash>`
+/// plus `<profile>/.fingerprint`) cargo layout under `build`.
+fn is_new_layout(build: &Path) -> bool {
+    let Ok(packages) = std::fs::read_dir(build) else {
+        return false;
+    };
+    packages.flatten().any(|package| {
+        std::fs::read_dir(package.path())
+            .map(|units| {
+                units
+                    .flatten()
+                    .any(|u| u.path().join("fingerprint").is_dir())
+            })
+            .unwrap_or(false)
+    })
+}
+
+/// Legacy fallback: the whole `<profile>/build` goes (outputs and run
+/// fingerprints together), plus the build-script fingerprint files under
+/// `<profile>/.fingerprint`. Dependents rebuild from the surviving rlibs.
+fn sanitize_legacy_layout(profile: &Path, build: &Path, removed: &mut Vec<PathBuf>) {
+    if build.is_dir() {
+        removed.extend(remove_any(build));
+    }
+    let Ok(units) = std::fs::read_dir(profile.join(".fingerprint")) else {
+        return;
+    };
+    for unit in units.flatten() {
+        let Ok(files) = std::fs::read_dir(unit.path()) else {
+            continue;
+        };
+        for f in files.flatten() {
+            let name = f.file_name().to_string_lossy().into_owned();
+            if name.contains("build-script")
+                || name.contains("build_script")
+                || name.starts_with("run-")
+                || name.starts_with("run_")
+            {
+                removed.extend(remove_any(&f.path()));
+            }
+        }
+    }
+}
+
+/// Absolute input paths from one make-style dep-info file: one
+/// `target: deps...` rule per (continuation-joined) line, `#` comments
+/// skipped, `\ ` unescaped. Build-output dep-info carries several rules per
+/// file (the `.d` file itself, the output, one empty rule per dep), so each
+/// line is split at its own colon — never the whole file at the first one.
+/// These are the files rustc read for that unit — sources and, via
+/// `include!()`, build-script outputs under some `out/` dir.
+fn dep_info_inputs(text: &str) -> Vec<PathBuf> {
+    const SPACE: char = '\u{0}';
+    // Join `\`-newline continuations first; escaped spaces become placeholders.
+    let mut joined = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            joined.push(c);
+            continue;
+        }
+        match chars.peek() {
+            Some('\n') => {
+                chars.next();
+                joined.push(' ');
+            }
+            Some('\r') => {
+                chars.next();
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                joined.push(' ');
+            }
+            Some(' ') => {
+                chars.next();
+                joined.push(SPACE);
+            }
+            _ => joined.push(c),
+        }
+    }
+    let mut inputs = Vec::new();
+    for line in joined.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let deps = line.split_once(':').map(|(_, d)| d).unwrap_or("");
+        inputs.extend(
+            deps.split_whitespace()
+                .map(|p| p.replace(SPACE, " "))
+                .filter(|p| p.starts_with('/'))
+                .map(PathBuf::from),
+        );
+    }
+    inputs
+}
+
+/// Every absolute input cargo recorded under `profile` (`*.d` dep-info),
+/// or `None` when the profile carries no dep-info at all. A `None` reads as
+/// stale: with nothing recorded there is nothing proving the copy complete.
+fn recorded_inputs(profile: &Path) -> Option<Vec<PathBuf>> {
+    let mut stack = vec![profile.to_path_buf()];
+    let mut found = false;
+    let mut inputs = Vec::new();
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "d") {
+                found = true;
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    return None;
+                };
+                inputs.extend(dep_info_inputs(&text));
+            }
+        }
+    }
+    found.then_some(inputs)
+}
+
+/// True when `profile` is a complete copy: every recorded input still
+/// exists, so every foreign absolute path still resolves and the next cargo
+/// builds exactly what the warm tree would. A recycled `target/` from an
+/// already-deleted gate fails here — that is the incident shape — and only
+/// then does the profile need the wipe below. A torn copy from a live seed
+/// passes the input check with a missing `out/`, so completeness also
+/// requires every build-script unit to still own its output.
+fn profile_is_complete(profile: &Path) -> bool {
+    recorded_inputs(profile).is_some_and(|inputs| inputs.iter().all(|p| p.exists()))
+        && build_outputs_whole(&profile.join("build"))
+}
+
+/// True when no new-layout build-script unit lost its `out/`: a torn copy
+/// from a live seed (TARGET-CLONADO) keeps fresh fingerprints with a
+/// missing output — cargo trusts them and dies on the missing
+/// `out/bindgen.rs`, exactly like the deleted-gate shape. A missing output
+/// reads as stale even when every recorded input still exists. Only the
+/// current layout is gated here; legacy layouts carry no per-unit `out/`.
+fn build_outputs_whole(build: &Path) -> bool {
+    if !is_new_layout(build) {
+        return true;
+    }
+    let Ok(packages) = std::fs::read_dir(build) else {
+        return true;
+    };
+    for package in packages.flatten() {
+        let Ok(units) = std::fs::read_dir(package.path()) else {
+            continue;
+        };
+        for unit in units.flatten() {
+            let path = unit.path();
+            if path.is_dir() && is_build_unit(&path) && !path.join("out").is_dir() {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Drop the unsafe half of a `target/` recycled from another tree
+/// (TARGET-SIN-RUTAS-AJENAS): build-script outputs embed the old tree's
+/// absolute path, and cargo trusts a fresh fingerprint without re-running
+/// the script — the next compile then dies with `couldn't find file ...
+/// out/bindgen.rs` on an already-deleted gate.
+///
+/// Only incomplete profiles pay: when every recorded input still exists and
+/// every build-script unit kept its `out/`, the copy builds exactly what
+/// the warm tree would, so it is kept as is (a full wipe costs a
+/// build-script cascade — libsqlite3-sys plus every reverse dep — measured
+/// at +85 % on a no-change rebuild). A torn copy from a live seed
+/// (TARGET-CLONADO) keeps resolvable inputs with a missing output, and reads
+/// as stale the same way. Otherwise, for every package with a build-script
+/// run, removes the run's `out/` and every fingerprint file of that package,
+/// so the script re-runs and its
+/// dependents recompile; rlibs and script-less packages stay warm. Warm
+/// slots need no call: the slot worktree keeps one stable path, so its
+/// outputs never go foreign. Any clone of a `target/` across paths
+/// (TARGET-CLONADO) must call this on the copy.
+///
+/// Returns every removed path.
+#[must_use]
+pub fn sanitize_recycled_target(target: &Path) -> Vec<PathBuf> {
+    let mut removed = Vec::new();
+    let Ok(profiles) = std::fs::read_dir(target) else {
+        return removed;
+    };
+    for profile in profiles.flatten() {
+        let profile = profile.path();
+        if !profile.is_dir() || profile_is_complete(&profile) {
+            continue;
+        }
+        let build = profile.join("build");
+        if is_new_layout(&build) {
+            sanitize_new_layout(&build, &mut removed);
+        } else {
+            sanitize_legacy_layout(&profile, &build, &mut removed);
+        }
+    }
+    removed
+}
+
 fn copy_tree(from: &Path, to: &Path) -> bool {
     Command::new("cp")
         .arg("-cR")
@@ -373,6 +731,7 @@ pub fn clone_state(project: &Path, tree: &Path, state: &State) {
     if let Some(dir) = &cached {
         sources.extend(state.caches.iter().map(|r| (dir.join(r), r)));
     }
+    let mut copied_target = false;
     for (origin, relative) in sources {
         let target = tree.join(relative);
         if target.is_symlink() {
@@ -392,7 +751,17 @@ pub fn clone_state(project: &Path, tree: &Path, state: &State) {
         }
         if !copy_tree(&origin, &target) {
             let _ = std::fs::remove_dir_all(&target);
+            continue;
         }
+        copied_target = copied_target || relative == "target" || relative.starts_with("target/");
+    }
+    // A copied `target/` was built at another path (TARGET-SIN-RUTAS-AJENAS):
+    // its build-script outputs point at the old tree. Sanitize the copy so
+    // the next cargo re-runs the scripts instead of trusting foreign paths.
+    // A pre-existing `target/` is never touched here: at its own stable path
+    // (warm slot) its outputs are still valid.
+    if copied_target {
+        let _ = sanitize_recycled_target(&tree.join("target"));
     }
 }
 
@@ -547,23 +916,25 @@ fn registered_worktrees(project: &Path, git: &dyn Git) -> Vec<(PathBuf, PathBuf)
         .collect()
 }
 
-/// Retire the temporary trees of dead gate processes before this run
-/// creates its own (GATE-ARBOL-HUERFANO): a process killed mid-run leaves
-/// its `g-<pid>-*` tree — `target/` included — and its `git worktree list`
-/// entry behind. Trees of live pids, unreadable pids and foreign names
-/// are never touched; the prune runs last.
-fn sweep_orphan_trees(project: &Path, git: &dyn Git) {
-    let registered = registered_worktrees(project, git);
+/// Retire pass over `roots`: dead `g-<pid>-*` trees go whole with their
+/// worktree entries; trees of live pids, unreadable pids and foreign names
+/// stay. Returns `(retired, freed bytes)`.
+fn retire_in(
+    roots: &[PathBuf],
+    registered: &[(PathBuf, PathBuf)],
+    project: &Path,
+    git: &dyn Git,
+) -> (usize, u64) {
     let mut seen_roots: Vec<PathBuf> = Vec::new();
     let mut removed: usize = 0;
     let mut freed: u64 = 0;
-    for root in relay_core::fs::temp_roots() {
-        let key = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+    for root in roots {
+        let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
         if seen_roots.contains(&key) {
             continue;
         }
-        seen_roots.push(key);
-        let Ok(entries) = std::fs::read_dir(&root) else {
+        seen_roots.push(key.clone());
+        let Ok(entries) = std::fs::read_dir(&key) else {
             continue;
         };
         for entry in entries.flatten() {
@@ -582,7 +953,7 @@ fn sweep_orphan_trees(project: &Path, git: &dyn Git) {
             }
             let bytes = tree_bytes(&path);
             let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-            for (listed, wt) in &registered {
+            for (listed, wt) in registered {
                 if wt == &canon || wt.starts_with(&canon) {
                     let text = listed.display().to_string();
                     let _ = git.correr(project, &["worktree", "remove", "--force", &text]);
@@ -595,11 +966,40 @@ fn sweep_orphan_trees(project: &Path, git: &dyn Git) {
             }
         }
     }
-    let _ = git.correr(project, &["worktree", "prune"]);
-    crate::runner::anotar_en_vivo(&format!(
+    (removed, freed)
+}
+
+/// One line for a retire pass (MAQUINA-DESPIERTA-DISCO): retired count and
+/// freed MB, the same words the gate logs at start.
+fn retire_line(removed: usize, freed: u64) -> String {
+    format!(
         "[gate] barrido de árboles huérfanos: retiró {removed}, liberó {:.1} MB",
         freed as f64 / 1_048_576.0
-    ));
+    )
+}
+
+/// Retire the temporary trees of dead gate processes before this run
+/// creates its own (GATE-ARBOL-HUERFANO): a process killed mid-run leaves
+/// its `g-<pid>-*` tree — `target/` included — and its `git worktree list`
+/// entry behind. Trees of live pids, unreadable pids and foreign names
+/// are never touched; the prune runs last.
+fn sweep_orphan_trees(project: &Path, git: &dyn Git) {
+    let registered = registered_worktrees(project, git);
+    let (removed, freed) = retire_in(&relay_core::fs::temp_roots(), &registered, project, git);
+    let _ = git.correr(project, &["worktree", "prune"]);
+    crate::runner::anotar_en_vivo(&retire_line(removed, freed));
+}
+
+/// Retire pass over `roots` (MAQUINA-DESPIERTA-DISCO): the same dead
+/// `g-<pid>-*` retire the gate runs at start, reusable by the disk relief
+/// without starting a gate. Only relay-created temp names go; owner
+/// checkouts and live trees are never touched. Returns `(retired, freed)`.
+#[must_use]
+pub fn retire_orphans(project: &Path, git: &dyn Git, roots: &[PathBuf]) -> (usize, u64) {
+    let registered = registered_worktrees(project, git);
+    let (removed, freed) = retire_in(roots, &registered, project, git);
+    let _ = git.correr(project, &["worktree", "prune"]);
+    (removed, freed)
 }
 
 /// Run `setup.phases` in a clean tree of `setup.tip` and retire it.
@@ -611,7 +1011,45 @@ fn sweep_orphan_trees(project: &Path, git: &dyn Git) {
 ///
 /// Errors are git or filesystem failures before running: nothing ran.
 pub fn run(setup: &Setup, git: &dyn Git, gate: bool) -> Result<Ran, Error> {
+    run_inner(setup, git, gate, None)
+}
+
+/// [`run`] asked before each phase whether PR `pr` is still open
+/// (GATE-CANCELA-MERGEADA): merged or closed aborts the run at that
+/// phase boundary, with the motive in `run.cancelled`. `None` (a commit
+/// verification with no PR) never asks.
+pub fn run_con_pr(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Result<Ran, Error> {
+    run_inner(setup, git, gate, pr)
+}
+
+fn run_inner(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Result<Ran, Error> {
     sweep_orphan_trees(&setup.project, git);
+    // Low disk trims before giving up (MAQUINA-DESPIERTA-DISCO): dead
+    // trees already retired above, foreign skill-target profiles go next;
+    // a still-full disk refuses cleanly instead of dying mid-compile. The
+    // measurement is the setup's (GATE-DISCO-AISLADO): only a real host
+    // reading trims or refuses, so tests never depend on the machine disk.
+    if !setup.disco.alcanza() {
+        if setup.disco.es_maquina() {
+            let freed = relay_core::fs::trim_target_profile(
+                &relay_core::fs::skill_dir().join("target"),
+                relay_core::fs::SKILL_PROFILE,
+            );
+            if freed > 0 {
+                crate::runner::anotar_en_vivo(&format!(
+                    "[gate] disco bajo: target de la skill recortado, liberó {:.1} MB",
+                    freed as f64 / 1_048_576.0
+                ));
+            }
+        }
+        if !setup.disco.alcanza() {
+            return Err(Error::Payload(format!(
+                "disco bajo: {:.1} GB libres < {:.0} GB, el gate no compila sin espacio",
+                setup.disco.libre_gb(),
+                setup.disco.min_gb()
+            )));
+        }
+    }
     let base = temp_root();
     let tmpdir = base.join("tmp");
     std::fs::create_dir_all(&tmpdir).map_err(|e| io(&tmpdir, e))?;
@@ -627,6 +1065,14 @@ pub fn run(setup: &Setup, git: &dyn Git, gate: bool) -> Result<Ran, Error> {
                 &["worktree", "add", "--detach", &wt, &setup.tip],
             )
             .map_err(|e| Error::Payload(e.to_string()))?;
+            // A fresh tree builds its own `target/`; a pre-existing one is
+            // foreign by definition (leftover or collision) and its
+            // build-script outputs would false-red the phases below
+            // (TARGET-SIN-RUTAS-AJENAS). Sanitize it before running.
+            let recycled = tree.join("target");
+            if recycled.is_dir() {
+                let _ = sanitize_recycled_target(&recycled);
+            }
         }
         clone_state(&setup.project, &tree, &setup.state);
         let install = setup.state.needs_install(&setup.project, &tree);
@@ -682,7 +1128,18 @@ pub fn run(setup: &Setup, git: &dyn Git, gate: bool) -> Result<Ran, Error> {
                     .map(|p| from_tool(p, &tree, &setup.tool)),
             )
             .collect();
-        let run = run_phases(&phases, &tree, &env, &extra, &tmpdir, setup.timeout_s, gate)?;
+        let proyecto = setup.project.clone();
+        let antes_de_fase = move || corte_pr(&proyecto, pr);
+        let run = run_phases_con_corte(
+            &phases,
+            &tree,
+            &env,
+            &extra,
+            &tmpdir,
+            setup.timeout_s,
+            gate,
+            &antes_de_fase,
+        )?;
         if run.code == 0 || setup.junit.iter().any(|j| tree.join(j).is_file()) {
             publish_state(&setup.project, &tree, &setup.state);
         }
@@ -690,7 +1147,6 @@ pub fn run(setup: &Setup, git: &dyn Git, gate: bool) -> Result<Ran, Error> {
             &tree,
             &setup.junit,
             setup.known_failures.as_deref(),
-            &setup.gestion,
             (setup.test_max_s, setup.failures_max),
         );
         Ok(Ran {
@@ -716,12 +1172,23 @@ pub fn run(setup: &Setup, git: &dyn Git, gate: bool) -> Result<Ran, Error> {
 ///
 /// `gate` marks a gate phase run (see [`run`]).
 pub fn in_place(setup: &Setup, gate: bool) -> Result<Ran, Error> {
+    in_place_inner(setup, gate, None)
+}
+
+/// [`in_place`] with the phase-boundary PR cutoff of [`run_con_pr`].
+pub fn in_place_con_pr(setup: &Setup, gate: bool, pr: Option<u64>) -> Result<Ran, Error> {
+    in_place_inner(setup, gate, pr)
+}
+
+fn in_place_inner(setup: &Setup, gate: bool, pr: Option<u64>) -> Result<Ran, Error> {
     let base = temp_root();
     let tmpdir = base.join("tmp");
     std::fs::create_dir_all(&tmpdir).map_err(|e| io(&tmpdir, e))?;
     let env: BTreeMap<String, String> = std::env::vars().collect();
     let extra = con_entorno_dev(&setup.project, &setup.extra);
-    let run = run_phases(
+    let proyecto = setup.project.clone();
+    let antes_de_fase = move || corte_pr(&proyecto, pr);
+    let run = run_phases_con_corte(
         &setup.phases,
         &setup.project,
         &env,
@@ -729,6 +1196,7 @@ pub fn in_place(setup: &Setup, gate: bool) -> Result<Ran, Error> {
         &tmpdir,
         setup.timeout_s,
         gate,
+        &antes_de_fase,
     );
     let _ = std::fs::remove_dir_all(&base);
     let run = run?;
@@ -736,7 +1204,6 @@ pub fn in_place(setup: &Setup, gate: bool) -> Result<Ran, Error> {
         &setup.project,
         &setup.junit,
         setup.known_failures.as_deref(),
-        &setup.gestion,
         (setup.test_max_s, setup.failures_max),
     );
     Ok(Ran {

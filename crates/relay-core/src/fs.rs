@@ -1,8 +1,11 @@
 //! Portable file primitives (WIN-ARCHIVOS): the single owner of
-//! inter-process file locks, machine temp roots, links and the executable
-//! bit. Portable `std` only (`File::lock` works through `LockFileEx` on
-//! Windows); every `cfg` in the workspace for these four lives here, so no
-//! caller names the OS it runs on.
+//! inter-process file locks, machine temp roots, links, the executable
+//! bit, and home/root spellings. Portable `std` only (`File::lock` works
+//! through `LockFileEx` on Windows); every `cfg` in the workspace for
+//! these four lives here, so no caller names the OS it runs on. Path
+//! spellings below are `cfg`-free string rewrites on purpose: a hook must
+//! recognize `%USERPROFILE%` and `C:\` even when it runs on Unix (tests)
+//! and `~`/`$HOME` when it runs on Windows.
 
 use std::fs::File;
 use std::io;
@@ -50,6 +53,66 @@ pub fn temp_roots() -> Vec<PathBuf> {
     seen
 }
 
+/// Free GB on the volume of `ruta`; infinite when it cannot be read
+/// (fail-open: an unreadable disk never blocks or alarms). Unix reads
+/// `statvfs` through `libc` (kept out of `nix` so the process lock stays
+/// process-only); Windows reads `GetDiskFreeSpaceExW`.
+#[must_use]
+pub fn espacio_libre_gb(ruta: &Path) -> f64 {
+    #[cfg(unix)]
+    {
+        espacio_libre_gb_unix(ruta)
+    }
+    #[cfg(windows)]
+    {
+        espacio_libre_gb_windows(ruta)
+    }
+}
+
+/// The unix half of [`espacio_libre_gb`]: `f_bavail` blocks times the
+/// fragment size, exactly the old `statvfs` formula.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn espacio_libre_gb_unix(ruta: &Path) -> f64 {
+    use std::ffi::CString;
+    use std::mem::MaybeUninit;
+    let Ok(camino) = CString::new(ruta.as_os_str().as_encoded_bytes()) else {
+        return f64::INFINITY;
+    };
+    let mut datos = MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `datos` is a valid out-pointer for `statvfs`, read only on
+    // success; `camino` is a live NUL-terminated path.
+    let ok = unsafe { libc::statvfs(camino.as_ptr(), datos.as_mut_ptr()) };
+    if ok != 0 {
+        return f64::INFINITY;
+    }
+    let datos = unsafe { datos.assume_init() };
+    datos.f_bavail as f64 * datos.f_frsize as f64 / 1_000_000_000.0
+}
+
+/// The Windows half of [`espacio_libre_gb`].
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn espacio_libre_gb_windows(ruta: &Path) -> f64 {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let ancha: Vec<u16> = ruta.as_os_str().encode_wide().chain([0]).collect();
+    let mut libres: u64 = 0;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            ancha.as_ptr(),
+            &mut libres as *mut u64,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        f64::INFINITY
+    } else {
+        libres as f64 / 1_000_000_000.0
+    }
+}
+
 /// Short temp dir for path-length-sensitive trees (gate worktrees quote
 /// their paths in warnings). `/tmp` on Unix, `temp_dir` elsewhere: the one
 /// `/tmp` literal left in production lives here.
@@ -84,6 +147,26 @@ pub fn resolve_alias(ruta: &str) -> String {
         }
         ruta.to_string()
     }
+}
+
+/// Change-detection stamp of a file, `(inode, mtime_ns)`, from its metadata
+/// alone (never opened). Windows has no stable inode in `std`, so it reads 0
+/// there and the mtime and size carry the comparison.
+#[must_use]
+pub fn file_stamp(md: &std::fs::Metadata) -> (u64, i128) {
+    let mtime_ns = md
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| i128::try_from(d.as_nanos()).unwrap_or(i128::MAX));
+    #[cfg(unix)]
+    let inode = {
+        use std::os::unix::fs::MetadataExt;
+        md.ino()
+    };
+    #[cfg(not(unix))]
+    let inode = 0;
+    (inode, mtime_ns)
 }
 
 /// Creates `dst` pointing at `src` (the ticket's `enlazar`): a symlink on
@@ -121,6 +204,117 @@ fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Cargo profile the installed skill builds with (`[profile.skill]`):
+/// `target/skill` is what a trim must keep.
+pub const SKILL_PROFILE: &str = "skill";
+
+/// Free GB on the volume of `ruta`; infinite when it cannot be read
+/// (fail-open: an unreadable disk never blocks or alarms). Reads through
+/// [`crate::proceso::filesystem_free_bytes`], the single `statvfs` owner.
+#[must_use]
+pub fn free_gb(ruta: &Path) -> f64 {
+    crate::proceso::filesystem_free_bytes(ruta)
+        .map_or(f64::INFINITY, |bytes| bytes as f64 / 1_000_000_000.0)
+}
+
+/// The installed skill (`SCRUM_SKILL` or
+/// `~/.agents/skills/scrum-kanban-agents`): the single owner of this path,
+/// so the launcher, the gate and the disk relief name the same dir.
+#[must_use]
+pub fn skill_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("SCRUM_SKILL") {
+        if !dir.trim().is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
+    crate::entorno::casa()
+        .unwrap_or_default()
+        .join(".agents/skills/scrum-kanban-agents")
+}
+
+/// Name of the directory, beside each repository, that holds its managed
+/// worktrees: the single owner of the `.scrum-worktrees` spelling.
+pub const WORKTREES: &str = ".scrum-worktrees";
+
+/// `<parent>/.scrum-worktrees/<repo>`: where the managed worktrees of
+/// `project` (dev requests, lines, warm gate slots) live.
+#[must_use]
+pub fn worktrees_root(project: &Path) -> PathBuf {
+    let nombre = project.file_name().unwrap_or_default();
+    project
+        .parent()
+        .unwrap_or(project)
+        .join(WORKTREES)
+        .join(nombre)
+}
+
+/// Bytes under `dir`, without following symlinks.
+fn target_bytes(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(top) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&top) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            } else if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+/// Trims a cargo `target/` dir to what profile `keep` needs
+/// (MAQUINA-DESPIERTA-DISCO): every sibling profile dir goes whole, the
+/// `keep` dir and the top-level marker files stay. Only direct children of
+/// `target` are judged, never symlinks, never anything outside. Returns
+/// freed bytes, best-effort.
+#[must_use]
+pub fn trim_target_profile(target: &Path, keep: &str) -> u64 {
+    let Ok(entries) = std::fs::read_dir(target) else {
+        return 0;
+    };
+    let mut freed = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        if path.file_name().and_then(|n| n.to_str()) == Some(keep) {
+            continue;
+        }
+        // Never leave the target: the child must resolve inside it, so a
+        // swapped symlink cannot smuggle a target in.
+        let canon_target = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+        let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if canon.parent() != Some(canon_target.as_path()) {
+            continue;
+        }
+        freed = freed.saturating_add({
+            let before = target_bytes(&canon);
+            let _ = std::fs::remove_dir_all(&canon);
+            let after = if canon.exists() {
+                target_bytes(&canon)
+            } else {
+                0
+            };
+            before.saturating_sub(after)
+        });
+    }
+    freed
+}
+
 /// Marks `path` executable (`0o755` on Unix; a no-op where the bit does
 /// not exist). Returns `Ok` on Windows so callers stay branch-free.
 pub fn make_executable(path: &Path) -> io::Result<()> {
@@ -136,6 +330,28 @@ pub fn make_executable(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Windows priority class of a spawned dev child: one step below normal,
+/// so dev trees yield to gates and interactive work like niceness 10 does
+/// on Unix (DEV-RECURSOS-ACOTADOS).
+#[cfg(windows)]
+pub const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+
+/// Windows own-group flag for a spawned dev child: the
+/// `CREATE_NEW_PROCESS_GROUP` twin of Unix `process_group(0)`, so a group
+/// kill of the launcher never reaches the dev.
+#[cfg(windows)]
+pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+/// Bakes low priority and the own process group into a spawn on Windows
+/// (DEV-RECURSOS-ACOTADOS): raw `os::windows` surface lives in this module
+/// (WIN-ARCHIVOS), so the dev-limits platform layer calls here instead of
+/// naming the OS itself.
+#[cfg(windows)]
+pub fn apply_dev_spawn_flags(cmd: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt as _;
+    cmd.creation_flags(BELOW_NORMAL_PRIORITY_CLASS | CREATE_NEW_PROCESS_GROUP);
+}
+
 /// True when `path` is runnable: executable bit on Unix, plain existence
 /// elsewhere (no bit to read).
 #[must_use]
@@ -149,6 +365,112 @@ pub fn is_executable(path: &Path) -> bool {
     {
         path.is_file()
     }
+}
+
+/// Portable home directory, owned by [`crate::entorno::casa`]:
+/// `HOME`, then `USERPROFILE`, then `HOMEDRIVE`/`HOMEPATH` (the Windows
+/// spellings of the same place). Thin alias so scan callers keep their
+/// `fs::` path without reading the environment directly (the
+/// `primitivas_unicas` lock only allows raw `HOME` reads in `entorno`).
+/// No `cfg`: every platform resolves the same way.
+#[must_use]
+pub fn home_dir() -> Option<PathBuf> {
+    crate::entorno::casa()
+}
+
+/// Separators as one spelling: backslashes become slashes, so `C:\Users`
+/// and `C:/Users` compare equal without naming the OS.
+#[must_use]
+pub fn slash_path(text: &str) -> String {
+    text.replace('\\', "/")
+}
+
+/// True for filesystem roots in either spelling: `/`, `\`, and drive
+/// roots like `C:`, `C:\`, `C:/` (drive letter case-insensitive).
+#[must_use]
+pub fn is_filesystem_root(text: &str) -> bool {
+    let path = slash_path(text);
+    if path == "/" {
+        return true;
+    }
+    let bytes = path.as_bytes();
+    if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return true;
+    }
+    bytes.len() == 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/'
+}
+
+/// Tail after a leading home reference (`~`, `~/x`, `$HOME`, `${HOME}`,
+/// `%USERPROFILE%`, with either separator after it): `Some("")` for the
+/// bare root, `None` when the text names no home root (`~other` is another
+/// user's home and stays unresolved). Single quotes stop the `$` forms;
+/// any quoting or escape stops `~` (quotes stop tilde expansion in every
+/// shell); only an escape stops the `%` form (as in `cmd.exe`).
+fn home_tail(text: &str, single_quoted: bool, quoted: bool, escaped: bool) -> Option<&str> {
+    if escaped {
+        return None;
+    }
+    if !quoted {
+        if let Some(tail) = text.strip_prefix('~') {
+            return check_tail(tail);
+        }
+    }
+    if !single_quoted {
+        if let Some(tail) = text
+            .strip_prefix("${HOME}")
+            .or_else(|| text.strip_prefix("$HOME"))
+        {
+            return check_tail(tail);
+        }
+    }
+    let rest = text.strip_prefix('%')?;
+    let end = rest.find('%')?;
+    let (name, tail) = rest.split_at(end);
+    if !name.eq_ignore_ascii_case("USERPROFILE") {
+        return None;
+    }
+    check_tail(&tail[1..])
+}
+
+/// A home-reference tail is empty (the root itself) or starts with a
+/// separator in either spelling; anything else (`~other`, `$HOMEx`) names
+/// something else entirely.
+fn check_tail(tail: &str) -> Option<&str> {
+    if tail.is_empty() || tail.starts_with('/') || tail.starts_with('\\') {
+        Some(tail)
+    } else {
+        None
+    }
+}
+
+/// True when `text` spells a home root without needing its value (`~`,
+/// `$HOME`, `${HOME}`, `%USERPROFILE%`, bare or with a trailing path).
+/// The hook blocks on the spelling alone when the home value is unknown.
+#[must_use]
+pub fn is_home_spelling(text: &str, single_quoted: bool, quoted: bool, escaped: bool) -> bool {
+    home_tail(text, single_quoted, quoted, escaped).is_some()
+}
+
+/// Expands a leading home reference against `home`, returning the joined
+/// path with slashes (`None` when the text names no home root or `home`
+/// is empty: the caller then falls back to [`is_home_spelling`]).
+#[must_use]
+pub fn expand_home_ref(
+    text: &str,
+    home: &str,
+    single_quoted: bool,
+    quoted: bool,
+    escaped: bool,
+) -> Option<String> {
+    let tail = home_tail(text, single_quoted, quoted, escaped)?;
+    let home = slash_path(home.trim_end_matches(['/', '\\']));
+    if home.is_empty() {
+        return None;
+    }
+    if tail.is_empty() {
+        return Some(home);
+    }
+    Some(format!("{home}{}", slash_path(tail)))
 }
 
 /// Outcome of [`clone_dir_cow`]: cloned, or left alone with the reason.
@@ -235,63 +557,40 @@ fn macos_clone(src: &Path, dst: &Path) -> io::Result<CowClone> {
     Ok(CowClone::Cloned)
 }
 
-/// True when a `cp -c` probe beside `dst` shares blocks: an 8 MiB probe
-/// file cloned, the free space must barely move (under half the probe).
-/// The check retries twice: a concurrent writer over 4 MiB between the
-/// two `df` samples reads as unavailable, so a single sample is flaky on
-/// a busy machine. Persistent failure reads as unavailable (fail-open,
-/// the safe direction); the probe files are removed either way.
+/// True when the filesystem holding `dst` clones: `clonefile(2)` of a
+/// one-byte probe beside `dst` succeeds. The kernel answers the capability
+/// itself (`ENOTSUP`/`EXDEV` without it), so concurrent writers cannot
+/// skew it. The old probe compared `df` free space around an 8 MiB clone
+/// and read as unavailable on a busy machine (2026-12-16: a merge gate
+/// red in `seed_target::pruning_still_frees_the_cloned_build_dir` while
+/// six sibling clones on the same volume succeeded). Any failure reads as
+/// unavailable (fail-open, the safe direction); the probe files are
+/// removed either way.
 #[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
 fn cow_available(dst: &Path) -> io::Result<bool> {
-    for _ in 0..3 {
-        if probe_once(dst)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// One clone probe beside `dst`: write 8 MiB, clone it, compare free
-/// space before and after the clone.
-#[cfg(target_os = "macos")]
-fn probe_once(dst: &Path) -> io::Result<bool> {
+    use std::ffi::CString;
     let dir = dst.parent().unwrap_or(dst);
     let tag = format!(".relay-cow-probe-{}", std::process::id());
     let probe = dir.join(&tag);
     let probe_copy = dir.join(format!("{tag}-copy"));
-    std::fs::write(&probe, vec![0u8; 8 << 20])?;
-    let before = free_kib(dir);
-    let copied = std::process::Command::new("cp")
-        .arg("-c")
-        .arg(&probe)
-        .arg(&probe_copy)
-        .status()?
-        .success();
-    let after = free_kib(dir);
+    let _ = std::fs::remove_file(&probe_copy);
+    std::fs::write(&probe, [0u8])?;
+    let rutas = (
+        CString::new(probe.as_os_str().as_encoded_bytes()),
+        CString::new(probe_copy.as_os_str().as_encoded_bytes()),
+    );
+    let clona = match rutas {
+        // SAFETY: both pointers are live NUL-terminated paths for the
+        // duration of the call; `clonefile` only reads them.
+        (Ok(origen), Ok(destino)) => unsafe {
+            libc::clonefile(origen.as_ptr(), destino.as_ptr(), 0) == 0
+        },
+        _ => false,
+    };
     let _ = std::fs::remove_file(&probe);
     let _ = std::fs::remove_file(&probe_copy);
-    Ok(copied && before.saturating_sub(after) < 4096)
-}
-
-/// Free KiB on the filesystem holding `dir` (`df -k`); unknown when the
-/// probe cannot run (the caller then treats the seed as unavailable).
-#[cfg(target_os = "macos")]
-fn free_kib(dir: &Path) -> u64 {
-    std::process::Command::new("df")
-        .arg("-k")
-        .arg(dir)
-        .output()
-        .ok()
-        .and_then(|out| {
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .last()?
-                .split_whitespace()
-                .nth(3)?
-                .parse::<u64>()
-                .ok()
-        })
-        .unwrap_or(0)
+    Ok(clona)
 }
 
 /// Linux half of [`clone_dir_cow`]: `--reflink=always` fails closed
@@ -361,6 +660,35 @@ mod pruebas {
         let err = clone_dir_cow(&d.join("src.txt"), &d.join("dst")).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The capability answer ignores concurrent writers: a writer filling
+    /// the same volume beside the probe never turns it into «unavailable»
+    /// (the old free-space probe did, 2026-12-16).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cow_probe_holds_under_a_concurrent_writer() {
+        let d = std::env::temp_dir().join(format!("relay-cow-busy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let alto = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let escritor = {
+            let (d, alto) = (d.clone(), std::sync::Arc::clone(&alto));
+            std::thread::spawn(move || {
+                let bloque = vec![7u8; 16 << 20];
+                while !alto.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = std::fs::write(d.join("ruido"), &bloque);
+                    let _ = std::fs::remove_file(d.join("ruido"));
+                }
+            })
+        };
+        let respuestas: Vec<bool> = (0..8)
+            .map(|_| cow_available(&d.join("dst")).unwrap())
+            .collect();
+        alto.store(true, std::sync::atomic::Ordering::Relaxed);
+        escritor.join().unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(respuestas.iter().all(|r| *r), "{respuestas:?}");
     }
 
     #[cfg(target_os = "macos")]
@@ -438,5 +766,46 @@ mod pruebas {
         assert!(matches!(outcome, CowClone::Unsupported(_)));
         assert!(!d.join("dst").exists(), "unsupported leaves no seed behind");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn trim_keeps_the_profile_and_skips_symlinks() {
+        let base = tempfile::tempdir().unwrap();
+        let target = base.path().join("target");
+        for perfil in ["skill", "debug"] {
+            let dir = target.join(perfil);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("blob.rlib"), vec![9u8; 512]).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/tmp", target.join("enlace")).unwrap();
+        }
+        let freed = trim_target_profile(&target, SKILL_PROFILE);
+        assert!(freed > 0, "the foreign profile frees bytes");
+        assert!(target.join("skill").is_dir(), "the skill profile stays");
+        assert!(!target.join("debug").exists(), "foreign profiles go");
+        #[cfg(unix)]
+        {
+            assert!(target.join("enlace").is_symlink(), "links are never judged");
+        }
+    }
+}
+
+#[cfg(test)]
+mod stamp_tests {
+    #[test]
+    fn file_stamp_changes_with_the_mtime() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let ruta = dir.path().join("f");
+        std::fs::write(&ruta, "a")?;
+        let antes = super::file_stamp(&std::fs::metadata(&ruta)?);
+        let f = std::fs::File::options().write(true).open(&ruta)?;
+        f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000))?;
+        let despues = super::file_stamp(&std::fs::metadata(&ruta)?);
+        assert_eq!(despues.1, 1_000_000_000_000);
+        assert_ne!(antes.1, despues.1);
+        assert_eq!(antes.0, despues.0, "same file, same inode");
+        Ok(())
     }
 }

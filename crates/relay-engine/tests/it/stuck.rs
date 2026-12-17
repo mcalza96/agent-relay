@@ -62,6 +62,7 @@ impl Efectos for Effects {
 struct Fake {
     alive: bool,
     work: bool,
+    actividad: bool,
 }
 
 impl Mundo for Fake {
@@ -73,6 +74,9 @@ impl Mundo for Fake {
     }
     fn trabajo_en_disco(&self, _entry: &Value, _receipt: &Value) -> bool {
         self.work
+    }
+    fn recent_activity(&self, _entry: &Value, _receipt: &Value) -> bool {
+        self.actividad
     }
     fn tope_detenido_s(&self, _project: &str) -> f64 {
         1800.0
@@ -256,6 +260,7 @@ fn old_queued_receipt_with_a_live_queue_file_keeps_its_receipt() {
             queue_held: true,
             gate_live: false,
             gate_verdict: None,
+            recent_activity: false,
             started: Some(NOW - age),
             now: NOW,
         };
@@ -400,6 +405,7 @@ fn old_en_gate_receipt_with_a_green_verdict_and_no_live_row_keeps_its_receipt() 
         queue_held: false,
         gate_live: false,
         gate_verdict: verdict,
+        recent_activity: false,
         started: Some(NOW - age),
         now: NOW,
     };
@@ -588,6 +594,7 @@ fn live_dev_fresh_receipt_or_live_gate_keep_theirs() {
         Fake {
             alive: true,
             work: false,
+            actividad: false,
         },
         one("r1", receipt("r1", "lanzado", age)),
         vec![("r1".into(), entry("r1", "T-9", json!({})))],
@@ -616,6 +623,7 @@ fn live_dev_fresh_receipt_or_live_gate_keep_theirs() {
         queue_held: false,
         gate_live: true,
         gate_verdict: None,
+        recent_activity: false,
         started: Some(NOW - age),
         now: NOW,
     };
@@ -834,6 +842,7 @@ fn dead_dev_with_work_on_disk_keeps_its_receipt_and_notifies_once() {
     let world = Fake {
         alive: false,
         work: true,
+        actividad: false,
     };
     let (_, effects) = run(
         world,
@@ -874,6 +883,7 @@ fn dead_dev_with_work_on_disk_keeps_its_receipt_and_notifies_once() {
         Fake {
             alive: false,
             work: true,
+            actividad: false,
         },
         one("r1", Value::Null),
         entries,
@@ -893,6 +903,7 @@ fn live_dev_never_loses_its_receipt_however_old() {
         Fake {
             alive: true,
             work: false,
+            actividad: false,
         },
         one("r1", receipt("r1", "lanzado", age)),
         vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))],
@@ -968,8 +979,9 @@ fn aborted_lanzado_sin_entrega_lands_caido_by_event() {
 
 /// GATE-RANURA-UNICA: a dev that queued its delivery and then ended is not
 /// a dead dev. While its gate row lives, or after a green verdict, the
-/// `lanzado` receipt stays; a red verdict or no gate at all still lets it
-/// fall to `Caido` past the short grace.
+/// `lanzado` receipt stays. A red verdict keeps it too: the dev delivered
+/// and the rework is the PM's (ROJO-NO-ES-CAIDO). Only no gate at all lets
+/// it fall to `Caido` past the short grace.
 #[test]
 fn dead_lanzado_with_a_queued_or_green_gate_keeps_its_receipt() {
     let age = stuck::DEAD_DEV_GRACE_S + 60.0;
@@ -981,6 +993,7 @@ fn dead_lanzado_with_a_queued_or_green_gate_keeps_its_receipt() {
         queue_held: false,
         gate_live,
         gate_verdict: verdict,
+        recent_activity: false,
         started: Some(NOW - age),
         now: NOW,
     };
@@ -989,6 +1002,54 @@ fn dead_lanzado_with_a_queued_or_green_gate_keeps_its_receipt() {
         stuck::decide(&input(false, Some(stuck::GateVerdict::Green)), &old),
         None
     );
-    assert!(stuck::decide(&input(false, Some(stuck::GateVerdict::Red)), &old).is_some());
+    assert_eq!(
+        stuck::decide(&input(false, Some(stuck::GateVerdict::Red)), &old),
+        None,
+        "a red delivery awaits rework, it is not a dead dev"
+    );
     assert!(stuck::decide(&input(false, None), &old).is_some());
+}
+
+/// VIGIA-SIN-FALSO-CAIDO: a `lanzado` with a dead session but recent signs
+/// of life (a commit minutes ago, a live `entregar`, worktree activity)
+/// never goes Caido — the harness session record is stale, not the dev.
+#[test]
+fn a_lanzado_with_recent_signs_of_life_never_goes_caido() {
+    let age = stuck::DEAD_DEV_GRACE_S + 60.0;
+    let old = receipt("r1", "lanzado", age);
+    let input = |actividad| stuck::Input {
+        state: "lanzado",
+        session_alive: false,
+        work_on_disk: false,
+        queue_held: false,
+        gate_live: false,
+        gate_verdict: None,
+        recent_activity: actividad,
+        started: Some(NOW - age),
+        now: NOW,
+    };
+    assert_eq!(stuck::decide(&input(true), &old), None);
+    assert!(stuck::decide(&input(false), &old).is_some());
+}
+
+/// VIGIA-SIN-FALSO-CAIDO, rule level: the sweep probes the signs of life
+/// only when it would otherwise take a dead dev, and a dev showing them
+/// keeps its receipt with no notice.
+#[test]
+fn a_dead_lanzado_with_recent_signs_of_life_keeps_its_receipt() {
+    let age = stuck::DEAD_DEV_GRACE_S + 60.0; // 11 min
+    let entries = vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))];
+    let (_, effects) = run(
+        Fake {
+            actividad: true,
+            ..Default::default()
+        },
+        one("r1", receipt("r1", "lanzado", age)),
+        entries,
+        NOW,
+        Effects::default(),
+    );
+    assert_eq!(effects.receipts["r1"]["status"], "lanzado");
+    assert!(effects.notices.is_empty());
+    assert!(!stuck::already_swept(&effects.receipts["r1"]));
 }

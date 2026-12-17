@@ -5,6 +5,7 @@ pub mod arrancar;
 pub mod cli_harness;
 pub mod despertar_opencode;
 pub mod detalle;
+pub mod fabrica;
 pub mod ficticio;
 pub mod fuente_tokens;
 pub mod harness_opencode;
@@ -16,7 +17,6 @@ pub mod sesiones;
 pub mod sesiones_decision;
 pub mod testkit;
 pub mod tienda;
-pub mod totales_disco;
 pub mod trait_harness;
 
 pub use trait_harness::Harness;

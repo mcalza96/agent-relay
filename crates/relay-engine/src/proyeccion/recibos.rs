@@ -9,22 +9,8 @@ use crate::cola_lanzar::EntradaCola;
 
 use super::tickets::es_sin_entrega;
 
-/// Raw queue entries come from `relay_log::queue_at` (FUENTE-UNICA-S2
-/// item 4c deleted the `leer_cola` wrapper here): table queue rows
-/// unioned with the live files by id, inside `relay-log`.
-/// Launch records come from [`relay_log::lanzamientos_todos`] (FUENTE-UNICA-S6):
-/// the table row overlaid on the frozen log line per id, so a writer-created
-/// base missing the legacy rows still sees the file's launch fields.
-pub fn leer_registro(root: &Path) -> Vec<serde_json::Value> {
-    relay_log::lanzamientos_todos(
-        relay_log::connect_if_present(&relay_log::ruta_db(root)).as_ref(),
-        root,
-    )
-}
-
 // RUST-66 (3a/2): the receipt walk lives in relay-request::recibos so the
 // request layer (lines, close) reads receipts without the engine.
-pub use relay_request::recibos::leer_recibos;
 
 pub(crate) fn recibos_por_ticket(
     recibos: &BTreeMap<String, serde_json::Value>,
@@ -279,9 +265,9 @@ pub fn vivos_por_linea(
     root: &Path,
     resueltos: Option<&BTreeMap<String, String>>,
 ) -> BTreeMap<String, Vec<serde_json::Value>> {
-    let recibos = leer_recibos(root);
+    let recibos = relay_log::receipts_at(root);
     let cola = relay_log::queue_at(root);
-    let registros = leer_registro(root);
+    let registros = relay_log::launches_at(root);
     let estados = estados_cola(root, &cola, &registros, &recibos, resueltos);
     pedidos_vivos(&registros, &estados)
 }

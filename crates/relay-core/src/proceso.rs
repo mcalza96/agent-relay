@@ -6,19 +6,24 @@
 //! alive past the grace period. `descartar --detener`, the watcher's cut and
 //! `lanzar::terminar` share this one function.
 //!
-//! Portable contract, one owner: on unix this file uses `nix` (signals) and
-//! `ps`; on Windows it uses Job Objects (a kill-on-close job holds every
+//! Portable contract, one owner: on unix this file uses `nix` (signals)
+//! and a `sysinfo` snapshot ([`listar`]); on Windows it uses Job Objects (a kill-on-close job holds every
 //! detached child, so orphans die with the launcher) plus a ToolHelp ppid
 //! walk for trees started elsewhere. No caller knows which OS it runs on.
+//! Raw `unsafe` lives only behind `#[allow]` here (the Windows calls) and in
+//! `fs.rs` (the unix `statvfs` read): no second process module may grow
+//! elsewhere (see `primitivas_unicas`).
 
 #![deny(unsafe_code)]
-// The only `unsafe` in the workspace lives in the `windows` module below
+// The only `unsafe` in this module lives in the `windows` submodule below
 // (raw OS calls have no safe wrapper, explicitly allowed there); unix has
 // no `unsafe` at all, and no second process module may grow elsewhere
-// (see `primitivas_unicas`).
+// (see `primitivas_unicas`). `fs.rs` holds the workspace's other scoped
+// `unsafe` (the unix `statvfs` read).
 
+use std::collections::HashMap;
 #[cfg(unix)]
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -59,8 +64,9 @@ mod windows {
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, OpenProcess, TerminateProcess, CREATE_NEW_PROCESS_GROUP,
-        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+        GetCurrentProcess, GetCurrentProcessId, GetExitCodeProcess, GetProcessTimes, OpenProcess,
+        TerminateProcess, CREATE_NEW_PROCESS_GROUP, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_TERMINATE,
     };
 
     /// Still running. A just-exited pid whose handle is gone reads as dead;
@@ -133,6 +139,79 @@ mod windows {
             .collect()
     }
 
+    /// Parent pid of this process from a ToolHelp snapshot (the ppid walk the
+    /// unix twin reads from the OS). Falls back to its own pid when the
+    /// snapshot is unreadable, like the callers did before.
+    pub(super) fn padre_propio() -> u32 {
+        let propio = unsafe { GetCurrentProcessId() };
+        let mut padre = propio;
+        unsafe {
+            let foto = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if foto == INVALID_HANDLE_VALUE {
+                return propio;
+            }
+            let mut entrada: PROCESSENTRY32W = std::mem::zeroed();
+            entrada.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut ok = Process32FirstW(foto, &mut entrada);
+            while ok != 0 {
+                if entrada.th32ProcessID == propio {
+                    padre = entrada.th32ParentProcessID;
+                    break;
+                }
+                ok = Process32NextW(foto, &mut entrada);
+            }
+            CloseHandle(foto);
+        }
+        padre
+    }
+
+    /// CPU time (user + system, ms) and peak working set (MB) of this
+    /// process. Times come from `GetProcessTimes`, memory from
+    /// `GetProcessMemoryInfo`; zeros when unreadable.
+    pub(super) fn uso_propio() -> super::Uso {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::ProcessStatus::{
+            GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        let ms = |t: FILETIME| {
+            (u64::from(t.dwLowDateTime) | (u64::from(t.dwHighDateTime) << 32)) as f64 / 10_000.0
+        };
+        unsafe {
+            let proceso = GetCurrentProcess();
+            let mut creacion: FILETIME = std::mem::zeroed();
+            let mut salida: FILETIME = std::mem::zeroed();
+            let mut nucleo: FILETIME = std::mem::zeroed();
+            let mut usuario: FILETIME = std::mem::zeroed();
+            if GetProcessTimes(
+                proceso,
+                &mut creacion,
+                &mut salida,
+                &mut nucleo,
+                &mut usuario,
+            ) == 0
+            {
+                return super::Uso {
+                    cpu_ms: 0.0,
+                    rss_mb: None,
+                };
+            }
+            let mut memoria: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+            let rss = if GetProcessMemoryInfo(
+                proceso,
+                &mut memoria,
+                std::mem::size_of_val(&memoria) as u32,
+            ) != 0
+            {
+                Some(memoria.PeakWorkingSetSize as f64 / 1024.0 / 1024.0)
+            } else {
+                None
+            };
+            super::Uso {
+                cpu_ms: ms(usuario) + ms(nucleo),
+                rss_mb: rss,
+            }
+        }
+    }
     /// Soft end of one process: a console break to its group. Only reaches
     /// processes the launcher detached itself (see [`super::detach`], which
     /// makes the group id equal the child pid); anything else ignores it
@@ -150,18 +229,25 @@ mod windows {
 
     /// Hard end of one process. Never fails, never blocks.
     pub(super) fn terminar(pid: i32) {
+        let _ = terminar_seguro(pid);
+    }
+
+    /// Hard end of one process, reporting whether the kill was delivered.
+    pub(super) fn terminar_seguro(pid: i32) -> bool {
         if pid <= 0 {
-            return;
+            return false;
         }
-        if let Ok(pid) = u32::try_from(pid) {
-            unsafe {
-                let proceso = OpenProcess(PROCESS_TERMINATE, 0, pid);
-                if proceso.is_null() {
-                    return;
-                }
-                TerminateProcess(proceso, 1);
-                CloseHandle(proceso);
+        let Ok(pid) = u32::try_from(pid) else {
+            return false;
+        };
+        unsafe {
+            let proceso = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if proceso.is_null() {
+                return false;
             }
+            let entregado = TerminateProcess(proceso, 1) != 0;
+            CloseHandle(proceso);
+            entregado
         }
     }
 
@@ -334,31 +420,45 @@ pub fn descendientes(raiz: i32) -> Vec<i32> {
     }
 }
 
-/// The unix walk, from the `ps` process table.
+/// One cheap snapshot: `(pid, ppid, zombie)` per process, from `sysinfo`
+/// with no per-process extras (the tree poll reads this every round, so it
+/// must stay cheaper than a full [`listar`]). Best-effort: an unreadable
+/// table reads as empty.
+#[cfg(unix)]
+fn tabla_unix() -> Vec<(i32, i32, bool)> {
+    use sysinfo::{ProcessRefreshKind, RefreshKind, System};
+    let sistema =
+        System::new_with_specifics(RefreshKind::new().with_processes(ProcessRefreshKind::new()));
+    sistema
+        .processes()
+        .values()
+        .filter_map(|p| {
+            let pid = i32::try_from(p.pid().as_u32()).ok()?;
+            let ppid = p
+                .parent()
+                .and_then(|ppid| i32::try_from(ppid.as_u32()).ok())
+                .unwrap_or(0);
+            let zombi = p.status() == sysinfo::ProcessStatus::Zombie;
+            Some((pid, ppid, zombi))
+        })
+        .collect()
+}
+
+/// The unix walk, from the snapshot process table.
 #[cfg(unix)]
 fn descendientes_unix(raiz: i32) -> Vec<i32> {
     if raiz <= 0 {
         return Vec::new();
     }
-    let salida = std::process::Command::new("ps")
-        .args(["-A", "-o", "pid=", "-o", "ppid="])
-        .output();
-    let Ok(salida) = salida else {
-        return Vec::new();
-    };
-    if !salida.status.success() {
-        return Vec::new();
-    }
+    arbol_de(raiz, &tabla_unix())
+}
+
+/// Descendants of `raiz` in one snapshot (ppid walk; `raiz` excluded).
+#[cfg(unix)]
+fn arbol_de(raiz: i32, tabla: &[(i32, i32, bool)]) -> Vec<i32> {
     let mut hijos: HashMap<i32, Vec<i32>> = HashMap::new();
-    for linea in String::from_utf8_lossy(&salida.stdout).lines() {
-        let mut partes = linea.split_whitespace();
-        let (Some(pid), Some(ppid)) = (partes.next(), partes.next()) else {
-            continue;
-        };
-        let (Ok(pid), Ok(ppid)) = (pid.parse::<i32>(), ppid.parse::<i32>()) else {
-            continue;
-        };
-        hijos.entry(ppid).or_default().push(pid);
+    for (pid, ppid, _) in tabla {
+        hijos.entry(*ppid).or_default().push(*pid);
     }
     let mut vistos: HashSet<i32> = HashSet::from([raiz]);
     let mut cola = vec![raiz];
@@ -376,6 +476,40 @@ fn descendientes_unix(raiz: i32) -> Vec<i32> {
     arbol
 }
 
+/// Members of the tree (descendants plus the root) still running. A zombie
+/// is dead: it has exited and only waits for its parent to reap it. When
+/// the root is the caller's own unreaped child, `kill(pid, 0)` still
+/// succeeds on it, so [`viva`] alone kept the loop waiting the whole grace
+/// and then [`LIMITE_KILL`] on a tree that was already gone (SUITE-MITAD).
+/// `conocidos` keeps every pid ever seen in the tree: once the root exits,
+/// its orphans are reparented and the ppid walk no longer finds them.
+#[cfg(unix)]
+fn vivos_del_arbol(raiz: i32, conocidos: &mut Vec<i32>) -> Vec<i32> {
+    let tabla = tabla_unix();
+    for pid in arbol_de(raiz, &tabla) {
+        if !conocidos.contains(&pid) {
+            conocidos.push(pid);
+        }
+    }
+    let zombi: HashSet<i32> = tabla.iter().filter(|f| f.2).map(|f| f.0).collect();
+    conocidos
+        .iter()
+        .copied()
+        .filter(|pid| !zombi.contains(pid) && viva(*pid))
+        .collect()
+}
+
+/// Members of the tree still running, on Windows (no zombies there).
+#[cfg(windows)]
+fn vivos_del_arbol(raiz: i32, conocidos: &mut Vec<i32>) -> Vec<i32> {
+    for pid in descendientes(raiz) {
+        if !conocidos.contains(&pid) {
+            conocidos.push(pid);
+        }
+    }
+    conocidos.iter().copied().filter(|pid| viva(*pid)).collect()
+}
+
 /// Ends the whole tree: a soft signal to every descendant and the root,
 /// then the hard kill to whoever is still alive past [`GRACIA`]. A fresh
 /// scan each round covers children spawned after the first signal. Never
@@ -386,20 +520,16 @@ pub fn terminar_arbol(raiz: i32) {
     if raiz <= 0 {
         return;
     }
-    for pid in descendientes(raiz) {
-        suave(pid);
+    let mut conocidos = descendientes(raiz);
+    for pid in &conocidos {
+        suave(*pid);
     }
     suave(raiz);
+    conocidos.push(raiz);
     let termino = Instant::now() + GRACIA;
     loop {
         std::thread::sleep(PASO);
-        let mut vivos: Vec<i32> = descendientes(raiz)
-            .into_iter()
-            .filter(|pid| viva(*pid))
-            .collect();
-        if viva(raiz) {
-            vivos.push(raiz);
-        }
+        let vivos = vivos_del_arbol(raiz, &mut conocidos);
         if vivos.is_empty() {
             return;
         }
@@ -410,7 +540,7 @@ pub fn terminar_arbol(raiz: i32) {
             let fin = Instant::now() + LIMITE_KILL;
             loop {
                 std::thread::sleep(PASO);
-                if vivos.iter().all(|pid| !viva(*pid)) {
+                if vivos_del_arbol(raiz, &mut conocidos).is_empty() {
                     return;
                 }
                 if Instant::now() >= fin {
@@ -512,6 +642,408 @@ pub fn soltar(cmd: &mut Command) -> io::Result<u32> {
     Ok(pid)
 }
 
+/// Parent pid of this process: the `ppid` the cost rows record.
+///
+/// Unix reads it from the OS; Windows walks the ToolHelp table for its own
+/// entry, falling back to its own pid when the snapshot is unreadable (the
+/// same shape the callers used before).
+#[must_use]
+pub fn padre() -> u32 {
+    #[cfg(unix)]
+    {
+        std::os::unix::process::parent_id()
+    }
+    #[cfg(windows)]
+    {
+        windows::padre_propio()
+    }
+}
+
+/// CPU time plus peak memory of one wait scope: this process or the children
+/// it already reaped. Unix reads `getrusage`; Windows reads its own times
+/// and peak working set (reaped children have no accounting there: zeros).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Uso {
+    /// User plus system CPU time, in milliseconds.
+    pub cpu_ms: f64,
+    /// Peak resident set in MB; `None` when unreadable.
+    pub rss_mb: Option<f64>,
+}
+
+/// [`Uso`] of this process (`RUSAGE_SELF` on unix; times plus peak working
+/// set on Windows). Never fails: unreadable reads as zeros.
+#[must_use]
+pub fn uso_propio() -> Uso {
+    #[cfg(unix)]
+    {
+        uso_de(nix::sys::resource::UsageWho::RUSAGE_SELF)
+    }
+    #[cfg(windows)]
+    {
+        windows::uso_propio()
+    }
+}
+
+/// [`Uso`] of the reaped children (`RUSAGE_CHILDREN` on unix; zeros on
+/// Windows, where children have no accounting). Never fails.
+#[must_use]
+pub fn uso_hijos() -> Uso {
+    #[cfg(unix)]
+    {
+        uso_de(nix::sys::resource::UsageWho::RUSAGE_CHILDREN)
+    }
+    #[cfg(windows)]
+    {
+        Uso {
+            cpu_ms: 0.0,
+            rss_mb: None,
+        }
+    }
+}
+
+/// The unix wait-scope read behind [`uso_propio`] and [`uso_hijos`].
+#[cfg(unix)]
+fn uso_de(quien: nix::sys::resource::UsageWho) -> Uso {
+    let ms =
+        |tv: nix::sys::time::TimeVal| tv.tv_sec() as f64 * 1000.0 + tv.tv_usec() as f64 / 1000.0;
+    nix::sys::resource::getrusage(quien).map_or(
+        Uso {
+            cpu_ms: 0.0,
+            rss_mb: None,
+        },
+        |u| {
+            // `max_rss` is bytes on macOS, kilobytes elsewhere.
+            let mb = if cfg!(target_os = "macos") {
+                u.max_rss() as f64 / 1024.0 / 1024.0
+            } else {
+                u.max_rss() as f64 / 1024.0
+            };
+            Uso {
+                cpu_ms: ms(u.user_time()) + ms(u.system_time()),
+                rss_mb: Some(mb),
+            }
+        },
+    )
+}
+
+/// One process row of a [`listar`] snapshot. Fields the platform or the
+/// owning user does not expose read as empty/zero (a foreign process's cwd
+/// or environ on macOS, for instance): the row exists, that field does not.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProcesoInfo {
+    /// Process id.
+    pub pid: u32,
+    /// Parent process id; 0 when there is none or it is unreadable.
+    pub ppid: u32,
+    /// Executable name as the kernel reports it.
+    pub name: String,
+    /// Executable path; empty when unreadable.
+    pub exe: std::path::PathBuf,
+    /// Argument vector as the platform hands it over (argv[0] first).
+    pub cmdline: Vec<String>,
+    /// Working directory; empty when unreadable.
+    pub cwd: std::path::PathBuf,
+    /// Environment entries (`KEY=value`); empty when the platform or the
+    /// owning user does not expose them.
+    pub environ: Vec<String>,
+    /// CPU usage percent since the previous snapshot of this process;
+    /// 0 on the first snapshot or when the interval is too short to tell.
+    pub cpu_percent: f32,
+    /// Resident memory, in bytes.
+    pub rss_bytes: u64,
+    /// Start time, epoch seconds; 0 when unreadable.
+    pub start_time: u64,
+    /// Terminated but not yet reaped by its parent.
+    pub zombie: bool,
+}
+
+impl ProcesoInfo {
+    /// The argument vector as one command line (the shape every `ps`
+    /// command-column reader matched against). Falls back to the
+    /// executable name when the platform hands over no argv.
+    #[must_use]
+    pub fn command_line(&self) -> String {
+        if self.cmdline.is_empty() {
+            self.name.clone()
+        } else {
+            self.cmdline.join(" ")
+        }
+    }
+}
+
+/// Process-wide `sysinfo` handle behind [`listar`]: kept between calls so
+/// CPU percentages are computed against the previous snapshot (the panel
+/// reads it on a slow cadence and gets real numbers; a first call in a
+/// process reads 0).
+static SISTEMA: std::sync::Mutex<Option<sysinfo::System>> = std::sync::Mutex::new(None);
+
+/// Every process on the machine, one `sysinfo` snapshot (`listar`): pid,
+/// ppid, name, exe, argv, cwd, environ, CPU, RSS and start time per row.
+/// `None` when the table itself cannot be read (empty snapshot or this
+/// process missing from it): callers map that to their own fail-closed or
+/// proceed-without behaviour, the primitive only says whether the data
+/// exists. Fields a platform does not expose per process (another user's
+/// cwd/environ on macOS) read empty on their row, never as missing rows.
+#[must_use]
+pub fn listar() -> Option<Vec<ProcesoInfo>> {
+    use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
+    let fresco = |sistema: &mut System| {
+        sistema.refresh_processes_specifics(
+            ProcessRefreshKind::new()
+                .with_cpu()
+                .with_memory()
+                .with_cwd(UpdateKind::Always)
+                .with_environ(UpdateKind::Always)
+                .with_cmd(UpdateKind::Always)
+                .with_exe(UpdateKind::Always),
+        );
+    };
+    let mut guardia = SISTEMA.lock().ok()?;
+    let recien_creado = guardia.is_none();
+    let sistema = guardia.get_or_insert_with(|| {
+        System::new_with_specifics(
+            RefreshKind::new().with_processes(
+                ProcessRefreshKind::new()
+                    .with_cpu()
+                    .with_memory()
+                    .with_cwd(UpdateKind::Always)
+                    .with_environ(UpdateKind::Always)
+                    .with_cmd(UpdateKind::Always)
+                    .with_exe(UpdateKind::Always),
+            ),
+        )
+    });
+    if !recien_creado {
+        fresco(sistema);
+    }
+    let propio = std::process::id();
+    let procesos = sistema.processes();
+    if procesos.is_empty() || !procesos.values().any(|p| p.pid().as_u32() == propio) {
+        return None;
+    }
+    Some(
+        procesos
+            .values()
+            .map(|p| ProcesoInfo {
+                pid: p.pid().as_u32(),
+                ppid: p.parent().map_or(0, |pp| pp.as_u32()),
+                name: p.name().to_string(),
+                exe: p
+                    .exe()
+                    .map_or_else(std::path::PathBuf::new, std::path::Path::to_path_buf),
+                cmdline: p.cmd().to_vec(),
+                cwd: p
+                    .cwd()
+                    .map_or_else(std::path::PathBuf::new, std::path::Path::to_path_buf),
+                environ: p.environ().to_vec(),
+                cpu_percent: p.cpu_usage(),
+                rss_bytes: p.memory(),
+                start_time: p.start_time(),
+                zombie: p.status() == sysinfo::ProcessStatus::Zombie,
+            })
+            .collect(),
+    )
+}
+
+/// Ports in use by `pid`. `sysinfo` exposes no socket ownership on any
+/// platform, so this always answers `None` («no data»): the primitive says
+/// so instead of inventing an empty answer, and the caller proceeds
+/// without the datum (the way the old `ps` misses behaved). A platform
+/// that learns socket ownership can fill this in without caller changes.
+#[must_use]
+pub fn puertos_de(pid: i32) -> Option<Vec<u16>> {
+    let _ = pid;
+    None
+}
+
+/// Pids with a file open under `dir`. `sysinfo` exposes no open-file paths
+/// (only counts), so this always answers `None` («no data»): callers that
+/// guard a directory proceed on their remaining probes (cwd, environment)
+/// instead of treating the missing probe as a failure.
+#[must_use]
+pub fn pids_con_archivos_bajo(dir: &std::path::Path) -> Option<Vec<u32>> {
+    let _ = dir;
+    None
+}
+
+/// `pid` and its ancestors in one snapshot, nearest first: the chain a
+/// sweep must never signal. Stops above pid 1 (init/launchd is never an
+/// ancestor worth naming) and on a cycle (a corrupt or racing table).
+#[must_use]
+pub fn ancestros(tabla: &[ProcesoInfo], pid: u32) -> Vec<u32> {
+    let padres: HashMap<u32, u32> = tabla.iter().map(|p| (p.pid, p.ppid)).collect();
+    let mut cadena = vec![pid];
+    let mut actual = pid;
+    while let Some(&ppid) = padres.get(&actual) {
+        if ppid <= 1 || cadena.contains(&ppid) {
+            break;
+        }
+        cadena.push(ppid);
+        actual = ppid;
+    }
+    cadena
+}
+
+/// Hard signal to one process: SIGKILL on unix, `TerminateProcess` on
+/// Windows. Returns whether the kill was delivered.
+pub fn senal_dura(pid: i32) -> bool {
+    #[cfg(unix)]
+    {
+        pid > 0 && kill(Pid::from_raw(pid), Signal::SIGKILL).is_ok()
+    }
+    #[cfg(windows)]
+    {
+        windows::terminar_seguro(pid)
+    }
+}
+
+/// Niceness of `pid` (unix `getpriority`). `None` when the pid is gone or
+/// unreadable, and always on Windows, where priority classes are not
+/// niceness values. The primitive exists so no test or caller spawns an
+/// inspection binary just to read a priority back.
+#[must_use]
+#[allow(unsafe_code)]
+pub fn prioridad(pid: u32) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        // SAFETY: PRIO_PROCESS on a caller-supplied pid is a plain read;
+        // the -1 error sentinel is told from a real -1 by errno.
+        let valor = unsafe { libc::getpriority(libc::PRIO_PROCESS, pid) };
+        if valor == -1
+            && std::io::Error::last_os_error()
+                .raw_os_error()
+                .is_some_and(|e| e != 0)
+        {
+            return None;
+        }
+        Some(valor)
+    }
+    #[cfg(windows)]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Replaces the current image with `programa args` (unix `exec`): the motor
+/// re-runs its fresh binary in place. Only returns when the replacement
+/// failed (unix) or is unsupported (elsewhere): the caller logs and exits,
+/// and its supervisor starts the new binary.
+pub fn reemplazar(programa: &std::path::Path, args: &[&str]) -> std::io::Error {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Command::new(programa).args(args).exec()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (programa, args);
+        std::io::Error::new(std::io::ErrorKind::Unsupported, "sin exec fuera de unix")
+    }
+}
+
+/// The shell every `sh -c` caller runs through: the single owner of
+/// "where is `sh`". On unix it is always `/bin/sh`. On Windows, in order:
+/// `AGENT_RELAY_SH` (an explicit override, trusted as-is), the `sh.exe` of
+/// Git for Windows next to a `git.exe` on the PATH (`<git>/../bin/sh.exe`),
+/// then a `sh.exe` on the PATH itself. When nothing is found the error says
+/// how to install Git for Windows, whose Git Bash provides the shell.
+pub fn shell() -> Result<std::path::PathBuf, String> {
+    #[cfg(unix)]
+    {
+        Ok(std::path::PathBuf::from("/bin/sh"))
+    }
+    #[cfg(windows)]
+    {
+        shell_windows()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        Err("shell() is not supported on this platform: no sh location is known".to_string())
+    }
+}
+
+/// Windows half of [`shell`]: `AGENT_RELAY_SH`, then the `sh.exe` beside a
+/// PATH `git.exe` (`<root>/cmd/git.exe` -> `<root>/bin/sh.exe`), then a
+/// `sh.exe` on the PATH itself.
+#[cfg(windows)]
+fn shell_windows() -> Result<std::path::PathBuf, String> {
+    if let Ok(override_path) = std::env::var("AGENT_RELAY_SH") {
+        let override_path = override_path.trim();
+        if !override_path.is_empty() {
+            return Ok(std::path::PathBuf::from(override_path));
+        }
+    }
+    let dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    for dir in &dirs {
+        let git = dir.join("git.exe");
+        if git.is_file() {
+            if let Some(root) = git.parent().and_then(|cmd| cmd.parent()) {
+                let candidate = root.join("bin").join("sh.exe");
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
+    for dir in &dirs {
+        let candidate = dir.join("sh.exe");
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    Err(
+        "no shell found: relay runs its shell commands through `sh -c`, which Windows \
+         does not ship. Install Git for Windows from https://git-scm.com/download/win \
+         (its Git Bash provides sh.exe next to git.exe), or set AGENT_RELAY_SH to the \
+         full path of a sh.exe"
+            .to_string(),
+    )
+}
+
+/// Free bytes available to the caller on the volume of `path` (`statvfs`
+/// on unix; `None` elsewhere or when the volume cannot be read).
+/// Fail-open: callers map `None` to infinity, so an unreadable disk never
+/// blocks or alarms. The single owner of the `statvfs` syscall: `fs.rs`
+/// and the disk notice read through here, never `nix::` directly.
+#[must_use]
+pub fn filesystem_free_bytes(path: &std::path::Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        nix::sys::statvfs::statvfs(path).ok().map(|v| {
+            u64::try_from((v.blocks_available() as u128).saturating_mul(v.fragment_size() as u128))
+                .unwrap_or(u64::MAX)
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Non-blocking reap of own child `pid` (`waitpid` with `WNOHANG` on unix;
+/// a no-op elsewhere). Best-effort: every error is ignored (a pid that was
+/// never our child, or one already reaped, is not evidence). The single
+/// owner of `waitpid`, so the sleep hold never names `nix::` directly.
+pub fn reap_child(pid: i32) {
+    #[cfg(unix)]
+    {
+        if pid > 0 {
+            let _ = nix::sys::wait::waitpid(
+                nix::unistd::Pid::from_raw(pid),
+                Some(nix::sys::wait::WaitPidFlag::WNOHANG),
+            );
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -550,6 +1082,30 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_unix_shell_is_bin_sh() {
+        assert_eq!(
+            super::shell().expect("unix shell"),
+            std::path::PathBuf::from("/bin/sh")
+        );
+    }
+
+    /// Windows: the found shell runs `echo ok` (Git for Windows provides it
+    /// on the CI runners; without one this test fails naming the install).
+    #[test]
+    #[cfg(windows)]
+    fn the_windows_shell_runs_echo_ok() {
+        let shell = super::shell().expect("a shell (install Git for Windows if missing)");
+        let salida = Command::new(shell)
+            .args(["-c", "echo ok"])
+            .stdin(Stdio::null())
+            .output()
+            .expect("run echo ok through the shell");
+        assert!(salida.status.success(), "echo ok failed: {salida:?}");
+        assert_eq!(String::from_utf8_lossy(&salida.stdout).trim(), "ok");
     }
 
     #[test]
@@ -690,6 +1246,46 @@ mod tests {
         let vivo = i64::from(std::process::id());
         let fila = serde_json::json!({"dueno": 999_999_999, "drenador": vivo});
         assert_eq!(duenos(&fila), Duenos::Vivo);
+    }
+
+    #[test]
+    fn listar_trae_el_proceso_propio() {
+        let tabla = super::listar().expect("snapshot readable");
+        let propio = std::process::id();
+        let fila = tabla
+            .iter()
+            .find(|p| p.pid == propio)
+            .expect("own pid in the snapshot");
+        assert!(!fila.name.is_empty(), "own row carries a name: {fila:?}");
+        assert!(fila.start_time > 0, "own row carries a start time");
+        assert_eq!(super::puertos_de(i32::try_from(propio).unwrap()), None);
+        assert_eq!(
+            super::pids_con_archivos_bajo(std::path::Path::new("/")),
+            None
+        );
+    }
+
+    #[test]
+    fn ancestros_suben_hasta_la_raiz_y_cortan_ciclos() {
+        use super::{ancestros, ProcesoInfo};
+        let fila = |pid: u32, ppid: u32| ProcesoInfo {
+            pid,
+            ppid,
+            name: String::new(),
+            exe: std::path::PathBuf::new(),
+            cmdline: Vec::new(),
+            cwd: std::path::PathBuf::new(),
+            environ: Vec::new(),
+            cpu_percent: 0.0,
+            rss_bytes: 0,
+            start_time: 0,
+            zombie: false,
+        };
+        let tabla = vec![fila(10, 9), fila(9, 1), fila(3, 2)];
+        assert_eq!(ancestros(&tabla, 10), vec![10, 9]);
+        assert_eq!(ancestros(&tabla, 99), vec![99]);
+        let ciclo = vec![fila(2, 3), fila(3, 2)];
+        assert_eq!(ancestros(&ciclo, 2), vec![2, 3]);
     }
 
     #[test]

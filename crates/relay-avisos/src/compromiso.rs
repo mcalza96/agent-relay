@@ -16,7 +16,7 @@ use relay_log::compromiso::Encargo;
 use crate::ruteo::{es_sistema, etiqueta};
 
 /// Term before the reminder; the escalations come at two and four terms.
-pub const PLAZO_SECS: i64 = 30 * 60;
+pub use relay_log::compromiso::PLAZO_SECS;
 
 /// Pushes the dev rung sends before the dev's commitment closes and the
 /// PM's takes over (COMPROMISO C3).
@@ -116,7 +116,19 @@ pub fn asegurar_compromiso(
     base: &rusqlite::Connection,
     req: &EnsureRequest<'_>,
 ) -> Result<Asegurado, crate::Error> {
-    asegurar(base, req, None)
+    asegurar(base, req, None, PLAZO_SECS)
+}
+
+/// Like [`asegurar_compromiso`], with the effective term the row's `vence_ts`
+/// is computed from (the drain passes the configured one; producers that
+/// know no configuration use the default, and the drain re-times the row
+/// the first time it looks at it).
+pub fn asegurar_con_plazo(
+    base: &rusqlite::Connection,
+    req: &EnsureRequest<'_>,
+    plazo: i64,
+) -> Result<Asegurado, crate::Error> {
+    asegurar(base, req, None, plazo)
 }
 
 /// Like [`asegurar_compromiso`], stamping the generating mandate
@@ -128,7 +140,7 @@ pub fn asegurar_con_raiz(
     req: &EnsureRequest<'_>,
     raiz: &str,
 ) -> Result<Asegurado, crate::Error> {
-    asegurar(base, req, Some(raiz))
+    asegurar(base, req, Some(raiz), PLAZO_SECS)
 }
 
 /// Stamp `root` on `row` when it does not carry it yet, and re-read the row.
@@ -151,6 +163,7 @@ fn asegurar(
     base: &rusqlite::Connection,
     req: &EnsureRequest<'_>,
     root: Option<&str>,
+    plazo: i64,
 ) -> Result<Asegurado, crate::Error> {
     if !relay_log::compromiso::objeto_valido(req.object) {
         return Err(crate::Error::Drenaje(format!(
@@ -197,6 +210,7 @@ fn asegurar(
             req.sender,
             req.when,
             Some(req.object),
+            plazo,
         )?;
         if let Some(opened) = relay_log::compromiso::abierta_en(base, req.holder, req.object)?
             .or_else(|| {

@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use relay_core::entorno::Sistema;
 use relay_engine::despertar::{bucle, NoLeido, Puerta};
-use relay_engine::despertar::{cola_log, ids_anunciados, registrar, ruta_log};
+use relay_engine::despertar::{cola_log, ids_anunciados, leer_log, registrar};
 use relay_engine::despertar_ancla::{
     anclas_entregadas, anotar_ancla, anotar_mapa, debe_traer_ancla, diferencia, filas_ancla,
     huella, motivo_ancla, MotivoAncla,
@@ -186,19 +186,46 @@ fn anotar_despertados(inbox: &Path, buzon: &str, sid: &str, ids: &[&str]) {
     }
 }
 
-/// The model `proyecto.toml` declares for `buzon`'s role (`po` for the PO
-/// mailbox, `pm` for the rest) when that role runs on this harness.
+/// The model `proyecto.toml` declares for `buzon` when it runs on this
+/// harness: a role bound to that very mailbox (`buzon = "PM-x"`) first, so
+/// one PM can switch model alone; else `po` for the PO mailbox and `pm`
+/// for the rest.
 fn modelo_del_rol(gestion: &Path, buzon: &str) -> Option<String> {
-    let cfg = relay_engine::wakeup_config::leer_para(Some(gestion)).ok()?;
-    let rol = if buzon == relay_config::po_de(&cfg) {
+    modelo_del_rol_en(
+        gestion,
+        relay_core::entorno::agent_relay_dir().as_deref(),
+        buzon,
+    )
+}
+
+/// [`modelo_del_rol`] with the projects registry dir (`casa`) explicit.
+/// The roles live in the app checkout registered for `gestion`, the config
+/// the launcher reads; the gestion's own file declares no PM role, so
+/// reading only it never applied a role model and a PM stayed on a model
+/// the service had retired (PM-ejecutable, 2026-12-16). Without a
+/// registered app the gestion's file still answers.
+fn modelo_del_rol_en(gestion: &Path, casa: Option<&Path>, buzon: &str) -> Option<String> {
+    let app = casa
+        .and_then(|c| relay_config::rutas::repo_de_registro(gestion, c))
+        .map(std::path::PathBuf::from)
+        .filter(|r| r.is_dir());
+    let cfg =
+        relay_engine::wakeup_config::leer_para(Some(app.as_deref().unwrap_or(gestion))).ok()?;
+    let general = if buzon == relay_config::po_de(&cfg) {
         "po"
     } else {
         "pm"
     };
-    match relay_engine::wakeup_config::harness_modelo(rol, &cfg) {
-        (Some(h), Some(m)) if h == HARNESS && !m.is_empty() => Some(m),
-        _ => None,
-    }
+    relay_config::roles::roles_de_buzon(buzon, &cfg)
+        .iter()
+        .map(String::as_str)
+        .chain([general])
+        .find_map(
+            |rol| match relay_engine::wakeup_config::harness_modelo(rol, &cfg) {
+                (Some(h), Some(m)) if h == HARNESS && !m.is_empty() => Some(m),
+                _ => None,
+            },
+        )
 }
 
 /// One wake attempt; returns the decision line.
@@ -473,16 +500,49 @@ pub fn run(args: &[String]) -> i32 {
     0
 }
 
-fn leer_log(inbox: &Path) -> String {
-    std::fs::read(ruta_log(inbox))
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default()
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_role_model_comes_from_the_registered_app_checkout() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (gestion, app, casa) = (
+            dir.path().join("gestion"),
+            dir.path().join("app"),
+            dir.path().join("casa"),
+        );
+        for d in [&gestion, &app, &casa] {
+            std::fs::create_dir_all(d.join(".agent-relay")).expect("dir");
+        }
+        std::fs::write(
+            gestion.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"claude\"\n",
+        )
+        .expect("gestion");
+        std::fs::write(
+            app.join(".agent-relay/proyecto.toml"),
+            format!(
+                "[roles.pm]\nharness = \"{HARNESS}\"\nmodelo = \"p/general\"\n\
+                 [roles.pm-x]\nbuzon = \"PM-x\"\nharness = \"{HARNESS}\"\nmodelo = \"p/propio\"\n"
+            ),
+        )
+        .expect("app");
+        std::fs::write(
+            casa.join("proyectos.toml"),
+            format!(
+                "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+                app.display(),
+                gestion.display()
+            ),
+        )
+        .expect("registro");
+        let modelo = |buzon| modelo_del_rol_en(&gestion, Some(&casa), buzon);
+        assert_eq!(modelo("PM-x").as_deref(), Some("p/propio"));
+        assert_eq!(modelo("PM-y").as_deref(), Some("p/general"));
+        assert_eq!(modelo_del_rol_en(&gestion, None, "PM-y"), None);
+    }
 
     #[test]
     fn a_paused_inbox_wakes_only_its_owner() {

@@ -5,7 +5,10 @@
 //! (`gate_rows_since`), never a second file copy.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_log::{conectar, gate_rows, gate_rows_since, resumen_pr, ruta_db};
+use relay_log::{
+    conectar, gate_rows, gate_rows_resumen, gate_rows_resumen_tras, gate_rows_since, resumen_pr,
+    ruta_db,
+};
 use serde_json::json;
 
 fn row(inicio: &str, resultado: &str) -> serde_json::Value {
@@ -63,6 +66,66 @@ fn rows_keep_arrival_order_and_since_is_the_retention_criterion() {
     assert_eq!(recientes[0]["resultado"], "ok");
 }
 
+/// The summary read windows in SQL and never carries the per-test list:
+/// the panel parsed every row with its `pruebas` (~250 KB a full run) on
+/// each refresh (PANEL-LIVIANO).
+#[test]
+fn the_summary_read_keeps_the_window_and_drops_the_bulky_keys() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path().join("inbox");
+    let mut base = conectar(&ruta_db(&inbox)).expect("db");
+    for (inicio, resultado) in [
+        ("2026-11-01T00:00:00+00:00", "rojo"),
+        ("2026-12-01T00:00:00+00:00", "ok"),
+        ("2026-12-02T00:00:00+00:00", "rojo"),
+    ] {
+        let mut fila = row(inicio, resultado);
+        fila["pruebas"] = json!([{"nombre": "m::t", "estado": "passed"}]);
+        fila["avisos"] = json!(["a"]);
+        fila["comando"] = json!("cargo nextest run");
+        relay_log::gate::registrar(&mut base, &fila).expect("row");
+    }
+    let ventana = gate_rows_resumen(&base, Some("2026-11-15T00:00:00"), None).expect("window");
+    assert_eq!(ventana.len(), 2);
+    assert_eq!(
+        ventana[0]["resultado"], "ok",
+        "oldest first inside the window"
+    );
+    assert_eq!(ventana[1]["resultado"], "rojo");
+    for fila in &ventana {
+        for pesada in ["pruebas", "avisos", "comando"] {
+            assert!(
+                fila.get(pesada).is_none(),
+                "{pesada} never reaches the summary"
+            );
+        }
+        assert_eq!(
+            fila["modo"], "incremental",
+            "the generated column still answers"
+        );
+        assert_eq!(fila["tests"]["corridos"], 10, "the light keys stay");
+    }
+    let ultima = gate_rows_resumen(&base, None, Some(1)).expect("last");
+    assert_eq!(ultima.len(), 1);
+    assert_eq!(
+        ultima[0]["inicio"], "2026-12-02T00:00:00+00:00",
+        "the newest row"
+    );
+    assert_eq!(gate_rows_resumen(&base, None, None).expect("all").len(), 3);
+    // The live reader resumes after the last id it saw: same window, only
+    // the newer rows, each with its id and without the bulky keys.
+    let todas = gate_rows_resumen_tras(&base, "2026-11-15T00:00:00", 0).expect("window");
+    assert_eq!(todas.len(), 2);
+    assert!(todas[0].0 < todas[1].0, "ids ascend");
+    assert!(todas[1].1.get("pruebas").is_none());
+    let nuevas = gate_rows_resumen_tras(&base, "2026-11-15T00:00:00", todas[0].0).expect("after");
+    assert_eq!(nuevas.len(), 1);
+    assert_eq!(nuevas[0].1["inicio"], "2026-12-02T00:00:00+00:00");
+    assert!(gate_rows_resumen_tras(&base, "", todas[1].0)
+        .expect("none")
+        .is_empty());
+}
+
 /// A database whose first fact is a gate event still auto-imports the
 /// legacy receipts before the first `registrar` (FUENTE-UNICA-S5 cut
 /// regression lock: `auto_importar` must not count gate facts).
@@ -101,7 +164,7 @@ fn an_absent_database_reads_as_an_empty_book() {
     let gestion = tmp.path().join("gestion");
     std::fs::create_dir_all(gestion.join("inbox")).expect("inbox");
     assert!(relay_log::gate::rows_for(&gestion).is_empty());
-    assert!(relay_log::gate::connection_for(&gestion).is_none());
+    assert!(relay_log::connection_for(&gestion).is_none());
     // Recording through the root door creates the single database.
     let fila = row("2026-12-01T00:00:00+00:00", "ok");
     relay_log::gate::record_at(&gestion, &fila).expect("record");

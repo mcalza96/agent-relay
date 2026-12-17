@@ -4,7 +4,8 @@
 
 use super::comprobar::skill;
 use super::elegir::{
-    cola_pendiente, prompt_dev, rechazo_entrega_en_cola, rechazo_harness, Candidato,
+    cola_pendiente, modelo_dev, prompt_dev, rechazo_entrega_en_cola, rechazo_harness,
+    rechazo_modelo, Candidato,
 };
 use super::lanzar::lanzar;
 use super::real::Real;
@@ -13,26 +14,12 @@ use super::uno::Tick;
 use super::vivos::{corriendo_opencode, vivos_en};
 use crate::consumidor::ahora_iso;
 use crate::vida_lecturas::procesados;
+use relay_core::json::texto as campo;
 use relay_git::arbol::Git;
-use relay_harness::lanzar_claude::LanzarClaude;
-use relay_harness::lanzar_opencode::{Lanzar, LanzarOpencode};
 use relay_harness::sesion::Opencode;
 use relay_request::recibo_escritor::{actualizar, Cambio};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-
-fn s<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
-
-/// `roles.harness_modelo("dev")` of a project.
-fn dev_config(project: &Path) -> (Option<String>, Option<String>) {
-    let roles = crate::avisos_real::config_de(project).roles_vigentes();
-    (
-        relay_config::roles::harness(&roles, "dev").map(str::to_string),
-        relay_config::roles::modelo(&roles, "dev").map(str::to_string),
-    )
-}
 
 /// The real world of one launcher tick.
 pub struct TickReal<'a, G: Git> {
@@ -67,13 +54,40 @@ impl<G: Git> TickReal<'_, G> {
         super::elegir::default_dev_harness(&self.project_path(c))
     }
 
+    /// Asks the adapter of `harness` whether it offers `modelo`; the same
+    /// adapter choice `lanzar` makes.
+    fn ofrece_modelo(&self, harness: &str, modelo: &str) -> Option<bool> {
+        let binario = relay_harness::fabrica::binario_de(harness);
+        relay_harness::fabrica::lanzar_con(harness, &binario, &skill()).ofrece_modelo(modelo)
+    }
+
+    fn avisar_po_disco(&self, motivo: &str, libre: f64, minimo: f64) {
+        let texto = format!(
+            "[lanzador] disco bajo: {motivo}; se limpiaron huérfanos y el target de la skill \
+             ({libre:.1} GB libres < {minimo:.0} GB), el lanzador no arranca devs hasta recuperar."
+        );
+        let envio = relay_avisos::envio::Envio {
+            clase: "tecnico",
+            remitente: "lanzador",
+            texto: &texto,
+            ticket: None,
+            pm: None,
+            ..relay_avisos::envio::Envio::default()
+        };
+        let entorno = crate::avisos_real::EntornoReal {
+            root: self.root.to_path_buf(),
+            relay: self.relay.map(Path::to_path_buf),
+        };
+        let _ = relay_avisos::envio::enviar(self.root, &envio, &entorno);
+    }
+
     fn enviar(&self, clase: &str, entry: &Value, texto: &str) {
         let envio = relay_avisos::envio::Envio {
             clase,
             remitente: "lanzador",
             texto,
-            ticket: Some(s(entry, "ticket")).filter(|t| !t.is_empty()),
-            pm: Some(s(entry, "pm")).filter(|p| !p.is_empty()),
+            ticket: Some(campo(entry, "ticket")).filter(|t| !t.is_empty()),
+            pm: Some(campo(entry, "pm")).filter(|p| !p.is_empty()),
             ..relay_avisos::envio::Envio::default()
         };
         let entorno = crate::avisos_real::EntornoReal {
@@ -86,18 +100,19 @@ impl<G: Git> TickReal<'_, G> {
 
 impl<G: Git> Reconcilio for TickReal<'_, G> {
     fn respaldo(&mut self, entry: &Value) -> (Option<String>, bool) {
-        match (s(entry, "harness"), &self.opencode) {
-            ("" | "opencode", Some(o)) => {
-                (o.sesion_por_titulo(s(entry, "title")).ok().flatten(), true)
-            }
+        match (campo(entry, "harness"), &self.opencode) {
+            ("" | "opencode", Some(o)) => (
+                o.sesion_por_titulo(campo(entry, "title")).ok().flatten(),
+                true,
+            ),
             _ => (None, false),
         }
     }
     fn registrar(&mut self, entry: &Value, sid: &str) -> Result<(), String> {
-        let harness = Some(s(entry, "harness"))
+        let harness = Some(campo(entry, "harness"))
             .filter(|h| !h.is_empty())
             .map_or_else(
-                || super::elegir::default_dev_harness(Path::new(s(entry, "project"))),
+                || super::elegir::default_dev_harness(Path::new(campo(entry, "project"))),
                 str::to_string,
             );
         super::registrar::registrar(self.root, entry, sid, &harness, &ahora_iso())
@@ -161,13 +176,40 @@ impl<G: Git> Tick for TickReal<'_, G> {
         (vivos.len(), desconocidos)
     }
     fn puede(&mut self, vivos_local: usize) -> (bool, Option<String>) {
+        // Low disk cleans before refusing (MAQUINA-DESPIERTA-DISCO): orphan
+        // gate/dev trees and foreign skill-target profiles go first; the PO
+        // hears once per episode with the measurement.
+        let minimo = relay_avisos::disco::minimo();
+        if relay_avisos::disco::libre_gb(&self.gestion) < minimo {
+            let proyectos = super::cupo_maquina::proyectos();
+            let casa = relay_core::entorno::agent_relay_dir();
+            let tmp_roots = relay_avisos::disco::temp_roots();
+            for linea in crate::recursos::relieve_disk(
+                casa.as_deref().unwrap_or(&self.gestion),
+                &proyectos,
+                &super::comprobar::skill(),
+                &tmp_roots,
+            ) {
+                self.omitir(&linea);
+            }
+        }
         let corriendo = self.corriendo();
-        super::cupo_maquina::puede(
-            &self.gestion,
-            vivos_local,
-            &corriendo,
-            &crate::cupo::sondear(&self.gestion),
-        )
+        let recursos = crate::cupo::sondear(&self.gestion);
+        let (puede, razon) =
+            super::cupo_maquina::puede(&self.gestion, vivos_local, &corriendo, &recursos);
+        if recursos.disco_libre_gb < minimo {
+            if !puede {
+                let motivo = razon.clone().unwrap_or_else(|| "disco bajo".to_string());
+                if super::tick::disco_bajo(self.root, &motivo).is_some() {
+                    self.avisar_po_disco(&motivo, recursos.disco_libre_gb, minimo);
+                }
+            }
+        } else {
+            // The disk recovered: the next low-disk episode notifies again,
+            // even when the quota stays full for another reason.
+            super::tick::disco_ok(self.root);
+        }
+        (puede, razon)
     }
     fn cupo_lleno(&mut self, vivos: usize, desconocidos: usize, razon: Option<&str>) {
         super::tick::cupo_lleno(
@@ -183,6 +225,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
     }
     fn cupo_libre(&mut self) {
         super::tick::cupo_libre(self.root);
+        super::tick::disco_ok(self.root);
         super::reintento::limpiar(self.root);
     }
     fn cola(&mut self) -> Vec<Candidato> {
@@ -240,6 +283,31 @@ impl<G: Git> Tick for TickReal<'_, G> {
                     .into(),
             );
         };
+        // The app checkout is the one source; a gestión declaration kept for
+        // compatibility is named when it disagrees, never read instead.
+        let config = crate::avisos_real::config_de(Path::new(&project));
+        let de_gestion = crate::avisos_real::config_de(&self.gestion);
+        if let Some(aviso) = relay_config::proyecto::aviso_modelo_dev(&config, &de_gestion) {
+            eprintln!("[lanzador] {aviso}");
+        }
+        // Before the claim and the worktree: a model the harness does not
+        // offer refuses the launch, it never dies at the first turn.
+        let modelo = modelo_dev(
+            c.campo("modelo"),
+            config.modelo_dev().as_deref(),
+            config.modelo_claude.as_deref(),
+            harness,
+        );
+        if let Some(e) = rechazo_modelo(
+            harness,
+            modelo.as_deref(),
+            config.ruta.as_deref(),
+            modelo
+                .as_deref()
+                .and_then(|m| self.ofrece_modelo(harness, m)),
+        ) {
+            return Some(e);
+        }
         let ticket = c.campo("ticket").unwrap_or("").to_string();
         let texto = match std::fs::read_to_string(c.campo("prompt").unwrap_or("")) {
             Ok(t) => prompt_dev(&t, &ticket),
@@ -299,39 +367,28 @@ impl<G: Git> Tick for TickReal<'_, G> {
             m.insert("_path".into(), json!(c.ruta.to_string_lossy()));
         }
         let harness = self.harness(&c);
-        let project = PathBuf::from(s(&entry, "project"));
-        let (_, modelo_dev) = dev_config(&project);
+        let project = PathBuf::from(campo(&entry, "project"));
         let config = crate::avisos_real::config_de(&project);
-        let modelo = Some(s(&entry, "modelo"))
-            .filter(|m| !m.is_empty())
-            .map(str::to_string)
-            .or_else(|| {
-                (harness == "claude")
-                    .then(|| config.modelo_claude.clone())
-                    .flatten()
-            })
-            .or_else(|| {
-                c.campo("harness")
-                    .filter(|h| !h.is_empty())
-                    .map_or(modelo_dev, |_| None)
-            });
-        let binario = if harness == "claude" {
-            "claude".to_string()
-        } else {
-            relay_harness::lanzar_opencode::binario()
-        };
-        let claude = LanzarClaude::real(&skill(), &binario);
-        let adapter: &dyn Lanzar = if harness == "claude" {
-            &claude
-        } else {
-            &LanzarOpencode
-        };
+        // A request that names its own harness does not inherit the dev
+        // role's model: that model belongs to the default harness.
+        let del_rol = c
+            .campo("harness")
+            .filter(|h| !h.is_empty())
+            .map_or_else(|| config.modelo_dev(), |_| None);
+        let modelo = modelo_dev(
+            Some(campo(&entry, "modelo")),
+            del_rol.as_deref(),
+            config.modelo_claude.as_deref(),
+            &harness,
+        );
+        let binario = relay_harness::fabrica::binario_de(&harness);
+        let adapter = relay_harness::fabrica::lanzar_con(&harness, &binario, &skill());
         let corriendo = self.corriendo();
         let mut real = Real {
             root: self.root,
             relay: self.relay,
             git: self.git,
-            adapter,
+            adapter: adapter.as_ref(),
             harness: &harness,
             binario: &binario,
             modelo: modelo.as_deref(),

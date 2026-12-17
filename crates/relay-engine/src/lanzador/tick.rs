@@ -31,6 +31,29 @@ pub fn omitido(root: &Path, motivo: &str) -> String {
     format!("{} {texto}", consumidor::ahora_iso())
 }
 
+/// Signature of the low-disk episode: while this file stands the PO
+/// already heard, so the launcher cleans and logs but does not renotify.
+pub const DISCO_BAJO_ESTADO: &str = ".disco-bajo";
+
+/// Notes the low-disk refusal once per episode (MAQUINA-DESPIERTA-DISCO):
+/// the first refusal logs the line and returns it so the caller notifies
+/// the PO; later refusals of the same episode return `None`. The caller
+/// clears the episode with [`disco_ok`] once the disk recovers.
+pub fn disco_bajo(root: &Path, motivo: &str) -> Option<String> {
+    let ruta = qdir(root).join(DISCO_BAJO_ESTADO);
+    if ruta.is_file() {
+        return None;
+    }
+    let linea = omitido(root, &format!("disco bajo: {motivo} (PO avisado)"));
+    let _ = std::fs::write(ruta, motivo);
+    Some(linea)
+}
+
+/// The disk recovered: the next refusal notifies again.
+pub fn disco_ok(root: &Path) {
+    let _ = std::fs::remove_file(qdir(root).join(DISCO_BAJO_ESTADO));
+}
+
 /// Notes the full quota only when the count changed (CUPO-MOTIVO-EN-LOG).
 ///
 /// The signature includes the «unknown» handles because they inflate the
@@ -59,4 +82,28 @@ pub fn cupo_lleno(
 /// With room again, the next refusal is logged.
 pub fn cupo_libre(root: &Path) {
     let _ = std::fs::remove_file(qdir(root).join(CUPO_LLENO_ESTADO));
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn disco_bajo_avisa_una_vez_por_episodio() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let primera = disco_bajo(root, "free disk 10 GB < 15 GB");
+        assert!(primera.is_some(), "the first refusal notifies");
+        assert!(primera.unwrap().contains("disco bajo"));
+        assert!(
+            disco_bajo(root, "free disk 9 GB < 15 GB").is_none(),
+            "the episode stays silent"
+        );
+        disco_ok(root);
+        assert!(
+            disco_bajo(root, "free disk 9 GB < 15 GB").is_some(),
+            "recovered disk notifies again"
+        );
+    }
 }

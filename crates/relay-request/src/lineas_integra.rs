@@ -12,26 +12,16 @@
 
 use std::path::Path;
 
-use relay_git::{Git, GitCli};
 use serde_json::{json, Value};
 
 use crate::lineas::{destino, leer, registro_activo, GitCliLinea};
 use crate::lineas_cierre::pendientes;
+use crate::lineas_sync::correr;
 use crate::lineas_sync::en_linea;
+use relay_core::json::texto;
 
 /// Requests a line integrates before its PR must open (`records.TOPE_LINEA`).
 pub const TOPE_LINEA: usize = 5;
-
-fn correr(dir: &Path, args: &[&str]) -> Result<String, String> {
-    GitCli
-        .correr(dir, args)
-        .map(|s| s.trim().to_string())
-        .map_err(|e| e.to_string())
-}
-
-fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
 
 /// Where a request stands in its line: the first own commit from HEAD.
 #[derive(Debug, Clone, PartialEq, Eq)]

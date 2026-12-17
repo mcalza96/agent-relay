@@ -69,6 +69,22 @@
       },
       "type": "object"
     },
+    "DevLimitsCfg": {
+      "additionalProperties": false,
+      "description": "`[dev_limits]`: bounds of every dev child of the project\n(DEV-RECURSOS-ACOTADOS). Absent, the launcher computes the thread cap\nfrom the machine (`relay_core::dev_limits::threads_for`); with\n`threads`, that value rules for every capped variable the project does\nnot pin itself in `[entorno_dev]`.",
+      "properties": {
+        "threads": {
+          "description": "Thread cap for every dev child; absent (or zero, which warns and\nfalls back) the launcher computes it from the machine.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "EntradaRegistro": {
       "additionalProperties": false,
       "description": "Un proyecto registrado: repo y gestión, nada más.",
@@ -379,6 +395,17 @@
           ],
           "description": "`[compromiso]`: ladder terms of the commitments pass (COMPROMISO\nC3); absent changes nothing (defaults rule)."
         },
+        "dev_limits": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DevLimitsCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[dev_limits]`: thread cap of every dev child; absent, the launcher\ncomputes it from the machine (DEV-RECURSOS-ACOTADOS)."
+        },
         "entorno_dev": {
           "additionalProperties": {
             "type": "string"
@@ -626,6 +653,13 @@
             }
           ],
           "description": "`[suite-dev]`: full suite refused in dev sessions; absent changes nothing."
+        },
+        "tests_arbol": {
+          "description": "Tests that read the whole tree (`crates/`) and judge any crate, as\nnextest selectors appended to `cargo nextest run --profile ci`\n(`-p <crate> --test <bin>`, optional `-E` filter). The delivery\nselection runs them always, whatever crates the diff touches, and\n`entregar` runs them in its quick phase before queueing a gate. Empty:\nnothing extra runs.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "tests_glob": {
           "type": [

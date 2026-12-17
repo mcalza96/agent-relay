@@ -4,8 +4,10 @@
 //! The logs are tailed incrementally (only the bytes appended since the last
 //! refresh are parsed), the state files are re-read only when their
 //! signature changes, and the photo is derived and drawn in-process by
-//! `relay-observe`. The panel draws only the global view: machine table,
-//! projects, compact roles and the per-PR efficiency block.
+//! `relay-observe`. The panel draws only the global view: the machine table
+//! and the projects (PANEL-LIVIANO dropped the token roles and the per-PR
+//! efficiency block: their token store cost more than the rest of the
+//! panel; `relay metricas` keeps the cost accounting).
 //!
 //! Modes: one photo with `--una-vez` or without a TTY; one JSON line per
 //! refresh with `--json`; `--refrescos N` stops after N refreshes.
@@ -13,21 +15,19 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use relay_core::carga::{self, round1};
 use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
-use relay_harness::totales_disco::{SesionRef, Tienda};
-use relay_observe::metricas::despliegue::{session_registry, LectorTokens};
-use relay_observe::metricas::{fecha::Ts, fuentes::Fuentes, por_pr, Gh, Ventana};
-use relay_observe::observar::tokens::{self, Puerto};
+use relay_observe::metricas::despliegue::session_registry;
 use relay_observe::panel::summary::{ahora_vivo, foto_maquina};
 use relay_observe::panel::views::render_global;
 use relay_observe::pulso::foto::foto;
-use relay_observe::pulso::sellos::{epocho, pr_de_merge};
+use relay_observe::pulso::sellos::epocho;
 use relay_observe::style::Mode;
 use serde_json::{json, Map, Value};
 
@@ -44,28 +44,8 @@ const QUIET_LINE_MIN: f64 = 30.0;
 const PULSE_CAP_FRACTION: f64 = 0.10;
 const GATE_CONCURRENCY_DEFAULT: i64 = 2;
 const DAY_S: f64 = 86_400.0;
-
-/// One tailed log: only the sources the global view draws (session and
-/// model counts from `metricas`). Token costs come from the harness stores
-/// through the token readers below, never from a log tail. Gate results
-/// are events in `eventos.db`, read per photo (see `gate_events`).
-///
-/// `keep` lists the only row fields the photo reads (`pulso::foto`):
-/// everything else (tool histograms, raw failure dumps, Tariff tables, …)
-/// is dropped at parse time so the tails retain a projection instead of
-/// the whole log row. The global view is unchanged: the photo only ever
-/// reads the kept fields.
-#[derive(Clone, Copy)]
-struct Spec {
-    name: &'static str,
-    path: &'static str,
-    /// Stamp field of the jsonl rows.
-    stamp: &'static str,
-    /// Keeps the month history (metricas feeds the month view).
-    month: bool,
-    /// Row fields the photo reads; any other field is dropped on parse.
-    keep: &'static [&'static str],
-}
+/// Minimum seconds between two re-reads of the slow state.
+const STATE_EVERY_S: u64 = 15;
 
 /// Row fields of a gate event the photo reads (the old `gates` tail spec's
 /// keep list, unchanged): everything else is dropped at read time.
@@ -86,37 +66,25 @@ const GATE_KEEP: &[&str] = &[
     "duracion_s",
 ];
 
-const SOURCES: [Spec; 1] = [Spec {
-    name: "metricas",
-    path: ".sesiones/metricas.jsonl",
-    stamp: "fin",
-    month: true,
-    keep: &[
-        "rol",
-        "buzon",
-        "harness",
-        "duracion_s",
-        "gen_ai.request.model",
-        "gen_ai.conversation.id",
-        "gen_ai.usage.input_tokens",
-        "gen_ai.usage.cache_read.input_tokens",
-        "gen_ai.usage.output_tokens",
-    ],
-}];
-
-/// Sources whose coverage the photo reports.
-const COVERED: [&str; 2] = ["gates", "metricas"];
-
 /// Gate events of the gestion at or after `floor`, as the old tail shaped
 /// them: `[ts, kept-row]` pairs plus the coverage entry (`ausente` when no
 /// event database exists, `desde` the oldest retained stamp, `rotas` 0 —
 /// events are never broken lines). Rows without a stamp keep the tail's
 /// `inicio + duracion_s` fallback.
-fn gate_events(gestion: &Path, floor: f64) -> (Vec<Value>, Value) {
-    let absent = relay_log::gate::connection_for(gestion).is_none();
-    let mut pairs: Vec<Value> = Vec::new();
-    let mut desde: Option<f64> = None;
-    for row in relay_log::gate::rows_for(gestion) {
+///
+/// `cache` keeps the kept rows and the last event id across refreshes:
+/// only the rows appended since are parsed, and the window is applied by
+/// pruning (PANEL-LIVIANO: re-reading the window every refresh was the
+/// panel's top CPU cost).
+fn gate_events(gestion: &Path, floor: f64, cache: &mut GateCache) -> (Vec<Value>, Value) {
+    let absent = relay_log::connection_for(gestion).is_none();
+    // The window and the dropped per-test list are applied in SQL: the
+    // `YYYY-MM-DDTHH:MM:SS` prefix of the floor sorts before any stamp of
+    // that second, so no row at the floor is lost.
+    let piso = relay_core::tiempo::instante_de(floor);
+    let piso = piso.get(..19).unwrap_or(&piso);
+    for (id, row) in relay_log::gate::rows_resumen_tras(gestion, piso, cache.ultimo) {
+        cache.ultimo = cache.ultimo.max(id);
         let Value::Object(row) = row else { continue };
         let mut t = row.get("inicio").and_then(epocho);
         if t.is_none() {
@@ -126,10 +94,9 @@ fn gate_events(gestion: &Path, floor: f64) -> (Vec<Value>, Value) {
                 t = Some(s + d);
             }
         }
-        let Some(t) = t.filter(|t| *t >= floor) else {
+        let Some(t) = t else {
             continue;
         };
-        desde = Some(desde.map_or(t, |d: f64| d.min(t)));
         let mut kept = Map::with_capacity(GATE_KEEP.len() + 2);
         for k in GATE_KEEP {
             if let Some(v) = row.get(*k) {
@@ -138,12 +105,23 @@ fn gate_events(gestion: &Path, floor: f64) -> (Vec<Value>, Value) {
         }
         kept.insert("t".into(), Value::from(t));
         kept.insert("fuente".into(), Value::from("gates"));
-        pairs.push(json!([t, Value::Object(kept)]));
+        cache.filas.push((t, json!([t, Value::Object(kept)])));
     }
+    cache.filas.retain(|(t, _)| *t >= floor);
+    let desde = cache.filas.iter().map(|(t, _)| *t).reduce(f64::min);
+    let pairs = cache.filas.iter().map(|(_, par)| par.clone()).collect();
     (
         pairs,
         json!({"ausente": absent, "desde": desde, "rotas": 0}),
     )
+}
+
+/// Gate rows kept across refreshes: the last event id read and the kept
+/// `(t, [t, row])` pairs still inside the window.
+#[derive(Default)]
+struct GateCache {
+    ultimo: i64,
+    filas: Vec<(f64, Value)>,
 }
 
 // ---------------------------------------------------------------- clock
@@ -183,11 +161,6 @@ impl Clock {
     fn since(&self) -> f64 {
         self.hour_ago.min(self.today) - DAY_S
     }
-
-    /// Oldest instant the month views read.
-    fn history(&self) -> f64 {
-        self.since().min(self.prev_month)
-    }
 }
 
 // ---------------------------------------------------------------- logs
@@ -207,119 +180,6 @@ fn epoca_de(text: &str) -> Option<f64> {
             _ => epocho(&Value::String(text.to_string())),
         }
     })
-}
-
-/// Event of one complete jsonl line: `(event, broken)`. The row is
-/// projected to the spec fields the photo reads, so the tails retain the
-/// working set instead of the whole log row.
-fn parse_line(spec: &Spec, line: &str) -> (Option<(f64, Value)>, bool) {
-    let Ok(Value::Object(row)) = serde_json::from_str::<Value>(line) else {
-        return (None, true);
-    };
-    let mut t = row.get(spec.stamp).and_then(epocho);
-    if t.is_none() {
-        let start = row.get("inicio").and_then(epocho);
-        let dur = row.get("duracion_s").and_then(Value::as_f64);
-        if let (Some(s), Some(d)) = (start, dur) {
-            t = Some(s + d);
-        }
-    }
-    let mut kept = Map::with_capacity(spec.keep.len() + 2);
-    for k in spec.keep {
-        if let Some(v) = row.get(*k) {
-            kept.insert((*k).to_string(), v.clone());
-        }
-    }
-    kept.insert("t".into(), t.map_or(Value::Null, Value::from));
-    kept.insert("fuente".into(), Value::from(spec.name));
-    (t.map(|t| (t, Value::Object(kept))), false)
-}
-
-/// One log, tailed: only the bytes appended since the last read are parsed.
-struct Tail {
-    spec: Spec,
-    path: PathBuf,
-    pos: u64,
-    carry: String,
-    events: Vec<(f64, Value)>,
-    broken: u64,
-    absent: bool,
-    /// The tail already reached the window (later broken lines count).
-    pos_in_window: bool,
-}
-
-impl Tail {
-    fn new(gestion: &Path, spec: Spec) -> Tail {
-        Tail {
-            spec,
-            path: gestion.join(spec.path),
-            pos: 0,
-            carry: String::new(),
-            events: Vec::new(),
-            broken: 0,
-            absent: true,
-            pos_in_window: false,
-        }
-    }
-
-    fn read(&mut self, floor: f64) {
-        let Ok(mut file) = File::open(&self.path) else {
-            self.absent = true;
-            self.events.clear();
-            self.pos = 0;
-            self.carry.clear();
-            return;
-        };
-        self.absent = false;
-        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-        if len < self.pos {
-            // Trimmed or rotated: read it again from the start.
-            self.pos = 0;
-            self.carry.clear();
-            self.events.clear();
-            self.broken = 0;
-            self.pos_in_window = false;
-        }
-        if len > self.pos && file.seek(SeekFrom::Start(self.pos)).is_ok() {
-            let mut bytes = Vec::with_capacity((len - self.pos) as usize);
-            if file.take(len - self.pos).read_to_end(&mut bytes).is_ok() {
-                self.pos += bytes.len() as u64;
-                let mut text = std::mem::take(&mut self.carry);
-                text.push_str(&String::from_utf8_lossy(&bytes));
-                let complete = text.ends_with('\n');
-                let mut lines: Vec<&str> = text.split('\n').collect();
-                let rest = if complete {
-                    ""
-                } else {
-                    lines.pop().unwrap_or("")
-                };
-                for line in lines {
-                    if line.trim().is_empty() {
-                        continue;
-                    }
-                    let (event, broken) = parse_line(&self.spec, line);
-                    // A broken line counts only inside the window: before
-                    // the first stamp in it, the cursor never reads it.
-                    if broken && (self.pos_in_window || !self.events.is_empty()) {
-                        self.broken += 1;
-                    }
-                    if let Some(event) = event {
-                        if event.0 >= floor {
-                            self.events.push(event);
-                            self.pos_in_window = true;
-                        }
-                    }
-                }
-                self.carry = rest.to_string();
-            }
-        }
-        self.events.retain(|(t, _)| *t >= floor);
-    }
-
-    fn coverage(&self) -> Value {
-        let since = self.events.iter().map(|(t, _)| *t).reduce(f64::min);
-        json!({"ausente": self.absent, "desde": since, "rotas": self.broken})
-    }
 }
 
 // ---------------------------------------------------------------- state
@@ -458,7 +318,7 @@ fn read_state(gestion: &Path, store: &Option<Opencode>) -> State {
                 .count() as u64
         })
         .unwrap_or(0);
-    let waiting_prs = relay_request::recibos::leer_recibos(&inbox)
+    let waiting_prs = relay_log::receipts_at(&inbox)
         .values()
         .filter(|d| {
             d.get("pr").is_some_and(Value::is_u64)
@@ -473,101 +333,6 @@ fn read_state(gestion: &Path, store: &Option<Opencode>) -> State {
         live_devs,
         waiting_prs,
     }
-}
-
-// ---------------------------------------------------------------- token source
-
-// Token totals now live in the shared on-disk store ([`Tienda`]): the panel
-// aggregates them there instead of cloning and sorting the full history on
-// every refresh. See `Pulse::photo`.
-
-/// Token port over the shared on-disk store (PANEL-EFICIENCIA-PR): every
-/// per-session window total comes from [`Tienda::suma_ventana`] (and the
-/// model split from [`Tienda::suma_ventana_por_modelo`]), the API
-/// PANEL-TOTALES-DISCO added for exactly this consumer. Sessions without a
-/// recorded harness read as `opencode`, like the sampler port.
-struct PuertoTienda<'a> {
-    tienda: &'a Tienda,
-    harness_de: HashMap<String, String>,
-}
-
-impl Puerto for PuertoTienda<'_> {
-    fn totales(&self, _sid: &str) -> Option<tokens::Totales> {
-        None
-    }
-
-    fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
-        false
-    }
-
-    fn totales_ventana(&self, sid: &str, desde_s: f64, hasta_s: f64) -> Option<(i64, i64, i64)> {
-        let harness = self.harness_de.get(sid).map_or("opencode", String::as_str);
-        self.tienda
-            .suma_ventana(harness, sid, desde_s, hasta_s)
-            .map(|t| (t.entrada, t.cache, t.salida))
-    }
-
-    fn ventana_por_modelo(
-        &self,
-        sid: &str,
-        desde_s: f64,
-        hasta_s: f64,
-    ) -> Vec<(Option<String>, (i64, i64, i64))> {
-        let harness = self.harness_de.get(sid).map_or("opencode", String::as_str);
-        self.tienda
-            .suma_ventana_por_modelo(harness, sid, desde_s, hasta_s)
-            .into_iter()
-            .map(|(m, t)| {
-                (
-                    if m.is_empty() { None } else { Some(m) },
-                    (t.entrada, t.cache, t.salida),
-                )
-            })
-            .collect()
-    }
-}
-
-/// Null `gh` for the PR block: the block never reads releases, so gathering
-/// it stays read-only without spawning `gh`.
-struct GhNulo;
-
-impl Gh for GhNulo {
-    fn releases(&self) -> Option<String> {
-        None
-    }
-}
-
-/// Cached PR efficiency block of one project: recomputed only when the PR
-/// set changes or a minute passes, never on every refresh.
-struct PrsCache {
-    clave: String,
-    at: Instant,
-    bloque: Value,
-}
-
-/// Cache key of the PR block: the shown count plus the merged and open PR
-/// sets, newest-first for the merged ones. The key changes exactly when the
-/// block inputs change, so a refresh reuses the block otherwise.
-fn clave_prs(n: usize, mergeadas: &[(i64, f64)], abiertas: &[i64]) -> String {
-    format!(
-        "{n}|{}|{}",
-        mergeadas
-            .iter()
-            .map(|(p, _)| p.to_string())
-            .collect::<Vec<_>>()
-            .join(","),
-        abiertas
-            .iter()
-            .map(|p| p.to_string())
-            .collect::<Vec<_>>()
-            .join(",")
-    )
-}
-
-/// A cached block stays fresh while its key matches and under a minute has
-/// passed since it was computed.
-fn prs_cache_vigente(cache: &PrsCache, clave: &str) -> bool {
-    cache.clave == clave && cache.at.elapsed() < Duration::from_secs(60)
 }
 
 // ---------------------------------------------------------------- mailboxes
@@ -657,83 +422,37 @@ struct Pulse {
     name: String,
     gestion: PathBuf,
     repo: Option<PathBuf>,
-    tails: Vec<Tail>,
     sig: Vec<(PathBuf, u128, u64)>,
+    /// When the slow state was last re-read (see [`STATE_EVERY_S`]).
+    state_at: Option<Instant>,
     state: State,
     mailboxes: MailboxCache,
     git: Option<(Instant, Vec<String>)>,
-    prices: Value,
     stuck_min: f64,
     gate_cap_s: f64,
     /// Opencode store of this run (`OPENCODE_DB` or the default path).
     db_opencode: Option<PathBuf>,
-    /// Claude projects root (`~/.claude/projects`).
-    raiz_claude: PathBuf,
-    /// Shared on-disk token totals of this gestion (`inbox/.relay/`): a new
-    /// process only reads the rows past the cursor.
-    tienda: Tienda,
-    /// Last time the totals were flushed to disk.
-    tienda_guardada: Option<Instant>,
-    /// Merged PRs shown in the efficiency block (`[topes].panel_prs_n).
-    prs_n: usize,
-    /// Cached PR efficiency block (see [`PrsCache`]).
-    prs_cache: Option<PrsCache>,
-}
-
-/// Provider tariffs for one project: the machine table
-/// (`[precios]` of `~/.agent-relay/config.toml`, TARIFAS-UNA-FUENTE) as
-/// base, with the project's own tables overriding per entry (its repo,
-/// then its gestion config). A project without its own table values off
-/// the shared one instead of staying blind. Tariffs are provider prices
-/// with a documented source (see the `[precios]` comments), identical
-/// across projects.
-fn precios_para(gestion: &Path, repo: Option<&Path>, home: &Path) -> Value {
-    let base = relay_core::entorno::agent_relay_dir().unwrap_or_else(|| home.join(".agent-relay"));
-    let mut tabla = relay_config::precios_maquina_en(&base);
-    for proyecto in repo.into_iter().chain(std::iter::once(gestion)) {
-        tabla.extend(relay_engine::avisos_real::config_de(proyecto).precios);
-    }
-    if tabla.is_empty() {
-        return json!({});
-    }
-    serde_json::to_value(&tabla).unwrap_or_else(|_| json!({}))
+    /// Gate rows read so far (see [`gate_events`]).
+    gates: GateCache,
 }
 
 impl Pulse {
-    fn new(name: String, gestion: PathBuf, repo: Option<PathBuf>, home: &Path) -> Pulse {
+    fn new(name: String, gestion: PathBuf, repo: Option<PathBuf>) -> Pulse {
         let config = relay_engine::avisos_real::config_de(&gestion);
-        let prices = precios_para(&gestion, repo.as_deref(), home);
-        let tails = SOURCES.iter().map(|s| Tail::new(&gestion, *s)).collect();
-        let tienda_ruta = gestion
-            .join("inbox")
-            .join(".relay")
-            .join("totales-tokens.json");
         Pulse {
             name,
             gestion,
             repo,
-            tails,
             sig: Vec::new(),
+            state_at: None,
             state: State::default(),
             mailboxes: HashMap::new(),
             git: None,
-            prices,
             stuck_min: config.topes.dp_atasco_min,
             gate_cap_s: config.topes.gate_tope_s,
             db_opencode: Opencode::ruta_del_entorno(&relay_core::entorno::Sistema),
-            raiz_claude: home.join(".claude/projects"),
-            tienda: Tienda::abrir(&tienda_ruta),
-            tienda_guardada: None,
-            prs_n: (config.topes.panel_prs_n.max(1.0).round() as usize).max(1),
-            prs_cache: None,
+            gates: GateCache::default(),
         }
-    }
-
-    fn events(&self, name: &str) -> &[(f64, Value)] {
-        self.tails
-            .iter()
-            .find(|t| t.spec.name == name)
-            .map_or(&[], |t| t.events.as_slice())
     }
 
     /// Reads the `claude agents --json` list into `guardados`: the list is
@@ -785,216 +504,24 @@ impl Pulse {
         self.git.as_ref().map(|(_, l)| l.clone())
     }
 
-    /// Persists the token totals to this gestion's `.relay/` (best
-    /// effort): the next process only reads the rows past the cursor.
-    fn guardar_tienda(&mut self) {
-        self.tienda.guardar();
-        self.tienda_guardada = Some(Instant::now());
-    }
-
-    /// `(merged PRs newest-first, open PRs)` of this project for the block
-    /// key: merged numbers come from the cached `git_log`, open ones from
-    /// the open receipts with a PR number not yet merged. Cheap: no git
-    /// spawn, no database read.
-    fn prs_conjunto(&mut self) -> (Vec<(i64, f64)>, Vec<i64>) {
-        let mut mergeadas: Vec<(i64, f64)> = Vec::new();
-        if let Some(lineas) = self.git_log() {
-            for linea in &lineas {
-                let (sello, asunto) = match linea.split_once('\t') {
-                    Some(par) => par,
-                    None => continue,
-                };
-                let Ok(t) = sello.trim().parse::<f64>() else {
-                    continue;
-                };
-                if let Some(pr) = pr_de_merge(asunto) {
-                    if !mergeadas.iter().any(|(p, _)| *p == pr) {
-                        mergeadas.push((pr, t));
-                    }
-                }
-            }
-        }
-        mergeadas.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        let en_mergeadas: std::collections::HashSet<i64> =
-            mergeadas.iter().map(|(p, _)| *p).collect();
-        let mut abiertas: Vec<i64> = Vec::new();
-        if let Some(filas) = self.state.open.as_array() {
-            for fila in filas {
-                let pr = fila
-                    .get(2)
-                    .and_then(|d| d.get("pr"))
-                    .and_then(Value::as_u64)
-                    .map(|n| n as i64);
-                if let Some(pr) = pr {
-                    if !en_mergeadas.contains(&pr) && !abiertas.contains(&pr) {
-                        abiertas.push(pr);
-                    }
-                }
-            }
-        }
-        abiertas.sort();
-        (mergeadas, abiertas)
-    }
-
-    /// Net added lines of a merge diff (`sha^1..sha`), or `None` when git
-    /// does not answer: the cell then says `sin dato`, it is never zero.
-    fn lineas_pr(&self, sha: &str) -> Option<i64> {
-        let repo = self.repo.as_deref()?;
-        if sha.is_empty() {
-            return None;
-        }
-        let out = relay_core::entorno::entorno_git()
-            .arg("-C")
-            .arg(repo)
-            .args(["diff", "--numstat", &format!("{sha}^1"), sha])
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let mut net = 0i64;
-        let mut alguna = false;
-        for linea in String::from_utf8_lossy(&out.stdout).lines() {
-            let mut partes = linea.split('\t');
-            let (a, d) = (partes.next().unwrap_or(""), partes.next().unwrap_or(""));
-            let (Ok(a), Ok(d)) = (a.parse::<i64>(), d.parse::<i64>()) else {
-                continue;
-            };
-            net += a - d;
-            alguna = true;
-        }
-        alguna.then_some(net)
-    }
-
-    /// PR efficiency block of this project (PANEL-EFICIENCIA-PR): recomputed
-    /// only when the PR set changes or a minute passes, never on every
-    /// refresh. The numbers reuse the m2/m4 functions over the same store
-    /// the token section reads.
-    fn foto_prs(&mut self, clock: &Clock) -> Value {
-        let n = self.prs_n;
-        let (mergeadas, abiertas) = self.prs_conjunto();
-        let clave = clave_prs(n, &mergeadas, &abiertas);
-        if let Some(c) = &self.prs_cache {
-            if prs_cache_vigente(c, &clave) {
-                return c.bloque.clone();
-            }
-        }
-        let bloque = self.construir_prs(n, &mergeadas, &abiertas, clock);
-        self.prs_cache = Some(PrsCache {
-            clave,
-            at: Instant::now(),
-            bloque: bloque.clone(),
-        });
-        bloque
-    }
-
-    /// Gathers the block inputs (merges and launches from the shared
-    /// [`Fuentes`], net lines from git) and runs the shared per-PR
-    /// computation over the on-disk store.
-    fn construir_prs(
-        &self,
-        n: usize,
-        mergeadas: &[(i64, f64)],
-        abiertas: &[i64],
-        clock: &Clock,
-    ) -> Value {
-        #[allow(clippy::cast_possible_truncation)]
-        let ahora = Ts {
-            utc: clock.now as i64,
-            off: clock.tz as i32,
-        };
-        let ventana = Ventana::nueva(365, ahora);
-        let f = Fuentes::reunir(
-            &self.gestion,
-            self.repo.as_deref(),
-            &ventana,
-            &relay_git::GitCli,
-            &GhNulo,
-        );
-        let mut entradas: Vec<por_pr::EntradaPr> = Vec::new();
-        for (pr, ts_log) in mergeadas.iter().take(n) {
-            let m = f.merges.iter().rev().find(|m| m.pr == *pr);
-            let ticket = m.and_then(|m| m.ticket.clone());
-            let merge_s = m.and_then(|m| m.ts).map(|t| t.utc as f64).or(Some(*ts_log));
-            let lanzamiento_s = ticket
-                .as_deref()
-                .and_then(|t| f.altas.get(t))
-                .map(|t| t.utc as f64);
-            let lineas_netas = m.map(|m| self.lineas_pr(&m.sha)).unwrap_or(None);
-            entradas.push(por_pr::EntradaPr {
-                pr: *pr,
-                ticket,
-                abierta: false,
-                merge_s,
-                lanzamiento_s,
-                lineas_netas,
-            });
-        }
-        for pr in abiertas {
-            let mut ticket = None;
-            let mut lanzamiento_s = None;
-            if let Some(filas) = self.state.open.as_array() {
-                for fila in filas {
-                    let p = fila
-                        .get(2)
-                        .and_then(|d| d.get("pr"))
-                        .and_then(Value::as_u64)
-                        .map(|x| x as i64);
-                    if p == Some(*pr) {
-                        ticket = fila.get(4).and_then(Value::as_str).map(str::to_string);
-                        lanzamiento_s = fila.get(2).and_then(|d| d.get("created")).and_then(epocho);
-                        break;
-                    }
-                }
-            }
-            entradas.push(por_pr::EntradaPr {
-                pr: *pr,
-                ticket,
-                abierta: true,
-                merge_s: None,
-                lanzamiento_s,
-                lineas_netas: None,
-            });
-        }
-        let inbox = self.gestion.join("inbox");
-        let po = relay_engine::avisos_real::buzon_de_rol(&inbox, "po")
-            .unwrap_or_else(|| "PO".to_string());
-        let pm_po = session_registry(&self.gestion, &po);
-        let mut harness_de: HashMap<String, String> = HashMap::new();
-        for (sid, h) in &f.sesiones_harness {
-            harness_de.insert(sid.clone(), h.clone());
-        }
-        for e in &pm_po {
-            harness_de
-                .entry(e.sesion.clone())
-                .or_insert_with(|| e.harness.clone());
-        }
-        let puerto = PuertoTienda {
-            tienda: &self.tienda,
-            harness_de,
-        };
-        let lector = LectorTokens {
-            harness: "opencode",
-            puerto: &puerto,
-        };
-        por_pr::calcular(&entradas, &f, Some(lector), &self.prices, &pm_po, clock.now)
-    }
-
     /// Drains the logs and the state, then derives the native photo.
     /// `ctx` carries the refresh-shared process lists (see
     /// [`ContextoRefresco`]).
     fn photo(&mut self, clock: &Clock, ctx: &ContextoRefresco) -> Value {
         let since = clock.since();
-        let history = clock.history();
-        for tail in &mut self.tails {
-            tail.read(if tail.spec.month { history } else { since });
-        }
         let store = Opencode::ruta_del_entorno(&relay_core::entorno::Sistema).map(Opencode::en);
         let sig = signature(&self.gestion);
-        if sig != self.sig {
+        // `eventos.db` is in the signature and takes a write per event, so
+        // the signature moves on nearly every refresh: the re-read (git
+        // `rev-list` for line ownership plus the receipts) is also bounded
+        // by time (PANEL-LIVIANO).
+        let maduro = self
+            .state_at
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(STATE_EVERY_S));
+        if sig != self.sig && maduro {
             self.state = read_state(&self.gestion, &store);
             self.sig = sig;
+            self.state_at = Some(Instant::now());
         }
         // The harness store moves without touching any gestion file: the
         // slot count never comes from the cache.
@@ -1067,71 +594,10 @@ impl Pulse {
             &observar,
         );
 
-        // Single token source (TOKENS-FUENTE-UNICA): the shared on-disk
-        // totals behind the session registry. Every window derives from
-        // the same days plus today's raw rows; the samples log is not read.
-        let inbox = self.gestion.join("inbox");
-        let po = relay_engine::avisos_real::buzon_de_rol(&inbox, "po")
-            .unwrap_or_else(|| "PO".to_string());
-        let refs: Vec<SesionRef> = session_registry(&self.gestion, &po)
-            .into_iter()
-            .map(|e| SesionRef {
-                sesion: e.sesion,
-                rol: e.rol,
-                buzon: e.buzon,
-                harness: e.harness,
-            })
-            .collect();
-        let db_vacia = PathBuf::from("");
-        // The opencode half probes the store (skipped while its write
-        // counter stays put); the claude half folds the refresh-shared
-        // scan rows and adopts its offsets.
-        self.tienda.refrescar_opencode(
-            self.db_opencode.as_deref().unwrap_or(db_vacia.as_path()),
-            &refs,
-            clock.today,
-            clock.tz,
-            ctx.opencode_quieto,
-        );
-        self.tienda.fijar_claude(ctx.claude_offsets.clone());
-        self.tienda
-            .plegar_claude(&ctx.claude_nuevas, &refs, clock.today, clock.tz);
-        // Flush the totals at most once a minute in live mode (a
-        // `--una-vez` run flushes on exit): the next process then only
-        // reads the rows past the cursor.
-        if self
-            .tienda_guardada
-            .is_none_or(|at| at.elapsed() >= Duration::from_secs(60))
-        {
-            self.guardar_tienda();
-        }
-        let tokens = self.tienda.pares();
-        let tokens_ausente = !(self.db_opencode.as_deref().is_some_and(|db| db.is_file())
-            || self.raiz_claude.is_dir());
-        let tokens_desde = self.tienda.desde_min().map_or(Value::Null, Value::from);
-        let mut dev_metrics = Vec::new();
-        for (t, ev) in self.events("metricas") {
-            match ev.get("rol").and_then(Value::as_str) {
-                Some(r) if r != "dev" => {}
-                _ => {
-                    let mut copy = ev.clone();
-                    copy["modelo"] = ev
-                        .get("gen_ai.request.model")
-                        .cloned()
-                        .unwrap_or(Value::Null);
-                    dev_metrics.push(json!([t, copy]));
-                }
-            }
-        }
+        // PANEL-LIVIANO: no token store and no metricas tail; the photo
+        // reads them as absent (the views that drew them are gone).
         let mut coverage = Map::new();
-        for t in self.tails.iter().filter(|t| COVERED.contains(&t.spec.name)) {
-            coverage.insert(t.spec.name.to_string(), t.coverage());
-        }
-        coverage.insert(
-            "tokens".to_string(),
-            json!({"ausente": tokens_ausente, "desde": tokens_desde, "rotas": 0}),
-        );
-        let (gate_pairs, gate_coverage) = gate_events(&self.gestion, since);
+        let (gate_pairs, gate_coverage) = gate_events(&self.gestion, since, &mut self.gates);
         coverage.insert("gates".to_string(), gate_coverage);
         let mut payload = json!({
             "op": "foto",
@@ -1145,12 +611,7 @@ impl Pulse {
             "atasco_min": self.stuck_min,
             "quiet_min": QUIET_LINE_MIN,
             "tope_s": self.gate_cap_s,
-            "precios": self.prices,
             "gates": gate_pairs,
-            "metricas_dev": dev_metrics,
-            "tokens": tokens,
-            "tokens_ausente": tokens_ausente,
-            "tokens_desde": tokens_desde,
             "cobertura_fuentes": coverage,
             "abiertas": self.state.open,
             "pedidos": self.state.requests,
@@ -1172,7 +633,6 @@ impl Pulse {
             payload["git_log"] = json!(log);
         }
         let mut native = foto(&payload);
-        native["prs_bloque"] = self.foto_prs(clock);
         native["tope"] = json!({"factor": crate::pulso_vistas::tope(&native)});
         native
     }
@@ -1224,107 +684,6 @@ fn factor(native: &Value) -> u64 {
 
 // ---------------------------------------------------------------- machine
 
-fn run_text(cmd: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(cmd)
-        .args(args)
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).to_string())
-}
-
-fn load_avg() -> Option<(f64, f64, f64)> {
-    let text = std::fs::read_to_string("/proc/loadavg")
-        .ok()
-        .or_else(|| run_text("sysctl", &["-n", "vm.loadavg"]))?;
-    let nums: Vec<f64> = text
-        .split_whitespace()
-        .filter_map(|t| t.trim_matches(|c| c == '{' || c == '}').parse().ok())
-        .collect();
-    (nums.len() >= 3).then(|| (nums[0], nums[1], nums[2]))
-}
-
-fn memory() -> Map<String, Value> {
-    let mut m = Map::new();
-    let mb = 1024.0 * 1024.0;
-    if let Ok(text) = std::fs::read_to_string("/proc/meminfo") {
-        let get = |k: &str| {
-            text.lines()
-                .find(|l| l.starts_with(k))
-                .and_then(|l| l.split_whitespace().nth(1))
-                .and_then(|v| v.parse::<f64>().ok())
-        };
-        if let (Some(t), Some(f)) = (get("MemTotal:"), get("MemFree:")) {
-            m.insert("mem_total_mb".into(), json!(round1(t / 1024.0)));
-            m.insert("mem_libre_mb".into(), json!(round1(f / 1024.0)));
-            m.insert(
-                "mem_recuperable_mb".into(),
-                json!(round1(get("Inactive:").unwrap_or(0.0) / 1024.0)),
-            );
-        }
-        return m;
-    }
-    let total =
-        run_text("sysctl", &["-n", "hw.memsize"]).and_then(|t| t.trim().parse::<f64>().ok());
-    let vm = run_text("vm_stat", &[]).unwrap_or_default();
-    let page = vm
-        .split("page size of ")
-        .nth(1)
-        .and_then(|r| r.split_whitespace().next())
-        .and_then(|n| n.parse::<f64>().ok());
-    let pages = |k: &str| {
-        vm.lines()
-            .find(|l| l.starts_with(&format!("Pages {k}:")))
-            .and_then(|l| l.split(':').nth(1))
-            .and_then(|v| v.trim().trim_end_matches('.').parse::<f64>().ok())
-            .unwrap_or(0.0)
-    };
-    if let (Some(total), Some(page)) = (total, page) {
-        m.insert("mem_total_mb".into(), json!(round1(total / mb)));
-        m.insert(
-            "mem_libre_mb".into(),
-            json!(round1(pages("free") * page / mb)),
-        );
-        m.insert(
-            "mem_recuperable_mb".into(),
-            json!(round1(
-                (pages("inactive") + pages("occupied by compressor")) * page / mb
-            )),
-        );
-    }
-    m
-}
-
-fn top() -> Value {
-    let Some(text) = run_text("ps", &["-axo", "pid,pcpu,rss,comm"]) else {
-        return Value::Null;
-    };
-    let mut rows: Vec<(f64, Value)> = text
-        .lines()
-        .skip(1)
-        .filter_map(|l| {
-            let mut p = l.split_whitespace();
-            let pid: i64 = p.next()?.parse().ok()?;
-            let cpu: f64 = p.next()?.parse().ok()?;
-            let rss: f64 = p.next()?.parse().ok()?;
-            let comm = p.next()?;
-            let name = Path::new(comm).file_name()?.to_string_lossy().to_string();
-            Some((
-                cpu,
-                json!({"pid": pid, "cpu": cpu, "rss_mb": round1(rss / 1024.0), "nombre": name}),
-            ))
-        })
-        .collect();
-    rows.sort_by(|a, b| b.0.total_cmp(&a.0));
-    Value::Array(rows.into_iter().take(TOP_ROWS).map(|(_, v)| v).collect())
-}
-
-fn round1(x: f64) -> f64 {
-    (x * 10.0).round() / 10.0
-}
-
 /// The machine now, measured by whoever shows it (`carga.maquina`).
 struct Machine {
     top: Option<(Instant, Value)>,
@@ -1337,7 +696,7 @@ impl Machine {
             .as_ref()
             .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(TOP_EVERY_S));
         if stale {
-            self.top = Some((Instant::now(), top()));
+            self.top = Some((Instant::now(), carga::top(TOP_ROWS)));
         }
         let mut row = Map::new();
         row.insert("cubierto".into(), json!(true));
@@ -1346,16 +705,7 @@ impl Machine {
             "top".into(),
             self.top.as_ref().map_or(Value::Null, |(_, v)| v.clone()),
         );
-        if let Some((a, b, c)) = load_avg() {
-            row.insert("carga_1m".into(), json!(a));
-            row.insert("carga_5m".into(), json!(b));
-            row.insert("carga_15m".into(), json!(c));
-            let n = std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(0);
-            row.insert("ncpu".into(), json!(n));
-        }
-        row.extend(memory());
+        row.extend(carga::medir());
         Value::Object(row)
     }
 }
@@ -1390,27 +740,14 @@ fn gate_concurrency(home: &Path) -> i64 {
 // ---------------------------------------------------------------- process cost
 
 fn cpu_ms() -> f64 {
-    nix::sys::resource::getrusage(nix::sys::resource::UsageWho::RUSAGE_SELF)
-        .map(|u| {
-            let t = |tv: nix::sys::time::TimeVal| {
-                tv.tv_sec() as f64 * 1000.0 + tv.tv_usec() as f64 / 1000.0
-            };
-            t(u.user_time()) + t(u.system_time())
-        })
-        .unwrap_or(0.0)
+    relay_core::proceso::uso_propio().cpu_ms
 }
 
 fn rss_mb() -> Value {
-    nix::sys::resource::getrusage(nix::sys::resource::UsageWho::RUSAGE_SELF)
-        .map(|u| {
-            let kb = if cfg!(target_os = "macos") {
-                u.max_rss() as f64 / 1024.0
-            } else {
-                u.max_rss() as f64
-            };
-            json!(round1(kb / 1024.0))
-        })
-        .unwrap_or(Value::Null)
+    match relay_core::proceso::uso_propio().rss_mb {
+        Some(mb) => json!(round1(mb)),
+        None => Value::Null,
+    }
 }
 
 struct Cost {
@@ -1445,31 +782,15 @@ struct Whole {
     /// Cached `claude agents --json` list: global to the refresh, not to
     /// any project (see [`Pulse::agentes_claude`]).
     agentes: Option<(Instant, Value)>,
-    /// `PRAGMA data_version` of the opencode store at the last refresh:
-    /// while it stays put, no session grew and the per-session probes are
-    /// skipped (see [`Tienda::refrescar_opencode`]).
-    version_datos: Option<i64>,
 }
 
 /// One refresh shared across projects: the live `opencode run` lines (one
 /// `ps` per refresh, not one per project), the global `claude agents
-/// --json` list (one `claude` per refresh) and the claude tail scan (one
-/// tree walk per refresh, not one per project). [`Pulse::photo`] only
+/// --json` list (one `claude` per refresh). [`Pulse::photo`] only
 /// borrows it; [`Whole::refresh`] computes it once.
 struct ContextoRefresco {
     corridas: Option<Vec<String>>,
     agentes: Value,
-    /// New claude rows since the merged offsets, shared by every project:
-    /// each store folds only its own sessions (see
-    /// [`Tienda::plegar_claude`]).
-    claude_nuevas: Vec<relay_harness::fuente_tokens::MessageTokens>,
-    /// Offsets after the shared scan, adopted by every store (see
-    /// [`Tienda::fijar_claude`]).
-    claude_offsets: HashMap<String, relay_harness::fuente_tokens::CursorArchivo>,
-    /// The opencode store took no write since the last refresh: sessions
-    /// with a cursor cannot have grown, so only cursor-less sessions are
-    /// probed (see [`Tienda::refrescar_opencode`]).
-    opencode_quieto: bool,
 }
 
 /// One finished project photo with the state the detail needs.
@@ -1537,56 +858,12 @@ fn fotos_en(
 impl Whole {
     fn refresh(&mut self, clock: &Clock) -> Value {
         let before = cpu_ms();
-        // One `ps`, one `claude agents` and one claude tree walk per
-        // refresh, shared by every project: all three are global, and the
-        // per-project spawns and walks (five of each) dominate the live
-        // budget once the token history is on disk.
-        let ctx = {
-            // One claude tree walk per refresh: the base offsets merge every
-            // project's map (per-file minimum; a file missing in any store
-            // reads from zero, so a fresh store never misses history and a
-            // new file is seen by everyone). Each store adopts the advanced
-            // offsets and folds only its own sessions; its cursor still
-            // dedupes the boundary, so the shared scan never double counts.
-            let raiz_claude = self.home.join(".claude/projects");
-            let mut base: HashMap<String, relay_harness::fuente_tokens::CursorArchivo> =
-                HashMap::new();
-            let mut vistos: HashMap<String, usize> = HashMap::new();
-            for p in &self.pulses {
-                for (ruta, cursor) in p.tienda.offsets_claude() {
-                    let entra = base
-                        .get(&ruta)
-                        .is_none_or(|actual| cursor.bytes_vistos() < actual.bytes_vistos());
-                    if entra {
-                        base.insert(ruta.clone(), cursor.clone());
-                    }
-                    *vistos.entry(ruta).or_insert(0) += 1;
-                }
-            }
-            let n = self.pulses.len();
-            base.retain(|ruta, _| vistos.get(ruta).is_some_and(|&c| c == n));
-            let claude_nuevas = if raiz_claude.is_dir() && !self.pulses.is_empty() {
-                relay_harness::fuente_tokens::claude_nuevas(&raiz_claude, &mut base)
-            } else {
-                Vec::new()
-            };
-            // One store-version probe per refresh: while the counter stays
-            // put, no session grew and the per-session probes are skipped.
-            let db_ruta = Opencode::ruta_del_entorno(&relay_core::entorno::Sistema);
-            let version = db_ruta
-                .as_deref()
-                .and_then(relay_harness::fuente_tokens::version_datos);
-            let opencode_quieto = version.is_some_and(|v| self.version_datos == Some(v));
-            if !opencode_quieto {
-                self.version_datos = version;
-            }
-            ContextoRefresco {
-                corridas: relay_harness::sesion::corridas_vivas(),
-                agentes: Pulse::agentes_claude(&mut self.agentes),
-                claude_nuevas,
-                claude_offsets: base,
-                opencode_quieto,
-            }
+        // One `ps` and one `claude agents` per refresh, shared by every
+        // project: both are global, and per-project spawns (five of each)
+        // dominate the live budget.
+        let ctx = ContextoRefresco {
+            corridas: relay_harness::sesion::corridas_vivas(),
+            agentes: Pulse::agentes_claude(&mut self.agentes),
         };
         let hechas = fotos_todos(&mut self.pulses, clock, &ctx);
         let mut details = Vec::with_capacity(hechas.len());
@@ -1597,11 +874,9 @@ impl Whole {
                 "nombre": h.nombre,
                 "gestion": h.gestion,
                 "foto": live_photo(h.foto.clone(), h.devs, h.corriendo),
-                "tokens": h.nativo.get("tokens").cloned().unwrap_or(json!({})),
                 "tope": factor(&h.nativo),
                 "sesiones": h.nativo.get("sesiones").cloned().unwrap_or(Value::Null),
                 "prs": h.prs,
-                "prs_bloque": h.nativo.get("prs_bloque").cloned().unwrap_or(Value::Null),
             }));
         }
         self.factor = factor_max;
@@ -1620,8 +895,6 @@ impl Whole {
             "gates": merged["gates"],
             "relojes": clocks,
             "proyectos": merged["proyectos"],
-            "roles": merged["roles"],
-            "mes": merged["mes"],
             "lineas": merged["lineas"],
             "costo": self.cost.record(before, self.every),
         })
@@ -1749,7 +1022,6 @@ fn projects(home: &Path) -> Vec<Pulse> {
                 name,
                 PathBuf::from(&e.gestion),
                 Some(PathBuf::from(&e.repo)),
-                home,
             )
         })
         .collect()
@@ -1826,19 +1098,28 @@ pub fn run(args: &[String]) -> i32 {
         home: home.clone(),
         factor: 1,
         agentes: None,
-        version_datos: None,
     };
+    // The 24 h line row moves slowly and reads the `tiempos.jsonl` tail:
+    // computed at most once a minute, not on every refresh.
+    let mut linea_cache: Option<(Instant, Option<(String, f64)>)> = None;
     loop {
         let clock = Clock::at(relay_core::entorno::epoch_now(), tz);
         let mut f = view.refresh(&clock);
         // METRICAS-LINEA: the one panel row — the `trabajo` station with
         // the most hours in the last 24 h. Nothing more.
-        let base =
-            relay_core::entorno::agent_relay_dir().unwrap_or_else(|| home.join(".agent-relay"));
-        let linea24 = relay_observe::metricas::linea::top_trabajo_24h(
-            &base,
-            relay_core::entorno::epoch_now() as i64,
-        );
+        let vigente = linea_cache
+            .as_ref()
+            .is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(60));
+        if !vigente {
+            let base =
+                relay_core::entorno::agent_relay_dir().unwrap_or_else(|| home.join(".agent-relay"));
+            let calculada = relay_observe::metricas::linea::top_trabajo_24h(
+                &base,
+                relay_core::entorno::epoch_now() as i64,
+            );
+            linea_cache = Some((Instant::now(), calculada));
+        }
+        let linea24 = linea_cache.as_ref().and_then(|(_, l)| l.clone());
         let fila_linea = linea24
             .as_ref()
             .map(|(est, h)| format!("línea 24 h: {est} · {h:.1} h"))
@@ -1862,9 +1143,6 @@ pub fn run(args: &[String]) -> i32 {
         let _ = out.flush();
         done += 1;
         if limit.is_some_and(|l| done >= l) {
-            for p in &mut view.pulses {
-                p.guardar_tienda();
-            }
             return 0;
         }
         std::thread::sleep(Duration::from_secs_f64(a.every * view.factor as f64));
@@ -1909,100 +1187,9 @@ mod tests {
     }
 
     #[test]
-    fn tail_reads_only_appended_lines_and_restarts_when_trimmed() {
-        // The generic tail behavior, over a metricas-shaped log (gate
-        // events are read per photo by `gate_events`, covered in
-        // relay-log's gate tests).
-        let dir = tempfile::tempdir().expect("tempdir");
-        let ses = dir.path().join(".sesiones");
-        std::fs::create_dir_all(&ses).expect("mkdir");
-        let path = ses.join("metricas.jsonl");
-        std::fs::write(&path, "{\"inicio\": 100}\nnot json\n{\"inicio\": 200}").expect("write");
-        let spec = Spec {
-            name: "metricas",
-            path: ".sesiones/metricas.jsonl",
-            stamp: "inicio",
-            month: false,
-            keep: &["inicio"],
-        };
-        let mut tail = Tail::new(dir.path(), spec);
-        tail.read(0.0);
-        assert_eq!(tail.events.len(), 1, "the unterminated line waits");
-        assert_eq!(tail.broken, 1);
-        std::fs::write(
-            &path,
-            "{\"inicio\": 100}\nnot json\n{\"inicio\": 200}\n{\"inicio\": 300}\n",
-        )
-        .expect("append");
-        tail.read(0.0);
-        let ts: Vec<f64> = tail.events.iter().map(|(t, _)| *t).collect();
-        assert_eq!(ts, vec![100.0, 200.0, 300.0]);
-        assert_eq!(tail.events[2].1["fuente"], "metricas");
-        std::fs::write(&path, "{\"inicio\": 400}\n").expect("trim");
-        tail.read(150.0);
-        let ts: Vec<f64> = tail.events.iter().map(|(t, _)| *t).collect();
-        assert_eq!(ts, vec![400.0]);
-    }
-
-    #[test]
     fn local_stamps_with_offset_parse() {
         assert_eq!(epoca_de("2026-12-08 20:30 -0300"), Some(1_796_772_600.0));
         assert_eq!(epoca_de("2026-12-08 20:30:05 -0300"), Some(1_796_772_605.0));
-    }
-
-    /// The shared store honors the claude cursor (TOKENS-FUENTE-UNICA):
-    /// only appended bytes are parsed, so a refresh re-reads the boundary
-    /// instead of the whole history; the cursor dedupes by id.
-    #[test]
-    fn claude_store_passes_the_cursor() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let raiz = dir.path().join("projects");
-        std::fs::create_dir_all(raiz.join("proj")).expect("mkdir");
-        let fila = |uuid: &str, ts: &str| {
-            format!(
-                "{{\"type\":\"assistant\",\"uuid\":\"{uuid}\",\"sessionId\":\"ses-c\",\
-                 \"timestamp\":\"{ts}\",\"message\":{{\"model\":\"m-c\",\
-                 \"usage\":{{\"input_tokens\":1,\"cache_read_input_tokens\":0,\
-                 \"output_tokens\":2}}}}}}\n"
-            )
-        };
-        let ruta = raiz.join("proj").join("sesion.jsonl");
-        std::fs::write(
-            &ruta,
-            format!(
-                "{}{}",
-                fila("u1", "2026-12-05T10:10:27.000Z"),
-                fila("u2", "2026-12-05T10:11:27.000Z")
-            ),
-        )
-        .expect("write");
-        let db_vacia = dir.path().join("falta.db");
-        let tienda_ruta = dir.path().join("totales.json");
-        let refs = vec![SesionRef {
-            sesion: "ses-c".to_string(),
-            rol: "pm".to_string(),
-            buzon: Some("PM-a".to_string()),
-            harness: "claude".to_string(),
-        }];
-        // Far-future today: both rows aggregate into one past-day bucket.
-        let hoy = 4_000_000_000.0;
-        let mut tienda = Tienda::abrir(&tienda_ruta);
-        tienda.refrescar(&db_vacia, &raiz, &refs, hoy, 0.0);
-        assert_eq!(tienda.pares().len(), 1);
-        let total = tienda.totales_sesion("claude", "ses-c").expect("totals");
-        assert_eq!((total.entrada, total.cache, total.salida), (2, 0, 4));
-        // An appended row is picked up; the old rows are not re-counted.
-        use std::io::Write as _;
-        let mut f = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&ruta)
-            .expect("append");
-        write!(f, "{}", fila("u3", "2026-12-05T10:12:27.000Z")).expect("write");
-        drop(f);
-        tienda.refrescar(&db_vacia, &raiz, &refs, hoy, 0.0);
-        assert_eq!(tienda.pares().len(), 1);
-        let total = tienda.totales_sesion("claude", "ses-c").expect("totals");
-        assert_eq!((total.entrada, total.cache, total.salida), (3, 0, 6));
     }
 
     #[test]
@@ -2081,39 +1268,6 @@ mod tests {
             ],
             "{claves:?}"
         );
-    }
-
-    /// The PR block recomputes only when the PR set changes or a minute
-    /// passes (PANEL-EFICIENCIA-PR): the key moves with the sets, and a
-    /// fresh cache holds within the minute.
-    #[test]
-    fn prs_cache_key_moves_with_the_set_and_holds_within_the_minute() {
-        let mergeadas = vec![(10, 1_796_772_600.0), (11, 1_796_772_000.0)];
-        let base = clave_prs(10, &mergeadas, &[99]);
-        assert_eq!(base, "10|10,11|99");
-        // A new merge, a new open PR or another `n` all change the key, so
-        // the next refresh recomputes.
-        assert_ne!(
-            base,
-            clave_prs(10, &[(12, 1_796_773_000.0), (10, 1_796_772_600.0)], &[99])
-        );
-        assert_ne!(base, clave_prs(10, &mergeadas, &[99, 100]));
-        assert_ne!(base, clave_prs(5, &mergeadas, &[99]));
-        // Same key within the minute: reuse; another PR or an aged entry:
-        // recompute.
-        let fresca = PrsCache {
-            clave: base.clone(),
-            at: Instant::now(),
-            bloque: json!({}),
-        };
-        assert!(prs_cache_vigente(&fresca, &base));
-        assert!(!prs_cache_vigente(&fresca, "10|10,11|100"));
-        let vieja = PrsCache {
-            clave: base.clone(),
-            at: Instant::now() - Duration::from_secs(61),
-            bloque: json!({}),
-        };
-        assert!(!prs_cache_vigente(&vieja, &base));
     }
 
     /// A `lanzado` receipt that only lands in the event store shows up on

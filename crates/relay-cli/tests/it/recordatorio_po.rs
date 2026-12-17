@@ -72,6 +72,7 @@ fn the_printed_system_reminder_is_sendable_as_is() {
         "mergear",
         "2026-12-08 15:04 +0000",
         Some("pr:owner/app#7@abc"),
+        relay_log::compromiso::PLAZO_SECS,
     )
     .expect("open");
     drop(base);

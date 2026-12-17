@@ -5,7 +5,7 @@
 use thiserror::Error;
 
 use crate::derivar::{DERIVADOS, MANUALES};
-use crate::filas::es_ticket;
+use relay_core::ticket_id::es_ticket;
 
 /// Longest cell the board keeps (`status.MAX_CELDA`; history goes to the ticket report).
 pub const MAX_CELDA: usize = 200;

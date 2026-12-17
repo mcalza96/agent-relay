@@ -53,3 +53,17 @@ relay = "crates/relay-cli/src/main.rs"
 #               this project joins others.
 #   [[locks]]   the contracts over connections.
 # See the `mcview-install` skill.
+
+# One owner per concept (epic-consolidacion): a function that uses a raw
+# marker outside its canonical owner is a reimplementation to fold back.
+[primitives.git_cli]
+canonical = "relay_git::arbol::correr"
+raw = ["Command::new(\"git\")"]
+
+[primitives.sqlite_open]
+canonical = "relay_log::esquema::conectar"
+raw = ["Connection::open"]
+
+[primitives.process_kill]
+canonical = "relay_core::proceso::terminar_arbol"
+raw = ["Command::new(\"kill\")", "libc::kill"]

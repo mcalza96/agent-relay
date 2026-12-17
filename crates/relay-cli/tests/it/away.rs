@@ -172,6 +172,7 @@ fn ayudas_responden_nativo() {
         vec!["publicar", "--help"],
         vec!["update", "--help"],
         vec!["build", "--help"],
+        vec!["install", "--help"],
         vec!["trinquete", "--help"],
     ] {
         let (codigo, salida, _) = corre(&args, tmp.path());

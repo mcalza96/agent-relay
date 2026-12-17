@@ -163,3 +163,40 @@ fn the_child_inherits_only_the_given_env() {
     );
     assert!(!visto.contains("GH_TOKEN"), "no launcher credential leaks");
 }
+/// The launched dev runs at niceness 10 and its children inherit it
+/// (DEV-RECURSOS-ACOTADOS), read back through the process owner.
+#[test]
+#[cfg(unix)]
+fn the_launched_dev_starts_at_niceness_ten_and_children_inherit() {
+    use std::process::Command;
+    let d = tempfile::tempdir().unwrap();
+    let out = d.path().join("dev.out");
+    let (_, pid) = arrancar(
+        &sh(r#"echo "{\"sessionID\":\"ses_$1\"}"; sleep 30"#),
+        "n1",
+        d.path(),
+        &out,
+        &[],
+        &sesion_de_linea,
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    // Every live child of the dev: a later fork reads the same niceness.
+    let tabla = relay_core::proceso::listar().expect("snapshot runs");
+    let propio = relay_core::proceso::prioridad(pid);
+    let hijos: Vec<i32> = tabla
+        .iter()
+        .filter(|p| p.ppid == pid)
+        .map(|p| relay_core::proceso::prioridad(p.pid).unwrap_or(-99))
+        .collect();
+    let _ = Command::new("kill").arg(pid.to_string()).status();
+    assert_eq!(
+        propio,
+        Some(10),
+        "the dev harness process runs at niceness 10"
+    );
+    assert!(
+        hijos.iter().all(|nice| *nice == 10),
+        "every later fork inherits niceness 10: {tabla:?}"
+    );
+}

@@ -76,6 +76,27 @@ fn al_worktree(texto: &str, root: &str, project: &str, dir: &str) -> String {
     out
 }
 
+/// La línea exacta de entrega: el único constructor que usan todos los
+/// generadores de prompts (`armar` y el prompt auto de `auto.rs`), para
+/// que un cambio de flags se haga en un solo punto (PROMPT-ENTREGAR-EXACTO).
+/// `helper` ya trae el subcomando (`<relay> dev_worktree`). Sin `dir` el
+/// SHA va como `$(git rev-parse HEAD)`; sin `id` (el pedido aún no existe:
+/// lo acuña `encolar`) la línea va sin `--pedido`.
+#[must_use]
+pub fn linea_entregar(helper: &str, root: &str, id: &str, dir: &str) -> String {
+    let commit = if dir.is_empty() {
+        "$(git rev-parse HEAD)".to_string()
+    } else {
+        format!("$(git -C {dir} rev-parse HEAD)")
+    };
+    let pedido = if id.is_empty() {
+        String::new()
+    } else {
+        format!(" --pedido {id}")
+    };
+    format!("{helper} entregar {root}{pedido} --commit {commit}")
+}
+
 /// The prompt as the dev receives it.
 #[must_use]
 pub fn armar(crudo: &str, c: &Contexto) -> String {
@@ -115,6 +136,7 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
         );
     }
     let (id, dir, base) = (c.id, c.directorio, c.base);
+    let entrega = linea_entregar(c.helper, c.root, id, dir);
     match c.solo_lectura {
         Some(cerrar) => texto.push_str(&format!(
             "\n\nTicket de solo lectura ({id}): lee en {dir}, base {base}. \
@@ -126,7 +148,7 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
             "\n\nEntrega aislada obligatoria ({id}): trabaja en {dir} sobre {rama}, base {base}. \
              El checkout principal es compartido. Haz commit de los archivos de tu ticket, escribe el reporte \
              en gestión citando ese SHA y regístralo antes de declarar reported (entregar rechaza un reporte que \
-             falte o no cite el SHA):\n{helper} entregar {root} --pedido {id} --commit $(git -C {dir} rev-parse HEAD)\n\
+             falte o no cite el SHA):\n{entrega}\n\
              No saques capturas ni verifiques con login: lo que necesite sesión va en `## Qué mirar con sesión` \
              del reporte y el PO lo muestra al dueño. No hagas push, PR, merge ni preview; conserva tu worktree. \
              Los stashes se comparten entre worktrees: no los uses.\n\
@@ -135,12 +157,10 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
              Ahorro (12-12): no escribas texto entre herramientas, nadie lo lee; tu salida es el commit, el \
              reporte y el aviso. Corre los tests de lo que tocaste mientras iteras, pero no los repitas «para la \
              evidencia» antes de entregar: `entregar` corre la selección afectada sobre tu commit y su fila del \
-             gate es la evidencia. Antes de entregar corre `{helper} entregar {root} --pedido {id} --commit $(git -C {dir} rev-parse HEAD) \
+             gate es la evidencia. Antes de entregar corre `{entrega} \
              --revisar`: lista todas las reglas del reporte que fallan de una vez. \
              Busca primero con `grep -n`, mcview o codegraph, y lee solo el rango que necesites (`offset`/`limit`).\n",
             rama = c.rama,
-            helper = c.helper,
-            root = c.root,
         )),
     }
     texto
@@ -218,6 +238,43 @@ mod pruebas {
             "{texto}"
         );
         assert!(!texto.contains("--commit <SHA>"), "{texto}");
+    }
+
+    /// PROMPT-ENTREGAR-EXACTO: `armar` renders the shared builder's line
+    /// (the same one `auto.rs` writes into the auto prompt), and the
+    /// builder's no-worktree variant stays runnable from the dev's cwd.
+    #[test]
+    fn armar_renders_the_shared_delivery_line_builder() {
+        let c = Contexto {
+            id: "T--PM-a--1",
+            ticket: "T",
+            pm: "PM-a",
+            root: "/g/inbox",
+            project: "/p",
+            gestion: "/g",
+            directorio: "/w",
+            rama: "dev/T",
+            base: "main",
+            helper: "/s/bin/relay dev_worktree",
+            mapa: None,
+            area: None,
+            puntos: None,
+            solo_lectura: None,
+            devoluciones: &[],
+        };
+        let linea = linea_entregar(c.helper, c.root, c.id, c.directorio);
+        let texto = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert!(texto.contains(&linea), "{texto}");
+        assert!(texto.contains(&format!("{linea} --revisar")), "{texto}");
+        assert_eq!(
+            linea_entregar("/s/bin/relay dev_worktree", "/g/inbox", "T--PM-a--1", ""),
+            "/s/bin/relay dev_worktree entregar /g/inbox \
+             --pedido T--PM-a--1 --commit $(git rev-parse HEAD)"
+        );
+        assert_eq!(
+            linea_entregar("/s/bin/relay dev_worktree", "/g/inbox", "", ""),
+            "/s/bin/relay dev_worktree entregar /g/inbox --commit $(git rev-parse HEAD)"
+        );
     }
 
     /// The read guidance is one line, verbatim from

@@ -154,6 +154,20 @@ pub struct HeavyResources {
     pub commands: Vec<String>,
 }
 
+/// `[dev_limits]`: bounds of every dev child of the project
+/// (DEV-RECURSOS-ACOTADOS). Absent, the launcher computes the thread cap
+/// from the machine (`relay_core::dev_limits::threads_for`); with
+/// `threads`, that value rules for every capped variable the project does
+/// not pin itself in `[entorno_dev]`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DevLimitsCfg {
+    /// Thread cap for every dev child; absent (or zero, which warns and
+    /// falls back) the launcher computes it from the machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<u64>,
+}
+
 /// `[resources]`: project-declared resource locations: shared stores plus
 /// build output. The core never names a language: each language lists its
 /// own build output under `build_dirs` (`target`, `node_modules/.cache`,
@@ -472,6 +486,14 @@ pub struct ProyectoConfig {
     pub gate: Option<StrOLista>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_entrega: Option<ListaFases>,
+    /// Tests that read the whole tree (`crates/`) and judge any crate, as
+    /// nextest selectors appended to `cargo nextest run --profile ci`
+    /// (`-p <crate> --test <bin>`, optional `-E` filter). The delivery
+    /// selection runs them always, whatever crates the diff touches, and
+    /// `entregar` runs them in its quick phase before queueing a gate. Empty:
+    /// nothing extra runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tests_arbol: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_reglas: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -562,6 +584,10 @@ pub struct ProyectoConfig {
     /// A non-string value fails the read closed (malformed table).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub entorno_dev: BTreeMap<String, String>,
+    /// `[dev_limits]`: thread cap of every dev child; absent, the launcher
+    /// computes it from the machine (DEV-RECURSOS-ACOTADOS).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dev_limits: Option<DevLimitsCfg>,
     /// Known-failures list, relative inside the gate tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallos_conocidos: Option<String>,
@@ -599,6 +625,7 @@ impl Default for ProyectoConfig {
             ruta: None,
             gate: None,
             gate_entrega: None,
+            tests_arbol: Vec::new(),
             gate_reglas: None,
             gate_siempre: Vec::new(),
             checks_registro: Vec::new(),
@@ -638,6 +665,7 @@ impl Default for ProyectoConfig {
             gate_tests: None,
             mapa: None,
             entorno_dev: BTreeMap::new(),
+            dev_limits: None,
         }
     }
 }
@@ -665,12 +693,41 @@ impl ProyectoConfig {
         crate::roles::vigentes(&self.por_defecto, &self.roles)
     }
 
+    /// The dev model this config makes effective.
+    #[must_use]
+    pub fn modelo_dev(&self) -> Option<String> {
+        crate::roles::modelo(&self.roles_vigentes(), "dev").map(str::to_string)
+    }
+
     /// La config como JSON: lo que imprime `relay config show --json`.
     pub fn a_json(&self) -> Result<String, Error> {
         serde_json::to_string_pretty(self).map_err(|e| Error::Json {
             motivo: e.to_string(),
         })
     }
+}
+
+/// Notice when the app checkout and the gestión declare different
+/// `[roles.dev].modelo`: the launcher reads the app, so the gestión copy kept
+/// for compatibility must not stay silent with another value. Names both
+/// files and both models; `None` when one side is silent or they agree.
+#[must_use]
+pub fn aviso_modelo_dev(app: &ProyectoConfig, gestion: &ProyectoConfig) -> Option<String> {
+    let (de_app, de_gestion) = (app.modelo_dev()?, gestion.modelo_dev()?);
+    if de_app == de_gestion {
+        return None;
+    }
+    let ruta = |c: &ProyectoConfig| {
+        c.ruta
+            .as_deref()
+            .map_or_else(|| "sin archivo".to_string(), |r| r.display().to_string())
+    };
+    Some(format!(
+        "[roles.dev].modelo no coincide: {} declara {de_app} y {} declara {de_gestion}; \
+         manda el checkout de la app",
+        ruta(app),
+        ruta(gestion)
+    ))
 }
 
 /// Whether the project at `project` opted in to the `## Transiciones`
@@ -1181,6 +1238,60 @@ pub fn dev_env_en(project: &Path) -> BTreeMap<String, String> {
     leer(project).map(|c| dev_env(&c)).unwrap_or_default()
 }
 
+/// Thread cap N of one dev child of `config` (DEV-RECURSOS-ACOTADOS): the
+/// declared `[dev_limits] threads` when positive, else the machine
+/// computation (`cores` over `dev_quota`, floored). A zero value warns on
+/// stderr and falls back to the computation; the strict reader already
+/// refuses a non-integer.
+#[must_use]
+pub fn dev_thread_count(config: &ProyectoConfig, cores: usize, dev_quota: usize) -> usize {
+    match config.dev_limits.as_ref().and_then(|l| l.threads) {
+        Some(n) if n > 0 => n.min(usize::MAX as u64) as usize,
+        Some(_) => {
+            eprintln!("[aviso] [dev_limits] threads must be above 0; using the computed cap");
+            relay_core::dev_limits::threads_for(cores, dev_quota)
+        }
+        None => relay_core::dev_limits::threads_for(cores, dev_quota),
+    }
+}
+
+/// Final thread-cap environment of one dev child: the capped variables at
+/// the resolved N, with the declared `[entorno_dev]` keys winning per
+/// variable (a project that already pins e.g. `CARGO_BUILD_JOBS` keeps it).
+#[must_use]
+pub fn dev_launch_env(
+    config: &ProyectoConfig,
+    cores: usize,
+    dev_quota: usize,
+) -> BTreeMap<String, String> {
+    let mut env = dev_env(config);
+    for (k, v) in relay_core::dev_limits::thread_env(dev_thread_count(config, cores, dev_quota)) {
+        env.entry(k).or_insert(v);
+    }
+    env
+}
+
+/// [`dev_launch_env`] of the project at `project`, fail-open: an unreadable
+/// project still gets the computed caps (no declared values to honor, no
+/// override to respect), so the limits apply to every dev either way.
+#[must_use]
+pub fn dev_launch_env_en(
+    project: &Path,
+    cores: usize,
+    dev_quota: usize,
+) -> BTreeMap<String, String> {
+    leer(project).map_or_else(
+        |_| {
+            relay_core::dev_limits::thread_env(relay_core::dev_limits::threads_for(
+                cores, dev_quota,
+            ))
+            .into_iter()
+            .collect()
+        },
+        |c| dev_launch_env(&c, cores, dev_quota),
+    )
+}
+
 /// Resolved `[resources.cache]` env and warnings (fail-open).
 ///
 /// No section → empty env, no warnings. `requires` missing from PATH or an
@@ -1249,7 +1360,10 @@ fn start_server(server: &str, dir: &str, env: &BTreeMap<String, String>) {
     if std::fs::create_dir_all(&tmp).is_err() {
         return;
     }
-    let _ = std::process::Command::new("sh")
+    let Ok(shell) = relay_core::proceso::shell() else {
+        return;
+    };
+    let _ = std::process::Command::new(shell)
         .arg("-c")
         .arg(server)
         .envs(env)
