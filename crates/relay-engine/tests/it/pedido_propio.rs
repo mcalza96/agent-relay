@@ -268,3 +268,18 @@ fn the_po_cannot_review_ok_its_own_request_but_a_pm_can() {
     let fila = revisar_como(&c, &id, "PM-nucleo").unwrap();
     assert_eq!(fila["veredicto"], "ok", "{fila}");
 }
+
+/// The launcher serves its queue from the table: a pending `.json` row would
+/// let the motor launch a dev for a request that already has no use for one.
+#[test]
+fn the_own_request_never_stays_in_the_launcher_queue() {
+    use relay_engine::lanzador::elegir::cola_pendiente;
+    let c = caso("po/algo");
+    let gh = forja("po/algo", &c.head, "dueno", "dueno", "open");
+    let id = correr(&c, &c.head, "PO", &gh).unwrap();
+    let en_cola: Vec<String> = cola_pendiente(&c.root)
+        .iter()
+        .filter_map(|e| e.datos["id"].as_str().map(str::to_string))
+        .collect();
+    assert!(!en_cola.contains(&id), "{id} sigue en la cola: {en_cola:?}");
+}
