@@ -531,10 +531,8 @@ pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String
         r => r?,
     };
     let project = PathBuf::from(texto(&entry, "project"));
-    let harness = match texto(&entry, "harness") {
-        "" => harness_propio(&project),
-        h => h.to_string(),
-    };
+    let propio = harness_propio(&project);
+    let harness = relay_engine::sesion_dev::harness_de(&entry, &propio).to_string();
     let sesion = texto(&entry, "session").to_string();
     let pids = relay_harness::sesion::pids_corrida(id);
     // Another harness has no session interrupt: only its run processes can

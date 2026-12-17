@@ -112,7 +112,12 @@ pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Re
         let mismo_arbol = arbol_verde
             .as_deref()
             .is_some_and(|t| arbol_de(git, p.project, &f).as_deref() == Some(t));
+        // A head already replaced on the forge never gets a gate: it could
+        // only end refused below, after a whole suite.
         if !mismo_arbol {
+            if let Some(e) = head_cambiado(m, p.head, n) {
+                return Err(e);
+            }
             match m.puerta(&f, &base, desde) {
                 Puerta::Verde => {
                     verde.get_or_insert_with(|| base.clone());
@@ -122,10 +127,8 @@ pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Re
                 Puerta::Tope(detalle) => return Ok(Fin::Tope(detalle)),
             }
         }
-        if m.head_actual().is_some_and(|h| h != p.head) {
-            return Err(format!(
-                "el head del PR #{n} cambió durante el gate; repite registrar-pr; no se mergeó"
-            ));
+        if let Some(e) = head_cambiado(m, p.head, n) {
+            return Err(e);
         }
         if let Some(detalle) = m.veto() {
             return Err(detalle);
@@ -150,6 +153,13 @@ pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Re
             Err(e) => return Err(e.to_string()),
         }
     }
+}
+
+/// The refusal when the forge head is no longer the row's head.
+fn head_cambiado(m: &dyn Mundo, head: &str, n: u64) -> Option<String> {
+    m.head_actual().filter(|h| h != head).map(|_| {
+        format!("el head del PR #{n} cambió durante el gate; repite registrar-pr; no se mergeó")
+    })
 }
 
 /// Whether `base` contains `verde` (main moved forward, never rewritten).

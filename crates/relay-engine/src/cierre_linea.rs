@@ -37,10 +37,7 @@ fn muertos_del_harness(root: &Path, nombre: &str, project: &Path) -> BTreeMap<St
         if !sin_recibo || procesados.contains(sesion) {
             continue;
         }
-        let harness = match texto(&e, "harness") {
-            "" => propio.as_str(),
-            h => h,
-        };
+        let harness = crate::sesion_dev::harness_de(&e, &propio);
         if matches!(lector(harness).estado(sesion), Ok(Estado::Muerta)) {
             muertos.insert(id.to_string(), "sin_entrega".to_string());
         }

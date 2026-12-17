@@ -68,16 +68,24 @@ pub fn exigir_idle(
     propio: &str,
 ) -> Result<(), String> {
     let sesion = texto(entry, "session");
-    let harness = match texto(entry, "harness") {
-        "" => propio,
-        h => h,
-    };
     exigir_terminada(
-        lector(harness).as_ref(),
+        lector(harness_de(entry, propio)).as_ref(),
         sesion,
         data.is_some_and(|d| entregado(&GitCli, entry, d)),
         devs_procesados(root).contains(sesion),
     )
+}
+
+/// The harness that ran a launch: the one it recorded, else the one its
+/// session id names (`ses_…` is opencode's), else the project's dev role.
+/// The role is today's config: a launch older than a harness change must
+/// not be read with the new one.
+pub fn harness_de<'a>(entry: &'a Value, propio: &'a str) -> &'a str {
+    match texto(entry, "harness") {
+        "" if texto(entry, "session").starts_with("ses_") => "opencode",
+        "" => propio,
+        h => h,
+    }
 }
 
 /// The dev harness of the project's roles, else agent-relay's own (`lanzar.propio`).
@@ -134,6 +142,16 @@ mod tests {
             }
             .to_string())
         }
+    }
+
+    #[test]
+    fn a_launch_without_harness_is_read_by_its_session_id() {
+        let opencode = json!({"session": "ses_d7f0aa3d8ffelWLN0lOQKBI8uP"});
+        assert_eq!(harness_de(&opencode, "grok"), "opencode");
+        let otro = json!({"session": "cb0f8cd9-148d-450e-a037-a9e1163fc547"});
+        assert_eq!(harness_de(&otro, "grok"), "grok");
+        let dicho = json!({"session": "ses_x", "harness": "codex"});
+        assert_eq!(harness_de(&dicho, "grok"), "codex");
     }
 
     /// Was `test_motor_idle_por_recibo` (head moved, no receipt, receipt on the commit).
