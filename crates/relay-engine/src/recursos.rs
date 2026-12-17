@@ -1996,19 +1996,16 @@ fn live_ids_of(projects: &[(PathBuf, PathBuf)]) -> Option<std::collections::Hash
 /// machine threshold guards the age. An unreadable receipt base stops the
 /// whole pass: unknown liveness keeps everything (fail closed).
 #[must_use]
-pub fn prune_tmp_orphans(casa: &Path, projects: &[(PathBuf, PathBuf)]) -> Vec<String> {
+pub fn prune_tmp_orphans(
+    casa: &Path,
+    projects: &[(PathBuf, PathBuf)],
+    roots: &[PathBuf],
+    now: f64,
+) -> Vec<String> {
     let Some(live_ids) = live_ids_of(projects) else {
         return Vec::new();
     };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64());
-    sweep_tmp_orphans(
-        &relay_avisos::disco::temp_roots(),
-        &live_ids,
-        tmp_orphan_h(Some(casa)),
-        now,
-    )
+    sweep_tmp_orphans(roots, &live_ids, tmp_orphan_h(Some(casa)), now)
 }
 
 /// Disk relief before giving up (MAQUINA-DESPIERTA-DISCO): orphan gate

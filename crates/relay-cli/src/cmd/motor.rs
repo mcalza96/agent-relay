@@ -247,6 +247,7 @@ pub fn run(args: &[String]) -> i32 {
                 legacy: None,
                 reconciliar: Some(&mut paso),
                 motor: Some(&mut reglas),
+                tmp_roots: &relay_core::fs::temp_roots(),
             });
             preparar_mapa(&casa);
             println!(
@@ -511,6 +512,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 legacy: None,
                 reconciliar: Some(&mut paso),
                 motor: Some(&mut reglas),
+                tmp_roots: &relay_core::fs::temp_roots(),
             });
             preparar_mapa(casa);
             let linea = serde_json::json!({

@@ -93,6 +93,30 @@ pub struct Tick<'a> {
     pub reconciliar: Option<&'a mut dyn crate::reconciliar::Paso>,
     /// Motor rules: integrate, register, resume; `None` skips.
     pub motor: Option<&'a mut dyn crate::reconciliar::Paso>,
+    /// Machine temp roots the orphan build-dir sweep scans; production
+    /// passes [`relay_core::fs::temp_roots`], tests their own dir or none
+    /// (a test never walks the machine's real temp roots).
+    pub tmp_roots: &'a [PathBuf],
+}
+
+/// Seconds between two orphan build-dir sweeps (TMP-HUERFANOS). The sweep
+/// only removes dirs idle for hours, so a pass every ten minutes frees the
+/// same disk; walking a temp root of 15k entries on every tick does not.
+pub const TMP_BARRIDO_S: f64 = 600.0;
+
+/// Whether the orphan sweep is due at `ahora`, and marks it done when it
+/// is (`<casa>/<estado>/tmp-huerfanos.json`). An unreadable mark is due.
+fn barrido_tmp_toca(casa: &Path, ahora: f64) -> bool {
+    let marca = casa.join(DIR_ESTADO).join("tmp-huerfanos.json");
+    let previo = std::fs::read_to_string(&marca)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("ts")?.as_f64());
+    if previo.is_some_and(|p| (0.0..TMP_BARRIDO_S).contains(&(ahora - p))) {
+        return false;
+    }
+    let _ = relay_core::fs::write_atomic(&marca, serde_json::json!({"ts": ahora}).to_string());
+    true
 }
 
 /// Motor state dir of a gestion (`<gestion>/.sesiones/motor`).
@@ -409,6 +433,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         legacy,
         mut reconciliar,
         mut motor,
+        tmp_roots,
     } = cfg;
     let mut reporte = ReporteTick::default();
     let inicio = Instant::now();
@@ -450,14 +475,14 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     }
     // Orphan build dirs in the machine temp roots (TMP-HUERFANOS): tagged
     // dirs older than the machine threshold with no holder go whole, once
-    // per tick, machine-wide like the cache trim above.
-    {
+    // every TMP_BARRIDO_S, machine-wide like the cache trim above.
+    if !tmp_roots.is_empty() && barrido_tmp_toca(casa, ahora) {
         let proyectos: Vec<(PathBuf, PathBuf)> = registro
             .lista()
             .iter()
             .map(|e| (PathBuf::from(&e.repo), PathBuf::from(&e.gestion)))
             .collect();
-        let lineas = crate::recursos::prune_tmp_orphans(casa, &proyectos);
+        let lineas = crate::recursos::prune_tmp_orphans(casa, &proyectos, tmp_roots, ahora);
         anotar_log(casa, &lineas);
     }
     // Process storm: one alarm per episode over the live `relay` processes,
