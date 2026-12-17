@@ -82,7 +82,6 @@ mod pr_quieta;
 mod predecesor_derivado;
 mod prefirma;
 mod prefirma_aplicar;
-mod prefirma_reglas;
 mod preview_espera;
 mod prompt;
 mod reacciones;
