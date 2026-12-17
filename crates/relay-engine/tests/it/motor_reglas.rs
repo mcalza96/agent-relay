@@ -819,7 +819,7 @@ fn merge_desde_github_no_lee_la_conversacion_de_una_pr_cerrada() {
 }
 
 #[test]
-fn merge_desde_github_firmado_corre_mergear_con_el_head() {
+fn merge_desde_github_firmado_deja_el_encolado_al_drenador() {
     let firma = json!({"pr": 5, "sha": "c1", "por": "po", "nota": "/merge https://github.com/o/r/pull/5#issuecomment-1"});
     let m = con_merge(Falso {
         firmas: vec![firma],
@@ -832,9 +832,11 @@ fn merge_desde_github_firmado_corre_mergear_con_el_head() {
         AHORA,
         Efe::default(),
     );
-    assert_eq!(
-        m.llamadas,
-        vec!["dev_worktree mergear /g/inbox --pr 5 --head c1 --merge-auto"]
+    // FLUJO-COLA-AL-MOTOR: the signature wakes the drainer; the rule enqueues nothing.
+    assert!(
+        !m.llamadas.iter().any(|l| l.contains("mergear")),
+        "{:?}",
+        m.llamadas
     );
 }
 
@@ -844,10 +846,8 @@ fn merge_desde_github_en_rojo_comenta_una_vez_y_espera() {
     let mundo = || {
         con_merge(Falso {
             firmas: vec![firma.clone()],
-            respuestas: vec![(
-                "dev_worktree mergear".into(),
-                Err(Falla::Error("gate rojo: test_x".into())),
-            )],
+            gates: vec![json!({"sha": "f1", "head": "c1", "resultado": "rojo",
+                               "detalle": "gate rojo: test_x"})],
             ..Falso::default()
         })
     };

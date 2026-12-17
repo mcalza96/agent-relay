@@ -1,5 +1,5 @@
 //! `relay dev_worktree mergear <root> (--pedido ID | --pr N) [--candados-ok M]
-//! [--sin-rojo M] [--head SHA] [--merge-auto] [--completo]`: queues the merge,
+//! [--sin-rojo M] [--head SHA] [--completo]`: queues the merge,
 //! native. A queued merge resolves without touching the launcher: the motor's
 //! `lanzar` rule launches from its own tick; a refusal changes nothing.
 
@@ -59,7 +59,6 @@ pub fn run(args: &[String]) -> i32 {
         candados_ok: flag(args, "--candados-ok"),
         sin_rojo: flag(args, "--sin-rojo"),
         head: flag(args, "--head"),
-        merge_auto: flag_present(args, "--merge-auto"),
         git: &GitCli,
         forja: &GhCli,
         relay: &relay,
