@@ -6,6 +6,9 @@
 //! refusal. The world mirrors `cerrar_cli` (bare origin, app checkout,
 //! managed worktree, launch record, receipt) plus a `gh` stub that
 //! answers the PR read from the forge.
+// The `gh` stub is a `/bin/sh` script, which Windows cannot run: the
+// forge read comes back empty there (WIN-CI-BLOQUEANTE).
+#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use serde_json::{json, Value};
