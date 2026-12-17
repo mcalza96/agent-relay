@@ -54,6 +54,17 @@ relay = "crates/relay-cli/src/main.rs"
 #   [[locks]]   the contracts over connections.
 # See the `mcview-install` skill.
 
+
+# The delivery flow, dev commit to main (owner 2026-12-17: review the whole flow
+# with mcview). One surface per step, so each walk starts at a declared door.
+[surfaces]
+paso_entregar = ["crates/relay-cli/src/cmd/dev_worktree_entregar.rs:run"]
+paso_registrar_pr = ["crates/relay-cli/src/cmd/dev_worktree_registrar.rs:run"]
+paso_revisar = ["crates/relay-cli/src/cmd/dev_worktree_revisar.rs:run"]
+paso_aprobar = ["crates/relay-cli/src/cmd/dev_worktree_aprobar.rs:run"]
+paso_mergear = ["crates/relay-cli/src/cmd/dev_worktree_mergear.rs:run"]
+paso_gate_cola = ["crates/relay-cli/src/cmd/gate_ejecutar.rs:run"]
+
 # One owner per concept (epic-consolidacion): a function that uses a raw
 # marker outside its canonical owner is a reimplementation to fold back.
 [primitives.git_cli]
