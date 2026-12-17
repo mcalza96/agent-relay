@@ -278,6 +278,17 @@ fn grok_lee_su_sesion_de_la_linea_json() {
 }
 
 #[test]
+fn grok_toma_su_sesion_del_comando() {
+    let h = grok_falso();
+    let cmd: Vec<String> = ["env", "grok", "--session-id", "0190-x", "-p"]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    assert_eq!(h.sesion_del_comando(&cmd).as_deref(), Some("0190-x"));
+    assert_eq!(h.sesion_del_comando(&cmd[..2]), None);
+}
+
+#[test]
 fn el_guard_de_grok_se_reescribe_solo_si_cambia() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("hooks");
