@@ -467,7 +467,7 @@ fn cli() -> Command {
     );
     toplevel = toplevel.subcommand(
         Command::new("rendimiento")
-            .about("read-only snapshot of time and resource use (native): <gestion> [--dias N] [--json]")
+            .about("read-only snapshot of time and resource use (native): <gestion> [--dias N] [--desde FECHA] [--json]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
