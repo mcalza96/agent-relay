@@ -17,6 +17,15 @@ use crate::Error;
 const RECIBO: &str = "recibo.escrito";
 const GATE: &str = "gate.finished";
 
+/// Steps `PRAGMA incremental_vacuum` to the end: it frees one page per row,
+/// and a single step (what `execute_batch` does) frees almost nothing.
+pub(crate) fn vaciar_libre(base: &Connection) -> Result<(), Error> {
+    let mut stmt = base.prepare("PRAGMA incremental_vacuum")?;
+    let mut filas = stmt.query([])?;
+    while filas.next()?.is_some() {}
+    Ok(())
+}
+
 /// Rewrites every event row that is not in the slim format. Idempotent.
 pub(crate) fn reducir(base: &mut Connection) -> Result<(), Error> {
     let tx = base.transaction()?;
@@ -56,6 +65,11 @@ pub(crate) fn reducir(base: &mut Connection) -> Result<(), Error> {
         }
     }
     tx.commit()?;
-    base.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM; PRAGMA incremental_vacuum;")?;
+    // The trimmed rows leave their pages scattered inside `eventos`:
+    // `incremental_vacuum` returns the free tail and one full `VACUUM`
+    // compacts what is left. The `VACUUM` is best effort: a busy base keeps
+    // the incremental result and the next connection retries the reclaim.
+    vaciar_libre(base)?;
+    let _ = base.execute_batch("VACUUM;");
     Ok(())
 }

@@ -18,6 +18,8 @@
 //! escribir (sin transaccion, sin recrear vistas) para no competir por el
 //! lock con el escritor unico. Para cambiar una vista, subir `VERSION_ESQUEMA`
 //! y extender `migrar` con el cambio detras de un `if version < N`.
+//! La version se escribe recien cuando la migracion de datos termino: una
+//! pasada que falla (base ocupada) se reintenta en la proxima apertura.
 
 use std::path::{Path, PathBuf};
 
@@ -43,7 +45,11 @@ use crate::Error;
 /// residual per-gestion state files — the away window, the macOS sleep
 /// cache, the token-sample baseline — leave `.sesiones/` for the event
 /// store through [`crate::estado`]).
-pub const VERSION_ESQUEMA: i64 = 7;
+/// EVENTOS-SIN-COPIAS raises it to 8: the trim of old fat events is a
+/// versioned data migration too, and 7 was already written when its trailing
+/// VACUUM could not finish on a live base. 8 re-runs the trim; the freed
+/// pages are returned by `incremental_vacuum` on the next openings.
+pub const VERSION_ESQUEMA: i64 = 8;
 
 /// Nombre del archivo bajo `<raiz de inbox>/.relay/`.
 pub const NOMBRE_DB: &str = "eventos.db";
@@ -412,8 +418,8 @@ fn columnas(base: &Connection, tabla: &str) -> Result<Vec<String>, Error> {
 
 /// Lleva una base vieja al esquema actual: reconstruye `eventos` si le
 /// faltan las generadas, asegura indices y recrea las vistas. Idempotente.
-/// Al terminar deja `PRAGMA user_version = VERSION_ESQUEMA`, asi la proxima
-/// `conectar` no escribe.
+/// No fija `user_version`: `conectar` lo hace cuando la migracion de datos
+/// tambien termino, asi una pasada fallida se reintenta.
 pub(crate) fn migrar(base: &mut Connection) -> Result<(), Error> {
     let cols = columnas(base, "eventos")?;
     let completa = ["ticket", "pr", "modo"]
@@ -440,7 +446,6 @@ pub(crate) fn migrar(base: &mut Connection) -> Result<(), Error> {
     tx.execute_batch(DDL_INDICES)?;
     tx.execute_batch(DDL_VISTAS)?;
     tx.commit()?;
-    base.execute_batch(&format!("PRAGMA user_version = {VERSION_ESQUEMA}"))?;
     Ok(())
 }
 
@@ -519,6 +524,7 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
     if version < VERSION_ESQUEMA {
         migrar(&mut base)?;
         crate::reducir::reducir(&mut base)?;
+        base.execute_batch(&format!("PRAGMA user_version = {VERSION_ESQUEMA}"))?;
     }
     crate::compromiso::migrar(&base)?;
     if !existia || puede_migrar(ruta) {
@@ -569,12 +575,21 @@ fn migracion_ajena(ruta: &Path, version: i64) -> Error {
 /// EVENTOS-RETENCION: turns on `auto_vacuum=INCREMENTAL` once on a database
 /// created without it (the mode only takes effect after a `VACUUM`). Best
 /// effort: a busy database keeps its mode and the next connect retries.
+/// Then returns the pages a trim left on the freelist (EVENTOS-SIN-COPIAS):
+/// `incremental_vacuum` needs no exclusive lock, unlike the full `VACUUM`
+/// that used to fail on the live base.
 fn activar_vacio_incremental(base: &Connection) {
     let modo: i64 = base
         .query_row("PRAGMA auto_vacuum", [], |f| f.get(0))
         .unwrap_or(2);
     if modo != 2 {
         let _ = base.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;");
+    }
+    let libres: i64 = base
+        .query_row("PRAGMA freelist_count", [], |f| f.get(0))
+        .unwrap_or(0);
+    if libres > 0 {
+        let _ = crate::reducir::vaciar_libre(base);
     }
 }
 
