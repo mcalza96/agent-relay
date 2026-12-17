@@ -296,6 +296,28 @@ fn escribir_fila(c: &CasoFirma, id: &str, seq: u64, estado: &str, extra: Value) 
     relay_gate::cola_io::escribir(&c.gestion, &[fila]).unwrap();
 }
 
+/// FLUJO-COLA-AL-MOTOR: aprobar wakes the drainer; the sweep enqueues.
+fn firmar_y_drenar(c: &CasoFirma) -> String {
+    let fila = firmar(c, &c.head).unwrap();
+    assert_eq!(fila["merge_auto"], "drenador-despertado", "{fila}");
+    let hechos = relay_engine::merge_auto::encolar_listas(
+        &c.root,
+        &GitCli,
+        &FalsoGitHub::default(),
+        Path::new("/no/existe/bin/relay"),
+    )
+    .unwrap();
+    match hechos.as_slice() {
+        [(
+            7,
+            relay_engine::merge_auto::Veredicto::Procede(
+                relay_engine::merge_auto::Resultado::Encolado(id),
+            ),
+        )] => id.clone(),
+        otro => panic!("{otro:?}"),
+    }
+}
+
 fn receta_falta_firma(c: &CasoFirma) -> String {
     format!(
         "faltan aprobaciones tecnica para PR #7 sobre HEAD {}; registra con: \
@@ -309,12 +331,7 @@ fn receta_falta_firma(c: &CasoFirma) -> String {
 #[test]
 fn firmar_con_fila_viva_encola_una_vez_y_reporta_en_cola() {
     let c = caso_firma();
-    let primera = firmar(&c, &c.head).unwrap();
-    assert_eq!(
-        primera["merge_auto"],
-        json!({"estado": "merge-encolado", "gate_pedido": "G-1"}),
-        "{primera}"
-    );
+    assert_eq!(firmar_y_drenar(&c), "G-1");
     // The second signature (same head already signed) sees the live row:
     // it does not enqueue again, and reports `en-cola` instead of omitting
     // merge_auto (FIRMA-CUBRE-SYNC criterion 3).
@@ -450,12 +467,7 @@ fn a_signature_landed_mid_run_requeues_at_rescue_instead_of_waiting() {
     let c = caso_firma();
     // The signature lands while the first row runs: `aprobar` sees the
     // live row and reports no `merge-encolado`.
-    let primera = firmar(&c, &c.head).unwrap();
-    assert_eq!(
-        primera["merge_auto"],
-        json!({"estado": "merge-encolado", "gate_pedido": "G-1"}),
-        "{primera}"
-    );
+    assert_eq!(firmar_y_drenar(&c), "G-1");
     let tomada = relay_gate::cola_io::claim(&c.gestion, 1, 0, false, 2_000_000_000)
         .unwrap()
         .expect("claimed G-1");
