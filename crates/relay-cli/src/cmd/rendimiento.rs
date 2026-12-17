@@ -24,7 +24,6 @@ use relay_gate::cola::Entrada;
 use relay_git::{Git, GitCli};
 use relay_observe::metricas::fecha::Ts;
 use relay_observe::metricas::presupuesto::percentil;
-use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -172,24 +171,11 @@ fn mediana_i(valores: &[i64]) -> Option<f64> {
 
 // ── 1. Pasos ─────────────────────────────────────────────────────────────
 
-/// La base de eventos en solo lectura (`mode=ro` + `query_only`: no crea,
-/// no migra y no escribe ni con el WAL ajeno).
-fn abrir_eventos(inbox: &Path) -> Option<Connection> {
-    let ruta = relay_log::ruta_db(inbox);
-    if !ruta.is_file() {
-        return None;
-    }
-    let base = Connection::open_with_flags(&ruta, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    base.execute_batch("PRAGMA query_only=ON; PRAGMA busy_timeout=5000;")
-        .ok()?;
-    Some(base)
-}
-
 /// Primer evento de cada tipo por pedido, como epoch: el mínimo por
 /// (pedido, tipo), no la primera fila del archivo (el orden textual de `ts`
 /// no es el del tiempo entre husos).
 fn primeros_eventos(inbox: &Path) -> Option<BTreeMap<String, BTreeMap<String, i64>>> {
-    let base = abrir_eventos(inbox)?;
+    let base = relay_log::abrir_lectura(&relay_log::ruta_db(inbox)).ok()?;
     let marcas = vec!["?"; TIPOS.len()].join(",");
     let sql = format!("SELECT pedido, tipo, ts FROM eventos WHERE tipo IN ({marcas})");
     let mut consulta = base.prepare(&sql).ok()?;
