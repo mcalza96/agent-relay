@@ -75,7 +75,8 @@ fn skill_clone(base: &Path) -> PathBuf {
             &skill.to_string_lossy(),
         ],
     );
-    skill
+    // Canonical, as the writer stores it (macOS temp dirs are symlinked).
+    std::fs::canonicalize(skill).unwrap()
 }
 
 /// A project through the registry: `<base>/casa/proyectos.toml` maps the
