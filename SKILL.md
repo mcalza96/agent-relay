@@ -191,6 +191,8 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
    timeout is at least as long as the command. Costly fixtures (a git repo, a service) come from
    one shared primitive, enforced by a uniqueness test whose list of offenders only shrinks; the PO
    tickets the primitive, never each slow test. Read `references/test-speed.md`.
+   What a test is worth, and the review recipe that keeps the suite lean
+   without growing the code: `references/test-health.md`.
 7. **Finish on purpose.** When tickets appear faster than they close, write a closing plan:
    - a result-based definition of done and a few steps;
    - everything else frozen;
@@ -413,6 +415,7 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `references/gates.md` | Changing gates without overfitting, hidden sets, evaluators |
 | `references/prompts.md` | Prompts for dev sessions and for returns |
 | `references/test-speed.md` | Fast suites and single-run output |
+| `references/test-health.md` | What a test is worth; suite review recipe |
 | `references/closing.md` | Closing plan for an epic that keeps growing |
 | `references/parent-focus.md` | The PM's own todo, ticket cap, children never mutate the board |
 | `references/focus-log.md` | Focus files per project and line: objectives and directives that survive compaction |
