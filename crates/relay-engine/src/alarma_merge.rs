@@ -152,20 +152,13 @@ fn fallos_de_main(gestion: &Path, project: &str) -> Vec<String> {
 /// event for the verdict and returns how many cohort orders took it
 /// (0 → legacy path).
 pub fn veredicto(root: &Path, pr: u64, head: &str, verde: bool) -> Result<usize, String> {
-    use relay_core::evento::Evento;
     let head = relay_core::ids::Sha::nuevo(head).map_err(|e| e.to_string())?;
     let ahora = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let en = relay_gate::delivery::iso_utc(ahora);
-    let hecho = |pedido, actor, en| Evento::GateTerminado {
-        pedido,
-        head: head.clone(),
-        verde,
-        actor,
-        en,
-    };
-    crate::cohorte_eventos::registrar(root, pr, "gate-cola", &en, hecho)
+    let pedidos = relay_request::recibos::pedidos_de_pr(root, pr);
+    crate::cohorte_eventos::registrar_veredicto(root, &pedidos, &head, verde, &en)
 }
 
 /// `cola.reencolar_espera` as a direct call: the waiting rows whose main
