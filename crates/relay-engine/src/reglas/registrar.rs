@@ -516,29 +516,29 @@ impl Regla for Registrar<'_> {
                     ),
                 });
             }
-            let numero = pr.to_string();
-            let salida = self.mundo.borrow_mut().relay(&[
-                "dev_worktree",
-                "mergear",
-                &inbox,
-                "--pr",
-                &numero,
-                "--head",
-                &head,
-                "--merge-auto",
-            ]);
-            return match salida {
-                Ok(_) => Ok(()),
-                Err(Falla::Error(detalle)) => {
-                    self.devolver_rojo(ctx, entry, datos, &detalle)?;
-                    Err(Falla::Espera {
-                        tipo: "merge".into(),
-                        de: json!(pr),
-                        motivo: format!("merge de GitHub en rojo: {detalle}"),
-                    })
-                }
-                Err(espera) => Err(espera),
-            };
+            // FLUJO-COLA-AL-MOTOR: the signature woke the drainer, the one
+            // place that enqueues. The rule only reports a red gate of this
+            // head back on the PR, where the owner wrote /merge.
+            let proyecto = Self::proyecto(entry, datos).to_string();
+            let rojo = self.mundo.borrow().filas_gate(&proyecto).and_then(|filas| {
+                filas.into_iter().rev().find(|g| {
+                    texto_lleno(g, "resultado") == Some("rojo")
+                        && (texto_lleno(g, "head") == Some(head.as_str())
+                            || texto_lleno(g, "sha") == Some(head.as_str()))
+                })
+            });
+            if let Some(fila) = rojo {
+                let detalle = texto_lleno(&fila, "detalle")
+                    .unwrap_or("gate rojo")
+                    .to_string();
+                self.devolver_rojo(ctx, entry, datos, &detalle)?;
+                return Err(Falla::Espera {
+                    tipo: "merge".into(),
+                    de: json!(pr),
+                    motivo: format!("merge de GitHub en rojo: {detalle}"),
+                });
+            }
+            return Ok(());
         }
         let linea = texto_lleno(entry, "linea").map(str::to_string);
         let quieta = self.quieta(entry, datos, ctx.ahora);

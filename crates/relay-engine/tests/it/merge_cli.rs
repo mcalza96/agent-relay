@@ -108,7 +108,6 @@ fn por_pr<'a>(c: &'a Caso, f: &'a FalsoGitHub) -> Mergear<'a> {
         candados_ok: None,
         sin_rojo: None,
         head: None,
-        merge_auto: false,
         git: &GitCli,
         forja: f,
         relay: Path::new("/no/existe/bin/relay"),

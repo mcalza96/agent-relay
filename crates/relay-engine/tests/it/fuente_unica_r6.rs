@@ -525,7 +525,6 @@ fn mergear_by_pr_queues_from_a_base_row() {
         candados_ok: None,
         sin_rojo: None,
         head: None,
-        merge_auto: false,
         git: &GitCli,
         forja: &f,
         relay: Path::new("/no/existe/bin/relay"),
