@@ -22,9 +22,7 @@ use crate::avanzar::{self, Contexto, Efectos, Falla, Proyecto, FINAL};
 use crate::lanzador::tick_real::TickReal;
 use crate::legacy_pass::ChildRunner;
 use crate::reconciliar::{Aviso, Paso, SalidaPaso, TOPE_HIJO_S};
-use crate::reglas::{
-    EntregaAutorizada, Integrar, Mundo, PrQuieta, Reanudar, Registrar, Reglas, Stuck,
-};
+use crate::reglas::{EntregaAutorizada, Integrar, Mundo, PrQuieta, Reanudar, Registrar, Stuck};
 use relay_core::json::texto_lleno;
 
 /// The only main ref that is read (the background fetch keeps it fresh).
@@ -813,50 +811,6 @@ impl Mundo for MundoReal<'_> {
             .ok()
             .flatten()
     }
-
-    fn reglas_entrega(
-        &mut self,
-        proyecto: &str,
-        base: &str,
-        head: &str,
-        dir: &str,
-    ) -> Result<crate::reglas::RevisionReglas, String> {
-        match crate::delivery_check::reglas(Path::new(proyecto), base, head, Some(Path::new(dir)))?
-        {
-            crate::delivery_check::Reglas::Expiro { .. } => {
-                Ok(crate::reglas::RevisionReglas::Expiro)
-            }
-            crate::delivery_check::Reglas::Pasa { .. } => Ok(crate::reglas::RevisionReglas::Pasa),
-            crate::delivery_check::Reglas::Rechazo { motivo, .. } => Err(motivo),
-        }
-    }
-
-    fn encolar_gate(
-        &mut self,
-        inbox: &Path,
-        entry: &Value,
-        datos: &Value,
-    ) -> Result<String, String> {
-        let campo = |k: &str| {
-            datos
-                .get(k)
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string()
-        };
-        let gestion = inbox
-            .parent()
-            .map_or_else(|| inbox.to_path_buf(), Path::to_path_buf);
-        crate::merge_encolar::encolar_entrega(
-            inbox,
-            &gestion,
-            &campo("id"),
-            entry,
-            &campo("commit"),
-            &self.relay,
-        )
-        .map(|fila| fila.id)
-    }
 }
 
 /// Writes `campos` over the current receipt, drops `quitar`, returns it as stored.
@@ -1108,7 +1062,6 @@ impl PasoMotor<'_> {
         let mut integrar = Integrar { mundo: &mundo };
         let mut registrar = Registrar::new(&mundo, &recibos, &tickets);
         let mut reanudar = Reanudar::new(&mundo);
-        let mut reglas = Reglas { mundo: &mundo };
         let mut autorizada = EntregaAutorizada { mundo: &mundo };
         let mut atascado = Stuck {
             mundo: &mundo,
@@ -1129,7 +1082,6 @@ impl PasoMotor<'_> {
                 &mut registrar,
                 &mut quieta,
                 &mut reanudar,
-                &mut reglas,
                 &mut autorizada,
             ],
         );
