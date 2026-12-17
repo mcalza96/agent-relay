@@ -1199,6 +1199,45 @@ pub fn reap_child(pid: i32) {
     }
 }
 
+/// Takes over every child this process already has when it starts: reaps
+/// the finished ones and waits, each on its own thread, for the live ones;
+/// returns how many it took. After an `exec` ([`reemplazar`]) the children
+/// spawned by the old image are still ours but the threads [`soltar`] left
+/// waiting for them are gone, so each would stay a zombie when it exits.
+/// Call it once at start, before spawning anything: a child someone else
+/// waits for must not be taken. A no-op off unix, where a finished child
+/// leaves no zombie.
+pub fn adopt_children() -> usize {
+    #[cfg(unix)]
+    {
+        use nix::sys::wait::{waitpid, WaitPidFlag, WaitStatus};
+        let mut cosechados = 0;
+        while let Ok(estado) = waitpid(None, Some(WaitPidFlag::WNOHANG)) {
+            if estado == WaitStatus::StillAlive {
+                break;
+            }
+            cosechados += 1;
+        }
+        let propio = std::process::id();
+        let hijos: Vec<u32> = listar()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| p.ppid == propio && p.pid != propio)
+            .map(|p| p.pid)
+            .collect();
+        for &pid in &hijos {
+            std::thread::spawn(move || {
+                let _ = waitpid(nix::unistd::Pid::from_raw(pid as i32), None);
+            });
+        }
+        cosechados + hijos.len()
+    }
+    #[cfg(not(unix))]
+    {
+        0
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {

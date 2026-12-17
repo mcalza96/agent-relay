@@ -456,6 +456,8 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             return 1;
         }
     };
+    // Children of the image this one replaced: nobody waits for them now.
+    relay_core::proceso::adopt_children();
     rt.block_on(async move {
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
         let propio = relay_engine::autoexec::hash_de(&exe).unwrap_or_default();
