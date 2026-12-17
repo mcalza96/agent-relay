@@ -304,33 +304,37 @@ fn aprobar_sin_candados_ok_rechaza_el_merge_automatico_por_borrados() {
 }
 
 #[test]
-fn la_fila_viva_en_cola_recibe_el_motivo_sellado_al_firmar() {
+fn aprobar_sobre_una_espera_de_firma_no_escribe_la_cola() {
     let c = caso();
-    // Una fila viva ya encolada sin motivo: la firma con --candados-ok
-    // reporta en-cola (sin fila nueva) y la fila que correra lleva el sello.
+    // La firma se registra; quien mueve la cola es el drenador.
     let previa: Entrada = serde_json::from_value(json!({
         "id": "G-1", "seq": 1, "proyecto": "app", "project": c.project,
         "sha": c.head, "head": c.head, "pr": 7, "tipo": "merge",
         "etapa": "merge", "clase": "mejora", "ticket": "T-1",
-        "quien": "PM-x", "estado": "encolado", "encolado_ts": 1_700_000_000.0,
-        "reintentos": 0, "veredicto": null, "candados_ok": null,
+        "quien": "PM-x", "estado": "espera", "encolado_ts": 1_700_000_000.0,
+        "reintentos": 0, "veredicto": null,
+        "espera": "firma", "motivo": "espera: firma", "candados_ok": null,
     }))
     .unwrap();
     relay_gate::cola_io::escribir(&c.gestion, &[previa]).unwrap();
 
     let fila_firma = firmar(&c, Some(MOTIVO));
     assert_eq!(
-        fila_firma["merge_auto"],
-        json!({"estado": "en-cola", "gate_pedido": "G-1"}),
+        fila_firma["merge_auto"], "drenador-despertado",
         "{fila_firma}"
     );
-    assert_eq!(filas(&c).len(), 1);
-    assert_eq!(
-        fila(&c, "G-1")
+    let filas = filas(&c);
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert_eq!(filas[0].id, "G-1");
+    assert_eq!(filas[0].estado, "espera");
+    assert!(
+        filas[0]
             .resto
             .get("candados_ok")
-            .and_then(Value::as_str),
-        Some(MOTIVO)
+            .and_then(Value::as_str)
+            .is_none(),
+        "{:?}",
+        filas[0]
     );
 }
 
@@ -338,8 +342,8 @@ fn la_fila_viva_en_cola_recibe_el_motivo_sellado_al_firmar() {
 fn la_fila_reencolada_tras_la_firma_lleva_el_motivo_sellado() {
     let c = caso();
     // Una fila previa esperando la firma, encolada sin motivo (el sello
-    // aun no existia): al firmar con --candados-ok, la fila que sigue a
-    // la cola debe llevar el motivo sellado en este mismo paso.
+    // aun no existia): al firmar con --candados-ok, el barrido del drenador
+    // la reencola y la fila nueva lleva el motivo sellado.
     let receta = format!(
         "faltan aprobaciones tecnica para PR #7 sobre HEAD {}; registra con: \
          relay dev_worktree aprobar {} --pr 7 --sha {}",
@@ -361,15 +365,36 @@ fn la_fila_reencolada_tras_la_firma_lleva_el_motivo_sellado() {
 
     let fila_firma = firmar(&c, Some(MOTIVO));
     assert_eq!(
-        fila_firma["merge_auto"]["estado"], "merge-encolado",
+        fila_firma["merge_auto"], "drenador-despertado",
         "{fila_firma}"
     );
-    let id = fila_firma["merge_auto"]["gate_pedido"].as_str().unwrap();
-    let reencolada = fila(&c, id);
+    let id = encolado(&c);
+    let reencolada = fila(&c, &id);
     assert_eq!(reencolada.estado, "encolado");
     assert_eq!(
         reencolada.resto.get("candados_ok").and_then(Value::as_str),
         Some(MOTIVO),
         "{reencolada:?}"
     );
+}
+
+#[test]
+fn una_espera_por_otro_motivo_no_se_reencola() {
+    let c = caso();
+    let previa: Entrada = serde_json::from_value(json!({
+        "id": "G-1", "seq": 1, "proyecto": "app", "project": c.project,
+        "sha": c.head, "head": c.head, "pr": 7, "tipo": "merge",
+        "etapa": "merge", "clase": "mejora", "ticket": "T-1",
+        "quien": "PM-x", "estado": "espera", "encolado_ts": 1_700_000_000.0,
+        "reintentos": 0, "veredicto": null,
+        "espera": "main", "motivo": "espera: main",
+    }))
+    .unwrap();
+    relay_gate::cola_io::escribir(&c.gestion, &[previa]).unwrap();
+    let _ = firmar(&c, None);
+    assert!(drenar(&c).is_empty());
+    let filas = filas(&c);
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert_eq!(filas[0].id, "G-1");
+    assert_eq!(filas[0].estado, "espera");
 }
