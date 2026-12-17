@@ -110,7 +110,10 @@ pub fn tablero_de(gestion: &Path) -> reunir::Tablero {
         .iter()
         .filter_map(|e| e.get("id").and_then(|v| v.as_str()).map(|id| (id, e)))
         .collect();
-    // Liveness per launch id, observed through the same sources as `vida`.
+    // Liveness per launch id, observed through the same sources as `vida`,
+    // read once: per launch, the queue directory and `gate-cola.jsonl` made
+    // a board pass take ~40 s with ~500 launches (2026-12-17).
+    let lecturas = vida_lecturas::Lecturas::leer(&inbox);
     let mut vivos = BTreeSet::new();
     for e in &lanzamientos {
         let Some(pid) = e.get("id").and_then(|v| v.as_str()) else {
@@ -118,17 +121,16 @@ pub fn tablero_de(gestion: &Path) -> reunir::Tablero {
         };
         let entry = por_id.get(pid).copied().unwrap_or(e);
         let recibo = crudos.get(pid);
-        let en_cola = vida_lecturas::en_cola(&inbox, Some(pid), None);
-        let en_puerta = vida_lecturas::en_gate(gestion, Some(pid), None);
+        let en_cola = lecturas.en_cola(Some(pid), None);
+        let en_puerta = lecturas.en_gate(Some(pid), None);
         let en_log_aqui = en_log.contains(pid);
-        let procesado = procesados.clone();
         let sin_cola: Option<vida::Estado> = None;
         let o = vida::Observado {
             recibo,
             en_cola: &|| en_cola,
             lanzado: &|| en_log_aqui,
             en_gate: &|| en_puerta,
-            procesado: &|s: &str| procesado.contains(s),
+            procesado: &|s: &str| procesados.contains(s),
             firmado: &|_: &Value| false,
             corriendo: &|| None,
             nacio_muerta: &|| false,
