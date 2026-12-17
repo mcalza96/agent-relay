@@ -41,7 +41,6 @@ const PATTERNS: &[(&str, &[&str])] = &[
             "crates/relay-engine/src/daemon.rs",
             "crates/relay-engine/src/merge_cadena.rs",
             "crates/relay-engine/src/merge_encolar.rs",
-            "crates/relay-engine/src/motor_real.rs",
             "crates/relay-engine/src/recursos.rs",
             "crates/relay-gate/src/cola_io.rs",
             "crates/relay-gate/src/delivery.rs",
