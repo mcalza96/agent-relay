@@ -176,6 +176,13 @@ impl<G: Git> Mundo for Real<'_, G> {
                 eprintln!("[aviso] {aviso}");
             }
             super::entorno_dev::con_recursos(&mut entorno, recursos);
+            let worktree = Path::new(texto(entry, "directory"));
+            if let Some(tmp) = crate::recursos::dev_tmpdir(&config, worktree) {
+                super::entorno_dev::con_recursos(
+                    &mut entorno,
+                    BTreeMap::from([("TMPDIR".to_string(), tmp.to_string_lossy().into_owned())]),
+                );
+            }
         }
         let adapter = self.adapter;
         let conocida = adapter.sesion_del_comando(&cmd);
