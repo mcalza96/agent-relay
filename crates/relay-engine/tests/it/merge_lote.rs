@@ -30,8 +30,8 @@ fn git(dir: &Path, args: &str) -> String {
 /// lo saca (p. ej. al cwd del checkout), pánico antes de escribir nada.
 /// Así un `write` copiado a mano fuera del tempdir nunca ensucia el repo.
 fn afirmar_en_tempdir(tmp: &tempfile::TempDir, repo: &Path) {
-    let base = tmp.path().canonicalize().unwrap();
-    let repo_canon = repo.canonicalize().unwrap_or_else(|_| repo.to_path_buf());
+    let base = relay_core::fs::canonical(tmp.path()).unwrap();
+    let repo_canon = relay_core::fs::canonical(repo).unwrap_or_else(|_| repo.to_path_buf());
     assert!(
         repo_canon.starts_with(&base),
         "el repo del test debe vivir bajo su tempdir: {repo_canon:?} fuera de {base:?}",
@@ -40,7 +40,7 @@ fn afirmar_en_tempdir(tmp: &tempfile::TempDir, repo: &Path) {
 
 fn nuevo(archivos: &[&str]) -> (tempfile::TempDir, PathBuf, String, Vec<(u64, String)>) {
     let tmp = tempfile::tempdir().unwrap();
-    let base = tmp.path().canonicalize().unwrap();
+    let base = relay_core::fs::canonical(tmp.path()).unwrap();
     let repo = base.join("repo");
     afirmar_en_tempdir(&tmp, &repo);
     git(
@@ -53,7 +53,10 @@ fn nuevo(archivos: &[&str]) -> (tempfile::TempDir, PathBuf, String, Vec<(u64, St
     git(&repo, "commit -q --allow-empty -m base");
     git(
         &repo,
-        &format!("remote add origin {}", base.join("o.git").display()),
+        &format!(
+            "remote add origin {}",
+            relay_core::fs::url_git_local(&base.join("o.git"))
+        ),
     );
     git(&repo, "push -q origin main");
     let main = git(&repo, "rev-parse HEAD");
@@ -146,18 +149,18 @@ fn tope_del_lote_en_cuatro() {
 fn repo_de_test_siempre_en_tempdir() {
     // Candado: el helper nunca resuelve el repo fuera de su tempdir.
     let (tmp, repo, _main, _prs) = nuevo(&["a"]);
-    let base = tmp.path().canonicalize().unwrap();
-    let repo_canon = repo.canonicalize().unwrap();
+    let base = relay_core::fs::canonical(tmp.path()).unwrap();
+    let repo_canon = relay_core::fs::canonical(&repo).unwrap();
     assert!(
         repo_canon.starts_with(&base),
         "{repo_canon:?} fuera de {base:?}"
     );
-    let temp = std::env::temp_dir().canonicalize().unwrap();
+    let temp = relay_core::fs::canonical(&std::env::temp_dir()).unwrap();
     assert!(
         repo_canon.starts_with(&temp),
         "{repo_canon:?} fuera del temp del sistema {temp:?}",
     );
-    let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let cwd = relay_core::fs::canonical(&std::env::current_dir().unwrap()).unwrap();
     assert!(
         !repo_canon.starts_with(&cwd),
         "{repo_canon:?} dentro del checkout {cwd:?}",

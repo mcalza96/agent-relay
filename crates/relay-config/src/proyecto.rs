@@ -1213,9 +1213,7 @@ fn expand_home(valor: &str) -> String {
 
 /// Whether `programa` is runnable from PATH (the `requires` gate).
 fn on_path(programa: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path).any(|dir| relay_core::fs::is_executable(&dir.join(programa)))
-    })
+    relay_core::fs::programa_en_path(programa)
 }
 
 /// Resolved `[entorno_dev]`: the declared values with a leading `~`

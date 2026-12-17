@@ -4,7 +4,7 @@
 // (`hookSpecificOutput.permissionDecision` / `updatedInput`); un bloqueo sale
 // por exit 2, el mismo deny que grok documenta (10-hooks.md).
 import { aplicarReglasCompartidas } from "../lib/shell_guard.js";
-import { inboxRoot } from "../lib/gestion.js";
+import { devWorktree, inboxRoot } from "../lib/gestion.js";
 
 // Lo que depende del harness se pasa como dato. grok nombra su subagente
 // `task`; el alias genérico `subagent` es el que leen las reglas compartidas.
@@ -63,19 +63,28 @@ export function salidaTrasReglas(payload, e) {
   } };
 }
 
+// grok solo carga hooks de archivos (`~/.grok/hooks/*.json`): `GROK_CONFIG`
+// descarta los hooks. El archivo es global, así que el guard actúa solo en una
+// sesión de relay (buzón en el entorno o cwd en un worktree de dev); las
+// sesiones propias del dueño pasan intactas.
+export function sesionRelay(dir, env = process.env) {
+  return Boolean(env.AGENT_RELAY_BUZON) || Boolean(dir && devWorktree(dir));
+}
+
 // Tubería sin E/S: traduce, aplica las reglas compartidas sobre el evento y
 // devuelve el evento resultante (lo que la política dejó en él).
-export function procesarEvento(payload) {
+export function procesarEvento(payload, env = process.env) {
   const e = eventoDesdePayload(payload);
   if (!e) return null;
   const dir = payload.cwd || e.input.workdir || "";
+  if (!sesionRelay(dir, env)) return null;
   aplicarReglasCompartidas(inboxRoot(dir), e, dir, "grok", ADAPTACION);
   return e;
 }
 
 // Tubería completa sin E/S: lo que el guard imprime por stdout.
-export function procesar(payload) {
-  const e = procesarEvento(payload);
+export function procesar(payload, env = process.env) {
+  const e = procesarEvento(payload, env);
   if (!e) return null;
   return salidaTrasReglas(payload, e);
 }

@@ -188,3 +188,69 @@ fn mergeada_si_falta_con_head_no_visto_registra_el_head_y_mergea() {
         "the rebuilt signature binds to the merged head"
     );
 }
+
+/// #1930: a gate on the old head was still running when the PR moved to a
+/// new head. Its red verdict must not walk the order; the green verdict on
+/// the new head then lands.
+#[test]
+fn un_veredicto_de_un_head_viejo_no_mueve_el_pedido() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).expect(".lanzar");
+    let ruta = relay_log::ruta_db(&root);
+    let mut base = relay_log::conectar(&ruta).expect("eventos.db");
+    sembrar(&mut base, "T-3");
+    encolar(&mut base, "T-3");
+    let id = PedidoId::nuevo("T-3".to_string()).expect("pedido");
+    let nuevos = vec![
+        Evento::PrAbierta {
+            pedido: id.clone(),
+            pr: NumeroPr::nuevo(7).expect("pr"),
+            head: sha(HEAD),
+            actor: actor(),
+            en: en(),
+        },
+        Evento::Firmada {
+            pedido: id.clone(),
+            head: sha(HEAD),
+            actor: actor(),
+            en: en(),
+            harness: None,
+            sesion: None,
+            nota: None,
+        },
+        Evento::EncoladaMerge {
+            pedido: id,
+            actor: actor(),
+            en: en(),
+        },
+    ];
+    for (n, evento) in nuevos.into_iter().enumerate() {
+        relay_log::registrar(&mut base, &evento, &format!("t/T-3/nuevo#{n}"), None)
+            .expect("registra");
+    }
+    drop(base);
+    assert_eq!(estado_de(&root, "T-3"), Estado::EnColaMerge);
+
+    let pedidos = ["T-3".to_string()];
+    let viejo = relay_engine::cohorte_eventos::registrar_veredicto(
+        &root,
+        &pedidos,
+        &sha(STALE),
+        false,
+        AHORA,
+    )
+    .expect("veredicto viejo");
+    assert_eq!(viejo, 0, "the old head's verdict is skipped");
+    assert_eq!(estado_de(&root, "T-3"), Estado::EnColaMerge);
+
+    let nuevo = relay_engine::cohorte_eventos::registrar_veredicto(
+        &root,
+        &pedidos,
+        &sha(HEAD),
+        true,
+        AHORA,
+    )
+    .expect("veredicto nuevo");
+    assert_eq!(nuevo, 1, "the current head's verdict lands");
+}

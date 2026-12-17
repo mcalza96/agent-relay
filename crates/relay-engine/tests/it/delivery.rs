@@ -44,7 +44,7 @@ const ID: &str = "EJ-1--PM-x--1";
 /// A gestion with one launched request and its managed worktree.
 fn fixture() -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().canonicalize().unwrap();
+    let root = relay_core::fs::canonical(tmp.path()).unwrap();
     let app = root.join("app");
     std::fs::create_dir_all(&app).unwrap();
     git(&app, &["init", "-q", "-b", "main"]);
@@ -399,7 +399,7 @@ struct Lanzado {
 fn lanzado() -> Lanzado {
     use relay_engine::lanzamiento::ubicacion;
     let d = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(d.path()).unwrap();
+    let base = relay_core::fs::canonical(d.path()).unwrap();
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");
     let project = base.join("app");
@@ -410,7 +410,7 @@ fn lanzado() -> Lanzado {
     git(&project, &["config", "user.name", "t"]);
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = \"{}\"\nui = false\n", gestion.display()),
+        format!("gestion = '{}'\nui = false\n", gestion.display()),
     )
     .unwrap();
     std::fs::write(project.join("a.txt"), "uno\n").unwrap();
@@ -474,7 +474,7 @@ fn revisar_finds_the_delivery_of_a_retry_without_a_projected_file() {
     use relay_core::testkit::github::FalsoGitHub;
     use relay_engine::revisar_aplicar::{revisar, Revision};
     let d = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(d.path()).unwrap();
+    let base = relay_core::fs::canonical(d.path()).unwrap();
     let project = base.join("app");
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");
@@ -483,7 +483,7 @@ fn revisar_finds_the_delivery_of_a_retry_without_a_projected_file() {
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = \"{}\"\n", gestion.display()),
+        format!("gestion = '{}'\n", gestion.display()),
     )
     .unwrap();
     std::fs::write(
@@ -543,7 +543,7 @@ struct Rebased {
 
 fn fixture_rebased() -> Rebased {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().canonicalize().unwrap();
+    let root = relay_core::fs::canonical(tmp.path()).unwrap();
     let app = root.join("app");
     std::fs::create_dir_all(&app).unwrap();
     git(&app, &["init", "-q", "-b", "main"]);

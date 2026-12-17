@@ -10,6 +10,9 @@
 //! skipped, so the tests drive the same `--fondo` command directly.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// The `gh` and gate doubles are `#!/bin/sh` scripts; Windows has no `sh`
+// (WIN-CI-BLOQUEANTE).
+#![cfg(unix)]
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -85,7 +88,7 @@ struct Mundo {
 impl Mundo {
     fn nuevo(skill_dirty: bool) -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        let base: PathBuf = std::fs::canonicalize(tmp.path()).unwrap();
+        let base: PathBuf = relay_core::fs::canonical(tmp.path()).unwrap();
         let app = base.join("app");
         let bare = base.join("origin.git");
         let gestion = base.join("gestion");
@@ -108,7 +111,7 @@ impl Mundo {
         // `<gestion>/.sesiones/costo-fondo.jsonl`.
         std::fs::write(
             gestion.join(".scrum.toml"),
-            format!("gestion = \"{}\"\n", gestion.display()),
+            format!("gestion = '{}'\n", gestion.display()),
         )
         .unwrap();
         std::fs::write(gh.join("gh"), GH).unwrap();
@@ -138,7 +141,7 @@ impl Mundo {
             &app,
             &[
                 "config",
-                &format!("url.{}.insteadOf", bare.display()),
+                &format!("url.{}.insteadOf", relay_core::fs::url_git_local(&bare)),
                 "https://github.com/o/app.git",
             ],
         );
@@ -146,7 +149,7 @@ impl Mundo {
         std::fs::write(
             app.join(".agent-relay/proyecto.toml"),
             format!(
-                "gate = [\"bash fx/puerta.sh\"]\njunit = [\"r/a.xml\"]\ngestion = \"{}\"\n[topes]\ngate_tope_s = 60\n",
+                "gate = [\"bash fx/puerta.sh\"]\njunit = [\"r/a.xml\"]\ngestion = '{}'\n[topes]\ngate_tope_s = 60\n",
                 gestion.display()
             ),
         )

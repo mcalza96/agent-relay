@@ -97,7 +97,7 @@ fn registrar_pr_chain_reads_a_base_only_receipt() {
     use relay_git::arbol::GitCli;
 
     let d = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(d.path()).unwrap();
+    let base = relay_core::fs::canonical(d.path()).unwrap();
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");
     let project = base.join("app");
@@ -108,7 +108,7 @@ fn registrar_pr_chain_reads_a_base_only_receipt() {
     git(&project, &["config", "user.name", "t"]);
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = \"{}\"\nui = false\n", gestion.display()),
+        format!("gestion = '{}'\nui = false\n", gestion.display()),
     )
     .unwrap();
     std::fs::write(project.join("a.txt"), "uno\n").unwrap();
@@ -123,7 +123,12 @@ fn registrar_pr_chain_reads_a_base_only_receipt() {
     let main = git(&project, &["rev-parse", "main"]);
     git(
         &project,
-        &["remote", "add", "origin", project.to_str().unwrap()],
+        &[
+            "remote",
+            "add",
+            "origin",
+            &relay_core::fs::url_git_local(&project),
+        ],
     );
     git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
     let lanz = json!({"id": "T-1", "project": project, "branch": rama, "base": main,
@@ -208,7 +213,7 @@ fn aprobar_sin_preview_refuses_over_a_base_row_preview() {
     }
 
     let d = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(d.path()).unwrap();
+    let base = relay_core::fs::canonical(d.path()).unwrap();
     let project = base.join("app");
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");
@@ -219,7 +224,7 @@ fn aprobar_sin_preview_refuses_over_a_base_row_preview() {
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
         format!(
-            "gestion = \"{}\"\nmerge_autoriza = [\"po\", \"tecnica\"]\n",
+            "gestion = '{}'\nmerge_autoriza = [\"po\", \"tecnica\"]\n",
             gestion.display()
         ),
     )
@@ -323,7 +328,7 @@ fn revisar_ok_reads_the_commit_from_a_base_row() {
     use relay_git::arbol::GitCli;
 
     let d = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(d.path()).unwrap();
+    let base = relay_core::fs::canonical(d.path()).unwrap();
     let project = base.join("app");
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");
@@ -332,7 +337,7 @@ fn revisar_ok_reads_the_commit_from_a_base_row() {
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = \"{}\"\n", gestion.display()),
+        format!("gestion = '{}'\n", gestion.display()),
     )
     .unwrap();
     std::fs::write(
@@ -466,7 +471,7 @@ fn mergear_by_pr_queues_from_a_base_row() {
     use relay_git::arbol::GitCli;
 
     let d = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(d.path()).unwrap();
+    let base = relay_core::fs::canonical(d.path()).unwrap();
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");
     let project = base.join("app");
@@ -478,7 +483,7 @@ fn mergear_by_pr_queues_from_a_base_row() {
     git(&project, &["config", "user.name", "t"]);
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
-        format!("ui = false\ngestion = \"{}\"\n", gestion.display()),
+        format!("ui = false\ngestion = '{}'\n", gestion.display()),
     )
     .unwrap();
     std::fs::write(project.join("a.txt"), "uno\n").unwrap();
@@ -815,7 +820,7 @@ fn launch_check_reads_base_rows() {
     std::fs::create_dir_all(&ses).unwrap();
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = \"{}\"\n", gestion.display()),
+        format!("gestion = '{}'\n", gestion.display()),
     )
     .unwrap();
     let cabeza = "c".repeat(40);
@@ -873,7 +878,7 @@ fn recursos_reads_base_rows() {
     }
 
     let d = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(d.path()).unwrap();
+    let base = relay_core::fs::canonical(d.path()).unwrap();
     let project = base.join("app");
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");
@@ -882,7 +887,7 @@ fn recursos_reads_base_rows() {
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
         format!(
-            "gestion = \"{}\"\n[resources]\nbuild_dirs = [\"target\"]\n",
+            "gestion = '{}'\n[resources]\nbuild_dirs = [\"target\"]\n",
             gestion.display()
         ),
     )
@@ -926,7 +931,15 @@ fn lanzador_registrar_reads_the_base_receipt() {
     stage_row(&root, id, "encolado", ".delivery", json!({"ticket": "T-1"}));
     let entry = json!({"id": id, "ticket": "T-1", "pm": "PM-x", "project": "/p",
                        "directory": "/d", "branch": "dev/T-1", "base": "b".repeat(40)});
-    registrar(&root, &entry, "ses-1", "claude", "2026-12-10T01:00:00Z").unwrap();
+    registrar(
+        &root,
+        &entry,
+        "ses-1",
+        "claude",
+        None,
+        "2026-12-10T01:00:00Z",
+    )
+    .unwrap();
     // FUENTE-UNICA-R4: registrar projects the row only.
     let doc: Value = {
         let base = relay_log::connect_if_present(&relay_log::ruta_db(&root)).unwrap();
@@ -954,7 +967,15 @@ fn lanzador_registrar_takes_the_session_over_the_launching_claim_row() {
     );
     let entry = json!({"id": id, "ticket": "T-1", "pm": "PM-x", "project": "/p",
                        "directory": "/d", "branch": "dev/T-1", "base": "b".repeat(40)});
-    registrar(&root, &entry, "ses-2", "opencode", "2026-12-12T15:00:00Z").unwrap();
+    registrar(
+        &root,
+        &entry,
+        "ses-2",
+        "opencode",
+        None,
+        "2026-12-12T15:00:00Z",
+    )
+    .unwrap();
     // FUENTE-UNICA-R4: registrar projects the row only.
     let doc: Value = {
         let base = relay_log::connect_if_present(&relay_log::ruta_db(&root)).unwrap();

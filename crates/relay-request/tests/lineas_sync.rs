@@ -38,7 +38,7 @@ struct Linea {
 /// marker, and a second clone that pushes to main.
 fn linea() -> Linea {
     let tmp = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(tmp.path()).unwrap();
+    let base = relay_core::fs::canonical(tmp.path()).unwrap();
     let (bare, repo, otro, root) = (
         base.join("o.git"),
         base.join("app"),
@@ -56,7 +56,7 @@ fn linea() -> Linea {
         &[
             "clone",
             "-q",
-            bare.to_str().unwrap(),
+            &relay_core::fs::url_git_local(&bare),
             repo.to_str().unwrap(),
         ],
     );
@@ -69,7 +69,7 @@ fn linea() -> Linea {
         &[
             "clone",
             "-q",
-            bare.to_str().unwrap(),
+            &relay_core::fs::url_git_local(&bare),
             otro.to_str().unwrap(),
         ],
     );

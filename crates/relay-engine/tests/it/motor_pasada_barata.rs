@@ -211,7 +211,7 @@ struct Poda {
 impl Poda {
     fn nueva() -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let base = relay_core::fs::canonical(tmp.path()).unwrap();
         let app = base.join("app");
         let gestion = base.join("gestion");
         let root = gestion.join("inbox");
@@ -220,7 +220,7 @@ impl Poda {
         std::fs::write(
             app.join(".agent-relay").join("proyecto.toml"),
             format!(
-                "gestion = \"{}\"\n[resources]\nbuild_dirs = [\"target\"]\n",
+                "gestion = '{}'\n[resources]\nbuild_dirs = [\"target\"]\n",
                 gestion.display()
             ),
         )
@@ -234,7 +234,7 @@ impl Poda {
             assert!(o.status.success(), "git {args:?}");
         };
         correr(&base, &["init", "-q", "--bare", "origin.git"]);
-        let remoto = base.join("origin.git").to_string_lossy().to_string();
+        let remoto = relay_core::fs::url_git_local(&base.join("origin.git"));
         std::fs::create_dir_all(&app).unwrap();
         for args in [
             &["init", "-q", "-b", "main"][..],

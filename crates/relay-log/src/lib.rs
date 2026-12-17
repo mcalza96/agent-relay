@@ -40,11 +40,11 @@ pub mod sesiones;
 pub use consultas::{
     cause_counts_by_day, delivery_rows, firmada_cubre, firmas, firmas_de_pr, firmas_todas,
     gate_rows, gate_rows_modo, gate_rows_resumen, gate_rows_resumen_tras, gate_rows_since,
-    ids_eventos, ids_recibos, lanzamientos, lanzamientos_todos, launches_at, linea_pedido, lineas,
-    lineas_todas, mergeada_registrada, next_event_id, pedidos_de_pr, pendientes_de, por_linea,
-    queue_rows, recibos_de_linea, resumen_pr, resumen_ticket, rojos_merge, row_suffix, row_ts,
-    sesiones, sesiones_todas, tickets_desde, ultimo_evento, ultimo_gate_terminado,
-    ultimo_id_evento, vivos, QueueRow, ReciboLinea,
+    head_vigente, ids_eventos, ids_recibos, lanzamientos, lanzamientos_todos, launches_at,
+    linea_pedido, lineas, lineas_todas, mergeada_registrada, next_event_id, pedidos_de_pr,
+    pendientes_de, por_linea, queue_rows, recibos_de_linea, resumen_pr, resumen_ticket,
+    rojos_merge, row_suffix, row_ts, sesiones, sesiones_todas, tickets_desde, ultimo_evento,
+    ultimo_gate_terminado, ultimo_id_evento, vivos, QueueRow, ReciboLinea,
 };
 pub use decision::{latest_ticket_decisions, record_ticket_decision, TicketDecision};
 pub use esquema::{conectar, connect_if_present, ruta_db};

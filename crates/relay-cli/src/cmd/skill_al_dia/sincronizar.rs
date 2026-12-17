@@ -734,9 +734,27 @@ mod pruebas {
         git(&origin, &["init", "-q", "--bare", "-b", "main"]).unwrap();
         git(&seed, &["init", "-q", "-b", "main"]).unwrap();
         let _ = commit(&seed, "f1.txt");
-        git(&seed, &["remote", "add", "origin", &origin]).unwrap();
+        git(
+            &seed,
+            &[
+                "remote",
+                "add",
+                "origin",
+                &relay_core::fs::url_git_local(Path::new(&origin)),
+            ],
+        )
+        .unwrap();
         git(&seed, &["push", "-q", "origin", "main"]).unwrap();
-        git(&root, &["clone", "-q", &origin, &skill]).unwrap();
+        git(
+            &root,
+            &[
+                "clone",
+                "-q",
+                &relay_core::fs::url_git_local(Path::new(&origin)),
+                &relay_core::fs::ruta_externa(Path::new(&skill)),
+            ],
+        )
+        .unwrap();
         let _ = commit(&seed, "f2.txt");
         git(&seed, &["push", "-q", "origin", "main"]).unwrap();
         let _ = commit(&seed, "f3.txt");
@@ -746,8 +764,8 @@ mod pruebas {
 
     /// Isolated skill env: an empty machine registry (no real projects, no
     /// self-hosted mode, no merge locks) and no real processes under the
-    /// suite. Everything is restored afterwards.
-    #[cfg(unix)]
+    /// suite. Everything is restored afterwards. Platform-neutral: it only
+    /// touches env vars and a tempdir, so its callers run on every target.
     fn with_isolated_skill_env(f: impl FnOnce()) {
         let prev_dir = std::env::var_os("AGENT_RELAY_DIR");
         let prev_self = std::env::var_os("SCRUM_SELF_HOSTED");

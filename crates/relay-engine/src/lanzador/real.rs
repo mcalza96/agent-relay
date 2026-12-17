@@ -10,7 +10,7 @@ use super::tick::qdir;
 use crate::consumidor::ahora_iso;
 use relay_core::json::texto;
 use relay_git::arbol::Git;
-use relay_harness::arrancar::{arrancar, LIMITE_CLI};
+use relay_harness::arrancar::{arrancar_con, LIMITE_CLI};
 use relay_harness::lanzar_opencode::{Arranque, Lanzar};
 use relay_harness::sesion::Opencode;
 use serde_json::{json, Value};
@@ -72,6 +72,8 @@ pub struct Real<'a, G: Git> {
     pub modelo: Option<&'a str>,
     pub opencode: Option<Opencode>,
     pub corriendo: &'a dyn Fn(&Value) -> Option<bool>,
+    /// The dev process `arrancar` started, recorded by `registrar`.
+    pub dev: Option<u32>,
 }
 
 impl<G: Git> Real<'_, G> {
@@ -169,16 +171,19 @@ impl<G: Git> Mundo for Real<'_, G> {
         let entorno =
             super::entorno_dev::entorno_dev_para(self.harness, self.relay, dev_child_env(proyecto));
         let adapter = self.adapter;
-        match arrancar(
+        let conocida = adapter.sesion_del_comando(&cmd);
+        match arrancar_con(
             &cmd,
             prompt,
             Path::new(texto(entry, "directory")),
             &salida,
             &entorno,
             &|l| adapter.sesion_de_linea(l),
+            conocida.as_deref(),
             LIMITE_CLI,
         ) {
             Ok((sid, pid)) => {
+                self.dev = Some(pid);
                 self.vigilar(entry, &sid, pid, &salida);
                 Ok(sid)
             }
@@ -210,7 +215,7 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn registrar(&mut self, entry: &Value, sid: &str) -> Result<(), String> {
-        super::registrar::registrar(self.root, entry, sid, self.harness, &ahora_iso())
+        super::registrar::registrar(self.root, entry, sid, self.harness, self.dev, &ahora_iso())
     }
 
     fn registrada(&mut self, id: &str) -> Option<String> {

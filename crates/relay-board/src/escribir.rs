@@ -70,9 +70,7 @@ pub enum EscribirError {
 /// temp file is unique per call: two threads never step on each other.
 pub fn escribir_atomico(ruta: &Path, antes: &str, lineas: &[String]) -> Result<(), EscribirError> {
     let directorio = ruta.parent().unwrap_or_else(|| Path::new("."));
-    let candado = std::fs::File::open(directorio)
-        .map_err(|_| EscribirError::Error(ruta.display().to_string()))?;
-    relay_core::fs::acquire(&candado)
+    let candado = relay_core::fs::lock_dir(directorio)
         .map_err(|_| EscribirError::Error(ruta.display().to_string()))?;
     let resultado = escribir_bajo_candado(ruta, antes, lineas);
     let _ = relay_core::fs::release(&candado);
@@ -205,4 +203,24 @@ pub fn escribir_columna(
     // Rebuild keeping the exact paddings outside the cell.
     nuevas[idx[0]] = format!("{}{}{}", &orig[..ini + izq], valor, &orig[fin - der..]);
     escribir_atomico(ruta, &antes, &nuevas)
+}
+
+#[cfg(test)]
+mod pruebas {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+
+    /// The atomic replace takes its directory lock on every platform
+    /// (Windows cannot open a directory as a lock handle; the primitive
+    /// locks a file inside it) and leaves the new lines in place.
+    #[test]
+    fn escribir_atomico_replaces_the_file_under_the_directory_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let ruta = dir.path().join("STATUS.md");
+        std::fs::write(&ruta, "a\n").unwrap();
+        let resultado = escribir_atomico(&ruta, "a\n", &["b".to_string()]);
+        assert_eq!(resultado, Ok(()), "atomic write: {resultado:?}");
+        assert_eq!(std::fs::read_to_string(&ruta).unwrap(), "b");
+    }
 }

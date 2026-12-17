@@ -697,7 +697,15 @@ mod pruebas_marca {
         let primero = CandadoMotor::abrir_candado(&casa).expect("first take holds");
         let pid = std::process::id().to_string();
         let err = CandadoMotor::abrir_candado(&casa).expect_err("second take fails");
+        // Windows locks are mandatory: the contender cannot read the holder's
+        // pid out of the locked file, so the message says it is unknown.
+        #[cfg(unix)]
         assert!(err.contains(&pid), "names the live pid: {err}");
+        #[cfg(windows)]
+        {
+            let _ = &pid;
+            assert!(err.contains("desconocido"), "no readable pid: {err}");
+        }
         assert!(err.contains("otro motor vive"), "{err}");
         assert!(casa.join("motor.lock").is_file());
         drop(primero);

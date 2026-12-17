@@ -76,7 +76,7 @@ struct Caja {
 
 fn caja(entradas: &[(&str, &str, &str)]) -> Caja {
     let d = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(d.path()).unwrap();
+    let base = relay_core::fs::canonical(d.path()).unwrap();
     let root = base.join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     for &(id, ticket, estado) in entradas {

@@ -135,12 +135,9 @@ impl Ojos for OjosReales {
     }
     fn registrar(&mut self, sin_s: u64, accion: &str, detalle: &str) {
         let linea = serde_json::json!({"sid": self.sid, "sin_tokens_s": sin_s, "accion": accion, "detalle": detalle});
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.root.join(".vigilante-turnos.log"))
-        {
-            let _ = f.lock();
+        if let Ok(mut f) = relay_core::fs::lock_path(&self.root.join(".vigilante-turnos.log")) {
+            use std::io::{Seek, SeekFrom};
+            let _ = f.seek(SeekFrom::End(0));
             let _ = writeln!(f, "{linea}");
         }
     }

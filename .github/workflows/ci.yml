@@ -14,10 +14,18 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # WIN-CI-BLOQUEANTE: Windows is a full suite check, mandatory (no
+  # `continue-on-error`). macOS is not here: the local gate runs the full
+  # suite on macOS over the exact tree before every merge, so a hosted macOS
+  # run only repeated it (and queued 15-25 min for a runner).
   suite:
-    name: suite (macos-latest)
-    runs-on: macos-latest
+    name: suite (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
     steps:
       - uses: actions/checkout@v4
       # CI-COMO-GATE: the suite runs exactly what the local gate runs (one
@@ -33,40 +41,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: junit-rust
+          name: junit-rust-${{ matrix.os }}
           path: reports/junit-rust.xml
           if-no-files-found: warn
-  windows-check:
-    name: check (windows-latest)
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      # Non-mandatory while epic-windows has not declared this job
-      # mandatory: the errors stay visible in the summary below, but this
-      # step never fails the run. The epic-windows ticket that makes this
-      # job mandatory removes this `continue-on-error`.
-      - name: check
-        id: check
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -o pipefail
-          cargo check --workspace --all-targets --keep-going 2>&1 | tee check-windows.log
-      - name: Publish error summary
-        if: always()
-        shell: bash
-        run: |
-          {
-            echo "## Windows check (non-mandatory)"
-            echo ""
-            if [ "${{ steps.check.outcome }}" = "success" ]; then
-              echo "cargo check passed."
-            else
-              echo "cargo check failed (does not fail the run). Errors:"
-              echo ""
-              echo '```'
-              grep -E "^error(\[|:)" check-windows.log | sort -u | head -80 || echo "(no error lines captured)"
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"

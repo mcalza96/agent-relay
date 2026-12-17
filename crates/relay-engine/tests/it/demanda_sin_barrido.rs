@@ -30,7 +30,7 @@ fn a_stale_memo_is_computed_and_an_idle_gestion_has_no_demand() {
     let mut registro = String::new();
     for (repo, g) in [("a", &a), ("b", &b), ("c", &sin_inbox)] {
         registro.push_str(&format!(
-            "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+            "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
             tmp.path().join(repo).display(),
             g.display()
         ));
@@ -38,7 +38,7 @@ fn a_stale_memo_is_computed_and_an_idle_gestion_has_no_demand() {
     std::fs::write(casa.join("proyectos.toml"), registro).unwrap();
     let memo = tmp.path().join("memo");
     let ahora = 1_800_000_000.0;
-    let real_b = std::fs::canonicalize(&b).unwrap();
+    let real_b = relay_core::fs::canonical(&b).unwrap();
     let real_b = real_b.to_string_lossy();
     // No memo yet: the old reader answered «demand» forever.
     assert_eq!(

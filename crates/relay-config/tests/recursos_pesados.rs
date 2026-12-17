@@ -48,7 +48,7 @@ fn heavy_programs_get_a_shim_first_on_path_and_missing_ones_warn() {
     assert_eq!(dirs.next().unwrap(), bin.path());
     let texto = std::fs::read_to_string(shims.join("cargo")).unwrap();
     assert!(texto.contains("'/r/relay' recursos slot 'build|nextest run' -- '"));
-    assert!(texto.contains(&format!("{}/cargo", bin.path().display())));
+    assert!(texto.contains(&bin.path().join("cargo").display().to_string()));
     assert_eq!(avisos.len(), 1);
     assert!(avisos[0].contains("nopresente"));
 

@@ -64,6 +64,7 @@ mod raiz_symlink;
 mod recordatorio_po;
 mod recursos_ranuras;
 mod registrar_preview_cli;
+mod rendimiento_cli;
 mod request_reconcile_cli;
 mod request_transition_cli;
 mod retirar_ticket_cli;

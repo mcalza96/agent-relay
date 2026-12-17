@@ -171,11 +171,10 @@ fn grok_launches_only_after_its_port_verifies_lanzar_and_guard() {
     let real = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../adapters");
     let base = tempfile::tempdir().unwrap();
     let otro = project_with_dev_harness(base.path(), "otro");
-    // The real grok mark stays pending until the headless ensayo: refused.
-    let rechazo = rechazo_harness(&real, PUERTO, Some("grok"), "grok", &otro).unwrap();
-    assert!(
-        rechazo.contains("grok: su puerto no declara la capacidad lanzar"),
-        "{rechazo}"
+    // The real grok mark verifies lanzar and guard (GROK-ENSAYO): it launches.
+    assert_eq!(
+        rechazo_harness(&real, PUERTO, Some("grok"), "grok", &otro),
+        None
     );
     // With lanzar and guard verified the same request launches.
     let con_puerto = tempfile::tempdir().unwrap();

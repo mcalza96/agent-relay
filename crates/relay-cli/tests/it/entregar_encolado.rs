@@ -44,7 +44,7 @@ struct Mundo {
 impl Mundo {
     fn nuevo() -> Result<Self, String> {
         let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let base = std::fs::canonicalize(tmp.path()).map_err(|e| e.to_string())?;
+        let base = relay_core::fs::canonical(tmp.path()).map_err(|e| e.to_string())?;
         let app = base.join("app");
         let gestion = base.join("gestion");
         let root = gestion.join("inbox");

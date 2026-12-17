@@ -179,7 +179,7 @@ fn medir_pasadas(pasadas: usize) -> (Vec<i64>, i64) {
     std::fs::write(
         casa.join("proyectos.toml"),
         format!(
-            "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+            "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
             repo.display(),
             gestion.display()
         ),

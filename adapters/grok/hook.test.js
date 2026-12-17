@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { procesar, procesarEvento } from "./hook.js";
+import { procesar, procesarEvento, sesionRelay } from "./hook.js";
 import { FULL_LOG_MARKER } from "../lib/filtered_tests.js";
 
 // Un worktree de dev: `.git` apunta al gitdir con el marcador, como deja
@@ -62,4 +62,14 @@ test("read_file fuera del worktree pasa por la regla común de lectura acotada",
   assert.equal(e?.tool, "read");
   assert.equal(e.input.filePath, "/etc/hosts");
   assert.equal(e.input.limit, 300);
+});
+
+test("fuera de relay el guard no actúa: sin buzón y fuera de un worktree de dev", () => {
+  const base = mkdtempSync(join(tmpdir(), "hook-grok-ajeno-"));
+  const payload = shell(base, "git stash");
+  assert.equal(sesionRelay(base, {}), false);
+  assert.equal(procesarEvento(payload, {}), null);
+  assert.equal(sesionRelay(base, { AGENT_RELAY_BUZON: "dev-T" }), true);
+  const { repo } = scratchDev();
+  assert.equal(sesionRelay(repo, {}), true);
 });

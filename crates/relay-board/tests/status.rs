@@ -42,7 +42,7 @@ fn normaliza(gestion: &Path, lineas: &[String]) -> String {
     let base = gestion.display().to_string();
     lineas
         .iter()
-        .map(|l| l.replace(&base, "G"))
+        .map(|l| l.replace(&base, "G").replace('\\', "/"))
         .collect::<Vec<_>>()
         .join("\n")
 }

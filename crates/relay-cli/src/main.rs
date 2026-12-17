@@ -170,6 +170,8 @@ use relay_core::raiz;
 mod recursos;
 #[path = "cmd/registrar.rs"]
 mod registrar;
+#[path = "cmd/rendimiento.rs"]
+mod rendimiento;
 #[path = "cmd/request.rs"]
 mod request;
 mod salida;
@@ -453,6 +455,19 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("medir")
             .about("mailbox and post-merge red metrics (native): buzon|rojos-post-merge <gestion> [...]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    toplevel = toplevel.subcommand(
+        Command::new("rendimiento")
+            .about("read-only snapshot of time and resource use (native): <gestion> [--dias N] [--json]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -817,6 +832,10 @@ fn main() {
         "medir" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(medir::run(&args));
+        }
+        "rendimiento" => {
+            let args = remaining(&matches, subcommand);
+            tiempos::salir(rendimiento::run(&args));
         }
         "maquina" => tiempos::salir(maquina::run(&remaining(&matches, subcommand))),
         // MAPA-EXPLORACION: `mapa consulta|racha` is native and fail-open.

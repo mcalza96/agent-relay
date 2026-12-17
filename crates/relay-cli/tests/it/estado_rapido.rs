@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn git(repo: &Path, args: &[&str]) {
-    let salida = Command::new("/usr/bin/git")
+    let salida = Command::new("git")
         .args([
             "-C",
             &repo.to_string_lossy(),
@@ -36,7 +36,7 @@ fn git(repo: &Path, args: &[&str]) {
 }
 
 fn git_text(repo: &Path, args: &[&str]) -> String {
-    let salida = Command::new("/usr/bin/git")
+    let salida = Command::new("git")
         .args(["-C", &repo.to_string_lossy()])
         .args(args)
         .output()

@@ -11,7 +11,8 @@ use relay_git::{Git, GitCli};
 use serde_json::{json, Value};
 
 const MAIN: &str = "refs/remotes/origin/main";
-const MARKER: &str = "scrum-dev.json";
+/// The identity card a launch writes in the worktree's gitdir.
+pub const MARKER: &str = "scrum-dev.json";
 
 /// The worktree's gitdir, from its `.git` pointer file.
 pub fn gitdir(directory: &Path) -> Option<PathBuf> {
@@ -29,10 +30,15 @@ pub fn metadata(directory: &Path) -> Result<Option<Value>, String> {
         return Ok(None);
     };
     let datos: Value = serde_json::from_str(&texto).map_err(|e| e.to_string())?;
-    let propio = std::fs::canonicalize(directory)
-        .ok()
-        .map(|p| p.to_string_lossy().to_string());
-    if datos.get("directory").and_then(Value::as_str) != propio.as_deref() {
+    // Both sides through the platform's one canonical form: the launcher
+    // writes the path as built, and `std::fs::canonicalize` adds `\\?\` on
+    // Windows, so a text comparison refused every worktree there.
+    let propio = relay_core::fs::canonical(directory).ok();
+    let suyo = datos
+        .get("directory")
+        .and_then(Value::as_str)
+        .and_then(|d| relay_core::fs::canonical(Path::new(d)).ok());
+    if !datos.is_object() || propio.is_none() || propio != suyo {
         return Err("metadata de worktree inconsistente".to_string());
     }
     Ok(Some(datos))

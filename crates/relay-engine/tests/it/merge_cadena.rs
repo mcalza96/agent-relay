@@ -23,7 +23,7 @@ fn git(dir: &Path, args: &str) -> String {
 /// Repo with `main` on a bare remote, plus a PR head touching `f`.
 fn nuevo() -> (tempfile::TempDir, PathBuf, String, String) {
     let tmp = tempfile::tempdir().unwrap();
-    let base = tmp.path().canonicalize().unwrap();
+    let base = relay_core::fs::canonical(tmp.path()).unwrap();
     let repo = base.join("repo");
     git(
         &base,
@@ -35,7 +35,10 @@ fn nuevo() -> (tempfile::TempDir, PathBuf, String, String) {
     git(&repo, "commit -q --allow-empty -m base");
     git(
         &repo,
-        &format!("remote add origin {}", base.join("o.git").display()),
+        &format!(
+            "remote add origin {}",
+            relay_core::fs::url_git_local(&base.join("o.git"))
+        ),
     );
     git(&repo, "push -q origin main");
     let main = git(&repo, "rev-parse HEAD");
@@ -232,6 +235,10 @@ fn a_head_changed_during_the_gate_is_refused_without_pushing() {
     let e = correr(&repo, &head, &main, &m).unwrap_err();
     assert!(e.contains("repite registrar-pr; no se mergeó"), "{e}");
     assert_eq!(remoto(&repo), main);
+    assert!(
+        m.puertas.borrow().is_empty(),
+        "a head already replaced never gets a gate"
+    );
 }
 
 #[test]

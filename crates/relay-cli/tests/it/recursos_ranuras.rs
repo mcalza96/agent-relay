@@ -5,6 +5,9 @@
 //! waiting forever. Criterion 3: a non-heavy command runs straight through
 //! even while the only slot is held.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// The heavy-command double is a `#!/bin/sh` script that sleeps; Windows has no
+// `sh` (WIN-CI-BLOQUEANTE).
+#![cfg(unix)]
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};

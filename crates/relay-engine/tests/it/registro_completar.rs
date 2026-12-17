@@ -54,7 +54,7 @@ const ID: &str = "T-1--PM-x--1";
 
 fn caso() -> Caso {
     let d = tempfile::tempdir().unwrap();
-    let project = d.path().canonicalize().unwrap().join("app");
+    let project = relay_core::fs::canonical(d.path()).unwrap().join("app");
     let root = project.join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(project.join(".agent-relay")).unwrap();

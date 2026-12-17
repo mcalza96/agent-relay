@@ -112,11 +112,24 @@ fn source_project(skill: &str) -> Option<String> {
 
 /// Only the launcher local configuration authorizes self-hosted mode.
 fn self_hosted(project: &str, raw: &str) -> bool {
-    let expected = std::fs::canonicalize(project)
+    let expected = relay_core::fs::canonical(Path::new(project))
         .unwrap_or_else(|_| PathBuf::from(project))
         .to_string_lossy()
         .into_owned();
-    raw.split(':').any(|part| {
+    // Colon-separated tokens, but a Windows drive (`C:\...`) carries its
+    // own colon: rejoin a one-letter part with the one after it.
+    let mut partes: Vec<String> = Vec::new();
+    for part in raw.split(':') {
+        if let Some(prev) = partes.last_mut() {
+            if prev.len() == 1 && prev.as_bytes()[0].is_ascii_alphabetic() {
+                prev.push(':');
+                prev.push_str(part);
+                continue;
+            }
+        }
+        partes.push(part.to_string());
+    }
+    partes.iter().any(|part| {
         let token = part.trim().trim_matches(|c| c == '"' || c == '\'');
         if token.is_empty()
             || matches!(
@@ -131,7 +144,7 @@ fn self_hosted(project: &str, raw: &str) -> bool {
         } else {
             PathBuf::from(token)
         };
-        std::fs::canonicalize(&expanded)
+        relay_core::fs::canonical(&expanded)
             .unwrap_or_else(|_| expanded.clone())
             .to_string_lossy()
             == expected
@@ -258,7 +271,12 @@ mod pruebas {
         relay_core::testkit::git::init(&seed, "f.txt", "one\n").expect("init");
         git(
             &seed,
-            &["remote", "add", "origin", &origin.to_string_lossy()],
+            &[
+                "remote",
+                "add",
+                "origin",
+                &relay_core::fs::url_git_local(&origin),
+            ],
         );
         git(&seed, &["push", "-q", "origin", "main"]);
         git(
@@ -266,8 +284,8 @@ mod pruebas {
             &[
                 "clone",
                 "-q",
-                &origin.to_string_lossy(),
-                &checkout.to_string_lossy(),
+                &relay_core::fs::url_git_local(&origin),
+                &relay_core::fs::ruta_externa(&checkout),
             ],
         );
         relay_core::testkit::git::cometer(&seed, "f.txt", "one\ntwo\n", "second").expect("cometer");
@@ -280,7 +298,7 @@ mod pruebas {
         std::fs::write(
             casa.join("proyectos.toml"),
             format!(
-                "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+                "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
                 checkout.display(),
                 gestion.display()
             ),

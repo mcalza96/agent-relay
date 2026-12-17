@@ -17,7 +17,7 @@ fn recibo(inbox: &std::path::Path, id: &str) {
 #[test]
 fn two_projections_in_a_row_never_collide() {
     let d = tempfile::tempdir().unwrap();
-    let inbox = std::fs::canonicalize(d.path()).unwrap();
+    let inbox = relay_core::fs::canonical(d.path()).unwrap();
     std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
     for id in ["A--PM-x--1", "B--PM-x--2"] {
         recibo(&inbox, id);
@@ -47,7 +47,7 @@ fn a_launched_receipt_in_delivery_keeps_what_the_motor_projects() {
     // projection must land where the reader reads, or a projected field
     // never sticks and the rule re-fires forever (MEC_OP, 12-11).
     let d = tempfile::tempdir().unwrap();
-    let inbox = std::fs::canonicalize(d.path()).unwrap();
+    let inbox = relay_core::fs::canonical(d.path()).unwrap();
     std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
     let id = "T--PM-x--1";
     let r = json!({"id": id, "status": "lanzado", "project": "/x", "commit": null});

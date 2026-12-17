@@ -10,7 +10,7 @@ use std::process::Command;
 #[test]
 fn symlinked_relay_finds_the_skill_root() {
     let dir = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let base = relay_core::fs::canonical(dir.path()).unwrap();
     // Installed-skill layout around a copy of the real binary.
     let skill = base.join("skill");
     let bin = skill.join("bin");

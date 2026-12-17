@@ -32,7 +32,7 @@ fn correr(dir: &Path, prog: &str, args: &[&str]) -> Result<String, String> {
 #[test]
 fn gate_entrega_rojo_conserva_el_recibo_del_lanzamiento() -> Result<(), String> {
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let base = std::fs::canonicalize(tmp.path()).map_err(|e| e.to_string())?;
+    let base = relay_core::fs::canonical(tmp.path()).map_err(|e| e.to_string())?;
     let app = base.join("app");
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");

@@ -25,7 +25,7 @@ fn finished() -> FinishedDev {
         name: "B".to_string(),
         phrase: "terminó sin entregar".to_string(),
         evidence: "sin commits (sesión muerta sin commits observables)".to_string(),
-        session: "ses-1".to_string(),
+        session: "ses_1".to_string(),
         reported: false,
         last_message: "sin mensaje".to_string(),
         hanging_note: String::new(),
@@ -360,7 +360,7 @@ fn recibo_entregado(inbox: &Path, pedido: &str, ticket: &str, head: &str, n: usi
     let cuerpo = |status: &str, commit: &str| {
         serde_json::json!({
             "ticket": ticket, "branch": format!("dev/{pedido}"),
-            "base": BASE, "intento": "I-1", "session": "ses-1",
+            "base": BASE, "intento": "I-1", "session": "ses_1",
             "status": status, "commit": commit, "por": "test",
             "_ruta": inbox.join(".lanzar").join(format!("{pedido}.delivery")).to_string_lossy(),
         })
@@ -393,7 +393,7 @@ fn recibo_lanzado(inbox: &Path, pedido: &str, ticket: &str, n: usize) {
     let cuerpo = |status: &str| {
         serde_json::json!({
             "ticket": ticket, "branch": format!("dev/{pedido}"),
-            "base": BASE, "intento": "I-1", "session": "ses-1",
+            "base": BASE, "intento": "I-1", "session": "ses_1",
             "status": status, "commit": BASE, "por": "test",
             "_ruta": inbox.join(".lanzar").join(format!("{pedido}.delivery")).to_string_lossy(),
         })
@@ -776,11 +776,11 @@ fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
     std::fs::create_dir_all(inbox.join(".lanzar")).expect("lanzar");
     std::fs::write(
         inbox.join(".lanzar").join("log"),
-        "{\"session\":\"ses-1\",\"pm\":\"PM-x\",\"ticket\":\"B\",\"id\":\"B--PM-x--1\"}\n",
+        "{\"session\":\"ses_1\",\"pm\":\"PM-x\",\"ticket\":\"B\",\"id\":\"B--PM-x--1\"}\n",
     )
     .expect("launch log");
     let mut sesiones = SesionesFalsas::default();
-    sesiones.estados.insert("ses-1".to_string(), Estado::Muerta);
+    sesiones.estados.insert("ses_1".to_string(), Estado::Muerta);
     let ahora_ms = t0 * 1000;
     let mut buzones = Buzones {
         base: &base,

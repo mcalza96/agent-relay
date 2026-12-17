@@ -84,12 +84,19 @@ pub fn comando(
     Ok(cmd)
 }
 
+/// Whether `sid` is an opencode session id (`ses_…`): the one rule that
+/// reads a launch without a recorded harness.
+#[must_use]
+pub fn es_sesion_opencode(sid: &str) -> bool {
+    sid.starts_with("ses_")
+}
+
 /// The `ses_…` id of one `--format json` stdout line, if it carries one.
 #[must_use]
 pub fn sesion_de_linea(linea: &str) -> Option<String> {
     let evento: Value = serde_json::from_str(linea).ok()?;
     let sid = evento.get("sessionID")?.as_str()?;
-    sid.starts_with("ses_").then(|| sid.to_string())
+    es_sesion_opencode(sid).then(|| sid.to_string())
 }
 
 /// Whether `modelo` is one of the lines `opencode models` printed. A
@@ -129,6 +136,11 @@ pub trait Lanzar {
     fn comando(&self, a: &Arranque) -> Result<Vec<String>, String>;
     /// The session id one stdout line carries, if any.
     fn sesion_de_linea(&self, linea: &str) -> Option<String>;
+    /// The session id the argv already fixes, if any (`--session-id`):
+    /// the launcher takes it at spawn instead of waiting for output.
+    fn sesion_del_comando(&self, _cmd: &[String]) -> Option<String> {
+        None
+    }
     /// Whether the harness offers `modelo`: `Some(false)` refuses the
     /// launch, `None` means the harness cannot answer and nothing blocks.
     fn ofrece_modelo(&self, _modelo: &str) -> Option<bool> {

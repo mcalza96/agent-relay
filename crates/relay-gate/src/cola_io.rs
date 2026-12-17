@@ -6,7 +6,7 @@
 //! `cola`; here only the file, the lock and the displaced row.
 
 use serde_json::Value;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -90,12 +90,7 @@ pub fn escribir(gestion: &Path, filas: &[Entrada]) -> Result<(), Error> {
 /// Runs `f` under the queue's exclusive file lock.
 pub fn con_bloqueo<T>(gestion: &Path, f: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
     let ruta = sesiones(gestion)?.join(BLOQUEO);
-    let candado = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&ruta)
-        .map_err(|e| io(&ruta, e))?;
-    candado.lock().map_err(|e| io(&ruta, e))?;
+    let candado = relay_core::fs::lock_path(&ruta).map_err(|e| io(&ruta, e))?;
     let salida = f();
     let _ = candado.unlock();
     salida

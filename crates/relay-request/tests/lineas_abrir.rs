@@ -32,7 +32,7 @@ struct Caso {
 /// A project with origin/main and a management inbox where `PM-test` has a session.
 fn caso() -> Caso {
     let tmp = tempfile::tempdir().unwrap();
-    let raiz = std::fs::canonicalize(tmp.path()).unwrap();
+    let raiz = relay_core::fs::canonical(tmp.path()).unwrap();
     let (bare, repo, root) = (raiz.join("o.git"), raiz.join("app"), raiz.join("g/inbox"));
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(
@@ -49,7 +49,7 @@ fn caso() -> Caso {
         &[
             "clone",
             "-q",
-            bare.to_str().unwrap(),
+            &relay_core::fs::url_git_local(&bare),
             repo.to_str().unwrap(),
         ],
     );
