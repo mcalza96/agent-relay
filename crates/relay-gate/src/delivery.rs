@@ -1550,7 +1550,7 @@ pub fn deliver(
         probado.as_deref().unwrap_or(&tip),
         req.gate_base.as_deref(),
     );
-    let steps = crate::seleccion::expandir(steps, &config, git, &req.project, &extra)
+    let steps = crate::seleccion::expandir_pasos(steps, &config, git, &req.project, &extra)
         .map_err(Error::Payload)?;
     let (cache_env, cache_warnings) = relay_config::proyecto::cache_env(&config);
     extra.extend(cache_env);
@@ -2096,7 +2096,7 @@ pub fn full(
         );
         row.insert("desde_verde".to_string(), Value::from(desde.clone()));
     }
-    let steps = crate::seleccion::expandir(steps, &config, git, &req.project, &extra)
+    let steps = crate::seleccion::expandir_pasos(steps, &config, git, &req.project, &extra)
         .map_err(Error::Payload)?;
     let load = load_1m();
     let setup = crate::tree::Setup {
