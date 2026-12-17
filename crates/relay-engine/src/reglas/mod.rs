@@ -109,6 +109,12 @@ pub trait Mundo {
         let _ = (proyecto, pr, head);
         false
     }
+    /// The gate queue holds a live merge row (encolado, corriendo, espera)
+    /// for `head` of the PR.
+    fn merge_en_cola(&self, proyecto: &str, pr: u64, head: &str) -> bool {
+        let _ = (proyecto, pr, head);
+        false
+    }
     /// The gate judged `head` of the PR green (a gate event row).
     fn gate_verde(&self, proyecto: &str, pr: u64, head: &str) -> bool {
         let _ = (proyecto, pr, head);

@@ -107,6 +107,7 @@ impl PrQuieta<'_> {
             firma_pedida: true,
             firmada: self.mundo.borrow().firmado_pr(pr, &head),
             merge_encolado: Self::merge_encolado(datos),
+            merge_en_cola: self.mundo.borrow().merge_en_cola(&proyecto, pr, &head),
             diff_vacio: false,
             recibo_cerrado: false,
         };

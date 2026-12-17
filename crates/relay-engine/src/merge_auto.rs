@@ -281,6 +281,16 @@ pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
 /// decided and must not be queued again (a new enqueue replaces the owner).
 const VIVAS: [&str; 3] = ["encolado", "corriendo", "espera"];
 
+/// The queue holds a live merge row for `head` of PR `pr`: the merge is
+/// already decided and in flight, whatever an older gate row of the same
+/// head said. The drainer and the quiet-PR rule both ask this one question.
+#[must_use]
+pub fn merge_vivo(cola: &[relay_gate::cola::Entrada], pr: u64, head: &str) -> bool {
+    cola.iter().any(|f| {
+        f.pr == Some(pr) && f.head.as_deref() == Some(head) && VIVAS.contains(&f.estado.as_str())
+    })
+}
+
 /// The drainer's single enqueue decision (FLUJO-COLA-AL-MOTOR).
 ///
 /// Every PR whose request got a new event since the stored cursor goes
@@ -323,12 +333,7 @@ pub fn encolar_listas(
         let Some(head) = recibos::head_registrado(root, pr)? else {
             continue;
         };
-        let viva = cola.iter().any(|f| {
-            f.pr == Some(pr)
-                && f.head.as_deref() == Some(head.as_str())
-                && VIVAS.contains(&f.estado.as_str())
-        });
-        if viva {
+        if merge_vivo(&cola, pr, &head) {
             continue;
         }
         let veredicto = merge_si_cumple(&Auto {

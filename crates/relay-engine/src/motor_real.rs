@@ -758,6 +758,18 @@ impl Mundo for MundoReal<'_> {
         Self::gate_resultado(&filas, head, "rojo")
     }
 
+    fn merge_en_cola(&self, proyecto: &str, pr: u64, head: &str) -> bool {
+        let nombre = Path::new(proyecto)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned());
+        let cola: Vec<_> = relay_gate::cola_io::leer(&self.gestion())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|f| nombre.as_deref() == Some(f.proyecto.as_str()))
+            .collect();
+        crate::merge_auto::merge_vivo(&cola, pr, head)
+    }
+
     fn gate_verde(&self, proyecto: &str, _pr: u64, head: &str) -> bool {
         let filas = self.filas_gate(proyecto);
         Self::gate_resultado(&filas, head, "ok")

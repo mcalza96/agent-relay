@@ -87,6 +87,9 @@ pub struct Entrada {
     pub firmada: bool,
     /// The merge is already queued.
     pub merge_encolado: bool,
+    /// The gate queue holds a live merge row for this head: the queue owns
+    /// the wait, and an older red row of the same head is superseded.
+    pub merge_en_cola: bool,
     /// Merging the head into `origin/main` changes nothing.
     pub diff_vacio: bool,
     /// The receipt already reached `closed`.
@@ -97,7 +100,7 @@ pub struct Entrada {
 /// wait (gate running, merge queued, PR already gone).
 #[must_use]
 pub fn decidir(e: &Entrada) -> Option<(Paso, Dueno)> {
-    if !e.pr_abierta {
+    if !e.pr_abierta || e.merge_en_cola {
         return None;
     }
     if e.diff_vacio && e.recibo_cerrado {
