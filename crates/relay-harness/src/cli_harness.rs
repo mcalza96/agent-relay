@@ -38,7 +38,7 @@ pub enum Sabor {
     Claude,
     /// `codex exec` with the sandbox bypass flags.
     Codex,
-    /// `grok -p` headless with the shared guard through `GROK_CONFIG`.
+    /// `grok -p` headless with the shared guard in grok's hooks directory.
     Grok,
 }
 
@@ -79,6 +79,9 @@ pub struct CliHarness {
     hook_js: Option<PathBuf>,
     agente: Option<BuscarAgente>,
     sesiones: Ficticio,
+    /// grok's hooks directory; `None` resolves `$GROK_HOME/hooks` or
+    /// `~/.grok/hooks` at launch (tests point it at a temp dir).
+    hooks_grok: Option<PathBuf>,
 }
 
 impl CliHarness {
@@ -91,6 +94,7 @@ impl CliHarness {
             hook_js: Some(hook_js),
             agente: Some(agente),
             sesiones: Ficticio::nuevo(),
+            hooks_grok: None,
         }
     }
 
@@ -103,11 +107,12 @@ impl CliHarness {
             hook_js: None,
             agente: None,
             sesiones: Ficticio::nuevo(),
+            hooks_grok: None,
         }
     }
 
-    /// The grok instance: headless `grok -p` with the shared guard injected
-    /// through `GROK_CONFIG` (the per-process overlay, like `claude --settings`).
+    /// The grok instance: headless `grok -p`; the launch installs the shared
+    /// guard as a file hook (see [`instalar_guard_grok`]).
     pub fn grok(binario: &str, hook_js: PathBuf) -> Self {
         Self {
             sabor: Sabor::Grok,
@@ -115,7 +120,16 @@ impl CliHarness {
             hook_js: Some(hook_js),
             agente: None,
             sesiones: Ficticio::nuevo(),
+            hooks_grok: None,
         }
+    }
+
+    /// Installs the grok guard file in `dir` instead of grok's own hooks
+    /// directory.
+    #[must_use]
+    pub fn con_hooks_grok(mut self, dir: PathBuf) -> Self {
+        self.hooks_grok = Some(dir);
+        self
     }
 
     /// Which CLI this instance drives.
@@ -334,27 +348,55 @@ pub fn uuid_sesion() -> String {
     )
 }
 
+/// File name of the guard hook inside grok's hooks directory.
+pub const ARCHIVO_GUARD_GROK: &str = "agent-relay.json";
+
+/// grok's hooks directory: `$GROK_HOME/hooks`, else `~/.grok/hooks`.
+#[must_use]
+pub fn dir_hooks_grok() -> Option<PathBuf> {
+    std::env::var_os("GROK_HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| relay_core::fs::home_dir().map(|h| h.join(".grok")))
+        .map(|h| h.join("hooks"))
+}
+
+/// Writes the `PreToolUse` guard into grok's hooks directory, only when its
+/// content changed. grok loads hooks from files alone: the `GROK_CONFIG`
+/// overlay drops them (GROK-ENSAYO, 2026-12-17). The file is global, so
+/// `hook.js` acts only inside a relay session and leaves the rest alone.
+pub fn instalar_guard_grok(dir: &Path, hook: &str) -> Result<(), String> {
+    let gancho = json!({"type": "command", "command": hook});
+    let ajustes = json!({
+        "hooks": {"PreToolUse": [{"matcher": MATCHER_GROK, "hooks": [gancho]}]},
+    });
+    let texto = format!("{ajustes}\n");
+    let ruta = dir.join(ARCHIVO_GUARD_GROK);
+    if std::fs::read_to_string(&ruta).is_ok_and(|v| v == texto) {
+        return Ok(());
+    }
+    let falla = |e: std::io::Error| format!("guard de grok en {}: {e}", ruta.display());
+    std::fs::create_dir_all(dir).map_err(falla)?;
+    let temporal = dir.join(format!(".{ARCHIVO_GUARD_GROK}.{}", std::process::id()));
+    std::fs::write(&temporal, texto).map_err(falla)?;
+    std::fs::rename(&temporal, &ruta).map_err(falla)
+}
+
 /// The argv (without the prompt) starting the grok dev: headless `-p`
 /// (the launcher appends the prompt), a fixed session id, JSON output, the
 /// always-approve permission mode, the project model and the worktree cwd.
-/// `GROK_CONFIG` carries the `PreToolUse` guard and `AGENT_RELAY_BUZON` the
-/// mailbox, both in front of the binary so grok and its hooks see them.
+/// `AGENT_RELAY_BUZON` goes in front of the binary so grok and its hooks see
+/// the mailbox; the guard itself is a file hook ([`instalar_guard_grok`]).
 pub fn comando_grok(
     binario: &str,
     sesion: &str,
     buzon: &str,
     modelo: Option<&str>,
     directorio: Option<&str>,
-    hook: &str,
 ) -> Vec<String> {
-    let gancho = json!({"type": "command", "command": hook});
-    let ajustes = json!({
-        "hooks": {"PreToolUse": [{"matcher": MATCHER_GROK, "hooks": [gancho]}]},
-    });
     let mut cmd = [
         "env".to_string(),
         format!("AGENT_RELAY_BUZON={buzon}"),
-        format!("GROK_CONFIG={ajustes}"),
         binario.to_string(),
         "--session-id".to_string(),
         sesion.to_string(),
@@ -386,14 +428,21 @@ impl Lanzar for CliHarness {
                 &self.hook(),
             )),
             Sabor::Codex => Ok(comando_codex(&self.binario, a.modelo)),
-            Sabor::Grok => Ok(comando_grok(
-                &self.binario,
-                &uuid_sesion(),
-                a.buzon,
-                a.modelo,
-                a.directorio,
-                &self.hook(),
-            )),
+            Sabor::Grok => {
+                let dir = self
+                    .hooks_grok
+                    .clone()
+                    .or_else(dir_hooks_grok)
+                    .ok_or("sin HOME para el guard de grok")?;
+                instalar_guard_grok(&dir, &self.hook())?;
+                Ok(comando_grok(
+                    &self.binario,
+                    &uuid_sesion(),
+                    a.buzon,
+                    a.modelo,
+                    a.directorio,
+                ))
+            }
         }
     }
 
@@ -408,11 +457,12 @@ impl Lanzar for CliHarness {
         }
     }
 
-    /// Only codex names its quota in the output (`usage limit`); claude has
-    /// no quota probe in the Python harness, so it never reports one. grok's
-    /// wording is unknown until the ensayo, so it never claims a quota.
+    /// codex and grok name their quota in the output (`usage limit`; grok:
+    /// «You've hit your usage limit», GROK-ENSAYO); claude has no quota probe
+    /// in the Python harness, so it never reports one.
     fn cuota_agotada(&self, salida: &str) -> bool {
-        self.sabor == Sabor::Codex && salida.to_lowercase().contains("usage limit")
+        matches!(self.sabor, Sabor::Codex | Sabor::Grok)
+            && salida.to_lowercase().contains("usage limit")
     }
 }
 
