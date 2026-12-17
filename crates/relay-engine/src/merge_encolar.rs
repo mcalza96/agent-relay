@@ -225,6 +225,105 @@ pub fn despertar_drenador(gestion: &Path, relay: &Path) {
     let _ = relay_core::proceso::soltar(&mut cmd);
 }
 
+/// What every merge row carries, whoever queues it.
+struct Fila<'a> {
+    project: &'a Path,
+    root: &'a Path,
+    pr: u64,
+    head: &'a str,
+    ticket: Option<&'a str>,
+    clase: &'static str,
+    quien: Option<&'a str>,
+    /// What the row stands for: a request, a line, or the away window.
+    origen: Value,
+}
+
+/// The one shape of a merge row: the queue's fusion reads root, PR, head
+/// and origin from it; `extra` adds what only one caller knows.
+fn fila_merge(f: &Fila, extra: &[(&str, Value)], ahora: &str) -> Nuevo {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    let mut campos = Map::new();
+    for (k, v) in [
+        ("encolado", json!(ahora)),
+        ("gate_base", Value::Null),
+        ("root", json!(f.root)),
+        ("db_path", json!("")),
+        ("head", json!(f.head)),
+        ("origen", f.origen.clone()),
+    ] {
+        campos.insert(k.into(), v);
+    }
+    for (k, v) in extra {
+        campos.insert((*k).into(), v.clone());
+    }
+    Nuevo {
+        proyecto: f.project.display().to_string(),
+        nombre: f
+            .project
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+        sha: Some(f.head.to_string()),
+        tipo: "merge".into(),
+        head: Some(f.head.to_string()),
+        pr: Some(f.pr),
+        ticket: f.ticket.map(str::to_string),
+        clase: Some(f.clase.into()),
+        quien: f.quien.map(str::to_string),
+        etapa: Some("merge".into()),
+        extra: campos,
+        ahora_ts: ts,
+        ahora_iso: ahora.to_string(),
+    }
+}
+
+/// Whether a merge row was queued by the PO's away window: it stands for
+/// no request, so its close only brings the main checkout up to date.
+#[must_use]
+pub fn es_away(origen: Option<&Value>) -> bool {
+    origen
+        .and_then(|o| o.get("away"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// Queues PR `pr` at `head` for the PO's away window: the same row and
+/// the same queue as any merge (fusion with main, full suite, push), with
+/// the window's checks, already passed by the caller, in place of a
+/// request and its signature. Top priority, like a bug.
+///
+/// # Errors
+/// A queue that cannot be written.
+pub fn encolar_away(
+    project: &Path,
+    root: &Path,
+    gestion: &Path,
+    pr: u64,
+    head: &str,
+    po: &str,
+    relay: &Path,
+) -> Result<String, String> {
+    let ahora = consumidor::ahora_iso();
+    let nuevo = fila_merge(
+        &Fila {
+            project,
+            root,
+            pr,
+            head,
+            ticket: None,
+            clase: "bug",
+            quien: Some(po),
+            origen: json!({"away": true, "pr": pr}),
+        },
+        &[],
+        &ahora,
+    );
+    let salida = relay_gate::cola_io::enqueue(gestion, nuevo, &ahora).map_err(|x| x.to_string())?;
+    despertar_drenador(gestion, relay);
+    Ok(salida.fila.id)
+}
+
 /// Prechecks, then queues the merge row and wakes the drainer.
 pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
     let p = &e.previo;
@@ -273,45 +372,28 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         return Ok(Salida::Rechazado(motivo));
     }
     let ahora = consumidor::ahora_iso();
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64());
     let origen = match p.linea {
         Some(l) => json!({"linea": l, "pr": p.pr}),
         None => json!({"request_id": e.request_id, "pr": p.pr}),
     };
-    let mut extra = Map::new();
-    for (k, v) in [
-        ("encolado", json!(ahora)),
-        ("gate_base", Value::Null),
-        ("root", json!(p.root)),
-        ("db_path", json!("")),
-        ("candados_ok", json!(candados)),
-        ("merge_auto", json!(p.merge_auto)),
-        ("sin_rojo", json!(e.sin_rojo)),
-        ("head", json!(head)),
-        ("origen", origen),
-    ] {
-        extra.insert(k.into(), v);
-    }
-    let nuevo = Nuevo {
-        proyecto: p.project.display().to_string(),
-        nombre: p
-            .project
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-        sha: Some(head.to_string()),
-        tipo: "merge".into(),
-        head: Some(head.to_string()),
-        pr: Some(p.pr),
-        ticket: e.ticket.map(str::to_string),
-        clase: Some(clase_del_pedido(p.root, p.gestion, e.ticket).into()),
-        quien: e.pm.map(str::to_string),
-        etapa: Some("merge".into()),
-        extra,
-        ahora_ts: ts,
-        ahora_iso: ahora.clone(),
-    };
+    let nuevo = fila_merge(
+        &Fila {
+            project: p.project,
+            root: p.root,
+            pr: p.pr,
+            head,
+            ticket: e.ticket,
+            clase: clase_del_pedido(p.root, p.gestion, e.ticket),
+            quien: e.pm,
+            origen,
+        },
+        &[
+            ("candados_ok", json!(candados)),
+            ("merge_auto", json!(p.merge_auto)),
+            ("sin_rojo", json!(e.sin_rojo)),
+        ],
+        &ahora,
+    );
     let quien = e.pm.unwrap_or("mergear");
     // MERGE-REENCOLAR-MISMO-HEAD: un pedido `Devuelto` solo reencola el
     // mismo head con el dictamen (firmado, entrega verde, origen merge,

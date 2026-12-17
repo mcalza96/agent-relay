@@ -669,6 +669,14 @@ fn veredicto_tipado(root: &Path, pr: u64, head: &str, verde: bool) -> usize {
 /// Close after the push: the line or the request, natively.
 fn cerrar_merge(fila: &Entrada, root: &Path, pr: u64, fusion: &str) -> Result<String, String> {
     use relay_engine::tras_merge::Merge;
+    // An away row stands for no request: nothing to close but the shared
+    // checkout, which would stay behind main until someone pulls by hand.
+    // Unsynced (tracked changes) is reported, never an error: F is on main.
+    if relay_engine::merge_encolar::es_away(fila.resto.get("origen")) {
+        let checkout = relay_engine::cierre_main::sincronizar(&GitCli, &proyecto_de(fila))
+            .map_or_else(|e| format!("checkout sin sincronizar: {e}"), |s| s.linea());
+        return Ok(format!("F {fusion} (away #{pr}); {checkout}"));
+    }
     let id = blame_id(fila, root, pr);
     let candados = texto(fila, "origen_candados").or_else(|| texto(fila, "candados_ok"));
     let cierre = Merge::nuevo(&id, pr, fusion, candados.as_deref());
@@ -1397,6 +1405,52 @@ mod tests {
                 })
             })
             .unwrap_or(false)
+    }
+
+    /// An away row stands for no request: its close brings the shared
+    /// checkout to the new main and names it, and a checkout with tracked
+    /// changes stays where it was, reported, never an error.
+    #[test]
+    fn an_away_row_closes_by_syncing_the_main_checkout() {
+        use relay_core::testkit::git;
+        let base = tempfile::tempdir().unwrap();
+        let (_bare, clon) = git::con_remoto(base.path(), "p").unwrap();
+        let semilla = base.path().join("p-semilla");
+        let nuevo = git::cometer(&semilla, "f.txt", "base\nsecond\n", "second").unwrap();
+        let empuja = relay_core::entorno::entorno_git()
+            .args([
+                "-C",
+                &semilla.to_string_lossy(),
+                "push",
+                "-q",
+                "origin",
+                "main",
+            ])
+            .output()
+            .unwrap();
+        assert!(empuja.status.success());
+        let fila: Entrada = serde_json::from_value(serde_json::json!({
+            "id": "merge-1", "tipo": "merge", "pr": 7,
+            "proyecto": clon.to_string_lossy(),
+            "origen": {"away": true, "pr": 7},
+        }))
+        .unwrap();
+        let sucia = git::commit(&clon, "HEAD").unwrap();
+        std::fs::write(clon.join("f.txt"), "local edit\n").unwrap();
+        let detalle = cerrar_merge(&fila, base.path(), 7, "abc").unwrap();
+        assert!(
+            detalle.contains("(away #7)") && detalle.contains("sin sincronizar"),
+            "{detalle}"
+        );
+        assert_eq!(
+            git::commit(&clon, "HEAD").unwrap(),
+            sucia,
+            "a dirty checkout is not moved"
+        );
+        std::fs::write(clon.join("f.txt"), "base\n").unwrap();
+        let detalle = cerrar_merge(&fila, base.path(), 7, "abc").unwrap();
+        assert!(detalle.contains("checkout principal avanzó"), "{detalle}");
+        assert_eq!(git::commit(&clon, "HEAD").unwrap(), nuevo);
     }
 
     #[test]
