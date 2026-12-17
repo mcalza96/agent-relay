@@ -92,7 +92,7 @@ pub fn clase_ticket(texto: Option<&str>, firmantes: &[String]) -> &'static str {
     }
 }
 
-pub(crate) fn clase_del_pedido(root: &Path, gestion: &Path, ticket: Option<&str>) -> &'static str {
+pub fn clase_del_pedido(root: &Path, gestion: &Path, ticket: Option<&str>) -> &'static str {
     let firmantes: Vec<String> = ["po", "tecnica"]
         .iter()
         .filter_map(|r| buzon_de_rol(root, r))
@@ -101,6 +101,85 @@ pub(crate) fn clase_del_pedido(root: &Path, gestion: &Path, ticket: Option<&str>
         .and_then(|t| relay_config::ruta_ticket(gestion, t))
         .and_then(|p| std::fs::read_to_string(p).ok());
     clase_ticket(texto.as_deref(), &firmantes)
+}
+
+/// Ref a delivery lands on: the request's line branch, else main.
+///
+/// # Errors
+/// A declared line that cannot be read or has no branch.
+pub fn destino_entrega(root: &Path, linea: &str) -> Result<String, String> {
+    if linea.is_empty() {
+        return Ok("refs/remotes/origin/main".into());
+    }
+    let fila = relay_request::lineas::leer(root, linea)?;
+    match fila.get("branch").and_then(Value::as_str) {
+        Some(rama) if !rama.is_empty() => Ok(format!("refs/heads/{rama}")),
+        _ => Err(format!("línea {linea}: sin rama registrada")),
+    }
+}
+
+/// Queues the delivery gate of request `id` at `sha`: the one enqueue of
+/// both delivery lanes (`entregar` and the motor's rules). Kills the
+/// displaced running delivery of the same request and wakes the drainer.
+///
+/// # Errors
+/// An unreadable line or a queue that cannot be written.
+pub fn encolar_entrega(
+    root: &Path,
+    gestion: &Path,
+    id: &str,
+    entry: &Value,
+    sha: &str,
+    relay: &Path,
+) -> Result<Entrada, String> {
+    let campo = |k: &str| entry.get(k).and_then(Value::as_str).unwrap_or("");
+    let root = std::path::absolute(root).map_err(|e| e.to_string())?;
+    let proyecto = campo("project");
+    let ticket = match campo("ticket") {
+        "" => id.split("--").next().unwrap_or(id),
+        t => t,
+    };
+    let linea = campo("linea");
+    let ahora_iso = consumidor::ahora_iso();
+    let mut extra = Map::new();
+    extra.insert("encolado".into(), json!(ahora_iso));
+    extra.insert("gate_base".into(), json!(destino_entrega(&root, linea)?));
+    extra.insert("root".into(), json!(root.to_string_lossy()));
+    extra.insert("request_id".into(), json!(id));
+    if !linea.is_empty() {
+        extra.insert("linea".into(), json!(linea));
+    }
+    let nuevo = Nuevo {
+        proyecto: proyecto.to_string(),
+        nombre: Path::new(proyecto).file_name().map_or_else(
+            || proyecto.to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        ),
+        sha: Some(sha.to_string()),
+        tipo: "entrega".into(),
+        head: None,
+        pr: None,
+        ticket: Some(ticket.to_string()),
+        clase: Some(clase_del_pedido(&root, gestion, Some(ticket)).into()),
+        quien: Some(campo("pm"))
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        etapa: Some("entrega".into()),
+        extra,
+        ahora_ts: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64()),
+        ahora_iso: ahora_iso.clone(),
+    };
+    let hecho =
+        relay_gate::cola_io::enqueue(gestion, nuevo, &ahora_iso).map_err(|e| e.to_string())?;
+    if let Some(pid) = hecho.dueno_reemplazado.filter(|p| *p > 0) {
+        if let Ok(pid) = i32::try_from(pid) {
+            relay_core::proceso::terminar_arbol(pid);
+        }
+    }
+    despertar_drenador(gestion, relay);
+    Ok(hecho.fila)
 }
 
 /// Environment of a gate child: no relay identity and no harness session

@@ -254,3 +254,47 @@ fn un_veredicto_de_un_head_viejo_no_mueve_el_pedido() {
     .expect("veredicto nuevo");
     assert_eq!(nuevo, 1, "the current head's verdict lands");
 }
+
+/// #2018: a red merge gate sent the signed order back to `PrAbierta` on the
+/// same head; its old `Firmada` stays in the log. The owner then merged the
+/// PR by hand: closing it must sign that head again before `EncoladaMerge`,
+/// not skip the signature because the log once had it.
+#[test]
+fn mergeada_si_falta_tras_rojo_de_merge_vuelve_a_firmar_el_mismo_head() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).expect(".lanzar");
+    let ruta = relay_log::ruta_db(&root);
+    let mut base = relay_log::conectar(&ruta).expect("eventos.db");
+    sembrar(&mut base, "T-4");
+    encolar(&mut base, "T-4");
+    let rojo = Evento::GateTerminado {
+        pedido: PedidoId::nuevo("T-4".to_string()).expect("pedido de prueba"),
+        head: sha(STALE),
+        verde: false,
+        actor: actor(),
+        en: en(),
+    };
+    relay_log::registrar(&mut base, &rojo, "t/T-4#rojo", None).expect("registra");
+    // The PR is registered again over the same head after the red (as #2018).
+    let reabierta = Evento::PrAbierta {
+        pedido: PedidoId::nuevo("T-4".to_string()).expect("pedido de prueba"),
+        pr: NumeroPr::nuevo(7).expect("pr de prueba"),
+        head: sha(STALE),
+        actor: actor(),
+        en: en(),
+    };
+    relay_log::registrar(&mut base, &reabierta, "t/T-4#pr", None).expect("registra");
+    drop(base);
+    assert!(matches!(estado_de(&root, "T-4"), Estado::PrAbierta { .. }));
+
+    relay_engine::cohorte_eventos::registrar_mergeada_si_falta(
+        &root,
+        &["T-4".to_string()],
+        STALE,
+        ACTOR,
+        AHORA,
+    )
+    .expect("the returned order is signed again and merged");
+    assert_eq!(estado_de(&root, "T-4"), Estado::Mergeado);
+}

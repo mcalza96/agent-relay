@@ -101,19 +101,21 @@ pub fn relative(path: &str) -> bool {
 /// measure never refuses for disk.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Disco {
-    /// The host volume of the gate temp dir and the machine floor: the one
-    /// `relay_config::topes::disco_min_gb` the launcher and notice also read.
+    /// The host volume where the build lands ([`donde_compila`]) and the
+    /// machine floor: the one `relay_config::topes::disco_min_gb` the
+    /// launcher and notice also read.
     Maquina,
     /// Injected free GB and floor (tests): no host read, no relief.
     Fija { libre_gb: f64, min_gb: f64 },
 }
 
 impl Disco {
-    /// Free GB now: measured on the host, or the injected value.
+    /// Free GB now on the volume of `donde`: measured on the host, or the
+    /// injected value.
     #[must_use]
-    pub fn libre_gb(self) -> f64 {
+    pub fn libre_gb(self, donde: &Path) -> f64 {
         match self {
-            Self::Maquina => relay_core::fs::free_gb(&std::env::temp_dir()),
+            Self::Maquina => relay_core::fs::free_gb(donde),
             Self::Fija { libre_gb, .. } => libre_gb,
         }
     }
@@ -129,8 +131,8 @@ impl Disco {
 
     /// Whether the tree may start compiling.
     #[must_use]
-    pub fn alcanza(self) -> bool {
-        self.libre_gb() >= self.min_gb()
+    pub fn alcanza(self, donde: &Path) -> bool {
+        self.libre_gb(donde) >= self.min_gb()
     }
 
     /// Whether the low-disk relief applies: trimming the installed skill
@@ -807,6 +809,26 @@ fn publish_state(project: &Path, tree: &Path, state: &State) {
     }
 }
 
+/// Where the gate's build output lands, for the disk guard (#2004): the
+/// configured `CARGO_TARGET_DIR` (same precedence as [`target_para`]), else
+/// the temp root the tree is created under; the nearest existing ancestor,
+/// so a target not yet created is measured on its volume.
+#[must_use]
+pub fn donde_compila(
+    usuario: Option<&str>,
+    explicito: Option<&str>,
+    declarado: Option<&str>,
+    temp: &Path,
+) -> PathBuf {
+    let mut ruta = PathBuf::from(target_para(usuario, explicito, declarado, temp));
+    while !ruta.exists() {
+        if !ruta.pop() {
+            return temp.to_path_buf();
+        }
+    }
+    ruta
+}
+
 /// Which `CARGO_TARGET_DIR` a Rust gate child compiles with
 /// (TARGET-COMPARTIDO): the user's own value first (what the user set
 /// still wins), then the run's explicit one, then the project's declared
@@ -1029,7 +1051,14 @@ fn run_inner(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Resul
     // a still-full disk refuses cleanly instead of dying mid-compile. The
     // measurement is the setup's (GATE-DISCO-AISLADO): only a real host
     // reading trims or refuses, so tests never depend on the machine disk.
-    if !setup.disco.alcanza() {
+    let declarado = relay_config::proyecto::dev_env_en(&setup.project);
+    let donde = donde_compila(
+        std::env::var("CARGO_TARGET_DIR").ok().as_deref(),
+        setup.extra.get("CARGO_TARGET_DIR").map(String::as_str),
+        declarado.get("CARGO_TARGET_DIR").map(String::as_str),
+        &std::env::temp_dir(),
+    );
+    if !setup.disco.alcanza(&donde) {
         if setup.disco.es_maquina() {
             let freed = relay_core::fs::trim_target_profile(
                 &relay_core::fs::skill_dir().join("target"),
@@ -1042,10 +1071,12 @@ fn run_inner(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Resul
                 ));
             }
         }
-        if !setup.disco.alcanza() {
+        if !setup.disco.alcanza(&donde) {
             return Err(Error::Payload(format!(
-                "disco bajo: {:.1} GB libres < {:.0} GB, el gate no compila sin espacio",
-                setup.disco.libre_gb(),
+                "disco bajo en {}: {:.1} GB libres < {:.0} GB, el gate no compila sin espacio \
+                 (compila en TMPDIR o en CARGO_TARGET_DIR: apúntalos a un volumen con espacio)",
+                donde.display(),
+                setup.disco.libre_gb(&donde),
                 setup.disco.min_gb()
             )));
         }

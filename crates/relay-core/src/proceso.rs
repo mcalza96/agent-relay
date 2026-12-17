@@ -907,8 +907,10 @@ pub struct ProcesoInfo {
     /// Environment entries (`KEY=value`); empty when the platform or the
     /// owning user does not expose them.
     pub environ: Vec<String>,
-    /// CPU usage percent since the previous snapshot of this process;
-    /// 0 on the first snapshot or when the interval is too short to tell.
+    /// CPU usage percent since the previous snapshot of this process.
+    /// The first [`listar`] in a process refreshes twice around
+    /// `sysinfo::MINIMUM_CPU_UPDATE_INTERVAL`, so the first row already
+    /// carries a real number; 0 when the platform cannot tell.
     pub cpu_percent: f32,
     /// Resident memory, in bytes.
     pub rss_bytes: u64,
@@ -934,8 +936,7 @@ impl ProcesoInfo {
 
 /// Process-wide `sysinfo` handle behind [`listar`]: kept between calls so
 /// CPU percentages are computed against the previous snapshot (the panel
-/// reads it on a slow cadence and gets real numbers; a first call in a
-/// process reads 0).
+/// reads it on a slow cadence and gets real numbers).
 static SISTEMA: std::sync::Mutex<Option<sysinfo::System>> = std::sync::Mutex::new(None);
 
 /// Every process on the machine, one `sysinfo` snapshot (`listar`): pid,
@@ -974,9 +975,17 @@ pub fn listar() -> Option<Vec<ProcesoInfo>> {
             ),
         )
     });
-    if !recien_creado {
+    if recien_creado {
+        // cpu_usage is the delta between two snapshots. The construction
+        // above took the first one, which only seeds each process baseline:
+        // the next refresh still reads 0. Refresh now, wait the minimum
+        // interval and refresh again, so the first call in a process
+        // reports real CPU. Later calls have their baseline and refresh
+        // right away.
         fresco(sistema);
+        std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
     }
+    fresco(sistema);
     let propio = std::process::id();
     let procesos = sistema.processes();
     if procesos.is_empty() || !procesos.values().any(|p| p.pid().as_u32() == propio) {

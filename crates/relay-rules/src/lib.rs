@@ -3,7 +3,7 @@
 //! Pure rule half of `scripts/worktree/prefirma.py`, `scripts/worktree/pr_boundary.py`
 //! (neto half), `scripts/gate/runner.py` (`_candados_borrados` decision,
 //! `_rojo_sin_fix` pre-execution routing) and `scripts/gate/boundary.py`
-//! (`archivos_nucleo`, `parse_deuda`). Git, clocks and thresholds stay
+//! (`archivos_nucleo`). Git, clocks and thresholds stay
 //! caller-side (the Python bridge gathers, like `relay-gate::candados`):
 //! every function here is pure over the inputs it receives.
 //!
@@ -12,16 +12,13 @@
 #![forbid(unsafe_code)]
 
 pub mod capacidades;
-pub mod deuda;
 pub mod diff;
 pub mod files;
-pub mod layout_py;
 pub mod locks;
 pub mod presign;
 pub(crate) mod pylit;
 pub mod red;
 pub mod scan;
-pub mod scopes;
 pub mod stmts;
 pub mod ticket;
 pub mod token;
@@ -55,9 +52,6 @@ impl Hallazgo {
 /// surface at the caller, never here.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// The `frontera.txt` debt text does not parse.
-    #[error("deuda no reconocida: {0}")]
-    Deuda(String),
     /// A ticket field is missing or malformed.
     #[error("ticket no parseable: {0}")]
     Ticket(String),

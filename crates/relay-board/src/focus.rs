@@ -1,8 +1,8 @@
 //! Focus files: anchors and checks as pure text transforms.
 //!
 //! Ports the pure half of `scripts/board/focus.py`: `anchor_lines`,
-//! `anchor_text`, `tickets_header`, `avance_plan`, `clase_ticket`
-//! and the per-file `check`. IO stays in the CLI layer;
+//! `anchor_text`, `tickets_header`, `avance_plan` and the per-file
+//! `check` (`clase_ticket` lives in `relay_engine::merge_encolar`). IO stays in the CLI layer;
 //! `pm_lines`/`focus_dir` resolution too (needs the `roles` registry).
 //! No `std::env`, no clock.
 #![forbid(unsafe_code)]
@@ -107,79 +107,6 @@ pub fn avance_plan(
         sigue,
         motivo,
     }
-}
-
-/// `clase_ticket`: only a header-valid ticket with a validated `bug` class
-/// keeps `bug`, else `mejora` (mirrors `focus._cabecera_ticket`).
-pub fn clase_ticket(texto: &str, buzones: &[String]) -> String {
-    let (campos, flags) = cabecera_ticket(texto, buzones);
-    if flags.is_empty()
-        && campos.get("clase").is_some_and(|c| c == "bug")
-        && campos
-            .get("clase-validada")
-            .is_some_and(|v| buzones.iter().any(|b| b == v))
-    {
-        "bug".to_string()
-    } else {
-        "mejora".to_string()
-    }
-}
-
-/// Header keys of a ticket file with their validity flags.
-fn cabecera_ticket(
-    texto: &str,
-    buzones: &[String],
-) -> (std::collections::HashMap<String, String>, Vec<String>) {
-    let mut campos = std::collections::HashMap::new();
-    let mut flags = Vec::new();
-    let mut resto = texto.trim_start();
-    if resto.starts_with("# ") {
-        resto = resto.split_once('\n').map_or("", |(_, r)| r).trim_start();
-    }
-    for linea in resto.lines() {
-        let t = linea.trim_end();
-        if t.trim().is_empty() || t.starts_with('#') || t.starts_with("```") || t.starts_with("~~~")
-        {
-            break;
-        }
-        let (clave, valor) = match parse_clave(t) {
-            Some(kv) => kv,
-            None => continue,
-        };
-        let admitida = if clave == "clase" {
-            ["bug".to_string(), "mejora".to_string()].contains(&valor)
-        } else {
-            buzones.contains(&valor)
-        };
-        if campos.contains_key(&clave) {
-            flags.push(format!("cabecera {clave}: clave repetida"));
-        }
-        if !admitida {
-            flags.push(format!("cabecera {clave}: {valor:?} no admitido"));
-        }
-        campos.insert(clave, valor);
-    }
-    (campos, flags)
-}
-
-/// `**clase:** v` or `clase: v` for the ticket header keys.
-fn parse_clave(linea: &str) -> Option<(String, String)> {
-    let t = linea.trim();
-    for clave in ["clase-validada", "clase"] {
-        let negrita = format!("**{clave}:**");
-        if let Some(resto) = t.strip_prefix(&negrita) {
-            return Some((clave.to_string(), resto.trim().to_string()));
-        }
-        let plano = format!("{clave}:");
-        if let Some(resto) = t.strip_prefix(&plano) {
-            // `clase: v` but not `clase-validada:` when asking for `clase`.
-            if clave == "clase" && resto.starts_with("-validada") {
-                continue;
-            }
-            return Some((clave.to_string(), resto.trim().to_string()));
-        }
-    }
-    None
 }
 
 /// Kinds a directive row may declare.

@@ -259,7 +259,7 @@ fn every_rule_reports_at_once() {
 // DELIVER-NATIVE-UNBLOCK C3: `gate_reglas` past the tope is a timeout, not
 // a red; a unittest red refuses naming `modulo.test`.
 #[test]
-fn rules_timeout_is_queued_not_rejected_and_red_names_its_tests() {
+fn rules_timeout_is_a_timeout_not_a_red_and_red_names_its_tests() {
     use relay_engine::delivery_check::{reglas, Reglas};
     use std::process::Command;
     let run = |dir: &Path, args: &[&str]| {

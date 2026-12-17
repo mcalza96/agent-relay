@@ -262,6 +262,44 @@ fn subcomandos_agrupa_por_dos_tokens_y_respeta_la_ventana() {
     assert_eq!(entregar["total_ms"], serde_json::json!(1_003_999));
 }
 
+#[test]
+fn subcomando_de_larga_vida_sale_del_top_y_va_a_su_seccion() {
+    let m = Mundo::nuevo();
+    let t = ahora_epoch() - 60;
+    let linea = |ts: i64, cmd: &str, ms: i64| {
+        serde_json::json!({
+            "ts": ts, "cmd": cmd, "ms": ms, "code": 0,
+            "git": [0, 0], "gh": [0, 0], "lentas": [],
+        })
+    };
+    escribir_jsonl(
+        &m.machine.join("tiempos.jsonl"),
+        &[
+            // Un vigía vive con su sesión: 47 min de mediana por llamada.
+            linea(t, "lanzar vigia", 2_820_000),
+            linea(t, "recursos slot", 2_000),
+        ],
+    );
+    let v = m.json(&["rendimiento", &m.gestion_s(), "--json"]);
+    let subs = v["subcomandos"].as_array().expect("subcomandos");
+    assert!(
+        subs.iter().all(|f| f["cmd"] != "lanzar vigia"),
+        "el vigía no compite en el top: {subs:?}"
+    );
+    let largos = v["subcomandos_largos"].as_array().expect("largos");
+    let vigia = largos
+        .iter()
+        .find(|f| f["cmd"] == "lanzar vigia")
+        .unwrap_or_else(|| panic!("vigía en su sección: {largos:?}"));
+    assert_eq!(vigia["llamadas"], serde_json::json!(1));
+    assert_eq!(vigia["total_ms"], serde_json::json!(2_820_000));
+    assert_eq!(vigia["max_ms"], serde_json::json!(2_820_000));
+
+    let (code, texto, _) = m.correr(&["rendimiento", &m.gestion_s()]);
+    assert_eq!(code, 0);
+    assert!(texto.contains("## Subcomandos de larga vida"), "{texto}");
+}
+
 #[cfg(unix)]
 #[test]
 fn procesos_clasifica_el_harness_que_declara_el_adapter() {
@@ -309,11 +347,14 @@ fn disco_mide_las_rutas_administradas() {
     let target = m.base.join("target");
     std::fs::create_dir_all(&target).expect("target");
     std::fs::write(target.join("archivo"), vec![b'x'; 500]).expect("target");
+    let cache = m.home.join(".cache/relay");
+    std::fs::create_dir_all(&cache).expect("cache");
+    std::fs::write(cache.join("archivo"), vec![b'x'; 600]).expect("cache");
     std::fs::create_dir_all(m.repo.join(".agent-relay")).expect("config");
     std::fs::write(
         m.repo.join(".agent-relay/proyecto.toml"),
         format!(
-            "[entorno_dev]\nCARGO_TARGET_DIR = {:?}\n",
+            "[entorno_dev]\nCARGO_TARGET_DIR = {:?}\n\n[resources.cache]\ndir = \"~/.cache/relay\"\n",
             target.display().to_string()
         ),
     )
@@ -335,5 +376,11 @@ fn disco_mide_las_rutas_administradas() {
     assert_eq!(de("sesiones")["bytes"], serde_json::json!(100));
     assert_eq!(de("inbox/.relay")["bytes"], serde_json::json!(200));
     assert_eq!(de("~/.agent-relay")["bytes"], serde_json::json!(300));
+    let cache_fila = de("cache ([resources.cache])");
+    assert_eq!(cache_fila["bytes"], serde_json::json!(600));
+    assert_eq!(
+        cache_fila["ruta"],
+        serde_json::json!(m.home.join(".cache/relay").display().to_string())
+    );
     assert!(v["disco"]["libre_gb"].as_f64().unwrap_or(0.0) > 0.0);
 }

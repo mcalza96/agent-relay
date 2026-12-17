@@ -1,10 +1,10 @@
 //! The git side of the PR presign (RUST-66 B): ports `prefirma.chequear`
-//! and `lock_scan.borrados_por_shas`. The seven checks themselves are
+//! and `lock_scan.borrados_por_shas`. The three checks themselves are
 //! `relay_rules::presign::chequear`.
 
 use crate::merge_previo::previa_fusion;
 use relay_git::arbol::Git;
-use relay_rules::presign::{self, Entrada, Salida, TextoRev};
+use relay_rules::presign::{self, Entrada, Salida};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -48,12 +48,7 @@ pub fn borrados_por_shas(
     out
 }
 
-fn texto(git: &dyn Git, project: &Path, rev: &str, ruta: &str) -> Option<String> {
-    git.correr(project, &["show", &format!("{rev}:{ruta}")])
-        .ok()
-}
-
-/// The seven presign checks over `base...head`; `commits` defaults to head.
+/// The three presign checks over `base...head`; `commits` defaults to head.
 pub fn chequear(
     git: &dyn Git,
     project: &Path,
@@ -93,32 +88,17 @@ pub fn chequear(
         Ok((_, archivos)) => archivos,
         Err(_) => vec!["no se pudo pre-chequear la fusión".to_string()],
     };
-    let modulos = texto(git, project, head, "scripts/core/layout.py")
-        .map(|f| relay_rules::layout_py::modulos(&f))
-        .unwrap_or_default();
     let entrada = Entrada {
-        textos: archivos
-            .keys()
-            .map(|r| {
-                let par = TextoRev {
-                    base: texto(git, project, base, r),
-                    head: texto(git, project, head, r),
-                };
-                (r.clone(), par)
-            })
-            .collect(),
         es_test: archivos
             .keys()
             .map(|r| (r.clone(), relay_rules::red::es_test(r, &globs)))
             .collect(),
-        deuda_txt: texto(git, project, head, "scripts/frontera.txt").unwrap_or_default(),
         conflictos,
         borrados_resumen: relay_gate::candados::resumen(&borrados, 3),
         borrados: borrados
             .into_iter()
             .map(|h| (h.referencia, h.ruta, h.linea))
             .collect(),
-        modulos,
         archivos,
     };
     presign::chequear(&entrada)

@@ -62,6 +62,13 @@ const RUSTC: &str = "rustc";
 const NEXTEST: &str = "nextest";
 const SCCACHE: &str = "sccache";
 
+/// Una llamada de subcomando cuya mediana dura al menos esto es de larga
+/// vida: un vigía o watcher vive mientras vive lo que acompaña, así que su
+/// total es tiempo de pared de un proceso que sigue corriendo, no costo del
+/// flujo. Se decide por la mediana (robusta a una llamada colgada) de las
+/// duraciones ya registradas, no por una lista de nombres.
+const LARGA_VIDA_MEDIANA_MIN: i64 = 10;
+
 /// Un paso del flujo con sus duraciones ya resumidas.
 #[derive(Debug, Clone)]
 struct FilaPaso {
@@ -125,6 +132,7 @@ struct Informe {
     pasos: Vec<FilaPaso>,
     gate: Vec<FilaGate>,
     subcomandos: Vec<FilaCmd>,
+    subcomandos_largos: Vec<FilaCmd>,
     procesos: Option<Vec<FilaProceso>>,
     disco: Vec<FilaDisco>,
     libre_gb: f64,
@@ -349,6 +357,14 @@ fn clave_cmd(cmd: &str) -> String {
     }
 }
 
+/// Una fila es de larga vida cuando su llamada típica (la mediana) dura al
+/// menos [`LARGA_VIDA_MEDIANA_MIN`] minutos: un proceso que acompaña a otro,
+/// no un paso del flujo.
+fn es_larga_vida(f: &FilaCmd) -> bool {
+    f.mediana_ms
+        .is_some_and(|ms| ms >= (LARGA_VIDA_MEDIANA_MIN * 60_000) as f64)
+}
+
 fn subcomandos(dir: Option<&Path>, desde: i64, hasta: i64) -> Vec<FilaCmd> {
     let Some(dir) = dir else {
         return Vec::new();
@@ -454,8 +470,9 @@ fn prioridad(tipo: &str) -> (u8, String) {
 }
 
 fn procesos(adapters: &[firmante::Adapter]) -> Option<Vec<FilaProceso>> {
-    // Dos fotos separadas: el %CPU de sysinfo es el delta entre refrescos, y
-    // la primera foto de un proceso de un solo tiro siempre da 0.
+    // Dos fotos separadas: el %CPU de sysinfo es el delta entre refrescos; la
+    // primera llamada de `listar` ya trae una lectura real y la segunda, 300 ms
+    // después, da la ventana más estable que resume el informe.
     let _primera = relay_core::proceso::listar()?;
     std::thread::sleep(std::time::Duration::from_millis(300));
     let lista = relay_core::proceso::listar()?;
@@ -576,6 +593,56 @@ fn target_efectivo(repo: Option<&Path>) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// El `dir` de `[resources.cache]`, con `~` expandido por la única regla de
+/// relay-config; `None` cuando el proyecto no lo declara.
+fn cache_de_recursos(repo: Option<&Path>) -> Option<PathBuf> {
+    let config = proyecto::leer(repo?).ok()?;
+    let dir = config.resources?.cache?.dir;
+    Some(PathBuf::from(proyecto::expand_home(&dir)))
+}
+
+/// El `target/` de cada árbol temporal del gate vivo, con el nombre que lo
+/// identifica: los worktrees registrados de este repo que viven bajo el temp
+/// de la máquina (`g-<pid>-*/wt`). El gate los registra con `git worktree
+/// add` y poda los muertos, así que la lista de git es la de los vivos. Los
+/// slots tibios viven bajo la raíz de worktrees y ya cuentan en esa fila.
+/// `target_para` decide la ruta igual que el gate; con `CARGO_TARGET_DIR`
+/// declarado todos comparten esa ruta y ya la mide su fila.
+fn targets_del_gate(repo: Option<&Path>) -> Vec<(String, PathBuf)> {
+    let Some(repo) = repo else {
+        return Vec::new();
+    };
+    if target_efectivo(Some(repo)).is_some() {
+        return Vec::new();
+    }
+    let Ok(lista) = GitCli.correr(repo, &["worktree", "list", "--porcelain"]) else {
+        return Vec::new();
+    };
+    let temporales = relay_core::fs::temp_roots();
+    let mut out = Vec::new();
+    for arbol in lista
+        .lines()
+        .filter_map(|l| l.strip_prefix("worktree "))
+        .map(PathBuf::from)
+    {
+        let real = std::fs::canonicalize(&arbol).unwrap_or_else(|_| arbol.clone());
+        if !temporales.iter().any(|r| real.starts_with(r)) {
+            continue;
+        }
+        // El temporal cuelga de <temp>/g-<pid>-*/wt: la base lleva el pid.
+        let base = arbol
+            .parent()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        out.push((
+            format!("target (gate tmp {base})"),
+            PathBuf::from(relay_gate::tree::target_para(None, None, None, &arbol)),
+        ));
+    }
+    out
+}
+
 fn disco(gestion: &Path, repo: Option<&Path>) -> (Vec<FilaDisco>, f64) {
     let entrada = |nombre: &str, ruta: Option<PathBuf>| {
         let bytes = ruta.as_deref().and_then(tamano);
@@ -585,13 +652,24 @@ fn disco(gestion: &Path, repo: Option<&Path>) -> (Vec<FilaDisco>, f64) {
             bytes,
         }
     };
-    let rutas = vec![
+    let mut rutas = vec![
         entrada("worktrees", Some(raiz_worktrees())),
         entrada("target (CARGO_TARGET_DIR)", target_efectivo(repo)),
+    ];
+    rutas.extend(
+        targets_del_gate(repo)
+            .into_iter()
+            .map(|(nombre, ruta)| entrada(&nombre, Some(ruta))),
+    );
+    rutas.push(entrada(
+        "cache ([resources.cache])",
+        cache_de_recursos(repo),
+    ));
+    rutas.extend([
         entrada("sesiones", relay_config::rutas::sesiones_de(gestion).ok()),
         entrada("inbox/.relay", Some(gestion.join("inbox").join(".relay"))),
         entrada("~/.agent-relay", agent_relay_dir()),
-    ];
+    ]);
     (rutas, relay_avisos::disco::libre_gb(gestion))
 }
 
@@ -611,6 +689,13 @@ fn informe(gestion: &Path, dias: Option<i64>) -> Informe {
         repo.as_deref().unwrap_or_else(|| Path::new(".")),
     ));
     let (disco, libre_gb) = disco(gestion, repo.as_deref());
+    let (subcomandos, subcomandos_largos) = subcomandos(
+        agent_relay_dir().as_deref(),
+        ahora - dias_sub * 86_400,
+        ahora,
+    )
+    .into_iter()
+    .partition(|f| !es_larga_vida(f));
     Informe {
         ahora: iso(ahora),
         dias_pasos,
@@ -618,11 +703,8 @@ fn informe(gestion: &Path, dias: Option<i64>) -> Informe {
         dias_sub,
         pasos: pasos(&gestion.join("inbox"), ahora - dias_pasos * 86_400, ahora),
         gate: gate(gestion, (ahora - dias_gate * 86_400) as f64, ahora as f64),
-        subcomandos: subcomandos(
-            agent_relay_dir().as_deref(),
-            ahora - dias_sub * 86_400,
-            ahora,
-        ),
+        subcomandos,
+        subcomandos_largos,
         procesos: procesos(&adapters),
         disco,
         libre_gb,
@@ -663,6 +745,13 @@ impl Informe {
                 "corrida_max_s": opcion_json(f.corrida_max_s),
             })).collect::<Vec<_>>(),
             "subcomandos": self.subcomandos.iter().map(|f| json!({
+                "cmd": f.cmd,
+                "llamadas": f.llamadas,
+                "total_ms": f.total_ms,
+                "mediana_ms": opcion_json(f.mediana_ms),
+                "max_ms": opcion_json(f.max_ms),
+            })).collect::<Vec<_>>(),
+            "subcomandos_largos": self.subcomandos_largos.iter().map(|f| json!({
                 "cmd": f.cmd,
                 "llamadas": f.llamadas,
                 "total_ms": f.total_ms,
@@ -799,6 +888,29 @@ impl Informe {
                     f.llamadas,
                     dur(f.total_ms as f64),
                     dur(f.mediana_ms.unwrap_or(0.0)),
+                    dur(f.max_ms.unwrap_or(0) as f64)
+                ));
+            }
+        }
+        out.push('\n');
+
+        out.push_str(&format!(
+            "## Subcomandos de larga vida (mediana ≥ {} min por llamada)\n",
+            LARGA_VIDA_MEDIANA_MIN
+        ));
+        if self.subcomandos_largos.is_empty() {
+            out.push_str(&format!("{sin}: ninguno en la ventana\n"));
+        } else {
+            out.push_str(&format!(
+                "{:<44} {:>8} {:>12} {:>12}\n",
+                "subcomando", "llamadas", "total", "máx"
+            ));
+            for f in &self.subcomandos_largos {
+                out.push_str(&format!(
+                    "{:<44} {:>8} {:>12} {:>12}\n",
+                    f.cmd,
+                    f.llamadas,
+                    dur(f.total_ms as f64),
                     dur(f.max_ms.unwrap_or(0) as f64)
                 ));
             }

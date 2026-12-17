@@ -50,10 +50,13 @@ fn registrar_firmada_y_encolada_pedidos(
 ) -> Result<usize, String> {
     let head_sha = Sha::nuevo(head).map_err(|e| e.to_string())?;
     let nota = nota.map(str::to_string);
+    // The order owes `Firmada{head}` by its standing state, not by history:
+    // a merge red sends a signed order back to `PrAbierta` while its old
+    // `Firmada` over the same head stays in the log (#2018, #1930).
     let sin_firmada: Vec<String> = match relay_log::connect_if_present(&relay_log::ruta_db(root)) {
         Some(base) => pedidos
             .iter()
-            .filter(|id| !relay_log::firmada_cubre(&base, id, head).unwrap_or(false))
+            .filter(|id| debe_firmada(&base, id, head))
             .cloned()
             .collect(),
         None => pedidos.to_vec(),
@@ -74,6 +77,23 @@ fn registrar_firmada_y_encolada_pedidos(
         Evento::EncoladaMerge { pedido, actor, en }
     })?;
     Ok(n + m)
+}
+
+/// Whether `id` still owes `Firmada{head}` before `EncoladaMerge`: an open
+/// PR, or a signature over another head. A legacy order without a stored
+/// projection falls back to the log (any `Firmada` over `head`).
+fn debe_firmada(base: &rusqlite::Connection, id: &str, head: &str) -> bool {
+    let proyectada = PedidoId::nuevo(id.to_string())
+        .ok()
+        .and_then(|pid| relay_log::proyeccion::leer(base, &pid).ok().flatten());
+    match proyectada.as_ref().map(|p| p.estado()) {
+        Some(Estado::PrAbierta { .. }) => true,
+        Some(Estado::Firmada { head: firmado }) => {
+            firmado.as_ref().map(|h| h.as_str()) != Some(head)
+        }
+        Some(_) => false,
+        None => !relay_log::firmada_cubre(base, id, head).unwrap_or(false),
+    }
 }
 
 /// Records `Mergeada` for each listed order that lacks it, walking the
