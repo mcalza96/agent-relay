@@ -1,7 +1,10 @@
 //! Extra delivery lane: the pure quota rule of the gate drainer.
 //!
-//! Ports `scripts/gate/lanes.py`. Merges only take `concurrencia`; a
-//! delivery takes the `carril` quota only while a merge runs. The caller
+//! Merges take `concurrencia` and never wait behind deliveries; deliveries
+//! share `concurrencia + carril` slots (GATE-CARRIL-ENTREGA), so with no
+//! merge running two deliveries use both. The port of
+//! `scripts/gate/lanes.py` opened the lane only while a merge ran, which
+//! left a slot idle behind a single delivery (criterion 3). The caller
 //! applies its priority key and passes the explicit order; this module
 //! only picks the first eligible one.
 
@@ -35,7 +38,7 @@ pub fn reclamable(
 ) -> Option<String> {
     let corriendo: Vec<&Pedido> = pedidos.iter().filter(|p| p.estado == "corriendo").collect();
     let merges = corriendo.iter().filter(|p| p.clase == "merge").count();
-    let tope = concurrencia + if merges > 0 { carril } else { 0 };
+    let tope = concurrencia + carril;
     let lugar: BTreeMap<&str, usize> = orden
         .iter()
         .enumerate()
@@ -49,11 +52,12 @@ pub fn reclamable(
         )
     });
     for pedido in encolados {
-        if pedido.clase == "merge" {
-            if merges < concurrencia {
-                return Some(pedido.id.clone());
-            }
-        } else if corriendo.len() < tope {
+        let cabe = if pedido.clase == "merge" {
+            merges < concurrencia
+        } else {
+            corriendo.len() < tope
+        };
+        if cabe {
             return Some(pedido.id.clone());
         }
     }
