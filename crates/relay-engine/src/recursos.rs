@@ -572,12 +572,7 @@ pub fn on_delivered(
     let Some((entry, _)) = entry_and_receipt(root, id, git) else {
         return json!({"freed": [], "kept": "no launch entry"});
     };
-    match crate::reacciones::viveza(
-        entry.get("session"),
-        entry.get("harness").and_then(Value::as_str),
-        puerto,
-        pid_vivo_real,
-    ) {
+    match crate::reacciones::viveza_de(&entry, puerto, pid_vivo_real, relay_core::proceso::sigue) {
         crate::reacciones::Viveza::Viva => {
             return json!({"freed": [], "kept": SESION_EN_CURSO});
         }
@@ -863,12 +858,7 @@ pub fn on_terminal(
     };
     let project = PathBuf::from(text(&entry, "project"));
     let dir = PathBuf::from(text(&entry, "directory"));
-    match crate::reacciones::viveza(
-        entry.get("session"),
-        entry.get("harness").and_then(Value::as_str),
-        puerto,
-        pid_vivo_real,
-    ) {
+    match crate::reacciones::viveza_de(&entry, puerto, pid_vivo_real, relay_core::proceso::sigue) {
         crate::reacciones::Viveza::Viva => {
             // A live session keeps the worktree, but build output is regenerable:
             // it goes first, best-effort, and never fails the transition.
@@ -1026,12 +1016,7 @@ pub fn retirar_de_transicion(
             }
         )),
     };
-    match crate::reacciones::viveza(
-        entry.get("session"),
-        entry.get("harness").and_then(Value::as_str),
-        puerto,
-        pid_vivo_real,
-    ) {
+    match crate::reacciones::viveza_de(&entry, puerto, pid_vivo_real, relay_core::proceso::sigue) {
         crate::reacciones::Viveza::Viva => return conserva(SESION_EN_CURSO, &[]),
         crate::reacciones::Viveza::NoConsultable => return conserva(HARNESS_NO_CONSULTABLE, &[]),
         crate::reacciones::Viveza::Muerta => {}

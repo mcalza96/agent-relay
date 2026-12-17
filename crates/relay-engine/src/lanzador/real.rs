@@ -72,6 +72,8 @@ pub struct Real<'a, G: Git> {
     pub modelo: Option<&'a str>,
     pub opencode: Option<Opencode>,
     pub corriendo: &'a dyn Fn(&Value) -> Option<bool>,
+    /// The dev process `arrancar` started, recorded by `registrar`.
+    pub dev: Option<u32>,
 }
 
 impl<G: Git> Real<'_, G> {
@@ -181,6 +183,7 @@ impl<G: Git> Mundo for Real<'_, G> {
             LIMITE_CLI,
         ) {
             Ok((sid, pid)) => {
+                self.dev = Some(pid);
                 self.vigilar(entry, &sid, pid, &salida);
                 Ok(sid)
             }
@@ -212,7 +215,7 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn registrar(&mut self, entry: &Value, sid: &str) -> Result<(), String> {
-        super::registrar::registrar(self.root, entry, sid, self.harness, &ahora_iso())
+        super::registrar::registrar(self.root, entry, sid, self.harness, self.dev, &ahora_iso())
     }
 
     fn registrada(&mut self, id: &str) -> Option<String> {

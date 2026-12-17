@@ -27,6 +27,20 @@ impl ObservarSesion for SinLector {
     }
 }
 
+/// A harness without a session reader whose launch recorded the dev
+/// process: the process answers (alive = a turn may still run).
+struct PorProceso(bool);
+
+impl ObservarSesion for PorProceso {
+    fn estado(&self, _: &str) -> Result<Estado, NoObservada> {
+        Ok(if self.0 {
+            Estado::Ocupada
+        } else {
+            Estado::Muerta
+        })
+    }
+}
+
 pub fn lector(harness: &str) -> Box<dyn ObservarSesion> {
     match (harness, Opencode::del_entorno(&Sistema)) {
         ("opencode", Some(oc)) => Box::new(oc),
@@ -68,8 +82,17 @@ pub fn exigir_idle(
     propio: &str,
 ) -> Result<(), String> {
     let sesion = texto(entry, "session");
+    let harness = harness_de(entry, propio);
+    let dev = crate::reacciones::proceso_dev(entry)
+        .or_else(|| data.and_then(crate::reacciones::proceso_dev));
+    let observa: Box<dyn ObservarSesion> = match dev {
+        Some((pid, desde)) if harness != "opencode" => {
+            Box::new(PorProceso(relay_core::proceso::sigue(pid, desde)))
+        }
+        _ => lector(harness),
+    };
     exigir_terminada(
-        lector(harness_de(entry, propio)).as_ref(),
+        observa.as_ref(),
         sesion,
         data.is_some_and(|d| entregado(&GitCli, entry, d)),
         devs_procesados(root).contains(sesion),

@@ -431,6 +431,7 @@ fn relaunch_never_reuses_another_request_session() {
         &entrada_a,
         "ses-vieja",
         "opencode",
+        None,
         cuando,
     )
     .unwrap();
@@ -440,6 +441,7 @@ fn relaunch_never_reuses_another_request_session() {
         &entrada_b,
         "ses-vieja",
         "opencode",
+        None,
         cuando,
     )
     .unwrap_err();
@@ -451,6 +453,7 @@ fn relaunch_never_reuses_another_request_session() {
         &entrada_b,
         "ses-nueva",
         "opencode",
+        None,
         cuando,
     )
     .unwrap();

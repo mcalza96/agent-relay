@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 use relay_engine::lanzador::encolar::Puerto;
-use relay_engine::reacciones::{resume, viveza, Entrada, Resume, Viveza};
+use relay_engine::reacciones::{resume, viveza, viveza_de, Entrada, Resume, Viveza};
 use serde_json::{json, Value};
 
 const TOPE: f64 = 600.0;
@@ -232,5 +232,55 @@ fn harness_ajeno_al_opencode_nunca_es_muerta() {
     assert_eq!(
         viveza(Some(&uuid), None, Some(&o), |_| true),
         Viveza::NoConsultable
+    );
+}
+
+// A harness without a session reader (grok, claude) is answered by the dev
+// process its launch recorded: alive while that same process runs, dead
+// once it ends or its pid belongs to a later process. Without the record
+// it stays `NoConsultable`; a harness that answers is never overridden.
+#[test]
+fn sin_lector_de_sesion_responde_el_proceso_del_dev() {
+    let o = ocupada();
+    let grok = |dev: Value| json!({"session": "56a8388e-7870-40c0-a69c-25a226c6cb87", "harness": "grok", "dev": dev});
+    let corre = |pid: u32, desde: u64| pid == 7 && desde == 100;
+    assert_eq!(
+        viveza_de(
+            &grok(json!({"pid": 7, "inicio": 100})),
+            Some(&o),
+            |_| true,
+            corre
+        ),
+        Viveza::Viva
+    );
+    assert_eq!(
+        viveza_de(
+            &grok(json!({"pid": 7, "inicio": 99})),
+            Some(&o),
+            |_| true,
+            corre
+        ),
+        Viveza::Muerta,
+        "a reused pid is another process"
+    );
+    assert_eq!(
+        viveza_de(
+            &grok(json!({"pid": 8, "inicio": 100})),
+            Some(&o),
+            |_| true,
+            corre
+        ),
+        Viveza::Muerta
+    );
+    assert_eq!(
+        viveza_de(&grok(Value::Null), Some(&o), |_| true, corre),
+        Viveza::NoConsultable,
+        "an older receipt without the process keeps failing closed"
+    );
+    let opencode = json!({"session": "ses_da94402fcffe", "dev": {"pid": 8, "inicio": 1}});
+    assert_eq!(
+        viveza_de(&opencode, Some(&o), |_| true, corre),
+        Viveza::Viva,
+        "the opencode port answers first"
     );
 }

@@ -65,11 +65,16 @@ fn registrar_sesion(
 }
 
 /// Records `sid` for the claimed `entry` (whose `_path` is its claim file).
+/// `dev` is the process the launch started (`None` when the session was
+/// recovered without one): the receipt keeps it with its start time, so
+/// harnesses without a session reader can be asked whether the dev runs
+/// (`reacciones::viveza_de`).
 pub fn registrar(
     root: &Path,
     entry: &Value,
     sid: &str,
     harness: &str,
+    dev: Option<u32>,
     cuando: &str,
 ) -> Result<(), String> {
     let id = entry.get("id").and_then(Value::as_str).unwrap_or("");
@@ -164,6 +169,9 @@ pub fn registrar(
     // and the finished-dev pass killed it 53 s after launch).
     if !harness.is_empty() {
         nuevo.entry("harness").or_insert(json!(harness));
+    }
+    if let Some((pid, desde)) = dev.and_then(|p| relay_core::proceso::inicio(p).map(|t| (p, t))) {
+        nuevo.insert("dev".into(), json!({"pid": pid, "inicio": desde}));
     }
     emitir_lanzamiento(root, id, entry, sid, cuando)?;
     escribir(root, &recibo, &Value::Object(nuevo), cuando).map(|_| ())

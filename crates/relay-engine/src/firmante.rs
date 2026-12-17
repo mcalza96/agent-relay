@@ -87,14 +87,7 @@ impl Sistema for SistemaReal {
         )
     }
     fn inicio(&self, pid: i64) -> Option<String> {
-        if pid <= 1 {
-            return None;
-        }
-        let pid = u32::try_from(pid).ok()?;
-        let fila = relay_core::proceso::listar()?
-            .into_iter()
-            .find(|p| p.pid == pid)?;
-        (fila.start_time > 0).then(|| fila.start_time.to_string())
+        relay_core::proceso::inicio(u32::try_from(pid).ok()?).map(|t| t.to_string())
     }
 }
 
