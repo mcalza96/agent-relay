@@ -176,7 +176,9 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
 6. **Fast, single-run tests.** The dev runs only the affected modules (`-p`/`-k` or the
    affected-module list); the full suite belongs to the gate, which runs it once per tree.
    A suite is run once to a file, and then that file is filtered. The
-   timeout is at least as long as the command. Read `references/test-speed.md`.
+   timeout is at least as long as the command. Costly fixtures (a git repo, a service) come from
+   one shared primitive, enforced by a uniqueness test whose list of offenders only shrinks; the PO
+   tickets the primitive, never each slow test. Read `references/test-speed.md`.
 7. **Finish on purpose.** When tickets appear faster than they close, write a closing plan:
    - a result-based definition of done and a few steps;
    - everything else frozen;

@@ -27,6 +27,45 @@ Test time must not grow with every bug. The rule is enforced in code, not in pro
 - **Budgets:** 0.5 s per unit test (`[presupuesto-unitario]`), 10 s per test (`[tope-por-test]`).
   Both are warnings printed at the end of the run; the reviewer checks them.
 
+## Shared fixtures, enforced in code (owner, 2026-12-17)
+
+Test helpers diverge on their own: each dev writes its own `repo()` or `setup()`, and the copies
+drift apart and grow slower. In agent-relay, 94 test files ran `git init` themselves through 52
+near-identical local helpers. Those process-launching files took 74 % of the suite's time. A
+prose rule did not stop it, so the policy is enforced in code:
+
+- **One primitive per costly fixture.** Fixtures that launch processes or build state (a git repo,
+  a mailbox, a service) live once in the project's test kit (agent-relay:
+  `relay_core::testkit`). The costly state is built once per test binary and each test gets a
+  cheap private copy.
+- **A unicity test enforces it.** The project's primitive-uniqueness test (agent-relay:
+  `crates/relay-core/tests/primitivas_unicas.rs`) fails any test file that builds that fixture by
+  hand. Its message names the primitive to use.
+- **Existing offenders sit on a list that only shrinks.** That is a ratchet: a new file on the
+  list fails, and so does a file that already migrated but is still listed. Migration goes in
+  batches and never needs one giant PR.
+- **Orient before writing a fixture.** Run the structural tool first. With mcview:
+  - `mcview --orient <test kit dir>` to see what the kit already offers;
+  - `mcview --orient <file>` before migrating a file;
+  - `mcview --duplicates` before and after, to show the copies going down.
+
+  The pre-edit hook already lists same-name copies elsewhere, so a dev opening a file with its
+  own `fn repo()` sees the others.
+- **A time bound is not an assertion.** A test that fails only under load because a wait ran out
+  gets a larger shared bound, and its assertions stay as they are. Confirm it is load: the same
+  test fails on unrelated PRs, and its passing times sit near the bound. A healthy run must still
+  return as soon as its condition holds.
+
+What each role does:
+
+- **The PO**, when the gate logs or a structural query show a fixture repeated across files, opens
+  one ticket for the primitive, the unicity rule with its ratchet, and a first batch of the
+  heaviest files, measured before and after. It does not open one ticket per slow test.
+- **The PM** asks for the mcview outputs above in the dev's prompt, pasted literally. Before
+  `revisar ok` it runs the uniqueness test again on the commit.
+- **The dev** extends the primitive instead of writing a local helper. If the primitive lacks
+  something, the dev adds it there, with its own test.
+
 ## Make the suite fast early
 
 - A parallel test runner (for example `pytest -n auto`, or a small runner that splits the test
