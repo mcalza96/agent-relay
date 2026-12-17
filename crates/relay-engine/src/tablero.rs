@@ -154,9 +154,14 @@ pub fn tablero_de(gestion: &Path) -> reunir::Tablero {
     for (id, datos) in crudos {
         let estado = datos.get("status").and_then(|v| v.as_str()).unwrap_or("");
         let cerrado_final = matches!(estado, "closed");
+        // A discarded or superseded attempt never decides a row
+        // (`derivar_ticket` drops it), so its integration is never asked:
+        // no `rev-list`/`merge-tree` for the hundreds of dead receipts.
+        let muerto = relay_log::consultas::es_final(estado)
+            && relay_log::consultas::normalizar(estado) != "closed";
         let project = datos.get("project").and_then(|v| v.as_str()).unwrap_or("");
         let mut en_main = cerrado_final;
-        if !en_main {
+        if !en_main && !muerto {
             for clave in ["commit", "integrado"] {
                 if let Some(sha) = datos.get(clave).and_then(|v| v.as_str()) {
                     if en_main_de(project, sha) {
