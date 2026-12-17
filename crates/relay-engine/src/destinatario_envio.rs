@@ -100,15 +100,13 @@ pub fn dev_terminado(inbox: &Path, destino: &str) -> bool {
 }
 /// Terminal receipt of `pid`: the single-reader document (`mostrar_recibos`,
 /// table first, live then archived file for gap ids) in a terminal state.
-/// The state predicate is the union of the canonical finals (`es_final`:
-/// `closed`/`discarded` in both spellings) with the legacy queue predicate
-/// (`es_terminal`: `cerrado`, `verified`, `finished`, …); the new
-/// `closed`/`discarded` spellings count as terminal too.
+/// The state predicate is [`es_terminal`]: the canonical finals in every
+/// spelling plus the dev phases that already ended.
 pub fn recibo_terminal(inbox: &Path, pid: &str) -> bool {
     crate::receipt_base::show(inbox, pid).is_some_and(|doc| {
         doc.get("status")
             .and_then(Value::as_str)
-            .is_some_and(|estado| relay_log::consultas::es_final(estado) || es_terminal(estado))
+            .is_some_and(es_terminal)
     })
 }
 

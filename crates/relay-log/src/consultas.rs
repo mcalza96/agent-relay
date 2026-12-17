@@ -45,20 +45,43 @@ pub const ESTADOS: &[&str] = &[
 ];
 
 /// Estados finales en grafía canónica.
-pub const FINALES_CANONICOS: &[&str] = &["closed", "discarded", "superseded"];
+pub const FINALES_CANONICOS: &[&str] = &["integrated", "superseded", "discarded", "closed"];
 
 /// Una grafía vieja a la canónica (`descartado` → `discarded`,
 /// `bloqueado` → `blocked`, `cerrado` → `closed`, `dropped` → `discarded`).
 /// Lo desconocido pasa intacto: normalizar nunca inventa un estado.
 #[must_use]
 pub fn normalizar(estado: &str) -> &str {
-    match estado {
-        "descartado" | "discarded" => "discarded",
-        "bloqueado" | "blocked" => "blocked",
-        "cerrado" | "closed" => "closed",
-        "dropped" => "discarded",
-        otro => otro,
-    }
+    ALIAS
+        .iter()
+        .find(|(viejo, _)| *viejo == estado)
+        .map_or(estado, |(_, canonico)| canonico)
+}
+
+/// Grafías viejas y su forma canónica: la única tabla de alias.
+const ALIAS: &[(&str, &str)] = &[
+    ("descartado", "discarded"),
+    ("bloqueado", "blocked"),
+    ("cerrado", "closed"),
+    ("dropped", "discarded"),
+];
+
+/// Toda grafía de un estado final (canónica o vieja), citada para SQL:
+/// `'integrated', 'superseded', …`. Las consultas la derivan de aquí en vez
+/// de repetir la lista.
+fn finales_sql() -> String {
+    FINALES_CANONICOS
+        .iter()
+        .copied()
+        .chain(
+            ALIAS
+                .iter()
+                .filter(|(_, c)| FINALES_CANONICOS.contains(c))
+                .map(|(v, _)| *v),
+        )
+        .map(|e| format!("'{e}'"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// ¿Estado final? Compara la forma normalizada: `descartado` y `discarded`
@@ -231,12 +254,13 @@ pub fn rojos_merge(base: &Connection, pedido: &str, head: &str) -> Result<u64, E
 
 /// Ids con recibo vigente no final, ordenados.
 pub fn vivos(base: &Connection) -> Result<Vec<String>, Error> {
-    let mut consulta = base.prepare(
+    let mut consulta = base.prepare(&format!(
         "SELECT id FROM recibos
          WHERE sufijo = ?1
-           AND json_extract(datos, '$.status') NOT IN ('closed', 'cerrado', 'descartado', 'discarded', 'superseded', 'dropped')
+           AND json_extract(datos, '$.status') NOT IN ({})
          ORDER BY id",
-    )?;
+        finales_sql()
+    ))?;
     let filas = consulta.query_map([SUFIJO_VIGENTE], |fila| fila.get(0))?;
     filas
         .collect::<Result<Vec<String>, _>>()
@@ -247,13 +271,14 @@ pub fn vivos(base: &Connection) -> Result<Vec<String>, Error> {
 ///
 /// `BTreeMap` para un orden estable sin ordenar en cada llamador.
 pub fn por_linea(base: &Connection) -> Result<BTreeMap<String, Vec<String>>, Error> {
-    let mut consulta = base.prepare(
+    let mut consulta = base.prepare(&format!(
         "SELECT id, json_extract(datos, '$.linea') FROM recibos
          WHERE sufijo = ?1
-           AND json_extract(datos, '$.status') NOT IN ('closed', 'cerrado', 'descartado', 'discarded', 'superseded', 'dropped')
+           AND json_extract(datos, '$.status') NOT IN ({})
            AND json_extract(datos, '$.linea') IS NOT NULL
          ORDER BY id",
-    )?;
+        finales_sql()
+    ))?;
     let filas = consulta.query_map([SUFIJO_VIGENTE], |fila| {
         let id: String = fila.get(0)?;
         let linea: String = fila.get(1)?;
@@ -1092,4 +1117,27 @@ pub fn lineas_todas(base: Option<&Connection>, raiz: &Path) -> Vec<Value> {
     }
     out.extend(tabla);
     out.into_values().collect()
+}
+
+#[cfg(test)]
+mod finales_tests {
+    use super::*;
+
+    #[test]
+    fn finales_sql_names_every_spelling_es_final_accepts() {
+        let sql = finales_sql();
+        for e in [
+            "integrated",
+            "superseded",
+            "discarded",
+            "closed",
+            "descartado",
+            "cerrado",
+            "dropped",
+        ] {
+            assert!(es_final(e), "{e} es final");
+            assert!(sql.contains(&format!("'{e}'")), "{e} en {sql}");
+        }
+        assert!(!sql.contains("'blocked'") && !sql.contains("'bloqueado'"));
+    }
 }
