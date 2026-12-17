@@ -485,6 +485,7 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
             motivo: e.to_string(),
         })?;
     }
+    let existia = ruta.is_file();
     let mut base = Connection::open(ruta)?;
     base.execute_batch(
         "PRAGMA journal_mode=WAL;
@@ -494,6 +495,13 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
          PRAGMA mmap_size=0;
          PRAGMA journal_size_limit=4194304;",
     )?;
+    // Only the installed relay migrates a live database: a binary built
+    // from a branch would otherwise apply its unmerged schema (and its
+    // `VACUUM`) to the shared store before any gate or merge saw it.
+    let version: i64 = base.query_row("PRAGMA user_version", [], |fila| fila.get(0))?;
+    if existia && version < VERSION_ESQUEMA && !puede_migrar(ruta) {
+        return Err(migracion_ajena(ruta, version));
+    }
     // COMPROMISO-C2: the commitments table takes its new name on every
     // connect, before any migration can create an empty table beside the
     // old one. Idempotent: only a lone pre-rename table is renamed; an
@@ -508,14 +516,54 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
     if hay.iter().any(|n| n == "encargos") && !hay.iter().any(|n| n == "compromiso") {
         base.execute_batch("ALTER TABLE encargos RENAME TO compromiso;")?;
     }
-    let version: i64 = base.query_row("PRAGMA user_version", [], |fila| fila.get(0))?;
     if version < VERSION_ESQUEMA {
         migrar(&mut base)?;
         crate::reducir::reducir(&mut base)?;
     }
     crate::compromiso::migrar(&base)?;
-    activar_vacio_incremental(&base);
+    if !existia || puede_migrar(ruta) {
+        activar_vacio_incremental(&base);
+    }
     Ok(base)
+}
+
+/// Whether this process may migrate the existing database at `ruta`: the
+/// installed relay (under [`relay_core::fs::skill_dir`]) always may; any
+/// other binary only on a database under the system temp dir, where tests
+/// build their stores. Unknown paths fail closed.
+fn puede_migrar(ruta: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    migra(
+        std::env::current_exe()
+            .ok()
+            .and_then(|e| real(&e))
+            .as_deref(),
+        real(&relay_core::fs::skill_dir()).as_deref(),
+        real(ruta).as_deref(),
+        real(&std::env::temp_dir()).as_deref(),
+    )
+}
+
+/// The rule of [`puede_migrar`] over resolved paths (`None`: unknown).
+fn migra(exe: Option<&Path>, skill: Option<&Path>, db: Option<&Path>, tmp: Option<&Path>) -> bool {
+    let instalado = exe.zip(skill).is_some_and(|(e, s)| e.starts_with(s));
+    let de_prueba = db.zip(tmp).is_some_and(|(d, t)| d.starts_with(t));
+    instalado || de_prueba
+}
+
+fn migracion_ajena(ruta: &Path, version: i64) -> Error {
+    Error::MigracionAjena {
+        ruta: ruta.display().to_string(),
+        version,
+        esperada: VERSION_ESQUEMA,
+        instalado: relay_core::fs::skill_dir()
+            .join("bin/relay")
+            .display()
+            .to_string(),
+        exe: std::env::current_exe()
+            .map(|e| e.display().to_string())
+            .unwrap_or_default(),
+    }
 }
 
 /// EVENTOS-RETENCION: turns on `auto_vacuum=INCREMENTAL` once on a database
@@ -539,4 +587,35 @@ pub fn connect_if_present(ruta: &Path) -> Option<Connection> {
         return None;
     }
     conectar(ruta).ok()
+}
+
+#[cfg(test)]
+mod migra_tests {
+    use super::migra;
+    use std::path::Path;
+
+    #[test]
+    fn only_the_installed_relay_or_a_temp_store_migrates() {
+        let skill = Some(Path::new("/h/.claude/skills/sk"));
+        let tmp = Some(Path::new("/private/var/folders/x/T"));
+        let vivo = Some(Path::new("/h/gestion/inbox/.relay/eventos.db"));
+        let rama = Some(Path::new("/h/.scrum-worktrees/p/dev-1/target/debug/relay"));
+        let instalado = Some(Path::new("/h/.claude/skills/sk/bin/relay"));
+        assert!(
+            migra(instalado, skill, vivo, tmp),
+            "the installed relay migrates the live store"
+        );
+        assert!(
+            !migra(rama, skill, vivo, tmp),
+            "a branch build never migrates the live store"
+        );
+        let prueba = Some(Path::new(
+            "/private/var/folders/x/T/.tmpA/inbox/.relay/eventos.db",
+        ));
+        assert!(
+            migra(rama, skill, prueba, tmp),
+            "tests migrate their own temp stores"
+        );
+        assert!(!migra(None, None, vivo, None), "unknown paths fail closed");
+    }
 }
