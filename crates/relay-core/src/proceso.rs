@@ -322,6 +322,132 @@ pub fn detach(cmd: &mut std::process::Command) {
     }
 }
 
+/// Makes the spawned agent answer for itself to macOS privacy (TCC).
+///
+/// macOS charges a child's file access to the app that launched it: without
+/// this, every privacy prompt an agent raises (claude, grok, opencode)
+/// names relay, and an unsigned relay loses each grant on every update. The
+/// child execs through `posix_spawn` in place (`POSIX_SPAWN_SETEXEC`, same
+/// pid) with responsibility disclaimed, so the prompt names the agent CLI
+/// the user already trusts. `env` is the child's whole environment (std
+/// applies `Command::env` only at its own exec, after this hook). Call it
+/// last: it replaces the exec. A no-op elsewhere, and fail-open: if the
+/// disclaiming exec fails, the plain exec runs with `cmd`'s own setup.
+pub fn responsable_propio(cmd: &mut std::process::Command, env: &[(String, String)]) {
+    #[cfg(target_os = "macos")]
+    macos::responsable_propio(cmd, env);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (cmd, env);
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+mod macos {
+    use std::ffi::{c_char, c_int, CString};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::process::CommandExt;
+
+    extern "C" {
+        // libsystem SPI (also used by terminals and Chromium): the spawned
+        // process is its own responsible process for TCC.
+        fn responsibility_spawnattrs_setdisclaim(
+            attrs: *mut libc::posix_spawnattr_t,
+            disclaim: c_int,
+        ) -> c_int;
+    }
+
+    /// Everything the child needs, built before the fork: after it only
+    /// `posix_spawnp` runs (no allocation in the forked child).
+    struct Exec {
+        programa: CString,
+        _args: Vec<CString>,
+        argv: Vec<*const c_char>,
+        _vars: Vec<CString>,
+        envp: Vec<*const c_char>,
+        attr: libc::posix_spawnattr_t,
+    }
+
+    // SAFETY: `argv`/`envp` point into `_args`/`_vars`, owned by the same value
+    // and never mutated after construction; `attr` is only read.
+    unsafe impl Send for Exec {}
+    unsafe impl Sync for Exec {}
+
+    impl Drop for Exec {
+        fn drop(&mut self) {
+            // SAFETY: `attr` was initialized in `nuevo` and is destroyed once.
+            unsafe {
+                libc::posix_spawnattr_destroy(&raw mut self.attr);
+            }
+        }
+    }
+
+    impl Exec {
+        fn nuevo(cmd: &std::process::Command, env: &[(String, String)]) -> Option<Self> {
+            let programa = CString::new(cmd.get_program().as_bytes()).ok()?;
+            let mut args = vec![programa.clone()];
+            for a in cmd.get_args() {
+                args.push(CString::new(a.as_bytes()).ok()?);
+            }
+            let mut argv: Vec<*const c_char> = args.iter().map(|c| c.as_ptr()).collect();
+            argv.push(std::ptr::null());
+            let mut vars = Vec::with_capacity(env.len());
+            for (k, v) in env {
+                vars.push(CString::new(format!("{k}={v}")).ok()?);
+            }
+            let mut envp: Vec<*const c_char> = vars.iter().map(|c| c.as_ptr()).collect();
+            envp.push(std::ptr::null());
+            let mut attr: libc::posix_spawnattr_t = std::ptr::null_mut();
+            // SAFETY: plain libc calls on a local attribute object; on any
+            // failure it is destroyed and the plain exec stays.
+            unsafe {
+                if libc::posix_spawnattr_init(&raw mut attr) != 0 {
+                    return None;
+                }
+                let flags = libc::c_short::try_from(libc::POSIX_SPAWN_SETEXEC).ok();
+                if flags.is_none_or(|f| libc::posix_spawnattr_setflags(&raw mut attr, f) != 0)
+                    || responsibility_spawnattrs_setdisclaim(&raw mut attr, 1) != 0
+                {
+                    libc::posix_spawnattr_destroy(&raw mut attr);
+                    return None;
+                }
+            }
+            Some(Self {
+                programa,
+                _args: args,
+                argv,
+                _vars: vars,
+                envp,
+                attr,
+            })
+        }
+    }
+
+    pub(super) fn responsable_propio(cmd: &mut std::process::Command, env: &[(String, String)]) {
+        let Some(exec) = Exec::nuevo(cmd, env) else {
+            return;
+        };
+        // SAFETY: the closure only calls `posix_spawnp`, which with
+        // `POSIX_SPAWN_SETEXEC` replaces the image like `execvp` (async-
+        // signal-safe use after fork); std has already applied cwd, the
+        // process group and stdio. On failure it returns and std's own exec
+        // runs.
+        unsafe {
+            cmd.pre_exec(move || {
+                let mut pid: libc::pid_t = 0;
+                libc::posix_spawnp(
+                    &raw mut pid,
+                    exec.programa.as_ptr(),
+                    std::ptr::null(),
+                    &raw const exec.attr,
+                    exec.argv.as_ptr().cast::<*mut c_char>(),
+                    exec.envp.as_ptr().cast::<*mut c_char>(),
+                );
+                Ok(())
+            });
+        }
+    }
+}
+
 /// Whether `pid` still exists (zombies count as alive: their parent has not
 /// reaped them yet, so the tree is not gone).
 ///
