@@ -1,5 +1,6 @@
-//! `relay despertar` with a grok registry row and a fake grok binary.
-
+//! `relay despertar` with a grok registry row and a fake grok binary
+//! (a `sh` script on PATH: unix only).
+#![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 
 use std::fs;

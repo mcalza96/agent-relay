@@ -53,7 +53,6 @@ mod windows {
     use std::collections::{HashMap, HashSet};
 
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, STILL_ACTIVE};
-    use windows_sys::Win32::System::Console::{GenerateConsoleCtrlEvent, CTRL_BREAK_EVENT};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
@@ -212,21 +211,6 @@ mod windows {
             }
         }
     }
-    /// Soft end of one process: a console break to its group. Only reaches
-    /// processes the launcher detached itself (see [`super::detach`], which
-    /// makes the group id equal the child pid); anything else ignores it
-    /// and the hard kill below still applies. Never fails.
-    pub(super) fn ctrl_break(pid: i32) {
-        if pid <= 0 {
-            return;
-        }
-        if let Ok(grupo) = u32::try_from(pid) {
-            unsafe {
-                GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, grupo);
-            }
-        }
-    }
-
     /// Hard end of one process. Never fails, never blocks.
     pub(super) fn terminar(pid: i32) {
         let _ = terminar_seguro(pid);
@@ -296,14 +280,16 @@ fn senal(pid: i32, sig: Signal) {
     }
 }
 
-/// Soft end of one process: SIGTERM on unix, a console break to its group
-/// on Windows (best-effort there: only detached children hear it, the hard
-/// kill in [`terminar_arbol`] still applies). Never fails.
+/// Soft end of one process: SIGTERM on unix; on Windows the hard end, as
+/// Windows has no per-process soft signal. A console break
+/// (`GenerateConsoleCtrlEvent`) to a pid that is not a group leader reaches
+/// every process on the console: it broke the CI runner's own shell and
+/// would hit the user's terminal. Never fails.
 pub fn senal_suave(pid: i32) {
     #[cfg(unix)]
     senal(pid, Signal::SIGTERM);
     #[cfg(windows)]
-    windows::ctrl_break(pid);
+    windows::terminar(pid);
 }
 
 /// Detaches `cmd` so the launcher's own group kill never reaches the child:
@@ -749,11 +735,10 @@ fn suave(pid: i32) {
     senal(pid, Signal::SIGTERM);
 }
 
-/// Soft signal of [`terminar_arbol`] on Windows.
+/// Soft signal of [`terminar_arbol`] on Windows: none (see [`senal_suave`]);
+/// the hard kill that follows ends the tree.
 #[cfg(windows)]
-fn suave(pid: i32) {
-    windows::ctrl_break(pid);
-}
+fn suave(_pid: i32) {}
 
 /// Hard kill of [`terminar_arbol`]: SIGKILL on unix, `TerminateProcess` on Windows.
 #[cfg(unix)]
