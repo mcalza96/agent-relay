@@ -100,19 +100,6 @@ fn dir_estado_gestion(gestion: &str) -> PathBuf {
     Path::new(gestion).join(".sesiones").join(DIR_ESTADO)
 }
 
-/// Atomic best-effort JSON write; a failure never stops the tick.
-fn guardar_json(camino: &Path, texto: &str) {
-    if let Some(padre) = camino.parent() {
-        if std::fs::create_dir_all(padre).is_err() {
-            return;
-        }
-    }
-    let tmp = camino.with_extension("tmp");
-    if std::fs::write(&tmp, texto).is_ok() {
-        let _ = std::fs::rename(&tmp, camino);
-    }
-}
-
 /// Appends motor lines to `<casa>/motor.log`, best-effort.
 fn anotar_log(casa: &Path, lineas: &[String]) {
     if lineas.is_empty() {
@@ -204,9 +191,9 @@ fn alarma_abierta(estado: &Path) -> bool {
 }
 
 fn marcar_alarma(estado: &Path, abierta: bool) {
-    guardar_json(
+    let _ = relay_core::fs::write_atomic(
         &estado.join("alarma.json"),
-        &serde_json::json!({"avisada": abierta}).to_string(),
+        serde_json::json!({"avisada": abierta}).to_string(),
     );
 }
 
@@ -224,9 +211,9 @@ fn tormenta_abierta(casa: &Path) -> bool {
 }
 
 fn marcar_tormenta(casa: &Path, abierta: bool) {
-    guardar_json(
+    let _ = relay_core::fs::write_atomic(
         &tormenta_path(casa),
-        &serde_json::json!({"avisada": abierta}).to_string(),
+        serde_json::json!({"avisada": abierta}).to_string(),
     );
 }
 
@@ -579,9 +566,9 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             reporte.alarmas += 1;
         }
         // 1. Heartbeat of the project, after the silence check above.
-        guardar_json(
+        let _ = relay_core::fs::write_atomic(
             &estado.join("latido.json"),
-            &serde_json::json!({"ts": ahora}).to_string(),
+            serde_json::json!({"ts": ahora}).to_string(),
         );
         reporte.latidos += 1;
         ms_alarmas += marca_alarmas.elapsed();
@@ -741,7 +728,8 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         anotar_log(casa, &lineas);
     }
     let _ = plazos.guardar(&casa.join(DIR_ESTADO).join("plazos.json"));
-    guardar_json(&ultimo_path, &serde_json::json!({"ts": ahora}).to_string());
+    let _ =
+        relay_core::fs::write_atomic(&ultimo_path, serde_json::json!({"ts": ahora}).to_string());
     if let (Some(primera), Some(paso)) = (validas.first(), legacy) {
         let po = relay_config::po_que_mergea(&primera.repo);
         let raiz = raiz_inbox(Path::new(&primera.gestion));

@@ -123,8 +123,6 @@ fn guardar(path: &Path, seen: &BTreeSet<String>) -> Result<(), String> {
         .iter()
         .map(|k| Value::from(k.as_str()).to_string())
         .collect();
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, format!("{{\"notified\": [{}]}}", claves.join(", ")))
-        .and_then(|()| std::fs::rename(&tmp, path))
+    relay_core::fs::write_atomic(path, format!("{{\"notified\": [{}]}}", claves.join(", ")))
         .map_err(|e| e.to_string())
 }
