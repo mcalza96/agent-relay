@@ -209,6 +209,40 @@ fn alinear_head_de_pr(
 
 /// Builds and records one event per order of PR `pr`; a step the table
 /// refuses for an order is returned as an error.
+/// A gate verdict at `head` for the PR's orders. An order whose PR moved
+/// to another head is skipped: the verdict of a gate still running on the
+/// old head must not walk it (2026-12-17, #1930: the red verdict on the
+/// old head sent the order back and the green one on the new head was
+/// then refused, `GateTerminado` in `PrAbierta`).
+pub fn registrar_veredicto(
+    root: &Path,
+    pedidos: &[String],
+    head: &Sha,
+    verde: bool,
+    en: &str,
+) -> Result<usize, String> {
+    let vigentes: Vec<String> = match relay_log::connect_if_present(&relay_log::ruta_db(root)) {
+        Some(base) => pedidos
+            .iter()
+            .filter(|id| match relay_log::head_vigente(&base, id) {
+                Ok(Some(h)) => h == head.as_str(),
+                _ => true,
+            })
+            .cloned()
+            .collect(),
+        None => pedidos.to_vec(),
+    };
+    registrar_pedidos(root, &vigentes, "gate-cola", en, |pedido, actor, en| {
+        Evento::GateTerminado {
+            pedido,
+            head: head.clone(),
+            verde,
+            actor,
+            en,
+        }
+    })
+}
+
 pub fn registrar(
     root: &Path,
     pr: u64,

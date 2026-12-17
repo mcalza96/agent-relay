@@ -109,6 +109,20 @@ pub fn pedidos_de_pr(base: &Connection, pr: i64) -> Result<Vec<String>, Error> {
         .map_err(Error::Sql)
 }
 
+/// The head of the order's last `PrAbierta` (`None` without one): the head
+/// a gate verdict must match to speak for the order.
+pub fn head_vigente(base: &Connection, pedido: &str) -> Result<Option<String>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT json_extract(datos, '$.PrAbierta.head') FROM eventos
+         WHERE tipo = 'PrAbierta' AND pedido = ?1 ORDER BY id DESC LIMIT 1",
+    )?;
+    let mut filas = consulta.query(rusqlite::params![pedido])?;
+    match filas.next()? {
+        Some(fila) => Ok(fila.get::<_, Option<String>>(0)?),
+        None => Ok(None),
+    }
+}
+
 /// Whether the order already carries a `Firmada` event at `head`:
 /// signature ensures skip covered orders instead of stacking a redundant row.
 pub fn firmada_cubre(base: &Connection, pedido: &str, head: &str) -> Result<bool, Error> {
