@@ -256,13 +256,7 @@ pub fn seal(origin: &Path) -> i128 {
 /// Warm slots root, next to the dev worktrees.
 #[must_use]
 pub fn warm_root(project: &Path) -> PathBuf {
-    let name = project.file_name().unwrap_or_default();
-    project
-        .parent()
-        .unwrap_or(project)
-        .join(".scrum-worktrees")
-        .join(name)
-        .join(".gate-tibio")
+    relay_core::fs::worktrees_root(project).join(".gate-tibio")
 }
 
 /// A warm slot held for reading (TARGET-CLONADO): the slot lock stays

@@ -11,10 +11,8 @@ use std::path::{Path, PathBuf};
 /// `(directory, branch)` of a request's managed worktree.
 #[must_use]
 pub fn ubicacion(project: &Path, id: &str) -> (PathBuf, String) {
-    let nombre = project.file_name().unwrap_or_default();
-    let padre = project.parent().unwrap_or(project);
     (
-        padre.join(".scrum-worktrees").join(nombre).join(id),
+        relay_core::fs::worktrees_root(project).join(id),
         format!("dev/{id}"),
     )
 }
@@ -26,17 +24,7 @@ fn real(p: &Path) -> PathBuf {
 /// Whether `ruta` is the installed skill or a gate snapshot of it.
 #[must_use]
 pub fn es_copia_de_skill(ruta: &Path) -> bool {
-    let skill = std::env::var("SCRUM_SKILL")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .map_or_else(
-            || {
-                relay_core::entorno::casa()
-                    .unwrap_or_else(|| PathBuf::from("/"))
-                    .join(".agents/skills/scrum-kanban-agents")
-            },
-            PathBuf::from,
-        );
+    let skill = relay_core::fs::skill_dir();
     let base = std::env::var("AGENT_RELAY_DIR")
         .ok()
         .filter(|s| !s.is_empty())
