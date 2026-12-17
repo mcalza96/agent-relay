@@ -168,8 +168,15 @@ impl<G: Git> Mundo for Real<'_, G> {
         // `adapter.toml`; launcher credentials never do (known limit:
         // `~/.ssh` stays visible, no real sandbox).
         let proyecto = Path::new(texto(entry, "project"));
-        let entorno =
+        let mut entorno =
             super::entorno_dev::entorno_dev_para(self.harness, self.relay, dev_child_env(proyecto));
+        if let Ok(config) = relay_config::leer(proyecto) {
+            let (recursos, avisos) = relay_config::proyecto::cache_env(&config);
+            for aviso in avisos {
+                eprintln!("[aviso] {aviso}");
+            }
+            super::entorno_dev::con_recursos(&mut entorno, recursos);
+        }
         let adapter = self.adapter;
         let conocida = adapter.sesion_del_comando(&cmd);
         match arrancar_con(
