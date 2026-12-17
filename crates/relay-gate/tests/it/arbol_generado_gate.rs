@@ -379,3 +379,36 @@ fn desfase_propio_sobre_base_vigente_sigue_rechazado() {
         report.outcome
     );
 }
+
+/// A delivery that edits the generator and regenerates with it cannot be
+/// judged by the installed binary's older template (#2018 went red that
+/// way): the gate lets it through. The same regenerated files without a
+/// generator change stay refused (the test above).
+#[test]
+fn una_entrega_que_cambia_el_generador_no_la_juzga_la_plantilla_vieja() {
+    let _isolated_home = isolated_home_with_one_slot();
+    let (p, g) = repo_vigente(
+        "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
+    );
+    let base = head(p.path());
+    let fuente = p.path().join("crates/relay-gate/src");
+    std::fs::create_dir_all(&fuente).unwrap();
+    std::fs::write(fuente.join("arbol_fuente.rs"), "// new template\n").unwrap();
+    std::fs::write(
+        p.path().join(".agent-relay/README.md"),
+        format!("{README}\nnueva regla de la plantilla\n"),
+    )
+    .unwrap();
+    git(p.path(), &["add", "."]);
+    git(p.path(), &["commit", "-q", "-m", "generador y su salida"]);
+    let req = Request {
+        project: p.path().to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head: head(p.path()),
+        base: Some(base),
+        class: "mejora".to_string(),
+        ..Request::default()
+    };
+    let report = deliver(&req, &GitCli, p.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
+}
