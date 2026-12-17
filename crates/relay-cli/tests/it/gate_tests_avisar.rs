@@ -81,7 +81,7 @@ fn registered_repo(casa: &Path, gestion: &Path) {
     std::fs::write(
         casa.join("proyectos.toml"),
         format!(
-            "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+            "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
             repo.display(),
             gestion.display()
         ),
@@ -304,7 +304,7 @@ fn tests_avisar_sends_once_per_test_and_closes_stale() {
     std::fs::write(
         casa.join("proyectos.toml"),
         format!(
-            "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+            "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
             repo.display(),
             gestion.display()
         ),

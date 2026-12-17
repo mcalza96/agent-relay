@@ -414,7 +414,7 @@ fn ruta_absoluta_por_un_symlink_se_relativiza_contra_el_repo_real() {
     std::fs::create_dir_all(real.join("proj")).expect("proj");
     let alias = tmp.path().join("alias");
     std::os::unix::fs::symlink(&real, &alias).expect("symlink");
-    let repo = std::fs::canonicalize(real.join("proj")).expect("canon");
+    let repo = relay_core::fs::canonical(&real.join("proj")).expect("canon");
     let ruta = alias.join("proj/scripts/x.py");
     assert_eq!(
         relay_engine::proyeccion::rutas::ruta_relativa(&ruta.to_string_lossy(), &repo),

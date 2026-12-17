@@ -52,7 +52,7 @@ fn a_missing_foreign_expired_or_stale_memo_means_demand() {
     let gestion = base.path().join("gestion");
     std::fs::create_dir_all(&gestion).unwrap_or_else(|e| panic!("mkdir: {e}"));
     let ruta = {
-        let real = std::fs::canonicalize(&gestion)
+        let real = relay_core::fs::canonical(&gestion)
             .map(|c| c.to_string_lossy().into_owned())
             .unwrap_or_else(|_| gestion.to_string_lossy().into_owned());
         let mut hex = String::new();
@@ -76,7 +76,7 @@ fn a_missing_foreign_expired_or_stale_memo_means_demand() {
         )
         .unwrap_or_else(|e| panic!("write: {e}"));
     };
-    let real = std::fs::canonicalize(&gestion)
+    let real = relay_core::fs::canonical(&gestion)
         .map(|c| c.to_string_lossy().into_owned())
         .unwrap_or_else(|_| gestion.to_string_lossy().into_owned());
     memo_escribe(&real, turno, ahora, false);

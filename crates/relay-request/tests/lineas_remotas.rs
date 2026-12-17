@@ -44,7 +44,15 @@ fn fixture() -> Fixture {
     std::fs::write(repo.join("f"), "base\n").unwrap();
     git(&repo, &["add", "f"]);
     git(&repo, &["commit", "-qm", "base"]);
-    git(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            &relay_core::fs::url_git_local(&bare),
+        ],
+    );
     git(&repo, &["push", "-q", "origin", "main"]);
     git(&repo, &["fetch", "-q", "origin"]);
     Fixture {

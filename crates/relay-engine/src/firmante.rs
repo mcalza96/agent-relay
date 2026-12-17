@@ -211,12 +211,8 @@ pub struct Firmante<'a> {
 /// the per-process lease; `None` when the registry does not know the mailbox.
 pub fn sesion_registrada(f: &Firmante, buzon: &str) -> Result<Option<(String, String)>, String> {
     let lock_path = f.root.join(".pm-sessions.lock");
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&lock_path)
+    let _lock = relay_core::fs::lock_path(&lock_path)
         .map_err(|e| format!("{}: {e}", lock_path.display()))?;
-    lock.lock().map_err(|e| e.to_string())?;
     let mut reg = leer(f.root);
     let Some(r) = registrada(&reg, buzon) else {
         return Ok(None);

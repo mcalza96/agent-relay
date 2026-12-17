@@ -53,13 +53,13 @@ impl Mundo {
     /// `dev/<ID>` with one commit; launch record, marker, no receipt.
     pub fn nuevo() -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let base = relay_core::fs::canonical(tmp.path()).unwrap();
         let app = base.join("app");
         let root = base.join("gestion").join("inbox");
         std::fs::create_dir_all(root.join(".lanzar")).unwrap();
         std::fs::create_dir_all(&app).unwrap();
         correr(&base, "git", &["init", "-q", "--bare", "origin.git"]);
-        let remoto = base.join("origin.git").to_string_lossy().to_string();
+        let remoto = relay_core::fs::url_git_local(&base.join("origin.git"));
         for args in [
             &["init", "-q", "-b", "main"][..],
             &["config", "user.email", "t@example.test"],

@@ -42,7 +42,7 @@ struct Mundo {
 impl Mundo {
     fn nuevo() -> Self {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let base = std::fs::canonicalize(tmp.path()).expect("canon");
+        let base = relay_core::fs::canonical(tmp.path()).expect("canon");
         let gestion = base.join("gestion");
         let machine = base.join("machine");
         let home = base.join("home");

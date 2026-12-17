@@ -89,6 +89,9 @@ fn mcview_ausente_sale_sin_mapa_y_con_la_razon() {
 }
 
 /// El tope de líneas se respeta aunque el `orient` devuelva cien.
+// The orient double is a `#!/bin/sh` script; Windows has no `sh`
+// (WIN-CI-BLOQUEANTE).
+#[cfg(unix)]
 #[test]
 fn tope_de_lineas_se_respeta() {
     let d = tempfile::tempdir().unwrap();

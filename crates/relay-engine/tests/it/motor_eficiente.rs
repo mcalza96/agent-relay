@@ -402,7 +402,7 @@ fn reporte_tick_carries_effect_counters_and_timing() {
     std::fs::write(
         casa.join("proyectos.toml"),
         format!(
-            "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+            "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
             repo.display(),
             gestion.display(),
         ),

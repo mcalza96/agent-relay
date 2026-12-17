@@ -38,7 +38,7 @@ struct Mundo {
 
 fn mundo() -> Mundo {
     let d = tempfile::tempdir().unwrap();
-    let base = d.path().canonicalize().unwrap();
+    let base = relay_core::fs::canonical(d.path()).unwrap();
     let (project, gestion) = (base.join("app"), base.join("gestion"));
     let root = gestion.join("inbox");
     std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
@@ -71,7 +71,7 @@ fn mundo() -> Mundo {
         .unwrap();
     std::fs::write(
         project.join(".agent-relay/local.toml"),
-        format!("gestion = \"{}\"\n", gestion.display()),
+        format!("gestion = '{}'\n", gestion.display()),
     )
     .unwrap();
     std::fs::write(

@@ -51,13 +51,8 @@ fn barrer(repo: &Path, root: &Path) -> Result<Vec<String>, String> {
             return Err(format!("no se pudo consultar origin: {}", err.trim()));
         }
     }
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .read(true)
-        .open(root.join(".pr-watch.lock"))
-        .map_err(|e| e.to_string())?;
-    lock.lock().map_err(|e| e.to_string())?;
+    let _lock =
+        relay_core::fs::lock_path(&root.join(".pr-watch.lock")).map_err(|e| e.to_string())?;
     let (name, pulls) = abiertas(&GhCli, &repo.to_string_lossy()).map_err(|e| e.to_string())?;
     let path = root.join(".pr-watch.json");
     let mut seen = notificados(&path)?;

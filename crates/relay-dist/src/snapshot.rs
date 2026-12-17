@@ -106,14 +106,9 @@ pub fn podar(base: &Path, conservar: &Path, ahora: u64) -> Result<usize, Error> 
         if !vieja {
             continue;
         }
-        let candado = File::options()
-            .append(true)
-            .create(true)
-            .open(ruta.join(".uso"));
-        let Ok(candado) = candado else { continue };
-        if candado.try_lock().is_err() {
+        let Ok(_candado) = relay_core::fs::try_lock_path(&ruta.join(".uso")) else {
             continue;
-        }
+        };
         if fs::remove_dir_all(&ruta).is_err() {
             continue;
         }

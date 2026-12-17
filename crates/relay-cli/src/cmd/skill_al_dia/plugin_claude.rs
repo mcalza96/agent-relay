@@ -290,7 +290,10 @@ mod pruebas {
         let after = read_settings(&project);
         assert_eq!(
             after["env"]["AGENT_RELAY_RELAY"],
-            Value::String(format!("[\"{}\"]", skill.join("bin/relay").display()))
+            Value::String(format!(
+                "[\"{}\"]",
+                skill.join("bin").join("relay").display()
+            ))
         );
         assert_eq!(after["env"]["OTRA"], "1", "sibling env keys survive");
         assert_eq!(after["hooks"], before["hooks"], "unrelated keys survive");
@@ -324,7 +327,10 @@ mod pruebas {
         let after = read_settings(&project);
         assert_eq!(
             after["env"]["AGENT_RELAY_RELAY"],
-            Value::String(format!("[\"{}\"]", skill.join("bin/relay").display()))
+            Value::String(format!(
+                "[\"{}\"]",
+                skill.join("bin").join("relay").display()
+            ))
         );
         assert_eq!(after["env"]["OTRA"], "1");
         assert_eq!(after["hooks"], before["hooks"]);

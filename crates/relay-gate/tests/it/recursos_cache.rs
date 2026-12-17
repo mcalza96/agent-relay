@@ -68,7 +68,7 @@ fn cache_config(dir: &Path, requires: &str) -> String {
          echo cache wrapper=$RUSTC_WRAPPER dir=$SCCACHE_DIR\"]\n\
          junit = [\"r/a.xml\"]\n\
          [resources.cache]\n\
-         dir = \"{}\"\n\
+         dir = '{}'\n\
          requires = \"{}\"\n\
          env = {{ RUSTC_WRAPPER = \"sccache\", SCCACHE_DIR = \"{{dir}}\" }}\n",
         dir.display(),
@@ -164,7 +164,7 @@ fn full_runs_phases_with_the_declared_cache_env() {
          echo cache wrapper=$RUSTC_WRAPPER dir=$SCCACHE_DIR\"]\n\
          junit = [\"r/a.xml\"]\n\
          [resources.cache]\n\
-         dir = \"{}\"\n\
+         dir = '{}'\n\
          requires = \"sh\"\n\
          env = {{ RUSTC_WRAPPER = \"sccache\", SCCACHE_DIR = \"{{dir}}\" }}\n",
         dir.display()

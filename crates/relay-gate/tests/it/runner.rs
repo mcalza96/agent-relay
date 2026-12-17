@@ -19,6 +19,7 @@ fn tempdir() -> tempfile::TempDir {
 }
 
 // Criterion 1: a test printing the environment only sees the allowlist.
+#[cfg(unix)] // sh trampoline: Windows has no sh (WIN-CI-BLOQUEANTE)
 #[test]
 fn entorno_solo_permitido() {
     let base = tempdir();
@@ -53,6 +54,7 @@ fn entorno_solo_permitido() {
 }
 
 // Criterion 2: two runs over distinct trees keep separate outputs.
+#[cfg(unix)] // sh trampoline: Windows has no sh (WIN-CI-BLOQUEANTE)
 #[test]
 fn corridas_distintas_no_se_esperan() {
     let inicio = std::time::Instant::now();
@@ -321,6 +323,7 @@ fn cubre_soporte_y_prosa() {
 
 // M-222 cubre `test_gate_fases.py` (row carries the real run output)
 // through the bounded run itself.
+#[cfg(unix)] // sh trampoline: Windows has no sh (WIN-CI-BLOQUEANTE)
 #[test]
 fn cubre_corrida_devuelve_salida_y_codigo() {
     let base = tempdir();
@@ -346,6 +349,7 @@ fn cubre_corrida_devuelve_salida_y_codigo() {
 }
 
 // The timeout kills the child and the gate stays red.
+#[cfg(unix)] // sh trampoline: Windows has no sh (WIN-CI-BLOQUEANTE)
 #[test]
 fn cubre_corrida_con_tope_expira() {
     let base = tempdir();
@@ -392,6 +396,7 @@ fn cubre_resumen_parcial_cuenta() {
 
 // R2 (G-2729, `test_gate_colgado_rojo_en_segundos_sin_huerfanos_ni_cache`):
 // the timeout kills the whole group: grandchildren die too, red in seconds.
+#[cfg(unix)] // sh trampoline: Windows has no sh (WIN-CI-BLOQUEANTE)
 #[test]
 fn cubre_tope_mata_grupo_sin_huerfanos() {
     let base = tempdir();
@@ -431,6 +436,7 @@ fn cubre_tope_mata_grupo_sin_huerfanos() {
 // R2 (G-2729, `test_hijo_en_sesion_propia_rojo_en_tope_mas_10`): a setsid
 // child is still the shell's child, so the tree sweep kills it with the
 // rest: red well under timeout + margin, no hang.
+#[cfg(unix)] // sh trampoline: Windows has no sh (WIN-CI-BLOQUEANTE)
 #[test]
 fn cubre_hijo_sesion_propia_no_cuelga() {
     let base = tempdir();
@@ -459,6 +465,7 @@ fn cubre_hijo_sesion_propia_no_cuelga() {
 // R2: a fully reparented orphan (double fork) holding stdout does not hang
 // the gate: the reader join is bounded, like the second
 // `communicate(timeout=5)` before it (this orphan prints nothing).
+#[cfg(unix)] // sh trampoline: Windows has no sh (WIN-CI-BLOQUEANTE)
 #[test]
 fn cubre_huerfano_reparentado_descarta_salida() {
     let base = tempdir();
@@ -487,6 +494,7 @@ fn cubre_huerfano_reparentado_descarta_salida() {
 
 // R2 (G-2729, `test_hijo_en_sesion_propia_rojo_en_tope_mas_10`):
 // fractional timeouts expire on time, not on the 900 s default.
+#[cfg(unix)] // sh trampoline: Windows has no sh (WIN-CI-BLOQUEANTE)
 #[test]
 fn cubre_tope_fraccionado_expira() {
     let base = tempdir();
@@ -528,6 +536,7 @@ fn candados_multibyte_no_panic() {
 
 // GATE-HANG-TRACE: what a run printed before the timeout survives the kill,
 // even when an orphan keeps stdout open: the hung test is named in the log.
+#[cfg(unix)] // sh trampoline: Windows has no sh (WIN-CI-BLOQUEANTE)
 #[test]
 fn tope_conserva_la_salida_parcial_con_huerfano() {
     let base = tempdir();
@@ -559,6 +568,7 @@ fn tope_conserva_la_salida_parcial_con_huerfano() {
 // GATE-LOG-IN-ORDER: a phase that writes stderr and then stdout (cargo's
 // build noise, then a `cargo fmt --check` diff) keeps that order, so the
 // failing output ends the log instead of sitting above every stderr line.
+#[cfg(unix)] // sh trampoline: Windows has no sh (WIN-CI-BLOQUEANTE)
 #[test]
 fn stdout_after_stderr_stays_after_it() {
     let base = tempdir();
@@ -585,6 +595,7 @@ fn stdout_after_stderr_stays_after_it() {
 
 // COLA-UNA-PUERTA: a running gate is followed in its queue row's log; the
 // phase header and both streams land there as they arrive, not at the end.
+#[cfg(unix)] // sh trampoline: Windows has no sh (WIN-CI-BLOQUEANTE)
 #[test]
 fn a_gate_phase_streams_to_the_live_log_while_it_runs() {
     let base = tempdir();

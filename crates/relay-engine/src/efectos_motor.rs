@@ -548,6 +548,9 @@ mod tests {
     /// engine, picks how the session stops. A claude receipt runs
     /// `claude stop <short id>` (a PATH double records it); a codex receipt
     /// stops nothing and says why.
+    // The double is a `#!/bin/sh` script (WIN-CI-BLOQUEANTE); Windows has no
+    // `sh`. The engine's stop path is covered on Windows by relay-core.
+    #[cfg(unix)]
     #[test]
     fn the_receipt_harness_picks_how_the_session_stops() {
         let dir = tempfile::tempdir().unwrap();

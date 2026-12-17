@@ -12,19 +12,12 @@ use std::collections::HashSet;
 /// Appends one decision line to `.wakes.log`, locked.
 fn registra_log(raiz: &std::path::Path, buzon: &str, cuando: &str, que: &str) {
     use std::io::Write;
-    let Ok(arch) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(raiz.join(".wakes.log"))
-    else {
+    use std::io::{Seek, SeekFrom};
+    let Ok(mut arch) = relay_core::fs::lock_path(&raiz.join(".wakes.log")) else {
         return;
     };
-    if relay_core::fs::acquire(&arch).is_err() {
-        return;
-    }
-    let mut arch = arch;
+    let _ = arch.seek(SeekFrom::End(0));
     let _ = writeln!(arch, "{cuando} {buzon} {que}");
-    let _ = relay_core::fs::release(&arch);
 }
 
 /// Whether `ruta` sits inside `top`.
