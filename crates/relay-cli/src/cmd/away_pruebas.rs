@@ -25,12 +25,8 @@ struct FalsoMundo {
     base: Option<String>,
     diff: Option<String>,
     definidos: Vec<String>,
-    entrega: Result<(), String>,
-    skill: Option<String>,
     buzon: String,
-    fusionado: RefCell<bool>,
-    /// Set to run the real checkout sync against that repo; `None` scripts it.
-    checkout: Option<std::path::PathBuf>,
+    encolado: RefCell<bool>,
 }
 
 impl FalsoMundo {
@@ -41,11 +37,8 @@ impl FalsoMundo {
             base: None,
             diff: None,
             definidos: Vec::new(),
-            entrega: Ok(()),
-            skill: Some("abc123".to_string()),
             buzon: PO.to_string(),
-            fusionado: RefCell::new(false),
-            checkout: None,
+            encolado: RefCell::new(false),
         }
     }
 }
@@ -69,30 +62,15 @@ impl Mundo for FalsoMundo {
     fn definido(&self, _proyecto: &Path, _head: &str, ruta: &str, ultimo: &str) -> bool {
         self.definidos.contains(&format!("{ruta}::{ultimo}"))
     }
-    fn entrega(
+    fn encolar(
         &self,
         _proyecto: &Path,
-        _gestion: &Path,
+        _inbox: &Path,
+        _numero: u64,
         _head: &str,
-        _pr: u64,
-    ) -> Result<(), String> {
-        self.entrega.clone()
-    }
-    fn fusionar(&self, _proyecto: &Path, _numero: u64, _head: &str) -> Result<(), String> {
-        *self.fusionado.borrow_mut() = true;
-        Ok(())
-    }
-    fn skill(&self, _inbox: &Path) -> String {
-        self.skill
-            .clone()
-            .unwrap_or_else(|| "not advanced".to_string())
-    }
-    fn sincronizar(&self, proyecto: &Path) -> Result<String, String> {
-        if self.checkout.is_some() {
-            MundoReal.sincronizar(proyecto)
-        } else {
-            Ok("checkout principal al día".to_string())
-        }
+    ) -> Result<String, String> {
+        *self.encolado.borrow_mut() = true;
+        Ok("merge-7".to_string())
     }
     fn po_mailbox(&self, _proyecto: &Path) -> String {
         PO.to_string()
@@ -353,7 +331,7 @@ fn ventana_abre_y_cierra() {
 }
 
 #[test]
-fn fusion_feliz_escribe_el_reporte() {
+fn la_ventana_abierta_encola_y_lo_reporta() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let proyecto = tmp.path().join("proyecto");
     let inbox = tmp.path().join("buzon").join("PO-1.md");
@@ -364,133 +342,16 @@ fn fusion_feliz_escribe_el_reporte() {
     let mundo = FalsoMundo::verde();
     let codigo = merge_con(&mundo, &inbox, 7, &proyecto);
     assert_eq!(codigo, 0);
-    assert!(*mundo.fusionado.borrow());
+    assert!(*mundo.encolado.borrow());
     let reporte = tmp
         .path()
         .join("buzon")
         .join("observabilidad")
         .join("AWAY.md");
     let texto = std::fs::read_to_string(&reporte).expect("reporte");
-    assert!(texto.contains("#7 PO-1/fix 0123456789ab: merged by the PO while away"));
-}
-
-fn git(repo: &Path, args: &[&str]) {
-    std::fs::create_dir_all(repo).expect("mkdir");
-    let salida = relay_core::entorno::entorno_git()
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .output()
-        .expect("git runs");
     assert!(
-        salida.status.success(),
-        "{}",
-        String::from_utf8_lossy(&salida.stderr)
+        texto.contains("#7 PO-1/fix 0123456789ab: queued by the PO while away as gate row merge-7")
     );
-}
-
-fn cabeza(repo: &Path, rev: &str) -> String {
-    relay_core::testkit::git::commit(repo, rev).expect("rev-parse")
-}
-
-/// A checkout one commit behind its origin: `(tempdir, checkout, origin/main)`.
-fn checkout_atrasado() -> (tempfile::TempDir, std::path::PathBuf, String) {
-    let base = tempfile::tempdir().expect("tempdir");
-    let origin = base.path().join("origin");
-    let seed = base.path().join("seed");
-    let checkout = base.path().join("checkout");
-    git(&origin, &["init", "-q", "--bare", "-b", "main"]);
-    relay_core::testkit::git::init(&seed, "f.txt", "one\n").expect("init");
-    git(
-        &seed,
-        &["remote", "add", "origin", &origin.to_string_lossy()],
-    );
-    git(&seed, &["push", "-q", "origin", "main"]);
-    git(
-        base.path(),
-        &[
-            "clone",
-            "-q",
-            &origin.to_string_lossy(),
-            &checkout.to_string_lossy(),
-        ],
-    );
-    relay_core::testkit::git::cometer(&seed, "f.txt", "one\ntwo\n", "second").expect("cometer");
-    git(&seed, &["push", "-q", "origin", "main"]);
-    git(&checkout, &["fetch", "-q", "origin"]);
-    let remoto = cabeza(&checkout, "origin/main");
-    (base, checkout, remoto)
-}
-
-fn inbox_abierto() -> (tempfile::TempDir, String) {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let inbox = tmp.path().join("buzon").join("PO-1.md");
-    std::fs::create_dir_all(inbox.parent().expect("padre")).expect("mkdir");
-    std::fs::write(&inbox, "hola\n").expect("inbox");
-    let inbox = inbox.to_string_lossy().into_owned();
-    abrir_ventana(&inbox, "06:00", &RELOJ).expect("abre");
-    (tmp, inbox)
-}
-
-fn reporte_away(tmp: &Path) -> String {
-    std::fs::read_to_string(tmp.join("buzon").join("observabilidad").join("AWAY.md"))
-        .expect("reporte")
-}
-
-/// A direct away merge leaves the shared checkout at the new `origin/main`.
-#[test]
-fn fusion_feliz_sincroniza_el_checkout() {
-    let (_base, checkout, remoto) = checkout_atrasado();
-    let (_tmp, inbox) = inbox_abierto();
-    let mundo = FalsoMundo {
-        checkout: Some(checkout.clone()),
-        ..FalsoMundo::verde()
-    };
-    assert_eq!(merge_con(&mundo, &inbox, 7, &checkout), 0);
-    assert_eq!(cabeza(&checkout, "HEAD"), remoto, "checkout al día");
-    assert!(
-        reporte_away(Path::new(&inbox).parent().unwrap().parent().unwrap())
-            .contains("checkout principal avanzó"),
-        "el reporte lo informa"
-    );
-}
-
-/// Tracked changes: the checkout stays exactly where it was, informed.
-#[test]
-fn checkout_con_cambios_se_conserva_y_se_informa() {
-    let (_base, checkout, _remoto) = checkout_atrasado();
-    let antes = cabeza(&checkout, "HEAD");
-    std::fs::write(checkout.join("f.txt"), "edición local\n").expect("dirty");
-    let (_tmp, inbox) = inbox_abierto();
-    let mundo = FalsoMundo {
-        checkout: Some(checkout.clone()),
-        ..FalsoMundo::verde()
-    };
-    assert_eq!(merge_con(&mundo, &inbox, 7, &checkout), 0);
-    assert_eq!(cabeza(&checkout, "HEAD"), antes, "no se toca");
-    let texto = reporte_away(Path::new(&inbox).parent().unwrap().parent().unwrap());
-    assert!(
-        texto.contains("sin sincronizar") && texto.contains("cambios rastreados"),
-        "{texto}"
-    );
-}
-
-#[test]
-fn puerta_roja_no_fusiona() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let proyecto = tmp.path().join("proyecto");
-    let inbox = tmp.path().join("buzon").join("PO-1.md");
-    std::fs::create_dir_all(inbox.parent().expect("padre")).expect("mkdir");
-    std::fs::write(&inbox, "hola\n").expect("inbox");
-    let inbox = inbox.to_string_lossy().into_owned();
-    abrir_ventana(&inbox, "06:00", &RELOJ).expect("abre");
-    let mundo = FalsoMundo {
-        entrega: Err("1 failure".to_string()),
-        ..FalsoMundo::verde()
-    };
-    assert_eq!(merge_con(&mundo, &inbox, 7, &proyecto), 1);
-    assert!(!*mundo.fusionado.borrow());
 }
 
 #[test]
@@ -502,11 +363,11 @@ fn ventana_cerrada_no_mira_la_red() {
     let inbox = inbox.to_string_lossy().into_owned();
     let mundo = FalsoMundo::verde();
     assert_eq!(merge_con(&mundo, &inbox, 7, &proyecto), 1);
-    assert!(!*mundo.fusionado.borrow());
+    assert!(!*mundo.encolado.borrow());
 }
 
 #[test]
-fn borrado_sin_reemplazo_no_fusiona() {
+fn borrado_sin_reemplazo_no_encola() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let proyecto = tmp.path().join("proyecto");
     let inbox = tmp.path().join("buzon").join("PO-1.md");
@@ -522,5 +383,5 @@ fn borrado_sin_reemplazo_no_fusiona() {
         ..FalsoMundo::verde()
     };
     assert_eq!(merge_con(&mundo, &inbox, 7, &proyecto), 1);
-    assert!(!*mundo.fusionado.borrow());
+    assert!(!*mundo.encolado.borrow());
 }
