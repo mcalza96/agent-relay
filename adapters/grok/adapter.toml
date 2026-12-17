@@ -44,11 +44,9 @@ estado = "no-soporta"
 motivo = "sin estado que relance procesos: la regla por cwd retira"
 
 [matriz.guard]
-estado = "pendiente"
-ticket = "GROK-ENSAYO"
-# GROK-ENSAYO 2026-12-17: GROK_CONFIG descarta los hooks; un archivo en
-# ~/.grok/hooks sí bloquea (exit 2 → «Rejected: …»). Falta ver que el hook
-# herede AGENT_RELAY_BUZON y el guard real sobre un worktree de dev (cuota agotada).
+estado = "verificado"
+fecha = "2026-12-17"
+evidencia = "GROK-ENSAYO: con el guard en ~/.grok/hooks/agent-relay.json y AGENT_RELAY_BUZON en el entorno (repo sin worktree de dev), grok -m composer-2.5 recibió «Rejected: bloqueado: git-stash» y «bloqueado: espera-vacia»; el hook hereda el buzón. GROK_CONFIG descarta hooks (no sirve)"
 
 [matriz.entorno]
 estado = "verificado"
