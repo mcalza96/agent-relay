@@ -12,72 +12,6 @@ use relay_core::entorno::Entorno;
 use super::ancla::{encabezado, estado};
 use super::ancla_ruta::{leer, norma, Error};
 
-/// A raw STATUS row: split on unescaped `|`, like `board/auto_close.py`.
-fn celdas(linea: &str) -> Option<Vec<String>> {
-    let texto = linea.trim();
-    if !texto.starts_with('|') {
-        return None;
-    }
-    let mut salida = Vec::new();
-    let mut actual = String::new();
-    let mut chars = texto.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\\' && chars.peek() == Some(&'|') {
-            actual.push('\\');
-            actual.push('|');
-            chars.next();
-        } else if c == '|' {
-            salida.push(std::mem::take(&mut actual));
-        } else {
-            actual.push(c);
-        }
-    }
-    salida.push(actual);
-    if salida.first().is_some_and(|c| c.is_empty()) {
-        salida.remove(0);
-    }
-    if salida.last().is_some_and(|c| c.is_empty()) {
-        salida.pop();
-    }
-    let recortadas: Vec<String> = salida.iter().map(|c| c.trim().to_string()).collect();
-    if recortadas.is_empty() {
-        return None;
-    }
-    Some(recortadas)
-}
-
-/// Raw rows of every `epic-*/STATUS.md` (`board/status.py::filas`).
-fn filas_status(gestion: &Path) -> Vec<Vec<String>> {
-    let mut rutas = Vec::new();
-    if let Ok(entradas) = std::fs::read_dir(gestion) {
-        for entrada in entradas.flatten() {
-            let ruta = entrada.path();
-            if ruta.is_dir()
-                && ruta
-                    .file_name()
-                    .is_some_and(|n| n.to_string_lossy().starts_with("epic-"))
-                && ruta.join("STATUS.md").is_file()
-            {
-                rutas.push(ruta.join("STATUS.md"));
-            }
-        }
-    }
-    rutas.sort();
-    let mut filas = Vec::new();
-    for ruta in rutas {
-        let contenido = std::fs::read_to_string(&ruta).unwrap_or_default();
-        for linea in contenido.split('\n') {
-            let Some(cs) = celdas(linea) else {
-                continue;
-            };
-            if cs.len() >= 2 {
-                filas.push(cs);
-            }
-        }
-    }
-    filas
-}
-
 /// Ticket prefix of the first cell (`[A-Za-z0-9]+(-[A-Za-z0-9]+)*`).
 fn ticket_de(celda: &str) -> Option<String> {
     let texto = celda.trim();
@@ -199,11 +133,10 @@ pub fn mapa_lineas(ent: &dyn Entorno, raiz: &Path, foco: &Path) -> Result<String
             .map(Path::to_path_buf)
             .unwrap_or_else(|| foco.to_path_buf())
     });
-    // A broken STATUS never blocks the anchor: the first short row ends
-    // the loop, like the Python `except Exception: pass` around it.
-    for c in filas_status(&gd) {
+    // A short row never blocks the anchor: it is skipped.
+    for (_, _, c) in relay_core::status_table::board_rows(&gd) {
         if c.len() < 4 {
-            break;
+            continue;
         }
         let primero = c[0].trim().to_string();
         let tercero = c[3].trim().to_string();
@@ -217,8 +150,7 @@ pub fn mapa_lineas(ent: &dyn Entorno, raiz: &Path, foco: &Path) -> Result<String
     }
     {
         let inbox = gd.join("inbox");
-        let registros =
-            relay_log::lineas_todas(relay_log::lineas::connection_for(&inbox).as_ref(), &inbox);
+        let registros = relay_log::lineas_todas(relay_log::connection_for(&inbox).as_ref(), &inbox);
         for d in &registros {
             let abierto = d.get("status").and_then(|v| v.as_str()) == Some("open");
             let pr = d

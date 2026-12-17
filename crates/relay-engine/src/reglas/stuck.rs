@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::avanzar::{pm_de, texto, ticket_de, Contexto, Falla, Regla};
+use crate::avanzar::{pm_de, ticket_de, Contexto, Falla, Regla};
+use relay_core::json::texto_lleno;
 
 use super::Mundo;
 
@@ -64,7 +65,7 @@ impl Stuck<'_> {
         id: &str,
         ahora: f64,
     ) -> Option<(String, String)> {
-        let estado = texto(datos, "status").unwrap_or("");
+        let estado = texto_lleno(datos, "status").unwrap_or("");
         let nombre = crate::stuck::canonical(estado)?;
         let inicio = self.inicio(entry, datos, id)?;
         let mut held = false;
@@ -130,7 +131,7 @@ impl Regla for Stuck<'_> {
         entry: &Value,
         datos: &mut Value,
     ) -> Result<bool, Falla> {
-        let id = texto(datos, "id").unwrap_or("").to_string();
+        let id = texto_lleno(datos, "id").unwrap_or("").to_string();
         Ok(self
             .entrada_decision(entry, datos, &id, ctx.ahora)
             .is_some())
@@ -142,7 +143,7 @@ impl Regla for Stuck<'_> {
         entry: &Value,
         datos: &mut Value,
     ) -> Result<(), Falla> {
-        let id = texto(datos, "id").unwrap_or("").to_string();
+        let id = texto_lleno(datos, "id").unwrap_or("").to_string();
         let Some((estado, motivo)) = self.entrada_decision(entry, datos, &id, ctx.ahora) else {
             return Ok(());
         };
@@ -157,8 +158,8 @@ impl Regla for Stuck<'_> {
         if estado == "lanzado" {
             let con_trabajo = self.mundo.borrow().trabajo_en_disco(entry, datos);
             let campo = |clave: &str| {
-                texto(entry, clave)
-                    .or_else(|| texto(datos, clave))
+                texto_lleno(entry, clave)
+                    .or_else(|| texto_lleno(datos, clave))
                     .unwrap_or("")
             };
             let dir = campo("directory");
@@ -225,7 +226,7 @@ impl Regla for Stuck<'_> {
         // without a live session (fail closed); without a worktree nothing is
         // freed and the sweep never fails.
         let viva = self.mundo.borrow().sesion_viva(datos);
-        let dir = texto(entry, "directory").unwrap_or("");
+        let dir = texto_lleno(entry, "directory").unwrap_or("");
         let liberado = if !viva && !dir.is_empty() {
             crate::recursos::liberar_target(Path::new(dir))
         } else {

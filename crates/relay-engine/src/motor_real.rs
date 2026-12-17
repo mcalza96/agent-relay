@@ -18,13 +18,14 @@ use relay_git::{Git, GitCli};
 use relay_harness::sesion::Opencode;
 use serde_json::{json, Map, Value};
 
-use crate::avanzar::{self, texto, Contexto, Efectos, Falla, Proyecto, FINAL};
+use crate::avanzar::{self, Contexto, Efectos, Falla, Proyecto, FINAL};
 use crate::lanzador::tick_real::TickReal;
 use crate::legacy_pass::ChildRunner;
 use crate::reconciliar::{Aviso, Paso, SalidaPaso, TOPE_HIJO_S};
 use crate::reglas::{
     EntregaAutorizada, Integrar, Mundo, PrQuieta, Reanudar, Registrar, Reglas, Stuck,
 };
+use relay_core::json::texto_lleno;
 
 /// The only main ref that is read (the background fetch keeps it fresh).
 const MAIN: &str = "origin/main";
@@ -151,7 +152,7 @@ impl MundoReal<'_> {
         Some(
             relay_log::gate::rows_resumen_for(&self.gestion())
                 .into_iter()
-                .filter(|f| texto(f, "proyecto") == Some(nombre.as_str()))
+                .filter(|f| texto_lleno(f, "proyecto") == Some(nombre.as_str()))
                 .collect(),
         )
     }
@@ -159,20 +160,20 @@ impl MundoReal<'_> {
     /// `(project, branch, directory, pedidos, es_linea)` of a line or a request.
     fn objetivo(&self, nombre: &str, recibos: &[(String, Value)]) -> Result<Destino, Falla> {
         if let Some(ln) = self.linea(nombre) {
-            let campo = |k: &str| texto(&ln, k).unwrap_or("").to_string();
+            let campo = |k: &str| texto_lleno(&ln, k).unwrap_or("").to_string();
             let pedidos = recibos
                 .iter()
                 .filter(|(_, d)| {
-                    texto(d, "linea") == Some(nombre)
-                        && !texto(d, "status")
+                    texto_lleno(d, "linea") == Some(nombre)
+                        && !texto_lleno(d, "status")
                             .is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
-                        && texto(d, "linea_integrada").is_some()
+                        && texto_lleno(d, "linea_integrada").is_some()
                 })
                 .map(|(pid, d)| {
-                    let id = texto(d, "id").unwrap_or(pid).to_string();
-                    let ticket = texto(d, "ticket").unwrap_or(&id).to_string();
-                    let commit = texto(d, "linea_integrada")
-                        .or_else(|| texto(d, "commit"))
+                    let id = texto_lleno(d, "id").unwrap_or(pid).to_string();
+                    let ticket = texto_lleno(d, "ticket").unwrap_or(&id).to_string();
+                    let commit = texto_lleno(d, "linea_integrada")
+                        .or_else(|| texto_lleno(d, "commit"))
                         .unwrap_or("")
                         .to_string();
                     (id, ticket, commit)
@@ -190,16 +191,16 @@ impl MundoReal<'_> {
             .entradas
             .get(nombre)
             .ok_or_else(|| Falla::Error("pedido sin lanzamiento único registrado".into()))?;
-        let mut rama = texto(entry, "branch").unwrap_or("").to_string();
+        let mut rama = texto_lleno(entry, "branch").unwrap_or("").to_string();
         if relay_request::register_pr::debe_reusar(
             entry
                 .get("retry")
                 .is_some_and(|r| r.as_bool().unwrap_or(!r.is_null())),
-            texto(entry, "linea"),
+            texto_lleno(entry, "linea"),
         ) {
             let lite: Vec<relay_request::register_pr::Recibo> =
                 recibos.iter().map(|(pid, d)| recibo_lite(pid, d)).collect();
-            let ticket = texto(entry, "ticket").unwrap_or(nombre);
+            let ticket = texto_lleno(entry, "ticket").unwrap_or(nombre);
             if let Some((r, _)) = relay_request::register_pr::rama_de_recibos(
                 &lite,
                 &tickets_por_id(self.entradas),
@@ -208,11 +209,11 @@ impl MundoReal<'_> {
                 rama = r;
             }
         }
-        let ticket = texto(entry, "ticket").unwrap_or(nombre).to_string();
+        let ticket = texto_lleno(entry, "ticket").unwrap_or(nombre).to_string();
         Ok((
-            texto(entry, "project").unwrap_or("").to_string(),
+            texto_lleno(entry, "project").unwrap_or("").to_string(),
             rama,
-            texto(entry, "directory").unwrap_or("").to_string(),
+            texto_lleno(entry, "directory").unwrap_or("").to_string(),
             vec![(nombre.to_string(), ticket, String::new())],
             false,
         ))
@@ -324,15 +325,15 @@ pub fn empujar_rama(
         antecesores.iter().find_map(|a| {
             let (_, d) = recibos
                 .iter()
-                .find(|(pid, d)| pid == a || texto(d, "id") == Some(a.as_str()))?;
+                .find(|(pid, d)| pid == a || texto_lleno(d, "id") == Some(a.as_str()))?;
             let pr = d.get("pr").and_then(Value::as_u64)?;
-            let cabeza = texto(d, "pr_head").map(str::to_string)?;
+            let cabeza = texto_lleno(d, "pr_head").map(str::to_string)?;
             // The lease guards the PR's own branch: a relaunch pushing a
             // branch of its own (its predecessor already final, so it did
             // not reuse the PR branch) has no registered head on that ref.
-            let rama_pr = texto(d, "pr_branch")
-                .or_else(|| texto(d, "pr_abierta_rama"))
-                .or_else(|| texto(d, "branch"));
+            let rama_pr = texto_lleno(d, "pr_branch")
+                .or_else(|| texto_lleno(d, "pr_abierta_rama"))
+                .or_else(|| texto_lleno(d, "branch"));
             if rama_pr != Some(rama) {
                 return None;
             }
@@ -375,7 +376,7 @@ fn seguir_cabeza_empujada(inbox: &Path, nombre: &str, rama: &str, sha: &str) -> 
     let Some(datos) = crate::receipt_base::show(inbox, nombre) else {
         return Ok(());
     };
-    if texto(&datos, "status") != Some("delivered") {
+    if texto_lleno(&datos, "status") != Some("delivered") {
         return Ok(());
     }
     if datos
@@ -385,11 +386,12 @@ fn seguir_cabeza_empujada(inbox: &Path, nombre: &str, rama: &str, sha: &str) -> 
     {
         return Ok(());
     }
-    let rama_registrada = texto(&datos, "pr_branch").or_else(|| texto(&datos, "branch"));
+    let rama_registrada =
+        texto_lleno(&datos, "pr_branch").or_else(|| texto_lleno(&datos, "branch"));
     if rama_registrada != Some(rama) {
         return Ok(());
     }
-    if texto(&datos, "pr_head") == Some(sha) {
+    if texto_lleno(&datos, "pr_head") == Some(sha) {
         return Ok(());
     }
     let mut campos = Map::new();
@@ -404,9 +406,9 @@ fn seguir_cabeza_empujada(inbox: &Path, nombre: &str, rama: &str, sha: &str) -> 
 }
 
 pub(crate) fn recibo_lite(pid: &str, d: &Value) -> relay_request::register_pr::Recibo {
-    let s = |k: &str| texto(d, k).map(str::to_string);
+    let s = |k: &str| texto_lleno(d, k).map(str::to_string);
     relay_request::register_pr::Recibo {
-        id: texto(d, "id").unwrap_or(pid).to_string(),
+        id: texto_lleno(d, "id").unwrap_or(pid).to_string(),
         ticket: s("ticket"),
         rama: s("branch").unwrap_or_default(),
         estado: s("status"),
@@ -422,7 +424,7 @@ pub(crate) fn recibo_lite(pid: &str, d: &Value) -> relay_request::register_pr::R
 pub fn tickets_por_id(entradas: &BTreeMap<String, Value>) -> BTreeMap<String, String> {
     entradas
         .iter()
-        .filter_map(|(id, e)| texto(e, "ticket").map(|t| (id.clone(), t.to_string())))
+        .filter_map(|(id, e)| texto_lleno(e, "ticket").map(|t| (id.clone(), t.to_string())))
         .collect()
 }
 
@@ -477,13 +479,13 @@ impl Mundo for MundoReal<'_> {
         // like `on_terminal`). Fields come from the launch entry, with
         // the receipt as fallback.
         let campo = |clave: &str| {
-            texto(entry, clave)
-                .or_else(|| texto(datos, clave))
+            texto_lleno(entry, clave)
+                .or_else(|| texto_lleno(datos, clave))
                 .unwrap_or("")
         };
         let (project, branch, dir) = (campo("project"), campo("branch"), campo("directory"));
-        let base = texto(datos, "base")
-            .or_else(|| texto(entry, "base"))
+        let base = texto_lleno(datos, "base")
+            .or_else(|| texto_lleno(entry, "base"))
             .unwrap_or("");
         let commits = !project.is_empty()
             && !branch.is_empty()
@@ -503,8 +505,8 @@ impl Mundo for MundoReal<'_> {
         // open (a broken probe never buries a live dev), like
         // `unpushed_unintegrated` and the unanswerable harness.
         let campo = |clave: &str| {
-            texto(entry, clave)
-                .or_else(|| texto(datos, clave))
+            texto_lleno(entry, clave)
+                .or_else(|| texto_lleno(datos, clave))
                 .unwrap_or("")
         };
         let id = campo("id");
@@ -548,9 +550,9 @@ impl Mundo for MundoReal<'_> {
     }
 
     fn estado_fila(&self, entry: &Value) -> Option<String> {
-        let ticket = texto(entry, "ticket")?;
-        let gestion = texto(entry, "gestion").map_or_else(|| self.gestion(), PathBuf::from);
-        let filas: Vec<_> = crate::proyeccion::filas_status(&gestion)
+        let ticket = texto_lleno(entry, "ticket")?;
+        let gestion = texto_lleno(entry, "gestion").map_or_else(|| self.gestion(), PathBuf::from);
+        let filas: Vec<_> = relay_core::status_table::board_rows(&gestion)
             .into_iter()
             .filter(|(_, id, _)| id == ticket)
             .collect();
@@ -690,8 +692,8 @@ impl Mundo for MundoReal<'_> {
             recibos
                 .iter()
                 .filter(|(_, d)| {
-                    texto(d, "linea") == Some(nombre)
-                        && !texto(d, "status")
+                    texto_lleno(d, "linea") == Some(nombre)
+                        && !texto_lleno(d, "status")
                             .is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
                 })
                 .filter_map(|(_, d)| d.get("pr").and_then(Value::as_u64))
@@ -844,7 +846,7 @@ impl Mundo for MundoReal<'_> {
         } else {
             self.linea(&linea)
                 .as_ref()
-                .and_then(|l| texto(l, "branch"))
+                .and_then(|l| texto_lleno(l, "branch"))
                 .filter(|b| !b.is_empty())
                 .map_or_else(
                     || "refs/remotes/origin/main".to_string(),
@@ -999,7 +1001,7 @@ impl Efectos for EfectosReal {
         campos: Value,
         quitar: &[&str],
     ) -> Result<Value, String> {
-        let id = texto(datos, "id").ok_or("recibo sin id")?;
+        let id = texto_lleno(datos, "id").ok_or("recibo sin id")?;
         proyectar(&self.inbox, id, campos, quitar, &self.cuando)
     }
 
@@ -1034,7 +1036,7 @@ impl Efectos for EfectosReal {
 pub fn entradas_unicas(registro: &[Value]) -> BTreeMap<String, Value> {
     let mut cuenta: BTreeMap<String, (usize, Value)> = BTreeMap::new();
     for e in registro {
-        if let Some(id) = texto(e, "id") {
+        if let Some(id) = texto_lleno(e, "id") {
             let par = cuenta.entry(id.to_string()).or_insert((0, Value::Null));
             par.0 += 1;
             par.1 = e.clone();
@@ -1043,10 +1045,10 @@ pub fn entradas_unicas(registro: &[Value]) -> BTreeMap<String, Value> {
     cuenta
         .into_iter()
         .filter(|(id, (n, e))| {
-            let rama = texto(e, "branch").unwrap_or("");
+            let rama = texto_lleno(e, "branch").unwrap_or("");
             *n == 1
-                && texto(e, "base").is_some()
-                && (rama == format!("dev/{id}") || Some(rama) == texto(e, "rama_pr"))
+                && texto_lleno(e, "base").is_some()
+                && (rama == format!("dev/{id}") || Some(rama) == texto_lleno(e, "rama_pr"))
         })
         .map(|(id, (_, e))| (id, e))
         .collect()
@@ -1120,18 +1122,18 @@ impl PasoMotor<'_> {
             // RECIBO-STUB-GATE: a delivered receipt without `project` belongs
             // to no repo, so filtering it out here skipped it mute in every
             // tick. Keep it: `avanzar::pasar` opens the PO commitment once.
-            .filter(|(_, _, d)| match texto(d, "project") {
+            .filter(|(_, _, d)| match texto_lleno(d, "project") {
                 Some(p) => mismo_repo(p, repo),
-                None => texto(d, "status") == Some("delivered"),
+                None => texto_lleno(d, "status") == Some("delivered"),
             })
             .filter(|(id, _, d)| alcance.is_none_or(|a| a.incluye(id, d)))
             .map(|(id, _, d)| (id, d))
             .collect();
-        let mut entradas = entradas_unicas(&crate::proyeccion::recibos::leer_registro(inbox));
+        let mut entradas = entradas_unicas(&relay_log::launches_at(inbox));
         for (id, d) in &recibos {
             let espera_resume = d.pointer("/espera/regla").and_then(Value::as_str)
                 == Some(crate::reacciones::RESUME);
-            if texto(d, "status") != Some("lanzado") && !espera_resume {
+            if texto_lleno(d, "status") != Some("lanzado") && !espera_resume {
                 continue;
             }
             if let Some(e) = entradas.get_mut(id) {

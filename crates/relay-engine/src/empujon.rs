@@ -136,7 +136,7 @@ pub fn pasar_inactivos(
         .filter(|e| texto(&e.data, "project").is_some_and(|p| mismo_repo(&p, repo)))
         .map(|e| (texto(&e.data, "id").unwrap_or_default(), e.data))
         .collect();
-    let curso: Vec<(String, Value)> = crate::proyeccion::recibos::leer_registro(inbox)
+    let curso: Vec<(String, Value)> = relay_log::launches_at(inbox)
         .into_iter()
         .filter(|d| texto(d, "project").is_some_and(|p| mismo_repo(&p, repo)))
         .filter(|d| texto(d, "status").as_deref() == Some("lanzado"))

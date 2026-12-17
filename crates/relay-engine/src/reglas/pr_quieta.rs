@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
-use crate::avanzar::{pm_de, texto, ticket_de, Contexto, Falla, Regla};
+use crate::avanzar::{pm_de, ticket_de, Contexto, Falla, Regla};
+use relay_core::json::texto_lleno;
 
 use super::{entero, verdadero, Mundo};
 
@@ -54,8 +55,8 @@ impl<'a> PrQuieta<'a> {
 
 impl PrQuieta<'_> {
     fn proyecto<'v>(entry: &'v Value, datos: &'v Value) -> &'v str {
-        texto(entry, "project")
-            .or_else(|| texto(datos, "project"))
+        texto_lleno(entry, "project")
+            .or_else(|| texto_lleno(datos, "project"))
             .unwrap_or("")
     }
 
@@ -93,7 +94,7 @@ impl PrQuieta<'_> {
 
     fn decision_fria(&mut self, entry: &Value, datos: &Value) -> Option<VistaQuieta> {
         let pr = entero(datos, "pr")?;
-        let head = texto(datos, "pr_head")?.to_string();
+        let head = texto_lleno(datos, "pr_head")?.to_string();
         let proyecto = Self::proyecto(entry, datos).to_string();
         if !self.abiertas(&proyecto)?.contains(&pr) {
             return None;
@@ -129,13 +130,13 @@ impl Regla for PrQuieta<'_> {
         entry: &Value,
         datos: &mut Value,
     ) -> Result<bool, Falla> {
-        if !matches!(texto(datos, "status"), Some("delivered" | "verified")) {
+        if !matches!(texto_lleno(datos, "status"), Some("delivered" | "verified")) {
             return Ok(false);
         }
-        if texto(datos, "pr_head").is_none() || entero(datos, "pr").is_none() {
+        if texto_lleno(datos, "pr_head").is_none() || entero(datos, "pr").is_none() {
             return Ok(false);
         }
-        let id = texto(datos, "id").unwrap_or("").to_string();
+        let id = texto_lleno(datos, "id").unwrap_or("").to_string();
         if self.decision(entry, datos, &id).is_some() {
             return Ok(true);
         }
@@ -148,9 +149,9 @@ impl Regla for PrQuieta<'_> {
         entry: &Value,
         datos: &mut Value,
     ) -> Result<(), Falla> {
-        let id = texto(datos, "id").unwrap_or("").to_string();
+        let id = texto_lleno(datos, "id").unwrap_or("").to_string();
         let pr = entero(datos, "pr").unwrap_or(0);
-        let head = texto(datos, "pr_head").unwrap_or("").to_string();
+        let head = texto_lleno(datos, "pr_head").unwrap_or("").to_string();
         let Some(v) = self.decision(entry, datos, &id) else {
             if datos.get(crate::pr_quieta::MARCA_QUIETA).is_some() {
                 *datos = ctx.proyectar(datos, json!({}), &[crate::pr_quieta::MARCA_QUIETA]);
@@ -251,16 +252,17 @@ impl PrQuieta<'_> {
         let mut por_proyecto: BTreeMap<String, Vec<&(String, Value)>> = BTreeMap::new();
         for recibo in recibos {
             let datos = &recibo.1;
-            if texto(datos, "status") != Some("closed") {
+            if texto_lleno(datos, "status") != Some("closed") {
                 continue;
             }
-            let (Some(pr), Some(head)) = (entero(datos, "pr"), texto(datos, "pr_head")) else {
+            let (Some(pr), Some(head)) = (entero(datos, "pr"), texto_lleno(datos, "pr_head"))
+            else {
                 continue;
             };
             if pr == 0 || head.is_empty() {
                 continue;
             }
-            let proyecto = texto(datos, "project").unwrap_or("");
+            let proyecto = texto_lleno(datos, "project").unwrap_or("");
             if proyecto.is_empty() {
                 continue;
             }
@@ -276,15 +278,15 @@ impl PrQuieta<'_> {
             };
             for (id, datos) in grupo {
                 let pr = entero(datos, "pr").unwrap_or(0);
-                let head = texto(datos, "pr_head").unwrap_or("");
+                let head = texto_lleno(datos, "pr_head").unwrap_or("");
                 if !abiertas.contains(&pr) {
                     continue;
                 }
                 if mundo.borrow().diff_vacio(proyecto, head) != Some(true) {
                     continue;
                 }
-                let ticket = texto(datos, "ticket").unwrap_or(id).to_string();
-                let pm = texto(datos, "pm").unwrap_or(po).to_string();
+                let ticket = texto_lleno(datos, "ticket").unwrap_or(id).to_string();
+                let pm = texto_lleno(datos, "pm").unwrap_or(po).to_string();
                 match mundo.borrow_mut().cerrar_pr(
                     proyecto,
                     pr,

@@ -5,7 +5,6 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::cuota::registros;
 use crate::vida::{estado, vida, Estado, Observado};
 use crate::vida_lecturas::{procesados, Lecturas};
 
@@ -13,7 +12,7 @@ use crate::vida_lecturas::{procesados, Lecturas};
 /// not logged yet. `corriendo` is the harness answer for one entry
 /// (`None` when it cannot observe: fail-closed, it counts).
 pub fn vivos_en(root: &Path, corriendo: &dyn Fn(&Value) -> Option<bool>) -> Vec<Value> {
-    let log = registros(root);
+    let log = relay_log::launches_at(root);
     let mut vivos = con_vida(root, &log, corriendo, true);
     let ids: Vec<&str> = log
         .iter()

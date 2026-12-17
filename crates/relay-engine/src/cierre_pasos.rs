@@ -6,7 +6,6 @@
 
 use crate::delivery::dirty;
 use crate::lanzamiento::ubicacion;
-use crate::proyeccion::recibos::leer_registro;
 use crate::recursos::{terminate_inside, ProcessTable, SystemProcesses};
 use relay_core::json::texto;
 use relay_git::arbol::Git;
@@ -183,7 +182,7 @@ fn proyectos(root: &Path) -> Vec<String> {
             vistos.push(proyecto.to_string());
         }
     };
-    for v in leer_registro(root) {
+    for v in relay_log::launches_at(root) {
         agrega(&mut vistos, texto(&v, "project"));
     }
     for (_, _, datos) in relay_log::receipts_with_path_at(root) {
@@ -194,7 +193,7 @@ fn proyectos(root: &Path) -> Vec<String> {
     }
     // FUENTE-UNICA-S8: line records live in eventos.db (frozen legacy
     // `.lineas/*.json` records still answer through the same reader).
-    for v in relay_log::lineas_todas(relay_log::lineas::connection_for(root).as_ref(), root) {
+    for v in relay_log::lineas_todas(relay_log::connection_for(root).as_ref(), root) {
         agrega(&mut vistos, texto(&v, "project"));
     }
     vistos

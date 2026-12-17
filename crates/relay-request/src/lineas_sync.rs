@@ -38,11 +38,10 @@ pub fn metadata(directory: &Path) -> Result<Option<Value>, String> {
     Ok(Some(datos))
 }
 
-fn correr(dir: &Path, args: &[&str]) -> Result<String, String> {
-    GitCli
-        .correr(dir, args)
-        .map(|s| s.trim().to_string())
-        .map_err(|e| e.to_string())
+/// Git in `dir`, stdout trimmed and the error as text: the one runner of
+/// the line commands.
+pub(crate) fn correr(dir: &Path, args: &[&str]) -> Result<String, String> {
+    GitCli.correr(dir, args).map_err(|e| e.to_string())
 }
 
 /// `_on_line`: the line's worktree is the cycle's, on its branch, with no

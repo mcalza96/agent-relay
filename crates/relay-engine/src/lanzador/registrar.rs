@@ -79,7 +79,7 @@ pub fn registrar(
     // rows of this same id, silently binding an already-live session id to a
     // second request.
     if !sid.is_empty() {
-        for otro in super::cuota::registros(root) {
+        for otro in relay_log::launches_at(root) {
             let (oid, osesion) = (
                 otro.get("id").and_then(Value::as_str).unwrap_or(""),
                 otro.get("session").and_then(Value::as_str).unwrap_or(""),
@@ -96,7 +96,7 @@ pub fn registrar(
             }
         }
     }
-    let previa = super::cuota::registros(root)
+    let previa = relay_log::launches_at(root)
         .into_iter()
         .find(|e| e.get("id").and_then(Value::as_str) == Some(id));
     match previa

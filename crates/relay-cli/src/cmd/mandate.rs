@@ -16,7 +16,7 @@
 
 use crate::args::tomar;
 use relay_core::entorno::Sistema;
-use relay_engine::proyeccion::status::{ticket_rows, STATE_CELL};
+use relay_core::status_table::{ticket_rows, STATE_CELL};
 use relay_log::mandato::{self, Alcance, Mandato};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};

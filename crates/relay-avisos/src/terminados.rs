@@ -45,13 +45,10 @@ fn texto(v: &serde_json::Value, k: &str) -> Option<String> {
 /// ([`relay_log::lanzamientos_todos`], FUENTE-UNICA-S6).
 #[must_use]
 pub fn leer_registro(raiz: &Path) -> Vec<Lanzamiento> {
-    relay_log::lanzamientos_todos(
-        relay_log::connect_if_present(&relay_log::ruta_db(raiz)).as_ref(),
-        raiz,
-    )
-    .iter()
-    .filter_map(de_fila)
-    .collect()
+    relay_log::launches_at(raiz)
+        .iter()
+        .filter_map(de_fila)
+        .collect()
 }
 
 fn de_fila(v: &serde_json::Value) -> Option<Lanzamiento> {

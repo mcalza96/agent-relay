@@ -10,8 +10,9 @@
 
 use crate::args::flag;
 use relay_core::json::texto;
+use relay_core::status_table::board_rows;
 use relay_engine::lanzamiento::entrada;
-use relay_engine::proyeccion::status::{estado_escrito, filas_status};
+use relay_engine::proyeccion::status::estado_escrito;
 use relay_engine::sesion_dev::{bloqueo_revert, exigir_idle, harness_propio};
 use relay_gate::borrados::{revisar, Salida};
 use relay_git::arbol::{Git, GitCli};
@@ -30,7 +31,7 @@ fn corrige_devuelto(entry: &Value) -> bool {
     if gestion.is_empty() || ticket.is_empty() {
         return false;
     }
-    let estados: Vec<Option<String>> = filas_status(Path::new(gestion))
+    let estados: Vec<Option<String>> = board_rows(Path::new(gestion))
         .into_iter()
         .filter(|(t, _, _)| t == ticket)
         .map(|(_, _, celdas)| celdas.get(3).and_then(|c| estado_escrito(c)))

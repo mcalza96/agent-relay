@@ -14,15 +14,12 @@ use super::uno::Tick;
 use super::vivos::{corriendo_opencode, vivos_en};
 use crate::consumidor::ahora_iso;
 use crate::vida_lecturas::procesados;
+use relay_core::json::texto as campo;
 use relay_git::arbol::Git;
 use relay_harness::sesion::Opencode;
 use relay_request::recibo_escritor::{actualizar, Cambio};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-
-fn s<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
 
 /// The real world of one launcher tick.
 pub struct TickReal<'a, G: Git> {
@@ -89,8 +86,8 @@ impl<G: Git> TickReal<'_, G> {
             clase,
             remitente: "lanzador",
             texto,
-            ticket: Some(s(entry, "ticket")).filter(|t| !t.is_empty()),
-            pm: Some(s(entry, "pm")).filter(|p| !p.is_empty()),
+            ticket: Some(campo(entry, "ticket")).filter(|t| !t.is_empty()),
+            pm: Some(campo(entry, "pm")).filter(|p| !p.is_empty()),
             ..relay_avisos::envio::Envio::default()
         };
         let entorno = crate::avisos_real::EntornoReal {
@@ -103,18 +100,19 @@ impl<G: Git> TickReal<'_, G> {
 
 impl<G: Git> Reconcilio for TickReal<'_, G> {
     fn respaldo(&mut self, entry: &Value) -> (Option<String>, bool) {
-        match (s(entry, "harness"), &self.opencode) {
-            ("" | "opencode", Some(o)) => {
-                (o.sesion_por_titulo(s(entry, "title")).ok().flatten(), true)
-            }
+        match (campo(entry, "harness"), &self.opencode) {
+            ("" | "opencode", Some(o)) => (
+                o.sesion_por_titulo(campo(entry, "title")).ok().flatten(),
+                true,
+            ),
             _ => (None, false),
         }
     }
     fn registrar(&mut self, entry: &Value, sid: &str) -> Result<(), String> {
-        let harness = Some(s(entry, "harness"))
+        let harness = Some(campo(entry, "harness"))
             .filter(|h| !h.is_empty())
             .map_or_else(
-                || super::elegir::default_dev_harness(Path::new(s(entry, "project"))),
+                || super::elegir::default_dev_harness(Path::new(campo(entry, "project"))),
                 str::to_string,
             );
         super::registrar::registrar(self.root, entry, sid, &harness, &ahora_iso())
@@ -369,7 +367,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
             m.insert("_path".into(), json!(c.ruta.to_string_lossy()));
         }
         let harness = self.harness(&c);
-        let project = PathBuf::from(s(&entry, "project"));
+        let project = PathBuf::from(campo(&entry, "project"));
         let config = crate::avisos_real::config_de(&project);
         // A request that names its own harness does not inherit the dev
         // role's model: that model belongs to the default harness.
@@ -378,7 +376,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
             .filter(|h| !h.is_empty())
             .map_or_else(|| config.modelo_dev(), |_| None);
         let modelo = modelo_dev(
-            Some(s(&entry, "modelo")),
+            Some(campo(&entry, "modelo")),
             del_rol.as_deref(),
             config.modelo_claude.as_deref(),
             &harness,

@@ -113,7 +113,7 @@ fn unica(r: &mut Registro<'_>, entry: &Value) -> Result<(), String> {
         .into_iter()
         .map(|(id, _, d)| (id, d))
         .collect();
-    let entradas: BTreeMap<String, Value> = crate::proyeccion::recibos::leer_registro(r.root)
+    let entradas: BTreeMap<String, Value> = relay_log::launches_at(r.root)
         .into_iter()
         .map(|e| (texto(&e, "id").to_string(), e))
         .collect();

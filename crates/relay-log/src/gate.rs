@@ -76,19 +76,11 @@ pub fn registrar(base: &mut Connection, row: &Value) -> Result<i64, Error> {
     Ok(id)
 }
 
-/// Opens the event database of `root` (a gestion or an inbox root) only
-/// when the file already exists; readers never create it.
-#[must_use]
-pub fn connection_for(root: &Path) -> Option<Connection> {
-    let inbox = relay_core::inbox::resolve_inbox(root);
-    crate::connect_if_present(&crate::ruta_db(&inbox))
-}
-
 /// Every gate row recorded under `root`, oldest first; an absent database
 /// reads as an empty book (the missing-file behavior of the old book).
 #[must_use]
 pub fn rows_for(root: &Path) -> Vec<Value> {
-    let Some(base) = connection_for(root) else {
+    let Some(base) = crate::connection_for(root) else {
         return Vec::new();
     };
     crate::consultas::gate_rows(&base).unwrap_or_default()
@@ -100,7 +92,7 @@ pub fn rows_for(root: &Path) -> Vec<Value> {
 /// database reads as an empty book.
 #[must_use]
 pub fn rows_resumen_for(root: &Path) -> Vec<Value> {
-    let Some(base) = connection_for(root) else {
+    let Some(base) = crate::connection_for(root) else {
         return Vec::new();
     };
     crate::consultas::gate_rows_resumen(&base, None, None).unwrap_or_default()
@@ -112,7 +104,7 @@ pub fn rows_resumen_for(root: &Path) -> Vec<Value> {
 /// reads as an empty book.
 #[must_use]
 pub fn rows_resumen_tras(root: &Path, desde: &str, tras: i64) -> Vec<(i64, Value)> {
-    let Some(base) = connection_for(root) else {
+    let Some(base) = crate::connection_for(root) else {
         return Vec::new();
     };
     crate::consultas::gate_rows_resumen_tras(&base, desde, tras).unwrap_or_default()
@@ -122,7 +114,7 @@ pub fn rows_resumen_tras(root: &Path, desde: &str, tras: i64) -> Vec<(i64, Value
 /// reads as an empty book. `modo` is decided by the generated column.
 #[must_use]
 pub fn rows_for_modo(root: &Path, modo: &str) -> Vec<Value> {
-    let Some(base) = connection_for(root) else {
+    let Some(base) = crate::connection_for(root) else {
         return Vec::new();
     };
     crate::consultas::gate_rows_modo(&base, modo).unwrap_or_default()

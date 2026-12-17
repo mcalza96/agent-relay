@@ -23,17 +23,14 @@ pub struct Tabla {
     pub actualizado: Option<usize>,
 }
 
-/// Split a row on unescaped pipes, like `archive.cells`.
-pub fn celdas(linea: &str) -> Option<Vec<String>> {
-    crate::filas::celdas(linea)
-}
-
 /// Find the header of a STATUS text: the `|…|` row naming State/Estado
 /// directly above the `|---` separator.
 pub fn tabla_de(texto: &str) -> Option<Tabla> {
     let lineas: Vec<&str> = texto.lines().collect();
     for (i, linea) in lineas.iter().enumerate() {
-        let Some(cs) = celdas(linea) else { continue };
+        let Some(cs) = crate::filas::celdas(linea) else {
+            continue;
+        };
         let nombra_estado = cs.iter().any(|c| c == "State" || c == "Estado");
         if !nombra_estado {
             continue;
@@ -77,7 +74,9 @@ pub fn filas_movibles(texto: &str) -> (Vec<usize>, Vec<String>) {
         if !linea.trim().starts_with('|') {
             continue;
         }
-        let Some(cs) = celdas(linea) else { continue };
+        let Some(cs) = crate::filas::celdas(linea) else {
+            continue;
+        };
         if cs.len() != tabla.columnas {
             avisos.push(format!(
                 "{} fila mal formada len {} != {}: {}",

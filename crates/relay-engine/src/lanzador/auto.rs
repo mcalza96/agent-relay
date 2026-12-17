@@ -3,7 +3,7 @@
 //! (`motivo` None), up to `lanzar_auto_por_tick` per pass, with the ticket's
 //! own prompt, its `## Prompt dev` or the canonical one.
 
-use super::cuota::{pausa, registros};
+use super::cuota::pausa;
 use super::encolar::{encolar, estado_de, Pedido, Puerto};
 use super::reserva::escribir;
 use super::tick::qdir;
@@ -184,7 +184,7 @@ fn avisar_cumplidas(root: &Path, relay: Option<&Path>, fila: &Value) {
 /// The `lanzables()` rows with liveness resolved here (`_base`).
 fn filas(root: &Path, project: &Path, p: &dyn Puerto) -> Vec<Value> {
     let gestion = root.parent().unwrap_or(root);
-    let log = registros(root);
+    let log = relay_log::launches_at(root);
     let ids: Vec<String> = log
         .iter()
         .filter_map(|e| e.get("id").and_then(Value::as_str).map(str::to_string))

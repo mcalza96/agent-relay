@@ -36,7 +36,7 @@ pub fn ruta(root: &Path, nombre: &str) -> Result<PathBuf, String> {
 /// before the cut still answers when the table has no such line.
 pub fn leer(root: &Path, nombre: &str) -> Result<Value, String> {
     ruta(root, nombre)?;
-    let todas = relay_log::lineas_todas(relay_log::lineas::connection_for(root).as_ref(), root);
+    let todas = relay_log::lineas_todas(relay_log::connection_for(root).as_ref(), root);
     todas
         .into_iter()
         .find(|v| v.get("linea").and_then(Value::as_str) == Some(nombre))
@@ -115,7 +115,7 @@ pub fn registro_vivo<G: GitLinea + ?Sized>(root: &Path, nombre: &str, git: &G) -
 /// `messaging.mailbox._lineas_abiertas`: active line records (sorted by
 /// name; unreadable or branchless records are skipped).
 pub fn abiertas<G: GitLinea + ?Sized>(root: &Path, git: &G) -> Vec<Value> {
-    relay_log::lineas_todas(relay_log::lineas::connection_for(root).as_ref(), root)
+    relay_log::lineas_todas(relay_log::connection_for(root).as_ref(), root)
         .into_iter()
         .filter(|v| {
             v.is_object()

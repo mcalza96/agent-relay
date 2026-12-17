@@ -16,7 +16,7 @@ pub fn reusar(root: &Path, entry: &Value) -> Option<Value> {
     if !debe_reusar(retry, linea) {
         return None;
     }
-    let por_id: BTreeMap<String, String> = super::cuota::registros(root)
+    let por_id: BTreeMap<String, String> = relay_log::launches_at(root)
         .iter()
         .filter_map(|e| {
             Some((

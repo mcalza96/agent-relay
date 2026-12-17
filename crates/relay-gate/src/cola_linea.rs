@@ -4,6 +4,7 @@
 //! book (the gate events) by `gate_id`, else by sha with start ≥ enqueue.
 
 use crate::cola::{orden_clase, orden_tipo, Entrada, VIVOS};
+use relay_core::json::texto;
 use relay_core::reloj::{minutos_despiertos, FuenteReposo};
 use serde_json::Value;
 
@@ -15,10 +16,6 @@ pub fn una_linea(texto: &str, ancho: usize) -> String {
         return plano;
     }
     plano.chars().take(ancho - 1).collect::<String>() + "…"
-}
-
-fn s<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
 fn resto<'a>(p: &'a Entrada, k: &str) -> &'a str {
@@ -33,7 +30,7 @@ fn num(v: Option<&Value>) -> Option<f64> {
 fn candidatas<'a>(libro: &'a [Value], p: &Entrada) -> Vec<&'a Value> {
     let por_id: Vec<&Value> = libro
         .iter()
-        .filter(|f| !p.id.is_empty() && s(f, "gate_id") == p.id)
+        .filter(|f| !p.id.is_empty() && texto(f, "gate_id") == p.id)
         .collect();
     if por_id.is_empty() {
         let sha = p.sha.clone().unwrap_or_default().to_lowercase();
@@ -41,14 +38,14 @@ fn candidatas<'a>(libro: &'a [Value], p: &Entrada) -> Vec<&'a Value> {
         libro
             .iter()
             .filter(|f| {
-                let de = if s(f, "sha_dev").is_empty() {
-                    s(f, "sha")
+                let de = if texto(f, "sha_dev").is_empty() {
+                    texto(f, "sha")
                 } else {
-                    s(f, "sha_dev")
+                    texto(f, "sha_dev")
                 };
                 !sha.is_empty()
                     && de.to_lowercase() == sha
-                    && (encolado.is_empty() || s(f, "inicio") >= encolado)
+                    && (encolado.is_empty() || texto(f, "inicio") >= encolado)
             })
             .collect()
     } else {
@@ -61,7 +58,7 @@ fn candidatas<'a>(libro: &'a [Value], p: &Entrada) -> Vec<&'a Value> {
 pub fn fila_resultado<'a>(libro: &'a [Value], p: &Entrada) -> Option<&'a Value> {
     candidatas(libro, p)
         .into_iter()
-        .max_by(|a, b| s(a, "inicio").cmp(s(b, "inicio")))
+        .max_by(|a, b| texto(a, "inicio").cmp(texto(b, "inicio")))
 }
 
 /// Harvest: the latest registered *verdict* row of the book for the request's
@@ -73,7 +70,7 @@ pub fn cosecha_veredicto(libro: &[Value], p: &Entrada) -> Option<(String, String
         .into_iter()
         .filter_map(|f| {
             crate::book::veredicto_cosechable(f)
-                .map(|veredicto| (s(f, "inicio").to_string(), veredicto))
+                .map(|veredicto| (texto(f, "inicio").to_string(), veredicto))
         })
         .max_by(|a, b| a.0.cmp(&b.0))
         .map(|(_, veredicto)| veredicto)
@@ -257,15 +254,15 @@ pub fn linea_estado(p: &Entrada, c: &Contexto) -> String {
                 esp.unwrap_or(0.0)
             ));
         }
-        let de = primero(&primero(s(f, "sha_dev"), s(f, "sha")), &sha);
+        let de = primero(&primero(texto(f, "sha_dev"), texto(f, "sha")), &sha);
         if !de.is_empty() {
             partes.push(de.chars().take(12).collect());
         }
-        if !s(f, "log").is_empty() {
-            partes.push(format!("log {}", s(f, "log")));
+        if !texto(f, "log").is_empty() {
+            partes.push(format!("log {}", texto(f, "log")));
         }
         primero(
-            &primero(s(f, "motivo"), s(f, "detalle")),
+            &primero(texto(f, "motivo"), texto(f, "detalle")),
             &primero(resto(p, "detalle"), resto(p, "motivo")),
         )
     } else {

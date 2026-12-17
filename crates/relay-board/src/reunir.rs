@@ -58,16 +58,6 @@ pub struct Tablero {
     pub vivos: BTreeSet<String>,
 }
 
-/// Launch records ([`relay_log::lanzamientos_todos`], FUENTE-UNICA-S6):
-/// the table row overlaid on the frozen log line per id, so a writer-created
-/// base missing the legacy rows still sees the file's launch fields.
-pub fn leer_lanzamientos(inbox: &Path) -> Vec<serde_json::Value> {
-    relay_log::lanzamientos_todos(
-        relay_log::connect_if_present(&relay_log::ruta_db(inbox)).as_ref(),
-        inbox,
-    )
-}
-
 /// Ticket of a receipt: `datos.ticket`, or the id prefix before `--`.
 pub fn ticket_de_datos(id: &str, datos: &serde_json::Value) -> Option<String> {
     if let Some(t) = datos.get("ticket").and_then(|v| v.as_str()) {

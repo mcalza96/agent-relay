@@ -7,6 +7,13 @@ pub fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
+/// The field when it is a string (empty included); `None` when missing
+/// or not a string.
+#[must_use]
+pub fn texto_opt<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
+    v.get(k).and_then(Value::as_str)
+}
+
 /// The field when it is a non-empty string; `None` when missing, not a
 /// string or empty.
 #[must_use]

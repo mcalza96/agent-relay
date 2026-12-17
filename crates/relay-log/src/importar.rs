@@ -27,6 +27,7 @@ use serde_json::Value;
 
 use crate::importar_chain::{cadena, campos, proyectar};
 use crate::{proyeccion, Error};
+use relay_core::json::texto_opt;
 
 pub(crate) const EPOCA: &str = "1970-01-01T00:00:00Z";
 const SUFIJOS: [&str; 5] = [
@@ -147,12 +148,8 @@ pub(crate) fn fallo(origen: &str, motivo: impl Display) -> Error {
     }
 }
 
-pub(crate) fn texto<'a>(datos: &'a Value, clave: &str) -> Option<&'a str> {
-    datos.get(clave).and_then(Value::as_str)
-}
-
 pub(crate) fn texto_o<'a>(datos: &'a Value, clave: &str, por_defecto: &'a str) -> &'a str {
-    texto(datos, clave).unwrap_or(por_defecto)
+    texto_opt(datos, clave).unwrap_or(por_defecto)
 }
 
 pub(crate) fn nuevo<T, E: Display>(
@@ -166,7 +163,7 @@ pub(crate) fn nuevo<T, E: Display>(
 pub(crate) fn sha_de(datos: &Value, claves: &[&str]) -> Option<Sha> {
     claves
         .iter()
-        .filter_map(|clave| texto(datos, clave))
+        .filter_map(|clave| texto_opt(datos, clave))
         .find_map(|valor| Sha::nuevo(valor.to_string()).ok())
 }
 
@@ -257,10 +254,10 @@ pub(crate) fn firma_valida(fila: &Value) -> bool {
 /// reported, never guessed.
 fn add_sesiones(plan: &mut Plan, registro: &[Linea]) -> Result<(), Error> {
     for linea in registro {
-        let sesion = texto(&linea.fila, "sesion")
+        let sesion = texto_opt(&linea.fila, "sesion")
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        let rol = texto(&linea.fila, "rol")
+        let rol = texto_opt(&linea.fila, "rol")
             .map(str::trim)
             .filter(|r| !r.is_empty());
         let (Some(sesion), Some(rol)) = (sesion, rol) else {
@@ -273,9 +270,9 @@ fn add_sesiones(plan: &mut Plan, registro: &[Linea]) -> Result<(), Error> {
         plan.sesiones.push(SesionImportada {
             sesion: sesion.to_string(),
             rol: rol.to_lowercase(),
-            hash: texto(&linea.fila, "hash").map(str::to_string),
-            buzon: texto(&linea.fila, "buzon").map(str::to_string),
-            harness: texto(&linea.fila, "harness").map(str::to_string),
+            hash: texto_opt(&linea.fila, "hash").map(str::to_string),
+            buzon: texto_opt(&linea.fila, "buzon").map(str::to_string),
+            harness: texto_opt(&linea.fila, "harness").map(str::to_string),
         });
         plan.informe.lineas += 1;
     }
@@ -310,7 +307,7 @@ fn add_firmas(
             });
             continue;
         };
-        let Some(sha) = texto(&linea.fila, "sha").and_then(|s| Sha::nuevo(s.to_string()).ok())
+        let Some(sha) = texto_opt(&linea.fila, "sha").and_then(|s| Sha::nuevo(s.to_string()).ok())
         else {
             plan.informe.sin_mapear.push(SinMapear {
                 origen: linea.origen.clone(),
@@ -323,9 +320,9 @@ fn add_firmas(
             head: sha,
             actor: actor_de(&linea.fila)?,
             en: instante_de(&linea.fila)?,
-            harness: texto(&linea.fila, "harness").map(str::to_string),
-            sesion: texto(&linea.fila, "sesion").map(str::to_string),
-            nota: texto(&linea.fila, "nota").map(str::to_string),
+            harness: texto_opt(&linea.fila, "harness").map(str::to_string),
+            sesion: texto_opt(&linea.fila, "sesion").map(str::to_string),
+            nota: texto_opt(&linea.fila, "nota").map(str::to_string),
         };
         plan.lineas.push(Importada {
             origen: linea.origen.clone(),
@@ -350,7 +347,7 @@ fn estado_legacy<'a>(datos: &'a Value, firmas: &[Linea], en_log: bool, sufijo: &
             "encolado"
         };
     }
-    let sit = texto(datos, "status").unwrap_or("");
+    let sit = texto_opt(datos, "status").unwrap_or("");
     match sit {
         "encolado" | "bloqueado" | "lanzado" | "en_gate" | "sin_entrega" => sit,
         "closed" => "cerrado",
@@ -403,7 +400,7 @@ fn destino(estado_py: &str, sufijo: &str, datos: &Value, origen: &str) -> Result
 
 /// Cadena que lleva del génesis al destino; la tabla pura la valida.
 pub(crate) fn pedido_de(datos: &Value, nombre: &str) -> Result<PedidoId, Error> {
-    let crudo = texto(datos, "id").ok_or_else(|| fallo(nombre, "sin id"))?;
+    let crudo = texto_opt(datos, "id").ok_or_else(|| fallo(nombre, "sin id"))?;
     nuevo(nombre, crudo, PedidoId::nuevo)
 }
 
@@ -414,7 +411,7 @@ fn ids_en_log(ruta: &Path) -> BTreeSet<String> {
     contenido
         .lines()
         .filter_map(|linea| serde_json::from_str::<Value>(linea).ok())
-        .filter_map(|fila| texto(&fila, "id").map(str::to_string))
+        .filter_map(|fila| texto_opt(&fila, "id").map(str::to_string))
         .collect()
 }
 
