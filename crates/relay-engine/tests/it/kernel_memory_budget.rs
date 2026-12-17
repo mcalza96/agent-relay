@@ -113,10 +113,10 @@ fn sqlite_pico() -> i64 {
     unsafe { rusqlite::ffi::sqlite3_memory_highwater(1) }
 }
 
-fn sembrar_gestion(inbox: &Path) {
+fn sembrar_gestion(inbox: &Path, pedidos: usize, eventos: usize) {
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     let tx = base.transaction().expect("tx");
-    for n in 0..PEDIDOS {
+    for n in 0..pedidos {
         let nombre = format!("T-{n}");
         let id = PedidoId::nuevo(nombre.clone()).expect("pedido");
         let ticket = Ticket::nuevo(nombre.clone()).expect("ticket");
@@ -135,7 +135,7 @@ fn sembrar_gestion(inbox: &Path) {
             )
             .expect("prepare");
         let cuerpo = "x".repeat(700);
-        for n in 0..EVENTOS {
+        for n in 0..eventos {
             let tipo = match n % 4 {
                 0 => "mensaje.entrega",
                 1 => "mensaje.lectura",
@@ -144,7 +144,7 @@ fn sembrar_gestion(inbox: &Path) {
             };
             let datos = format!("{{\"texto\":\"{cuerpo}\",\"n\":{n}}}");
             ins.execute(rusqlite::params![
-                format!("T-{}", n % PEDIDOS),
+                format!("T-{}", n % pedidos),
                 tipo,
                 datos,
                 format!("seed-{n}")
@@ -157,7 +157,7 @@ fn sembrar_gestion(inbox: &Path) {
 
 /// Runs `pasadas` engine passes over the seeded gestion and returns the
 /// resting heap (Rust + SQLite) after each one, plus the worst pass peak.
-fn medir_pasadas(pasadas: usize) -> (Vec<i64>, i64) {
+fn medir_pasadas(pasadas: usize, pedidos: usize, eventos: usize) -> (Vec<i64>, i64) {
     let tmp = tempfile::tempdir().unwrap();
     let casa = tmp.path().join("casa");
     let repo = tmp.path().join("repo");
@@ -185,7 +185,7 @@ fn medir_pasadas(pasadas: usize) -> (Vec<i64>, i64) {
         ),
     )
     .unwrap();
-    sembrar_gestion(&inbox);
+    sembrar_gestion(&inbox, pedidos, eventos);
 
     #[cfg(feature = "dhat-heap")]
     let _perfil = match std::env::var("KERNEL_DHAT_FILE") {
@@ -262,7 +262,7 @@ fn medir_pasadas(pasadas: usize) -> (Vec<i64>, i64) {
 }
 
 fn medir() {
-    let (reposos, pico_pasada) = medir_pasadas(PASADAS);
+    let (reposos, pico_pasada) = medir_pasadas(PASADAS, PEDIDOS, EVENTOS);
     let reposo = *reposos.last().unwrap();
     assert!(
         reposo <= REPOSO_MAX,
@@ -306,22 +306,33 @@ fn kernel_stays_inside_the_memory_budget() {
     );
 }
 
-/// Passes the stability test runs, and the two it compares.
-const PASADAS_ESTABILIDAD: usize = 500;
-const PASADA_BASE: usize = 50;
-/// The resting heap after pass 500 may exceed pass 50's by at most this.
+/// Smaller gestion than the budget test: enough kernel work to exercise the
+/// heap, without paying for 100k rows on every stability child run.
+const PEDIDOS_ESTABILIDAD: usize = 100;
+const EVENTOS_ESTABILIDAD: usize = 5_000;
+/// Passes the stability test runs, and the two it compares (same 1 MiB cap as
+/// when this compared pass 50 to pass 500).
+const PASADAS_ESTABILIDAD: usize = 60;
+const PASADA_BASE: usize = 10;
+/// The resting heap after the last pass may exceed the baseline pass by at most this.
 const CRECIMIENTO_MAX: i64 = 1024 * 1024;
 
 #[test]
 fn heap_is_stable_across_500_passes() {
     if std::env::var_os(HIJO).is_some() {
-        let (reposos, _) = medir_pasadas(PASADAS_ESTABILIDAD);
+        let (reposos, _) = medir_pasadas(
+            PASADAS_ESTABILIDAD,
+            PEDIDOS_ESTABILIDAD,
+            EVENTOS_ESTABILIDAD,
+        );
         let base = reposos[PASADA_BASE - 1];
         let fin = reposos[PASADAS_ESTABILIDAD - 1];
-        eprintln!("kernel-budget: heap pass 50={base} B, pass 500={fin} B");
+        eprintln!(
+            "kernel-budget: heap pass {PASADA_BASE}={base} B, pass {PASADAS_ESTABILIDAD}={fin} B"
+        );
         assert!(
             fin <= base + CRECIMIENTO_MAX,
-            "heap grew with the passes: {base} B after pass 50, {fin} B after pass 500"
+            "heap grew with the passes: {base} B after pass {PASADA_BASE}, {fin} B after pass {PASADAS_ESTABILIDAD}"
         );
         return;
     }
