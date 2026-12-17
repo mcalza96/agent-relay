@@ -572,12 +572,18 @@ fn migracion_ajena(ruta: &Path, version: i64) -> Error {
     }
 }
 
+/// Free pages (4 KiB each, so 4 MiB) a connect tolerates before it
+/// reclaims them with `incremental_vacuum`.
+const LIBRES_MINIMAS: i64 = 1024;
+
 /// EVENTOS-RETENCION: turns on `auto_vacuum=INCREMENTAL` once on a database
 /// created without it (the mode only takes effect after a `VACUUM`). Best
 /// effort: a busy database keeps its mode and the next connect retries.
 /// Then returns the pages a trim left on the freelist (EVENTOS-SIN-COPIAS):
 /// `incremental_vacuum` needs no exclusive lock, unlike the full `VACUUM`
-/// that used to fail on the live base.
+/// that used to fail on the live base. Only past [`LIBRES_MINIMAS`]: the
+/// reclaim takes the write lock, and every connect of the installed relay
+/// runs here, so a few stray free pages never turn an open into a write.
 fn activar_vacio_incremental(base: &Connection) {
     let modo: i64 = base
         .query_row("PRAGMA auto_vacuum", [], |f| f.get(0))
@@ -588,7 +594,7 @@ fn activar_vacio_incremental(base: &Connection) {
     let libres: i64 = base
         .query_row("PRAGMA freelist_count", [], |f| f.get(0))
         .unwrap_or(0);
-    if libres > 0 {
+    if libres > LIBRES_MINIMAS {
         let _ = crate::reducir::vaciar_libre(base);
     }
 }
