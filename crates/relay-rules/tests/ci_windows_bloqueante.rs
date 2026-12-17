@@ -36,16 +36,18 @@ fn job<'a>(texto: &'a str, nombre: &str) -> Vec<&'a str> {
 }
 
 #[test]
-fn windows_runs_the_same_full_suite_as_macos() {
+fn windows_runs_the_full_suite_and_macos_is_left_to_the_local_gate() {
     let texto = ci();
     let suite = job(&texto, "suite");
     assert!(
         suite.iter().any(|l| l.contains("windows-latest")),
         "Windows en la matriz de `suite`: {suite:?}"
     );
+    // macOS runs the full suite in the local gate before every merge; a
+    // hosted macOS job would only repeat it.
     assert!(
-        suite.iter().any(|l| l.contains("macos-latest")),
-        "macOS sigue en la matriz: {suite:?}"
+        !suite.iter().any(|l| l.contains("macos-latest")),
+        "macOS no se repite en CI: lo cubre el gate local: {suite:?}"
     );
     assert!(
         suite

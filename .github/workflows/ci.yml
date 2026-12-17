@@ -14,8 +14,10 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # WIN-CI-BLOQUEANTE: Windows is a full suite check, mandatory like macOS
-  # (no `continue-on-error`). One job per OS keeps both check names stable.
+  # WIN-CI-BLOQUEANTE: Windows is a full suite check, mandatory (no
+  # `continue-on-error`). macOS is not here: the local gate runs the full
+  # suite on macOS over the exact tree before every merge, so a hosted macOS
+  # run only repeated it (and queued 15-25 min for a runner).
   suite:
     name: suite (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -23,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [windows-latest]
     steps:
       - uses: actions/checkout@v4
       # CI-COMO-GATE: the suite runs exactly what the local gate runs (one
