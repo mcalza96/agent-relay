@@ -70,6 +70,23 @@ pub fn arrancar(
     sesion: &dyn Fn(&str) -> Option<String>,
     limite: Duration,
 ) -> Result<(String, u32), SinSesion> {
+    arrancar_con(cmd, prompt, dir, salida, env, sesion, None, limite)
+}
+
+/// [`arrancar`] for a CLI whose session id is already known from its argv
+/// (`conocida`): it returns that id once the child is spawned instead of
+/// waiting for a stdout line. grok prints its JSON only when the turn ends.
+#[allow(clippy::too_many_arguments)]
+pub fn arrancar_con(
+    cmd: &[String],
+    prompt: &str,
+    dir: &Path,
+    salida: &Path,
+    env: &[(String, String)],
+    sesion: &dyn Fn(&str) -> Option<String>,
+    conocida: Option<&str>,
+    limite: Duration,
+) -> Result<(String, u32), SinSesion> {
     let falla = |salida: String| SinSesion {
         salida,
         codigo: None,
@@ -104,6 +121,9 @@ pub fn arrancar(
     let mut hijo = mando.spawn().map_err(|e| falla(e.to_string()))?;
     if let Err(nota) = relay_core::dev_limits::lower_child_priority(hijo.id()) {
         eprintln!("[aviso] dev keeps the launcher priority ({nota}); launching anyway");
+    }
+    if let Some(sid) = conocida.filter(|s| !s.is_empty()) {
+        return Ok((sid.to_string(), soltar(hijo)));
     }
     let mut lector = BufReader::new(std::fs::File::open(salida).map_err(|e| falla(e.to_string()))?);
     let mut leido = String::new();

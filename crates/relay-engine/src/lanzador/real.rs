@@ -10,7 +10,7 @@ use super::tick::qdir;
 use crate::consumidor::ahora_iso;
 use relay_core::json::texto;
 use relay_git::arbol::Git;
-use relay_harness::arrancar::{arrancar, LIMITE_CLI};
+use relay_harness::arrancar::{arrancar_con, LIMITE_CLI};
 use relay_harness::lanzar_opencode::{Arranque, Lanzar};
 use relay_harness::sesion::Opencode;
 use serde_json::{json, Value};
@@ -169,13 +169,15 @@ impl<G: Git> Mundo for Real<'_, G> {
         let entorno =
             super::entorno_dev::entorno_dev_para(self.harness, self.relay, dev_child_env(proyecto));
         let adapter = self.adapter;
-        match arrancar(
+        let conocida = adapter.sesion_del_comando(&cmd);
+        match arrancar_con(
             &cmd,
             prompt,
             Path::new(texto(entry, "directory")),
             &salida,
             &entorno,
             &|l| adapter.sesion_de_linea(l),
+            conocida.as_deref(),
             LIMITE_CLI,
         ) {
             Ok((sid, pid)) => {

@@ -457,6 +457,17 @@ impl Lanzar for CliHarness {
         }
     }
 
+    /// grok gets `--session-id <uuid>` at launch and prints its JSON only
+    /// when the turn ends, so the id comes from the argv.
+    fn sesion_del_comando(&self, cmd: &[String]) -> Option<String> {
+        if self.sabor != Sabor::Grok {
+            return None;
+        }
+        cmd.windows(2)
+            .find(|par| par[0] == "--session-id")
+            .map(|par| par[1].clone())
+    }
+
     /// codex and grok name their quota in the output (`usage limit`; grok:
     /// «You've hit your usage limit», GROK-ENSAYO); claude has no quota probe
     /// in the Python harness, so it never reports one.

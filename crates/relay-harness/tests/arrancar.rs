@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use relay_harness::arrancar::arrancar;
+use relay_harness::arrancar::{arrancar, arrancar_con};
 use relay_harness::lanzar_opencode::sesion_de_linea;
 
 fn sh(script: &str) -> Vec<String> {
@@ -31,6 +31,31 @@ fn the_launcher_returns_at_the_session_id_while_the_dev_keeps_running() {
     assert!(
         inicio.elapsed() < Duration::from_secs(2),
         "it does not wait for the dev"
+    );
+}
+
+#[test]
+fn a_session_known_from_the_argv_returns_at_spawn() {
+    // grok prints its JSON only when the turn ends: the id is in its argv.
+    let d = tempfile::tempdir().unwrap();
+    let out = d.path().join("dev.out");
+    let inicio = std::time::Instant::now();
+    let (sid, pid) = arrancar_con(
+        &sh("sleep 3; echo fin"),
+        "p",
+        d.path(),
+        &out,
+        &[],
+        &sesion_de_linea,
+        Some("0190-uuid"),
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    assert_eq!(sid, "0190-uuid");
+    assert!(pid > 0, "the watcher gets the CLI pid");
+    assert!(
+        inicio.elapsed() < Duration::from_secs(2),
+        "it does not wait for the turn to end"
     );
 }
 

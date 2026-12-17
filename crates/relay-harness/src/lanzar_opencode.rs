@@ -129,6 +129,11 @@ pub trait Lanzar {
     fn comando(&self, a: &Arranque) -> Result<Vec<String>, String>;
     /// The session id one stdout line carries, if any.
     fn sesion_de_linea(&self, linea: &str) -> Option<String>;
+    /// The session id the argv already fixes, if any (`--session-id`):
+    /// the launcher takes it at spawn instead of waiting for output.
+    fn sesion_del_comando(&self, _cmd: &[String]) -> Option<String> {
+        None
+    }
     /// Whether the harness offers `modelo`: `Some(false)` refuses the
     /// launch, `None` means the harness cannot answer and nothing blocks.
     fn ofrece_modelo(&self, _modelo: &str) -> Option<bool> {
