@@ -2,7 +2,9 @@
 
 #![allow(clippy::unwrap_used)]
 
-use relay_harness::despertar_grok::{cuota_agotada, ocupada_por_pid, GrokDespertarHarness};
+use relay_harness::despertar_grok::{
+    cuota_agotada, ocupada_por_pid, spawn_desacoplado, GrokDespertarHarness,
+};
 use relay_harness::Harness;
 use std::fs;
 
@@ -68,6 +70,50 @@ fn despertar_argv_carries_resume_model_and_buzon_env() {
     assert!(cmd.iter().any(|a| a == "sid-9"));
     assert!(cmd.iter().any(|a| a == "composer-2.5"));
     assert!(cmd.iter().any(|a| a == "bypassPermissions"));
+}
+
+/// Same contract as `proceso::responsable_propio` on the `arrancar` path:
+/// the detached child answers for itself to macOS privacy, and it still
+/// sees the launcher environment (`PATH` included). An empty slice would
+/// make `posix_spawnp` of the relative `sh` fail open, and the prompt
+/// would still name relay.
+#[test]
+#[cfg(target_os = "macos")]
+fn spawn_desacoplado_the_child_answers_for_itself() {
+    extern "C" {
+        fn responsibility_get_pid_responsible_for_pid(pid: i32) -> i32;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let log = tmp.path().join("wake.log");
+    let home = std::env::var("HOME").unwrap();
+    let pid = spawn_desacoplado(
+        &["sh".into(), "-c".into(), "echo \"$HOME\"; sleep 30".into()],
+        &log,
+        tmp.path(),
+    )
+    .unwrap();
+    let pid_i = i32::try_from(pid).unwrap();
+    // SAFETY: read-only libsystem query on a live pid.
+    let suyo = unsafe { responsibility_get_pid_responsible_for_pid(pid_i) };
+    let mut visto = String::new();
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        visto = fs::read_to_string(&log).unwrap_or_default();
+        if visto.contains(&home) {
+            break;
+        }
+    }
+    let _ = std::process::Command::new("kill")
+        .arg(pid.to_string())
+        .status();
+    assert_eq!(
+        suyo, pid_i,
+        "the detached child is its own responsible process"
+    );
+    assert!(
+        visto.contains(&home),
+        "the child keeps the launcher environment: {visto}"
+    );
 }
 
 #[test]

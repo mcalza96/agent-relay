@@ -154,6 +154,13 @@ pub fn spawn_desacoplado(cmd: &[String], log_base: &Path, cwd: &Path) -> Result<
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err);
+    // On macOS this replaces the exec so the agent, not relay, answers for
+    // its file access. The slice is the child's whole environment: the hook
+    // runs before std applies `Command::env`. The wake inherits the
+    // launcher's environment; a relative `env` in argv needs `PATH` in that
+    // slice, or the disclaim fails open and the prompt still names relay.
+    let entorno: Vec<(String, String)> = std::env::vars().collect();
+    relay_core::proceso::responsable_propio(&mut mando, &entorno);
     relay_core::proceso::soltar(&mut mando).map_err(|e| e.to_string())
 }
 

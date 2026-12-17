@@ -48,7 +48,6 @@ pub fn detener_de_recibo(harness: &str, sesion: &str, pedido: &str) -> Result<()
     detener_con(harness, &binario_claude(), sesion, pedido)
 }
 
-/// [`detener_de_recibo`] with the claude binary injected (test doubles).
 /// Config the wake needs beyond the registry row.
 pub struct DespertarCtx {
     pub inbox: PathBuf,
@@ -90,6 +89,7 @@ pub fn despertar_con(harness: &str, skill: &Path, ctx: DespertarCtx) -> Option<B
     }
 }
 
+/// [`detener_de_recibo`] with the claude binary injected (test doubles).
 pub fn detener_con(
     harness: &str,
     binario_claude: &str,
