@@ -462,16 +462,54 @@ pub fn viva(pid: i32) -> bool {
         if pid <= 0 {
             return false;
         }
-        match kill(Pid::from_raw(pid), None) {
+        let existe = match kill(Pid::from_raw(pid), None) {
             Ok(()) => true,
             Err(nix::errno::Errno::EPERM) => true,
             Err(_) => false,
-        }
+        };
+        // A zombie still answers `kill -0` until its parent reaps it, but
+        // it runs nothing: a dev that died unreaped is not alive.
+        existe && !zombi(pid)
     }
     #[cfg(windows)]
     {
         windows::viva(pid)
     }
+}
+
+/// Has `pid` exited and is it only waiting for its parent to reap it?
+/// macOS: libproc has no entry for a zombie, so a pid that `kill -0` still
+/// finds but `proc_pidinfo` answers with `ESRCH` is one. Any other failure
+/// (another user's process: `EPERM`) is not read as a zombie.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn zombi(pid: i32) -> bool {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+    let tam = i32::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).unwrap_or(i32::MAX);
+    // SAFETY: a read-only libproc query that writes at most `tam` bytes
+    // into the zeroed buffer it is given.
+    let n = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            tam,
+        )
+    };
+    n <= 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+/// Linux: the state letter of `/proc/<pid>/stat` is `Z`.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn zombi(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|s| {
+            s.rsplit_once(')')
+                .map(|(_, resto)| resto.trim_start().starts_with('Z'))
+        })
+        .unwrap_or(false)
 }
 
 /// Start time of `pid` (epoch seconds), the token that tells one process
@@ -1185,6 +1223,25 @@ mod tests {
             .stderr(Stdio::null())
             .status()
             .is_ok_and(|estado| estado.success())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_unreaped_dead_child_is_not_alive() {
+        let mut hijo = Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .stdin(Stdio::null())
+            .spawn()
+            .expect("spawns");
+        let pid = i32::try_from(hijo.id()).unwrap();
+        let limite = Instant::now() + Duration::from_secs(5);
+        while viva(pid) && Instant::now() < limite {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Still unreaped: `kill -0` alone would call it alive.
+        assert!(vivo(hijo.id()), "the zombie still answers kill -0");
+        assert!(!viva(pid), "a zombie is not a live process");
+        hijo.wait().unwrap();
     }
 
     #[test]
