@@ -401,10 +401,9 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
                     ui: Some(ui),
                     git: a.git,
                 };
-                if firma_nativa::juzgar(&juicio).is_err() {
+                if let Err(m) = firma_nativa::juzgar(&juicio) {
                     pendiente = true;
-                    let aviso = firma_nativa::motivo_pendiente(&juicio)
-                        .unwrap_or_else(|| "política sin cumplir".to_string());
+                    let aviso = relay_core::texto::primera_linea(&m, "política sin cumplir");
                     merge_auto = Some(resultado_json(&Resultado::Pendiente(aviso)));
                 } else {
                     crate::merge_encolar::despertar_drenador(cola_gestion, a.relay);

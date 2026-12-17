@@ -4,7 +4,7 @@
 
 use relay_core::testkit::github::FalsoGitHub;
 use relay_engine::merge_auto::{
-    linea_del_pedido, merge_si_cumple, Auto, NoEncolado, Resultado, Veredicto,
+    linea_del_pedido, merge_si_cumple, registrada, Auto, NoEncolado, Resultado, Veredicto,
 };
 use relay_git::arbol::GitCli;
 use serde_json::json;
@@ -64,11 +64,10 @@ fn caso() -> Caso {
     }
 }
 
-fn auto<'a>(c: &'a Caso, sha: Option<&'a str>, f: &'a FalsoGitHub) -> Auto<'a> {
+fn auto<'a>(c: &'a Caso, f: &'a FalsoGitHub) -> Auto<'a> {
     Auto {
         root: &c.root,
         pr: 7,
-        sha,
         git: &GitCli,
         forja: f,
         relay: Path::new("/no/existe/bin/relay"),
@@ -79,7 +78,7 @@ fn auto<'a>(c: &'a Caso, sha: Option<&'a str>, f: &'a FalsoGitHub) -> Auto<'a> {
 fn without_signatures_the_merge_is_pending_with_its_notice() {
     let c = caso();
     let f = FalsoGitHub::default();
-    let r = merge_si_cumple(&auto(&c, None, &f)).unwrap();
+    let r = merge_si_cumple(&auto(&c, &f)).unwrap();
     assert!(
         matches!(r, Veredicto::Procede(Resultado::Pendiente(_))),
         "{r:?}"
@@ -97,7 +96,7 @@ fn a_pr_with_requests_but_no_head_names_the_missing_registration() {
     )
     .unwrap();
     let f = FalsoGitHub::default();
-    let Veredicto::NoProcede(m) = merge_si_cumple(&auto(&c, None, &f)).unwrap() else {
+    let Veredicto::NoProcede(m) = merge_si_cumple(&auto(&c, &f)).unwrap() else {
         panic!("expected no-encolado");
     };
     assert_eq!(m, NoEncolado::SinPr { pr: 7 });
@@ -119,7 +118,7 @@ fn an_ambiguous_project_names_its_count() {
     let otro = json!({"id": "T-2", "project": "/otra/app", "ticket": "T-2", "pm": "PM-y"});
     std::fs::write(c.root.join(".lanzar/log"), format!("{log}{otro}\n")).unwrap();
     let f = FalsoGitHub::default();
-    let Veredicto::NoProcede(m) = merge_si_cumple(&auto(&c, None, &f)).unwrap() else {
+    let Veredicto::NoProcede(m) = merge_si_cumple(&auto(&c, &f)).unwrap() else {
         panic!("expected no-encolado");
     };
     assert_eq!(
@@ -145,7 +144,8 @@ fn a_signed_head_queues_once_and_another_sha_is_dropped() {
     )
     .unwrap();
     let f = FalsoGitHub::default();
-    let Veredicto::NoProcede(m) = merge_si_cumple(&auto(&c, Some("otro"), &f)).unwrap() else {
+    // A signer's sha that is not the registered head: `registrada` drops it.
+    let Err(m) = registrada(&c.root, 7, Some("otro")).unwrap() else {
         panic!("expected no-encolado for another sha");
     };
     // El `eprintln!` de sha distinto vive ahora en el motivo, con su acción.
@@ -167,7 +167,7 @@ fn a_signed_head_queues_once_and_another_sha_is_dropped() {
     let accion = m.accion(&c.root, Some("otro"));
     assert!(accion.contains("--pr 7"), "{accion}");
     assert!(accion.contains(&c.head), "{accion}");
-    let r = merge_si_cumple(&auto(&c, Some(&c.head), &f)).unwrap();
+    let r = merge_si_cumple(&auto(&c, &f)).unwrap();
     assert!(
         matches!(r, Veredicto::Procede(Resultado::Encolado(_))),
         "{r:?}"
@@ -186,7 +186,7 @@ fn a_pr_without_registered_head_does_nothing() {
     std::fs::remove_file(c.root.join(".lanzar/T-1.delivery")).unwrap();
     let f = FalsoGitHub::default();
     assert_eq!(
-        merge_si_cumple(&auto(&c, None, &f)).unwrap(),
+        merge_si_cumple(&auto(&c, &f)).unwrap(),
         Veredicto::NoProcede(NoEncolado::SinPedidos { pr: 7 })
     );
 }
@@ -252,7 +252,6 @@ fn a_rule_two_rejection_carries_its_motive_to_the_row_and_the_notice() {
     let r = merge_si_cumple(&Auto {
         root: &root,
         pr: 7,
-        sha: Some(&head),
         git: &GitCli,
         forja: &f,
         relay: Path::new("/no/existe/bin/relay"),

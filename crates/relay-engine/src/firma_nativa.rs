@@ -1,6 +1,6 @@
 //! Native gathering of the signature judgement (RUST-66 B): ports
 //! `ui_de_pr`, `_ui_de_recibo`, `_ticket_pide_preview`, `_ui_en_diff`,
-//! `_sesion_de_buzon`, `_sign_payload`, `_juzgar` and `_motivo_pendiente`
+//! `_sesion_de_buzon`, `_sign_payload`, `_juzgar`
 //! from `scripts/worktree/approvals.py` and `devueltas` from review.py.
 //! The decisions stay where they are (`op_ui`, `op_review_brakes`,
 //! [`firmar::exigir`]); this module only reads receipts, tickets, the
@@ -262,15 +262,6 @@ pub fn juzgar(j: &Juicio) -> Result<Vec<FirmaUsada>, String> {
         roles_de: &roles_de,
         sesion_de: &sesion,
     })
-}
-
-/// `None` with every required signature, else the recipe's first line.
-#[must_use]
-pub fn motivo_pendiente(j: &Juicio) -> Option<String> {
-    match juzgar(j) {
-        Ok(_) => None,
-        Err(m) => Some(relay_core::texto::primera_linea(&m, "política sin cumplir")),
-    }
 }
 
 /// `&dyn Git` as an `impl Git` for the generic git helpers.

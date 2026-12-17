@@ -4,7 +4,7 @@
 //! `review.devueltas`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::firma_nativa::{frenos, motivo_pendiente, sesion_de_buzon, ui_de_pr, Juicio};
+use relay_engine::firma_nativa::{frenos, juzgar, sesion_de_buzon, ui_de_pr, Juicio};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -121,7 +121,7 @@ fn the_pending_motive_names_the_missing_signature_until_it_is_there() {
         ui: None,
         git: &GitCli,
     };
-    let falta = motivo_pendiente(&j).expect("sin firma no cumple");
+    let falta = juzgar(&j).expect_err("sin firma no cumple");
     assert!(
         falta.contains("tecnica") || falta.contains("firma"),
         "{falta}"
@@ -134,5 +134,5 @@ fn the_pending_motive_names_the_missing_signature_until_it_is_there() {
         ),
     )
     .unwrap();
-    assert_eq!(motivo_pendiente(&j), None);
+    assert!(juzgar(&j).is_ok());
 }
