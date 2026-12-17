@@ -11,7 +11,7 @@
 
 #![forbid(unsafe_code)]
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
@@ -74,7 +74,7 @@ pub fn opencode_messages(db: &Path, sid: &str, since_ms: Option<i64>) -> Vec<Mes
     if sid.is_empty() || !db.is_file() {
         return Vec::new();
     }
-    let Ok(base) = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+    let Ok(base) = crate::sesion::abrir_lectura(db) else {
         return Vec::new();
     };
     let nuevos = table_messages(
@@ -660,7 +660,7 @@ pub fn opencode_lote(
     if peticiones.is_empty() || !db.is_file() {
         return out;
     }
-    let Ok(base) = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+    let Ok(base) = crate::sesion::abrir_lectura(db) else {
         return out;
     };
     // The new `message` tables win per session; whoever they miss falls back
@@ -718,7 +718,7 @@ pub fn suma_ventana(db: &Path, sid: &str, desde_ms: i64, hasta_ms: i64) -> Optio
     if sid.is_empty() || !db.is_file() {
         return None;
     }
-    let Ok(base) = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+    let Ok(base) = crate::sesion::abrir_lectura(db) else {
         return None;
     };
     let vive: bool = base
@@ -772,7 +772,7 @@ pub fn modelos_ventana(db: &Path, sid: &str, desde_ms: i64, hasta_ms: i64) -> Ve
     if sid.is_empty() || !db.is_file() {
         return Vec::new();
     }
-    let Ok(base) = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+    let Ok(base) = crate::sesion::abrir_lectura(db) else {
         return Vec::new();
     };
     let vive: bool = base

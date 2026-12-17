@@ -37,6 +37,21 @@ pub trait ObservarSesion {
     fn estado(&self, sesion: &str) -> Result<Estado, NoObservada>;
 }
 
+/// How long a read waits on opencode writing its own store.
+const ESPERA_LECTURA: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Read-only connection to the opencode store at `db`: the single opener of
+/// that foreign base. It never writes nor creates the file, and waits
+/// [`ESPERA_LECTURA`] on a busy writer instead of failing at once.
+///
+/// # Errors
+/// The store is missing or unreadable.
+pub fn abrir_lectura(db: impl AsRef<Path>) -> rusqlite::Result<Connection> {
+    let base = Connection::open_with_flags(db.as_ref(), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    base.busy_timeout(ESPERA_LECTURA)?;
+    Ok(base)
+}
+
 /// opencode keeps its sessions in a SQLite file (`session_v2`).
 #[derive(Debug, Clone)]
 pub struct Opencode {
@@ -113,7 +128,7 @@ impl Opencode {
                 self.db.display()
             )));
         }
-        let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        let db = abrir_lectura(&self.db)
             .map_err(|e| NoObservada(format!("sesion no observada por el puerto: {e}")))?;
         let _ = db.busy_timeout(std::time::Duration::from_secs(60));
         let patron = format!("%[{pedido}]%");
@@ -178,7 +193,7 @@ impl Opencode {
         if !self.db.is_file() {
             return None;
         }
-        let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        let db = abrir_lectura(&self.db).ok()?;
         let texto: String = db
             .query_row(
                 "select data from session_message where session_id = ?1 and type = 'idle' \
@@ -203,7 +218,7 @@ impl Opencode {
     /// legacy `content` shape still counts for older stores.
     #[must_use]
     pub fn herramienta_en_curso(&self, sesion: &str) -> Option<(String, i64)> {
-        let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        let db = abrir_lectura(&self.db).ok()?;
         if let Some(en_curso) = parte_en_curso(&db, sesion) {
             return Some(en_curso);
         }
@@ -299,7 +314,7 @@ impl Opencode {
         if self.ultimo_resultado(sesion).is_some() || self.herramienta_en_curso(sesion).is_some() {
             return None;
         }
-        let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        let db = abrir_lectura(&self.db).ok()?;
         let mut q = db
             .prepare(
                 "select data from session_message where session_id = ?1 and type = 'assistant'",
@@ -344,7 +359,7 @@ impl Opencode {
         if titulo.is_empty() || !self.db.is_file() {
             return Ok(None);
         }
-        let Ok(db) = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        let Ok(db) = abrir_lectura(&self.db) else {
             return Ok(None);
         };
         let Ok(mut q) = db.prepare("select id from session_v2 where title = ?1") else {
@@ -431,8 +446,7 @@ pub fn hijas(tienda: &Opencode, sesion: &str) -> Vec<String> {
     if sesion.is_empty() {
         return Vec::new();
     }
-    let Ok(db) = Connection::open_with_flags(tienda.ruta(), OpenFlags::SQLITE_OPEN_READ_ONLY)
-    else {
+    let Ok(db) = abrir_lectura(tienda.ruta()) else {
         return Vec::new();
     };
     let Ok(mut q) =
@@ -684,7 +698,7 @@ impl Opencode {
         if sesiones.is_empty() || !self.db.is_file() {
             return out;
         }
-        let Ok(db) = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        let Ok(db) = abrir_lectura(&self.db) else {
             return out;
         };
         let _ = db.busy_timeout(std::time::Duration::from_secs(60));
@@ -763,7 +777,7 @@ impl Opencode {
     /// store does not see the session or it records no model.
     #[must_use]
     pub fn modelo(&self, sesion: &str) -> Option<String> {
-        let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        let db = abrir_lectura(&self.db).ok()?;
         let _ = db.busy_timeout(std::time::Duration::from_secs(60));
         let crudo: Option<String> = db
             .query_row(

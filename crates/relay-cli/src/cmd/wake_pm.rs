@@ -24,7 +24,7 @@ use relay_harness::sesion::Opencode;
 use relay_harness::sesiones::{self, Error};
 use relay_harness::sesiones_decision as decision;
 use relay_notify::mailbox::Mailbox;
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use crate::inbox_relevada::{comandos, firmas};
@@ -44,9 +44,8 @@ impl Puerto {
     fn abrir() -> Result<Self, String> {
         let tienda = Opencode::del_entorno(&Sistema)
             .ok_or_else(|| "sin HOME para la base de opencode".to_string())?;
-        let db = Connection::open_with_flags(tienda.ruta(), OpenFlags::SQLITE_OPEN_READ_ONLY)
+        let db = relay_harness::sesion::abrir_lectura(tienda.ruta())
             .map_err(|e| format!("base de opencode ilegible: {e}"))?;
-        let _ = db.busy_timeout(std::time::Duration::from_secs(5));
         Ok(Self {
             db,
             tienda,

@@ -6,7 +6,7 @@
 //! folded. Mirrors `adapters/opencode/detalle_sesion.py::_contexto_reclamo`.
 #![forbid(unsafe_code)]
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::OptionalExtension;
 
 use crate::sesion::Opencode;
 
@@ -34,8 +34,7 @@ impl Opencode {
     /// Claim context of `sesion`; `None` when the store or session is missing.
     #[must_use]
     pub fn contexto_reclamo(&self, sesion: &str) -> Option<Contexto> {
-        let db = Connection::open_with_flags(self.ruta(), OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-        let _ = db.busy_timeout(std::time::Duration::from_secs(5));
+        let db = crate::sesion::abrir_lectura(self.ruta()).ok()?;
         let (titulo, directorio, archivada): (Option<String>, Option<String>, Option<i64>) = db
             .query_row(
                 "select title, directory, time_archived from session_v2 where id = ?1",
