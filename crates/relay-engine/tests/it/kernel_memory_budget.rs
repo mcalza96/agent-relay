@@ -311,8 +311,10 @@ fn kernel_stays_inside_the_memory_budget() {
 const PEDIDOS_ESTABILIDAD: usize = 100;
 const EVENTOS_ESTABILIDAD: usize = 5_000;
 /// Passes the stability test runs, and the two it compares (same 1 MiB cap as
-/// when this compared pass 50 to pass 500).
-const PASADAS_ESTABILIDAD: usize = 60;
+/// when this compared pass 50 to pass 500). 30 keeps the 20-pass span and the
+/// cap while halving the wall time: at 60 a loaded machine (load ~19) measured
+/// 19 s, over the ~15 s target, without the heap growing at all.
+const PASADAS_ESTABILIDAD: usize = 30;
 const PASADA_BASE: usize = 10;
 /// The resting heap after the last pass may exceed the baseline pass by at most this.
 const CRECIMIENTO_MAX: i64 = 1024 * 1024;
