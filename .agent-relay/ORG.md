@@ -16,7 +16,7 @@ Coordina las líneas y presenta localhost + cambios al dueño. Es el cuello secu
 
 ## Roles declarados
 
-- dev · harness opencode
+- dev · harness grok
 - dueno · sin-rojo, candados-ok
 - patrulla · harness opencode
 - pm · harness opencode · asignar
