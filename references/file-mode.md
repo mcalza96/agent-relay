@@ -78,6 +78,16 @@ When a ticket needs a human decision in the middle, split it into parts (A, B, C
   freezes it. C runs the pipeline.
 - Without STOP points, the dev makes the decision that belonged to the human.
 
+### Structural figures come from a query on the exact symbol
+
+A ticket or report that states a structural figure («N callers», «M places decide X», «reaches K
+symbols») cites the query that produced it, run on the exact symbol: `mcview --orient
+file:symbol` or `mcview --sequence ENTRY --all`, with the command pasted as in rule 1. A grep of
+the files that import a module is not a figure: it counts modules that use any helper of it, not
+the callers of the function the ticket is about. Why (2026-12-17): the PO reported «14 enqueue
+decisions» from importers of `merge_auto`; the real number was one decision
+(`merge_si_cumple`) called from three places, and a dev was launched on the wrong scope.
+
 ## The review file
 
 The PM writes `reports/<ID>-review.md`:
