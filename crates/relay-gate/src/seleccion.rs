@@ -27,7 +27,7 @@ pub enum Alcance {
 /// `steps` with `{seleccion}` expanded over `GATE_BASE..GATE_HEAD` of
 /// `env`. Steps without the mark pass unchanged; a mark without
 /// `[seleccion]` is a configuration error.
-pub fn expandir(
+pub fn expandir_pasos(
     steps: Vec<String>,
     config: &ProyectoConfig,
     git: &dyn Git,
