@@ -436,10 +436,7 @@ pub(crate) fn resumen_uso(
             .map(|o| o.ruta().to_path_buf())
             .filter(|p| p.is_file())
     {
-        if let Ok(db) = rusqlite::Connection::open_with_flags(
-            &db_path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        ) {
+        if let Ok(db) = relay_harness::sesion::abrir_lectura(&db_path) {
             roles = roles_sesion(&raiz, &db);
             llamadas = llamadas_uso(&db, &roles, desde);
         }
