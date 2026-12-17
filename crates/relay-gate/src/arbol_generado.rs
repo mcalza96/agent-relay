@@ -183,8 +183,38 @@ pub fn verificar_commit_frente_a(
             );
             Ok(String::new())
         }
+        _ if cambia_el_generador(project, base, commit) => {
+            eprintln!(
+                "[gate] {motivo}: la entrega cambia el generador; la plantilla del binario \
+                 instalado es la vieja y no la juzga — no rechaza"
+            );
+            Ok(String::new())
+        }
         _ => Err(motivo),
     }
+}
+
+/// Sources of the templates this binary renders, as the workspace names them.
+const GENERADOR: [&str; 3] = [
+    crate::arbol_fuente::FUENTE,
+    crate::arbol_config::FUENTE,
+    crate::arbol_limpieza::FUENTE,
+];
+
+/// Whether `base..commit` edits the generator itself: then the expected
+/// tree comes from a template the installed binary does not have yet, so
+/// it cannot reject the regenerated files. Only the generator's own repo
+/// carries these paths; every other project never matches.
+fn cambia_el_generador(project: &Path, base: &str, commit: &str) -> bool {
+    let mut git = relay_core::entorno::entorno_git();
+    git.arg("-C")
+        .arg(project)
+        .args(["diff", "--name-only", "--no-renames", base, commit, "--"]);
+    git.args(GENERADOR);
+    git.output()
+        .ok()
+        .filter(|s| s.status.success())
+        .is_some_and(|s| !s.stdout.trim_ascii().is_empty())
 }
 
 #[cfg(test)]
