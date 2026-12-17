@@ -11,34 +11,16 @@ use relay_git::arbol::Git;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// The identity card a launch writes in the worktree's gitdir.
-pub const MARKER: &str = "scrum-dev.json";
+pub use relay_request::lineas_sync::MARKER;
 
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
-/// The marker of a worktree created by this cycle, or `None` (`metadata`).
+/// The marker of a worktree created by this cycle, or `None` (`metadata`):
+/// the line commands' reader, one check for both.
 pub fn marker(dir: &Path) -> Result<Option<Value>, String> {
-    let Ok(puntero) = std::fs::read_to_string(dir.join(".git")) else {
-        return Ok(None);
-    };
-    let Some(sufijo) = puntero.trim().strip_prefix("gitdir: ") else {
-        return Ok(None);
-    };
-    let Ok(gitdir) = dir.join(sufijo).canonicalize() else {
-        return Ok(None);
-    };
-    let Ok(datos) = std::fs::read_to_string(gitdir.join(MARKER)) else {
-        return Ok(None);
-    };
-    let datos: Value = serde_json::from_str(&datos).map_err(|e| e.to_string())?;
-    let real = dir.canonicalize().map_err(|e| e.to_string())?;
-    if datos.is_object() && text(&datos, "directory") == real.to_string_lossy() {
-        Ok(Some(datos))
-    } else {
-        Err("metadata de worktree inconsistente".to_string())
-    }
+    relay_request::lineas_sync::metadata(dir)
 }
 
 /// The launch record's worktree is still the launch's (`pedido_vivo`;
