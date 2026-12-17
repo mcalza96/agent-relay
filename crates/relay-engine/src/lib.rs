@@ -70,6 +70,7 @@ pub mod motor_real;
 pub mod novedades;
 pub mod ops;
 pub mod ops_worktree;
+pub mod pedido_propio;
 pub mod plazos;
 pub mod pr_quieta;
 pub mod pr_unica;

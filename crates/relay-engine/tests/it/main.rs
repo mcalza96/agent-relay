@@ -75,6 +75,7 @@ mod motor_pr_unica;
 mod motor_reglas;
 mod novedades;
 mod obligacion_dev_terminado;
+mod pedido_propio;
 mod plazos;
 mod poda_pareja;
 mod pr_quieta;
