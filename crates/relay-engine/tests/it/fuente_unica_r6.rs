@@ -450,7 +450,6 @@ fn merge_si_cumple_reads_the_head_from_a_base_row() {
     let r = merge_si_cumple(&Auto {
         root: &root,
         pr: 7,
-        sha: None,
         git: &GitCli,
         forja: &f,
         relay: Path::new("/no/existe/bin/relay"),

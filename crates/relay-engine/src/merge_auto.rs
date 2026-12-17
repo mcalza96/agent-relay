@@ -1,8 +1,7 @@
-//! The one automatic merge point (RUST-66 B): ports
-//! `approvals.merge_si_cumple` and `state.linea_del_pedido`. `revisar ok`,
-//! `registrar-pr` and the signature that completes the policy all merge
-//! over the same sha: the registered `pr_head`. Without requests, head or a
-//! met policy it does nothing.
+//! The one automatic merge point. `revisar ok`, `registrar-pr` and the
+//! signature record their fact and wake the drainer; its sweep
+//! ([`encolar_listas`]) runs [`merge_si_cumple`] over the registered
+//! `pr_head`. Without requests, head or a met policy it does nothing.
 
 use crate::merge_encolar::{encolar_merge, Encargo, Salida};
 use crate::merge_previo::Previo;
@@ -55,8 +54,6 @@ pub fn linea_comun(root: &Path, pedidos: &[String]) -> Option<String> {
 pub struct Auto<'a> {
     pub root: &'a Path,
     pub pr: u64,
-    /// A signer's sha: another sha than the registered head is dropped.
-    pub sha: Option<&'a str>,
     pub git: &'a dyn Git,
     pub forja: &'a dyn GitHub,
     pub relay: &'a Path,
@@ -215,7 +212,7 @@ pub fn registrada(
 /// The verdict: the outcome when there is something to merge, else the
 /// exact motive why nothing queued.
 pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
-    let (pedidos, head) = match registrada(a.root, a.pr, a.sha)? {
+    let (pedidos, head) = match registrada(a.root, a.pr, None)? {
         Ok(par) => par,
         Err(m) => return Ok(Veredicto::NoProcede(m)),
     };
@@ -337,7 +334,6 @@ pub fn encolar_listas(
         let veredicto = merge_si_cumple(&Auto {
             root,
             pr,
-            sha: None,
             git,
             forja,
             relay,
