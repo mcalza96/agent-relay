@@ -10,9 +10,9 @@ use relay_core::json::texto;
 use relay_engine::consumidor::ahora_iso;
 use relay_engine::delivery::{self};
 use relay_engine::lanzamiento::entrada;
-use relay_engine::merge_encolar::despertar_drenador;
+use relay_engine::merge_encolar::{clase_del_pedido, destino_entrega, encolar_entrega};
 use relay_engine::recursos::{on_delivered, on_superseded};
-use relay_gate::{cola_io, delivery as puerta, evidencia};
+use relay_gate::{delivery as puerta, evidencia};
 use relay_git::arbol::{Git, GitCli};
 use relay_request::lineas_descarte::candado_lanzar;
 use relay_request::recibo_escritor::{self, Cambio};
@@ -47,45 +47,6 @@ pub(crate) fn filas_verdes(
             fila
         })
         .collect()
-}
-
-/// Class of the request (`focus.clase_ticket`): `bug` only with a validated
-/// header, else `mejora` (same reader the merge queue uses).
-pub(crate) fn clase_del_pedido(root: &Path, gestion: &Path, ticket: Option<&str>) -> String {
-    let firmantes: Vec<String> = ["po", "tecnica"]
-        .iter()
-        .filter_map(|r| relay_engine::avisos_real::buzon_de_rol(root, r))
-        .collect();
-    let texto = ticket
-        .and_then(|t| {
-            std::fs::read_dir(gestion)
-                .ok()?
-                .flatten()
-                .map(|e| e.path().join("tickets").join(format!("{t}.md")))
-                .filter(|p| p.is_file())
-                .min()
-                .and_then(|p| std::fs::read_to_string(p).ok())
-        })
-        .unwrap_or_default();
-    relay_board::focus::clase_ticket(&texto, &firmantes)
-}
-
-/// Ref the delivery lands on: the request's line branch, else main.
-pub(crate) fn destino(root: &Path, entry: &Value) -> Result<String, String> {
-    match texto(entry, "linea") {
-        "" => Ok(MAIN.to_string()),
-        linea => {
-            let abs = if root.is_absolute() {
-                root.to_path_buf()
-            } else {
-                std::env::current_dir()
-                    .map(|c| c.join(root))
-                    .map_err(|e| e.to_string())?
-            };
-            relay_request::lineas::leer(&abs, linea)
-                .map(|fila| format!("refs/heads/{}", texto(&fila, "branch")))
-        }
-    }
 }
 
 /// The duplicate block of the report (MAPA-FIRMA-PO), as
@@ -470,73 +431,16 @@ pub(crate) fn marcar_superado_previo(
     Ok(escrito)
 }
 
-/// Enqueues the delivery gate and wakes the drainer; answers the short row.
-/// (Lives here so `dev_worktree_entregar.rs` stays under the 400-line cap.)
+/// Enqueues the delivery gate (`merge_encolar::encolar_entrega`, the same
+/// enqueue the motor runs); answers the short row.
 pub(crate) fn encolar(root: &Path, id: &str, entry: &Value, sha: &str) -> Result<Value, String> {
-    let project = texto(entry, "project").to_string();
-    let gestion = relay_config::gestion_declarada(Path::new(&project));
-    let nombre = Path::new(&project)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let ticket = texto(entry, "ticket");
-    let ticket = if ticket.is_empty() {
-        id.split("--").next().unwrap_or(id).to_string()
-    } else {
-        ticket.to_string()
-    };
-    let ahora_ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64());
-    let ahora_iso = ahora_iso();
-    let abs: String = if Path::new(root).is_absolute() {
-        root.to_string_lossy().into_owned()
-    } else {
-        std::env::current_dir()
-            .map(|c| c.join(root).to_string_lossy().into_owned())
-            .map_err(|e| e.to_string())?
-    };
-    let destino = destino(Path::new(&abs), entry)?;
-    let mut extra = Map::new();
-    extra.insert("encolado".into(), Value::String(ahora_iso.clone()));
-    extra.insert("gate_base".into(), Value::String(destino.clone()));
-    extra.insert("root".into(), Value::String(abs.clone()));
-    extra.insert("request_id".into(), Value::String(id.to_string()));
-    let hecho = cola_io::enqueue(
-        &gestion,
-        relay_gate::cola::Nuevo {
-            proyecto: project.clone(),
-            nombre,
-            sha: Some(sha.to_string()),
-            tipo: "entrega".into(),
-            head: None,
-            pr: None,
-            ticket: Some(ticket.clone()),
-            clase: Some(clase_del_pedido(Path::new(&abs), &gestion, Some(&ticket))),
-            quien: Some(texto(entry, "pm"))
-                .filter(|s| !s.is_empty())
-                .map(str::to_string),
-            etapa: Some("entrega".into()),
-            extra,
-            ahora_ts,
-            ahora_iso: ahora_iso.clone(),
-        },
-        &ahora_iso,
-    )
-    .map_err(|e| e.to_string())?;
-    if let Some(dueno) = hecho.dueno_reemplazado {
-        if let Ok(pid) = i32::try_from(dueno) {
-            relay_core::proceso::terminar_arbol(pid);
-        }
-    }
-    if let Ok(relay) = std::env::current_exe() {
-        despertar_drenador(&gestion, &relay);
-    }
+    let gestion = relay_config::gestion_declarada(Path::new(texto(entry, "project")));
+    let relay = std::env::current_exe().map_err(|e| e.to_string())?;
+    let fila = encolar_entrega(root, &gestion, id, entry, sha, &relay)?;
     // Parity with `delivery.deliver`: the queued lane writes no receipt; the
     // gate worker projects `en_gate` on success.
-    let fila = serde_json::to_value(&hecho.fila).map_err(|e| format!("gate row: {e}"))?;
     Ok(json!({"id": id, "status": "gate-encolado", "sha": sha,
-              "gate_pedido": fila.get("id"), "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}))
+              "gate_pedido": fila.id, "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}))
 }
 
 /// Shared tail of both delivery lanes (normal `entregar` and RETRY-CON-DEV-VIVO
@@ -583,7 +487,7 @@ pub(crate) fn remate_entrega(
         if marca {
             let ticket = texto(entry, "ticket");
             let ticket = (!ticket.is_empty()).then(|| ticket.to_string());
-            let destino = destino(root, entry)?;
+            let destino = destino_entrega(root, texto(entry, "linea"))?;
             let informe = puerta::full(
                 &puerta::FullRequest {
                     project: project.clone(),
@@ -596,7 +500,8 @@ pub(crate) fn remate_entrega(
                         root,
                         &gestion,
                         Some(texto(entry, "ticket")).filter(|s| !s.is_empty()),
-                    ),
+                    )
+                    .into(),
                     wait_s: 0.0,
                     stage: Some("entrega".into()),
                     reason: None,
@@ -756,7 +661,6 @@ pub(crate) fn registrar_entrega(
     nombre_puerta: &str,
     retiro: Retiro,
 ) -> Result<Value, String> {
-    let git = GitCli;
     if let Some(previo) = delivery::prior(root, id, sha)? {
         return Ok(previo);
     }
@@ -837,6 +741,16 @@ pub(crate) fn registrar_entrega(
             hecho
         }
     };
+    tras_entregado(root, id, entry);
+    Ok(vigente)
+}
+
+/// What follows every `delivered` write, whichever process wrote it (this
+/// CLI, or the gate worker after a queued green): the idle dev's
+/// processes and build dirs are released and earlier attempts of the
+/// ticket are stopped and marked `superseded`.
+pub(crate) fn tras_entregado(root: &Path, id: &str, entry: &Value) {
+    let git = GitCli;
     let _ = on_delivered(
         root,
         id,
@@ -855,7 +769,6 @@ pub(crate) fn registrar_entrega(
             eprintln!("entregar: el intento previo {pid} no queda superseded ({e})");
         }
     }
-    Ok(vigente)
 }
 
 #[cfg(test)]
