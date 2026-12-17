@@ -125,7 +125,7 @@ fn children_of(dir: &Path) -> Vec<PathBuf> {
 /// Worktree roots of this machine: `~/.scrum-worktrees/*`, one per repo
 /// whose managed worktrees live there.
 fn worktree_roots(home: &Path) -> Vec<PathBuf> {
-    let base = home.join(".scrum-worktrees");
+    let base = home.join(relay_core::fs::WORKTREES);
     let Ok(entries) = std::fs::read_dir(&base) else {
         return Vec::new();
     };

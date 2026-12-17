@@ -1572,12 +1572,7 @@ pub fn sweep_orphans_con_tope(
     ahora: f64,
     tope: usize,
 ) -> PruneOutcome {
-    let nombre = project
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let padre = project.parent().unwrap_or(project);
-    let raiz = padre.join(".scrum-worktrees").join(nombre);
+    let raiz = relay_core::fs::worktrees_root(project);
     let Ok(rd) = std::fs::read_dir(&raiz) else {
         return PruneOutcome::default();
     };

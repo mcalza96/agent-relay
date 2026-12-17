@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 
 use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
 
@@ -71,9 +71,7 @@ impl Tienda {
     fn abrir(&self) -> Option<&Connection> {
         self.conexion
             .get_or_init(|| {
-                let base =
-                    Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-                let _ = base.busy_timeout(std::time::Duration::from_secs(5));
+                let base = relay_harness::sesion::abrir_lectura(&self.db).ok()?;
                 Some(base)
             })
             .as_ref()

@@ -232,6 +232,22 @@ pub fn skill_dir() -> PathBuf {
         .join(".agents/skills/scrum-kanban-agents")
 }
 
+/// Name of the directory, beside each repository, that holds its managed
+/// worktrees: the single owner of the `.scrum-worktrees` spelling.
+pub const WORKTREES: &str = ".scrum-worktrees";
+
+/// `<parent>/.scrum-worktrees/<repo>`: where the managed worktrees of
+/// `project` (dev requests, lines, warm gate slots) live.
+#[must_use]
+pub fn worktrees_root(project: &Path) -> PathBuf {
+    let nombre = project.file_name().unwrap_or_default();
+    project
+        .parent()
+        .unwrap_or(project)
+        .join(WORKTREES)
+        .join(nombre)
+}
+
 /// Bytes under `dir`, without following symlinks.
 fn target_bytes(dir: &Path) -> u64 {
     let mut total = 0u64;

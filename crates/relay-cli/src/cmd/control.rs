@@ -13,22 +13,10 @@
 
 use std::path::{Path, PathBuf};
 
-use relay_core::entorno::{Entorno, Sistema};
+use relay_core::entorno::Sistema;
 use relay_notify::mailbox::Mailbox;
 
 const USO: &str = "uso: relay control <repo> [minutes]";
-
-/// Opencode store: `$OPENCODE_DB`, else `~/.local/share/opencode/opencode.db`.
-/// (Not the relay log database: the opencode session store lives apart.)
-fn ruta_opencode(sistema: &dyn Entorno) -> Option<PathBuf> {
-    if let Some(db) = sistema.var("OPENCODE_DB").filter(|v| !v.trim().is_empty()) {
-        return Some(PathBuf::from(db.trim()));
-    }
-    sistema
-        .var("HOME")
-        .filter(|v| !v.trim().is_empty())
-        .map(|casa| Path::new(&casa).join(".local/share/opencode/opencode.db"))
-}
 
 /// `HH:MM` for the header: the store's local clock when it opens, else UTC.
 fn hhmm(db: Option<&rusqlite::Connection>) -> String {
@@ -262,12 +250,9 @@ pub fn run(args: &[String]) -> i32 {
         );
     }
     let sistema = Sistema;
-    let db = ruta_opencode(&sistema)
+    let db = relay_harness::sesion::Opencode::ruta_del_entorno(&sistema)
         .filter(|p| p.is_file())
-        .and_then(|p| {
-            rusqlite::Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .ok()
-        });
+        .and_then(|p| relay_harness::sesion::abrir_lectura(p).ok());
     if db.is_none() {
         eprintln!("relay control: sin base de opencode, esas secciones salen vacías");
     }

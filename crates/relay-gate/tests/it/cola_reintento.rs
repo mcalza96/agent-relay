@@ -312,3 +312,19 @@ fn a_transient_retry_waits_longer_with_every_failure() {
         "el tercer intento espera mas que el primero: {g0:?} vs {g2:?}"
     );
 }
+
+#[test]
+fn an_interrupted_merge_is_never_closed_ok_by_a_green_suite_on_its_head() {
+    // G-4103 (#1939, 2026-12-17): the merge worker died overnight; the green
+    // delivery gate of the dev commit matched the row by SHA and closed it
+    // `ok` while F never reached main. A merge stays interrupted for the
+    // retry: only the push makes it done.
+    let sha = "d732f83cf97b2104ff62eaef177890b9636bf33b";
+    let mut fila = interrumpida("G-4103", 4103, sha, "2026-12-16T20:54:07-03:00", "");
+    fila.tipo = "merge".to_string();
+    fila.pr = Some(1939);
+    let mut filas = vec![fila];
+    let libro = vec![fila_ok_libro(sha, "2026-12-17T00:10:00+00:00", 900)];
+    assert!(cola_estado::cosechar(&mut filas, &libro).is_empty());
+    assert_eq!(filas[0].estado, "interrumpido");
+}

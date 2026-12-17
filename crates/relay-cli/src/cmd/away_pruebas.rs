@@ -82,8 +82,10 @@ impl Mundo for FalsoMundo {
         *self.fusionado.borrow_mut() = true;
         Ok(())
     }
-    fn skill(&self) -> Option<String> {
-        self.skill.clone()
+    fn skill(&self, _inbox: &Path) -> String {
+        self.skill
+            .clone()
+            .unwrap_or_else(|| "not advanced".to_string())
     }
     fn sincronizar(&self, proyecto: &Path) -> Result<String, String> {
         if self.checkout.is_some() {

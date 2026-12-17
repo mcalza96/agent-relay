@@ -105,6 +105,20 @@ pub enum Error {
     /// The owning root is not an inbox root: nothing was created.
     #[error("not an inbox root: {ruta}: {motivo}")]
     NoInbox { ruta: String, motivo: String },
+    /// A binary other than the installed skill found an existing database
+    /// at an older schema: migrating it would apply unmerged code to the
+    /// live store, so nothing was written.
+    #[error(
+        "schema {version} at {ruta} needs migration to {esperada}, but only the installed \
+         relay ({instalado}) migrates an existing database; this is {exe}"
+    )]
+    MigracionAjena {
+        ruta: String,
+        version: i64,
+        esperada: i64,
+        instalado: String,
+        exe: String,
+    },
     /// A live receipt write that needs more than one transition from the
     /// stored state, or whose single transition lacks a required field in
     /// the document: nothing was written. Carries the order, the stored

@@ -317,8 +317,10 @@ pub trait Mundo {
     fn entrega(&self, proyecto: &Path, gestion: &Path, head: &str, pr: u64) -> Result<(), String>;
     /// `gh pr merge N --squash --match-head-commit <head>`.
     fn fusionar(&self, proyecto: &Path, numero: u64, head: &str) -> Result<(), String>;
-    /// Best-effort fast-forward of the installed skill; the new HEAD.
-    fn skill(&self) -> Option<String>;
+    /// Advance the installed skill the way the merge queue does after a
+    /// merge (`skill_al_dia`, detached: build, publish, single-flight); one
+    /// line to report.
+    fn skill(&self, inbox: &Path) -> String;
     /// Bring the app's main checkout to `origin/main` (the same
     /// `cierre_main::sincronizar` the close uses); one line to report.
     fn sincronizar(&self, proyecto: &Path) -> Result<String, String>;
@@ -472,32 +474,8 @@ impl Mundo for MundoReal {
         .map(|_| ())
     }
 
-    fn skill(&self) -> Option<String> {
-        let dir = match Sistema.var("SCRUM_SKILL") {
-            Some(var) if !var.trim().is_empty() => PathBuf::from(var.trim()),
-            _ => PathBuf::from(Sistema.var("HOME").unwrap_or_default())
-                .join(".agents")
-                .join("skills")
-                .join("scrum-kanban-agents"),
-        };
-        if !dir.join(".git").exists() {
-            return None;
-        }
-        let git = |args: &[&str]| {
-            relay_core::entorno::entorno_git()
-                .current_dir(&dir)
-                .args(args)
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        };
-        git(&["fetch", "-q", "origin"])?;
-        if !git(&["status", "--porcelain"])?.is_empty() {
-            return None;
-        }
-        git(&["merge", "--ff-only", "-q", "origin/main"])?;
-        git(&["rev-parse", "HEAD"]).filter(|head| !head.is_empty())
+    fn skill(&self, inbox: &Path) -> String {
+        crate::skill_al_dia::schedule_detached_advance(inbox)
     }
 
     fn sincronizar(&self, proyecto: &Path) -> Result<String, String> {
@@ -591,10 +569,7 @@ pub fn merge_con(mundo: &dyn Mundo, inbox: &str, numero: u64, proyecto: &Path) -
         Err(e) => format!("checkout sin sincronizar: {e}"),
     };
     println!("{checkout}");
-    println!(
-        "skill: {}",
-        mundo.skill().as_deref().unwrap_or("not advanced")
-    );
+    println!("skill: {}", mundo.skill(Path::new(inbox)));
     let dir = PathBuf::from(inbox)
         .parent()
         .map(Path::to_path_buf)
