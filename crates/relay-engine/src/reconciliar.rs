@@ -651,7 +651,20 @@ pub struct VistaReal<'a, G: GitHub> {
     /// Open-PR listing of the pass, shared with the motor-rules step: one
     /// listing per project per pass, never a second one per step.
     listadas: std::rc::Rc<ListadoForja>,
+    /// `MAIN`'s sha per project, read once per pass.
+    mains: RefCell<BTreeMap<String, Option<String>>>,
 }
+
+/// Answers of [`Vista::sha_on_main`] per project, valid while `MAIN` stays
+/// on the sha they were computed against: whether a commit is on main only
+/// changes when main moves. Spared two `git` per candidate per open
+/// receipt per pass (a fifth of the motor's CPU, 2026-12-17). Dropped for a
+/// project as soon as its main moves, so it never outgrows one main.
+static EN_MAIN: std::sync::Mutex<BTreeMap<String, RespuestasMain>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// The main sha one project's answers hold for, and the answer per value.
+type RespuestasMain = (String, BTreeMap<String, Option<String>>);
 
 impl<'a, G: GitHub> VistaReal<'a, G> {
     /// A view with an empty per-pass PR cache.
@@ -663,7 +676,23 @@ impl<'a, G: GitHub> VistaReal<'a, G> {
             gestion: None,
             forja: RefCell::new(ForjaMemo::vacio()),
             listadas: ListadoForja::compartido(),
+            mains: RefCell::new(BTreeMap::new()),
         }
+    }
+
+    /// `MAIN`'s sha in `proyecto`, read once per pass.
+    fn main_de(&self, proyecto: &str) -> Option<String> {
+        if let Some(main) = self.mains.borrow().get(proyecto) {
+            return main.clone();
+        }
+        let main = GitCli
+            .correr(Path::new(proyecto), &["rev-parse", MAIN])
+            .ok()
+            .map(|s| s.trim().to_string());
+        self.mains
+            .borrow_mut()
+            .insert(proyecto.to_string(), main.clone());
+        main
     }
 
     /// Point the rework checks at the gestion of this pass.
@@ -756,14 +785,34 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
         {
             return None;
         }
+        let main = self.main_de(proyecto)?;
+        if let Ok(memo) = EN_MAIN.lock() {
+            if let Some((_, respuestas)) = memo.get(proyecto).filter(|(m, _)| *m == main) {
+                if let Some(respuesta) = respuestas.get(valor) {
+                    return respuesta.clone();
+                }
+            }
+        }
         let repo = Path::new(proyecto);
-        let sha = GitCli
+        let respuesta = GitCli
             .correr(repo, &["rev-parse", &format!("{valor}^{{commit}}")])
-            .ok()?;
-        relay_git::ancestro(&GitCli, repo, &sha, MAIN)
             .ok()
-            .filter(|es| *es)
-            .map(|_| sha.trim().to_string())
+            .and_then(|sha| {
+                relay_git::ancestro(&GitCli, repo, &sha, &main)
+                    .ok()
+                    .filter(|es| *es)
+                    .map(|_| sha.trim().to_string())
+            });
+        if let Ok(mut memo) = EN_MAIN.lock() {
+            let entrada = memo
+                .entry(proyecto.to_string())
+                .or_insert_with(|| (main.clone(), BTreeMap::new()));
+            if entrada.0 != main {
+                *entrada = (main, BTreeMap::new());
+            }
+            entrada.1.insert(valor.to_string(), respuesta.clone());
+        }
+        respuesta
     }
 
     fn pr_cerrada(&self, datos: &Value) -> Option<(u64, String)> {

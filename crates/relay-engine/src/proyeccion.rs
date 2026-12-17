@@ -21,7 +21,7 @@ pub mod status;
 pub mod tickets;
 
 pub use armar::{
-    cerrados_oportunidades, dependencias_abiertas, entregas_abiertas, lanzables, leer, Entrada,
+    cerrados_oportunidades, entregas_abiertas, lanzables, leer, Dependencias, Entrada,
     EntregaAbierta,
 };
 pub use diffs::{CacheDiffs, CliDiffs, Diffs};
