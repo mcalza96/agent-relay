@@ -5,7 +5,6 @@
 
 use crate::aviso_pr::{avisar, Aviso};
 use crate::lanzamiento::entrada;
-use crate::merge_auto::{merge_si_cumple, Auto, Resultado, Veredicto};
 use relay_avisos::envio::Entorno;
 use relay_core::json::texto_lleno;
 use relay_core::texto::corto;
@@ -356,21 +355,8 @@ pub fn completar(c: &Completar<'_>) -> Result<Value, String> {
     if let Some(mid) = avisar(&aviso)? {
         eprintln!("aviso «PR listo» a firmas: {mid}");
     }
-    let auto = Auto {
-        root: c.root,
-        pr: c.pr,
-        sha: None,
-        git: c.git,
-        forja: c.forja,
-        relay: c.relay,
-    };
-    if let Veredicto::Procede(r) = merge_si_cumple(&auto)? {
-        let estado = match r {
-            Resultado::Encolado(_) => "encolado",
-            Resultado::Rechazado(_) => "rechazado",
-            Resultado::Pendiente(_) => "merge-pendiente",
-        };
-        eprintln!("merge automático al registrar: {estado}");
-    }
+    // FLUJO-COLA-AL-MOTOR: the registration is recorded; the drainer
+    // decides the enqueue (`merge_auto::encolar_listas`).
+    crate::merge_encolar::despertar_drenador(c.root.parent().unwrap_or(c.root), c.relay);
     Ok(escrito)
 }

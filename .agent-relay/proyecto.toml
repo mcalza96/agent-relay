@@ -36,8 +36,14 @@ gate = [
 # tabla `{ cmd, quick = true }`: `entregar --revisar` y `entregar` corren las
 # rápidas en el worktree antes de encolar y rechazan al tiro con su salida;
 # el gate corre todas las fases sobre el árbol encolado. Una cadena es lenta.
+# FLUJO-COLA-AL-MOTOR: the delivery flow's contracts live as mcview locks
+# (mcview.toml): steps record facts, only the drainer enqueues, only the queue
+# merges. A BROKEN lock means a step regained a path to the queue. Fails
+# closed when mcview is missing; `grep` until mcview exits nonzero on BROKEN
+# (mcview T-RUST-19CA).
 gate_entrega = [
   { cmd = "cargo fmt --check", quick = true },
+  { cmd = "salida=$(mcview --locks) && ! printf '%s' \"$salida\" | grep -q BROKEN", quick = true },
   { cmd = "CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets -- -D warnings", quick = true },
   "CARGO_BUILD_JOBS=6 cargo nextest run --profile ci {seleccion}",
   'git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check',

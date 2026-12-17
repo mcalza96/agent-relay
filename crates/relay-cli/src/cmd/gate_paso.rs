@@ -94,6 +94,20 @@ pub fn run(args: &[String]) -> i32 {
                 eprintln!("gate paso {}: rescate fallido ({e})", gestion.display());
             }
         }
+        // FLUJO-COLA-AL-MOTOR: the one enqueue decision, before claiming.
+        match relay_engine::merge_auto::encolar_listas(
+            &gestion.join("inbox"),
+            &relay_git::arbol::GitCli,
+            &relay_git::github::GhCli,
+            &hijo.relay,
+        ) {
+            Ok(hechos) => {
+                for (pr, v) in hechos {
+                    println!("PR #{pr}: {}", relay_engine::merge_auto::describir(&v));
+                }
+            }
+            Err(e) => eprintln!("gate paso {}: encolar fallido ({e})", gestion.display()),
+        }
         match paso::paso(&gestion, cupo, &mut hijo, yo) {
             Ok(hecho) => {
                 for (id, pid) in hecho.lanzados {

@@ -7,6 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::github::FalsoGitHub;
+use relay_engine::merge_auto::{encolar_listas, Resultado, Veredicto};
 use relay_engine::revisar_aplicar::{revisar, Hecho, Revision};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
@@ -73,6 +74,18 @@ fn como(c: &Caso, por: &str, veredicto: &str, motivo: &str, causa: &str) -> Resu
         forja: &FalsoGitHub::default(),
         relay: Path::new("/no/existe/bin/relay"),
     })
+}
+
+/// FLUJO-COLA-AL-MOTOR: `revisar` only wakes the drainer; the drainer's
+/// sweep is the one enqueue decision. One verdict per PR it evaluated.
+fn drenar(c: &Caso) -> Vec<(u64, Veredicto)> {
+    encolar_listas(
+        &c.root,
+        &GitCli,
+        &FalsoGitHub::default(),
+        Path::new("/no/existe/bin/relay"),
+    )
+    .unwrap()
 }
 
 fn recibo(c: &Caso) -> Value {
@@ -335,9 +348,21 @@ fn ok_retries_the_merge_over_the_registered_head_not_the_dev_commit() {
     assert_eq!(hecho.fila["veredicto"], "ok");
     assert_eq!(hecho.fila["pr"], 7);
     assert_eq!(
-        hecho.fila["merge_auto"], "merge-pendiente",
+        hecho.fila["merge_auto"], "drenador-despertado",
         "{}",
         hecho.fila
+    );
+    let hechos = drenar(&c);
+    assert!(
+        matches!(
+            hechos.as_slice(),
+            [(7, Veredicto::Procede(Resultado::Pendiente(_)))]
+        ),
+        "{hechos:?}"
+    );
+    assert!(
+        drenar(&c).is_empty(),
+        "the cursor makes the sweep once per fact"
     );
     assert_eq!(recibo(&c)["revision"]["commit"], COMMIT);
 }
@@ -453,17 +478,28 @@ fn ok_with_a_rejecting_precheck_reports_the_motive() {
         root,
         gestion,
     };
-    let hecho = como(&c, PM, "ok", "", "").unwrap();
-    assert_eq!(
-        hecho.fila["merge_auto"]["estado"], "merge-rechazado",
-        "{}",
-        hecho.fila
-    );
-    assert!(
-        hecho.fila["merge_auto"]["motivo"]
-            .as_str()
-            .is_some_and(|m| m.contains("test-types rule 2 (D-334)")),
-        "{}",
-        hecho.fila
-    );
+    como(&c, PM, "ok", "", "").unwrap();
+    let hechos = drenar(&c);
+    let [(7, Veredicto::Procede(Resultado::Rechazado(motivo)))] = hechos.as_slice() else {
+        panic!("{hechos:?}");
+    };
+    assert!(motivo.contains("test-types rule 2 (D-334)"), "{motivo}");
+}
+
+/// FLUJO-COLA-AL-MOTOR: a PR whose head already has a live queue row is
+/// decided; the sweep leaves it alone (a new enqueue replaces the owner and
+/// would kill the running gate).
+#[test]
+fn the_sweep_skips_a_pr_with_a_live_row_at_its_head() {
+    let c = caso(Some(json!({"id": "T-1", "commit": COMMIT, "pr": 7,
+                              "pr_head": PR_HEAD, "status": "delivered"})));
+    let viva: relay_gate::cola::Entrada = serde_json::from_value(json!({
+        "id": "G-1", "seq": 1, "proyecto": "app", "sha": PR_HEAD, "head": PR_HEAD,
+        "pr": 7, "tipo": "merge", "etapa": "merge", "estado": "corriendo",
+        "encolado_ts": 1_700_000_000.0, "reintentos": 0,
+    }))
+    .unwrap();
+    relay_gate::cola_io::escribir(&c.gestion, &[viva]).unwrap();
+    como(&c, PM, "ok", "", "").unwrap();
+    assert!(drenar(&c).is_empty());
 }

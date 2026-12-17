@@ -187,24 +187,39 @@ pub enum Veredicto {
     NoProcede(NoEncolado),
 }
 
+/// The cheap, immediate part of the decision: the PR has requests, one
+/// registered head, and the signer's sha (if any) is that head. Commands
+/// answer it at once; the drainer's sweep repeats it inside
+/// [`merge_si_cumple`]. `Ok(Ok((requests, head)))` when it holds.
+pub fn registrada(
+    root: &Path,
+    pr: u64,
+    sha: Option<&str>,
+) -> Result<Result<(Vec<String>, String), NoEncolado>, String> {
+    let pedidos = recibos::pedidos_de_pr(root, pr);
+    if pedidos.is_empty() {
+        return Ok(Err(NoEncolado::SinPedidos { pr }));
+    }
+    let Some(head) = recibos::head_registrado(root, pr)? else {
+        return Ok(Err(NoEncolado::SinPr { pr }));
+    };
+    if let Some(s) = sha.filter(|s| *s != head) {
+        return Ok(Err(NoEncolado::ShaDistinto {
+            pr,
+            firmado: s.to_string(),
+            registrado: head,
+        }));
+    }
+    Ok(Ok((pedidos, head)))
+}
+
 /// The verdict: the outcome when there is something to merge, else the
 /// exact motive why nothing queued.
 pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
-    let pedidos = recibos::pedidos_de_pr(a.root, a.pr);
-    if pedidos.is_empty() {
-        return Ok(Veredicto::NoProcede(NoEncolado::SinPedidos { pr: a.pr }));
-    }
-    let head = match recibos::head_registrado(a.root, a.pr)? {
-        Some(head) => head,
-        None => return Ok(Veredicto::NoProcede(NoEncolado::SinPr { pr: a.pr })),
+    let (pedidos, head) = match registrada(a.root, a.pr, a.sha)? {
+        Ok(par) => par,
+        Err(m) => return Ok(Veredicto::NoProcede(m)),
     };
-    if a.sha.is_some_and(|s| s != head) {
-        return Ok(Veredicto::NoProcede(NoEncolado::ShaDistinto {
-            pr: a.pr,
-            firmado: a.sha.unwrap_or_default().to_string(),
-            registrado: head.clone(),
-        }));
-    }
     let lanzamientos: Vec<Value> = relay_log::launches_at(a.root)
         .into_iter()
         .filter(|e| texto_lleno(e, "project").is_some())
@@ -278,4 +293,83 @@ pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
         Salida::Encolado(id) => Resultado::Encolado(id),
         Salida::Rechazado(m) => Resultado::Rechazado(m),
     }))
+}
+
+/// Live queue states: a PR with one of these rows at its head is already
+/// decided and must not be queued again (a new enqueue replaces the owner).
+const VIVAS: [&str; 3] = ["encolado", "corriendo", "espera"];
+
+/// The drainer's single enqueue decision (FLUJO-COLA-AL-MOTOR).
+///
+/// Every PR whose request got a new event since the stored cursor goes
+/// through [`merge_si_cumple`] once, unless the queue already holds a live
+/// row for its registered head. `revisar`, `aprobar` and `registrar-pr`
+/// only record their fact and wake the drainer; the verdict is decided
+/// here. The cursor lives in `<root>/.consumidores/encolar.cursor`; without
+/// an event DB there is nothing to read and nothing is queued.
+pub fn encolar_listas(
+    root: &Path,
+    git: &dyn Git,
+    forja: &dyn GitHub,
+    relay: &Path,
+) -> Result<Vec<(u64, Veredicto)>, String> {
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
+        return Ok(Vec::new());
+    };
+    let cursor_path = crate::consumidor::ruta(root, "encolar", "cursor");
+    let desde = std::fs::read_to_string(&cursor_path)
+        .ok()
+        .and_then(|t| t.trim().parse::<i64>().ok())
+        .unwrap_or(0);
+    let (hasta, pedidos) =
+        relay_log::consultas::pedidos_desde(&base, desde).map_err(|e| e.to_string())?;
+    if pedidos.is_empty() {
+        let _ = std::fs::write(&cursor_path, hasta.to_string());
+        return Ok(Vec::new());
+    }
+    let recibos_vivos = relay_log::receipts_at(root);
+    let prs: BTreeSet<u64> = pedidos
+        .iter()
+        .filter_map(|id| recibos_vivos.get(id))
+        .filter(|d| texto_lleno(d, "status") == Some("delivered"))
+        .filter_map(|d| d.get("pr").and_then(Value::as_u64))
+        .collect();
+    let gestion = root.parent().unwrap_or(root);
+    let cola = relay_gate::cola_io::leer(gestion).map_err(|e| e.to_string())?;
+    let mut hechos = Vec::new();
+    for pr in prs {
+        let Some(head) = recibos::head_registrado(root, pr)? else {
+            continue;
+        };
+        let viva = cola.iter().any(|f| {
+            f.pr == Some(pr)
+                && f.head.as_deref() == Some(head.as_str())
+                && VIVAS.contains(&f.estado.as_str())
+        });
+        if viva {
+            continue;
+        }
+        let veredicto = merge_si_cumple(&Auto {
+            root,
+            pr,
+            sha: None,
+            git,
+            forja,
+            relay,
+        })?;
+        hechos.push((pr, veredicto));
+    }
+    std::fs::write(&cursor_path, hasta.to_string()).map_err(|e| e.to_string())?;
+    Ok(hechos)
+}
+
+/// One line per verdict for the drainer log.
+#[must_use]
+pub fn describir(v: &Veredicto) -> String {
+    match v {
+        Veredicto::Procede(Resultado::Encolado(id)) => format!("encolado {id}"),
+        Veredicto::Procede(Resultado::Rechazado(m)) => format!("rechazado: {m}"),
+        Veredicto::Procede(Resultado::Pendiente(a)) => format!("pendiente: {a}"),
+        Veredicto::NoProcede(m) => format!("no encola: {m:?}"),
+    }
 }
