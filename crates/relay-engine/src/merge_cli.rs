@@ -101,6 +101,6 @@ pub fn mergear(m: &Mergear) -> Result<Value, String> {
     };
     match encolar_merge(&encargo)? {
         Salida::Encolado(g) => Ok(json!({"estado": "merge-encolado", "gate_pedido": g})),
-        Salida::Rechazado(motivo) => Err(motivo),
+        Salida::Rechazado(motivo) | Salida::Pendiente(motivo) => Err(motivo),
     }
 }

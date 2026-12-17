@@ -6,7 +6,7 @@
 use crate::alarma_merge::MundoAlarma;
 use crate::avisos_real::buzon_de_rol;
 use crate::consumidor;
-use crate::merge_previo::{prechequear, Previo};
+use crate::merge_previo::{prechequear, Freno, Previo};
 use relay_gate::cola::{Entrada, Nuevo};
 use relay_request::alarmas;
 use relay_request::recibos;
@@ -32,6 +32,8 @@ pub enum Salida {
     Encolado(String),
     /// `merge-rechazado` with the precheck's reason.
     Rechazado(String),
+    /// The automatic merge waits for a signature: no row, no red alarm.
+    Pendiente(String),
 }
 
 /// The lock authorization in force: the explicit one, or the one
@@ -172,7 +174,15 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         .map_err(|e| e.to_string())?,
         Err(_) => None,
     };
-    if let Some(motivo) = candado_gate.or_else(|| prechequear(&previo)) {
+    let freno = candado_gate
+        .map(Freno::Otro)
+        .or_else(|| prechequear(&previo));
+    if let Some(Freno::Firma(motivo)) = &freno {
+        if p.merge_auto {
+            return Ok(Salida::Pendiente(motivo.clone()));
+        }
+    }
+    if let Some(motivo) = freno.map(|f| f.motivo().to_string()) {
         let fila: Entrada = serde_json::from_value(json!({
             "id": e.ticket.unwrap_or_default(), "pr": p.pr, "head": head,
             "quien": e.pm, "merge_auto": p.merge_auto,
