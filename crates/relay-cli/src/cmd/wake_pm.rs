@@ -729,6 +729,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn propio_prefers_grok_harness_from_app_repo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let gestion = dir.path().join("gestion");
+        let inbox = gestion.join("inbox");
+        let repo = dir.path().join("app");
+        for d in [&gestion, &inbox, &repo] {
+            std::fs::create_dir_all(d.join(".agent-relay")).expect("relay dir");
+        }
+        std::fs::create_dir_all(repo.join(".git")).expect("git");
+        std::fs::write(
+            repo.join(".agent-relay/proyecto.toml"),
+            "[roles.pm]\nharness = \"grok\"\nmodelo = \"composer-2.5\"\n",
+        )
+        .expect("proyecto");
+        let harness = propio(&inbox, Some(&repo), "PM-x", None).expect("propio");
+        assert_eq!(harness, "grok");
+    }
+
+    #[test]
     fn fresh_ids_are_valid_and_distinct() {
         let a = fresco();
         let b = fresco();
