@@ -6,7 +6,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn relay_bin() -> std::path::PathBuf {
     std::env::var("CARGO_BIN_EXE_relay")
@@ -100,8 +100,14 @@ exec sleep 30
         "wakes log must record delivery, stdout was {}",
         String::from_utf8_lossy(&out.stdout)
     );
-    std::thread::sleep(Duration::from_millis(200));
-    let argv = fs::read_to_string(&log).unwrap_or_default();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let argv = loop {
+        let argv = fs::read_to_string(&log).unwrap_or_default();
+        if argv.contains("[encargo]") || Instant::now() >= deadline {
+            break argv;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
     assert!(argv.contains("--resume"));
     assert!(argv.contains("0190aaaa-bbbb-4ccc-dddd-eeeeeeeeeeee"));
     assert!(argv.contains("composer-2.5"));
