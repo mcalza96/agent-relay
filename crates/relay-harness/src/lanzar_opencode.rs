@@ -84,12 +84,19 @@ pub fn comando(
     Ok(cmd)
 }
 
+/// Whether `sid` is an opencode session id (`ses_…`): the one rule that
+/// reads a launch without a recorded harness.
+#[must_use]
+pub fn es_sesion_opencode(sid: &str) -> bool {
+    sid.starts_with("ses_")
+}
+
 /// The `ses_…` id of one `--format json` stdout line, if it carries one.
 #[must_use]
 pub fn sesion_de_linea(linea: &str) -> Option<String> {
     let evento: Value = serde_json::from_str(linea).ok()?;
     let sid = evento.get("sessionID")?.as_str()?;
-    sid.starts_with("ses_").then(|| sid.to_string())
+    es_sesion_opencode(sid).then(|| sid.to_string())
 }
 
 /// Whether `modelo` is one of the lines `opencode models` printed. A
