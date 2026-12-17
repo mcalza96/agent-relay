@@ -1216,7 +1216,8 @@ fn read_project(proyecto: &Path, tolerant: bool) -> Result<ProyectoConfig, Error
 }
 
 /// A leading `~` expands to the home directory; anything else is literal.
-fn expand_home(valor: &str) -> String {
+#[must_use]
+pub fn expand_home(valor: &str) -> String {
     let resto = if valor == "~" {
         Some("")
     } else {
