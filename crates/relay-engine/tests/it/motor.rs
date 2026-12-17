@@ -95,6 +95,7 @@ impl Casa {
             legacy: None,
             reconciliar: None,
             motor: None,
+            tmp_roots: &[],
         })
     }
 
@@ -118,6 +119,7 @@ impl Casa {
             legacy: None,
             reconciliar: None,
             motor: None,
+            tmp_roots: &[],
         })
     }
 }
