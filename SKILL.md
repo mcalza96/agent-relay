@@ -147,7 +147,7 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
 - **One session, one task.** A session ends when its task's report is written. The next task,
   even for the same agent, starts a new session (rule 8).
 
-## The twelve rules
+## The thirteen rules
 
 1. **Evidence is literal.** Every claim in a report comes with the exact `$ command` and its
    output, pasted as is: no `...`, no hand-written diffs, no hand-written `ls -l`, no estimated
@@ -238,6 +238,14 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
     writing to it, the runtime tells the PM within a minute. `inbox/` is live state, not history:
     it stays out of git. El barrido de 5 minutos también detecta PRs abiertos listos contra main
     y avisa al PO por PR/HEAD aunque el PM haya omitido el aviso. Read `references/inbox.md`.
+
+    **A commitment closes with the act, never with an ack.** An `[encargo]` with `--objeto`
+    (a PR or a ticket) opens a commitment for its addressee. If nothing new happens on that object
+    for 30 minutes, the commitment escalates: dev, then PM, then PO, then owner. The engine closes
+    it when the event happens: the PR merges, the gate turns green, the ticket closes. An ack
+    leaves it open. `relay compromiso mios <inbox> --buzon <B>` lists each open commitment, how
+    long it has been quiet, and its next action. The stop hook and the idle plugin show the same
+    list. Before ending a turn, act on each row, or say why it is waiting and on whom.
 12. **Un worktree temporal por encargo.** El lanzador crea cada dev desde `main` (o desde
     `pm/<línea>` si el ticket declara `**Línea:** <nombre>`) y registra repositorio, base, rama y
     directorio. El dev entrega un commit con `relay dev_worktree entregar`. El PM verifica; sin línea
@@ -278,9 +286,13 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
     conserva la entrega. No se sustituye por unlock/remove/branch manuales. El barrido genérico conserva estas entregas. Los stashes son globales: no se mutan
     tampoco desde un worktree.
 
-    Vía urgente (solo dueño o claude): si por excepción el merge es directo (`gh pr merge`), ejecuta justo después
-    `relay skill_al_dia <inbox> --forzar` para instalar la skill sin esperar al próximo `mergear`. El guard bloquea
-    `--forzar` para agentes, igual que `gh pr merge`.
+    Vía urgente: solo con la ventana de ausencia del dueño abierta. El dueño la abre con
+    `relay away on <inbox> --until HH:MM`; el PO consulta `relay away status <inbox>` y mergea con
+    `relay away merge <inbox> --pr N`, que solo acepta una rama `<po>/*` con la ventana abierta y todos los chequeos en verde
+    (rechaza nombrando el primero que falla).
+    Después ejecuta `relay skill_al_dia <inbox> --forzar` para instalar la skill sin esperar al próximo
+    `mergear`. Sin ventana, la PR la mergea el dueño a mano. Nunca un `gh pr merge` suelto: el guard
+    lo bloquea, igual que `away on` y `--forzar` para agentes.
 
     **The shared checkout is nobody's to clean.** Several agents work in the same checkout, tree,
     and index. An agent commits only its own files (`git add <new file>`, `git commit --only
@@ -294,6 +306,20 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
     blocks a subagent whose description starts with `PM` or `dev`. Why (2026-11-10): one PO made
     78 «PM-*» and 37 «Dev» subagents; their mailboxes stayed empty and 100 of 152 «dev» subagents
     committed in the shared checkout.
+
+13. **Orient before touching code.** Before changing code, the dev and the PM ask a structural
+    tool what is already there. A duplicate is born from code nobody looked at. With mcview:
+    - `mcview --orient <file>` before the first edit of a file you did not write. Read the users
+      it lists with firm evidence.
+    - `mcview --sequence <entry> --all` before extending an entry point. The branches a
+      step-by-step reading skips are where a second copy of existing logic starts.
+    - `mcview --exists <draft>` before writing a new function. Not for Rust until mcview fixes
+      its false «does not exist» there.
+    - `mcview --diff` against main before delivering. The PM asks for these outputs, pasted as in
+      rule 1, in every dev prompt that touches code.
+
+    Its results are structure, not execution: `DEAD_CANDIDATE` is a hypothesis and a duplicate is
+    a shape. Neither one authorizes a change.
 
 ## Definition of Done
 
@@ -356,6 +382,12 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 - **Cost of returns**: minutes spent on returns compared with minutes spent on the original work,
   per ticket, from the runtime's records. A return that costs more than the work points at the
   report format.
+- **Measure before blaming.** A diagnosis of slowness or failures cites the output of
+  `relay rendimiento` or `relay metricas` and the source behind each figure: `eventos.db` for the
+  flow, the gate logs for tests, and `tiempos.jsonl` for subcommands. Before trusting a source,
+  check that tests cannot write to it. In agent-relay, test runs that launched the binary without
+  their own `AGENT_RELAY_DIR` wrote to the machine's `tiempos.jsonl`: 5,307 `descartar` calls in
+  three days, most of them tests.
 - **Gate drift**: for each gate, its precision and recall on the hidden set, recorded with the
   code hash. Every gate decision is compared against that baseline.
 
