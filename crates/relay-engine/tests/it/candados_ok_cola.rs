@@ -245,7 +245,9 @@ fn aprobar_con_candados_ok_encola_el_merge_automatico_con_el_motivo() {
     let f = FalsoGitHub::default();
     match encolar_sin_flag(&c, &f) {
         Salida::Encolado(otra) => assert_eq!(otra, id),
-        Salida::Rechazado(m) => panic!("el segundo encolar rechazo por candados: {m}"),
+        Salida::Rechazado(m) | Salida::Pendiente(m) => {
+            panic!("el segundo encolar no encolo: {m}")
+        }
     }
     assert_eq!(filas(&c).len(), 1);
 }

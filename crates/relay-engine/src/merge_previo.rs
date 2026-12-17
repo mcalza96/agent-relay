@@ -99,22 +99,44 @@ pub fn previa_fusion(
     }
 }
 
+/// Why a merge may not queue: the signature policy is unmet (the merge
+/// waits for a signature), or any other check refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Freno {
+    Firma(String),
+    Otro(String),
+}
+
+impl Freno {
+    #[must_use]
+    pub fn motivo(&self) -> &str {
+        match self {
+            Freno::Firma(m) | Freno::Otro(m) => m,
+        }
+    }
+}
+
 /// `None` when the merge may queue; else the reason of the first check
 /// that fails. Order: config, the PR's request, the open PR on that head
 /// (already merged is no refusal), signatures, preview (manual merge with
 /// UI), text conflict, deleted assertions. Without git or the forge it does
 /// not refuse: the worker decides.
 #[must_use]
-pub fn prechequear(p: &Previo) -> Option<String> {
+pub fn prechequear(p: &Previo) -> Option<Freno> {
     let cfg = match relay_config::proyecto::leer(p.project) {
         Ok(c) => c,
-        Err(e) => return Some(primera_linea(&e.to_string(), "rechazado sin detalle")),
+        Err(e) => {
+            return Some(Freno::Otro(primera_linea(
+                &e.to_string(),
+                "rechazado sin detalle",
+            )))
+        }
     };
     if recibos::pedidos_de_pr(p.root, p.pr).is_empty() {
-        return Some(format!(
+        return Some(Freno::Otro(format!(
             "PR #{} sin pedido: la línea o el pedido ya no tiene entregas para mergear",
             p.pr
-        ));
+        )));
     }
     let vista = vista(p);
     if vista.as_ref().is_some_and(|(e, _)| e == "MERGED") {
@@ -124,18 +146,18 @@ pub fn prechequear(p: &Previo) -> Option<String> {
     if let Some((estado, h)) = &vista {
         if estado != "OPEN" || p.head.is_some_and(|x| x != h) {
             let corto = |s: &str| s.chars().take(12).collect::<String>();
-            return Some(format!(
+            return Some(Freno::Otro(format!(
                 "PR #{} no está abierta con el head {} ({estado}, {}): el head fue modificado",
                 p.pr,
                 p.head.map_or_else(|| "None".to_string(), corto),
                 corto(h)
-            ));
+            )));
         }
     }
     let head = p.head.map(str::to_string).or(actual)?;
     let ui = match firma_nativa::ui_de_pr(p.root, p.pr, p.git) {
         Ok(u) => u != Some(false),
-        Err(e) => return Some(primera_linea(&e, "rechazado sin detalle")),
+        Err(e) => return Some(Freno::Otro(primera_linea(&e, "rechazado sin detalle"))),
     };
     let juicio = Juicio {
         project: p.project,
@@ -146,17 +168,17 @@ pub fn prechequear(p: &Previo) -> Option<String> {
         ui: Some(ui),
         git: p.git,
     };
-    if let Some(m) = firma_nativa::motivo_pendiente(&juicio) {
-        return Some(m);
+    if let Err(m) = firma_nativa::juzgar(&juicio) {
+        return Some(Freno::Firma(primera_linea(&m, "política sin cumplir")));
     }
     if !p.merge_auto && ui && falta_preview(p.root, p.pr) {
-        return Some(p.linea.map_or_else(
+        return Some(Freno::Otro(p.linea.map_or_else(
             || {
                 "registra el preview (relay dev_worktree registrar-preview) o --sin-preview antes del merge"
                     .to_string()
             },
             |l| format!("registra el preview de la línea (registrar-preview --linea {l}) antes del merge"),
-        ));
+        )));
     }
     let main = p.git.correr(p.project, &["rev-parse", MAIN]).ok()?;
     let main = main.trim();
@@ -172,12 +194,12 @@ pub fn prechequear(p: &Previo) -> Option<String> {
             Ok((true, _)) => {}
             Ok((false, archivos)) => {
                 let lista: Vec<&str> = archivos.iter().take(5).map(String::as_str).collect();
-                return Some(format!(
+                return Some(Freno::Otro(format!(
                     "el PR #{} atrasa origin/main con conflictos de texto ({}): ponla al día y \
 vuelve a registrar",
                     p.pr,
                     lista.join(", ")
-                ));
+                )));
             }
             Err(_) => return None,
         }
@@ -189,8 +211,8 @@ vuelve a registrar",
     match relay_gate::borrados::revisar(p.git, p.project, &head, p.candados_ok, &globs) {
         Ok(relay_gate::borrados::Salida::Pasa(_)) => None,
         Ok(relay_gate::borrados::Salida::Rechazo(t)) => {
-            Some(primera_linea(&t, "rechazado sin detalle"))
+            Some(Freno::Otro(primera_linea(&t, "rechazado sin detalle")))
         }
-        Err(e) => Some(primera_linea(&e, "rechazado sin detalle")),
+        Err(e) => Some(Freno::Otro(primera_linea(&e, "rechazado sin detalle"))),
     }
 }

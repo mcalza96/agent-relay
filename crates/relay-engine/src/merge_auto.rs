@@ -4,7 +4,6 @@
 //! over the same sha: the registered `pr_head`. Without requests, head or a
 //! met policy it does nothing.
 
-use crate::firma_nativa::{self, Juicio};
 use crate::merge_encolar::{encolar_merge, Encargo, Salida};
 use crate::merge_previo::Previo;
 use relay_core::json::texto_lleno;
@@ -239,21 +238,6 @@ pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
     let gestion = a.root.parent().unwrap_or(a.root);
     // Non-empty: the `SinPedidos` return above covers the empty case.
     let primero = &pedidos[0];
-    let ui = firma_nativa::ui_de_pr(a.root, a.pr, a.git)? != Some(false);
-    let juicio = Juicio {
-        project,
-        root: a.root,
-        gestion,
-        pr: a.pr,
-        sha: &head,
-        ui: Some(ui),
-        git: a.git,
-    };
-    if firma_nativa::juzgar(&juicio).is_err() {
-        let aviso = firma_nativa::motivo_pendiente(&juicio)
-            .unwrap_or_else(|| "política sin cumplir".to_string());
-        return Ok(Veredicto::Procede(Resultado::Pendiente(aviso)));
-    }
     let datos = crate::receipt_base::show(a.root, primero).unwrap_or(Value::Null);
     let lanzamiento = lanzamientos
         .iter()
@@ -292,6 +276,7 @@ pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
     Ok(Veredicto::Procede(match encolar_merge(&encargo)? {
         Salida::Encolado(id) => Resultado::Encolado(id),
         Salida::Rechazado(m) => Resultado::Rechazado(m),
+        Salida::Pendiente(m) => Resultado::Pendiente(m),
     }))
 }
 

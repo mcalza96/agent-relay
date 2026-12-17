@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::github::FalsoGitHub;
-use relay_engine::merge_previo::{falta_preview, prechequear, Previo};
+use relay_engine::merge_previo::{falta_preview, prechequear, Freno, Previo};
 use relay_git::arbol::GitCli;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -105,7 +105,9 @@ fn a_pr_without_request_is_refused_first() {
     let m = prechequear(&previo(&c, "abc", &f)).unwrap();
     assert_eq!(
         m,
-        "PR #7 sin pedido: la línea o el pedido ya no tiene entregas para mergear"
+        Freno::Otro(
+            "PR #7 sin pedido: la línea o el pedido ya no tiene entregas para mergear".into()
+        )
     );
 }
 
@@ -116,7 +118,9 @@ fn a_missing_signature_refuses_and_a_signed_clean_pr_queues() {
     let head = rama(&c, &main, "dos\n");
     recibo(&c, &head, true);
     let f = FalsoGitHub::default();
-    let m = prechequear(&previo(&c, &head, &f)).expect("sin firma");
+    let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
+        panic!("a missing signature is a Firma brake");
+    };
     assert!(m.contains("tecnica") || m.contains("firma"), "{m}");
     firmar(&c, &head);
     assert_eq!(prechequear(&previo(&c, &head, &f)), None);
@@ -137,7 +141,7 @@ fn a_text_conflict_with_main_is_refused_with_its_files() {
     let f = FalsoGitHub::default();
     let m = prechequear(&previo(&c, &head, &f)).unwrap();
     assert_eq!(
-        m,
+        m.motivo(),
         "el PR #7 atrasa origin/main con conflictos de texto (a.txt): ponla al día y vuelve a registrar"
     );
 }
