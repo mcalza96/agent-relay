@@ -7,6 +7,7 @@
 use relay_core::testkit::github::FalsoGitHub;
 use relay_engine::aprobar::{aprobar, Aprobacion};
 use relay_engine::firmante::{Firmante, Sistema};
+use relay_engine::merge_auto::{encolar_listas, Resultado, Veredicto};
 use relay_engine::merge_encolar::{candados_ok_vigente, encolar_merge, Encargo, Salida};
 use relay_engine::merge_previo::Previo;
 use relay_gate::cola::Entrada;
@@ -144,6 +145,25 @@ fn firmar(c: &Caso, candados_ok: Option<&str>) -> Value {
     .unwrap()
 }
 
+/// FLUJO-COLA-AL-MOTOR: `aprobar` records the signature and wakes the
+/// drainer; the drainer's sweep is the one enqueue decision.
+fn drenar(c: &Caso) -> Vec<(u64, Veredicto)> {
+    encolar_listas(
+        &c.root,
+        &GitCli,
+        &FalsoGitHub::default(),
+        Path::new("/no/existe/bin/relay"),
+    )
+    .unwrap()
+}
+
+fn encolado(c: &Caso) -> String {
+    match drenar(c).as_slice() {
+        [(7, Veredicto::Procede(Resultado::Encolado(id)))] => id.clone(),
+        otro => panic!("{otro:?}"),
+    }
+}
+
 fn filas(c: &Caso) -> Vec<Entrada> {
     relay_gate::cola_io::leer(&c.gestion).unwrap()
 }
@@ -190,13 +210,10 @@ fn aprobar_con_candados_ok_encola_el_merge_automatico_con_el_motivo() {
 
     let fila_firma = firmar(&c, Some(MOTIVO));
     assert_eq!(
-        fila_firma["merge_auto"]["estado"], "merge-encolado",
+        fila_firma["merge_auto"], "drenador-despertado",
         "{fila_firma}"
     );
-    let id = fila_firma["merge_auto"]["gate_pedido"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let id = encolado(&c);
     let encolada = fila(&c, &id);
     assert_eq!(encolada.estado, "encolado");
     assert_eq!(
@@ -243,12 +260,12 @@ fn aprobar_con_candados_ok_sobre_base_preexistente_encola_con_el_motivo() {
 
     let fila_firma = firmar(&c, Some(MOTIVO));
     assert_eq!(
-        fila_firma["merge_auto"]["estado"], "merge-encolado",
+        fila_firma["merge_auto"], "drenador-despertado",
         "{fila_firma}"
     );
-    let id = fila_firma["merge_auto"]["gate_pedido"].as_str().unwrap();
+    let id = encolado(&c);
     assert_eq!(
-        fila(&c, id)
+        fila(&c, &id)
             .resto
             .get("candados_ok")
             .and_then(Value::as_str),
@@ -267,12 +284,13 @@ fn aprobar_sin_candados_ok_rechaza_el_merge_automatico_por_borrados() {
     let c = caso();
     let fila_firma = firmar(&c, None);
     assert_eq!(
-        fila_firma["merge_auto"]["estado"], "merge-rechazado",
+        fila_firma["merge_auto"], "drenador-despertado",
         "{fila_firma}"
     );
-    let motivo = fila_firma["merge_auto"]["motivo"]
-        .as_str()
-        .unwrap_or_default();
+    let hechos = drenar(&c);
+    let [(7, Veredicto::Procede(Resultado::Rechazado(motivo)))] = hechos.as_slice() else {
+        panic!("{hechos:?}");
+    };
     assert!(motivo.contains("candados: el PR borra"), "{motivo}");
     assert!(filas(&c).is_empty(), "{:?}", filas(&c));
     // Sin sello, la lectura vigente no inventa autorizacion.

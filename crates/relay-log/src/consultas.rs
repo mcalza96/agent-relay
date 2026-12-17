@@ -194,6 +194,29 @@ pub fn tickets_desde(base: &Connection, desde: i64) -> Result<(i64, BTreeSet<Str
     Ok((cursor, tickets))
 }
 
+/// Requests with an event past `desde`, and the new cursor (the highest
+/// id seen): the drainer's enqueue sweep reads which PRs changed.
+pub fn pedidos_desde(base: &Connection, desde: i64) -> Result<(i64, BTreeSet<String>), Error> {
+    let mut consulta = base.prepare("SELECT id, tipo, pedido FROM eventos WHERE id > ?1")?;
+    let filas = consulta.query_map(rusqlite::params![desde], |fila| {
+        Ok((
+            fila.get::<_, i64>(0)?,
+            fila.get::<_, String>(1)?,
+            fila.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut cursor = desde;
+    let mut pedidos = BTreeSet::new();
+    for fila in filas {
+        let (id, tipo, pedido) = fila?;
+        cursor = cursor.max(id);
+        if !PREFIJOS_SIN_PEDIDO.iter().any(|p| tipo.starts_with(p)) {
+            pedidos.insert(pedido);
+        }
+    }
+    Ok((cursor, pedidos))
+}
+
 /// Whether the order already carries a `Mergeada` event (the close of a
 /// forge-merged PR records it when missing, before `Cerrado`).
 pub fn mergeada_registrada(base: &Connection, pedido: &str) -> Result<bool, Error> {

@@ -8,7 +8,6 @@
 //! The decision itself is [`crate::revisar::op_review`].
 
 use crate::avisos_real::buzon_de_rol;
-use crate::merge_auto::{merge_si_cumple, Auto, Resultado, Veredicto};
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::PedidoId;
 use relay_core::json::texto_opt;
@@ -167,23 +166,11 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
         fila["causa"] = revision["causa"].clone();
         return Ok(Hecho { fila, marcar: None });
     }
-    if let Some(pr) = pr {
-        let auto = merge_si_cumple(&Auto {
-            root: r.root,
-            pr,
-            sha: None,
-            git: r.git,
-            forja: r.forja,
-            relay: r.relay,
-        })?;
-        fila["merge_auto"] = match auto {
-            Veredicto::Procede(Resultado::Encolado(_)) => json!("merge-encolado"),
-            Veredicto::Procede(Resultado::Rechazado(m)) => {
-                json!({"estado": "merge-rechazado", "motivo": m})
-            }
-            Veredicto::Procede(Resultado::Pendiente(_)) => json!("merge-pendiente"),
-            Veredicto::NoProcede(_) => Value::Null,
-        };
+    if pr.is_some() {
+        // FLUJO-COLA-AL-MOTOR: the review is recorded; the drainer decides
+        // the enqueue (`merge_auto::encolar_listas`) and reports it.
+        crate::merge_encolar::despertar_drenador(r.root.parent().unwrap_or(r.root), r.relay);
+        fila["merge_auto"] = json!("drenador-despertado");
     }
     Ok(Hecho { fila, marcar: None })
 }

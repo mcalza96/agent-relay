@@ -8,7 +8,7 @@ use crate::avisos_real::{buzon_de_rol, EntornoReal};
 use crate::firma_nativa::{self, Juicio};
 use crate::firma_ops::{approve, candados_stamp};
 use crate::firmante::{sesion_registrada, Firmante};
-use crate::merge_auto::{merge_si_cumple, Auto, NoEncolado, Resultado, Veredicto};
+use crate::merge_auto::{registrada, NoEncolado, Resultado};
 use crate::registro_preview::registrar_sin_preview;
 use relay_avisos::envio::{enviar, Envio};
 use relay_config::proyecto;
@@ -385,23 +385,33 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
             let motivo = motivo_roja_otra(cola_gestion, &id, a.pr);
             merge_auto = Some(no_encolado_json(&motivo, a.root, Some(a.sha)));
         }
-        FirmaFila::Nada => match merge_si_cumple(&Auto {
-            root: a.root,
-            pr: a.pr,
-            sha: Some(a.sha),
-            git: a.git,
-            forja: a.forja,
-            relay: a.relay,
-        })? {
-            Veredicto::Procede(Resultado::Pendiente(a)) => {
-                pendiente = true;
-                merge_auto = Some(resultado_json(&Resultado::Pendiente(a)));
-            }
-            Veredicto::Procede(r) => merge_auto = Some(resultado_json(&r)),
-            Veredicto::NoProcede(m) => {
+        FirmaFila::Nada => {
+            // FLUJO-COLA-AL-MOTOR: the signature is recorded; the drainer
+            // decides the enqueue (`merge_auto::encolar_listas`). Only the
+            // cheap checks and the policy stay here, to name what is missing.
+            if let Err(m) = registrada(a.root, a.pr, Some(a.sha))? {
                 merge_auto = Some(no_encolado_json(&m, a.root, Some(a.sha)));
+            } else {
+                let juicio = Juicio {
+                    project,
+                    root: a.root,
+                    gestion: &gestion,
+                    pr: a.pr,
+                    sha: a.sha,
+                    ui: Some(ui),
+                    git: a.git,
+                };
+                if firma_nativa::juzgar(&juicio).is_err() {
+                    pendiente = true;
+                    let aviso = firma_nativa::motivo_pendiente(&juicio)
+                        .unwrap_or_else(|| "política sin cumplir".to_string());
+                    merge_auto = Some(resultado_json(&Resultado::Pendiente(aviso)));
+                } else {
+                    crate::merge_encolar::despertar_drenador(cola_gestion, a.relay);
+                    merge_auto = Some(json!("drenador-despertado"));
+                }
             }
-        },
+        }
     }
     if let Some(m) = merge_auto {
         fila.insert("merge_auto".into(), m);
