@@ -378,30 +378,16 @@ impl Opencode {
     }
 }
 
-/// `opencode api session.interrupt`: stops the running turn of `sesion`.
+/// `session.interrupt`: stops the running turn of `sesion`, through the one
+/// opencode service seam ([`CliApi`][crate::harness_opencode::CliApi]).
 ///
 /// # Errors
-/// The CLI's stderr (or exit code) when the call fails.
+/// The service's (or CLI's) error when the call fails.
 pub fn interrumpir_opencode(binario: &str, sesion: &str) -> Result<(), String> {
-    let out = std::process::Command::new(binario)
-        .args([
-            "api",
-            "session.interrupt",
-            "--param",
-            &format!("sessionID={sesion}"),
-        ])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        return Ok(());
-    }
-    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    Err(if err.is_empty() {
-        format!("session.interrupt: {}", out.status)
-    } else {
-        format!("session.interrupt: {err}")
-    })
+    use crate::harness_opencode::{ApiOpencode, CliApi};
+    CliApi::nuevo(binario.into())
+        .api("session.interrupt", Some(sesion), None, &[])
+        .map(|_| ())
 }
 
 /// PIDs of the live `opencode run` processes whose command line carries
@@ -545,14 +531,12 @@ pub fn detener_arbol(
 /// `None` when the service cannot answer (then the store is the only judge).
 #[must_use]
 pub fn activas_opencode(binario: &str) -> Option<Vec<String>> {
-    let out = std::process::Command::new(binario)
-        .args(["api", "session.active"])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    let cuerpo: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    Some(match cuerpo.get("data") {
+    use crate::harness_opencode::{ApiOpencode, CliApi};
+    let datos = CliApi::nuevo(binario.into())
+        .api("session.active", None, None, &[])
+        .ok()?;
+    let datos: Option<serde_json::Value> = datos.and_then(|d| serde_json::from_str(&d).ok());
+    Some(match datos {
         Some(serde_json::Value::Object(m)) => m.keys().cloned().collect(),
         Some(serde_json::Value::Array(a)) => a
             .iter()

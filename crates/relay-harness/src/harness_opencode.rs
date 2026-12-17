@@ -57,6 +57,93 @@ impl CliApi {
     }
 }
 
+/// The hot operations, straight to the running service over HTTP. The CLI
+/// probes the service with a 2 s timeout and, after three misses, kills and
+/// restarts it, cutting every live dev at once (ECONNRESET, 2026-12-17: four
+/// restarts, eleven devs). `None`: not one of these, or no service to call.
+fn por_http(
+    operacion: &str,
+    sid: Option<&str>,
+    datos: Option<&str>,
+    params: &[(&str, &str)],
+) -> Option<Result<Option<String>, String>> {
+    let (metodo, ruta) = match (operacion, sid) {
+        ("session.active", None) => ("GET", "/api/session/active".to_string()),
+        ("session.interrupt" | "session.prompt", Some(s)) => {
+            ("POST", format!("/api/session/{s}/{}", &operacion[8..]))
+        }
+        _ => return None,
+    };
+    // The service's own record: address and local password. The password
+    // reaches curl on stdin, never on the command line.
+    let casa = relay_core::entorno::casa()?;
+    let registro: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(casa.join(".local/state/opencode/service.json")).ok()?,
+    )
+    .ok()?;
+    let url = registro.get("url")?.as_str()?.trim_end_matches('/');
+    let clave = registro.get("password")?.as_str()?;
+    let consulta: Vec<String> = params.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let mut cmd = Command::new("curl");
+    cmd.args([
+        "-sS",
+        "-K",
+        "-",
+        "--max-time",
+        "120",
+        "-w",
+        "\n%{http_code}",
+        "-X",
+        metodo,
+    ]);
+    if let Some(d) = datos {
+        cmd.args(["-H", "content-type: application/json", "--data-binary", d]);
+    }
+    cmd.arg(if consulta.is_empty() {
+        format!("{url}{ruta}")
+    } else {
+        format!("{url}{ruta}?{}", consulta.join("&"))
+    });
+    let mut hijo = cmd
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    let config = format!(
+        "user = \"opencode:{}\"\n",
+        clave.replace('\\', "\\\\").replace('"', "\\\"")
+    );
+    if let Some(mut entrada) = hijo.stdin.take() {
+        use std::io::Write;
+        let _ = entrada.write_all(config.as_bytes());
+    }
+    let out = hijo.wait_with_output().ok()?;
+    // curl 7: nothing listens. The CLI starts the service; with no service
+    // there is no live dev to cut.
+    if out.status.code() == Some(7) {
+        return None;
+    }
+    let texto = String::from_utf8_lossy(&out.stdout);
+    let (cuerpo, codigo) = texto.rsplit_once('\n').unwrap_or(("", &texto));
+    if !out.status.success() || !codigo.starts_with('2') {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Some(Err(format!(
+            "{operacion}: {codigo} {}{}",
+            cuerpo.trim(),
+            err.trim()
+        )));
+    }
+    if cuerpo.trim().is_empty() {
+        return Some(Ok(None));
+    }
+    Some(
+        serde_json::from_str::<serde_json::Value>(cuerpo)
+            .map(|v| v.get("data").map(|d| d.to_string()))
+            .map_err(|e| format!("{operacion}: {e}")),
+    )
+}
+
 impl ApiOpencode for CliApi {
     fn api(
         &mut self,
@@ -65,6 +152,9 @@ impl ApiOpencode for CliApi {
         datos: Option<&str>,
         params: &[(&str, &str)],
     ) -> Result<Option<String>, String> {
+        if let Some(r) = por_http(operacion, sid, datos, params) {
+            return r;
+        }
         let mut cmd = Command::new(&self.binario);
         cmd.args(["api", operacion]);
         if let Some(s) = sid {
