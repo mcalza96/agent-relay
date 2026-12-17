@@ -22,6 +22,18 @@ This skill is tool-agnostic. It works with any coding agent (Claude Code, openco
 
 - `relay panel <gestion> [--cada S] [--json] [--una-vez] [--refrescos N]` — pulso del enjambre en vivo en la terminal.
 
+## Equipo nuevo
+
+1. Clona la skill y corre `relay install <proyecto>`. Ese comando instala las entradas del
+   proyecto y el plugin `buzon-relay` de Claude Code, en `.claude/settings.local.json`.
+2. Abre Claude Code en el proyecto y acepta el marketplace `agent-relay` cuando lo pida.
+3. Comprueba con `relay install <proyecto> --check`. Debe decir `plugin buzon-relay: instalado`;
+   si no, dice el primer problema que encuentra.
+
+Si Claude Code no acepta el marketplace, el respaldo es
+`claude --plugin-dir <skill>/adapters/claude/buzon-relay`. Sin el plugin, una sesión de Claude
+no despierta sola cuando le llega correo. Detalle en `references/inbox.md`.
+
 ## When to use
 
 - The work spans several sessions, several files, or several agents.

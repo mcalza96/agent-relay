@@ -232,3 +232,56 @@ fn install_corto_con_proyecto_posicional_equivale_a_dist_install() {
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("verificadas"), "{out}");
 }
+
+#[test]
+fn install_deja_el_plugin_del_buzon_por_maquina_y_check_lo_verifica() {
+    // Un equipo nuevo: `relay install` desde una skill instalada deja el
+    // plugin buzon-relay en `.claude/settings.local.json` (rutas de esta
+    // máquina), nunca en el `.claude/settings.json` compartido, y
+    // `--check` lo reporta.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let repo = tmp.path().join("repo");
+    let skill = tmp.path().join("skill");
+    for dir in [
+        &home,
+        &repo,
+        &skill.join("bin"),
+        &skill.join(".claude-plugin"),
+    ] {
+        std::fs::create_dir_all(dir).expect("dir");
+    }
+    std::fs::write(skill.join("SKILL.md"), "# skill\n").expect("SKILL.md");
+    std::fs::write(skill.join("bin/relay"), "").expect("bin/relay");
+    std::fs::write(skill.join(".claude-plugin/marketplace.json"), "{}").expect("marketplace");
+    let arg = repo.to_string_lossy().to_string();
+    let env = [
+        ("HOME", home.to_str().expect("home")),
+        ("RELAY_REPO", skill.to_str().expect("skill")),
+    ];
+    let vacia = "/tmp/ad-vacia-install-plugin";
+    let (code, out, err) = relay(&["install", &arg, "--adapters-dir", vacia, "--check"], &env);
+    assert_ne!(code, 0, "sin instalar, --check falla: {out}");
+    assert!(out.contains("sin instalar"), "{out}{err}");
+
+    let (code, out, err) = relay(&["install", &arg, "--adapters-dir", vacia], &env);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("plugin buzon-relay: instalado"), "{out}");
+    let local: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(repo.join(".claude/settings.local.json")).expect("local"),
+    )
+    .expect("json");
+    assert_eq!(local["enabledPlugins"]["buzon-relay@agent-relay"], true);
+    assert_eq!(
+        local["extraKnownMarketplaces"]["agent-relay"]["source"]["path"],
+        skill.to_string_lossy().as_ref()
+    );
+    assert!(
+        !repo.join(".claude/settings.json").exists(),
+        "el archivo compartido no se toca"
+    );
+
+    let (code, out, err) = relay(&["install", &arg, "--adapters-dir", vacia, "--check"], &env);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("plugin buzon-relay: instalado"), "{out}");
+}

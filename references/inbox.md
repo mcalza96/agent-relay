@@ -223,15 +223,17 @@ human writes to it, so a message that unblocks it would wait for the human anywa
   `AGENT_RELAY_RELAY`, que el adapter escribe en el `.claude/settings.json` del proyecto; el plugin
   no arma rutas relativas. En `claude -p --resume` el plugin no abre turno (el driver ya lo hace):
   solo actúa cuando `isInteractive`.
-  - Instalación (decisión P1(a)): el escritor nativo es
-    `crates/relay-cli/src/cmd/skill_al_dia/plugin_claude.rs`, invocado por el gate de
-    `skill_al_dia`: al arrancar (cada comando `relay`) chequea el proyecto dueño del buzón y,
-    si `env.AGENT_RELAY_RELAY` nombra un archivo que ya no existe, lo reescribe a
-    `["<skill>/bin/relay"]` y lo dice por stderr; el comando `relay skill_al_dia <buzón>` además
-    fusiona en `<proyecto>/.claude/settings.json` el marketplace `directory` (`agent-relay`,
-    apuntando a la skill instalada), `enabledPlugins` (`buzon-relay@agent-relay`) y
-    `env.AGENT_RELAY_RELAY` cuando falta la clave, sin tocar `~/.claude/settings.json` ni ninguna
-    otra clave del proyecto. La versión del plugin (0.3.0) sube cada vez que cambia `hooks/`:
+  - Instalación: `relay install <proyecto>` (equipo nuevo) y `relay skill_al_dia <buzón>` escriben
+    por el mismo escritor, `crates/relay-cli/src/cmd/skill_al_dia/plugin_claude.rs`. Fusiona en
+    `<proyecto>/.claude/settings.local.json` el marketplace `directory` (`agent-relay`, apuntando
+    a la skill instalada), `enabledPlugins` (`buzon-relay@agent-relay`) y `env.AGENT_RELAY_RELAY`.
+    Va al archivo por máquina porque son rutas de este equipo, y lo deja en `.gitignore`. No
+    toca `.claude/settings.json` ni `~/.claude/settings.json`. Al arrancar, cada comando `relay`
+    revisa además si `env.AGENT_RELAY_RELAY` (del archivo local o, en instalaciones viejas, del
+    compartido) nombra un archivo que ya no existe; si es así, lo reescribe en el local a
+    `["<skill>/bin/relay"]` y lo dice por stderr. `relay install <proyecto> --check` dice si el
+    plugin quedó instalado o cuál es el primer problema. Un checkout de desarrollo (sin
+    `bin/relay`) no recibe el plugin. La versión del plugin (0.3.0) sube cada vez que cambia `hooks/`:
     `plugin.json` y `.claude-plugin/marketplace.json` se mueven juntos o el caché del marketplace
     no se refresca.
   - Respaldo (opción (b), solo si la aceptación única del marketplace bloquea):

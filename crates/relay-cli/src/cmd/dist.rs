@@ -293,13 +293,73 @@ fn install_cli(args: &[String]) -> i32 {
     match instalar::instalar(&p) {
         Ok(hecho) => {
             print!("{}", instalar::informe(&hecho, p.check));
-            if hecho.errores.is_empty() {
+            let plugin_ok = plugin_claude(&repo, p.check);
+            if hecho.errores.is_empty() && plugin_ok {
                 0
             } else {
                 1
             }
         }
         Err(e) => falla(PROG, &e.to_string()),
+    }
+}
+
+/// The `buzon-relay` Claude plugin, installed per machine into
+/// `<project>/.claude/settings.local.json` from the skill checkout this
+/// binary runs from (else the installed skill). `--check` only reports.
+/// True when the plugin is (or was left) installed.
+fn plugin_claude(project: &Path, check: bool) -> bool {
+    use super::skill_al_dia::plugin_claude::{ensure, estado};
+    let skill = match relay_core::raiz::raiz_repo().or_else(|| {
+        super::skill_al_dia::rutas::skill_dir()
+            .ok()
+            .map(PathBuf::from)
+    }) {
+        Some(skill) => skill,
+        None => {
+            println!("plugin buzon-relay: sin skill a la vista");
+            return false;
+        }
+    };
+    // A dev checkout has no `bin/relay` for the plugin to call: only an
+    // installed skill gets the plugin.
+    if !skill.join("bin").join("relay").is_file() {
+        println!(
+            "plugin buzon-relay: omitido ({} no es una skill instalada: falta bin/relay)",
+            skill.display()
+        );
+        return true;
+    }
+    if check {
+        return match estado(project, &skill) {
+            None => {
+                println!("plugin buzon-relay: instalado");
+                true
+            }
+            Some(problema) => {
+                println!("plugin buzon-relay: {problema}");
+                false
+            }
+        };
+    }
+    match ensure(project, &skill) {
+        Ok(hecho) => {
+            let que = if hecho.changed {
+                "instalado"
+            } else {
+                "ya estaba"
+            };
+            println!(
+                "plugin buzon-relay: {que} en {}/.claude/settings.local.json; \
+                 al abrir Claude Code en el proyecto, acepta el marketplace agent-relay",
+                project.display()
+            );
+            true
+        }
+        Err(e) => {
+            println!("plugin buzon-relay: {e}");
+            false
+        }
     }
 }
 

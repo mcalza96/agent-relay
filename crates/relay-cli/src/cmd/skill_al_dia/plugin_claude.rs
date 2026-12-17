@@ -1,16 +1,21 @@
 //! Native writer for the `buzon-relay` Claude plugin settings
 //! (BUZON-RELAY-NATIVO).
 //!
-//! Replaces the old Python `relay install` merge: the marketplace entry,
-//! `enabledPlugins` and `env.AGENT_RELAY_RELAY = ["<skill>/bin/relay"]` are
-//! fused into `<project>/.claude/settings.json`, preserving every other
-//! key. A stored relay argv that points at a file which no longer exists
+//! The marketplace entry, `enabledPlugins` and
+//! `env.AGENT_RELAY_RELAY = ["<skill>/bin/relay"]` are fused into
+//! `<project>/.claude/settings.local.json`, preserving every other key.
+//! Those values are absolute paths of this machine, so they go to the
+//! per-machine file, which [`ensure`] keeps git-ignored; the shared
+//! `.claude/settings.json` is only read, for the argv older installs wrote
+//! there. A stored relay argv that points at a file which no longer exists
 //! (the deleted `scripts/relay.py`, RUST-94-CORTE-FINAL) is rewritten to
 //! the native binary; the startup check in the skill gate says so on
-//! stderr when it corrects one.
+//! stderr when it corrects one. Both `relay install` and `skill_al_dia`
+//! write through [`ensure`]; `relay install --check` reads [`estado`].
 
 use std::path::{Path, PathBuf};
 
+use relay_git::arbol::{Git, GitCli};
 use serde_json::Value;
 
 use super::origen::checkout_principal;
@@ -35,8 +40,17 @@ pub struct Outcome {
     pub corrected: Option<String>,
 }
 
-/// `<project>/.claude/settings.json`.
+/// The per-machine file the plugin keys go to, relative to the project.
+const LOCAL: &str = ".claude/settings.local.json";
+
+/// `<project>/.claude/settings.local.json`: where the plugin keys are written.
 fn settings_path(project: &Path) -> PathBuf {
+    project.join(LOCAL)
+}
+
+/// `<project>/.claude/settings.json`: the shared file older installs wrote
+/// the relay argv to. Read only, to repair a broken argv left there.
+fn shared_settings_path(project: &Path) -> PathBuf {
     project.join(".claude/settings.json")
 }
 
@@ -167,18 +181,80 @@ fn reconciled(settings: &Value, project: &Path, skill: &Path) -> (Value, Outcome
     (next, outcome)
 }
 
-/// Fuse the plugin settings into `<project>/.claude/settings.json`
-/// (creating the file when missing) and report what changed. A corrupt
-/// settings file is an error, never silently overwritten.
+/// The settings at `path`: `{}` when missing, an error when unreadable.
+fn read_settings_file(path: &Path) -> Result<Value, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text)
+            .map_err(|e| format!("{}: settings ilegible ({e})", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::json!({})),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Keep the per-machine settings file out of git: when the project is a
+/// git work tree and git does not ignore it yet, append it to the
+/// project's `.gitignore`. Outside a git work tree there is nothing to do.
+fn keep_local_ignored(project: &Path) -> Result<(), String> {
+    if GitCli
+        .correr(project, &["rev-parse", "--is-inside-work-tree"])
+        .is_err()
+    {
+        return Ok(());
+    }
+    if GitCli
+        .correr(project, &["check-ignore", "-q", LOCAL])
+        .is_ok()
+    {
+        return Ok(());
+    }
+    let path = project.join(".gitignore");
+    let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(LOCAL);
+    text.push('\n');
+    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// What `relay install --check` reports: `None` when the plugin is
+/// installed for `project` and points at files that exist, else the first
+/// problem in one line. Writes nothing.
+pub fn estado(project: &Path, skill: &Path) -> Option<String> {
+    let manifest = skill.join(".claude-plugin/marketplace.json");
+    if !manifest.is_file() {
+        return Some(format!(
+            "falta {}: la skill no trae el plugin buzon-relay",
+            manifest.display()
+        ));
+    }
+    if !relay_binary(skill).is_file() {
+        return Some(format!("falta {}", relay_binary(skill).display()));
+    }
+    let path = settings_path(project);
+    let settings = match read_settings_file(&path) {
+        Ok(s) => s,
+        Err(e) => return Some(e),
+    };
+    let (_, outcome) = reconciled(&settings, project, skill);
+    outcome.changed.then(|| {
+        format!(
+            "{}: plugin buzon-relay sin instalar o desactualizado (corre `relay install {}`)",
+            path.display(),
+            project.display()
+        )
+    })
+}
+
+/// Fuse the plugin settings into `<project>/.claude/settings.local.json`
+/// (creating the file when missing), keep that file git-ignored, and report
+/// what changed. A corrupt settings file is an error, never silently
+/// overwritten.
 pub fn ensure(project: &Path, skill: &Path) -> Result<Outcome, String> {
     let path = settings_path(project);
-    let settings: Value = match std::fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str(&text)
-            .map_err(|e| format!("{}: settings ilegible ({e})", path.display()))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    };
+    let settings = read_settings_file(&path)?;
     let (next, outcome) = reconciled(&settings, project, skill);
+    keep_local_ignored(project)?;
     if outcome.changed {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -215,16 +291,25 @@ fn project_of(mailbox: Option<&str>) -> Option<PathBuf> {
 /// skill gate never breaks on this repair.
 pub(crate) fn repair_broken(skill: &str, mailbox: Option<&str>) -> Option<String> {
     let project = project_of(mailbox)?;
+    // The local file wins when it holds the key; else the shared one, where
+    // installs before the per-machine file stored it.
+    let stored = |path: PathBuf| -> Option<Value> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let settings: Value = serde_json::from_str(&text).ok()?;
+        settings.get("env")?.get(RELAY_ENV).cloned()
+    };
     let path = settings_path(&project);
-    let text = std::fs::read_to_string(&path).ok()?;
-    let settings: Value = serde_json::from_str(&text).ok()?;
-    let current = settings.get("env")?.get(RELAY_ENV)?;
-    if !relay_points_at_missing_file(current, &project) {
+    let current = stored(path.clone()).or_else(|| stored(shared_settings_path(&project)))?;
+    if !relay_points_at_missing_file(&current, &project) {
         return None;
     }
-    let previous = describe(current);
+    let previous = describe(&current);
+    // A broken argv in the shared file is overridden by the one written
+    // to the local file, so the pass counts when it wrote anything.
     let outcome = ensure(&project, Path::new(skill)).ok()?;
-    outcome.corrected?;
+    if !outcome.changed {
+        return None;
+    }
     Some(format!(
         "corrected {RELAY_ENV} in {}: {previous} -> {}",
         path.display(),
@@ -347,6 +432,33 @@ mod pruebas {
         let after = read_settings(&project);
         assert_eq!(after["enabledPlugins"][PLUGIN_KEY], true);
         assert!(after["env"]["AGENT_RELAY_RELAY"].is_string());
+    }
+
+    #[test]
+    fn estado_reports_a_missing_plugin_until_ensure_installs_it() {
+        let base = tempfile::tempdir().unwrap();
+        let skill = skill_with_binary(base.path());
+        let project = base.path().join("proyecto");
+        std::fs::create_dir_all(&project).unwrap();
+        let sin_manifiesto = estado(&project, &skill).expect("no marketplace yet");
+        assert!(
+            sin_manifiesto.contains("marketplace.json"),
+            "{sin_manifiesto}"
+        );
+        std::fs::create_dir_all(skill.join(".claude-plugin")).unwrap();
+        std::fs::write(skill.join(".claude-plugin/marketplace.json"), "{}").unwrap();
+        let falta = estado(&project, &skill).expect("not installed yet");
+        assert!(falta.contains("sin instalar"), "{falta}");
+        ensure(&project, &skill).unwrap();
+        assert_eq!(
+            estado(&project, &skill),
+            None,
+            "installed and pointing at real files"
+        );
+        assert!(
+            !project.join(".gitignore").exists(),
+            "outside a git work tree nothing is appended"
+        );
     }
 
     #[test]

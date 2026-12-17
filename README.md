@@ -106,6 +106,22 @@ git clone https://github.com/mcalza96/agent-relay ~/.agents/skills/scrum-kanban-
 ~/.agents/skills/scrum-kanban-agents/bin/relay install /path/to/project
 ```
 
+`relay install` also installs the `buzon-relay` Claude Code plugin, which
+wakes an interactive Claude session when its mailbox gets mail. It writes to
+the project's `.claude/settings.local.json`, because the values are paths on
+this machine, and keeps that file git-ignored. The first time you open Claude
+Code in the project, accept the `agent-relay` marketplace when it asks. To
+check a machine:
+
+```sh
+~/.agents/skills/scrum-kanban-agents/bin/relay install /path/to/project --check
+```
+
+It prints `plugin buzon-relay: instalado`, or the first problem it finds and
+the command that fixes it. If your Claude Code refuses the marketplace, load
+the plugin for one session with
+`claude --plugin-dir ~/.agents/skills/scrum-kanban-agents/adapters/claude/buzon-relay`.
+
 The release binaries (`relay-macos-universal`, `relay-linux-x86_64`, each
 with its `.sha256`) are not installs: they are what `relay dist update`
 downloads to bring an already installed checkout up to date.
