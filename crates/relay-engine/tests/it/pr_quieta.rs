@@ -71,6 +71,7 @@ struct Fake {
     red: bool,
     green: bool,
     signed: bool,
+    queued: bool,
     empty_heads: Option<BTreeSet<String>>,
     closed: Vec<u64>,
     comments: Vec<String>,
@@ -102,6 +103,9 @@ impl Mundo for Fake {
     }
     fn firmado_pr(&self, _pr: u64, _head: &str) -> bool {
         self.signed
+    }
+    fn merge_en_cola(&self, _p: &str, _pr: u64, _head: &str) -> bool {
+        self.queued
     }
     fn diff_vacio(&self, _p: &str, h: &str) -> Option<bool> {
         self.empty_heads.as_ref().map(|heads| heads.contains(h))
@@ -222,6 +226,7 @@ fn base() -> pr_quieta::Entrada {
         firma_pedida: false,
         firmada: false,
         merge_encolado: false,
+        merge_en_cola: false,
         diff_vacio: false,
         recibo_cerrado: false,
     }
@@ -243,6 +248,16 @@ fn decide_next_step_from_facts() {
                 ..base()
             },
             Some((Paso::GateRojo, Dueno::Pm)),
+        ),
+        (
+            "a live queue row supersedes an older red of the same head",
+            pr_quieta::Entrada {
+                gate_rojo: true,
+                firma_pedida: true,
+                merge_en_cola: true,
+                ..base()
+            },
+            None,
         ),
         (
             "missing signature",
@@ -379,6 +394,28 @@ fn same_step_notifies_once() {
     // A third pass on the same quiet PR adds nothing.
     let (_, fx) = run(world(), "r1", Value::Null, NOW + 2.0 * QUIET_S, fx);
     assert_eq!(fx.notices.len(), 1, "no duplicate notices");
+}
+
+/// A red gate row of a head that is back in the merge queue (requeued
+/// after a flaky red) is superseded: the queue owns the wait, so no pass
+/// opens a «gate en rojo» commitment while the row is live (#1995, G-4130).
+#[test]
+fn a_live_queue_row_silences_an_older_red() {
+    let world = || Fake {
+        open: Some(BTreeSet::from([5])),
+        red: true,
+        queued: true,
+        quiet_min: Some(5.0),
+        ..Fake::default()
+    };
+    let receipt = delivered("r1", "/repo", 5, "h2", json!({}));
+    let (_, fx) = run(world(), "r1", receipt, NOW, Fx::default());
+    let (_, fx) = run(world(), "r1", Value::Null, NOW + 2.0 * QUIET_S, fx);
+    assert!(
+        fx.notices.is_empty(),
+        "no commitment while queued: {:?}",
+        fx.notices
+    );
 }
 
 // --------------------------------- sweep of closed receipts
