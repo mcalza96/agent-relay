@@ -102,9 +102,17 @@ fn proyecto(base: &Path) -> (PathBuf, PathBuf, PathBuf) {
     (project, inbox, casa)
 }
 
+/// The per-machine settings the plugin keys go to.
 fn settings(project: &Path) -> serde_json::Value {
-    serde_json::from_str(&std::fs::read_to_string(project.join(".claude/settings.json")).unwrap())
-        .unwrap()
+    serde_json::from_str(
+        &std::fs::read_to_string(project.join(".claude/settings.local.json")).unwrap(),
+    )
+    .unwrap()
+}
+
+/// The shared settings, which the writer never touches.
+fn shared(project: &Path) -> String {
+    std::fs::read_to_string(project.join(".claude/settings.json")).unwrap()
 }
 
 type Salida = (i32, String, String);
@@ -152,17 +160,20 @@ fn a_broken_python_argv_is_rewritten_to_the_native_binary() {
     )
     .unwrap();
 
+    let before = shared(&project);
     let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
     assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
     let after = settings(&project);
     assert_eq!(
         after["env"]["AGENT_RELAY_RELAY"],
         serde_json::json!(format!("[\"{}\"]", skill.join("bin/relay").display())),
-        "the argv is the native binary"
+        "the per-machine argv is the native binary, overriding the shared one"
     );
-    assert_eq!(after["env"]["OTRA"], "1", "sibling env keys survive");
-    assert_eq!(after["hooks"], serde_json::json!({"SessionStart": []}));
-    assert_eq!(after["enabledPlugins"]["otro@market"], true);
+    assert_eq!(
+        shared(&project),
+        before,
+        "the shared settings are never rewritten"
+    );
     assert_eq!(after["enabledPlugins"]["buzon-relay@agent-relay"], true);
     assert_eq!(
         after["extraKnownMarketplaces"]["agent-relay"]["source"],
@@ -187,6 +198,7 @@ fn a_missing_relay_key_is_added_by_the_installer_path() {
     )
     .unwrap();
 
+    let before = shared(&project);
     let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
     assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
     let after = settings(&project);
@@ -195,8 +207,11 @@ fn a_missing_relay_key_is_added_by_the_installer_path() {
         serde_json::json!(format!("[\"{}\"]", skill.join("bin/relay").display())),
         "the missing key is added"
     );
-    assert_eq!(after["env"]["OTRA"], "1");
-    assert_eq!(after["hooks"], serde_json::json!({"SessionStart": []}));
+    assert_eq!(
+        shared(&project),
+        before,
+        "the shared settings are never rewritten"
+    );
 }
 
 fn cabeza(skill: &Path) -> String {
