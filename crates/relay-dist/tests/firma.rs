@@ -392,9 +392,10 @@ fn a_timed_out_build_ends_its_whole_tree() {
     )
     .expect("fake cargo");
     std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    // 3 s: under a loaded machine `nice sh` may take a while to fork the
-    // grandchild; the bound must come after it exists.
-    let err = firma::compile_in(tmp.path(), &cargo, std::time::Duration::from_secs(3))
+    // 10 s: under a loaded machine `nice sh` may take a while to fork the
+    // grandchild; the bound must come after it exists (#1997: the cap is
+    // raised, the assertions stay).
+    let err = firma::compile_in(tmp.path(), &cargo, std::time::Duration::from_secs(10))
         .expect_err("past the bound");
     assert!(err.to_string().contains("past"), "{err}");
     let nieto = std::fs::read_to_string(&pidfile).expect("grandchild pid");

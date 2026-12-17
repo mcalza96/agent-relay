@@ -13,6 +13,7 @@
     clippy::duplicate_mod
 )]
 
+use relay_core::testkit::repo::Repo;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -40,7 +41,7 @@ pub fn desmarcar(root: &Path) {
 }
 
 pub struct Mundo {
-    _tmp: tempfile::TempDir,
+    _repo: Repo,
     pub app: PathBuf,
     pub root: PathBuf,
     pub dir: PathBuf,
@@ -52,26 +53,11 @@ impl Mundo {
     /// Application with `main` on `origin` and the request's worktree on
     /// `dev/<ID>` with one commit; launch record, marker, no receipt.
     pub fn nuevo() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let base = relay_core::fs::canonical(tmp.path()).unwrap();
-        let app = base.join("app");
+        let repo = Repo::nuevo().unwrap();
+        let base = repo.base().to_path_buf();
+        let app = repo.app().to_path_buf();
         let root = base.join("gestion").join("inbox");
         std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-        std::fs::create_dir_all(&app).unwrap();
-        correr(&base, "git", &["init", "-q", "--bare", "origin.git"]);
-        let remoto = relay_core::fs::url_git_local(&base.join("origin.git"));
-        for args in [
-            &["init", "-q", "-b", "main"][..],
-            &["config", "user.email", "t@example.test"],
-            &["config", "user.name", "T"],
-            &["config", "core.hooksPath", "/dev/null"],
-            &["remote", "add", "origin", &remoto],
-            &["commit", "-q", "--allow-empty", "-m", "base"],
-            &["push", "-q", "origin", "main"],
-            &["fetch", "-q", "origin"],
-        ] {
-            correr(&app, "git", args);
-        }
         let base_sha = correr(&app, "git", &["rev-parse", "HEAD"]);
         let dir = base.join(".scrum-worktrees").join("app").join(ID);
         let rama = format!("dev/{ID}");
@@ -101,7 +87,7 @@ impl Mundo {
         )
         .unwrap();
         Mundo {
-            _tmp: tmp,
+            _repo: repo,
             app,
             root,
             dir,

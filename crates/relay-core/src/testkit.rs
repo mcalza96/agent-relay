@@ -4,6 +4,9 @@
 #![forbid(unsafe_code)]
 
 pub mod github;
+pub mod repo;
+
+pub use repo::git;
 
 use crate::entorno::{Entorno, Reloj};
 use crate::evento::Instante;

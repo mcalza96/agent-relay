@@ -797,3 +797,318 @@ fn no_raw_os_files_outside_fs() {
         violations.join("\n")
     );
 }
+
+/// TESTKIT-REPO: ningún test crea su propio repo git (`git init`) fuera de
+/// `relay-core/src/testkit/repo.rs`, la primitiva que arma la plantilla una
+/// vez por binario y entrega una copia propia por test. Cubre
+/// `crates/*/tests/**` completos y, en `src`, desde `#[cfg(test)]` (los
+/// `*_pruebas.rs` son test enteros).
+///
+/// Trinquete: `VIOLADORES` lista los archivos que todavía crean su repo y
+/// solo puede achicarse a partir de `LINEA_BASE`, la foto congelada del día
+/// que se agregó la regla. Un archivo nuevo violando la regla, uno que ya
+/// migró y sigue listado, o una entrada que no esté en la línea base, fallan.
+#[test]
+fn no_test_creates_a_git_repo_outside_testkit_repo() {
+    const OWNER: &str = "relay-core/src/testkit/repo.rs";
+
+    const LINEA_BASE: &[&str] = &[
+        "relay-cli/src/cmd/away_pruebas.rs",
+        "relay-cli/src/cmd/gate_ejecutar.rs",
+        "relay-cli/src/cmd/skill_al_dia/origen.rs",
+        "relay-cli/src/cmd/skill_al_dia/sincronizar.rs",
+        "relay-cli/tests/it/away.rs",
+        "relay-cli/tests/it/cerrar_cli.rs",
+        "relay-cli/tests/it/cerrar_mergeada_rebasada.rs",
+        "relay-cli/tests/it/control.rs",
+        "relay-cli/tests/it/descartar_mundo/mod.rs",
+        "relay-cli/tests/it/detener_servicio_cli.rs",
+        "relay-cli/tests/it/dist_cli.rs",
+        "relay-cli/tests/it/entregar_cli.rs",
+        "relay-cli/tests/it/entregar_duplicados.rs",
+        "relay-cli/tests/it/entregar_encolado.rs",
+        "relay-cli/tests/it/estado_rapido.rs",
+        "relay-cli/tests/it/gate_rojo_recibo.rs",
+        "relay-cli/tests/it/instalacion_limpia.rs",
+        "relay-cli/tests/it/linea_cerrar_cli.rs",
+        "relay-cli/tests/it/linea_descartar_cli.rs",
+        "relay-cli/tests/it/mapa_compactacion_cli.rs",
+        "relay-cli/tests/it/rendimiento_cli.rs",
+        "relay-cli/tests/it/request_transition_cli.rs",
+        "relay-cli/tests/it/skill_al_dia_plugin.rs",
+        "relay-cli/tests/it/skill_tras_merge_cli.rs",
+        "relay-cli/tests/it/tablero_al_dia_cli.rs",
+        "relay-cli/tests/it/turn_end_progreso.rs",
+        "relay-dist/src/snapshot.rs",
+        "relay-dist/tests/dist_build.rs",
+        "relay-dist/tests/dist_publish.rs",
+        "relay-dist/tests/firma.rs",
+        "relay-engine/tests/it/alarma_merge.rs",
+        "relay-engine/tests/it/auto_prompt.rs",
+        "relay-engine/tests/it/aviso_pr.rs",
+        "relay-engine/tests/it/aviso_pr_cubre.rs",
+        "relay-engine/tests/it/aviso_pr_mapa.rs",
+        "relay-engine/tests/it/candados_ok_cola.rs",
+        "relay-engine/tests/it/checks_registro.rs",
+        "relay-engine/tests/it/cierre_git.rs",
+        "relay-engine/tests/it/delivery.rs",
+        "relay-engine/tests/it/delivery_check.rs",
+        "relay-engine/tests/it/delivery_retoque.rs",
+        "relay-engine/tests/it/fuente_unica_r6.rs",
+        "relay-engine/tests/it/kernel_memory_budget.rs",
+        "relay-engine/tests/it/lanzador_encolar.rs",
+        "relay-engine/tests/it/mantencion.rs",
+        "relay-engine/tests/it/mapa_compactacion.rs",
+        "relay-engine/tests/it/mecanico.rs",
+        "relay-engine/tests/it/merge_auto.rs",
+        "relay-engine/tests/it/merge_cli.rs",
+        "relay-engine/tests/it/merge_encolar.rs",
+        "relay-engine/tests/it/merge_previo.rs",
+        "relay-engine/tests/it/merge_veto.rs",
+        "relay-engine/tests/it/motor_eficiente.rs",
+        "relay-engine/tests/it/motor_pasada_barata.rs",
+        "relay-engine/tests/it/pedido_propio.rs",
+        "relay-engine/tests/it/poda_pareja.rs",
+        "relay-engine/tests/it/prefirma.rs",
+        "relay-engine/tests/it/prefirma_aplicar.rs",
+        "relay-engine/tests/it/prefirma_reglas.rs",
+        "relay-engine/tests/it/preview_espera.rs",
+        "relay-engine/tests/it/reconciliar.rs",
+        "relay-engine/tests/it/recursos.rs",
+        "relay-engine/tests/it/recursos_build_dirs.rs",
+        "relay-engine/tests/it/reencolar.rs",
+        "relay-engine/tests/it/registro_completar.rs",
+        "relay-engine/tests/it/registro_git.rs",
+        "relay-engine/tests/it/registro_pr.rs",
+        "relay-engine/tests/it/registro_preview.rs",
+        "relay-engine/tests/it/registro_reemplazo.rs",
+        "relay-engine/tests/it/registro_rework_hereda.rs",
+        "relay-engine/tests/it/request_states_clean.rs",
+        "relay-engine/tests/it/resuelto_paridad.rs",
+        "relay-engine/tests/it/retry_desde_trabajando.rs",
+        "relay-engine/tests/it/revisar_aplicar.rs",
+        "relay-gate/tests/it/arbol_generado_gate.rs",
+        "relay-gate/tests/it/arbol_huerfano.rs",
+        "relay-gate/tests/it/atribucion.rs",
+        "relay-gate/tests/it/borrados.rs",
+        "relay-gate/tests/it/config_del_arbol.rs",
+        "relay-gate/tests/it/delivery_repo.rs",
+        "relay-gate/tests/it/disco.rs",
+        "relay-gate/tests/it/environment.rs",
+        "relay-gate/tests/it/firma_combina.rs",
+        "relay-gate/tests/it/full_repo.rs",
+        "relay-gate/tests/it/recursos_cache.rs",
+        "relay-gate/tests/it/recursos_pesados.rs",
+        "relay-gate/tests/it/recycled_target.rs",
+        "relay-gate/tests/it/seleccion_repo.rs",
+        "relay-git/tests/no_editor.rs",
+        "relay-request/src/lineas.rs",
+        "relay-request/tests/lineas_abrir.rs",
+        "relay-request/tests/lineas_cierre.rs",
+        "relay-request/tests/lineas_descarte.rs",
+        "relay-request/tests/lineas_integra.rs",
+        "relay-request/tests/lineas_limpia.rs",
+        "relay-request/tests/lineas_remotas.rs",
+        "relay-request/tests/lineas_sync.rs",
+    ];
+
+    const VIOLADORES: &[&str] = &[
+        "relay-cli/src/cmd/away_pruebas.rs",
+        "relay-cli/src/cmd/gate_ejecutar.rs",
+        "relay-cli/src/cmd/skill_al_dia/origen.rs",
+        "relay-cli/src/cmd/skill_al_dia/sincronizar.rs",
+        "relay-cli/tests/it/away.rs",
+        "relay-cli/tests/it/cerrar_mergeada_rebasada.rs",
+        "relay-cli/tests/it/control.rs",
+        "relay-cli/tests/it/detener_servicio_cli.rs",
+        "relay-cli/tests/it/dist_cli.rs",
+        "relay-cli/tests/it/entregar_duplicados.rs",
+        "relay-cli/tests/it/entregar_encolado.rs",
+        "relay-cli/tests/it/estado_rapido.rs",
+        "relay-cli/tests/it/gate_rojo_recibo.rs",
+        "relay-cli/tests/it/instalacion_limpia.rs",
+        "relay-cli/tests/it/linea_cerrar_cli.rs",
+        "relay-cli/tests/it/linea_descartar_cli.rs",
+        "relay-cli/tests/it/mapa_compactacion_cli.rs",
+        "relay-cli/tests/it/rendimiento_cli.rs",
+        "relay-cli/tests/it/request_transition_cli.rs",
+        "relay-cli/tests/it/skill_al_dia_plugin.rs",
+        "relay-cli/tests/it/skill_tras_merge_cli.rs",
+        "relay-cli/tests/it/tablero_al_dia_cli.rs",
+        "relay-cli/tests/it/turn_end_progreso.rs",
+        "relay-dist/src/snapshot.rs",
+        "relay-dist/tests/dist_build.rs",
+        "relay-dist/tests/dist_publish.rs",
+        "relay-dist/tests/firma.rs",
+        "relay-engine/tests/it/alarma_merge.rs",
+        "relay-engine/tests/it/auto_prompt.rs",
+        "relay-engine/tests/it/aviso_pr.rs",
+        "relay-engine/tests/it/aviso_pr_cubre.rs",
+        "relay-engine/tests/it/aviso_pr_mapa.rs",
+        "relay-engine/tests/it/candados_ok_cola.rs",
+        "relay-engine/tests/it/checks_registro.rs",
+        "relay-engine/tests/it/cierre_git.rs",
+        "relay-engine/tests/it/delivery.rs",
+        "relay-engine/tests/it/delivery_check.rs",
+        "relay-engine/tests/it/delivery_retoque.rs",
+        "relay-engine/tests/it/fuente_unica_r6.rs",
+        "relay-engine/tests/it/kernel_memory_budget.rs",
+        "relay-engine/tests/it/lanzador_encolar.rs",
+        "relay-engine/tests/it/mantencion.rs",
+        "relay-engine/tests/it/mapa_compactacion.rs",
+        "relay-engine/tests/it/mecanico.rs",
+        "relay-engine/tests/it/merge_auto.rs",
+        "relay-engine/tests/it/merge_cli.rs",
+        "relay-engine/tests/it/merge_encolar.rs",
+        "relay-engine/tests/it/merge_previo.rs",
+        "relay-engine/tests/it/merge_veto.rs",
+        "relay-engine/tests/it/motor_eficiente.rs",
+        "relay-engine/tests/it/motor_pasada_barata.rs",
+        "relay-engine/tests/it/pedido_propio.rs",
+        "relay-engine/tests/it/prefirma.rs",
+        "relay-engine/tests/it/prefirma_aplicar.rs",
+        "relay-engine/tests/it/prefirma_reglas.rs",
+        "relay-engine/tests/it/preview_espera.rs",
+        "relay-engine/tests/it/reconciliar.rs",
+        "relay-engine/tests/it/recursos.rs",
+        "relay-engine/tests/it/recursos_build_dirs.rs",
+        "relay-engine/tests/it/reencolar.rs",
+        "relay-engine/tests/it/registro_completar.rs",
+        "relay-engine/tests/it/registro_git.rs",
+        "relay-engine/tests/it/registro_pr.rs",
+        "relay-engine/tests/it/registro_preview.rs",
+        "relay-engine/tests/it/registro_reemplazo.rs",
+        "relay-engine/tests/it/registro_rework_hereda.rs",
+        "relay-engine/tests/it/request_states_clean.rs",
+        "relay-engine/tests/it/resuelto_paridad.rs",
+        "relay-engine/tests/it/retry_desde_trabajando.rs",
+        "relay-engine/tests/it/revisar_aplicar.rs",
+        "relay-gate/tests/it/arbol_generado_gate.rs",
+        "relay-gate/tests/it/arbol_huerfano.rs",
+        "relay-gate/tests/it/atribucion.rs",
+        "relay-gate/tests/it/borrados.rs",
+        "relay-gate/tests/it/config_del_arbol.rs",
+        "relay-gate/tests/it/delivery_repo.rs",
+        "relay-gate/tests/it/disco.rs",
+        "relay-gate/tests/it/environment.rs",
+        "relay-gate/tests/it/firma_combina.rs",
+        "relay-gate/tests/it/recursos_cache.rs",
+        "relay-gate/tests/it/recursos_pesados.rs",
+        "relay-gate/tests/it/recycled_target.rs",
+        "relay-gate/tests/it/seleccion_repo.rs",
+        "relay-git/tests/no_editor.rs",
+        "relay-request/src/lineas.rs",
+        "relay-request/tests/lineas_abrir.rs",
+        "relay-request/tests/lineas_cierre.rs",
+        "relay-request/tests/lineas_descarte.rs",
+        "relay-request/tests/lineas_integra.rs",
+        "relay-request/tests/lineas_limpia.rs",
+        "relay-request/tests/lineas_remotas.rs",
+        "relay-request/tests/lineas_sync.rs",
+    ];
+
+    // El trinquete solo se achica: cada entrada activa viene de la base.
+    let mut base = LINEA_BASE.iter();
+    for archivo in VIOLADORES {
+        assert!(
+            base.any(|b| b == archivo),
+            "{archivo} no está en la línea base: el trinquete solo se achica"
+        );
+    }
+
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut actuales: Vec<String> = vec![];
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel == OWNER {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        let Some(segmento) = lineas_de_test(&rel, &text) else {
+            continue;
+        };
+        if crea_repo_git(&segmento) {
+            actuales.push(rel);
+        }
+    }
+
+    let problemas = veredicto_repos(&actuales, VIOLADORES);
+    assert!(problemas.is_empty(), "{}", problemas.join("\n"));
+}
+
+/// Veredicto del candado de repos: una violación nueva por archivo y una
+/// entrada estancada por cada archivo del trinquete que ya no viola.
+fn veredicto_repos(actuales: &[String], permitidos: &[&str]) -> Vec<String> {
+    let mut problemas = Vec::new();
+    for archivo in actuales {
+        if !permitidos.contains(&archivo.as_str()) {
+            problemas.push(format!(
+                "{archivo}: crea un repo git en código de test (usa relay_core::testkit::repo)"
+            ));
+        }
+    }
+    for archivo in permitidos {
+        if !actuales.iter().any(|a| a == archivo) {
+            problemas.push(format!(
+                "{archivo}: ya no crea un repo git; sácalo del trinquete (la lista solo se achica)"
+            ));
+        }
+    }
+    problemas
+}
+
+/// Líneas de test de `rel`: el archivo entero si vive bajo `tests/` o es un
+/// `*_pruebas.rs`; si no, desde `#[cfg(test)]` (módulos de test de `src`).
+fn lineas_de_test<'a>(rel: &str, texto: &'a str) -> Option<Vec<&'a str>> {
+    let lineas: Vec<&str> = texto.lines().collect();
+    if rel.contains("/tests/") || rel.ends_with("_pruebas.rs") {
+        return Some(lineas);
+    }
+    let inicio = lineas.iter().position(|l| l.contains("#[cfg(test)]"))?;
+    Some(lineas[inicio..].to_vec())
+}
+
+/// Si el segmento de test crea un repo git: hay un token `"init"` y un
+/// proceso git en el mismo archivo (`"git"` en el argv o una llamada a un
+/// helper `git(...)`/`git_en(...)`).
+fn crea_repo_git(lineas: &[&str]) -> bool {
+    let codigo = || {
+        lineas
+            .iter()
+            .copied()
+            .filter(|l| !l.trim_start().starts_with("//"))
+    };
+    let init = codigo().any(|l| l.contains("\"init\""));
+    let git =
+        codigo().any(|l| l.contains("\"git\"") || l.contains("git(") || l.contains("git_en("));
+    init && git
+}
+
+/// El candado falla con un archivo nuevo que corre `git init`, y falla si el
+/// trinquete trae un archivo que ya no viola la regla.
+#[test]
+fn el_candado_de_repos_falla_con_un_archivo_nuevo_y_con_uno_migrado() {
+    let nuevo = vec!["relay-x/tests/it/nuevo.rs".to_string()];
+    let problemas = veredicto_repos(&nuevo, &["relay-x/tests/it/viejo.rs"]);
+    assert!(
+        problemas
+            .iter()
+            .any(|l| l.contains("nuevo.rs") && l.contains("relay_core::testkit::repo")),
+        "{problemas:?}"
+    );
+    assert!(
+        problemas
+            .iter()
+            .any(|l| l.contains("viejo.rs") && l.contains("solo se achica")),
+        "{problemas:?}"
+    );
+    assert!(veredicto_repos(&nuevo, &["relay-x/tests/it/nuevo.rs"]).is_empty());
+}
