@@ -233,6 +233,10 @@ impl Mundo {
             cmd.env(k, v);
         }
         cmd.env_remove("AGENT_RELAY_BUZON");
+        // A HOME of its own: with the real `~/.local/state/opencode/
+        // service.json`, relay talks to the live service over HTTP (#2008)
+        // and the fake `opencode` on PATH is never called.
+        cmd.env("HOME", self.log.join("home"));
         let o = cmd.output().unwrap();
         (
             o.status.code().unwrap_or(-1),

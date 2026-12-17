@@ -238,17 +238,96 @@ pub fn quick_phases(command: &Value) -> Vec<String> {
 /// Nextest command every declared tree test runs under.
 const NEXTEST: &str = "cargo nextest run --profile ci";
 
-/// The declared tree tests as phases: each selector of
-/// [`ProyectoConfig::tests_arbol`] appended to [`NEXTEST`]. They read the whole
-/// tree and judge any crate, so the delivery selection runs them whatever
-/// crates the diff touches (SELECCION-ARBOL).
+/// The declared tree tests as phases. They read the whole tree and judge any
+/// crate, so the delivery selection runs them whatever crates the diff
+/// touches (SELECCION-ARBOL). Every selector of
+/// [`ProyectoConfig::tests_arbol`] joins one [`NEXTEST`] run: each call paid
+/// its own build check and start-up, ten of them ~40 s per delivery. A
+/// selector outside the `-p X [--test Y] [-E 'expr']` shape keeps its own
+/// phase.
 #[must_use]
 pub fn tests_arbol_phases(config: &ProyectoConfig) -> Vec<String> {
-    config
+    let (unidos, sueltos): (Vec<_>, Vec<_>) = config
         .tests_arbol
         .iter()
-        .map(|selector| format!("{NEXTEST} {selector}"))
-        .collect()
+        .map(|s| (s, selector_arbol(s)))
+        .partition(|(_, p)| p.is_some());
+    if unidos.len() < 2 {
+        return config
+            .tests_arbol
+            .iter()
+            .map(|s| format!("{NEXTEST} {s}"))
+            .collect();
+    }
+    let mut fases: Vec<String> = sueltos
+        .into_iter()
+        .map(|(s, _)| format!("{NEXTEST} {s}"))
+        .collect();
+    let partes: Vec<SelectorArbol> = unidos.into_iter().filter_map(|(_, p)| p).collect();
+    {
+        let mut flags = BTreeSet::new();
+        let mut filtros = Vec::new();
+        for p in &partes {
+            flags.insert(format!("-p {}", p.krate));
+            let binario = match &p.test {
+                Some(t) => {
+                    flags.insert(format!("--test {t}"));
+                    format!("binary_id({}::{t})", p.krate)
+                }
+                None => format!("package({})", p.krate),
+            };
+            filtros.push(match &p.filtro {
+                Some(f) => format!("({binario} & {f})"),
+                None => binario,
+            });
+        }
+        let flags: Vec<String> = flags.into_iter().collect();
+        fases.insert(
+            0,
+            format!("{NEXTEST} {} -E '{}'", flags.join(" "), filtros.join(" | ")),
+        );
+    }
+    fases
+}
+
+/// One tree-test selector: `-p <crate> [--test <binary>] [-E '<expr>']`.
+struct SelectorArbol {
+    krate: String,
+    test: Option<String>,
+    filtro: Option<String>,
+}
+
+/// `selector` in the joinable shape, else `None`. Names are plain
+/// identifiers and the filter a single-quoted word without quotes inside,
+/// so the joined command needs no other quoting.
+fn selector_arbol(selector: &str) -> Option<SelectorArbol> {
+    let nombre = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    let mut tokens = selector.split_whitespace();
+    let (mut krate, mut test, mut filtro) = (None, None, None);
+    while let Some(flag) = tokens.next() {
+        let valor = tokens.next()?;
+        match flag {
+            "-p" if krate.is_none() && nombre(valor) => krate = Some(valor.to_string()),
+            "--test" if test.is_none() && nombre(valor) => test = Some(valor.to_string()),
+            "-E" if filtro.is_none() => {
+                let dentro = valor.strip_prefix('\'')?.strip_suffix('\'')?;
+                if dentro.is_empty() || dentro.contains('\'') {
+                    return None;
+                }
+                filtro = Some(dentro.to_string());
+            }
+            _ => return None,
+        }
+    }
+    Some(SelectorArbol {
+        krate: krate?,
+        test,
+        filtro,
+    })
 }
 
 /// The delivery selection: the declared tree tests first, then `gate_entrega`
@@ -2265,6 +2344,29 @@ pub fn full(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn los_tests_de_arbol_van_en_una_sola_llamada() {
+        let config = ProyectoConfig {
+            tests_arbol: vec![
+                "-p a --test t".into(),
+                "-p b --test it -E 'test(/^x::/)'".into(),
+                "-p c".into(),
+                "-p d --test u --nocapture".into(),
+            ],
+            ..ProyectoConfig::default()
+        };
+        assert_eq!(
+            tests_arbol_phases(&config),
+            vec![
+                format!(
+                    "{NEXTEST} --test it --test t -p a -p b -p c -E \
+                     'binary_id(a::t) | (binary_id(b::it) & test(/^x::/)) | package(c)'"
+                ),
+                format!("{NEXTEST} -p d --test u --nocapture"),
+            ]
+        );
+    }
 
     // GATE-PRIORIDAD-RANURA: every slot wait line sums in, anything else
     // stays out.

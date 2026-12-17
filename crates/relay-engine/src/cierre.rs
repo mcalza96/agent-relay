@@ -32,11 +32,10 @@ const SIN_LANZAMIENTO: &str = "pedido sin lanzamiento único registrado";
 /// merge: a squash or rebase merge never puts `tip` in main's ancestry, so
 /// the forge is the only witness that the delivery reached main.
 ///
-/// The rebased variant returns the PR head instead: GitHub reports the PR
-/// merged, `sha` is its merge commit in `origin/main`, and that merge has
-/// the (rebased, not descending from `tip`) head as a parent — what
-/// integrated is the judged head, so no lineage tip→head is owed. An open
-/// or unmerged PR matches neither.
+/// Otherwise it returns the PR head GitHub merged as `sha`: a rebased head
+/// that is a parent of that merge, or a head that descends from `tip` (the
+/// PR grew after the receipt and was squashed). An open or unmerged PR
+/// matches neither.
 fn merge_por_forja(
     git: &dyn Git,
     project: &Path,
@@ -58,12 +57,15 @@ fn merge_por_forja(
     let (true, Some(merge), Some(head)) = (fundida, merge, head) else {
         return (false, None);
     };
+    // What reached main is the merged head: a parent of the merge commit
+    // (rebased head), or a head that holds the delivery (a squash of a PR
+    // that grew after the receipt, #1932: no parent, no tip in main).
     if merge != sha
         || head == tip
         || !relay_git::en_main(git, project, sha)
-        || !relay_git::padres(git, project, sha)
-            .is_some_and(|padres| padres.iter().any(|p| p == head))
-        || relay_git::ancestro(git, project, tip, head).unwrap_or(false)
+        || !(relay_git::ancestro(git, project, tip, head).unwrap_or(false)
+            || relay_git::padres(git, project, sha)
+                .is_some_and(|padres| padres.iter().any(|p| p == head)))
     {
         return (false, None);
     }
@@ -163,13 +165,18 @@ pub fn cerrar(
         );
     }
     let tip = resolve(&git, &project, texto(&data, "commit"))?;
-    let validos = esperados(&git, &project, &tip, &data)?;
+    let mut validos = esperados(&git, &project, &tip, &data)?;
     let aviso = sincroniza
         .then(|| sincronizar(&git, &project))
         .transpose()?
         .and_then(|s| s.aviso().map(str::to_string));
     let (merge_forja, head_rebasado) = merge_por_forja(&git, &project, &data, &tip, &sha);
     let por_forja = !relay_git::en_main(&git, &project, &tip) && merge_forja;
+    // The head the forge merged is a judged head even when the receipt
+    // missed its registration (#1932: the PR grew after `registrar-pr`).
+    if por_forja {
+        validos.extend(head_rebasado.clone());
+    }
     // A delivery whose content already landed under another commit (a
     // squash, a reubicar onto main) needs no PR nor preview to close: the
     // board derives it in main by the same empty-merge rule.

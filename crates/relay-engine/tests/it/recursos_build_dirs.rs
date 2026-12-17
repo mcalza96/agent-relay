@@ -104,3 +104,30 @@ fn outside_a_git_repo_the_whole_dir_goes() {
     assert_eq!(removed, vec!["build".to_string()]);
     assert!(!wt.path().join("build").exists());
 }
+
+/// DEV-TMPDIR: the dev's temp dir lives in its first build dir, so freeing
+/// the build dirs frees what the dev left in `TMPDIR`; without a build dir
+/// the dev keeps the shared temp dir.
+#[test]
+fn the_dev_tmpdir_goes_with_the_build_dirs() {
+    let proyecto = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(proyecto.path().join(".agent-relay")).unwrap();
+    std::fs::write(
+        proyecto.path().join(".agent-relay/proyecto.toml"),
+        "[resources]\nbuild_dirs = [\"target\"]\n",
+    )
+    .unwrap();
+    let config = relay_config::leer(proyecto.path()).unwrap();
+    let wt = tempfile::tempdir().unwrap();
+    let tmp = relay_engine::recursos::dev_tmpdir(&config, wt.path()).unwrap();
+    assert_eq!(tmp, wt.path().join("target/relay-tmp"));
+    std::fs::write(tmp.join("salida.log"), "x").unwrap();
+    assert_eq!(
+        remove_build_dirs(wt.path(), &["target".to_string()]),
+        ["target"]
+    );
+    assert!(!tmp.exists());
+
+    let sin = relay_config::ProyectoConfig::default();
+    assert_eq!(relay_engine::recursos::dev_tmpdir(&sin, wt.path()), None);
+}
