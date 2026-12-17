@@ -202,6 +202,20 @@ pub fn entorno_dev_para(
     entorno_hijo(&padre, &declarado, &decl)
 }
 
+/// The core-resolved `[resources]` env (`relay_config::proyecto::cache_env`:
+/// the heavy-command shim first on PATH, the cache store) over the dev
+/// child env. It wins over the launcher's own value: the shim PATH is that
+/// value with the shim dir in front. Without it no dev build takes a
+/// machine slot (`scripts/harness.py` merged it until RUST-94 cut it).
+pub fn con_recursos(entorno: &mut Vec<(String, String)>, recursos: BTreeMap<String, String>) {
+    for (k, v) in recursos {
+        match entorno.iter_mut().find(|(e, _)| *e == k) {
+            Some(ent) => ent.1 = v,
+            None => entorno.push((k, v)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -233,6 +247,21 @@ mod tests {
             ("ANTHROPIC_API_KEY".to_string(), "clave-ajena".to_string()),
             ("GIT_EDITOR".to_string(), "vi".to_string()),
         ])
+    }
+
+    #[test]
+    fn the_resources_path_replaces_the_launcher_path() {
+        let mut entorno = entorno_hijo(&padre(), &BTreeMap::new(), &decl_opencode());
+        con_recursos(
+            &mut entorno,
+            BTreeMap::from([("PATH".to_string(), "/shims:/usr/bin:/bin".to_string())]),
+        );
+        let paths: Vec<&str> = entorno
+            .iter()
+            .filter(|(k, _)| k == "PATH")
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(paths, ["/shims:/usr/bin:/bin"]);
     }
 
     #[test]
