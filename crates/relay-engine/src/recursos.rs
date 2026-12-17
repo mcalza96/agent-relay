@@ -89,6 +89,21 @@ pub fn build_dirs(config: &relay_config::ProyectoConfig) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Temp dir of one dev: `<worktree>/<first build dir>/relay-tmp`, created.
+/// What the dev leaves in its `TMPDIR` (a second target, logs, clones) is
+/// then build output of its own worktree, freed with it on delivery, PR or
+/// discard; under the shared temp dir it outlived every request (2026-12-17:
+/// 9 GB). `None` without a declared build dir or when it cannot be created.
+#[must_use]
+pub fn dev_tmpdir(config: &relay_config::ProyectoConfig, worktree: &Path) -> Option<PathBuf> {
+    let primero = build_dirs(config)
+        .into_iter()
+        .find(|d| is_relative_build_dir(d))?;
+    let tmp = worktree.join(primero).join("relay-tmp");
+    std::fs::create_dir_all(&tmp).ok()?;
+    Some(tmp)
+}
+
 /// Whether `dir` names build output inside the worktree: relative, never
 /// absolute, never escaping with `..`. The single rule for seeding
 /// (`seed`) and freeing (`remove_build_dirs`) build dirs.
