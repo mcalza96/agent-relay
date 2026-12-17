@@ -97,8 +97,26 @@ fn fusion_vacia(repo: &str, sha: &str) -> bool {
 
 /// Gather the board once: rows, receipts with `en_main`, launch liveness.
 pub fn tablero_de(gestion: &Path) -> reunir::Tablero {
+    tablero_para(gestion, None)
+}
+
+/// [`tablero_de`] limited to the receipts and launches of `solo` when given:
+/// a one-row refresh (`refrescar_ticket`, run by every `cerrar`) asks git and
+/// the queues only about that ticket, not about every launch.
+fn tablero_para(gestion: &Path, solo: Option<&str>) -> reunir::Tablero {
     let inbox = gestion.join("inbox");
-    let filas = filas::filas(gestion, None, "STATUS.md");
+    let de_solo = |ticket: Option<String>| solo.is_none_or(|s| ticket.as_deref() == Some(s));
+    let mut filas = filas::filas(gestion, None, "STATUS.md");
+    if let Some(s) = solo {
+        // Header rows stay: they tell `diferencias` which tables carry a
+        // State column.
+        filas.retain(|(_, _, celdas)| {
+            celdas.first().is_some_and(|c| {
+                let c = c.split_whitespace().next().unwrap_or("");
+                c == s || c.eq_ignore_ascii_case("ticket")
+            })
+        });
+    }
     let crudos = relay_log::receipts_at(&inbox);
     let lanzamientos = relay_log::launches_at(&inbox);
     let en_log: BTreeSet<String> = lanzamientos
@@ -119,6 +137,9 @@ pub fn tablero_de(gestion: &Path) -> reunir::Tablero {
         let Some(pid) = e.get("id").and_then(|v| v.as_str()) else {
             continue;
         };
+        if !de_solo(relay_core::ticket_id::ticket_de_pedido(pid)) {
+            continue;
+        }
         let entry = por_id.get(pid).copied().unwrap_or(e);
         let recibo = crudos.get(pid);
         let en_cola = lecturas.en_cola(Some(pid), None);
@@ -154,6 +175,9 @@ pub fn tablero_de(gestion: &Path) -> reunir::Tablero {
     };
     let mut recibos = BTreeMap::new();
     for (id, datos) in crudos {
+        if !de_solo(reunir::ticket_de_datos(&id, &datos)) {
+            continue;
+        }
         let estado = datos.get("status").and_then(|v| v.as_str()).unwrap_or("");
         let cerrado_final = matches!(estado, "closed");
         // A discarded or superseded attempt never decides a row
@@ -218,7 +242,7 @@ pub fn ticket_de(root: &Path, id: &str) -> String {
 /// escritor. Fail-open: si el tablero no se puede leer o escribir se avisa
 /// por stderr y el cierre/merge/descarte que lo invoca sigue igual.
 pub fn refrescar_ticket(gestion: &Path, ticket: &str) {
-    let tablero = tablero_de(gestion);
+    let tablero = tablero_para(gestion, Some(ticket));
     let diff = diferencias(gestion, &tablero);
     let Some((ruta, _, celdas, derivado, motivo)) =
         diff.into_iter().find(|(_, t, _, _, _)| t == ticket)
