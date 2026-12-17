@@ -57,7 +57,9 @@ fn criterio2_carril_cero_no_abre_cupo_extra() {
     );
 }
 
-// Criterion 3: without merges, two deliveries use two quota slots.
+// Criterion 3: without merges, two deliveries use two quota slots — with
+// the machine's real config (`concurrencia = 1`, `carril = 1`), not only
+// with a second general slot.
 #[test]
 fn criterio3_sin_merges_entregas_usan_concurrencia() {
     let pedidos = vec![
@@ -66,13 +68,31 @@ fn criterio3_sin_merges_entregas_usan_concurrencia() {
         pedido("E3", "entrega", "encolado", 3),
     ];
     let orden = vec!["E1".to_string(), "E2".to_string(), "E3".to_string()];
-    assert_eq!(reclamable(&pedidos, 2, 1, &orden).as_deref(), Some("E1"));
+    assert_eq!(reclamable(&pedidos, 1, 1, &orden).as_deref(), Some("E1"));
     let mut uno = pedidos.clone();
     uno[0].estado = "corriendo".to_string();
-    assert_eq!(reclamable(&uno, 2, 1, &orden).as_deref(), Some("E2"));
+    assert_eq!(reclamable(&uno, 1, 1, &orden).as_deref(), Some("E2"));
     let mut dos = uno.clone();
     dos[1].estado = "corriendo".to_string();
-    assert_eq!(reclamable(&dos, 2, 1, &orden), None);
+    assert_eq!(reclamable(&dos, 1, 1, &orden), None);
+}
+
+// A merge never waits behind deliveries, and two merges never run at once.
+#[test]
+fn un_merge_no_espera_a_las_entregas() {
+    let pedidos = vec![
+        pedido("E1", "entrega", "corriendo", 1),
+        pedido("E2", "entrega", "corriendo", 2),
+        pedido("M1", "merge", "encolado", 3),
+        pedido("E3", "entrega", "encolado", 4),
+    ];
+    let orden = vec!["M1".to_string(), "E3".to_string()];
+    assert_eq!(reclamable(&pedidos, 1, 1, &orden).as_deref(), Some("M1"));
+    let dos_merges = vec![
+        pedido("M1", "merge", "corriendo", 1),
+        pedido("M2", "merge", "encolado", 2),
+    ];
+    assert_eq!(reclamable(&dos_merges, 1, 1, &["M2".to_string()]), None);
 }
 
 // Lane cap: 0 turns it off; missing falls back to the default (fail-closed).
