@@ -234,6 +234,18 @@ impl<A: ApiOpencode> Harness for OpencodeHarness<A> {
         crate::despertar_opencode::entregar(&self.tienda, &mut self.api, sesion, aviso)
     }
 
+    fn contexto(&self, sesion: &str) -> Option<i64> {
+        OpencodeHarness::contexto(self, sesion)
+    }
+
+    fn compactar(&mut self, sesion: &str) -> bool {
+        OpencodeHarness::compactar(self, sesion)
+    }
+
+    fn fijar_modelo(&mut self, sesion: &str, modelo: &str) -> Result<bool, String> {
+        OpencodeHarness::fijar_modelo(self, sesion, modelo)
+    }
+
     fn compacto_desde(&self, sesion: &str, ts: f64) -> Option<bool> {
         // One bounded query; an unreadable store is None (the anchor-once
         // rule then skips condition c, same as a harness without the probe).

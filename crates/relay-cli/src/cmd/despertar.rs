@@ -26,9 +26,7 @@ use relay_engine::despertar_ancla::{
     anclas_entregadas, anotar_ancla, anotar_mapa, debe_traer_ancla, diferencia, filas_ancla,
     huella, motivo_ancla, MotivoAncla,
 };
-use relay_harness::fabrica::DespertarCtx;
-use relay_harness::harness_opencode::{CliApi, OpencodeHarness};
-use relay_harness::sesion::Opencode;
+use relay_harness::fabrica::{despertar_con, DespertarCtx};
 use relay_harness::Harness;
 use relay_notify::format::Message;
 use relay_notify::mailbox::Mailbox;
@@ -38,8 +36,6 @@ use crate::despertar_tokens::{aviso, muestrear_tokens, Confirmando};
 
 /// Default harness when the registry omits one (opencode PMs).
 pub(crate) const HARNESS_OPENCODE: &str = "opencode";
-/// Harnesses this CLI delivers to (others wake through their plugin hook).
-const HARNESS_CLI: &[&str] = &["opencode", "grok"];
 /// Seconds between retries while the session is busy (`despertar_poll_s`).
 pub const POLL_S: u64 = 20;
 /// Start confirmation: total wait and poll (`arranque_espera_s/_poll_s`).
@@ -274,68 +270,34 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
         modelo: modelo.clone(),
         repo: repo.clone(),
     };
+    let Some(mut driver) = despertar_con(harness, &skill, ctx) else {
+        return format!("skipped: {buzon} ({harness}) despierta por el hook de su harness");
+    };
     let mut forzar_ancla = false;
-    let fallo_etiqueta;
-    let mut opencode: Option<OpencodeHarness<CliApi>> = None;
-    let mut grok: Option<relay_harness::despertar_grok::GrokDespertarHarness> = None;
-    match harness {
-        "grok" => {
-            grok = Some(relay_harness::despertar_grok::GrokDespertarHarness::nuevo(
-                relay_harness::fabrica::binario_de("grok"),
-                skill.join("adapters/grok/hook.js"),
-                inbox,
-                buzon,
-                &sid_reg,
-                modelo,
-                &repo,
-            ));
-            let _ = ctx;
-            fallo_etiqueta = "grok spawn failed";
-        }
-        "" | "opencode" => {
-            let Some(tienda) = Opencode::del_entorno(&Sistema) else {
-                return "skipped: sin HOME para la base de opencode".to_string();
-            };
-            let mut base = OpencodeHarness::en(tienda.ruta()).con_api(CliApi::del_sistema());
-            base = if creando {
-                base.con_creando(buzon, &sid_reg)
-            } else {
-                base.con_registro(buzon, &sid_reg)
-            };
-            if !creando {
-                if let Some(ctx) = base.contexto(&sid_reg) {
-                    if ctx as f64 > topes.pm_compactar_tokens {
-                        let ok = base.compactar(&sid_reg);
-                        let que = if ok { "compact" } else { "compact-fallo" };
-                        let _ = registrar(
-                            inbox,
-                            buzon,
-                            &format!("{que} {sid_reg} {ctx}"),
-                            relay_core::entorno::epoch_now(),
-                            0,
-                        );
-                        forzar_ancla = ok;
-                    }
-                }
+    if !creando {
+        if let Some(ctx_tokens) = driver.contexto(&sid_reg) {
+            if ctx_tokens as f64 > topes.pm_compactar_tokens {
+                let ok = driver.compactar(&sid_reg);
+                let que = if ok { "compact" } else { "compact-fallo" };
+                let _ = registrar(
+                    inbox,
+                    buzon,
+                    &format!("{que} {sid_reg} {ctx_tokens}"),
+                    relay_core::entorno::epoch_now(),
+                    0,
+                );
+                forzar_ancla = ok;
             }
-            if !creando {
-                if let Some(modelo) = modelo.as_deref() {
-                    let linea = match base.fijar_modelo(&sid_reg, modelo) {
-                        Ok(false) => None,
-                        Ok(true) => Some(format!("modelo {sid_reg} {modelo}")),
-                        Err(e) => Some(format!("modelo-fallo {sid_reg} {modelo}: {e}")),
-                    };
-                    if let Some(linea) = linea {
-                        let _ =
-                            registrar(inbox, buzon, &linea, relay_core::entorno::epoch_now(), 0);
-                    }
-                }
-            }
-            opencode = Some(base);
-            fallo_etiqueta = "session.prompt refused";
         }
-        otro => {
-            return format!("skipped: {buzon} ({otro}) despierta por el hook de su harness");
+        if let Some(modelo) = modelo.as_deref() {
+            let linea = match driver.fijar_modelo(&sid_reg, modelo) {
+                Ok(false) => None,
+                Ok(true) => Some(format!("modelo {sid_reg} {modelo}")),
+                Err(e) => Some(format!("modelo-fallo {sid_reg} {modelo}: {e}")),
+            };
+            if let Some(linea) = linea {
+                let _ = registrar(inbox, buzon, &linea, relay_core::entorno::epoch_now(), 0);
+            }
         }
     }
     let inbox_txt = inbox.to_string_lossy().to_string();
@@ -354,11 +316,7 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
             previo.and_then(|ts| h.compacto_desde(&sid_reg, ts))
         }
     };
-    let compacto = if let Some(ref base) = opencode {
-        compacto_probe(base)
-    } else {
-        compacto_probe(grok.as_ref().expect("grok or opencode"))
-    };
+    let compacto = compacto_probe(driver.as_ref());
 
     let mut leer = || {
         no_leidos(inbox, buzon)
@@ -472,36 +430,14 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
         avisar_sin_sesion: None,
         tras_entregar: None,
     };
-    if let Some(ref mut base) = opencode {
-        let mut confirmando = Confirmando {
-            h: base,
-            inbox,
-            buzon,
-            ids: &ids_vigentes,
-            espera: Duration::from_secs(ARRANQUE_ESPERA_S),
-            poll: Duration::from_secs(ARRANQUE_POLL_S),
-            fallo_etiqueta,
-        };
-        return bucle(
-            inbox,
-            buzon,
-            &mut confirmando,
-            &mut leer,
-            &anunciados,
-            &mut puerta,
-            topes.ventana_wake_s,
-            &relay_core::entorno::epoch_now,
-        );
-    }
-    let g = grok.as_mut().expect("grok or opencode");
     let mut confirmando = Confirmando {
-        h: g,
+        h: driver.as_mut(),
         inbox,
         buzon,
         ids: &ids_vigentes,
         espera: Duration::from_secs(ARRANQUE_ESPERA_S),
         poll: Duration::from_secs(ARRANQUE_POLL_S),
-        fallo_etiqueta,
+        fallo_etiqueta: "session.prompt refused",
     };
     bucle(
         inbox,
@@ -547,18 +483,9 @@ pub fn run(args: &[String]) -> i32 {
         println!("pausa: {buzon} no despierta");
         return 0;
     }
-    match entrada(&inbox, buzon) {
-        None => {
-            println!("skipped: no hay sesion registrada para {buzon} (hook+check)");
-            return 0;
-        }
-        Some((h, ..)) if !HARNESS_CLI.contains(&h.as_str()) => {
-            // The claude mailbox wakes through its own plugin hook
-            // (buzon-relay): no CLI delivery reaches an app session.
-            println!("skipped: {buzon} ({h}) despierta por el hook de su harness");
-            return 0;
-        }
-        Some(_) => {}
+    if entrada(&inbox, buzon).is_none() {
+        println!("skipped: no hay sesion registrada para {buzon} (hook+check)");
+        return 0;
     }
     let Some(candado) = en_curso(&inbox, buzon) else {
         println!("skipped: ya hay un despertar en curso para {buzon}");
@@ -662,6 +589,34 @@ mod tests {
         assert!(primero.is_some());
         assert!(en_curso(dir.path(), "PM-a").is_none());
         assert!(en_curso(dir.path(), "PM-b").is_some());
+    }
+
+    #[test]
+    fn unknown_harness_is_skipped_without_delivery() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inbox = dir.path().join("inbox");
+        std::fs::create_dir_all(&inbox).expect("inbox");
+        std::fs::create_dir_all(inbox.join(".relay")).expect("relay");
+        std::fs::write(
+            inbox.join(".pm-sessions.json"),
+            r#"{"PM-a":{"harness":"claude","id":"ses-claude-1"}}"#,
+        )
+        .expect("registry");
+        std::fs::write(
+            inbox.join("PM-a.md"),
+            "# Inbox of PM-a\n\n| Id | From | Sent | Message | Read |\n|---|---|---|---|---|\n\
+             | M-1 | claude | 2026-12-17 10:00 +0000 | [aviso] hola | unread |\n",
+        )
+        .expect("mailbox");
+        let linea = despertar(&inbox, "PM-a");
+        assert_eq!(
+            linea,
+            "skipped: PM-a (claude) despierta por el hook de su harness"
+        );
+        assert!(
+            !inbox.join(".wakes.log").exists(),
+            "unknown harness must not record a wake"
+        );
     }
 
     #[test]
