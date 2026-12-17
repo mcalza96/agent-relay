@@ -339,7 +339,6 @@ fn cada_lector_con_lista_normaliza_contra_el_vocabulario_unico() {
         "src/reglas/stuck.rs",
         "src/reglas/pr_quieta.rs",
         "src/reglas/registrar.rs",
-        "src/reglas/reglas.rs",
         "src/reglas/entrega_autorizada.rs",
         "src/aviso_pr.rs",
         "src/motor_real.rs",
