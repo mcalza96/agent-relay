@@ -729,6 +729,34 @@ pub fn terminar_arbol(raiz: i32) {
     }
 }
 
+/// Own process CPU time (user + system) in whole milliseconds.
+///
+/// Unix reads `getrusage(RUSAGE_SELF)`; a failed call reads as `None`.
+/// Other systems have no clock and read as `None`, so callers still
+/// report wall time there.
+#[cfg(unix)]
+#[must_use]
+pub fn cpu_propio_ms() -> Option<u64> {
+    let uso = nix::sys::resource::getrusage(nix::sys::resource::UsageWho::RUSAGE_SELF).ok()?;
+    let ms =
+        |tv: nix::sys::time::TimeVal| tv.tv_sec() as f64 * 1000.0 + tv.tv_usec() as f64 / 1000.0;
+    let total = ms(uso.user_time()) + ms(uso.system_time());
+    if total <= 0.0 {
+        return Some(0);
+    }
+    if total >= u64::MAX as f64 {
+        return Some(u64::MAX);
+    }
+    Some(total as u64)
+}
+
+/// No CPU clock off unix: callers fall back to wall time.
+#[cfg(not(unix))]
+#[must_use]
+pub fn cpu_propio_ms() -> Option<u64> {
+    None
+}
+
 /// Soft signal of [`terminar_arbol`]: SIGTERM on unix, console break on Windows.
 #[cfg(unix)]
 fn suave(pid: i32) {
@@ -1241,7 +1269,7 @@ pub fn adopt_children() -> usize {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::{duenos, soltar, viva, viva_i64, viva_u64, Duenos, CAMPOS_DUENO};
+    use super::{cpu_propio_ms, duenos, soltar, viva, viva_i64, viva_u64, Duenos, CAMPOS_DUENO};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
@@ -1364,6 +1392,24 @@ mod tests {
     fn out_of_range_widths_are_dead() {
         assert!(!viva_u64(u64::MAX));
         assert!(!viva_i64(i64::MIN));
+    }
+
+    #[test]
+    fn own_cpu_clock_is_available_and_monotonic() {
+        let first = cpu_propio_ms();
+        #[cfg(unix)]
+        {
+            let first = first.expect("unix reports own CPU time");
+            let second = cpu_propio_ms().expect("unix reports own CPU time");
+            assert!(
+                second >= first,
+                "own CPU time never runs backwards ({first} then {second})"
+            );
+        }
+        #[cfg(not(unix))]
+        {
+            assert_eq!(first, None, "no CPU clock off unix");
+        }
     }
 
     #[test]

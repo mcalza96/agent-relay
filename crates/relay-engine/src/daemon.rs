@@ -51,8 +51,14 @@ pub struct ReporteTick {
     pub acciones: Vec<(String, Accion)>,
     /// Whole-pass wall time.
     pub dur_ms: u64,
-    /// Wall time per phase (`alarmas`, `drenar`, `reconciliar`, `reglas`).
+    /// Wall time per phase (`alarmas`, `drenar`, `reconciliar`, `reglas`)
+    /// plus the `drenar` split (`drain_notices`, `stuck`, `prune`,
+    /// `preview`).
     pub ms: BTreeMap<String, u64>,
+    /// Process CPU time (user + system) per `drenar` stretch, in
+    /// milliseconds (`drenar` plus its four sub-stretches): wall time
+    /// tells how long a stretch waits, this tells how much it computes.
+    pub cpu_ms: BTreeMap<String, u64>,
     /// Step effects applied without error.
     pub efectos_ok: u32,
     /// Step effects that failed (each logged once).
@@ -64,6 +70,18 @@ pub struct ReporteTick {
 /// Whole milliseconds of a duration, saturating.
 fn ms_totales(duracion: Duration) -> u64 {
     duracion.as_millis().min(u128::from(u64::MAX)) as u64
+}
+
+/// Whole milliseconds of a CPU reading, saturating.
+fn cpu_ms_totales(ms: f64) -> u64 {
+    ms.max(0.0).min(u64::MAX as f64) as u64
+}
+
+/// Process CPU time (user + system) in milliseconds, for the
+/// per-substretch split of `drenar`: one shared primitive, so the clock
+/// has no per-caller copy and no `cfg`.
+fn cpu_now_ms() -> f64 {
+    relay_core::proceso::cpu_propio_ms().unwrap_or(0) as f64
 }
 
 /// Tick knobs.
@@ -413,6 +431,14 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     let mut reporte = ReporteTick::default();
     let inicio = Instant::now();
     let mut ms_drenar = Duration::ZERO;
+    let mut ms_drain_notices = Duration::ZERO;
+    let mut ms_stuck = Duration::ZERO;
+    let mut ms_prune = Duration::ZERO;
+    let mut ms_preview = Duration::ZERO;
+    let mut cpu_drain_notices = 0.0;
+    let mut cpu_stuck = 0.0;
+    let mut cpu_prune = 0.0;
+    let mut cpu_preview = 0.0;
     let mut ms_reconciliar = Duration::ZERO;
     let mut ms_reglas = Duration::ZERO;
     let mut ms_alarmas = Duration::ZERO;
@@ -573,6 +599,8 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         reporte.latidos += 1;
         ms_alarmas += marca_alarmas.elapsed();
         // 3. Outbox drain, best-effort: a missing database is not an error.
+        // Each of the four jobs keeps its own wall and CPU time, so the
+        // pass JSON shows which one weighs and whether it is CPU or wait.
         let marca_drenar = Instant::now();
         if drenar {
             let ruta = relay_log::ruta_db(&raiz);
@@ -580,6 +608,8 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                 if let Ok(base) = relay_log::conectar(&ruta) {
                     let efectos = crate::efectos_motor::EfectosMotor::new(&raiz);
                     let terminado = |de: &str| crate::destinatario_envio::dev_terminado(&raiz, de);
+                    let marca = Instant::now();
+                    let cpu = cpu_now_ms();
                     let _ = relay_avisos::drenar::pasar(
                         &base,
                         &raiz,
@@ -587,7 +617,11 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                         &efectos,
                         &terminado,
                     );
+                    ms_drain_notices += marca.elapsed();
+                    cpu_drain_notices += cpu_now_ms() - cpu;
                     // 3a. Stuck tickets become obligations (EVENTOS-TRABADOS).
+                    let marca = Instant::now();
+                    let cpu = cpu_now_ms();
                     let mut lineas = crate::trabados_pase::pasar_si_toca(
                         &base,
                         &raiz,
@@ -596,11 +630,15 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                         &cuando,
                         &efectos,
                     );
+                    ms_stuck += marca.elapsed();
+                    cpu_stuck += cpu_now_ms() - cpu;
                     // 3b. Terminal requests whose worktree outlived the
                     // transition effect (live session at the time) free it
                     // once the guards allow, and the orphan sweep retires
                     // managed worktrees no receipt reaches any more — one
                     // shared cap per pass, keeps notified to their PM once.
+                    let marca = Instant::now();
+                    let cpu = cpu_now_ms();
                     lineas.extend(informar_poda(
                         &poda_finales(&raiz, &entrada.repo, ahora),
                         &raiz,
@@ -608,8 +646,12 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                         &cuando,
                         &mut reporte,
                     ));
+                    ms_prune += marca.elapsed();
+                    cpu_prune += cpu_now_ms() - cpu;
                     // 3c. PR preview waits: poll the deploy status, tell the
                     // PO once the preview is ready (PREVIEW-LISTA-AVISA).
+                    let marca = Instant::now();
+                    let cpu = cpu_now_ms();
                     lineas.extend(crate::preview_espera::pasar(
                         &raiz,
                         ahora as i64,
@@ -617,6 +659,8 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                         &relay_git::github::GhCli,
                         &mut *avisos,
                     ));
+                    ms_preview += marca.elapsed();
+                    cpu_preview += cpu_now_ms() - cpu;
                     // 3d. Retention (EVENTOS-RETENCION): read messages and
                     // notices older than the term are deleted in batches,
                     // without writing any event.
@@ -720,11 +764,16 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     }
     // Paused projects (PODA-PAREJA point 4): no heartbeat, no rules and no
     // launch, but the prune of final receipts still runs — freeing disk is
-    // exactly what a paused project needs from the motor.
+    // exactly what a paused project needs from the motor. Its cost joins
+    // the `prune` sub-stretch of the pass.
     for entrada in &pausadas {
         let raiz = raiz_inbox(Path::new(&entrada.gestion));
+        let marca = Instant::now();
+        let cpu = cpu_now_ms();
         let salida = poda_finales(&raiz, &entrada.repo, ahora);
         let lineas = informar_poda(&salida, &raiz, &mut *avisos, &cuando, &mut reporte);
+        ms_prune += marca.elapsed();
+        cpu_prune += cpu_now_ms() - cpu;
         anotar_log(casa, &lineas);
     }
     let _ = plazos.guardar(&casa.join(DIR_ESTADO).join("plazos.json"));
@@ -750,8 +799,23 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     reporte.ms = BTreeMap::from([
         ("alarmas".to_string(), ms_totales(ms_alarmas)),
         ("drenar".to_string(), ms_totales(ms_drenar)),
+        ("drain_notices".to_string(), ms_totales(ms_drain_notices)),
+        ("stuck".to_string(), ms_totales(ms_stuck)),
+        ("prune".to_string(), ms_totales(ms_prune)),
+        ("preview".to_string(), ms_totales(ms_preview)),
         ("reconciliar".to_string(), ms_totales(ms_reconciliar)),
         ("reglas".to_string(), ms_totales(ms_reglas)),
+    ]);
+    let cpu_drenar = cpu_drain_notices + cpu_stuck + cpu_prune + cpu_preview;
+    reporte.cpu_ms = BTreeMap::from([
+        ("drenar".to_string(), cpu_ms_totales(cpu_drenar)),
+        (
+            "drain_notices".to_string(),
+            cpu_ms_totales(cpu_drain_notices),
+        ),
+        ("stuck".to_string(), cpu_ms_totales(cpu_stuck)),
+        ("prune".to_string(), cpu_ms_totales(cpu_prune)),
+        ("preview".to_string(), cpu_ms_totales(cpu_preview)),
     ]);
     reporte.proyectos.sort();
     reporte.proyectos.dedup();
