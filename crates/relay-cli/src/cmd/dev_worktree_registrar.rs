@@ -2,13 +2,13 @@
 //! --pr N --sha SHA [--sin-rojo MOTIVO] [--candados-ok MOTIVO]
 //! [--estado-ok MOTIVO] [--regate MOTIVO] [--completo]`: registration is native.
 //! `--pedido-propio` (the `po` mailbox only) first creates the request of a PR
-//! the PO opened itself (`relay_engine::pedido_propio`), then registers it. `--sin-rojo` and
+//! the PO opened itself (`relay_engine::pedido_propio`), then registers it. The
+//! application is the checkout it runs from, or `--repo DIR`: never the tool's. `--sin-rojo` and
 //! `--candados-ok` are the owner's: each needs a decision or typed
 //! authorization that cites it. `--regate` is accepted but has no effect:
 //! registration runs no suite.
 
 use crate::args::{flag, flag_present, posicional};
-use relay_avisos::envio::Entorno;
 use relay_config::roles;
 use relay_core::json::texto;
 use relay_engine::avisos_real::{config_de, EntornoReal};
@@ -22,7 +22,8 @@ use relay_git::github::GhCli;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-const CON_VALOR: [&str; 7] = [
+const CON_VALOR: [&str; 8] = [
+    "--repo",
     "--pedido",
     "--pr",
     "--sha",
@@ -122,8 +123,13 @@ fn ejecutar(args: &[String], root: &Path) -> Result<Value, String> {
     let ids: Vec<String> = match pedido {
         Some(p) => vec![p.to_string()],
         None if es_propio => {
-            let principal = checkout_principal(&repo)?;
-            let cuando = Entorno::cuando(&entorno);
+            let desde = match flag(args, "--repo") {
+                Some(r) => PathBuf::from(r),
+                None => std::env::current_dir().map_err(|e| e.to_string())?,
+            };
+            let principal = checkout_principal(&desde)?;
+            // RFC 3339, as the event log requires; the avisos clock prints for people.
+            let cuando = relay_core::tiempo::ahora_iso();
             vec![crear(&Propio {
                 root,
                 project: &principal,
