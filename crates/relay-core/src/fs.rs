@@ -621,22 +621,25 @@ pub fn expand_home_ref(
     Some(format!("{home}{}", slash_path(tail)))
 }
 
-/// Outcome of [`clone_dir_cow`]: cloned, or left alone with the reason.
+/// Outcome of [`clone_dir_cow`]: copied, or left alone with the reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CowClone {
-    /// `dst` now holds a copy-on-write clone of `src`.
+    /// `dst` now holds an independent copy of `src`: a copy-on-write clone
+    /// where the platform has one, a plain copy where it does not (Windows).
     Cloned,
-    /// No copy-on-write clone on this machine or filesystem: the caller
-    /// proceeds without a seed (fail-open). Carries the one-line reason.
+    /// No copy at all on this machine or filesystem: the caller proceeds
+    /// without a seed (fail-open). Carries the one-line reason.
     Unsupported(String),
 }
 
-/// Clones `src` (file or directory) to `dst` sharing blocks with the
-/// source: the clone writes to its own blocks, so the seed never sees a
-/// dev write. Modification times survive (cargo compares mtimes) and
-/// symlinks stay symlinks.
+/// Copies `src` (file or directory) to `dst`: a copy-on-write clone where
+/// the platform has one, so the copy shares blocks with the source and the
+/// seed never sees a dev write; a plain recursive copy on Windows, which
+/// is still independent (no shared blocks, but no shared files either).
+/// Modification times survive (cargo compares mtimes) and symlinks stay
+/// symlinks.
 ///
-/// Fail-open by design: without copy-on-write the result is
+/// Fail-open by design: without any copy the result is
 /// [`CowClone::Unsupported`], never an error. `dst` must not exist; a
 /// partial `dst` after an error is removed best-effort.
 ///
@@ -644,6 +647,8 @@ pub enum CowClone {
 /// - macOS: `cp -cR -p`, after a `cp -c` probe proves the destination
 ///   filesystem clones (free space barely moves); otherwise Unsupported.
 /// - Linux: `cp --reflink=always -a`, which fails closed without reflink.
+/// - Windows: plain recursive copy (no clone primitive): file mtimes and
+///   links survive, block sharing does not.
 /// - elsewhere: Unsupported.
 pub fn clone_dir_cow(src: &Path, dst: &Path) -> io::Result<CowClone> {
     if std::fs::symlink_metadata(src).is_err() {
@@ -666,11 +671,15 @@ pub fn clone_dir_cow(src: &Path, dst: &Path) -> io::Result<CowClone> {
     {
         linux_clone(src, dst)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    {
+        windows_copy(src, dst)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = (src, dst);
         return Ok(CowClone::Unsupported(
-            "copy-on-write clone is only implemented on macOS and Linux".to_string(),
+            "no copy primitive on this platform".to_string(),
         ));
     }
 }
@@ -761,6 +770,55 @@ fn linux_clone(src: &Path, dst: &Path) -> io::Result<CowClone> {
     )))
 }
 
+/// Windows half of [`clone_dir_cow`]: Windows has no copy-on-write clone
+/// primitive, so the same primitive falls back to a plain recursive copy
+/// instead of failing. The seed stays independent (a dev write never
+/// reaches it); only block sharing is lost.
+#[cfg(windows)]
+fn windows_copy(src: &Path, dst: &Path) -> io::Result<CowClone> {
+    if let Err(e) = copy_tree(src, dst) {
+        remove_maybe(dst);
+        return Err(e);
+    }
+    Ok(CowClone::Cloned)
+}
+
+/// Recursive copy keeping what cargo reads: file mtimes and symlinks as
+/// symlinks. A directory's own mtime is not carried (a dir handle cannot be
+/// opened for writing on Windows; cargo fingerprints files).
+#[cfg(windows)]
+#[allow(clippy::permissions_set_readonly_false)] // Windows-only; the source's permissions are restored right after
+fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
+    let meta = std::fs::symlink_metadata(src)?;
+    if meta.file_type().is_symlink() {
+        let target = std::fs::read_link(src)?;
+        if std::fs::metadata(src).is_ok_and(|m| m.is_dir()) {
+            std::os::windows::fs::symlink_dir(&target, dst)
+        } else {
+            std::os::windows::fs::symlink_file(&target, dst)
+        }
+    } else if meta.is_dir() {
+        std::fs::create_dir(dst)?;
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            copy_tree(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(src, dst)?;
+        // fs::copy carries the read-only attribute over; clear it to set the
+        // mtime, then restore the source's permissions.
+        let mut permisos = std::fs::metadata(dst)?.permissions();
+        permisos.set_readonly(false);
+        std::fs::set_permissions(dst, permisos)?;
+        std::fs::File::options()
+            .write(true)
+            .open(dst)?
+            .set_modified(meta.modified()?)?;
+        std::fs::set_permissions(dst, meta.permissions())
+    }
+}
+
 #[cfg(test)]
 mod pruebas {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -779,15 +837,14 @@ mod pruebas {
         #[cfg(unix)]
         std::os::unix::fs::symlink("a.txt", src.join("link.txt")).unwrap();
         // Old mtimes: the clone must carry them over (cargo compares mtimes).
-        let touched = std::process::Command::new("touch")
-            .arg("-t")
-            .arg("202001010101")
-            .arg(src.join("a.txt"))
-            .arg(src.join("sub").join("big.txt"))
-            .arg(src.join("sub"))
-            .arg(&src)
-            .status();
-        assert!(touched.is_ok_and(|s| s.success()));
+        let touched = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_577_836_860);
+        for file in [src.join("a.txt"), src.join("sub").join("big.txt")] {
+            let set = std::fs::File::options()
+                .write(true)
+                .open(file)
+                .and_then(|f| f.set_modified(touched));
+            assert!(set.is_ok(), "old mtime: {set:?}");
+        }
         src
     }
 
@@ -903,7 +960,7 @@ mod pruebas {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     #[test]
     fn other_platforms_report_unsupported() {
         let d = std::env::temp_dir().join(format!("relay-cow-other-{}", std::process::id()));
@@ -913,6 +970,34 @@ mod pruebas {
         let outcome = clone_dir_cow(&d.join("src.txt"), &d.join("dst")).unwrap();
         assert!(matches!(outcome, CowClone::Unsupported(_)));
         assert!(!d.join("dst").exists(), "unsupported leaves no seed behind");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Windows has no copy-on-write primitive: the same primitive falls back
+    /// to a plain copy, still independent from the seed, with file mtimes.
+    #[cfg(windows)]
+    #[test]
+    fn windows_copy_is_independent_and_keeps_mtimes() {
+        let d = std::env::temp_dir().join(format!("relay-cow-win-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let src = seed_fixture(&d);
+        let dst = d.join("copy");
+        assert_eq!(clone_dir_cow(&src, &dst).unwrap(), CowClone::Cloned);
+        assert_eq!(
+            std::fs::read_to_string(dst.join("a.txt")).unwrap(),
+            "seed content"
+        );
+        assert_eq!(mtime_of(&dst.join("a.txt")), mtime_of(&src.join("a.txt")));
+        assert_eq!(
+            mtime_of(&dst.join("sub").join("big.txt")),
+            mtime_of(&src.join("sub").join("big.txt"))
+        );
+        std::fs::write(dst.join("a.txt"), "dev change").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(src.join("a.txt")).unwrap(),
+            "seed content"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

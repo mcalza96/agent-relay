@@ -1,6 +1,7 @@
-//! TARGET-CLONADO: new dev worktrees start from a copy-on-write clone of
-//! an already-compiled main tree, with equal mtimes; without a seed or
-//! without copy-on-write the launch proceeds unseeded.
+//! TARGET-CLONADO: new dev worktrees start from a copy of an
+//! already-compiled main tree (copy-on-write where the platform has it),
+//! with equal mtimes; without a seed or any copy the launch proceeds
+//! unseeded.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::fs::OpenOptions;
@@ -18,12 +19,14 @@ fn mtime_of(path: &Path) -> std::time::SystemTime {
 }
 
 fn touch_old(paths: &[PathBuf]) {
-    let mut cmd = std::process::Command::new("touch");
-    cmd.arg("-t").arg("202001010101");
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_577_836_860);
     for p in paths {
-        cmd.arg(p);
+        let set = std::fs::File::options()
+            .write(true)
+            .open(p)
+            .and_then(|f| f.set_modified(old));
+        assert!(set.is_ok(), "old mtime of {}: {set:?}", p.display());
     }
-    assert!(cmd.status().unwrap().success());
 }
 
 /// A project declaring `build_dirs = ["target"]` with a compiled

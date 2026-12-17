@@ -210,7 +210,7 @@ pub struct ResourcesCfg {
     pub build_dirs: Vec<String>,
     /// Seed new dev worktrees from a compiled main tree (TARGET-CLONADO):
     /// `false` opts the project out. Absent seeds whenever a compiled seed
-    /// and copy-on-write exist, failing open otherwise.
+    /// and a copy primitive exist, failing open otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed_build_dirs: Option<bool>,
 }
