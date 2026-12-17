@@ -104,11 +104,7 @@ pub fn muestrear(gestion: &Path, ahora: f64) -> bool {
             .collect();
         texto.push_str(&nueva);
         texto.push('\n');
-        let tmp = ruta.with_extension("tmp");
-        if std::fs::write(&tmp, texto).is_err() || std::fs::rename(&tmp, &ruta).is_err() {
-            return false;
-        }
-        return true;
+        return relay_core::fs::write_atomic(&ruta, texto).is_ok();
     }
     std::fs::OpenOptions::new()
         .create(true)

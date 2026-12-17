@@ -28,9 +28,7 @@ fn escribir(ruta: &Path, datos: &Value, bonito: bool) -> Result<(), String> {
     if bonito {
         cuerpo.push('\n');
     }
-    let tmp = PathBuf::from(format!("{}.tmp", ruta.display()));
-    std::fs::write(&tmp, cuerpo).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, ruta).map_err(|e| e.to_string())
+    relay_core::fs::write_atomic(ruta, cuerpo).map_err(|e| e.to_string())
 }
 
 /// Where a line's worktree lives: `<parent>/.scrum-worktrees/<repo>/linea-<name>`.

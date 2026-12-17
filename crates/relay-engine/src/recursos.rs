@@ -741,11 +741,6 @@ impl PodaRevision {
         if !self.sucio {
             return;
         }
-        if let Some(padre) = self.ruta.parent() {
-            if std::fs::create_dir_all(padre).is_err() {
-                return;
-            }
-        }
         let mut mapa = serde_json::Map::new();
         for (id, r) in &self.por_id {
             mapa.insert(
@@ -753,10 +748,8 @@ impl PodaRevision {
                 serde_json::json!({"mtime_ms": r.mtime_ms as u64, "revisado": r.revisado}),
             );
         }
-        let tmp = self.ruta.with_extension("tmp");
-        if std::fs::write(&tmp, serde_json::Value::Object(mapa).to_string()).is_ok() {
-            let _ = std::fs::rename(&tmp, &self.ruta);
-        }
+        let _ =
+            relay_core::fs::write_atomic(&self.ruta, serde_json::Value::Object(mapa).to_string());
     }
 }
 
@@ -824,16 +817,8 @@ impl KeptMemory {
         if !self.sucio {
             return;
         }
-        if let Some(padre) = self.ruta.parent() {
-            if std::fs::create_dir_all(padre).is_err() {
-                return;
-            }
-        }
-        let tmp = self.ruta.with_extension("tmp");
         let texto = serde_json::to_string(&self.por_id).unwrap_or_default();
-        if std::fs::write(&tmp, texto).is_ok() {
-            let _ = std::fs::rename(&tmp, &self.ruta);
-        }
+        let _ = relay_core::fs::write_atomic(&self.ruta, texto);
     }
 }
 

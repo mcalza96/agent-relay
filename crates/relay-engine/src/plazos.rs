@@ -202,12 +202,7 @@ impl Plazos {
     /// Saves fire/escalation memory atomically (temp file plus rename).
     pub fn guardar(&self, camino: &Path) -> Result<(), String> {
         let texto = serde_json::to_string(&self.estado).map_err(|e| e.to_string())?;
-        if let Some(padre) = camino.parent() {
-            std::fs::create_dir_all(padre).map_err(|e| e.to_string())?;
-        }
-        let tmp = camino.with_extension("tmp");
-        std::fs::write(&tmp, texto).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, camino).map_err(|e| e.to_string())
+        relay_core::fs::write_atomic(camino, texto).map_err(|e| e.to_string())
     }
 
     /// Registers the leases seen on disk; drops the ones gone.

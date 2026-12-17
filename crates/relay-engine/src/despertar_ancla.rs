@@ -112,13 +112,8 @@ pub fn anotar_ancla(
         },
     );
     let ruta = root.join(ANCLA_ESTADO);
-    let tmp = ruta.with_extension("json.tmp");
-    if serde_json::to_string(&datos)
-        .ok()
-        .and_then(|t| std::fs::write(&tmp, t).ok())
-        .is_some()
-    {
-        let _ = std::fs::rename(&tmp, &ruta);
+    if let Ok(texto) = serde_json::to_string(&datos) {
+        let _ = relay_core::fs::write_atomic(&ruta, texto);
     }
 }
 
@@ -151,13 +146,8 @@ pub fn anotar_mapa(root: &Path, sid: &str, ts: f64) {
     let mut datos = mapas_entregados(root);
     datos.insert(sid.to_string(), ts);
     let ruta = root.join(MAPA_ESTADO);
-    let tmp = ruta.with_extension("json.tmp");
-    if serde_json::to_string(&datos)
-        .ok()
-        .and_then(|t| std::fs::write(&tmp, t).ok())
-        .is_some()
-    {
-        let _ = std::fs::rename(&tmp, &ruta);
+    if let Ok(texto) = serde_json::to_string(&datos) {
+        let _ = relay_core::fs::write_atomic(&ruta, texto);
     }
 }
 

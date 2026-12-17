@@ -318,6 +318,27 @@ fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Replaces `ruta` with `contenido` in one step: creates the parent,
+/// writes a sibling temp file named after this process and write, renames
+/// it over `ruta`, and removes the temp file when the write or the rename
+/// fails. A reader sees the old file or the new one, never half of it; two
+/// writers (processes or threads) never share a temp file.
+pub fn write_atomic(ruta: &Path, contenido: impl AsRef<[u8]>) -> io::Result<()> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if let Some(padre) = ruta.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(padre)?;
+    }
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut nombre = ruta.file_name().unwrap_or_default().to_os_string();
+    nombre.push(format!(".{}.{seq}.tmp", std::process::id()));
+    let tmp = ruta.with_file_name(nombre);
+    let hecho = std::fs::write(&tmp, contenido).and_then(|()| std::fs::rename(&tmp, ruta));
+    if hecho.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    hecho
+}
+
 /// Cargo profile the installed skill builds with (`[profile.skill]`):
 /// `target/skill` is what a trim must keep.
 pub const SKILL_PROFILE: &str = "skill";
@@ -766,6 +787,23 @@ mod pruebas {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
+
+    #[test]
+    fn write_atomic_creates_the_parent_replaces_and_leaves_no_temp() {
+        let dir = tempfile::tempdir().unwrap();
+        let ruta = dir.path().join("a/b/state.json");
+        write_atomic(&ruta, "one").unwrap();
+        write_atomic(&ruta, b"two").unwrap();
+        assert_eq!(std::fs::read_to_string(&ruta).unwrap(), "two");
+        let hermanos: Vec<_> = std::fs::read_dir(ruta.parent().unwrap()).unwrap().collect();
+        assert_eq!(hermanos.len(), 1, "no temp file left behind");
+        let sobre_dir = dir.path().join("a");
+        assert!(
+            write_atomic(&sobre_dir, "x").is_err(),
+            "a directory is not replaced"
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     fn mtime_of(path: &Path) -> std::time::SystemTime {
         std::fs::metadata(path).unwrap().modified().unwrap()

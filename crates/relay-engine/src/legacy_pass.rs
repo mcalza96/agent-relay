@@ -123,15 +123,7 @@ fn latch_open(latch: &Path) -> bool {
 
 /// Best-effort latch write; a failure never stops the tick.
 fn set_latch(latch: &Path, open: bool) {
-    if let Some(parent) = latch.parent() {
-        if std::fs::create_dir_all(parent).is_err() {
-            return;
-        }
-    }
-    let tmp = latch.with_extension("tmp");
-    if std::fs::write(&tmp, serde_json::json!({"warned": open}).to_string()).is_ok() {
-        let _ = std::fs::rename(&tmp, latch);
-    }
+    let _ = relay_core::fs::write_atomic(latch, serde_json::json!({"warned": open}).to_string());
 }
 
 /// Best-effort log append; a failure never stops the tick.

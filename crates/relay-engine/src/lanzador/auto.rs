@@ -175,10 +175,7 @@ fn avisar_cumplidas(root: &Path, relay: Option<&Path>, fila: &Value) {
         },
     );
     marcas.extend(claves.into_iter().map(|c| (c, true)));
-    let tmp = ruta.with_extension("json.tmp");
-    if std::fs::write(&tmp, serde_json::to_string(&marcas).unwrap_or_default()).is_ok() {
-        let _ = std::fs::rename(&tmp, &ruta);
-    }
+    let _ = relay_core::fs::write_atomic(&ruta, serde_json::to_string(&marcas).unwrap_or_default());
 }
 
 /// The `lanzables()` rows with liveness resolved here (`_base`).
