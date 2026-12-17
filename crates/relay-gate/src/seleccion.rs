@@ -1,0 +1,309 @@
+//! `{seleccion}` in a delivery phase: the units the diff touches plus every
+//! unit that depends on them (`[seleccion]` in `proyecto.toml`).
+//!
+//! The project declares the units directory, how a unit names its
+//! dependencies (`grafo`) and the selector text; the core only reads the
+//! tree at the tested head and the diff `GATE_BASE..GATE_HEAD`. Anything
+//! unclear selects every unit (fail-closed): a missing base, an unreadable
+//! manifest, an unknown `grafo` or a name that is not a plain identifier.
+
+use relay_config::proyecto::{ProyectoConfig, SeleccionCfg};
+use relay_git::arbol::Git;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// The placeholder a `gate_entrega` phase writes where the selectors go.
+pub const MARCA: &str = "{seleccion}";
+
+/// What the diff reaches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Alcance {
+    /// Every unit: `todas` runs and the tree tests are not repeated.
+    Todas,
+    /// These units, by name, never empty.
+    Unidades(BTreeSet<String>),
+}
+
+/// `steps` with `{seleccion}` expanded over `GATE_BASE..GATE_HEAD` of
+/// `env`. Steps without the mark pass unchanged; a mark without
+/// `[seleccion]` is a configuration error.
+pub fn expandir(
+    steps: Vec<String>,
+    config: &ProyectoConfig,
+    git: &dyn Git,
+    project: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<Vec<String>, String> {
+    if !steps.iter().any(|s| s.contains(MARCA)) {
+        return Ok(steps);
+    }
+    let cfg = config
+        .seleccion
+        .as_ref()
+        .ok_or_else(|| format!("gate_entrega usa {MARCA} sin [seleccion] en proyecto.toml"))?;
+    let alcance = match (env.get("GATE_BASE"), env.get("GATE_HEAD")) {
+        (Some(base), Some(head)) => alcance(cfg, git, project, base, head),
+        _ => Alcance::Todas,
+    };
+    Ok(aplicar(steps, config, cfg, &alcance))
+}
+
+/// The steps for `alcance`: the mark replaced; with `Todas`, the tree-test
+/// phases dropped (the whole run already holds them).
+#[must_use]
+pub fn aplicar(
+    steps: Vec<String>,
+    config: &ProyectoConfig,
+    cfg: &SeleccionCfg,
+    alcance: &Alcance,
+) -> Vec<String> {
+    let texto = match alcance {
+        Alcance::Todas => cfg.todas.clone(),
+        Alcance::Unidades(us) => us
+            .iter()
+            .map(|u| cfg.por_unidad.replace("{unidad}", u))
+            .collect::<Vec<_>>()
+            .join(" "),
+    };
+    let arbol = crate::delivery::tests_arbol_phases(config);
+    steps
+        .into_iter()
+        .filter(|s| !(*alcance == Alcance::Todas && arbol.contains(s)))
+        .map(|s| s.replace(MARCA, &texto))
+        .collect()
+}
+
+/// The units `base..head` reaches under `cfg`.
+pub fn alcance(
+    cfg: &SeleccionCfg,
+    git: &dyn Git,
+    project: &Path,
+    base: &str,
+    head: &str,
+) -> Alcance {
+    calcular(cfg, git, project, base, head).unwrap_or(Alcance::Todas)
+}
+
+fn calcular(
+    cfg: &SeleccionCfg,
+    git: &dyn Git,
+    project: &Path,
+    base: &str,
+    head: &str,
+) -> Option<Alcance> {
+    let dir = cfg.unidades.trim_end_matches('/');
+    let prefijo = format!("{dir}/");
+    let cambios = git
+        .correr(
+            project,
+            &[
+                "diff",
+                "--name-only",
+                "--no-renames",
+                base,
+                head,
+                "--",
+                &prefijo,
+            ],
+        )
+        .ok()?;
+    let tocados: BTreeSet<String> = cambios
+        .lines()
+        .filter_map(|l| l.strip_prefix(&prefijo)?.split_once('/').map(|(u, _)| u))
+        .map(str::to_string)
+        .collect();
+    let listado = git
+        .correr(project, &["ls-tree", "-d", "--name-only", head, &prefijo])
+        .ok()?;
+    let carpetas: Vec<String> = listado
+        .lines()
+        .filter_map(|l| l.strip_prefix(&prefijo))
+        .map(str::to_string)
+        .collect();
+    // Units the head still has; a removed one has no tests left to run.
+    let tocados: BTreeSet<String> = tocados
+        .into_iter()
+        .filter(|u| carpetas.contains(u))
+        .collect();
+    if tocados.is_empty() || carpetas.is_empty() {
+        return None;
+    }
+    let (nombres, grafo) = match cfg.grafo.as_str() {
+        "cargo" => grafo_cargo(git, project, head, dir, &carpetas)?,
+        "ninguno" => (
+            carpetas.iter().map(|c| (c.clone(), c.clone())).collect(),
+            BTreeMap::new(),
+        ),
+        _ => return None,
+    };
+    let semilla: BTreeSet<String> = tocados
+        .iter()
+        .map(|c| nombres.get(c).cloned())
+        .collect::<Option<_>>()?;
+    let todas: BTreeSet<&String> = nombres.values().collect();
+    let alcanzadas = dependientes(&grafo, semilla);
+    if alcanzadas.len() >= todas.len() || !alcanzadas.iter().all(|u| es_nombre(u)) {
+        return Some(Alcance::Todas);
+    }
+    Some(Alcance::Unidades(alcanzadas))
+}
+
+/// `semilla` plus every unit that depends on one of them, transitively.
+/// `grafo` maps a unit to the units it depends on.
+#[must_use]
+pub fn dependientes(
+    grafo: &BTreeMap<String, BTreeSet<String>>,
+    semilla: BTreeSet<String>,
+) -> BTreeSet<String> {
+    let mut out = semilla;
+    loop {
+        let nuevas: Vec<String> = grafo
+            .iter()
+            .filter(|(u, deps)| !out.contains(*u) && deps.iter().any(|d| out.contains(d)))
+            .map(|(u, _)| u.clone())
+            .collect();
+        if nuevas.is_empty() {
+            return out;
+        }
+        out.extend(nuevas);
+    }
+}
+
+/// Folder → package name, and package → workspace packages it depends on
+/// (normal, dev, build and target-specific), from each `Cargo.toml` at
+/// `head`. `None` when a manifest does not read or parse.
+#[allow(clippy::type_complexity)]
+fn grafo_cargo(
+    git: &dyn Git,
+    project: &Path,
+    head: &str,
+    dir: &str,
+    carpetas: &[String],
+) -> Option<(BTreeMap<String, String>, BTreeMap<String, BTreeSet<String>>)> {
+    let mut nombres = BTreeMap::new();
+    let mut crudas: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for c in carpetas {
+        let ruta = format!("{head}:{dir}/{c}/Cargo.toml");
+        let Ok(texto) = git.correr(project, &["show", &ruta]) else {
+            // A folder without a manifest is not a unit.
+            continue;
+        };
+        let m: toml::Value = toml::from_str(&texto).ok()?;
+        let nombre = m.get("package")?.get("name")?.as_str()?.to_string();
+        crudas.insert(nombre.clone(), deps_de(&m));
+        nombres.insert(c.clone(), nombre);
+    }
+    let paquetes: BTreeSet<String> = nombres.values().cloned().collect();
+    let grafo = crudas
+        .into_iter()
+        .map(|(u, ds)| (u, ds.intersection(&paquetes).cloned().collect()))
+        .collect();
+    Some((nombres, grafo))
+}
+
+/// Package names of every dependency table of a manifest (a renamed entry
+/// counts by its `package`).
+fn deps_de(m: &toml::Value) -> BTreeSet<String> {
+    const TABLAS: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+    let mut tablas: Vec<&toml::Value> = TABLAS.iter().filter_map(|t| m.get(*t)).collect();
+    if let Some(targets) = m.get("target").and_then(toml::Value::as_table) {
+        for t in targets.values() {
+            tablas.extend(TABLAS.iter().filter_map(|k| t.get(*k)));
+        }
+    }
+    tablas
+        .into_iter()
+        .filter_map(toml::Value::as_table)
+        .flat_map(|t| {
+            t.iter().map(|(k, v)| {
+                v.get("package")
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or(k)
+                    .to_string()
+            })
+        })
+        .collect()
+}
+
+/// A name safe to put in a shell command as is.
+fn es_nombre(u: &str) -> bool {
+    !u.is_empty()
+        && u.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    fn g(pares: &[(&str, &[&str])]) -> BTreeMap<String, BTreeSet<String>> {
+        pares
+            .iter()
+            .map(|(u, ds)| (u.to_string(), ds.iter().map(|d| d.to_string()).collect()))
+            .collect()
+    }
+
+    fn set(xs: &[&str]) -> BTreeSet<String> {
+        xs.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn dependientes_sigue_la_cadena_inversa() {
+        let grafo = g(&[
+            ("core", &[]),
+            ("log", &["core"]),
+            ("engine", &["log"]),
+            ("cli", &["engine"]),
+            ("hoja", &["core"]),
+        ]);
+        assert_eq!(
+            dependientes(&grafo, set(&["log"])),
+            set(&["log", "engine", "cli"])
+        );
+        assert_eq!(dependientes(&grafo, set(&["cli"])), set(&["cli"]));
+    }
+
+    fn cfg() -> SeleccionCfg {
+        SeleccionCfg {
+            unidades: "crates".into(),
+            grafo: "cargo".into(),
+            por_unidad: "-p {unidad}".into(),
+            todas: "--workspace".into(),
+        }
+    }
+
+    #[test]
+    fn todas_no_repite_los_tests_de_arbol() {
+        let config = ProyectoConfig {
+            tests_arbol: vec!["-p a --test t".into()],
+            ..ProyectoConfig::default()
+        };
+        let arbol = crate::delivery::tests_arbol_phases(&config);
+        let steps = vec![arbol[0].clone(), "nextest {seleccion}".to_string()];
+        assert_eq!(
+            aplicar(steps.clone(), &config, &cfg(), &Alcance::Todas),
+            vec!["nextest --workspace".to_string()]
+        );
+        assert_eq!(
+            aplicar(steps, &config, &cfg(), &Alcance::Unidades(set(&["a", "b"]))),
+            vec![arbol[0].clone(), "nextest -p a -p b".to_string()]
+        );
+    }
+
+    #[test]
+    fn deps_de_lee_todas_las_tablas_y_el_renombre() {
+        let m: toml::Value = toml::from_str(
+            "[package]\nname='x'\n[dependencies]\na={path='../a'}\n[dev-dependencies]\nb='1'\n[target.'cfg(unix)'.dependencies]\nc={path='../c'}\n[build-dependencies]\nalias={package='d', path='../d'}\n",
+        )
+        .unwrap();
+        assert_eq!(deps_de(&m), set(&["a", "b", "c", "d"]));
+    }
+
+    #[test]
+    fn un_nombre_con_shell_no_pasa() {
+        assert!(es_nombre("relay-core_2"));
+        assert!(!es_nombre("x;rm"));
+        assert!(!es_nombre(""));
+    }
+}

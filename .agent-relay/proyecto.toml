@@ -39,7 +39,8 @@ gate = [
 gate_entrega = [
   { cmd = "cargo fmt --check", quick = true },
   { cmd = "CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets -- -D warnings", quick = true },
-  'crates=$(git diff --name-only --no-renames "$GATE_BASE" "$GATE_HEAD" -- crates/ | cut -d/ -f2 | sort -u | while read c; do if [ -d "crates/$c" ]; then echo "$c"; fi; done) && if [ -z "$crates" ] || printf "%s\n" "$crates" | grep -qx "relay-core"; then CARGO_BUILD_JOBS=6 cargo nextest run --workspace --profile ci && { git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; }; else pkgs=$(printf " -p %s" $crates) && CARGO_BUILD_JOBS=6 cargo nextest run --profile ci $pkgs && { git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; }; fi',
+  "CARGO_BUILD_JOBS=6 cargo nextest run --profile ci {seleccion}",
+  'git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check',
 ]
 # TESTS-ARBOL (SELECCION-ARBOL): tests que leen todo el árbol (`crates/`) y
 # juzgan cualquier crate. El núcleo los antepone a `gate_entrega` en la
@@ -105,6 +106,16 @@ modelo_claude = "claude-sonnet-5-5"
 # Umbrales del proyecto. El default de cada clave vive en umbrales.POR_DEFECTO;
 # un valor inválido avisa por stderr y cae al default. PULSO-RELOJES lista los
 # relojes desde POR_DEFECTO, no desde aquí.
+# SELECCION-NATIVA: `{seleccion}` en `gate_entrega` lo expande el núcleo a
+# los crates que el diff toca más los que dependen de ellos (grafo de los
+# Cargo.toml del head); si eso alcanza a todos, o algo no se lee, corre
+# `todas` y no repite `tests_arbol`.
+[seleccion]
+unidades = "crates"
+grafo = "cargo"
+por_unidad = "-p {unidad}"
+todas = "--workspace"
+
 [topes]
 detenido_min = 30  # DEV-DETENIDO-DESPIERTA: tope para declarar un pedido detenido
 barrido_intervalo_s = 120

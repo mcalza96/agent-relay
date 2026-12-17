@@ -31,6 +31,7 @@ pub mod ratchet;
 pub mod reencolable;
 pub mod resumen;
 pub mod runner;
+pub mod seleccion;
 pub mod tipos_test;
 pub mod tree;
 pub mod verdict;

@@ -114,6 +114,27 @@ pub struct FirmaCfg {
     pub zonas: Vec<String>,
 }
 
+/// `[seleccion]`: which units of the tree a delivery gate tests.
+///
+/// The core expands `{seleccion}` in a `gate_entrega` phase into the
+/// selectors of the units the diff touches plus every unit that depends on
+/// them (`grafo`), or into `todas` when that reaches every unit, the diff
+/// touches no unit, or anything is unclear (fail-closed). With `todas` the
+/// declared `tests_arbol` phases are not repeated: the whole run holds them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SeleccionCfg {
+    /// Directory whose children are the units (`crates`).
+    pub unidades: String,
+    /// How a unit names the units it depends on: `cargo` reads each unit's
+    /// `Cargo.toml` at the tested head; `ninguno` selects only touched units.
+    pub grafo: String,
+    /// Selector of one unit; `{unidad}` expands to its name (`-p {unidad}`).
+    pub por_unidad: String,
+    /// Selector of every unit (`--workspace`).
+    pub todas: String,
+}
+
 /// `[resources.cache]`: one shared compiled-dependency cache per project.
 ///
 /// The project declares the cache directory and the environment every
@@ -494,6 +515,9 @@ pub struct ProyectoConfig {
     /// nothing extra runs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tests_arbol: Vec<String>,
+    /// `[seleccion]`: what `{seleccion}` expands to in `gate_entrega`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seleccion: Option<SeleccionCfg>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_reglas: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -626,6 +650,7 @@ impl Default for ProyectoConfig {
             gate: None,
             gate_entrega: None,
             tests_arbol: Vec::new(),
+            seleccion: None,
             gate_reglas: None,
             gate_siempre: Vec::new(),
             checks_registro: Vec::new(),
