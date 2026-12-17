@@ -109,13 +109,7 @@ fn dir_pendiente(inbox: &Path) -> PathBuf {
 fn en_curso(inbox: &Path, buzon: &str) -> Option<File> {
     let dir = dir_pendiente(inbox);
     std::fs::create_dir_all(&dir).ok()?;
-    let f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join(format!("{buzon}.en-curso")))
-        .ok()?;
-    f.try_lock().ok()?;
-    Some(f)
+    relay_core::fs::try_lock_path(&dir.join(format!("{buzon}.en-curso"))).ok()
 }
 
 /// Unread messages of `buzon` that wake (`ruteo::despierta`).

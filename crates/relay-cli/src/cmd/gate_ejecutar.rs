@@ -1740,14 +1740,19 @@ mod tests {
         .expect("enqueue")
         .fila
         .id;
-        let miembro = cola_io::enqueue(
-            &gestion,
-            nuevo_merge("/fake/proj", "f00f01", &root),
-            &iso_fija(),
-        )
-        .expect("enqueue")
-        .fila
-        .id;
+        // Another PR: since a new head replaces its PR's waiting row
+        // (#1974), a second head of PR 7 would replace the leader.
+        let mut otro = nuevo_merge("/fake/proj", "f00f01", &root);
+        otro.pr = Some(8);
+        otro.ticket = Some("EJ-3".to_string());
+        otro.extra.insert(
+            "origen".to_string(),
+            json!({"request_id": "EJ-3--PM-x--1", "pr": 8}),
+        );
+        let miembro = cola_io::enqueue(&gestion, otro, &iso_fija())
+            .expect("enqueue")
+            .fila
+            .id;
         let programados = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let falsas = FalsasLote {
             cierres: vec![

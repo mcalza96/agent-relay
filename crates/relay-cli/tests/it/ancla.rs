@@ -21,7 +21,7 @@ fn proyecto() -> PathBuf {
     std::fs::create_dir_all(dir.join("focus").join("lines")).unwrap();
     std::fs::write(
         dir.join(".agent-relay").join("local.toml"),
-        format!("gestion = \"{}\"\n", dir.display()),
+        format!("gestion = '{}'\n", dir.display()),
     )
     .unwrap();
     std::fs::write(

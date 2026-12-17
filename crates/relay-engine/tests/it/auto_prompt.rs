@@ -31,7 +31,7 @@ impl Puerto for Falso {
 /// `local.toml` apunta a su inbox. Devuelve (dir temporal, proyecto, inbox).
 fn mundo() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
-    let base = tmp.path().canonicalize().unwrap();
+    let base = relay_core::fs::canonical(tmp.path()).unwrap();
     let gestion = base.join("gestion");
     let epic = gestion.join("epic-x");
     std::fs::create_dir_all(epic.join("tickets")).unwrap();
@@ -55,7 +55,7 @@ fn mundo() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
         .unwrap();
     std::fs::write(
         project.join(".agent-relay/local.toml"),
-        format!("gestion = \"{}\"\n", gestion.display()),
+        format!("gestion = '{}'\n", gestion.display()),
     )
     .unwrap();
     // Casa vacía: la proyección no lee el registro real de proyectos.

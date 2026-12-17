@@ -43,6 +43,9 @@ fn wakes_log(root: &std::path::Path) -> String {
     std::fs::read_to_string(root.join(".wakes.log")).unwrap_or_default()
 }
 
+// Unix only: the orphan is spawned through `sh` and its pid read from
+// `$!` (a bash pid, not a Windows process id), and probed with `kill -0`.
+#[cfg(unix)]
 #[test]
 fn a_process_with_cwd_in_the_worktree_is_terminated_and_logged() {
     let tmp = TempDir::new().expect("tempdir");

@@ -65,7 +65,7 @@ fn cabeza(project: &Path) -> String {
 
 fn mundo() -> Mundo {
     let d = tempfile::tempdir().unwrap();
-    let base = d.path().canonicalize().unwrap();
+    let base = relay_core::fs::canonical(d.path()).unwrap();
     let (project, gestion) = (base.join("app"), base.join("gestion"));
     let root = gestion.join("inbox");
     std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
@@ -82,7 +82,7 @@ fn mundo() -> Mundo {
     git(&project, &["commit", "-qm", "base"]);
     std::fs::write(
         project.join(".agent-relay/local.toml"),
-        format!("gestion = \"{}\"\n", gestion.display()),
+        format!("gestion = '{}'\n", gestion.display()),
     )
     .unwrap();
     std::fs::write(
@@ -294,7 +294,7 @@ fn retry_sobre_entregado_libera_target() {
     std::fs::write(
         m.project.join(".agent-relay").join("proyecto.toml"),
         format!(
-            "gestion = \"{}\"\n[resources]\nbuild_dirs = [\"target\"]\n",
+            "gestion = '{}'\n[resources]\nbuild_dirs = [\"target\"]\n",
             gestion.display()
         ),
     )

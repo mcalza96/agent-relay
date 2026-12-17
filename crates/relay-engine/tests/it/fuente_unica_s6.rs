@@ -45,7 +45,7 @@ struct Caso {
 
 fn caso() -> Caso {
     let d = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(d.path()).unwrap();
+    let base = relay_core::fs::canonical(d.path()).unwrap();
     let project = base.join("app");
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");
@@ -56,7 +56,7 @@ fn caso() -> Caso {
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
         format!(
-            "gestion = \"{}\"\nmerge_autoriza = [\"po\", \"tecnica\"]\n",
+            "gestion = '{}'\nmerge_autoriza = [\"po\", \"tecnica\"]\n",
             gestion.display()
         ),
     )
@@ -196,7 +196,15 @@ fn launch_writes_receipt_and_session_row_no_files() {
         "_path": claim.to_str().unwrap(), "branch": "dev/P1",
         "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     });
-    registrar(&root, &e, "ses_1", "opencode", "2026-12-08T10:00:00-03:00").unwrap();
+    registrar(
+        &root,
+        &e,
+        "ses_1",
+        "opencode",
+        None,
+        "2026-12-08T10:00:00-03:00",
+    )
+    .unwrap();
     // CUT: neither the launch-log append nor the session-registry file
     // write happens any more.
     assert!(!q.join("log").exists());

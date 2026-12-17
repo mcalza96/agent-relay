@@ -227,7 +227,7 @@ pub mod git {
         let main = init(&semilla, "f.txt", "base\n")?;
         correr(
             &semilla,
-            &["remote", "add", "origin", &bare.to_string_lossy()],
+            &["remote", "add", "origin", &crate::fs::url_git_local(&bare)],
         )?;
         correr(&semilla, &["push", "-q", "origin", "main"])?;
         let _ = main;
@@ -236,8 +236,8 @@ pub mod git {
             &[
                 "clone",
                 "-q",
-                &bare.to_string_lossy(),
-                &clon.to_string_lossy(),
+                &crate::fs::url_git_local(&bare),
+                &crate::fs::ruta_externa(&clon),
             ],
         )?;
         Ok((bare, clon))

@@ -26,7 +26,7 @@ fn an_idle_gestion_does_not_cap_the_busy_one_at_its_fair_share() {
     let mut registro = String::new();
     for (repo, g) in [("a", &a), ("b", &b)] {
         registro.push_str(&format!(
-            "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+            "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
             tmp.path().join(repo).display(),
             g.display()
         ));

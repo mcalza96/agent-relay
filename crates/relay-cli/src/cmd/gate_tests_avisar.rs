@@ -480,7 +480,7 @@ mod tests {
         std::fs::write(
             casa.join("proyectos.toml"),
             format!(
-                "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+                "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
                 repo.display(),
                 gestion.display()
             ),

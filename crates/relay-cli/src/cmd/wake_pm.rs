@@ -464,13 +464,7 @@ fn configurar(
     replace: Option<&str>,
     repo: Option<&Path>,
 ) -> Result<String, String> {
-    let candado = File::options()
-        .create(true)
-        .append(true)
-        .open(root.join(".pm-sessions.lock"))
-        .map_err(|e| format!("sin candado del registro: {e}"))?;
-    candado
-        .lock()
+    let _candado = relay_core::fs::lock_path(&root.join(".pm-sessions.lock"))
         .map_err(|e| format!("sin candado del registro: {e}"))?;
     let registros = sesiones::load(root).map_err(error)?;
     let entrada = registros.get(pm).cloned();

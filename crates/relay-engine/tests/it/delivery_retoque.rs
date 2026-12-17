@@ -48,7 +48,7 @@ struct Fixture {
 /// A gestion with one launched request and its managed worktree.
 fn fixture() -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().canonicalize().unwrap();
+    let root = relay_core::fs::canonical(tmp.path()).unwrap();
     let app = root.join("app");
     std::fs::create_dir_all(&app).unwrap();
     git(&app, &["init", "-q", "-b", "main"]);

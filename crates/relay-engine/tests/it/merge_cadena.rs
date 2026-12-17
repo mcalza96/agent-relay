@@ -23,7 +23,7 @@ fn git(dir: &Path, args: &str) -> String {
 /// Repo with `main` on a bare remote, plus a PR head touching `f`.
 fn nuevo() -> (tempfile::TempDir, PathBuf, String, String) {
     let tmp = tempfile::tempdir().unwrap();
-    let base = tmp.path().canonicalize().unwrap();
+    let base = relay_core::fs::canonical(tmp.path()).unwrap();
     let repo = base.join("repo");
     git(
         &base,
@@ -35,7 +35,10 @@ fn nuevo() -> (tempfile::TempDir, PathBuf, String, String) {
     git(&repo, "commit -q --allow-empty -m base");
     git(
         &repo,
-        &format!("remote add origin {}", base.join("o.git").display()),
+        &format!(
+            "remote add origin {}",
+            relay_core::fs::url_git_local(&base.join("o.git"))
+        ),
     );
     git(&repo, "push -q origin main");
     let main = git(&repo, "rev-parse HEAD");

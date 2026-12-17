@@ -9,6 +9,9 @@
 //! answers `session.active` with the busy list minus the stopped ones (or
 //! the full list when `OPENCODE_FAKE_FLIP=0`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// The fake `opencode` service double is a `#!/bin/sh` script and one test
+// spawns `sh -c "exec -a ..."`; Windows has no `sh` (WIN-CI-BLOQUEANTE).
+#![cfg(unix)]
 
 use relay_harness::sesion::pids_corrida;
 use rusqlite::Connection;
@@ -104,13 +107,13 @@ impl Mundo {
     /// store with the dev, a child and a grandchild, all busy.
     fn nuevo(id: &str) -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let base = relay_core::fs::canonical(tmp.path()).unwrap();
         let app = base.join("app");
         let root = base.join("gestion").join("inbox");
         std::fs::create_dir_all(root.join(".lanzar")).unwrap();
         std::fs::create_dir_all(&app).unwrap();
         correr(&base, "git", &["init", "-q", "--bare", "origin.git"]);
-        let remoto = base.join("origin.git").to_string_lossy().to_string();
+        let remoto = relay_core::fs::url_git_local(&base.join("origin.git"));
         for args in [
             &["init", "-q", "-b", "main"][..],
             &["config", "user.email", "t@example.test"],
@@ -428,6 +431,7 @@ fn relaunch_never_reuses_another_request_session() {
         &entrada_a,
         "ses-vieja",
         "opencode",
+        None,
         cuando,
     )
     .unwrap();
@@ -437,6 +441,7 @@ fn relaunch_never_reuses_another_request_session() {
         &entrada_b,
         "ses-vieja",
         "opencode",
+        None,
         cuando,
     )
     .unwrap_err();
@@ -448,6 +453,7 @@ fn relaunch_never_reuses_another_request_session() {
         &entrada_b,
         "ses-nueva",
         "opencode",
+        None,
         cuando,
     )
     .unwrap();

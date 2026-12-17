@@ -53,6 +53,9 @@ fn ciclo_abrir_ver_estado_cerrar() {
     assert!(salida.contains("away window closed"), "{salida}");
 }
 
+// Unix only: the `gh` double is a `#!/bin/sh` script and Windows cannot
+// exec it as a program (no `.exe`/`.cmd` equivalent yet).
+#[cfg(unix)]
 #[test]
 fn fusion_sin_ventana_rechaza_antes_del_gate() {
     let tmp = buzon();
@@ -67,7 +70,12 @@ fn fusion_sin_ventana_rechaza_antes_del_gate() {
     git(&desnudo, &["init", "-q", "--bare"]);
     git(
         &repo,
-        &["remote", "add", "origin", &desnudo.to_string_lossy()],
+        &[
+            "remote",
+            "add",
+            "origin",
+            &relay_core::fs::url_git_local(&desnudo),
+        ],
     );
     git(&repo, &["checkout", "-qb", "PO-1/fix"]);
     git(&repo, &["push", "-q", "origin", "main", "PO-1/fix"]);

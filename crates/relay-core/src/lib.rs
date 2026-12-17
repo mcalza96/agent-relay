@@ -1,6 +1,6 @@
 //! Tipos del dominio y maquina de estados pura (epic-rust, `MODULOS.md` §2.0).
-//! `deny` (not `forbid`): the single `windows` module in `proceso.rs`
-//! needs `unsafe` for raw OS calls, explicitly allowed there; everywhere
+//! `deny` (not `forbid`): the `windows` and `macos` modules in `proceso.rs`
+//! need `unsafe` for raw OS calls, explicitly allowed there; everywhere
 //! else any `unsafe` is still a build error.
 #![deny(unsafe_code)]
 

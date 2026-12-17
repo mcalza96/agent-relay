@@ -15,10 +15,8 @@ use serde_json::{json, Map, Value};
 
 use crate::lineas::{registro_activo, ruta, GitCliLinea};
 use crate::lineas_descarte::candado_lanzar;
-use crate::lineas_sync::gitdir;
+use crate::lineas_sync::{gitdir, MARKER};
 use relay_core::json::texto;
-
-const MARKER: &str = "scrum-dev.json";
 
 fn escribir(ruta: &Path, datos: &Value, bonito: bool) -> Result<(), String> {
     let mut cuerpo = if bonito {

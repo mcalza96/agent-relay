@@ -30,7 +30,7 @@ struct Caso {
 /// A repo whose `origin/main` is its first commit, a board and an inbox.
 fn caso() -> Caso {
     let tmp = tempfile::tempdir().unwrap();
-    let raiz = std::fs::canonicalize(tmp.path()).unwrap();
+    let raiz = relay_core::fs::canonical(tmp.path()).unwrap();
     let (repo, gestion) = (raiz.join("app"), raiz.join("g"));
     let root = gestion.join("inbox");
     std::fs::create_dir_all(root.join(".lineas")).unwrap();

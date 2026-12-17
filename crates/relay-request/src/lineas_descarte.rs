@@ -193,11 +193,7 @@ pub fn candado_maquina(root: &Path) -> Result<Guardia, String> {
 }
 
 fn candado_en(ruta: PathBuf) -> Result<Guardia, String> {
-    let archivo = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&ruta)
-        .map_err(|e| e.to_string())?;
+    let archivo = relay_core::fs::open_lock(&ruta).map_err(|e| e.to_string())?;
     let llave = llave(&ruta);
     {
         let mut en_mano = EN_MANO.lock().map_err(|e| e.to_string())?;

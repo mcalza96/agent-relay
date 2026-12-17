@@ -51,7 +51,7 @@ impl Casa {
             std::fs::create_dir_all(&repo).expect("repo");
             std::fs::create_dir_all(gestion.join("inbox")).expect("inbox");
             toml.push_str(&format!(
-                "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+                "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
                 repo.display(),
                 gestion.display(),
             ));
