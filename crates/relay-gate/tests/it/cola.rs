@@ -549,6 +549,49 @@ fn a_new_head_enqueues_after_a_test_red() {
 }
 
 #[test]
+fn a_new_head_replaces_the_waiting_row_of_its_pr() {
+    // The old head can only end in «el head cambió», after a whole gate.
+    let mut pedidos = Vec::new();
+    let mut viejo = nuevo(&"a".repeat(40), "merge", Some(7), Some("T-7"));
+    viejo.head = Some("head-old".to_string());
+    cola::encolar(&mut pedidos, viejo).expect("first enqueue");
+    let mut otra = nuevo(&"c".repeat(40), "merge", Some(8), Some("T-8"));
+    otra.head = Some("head-8".to_string());
+    cola::encolar(&mut pedidos, otra).expect("another PR");
+    let mut siguiente = nuevo(&"b".repeat(40), "merge", Some(7), Some("T-7"));
+    siguiente.head = Some("head-new".to_string());
+    let adonde = cola::encolar(&mut pedidos, siguiente).expect("second enqueue");
+    assert_eq!(pedidos[0].estado, cola::REEMPLAZADO);
+    assert_eq!(
+        pedidos[0]
+            .resto
+            .get("reemplazado_por")
+            .and_then(Value::as_str),
+        Some(pedidos[adonde.indice].id.as_str())
+    );
+    assert_eq!(adonde.reemplazo.map(|r| r.id), Some(pedidos[0].id.clone()));
+    assert_eq!(pedidos[1].estado, "encolado", "another PR is untouched");
+    assert_eq!(pedidos[adonde.indice].head.as_deref(), Some("head-new"));
+    assert!(invariante_i4(&pedidos));
+}
+
+#[test]
+fn a_new_head_leaves_the_running_row_of_its_pr() {
+    // A running gate is not cut: the chain refuses its stale head itself.
+    let mut pedidos = Vec::new();
+    let mut viejo = nuevo(&"a".repeat(40), "merge", Some(7), Some("T-7"));
+    viejo.head = Some("head-old".to_string());
+    cola::encolar(&mut pedidos, viejo).expect("first enqueue");
+    pedidos[0].estado = "corriendo".to_string();
+    let mut siguiente = nuevo(&"b".repeat(40), "merge", Some(7), Some("T-7"));
+    siguiente.head = Some("head-new".to_string());
+    let adonde = cola::encolar(&mut pedidos, siguiente).expect("second enqueue");
+    assert_eq!(pedidos[0].estado, "corriendo");
+    assert!(adonde.reemplazo.is_none());
+    assert_eq!(pedidos.len(), 2);
+}
+
+#[test]
 fn un_solo_drenador_gana_el_candado() {
     // `test_un_solo_drenador`: one process drains the queue per gestion.
     // `flock` owners are processes on macOS, so the rival holder must be

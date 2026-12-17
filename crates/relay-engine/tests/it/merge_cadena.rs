@@ -232,6 +232,10 @@ fn a_head_changed_during_the_gate_is_refused_without_pushing() {
     let e = correr(&repo, &head, &main, &m).unwrap_err();
     assert!(e.contains("repite registrar-pr; no se mergeó"), "{e}");
     assert_eq!(remoto(&repo), main);
+    assert!(
+        m.puertas.borrow().is_empty(),
+        "a head already replaced never gets a gate"
+    );
 }
 
 #[test]
