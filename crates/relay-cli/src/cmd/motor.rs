@@ -124,6 +124,10 @@ fn destino(primero: Option<&str>) -> Destino {
 /// Exclusive per-casa motor lock (`<casa>/motor.lock`), taken through the
 /// `relay-core` lock primitive. The open file lives as long as the guard,
 /// so the OS frees the lock when the process dies, even on crash.
+///
+/// The holder's pid lives in `<casa>/motor.pid`, not inside the locked
+/// file: Windows locks are mandatory, so another motor could not even
+/// read the pid out of the file it is waiting on.
 #[derive(Debug)]
 struct CandadoMotor {
     _archivo: std::fs::File,
@@ -137,17 +141,15 @@ impl CandadoMotor {
             return Err(format!("relay motor: no crea {} ({e})", casa.display()));
         }
         let ruta = casa.join("motor.lock");
-        let mut archivo = std::fs::OpenOptions::new()
+        let archivo = std::fs::OpenOptions::new()
             .create(true)
             .read(true)
             .write(true)
-            // No truncate-on-open: the file may name the live holder, and
-            // it is truncated only below, once this process holds the lock.
             .truncate(false)
             .open(&ruta)
             .map_err(|e| format!("relay motor: no abre {} ({e})", ruta.display()))?;
         if relay_core::fs::try_acquire(&archivo).is_err() {
-            let pid = std::fs::read_to_string(&ruta)
+            let pid = std::fs::read_to_string(casa.join("motor.pid"))
                 .unwrap_or_default()
                 .trim()
                 .to_string();
@@ -161,16 +163,10 @@ impl CandadoMotor {
                 casa.display()
             ));
         }
-        // Claim the file with our pid so the next contender names us. The
-        // write races a contender's read (it may see the previous pid or an
+        // Claim the pid file so the next contender names us. The write
+        // races a contender's read (it may see the previous pid or an
         // empty file); the lock itself never races.
-        let nuestro = std::process::id().to_string();
-        {
-            use std::io::{Seek as _, Write as _};
-            let _ = archivo.set_len(0);
-            let _ = archivo.seek(std::io::SeekFrom::Start(0));
-            let _ = archivo.write_all(nuestro.as_bytes());
-        }
+        let _ = std::fs::write(casa.join("motor.pid"), std::process::id().to_string());
         Ok(Self { _archivo: archivo })
     }
 }
@@ -697,15 +693,7 @@ mod pruebas_marca {
         let primero = CandadoMotor::abrir_candado(&casa).expect("first take holds");
         let pid = std::process::id().to_string();
         let err = CandadoMotor::abrir_candado(&casa).expect_err("second take fails");
-        // Windows locks are mandatory: the contender cannot read the holder's
-        // pid out of the locked file, so the message says it is unknown.
-        #[cfg(unix)]
         assert!(err.contains(&pid), "names the live pid: {err}");
-        #[cfg(windows)]
-        {
-            let _ = &pid;
-            assert!(err.contains("desconocido"), "no readable pid: {err}");
-        }
         assert!(err.contains("otro motor vive"), "{err}");
         assert!(casa.join("motor.lock").is_file());
         drop(primero);

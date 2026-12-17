@@ -72,7 +72,9 @@ where
 }
 
 fn pid_del_candado(casa: &Path) -> Option<String> {
-    std::fs::read_to_string(casa.join("motor.lock"))
+    // The pid lives beside the lock: Windows locks are mandatory, so the
+    // locked file itself cannot be read by the contender.
+    std::fs::read_to_string(casa.join("motor.pid"))
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())

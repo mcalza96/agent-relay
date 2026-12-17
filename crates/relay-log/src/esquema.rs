@@ -467,6 +467,12 @@ fn raiz_de_ruta(ruta: &Path) -> &Path {
     }
 }
 
+/// How long a writer waits for the other one: two writers take turns on
+/// the event store, and a Windows CI disk can hold the write lock past the
+/// old 5 s (antivirus scanning the WAL), which surfaced as «database is
+/// locked». A real deadlock still fails, only later.
+pub const ESPERA_ESCRITURA: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Abre (o crea) la base en modo WAL con espera ante contienda.
 ///
 /// `busy_timeout` hace que dos escritores se turnen en vez de fallar al
@@ -494,12 +500,12 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
     let mut base = Connection::open(ruta)?;
     base.execute_batch(
         "PRAGMA journal_mode=WAL;
-         PRAGMA busy_timeout=5000;
          PRAGMA foreign_keys=ON;
          PRAGMA cache_size=-512;
          PRAGMA mmap_size=0;
          PRAGMA journal_size_limit=4194304;",
     )?;
+    base.busy_timeout(ESPERA_ESCRITURA)?;
     // Only the installed relay migrates a live database: a binary built
     // from a branch would otherwise apply its unmerged schema (and its
     // `VACUUM`) to the shared store before any gate or merge saw it.

@@ -85,21 +85,13 @@ fn prune_never_takes_the_snapshot_a_reader_holds() {
     let snap = snapshot::ruta(&base, &sha);
     std::fs::create_dir_all(&snap).expect("snapshot");
     std::fs::write(snap.join("version"), "fija\n").expect("marker");
-    // Age the snapshot past the TTL without touching the clock.
+    // Age the snapshot past the TTL without touching the clock. The use
+    // marker is what prune reads, so it is aged after taking the lock:
+    // only the lock can keep the snapshot then.
     let vieja = std::time::SystemTime::now() - std::time::Duration::from_secs(25 * 3600);
-    std::fs::File::options()
-        .write(true)
-        .open(snap.join("version"))
-        .expect("open")
-        .set_modified(vieja)
-        .expect("age");
-    std::fs::File::options()
-        .read(true)
-        .open(&snap)
-        .expect("open")
-        .set_modified(vieja)
-        .expect("age");
+    relay_core::fs::set_modified(&snap.join("version"), vieja).expect("age");
     let _uso = snapshot::adquirir(&snap).expect("shared lock");
+    relay_core::fs::set_modified(&snap.join(".uso"), vieja).expect("age use");
     let fuera =
         snapshot::podar(&base, &snap, relay_core::entorno::epoch_now_secs()).expect("podar");
     assert_eq!(fuera, 0);
