@@ -187,6 +187,13 @@ impl Lanzar for LanzarOpencode {
         sesion_de_linea(linea)
     }
     fn ofrece_modelo(&self, modelo: &str) -> Option<bool> {
+        // `opencode models` probes a listening service and restarts it when
+        // busy, cutting every live dev (2026-12-17 19:45: one call before a
+        // launch, ECONNRESET in the devs). With a service up the model goes
+        // unchecked (`None` refuses nothing); without one the CLI is safe.
+        if crate::harness_opencode::servicio_escucha() {
+            return None;
+        }
         let salida = std::process::Command::new(binario())
             .arg("models")
             .stdin(std::process::Stdio::null())
