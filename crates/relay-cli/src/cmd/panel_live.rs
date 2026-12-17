@@ -537,10 +537,11 @@ impl Pulse {
         // Session states with one connection and one query: one `estado`
         // per session (open + probe each) dominates the live budget at
         // forty sessions across five projects.
-        let tienda = self
-            .db_opencode
-            .clone()
-            .map(|db| Opencode::en(db).con_procesos(ctx.corridas.clone()));
+        let tienda = self.db_opencode.clone().map(|db| {
+            Opencode::en(db)
+                .con_procesos(ctx.foto.as_ref().map(|f| f.corridas.clone()))
+                .con_servicio(ctx.foto.as_ref().and_then(|f| f.servicio_desde_ms))
+        });
         let estados: HashMap<String, Estado> = match &tienda {
             Some(t) => {
                 // The registry below names the sessions; observe exactly
@@ -784,12 +785,12 @@ struct Whole {
     agentes: Option<(Instant, Value)>,
 }
 
-/// One refresh shared across projects: the live `opencode run` lines (one
+/// One refresh shared across projects: the process snapshot (one
 /// `ps` per refresh, not one per project), the global `claude agents
 /// --json` list (one `claude` per refresh). [`Pulse::photo`] only
 /// borrows it; [`Whole::refresh`] computes it once.
 struct ContextoRefresco {
-    corridas: Option<Vec<String>>,
+    foto: Option<relay_harness::sesion::Foto>,
     agentes: Value,
 }
 
@@ -862,7 +863,7 @@ impl Whole {
         // project: both are global, and per-project spawns (five of each)
         // dominate the live budget.
         let ctx = ContextoRefresco {
-            corridas: relay_harness::sesion::corridas_vivas(),
+            foto: relay_harness::sesion::foto_viva(),
             agentes: Pulse::agentes_claude(&mut self.agentes),
         };
         let hechas = fotos_todos(&mut self.pulses, clock, &ctx);
