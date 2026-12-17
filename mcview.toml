@@ -54,6 +54,17 @@ relay = "crates/relay-cli/src/main.rs"
 #   [[locks]]   the contracts over connections.
 # See the `mcview-install` skill.
 
+
+# The delivery flow, dev commit to main (owner 2026-12-17: review the whole flow
+# with mcview). One surface per step, so each walk starts at a declared door.
+[surfaces]
+paso_entregar = ["crates/relay-cli/src/cmd/dev_worktree_entregar.rs:run"]
+paso_registrar_pr = ["crates/relay-cli/src/cmd/dev_worktree_registrar.rs:run"]
+paso_revisar = ["crates/relay-cli/src/cmd/dev_worktree_revisar.rs:run"]
+paso_aprobar = ["crates/relay-cli/src/cmd/dev_worktree_aprobar.rs:run"]
+paso_mergear = ["crates/relay-cli/src/cmd/dev_worktree_mergear.rs:run"]
+paso_gate_cola = ["crates/relay-cli/src/cmd/gate_ejecutar.rs:run"]
+
 # One owner per concept (epic-consolidacion): a function that uses a raw
 # marker outside its canonical owner is a reimplementation to fold back.
 [primitives.git_cli]
@@ -67,3 +78,37 @@ raw = ["Connection::open"]
 [primitives.process_kill]
 canonical = "relay_core::proceso::terminar_arbol"
 raw = ["Command::new(\"kill\")", "libc::kill"]
+
+# Locks on the delivery flow (owner 2026-12-17: "si vamos"). Each step only
+# records its fact; the decision to enqueue a merge and the merge itself
+# belong to the queue. These fail today: FLUJO-COLA-AL-MOTOR turns them
+# green, and from then on they stop a step from growing the call back.
+[[locks]]
+name = "delivering never merges"
+src = "paso_entregar"
+dst = "crates/relay-engine/src/merge_cadena.rs:fusionar"
+cannot_reach = true
+
+[[locks]]
+name = "reviewing records the verdict, it does not enqueue the merge"
+src = "paso_revisar"
+dst = "crates/relay-engine/src/merge_encolar.rs:encolar_merge"
+cannot_reach = true
+
+[[locks]]
+name = "approving records the signature, it does not enqueue the merge"
+src = "paso_aprobar"
+dst = "crates/relay-engine/src/merge_encolar.rs:encolar_merge"
+cannot_reach = true
+
+[[locks]]
+name = "registering a PR records it, it does not enqueue the merge"
+src = "paso_registrar_pr"
+dst = "crates/relay-engine/src/merge_encolar.rs:encolar_merge"
+cannot_reach = true
+
+[[locks]]
+name = "only the queue merges"
+src = "paso_mergear"
+dst = "crates/relay-engine/src/merge_cadena.rs:fusionar"
+cannot_reach = true

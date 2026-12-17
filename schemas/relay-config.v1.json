@@ -637,6 +637,17 @@
           },
           "type": "object"
         },
+        "seleccion": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeleccionCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[seleccion]`: what `{seleccion}` expands to in `gate_entrega`."
+        },
         "skill_min": {
           "type": [
             "string",
@@ -864,6 +875,35 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "SeleccionCfg": {
+      "additionalProperties": false,
+      "description": "`[seleccion]`: which units of the tree a delivery gate tests.\n\nThe core expands `{seleccion}` in a `gate_entrega` phase into the\nselectors of the units the diff touches plus every unit that depends on\nthem (`grafo`), or into `todas` when that reaches every unit, the diff\ntouches no unit, or anything is unclear (fail-closed). With `todas` the\ndeclared `tests_arbol` phases are not repeated: the whole run holds them.",
+      "properties": {
+        "grafo": {
+          "description": "How a unit names the units it depends on: `cargo` reads each unit's\n`Cargo.toml` at the tested head; `ninguno` selects only touched units.",
+          "type": "string"
+        },
+        "por_unidad": {
+          "description": "Selector of one unit; `{unidad}` expands to its name (`-p {unidad}`).",
+          "type": "string"
+        },
+        "todas": {
+          "description": "Selector of every unit (`--workspace`).",
+          "type": "string"
+        },
+        "unidades": {
+          "description": "Directory whose children are the units (`crates`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "unidades",
+        "grafo",
+        "por_unidad",
+        "todas"
+      ],
       "type": "object"
     },
     "StrOLista": {

@@ -31,6 +31,7 @@ mod recursos_pesados;
 mod recycled_target;
 mod runner;
 mod seeds_c;
+mod seleccion_repo;
 mod session_env;
 mod single_binary_layout;
 mod tests_arbol;

@@ -39,7 +39,7 @@ live actions, one per line:
   linea podar-remotas <root>: prune remote line branches
   linea sincronizar <root> --linea L: sync a line
   mergear <root> (--pedido ID | --pr N): merge an approved PR
-  registrar-pr <root> (--pedido ID | --linea L) --pr N --sha SHA: register a PR
+  registrar-pr <root> (--pedido ID | --linea L | --pedido-propio) --pr N --sha SHA: register a PR
   registrar-preview <root> (--pedido ID | --linea L): register a preview
   retener <root> --pedido ID --motivo M: hold a delivery
   retirar_ticket <root> --ticket T --causa CAUSA: withdraw a ticket

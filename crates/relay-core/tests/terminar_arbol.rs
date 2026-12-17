@@ -58,7 +58,21 @@ fn a_child_with_a_grandchild_in_another_group_all_die() {
 /// survives the term round and dies by SIGKILL past the grace period.
 #[test]
 fn a_child_that_ignores_sigterm_dies_by_sigkill_past_the_grace() {
-    let mut child = spawn_shell("trap '' TERM; sleep 120");
+    // Wait for the trap: a TERM sent before it is installed kills the
+    // shell at once, and only an unreaped zombie would then look alive.
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg("trap '' TERM; echo listo; exec sleep 120")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn sh");
+    let mut linea = String::new();
+    std::io::BufRead::read_line(
+        &mut std::io::BufReader::new(child.stdout.take().expect("stdout")),
+        &mut linea,
+    )
+    .expect("reads the ready line");
+    assert_eq!(linea.trim(), "listo");
     let raiz = child.id() as i32;
     let inicio = Instant::now();
     terminar_arbol(raiz);

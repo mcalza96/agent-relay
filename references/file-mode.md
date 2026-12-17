@@ -78,6 +78,16 @@ When a ticket needs a human decision in the middle, split it into parts (A, B, C
   freezes it. C runs the pipeline.
 - Without STOP points, the dev makes the decision that belonged to the human.
 
+### Structural figures come from a query on the exact symbol
+
+A ticket or report that states a structural figure («N callers», «M places decide X», «reaches K
+symbols») cites the query that produced it, run on the exact symbol: `mcview --orient
+file:symbol` or `mcview --sequence ENTRY --all`, with the command pasted as in rule 1. A grep of
+the files that import a module is not a figure: it counts modules that use any helper of it, not
+the callers of the function the ticket is about. Why (2026-12-17): the PO reported «14 enqueue
+decisions» from importers of `merge_auto`; the real number was one decision
+(`merge_si_cumple`) called from three places, and a dev was launched on the wrong scope.
+
 ## The review file
 
 The PM writes `reports/<ID>-review.md`:
@@ -203,7 +213,7 @@ Un commit nuevo invalida la verificación anterior: el PM revisa el nuevo SHA y 
 El PO es también el técnico: un solo rol (lo ocupa la sesión de claude) con un solo buzón,
 que resuelve `relay roles`. Una sola firma del rol mergea: sin UI basta la firma técnica
 más el gate sobre el head exacto; con UI el rol firma tras presentar el preview al dueño.
-Nunca hay dos firmas del mismo actor, y no hay retoque propio: un PR sin pedido no mergea.
+Nunca hay dos firmas del mismo actor, y no hay retoque propio: un PR sin pedido no mergea (la única excepción es el PR que el PO abre él mismo: `registrar-pr --pedido-propio`, ver SKILL.md).
 El PO presenta al dueño una vista previa localhost del SHA actual del PR, explica qué cambió
 y qué revisar, y obtiene su visto bueno en los cambios visibles antes del merge.
 Después del merge apaga y verifica el servidor, sincroniza main sin tocar cambios ajenos y

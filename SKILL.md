@@ -263,7 +263,11 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
     solo si mergear rechaza por conflicto de texto. Es la única entrada a main: la guarda bloquea `gh pr merge` y `git push`
     a main de la aplicación. No hay retoque propio: un PR sin pedido no mergea; `mergear --pr <N>`
     sin pedido registrado rechaza y manda a crear el pedido, y todo cambio del rol va como pedido
-    a un PM (dueño, 2026-11-24). A mano, tras el merge, apaga su
+    a un PM (dueño, 2026-11-24). Única excepción: un PR que el PO abrió él mismo (rol `po`, rama
+    que no es `dev/*` ni `pm/*`, autor la cuenta de la forja con que corre) entra con
+    `registrar-pr --pedido-propio --pr <N> --sha <head>`, que crea un pedido sin dev; de ahí en
+    adelante todo es igual, salvo que el PO no se aprueba a sí mismo: revisa un PM o el dueño
+    comenta `/merge` sobre el último commit. A mano, tras el merge, apaga su
     preview, sincroniza main y ejecuta
     `relay dev_worktree cerrar <gestion/inbox> --pedido <ID> --integrado <SHA> --sincronizar`:
     exige sesión idle, entrega integrada y gate verde del SHA actual antes de eliminar worktree
