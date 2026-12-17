@@ -205,11 +205,11 @@ pub fn sesion_viva(raiz: &Path, datos: &Value) -> bool {
         opencode: Opencode::del_entorno(&Sistema),
     };
     !matches!(
-        crate::reacciones::viveza(
-            datos.get("session"),
-            datos.get("harness").and_then(Value::as_str),
+        crate::reacciones::viveza_de(
+            datos,
             Some(&puerto),
-            relay_core::proceso::viva
+            relay_core::proceso::viva,
+            relay_core::proceso::sigue
         ),
         crate::reacciones::Viveza::Muerta
     )

@@ -115,7 +115,7 @@ impl<G: Git> Reconcilio for TickReal<'_, G> {
                 || super::elegir::default_dev_harness(Path::new(campo(entry, "project"))),
                 str::to_string,
             );
-        super::registrar::registrar(self.root, entry, sid, &harness, &ahora_iso())
+        super::registrar::registrar(self.root, entry, sid, &harness, None, &ahora_iso())
     }
     fn pid_vivo(&self, pid: u64) -> bool {
         pid_vivo(pid)
@@ -394,6 +394,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
             modelo: modelo.as_deref(),
             opencode: self.opencode.clone(),
             corriendo: &corriendo,
+            dev: None,
         };
         let ahora = i64::try_from(
             std::time::SystemTime::now()

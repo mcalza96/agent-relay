@@ -474,6 +474,31 @@ pub fn viva(pid: i32) -> bool {
     }
 }
 
+/// Start time of `pid` (epoch seconds), the token that tells one process
+/// from a later one reusing its pid. `None` when the process table cannot
+/// be read, the pid is not in it, or the platform gives no start time.
+#[must_use]
+pub fn inicio(pid: u32) -> Option<u64> {
+    if pid <= 1 {
+        return None;
+    }
+    listar()?
+        .into_iter()
+        .find(|p| p.pid == pid)
+        .map(|p| p.start_time)
+        .filter(|t| *t > 0)
+}
+
+/// Whether the process recorded as `pid` started at `desde` still runs:
+/// the pid is alive and, when its start time can be read, it is the same
+/// one (a reused pid is another process, so the recorded one is gone). An
+/// unreadable start time keeps the live pid (fail-closed: never declare a
+/// running dev dead).
+#[must_use]
+pub fn sigue(pid: u32, desde: u64) -> bool {
+    i32::try_from(pid).is_ok_and(viva) && inicio(pid).is_none_or(|t| t == desde)
+}
+
 /// [`viva`] for a `u64` pid; out of `i32` range reads as dead.
 #[must_use]
 pub fn viva_u64(pid: u64) -> bool {

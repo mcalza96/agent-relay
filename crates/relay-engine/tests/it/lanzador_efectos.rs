@@ -182,7 +182,15 @@ fn recording_a_session_logs_it_once_takes_the_receipt_and_refuses_a_second_sessi
     )
     .unwrap();
     let e = serde_json::json!({"id": "P1", "ticket": "T", "pm": "PM-a", "_path": claim.to_str().unwrap(), "branch": "dev/P1", "base": "b".repeat(40)});
-    registrar(&root, &e, "ses_1", "opencode", "2026-12-08T10:00:00-03:00").unwrap();
+    registrar(
+        &root,
+        &e,
+        "ses_1",
+        "opencode",
+        None,
+        "2026-12-08T10:00:00-03:00",
+    )
+    .unwrap();
     // FUENTE-UNICA-S6: the log append is cut; the receipt carries the
     // session, so the launch record lives in the `recibos` table. (The
     // `sesiones` registry row needs a project tree hash; this fixture has
@@ -202,8 +210,48 @@ fn recording_a_session_logs_it_once_takes_the_receipt_and_refuses_a_second_sessi
         ),
         (Some("lanzado"), Some("dev/P1"), Some("ses_1"))
     );
-    let otra = registrar(&root, &e, "ses_2", "opencode", "x").unwrap_err();
+    let otra = registrar(&root, &e, "ses_2", "opencode", None, "x").unwrap_err();
     assert!(otra.contains("dos sesiones"), "{otra}");
+}
+
+/// The launch records the dev process with its start time, so a harness
+/// without a session reader can still be asked whether its dev runs.
+#[test]
+fn registrar_records_the_dev_process_with_its_start_time() {
+    use relay_engine::lanzador::registrar::registrar;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("inbox");
+    let q = root.join(".lanzar");
+    std::fs::create_dir_all(&q).unwrap();
+    let claim = q.join("P2.json.claim");
+    std::fs::write(&claim, "{}").unwrap();
+    std::fs::write(
+        q.join("P2.delivery"),
+        r#"{"id":"P2","status":"encolado","ticket":"T"}"#,
+    )
+    .unwrap();
+    let e = serde_json::json!({"id": "P2", "ticket": "T", "pm": "PM-a", "_path": claim.to_str().unwrap(), "branch": "dev/P2", "base": "b".repeat(40)});
+    let yo = std::process::id();
+    registrar(
+        &root,
+        &e,
+        "56a8388e-7870-40c0-a69c-25a226c6cb87",
+        "grok",
+        Some(yo),
+        "2026-12-17T10:00:00-03:00",
+    )
+    .unwrap();
+    let r = relay_log::receipt_at(&root, "P2").expect("receipt row");
+    assert_eq!(r["dev"]["pid"].as_u64(), Some(u64::from(yo)));
+    let desde = r["dev"]["inicio"].as_u64().expect("start time recorded");
+    assert!(
+        relay_core::proceso::sigue(yo, desde),
+        "the recorded process is this one"
+    );
+    assert_eq!(
+        relay_engine::reacciones::viveza_de(&r, None, |_| false, relay_core::proceso::sigue),
+        relay_engine::reacciones::Viveza::Viva
+    );
 }
 
 #[test]

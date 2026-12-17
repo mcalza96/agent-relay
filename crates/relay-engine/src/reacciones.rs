@@ -140,6 +140,41 @@ pub fn viveza(
     }
 }
 
+/// The dev process a launch recorded (`dev: {pid, inicio}`, written by
+/// `lanzador::registrar` for every harness); `None` for older receipts.
+#[must_use]
+pub fn proceso_dev(datos: &Value) -> Option<(u32, u64)> {
+    let d = datos.get("dev")?;
+    let pid = u32::try_from(d.get("pid")?.as_u64()?).ok()?;
+    Some((pid, d.get("inicio")?.as_u64()?))
+}
+
+/// [`viveza`] of a launch record (receipt or launch entry): the harness
+/// answers first; when it cannot (`NoConsultable`: any harness without a
+/// session reader, e.g. claude or grok), the dev process the launch
+/// recorded answers through `sigue(pid, inicio)`. A fact of the launch,
+/// not a harness name: every CLI dev is a process relay started.
+pub fn viveza_de(
+    datos: &Value,
+    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+    pid_vivo: impl Fn(i32) -> bool,
+    sigue: impl Fn(u32, u64) -> bool,
+) -> Viveza {
+    match viveza(
+        datos.get("session"),
+        datos.get("harness").and_then(Value::as_str),
+        puerto,
+        pid_vivo,
+    ) {
+        Viveza::NoConsultable => match proceso_dev(datos) {
+            Some((pid, desde)) if sigue(pid, desde) => Viveza::Viva,
+            Some(_) => Viveza::Muerta,
+            None => Viveza::NoConsultable,
+        },
+        v => v,
+    }
+}
+
 /// The `resume` reaction; `None` when it does not apply.
 pub fn resume(e: &Entrada) -> Option<Resume> {
     let deps = dependencias(e.de);
