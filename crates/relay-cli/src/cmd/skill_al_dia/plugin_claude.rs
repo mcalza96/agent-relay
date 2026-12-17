@@ -181,6 +181,13 @@ fn reconciled(settings: &Value, project: &Path, skill: &Path) -> (Value, Outcome
     (next, outcome)
 }
 
+/// The skill as one path whatever route reached it: a symlinked install
+/// (`~/.agents/skills/x -> ~/.claude/skills/x`) and its target must write
+/// the same marketplace path, or each writer would undo the other.
+fn canonical(skill: &Path) -> PathBuf {
+    std::fs::canonicalize(skill).unwrap_or_else(|_| skill.to_path_buf())
+}
+
 /// The settings at `path`: `{}` when missing, an error when unreadable.
 fn read_settings_file(path: &Path) -> Result<Value, String> {
     match std::fs::read_to_string(path) {
@@ -221,6 +228,7 @@ fn keep_local_ignored(project: &Path) -> Result<(), String> {
 /// installed for `project` and points at files that exist, else the first
 /// problem in one line. Writes nothing.
 pub fn estado(project: &Path, skill: &Path) -> Option<String> {
+    let skill = &canonical(skill);
     let manifest = skill.join(".claude-plugin/marketplace.json");
     if !manifest.is_file() {
         return Some(format!(
@@ -251,6 +259,7 @@ pub fn estado(project: &Path, skill: &Path) -> Option<String> {
 /// what changed. A corrupt settings file is an error, never silently
 /// overwritten.
 pub fn ensure(project: &Path, skill: &Path) -> Result<Outcome, String> {
+    let skill = &canonical(skill);
     let path = settings_path(project);
     let settings = read_settings_file(&path)?;
     let (next, outcome) = reconciled(&settings, project, skill);
@@ -340,7 +349,8 @@ mod pruebas {
         let skill = base.join("skill");
         std::fs::create_dir_all(skill.join("bin")).unwrap();
         std::fs::write(skill.join("bin/relay"), "").unwrap();
-        skill
+        // Canonical, as the writer stores it (macOS temp dirs are symlinked).
+        std::fs::canonicalize(skill).unwrap()
     }
 
     fn write_settings(project: &Path, value: &Value) -> PathBuf {
@@ -458,6 +468,30 @@ mod pruebas {
         assert!(
             !project.join(".gitignore").exists(),
             "outside a git work tree nothing is appended"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_skill_and_its_target_write_the_same_paths() {
+        let base = tempfile::tempdir().unwrap();
+        let skill = skill_with_binary(base.path());
+        std::fs::create_dir_all(skill.join(".claude-plugin")).unwrap();
+        std::fs::write(skill.join(".claude-plugin/marketplace.json"), "{}").unwrap();
+        let link = base.path().join("enlace");
+        std::os::unix::fs::symlink(&skill, &link).unwrap();
+        let project = base.path().join("proyecto");
+        std::fs::create_dir_all(&project).unwrap();
+        ensure(&project, &link).unwrap();
+        assert_eq!(
+            estado(&project, &skill),
+            None,
+            "the target sees it installed"
+        );
+        let again = ensure(&project, &skill).unwrap();
+        assert!(
+            !again.changed,
+            "the target does not rewrite what the link wrote"
         );
     }
 

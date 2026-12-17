@@ -274,7 +274,10 @@ fn install_deja_el_plugin_del_buzon_por_maquina_y_check_lo_verifica() {
     assert_eq!(local["enabledPlugins"]["buzon-relay@agent-relay"], true);
     assert_eq!(
         local["extraKnownMarketplaces"]["agent-relay"]["source"]["path"],
-        skill.to_string_lossy().as_ref()
+        std::fs::canonicalize(&skill)
+            .expect("canonical")
+            .to_string_lossy()
+            .as_ref()
     );
     assert!(
         !repo.join(".claude/settings.json").exists(),
