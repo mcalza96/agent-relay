@@ -3,6 +3,7 @@
 
 pub mod arrancar;
 pub mod cli_harness;
+pub mod despertar_grok;
 pub mod despertar_opencode;
 pub mod detalle;
 pub mod fabrica;

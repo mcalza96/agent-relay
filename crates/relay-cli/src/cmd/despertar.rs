@@ -26,8 +26,7 @@ use relay_engine::despertar_ancla::{
     anclas_entregadas, anotar_ancla, anotar_mapa, debe_traer_ancla, diferencia, filas_ancla,
     huella, motivo_ancla, MotivoAncla,
 };
-use relay_harness::harness_opencode::{CliApi, OpencodeHarness};
-use relay_harness::sesion::Opencode;
+use relay_harness::fabrica::{despertar_con, DespertarCtx};
 use relay_harness::Harness;
 use relay_notify::format::Message;
 use relay_notify::mailbox::Mailbox;
@@ -35,8 +34,8 @@ use serde_json::{json, Map, Value};
 
 use crate::despertar_tokens::{aviso, muestrear_tokens, Confirmando};
 
-/// The only harness this port wakes.
-pub(crate) const HARNESS: &str = "opencode";
+/// Default harness when the registry omits one (opencode PMs).
+pub(crate) const HARNESS_OPENCODE: &str = "opencode";
 /// Seconds between retries while the session is busy (`despertar_poll_s`).
 pub const POLL_S: u64 = 20;
 /// Start confirmation: total wait and poll (`arranque_espera_s/_poll_s`).
@@ -162,7 +161,7 @@ fn pedido_en_curso(inbox: &Path, buzon: &str) -> Option<(PathBuf, PathBuf, Strin
 }
 
 /// Records one `aviso.despertado` fact per woken id (fail-open).
-fn anotar_despertados(inbox: &Path, buzon: &str, sid: &str, ids: &[&str]) {
+fn anotar_despertados(inbox: &Path, buzon: &str, sid: &str, ids: &[&str], harness: &str) {
     let Ok(base) = relay_log::conectar(&relay_log::ruta_db(inbox)) else {
         return;
     };
@@ -174,7 +173,7 @@ fn anotar_despertados(inbox: &Path, buzon: &str, sid: &str, ids: &[&str]) {
             id,
             TIPO_DESPERTADO,
             &json!({"sesion": sid}),
-            &format!("{HARNESS}:{sid}"),
+            &format!("{harness}:{sid}"),
             &cuando,
         );
     }
@@ -184,12 +183,23 @@ fn anotar_despertados(inbox: &Path, buzon: &str, sid: &str, ids: &[&str]) {
 /// harness: a role bound to that very mailbox (`buzon = "PM-x"`) first, so
 /// one PM can switch model alone; else `po` for the PO mailbox and `pm`
 /// for the rest.
-fn modelo_del_rol(gestion: &Path, buzon: &str) -> Option<String> {
+fn modelo_del_rol(gestion: &Path, buzon: &str, harness: &str) -> Option<String> {
     modelo_del_rol_en(
         gestion,
         relay_core::entorno::agent_relay_dir().as_deref(),
         buzon,
+        harness,
     )
+}
+
+fn sin_sesion_msg(buzon: &str, harness: &str) -> String {
+    format!("skipped: no hay sesion {harness} para {buzon} (hook+check)")
+}
+
+fn repo_principal_gestion(gestion: &Path) -> PathBuf {
+    crate::despertar_tokens::repo_principal(gestion)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| gestion.to_path_buf())
 }
 
 /// [`modelo_del_rol`] with the projects registry dir (`casa`) explicit.
@@ -198,7 +208,12 @@ fn modelo_del_rol(gestion: &Path, buzon: &str) -> Option<String> {
 /// reading only it never applied a role model and a PM stayed on a model
 /// the service had retired (PM-ejecutable, 2026-12-16). Without a
 /// registered app the gestion's file still answers.
-fn modelo_del_rol_en(gestion: &Path, casa: Option<&Path>, buzon: &str) -> Option<String> {
+pub(crate) fn modelo_del_rol_en(
+    gestion: &Path,
+    casa: Option<&Path>,
+    buzon: &str,
+    harness: &str,
+) -> Option<String> {
     let app = casa
         .and_then(|c| relay_config::rutas::repo_de_registro(gestion, c))
         .map(std::path::PathBuf::from)
@@ -216,7 +231,7 @@ fn modelo_del_rol_en(gestion: &Path, casa: Option<&Path>, buzon: &str) -> Option
         .chain([general])
         .find_map(
             |rol| match relay_engine::wakeup_config::harness_modelo(rol, &cfg) {
-                (Some(h), Some(m)) if h == HARNESS && !m.is_empty() => Some(m),
+                (Some(h), Some(m)) if h == harness && !m.is_empty() => Some(m),
                 _ => None,
             },
         )
@@ -226,45 +241,50 @@ fn modelo_del_rol_en(gestion: &Path, casa: Option<&Path>, buzon: &str) -> Option
 pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
     // Token sampling runs on every pass, before the wake.
     muestrear_tokens(inbox);
-    let Some((_, sid_reg, creando, linea)) = entrada(inbox, buzon) else {
-        return format!("skipped: no hay sesion {HARNESS} para {buzon} (hook+check)");
+    let Some((harness_name, sid_reg, creando, linea)) = entrada(inbox, buzon) else {
+        return sin_sesion_msg(buzon, HARNESS_OPENCODE);
     };
-    let Some(tienda) = Opencode::del_entorno(&Sistema) else {
-        return "skipped: sin HOME para la base de opencode".to_string();
+    let harness = if harness_name.is_empty() {
+        HARNESS_OPENCODE
+    } else {
+        harness_name.as_str()
     };
     let gestion = inbox
         .parent()
         .map_or_else(|| inbox.to_path_buf(), Path::to_path_buf);
     let topes = relay_engine::avisos_real::config_de(&gestion).topes;
-    let mut base = OpencodeHarness::en(tienda.ruta()).con_api(CliApi::del_sistema());
-    base = if creando {
-        base.con_creando(buzon, &sid_reg)
-    } else {
-        base.con_registro(buzon, &sid_reg)
+    let repo = repo_principal_gestion(&gestion);
+    let modelo = modelo_del_rol(&gestion, buzon, harness);
+    let skill = relay_core::fs::skill_dir();
+    let ctx = DespertarCtx {
+        inbox: inbox.to_path_buf(),
+        buzon: buzon.to_string(),
+        sid: sid_reg.clone(),
+        creando,
+        modelo: modelo.clone(),
+        repo: repo.clone(),
     };
-    // One compaction attempt per wake, never blocks the notice.
+    let Some(mut driver) = despertar_con(harness, &skill, ctx) else {
+        return format!("skipped: {buzon} ({harness}) despierta por el hook de su harness");
+    };
     let mut forzar_ancla = false;
     if !creando {
-        if let Some(ctx) = base.contexto(&sid_reg) {
-            if ctx as f64 > topes.pm_compactar_tokens {
-                let ok = base.compactar(&sid_reg);
+        if let Some(ctx_tokens) = driver.contexto(&sid_reg) {
+            if ctx_tokens as f64 > topes.pm_compactar_tokens {
+                let ok = driver.compactar(&sid_reg);
                 let que = if ok { "compact" } else { "compact-fallo" };
                 let _ = registrar(
                     inbox,
                     buzon,
-                    &format!("{que} {sid_reg} {ctx}"),
+                    &format!("{que} {sid_reg} {ctx_tokens}"),
                     relay_core::entorno::epoch_now(),
                     0,
                 );
                 forzar_ancla = ok;
             }
         }
-    }
-    if !creando {
-        if let Some(modelo) = modelo_del_rol(&gestion, buzon) {
-            // The role's model in proyecto.toml rules the session; a failed
-            // switch never blocks the notice.
-            let linea = match base.fijar_modelo(&sid_reg, &modelo) {
+        if let Some(modelo) = modelo.as_deref() {
+            let linea = match driver.fijar_modelo(&sid_reg, modelo) {
                 Ok(false) => None,
                 Ok(true) => Some(format!("modelo {sid_reg} {modelo}")),
                 Err(e) => Some(format!("modelo-fallo {sid_reg} {modelo}: {e}")),
@@ -278,23 +298,19 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
     let ids_vigentes = RefCell::new(Vec::<String>::new());
     let pendiente_ancla: RefCell<Option<(String, BTreeMap<String, String>)>> = RefCell::new(None);
     let pendiente_mapa: RefCell<bool> = RefCell::new(false);
-    let mut harness = Confirmando {
-        h: base,
-        inbox,
-        buzon,
-        ids: &ids_vigentes,
-        espera: Duration::from_secs(ARRANQUE_ESPERA_S),
-        poll: Duration::from_secs(ARRANQUE_POLL_S),
+    let harness_fact: &str = harness;
+    let compacto_probe = |h: &dyn Harness| {
+        if creando {
+            None
+        } else {
+            let previo = anclas_entregadas(inbox)
+                .get(buzon)
+                .and_then(|p| p.get(&sid_reg))
+                .map(|f| f.ts);
+            previo.and_then(|ts| h.compacto_desde(&sid_reg, ts))
+        }
     };
-    let compacto = if creando {
-        None
-    } else {
-        let previo = anclas_entregadas(inbox)
-            .get(buzon)
-            .and_then(|p| p.get(&sid_reg))
-            .map(|f| f.ts);
-        previo.and_then(|ts| harness.compacto_desde(&sid_reg, ts))
-    };
+    let compacto = compacto_probe(driver.as_ref());
 
     let mut leer = || {
         no_leidos(inbox, buzon)
@@ -383,7 +399,7 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
                 .unwrap_or_default()
                 .split_whitespace()
                 .collect();
-            anotar_despertados(inbox, buzon, sid, &ids);
+            anotar_despertados(inbox, buzon, sid, &ids, harness_fact);
             if *pendiente_mapa.borrow_mut() {
                 anotar_mapa(inbox, sid, relay_core::entorno::epoch_now() * 1000.0);
             }
@@ -399,7 +415,7 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
             }
         }
     };
-    let sin_sesion = || format!("skipped: no hay sesion {HARNESS} para {buzon} (hook+check)");
+    let sin_sesion = || sin_sesion_msg(buzon, harness_fact);
     let mut puerta = Puerta {
         construir_aviso: &mut construir,
         registrar_decision: &mut decidir,
@@ -408,10 +424,19 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
         avisar_sin_sesion: None,
         tras_entregar: None,
     };
+    let mut confirmando = Confirmando {
+        h: driver.as_mut(),
+        inbox,
+        buzon,
+        ids: &ids_vigentes,
+        espera: Duration::from_secs(ARRANQUE_ESPERA_S),
+        poll: Duration::from_secs(ARRANQUE_POLL_S),
+        fallo_etiqueta: "session.prompt refused",
+    };
     bucle(
         inbox,
         buzon,
-        &mut harness,
+        &mut confirmando,
         &mut leer,
         &anunciados,
         &mut puerta,
@@ -452,18 +477,9 @@ pub fn run(args: &[String]) -> i32 {
         println!("pausa: {buzon} no despierta");
         return 0;
     }
-    match entrada(&inbox, buzon) {
-        None => {
-            println!("skipped: no hay sesion registrada para {buzon} (hook+check)");
-            return 0;
-        }
-        Some((h, ..)) if h != HARNESS => {
-            // The claude mailbox wakes through its own plugin hook
-            // (buzon-relay): no CLI delivery reaches an app session.
-            println!("skipped: {buzon} ({h}) despierta por el hook de su harness");
-            return 0;
-        }
-        Some(_) => {}
+    if entrada(&inbox, buzon).is_none() {
+        println!("skipped: no hay sesion registrada para {buzon} (hook+check)");
+        return 0;
     }
     let Some(candado) = en_curso(&inbox, buzon) else {
         println!("skipped: ya hay un despertar en curso para {buzon}");
@@ -517,10 +533,8 @@ mod tests {
         .expect("gestion");
         std::fs::write(
             app.join(".agent-relay/proyecto.toml"),
-            format!(
-                "[roles.pm]\nharness = \"{HARNESS}\"\nmodelo = \"p/general\"\n\
-                 [roles.pm-x]\nbuzon = \"PM-x\"\nharness = \"{HARNESS}\"\nmodelo = \"p/propio\"\n"
-            ),
+            "[roles.pm]\nharness = \"opencode\"\nmodelo = \"p/general\"\n\
+             [roles.pm-x]\nbuzon = \"PM-x\"\nharness = \"opencode\"\nmodelo = \"p/propio\"\n",
         )
         .expect("app");
         std::fs::write(
@@ -532,10 +546,23 @@ mod tests {
             ),
         )
         .expect("registro");
-        let modelo = |buzon| modelo_del_rol_en(&gestion, Some(&casa), buzon);
+        let modelo = |buzon| modelo_del_rol_en(&gestion, Some(&casa), buzon, "opencode");
         assert_eq!(modelo("PM-x").as_deref(), Some("p/propio"));
         assert_eq!(modelo("PM-y").as_deref(), Some("p/general"));
-        assert_eq!(modelo_del_rol_en(&gestion, None, "PM-y"), None);
+        assert_eq!(modelo_del_rol_en(&gestion, None, "PM-y", "opencode"), None);
+        assert_eq!(
+            modelo_del_rol_en(&gestion, Some(&casa), "PM-y", "grok"),
+            None
+        );
+        std::fs::write(
+            app.join(".agent-relay/proyecto.toml"),
+            "[roles.pm]\nharness = \"grok\"\nmodelo = \"composer-2.5\"\n",
+        )
+        .expect("grok pm");
+        assert_eq!(
+            modelo_del_rol_en(&gestion, Some(&casa), "PM-y", "grok").as_deref(),
+            Some("composer-2.5")
+        );
     }
 
     #[test]
@@ -556,6 +583,34 @@ mod tests {
         assert!(primero.is_some());
         assert!(en_curso(dir.path(), "PM-a").is_none());
         assert!(en_curso(dir.path(), "PM-b").is_some());
+    }
+
+    #[test]
+    fn unknown_harness_is_skipped_without_delivery() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inbox = dir.path().join("inbox");
+        std::fs::create_dir_all(&inbox).expect("inbox");
+        std::fs::create_dir_all(inbox.join(".relay")).expect("relay");
+        std::fs::write(
+            inbox.join(".pm-sessions.json"),
+            r#"{"PM-a":{"harness":"claude","id":"ses-claude-1"}}"#,
+        )
+        .expect("registry");
+        std::fs::write(
+            inbox.join("PM-a.md"),
+            "# Inbox of PM-a\n\n| Id | From | Sent | Message | Read |\n|---|---|---|---|---|\n\
+             | M-1 | claude | 2026-12-17 10:00 +0000 | [aviso] hola | unread |\n",
+        )
+        .expect("mailbox");
+        let linea = despertar(&inbox, "PM-a");
+        assert_eq!(
+            linea,
+            "skipped: PM-a (claude) despierta por el hook de su harness"
+        );
+        assert!(
+            !inbox.join(".wakes.log").exists(),
+            "unknown harness must not record a wake"
+        );
     }
 
     #[test]

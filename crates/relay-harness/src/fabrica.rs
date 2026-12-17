@@ -2,7 +2,10 @@
 //! `harness` field to an adapter, so the engine never names a harness (R2).
 
 use crate::cli_harness::CliHarness;
+use crate::despertar_grok::GrokDespertarHarness;
+use crate::harness_opencode::{CliApi, OpencodeHarness};
 use crate::lanzar_opencode::Lanzar;
+use crate::sesion::Opencode;
 use crate::Harness;
 use std::path::{Path, PathBuf};
 
@@ -43,6 +46,47 @@ pub fn lanzar_con(harness: &str, binario: &str, skill: &Path) -> Box<dyn Lanzar>
 /// its reason; the drainer logs it to `motor.log`.
 pub fn detener_de_recibo(harness: &str, sesion: &str, pedido: &str) -> Result<(), String> {
     detener_con(harness, &binario_claude(), sesion, pedido)
+}
+
+/// Config the wake needs beyond the registry row.
+pub struct DespertarCtx {
+    pub inbox: PathBuf,
+    pub buzon: String,
+    pub sid: String,
+    pub creando: bool,
+    pub modelo: Option<String>,
+    pub repo: PathBuf,
+}
+
+/// The [`Harness`] this registry row wakes through (R2 name map).
+#[must_use]
+pub fn despertar_con(harness: &str, skill: &Path, ctx: DespertarCtx) -> Option<Box<dyn Harness>> {
+    match harness {
+        "grok" => {
+            let binario = binario_de("grok");
+            let h = GrokDespertarHarness::nuevo(
+                binario,
+                skill.join("adapters/grok/hook.js"),
+                ctx.inbox,
+                ctx.buzon,
+                ctx.sid,
+                ctx.modelo,
+                ctx.repo,
+            );
+            Some(Box::new(h))
+        }
+        "" | "opencode" => {
+            let tienda = Opencode::del_entorno(&relay_core::entorno::Sistema)?;
+            let mut base = OpencodeHarness::en(tienda.ruta()).con_api(CliApi::del_sistema());
+            base = if ctx.creando {
+                base.con_creando(&ctx.buzon, &ctx.sid)
+            } else {
+                base.con_registro(&ctx.buzon, &ctx.sid)
+            };
+            Some(Box::new(base))
+        }
+        _ => None,
+    }
 }
 
 /// [`detener_de_recibo`] with the claude binary injected (test doubles).

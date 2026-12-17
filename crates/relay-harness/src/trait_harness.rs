@@ -31,6 +31,24 @@ pub trait Harness {
         None
     }
 
+    /// Context tokens of `sesion` when the harness can read them; `None` if not.
+    fn contexto(&self, _sesion: &str) -> Option<i64> {
+        None
+    }
+
+    /// Asks the harness to compact `sesion`; `false` when unsupported or refused.
+    fn compactar(&mut self, _sesion: &str) -> bool {
+        false
+    }
+
+    /// Puts `sesion` on `modelo` before a notice; `Ok(false)` when unsupported.
+    ///
+    /// # Errors
+    /// When the harness refuses the switch.
+    fn fijar_modelo(&mut self, _sesion: &str, _modelo: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+
     /// The error of `sesion` when its last turn ended failed or was
     /// interrupted, else `None`.
     /// The launcher reaps such devs: they died without a report.

@@ -245,11 +245,31 @@ fn gestionada(root: &Path, pm: &str) -> bool {
         .is_ok_and(|cfg| relay_engine::wakeup_config::gestionada(pm, &cfg))
 }
 
-/// Own harness: the gestion's `[roles.dev]`, else the app checkout's, else
-/// the one the card already names (a rotation never changes harness).
-fn propio(root: &Path, repo: Option<&Path>, entrada: Option<&Value>) -> Result<String, String> {
+/// PM harness: `[roles.pm]` / `[roles.<buzon>]` on the app checkout first, then
+/// the gestion's `[roles.dev]` legacy chain.
+fn propio(
+    root: &Path,
+    repo: Option<&Path>,
+    buzon: &str,
+    entrada: Option<&Value>,
+) -> Result<String, String> {
+    let de_pm = || {
+        let cfg = relay_config::leer(repo.as_ref()?).ok()?;
+        let general = if buzon == relay_config::po_de(&cfg) {
+            "po"
+        } else {
+            "pm"
+        };
+        relay_config::roles::roles_de_buzon(buzon, &cfg)
+            .iter()
+            .map(String::as_str)
+            .chain([general])
+            .find_map(|rol| {
+                relay_config::roles::harness(&cfg.roles_vigentes(), rol).map(str::to_string)
+            })
+    };
     let de_repo = || {
-        let cfg = relay_config::leer(repo?).ok()?;
+        let cfg = relay_config::leer(repo.as_ref()?).ok()?;
         relay_config::roles::harness(&cfg.roles_vigentes(), "dev").map(str::to_string)
     };
     let de_ficha = || {
@@ -259,7 +279,160 @@ fn propio(root: &Path, repo: Option<&Path>, entrada: Option<&Value>) -> Result<S
             .filter(|h| sesiones::valid_harness(h))
             .map(str::to_string)
     };
-    crate::sesiones::propio(root).or_else(|e| de_repo().or_else(de_ficha).ok_or(e))
+    de_pm()
+        .or_else(|| crate::sesiones::propio(root).ok())
+        .or_else(de_repo)
+        .or_else(de_ficha)
+        .ok_or_else(|| "sin harness propio declarado en la config del proyecto".to_string())
+}
+
+fn grok_registro_vigente(entrada: &Value) -> bool {
+    sesiones::entry_id(entrada)
+        .is_some_and(|id| !id.is_empty() && !sesiones::truthy(entrada.get("creating")))
+}
+
+fn pm_arranque_grok(ent: &dyn Entorno, gestion: &Path, pm: &str) -> String {
+    relay_board::ancla::buzon_po(gestion)
+        .ok()
+        .and_then(|po| {
+            relay_board::ancla::texto_turno(ent, gestion, pm, None, &po)
+                .ok()
+                .map(|t| t.trim().to_string())
+        })
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| format!("TO: {pm}"))
+}
+
+fn lanzar_pm_grok(
+    repo: &Path,
+    pm: &str,
+    sid: &str,
+    modelo: Option<&str>,
+    gestion: &Path,
+    prompt: &str,
+) -> Result<(), String> {
+    let skill = relay_core::fs::skill_dir();
+    let hook_js = skill.join("adapters/grok/hook.js");
+    let dir =
+        relay_harness::cli_harness::dir_hooks_grok().ok_or("sin HOME para el guard de grok")?;
+    let hook = relay_harness::cli_harness::hook_grok(&hook_js);
+    relay_harness::cli_harness::instalar_guard_grok(&dir, &hook)?;
+    let mut cmd = relay_harness::cli_harness::comando_grok(
+        &relay_harness::fabrica::binario_de("grok"),
+        sid,
+        pm,
+        modelo,
+        Some(&repo.to_string_lossy()),
+    );
+    cmd.push(prompt.to_string());
+    let inbox = gestion.join("inbox");
+    std::fs::create_dir_all(inbox.join(".despertar")).map_err(|e| e.to_string())?;
+    let log = inbox.join(".despertar").join(format!("{sid}-alta.log"));
+    let pid = relay_harness::despertar_grok::spawn_desacoplado(&cmd, &log, repo)?;
+    let pid_path = inbox.join(".despertar").join(format!("{sid}.pid"));
+    std::fs::write(pid_path, pid.to_string()).map_err(|e| e.to_string())
+}
+
+fn ocupada_grok(inbox: &Path, sid: &str) -> bool {
+    relay_harness::despertar_grok::ocupada_por_pid(inbox, sid)
+        || relay_harness::despertar_grok::activa_en_store_grok(sid)
+}
+
+fn configurar_grok(
+    root: &Path,
+    pm: &str,
+    adopt: Option<&str>,
+    replace: Option<&str>,
+    repo: Option<&Path>,
+) -> Result<String, String> {
+    if adopt.is_some() {
+        return Err("grok no adopta sesiones de opencode; usa --repo para crear".to_string());
+    }
+    let candado = File::options()
+        .create(true)
+        .append(true)
+        .open(root.join(".pm-sessions.lock"))
+        .map_err(|e| format!("sin candado del registro: {e}"))?;
+    candado
+        .lock()
+        .map_err(|e| format!("sin candado del registro: {e}"))?;
+    let registros = sesiones::load(root).map_err(error)?;
+    let entrada = registros.get(pm).cloned();
+    let previous = entrada
+        .as_ref()
+        .and_then(sesiones::entry_id)
+        .map(str::to_string);
+    let creating = sesiones::truthy(entrada.as_ref().and_then(|e| e.get("creating")));
+    let replaces = entrada
+        .as_ref()
+        .and_then(|e| e.get("replaces"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let propio = "grok";
+    let repo = repo.ok_or_else(|| "crear una sesión requiere --repo".to_string())?;
+    let gestion = root.parent().unwrap_or(root);
+    let fresh = relay_harness::cli_harness::uuid_sesion();
+    let ficha = entrada.as_ref().unwrap_or(&Value::Null);
+    let ev = decision::PlanEvidence {
+        managed: gestionada(root, pm),
+        previous: previous.clone(),
+        creating,
+        replaces,
+        adopt: None,
+        replace: replace.map(str::to_string),
+        replace_exists: replace.is_some(),
+        replace_busy: replace.is_some_and(|r| ocupada_grok(root, r)),
+        previous_eligible: !creating && grok_registro_vigente(ficha),
+        eligible_readers: Vec::new(),
+        taken: false,
+        adopt_eligible: false,
+        candidates: Vec::new(),
+    };
+    let modelo = crate::despertar::modelo_del_rol_en(
+        gestion,
+        relay_core::entorno::agent_relay_dir().as_deref(),
+        pm,
+        "grok",
+    );
+    let enlazar = |sid: &str| -> Result<(), String> {
+        decision::finish(
+            root,
+            pm,
+            propio,
+            sid,
+            replace,
+            true,
+            &relay_engine::consumidor::ahora_iso(),
+        )
+        .map_err(error)
+    };
+    match decision::plan(pm, &ev, &fresh) {
+        decision::Plan::Keep { sid } => Ok(sid),
+        decision::Plan::Refuse(motivo) => Err(motivo),
+        decision::Plan::Adopt { .. } => Err("grok no adopta sesiones por ID".to_string()),
+        decision::Plan::Stage { sid } => {
+            let mut escenario = registros.clone();
+            escenario.insert(
+                pm.to_string(),
+                decision::stage_card(propio, &sid, replace, ev.replaces.as_deref()),
+            );
+            sesiones::save(root, &escenario).map_err(error)?;
+            let prompt = pm_arranque_grok(&Sistema, gestion, pm);
+            let nacida = lanzar_pm_grok(repo, pm, &sid, modelo.as_deref(), gestion, &prompt)
+                .and_then(|()| enlazar(&sid));
+            if let Err(motivo) = nacida {
+                if let (Some(_), Some(vieja)) = (replace, entrada) {
+                    if !creating {
+                        let mut vuelta = sesiones::load(root).map_err(error)?;
+                        vuelta.insert(pm.to_string(), vieja);
+                        sesiones::save(root, &vuelta).map_err(error)?;
+                    }
+                }
+                return Err(motivo);
+            }
+            Ok(sid)
+        }
+    }
 }
 
 pub(crate) fn fresco() -> String {
@@ -293,9 +466,13 @@ fn configurar(
 ) -> Result<String, String> {
     let _candado = relay_core::fs::lock_path(&root.join(".pm-sessions.lock"))
         .map_err(|e| format!("sin candado del registro: {e}"))?;
-    let mut puerto = Puerto::abrir()?;
     let registros = sesiones::load(root).map_err(error)?;
     let entrada = registros.get(pm).cloned();
+    let propio = propio(root, repo, pm, entrada.as_ref())?;
+    if propio == "grok" {
+        return configurar_grok(root, pm, adopt, replace, repo);
+    }
+    let mut puerto = Puerto::abrir()?;
     let previous = entrada
         .as_ref()
         .and_then(sesiones::entry_id)
@@ -306,7 +483,6 @@ fn configurar(
         .and_then(|e| e.get("replaces"))
         .and_then(Value::as_str)
         .map(str::to_string);
-    let propio = propio(root, repo, entrada.as_ref())?;
     let candidatas = puerto.candidatas(root, pm, adopt);
     let elegibles: Vec<String> = candidatas
         .iter()
@@ -478,13 +654,26 @@ fn ejecutar(args: &[String]) -> Result<(), String> {
         if reemplazar.is_some() {
             return Err("--reemplazar requiere --adoptar o --repo".to_string());
         }
-        let puerto = Puerto::abrir()?;
         let entrada = sesiones::load(&root)
             .map_err(error)?
             .get(&pm)
             .cloned()
             .unwrap_or(Value::Null);
+        let harness = entrada
+            .get("harness")
+            .and_then(Value::as_str)
+            .unwrap_or("opencode");
         let id = sesiones::entry_id(&entrada).unwrap_or("sin registro");
+        if harness == "grok" {
+            let estado = if grok_registro_vigente(&entrada) {
+                "vigente"
+            } else {
+                "bloqueado"
+            };
+            println!("{pm} {id} {estado}");
+            return Ok(());
+        }
+        let puerto = Puerto::abrir()?;
         let estado = if vigente(&puerto, &root, &pm, &entrada) {
             "vigente"
         } else {
@@ -532,6 +721,25 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn propio_prefers_grok_harness_from_app_repo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let gestion = dir.path().join("gestion");
+        let inbox = gestion.join("inbox");
+        let repo = dir.path().join("app");
+        for d in [&gestion, &inbox, &repo] {
+            std::fs::create_dir_all(d.join(".agent-relay")).expect("relay dir");
+        }
+        std::fs::create_dir_all(repo.join(".git")).expect("git");
+        std::fs::write(
+            repo.join(".agent-relay/proyecto.toml"),
+            "[roles.pm]\nharness = \"grok\"\nmodelo = \"composer-2.5\"\n",
+        )
+        .expect("proyecto");
+        let harness = propio(&inbox, Some(&repo), "PM-x", None).expect("propio");
+        assert_eq!(harness, "grok");
+    }
 
     #[test]
     fn fresh_ids_are_valid_and_distinct() {
