@@ -78,3 +78,37 @@ raw = ["Connection::open"]
 [primitives.process_kill]
 canonical = "relay_core::proceso::terminar_arbol"
 raw = ["Command::new(\"kill\")", "libc::kill"]
+
+# Locks on the delivery flow (owner 2026-12-17: "si vamos"). Each step only
+# records its fact; the decision to enqueue a merge and the merge itself
+# belong to the queue. These fail today: FLUJO-COLA-AL-MOTOR turns them
+# green, and from then on they stop a step from growing the call back.
+[[locks]]
+name = "delivering never merges"
+src = "paso_entregar"
+dst = "crates/relay-engine/src/merge_cadena.rs:fusionar"
+cannot_reach = true
+
+[[locks]]
+name = "reviewing records the verdict, it does not enqueue the merge"
+src = "paso_revisar"
+dst = "crates/relay-engine/src/merge_encolar.rs:encolar_merge"
+cannot_reach = true
+
+[[locks]]
+name = "approving records the signature, it does not enqueue the merge"
+src = "paso_aprobar"
+dst = "crates/relay-engine/src/merge_encolar.rs:encolar_merge"
+cannot_reach = true
+
+[[locks]]
+name = "registering a PR records it, it does not enqueue the merge"
+src = "paso_registrar_pr"
+dst = "crates/relay-engine/src/merge_encolar.rs:encolar_merge"
+cannot_reach = true
+
+[[locks]]
+name = "only the queue merges"
+src = "paso_mergear"
+dst = "crates/relay-engine/src/merge_cadena.rs:fusionar"
+cannot_reach = true
