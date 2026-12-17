@@ -979,7 +979,16 @@ mod lock_tests {
             "a held lock is busy"
         );
         drop(primero);
-        assert!(try_lock_path(&ruta).is_ok(), "dropping releases it");
+        // A test spawning `cp`/`touch` in parallel forks a child that holds
+        // a copy of the descriptor until its exec closes it (flock is per
+        // open file description), so the release is waited, not raced.
+        let hasta = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut libre = try_lock_path(&ruta).is_ok();
+        while !libre && std::time::Instant::now() < hasta {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            libre = try_lock_path(&ruta).is_ok();
+        }
+        assert!(libre, "dropping releases it");
     }
 
     /// A directory lock works on every platform (Windows cannot open or
