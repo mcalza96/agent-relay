@@ -612,10 +612,8 @@ mod tests {
         .expect("gestion");
         std::fs::write(
             app.join(".agent-relay/proyecto.toml"),
-            format!(
-                "[roles.pm]\nharness = \"opencode\"\nmodelo = \"p/general\"\n\
-                 [roles.pm-x]\nbuzon = \"PM-x\"\nharness = \"opencode\"\nmodelo = \"p/propio\"\n"
-            ),
+            "[roles.pm]\nharness = \"opencode\"\nmodelo = \"p/general\"\n\
+             [roles.pm-x]\nbuzon = \"PM-x\"\nharness = \"opencode\"\nmodelo = \"p/propio\"\n",
         )
         .expect("app");
         std::fs::write(

@@ -418,7 +418,7 @@ fn configurar_grok(
             );
             sesiones::save(root, &escenario).map_err(error)?;
             let prompt = pm_arranque_grok(&Sistema, gestion, pm);
-            let nacida = lanzar_pm_grok(&repo, pm, &sid, modelo.as_deref(), gestion, &prompt)
+            let nacida = lanzar_pm_grok(repo, pm, &sid, modelo.as_deref(), gestion, &prompt)
                 .and_then(|()| enlazar(&sid));
             if let Err(motivo) = nacida {
                 if let (Some(_), Some(vieja)) = (replace, entrada) {
