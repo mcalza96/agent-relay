@@ -23,7 +23,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 
 use crate::Error;
 
@@ -597,6 +597,23 @@ fn activar_vacio_incremental(base: &Connection) {
     if libres > LIBRES_MINIMAS {
         let _ = crate::reducir::vaciar_libre(base);
     }
+}
+
+/// The one read-only open of the store at `ruta` (`ruta_db` of the inbox
+/// root): the file must already exist (readers never create, migrate nor
+/// write), `query_only` on top of the read-only flag, and a busy wait so a
+/// reader takes its turn behind the writer instead of failing. Writers go
+/// through [`conectar`]; no other crate opens the store.
+pub fn abrir_lectura(ruta: &Path) -> Result<Connection, Error> {
+    if !ruta.is_file() {
+        return Err(Error::Io {
+            ruta: ruta.display().to_string(),
+            motivo: "no store yet".into(),
+        });
+    }
+    let base = Connection::open_with_flags(ruta, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    base.execute_batch("PRAGMA query_only=ON; PRAGMA busy_timeout=5000;")?;
+    Ok(base)
 }
 
 /// Opens the DB at `ruta` only when the file already exists (FUENTE-UNICA-R3:
