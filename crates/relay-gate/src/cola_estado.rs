@@ -275,7 +275,11 @@ pub fn reubicar(
 pub fn cosechar(pedidos: &mut [Entrada], libro: &[Value]) -> Vec<(String, String)> {
     let mut hechos = Vec::new();
     for p in pedidos.iter_mut() {
-        if p.estado != "interrumpido" {
+        // A merge is done when its fusion reaches main, not when a suite on
+        // its head went green: the book only knows the suite (and by SHA it
+        // finds the delivery gate of the dev commit), so a merge whose
+        // worker died goes to the retry instead of closing `ok` unmerged.
+        if p.estado != "interrumpido" || p.tipo == "merge" {
             continue;
         }
         let Some((estado, detalle)) = crate::cola_linea::cosecha_veredicto(libro, p) else {
