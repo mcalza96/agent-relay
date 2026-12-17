@@ -76,7 +76,9 @@ fn unknown_harness_is_not_guessed() {
 #[test]
 fn opencode_receipt_does_not_run_the_claude_binary() {
     let (_d, bin, log) = doble(0);
-    // An id no process carries: opencode's own primitive finds nothing.
-    let _ = detener_con("opencode", &bin, "ses_inexistente_zzz", "P-ninguno");
+    // No session and a mark no process carries: opencode's primitive stops
+    // nothing and never calls the real `opencode` CLI. A real call against
+    // a busy service makes opencode restart it, killing every live dev.
+    let _ = detener_con("opencode", &bin, "", "P-ninguno");
     assert!(!log.exists());
 }
