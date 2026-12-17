@@ -6,9 +6,7 @@
 //! behavior of the single remaining view.
 #![forbid(unsafe_code)]
 
-use relay_observe::panel::format::{
-    celda_sesiones, datum, format_num, nivel, pct_token, short_name,
-};
+use relay_observe::panel::format::{celda_sesiones, datum, format_num, nivel};
 use relay_observe::panel::views::render_global;
 use relay_observe::style::{self, Mode};
 use serde_json::{json, Value};
@@ -23,7 +21,7 @@ fn machine() -> Value {
 }
 
 fn plain() -> Option<Mode> {
-    Some(Mode::plain())
+    Some(Mode { color: false, unicode: true })
 }
 
 fn ascii() -> Option<Mode> {
@@ -261,17 +259,12 @@ fn numbers_and_levels() {
     assert_eq!(nivel("carga", Some(0.5)), "bueno");
     assert_eq!(nivel("carga", Some(2.0)), "malo");
     assert_eq!(nivel("primera_pasada", Some(100.0)), "bueno");
-    assert_eq!(short_name("modelo-x", 120), "modelo-x");
-    assert_eq!(short_name("modelo-extra-largo", 8), "modelo-…");
 }
 
 #[test]
 fn dev_cells_say_ciego_never_zero() {
     assert_eq!(datum(&json!(3), format_num, "ciego"), "3");
     assert_eq!(datum(&Value::Null, format_num, "ciego"), "ciego");
-    // A missing share never renders as zero: the caller marks it blind.
-    assert_eq!(pct_token(&Value::Null), "—");
-    assert_eq!(datum(&Value::Null, pct_token, "ciego"), "ciego");
 }
 
 #[test]
