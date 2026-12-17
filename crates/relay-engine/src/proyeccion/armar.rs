@@ -370,36 +370,58 @@ pub fn cerrados_oportunidades(
     cerrados
 }
 
-/// Still-open deps of a ticket: `closed` means `closed` rows plus archived
-/// tickets; without an open or pending row there is nothing to wait for.
-#[must_use]
-pub fn dependencias_abiertas(gestion: &Path, ticket: &str) -> Vec<String> {
-    let filas = board_rows(gestion);
-    let por_ticket = por_ticket(&filas);
-    let es = |c: &[String], prefs: &[&str]| {
-        estado_escrito(celda(c, 3)).is_some_and(|e| prefs.iter().any(|p| e == *p))
-    };
-    let mut cerrados: BTreeSet<String> = por_ticket
-        .iter()
-        .filter(|(_, cs)| cs.iter().all(|c| es(c, &["closed"])))
-        .map(|(t, _)| t.clone())
-        .collect();
-    let (archivados, _) = tickets_de_status(gestion);
-    cerrados.extend(
-        archivados
+/// The boards read once for every dependency question of a pass: the live
+/// rows by ticket and the closed set (`closed` rows plus archived tickets).
+/// The motor asks for each launched attempt; reading every STATUS per
+/// attempt was half of its CPU (12 attempts, 2026-12-17).
+pub struct Dependencias {
+    por_ticket: BTreeMap<String, Vec<Vec<String>>>,
+    cerrados: BTreeSet<String>,
+}
+
+impl Dependencias {
+    /// One read of the boards and the archive under `gestion`.
+    #[must_use]
+    pub fn leer(gestion: &Path) -> Self {
+        let por_ticket = por_ticket(&board_rows(gestion));
+        let mut cerrados: BTreeSet<String> = por_ticket
+            .iter()
+            .filter(|(_, cs)| cs.iter().all(|c| fila_es(c, &["closed"])))
+            .map(|(t, _)| t.clone())
+            .collect();
+        let (archivados, _) = tickets_de_status(gestion);
+        cerrados.extend(
+            archivados
+                .into_iter()
+                .filter(|t| !por_ticket.contains_key(t)),
+        );
+        Self {
+            por_ticket,
+            cerrados,
+        }
+    }
+
+    /// Still-open deps of `ticket`: without an open or pending row there is
+    /// nothing to wait for.
+    #[must_use]
+    pub fn abiertas(&self, ticket: &str) -> Vec<String> {
+        let Some(primera) = self
+            .por_ticket
+            .get(ticket)
+            .and_then(|vivas| vivas.iter().find(|c| fila_es(c, &["open", "pending"])))
+        else {
+            return Vec::new();
+        };
+        crate::lanzables::deps_crudos(celda(primera, 2), ticket)
             .into_iter()
-            .filter(|t| !por_ticket.contains_key(t)),
-    );
-    let vacias: Vec<Vec<String>> = Vec::new();
-    let vivas = por_ticket.get(ticket).unwrap_or(&vacias);
-    let Some(primera) = vivas.iter().find(|c| es(c, &["open", "pending"])) else {
-        return Vec::new();
-    };
-    let depende = celda(primera, 2);
-    crate::lanzables::deps_crudos(depende, ticket)
-        .into_iter()
-        .filter(|d| !cerrados.contains(d))
-        .collect()
+            .filter(|d| !self.cerrados.contains(d))
+            .collect()
+    }
+}
+
+/// Whether the written state of row `c` is one of `prefs`.
+fn fila_es(c: &[String], prefs: &[&str]) -> bool {
+    estado_escrito(celda(c, 3)).is_some_and(|e| prefs.iter().any(|p| e == *p))
 }
 
 #[cfg(test)]

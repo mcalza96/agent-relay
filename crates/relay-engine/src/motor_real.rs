@@ -1016,6 +1016,8 @@ impl PasoMotor<'_> {
             .map(|(id, _, d)| (id, d))
             .collect();
         let mut entradas = entradas_unicas(&relay_log::launches_at(inbox));
+        // One read of the boards per pass, only when an attempt asks.
+        let mut deps: Option<crate::proyeccion::Dependencias> = None;
         for (id, d) in &recibos {
             let espera_resume = d.pointer("/espera/regla").and_then(Value::as_str)
                 == Some(crate::reacciones::RESUME);
@@ -1024,7 +1026,9 @@ impl PasoMotor<'_> {
             }
             if let Some(e) = entradas.get_mut(id) {
                 let ticket = avanzar::ticket_de(e, d, id).to_string();
-                let de = json!(crate::proyeccion::dependencias_abiertas(&gestion, &ticket,));
+                let deps =
+                    deps.get_or_insert_with(|| crate::proyeccion::Dependencias::leer(&gestion));
+                let de = json!(deps.abiertas(&ticket));
                 if let Some(m) = e.as_object_mut() {
                     m.insert("de".into(), de);
                 }
