@@ -2,7 +2,9 @@
 //!
 //! Espejo de solo lectura de `scripts/core/config.py` + `receipt_contract`:
 //! el versionado manda, `local.toml` sigue y el legacy solo rellena (con
-//! aviso cuando es la única config, igual que Python). `[project]` se aplana
+//! aviso cuando es la única config, igual que Python); la excepción es
+//! `harness` y `modelo` de un rol, que los fija la máquina en `local.toml`.
+//! `[project]` se aplana
 //! por archivo antes de fusionar. Un `.toml` desconocido en `.agent-relay/`
 //! es error explícito. Un campo desconocido es lo que separa los dos modos
 //! del lector único (CONFIG-DESFASE-BINARIO): el estricto ([`leer_estricto`],
@@ -806,6 +808,97 @@ fn fusionar(
     salida
 }
 
+/// Claves de `[roles.<rol>]` que `local.toml` puede fijar: lo que depende de
+/// la máquina (harness instalado, modelo en uso), nunca la política.
+const CLAVES_DE_ROL_LOCALES: [&str; 2] = ["harness", "modelo"];
+
+/// Separa de `local` los `harness`/`modelo` por rol (lo único que la máquina
+/// manda) y devuelve `roles.<rol> = { harness?, modelo? }` para aplicarlos
+/// tras la fusión. Cualquier otra clave bajo `[roles.*]` en `local.toml`
+/// sería un cambio de política silencioso (`acciones`, `buzon`): el lector
+/// estricto la rechaza y el tolerante la poda.
+fn roles_locales(
+    local: &mut toml::map::Map<String, toml::Value>,
+    tolerant: bool,
+) -> Result<toml::map::Map<String, toml::Value>, Error> {
+    let Some(toml::Value::Table(roles)) = local.get_mut("roles") else {
+        return Ok(toml::map::Map::new());
+    };
+    let mut overrides = toml::map::Map::new();
+    for (rol, entrada) in roles.iter_mut() {
+        let toml::Value::Table(entrada) = entrada else {
+            continue;
+        };
+        let mut fijadas = toml::map::Map::new();
+        let mut ajenas = Vec::new();
+        for clave in entrada.keys() {
+            if CLAVES_DE_ROL_LOCALES.contains(&clave.as_str()) {
+                if let Some(valor) = entrada.get(clave) {
+                    fijadas.insert(clave.clone(), valor.clone());
+                }
+            } else {
+                ajenas.push(clave.clone());
+            }
+        }
+        if !ajenas.is_empty() {
+            if !tolerant {
+                return Err(Error::Rol {
+                    origen: RUTA_LOCAL.to_string(),
+                    rol: rol.clone(),
+                    motivo: format!(
+                        "[roles.{rol}] en local.toml solo puede fijar harness o modelo (no {})",
+                        ajenas.join(", ")
+                    ),
+                });
+            }
+            for clave in &ajenas {
+                entrada.remove(clave);
+            }
+        }
+        for clave in fijadas.keys() {
+            entrada.remove(clave);
+        }
+        if !fijadas.is_empty() {
+            overrides.insert(rol.clone(), toml::Value::Table(fijadas));
+        }
+    }
+    Ok(overrides)
+}
+
+/// Aplica tras la fusión los `harness`/`modelo` de la máquina: solo esas dos
+/// claves del rol cambian; el resto conserva la precedencia de la fusión.
+fn aplicar_roles_locales(
+    fusionado: &mut toml::map::Map<String, toml::Value>,
+    overrides: toml::map::Map<String, toml::Value>,
+) {
+    if overrides.is_empty() {
+        return;
+    }
+    if !fusionado.contains_key("roles") {
+        fusionado.insert(
+            "roles".to_string(),
+            toml::Value::Table(toml::map::Map::new()),
+        );
+    }
+    let Some(toml::Value::Table(roles)) = fusionado.get_mut("roles") else {
+        // Un `roles` que no es tabla lo rechaza el lector; no lo tapo aquí.
+        return;
+    };
+    for (rol, valores) in overrides {
+        if !roles.contains_key(&rol) {
+            roles.insert(rol.clone(), toml::Value::Table(toml::map::Map::new()));
+        }
+        let Some(toml::Value::Table(entrada)) = roles.get_mut(&rol) else {
+            continue;
+        };
+        if let toml::Value::Table(valores) = valores {
+            for (clave, valor) in valores {
+                entrada.insert(clave, valor);
+            }
+        }
+    }
+}
+
 /// TOML text with `[project]` flattened; the root must be a table.
 fn tabla_desde_texto(
     texto: &str,
@@ -1146,7 +1239,8 @@ fn leer_archivo(camino: &Path) -> Result<Option<toml::map::Map<String, toml::Val
 
 /// Lector único, modo tolerante (el de todos los lectores salvo `relay
 /// generar`, el chequeo de config del gate y los tests de config): el
-/// versionado manda, el local sigue, el legacy rellena, y las claves que
+/// versionado manda, el local sigue, el legacy rellena (salvo `harness` y
+/// `modelo` de un rol, que manda la máquina), y las claves que
 /// este binario no conoce se podan con un aviso en stderr una vez por
 /// proceso en vez de tumbar la lectura (CONFIG-DESFASE-BINARIO).
 pub fn leer(proyecto: &Path) -> Result<ProyectoConfig, Error> {
@@ -1185,7 +1279,7 @@ fn read_project(proyecto: &Path, tolerant: bool) -> Result<ProyectoConfig, Error
         }
     }
     let propio = leer_archivo(&proyecto.join(RUTA_CONFIG))?;
-    let local = leer_archivo(&proyecto.join(RUTA_LOCAL))?;
+    let mut local = leer_archivo(&proyecto.join(RUTA_LOCAL))?;
     let camino_legacy = proyecto.join(RUTA_RESERVA);
     let legacy = leer_archivo(&camino_legacy)?;
     if propio.is_none() && local.is_none() && legacy.is_some() {
@@ -1194,10 +1288,15 @@ fn read_project(proyecto: &Path, tolerant: bool) -> Result<ProyectoConfig, Error
             camino_legacy.display()
         );
     }
-    let fusionado = fusionar(
+    let overrides = match local.as_mut() {
+        Some(local) => roles_locales(local, tolerant)?,
+        None => toml::map::Map::new(),
+    };
+    let mut fusionado = fusionar(
         fusionar(legacy.unwrap_or_default(), local.unwrap_or_default()),
         propio.unwrap_or_default(),
     );
+    aplicar_roles_locales(&mut fusionado, overrides);
     if fusionado.is_empty() {
         return Ok(ProyectoConfig::vacia());
     }
