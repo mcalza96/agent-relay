@@ -149,12 +149,9 @@ fn second_run_on_live_casa_exits_without_a_pass() {
 
     let primero = spawn("motor", &["run", "--cada", "3600"], tmp.path(), &casa);
     let pid_primero = primero.id().to_string();
-    esperar(
-        &casa,
-        TOPE_ESPERA,
-        "candado del primer motor",
-        || pid_del_candado(&casa).as_deref() == Some(pid_primero.as_str()),
-    );
+    esperar(&casa, TOPE_ESPERA, "candado del primer motor", || {
+        pid_del_candado(&casa).as_deref() == Some(pid_primero.as_str())
+    });
     // The first pass appends one line; `--cada 3600` keeps this motor to
     // that single line for the rest of the test.
     esperar(&casa, TOPE_ESPERA, "primera pasada", || {
@@ -181,8 +178,7 @@ fn second_run_on_live_casa_exits_without_a_pass() {
     assert!(!stdout.contains("tick:"), "{stdout}");
 
     let tick = spawn("motor", &["tick"], tmp.path(), &casa);
-    let (codigo, stdout, stderr) =
-        salir_con_tope(tick, TOPE_ESPERA, "tick con motor vivo");
+    let (codigo, stdout, stderr) = salir_con_tope(tick, TOPE_ESPERA, "tick con motor vivo");
     assert_ne!(
         codigo, 0,
         "tick must not run with a live motor: {stdout} {stderr}"
@@ -192,11 +188,8 @@ fn second_run_on_live_casa_exits_without_a_pass() {
     matar(primero, "primer motor");
     let tercero = spawn("motor", &["run", "--cada", "3600"], tmp.path(), &casa);
     let pid_tercero = tercero.id().to_string();
-    esperar(
-        &casa,
-        TOPE_ESPERA,
-        "candado del tercer motor",
-        || pid_del_candado(&casa).as_deref() == Some(pid_tercero.as_str()),
-    );
+    esperar(&casa, TOPE_ESPERA, "candado del tercer motor", || {
+        pid_del_candado(&casa).as_deref() == Some(pid_tercero.as_str())
+    });
     matar(tercero, "tercer motor");
 }
