@@ -70,11 +70,9 @@ pub struct Uso {
 
 /// Acquires the shared lock of a snapshot (blocks like the Python `usar`).
 pub fn adquirir(ruta: &Path) -> Result<Uso, Error> {
-    let candado = File::options()
-        .append(true)
-        .create(true)
-        .open(ruta.join(".uso"))
-        .map_err(|e| fs("snapshot", e))?;
+    // Read+write handle: Windows `LockFileEx` refuses one without
+    // GENERIC_READ or GENERIC_WRITE (an append-only handle is denied).
+    let candado = relay_core::fs::open_lock(&ruta.join(".uso")).map_err(|e| fs("snapshot", e))?;
     candado.lock_shared().map_err(|e| fs("snapshot", e))?;
     Ok(Uso { _candado: candado })
 }
@@ -143,7 +141,7 @@ pub fn instantanea(skill: &Path, base: &Path, ahora: u64) -> Result<PathBuf, Err
     fs::create_dir_all(&raiz).map_err(|e| fs("snapshot", e))?;
     let destino = ruta(base, &sha);
     if destino.is_dir() {
-        let _ = File::open(&destino).and_then(|d| d.set_modified(SystemTime::now()));
+        let _ = relay_core::fs::fijar_mtime(&destino, SystemTime::now());
     } else {
         let tmp = raiz.join(format!(".tmp-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
@@ -278,19 +276,9 @@ mod tests_snapshot {
     fn vieja(base: &std::path::Path, nombre: &str, horas: u64) {
         let dir = base.join("skill").join(nombre);
         std::fs::create_dir_all(&dir).expect("fixture dir");
+        std::fs::write(dir.join("f.txt"), "x").expect("fixture file");
         let mtime = SystemTime::now() - Duration::from_secs(horas * 3600);
-        let marca = dir.join("f.txt");
-        std::fs::write(&marca, "x").expect("fixture file");
-        let f = std::fs::File::options()
-            .write(true)
-            .open(&marca)
-            .expect("open");
-        f.set_modified(mtime).expect("age fixture");
-        let d = std::fs::File::options()
-            .read(true)
-            .open(&dir)
-            .expect("open dir");
-        d.set_modified(mtime).expect("age dir");
+        relay_core::fs::fijar_mtime(&dir, mtime).expect("age dir");
     }
 
     #[test]

@@ -2166,10 +2166,7 @@ mod signal_probes {
         assert!(recently_modified(dir, 1_800.0, ahora));
         // A worktree untouched for an hour is quiet.
         let viejo = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
-        std::fs::File::open(dir)
-            .unwrap()
-            .set_modified(viejo)
-            .unwrap();
+        relay_core::fs::fijar_mtime(dir, viejo).unwrap();
         let ahora = relay_core::entorno::epoch_now();
         assert!(!recently_modified(dir, 1_800.0, ahora));
         // A missing worktree holds no activity.
