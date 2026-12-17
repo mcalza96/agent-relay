@@ -18,6 +18,7 @@ mod control;
 mod descartar_arbol_cli;
 mod descartar_cli;
 mod descartar_huerfana_cli;
+mod despertar_grok;
 mod detener_servicio_cli;
 mod dev_worktree;
 mod dev_worktree_cli;

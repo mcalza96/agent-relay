@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 
 use relay_core::entorno::{Entorno, Sistema};
 use relay_engine::despertar::registrar;
-use relay_harness::harness_opencode::{CliApi, OpencodeHarness};
 use relay_harness::sesion::Opencode;
 use relay_harness::sesiones_decision::should_rotate;
 use relay_harness::Harness;
@@ -20,8 +19,6 @@ use relay_notify::format::{message_line, Message};
 use relay_notify::mailbox::Mailbox;
 use relay_observe::observar::tokens;
 use serde_json::{Map, Value};
-
-use crate::despertar::HARNESS;
 
 /// Rules appended to every notice (`wake.py::REGLAS_AVISO`, same words).
 pub const REGLAS_AVISO: &str = "Un [encargo] se hace y se responde con el resultado —el commit, \
@@ -32,16 +29,18 @@ it in one line.";
 
 /// Wraps the harness so a delivery counts only once the session starts:
 /// one retry with the same wait, else `no-arranco` on the log.
-pub(crate) struct Confirmando<'a> {
-    pub(crate) h: OpencodeHarness<CliApi>,
+pub(crate) struct Confirmando<'a, H: Harness + ?Sized> {
+    pub(crate) h: &'a mut H,
     pub(crate) inbox: &'a Path,
     pub(crate) buzon: &'a str,
     pub(crate) ids: &'a RefCell<Vec<String>>,
     pub(crate) espera: Duration,
     pub(crate) poll: Duration,
+    /// Log label when delivery refuses (opencode service vs grok spawn).
+    pub(crate) fallo_etiqueta: &'static str,
 }
 
-impl Confirmando<'_> {
+impl<H: Harness + ?Sized> Confirmando<'_, H> {
     fn arranco(&self, sid: &str) -> bool {
         let limite = Instant::now() + self.espera;
         loop {
@@ -56,7 +55,7 @@ impl Confirmando<'_> {
     }
 }
 
-impl Harness for Confirmando<'_> {
+impl<H: Harness + ?Sized> Harness for Confirmando<'_, H> {
     fn encontrar_sesion(&self, buzon: &str) -> Option<String> {
         self.h.encontrar_sesion(buzon)
     }
@@ -74,7 +73,7 @@ impl Harness for Confirmando<'_> {
             let _ = registrar(
                 self.inbox,
                 self.buzon,
-                &format!("wake failed for {sesion}: session.prompt refused"),
+                &format!("wake failed for {sesion}: {}", self.fallo_etiqueta),
                 relay_core::entorno::epoch_now(),
                 0,
             );
@@ -291,7 +290,7 @@ pub(crate) fn muestrear_tokens(inbox: &Path) {
     };
     let tienda = sesiones
         .iter()
-        .any(|s| s.harness == HARNESS)
+        .any(|s| s.harness == "opencode" || s.harness.is_empty())
         .then(|| Opencode::del_entorno(&Sistema))
         .flatten();
     let mut puerto = Puerto {
@@ -314,7 +313,7 @@ pub(crate) fn muestrear_tokens(inbox: &Path) {
 
 /// Main repo of this inbox: first registered project with a git tree whose
 /// gestion is this one (what the Python sampler resolved via `home`).
-fn repo_principal(gestion: &Path) -> Option<String> {
+pub(crate) fn repo_principal(gestion: &Path) -> Option<String> {
     let casa = Sistema
         .var("AGENT_RELAY_DIR")
         .map(PathBuf::from)
