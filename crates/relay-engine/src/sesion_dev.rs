@@ -82,7 +82,9 @@ pub fn exigir_idle(
 /// not be read with the new one.
 pub fn harness_de<'a>(entry: &'a Value, propio: &'a str) -> &'a str {
     match texto(entry, "harness") {
-        "" if texto(entry, "session").starts_with("ses_") => "opencode",
+        "" if relay_harness::lanzar_opencode::es_sesion_opencode(texto(entry, "session")) => {
+            "opencode"
+        }
         "" => propio,
         h => h,
     }

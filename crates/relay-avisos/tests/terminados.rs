@@ -127,8 +127,8 @@ fn turno_vivo(prompt: &str) -> Turno {
 #[test]
 fn dead_archived_session_opens_a_ticket_obligation() {
     let mut mundo = Mundo::nuevo();
-    mundo.lanzar("ses-1", "PM-x", "X", "X--PM-x--1");
-    mundo.muerta("ses-1", Turno::default());
+    mundo.lanzar("ses_1", "PM-x", "X", "X--PM-x--1");
+    mundo.muerta("ses_1", Turno::default());
 
     let lineas = mundo.pasa();
     assert_eq!(lineas.len(), 1, "{lineas:?}");
@@ -143,14 +143,14 @@ fn dead_archived_session_opens_a_ticket_obligation() {
     assert_eq!(abiertos.len(), 1, "{abiertos:?}");
     assert_eq!(abiertos[0].0, "PM-x");
     assert_eq!(abiertos[0].2.as_deref(), Some("ticket:X"), "{abiertos:?}");
-    assert_eq!(mundo.marcas(), vec!["ses-1".to_string()]);
+    assert_eq!(mundo.marcas(), vec!["ses_1".to_string()]);
 }
 
 #[test]
 fn delivery_means_handed_over() {
     let mut mundo = Mundo::nuevo();
-    mundo.lanzar("ses-1", "PM-x", "X", "X--PM-x--1");
-    mundo.muerta("ses-1", turno_vivo("terminé el ticket"));
+    mundo.lanzar("ses_1", "PM-x", "X", "X--PM-x--1");
+    mundo.muerta("ses_1", turno_vivo("terminé el ticket"));
     std::fs::write(mundo.raiz.join(".lanzar").join("X--PM-x--1.delivery"), "{}").expect("delivery");
 
     mundo.pasa();
@@ -165,14 +165,14 @@ fn delivery_means_handed_over() {
 #[test]
 fn commits_or_reports_without_delivery_mean_unhanded_work() {
     let mut mundo = Mundo::nuevo();
-    mundo.lanzar("ses-1", "PM-x", "X", "X--PM-x--1");
-    mundo.muerta("ses-1", turno_vivo("avancé"));
+    mundo.lanzar("ses_1", "PM-x", "X", "X--PM-x--1");
+    mundo.muerta("ses_1", turno_vivo("avancé"));
     mundo
         .sesiones
         .commits
-        .insert("ses-1".to_string(), vec!["abc1234".to_string()]);
-    mundo.lanzar("ses-2", "PM-x", "Y", "Y--PM-x--1");
-    mundo.muerta("ses-2", turno_vivo("listo"));
+        .insert("ses_1".to_string(), vec!["abc1234".to_string()]);
+    mundo.lanzar("ses_2", "PM-x", "Y", "Y--PM-x--1");
+    mundo.muerta("ses_2", turno_vivo("listo"));
     let gr = mundo.raiz.parent().expect("gestion").to_path_buf();
     std::fs::create_dir_all(gr.join("epic-a")).expect("epic");
     std::fs::write(
@@ -207,8 +207,8 @@ fn commits_or_reports_without_delivery_mean_unhanded_work() {
 #[test]
 fn db_only_delivery_row_means_handed_over() {
     let mut mundo = Mundo::nuevo();
-    mundo.lanzar("ses-1", "PM-x", "X", "X--PM-x--1");
-    mundo.muerta("ses-1", turno_vivo("terminé el ticket"));
+    mundo.lanzar("ses_1", "PM-x", "X", "X--PM-x--1");
+    mundo.muerta("ses_1", turno_vivo("terminé el ticket"));
     mundo
         .base
         .execute(
@@ -229,8 +229,8 @@ fn db_only_delivery_row_means_handed_over() {
 #[test]
 fn second_pass_does_not_repeat() {
     let mut mundo = Mundo::nuevo();
-    mundo.lanzar("ses-1", "PM-x", "X", "X--PM-x--1");
-    mundo.muerta("ses-1", Turno::default());
+    mundo.lanzar("ses_1", "PM-x", "X", "X--PM-x--1");
+    mundo.muerta("ses_1", Turno::default());
 
     assert_eq!(mundo.pasa().len(), 1);
     assert!(mundo.pasa().is_empty());
@@ -271,8 +271,8 @@ impl Destino for FallaUna {
 #[test]
 fn failed_send_retries_on_the_next_pass() {
     let mut mundo = Mundo::nuevo();
-    mundo.lanzar("ses-1", "PM-x", "X", "X--PM-x--1");
-    mundo.muerta("ses-1", Turno::default());
+    mundo.lanzar("ses_1", "PM-x", "X", "X--PM-x--1");
+    mundo.muerta("ses_1", Turno::default());
 
     let mut destino = FallaUna {
         fallos: 1,
@@ -284,26 +284,26 @@ fn failed_send_retries_on_the_next_pass() {
 
     assert_eq!(mundo.pasa_con(&mut destino).len(), 1);
     assert_eq!(destino.enviados.len(), 1);
-    assert_eq!(mundo.marcas(), vec!["ses-1".to_string()]);
+    assert_eq!(mundo.marcas(), vec!["ses_1".to_string()]);
 }
 
 #[test]
 fn busy_or_idle_without_a_turn_sends_nothing() {
     let mut mundo = Mundo::nuevo();
-    mundo.lanzar("ses-ocupada", "PM-x", "X", "X--PM-x--1");
+    mundo.lanzar("ses_ocupada", "PM-x", "X", "X--PM-x--1");
     mundo
         .sesiones
         .estados
-        .insert("ses-ocupada".to_string(), Estado::Ocupada);
+        .insert("ses_ocupada".to_string(), Estado::Ocupada);
     mundo
         .sesiones
         .turnos
-        .insert("ses-ocupada".to_string(), turno_vivo("trabajando"));
-    mundo.lanzar("ses-quieta", "PM-x", "Y", "Y--PM-x--1");
+        .insert("ses_ocupada".to_string(), turno_vivo("trabajando"));
+    mundo.lanzar("ses_quieta", "PM-x", "Y", "Y--PM-x--1");
     mundo
         .sesiones
         .estados
-        .insert("ses-quieta".to_string(), Estado::Inactiva);
+        .insert("ses_quieta".to_string(), Estado::Inactiva);
 
     assert!(mundo.pasa().is_empty());
     assert!(mundo.textos("PM-x").is_empty());
@@ -313,15 +313,15 @@ fn busy_or_idle_without_a_turn_sends_nothing() {
 #[test]
 fn idle_with_a_turn_and_no_receipt_sends() {
     let mut mundo = Mundo::nuevo();
-    mundo.lanzar("ses-1", "PM-x", "X", "X--PM-x--1");
+    mundo.lanzar("ses_1", "PM-x", "X", "X--PM-x--1");
     mundo
         .sesiones
         .estados
-        .insert("ses-1".to_string(), Estado::Inactiva);
+        .insert("ses_1".to_string(), Estado::Inactiva);
     mundo
         .sesiones
         .turnos
-        .insert("ses-1".to_string(), turno_vivo("quedé a medias"));
+        .insert("ses_1".to_string(), turno_vivo("quedé a medias"));
 
     mundo.pasa();
     let textos = mundo.textos("PM-x");
@@ -335,9 +335,9 @@ fn idle_with_a_turn_and_no_receipt_sends() {
 #[test]
 fn dev_who_wrote_its_pm_is_only_marked() {
     let mut mundo = Mundo::nuevo();
-    mundo.lanzar("ses-1", "PM-x", "X", "X--PM-x--1");
+    mundo.lanzar("ses_1", "PM-x", "X", "X--PM-x--1");
     mundo.muerta(
-        "ses-1",
+        "ses_1",
         Turno {
             vivo: true,
             prompt: "listo".to_string(),
@@ -347,15 +347,15 @@ fn dev_who_wrote_its_pm_is_only_marked() {
 
     assert!(mundo.pasa().is_empty());
     assert!(mundo.textos("PM-x").is_empty());
-    assert_eq!(mundo.marcas(), vec!["ses-1".to_string()]);
+    assert_eq!(mundo.marcas(), vec!["ses_1".to_string()]);
 }
 
 #[test]
 fn dev_who_wrote_its_pm_with_commits_and_no_receipt_still_notifies() {
     let mut mundo = Mundo::nuevo();
-    mundo.lanzar("ses-1", "PM-x", "X", "X--PM-x--1");
+    mundo.lanzar("ses_1", "PM-x", "X", "X--PM-x--1");
     mundo.muerta(
-        "ses-1",
+        "ses_1",
         Turno {
             vivo: true,
             prompt: "listo".to_string(),
@@ -365,7 +365,7 @@ fn dev_who_wrote_its_pm_with_commits_and_no_receipt_still_notifies() {
     mundo
         .sesiones
         .commits
-        .insert("ses-1".to_string(), vec!["abc1234".to_string()]);
+        .insert("ses_1".to_string(), vec!["abc1234".to_string()]);
 
     assert_eq!(mundo.pasa().len(), 1);
     let textos = mundo.textos("PM-x");
@@ -384,16 +384,16 @@ fn dev_who_wrote_its_pm_with_commits_and_no_receipt_still_notifies() {
 #[test]
 fn fresh_job_waits_and_stale_job_is_noted() {
     let mut mundo = Mundo::nuevo();
-    mundo.lanzar("ses-fresco", "PM-x", "X", "X--PM-x--1");
-    mundo.muerta("ses-fresco", Turno::default());
+    mundo.lanzar("ses_fresco", "PM-x", "X", "X--PM-x--1");
+    mundo.muerta("ses_fresco", Turno::default());
     mundo.sesiones.trabajos.insert(
-        "ses-fresco".to_string(),
+        "ses_fresco".to_string(),
         ("job-1".to_string(), AHORA_MS - 60_000),
     );
-    mundo.lanzar("ses-colgado", "PM-x", "Y", "Y--PM-x--1");
-    mundo.muerta("ses-colgado", Turno::default());
+    mundo.lanzar("ses_colgado", "PM-x", "Y", "Y--PM-x--1");
+    mundo.muerta("ses_colgado", Turno::default());
     mundo.sesiones.trabajos.insert(
-        "ses-colgado".to_string(),
+        "ses_colgado".to_string(),
         ("job-2".to_string(), AHORA_MS - 2 * 1_800_000),
     );
 
@@ -401,7 +401,7 @@ fn fresh_job_waits_and_stale_job_is_noted() {
     let textos = mundo.textos("PM-x");
     assert_eq!(textos.len(), 1, "{textos:?}");
     assert!(textos[0].contains("Job job-2 sin cierre"), "{textos:?}");
-    assert_eq!(mundo.marcas(), vec!["ses-colgado".to_string()]);
+    assert_eq!(mundo.marcas(), vec!["ses_colgado".to_string()]);
 }
 
 #[test]
@@ -414,27 +414,27 @@ fn store_history_reads_prompt_shell_commits_and_jobs() {
           time_idle INTEGER, directory TEXT, title TEXT);
          CREATE TABLE session_message(session_id TEXT, type TEXT, time_created INTEGER,
           time_updated INTEGER, data TEXT);
-         INSERT INTO session_v2 VALUES ('ses-9', 1700000000000, 3, 2, '/tmp/wt', 'dev T');
-         INSERT INTO session_message VALUES ('ses-9', 'user', 100, NULL, '{\"text\":\"haz X\"}');
-         INSERT INTO session_message VALUES ('ses-9', 'assistant', 200, NULL,
+         INSERT INTO session_v2 VALUES ('ses_9', 1700000000000, 3, 2, '/tmp/wt', 'dev T');
+         INSERT INTO session_message VALUES ('ses_9', 'user', 100, NULL, '{\"text\":\"haz X\"}');
+         INSERT INTO session_message VALUES ('ses_9', 'assistant', 200, NULL,
           '{\"content\":[{\"type\":\"tool\",\"state\":{\"input\":{\"command\":\"git commit -m avance\"},
           \"content\":[{\"text\":\"[main abc1234] listo\"}]}}]}');
-         INSERT INTO session_message VALUES ('ses-9', 'assistant', 300, NULL,
+         INSERT INTO session_message VALUES ('ses_9', 'assistant', 300, NULL,
           '{\"content\":[{\"type\":\"tool\",\"state\":{\"input\":{\"command\":\"relay inbox send --to PM-x hola\"},
           \"content\":[]}}]}');
-         INSERT INTO session_message VALUES ('ses-9', 'assistant', 400, NULL,
+         INSERT INTO session_message VALUES ('ses_9', 'assistant', 400, NULL,
           '{\"content\":[{\"type\":\"tool\",\"state\":{\"metadata\":{\"shellID\":\"job-7\"}}}]}');
-         INSERT INTO session_message VALUES ('ses-9', 'synthetic', 500, NULL,
+         INSERT INTO session_message VALUES ('ses_9', 'synthetic', 500, NULL,
           '{\"metadata\":{\"jobID\":\"job-7\"}}');
-         INSERT INTO session_message VALUES ('ses-9', 'assistant', 600, NULL,
+         INSERT INTO session_message VALUES ('ses_9', 'assistant', 600, NULL,
           '{\"content\":[{\"type\":\"tool\",\"state\":{\"metadata\":{\"shellID\":\"job-8\"}}}]}');",
     ).expect("seed");
     drop(base);
 
     let tienda = Tienda::en(db_path);
-    assert_eq!(tienda.estado("ses-9"), Some(Estado::Muerta));
-    assert_eq!(tienda.estado("ses-otra"), Some(Estado::Muerta));
-    let turno = tienda.turno("ses-9");
+    assert_eq!(tienda.estado("ses_9"), Some(Estado::Muerta));
+    assert_eq!(tienda.estado("ses_otra"), Some(Estado::Muerta));
+    let turno = tienda.turno("ses_9");
     assert!(turno.vivo);
     assert_eq!(turno.prompt, "haz X");
     assert!(
@@ -444,7 +444,29 @@ fn store_history_reads_prompt_shell_commits_and_jobs() {
             .any(|c| c.contains("inbox send --to PM-x")),
         "{turno:?}"
     );
-    assert_eq!(tienda.commits("ses-9"), vec!["abc1234".to_string()]);
-    assert_eq!(tienda.trabajo("ses-9"), Some(("job-8".to_string(), 600)));
-    assert_eq!(tienda.trabajo("ses-otra"), None);
+    assert_eq!(tienda.commits("ses_9"), vec!["abc1234".to_string()]);
+    assert_eq!(tienda.trabajo("ses_9"), Some(("job-8".to_string(), 600)));
+    assert_eq!(tienda.trabajo("ses_otra"), None);
+}
+
+/// A grok launch is not in the opencode store, which reads it as dead: the
+/// pass must leave it alone (2026-12-17 it killed a live grok dev 53 s
+/// after launch), whether the row names its harness or only its id says it.
+#[test]
+fn a_launch_the_opencode_store_cannot_see_is_left_alone() {
+    let mut mundo = Mundo::nuevo();
+    mundo.lanzar("5e2b921c-uuid", "PM-x", "X", "X--PM-x--1");
+    mundo.muerta("5e2b921c-uuid", Turno::default());
+    let ruta = mundo.raiz.join(".lanzar").join("log");
+    let antes = std::fs::read_to_string(&ruta).expect("log");
+    let linea = serde_json::json!({
+        "session": "ses_grok", "pm": "PM-x", "ticket": "Y", "id": "Y--PM-x--1",
+        "directory": "/tmp/wt-2", "harness": "grok",
+    });
+    std::fs::write(&ruta, format!("{antes}{linea}\n")).expect("log");
+    mundo.muerta("ses_grok", Turno::default());
+
+    assert!(mundo.pasa().is_empty());
+    assert!(mundo.textos("PM-x").is_empty());
+    assert!(mundo.marcas().is_empty());
 }

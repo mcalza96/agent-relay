@@ -124,7 +124,7 @@ pub fn viveza(
         Some(Value::String(s)) if !s.trim().is_empty() => {
             let sid = s.trim();
             let opencode = matches!(harness.map(str::trim), None | Some("") | Some("opencode"));
-            if !opencode || !sid.starts_with("ses_") {
+            if !opencode || !relay_harness::lanzar_opencode::es_sesion_opencode(sid) {
                 return Viveza::NoConsultable;
             }
             let Some(p) = puerto else {

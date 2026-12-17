@@ -58,12 +58,14 @@ fn de_fila(v: &serde_json::Value) -> Option<Lanzamiento> {
     if sesion.is_empty() || pm.is_empty() {
         return None;
     }
-    // Another harness owns an explicit foreign record; the opencode
-    // store below would misread it as dead.
-    if v.get("harness")
-        .and_then(|h| h.as_str())
-        .is_some_and(|h| h != "opencode")
-    {
+    // Another harness owns the record; the opencode store below would
+    // misread it as dead and the pass would kill a live dev. A record
+    // without a harness is opencode's only when its id says so.
+    let foraneo = match v.get("harness").and_then(|h| h.as_str()) {
+        Some(h) if !h.is_empty() => h != "opencode",
+        _ => !relay_harness::lanzar_opencode::es_sesion_opencode(&sesion),
+    };
+    if foraneo {
         return None;
     }
     Some(Lanzamiento {

@@ -159,6 +159,12 @@ pub fn registrar(
     // receipt against the launch record, and the log alone left it out
     // (2026-12-10: every native delivery failed identity).
     nuevo.insert("session".into(), json!(sid));
+    // The harness that launched it, so readers never guess it from the
+    // session id (2026-12-17: a grok dev read as a dead opencode session
+    // and the finished-dev pass killed it 53 s after launch).
+    if !harness.is_empty() {
+        nuevo.entry("harness").or_insert(json!(harness));
+    }
     emitir_lanzamiento(root, id, entry, sid, cuando)?;
     escribir(root, &recibo, &Value::Object(nuevo), cuando).map(|_| ())
 }
