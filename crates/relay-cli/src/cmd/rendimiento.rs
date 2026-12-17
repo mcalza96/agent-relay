@@ -593,26 +593,12 @@ fn target_efectivo(repo: Option<&Path>) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// `~` al inicio expandido a la casa, la misma regla que aplica el lector de
-/// `[entorno_dev]` y `[resources.cache]`.
-fn expandir_casa(valor: &str) -> PathBuf {
-    let resto = if valor == "~" {
-        Some("")
-    } else {
-        valor.strip_prefix("~/")
-    };
-    match (resto, casa()) {
-        (Some(resto), Some(casa)) => casa.join(resto),
-        _ => PathBuf::from(valor),
-    }
-}
-
-/// El `dir` de `[resources.cache]`, con `~` expandido; `None` cuando el
-/// proyecto no lo declara.
+/// El `dir` de `[resources.cache]`, con `~` expandido por la única regla de
+/// relay-config; `None` cuando el proyecto no lo declara.
 fn cache_de_recursos(repo: Option<&Path>) -> Option<PathBuf> {
     let config = proyecto::leer(repo?).ok()?;
     let dir = config.resources?.cache?.dir;
-    Some(expandir_casa(&dir))
+    Some(PathBuf::from(proyecto::expand_home(&dir)))
 }
 
 /// El `target/` de cada árbol temporal del gate vivo, con el nombre que lo
