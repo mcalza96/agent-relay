@@ -358,13 +358,7 @@ fn retirar_si_huerfana(root: &Path, entry: &Value, hecho: Value) -> Result<Value
 /// write, so a concurrent delivery cannot slip between the check and the
 /// write; it drops before `retirar_si_huerfana`, which takes the lock again
 /// to discard the line.
-fn sin_entrega(
-    root: &Path,
-    id: &str,
-    cause: &str,
-    git: &dyn Git,
-    encolado: bool,
-) -> Result<Value, String> {
+fn sin_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
     let (target_liberado, conservadas) = {
         let _candado = candado_lanzar(root)?;
         let entry = entrada(root, id, git)?;
@@ -381,12 +375,12 @@ fn sin_entrega(
         exigir_idle(root, &entry, None, &harness_propio(&project))?;
         if !Path::new(texto(&entry, "directory")).exists() {
             // ENCOLADO-HUERFANO: an `encolado` stub that never got its
-            // worktree has no dev to stop and nothing to retire: it goes
-            // terminal below, like the orphan receipt path. Any other
-            // stage keeps refusing as before.
-            if !encolado {
-                return Err("el pedido no tiene worktree: nada que abortar".into());
-            }
+            // worktree has no dev to stop and nothing to retire. Neither
+            // has a launched request whose worktree is gone and whose dev
+            // is idle (checked above): a descartar killed after removing
+            // the worktree left it `lanzado` for good, blocking every
+            // retry of its ticket (DESCARTAR-IDEMPOTENTE, 2026-12-17).
+            // Both go terminal below; the branch is kept.
             (liberado, Vec::new())
         } else {
             let entry = live_entry(entry)?;
@@ -579,10 +573,10 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
     // the guard drops. Calling it under the lock would deadlock: it ends in
     // `recibo_escritor::actualizar`, which takes `candado_lanzar` again
     // (M-93571).
-    let (sin_recibo, encolado): (Option<bool>, bool) = {
+    let sin_recibo: Option<bool> = {
         let _candado = candado_lanzar(root)?;
         match entrada(root, id, git) {
-            Err(e) if e == SIN_LANZAMIENTO => (None, false),
+            Err(e) if e == SIN_LANZAMIENTO => None,
             Err(e) => return Err(e),
             Ok(entry) => {
                 let ruta = recibo(root, id);
@@ -592,11 +586,6 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
                 // retry must still see it (idempotent discard).
                 let actual = relay_log::receipt_at(root, id);
                 let stub = actual.as_ref().is_some_and(es_stub);
-                // ENCOLADO-HUERFANO: read before the stub file is retired;
-                // a never-launched `encolado` may discard without a worktree.
-                let encolado = actual.as_ref().is_some_and(|d| {
-                    es_stub(d) && relay_log::consultas::normalizar(texto(d, "status")) == "encolado"
-                });
                 if stub && ruta.exists() {
                     std::fs::remove_file(&ruta).map_err(|e| e.to_string())?;
                 }
@@ -604,7 +593,7 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
                 if sin {
                     revertir(root, &entry)?;
                 }
-                (Some(sin), encolado)
+                Some(sin)
             }
         }
     };
@@ -619,7 +608,7 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
         return Ok(hecho);
     };
     let hecho = if sin_recibo {
-        sin_entrega(root, id, cause, git, encolado)?
+        sin_entrega(root, id, cause, git)?
     } else {
         con_entrega(root, id, cause, git)?
     };

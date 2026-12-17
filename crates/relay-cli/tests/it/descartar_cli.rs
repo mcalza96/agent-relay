@@ -149,18 +149,20 @@ fn an_unobserved_session_refuses_and_keeps_the_worktree() {
     assert!(m.dir.exists() && m.rama() && !m.ruta().exists());
 }
 
-/// Was `test_abortar_sin_worktree_rechaza`.
+/// Was `test_abortar_sin_worktree_rechaza`. DESCARTAR-IDEMPOTENTE: a
+/// request whose worktree is already gone (a descartar killed halfway) and
+/// whose dev is idle is retired, not refused; its branch stays.
 #[test]
-fn without_a_worktree_nothing_is_aborted() {
+fn without_a_worktree_an_idle_request_is_retired() {
     let m = Mundo::nuevo();
     let d = m.dir.to_string_lossy().to_string();
     correr(&m.app, "git", &["worktree", "remove", "--force", &d]);
-    let (code, _, err) = m.descartar(ID, "bug-flujo");
-    assert_eq!(code, 2);
-    assert!(
-        err.contains("el pedido no tiene worktree: nada que abortar"),
-        "{err}"
-    );
+    let (code, v, err) = m.descartar(ID, "bug-flujo");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v["status"], "descartado");
+    assert_eq!(m.recibo()["status"], "descartado");
+    assert_eq!(m.recibo()["causa"], "bug-flujo");
+    assert!(m.rama(), "the branch is kept");
 }
 
 /// No harness answers in these fixtures: every session reads dead.
