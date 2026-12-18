@@ -2,9 +2,8 @@
 //!
 //! The panel reads every window from these rows: opencode answers from
 //! `session_message` in `opencode.db` (falling back to nothing when the
-//! session lives in the new `message` tables, which the same query covers),
-//! and claude answers from the `.jsonl` files under `~/.claude/projects`.
-//! Both name the same row; grouping and summing stay with the caller.
+//! session lives in the new `message` tables, which the same query covers).
+//! Grouping and summing stay with the caller.
 //!
 //! Rows without a complete integer trio never count (never zero, never
 //! estimated), exactly like the sampler treats unreadable totals.
