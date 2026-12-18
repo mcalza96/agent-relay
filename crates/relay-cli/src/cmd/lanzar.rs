@@ -136,8 +136,8 @@ impl Ojos for OjosReales {
         let binario = relay_harness::lanzar_opencode::binario();
         relay_harness::sesion::reanudar_opencode(&binario, &self.sid, CONTINUAR).is_ok()
     }
-    fn entrega_viva(&self) -> bool {
-        relay_engine::recursos::delivery_in_flight(&self.pedido)
+    fn entrega_viva(&self, vigilado: u32) -> bool {
+        relay_engine::recursos::delivery_in_flight(&self.pedido, vigilado)
     }
     fn avisar(&mut self, clase: &str, texto: &str) {
         let e = Envio {

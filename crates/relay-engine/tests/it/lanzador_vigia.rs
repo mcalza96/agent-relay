@@ -5,6 +5,7 @@
 use relay_core::entorno::Proceso;
 use relay_core::testkit::FalsoProceso;
 use relay_engine::lanzador::vigia::{NoInterrumpe, Ojos, Vigia};
+use std::cell::Cell;
 use std::time::Duration;
 
 #[derive(Default)]
@@ -16,6 +17,8 @@ struct Falso {
     reanuda: bool,
     reanudaciones: usize,
     entrega: bool,
+    /// Watched pid the last `entrega_viva` was asked about.
+    entrega_pid: Cell<u32>,
     avisos: Vec<String>,
     textos: Vec<String>,
     registro: Vec<String>,
@@ -41,7 +44,8 @@ impl Ojos for Falso {
         self.reanudaciones += 1;
         true
     }
-    fn entrega_viva(&self) -> bool {
+    fn entrega_viva(&self, vigilado: u32) -> bool {
+        self.entrega_pid.set(vigilado);
         self.entrega
     }
     fn avisar(&mut self, clase: &str, texto: &str) {
@@ -209,6 +213,7 @@ fn a_live_delivery_holds_the_silence_and_restarts_the_clock_when_it_ends() {
         o.avisos,
         o.registro
     );
+    assert_eq!(o.entrega_pid.get(), 7, "se pregunta por el pid vigilado");
     // It ends: the tick that sees it end only restarts the clock.
     o.entrega = false;
     o.reloj = 180_000;

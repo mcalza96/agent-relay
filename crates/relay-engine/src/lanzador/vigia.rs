@@ -39,9 +39,10 @@ pub trait Ojos {
     fn reanudar(&mut self) -> bool {
         false
     }
-    /// Whether a live `entregar` process of the watched pedido still runs:
-    /// its silence is a wait for a heavy slot or its phase, not a lost turn.
-    fn entrega_viva(&self) -> bool {
+    /// Whether a live `entregar` process of the watched pedido still runs
+    /// outside `vigilado`'s tree: its silence is a wait for a heavy slot or
+    /// its phase, not a lost turn.
+    fn entrega_viva(&self, _vigilado: u32) -> bool {
         false
     }
     fn avisar(&mut self, clase: &str, texto: &str);
@@ -166,7 +167,7 @@ impl Vigia {
             }
             return;
         }
-        if o.entrega_viva() {
+        if o.entrega_viva(p.pid()) {
             self.espera_entrega = true;
             self.callado = 0;
             return;
