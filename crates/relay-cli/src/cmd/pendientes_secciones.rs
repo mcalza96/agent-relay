@@ -21,21 +21,13 @@ pub(crate) fn seccion_pm(
             ticket: f.ticket.clone(),
             pm: f.pm.clone(),
             motivo: f.motivo.clone(),
-            linea: f.linea.clone(),
             epic: f.epic.clone(),
         })
         .collect();
-    let abs: Vec<(String, String, String, String)> = abiertas
+    let abs: Vec<(String, String, String)> = abiertas
         .iter()
         .filter(|(_, pm)| pm == buzon)
-        .map(|(a, _)| {
-            (
-                a.pid.clone(),
-                a.status.clone(),
-                a.ticket.clone(),
-                a.linea.clone(),
-            )
-        })
+        .map(|(a, _)| (a.pid.clone(), a.status.clone(), a.ticket.clone()))
         .collect();
     let _ = gestion;
     p::seccion_pm(buzon, &mias, &abs, noleidos)
@@ -80,23 +72,16 @@ pub(crate) fn seccion_po(
             .get(f.ticket.as_str())
             .and_then(|rows| rows.first().map(|(e, _)| e.as_str()))
             .unwrap_or("?");
-        {
-            let destino = f
-                .linea
-                .as_ref()
-                .map_or(String::new(), |l| format!(" --linea {l}"));
-            items.push((
-                format!(
-                    "lanzable: {} ({epic}). Comando: relay inbox lanzar {} --pm {}{} --ticket {} --prompt <ruta-al-prompt> --repo <repo>",
-                    f.ticket,
-                    root.display(),
-                    f.pm,
-                    destino,
-                    f.ticket,
-                ),
-                f.ticket.clone(),
-            ));
-        }
+        items.push((
+            format!(
+                "lanzable: {} ({epic}). Comando: relay inbox lanzar {} --pm {} --ticket {} --prompt <ruta-al-prompt> --repo <repo>",
+                f.ticket,
+                root.display(),
+                f.pm,
+                f.ticket,
+            ),
+            f.ticket.clone(),
+        ));
     }
     // Traps: open deps that will never deliver.
     let mut trabas: Vec<(String, String)> = Vec::new();

@@ -2,7 +2,6 @@
 
 use crate::avisos_real::{config_de, EntornoReal};
 use crate::cierre::cerrar;
-use crate::cierre_linea::cerrar_linea;
 use relay_avisos::envio::{enviar, hecho_merge, Entorno, Envio};
 use relay_config::roles::{buzon_de_rol, PO_POR_DEFECTO};
 use relay_core::json::texto;
@@ -125,57 +124,6 @@ fn integrado(root: &Path, m: &Merge, entry: &Value, result: &Value, cuerpo: &str
         ..Envio::default()
     };
     avisar(root, envio, m.pr, head, "ok");
-}
-
-/// The line's close after its merge (`close._cerrar_merge_linea`); `m.id` is its first request.
-pub fn cerrar_tras_merge_linea(
-    root: &Path,
-    linea: &str,
-    m: &Merge,
-    pr_head: Option<&str>,
-) -> Result<Value, String> {
-    let corto = &m.sha[..m.sha.len().min(12)];
-    let result = cerrar_linea(root, linea, m.sha, true, pr_head).map_err(|e| format!(
-        "merge hecho ({corto}) pero el cierre de la línea quedó pendiente: {e}. Cuando se resuelva: relay dev_worktree cerrar {} --linea {linea} --integrado {} --sincronizar",
-        root.display(), m.sha))?;
-    let Some(entry) = relay_log::launches_at(root)
-        .into_iter()
-        .rev()
-        .find(|e| texto(e, "id") == m.id)
-    else {
-        return Ok(result); // a line without requests: nobody to notify
-    };
-    let lista = |k: &str| -> Vec<String> {
-        let ids = result
-            .get(k)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten();
-        let ids = ids.filter_map(Value::as_str);
-        ids.map(|i| i.split("--").next().unwrap_or(i).to_string())
-            .collect()
-    };
-    let (sin, vivos) = (result.get("sin_integrar"), result.get("vivos"));
-    let ids = |v: Option<&Value>| -> String {
-        let ids = v.and_then(Value::as_array).into_iter().flatten();
-        ids.filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
-    };
-    let sin = Some(ids(sin))
-        .filter(|s| !s.is_empty())
-        .map(|s| format!("; sin integrar: {s}"));
-    let tras = Some(ids(vivos)).filter(|s| !s.is_empty()).map(|s| {
-        format!("; queda abierta con pedidos vivos posteriores al head: {s}, su entrega entra a la línea")
-    });
-    let cuerpo = format!(
-        "[encargo] línea {linea} integrada: PR #{} mergeado en main {corto}; cerrados {}{}{}. ",
-        m.pr,
-        lista("cerrados").join(", "),
-        sin.unwrap_or_default(),
-        tras.unwrap_or_default()
-    );
-    let head = recibo(root, m.id);
-    integrado(root, m, &entry, &result, &cuerpo, texto(&head, "pr_head"));
-    Ok(result)
 }
 
 /// Merge in main with a failed close: pending in the receipt and one notice per fact.

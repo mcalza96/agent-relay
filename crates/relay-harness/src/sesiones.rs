@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Registry projection: mailbox to its binding, same name as Python.
 pub const REGISTRY: &str = ".pm-sessions.json";
@@ -89,30 +88,18 @@ pub fn load(root: &Path) -> Result<BTreeMap<String, Value>, Error> {
     })
 }
 
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-/// Replaces the projection atomically (temp file plus rename, fsynced).
+/// Replaces the projection atomically (temp file plus rename).
 pub fn save(root: &Path, records: &BTreeMap<String, Value>) -> Result<(), Error> {
     let path = registry_path(root);
-    let tmp = path.with_extension(format!(
-        "json.tmp.{}.{}",
-        std::process::id(),
-        TMP_SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
     let mut text = serde_json::to_string_pretty(records).map_err(|e| Error::Corrupt {
         path: path.display().to_string(),
         cause: e.to_string(),
     })?;
     text.push('\n');
-    std::fs::write(&tmp, text).map_err(|e| Error::Io {
-        path: tmp.display().to_string(),
-        cause: e.to_string(),
-    })?;
-    std::fs::rename(&tmp, &path).map_err(|e| Error::Io {
+    relay_core::fs::write_atomic(&path, text).map_err(|e| Error::Io {
         path: path.display().to_string(),
         cause: e.to_string(),
-    })?;
-    Ok(())
+    })
 }
 
 /// Folds one event into the projection (the registry file after `emit`).

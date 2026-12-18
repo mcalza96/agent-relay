@@ -10,18 +10,8 @@ use relay_engine::merge_previo::Previo;
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-fn git(repo: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 fn firmantes() -> Vec<String> {
     vec!["PO".into(), "claude".into()]
@@ -116,7 +106,6 @@ fn encargo<'a>(c: &'a Caso, f: &'a FalsoGitHub) -> Encargo<'a> {
             head: Some(&c.head),
             candados_ok: None,
             merge_auto: false,
-            linea: None,
             git: &GitCli,
             forja: f,
         },

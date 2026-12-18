@@ -64,24 +64,7 @@ fn filas_gates(project: &Path) -> Vec<Value> {
     relay_log::gate::rows_for(&relay_config::gestion_declarada(project))
 }
 
-fn alcance(root: &Path, entry: &Value) -> String {
-    let linea = campo(entry, "linea");
-    if !linea.is_empty() {
-        let mut ids: Vec<String> = relay_log::receipts_with_path_at(root)
-            .into_iter()
-            .filter(|(_, _, d)| {
-                campo(d, "linea") == linea
-                    && !crate::avanzar::FINAL
-                        .contains(&relay_log::consultas::normalizar(campo(d, "status")))
-            })
-            .map(|(_, _, d)| campo(&d, "id").to_string())
-            .filter(|i| !i.is_empty())
-            .collect();
-        ids.sort();
-        if !ids.is_empty() {
-            return format!("(pedidos {})", ids.join(", "));
-        }
-    }
+fn alcance(entry: &Value) -> String {
     format!("(pedido {},)", campo(entry, "id"))
 }
 
@@ -164,7 +147,7 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
         .and_then(|r| std::fs::read_to_string(r).ok());
     let (dec, _) = decisiones(texto_reporte.as_deref(), &[campo(data, "commit"), head]);
     let criterios = crate::delivery_check::tabla_criterios(texto_reporte.as_deref());
-    let alcance = alcance(a.root, entry);
+    let alcance = alcance(entry);
     let ui = crate::firma_nativa::ui_de_pr(a.root, pr, a.git)?;
     let project = Path::new(campo(entry, "project"));
     let cfg = relay_config::proyecto::leer(project).ok();

@@ -262,6 +262,44 @@ fn subcomandos_agrupa_por_dos_tokens_y_respeta_la_ventana() {
     assert_eq!(entregar["total_ms"], serde_json::json!(1_003_999));
 }
 
+#[test]
+fn subcomando_de_larga_vida_sale_del_top_y_va_a_su_seccion() {
+    let m = Mundo::nuevo();
+    let t = ahora_epoch() - 60;
+    let linea = |ts: i64, cmd: &str, ms: i64| {
+        serde_json::json!({
+            "ts": ts, "cmd": cmd, "ms": ms, "code": 0,
+            "git": [0, 0], "gh": [0, 0], "lentas": [],
+        })
+    };
+    escribir_jsonl(
+        &m.machine.join("tiempos.jsonl"),
+        &[
+            // Un vigía vive con su sesión: 47 min de mediana por llamada.
+            linea(t, "lanzar vigia", 2_820_000),
+            linea(t, "recursos slot", 2_000),
+        ],
+    );
+    let v = m.json(&["rendimiento", &m.gestion_s(), "--json"]);
+    let subs = v["subcomandos"].as_array().expect("subcomandos");
+    assert!(
+        subs.iter().all(|f| f["cmd"] != "lanzar vigia"),
+        "el vigía no compite en el top: {subs:?}"
+    );
+    let largos = v["subcomandos_largos"].as_array().expect("largos");
+    let vigia = largos
+        .iter()
+        .find(|f| f["cmd"] == "lanzar vigia")
+        .unwrap_or_else(|| panic!("vigía en su sección: {largos:?}"));
+    assert_eq!(vigia["llamadas"], serde_json::json!(1));
+    assert_eq!(vigia["total_ms"], serde_json::json!(2_820_000));
+    assert_eq!(vigia["max_ms"], serde_json::json!(2_820_000));
+
+    let (code, texto, _) = m.correr(&["rendimiento", &m.gestion_s()]);
+    assert_eq!(code, 0);
+    assert!(texto.contains("## Subcomandos de larga vida"), "{texto}");
+}
+
 #[cfg(unix)]
 #[test]
 fn procesos_clasifica_el_harness_que_declara_el_adapter() {
@@ -309,11 +347,14 @@ fn disco_mide_las_rutas_administradas() {
     let target = m.base.join("target");
     std::fs::create_dir_all(&target).expect("target");
     std::fs::write(target.join("archivo"), vec![b'x'; 500]).expect("target");
+    let cache = m.home.join(".cache/relay");
+    std::fs::create_dir_all(&cache).expect("cache");
+    std::fs::write(cache.join("archivo"), vec![b'x'; 600]).expect("cache");
     std::fs::create_dir_all(m.repo.join(".agent-relay")).expect("config");
     std::fs::write(
         m.repo.join(".agent-relay/proyecto.toml"),
         format!(
-            "[entorno_dev]\nCARGO_TARGET_DIR = {:?}\n",
+            "[entorno_dev]\nCARGO_TARGET_DIR = {:?}\n\n[resources.cache]\ndir = \"~/.cache/relay\"\n",
             target.display().to_string()
         ),
     )
@@ -335,5 +376,210 @@ fn disco_mide_las_rutas_administradas() {
     assert_eq!(de("sesiones")["bytes"], serde_json::json!(100));
     assert_eq!(de("inbox/.relay")["bytes"], serde_json::json!(200));
     assert_eq!(de("~/.agent-relay")["bytes"], serde_json::json!(300));
+    let cache_fila = de("cache ([resources.cache])");
+    assert_eq!(cache_fila["bytes"], serde_json::json!(600));
+    assert_eq!(
+        cache_fila["ruta"],
+        serde_json::json!(m.home.join(".cache/relay").display().to_string())
+    );
     assert!(v["disco"]["libre_gb"].as_f64().unwrap_or(0.0) > 0.0);
+}
+
+// ── Tramos de PR (FLUJO-TRAMOS-PR) ─────────────────────────────────────
+
+/// Un `eventos.db` con la forma que escribe `relay-log`: cada fila trae sus
+/// datos JSON, como los eventos tipados y las filas del gate.
+fn crear_eventos_tipados(gestion: &Path, filas: &[(i64, &str, &str, serde_json::Value)]) {
+    let dir = gestion.join("inbox").join(".relay");
+    std::fs::create_dir_all(&dir).expect("dir eventos");
+    let base = rusqlite::Connection::open(dir.join("eventos.db")).expect("eventos.db");
+    base.execute_batch(
+        "CREATE TABLE eventos(
+           id INTEGER PRIMARY KEY AUTOINCREMENT,
+           pedido TEXT NOT NULL,
+           tipo TEXT NOT NULL,
+           datos TEXT NOT NULL,
+           ts TEXT NOT NULL
+         );",
+    )
+    .expect("esquema");
+    for (epoch, pedido, tipo, datos) in filas {
+        base.execute(
+            "INSERT INTO eventos(pedido, tipo, datos, ts) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![pedido, tipo, datos.to_string(), iso(*epoch)],
+        )
+        .expect("fila");
+    }
+}
+
+/// Datos de un evento tipado, como los serializa `relay-log` (bajo su nombre).
+fn tipado(evento: &str, campos: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({ evento: campos })
+}
+
+/// Fila de `gate.finished`: la forma plana que escribe `relay-log::gate`.
+fn fila_gate(pr: i64, inicio: i64, duracion: Option<i64>, etapa: &str) -> serde_json::Value {
+    let mut fila = serde_json::json!({
+        "pr": pr,
+        "inicio": iso(inicio),
+        "etapa": etapa,
+    });
+    if let Some(d) = duracion {
+        fila["duracion_s"] = serde_json::json!(d);
+    }
+    fila
+}
+
+#[test]
+fn tramos_de_pr_salen_con_la_diferencia_exacta_y_su_mediana() {
+    let m = Mundo::nuevo();
+    let t = ahora_epoch() - 3_600;
+    let vacio = || serde_json::json!({});
+    let abierta = |pr: i64| {
+        tipado(
+            "PrAbierta",
+            serde_json::json!({"pr": pr, "head": "aa11bb22"}),
+        )
+    };
+    crear_eventos_tipados(
+        &m.gestion,
+        &[
+            // PR 101: 60, 30, 60, 50, 60, 40 y 100 s; el gate de entrega
+            // (etapa entrega) no es parte del recorrido del merge.
+            (t, "A--PM-x--1", "Entregado", vacio()),
+            (t + 60, "A--PM-x--1", "ARevision", vacio()),
+            (t + 90, "A--PM-x--1", "PrAbierta", abierta(101)),
+            (t + 150, "A--PM-x--1", "Firmada", vacio()),
+            (t + 200, "A--PM-x--1", "EncoladaMerge", vacio()),
+            (
+                t + 30,
+                "A--PM-x--1",
+                "gate.finished",
+                fila_gate(101, t + 30, Some(999), "entrega"),
+            ),
+            (
+                t + 260,
+                "A--PM-x--1",
+                "gate.finished",
+                fila_gate(101, t + 260, Some(40), "merge"),
+            ),
+            (t + 400, "A--PM-x--1", "Mergeada", vacio()),
+            // PR 102: 120, 10, 60, 30, 20, 20 y 20 s.
+            (t, "B--PM-x--2", "Entregado", vacio()),
+            (t + 120, "B--PM-x--2", "ARevision", vacio()),
+            (t + 130, "B--PM-x--2", "PrAbierta", abierta(102)),
+            (t + 190, "B--PM-x--2", "Firmada", vacio()),
+            (t + 220, "B--PM-x--2", "EncoladaMerge", vacio()),
+            (
+                t + 240,
+                "B--PM-x--2",
+                "gate.finished",
+                fila_gate(102, t + 240, Some(20), "merge"),
+            ),
+            (t + 280, "B--PM-x--2", "Mergeada", vacio()),
+        ],
+    );
+    let v = m.json(&["rendimiento", &m.gestion_s(), "--json"]);
+    let prs = v["tramos"]["prs"].as_array().expect("prs");
+    assert_eq!(prs[0]["pr"], serde_json::json!(101));
+    assert_eq!(
+        prs[0]["tramos_s"],
+        serde_json::json!([60, 30, 60, 50, 60, 40, 100])
+    );
+    assert_eq!(
+        prs[1]["tramos_s"],
+        serde_json::json!([120, 10, 60, 30, 20, 20, 20])
+    );
+    let resumen = v["tramos"]["resumen"].as_array().expect("resumen");
+    assert_eq!(resumen[0]["tramo"], serde_json::json!("T1"));
+    assert_eq!(resumen[0]["n"], serde_json::json!(2));
+    assert_eq!(resumen[0]["mediana_s"], serde_json::json!(90.0));
+
+    // --desde posterior a todo el recorrido: ninguna PR entra a la ventana.
+    let desde = iso(t + 401);
+    let v = m.json(&["rendimiento", &m.gestion_s(), "--desde", &desde, "--json"]);
+    assert_eq!(v["tramos"]["prs"], serde_json::json!([]));
+    assert_eq!(v["tramos"]["resumen"][0]["n"], serde_json::json!(0));
+
+    let (code, texto, _) = m.correr(&["rendimiento", &m.gestion_s()]);
+    assert_eq!(code, 0);
+    assert!(texto.contains("## Tramos de PR"), "{texto}");
+    assert!(texto.contains("#101"), "{texto}");
+}
+
+#[test]
+fn una_pr_sin_firma_deja_los_tramos_de_firma_vacios() {
+    let m = Mundo::nuevo();
+    let t = ahora_epoch() - 3_600;
+    let vacio = || serde_json::json!({});
+    crear_eventos_tipados(
+        &m.gestion,
+        &[
+            (t, "A--PM-x--1", "Entregado", vacio()),
+            (t + 60, "A--PM-x--1", "ARevision", vacio()),
+            (
+                t + 90,
+                "A--PM-x--1",
+                "PrAbierta",
+                tipado("PrAbierta", serde_json::json!({"pr": 101})),
+            ),
+            // Sin Firmada: la PR no la exigía.
+            (t + 200, "A--PM-x--1", "EncoladaMerge", vacio()),
+            (
+                t + 260,
+                "A--PM-x--1",
+                "gate.finished",
+                fila_gate(101, t + 260, Some(40), "merge"),
+            ),
+            (t + 400, "A--PM-x--1", "Mergeada", vacio()),
+        ],
+    );
+    let v = m.json(&["rendimiento", &m.gestion_s(), "--json"]);
+    let tramos = &v["tramos"]["prs"][0]["tramos_s"];
+    assert_eq!(tramos[2], serde_json::Value::Null, "T3 registro→firma");
+    assert_eq!(tramos[3], serde_json::Value::Null, "T4 firma→encolado");
+    assert_eq!(tramos[4], serde_json::json!(60), "T5 sigue exacto");
+    assert_eq!(tramos[6], serde_json::json!(100), "T7 sigue exacto");
+}
+
+#[test]
+fn un_evento_faltante_no_inventa_duracion() {
+    let m = Mundo::nuevo();
+    let t = ahora_epoch() - 3_600;
+    let vacio = || serde_json::json!({});
+    crear_eventos_tipados(
+        &m.gestion,
+        &[
+            // Par invertido: la revisión es anterior a la entrega → T1 vacío.
+            (t + 100, "A--PM-x--1", "Entregado", vacio()),
+            (t + 40, "A--PM-x--1", "ARevision", vacio()),
+            (
+                t + 120,
+                "A--PM-x--1",
+                "PrAbierta",
+                tipado("PrAbierta", serde_json::json!({"pr": 101})),
+            ),
+            (t + 140, "A--PM-x--1", "Firmada", vacio()),
+            (t + 200, "A--PM-x--1", "EncoladaMerge", vacio()),
+            // El gate arranca pero no dejó duración: el fin no se estima.
+            (
+                t + 260,
+                "A--PM-x--1",
+                "gate.finished",
+                fila_gate(101, t + 260, None, "merge"),
+            ),
+            (t + 400, "A--PM-x--1", "Mergeada", vacio()),
+        ],
+    );
+    let v = m.json(&["rendimiento", &m.gestion_s(), "--json"]);
+    let tramos = &v["tramos"]["prs"][0]["tramos_s"];
+    assert_eq!(
+        tramos[0],
+        serde_json::Value::Null,
+        "T1 invertido no es negativo"
+    );
+    assert_eq!(tramos[1], serde_json::json!(80), "T2 exacto");
+    assert_eq!(tramos[4], serde_json::json!(60), "T5 encolado→inicio");
+    assert_eq!(tramos[5], serde_json::Value::Null, "T6 sin fin del gate");
+    assert_eq!(tramos[6], serde_json::Value::Null, "T7 sin fin del gate");
 }

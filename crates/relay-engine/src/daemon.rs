@@ -93,24 +93,35 @@ pub struct Tick<'a> {
     pub reconciliar: Option<&'a mut dyn crate::reconciliar::Paso>,
     /// Motor rules: integrate, register, resume; `None` skips.
     pub motor: Option<&'a mut dyn crate::reconciliar::Paso>,
+    /// Machine temp roots the orphan build-dir sweep scans; production
+    /// passes [`relay_core::fs::temp_roots`], tests their own dir or none
+    /// (a test never walks the machine's real temp roots).
+    pub tmp_roots: &'a [PathBuf],
+}
+
+/// Seconds between two orphan build-dir sweeps (TMP-HUERFANOS). The sweep
+/// only removes dirs idle for hours, so a pass every ten minutes frees the
+/// same disk; walking a temp root of 15k entries on every tick does not.
+pub const TMP_BARRIDO_S: f64 = 600.0;
+
+/// Whether the orphan sweep is due at `ahora`, and marks it done when it
+/// is (`<casa>/<estado>/tmp-huerfanos.json`). An unreadable mark is due.
+fn barrido_tmp_toca(casa: &Path, ahora: f64) -> bool {
+    let marca = casa.join(DIR_ESTADO).join("tmp-huerfanos.json");
+    let previo = std::fs::read_to_string(&marca)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("ts")?.as_f64());
+    if previo.is_some_and(|p| (0.0..TMP_BARRIDO_S).contains(&(ahora - p))) {
+        return false;
+    }
+    let _ = relay_core::fs::write_atomic(&marca, serde_json::json!({"ts": ahora}).to_string());
+    true
 }
 
 /// Motor state dir of a gestion (`<gestion>/.sesiones/motor`).
 fn dir_estado_gestion(gestion: &str) -> PathBuf {
     Path::new(gestion).join(".sesiones").join(DIR_ESTADO)
-}
-
-/// Atomic best-effort JSON write; a failure never stops the tick.
-fn guardar_json(camino: &Path, texto: &str) {
-    if let Some(padre) = camino.parent() {
-        if std::fs::create_dir_all(padre).is_err() {
-            return;
-        }
-    }
-    let tmp = camino.with_extension("tmp");
-    if std::fs::write(&tmp, texto).is_ok() {
-        let _ = std::fs::rename(&tmp, camino);
-    }
 }
 
 /// Appends motor lines to `<casa>/motor.log`, best-effort.
@@ -204,9 +215,9 @@ fn alarma_abierta(estado: &Path) -> bool {
 }
 
 fn marcar_alarma(estado: &Path, abierta: bool) {
-    guardar_json(
+    let _ = relay_core::fs::write_atomic(
         &estado.join("alarma.json"),
-        &serde_json::json!({"avisada": abierta}).to_string(),
+        serde_json::json!({"avisada": abierta}).to_string(),
     );
 }
 
@@ -224,9 +235,9 @@ fn tormenta_abierta(casa: &Path) -> bool {
 }
 
 fn marcar_tormenta(casa: &Path, abierta: bool) {
-    guardar_json(
+    let _ = relay_core::fs::write_atomic(
         &tormenta_path(casa),
-        &serde_json::json!({"avisada": abierta}).to_string(),
+        serde_json::json!({"avisada": abierta}).to_string(),
     );
 }
 
@@ -422,6 +433,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         legacy,
         mut reconciliar,
         mut motor,
+        tmp_roots,
     } = cfg;
     let mut reporte = ReporteTick::default();
     let inicio = Instant::now();
@@ -463,14 +475,14 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     }
     // Orphan build dirs in the machine temp roots (TMP-HUERFANOS): tagged
     // dirs older than the machine threshold with no holder go whole, once
-    // per tick, machine-wide like the cache trim above.
-    {
+    // every TMP_BARRIDO_S, machine-wide like the cache trim above.
+    if !tmp_roots.is_empty() && barrido_tmp_toca(casa, ahora) {
         let proyectos: Vec<(PathBuf, PathBuf)> = registro
             .lista()
             .iter()
             .map(|e| (PathBuf::from(&e.repo), PathBuf::from(&e.gestion)))
             .collect();
-        let lineas = crate::recursos::prune_tmp_orphans(casa, &proyectos);
+        let lineas = crate::recursos::prune_tmp_orphans(casa, &proyectos, tmp_roots, ahora);
         anotar_log(casa, &lineas);
     }
     // Process storm: one alarm per episode over the live `relay` processes,
@@ -579,9 +591,9 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             reporte.alarmas += 1;
         }
         // 1. Heartbeat of the project, after the silence check above.
-        guardar_json(
+        let _ = relay_core::fs::write_atomic(
             &estado.join("latido.json"),
-            &serde_json::json!({"ts": ahora}).to_string(),
+            serde_json::json!({"ts": ahora}).to_string(),
         );
         reporte.latidos += 1;
         ms_alarmas += marca_alarmas.elapsed();
@@ -741,7 +753,8 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         anotar_log(casa, &lineas);
     }
     let _ = plazos.guardar(&casa.join(DIR_ESTADO).join("plazos.json"));
-    guardar_json(&ultimo_path, &serde_json::json!({"ts": ahora}).to_string());
+    let _ =
+        relay_core::fs::write_atomic(&ultimo_path, serde_json::json!({"ts": ahora}).to_string());
     if let (Some(primera), Some(paso)) = (validas.first(), legacy) {
         let po = relay_config::po_que_mergea(&primera.repo);
         let raiz = raiz_inbox(Path::new(&primera.gestion));

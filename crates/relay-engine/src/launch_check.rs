@@ -179,7 +179,7 @@ pub fn rechazo_orden(gestion: &Path, ticket: &str, depende: &str) -> Option<Stri
 /// not predecessors, and a predecessor with no row anywhere is
 /// fail-closed. `retry` skips the written state, never the rules above.
 #[must_use]
-pub fn refusal(gestion: &Path, ticket: &str, linea: Option<&str>, retry: bool) -> Option<String> {
+pub fn refusal(gestion: &Path, ticket: &str, retry: bool) -> Option<String> {
     let filas = board_rows(gestion);
     let mut by_ticket: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
     for (_, id, celdas) in &filas {
@@ -212,16 +212,10 @@ pub fn refusal(gestion: &Path, ticket: &str, linea: Option<&str>, retry: bool) -
         return Some(motivo);
     }
     if !own.is_empty() && !own.iter().any(|c| cites_exception(&c.join(" "))) {
-        // Closed rows, archived tickets and predecessors integrated in the
-        // request's open line (`plan.oportunidades`, the launchables' view).
-        let lineas: Vec<String> = linea
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-            .into_iter()
-            .collect();
+        // Closed rows and archived tickets (`plan.oportunidades`, the
+        // launchables' view).
         let closed: BTreeSet<String> = crate::proyeccion::cerrados_oportunidades(
             &filas,
-            &lineas,
             Some(&gestion.join("inbox")),
             Some(gestion),
         );
@@ -533,18 +527,12 @@ fn titulo_ticket(gestion: &Path, ticket: &str) -> String {
 
 /// `request.check_launch` as a direct call: the refusal, or `None` when
 /// the request may launch (or its ticket cannot be read).
-pub fn check_launch(
-    gestion: &Path,
-    id: &str,
-    ticket: Option<&str>,
-    linea: Option<&str>,
-    retry: bool,
-) -> Option<String> {
+pub fn check_launch(gestion: &Path, id: &str, ticket: Option<&str>, retry: bool) -> Option<String> {
     let ticket = ticket_of(id, ticket);
     if ticket.is_empty() {
         return None;
     }
-    refusal(gestion, &ticket, linea, retry)
+    refusal(gestion, &ticket, retry)
 }
 
 /// Gate row inputs of the mechanical check, read inside the op from the

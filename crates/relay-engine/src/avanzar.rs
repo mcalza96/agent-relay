@@ -299,7 +299,7 @@ pub const TOPE_LANZAMIENTO_S: f64 = 900.0;
 /// file mtime; a fileless row falls back to its projection `ts`.
 pub fn vencer_lanzamientos(root: &Path, ahora: f64, tope_s: f64) -> Vec<String> {
     let mut vencidos = Vec::new();
-    let Ok(_candado) = relay_request::lineas_descarte::candado_lanzar(root) else {
+    let Ok(_candado) = relay_request::candado::candado_lanzar(root) else {
         return vencidos;
     };
     let base = crate::receipt_base::base(root);
@@ -480,9 +480,7 @@ pub fn pasar(
             continue;
         };
         if let Some(previa) = datos.get("excepcion").filter(|e| !e.is_null()) {
-            if datos.get("linea_integrada").is_some_and(|v| !v.is_null())
-                || campo(previa, "commit") != campo(&datos, "commit")
-            {
+            if campo(previa, "commit") != campo(&datos, "commit") {
                 let quitar: Vec<&str> = std::iter::once("excepcion").chain(MARCAS_AVISO).collect();
                 datos = ctx.proyectar(&datos, json!({}), &quitar);
                 avance = true;

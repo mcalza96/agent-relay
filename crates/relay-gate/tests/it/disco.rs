@@ -124,7 +124,8 @@ fn below_the_floor_rejects_with_the_message_before_compiling() {
     );
     let err = run(&s, &CleanGit, true).unwrap_err().to_string();
     assert!(
-        err.contains("disco bajo: 5.0 GB libres < 20 GB, el gate no compila sin espacio"),
+        err.contains("disco bajo en ")
+            && err.contains(": 5.0 GB libres < 20 GB, el gate no compila sin espacio"),
         "{err}"
     );
     assert!(!marker.exists(), "the guard rejected before compiling");
@@ -158,7 +159,10 @@ fn the_unset_measurement_never_reads_the_host() {
     // the host has free, so this assertion does not depend on the machine.
     let disco = Disco::default();
     assert!(!disco.es_maquina(), "the default must not measure the host");
-    assert!(disco.alcanza(), "an unset measurement never refuses");
+    assert!(
+        disco.alcanza(Path::new("/")),
+        "an unset measurement never refuses"
+    );
 }
 
 #[test]
@@ -170,13 +174,42 @@ fn the_injected_measurement_uses_its_own_values() {
         libre_gb: 1.0,
         min_gb: 20.0,
     };
-    assert_eq!(bajo.libre_gb(), 1.0);
+    assert_eq!(bajo.libre_gb(Path::new("/")), 1.0);
     assert_eq!(bajo.min_gb(), 20.0);
-    assert!(!bajo.alcanza());
+    assert!(!bajo.alcanza(Path::new("/")));
     assert!(!bajo.es_maquina(), "no relief for an injected measurement");
     let alto = Disco::Fija {
         libre_gb: 100.0,
         min_gb: 20.0,
     };
-    assert!(alto.alcanza());
+    assert!(alto.alcanza(Path::new("/")));
+}
+
+#[test]
+fn the_guard_measures_where_the_build_lands() {
+    // #2004: a configured target on another volume is what gets measured,
+    // not the temp dir; without one the temp root is, and a target not yet
+    // created is measured on its nearest existing ancestor.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let temp = tmp.path().join("t");
+    std::fs::create_dir_all(&temp).expect("temp");
+    let grande = tmp.path().join("grande");
+    std::fs::create_dir_all(&grande).expect("grande");
+    let declarado = grande.join("target").display().to_string();
+    assert_eq!(
+        relay_gate::tree::donde_compila(None, None, Some(&declarado), &temp),
+        grande,
+        "declared target, not yet created: its existing parent"
+    );
+    assert_eq!(
+        relay_gate::tree::donde_compila(None, None, None, &temp),
+        temp,
+        "no target configured: the temp root"
+    );
+    let usuario = tmp.path().display().to_string();
+    assert_eq!(
+        relay_gate::tree::donde_compila(Some(&usuario), None, Some(&declarado), &temp),
+        tmp.path(),
+        "the user's own value wins"
+    );
 }

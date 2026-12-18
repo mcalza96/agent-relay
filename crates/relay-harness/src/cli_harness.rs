@@ -376,10 +376,7 @@ pub fn instalar_guard_grok(dir: &Path, hook: &str) -> Result<(), String> {
         return Ok(());
     }
     let falla = |e: std::io::Error| format!("guard de grok en {}: {e}", ruta.display());
-    std::fs::create_dir_all(dir).map_err(falla)?;
-    let temporal = dir.join(format!(".{ARCHIVO_GUARD_GROK}.{}", std::process::id()));
-    std::fs::write(&temporal, texto).map_err(falla)?;
-    std::fs::rename(&temporal, &ruta).map_err(falla)
+    relay_core::fs::write_atomic(&ruta, texto).map_err(falla)
 }
 
 /// The argv (without the prompt) starting the grok dev: headless `-p`

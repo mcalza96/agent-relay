@@ -5,10 +5,13 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[cfg(unix)]
+use serde_json::{json, Value};
+
+#[cfg(unix)]
 const GH: &str = r#"#!/bin/sh
 if [ "$1" = "api" ]; then
   n=$(printf '%s' "$2" | sed 's#.*/pulls/##')
@@ -60,7 +63,10 @@ fn git(dir: &Path, args: &[&str]) -> String {
             "init.defaultBranch=main",
         ])
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
         .args(args)
         .output()
         .unwrap();
@@ -74,7 +80,9 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 fn mundo() -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(tmp.path()).unwrap();
+    // The platform spelling: Windows canonicalize returns `\\?\…`, which
+    // git and the relay binary cannot use.
+    let base = relay_core::fs::canonical(tmp.path()).unwrap();
     (tmp, base)
 }
 
@@ -85,7 +93,11 @@ fn app_con_arbol(base: &Path, gestion: &Path) -> PathBuf {
     git(&app, &["init", "-q", "-b", "main"]);
     std::fs::write(
         app.join(".agent-relay/proyecto.toml"),
-        format!("ui = false\ngestion = \"{}\"\n", gestion.display()),
+        // Slash spelling: a raw `C:\…` is an invalid TOML escape.
+        format!(
+            "ui = false\ngestion = \"{}\"\n",
+            relay_core::fs::ruta_externa(gestion)
+        ),
     )
     .unwrap();
     let g = relay(&["generar", app.to_str().unwrap()], base, &[]);
@@ -270,6 +282,9 @@ fn verificar_fails_with_the_update_hint_when_the_skill_is_older_than_skill_min()
     );
 }
 
+// The fake `gh` is a `#!/bin/sh` script run through chmod; the merge path it
+// drives is the same one the unix suite covers.
+#[cfg(unix)]
 #[test]
 fn from_an_empty_directory_to_a_merge_reaching_the_gate() {
     let (_t, base) = mundo();

@@ -200,19 +200,6 @@ pub fn resume(e: &Entrada) -> Option<Resume> {
     })
 }
 
-/// A `queued` delivery with its commit: the early rules timed out under
-/// load and the engine re-runs them (DELIVER-NATIVE-UNBLOCK C3). Only the
-/// delivery's own receipt qualifies: without a commit there is nothing the
-/// re-check could enqueue into the gate.
-#[must_use]
-pub fn revision_reglas(datos: &Value) -> bool {
-    datos.get("status").and_then(Value::as_str) == Some("queued")
-        && datos
-            .get("commit")
-            .and_then(Value::as_str)
-            .is_some_and(|c| !c.is_empty())
-}
-
 /// Name of the rule that delivers a blocked request once its authorization
 /// is granted (DELIVER-NATIVE-UNBLOCK C4).
 pub const ENTREGA_AUTORIZADA: &str = "entrega_autorizada";

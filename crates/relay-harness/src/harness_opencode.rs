@@ -76,11 +76,7 @@ fn por_http(
     };
     // The service's own record: address and local password. The password
     // reaches curl on stdin, never on the command line.
-    let casa = relay_core::entorno::casa()?;
-    let registro: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(casa.join(".local/state/opencode/service.json")).ok()?,
-    )
-    .ok()?;
+    let registro = registro_servicio()?;
     let url = registro.get("url")?.as_str()?.trim_end_matches('/');
     let clave = registro.get("password")?.as_str()?;
     let consulta: Vec<String> = params.iter().map(|(k, v)| format!("{k}={v}")).collect();
@@ -142,6 +138,41 @@ fn por_http(
             .map(|v| v.get("data").map(|d| d.to_string()))
             .map_err(|e| format!("{operacion}: {e}")),
     )
+}
+
+/// The running service's own record (`service.json`): address and local
+/// password. `None` without one.
+fn registro_servicio() -> Option<serde_json::Value> {
+    let casa = relay_core::entorno::casa()?;
+    serde_json::from_slice(&std::fs::read(casa.join(".local/state/opencode/service.json")).ok()?)
+        .ok()
+}
+
+/// Whether a service listens at the recorded address (one TCP connect,
+/// 1 s). Any CLI call probes a listening service and restarts it when busy,
+/// cutting every live dev; with nothing listening the CLI is harmless.
+#[must_use]
+pub fn servicio_escucha() -> bool {
+    let Some(url) =
+        registro_servicio().and_then(|r| r.get("url").and_then(|u| u.as_str()).map(str::to_string))
+    else {
+        return false;
+    };
+    let host = url
+        .split("://")
+        .nth(1)
+        .unwrap_or(&url)
+        .split('/')
+        .next()
+        .unwrap_or("");
+    use std::net::ToSocketAddrs;
+    host.to_socket_addrs()
+        .ok()
+        .into_iter()
+        .flatten()
+        .any(|addr| {
+            std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(1)).is_ok()
+        })
 }
 
 impl ApiOpencode for CliApi {

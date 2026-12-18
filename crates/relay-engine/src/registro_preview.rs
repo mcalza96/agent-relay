@@ -10,7 +10,7 @@ use relay_core::json::texto_opt;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
 use relay_git::github::pulls;
-use relay_request::integrar_reglas::identidad_contradice;
+use relay_request::identidad::identidad_contradice;
 use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::register_pr::validacion::{validar_registro, Observada};
 use serde_json::{json, Map, Value};
@@ -156,8 +156,6 @@ pub fn observar(
         mismo_head,
         contiene,
         mergeada,
-        texto_opt(entry, "id").unwrap_or_default(),
-        texto_opt(entry, "linea"),
     )?;
     let mut fuera = Map::new();
     fuera.insert("pr".into(), json!(pr));

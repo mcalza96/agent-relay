@@ -30,7 +30,6 @@ pub struct Registro<'a> {
     pub request_id: &'a str,
     pub pr: u64,
     pub sha: &'a str,
-    pub via_linea: bool,
     pub sin_rojo: Option<&'a str>,
     pub candados_ok: Option<&'a str>,
     pub estado_ok: Option<&'a str>,
@@ -131,7 +130,6 @@ fn unica(r: &mut Registro<'_>, entry: &Value) -> Result<(), String> {
         nombre: r.request_id,
         sha: r.sha,
         pedidos: &pedidos,
-        es_linea: false,
     };
     exigir_unica_cabeza(r.root, &o, &pulls, &recibos, &entradas, Some(r.pr)).map_err(|f| match f {
         crate::avanzar::Falla::Error(m) | crate::avanzar::Falla::Espera { motivo: m, .. } => m,
@@ -155,27 +153,13 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
     // work.
     let _pedido_lock = pedido_lock(root, id)?;
     let entry = entrada(root, id, r.git)?;
-    let linea = Some(texto(&entry, "linea")).filter(|l| !l.is_empty());
-    if let (Some(l), false) = (linea, r.via_linea) {
-        return Err(format!(
-            "el pedido {id} está en la línea {l}: no se registra PR por pedido; el PM integra y \
-             abre un solo PR por línea: relay registrar-pr {} --linea {l} --pr {pr} --sha {}",
-            root.display(),
-            r.sha
-        ));
-    }
-    if let (Some(l), true) = (linea, r.via_linea) {
-        crate::registro_linea::exigir_solo_codigo(root, l, r.git)?;
-    }
     let mut data = leer_recibo(root, id)?;
     if let Some(otro) = ajenos(root, id, pr, &entry, r.git)?.first() {
         return Err(format!(
-            "PR #{pr} ya lo registra el pedido {otro}; descarta uno de los dos o junta los pedidos en una línea"
+            "PR #{pr} ya lo registra el pedido {otro}; descarta uno de los dos"
         ));
     }
-    if linea.is_none() {
-        unica(r, &entry)?;
-    }
+    unica(r, &entry)?;
     let project = Path::new(texto(&entry, "project"));
     let mut observado = observar(&entry, &data, pr, r.git, &*r.forja)?;
     let head = texto(&Value::Object(observado.clone()), "pr_head").to_string();
@@ -245,10 +229,7 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
         .trim()
         .to_string();
     let cambia_matriz = crate::capacidades_harness::cambia_matriz(r.git, project, &main, &head)?;
-    let via = match linea {
-        Some(l) => format!("--linea {l}"),
-        None => format!("--pedido {id}"),
-    };
+    let via = format!("--pedido {id}");
     let rango = format!("{main}...{head}");
     let diff = r
         .git

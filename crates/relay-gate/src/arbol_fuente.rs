@@ -4,6 +4,9 @@
 //! función pura de archivos commiteados (config y roles versionados) y el
 //! hash es reproducible en cualquier clon.
 
+/// This file, as the workspace names it: part of the generator.
+pub(crate) const FUENTE: &str = file!();
+
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -109,7 +112,10 @@ pub fn contenidos(f: &Fuente) -> BTreeMap<String, String> {
         "# .agent-relay\n\nEste proyecto usa **agent-relay** (skill \
          `scrum-kanban-agents`, versión mínima `{minimo}`).\n\nAntes de tocar \
          nada:\n\n1. Carga la skill (versión mínima `{minimo}`).\n2. Regístrate: \
-         `relay registrar --rol <rol>`.\n3. Lee `ORG.md` y `FLUJO.md`.\n\nLos comandos se invocan como `relay …` desde el PATH (`relay trinquete`, \
+         `relay registrar --rol <rol>`.\n3. Lee `ORG.md` y `FLUJO.md`.\n\n\
+         En `local.toml` (no versionado), `[roles.<rol>]` solo puede fijar \
+         `harness` y `modelo`: mandan sobre `proyecto.toml` en esa \
+         máquina.\n\nLos comandos se invocan como `relay …` desde el PATH (`relay trinquete`, \
          `relay init <gestion>` en una máquina limpia), nunca con una ruta absoluta.\n\n{aviso}\n\n"
     );
     let mut org = format!(

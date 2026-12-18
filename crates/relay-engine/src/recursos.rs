@@ -89,6 +89,21 @@ pub fn build_dirs(config: &relay_config::ProyectoConfig) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Temp dir of one dev: `<worktree>/<first build dir>/relay-tmp`, created.
+/// What the dev leaves in its `TMPDIR` (a second target, logs, clones) is
+/// then build output of its own worktree, freed with it on delivery, PR or
+/// discard; under the shared temp dir it outlived every request (2026-12-17:
+/// 9 GB). `None` without a declared build dir or when it cannot be created.
+#[must_use]
+pub fn dev_tmpdir(config: &relay_config::ProyectoConfig, worktree: &Path) -> Option<PathBuf> {
+    let primero = build_dirs(config)
+        .into_iter()
+        .find(|d| is_relative_build_dir(d))?;
+    let tmp = worktree.join(primero).join("relay-tmp");
+    std::fs::create_dir_all(&tmp).ok()?;
+    Some(tmp)
+}
+
 /// Whether `dir` names build output inside the worktree: relative, never
 /// absolute, never escaping with `..`. The single rule for seeding
 /// (`seed`) and freeing (`remove_build_dirs`) build dirs.
@@ -726,11 +741,6 @@ impl PodaRevision {
         if !self.sucio {
             return;
         }
-        if let Some(padre) = self.ruta.parent() {
-            if std::fs::create_dir_all(padre).is_err() {
-                return;
-            }
-        }
         let mut mapa = serde_json::Map::new();
         for (id, r) in &self.por_id {
             mapa.insert(
@@ -738,10 +748,8 @@ impl PodaRevision {
                 serde_json::json!({"mtime_ms": r.mtime_ms as u64, "revisado": r.revisado}),
             );
         }
-        let tmp = self.ruta.with_extension("tmp");
-        if std::fs::write(&tmp, serde_json::Value::Object(mapa).to_string()).is_ok() {
-            let _ = std::fs::rename(&tmp, &self.ruta);
-        }
+        let _ =
+            relay_core::fs::write_atomic(&self.ruta, serde_json::Value::Object(mapa).to_string());
     }
 }
 
@@ -809,16 +817,8 @@ impl KeptMemory {
         if !self.sucio {
             return;
         }
-        if let Some(padre) = self.ruta.parent() {
-            if std::fs::create_dir_all(padre).is_err() {
-                return;
-            }
-        }
-        let tmp = self.ruta.with_extension("tmp");
         let texto = serde_json::to_string(&self.por_id).unwrap_or_default();
-        if std::fs::write(&tmp, texto).is_ok() {
-            let _ = std::fs::rename(&tmp, &self.ruta);
-        }
+        let _ = relay_core::fs::write_atomic(&self.ruta, texto);
     }
 }
 
@@ -1996,19 +1996,16 @@ fn live_ids_of(projects: &[(PathBuf, PathBuf)]) -> Option<std::collections::Hash
 /// machine threshold guards the age. An unreadable receipt base stops the
 /// whole pass: unknown liveness keeps everything (fail closed).
 #[must_use]
-pub fn prune_tmp_orphans(casa: &Path, projects: &[(PathBuf, PathBuf)]) -> Vec<String> {
+pub fn prune_tmp_orphans(
+    casa: &Path,
+    projects: &[(PathBuf, PathBuf)],
+    roots: &[PathBuf],
+    now: f64,
+) -> Vec<String> {
     let Some(live_ids) = live_ids_of(projects) else {
         return Vec::new();
     };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64());
-    sweep_tmp_orphans(
-        &relay_avisos::disco::temp_roots(),
-        &live_ids,
-        tmp_orphan_h(Some(casa)),
-        now,
-    )
+    sweep_tmp_orphans(roots, &live_ids, tmp_orphan_h(Some(casa)), now)
 }
 
 /// Disk relief before giving up (MAQUINA-DESPIERTA-DISCO): orphan gate
@@ -2151,10 +2148,7 @@ mod signal_probes {
         assert!(recently_modified(dir, 1_800.0, ahora));
         // A worktree untouched for an hour is quiet.
         let viejo = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
-        std::fs::File::open(dir)
-            .unwrap()
-            .set_modified(viejo)
-            .unwrap();
+        relay_core::fs::fijar_mtime(dir, viejo).unwrap();
         let ahora = relay_core::entorno::epoch_now();
         assert!(!recently_modified(dir, 1_800.0, ahora));
         // A missing worktree holds no activity.

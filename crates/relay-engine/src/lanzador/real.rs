@@ -146,7 +146,7 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn escribir(&mut self, entry: &Value) -> Result<(), String> {
-        let _candado = relay_request::lineas_descarte::candado_lanzar(self.root)?;
+        let _candado = relay_request::candado::candado_lanzar(self.root)?;
         super::reserva::escribir(self.root, &Self::ruta(entry), entry, &ahora_iso()).map(|_| ())
     }
 
@@ -176,6 +176,13 @@ impl<G: Git> Mundo for Real<'_, G> {
                 eprintln!("[aviso] {aviso}");
             }
             super::entorno_dev::con_recursos(&mut entorno, recursos);
+            let worktree = Path::new(texto(entry, "directory"));
+            if let Some(tmp) = crate::recursos::dev_tmpdir(&config, worktree) {
+                super::entorno_dev::con_recursos(
+                    &mut entorno,
+                    BTreeMap::from([("TMPDIR".to_string(), tmp.to_string_lossy().into_owned())]),
+                );
+            }
         }
         let adapter = self.adapter;
         let conocida = adapter.sesion_del_comando(&cmd);

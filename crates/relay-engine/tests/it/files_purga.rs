@@ -20,17 +20,8 @@ impl relay_engine::proyeccion::Diffs for DiffsFijos {
     fn trabajo(&self, _dir: &str) -> Vec<String> {
         Vec::new()
     }
-    fn revision(&self, _repo: &str, _rev: &str) -> Option<String> {
-        None
-    }
     fn is_on_main(&self, _repo: &str, _sha: &str) -> bool {
         false
-    }
-    fn is_ancestor(&self, _repo: &str, _head: &str, _main: &str) -> bool {
-        false
-    }
-    fn principal(&self, _repo: &str) -> Option<String> {
-        None
     }
 }
 
@@ -58,7 +49,6 @@ fn motivos_de(tmp: &tempfile::TempDir) -> BTreeMap<String, Option<String>> {
         ahora_min: None,
         ahora_epoch: None,
         memo_dir: &memo,
-        registros_linea: None,
         estados: None,
     };
     evaluar(&relay_engine::proyeccion::leer(&entrada, &DiffsFijos))

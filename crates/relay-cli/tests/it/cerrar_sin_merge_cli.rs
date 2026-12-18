@@ -1,13 +1,12 @@
 //! RUST-66 step 2 (MD-4): `relay dev_worktree cerrar --pedido ID --sin-merge
 //! --reporte R` closes a read-only request without a merge. Replaces
-//! `test_dw_cierre::SoloLecturaTest` and the `close_sin_merge` cases of
-//! `test_dw_lineas`.
+//! `test_dw_cierre::SoloLecturaTest`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[path = "descartar_mundo/mod.rs"]
 mod descartar_mundo;
 
-use descartar_mundo::{con_linea, correr, Mundo, ID};
+use descartar_mundo::{correr, Mundo, ID};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -125,68 +124,4 @@ fn a_branch_with_commits_a_foreign_report_or_bad_flags_are_refused() {
         assert!(err.contains("exige --pedido y --reporte"), "{err}");
     }
     assert!(vivo(&m) && !m.ruta().exists());
-}
-
-/// Was `test_cerrar_sin_merge_revierte_integra_y_deja_dif_limpio`.
-#[test]
-fn the_requests_integra_is_reverted_and_the_line_diff_is_clean() {
-    let mut m = Mundo::nuevo();
-    con_linea(&mut m, &[]);
-    status(&m, Some("solo lectura"));
-    relay_request::lineas_integra::integrar(&m.root, "x", ID, "TK-1", &m.tip).unwrap();
-    let antes = correr(&m.app, "git", &["rev-parse", "pm/x"]);
-    let (code, data, err) = cerrar(&m, &reporte(&m));
-    assert_eq!(
-        (code, data["status"].as_str()),
-        (0, Some("closed")),
-        "{err}"
-    );
-    assert_ne!(correr(&m.app, "git", &["rev-parse", "pm/x"]), antes);
-    let asunto = correr(&m.app, "git", &["log", "--format=%s", "-n", "1", "pm/x"]);
-    assert!(asunto.contains("Revierte integra"), "{asunto}");
-    assert_eq!(correr(&m.app, "git", &["diff", "main", "pm/x"]), "");
-    assert!(
-        !m.dir.exists() && m.rama(),
-        "a local-only tip keeps its branch"
-    );
-}
-
-/// Was `test_revert_en_conflicto_aborta_linea_intacta_y_avisa`.
-#[test]
-fn a_revert_in_conflict_keeps_the_line_and_the_request() {
-    let mut m = Mundo::nuevo();
-    con_linea(&mut m, &[]);
-    status(&m, Some("solo lectura"));
-    relay_request::lineas_integra::integrar(&m.root, "x", ID, "TK-1", &m.tip).unwrap();
-    let dir = m.root.parent().unwrap().parent().unwrap().join("linea-x");
-    std::fs::write(dir.join("hecho.txt"), "otro pedido lo cambió\n").unwrap();
-    correr(&dir, "git", &["commit", "-q", "-am", "otro"]);
-    let antes = correr(&dir, "git", &["rev-parse", "HEAD"]);
-    let (code, _, err) = cerrar(&m, &reporte(&m));
-    assert_eq!(code, 2);
-    assert!(
-        err.contains("conflicto") && err.contains("línea intacta"),
-        "{err}"
-    );
-    assert_eq!(correr(&dir, "git", &["rev-parse", "HEAD"]), antes);
-    assert_eq!(correr(&dir, "git", &["status", "--porcelain"]), "");
-    assert!(vivo(&m) && !m.ruta().exists());
-}
-
-/// Was `test_sin_linea_cerrar_y_descartar_no_tocan_la_linea`: a request
-/// outside the line leaves it alone.
-#[test]
-fn a_request_outside_the_line_leaves_it_alone() {
-    let mut m = Mundo::nuevo();
-    con_linea(&mut m, &[]);
-    m.entry["linea"] = Value::Null;
-    std::fs::write(m.root.join(".lanzar").join("log"), format!("{}\n", m.entry)).unwrap();
-    status(&m, Some("solo lectura"));
-    sin_commit(&m);
-    let antes = correr(&m.app, "git", &["rev-parse", "pm/x"]);
-    let (code, _, err) = cerrar(&m, &reporte(&m));
-    assert_eq!(code, 0, "{err}");
-    assert_eq!(correr(&m.app, "git", &["rev-parse", "pm/x"]), antes);
-    let linea = m.root.parent().unwrap().parent().unwrap().join("linea-x");
-    assert!(linea.exists());
 }

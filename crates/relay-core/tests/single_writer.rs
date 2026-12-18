@@ -1,13 +1,13 @@
 #![allow(clippy::expect_used)]
-//! Single writer: only `relay-log` opens `eventos.db` for writing.
+//! One owner: only `relay-log` opens `eventos.db`.
 //!
 //! The motor writes through `relay-log` (`registrar`, `proyectar_recibo`);
-//! every other crate reads through `consultas` or the projections. This test
-//! scans every `crates/*/src` tree except `relay-log` and fails on any raw
-//! read-write open of the event store: `Connection::open(` on a path that
-//! refers to the store, or `open_with_flags` without `SQLITE_OPEN_READ_ONLY`
-//! on such a path. Sanctioned access (`relay_log::conectar`, read-only opens)
-//! passes. Scope is shipped code under `src/`; tests use throwaway temp dirs.
+//! every other crate reads through `relay_log::abrir_lectura`, `consultas` or
+//! the projections. This test scans every `crates/*/src` tree except
+//! `relay-log` and fails on any raw open of the event store, read-only
+//! included: `Connection::open(` or `open_with_flags` in a file that refers
+//! to the store. Scope is shipped code under `src/`; tests use throwaway
+//! temp dirs.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use relay_core::maquina::{self, EVENT_STORE_FILE, SINGLE_WRITER_CRATE};
 use relay_core::{Actor, ArbolId, Estado, Evento, Instante, IntentoId, NumeroPr, PedidoId, Sha};
 
-/// Crates allowed to open the event store read-write.
+/// Crates allowed to open the event store.
 const WRITER_CRATES: &[&str] = &["relay-log"];
 
 /// Markers that an opened path is the event store, not some other sqlite file
@@ -52,22 +52,18 @@ fn targets_store(code: &[&str]) -> bool {
         .any(|l| STORE_MARKERS.iter().any(|m| l.contains(m)))
 }
 
-/// (line number, line) of raw read-write opens. Read-only opens
-/// (`open_with_flags` with `SQLITE_OPEN_READ_ONLY` on the same line) pass;
-/// the rule is line-local by design, documented here.
-fn write_opens(code: &[&str]) -> Vec<(usize, String)> {
+/// (line number, line) of raw opens, read-only ones included: a reader
+/// that opens the store itself is a second owner of its pragmas.
+fn raw_opens(code: &[&str]) -> Vec<(usize, String)> {
     code.iter()
         .enumerate()
-        .filter(|(_, l)| {
-            l.contains("Connection::open(")
-                || (l.contains("open_with_flags") && !l.contains("SQLITE_OPEN_READ_ONLY"))
-        })
+        .filter(|(_, l)| l.contains("Connection::open(") || l.contains("open_with_flags"))
         .map(|(i, l)| (i + 1, (*l).trim().to_string()))
         .collect()
 }
 
 #[test]
-fn only_single_writer_opens_event_store_for_writing() {
+fn only_relay_log_opens_the_event_store() {
     let crates_dir = workspace_root().join("crates");
     let mut crates: Vec<_> = std::fs::read_dir(&crates_dir)
         .expect("crates dir")
@@ -97,7 +93,7 @@ fn only_single_writer_opens_event_store_for_writing() {
             if !targets_store(&code) {
                 continue;
             }
-            for (line, snippet) in write_opens(&code) {
+            for (line, snippet) in raw_opens(&code) {
                 violations.push(format!(
                     "{}:{line}: {snippet}",
                     file.strip_prefix(workspace_root())
@@ -110,8 +106,8 @@ fn only_single_writer_opens_event_store_for_writing() {
     assert!(scanned > 0, "no source files scanned");
     assert!(
         violations.is_empty(),
-        "event store ({EVENT_STORE_FILE}) opened for writing outside \
-         {SINGLE_WRITER_CRATE} (the motor writes through {SINGLE_WRITER_CRATE} only):\n{}",
+        "event store ({EVENT_STORE_FILE}) opened outside {SINGLE_WRITER_CRATE} \
+         (write with conectar, read with abrir_lectura):\n{}",
         violations.join("\n")
     );
 }

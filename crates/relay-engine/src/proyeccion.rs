@@ -14,18 +14,15 @@ pub mod cupo;
 #[cfg(test)]
 mod cupo_fixture;
 pub mod diffs;
-pub mod lineas;
 pub mod recibos;
 pub mod rutas;
 pub mod status;
 pub mod tickets;
 
 pub use armar::{
-    cerrados_oportunidades, dependencias_abiertas, entregas_abiertas, lanzables, leer, Entrada,
+    cerrados_oportunidades, entregas_abiertas, lanzables, leer, Dependencias, Entrada,
     EntregaAbierta,
 };
 pub use diffs::{CacheDiffs, CliDiffs, Diffs};
-pub use lineas::{leer_lineas, LineaAbierta};
 pub use rutas::{ruta_normal, ruta_relativa};
 pub use status::{estado_escrito, tickets_de_status};
-pub use tickets::linea_de;

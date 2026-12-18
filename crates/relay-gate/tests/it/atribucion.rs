@@ -9,21 +9,11 @@ use relay_gate::atribucion::{
 use relay_gate::tree::State;
 use relay_git::arbol::GitCli;
 use std::path::Path;
-use std::process::Command;
 
 const ROJO: &str = r#"<testsuite tests="1" failures="1"><testcase classname="test_x.T" name="test_a"><failure message="x"/></testcase></testsuite>"#;
 const VERDE: &str = r#"<testsuite tests="1" failures="0"><testcase classname="test_x.T" name="test_a"/></testsuite>"#;
 
-fn git(dir: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 fn repo(resultado: &str) -> (tempfile::TempDir, tempfile::TempDir, String) {
     let root = tempfile::tempdir().unwrap();

@@ -669,24 +669,22 @@ fn veredicto_tipado(root: &Path, pr: u64, head: &str, verde: bool) -> usize {
 /// Close after the push: the line or the request, natively.
 fn cerrar_merge(fila: &Entrada, root: &Path, pr: u64, fusion: &str) -> Result<String, String> {
     use relay_engine::tras_merge::Merge;
-    let id = blame_id(fila, root, pr);
+    // An away row stands for no request: nothing to close but the shared
+    // checkout, which would stay behind main until someone pulls by hand.
+    // Unsynced (tracked changes) is reported, never an error: F is on main.
+    if relay_engine::merge_encolar::es_away(fila.resto.get("origen")) {
+        let checkout = relay_engine::cierre_main::sincronizar(&GitCli, &proyecto_de(fila))
+            .map_or_else(|e| format!("checkout sin sincronizar: {e}"), |s| s.linea());
+        return Ok(format!("F {fusion} (away #{pr}); {checkout}"));
+    }
+    let id = blame_id(fila);
     let candados = texto(fila, "origen_candados").or_else(|| texto(fila, "candados_ok"));
     let cierre = Merge::nuevo(&id, pr, fusion, candados.as_deref());
-    if let Some(linea) = linea_origen(fila) {
-        let head = fila.head.clone().filter(|h| !h.is_empty());
-        return relay_engine::tras_merge::cerrar_tras_merge_linea(
-            root,
-            &linea,
-            &cierre,
-            head.as_deref(),
-        )
-        .map(constancia);
-    }
     relay_engine::tras_merge::cerrar_tras_merge(root, &cierre).map(constancia)
 }
 
-/// The request the push closes: the origin's request, else the line's first.
-fn blame_id(fila: &Entrada, root: &Path, pr: u64) -> String {
+/// The request the push closes: the origin's request, else the row's ticket.
+fn blame_id(fila: &Entrada) -> String {
     if let Some(id) = texto(fila, "request_id") {
         return id;
     }
@@ -694,30 +692,8 @@ fn blame_id(fila: &Entrada, root: &Path, pr: u64) -> String {
         if let Some(id) = origen.get("request_id").and_then(Value::as_str) {
             return id.to_string();
         }
-        if origen.get("linea").and_then(Value::as_str).is_some() {
-            let pedidos = relay_request::recibos::pedidos_de_pr(root, pr);
-            let todos = relay_log::receipts_at(root);
-            let linea = linea_origen(fila).unwrap_or_default();
-            if let Some(id) = pedidos.into_iter().find(|id| {
-                todos
-                    .get(id)
-                    .and_then(|d| d.get("linea"))
-                    .and_then(Value::as_str)
-                    == Some(linea.as_str())
-            }) {
-                return id;
-            }
-        }
     }
     fila.ticket.clone().unwrap_or_default()
-}
-
-fn linea_origen(fila: &Entrada) -> Option<String> {
-    fila.resto
-        .get("origen")?
-        .get("linea")?
-        .as_str()
-        .map(str::to_string)
 }
 
 fn constancia(valor: Value) -> String {
@@ -735,7 +711,9 @@ fn constancia(valor: Value) -> String {
         .unwrap_or_default()
 }
 
-/// Mark the receipt delivered after a green selection.
+/// Mark the receipt delivered after a green selection, then release the
+/// dev and supersede earlier attempts like an inline delivery does
+/// (`tras_entregado`): the `[encargo]` line notice is the PM's notice.
 ///
 /// Goes through the receipt writer, which merges into the live receipt: the
 /// launch identity (`project`, `branch`, `base`, `directory`, `session`...)
@@ -754,7 +732,9 @@ fn proyectar_entregado(fila: &Entrada, sha: &str) -> Result<(), String> {
         datos,
         ..Default::default()
     };
-    relay_request::recibo_escritor::actualizar(&root, &id, &cambio, "gate-cola").map(|_| ())
+    let entry = relay_request::recibo_escritor::actualizar(&root, &id, &cambio, "gate-cola")?;
+    crate::dev_worktree_entregar_pasos::tras_entregado(&root, &id, &entry);
+    Ok(())
 }
 
 /// Whether the project motor integrates the delivery (MOTOR-ENCENDER).
@@ -1393,6 +1373,53 @@ mod tests {
                 })
             })
             .unwrap_or(false)
+    }
+
+    /// An away row stands for no request: its close brings the shared
+    /// checkout to the new main and names it, and a local change the
+    /// fast-forward would overwrite stays where it was, reported, never an
+    /// error.
+    #[test]
+    fn an_away_row_closes_by_syncing_the_main_checkout() {
+        use relay_core::testkit::git;
+        let base = tempfile::tempdir().unwrap();
+        let (_bare, clon) = git::con_remoto(base.path(), "p").unwrap();
+        let semilla = base.path().join("p-semilla");
+        let nuevo = git::cometer(&semilla, "f.txt", "base\nsecond\n", "second").unwrap();
+        let empuja = relay_core::entorno::entorno_git()
+            .args([
+                "-C",
+                &semilla.to_string_lossy(),
+                "push",
+                "-q",
+                "origin",
+                "main",
+            ])
+            .output()
+            .unwrap();
+        assert!(empuja.status.success());
+        let fila: Entrada = serde_json::from_value(serde_json::json!({
+            "id": "merge-1", "tipo": "merge", "pr": 7,
+            "proyecto": clon.to_string_lossy(),
+            "origen": {"away": true, "pr": 7},
+        }))
+        .unwrap();
+        let sucia = git::commit(&clon, "HEAD").unwrap();
+        std::fs::write(clon.join("f.txt"), "local edit\n").unwrap();
+        let detalle = cerrar_merge(&fila, base.path(), 7, "abc").unwrap();
+        assert!(
+            detalle.contains("(away #7)") && detalle.contains("sin sincronizar"),
+            "{detalle}"
+        );
+        assert_eq!(
+            git::commit(&clon, "HEAD").unwrap(),
+            sucia,
+            "a dirty checkout is not moved"
+        );
+        std::fs::write(clon.join("f.txt"), "base\n").unwrap();
+        let detalle = cerrar_merge(&fila, base.path(), 7, "abc").unwrap();
+        assert!(detalle.contains("checkout principal avanzó"), "{detalle}");
+        assert_eq!(git::commit(&clon, "HEAD").unwrap(), nuevo);
     }
 
     #[test]

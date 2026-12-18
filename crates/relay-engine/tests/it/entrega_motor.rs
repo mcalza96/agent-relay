@@ -1,6 +1,5 @@
-//! DELIVER-NATIVE-UNBLOCK, engine side: the `Reglas` re-check of a `queued`
-//! delivery (C3, second half) and the delivery of a `blocked` request once
-//! its authorization is granted (C4). All decisions run through doubles;
+//! DELIVER-NATIVE-UNBLOCK, engine side: the delivery of a `blocked` request
+//! once its authorization is granted (C4). All decisions run through doubles;
 //! no session is ever launched.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -9,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use relay_engine::avanzar::{pasar, Contexto, Efectos, Falla, Proyecto, Regla};
-use relay_engine::reglas::{EntregaAutorizada, Mundo, Reglas, RevisionReglas};
+use relay_engine::reglas::{EntregaAutorizada, Mundo};
 use serde_json::{json, Value};
 
 const AHORA: f64 = 1_000_000.0;
@@ -54,8 +53,6 @@ impl Efectos for Efe {
 struct Falso {
     llamadas: Vec<String>,
     sesion_consultada: Cell<bool>,
-    revision: Option<Result<RevisionReglas, String>>,
-    encoladas: Vec<String>,
     concedida: Option<Option<String>>,
 }
 
@@ -73,9 +70,6 @@ impl Mundo for Falso {
     }
     fn tope_gate_s(&self, _p: &str) -> f64 {
         900.0
-    }
-    fn linea(&self, _nombre: &str) -> Option<Value> {
-        None
     }
     fn existe(&self, _d: &str) -> bool {
         true
@@ -111,30 +105,6 @@ impl Mundo for Falso {
     fn cerrar_pr(&mut self, _p: &str, _pr: u64, _c: &str) -> Result<(), String> {
         Ok(())
     }
-    fn reglas_entrega(
-        &mut self,
-        _p: &str,
-        _b: &str,
-        head: &str,
-        _d: &str,
-    ) -> Result<RevisionReglas, String> {
-        self.llamadas.push(format!("reglas_entrega {head}"));
-        self.revision.clone().expect("revision sin programar")
-    }
-    fn encolar_gate(
-        &mut self,
-        _inbox: &Path,
-        _entry: &Value,
-        datos: &Value,
-    ) -> Result<String, String> {
-        let head = datos
-            .get("commit")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        self.encoladas.push(head);
-        Ok("fila-1".into())
-    }
     fn autorizacion_concedida(
         &mut self,
         _inbox: &Path,
@@ -167,9 +137,8 @@ fn correr(mundo: Falso, id: &str, datos: Value, ahora: f64) -> (Falso, Efe) {
             po: "claude",
             efectos: &mut efe,
         };
-        let mut reglas = Reglas { mundo: &celda };
         let mut autorizada = EntregaAutorizada { mundo: &celda };
-        let mut lista: [&mut dyn Regla; 2] = [&mut reglas, &mut autorizada];
+        let mut lista: [&mut dyn Regla; 1] = [&mut autorizada];
         pasar(
             &mut ctx,
             &recibos,
@@ -190,51 +159,6 @@ fn recibo(id: &str, extra: Value) -> Value {
         d[k] = v.clone();
     }
     d
-}
-
-// ---------------------------------------------------------------- C3: re-check
-
-#[test]
-fn queued_rules_pass_enqueues_the_gate() {
-    // DELIVER-NATIVE-UNBLOCK C3: re-run passes → delivered path (gate
-    // enqueued, receipt `en_gate`), never skipped.
-    let m = Falso {
-        revision: Some(Ok(RevisionReglas::Pasa)),
-        ..Falso::default()
-    };
-    let (m, e) = correr(
-        m,
-        "r1",
-        recibo("r1", json!({"status": "queued", "commit": "c1"})),
-        AHORA,
-    );
-    assert_eq!(m.encoladas, vec!["c1".to_string()]);
-    assert_eq!(e.recibos["r1"]["status"], "en_gate");
-    assert_eq!(e.recibos["r1"]["commit"], "c1");
-    assert!(
-        e.avisos.is_empty(),
-        "el dev ya se fue con queued: sin aviso"
-    );
-}
-
-#[test]
-fn queued_rules_timeout_stays_queued_without_a_gate() {
-    // DELIVER-NATIVE-UNBLOCK C3: a timeout is not a red — the receipt stays
-    // `queued` under a quiet transient wait and the next tick re-runs.
-    let m = Falso {
-        revision: Some(Ok(RevisionReglas::Expiro)),
-        ..Falso::default()
-    };
-    let (m, e) = correr(
-        m,
-        "r1",
-        recibo("r1", json!({"status": "queued", "commit": "c1"})),
-        AHORA,
-    );
-    assert!(m.encoladas.is_empty());
-    assert_eq!(e.recibos["r1"]["status"], "queued");
-    assert_eq!(e.recibos["r1"]["espera"]["tipo"], "transitorio");
-    assert!(e.avisos.is_empty());
 }
 
 // ------------------------------------------------- C4: delivery on grant
@@ -306,7 +230,7 @@ fn blocked_without_grant_waits_quietly() {
 
 #[test]
 fn only_the_delivery_own_blocked_receipt_qualifies() {
-    use relay_engine::reacciones::{entrega_bloqueada, revision_reglas};
+    use relay_engine::reacciones::entrega_bloqueada;
     assert!(entrega_bloqueada(
         &json!({"status": "blocked", "commit": "h", "espera_autorizacion": "candados-ok"})
     ));
@@ -319,6 +243,4 @@ fn only_the_delivery_own_blocked_receipt_qualifies() {
     ] {
         assert!(!entrega_bloqueada(&d), "{d}");
     }
-    assert!(revision_reglas(&json!({"status": "queued", "commit": "h"})));
-    assert!(!revision_reglas(&json!({"status": "queued"})));
 }

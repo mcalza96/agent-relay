@@ -443,6 +443,7 @@ fn reporte_tick_carries_effect_counters_and_timing() {
         legacy: None,
         reconciliar: Some(&mut reconciliar),
         motor: Some(&mut reglas),
+        tmp_roots: &[],
     });
     assert_eq!(reporte.efectos_ok, 4);
     assert_eq!(reporte.efectos_fallidos, 1);

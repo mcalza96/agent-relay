@@ -220,3 +220,71 @@ fn threshold_comes_from_the_machine_config_with_a_default_of_six() {
     .unwrap();
     assert_eq!(tmp_orphan_h(Some(casa.path())), 6.0, "zero sweeps nothing");
 }
+
+struct Mudo;
+
+impl relay_engine::daemon::Avisar for Mudo {
+    fn avisar(
+        &mut self,
+        _raiz: &std::path::Path,
+        _po: &str,
+        _ticket: &str,
+        _evento: Option<&str>,
+        _texto: &str,
+        _cuando: &str,
+    ) {
+    }
+}
+
+/// The motor tick sweeps only the temp roots it is handed, and at most
+/// once every `TMP_BARRIDO_S`: a second tick inside the window leaves a
+/// fresh orphan alone, a tick past it removes it.
+#[test]
+fn el_paso_barre_sus_raices_una_vez_por_ventana() {
+    use relay_engine::daemon::{tick, Tick, TMP_BARRIDO_S};
+    let casa = tempfile::tempdir().unwrap();
+    let raiz = tempfile::tempdir().unwrap();
+    let huerfano = |nombre: &str| {
+        let d = raiz.path().join(nombre);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("CACHEDIR.TAG"),
+            "Signature: 8a477f597d28d172789f06886806bc55",
+        )
+        .unwrap();
+        d
+    };
+    let roots = vec![raiz.path().to_path_buf()];
+    // Far in the future: any real mtime reads as older than the threshold.
+    let lejos = 4_000_000_000.0;
+    let pasar = |ahora: f64| {
+        let fuente: Vec<(f64, f64)> = Vec::new();
+        let mut avisos = Mudo;
+        let _ = tick(Tick {
+            casa: casa.path(),
+            ahora,
+            sin_latido_min: relay_engine::daemon::SIN_LATIDO_MIN,
+            drenar: false,
+            fuente: &fuente,
+            avisos: &mut avisos,
+            relay_procesos: 0,
+            relay_umbral: relay_engine::daemon::RELAY_PROCESOS_ALARMA,
+            sleep_hold: None,
+            legacy: None,
+            reconciliar: None,
+            motor: None,
+            tmp_roots: &roots,
+        });
+    };
+    let primero = huerfano("target-primero");
+    pasar(lejos);
+    assert!(!primero.exists(), "el primer paso barre la raíz");
+    let segundo = huerfano("target-segundo");
+    pasar(lejos + 1.0);
+    assert!(
+        segundo.exists(),
+        "dentro de la ventana no se vuelve a barrer"
+    );
+    pasar(lejos + TMP_BARRIDO_S + 1.0);
+    assert!(!segundo.exists(), "pasada la ventana se barre de nuevo");
+}

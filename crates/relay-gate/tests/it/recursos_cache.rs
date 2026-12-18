@@ -8,24 +8,10 @@ use relay_gate::delivery::{deliver, full, FullRequest, Outcome, Request};
 use relay_git::arbol::GitCli;
 use serde_json::Value;
 use std::path::Path;
-use std::process::Command;
 
 const PASS: &str = r#"<testsuite tests="2" failures="0" errors="0"><testcase classname="m" name="a"/><testcase classname="m" name="b"/></testsuite>"#;
 
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 /// Temp repo with `config` as `.agent-relay/proyecto.toml` and a passing JUnit fixture.
 fn repo(config: &str) -> (tempfile::TempDir, tempfile::TempDir, String) {
@@ -62,6 +48,15 @@ fn book(gestion: &Path) -> Vec<Value> {
     relay_log::gate::rows_for(gestion)
 }
 
+/// A program every platform has on PATH, for `requires` to find.
+fn programa_del_sistema() -> &'static str {
+    if cfg!(windows) {
+        "cmd"
+    } else {
+        "sh"
+    }
+}
+
 fn cache_config(dir: &Path, requires: &str) -> String {
     format!(
         "gate_entrega = [\"mkdir -p r && cp fx/pass.xml r/a.xml && \
@@ -80,7 +75,7 @@ fn cache_config(dir: &Path, requires: &str) -> String {
 fn delivery_runs_phases_with_the_declared_cache_env_and_creates_dir() {
     let cache = tempfile::tempdir().unwrap();
     let dir = cache.path().join("build-cache");
-    let (p, g, head) = repo(&cache_config(&dir, "sh"));
+    let (p, g, head) = repo(&cache_config(&dir, programa_del_sistema()));
     let report = deliver_report(p.path(), g.path(), &head);
     assert_eq!(report.outcome, Outcome::Ok);
     let esperado = dir.display().to_string();
@@ -165,9 +160,10 @@ fn full_runs_phases_with_the_declared_cache_env() {
          junit = [\"r/a.xml\"]\n\
          [resources.cache]\n\
          dir = '{}'\n\
-         requires = \"sh\"\n\
+         requires = \"{}\"\n\
          env = {{ RUSTC_WRAPPER = \"sccache\", SCCACHE_DIR = \"{{dir}}\" }}\n",
-        dir.display()
+        dir.display(),
+        programa_del_sistema()
     );
     std::fs::write(p.join(".agent-relay/proyecto.toml"), config).unwrap();
     relay_gate::arbol_generado::escribir_vigente(&p).unwrap();

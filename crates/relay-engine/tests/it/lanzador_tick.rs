@@ -107,7 +107,6 @@ fn fila(ticket: &str, motivo: Option<&str>) -> Fila {
         ticket: ticket.into(),
         pm: Some("PM-rust".into()),
         motivo: motivo.map(str::to_string),
-        linea: None,
         avisar: None,
         cumplidas: Vec::new(),
         alertas: Vec::new(),

@@ -1,8 +1,8 @@
 //! The checks of `relay inbox lanzar` before the queue lock (ports the
 //! validation half of `launch_queue.lanzar`): names, prompt, harness, the
-//! mailbox of the project, the ticket's line and the freeze.
+//! mailbox of the project and the freeze.
 
-use super::encolar::{real, s, Pedido};
+use super::encolar::{real, Pedido};
 use std::path::{Path, PathBuf};
 
 fn nombre_ok(t: &str, primero: bool) -> bool {
@@ -97,36 +97,23 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
     Ok((prompt, project))
 }
 
-pub(crate) fn linea_de(q: &Pedido, root: &Path, project: &Path) -> Result<Option<String>, String> {
-    let gestion = root.parent().unwrap_or(root);
-    let linea = q
-        .linea
-        .map(str::to_string)
-        .or_else(|| crate::proyeccion::linea_de(gestion, q.ticket));
-    let Some(linea) = linea else {
-        let exigir = crate::vida_lecturas::sesion_pm_exigida(root, q.pm)?;
-        if exigir {
-            let (r, pj) = (root.to_string_lossy(), project.to_string_lossy());
-            let alta = format!(
-                "{} {}",
-                super::real::relay_para(project),
-                super::real::cita(&["wake", "--pm", &r, q.pm, "--repo", &pj])
-            );
-            return Err(format!(
-                "{} no tiene sesión registrada en {}. Créala tú, no se le pide al dueño: {alta}",
-                q.pm,
-                root.join(".pm-sessions.json").display()
-            ));
-        }
-        return Ok(None);
-    };
-    let ln = relay_request::lineas::leer(root, &linea)?;
-    let (pm, lp) = (s(&ln, "pm").unwrap_or(""), s(&ln, "project").unwrap_or(""));
-    if pm != q.pm || real(Path::new(lp)) != project {
-        return Err(format!("la línea {linea} es de {pm} en {lp}"));
+/// The PM a request names must have a registered session when the project
+/// asks for one: the launcher wakes it when the dev finishes.
+pub(crate) fn exigir_sesion_pm(q: &Pedido, root: &Path, project: &Path) -> Result<(), String> {
+    if !crate::vida_lecturas::sesion_pm_exigida(root, q.pm)? {
+        return Ok(());
     }
-    relay_request::lineas_limpia::exigir_limpia(root, &linea)?;
-    Ok(Some(linea))
+    let (r, pj) = (root.to_string_lossy(), project.to_string_lossy());
+    let alta = format!(
+        "{} {}",
+        super::real::relay_para(project),
+        super::real::cita(&["wake", "--pm", &r, q.pm, "--repo", &pj])
+    );
+    Err(format!(
+        "{} no tiene sesión registrada en {}. Créala tú, no se le pide al dueño: {alta}",
+        q.pm,
+        root.join(".pm-sessions.json").display()
+    ))
 }
 
 pub(crate) fn congelado(_project: &Path, _ticket: &str) -> Result<(), String> {

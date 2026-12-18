@@ -99,20 +99,6 @@ const TOP_IDS: usize = 8;
 /// Filas de gate recordadas por pedido (la ultima manda).
 const TOP_GATE: usize = 200;
 
-/// Abre la base en modo estrictamente de solo lectura: sin archivo
-/// responde `None` (los lectores nunca crean la base) y con archivo usa
-/// `SQLITE_OPEN_READ_ONLY` mas `query_only`, asi la UI nunca escribe.
-fn abrir_solo_lectura(ruta: &Path) -> Option<rusqlite::Connection> {
-    if !ruta.is_file() {
-        return None;
-    }
-    let base =
-        rusqlite::Connection::open_with_flags(ruta, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .ok()?;
-    base.execute_batch("PRAGMA query_only=ON;").ok()?;
-    Some(base)
-}
-
 /// Raiz de inbox de la gestion y ruta de su base.
 fn rutas(gestion: &Path) -> (PathBuf, PathBuf) {
     let inbox = relay_core::inbox::resolve_inbox(gestion);
@@ -124,7 +110,7 @@ fn rutas(gestion: &Path) -> (PathBuf, PathBuf) {
 /// cuando esta marca cambia, asi sin eventos no hay relectura.
 pub fn marca_de(gestion: &Path) -> Option<i64> {
     let (_, db) = rutas(gestion);
-    let base = abrir_solo_lectura(&db)?;
+    let base = relay_log::abrir_lectura(&db).ok()?;
     relay_log::consultas::marca_novedad(&base).ok()
 }
 
@@ -184,7 +170,7 @@ fn texto_de(valor: &serde_json::Value) -> String {
 /// Foto de solo lectura de la gestion bajo `gestion`.
 pub fn foto(gestion: &Path, nombre: &str) -> Foto {
     let (inbox, db) = rutas(gestion);
-    let base = abrir_solo_lectura(&db);
+    let base = relay_log::abrir_lectura(&db).ok();
     let referencia = base.as_ref();
     let entregas = relay_log::proyectar_recibo::show_deliveries(referencia, &inbox);
 

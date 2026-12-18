@@ -137,19 +137,3 @@ fn a_registered_pr_in_conflict_is_still_moved_by_hand() {
     assert_eq!(r["commit"], json!(m.tip));
     assert_eq!(r["reubicando"]["desde"], json!(m.tip));
 }
-
-/// A request in a line is integrated, not moved.
-#[test]
-fn a_request_in_a_line_is_refused() {
-    let mut m = Mundo::nuevo();
-    descartar_mundo::con_linea(&mut m, &[]);
-    entregar_con_pr(&m, None);
-    let mut r = m.recibo();
-    r["linea"] = json!("x");
-    std::fs::write(m.ruta(), r.to_string()).unwrap();
-    let (code, _, err) = reubicar(&m, &[]);
-    assert!(
-        code == 2 && err.contains("no se reubica por pedido"),
-        "{err}"
-    );
-}

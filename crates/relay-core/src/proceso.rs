@@ -53,7 +53,6 @@ mod windows {
     use std::collections::{HashMap, HashSet};
 
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, STILL_ACTIVE};
-    use windows_sys::Win32::System::Console::{GenerateConsoleCtrlEvent, CTRL_BREAK_EVENT};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
@@ -212,21 +211,6 @@ mod windows {
             }
         }
     }
-    /// Soft end of one process: a console break to its group. Only reaches
-    /// processes the launcher detached itself (see [`super::detach`], which
-    /// makes the group id equal the child pid); anything else ignores it
-    /// and the hard kill below still applies. Never fails.
-    pub(super) fn ctrl_break(pid: i32) {
-        if pid <= 0 {
-            return;
-        }
-        if let Ok(grupo) = u32::try_from(pid) {
-            unsafe {
-                GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, grupo);
-            }
-        }
-    }
-
     /// Hard end of one process. Never fails, never blocks.
     pub(super) fn terminar(pid: i32) {
         let _ = terminar_seguro(pid);
@@ -296,14 +280,16 @@ fn senal(pid: i32, sig: Signal) {
     }
 }
 
-/// Soft end of one process: SIGTERM on unix, a console break to its group
-/// on Windows (best-effort there: only detached children hear it, the hard
-/// kill in [`terminar_arbol`] still applies). Never fails.
+/// Soft end of one process: SIGTERM on unix; on Windows the hard end, as
+/// Windows has no per-process soft signal. A console break
+/// (`GenerateConsoleCtrlEvent`) to a pid that is not a group leader reaches
+/// every process on the console: it broke the CI runner's own shell and
+/// would hit the user's terminal. Never fails.
 pub fn senal_suave(pid: i32) {
     #[cfg(unix)]
     senal(pid, Signal::SIGTERM);
     #[cfg(windows)]
-    windows::ctrl_break(pid);
+    windows::terminar(pid);
 }
 
 /// Detaches `cmd` so the launcher's own group kill never reaches the child:
@@ -749,11 +735,10 @@ fn suave(pid: i32) {
     senal(pid, Signal::SIGTERM);
 }
 
-/// Soft signal of [`terminar_arbol`] on Windows.
+/// Soft signal of [`terminar_arbol`] on Windows: none (see [`senal_suave`]);
+/// the hard kill that follows ends the tree.
 #[cfg(windows)]
-fn suave(pid: i32) {
-    windows::ctrl_break(pid);
-}
+fn suave(_pid: i32) {}
 
 /// Hard kill of [`terminar_arbol`]: SIGKILL on unix, `TerminateProcess` on Windows.
 #[cfg(unix)]
@@ -907,8 +892,10 @@ pub struct ProcesoInfo {
     /// Environment entries (`KEY=value`); empty when the platform or the
     /// owning user does not expose them.
     pub environ: Vec<String>,
-    /// CPU usage percent since the previous snapshot of this process;
-    /// 0 on the first snapshot or when the interval is too short to tell.
+    /// CPU usage percent since the previous snapshot of this process.
+    /// The first [`listar`] in a process refreshes twice around
+    /// `sysinfo::MINIMUM_CPU_UPDATE_INTERVAL`, so the first row already
+    /// carries a real number; 0 when the platform cannot tell.
     pub cpu_percent: f32,
     /// Resident memory, in bytes.
     pub rss_bytes: u64,
@@ -934,8 +921,7 @@ impl ProcesoInfo {
 
 /// Process-wide `sysinfo` handle behind [`listar`]: kept between calls so
 /// CPU percentages are computed against the previous snapshot (the panel
-/// reads it on a slow cadence and gets real numbers; a first call in a
-/// process reads 0).
+/// reads it on a slow cadence and gets real numbers).
 static SISTEMA: std::sync::Mutex<Option<sysinfo::System>> = std::sync::Mutex::new(None);
 
 /// Every process on the machine, one `sysinfo` snapshot (`listar`): pid,
@@ -974,9 +960,17 @@ pub fn listar() -> Option<Vec<ProcesoInfo>> {
             ),
         )
     });
-    if !recien_creado {
+    if recien_creado {
+        // cpu_usage is the delta between two snapshots. The construction
+        // above took the first one, which only seeds each process baseline:
+        // the next refresh still reads 0. Refresh now, wait the minimum
+        // interval and refresh again, so the first call in a process
+        // reports real CPU. Later calls have their baseline and refresh
+        // right away.
         fresco(sistema);
+        std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
     }
+    fresco(sistema);
     let propio = std::process::id();
     let procesos = sistema.processes();
     if procesos.is_empty() || !procesos.values().any(|p| p.pid().as_u32() == propio) {
@@ -1202,6 +1196,45 @@ pub fn reap_child(pid: i32) {
     #[cfg(not(unix))]
     {
         let _ = pid;
+    }
+}
+
+/// Takes over every child this process already has when it starts: reaps
+/// the finished ones and waits, each on its own thread, for the live ones;
+/// returns how many it took. After an `exec` ([`reemplazar`]) the children
+/// spawned by the old image are still ours but the threads [`soltar`] left
+/// waiting for them are gone, so each would stay a zombie when it exits.
+/// Call it once at start, before spawning anything: a child someone else
+/// waits for must not be taken. A no-op off unix, where a finished child
+/// leaves no zombie.
+pub fn adopt_children() -> usize {
+    #[cfg(unix)]
+    {
+        use nix::sys::wait::{waitpid, WaitPidFlag, WaitStatus};
+        let mut cosechados = 0;
+        while let Ok(estado) = waitpid(None, Some(WaitPidFlag::WNOHANG)) {
+            if estado == WaitStatus::StillAlive {
+                break;
+            }
+            cosechados += 1;
+        }
+        let propio = std::process::id();
+        let hijos: Vec<u32> = listar()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| p.ppid == propio && p.pid != propio)
+            .map(|p| p.pid)
+            .collect();
+        for &pid in &hijos {
+            std::thread::spawn(move || {
+                let _ = waitpid(nix::unistd::Pid::from_raw(pid as i32), None);
+            });
+        }
+        cosechados + hijos.len()
+    }
+    #[cfg(not(unix))]
+    {
+        0
     }
 }
 

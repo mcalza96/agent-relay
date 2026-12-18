@@ -72,9 +72,6 @@ fn prepare_creates_the_locked_worktree_once_and_refuses_another_requests_folder(
         fn lanzable(&self, _: &Path, _: &serde_json::Value) -> Result<(), String> {
             Ok(())
         }
-        fn linea_al_dia(&self, _: &serde_json::Value, _: &Path, _: &str) -> Result<String, String> {
-            Err("sin línea".into())
-        }
         fn validar_base(&self, _: &Path, _: &str, _: &str) -> Result<(), String> {
             Ok(())
         }

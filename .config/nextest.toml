@@ -27,7 +27,7 @@ command = "cargo run --quiet -p relay-core --bin relay-test-setup"
 # `.espera-gate-*` markers into the real `~/.agent-relay/slots`. The slot dir
 # now follows AGENT_RELAY_DIR, so the same scratch dir isolates it.
 [[profile.default.scripts]]
-filter = "package(relay-cli) | package(relay-gate)"
+filter = "package(relay-cli) | package(relay-gate) | package(relay-dist)"
 setup = "aislar-maquina"
 
 [profile.default]

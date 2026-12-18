@@ -25,7 +25,6 @@ pub struct Previo<'a> {
     pub head: Option<&'a str>,
     pub candados_ok: Option<&'a str>,
     pub merge_auto: bool,
-    pub linea: Option<&'a str>,
     pub git: &'a dyn Git,
     pub forja: &'a dyn GitHub,
 }
@@ -284,13 +283,10 @@ pub fn prechequear(p: &Previo) -> Option<Freno> {
         return Some(Freno::Firma(primera_linea(&m, "política sin cumplir")));
     }
     if !p.merge_auto && ui && falta_preview(p.root, p.pr) {
-        return Some(Freno::Otro(p.linea.map_or_else(
-            || {
-                "registra el preview (relay dev_worktree registrar-preview) o --sin-preview antes del merge"
-                    .to_string()
-            },
-            |l| format!("registra el preview de la línea (registrar-preview --linea {l}) antes del merge"),
-        )));
+        return Some(Freno::Otro(
+            "registra el preview (relay dev_worktree registrar-preview) o --sin-preview antes del merge"
+                .to_string(),
+        ));
     }
     let main = p.git.correr(p.project, &["rev-parse", MAIN]).ok()?;
     let main = main.trim();

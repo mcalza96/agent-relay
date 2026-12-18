@@ -138,8 +138,7 @@ relay dev_worktree entregar <buzón> --pedido <id> --commit <SHA>
 
 Esto registra `.lanzar/<id>.delivery`; un reporte sin commit no acredita una entrega de código.
 `entregar` rechaza una rama con copias de archivos de gestión y, si el ticket existe en
-`<gestión>/*/tickets/<ID>.md`, un reporte `reports/<ID>.md` que falte o no cite el SHA. Si main (o la
-línea) cambió los mismos archivos desde la base, avisa por stderr para que el PM reubique.
+`<gestión>/*/tickets/<ID>.md`, un reporte `reports/<ID>.md` que falte o no cite el SHA. Si main cambió los mismos archivos desde la base, avisa por stderr para que el PM reubique.
 ### Dev: commit y entrega
 
 El dev entrega el SHA y reporte en su worktree; no hace push, abre PR ni integra a main.
@@ -151,11 +150,7 @@ con partes las declaran en `## Partes`; una enmienda que parte el trabajo declar
 REGISTRO-EXIGE-PARTES: si el título declara una parte (empieza con el ID seguido de `(…)`, o trae `(parte k/n)`) y el ticket no tiene `## Partes` con n ≥ 2, `registrar-pr` rechaza antes del gate: `registrar-pr no registra el PR #N: el título declara una parte («<calificativo>») y el ticket <T> no tiene ## Partes; agrega ## Partes al ticket con una viñeta por parte (references/file-mode.md) o quita el calificativo del título; no se corre el gate`.
 La parte siguiente se vuelve lanzable cuando la anterior está en main y sus dependencias están cerradas.
 
-### PM: verificación, push de rama y PR (pedidos sin línea)
-
-Los pedidos con línea no pasan por aquí: se integran a la línea con `integrar`, la línea se
-registra con `registrar-pr --linea` (atrasada con fusión limpia se registra tal cual) (ver «Línea»).
-`registrar-pr --pedido` rechaza un pedido con línea y muestra el comando `--linea` exacto.
+### PM: verificación, push de rama y PR
 
 El PM comprueba el recibo, el diff y los candados del SHA entregado; no corre la suite a mano
 para verificar el PR: `registrar-pr` corre la selección de la entrega sobre el head exacto y en rojo
@@ -163,7 +158,7 @@ no registra; `mergear` corre la completa una vez sobre el head revisado (reuso p
 no mergea. Si hay errores que requieren cambiar código, devuelve el trabajo a una nueva sesión de dev;
 no implementa lo que después revisará.
 
-Si la fusión de la entrega (sin línea) con origin/main tiene conflicto de texto, el PM la reubica **en el worktree
+Si la fusión de la entrega con origin/main tiene conflicto de texto, el PM la reubica **en el worktree
 del pedido**, nunca en una rama o worktree paralelo (`/tmp/wt-*-pr`, cherry-pick a mano): la cabeza
 transplantada se rechaza y la entrega queda viva hasta reubicar en su worktree.
 
@@ -176,17 +171,16 @@ relay dev_worktree reubicar <gestion/inbox> --pedido <ID> --abortar
 ```
 
 Exige la sesión del dev idle y el worktree limpio en el commit entregado. Fusiona origin/main en
-la rama del pedido (commit "Sincroniza …", como `linea sincronizar`), y el recibo pasa a apuntar
+la rama del pedido (commit "Sincroniza …"), y el recibo pasa a apuntar
 al commit reubicado y guarda `reubicada: [{desde, sobre}]` como historia. Resolver un conflicto de
-integración es la única edición que el PM hace en una entrega. `reubicar` solo admite pedidos sin
-línea: un pedido de línea se rechaza y deriva a `integrar` + `linea sincronizar`.
+integración es la única edición que el PM hace en una entrega.
 Un cherry-pick con conflicto resuelto en otra rama cambia el patch: `registrar-pr` y `cerrar` no pueden reconocerlo y la entrega queda viva para siempre
 (22 de 49 entregas del 6 al 9 de noviembre de 2026).
 
 Antes del push, si el proyecto despliega en un hosting con cupo diario, el PM consulta
 `relay despliegue cupo <repo>` (tope en `AGENT_RELAY_TOPE_DESPLIEGUES`).
-Con `cerca: true` (80 % o más) junta las entregas en la línea en vez de un push y un PR por
-pedido; `registrar-pr` repite la medición en el recibo y la avisa por stderr. El proyecto debe
+Con `cerca: true` (80 % o más) espera antes de empujar más ramas;
+`registrar-pr` repite la medición en el recibo y la avisa por stderr. El proyecto debe
 además no construir previews alojados de las ramas de agente: la revisión es en localhost y
 cada push intermedio gasta cupo (ver README, «Requisitos del proyecto»).
 
@@ -199,8 +193,6 @@ registra ticket, pedido, SHA revisado y reporte. Antes de avisar al PO, el PM re
 ```sh
 relay dev_worktree registrar-pr <gestion/inbox> --pedido <ID> --pr <N> --sha <HEAD-revisado>
 ```
-
-(Con línea no se usa `--pedido`: el PR se registra con `registrar-pr --linea`, ver «Línea».)
 
 El helper verifica origin, repositorio GitHub, PR contra main, rama y head reales; conserva el
 commit entregado separado del head revisado. `registrar-pr` le manda al PO el aviso «PR listo» con PR,
@@ -227,50 +219,8 @@ El plugin pasa `--repo` explícito al lanzador para los pedidos anteriores; un f
 previo al CLI deja `.json.blocked`, libera cupo y avisa: se corrige y se encola un pedido nuevo.
 Los inicios inciertos después de intentar el CLI conservan su reserva y no se relanzan.
 
-## Línea: una rama y un localhost por PM (solo si el ticket la declara)
+## Un localhost por worktree
 
-La línea es la excepción, no el default (dueño, 2026-11-27, MOTOR-PR-POR-PEDIDO). Declara
-`**Línea:** <nombre>` en la cabecera del ticket solo cuando varios cambios deben verse juntos en
-un solo localhost. Ese pedido parte de `pm/<nombre>`: el PM integra a sus devs (`integrar`), abre
-UN solo PR por línea (`linea sincronizar` solo si la fusión con main tiene conflicto); una línea
-puede cerrarse con 1 pedido. `registrar-pr --pedido` rechaza un pedido que tiene línea y muestra
-el comando `registrar-pr --linea` exacto; `reubicar` también lo rechaza y deriva a `integrar` +
-`linea sincronizar`.
-
-Sin declaración, cada pedido sigue su propio camino: entregar → push de la rama →
-`registrar-pr --pedido` → preview → `mergear --pedido` → `cerrar --pedido`. No se integra, no se
-congela y no se cierra línea; `reubicar` solo entra si main avanzó con conflicto (con fusión limpia
-`mergear` integra la PR atrasada).
-
-Cada PM con línea declarada trabaja en `pm/<línea>`: `lanzar` usa la línea que el ticket declara o
-la que el PM pasa con `--linea`; sin declaración no se abre ni se reutiliza ninguna línea. Si el PM
-tiene varias abiertas, `--linea` elige.
-El PM muestra lo integrado en un solo localhost, el `next dev` del worktree de la línea, que recarga
-solo con cada `integrar`; no levanta uno por entrega. Por qué (dueño, 2026-11-12): un PM tenía 8
-localhost encendidos y 73 de 92 entregas de 3 días salieron sueltas, cada una con su preview.
-Antes (2026-11-10): Por qué (2026-11-10): repost fueron 5 PR de PM-nucleo en un día; `MuroFeed.tsx` y
-`TarjetaTransaccion.tsx` aparecen en 4 de ellos, y cada PR costó una revisión del dueño y un deploy.
-
-```bash
-relay dev_worktree linea abrir inbox/ --linea repost --pm PM-x --repo <aplicación>   # rama pm/repost desde main
-relay inbox lanzar inbox/ --pm PM-x --ticket SIM-n --prompt <ruta> --repo <aplicación> --linea repost
-relay dev_worktree integrar inbox/ --pedido <id>          # tras verificar la entrega: merge --no-ff a pm/repost
-relay dev_worktree linea sincronizar inbox/ --linea repost # trae origin/main con merge, nunca rebase
-relay dev_worktree registrar-pr inbox/ --linea repost --pr <n> --sha <head de pm/repost>
-relay dev_worktree registrar-preview inbox/ --linea repost --sin-preview
-relay dev_worktree cerrar inbox/ --linea repost --integrado <SHA-main> --sincronizar
-```
-
-- El dev parte del head de `pm/<línea>`, no de main, y trabaja igual que siempre en su worktree.
-- `integrar` hace el merge en el worktree de la línea (`.scrum-worktrees/<app>/linea-<nombre>`),
-  nunca en el checkout principal. Si hay conflicto, el PM lo resuelve ahí, hace `git add` y
-  `git commit`, y repite `integrar`.
-- **Tope: 5 pedidos; mínimo 1.** El PR de la línea se abre al cerrarla o al llegar a 5, lo que ocurra primero;
-  `integrar` rechaza el sexto hasta que la línea se cierre (dueño, 2026-11-10).
-- No sincronices por rutina: `registrar-pr` y `mergear` aceptan la línea atrasada con fusión limpia; `linea sincronizar` solo ante conflicto. El PR se mergea con **merge commit**: con squash o
-  rebase los SHA de los devs dejan de estar en main y `cerrar --linea` se niega a cerrar.
-- `cerrar --linea` cierra cada pedido integrado con el gate de siempre y retira el worktree y la
-  rama de la línea (vale con 1 pedido integrado). Una entrega no integrada queda abierta y se informa en `sin_integrar`.
 - Un worktree tiene un solo localhost: el guard bloquea un segundo `next dev`/`npm run dev` donde ya
   escucha uno (regla `servidor-duplicado`) y dice el puerto que ya está arriba.
 

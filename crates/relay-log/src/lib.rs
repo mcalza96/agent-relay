@@ -24,7 +24,6 @@ pub mod gate;
 pub mod importar;
 pub mod importar_chain;
 mod importar_derivar;
-pub mod lineas;
 pub mod mandato;
 pub mod notice;
 pub mod objeto;
@@ -40,13 +39,12 @@ pub use consultas::{
     cause_counts_by_day, delivery_rows, firmada_cubre, firmas, firmas_de_pr, firmas_todas,
     gate_rows, gate_rows_modo, gate_rows_resumen, gate_rows_resumen_tras, gate_rows_since,
     head_vigente, ids_eventos, ids_recibos, lanzamientos, lanzamientos_todos, launches_at,
-    linea_pedido, lineas, lineas_todas, mergeada_registrada, next_event_id, pedidos_de_pr,
-    pendientes_de, por_linea, queue_rows, recibos_de_linea, resumen_pr, resumen_ticket,
-    rojos_merge, row_suffix, row_ts, sesiones, sesiones_todas, tickets_desde, ultimo_evento,
-    ultimo_gate_terminado, ultimo_id_evento, vivos, QueueRow, ReciboLinea,
+    linea_pedido, mergeada_registrada, next_event_id, pedidos_de_pr, pendientes_de, queue_rows,
+    resumen_pr, resumen_ticket, rojos_merge, row_suffix, row_ts, sesiones, sesiones_todas,
+    tickets_desde, ultimo_evento, ultimo_gate_terminado, ultimo_id_evento, vivos, QueueRow,
 };
 pub use decision::{latest_ticket_decisions, record_ticket_decision, TicketDecision};
-pub use esquema::{conectar, connect_if_present, ruta_db};
+pub use esquema::{abrir_lectura, conectar, connect_if_present, ruta_db};
 pub use importar::{importar, importar_recibo, importar_seco, Informe, SinMapear};
 pub use proyeccion::{guardar, leer, sembrar};
 pub use proyectar_recibo::{

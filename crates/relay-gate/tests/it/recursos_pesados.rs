@@ -72,9 +72,13 @@ fn gate_phases_run_with_the_heavy_shim_path() {
     );
     let report = deliver_report(p.path(), g.path(), &head);
     assert_eq!(report.outcome, Outcome::Ok);
+    // The shims live under the machine dir, which the test setup points at
+    // a scratch dir: never the real `~/.agent-relay`.
+    let maquina = relay_core::entorno::agent_relay_dir().expect("machine dir");
+    let shims = maquina.join("shims").to_string_lossy().into_owned();
     assert!(
-        report.output.contains(".agent-relay/shims"),
-        "phases must inherit the slot PATH: {}",
+        report.output.contains(&shims),
+        "phases must inherit the slot PATH under {shims}: {}",
         report.output
     );
 }

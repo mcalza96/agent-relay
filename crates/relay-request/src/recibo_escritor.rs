@@ -9,7 +9,7 @@ use relay_core::ids::PedidoId;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
-use crate::lineas_descarte::Guardia;
+use crate::candado::Guardia;
 
 /// Receipts in these states are final: nothing updates them.
 const TERMINALES: &[&str] = &["closed", "discarded"];
@@ -338,6 +338,6 @@ pub fn actualizar_con(
 /// it. Callers that already hold the lock use [`actualizar_con`] with their
 /// guard instead: locking again in the same process deadlocks on macOS.
 pub fn actualizar(root: &Path, id: &str, cambio: &Cambio, actor: &str) -> Result<Value, String> {
-    let guardia = crate::lineas_descarte::candado_lanzar(root)?;
+    let guardia = crate::candado::candado_lanzar(root)?;
     actualizar_con(&guardia, root, id, cambio, actor)
 }

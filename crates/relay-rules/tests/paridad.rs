@@ -8,13 +8,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use relay_rules::deuda::{parse_deuda, topes_r5};
 use relay_rules::diff::{parse_diff, ArchivoDiff};
 use relay_rules::files::{
     combinar_renames, neto_python, renames_de_movidos, renames_por_git, versionados_desde_ls,
 };
 use relay_rules::locks::veredicto;
-use relay_rules::presign::{chequear, Entrada, TextoRev};
+use relay_rules::presign::{chequear, Entrada};
 use relay_rules::red::{es_test, ruta_solo_tests, solo_prosa, tests_del_pr};
 use serde::Deserialize;
 
@@ -40,17 +39,13 @@ struct Locks {
 struct Fixture {
     diff: String,
     archivos: BTreeMap<String, ArchivoDiff>,
-    textos: BTreeMap<String, TextoRev>,
     conflictos: Vec<String>,
-    deuda_txt: String,
-    deuda_r5: BTreeMap<String, u64>,
     borrados: Vec<(String, String, String)>,
     chequear: relay_rules::presign::Salida,
     numstat: Vec<String>,
     neto: i64,
     red: Red,
     locks: Locks,
-    modulos: BTreeMap<String, (String, String)>,
     #[serde(default)]
     name_status: Vec<String>,
     #[serde(default)]
@@ -69,31 +64,13 @@ fn cargar(nombre: &str) -> Fixture {
     serde_json::from_str(&texto).unwrap_or_else(|_| panic!("parsea {ruta}"))
 }
 
-/// Dotted module -> repo path (`_ruta_modulo`).
-fn rutas_modulo(modulos: &BTreeMap<String, (String, String)>) -> BTreeMap<String, String> {
-    modulos
-        .iter()
-        .map(|(dotted, (paquete, modulo))| {
-            let ruta = if modulo == "__init__" {
-                format!("scripts/{paquete}/__init__.py")
-            } else {
-                format!("scripts/{paquete}/{modulo}.py")
-            };
-            (dotted.clone(), ruta)
-        })
-        .collect()
-}
-
 fn entrada(f: &Fixture) -> Entrada {
     Entrada {
         archivos: f.archivos.clone(),
-        textos: f.textos.clone(),
-        deuda_txt: f.deuda_txt.clone(),
         conflictos: f.conflictos.clone(),
         borrados_resumen: f.locks.resumen.clone(),
         borrados: f.borrados.clone(),
         es_test: f.red.es_test.clone(),
-        modulos: rutas_modulo(&f.modulos),
     }
 }
 
@@ -143,10 +120,6 @@ fn paridad(nombre: &str, solo_tests: bool) {
             assert!(texto.contains(&f.locks.resumen), "{nombre}: resumen");
         }
     }
-
-    let deuda = parse_deuda(Some(f.deuda_txt.as_str())).unwrap_or_default();
-    let topes: BTreeMap<String, u64> = topes_r5(&deuda).into_iter().collect();
-    assert_eq!(topes, f.deuda_r5, "{nombre}: topes");
 }
 
 #[test]
