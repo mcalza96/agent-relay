@@ -152,10 +152,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("parse_args", &[]),
     ("opcion", &[]),
     ("bridge_now", &[]),
-    (
-        "fail",
-        &["relay-gate/src/delivery.rs", "relay-engine/src/rotar.rs"],
-    ),
+    ("fail", &["relay-gate/src/delivery.rs"]),
     ("civil_from_days", &[]),
     ("epoch_now", &["relay-core/src/entorno.rs"]),
     ("stamp", &[]),
