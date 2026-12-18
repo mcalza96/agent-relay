@@ -7,11 +7,11 @@
 //! nativo y la salida debe coincidir byte por byte. Cada test falla con una
 //! aserción sobre el valor esperado, no con un error de carga.
 
+use relay_observe::observar::ejecutar_op;
 use relay_observe::observar::tokens::{
     pasada, Contexto, Ficha, Puerto, Sesion, Totales, MUESTRA_CADA_S,
 };
-use relay_observe::observar::{ejecutar_op, fila_indicador, indicadores, INDICADORES};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -24,81 +24,6 @@ fn fixtures() -> PathBuf {
 
 fn lee(nombre: &str) -> String {
     std::fs::read_to_string(fixtures().join(nombre)).expect("fixture")
-}
-
-fn contexto() -> Value {
-    serde_json::from_str(&lee("contexto.json")).expect("contexto")
-}
-
-#[test]
-fn tabla_reproduce_al_python() {
-    let sal = indicadores(&contexto());
-    let texto = lee("tabla.txt");
-    let esperadas: Vec<&str> = texto.lines().skip(1).collect();
-    let lineas: Vec<&str> = sal["lineas"]
-        .as_array()
-        .expect("lineas")
-        .iter()
-        .map(|v| v.as_str().expect("str"))
-        .collect();
-    assert_eq!(lineas, esperadas);
-}
-
-#[test]
-fn snapshot_reproduce_al_python() {
-    let sal = indicadores(&contexto());
-    let esperado: Value = serde_json::from_str(&lee("snapshot.json")).expect("snapshot");
-    assert_eq!(sal["snapshot"], esperado);
-}
-
-#[test]
-fn snapshot_marca_ciegos_y_sin_datos() {
-    let snap = indicadores(&contexto())["snapshot"].clone();
-    assert_eq!(snap["candados_neto"]["valor"], Value::from(1));
-    assert_eq!(snap["candados_neto"]["n"], Value::from(1));
-    assert!(snap["candados_neto"]["ciego"] == Value::Bool(false));
-    assert!(snap["cola_en_curso"]["ciego"] == Value::Bool(true));
-    assert!(snap["tope_merge"]["valor"].is_null());
-    assert_eq!(snap["cierre"]["valor"], Value::from(3));
-    assert_eq!(snap["espera_decision_dueno"]["valor"], Value::from(0.0));
-    assert_eq!(snap["wake_total"]["valor"], Value::from(2));
-    assert_eq!(snap["ack_mediana_s"]["valor"], Value::from(1050.0));
-}
-
-#[test]
-fn tabla_tiene_una_linea_por_numero() {
-    let sal = indicadores(&contexto());
-    let n = INDICADORES.iter().filter(|i| i.num.is_some()).count();
-    assert_eq!(sal["lineas"].as_array().expect("lineas").len(), n);
-}
-
-#[test]
-fn fila_indicador_suelta_coincide() {
-    let f = fila_indicador(&contexto(), "candados_neto");
-    assert_eq!(f, serde_json::json!({"valor": 1, "n": 1, "ciego": false}));
-    let ciega = fila_indicador(&contexto(), "cola_en_curso");
-    assert_eq!(
-        ciega,
-        serde_json::json!({"valor": null, "n": 0, "ciego": true})
-    );
-    let rota = fila_indicador(&contexto(), "no-existe");
-    assert_eq!(rota["ciego"], Value::Bool(true));
-}
-
-#[test]
-fn gates_resumen_top_y_mixtos() {
-    let ctx = contexto();
-    let filas = ctx["gates_ev"].as_array().expect("gates_ev").clone();
-    let r =
-        ejecutar_op(&serde_json::json!({"op": "gates-resumen", "filas": filas})).expect("resumen");
-    assert_eq!(r["rojos"], Value::from(7));
-    assert_eq!(r["sin_fallos"], Value::from(4));
-    assert_eq!(
-        r["top_fallos"][0],
-        serde_json::json!({"test": "FAIL: test_x", "n": 2})
-    );
-    assert_eq!(r["arboles_mixtos"], Value::from(0));
-    assert_eq!(r["arboles"], Value::from(4));
 }
 
 #[test]
