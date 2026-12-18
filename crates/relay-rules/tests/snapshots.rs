@@ -23,7 +23,9 @@ fn resumen(nombre: &str) -> String {
         } else {
             t.depende_de.join(", ")
         },
-        t.es_bug(),
+        t.clase
+            .as_deref()
+            .is_some_and(|c| c.eq_ignore_ascii_case("bug")),
     )
 }
 

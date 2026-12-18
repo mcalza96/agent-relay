@@ -16,14 +16,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-/// `gh` calls per pass: with the forge double, 100 open PRs cost at most one
-/// call per PR (criterion 1).
-pub const QUERY_BUDGET: usize = 100;
-
-/// Silent ticks after a transient failure (exhausted `gh` quota, GH-CUOTA):
-/// the pass stops and does not query again until the backoff elapses.
-pub const TRANSIENT_BACKOFF: u64 = 5;
-
 /// PR state as GitHub reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrState {
@@ -61,26 +53,6 @@ pub struct PrView {
 }
 
 impl PrView {
-    /// Builds the view from a `gh pr view --json state,headRefOid,mergeCommit`
-    /// object; an odd shape is doubt (`None`).
-    #[must_use]
-    pub fn from_pr_view(value: &Value) -> Option<Self> {
-        let map = value.as_object()?;
-        let state = PrState::parse(map.get("state")?.as_str()?)?;
-        let head = map.get("headRefOid")?.as_str()?.to_string();
-        let merge_commit = map
-            .get("mergeCommit")
-            .and_then(Value::as_object)
-            .and_then(|m| m.get("oid"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        Some(Self {
-            state,
-            head,
-            merge_commit,
-        })
-    }
-
     /// Builds the view from a REST `repos/{repo}/pulls/{n}` object; an odd
     /// shape or an invalid head sha is doubt (`None`).
     #[must_use]

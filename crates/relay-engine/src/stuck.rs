@@ -7,7 +7,7 @@
 // dependents unblock with no human.
 //
 // The deadline lives here and nowhere else: a single constant feeds every
-// caller through [`timeout_for`]. There are no per-caller lists of tickets
+// caller through [`canonical`]. There are no per-caller lists of tickets
 // or states.
 //
 // Age is only the minimum threshold. Past it, the sweep needs a fact without
@@ -99,9 +99,6 @@ pub fn discard_fields(reason: &str) -> serde_json::Map<String, serde_json::Value
     ])
 }
 
-/// Receipt states that must never persist forever.
-pub const TRANSITORY_STATES: &[&str] = &["encolado", "lanzado", "en_gate"];
-
 /// Canonical transitory name for a receipt status, or `None`.
 ///
 /// Legacy spellings map to the same deadline: queue states stay Spanish, and
@@ -115,21 +112,6 @@ pub fn canonical(state: &str) -> Option<&'static str> {
         "en_gate" | "in_gate" => Some("en_gate"),
         _ => None,
     }
-}
-
-/// Whether a receipt status is transitory (needs a deadline to leave limbo).
-#[must_use]
-pub fn is_transitory(state: &str) -> bool {
-    canonical(state).is_some()
-}
-
-/// Deadline for a receipt status, or `None` when the state needs none.
-///
-/// The single home of every per-state deadline: one constant, one function,
-/// no per-caller lists.
-#[must_use]
-pub fn timeout_for(state: &str) -> Option<f64> {
-    canonical(state).map(|_| STUCK_TIMEOUT_S)
 }
 
 /// Reason written into the discarded receipt: `atascado: <state> <timeout>s`.
