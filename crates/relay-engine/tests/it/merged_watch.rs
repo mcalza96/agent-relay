@@ -11,8 +11,7 @@
 
 use relay_core::ids::{NumeroPr, PedidoId, Sha};
 use relay_engine::merged_watch::{
-    verdict, Forge, ForgeError, Merged, PrState, PrView, Watched, Watcher, QUERY_BUDGET,
-    TRANSIENT_BACKOFF,
+    verdict, Forge, ForgeError, Merged, PrState, PrView, Watched, Watcher,
 };
 use relay_git::arbol::FalsoGit;
 use std::collections::HashMap;
@@ -21,6 +20,9 @@ use std::path::PathBuf;
 const MANIFEST: &str = env!("CARGO_MANIFEST_DIR");
 const HEAD: &str = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
 const MERGE: &str = "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5";
+// The watcher's production defaults; tests own the values they exercise.
+const QUERY_BUDGET: usize = 100;
+const TRANSIENT_BACKOFF: u64 = 5;
 
 fn sha(text: &str) -> Sha {
     Sha::nuevo(text.to_string()).expect("test sha")
@@ -270,19 +272,32 @@ fn verdict_matches_the_python_it_replaces() {
         ("doubtful", "doubtful"),
         ("no_oid", "merged_no_oid"),
     ];
+    // The `gh pr view --json` shape of the fixture, read here: product parses
+    // REST ([`PrView::from_rest`]); this parity test only needs the verdict.
+    let desde_gh = |v: &serde_json::Value| -> Option<PrView> {
+        Some(PrView {
+            state: PrState::parse(v.get("state")?.as_str()?)?,
+            head: v.get("headRefOid")?.as_str()?.to_string(),
+            merge_commit: v
+                .get("mergeCommit")
+                .and_then(|m| m.get("oid"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+        })
+    };
     for (name, view) in cases {
         let oid = views
             .get(view)
-            .and_then(PrView::from_pr_view)
+            .and_then(desde_gh)
             .and_then(|v| verdict(&v, &known))
             .map(|s| s.as_str().to_string());
         let wanted = verdicts[name].as_str().map(str::to_string);
         assert_eq!(oid, wanted, "parity {name}");
     }
     // Foreign or missing head: None on both sides.
-    let foreign = PrView::from_pr_view(&views["merged_foreign"]).expect("view");
+    let foreign = desde_gh(&views["merged_foreign"]).expect("view");
     assert_eq!(verdict(&foreign, &known), None);
-    let view = PrView::from_pr_view(&views["merged"]).expect("view");
+    let view = desde_gh(&views["merged"]).expect("view");
     assert_eq!(verdict(&view, &[]), None);
     // Ancestry is the caller's: without it Python says None and the pure
     // verdict says the oid; `tick` with a broken `git` does not report.

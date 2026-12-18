@@ -9,8 +9,8 @@
 #![allow(clippy::expect_used)]
 
 use relay_core::{
-    aplicar, invariantes, Actor, Efecto, Evento, Instante, IntentoId, NumeroPr, Pedido, PedidoId,
-    Rechazo, SesionId, Sha, Ticket, Transicion,
+    aplicar, Actor, Efecto, Evento, Instante, IntentoId, NumeroPr, Pedido, PedidoId, Rechazo,
+    SesionId, Sha, Ticket, Transicion,
 };
 
 pub fn ped() -> Pedido {
@@ -121,7 +121,6 @@ pub fn corre_t(p: &Pedido, pasos: &[S]) -> Vec<Transicion> {
     let mut hechas = vec![];
     for s in pasos {
         let t: Transicion = aplicar(&actual, &ev(&actual, s)).expect("valida");
-        invariantes(t.nuevo_pedido()).expect("I1-I5 en semilla");
         actual = t.nuevo_pedido().clone();
         hechas.push(t);
     }

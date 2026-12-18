@@ -12,7 +12,8 @@
 
 use relay_core::maquina;
 use relay_core::{
-    Actor, ArbolId, Estado, Evento, Instante, IntentoId, NumeroPr, Pedido, PedidoId, Sha, Ticket,
+    Actor, ArbolId, Estado, Evento, Instante, Intento, IntentoId, NumeroPr, Pedido, PedidoId,
+    SesionId, Sha, Ticket,
 };
 
 fn pedido_id() -> PedidoId {
@@ -346,6 +347,37 @@ fn caido_entregado_por_gate_verde_llega_a_entregado() {
     let hecho = relay_core::aplicar(&caido, &entregado).expect("vuelve a Entregado");
     assert!(matches!(hecho.nuevo_pedido().estado(), Estado::Entregado));
     assert!(maquina::is_allowed(&Estado::Caido, &entregado));
+}
+
+/// `Pedido::agregar_intento` conserva el orden de nacimiento, la base fijada
+/// por cada intento y la sesión atada al arrancar (I1).
+#[test]
+fn agregar_intento_conserva_orden_y_base() {
+    let mut pedido = Pedido::nuevo(
+        pedido_id(),
+        Ticket::nuevo("T-INT").expect("fixed"),
+        "dev/int".to_string(),
+    );
+    let primera_base = Sha::nuevo("ab12cd34").expect("fixed");
+    let segunda_base = Sha::nuevo("cd34ef56").expect("fixed");
+    let sesion = SesionId::nuevo("s-1").expect("fixed");
+    pedido.agregar_intento(Intento::nuevo(intento_id(), primera_base.clone(), None));
+    pedido.agregar_intento(Intento::nuevo(
+        IntentoId::nuevo("I-2").expect("fixed"),
+        segunda_base.clone(),
+        Some(sesion.clone()),
+    ));
+
+    let intentos = pedido.intentos();
+    assert_eq!(
+        intentos.iter().map(|i| i.id().as_str()).collect::<Vec<_>>(),
+        ["I-1", "I-2"],
+        "el orden de nacimiento se conserva"
+    );
+    assert_eq!(intentos[0].base(), &primera_base, "la base no se hereda");
+    assert_eq!(intentos[1].base(), &segunda_base);
+    assert_eq!(intentos[0].sesion(), None, "anunciado aún sin sesión");
+    assert_eq!(intentos[1].sesion(), Some(&sesion), "la sesión queda atada");
 }
 
 #[test]

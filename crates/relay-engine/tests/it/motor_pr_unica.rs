@@ -121,7 +121,7 @@ fn abrir(
         sha: HEAD_B,
         pedidos: &pedidos,
     };
-    abrir_o_reusar(gh, root, &o, None, recibos, entradas)
+    abrir_o_reusar(gh, root, &o, recibos, entradas)
 }
 
 fn error(r: Result<(u64, String), Falla>) -> String {
@@ -150,6 +150,51 @@ fn relanzamiento_marca_al_superseded_y_abre_sin_cerrar() {
     assert_eq!(gh.creadas, vec![("main".into(), rama(B))]);
     let d = marca(&c.root, A);
     assert_eq!(d["superseded_by"], json!(B));
+}
+
+/// PR-DEL-TICKET: a round returned by the PO (`superseded`, as
+/// `revisar … devuelve` leaves it) keeps the ticket's branch and PR: the
+/// retry inherits both and the motor opens nothing. The forge has no
+/// `pr create` answer, so a wrong creation would surface as a new number.
+#[test]
+fn a_returned_round_keeps_the_ticket_branch_and_pr() {
+    use relay_engine::lanzador::rama_pr::reusar;
+
+    let d = tempfile::tempdir().unwrap();
+    let root = relay_core::fs::canonical(d.path()).unwrap().join("inbox");
+    let q = root.join(".lanzar");
+    std::fs::create_dir_all(&q).unwrap();
+    let viejo = A;
+    let devuelto = json!({"id": viejo, "ticket": TICKET, "status": "superseded",
+                          "branch": rama(viejo), "pr_abierta": 2073,
+                          "pr_abierta_rama": rama(viejo)});
+    std::fs::write(q.join(format!("{viejo}.delivery")), devuelto.to_string()).unwrap();
+    std::fs::write(
+        q.join("log"),
+        json!({"id": viejo, "ticket": TICKET, "branch": rama(viejo)}).to_string() + "\n",
+    )
+    .unwrap();
+
+    let retry = json!({"id": B, "ticket": TICKET, "retry": true});
+    let heredado = reusar(&root, &retry).unwrap();
+    assert_eq!(heredado["branch"], json!(rama(viejo)));
+    assert_eq!(heredado["pr_retry"], json!(2073));
+
+    let mut gh = forja(&[pull(2073, &rama(viejo), HEAD_A)]);
+    let ent = entradas(&[(viejo, TICKET)]);
+    let recibos = [(viejo.to_string(), devuelto)];
+    let rama_vieja = rama(viejo);
+    let pedidos = vec![(viejo.to_string(), TICKET.to_string(), String::new())];
+    let o = Objetivo {
+        proyecto: "/app",
+        rama: &rama_vieja,
+        nombre: viejo,
+        sha: HEAD_A,
+        pedidos: &pedidos,
+    };
+    let (pr, sha) = abrir_o_reusar(&mut gh, &root, &o, &recibos, &ent).unwrap();
+    assert_eq!((pr, sha.as_str()), (2073, HEAD_A));
+    assert!(gh.creadas.is_empty(), "{:?}", gh.creadas);
 }
 
 #[test]

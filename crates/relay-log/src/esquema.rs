@@ -49,7 +49,10 @@ use crate::Error;
 /// versioned data migration too, and 7 was already written when its trailing
 /// VACUUM could not finish on a live base. 8 re-runs the trim; the freed
 /// pages are returned by `incremental_vacuum` on the next openings.
-pub const VERSION_ESQUEMA: i64 = 8;
+/// KERNEL-PASADA-ACOTADA raises it to 9 for `buzon_contador` (the next
+/// `M-NNN` of a mailbox is one counter row, not a walk over its sent events)
+/// and for the one-off dev-log retention of terminal requests.
+pub const VERSION_ESQUEMA: i64 = 9;
 
 /// Nombre del archivo bajo `<raiz de inbox>/.relay/`.
 pub const NOMBRE_DB: &str = "eventos.db";
@@ -106,6 +109,14 @@ pub const ESQUEMA: &[Objeto] = &[
             Columna("clave", "idempotencia (PK)"),
             Columna("buzon", "mailbox holding the id"),
             Columna("id", "stable M-NNN row"),
+        ],
+    ),
+    Objeto(
+        "buzon_contador",
+        "last M-NNN number handed out per mailbox (KERNEL-PASADA-ACOTADA)",
+        &[
+            Columna("buzon", "mailbox (PK)"),
+            Columna("ultimo", "highest number reserved so far"),
         ],
     ),
     Objeto(
@@ -290,6 +301,10 @@ CREATE TABLE IF NOT EXISTS buzon_claves(
   clave TEXT PRIMARY KEY,
   buzon TEXT NOT NULL,
   id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS buzon_contador(
+  buzon TEXT PRIMARY KEY,
+  ultimo INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS aviso_dev(
   sesion TEXT PRIMARY KEY,
@@ -530,6 +545,9 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
     if version < VERSION_ESQUEMA {
         migrar(&mut base)?;
         crate::reducir::reducir(&mut base)?;
+        if version < 9 {
+            crate::retencion::migrar_logs(&base, raiz)?;
+        }
         base.execute_batch(&format!("PRAGMA user_version = {VERSION_ESQUEMA}"))?;
     }
     crate::compromiso::migrar(&base)?;
