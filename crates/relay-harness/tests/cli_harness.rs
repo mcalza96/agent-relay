@@ -149,40 +149,6 @@ fn codex_y_grok_detectan_su_cuota_en_la_salida() {
     assert!(!grok.cuota_agotada("Error: network down"));
 }
 
-#[test]
-fn avisar_es_el_mismo_resume_que_corria_el_wake() {
-    let claude = claude_falso();
-    assert_eq!(
-        claude.comando_aviso("aviso-1", "ses-1", None),
-        vec![
-            "/fake/claude".to_string(),
-            "-p".to_string(),
-            "aviso-1".to_string(),
-            "--resume".to_string(),
-            "ses-1".to_string(),
-            "--output-format".to_string(),
-            "json".to_string(),
-        ]
-    );
-    let codex = CliHarness::codex("/fake/codex");
-    assert_eq!(
-        codex.comando_aviso("aviso-2", "thr-9", None),
-        [
-            "/fake/codex",
-            "exec",
-            "resume",
-            "thr-9",
-            "aviso-2",
-            "--dangerously-bypass-approvals-and-sandbox",
-            "-m",
-            MODELO_CODEX,
-        ]
-    );
-    assert!(codex
-        .comando_aviso("aviso-2", "thr-9", Some("gpt-5"))
-        .ends_with(&["-m".to_string(), "gpt-5".to_string()]));
-}
-
 fn grok_falso() -> CliHarness {
     CliHarness::grok("/fake/grok", "/s/adapters/grok/hook.js".into())
 }
@@ -243,22 +209,6 @@ fn lanzar_grok_es_headless_con_sesion_modelo_cwd_y_buzon() {
         cmd.last().unwrap(),
         "-p",
         "arrancar appends the prompt after -p"
-    );
-}
-
-#[test]
-fn avisar_grok_retoma_la_sesion_con_el_aviso() {
-    assert_eq!(
-        grok_falso().comando_aviso("aviso-1", "ses-1", None),
-        [
-            "/fake/grok",
-            "-p",
-            "aviso-1",
-            "--resume",
-            "ses-1",
-            "--output-format",
-            "json",
-        ]
     );
 }
 

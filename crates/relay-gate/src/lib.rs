@@ -36,7 +36,6 @@ pub mod tipos_test;
 pub mod tree;
 pub mod verdict;
 
-pub use book::{Book, GateFinished};
 pub use verdict::{Attribution, Context, Origin, TestId, Verdict};
 
 /// What can fail in this library (`thiserror`, no `anyhow`).

@@ -21,18 +21,6 @@ pub enum Attribution {
     Both,
 }
 
-impl Attribution {
-    /// Stable name in the book and the Python bridge.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Head => "Head",
-            Self::Base => "Base",
-            Self::Both => "Both",
-        }
-    }
-}
-
 impl FromStr for Attribution {
     type Err = Error;
 
@@ -323,16 +311,6 @@ pub fn from_result(result: &str, ctx: &Context) -> Result<(Verdict, Origin), Err
         ));
     }
     Err(Error::UnknownResult(result.to_string()))
-}
-
-/// Inverse projection for the gate event row: always one of the 13 values.
-#[must_use]
-pub const fn to_result(verdict: &Verdict) -> &'static str {
-    match verdict {
-        Verdict::Green => "verde",
-        Verdict::Red { .. } => "rojo",
-        Verdict::NoVerdict { .. } => "error",
-    }
 }
 
 #[cfg(test)]
