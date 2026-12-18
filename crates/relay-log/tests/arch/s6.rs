@@ -20,10 +20,10 @@
 //!
 //! Allowlist (every entry is a known keep, not IO):
 //!
-//! 1. User-facing pointers, not reads: `launch_check.rs` and `encolar.rs`
-//!    name `inbox/.lanzar/log` in the "queue is busy, retry" message the dev
-//!    sees. The path is frozen but still inspectable; pointing the dev at a
-//!    live command instead is a message-polish ticket, not S6 scope.
+//! 1. User-facing pointers, not reads: `encolar.rs` names `inbox/.lanzar/log`
+//!    in the "queue is busy, retry" message the dev sees. The path is frozen
+//!    but still inspectable; pointing the dev at a live command instead is a
+//!    message-polish ticket, not S6 scope.
 
 const PATTERNS: [&str; 4] = [
     "aprobaciones.jsonl",
@@ -36,7 +36,6 @@ const PATTERNS: [&str; 4] = [
 /// Equality is exact: add nothing here without shrinking it elsewhere.
 const ALLOWLIST: &[&str] = &[
     // 1. user-facing pointers (message text, never file IO).
-    "crates/relay-engine/src/launch_check.rs",
     "crates/relay-engine/src/lanzador/encolar.rs",
 ];
 

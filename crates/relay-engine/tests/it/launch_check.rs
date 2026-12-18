@@ -3,9 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use relay_engine::launch_check::{
-    check_launch, cites_exception, falta_fila, live_refusal, refusal, ticket_of,
-};
+use relay_engine::launch_check::{check_launch, cites_exception, falta_fila, refusal, ticket_of};
 use std::path::Path;
 
 const HEAD: &str =
@@ -141,21 +139,6 @@ fn the_op_reads_the_ticket_from_the_id() {
     let error = check_launch(g.path(), "EJ-E--PM-x--1", None, false).unwrap();
     assert!(error.contains("«dropped»"), "{error}");
     assert_eq!(ticket_of("EJ-E--PM-x--1", Some("")), "EJ-E");
-}
-
-#[test]
-fn un_dev_vivo_o_pedido_abierto_frena_nombrando_su_id() {
-    let error = live_refusal("EJ-VIVO", None, Some("ses-viva-1")).unwrap();
-    assert!(error.contains("ses-viva-1"), "{error}");
-    assert!(error.contains("EJ-VIVO"), "{error}");
-    let error = live_refusal("EJ-VIVO", Some("EJ-VIVO--PM-x--1"), None).unwrap();
-    assert!(error.contains("EJ-VIVO--PM-x--1"), "{error}");
-    let error = live_refusal("EJ-VIVO", Some("EJ-VIVO--PM-x--1"), Some("ses-viva-1")).unwrap();
-    assert!(
-        error.contains("EJ-VIVO--PM-x--1") && error.contains("ses-viva-1"),
-        "{error}"
-    );
-    assert_eq!(live_refusal("EJ-VIVO", None, None), None);
 }
 
 #[test]
@@ -309,10 +292,6 @@ fn mother_after_the_header_is_ignored_by_the_single_parser() {
     );
     // A body mention is not a declaration: the single header-only parser
     // sees no mother, so there is no sibling order to enforce.
-    assert_eq!(
-        relay_engine::launch_check::madre_de(g.path(), "HIJO-B"),
-        None
-    );
     assert_eq!(
         relay_engine::launch_check::hijos(g.path(), "MADRE"),
         vec!["HIJO-A".to_string()]
