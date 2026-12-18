@@ -248,26 +248,19 @@ pub fn abrir_o_reusar(
     gh: &mut impl GitHub,
     inbox: &Path,
     o: &Objetivo,
-    registrada: Option<(u64, String)>,
     recibos: &[(String, Value)],
     entradas: &BTreeMap<String, Value>,
 ) -> Result<(u64, String), Falla> {
-    let (existente, pulls) = match registrada {
-        Some(par) => (Some(par), Vec::new()),
-        None => {
-            let (_, abiertas) =
-                relay_git::abiertas(gh, o.proyecto).map_err(|e| falla_forja(e.to_string()))?;
-            let propia = abiertas
-                .iter()
-                .find(|p| p.rama == o.rama)
-                .map(|p| (p.numero, p.head.to_string()));
-            (propia, abiertas)
-        }
-    };
+    let (_, abiertas) =
+        relay_git::abiertas(gh, o.proyecto).map_err(|e| falla_forja(e.to_string()))?;
+    let existente = abiertas
+        .iter()
+        .find(|p| p.rama == o.rama)
+        .map(|p| (p.numero, p.head.to_string()));
     crate::pr_unica::exigir_unica_cabeza(
         inbox,
         o,
-        &pulls,
+        &abiertas,
         recibos,
         entradas,
         existente.as_ref().map(|p| p.0),
@@ -683,7 +676,6 @@ impl Mundo for MundoReal<'_> {
             &mut relay_git::GhCli,
             &self.inbox,
             &objetivo,
-            None,
             recibos,
             self.entradas,
         )?;

@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 pub const FINAL: [&str; 4] = ["discarded", "superseded", "dropped", "closed"];
 /// A live launch with no receipt yet counts as alive (`SIN_ENTREGA` + `None`).
 const SIN_ENTREGA: [&str; 3] = ["discarded", "superseded", "dropped"];
+/// Statuses whose PR is retired for good: a returned round (`superseded`)
+/// keeps the ticket's PR; these never do.
+const RETIRED: [&str; 3] = ["discarded", "dropped", "closed"];
 /// `register.MOTIVO_SHA_REVISADO`.
 pub const MOTIVO_SHA_REVISADO: &str = "el SHA revisado no corresponde al head real del PR";
 /// `register.REGLA_REINTENTABLE`.
@@ -101,21 +104,26 @@ pub fn ticket_de(
 /// `(branch, pr)` of the live PR of the ticket (port of `rama_de_pr`).
 ///
 /// Receipts and the launch log are the only sources. A receipt older than
-/// the ticket field resolves through its id; `FINAL` receipts never count.
+/// the ticket field resolves through its id; a retired receipt never counts
+/// and a returned round keeps the ticket's PR, newest receipt first.
 #[must_use]
 pub fn rama_de_recibos(
     recibos: &[Recibo],
     por_id: &std::collections::BTreeMap<String, String>,
     ticket: &str,
 ) -> Option<(String, u64)> {
-    recibos.iter().find_map(|datos| {
+    // Newest first by id: `deliveries` already sorts by id, but the motor's
+    // pass list is path-sorted and leaves archived receipts last.
+    let mut orden: Vec<&Recibo> = recibos.iter().collect();
+    orden.sort_by(|a, b| b.id.cmp(&a.id));
+    orden.into_iter().find_map(|datos| {
         if ticket_de(datos.ticket.as_deref(), por_id, &datos.id).as_deref() != Some(ticket) {
             return None;
         }
         if datos
             .estado
             .as_deref()
-            .is_some_and(|e| FINAL.contains(&relay_log::consultas::normalizar(e)))
+            .is_some_and(|e| RETIRED.contains(&relay_log::consultas::normalizar(e)))
         {
             return None;
         }

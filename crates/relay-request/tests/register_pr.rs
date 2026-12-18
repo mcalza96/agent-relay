@@ -81,6 +81,40 @@ fn retry_reusa_la_pr_con_recibo_pelado_o_pr_abierta() {
     assert_eq!(hallada, Some((rama(&r1), PR_VIEJA)));
 }
 
+// PR-DEL-TICKET: una ronda devuelta por el PO (`superseded`) hereda la rama
+// y el PR del ticket; lo retirado de verdad (discarded/dropped/closed) no.
+#[test]
+fn la_ronda_devuelta_hereda_la_rama_y_la_pr_del_ticket() {
+    let viejo = format!("{TICKET}--{PM}--1");
+    let mut d1 = recibo(&viejo, Some(TICKET), "superseded");
+    d1.pr_abierta = Some(2073);
+    d1.pr_abierta_rama = Some("dev/T--1".to_string());
+    assert_eq!(
+        rama_de_recibos(&[d1.clone()], &por_id(&[&viejo]), TICKET),
+        Some(("dev/T--1".to_string(), 2073))
+    );
+    // Dos devueltos del ticket: gana el más nuevo (id mayor).
+    let nuevo = format!("{TICKET}--{PM}--2");
+    let mut d2 = recibo(&nuevo, Some(TICKET), "superseded");
+    d2.pr_abierta = Some(2079);
+    d2.pr_abierta_rama = Some("dev/T--2".to_string());
+    assert_eq!(
+        rama_de_recibos(&[d1.clone(), d2], &por_id(&[&viejo, &nuevo]), TICKET),
+        Some(("dev/T--2".to_string(), 2079))
+    );
+    // Los retirados de verdad siguen sin contar.
+    for estado in ["discarded", "dropped", "closed"] {
+        let mut r = recibo(&viejo, Some(TICKET), estado);
+        r.pr_abierta = Some(2073);
+        r.pr_abierta_rama = Some("dev/T--1".to_string());
+        assert_eq!(
+            rama_de_recibos(&[r], &por_id(&[&viejo]), TICKET),
+            None,
+            "{estado}"
+        );
+    }
+}
+
 // RETRY-PR-UNICA C4/C5: la PR reencontrada no crea otra; el pedido la hereda.
 #[test]
 fn pr_reencontrada_no_crea_otra_y_el_pedido_la_hereda() {
