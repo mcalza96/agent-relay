@@ -432,6 +432,26 @@ fn registrar_abre_y_registra_la_pr_de_un_pedido_sin_linea() {
     );
 }
 
+/// An own request has no worktree and `registrar-pr --pedido-propio`
+/// records its PR right after the delivery: the motor never registers it,
+/// even in the instant the receipt is delivered without `pr` (M-19541).
+#[test]
+fn registrar_no_toca_un_pedido_propio_entregado_sin_pr() {
+    let m = Falso {
+        asegurada: Some((42, "f00d".into())),
+        ..Falso::default()
+    };
+    let (m, e) = correr(
+        m,
+        uno("PO-1", recibo("PO-1", json!({"propio": "claude"}))),
+        vec![("PO-1".into(), entrada("PO-1", json!({})))],
+        AHORA,
+        Efe::default(),
+    );
+    assert!(m.llamadas.is_empty(), "{:?}", m.llamadas);
+    assert!(e.avisos.is_empty());
+}
+
 #[test]
 fn registrar_con_rechazo_sin_linea_sugiere_reubicar_y_avisa_una_vez() {
     let m = Falso {
