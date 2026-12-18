@@ -48,7 +48,7 @@ fn cupo_lleno_rechaza() {
     assert!(cupo.reservar("s2", "p1").is_err(), "lleno rechaza");
     assert!(cupo.liberar("s1"));
     cupo.reservar("s2", "p1").expect("liberado acepta");
-    assert_eq!(cupo.vivos_de("p1"), 1);
+    assert_eq!(cupo.vivos(), 1);
 }
 
 /// Fair share (owner, 2026-12-09): the cap over the ACTIVE projects only

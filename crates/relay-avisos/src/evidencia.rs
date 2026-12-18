@@ -58,16 +58,6 @@ impl Tienda {
         })
     }
 
-    /// Store at `db` (tests).
-    #[must_use]
-    pub fn en(db: PathBuf) -> Self {
-        Self {
-            observador: Opencode::en(db.clone()),
-            db,
-            conexion: std::cell::OnceCell::new(),
-        }
-    }
-
     fn abrir(&self) -> Option<&Connection> {
         self.conexion
             .get_or_init(|| {

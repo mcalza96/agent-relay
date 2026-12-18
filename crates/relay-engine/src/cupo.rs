@@ -52,11 +52,6 @@ impl Cupo {
         self.vivos.len()
     }
 
-    /// Live handles of one project.
-    pub fn vivos_de(&self, proyecto: &str) -> usize {
-        self.vivos.values().filter(|p| *p == proyecto).count()
-    }
-
     /// Counts so far, per project, for the fair-share decision.
     pub fn conteo(&self) -> HashMap<String, usize> {
         let mut conteo = HashMap::new();

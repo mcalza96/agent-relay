@@ -105,18 +105,9 @@ pub fn ticket_de_pedido(pedido_id: &str) -> Option<String> {
     es_ticket(ticket).then(|| ticket.to_string())
 }
 
-/// The PM of a pedido id: its second `--` segment, when it is a ticket token.
-#[must_use]
-pub fn pm_de_pedido(pedido_id: &str) -> Option<String> {
-    let mut partes = pedido_id.split("--");
-    partes.next()?;
-    let pm = partes.next().unwrap_or("");
-    es_ticket(pm).then(|| pm.to_string())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{es_id, ids_en_prosa, largo_id, pm_de_pedido, ticket_de_pedido};
+    use super::{es_id, ids_en_prosa, largo_id, ticket_de_pedido};
 
     #[test]
     fn ticket_id_table() {
@@ -186,9 +177,7 @@ mod tests {
     #[test]
     fn pedido_id_da_ticket_y_pm() {
         assert_eq!(ticket_de_pedido("T-1--PM-x--001").as_deref(), Some("T-1"));
-        assert_eq!(pm_de_pedido("T-1--PM-x--001").as_deref(), Some("PM-x"));
         assert_eq!(ticket_de_pedido("").as_deref(), None);
-        assert_eq!(pm_de_pedido("T-1").as_deref(), None);
         assert_eq!(ticket_de_pedido("--PM-x").as_deref(), None);
     }
 }

@@ -13,7 +13,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("leer_lineas", &[]),
     ("leer_sesiones", &["relay-engine/src/proyeccion/armar.rs"]),
     ("ruta_normal", &["relay-engine/src/proyeccion/rutas.rs"]),
-    ("ruta_relativa", &["relay-engine/src/proyeccion/rutas.rs"]),
+    ("ruta_relativa", &[]),
     ("repo_registrado", &[]),
     ("linea_activa", &[]),
     (
