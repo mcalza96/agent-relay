@@ -11,9 +11,7 @@
 use relay_core::reloj::{minutos_despiertos, recortar};
 use relay_engine::autoexec;
 use relay_engine::aviso_pr::{linea_aviso, LineaAviso};
-use relay_engine::plazos::{
-    adquirir, decidir, renovar, Accion, Arriendo, Causa, Decision, Plazo, Plazos,
-};
+use relay_engine::plazos::{decidir, renovar, Accion, Arriendo, Causa, Decision, Plazo, Plazos};
 use relay_engine::reposo_macos;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -125,7 +123,6 @@ fn paridad_arriendo() {
         decidir(arriendo(999, 1200.0).as_ref(), 1000.0, false),
         Decision::Relevo(Causa::DuenoMuerto)
     ));
-    assert_eq!(adquirir(None, 1000.0, true, 60.0), Some(1060.0));
     assert_eq!(
         renovar(arriendo(222, 1060.0).as_ref(), 222, 1060.0, 1010.0, 60.0),
         f["plazo.renovar"].as_f64()

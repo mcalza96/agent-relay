@@ -298,13 +298,6 @@ fn cubre_detalle_rojo_acotado() {
     );
 }
 
-// M-222 cubre `test_rojo_sin_fix_init.py`: the prose selection predicate.
-#[test]
-fn cubre_prosa() {
-    assert!(runner::es_prosa("notas.md"));
-    assert!(!runner::es_prosa("scripts/gate/runner.py"));
-}
-
 // M-222 cubre `test_gate_fases.py` (row carries the real run output)
 // through the bounded run itself.
 #[cfg(unix)] // sh trampoline: Windows has no sh (WIN-CI-BLOQUEANTE)

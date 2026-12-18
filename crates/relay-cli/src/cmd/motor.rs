@@ -34,8 +34,8 @@ impl Avisar for Buzon {
             event: evento,
         };
         match Mailbox::new(raiz_inbox, po).and_then(|b| b.send(&request)) {
-            Ok(_) => {
-                if relay_avisos::ruteo::despierta(&texto, REMITENTE) {
+            Ok(enviado) => {
+                if !enviado.duplicated && relay_avisos::ruteo::despierta(&texto, REMITENTE) {
                     if let Ok(exe) = std::env::current_exe() {
                         relay_engine::avisos_real::despertar_buzon(&exe, raiz_inbox, po);
                     }

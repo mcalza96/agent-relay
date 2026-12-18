@@ -352,8 +352,11 @@ fn correr_pasos(
         reporte.efectos_omitidos += salida.omitidos;
         anotar_log(p.casa, &salida.lineas);
         let evento = paso.evento();
-        for (buzon, ticket, texto) in salida.avisos {
-            avisos.avisar(p.raiz, &buzon, &ticket, Some(evento), &texto, p.cuando);
+        for (buzon, ticket, hecho, texto) in salida.avisos {
+            // The fact keys the mailbox idempotence; a producer without one
+            // keeps the step event.
+            let evento = hecho.as_deref().or(Some(evento));
+            avisos.avisar(p.raiz, &buzon, &ticket, evento, &texto, p.cuando);
             reporte.alarmas += 1;
         }
     }
