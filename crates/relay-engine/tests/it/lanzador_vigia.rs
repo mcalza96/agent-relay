@@ -13,7 +13,10 @@ struct Falso {
     escribe_hasta: i64,
     tool: Option<(String, i64)>,
     sin_soporte: bool,
+    reanuda: bool,
+    reanudaciones: usize,
     avisos: Vec<String>,
+    textos: Vec<String>,
     registro: Vec<String>,
 }
 
@@ -30,11 +33,19 @@ impl Ojos for Falso {
         }
         Ok(())
     }
+    fn reanudar(&mut self) -> bool {
+        if !self.reanuda {
+            return false;
+        }
+        self.reanudaciones += 1;
+        true
+    }
     fn avisar(&mut self, clase: &str, texto: &str) {
         self.avisos.push(format!(
             "{clase}: {}",
             &texto[..texto.find(':').unwrap_or(0) + 1]
         ));
+        self.textos.push(texto.to_string());
     }
     fn registrar(&mut self, sin_s: u64, accion: &str, _: &str) {
         self.registro.push(format!("{accion} {sin_s}"));
@@ -188,4 +199,65 @@ fn eof_after_a_cut_emits_no_second_notice() {
     assert!(o.avisos[0].contains("[bloqueo]"));
     v.eof(&mut o);
     assert_eq!(o.avisos.len(), 1, "eof tras el corte no repite el aviso");
+}
+
+#[test]
+fn a_cut_resumes_the_session_once_and_only_a_second_cut_reports_the_retry() {
+    let mut o = Falso {
+        escribe_hasta: 0,
+        reanuda: true,
+        ..Falso::default()
+    };
+    let mut p = dormido(i64::MAX / 1000);
+    let mut v = Vigia::nuevo("ses_r", "T", "PM-x", 60, 30.0, false, 300);
+    // First cut: one resume, no notice, and the retry shows in the log.
+    o.reloj = 60_000;
+    sincronizar(&o, &mut p);
+    v.silencio(&mut o, &mut p);
+    assert_eq!(o.reanudaciones, 1);
+    assert!(
+        o.avisos.is_empty(),
+        "el primer corte no avisa: {:?}",
+        o.avisos
+    );
+    assert_eq!(o.registro, vec!["reintento 60"]);
+    // The retry goes silent too: a second cut reports once, naming it.
+    o.reloj = 120_000;
+    sincronizar(&o, &mut p);
+    v.silencio(&mut o, &mut p);
+    assert_eq!(o.reanudaciones, 1, "se reanuda una sola vez");
+    assert_eq!(o.avisos.len(), 1);
+    assert!(
+        o.textos[0].contains("ya hubo un reintento"),
+        "el aviso nombra el reintento: {}",
+        o.textos[0]
+    );
+    assert_eq!(o.registro, vec!["reintento 60", "corte 120"]);
+    // No third resume, no repeated notice.
+    o.reloj = 180_000;
+    sincronizar(&o, &mut p);
+    v.silencio(&mut o, &mut p);
+    assert_eq!(o.reanudaciones, 1);
+    assert_eq!(o.avisos.len(), 1);
+}
+
+#[test]
+fn a_harness_without_resume_reports_the_cut_at_once() {
+    let mut o = Falso {
+        escribe_hasta: 0,
+        ..Falso::default()
+    };
+    let mut p = dormido(i64::MAX / 1000);
+    let mut v = Vigia::nuevo("ses_n", "T", "PM-x", 60, 30.0, false, 300);
+    o.reloj = 60_000;
+    sincronizar(&o, &mut p);
+    v.silencio(&mut o, &mut p);
+    assert_eq!(o.reanudaciones, 0);
+    assert_eq!(
+        o.avisos.len(),
+        1,
+        "sin capacidad de reanudar avisa al cortar"
+    );
+    assert!(o.textos[0].contains("no hay reintento"));
+    assert_eq!(o.registro, vec!["corte 60"]);
 }
