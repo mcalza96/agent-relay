@@ -926,7 +926,6 @@ fn no_test_creates_a_git_repo_outside_testkit_repo() {
         "relay-cli/tests/it/request_transition_cli.rs",
         "relay-cli/tests/it/skill_al_dia_plugin.rs",
         "relay-cli/tests/it/skill_tras_merge_cli.rs",
-        "relay-dist/src/snapshot.rs",
         "relay-engine/tests/it/auto_prompt.rs",
         "relay-engine/tests/it/aviso_pr_cubre.rs",
         "relay-engine/tests/it/aviso_pr_mapa.rs",
