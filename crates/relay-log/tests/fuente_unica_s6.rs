@@ -1,7 +1,7 @@
 //! FUENTE-UNICA-S6: signatures, sessions and launches answer from
 //! `eventos.db` — the three legacy files are write-dead.
 //!
-//! Locks the new readers: `firmas`/`firmas_de_pr` (native `Firmada` events
+//! Locks the new readers: `firmas` (native `Firmada` events
 //! plus the `aprobaciones.jsonl` backfill), `sesiones` (the `sesiones`
 //! table plus the `registro.jsonl` backfill) and `lanzamientos` (receipts
 //! carrying a `session`).
@@ -96,9 +96,6 @@ fn native_signature_answers_with_signer_and_pr() {
         Some("ses-s6")
     );
     assert_eq!(firmas[0].get("nota").and_then(Value::as_str), Some("ok"));
-    let de_pr = valor(relay_log::firmas_de_pr(&base, 7));
-    assert_eq!(de_pr.len(), 1);
-    assert!(valor(relay_log::firmas_de_pr(&base, 8)).is_empty());
 }
 
 /// The `aprobaciones.jsonl` backfill feeds the same rows.

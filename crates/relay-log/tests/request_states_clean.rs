@@ -60,22 +60,7 @@ fn es_final_cubre_ambas_grafias_y_nada_mas() {
 }
 
 #[test]
-fn el_vocabulario_canonico_vive_en_un_solo_lugar() {
-    assert_eq!(
-        consultas::ESTADOS,
-        [
-            "queued",
-            "launching",
-            "launched",
-            "delivered",
-            "in_gate",
-            "blocked",
-            "integrated",
-            "superseded",
-            "discarded",
-            "closed",
-        ]
-    );
+fn los_estados_finales_viven_en_un_solo_lugar() {
     assert_eq!(
         consultas::FINALES,
         ["closed", "discarded", "superseded", "dropped"]

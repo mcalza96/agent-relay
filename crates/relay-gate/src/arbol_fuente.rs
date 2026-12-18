@@ -76,9 +76,6 @@ pub fn fuente_de(
         let mapa = entrada.as_object();
         let campo = |k: &str| mapa.and_then(|m| m.get(k));
         let mut partes = vec![rol.clone()];
-        if let Some(h) = campo("harness").filter(|v| veraz(v)) {
-            partes.push(format!("harness {}", py_str(h)));
-        }
         if let Some(b) = campo("buzon").filter(|v| veraz(v)) {
             partes.push(format!("buzón {}", py_str(b)));
         }

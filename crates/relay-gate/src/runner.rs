@@ -95,9 +95,6 @@ pub fn revisar_head(
     })
 }
 
-/// Support files are the package, not tests; the rule lives in `relay_rules::red`.
-pub use relay_rules::red::es_soporte;
-
 /// Prose is not production: `.md` files never drive the red.
 #[must_use]
 pub fn es_prosa(ruta: &str) -> bool {

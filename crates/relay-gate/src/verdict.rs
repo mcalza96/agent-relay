@@ -139,7 +139,7 @@ pub fn detalle_rechazo(
 /// in the gate run and passes alone on the same tree. The row stays green
 /// (`ok` / `ok-incremental`): it is not a regression of the PR, but the
 /// notice names the tests. There is no dedicated `resultado` value on
-/// purpose: every existing reader (`es_verde`, `es_rojo`, `rojo_real`,
+/// purpose: every existing reader (`es_verde`, `rojo_real`,
 /// the harvest) judges the row by its green result, so the delivery is not
 /// returned and `registrar` / `mergear` accept it.
 pub const ENVIRONMENT_DEPENDENT: &str = "environment-dependent";
@@ -286,12 +286,6 @@ pub fn is_known_value(result: &str) -> bool {
         || RED.contains(&result)
 }
 
-/// Is this a red value of the catalog? (mechanical refusals only fire on reds).
-#[must_use]
-pub fn es_rojo(result: &str) -> bool {
-    RED.contains(&result)
-}
-
 /// Total mapping: `(verdict, origin)` for each historical value.
 ///
 /// A red without attribution degrades to `NoVerdict`, never to a default
@@ -414,8 +408,6 @@ mod tests {
             false,
             false
         ));
-        assert!(!es_rojo("ok-incremental"));
-        assert!(!es_rojo("ok"));
         assert!(!is_known_value(ENVIRONMENT_DEPENDENT));
         assert!(from_result(ENVIRONMENT_DEPENDENT, &Context::default()).is_err());
     }

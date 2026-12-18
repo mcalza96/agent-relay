@@ -9,7 +9,8 @@
 //! only doors are `relay_log::gate` (write) and `relay_log::consultas::
 //! gate_rows*` (read). The hit set must equal the allowlist EXACTLY.
 //!
-//! The allowlist is empty: no file outside `relay-log` mentions a gate book.
+//! Allowlist: empty. The one entry (`relay-dist/src/presets.rs`, gate-preset
+//! smoke evidence) left with the preset half of the bridge.
 
 const PATTERNS: [&str; 2] = ["gates.jsonl", "gates-archivo.jsonl"];
 

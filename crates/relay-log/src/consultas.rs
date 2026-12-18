@@ -7,10 +7,6 @@
 //! the final states. The importer also upserts archived `.delivery`
 //! files (live files win, native projections win over imports), so an
 //! archived-only receipt answers here; archived files never emit events.
-//!
-//! `cause_counts_by_day` is not a parity query: it counts retired
-//! receipts carrying a `causa` under any live suffix (`.delivery` and
-//! `.json.discarded`), by `ts` day.
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,25 +20,6 @@ use crate::Error;
 /// Estados finales: no cuentan como vivos. Ambas grafías cuentan;
 /// [`normalizar`] las unifica y los lectores comparan la forma normalizada.
 pub const FINALES: &[&str] = &["closed", "discarded", "superseded", "dropped"];
-
-/// Vocabulario canónico de la máquina de pedidos.
-///
-/// Un solo lugar: los lectores normalizan contra [`normalizar`] y los
-/// escritores nuevos solo emiten estas grafías. `queued`/`launching`/`launched`
-/// nombran la cola y el arranque; `delivered`/`in_gate`/`blocked` la entrega;
-/// `integrated`/`superseded`/`discarded`/`closed` son finales.
-pub const ESTADOS: &[&str] = &[
-    "queued",
-    "launching",
-    "launched",
-    "delivered",
-    "in_gate",
-    "blocked",
-    "integrated",
-    "superseded",
-    "discarded",
-    "closed",
-];
 
 /// Estados finales en grafía canónica.
 pub const FINALES_CANONICOS: &[&str] = &["integrated", "superseded", "discarded", "closed"];
@@ -304,44 +281,6 @@ pub fn vivos(base: &Connection) -> Result<Vec<String>, Error> {
         .map_err(Error::Sql)
 }
 
-/// Causes per day over the projected receipts.
-///
-/// Day (`YYYY-MM-DD` of the receipt `ts`) to cause to retired-request count.
-/// Only the closed [`crate::relaunch_cause::RELAUNCH_CAUSES`] list counts:
-/// rows without a cause (or with anything else) never appear here. Both
-/// superseded receipts (from `lanzar --retry`) and discarded ones (from
-/// `descartar`) carry `causa`, so one relaunch counts once, on the day the
-/// old request retired.
-///
-/// Reads the `recibos` projection (one row per live id), not the append-only
-/// `eventos` log, so an idempotent rewrite of the same discard still counts
-/// once.
-pub fn cause_counts_by_day(
-    base: &Connection,
-) -> Result<BTreeMap<String, BTreeMap<String, i64>>, Error> {
-    let mut consulta = base.prepare(
-        "SELECT substr(ts, 1, 10), json_extract(datos, '$.causa'), COUNT(*) FROM recibos
-          WHERE json_extract(datos, '$.causa') IN (?1, ?2, ?3, ?4, ?5)
-          GROUP BY 1, 2 ORDER BY 1, 2",
-    )?;
-    let causas = crate::relaunch_cause::RELAUNCH_CAUSES;
-    let filas = consulta.query_map(
-        rusqlite::params![causas[0], causas[1], causas[2], causas[3], causas[4]],
-        |fila| {
-            let dia: String = fila.get(0)?;
-            let causa: String = fila.get(1)?;
-            let total: i64 = fila.get(2)?;
-            Ok((dia, causa, total))
-        },
-    )?;
-    let mut grupos: BTreeMap<String, BTreeMap<String, i64>> = BTreeMap::new();
-    for fila in filas {
-        let (dia, causa, total) = fila.map_err(Error::Sql)?;
-        grupos.entry(dia).or_default().insert(causa, total);
-    }
-    Ok(grupos)
-}
-
 /// `status` of the `recibos` table row for `id`, if any: read straight
 /// from the table, never through the file fallback.
 pub fn estado_fila(base: &Connection, id: &str) -> Option<String> {
@@ -500,16 +439,12 @@ pub fn ids_eventos(base: &Connection) -> Result<Vec<String>, Error> {
 }
 
 /// Every gate result row, oldest first: the `datos` of each
-/// `gate.finished` event, in arrival order. Retention is
-/// [`gate_rows_since`], applied by readers that need a window.
+/// `gate.finished` event, in arrival order.
 pub fn gate_rows(base: &Connection) -> Result<Vec<Value>, Error> {
-    gate_rows_filtered(base, None)
-}
-
-/// Gate rows whose run start (`inicio`, the event `ts`) is at or after
-/// `desde` (ISO text, lexicographic): the retention window over events.
-pub fn gate_rows_since(base: &Connection, desde: &str) -> Result<Vec<Value>, Error> {
-    gate_rows_filtered(base, Some(desde))
+    let mut consulta =
+        base.prepare("SELECT datos, modo FROM eventos WHERE tipo = ?1 ORDER BY id")?;
+    let filas = consulta.query_map([crate::gate::TIPO], gate_row)?;
+    filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
 }
 
 /// Gate rows for a summary view: the newest `ultimas` (all when `None`)
@@ -583,25 +518,6 @@ fn gate_row(fila: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         }
     }
     Ok(valor)
-}
-
-fn gate_rows_filtered(base: &Connection, desde: Option<&str>) -> Result<Vec<Value>, Error> {
-    match desde {
-        Some(desde) => {
-            let mut consulta = base.prepare(
-                "SELECT datos, modo FROM eventos WHERE tipo = ?1 AND ts >= ?2 ORDER BY id",
-            )?;
-            let filas =
-                consulta.query_map(rusqlite::params![crate::gate::TIPO, desde], gate_row)?;
-            filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
-        }
-        None => {
-            let mut consulta =
-                base.prepare("SELECT datos, modo FROM eventos WHERE tipo = ?1 ORDER BY id")?;
-            let filas = consulta.query_map([crate::gate::TIPO], gate_row)?;
-            filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
-        }
-    }
 }
 
 /// Gate rows of one mode (`completa`, `incremental`, …), oldest first:
@@ -834,14 +750,6 @@ pub fn firmas(base: &Connection) -> Result<Vec<Value>, Error> {
         Ok(Value::Object(fila_json))
     })?;
     filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
-}
-
-/// Signatures of PR `pr`, oldest first.
-pub fn firmas_de_pr(base: &Connection, pr: i64) -> Result<Vec<Value>, Error> {
-    Ok(firmas(base)?
-        .into_iter()
-        .filter(|f| f.get("pr").and_then(Value::as_i64) == Some(pr))
-        .collect())
 }
 
 /// Session registry rows as legacy-shaped objects

@@ -239,6 +239,10 @@ pub fn entries(adapters_dir: &Path, base: &Path) -> BTreeMap<String, String> {
     files
 }
 
+/// Project local config holding install data (parity with
+/// `core.config.RUTA_LOCAL`; `relay` lives here, never versioned).
+const RUTA_LOCAL: &str = ".agent-relay/local.toml";
+
 /// Creates the parent dir of `path`, unless it is the bare file name.
 pub(crate) fn asegurar_padre(path: &Path) -> Result<(), super::instalar::Error> {
     if let Some(padre) = path.parent() {
@@ -246,6 +250,70 @@ pub(crate) fn asegurar_padre(path: &Path) -> Result<(), super::instalar::Error> 
             std::fs::create_dir_all(padre).map_err(|e| super::instalar::Error::Falla {
                 paso: "escribir",
                 detalle: format!("no se puede escribir {} ({e})", path.display()),
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Declares `relay = "binario"` in the project local config (parity with
+/// `dist.install.fija_modo_binario`, DIST-MODO).
+///
+/// Replaces the relay line when present, appends it otherwise, and ignores
+/// the binary in git when the project already carries a `.gitignore`.
+pub fn fija_modo_binario(project: &Path) -> Result<(), super::instalar::Error> {
+    use super::instalar::Error;
+    let toml = project.join(RUTA_LOCAL);
+    let linea = "relay = \"binario\"\n";
+    asegurar_padre(&toml)?;
+    if toml.is_file() {
+        let texto = std::fs::read_to_string(&toml).map_err(|e| Error::Falla {
+            paso: "leer",
+            detalle: format!("no se puede leer {} ({e})", toml.display()),
+        })?;
+        let mut sale = String::new();
+        let mut vista = false;
+        for l in texto.lines() {
+            let es_relay = l
+                .trim_start()
+                .strip_prefix("relay")
+                .is_some_and(|r| r.trim_start().starts_with('='));
+            if es_relay {
+                sale.push_str("relay = \"binario\"");
+                vista = true;
+            } else {
+                sale.push_str(l);
+            }
+            sale.push('\n');
+        }
+        if !vista {
+            sale.push_str(linea);
+        }
+        std::fs::write(&toml, sale).map_err(|e| Error::Falla {
+            paso: "escribir",
+            detalle: format!("no se puede escribir {} ({e})", toml.display()),
+        })?;
+    } else {
+        std::fs::write(&toml, linea).map_err(|e| Error::Falla {
+            paso: "escribir",
+            detalle: format!("no se puede escribir {} ({e})", toml.display()),
+        })?;
+    }
+    let gitignore = project.join(".gitignore");
+    if gitignore.is_file() {
+        let actual = std::fs::read_to_string(&gitignore).map_err(|e| Error::Falla {
+            paso: "leer",
+            detalle: format!("no se puede leer {} ({e})", gitignore.display()),
+        })?;
+        if !actual.contains("relay.pyz") {
+            let mut texto = actual;
+            if !texto.is_empty() && !texto.ends_with('\n') {
+                texto.push('\n');
+            }
+            texto.push_str("relay.pyz\n");
+            std::fs::write(&gitignore, texto).map_err(|e| Error::Falla {
+                paso: "escribir",
+                detalle: format!("no se puede escribir {} ({e})", gitignore.display()),
             })?;
         }
     }

@@ -45,7 +45,4 @@ pub enum Error {
     /// A ticket field is missing or malformed.
     #[error("ticket no parseable: {0}")]
     Ticket(String),
-    /// Listing the tree failed (git fell back to the walk, or both failed).
-    #[error("nucleo ilegible: {0}")]
-    Nucleo(String),
 }

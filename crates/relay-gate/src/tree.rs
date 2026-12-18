@@ -15,7 +15,6 @@ use relay_git::arbol::Git;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Warm slots per project: one per simultaneous gate; past them, a temporary tree.
@@ -701,13 +700,13 @@ pub fn sanitize_recycled_target(target: &Path) -> Vec<PathBuf> {
     removed
 }
 
+/// Copies a tree through the one clone primitive: copy-on-write where the
+/// platform has it, a plain copy on Windows (never a bare `cp`).
 fn copy_tree(from: &Path, to: &Path) -> bool {
-    Command::new("cp")
-        .arg("-cR")
-        .arg(from)
-        .arg(to)
-        .output()
-        .is_ok_and(|o| o.status.success())
+    matches!(
+        relay_core::fs::clone_dir_cow(from, to),
+        Ok(relay_core::fs::CowClone::Cloned)
+    )
 }
 
 /// Seed `tree` with the project's `[estado]`: dependencies cloned, caches
