@@ -23,7 +23,7 @@ pub mod terminados;
 pub mod trabados;
 pub mod traza;
 
-pub use autorizacion::{Decision, Denegado, Marca, Tipo};
+pub use autorizacion::{Decision, Denegado, Tipo};
 pub use drenar::Reporte;
 pub use dueno::{es_pregunta, etiqueta_dueno};
 pub use identidad::{desde_sesion, Resolucion};
