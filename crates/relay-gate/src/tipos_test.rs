@@ -283,6 +283,25 @@ fn build_message(rule: u8, detail: &str, path: &str, line: u32, fix: &str) -> St
     format!("test-types rule {rule} (D-334): {detail} at {path}:{line}. {fix}")
 }
 
+/// Whether the new file `path` declares a test case in its added lines.
+/// A shared helper module under `tests/` (Rust `tests/common/mod.rs`,
+/// `conftest.py`, a JS fixture file) declares none and is not a new test.
+fn declares_case(path: &str, added: &[AddedLine]) -> bool {
+    const MARKERS: [&str; 7] = [
+        "#[test]",
+        "#[tokio::test",
+        "def test",
+        "class Test",
+        "test(",
+        "it(",
+        "describe(",
+    ];
+    added.iter().filter(|l| l.path == path).any(|l| {
+        let t = l.text.trim_start();
+        MARKERS.iter().any(|m| t.starts_with(m))
+    })
+}
+
 /// The three D-334 rejections over `diff` (unified) and `changed`.
 ///
 /// `changed` holds the paths touched by the delivery; the rule-1
@@ -299,6 +318,7 @@ pub fn check(diff: &str, changed: &[String]) -> Vec<Rejection> {
     for file in &files {
         if file.is_new
             && is_test_path(&file.path)
+            && declares_case(&file.path, &added)
             && !touched.iter().any(|t| *t != file.path && !is_test_path(t))
         {
             out.push(Rejection {

@@ -61,6 +61,48 @@ fn test_types_r1_paired_new_passes() {
     assert!(out.is_empty(), "{out:?}");
 }
 
+/// A shared helper module under `tests/` with no test case is not a new
+/// test (mcview #217): it passes even when nothing else is touched.
+const NEW_HELPER_ONLY: &str =
+    "diff --git a/crates/x/tests/common/mod.rs b/crates/x/tests/common/mod.rs\n\
+ new file mode 100644\n\
+ index 0000000..3b18e51\n\
+ --- /dev/null\n\
+ +++ b/crates/x/tests/common/mod.rs\n\
+ @@ -0,0 +1,3 @@\n\
+ +pub fn ayuda() -> u8 {\n\
+ +    1\n\
+ +}\n";
+
+#[test]
+fn test_types_r1_helper_module_without_cases_passes() {
+    let out = check(
+        NEW_HELPER_ONLY,
+        &to_strings(&["crates/x/tests/common/mod.rs"]),
+    );
+    assert!(out.is_empty(), "{out:?}");
+}
+
+/// The same lone file with a Rust case is still a new test: rejected.
+const NEW_RUST_CASE_ONLY: &str = "diff --git a/crates/x/tests/nuevo.rs b/crates/x/tests/nuevo.rs\n\
+ new file mode 100644\n\
+ index 0000000..3b18e51\n\
+ --- /dev/null\n\
+ +++ b/crates/x/tests/nuevo.rs\n\
+ @@ -0,0 +1,2 @@\n\
+ +#[test]\n\
+ +fn caso() {}\n";
+
+#[test]
+fn test_types_r1_lone_rust_case_rejects() {
+    let out = check(
+        NEW_RUST_CASE_ONLY,
+        &to_strings(&["crates/x/tests/nuevo.rs"]),
+    );
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].rule, 1);
+}
+
 const NEW_NON_TEST_ONLY: &str = "diff --git a/src/solo.py b/src/solo.py\n\
  new file mode 100644\n\
  index 0000000..3b18e51\n\
