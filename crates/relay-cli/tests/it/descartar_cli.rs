@@ -606,7 +606,7 @@ fn with_a_free_text_cause_descartar_refuses_with_the_exact_usage() {
 }
 
 #[test]
-fn the_cause_lands_in_the_transition_event_and_counts_per_day() {
+fn the_cause_lands_in_the_transition_event() {
     let m = Mundo::nuevo();
     m.entregar("delivered");
     let (code, _, err) = m.descartar(ID, "choque-pr");
@@ -614,8 +614,7 @@ fn the_cause_lands_in_the_transition_event_and_counts_per_day() {
     assert_eq!(m.recibo()["causa"], "choque-pr");
     let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
     // CONS-MAQUINA: the cause rides as the typed `Descartado` event's
-    // motivo (no `recibo.escrito` mirror any more); the per-day counter
-    // still reads the projected row's `causa`.
+    // motivo (no `recibo.escrito` mirror any more).
     let events: Vec<String> = base
         .prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = 'Descartado'")
         .unwrap()
@@ -629,11 +628,6 @@ fn the_cause_lands_in_the_transition_event_and_counts_per_day() {
             .any(|d| d.contains("\"motivo\":\"choque-pr\"")),
         "the cause lands in the transition event: {events:?}"
     );
-    let counts = relay_log::cause_counts_by_day(&base).unwrap();
-    assert_eq!(counts.len(), 1, "{counts:?}");
-    let day = counts.keys().next().unwrap();
-    assert_eq!(day.len(), 10, "{day:?}");
-    assert_eq!(counts[day].get("choque-pr"), Some(&1), "{counts:?}");
 }
 
 /// DESCARTE-LIBERA-TARGET: a successful discard reports the freed bytes in

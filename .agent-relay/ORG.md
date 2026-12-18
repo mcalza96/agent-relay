@@ -16,13 +16,13 @@ Coordina las líneas y presenta localhost + cambios al dueño. Es el cuello secu
 
 ## Roles declarados
 
-- dev · harness grok
+- dev
 - dueno · sin-rojo, candados-ok
-- patrulla · harness opencode
-- pm · harness opencode · asignar
-- pm-ejecutable · harness opencode · buzón PM-ejecutable
-- po · harness codex · aprobar:po, asignar
-- tecnica · harness claude · aprobar:tecnica, mergear, cerrar, autoriza:sin-rojo, autoriza:candados-ok, autoriza:tope
+- patrulla
+- pm · asignar
+- pm-ejecutable · buzón PM-ejecutable
+- po · aprobar:po, asignar
+- tecnica · aprobar:tecnica, mergear, cerrar, autoriza:sin-rojo, autoriza:candados-ok, autoriza:tope
 
 PMs, líneas y decisiones vivas: `relay panel` / gestión.
 

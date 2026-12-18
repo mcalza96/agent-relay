@@ -126,7 +126,7 @@ mod tests {
         );
         assert_eq!(
             codigo_salida(
-                &json!({"merge_auto": {"estado": "no-encolado", "codigo": NoEncolado::ROJA_OTRA}})
+                &json!({"merge_auto": {"estado": "no-encolado", "codigo": NoEncolado::PROYECTO_AMBIGUO}})
             ),
             0
         );

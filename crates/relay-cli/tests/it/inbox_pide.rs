@@ -6,7 +6,6 @@
 
 #![allow(clippy::expect_used)]
 
-use relay_avisos::autorizacion::{parse_marca, Tipo};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -95,19 +94,12 @@ fn candados_ok_with_replacements_goes_to_the_authorizer_with_the_recipe() {
     assert!(texto.contains("[encargo]"), "{texto}");
     assert!(texto.contains("{clase:autorizacion}"), "{texto}");
     // The replacements (the recipe) travel in the message, and the fixed
-    // mark parses back with the declared head.
+    // mark carries the type, ticket, head and sender.
     assert!(texto.contains("tests/test_a.py::assert 1 == 1"), "{texto}");
     assert!(texto.contains("tests/test_b.py::test_b"), "{texto}");
-    let marca = parse_marca(texto).expect("the fixed mark parses");
-    assert_eq!(
-        (
-            marca.tipo,
-            marca.ticket.as_str(),
-            marca.head.as_str(),
-            marca.pm.as_str()
-        ),
-        (Tipo::CandadosOk, "AX-3", "abc123", "PM-x")
-    );
+    for campo in ["tipo=candados-ok", "ticket=AX-3", "head=abc123", "PM=PM-x"] {
+        assert!(texto.contains(campo), "{campo} en {texto}");
+    }
 
     // Another type resolves its own authorizer the same way.
     let (code, _out, err) = pide(

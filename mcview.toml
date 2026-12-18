@@ -102,6 +102,12 @@ dst = "crates/relay-engine/src/merge_encolar.rs:encolar_merge"
 cannot_reach = true
 
 [[locks]]
+name = "approving records the signature, it does not requeue"
+src = "paso_aprobar"
+dst = "crates/relay-gate/src/cola_reintento.rs:reencolar_por_firma"
+cannot_reach = true
+
+[[locks]]
 name = "registering a PR records it, it does not enqueue the merge"
 src = "paso_registrar_pr"
 dst = "crates/relay-engine/src/merge_encolar.rs:encolar_merge"
