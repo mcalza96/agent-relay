@@ -12,7 +12,6 @@ use relay_gate::delivery::{deliver, full, green, FullRequest, Outcome, Request};
 use relay_git::arbol::GitCli;
 use serde_json::Value;
 use std::path::Path;
-use std::process::Command;
 
 const FAIL_ONE: &str = r#"<testsuite tests="1" failures="1" errors="0"><testcase classname="m" name="roto"><failure message="x"/></testcase></testsuite>"#;
 const SOLO_PASS_ONE: &str = r#"<testsuite tests="1" failures="0" errors="0"><testcase classname="m" name="roto"/></testsuite>"#;
@@ -24,20 +23,7 @@ const SOLO_MIXED: &str = r#"<testsuite tests="2" failures="1" errors="0"><testca
 const FAIL_FOUR: &str = r#"<testsuite tests="4" failures="4" errors="0"><testcase classname="m" name="t1"><failure message="x"/></testcase><testcase classname="m" name="t2"><failure message="x"/></testcase><testcase classname="m" name="t3"><failure message="x"/></testcase><testcase classname="m" name="t4"><failure message="x"/></testcase></testsuite>"#;
 const SOLO_PASS_FOUR: &str = r#"<testsuite tests="4" failures="0" errors="0"><testcase classname="m" name="t1"/><testcase classname="m" name="t2"/><testcase classname="m" name="t3"/><testcase classname="m" name="t4"/></testsuite>"#;
 
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 /// Temp repo with the gate and rerun fixtures; `solo` selects the rerun
 /// JUnit the `rojo` template copies over the gate one.

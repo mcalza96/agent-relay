@@ -7,23 +7,9 @@ use relay_core::testkit::github::FalsoGitHub;
 use relay_engine::merge_previo::{falta_preview, prechequear, Freno, Previo};
 use relay_git::arbol::GitCli;
 use serde_json::json;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 
-fn git(repo: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 struct Caso {
     _d: tempfile::TempDir,

@@ -173,6 +173,32 @@ pub mod git {
         Ok(String::from_utf8_lossy(&salida.stdout).trim().to_string())
     }
 
+    /// `git -C repo args` for a test: panics with git's stderr on failure,
+    /// returns trimmed stdout. Commits carry a fixture identity, so a test
+    /// repo needs no `user.name` of its own.
+    ///
+    /// # Panics
+    /// When git cannot start or exits non-zero.
+    pub fn run(repo: &Path, args: &[&str]) -> String {
+        let salida = crate::entorno::entorno_git()
+            .arg("-C")
+            .arg(repo)
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "fixture")
+            .env("GIT_AUTHOR_EMAIL", "fixture@local")
+            .env("GIT_COMMITTER_NAME", "fixture")
+            .env("GIT_COMMITTER_EMAIL", "fixture@local")
+            .output()
+            .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        assert!(
+            salida.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&salida.stderr)
+        );
+        String::from_utf8_lossy(&salida.stdout).trim().to_string()
+    }
+
     /// `git init -b main` plus one committed file; returns the head sha.
     pub fn init(repo: &Path, archivo: &str, contenido: &str) -> Result<String, ErrorFixture> {
         std::fs::create_dir_all(repo).map_err(|e| ErrorFixture(e.to_string()))?;
