@@ -25,7 +25,6 @@ pub mod traza;
 
 pub use autorizacion::{Decision, Denegado, Marca, Tipo};
 pub use drenar::Reporte;
-pub use dueno::{es_pregunta, etiqueta_dueno};
 pub use identidad::{desde_sesion, Resolucion};
 pub use resuelto::{referencia_de, Evidencia};
 pub use ruteo::{Clase, Modo};
