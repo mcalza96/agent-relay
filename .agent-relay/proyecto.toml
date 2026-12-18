@@ -76,6 +76,12 @@ tests_arbol = [
 # RUST-94: la frontera vive en relay-rules (la impone cargo).
 checks_registro = [
   'relay status sin-retroceso . "$GATE_HEAD" "$RELAY_INBOX" --main "$GATE_BASE" --estado-ok "$RELAY_ESTADO_OK"',
+  # HUERFANOS-REGISTRO (aviso, no bloquea): mcview marks product symbols that
+  # lost their last product use in the head. `checks_registro` reads the JSON
+  # after the marker and prints it as a warning; `|| true` keeps a missing
+  # mcview or a failed diff from stopping registration. Today it does not mark
+  # #2060's relay_gate::verdict::es_rojo (documented gap in the ticket report).
+  'printf "[huerfanos-registro]\n"; mcview --json --diff "$GATE_BASE" || true',
 ]
 # REGISTROS-POR-LINEA: rutas relativas al repo cuyas entradas se editan por
 # línea.

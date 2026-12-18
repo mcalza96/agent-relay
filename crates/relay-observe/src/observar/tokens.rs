@@ -353,12 +353,12 @@ pub fn pasada<P: Puerto>(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod pruebas {
     use super::*;
-    use std::path::PathBuf;
 
     fn lee(nombre: &str) -> String {
-        let ruta = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        let ruta = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests")
             .join("fixtures")
             .join("observar")
@@ -398,7 +398,7 @@ mod pruebas {
     #[test]
     fn tokens_primera_muestra_es_solo_linea_base() {
         let sal = diferencia(&json!({
-            "op": "tokens-dif", "anterior": null,
+            "anterior": null,
             "totales": {"entrada": 1, "cache": 2, "salida": 3},
             "ts": 1700000000.0, "intervalo": 600.0,
             "ahora_iso": "2026-11-30T11:10:00-03:00",
@@ -410,7 +410,7 @@ mod pruebas {
     #[test]
     fn tokens_ciego_repetido_no_escribe() {
         let sal = diferencia(&json!({
-            "op": "tokens-dif",
+
             "anterior": {"ts": 1699999000.0, "totales": null},
             "totales": null,
             "ts": 1700000000.0, "intervalo": 600.0,
@@ -422,7 +422,7 @@ mod pruebas {
     #[test]
     fn tokens_dif_negativa_se_anula() {
         let sal = diferencia(&json!({
-            "op": "tokens-dif",
+
             "anterior": {"ts": 1699999000.0, "totales": {"entrada": 5, "cache": 5, "salida": 5}},
             "totales": {"entrada": 6, "cache": 1, "salida": 6},
             "ts": 1700000000.0, "intervalo": 600.0,

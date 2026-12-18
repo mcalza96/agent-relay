@@ -2,7 +2,7 @@
 //! freno as checks, owner 2026-12-07).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::checks_registro::{exigir, Contexto};
+use relay_engine::checks_registro::{exigir, huerfanos_de, Contexto, AVISO_MARCA};
 use relay_git::arbol::GitCli;
 use std::path::Path;
 
@@ -145,7 +145,63 @@ fn un_head_que_porta_su_check_se_juzga_con_su_propia_lista() {
     assert_eq!(exigir(p, &GitCli, &c), Ok(()));
 }
 
+// HUERFANOS-REGISTRO (PM decision A): the 7-case table pins what today's
+// mcview marks. Recorded `mcview --json --diff <base>` output at each fixture
+// head lives in `crates/relay-engine/tests/fixtures/huerfanos/<pr>.json`
+// (mcview 0.2.0, 2026-12-18). The SHAs are fixed fixtures of this repository's
+// history: #2057 e63b1c0720d0..5c5c39a39, #2060 1a2e949459f4..6a7f3b3e8,
+// #2059 1a2e949459f4..0aa76e9de, #2062 1a2e94945..a61fb79a0,
+// #2044 93573ec01dbc..fb511535e, #2063 1a2e94945..37ada40fc,
+// #2064 1a2e94945..7003bfd4e.
+#[test]
+fn option_a_marks_the_measured_fixtures() {
+    let casos: &[(&str, &str, &[&str])] = &[
+        (
+            "2057",
+            include_str!("../fixtures/huerfanos/2057.json"),
+            &["relay_engine::ops_worktree::frescura_ocupada_s"],
+        ),
+        // #2060 is a documented gap, never a pass: the rule must mark
+        // `relay_gate::verdict::es_rojo` and today's mcview does not. In the
+        // base its only caller (`rechazo_mecanico`) was already unreachable
+        // from product, so `huerfanos_nuevos` (newly orphan) does not list
+        // it; the rule needs direct per-symbol product references, which
+        // mcview's CLI does not expose. The mcview adjustment is its own
+        // project's pedido.
+        ("2060", include_str!("../fixtures/huerfanos/2060.json"), &[]),
+        (
+            "2059",
+            include_str!("../fixtures/huerfanos/2059.json"),
+            &[
+                "relay_avisos::resuelto::evidencia_pr",
+                "relay_avisos::resuelto::evidencia_ticket",
+            ],
+        ),
+        (
+            "2062",
+            include_str!("../fixtures/huerfanos/2062.json"),
+            &[
+                "relay_engine::ops_worktree::frescura_ocupada_s",
+                "relay_observe::observar::indicadores::observa_gates",
+            ],
+        ),
+        ("2044", include_str!("../fixtures/huerfanos/2044.json"), &[]),
+        ("2063", include_str!("../fixtures/huerfanos/2063.json"), &[]),
+        ("2064", include_str!("../fixtures/huerfanos/2064.json"), &[]),
+    ];
+    for (pr, salida, esperado) in casos {
+        let marcas = huerfanos_de(&format!("{AVISO_MARCA}\n{salida}"))
+            .unwrap_or_else(|| panic!("PR #{pr}: the warning section parses"));
+        let vistas: Vec<String> = marcas
+            .iter()
+            .map(|m| format!("{}::{}", m.modulo(), m.nombre))
+            .collect();
+        assert_eq!(vistas, *esperado, "PR #{pr}");
+    }
+}
+
 // LIVIANO-SIN-RANURA: the registrar-pr checks run no build, so they hold
+
 // no slot: with the only slot held, they still finish at once and leave no
 // gate wait marker behind.
 #[test]

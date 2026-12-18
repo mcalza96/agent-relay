@@ -385,25 +385,88 @@ pub fn recent_commit(
     false
 }
 
-/// Whether any live process outside this process's own chain runs
-/// `entregar` for `id` (VIGIA-SIN-FALSO-CAIDO): the dev's delivery is in
+/// Whether any live process outside this process's own chain and the
+/// watched dev's tree runs a real `entregar` for `id`
+/// (VIGIA-SIN-FALSO-CAIDO, VIGIA-ESPERA-ENTREGA): the dev's delivery is in
 /// flight, even when its harness session reads dead. Best-effort snapshot
 /// scan, like the target-dir guard below: a missed process only fails to
 /// add this protection, it never sweeps anything by itself.
 #[must_use]
-pub fn delivery_in_flight(id: &str) -> bool {
+pub fn delivery_in_flight(id: &str, vigilado: u32) -> bool {
     if id.is_empty() {
         return false;
     }
     let Some(tabla) = relay_core::proceso::listar() else {
         return false;
     };
-    let chain = relay_core::proceso::ancestros(&tabla, std::process::id());
-    tabla.iter().any(|p| {
-        !chain.contains(&p.pid)
-            && p.command_line().contains("entregar")
-            && p.command_line().contains(id)
-    })
+    entrega_en_curso(&tabla, id, vigilado, std::process::id())
+}
+
+/// Pure over one process snapshot: a real `entregar` of `id` runs in it,
+/// outside `vigilado`'s tree and `propio`'s ancestor chain. The watched
+/// dev's tree is dropped because its own argv quotes the delivery command
+/// (the prompt), so no process of a turn can hold itself in flight.
+#[must_use]
+pub fn entrega_en_curso(
+    tabla: &[relay_core::proceso::ProcesoInfo],
+    id: &str,
+    vigilado: u32,
+    propio: u32,
+) -> bool {
+    if id.is_empty() {
+        return false;
+    }
+    let mut fuera = relay_core::proceso::ancestros(tabla, propio);
+    fuera.extend(arbol(tabla, vigilado));
+    tabla
+        .iter()
+        .any(|p| !fuera.contains(&p.pid) && es_entrega_de(p, id))
+}
+
+/// `raiz` and every process below it in `tabla` (a ppid walk). Empty for 0:
+/// an absent pid is no tree, never the whole table.
+fn arbol(tabla: &[relay_core::proceso::ProcesoInfo], raiz: u32) -> Vec<u32> {
+    if raiz == 0 {
+        return Vec::new();
+    }
+    let mut vistos = vec![raiz];
+    let mut i = 0;
+    while i < vistos.len() {
+        let padre = vistos[i];
+        i += 1;
+        for p in tabla {
+            if p.ppid == padre && !vistos.contains(&p.pid) {
+                vistos.push(p.pid);
+            }
+        }
+    }
+    vistos
+}
+
+/// Whether `p` is the relay executable itself running `dev_worktree
+/// entregar` with `--pedido` exactly `id`: a harness or a shell whose argv
+/// merely quotes that command (the dev prompt) is not a delivery, and an id
+/// that is only a prefix of another does not match.
+fn es_entrega_de(p: &relay_core::proceso::ProcesoInfo, id: &str) -> bool {
+    use std::ffi::OsStr;
+    let exe = if p.exe.as_os_str().is_empty() {
+        p.cmdline.first().map_or_else(PathBuf::new, PathBuf::from)
+    } else {
+        p.exe.clone()
+    };
+    let es_relay = exe
+        .file_name()
+        .is_some_and(|n| n == OsStr::new("relay") || n == OsStr::new("relay.exe"));
+    if !es_relay {
+        return false;
+    }
+    let args = &p.cmdline;
+    let subcomando = args
+        .windows(2)
+        .any(|w| w[0] == "dev_worktree" && w[1] == "entregar");
+    let pedido = args.windows(2).any(|w| w[0] == "--pedido" && w[1] == id)
+        || args.iter().any(|a| a.strip_prefix("--pedido=") == Some(id));
+    subcomando && pedido
 }
 
 /// Whether anything under `dir` was written within `ventana_s`
@@ -2077,9 +2140,117 @@ pub fn request_of_worktree(dir: &Path) -> Option<String> {
 mod signal_probes {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use super::{recent_commit, recently_modified};
+    use super::{entrega_en_curso, recent_commit, recently_modified};
     use relay_git::arbol::FalsoGit;
     use std::path::Path;
+
+    const PEDIDO: &str = "VIGIA-ESPERA-ENTREGA--PM-ejecutable--20261218154725-24074";
+    const RELAY: &str = "/Users/mcalzadilla/.agents/skills/scrum-kanban-agents/bin/relay";
+    const INBOX: &str = "/Users/mcalzadilla/agent-relay-gestion/inbox";
+
+    /// One row of a fixed process table.
+    fn fila(pid: u32, ppid: u32, exe: &str, argv: &[&str]) -> relay_core::proceso::ProcesoInfo {
+        relay_core::proceso::ProcesoInfo {
+            pid,
+            ppid,
+            name: exe.rsplit('/').next().unwrap_or(exe).to_string(),
+            exe: exe.into(),
+            cmdline: argv.iter().map(|a| (*a).to_string()).collect(),
+            cwd: std::path::PathBuf::new(),
+            environ: Vec::new(),
+            cpu_percent: 0.0,
+            rss_bytes: 0,
+            start_time: 0,
+            zombie: false,
+        }
+    }
+
+    /// The dev as its harness runs it: the prompt rides argv, and the prompt
+    /// quotes the delivery command with the pedido id.
+    fn dev(pid: u32) -> relay_core::proceso::ProcesoInfo {
+        let prompt = format!(
+            "TO: dev-VIGIA-ESPERA-ENTREGA ... al terminar corre {RELAY} dev_worktree \
+             entregar {INBOX} --pedido {PEDIDO} --commit $(git rev-parse HEAD)"
+        );
+        fila(
+            pid,
+            1,
+            "/Users/mcalzadilla/.cache/opencode/bin/opencode-real",
+            &["opencode-real", "run", "--title", "dev", PEDIDO, &prompt],
+        )
+    }
+
+    /// The delivery itself: the relay executable with its real argv.
+    fn entrega(pid: u32, ppid: u32, id: &str) -> relay_core::proceso::ProcesoInfo {
+        fila(
+            pid,
+            ppid,
+            RELAY,
+            &[
+                RELAY,
+                "dev_worktree",
+                "entregar",
+                INBOX,
+                "--pedido",
+                id,
+                "--commit",
+                "7ec17d5",
+            ],
+        )
+    }
+
+    #[test]
+    fn a_dev_prompt_is_not_a_live_delivery() {
+        // The harness argv quotes `entregar ... --pedido <id>`: the old
+        // substring match held the watcher forever on this row alone.
+        let tabla = vec![
+            dev(100),
+            fila(
+                101,
+                100,
+                "/bin/zsh",
+                &[
+                    "/bin/zsh",
+                    "-c",
+                    "relay dev_worktree entregar --pedido",
+                    PEDIDO,
+                ],
+            ),
+        ];
+        assert!(!entrega_en_curso(&tabla, PEDIDO, 100, 999));
+        // Even without the watched tree, the exact argv never matches.
+        assert!(!entrega_en_curso(&tabla, PEDIDO, 0, 999));
+    }
+
+    #[test]
+    fn only_the_relay_entregar_of_the_exact_pedido_counts() {
+        let otro = format!("{PEDIDO}-otro");
+        let tabla = vec![
+            entrega(200, 50, PEDIDO),
+            // A longer id that merely starts with the same text.
+            entrega(201, 50, &otro),
+            // The same pedido in another subcommand.
+            fila(
+                202,
+                50,
+                RELAY,
+                &[RELAY, "dev_worktree", "retocar", "--pedido", PEDIDO],
+            ),
+        ];
+        assert!(entrega_en_curso(&tabla, PEDIDO, 0, 999));
+        assert!(!entrega_en_curso(&tabla, "OTRO-PEDIDO", 0, 999));
+        assert!(!entrega_en_curso(&tabla, "", 0, 999));
+    }
+
+    #[test]
+    fn the_watched_tree_is_never_a_delivery() {
+        // The watched pid and its descendants drop out: their argv is the
+        // turn's own prompt, not a delivery it waits for.
+        let tabla = vec![dev(100), entrega(200, 100, PEDIDO)];
+        assert!(!entrega_en_curso(&tabla, PEDIDO, 100, 999));
+        // Outside that tree the same delivery counts.
+        assert!(entrega_en_curso(&tabla, PEDIDO, 0, 999));
+    }
 
     /// VIGIA-SIN-FALSO-CAIDO: locks on the probes the sweep trusts. The
     /// rule-level tests double `recent_activity` away, so a regression

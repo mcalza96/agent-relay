@@ -468,7 +468,8 @@ impl Mundo for MundoReal<'_> {
                 .unwrap_or("")
         };
         let id = campo("id");
-        if !id.is_empty() && crate::recursos::delivery_in_flight(id) {
+        let dev_pid = crate::reacciones::proceso_dev(datos).map_or(0, |(pid, _)| pid);
+        if !id.is_empty() && crate::recursos::delivery_in_flight(id, dev_pid) {
             return true;
         }
         let (project, branch, dir) = (campo("project"), campo("branch"), campo("directory"));

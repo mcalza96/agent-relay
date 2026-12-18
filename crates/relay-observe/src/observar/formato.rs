@@ -1,5 +1,8 @@
-//! Formato compartido del muestreo de tokens (TOKENS-MUESTREO-NATIVO):
-//! enteros JSON y sellos ISO con desplazamiento.
+//! Formato compatible con Python para `observar` (RUST-84C).
+//!
+//! Enteros sin decimal y sellos ISO con el mismo desplazamiento que
+//! imprimía `scripts/observe/observe.py`. Todo lo que ya existe en `pulso`
+//! se reutiliza.
 
 use serde_json::Value;
 
