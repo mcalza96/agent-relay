@@ -824,9 +824,13 @@ impl Efectos for EfectosReal {
         proyectar(&self.inbox, id, campos, quitar, &self.cuando)
     }
 
-    fn avisar(&mut self, buzon: &str, ticket: &str, _hecho: Option<&str>, texto: &str) {
-        self.avisos
-            .push((buzon.to_string(), ticket.to_string(), texto.to_string()));
+    fn avisar(&mut self, buzon: &str, ticket: &str, hecho: Option<&str>, texto: &str) {
+        self.avisos.push((
+            buzon.to_string(),
+            ticket.to_string(),
+            hecho.map(str::to_string),
+            texto.to_string(),
+        ));
     }
 
     fn estado(&mut self, ticket: &str, texto: &str) {
