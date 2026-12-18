@@ -4,7 +4,10 @@
 //! running tool interrupts once and, when the harness can resume, hands the
 //! same session a short continue message before reporting anything; a retry
 //! that goes silent too is reported as a `[bloqueo]` for the PM, once. A
-//! tool running past `busy_min` is reported once. A cut is verified: if the
+//! live `entregar` process of the watched pedido also holds the silence:
+//! it may be waiting for a heavy slot or running its phase, so the clock
+//! restarts when it ends instead of cutting a turn that is only waiting.
+//! A tool running past `busy_min` is reported once. A cut is verified: if the
 //! CLI stays alive and quiet past `gracia_s`, the watcher terminates the
 //! watched pid (the launcher's child) and logs `terminado`. `eof` never
 //! repeats a cut already reported (one notice per fact).
@@ -34,6 +37,11 @@ pub trait Ojos {
     /// history. `false` when the harness cannot resume: the watcher then
     /// reports the cut as before.
     fn reanudar(&mut self) -> bool {
+        false
+    }
+    /// Whether a live `entregar` process of the watched pedido still runs:
+    /// its silence is a wait for a heavy slot or its phase, not a lost turn.
+    fn entrega_viva(&self) -> bool {
         false
     }
     fn avisar(&mut self, clase: &str, texto: &str);
@@ -93,6 +101,9 @@ pub struct Vigia {
     avisado_corte: bool,
     /// A cut was already handed back to the session: never resume twice.
     reintentado: bool,
+    /// The last silence was held by a live delivery: the first quiet tick
+    /// after it ends restarts the clock instead of counting.
+    espera_entrega: bool,
 }
 
 impl Vigia {
@@ -122,6 +133,7 @@ impl Vigia {
             terminado: false,
             avisado_corte: false,
             reintentado: false,
+            espera_entrega: false,
         }
     }
 
@@ -152,6 +164,18 @@ impl Vigia {
                     o.avisar("al-dueno", &texto);
                 }
             }
+            return;
+        }
+        if o.entrega_viva() {
+            self.espera_entrega = true;
+            self.callado = 0;
+            return;
+        }
+        if self.espera_entrega {
+            // The delivery ended: its wait is not the dev's silence, so the
+            // clock runs again from here, not from the last message.
+            self.espera_entrega = false;
+            self.callado = 0;
             return;
         }
         let sin_s = self.callado * self.plazo_s;
