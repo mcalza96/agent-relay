@@ -86,7 +86,6 @@ pub fn filas(gestion: &Path, casa: &Path, memo: &Path) -> Result<Value, String> 
         ahora_min: minutos_de_instante(Sistema.ahora().as_str()),
         ahora_epoch: relay_core::entorno::epoch_now_opcional(),
         memo_dir: memo,
-        registros_linea: None,
         estados: None,
     };
     let filas = relay_engine::proyeccion::lanzables(&entrada);

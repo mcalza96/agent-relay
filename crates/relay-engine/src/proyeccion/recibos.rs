@@ -115,13 +115,6 @@ fn estado_de_recibo(recibo: &serde_json::Value) -> String {
         {
             return "firmado".to_string();
         }
-        if recibo
-            .get("linea_integrada")
-            .and_then(|v| v.as_bool().or_else(|| v.as_str().map(|s| !s.is_empty())))
-            .unwrap_or(false)
-        {
-            return "integrado".to_string();
-        }
         return "registrado".to_string();
     }
     "entregado".to_string()
@@ -224,52 +217,6 @@ pub(crate) fn estados_cola(
         });
     }
     (entradas, regs)
-}
-
-/// Open requests per open line (the `pedidos_vivos_por_linea` union, file side).
-pub(crate) fn pedidos_vivos(
-    registros: &[serde_json::Value],
-    estados: &(Vec<EntradaCola>, Vec<EntradaCola>),
-) -> BTreeMap<String, Vec<serde_json::Value>> {
-    let por_id: BTreeMap<&str, &str> = estados
-        .1
-        .iter()
-        .map(|e| (e.id.as_str(), e.estado.as_str()))
-        .collect();
-    let mut por_linea: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
-    for e in registros {
-        let linea = e.get("linea").and_then(|v| v.as_str()).unwrap_or("");
-        if linea.is_empty() {
-            continue;
-        }
-        let id = e.get("id").and_then(|v| v.as_str()).unwrap_or("");
-        let estado = por_id.get(id).copied().unwrap_or("encolado");
-        if crate::cola_lanzar::TERMINALES.contains(&relay_log::consultas::normalizar(estado)) {
-            continue;
-        }
-        if crate::cola_lanzar::abierto(estado, false) {
-            por_linea
-                .entry(linea.to_string())
-                .or_default()
-                .push(e.clone());
-        }
-    }
-    por_linea
-}
-
-/// Live requests of each line, the rule `lanzables` projects: launch log ×
-/// line, terminal states out. `resueltos` (id -> motor state) carries what a
-/// harness already observed; without it `lanzado` stays open (fail-closed).
-#[must_use]
-pub fn vivos_por_linea(
-    root: &Path,
-    resueltos: Option<&BTreeMap<String, String>>,
-) -> BTreeMap<String, Vec<serde_json::Value>> {
-    let recibos = relay_log::receipts_at(root);
-    let cola = relay_log::queue_at(root);
-    let registros = relay_log::launches_at(root);
-    let estados = estados_cola(root, &cola, &registros, &recibos, resueltos);
-    pedidos_vivos(&registros, &estados)
 }
 
 /// First open request for a ticket over queue files then the log.

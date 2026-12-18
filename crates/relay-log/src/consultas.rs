@@ -304,31 +304,6 @@ pub fn vivos(base: &Connection) -> Result<Vec<String>, Error> {
         .map_err(Error::Sql)
 }
 
-/// Vivos no finales agrupados por linea.
-///
-/// `BTreeMap` para un orden estable sin ordenar en cada llamador.
-pub fn por_linea(base: &Connection) -> Result<BTreeMap<String, Vec<String>>, Error> {
-    let mut consulta = base.prepare(&format!(
-        "SELECT id, json_extract(datos, '$.linea') FROM recibos
-         WHERE sufijo = ?1
-           AND json_extract(datos, '$.status') NOT IN ({})
-           AND json_extract(datos, '$.linea') IS NOT NULL
-         ORDER BY id",
-        finales_sql()
-    ))?;
-    let filas = consulta.query_map([SUFIJO_VIGENTE], |fila| {
-        let id: String = fila.get(0)?;
-        let linea: String = fila.get(1)?;
-        Ok((linea, id))
-    })?;
-    let mut grupos: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for fila in filas {
-        let (linea, id) = fila.map_err(Error::Sql)?;
-        grupos.entry(linea).or_default().push(id);
-    }
-    Ok(grupos)
-}
-
 /// Causes per day over the projected receipts.
 ///
 /// Day (`YYYY-MM-DD` of the receipt `ts`) to cause to retired-request count.
@@ -522,44 +497,6 @@ pub fn ids_eventos(base: &Connection) -> Result<Vec<String>, Error> {
     filas
         .collect::<Result<Vec<String>, _>>()
         .map_err(Error::Sql)
-}
-
-/// One `.delivery` row of a line: callers filter final states in Rust
-/// and rank recency by `ts` (both `YYYY-MM-DDTHH:MM:SSZ`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReciboLinea {
-    /// Receipt id (table key).
-    pub id: String,
-    /// Stored receipt document (raw file text for imported rows).
-    pub datos: Value,
-    /// Row timestamp, lexicographically ordered.
-    pub ts: String,
-}
-
-/// Every `.delivery` row carrying `linea`, oldest first (ties by id).
-/// Final-state filtering stays with the caller: `pendientes` keeps the
-/// non-final ones, `pr_abierta_de_linea` ranks all of them by `(ts, pr)`.
-pub fn recibos_de_linea(base: &Connection, linea: &str) -> Result<Vec<ReciboLinea>, Error> {
-    let mut consulta = base.prepare(
-        "SELECT id, datos, ts FROM recibos
-          WHERE sufijo = ?1
-            AND json_extract(datos, '$.linea') = ?2
-          ORDER BY ts, id",
-    )?;
-    let filas = consulta.query_map(rusqlite::params![SUFIJO_VIGENTE, linea], |fila| {
-        let id: String = fila.get(0)?;
-        let texto: String = fila.get(1)?;
-        let ts: String = fila.get(2)?;
-        let datos: Value = serde_json::from_str(&texto).map_err(|_| {
-            rusqlite::Error::FromSqlConversionFailure(
-                1,
-                rusqlite::types::Type::Text,
-                "recibo no es JSON".into(),
-            )
-        })?;
-        Ok(ReciboLinea { id, datos, ts })
-    })?;
-    filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
 }
 
 /// Every gate result row, oldest first: the `datos` of each
@@ -1084,76 +1021,6 @@ pub fn sesiones_todas(base: Option<&Connection>, gestion: &Path) -> Vec<Value> {
         }
     }
     out
-}
-
-/// Line records in the `lineas` table, oldest update first, as the
-/// record objects readers knew them.
-pub fn lineas(base: &Connection) -> Result<Vec<Value>, Error> {
-    let mut consulta = base.prepare("SELECT datos FROM lineas ORDER BY ts, nombre")?;
-    let textos: Vec<String> = consulta
-        .query_map([], |fila| fila.get(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    textos
-        .iter()
-        .map(|t| {
-            serde_json::from_str::<Value>(t).map_err(|e| Error::Json {
-                motivo: format!("line record is not JSON: {e}"),
-            })
-        })
-        .collect()
-}
-
-/// Line records as the readers knew them: the `lineas` table plus the
-/// frozen `.lineas/*.json` records of lines opened before the cut,
-/// deduped by name, the table row winning. Sorted by name.
-#[must_use]
-pub fn lineas_todas(base: Option<&Connection>, raiz: &Path) -> Vec<Value> {
-    let tabla: BTreeMap<String, Value> = base
-        .and_then(|b| lineas(b).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|fila| {
-            let nombre = fila
-                .get("linea")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            nombre.map(|n| (n, fila))
-        })
-        .collect();
-    let mut out: BTreeMap<String, Value> = BTreeMap::new();
-    let dir = raiz.join(".lineas");
-    if let Ok(rd) = std::fs::read_dir(&dir) {
-        let mut rutas: Vec<std::path::PathBuf> = rd
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|x| x == "json"))
-            .collect();
-        rutas.sort();
-        for ruta in rutas {
-            if let Some(valor) = std::fs::read_to_string(&ruta)
-                .ok()
-                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-                .filter(Value::is_object)
-            {
-                // Key by the record's name, falling back to the file stem
-                // for legacy records that carry no `linea` field.
-                let nombre = valor
-                    .get("linea")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-                    .unwrap_or_else(|| {
-                        ruta.file_stem()
-                            .map(|s| s.to_string_lossy().into_owned())
-                            .unwrap_or_default()
-                    });
-                if !nombre.is_empty() {
-                    out.entry(nombre).or_insert(valor);
-                }
-            }
-        }
-    }
-    out.extend(tabla);
-    out.into_values().collect()
 }
 
 #[cfg(test)]

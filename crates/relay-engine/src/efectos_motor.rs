@@ -312,7 +312,6 @@ pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
             ahora_min: None,
             ahora_epoch: None,
             memo_dir: Path::new(""),
-            registros_linea: None,
             estados: None,
         })
         .into_iter()

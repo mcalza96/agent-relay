@@ -6,6 +6,15 @@
 use relay_config::proyecto::cache_env;
 use std::collections::BTreeMap;
 
+/// A program every platform has on PATH, for `requires` to find.
+fn programa_del_sistema() -> &'static str {
+    if cfg!(windows) {
+        "cmd"
+    } else {
+        "sh"
+    }
+}
+
 fn proyecto_con(texto: &str) -> (tempfile::TempDir, relay_config::ProyectoConfig) {
     let tmp = tempfile::tempdir().expect("tempdir");
     std::fs::create_dir_all(tmp.path().join(".agent-relay")).expect(".agent-relay dir");
@@ -105,9 +114,10 @@ fn present_requires_injects_env_with_expanded_dir_and_creates_it() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let dir = tmp.path().join("build-cache");
     let texto = format!(
-        "[resources.cache]\ndir = \"{}\"\nrequires = \"sh\"\n\
+        "[resources.cache]\ndir = \"{}\"\nrequires = \"{}\"\n\
          env = {{ RUSTC_WRAPPER = \"sccache\", SCCACHE_DIR = \"{{dir}}/sub\" }}\n",
-        dir.display()
+        dir.display(),
+        programa_del_sistema()
     );
     std::fs::create_dir_all(tmp.path().join(".agent-relay")).expect("dir");
     std::fs::write(tmp.path().join(".agent-relay/proyecto.toml"), texto).expect("fixture");
@@ -155,8 +165,11 @@ fn home_in_dir_expands_to_home() {
     std::env::set_var("HOME", casa.path());
     #[cfg(windows)]
     std::env::set_var("USERPROFILE", casa.path());
-    let texto = "[resources.cache]\ndir = \"~/.cache/agent-relay/prueba\"\nrequires = \"sh\"\n";
-    let (_tmp, config) = proyecto_con(texto);
+    let texto = format!(
+        "[resources.cache]\ndir = \"~/.cache/agent-relay/prueba\"\nrequires = \"{}\"\n",
+        programa_del_sistema()
+    );
+    let (_tmp, config) = proyecto_con(&texto);
     let (env, warnings) = cache_env(&config);
     assert!(warnings.is_empty(), "{warnings:?}");
     assert!(env.is_empty());

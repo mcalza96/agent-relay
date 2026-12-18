@@ -20,14 +20,24 @@ fn leer(dir: &Path) -> relay_config::ProyectoConfig {
     relay_config::leer(dir).expect("the fixture reads")
 }
 
+/// A program every platform has on PATH, for `requires` to find.
+fn programa_del_sistema() -> &'static str {
+    if cfg!(windows) {
+        "cmd"
+    } else {
+        "sh"
+    }
+}
+
 #[test]
 fn dev_launch_gets_the_declared_env_with_dir_expanded() {
     let cache = tempfile::tempdir().unwrap();
     let dir = cache.path().join("build-cache");
     let texto = format!(
-        "[resources.cache]\ndir = \"{}\"\nrequires = \"sh\"\n\
+        "[resources.cache]\ndir = \"{}\"\nrequires = \"{}\"\n\
          env = {{ RUSTC_WRAPPER = \"sccache\", SCCACHE_DIR = \"{{dir}}\" }}\n",
-        dir.display()
+        dir.display(),
+        programa_del_sistema()
     );
     let (_tmp, project) = proyecto(&texto);
     let (env, warnings) = cache_env(&leer(&project));

@@ -94,12 +94,8 @@ fn guardar_ledger(dir: &Path, sesion: &str, ledger: &Ledger) {
         return;
     }
     let ruta = relay_engine::mapa::ruta_estado(dir, sesion);
-    let tmp = ruta.with_extension("tmp");
-    let Ok(texto) = serde_json::to_string(ledger) else {
-        return;
-    };
-    if std::fs::write(&tmp, texto).is_ok() {
-        let _ = std::fs::rename(&tmp, &ruta);
+    if let Ok(texto) = serde_json::to_string(ledger) {
+        let _ = relay_core::fs::write_atomic(&ruta, texto);
     }
 }
 

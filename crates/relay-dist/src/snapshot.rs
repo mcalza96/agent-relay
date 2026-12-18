@@ -154,9 +154,7 @@ pub fn instantanea(skill: &Path, base: &Path, ahora: u64) -> Result<PathBuf, Err
     fs::create_dir_all(&raiz).map_err(|e| fs("snapshot", e))?;
     let destino = ruta(base, &sha);
     if destino.is_dir() {
-        // The use marker, not the directory: Windows cannot open a dir.
-        let _ = relay_core::fs::open_lock(&destino.join(".uso"))
-            .and_then(|d| d.set_modified(SystemTime::now()));
+        let _ = relay_core::fs::fijar_mtime(&destino, SystemTime::now());
     } else {
         let tmp = raiz.join(format!(".tmp-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
@@ -291,11 +289,9 @@ mod tests_snapshot {
     fn vieja(base: &std::path::Path, nombre: &str, horas: u64) {
         let dir = base.join("skill").join(nombre);
         std::fs::create_dir_all(&dir).expect("fixture dir");
+        std::fs::write(dir.join("f.txt"), "x").expect("fixture file");
         let mtime = SystemTime::now() - Duration::from_secs(horas * 3600);
-        let marca = dir.join("f.txt");
-        std::fs::write(&marca, "x").expect("fixture file");
-        relay_core::fs::set_modified(&marca, mtime).expect("age fixture");
-        relay_core::fs::set_modified(&dir, mtime).expect("age dir");
+        relay_core::fs::fijar_mtime(&dir, mtime).expect("age dir");
     }
 
     #[test]

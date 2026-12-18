@@ -141,15 +141,8 @@ impl ForjaMemo {
                 }),
             );
         }
-        if let Some(padre) = self.ruta.parent() {
-            if std::fs::create_dir_all(padre).is_err() {
-                return;
-            }
-        }
-        let tmp = self.ruta.with_extension("tmp");
-        if std::fs::write(&tmp, serde_json::Value::Object(mapa).to_string()).is_ok() {
-            let _ = std::fs::rename(&tmp, &self.ruta);
-        }
+        let _ =
+            relay_core::fs::write_atomic(&self.ruta, serde_json::Value::Object(mapa).to_string());
     }
 }
 

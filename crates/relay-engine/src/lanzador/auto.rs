@@ -146,7 +146,7 @@ fn avisar_cumplidas(root: &Path, relay: Option<&Path>, fila: &Value) {
     if cumplidas.is_empty() {
         return;
     }
-    let Ok(_candado) = relay_request::lineas_descarte::candado_lanzar(root) else {
+    let Ok(_candado) = relay_request::candado::candado_lanzar(root) else {
         return;
     };
     let ruta = qdir(root).join("hitos-avisados.json");
@@ -175,14 +175,11 @@ fn avisar_cumplidas(root: &Path, relay: Option<&Path>, fila: &Value) {
         },
     );
     marcas.extend(claves.into_iter().map(|c| (c, true)));
-    let tmp = ruta.with_extension("json.tmp");
-    if std::fs::write(&tmp, serde_json::to_string(&marcas).unwrap_or_default()).is_ok() {
-        let _ = std::fs::rename(&tmp, &ruta);
-    }
+    let _ = relay_core::fs::write_atomic(&ruta, serde_json::to_string(&marcas).unwrap_or_default());
 }
 
 /// The `lanzables()` rows with liveness resolved here (`_base`).
-fn filas(root: &Path, project: &Path, p: &dyn Puerto) -> Vec<Value> {
+fn filas(root: &Path, p: &dyn Puerto) -> Vec<Value> {
     let gestion = root.parent().unwrap_or(root);
     let log = relay_log::launches_at(root);
     let ids: Vec<String> = log
@@ -210,7 +207,6 @@ fn filas(root: &Path, project: &Path, p: &dyn Puerto) -> Vec<Value> {
         ahora_min: crate::lanzables::minutos_de_instante(ahora.as_str()),
         ahora_epoch: relay_core::tiempo::parsear_iso(ahora.as_str()),
         memo_dir: &memo,
-        registros_linea: Some(crate::proyeccion::cupo::registros_por_linea(project)),
         estados: Some(estados),
     };
     let diffs = crate::proyeccion::CacheDiffs::persistente(gestion);
@@ -233,7 +229,7 @@ pub fn lanzar_auto(
         return Vec::new();
     };
     let gestion = root.parent().unwrap_or(root).to_path_buf();
-    let candidatos = filas(root, project, p);
+    let candidatos = filas(root, p);
     for f in &candidatos {
         avisar_cumplidas(root, relay, f);
     }
@@ -288,7 +284,6 @@ pub fn lanzar_auto(
             cause: None,
             retry_sha: None,
             project: Some(&project_s),
-            linea: None,
             // The dev's harness is the project's `[roles.dev].harness`,
             // resolved by `encolar`; never the PM's own session harness.
             harness: None,

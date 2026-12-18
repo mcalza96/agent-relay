@@ -243,6 +243,7 @@ pub fn run(args: &[String]) -> i32 {
                 legacy: None,
                 reconciliar: Some(&mut paso),
                 motor: Some(&mut reglas),
+                tmp_roots: &relay_core::fs::temp_roots(),
             });
             preparar_mapa(&casa);
             println!(
@@ -452,6 +453,8 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             return 1;
         }
     };
+    // Children of the image this one replaced: nobody waits for them now.
+    relay_core::proceso::adopt_children();
     rt.block_on(async move {
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
         let propio = relay_engine::autoexec::hash_de(&exe).unwrap_or_default();
@@ -505,6 +508,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 legacy: None,
                 reconciliar: Some(&mut paso),
                 motor: Some(&mut reglas),
+                tmp_roots: &relay_core::fs::temp_roots(),
             });
             preparar_mapa(casa);
             let linea = serde_json::json!({

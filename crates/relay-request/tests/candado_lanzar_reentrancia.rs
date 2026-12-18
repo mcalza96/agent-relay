@@ -4,7 +4,7 @@
 //! `actualizar_con` writes under a held guard; another process still waits.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_request::lineas_descarte::candado_lanzar;
+use relay_request::candado::candado_lanzar;
 use relay_request::recibo_escritor::{actualizar_con, Cambio};
 use serde_json::json;
 use std::path::{Path, PathBuf};

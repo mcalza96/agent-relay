@@ -27,11 +27,8 @@ fn try_tick_lock(ruta: &Path) -> Option<File> {
 }
 
 fn escribir_plazo(ruta: &Path, yo: i32, inicio: f64, fin: f64) {
-    let tmp = ruta.with_extension("plazo.tmp");
     let texto = serde_json::json!({"pid": yo, "inicio": inicio, "fin": fin}).to_string();
-    if std::fs::write(&tmp, texto).is_ok() {
-        let _ = std::fs::rename(&tmp, ruta);
-    }
+    let _ = relay_core::fs::write_atomic(ruta, texto);
 }
 
 /// The lease of one tick; renewing it before each launch keeps a slow

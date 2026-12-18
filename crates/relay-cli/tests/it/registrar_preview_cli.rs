@@ -34,29 +34,6 @@ fn recibo(root: &Path, id: &str, datos: &serde_json::Value) {
     .expect("receipt");
 }
 
-/// Was the Python `--pedido`/`--linea` exclusive group of `cli/dev_worktree.py`.
-#[test]
-fn it_needs_exactly_one_of_pedido_or_linea() {
-    let (_t, root) = root();
-    let r = root.to_str().expect("utf8");
-    for args in [
-        vec!["dev_worktree", "registrar-preview", r],
-        vec![
-            "dev_worktree",
-            "registrar-preview",
-            r,
-            "--pedido",
-            "A",
-            "--linea",
-            "x",
-        ],
-    ] {
-        let (code, _, err) = relay(&args);
-        assert_eq!(code, 2, "{args:?}");
-        assert!(err.contains("--pedido o --linea"), "{err}");
-    }
-}
-
 /// A real preview is never overwritten, through the CLI too.
 #[test]
 fn a_real_preview_is_refused_and_exits_non_zero() {
@@ -75,30 +52,4 @@ fn a_real_preview_is_refused_and_exits_non_zero() {
     ]);
     assert_eq!(code, 2);
     assert!(err.contains("preview real"), "{err}");
-}
-
-/// `--linea` only takes live requests already integrated into the line: a
-/// line with none records nothing and succeeds with an empty list.
-#[test]
-fn a_line_records_only_its_live_integrated_requests() {
-    let (_t, root) = root();
-    recibo(
-        &root,
-        "B",
-        &serde_json::json!({"id": "B", "status": "delivered", "linea": "x"}),
-    );
-    recibo(
-        &root,
-        "C",
-        &serde_json::json!({"id": "C", "status": "closed", "linea": "x", "linea_integrada": "abc"}),
-    );
-    let (code, out, err) = relay(&[
-        "dev_worktree",
-        "registrar-preview",
-        root.to_str().expect("utf8"),
-        "--linea",
-        "x",
-    ]);
-    assert_eq!(code, 0, "{err}");
-    assert_eq!(out.trim(), "[]");
 }

@@ -120,7 +120,6 @@ fn abrir(
         nombre: B,
         sha: HEAD_B,
         pedidos: &pedidos,
-        es_linea: false,
     };
     abrir_o_reusar(gh, root, &o, None, recibos, entradas)
 }
@@ -235,32 +234,6 @@ fn otro_ticket_no_se_toca() {
         631
     );
     assert!(gh.cerradas.is_empty());
-}
-
-#[test]
-fn linea_con_pr_registrada_no_consulta_la_forja() {
-    // No pulls answer scripted: any listing would fail closed.
-    let c = caja(&[]);
-    let mut gh = FalsoGitHub::default();
-    let pedidos = vec![(B.to_string(), TICKET.to_string(), HEAD_B.to_string())];
-    let o = Objetivo {
-        proyecto: "/app",
-        rama: "pm/n",
-        nombre: "n",
-        sha: HEAD_B,
-        pedidos: &pedidos,
-        es_linea: true,
-    };
-    let r = abrir_o_reusar(
-        &mut gh,
-        &c.root,
-        &o,
-        Some((17, HEAD_B.into())),
-        &[],
-        &BTreeMap::new(),
-    );
-    assert_eq!(r.unwrap(), (17, HEAD_B.into()));
-    assert!(gh.creadas.is_empty() && gh.cerradas.is_empty());
 }
 
 #[test]

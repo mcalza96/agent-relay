@@ -364,21 +364,8 @@ impl ClaudeReader {
         let Ok(texto) = serde_json::to_string(&DiskCache { v: 1, files }) else {
             return;
         };
-        if let Some(padre) = cache.parent() {
-            let _ = std::fs::create_dir_all(padre);
-        }
-        let tmp = cache.with_extension(format!(
-            "json.tmp.{}.{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        if std::fs::write(&tmp, texto).is_ok() && std::fs::rename(&tmp, cache).is_ok() {
+        if relay_core::fs::write_atomic(cache, texto).is_ok() {
             self.dirty = false;
-        } else {
-            let _ = std::fs::remove_file(&tmp);
         }
     }
 

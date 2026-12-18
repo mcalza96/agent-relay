@@ -1,10 +1,10 @@
-//! The automatic merge point (`merge_auto::merge_si_cumple`) and
-//! `linea_del_pedido`. Replaces the Python tests of `merge_si_cumple`.
+//! The automatic merge point (`merge_auto::merge_si_cumple`).
+//! Replaces the Python tests of `merge_si_cumple`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::github::FalsoGitHub;
 use relay_engine::merge_auto::{
-    linea_del_pedido, merge_si_cumple, registrada, Auto, NoEncolado, Resultado, Veredicto,
+    merge_si_cumple, registrada, Auto, NoEncolado, Resultado, Veredicto,
 };
 use relay_git::arbol::GitCli;
 use serde_json::json;
@@ -189,18 +189,6 @@ fn a_pr_without_registered_head_does_nothing() {
         merge_si_cumple(&auto(&c, &f)).unwrap(),
         Veredicto::NoProcede(NoEncolado::SinPedidos { pr: 7 })
     );
-}
-
-#[test]
-fn the_receipt_line_rules_and_the_single_launch_fills_the_gap() {
-    let c = caso();
-    assert_eq!(linea_del_pedido(&c.root, "T-1"), None);
-    let lanz = json!({"id": "T-1", "project": c.project, "linea": "lote-a"});
-    std::fs::write(c.root.join(".lanzar/log"), format!("{lanz}\n")).unwrap();
-    assert_eq!(linea_del_pedido(&c.root, "T-1").as_deref(), Some("lote-a"));
-    let rec = json!({"id": "T-1", "pr": 7, "linea": "lote-b"});
-    std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
-    assert_eq!(linea_del_pedido(&c.root, "T-1").as_deref(), Some("lote-b"));
 }
 
 /// MERGE-MOTIVO-PERDIDO: a rejecting precheck carries its literal motive to

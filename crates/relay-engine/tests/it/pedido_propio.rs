@@ -163,15 +163,6 @@ fn a_pr_by_someone_else_is_refused() {
 }
 
 #[test]
-fn a_line_pr_goes_through_its_line_not_here() {
-    let c = caso("pm/calidad");
-    let gh = forja("pm/calidad", &c.head, "dueno", "dueno", "open");
-    let e = correr(&c, &c.head, "PO", &gh).unwrap_err();
-    assert!(e.contains("registrar-pr --linea"), "{e}");
-    assert!(relay_log::launches_at(&c.root).is_empty());
-}
-
-#[test]
 fn a_dev_pr_already_has_its_request() {
     let c = caso("dev/T-1");
     let gh = forja("dev/T-1", &c.head, "dueno", "dueno", "open");
@@ -215,7 +206,6 @@ fn registrar_pr_registers_the_own_request_like_any_other() {
         request_id: &id,
         pr: 9,
         sha: &c.head,
-        via_linea: false,
         sin_rojo: None,
         candados_ok: None,
         estado_ok: None,
@@ -282,4 +272,49 @@ fn the_own_request_never_stays_in_the_launcher_queue() {
         .filter_map(|e| e.datos["id"].as_str().map(str::to_string))
         .collect();
     assert!(!en_cola.contains(&id), "{id} sigue en la cola: {en_cola:?}");
+}
+
+/// The project must be the application that owns this inbox: a checkout that
+/// belongs to another inbox (the tool's, for one) is refused before any PR is read.
+#[test]
+fn a_project_that_does_not_own_the_inbox_is_refused() {
+    let c = caso("po/algo");
+    let otro = caso("po/otra");
+    let gh = forja("po/algo", &c.head, "dueno", "dueno", "open");
+    let e = crear(&Propio {
+        root: &c.root,
+        project: &otro.project,
+        pr: 9,
+        sha: &c.head,
+        buzon: "PO",
+        git: &GitCli,
+        forja: &gh,
+        cuando: "2026-12-17T12:00:00-03:00",
+    })
+    .unwrap_err();
+    assert!(e.contains("el buzón no corresponde al proyecto"), "{e}");
+    assert!(relay_log::launches_at(&c.root).is_empty());
+}
+
+/// The command stamps the request with the machine's clock (`ahora_iso`), not
+/// with a fixed test string: the event log must accept exactly that format.
+#[test]
+fn the_real_clock_stamp_is_accepted_by_the_event_log() {
+    let c = caso("po/algo");
+    let gh = forja("po/algo", &c.head, "dueno", "dueno", "open");
+    let ahora = relay_core::tiempo::ahora_iso();
+    let id = crear(&Propio {
+        root: &c.root,
+        project: &c.project,
+        pr: 9,
+        sha: &c.head,
+        buzon: "PO",
+        git: &GitCli,
+        forja: &gh,
+        cuando: &ahora,
+    })
+    .unwrap_or_else(|e| panic!("stamp {ahora:?} refused: {e}"));
+    assert_eq!(id, "PO-9");
+    let recibo = relay_log::receipt_at(&c.root, &id).unwrap();
+    assert_eq!(recibo["status"], json!("delivered"), "{recibo}");
 }

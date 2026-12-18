@@ -30,8 +30,8 @@ pub struct TickReal<'a, G: Git> {
     pub relay: Option<&'a Path>,
     pub git: &'a G,
     pub opencode: Option<Opencode>,
-    pub candado: Option<relay_request::lineas_descarte::Guardia>,
-    pub candado_maquina: Option<relay_request::lineas_descarte::Guardia>,
+    pub candado: Option<relay_request::candado::Guardia>,
+    pub candado_maquina: Option<relay_request::candado::Guardia>,
 }
 
 impl<G: Git> TickReal<'_, G> {
@@ -133,10 +133,10 @@ impl<G: Git> Reconcilio for TickReal<'_, G> {
 
 impl<G: Git> Tick for TickReal<'_, G> {
     fn acquire(&mut self) {
-        self.candado = relay_request::lineas_descarte::candado_lanzar(self.root).ok();
+        self.candado = relay_request::candado::candado_lanzar(self.root).ok();
     }
     fn candado_maquina(&mut self) {
-        self.candado_maquina = relay_request::lineas_descarte::candado_maquina(self.root).ok();
+        self.candado_maquina = relay_request::candado::candado_maquina(self.root).ok();
     }
     fn soltar(&mut self) {
         self.candado = None;

@@ -7,18 +7,11 @@ use std::path::{Path, PathBuf};
 
 use crate::lanzables::{resolver_espera, Proyeccion};
 
-use super::cupo::{cupo_de, registros_por_linea};
+use super::cupo::cupo_de;
 use super::diffs::Diffs;
-use super::lineas::leer_lineas;
-use super::lineas::{buzones_gestionados, leer_sesiones};
-use super::recibos::{
-    estados_cola, pedido_para_ticket, pedidos_vivos, prs_mergeadas, recibos_por_ticket,
-};
-use super::rutas::repo_registrado;
+use super::recibos::{estados_cola, pedido_para_ticket, prs_mergeadas, recibos_por_ticket};
 use super::status::{celda, estado_escrito, tickets_de_status};
-use super::tickets::{
-    derivacion, es_sin_entrega, linea_de, linea_integrada, siguiente_parte, Derivacion,
-};
+use super::tickets::{derivacion, es_sin_entrega, siguiente_parte, Derivacion};
 use relay_core::status_table::board_rows;
 
 /// What the gather needs: the gestion, the optional machine registry, the
@@ -36,9 +29,6 @@ pub struct Entrada<'a> {
     pub ahora_epoch: Option<f64>,
     /// `agent-relay-demanda-memo` dir for other gestiones' demand.
     pub memo_dir: &'a Path,
-    /// `registros por línea` already resolved by the caller; `None` reads
-    /// `proyecto.toml` here.
-    pub registros_linea: Option<BTreeSet<String>>,
     /// Request liveness (pid → `store.estado_recibo`) resolved by the caller;
     /// `None` keeps the file-visible subset.
     /// The binary never recomputes liveness from sessions on its own: the
@@ -90,38 +80,11 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     }
     let sesiones = leer_sesiones(&root);
     let pms = buzones_gestionados(&root, &sesiones);
-    let lineas = leer_lineas(&root, diffs);
-    let duenos: BTreeMap<String, String> = lineas
-        .iter()
-        .filter(|l| l.activa && !l.pm.is_empty())
-        .map(|l| (l.nombre.clone(), l.pm.clone()))
-        .collect();
-    let mut integrados: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for datos in recibos.values() {
-        let linea = datos.get("linea").and_then(|v| v.as_str()).unwrap_or("");
-        if linea.is_empty() || !linea_integrada(datos) {
-            continue;
-        }
-        if let Some(ticket) = datos.get("ticket").and_then(|v| v.as_str()) {
-            if lineas.iter().any(|l| l.nombre == linea && l.activa) {
-                integrados
-                    .entry(linea.to_string())
-                    .or_default()
-                    .insert(ticket.to_string());
-            }
-        }
-    }
     let cola = relay_log::queue_at(&root);
     let registros = relay_log::launches_at(&root);
     let estados = estados_cola(&root, &cola, &registros, &recibos, entrada.estados.as_ref());
-    let vivos = pedidos_vivos(&registros, &estados);
     let merges = prs_mergeadas(&recibos);
     let decisiones = crate::contexto::decisiones_tomadas(gestion);
-    let repo = repo_registrado(gestion, entrada.casa);
-    let registros_linea = entrada
-        .registros_linea
-        .clone()
-        .unwrap_or_else(|| registros_por_linea(&repo));
     let mut deriv: BTreeMap<String, Derivacion> = BTreeMap::new();
     for ticket in por_ticket.keys() {
         let d = derivacion(ticket, &recibos, diffs, gestion);
@@ -132,7 +95,7 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     }
     let conocidos: BTreeSet<String> = por_ticket.keys().cloned().collect::<BTreeSet<_>>();
     let conocidos: BTreeSet<String> = conocidos.union(&cerrados).cloned().collect();
-    let cupo = cupo_de(entrada, &vivos, &registros, &estados, &root);
+    let cupo = cupo_de(entrada, &root);
     let (semillas, hijos) = crate::launch_check::mapa_orden(gestion);
     let mut candidatos = Vec::new();
     for ticket in por_ticket.keys() {
@@ -155,7 +118,6 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
         if en_vuelo(&estados.1, &recibos, ticket) {
             continue;
         }
-        let linea_declarada = linea_de(gestion, ticket);
         let depende = celda(celdas, 2).to_string();
         let celdas_texto = celdas.join(" ");
         let pedido = pedido_para_ticket(&cola, &estados, ticket);
@@ -185,7 +147,6 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
             espera,
             avisar,
             congelado: None,
-            linea_declarada,
             semilla: semillas.contains(ticket),
             hijo: hijos.get(ticket).cloned(),
         });
@@ -199,9 +160,6 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
         cerrados,
         dropped,
         pms,
-        duenos,
-        integrados,
-        registros_linea,
         cupo,
         alertas,
     }
@@ -257,8 +215,7 @@ pub struct EntregaAbierta {
     pub ticket: Option<String>,
 }
 
-/// Non-final receipts of `root`: the pm and ticket come from the launch
-/// log, falling back to the line owner.
+/// Non-final receipts of `root`: the pm and ticket come from the launch log.
 #[must_use]
 pub fn entregas_abiertas(root: &Path) -> Vec<EntregaAbierta> {
     let registros = relay_log::launches_at(root);
@@ -266,13 +223,6 @@ pub fn entregas_abiertas(root: &Path) -> Vec<EntregaAbierta> {
         .iter()
         .filter_map(|e| Some((e.get("id")?.as_str()?, e)))
         .collect();
-    let lineas = leer_lineas(root, &super::diffs::CacheDiffs::persistente(root));
-    let mut duenas = BTreeMap::new();
-    for l in lineas.iter().filter(|l| l.activa) {
-        if !l.nombre.is_empty() && !l.pm.is_empty() {
-            duenas.insert(l.nombre.clone(), l.pm.clone());
-        }
-    }
     let mut abiertas = Vec::new();
     let base = crate::receipt_base::base(root);
     for (pid, ruta, datos) in
@@ -291,16 +241,7 @@ pub fn entregas_abiertas(root: &Path) -> Vec<EntregaAbierta> {
             .get(clave)
             .copied()
             .unwrap_or(&serde_json::Value::Null);
-        let pm = entry
-            .get("pm")
-            .and_then(|v| v.as_str())
-            .map(str::to_string)
-            .or_else(|| {
-                datos
-                    .get("linea")
-                    .and_then(|v| v.as_str())
-                    .and_then(|n| duenas.get(n).cloned())
-            });
+        let pm = entry.get("pm").and_then(|v| v.as_str()).map(str::to_string);
         let ticket = entry
             .get("ticket")
             .and_then(|v| v.as_str())
@@ -317,11 +258,10 @@ pub fn entregas_abiertas(root: &Path) -> Vec<EntregaAbierta> {
 }
 
 /// Closed tickets for the launch view: every ticket whose rows all read
-/// `closed`, plus tickets integrated in `lineas` and archived ones.
+/// `closed`, plus archived ones.
 #[must_use]
 pub fn cerrados_oportunidades(
     filas: &[(String, String, Vec<String>)],
-    lineas: &[String],
     root: Option<&Path>,
     gestion: Option<&Path>,
 ) -> BTreeSet<String> {
@@ -333,26 +273,6 @@ pub fn cerrados_oportunidades(
         .map(|(t, _)| t.clone())
         .collect();
     if let Some(root) = root {
-        let lineas_leidas = leer_lineas(root, &super::diffs::CacheDiffs::persistente(root));
-        let recibos = relay_log::receipts_at(root);
-        for nombre in lineas {
-            let activa = lineas_leidas
-                .iter()
-                .any(|l| &l.nombre == nombre && l.activa);
-            if !activa {
-                continue;
-            }
-            for ticket in por_ticket.keys() {
-                let integrado = recibos.values().any(|d| {
-                    d.get("linea").and_then(|v| v.as_str()) == Some(nombre.as_str())
-                        && d.get("ticket").and_then(|v| v.as_str()) == Some(ticket.as_str())
-                        && crate::proyeccion::tickets::linea_integrada(d)
-                });
-                if integrado {
-                    cerrados.insert(ticket.clone());
-                }
-            }
-        }
         let gestion_archivo: Option<PathBuf> = gestion.map(Path::to_path_buf).or_else(|| {
             (root.file_name().and_then(|n| n.to_str()) == Some("inbox"))
                 .then(|| root.parent().map(Path::to_path_buf))
@@ -370,36 +290,94 @@ pub fn cerrados_oportunidades(
     cerrados
 }
 
-/// Still-open deps of a ticket: `closed` means `closed` rows plus archived
-/// tickets; without an open or pending row there is nothing to wait for.
-#[must_use]
-pub fn dependencias_abiertas(gestion: &Path, ticket: &str) -> Vec<String> {
-    let filas = board_rows(gestion);
-    let por_ticket = por_ticket(&filas);
-    let es = |c: &[String], prefs: &[&str]| {
-        estado_escrito(celda(c, 3)).is_some_and(|e| prefs.iter().any(|p| e == *p))
-    };
-    let mut cerrados: BTreeSet<String> = por_ticket
-        .iter()
-        .filter(|(_, cs)| cs.iter().all(|c| es(c, &["closed"])))
-        .map(|(t, _)| t.clone())
-        .collect();
-    let (archivados, _) = tickets_de_status(gestion);
-    cerrados.extend(
-        archivados
+/// The boards read once for every dependency question of a pass: the live
+/// rows by ticket and the closed set (`closed` rows plus archived tickets).
+/// The motor asks for each launched attempt; reading every STATUS per
+/// attempt was half of its CPU (12 attempts, 2026-12-17).
+pub struct Dependencias {
+    por_ticket: BTreeMap<String, Vec<Vec<String>>>,
+    cerrados: BTreeSet<String>,
+}
+
+impl Dependencias {
+    /// One read of the boards and the archive under `gestion`.
+    #[must_use]
+    pub fn leer(gestion: &Path) -> Self {
+        let por_ticket = por_ticket(&board_rows(gestion));
+        let mut cerrados: BTreeSet<String> = por_ticket
+            .iter()
+            .filter(|(_, cs)| cs.iter().all(|c| fila_es(c, &["closed"])))
+            .map(|(t, _)| t.clone())
+            .collect();
+        let (archivados, _) = tickets_de_status(gestion);
+        cerrados.extend(
+            archivados
+                .into_iter()
+                .filter(|t| !por_ticket.contains_key(t)),
+        );
+        Self {
+            por_ticket,
+            cerrados,
+        }
+    }
+
+    /// Still-open deps of `ticket`: without an open or pending row there is
+    /// nothing to wait for.
+    #[must_use]
+    pub fn abiertas(&self, ticket: &str) -> Vec<String> {
+        let Some(primera) = self
+            .por_ticket
+            .get(ticket)
+            .and_then(|vivas| vivas.iter().find(|c| fila_es(c, &["open", "pending"])))
+        else {
+            return Vec::new();
+        };
+        crate::lanzables::deps_crudos(celda(primera, 2), ticket)
             .into_iter()
-            .filter(|t| !por_ticket.contains_key(t)),
-    );
-    let vacias: Vec<Vec<String>> = Vec::new();
-    let vivas = por_ticket.get(ticket).unwrap_or(&vacias);
-    let Some(primera) = vivas.iter().find(|c| es(c, &["open", "pending"])) else {
-        return Vec::new();
+            .filter(|d| !self.cerrados.contains(d))
+            .collect()
+    }
+}
+
+/// Whether the written state of row `c` is one of `prefs`.
+fn fila_es(c: &[String], prefs: &[&str]) -> bool {
+    estado_escrito(celda(c, 3)).is_some_and(|e| prefs.iter().any(|p| e == *p))
+}
+
+/// Managed mailboxes: `PM-*` files plus session keys.
+pub(crate) fn buzones_gestionados(root: &Path, sesiones: &BTreeMap<String, String>) -> Vec<String> {
+    let mut pms = BTreeSet::new();
+    if let Ok(rd) = std::fs::read_dir(root) {
+        for e in rd.filter_map(|e| e.ok()) {
+            let nombre = e.file_name().to_string_lossy().into_owned();
+            if let Some(base) = nombre.strip_suffix(".md") {
+                if base.starts_with("PM-") || sesiones.contains_key(base) {
+                    pms.insert(base.to_string());
+                }
+            }
+        }
+    }
+    pms.extend(sesiones.keys().cloned());
+    pms.into_iter().collect()
+}
+
+/// `.pm-sessions.json`: mailbox → session id.
+pub(crate) fn leer_sesiones(root: &Path) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let texto = match std::fs::read_to_string(root.join(".pm-sessions.json")) {
+        Ok(t) => t,
+        Err(_) => return out,
     };
-    let depende = celda(primera, 2);
-    crate::lanzables::deps_crudos(depende, ticket)
-        .into_iter()
-        .filter(|d| !cerrados.contains(d))
-        .collect()
+    if let Ok(serde_json::Value::Object(mapa)) = serde_json::from_str::<serde_json::Value>(&texto) {
+        for (k, v) in mapa {
+            if let Some(s) = v.get("id").and_then(|v| v.as_str()) {
+                out.insert(k, s.to_string());
+            } else if let Some(s) = v.as_str() {
+                out.insert(k, s.to_string());
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -414,17 +392,8 @@ mod tests {
         fn trabajo(&self, _: &str) -> Vec<String> {
             Vec::new()
         }
-        fn revision(&self, _: &str, _: &str) -> Option<String> {
-            None
-        }
         fn is_on_main(&self, _: &str, _: &str) -> bool {
             false
-        }
-        fn is_ancestor(&self, _: &str, _: &str, _: &str) -> bool {
-            false
-        }
-        fn principal(&self, _: &str) -> Option<String> {
-            None
         }
     }
     /// Parts run in declaration order.

@@ -15,14 +15,14 @@ use crate::sesion_dev::{exigir_idle, harness_propio};
 use relay_core::json::texto;
 use relay_git::arbol::{Git, GitCli};
 use relay_git::github::GhCli;
+use relay_request::candado::candado_lanzar;
 use relay_request::close::{
     cerrar_pr_huerfana, integrada_por_otro, sello_cierre, verificar_cierre, Cuadro,
 };
 use relay_request::deploy;
-use relay_request::integrar_reglas::identidad_contradice;
-use relay_request::lineas_descarte::candado_lanzar;
-use relay_request::lineas_remotas::borrar_rama_remota;
-use relay_request::lineas_sync::metadata;
+use relay_request::identidad::identidad_contradice;
+use relay_request::worktree_marca::borrar_rama_remota;
+use relay_request::worktree_marca::metadata;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 

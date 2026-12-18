@@ -247,3 +247,69 @@ pub mod git {
         std::fs::write(repo.join(archivo), contenido).map_err(|e| ErrorFixture(e.to_string()))
     }
 }
+
+/// The single-integration-binary layout every `autotests = false` crate keeps:
+/// one `tests/it/main.rs` binary, so a stray `tests/*.rs` (or a `tests/it/*.rs`
+/// without its `mod` line) would silently neither compile nor run.
+pub mod layout {
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    fn names(dir: &Path) -> Result<Vec<String>, String> {
+        let mut out = Vec::new();
+        for entry in
+            std::fs::read_dir(dir).map_err(|e| format!("cannot list {}: {e}", dir.display()))?
+        {
+            let entry =
+                entry.map_err(|e| format!("cannot read entry in {}: {e}", dir.display()))?;
+            out.push(entry.file_name().to_string_lossy().into_owned());
+        }
+        out.sort();
+        Ok(out)
+    }
+
+    fn mod_lines(main_rs: &str) -> BTreeSet<String> {
+        main_rs
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("mod ")?.strip_suffix(';'))
+            .map(|s| s.trim().to_owned())
+            .collect()
+    }
+
+    /// `Err` names the drift under `tests_dir`: a root `.rs` other than
+    /// `standalone` (a binary declared on purpose), a `tests/it` file without
+    /// its `mod` line, or a `mod` line without its file; `fix` is the command
+    /// that repairs it.
+    pub fn single_binary(tests_dir: &Path, standalone: &[&str], fix: &str) -> Result<(), String> {
+        let strays: Vec<String> = names(tests_dir)?
+            .into_iter()
+            .filter(|n| n.ends_with(".rs") && !standalone.contains(&n.as_str()))
+            .collect();
+        if !strays.is_empty() {
+            return Err(format!(
+                "stray test file(s) at {}: {strays:?}; they are NOT built (autotests = false). \
+                 For each stray: move it to tests/it/ and add mod <stem>; to tests/it/main.rs \
+                 (or run {fix} to do both).",
+                tests_dir.display()
+            ));
+        }
+        let it = tests_dir.join("it");
+        let files: BTreeSet<String> = names(&it)?
+            .into_iter()
+            .filter(|n| n.ends_with(".rs") && n != "main.rs")
+            .map(|n| n.trim_end_matches(".rs").to_owned())
+            .collect();
+        let main_rs = std::fs::read_to_string(it.join("main.rs"))
+            .map_err(|e| format!("cannot read {}: {e}", it.join("main.rs").display()))?;
+        let declared = mod_lines(&main_rs);
+        let missing_mod: Vec<&String> = files.difference(&declared).collect();
+        let missing_file: Vec<&String> = declared.difference(&files).collect();
+        if missing_mod.is_empty() && missing_file.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "tests/it/ layout drift: file(s) without `mod` line: {missing_mod:?}, \
+             `mod` line(s) without file: {missing_file:?}; regenerate with: {fix}"
+        ))
+    }
+}

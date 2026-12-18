@@ -3,7 +3,7 @@
 //! writes `<id>.json` plus its `encolado` receipt. A retry supersedes the
 //! ticket's `.blocked` requests.
 
-use super::encolar_reglas::{congelado, linea_de, validar};
+use super::encolar_reglas::{congelado, exigir_sesion_pm, validar};
 use super::tick::qdir;
 use crate::cola_lanzar::{pedido_abierto, EntradaCola};
 use crate::vida::{estado, Observado};
@@ -42,7 +42,6 @@ pub struct Pedido<'a> {
     /// `None` is a plain request (or a bare `--retry` that only supersedes).
     pub retry_sha: Option<&'a str>,
     pub project: Option<&'a str>,
-    pub linea: Option<&'a str>,
     pub harness: Option<&'a str>,
     /// Model this one request runs on, over `[roles.dev].modelo`.
     pub modelo: Option<&'a str>,
@@ -291,7 +290,7 @@ pub fn trabajo_por_rescatar(root: &Path, entry: &Value) -> bool {
         .then(|| crate::receipt_base::show(root, pid))
         .flatten()
     {
-        if ["commit", "pr_head", "linea_integrada"].iter().any(|k| {
+        if ["commit", "pr_head"].iter().any(|k| {
             recibo
                 .get(k)
                 .and_then(Value::as_str)
@@ -375,11 +374,11 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     };
     let (prompt, project) = validar(q)?;
     let root = real(q.root);
-    let linea = linea_de(q, &root, &project)?;
+    exigir_sesion_pm(q, &root, &project)?;
     let qd = qdir(&root);
     std::fs::create_dir_all(&qd).map_err(|e| e.to_string())?;
     let (uniq, data, bloqueados, supersedables, conservados) = {
-        let _candado = relay_request::lineas_descarte::candado_lanzar(&root)?;
+        let _candado = relay_request::candado::candado_lanzar(&root)?;
         let bloqueados: Vec<String> = if q.retry {
             cola_de(&root, q.ticket, &[".json.blocked"])
                 .iter()
@@ -490,9 +489,6 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         }
         if let Some(e) = esperado(q.ticket, &prompt) {
             data["expected"] = json!(e);
-        }
-        if let Some(l) = &linea {
-            data["linea"] = json!(l);
         }
         let ruta = qd.join(format!("{uniq}.json"));
         super::reserva::escribir(&root, &ruta, &data, &crate::consumidor::ahora_iso())?;
