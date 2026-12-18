@@ -100,23 +100,40 @@ struct OjosReales {
     opencode: Option<Opencode>,
 }
 
+/// The nudge after a cut: short, and it says why the turn stopped so the dev
+/// resumes instead of repeating work.
+const CONTINUAR: &str =
+    "Continúa desde donde quedaste: el vigía interrumpió tu turno por inactividad. No repitas lo ya hecho.";
+
+impl OjosReales {
+    /// Whether this harness adapter speaks the opencode service (the only
+    /// one wired here; an empty name means opencode, the default).
+    fn es_opencode(&self) -> bool {
+        self.harness.is_empty() || self.harness == "opencode"
+    }
+}
+
 impl Ojos for OjosReales {
     fn tamano(&self) -> u64 {
         std::fs::metadata(&self.salida).map_or(0, |m| m.len())
     }
     fn herramienta(&self) -> Option<Option<(String, i64)>> {
-        let o = self
-            .opencode
-            .as_ref()
-            .filter(|_| self.harness.is_empty() || self.harness == "opencode")?;
+        let o = self.opencode.as_ref().filter(|_| self.es_opencode())?;
         Some(o.herramienta_en_curso(&self.sid))
     }
     fn interrumpir(&mut self) -> Result<(), NoInterrumpe> {
-        if !(self.harness.is_empty() || self.harness == "opencode") {
+        if !self.es_opencode() {
             return Err(NoInterrumpe::NoSoportado);
         }
         let binario = relay_harness::lanzar_opencode::binario();
         interrumpir_opencode(&binario, &self.sid).map_err(NoInterrumpe::Fallo)
+    }
+    fn reanudar(&mut self) -> bool {
+        if !self.es_opencode() {
+            return false;
+        }
+        let binario = relay_harness::lanzar_opencode::binario();
+        relay_harness::sesion::reanudar_opencode(&binario, &self.sid, CONTINUAR).is_ok()
     }
     fn avisar(&mut self, clase: &str, texto: &str) {
         let e = Envio {
