@@ -99,7 +99,6 @@ pub mod seed;
 pub mod sesion_dev;
 pub mod sondeo;
 pub mod stuck;
-pub mod supervisor;
 pub mod tablero;
 pub mod trabados_pase;
 pub mod tras_merge;

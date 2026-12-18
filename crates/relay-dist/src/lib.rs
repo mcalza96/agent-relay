@@ -16,8 +16,6 @@ pub mod forge;
 pub mod forge_cli;
 /// Native `dist install` (RUST-92B-INSTALL): project entries, binary mode.
 pub mod instalar;
-/// Gate presets of `dist install` (RUST-92B-INSTALL).
-pub mod presets;
 /// Native `dist publish` (RUST-92-DIST, part A): owner-gated releases.
 pub mod publish;
 /// Adapter fallback for `dist build` (RUST-92-DIST, R2): closed pyz anyway.

@@ -357,22 +357,6 @@ pub fn atender(payload: &serde_json::Value) -> Result<serde_json::Value, String>
                 .map_err(|e| e.to_string())?;
             Ok(serde_json::json!({"ok": true}))
         }
-        "dist.preset" => {
-            super::presets::validar_humo()?;
-            let eco = super::presets::detectar_ecosistema(Path::new(texto("project")));
-            let (nombre, contenido) = match &eco {
-                Some(e) => super::presets::preset_texto(e, Path::new(texto("plantillas")))?,
-                None => (
-                    "sin ecosistema".to_string(),
-                    super::presets::SIN_ECOSISTEMA.to_string(),
-                ),
-            };
-            Ok(serde_json::json!({
-                "ecosistema": eco,
-                "nombre": nombre,
-                "texto": contenido,
-            }))
-        }
         _ => Err(format!("dist: op desconocida ({op})")),
     }
 }
