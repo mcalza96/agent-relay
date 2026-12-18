@@ -1629,8 +1629,9 @@ pub fn deliver(
         probado.as_deref().unwrap_or(&tip),
         req.gate_base.as_deref(),
     );
-    let steps = crate::seleccion::expandir_pasos(steps, &config, git, &req.project, &extra)
-        .map_err(Error::Payload)?;
+    let (steps, motivo_amplia) =
+        crate::seleccion::expandir_entrega(steps, &config, git, &req.project, &extra)
+            .map_err(Error::Payload)?;
     let (cache_env, cache_warnings) = relay_config::proyecto::cache_env(&config);
     extra.extend(cache_env);
     if let Some(home) = req.home.as_ref() {
@@ -1738,6 +1739,10 @@ pub fn deliver(
     record_test_split(&mut row, &run, elapsed_f64, &detail, no_data.as_ref());
     if matches!(settled.outcome, Outcome::NoResults { .. }) {
         row.insert("motivo".to_string(), Value::from("sin-resultados"));
+    } else if let Some(motivo) = motivo_amplia {
+        // The `{seleccion}` phase was skipped: the row says why the delivery
+        // ran only its quick phases (the full suite decides at merge).
+        row.insert("motivo".to_string(), Value::from(motivo));
     } else if result == "ok-incremental" && summary.as_ref().is_some_and(|s| s.tests == 0) {
         row.insert("motivo".to_string(), Value::from(EMPTY_SELECTION));
     }
