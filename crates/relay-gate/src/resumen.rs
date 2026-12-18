@@ -1,44 +1,10 @@
 //! Summary domain of the JUnit reader: combine and project summaries.
 //!
 //! The reader (`junit`) produces [`Summary`]; this module joins two of
-//! them (`merge`, one per gate phase), projects the count row for the
-//! book (`count`), the failure names for the verdict (`failure_names`)
-//! and checks the run against the known-failures list (`check_suite`).
-
-use std::collections::BTreeSet;
+//! them (`merge`, one per gate phase) and projects the count row for the
+//! book (`count`) and the failure names for the verdict (`failure_names`).
 
 use crate::junit::{Count, Summary, TestDetail};
-
-/// Gap against the known-failures list: what grew and what got fixed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SuiteGap {
-    pub added: Vec<String>,
-    pub fixed: Vec<String>,
-}
-
-/// Names from `fallos_conocidos`: one per line, `#` comments.
-#[must_use]
-pub fn known_list(text: &str) -> BTreeSet<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(str::to_string)
-        .collect()
-}
-
-/// Exact-set check: failures must equal exactly the known ones.
-pub fn check_suite(
-    failures: &BTreeSet<String>,
-    allowed: &BTreeSet<String>,
-) -> Result<(), SuiteGap> {
-    let added: Vec<String> = failures.difference(allowed).cloned().collect();
-    let fixed: Vec<String> = allowed.difference(failures).cloned().collect();
-    if added.is_empty() && fixed.is_empty() {
-        Ok(())
-    } else {
-        Err(SuiteGap { added, fixed })
-    }
-}
 
 /// The count row of a summary, always from the read JUnit.
 #[must_use]

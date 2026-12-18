@@ -11,8 +11,6 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Seconds per minute: the unit conversion `thresholds.SEG_POR_MIN` existed for.
-pub const SEG_POR_MIN: f64 = 60.0;
 fn primera_linea(texto: &str) -> String {
     texto.lines().next().unwrap_or("").trim().to_string()
 }
@@ -161,4 +159,14 @@ pub fn topes(base: &Path) -> Result<Topes, String> {
 /// governing `base` reads, else the first line of its recipe.
 pub fn config_valida(base: &Path) -> Option<String> {
     config_vigente(base).err()
+}
+
+/// Busy-freshness threshold over `base` (`0` falls back to 900).
+#[must_use]
+pub fn frescura_ocupada_s(base: &Path) -> f64 {
+    topes(base)
+        .map(|t| t.ocupada_frescura_s)
+        .ok()
+        .filter(|x| *x != 0.0)
+        .unwrap_or(900.0)
 }

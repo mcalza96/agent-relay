@@ -221,7 +221,12 @@ impl<'a> Registrar<'a> {
         );
         let ticket = texto_o(datos, "ticket");
         let po = ctx.po.to_string();
-        ctx.efectos.avisar(&po, &ticket, None, &texto);
+        ctx.efectos.avisar(
+            &po,
+            &ticket,
+            Some(&format!("firma:github:{pr}@{corto}")),
+            &texto,
+        );
         *datos = ctx.proyectar(datos, json!({MARCA_FIRMA_GITHUB: marca}), &[]);
     }
 

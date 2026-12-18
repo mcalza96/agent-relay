@@ -20,7 +20,6 @@ pub mod cola_io;
 pub mod cola_linea;
 pub mod cola_reintento;
 pub mod delivery;
-pub mod drenar;
 pub mod evidencia;
 pub mod heredado;
 pub mod junit;
@@ -36,7 +35,6 @@ pub mod tipos_test;
 pub mod tree;
 pub mod verdict;
 
-pub use book::{Book, GateFinished};
 pub use verdict::{Attribution, Context, Origin, TestId, Verdict};
 
 /// What can fail in this library (`thiserror`, no `anyhow`).

@@ -60,27 +60,6 @@ impl Ticket {
         }
         None
     }
-
-    /// `True` for a `bug` class ticket (`_clase_bug`).
-    pub fn es_bug(&self) -> bool {
-        self.clase
-            .as_deref()
-            .is_some_and(|c| c.eq_ignore_ascii_case("bug"))
-    }
-
-    /// `True` when the ticket file lives two levels under an `epic-rust`
-    /// directory (`_es_epic_rust` path half: `ruta.parent.parent.name`).
-    pub fn ruta_es_epic_rust(ruta: &str) -> bool {
-        let partes: Vec<&str> = ruta.split('/').filter(|p| !p.is_empty()).collect();
-        partes.len() >= 3 && partes[partes.len() - 3] == "epic-rust"
-    }
-
-    /// `True` when the ticket text declares `clase: bug` (`_clase_bug`).
-    pub fn texto_es_bug(texto: &str) -> bool {
-        texto
-            .lines()
-            .any(|linea| campo(linea, "clase").is_some_and(|v| v.eq_ignore_ascii_case("bug")))
-    }
 }
 
 /// `nombre: valor` on the line or on one of its `·`-separated segments
@@ -142,7 +121,6 @@ mod pruebas {
         assert_eq!(ticket.id.as_deref(), Some("RUST-20-LOG"));
         assert_eq!(ticket.clase.as_deref(), Some("mejora"));
         assert_eq!(ticket.depende_de, vec!["RUST-10", "RUST-11"]);
-        assert!(!ticket.es_bug());
     }
 
     #[test]
@@ -176,18 +154,5 @@ mod pruebas {
     fn parsea_clase_con_asteriscos() {
         let ticket = Ticket::parsear("# T-1 · x\n\n**clase:** bug\n").expect("parsea");
         assert_eq!(ticket.clase.as_deref(), Some("bug"));
-        assert!(ticket.es_bug());
-        assert!(Ticket::texto_es_bug("# T-1\n\n**clase:** bug\n"));
-    }
-
-    #[test]
-    fn ruta_epic_rust_por_padre() {
-        assert!(Ticket::ruta_es_epic_rust(
-            "gestion/epic-rust/tickets/RUST-1.md"
-        ));
-        assert!(!Ticket::ruta_es_epic_rust(
-            "gestion/epic-otro/tickets/RUST-1.md"
-        ));
-        assert!(!Ticket::ruta_es_epic_rust("RUST-1.md"));
     }
 }

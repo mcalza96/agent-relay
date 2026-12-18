@@ -17,11 +17,9 @@ use relay_engine::despertar_ancla::{
     anclas_entregadas, anotar_ancla, debe_traer_ancla, diferencia, entregar_efecto, filas_ancla,
     huella, motivo_ancla, MotivoAncla,
 };
-use relay_engine::despertar_cuota::{
-    bloqueo_nuevos, cuota_atender, cuota_hasta, cuota_reencolados, procesos_candidatos,
-};
+use relay_engine::despertar_cuota::{cuota_atender, cuota_reencolados};
 use relay_harness::testkit::FalsoHarness;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 fn ronda_base() -> Ronda {
     Ronda {
@@ -324,17 +322,6 @@ fn log_ids_ultimo_y_registro() {
 
 // Quota: the nucleus decides, the mailbox file and the send stay out.
 #[test]
-fn cuota_hasta_solo_vigente() {
-    let marca = serde_json::json!({"hasta": "2026-12-06T15:00:00+00:00"});
-    assert_eq!(
-        cuota_hasta(Some(&marca), 1_000.0),
-        parsear_iso_helper("2026-12-06T15:00:00+00:00")
-    );
-    assert_eq!(cuota_hasta(Some(&marca), 1_800_000_000.0), None);
-    assert_eq!(cuota_hasta(None, 0.0), None);
-}
-
-#[test]
 fn cuota_atender_crea_una_sola_marca_y_avisa() {
     let sesiones = vec!["p1".to_string(), "p2".to_string()];
     let primera = cuota_atender(None, "opencode", "2026-12-06T15:00:00+00:00", &sesiones);
@@ -409,33 +396,6 @@ fn cuota_reanuda_exactamente_las_sesiones_de_la_marca() {
     );
 }
 
-// Blockage and process selection.
-#[test]
-fn bloqueo_solo_lo_nuevo_no_wake_y_sin_leer() {
-    let mensajes = vec![
-        serde_json::json!({"id": "M-1", "sender": "wake", "unread": true, "sent": "ayer"}),
-        serde_json::json!({"id": "M-2", "sender": "PM-a", "unread": true, "sent": "hoy"}),
-        serde_json::json!({"id": "M-3", "sender": "PM-a", "unread": false, "sent": "hoy"}),
-    ];
-    let enviados = HashSet::from(["PM-x M-2".to_string()]);
-    assert!(bloqueo_nuevos(&mensajes, &enviados, "PM-x").is_empty());
-    let enviados = HashSet::new();
-    let nuevos = bloqueo_nuevos(&mensajes, &enviados, "PM-x");
-    assert_eq!(nuevos.len(), 1);
-    assert_eq!(nuevos[0].get("id").and_then(|v| v.as_str()), Some("M-2"));
-}
-
-#[test]
-fn procesos_candidatos_por_cwd_y_script() {
-    let vistos = HashMap::from([(10, "/repo/wt-1".to_string()), (11, "/otro".to_string())]);
-    let scripts = HashMap::from([(12, vec!["/repo/wt-1/dev.py".to_string()])]);
-    assert_eq!(
-        procesos_candidatos(&vistos, &scripts, "/repo/wt-1"),
-        vec![10, 12]
-    );
-    assert!(procesos_candidatos(&vistos, &HashMap::new(), "/nada").is_empty());
-}
-
 // Service freshness decision (retired orchestration, kept decision).
 #[test]
 fn efecto_despertar_pasa_por_el_harness() {
@@ -454,9 +414,6 @@ fn efecto_despertar_pasa_por_el_harness() {
     assert!(ocupada.entregados().is_empty());
 }
 
-fn parsear_iso_helper(texto: &str) -> Option<f64> {
-    relay_core::tiempo::parsear_iso(texto)
-}
 // Parity with the pre-bridge Python (`fixtures/despertar-paridad.json`).
 //
 // Captured by running the pre-ticket `wakeup/wake_core.py` + `wake_loop.py`
@@ -691,22 +648,6 @@ fn paridad_cuota_con_el_python_previo() {
         cuota_atender(primera.get("marca"), "opencode", reanudar, &sesiones).get("creada"),
         Some(&serde_json::Value::Bool(false))
     );
-    let marca = cuota.get("marca").unwrap();
-    let hasta_viva = cuota.get("hasta_viva").and_then(|v| v.as_str()).unwrap();
-    assert_eq!(
-        cuota_hasta(
-            Some(marca),
-            cuota.get("ahora_viva").and_then(|v| v.as_f64()).unwrap()
-        ),
-        parsear_iso_helper(hasta_viva)
-    );
-    assert_eq!(
-        cuota_hasta(
-            Some(marca),
-            cuota.get("ahora_muerta").and_then(|v| v.as_f64()).unwrap()
-        ),
-        None
-    );
     let registros: Vec<serde_json::Value> = cuota
         .get("registros")
         .and_then(|v| v.as_array())
@@ -723,72 +664,4 @@ fn paridad_cuota_con_el_python_previo() {
         .map(|v| v.as_str().unwrap().to_string())
         .collect();
     assert_eq!(cuota_reencolados(marca_reanudar, &registros), reencolados);
-}
-
-#[test]
-fn paridad_bloqueo_con_el_python_previo() {
-    let f = paridad();
-    let mensajes: Vec<serde_json::Value> = f
-        .get("bloqueo")
-        .and_then(|b| b.get("mensajes"))
-        .and_then(|v| v.as_array())
-        .unwrap()
-        .iter()
-        .map(|m| {
-            serde_json::json!({
-                "id": m.get("id"),
-                "sender": m.get("sender"),
-                "unread": m.get("unread"),
-                "sent": m.get("sent"),
-            })
-        })
-        .collect();
-    let nuevos = bloqueo_nuevos(&mensajes, &std::collections::HashSet::new(), "PM-x");
-    assert_eq!(nuevos.len(), 1);
-    assert_eq!(
-        nuevos[0].get("clave").and_then(|v| v.as_str()),
-        Some("PM-x B-1")
-    );
-    assert_eq!(nuevos[0].get("id").and_then(|v| v.as_str()), Some("B-1"));
-    assert_eq!(
-        nuevos[0].get("enviado").and_then(|v| v.as_str()),
-        Some("2026-05-01 00:00 -0300")
-    );
-    let enviados: std::collections::HashSet<String> = ["PM-x B-1".to_string()].into();
-    assert!(bloqueo_nuevos(&mensajes, &enviados, "PM-x").is_empty());
-}
-
-#[test]
-fn paridad_procesos_con_el_python_previo() {
-    let f = paridad();
-    let proc = f.get("procesos").unwrap();
-    let top = proc.get("dentro").and_then(|v| v.as_str()).unwrap();
-    let vistos: std::collections::HashMap<i64, String> = proc
-        .get("tabla")
-        .and_then(|v| v.as_object())
-        .unwrap()
-        .iter()
-        .map(|(k, v)| (k.parse().unwrap(), v.as_str().unwrap().to_string()))
-        .collect();
-    // Same rule as the loop: the command is `argv[1]`, resolved by the caller.
-    let mut scripts: std::collections::HashMap<i64, Vec<String>> = Default::default();
-    for (pid, entrada) in proc.get("argv").and_then(|v| v.as_object()).unwrap() {
-        if let Some(comando) = entrada.get(1).and_then(|v| v.as_str()) {
-            if comando.starts_with('/') {
-                scripts.insert(pid.parse().unwrap(), vec![comando.to_string()]);
-            }
-        }
-    }
-    let mut candidatos = procesos_candidatos(&vistos, &scripts, top);
-    candidatos.sort_unstable();
-    let mut esperados: Vec<i64> = proc
-        .get("resultado")
-        .and_then(|r| r.get("terminados"))
-        .and_then(|v| v.as_array())
-        .unwrap()
-        .iter()
-        .map(|v| v.as_i64().unwrap())
-        .collect();
-    esperados.sort_unstable();
-    assert_eq!(candidatos, esperados);
 }

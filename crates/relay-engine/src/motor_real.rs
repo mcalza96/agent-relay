@@ -50,6 +50,44 @@ fn mismo_repo(a: &str, b: &str) -> bool {
     a.trim_end_matches('/') == b.trim_end_matches('/')
 }
 
+/// Receipts the engine pass reasons over: the live ones of `inbox` for
+/// `repo`, scoped to `alcance` when given, plus the superseded ones that
+/// still carry their pointer so `Registrar` can close the old PR.
+fn recibos_de_pasada(
+    base: Option<&rusqlite::Connection>,
+    inbox: &Path,
+    repo: &str,
+    alcance: Option<&crate::novedades::Alcance>,
+) -> Vec<(String, Value)> {
+    relay_log::recibos_de_pasada_con_ruta(base, inbox)
+        .unwrap_or_default()
+        .into_iter()
+        // RECIBO-STUB-GATE: a delivered receipt without `project` belongs
+        // to no repo, so filtering it out here skipped it mute in every
+        // tick. Keep it: `avanzar::pasar` opens the PO commitment once.
+        .filter(|(_, _, d)| match texto_lleno(d, "project") {
+            Some(p) => mismo_repo(p, repo),
+            None => texto_lleno(d, "status") == Some("delivered"),
+        })
+        .filter(|(id, _, d)| alcance.is_none_or(|a| a.incluye(id, d)))
+        .map(|(id, _, d)| (id, d))
+        .collect()
+}
+
+/// Receipts the PR sweep reads: the closed ones, which the pass leaves out.
+fn recibos_del_barrido(
+    base: Option<&rusqlite::Connection>,
+    inbox: &Path,
+    repo: &str,
+) -> Vec<(String, Value)> {
+    relay_log::recibos_cerrados_con_ruta(base, inbox)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, _, d)| texto_lleno(d, "project").is_some_and(|p| mismo_repo(p, repo)))
+        .map(|(id, _, d)| (id, d))
+        .collect()
+}
+
 /// Production [`Mundo`].
 pub struct MundoReal<'a> {
     pub runner: &'a mut dyn ChildRunner,
@@ -210,26 +248,19 @@ pub fn abrir_o_reusar(
     gh: &mut impl GitHub,
     inbox: &Path,
     o: &Objetivo,
-    registrada: Option<(u64, String)>,
     recibos: &[(String, Value)],
     entradas: &BTreeMap<String, Value>,
 ) -> Result<(u64, String), Falla> {
-    let (existente, pulls) = match registrada {
-        Some(par) => (Some(par), Vec::new()),
-        None => {
-            let (_, abiertas) =
-                relay_git::abiertas(gh, o.proyecto).map_err(|e| falla_forja(e.to_string()))?;
-            let propia = abiertas
-                .iter()
-                .find(|p| p.rama == o.rama)
-                .map(|p| (p.numero, p.head.to_string()));
-            (propia, abiertas)
-        }
-    };
+    let (_, abiertas) =
+        relay_git::abiertas(gh, o.proyecto).map_err(|e| falla_forja(e.to_string()))?;
+    let existente = abiertas
+        .iter()
+        .find(|p| p.rama == o.rama)
+        .map(|p| (p.numero, p.head.to_string()));
     crate::pr_unica::exigir_unica_cabeza(
         inbox,
         o,
-        &pulls,
+        &abiertas,
         recibos,
         entradas,
         existente.as_ref().map(|p| p.0),
@@ -645,7 +676,6 @@ impl Mundo for MundoReal<'_> {
             &mut relay_git::GhCli,
             &self.inbox,
             &objetivo,
-            None,
             recibos,
             self.entradas,
         )?;
@@ -824,9 +854,13 @@ impl Efectos for EfectosReal {
         proyectar(&self.inbox, id, campos, quitar, &self.cuando)
     }
 
-    fn avisar(&mut self, buzon: &str, ticket: &str, _hecho: Option<&str>, texto: &str) {
-        self.avisos
-            .push((buzon.to_string(), ticket.to_string(), texto.to_string()));
+    fn avisar(&mut self, buzon: &str, ticket: &str, hecho: Option<&str>, texto: &str) {
+        self.avisos.push((
+            buzon.to_string(),
+            ticket.to_string(),
+            hecho.map(str::to_string),
+            texto.to_string(),
+        ));
     }
 
     fn estado(&mut self, ticket: &str, texto: &str) {
@@ -934,18 +968,8 @@ impl PasoMotor<'_> {
             return SalidaPaso::default();
         }
         let po = relay_config::po_que_mergea(repo);
-        let recibos: Vec<(String, Value)> = relay_log::receipts_with_path_at(inbox)
-            .into_iter()
-            // RECIBO-STUB-GATE: a delivered receipt without `project` belongs
-            // to no repo, so filtering it out here skipped it mute in every
-            // tick. Keep it: `avanzar::pasar` opens the PO commitment once.
-            .filter(|(_, _, d)| match texto_lleno(d, "project") {
-                Some(p) => mismo_repo(p, repo),
-                None => texto_lleno(d, "status") == Some("delivered"),
-            })
-            .filter(|(id, _, d)| alcance.is_none_or(|a| a.incluye(id, d)))
-            .map(|(id, _, d)| (id, d))
-            .collect();
+        let base = crate::receipt_base::base(inbox);
+        let recibos = recibos_de_pasada(base.as_ref(), inbox, repo, alcance);
         let mut entradas = entradas_unicas(&relay_log::launches_at(inbox));
         // One read of the boards per pass, only when an attempt asks.
         let mut deps: Option<crate::proyeccion::Dependencias> = None;
@@ -1025,7 +1049,8 @@ impl PasoMotor<'_> {
         let salidas_quieta = if alcance.is_some() {
             Vec::new()
         } else {
-            PrQuieta::barrer(&recibos, &mundo, &po, &mut efectos.avisos)
+            let cerrados = recibos_del_barrido(base.as_ref(), inbox, repo);
+            PrQuieta::barrer(&cerrados, &mundo, &po, &mut efectos.avisos)
         };
         // LANZAR (corte A): one native launch tick when the `lanzables`
         // projection leaves a row unblocked. Same tick `relay lanzar` runs,
@@ -1078,5 +1103,227 @@ impl PasoMotor<'_> {
             fallidos: 0,
             omitidos: 0,
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::avanzar::Regla;
+
+    fn inbox_con(filas: &[(&str, Value)]) -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let inbox = tmp.path().join("gestion").join("inbox");
+        std::fs::create_dir_all(&inbox).expect("inbox");
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("db");
+        for (id, datos) in filas {
+            base.execute(
+                "INSERT INTO recibos(id, datos, huella, sufijo, ts) \
+                 VALUES(?1, ?2, 'h', '.delivery', '2026-12-18T00:00:00Z')",
+                rusqlite::params![id, datos.to_string()],
+            )
+            .expect("fila");
+        }
+        (tmp, inbox)
+    }
+
+    fn ids(recibos: &[(String, Value)]) -> Vec<&str> {
+        recibos.iter().map(|(id, _)| id.as_str()).collect()
+    }
+
+    #[derive(Default)]
+    struct Forja {
+        cerradas: Vec<u64>,
+        abierta: Option<bool>,
+        asegurada: Option<(u64, String)>,
+    }
+
+    impl Mundo for Forja {
+        fn relay(&mut self, _args: &[&str]) -> Result<String, Falla> {
+            Ok(String::new())
+        }
+        fn sesion_viva(&self, _datos: &Value) -> bool {
+            unimplemented!("not used by the sweep")
+        }
+        fn tope_detenido_s(&self, _proyecto: &str) -> f64 {
+            unimplemented!("not used by the sweep")
+        }
+        fn tope_gate_s(&self, _proyecto: &str) -> f64 {
+            unimplemented!("not used by the sweep")
+        }
+        fn existe(&self, _directorio: &str) -> bool {
+            unimplemented!("not used by the sweep")
+        }
+        fn estado_fila(&self, _entry: &Value) -> Option<String> {
+            unimplemented!("not used by the sweep")
+        }
+        fn conversacion(&self, _p: &str, _n: &str, _pr: u64) -> Result<(Value, Value), Falla> {
+            unimplemented!("not used by the sweep")
+        }
+        fn pr_abierta(&self, _p: &str, _pr: u64) -> Option<bool> {
+            self.abierta
+        }
+        fn prs_abiertas(&self, _p: &str) -> Option<BTreeSet<u64>> {
+            Some(BTreeSet::from([7]))
+        }
+        fn head_real(&self, _p: &str, _pr: u64) -> Result<String, Falla> {
+            unimplemented!("not used by the sweep")
+        }
+        fn firmas(&self) -> Vec<Value> {
+            unimplemented!("not used by the sweep")
+        }
+        fn filas_gate(&self, _p: &str) -> Option<Vec<Value>> {
+            unimplemented!("not used by the sweep")
+        }
+        fn arbol_de_main(&self, _p: &str, _h: &str) -> Option<String> {
+            unimplemented!("not used by the sweep")
+        }
+        fn asegurar(&mut self, _n: &str, _r: &[(String, Value)]) -> Result<(u64, String), Falla> {
+            self.asegurada
+                .clone()
+                .ok_or_else(|| Falla::Error("sin PR".into()))
+        }
+        fn comentar(&mut self, _p: &str, _pr: u64, _t: &str) -> Result<(), Falla> {
+            unimplemented!("not used by the sweep")
+        }
+        fn cerrar_pr(&mut self, _p: &str, pr: u64, _c: &str) -> Result<(), String> {
+            self.cerradas.push(pr);
+            Ok(())
+        }
+        fn diff_vacio(&self, _p: &str, head: &str) -> Option<bool> {
+            Some(head == "h7")
+        }
+    }
+
+    #[derive(Default)]
+    struct EfectosNulos;
+
+    impl Efectos for EfectosNulos {
+        fn proyectar(
+            &mut self,
+            datos: &Value,
+            campos: Value,
+            quitar: &[&str],
+        ) -> Result<Value, String> {
+            let mut actual = datos.clone();
+            let mapa = actual.as_object_mut().ok_or("no es objeto")?;
+            for clave in quitar {
+                mapa.remove(*clave);
+            }
+            if let Some(nuevos) = campos.as_object() {
+                for (clave, valor) in nuevos {
+                    mapa.insert(clave.clone(), valor.clone());
+                }
+            }
+            Ok(actual)
+        }
+        fn avisar(&mut self, _buzon: &str, _ticket: &str, _hecho: Option<&str>, _texto: &str) {}
+        fn estado(&mut self, _ticket: &str, _texto: &str) {}
+    }
+
+    /// The pass only sees live receipts; the PR sweep gets the closed ones
+    /// from the same base, with the ticket grafted, so a closed receipt
+    /// still reaches `PrQuieta::barrer` and its empty PR is closed.
+    #[test]
+    fn the_sweep_gets_the_closed_receipts_the_pass_leaves_out() {
+        let (_tmp, inbox) = inbox_con(&[
+            (
+                "T-UNO--PM-z--1",
+                json!({"status": "closed", "pr": 7, "pr_head": "h7", "project": "/repo"}),
+            ),
+            (
+                "T-DOS--PM-z--2",
+                json!({"status": "delivered", "pr": 8, "pr_head": "h8", "project": "/repo"}),
+            ),
+        ]);
+        let base = crate::receipt_base::base(&inbox);
+        let pasada = recibos_de_pasada(base.as_ref(), &inbox, "/repo", None);
+        assert_eq!(ids(&pasada), vec!["T-DOS--PM-z--2"]);
+        assert_eq!(
+            pasada[0].1["ticket"], "T-DOS",
+            "the pass gets the grafted ticket"
+        );
+        let cerrados = recibos_del_barrido(base.as_ref(), &inbox, "/repo");
+        assert_eq!(ids(&cerrados), vec!["T-UNO--PM-z--1"]);
+        assert_eq!(
+            cerrados[0].1["ticket"], "T-UNO",
+            "graft like root-based readers"
+        );
+        let mundo = RefCell::new(Forja::default());
+        let mut avisos = Vec::new();
+        let lineas = PrQuieta::barrer(&cerrados, &mundo, "PM-z", &mut avisos);
+        assert_eq!(
+            mundo.borrow().cerradas,
+            vec![7],
+            "the closed receipt's empty PR is closed"
+        );
+        assert_eq!(lineas.len(), 1);
+        assert_eq!(avisos.len(), 1);
+        assert_eq!(avisos[0].1, "T-UNO");
+    }
+
+    /// Return: `exigir_unica_cabeza` marks the superseded attempt before the
+    /// new PR is registered, so a failed registration leaves the pointer on a
+    /// receipt the next pass must still see. The pass hands it to `Registrar`,
+    /// the single closer, and the old open PR closes.
+    #[test]
+    fn the_pass_hands_registrar_the_superseded_receipt_and_its_pr_closes() {
+        let (_tmp, inbox) = inbox_con(&[
+            (
+                "T-UNO--PM-z--1",
+                json!({"id": "T-UNO--PM-z--1", "status": "superseded",
+                       "superseded_by": "T-UNO--PM-z--2", "pr": 40, "project": "/repo"}),
+            ),
+            (
+                "T-UNO--PM-z--2",
+                json!({"id": "T-UNO--PM-z--2", "status": "delivered",
+                       "commit": "c1", "project": "/repo"}),
+            ),
+        ]);
+        let base = crate::receipt_base::base(&inbox);
+        let pasada = recibos_de_pasada(base.as_ref(), &inbox, "/repo", None);
+        assert!(
+            ids(&pasada).contains(&"T-UNO--PM-z--1"),
+            "the pass keeps the superseded receipt that carries its pointer: {:?}",
+            ids(&pasada)
+        );
+        let entradas: BTreeMap<String, Value> = [(
+            "T-UNO--PM-z--2".to_string(),
+            json!({"id": "T-UNO--PM-z--2", "ticket": "T-UNO", "pm": "PM-z",
+                   "project": "/repo", "branch": "dev/T-UNO--PM-z--2"}),
+        )]
+        .into();
+        let tickets = tickets_por_id(&entradas);
+        let mundo = RefCell::new(Forja {
+            abierta: Some(true),
+            asegurada: Some((42, "f00d".into())),
+            ..Forja::default()
+        });
+        let mut efectos = EfectosNulos;
+        let mut ctx = Contexto {
+            inbox: &inbox,
+            ahora: 1_000_000.0,
+            po: "claude",
+            efectos: &mut efectos,
+        };
+        let mut registrar = Registrar::new(&mundo, &pasada, &tickets);
+        let entry = &entradas["T-UNO--PM-z--2"];
+        let mut datos = pasada
+            .iter()
+            .find(|(id, _)| id == "T-UNO--PM-z--2")
+            .map(|(_, datos)| datos.clone())
+            .expect("the new receipt");
+        assert!(registrar
+            .aplica(&mut ctx, entry, &mut datos)
+            .expect("aplica"));
+        registrar
+            .avanzar(&mut ctx, entry, &mut datos)
+            .expect("avanza");
+        assert_eq!(
+            mundo.borrow().cerradas,
+            vec![40],
+            "the superseded attempt's open PR is closed"
+        );
     }
 }

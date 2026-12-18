@@ -10,6 +10,8 @@ mod auto_prompt;
 mod aviso_pr;
 mod aviso_pr_cubre;
 mod aviso_pr_mapa;
+mod avisos_hecho;
+mod born_dead;
 mod candados_ok_cola;
 mod checks_registro;
 mod cierre_git;

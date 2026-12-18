@@ -299,7 +299,7 @@ impl Reloj for Sistema {
 ///
 /// The engine spawns every dev session as a child in its own process group;
 /// dropping or stopping it kills the whole group. Pid files on disk only
-/// serve to adopt sessions on restart (see `relay-engine::adoptar`).
+/// serve to adopt sessions on restart.
 /// Unit tests use [`testkit::FalsoProceso`]: a scheduled fake `sleep` with
 /// no process behind it, driven by the fake clock.
 pub trait Proceso {

@@ -1,4 +1,4 @@
-//! Requeue rules of the merge queue (RUST-66 B): ports `reencolar_espera`,
+//! Requeue rules of the merge queue (RUST-66 B): ports
 //! `reencolar_rojo_de_base`, `reintentar` and `sin_resultados` from
 //! `scripts/worktree/approvals.py`. Every mutation goes through the queue
 //! lock ([`cola_io::con_bloqueo`]); git and the main-red book come in as
@@ -146,49 +146,6 @@ pub fn reencolar_rojo_de_base(
                 continue;
             }
             volver(p, main_sha, ahora_ts, ahora_iso);
-            ids.push(p.id.clone());
-        }
-        if !ids.is_empty() {
-            escribir(gestion, &filas)?;
-        }
-        Ok(ids)
-    })
-}
-
-/// Waiting rows whose main changed and no longer fails their tests go back
-/// to the queue. `main_de(project)` is the current main sha (`None` skips the
-/// row), `fallos_de_main(project)` the tests main fails today.
-pub fn reencolar_espera(
-    gestion: &Path,
-    main_de: &dyn Fn(&str) -> Option<String>,
-    fallos_de_main: &dyn Fn(&str) -> Vec<String>,
-    ahora_ts: f64,
-    ahora_iso: &str,
-) -> Result<Vec<String>, Error> {
-    con_bloqueo(gestion, || {
-        let mut filas = leer(gestion)?;
-        let mut ids = Vec::new();
-        for p in &mut filas {
-            if p.estado != "espera" {
-                continue;
-            }
-            // FIRMA-REENCOLA-MERGE: a wait for a signature heals with the
-            // signature (`reencolar_por_firma`), never with a main move.
-            if p.resto.get("espera").and_then(Value::as_str) == Some(crate::cola::ESPERA_FIRMA) {
-                continue;
-            }
-            let project = proyecto(p).to_string();
-            let Some(sha) = main_de(&project).filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            if p.espera_main_sha.as_deref() == Some(sha.as_str()) {
-                continue;
-            }
-            let rojos = fallos_de_main(&project);
-            if p.espera_tests.iter().any(|t| rojos.contains(t)) {
-                continue;
-            }
-            volver(p, &sha, ahora_ts, ahora_iso);
             ids.push(p.id.clone());
         }
         if !ids.is_empty() {

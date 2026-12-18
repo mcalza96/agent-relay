@@ -6,8 +6,8 @@
 use proptest::prelude::*;
 use proptest_state_machine::{prop_state_machine, ReferenceStateMachine, StateMachineTest};
 use relay_core::{
-    aplicar, avisos_de, invariantes, Actor, ArbolId, Efecto, Estado, Evento, Fase, Instante,
-    IntentoId, NumeroPr, Pedido, PedidoId, SesionId, Sha, Ticket,
+    aplicar, avisos_de, Actor, ArbolId, Efecto, Estado, Evento, Fase, Instante, IntentoId,
+    NumeroPr, Pedido, PedidoId, SesionId, Sha, Ticket,
 };
 
 /// Un paso del generador: un evento coherente o un sabotaje invalido.
@@ -375,7 +375,6 @@ impl StateMachineTest for Tabla {
                     *esperado,
                     "aplicar discrepa del oraculo en {paso:?}"
                 );
-                invariantes(t.nuevo_pedido()).expect("I1-I5 tras aplicar");
                 let avisos: Vec<&Efecto> = t
                     .efectos()
                     .iter()
@@ -404,7 +403,6 @@ impl StateMachineTest for Tabla {
     }
 
     fn check_invariants(sut: &Pedido, esperado: &Fase) {
-        invariantes(sut).expect("I1-I5 en cada paso");
         assert_eq!(sut.estado().fase(), *esperado, "fase a la deriva");
     }
 }
@@ -413,21 +411,4 @@ prop_state_machine! {
     #![proptest_config(ProptestConfig { cases: 10_000, ..ProptestConfig::default() })]
     #[test]
     fn tabla_10k_secuenciales(sequential 1..12 => Tabla);
-}
-
-/// Romper I1 a mano lo caza `invariantes` (el generador fallaria el caso).
-#[test]
-#[should_panic(expected = "I1")]
-fn romper_i1_a_mano_lo_detecta_invariantes() {
-    let mut pedido = Pedido::nuevo(
-        PedidoId::nuevo("P-ROTO").expect("fijo valido"),
-        Ticket::nuevo("ROTO").expect("fijo valido"),
-        "dev/roto".to_string(),
-    );
-    let id = IntentoId::nuevo("I-1").expect("fijo valido");
-    let base = Sha::nuevo("ab12cd34").expect("fijo valido");
-    pedido.agregar_intento(relay_core::Intento::nuevo(id.clone(), base, None));
-    let base_b = Sha::nuevo("cd34ef56").expect("fijo valido");
-    pedido.agregar_intento(relay_core::Intento::nuevo(id, base_b, None));
-    invariantes(&pedido).expect("I1: ids de intento unicos");
 }

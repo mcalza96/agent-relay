@@ -75,14 +75,6 @@ pub fn rojo_real(fila: &FilaJuez) -> bool {
     !INFRA.iter().any(|m| motivo.contains(m))
 }
 
-/// Whether any row is green judge evidence of `arbol` at full level.
-#[must_use]
-pub fn tiene_evidencia(filas: &[FilaJuez], arbol: &str) -> bool {
-    filas
-        .iter()
-        .any(|f| f.arbol == arbol && f.verde && f.modo == "completa")
-}
-
 /// The current green row of the tree, or `None`.
 ///
 /// A selection green never clears an older real red; for `completa` only a
@@ -300,8 +292,6 @@ mod pruebas {
         assert_eq!(fallos_en(&al_reves, "t"), vec!["a".to_string()]);
         let solo_verde = vec![verde("t", "s")];
         assert!(fallos_en(&solo_verde, "t").is_empty());
-        assert!(tiene_evidencia(&solo_verde, "t"));
-        assert!(!tiene_evidencia(&solo_verde, "otro"));
     }
 
     #[test]
