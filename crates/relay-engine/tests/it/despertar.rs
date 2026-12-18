@@ -14,8 +14,8 @@ use relay_engine::despertar::{
     ultimo_despertar, Directiva, NoLeido, Puerta, Ronda,
 };
 use relay_engine::despertar_ancla::{
-    anclas_entregadas, anotar_ancla, debe_traer_ancla, diferencia, entregar_efecto, filas_ancla,
-    huella, motivo_ancla, MotivoAncla,
+    anclas_entregadas, anotar_ancla, debe_traer_ancla, diferencia, filas_ancla, huella,
+    motivo_ancla, MotivoAncla,
 };
 use relay_engine::despertar_cuota::{
     bloqueo_nuevos, cuota_atender, cuota_hasta, cuota_reencolados, procesos_candidatos,
@@ -434,24 +434,6 @@ fn procesos_candidatos_por_cwd_y_script() {
         vec![10, 12]
     );
     assert!(procesos_candidatos(&vistos, &HashMap::new(), "/nada").is_empty());
-}
-
-// Service freshness decision (retired orchestration, kept decision).
-#[test]
-fn efecto_despertar_pasa_por_el_harness() {
-    let efecto = relay_core::Efecto::despertar("PM-x", "ses-1");
-    let mut libre = FalsoHarness::nuevo().con_sesion("PM-x", "ses-1");
-    let (buzon, sesion) = match &efecto {
-        relay_core::Efecto::Despertar { buzon, sesion } => (buzon.clone(), sesion.clone()),
-        _ => panic!("despertar"),
-    };
-    assert!(entregar_efecto(&buzon, &sesion, "aviso", &mut libre));
-    assert_eq!(libre.entregados().len(), 1);
-    let mut ocupada = FalsoHarness::nuevo()
-        .con_sesion("PM-x", "ses-1")
-        .con_ocupada("ses-1");
-    assert!(!entregar_efecto(&buzon, &sesion, "aviso", &mut ocupada));
-    assert!(ocupada.entregados().is_empty());
 }
 
 fn parsear_iso_helper(texto: &str) -> Option<f64> {

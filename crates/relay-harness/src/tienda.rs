@@ -18,17 +18,6 @@
 
 use crate::sesion::{Estado, ObservarSesion, Opencode};
 
-/// The only harness this store belongs to: `session_v2` is opencode's own
-/// base. Rows of another harness are never judged here (the deleted Python
-/// raised `LookupError` for them, which every caller read as fail-closed).
-pub const HARNESS: &str = "opencode";
-
-/// Whether `tienda` owns `harness` rows: empty (absent) means owned,
-/// like a call site that already scoped to this store.
-#[must_use]
-pub fn propia(harness: &str) -> bool {
-    harness.is_empty() || harness == HARNESS
-}
 /// One live session (`time_archived is null`), as the deleted
 /// `_store_sesiones` answered it: `{id, directorio, titulo}`.
 #[derive(Debug, Clone, PartialEq, Eq)]

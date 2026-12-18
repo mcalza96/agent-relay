@@ -213,8 +213,7 @@ fn git_ok(dir: &Path, args: &[&str]) -> Option<String> {
 /// seam ([`GitHub::pr_view`]: `gh pr view N --json state,mergeCommit` in
 /// `relay-git`), never a per-project `gh` (GATE-CANCELA-MERGEADA).
 /// `Some(false)` only when the forge says `MERGED` or `CLOSED`; a read
-/// failure or an odd shape is doubt (`None`) and the run goes on, like
-/// `cola_estado::sin_pr_abierta` keeps a row it cannot tell.
+/// failure or an odd shape is doubt (`None`) and the run goes on.
 #[must_use]
 pub fn pr_abierta(project: &Path, pr: u64) -> Option<bool> {
     let repo = project.to_str()?;

@@ -297,15 +297,6 @@ pub fn turno_actual(casa: Option<&Path>) -> i64 {
         .unwrap_or(0)
 }
 
-/// Sweep demand memo for another gestion (fail-closed: `true` when unknown).
-///
-/// `memo_dir` is the system temp dir's `agent-relay-demanda-memo` (resolved
-/// by the caller: env access lives outside the libraries). `ahora` is epoch
-/// seconds from the caller's clock; `None` (unknown age) means demand.
-pub fn demanda_de_barrido(memo_dir: &Path, gestion: &str, turno: i64, ahora: Option<f64>) -> bool {
-    memo_de_demanda(memo_dir, gestion, turno, ahora).unwrap_or(true)
-}
-
 /// Memo file of a gestion: sha256 of its resolved path, first 24 hex
 /// (`_ruta_demanda_memo`).
 fn ruta_memo(memo_dir: &Path, real: &str) -> std::path::PathBuf {

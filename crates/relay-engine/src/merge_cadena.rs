@@ -295,22 +295,6 @@ pub fn turno(filas: &[Value], id: &str, base: &str) -> Turno {
 }
 
 /// The start base of a queued merge (`turno_fila` without a base): `Some(F)`
-/// of the row ahead, `Some(None)` for main, `None` while it still runs bare.
-#[must_use]
-pub fn base_inicial(filas: &[Value], id: &str) -> Option<Option<String>> {
-    let idx = filas.iter().position(|f| f["id"] == id).unwrap_or(0);
-    let Some(anterior) = idx.checked_sub(1).map(|i| &filas[i]) else {
-        return Some(None);
-    };
-    let corre = anterior["estado"] == "corriendo";
-    let fusion = anterior["fusion"].as_str().map(str::to_string);
-    if !corre || fusion.is_some() {
-        // TURNO-ROJO-A-MAIN: ended without a push inherits neither a dead F nor an old main.
-        let vigente = corre || anterior["empujado"].is_string();
-        return Some(fusion.filter(|_| vigente));
-    }
-    None
-}
 
 #[cfg(test)]
 mod tests {
@@ -336,10 +320,5 @@ mod tests {
             Turno::Rearmar(Some("M0".into()))
         );
         assert_eq!(turno(&fila(roja.clone()), "G-2", "M5"), Turno::Empujar);
-        assert_eq!(base_inicial(&fila(roja), "G-2"), Some(None));
-        let corre = json!({"id": "G-1", "estado": "corriendo", "fusion": "F1"});
-        assert_eq!(base_inicial(&fila(corre), "G-2"), Some(Some("F1".into())));
-        let sola = json!({"id": "G-1", "estado": "corriendo"});
-        assert_eq!(base_inicial(&fila(sola), "G-2"), None);
     }
 }
