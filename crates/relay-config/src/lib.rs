@@ -21,8 +21,9 @@ pub mod rutas;
 pub mod topes;
 
 pub use proyecto::{
-    leer, leer_estricto, leer_tolerante, project_requires_transitions, DevLimitsCfg,
-    HeavyResources, LoteCfg, MapaCfg, ProyectoConfig, Regla, ResourcesCfg, StrOLista, UiValor,
+    leer, leer_estricto, leer_tolerante, project_requires_transitions, DevLimitsCfg, EntregaCfg,
+    HeavyResources, LoteCfg, MapaCfg, MapasCfg, ProyectoConfig, Regla, ResourcesCfg, StrOLista,
+    UiValor,
 };
 pub use registro::{leer_registro, EntradaRegistro, Pausado, Registro};
 pub use roles::{exigir, harness, modelo, puede, RolEntrada, ACCIONES};

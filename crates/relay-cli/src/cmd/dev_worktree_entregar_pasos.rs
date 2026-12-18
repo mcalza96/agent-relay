@@ -21,6 +21,10 @@ use std::path::{Path, PathBuf};
 /// Suffix of every worktree delivery refusal (same literal as Python).
 pub(crate) const SUFIJO: &str =
     "corrige en este worktree, haz commit y vuelve a entregar; no es una ronda nueva";
+/// Receipt note when the dev session's harness record cannot be read: the
+/// delivery proceeds (an unmeasurable session never fails closed) and the
+/// PM sees it as `mapas: sin registro`.
+pub(crate) const SIN_REGISTRO: &str = "sin registro";
 /// Destination of a delivery without a line (same ref as the gate runner).
 pub(crate) const MAIN: &str = "refs/remotes/origin/main";
 /// Receipt states whose dev may still be running (`records.VIVOS`, strict).
@@ -151,6 +155,161 @@ pub(crate) fn avisar_rechazo(root: &Path, id: &str, commit: &str, motivo: &str) 
     if let Err(e) = relay_avisos::envio::enviar(root, &envio, &entorno) {
         eprintln!("entregar: PM notice for the refused delivery failed ({e}); the refusal stands");
     }
+}
+
+/// A tool call's text: delivered name plus every detail the reader kept
+/// (file, shell command, bounded input JSON), so a configured pattern and a
+/// changed file are matched over the same string.
+fn texto_de_llamada(h: &relay_harness::detalle::Herramienta) -> String {
+    let mut texto = h.herramienta.clone();
+    for dato in [&h.detalle.archivo, &h.detalle.comando, &h.detalle.entrada]
+        .into_iter()
+        .flatten()
+    {
+        texto.push(' ');
+        texto.push_str(dato);
+    }
+    texto
+}
+
+/// The dev session's own tool calls, or `None` when the harness record
+/// cannot be read (no session, no store, unknown session): the caller notes
+/// it and never fails closed on an unmeasurable session.
+fn llamadas_de_la_sesion(entry: &Value) -> Option<Vec<String>> {
+    let sesion = texto(entry, "session");
+    if sesion.is_empty() {
+        return None;
+    }
+    let tienda = relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema)?;
+    let detalle = tienda.detalle(sesion).ok()?;
+    Some(
+        detalle
+            .turnos
+            .iter()
+            .flat_map(|t| t.herramientas.iter())
+            .map(texto_de_llamada)
+            .collect(),
+    )
+}
+
+/// Map-query verdict over already-read data (see [`verificar_mapas`]):
+/// `Ok(None)` without a section or with nothing declared; `Ok(Some(nota))`
+/// when the harness record cannot be read; `Err` with the exact query to run
+/// and the file it is missing on.
+pub(crate) fn verificar_mapas_con(
+    cfg: Option<&relay_config::proyecto::MapasCfg>,
+    llamadas: Option<&[String]>,
+    modificados: &[String],
+    nuevos: &[String],
+) -> Result<Option<String>, String> {
+    let Some(cfg) = cfg.filter(|c| !c.orientar.is_empty() || !c.existe.is_empty()) else {
+        return Ok(None);
+    };
+    let Some(llamadas) = llamadas else {
+        return Ok(Some(SIN_REGISTRO.to_string()));
+    };
+    let patron = |lista: &[String], defecto: &str| {
+        lista
+            .first()
+            .map_or_else(|| defecto.to_string(), Clone::clone)
+    };
+    if !cfg.orientar.is_empty() && !modificados.is_empty() {
+        let orientado = modificados.iter().any(|f| {
+            llamadas
+                .iter()
+                .any(|l| relay_engine::mapa::es_propia(l, &cfg.orientar) && l.contains(f.as_str()))
+        });
+        if !orientado {
+            let f = modificados.first().map_or("", String::as_str);
+            return Err(format!(
+                "[regla:mapas] entrega rechazada: la sesión no orientó ningún archivo del commit; corre `{} {f}` antes de entregar. {SUFIJO}",
+                patron(&cfg.orientar, "mcview --orient")
+            ));
+        }
+    }
+    if !cfg.existe.is_empty() && !nuevos.is_empty() {
+        let mut pendientes: Vec<&str> = nuevos.iter().map(String::as_str).collect();
+        let mut libres = 0usize;
+        for llamada in llamadas {
+            if !relay_engine::mapa::es_propia(llamada, &cfg.existe) {
+                continue;
+            }
+            match pendientes.iter().position(|f| llamada.contains(f)) {
+                Some(i) => {
+                    pendientes.remove(i);
+                }
+                None => libres += 1,
+            }
+        }
+        if pendientes.len() > libres {
+            let f = pendientes.first().copied().unwrap_or("");
+            return Err(format!(
+                "[regla:mapas] entrega rechazada: falta la consulta de existencia para {f}; corre `{} {f}` antes de entregar. {SUFIJO}",
+                patron(&cfg.existe, "mcview --exists")
+            ));
+        }
+    }
+    Ok(None)
+}
+
+/// ENTREGA-USO-MAPAS: checks the project's `[entrega.mapas]` against the dev
+/// session's own tool calls (the existing harness detail reader, no new
+/// one) and the files the commit changes. Without the section nothing is
+/// checked; an unreadable harness record is a receipt note
+/// (`mapas: sin registro`), never a refusal.
+pub(crate) fn verificar_mapas(
+    project: &Path,
+    entry: &Value,
+    sha: &str,
+) -> Result<Option<String>, String> {
+    let cfg = relay_config::proyecto::leer(project)
+        .ok()
+        .and_then(|c| c.entrega)
+        .and_then(|e| e.mapas);
+    let Some(cfg) = cfg else {
+        return Ok(None);
+    };
+    if cfg.orientar.is_empty() && cfg.existe.is_empty() {
+        return Ok(None);
+    }
+    let git = GitCli;
+    let base = texto(entry, "base");
+    let rango = if base.is_empty() {
+        format!("{sha}^..{sha}")
+    } else {
+        format!("{base}..{sha}")
+    };
+    let nombres = |filtro: &str| -> Result<Vec<String>, String> {
+        git.correr(
+            project,
+            &["diff", "--name-only", "--no-renames", filtro, &rango],
+        )
+        .map(|salida| {
+            salida
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .map_err(|e| format!("[regla:mapas] no se pudo leer el diff del commit ({e})"))
+    };
+    let modificados = nombres("--diff-filter=d")?;
+    let mut nuevos = nombres("--diff-filter=A")?;
+    if !cfg.codigo.is_empty() {
+        nuevos.retain(|f| {
+            Path::new(f)
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| {
+                    cfg.codigo
+                        .iter()
+                        .any(|c| c.trim_start_matches('.').eq_ignore_ascii_case(e))
+                })
+        });
+    }
+    let llamadas = llamadas_de_la_sesion(entry);
+    verificar_mapas_con(Some(&cfg), llamadas.as_deref(), &modificados, &nuevos)
 }
 
 /// Interrupts the superseded dev's turn: the single `--detener` primitive
@@ -663,6 +822,15 @@ pub(crate) fn registrar_entrega(
     if let Some(previo) = delivery::prior(root, id, sha)? {
         return Ok(previo);
     }
+    // ENTREGA-USO-MAPAS: the receipt is the last writer of a delivery, so the
+    // check runs here too (the lanes run it earlier for `--revisar`); an
+    // unreadable harness record travels as a note the PM can see.
+    let project = PathBuf::from(texto(entry, "project"));
+    let nota_mapas = if project.as_os_str().is_empty() {
+        None
+    } else {
+        verificar_mapas(&project, entry, sha)?
+    };
     let mut campos = Map::new();
     for k in [
         "project",
@@ -677,6 +845,9 @@ pub(crate) fn registrar_entrega(
         }
     }
     campos.insert("commit".into(), Value::String(sha.to_string()));
+    if let Some(nota) = nota_mapas {
+        campos.insert("mapas".into(), Value::String(nota));
+    }
     let foto = relay_log::receipt_at(root, id);
     if let Err(e) = avisar_listo(root, entry, id, sha, nombre_puerta) {
         eprintln!("entregar: [listo] notice to the PM failed ({e}); delivery not recorded");
@@ -871,5 +1042,87 @@ mod pruebas_marcar_superado {
         assert!(err.contains("Devuelto"), "{err}");
         assert_eq!(estado_fila(&root, "P-1"), "encolado");
         assert_eq!(eventos_devuelto(&root, "P-1"), 0);
+    }
+}
+
+#[cfg(test)]
+mod pruebas_mapas {
+    #![allow(clippy::expect_used)]
+    use super::verificar_mapas_con;
+    use relay_config::proyecto::MapasCfg;
+
+    fn cfg() -> MapasCfg {
+        MapasCfg {
+            orientar: vec!["mcview --orient".into()],
+            existe: vec!["mcview --exists".into()],
+            ..MapasCfg::default()
+        }
+    }
+
+    fn archivos(lista: &[&str]) -> Vec<String> {
+        lista.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn sin_seccion_no_comprueba() {
+        let mods = archivos(&["src/a.rs"]);
+        assert_eq!(verificar_mapas_con(None, None, &mods, &mods), Ok(None));
+        assert_eq!(
+            verificar_mapas_con(Some(&MapasCfg::default()), Some(&[]), &mods, &mods),
+            Ok(None),
+            "una sección sin patrones no exige nada"
+        );
+    }
+
+    #[test]
+    fn con_seccion_y_sin_orientar_rechaza_nombrando_el_archivo() {
+        let err = verificar_mapas_con(Some(&cfg()), Some(&[]), &archivos(&["src/a.rs"]), &[])
+            .expect_err("sin orientar");
+        assert!(err.contains("[regla:mapas]"), "{err}");
+        assert!(err.contains("mcview --orient src/a.rs"), "{err}");
+    }
+
+    #[test]
+    fn archivo_nuevo_sin_existe_rechaza() {
+        let llamadas = archivos(&["bash mcview --orient src/a.rs"]);
+        let err = verificar_mapas_con(
+            Some(&cfg()),
+            Some(&llamadas),
+            &archivos(&["src/a.rs"]),
+            &archivos(&["src/nuevo.rs"]),
+        )
+        .expect_err("sin existe");
+        assert!(err.contains("[regla:mapas]"), "{err}");
+        assert!(err.contains("mcview --exists src/nuevo.rs"), "{err}");
+    }
+
+    #[test]
+    fn todo_presente_pasa_tambien_anidado_en_execute() {
+        // The reader keeps the `execute` input, so a nested MCP call counts
+        // like a top-level one.
+        let llamadas = archivos(&[
+            "execute {\"code\":\"await tools.mcview_orient({file: 'src/a.rs'})\"}",
+            "bash mcview --exists src/nuevo.rs",
+        ]);
+        let mut c = cfg();
+        c.orientar.push("mcview_orient".into());
+        assert_eq!(
+            verificar_mapas_con(
+                Some(&c),
+                Some(&llamadas),
+                &archivos(&["src/a.rs"]),
+                &archivos(&["src/nuevo.rs"]),
+            ),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn registro_ilegible_pasa_con_nota() {
+        let mods = archivos(&["src/a.rs"]);
+        assert_eq!(
+            verificar_mapas_con(Some(&cfg()), None, &mods, &mods),
+            Ok(Some("sin registro".to_string()))
+        );
     }
 }

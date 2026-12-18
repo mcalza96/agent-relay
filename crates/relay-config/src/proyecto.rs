@@ -408,6 +408,41 @@ fn mapa_racha() -> u64 {
     6
 }
 
+/// `[entrega]`: project-declared checks of a delivery (`entregar`).
+/// Absent table changes nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EntregaCfg {
+    /// `[entrega.mapas]` (ENTREGA-USO-MAPAS): which tool-call patterns
+    /// prove a map query in the dev session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapas: Option<MapasCfg>,
+}
+
+/// `[entrega.mapas]` (ENTREGA-USO-MAPAS): `entregar` counts the dev
+/// session's own tool calls (MCP, nested inside `execute`, or the CLI in a
+/// shell command) against these patterns over the files the commit changes.
+/// The core names no map tool: the patterns live here. Without the section
+/// nothing is checked; an unreadable harness record only notes
+/// `mapas: sin registro` in the receipt.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MapasCfg {
+    /// Patterns that prove an orientation query: case-insensitive
+    /// substrings of a call (its tool name plus its input). At least one
+    /// call over a file the commit changes is required.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orientar: Vec<String>,
+    /// Patterns that prove an existence query: one call per new code file
+    /// of the commit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub existe: Vec<String>,
+    /// Extensions of the files that count as new code (`rs`, `.rs`, ...);
+    /// empty counts every file the commit adds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codigo: Vec<String>,
+}
+
 /// `[compromiso]`: ladder terms of the commitments pass (COMPROMISO C3/C4).
 /// Absent table or absent key, today's values rule (30 min, 2 dev pushes,
 /// 3 identical fingerprint pushes before climbing a rung).
@@ -642,6 +677,10 @@ pub struct ProyectoConfig {
     /// changes nothing (no section in the prompt).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mapa: Option<MapaCfg>,
+    /// `[entrega]`: checks `entregar` runs before recording a delivery;
+    /// absent changes nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entrega: Option<EntregaCfg>,
 }
 
 impl Default for ProyectoConfig {
@@ -691,6 +730,7 @@ impl Default for ProyectoConfig {
             compromiso: None,
             gate_tests: None,
             mapa: None,
+            entrega: None,
             entorno_dev: BTreeMap::new(),
             dev_limits: None,
         }
