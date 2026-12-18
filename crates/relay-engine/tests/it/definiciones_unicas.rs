@@ -267,7 +267,6 @@ const TABLE: &[(&str, &[&str])] = &[
     // reader keeps the error instead.
     ("leer_log", &["relay-engine/src/despertar.rs"]),
     ("leer_log_o_error", &["relay-gate/src/ratchet.rs"]),
-    ("es_soporte", &["relay-rules/src/red.rs"]),
 ];
 
 fn workspace_root() -> PathBuf {
