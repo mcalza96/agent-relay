@@ -5,18 +5,8 @@
 use relay_engine::registro_reemplazo::exigir_reemplazos;
 use relay_git::arbol::GitCli;
 use std::path::Path;
-use std::process::Command;
 
-fn git(repo: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 fn put(repo: &Path, file: &str, text: &str) {
     let p = repo.join(file);

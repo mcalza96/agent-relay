@@ -8,24 +8,10 @@ use relay_gate::delivery::{deliver, full, FullRequest, Outcome, Request};
 use relay_git::arbol::GitCli;
 use serde_json::Value;
 use std::path::Path;
-use std::process::Command;
 
 const PASS: &str = r#"<testsuite tests="2" failures="0" errors="0"><testcase classname="m" name="a"/><testcase classname="m" name="b"/></testsuite>"#;
 
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 /// Temp repo with `config` as `.agent-relay/proyecto.toml` and a passing JUnit fixture.
 fn repo(config: &str) -> (tempfile::TempDir, tempfile::TempDir, String) {

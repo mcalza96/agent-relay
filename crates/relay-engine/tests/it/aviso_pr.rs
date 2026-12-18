@@ -8,7 +8,6 @@ use relay_git::arbol::GitCli;
 use relay_rules::presign::Salida;
 use serde_json::{json, Value};
 use std::path::Path;
-use std::process::Command;
 
 struct Mundo;
 
@@ -42,16 +41,7 @@ fn salida(detalles: usize, avisos: usize, devoluciones: usize) -> Salida {
     }
 }
 
-fn git(repo: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 fn commit(repo: &Path, archivo: &str, texto: &str) -> String {
     let ruta = repo.join(archivo);

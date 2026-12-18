@@ -395,16 +395,7 @@ fn only_the_owner_pm_or_the_po_reviews_a_delivered_receipt() {
     assert!(!e.is_empty());
 }
 
-fn git(repo: &Path, args: &[&str]) -> String {
-    let o = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 /// MERGE-MOTIVO-PERDIDO: `ok` over a PR whose precheck rejects reports the
 /// literal motive in `merge_auto` instead of a bare `merge-rechazado`.

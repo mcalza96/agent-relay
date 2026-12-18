@@ -13,24 +13,10 @@ use relay_gate::delivery::{
 use relay_git::arbol::GitCli;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const PASS: &str = r#"<testsuite tests="2" failures="0" errors="0"><testcase classname="m" name="a"/><testcase classname="m" name="b"/></testsuite>"#;
 
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 /// Main `main_config` committed; returns (root, gestion, project, main).
 fn repo(main_config: &str) -> (tempfile::TempDir, tempfile::TempDir, PathBuf, String) {
