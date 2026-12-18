@@ -1,14 +1,15 @@
 //! Compiled build-dir seeds for new dev worktrees (TARGET-CLONADO).
 //!
 //! A fresh dev worktree compiles from scratch in its own `build_dirs`.
-//! Seeding copy-on-write clones an already-compiled main tree into the new
-//! worktree before the dev starts, so only changed crates rebuild. One
+//! Seeding copies an already-compiled main tree into the new
+//! worktree before the dev starts (copy-on-write where the platform has
+//! it, a plain copy on Windows), so only changed crates rebuild. One
 //! worktree, one seed; the seed is never written by a dev.
 //!
 //! The seed adds no builds: it is either a warm gate slot (a main tree the
 //! gate already compiled, read under the slot flock so the gate fails over
 //! instead of rewriting it mid-clone) or the main checkout itself, but
-//! only while nobody builds in it. Without a seed, without copy-on-write,
+//! only while nobody builds in it. Without a seed, without any copy,
 //! or when the project opts out, the launch proceeds unseeded (fail-open,
 //! one launcher log line).
 
