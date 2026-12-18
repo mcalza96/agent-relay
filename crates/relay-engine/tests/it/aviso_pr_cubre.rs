@@ -296,7 +296,7 @@ fn approval_case() -> ApprovalCase {
 }
 
 #[test]
-fn signing_over_a_live_queue_row_reports_en_cola() {
+fn signing_over_a_live_queue_row_does_not_write_it() {
     let case = approval_case();
     std::fs::create_dir_all(case.gestion.join(".sesiones")).unwrap();
     let live_row = json!({"id": "G-3406", "seq": 1, "proyecto": "app",
@@ -329,11 +329,9 @@ fn signing_over_a_live_queue_row_reports_en_cola() {
         relay: Path::new("/nonexistent/bin/relay"),
     })
     .unwrap();
-    assert_eq!(
-        row["merge_auto"],
-        json!({"estado": "en-cola", "gate_pedido": "G-3406"}),
-        "{row}"
-    );
+    // FLUJO-FIRMA-AL-DRENADOR: la firma registra y reporta lo que falta; no
+    // escribe la cola.
+    assert_eq!(row["merge_auto"]["estado"], "no-encolado", "{row}");
     let queue_text =
         std::fs::read_to_string(case.gestion.join(".sesiones/gate-cola.jsonl")).unwrap();
     let queue: Vec<&str> = queue_text
