@@ -396,6 +396,38 @@ pub mod git {
     /// Nombre con que los tests de main importan el comando suelto.
     pub use self::correr as run;
 
+    /// Como [`correr`], con la fecha del commit en el ahora: para fixtures
+    /// que miden una ventana de tiempo (p. ej. `relay control`). Se mantiene
+    /// aparte de [`correr`] a propósito: `correr` fija la fecha para que los
+    /// tests sean deterministas, y esto es la excepción explícita.
+    pub fn correr_ahora(dir: &Path, args: &[&str]) -> String {
+        let salida = crate::entorno::entorno_git()
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "fixture")
+            .env("GIT_AUTHOR_EMAIL", "fixture@local")
+            .env("GIT_COMMITTER_NAME", "fixture")
+            .env("GIT_COMMITTER_EMAIL", "fixture@local")
+            .env_remove("GIT_AUTHOR_DATE")
+            .env_remove("GIT_COMMITTER_DATE")
+            .output();
+        let salida = match salida {
+            Ok(s) => s,
+            Err(e) => panic!("git {args:?}: {e}"),
+        };
+        if !salida.status.success() {
+            panic!(
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&salida.stderr).trim()
+            );
+        }
+        String::from_utf8_lossy(&salida.stdout).trim().to_string()
+    }
+
     /// `git init -b main` más un archivo commiteado; devuelve el sha del head.
     pub fn init(repo: &Path, archivo: &str, contenido: &str) -> Result<String, ErrorFixture> {
         std::fs::create_dir_all(repo).map_err(|e| ErrorFixture(e.to_string()))?;

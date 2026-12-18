@@ -33,7 +33,7 @@ fn repo_con_buzon() -> tempfile::TempDir {
     relay_core::testkit::repo::iniciar(d.path()).unwrap();
     std::fs::write(d.path().join("a.txt"), "uno\n").unwrap();
     relay_core::testkit::repo::git::correr(d.path(), &["add", "."]);
-    relay_core::testkit::repo::git::correr(d.path(), &["commit", "-qm", "semilla"]);
+    relay_core::testkit::repo::git::correr_ahora(d.path(), &["commit", "-qm", "semilla"]);
     let inbox = d.path().join("inbox");
     std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
     std::fs::write(inbox.join(".lanzar").join("M-1.json"), "{}\n").unwrap();
