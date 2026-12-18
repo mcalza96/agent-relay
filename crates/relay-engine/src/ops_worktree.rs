@@ -157,6 +157,16 @@ pub fn topes(base: &Path) -> Result<Topes, String> {
     })
 }
 
+/// Busy-freshness threshold over `base` (`0` falls back to 900).
+#[must_use]
+pub fn frescura_ocupada_s(base: &Path) -> f64 {
+    topes(base)
+        .map(|t| t.ocupada_frescura_s)
+        .ok()
+        .filter(|x| *x != 0.0)
+        .unwrap_or(900.0)
+}
+
 /// `worktree.config_valida` as a direct call: `None` when the config
 /// governing `base` reads, else the first line of its recipe.
 pub fn config_valida(base: &Path) -> Option<String> {
