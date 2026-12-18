@@ -10,7 +10,6 @@ use relay_git::arbol::GitCli;
 use relay_rules::presign::Salida;
 use serde_json::json;
 use std::path::Path;
-use relay_core::testkit::git::run as git;
 
 struct Mundo;
 

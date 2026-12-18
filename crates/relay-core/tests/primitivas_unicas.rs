@@ -913,7 +913,6 @@ fn no_test_creates_a_git_repo_outside_testkit_repo() {
     ];
 
     const VIOLADORES: &[&str] = &[
-        "relay-cli/src/cmd/away_pruebas.rs",
         "relay-cli/src/cmd/gate_ejecutar.rs",
         "relay-cli/src/cmd/skill_al_dia/origen.rs",
         "relay-cli/src/cmd/skill_al_dia/sincronizar.rs",
@@ -924,8 +923,6 @@ fn no_test_creates_a_git_repo_outside_testkit_repo() {
         "relay-cli/tests/it/estado_rapido.rs",
         "relay-cli/tests/it/gate_rojo_recibo.rs",
         "relay-cli/tests/it/instalacion_limpia.rs",
-        "relay-cli/tests/it/linea_cerrar_cli.rs",
-        "relay-cli/tests/it/linea_descartar_cli.rs",
         "relay-cli/tests/it/mapa_compactacion_cli.rs",
         "relay-cli/tests/it/rendimiento_cli.rs",
         "relay-cli/tests/it/request_transition_cli.rs",
@@ -955,14 +952,6 @@ fn no_test_creates_a_git_repo_outside_testkit_repo() {
         "relay-gate/tests/it/recycled_target.rs",
         "relay-gate/tests/it/seleccion_repo.rs",
         "relay-git/tests/no_editor.rs",
-        "relay-request/src/lineas.rs",
-        "relay-request/tests/lineas_abrir.rs",
-        "relay-request/tests/lineas_cierre.rs",
-        "relay-request/tests/lineas_descarte.rs",
-        "relay-request/tests/lineas_integra.rs",
-        "relay-request/tests/lineas_limpia.rs",
-        "relay-request/tests/lineas_remotas.rs",
-        "relay-request/tests/lineas_sync.rs",
     ];
 
     // El trinquete solo se achica: cada entrada activa viene de la base.

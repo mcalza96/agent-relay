@@ -11,7 +11,6 @@ use relay_engine::registro_preview::registrar_sin_preview;
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use relay_core::testkit::git::run as git;
 
 struct Caso {
     _repo: Repo,

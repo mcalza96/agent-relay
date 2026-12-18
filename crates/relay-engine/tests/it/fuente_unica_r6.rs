@@ -17,7 +17,6 @@ use serde_json::{json, Value};
 use relay_core::ids::PedidoId;
 use relay_core::testkit::repo::git::correr as git;
 use relay_core::testkit::repo::Repo;
-use relay_core::testkit::git::run as git;
 
 /// Project `datos` for `id` at `suffix`, then drop its file: the row stays
 /// without one (the R3 staging helper; R2: staged as history).
@@ -605,13 +604,6 @@ fn plan_readers_read_base_rows() {
     use relay_engine::proyeccion::{cerrados_oportunidades, entregas_abiertas};
 
     let d = tempfile::tempdir().unwrap();
-    let p = d.path().join("app");
-    std::fs::create_dir_all(&p).unwrap();
-    let main = relay_core::testkit::repo::git::init(&p, "a.txt", "uno\n").unwrap();
-    git(&p, &["checkout", "-qb", "lin-x"]);
-    std::fs::write(p.join("a.txt"), "dos\n").unwrap();
-    git(&p, &["commit", "-qam", "linea"]);
-
     let gestion = d.path().join("gestion");
     let root = gestion.join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();

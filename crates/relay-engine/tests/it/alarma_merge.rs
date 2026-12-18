@@ -8,7 +8,6 @@ use relay_engine::alarma_merge::MundoAlarma;
 use relay_gate::cola::Entrada;
 use serde_json::json;
 use std::path::Path;
-use relay_core::testkit::git::run as git;
 
 fn commit(dir: &Path, n: &str) -> String {
     std::fs::write(dir.join(n), n).unwrap();

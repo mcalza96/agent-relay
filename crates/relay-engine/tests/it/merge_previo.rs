@@ -272,9 +272,7 @@ mod arbol_antes_de_cola {
         )
         .unwrap();
         std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-        git(&project, &["init", "-q", "-b", "main"]);
-        git(&project, &["config", "user.email", "t@t"]);
-        git(&project, &["config", "user.name", "t"]);
+        relay_core::testkit::repo::iniciar(&project).unwrap();
         git(&project, &["add", "."]);
         git(&project, &["commit", "-qm", "base"]);
         let base = git(&project, &["rev-parse", "HEAD"]);

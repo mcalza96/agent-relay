@@ -6,7 +6,6 @@ use relay_core::testkit::repo::git::correr as git;
 use relay_engine::prefirma::{borrados_por_shas, chequear};
 use relay_git::arbol::GitCli;
 use std::path::Path;
-use relay_core::testkit::git::run as git;
 
 fn commit(repo: &Path, archivo: &str, texto: &str) -> String {
     let ruta = repo.join(archivo);

@@ -11,10 +11,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 #[cfg(unix)]
-use serde_json::{json, Value};
-use relay_core::testkit::git::run as git;
-
-#[cfg(unix)]
 const GH: &str = r#"#!/bin/sh
 if [ "$1" = "api" ]; then
   n=$(printf '%s' "$2" | sed 's#.*/pulls/##')

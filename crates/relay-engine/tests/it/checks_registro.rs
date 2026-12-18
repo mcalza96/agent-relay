@@ -6,7 +6,6 @@ use relay_core::testkit::repo::git::correr as git;
 use relay_engine::checks_registro::{exigir, Contexto};
 use relay_git::arbol::GitCli;
 use std::path::Path;
-use relay_core::testkit::git::run as git;
 
 /// Serializes the process-wide `HOME` swap below: tests of one binary run
 /// in parallel threads sharing one environment.

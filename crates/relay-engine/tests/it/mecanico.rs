@@ -15,7 +15,6 @@ use relay_request::register_pr::{previa_sin_pr, Lanzamiento, Recibo};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::process::Command;
-use relay_core::testkit::git::run as git;
 
 const TICKET: &str = "PM-MECHANICAL-BY-CODE";
 const HEAD_VIEJO: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
