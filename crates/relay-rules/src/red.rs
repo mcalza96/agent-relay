@@ -1,70 +1,12 @@
-//! Pre-execution red routing: prose, tests and the no-production case.
+//! Pre-execution red routing: test paths and the test judge.
 //!
-//! Ports the pure slices of `gate/runner.py` (`_solo_prosa`, `_tests_del_pr`,
-//! the `SOLO_TESTS` head of `_rojo_sin_fix`) and the `es_test` half of
-//! `core/receipt_contract.py` (`pruebas_en_diff`). Git (`diff --name-only`,
-//! `ls-tree`) and the cache stay caller-side; every function here is pure
-//! over gathered lists.
-
-use std::collections::BTreeSet;
-
-/// Automatic exception: the PR carries no production delta.
-pub const SOLO_TESTS: &str = "solo tests: sin delta de producción";
+//! Ports the `es_test` half of `core/receipt_contract.py`
+//! (`pruebas_en_diff`). Git (`diff --name-only`, `ls-tree`) and the cache
+//! stay caller-side; every function here is pure over gathered lists.
 
 /// What counts as a test when the project declares no `tests_glob`.
 pub const TESTS_GLOB_DEFAULT: &str = "*/tests/*,tests/*,*/test/*,test/*,*/__tests__/*,__tests__/*,\
 */spec/*,spec/*,*/test_*,test_*,*_test.*,*.test.*,*.spec.*,*Test.java,*_spec.rb";
-
-/// `ES_PROSA`: prose is not production.
-pub fn es_prosa(ruta: &str) -> bool {
-    ruta.ends_with(".md")
-}
-
-/// `ES_SOPORTE`: support files never run alone (`__init__`/`conftest`).
-pub fn es_soporte(ruta: &str) -> bool {
-    let cola = ruta.rsplit('/').next().unwrap_or(ruta);
-    ["__init__.", "conftest."]
-        .iter()
-        .any(|pref| cola.starts_with(pref) && cola.len() > pref.len())
-}
-
-/// True when the diff touches only prose (`_solo_prosa`).
-pub fn solo_prosa(cambiados: &[String]) -> bool {
-    !cambiados.is_empty() && cambiados.iter().all(|p| es_prosa(p))
-}
-
-/// Test paths of the PR that still exist at head (`_tests_del_pr`).
-///
-/// `cambiados` is `git diff --name-only --no-renames` output; `en_head` is
-/// `git ls-tree -r --name-only` at head; `globs` is the comma-separated
-/// `tests_glob` contract. Sorted, without support files, exactly like Python.
-pub fn tests_del_pr(cambiados: &[String], en_head: &BTreeSet<String>, globs: &str) -> Vec<String> {
-    let mut candidatos: Vec<String> = cambiados
-        .iter()
-        .filter(|p| es_test(p, globs) && !es_soporte(p))
-        .cloned()
-        .collect();
-    candidatos.sort();
-    candidatos.dedup();
-    candidatos
-        .into_iter()
-        .filter(|p| en_head.contains(p))
-        .collect()
-}
-
-/// The `SOLO_TESTS` head of `_rojo_sin_fix`: with no `--sin-rojo` reason and
-/// a `tests_glob` contract, an all-tests diff takes the prose path without
-/// a classifier. Returns the exception text, if it applies.
-pub fn ruta_solo_tests(
-    cambiados: &[String],
-    hay_tests_glob: bool,
-    globs: &str,
-) -> Option<&'static str> {
-    if !hay_tests_glob || cambiados.is_empty() || !cambiados.iter().all(|p| es_test(p, globs)) {
-        return None;
-    }
-    Some(SOLO_TESTS)
-}
 
 /// Diff paths the contract treats as tests (`pruebas_en_diff`).
 ///
@@ -178,48 +120,6 @@ fn coincide_clase(clase: &[char], c: char) -> bool {
 #[cfg(test)]
 mod pruebas {
     use super::*;
-
-    #[test]
-    fn prosa_y_soporte() {
-        assert!(es_prosa("docs/nota.md"));
-        assert!(!es_prosa("scripts/a.py"));
-        assert!(es_soporte("scripts/tests/__init__.py"));
-        assert!(es_soporte("conftest.py"));
-        assert!(!es_soporte("scripts/a.py"));
-        // The rule is the stem before an extension: a bare stem or a
-        // dotted file whose last stem is `conftest` is not support.
-        assert!(!es_soporte("conftest"));
-        assert!(!es_soporte("pkg/__init__"));
-        assert!(!es_soporte("pkg/foo.conftest.py"));
-    }
-
-    #[test]
-    fn ruta_solo_tests_todo_tests() {
-        let cambiados = vec!["scripts/tests/test_a.py".to_string()];
-        assert_eq!(
-            ruta_solo_tests(&cambiados, true, "scripts/tests/*.py"),
-            Some(SOLO_TESTS)
-        );
-        assert_eq!(
-            ruta_solo_tests(&cambiados, false, "scripts/tests/*.py"),
-            None
-        );
-        let mixto = vec![
-            "scripts/tests/test_a.py".to_string(),
-            "scripts/a.py".to_string(),
-        ];
-        assert_eq!(ruta_solo_tests(&mixto, true, "scripts/tests/*.py"), None);
-        assert_eq!(ruta_solo_tests(&[], true, "scripts/tests/*.py"), None);
-    }
-    #[test]
-    fn solo_prosa_exige_no_vacio() {
-        assert!(!solo_prosa(&[]));
-        assert!(solo_prosa(&["docs/a.md".to_string()]));
-        assert!(!solo_prosa(&[
-            "docs/a.md".to_string(),
-            "scripts/a.py".to_string()
-        ]));
-    }
 
     #[test]
     fn fnmatch_basico() {

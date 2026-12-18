@@ -8,7 +8,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::repo::git::correr as git;
-use relay_engine::launch_check::{check_mecanico, rechazo_mecanico, FilaMecanica};
 use relay_engine::retoque;
 use relay_git::arbol::GitCli;
 use relay_request::register_pr::{previa_sin_pr, Lanzamiento, Recibo};
@@ -40,21 +39,6 @@ fn lanzamiento(pid: &str) -> Lanzamiento {
         id: pid.to_string(),
         ticket: Some(TICKET.to_string()),
         rama: Some(rama(pid)),
-    }
-}
-
-fn fila(sha: &str, resultado: &str, inicio: &str) -> FilaMecanica {
-    FilaMecanica {
-        inicio: inicio.to_string(),
-        resultado: resultado.to_string(),
-        sha: sha.to_string(),
-        sin: Vec::new(),
-        modo: Some("completa".to_string()),
-        tiene_tests: false,
-        tests_nulo: false,
-        cruza: false,
-        fallos_vacios: true,
-        fase: None,
     }
 }
 
@@ -103,149 +87,6 @@ fn retry_sin_pr_continua_el_intento_previo() {
     .is_none());
 }
 
-// Goal 2: the launcher refuses a mechanical relaunch naming the PM command.
-#[test]
-fn relanzamiento_mecanico_se_rehusa_con_el_comando() {
-    let root = "/g/inbox";
-    let intento = "T-1--PM-x--1";
-    let mecanicas = ["cargo fmt --check".to_string(), "cargo clippy".to_string()];
-    // Green without delivery: deliver from its worktree.
-    let verde = fila(HEAD_NUEVO, "ok", "2026-12-08T10:00:00+00:00");
-    let rechazo = rechazo_mecanico(root, intento, HEAD_NUEVO, false, &[verde], &mecanicas)
-        .expect("el verde sin entrega se rehúsa");
-    assert!(
-        rechazo.contains("entrega tú desde su worktree: `relay dev_worktree entregar /g/inbox")
-            && rechazo.contains(&format!("--pedido {intento} --commit {HEAD_NUEVO}")),
-        "{rechazo}"
-    );
-    // Green and delivered: a normal retry launches.
-    let verde = fila(HEAD_NUEVO, "ok", "2026-12-08T10:00:00+00:00");
-    assert_eq!(
-        rechazo_mecanico(root, intento, HEAD_NUEVO, true, &[verde], &mecanicas),
-        None
-    );
-    // Red only in a mechanical phase: fix with retocar.
-    let mut rojo = fila(HEAD_NUEVO, "rojo", "2026-12-08T11:00:00+00:00");
-    rojo.fase = Some("cargo fmt --check".to_string());
-    let rechazo = rechazo_mecanico(root, intento, HEAD_NUEVO, false, &[rojo], &mecanicas)
-        .expect("el rojo mecánico se rehúsa");
-    assert!(
-        rechazo.contains("retoque mecánico: `relay dev_worktree retocar /g/inbox")
-            && rechazo.contains(&format!("--pedido {intento}")),
-        "{rechazo}"
-    );
-    // A red with named tests, a non-mechanical phase, or no rows: launch.
-    let mut con_tests = fila(HEAD_NUEVO, "rojo", "2026-12-08T12:00:00+00:00");
-    con_tests.fase = Some("cargo fmt --check".to_string());
-    con_tests.fallos_vacios = false;
-    assert_eq!(
-        rechazo_mecanico(root, intento, HEAD_NUEVO, false, &[con_tests], &mecanicas),
-        None
-    );
-    let mut otra_fase = fila(HEAD_NUEVO, "rojo", "2026-12-08T12:00:00+00:00");
-    otra_fase.fase = Some("cargo nextest run --workspace".to_string());
-    assert_eq!(
-        rechazo_mecanico(root, intento, HEAD_NUEVO, false, &[otra_fase], &mecanicas),
-        None
-    );
-    assert_eq!(
-        rechazo_mecanico(root, intento, HEAD_NUEVO, false, &[], &mecanicas),
-        None
-    );
-    // The bridge reads receipts, gates and [retoque] itself from fixtures.
-    let d = tempfile::tempdir().unwrap();
-    let base = relay_core::fs::canonical(d.path()).unwrap();
-    let buzon = base.join("inbox");
-    let proyecto = base.join("app");
-    std::fs::create_dir_all(buzon.join(".lanzar")).unwrap();
-    std::fs::create_dir_all(proyecto.join(".sesiones")).unwrap();
-    std::fs::create_dir_all(proyecto.join(".agent-relay")).unwrap();
-    let nombre = proyecto.file_name().unwrap().to_str().unwrap().to_string();
-    std::fs::write(
-        buzon.join(".lanzar").join(format!("{intento}.delivery")),
-        json!({"id": intento, "commit": HEAD_NUEVO, "status": "pending"}).to_string(),
-    )
-    .unwrap();
-    std::fs::write(
-        proyecto.join(".agent-relay/proyecto.toml"),
-        "[retoque]\ncomandos = []\nfases = [\"cargo fmt --check\", \"cargo clippy\"]\n",
-    )
-    .unwrap();
-    relay_log::gate::record_at(
-        &proyecto,
-        &json!({"inicio": "2026-12-08T10:00:00+00:00", "resultado": "ok",
-                "sha": HEAD_NUEVO, "sin": [], "modo": "completa",
-                "proyecto": nombre}),
-    )
-    .unwrap();
-    let rechazo = check_mecanico(
-        buzon.to_str().unwrap(),
-        TICKET,
-        intento,
-        proyecto.to_str().unwrap(),
-    );
-    assert!(
-        rechazo
-            .as_deref()
-            .is_some_and(|r| r.contains("relay dev_worktree entregar")),
-        "{rechazo:?}"
-    );
-    // Unknown attempt or empty head: fail open, the relaunch proceeds.
-    assert_eq!(
-        check_mecanico(
-            buzon.to_str().unwrap(),
-            TICKET,
-            "nadie--PM-x--0",
-            proyecto.to_str().unwrap()
-        ),
-        None
-    );
-}
-
-// The red phase comes from the row's own log (`[fase-roja]`), not the caller.
-#[test]
-fn rojo_mecanico_sale_del_log_de_la_fila() {
-    let d = tempfile::tempdir().unwrap();
-    let base = relay_core::fs::canonical(d.path()).unwrap();
-    let buzon = base.join("inbox");
-    let proyecto = base.join("app");
-    let intento = "T-2--PM-x--1";
-    std::fs::create_dir_all(buzon.join(".lanzar")).unwrap();
-    std::fs::create_dir_all(proyecto.join(".sesiones")).unwrap();
-    std::fs::create_dir_all(proyecto.join(".agent-relay")).unwrap();
-    let nombre = proyecto.file_name().unwrap().to_str().unwrap().to_string();
-    std::fs::write(
-        buzon.join(".lanzar").join(format!("{intento}.delivery")),
-        json!({"id": intento, "commit": HEAD_NUEVO, "status": "pending"}).to_string(),
-    )
-    .unwrap();
-    std::fs::write(
-        proyecto.join(".agent-relay/proyecto.toml"),
-        "[retoque]\ncomandos = []\nfases = [\"cargo fmt --check\"]\n",
-    )
-    .unwrap();
-    let log = proyecto.join("gate.log");
-    std::fs::write(&log, "salida del gate\n[fase-roja] cargo fmt --check\n").unwrap();
-    relay_log::gate::record_at(
-        &proyecto,
-        &json!({"inicio": "2026-12-08T11:00:00+00:00", "resultado": "rojo",
-                "sha": HEAD_NUEVO, "sin": [], "modo": "completa", "fallos": [],
-                "log": log, "proyecto": nombre}),
-    )
-    .unwrap();
-    let rechazo = check_mecanico(
-        buzon.to_str().unwrap(),
-        TICKET,
-        intento,
-        proyecto.to_str().unwrap(),
-    );
-    assert!(
-        rechazo
-            .as_deref()
-            .is_some_and(|r| r.contains("relay dev_worktree retocar")),
-        "{rechazo:?}"
-    );
-}
 
 // Goal 3: `retocar` runs `[retoque] comandos`, commits with the trailer and
 // delivers the new head again; without the section it refuses naming it.

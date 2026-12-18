@@ -53,6 +53,48 @@ fn default_and_ci_kill_a_test_that_sleeps_past_the_timeout() {
     }
 }
 
+/// Effective `test-threads` values of a section, ignoring comments: a
+/// commented-out line must not count as the profile setting the key.
+fn test_threads(cuerpo: &str) -> Vec<String> {
+    cuerpo
+        .lines()
+        .map(str::trim)
+        .filter(|linea| !linea.starts_with('#'))
+        .filter_map(|linea| linea.strip_prefix("test-threads"))
+        .map(|resto| resto.trim_start_matches([' ', '=']).trim().to_string())
+        .collect()
+}
+
+/// TEST-THREADS-DEFAULT: the cap belongs to the profile every run uses.
+/// `cargo nextest run` without `--profile ci` (what devs type) reads
+/// `[profile.default]`; with the cap only in `ci`, a dev run got one test
+/// process per core. A non-default profile may override the cap only with an
+/// explicit `# test-threads-justificado: <razón>` comment in its section:
+/// profiles inherit from `default`, so a silent override is the bug again.
+#[test]
+fn default_profile_caps_test_threads_and_no_profile_overrides_it_silently() {
+    let secciones = perfiles();
+    let defecto = secciones
+        .get("default")
+        .unwrap_or_else(|| panic!("default profile is missing"));
+    assert_eq!(
+        test_threads(defecto),
+        vec!["4".to_string()],
+        "default must pin test-threads = 4 exactly once"
+    );
+    for (perfil, cuerpo) in &secciones {
+        if perfil == "default" || test_threads(cuerpo).is_empty() {
+            continue;
+        }
+        assert!(
+            cuerpo
+                .lines()
+                .any(|linea| linea.trim().starts_with("# test-threads-justificado:")),
+            "{perfil} overrides test-threads without a `# test-threads-justificado:` comment"
+        );
+    }
+}
+
 /// Manual check for the short trial profile (`tope-corto`, 5 s): run
 /// `cargo nextest run --profile tope-corto -E 'test(sleeper)' --run-ignored`
 /// and watch nextest report a timeout instead of hanging. Ignored so the

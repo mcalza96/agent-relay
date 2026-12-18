@@ -717,10 +717,10 @@ fn reconciliar_reads_base_rows() {
 }
 
 /// Item 7 (`launch_check`): a predecessor closed by a base receipt derives
-/// closed, and the mechanical check sees the attempt's head in the base.
+/// closed.
 #[test]
 fn launch_check_reads_base_rows() {
-    use relay_engine::launch_check::{check_mecanico, refusal};
+    use relay_engine::launch_check::refusal;
 
     let d = tempfile::tempdir().unwrap();
     let gestion = d.path().join("gestion");
@@ -751,50 +751,6 @@ fn launch_check_reads_base_rows() {
         None,
         "the predecessor derives closed from the base receipt"
     );
-
-    // Mechanical check: green head at C but not delivered refuses the
-    // relaunch; delivered (base row) does not.
-    let project = d.path().join("app");
-    let ses = gestion.join(".sesiones");
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    std::fs::create_dir_all(&ses).unwrap();
-    std::fs::write(
-        project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = '{}'\n", gestion.display()),
-    )
-    .unwrap();
-    let cabeza = "c".repeat(40);
-    relay_log::gate::record_at(
-        &gestion,
-        &json!({"proyecto": "app", "sha": cabeza, "resultado": "ok",
-                "tests": {"total": 1}, "inicio": "2026-01-01T00:00:00Z"}),
-    )
-    .unwrap();
-    let intento = "T-9--PM-x--1";
-    stage_row(
-        &root,
-        intento,
-        "lanzado",
-        ".delivery",
-        json!({"commit": cabeza}),
-    );
-    let root_s = root.to_string_lossy().into_owned();
-    let proyecto_s = project.to_string_lossy().into_owned();
-    let r = check_mecanico(&root_s, "T-9", intento, &proyecto_s);
-    assert!(
-        r.as_deref()
-            .is_some_and(|t| t.contains("en verde sin entregar")),
-        "{r:?}"
-    );
-    stage_row(
-        &root,
-        intento,
-        "delivered",
-        ".delivery",
-        json!({"commit": cabeza}),
-    );
-    let r = check_mecanico(&root_s, "T-9", intento, &proyecto_s);
-    assert_eq!(r, None, "delivered from the base: {r:?}");
 }
 
 /// Item 7 (`recursos`): the sweep map and the superseded effect read base

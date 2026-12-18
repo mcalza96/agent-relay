@@ -101,8 +101,10 @@ impl PrQuieta<'_> {
         }
         let e = crate::pr_quieta::Entrada {
             pr_abierta: true,
-            gate_rojo: datos.get("rojo").is_some()
-                || self.mundo.borrow().gate_rojo(&proyecto, pr, &head),
+            // Only the gate rows judge red: the receipt's `rojo` field is
+            // the red-check record `registrar-pr` writes on every
+            // registration, never a verdict.
+            gate_rojo: self.mundo.borrow().gate_rojo(&proyecto, pr, &head),
             gate_verde: self.mundo.borrow().gate_verde(&proyecto, pr, &head),
             firma_pedida: true,
             firmada: self.mundo.borrow().firmado_pr(pr, &head),

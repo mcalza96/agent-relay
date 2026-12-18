@@ -122,6 +122,17 @@ impl Mundo {
     }
 
     fn entregar(&self, pedido: &str, resto: &[&str]) -> (i32, String, String) {
+        self.entregar_env(pedido, resto, &[])
+    }
+
+    /// [`Self::entregar`] with extra environment for the child (a harness
+    /// store, an unreadable one, ...).
+    fn entregar_env(
+        &self,
+        pedido: &str,
+        resto: &[&str],
+        env: &[(&str, &str)],
+    ) -> (i32, String, String) {
         // A `python3` that fails loudly stays first on PATH while the child
         // runs: the native delivery must never reach it.
         let _shims;
@@ -148,6 +159,7 @@ impl Mundo {
             .env("PATH", ruta)
             .env("SCRUM_GESTION", self.root.parent().unwrap_or(&self.root))
             .env_remove("AGENT_RELAY_BUZON")
+            .envs(env.iter().copied())
             .args(&args)
             .output();
         drop(_shims);
@@ -682,5 +694,93 @@ fn neto_python_is_negative() -> Result<(), String> {
             return Err(format!("{muerto} sigue en el árbol"));
         }
     }
+    Ok(())
+}
+
+/// Minimal opencode store for the delivered dev session `ses-1`: one
+/// assistant message, tool parts added as the scenario advances.
+fn tienda_de_sesion(dir: &Path) -> Result<PathBuf, String> {
+    let db = dir.join("opencode.db");
+    let c = rusqlite::Connection::open(&db).map_err(|e| e.to_string())?;
+    c.execute_batch(
+        "create table session (id text primary key); \
+         create table message (id text primary key, session_id text, \
+         time_created integer, time_updated integer, data text); \
+         create table part (message_id text, session_id text, data text);",
+    )
+    .map_err(|e| e.to_string())?;
+    c.execute("insert into session (id) values ('ses-1')", [])
+        .map_err(|e| e.to_string())?;
+    c.execute(
+        "insert into message (id, session_id, time_created, time_updated, data) \
+         values ('m1', 'ses-1', 1, 1, '{\"role\":\"assistant\"}')",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(db)
+}
+
+/// One tool part of `ses-1`, as the harness store records it.
+fn parte(db: &Path, data: &str) -> Result<(), String> {
+    let c = rusqlite::Connection::open(db).map_err(|e| e.to_string())?;
+    c.execute(
+        "insert into part (message_id, session_id, data) values ('m1', 'ses-1', ?1)",
+        [data],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// ENTREGA-USO-MAPAS: `[entrega.mapas]` counts the dev session's own calls
+/// from the harness detail reader. No orientation over a changed file
+/// refuses naming it; a new file without its existence query refuses; both
+/// present passes; an unreadable record delivers with the receipt note.
+#[test]
+fn mapas_de_la_sesion_gobiernan_la_entrega() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    std::fs::write(
+        m.app.join(".agent-relay").join("proyecto.toml"),
+        "gate_entrega = [\"exit 1\"]\n\n[entrega.mapas]\n\
+         orientar = [\"mcview --orient\"]\nexiste = [\"mcview --exists\"]\n",
+    )
+    .map_err(|e| e.to_string())?;
+    let db = tienda_de_sesion(&m.base)?;
+    let db_s = db.to_string_lossy().to_string();
+    let env = [("OPENCODE_DB", db_s.as_str())];
+    let sha = m.tip.clone();
+
+    let (rc, out, err) = m.entregar_env(ID, &["--commit", &sha, "--revisar"], &env);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(err.contains("[regla:mapas]"), "{err}");
+    assert!(err.contains("mcview --orient hecho.txt"), "{err}");
+
+    parte(
+        &db,
+        r#"{"type":"tool","tool":"bash","state":{"input":{"command":"mcview --orient hecho.txt"}}}"#,
+    )?;
+    let (rc, out, err) = m.entregar_env(ID, &["--commit", &sha, "--revisar"], &env);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(err.contains("mcview --exists hecho.txt"), "{err}");
+
+    parte(
+        &db,
+        r#"{"type":"tool","tool":"bash","state":{"input":{"command":"mcview --exists hecho.txt"}}}"#,
+    )?;
+    let (rc, out, err) = m.entregar_env(ID, &["--commit", &sha, "--revisar"], &env);
+    assert_eq!(rc, 0, "{out}{err}");
+    let corto: Value = serde_json::from_str(out.trim()).map_err(|e| format!("revisar: {e}"))?;
+    assert_eq!(corto["status"], json!("listo-para-entregar"), "{corto}");
+
+    // Unreadable record: no refusal, the note reaches the receipt.
+    m.evidencia_verde(&m.arbol(&sha))?;
+    let (rc, out, err) = m.entregar_env(
+        ID,
+        &["--commit", &sha, "--completo"],
+        &[("OPENCODE_DB", "/no/existe/opencode.db")],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(out.contains("mapas: sin registro"), "{out}");
+    let recibo = relay_log::receipt_at(&m.root, ID).unwrap_or(Value::Null);
+    assert_eq!(recibo["mapas"], json!("sin registro"), "{recibo}");
     Ok(())
 }
