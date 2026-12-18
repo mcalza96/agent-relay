@@ -374,7 +374,10 @@ impl Regla for Registrar<'_> {
         if self.quieta(entry, datos, ctx.ahora) {
             return Ok(true);
         }
-        Ok(!verdadero(datos, "pr"))
+        // An own request (`propio`) has no worktree: its PR already exists
+        // and `registrar-pr --pedido-propio` records it right after the
+        // delivery, so the motor never registers it.
+        Ok(!verdadero(datos, "pr") && !verdadero(datos, "propio"))
     }
 
     fn avanzar(
