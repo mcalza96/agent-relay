@@ -187,6 +187,38 @@ pub struct Ranura {
     pub indice: usize,
 }
 
+/// Takes the first free slot of `limite` in `dir` without waiting: `None`
+/// when every slot is taken (the caller gives up instead of queueing, e.g. a
+/// precheck that lets the gate decide) or a gate is waiting for one (its
+/// priority stands). Never announces a gate waiter: it holds a slot at once
+/// or not at all.
+#[must_use]
+pub fn try_take_slot(dir: &Path, limite: usize) -> Option<Ranura> {
+    if std::fs::create_dir_all(dir).is_err() {
+        return None;
+    }
+    if hay_espera_gate(dir) {
+        return None;
+    }
+    for indice in 0..limite.max(1) {
+        let Ok(archivo) = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join(format!("slot-{indice}.lock")))
+        else {
+            continue;
+        };
+        if archivo.try_lock().is_ok() {
+            return Some(Ranura {
+                _archivo: archivo,
+                indice,
+            });
+        }
+    }
+    None
+}
+
 /// Takes the first free slot of `limite` in `dir`; while all are taken it
 /// calls `esperando` once and retries every `pausa`. Reads the gate marker
 /// from the environment ([`es_gate`]).
