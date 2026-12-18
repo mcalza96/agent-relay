@@ -63,44 +63,6 @@ pub fn minutos_despiertos(desde: f64, hasta: f64, fuente: &dyn FuenteReposo) -> 
     ((hasta - desde - reposo) / 60.0).max(0.0)
 }
 
-/// End of the last rest of the window, or `None` without rest.
-#[must_use]
-pub fn despertar_entre(desde: f64, hasta: f64, fuente: &dyn FuenteReposo) -> Option<f64> {
-    recortar(&fuente.intervalos(desde, hasta), desde, hasta)
-        .iter()
-        .map(|(_, fin)| *fin)
-        .fold(None, |maximo: Option<f64>, fin| {
-            Some(maximo.map_or(fin, |m| m.max(fin)))
-        })
-}
-
-/// First pass after waking: silent, records the fact in `visto`.
-///
-/// The next pass already measures with [`minutos_despiertos`]. Returns
-/// whether this pass woke up after a rest unseen before.
-#[derive(Debug, Clone, Default)]
-pub struct Vigilia {
-    visto: Option<f64>,
-}
-
-impl Vigilia {
-    /// Empty: no rest seen yet.
-    #[must_use]
-    pub fn nueva() -> Self {
-        Self { visto: None }
-    }
-
-    /// Silence this pass when it follows an unseen wake; `false` otherwise.
-    pub fn pasada_muda(&mut self, hoy: f64, fuente: &dyn FuenteReposo, ventana_s: f64) -> bool {
-        let Some(despertar) = despertar_entre(hoy - ventana_s, hoy, fuente) else {
-            return false;
-        };
-        let muda = self.visto != Some(despertar);
-        self.visto = Some(despertar);
-        muda
-    }
-}
-
 // Days from civil: the single owner is `crate::entorno::dias_desde_civil`
 // (CONS-PRIMITIVAS residual: this private copy escaped the table name).
 
