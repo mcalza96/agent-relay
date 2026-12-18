@@ -295,27 +295,11 @@ pub fn enlazar(src: &Path, dst: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         if std::fs::metadata(src).map(|m| m.is_dir()).unwrap_or(false) {
-            copy_dir(src, dst)
+            copy_tree(src, dst)
         } else {
             std::fs::copy(src, dst).map(|_| ())
         }
     }
-}
-
-#[cfg(windows)]
-fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
-    std::fs::create_dir_all(dst)?;
-    for entry in std::fs::read_dir(src)? {
-        let entry = entry?;
-        let to = dst.join(entry.file_name());
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            copy_dir(&entry.path(), &to)?;
-        } else {
-            std::fs::copy(entry.path(), to)?;
-        }
-    }
-    Ok(())
 }
 
 /// Cargo profile the installed skill builds with (`[profile.skill]`):
