@@ -113,10 +113,10 @@ fn sqlite_pico() -> i64 {
     unsafe { rusqlite::ffi::sqlite3_memory_highwater(1) }
 }
 
-fn sembrar_gestion(inbox: &Path) {
+fn sembrar_gestion(inbox: &Path, pedidos: usize, eventos: usize) {
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     let tx = base.transaction().expect("tx");
-    for n in 0..PEDIDOS {
+    for n in 0..pedidos {
         let nombre = format!("T-{n}");
         let id = PedidoId::nuevo(nombre.clone()).expect("pedido");
         let ticket = Ticket::nuevo(nombre.clone()).expect("ticket");
@@ -135,7 +135,7 @@ fn sembrar_gestion(inbox: &Path) {
             )
             .expect("prepare");
         let cuerpo = "x".repeat(700);
-        for n in 0..EVENTOS {
+        for n in 0..eventos {
             let tipo = match n % 4 {
                 0 => "mensaje.entrega",
                 1 => "mensaje.lectura",
@@ -144,7 +144,7 @@ fn sembrar_gestion(inbox: &Path) {
             };
             let datos = format!("{{\"texto\":\"{cuerpo}\",\"n\":{n}}}");
             ins.execute(rusqlite::params![
-                format!("T-{}", n % PEDIDOS),
+                format!("T-{}", n % pedidos),
                 tipo,
                 datos,
                 format!("seed-{n}")
@@ -155,7 +155,9 @@ fn sembrar_gestion(inbox: &Path) {
     tx.commit().expect("commit");
 }
 
-fn medir() {
+/// Runs `pasadas` engine passes over the seeded gestion and returns the
+/// resting heap (Rust + SQLite) after each one, plus the worst pass peak.
+fn medir_pasadas(pasadas: usize, pedidos: usize, eventos: usize) -> (Vec<i64>, i64) {
     let tmp = tempfile::tempdir().unwrap();
     let casa = tmp.path().join("casa");
     let repo = tmp.path().join("repo");
@@ -183,7 +185,7 @@ fn medir() {
         ),
     )
     .unwrap();
-    sembrar_gestion(&inbox);
+    sembrar_gestion(&inbox, pedidos, eventos);
 
     #[cfg(feature = "dhat-heap")]
     let _perfil = match std::env::var("KERNEL_DHAT_FILE") {
@@ -194,8 +196,8 @@ fn medir() {
     let relay: PathBuf = PathBuf::from("relay");
     let mut memoria = MemoriaFallos::default();
     let mut pico_pasada: i64 = 0;
-    let mut reposo: i64 = 0;
-    for _ in 0..PASADAS {
+    let mut reposos: Vec<i64> = Vec::new();
+    for _ in 0..pasadas {
         let antes = ACTUAL.load(Ordering::Relaxed) as i64 + sqlite_usado();
         PICO.store(ACTUAL.load(Ordering::Relaxed), Ordering::Relaxed);
         sqlite_pico();
@@ -240,7 +242,8 @@ fn medir() {
             pico_sql / 1024
         );
         let pico = pico_rust + pico_sql;
-        reposo = ACTUAL.load(Ordering::Relaxed) as i64 + sqlite_usado();
+        let reposo = ACTUAL.load(Ordering::Relaxed) as i64 + sqlite_usado();
+        reposos.push(reposo);
         pico_pasada = pico_pasada.max(pico - antes);
         eprintln!(
             "kernel-budget: resting={} KiB, pass peak over resting={} KiB",
@@ -256,6 +259,12 @@ fn medir() {
             s.max_bytes, s.curr_bytes
         );
     }
+    (reposos, pico_pasada)
+}
+
+fn medir() {
+    let (reposos, pico_pasada) = medir_pasadas(PASADAS, PEDIDOS, EVENTOS);
+    let reposo = *reposos.last().unwrap();
     assert!(
         reposo <= REPOSO_MAX,
         "resting memory {reposo} B over the {REPOSO_MAX} B budget"
@@ -294,6 +303,46 @@ fn kernel_stays_inside_the_memory_budget() {
     correr_hijo(
         "kernel_memory_budget::kernel_stays_inside_the_memory_budget",
         "presupuesto",
+        raiz.path(),
+    );
+}
+
+/// Smaller gestion than the budget test: enough kernel work to exercise the
+/// heap, without paying for 100k rows on every stability child run.
+const PEDIDOS_ESTABILIDAD: usize = 100;
+const EVENTOS_ESTABILIDAD: usize = 5_000;
+/// Passes the stability test runs: it compares the resting heap after pass
+/// [`PASADA_BASE`] (10) with the one after the last (30), a 20-pass span
+/// under the same 1 MiB cap. 60 measured 19 s on a loaded machine (load
+/// ~19), over the ~15 s target, without the heap growing at all.
+const PASADAS_ESTABILIDAD: usize = 30;
+const PASADA_BASE: usize = 10;
+/// The resting heap after the last pass may exceed the baseline pass by at most this.
+const CRECIMIENTO_MAX: i64 = 1024 * 1024;
+
+#[test]
+fn heap_is_stable_across_30_passes() {
+    if std::env::var_os(HIJO).is_some() {
+        let (reposos, _) = medir_pasadas(
+            PASADAS_ESTABILIDAD,
+            PEDIDOS_ESTABILIDAD,
+            EVENTOS_ESTABILIDAD,
+        );
+        let base = reposos[PASADA_BASE - 1];
+        let fin = reposos[PASADAS_ESTABILIDAD - 1];
+        eprintln!(
+            "kernel-budget: heap pass {PASADA_BASE}={base} B, pass {PASADAS_ESTABILIDAD}={fin} B"
+        );
+        assert!(
+            fin <= base + CRECIMIENTO_MAX,
+            "heap grew with the passes: {base} B after pass {PASADA_BASE}, {fin} B after pass {PASADAS_ESTABILIDAD}"
+        );
+        return;
+    }
+    let raiz = tempfile::tempdir().unwrap();
+    correr_hijo(
+        "kernel_memory_budget::heap_is_stable_across_30_passes",
+        "estabilidad",
         raiz.path(),
     );
 }

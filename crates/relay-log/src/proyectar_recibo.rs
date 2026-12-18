@@ -7,7 +7,7 @@
 //! foreign writer left against the row fingerprint. Receipt writes go
 //! through `registrar_recibo`: typed events plus this row, one transaction.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -451,6 +451,140 @@ pub fn recibos_con_ruta(
         if !filas.contains_key(id) {
             out.push((id.clone(), ruta.clone(), datos.clone()));
         }
+    }
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    Ok(out)
+}
+
+/// Which receipts an enumeration keeps.
+#[derive(Clone, Copy)]
+enum Cuales {
+    /// The ones the engine pass reasons over: not final.
+    Vivos,
+    /// The closed ones: the pass skips them, but the PR sweep still closes
+    /// their empty PRs.
+    Cerrados,
+}
+
+impl Cuales {
+    /// SQL predicate over `datos`, derived from the single state list so
+    /// no spelling is repeated here.
+    fn sql(self) -> String {
+        match self {
+            Self::Vivos => format!(
+                "COALESCE(json_extract(datos, '$.status'), '') NOT IN ({})",
+                crate::consultas::finales_sql()
+            ),
+            Self::Cerrados => format!(
+                "json_extract(datos, '$.status') IN ({})",
+                crate::consultas::estados_sql(&["closed"])
+            ),
+        }
+    }
+
+    fn acepta(self, datos: &Value) -> bool {
+        let estado = datos.get("status").and_then(Value::as_str).unwrap_or("");
+        match self {
+            Self::Vivos => !crate::consultas::es_final(estado),
+            Self::Cerrados => crate::consultas::normalizar(estado) == "closed",
+        }
+    }
+}
+
+/// Like [`recibos_con_ruta`] but without the terminal receipts (closed,
+/// discarded, superseded, dropped, integrated): the set the engine pass
+/// reasons over. Table rows are filtered in SQL, so a terminal row is never
+/// parsed; a receipt that only exists as a file is read one by one and kept
+/// only while it is live, so a pedido written after the last import does not
+/// vanish from the pass. The ticket is grafted like every root-based
+/// enumeration: the pass groups by it.
+pub fn recibos_vivos_con_ruta(
+    base: Option<&Connection>,
+    raiz: &Path,
+) -> Result<Vec<(String, PathBuf, Value)>, Error> {
+    recibos_seleccionados(base, raiz, Cuales::Vivos)
+}
+
+/// Closed receipts with their path: the PR sweep reads them because the
+/// pass (and [`recibos_vivos_con_ruta`]) leaves every final receipt out.
+pub fn recibos_cerrados_con_ruta(
+    base: Option<&Connection>,
+    raiz: &Path,
+) -> Result<Vec<(String, PathBuf, Value)>, Error> {
+    recibos_seleccionados(base, raiz, Cuales::Cerrados)
+}
+
+fn recibos_seleccionados(
+    base: Option<&Connection>,
+    raiz: &Path,
+    cuales: Cuales,
+) -> Result<Vec<(String, PathBuf, Value)>, Error> {
+    let mut out = match base {
+        Some(base) => filas_seleccionadas(base, raiz, cuales)?,
+        None => Vec::new(),
+    };
+    let conocidos: BTreeSet<String> = match base {
+        Some(base) => crate::consultas::ids_recibos(base)?.into_iter().collect(),
+        None => BTreeSet::new(),
+    };
+    let mut sueltos: BTreeMap<String, (PathBuf, Value)> = BTreeMap::new();
+    for ruta in rutas_recibos(raiz) {
+        let Some(tallo) = ruta.file_stem().map(|n| n.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        if conocidos.contains(&tallo) {
+            continue;
+        }
+        let Some(mut datos) = leer_json(&ruta) else {
+            continue;
+        };
+        if !cuales.acepta(&datos) {
+            continue;
+        }
+        let id = id_de(&ruta, &datos);
+        graft_ticket(&id, &mut datos);
+        sueltos.insert(id, (ruta, datos));
+    }
+    out.extend(
+        sueltos
+            .into_iter()
+            .map(|(id, (ruta, datos))| (id, ruta, datos)),
+    );
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    Ok(out)
+}
+
+fn filas_seleccionadas(
+    base: &Connection,
+    raiz: &Path,
+    cuales: Cuales,
+) -> Result<Vec<(String, PathBuf, Value)>, Error> {
+    let sql = format!(
+        "SELECT id, datos, sufijo FROM recibos WHERE {}",
+        cuales.sql()
+    );
+    let mut consulta = base.prepare(&sql)?;
+    let filas = consulta.query_map([], |f| {
+        Ok((
+            f.get::<_, String>(0)?,
+            f.get::<_, String>(1)?,
+            f.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for fila in filas {
+        let (id, texto, sufijo) = fila?;
+        let mut datos: Value = serde_json::from_str(&texto).map_err(|e| Error::Json {
+            motivo: e.to_string(),
+        })?;
+        let sufijo = if sufijo.is_empty() {
+            DELIVERY_SUFFIX
+        } else {
+            sufijo.as_str()
+        };
+        graft_ticket(&id, &mut datos);
+        let ruta = ruta_recibo(raiz, &id, sufijo);
+        out.push((id, ruta, datos));
     }
     out.sort_by(|a, b| a.1.cmp(&b.1));
     Ok(out)
