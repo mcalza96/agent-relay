@@ -78,19 +78,19 @@ fn relay_tokens(value: &Value) -> Vec<String> {
     }
 }
 
-/// One argv token is broken when it names a path (contains `/`) that does
-/// not exist. Bare command names resolve through `PATH` and are left
+/// One argv token is broken when it names a path (contains a separator) that
+/// does not exist. Bare command names resolve through `PATH` and are left
 /// alone; a relative path resolves against the project.
 fn token_points_at_missing_file(token: &str, project: &Path) -> bool {
-    if !token.contains('/') {
+    if !token.chars().any(std::path::is_separator) {
         return false;
     }
-    let expanded = match token.strip_prefix("~/") {
-        Some(rest) => {
+    let expanded = match token.strip_prefix('~') {
+        Some(rest) if rest.starts_with(std::path::is_separator) => {
             let home = relay_core::entorno::casa().unwrap_or_default();
-            home.join(rest)
+            home.join(&rest[1..])
         }
-        None => PathBuf::from(token),
+        _ => PathBuf::from(token),
     };
     let candidate = if expanded.is_absolute() {
         expanded
@@ -185,7 +185,7 @@ fn reconciled(settings: &Value, project: &Path, skill: &Path) -> (Value, Outcome
 /// (`~/.agents/skills/x -> ~/.claude/skills/x`) and its target must write
 /// the same marketplace path, or each writer would undo the other.
 fn canonical(skill: &Path) -> PathBuf {
-    std::fs::canonicalize(skill).unwrap_or_else(|_| skill.to_path_buf())
+    relay_core::fs::canonical(skill).unwrap_or_else(|_| skill.to_path_buf())
 }
 
 /// The settings at `path`: `{}` when missing, an error when unreadable.
@@ -350,7 +350,7 @@ mod pruebas {
         std::fs::create_dir_all(skill.join("bin")).unwrap();
         std::fs::write(skill.join("bin/relay"), "").unwrap();
         // Canonical, as the writer stores it (macOS temp dirs are symlinked).
-        std::fs::canonicalize(skill).unwrap()
+        relay_core::fs::canonical(&skill).unwrap()
     }
 
     fn write_settings(project: &Path, value: &Value) -> PathBuf {
@@ -471,6 +471,7 @@ mod pruebas {
         );
     }
 
+    // Symlinks on Windows need a privilege the CI runner does not have.
     #[cfg(unix)]
     #[test]
     fn a_symlinked_skill_and_its_target_write_the_same_paths() {

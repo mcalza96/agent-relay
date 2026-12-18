@@ -115,6 +115,30 @@ pub fn canonical(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
+/// Sets the modification time of `path`, file or directory.
+///
+/// Windows cannot open a directory without `FILE_FLAG_BACKUP_SEMANTICS`,
+/// and `SetFileTime` needs a handle carrying `FILE_WRITE_ATTRIBUTES`; Unix
+/// opens the path for reading and calls `futimens`. Fixtures that age a
+/// tree call this instead of spelling the OS.
+pub fn fijar_mtime(path: &Path, cuando: std::time::SystemTime) -> io::Result<()> {
+    #[cfg(unix)]
+    let archivo = File::open(path)?;
+    #[cfg(windows)]
+    let archivo = {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Opens a directory instead of failing (CreateFileW would refuse it).
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        // The right `SetFileTime` checks on the handle.
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+        std::fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)?
+    };
+    archivo.set_modified(cuando)
+}
+
 /// `path` for an external tool's argv: the Windows verbatim prefix
 /// (`\\?\`) dropped and separators spelled `/`. Git cannot create a
 /// `\\?\` path ("Invalid argument") and reads a bare `C:\x` as a remote.
