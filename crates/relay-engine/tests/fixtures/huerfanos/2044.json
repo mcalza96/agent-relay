@@ -1,0 +1,111 @@
+{
+  "verdict": "clean",
+  "signals": [],
+  "duplicacion_introducida": [],
+  "huerfanos_nuevos": [],
+  "new_edges": [
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:255",
+      "target": "crates/relay-engine/tests/it/preview_espera.rs:96:ID",
+      "callers": 12
+    },
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:277",
+      "target": "crates/relay-engine/tests/it/preview_espera.rs:96:ID",
+      "callers": 12
+    },
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:255",
+      "target": "crates/relay-engine/src/preview_espera.rs:112:pasar",
+      "callers": 9
+    },
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:255",
+      "target": "crates/relay-engine/tests/it/preview_espera.rs:104:recibo",
+      "callers": 9
+    },
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:255",
+      "target": "crates/relay-engine/tests/it/preview_espera.rs:113:espera",
+      "callers": 9
+    },
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:277",
+      "target": "crates/relay-engine/src/preview_espera.rs:112:pasar",
+      "callers": 9
+    },
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:277",
+      "target": "crates/relay-engine/tests/it/preview_espera.rs:104:recibo",
+      "callers": 9
+    },
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:277",
+      "target": "crates/relay-engine/tests/it/preview_espera.rs:113:espera",
+      "callers": 9
+    },
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:255",
+      "target": "crates/relay-engine/tests/it/preview_espera.rs:117:inbox_con",
+      "callers": 8
+    },
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:255",
+      "target": "crates/relay-engine/tests/it/preview_espera.rs:156:forja",
+      "callers": 8
+    },
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:255",
+      "target": "crates/relay-engine/tests/it/preview_espera.rs:21:Graba",
+      "callers": 8
+    },
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:255",
+      "target": "crates/relay-engine/tests/it/preview_espera.rs:97:CUANDO",
+      "callers": 8
+    },
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:277",
+      "target": "crates/relay-engine/tests/it/preview_espera.rs:117:inbox_con",
+      "callers": 8
+    },
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:277",
+      "target": "crates/relay-engine/tests/it/preview_espera.rs:156:forja",
+      "callers": 8
+    },
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:277",
+      "target": "crates/relay-engine/tests/it/preview_espera.rs:21:Graba",
+      "callers": 8
+    },
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:277",
+      "target": "crates/relay-engine/tests/it/preview_espera.rs:97:CUANDO",
+      "callers": 8
+    },
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:255",
+      "target": "crates/relay-engine/tests/it/preview_espera.rs:130:leido",
+      "callers": 7
+    },
+    {
+      "origin": "crates/relay-engine/tests/it/preview_espera.rs:277",
+      "target": "crates/relay-engine/tests/it/preview_espera.rs:130:leido",
+      "callers": 7
+    }
+  ],
+  "net_symbols": {
+    "auxiliary": 0,
+    "core": 4,
+    "test": 2
+  },
+  "net_total": 6,
+  "debiles_delta": 2,
+  "concentration": {
+    "before": 8,
+    "after": 8
+  },
+  "change_heat_pct": 0.7,
+  "files_touched": 3
+}

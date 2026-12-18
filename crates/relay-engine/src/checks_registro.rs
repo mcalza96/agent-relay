@@ -23,6 +23,101 @@ pub struct Contexto<'a> {
     pub disco: Disco,
 }
 
+/// Marker the optional orphan warning prints before mcview's JSON report.
+/// A project declares that check in `checks_registro`; a green check is not
+/// a rejection, so registration continues and this chokepoint prints the
+/// section after the marker as a warning.
+pub const AVISO_MARCA: &str = "[huerfanos-registro]";
+
+/// One orphan mark of mcview's report: the symbol and the file defining it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Huerfano {
+    pub nombre: String,
+    pub archivo: String,
+}
+
+impl Huerfano {
+    /// `crate::module` of the defining file, for the warning line:
+    /// `crates/relay-gate/src/verdict.rs` -> `relay_gate::verdict`. A path
+    /// outside a crate's `src/` is shown as it comes.
+    #[must_use]
+    pub fn modulo(&self) -> String {
+        let partes: Vec<&str> = self.archivo.split('/').collect();
+        let Some(pos) = partes.iter().position(|p| *p == "src") else {
+            return self.archivo.clone();
+        };
+        if pos != 2 || partes[0] != "crates" {
+            return self.archivo.clone();
+        }
+        let mut modulo = partes[1].replace('-', "_");
+        let resto = &partes[pos + 1..];
+        for (i, parte) in resto.iter().enumerate() {
+            let ultima = i + 1 == resto.len();
+            let nombre = if ultima {
+                parte.strip_suffix(".rs").unwrap_or(parte)
+            } else {
+                parte
+            };
+            if ultima && matches!(nombre, "lib" | "main" | "mod") {
+                continue;
+            }
+            modulo.push_str("::");
+            modulo.push_str(nombre);
+        }
+        modulo
+    }
+}
+
+/// Orphan marks in the warning section of a checks run's captured output:
+/// the JSON mcview prints after [`AVISO_MARCA`]. `None` when the run
+/// declares no warning check or its report is not readable JSON.
+#[must_use]
+pub fn huerfanos_de(salida: &str) -> Option<Vec<Huerfano>> {
+    let (_, resto) = salida.rsplit_once(AVISO_MARCA)?;
+    let informe: serde_json::Value = serde_json::from_str(resto.trim()).ok()?;
+    let lista = informe.get("huerfanos_nuevos")?.as_array()?;
+    Some(
+        lista
+            .iter()
+            .filter_map(|m| {
+                Some(Huerfano {
+                    nombre: m.get("name")?.as_str()?.to_string(),
+                    archivo: m.get("file")?.as_str()?.to_string(),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// The warning lines to print after a green checks run: a header and one
+/// line per mark with its module path. Empty when the project declares no
+/// warning check, the report is clean, or it has no marks. Never a
+/// rejection: the caller prints these and registration continues.
+#[must_use]
+pub fn aviso_de_huerfanos(salida: &str) -> Vec<String> {
+    if !salida.contains(AVISO_MARCA) {
+        return Vec::new();
+    }
+    let Some(marcas) = huerfanos_de(salida) else {
+        return vec![format!(
+            "{AVISO_MARCA} aviso: mcview no dejó un informe legible; revísalo a mano (no bloquea)"
+        )];
+    };
+    if marcas.is_empty() {
+        return Vec::new();
+    }
+    let mut lineas = vec![format!(
+        "{AVISO_MARCA} aviso: {} símbolo(s) de producto sin uso de producto en el head (no bloquea)",
+        marcas.len()
+    )];
+    lineas.extend(
+        marcas
+            .iter()
+            .map(|m| format!("  - {}::{} ({})", m.modulo(), m.nombre, m.archivo)),
+    );
+    lineas
+}
+
 /// Last non-empty lines of a red check: the rejection quotes the check.
 fn cola(salida: &str, n: usize) -> String {
     let lineas: Vec<&str> = salida
@@ -90,6 +185,12 @@ pub fn exigir(project: &Path, git: &dyn Git, c: &Contexto<'_>) -> Result<(), Str
     };
     let corrida = run(&setup, git, false).map_err(|e| format!("checks: no corrió ({e})"))?;
     if corrida.run.code == 0 {
+        // A declared warning check is green by construction; its section is
+        // informative only, so registration continues and the marks go to
+        // the terminal with their module path.
+        for linea in aviso_de_huerfanos(&corrida.run.output) {
+            eprintln!("{linea}");
+        }
         return Ok(());
     }
     // Phases stop at the first red: the last timed one is the red check.
