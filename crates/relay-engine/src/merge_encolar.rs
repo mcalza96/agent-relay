@@ -4,9 +4,9 @@
 //! drainer is woken through the consumer event.
 
 use crate::alarma_merge::MundoAlarma;
-use crate::avisos_real::buzon_de_rol;
 use crate::consumidor;
 use crate::merge_previo::{prechequear, Freno, Previo};
+use relay_config::buzon_de_rol_en;
 use relay_gate::cola::{Entrada, Nuevo};
 use relay_request::alarmas;
 use relay_request::recibos;
@@ -95,7 +95,7 @@ pub fn clase_ticket(texto: Option<&str>, firmantes: &[String]) -> &'static str {
 pub fn clase_del_pedido(root: &Path, gestion: &Path, ticket: Option<&str>) -> &'static str {
     let firmantes: Vec<String> = ["po", "tecnica"]
         .iter()
-        .filter_map(|r| buzon_de_rol(root, r))
+        .filter_map(|r| buzon_de_rol_en(root, r))
         .collect();
     let texto = ticket
         .and_then(|t| relay_config::ruta_ticket(gestion, t))

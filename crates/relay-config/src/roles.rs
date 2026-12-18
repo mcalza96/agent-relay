@@ -27,8 +27,30 @@ pub const ACCIONES: &[&str] = &[
 ];
 
 /// Buzones históricos cuando nadie los declara (nunca literales sueltos).
-pub const PO_POR_DEFECTO: &str = "PO";
-pub const BUZON_TECNICO_HISTORICO: &str = "claude";
+///
+/// PO-BUZON-UNICO: privados a este crate. El único lector es el resolver de
+/// `crate::rutas` (`buzon_de_rol_en`/`po_de`); cada crate pregunta por rol y
+/// nunca nombra el histórico.
+const PO_POR_DEFECTO: &str = "PO";
+const BUZON_TECNICO_HISTORICO: &str = "claude";
+
+/// ¿Es `nombre` el nombre canónico del rol dueño (`PO`)? El alias
+/// `relay inbox send --to PO` lo resuelve al buzón declarado, aunque el rol
+/// lea hoy otro buzón.
+#[must_use]
+pub fn es_nombre_po(nombre: &str) -> bool {
+    nombre == PO_POR_DEFECTO
+}
+
+/// ¿Es `nombre` un alias de rol del dueño (`PO-costos`): el canónico `PO` o
+/// el buzón que el rol lee hoy? Un alias sin buzón real nunca abre un buzón
+/// fantasma.
+#[must_use]
+pub fn es_alias_de_rol(nombre: &str, po: &str) -> bool {
+    [PO_POR_DEFECTO, po]
+        .iter()
+        .any(|rol| nombre.starts_with(&format!("{rol}-")))
+}
 
 /// ¿Pertenece a la familia cerrada (`AUTORIZACION-TIPADA`, fail-closed)?
 #[must_use]
@@ -37,7 +59,7 @@ pub fn es_autorizacion(accion: &str) -> bool {
 }
 
 /// Una entrada de `[roles.<rol>]`: todo opcional, como en Python.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RolEntrada {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -152,7 +174,7 @@ pub fn es_pm(buzon: &str, cfg: &ProyectoConfig) -> bool {
 /// Roles que ocupa hoy `buzon`, ordenados.
 #[must_use]
 pub fn roles_de_buzon(buzon: &str, cfg: &ProyectoConfig) -> Vec<String> {
-    let v = cfg.roles_vigentes();
+    let v = crate::rutas::roles_efectivos(cfg);
     let mut roles: Vec<String> = v
         .keys()
         .chain(["po".to_string(), "tecnica".to_string()].iter())

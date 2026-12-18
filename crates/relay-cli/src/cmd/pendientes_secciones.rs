@@ -132,7 +132,7 @@ pub(crate) fn seccion_po(
             }
         }
     }
-    let mut lineas = vec!["PO:".to_string()];
+    let mut lineas = vec![format!("{}:", relay_config::po_de_en(root))];
     lineas.extend(p::lineas_oportunidades(&items, &[]));
     // Cupo: quiet launchables over the threshold. Age is minutes since the
     // row's Updated cell, or since the date inside its State cell.

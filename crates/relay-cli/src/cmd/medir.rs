@@ -6,7 +6,6 @@
 #![forbid(unsafe_code)]
 
 use crate::args::tomar_o_igual as valor;
-use relay_config::roles;
 use relay_core::entorno::{Reloj, Sistema};
 use relay_observe::metricas::{fecha::Ts, medir};
 use std::path::Path;
@@ -28,13 +27,10 @@ fn buzon_de(gestion: &Path, args: &[String]) -> Result<String, i32> {
         (Some(_), Some(_)) | (None, None) => Err(crate::salida::uso(USO)),
         (Some(r), None) => {
             let config = leer_config(gestion)?;
-            let vigentes = config.roles_vigentes();
-            roles::buzon_de_rol(&vigentes, &r)
-                .map(str::to_string)
-                .ok_or_else(|| {
-                    eprintln!("sin buzón declarado para el rol {r}");
-                    2
-                })
+            relay_config::buzon_de_rol_de(&config, &r).ok_or_else(|| {
+                eprintln!("sin buzón declarado para el rol {r}");
+                2
+            })
         }
         (None, Some(b)) => {
             if !relay_core::names::path_safe_name(&b) {
@@ -107,9 +103,7 @@ pub fn run(args: &[String]) -> i32 {
             Err(c) => return c,
         };
         let po = match leer_config(&gestion) {
-            Ok(c) => roles::buzon_de_rol(&c.roles_vigentes(), "po")
-                .unwrap_or("PO")
-                .to_string(),
+            Ok(c) => relay_config::po_de(&c),
             Err(c) => return c,
         };
         match medir::medir_buzon(&gestion, &buzon, &po, &desde, &hasta) {

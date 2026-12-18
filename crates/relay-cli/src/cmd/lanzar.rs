@@ -188,8 +188,7 @@ fn vigia(args: &[String]) -> i32 {
         eprintln!("{USO}");
         return 2;
     };
-    let po = relay_engine::avisos_real::buzon_de_rol(&root, "po")
-        .unwrap_or_else(|| relay_config::roles::PO_POR_DEFECTO.to_string());
+    let po = relay_config::po_de_en(&root);
     let pm = flag(args, "--pm")
         .filter(|p| !p.is_empty())
         .map_or_else(|| po.clone(), str::to_string);

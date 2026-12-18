@@ -64,10 +64,9 @@ pub fn gestionada(buzon: &str, cfg: &ProyectoConfig) -> bool {
     if es_pm(buzon, cfg) {
         return true;
     }
-    let v = cfg.roles_vigentes();
     ["po", "tecnica"]
         .iter()
-        .any(|rol| v.get(*rol).and_then(|e| e.buzon.as_deref()) == Some(buzon))
+        .any(|rol| relay_config::buzon_de_rol_de(cfg, rol).as_deref() == Some(buzon))
 }
 
 /// `(harness, modelo)` del `rol` para el lanzador y el despertar.
