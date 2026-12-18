@@ -705,7 +705,7 @@ mod pruebas {
     /// seed holding the latest main and an inbox for the background run.
     #[cfg(unix)]
     fn skill_behind_origin() -> (relay_core::testkit::repo::Repo, String, String, String) {
-        let mut repo = relay_core::testkit::repo::Repo::nuevo().unwrap();
+        let repo = relay_core::testkit::repo::Repo::nuevo().unwrap();
         let base = repo.base().to_path_buf();
         let origin = repo.origin().to_path_buf();
         let skill = base.join("skill").to_string_lossy().into_owned();
