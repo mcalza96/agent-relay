@@ -214,8 +214,9 @@ pub struct SalidaPaso {
     pub omitidos: u32,
 }
 
-/// A notice for the request's PM: `(mailbox, ticket, text)`.
-pub type Aviso = (String, String, String);
+/// A notice for the request's PM: `(mailbox, ticket, fact, text)`.
+/// The fact keys the mailbox idempotence: `None` falls back to the step event.
+pub type Aviso = (String, String, Option<String>, String);
 
 /// Records a failed effect once per `(regla, commit)` (AVISO-MOTOR-UNA-VEZ):
 /// rewriting the reason does not wake the PM again.
@@ -250,7 +251,7 @@ fn fallo(
              Resuélvelo y corre `relay dev_worktree cerrar {} --pedido {id} --integrado <sha>`",
             inbox.display()
         );
-        (pm, ticket, texto_aviso)
+        (pm, ticket, Some(format!("motor:{REGLA}")), texto_aviso)
     })
 }
 
@@ -550,6 +551,7 @@ pub fn pasar_en(
                     salida.avisos.push((
                         pm,
                         ticket,
+                        Some(format!("motor:reemplazar:{nuevo}")),
                         format!(
                             "{viejo} reemplazado por {nuevo}; #{pr} cerrada; registro en curso"
                         ),

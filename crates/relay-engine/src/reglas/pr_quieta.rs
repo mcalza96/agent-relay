@@ -250,7 +250,7 @@ impl PrQuieta<'_> {
         recibos: &[(String, Value)],
         mundo: &RefCell<dyn Mundo + '_>,
         po: &str,
-        avisos: &mut Vec<(String, String, String)>,
+        avisos: &mut Vec<(String, String, Option<String>, String)>,
     ) -> Vec<String> {
         let mut por_proyecto: BTreeMap<String, Vec<&(String, Value)>> = BTreeMap::new();
         for recibo in recibos {
@@ -302,6 +302,7 @@ impl PrQuieta<'_> {
                         avisos.push((
                             pm,
                             ticket,
+                            Some(format!("pr-quieta:cerrada:{pr}")),
                             format!(
                                 "PR #{pr} de {id} cerrada en GitHub \
                                  (diff vacío contra main con recibo closed)."
@@ -311,6 +312,7 @@ impl PrQuieta<'_> {
                     Err(e) => avisos.push((
                         pm,
                         ticket.clone(),
+                        Some(format!("pr-quieta:error:{pr}")),
                         format!(
                             "[encargo] {ticket}: el motor no pudo cerrar la PR #{pr} \
                              vacía de {id}: {e}."

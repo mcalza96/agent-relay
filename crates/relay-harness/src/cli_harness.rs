@@ -18,8 +18,7 @@
 //!   its working directory on the project, so the flag repeats the cwd.
 //! - `cuota_agotada` answers yes or no; the resume time the Python computed
 //!   from the message stays with the engine (`CUOTA_REANUDAR_MIN`).
-//! - waking only builds the argv ([`CliHarness::comando_aviso`]); running it
-//!   and reading the store live with the launcher, not the adapter.
+//! - waking and reading the store live with the launcher, not the adapter.
 
 #![forbid(unsafe_code)]
 
@@ -142,55 +141,6 @@ impl CliHarness {
     /// tests preload the contract fixture here, production wires the store.
     pub fn nucleo_mut(&mut self) -> &mut Ficticio {
         &mut self.sesiones
-    }
-
-    /// The wake argv: what the Python `wake._entregar_aviso` ran.
-    ///
-    /// The prompt goes before the flags: otherwise the flag swallows the
-    /// prompt and the resume fails (DEV-CLAUDE-SID).
-    #[must_use]
-    pub fn comando_aviso(&self, aviso: &str, sesion: &str, modelo: Option<&str>) -> Vec<String> {
-        match self.sabor {
-            Sabor::Claude => [
-                self.binario.clone(),
-                "-p".to_string(),
-                aviso.to_string(),
-                "--resume".to_string(),
-                sesion.to_string(),
-                "--output-format".to_string(),
-                "json".to_string(),
-            ]
-            .to_vec(),
-            Sabor::Codex => {
-                let mut cmd = [
-                    self.binario.clone(),
-                    "exec".to_string(),
-                    "resume".to_string(),
-                    sesion.to_string(),
-                    aviso.to_string(),
-                ]
-                .to_vec();
-                cmd.extend(SANDBOX_CODEX.iter().map(|f| (*f).to_string()));
-                cmd.extend([
-                    "-m".to_string(),
-                    modelo
-                        .filter(|m| !m.is_empty())
-                        .unwrap_or(MODELO_CODEX)
-                        .to_string(),
-                ]);
-                cmd
-            }
-            Sabor::Grok => [
-                self.binario.clone(),
-                "-p".to_string(),
-                aviso.to_string(),
-                "--resume".to_string(),
-                sesion.to_string(),
-                "--output-format".to_string(),
-                "json".to_string(),
-            ]
-            .to_vec(),
-        }
     }
 
     /// The `node` command running the adapter hook entry on stdin payload.

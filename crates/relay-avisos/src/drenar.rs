@@ -6,7 +6,7 @@
 //! record progress, and the quiet ones climb the ladder (holder, technical
 //! role, owner), once per quiet stretch. Writes go through `relay-notify`,
 //! whose idempotency keys turn a resend into a no-op: running the pass N
-//! times still leaves exactly one message per key. Commit statuses land on
+//! times still leaves exactly one message per key. Delivered notices land on
 //! their outbox row (`entregado_ts`); the pass writes the store only through
 //! the connections and helpers its caller hands it.
 
@@ -478,6 +478,7 @@ pub fn entregar_avisos(
             &aviso.clave,
             &mut reporte,
         )?;
+        marcar_entregado(base, &cuando, &aviso).map_err(Error::Drenaje)?;
         if reporte.lineas.len() > antes {
             reporte.entregados += 1;
         }
