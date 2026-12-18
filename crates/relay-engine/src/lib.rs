@@ -16,7 +16,6 @@ pub mod aviso_pr;
 pub mod avisos_real;
 pub mod capacidades_harness;
 pub mod carga_pase;
-pub mod caza;
 pub mod checks_registro;
 pub mod cierre;
 pub mod cierre_git;
