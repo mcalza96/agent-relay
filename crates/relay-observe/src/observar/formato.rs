@@ -142,7 +142,6 @@ pub(crate) fn iso_con_offset(epoca: f64, off_min: i32) -> String {
 #[cfg(test)]
 mod pruebas {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn iso_ida_y_vuelta() {
