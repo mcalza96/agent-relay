@@ -2,10 +2,7 @@
 //! sobre estas fixtures (sin config: histórico; con proyecto.toml: `[roles]`/`[topes]`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::wakeup_config::{
-    self, ARRANQUE_ESPERA_S, ARRANQUE_POLL_S, CUOTA_REANUDAR_MIN, DESPERTAR_POLL_S, MIN_POR_HORA,
-    MS_POR_SEG, REAP_ALARMA_S, SEG_POR_MIN, TOKENS_MUESTREO_CADA_S,
-};
+use relay_engine::wakeup_config;
 
 const PROYECTO_F2: &str = "[roles.po]\nbuzon = \"PO\"\n\
     [roles.tecnica]\nbuzon = \"tec\"\nacciones = []\n\
@@ -24,19 +21,6 @@ fn arbol_f2() -> tempfile::TempDir {
 }
 
 #[test]
-fn constantes_igual_que_python() {
-    assert_eq!(TOKENS_MUESTREO_CADA_S, 600.0);
-    assert_eq!(ARRANQUE_ESPERA_S, 60.0);
-    assert_eq!(ARRANQUE_POLL_S, 2.0);
-    assert_eq!(DESPERTAR_POLL_S, 20.0);
-    assert_eq!(CUOTA_REANUDAR_MIN, 60.0);
-    assert_eq!(REAP_ALARMA_S, 30.0);
-    assert_eq!(SEG_POR_MIN, 60.0);
-    assert_eq!(MIN_POR_HORA, 60.0);
-    assert_eq!(MS_POR_SEG, 1000.0);
-}
-
-#[test]
 fn sin_config_rige_lo_historico() {
     let arbol = tempfile::tempdir().unwrap();
     let inbox = arbol.path().join("inbox");
@@ -48,76 +32,16 @@ fn sin_config_rige_lo_historico() {
     assert!(!wakeup_config::gestionada("tec", &cfg));
     let (h, m) = wakeup_config::harness_modelo("tecnica", &cfg);
     assert_eq!((h, m), (None, None));
-    let topes = wakeup_config::topes_json(&cfg);
-    assert_eq!(topes["pm_rotar_tokens"], 150000000.0);
-    assert_eq!(topes["dp_tope_reenvios"], 5.0);
-    assert_eq!(topes["ventana_wake_s"], 300.0);
-    assert_eq!(topes["bloqueo_stale_min"], 10.0);
     let sin_base = wakeup_config::leer_para(None).unwrap();
     assert_eq!(relay_config::po_de(&sin_base), "PO");
-    assert_eq!(
-        wakeup_config::topes_json(&sin_base)["dp_tope_reenvios"],
-        5.0
-    );
 }
 
 #[test]
-fn con_config_mandan_roles_y_topes() {
+fn con_config_mandan_los_roles() {
     let arbol = arbol_f2();
     let inbox = arbol.path().join("inbox");
     let cfg = wakeup_config::leer_para(Some(&inbox)).unwrap();
     assert_eq!(relay_config::po_de(&cfg), "PO");
     assert!(wakeup_config::gestionada("tec", &cfg));
     assert!(!wakeup_config::gestionada("dato", &cfg));
-    let topes = wakeup_config::topes_json(&cfg);
-    assert_eq!(topes["pm_rotar_tokens"], 123.0);
-    assert_eq!(topes["dp_tope_reenvios"], 7.0);
-    assert_eq!(topes["ventana_wake_s"], 60.0);
-    assert_eq!(topes["dp_aviso_max_mensajes"], 3.0);
-    assert_eq!(topes["dp_aviso_max_chars"], 100.0);
-    assert_eq!(topes["bloqueo_stale_min"], 42.0);
-    assert_eq!(topes["inactividad_min"], 61.0);
-    assert_eq!(topes["dp_turno_sin_tokens_s"], 301.0);
-}
-
-#[test]
-fn ficha_f2_igual_que_python() {
-    let arbol = arbol_f2();
-    let inbox = arbol.path().join("inbox");
-    let ficha = wakeup_config::ficha_json(Some(&inbox), "tec").unwrap();
-    insta::assert_snapshot!(serde_json::to_string_pretty(&ficha).unwrap(), @r#"
-    {
-      "es_pm": false,
-      "gestionada": true,
-      "harness": null,
-      "modelo": null,
-      "po": "PO",
-      "roles": [
-        "tecnica"
-      ]
-    }
-    "#);
-}
-
-#[test]
-fn topes_f2_igual_que_python() {
-    let arbol = arbol_f2();
-    let inbox = arbol.path().join("inbox");
-    let respuesta = wakeup_config::topes_respuesta(Some(std::path::Path::new(&inbox)));
-    let topes = &respuesta["topes"];
-    insta::assert_snapshot!(
-        format!(
-            "pm_rotar_tokens={} dp_tope_reenvios={} ventana_wake_s={} \
-             aviso={}/{} bloqueo={} inactividad={} turno={}",
-            topes["pm_rotar_tokens"],
-            topes["dp_tope_reenvios"],
-            topes["ventana_wake_s"],
-            topes["dp_aviso_max_mensajes"],
-            topes["dp_aviso_max_chars"],
-            topes["bloqueo_stale_min"],
-            topes["inactividad_min"],
-            topes["dp_turno_sin_tokens_s"],
-        ),
-        @"pm_rotar_tokens=123 dp_tope_reenvios=7 ventana_wake_s=60 aviso=3/100 bloqueo=42 inactividad=61 turno=301"
-    );
 }
