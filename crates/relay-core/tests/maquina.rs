@@ -12,7 +12,8 @@
 
 use relay_core::maquina;
 use relay_core::{
-    Actor, ArbolId, Estado, Evento, Instante, IntentoId, NumeroPr, Pedido, PedidoId, Sha, Ticket,
+    Actor, ArbolId, Estado, Evento, Instante, Intento, IntentoId, NumeroPr, Pedido, PedidoId, Sha,
+    Ticket,
 };
 
 fn pedido_id() -> PedidoId {
@@ -790,6 +791,30 @@ fn cierre_historico_lleva_la_proyeccion_viva_al_final_del_recibo() {
             assert_eq!(paso.nuevo_pedido().estado(), &destino);
         }
     }
+}
+
+#[test]
+fn agregar_intento_conserva_orden_y_base() {
+    let mut pedido = Pedido::nuevo(
+        pedido_id(),
+        Ticket::nuevo("T-1").expect("fixed"),
+        "dev/x".to_string(),
+    );
+    let segundo_id = IntentoId::nuevo("I-2").expect("fixed");
+    let segundo_base = Sha::nuevo("cd34ef56").expect("fixed");
+    pedido.agregar_intento(Intento::nuevo(intento_id(), sha(), None));
+    pedido.agregar_intento(Intento::nuevo(
+        segundo_id.clone(),
+        segundo_base.clone(),
+        None,
+    ));
+    let intentos = pedido.intentos();
+    assert_eq!(intentos.len(), 2);
+    assert_eq!(intentos[0].id(), &intento_id());
+    assert_eq!(intentos[0].base(), &sha());
+    assert_eq!(intentos[1].id(), &segundo_id);
+    assert_eq!(intentos[1].base(), &segundo_base);
+    assert!(intentos[1].sesion().is_none());
 }
 
 #[test]

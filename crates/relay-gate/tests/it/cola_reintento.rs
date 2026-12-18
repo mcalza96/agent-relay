@@ -1,14 +1,11 @@
 //! Requeue rules (`cola_reintento`) over a temporary gestion. Replaces the
-//! Python tests of `approvals.reencolar_espera`, `reencolar_rojo_de_base`,
-//! `reintentar` and `sin_resultados`.
+//! Python tests of `reencolar_rojo_de_base`, `reintentar` and `sin_resultados`.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_gate::cola::Nuevo;
 use relay_gate::cola_estado;
 use relay_gate::cola_io;
-use relay_gate::cola_reintento::{
-    reencolar_espera, reencolar_rojo_de_base, reintentar, sin_resultados,
-};
+use relay_gate::cola_reintento::{reencolar_rojo_de_base, reintentar, sin_resultados};
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
@@ -65,30 +62,6 @@ fn a_base_red_goes_back_once_per_main_sha() {
     assert!(reencolar_rojo_de_base(d.path(), &id, "m2", 6.0, "t6")
         .unwrap()
         .is_empty());
-}
-
-#[test]
-fn a_wait_returns_when_main_moves_and_no_longer_fails_its_tests() {
-    let d = tempfile::tempdir().unwrap();
-    let id = merge(d.path(), 7, "abc");
-    cola_io::wait(d.path(), &id, "m1", vec!["t::a".into()], "t1").unwrap();
-    let main = |_: &str| Some("m1".to_string());
-    let nada = |_: &str| Vec::new();
-    assert!(reencolar_espera(d.path(), &main, &nada, 2.0, "t2")
-        .unwrap()
-        .is_empty());
-    let nuevo = |_: &str| Some("m2".to_string());
-    let rojo = |_: &str| vec!["t::a".to_string()];
-    assert!(reencolar_espera(d.path(), &nuevo, &rojo, 3.0, "t3")
-        .unwrap()
-        .is_empty());
-    assert_eq!(
-        reencolar_espera(d.path(), &nuevo, &nada, 4.0, "t4").unwrap(),
-        vec![id.clone()]
-    );
-    let p = fila(d.path(), &id);
-    assert_eq!(p.estado, "encolado");
-    assert!(p.espera_main_sha.is_none() && p.espera_tests.is_empty());
 }
 
 #[test]
