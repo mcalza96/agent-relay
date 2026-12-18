@@ -83,49 +83,12 @@ pub fn format_num(valor: &Value) -> String {
     format_shortest(rounded)
 }
 
-/// `0.675` as `68%`; `—` without data.
-fn format_pct(tasa: &Value) -> String {
-    let tasa = match tasa {
-        Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
-        Value::Number(n) => n.as_f64(),
-        _ => None,
-    };
-    match tasa {
-        Some(t) if t.is_finite() => {
-            format!("{}%", (t * 100.0).round_ties_even() as i64)
-        }
-        _ => "—".to_string(),
-    }
-}
-
-/// Full name unless it does not fit the total width.
-pub fn short_name(texto: &str, width: usize) -> String {
-    if style::visible_width(texto) <= width {
-        return texto.to_string();
-    }
-    let kept: String = texto.chars().take(width.saturating_sub(1)).collect();
-    format!("{kept}…")
-}
-
 /// `—`/`CIEGO` placeholders: `None` never renders as zero.
 pub fn datum(valor: &Value, fmt: fn(&Value) -> String, ciego: &str) -> String {
     if valor.is_null() {
         return ciego.to_string();
     }
     fmt(valor)
-}
-
-/// A token share as percent, `ciego` without data.
-pub fn pct_token(valor: &Value) -> String {
-    match valor {
-        Value::Null => format_pct(&Value::Null),
-        Value::Bool(b) => format_pct(&Value::from(if *b { 0.01 } else { 0.0 })),
-        Value::Number(n) => match n.as_f64() {
-            Some(v) => format_pct(&Value::from(v / 100.0)),
-            None => format_pct(&Value::Null),
-        },
-        _ => format_pct(&Value::Null),
-    }
 }
 
 /// `PO✓ 2/3` cell, `CIEGO:sesiones` without a sample.

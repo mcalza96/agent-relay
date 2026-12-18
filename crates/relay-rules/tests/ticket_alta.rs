@@ -22,5 +22,5 @@ fn files_es_texto_muerto_que_el_parser_ignora() {
     let t = Ticket::parsear(texto).expect("parsea");
     let v = serde_json::to_value(&t).expect("serializa");
     assert!(v.get("archivos").is_none(), "la lista no se proyecta: {v}");
-    assert!(t.es_bug());
+    assert_eq!(t.clase.as_deref(), Some("bug"));
 }

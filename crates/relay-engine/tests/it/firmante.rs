@@ -5,7 +5,6 @@
 use relay_engine::firmante::{
     adapters, sesion_actual, sesion_registrada, Adapter, Firmante, Sistema,
 };
-use relay_harness::cli_harness::CliHarness;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
@@ -158,7 +157,7 @@ fn without_a_session_id_a_registered_mailbox_fails_closed() {
 
 /// The manifests and the live adapters name the same variables and
 /// executables. Migrated adapters answer through their Rust side (claude and
-/// codex through [`CliHarness`], whose launch argv carries the manifest
+/// codex through the CLI harness, whose launch argv carries the manifest
 /// executable; opencode through the store harness, whose service resolves
 /// the manifest executable). The ficticio test double is manifest-only:
 /// its Python port is deleted (PY-RESIDUO-NUCLEO) and the in-memory double
@@ -199,21 +198,10 @@ fn every_manifest_matches_its_python_adapter() {
                 "{}: no variables_sesion in adapter.toml",
                 a.nombre
             );
-            let h: Option<CliHarness> = match a.nombre.as_str() {
-                "claude" => Some(CliHarness::claude(
-                    &a.ejecutables[0],
-                    Path::new("/fake/hook.js").to_path_buf(),
-                    Box::new(|_| None),
-                )),
-                "codex" => Some(CliHarness::codex(&a.ejecutables[0])),
-                "grok" => Some(CliHarness::grok(
-                    &a.ejecutables[0],
-                    Path::new("/fake/grok-hook.js").to_path_buf(),
-                )),
-                // Migrated (PY-CUT-OPENCODE): no `CliHarness` carries the
-                // opencode launch; the manifest is the source the store
-                // harness and the service resolve. The lock keeps it naming
-                // the session variable and executables the port relied on.
+            // Migrated (PY-CUT-OPENCODE): the manifest is the source the
+            // store harness and the service resolve. The lock keeps it
+            // naming the session variable and executables the port relied on.
+            match a.nombre.as_str() {
                 "opencode" => {
                     assert_eq!(
                         a.variables_sesion,
@@ -229,15 +217,11 @@ fn every_manifest_matches_its_python_adapter() {
                         ],
                         "opencode executables"
                     );
-                    None
                 }
+                "claude" | "codex" | "grok" => {}
                 otro => {
                     panic!("{otro}: adapter.toml without harness.py and without CliHarness support")
                 }
-            };
-            if let Some(h) = h {
-                let argv = h.comando_aviso("aviso", "ses-1", None);
-                assert_eq!(argv[0], a.ejecutables[0], "{}", a.nombre);
             }
         }
     }

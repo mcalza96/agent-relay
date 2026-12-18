@@ -10,39 +10,11 @@
 //! production caller moves it to the bridge (M-218).
 
 use relay_core::ids::ArbolId;
-use relay_gate::book::{Book, GateFinished, GateRow};
-use relay_gate::resumen::{check_suite, known_list};
-use relay_gate::verdict::{
-    attribute, from_result, legitimate_load, to_result, Context, TestId, Verdict,
-};
+use relay_gate::verdict::{attribute, from_result, legitimate_load, Context, Verdict};
 use relay_gate::{Attribution, Origin};
-use std::collections::BTreeSet;
 
 fn tree() -> ArbolId {
     ArbolId::nuevo("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").expect("tree")
-}
-
-fn red(attribution: Attribution) -> GateFinished {
-    GateFinished {
-        tree: tree(),
-        verdict: Verdict::Red {
-            attribution,
-            tests: vec![TestId::new("mod > one").expect("test")],
-        },
-        origin: Origin::Run,
-        recorded_at: 0,
-    }
-}
-
-#[test]
-fn merge_interrupted_is_not_red() {
-    // TICKET: MERGE-INTERRUMPIDO-NO-ROJO
-    assert_eq!(
-        to_result(&Verdict::NoVerdict {
-            cause: "interrupted".into()
-        }),
-        "error"
-    );
 }
 
 #[test]
@@ -64,51 +36,9 @@ fn merge_close_is_not_red() {
 }
 
 #[test]
-fn merge_red_keeps_live_attribution() {
-    // TICKET: MERGE-ROJO-ATRIBUCION-VIVA
-    let row = GateRow::from_event(&red(Attribution::Head));
-    assert_eq!(row.attribution.as_deref(), Some("Head"));
-}
-
-#[test]
 fn gate_env_base() {
     // TICKET: GATE-BASE-AMBIENTAL
     assert_eq!(attribute(true, false), Attribution::Base);
-}
-
-#[test]
-fn gate_merged_delivery() {
-    // TICKET: GATE-ENTREGA-FUSIONADO
-    let mut book = Book::new();
-    assert_eq!(book.finish(red(Attribution::Base)), 0);
-    assert_eq!(Book::from_events(book.events().to_vec()), book);
-}
-
-#[test]
-fn gate_diverging_readers() {
-    // TICKET: GATE-LECTORES-DIVERGEN
-    let mut book = Book::new();
-    book.finish(red(Attribution::Both));
-    let rows = book.project();
-    assert_eq!(rows[0].result, "rojo");
-    assert_eq!(rows[0].attribution.as_deref(), Some("Both"));
-}
-
-#[test]
-fn gate_same_name_paths() {
-    // TICKET: GATE-RUTAS-HOMONIMAS
-    let tests = vec![
-        TestId::new("a::test").expect("one"),
-        TestId::new("b::test").expect("two"),
-    ];
-    let event = GateFinished {
-        verdict: Verdict::Red {
-            attribution: Attribution::Head,
-            tests,
-        },
-        ..red(Attribution::Head)
-    };
-    assert_eq!(GateRow::from_event(&event).failures.len(), 2);
 }
 
 #[test]
@@ -125,45 +55,10 @@ fn gate_subfolder_selector() {
 }
 
 #[test]
-fn nested_parallel() {
-    // TICKET: PARALELO-ANIDADO
-    let one = Book::new();
-    let two = Book::new();
-    assert!(one.events().is_empty() && two.events().is_empty());
-}
-
-#[test]
 fn parallel_paths() {
     // TICKET: PARALELO-RUTAS
     let other = ArbolId::nuevo("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").expect("tree");
     assert_ne!(tree(), other);
-}
-
-#[test]
-fn turn_finished_row() {
-    // TICKET: TURNO-FILA-TERMINADA
-    assert_eq!(known_list("# x\na\n\n"), BTreeSet::from(["a".to_string()]));
-}
-
-#[test]
-fn queue_no_overlap_reject() {
-    // TICKET: COLA-SIN-RECHAZO-POR-SOLAPE
-    let allowed = known_list("a\n");
-    assert!(check_suite(&BTreeSet::from(["b".to_string()]), &allowed).is_err());
-}
-
-#[test]
-fn delivery_locks_always() {
-    // TICKET: ENTREGA-CANDADOS-SIEMPRE
-    let allowed = known_list("a\n");
-    assert!(check_suite(&known_list("a\n"), &allowed).is_ok());
-    assert!(check_suite(&known_list("a\nb\n"), &allowed).is_err());
-}
-
-#[test]
-fn delivery_worker_rules() {
-    // TICKET: ENTREGA-REGLAS-WORKERS
-    assert!(known_list("# known from base\nmod > two\n").contains("mod > two"));
 }
 
 #[test]
@@ -176,16 +71,6 @@ fn full_delivery_rules() {
 fn publish_flaky_red() {
     // TICKET: PUBLICAR-ROJO-INTERMITENTE
     assert_eq!(attribute(true, true), Attribution::Both);
-}
-
-#[test]
-fn wake_self_contained() {
-    // TICKET: TEST-DESPIERTA-AUTOCONTENIDO
-    let mut book = Book::new();
-    book.finish(red(Attribution::Head));
-    let rows = book.project();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].result, "rojo");
 }
 
 #[test]

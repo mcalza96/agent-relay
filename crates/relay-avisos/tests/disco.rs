@@ -1,15 +1,15 @@
 //! AVISO-DISCO: under the floor the pass tells the owner, once per day.
 #![allow(clippy::unwrap_used)]
 
-use relay_avisos::disco::{aviso, aviso_con, aviso_medido, libre_gb, DISCO_MIN_GB};
+use relay_avisos::disco::{aviso, aviso_con, libre_gb, measure_top, DISCO_MIN_GB};
 use std::path::PathBuf;
 
 #[test]
 fn under_the_floor_tells_the_owner_with_a_daily_key() {
-    let (texto, clave) = aviso_medido(17.15, DISCO_MIN_GB, "2026-12-08", &[]).unwrap();
+    let (texto, clave) = aviso_con(17.15, DISCO_MIN_GB, "2026-12-08", &[]).unwrap();
     assert!(texto.starts_with("[al-dueño] disco bajo: 17.1 GB libres < 20 GB"));
     assert_eq!(clave, "disco-bajo:2026-12-08");
-    let (_, otra) = aviso_medido(12.0, DISCO_MIN_GB, "2026-12-08", &[]).unwrap();
+    let (_, otra) = aviso_con(12.0, DISCO_MIN_GB, "2026-12-08", &[]).unwrap();
     assert_eq!(otra, clave, "same day, same key: one notice");
 }
 
@@ -23,23 +23,27 @@ fn at_or_over_the_floor_says_nothing_and_an_unreadable_disk_never_alarms() {
 
 #[test]
 fn el_minimo_sale_de_la_config_de_maquina_y_si_no_del_defecto() {
-    use relay_avisos::disco::minimo_en;
+    use relay_config::topes::disco_min_gb_en;
     let d = tempfile::tempdir().unwrap();
-    assert_eq!(minimo_en(None), DISCO_MIN_GB);
-    assert_eq!(minimo_en(Some(d.path())), DISCO_MIN_GB, "no config file");
+    assert_eq!(disco_min_gb_en(None), DISCO_MIN_GB);
+    assert_eq!(
+        disco_min_gb_en(Some(d.path())),
+        DISCO_MIN_GB,
+        "no config file"
+    );
     std::fs::write(
         d.path().join("config.toml"),
         "[topes]\ngate_disco_min_gb = 15\n",
     )
     .unwrap();
-    assert_eq!(minimo_en(Some(d.path())), 15.0);
+    assert_eq!(disco_min_gb_en(Some(d.path())), 15.0);
     std::fs::write(
         d.path().join("config.toml"),
         "[topes]\ngate_disco_min_gb = 0\n",
     )
     .unwrap();
     assert_eq!(
-        minimo_en(Some(d.path())),
+        disco_min_gb_en(Some(d.path())),
         DISCO_MIN_GB,
         "zero is not a floor"
     );
@@ -93,7 +97,8 @@ fn measuring_entry_sizes_the_given_dirs() {
     std::fs::write(big.join("blob.bin"), vec![7u8; 200_000]).unwrap();
     std::fs::write(small.join("blob.bin"), vec![7u8; 1_000]).unwrap();
     let paths = vec![small.clone(), big.clone()];
-    let (texto, _) = aviso_medido(1.0, DISCO_MIN_GB, "2026-12-08", &paths).unwrap();
+    let medidas = measure_top(&paths);
+    let (texto, _) = aviso_con(1.0, DISCO_MIN_GB, "2026-12-08", &medidas).unwrap();
     assert!(texto.contains(&big.display().to_string()), "{texto}");
     assert!(texto.contains(&small.display().to_string()), "{texto}");
     assert!(
