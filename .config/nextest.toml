@@ -31,14 +31,16 @@ filter = "package(relay-cli) | package(relay-gate) | package(relay-dist)"
 setup = "aislar-maquina"
 
 [profile.default]
+# GATE-RUST-LIVIANO: the gate shares 10 cores with the Python workers, other
+# gates and devs; one test process per core oversubscribed it (load 15-30).
+# TEST-THREADS-DEFAULT: the cap lives in the profile every run uses (ci
+# inherits from default), so a dev run without --profile ci is capped too.
+test-threads = 4
 slow-timeout = { period = "60s", terminate-after = 5 }
 
 [profile.ci]
 # Sin fail-fast: el gate nombra todos los tests que fallan, no solo el primero.
 fail-fast = false
-# GATE-RUST-LIVIANO: the gate shares 10 cores with the Python workers, other
-# gates and devs; one test process per core oversubscribed it (load 15-30).
-test-threads = 4
 slow-timeout = { period = "60s", terminate-after = 5 }
 
 [profile.ci.junit]

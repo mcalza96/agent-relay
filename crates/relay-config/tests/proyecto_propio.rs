@@ -28,6 +28,10 @@ fn el_proyecto_propio_parsea_en_estricto() {
         .expect("own proyecto.toml parses strict");
     assert!(config.gate.is_some(), "known keys arrive intact");
     assert!(config.gate_entrega.is_some(), "known keys arrive intact");
+    assert!(
+        config.entrega.and_then(|e| e.mapas).is_some(),
+        "[entrega.mapas] stays active in this project"
+    );
 }
 
 /// Criterion: a misspelled key fails the strict reader — at the top level,

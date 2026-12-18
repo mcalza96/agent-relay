@@ -1,0 +1,63 @@
+{
+  "verdict": "clean",
+  "signals": [
+    "NET-REDUCE: 37 fewer symbols"
+  ],
+  "duplicacion_introducida": [],
+  "huerfanos_nuevos": [],
+  "new_edges": [
+    {
+      "origin": "crates/relay-log/tests/gate.rs:50",
+      "target": "crates/relay-log/src/esquema.rs:485:conectar",
+      "callers": 58
+    },
+    {
+      "origin": "crates/relay-log/tests/gate.rs:50",
+      "target": "crates/relay-log/src/esquema.rs:454:ruta_db",
+      "callers": 52
+    },
+    {
+      "origin": "crates/relay-dist/tests/instalar.rs:285",
+      "target": "crates/relay-dist/tests/instalar.rs:14:proyecto",
+      "callers": 13
+    },
+    {
+      "origin": "crates/relay-dist/tests/instalar.rs:285",
+      "target": "crates/relay-dist/tests/instalar.rs:18:adapters_vacios",
+      "callers": 11
+    },
+    {
+      "origin": "crates/relay-log/tests/gate.rs:50",
+      "target": "crates/relay-log/src/gate.rs:48:registrar",
+      "callers": 11
+    },
+    {
+      "origin": "crates/relay-avisos/tests/autorizacion.rs:86",
+      "target": "crates/relay-avisos/src/autorizacion.rs:152:destino",
+      "callers": 5
+    },
+    {
+      "origin": "crates/relay-log/src/consultas.rs:443",
+      "target": "crates/relay-log/src/gate.rs:19:TIPO",
+      "callers": 5
+    },
+    {
+      "origin": "crates/relay-log/tests/gate.rs:50",
+      "target": "crates/relay-log/tests/gate.rs:12:row",
+      "callers": 5
+    }
+  ],
+  "net_symbols": {
+    "auxiliary": 0,
+    "core": -28,
+    "test": -9
+  },
+  "net_total": -37,
+  "debiles_delta": -3,
+  "concentration": {
+    "before": 8,
+    "after": 8
+  },
+  "change_heat_pct": 0.08,
+  "files_touched": 11
+}

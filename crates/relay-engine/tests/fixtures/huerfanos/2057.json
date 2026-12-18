@@ -1,0 +1,45 @@
+{
+  "verdict": "clean",
+  "signals": [
+    "NET-REDUCE: 164 fewer symbols"
+  ],
+  "duplicacion_introducida": [],
+  "huerfanos_nuevos": [
+    {
+      "name": "frescura_ocupada_s",
+      "file": "crates/relay-engine/src/ops_worktree.rs",
+      "area": "core",
+      "nuevo": false
+    }
+  ],
+  "new_edges": [
+    {
+      "origin": "crates/relay-observe/src/style.rs:289",
+      "target": "crates/relay-observe/src/style.rs:39:Mode",
+      "callers": 19
+    },
+    {
+      "origin": "crates/relay-observe/src/style.rs:318",
+      "target": "crates/relay-observe/src/style.rs:39:Mode",
+      "callers": 19
+    },
+    {
+      "origin": "crates/relay-core/src/ticket_id.rs:178",
+      "target": "crates/relay-core/src/ticket_id.rs:103:ticket_de_pedido",
+      "callers": 6
+    }
+  ],
+  "net_symbols": {
+    "auxiliary": 0,
+    "core": -115,
+    "test": -49
+  },
+  "net_total": -164,
+  "debiles_delta": 0,
+  "concentration": {
+    "before": 8,
+    "after": 8
+  },
+  "change_heat_pct": 0.08,
+  "files_touched": 23
+}

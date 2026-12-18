@@ -15,6 +15,9 @@ const TOOL_READ_VIEJO: &str = r#"{"content":[{"type":"tool","tool":"read","state
 /// New-table part: the same `read` tool in the `part` shape.
 const TOOL_READ_NUEVO: &str =
     r#"{"type":"tool","tool":"read","state":{"output":"abcd","input":{"path":"/r/a.py"}}}"#;
+/// New-table part: an `execute` script whose nested MCP call must stay
+/// readable to delivery checks through the bounded input text.
+const TOOL_EXECUTE_NUEVO: &str = r#"{"type":"tool","tool":"execute","state":{"output":"ok","input":{"code":"await tools.mcview_orient({file: 'src/a.rs'})"}}}"#;
 
 fn tienda() -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -25,13 +28,15 @@ fn tienda() -> (tempfile::TempDir, std::path::PathBuf) {
          directory text, time_archived integer, time_busy integer, time_idle integer, \
          tokens_input integer, tokens_cache_read integer, tokens_output integer, \
          tokens_reasoning integer); \
-         create table session_message (id integer primary key, session_id text, type text, \
+         create table session_message (id text primary key, session_id text, type text, \
          time_created integer, time_updated integer, data text); \
          create table session (id text primary key, tokens_input integer, \
          tokens_cache_read integer, tokens_output integer, tokens_reasoning integer); \
          create table message (id text primary key, session_id text, time_created integer, \
          time_updated integer, data text); \
-         create table part (message_id text, session_id text, data text);",
+         create table part (message_id text, session_id text, data text); \
+         create table session_part (message_id text, session_id text, ordinal integer, \
+         type text, data text);",
     )
     .unwrap();
     for (sid, busy, idle) in [
@@ -51,9 +56,9 @@ fn tienda() -> (tempfile::TempDir, std::path::PathBuf) {
     }
     let fila = |sid: &str, tipo: &str, creado: i64, data: &str| {
         c.execute(
-            "insert into session_message (session_id, type, time_created, time_updated, data) \
-             values (?1, ?2, ?3, ?3, ?4)",
-            rusqlite::params![sid, tipo, creado, data],
+            "insert into session_message (id, session_id, type, time_created, time_updated, data) \
+             values (?5, ?1, ?2, ?3, ?3, ?4)",
+            rusqlite::params![sid, tipo, creado, data, format!("{sid}-{tipo}-{creado}")],
         )
         .unwrap();
     };
@@ -86,6 +91,39 @@ fn tienda() -> (tempfile::TempDir, std::path::PathBuf) {
     c.execute(
         "insert into part (message_id, session_id, data) values ('mm1', 'sid-nuevo', ?1)",
         [TOOL_READ_NUEVO],
+    )
+    .unwrap();
+    c.execute(
+        "insert into session (id, tokens_input, tokens_cache_read, tokens_output, \
+         tokens_reasoning) values ('sid-exec', 0, 0, 0, 0)",
+        [],
+    )
+    .unwrap();
+    c.execute(
+        "insert into message (id, session_id, time_created, time_updated, data) \
+         values ('mx1', 'sid-exec', 8, 8, ?1)",
+        [r#"{"role":"assistant"}"#],
+    )
+    .unwrap();
+    c.execute(
+        "insert into part (message_id, session_id, data) values ('mx1', 'sid-exec', ?1)",
+        [TOOL_EXECUTE_NUEVO],
+    )
+    .unwrap();
+    // Current opencode family: messages in `session_message`, tool parts in
+    // `session_part`.
+    c.execute("insert into session_v2 (id) values ('sid-actual')", [])
+        .unwrap();
+    c.execute(
+        "insert into session_message (id, session_id, type, time_created, time_updated, data) \
+         values ('sm1', 'sid-actual', 'assistant', 8, 8, ?1)",
+        [r#"{"role":"assistant"}"#],
+    )
+    .unwrap();
+    c.execute(
+        "insert into session_part (message_id, session_id, ordinal, type, data) \
+         values ('sm1', 'sid-actual', 0, 'tool', ?1)",
+        [r#"{"type":"tool","name":"shell","state":{"input":{"command":"mcview --orient src/a.rs"}}}"#],
     )
     .unwrap();
     (dir, db)
@@ -162,6 +200,31 @@ fn el_contrato_pasa_con_opencode_y_servicio_falso() {
     assert_eq!(t.herramientas[0].herramienta, "read");
     assert_eq!(nuevo.compactaciones, 1);
     assert_eq!(nuevo.totales, viejo.totales);
+
+    // The `execute` input travels as bounded JSON: a nested MCP call stays
+    // visible to a delivery check without a second store reader.
+    let exec = h.detalle("sid-exec").unwrap();
+    let hx = &exec.turnos[0].herramientas[0];
+    assert_eq!(hx.herramienta, "execute");
+    let entrada = hx.detalle.entrada.as_deref().unwrap_or("");
+    assert!(entrada.contains("mcview_orient"), "{entrada}");
+    assert!(entrada.contains("src/a.rs"), "{entrada}");
+
+    // Current family: `session_message` plus `session_part` still delivers
+    // the tool call (the reader follows the store opencode writes today).
+    let actual = h.detalle("sid-actual").unwrap();
+    assert_eq!(actual.turnos.len(), 1);
+    let hx = &actual.turnos[0].herramientas[0];
+    assert_eq!(hx.herramienta, "shell");
+    assert!(
+        hx.detalle
+            .comando
+            .as_deref()
+            .unwrap_or("")
+            .contains("mcview --orient"),
+        "{:?}",
+        hx.detalle.comando
+    );
 
     // `contexto`: the bounded last-assistant query plus the single point.
     assert_eq!(h.contexto("sid-nuevo"), Some(100));

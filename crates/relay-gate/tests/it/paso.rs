@@ -302,7 +302,7 @@ fn rescue_leaves_a_signature_retry_failing_again_in_wait_instead_of_requeueing()
     // M-93416: the retry queued by the rescue above runs and fails again
     // for the signature with the same recorded rows (`hay_firma` true but
     // `firmar::exigir` still red): it waits, no new row. Only a new
-    // signature (`aprobar` → `reencolar_por_firma`) wakes it.
+    // signature (the drainer's `reencolar_por_firma` sweep) wakes it.
     let dir = tempfile::tempdir().unwrap();
     let head = "h".repeat(40);
     cola_io::enqueue(dir.path(), nuevo_merge(&head, 7, "T-7"), "t").unwrap();

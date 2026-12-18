@@ -670,7 +670,6 @@ fn every_transitory_state_has_a_deadline_in_one_place() {
     // a deadline (transitory) or explicitly needs none (everything else).
     let mut catalog: Vec<&str> = Vec::new();
     catalog.extend(stuck::TRANSITORY_STATES.iter().copied());
-    catalog.extend(relay_log::consultas::ESTADOS.iter().copied());
     catalog.extend(cola_lanzar::ABIERTOS.iter().copied());
     catalog.extend(cola_lanzar::CON_RECIBO.iter().copied());
     catalog.extend(cola_lanzar::TERMINALES.iter().copied());

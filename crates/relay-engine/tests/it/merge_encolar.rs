@@ -318,18 +318,13 @@ fn receta_falta_firma(c: &CasoFirma) -> String {
 }
 
 #[test]
-fn firmar_con_fila_viva_encola_una_vez_y_reporta_en_cola() {
+fn firmar_con_fila_viva_encola_una_vez() {
     let c = caso_firma();
     assert_eq!(firmar_y_drenar(&c), "G-1");
-    // The second signature (same head already signed) sees the live row:
-    // it does not enqueue again, and reports `en-cola` instead of omitting
-    // merge_auto (FIRMA-CUBRE-SYNC criterion 3).
+    // La segunda firma (mismo head ya firmado) solo registra y despierta:
+    // no escribe la cola, que ya tiene la fila viva.
     let segunda = firmar(&c, &c.head).unwrap();
-    assert_eq!(
-        segunda["merge_auto"],
-        json!({"estado": "en-cola", "gate_pedido": "G-1"}),
-        "{segunda}"
-    );
+    assert_eq!(segunda["merge_auto"], "drenador-despertado", "{segunda}");
     let filas = filas_cola(&c);
     assert_eq!(filas.len(), 1, "{filas:?}");
     assert_eq!(filas[0].estado, "encolado");
@@ -345,12 +340,7 @@ fn un_rojo_por_falta_de_firma_se_reencola_con_la_firma_de_ese_head() {
         "rojo",
         json!({"detalle": receta_falta_firma(&c)}),
     );
-    let fila = firmar(&c, &c.head).unwrap();
-    let nueva = fila["merge_auto"]["gate_pedido"]
-        .as_str()
-        .unwrap_or_default();
-    assert_eq!(fila["merge_auto"]["estado"], "merge-encolado", "{fila}");
-    assert_eq!(nueva, "G-2", "{fila}");
+    assert_eq!(firmar_y_drenar(&c), "G-2");
     let filas = filas_cola(&c);
     assert_eq!(filas.len(), 2, "{filas:?}");
     let vieja = filas.iter().find(|f| f.id == "G-1").unwrap();
@@ -376,15 +366,7 @@ fn una_espera_de_firma_se_reencola_con_la_firma_de_ese_head() {
         json!({"espera": "firma", "motivo": "espera: firma",
                "detalle": receta_falta_firma(&c)}),
     );
-    let fila = firmar(&c, &c.head).unwrap();
-    assert_eq!(fila["merge_auto"]["estado"], "merge-encolado", "{fila}");
-    assert_eq!(
-        fila["merge_auto"]["gate_pedido"]
-            .as_str()
-            .unwrap_or_default(),
-        "G-2",
-        "{fila}"
-    );
+    assert_eq!(firmar_y_drenar(&c), "G-2");
     let filas = filas_cola(&c);
     assert_eq!(filas.len(), 2, "{filas:?}");
     assert_eq!(
@@ -419,22 +401,13 @@ fn la_firma_de_otro_head_no_reencola() {
 }
 
 #[test]
-fn un_rojo_por_tests_no_se_reencola_pero_dice_por_que() {
+fn aprobar_no_toca_una_fila_roja_por_tests() {
     let c = caso_firma();
     let detalle = "rojo · tests fallidos: test_x";
     escribir_fila(&c, "G-1", 1, "rojo", json!({"detalle": detalle}));
     let fila = firmar(&c, &c.head).unwrap();
-    // RojaOtra lleva su motivo: el detalle de la fila roja, no un silencio.
-    assert_eq!(fila["merge_auto"]["estado"], "no-encolado", "{fila}");
-    assert_eq!(fila["merge_auto"]["codigo"], "roja-otra", "{fila}");
-    assert_eq!(fila["merge_auto"]["motivo"], json!(detalle), "{fila}");
-    assert!(
-        fila["merge_auto"]["accion"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("G-1"),
-        "{fila}"
-    );
+    // La firma solo registra y despierta: la cola la mueve el drenador.
+    assert_eq!(fila["merge_auto"], "drenador-despertado", "{fila}");
     // La firma se guarda igual aunque la cola no se mueva.
     let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
     assert_eq!(relay_log::firmas(&base).unwrap().len(), 1);

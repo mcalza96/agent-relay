@@ -43,7 +43,6 @@ const PATTERNS: &[(&str, &[&str])] = &[
             "crates/relay-log/src/importar.rs",
             "crates/relay-log/src/notice.rs",
             "crates/relay-notify/src/sin_registro.rs",
-            "crates/relay-observe/src/observar/mod.rs",
         ],
     ),
     ("\"away.json\"", &["crates/relay-cli/src/cmd/away.rs"]),

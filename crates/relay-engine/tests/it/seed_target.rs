@@ -18,12 +18,11 @@ fn mtime_of(path: &Path) -> std::time::SystemTime {
 }
 
 fn touch_old(paths: &[PathBuf]) {
-    let mut cmd = std::process::Command::new("touch");
-    cmd.arg("-t").arg("202001010101");
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_577_836_860);
     for p in paths {
-        cmd.arg(p);
+        let set = relay_core::fs::fijar_mtime(p, old);
+        assert!(set.is_ok(), "old mtime of {}: {set:?}", p.display());
     }
-    assert!(cmd.status().unwrap().success());
 }
 
 /// A project declaring `build_dirs = ["target"]` with a compiled

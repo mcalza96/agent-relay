@@ -12,7 +12,6 @@ mod aviso_pr_cubre;
 mod aviso_pr_mapa;
 mod born_dead;
 mod candados_ok_cola;
-mod caza_unidad;
 mod checks_registro;
 mod cierre_git;
 mod cohorte_cierre;

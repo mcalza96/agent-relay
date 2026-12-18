@@ -1,0 +1,41 @@
+{
+  "verdict": "clean",
+  "signals": [
+    "NET-REDUCE: 65 fewer symbols"
+  ],
+  "duplicacion_introducida": [],
+  "huerfanos_nuevos": [
+    {
+      "name": "frescura_ocupada_s",
+      "file": "crates/relay-engine/src/ops_worktree.rs",
+      "area": "core",
+      "nuevo": false
+    },
+    {
+      "name": "observa_gates",
+      "file": "crates/relay-observe/src/observar/indicadores.rs",
+      "area": "core",
+      "nuevo": false
+    }
+  ],
+  "new_edges": [
+    {
+      "origin": "crates/relay-engine/tests/it/resuelto_paridad.rs:99",
+      "target": "crates/relay-avisos/src/resuelto.rs:9:Evidencia",
+      "callers": 6
+    }
+  ],
+  "net_symbols": {
+    "auxiliary": 0,
+    "core": -38,
+    "test": -27
+  },
+  "net_total": -65,
+  "debiles_delta": 1,
+  "concentration": {
+    "before": 8,
+    "after": 8
+  },
+  "change_heat_pct": 0.0,
+  "files_touched": 8
+}

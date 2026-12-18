@@ -1,25 +1,11 @@
-//! Roles y topes para la familia wakeup: roles (`po`, `es_pm`, buzón
-//! gestionado, roles por buzón, harness y modelo) y topes efectivos para el
-//! despertar y el lanzador. La base es el primer nivel hacia arriba con
-//! config, parando en la raíz git. `None` es "sin base": rigen los defaults.
-//! Nada de `std::env`: la base entra por valor.
+//! Roles para la familia wakeup: `po`, `es_pm`, buzón gestionado, harness y
+//! modelo. La base es el primer nivel hacia arriba con config, parando en la
+//! raíz git. `None` es "sin base": rigen los defaults. Nada de `std::env`:
+//! la base entra por valor.
 
 use relay_config::proyecto::{self, ProyectoConfig};
-use relay_config::roles::{self, es_pm, roles_de_buzon};
-use serde_json::{json, Value};
+use relay_config::roles::{self, es_pm};
 use std::path::{Path, PathBuf};
-
-/// Constantes de máquina: no las puede ajustar ningún proyecto, así que
-/// viajan como literales.
-pub const ARRANQUE_ESPERA_S: f64 = 60.0;
-pub const ARRANQUE_POLL_S: f64 = 2.0;
-pub const DESPERTAR_POLL_S: f64 = 20.0;
-pub const TOKENS_MUESTREO_CADA_S: f64 = 600.0;
-pub const CUOTA_REANUDAR_MIN: f64 = 60.0;
-pub const REAP_ALARMA_S: f64 = 30.0;
-pub const SEG_POR_MIN: f64 = 60.0;
-pub const MIN_POR_HORA: f64 = 60.0;
-pub const MS_POR_SEG: f64 = 1000.0;
 
 /// Marcadores de config.
 const MARCADORES: [&str; 3] = [
@@ -77,34 +63,4 @@ pub fn harness_modelo(rol: &str, cfg: &ProyectoConfig) -> (Option<String>, Optio
         roles::harness(&v, rol).map(str::to_string),
         roles::modelo(&v, rol).map(str::to_string),
     )
-}
-
-/// Topes efectivos como JSON (defaults + `[topes]`).
-pub fn topes_json(cfg: &ProyectoConfig) -> Value {
-    serde_json::to_value(&cfg.topes).unwrap_or(Value::Null)
-}
-
-/// Ficha del buzón para `wakeup.roles` (falla si la config está rota: los
-/// roles son fail-closed, no caen a defaults en silencio).
-pub fn ficha_json(base: Option<&Path>, buzon: &str) -> Result<Value, String> {
-    let cfg = leer_para(base)?;
-    let (harness, modelo) = match roles_de_buzon(buzon, &cfg).first() {
-        Some(rol) => harness_modelo(rol, &cfg),
-        None => (None, None),
-    };
-    Ok(json!({
-        "po": relay_config::po_de(&cfg),
-        "es_pm": es_pm(buzon, &cfg),
-        "gestionada": gestionada(buzon, &cfg),
-        "roles": roles_de_buzon(buzon, &cfg),
-        "harness": harness,
-        "modelo": modelo,
-    }))
-}
-
-/// Respuesta de `wakeup.topes`: caen a defaults ante config rota (aviso en
-/// `relay config show`).
-pub fn topes_respuesta(base: Option<&Path>) -> Value {
-    let cfg = leer_para(base).unwrap_or_else(|_| ProyectoConfig::vacia());
-    json!({"topes": topes_json(&cfg)})
 }
