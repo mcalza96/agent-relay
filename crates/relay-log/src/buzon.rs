@@ -465,6 +465,10 @@ pub fn importar_claves(
             n += 1;
         }
     }
+    // Close the statement and the connection first: Windows refuses to
+    // remove a file another handle still holds (Unix unlinks regardless).
+    drop(stmt);
+    drop(legacy);
     let _ = std::fs::remove_file(&path);
     Ok(n)
 }
