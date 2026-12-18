@@ -33,7 +33,7 @@ impl Entorno for Mundo {
 }
 
 struct Caso {
-    repo: Repo,
+    _repo: Repo,
     root: PathBuf,
     project: PathBuf,
     main: String,
@@ -68,7 +68,7 @@ fn caso() -> Caso {
     rec["commit"] = json!(head);
     std::fs::write(root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
     Caso {
-        repo,
+        _repo: repo,
         root,
         project,
         main,
