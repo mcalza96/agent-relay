@@ -3,8 +3,9 @@
 use relay_core::ids::PedidoId;
 use relay_log::{
     conectar, mostrar_recibo, mostrar_recibos, mostrar_todos, proyectos_cola, queue_sustains,
-    recibos_cerrados_con_ruta, recibos_con_ruta, recibos_vivos_con_ruta, registrar_latido,
-    registrar_recibo, ruta_db, show_deliveries, show_queue, verificar, Error,
+    recibos_cerrados_con_ruta, recibos_con_ruta, recibos_de_pasada_con_ruta,
+    recibos_vivos_con_ruta, registrar_latido, registrar_recibo, ruta_db, show_deliveries,
+    show_queue, verificar, Error,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -1113,6 +1114,41 @@ fn recibos_cerrados_con_ruta_answers_the_closed_rows() {
         .map(|(id, _, _)| id)
         .collect();
     assert_eq!(cerrados, vec!["C-2".to_string(), "C-3".to_string()]);
+}
+
+/// The pass keeps a superseded receipt that still carries its pointer (the
+/// single closer needs it) and still drops a final one without it.
+#[test]
+fn recibos_de_pasada_con_ruta_keeps_superseded_with_pointer() {
+    let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-pasada");
+    let lanzar = raiz.join(".lanzar");
+    valor(std::fs::create_dir_all(&lanzar));
+    for (id, fila) in [
+        (
+            "S-1",
+            json!({"id": "S-1", "status": "superseded", "superseded_by": "S-2", "pr": 4}),
+        ),
+        ("S-2", json!({"id": "S-2", "status": "delivered"})),
+        ("C-1", json!({"id": "C-1", "status": "closed", "pr": 5})),
+    ] {
+        valor(base.execute(
+            "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', ?3, '2026-12-05T00:00:00Z')",
+            rusqlite::params![id, fila.to_string(), ".delivery"],
+        ));
+    }
+    let ids: Vec<String> = valor(recibos_de_pasada_con_ruta(Some(&base), &raiz))
+        .into_iter()
+        .map(|(id, _, _)| id)
+        .collect();
+    assert!(
+        ids.contains(&"S-1".to_string()),
+        "superseded with pointer stays: {ids:?}"
+    );
+    assert!(ids.contains(&"S-2".to_string()), "delivered stays: {ids:?}");
+    assert!(
+        !ids.contains(&"C-1".to_string()),
+        "closed without pointer stays out: {ids:?}"
+    );
 }
 
 fn escribir(ruta: &std::path::Path, bytes: &[u8]) {

@@ -51,14 +51,15 @@ fn mismo_repo(a: &str, b: &str) -> bool {
 }
 
 /// Receipts the engine pass reasons over: the live ones of `inbox` for
-/// `repo`, scoped to `alcance` when given. Terminal receipts stay out.
+/// `repo`, scoped to `alcance` when given, plus the superseded ones that
+/// still carry their pointer so `Registrar` can close the old PR.
 fn recibos_de_pasada(
     base: Option<&rusqlite::Connection>,
     inbox: &Path,
     repo: &str,
     alcance: Option<&crate::novedades::Alcance>,
 ) -> Vec<(String, Value)> {
-    relay_log::recibos_vivos_con_ruta(base, inbox)
+    relay_log::recibos_de_pasada_con_ruta(base, inbox)
         .unwrap_or_default()
         .into_iter()
         // RECIBO-STUB-GATE: a delivered receipt without `project` belongs
@@ -1113,6 +1114,7 @@ impl PasoMotor<'_> {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+    use crate::avanzar::Regla;
 
     fn inbox_con(filas: &[(&str, Value)]) -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -1137,11 +1139,13 @@ mod tests {
     #[derive(Default)]
     struct Forja {
         cerradas: Vec<u64>,
+        abierta: Option<bool>,
+        asegurada: Option<(u64, String)>,
     }
 
     impl Mundo for Forja {
         fn relay(&mut self, _args: &[&str]) -> Result<String, Falla> {
-            unimplemented!("not used by the sweep")
+            Ok(String::new())
         }
         fn sesion_viva(&self, _datos: &Value) -> bool {
             unimplemented!("not used by the sweep")
@@ -1162,7 +1166,7 @@ mod tests {
             unimplemented!("not used by the sweep")
         }
         fn pr_abierta(&self, _p: &str, _pr: u64) -> Option<bool> {
-            unimplemented!("not used by the sweep")
+            self.abierta
         }
         fn prs_abiertas(&self, _p: &str) -> Option<BTreeSet<u64>> {
             Some(BTreeSet::from([7]))
@@ -1180,7 +1184,9 @@ mod tests {
             unimplemented!("not used by the sweep")
         }
         fn asegurar(&mut self, _n: &str, _r: &[(String, Value)]) -> Result<(u64, String), Falla> {
-            unimplemented!("not used by the sweep")
+            self.asegurada
+                .clone()
+                .ok_or_else(|| Falla::Error("sin PR".into()))
         }
         fn comentar(&mut self, _p: &str, _pr: u64, _t: &str) -> Result<(), Falla> {
             unimplemented!("not used by the sweep")
@@ -1192,6 +1198,32 @@ mod tests {
         fn diff_vacio(&self, _p: &str, head: &str) -> Option<bool> {
             Some(head == "h7")
         }
+    }
+
+    #[derive(Default)]
+    struct EfectosNulos;
+
+    impl Efectos for EfectosNulos {
+        fn proyectar(
+            &mut self,
+            datos: &Value,
+            campos: Value,
+            quitar: &[&str],
+        ) -> Result<Value, String> {
+            let mut actual = datos.clone();
+            let mapa = actual.as_object_mut().ok_or("no es objeto")?;
+            for clave in quitar {
+                mapa.remove(*clave);
+            }
+            if let Some(nuevos) = campos.as_object() {
+                for (clave, valor) in nuevos {
+                    mapa.insert(clave.clone(), valor.clone());
+                }
+            }
+            Ok(actual)
+        }
+        fn avisar(&mut self, _buzon: &str, _ticket: &str, _hecho: Option<&str>, _texto: &str) {}
+        fn estado(&mut self, _ticket: &str, _texto: &str) {}
     }
 
     /// The pass only sees live receipts; the PR sweep gets the closed ones
@@ -1233,5 +1265,69 @@ mod tests {
         assert_eq!(lineas.len(), 1);
         assert_eq!(avisos.len(), 1);
         assert_eq!(avisos[0].1, "T-UNO");
+    }
+
+    /// Return: `exigir_unica_cabeza` marks the superseded attempt before the
+    /// new PR is registered, so a failed registration leaves the pointer on a
+    /// receipt the next pass must still see. The pass hands it to `Registrar`,
+    /// the single closer, and the old open PR closes.
+    #[test]
+    fn the_pass_hands_registrar_the_superseded_receipt_and_its_pr_closes() {
+        let (_tmp, inbox) = inbox_con(&[
+            (
+                "T-UNO--PM-z--1",
+                json!({"id": "T-UNO--PM-z--1", "status": "superseded",
+                       "superseded_by": "T-UNO--PM-z--2", "pr": 40, "project": "/repo"}),
+            ),
+            (
+                "T-UNO--PM-z--2",
+                json!({"id": "T-UNO--PM-z--2", "status": "delivered",
+                       "commit": "c1", "project": "/repo"}),
+            ),
+        ]);
+        let base = crate::receipt_base::base(&inbox);
+        let pasada = recibos_de_pasada(base.as_ref(), &inbox, "/repo", None);
+        assert!(
+            ids(&pasada).contains(&"T-UNO--PM-z--1"),
+            "the pass keeps the superseded receipt that carries its pointer: {:?}",
+            ids(&pasada)
+        );
+        let entradas: BTreeMap<String, Value> = [(
+            "T-UNO--PM-z--2".to_string(),
+            json!({"id": "T-UNO--PM-z--2", "ticket": "T-UNO", "pm": "PM-z",
+                   "project": "/repo", "branch": "dev/T-UNO--PM-z--2"}),
+        )]
+        .into();
+        let tickets = tickets_por_id(&entradas);
+        let mundo = RefCell::new(Forja {
+            abierta: Some(true),
+            asegurada: Some((42, "f00d".into())),
+            ..Forja::default()
+        });
+        let mut efectos = EfectosNulos;
+        let mut ctx = Contexto {
+            inbox: &inbox,
+            ahora: 1_000_000.0,
+            po: "claude",
+            efectos: &mut efectos,
+        };
+        let mut registrar = Registrar::new(&mundo, &pasada, &tickets);
+        let entry = &entradas["T-UNO--PM-z--2"];
+        let mut datos = pasada
+            .iter()
+            .find(|(id, _)| id == "T-UNO--PM-z--2")
+            .map(|(_, datos)| datos.clone())
+            .expect("the new receipt");
+        assert!(registrar
+            .aplica(&mut ctx, entry, &mut datos)
+            .expect("aplica"));
+        registrar
+            .avanzar(&mut ctx, entry, &mut datos)
+            .expect("avanza");
+        assert_eq!(
+            mundo.borrow().cerradas,
+            vec![40],
+            "the superseded attempt's open PR is closed"
+        );
     }
 }

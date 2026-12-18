@@ -52,9 +52,9 @@ pub use proyectar_recibo::{
     discarded_queue_at, live_receipt_path, mostrar_recibo, mostrar_recibos, mostrar_todos,
     proyectos_cola, queue_at, queue_entry_at, queue_sustains, receipt_at, receipt_at_en,
     receipts_at, receipts_at_strict, receipts_with_path_at, receipts_with_paths,
-    recibos_cerrados_con_ruta, recibos_con_ruta, recibos_vivos_con_ruta, show_deliveries,
-    show_queue, terminal_ids_at, verificar, Informe as InformeVerificacion, QueueEntry,
-    CLAIM_SUFFIX, DELIVERY_SUFFIX,
+    recibos_cerrados_con_ruta, recibos_con_ruta, recibos_de_pasada_con_ruta,
+    recibos_vivos_con_ruta, show_deliveries, show_queue, terminal_ids_at, verificar,
+    Informe as InformeVerificacion, QueueEntry, CLAIM_SUFFIX, DELIVERY_SUFFIX,
 };
 pub use registrar::{registrar, registrar_latido, registrar_recibo};
 pub use relaunch_cause::{

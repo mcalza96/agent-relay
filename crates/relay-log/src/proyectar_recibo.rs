@@ -461,6 +461,12 @@ pub fn recibos_con_ruta(
 enum Cuales {
     /// The ones the engine pass reasons over: not final.
     Vivos,
+    /// Live plus the final ones that still carry a `superseded_by` pointer:
+    /// the pass hands them to `Registrar`, the single closer of the
+    /// superseded attempt's open PR. A terminal word alone stays out; the
+    /// pointer is the only extra condition, and the state test is
+    /// [`crate::consultas::es_final`], never a second list of states.
+    Pasada,
     /// The closed ones: the pass skips them, but the PR sweep still closes
     /// their empty PRs.
     Cerrados,
@@ -475,6 +481,11 @@ impl Cuales {
                 "COALESCE(json_extract(datos, '$.status'), '') NOT IN ({})",
                 crate::consultas::finales_sql()
             ),
+            Self::Pasada => format!(
+                "(COALESCE(json_extract(datos, '$.status'), '') NOT IN ({}) \
+                 OR json_extract(datos, '$.superseded_by') IS NOT NULL)",
+                crate::consultas::finales_sql()
+            ),
             Self::Cerrados => format!(
                 "json_extract(datos, '$.status') IN ({})",
                 crate::consultas::estados_sql(&["closed"])
@@ -486,6 +497,9 @@ impl Cuales {
         let estado = datos.get("status").and_then(Value::as_str).unwrap_or("");
         match self {
             Self::Vivos => !crate::consultas::es_final(estado),
+            Self::Pasada => {
+                !crate::consultas::es_final(estado) || datos.get("superseded_by").is_some()
+            }
             Self::Cerrados => crate::consultas::normalizar(estado) == "closed",
         }
     }
@@ -503,6 +517,17 @@ pub fn recibos_vivos_con_ruta(
     raiz: &Path,
 ) -> Result<Vec<(String, PathBuf, Value)>, Error> {
     recibos_seleccionados(base, raiz, Cuales::Vivos)
+}
+
+/// Like [`recibos_vivos_con_ruta`] plus the final receipts that still carry
+/// a `superseded_by` pointer: the pass hands them to `Registrar`, which
+/// closes the superseded attempt's open PR. Same source and graft as the
+/// live enumeration; only the pointer widens it past `es_final`.
+pub fn recibos_de_pasada_con_ruta(
+    base: Option<&Connection>,
+    raiz: &Path,
+) -> Result<Vec<(String, PathBuf, Value)>, Error> {
+    recibos_seleccionados(base, raiz, Cuales::Pasada)
 }
 
 /// Closed receipts with their path: the PR sweep reads them because the
