@@ -164,7 +164,8 @@ fn fallo_del_cierre_anota_y_avisa_una_sola_vez() {
     assert_eq!(salidas.len(), 1);
     assert_eq!(avisos.len(), 1);
     assert_eq!(avisos[0].0, "PM-x");
-    assert!(avisos[0].2.starts_with("[encargo] T-1:"));
+    assert_eq!(avisos[0].2.as_deref(), Some("motor:reconciliar"));
+    assert!(avisos[0].3.starts_with("[encargo] T-1:"));
     let (_, campos) = &ejecutor.proyectados[0];
     assert_eq!(campos["excepcion"]["regla"], REGLA);
     // Same rule and commit already noticed: the next pass stays silent.
@@ -679,6 +680,7 @@ fn reemplazo_aplicado_avisa_una_vez_al_pm() {
         [(
             "PM-x".to_string(),
             "T".to_string(),
+            Some("motor:reemplazar:R2".to_string()),
             "R1 reemplazado por R2; #10 cerrada; registro en curso".to_string()
         )]
     );
