@@ -879,8 +879,16 @@
     },
     "SeleccionCfg": {
       "additionalProperties": false,
-      "description": "`[seleccion]`: which units of the tree a delivery gate tests.\n\nThe core expands `{seleccion}` in a `gate_entrega` phase into the\nselectors of the units the diff touches plus every unit that depends on\nthem (`grafo`), or into `todas` when that reaches every unit, the diff\ntouches no unit, or anything is unclear (fail-closed). With `todas` the\ndeclared `tests_arbol` phases are not repeated: the whole run holds them.",
+      "description": "`[seleccion]`: which units of the tree a delivery gate tests.\n\nThe core expands `{seleccion}` in a `gate_entrega` phase into the\nselectors of the units the diff touches plus every unit that depends on\nthem (`grafo`), or into `todas` when that reaches every unit, the diff\ntouches no unit, or anything is unclear (fail-closed). With `todas` the\ndeclared `tests_arbol` phases are not repeated: the whole run holds them.\n\n`amplia` is the fraction of the head's units from which the selection\ncounts as the whole suite: its `{seleccion}` phase is not run (the full\nsuite decides at merge) and the row names `seleccion-amplia: N de M\nunidades`. Absent, the selection always runs.",
       "properties": {
+        "amplia": {
+          "description": "Fraction of the head's units at which the delivery selection is the\nwhole suite (`0.8`): its `{seleccion}` phase is skipped. Absent, it\nalways runs.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "grafo": {
           "description": "How a unit names the units it depends on: `cargo` reads each unit's\n`Cargo.toml` at the tested head; `ninguno` selects only touched units.",
           "type": "string"

@@ -33,6 +33,14 @@ pub fn seleccion_entrega_verde(libro: &[Value], head: &str) -> Option<Vec<String
         if r.get("sha").and_then(Value::as_str) != Some(head) {
             continue;
         }
+        // ENTREGA-SIN-SUITE-AMPLIA: the selection did not run, so this row's
+        // tests do not say what the PR touches. Fail-closed: no attribution.
+        if r.get("motivo")
+            .and_then(Value::as_str)
+            .is_some_and(|m| m.starts_with(crate::seleccion::AMPLIA))
+        {
+            continue;
+        }
         if !crate::delivery::green(r) {
             continue;
         }
@@ -113,5 +121,29 @@ mod tests {
         // A touched failure among foreign ones stays the PR's red.
         let mixto = vec![t("b.C.test_dos"), t("a.B.test_uno")];
         assert!(!solo_ajenos(&entrega, true, &mixto));
+    }
+
+    #[test]
+    fn una_entrega_amplia_no_atribuye_el_rojo_del_merge() {
+        let fila = |motivo: &str| {
+            serde_json::json!({
+                "etapa": "entrega",
+                "sha": "abc",
+                "resultado": "ok-incremental",
+                "modo": "incremental",
+                "tests": ["pagos.Cobro.test_cobra"],
+                "motivo": motivo,
+            })
+        };
+        // The selection was skipped: its tests are not the PR's selection.
+        assert_eq!(
+            seleccion_entrega_verde(&[fila("seleccion-amplia: 9 de 10 unidades")], "abc"),
+            None
+        );
+        // Any other green delivery still attributes with its tests.
+        assert_eq!(
+            seleccion_entrega_verde(&[fila("seleccion-vacia")], "abc"),
+            Some(vec![t("pagos.Cobro.test_cobra")])
+        );
     }
 }

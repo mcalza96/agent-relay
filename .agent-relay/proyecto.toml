@@ -110,11 +110,15 @@ modelo_claude = "claude-sonnet-5-5"
 # los crates que el diff toca más los que dependen de ellos (grafo de los
 # Cargo.toml del head); si eso alcanza a todos, o algo no se lee, corre
 # `todas` y no repite `tests_arbol`.
+# ENTREGA-SIN-SUITE-AMPLIA: con `amplia` declarado, una selección que alcanza
+# ese 80 % de las unidades ya no corre en la entrega: queda la fase rápida y
+# la suite completa decide en el merge.
 [seleccion]
 unidades = "crates"
 grafo = "cargo"
 por_unidad = "-p {unidad}"
 todas = "--workspace"
+amplia = 0.8
 
 [topes]
 detenido_min = 30  # DEV-DETENIDO-DESPIERTA: tope para declarar un pedido detenido

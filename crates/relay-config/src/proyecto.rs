@@ -123,6 +123,11 @@ pub struct FirmaCfg {
 /// them (`grafo`), or into `todas` when that reaches every unit, the diff
 /// touches no unit, or anything is unclear (fail-closed). With `todas` the
 /// declared `tests_arbol` phases are not repeated: the whole run holds them.
+///
+/// `amplia` is the fraction of the head's units from which the selection
+/// counts as the whole suite: its `{seleccion}` phase is not run (the full
+/// suite decides at merge) and the row names `seleccion-amplia: N de M
+/// unidades`. Absent, the selection always runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SeleccionCfg {
@@ -135,6 +140,11 @@ pub struct SeleccionCfg {
     pub por_unidad: String,
     /// Selector of every unit (`--workspace`).
     pub todas: String,
+    /// Fraction of the head's units at which the delivery selection is the
+    /// whole suite (`0.8`): its `{seleccion}` phase is skipped. Absent, it
+    /// always runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amplia: Option<f64>,
 }
 
 /// `[resources.cache]`: one shared compiled-dependency cache per project.
