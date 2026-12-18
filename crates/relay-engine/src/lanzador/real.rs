@@ -405,7 +405,10 @@ mod tests {
     fn the_dev_child_without_limits_gets_the_computed_caps() -> std::io::Result<()> {
         let dir = tempfile::tempdir()?;
         let env = dev_child_env(dir.path());
-        let n = relay_core::dev_limits::dev_threads(super::super::cupo_maquina::tope());
+        let n = relay_core::dev_limits::threads_for(
+            relay_core::dev_limits::machine_cores(),
+            super::super::cupo_maquina::tope(),
+        );
         for (k, v) in relay_core::dev_limits::thread_env(n) {
             assert_eq!(env.get(&k), Some(&v), "{k}");
         }

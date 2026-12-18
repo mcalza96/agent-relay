@@ -48,12 +48,6 @@ pub fn machine_cores() -> usize {
     std::thread::available_parallelism().map_or(4, |n| n.get())
 }
 
-/// Thread cap for one dev on this machine under `dev_quota` dev slots.
-#[must_use]
-pub fn dev_threads(dev_quota: usize) -> usize {
-    threads_for(machine_cores(), dev_quota)
-}
-
 /// Thread-cap environment of a dev child at `threads`: the five capped
 /// variables every dev runs with (`MAKEFLAGS` carries the `-j` form `make`
 /// reads). Declared project values win per variable at the merge site, so
@@ -300,11 +294,16 @@ mod tests {
             .expect("spawn sleep");
         let pid = hijo.id();
         let rebaja = super::lower_child_priority(pid);
-        let nice = crate::proceso::prioridad(pid);
+        let nice = std::process::Command::new("ps")
+            .args(["-o", "nice=", "-p", &pid.to_string()])
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|s| s.trim().parse::<i32>().ok());
         let _ = hijo.kill();
         let _ = hijo.wait();
         assert!(rebaja.is_ok(), "lowering an owned child works: {rebaja:?}");
-        assert_eq!(nice, Some(10), "prioridad reads back niceness 10");
+        assert_eq!(nice, Some(10), "ps reads back niceness 10");
     }
 
     /// Unix fail-open: lowering a pid that is gone (or never existed)

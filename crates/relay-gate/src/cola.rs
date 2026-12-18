@@ -4,9 +4,7 @@
 //! The queue is a view over the JSONL rows the drainer owns. Every state
 //! decision is pure over [`Entrada`] so the Python bridge, the native CLI
 //! and the property tests share one implementation. I4 (RUST-42): a merge
-//! entry always has a run in course, a turn in line or a wait with reason;
-//! [`invariante_i4`] checks it and the proptest in `tests/cola.rs` holds it
-//! over any enqueue/finish/relocate sequence.
+//! entry always has a run in course, a turn in line or a wait with reason.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -639,8 +637,7 @@ pub fn veredicto_de(fila: &Entrada, inicio_ts: f64) -> Option<(String, String)> 
 // Terminal states live in [`cola_estado`](crate::cola_estado) so this file
 // stays under 400 lines; they are re-exported here for the old path.
 pub use crate::cola_estado::{
-    anotar_veredicto, esperar, invariante_i4, retirar, reubicar, terminar, terminar_con_firma,
-    Termino,
+    anotar_veredicto, esperar, retirar, reubicar, terminar, terminar_con_firma, Termino,
 };
 
 #[cfg(test)]

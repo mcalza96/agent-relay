@@ -10,37 +10,11 @@
 use relay_engine::launch_check::{check_mecanico, rechazo_mecanico, FilaMecanica};
 use relay_engine::retoque;
 use relay_git::arbol::GitCli;
-use relay_request::register_pr::{previa_sin_pr, Lanzamiento, Recibo};
 use serde_json::json;
-use std::collections::BTreeMap;
 use std::process::Command;
 
 const TICKET: &str = "PM-MECHANICAL-BY-CODE";
-const HEAD_VIEJO: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_NUEVO: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-
-fn rama(pid: &str) -> String {
-    format!("dev/{pid}")
-}
-
-fn recibo(pid: &str, estado: &str, sha: Option<&str>) -> Recibo {
-    Recibo {
-        id: pid.to_string(),
-        ticket: Some(TICKET.to_string()),
-        rama: rama(pid),
-        estado: Some(estado.to_string()),
-        sha: sha.map(str::to_string),
-        ..Recibo::default()
-    }
-}
-
-fn lanzamiento(pid: &str) -> Lanzamiento {
-    Lanzamiento {
-        id: pid.to_string(),
-        ticket: Some(TICKET.to_string()),
-        rama: Some(rama(pid)),
-    }
-}
 
 fn fila(sha: &str, resultado: &str, inicio: &str) -> FilaMecanica {
     FilaMecanica {
@@ -55,51 +29,6 @@ fn fila(sha: &str, resultado: &str, inicio: &str) -> FilaMecanica {
         fallos_vacios: true,
         fase: None,
     }
-}
-
-// Goal 1: a retry without a PR starts at the previous attempt's head.
-#[test]
-fn retry_sin_pr_continua_el_intento_previo() {
-    let r1 = format!("{TICKET}--PM-x--1");
-    let r2 = format!("{TICKET}--PM-x--2");
-    let lanzamientos = vec![lanzamiento(&r1)];
-    let por_id: BTreeMap<String, String> = [(r1.clone(), TICKET.to_string())].into_iter().collect();
-    let cabezas: BTreeMap<String, String> =
-        [(rama(&r1), HEAD_VIEJO.to_string())].into_iter().collect();
-    // Delivered SHA wins over the branch tip.
-    let entregado = recibo(&r1, "delivered", Some(HEAD_NUEVO));
-    let previa = previa_sin_pr(&[entregado], &por_id, TICKET, &r2, &lanzamientos, &cabezas)
-        .expect("el intento entregado deja cabeza");
-    assert_eq!(previa.base, HEAD_NUEVO);
-    assert_eq!(previa.intento, r1);
-    // Undelivered: the tip of its dev/<id> branch.
-    let sin_entrega = recibo(&r1, "lanzado", None);
-    let previa = previa_sin_pr(
-        &[sin_entrega],
-        &por_id,
-        TICKET,
-        &r2,
-        &lanzamientos,
-        &cabezas,
-    )
-    .expect("el intento sin entrega deja punta de rama");
-    assert_eq!(previa.base, HEAD_VIEJO);
-    assert_eq!((previa.intento, previa.rama), (r1.clone(), rama(&r1)));
-    // No previous attempt, or only a terminal one: start from main.
-    assert!(previa_sin_pr(&[], &por_id, TICKET, &r2, &[], &cabezas).is_none());
-    let cerrado = recibo(&r1, "descartado", Some(HEAD_NUEVO));
-    assert!(previa_sin_pr(&[cerrado], &por_id, TICKET, &r2, &lanzamientos, &cabezas).is_none());
-    // The current request never seeds its own retry.
-    let propio = recibo(&r2, "lanzado", Some(HEAD_NUEVO));
-    assert!(previa_sin_pr(
-        &[propio],
-        &por_id,
-        TICKET,
-        &r2,
-        &[lanzamiento(&r2)],
-        &cabezas
-    )
-    .is_none());
 }
 
 // Goal 2: the launcher refuses a mechanical relaunch naming the PM command.

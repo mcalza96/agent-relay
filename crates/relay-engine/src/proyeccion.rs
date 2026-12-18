@@ -24,5 +24,5 @@ pub use armar::{
     EntregaAbierta,
 };
 pub use diffs::{CacheDiffs, CliDiffs, Diffs};
-pub use rutas::{ruta_normal, ruta_relativa};
+pub use rutas::ruta_normal;
 pub use status::{estado_escrito, tickets_de_status};

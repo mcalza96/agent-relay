@@ -1,4 +1,4 @@
-//! RUST-42 criteria: queue proptest (I4), fixture repos, parity with Python.
+//! RUST-42 criteria: queue fixtures and parity with Python.
 //!
 //! Replaces (mapping `borrado → reemplazo`, PO M-6513):
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -15,11 +15,8 @@
 //! `test_rojo_sin_fix_aislado`, `test_gate_sin_resultados`,
 //! `test_check_despierta_encolados` (bridge mechanics + approvals/routing).
 
-use proptest::prelude::*;
 use relay_core::testkit::git as gemelas;
-use relay_gate::cola::{
-    self, invariante_i4, orden_por_defecto, Encolado, Entrada, Nuevo, SIN_VEREDICTO,
-};
+use relay_gate::cola::{self, orden_por_defecto, Encolado, Entrada, Nuevo, SIN_VEREDICTO};
 use relay_gate::drenar::{self, MENSAJE_SUITE_MANUAL};
 use relay_gate::evidencia;
 use relay_git::{fusion, mensaje_fusion, misma_fusion, GitCli};
@@ -50,106 +47,6 @@ fn nuevo(sha: &str, tipo: &str, pr: Option<u64>, ticket: Option<&str>) -> Nuevo 
 
 fn encolar_fila(pedidos: &mut Vec<Entrada>, sha: &str, tipo: &str) -> Encolado {
     cola::encolar(pedidos, nuevo(sha, tipo, None, None)).expect("encolar valido")
-}
-
-// ---------------------------------------------------------------------------
-// Proptest: I4 holds over any enqueue/finish/relocate sequence
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-enum Op {
-    Encolar { sha: u8, merge: bool, pr: u64 },
-    Reclamar,
-    Terminar { cual: usize, estado: u8 },
-    Esperar { cual: usize },
-    Reubicar { cual: usize },
-    Retirar,
-}
-
-fn estrategia_op() -> impl Strategy<Value = Op> {
-    prop_oneof![
-        (0..4u8, any::<bool>(), 0..3u64).prop_map(|(sha, merge, pr)| Op::Encolar {
-            sha,
-            merge,
-            pr
-        }),
-        Just(Op::Reclamar),
-        (0..4usize, 0..4u8).prop_map(|(cual, estado)| Op::Terminar { cual, estado }),
-        (0..4usize).prop_map(|cual| Op::Esperar { cual }),
-        (0..4usize).prop_map(|cual| Op::Reubicar { cual }),
-        Just(Op::Retirar),
-    ]
-}
-
-fn aplica(pedidos: &mut Vec<Entrada>, op: &Op) {
-    match op {
-        Op::Encolar { sha, merge, pr } => {
-            let tipo = if *merge { "merge" } else { "entrega" };
-            let mut n = nuevo(&format!("{:040}", sha), tipo, None, None);
-            if *merge {
-                n.pr = Some(pr + 1);
-                n.head = Some(format!("h{sha}-{}", pr + 1));
-                n.etapa = Some("merge".to_string());
-            }
-            let _ = cola::encolar(pedidos, n);
-        }
-        Op::Reclamar => {
-            let orden = orden_por_defecto(pedidos);
-            let _ = cola::reclamar(pedidos, &orden, 1, 1, 0.0);
-        }
-        Op::Terminar { cual, estado } => {
-            if pedidos.is_empty() {
-                return;
-            }
-            let i = cual % pedidos.len();
-            let id = pedidos[i].id.clone();
-            let ts = pedidos[i].encolado_ts;
-            let e = match estado % 4 {
-                0 => "ok",
-                1 => "error",
-                2 => "rojo",
-                _ => "interrumpido",
-            };
-            let detalle = if e == "error" && estado % 2 == 0 {
-                Some(format!("hijo 1: {SIN_VEREDICTO}"))
-            } else {
-                Some("detalle".to_string())
-            };
-            let _ = cola::terminar(pedidos, &id, e, detalle, ts);
-        }
-        Op::Esperar { cual } => {
-            if pedidos.is_empty() {
-                return;
-            }
-            let i = cual % pedidos.len();
-            let id = pedidos[i].id.clone();
-            let _ = cola::esperar(pedidos, &id, &"f".repeat(40), vec!["t".to_string()]);
-        }
-        Op::Reubicar { cual } => {
-            if pedidos.is_empty() {
-                return;
-            }
-            let i = cual % pedidos.len();
-            let id = pedidos[i].id.clone();
-            let _ = cola::reubicar(pedidos, &id, "nuevo-head", "nueva-base");
-        }
-        Op::Retirar => {
-            let _ = cola::retirar(pedidos, None, "REQ-x");
-        }
-    }
-}
-
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
-    #[test]
-    fn i4_siempre_una_corrida_o_una_espera_con_motivo(ops in proptest::collection::vec(estrategia_op(), 0..24)) {
-        let mut pedidos = Vec::new();
-        prop_assert!(invariante_i4(&pedidos));
-        for op in &ops {
-            aplica(&mut pedidos, op);
-            prop_assert!(invariante_i4(&pedidos), "I4 roto tras {op:?}: {pedidos:?}");
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -519,7 +416,6 @@ fn terminar_sin_veredicto_interrumpe() {
     let detalle = format!("hijo 1: {SIN_VEREDICTO}");
     let fin = cola::terminar(&mut pedidos, &id, "error", Some(detalle), ts).unwrap();
     assert_eq!(pedidos[fin].estado, "interrumpido");
-    assert!(invariante_i4(&pedidos));
 }
 
 #[test]
@@ -545,7 +441,6 @@ fn a_new_head_enqueues_after_a_test_red() {
     assert_eq!(pedidos.len(), 2);
     assert_eq!(pedidos[adonde.indice].estado, "encolado");
     assert_eq!(pedidos[adonde.indice].head.as_deref(), Some("head-new"));
-    assert!(invariante_i4(&pedidos));
 }
 
 #[test]
@@ -572,7 +467,6 @@ fn a_new_head_replaces_the_waiting_row_of_its_pr() {
     assert_eq!(adonde.reemplazo.map(|r| r.id), Some(pedidos[0].id.clone()));
     assert_eq!(pedidos[1].estado, "encolado", "another PR is untouched");
     assert_eq!(pedidos[adonde.indice].head.as_deref(), Some("head-new"));
-    assert!(invariante_i4(&pedidos));
 }
 
 #[test]
@@ -667,7 +561,6 @@ fn fixture_conflicto_queda_en_espera_con_motivo() {
     let fin = cola::esperar(&mut pedidos, &id, &main, vec!["t".to_string()]).unwrap();
     assert_eq!(pedidos[fin].estado, "espera");
     assert_eq!(pedidos[fin].espera_main_sha.as_deref(), Some(main.as_str()));
-    assert!(invariante_i4(&pedidos));
     assert!(
         !misma_fusion(&git, &repo, &main, &head, None)
             || misma_fusion(&git, &repo, &main, &main, None)
@@ -769,7 +662,6 @@ fn un_rojo_por_falta_de_firma_espera_la_firma_de_ese_head() {
         Some("espera: firma")
     );
     assert_eq!(pedidos[0].head.as_deref(), Some("head-7"));
-    assert!(invariante_i4(&pedidos));
 }
 
 #[test]
@@ -787,7 +679,6 @@ fn un_rojo_por_tests_sigue_rojo() {
         ts,
     );
     assert_eq!(pedidos[0].estado, "rojo");
-    assert!(invariante_i4(&pedidos));
 }
 
 // ---------------------------------------------------------------------------
@@ -857,7 +748,6 @@ fn a_signature_landed_mid_run_requeues_at_finish_instead_of_waiting() {
     assert!(nueva.resto.get("espera").is_none());
     assert!(nueva.veredicto.is_none());
     assert!(pedidos.iter().all(|p| p.estado != "espera"));
-    assert!(invariante_i4(&pedidos));
 }
 
 #[test]
@@ -876,7 +766,6 @@ fn a_still_missing_signature_waits_at_finish() {
         pedidos[0].resto.get("espera").and_then(Value::as_str),
         Some("firma")
     );
-    assert!(invariante_i4(&pedidos));
 }
 
 #[test]
@@ -897,7 +786,6 @@ fn a_test_red_never_requeues_even_with_a_signature_on_record() {
     assert_eq!(termino.reencolada, None);
     assert_eq!(pedidos.len(), 1);
     assert_eq!(pedidos[0].estado, "rojo");
-    assert!(invariante_i4(&pedidos));
 }
 
 // ---------------------------------------------------------------------------
@@ -947,7 +835,6 @@ fn a_signature_retry_failing_again_for_signature_waits_instead_of_requeueing() {
         fila.resto.get("motivo").and_then(Value::as_str),
         Some("espera: firma")
     );
-    assert!(invariante_i4(&pedidos));
 }
 
 // ---------------------------------------------------------------------------

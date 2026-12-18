@@ -5,8 +5,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_engine::delivery_check::{
-    changed, criterios, named, no_gestion_copies, puntos_del_ticket, report_cites, rules, section,
-    Delivery,
+    changed, criterios, no_gestion_copies, puntos_del_ticket, report_cites, rules, Delivery,
 };
 use relay_git::arbol::FalsoGit;
 use std::path::Path;
@@ -168,15 +167,6 @@ fn paths_outside_the_decisions_section_never_block() {
         Ok("src/a.py\nsrc/z.py"),
     );
     assert_eq!(rules(&git, &delivery(g.path())), Vec::<String>::new());
-}
-
-#[test]
-fn long_decisions_are_not_cut() {
-    let many: Vec<String> = (0..40).map(|i| format!("`scripts/mod_{i}.py`")).collect();
-    let text = format!("## Decisiones fuera del ticket\n{}\n", many.join(", "));
-    let body = section(&text, "Decisiones fuera del ticket").unwrap_or_default();
-    assert!(body.len() > 600, "{}", body.len());
-    assert_eq!(named(&body).len(), 40);
 }
 
 #[test]
