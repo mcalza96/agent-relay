@@ -1,10 +1,8 @@
 //! Identity rebuilt from the session registry, in one place (RUST-31).
 //!
-//! While the launcher is Python, capacity is rebuilt from the session
-//! registry: the registry decides, an environment claim alone never
-//! accredits. `desde_sesion` returns the mailbox and session so the launcher
-//! (or its bridge) can emit the [`relay_core::Capacidad`]; the port fallback for harness
-//! transcripts stays in the Python harness layer.
+//! Capacity is rebuilt from the session registry: the registry decides,
+//! an environment claim alone never accredits. `desde_sesion` returns the
+//! mailbox and session the launcher uses.
 
 use std::collections::HashMap;
 use std::path::Path;

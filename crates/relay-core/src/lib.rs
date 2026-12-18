@@ -5,7 +5,6 @@
 #![deny(unsafe_code)]
 
 pub mod avisos_tabla;
-pub mod capacidad;
 pub mod carga;
 pub mod dev_limits;
 pub mod efecto;
@@ -32,7 +31,6 @@ pub mod unbounded_scan;
 pub mod wake;
 
 pub use avisos_tabla::{avisos_de, destinatarios, TABLA};
-pub use capacidad::{Alcance, Capacidad, Rol};
 pub use efecto::Efecto;
 /// Single common double (`relay-core::testkit`).
 pub mod testkit;
@@ -69,8 +67,6 @@ pub struct RelayCoreV1 {
     pub evento: Evento,
     /// Fija `Estado`, a donde traduce `desde_legacy`.
     pub estado: Estado,
-    /// Fija `Capacidad` y su `Alcance`.
-    pub capacidad: Capacidad,
     /// Fija `RaizProyecto`.
     pub raiz: RaizProyecto,
 }

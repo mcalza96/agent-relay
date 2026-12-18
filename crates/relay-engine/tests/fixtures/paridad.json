@@ -38,7 +38,6 @@
   null
  ],
  "plazo.vigente_no_mata": [],
- "reposo.despertar": 1000.0,
  "reposo.intervalos": [
   [
    100.0,
@@ -66,14 +65,6 @@
  ],
  "reposo.minutos": 13.5,
  "reposo.minutos_sin_fuente": 10.0,
- "reposo.pasada_muda_1": true,
- "reposo.pasada_muda_2": false,
- "reposo.pasada_muda_estado": {
-  "reposo": {
-   "visto": 330.0
-  }
- },
- "reposo.pasada_muda_sin_reposo": false,
  "tick.cola": [
   {
    "sid": "s1"

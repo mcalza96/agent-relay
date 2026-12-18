@@ -161,6 +161,9 @@ fn entregar(
         }
         return Err(refusal);
     }
+    if let Some(nota) = pasos::verificar_mapas(&project, &entry, &sha)? {
+        println!("mapas: {nota}");
+    }
     if revisar {
         relay_engine::delivery_veredicto::guardar(root, id, &tree, &sha)?;
         return Ok(json!({"id": id, "sha": sha, "status": "listo-para-entregar"}));

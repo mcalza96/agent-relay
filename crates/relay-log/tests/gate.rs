@@ -1,13 +1,11 @@
 //! FUENTE-UNICA-S5 characterization: a gate result is one `gate.finished`
 //! event in `eventos.db`; readers take the rows back through
 //! `relay_log::consultas::gate_rows` with the same JSON shape the old
-//! `gates.jsonl` rows carried. Retention is a `ts` criterion
-//! (`gate_rows_since`), never a second file copy.
+//! `gates.jsonl` rows carried.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_log::{
-    conectar, gate_rows, gate_rows_resumen, gate_rows_resumen_tras, gate_rows_since, resumen_pr,
-    ruta_db,
+    conectar, gate_rows, gate_rows_resumen, gate_rows_resumen_tras, resumen_pr, ruta_db,
 };
 use serde_json::json;
 
@@ -49,7 +47,7 @@ fn a_gate_row_is_one_event_and_reads_back_verbatim() {
 }
 
 #[test]
-fn rows_keep_arrival_order_and_since_is_the_retention_criterion() {
+fn rows_keep_arrival_order() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path().join("inbox");
     let mut base = conectar(&ruta_db(&inbox)).expect("db");
@@ -61,9 +59,6 @@ fn rows_keep_arrival_order_and_since_is_the_retention_criterion() {
         todas[0]["resultado"], "rojo",
         "arrival order, like the book"
     );
-    let recientes = gate_rows_since(&base, "2026-11-15T00:00:00+00:00").expect("since");
-    assert_eq!(recientes.len(), 1);
-    assert_eq!(recientes[0]["resultado"], "ok");
 }
 
 /// The summary read windows in SQL and never carries the per-test list:

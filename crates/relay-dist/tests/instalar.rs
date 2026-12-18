@@ -3,12 +3,12 @@
 //! The subjects lived in one Python module with no surviving tests (the
 //! owner deleted every Python test in #1334), so each test below asserts
 //! the expected result directly: entry contents, the install decision,
-//! binary mode, gate presets.
+//! binary mode.
 
 #![allow(clippy::expect_used)]
 
 use relay_dist::entradas::{self, Modo};
-use relay_dist::{instalar, presets};
+use relay_dist::instalar;
 use std::path::{Path, PathBuf};
 
 fn proyecto() -> tempfile::TempDir {
@@ -282,52 +282,7 @@ fn fija_modo_binario_declara_reemplaza_e_ignora() {
 }
 
 #[test]
-fn humo_y_ecosistemas_cubren_los_cuatro_presets() {
-    presets::validar_humo().expect("humo");
-    let tmp = proyecto();
-    assert_eq!(presets::detectar_ecosistema(tmp.path()), None);
-    std::fs::write(tmp.path().join("go.mod"), "module x\n").expect("go");
-    assert_eq!(
-        presets::detectar_ecosistema(tmp.path()).as_deref(),
-        Some("go")
-    );
-    std::fs::remove_file(tmp.path().join("go.mod")).expect("rm");
-    std::fs::write(tmp.path().join("pyproject.toml"), "[tool]\n").expect("py");
-    assert_eq!(
-        presets::detectar_ecosistema(tmp.path()).as_deref(),
-        Some("unittest")
-    );
-    std::fs::write(tmp.path().join("pyproject.toml"), "[tool.pytest]\n").expect("pytest");
-    assert_eq!(
-        presets::detectar_ecosistema(tmp.path()).as_deref(),
-        Some("pytest")
-    );
-    std::fs::remove_file(tmp.path().join("pyproject.toml")).expect("rm");
-    std::fs::write(
-        tmp.path().join("package.json"),
-        "{\"devDependencies\":{\"vitest\":\"1\"}}",
-    )
-    .expect("vitest");
-    assert_eq!(
-        presets::detectar_ecosistema(tmp.path()).as_deref(),
-        Some("vitest")
-    );
-}
-
-#[test]
-fn preset_lee_la_plantilla_y_falla_con_ecosistema_raro() {
-    let tmp = proyecto();
-    let plantillas = tmp.path().join("plantillas");
-    std::fs::create_dir_all(&plantillas).expect("mkdir");
-    std::fs::write(plantillas.join("go.toml"), "gate = \"go\"\n").expect("go");
-    let (nombre, texto) = presets::preset_texto("go", &plantillas).expect("go");
-    assert_eq!(nombre, "go");
-    assert_eq!(texto, "gate = \"go\"\n");
-    assert!(presets::preset_texto("raro", &plantillas).is_err());
-}
-
-#[test]
-fn atender_sirve_las_cuatro_ops() {
+fn atender_sirve_las_ops_vivas() {
     let tmp = proyecto();
     let adapters = adapters_vacios();
     let carga = serde_json::json!({
@@ -362,13 +317,6 @@ fn atender_sirve_las_cuatro_ops() {
         "project": tmp.path().to_string_lossy(),
     });
     assert!(instalar::atender(&carga).expect("fija")["ok"] == true);
-    let carga = serde_json::json!({
-        "op": "dist.preset",
-        "project": tmp.path().to_string_lossy(),
-        "plantillas": tmp.path().to_string_lossy(),
-    });
-    let respuesta = instalar::atender(&carga).expect("preset");
-    assert_eq!(respuesta["nombre"], "sin ecosistema");
     assert!(instalar::atender(&serde_json::json!({"op": "dist.rara"})).is_err());
 }
 

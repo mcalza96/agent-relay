@@ -9,8 +9,6 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-relay-core = { path = "../relay-core" }
-relay-git = { path = "../relay-git" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
