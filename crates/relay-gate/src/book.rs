@@ -116,13 +116,11 @@ impl GateRow {
                 Some(attribution.name().to_string()),
                 tests.iter().map(|t| t.as_str().to_string()).collect(),
             ),
-            Verdict::NoVerdict { .. } | Verdict::Green => (None, Vec::new()),
+            Verdict::NoVerdict { .. } => (None, Vec::new()),
         };
         let failed = failures.len();
         let mode = match event.origin {
             Origin::Run => "completa",
-            Origin::Cache { .. } => "cache",
-            Origin::Incremental { .. } => "incremental",
         };
         Self {
             sha: event.tree.as_str().to_string(),

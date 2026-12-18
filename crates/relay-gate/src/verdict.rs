@@ -1,11 +1,7 @@
 //! Gate verdict as a type, not text (family C).
 //!
-//! The 13 historical `result` values map exactly once. A red without
-//! attribution is not guessed: it becomes `NoVerdict`. `Origin` is separate:
-//! `cache` and `ok-incremental` describe where the outcome came from, not the
-//! outcome itself.
+//! A red without attribution is not guessed: it becomes `NoVerdict`.
 
-use relay_core::ids::ArbolId;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
@@ -43,20 +39,6 @@ impl FromStr for Attribution {
             "Both" | "both" | "Ambos" | "ambos" => Ok(Self::Both),
             other => Err(Error::Payload(format!("unknown attribution: {other}"))),
         }
-    }
-}
-
-/// Attribute a red from which tree failed (never guessed).
-///
-/// Both red is `Both`; a run that never compared stays `Head` by
-/// construction of the bounded run, never by guessing the base.
-#[must_use]
-pub const fn attribute(base_red: bool, head_red: bool) -> Attribution {
-    match (base_red, head_red) {
-        (true, true) => Attribution::Both,
-        (true, false) => Attribution::Base,
-        (false, true) => Attribution::Head,
-        (false, false) => Attribution::Head,
     }
 }
 
@@ -153,20 +135,6 @@ pub fn environment_motive(tests: &[String]) -> String {
     format!("{ENVIRONMENT_DEPENDENT}: {}", tests.join(", "))
 }
 
-/// Does the load message quote an id the PR adds?
-///
-/// A load error is legitimate only when it names something the diff adds
-/// (a new file or a new production identifier, never a test-only add).
-/// Words split on anything that is not alphanumeric or `_`.
-#[must_use]
-pub fn legitimate_load(message: &str, added: &[String]) -> bool {
-    let words: Vec<&str> = message
-        .split(|c: char| !c.is_alphanumeric() && c != '_')
-        .filter(|s| !s.is_empty())
-        .collect();
-    added.iter().any(|name| words.contains(&name.as_str()))
-}
-
 /// A failed test id; validated at birth.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -201,13 +169,9 @@ impl fmt::Display for TestId {
 pub enum Origin {
     /// Full gate run.
     Run,
-    /// Outcome reused from another tree.
-    Cache { from: ArbolId },
-    /// Incremental run over a test selection.
-    Incremental { selection: String },
 }
 
-/// Three real verdicts. `Red` requires attribution and tests by construction.
+/// The two verdicts. `Red` requires attribution and tests by construction.
 ///
 /// ```compile_fail
 /// use relay_gate::verdict::Verdict;
@@ -222,7 +186,6 @@ pub enum Origin {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Verdict {
-    Green,
     Red {
         attribution: Attribution,
         tests: Vec<TestId>,
@@ -232,40 +195,6 @@ pub enum Verdict {
     },
 }
 
-/// Data the book brings when mapping a historical row.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Context {
-    /// Gated tree (the row sets it; `cache` reuses it).
-    pub tree: Option<ArbolId>,
-    /// Only rows carrying one can yield a `Red`.
-    pub attribution: Option<Attribution>,
-    /// Test names from the report (may come empty).
-    pub tests: Vec<TestId>,
-    /// `NoVerdict` cause.
-    pub cause: Option<String>,
-    /// Incremental run selection.
-    pub selection: Option<String>,
-}
-
-/// The 13 values of the old book, origin and verdict never mixed.
-pub const KNOWN: &[&str] = &[
-    "ok",
-    "verde",
-    "total",
-    "ok-incremental",
-    "cache",
-    "rojo",
-    "tope",
-    "excepcion",
-    "vacia",
-    "carga",
-    "error",
-    "rechazo",
-    "reemplazado",
-];
-const GREEN: &[&str] = &["ok", "verde", "total"];
-const INCREMENTAL: &[&str] = &["ok-incremental"];
-const CACHE: &[&str] = &["cache"];
 const RED: &[&str] = &[
     "rojo",
     "tope",
@@ -277,65 +206,16 @@ const RED: &[&str] = &[
     "reemplazado",
 ];
 
-/// Is this one of the 13 historical values? (total over the catalog).
-#[must_use]
-pub fn is_known_value(result: &str) -> bool {
-    GREEN.contains(&result)
-        || INCREMENTAL.contains(&result)
-        || CACHE.contains(&result)
-        || RED.contains(&result)
-}
-
 /// Is this a red value of the catalog? (mechanical refusals only fire on reds).
 #[must_use]
 pub fn es_rojo(result: &str) -> bool {
     RED.contains(&result)
 }
 
-/// Total mapping: `(verdict, origin)` for each historical value.
-///
-/// A red without attribution degrades to `NoVerdict`, never to a default
-/// `Head` (MERGE-ROJO-ATRIBUCION-VIVA). An unknown value is an error, not green.
-pub fn from_result(result: &str, ctx: &Context) -> Result<(Verdict, Origin), Error> {
-    if GREEN.contains(&result) {
-        return Ok((Verdict::Green, Origin::Run));
-    }
-    if INCREMENTAL.contains(&result) {
-        let selection = ctx.selection.clone().unwrap_or_else(|| result.to_string());
-        return Ok((Verdict::Green, Origin::Incremental { selection }));
-    }
-    if CACHE.contains(&result) {
-        let from = ctx
-            .tree
-            .clone()
-            .ok_or_else(|| Error::Payload("cache without source tree".to_string()))?;
-        return Ok((Verdict::Green, Origin::Cache { from }));
-    }
-    if RED.contains(&result) {
-        let Some(attribution) = ctx.attribution else {
-            return Ok((
-                Verdict::NoVerdict {
-                    cause: format!("{result} without attribution"),
-                },
-                Origin::Run,
-            ));
-        };
-        return Ok((
-            Verdict::Red {
-                attribution,
-                tests: ctx.tests.clone(),
-            },
-            Origin::Run,
-        ));
-    }
-    Err(Error::UnknownResult(result.to_string()))
-}
-
-/// Inverse projection for the gate event row: always one of the 13 values.
+/// Inverse projection for the gate event row.
 #[must_use]
 pub const fn to_result(verdict: &Verdict) -> &'static str {
     match verdict {
-        Verdict::Green => "verde",
         Verdict::Red { .. } => "rojo",
         Verdict::NoVerdict { .. } => "error",
     }
@@ -345,54 +225,6 @@ pub const fn to_result(verdict: &Verdict) -> &'static str {
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn catalog_is_total() {
-        assert_eq!(
-            GREEN.len() + INCREMENTAL.len() + CACHE.len() + RED.len(),
-            13
-        );
-        for value in GREEN.iter().chain(INCREMENTAL).chain(CACHE).chain(RED) {
-            assert!(is_known_value(value));
-            if *value != "cache" {
-                assert!(from_result(value, &Context::default()).is_ok());
-            }
-        }
-        assert!(from_result("new", &Context::default()).is_err());
-    }
-
-    #[test]
-    fn red_without_attribution_is_never_guessed() {
-        let (v, o) = from_result("rojo", &Context::default()).expect("red maps");
-        assert_eq!(
-            v,
-            Verdict::NoVerdict {
-                cause: "rojo without attribution".to_string()
-            }
-        );
-        assert_eq!(o, Origin::Run);
-    }
-
-    #[test]
-    fn cache_and_origin_stay_apart() {
-        let tree = ArbolId::nuevo("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-            .unwrap_or_else(|_| unreachable!());
-        let ctx = Context {
-            tree: Some(tree.clone()),
-            selection: Some("one::step".to_string()),
-            ..Context::default()
-        };
-        assert_eq!(
-            from_result("cache", &ctx).expect("cache with tree"),
-            (Verdict::Green, Origin::Cache { from: tree })
-        );
-        assert_eq!(
-            from_result("ok-incremental", &ctx).expect("incremental").1,
-            Origin::Incremental {
-                selection: "one::step".to_string()
-            }
-        );
-    }
 
     #[test]
     fn the_environment_motive_names_the_tests_on_a_green_result() {
@@ -416,8 +248,6 @@ mod tests {
         ));
         assert!(!es_rojo("ok-incremental"));
         assert!(!es_rojo("ok"));
-        assert!(!is_known_value(ENVIRONMENT_DEPENDENT));
-        assert!(from_result(ENVIRONMENT_DEPENDENT, &Context::default()).is_err());
     }
 
     #[test]
