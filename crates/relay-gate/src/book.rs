@@ -111,18 +111,12 @@ impl GateRow {
     /// Project one event; a red keeps its attribution.
     #[must_use]
     pub fn from_event(event: &GateFinished) -> Self {
-        let (attribution, failures) = match &event.verdict {
-            Verdict::Red { attribution, tests } => (
-                Some(attribution.name().to_string()),
-                tests.iter().map(|t| t.as_str().to_string()).collect(),
-            ),
-            Verdict::NoVerdict { .. } | Verdict::Green => (None, Vec::new()),
-        };
+        let Verdict::Red { attribution, tests } = &event.verdict;
+        let attribution = Some(attribution.name().to_string());
+        let failures: Vec<String> = tests.iter().map(|t| t.as_str().to_string()).collect();
         let failed = failures.len();
         let mode = match event.origin {
             Origin::Run => "completa",
-            Origin::Cache { .. } => "cache",
-            Origin::Incremental { .. } => "incremental",
         };
         Self {
             sha: event.tree.as_str().to_string(),

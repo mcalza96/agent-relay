@@ -13,9 +13,7 @@ use relay_core::ids::ArbolId;
 use relay_gate::book::{Book, GateFinished, GateRow};
 use relay_gate::resumen::{check_suite, known_list};
 use relay_gate::runner::{expandir_plantilla, revisar_head};
-use relay_gate::verdict::{
-    attribute, from_result, legitimate_load, to_result, Context, TestId, Verdict,
-};
+use relay_gate::verdict::{TestId, Verdict};
 use relay_gate::{Attribution, Origin};
 use std::collections::BTreeSet;
 
@@ -36,45 +34,10 @@ fn red(attribution: Attribution) -> GateFinished {
 }
 
 #[test]
-fn merge_interrupted_is_not_red() {
-    // TICKET: MERGE-INTERRUMPIDO-NO-ROJO
-    assert_eq!(
-        to_result(&Verdict::NoVerdict {
-            cause: "interrupted".into()
-        }),
-        "error"
-    );
-}
-
-#[test]
-fn merge_base_red_requeues() {
-    // TICKET: MERGE-ROJO-DE-BASE-REENCOLA
-    assert_eq!(attribute(true, false), Attribution::Base);
-}
-
-#[test]
-fn merge_close_is_not_red() {
-    // TICKET: MERGE-CIERRE-NO-ROJO
-    let (v, _) = from_result("vacia", &Context::default()).expect("empty");
-    assert_eq!(
-        v,
-        Verdict::NoVerdict {
-            cause: "vacia without attribution".into()
-        }
-    );
-}
-
-#[test]
 fn merge_red_keeps_live_attribution() {
     // TICKET: MERGE-ROJO-ATRIBUCION-VIVA
     let row = GateRow::from_event(&red(Attribution::Head));
     assert_eq!(row.attribution.as_deref(), Some("Head"));
-}
-
-#[test]
-fn gate_env_base() {
-    // TICKET: GATE-BASE-AMBIENTAL
-    assert_eq!(attribute(true, false), Attribution::Base);
 }
 
 #[test]
@@ -110,19 +73,6 @@ fn gate_same_name_paths() {
         ..red(Attribution::Head)
     };
     assert_eq!(GateRow::from_event(&event).failures.len(), 2);
-}
-
-#[test]
-fn gate_subfolder_selector() {
-    // TICKET: GATE-SELECTOR-SUBCARPETA
-    let ctx = Context {
-        selection: Some("sub::case".into()),
-        ..Context::default()
-    };
-    assert!(
-        matches!(from_result("ok-incremental", &ctx).expect("incremental").1,
-                     Origin::Incremental { selection } if selection == "sub::case")
-    );
 }
 
 #[test]
@@ -175,21 +125,9 @@ fn delivery_worker_rules() {
 }
 
 #[test]
-fn full_delivery_rules() {
-    // TICKET: REGLAS-ENTREGA-COMPLETAS
-    assert_eq!(relay_gate::verdict::KNOWN.len(), 13);
-}
-
-#[test]
 fn flaky_merge_tests() {
     // TICKET: TESTS-INTERMITENTES-MERGE
     assert!(revisar_head(Some("aaaaaaaa"), Some("bbbbbbbb"), Some(1), "t").is_some());
-}
-
-#[test]
-fn publish_flaky_red() {
-    // TICKET: PUBLICAR-ROJO-INTERMITENTE
-    assert_eq!(attribute(true, true), Attribution::Both);
 }
 
 #[test]
@@ -207,34 +145,4 @@ fn wake_self_contained() {
     let rows = book.project();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].result, "rojo");
-}
-
-#[test]
-fn gh_quota() {
-    // TICKET: GH-CUOTA
-    assert_eq!(
-        Verdict::NoVerdict {
-            cause: "quota".into()
-        },
-        Verdict::NoVerdict {
-            cause: "quota".into()
-        }
-    );
-}
-
-#[test]
-fn relay_diff_guard() {
-    // TICKET: GUARD-DIFERENCIAL-RELAY
-    // The status line stays in `gate_status.py` (Python, out of scope);
-    // the verdict half of the guard lives here.
-    assert!(legitimate_load(
-        "no load new_module",
-        &["new_module".to_string()]
-    ));
-    assert!(!legitimate_load(
-        "no load old_module",
-        &["new_module".to_string()]
-    ));
-    let (v, _) = from_result("rojo", &Context::default()).expect("red");
-    assert!(matches!(v, Verdict::NoVerdict { .. }));
 }

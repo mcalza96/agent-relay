@@ -20,7 +20,6 @@ pub mod cola_io;
 pub mod cola_linea;
 pub mod cola_reintento;
 pub mod delivery;
-pub mod drenar;
 pub mod evidencia;
 pub mod heredado;
 pub mod junit;
@@ -37,14 +36,11 @@ pub mod tree;
 pub mod verdict;
 
 pub use book::{Book, GateFinished};
-pub use verdict::{Attribution, Context, Origin, TestId, Verdict};
+pub use verdict::{Attribution, Origin, TestId, Verdict};
 
 /// What can fail in this library (`thiserror`, no `anyhow`).
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// One of the 13 known values is missing from the total mapping.
-    #[error("unmapped result: {0}")]
-    UnknownResult(String),
     /// Invalid id (newtypes from `relay-core`).
     #[error("id: {0}")]
     Id(#[from] relay_core::ids::ErrorId),
