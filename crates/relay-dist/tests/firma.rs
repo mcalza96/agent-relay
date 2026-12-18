@@ -447,7 +447,7 @@ fn compile_sin_resources_hereda_el_entorno() {
 #[test]
 fn publishes_concurrentes_compilan_una_sola_vez() {
     let tmp = skill_dir();
-    relay_core::testkit::git::init(tmp.path(), "relay.rs", "fn main() {}\n").expect("init");
+    relay_core::testkit::repo::git::init(tmp.path(), "relay.rs", "fn main() {}\n").expect("repo");
     let doble = tmp.path().join("doble");
     std::fs::create_dir_all(&doble).expect("doble dir");
     let cargo = fake_cargo_env(&doble, 2);
@@ -474,27 +474,13 @@ fn publishes_concurrentes_compilan_una_sola_vez() {
 }
 
 #[cfg(unix)]
-fn git_en(dir: &Path, args: &[&str]) -> String {
-    let salida = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-        .args(args)
-        .output()
-        .expect("git runs");
-    assert!(
-        salida.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&salida.stderr)
-    );
-    String::from_utf8_lossy(&salida.stdout).trim().to_string()
-}
+use relay_core::testkit::repo::git::correr as git_en;
 
 #[cfg(unix)]
 #[test]
 fn compile_inyecta_el_head_de_la_skill() {
     let tmp = skill_dir();
-    relay_core::testkit::git::init(tmp.path(), "relay.rs", "fn main() {}\n").expect("init");
+    relay_core::testkit::repo::git::init(tmp.path(), "relay.rs", "fn main() {}\n").expect("repo");
     let head = git_en(tmp.path(), &["rev-parse", "HEAD"]);
     let doble = tmp.path().join("doble");
     std::fs::create_dir_all(&doble).expect("doble dir");
@@ -513,7 +499,7 @@ fn compile_inyecta_el_head_de_la_skill() {
 #[test]
 fn publish_reusa_si_el_binario_declara_el_head_y_recompila_si_cambia() {
     let tmp = skill_dir();
-    relay_core::testkit::git::init(tmp.path(), "relay.rs", "fn main() {}\n").expect("init");
+    relay_core::testkit::repo::git::init(tmp.path(), "relay.rs", "fn main() {}\n").expect("repo");
     let skill = tmp.path();
     let doble = skill.join("doble");
     std::fs::create_dir_all(&doble).expect("doble dir");
@@ -548,7 +534,7 @@ fn publish_reusa_si_el_binario_declara_el_head_y_recompila_si_cambia() {
 fn publish_recompila_un_binario_viejo_sin_build_head() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = skill_dir();
-    relay_core::testkit::git::init(tmp.path(), "relay.rs", "fn main() {}\n").expect("init");
+    relay_core::testkit::repo::git::init(tmp.path(), "relay.rs", "fn main() {}\n").expect("repo");
     let skill = tmp.path();
     let bin = skill.join("bin");
     std::fs::create_dir_all(&bin).expect("bin dir");

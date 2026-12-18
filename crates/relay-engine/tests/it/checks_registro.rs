@@ -2,9 +2,11 @@
 //! freno as checks, owner 2026-12-07).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use relay_core::testkit::repo::git::correr as git;
 use relay_engine::checks_registro::{exigir, Contexto};
 use relay_git::arbol::GitCli;
 use std::path::Path;
+use relay_core::testkit::git::run as git;
 
 /// Serializes the process-wide `HOME` swap below: tests of one binary run
 /// in parallel threads sharing one environment.
@@ -51,24 +53,17 @@ impl Drop for IsolatedHome {
     }
 }
 
-use relay_core::testkit::git::run as git;
-
 fn proyecto(checks: &str) -> (tempfile::TempDir, String) {
     let d = tempfile::tempdir().unwrap();
     let p = d.path();
-    git(p, &["init", "-q", "-b", "main"]);
-    git(p, &["config", "user.email", "t@t"]);
-    git(p, &["config", "user.name", "t"]);
     std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
     std::fs::write(
         p.join(".agent-relay/proyecto.toml"),
         format!("checks_registro = [{checks}]\n"),
     )
     .unwrap();
-    std::fs::write(p.join("marca.txt"), "del head\n").unwrap();
-    git(p, &["add", "."]);
-    git(p, &["commit", "-qm", "head"]);
-    let head = git(p, &["rev-parse", "HEAD"]);
+    relay_core::testkit::repo::git::init(p, "marca.txt", "del head\n").unwrap();
+    let head = relay_core::testkit::repo::git::commit(p, "HEAD").unwrap();
     (d, head)
 }
 

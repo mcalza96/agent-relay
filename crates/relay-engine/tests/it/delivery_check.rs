@@ -261,31 +261,10 @@ fn every_rule_reports_at_once() {
 #[test]
 fn rules_timeout_is_a_timeout_not_a_red_and_red_names_its_tests() {
     use relay_engine::delivery_check::{reglas, Reglas};
-    use std::process::Command;
-    let run = |dir: &Path, args: &[&str]| {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    };
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path().join("app");
     std::fs::create_dir_all(app.join(".agent-relay")).unwrap();
-    run(&app, &["init", "-q", "-b", "main"]);
-    run(&app, &["config", "user.email", "t@t"]);
-    run(&app, &["config", "user.name", "t"]);
-    std::fs::write(app.join("a.txt"), "a\n").unwrap();
-    run(&app, &["add", "."]);
-    run(&app, &["commit", "-qm", "base"]);
-    let head = run(&app, &["rev-parse", "HEAD"]);
+    let head = relay_core::testkit::repo::git::init(&app, "a.txt", "a\n").unwrap();
     let toml = |reglas: &str, tope: &str| {
         std::fs::write(
             app.join(".agent-relay/proyecto.toml"),
@@ -343,11 +322,18 @@ fn quick_red_rejects_at_once_and_plain_strings_run_nothing() {
     use relay_engine::delivery_check::quick;
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path().join("app");
+    // Su propio HEAD: `quick` lee la config del árbol juzgado y, sin repo
+    // propio, git subiría al checkout que contiene el tempdir.
+    relay_core::testkit::repo::git::init(&app, "a.txt", "a\n").unwrap();
     std::fs::create_dir_all(app.join(".agent-relay")).unwrap();
     let toml = |entrega: &str| {
-        std::fs::write(
-            app.join(".agent-relay/proyecto.toml"),
-            format!("gate_entrega = {entrega}\n"),
+        let texto = format!("gate_entrega = {entrega}\n");
+        std::fs::write(app.join(".agent-relay/proyecto.toml"), &texto).unwrap();
+        relay_core::testkit::repo::git::cometer(
+            &app,
+            ".agent-relay/proyecto.toml",
+            &texto,
+            "config",
         )
         .unwrap();
     };
@@ -402,7 +388,7 @@ fn quick_reads_the_phases_of_the_judged_tree_not_the_checkout() {
             .success();
         assert!(ok, "git {args:?}");
     };
-    git(&["init", "-q"]);
+    relay_core::testkit::repo::iniciar(&arbol).unwrap();
     git(&["add", "."]);
     git(&[
         "-c",
@@ -432,18 +418,15 @@ fn quick_runs_the_declared_tree_tests_and_rejects_their_red() {
     // The nested cargo inherits the isolated HOME: `[entorno_dev]` pins the
     // toolchain and cargo dirs to the real home, or rustup auto-installs a
     // toolchain there (slow and networked).
-    std::fs::write(
-        app.join(".agent-relay/proyecto.toml"),
-        format!(
-            "gate_entrega = \"exit 0\"\n\
-             tests_arbol = [\"-E 'test(rojo)'\"]\n\
-             [entorno_dev]\n\
-             RUSTUP_HOME = \"{home}/.rustup\"\n\
-             CARGO_HOME = \"{home}/.cargo\"\n",
-            home = real_home.to_string_lossy()
-        ),
-    )
-    .unwrap();
+    let config = format!(
+        "gate_entrega = \"exit 0\"\n\
+         tests_arbol = [\"-E 'test(rojo)'\"]\n\
+         [entorno_dev]\n\
+         RUSTUP_HOME = \"{home}/.rustup\"\n\
+         CARGO_HOME = \"{home}/.cargo\"\n",
+        home = real_home.to_string_lossy()
+    );
+    std::fs::write(app.join(".agent-relay/proyecto.toml"), &config).unwrap();
     // A one-file project whose only test is red: the declared tree test.
     // `[workspace]` stops cargo from climbing to a parent manifest (e.g. a
     // stray /private/tmp/Cargo.toml on the machine): the fixture is hermetic.
@@ -460,6 +443,9 @@ fn quick_runs_the_declared_tree_tests_and_rejects_their_red() {
     .unwrap();
     std::fs::create_dir_all(app.join(".config")).unwrap();
     std::fs::write(app.join(".config/nextest.toml"), "[profile.ci]\n").unwrap();
+    // Su propio HEAD: `quick` lee la config del árbol juzgado y, sin repo
+    // propio, git subiría al checkout que contiene el tempdir.
+    relay_core::testkit::repo::git::init(&app, ".agent-relay/proyecto.toml", &config).unwrap();
     let rojo = quick(&app, &app).unwrap();
     assert!(
         !rojo.ok,

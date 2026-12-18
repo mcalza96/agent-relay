@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::repo::{Constructor, Repo};
 use relay_core::GitHub;
 use relay_engine::daemon::Avisar;
 use relay_engine::lanzamiento::ubicacion;
@@ -288,33 +289,27 @@ impl relay_avisos::envio::Entorno for Mundo {
     fn despertar(&self, _: &str) {}
 }
 
-use relay_core::testkit::git::run as git;
-
 struct Caso {
-    _d: tempfile::TempDir,
+    _repo: Repo,
     root: PathBuf,
     head: String,
     data: Value,
 }
 
 fn caso() -> Caso {
-    let d = tempfile::tempdir().unwrap();
-    let project = relay_core::fs::canonical(d.path()).unwrap().join("app");
+    let mut repo = Repo::con(
+        Constructor::nuevo()
+            .archivo(".gitignore", "inbox/\n")
+            .archivo("a.txt", "uno\n"),
+    )
+    .unwrap();
+    repo.git(&["remote", "remove", "origin"]).unwrap();
+    let project = repo.app().to_path_buf();
     let root = project.join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
-    std::fs::write(project.join(".gitignore"), "inbox/\n").unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    let base = git(&project, &["rev-parse", "HEAD"]);
-    std::fs::write(project.join("b.txt"), "dos\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "pr"]);
-    let head = git(&project, &["rev-parse", "HEAD"]);
+    let base = repo.head().to_string();
+    repo.escribir("b.txt", "dos\n").unwrap();
+    let head = repo.cometer("pr").unwrap();
     let (dir, rama) = ubicacion(&project, ID);
     let lanz = json!({"id": ID, "project": project, "branch": rama, "base": base,
                       "directory": dir, "pm": "PM-x"});
@@ -327,7 +322,7 @@ fn caso() -> Caso {
     )
     .unwrap();
     Caso {
-        _d: d,
+        _repo: repo,
         root,
         head,
         data,

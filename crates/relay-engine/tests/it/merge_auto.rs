@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::repo::{Constructor, Repo};
 use relay_engine::merge_auto::{
     merge_si_cumple, registrada, Auto, NoEncolado, Resultado, Veredicto,
 };
@@ -10,10 +11,8 @@ use relay_git::arbol::GitCli;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
-use relay_core::testkit::git::run as git;
-
 struct Caso {
-    _d: tempfile::TempDir,
+    _repo: Repo,
     gestion: PathBuf,
     root: PathBuf,
     project: PathBuf,
@@ -21,32 +20,29 @@ struct Caso {
 }
 
 fn caso() -> Caso {
-    let d = tempfile::tempdir().unwrap();
-    let gestion = d.path().join("gestion");
+    let mut repo = Repo::con(
+        Constructor::nuevo()
+            .config("ui = false\n")
+            .archivo("a.txt", "uno\n"),
+    )
+    .unwrap();
+    let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
-    let project = d.path().join("app");
+    let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
-    std::fs::write(project.join(".agent-relay/proyecto.toml"), "ui = false\n").unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    let main = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
-    std::fs::write(project.join("a.txt"), "dos\n").unwrap();
-    git(&project, &["commit", "-qam", "pr"]);
-    let head = git(&project, &["rev-parse", "HEAD"]);
+    let main = repo.head().to_string();
+    repo.git(&["update-ref", "refs/remotes/origin/main", &main])
+        .unwrap();
+    repo.escribir("a.txt", "dos\n").unwrap();
+    let head = repo.cometer("pr").unwrap();
     let lanz = json!({"id": "T-1", "project": project, "ticket": "T-1", "pm": "PM-x"});
     std::fs::write(root.join(".lanzar/log"), format!("{lanz}\n")).unwrap();
     let rec = json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": head,
                      "project": project, "commit": "c1", "preview": ""});
     std::fs::write(root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
     Caso {
-        _d: d,
+        _repo: repo,
         gestion,
         root,
         project,
@@ -185,37 +181,30 @@ fn a_pr_without_registered_head_does_nothing() {
 /// the outcome and the PM notice (never `merge rojo · 0 tests`).
 #[test]
 fn a_rule_two_rejection_carries_its_motive_to_the_row_and_the_notice() {
-    let d = tempfile::tempdir().unwrap();
-    let gestion = d.path().join("gestion");
+    let mut repo = Repo::nuevo().unwrap();
+    let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
-    let project = d.path().join("app");
+    let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
-    std::fs::write(project.join(".agent-relay/proyecto.toml"), "ui = false\n").unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    let main = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
+    repo.escribir(".agent-relay/proyecto.toml", "ui = false\n")
+        .unwrap();
+    repo.escribir("a.txt", "uno\n").unwrap();
+    let main = repo.cometer("base").unwrap();
+    repo.git(&["update-ref", "refs/remotes/origin/main", &main])
+        .unwrap();
     // Production delta plus a test named with an incident id: rule 1 stays
     // out (the diff touches a module), rule 2 fires.
-    std::fs::write(project.join("a.txt"), "dos\n").unwrap();
-    std::fs::create_dir_all(project.join("tests")).unwrap();
+    repo.escribir("a.txt", "dos\n").unwrap();
     // The incident id is built at runtime so the literal never sits in the
     // tree (the merge precheck would refuse it, rule 2); the assert is the same.
     let id = format!("m{}", 1447);
-    std::fs::write(
-        project.join(format!("tests/test_{id}.py")),
-        format!("def test_{id}_rechazo():\n    assert True\n"),
+    repo.escribir(
+        &format!("tests/test_{id}.py"),
+        &format!("def test_{id}_rechazo():\n    assert True\n"),
     )
     .unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qam", "pr"]);
-    let head = git(&project, &["rev-parse", "HEAD"]);
+    let head = repo.cometer("pr").unwrap();
     let lanz = json!({"id": "T-1", "project": project, "ticket": "T-1", "pm": "PM-x"});
     std::fs::write(root.join(".lanzar/log"), format!("{lanz}\n")).unwrap();
     let rec = json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": head,

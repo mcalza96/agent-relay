@@ -5,12 +5,15 @@
 
 use relay_avisos::envio::Entorno;
 use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::repo::git::correr as git;
+use relay_core::testkit::repo::{Constructor, Repo};
 use relay_engine::lanzamiento::ubicacion;
 use relay_engine::motor_real::empujar_rama;
 use relay_engine::registro_completar::{completar, Completar};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
+use relay_core::testkit::git::run as git;
 
 struct Mundo;
 
@@ -33,10 +36,8 @@ impl Entorno for Mundo {
     fn despertar(&self, _: &str) {}
 }
 
-use relay_core::testkit::git::run as git;
-
 struct Caso {
-    _d: tempfile::TempDir,
+    _repo: Repo,
     root: PathBuf,
     project: PathBuf,
     base: String,
@@ -45,19 +46,16 @@ struct Caso {
 }
 
 fn caso(cabezas: usize) -> Caso {
-    let d = tempfile::tempdir().unwrap();
-    let project = relay_core::fs::canonical(d.path()).unwrap().join("app");
+    let repo = Repo::con(
+        Constructor::nuevo()
+            .archivo(".gitignore", "inbox/\n")
+            .archivo("a.txt", "uno\n"),
+    )
+    .unwrap();
+    let base = repo.head().to_string();
+    let project = repo.app().to_path_buf();
     let root = project.join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    std::fs::create_dir_all(&project).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
-    std::fs::write(project.join(".gitignore"), "inbox/\n").unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    let base = git(&project, &["rev-parse", "HEAD"]);
     let mut cabezas_v = Vec::new();
     for i in 0..cabezas {
         std::fs::write(project.join(format!("b{i}.txt")), "dos\n").unwrap();
@@ -66,7 +64,7 @@ fn caso(cabezas: usize) -> Caso {
         cabezas_v.push(git(&project, &["rev-parse", "HEAD"]));
     }
     Caso {
-        _d: d,
+        _repo: repo,
         root,
         project,
         base,
@@ -187,17 +185,6 @@ fn caso_remoto() -> (Caso, String, String, String, String) {
     git(
         &c.project,
         &["update-ref", &format!("refs/heads/{rama}"), &nuevo],
-    );
-    let padre = c.project.parent().unwrap().to_path_buf();
-    git(&padre, &["init", "-q", "--bare", "remoto.git"]);
-    git(
-        &c.project,
-        &[
-            "remote",
-            "add",
-            "origin",
-            padre.join("remoto.git").to_str().unwrap(),
-        ],
     );
     lanzar(&c, A, "T-1", false);
     lanzar(&c, B, "T-1", true);
@@ -329,17 +316,6 @@ fn rework_push_moves_the_receipt_head() {
     git(&c.project, &["add", "."]);
     git(&c.project, &["commit", "-qm", "rework"]);
     let nuevo = git(&c.project, &["rev-parse", "HEAD"]);
-    let padre = c.project.parent().unwrap().to_path_buf();
-    git(&padre, &["init", "-q", "--bare", "remoto.git"]);
-    git(
-        &c.project,
-        &[
-            "remote",
-            "add",
-            "origin",
-            padre.join("remoto.git").to_str().unwrap(),
-        ],
-    );
     sembrar_remoto(&c, &rama, &viejo);
     let recibos = vec![(A.to_string(), recibo(&c, A, &viejo, Some(7)))];
     empujar_rama(

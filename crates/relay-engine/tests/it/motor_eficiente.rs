@@ -7,6 +7,7 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use relay_core::testkit::repo::Repo;
 use relay_engine::daemon::{tick, Avisar, ReporteTick, Tick};
 use relay_engine::legacy_pass::{ChildOutcome, ChildRunner};
 use relay_engine::reconciliar::{
@@ -282,32 +283,18 @@ impl ChildRunner for RunnerFalla {
     }
 }
 
-fn git(args: &[&str], dir: &Path) -> String {
-    let salida = std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap_or_else(|err| panic!("git {args:?}: {err}"));
-    assert!(salida.status.success(), "git {args:?} failed");
-    String::from_utf8_lossy(&salida.stdout).trim().to_string()
-}
-
 /// Two production steps over the same memory: the second skips the effect
 /// that failed on the first pass instead of running it again.
 #[test]
 fn shared_step_memory_skips_the_failed_effect() {
-    let dir = tempfile::tempdir().unwrap();
-    let proyecto = dir.path().join("app");
-    std::fs::create_dir_all(&proyecto).unwrap();
-    git(&["init", "-q", "-b", "main"], &proyecto);
-    git(&["config", "user.email", "t@t"], &proyecto);
-    git(&["config", "user.name", "t"], &proyecto);
-    std::fs::write(proyecto.join("a.txt"), "uno\n").unwrap();
-    git(&["add", "."], &proyecto);
-    git(&["commit", "-qm", "base"], &proyecto);
-    let sha = git(&["rev-parse", "HEAD"], &proyecto);
-    git(&["update-ref", "refs/remotes/origin/main", &sha], &proyecto);
-    let inbox = dir.path().join("inbox");
+    let mut fixture = Repo::nuevo().unwrap();
+    let proyecto = fixture.app().to_path_buf();
+    fixture.escribir("a.txt", "uno\n").unwrap();
+    let sha = fixture.cometer("base").unwrap();
+    fixture
+        .git(&["update-ref", "refs/remotes/origin/main", &sha])
+        .unwrap();
+    let inbox = fixture.base().join("inbox");
     std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
     let datos = json!({"id": "P1", "project": proyecto.display().to_string(),
                        "status": "delivered", "commit": sha,

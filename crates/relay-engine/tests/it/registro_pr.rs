@@ -4,6 +4,7 @@
 
 use relay_avisos::envio::Entorno;
 use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::repo::Repo;
 use relay_engine::lanzamiento::ubicacion;
 use relay_engine::registro_pr::{registrar, Registro, MOTIVO_SHA_REVISADO};
 use relay_git::arbol::GitCli;
@@ -31,10 +32,8 @@ impl Entorno for Mundo {
     fn despertar(&self, _: &str) {}
 }
 
-use relay_core::testkit::git::run as git;
-
 struct Caso {
-    _d: tempfile::TempDir,
+    repo: Repo,
     root: PathBuf,
     project: PathBuf,
     main: String,
@@ -42,30 +41,24 @@ struct Caso {
 }
 
 fn caso() -> Caso {
-    let d = tempfile::tempdir().unwrap();
-    let base = relay_core::fs::canonical(d.path()).unwrap();
-    let gestion = base.join("gestion");
+    let mut repo = Repo::nuevo().unwrap();
+    let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
-    let project = base.join("app");
+    let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
-    std::fs::write(
-        project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = '{}'\nui = false\n", gestion.display()),
+    repo.escribir(
+        ".agent-relay/proyecto.toml",
+        &format!("gestion = '{}'\nui = false\n", gestion.display()),
     )
     .unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    let main = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["checkout", "-qb", "dev/T-1"]);
-    std::fs::write(project.join("a.txt"), "dos\n").unwrap();
-    git(&project, &["commit", "-qam", "pr"]);
-    let head = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["checkout", "-q", "main"]);
+    repo.escribir("a.txt", "uno\n").unwrap();
+    repo.cometer("base").unwrap();
+    let main = repo.head().to_string();
+    repo.git(&["checkout", "-qb", "dev/T-1"]).unwrap();
+    repo.escribir("a.txt", "dos\n").unwrap();
+    repo.cometer("pr").unwrap();
+    let head = repo.head().to_string();
+    repo.git(&["checkout", "-q", "main"]).unwrap();
     let (dir, rama) = ubicacion(&project, "T-1");
     let lanz = json!({"id": "T-1", "project": project, "branch": rama, "base": main,
                       "directory": dir, "gestion": gestion});
@@ -75,7 +68,7 @@ fn caso() -> Caso {
     rec["commit"] = json!(head);
     std::fs::write(root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
     Caso {
-        _d: d,
+        repo,
         root,
         project,
         main,
@@ -129,6 +122,43 @@ fn a_reviewed_sha_that_is_not_the_pr_head_is_refused() {
     let e = correr(&c, &c.main, &mut gh).unwrap_err();
     assert_eq!(e, MOTIVO_SHA_REVISADO);
     assert!(gh.cerradas.is_empty());
+}
+
+fn linea_con(c: &Caso, asunto: &str) {
+    c.repo.git(&["checkout", "-qb", "pm/L", &c.main]).unwrap();
+    std::fs::write(c.project.join("b.txt"), asunto).unwrap();
+    c.repo.git(&["add", "b.txt"]).unwrap();
+    c.repo.git(&["commit", "-qm", asunto]).unwrap();
+    c.repo.git(&["checkout", "-q", "main"]).unwrap();
+    std::fs::create_dir_all(c.root.join(".lineas")).unwrap();
+    let ln = json!({"linea": "L", "project": c.project, "branch": "pm/L", "base": c.main});
+    std::fs::write(c.root.join(".lineas/L.json"), ln.to_string()).unwrap();
+}
+
+#[test]
+fn a_line_with_a_direct_commit_is_refused() {
+    let c = caso();
+    linea_con(&c, "arreglo suelto");
+    let e = exigir_solo_codigo(&c.root, "L", &GitCli).unwrap_err();
+    assert!(e.contains("trae un commit directo"), "{e}");
+    assert!(e.contains("«arreglo suelto»"), "{e}");
+    // Was `test_rechazo_de_commit_directo_recomienda_descartar_sin_revertir`.
+    assert!(e.contains("linea descartar"), "{e}");
+    assert!(!e.contains("revierte el commit directo"), "{e}");
+}
+
+#[test]
+fn a_line_that_only_integrates_passes() {
+    let c = caso();
+    linea_con(&c, "Integra T-1 en pm/L");
+    exigir_solo_codigo(&c.root, "L", &GitCli).unwrap();
+}
+
+#[test]
+fn a_missing_line_is_named() {
+    let c = caso();
+    let e = exigir_solo_codigo(&c.root, "Z", &GitCli).unwrap_err();
+    assert!(e.starts_with("la línea Z no existe"), "{e}");
 }
 
 /// Port of `test_registro_exige_partes`: a title that declares a part only

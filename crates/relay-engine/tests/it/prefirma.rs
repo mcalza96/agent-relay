@@ -2,10 +2,10 @@
 //! `prefirma.chequear` and `lock_scan.borrados_por_shas`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use relay_core::testkit::repo::git::correr as git;
 use relay_engine::prefirma::{borrados_por_shas, chequear};
 use relay_git::arbol::GitCli;
 use std::path::Path;
-
 use relay_core::testkit::git::run as git;
 
 fn commit(repo: &Path, archivo: &str, texto: &str) -> String {
@@ -19,9 +19,7 @@ fn commit(repo: &Path, archivo: &str, texto: &str) -> String {
 
 fn repo() -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
-    git(d.path(), &["init", "-q", "-b", "main"]);
-    git(d.path(), &["config", "user.email", "t@t"]);
-    git(d.path(), &["config", "user.name", "t"]);
+    relay_core::testkit::repo::iniciar(d.path()).unwrap();
     d
 }
 

@@ -15,6 +15,9 @@ use relay_avisos::envio::Entorno;
 use serde_json::{json, Value};
 
 use relay_core::ids::PedidoId;
+use relay_core::testkit::repo::git::correr as git;
+use relay_core::testkit::repo::Repo;
+use relay_core::testkit::git::run as git;
 
 /// Project `datos` for `id` at `suffix`, then drop its file: the row stays
 /// without one (the R3 staging helper; R2: staged as history).
@@ -54,8 +57,6 @@ fn inbox() -> (tempfile::TempDir, PathBuf) {
     (tmp, root)
 }
 
-use relay_core::testkit::git::run as git;
-
 struct Mundo;
 
 impl Entorno for Mundo {
@@ -86,41 +87,35 @@ fn registrar_pr_chain_reads_a_base_only_receipt() {
     use relay_engine::registro_pr::{registrar, Registro};
     use relay_git::arbol::GitCli;
 
-    let d = tempfile::tempdir().unwrap();
-    let base = relay_core::fs::canonical(d.path()).unwrap();
+    let mut repo = Repo::nuevo().unwrap();
+    let base = repo.base().to_path_buf();
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");
-    let project = base.join("app");
+    let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
-    std::fs::write(
-        project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = '{}'\nui = false\n", gestion.display()),
+    repo.escribir(
+        ".agent-relay/proyecto.toml",
+        &format!("gestion = '{}'\nui = false\n", gestion.display()),
     )
     .unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    git(&project, &["checkout", "-qb", "dev/T-1"]);
-    std::fs::write(project.join("a.txt"), "dos\n").unwrap();
-    git(&project, &["commit", "-qam", "pr"]);
-    let head = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["checkout", "-q", "main"]);
+    repo.escribir("a.txt", "uno\n").unwrap();
+    repo.cometer("base").unwrap();
+    repo.git(&["checkout", "-qb", "dev/T-1"]).unwrap();
+    repo.escribir("a.txt", "dos\n").unwrap();
+    repo.cometer("pr").unwrap();
+    let head = repo.head().to_string();
+    repo.git(&["checkout", "-q", "main"]).unwrap();
     let (dir, rama) = ubicacion(&project, "T-1");
-    let main = git(&project, &["rev-parse", "main"]);
-    git(
-        &project,
-        &[
-            "remote",
-            "add",
-            "origin",
-            &relay_core::fs::url_git_local(&project),
-        ],
-    );
-    git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
+    let main = repo.git(&["rev-parse", "main"]).unwrap();
+    repo.git(&[
+        "remote",
+        "set-url",
+        "origin",
+        &relay_core::fs::url_git_local(&project),
+    ])
+    .unwrap();
+    repo.git(&["update-ref", "refs/remotes/origin/main", main.as_str()])
+        .unwrap();
     let lanz = json!({"id": "T-1", "project": project, "branch": rama, "base": main,
                       "directory": dir, "gestion": gestion});
     std::fs::write(root.join(".lanzar/log"), format!("{lanz}\n")).unwrap();
@@ -272,12 +267,7 @@ fn prefirma_records_on_a_base_only_receipt() {
 
     let d = tempfile::tempdir().unwrap();
     let p = d.path();
-    git(p, &["init", "-q", "-b", "main"]);
-    git(p, &["config", "user.email", "t@t"]);
-    git(p, &["config", "user.name", "t"]);
-    std::fs::write(p.join("a.txt"), "uno\n").unwrap();
-    git(p, &["add", "."]);
-    git(p, &["commit", "-qm", "base"]);
+    relay_core::testkit::repo::git::init(p, "a.txt", "uno\n").unwrap();
     git(p, &["checkout", "-qb", "pr"]);
     std::fs::write(p.join("a.txt"), "pr\n").unwrap();
     git(p, &["commit", "-qam", "pr"]);
@@ -399,25 +389,22 @@ fn merge_si_cumple_reads_the_head_from_a_base_row() {
     use relay_engine::merge_auto::{merge_si_cumple, Auto, Resultado, Veredicto};
     use relay_git::arbol::GitCli;
 
-    let d = tempfile::tempdir().unwrap();
-    let gestion = d.path().join("gestion");
+    let mut repo = Repo::nuevo().unwrap();
+    let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
-    let project = d.path().join("app");
+    let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
-    std::fs::write(project.join(".agent-relay/proyecto.toml"), "ui = false\n").unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    let main = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
-    std::fs::write(project.join("a.txt"), "dos\n").unwrap();
-    git(&project, &["commit", "-qam", "pr"]);
-    let head = git(&project, &["rev-parse", "HEAD"]);
+    repo.escribir(".agent-relay/proyecto.toml", "ui = false\n")
+        .unwrap();
+    repo.escribir("a.txt", "uno\n").unwrap();
+    repo.cometer("base").unwrap();
+    let main = repo.head().to_string();
+    repo.git(&["update-ref", "refs/remotes/origin/main", main.as_str()])
+        .unwrap();
+    repo.escribir("a.txt", "dos\n").unwrap();
+    repo.cometer("pr").unwrap();
+    let head = repo.head().to_string();
     std::fs::write(
         root.join(".lanzar/log"),
         format!(
@@ -456,30 +443,25 @@ fn mergear_by_pr_queues_from_a_base_row() {
     use relay_engine::merge_cli::{mergear, Mergear};
     use relay_git::arbol::GitCli;
 
-    let d = tempfile::tempdir().unwrap();
-    let base = relay_core::fs::canonical(d.path()).unwrap();
-    let gestion = base.join("gestion");
+    let mut repo = Repo::nuevo().unwrap();
+    let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
-    let project = base.join("app");
+    let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
-    std::fs::write(
-        project.join(".agent-relay/proyecto.toml"),
-        format!("ui = false\ngestion = '{}'\n", gestion.display()),
+    repo.escribir(
+        ".agent-relay/proyecto.toml",
+        &format!("ui = false\ngestion = '{}'\n", gestion.display()),
     )
     .unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    let main = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
-    std::fs::write(project.join("a.txt"), "dos\n").unwrap();
-    git(&project, &["commit", "-qam", "pr"]);
-    let head = git(&project, &["rev-parse", "HEAD"]);
+    repo.escribir("a.txt", "uno\n").unwrap();
+    repo.cometer("base").unwrap();
+    let main = repo.head().to_string();
+    repo.git(&["update-ref", "refs/remotes/origin/main", main.as_str()])
+        .unwrap();
+    repo.escribir("a.txt", "dos\n").unwrap();
+    repo.cometer("pr").unwrap();
+    let head = repo.head().to_string();
     std::fs::write(
         gestion.join(".sesiones/aprobaciones.jsonl"),
         format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
@@ -517,6 +499,56 @@ fn mergear_by_pr_queues_from_a_base_row() {
     })
     .unwrap();
     assert_eq!(out["estado"], json!("merge-encolado"), "{out}");
+}
+
+/// Item 7 (`aviso_pr`): the line notice names every live base-row request.
+#[test]
+fn aviso_pr_names_base_row_requests_of_the_line() {
+    use relay_engine::aviso_pr::{avisar, Aviso};
+    use relay_git::arbol::GitCli;
+
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    let base_sha = relay_core::testkit::repo::git::init(p, "a.txt", "uno\n").unwrap();
+    std::fs::write(p.join("b.txt"), "dos\n").unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-qm", "dos"]);
+    let head = git(p, &["rev-parse", "HEAD"]);
+
+    let inbox_dir = tempfile::tempdir().unwrap();
+    let root = inbox_dir.path();
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    for id in ["L-1--PM-x--1", "L-2--PM-x--1"] {
+        stage_row(
+            root,
+            id,
+            "delivered",
+            ".delivery",
+            json!({"linea": "L", "project": p.to_str().unwrap()}),
+        );
+    }
+    let entry = json!({"id": "L-1--PM-x--1", "linea": "L", "project": p.to_str().unwrap(),
+                       "base": base_sha, "pm": "PM-x"});
+    let data = json!({"pr": 5, "pr_head": head, "pr_repo": "o/r"});
+    let mid = avisar(&Aviso {
+        root,
+        entry: &entry,
+        data: &data,
+        git: &GitCli,
+        entorno: &Mundo,
+    })
+    .unwrap();
+    assert!(mid.is_some());
+    let mut texto = String::new();
+    for e in std::fs::read_dir(root).unwrap().flatten() {
+        if e.path().extension().is_some_and(|x| x == "md") {
+            texto.push_str(&std::fs::read_to_string(e.path()).unwrap());
+        }
+    }
+    assert!(
+        texto.contains("(pedidos L-1--PM-x--1, L-2--PM-x--1)"),
+        "{texto}"
+    );
 }
 
 /// Item 7 (`firma_nativa`): a live return on a base row brakes the merge.
@@ -573,6 +605,13 @@ fn plan_readers_read_base_rows() {
     use relay_engine::proyeccion::{cerrados_oportunidades, entregas_abiertas};
 
     let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("app");
+    std::fs::create_dir_all(&p).unwrap();
+    let main = relay_core::testkit::repo::git::init(&p, "a.txt", "uno\n").unwrap();
+    git(&p, &["checkout", "-qb", "lin-x"]);
+    std::fs::write(p.join("a.txt"), "dos\n").unwrap();
+    git(&p, &["commit", "-qam", "linea"]);
+
     let gestion = d.path().join("gestion");
     let root = gestion.join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();

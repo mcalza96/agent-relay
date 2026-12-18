@@ -98,6 +98,7 @@ fn correr(dir: &Path, args: &[&str]) -> Resultado<String> {
     let salida = crate::entorno::entorno_git()
         .arg("-C")
         .arg(dir)
+        .args(["-c", "commit.gpgsign=false"])
         .args(args)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "fixture")
@@ -368,7 +369,7 @@ impl Drop for Repo {
 /// `git init` en un directorio existente, para el fixture suelto que solo
 /// necesita un árbol git (nunca un remoto): prefiere [`Repo`].
 pub fn iniciar(dir: &Path) -> Resultado<()> {
-    correr(dir, &["init", "-q"]).map(|_| ())
+    correr(dir, &["init", "-q", "-b", "main"]).map(|_| ())
 }
 
 /// Fixture repos de bajo nivel: `git` real en un directorio del llamador.
@@ -377,17 +378,31 @@ pub fn iniciar(dir: &Path) -> Resultado<()> {
 /// cola de merge sobre estos repos. Prefiere [`Repo`], que arma la plantilla
 /// una vez por binario.
 pub mod git {
-    use super::{correr, ErrorFixture};
+    use super::ErrorFixture;
     use std::path::{Path, PathBuf};
+
+    /// Corre `git` en `dir` con el entorno hermético del workspace y devuelve
+    /// su stdout recortado; panickea si el comando falla, como los helpers de
+    /// los tests. Es el comando suelto sancionado (RUST-42): los helpers
+    /// locales se reemplazan por este. Para crear un repo, [`super::Repo`].
+    pub fn correr(dir: &Path, args: &[&str]) -> String {
+        match super::correr(dir, args) {
+            Ok(salida) => salida,
+            Err(e) => panic!("git {args:?}: {e}"),
+        }
+    }
+
+    /// Nombre con que los tests de main importan el comando suelto.
+    pub use self::correr as run;
 
     /// `git init -b main` más un archivo commiteado; devuelve el sha del head.
     pub fn init(repo: &Path, archivo: &str, contenido: &str) -> Result<String, ErrorFixture> {
         std::fs::create_dir_all(repo).map_err(|e| ErrorFixture(e.to_string()))?;
-        correr(repo, &["init", "-q", "-b", "main"])?;
+        super::correr(repo, &["init", "-q", "-b", "main"])?;
         escribir(repo, archivo, contenido)?;
-        correr(repo, &["add", "-A"])?;
-        correr(repo, &["commit", "-qm", "base"])?;
-        correr(repo, &["rev-parse", "HEAD"])
+        super::correr(repo, &["add", "-A"])?;
+        super::correr(repo, &["commit", "-qm", "base"])?;
+        super::correr(repo, &["rev-parse", "HEAD"])
     }
 
     /// Sobrescribe `archivo`, commitea; devuelve el sha nuevo.
@@ -398,30 +413,30 @@ pub mod git {
         mensaje: &str,
     ) -> Result<String, ErrorFixture> {
         escribir(repo, archivo, contenido)?;
-        correr(repo, &["add", "-A"])?;
-        correr(repo, &["commit", "-qm", mensaje])?;
-        correr(repo, &["rev-parse", "HEAD"])
+        super::correr(repo, &["add", "-A"])?;
+        super::correr(repo, &["commit", "-qm", mensaje])?;
+        super::correr(repo, &["rev-parse", "HEAD"])
     }
 
     /// Crea y cambia a `rama` desde HEAD.
     pub fn rama(repo: &Path, rama: &str) -> Result<(), ErrorFixture> {
-        correr(repo, &["checkout", "-qb", rama]).map(|_| ())
+        super::correr(repo, &["checkout", "-qb", rama]).map(|_| ())
     }
 
     /// Cambia a una rama o ref existente.
     pub fn ir(repo: &Path, destino: &str) -> Result<(), ErrorFixture> {
-        correr(repo, &["checkout", "-q", destino]).map(|_| ())
+        super::correr(repo, &["checkout", "-q", destino]).map(|_| ())
     }
 
     /// Hash del árbol de `rev`.
     pub fn arbol(repo: &Path, rev: &str) -> Result<String, ErrorFixture> {
-        correr(repo, &["rev-parse", &format!("{rev}^{{tree}}")])
+        super::correr(repo, &["rev-parse", &format!("{rev}^{{tree}}")])
             .map(|s| s.lines().next().unwrap_or("").to_string())
     }
 
     /// Sha del commit de `rev`.
     pub fn commit(repo: &Path, rev: &str) -> Result<String, ErrorFixture> {
-        correr(repo, &["rev-parse", rev]).map(|s| s.lines().next().unwrap_or("").to_string())
+        super::correr(repo, &["rev-parse", rev]).map(|s| s.lines().next().unwrap_or("").to_string())
     }
 
     /// Remoto bare con `main` empujada, más un clon; devuelve `(bare, clon)`.
@@ -429,16 +444,16 @@ pub mod git {
         let bare = base.join(format!("{nombre}-origin"));
         let clon = base.join(format!("{nombre}-clone"));
         std::fs::create_dir_all(&bare).map_err(|e| ErrorFixture(e.to_string()))?;
-        correr(&bare, &["init", "-q", "--bare", "-b", "main"])?;
+        super::correr(&bare, &["init", "-q", "--bare", "-b", "main"])?;
         let semilla = base.join(format!("{nombre}-semilla"));
         let main = init(&semilla, "f.txt", "base\n")?;
-        correr(
+        super::correr(
             &semilla,
             &["remote", "add", "origin", &crate::fs::url_git_local(&bare)],
         )?;
-        correr(&semilla, &["push", "-q", "origin", "main"])?;
+        super::correr(&semilla, &["push", "-q", "origin", "main"])?;
         let _ = main;
-        correr(
+        super::correr(
             base,
             &[
                 "clone",
