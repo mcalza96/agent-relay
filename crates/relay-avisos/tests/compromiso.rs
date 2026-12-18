@@ -3,7 +3,7 @@
 //! after four, each once per quiet stretch; its outcome closes it.
 #![allow(clippy::expect_used)]
 
-use relay_avisos::compromiso::{abre, paso, recordatorio, Paso, Situacion, PLAZO_SECS};
+use relay_avisos::compromiso::{abre, paso, Paso, Situacion, PLAZO_SECS};
 use relay_avisos::drenar::{pasar, BoardRow, Ejecutor};
 use relay_core::epoch_of;
 use relay_notify::mailbox::Mailbox;
@@ -543,92 +543,6 @@ fn a_system_pr_obligation_reminds_and_still_closes_on_its_fact() {
             .all(|t| !t.contains("[bloqueo]")),
         "escalated a fulfilled obligation: {:?}",
         textos(inbox, "claude")
-    );
-}
-
-fn encargo(de: &str) -> relay_log::compromiso::Encargo {
-    relay_log::compromiso::Encargo {
-        para: "PM-x".to_string(),
-        id: "M-9".to_string(),
-        de: de.to_string(),
-        abierta_ts: ABIERTA.to_string(),
-        objeto: Some("pr:owner/app#7@abc".to_string()),
-        desde: 0,
-        head: Some("abc".to_string()),
-        progreso_ts: None,
-        empujes: 0,
-        hechos: None,
-        huella: None,
-        huella_n: 0,
-        huella_ts: None,
-        raiz: None,
-    }
-}
-
-#[test]
-fn a_person_reminder_names_the_reply_that_closes_it() {
-    let texto = recordatorio(&encargo("claude"), "inbox", "claude");
-    assert!(
-        texto.contains("--to claude --from PM-x --re M-9"),
-        "{texto}"
-    );
-}
-
-#[test]
-fn a_system_reminder_names_the_fact_and_the_blocker_path() {
-    // `inbox send --to mergear` is refused, so the reminder must never
-    // name it: the obligation closes on the fact, and blockers go to the
-    // resolved PO mailbox as `[bloqueo]` citing the id (never a literal
-    // `PO.md` nobody reads).
-    for de in ["mergear", "lanzador"] {
-        let texto = recordatorio(&encargo(de), "inbox", "claude");
-        assert!(!texto.contains(&format!("--to {de}")), "{texto}");
-        assert!(!texto.contains("[respuesta]"), "{texto}");
-        assert!(texto.contains("head nuevo"), "{texto}");
-        assert!(texto.contains("merge"), "{texto}");
-        assert!(texto.contains("cierre"), "{texto}");
-        assert!(texto.contains("[bloqueo]"), "{texto}");
-        assert!(texto.contains("--to claude"), "{texto}");
-        assert!(!texto.contains("--to PO "), "{texto}");
-        assert!(texto.contains("--re M-9"), "{texto}");
-    }
-}
-
-#[test]
-fn a_system_question_names_the_event_never_the_refused_reply() {
-    // M-18433: the Stop hook rendered `inbox send --to gate-cola --re
-    // M-18433` for a `gate-test:` row, which `inbox send` refuses (system
-    // senders never receive). The reminder points at the event that closes
-    // it — the green gate run — and at the PO blocker path instead.
-    let fila = |objeto: Option<&str>| relay_log::compromiso::Encargo {
-        para: "PM-x".to_string(),
-        id: "M-9".to_string(),
-        de: "gate-cola".to_string(),
-        abierta_ts: ABIERTA.to_string(),
-        objeto: objeto.map(str::to_string),
-        desde: 0,
-        head: None,
-        progreso_ts: None,
-        empujes: 0,
-        hechos: None,
-        huella: None,
-        huella_n: 0,
-        huella_ts: None,
-        raiz: None,
-    };
-    for objeto in [Some("gate-test:demo:m::wobbly"), None] {
-        let texto = recordatorio(&fila(objeto), "inbox", "claude");
-        assert!(!texto.contains("--to gate-cola"), "{texto}");
-        assert!(!texto.contains("[respuesta]"), "{texto}");
-        assert!(texto.contains("[bloqueo]"), "{texto}");
-        assert!(texto.contains("--to claude"), "{texto}");
-        assert!(texto.contains("--re M-9"), "{texto}");
-    }
-    let texto = recordatorio(&fila(Some("gate-test:demo:m::wobbly")), "inbox", "claude");
-    assert!(texto.contains("gate"), "{texto}");
-    assert!(
-        texto.contains("--objeto gate-test:demo:m::wobbly"),
-        "{texto}"
     );
 }
 

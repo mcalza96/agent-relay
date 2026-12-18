@@ -17,9 +17,7 @@
 
 use proptest::prelude::*;
 use relay_core::testkit::git as gemelas;
-use relay_gate::cola::{
-    self, invariante_i4, orden_por_defecto, Encolado, Entrada, Nuevo, SIN_VEREDICTO,
-};
+use relay_gate::cola::{self, orden_por_defecto, Encolado, Entrada, Nuevo, SIN_VEREDICTO};
 use relay_gate::drenar::{self, MENSAJE_SUITE_MANUAL};
 use relay_gate::evidencia;
 use relay_git::{fusion, mensaje_fusion, misma_fusion, GitCli};
@@ -55,6 +53,37 @@ fn encolar_fila(pedidos: &mut Vec<Entrada>, sha: &str, tipo: &str) -> Encolado {
 // ---------------------------------------------------------------------------
 // Proptest: I4 holds over any enqueue/finish/relocate sequence
 // ---------------------------------------------------------------------------
+
+// I4 oracle, test side: every merge entry has a run in course, a turn in
+// line or a wait with reason; terminal merges carry detail or motive.
+fn tiene_motivo(p: &Entrada) -> bool {
+    p.resto.get("motivo").is_some_and(|v| match v {
+        Value::String(s) => !s.is_empty(),
+        Value::Null => false,
+        _ => true,
+    })
+}
+
+fn invariante_i4(pedidos: &[Entrada]) -> bool {
+    pedidos.iter().all(|p| {
+        if p.tipo != "merge" {
+            return true;
+        }
+        match p.estado.as_str() {
+            "corriendo" | "encolado" => true,
+            "espera" => {
+                p.espera_main_sha.as_deref().is_some_and(|s| !s.is_empty()) || tiene_motivo(p)
+            }
+            _ => {
+                p.resto
+                    .get("detalle")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty())
+                    || tiene_motivo(p)
+            }
+        }
+    })
+}
 
 #[derive(Debug, Clone)]
 enum Op {

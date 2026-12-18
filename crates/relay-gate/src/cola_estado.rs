@@ -311,27 +311,3 @@ pub fn anotar_veredicto(
     });
     Some(i)
 }
-
-/// I4: every merge entry has a run in course, a turn in line or a wait
-/// with reason; terminal merges always carry detail or motive.
-#[must_use]
-pub fn invariante_i4(pedidos: &[Entrada]) -> bool {
-    pedidos.iter().all(|p| {
-        if p.tipo != "merge" {
-            return true;
-        }
-        match p.estado.as_str() {
-            "corriendo" | "encolado" => true,
-            "espera" => {
-                p.espera_main_sha.as_deref().is_some_and(|s| !s.is_empty()) || tiene_motivo(p)
-            }
-            _ => {
-                p.resto
-                    .get("detalle")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| !s.is_empty())
-                    || tiene_motivo(p)
-            }
-        }
-    })
-}

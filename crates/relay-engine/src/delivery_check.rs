@@ -74,35 +74,6 @@ pub fn report_of(gestion: &Path, ticket: &str) -> Option<PathBuf> {
     )
 }
 
-/// The body of `## <title>` on one line; `None` without the section.
-pub fn section(text: &str, title: &str) -> Option<String> {
-    let mut lines = text.lines();
-    loop {
-        let line = lines.next()?;
-        let Some(rest) = line.strip_prefix("##") else {
-            continue;
-        };
-        if rest
-            .trim_start()
-            .strip_prefix(title)
-            .is_some_and(|c| c.trim().is_empty())
-        {
-            break;
-        }
-    }
-    let body: Vec<&str> = lines
-        .take_while(|l| {
-            !(l.starts_with("##") && l[2..].chars().next().is_none_or(char::is_whitespace))
-        })
-        .collect();
-    Some(
-        body.join(" ")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
-}
-
 /// Starter report written when `entregar` finds no report
 /// (ENTREGA-REPORTE-DE-UNA): every required section, the delivered short
 /// SHA already cited, placeholders elsewhere. The caller writes it with
@@ -182,28 +153,6 @@ pub fn report_cites(git: &dyn Git, d: &Delivery) -> Result<(), String> {
     } else {
         Err(problems.join("\n"))
     }
-}
-
-/// Paths a decisions text names: backtick spans, or tokens with an inner `/`.
-pub fn named(text: &str) -> Vec<String> {
-    let c: Vec<char> = text.chars().collect();
-    let cut = |ch: char| ch.is_whitespace() || ",;:".contains(ch);
-    let (mut i, mut out) = (0, Vec::new());
-    while i < c.len() {
-        if c[i] == '`' {
-            if let Some(j) = c[i + 1..].iter().position(|&x| x == '`').filter(|&j| j > 0) {
-                out.push(c[i + 1..i + 1 + j].iter().collect());
-                i += j + 2;
-                continue;
-            }
-        }
-        let end = (i..c.len()).find(|&k| cut(c[k])).unwrap_or(c.len());
-        if end > i && (i + 1..end.saturating_sub(1)).any(|k| c[k] == '/') {
-            out.push(c[i..end].iter().collect());
-        }
-        i = end.max(i + 1);
-    }
-    out
 }
 
 /// Report section carrying one evidence row per ticket point.

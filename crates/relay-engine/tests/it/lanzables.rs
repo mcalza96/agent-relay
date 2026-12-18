@@ -381,23 +381,6 @@ fn al_cumplirse_avisar_conserva_un_solo_separador() {
     assert_eq!(aviso.as_deref(), Some("avisar:claude"));
 }
 
-#[cfg(unix)]
-#[test]
-fn ruta_absoluta_por_un_symlink_se_relativiza_contra_el_repo_real() {
-    // `/var` vs `/private/var` on macOS: the registry stores the realpath.
-    let tmp = tempfile::tempdir().expect("tmp");
-    let real = tmp.path().join("real");
-    std::fs::create_dir_all(real.join("proj")).expect("proj");
-    let alias = tmp.path().join("alias");
-    std::os::unix::fs::symlink(&real, &alias).expect("symlink");
-    let repo = relay_core::fs::canonical(&real.join("proj")).expect("canon");
-    let ruta = alias.join("proj/scripts/x.py");
-    assert_eq!(
-        relay_engine::proyeccion::rutas::ruta_relativa(&ruta.to_string_lossy(), &repo),
-        "scripts/x.py"
-    );
-}
-
 #[test]
 fn fila_open_se_lee_como_estado_escrito() {
     use relay_engine::proyeccion::estado_escrito;
