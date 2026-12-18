@@ -213,6 +213,99 @@ avisos: 0 entregados, 0 escalados, 0 omitidos
 ");
 }
 
+/// A mailbox whose destination moves between passes (the registry changed):
+/// the same event key now resolves to another recipient.
+struct Buzon<'a>(&'a RefCell<String>);
+
+impl Ejecutor for Buzon<'_> {
+    fn buzon_de_rol(&self, rol: &str) -> Option<String> {
+        (rol == "po").then(|| self.0.borrow().clone())
+    }
+    fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn libre_gb(&self, _: &std::path::Path) -> f64 {
+        f64::INFINITY
+    }
+    fn despertar(&self, _: &str) {}
+}
+
+fn pendientes(base: &Connection) -> Vec<(String, String)> {
+    let mut stmt = base
+        .prepare("SELECT clave, destinatario FROM outbox WHERE entregado_ts IS NULL")
+        .expect("query");
+    stmt.query_map([], |f| Ok((f.get(0)?, f.get(1)?)))
+        .expect("rows")
+        .flatten()
+        .collect()
+}
+
+/// AVISOS-BUZON-ENTREGADO: a notice to a mailbox is stamped delivered when it
+/// is sent, so moving that role's mailbox does not resend the history to the
+/// new one.
+#[test]
+fn mover_el_buzon_de_un_rol_no_reenvia_lo_entregado() {
+    let mut mundo = Mundo::nuevo();
+    for evento in [
+        evento_lanzado(0),
+        evento_arrancado(),
+        evento_entregado(),
+        evento_revision(),
+        evento_pr(&"d".repeat(40)),
+    ] {
+        mundo.registra(&evento);
+    }
+    let po = RefCell::new("PO".to_string());
+    let motor = Buzon(&po);
+    let pasa = |motor: &dyn Ejecutor| {
+        pasar(&mundo.base, &mundo.raiz, T0, motor, &|_: &str| false).expect("pass")
+    };
+    pasa(&motor);
+    assert_eq!(leidas(&mundo.raiz, "PO"), 1, "the po notice lands in PO");
+    *po.borrow_mut() = "PO-nuevo".to_string();
+    pasa(&motor);
+    assert_eq!(
+        leidas(&mundo.raiz, "PO-nuevo"),
+        0,
+        "a delivered notice is not resent to the new mailbox; pending: {:?}",
+        pendientes(&mundo.base)
+    );
+    assert_eq!(
+        pendientes(&mundo.base),
+        Vec::new(),
+        "nothing is left pending"
+    );
+}
+
+/// AVISOS-BUZON-ENTREGADO: a notice that failed to send stays unmarked, so
+/// the next pass retries it.
+#[test]
+fn un_aviso_que_falla_sigue_pendiente_y_se_reintenta() {
+    let mut mundo = Mundo::nuevo();
+    for evento in [
+        evento_lanzado(0),
+        evento_arrancado(),
+        evento_entregado(),
+        evento_revision(),
+        evento_pr(&"d".repeat(40)),
+    ] {
+        mundo.registra(&evento);
+    }
+    let po = RefCell::new("PO/invalido".to_string());
+    let motor = Buzon(&po);
+    pasar(&mundo.base, &mundo.raiz, T0, &motor, &|_: &str| false)
+        .expect_err("an invalid mailbox fails the pass");
+    assert_eq!(
+        pendientes(&mundo.base),
+        vec![("P-9:EnRevision->PrAbierta:po".to_string(), "po".to_string())],
+        "the failed notice stays pending"
+    );
+    *po.borrow_mut() = "PO".to_string();
+    pasar(&mundo.base, &mundo.raiz, T0 + 1, &motor, &|_: &str| false).expect("retry");
+    assert_eq!(leidas(&mundo.raiz, "PO"), 1, "the retry lands");
+    assert_eq!(pendientes(&mundo.base), Vec::new(), "now delivered");
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
     /// Any event sequence: each (order, event, recipient) yields exactly one
