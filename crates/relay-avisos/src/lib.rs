@@ -1,7 +1,7 @@
 //! Routing, authorization and identity as typed capacity (RUST-31).
 //!
 //! No sender picks a mailbox: it declares a class and [`ruteo`] decides.
-//! Authorization receives a [`Capacidad`] and an action and answers
+//! Authorization receives a capacity and an action and answers
 //! [`Permitido`] or [`Denegado`] with a recipe that tells how to fix it.
 //! Identity is rebuilt from the session registry in one place
 //! ([`identidad::desde_sesion`]), never inherited from the environment.

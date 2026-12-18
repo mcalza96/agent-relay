@@ -93,7 +93,6 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-engine/src/prefirma.rs",
             "relay-engine/src/reconciliar.rs",
             "relay-engine/src/registro_preview.rs",
-            "relay-engine/src/reparo_registro.rs",
             "relay-engine/src/revisar_aplicar.rs",
             "relay-engine/src/vida.rs",
             "relay-gate/src/cola_reintento.rs",
