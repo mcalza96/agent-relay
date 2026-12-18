@@ -26,13 +26,11 @@ pub const ACCIONES: &[&str] = &[
     "autoriza:tope",
 ];
 
-/// Buzones históricos cuando nadie los declara (nunca literales sueltos).
+/// Buzón histórico del PO cuando nadie lo declara (nunca literales sueltos).
 ///
-/// PO-BUZON-UNICO: privados a este crate. El único lector es el resolver de
-/// `crate::rutas` (`buzon_de_rol_en`/`po_de`); cada crate pregunta por rol y
-/// nunca nombra el histórico.
+/// PO-BUZON-UNICO: privado a este crate. El único lector es el resolver
+/// (`buzon_de_rol`); cada crate pregunta por rol y nunca nombra el histórico.
 const PO_POR_DEFECTO: &str = "PO";
-const BUZON_TECNICO_HISTORICO: &str = "claude";
 
 /// ¿Es `nombre` el nombre canónico del rol dueño (`PO`)? El alias
 /// `relay inbox send --to PO` lo resuelve al buzón declarado, aunque el rol
@@ -143,7 +141,11 @@ pub fn vigentes(
     roles
 }
 
-/// Buzón declarado para `rol`: `po` y `tecnica` traen histórico sin config.
+/// Buzón declarado para `rol`: `po` y `tecnica` responden siempre.
+///
+/// `po` sin declaración lee [`PO_POR_DEFECTO`]; `tecnica` sin declaración lee
+/// el buzón del PO (decisión del dueño 2026-12-18): para volver a `claude`
+/// la gestión declara `buzon = "claude"` en `[roles.tecnica]`.
 #[must_use]
 pub fn buzon_de_rol<'a>(roles: &'a HashMap<String, RolEntrada>, rol: &str) -> Option<&'a str> {
     match rol {
@@ -153,12 +155,10 @@ pub fn buzon_de_rol<'a>(roles: &'a HashMap<String, RolEntrada>, rol: &str) -> Op
                 .and_then(|e| e.buzon.as_deref())
                 .unwrap_or(PO_POR_DEFECTO),
         ),
-        "tecnica" => Some(
-            roles
-                .get("tecnica")
-                .and_then(|e| e.buzon.as_deref())
-                .unwrap_or(BUZON_TECNICO_HISTORICO),
-        ),
+        "tecnica" => roles
+            .get("tecnica")
+            .and_then(|e| e.buzon.as_deref())
+            .or_else(|| buzon_de_rol(roles, "po")),
         otro => roles.get(otro).and_then(|e| e.buzon.as_deref()),
     }
 }

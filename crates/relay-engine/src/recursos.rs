@@ -1256,7 +1256,12 @@ fn retired_worktree(out: &Value) -> bool {
 /// Owning PM and ticket of a prune candidate: the receipt first (the
 /// reconciliar failure notice reads the same fields), then the launch
 /// entry, then the id itself.
-fn owner_of(entry: Option<&Value>, receipt: Option<&Value>, id: &str) -> (String, String) {
+fn owner_of(
+    entry: Option<&Value>,
+    receipt: Option<&Value>,
+    id: &str,
+    po: &str,
+) -> (String, String) {
     let campo = |clave: &str| {
         receipt
             .and_then(|r| r.get(clave))
@@ -1264,7 +1269,7 @@ fn owner_of(entry: Option<&Value>, receipt: Option<&Value>, id: &str) -> (String
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
     };
-    let pm = campo("pm").unwrap_or("PO").to_string();
+    let pm = campo("pm").unwrap_or(po).to_string();
     let ticket = campo("ticket").unwrap_or(id).to_string();
     (pm, ticket)
 }
@@ -1337,6 +1342,7 @@ pub fn reconcile_terminal_con_tope(
     let Ok(recibos) = relay_log::receipts_at_strict(root) else {
         return PruneOutcome::default();
     };
+    let po = relay_config::po_de_en(root);
     let mut salida = PruneOutcome::default();
     let mut memoria = KeptMemory::cargar(root);
     let mut revision = PodaRevision::cargar(root);
@@ -1370,7 +1376,7 @@ pub fn reconcile_terminal_con_tope(
                     &id,
                     Path::new(dir),
                     &out,
-                    owner_of(entry.as_ref(), Some(&receipt), &id),
+                    owner_of(entry.as_ref(), Some(&receipt), &id, &po),
                 );
             }
             continue;
@@ -1390,7 +1396,7 @@ pub fn reconcile_terminal_con_tope(
                 &id,
                 Path::new(dir),
                 &out,
-                owner_of(entry.as_ref(), Some(&receipt), &id),
+                owner_of(entry.as_ref(), Some(&receipt), &id, &po),
             );
         }
     }
@@ -1558,6 +1564,7 @@ pub fn sweep_orphans_con_tope(
     tope: usize,
 ) -> PruneOutcome {
     let raiz = relay_core::fs::worktrees_root(project);
+    let po = relay_config::po_de_en(root);
     let Ok(rd) = std::fs::read_dir(&raiz) else {
         return PruneOutcome::default();
     };
@@ -1636,7 +1643,7 @@ pub fn sweep_orphans_con_tope(
                     &id,
                     &dir,
                     &out,
-                    owner_of(None, Some(marker), &id),
+                    owner_of(None, Some(marker), &id, &po),
                 );
             }
             continue;
@@ -1663,7 +1670,7 @@ pub fn sweep_orphans_con_tope(
                     &id,
                     &dir,
                     &out,
-                    owner_of(entry.as_ref(), Some(receipt), &id),
+                    owner_of(entry.as_ref(), Some(receipt), &id, &po),
                 );
             }
             continue;
@@ -1713,7 +1720,7 @@ pub fn sweep_orphans_con_tope(
                 &id,
                 &dir,
                 &out,
-                owner_of(None, Some(receipt), &id),
+                owner_of(None, Some(receipt), &id, &po),
             );
         }
     }

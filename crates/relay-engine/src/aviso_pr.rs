@@ -292,7 +292,11 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     }
     if !borrados.is_empty() {
         let texto = encargo_candados(entry, data, &borrados);
-        let pm = Some(campo(entry, "pm")).filter(|p| !p.is_empty());
+        // The candados-ok authorization belongs to the role that holds it,
+        // resolved from the management like every other role mailbox: the
+        // request must reach the signer, not the PM that owns the pedido.
+        let pm = relay_config::po_con_accion(a.root, "autoriza:candados-ok");
+        let pm = Some(pm.as_str()).filter(|p| !p.is_empty());
         let envio = Envio {
             clase: "tecnico",
             remitente: "registrar-pr",
