@@ -78,6 +78,9 @@ pub fn crear(p: &Propio<'_>) -> Result<String, String> {
             p.buzon
         ));
     }
+    // The application must be the one that owns this inbox: a project taken
+    // from the wrong checkout (the tool's, say) would read another repo's PR.
+    crate::lanzamiento::vinculo(p.root, p.project, p.git)?;
     let repo = p.project.to_string_lossy().into_owned();
     let nombre = p.forja.nombre_forja(&repo)?;
     let crudo = p
