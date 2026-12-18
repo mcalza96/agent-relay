@@ -48,26 +48,14 @@ fn a_resolution_that_only_combines_both_sides_keeps_the_signature() {
 fn a_resolution_with_a_new_line_asks_for_the_signature_again() {
     let (t, signed, main) = conflicted();
     let head = resolve(t.app(), &main, "a\nM\nP\nnew\n");
-    assert!(!misma_fusion(
-        &GitCli,
-        t.app(),
-        &signed,
-        &head,
-        Some(&main)
-    ));
+    assert!(!misma_fusion(&GitCli, t.app(), &signed, &head, Some(&main)));
 }
 
 #[test]
 fn a_new_commit_on_top_of_the_signed_head_is_not_an_update() {
     let (t, signed, main) = conflicted();
     let head = commit(t.app(), "f.txt", "a\nP\n\n", "touch");
-    assert!(!misma_fusion(
-        &GitCli,
-        t.app(),
-        &signed,
-        &head,
-        Some(&main)
-    ));
+    assert!(!misma_fusion(&GitCli, t.app(), &signed, &head, Some(&main)));
 }
 
 #[test]

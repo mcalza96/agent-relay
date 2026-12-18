@@ -87,7 +87,6 @@ fn retry_sin_pr_continua_el_intento_previo() {
     .is_none());
 }
 
-
 // Goal 3: `retocar` runs `[retoque] comandos`, commits with the trailer and
 // delivers the new head again; without the section it refuses naming it.
 #[test]
