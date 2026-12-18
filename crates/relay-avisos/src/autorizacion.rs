@@ -28,12 +28,6 @@ impl Tipo {
             Self::Tope => "tope",
         }
     }
-
-    /// Every type, for table tests.
-    #[must_use]
-    pub fn todos() -> [Tipo; 3] {
-        [Self::SinRojo, Self::CandadosOk, Self::Tope]
-    }
 }
 
 impl FromStr for Tipo {
@@ -90,79 +84,6 @@ pub enum Decision {
     Permitido { destino: String },
     /// Refused, with the recipe.
     Denegado(Denegado),
-}
-
-/// Fixed mark of a request: type, ticket, head, PM and motive.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Marca {
-    /// Request type.
-    pub tipo: Tipo,
-    /// Ticket that asks.
-    pub ticket: String,
-    /// Head the request talks about.
-    pub head: String,
-    /// Asking PM.
-    pub pm: String,
-    /// Free motive.
-    pub motivo: String,
-}
-
-/// Parses the fixed mark of a request, or `None` when absent.
-#[must_use]
-pub fn parse_marca(texto: &str) -> Option<Marca> {
-    let lower = texto.to_lowercase();
-    let inicio = lower.find("autorizacion tipo=")?;
-    let resto = &texto[inicio + "autorizacion tipo=".len()..];
-    let mut tipo = None;
-    let mut ticket = None;
-    let mut head = None;
-    let mut pm = None;
-    let mut motivo = None;
-    let mut actual = resto;
-    for clave in ["tipo=", "ticket=", "head=", "PM=", "motivo="] {
-        // The first key was already consumed by the initial search.
-        let valor = if clave == "tipo=" {
-            actual
-        } else {
-            let pos = find_clave(actual, clave)?;
-            &actual[pos + clave.len()..]
-        };
-        let fin = if clave == "motivo=" {
-            valor.len()
-        } else {
-            let siguiente = ["tipo=", "ticket=", "head=", "PM=", "motivo="]
-                .iter()
-                .filter(|c| **c != clave)
-                .filter_map(|c| find_clave(valor, c))
-                .min();
-            siguiente.unwrap_or(valor.len())
-        };
-        let recorte = valor[..fin].trim().to_string();
-        match clave {
-            "tipo=" => tipo = Some(recorte),
-            "ticket=" => ticket = Some(recorte),
-            "head=" => head = Some(recorte),
-            "PM=" => pm = Some(recorte),
-            _ => motivo = Some(recorte),
-        }
-        if clave != "motivo=" {
-            actual = &valor[fin..];
-        }
-    }
-    Some(Marca {
-        tipo: tipo?.parse().ok()?,
-        ticket: ticket?,
-        head: head?,
-        pm: pm?,
-        motivo: motivo?,
-    })
-}
-
-fn find_clave(hay: &str, clave: &str) -> Option<usize> {
-    if clave == "PM=" {
-        return hay.find("PM=");
-    }
-    hay.to_lowercase().find(&clave.to_lowercase())
 }
 
 /// Full paths, one per line: validation runs before collapsing the text.
@@ -237,84 +158,6 @@ pub fn destino<'a>(
         return None;
     }
     buzones_con_autoriza.first().map(String::as_str)
-}
-
-/// State of a cited `M-NNN`: ok | otro-tipo | otro-ticket | sin-respuesta | sin-cita.
-///
-/// Rows are `(mailbox, id, sender, text)` read without the mailbox package;
-/// `autorizados` holds the mailboxes with `autoriza:<tipo>`. A repeated
-/// `M-NNN` across mailboxes counts by mailbox + id, not by bare id.
-///
-/// M-2924: an answer may cite the BLOQUEO-AL-DECISOR copy instead of the
-/// original (and vice versa): the copy declares its origin
-/// (`(orig <mailbox> <M-NNN>)`) and citing any group member answers the
-/// request. The copy itself never counts as an answer.
-#[must_use]
-pub fn cita(
-    filas: &[(String, String, String, String)],
-    tipo: Tipo,
-    ticket: Option<&str>,
-    motivo: &str,
-    autorizados: &[String],
-) -> (String, String) {
-    let mut solicitadas = std::collections::HashMap::new();
-    for (buzon, mid, _remitente, texto) in filas {
-        if let Some(marca) = parse_marca(texto) {
-            solicitadas.insert(mid.clone(), (buzon.clone(), marca.tipo, marca.ticket));
-        }
-    }
-    for mid in citas(motivo) {
-        let Some((buzon, tipo_citado, ticket_citado)) = solicitadas.get(&mid) else {
-            continue;
-        };
-        if *tipo_citado != tipo {
-            return ("otro-tipo".to_string(), mid);
-        }
-        if let Some(ticket) = ticket {
-            if ticket_citado != ticket {
-                return ("otro-ticket".to_string(), mid);
-            }
-        }
-        let pares: Vec<(&str, &str, &str)> = filas
-            .iter()
-            .map(|(b, i, _, t)| (b.as_str(), i.as_str(), t.as_str()))
-            .collect();
-        let respondida = grupo_copia(&pares, buzon, &mid).iter().any(|(pb, pm)| {
-            filas.iter().any(|(b, i, remitente, texto2)| {
-                // The request is still excluded by mailbox + id, not by bare
-                // id; the copy is an echo of the original, never an answer.
-                !(b == pb && i == pm)
-                    && !es_copia(texto2)
-                    && autorizados.iter().any(|a| a == remitente)
-                    && citas(texto2).contains(pm)
-            })
-        });
-        return (
-            if respondida {
-                "ok".to_string()
-            } else {
-                "sin-respuesta".to_string()
-            },
-            mid,
-        );
-    }
-    ("sin-cita".to_string(), String::new())
-}
-
-fn citas(texto: &str) -> Vec<String> {
-    let mut fuera = Vec::new();
-    let mut resto = texto;
-    while let Some(desde) = resto.find("M-") {
-        let digitos: String = resto[desde + 2..]
-            .chars()
-            .take_while(char::is_ascii_digit)
-            .collect();
-        if !digitos.is_empty() {
-            fuera.push(format!("M-{digitos}"));
-        }
-        resto = &resto[desde + 2 + digitos.len().max(1)..];
-    }
-    fuera
 }
 
 /// Mark of a BLOQUEO-AL-DECISOR copy, set apart so the copy rule never
@@ -395,20 +238,11 @@ mod pruebas {
 
     #[test]
     fn all_types_come_from_actions() {
-        let nombres: Vec<&str> = Tipo::todos().iter().map(Tipo::nombre).collect();
+        let nombres: Vec<&str> = [Tipo::SinRojo, Tipo::CandadosOk, Tipo::Tope]
+            .iter()
+            .map(Tipo::nombre)
+            .collect();
         assert_eq!(nombres, vec!["sin-rojo", "candados-ok", "tope"]);
-    }
-
-    #[test]
-    fn marca_fija() {
-        let marca = parse_marca(
-            "[encargo] autorizacion tipo=tope ticket=AX-12 head=abc PM=PM-x motivo=subir nada",
-        )
-        .expect("fixed mark parses");
-        assert_eq!(marca.tipo, Tipo::Tope);
-        assert_eq!(marca.ticket, "AX-12");
-        assert_eq!(marca.pm, "PM-x");
-        assert_eq!(parse_marca("sin marca"), None);
     }
 
     #[test]

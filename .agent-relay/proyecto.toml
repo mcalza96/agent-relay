@@ -368,3 +368,11 @@ seleccion = "cargo nextest run --profile ci -p <crate>"
 # llama por su gancho previo. El valor vive aquí, no en el código.
 [lectura]
 max_sin_rango = 300
+
+# ENTREGA-USO-MAPAS: `entregar` cuenta las consultas de mapas de la sesión del
+# dev (MCP, anidadas en `execute` o la CLI en un comando de shell) contra los
+# archivos del commit. Sin esta sección no comprueba nada; un registro de
+# harness ilegible deja la nota `mapas: sin registro` en el recibo.
+[entrega.mapas]
+orientar = ["mcview --orient", "mcview_orient"]
+existe = ["mcview --exists", "mcview_exists"]

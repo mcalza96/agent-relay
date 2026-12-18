@@ -16,8 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const CLAVES: [&str; 3] = ["entrada", "cache", "salida"];
 
-/// Intervalo entre muestras de una sesión (paridad con el Python borrado y
-/// con `wakeup_config::TOKENS_MUESTREO_CADA_S`: la paridad la fija su test).
+/// Intervalo entre muestras de una sesión (paridad con el Python borrado).
 pub const MUESTRA_CADA_S: f64 = 600.0;
 
 /// `tokens-dif`: diferencia y hueco para una sesión.

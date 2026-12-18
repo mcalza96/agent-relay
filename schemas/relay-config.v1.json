@@ -102,6 +102,24 @@
       ],
       "type": "object"
     },
+    "EntregaCfg": {
+      "additionalProperties": false,
+      "description": "`[entrega]`: project-declared checks of a delivery (`entregar`).\nAbsent table changes nothing.",
+      "properties": {
+        "mapas": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MapasCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[entrega.mapas]` (ENTREGA-USO-MAPAS): which tool-call patterns\nprove a map query in the dev session."
+        }
+      },
+      "type": "object"
+    },
     "FaseEntrega": {
       "anyOf": [
         {
@@ -337,6 +355,34 @@
       },
       "type": "object"
     },
+    "MapasCfg": {
+      "additionalProperties": false,
+      "description": "`[entrega.mapas]` (ENTREGA-USO-MAPAS): `entregar` counts the dev\nsession's own tool calls (MCP, nested inside `execute`, or the CLI in a\nshell command) against these patterns over the files the commit changes.\nThe core names no map tool: the patterns live here. Without the section\nnothing is checked; an unreadable harness record only notes\n`mapas: sin registro` in the receipt.",
+      "properties": {
+        "codigo": {
+          "description": "Extensions of the files that count as new code (`rs`, `.rs`, ...);\nempty counts every file the commit adds.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "existe": {
+          "description": "Patterns that prove an existence query: one call per new code file\nof the commit.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "orientar": {
+          "description": "Patterns that prove an orientation query: case-insensitive\nsubstrings of a call (its tool name plus its input). At least one\ncall over a file the commit changes is required.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "PrepararCfg": {
       "additionalProperties": false,
       "description": "One `[mapa] preparar` entry (MAPA-PREPARAR): `listo` is a path\nrelative to the project whose existence means the tool is\ninitialized; `comando` (program plus argv, never a shell string)\nruns in the project only while `listo` is missing. The core names\nno tool: both strings come from config.",
@@ -412,6 +458,17 @@
           },
           "description": "`[entorno_dev]`: project-declared environment for the dev child and\nthe gate children (TARGET-COMPARTIDO): free-form `CLAVE = \"valor\"`,\npassed through as is; the core names no language. A leading `~` in a\nvalue expands to the home directory, like `[resources.cache] dir`.\nA non-string value fails the read closed (malformed table).",
           "type": "object"
+        },
+        "entrega": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EntregaCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[entrega]`: checks `entregar` runs before recording a delivery;\nabsent changes nothing."
         },
         "estado": {
           "description": "`[estado]`: dependencies, caches and keys of the gate tree."
@@ -816,7 +873,7 @@
           "description": "Heavy commands that take a machine slot (`[resources.heavy]`,\nRESOURCES-SLOTS); absent changes nothing."
         },
         "seed_build_dirs": {
-          "description": "Seed new dev worktrees from a compiled main tree (TARGET-CLONADO):\n`false` opts the project out. Absent seeds whenever a compiled seed\nand copy-on-write exist, failing open otherwise.",
+          "description": "Seed new dev worktrees from a compiled main tree (TARGET-CLONADO):\n`false` opts the project out. Absent seeds whenever a compiled seed\nand a copy primitive exist, failing open otherwise.",
           "type": [
             "boolean",
             "null"

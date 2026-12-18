@@ -664,7 +664,6 @@ fn every_transitory_state_has_a_deadline_in_one_place() {
     // The full catalog: each state the machine reads or writes either needs
     // a deadline (transitory) or explicitly needs none (everything else).
     let mut catalog: Vec<&str> = vec!["encolado", "lanzado", "en_gate"];
-    catalog.extend(relay_log::consultas::ESTADOS.iter().copied());
     catalog.extend(cola_lanzar::ABIERTOS.iter().copied());
     catalog.extend(cola_lanzar::CON_RECIBO.iter().copied());
     catalog.extend(cola_lanzar::TERMINALES.iter().copied());

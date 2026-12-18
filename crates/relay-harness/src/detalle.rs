@@ -31,6 +31,10 @@ pub struct Totales {
     pub razonamiento: Option<i64>,
 }
 
+/// Longest tool input kept per call, in chars: enough for a nested
+/// `execute` script to name its map queries, never the whole payload.
+const TOPE_ENTRADA: usize = 8_192;
+
 /// The least to classify a tool call without re-reading (`_detalle_tool`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DetalleTool {
@@ -40,6 +44,11 @@ pub struct DetalleTool {
     pub sin_rango: bool,
     /// `bash`/`shell` command, cut to 200 chars (`""` when absent).
     pub comando: Option<String>,
+    /// Tool input as compact JSON, cut to [`TOPE_ENTRADA`] chars (`None`
+    /// when the part carries no object input): what a call actually asked
+    /// for, `execute` code included, so a delivery check can match
+    /// configured patterns without a second store reader.
+    pub entrada: Option<String>,
 }
 
 /// One canonical tool event, new part or old mirror (`_herramienta_parte`).
@@ -123,10 +132,23 @@ fn bytes_estado(state: &Value) -> u64 {
 }
 
 /// The least to classify without re-reading (`read` file/range, `bash` cmd).
-fn detalle_tool(tool: &str, entrada: Option<&Value>) -> DetalleTool {
-    let Some(m) = entrada.and_then(Value::as_object) else {
+/// `entrada` keeps the input plus the nested calls opencode records under
+/// `metadata.toolCalls` (an `execute` script's MCP calls), bounded.
+fn detalle_tool(tool: &str, estado: Option<&Value>) -> DetalleTool {
+    let Some(estado) = estado.and_then(Value::as_object) else {
         return DetalleTool::default();
     };
+    let Some(m) = estado.get("input").and_then(Value::as_object) else {
+        return DetalleTool::default();
+    };
+    let mut crudo = Value::Object(m.clone());
+    if let Some(anidadas) = estado.get("metadata").and_then(|x| x.get("toolCalls")) {
+        crudo = serde_json::json!({"input": crudo, "toolCalls": anidadas});
+    }
+    let entrada: Option<String> = serde_json::to_string(&crudo)
+        .ok()
+        .map(|t| t.chars().take(TOPE_ENTRADA).collect::<String>())
+        .filter(|t| !t.is_empty());
     if tool == "read" {
         let sin_rango = m.len() == 1 && (m.contains_key("filePath") || m.contains_key("path"));
         let archivo = m
@@ -138,16 +160,21 @@ fn detalle_tool(tool: &str, entrada: Option<&Value>) -> DetalleTool {
             archivo,
             sin_rango,
             comando: None,
+            entrada,
         };
     }
     if tool == "bash" || tool == "shell" {
         let cmd = m.get("command").and_then(Value::as_str).unwrap_or_default();
         return DetalleTool {
             comando: Some(cmd.chars().take(200).collect()),
+            entrada,
             ..DetalleTool::default()
         };
     }
-    DetalleTool::default()
+    DetalleTool {
+        entrada,
+        ..DetalleTool::default()
+    }
 }
 
 /// One canonical tool event from a new part or an old-mirror content item.
@@ -162,7 +189,7 @@ fn herramienta_parte(parte: &Value) -> Herramienta {
     Herramienta {
         herramienta: nombre.to_string(),
         bytes: bytes_estado(state.unwrap_or(&nulo)),
-        detalle: detalle_tool(nombre, state.and_then(|s| s.get("input"))),
+        detalle: detalle_tool(nombre, state),
     }
 }
 
@@ -224,25 +251,41 @@ fn mensajes(db: &Connection, tabla: &str, sid: &str) -> Vec<MensajeCrudo> {
         .unwrap_or_default()
 }
 
-/// `tool` parts by message id (the new tables only).
+/// `tool` parts by message id, from the family that holds the session:
+/// `part` (older new tables) or `session_part` (current opencode writes it).
 fn partes_por_mensaje(db: &Connection, sid: &str) -> HashMap<String, Vec<Value>> {
-    let mut por: HashMap<String, Vec<Value>> = HashMap::new();
-    let Ok(mut st) = db.prepare("select message_id, data from part where session_id = ?1") else {
-        return por;
-    };
+    for sql in [
+        "select message_id, data from part where session_id = ?1",
+        "select message_id, data from session_part where session_id = ?1 order by ordinal",
+    ] {
+        let Some(por) = leer_partes(db, sql, sid) else {
+            continue;
+        };
+        if !por.is_empty() {
+            return por;
+        }
+    }
+    HashMap::new()
+}
+
+/// One part family read: tool parts grouped by message id (`None` when the
+/// table does not exist in this store).
+fn leer_partes(db: &Connection, sql: &str, sid: &str) -> Option<HashMap<String, Vec<Value>>> {
+    let mut st = db.prepare(sql).ok()?;
     let filas: Vec<(String, String)> = st
         .query_map([sid], |f| Ok((f.get(0)?, f.get(1)?)))
         .map(|rs| rs.filter_map(Result::ok).collect())
         .unwrap_or_default();
-    for (mid, data) in &filas {
-        let Ok(d) = serde_json::from_str::<Value>(data) else {
+    let mut por: HashMap<String, Vec<Value>> = HashMap::new();
+    for (mid, data) in filas {
+        let Ok(d) = serde_json::from_str::<Value>(&data) else {
             continue;
         };
         if d.get("type").and_then(Value::as_str) == Some("tool") {
-            por.entry(mid.clone()).or_default().push(d);
+            por.entry(mid).or_default().push(d);
         }
     }
-    por
+    Some(por)
 }
 
 /// Turns with per-message tokens (new tables) plus the row totals.
@@ -304,23 +347,23 @@ fn detalle_nuevo(
 }
 
 /// Old mirror: turns and tools without per-turn tokens (None, not invented).
+/// Tool items come from the message content (older rows) or, when it carries
+/// none, from the `part`/`session_part` family (current opencode).
 fn detalle_viejo(db: &Connection, sid: &str, fila: Option<&HashMap<String, Value>>) -> Detalle {
-    let filas: Vec<(Option<i64>, Option<i64>, String)> = match db.prepare(
-        "select time_created, time_updated, data from session_message \
+    let partes = partes_por_mensaje(db, sid);
+    let filas: Vec<(String, Option<i64>, Option<i64>, String)> = match db.prepare(
+        "select id, time_created, time_updated, data from session_message \
          where session_id = ?1 and type = 'assistant' order by time_created, id",
     ) {
         Ok(mut st) => st
-            .query_map([sid], |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?)))
+            .query_map([sid], |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?, f.get(3)?)))
             .map(|rs| rs.filter_map(Result::ok).collect())
             .unwrap_or_default(),
         Err(_) => Vec::new(),
     };
     let mut turnos = Vec::new();
-    for (creado, actualizado, data) in &filas {
+    for (mid, creado, actualizado, data) in &filas {
         let Ok(datos) = serde_json::from_str::<Value>(data) else {
-            continue;
-        };
-        let Some(contenido) = datos.get("content").and_then(Value::as_array) else {
             continue;
         };
         let mut t = Turno {
@@ -329,11 +372,22 @@ fn detalle_viejo(db: &Connection, sid: &str, fila: Option<&HashMap<String, Value
             fin_ms: *actualizado,
             ..Turno::default()
         };
-        t.herramientas = contenido
-            .iter()
-            .filter(|p| p.get("type").and_then(Value::as_str) == Some("tool"))
-            .map(herramienta_parte)
-            .collect();
+        t.herramientas = datos
+            .get("content")
+            .and_then(Value::as_array)
+            .map(|contenido| {
+                contenido
+                    .iter()
+                    .filter(|p| p.get("type").and_then(Value::as_str) == Some("tool"))
+                    .map(herramienta_parte)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if t.herramientas.is_empty() {
+            if let Some(ps) = partes.get(mid) {
+                t.herramientas = ps.iter().map(herramienta_parte).collect();
+            }
+        }
         turnos.push(t);
     }
     let compactaciones = db
