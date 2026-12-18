@@ -275,41 +275,21 @@ fn squash_mergeado_se_cierra_con_el_merge_de_la_forja() {
 #[test]
 fn suelto_squash_web_con_head_movido_se_cierra_con_el_merge() {
     use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::repo::Repo;
     use relay_engine::reconciliar::VistaReal;
-    fn sh(dir: &Path, args: &[&str]) -> String {
-        let o = std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .args(args)
-            .output()
-            .expect("git");
-        assert!(
-            o.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&o.stderr)
-        );
-        String::from_utf8_lossy(&o.stdout).trim().to_string()
-    }
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let base = tmp.path();
-    sh(base, &["init", "-q", "--bare", "-b", "main", "o.git"]);
-    sh(base, &["clone", "-q", "o.git", "app"]);
-    let app = base.join("app");
-    sh(&app, &["commit", "-q", "--allow-empty", "-m", "base"]);
-    sh(&app, &["push", "-q", "origin", "HEAD:main"]);
-    sh(&app, &["checkout", "-q", "-b", "dev/P9"]);
+    let repo = Repo::nuevo().unwrap();
+    let app = repo.app().to_path_buf();
+    repo.git(&["checkout", "-q", "-b", "dev/P9"]).unwrap();
     std::fs::write(app.join("f.txt"), "change\n").expect("f.txt");
-    sh(&app, &["add", "f.txt"]);
-    sh(&app, &["commit", "-q", "-m", "entrega"]);
-    let tip = sh(&app, &["rev-parse", "HEAD"]);
-    sh(&app, &["checkout", "-q", "main"]);
-    sh(&app, &["merge", "-q", "--squash", "dev/P9"]);
-    sh(&app, &["commit", "-q", "-m", "squash web"]);
-    let merge = sh(&app, &["rev-parse", "HEAD"]);
-    sh(&app, &["push", "-q", "origin", "HEAD:main"]);
-    sh(&app, &["fetch", "-q", "origin"]);
+    repo.git(&["add", "f.txt"]).unwrap();
+    repo.git(&["commit", "-q", "-m", "entrega"]).unwrap();
+    let tip = repo.git(&["rev-parse", "HEAD"]).unwrap();
+    repo.git(&["checkout", "-q", "main"]).unwrap();
+    repo.git(&["merge", "-q", "--squash", "dev/P9"]).unwrap();
+    repo.git(&["commit", "-q", "-m", "squash web"]).unwrap();
+    let merge = repo.git(&["rev-parse", "HEAD"]).unwrap();
+    repo.git(&["push", "-q", "origin", "HEAD:main"]).unwrap();
+    repo.git(&["fetch", "-q", "origin"]).unwrap();
     let proyecto = app.to_string_lossy().into_owned();
     let respuesta = json!({
         "number": 7, "state": "closed", "merged": true,
@@ -347,49 +327,27 @@ fn suelto_squash_web_con_head_movido_se_cierra_con_el_merge() {
 #[test]
 fn merged_pr_with_a_stale_receipt_head_still_closes() {
     use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::repo::Repo;
     use relay_engine::reconciliar::VistaReal;
-    fn sh(dir: &Path, args: &[&str]) -> String {
-        let o = std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .args(args)
-            .output()
-            .expect("git");
-        assert!(
-            o.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&o.stderr)
-        );
-        String::from_utf8_lossy(&o.stdout).trim().to_string()
-    }
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let base = tmp.path();
-    sh(base, &["init", "-q", "--bare", "-b", "main", "o.git"]);
-    sh(base, &["clone", "-q", "o.git", "app"]);
-    let app = base.join("app");
-    sh(&app, &["commit", "-q", "--allow-empty", "-m", "base"]);
-    sh(&app, &["push", "-q", "origin", "HEAD:main"]);
-    sh(&app, &["checkout", "-q", "-b", "tmp-viejo"]);
+    let repo = Repo::nuevo().unwrap();
+    let app = repo.app().to_path_buf();
+    repo.git(&["checkout", "-q", "-b", "tmp-viejo"]).unwrap();
     std::fs::write(app.join("viejo.txt"), "old\n").expect("viejo.txt");
-    sh(&app, &["add", "viejo.txt"]);
-    sh(&app, &["commit", "-q", "-m", "stale"]);
-    let stale = sh(&app, &["rev-parse", "HEAD"]);
-    sh(&app, &["checkout", "-q", "main"]);
-    sh(&app, &["checkout", "-q", "-b", "dev/P9"]);
+    repo.git(&["add", "viejo.txt"]).unwrap();
+    repo.git(&["commit", "-q", "-m", "stale"]).unwrap();
+    let stale = repo.git(&["rev-parse", "HEAD"]).unwrap();
+    repo.git(&["checkout", "-q", "main"]).unwrap();
+    repo.git(&["checkout", "-q", "-b", "dev/P9"]).unwrap();
     std::fs::write(app.join("f.txt"), "change\n").expect("f.txt");
-    sh(&app, &["add", "f.txt"]);
-    sh(&app, &["commit", "-q", "-m", "rework"]);
-    let tip = sh(&app, &["rev-parse", "HEAD"]);
-    sh(&app, &["checkout", "-q", "main"]);
-    sh(
-        &app,
-        &["merge", "-q", "--no-ff", "dev/P9", "-m", "merge pr 7"],
-    );
-    let merge = sh(&app, &["rev-parse", "HEAD"]);
-    sh(&app, &["push", "-q", "origin", "HEAD:main"]);
-    sh(&app, &["fetch", "-q", "origin"]);
+    repo.git(&["add", "f.txt"]).unwrap();
+    repo.git(&["commit", "-q", "-m", "rework"]).unwrap();
+    let tip = repo.git(&["rev-parse", "HEAD"]).unwrap();
+    repo.git(&["checkout", "-q", "main"]).unwrap();
+    repo.git(&["merge", "-q", "--no-ff", "dev/P9", "-m", "merge pr 7"])
+        .unwrap();
+    let merge = repo.git(&["rev-parse", "HEAD"]).unwrap();
+    repo.git(&["push", "-q", "origin", "HEAD:main"]).unwrap();
+    repo.git(&["fetch", "-q", "origin"]).unwrap();
     let proyecto = app.to_string_lossy().into_owned();
     let respuesta = json!({
         "number": 7, "state": "closed", "merged": true,

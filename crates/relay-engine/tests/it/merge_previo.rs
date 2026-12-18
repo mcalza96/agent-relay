@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::repo::Repo;
 use relay_engine::merge_previo::{falta_preview, prechequear, Freno, Previo};
 use relay_git::arbol::GitCli;
 use serde_json::json;
@@ -12,7 +13,7 @@ use std::path::{Path, PathBuf};
 use relay_core::testkit::git::run as git;
 
 struct Caso {
-    _d: tempfile::TempDir,
+    _repo: Repo,
     gestion: PathBuf,
     root: PathBuf,
     project: PathBuf,
@@ -20,24 +21,21 @@ struct Caso {
 
 /// `main` with `a.txt`; `origin/main` points at it.
 fn caso() -> Caso {
-    let d = tempfile::tempdir().unwrap();
-    let gestion = d.path().join("gestion");
+    let mut repo = Repo::nuevo().unwrap();
+    let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
-    let project = d.path().join("app");
+    let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
-    std::fs::write(project.join(".agent-relay/proyecto.toml"), "ui = false\n").unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    let main = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
+    repo.escribir(".agent-relay/proyecto.toml", "ui = false\n")
+        .unwrap();
+    repo.escribir("a.txt", "uno\n").unwrap();
+    repo.cometer("base").unwrap();
+    let main = repo.head().to_string();
+    repo.git(&["update-ref", "refs/remotes/origin/main", main.as_str()])
+        .unwrap();
     Caso {
-        _d: d,
+        _repo: repo,
         gestion,
         root,
         project,
@@ -274,9 +272,7 @@ mod arbol_antes_de_cola {
         )
         .unwrap();
         std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-        git(&project, &["init", "-q", "-b", "main"]);
-        git(&project, &["config", "user.email", "t@t"]);
-        git(&project, &["config", "user.name", "t"]);
+        relay_core::testkit::repo::iniciar(&project).unwrap();
         git(&project, &["add", "."]);
         git(&project, &["commit", "-qm", "base"]);
         let base = git(&project, &["rev-parse", "HEAD"]);

@@ -533,7 +533,7 @@ fn mundo_entregado(sesion: Option<serde_json::Value>) -> MundoEntregado {
     let id = "T-9--PM-a--001".to_string();
     let dir = base_path.join(".scrum-worktrees").join("app").join(&id);
     std::fs::create_dir_all(&dir).unwrap();
-    git_en(&dir, &["init", "-q"]);
+    relay_core::testkit::repo::iniciar(&dir).unwrap();
     git_en(&dir, &["config", "user.email", "t@t.t"]);
     git_en(&dir, &["config", "user.name", "t"]);
     std::fs::write(dir.join("kept.rs"), b"tracked").unwrap();

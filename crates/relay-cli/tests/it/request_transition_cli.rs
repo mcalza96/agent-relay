@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use relay_core::testkit::repo::git::correr as git;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -272,19 +273,6 @@ fn devuelto_a_mergeada_por_transition_se_rechaza() {
         )
         .unwrap();
     assert_eq!(n, 0, "transition no registra Mergeada sobre Devuelto");
-}
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-        .args(["-c", "commit.gpgsign=false"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{args:?}");
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
 fn solicitud(root: &Path, sub: &str, resto: &[&str]) -> (Option<i32>, String, String) {

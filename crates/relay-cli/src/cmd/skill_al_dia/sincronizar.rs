@@ -561,24 +561,7 @@ mod pruebas {
     use super::*;
 
     fn commit(repo: &str, ruta: &str) -> String {
-        let archivo = Path::new(repo).join(ruta);
-        std::fs::create_dir_all(archivo.parent().unwrap()).unwrap();
-        std::fs::write(&archivo, ruta).unwrap();
-        git(repo, &["add", "-A"]).unwrap();
-        git(
-            repo,
-            &[
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@t",
-                "commit",
-                "-qm",
-                ruta,
-            ],
-        )
-        .unwrap();
-        git(repo, &["rev-parse", "HEAD"]).unwrap()
+        relay_core::testkit::repo::git::cometer(Path::new(repo), ruta, ruta, ruta).unwrap()
     }
 
     /// Double binary at `<repo>/bin/relay` declaring `head` on
@@ -721,45 +704,31 @@ mod pruebas {
     /// A temp skill checkout behind its origin by two commits, plus the
     /// seed holding the latest main and an inbox for the background run.
     #[cfg(unix)]
-    fn skill_behind_origin() -> (tempfile::TempDir, String, String, String) {
-        let base = tempfile::tempdir().unwrap();
-        let origin = base.path().join("origin").to_string_lossy().into_owned();
-        let seed = base.path().join("seed").to_string_lossy().into_owned();
-        let skill = base.path().join("skill").to_string_lossy().into_owned();
-        let inbox = base.path().join("inbox").to_string_lossy().into_owned();
-        let root = base.path().to_string_lossy().into_owned();
+    fn skill_behind_origin() -> (relay_core::testkit::repo::Repo, String, String, String) {
+        let mut repo = relay_core::testkit::repo::Repo::nuevo().unwrap();
+        let base = repo.base().to_path_buf();
+        let origin = repo.origin().to_path_buf();
+        let skill = base.join("skill").to_string_lossy().into_owned();
+        let inbox = base.join("inbox").to_string_lossy().into_owned();
         std::fs::create_dir_all(&inbox).unwrap();
-        std::fs::create_dir_all(&origin).unwrap();
-        std::fs::create_dir_all(&seed).unwrap();
-        git(&origin, &["init", "-q", "--bare", "-b", "main"]).unwrap();
-        git(&seed, &["init", "-q", "-b", "main"]).unwrap();
+        let seed = repo.app().to_string_lossy().into_owned();
         let _ = commit(&seed, "f1.txt");
+        repo.git(&["push", "-q", "origin", "main"]).unwrap();
         git(
-            &seed,
-            &[
-                "remote",
-                "add",
-                "origin",
-                &relay_core::fs::url_git_local(Path::new(&origin)),
-            ],
-        )
-        .unwrap();
-        git(&seed, &["push", "-q", "origin", "main"]).unwrap();
-        git(
-            &root,
+            &base.to_string_lossy(),
             &[
                 "clone",
                 "-q",
-                &relay_core::fs::url_git_local(Path::new(&origin)),
+                &relay_core::fs::url_git_local(&origin),
                 &relay_core::fs::ruta_externa(Path::new(&skill)),
             ],
         )
         .unwrap();
-        let _ = commit(&seed, "f2.txt");
-        git(&seed, &["push", "-q", "origin", "main"]).unwrap();
-        let _ = commit(&seed, "f3.txt");
-        git(&seed, &["push", "-q", "origin", "main"]).unwrap();
-        (base, skill, inbox, seed)
+        for f in ["f2.txt", "f3.txt"] {
+            let _ = commit(&seed, f);
+            repo.git(&["push", "-q", "origin", "main"]).unwrap();
+        }
+        (repo, skill, inbox, seed)
     }
 
     /// Isolated skill env: an empty machine registry (no real projects, no
@@ -795,7 +764,7 @@ mod pruebas {
     #[cfg(unix)]
     #[test]
     fn fondo_avanza_al_ultimo_main() {
-        let (_base, skill, inbox, seed) = skill_behind_origin();
+        let (_repo, skill, inbox, seed) = skill_behind_origin();
         let antes = git(&skill, &["rev-parse", "HEAD"]).unwrap();
         let remoto = git(&skill, &["rev-parse", "origin/main"]).unwrap();
         assert_eq!(antes, remoto, "the clone lands on the first push");

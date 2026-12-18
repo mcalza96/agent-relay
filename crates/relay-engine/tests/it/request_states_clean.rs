@@ -14,7 +14,6 @@ use relay_engine::reconciliar::{decidir_huerfanos, Efecto, Vista};
 use relay_engine::vida::{estado, Estado, Observado};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 struct Muerta;
 impl Puerto for Muerta {
@@ -41,37 +40,14 @@ fn mundo() -> Mundo {
     let base = relay_core::fs::canonical(d.path()).unwrap();
     let (project, gestion) = (base.join("app"), base.join("gestion"));
     let root = gestion.join("inbox");
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(&project)
-        .status()
-        .unwrap();
-    Command::new("git")
-        .args(["config", "user.email", "t@t.t"])
-        .current_dir(&project)
-        .status()
-        .unwrap();
-    Command::new("git")
-        .args(["config", "user.name", "t"])
-        .current_dir(&project)
-        .status()
-        .unwrap();
-    std::fs::write(project.join("f.txt"), "hola\n").unwrap();
-    Command::new("git")
-        .args(["add", "."])
-        .current_dir(&project)
-        .status()
-        .unwrap();
-    Command::new("git")
-        .args(["commit", "-qm", "base"])
-        .current_dir(&project)
-        .status()
-        .unwrap();
-    std::fs::write(
-        project.join(".agent-relay/local.toml"),
-        format!("gestion = '{}'\n", gestion.display()),
+    relay_core::testkit::repo::git::init(&project, "f.txt", "hola\n").unwrap();
+    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
+    relay_core::testkit::repo::git::cometer(
+        &project,
+        ".agent-relay/local.toml",
+        &format!("gestion = '{}'\n", gestion.display()),
+        "config",
     )
     .unwrap();
     std::fs::write(
@@ -106,12 +82,7 @@ fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool, cause: Option<&'a str>
 }
 
 fn cabeza(project: &Path) -> String {
-    let o = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(project)
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
+    relay_core::testkit::repo::git::commit(project, "HEAD").unwrap()
 }
 
 /// C1: a relaunch supersedes the clean, commit-less earlier request at
@@ -190,28 +161,13 @@ fn relanzar_conserva_al_anterior_con_trabajo() {
 #[test]
 fn trabajo_por_rescatar_mira_suciedad_y_commits() {
     let m = mundo();
-    Command::new("git")
-        .args(["add", "-A"])
-        .current_dir(&m.project)
-        .status()
-        .unwrap();
-    Command::new("git")
-        .args(["commit", "-qm", "config"])
-        .current_dir(&m.project)
-        .status()
-        .unwrap();
     let limpia =
         json!({"id": "x", "directory": m.project.to_str().unwrap(), "base": cabeza(&m.project)});
     assert!(!trabajo_por_rescatar(&m.root, &limpia));
     std::fs::write(m.project.join("otra.txt"), "nueva\n").unwrap();
     assert!(trabajo_por_rescatar(&m.root, &limpia));
     std::fs::remove_file(m.project.join("otra.txt")).unwrap();
-    std::fs::write(m.project.join("f.txt"), "cambio\n").unwrap();
-    Command::new("git")
-        .args(["commit", "-qam", "avance"])
-        .current_dir(&m.project)
-        .status()
-        .unwrap();
+    relay_core::testkit::repo::git::cometer(&m.project, "f.txt", "cambio\n", "avance").unwrap();
     assert!(trabajo_por_rescatar(&m.root, &limpia));
     assert!(!trabajo_por_rescatar(&m.root, &json!({"id": "x"})));
 }
