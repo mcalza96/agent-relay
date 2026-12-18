@@ -11,7 +11,7 @@ use relay_observe::observar::ejecutar_op;
 use relay_observe::observar::tokens::{
     pasada, Contexto, Ficha, Puerto, Sesion, Totales, MUESTRA_CADA_S,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -182,6 +182,23 @@ fn tokens_dif_negativa_se_anula() {
 fn op_desconocida_falla() {
     assert!(ejecutar_op(&serde_json::json!({"op": "nada"})).is_err());
     assert!(ejecutar_op(&serde_json::json!({})).is_err());
+}
+
+/// Candado de la poda de indicadores (TESTS-SOLO-TRAMO-01): estas
+/// operaciones existían en main y solo las sostenía su test. Si vuelven al
+/// dispatch, este test rompe. En main la primera devuelve `Ok` y la
+/// aserción falla: no es un error de import ni una excepción.
+#[test]
+fn ops_de_indicadores_ya_no_existen() {
+    for op in ["gates-resumen", "indicadores", "fila"] {
+        let salida = ejecutar_op(&serde_json::json!({
+            "op": op, "filas": [], "contexto": null, "clave": ""
+        }));
+        assert!(
+            salida.is_err(),
+            "la operación {op:?} debe haber desaparecido del dispatch: {salida:?}"
+        );
+    }
 }
 
 // Muestreo nativo de tokens (TOKENS-MUESTREO-NATIVO), fundido desde
