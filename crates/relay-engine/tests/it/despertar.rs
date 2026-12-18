@@ -14,8 +14,8 @@ use relay_engine::despertar::{
     ultimo_despertar, Directiva, NoLeido, Puerta, Ronda,
 };
 use relay_engine::despertar_ancla::{
-    anclas_entregadas, anotar_ancla, debe_traer_ancla, diferencia, entregar_efecto, filas_ancla,
-    huella, motivo_ancla, MotivoAncla,
+    anclas_entregadas, anotar_ancla, debe_traer_ancla, diferencia, filas_ancla, huella,
+    motivo_ancla, MotivoAncla,
 };
 use relay_engine::despertar_cuota::{cuota_atender, cuota_reencolados};
 use relay_harness::testkit::FalsoHarness;

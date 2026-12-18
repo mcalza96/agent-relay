@@ -91,13 +91,6 @@ impl FileHold {
         Self { latch, held }
     }
 
-    /// Test latch at an explicit path (production uses [`FileHold::for_casa`]).
-    #[must_use]
-    pub fn at(latch: PathBuf) -> Self {
-        let held = latched_pid(&latch).is_some_and(crate::proceso::viva);
-        Self { latch, held }
-    }
-
     /// Spawns the platform assertion watching `pid`; the detached child
     /// outlives this process on purpose (it exits with the watched pid).
     /// `None` off macOS (documented no-op) or when the spawn fails.
@@ -216,9 +209,10 @@ mod pruebas {
     #[test]
     fn dead_latch_releases_cleanly() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let latch = dir.path().join("vigilia.json");
+        std::fs::create_dir_all(dir.path().join("motor")).expect("motor");
+        let latch = dir.path().join("motor").join("vigilia.json");
         std::fs::write(&latch, r#"{"pid":2147483647}"#).expect("latch");
-        let mut hold = FileHold::at(latch.clone());
+        let mut hold = FileHold::for_casa(dir.path());
         assert!(!hold.is_held(), "a surely-dead pid never reads as held");
         hold.release();
         assert!(!latch.exists(), "release removes the latch");

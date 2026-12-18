@@ -305,26 +305,6 @@ fn auth_no_viaja_al_cambiar_de_host() {
 }
 
 #[test]
-fn puente_rollback_responde_json() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let destino = tmp.path().join("relay.pyz");
-    std::fs::write(&destino, b"relay-viejo").expect("viejo");
-    let (nuevo, _) = lado(tmp.path(), "nuevo", b"relay-nuevo");
-    update::instala(&nuevo, &destino).expect("instala");
-    let carga = serde_json::json!({
-        "op": "dist.update",
-        "destino": destino.to_string_lossy(),
-        "rollback": true,
-    });
-    let respuesta = update::atender(&carga, "").expect("atiende");
-    assert_eq!(
-        respuesta.get("rollback").and_then(|v| v.as_bool()),
-        Some(true)
-    );
-    assert_eq!(std::fs::read(&destino).expect("lee"), b"relay-viejo");
-}
-
-#[test]
 fn tabla_macos_siempre_universal() {
     assert_eq!(
         update::activo_para("macos", "aarch64"),

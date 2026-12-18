@@ -363,11 +363,6 @@ fn lookup_head(base: &Connection, n: &str) -> Result<Option<String>, Error> {
     crate::objeto::cabeza_pr(base, n)
 }
 
-/// Whether `id` is an open `[encargo]` owed by `quien`.
-pub fn abierto(base: &Connection, quien: &str, id: &str) -> Result<bool, Error> {
-    Ok(obtener(base, quien, id)?.is_some())
-}
-
 /// Columns read into an [`Encargo`], in [`fila`]'s order.
 const COLUMNAS: &str =
     "para, id, de, abierta_ts, objeto, desde, head, progreso_ts, empujes, hechos, huella, huella_n, huella_ts, raiz";

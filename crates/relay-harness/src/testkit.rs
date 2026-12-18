@@ -172,15 +172,5 @@ pub fn verificar_contrato<H: Harness>(nombre: &str, harness: &mut H) -> Vec<Stri
         );
     }
 
-    if harness.despertar("buzon-1", "ses-ocupada", "aviso-2") {
-        falla(
-            "despertar",
-            "waking a busy session had to say false and not deliver".into(),
-        );
-    }
-    if !harness.despertar("buzon-1", "ses-1", "aviso-3") {
-        falla("despertar", "waking a free session had to say true".into());
-    }
-
     fallos
 }

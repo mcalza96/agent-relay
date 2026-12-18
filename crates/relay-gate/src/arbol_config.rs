@@ -111,12 +111,6 @@ pub(crate) fn fuente_de_config(valor: &toml::map::Map<String, toml::Value>) -> F
     fuente_de(&roles, &po, &portavoz, skill_min_de(valor).as_deref())
 }
 
-/// Hash que DEBERÍA tener el árbol con la fuente versionada dada.
-#[must_use]
-pub fn hash_fuente_de(valor: &toml::map::Map<String, toml::Value>) -> String {
-    hash_de(&contenidos(&fuente_de_config(valor)))
-}
-
 /// Escribe los tres archivos desde la config en disco; devuelve lo cambiado.
 ///
 /// Como `generar` de Python menos la parte de instalación (completar la

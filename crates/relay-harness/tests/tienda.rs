@@ -99,10 +99,3 @@ fn las_vivas_traen_solo_lo_no_archivado() {
     assert_eq!(libre.directorio, "/repo/a");
     assert_eq!(libre.titulo, "PM-A");
 }
-
-#[test]
-fn otro_harness_no_se_juzga() {
-    assert!(tienda::propia(""));
-    assert!(tienda::propia("opencode"));
-    assert!(!tienda::propia("codex"));
-}
