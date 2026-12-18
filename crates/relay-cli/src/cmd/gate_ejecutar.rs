@@ -1376,8 +1376,9 @@ mod tests {
     }
 
     /// An away row stands for no request: its close brings the shared
-    /// checkout to the new main and names it, and a checkout with tracked
-    /// changes stays where it was, reported, never an error.
+    /// checkout to the new main and names it, and a local change the
+    /// fast-forward would overwrite stays where it was, reported, never an
+    /// error.
     #[test]
     fn an_away_row_closes_by_syncing_the_main_checkout() {
         use relay_core::testkit::git;
