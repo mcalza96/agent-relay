@@ -96,6 +96,7 @@ struct OjosReales {
     sid: String,
     pm: String,
     ticket: String,
+    pedido: String,
     harness: String,
     opencode: Option<Opencode>,
 }
@@ -134,6 +135,9 @@ impl Ojos for OjosReales {
         }
         let binario = relay_harness::lanzar_opencode::binario();
         relay_harness::sesion::reanudar_opencode(&binario, &self.sid, CONTINUAR).is_ok()
+    }
+    fn entrega_viva(&self) -> bool {
+        relay_engine::recursos::delivery_in_flight(&self.pedido)
     }
     fn avisar(&mut self, clase: &str, texto: &str) {
         let e = Envio {
@@ -209,6 +213,7 @@ fn vigia(args: &[String]) -> i32 {
         sid: sid.into(),
         pm,
         ticket: flag(args, "--ticket").unwrap_or("").into(),
+        pedido: flag(args, "--pedido").unwrap_or("").into(),
         harness: flag(args, "--harness").unwrap_or("").into(),
         opencode: Opencode::del_entorno(&Sistema),
     };

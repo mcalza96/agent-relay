@@ -15,6 +15,7 @@ struct Falso {
     sin_soporte: bool,
     reanuda: bool,
     reanudaciones: usize,
+    entrega: bool,
     avisos: Vec<String>,
     textos: Vec<String>,
     registro: Vec<String>,
@@ -39,6 +40,9 @@ impl Ojos for Falso {
         }
         self.reanudaciones += 1;
         true
+    }
+    fn entrega_viva(&self) -> bool {
+        self.entrega
     }
     fn avisar(&mut self, clase: &str, texto: &str) {
         self.avisos.push(format!(
@@ -182,6 +186,43 @@ fn output_growth_before_the_grace_period_cancels_termination() {
     assert_eq!(terminados(&o), 1);
     v.silencio(&mut o, &mut p);
     assert_eq!(terminados(&o), 1, "matar se llama una vez");
+}
+
+#[test]
+fn a_live_delivery_holds_the_silence_and_restarts_the_clock_when_it_ends() {
+    let mut o = Falso {
+        entrega: true,
+        ..Falso::default()
+    };
+    let mut p = dormido(i64::MAX / 1000);
+    let mut v = Vigia::nuevo("ses_h", "T", "PM-x", 60, 30.0, false, 300);
+    // Two plazos of silence with the delivery alive: no cut, no notice.
+    o.reloj = 60_000;
+    sincronizar(&o, &mut p);
+    v.silencio(&mut o, &mut p);
+    o.reloj = 120_000;
+    sincronizar(&o, &mut p);
+    v.silencio(&mut o, &mut p);
+    assert!(
+        o.avisos.is_empty() && o.registro.is_empty(),
+        "una entrega viva no corta ni avisa: {:?} {:?}",
+        o.avisos,
+        o.registro
+    );
+    // It ends: the tick that sees it end only restarts the clock.
+    o.entrega = false;
+    o.reloj = 180_000;
+    sincronizar(&o, &mut p);
+    v.silencio(&mut o, &mut p);
+    assert!(
+        o.avisos.is_empty() && o.registro.is_empty(),
+        "el plazo corre desde el fin de la entrega, no desde el último mensaje"
+    );
+    // One plazo later the silence is the dev's again: cut as before.
+    o.reloj = 240_000;
+    sincronizar(&o, &mut p);
+    v.silencio(&mut o, &mut p);
+    assert_eq!(o.registro, vec!["corte 60"]);
 }
 
 #[test]
