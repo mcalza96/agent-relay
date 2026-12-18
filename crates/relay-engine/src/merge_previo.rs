@@ -210,10 +210,6 @@ fn tests_de_arbol(p: &Previo, main: &str, head: &str) -> Option<Freno> {
     };
     let inicio = std::time::Instant::now();
     let ran = relay_gate::tree::run(&setup, p.git, false).ok()?;
-    eprintln!(
-        "SALIDA ({:?}, code {}, expiro {}): {:?}",
-        ran.run.timings, ran.run.code, ran.run.timed_out, ran.run.output
-    );
     let rojo = ran.run.code != 0
         || ran.run.timed_out
         || relay_gate::resumen::count(ran.summary.as_ref())
