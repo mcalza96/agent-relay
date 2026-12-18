@@ -1,9 +1,8 @@
 //! Native `dist install` (RUST-92B-INSTALL): parity port of `dist/install.py`.
 //!
 //! Installs project entries (the `AGENTS.md`/`CLAUDE.md` pointer, `.opencode`
-//! plugins, per-harness hooks, `fija_modo_binario`), not just binary plus
-//! skill. Entry contents live in [`super::entradas`], gate presets in
-//! [`super::presets`]; the atomic skill install already lives in
+//! plugins, per-harness hooks), not just binary plus
+//! skill. Entry contents live in [`super::entradas`]; the atomic skill install already lives in
 //! [`super::snapshot`] (RUST-56) and is reused, not repeated here.
 //!
 //! Split of effects (PLAN 6.0, same as RUST-56): the binary decides and

@@ -9,13 +9,11 @@
 //! only doors are `relay_log::gate` (write) and `relay_log::consultas::
 //! gate_rows*` (read). The hit set must equal the allowlist EXACTLY.
 //!
-//! Allowlist (one entry, data not IO): `relay-dist/src/presets.rs` — the
-//! HUMO smoke-evidence strings cite real historical runs (path + sha +
-//! test counts) as evidence text; nothing opens them.
+//! The allowlist is empty: no file outside `relay-log` mentions a gate book.
 
 const PATTERNS: [&str; 2] = ["gates.jsonl", "gates-archivo.jsonl"];
 
-const ALLOWLIST: &[&str] = &["crates/relay-dist/src/presets.rs"];
+const ALLOWLIST: &[&str] = &[];
 
 #[test]
 fn no_gate_book_file_io_outside_relay_log() {

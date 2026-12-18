@@ -8,7 +8,7 @@
 #![allow(clippy::expect_used)]
 
 use relay_dist::entradas::{self, Modo};
-use relay_dist::{instalar, presets};
+use relay_dist::instalar;
 use std::path::{Path, PathBuf};
 
 fn proyecto() -> tempfile::TempDir {
@@ -259,69 +259,4 @@ fn replicas_en_la_gestion_son_error() {
         "{:?}",
         hecho.errores
     );
-}
-
-#[test]
-fn fija_modo_binario_declara_reemplaza_e_ignora() {
-    let tmp = proyecto();
-    entradas::fija_modo_binario(tmp.path()).expect("declara");
-    let texto = std::fs::read_to_string(tmp.path().join(".agent-relay/local.toml")).expect("lee");
-    assert_eq!(texto, "relay = \"binario\"\n");
-    std::fs::write(
-        tmp.path().join(".agent-relay/local.toml"),
-        "# previo\nrelay = \"codigo\"\n",
-    )
-    .expect("cambia");
-    entradas::fija_modo_binario(tmp.path()).expect("reemplaza");
-    let texto = std::fs::read_to_string(tmp.path().join(".agent-relay/local.toml")).expect("lee");
-    assert_eq!(texto, "# previo\nrelay = \"binario\"\n");
-    std::fs::write(tmp.path().join(".gitignore"), "target\n").expect("gitignore");
-    entradas::fija_modo_binario(tmp.path()).expect("ignora");
-    let gitignore = std::fs::read_to_string(tmp.path().join(".gitignore")).expect("lee");
-    assert!(gitignore.contains("relay.pyz"), "{gitignore}");
-}
-
-#[test]
-fn humo_y_ecosistemas_cubren_los_cuatro_presets() {
-    presets::validar_humo().expect("humo");
-    let tmp = proyecto();
-    assert_eq!(presets::detectar_ecosistema(tmp.path()), None);
-    std::fs::write(tmp.path().join("go.mod"), "module x\n").expect("go");
-    assert_eq!(
-        presets::detectar_ecosistema(tmp.path()).as_deref(),
-        Some("go")
-    );
-    std::fs::remove_file(tmp.path().join("go.mod")).expect("rm");
-    std::fs::write(tmp.path().join("pyproject.toml"), "[tool]\n").expect("py");
-    assert_eq!(
-        presets::detectar_ecosistema(tmp.path()).as_deref(),
-        Some("unittest")
-    );
-    std::fs::write(tmp.path().join("pyproject.toml"), "[tool.pytest]\n").expect("pytest");
-    assert_eq!(
-        presets::detectar_ecosistema(tmp.path()).as_deref(),
-        Some("pytest")
-    );
-    std::fs::remove_file(tmp.path().join("pyproject.toml")).expect("rm");
-    std::fs::write(
-        tmp.path().join("package.json"),
-        "{\"devDependencies\":{\"vitest\":\"1\"}}",
-    )
-    .expect("vitest");
-    assert_eq!(
-        presets::detectar_ecosistema(tmp.path()).as_deref(),
-        Some("vitest")
-    );
-}
-
-#[test]
-fn preset_lee_la_plantilla_y_falla_con_ecosistema_raro() {
-    let tmp = proyecto();
-    let plantillas = tmp.path().join("plantillas");
-    std::fs::create_dir_all(&plantillas).expect("mkdir");
-    std::fs::write(plantillas.join("go.toml"), "gate = \"go\"\n").expect("go");
-    let (nombre, texto) = presets::preset_texto("go", &plantillas).expect("go");
-    assert_eq!(nombre, "go");
-    assert_eq!(texto, "gate = \"go\"\n");
-    assert!(presets::preset_texto("raro", &plantillas).is_err());
 }
