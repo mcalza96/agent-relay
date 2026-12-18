@@ -362,6 +362,38 @@ pub fn max_id(base: &Connection, mailbox: &str) -> Result<i64, Error> {
     Ok(max)
 }
 
+/// Takes the next message number of `mailbox` from its counter row. The
+/// first send of a mailbox with history seeds the counter once from the
+/// sent events and the recorded keys; every later send is one row update,
+/// never a walk over the events.
+fn siguiente_numero(base: &Connection, mailbox: &str) -> Result<i64, Error> {
+    let updated = base.execute(
+        "UPDATE buzon_contador SET ultimo = ultimo + 1 WHERE buzon = ?1",
+        [mailbox],
+    )?;
+    if updated == 0 {
+        let recorded: i64 = base
+            .query_row(
+                "SELECT COALESCE(MAX(CAST(substr(id, 3) AS INTEGER)), 0) FROM buzon_claves
+                 WHERE buzon = ?1",
+                [mailbox],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        let seed = max_id(base, mailbox)?.max(recorded) + 1;
+        base.execute(
+            "INSERT INTO buzon_contador(buzon, ultimo) VALUES(?1, ?2)
+             ON CONFLICT(buzon) DO UPDATE SET ultimo = ultimo + 1",
+            params![mailbox, seed],
+        )?;
+    }
+    Ok(base.query_row(
+        "SELECT ultimo FROM buzon_contador WHERE buzon = ?1",
+        [mailbox],
+        |row| row.get(0),
+    )?)
+}
+
 /// Reserves the stable `M-NNN` id of one send (FUENTE-UNICA-S7: the single
 /// outbox lives in `eventos.db`; the per-mailbox `<pm>.avisos.db` files are
 /// retired). A known `clave` returns its recorded id with `false` (an
@@ -380,20 +412,13 @@ pub fn reservar(base: &Connection, mailbox: &str, clave: &str) -> Result<(String
     {
         return Ok((id, false));
     }
-    let recorded: i64 = base
-        .query_row(
-            "SELECT COALESCE(MAX(CAST(substr(id, 3) AS INTEGER)), 0) FROM buzon_claves
-             WHERE buzon = ?1",
-            [mailbox],
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
-    let id = format!("M-{}", max_id(base, mailbox)?.max(recorded) + 1);
-    let n = base.execute(
+    let n = siguiente_numero(base, mailbox)?;
+    let id = format!("M-{n}");
+    let inserted = base.execute(
         "INSERT OR IGNORE INTO buzon_claves(clave, buzon, id) VALUES(?1, ?2, ?3)",
         params![clave, mailbox, id],
     )?;
-    if n == 0 {
+    if inserted == 0 {
         let id: String = base.query_row(
             "SELECT id FROM buzon_claves WHERE clave = ?1",
             [clave],

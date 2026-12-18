@@ -255,7 +255,10 @@ impl PrQuieta<'_> {
         let mut por_proyecto: BTreeMap<String, Vec<&(String, Value)>> = BTreeMap::new();
         for recibo in recibos {
             let datos = &recibo.1;
-            if texto_lleno(datos, "status") != Some("closed") {
+            let Some(estado) = texto_lleno(datos, "status") else {
+                continue;
+            };
+            if relay_log::consultas::normalizar(estado) != "closed" {
                 continue;
             }
             let (Some(pr), Some(head)) = (entero(datos, "pr"), texto_lleno(datos, "pr_head"))

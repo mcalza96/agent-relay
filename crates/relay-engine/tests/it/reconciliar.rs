@@ -6,7 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use relay_engine::reconciliar::{decidir, pasar, Efecto, Ejecutor, Vista, REGLA};
+use relay_engine::reconciliar::{
+    decidir, pasar, Efecto, Ejecutor, MemoriaFallos, Vista, MAX_FALLOS_RECORDADOS, REGLA,
+};
 use serde_json::{json, Value};
 
 const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -817,4 +819,22 @@ fn superseder_retira_al_huerfano_caido_como_descartado() {
             .fase(),
         Fase::Descartado
     );
+}
+
+#[test]
+fn failure_memory_stays_bounded_across_many_distinct_receipts() {
+    let mut memoria = MemoriaFallos::default();
+    for n in 0..(MAX_FALLOS_RECORDADOS * 10) {
+        let efecto = Efecto::Descartar {
+            id: format!("P{n}"),
+            pr: 7,
+        };
+        memoria.recordar(&efecto, &json!({"id": format!("P{n}"), "n": n}));
+        assert!(
+            memoria.len() <= MAX_FALLOS_RECORDADOS,
+            "memory grew to {} after {n} distinct failures",
+            memoria.len()
+        );
+    }
+    assert!(!memoria.is_empty());
 }
