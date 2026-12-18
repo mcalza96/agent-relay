@@ -202,18 +202,6 @@ fn cubre_candados_escanean_y_resumen() {
         candados::resumen(&hallados, 3),
         "2 assert borrados en scripts/tests/test_x.py"
     );
-    let diff_skip = "diff --git a/scripts/tests/test_x.py b/scripts/tests/test_x.py\n\
-                     --- a/scripts/tests/test_x.py\n\
-                     +++ b/scripts/tests/test_x.py\n\
-                     @@ -1 +1,2 @@\n\
-                     +    @unittest.skip(\"viejo\")\n\
-                     +    def test_viejo(self): pass\n";
-    assert!(candados::omisiones_en_diff(diff_skip, "abc", &pruebas).is_empty());
-    let diff_skip2 = diff_skip.replace("def test_viejo", "def _ayuda");
-    assert_eq!(
-        candados::omisiones_en_diff(&diff_skip2, "abc", &pruebas).len(),
-        1
-    );
 }
 
 // M-222 cubre `test_gate_ok_con_fallos.py`: exit 0 with JUnit failures

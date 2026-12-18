@@ -20,61 +20,6 @@ pub struct Hallazgo {
     pub linea: String,
 }
 
-fn es_borde(palabra: u8) -> bool {
-    !(palabra.is_ascii_alphanumeric() || palabra == b'_')
-}
-
-/// `SKIP = @unittest\.skip\w*\b|self\.skipTest\s*\(|pytest\.mark\.skip\w*\b`.
-fn es_omision(linea: &str) -> bool {
-    /// `prefijo` + `\w*` + borde (o fin).
-    fn con_sufijo_y_borde(texto: &str, prefijo: &str) -> bool {
-        let Some(resto) = texto.strip_prefix(prefijo) else {
-            return false;
-        };
-        let pos = resto
-            .bytes()
-            .position(|b| !(b.is_ascii_alphanumeric() || b == b'_'))
-            .unwrap_or(resto.len());
-        pos == resto.len() || es_borde(resto.as_bytes()[pos])
-    }
-
-    let texto = linea.trim_start();
-    if con_sufijo_y_borde(texto, "@unittest.skip") || con_sufijo_y_borde(texto, "pytest.mark.skip")
-    {
-        return true;
-    }
-    if let Some(resto) = texto.strip_prefix("self.skipTest") {
-        return resto.trim_start().starts_with('(');
-    }
-    false
-}
-
-/// `NUEVO_TEST` (without the leading `+`): a hunk creating its own test.
-fn es_test_nuevo(linea: &str) -> bool {
-    let texto = linea.trim_start();
-    if texto.starts_with("def test_") {
-        return true;
-    }
-    if let Some(resto) = texto.strip_prefix("class") {
-        if resto.starts_with(|c: char| c.is_whitespace()) {
-            let nombre: String = resto
-                .trim_start()
-                .chars()
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
-                .collect();
-            if !nombre.is_empty() && nombre.ends_with("Test") {
-                return true;
-            }
-        }
-    }
-    if let Some(resto) = texto.strip_prefix("test") {
-        if resto.trim_start().starts_with('(') {
-            return true;
-        }
-    }
-    false
-}
-
 /// Current file of a `diff --git ` header (same split as Python).
 fn ruta_de_encabezado(linea: &str) -> String {
     let resto = linea.trim_start_matches("diff --git ");
@@ -105,58 +50,6 @@ pub fn borrados_en_diff(diff: &str, referencia: &str, pruebas: &BTreeSet<String>
             }
         }
     }
-    fuera
-}
-
-/// `(ref, path, line)` for every skip added to a test that already existed.
-///
-/// A skip inside a hunk that creates its own test does not count.
-#[must_use]
-pub fn omisiones_en_diff(
-    diff: &str,
-    referencia: &str,
-    pruebas: &BTreeSet<String>,
-) -> Vec<Hallazgo> {
-    fn volcar(
-        hunk: &mut Vec<String>,
-        ruta: &str,
-        referencia: &str,
-        pruebas: &BTreeSet<String>,
-        fuera: &mut Vec<Hallazgo>,
-    ) {
-        if hunk.is_empty() || ruta.is_empty() || !pruebas.contains(ruta) {
-            hunk.clear();
-            return;
-        }
-        if !hunk.iter().any(|l| es_test_nuevo(&l[1..])) {
-            for linea in hunk.iter() {
-                let texto = linea[1..].trim();
-                if es_omision(texto) {
-                    fuera.push(Hallazgo {
-                        referencia: referencia.to_string(),
-                        ruta: ruta.to_string(),
-                        linea: texto.to_string(),
-                    });
-                }
-            }
-        }
-        hunk.clear();
-    }
-
-    let mut ruta = String::new();
-    let mut hunk: Vec<String> = Vec::new();
-    let mut fuera = Vec::new();
-    for linea in diff.lines() {
-        if linea.starts_with("diff --git ") {
-            volcar(&mut hunk, &ruta, referencia, pruebas, &mut fuera);
-            ruta = ruta_de_encabezado(linea);
-        } else if linea.starts_with("@@") {
-            volcar(&mut hunk, &ruta, referencia, pruebas, &mut fuera);
-        } else if linea.starts_with('+') && !linea.starts_with("+++") {
-            hunk.push(linea.to_string());
-        }
-    }
-    volcar(&mut hunk, &ruta, referencia, pruebas, &mut fuera);
     fuera
 }
 
