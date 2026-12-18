@@ -913,11 +913,11 @@ pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
              o responde por qué espera."
         ),
         Accion::TicketOwed { ticket } => format!(
-            "[encargo] {id}: el ticket {ticket} sigue sin integrarse y nadie lo está trabajando \
-             (lo debes desde {ts}, sin avance desde {quieto}). Lánzalo, recórtalo, o márcalo \
-             dropped con motivo (`relay status marcar`). Se cierra solo cuando entre a main o \
-             quede dropped; responder no lo cierra. Si te traba otro de verdad, avisa al PO: {bloqueo}. \
-             Un dev vivo o un pedido encolado no es traba y no se avisa.",
+            "[encargo] {id}: el ticket {ticket} sigue sin integrarse y sin avance desde {quieto} \
+             (lo debes desde {ts}). Lánzalo, recórtalo, o márcalo dropped con motivo \
+             (`relay status marcar`); si ya tiene un dev lanzado, revisa antes si trabaja o \
+             espera (gate, ranura). Se cierra solo cuando entre a main o quede dropped; \
+             responder no lo cierra. Si te traba otro de verdad, avisa al PO: {bloqueo}.",
             id = e.id,
             ts = e.abierta_ts,
             quieto = e.quieto_desde(),

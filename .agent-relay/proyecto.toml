@@ -110,11 +110,15 @@ modelo_claude = "claude-sonnet-5-5"
 # los crates que el diff toca más los que dependen de ellos (grafo de los
 # Cargo.toml del head); si eso alcanza a todos, o algo no se lee, corre
 # `todas` y no repite `tests_arbol`.
+# ENTREGA-SIN-SUITE-AMPLIA: con `amplia` declarado, una selección que alcanza
+# ese 80 % de las unidades ya no corre en la entrega: queda la fase rápida y
+# la suite completa decide en el merge.
 [seleccion]
 unidades = "crates"
 grafo = "cargo"
 por_unidad = "-p {unidad}"
 todas = "--workspace"
+amplia = 0.8
 
 [topes]
 detenido_min = 30  # DEV-DETENIDO-DESPIERTA: tope para declarar un pedido detenido
@@ -364,3 +368,11 @@ seleccion = "cargo nextest run --profile ci -p <crate>"
 # llama por su gancho previo. El valor vive aquí, no en el código.
 [lectura]
 max_sin_rango = 300
+
+# ENTREGA-USO-MAPAS: `entregar` cuenta las consultas de mapas de la sesión del
+# dev (MCP, anidadas en `execute` o la CLI en un comando de shell) contra los
+# archivos del commit. Sin esta sección no comprueba nada; un registro de
+# harness ilegible deja la nota `mapas: sin registro` en el recibo.
+[entrega.mapas]
+orientar = ["mcview --orient", "mcview_orient"]
+existe = ["mcview --exists", "mcview_exists"]

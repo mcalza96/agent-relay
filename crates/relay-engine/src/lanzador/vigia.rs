@@ -1,10 +1,12 @@
 //! The dev's watcher (RUST-91A-LANZADOR L3): ports `dev_drainer.Vigia`
 //! without a drainer. `arrancar` writes the CLI output to a file, so the
 //! watcher reads its size and the CLI pid: silence past `plazo_s` with no
-//! running tool interrupts once and reports a `[bloqueo]` for the PM at the
-//! cut; a tool running past `busy_min` is reported once. A cut is verified:
-//! if the CLI stays alive and quiet past `gracia_s`, the watcher terminates
-//! the watched pid (the launcher's child) and logs `terminado`. `eof` never
+//! running tool interrupts once and, when the harness can resume, hands the
+//! same session a short continue message before reporting anything; a retry
+//! that goes silent too is reported as a `[bloqueo]` for the PM, once. A
+//! tool running past `busy_min` is reported once. A cut is verified: if the
+//! CLI stays alive and quiet past `gracia_s`, the watcher terminates the
+//! watched pid (the launcher's child) and logs `terminado`. `eof` never
 //! repeats a cut already reported (one notice per fact).
 
 use std::collections::BTreeSet;
@@ -28,6 +30,12 @@ pub trait Ojos {
     /// `None` without history (cannot tell: never cut); `Some(tool)` else.
     fn herramienta(&self) -> Option<Option<(String, i64)>>;
     fn interrumpir(&mut self) -> Result<(), NoInterrumpe>;
+    /// Hands the cut session a short continue message so it keeps its
+    /// history. `false` when the harness cannot resume: the watcher then
+    /// reports the cut as before.
+    fn reanudar(&mut self) -> bool {
+        false
+    }
     fn avisar(&mut self, clase: &str, texto: &str);
     /// One line of `.vigilante-turnos.log`.
     fn registrar(&mut self, sin_s: u64, accion: &str, detalle: &str);
@@ -83,6 +91,8 @@ pub struct Vigia {
     corte_tam: u64,
     terminado: bool,
     avisado_corte: bool,
+    /// A cut was already handed back to the session: never resume twice.
+    reintentado: bool,
 }
 
 impl Vigia {
@@ -111,6 +121,7 @@ impl Vigia {
             corte_tam: 0,
             terminado: false,
             avisado_corte: false,
+            reintentado: false,
         }
     }
 
@@ -146,20 +157,41 @@ impl Vigia {
         let sin_s = self.callado * self.plazo_s;
         match o.interrumpir() {
             Ok(()) => {
+                // One resume of the same session before any block: the retry
+                // keeps the dev's reads and context. A harness that cannot
+                // resume falls through to the notice, as before.
+                if !self.reintentado && o.reanudar() {
+                    self.reintentado = true;
+                    o.registrar(sin_s, "reintento", "sesión reanudada tras el corte");
+                    return;
+                }
                 self.cortado = Some("corte");
                 self.corte_ms = Some(o.ahora_ms());
                 self.corte_tam = o.tamano();
                 self.avisado_corte = true;
+                let cola = if self.reintentado {
+                    "ya hubo un reintento"
+                } else {
+                    "no hay reintento"
+                };
                 o.avisar(
                     "tecnico",
                     &format!(
-                        "[bloqueo] {} {}: turno dev sin salida {} min; el vigía lo interrumpió. Revisa la sesión o reasígnala; no hay reintento.",
+                        "[bloqueo] {} {}: turno dev sin salida {} min; el vigía lo interrumpió. Revisa la sesión o reasígnala; {cola}.",
                         self.ticket,
                         self.sid,
                         self.minutos()
                     ),
                 );
-                o.registrar(sin_s, "corte", "interrumpido por el vigía");
+                o.registrar(
+                    sin_s,
+                    "corte",
+                    if self.reintentado {
+                        "interrumpido tras el reintento"
+                    } else {
+                        "interrumpido por el vigía"
+                    },
+                );
             }
             Err(NoInterrumpe::NoSoportado) => {
                 self.cortado = Some("sin soporte");

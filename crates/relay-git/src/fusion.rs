@@ -191,8 +191,8 @@ pub fn fusion(
 }
 
 /// `(tree, commit)` of the `head` over `main` fusion, index-free.
-pub fn fusion_temporal(
-    git: &impl Git,
+pub fn fusion_temporal<G: Git + ?Sized>(
+    git: &G,
     repo: &Path,
     main: &str,
     head: &str,

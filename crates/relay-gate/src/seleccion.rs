@@ -15,6 +15,11 @@ use std::path::Path;
 /// The placeholder a `gate_entrega` phase writes where the selectors go.
 pub const MARCA: &str = "{seleccion}";
 
+/// Prefix of the row motive of a delivery whose `{seleccion}` phase was
+/// skipped for a broad selection: its row's tests are not the PR's
+/// selection, so nothing downstream may attribute a red with them.
+pub const AMPLIA: &str = "seleccion-amplia";
+
 /// What the diff reaches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Alcance {
@@ -46,6 +51,46 @@ pub fn expandir_pasos(
         _ => Alcance::Todas,
     };
     Ok(aplicar(steps, config, cfg, &alcance))
+}
+
+/// [`expandir_pasos`] for the delivery gate: with `[seleccion] amplia` and a
+/// measured selection that reaches the threshold of the head's units
+/// (`Alcance::Todas` included), the `{seleccion}` phases are dropped and the
+/// motive names `N de M unidades`; the full suite decides at merge. Without
+/// a readable measure it runs as today, and without `amplia` it always runs.
+pub fn expandir_entrega(
+    steps: Vec<String>,
+    config: &ProyectoConfig,
+    git: &dyn Git,
+    project: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<(Vec<String>, Option<String>), String> {
+    if !steps.iter().any(|s| s.contains(MARCA)) {
+        return Ok((steps, None));
+    }
+    let cfg = config
+        .seleccion
+        .as_ref()
+        .ok_or_else(|| format!("gate_entrega usa {MARCA} sin [seleccion] en proyecto.toml"))?;
+    let medida = match (env.get("GATE_BASE"), env.get("GATE_HEAD")) {
+        (Some(base), Some(head)) => calcular(cfg, git, project, base, head),
+        _ => None,
+    };
+    if let Some(m) = medida.as_ref().filter(|m| amplia(cfg.amplia, m)) {
+        let pasos = steps.into_iter().filter(|s| !s.contains(MARCA)).collect();
+        return Ok((pasos, Some(m.motivo())));
+    }
+    let alcance = medida.map_or(Alcance::Todas, |m| m.alcance);
+    Ok((aplicar(steps, config, cfg, &alcance), None))
+}
+
+/// Whether `medida` reaches the declared `amplia` threshold. Absent
+/// threshold or an unmeasured tree never counts as broad.
+fn amplia(umbral: Option<f64>, medida: &Medida) -> bool {
+    let Some(umbral) = umbral else {
+        return false;
+    };
+    medida.total > 0 && medida.unidades as f64 / medida.total as f64 >= umbral
 }
 
 /// The steps for `alcance`: the mark replaced; with `Todas`, the tree-test
@@ -81,7 +126,22 @@ pub fn alcance(
     base: &str,
     head: &str,
 ) -> Alcance {
-    calcular(cfg, git, project, base, head).unwrap_or(Alcance::Todas)
+    calcular(cfg, git, project, base, head).map_or(Alcance::Todas, |m| m.alcance)
+}
+
+/// A measured selection and the two counts the `amplia` threshold reads.
+struct Medida {
+    alcance: Alcance,
+    /// Units the selection reaches.
+    unidades: usize,
+    /// Units the head has.
+    total: usize,
+}
+
+impl Medida {
+    fn motivo(&self) -> String {
+        format!("{AMPLIA}: {} de {} unidades", self.unidades, self.total)
+    }
 }
 
 fn calcular(
@@ -90,7 +150,7 @@ fn calcular(
     project: &Path,
     base: &str,
     head: &str,
-) -> Option<Alcance> {
+) -> Option<Medida> {
     let dir = cfg.unidades.trim_end_matches('/');
     let prefijo = format!("{dir}/");
     let cambios = git
@@ -142,10 +202,19 @@ fn calcular(
         .collect::<Option<_>>()?;
     let todas: BTreeSet<&String> = nombres.values().collect();
     let alcanzadas = dependientes(&grafo, semilla);
+    let total = todas.len();
     if alcanzadas.len() >= todas.len() || !alcanzadas.iter().all(|u| es_nombre(u)) {
-        return Some(Alcance::Todas);
+        return Some(Medida {
+            alcance: Alcance::Todas,
+            unidades: total,
+            total,
+        });
     }
-    Some(Alcance::Unidades(alcanzadas))
+    Some(Medida {
+        unidades: alcanzadas.len(),
+        alcance: Alcance::Unidades(alcanzadas),
+        total,
+    })
 }
 
 /// `semilla` plus every unit that depends on one of them, transitively.
@@ -270,7 +339,30 @@ mod tests {
             grafo: "cargo".into(),
             por_unidad: "-p {unidad}".into(),
             todas: "--workspace".into(),
+            amplia: None,
         }
+    }
+
+    fn med(alcance: Alcance, unidades: usize, total: usize) -> Medida {
+        Medida {
+            alcance,
+            unidades,
+            total,
+        }
+    }
+
+    #[test]
+    fn amplia_solo_cuenta_desde_el_umbral_declarado() {
+        let nueve = med(Alcance::Todas, 9, 10);
+        assert!(amplia(Some(0.8), &nueve));
+        assert!(amplia(Some(0.9), &nueve));
+        assert!(!amplia(Some(0.95), &nueve));
+        assert!(!amplia(None, &nueve), "sin amplia no cambia nada");
+        let dos = med(Alcance::Unidades(set(&["a", "b"])), 2, 10);
+        assert!(!amplia(Some(0.8), &dos));
+        let todas = med(Alcance::Todas, 10, 10);
+        assert!(amplia(Some(0.8), &todas), "Alcance::Todas entra");
+        assert_eq!(todas.motivo(), "seleccion-amplia: 10 de 10 unidades");
     }
 
     #[test]

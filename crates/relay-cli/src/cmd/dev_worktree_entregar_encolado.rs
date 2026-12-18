@@ -254,16 +254,21 @@ pub(crate) fn entregar_encolado(
             return Err(motivo);
         }
     }
-    if revisar {
-        relay_engine::delivery_veredicto::guardar(root, id, &tree, &sha)?;
-        return Ok(serde_json::json!({"id": id, "sha": sha, "status": "listo-para-entregar"}));
-    }
     let mut sintetica = qe.data.clone();
     if let Some(objeto) = sintetica.as_object_mut() {
         objeto.insert("base".to_string(), Value::String(base));
         // The delivery comes from this ticket branch: the receipt and the
         // seeded launch history record it, like a launched attempt would.
         objeto.insert("branch".to_string(), Value::String(rama.to_string()));
+    }
+    if let Some(nota) =
+        crate::dev_worktree_entregar_pasos::verificar_mapas(&project, &sintetica, &sha)?
+    {
+        println!("mapas: {nota}");
+    }
+    if revisar {
+        relay_engine::delivery_veredicto::guardar(root, id, &tree, &sha)?;
+        return Ok(serde_json::json!({"id": id, "sha": sha, "status": "listo-para-entregar"}));
     }
     let ruta_cola = qe.path.clone();
     crate::dev_worktree_entregar_pasos::remate_entrega(

@@ -123,6 +123,11 @@ pub struct FirmaCfg {
 /// them (`grafo`), or into `todas` when that reaches every unit, the diff
 /// touches no unit, or anything is unclear (fail-closed). With `todas` the
 /// declared `tests_arbol` phases are not repeated: the whole run holds them.
+///
+/// `amplia` is the fraction of the head's units from which the selection
+/// counts as the whole suite: its `{seleccion}` phase is not run (the full
+/// suite decides at merge) and the row names `seleccion-amplia: N de M
+/// unidades`. Absent, the selection always runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SeleccionCfg {
@@ -135,6 +140,11 @@ pub struct SeleccionCfg {
     pub por_unidad: String,
     /// Selector of every unit (`--workspace`).
     pub todas: String,
+    /// Fraction of the head's units at which the delivery selection is the
+    /// whole suite (`0.8`): its `{seleccion}` phase is skipped. Absent, it
+    /// always runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amplia: Option<f64>,
 }
 
 /// `[resources.cache]`: one shared compiled-dependency cache per project.
@@ -210,7 +220,7 @@ pub struct ResourcesCfg {
     pub build_dirs: Vec<String>,
     /// Seed new dev worktrees from a compiled main tree (TARGET-CLONADO):
     /// `false` opts the project out. Absent seeds whenever a compiled seed
-    /// and copy-on-write exist, failing open otherwise.
+    /// and a copy primitive exist, failing open otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed_build_dirs: Option<bool>,
 }
@@ -406,6 +416,41 @@ fn mapa_max_archivos() -> u64 {
 /// exploration query fires (MAPA-EXPLORACION).
 fn mapa_racha() -> u64 {
     6
+}
+
+/// `[entrega]`: project-declared checks of a delivery (`entregar`).
+/// Absent table changes nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EntregaCfg {
+    /// `[entrega.mapas]` (ENTREGA-USO-MAPAS): which tool-call patterns
+    /// prove a map query in the dev session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapas: Option<MapasCfg>,
+}
+
+/// `[entrega.mapas]` (ENTREGA-USO-MAPAS): `entregar` counts the dev
+/// session's own tool calls (MCP, nested inside `execute`, or the CLI in a
+/// shell command) against these patterns over the files the commit changes.
+/// The core names no map tool: the patterns live here. Without the section
+/// nothing is checked; an unreadable harness record only notes
+/// `mapas: sin registro` in the receipt.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MapasCfg {
+    /// Patterns that prove an orientation query: case-insensitive
+    /// substrings of a call (its tool name plus its input). At least one
+    /// call over a file the commit changes is required.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orientar: Vec<String>,
+    /// Patterns that prove an existence query: one call per new code file
+    /// of the commit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub existe: Vec<String>,
+    /// Extensions of the files that count as new code (`rs`, `.rs`, ...);
+    /// empty counts every file the commit adds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codigo: Vec<String>,
 }
 
 /// `[compromiso]`: ladder terms of the commitments pass (COMPROMISO C3/C4).
@@ -642,6 +687,10 @@ pub struct ProyectoConfig {
     /// changes nothing (no section in the prompt).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mapa: Option<MapaCfg>,
+    /// `[entrega]`: checks `entregar` runs before recording a delivery;
+    /// absent changes nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entrega: Option<EntregaCfg>,
 }
 
 impl Default for ProyectoConfig {
@@ -691,6 +740,7 @@ impl Default for ProyectoConfig {
             compromiso: None,
             gate_tests: None,
             mapa: None,
+            entrega: None,
             entorno_dev: BTreeMap::new(),
             dev_limits: None,
         }

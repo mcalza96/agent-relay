@@ -182,8 +182,8 @@ fn cubre_fallos_conocidos_no_cuentan() {
 }
 
 // M-222 cubre `test_candados.py` + `test_candados_base_pr.py`: the scan
-// half (removed asserts, added skips, summary). Base selection stays in
-// the `locks` bridge, covered by the remaining entrega tests.
+// half (removed asserts, summary). Base selection stays in the `locks`
+// bridge, covered by the remaining entrega tests.
 #[test]
 fn cubre_candados_escanean_y_resumen() {
     let diff = "diff --git a/scripts/tests/test_x.py b/scripts/tests/test_x.py\n\
@@ -298,13 +298,9 @@ fn cubre_detalle_rojo_acotado() {
     );
 }
 
-// M-222 cubre `test_rojo_sin_fix_init.py` + `test_sync_solo_conflicto.py`:
-// support and prose selection predicates.
+// M-222 cubre `test_rojo_sin_fix_init.py`: the prose selection predicate.
 #[test]
-fn cubre_soporte_y_prosa() {
-    assert!(runner::es_soporte("scripts/tests/__init__.py"));
-    assert!(runner::es_soporte("scripts/tests/conftest.py"));
-    assert!(!runner::es_soporte("scripts/tests/test_x.py"));
+fn cubre_prosa() {
     assert!(runner::es_prosa("notas.md"));
     assert!(!runner::es_prosa("scripts/gate/runner.py"));
 }

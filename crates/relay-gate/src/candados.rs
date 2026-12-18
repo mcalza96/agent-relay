@@ -1,7 +1,7 @@
 //! Touched locks: the assertions a set of commits removes from test files.
 //!
 //! Ports the pure half of `scripts/gate/locks.py`: scanning a unified
-//! diff for removed assertion or skip lines, and the one-line summary.
+//! diff for removed assertion lines, and the one-line summary.
 //! Git stays in the Python bridge; this module never spawns. Per-tree
 //! file locks go through `fs4`, never global.
 

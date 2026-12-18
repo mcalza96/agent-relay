@@ -159,6 +159,14 @@ pub fn pasar(
             guardar(raiz, &id, &datos, None);
             continue;
         }
+        // The deploy poll below runs at most every CADENCE_S seconds, and
+        // the head lookup above it costs a GitHub round-trip of its own:
+        // within the cadence window the wait is kept untouched with no
+        // network at all. A close or a new head then waits one pass (at
+        // most CADENCE_S) before it is noticed.
+        if ahora - ultimo < CADENCE_S {
+            continue;
+        }
         let cabeza = match cabeza_abierta(forja, &proyecto, pr) {
             Ok(c) => c,
             Err(_) => continue,
@@ -191,9 +199,6 @@ pub fn pasar(
             lineas.push(format!(
                 "preview {id}: tope de espera en PR #{pr}; bloqueo al PO"
             ));
-            continue;
-        }
-        if ahora - ultimo < CADENCE_S {
             continue;
         }
         let estado = deploy::estado(forja, &proyecto, &sha);

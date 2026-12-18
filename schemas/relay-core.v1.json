@@ -4,63 +4,8 @@
       "description": "Quien emite el hecho: un rol o la sesion que ejecuta.",
       "type": "string"
     },
-    "Alcance": {
-      "description": "Hasta donde alcanza la capacidad: un pedido o un buzon.",
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "description": "Vale solo dentro de este pedido.",
-          "properties": {
-            "Pedido": {
-              "$ref": "#/$defs/PedidoId"
-            }
-          },
-          "required": [
-            "Pedido"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "Vale solo sobre este buzon.",
-          "properties": {
-            "Buzon": {
-              "$ref": "#/$defs/Buzon"
-            }
-          },
-          "required": [
-            "Buzon"
-          ],
-          "type": "object"
-        }
-      ]
-    },
     "ArbolId": {
       "type": "string"
-    },
-    "Buzon": {
-      "type": "string"
-    },
-    "Capacidad": {
-      "additionalProperties": false,
-      "description": "Prueba de identidad emitida al lanzar. Los campos son privados: nadie la\narma a mano fuera de este crate.",
-      "properties": {
-        "alcance": {
-          "$ref": "#/$defs/Alcance"
-        },
-        "rol": {
-          "$ref": "#/$defs/Rol"
-        },
-        "sesion": {
-          "$ref": "#/$defs/SesionId"
-        }
-      },
-      "required": [
-        "rol",
-        "alcance",
-        "sesion"
-      ],
-      "type": "object"
     },
     "Estado": {
       "description": "Estado estable del pedido. Solo el motor transiciona entre ellos.",
@@ -889,10 +834,6 @@
       "description": "Raiz del proyecto: siempre absoluta, se valida al construirse.",
       "type": "string"
     },
-    "Rol": {
-      "description": "Rol que porta la capacidad (po, pm, tecnica, urgencias...).",
-      "type": "string"
-    },
     "SesionId": {
       "type": "string"
     },
@@ -907,10 +848,6 @@
   "additionalProperties": false,
   "description": "Raiz del esquema versionado `schemas/relay-core.v1.json`.\n\nExiste solo para fijar el contrato con lo no-Rust (plugin buzon-relay en\nTS, guard de opencode): junta los tipos que se leen de disco en un solo\ndocumento y el test `esquema` falla si el generado difiere del publicado.",
   "properties": {
-    "capacidad": {
-      "$ref": "#/$defs/Capacidad",
-      "description": "Fija `Capacidad` y su `Alcance`."
-    },
     "estado": {
       "$ref": "#/$defs/Estado",
       "description": "Fija `Estado`, a donde traduce `desde_legacy`."
@@ -932,7 +869,6 @@
     "pedido",
     "evento",
     "estado",
-    "capacidad",
     "raiz"
   ],
   "title": "RelayCoreV1",

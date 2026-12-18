@@ -7,7 +7,7 @@ use relay_core::testkit::github::FalsoGitHub;
 use relay_engine::merge_previo::{falta_preview, prechequear, Freno, Previo};
 use relay_git::arbol::GitCli;
 use serde_json::json;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use relay_core::testkit::git::run as git;
 
@@ -138,4 +138,280 @@ fn the_preview_is_missing_only_without_the_key() {
     assert!(falta_preview(&c.root, 7));
     recibo(&c, "h", true);
     assert!(!falta_preview(&c.root, 7));
+}
+
+/// FLUJO-ARBOL-ANTES-DE-COLA: the declared tree tests run over the fusion
+/// before the merge queues, in the gate's tree mechanism and cache.
+#[cfg(unix)]
+mod arbol_antes_de_cola {
+    use super::*;
+    use relay_engine::merge_encolar::{encolar_merge, Encargo, Salida};
+
+    /// The machine registry of the test: slots and disk floor isolated.
+    fn maquina(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            dir.join("config.toml"),
+            "[topes]\ngate_disco_min_gb = 0.0\n[resources]\nheavy_slots = 1\n",
+        )
+        .unwrap();
+    }
+
+    /// An env var restored on drop: the test owns the process under nextest.
+    struct EnvGuard(&'static str, Option<std::ffi::OsString>);
+
+    impl EnvGuard {
+        fn set(clave: &'static str, valor: &Path) -> Self {
+            let anterior = std::env::var_os(clave);
+            std::env::set_var(clave, valor);
+            Self(clave, anterior)
+        }
+
+        fn remove(clave: &'static str) -> Self {
+            let anterior = std::env::var_os(clave);
+            std::env::remove_var(clave);
+            Self(clave, anterior)
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match &self.1 {
+                Some(v) => std::env::set_var(self.0, v),
+                None => std::env::remove_var(self.0),
+            }
+        }
+    }
+
+    struct Arbol {
+        _d: tempfile::TempDir,
+        gestion: PathBuf,
+        root: PathBuf,
+        project: PathBuf,
+        cache: PathBuf,
+        marca: PathBuf,
+        target: PathBuf,
+        marca_target: PathBuf,
+        head: String,
+    }
+
+    impl Arbol {
+        fn previo<'a>(&'a self, forja: &'a FalsoGitHub) -> Previo<'a> {
+            Previo {
+                project: &self.project,
+                root: &self.root,
+                gestion: &self.gestion,
+                pr: 7,
+                head: Some(&self.head),
+                candados_ok: None,
+                merge_auto: false,
+                git: &GitCli,
+                forja,
+            }
+        }
+    }
+
+    /// `main` declares the tree rule after the branch point (`LISTA` names
+    /// every `.txt`); with `rompe` the head adds `nuevo.txt` unlisted, so the
+    /// head alone has no rule to break and only the fusion is red (without
+    /// it, the head adds a file the rule ignores and the fusion is green).
+    /// The fake `cargo` enforces it, writes the JUnit naming the failed test
+    /// and the `[resources.cache]` and target markers.
+    fn caso_arbol(tests_arbol: bool, rompe: bool) -> Arbol {
+        let d = tempfile::tempdir().unwrap();
+        let gestion = d.path().join("gestion");
+        let root = gestion.join("inbox");
+        let project = d.path().join("app");
+        let cache = d.path().join("cache");
+        let marca = d.path().join("cache-vista");
+        let target = d.path().join("target-compartido");
+        let marca_target = d.path().join("target-visto");
+        let bin = d.path().join("bin");
+        std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+        std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
+        std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        let cargo = bin.join("cargo");
+        std::fs::write(
+            &cargo,
+            format!(
+                "#!/bin/sh\n\
+                 printf '%s' \"${{RELAY_CACHE_VISTA:-}}\" > '{marca}'\n\
+                 printf '%s' \"${{CARGO_TARGET_DIR:-}}\" > '{marca_target}'\n\
+                 [ -f LISTA ] || exit 0\n\
+                 for f in *.txt; do\n\
+                 \x20 if ! grep -qx \"$f\" LISTA; then\n\
+                 \x20   mkdir -p reports\n\
+                 \x20   printf '%s' '<testsuites><testsuite name=\"arbol\" tests=\"1\" failures=\"1\"><testcase classname=\"arbol\" name=\"reglas_unicas\"><failure message=\"sin listar\"/></testcase></testsuite></testsuites>' > reports/junit-rust.xml\n\
+                 \x20   echo 'test reglas_unicas ... FAILED'\n\
+                 \x20   exit 1\n\
+                 \x20 fi\n\
+                 done\n\
+                 exit 0\n",
+                marca = marca.display(),
+                marca_target = marca_target.display()
+            ),
+        )
+        .unwrap();
+        relay_core::fs::make_executable(&cargo).unwrap();
+        let mut config = String::from("ui = false\njunit = [\"reports/junit-rust.xml\"]\n");
+        if tests_arbol {
+            config.push_str("tests_arbol = [\"-p app --test arbol\"]\n");
+        }
+        config.push_str(&format!(
+            "[entorno_dev]\nPATH = \"{}:/usr/bin:/bin\"\nCARGO_TARGET_DIR = \"{}\"\n\
+             [resources.cache]\ndir = \"{}\"\nrequires = \"sh\"\n\
+             env = {{ RELAY_CACHE_VISTA = \"{{dir}}\" }}\n",
+            bin.display(),
+            target.display(),
+            cache.display()
+        ));
+        std::fs::write(project.join(".agent-relay/proyecto.toml"), config).unwrap();
+        // A cargo workspace: the tree then honours the declared target.
+        std::fs::write(
+            project.join("Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.0.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        std::fs::write(project.join("a.txt"), "uno\n").unwrap();
+        git(&project, &["init", "-q", "-b", "main"]);
+        git(&project, &["config", "user.email", "t@t"]);
+        git(&project, &["config", "user.name", "t"]);
+        git(&project, &["add", "."]);
+        git(&project, &["commit", "-qm", "base"]);
+        let base = git(&project, &["rev-parse", "HEAD"]);
+        // main advances with the rule the head will break.
+        std::fs::write(project.join("LISTA"), "a.txt\n").unwrap();
+        git(&project, &["add", "."]);
+        git(&project, &["commit", "-qm", "regla"]);
+        let main = git(&project, &["rev-parse", "HEAD"]);
+        git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
+        // The head comes from the branch point and adds an unlisted file
+        // (or one the rule does not read, when it must stay green).
+        git(&project, &["checkout", "-q", "--detach", &base]);
+        let nuevo = if rompe { "nuevo.txt" } else { "b.md" };
+        std::fs::write(project.join(nuevo), "dos\n").unwrap();
+        git(&project, &["add", "."]);
+        git(&project, &["commit", "-qm", "pr"]);
+        let head = git(&project, &["rev-parse", "HEAD"]);
+        std::fs::write(
+            root.join(".lanzar/T-1.delivery"),
+            json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": head,
+                   "project": project, "commit": "c1", "preview": "", "pm": "PM-x"})
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            gestion.join(".sesiones/aprobaciones.jsonl"),
+            format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
+        )
+        .unwrap();
+        Arbol {
+            _d: d,
+            gestion,
+            root,
+            project,
+            cache,
+            marca,
+            target,
+            marca_target,
+            head,
+        }
+    }
+
+    fn encargo<'a>(c: &'a Arbol, f: &'a FalsoGitHub) -> Encargo<'a> {
+        Encargo {
+            previo: c.previo(f),
+            ticket: Some("T-1"),
+            pm: Some("PM-x"),
+            request_id: Some("T-1"),
+            sin_rojo: None,
+            relay: Path::new("/no/existe/bin/relay"),
+        }
+    }
+
+    #[test]
+    fn a_tree_test_that_the_fusion_breaks_refuses_without_queueing() {
+        let c = caso_arbol(true, true);
+        let casa = tempfile::tempdir().unwrap();
+        maquina(casa.path());
+        let _dir = EnvGuard::set("AGENT_RELAY_DIR", casa.path());
+        let _held = EnvGuard::remove("RELAY_SLOT_HELD");
+        let _target = EnvGuard::remove("CARGO_TARGET_DIR");
+        let f = FalsoGitHub::default();
+        let salida = encolar_merge(&encargo(&c, &f)).unwrap();
+        let Salida::Rechazado(motivo) = salida else {
+            panic!("{salida:?}")
+        };
+        assert!(motivo.contains("reglas_unicas"), "{motivo}");
+        assert!(motivo.contains("origin/main"), "{motivo}");
+        assert!(
+            relay_gate::cola_io::leer(&c.gestion).unwrap().is_empty(),
+            "un rechazo no crea fila en la cola"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&c.marca).unwrap(),
+            c.cache.display().to_string(),
+            "las fases corren con la caché del gate"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&c.marca_target).unwrap(),
+            c.target.display().to_string(),
+            "las fases compilan en el target declarado, no en uno nuevo por chequeo"
+        );
+    }
+
+    #[test]
+    fn the_fusion_phases_reuse_the_gate_cache() {
+        let c = caso_arbol(true, false);
+        let casa = tempfile::tempdir().unwrap();
+        maquina(casa.path());
+        let _dir = EnvGuard::set("AGENT_RELAY_DIR", casa.path());
+        let _held = EnvGuard::remove("RELAY_SLOT_HELD");
+        let _target = EnvGuard::remove("CARGO_TARGET_DIR");
+        let f = FalsoGitHub::default();
+        assert_eq!(prechequear(&c.previo(&f)), None);
+        assert_eq!(
+            std::fs::read_to_string(&c.marca).unwrap(),
+            c.cache.display().to_string(),
+            "las fases corren con la caché del gate"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&c.marca_target).unwrap(),
+            c.target.display().to_string(),
+            "las fases compilan en el target declarado, no en uno nuevo por chequeo"
+        );
+    }
+
+    #[test]
+    fn without_tests_arbol_the_precheck_runs_nothing() {
+        let c = caso_arbol(false, true);
+        let casa = tempfile::tempdir().unwrap();
+        maquina(casa.path());
+        let _dir = EnvGuard::set("AGENT_RELAY_DIR", casa.path());
+        let _held = EnvGuard::remove("RELAY_SLOT_HELD");
+        let f = FalsoGitHub::default();
+        assert_eq!(prechequear(&c.previo(&f)), None);
+        assert!(!c.marca.exists(), "sin tests_arbol no corre nada");
+    }
+
+    #[test]
+    fn a_busy_machine_queues_without_running_the_tree_tests() {
+        let c = caso_arbol(true, true);
+        let casa = tempfile::tempdir().unwrap();
+        maquina(casa.path());
+        let _dir = EnvGuard::set("AGENT_RELAY_DIR", casa.path());
+        let _held = EnvGuard::remove("RELAY_SLOT_HELD");
+        let slots = casa.path().join("slots");
+        std::fs::create_dir_all(&slots).unwrap();
+        let candado = relay_core::fs::try_lock_path(&slots.join("merge-prechequeo.lock")).unwrap();
+        let f = FalsoGitHub::default();
+        assert_eq!(
+            prechequear(&c.previo(&f)),
+            None,
+            "sin cupo el merge encola y el gate decide"
+        );
+        assert!(!c.marca.exists(), "sin cupo no corre los tests de árbol");
+        drop(candado);
+    }
 }

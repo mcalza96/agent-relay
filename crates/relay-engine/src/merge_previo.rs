@@ -1,8 +1,10 @@
 //! What a merge can know without a suite, checked before it queues
 //! (RUST-66 B): ports `merge_precheck.prechequear` and `_falta_preview`.
-//! A doomed merge never takes a gate turn. It writes nothing and runs no
-//! tests. The frontier stays with the worker (`close._merge_pr` and
-//! `register`), which checks it again before anything reaches main.
+//! A doomed merge never takes a gate turn. It writes nothing and runs the
+//! declared tree tests only on the clean fusion (FLUJO-ARBOL-ANTES-DE-COLA),
+//! in a temporary tree of the gate's own mechanism and cache. The frontier
+//! stays with the worker (`close._merge_pr` and `register`), which checks it
+//! again before anything reaches main.
 
 use crate::firma_nativa::{self, Juicio};
 use relay_core::texto::primera_linea;
@@ -115,6 +117,112 @@ impl Freno {
     }
 }
 
+/// Refusal detail of a red tree run: the failing tests the JUnit names (at
+/// most three, like the gate's rejection), else the phase that stopped it.
+fn motivo_arbol(pr: u64, ran: &relay_gate::tree::Ran) -> String {
+    let detalle = match relay_gate::resumen::failure_names(ran.summary.as_ref()) {
+        Some(nombres) if !nombres.is_empty() => {
+            let cuantos = nombres.len();
+            let lista: Vec<&str> = nombres.iter().take(3).map(String::as_str).collect();
+            let resto = cuantos.saturating_sub(lista.len());
+            format!(
+                "{}{}",
+                lista.join(", "),
+                if resto > 0 {
+                    format!(" y {resto} más")
+                } else {
+                    String::new()
+                }
+            )
+        }
+        _ => relay_gate::verdict::fase_roja(&ran.run.output)
+            .map_or_else(|| "sin detalle".to_string(), |f| format!("fase roja: {f}")),
+    };
+    format!("los tests de árbol del PR #{pr} fallan sobre origin/main: {detalle}")
+}
+
+/// The declared tree tests (`tests_arbol`) over the clean fusion of `main`
+/// and `head` (FLUJO-ARBOL-ANTES-DE-COLA): the gate's own tree mechanism
+/// (`relay_gate::tree`) on a temporary worktree of the fusion commit, with
+/// the gate's compile cache (`[resources.cache]`).
+///
+/// The config is the fusion's own, not the checkout's: the gate judges F
+/// with F's `proyecto.toml`, and main's checkout may name a test the branch
+/// cut (#1939). `None` when the fusion declares none, the tests pass, or the
+/// machine has no free capacity: one tree check at a time (a machine lock)
+/// inside the gate's heavy quota (a heavy slot), both taken without waiting.
+/// Without capacity the merge queues and the gate decides, exactly as today.
+/// A red run refuses with its output; an infrastructure failure also lets
+/// the merge queue.
+fn tests_de_arbol(p: &Previo, main: &str, head: &str) -> Option<Freno> {
+    // The commit the gate would judge: the fusion tree with main and head as
+    // parents, built without touching the index or the worktree.
+    let (_arbol, commit) =
+        relay_git::fusion::fusion_temporal(p.git, p.project, main, head, p.pr, None).ok()?;
+    let cfg = relay_gate::delivery::config_del_arbol(p.git, p.project, commit.as_str())
+        .ok()?
+        .0;
+    if cfg.tests_arbol.is_empty() {
+        return None;
+    }
+    let mut con_ranura = std::env::var_os(relay_gate::ranuras::HELD_ENV).is_some();
+    let (_candado, ranura) = match relay_core::entorno::agent_relay_dir() {
+        Some(maquina) => {
+            let dir = relay_gate::ranuras::dir_ranuras(&maquina);
+            std::fs::create_dir_all(&dir).ok()?;
+            let candado = relay_core::fs::try_lock_path(&dir.join("merge-prechequeo.lock")).ok()?;
+            let ranura = if con_ranura {
+                None
+            } else {
+                Some(relay_gate::ranuras::try_take_slot(
+                    &dir,
+                    relay_gate::ranuras::limite_maquina(&maquina),
+                )?)
+            };
+            (Some(candado), ranura)
+        }
+        None => (None, None),
+    };
+    con_ranura |= ranura.is_some();
+    let (cache, _avisos) = relay_config::proyecto::cache_env(&cfg);
+    let mut extra = cache;
+    if con_ranura {
+        // The slot is already ours: the heavy commands of the phases must not
+        // wait for a second one (the same marker a gate run exports).
+        extra.insert(relay_gate::ranuras::HELD_ENV.to_string(), "1".to_string());
+    }
+    let setup = relay_gate::tree::Setup {
+        project: p.project.to_path_buf(),
+        gestion: p.gestion.to_path_buf(),
+        tool: p.project.to_path_buf(),
+        tip: commit.as_str().to_string(),
+        phases: relay_gate::delivery::tests_arbol_phases(&cfg),
+        junit: cfg.junit.clone(),
+        known_failures: cfg.fallos_conocidos.clone(),
+        extra,
+        overlay: None,
+        state: relay_gate::tree::State::from_config(cfg.estado.as_ref()).ok()?,
+        timeout_s: cfg.topes.gate_tope_s,
+        test_max_s: cfg.topes.pt_test_max_s,
+        failures_max: cfg.topes.pt_fallos_max,
+        clean_junit: false,
+        disco: relay_gate::tree::Disco::Maquina,
+    };
+    let inicio = std::time::Instant::now();
+    let ran = relay_gate::tree::run(&setup, p.git, false).ok()?;
+    let rojo = ran.run.code != 0
+        || ran.run.timed_out
+        || relay_gate::resumen::count(ran.summary.as_ref())
+            .is_some_and(|c| relay_gate::verdict::cuenta_con_fallos(c.fallidos, c.errores));
+    eprintln!(
+        "[prechequeo] tests de árbol del PR #{} sobre origin/main: {} en {:.1} s",
+        p.pr,
+        if rojo { "rojo" } else { "verde" },
+        inicio.elapsed().as_secs_f64()
+    );
+    rojo.then(|| Freno::Otro(motivo_arbol(p.pr, &ran)))
+}
+
 /// `None` when the merge may queue; else the reason of the first check
 /// that fails. Order: config, the PR's request, the open PR on that head
 /// (already merged is no refusal), signatures, preview (manual merge with
@@ -187,7 +295,11 @@ pub fn prechequear(p: &Previo) -> Option<Freno> {
     let al_dia = relay_git::ancestro(p.git, p.project, main, &head).unwrap_or(false);
     if !al_dia {
         match previa_fusion(p.git, p.project, main, &head) {
-            Ok((true, _)) => {}
+            Ok((true, _)) => {
+                if let Some(freno) = tests_de_arbol(p, main, &head) {
+                    return Some(freno);
+                }
+            }
             Ok((false, archivos)) => {
                 let lista: Vec<&str> = archivos.iter().take(5).map(String::as_str).collect();
                 return Some(Freno::Otro(format!(

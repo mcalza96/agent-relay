@@ -1,7 +1,7 @@
 //! RESOURCES-SLOTS criteria 1 and 3 over the slot locks.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_gate::ranuras::{es_pesado, limite_maquina, take_slot, take_slot_como};
+use relay_gate::ranuras::{es_pesado, limite_maquina, take_slot, take_slot_como, try_take_slot};
 use std::time::{Duration, Instant};
 
 fn prefijos(p: &[&str]) -> Vec<String> {
@@ -48,6 +48,31 @@ fn two_slots_hold_two_at_once() {
     })
     .unwrap();
     assert_ne!(a.indice, b.indice);
+}
+
+// The non-blocking take: a free slot is taken at once, a busy one gives up
+// instead of waiting (a precheck without capacity queues and lets the gate run).
+#[test]
+fn try_take_slot_never_waits() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = try_take_slot(dir.path(), 1).unwrap();
+    assert!(try_take_slot(dir.path(), 1).is_none());
+    drop(a);
+    assert!(try_take_slot(dir.path(), 1).is_some());
+}
+
+// GATE-PRIORIDAD-RANURA: a gate waiting for a slot keeps the next free one;
+// the non-blocking take gives up instead of competing with it.
+#[test]
+fn try_take_slot_yields_to_a_waiting_gate() {
+    let dir = tempfile::tempdir().unwrap();
+    let marca = dir
+        .path()
+        .join(format!(".espera-gate-{}-0", std::process::id()));
+    std::fs::write(&marca, "").unwrap();
+    assert!(try_take_slot(dir.path(), 4).is_none());
+    std::fs::remove_file(&marca).unwrap();
+    assert!(try_take_slot(dir.path(), 4).is_some());
 }
 
 // GATE-PRIORIDAD-RANURA: with one slot held, a waiting gate takes the freed

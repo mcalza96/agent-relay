@@ -288,6 +288,34 @@ fn local_role_does_not_invalidate_tree() {
     assert_eq!(book(g.path())[0]["resultado"], "ok-incremental");
 }
 
+/// El harness de un rol lo puede sobreescribir `local.toml` (no versionado):
+/// cambiarlo en `proyecto.toml` sin regenerar no invalida el árbol.
+#[test]
+fn harness_de_un_rol_no_invalida_el_arbol() {
+    let (p, _g) = repo_vigente("[roles.dev]\nharness = \"grok\"\nmodelo = \"composer-2.5\"\n");
+    relay_gate::arbol_generado::escribir_vigente(p.path()).unwrap();
+    git(p.path(), &["add", "."]);
+    git(p.path(), &["commit", "-q", "-m", "rol dev con su árbol"]);
+    let config = std::fs::read_to_string(p.path().join(".agent-relay/proyecto.toml")).unwrap();
+    std::fs::write(
+        p.path().join(".agent-relay/proyecto.toml"),
+        config.replace("harness = \"grok\"", "harness = \"opencode\""),
+    )
+    .unwrap();
+    git(p.path(), &["add", "."]);
+    git(p.path(), &["commit", "-q", "-m", "harness sin regenerar"]);
+    let en_disco = relay_gate::arbol_generado::verificar(p.path());
+    assert!(
+        en_disco.is_ok(),
+        "el harness de un rol invalida el árbol en disco: {en_disco:?}"
+    );
+    let en_commit = relay_gate::arbol_generado::verificar_commit(p.path(), &head(p.path()));
+    assert!(
+        en_commit.is_ok(),
+        "el harness de un rol invalida el árbol del commit: {en_commit:?}"
+    );
+}
+
 /// A commit that only touches code on top of `base`.
 fn commit_de_codigo(p: &Path) {
     std::fs::write(p.join("codigo.txt"), "x\n").unwrap();
