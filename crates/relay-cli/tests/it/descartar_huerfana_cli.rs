@@ -1,96 +1,13 @@
 //! RUST-66 step 2 (MD-4): what `relay dev_worktree descartar` retires besides
-//! the request: the gate queue rows of the request and the open line left
-//! without live requests (LINEA-HUERFANA). Replaces
-//! `test_ticket_previo::LineaHuerfanaTest` and
+//! the request: the gate queue rows of the request. Replaces
 //! `test_gate_cola_reemplazo::DescartarTest`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[path = "descartar_mundo/mod.rs"]
 mod descartar_mundo;
 
-use descartar_mundo::{con_linea, correr, linea, Mundo, ID};
+use descartar_mundo::{Mundo, ID};
 use serde_json::json;
-
-/// Was `test_descartar_unico_pedido_deja_linea_discarded…` and
-/// `test_abort_unico_pedido_tambien_descarta_la_linea`: retiring the last
-/// live request of a line without PR discards the line, delivered or not.
-#[test]
-fn the_last_request_of_a_line_takes_the_line_with_it() {
-    let mut m = Mundo::nuevo();
-    con_linea(&mut m, &[]);
-    m.entregar("delivered");
-    let (code, v, err) = m.descartar(ID, "rojo-dev");
-    assert_eq!(
-        (code, v["status"].as_str()),
-        (0, Some("descartado")),
-        "{err}"
-    );
-    assert_eq!(linea(&m)["motivo"], "sin pedidos vivos");
-
-    let mut sin = Mundo::nuevo();
-    con_linea(&mut sin, &[]);
-    let (code, _, err) = sin.descartar(ID, "alcance-partido");
-    assert_eq!(code, 0, "{err}");
-    assert_eq!(linea(&sin)["motivo"], "sin pedidos vivos");
-}
-
-/// Was `test_linea_con_pedido_vivo_no_se_toca`.
-#[test]
-fn a_line_with_another_live_request_is_kept() {
-    let mut m = Mundo::nuevo();
-    let mut otro = m.entry.clone();
-    otro["id"] = json!("TK-2--PM-a--002");
-    otro["session"] = json!("ses-2");
-    otro["linea"] = json!("x");
-    con_linea(&mut m, std::slice::from_ref(&otro));
-    let mut recibo = otro.clone();
-    recibo["status"] = json!("delivered");
-    recibo["commit"] = m.entry["base"].clone();
-    let ruta = m.root.join(".lanzar").join("TK-2--PM-a--002.delivery");
-    std::fs::write(ruta, recibo.to_string()).unwrap();
-    let (code, _, err) = m.descartar(ID, "premisa-falsa");
-    assert_eq!(code, 0, "{err}");
-    assert!(linea(&m).get("motivo").is_none(), "{}", linea(&m));
-}
-
-/// Was `test_revert_de_linea_ok_delega_en_abort`: the integra reverts
-/// cleanly and the request is retired.
-#[test]
-fn a_clean_revert_lets_the_discard_go_on() {
-    let mut m = Mundo::nuevo();
-    con_linea(&mut m, &[]);
-    relay_request::lineas_integra::integrar(&m.root, "x", ID, "TK-1", &m.tip).unwrap();
-    let (code, v, err) = m.descartar(ID, "bug-flujo");
-    assert_eq!(
-        (code, v["status"].as_str()),
-        (0, Some("descartado")),
-        "{err}"
-    );
-    assert!(
-        !m.dir.exists() && m.rama(),
-        "a local-only tip keeps its branch"
-    );
-    assert_eq!(linea(&m)["motivo"], "sin pedidos vivos");
-}
-
-/// Was `test_revert_de_linea_en_conflicto_no_llega_a_abort`: the request's
-/// integra that no longer reverts cleanly stops the discard with the
-/// worktree, the branch and the line intact.
-#[test]
-fn a_revert_in_conflict_stops_before_retiring_anything() {
-    let mut m = Mundo::nuevo();
-    con_linea(&mut m, &[]);
-    relay_request::lineas_integra::integrar(&m.root, "x", ID, "TK-1", &m.tip).unwrap();
-    let dir = m.root.parent().unwrap().parent().unwrap().join("linea-x");
-    std::fs::write(dir.join("hecho.txt"), "otro pedido lo cambió\n").unwrap();
-    correr(&dir, "git", &["commit", "-q", "-am", "otro"]);
-    let antes = correr(&dir, "git", &["rev-parse", "HEAD"]);
-    let (code, _, err) = m.descartar(ID, "bug-flujo");
-    assert_eq!(code, 2);
-    assert!(err.contains("conflicto al revertir Integra"), "{err}");
-    assert!(m.dir.exists() && m.rama() && !m.ruta().exists());
-    assert_eq!(correr(&dir, "git", &["rev-parse", "HEAD"]), antes);
-}
 
 /// Was `DescartarTest::test_descartar_enganca_el_retiro_de_la_cola`: the
 /// request's live gate rows leave the queue; other rows stay.

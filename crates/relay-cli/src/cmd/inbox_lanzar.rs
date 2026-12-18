@@ -7,13 +7,12 @@ use relay_engine::lanzador::encolar::{encolar, Pedido, PuertoOpencode};
 use relay_harness::sesion::Opencode;
 use std::path::{Path, PathBuf};
 
-const VALORES: [&str; 9] = [
+const VALORES: [&str; 8] = [
     "--pm",
     "--ticket",
     "--prompt",
     "--from",
     "--repo",
-    "--linea",
     "--harness",
     "--modelo",
     "--causa",
@@ -109,7 +108,6 @@ pub fn run(args: &[String]) -> i32 {
         cause,
         retry_sha,
         project: flags.get("--repo").map(String::as_str),
-        linea: flags.get("--linea").map(String::as_str),
         harness: flags.get("--harness").map(String::as_str),
         modelo: flags.get("--modelo").map(String::as_str),
     };

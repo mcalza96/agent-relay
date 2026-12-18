@@ -1,125 +1,9 @@
 #![forbid(unsafe_code)]
-//! Registration checks: the delivery matches the launch, the observed
-//! PR replaces nothing silently, and the engine rule only fires on a
-//! delivered request without a PR (`register._pr_registration`,
-//! `engine_register.motivo_espera`/`aplica`).
+//! Registration checks: the delivery matches the launch and the observed
+//! PR replaces nothing silently (`register._pr_registration`).
 
 use super::MOTIVO_SHA_REVISADO;
 use serde::{Deserialize, Serialize};
-
-/// Why the engine rule does not register today; the flag says whether the
-/// PM must decide (port of `motivo_espera`).
-#[must_use]
-#[allow(clippy::too_many_arguments)]
-pub fn motivo_espera(
-    estado: &str,
-    pr: Option<u64>,
-    linea: Option<&str>,
-    pid: &str,
-    pendientes_sin_este: usize,
-    linea_pr: Option<u64>,
-    linea_corrige: bool,
-    linea_existe: bool,
-    linea_estado: Option<&str>,
-    integrada: bool,
-) -> Option<(String, bool)> {
-    if estado != "delivered" || pr.is_some() {
-        return None;
-    }
-    let linea = linea?;
-    if pendientes_sin_este > 0 {
-        let n = pendientes_sin_este;
-        return Some((
-            format!(
-                "línea {linea} con {n} pedido{} sin integrar",
-                if n > 1 { "s" } else { "" }
-            ),
-            false,
-        ));
-    }
-    if linea_pr.is_some() && !linea_corrige {
-        return None;
-    }
-    if !linea_existe {
-        return Some((format!("pedido huérfano: línea {linea} sin registro"), true));
-    }
-    if linea_estado.is_some_and(|e| e == "closed" || e == "discarded") {
-        return Some((format!("línea {linea} cerrada sin PR"), true));
-    }
-    if !integrada {
-        return Some((
-            format!("pedido {pid} sin integrar en la línea {linea}"),
-            false,
-        ));
-    }
-    None
-}
-
-/// Whether the engine rule fires (port of `aplica`).
-///
-/// `gate_vigente`, `registro_reciente` and `lote_con_pr_propia` are gathered
-/// caller-side (gate ledger, receipt marks, batch rule): this only decides.
-#[must_use]
-#[allow(clippy::too_many_arguments)]
-pub fn aplica(
-    estado: &str,
-    pr: Option<u64>,
-    pr_head: Option<&str>,
-    commit: Option<&str>,
-    reubicada: bool,
-    reubicando: bool,
-    excepcion: bool,
-    espera: bool,
-    linea: Option<&str>,
-    integrada: bool,
-    pendientes_sin_este: usize,
-    gate_vigente: bool,
-    registro_reciente: bool,
-    lote_con_pr_propia: bool,
-    comentario_merge: bool,
-) -> bool {
-    if estado != "delivered" {
-        return false;
-    }
-    if comentario_merge {
-        return true;
-    }
-    if linea.is_none()
-        && pr.is_some()
-        && pr_head.is_some()
-        && reubicada
-        && commit != pr_head
-        && !reubicando
-    {
-        return true;
-    }
-    let gate = gate_vigente || registro_reciente;
-    if linea.is_none()
-        && pr.is_some()
-        && pr_head.is_some()
-        && commit != pr_head
-        && !reubicada
-        && !reubicando
-        && !excepcion
-        && !espera
-        && !gate
-    {
-        return true;
-    }
-    if pr.is_some() {
-        return false;
-    }
-    if lote_con_pr_propia {
-        return true;
-    }
-    if linea.is_none() {
-        return true;
-    }
-    if integrada && pendientes_sin_este == 0 {
-        return true;
-    }
-    false
-}
 
 /// The observed PR the registration reuses, as the rule validated it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,8 +54,6 @@ pub fn validar_registro(
     mismo_head: Option<bool>,
     contiene: Option<bool>,
     mergeada: bool,
-    pid: &str,
-    linea: Option<&str>,
 ) -> Result<Option<u64>, String> {
     if estado != "delivered" {
         return Err("solo una entrega pendiente admite registrar PR o preview".to_string());
@@ -205,14 +87,9 @@ pub fn validar_registro(
     // A forge-merged PR integrated its judged head as the merge's parent
     // (already checked caller-side): the head need not descend from the
     // delivery for the registration to stand.
-    match (contiene, linea) {
-        (_, _) if mergeada => Ok(reemplazo),
-        (Some(false), Some(nombre)) => Err(format!(
-            "el head del PR no contiene la entrega {pid}; intégrala a la línea {nombre} \
-             con `relay dev_worktree integrar` y registra el PR por línea con \
-             `relay dev_worktree registrar-pr --linea {nombre}`"
-        )),
-        (Some(false), None) => Err(
+    match contiene {
+        _ if mergeada => Ok(reemplazo),
+        Some(false) => Err(
             "el head del PR no contiene la entrega; reubícala con relay dev_worktree reubicar \
              y abre el PR desde la rama del pedido"
                 .to_string(),

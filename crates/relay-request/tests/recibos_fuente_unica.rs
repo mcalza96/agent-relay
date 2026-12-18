@@ -101,11 +101,6 @@ fn readers_match_the_file_walk_without_a_base() {
         relay_request::recibos::head_registrado(&root, 9).expect("head"),
         Some(HEAD9.to_string())
     );
-    assert_eq!(relay_request::lineas::pr_de_linea(&root, "n"), Some(7));
-    assert_eq!(
-        relay_request::lineas::pr_abierta_de_linea(&root, "n"),
-        Some(7)
-    );
     let rutas: BTreeMap<String, PathBuf> = relay_log::receipts_with_path_at(&root)
         .into_iter()
         .map(|(id, ruta, _)| (id, ruta))
@@ -139,12 +134,6 @@ fn readers_match_the_file_walk_from_the_table() {
     assert_eq!(
         relay_request::recibos::head_registrado(&root, 7).expect("head"),
         Some(HEAD7.to_string())
-    );
-    assert_eq!(relay_request::lineas::pr_de_linea(&root, "n"), Some(7));
-    assert_eq!(
-        relay_request::lineas::pr_abierta_de_linea(&root, "n"),
-        Some(7),
-        "row timestamps keep the file order"
     );
     let rutas: BTreeMap<String, PathBuf> = relay_log::receipts_with_path_at(&root)
         .into_iter()

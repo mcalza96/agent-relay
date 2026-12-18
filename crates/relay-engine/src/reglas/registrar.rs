@@ -2,36 +2,10 @@ use std::cell::RefCell;
 
 use serde_json::{json, Value};
 
-use crate::avanzar::{pm_de, ticket_de, Contexto, Falla, Regla, FINAL};
+use crate::avanzar::{Contexto, Falla, Regla, FINAL};
 use relay_core::json::texto_lleno;
 
 use super::{entero, verdadero, Mundo};
-
-/// Statuses whose request no longer lives.
-fn final_(datos: &Value) -> bool {
-    texto_lleno(datos, "status")
-        .is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
-}
-
-/// Live requests of `linea` not yet integrated.
-fn pendientes(recibos: &[(String, Value)], linea: &str) -> Vec<String> {
-    recibos
-        .iter()
-        .filter(|(_, d)| {
-            texto_lleno(d, "linea") == Some(linea) && !final_(d) && !verdadero(d, "linea_integrada")
-        })
-        .map(|(id, _)| id.clone())
-        .collect()
-}
-
-/// The PR that freezes a line: the lowest one among its live requests.
-fn pr_de_linea(recibos: &[(String, Value)], linea: &str) -> Option<u64> {
-    recibos
-        .iter()
-        .filter(|(_, d)| texto_lleno(d, "linea") == Some(linea) && !final_(d))
-        .filter_map(|(_, d)| entero(d, "pr"))
-        .min()
-}
 
 /// Last re-register of a quiet PR: gives the gate its window.
 pub const MARCA_REGISTRO: &str = "registro_quieta_ts";
@@ -39,9 +13,6 @@ pub const MARCA_REGISTRO: &str = "registro_quieta_ts";
 pub const MARCA_RECHAZO_GITHUB: &str = "merge_github_rechazo";
 /// `(pr, head, url)` of the signature request.
 pub const MARCA_FIRMA_GITHUB: &str = "merge_github_firma_pedida";
-/// Batch lines (`lote-*`).
-pub const PREFIJO_LOTE: &str = "lote-";
-
 /// Seconds since the epoch of a number or an ISO-8601 text.
 pub fn epoch(valor: Option<&Value>) -> Option<f64> {
     let v = valor?;
@@ -105,12 +76,6 @@ pub fn pr_propia(datos: &Value) -> Option<String> {
             },
             str::to_string,
         ));
-    }
-    let pr = entero(datos, "pr").or_else(|| entero(datos, "pr_abierta"));
-    if let Some(pr) = pr {
-        if texto_lleno(datos, "linea").is_some_and(|l| l.starts_with(PREFIJO_LOTE)) {
-            return Some(format!("PR #{pr}"));
-        }
     }
     let rama = texto_lleno(datos, "branch").unwrap_or("");
     match texto_lleno(datos, "id") {
@@ -228,8 +193,7 @@ impl<'a> Registrar<'a> {
     }
 
     fn quieta(&self, entry: &Value, datos: &Value, ahora: f64) -> bool {
-        texto_lleno(entry, "linea").is_none()
-            && texto_lleno(datos, "status") == Some("delivered")
+        texto_lleno(datos, "status") == Some("delivered")
             && verdadero(datos, "pr")
             && verdadero(datos, "pr_head")
             && datos.get("commit") != datos.get("pr_head")
@@ -237,60 +201,6 @@ impl<'a> Registrar<'a> {
                 .iter()
                 .any(|k| verdadero(datos, k))
             && !self.gate_vigente(entry, datos, ahora)
-    }
-
-    /// Why it is not registered today, and whether only the PM can solve it.
-    fn motivo_espera(&self, entry: &Value, datos: &Value) -> Option<(String, bool)> {
-        let linea = texto_lleno(entry, "linea");
-        let id = texto_lleno(datos, "id").unwrap_or("");
-        let pendientes = linea.map_or(0, |l| {
-            pendientes(self.recibos, l)
-                .iter()
-                .filter(|p| p.as_str() != id)
-                .count()
-        });
-        let registro = linea.and_then(|l| self.mundo.borrow().linea(l));
-        relay_request::register_pr::validacion::motivo_espera(
-            texto_lleno(datos, "status").unwrap_or(""),
-            entero(datos, "pr"),
-            linea,
-            id,
-            pendientes,
-            linea.and_then(|l| pr_de_linea(self.recibos, l)),
-            linea.is_some()
-                && self.mundo.borrow().estado_fila(entry).as_deref() == Some("returned"),
-            registro.is_some() || linea.is_none(),
-            registro.as_ref().and_then(|r| texto_lleno(r, "status")),
-            verdadero(datos, "linea_integrada"),
-        )
-    }
-
-    fn espera_registro(
-        ctx: &mut Contexto,
-        entry: &Value,
-        datos: &mut Value,
-        motivo: &str,
-        salida: bool,
-    ) {
-        let nueva = json!({"regla": "registrar", "motivo": motivo, "commit": datos.get("commit")});
-        if datos.get("espera") == Some(&nueva) {
-            return;
-        }
-        *datos = ctx.proyectar(datos, json!({"espera": nueva}), &[]);
-        if salida {
-            let pid = texto_lleno(datos, "id").unwrap_or("").to_string();
-            let ticket = ticket_de(entry, datos, &pid).to_string();
-            let i = ctx.inbox.display().to_string();
-            let texto = format!(
-                "[encargo] {ticket}: entregado sin PR y sin salida automática en registrar: {motivo}. \
-                 Resuélvelo con `relay dev_worktree registrar-pr {i} --pedido {pid} --pr <N> --sha <SHA>`, \
-                 `relay dev_worktree integrar {i} {pid}` o \
-                 `relay dev_worktree descartar {i} --pedido {pid} --causa CAUSA` \
-                 (CAUSA de la lista cerrada: rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa)"
-            );
-            let pm = pm_de(entry, datos, ctx.po).to_string();
-            ctx.efectos.avisar(&pm, &ticket, None, &texto);
-        }
     }
 
     fn pedir_firma(ctx: &mut Contexto, datos: &mut Value, url: &str) {
@@ -375,9 +285,6 @@ impl<'a> Registrar<'a> {
         datos: &mut Value,
         pr_nueva: u64,
     ) {
-        if texto_lleno(entry, "linea").is_some() {
-            return;
-        }
         let id = texto_lleno(datos, "id").unwrap_or("").to_string();
         let ticket_de_recibo = |pid: &str, d: &Value| {
             texto_lleno(d, "ticket")
@@ -455,10 +362,8 @@ impl Regla for Registrar<'_> {
             self.comentario = Some(url);
             return Ok(true);
         }
-        let linea = texto_lleno(entry, "linea");
         // RE-REGISTRA-REUBICADA: a registered PR whose head changed.
-        if linea.is_none()
-            && verdadero(datos, "pr")
+        if verdadero(datos, "pr")
             && verdadero(datos, "pr_head")
             && verdadero(datos, "reubicada")
             && datos.get("commit") != datos.get("pr_head")
@@ -469,25 +374,7 @@ impl Regla for Registrar<'_> {
         if self.quieta(entry, datos, ctx.ahora) {
             return Ok(true);
         }
-        if verdadero(datos, "pr") {
-            return Ok(false);
-        }
-        // RETRY-PR-ABIERTA-REGISTRA: a batch retry with its own PR registers by itself.
-        if texto_lleno(datos, "linea").is_some_and(|l| l.starts_with(PREFIJO_LOTE))
-            && pr_propia(datos).is_some()
-        {
-            return Ok(true);
-        }
-        let Some(linea) = linea else {
-            return Ok(true);
-        };
-        if verdadero(datos, "linea_integrada") && pendientes(self.recibos, linea).is_empty() {
-            return Ok(true);
-        }
-        if let Some((motivo, pm)) = self.motivo_espera(entry, datos) {
-            Self::espera_registro(ctx, entry, datos, &motivo, pm);
-        }
-        Ok(false)
+        Ok(!verdadero(datos, "pr"))
     }
 
     fn avanzar(
@@ -540,7 +427,6 @@ impl Regla for Registrar<'_> {
             }
             return Ok(());
         }
-        let linea = texto_lleno(entry, "linea").map(str::to_string);
         let quieta = self.quieta(entry, datos, ctx.ahora);
         let resultado = (|| {
             let (pr, sha) = if quieta {
@@ -552,20 +438,15 @@ impl Regla for Registrar<'_> {
                         .head_real(Self::proyecto(entry, datos), pr)?,
                 )
             } else {
-                self.mundo
-                    .borrow_mut()
-                    .asegurar(linea.as_deref().unwrap_or(&id), self.recibos)?
+                self.mundo.borrow_mut().asegurar(&id, self.recibos)?
             };
-            let (pr_txt, quien, nombre) = match &linea {
-                Some(l) => (pr.to_string(), "--linea", l.clone()),
-                None => (pr.to_string(), "--pedido", id.clone()),
-            };
+            let pr_txt = pr.to_string();
             self.mundo.borrow_mut().relay(&[
                 "dev_worktree",
                 "registrar-pr",
                 &inbox,
-                quien,
-                &nombre,
+                "--pedido",
+                &id,
                 "--pr",
                 &pr_txt,
                 "--sha",
@@ -581,7 +462,7 @@ impl Regla for Registrar<'_> {
                 }
                 Ok(())
             }
-            Err(Falla::Error(motivo)) if linea.is_none() => Err(Falla::Error(format!(
+            Err(Falla::Error(motivo)) => Err(Falla::Error(format!(
                 "{motivo} Si main avanzó con conflicto, reubica el pedido {id} en su worktree con \
                  `relay dev_worktree reubicar {inbox} --pedido {id}`; si la fusión es limpia, no \
                  reubiques. Tras reubicar, el motor empuja y re-registra solo: no corras registrar-pr"

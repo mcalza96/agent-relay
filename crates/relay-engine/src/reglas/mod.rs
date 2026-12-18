@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
-//! RUST-65 C: the three motor rules (`integrar`, `registrar`, `resume`), port
-//! of `worktree/engine_{integrate,register,resume}.py`. Every outside read or
+//! RUST-65 C: the motor rules (`registrar`, `resume`, …), port
+//! of `worktree/engine_{register,resume}.py`. Every outside read or
 //! write goes through [`Mundo`], so the decisions are testable with doubles.
 
 use std::collections::BTreeSet;
@@ -11,19 +11,17 @@ use serde_json::Value;
 use crate::avanzar::Falla;
 
 mod entrega_autorizada;
-mod integrar;
 mod pr_quieta;
 mod reanudar;
 mod registrar;
 mod stuck;
 
 pub use self::entrega_autorizada::EntregaAutorizada;
-pub use self::integrar::Integrar;
 pub use self::pr_quieta::PrQuieta;
 pub use self::reanudar::Reanudar;
 pub use self::registrar::{
     epoch, merge_del_dueno, pr_propia, Registrar, MARCA_FIRMA_GITHUB, MARCA_RECHAZO_GITHUB,
-    MARCA_REGISTRO, PREFIJO_LOTE,
+    MARCA_REGISTRO,
 };
 pub use self::stuck::Stuck;
 
@@ -37,8 +35,6 @@ pub trait Mundo {
     fn tope_detenido_s(&self, proyecto: &str) -> f64;
     /// `gate_tope_s` of the project.
     fn tope_gate_s(&self, proyecto: &str) -> f64;
-    /// The line record (event-store row since FUENTE-UNICA-S8), if any.
-    fn linea(&self, nombre: &str) -> Option<Value>;
     /// Does `directorio` exist?
     fn existe(&self, directorio: &str) -> bool;
     /// STATUS cell state of the request's ticket (`returned`, `closed`, …).

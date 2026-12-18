@@ -1,5 +1,5 @@
-//! `relay dev_worktree registrar-pr <root> (--pedido ID | --linea L |
-//! --pedido-propio) --pr N --sha SHA [--sin-rojo MOTIVO] [--candados-ok MOTIVO]
+//! `relay dev_worktree registrar-pr <root> (--pedido ID | --pedido-propio)
+//! --pr N --sha SHA [--sin-rojo MOTIVO] [--candados-ok MOTIVO]
 //! [--estado-ok MOTIVO] [--regate MOTIVO] [--completo]`: registration is native.
 //! `--pedido-propio` (the `po` mailbox only) first creates the request of a PR
 //! the PO opened itself (`relay_engine::pedido_propio`), then registers it. `--sin-rojo` and
@@ -11,7 +11,6 @@ use crate::args::{flag, flag_present, posicional};
 use relay_avisos::envio::Entorno;
 use relay_config::roles;
 use relay_core::json::texto;
-use relay_engine::avanzar::FINAL;
 use relay_engine::avisos_real::{config_de, EntornoReal};
 use relay_engine::decision_dueno::{exigir_decision_dueno, Exigencia};
 use relay_engine::firmante::{adapters, dir_adapters, sesion_registrada, Firmante, SistemaReal};
@@ -23,9 +22,8 @@ use relay_git::github::GhCli;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-const CON_VALOR: [&str; 8] = [
+const CON_VALOR: [&str; 7] = [
     "--pedido",
-    "--linea",
     "--pr",
     "--sha",
     "--sin-rojo",
@@ -37,24 +35,6 @@ const CON_VALOR: [&str; 8] = [
 fn falla(e: &str) -> i32 {
     eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
     2
-}
-
-/// Line requests not final and already integrated (`line_requests` +
-/// `linea_integrada`).
-fn de_linea(root: &Path, linea: &str) -> Vec<String> {
-    relay_log::receipts_with_path_at(root)
-        .into_iter()
-        .filter(|(_, _, d)| {
-            d.get("linea").and_then(Value::as_str) == Some(linea)
-                && !d
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
-                && d.get("linea_integrada")
-                    .is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
-        })
-        .map(|(id, _, _)| id)
-        .collect()
 }
 
 /// The application's main checkout: the first entry of `git worktree list`
@@ -75,7 +55,7 @@ fn checkout_principal(repo: &Path) -> Result<PathBuf, String> {
 pub fn run(args: &[String]) -> i32 {
     let root = posicional(&args[1..], &CON_VALOR);
     let Some(root) = root else {
-        eprintln!("uso: relay dev_worktree registrar-pr <root> (--pedido ID | --linea L | --pedido-propio) --pr N --sha SHA");
+        eprintln!("uso: relay dev_worktree registrar-pr <root> (--pedido ID | --pedido-propio) --pr N --sha SHA");
         return 2;
     };
     let root = match relay_core::inbox::require_inbox(Path::new(&root)) {
@@ -96,14 +76,10 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 fn ejecutar(args: &[String], root: &Path) -> Result<Value, String> {
-    let (pedido, linea) = (flag(args, "--pedido"), flag(args, "--linea"));
+    let pedido = flag(args, "--pedido");
     let es_propio = flag_present(args, "--pedido-propio");
-    if es_propio {
-        if pedido.is_some() || linea.is_some() {
-            return Err("--pedido-propio no se combina con --pedido ni --linea".to_string());
-        }
-    } else if pedido.is_some() == linea.is_some() {
-        return Err("registrar-pr exige --pedido, --linea o --pedido-propio, uno solo".to_string());
+    if es_propio == pedido.is_some() {
+        return Err("registrar-pr exige --pedido o --pedido-propio, uno solo".to_string());
     }
     let pr = flag(args, "--pr")
         .and_then(|p| p.parse::<u64>().ok())
@@ -143,10 +119,9 @@ fn ejecutar(args: &[String], root: &Path) -> Result<Value, String> {
         relay: Some(relay.clone()),
     };
     let mut forja = GhCli;
-    let ids: Vec<String> = match (pedido, linea) {
-        (Some(p), _) => vec![p.to_string()],
-        (None, Some(l)) => de_linea(root, l),
-        (None, None) if es_propio => {
+    let ids: Vec<String> = match pedido {
+        Some(p) => vec![p.to_string()],
+        None if es_propio => {
             let principal = checkout_principal(&repo)?;
             let cuando = Entorno::cuando(&entorno);
             vec![crear(&Propio {
@@ -160,7 +135,7 @@ fn ejecutar(args: &[String], root: &Path) -> Result<Value, String> {
                 cuando: &cuando,
             })?]
         }
-        (None, None) => Vec::new(),
+        None => Vec::new(),
     };
     let mut filas = Vec::new();
     for id in &ids {
@@ -170,7 +145,6 @@ fn ejecutar(args: &[String], root: &Path) -> Result<Value, String> {
             request_id: id,
             pr,
             sha,
-            via_linea: linea.is_some(),
             sin_rojo,
             candados_ok: candados,
             estado_ok: flag(args, "--estado-ok"),
@@ -184,9 +158,5 @@ fn ejecutar(args: &[String], root: &Path) -> Result<Value, String> {
         };
         filas.push(registrar(&mut r)?);
     }
-    Ok(if linea.is_some() {
-        Value::Array(filas)
-    } else {
-        filas.pop().unwrap_or(Value::Null)
-    })
+    Ok(filas.pop().unwrap_or(Value::Null))
 }

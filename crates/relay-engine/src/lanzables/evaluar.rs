@@ -35,8 +35,6 @@ pub struct Candidato {
     pub avisar: Option<String>,
     /// Freeze rejection text (`lecturas.congelado`), if any.
     pub congelado: Option<String>,
-    /// `**Línea:**` declared in the ticket header, if any.
-    pub linea_declarada: Option<String>,
     /// Whether the ticket file declares `estado: semilla`.
     pub semilla: bool,
     /// `(position, mother)` among the ids sharing its `**Madre:**`, if any.
@@ -55,12 +53,6 @@ pub struct Proyeccion {
     pub dropped: BTreeSet<String>,
     /// Managed mailboxes (`PM-…`).
     pub pms: Vec<String>,
-    /// Open line → owning PM.
-    pub duenos: BTreeMap<String, String>,
-    /// Open line → integrated tickets.
-    pub integrados: BTreeMap<String, BTreeSet<String>>,
-    /// `registros por línea`: files that never clash nor freeze.
-    pub registros_linea: BTreeSet<String>,
     /// Machine quota resolved by the feeder.
     pub cupo: Cupo,
     /// Margin warnings by ticket (`frontera.txt` R5); informational only.
@@ -81,12 +73,10 @@ pub struct Cupo {
 pub struct Fila {
     /// Ticket id.
     pub ticket: String,
-    /// Owning PM (or the clashing line owner); `None` without a lane owner.
+    /// Owning PM; `None` without a lane owner.
     pub pm: Option<String>,
     /// `None` means launchable now.
     pub motivo: Option<String>,
-    /// `**Línea:**` declared in the ticket header.
-    pub linea: Option<String>,
     /// Hitos notice target, only when launchable.
     pub avisar: Option<String>,
     /// Fulfilled conditions, only when launchable.
@@ -162,17 +152,7 @@ fn motivo_orden(c: &Candidato) -> Option<Motivo> {
 
 #[allow(clippy::too_many_lines)]
 fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
-    let pm_inicial = pm_de_lane(&c.lane, &proyeccion.pms);
-    let linea_pm = pm_inicial.as_ref().and_then(|pm| {
-        proyeccion
-            .duenos
-            .iter()
-            .filter(|(_, d)| *d == pm)
-            .map(|(n, _)| n)
-            .min()
-            .cloned()
-    });
-    let pm = pm_inicial;
+    let pm = pm_de_lane(&c.lane, &proyeccion.pms);
     let mut motivo: Option<Motivo> = None;
     let mut cumplidas: Vec<String> = Vec::new();
     if let Some(m) = motivo_orden(c) {
@@ -186,7 +166,7 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
     } else if let Some(siguiente) = c.parte_anterior.clone() {
         motivo = Some(Motivo::ParteAnterior { siguiente });
     } else {
-        let cerradas = cerradas_para(proyeccion, linea_pm.as_deref());
+        let cerradas = cerradas_para(proyeccion);
         let deps = deps_fila(&c.depende, &c.ticket, &cerradas);
         // Declared in the ticket file but not in the STATUS cell: the
         // discrepancy itself blocks, with its own motive (never silence).
@@ -211,12 +191,11 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
         }
     }
     let lanzable = motivo.is_none();
-    let espera_ajena = espera_ajena(proyeccion, c, linea_pm.as_deref());
+    let espera_ajena = espera_ajena(proyeccion, c);
     Fila {
         ticket: c.ticket.clone(),
         pm,
         motivo: motivo.map(|m| m.texto()),
-        linea: c.linea_declarada.clone(),
         avisar: if lanzable {
             Some(c.avisar.clone().unwrap_or_default())
         } else {
@@ -236,11 +215,11 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
 /// [`Fila::espera_ajena`]). Evaluated apart from the motive order: a seed
 /// whose dependencies are still open waits too, though its motive reads
 /// `semilla`.
-fn espera_ajena(proyeccion: &Proyeccion, c: &Candidato, linea_pm: Option<&str>) -> bool {
+fn espera_ajena(proyeccion: &Proyeccion, c: &Candidato) -> bool {
     if sin_lanzar(&c.celdas) || c.parte_anterior.is_some() || c.congelado.is_some() {
         return true;
     }
-    let cerradas = cerradas_para(proyeccion, linea_pm);
+    let cerradas = cerradas_para(proyeccion);
     if !deps_fila(&c.depende, &c.ticket, &cerradas).is_empty()
         || c.declarada
             .iter()
@@ -251,15 +230,9 @@ fn espera_ajena(proyeccion: &Proyeccion, c: &Candidato, linea_pm: Option<&str>) 
     !espera(&c.espera).0.is_empty()
 }
 
-/// Tickets closed for a candidate: shared `cerrados` plus the ones integrated
-/// in its own open line (PREDECESOR-EN-LINEA).
-fn cerradas_para(proyeccion: &Proyeccion, linea: Option<&str>) -> BTreeSet<String> {
+/// Tickets closed for a candidate: `cerrados` plus terminal `dropped` rows.
+fn cerradas_para(proyeccion: &Proyeccion) -> BTreeSet<String> {
     let mut cerradas = proyeccion.cerrados.clone();
     cerradas.extend(proyeccion.dropped.iter().cloned());
-    if let Some(n) = linea {
-        if let Some(ts) = proyeccion.integrados.get(n) {
-            cerradas.extend(ts.iter().cloned());
-        }
-    }
     cerradas
 }

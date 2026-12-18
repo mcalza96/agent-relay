@@ -34,7 +34,7 @@ use relay_core::json::texto_lleno;
 pub const MAIN: &str = "refs/remotes/origin/main";
 
 /// Receipt keys that may point at the integrated head, in order.
-pub const CANDIDATOS: [&str; 3] = ["pr_head", "linea_integrada", "commit"];
+pub const CANDIDATOS: [&str; 2] = ["pr_head", "commit"];
 
 /// Seconds a `relay dev_worktree` child may run.
 pub const TOPE_HIJO_S: u64 = 300;
@@ -44,8 +44,6 @@ pub const TOPE_HIJO_S: u64 = 300;
 pub enum Efecto {
     /// Close the request: its head is in main.
     Cerrar { id: String, sha: String },
-    /// Close the whole line from its tip receipt.
-    CerrarLinea { linea: String, sha: String },
     /// Its PR was closed without merge and nothing relays it.
     Descartar { id: String, pr: u64 },
     /// Its ticket is closed and the request carries no work (C5).
@@ -282,20 +280,6 @@ fn en_gracia(datos: &Value, ahora: f64, gracia_s: f64) -> bool {
         .is_some_and(|cuando| ahora - (cuando as f64) < gracia_s)
 }
 
-/// With a PR in the line, only the receipt carrying `pr_head` closes it.
-fn punta_de_linea(recibos: &[(String, Value)], linea: &str, id: &str) -> bool {
-    recibos
-        .iter()
-        .filter(|(_, d)| {
-            texto_lleno(d, "linea") == Some(linea)
-                && !relay_log::consultas::FINALES.contains(&relay_log::consultas::normalizar(
-                    texto_lleno(d, "status").unwrap_or(""),
-                ))
-        })
-        .find(|(_, d)| texto_lleno(d, "pr_head").is_some())
-        .is_none_or(|(otro, _)| otro == id)
-}
-
 /// Effects for the receipts of one gestion, in receipt order.
 pub fn decidir(
     recibos: &[(String, Value)],
@@ -304,7 +288,6 @@ pub fn decidir(
     gracia_s: f64,
 ) -> Vec<Efecto> {
     let mut efectos = Vec::new();
-    let mut lineas: BTreeSet<String> = BTreeSet::new();
     for (id, datos) in recibos {
         if !abierto(datos) {
             continue;
@@ -339,23 +322,10 @@ pub fn decidir(
         if en_gracia(datos, ahora, gracia_s) {
             continue;
         }
-        match texto_lleno(datos, "linea") {
-            Some(linea) if punta_de_linea(recibos, linea, id) => {
-                if lineas.insert(linea.to_string()) {
-                    efectos.push(Efecto::CerrarLinea {
-                        linea: linea.to_string(),
-                        sha,
-                    });
-                }
-            }
-            // Un miembro no-punta ya en main no se cae en silencio: su propio
-            // `Cerrar` lo integra aunque el cierre de línea lo deje en
-            // `sin_integrar`. El pedido suelto cierra igual que antes.
-            _ => efectos.push(Efecto::Cerrar {
-                id: id.clone(),
-                sha,
-            }),
-        }
+        efectos.push(Efecto::Cerrar {
+            id: id.clone(),
+            sha,
+        });
     }
     let tocados: BTreeSet<String> = efectos
         .iter()
@@ -363,7 +333,7 @@ pub fn decidir(
             Efecto::Cerrar { id, .. }
             | Efecto::Descartar { id, .. }
             | Efecto::Relevar { id, .. } => Some(id.clone()),
-            _ => None,
+            Efecto::Superseder { .. } | Efecto::Reemplazar { .. } => None,
         })
         .collect();
     efectos.extend(decidir_reemplazos(recibos, vista, &tocados));
@@ -373,8 +343,7 @@ pub fn decidir(
 /// A delivered rework (`--retry`) with a green delivery gate over its commit
 /// retires its predecessor by itself: one [`Efecto::Reemplazar`] per rework,
 /// naming the oldest delivered receipt of the same ticket that still holds a
-/// registered PR and has no merge running or queued. Line requests are out
-/// of scope and never pair. Receipts that already carry another effect stay
+/// registered PR and has no merge running or queued. Receipts that already carry another effect stay
 /// out, so a request is never closed and replaced on the same pass.
 fn decidir_reemplazos(
     recibos: &[(String, Value)],
@@ -384,9 +353,6 @@ fn decidir_reemplazos(
     let mut por_ticket: BTreeMap<String, Vec<(&String, &Value)>> = BTreeMap::new();
     for (id, datos) in recibos {
         if tocados.contains(id) || texto_lleno(datos, "status") != Some("delivered") {
-            continue;
-        }
-        if texto_lleno(datos, "linea").is_some() {
             continue;
         }
         let ticket = texto_lleno(datos, "ticket").unwrap_or(id);
@@ -560,7 +526,6 @@ pub fn pasar_en(
             | Efecto::Superseder { id, .. }
             | Efecto::Relevar { id, .. }
             | Efecto::Reemplazar { viejo: id, .. } => id.as_str(),
-            Efecto::CerrarLinea { .. } => "",
         };
         let datos = recibos
             .iter()
@@ -863,15 +828,26 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
     }
 
     fn ticket_cerrado(&self, datos: &Value, gestion: &Path) -> bool {
+        // Terminal only when the ticket has exactly one board row.
         let ticket = texto_lleno(datos, "ticket").unwrap_or("");
+        let filas: Vec<_> = relay_core::status_table::board_rows(gestion)
+            .into_iter()
+            .filter(|(_, id, _)| id == ticket)
+            .collect();
+        let [(_, _, celdas)] = filas.as_slice() else {
+            return false;
+        };
+        let celda = celdas
+            .get(relay_core::status_table::STATE_CELL)
+            .map_or("", String::as_str);
         matches!(
-            relay_request::lineas_limpia::estado_del_ticket(gestion, ticket),
+            crate::proyeccion::estado_escrito(celda).as_deref(),
             Some("closed" | "dropped")
         )
     }
 
     fn sin_trabajo(&self, datos: &Value) -> bool {
-        let con_commit = ["commit", "pr_head", "linea_integrada"]
+        let con_commit = ["commit", "pr_head"]
             .iter()
             .any(|k| texto_lleno(datos, k).is_some_and(|v| !v.is_empty()))
             || datos
@@ -999,9 +975,6 @@ impl Ejecutor for EjecutorReal<'_> {
         match efecto {
             Efecto::Cerrar { id, sha } => {
                 self.correr(&["cerrar", "--pedido", id, "--integrado", sha])
-            }
-            Efecto::CerrarLinea { linea, sha } => {
-                self.correr(&["cerrar", "--linea", linea, "--integrado", sha])
             }
             Efecto::Descartar { id, .. } => {
                 // A PR closed without merge is a flow collision, not a dev

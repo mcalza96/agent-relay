@@ -1,18 +1,8 @@
-//! Architecture ratchet (FUENTE-UNICA-S8, plan step 8): no production
-//! code outside the single-store readers touches the retired line files.
+//! Architecture ratchet (FUENTE-UNICA-S8, plan step 8; line mode retired):
+//! no production code names the retired `.lineas` directory.
 //!
 //! Scanned: every `crates/*/src/**/*.rs`, production code only (`//` and
-//! `/* */` comments stripped, `#[cfg(test)]` items skipped — tests stage
-//! legacy files freely). The literal `.lineas` (quoted, the directory
-//! name) may appear only where the frozen legacy files are still read:
-//!
-//! - `relay-log/consultas.rs`: `lineas_todas`, the union reader that
-//!   backfills lines opened before the cut (the table wins per name).
-//! - `relay-request/lineas.rs`: `ruta`, the legacy path constructor the
-//!   fallback reader and name validation still use.
-//!
-//! No production writer names the directory: line writes go to the
-//! `lineas` table through `relay_log::lineas::record_at`.
+//! `/* */` comments stripped, `#[cfg(test)]` items skipped).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -20,13 +10,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// (retired literal, files allowed to name it in production code).
-const PATTERNS: &[(&str, &[&str])] = &[(
-    "\".lineas\"",
-    &[
-        "crates/relay-log/src/consultas.rs",
-        "crates/relay-request/src/lineas.rs",
-    ],
-)];
+const PATTERNS: &[(&str, &[&str])] = &[("\".lineas\"", &[])];
 
 /// Strips `//` and `/* */` comments, string-aware (double-quoted only).
 fn strip_comments(text: &str) -> Vec<String> {

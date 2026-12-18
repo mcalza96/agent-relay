@@ -25,7 +25,6 @@ pub(crate) struct Lanz {
     pub(crate) ticket: String,
     pub(crate) pm: String,
     pub(crate) motivo: Option<String>,
-    pub(crate) linea: Option<String>,
     pub(crate) epic: String,
 }
 
@@ -83,7 +82,6 @@ pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
         ahora_min: relay_engine::lanzables::minutos_de_instante(Sistema.ahora().as_str()),
         ahora_epoch: Some(relay_core::entorno::epoch_now_fijo()),
         memo_dir: &memo,
-        registros_linea: None,
         estados: Some(estados),
     };
     relay_engine::proyeccion::lanzables(&entrada)
@@ -92,7 +90,6 @@ pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
             ticket: f.ticket,
             pm: f.pm.unwrap_or_default(),
             motivo: f.motivo,
-            linea: f.linea,
             epic: String::new(),
         })
         .collect()
@@ -102,7 +99,6 @@ pub(crate) struct Abierta {
     pub(crate) pid: String,
     pub(crate) status: String,
     pub(crate) ticket: String,
-    pub(crate) linea: String,
 }
 
 pub(crate) fn abiertas_de(root: &Path) -> Vec<(Abierta, String)> {
@@ -119,12 +115,6 @@ pub(crate) fn abiertas_de(root: &Path) -> Vec<(Abierta, String)> {
                         .unwrap_or("")
                         .to_string(),
                     ticket: e.ticket.unwrap_or_default(),
-                    linea: e
-                        .datos
-                        .get("linea")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
                 },
                 e.pm.unwrap_or_default(),
             )

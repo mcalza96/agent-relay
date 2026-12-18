@@ -1,8 +1,8 @@
-//! A retry outside a line works on the branch of the ticket's open PR. The
+//! A retry works on the branch of the ticket's open PR. The
 //! decision is in `relay_request::register_pr`; this module gathers its
 //! inputs (every delivery receipt and the launch log's ticket per id).
 
-use relay_request::register_pr::{debe_reusar, rama_de_recibos, Recibo};
+use relay_request::register_pr::{rama_de_recibos, Recibo};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -11,9 +11,7 @@ use std::path::Path;
 /// `pr_retry`), or `None` when it keeps its own `dev/<id>`.
 #[must_use]
 pub fn reusar(root: &Path, entry: &Value) -> Option<Value> {
-    let retry = entry.get("retry").and_then(Value::as_bool).unwrap_or(false);
-    let linea = entry.get("linea").and_then(Value::as_str);
-    if !debe_reusar(retry, linea) {
+    if !entry.get("retry").and_then(Value::as_bool).unwrap_or(false) {
         return None;
     }
     let por_id: BTreeMap<String, String> = relay_log::launches_at(root)

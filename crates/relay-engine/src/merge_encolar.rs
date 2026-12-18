@@ -103,21 +103,6 @@ pub fn clase_del_pedido(root: &Path, gestion: &Path, ticket: Option<&str>) -> &'
     clase_ticket(texto.as_deref(), &firmantes)
 }
 
-/// Ref a delivery lands on: the request's line branch, else main.
-///
-/// # Errors
-/// A declared line that cannot be read or has no branch.
-pub fn destino_entrega(root: &Path, linea: &str) -> Result<String, String> {
-    if linea.is_empty() {
-        return Ok("refs/remotes/origin/main".into());
-    }
-    let fila = relay_request::lineas::leer(root, linea)?;
-    match fila.get("branch").and_then(Value::as_str) {
-        Some(rama) if !rama.is_empty() => Ok(format!("refs/heads/{rama}")),
-        _ => Err(format!("línea {linea}: sin rama registrada")),
-    }
-}
-
 /// Queues the delivery gate of request `id` at `sha`: the one enqueue of
 /// both delivery lanes (`entregar` and the motor's rules). Kills the
 /// displaced running delivery of the same request and wakes the drainer.
@@ -139,16 +124,12 @@ pub fn encolar_entrega(
         "" => id.split("--").next().unwrap_or(id),
         t => t,
     };
-    let linea = campo("linea");
     let ahora_iso = consumidor::ahora_iso();
     let mut extra = Map::new();
     extra.insert("encolado".into(), json!(ahora_iso));
-    extra.insert("gate_base".into(), json!(destino_entrega(&root, linea)?));
+    extra.insert("gate_base".into(), json!(relay_git::MAIN_REF));
     extra.insert("root".into(), json!(root.to_string_lossy()));
     extra.insert("request_id".into(), json!(id));
-    if !linea.is_empty() {
-        extra.insert("linea".into(), json!(linea));
-    }
     let nuevo = Nuevo {
         proyecto: proyecto.to_string(),
         nombre: Path::new(proyecto).file_name().map_or_else(
@@ -372,10 +353,7 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         return Ok(Salida::Rechazado(motivo));
     }
     let ahora = consumidor::ahora_iso();
-    let origen = match p.linea {
-        Some(l) => json!({"linea": l, "pr": p.pr}),
-        None => json!({"request_id": e.request_id, "pr": p.pr}),
-    };
+    let origen = json!({"request_id": e.request_id, "pr": p.pr});
     let nuevo = fila_merge(
         &Fila {
             project: p.project,

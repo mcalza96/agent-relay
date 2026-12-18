@@ -1,8 +1,6 @@
 //! Native help for `relay dev_worktree`: every live action on its own line,
 //! served by the router for a missing or unknown action.
 
-use crate::dev_worktree::NATIVAS;
-
 /// Live top-level actions, all native.
 const KNOWN: &[&str] = &[
     "aprobar",
@@ -10,8 +8,6 @@ const KNOWN: &[&str] = &[
     "cerrar_tras_merge",
     "descartar",
     "entregar",
-    "integrar",
-    "linea",
     "mergear",
     "registrar-pr",
     "registrar-preview",
@@ -29,18 +25,13 @@ const HELP: &str = "\
 usage: relay dev_worktree <action> <root> [...]
 live actions, one per line:
   aprobar <root> --pr N --sha SHA: approve the PR head of a delivery
-  cerrar <root> (--pedido ID | --linea X) --integrado SHA: close a delivery or a line
+  cerrar <root> --pedido ID --integrado SHA: close a delivery
   cerrar_tras_merge <root> --pedido ID --pr N --sha SHA: close after the merge lands
   descartar <root> --pedido ID --causa CAUSA: discard a delivery
   entregar <root> --pedido ID --commit SHA: deliver a commit for a request
-  integrar <root> --pedido ID: integrate a delivery
-  linea abrir <root> --linea L --pm P --repo R: open a line worktree
-  linea descartar <root> --linea L --motivo M: discard a line
-  linea podar-remotas <root>: prune remote line branches
-  linea sincronizar <root> --linea L: sync a line
   mergear <root> (--pedido ID | --pr N): merge an approved PR
-  registrar-pr <root> (--pedido ID | --linea L | --pedido-propio) --pr N --sha SHA: register a PR
-  registrar-preview <root> (--pedido ID | --linea L): register a preview
+  registrar-pr <root> (--pedido ID | --pedido-propio) --pr N --sha SHA: register a PR
+  registrar-preview <root> --pedido ID: register a preview
   retener <root> --pedido ID --motivo M: hold a delivery
   retirar_ticket <root> --ticket T --causa CAUSA: withdraw a ticket
   retirar_restos <root> --directorio DIR: withdraw leftover paths
@@ -55,7 +46,6 @@ live actions, one per line:
 pub fn is_known(args: &[String]) -> bool {
     match args.first().map(String::as_str) {
         None => false,
-        Some("linea") => args.get(1).is_some_and(|op| NATIVAS.contains(&op.as_str())),
         Some(action) => KNOWN.contains(&action),
     }
 }
@@ -86,7 +76,6 @@ mod tests {
     #[test]
     fn unknown_actions_are_not_known() {
         assert!(!super::is_known(&v(&["noexiste"])));
-        assert!(!super::is_known(&v(&["linea", "noexiste"])));
         assert!(!super::is_known(&[]));
     }
 }

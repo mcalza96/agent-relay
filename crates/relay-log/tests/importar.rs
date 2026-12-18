@@ -313,7 +313,4 @@ fn archivo_delivery_enters_recibos_and_rerun_adds_nothing() {
     assert!(relay_log::vivos(&base)
         .expect("vivos")
         .contains(&"T-OLD--PM-x--1".to_string()));
-    let linea = relay_log::recibos_de_linea(&base, "n").expect("linea");
-    assert_eq!(linea.len(), 1, "{linea:?}");
-    assert_eq!(linea[0].id, "T-OLD--PM-x--1");
 }

@@ -7,14 +7,13 @@
 
 use relay_core::testkit::github::FalsoGitHub;
 use relay_git::{es_repositorio, identidad};
-use relay_request::integrar_reglas::identidad_contradice;
+use relay_request::identidad::identidad_contradice;
 use relay_request::register_pr::validacion::{
-    aplica, head_de_pr, motivo_espera, pr_heredada, require_report_transitions, validar_registro,
-    Observada,
+    head_de_pr, pr_heredada, require_report_transitions, validar_registro, Observada,
 };
 use relay_request::register_pr::{
-    debe_reusar, es_reintentable, exigir_unica, otras_ajenas, rama_de_recibos, Ajena,
-    DecisionAjenas, Lanzamiento, PullLista, Recibo,
+    es_reintentable, exigir_unica, otras_ajenas, rama_de_recibos, Ajena, DecisionAjenas,
+    Lanzamiento, PullLista, Recibo,
 };
 use std::collections::BTreeMap;
 
@@ -75,20 +74,11 @@ fn retry_reusa_la_pr_con_recibo_pelado_o_pr_abierta() {
     d1.pr_rama = Some(rama(&r1));
     let hallada = rama_de_recibos(&[d1], &por_id(&[&r1]), TICKET);
     assert_eq!(hallada, Some((rama(&r1), PR_VIEJA)));
-    assert!(debe_reusar(true, None));
     let mut d1b = recibo(&r1, Some(TICKET), "delivered");
     d1b.pr_abierta = Some(PR_VIEJA);
     d1b.pr_abierta_rama = Some(rama(&r1));
     let hallada = rama_de_recibos(&[d1b], &por_id(&[&r1]), TICKET);
     assert_eq!(hallada, Some((rama(&r1), PR_VIEJA)));
-}
-
-// RETRY-PR-UNICA C3: `reusar_rama` solo con retry y sin línea.
-#[test]
-fn reusar_rama_solo_con_retry_y_sin_linea() {
-    assert!(debe_reusar(true, None));
-    assert!(!debe_reusar(false, None));
-    assert!(!debe_reusar(true, Some("n")));
 }
 
 // RETRY-PR-UNICA C4/C5: la PR reencontrada no crea otra; el pedido la hereda.
@@ -254,8 +244,6 @@ fn vm(
         mismo,
         contiene,
         mergeada,
-        "pid",
-        None,
     )
 }
 
@@ -385,172 +373,6 @@ fn entrega_distinta_se_rechaza() {
     nula["session"] = serde_json::Value::Null;
     assert!(!identidad_contradice(&entrada, &nula));
     assert!(!identidad_contradice(&nula, &entrada));
-}
-
-// `motivo_espera`: la línea espera a sus pendientes; sin línea no espera.
-struct Espera {
-    estado: &'static str,
-    pr: Option<u64>,
-    linea: Option<&'static str>,
-    pid: &'static str,
-    pendientes: usize,
-    linea_pr: Option<u64>,
-    corrige: bool,
-    existe: bool,
-    linea_estado: Option<&'static str>,
-    integrada: bool,
-}
-fn quieta() -> Espera {
-    Espera {
-        estado: "delivered",
-        pr: None,
-        linea: Some("n"),
-        pid: "r1",
-        pendientes: 0,
-        linea_pr: None,
-        corrige: false,
-        existe: true,
-        linea_estado: None,
-        integrada: false,
-    }
-}
-#[test]
-fn motivo_espera_cubre_linea_y_pedido() {
-    let casos: &[(Espera, Option<(&str, bool)>)] = &[
-        (
-            Espera {
-                estado: "avanzando",
-                ..quieta()
-            },
-            None,
-        ),
-        (
-            Espera {
-                pr: Some(7),
-                ..quieta()
-            },
-            None,
-        ),
-        (
-            Espera {
-                linea: None,
-                ..quieta()
-            },
-            None,
-        ),
-        (
-            Espera {
-                pendientes: 2,
-                ..quieta()
-            },
-            Some(("línea n con 2 pedidos sin integrar", false)),
-        ),
-        (
-            Espera {
-                existe: false,
-                ..quieta()
-            },
-            Some(("pedido huérfano: línea n sin registro", true)),
-        ),
-        (
-            Espera {
-                linea_estado: Some("closed"),
-                ..quieta()
-            },
-            Some(("línea n cerrada sin PR", true)),
-        ),
-        (
-            Espera {
-                linea_estado: Some("viva"),
-                ..quieta()
-            },
-            Some(("pedido r1 sin integrar en la línea n", false)),
-        ),
-        (
-            Espera {
-                linea_pr: Some(7),
-                integrada: true,
-                linea_estado: Some("viva"),
-                ..quieta()
-            },
-            None,
-        ),
-    ];
-    for (entrada, esperado) in casos {
-        let sale = motivo_espera(
-            entrada.estado,
-            entrada.pr,
-            entrada.linea,
-            entrada.pid,
-            entrada.pendientes,
-            entrada.linea_pr,
-            entrada.corrige,
-            entrada.existe,
-            entrada.linea_estado,
-            entrada.integrada,
-        );
-        assert_eq!(
-            &sale,
-            &esperado.map(|(m, pm)| (m.to_string(), pm)),
-            "{}",
-            entrada.pid
-        );
-    }
-}
-
-// `aplica`: sin PR registra; con PR solo la quieta o la reubicada.
-#[allow(clippy::too_many_arguments)]
-fn ap(
-    estado: &str,
-    pr: Option<u64>,
-    pr_head: Option<&str>,
-    commit: Option<&str>,
-    reubicada: bool,
-    linea: Option<&str>,
-    integrada: bool,
-    pendientes: usize,
-) -> bool {
-    aplica(
-        estado, pr, pr_head, commit, reubicada, false, false, false, linea, integrada, pendientes,
-        false, false, false, false,
-    )
-}
-#[test]
-fn aplica_solo_sin_pr_o_quieta_o_reubicada() {
-    assert!(ap("delivered", None, None, None, false, None, false, 0));
-    assert!(!ap("delivered", Some(7), None, None, false, None, false, 0));
-    assert!(!ap("avanzando", None, None, None, false, None, false, 0));
-    assert!(ap(
-        "delivered",
-        Some(7),
-        Some(HEAD2),
-        Some(HEAD1),
-        false,
-        None,
-        false,
-        0
-    ));
-    assert!(ap(
-        "delivered",
-        Some(7),
-        Some(HEAD2),
-        Some(HEAD1),
-        true,
-        None,
-        false,
-        0
-    ));
-    assert!(ap("delivered", None, None, None, false, Some("n"), true, 0));
-    assert!(!ap(
-        "delivered",
-        None,
-        None,
-        None,
-        false,
-        Some("n"),
-        false,
-        1
-    ));
 }
 
 // La identidad observada sale del doble de la forja, sin red.

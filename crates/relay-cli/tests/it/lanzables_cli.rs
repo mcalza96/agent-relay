@@ -87,15 +87,7 @@ fn lanzables_json_trae_los_tickets_y_motivos() {
         let got = por_ticket
             .get(ticket)
             .unwrap_or_else(|| panic!("falta {ticket}"));
-        for clave in [
-            "motivo",
-            "pm",
-            "files",
-            "linea",
-            "avisar",
-            "cumplidas",
-            "alertas",
-        ] {
+        for clave in ["motivo", "pm", "files", "avisar", "cumplidas", "alertas"] {
             assert_eq!(got.get(clave), fila.get(clave), "{clave} de {ticket}");
         }
     }

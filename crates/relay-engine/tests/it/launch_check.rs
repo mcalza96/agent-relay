@@ -27,7 +27,7 @@ fn gestion(rows: &[(&str, &str, &str)]) -> tempfile::TempDir {
 }
 
 fn check(g: &Path, ticket: &str) -> Option<String> {
-    refusal(g, ticket, None, false)
+    refusal(g, ticket, false)
 }
 
 fn gestion_con_tickets(rows: &[(&str, &str, &str)], tickets: &[(&str, &str)]) -> tempfile::TempDir {
@@ -64,7 +64,7 @@ fn a_closed_row_refuses_and_a_retry_launches() {
     assert!(check(g.path(), "EJ-C")
         .unwrap()
         .contains("está en «closed»; no es lanzable"));
-    assert_eq!(refusal(g.path(), "EJ-C", None, true), None);
+    assert_eq!(refusal(g.path(), "EJ-C", true), None);
 }
 
 #[test]
@@ -138,7 +138,7 @@ fn an_archived_predecessor_counts_as_closed() {
 #[test]
 fn the_op_reads_the_ticket_from_the_id() {
     let g = gestion(&[("EJ-E", "—", "dropped 2026-11-23")]);
-    let error = check_launch(g.path(), "EJ-E--PM-x--1", None, None, false).unwrap();
+    let error = check_launch(g.path(), "EJ-E--PM-x--1", None, false).unwrap();
     assert!(error.contains("«dropped»"), "{error}");
     assert_eq!(ticket_of("EJ-E--PM-x--1", Some("")), "EJ-E");
 }
@@ -176,7 +176,7 @@ fn sin_fila_senala_alta_con_el_titulo_y_con_fila_no_duplica() {
     let falta = falta_fila(dir.path(), "EJ-NUEVO").unwrap();
     assert_eq!(falta["ticket"], "EJ-NUEVO");
     assert_eq!(falta["titulo"], "haz algo");
-    let error = check_launch(dir.path(), "EJ-NUEVO--PM-x--1", None, None, false).unwrap();
+    let error = check_launch(dir.path(), "EJ-NUEVO--PM-x--1", None, false).unwrap();
     assert!(error.contains("antes de lanzar"), "{error}");
     std::fs::write(
         epic.join("STATUS.md"),
@@ -188,7 +188,7 @@ fn sin_fila_senala_alta_con_el_titulo_y_con_fila_no_duplica() {
     .unwrap();
     assert_eq!(falta_fila(dir.path(), "EJ-NUEVO"), None);
     assert_eq!(
-        check_launch(dir.path(), "EJ-NUEVO--PM-x--1", None, None, false),
+        check_launch(dir.path(), "EJ-NUEVO--PM-x--1", None, false),
         None
     );
 }
@@ -210,7 +210,7 @@ fn semilla_se_rechaza_y_sin_ella_pasa() {
         check(g.path(), "SEM-A").unwrap(),
         "SEM-A es semilla: detalla el ticket y borra `estado: semilla` antes de lanzar"
     );
-    assert!(refusal(g.path(), "SEM-A", None, true)
+    assert!(refusal(g.path(), "SEM-A", true)
         .unwrap()
         .contains("es semilla"));
     // Without the line the same ticket launches (its predecessor is closed).
@@ -258,7 +258,7 @@ fn segundo_hijo_sin_depende_se_rechaza_y_primero_pasa() {
         "HIJO-C es hijo 3 de epic-x/tickets/MADRE.md: declara Depende (al menos el hermano anterior)"
     );
     // `retry` never skips the sibling order.
-    assert!(refusal(g.path(), "HIJO-B", None, true)
+    assert!(refusal(g.path(), "HIJO-B", true)
         .unwrap()
         .contains("es hijo 2 de"));
 }

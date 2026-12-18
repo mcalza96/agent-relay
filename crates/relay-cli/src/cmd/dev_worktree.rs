@@ -1,17 +1,12 @@
-//! `relay dev_worktree linea abrir|podar-remotas|sincronizar` (RUST-66 paso 2, A2):
-//! `retener|soltar` and `aprobar` (`dev_worktree_aprobar.rs`) are native. Same argv as
-//! the retired `scripts/cli/dev_worktree.py`: `linea <op> <root> [--linea N] [--completo]`.
-//! Every action is native since PY-RESIDUO-WORKTREE deleted the Python CLI.
+//! `relay dev_worktree <action> <root> ...`: `retener|soltar` here, the other
+//! actions in their own `dev_worktree_*` modules. Every action is native since
+//! PY-RESIDUO-WORKTREE deleted the Python CLI.
 
 use crate::args::flag;
 use relay_core::ids::PedidoId;
 use relay_request::recibo_escritor::{self, Cambio};
-use relay_request::{lineas_remotas, lineas_sync};
 use serde_json::{Map, Value};
 use std::path::Path;
-
-/// Native ops of `dev_worktree linea`.
-pub(crate) const NATIVAS: &[&str] = &["abrir", "descartar", "podar-remotas", "sincronizar"];
 
 /// Trailer of every `dev_worktree` usage/root error: the delivery is never
 /// retired by hand; the registered inbox and the full error are kept.
@@ -24,7 +19,6 @@ const ACCIONES: &[&str] = &["retener", "soltar"];
 const CLAVES: &[&str] = &[
     "id",
     "status",
-    "linea",
     "pr",
     "pr_head",
     "head",
@@ -100,10 +94,9 @@ const PRESCINDIBLES: &[&str] = &[
 /// True when `relay dev_worktree <args>` is served here.
 pub fn is_native(args: &[String]) -> bool {
     match args.first().map(String::as_str) {
-        Some("linea") => args.get(1).is_some_and(|op| NATIVAS.contains(&op.as_str())),
         Some(
-            "aprobar" | "registrar-pr" | "registrar-preview" | "integrar" | "revisar" | "mergear"
-            | "retocar" | "entregar" | "cerrar",
+            "aprobar" | "registrar-pr" | "registrar-preview" | "revisar" | "mergear" | "retocar"
+            | "entregar" | "cerrar",
         ) => true,
         Some("descartar") => true,
         Some("reubicar" | "cerrar_tras_merge" | "migrar-descartes") => true,
@@ -206,8 +199,7 @@ fn posicionales(args: &[String], desde: usize) -> Vec<&String> {
         .enumerate()
         .skip(desde)
         .filter(|(i, a)| {
-            !a.starts_with("--")
-                && !matches!(args[i - 1].as_str(), "--linea" | "--pedido" | "--motivo")
+            !a.starts_with("--") && !matches!(args[i - 1].as_str(), "--pedido" | "--motivo")
         })
         .map(|(_, a)| a)
         .collect()
@@ -291,21 +283,14 @@ pub fn run(args: &[String]) -> i32 {
     if accion == "revisar" {
         return crate::dev_worktree_revisar::run(args);
     }
-    if accion == "integrar" {
-        return crate::dev_worktree_integrar::run(args);
-    }
     if accion == "cerrar" {
         // RUST-ENTREGAR-NATIVO: malformed `cerrar` answers the native `uso:`
         // too, so `cargo test -p relay-cli` stays hermetic (no Python bridge,
         // no session needed for a usage error).
         return crate::dev_worktree_cerrar::run(args);
     }
-    let (op, desde) = if accion == "linea" {
-        (args.get(1).map_or("", String::as_str), 2)
-    } else {
-        (accion, 1)
-    };
-    let Some(root) = posicionales(args, desde).into_iter().next() else {
+    let op = accion;
+    let Some(root) = posicionales(args, 1).into_iter().next() else {
         eprintln!("uso: relay dev_worktree {accion} <root> ...");
         return 2;
     };
@@ -317,50 +302,32 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     let root: &Path = &buzon;
-    let linea = flag(args, "--linea");
     let pedido = flag(args, "--pedido");
-    let resultado = match op {
-        "abrir" => {
-            crate::dev_worktree_abrir::run(root, linea, flag(args, "--pm"), flag(args, "--repo"))
+    let resultado = match (pedido, op, flag(args, "--motivo")) {
+        (None, _, _) => Err(format!("{op} requiere --pedido")),
+        (Some(_), "retener", None) => Err("retener requiere --motivo".to_string()),
+        (Some(id), "retener", Some(motivo)) => {
+            let mut cambio = Cambio::default();
+            cambio
+                .datos
+                .insert("retenido".into(), Value::String(motivo.into()));
+            let valor = recibo_escritor::actualizar(root, id, &cambio, "relay-cli");
+            valor.inspect(|_valor| {
+                marcar_retenido(root, id, Some(motivo));
+            })
         }
-        "podar-remotas" => lineas_remotas::podar_remotas(root, linea),
-        "descartar" if accion == "linea" => match (linea, flag(args, "--motivo")) {
-            (Some(nombre), Some(motivo)) => {
-                crate::dev_worktree_descartar_linea::descartar(root, nombre, motivo)
-            }
-            (None, _) => Err("linea descartar requiere --linea".to_string()),
-            (_, None) => Err("linea descartar exige --motivo no vacío".to_string()),
-        },
-        "sincronizar" => match linea {
-            Some(nombre) => lineas_sync::sincronizar_linea(root, nombre, false),
-            None => Err("linea sincronizar requiere --linea".to_string()),
-        },
-        _ => match (pedido, op, flag(args, "--motivo")) {
-            (None, _, _) => Err(format!("{op} requiere --pedido")),
-            (Some(_), "retener", None) => Err("retener requiere --motivo".to_string()),
-            (Some(id), "retener", Some(motivo)) => {
-                let mut cambio = Cambio::default();
-                cambio
-                    .datos
-                    .insert("retenido".into(), Value::String(motivo.into()));
-                let valor = recibo_escritor::actualizar(root, id, &cambio, "relay-cli");
-                valor.inspect(|_valor| {
-                    marcar_retenido(root, id, Some(motivo));
-                })
-            }
-            (Some(id), op, _) => {
-                let cambio = Cambio {
-                    quitar: vec!["retenido".into()],
-                    ..Cambio::default()
-                };
-                let valor = recibo_escritor::actualizar(root, id, &cambio, "relay-cli");
-                valor.inspect(|_valor| {
-                    if op == "soltar" {
-                        marcar_retenido(root, id, None);
-                    }
-                })
-            }
-        },
+        (Some(id), op, _) => {
+            let cambio = Cambio {
+                quitar: vec!["retenido".into()],
+                ..Cambio::default()
+            };
+            let valor = recibo_escritor::actualizar(root, id, &cambio, "relay-cli");
+            valor.inspect(|_valor| {
+                if op == "soltar" {
+                    marcar_retenido(root, id, None);
+                }
+            })
+        }
     };
     match resultado {
         Ok(valor) => {
@@ -392,16 +359,6 @@ mod tests {
     fn the_native_actions_are_known() {
         assert!(is_native(&v(&["entregar", "/g/inbox"])));
         assert!(is_native(&v(&["entregar", "/g/inbox", "--pedido", "p"])));
-        assert!(is_native(&v(&["linea", "podar-remotas", "/g/inbox"])));
-        assert!(is_native(&v(&[
-            "linea",
-            "sincronizar",
-            "/g/inbox",
-            "--linea",
-            "x"
-        ])));
-        assert!(is_native(&v(&["linea", "abrir", "/g/inbox"])));
-        assert!(is_native(&v(&["linea", "descartar", "/g/inbox"])));
         assert!(is_native(&v(&["descartar", "/g/inbox"])));
         assert!(is_native(&v(&["descartar", "/g/inbox", "--detener"])));
         assert!(is_native(&v(&["reubicar", "/g/inbox", "--pedido", "X"])));
@@ -411,7 +368,6 @@ mod tests {
         ])));
         assert!(is_native(&v(&["soltar", "/g/inbox", "--pedido", "p"])));
         assert!(is_native(&v(&["aprobar", "/g/inbox", "--pr", "7"])));
-        assert!(is_native(&v(&["integrar", "/g/inbox", "--pedido", "p"])));
         assert!(is_native(&v(&["retocar", "/g/inbox", "--pedido", "p"])));
         assert!(is_native(&v(&["mergear", "/g/inbox", "--pr", "7"])));
     }

@@ -183,39 +183,3 @@ pub fn en_cola(m: &Mundo, nombre: &str, estado: &str) -> PathBuf {
     std::fs::write(&ruta, datos.to_string()).unwrap();
     ruta
 }
-
-/// Opens line `x` (`pm/x`, locked worktree, `.lineas/x.json`) and puts the
-/// request in it, with `otros` launched in the same line.
-pub fn con_linea(m: &mut Mundo, otros: &[Value]) {
-    let base = m.root.parent().unwrap().parent().unwrap().to_path_buf();
-    let dir = base.join("linea-x");
-    let dir_s = dir.to_string_lossy().to_string();
-    correr(
-        &m.app,
-        "git",
-        &["worktree", "add", "-q", "-b", "pm/x", &dir_s, "main"],
-    );
-    correr(
-        &m.app,
-        "git",
-        &["worktree", "lock", "--reason", "línea abierta", &dir_s],
-    );
-    let ln = json!({"id": "linea-x", "linea": "x", "pm": "PM-a", "project": m.app,
-                    "branch": "pm/x", "base": m.entry["base"], "gestion": m.entry["gestion"],
-                    "directory": dir_s});
-    let gitdir = m.app.join(".git").join("worktrees").join("linea-x");
-    std::fs::write(gitdir.join("scrum-dev.json"), ln.to_string()).unwrap();
-    std::fs::create_dir_all(m.root.join(".lineas")).unwrap();
-    std::fs::write(m.root.join(".lineas").join("x.json"), ln.to_string()).unwrap();
-    m.entry["linea"] = json!("x");
-    let log: String = std::iter::once(&m.entry)
-        .chain(otros)
-        .map(|e| format!("{e}\n"))
-        .collect();
-    std::fs::write(m.root.join(".lanzar").join("log"), log).unwrap();
-}
-
-pub fn linea(m: &Mundo) -> Value {
-    // FUENTE-UNICA-S8: the record lives in eventos.db.
-    relay_request::lineas::leer(&m.root, "x").unwrap()
-}

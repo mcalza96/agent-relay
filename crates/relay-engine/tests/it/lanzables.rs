@@ -24,17 +24,8 @@ impl relay_engine::proyeccion::Diffs for DiffsFijos {
     fn trabajo(&self, _dir: &str) -> Vec<String> {
         Vec::new()
     }
-    fn revision(&self, _repo: &str, _rev: &str) -> Option<String> {
-        None
-    }
     fn is_on_main(&self, _repo: &str, _sha: &str) -> bool {
         false
-    }
-    fn is_ancestor(&self, _repo: &str, _head: &str, _main: &str) -> bool {
-        false
-    }
-    fn principal(&self, _repo: &str) -> Option<String> {
-        None
     }
 }
 
@@ -80,7 +71,6 @@ fn paridad_con_el_snapshot_python() {
         ahora_min: None,
         ahora_epoch: None,
         memo_dir: &memo,
-        registros_linea: None,
         estados: None,
     };
     let filas = evaluar(&relay_engine::proyeccion::leer(&entrada, &DiffsFijos));
@@ -93,7 +83,7 @@ fn paridad_con_el_snapshot_python() {
         let got = por_ticket
             .get(ticket)
             .unwrap_or_else(|| panic!("falta {ticket}"));
-        for clave in ["motivo", "pm", "linea", "avisar", "cumplidas", "alertas"] {
+        for clave in ["motivo", "pm", "avisar", "cumplidas", "alertas"] {
             assert_eq!(
                 serde_json::to_value(got).unwrap().get(clave),
                 fila.get(clave),
@@ -116,7 +106,6 @@ fn candidato(ticket: &str) -> Candidato {
         espera: Vec::new(),
         avisar: None,
         congelado: None,
-        linea_declarada: Some("linea-0".to_string()),
         semilla: false,
         hijo: None,
     }
@@ -128,9 +117,6 @@ fn proyeccion(candidatos: Vec<Candidato>) -> Proyeccion {
         cerrados: BTreeSet::new(),
         dropped: BTreeSet::new(),
         pms: vec!["PM-linea-0".to_string()],
-        duenos: BTreeMap::new(),
-        integrados: BTreeMap::new(),
-        registros_linea: BTreeSet::new(),
         cupo: Cupo {
             puede: true,
             motivo: None,
@@ -265,17 +251,8 @@ impl relay_engine::proyeccion::Diffs for DiffsTodoEnMain {
     fn trabajo(&self, _dir: &str) -> Vec<String> {
         Vec::new()
     }
-    fn revision(&self, _repo: &str, _rev: &str) -> Option<String> {
-        None
-    }
     fn is_on_main(&self, _repo: &str, _sha: &str) -> bool {
         true
-    }
-    fn is_ancestor(&self, _repo: &str, _head: &str, _main: &str) -> bool {
-        false
-    }
-    fn principal(&self, _repo: &str) -> Option<String> {
-        None
     }
 }
 
@@ -325,7 +302,6 @@ fn partes_pendientes_siguen_candidatas_con_entrega_en_main() {
         ahora_min: None,
         ahora_epoch: None,
         memo_dir: &memo,
-        registros_linea: None,
         estados: None,
     };
     let filas = evaluar(&relay_engine::proyeccion::leer(&entrada, &DiffsTodoEnMain));
@@ -463,7 +439,6 @@ fn semilla_e_hijo_fuera_de_orden_frenan_con_su_motivo() {
         ahora_min: None,
         ahora_epoch: None,
         memo_dir: &memo,
-        registros_linea: None,
         estados: None,
     };
     let filas = evaluar(&relay_engine::proyeccion::leer(&entrada, &DiffsFijos));

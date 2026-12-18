@@ -14,42 +14,6 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// The request's line: the receipt rules, the single launch record fills
-/// the gap; `None` without one (never an error).
-#[must_use]
-pub fn linea_del_pedido(root: &Path, request_id: &str) -> Option<String> {
-    let s = |v: &Value| {
-        v.get("linea")
-            .and_then(Value::as_str)
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-    };
-    if let Some(l) = crate::receipt_base::show(root, request_id).and_then(|d| s(&d)) {
-        return Some(l);
-    }
-    let hallados: Vec<Value> = relay_log::launches_at(root)
-        .into_iter()
-        .filter(|e| e.get("id").and_then(Value::as_str) == Some(request_id))
-        .collect();
-    match hallados.as_slice() {
-        [uno] => s(uno),
-        _ => None,
-    }
-}
-
-/// The line every request of the PR shares, when they all name the same
-/// one; `None` when any has none or they differ. The manual and the
-/// automatic merge both read the PR's line here.
-#[must_use]
-pub fn linea_comun(root: &Path, pedidos: &[String]) -> Option<String> {
-    let lineas: BTreeSet<Option<String>> =
-        pedidos.iter().map(|i| linea_del_pedido(root, i)).collect();
-    match lineas.into_iter().collect::<Vec<_>>().as_slice() {
-        [Some(l)] => Some(l.clone()),
-        _ => None,
-    }
-}
-
 /// What the automatic merge reads.
 pub struct Auto<'a> {
     pub root: &'a Path,
@@ -246,7 +210,6 @@ pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
         .or_else(|| texto_lleno(&datos, "ticket"))
         .map(str::to_string);
     let pm = texto_lleno(&lanzamiento, "pm").map(str::to_string);
-    let linea = linea_comun(a.root, &pedidos);
     let encargo = Encargo {
         previo: Previo {
             project,
@@ -256,17 +219,12 @@ pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
             head: Some(&head),
             candados_ok: None,
             merge_auto: true,
-            linea: linea.as_deref(),
             git: a.git,
             forja: a.forja,
         },
         ticket: ticket.as_deref(),
         pm: pm.as_deref(),
-        request_id: if linea.is_some() {
-            None
-        } else {
-            Some(primero.as_str())
-        },
+        request_id: Some(primero.as_str()),
         sin_rojo: None,
         relay: a.relay,
     };

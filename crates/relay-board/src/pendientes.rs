@@ -97,7 +97,6 @@ pub struct FilaLanzable {
     pub ticket: String,
     pub pm: String,
     pub motivo: Option<String>,
-    pub linea: Option<String>,
     pub epic: String,
 }
 
@@ -118,12 +117,12 @@ pub fn lineas_oportunidades(
 
 /// Filas no cerradas con su motivo, entregas abiertas y no leídos (`_pm`).
 ///
-/// `abiertas` trae `(pid, status, ticket, linea)` ya filtradas por buzón;
+/// `abiertas` trae `(pid, status, ticket)` ya filtradas por buzón;
 /// `noleidos` trae `(id, from, text)` de los mensajes sin leer.
 pub fn seccion_pm(
     buzon: &str,
     mias: &[FilaLanzable],
-    abiertas: &[(String, String, String, String)],
+    abiertas: &[(String, String, String)],
     noleidos: &[(String, String, String)],
 ) -> Vec<String> {
     let mut lineas = vec![format!("{buzon}:")];
@@ -141,14 +140,10 @@ pub fn seccion_pm(
     if abiertas.is_empty() {
         lineas.push("entregas: ninguna abierta".to_string());
     }
-    for (pid, status, ticket, linea) in abiertas {
+    for (pid, status, ticket) in abiertas {
         let estado = if status.is_empty() { "?" } else { status };
         let t = if ticket.is_empty() { "?" } else { ticket };
-        lineas.push(
-            format!("entrega: {pid} (status {estado}, ticket {t}) {linea}")
-                .trim_end()
-                .to_string(),
-        );
+        lineas.push(format!("entrega: {pid} (status {estado}, ticket {t})"));
     }
     if noleidos.is_empty() {
         lineas.push("no leidos: ninguno".to_string());

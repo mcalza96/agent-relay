@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 /// Fail-closed empty state: blind column, no sub-lines.
 pub fn vacio() -> Value {
     json!({
-        "po": {"buzon": "", "estado": "sin sesión", "linea": "", "min": null},
+        "po": {"buzon": "", "estado": "sin sesión", "min": null},
         "pms": [], "activos": 0, "registrados": 0, "po_vivo": false,
         "lanzables": false, "ciego": true, "alerta": false,
     })
@@ -27,7 +27,6 @@ fn normaliza_fila(fila: &Value) -> Value {
     json!({
         "buzon": fila.get("buzon").and_then(Value::as_str).unwrap_or(""),
         "estado": fila.get("estado").and_then(Value::as_str).unwrap_or("sin sesión"),
-        "linea": fila.get("linea").and_then(Value::as_str).unwrap_or(""),
         "min": fila.get("min").cloned().unwrap_or(Value::Null),
     })
 }

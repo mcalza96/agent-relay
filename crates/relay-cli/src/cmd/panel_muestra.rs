@@ -66,22 +66,6 @@ fn harness_de(entrada: &Value) -> &str {
     relay_core::json::texto(entrada, "harness")
 }
 
-/// `pm/<linea>` owner of each open receipt.
-fn mapa_lineas(abiertas: &Value) -> HashMap<String, String> {
-    let mut lineas = HashMap::new();
-    for fila in abiertas.as_array().cloned().unwrap_or_default() {
-        let celdas = fila.as_array().cloned().unwrap_or_default();
-        let pm = celdas.get(3).and_then(Value::as_str).unwrap_or("");
-        let linea = celdas
-            .get(2)
-            .map_or("", |d| relay_core::json::texto(d, "linea"));
-        if !pm.is_empty() && !linea.is_empty() {
-            lineas.insert(pm.to_string(), format!("pm/{linea}"));
-        }
-    }
-    lineas
-}
-
 /// Minutes since the newest already-read message: only what this refresh
 /// already read, never opened or parsed here.
 fn minutos(ahora: f64, filas: Option<&Vec<(f64, bool)>>) -> Value {
@@ -98,7 +82,6 @@ fn minutos(ahora: f64, filas: Option<&Vec<(f64, bool)>>) -> Value {
 pub fn muestra(
     gestion: &Path,
     ahora: f64,
-    abiertas: &Value,
     buzones: &HashMap<String, Vec<(f64, bool)>>,
     observar: &dyn Fn(&str, &str) -> Option<Estado>,
 ) -> Value {
@@ -117,7 +100,6 @@ pub fn muestra(
     };
     let po =
         relay_engine::avisos_real::buzon_de_rol(&inbox, "po").unwrap_or_else(|| "PO".to_string());
-    let lineas = mapa_lineas(abiertas);
     // The PO row: without a registry entry there is no session, and that is
     // `sin sesión`, never a blind sample on its own.
     let po_dato = mapa.get(po.as_str());
@@ -145,7 +127,6 @@ pub fn muestra(
         pms.push(json!({
             "buzon": buzon,
             "estado": estado.nombre(),
-            "linea": lineas.get(buzon.as_str()).cloned().unwrap_or_default(),
             "min": minutos(ahora, buzones.get(buzon.as_str())),
         }));
     }
@@ -156,7 +137,6 @@ pub fn muestra(
         "po": {
             "buzon": po,
             "estado": estado_po,
-            "linea": "",
             "min": minutos(ahora, buzones.get(po.as_str())),
         },
         "pms": pms,
@@ -190,7 +170,6 @@ mod pruebas {
         let v = muestra(
             dir.path(),
             100.0,
-            &json!([]),
             &HashMap::new(),
             &observar_fijo(HashMap::new()),
         );
@@ -206,7 +185,6 @@ mod pruebas {
         let v = muestra(
             dir.path(),
             100.0,
-            &json!([]),
             &HashMap::new(),
             &observar_fijo(HashMap::new()),
         );
@@ -228,7 +206,6 @@ mod pruebas {
         let v = muestra(
             dir.path(),
             100.0,
-            &json!([]),
             &HashMap::new(),
             &|harness: &str, _: &str| {
                 if harness == "opencode" {
@@ -261,7 +238,7 @@ mod pruebas {
     }
 
     #[test]
-    fn muestra_viva_con_lineas_y_minutos() {
+    fn muestra_viva_con_minutos() {
         let dir = tempfile::tempdir().expect("tempdir");
         let inbox = dir.path().join("inbox");
         std::fs::create_dir_all(&inbox).expect("mkdir");
@@ -274,35 +251,24 @@ mod pruebas {
                 "PM-legacy": "ses_l"}"#,
         )
         .expect("write");
-        let abiertas = json!([
-            ["g1", "/tmp/x", {"status": "lanzado", "linea": "nucleo"}, "PM-a", "T1"],
-            ["g2", "/tmp/y", {"status": "en_gate"}, null, "T2"],
-        ]);
         let mut buzones = HashMap::new();
         buzones.insert("PM-a".to_string(), vec![(90.0, true), (94.0, false)]);
         let mut estados = HashMap::new();
         estados.insert("ses_a".to_string(), Estado::Trabajando);
         estados.insert("ses_b".to_string(), Estado::Ocioso);
         estados.insert("ses_l".to_string(), Estado::Muerto);
-        let v = muestra(
-            dir.path(),
-            100.0,
-            &abiertas,
-            &buzones,
-            &observar_fijo(estados),
-        );
+        let v = muestra(dir.path(), 100.0, &buzones, &observar_fijo(estados));
         assert_eq!(v["ciego"], json!(false));
         // PO without a registry entry is `sin sesión`, never blind.
         assert_eq!(v["po"]["buzon"], json!("PO"));
         assert_eq!(v["po"]["estado"], json!("sin sesión"));
-        // Sorted, without `creating`, with lines and minutes.
+        // Sorted, without `creating`, with minutes.
         let pms = v["pms"].as_array().expect("pms");
         let nombres: Vec<&str> = pms
             .iter()
             .map(|f| f["buzon"].as_str().unwrap_or(""))
             .collect();
         assert_eq!(nombres, vec!["PM-a", "PM-b", "PM-legacy"]);
-        assert_eq!(pms[0]["linea"], json!("pm/nucleo"));
         assert_eq!(pms[0]["min"], json!(0.1));
         assert_eq!(pms[1]["min"], Value::Null);
         assert_eq!(v["lanzables"], json!(false));
