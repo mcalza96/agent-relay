@@ -100,6 +100,8 @@ impl<G: Git> Real<'_, G> {
             .args([
                 "--ticket",
                 texto(entry, "ticket"),
+                "--pedido",
+                texto(entry, "id"),
                 "--pm",
                 texto(entry, "pm"),
             ])
