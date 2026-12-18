@@ -63,6 +63,7 @@ tests_arbol = [
   "-p relay-engine --test it -E 'test(/^definiciones_unicas::/)'",
   "-p relay-gate --test humo_entradas",
   "-p relay-gate --test it -E 'test(/^tests_arbol::/)'",
+  "-p relay-config --test roles_buzon",
 ]
 # GATE-UNA-COMPILACION (2026-12-15): the separate `cargo build -p relay-cli
 # --bin relay` + AGENT_RELAY_BIN (GATE-BINARIO-FRESCO, M-8201) served Python
