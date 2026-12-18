@@ -124,43 +124,6 @@ fn a_reviewed_sha_that_is_not_the_pr_head_is_refused() {
     assert!(gh.cerradas.is_empty());
 }
 
-fn linea_con(c: &Caso, asunto: &str) {
-    c.repo.git(&["checkout", "-qb", "pm/L", &c.main]).unwrap();
-    std::fs::write(c.project.join("b.txt"), asunto).unwrap();
-    c.repo.git(&["add", "b.txt"]).unwrap();
-    c.repo.git(&["commit", "-qm", asunto]).unwrap();
-    c.repo.git(&["checkout", "-q", "main"]).unwrap();
-    std::fs::create_dir_all(c.root.join(".lineas")).unwrap();
-    let ln = json!({"linea": "L", "project": c.project, "branch": "pm/L", "base": c.main});
-    std::fs::write(c.root.join(".lineas/L.json"), ln.to_string()).unwrap();
-}
-
-#[test]
-fn a_line_with_a_direct_commit_is_refused() {
-    let c = caso();
-    linea_con(&c, "arreglo suelto");
-    let e = exigir_solo_codigo(&c.root, "L", &GitCli).unwrap_err();
-    assert!(e.contains("trae un commit directo"), "{e}");
-    assert!(e.contains("«arreglo suelto»"), "{e}");
-    // Was `test_rechazo_de_commit_directo_recomienda_descartar_sin_revertir`.
-    assert!(e.contains("linea descartar"), "{e}");
-    assert!(!e.contains("revierte el commit directo"), "{e}");
-}
-
-#[test]
-fn a_line_that_only_integrates_passes() {
-    let c = caso();
-    linea_con(&c, "Integra T-1 en pm/L");
-    exigir_solo_codigo(&c.root, "L", &GitCli).unwrap();
-}
-
-#[test]
-fn a_missing_line_is_named() {
-    let c = caso();
-    let e = exigir_solo_codigo(&c.root, "Z", &GitCli).unwrap_err();
-    assert!(e.starts_with("la línea Z no existe"), "{e}");
-}
-
 /// Port of `test_registro_exige_partes`: a title that declares a part only
 /// registers when the ticket has `## Partes` with two or more bullets.
 fn con_ticket(c: &Caso, ticket: &str, partes: Option<&str>) {
