@@ -294,8 +294,6 @@ pub fn turno(filas: &[Value], id: &str, base: &str) -> Turno {
     }
 }
 
-/// The start base of a queued merge (`turno_fila` without a base): `Some(F)`
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
