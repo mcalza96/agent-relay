@@ -7,7 +7,7 @@ use relay_core::testkit::github::FalsoGitHub;
 use relay_engine::merge_previo::{falta_preview, prechequear, Freno, Previo};
 use relay_git::arbol::GitCli;
 use serde_json::json;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use relay_core::testkit::git::run as git;
 
@@ -205,7 +205,6 @@ mod arbol_antes_de_cola {
                 head: Some(&self.head),
                 candados_ok: None,
                 merge_auto: false,
-                linea: None,
                 git: &GitCli,
                 forja,
             }
