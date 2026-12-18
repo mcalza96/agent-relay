@@ -5,7 +5,7 @@ use crate::args::tomar;
 use std::path::{Path, PathBuf};
 
 use relay_core::entorno::{Entorno, Sistema};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 
 const USO: &str = "uso: relay db (pedido <id> | ticket <T> | pr <N> | pendientes --de <BUZON> | esquema) [--limite N] [--inbox DIR]";
 
@@ -43,11 +43,7 @@ fn primero(args: &[String]) -> Option<String> {
 /// La base en solo lectura (`mode=ro` más `query_only`: nunca escribe ni migra).
 fn abrir(raiz: &Path) -> Result<Connection, String> {
     let ruta = relay_log::ruta_db(raiz);
-    let base = Connection::open_with_flags(&ruta, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|e| format!("sin base en {}: {e}", ruta.display()))?;
-    base.execute_batch("PRAGMA query_only=ON; PRAGMA busy_timeout=5000;")
-        .map_err(|e| format!("no abre {}: {e}", ruta.display()))?;
-    Ok(base)
+    relay_log::abrir_lectura(&ruta).map_err(|e| format!("sin base en {}: {e}", ruta.display()))
 }
 
 /// `0` con el JSON en stdout; `1` en fallo; `2` en mal uso.

@@ -303,7 +303,6 @@ fn mergeada_tras_devolucion_cierra_el_recibo_y_saca_el_ticket_de_lanzables() {
         ahora_min: None,
         ahora_epoch: None,
         memo_dir: &memo,
-        registros_linea: None,
         estados: None,
     };
     // Before the repair the receipt reads `superseded`: open derivation,

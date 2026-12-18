@@ -2,73 +2,16 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::cola_lanzar::EntradaCola;
 use crate::lanzables::Cupo;
 use relay_harness::sesion::ObservarSesion;
 
-use super::rutas::{realpath, ruta_normal};
-
-/// `registros por línea` of the project config (empty without the key).
-pub(crate) fn registros_por_linea(repo: &Path) -> BTreeSet<String> {
-    if repo.as_os_str().is_empty() {
-        return BTreeSet::new();
-    }
-    let mut out = BTreeSet::new();
-    for nombre in ["proyecto.toml", "local.toml"] {
-        let ruta = repo.join(".agent-relay").join(nombre);
-        let texto = match std::fs::read_to_string(&ruta) {
-            Ok(t) => t,
-            Err(_) => continue,
-        };
-        let mut seccion = String::new();
-        for linea in texto.lines() {
-            let t = linea.trim();
-            if t.is_empty() || t.starts_with('#') {
-                continue;
-            }
-            if t.starts_with('[') && t.ends_with(']') {
-                seccion = t[1..t.len() - 1].trim().to_string();
-                continue;
-            }
-            let Some((clave, mut valor)) = t.split_once('=') else {
-                continue;
-            };
-            if clave.trim() != "registros_por_linea" {
-                continue;
-            }
-            valor = valor.trim();
-            if seccion != "project" && seccion != "proyecto" && !seccion.is_empty() {
-                continue;
-            }
-            let lista = valor.trim_start_matches('[');
-            for parte in lista.split(',') {
-                let v = parte
-                    .trim()
-                    .trim_end_matches(']')
-                    .trim()
-                    .trim_matches('"')
-                    .trim_matches('\'')
-                    .trim();
-                if !v.is_empty() {
-                    out.insert(ruta_normal(v));
-                }
-            }
-        }
-    }
-    out
-}
+use super::rutas::realpath;
 
 /// Quota decision from file-visible counts (fair share over `tope`).
-pub(crate) fn cupo_de(
-    entrada: &super::armar::Entrada,
-    _vivos: &BTreeMap<String, Vec<serde_json::Value>>,
-    _registros: &[serde_json::Value],
-    _estados: &(Vec<EntradaCola>, Vec<EntradaCola>),
-    root: &Path,
-) -> Cupo {
+pub(crate) fn cupo_de(entrada: &super::armar::Entrada, root: &Path) -> Cupo {
     let gestion = entrada.gestion;
     let casa = entrada.casa;
     let memo_dir = entrada.memo_dir;
@@ -177,7 +120,6 @@ pub fn demanda_de_otra(
         ahora_min,
         ahora_epoch,
         memo_dir,
-        registros_linea: None,
         estados: None,
     };
     // One refs read per repository and the on-disk main memo, not a

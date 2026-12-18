@@ -343,7 +343,7 @@ fn carrera_hijo() {
     let casa = PathBuf::from(std::env::var(CASA_HIJO).unwrap());
     let cuenta = PathBuf::from(std::env::var(CUENTA_HIJO).unwrap());
     std::env::set_var("AGENT_RELAY_DIR", &casa);
-    let _guardia = relay_request::lineas_descarte::candado_maquina(&cuenta).expect("candado");
+    let _guardia = relay_request::candado::candado_maquina(&cuenta).expect("candado");
     let mut conteo = HashMap::new();
     for g in ["a", "b"] {
         let n = std::fs::read_dir(cuenta.join(g))

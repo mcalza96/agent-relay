@@ -10,9 +10,9 @@ use relay_engine::cierre_git::marker_coincide;
 use relay_engine::lanzamiento::entrada;
 use relay_engine::sesion_dev::{exigir_idle, harness_propio};
 use relay_git::arbol::{Git, GitCli};
-use relay_request::integrar_reglas::identidad_contradice;
-use relay_request::lineas_sync::metadata;
+use relay_request::identidad::identidad_contradice;
 use relay_request::recibo_escritor::{self, Cambio};
+use relay_request::worktree_marca::metadata;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -99,15 +99,6 @@ pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Valu
     }
     if texto(&data, "status") != "delivered" {
         return Err("solo una entrega pendiente admite reubicar".into());
-    }
-    let linea = texto(&entry, "linea");
-    if !linea.is_empty() {
-        let r = root.display();
-        return Err(format!(
-            "el pedido {id} está en la línea {linea}: no se reubica por pedido; el PM lo integra \
-             con `relay dev_worktree integrar {r} --pedido {id}` y pone la línea al día con \
-             `relay dev_worktree linea sincronizar {r} --linea {linea}`"
-        ));
     }
     let project = PathBuf::from(texto(&entry, "project"));
     exigir_idle(root, &entry, Some(&data), &harness_propio(&project))?;

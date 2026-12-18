@@ -3,8 +3,6 @@
 //! `fn <name>` at a word boundary (the same shape as the acceptance `rg`)
 //! is defined outside its owner files. An empty owner list means the name
 //! must not be defined at all.
-//! `linea_activa` lives in `relay-request` (D9 del mapa); the engine only
-//! adapts its own `Diffs` to that owner's trait.
 //! Later tickets only add rows, never loosen one.
 
 #![allow(clippy::expect_used)]
@@ -12,12 +10,12 @@
 use std::path::{Path, PathBuf};
 
 const TABLE: &[(&str, &[&str])] = &[
-    ("leer_lineas", &["relay-engine/src/proyeccion/lineas.rs"]),
-    ("leer_sesiones", &["relay-engine/src/proyeccion/lineas.rs"]),
+    ("leer_lineas", &[]),
+    ("leer_sesiones", &["relay-engine/src/proyeccion/armar.rs"]),
     ("ruta_normal", &["relay-engine/src/proyeccion/rutas.rs"]),
     ("ruta_relativa", &["relay-engine/src/proyeccion/rutas.rs"]),
-    ("repo_registrado", &["relay-engine/src/proyeccion/rutas.rs"]),
-    ("linea_activa", &["relay-request/src/lineas.rs"]),
+    ("repo_registrado", &[]),
+    ("linea_activa", &[]),
     (
         "depende_declarada",
         &["relay-engine/src/proyeccion/tickets.rs"],
@@ -105,10 +103,7 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-observe/src/metricas.rs",
             "relay-observe/src/metricas/fuentes.rs",
             "relay-observe/src/metricas/medir.rs",
-            "relay-request/src/integrar_reglas.rs",
-            "relay-request/src/lineas_abrir.rs",
-            "relay-request/src/lineas_cierre.rs",
-            "relay-request/src/lineas_integra.rs",
+            "relay-request/src/identidad.rs",
         ],
     ),
     (
@@ -173,19 +168,13 @@ const TABLE: &[(&str, &[&str])] = &[
         "retirar_ticket",
         &["relay-cli/src/cmd/dev_worktree_retirar_ticket.rs"],
     ),
-    (
-        "sigue_abierta",
-        &["relay-cli/src/cmd/dev_worktree_integrar_pr.rs"],
-    ),
-    (
-        "registrar_linea",
-        &["relay-cli/src/cmd/dev_worktree_integrar_pr.rs"],
-    ),
+    ("sigue_abierta", &[]),
+    ("registrar_linea", &[]),
     (
         "cerrar_sin_merge",
         &["relay-cli/src/cmd/dev_worktree_sin_merge.rs"],
     ),
-    ("cerrar_linea", &["relay-engine/src/cierre_linea.rs"]),
+    ("cerrar_linea", &[]),
     // NR-HOMONIMOS-A1: one anchor-end rule (`focus.rs`, case-insensitive);
     // the strict `ancla.rs` copy now reuses it.
     // NR-HOMONIMOS-A1: one pedido-ticket rule (`rules::trailer`);

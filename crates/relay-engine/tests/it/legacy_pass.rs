@@ -308,6 +308,7 @@ impl Home {
             }),
             reconciliar: None,
             motor: None,
+            tmp_roots: &[],
         })
     }
 

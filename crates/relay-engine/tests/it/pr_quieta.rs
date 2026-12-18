@@ -110,9 +110,6 @@ impl Mundo for Fake {
     fn diff_vacio(&self, _p: &str, h: &str) -> Option<bool> {
         self.empty_heads.as_ref().map(|heads| heads.contains(h))
     }
-    fn linea(&self, _nombre: &str) -> Option<Value> {
-        None
-    }
     fn existe(&self, _d: &str) -> bool {
         true
     }
@@ -394,6 +391,28 @@ fn same_step_notifies_once() {
     // A third pass on the same quiet PR adds nothing.
     let (_, fx) = run(world(), "r1", Value::Null, NOW + 2.0 * QUIET_S, fx);
     assert_eq!(fx.notices.len(), 1, "no duplicate notices");
+}
+
+/// `registrar-pr` writes a `rojo` red-check record on every registration:
+/// with a green gate row it is a signature wait, never «gate en rojo»
+/// (#2044 and #2046 were sent to rework with green gates).
+#[test]
+fn the_registration_red_check_record_is_not_a_red_gate() {
+    let world = || Fake {
+        open: Some(BTreeSet::from([5])),
+        green: true,
+        quiet_min: Some(5.0),
+        ..Fake::default()
+    };
+    let receipt = delivered(
+        "r1",
+        "/repo",
+        5,
+        "h2",
+        json!({"rojo": {"base": "b1", "head": "h2"}}),
+    );
+    let (_, fx) = run(world(), "r1", receipt, NOW, Fx::default());
+    assert_eq!(fx.receipts["r1"]["pr_quieta"]["paso"], "firma-pedida");
 }
 
 /// A red gate row of a head that is back in the merge queue (requeued

@@ -8,19 +8,9 @@ use relay_engine::lanzamiento::{entrada, ubicacion};
 use relay_engine::registro_preview::registrar_sin_preview;
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 
-fn git(repo: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 struct Caso {
     _d: tempfile::TempDir,

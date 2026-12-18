@@ -13,25 +13,11 @@ use relay_git::arbol::GitCli;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Command;
 
 const PASS: &str = r#"<testsuite tests="2" failures="0" errors="0"><testcase classname="m" name="a"/><testcase classname="m" name="b"/></testsuite>"#;
 const FAIL: &str = r#"<testsuite tests="2" failures="1" errors="0"><testcase classname="m" name="a"/><testcase classname="m" name="roto"><failure message="x"/></testcase></testsuite>"#;
 
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 /// Project dir inside its own temp root (the warm tree lives next to it).
 fn repo(config: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, tempfile::TempDir, String) {

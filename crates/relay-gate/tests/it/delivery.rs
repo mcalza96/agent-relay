@@ -149,9 +149,18 @@ fn the_gate_holds_one_slot_across_both_phases() {
     // Each phase announces itself, then holds the run a while: a gate that
     // dropped the slot between phases would let the waiter in before the
     // second phase ends.
+    // Quoted, slash-spelled paths: `sh` on Windows is Git Bash, where a
+    // backslash escapes and an unquoted `C:\...` touches a drive-relative
+    // name (the waiter then never sees the marker and the test hangs).
     let phases = vec![
-        format!("touch {} && sleep 1", phase1.display()),
-        format!("sleep 1 && touch {}", phase2.display()),
+        format!(
+            "touch '{}' && sleep 1",
+            relay_core::fs::ruta_externa(&phase1)
+        ),
+        format!(
+            "sleep 1 && touch '{}'",
+            relay_core::fs::ruta_externa(&phase2)
+        ),
     ];
     let env = env_with_home(home.path());
     // The waiter starts once phase 1 runs, then blocks on the only slot.

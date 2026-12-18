@@ -4,6 +4,9 @@
 //! orden (UUID, sesión, ruta) y con el mismo colapso de blancos. Sin `regex`
 //! (el workspace no la trae y no se toca).
 
+/// This file, as the workspace names it: part of the generator.
+pub(crate) const FUENTE: &str = file!();
+
 fn es_hex(b: u8) -> bool {
     b.is_ascii_hexdigit()
 }

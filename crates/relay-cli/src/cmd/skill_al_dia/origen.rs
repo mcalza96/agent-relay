@@ -269,6 +269,7 @@ mod pruebas {
         std::fs::create_dir_all(&inbox).expect("inbox");
         git(&origin, &["init", "-q", "--bare", "-b", "main"]);
         relay_core::testkit::git::init(&seed, "f.txt", "one\n").expect("init");
+        relay_core::testkit::git::cometer(&seed, "g.txt", "estable\n", "g").expect("g");
         git(
             &seed,
             &[
@@ -316,6 +317,57 @@ mod pruebas {
         let linea = linea_avance(&inbox, &casa).expect("avanza");
         assert!(linea.contains("avanzó"), "{linea}");
         assert_eq!(cabeza(&checkout, "HEAD"), remoto);
+    }
+
+    /// `--forzar` behind with a local change outside the incoming diff: the
+    /// checkout advances and both the tracked and the untracked change stay.
+    #[test]
+    fn forzar_avanza_conservando_los_cambios_locales_que_no_chocan() {
+        let (_base, inbox, checkout, remoto) = postura();
+        let casa = checkout.parent().expect("tmp").join("casa");
+        std::fs::write(checkout.join("g.txt"), "local\n").expect("g");
+        std::fs::create_dir_all(checkout.join(".agent-relay")).expect("dir");
+        std::fs::write(checkout.join(".agent-relay/local.toml"), "modelo = 'x'\n").expect("local");
+        let linea = linea_avance(&inbox, &casa).expect("avanza");
+        assert!(linea.contains("avanzó"), "{linea}");
+        assert_eq!(cabeza(&checkout, "HEAD"), remoto);
+        assert_eq!(
+            std::fs::read_to_string(checkout.join("g.txt")).expect("g"),
+            "local\n"
+        );
+        assert!(checkout.join(".agent-relay/local.toml").exists());
+    }
+
+    /// `--forzar` with a local change the incoming diff would overwrite: the
+    /// checkout does not move, keeps the change, and the line says why.
+    #[test]
+    fn forzar_no_avanza_si_un_cambio_local_choca() {
+        let (_base, inbox, checkout, _remoto) = postura();
+        let casa = checkout.parent().expect("tmp").join("casa");
+        let antes = cabeza(&checkout, "HEAD");
+        std::fs::write(checkout.join("f.txt"), "mio\n").expect("f");
+        let linea = linea_avance(&inbox, &casa).expect("linea");
+        assert!(linea.contains("sin sincronizar"), "{linea}");
+        assert_eq!(cabeza(&checkout, "HEAD"), antes, "no se avanza");
+        assert_eq!(
+            std::fs::read_to_string(checkout.join("f.txt")).expect("f"),
+            "mio\n"
+        );
+    }
+
+    /// A checkout on another branch is left alone, main ref included.
+    #[test]
+    fn forzar_no_toca_un_checkout_fuera_de_main() {
+        let (_base, inbox, checkout, _remoto) = postura();
+        let casa = checkout.parent().expect("tmp").join("casa");
+        git(&checkout, &["checkout", "-qb", "dev"]);
+        let head = cabeza(&checkout, "HEAD");
+        let main = cabeza(&checkout, "refs/heads/main");
+        let linea = linea_avance(&inbox, &casa).expect("linea");
+        assert!(linea.contains("no está en main"), "{linea}");
+        assert_eq!(cabeza(&checkout, "HEAD"), head);
+        assert_eq!(cabeza(&checkout, "refs/heads/dev"), head);
+        assert_eq!(cabeza(&checkout, "refs/heads/main"), main);
     }
 
     #[test]

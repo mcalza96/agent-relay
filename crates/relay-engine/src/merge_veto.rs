@@ -6,8 +6,7 @@
 //! the event; it never touches the queue, so this is the one place that
 //! decides.
 //!
-//! The veto scopes to the row's own orders (its `request_id`, or the live
-//! receipts of its `linea`): a relaunched attempt has its own row and never
+//! The veto scopes to the row's own orders (its `request_id`): a relaunched attempt has its own row and never
 //! vetoes its replacement. Orders without typed events fall back to the
 //! receipt brake, like the old push check did.
 //!
@@ -20,21 +19,6 @@ use std::path::Path;
 
 /// Repair note of a `Devuelto` order whose head reached main anyway.
 pub const NOTA_INTEGRADO_TRAS_DEVOLUCION: &str = "integrado tras devolución";
-
-/// Live receipts of line `linea`: `delivered` only, so a relaunched attempt
-/// (superseded) never vetoes its replacement. A returned member still shows
-/// as `delivered` while its receipt lands, so the typed check below still
-/// catches the race; an already-superseded one is history.
-fn vivos_de_linea(root: &Path, linea: &str) -> Vec<String> {
-    relay_log::receipts_at(root)
-        .into_iter()
-        .filter(|(_, d)| {
-            d.get("linea").and_then(Value::as_str) == Some(linea)
-                && d.get("status").and_then(Value::as_str) == Some("delivered")
-        })
-        .map(|(id, _)| id)
-        .collect()
-}
 
 /// Live receipts of the PR for rows that name no order: `delivered` only,
 /// the same coverage the old receipt-brake check had, so nothing new can
@@ -50,9 +34,8 @@ fn vivos_de_pr(root: &Path, pr: u64) -> Vec<String> {
         .collect()
 }
 
-/// The orders the merge row `fila` stands for: its `request_id`, the live
-/// receipts of its `linea`, or — without a row — the live receipts of the
-/// PR. One row, its own orders.
+/// The orders the merge row `fila` stands for: its `request_id`, or —
+/// without a row — the live receipts of the PR. One row, its own orders.
 fn pedidos_de_fila(root: &Path, gestion: &Path, pr: u64, fila: Option<&str>) -> Vec<String> {
     if let Some(id) = fila {
         if let Ok(filas) = relay_gate::cola_io::leer(gestion) {
@@ -73,15 +56,6 @@ fn pedidos_de_fila(root: &Path, gestion: &Path, pr: u64, fila: Option<&str>) -> 
                     })
                 {
                     return vec![pid];
-                }
-                if let Some(linea) = f
-                    .resto
-                    .get("origen")
-                    .and_then(|o| o.get("linea"))
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                {
-                    return vivos_de_linea(root, linea);
                 }
             }
         }

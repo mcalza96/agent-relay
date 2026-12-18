@@ -1,4 +1,4 @@
-//! Ticket headers: declared lines, parts and derived verdicts.
+//! Ticket headers: parts and derived verdicts.
 
 #![forbid(unsafe_code)]
 
@@ -6,32 +6,6 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::diffs::Diffs;
-
-/// `**Línea:**` of a ticket header.
-pub fn linea_de(gestion: &Path, ticket: &str) -> Option<String> {
-    let ruta = relay_config::ruta_ticket(gestion, ticket)?;
-    let texto = std::fs::read_to_string(&ruta).ok()?;
-    for linea in texto.lines() {
-        if let Some(l) = linea_declarada(linea) {
-            return Some(l);
-        }
-    }
-    None
-}
-pub(crate) fn linea_integrada(datos: &serde_json::Value) -> bool {
-    let v = match datos.get("linea_integrada") {
-        Some(v) => v,
-        None => return false,
-    };
-    match v {
-        serde_json::Value::Bool(b) => *b,
-        serde_json::Value::Number(n) => n.as_u64().is_some_and(|v| v != 0),
-        serde_json::Value::String(s) => !s.is_empty(),
-        serde_json::Value::Array(a) => !a.is_empty(),
-        serde_json::Value::Object(m) => !m.is_empty(),
-        serde_json::Value::Null => false,
-    }
-}
 
 /// Ids named by the ticket header's `**Depende de:**`, in declaration
 /// order. Only the leading comma-separated ids count: `—`, `nada` and
@@ -79,24 +53,6 @@ fn ids_declarados(segmento: &str) -> Vec<String> {
         break;
     }
     salida
-}
-
-/// Declared `**Línea:**` on a header line, if any.
-fn linea_declarada(linea: &str) -> Option<String> {
-    let ini = linea.find("**Línea:**")?;
-    let resto = linea[ini + "**Línea:**".len()..].trim_start();
-    let mut fin = 0;
-    for (i, c) in resto.char_indices() {
-        if !(c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.') {
-            break;
-        }
-        fin = i + c.len_utf8();
-    }
-    let nombre = &resto[..fin];
-    if nombre.is_empty() {
-        return None;
-    }
-    Some(nombre.to_string())
 }
 
 /// Derived verdict for an open-written row.

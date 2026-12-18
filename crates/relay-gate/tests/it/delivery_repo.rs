@@ -9,26 +9,12 @@ use relay_gate::delivery::{bare_gate_var, deliver, Outcome, Request, BARE_GATE_V
 use relay_git::arbol::GitCli;
 use serde_json::Value;
 use std::path::Path;
-use std::process::Command;
 
 const PASS: &str = r#"<testsuite tests="2" failures="0" errors="0"><testcase classname="m" name="a"/><testcase classname="m" name="b"/></testsuite>"#;
 const FAIL: &str = r#"<testsuite tests="1" failures="1" errors="0"><testcase classname="m" name="roto"><failure message="x"/></testcase></testsuite>"#;
 const EMPTY: &str = r#"<testsuite tests="0" failures="0" errors="0"></testsuite>"#;
 
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 /// Repo with `config` as `.agent-relay/proyecto.toml` and the JUnit fixtures.
 fn repo(config: &str) -> (tempfile::TempDir, tempfile::TempDir, String) {
@@ -310,4 +296,139 @@ fn the_gate_presets_read_the_vars() {
             assert_eq!(bare_gate_var(cmd), None, "{}", path.display());
         }
     }
+}
+
+/// Repo with `config`, `unidades` crates and `tocados` of them changed since
+/// the base commit: the delivery selection measures `GATE_BASE..GATE_HEAD`.
+fn repo_unidades(
+    config: &str,
+    unidades: usize,
+    tocados: usize,
+) -> (tempfile::TempDir, tempfile::TempDir, String, String) {
+    let project = tempfile::tempdir().unwrap();
+    let gestion = tempfile::tempdir().unwrap();
+    let p = project.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    git(p, &["config", "user.email", "t@t"]);
+    git(p, &["config", "user.name", "t"]);
+    std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(p.join("fx")).unwrap();
+    std::fs::write(p.join(".agent-relay/proyecto.toml"), config).unwrap();
+    relay_gate::arbol_generado::escribir_vigente(p).unwrap();
+    std::fs::write(p.join("fx/pass.xml"), PASS).unwrap();
+    for i in 0..unidades {
+        let d = p.join(format!("crates/u{i}"));
+        std::fs::create_dir_all(d.join("src")).unwrap();
+        std::fs::write(
+            d.join("Cargo.toml"),
+            format!("[package]\nname = \"u{i}\"\n"),
+        )
+        .unwrap();
+        std::fs::write(d.join("src/lib.rs"), "").unwrap();
+    }
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "base"]);
+    let base = git(p, &["rev-parse", "HEAD"]);
+    for i in 0..tocados {
+        std::fs::write(p.join(format!("crates/u{i}/src/lib.rs")), "// x\n").unwrap();
+    }
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "head"]);
+    let head = git(p, &["rev-parse", "HEAD"]);
+    (project, gestion, base, head)
+}
+
+fn run_desde(
+    project: &Path,
+    gestion: &Path,
+    head: &str,
+    base: &str,
+) -> relay_gate::delivery::Report {
+    let req = Request {
+        project: project.to_path_buf(),
+        gestion: gestion.to_path_buf(),
+        head: head.to_string(),
+        gate_base: Some(base.to_string()),
+        class: "mejora".to_string(),
+        sha_dev: Some(head.to_string()),
+        ..Request::default()
+    };
+    deliver(&req, &GitCli, project).unwrap()
+}
+
+/// A `gate_entrega` whose selection phase only echoes what it got, so the
+/// output says whether it ran and with which selectors.
+fn config_unidades(amplia: Option<&str>) -> String {
+    let mut c = String::from(
+        "gate_entrega = [\"mkdir -p r && cp fx/pass.xml r/a.xml\", \"echo SEL={seleccion}\"]\n\
+         junit = \"r/a.xml\"\n\
+         [seleccion]\n\
+         unidades = \"crates\"\n\
+         grafo = \"cargo\"\n\
+         por_unidad = \"-p {unidad}\"\n\
+         todas = \"--workspace\"\n",
+    );
+    if let Some(a) = amplia {
+        c.push_str(a);
+        c.push('\n');
+    }
+    c
+}
+
+// ENTREGA-SIN-SUITE-AMPLIA: a selection that reaches `amplia` leaves the
+// delivery with its quick phase and the row says why; the merge owns the
+// full suite.
+#[test]
+fn a_broad_selection_skips_the_seleccion_phase_and_says_why() {
+    let (p, g, base, head) = repo_unidades(&config_unidades(Some("amplia = 0.8")), 10, 9);
+    let report = run_desde(p.path(), g.path(), &head, &base);
+    assert!(
+        matches!(report.outcome, Outcome::Ok),
+        "{:?}",
+        report.outcome
+    );
+    assert!(
+        !report.output.contains("SEL="),
+        "la fase con {{seleccion}} no corre: {}",
+        report.output
+    );
+    assert_eq!(
+        book(g.path())[0]["motivo"],
+        "seleccion-amplia: 9 de 10 unidades"
+    );
+}
+
+#[test]
+fn every_unit_with_amplia_is_broad_too() {
+    let (p, g, base, head) = repo_unidades(&config_unidades(Some("amplia = 0.8")), 10, 10);
+    let report = run_desde(p.path(), g.path(), &head, &base);
+    assert!(!report.output.contains("SEL="), "{}", report.output);
+    assert_eq!(
+        book(g.path())[0]["motivo"],
+        "seleccion-amplia: 10 de 10 unidades"
+    );
+}
+
+#[test]
+fn a_narrow_selection_still_runs_the_phase_per_unit() {
+    let (p, g, base, head) = repo_unidades(&config_unidades(Some("amplia = 0.8")), 10, 2);
+    let report = run_desde(p.path(), g.path(), &head, &base);
+    assert!(
+        report.output.contains("SEL=-p u0 -p u1"),
+        "{}",
+        report.output
+    );
+    assert!(book(g.path())[0].get("motivo").is_none());
+}
+
+#[test]
+fn without_amplia_every_unit_runs_the_workspace_as_today() {
+    let (p, g, base, head) = repo_unidades(&config_unidades(None), 10, 10);
+    let report = run_desde(p.path(), g.path(), &head, &base);
+    assert!(
+        report.output.contains("SEL=--workspace"),
+        "{}",
+        report.output
+    );
+    assert!(book(g.path())[0].get("motivo").is_none());
 }

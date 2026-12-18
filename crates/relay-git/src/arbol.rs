@@ -130,7 +130,12 @@ pub fn base(git: &impl Git, repo: &Path, a: &str, b: &str) -> Result<Sha, Error>
 ///
 /// `Err(Conflicto)` when the fusion has text conflicts (rc 1 of the
 /// temporary `merge-tree`); any other failure is `Err(Git)`.
-pub fn arbol_fusion(git: &impl Git, repo: &Path, main: &str, head: &str) -> Result<ArbolId, Error> {
+pub fn arbol_fusion<G: Git + ?Sized>(
+    git: &G,
+    repo: &Path,
+    main: &str,
+    head: &str,
+) -> Result<ArbolId, Error> {
     match git.correr(
         repo,
         &["merge-tree", "--write-tree", "--no-messages", main, head],

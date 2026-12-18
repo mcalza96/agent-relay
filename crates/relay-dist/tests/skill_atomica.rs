@@ -11,10 +11,15 @@
 
 #![allow(clippy::expect_used)]
 
-use relay_dist::snapshot::{self, staged};
+use relay_dist::snapshot;
+#[cfg(unix)]
+use relay_dist::snapshot::staged;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
 use std::sync::Arc;
 
+#[cfg(unix)]
 fn arbol(base: &std::path::Path, nombre: &str, version: &str) -> std::path::PathBuf {
     let dir = base.join(nombre);
     std::fs::create_dir_all(&dir).expect("fixture tree");
@@ -23,6 +28,7 @@ fn arbol(base: &std::path::Path, nombre: &str, version: &str) -> std::path::Path
     dir
 }
 
+#[cfg(unix)]
 fn lee_version(skill: &std::path::Path) -> Option<Result<String, String>> {
     // One small file, one read: the rename swaps whole trees, so an opened
     // marker is always whole. A missing file is the swap window: retry.
@@ -32,6 +38,9 @@ fn lee_version(skill: &std::path::Path) -> Option<Result<String, String>> {
     }
 }
 
+// Readers keep the tree open across the swap; Windows cannot rename or
+// remove an open tree, so the unix rename semantics are what this pins.
+#[cfg(unix)]
 #[test]
 fn two_hundred_readers_see_old_complete_or_new_complete() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -85,23 +94,11 @@ fn prune_never_takes_the_snapshot_a_reader_holds() {
     let snap = snapshot::ruta(&base, &sha);
     std::fs::create_dir_all(&snap).expect("snapshot");
     std::fs::write(snap.join("version"), "fija\n").expect("marker");
-    // Age the snapshot past the TTL without touching the clock.
-    let vieja = std::time::SystemTime::now() - std::time::Duration::from_secs(25 * 3600);
-    std::fs::File::options()
-        .write(true)
-        .open(snap.join("version"))
-        .expect("open")
-        .set_modified(vieja)
-        .expect("age");
-    std::fs::File::options()
-        .read(true)
-        .open(&snap)
-        .expect("open")
-        .set_modified(vieja)
-        .expect("age");
     let _uso = snapshot::adquirir(&snap).expect("shared lock");
-    let fuera =
-        snapshot::podar(&base, &snap, relay_core::entorno::epoch_now_secs()).expect("podar");
+    // Age the snapshot past the TTL without touching the clock: `ahora` is
+    // injected, so a future instant makes the fresh tree old.
+    let ahora = relay_core::entorno::epoch_now_secs() + 25 * 3600;
+    let fuera = snapshot::podar(&base, &snap, ahora).expect("podar");
     assert_eq!(fuera, 0);
     assert!(snap.is_dir());
 }

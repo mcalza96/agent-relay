@@ -155,7 +155,7 @@ function managedCloseBlocked(words, target) {
       { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] }).trim(); break; } catch {}
   }
   const inbox = join(data.gestion, "inbox");
-  const cerrar = citar("dev_worktree", "cerrar", inbox, ...(data.linea ? ["--linea", data.linea] : ["--pedido", data.id]), "--integrado", sha, "--sincronizar");
+  const cerrar = citar("dev_worktree", "cerrar", inbox, "--pedido", data.id, "--integrado", sha, "--sincronizar");
   // Una entrega reemplazada nunca entra a main: no se cierra, se descarta.
   let integrada = true;
   try {

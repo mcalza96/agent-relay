@@ -3,6 +3,9 @@
 //! La config fusionada (versionado manda, local sigue, legacy rellena) arma
 //! la fuente; `escribir_vigente` escribe los tres archivos desde la config en
 //! disco. Los tests la usan para montar árboles vigentes.
+
+/// This file, as the workspace names it: part of the generator.
+pub(crate) const FUENTE: &str = file!();
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;

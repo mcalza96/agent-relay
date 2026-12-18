@@ -121,13 +121,7 @@ impl FileHold {
     }
 
     fn write_latch(&self, pid: i32) {
-        if let Some(parent) = self.latch.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let tmp = self.latch.with_extension("tmp");
-        if std::fs::write(&tmp, format!("{{\"pid\":{pid}}}")).is_ok() {
-            let _ = std::fs::rename(&tmp, &self.latch);
-        }
+        let _ = crate::fs::write_atomic(&self.latch, format!("{{\"pid\":{pid}}}"));
     }
 }
 

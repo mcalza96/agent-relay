@@ -70,12 +70,9 @@ pub struct Uso {
 
 /// Acquires the shared lock of a snapshot (blocks like the Python `usar`).
 pub fn adquirir(ruta: &Path) -> Result<Uso, Error> {
-    let candado = File::options()
-        .append(true)
-        .create(true)
-        .open(ruta.join(".uso"))
-        .map_err(|e| fs("snapshot", e))?;
-    candado.lock_shared().map_err(|e| fs("snapshot", e))?;
+    // Read+write: Windows cannot lock an append-only handle.
+    let candado = relay_core::fs::open_lock(&ruta.join(".uso")).map_err(|e| fs("snapshot", e))?;
+    relay_core::fs::acquire_shared(&candado).map_err(|e| fs("snapshot", e))?;
     Ok(Uso { _candado: candado })
 }
 
@@ -97,7 +94,14 @@ pub fn podar(base: &Path, conservar: &Path, ahora: u64) -> Result<usize, Error> 
         if entrada.file_name().to_string_lossy().starts_with(".tmp-") {
             continue;
         }
-        let vieja = fs::metadata(&ruta)
+        // The use marker carries the last use: a snapshot opened by a
+        // reader updates it, and Windows can read a file's mtime where it
+        // cannot even open a directory. Older snapshots without it age by
+        // the directory itself (Unix) or read as fresh (Windows): the
+        // shared lock below still protects them.
+        let marca = ruta.join(".uso");
+        let vieja = fs::metadata(&marca)
+            .or_else(|_| fs::metadata(&ruta))
             .and_then(|m| m.modified())
             .ok()
             .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
@@ -106,8 +110,15 @@ pub fn podar(base: &Path, conservar: &Path, ahora: u64) -> Result<usize, Error> 
         if !vieja {
             continue;
         }
-        let Ok(_candado) = relay_core::fs::try_lock_path(&ruta.join(".uso")) else {
-            continue;
+        // Lock only a marker a reader may hold: creating one here would
+        // leave an open file inside the tree being removed.
+        let _candado = if marca.exists() {
+            match relay_core::fs::try_lock_path(&marca) {
+                Ok(candado) => Some(candado),
+                Err(_) => continue,
+            }
+        } else {
+            None
         };
         if fs::remove_dir_all(&ruta).is_err() {
             continue;
@@ -143,7 +154,7 @@ pub fn instantanea(skill: &Path, base: &Path, ahora: u64) -> Result<PathBuf, Err
     fs::create_dir_all(&raiz).map_err(|e| fs("snapshot", e))?;
     let destino = ruta(base, &sha);
     if destino.is_dir() {
-        let _ = File::open(&destino).and_then(|d| d.set_modified(SystemTime::now()));
+        let _ = relay_core::fs::fijar_mtime(&destino, SystemTime::now());
     } else {
         let tmp = raiz.join(format!(".tmp-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
@@ -211,16 +222,16 @@ pub fn publicar(nuevo: &Path, skill: &Path) -> Result<(), Error> {
     let padre = skill.parent().unwrap_or_else(|| Path::new("."));
     let viejo = padre.join(format!("{nombre}{}", SUFIJO_VIEJO));
     if viejo.exists() {
-        fs::remove_dir_all(&viejo).map_err(|e| fs("publicar", e))?;
+        relay_core::fs::remove_dir_all(&viejo).map_err(|e| fs("publicar", e))?;
     }
     if skill.exists() {
-        fs::rename(skill, &viejo).map_err(|e| fs("publicar", e))?;
+        relay_core::fs::rename(skill, &viejo).map_err(|e| fs("publicar", e))?;
     }
-    if let Err(e) = fs::rename(nuevo, skill) {
-        let _ = fs::rename(&viejo, skill);
+    if let Err(e) = relay_core::fs::rename(nuevo, skill) {
+        let _ = relay_core::fs::rename(&viejo, skill);
         return Err(fs("publicar", e));
     }
-    let _ = fs::remove_dir_all(&viejo);
+    let _ = relay_core::fs::remove_dir_all(&viejo);
     Ok(())
 }
 
@@ -278,19 +289,9 @@ mod tests_snapshot {
     fn vieja(base: &std::path::Path, nombre: &str, horas: u64) {
         let dir = base.join("skill").join(nombre);
         std::fs::create_dir_all(&dir).expect("fixture dir");
+        std::fs::write(dir.join("f.txt"), "x").expect("fixture file");
         let mtime = SystemTime::now() - Duration::from_secs(horas * 3600);
-        let marca = dir.join("f.txt");
-        std::fs::write(&marca, "x").expect("fixture file");
-        let f = std::fs::File::options()
-            .write(true)
-            .open(&marca)
-            .expect("open");
-        f.set_modified(mtime).expect("age fixture");
-        let d = std::fs::File::options()
-            .read(true)
-            .open(&dir)
-            .expect("open dir");
-        d.set_modified(mtime).expect("age dir");
+        relay_core::fs::fijar_mtime(&dir, mtime).expect("age dir");
     }
 
     #[test]
@@ -301,6 +302,9 @@ mod tests_snapshot {
         vieja(base, &"b".repeat(12), 1);
         let conservar = ruta(base, &"a".repeat(40));
         let _uso = adquirir(&conservar).expect("shared lock");
+        // The lock, not the age, is what keeps it: age the use marker too.
+        let mtime = SystemTime::now() - Duration::from_secs(25 * 3600);
+        relay_core::fs::set_modified(&conservar.join(".uso"), mtime).expect("age use");
         let fuera = podar(base, &conservar, relay_core::entorno::epoch_now_secs()).expect("podar");
         assert_eq!(fuera, 0);
         assert!(conservar.is_dir());

@@ -33,8 +33,8 @@ pub enum Sincronizacion {
     AlDia,
     /// Fast-forwarded; carries the new head.
     Avanzo(String),
-    /// The checkout holding main has tracked changes: it was left alone and
-    /// the notice says so.
+    /// The checkout holding main could not fast-forward (local changes in
+    /// the way): it was left alone and the notice says why.
     SinSincronizar(String),
 }
 
@@ -63,10 +63,14 @@ impl Sincronizacion {
 }
 
 /// Fetch `origin/main` (a concurrent fetch's `cannot lock ref` retries up to
-/// three times) and fast-forward the local main to it.
+/// three times) and fast-forward the checkout holding main to it.
 ///
-/// `SinSincronizar(aviso)` when the checkout holding main has tracked
-/// changes: the caller goes on, unsynced, and says so.
+/// The fast-forward runs even when that checkout has uncommitted changes:
+/// git keeps the ones the incoming diff does not touch and refuses, leaving
+/// everything intact, when it does. A refusal is `SinSincronizar(aviso)`
+/// with git's own reason on one line: the caller goes on, unsynced, and says
+/// so. Nothing is ever reset, stashed or checked out: the shared checkout
+/// keeps its changes.
 ///
 /// # Errors
 /// The fetch failed for another reason, or the local main diverged.
@@ -116,23 +120,27 @@ fn avanzar(git: &dyn Git, project: &Path, remoto: &str) -> Result<Sincronizacion
         if !bloque.lines().any(|l| l == rama) {
             continue;
         }
-        let dir = Path::new(checkout);
-        let cambios = git
-            .correr(dir, &["status", "--porcelain", "--untracked-files=no"])
-            .map_err(|e| e.to_string())?;
-        if !cambios.trim().is_empty() {
-            return Ok(Sincronizacion::SinSincronizar(format!(
-                "checkout {checkout} sin sincronizar: tiene cambios rastreados; sincronízalo \
-                 allí sin descartarlos"
-            )));
-        }
-        git.correr(dir, &["merge", "--ff-only", remoto])
-            .map_err(|e| e.to_string())?;
-        return Ok(Sincronizacion::Avanzo(remoto.to_string()));
+        // The fast-forward itself decides about uncommitted changes: git keeps
+        // the ones outside the incoming diff and refuses, changing nothing,
+        // when they collide. Its reason is the notice; the shared checkout is
+        // never reset, stashed or checked out.
+        return match git.correr(Path::new(checkout), &["merge", "--ff-only", remoto]) {
+            Ok(_) => Ok(Sincronizacion::Avanzo(remoto.to_string())),
+            Err(e) => Ok(Sincronizacion::SinSincronizar(format!(
+                "checkout {checkout} sin sincronizar: {}",
+                una_linea(&e.to_string())
+            ))),
+        };
     }
-    git.correr(project, &["update-ref", LOCAL, remoto, viejo])
-        .map_err(|e| e.to_string())?;
-    Ok(Sincronizacion::Avanzo(remoto.to_string()))
+    Ok(Sincronizacion::SinSincronizar(format!(
+        "checkout {} sin sincronizar: no está en main",
+        project.display()
+    )))
+}
+
+/// One line for a notice: git errors arrive wrapped over several lines.
+fn una_linea(texto: &str) -> String {
+    texto.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]
@@ -169,18 +177,15 @@ mod tests {
     }
 
     #[test]
-    fn a_main_behind_without_checkout_moves_its_ref() {
+    fn a_main_not_checked_out_is_a_notice_and_moves_nothing() {
         let git = base()
             .con(&format!("merge-base --is-ancestor {VIEJO} {NUEVO}"), Ok(""))
             .con(
                 "worktree list --porcelain",
                 Ok("worktree /wt\nbranch refs/heads/dev/x"),
-            )
-            .con(&format!("update-ref {LOCAL} {NUEVO} {VIEJO}"), Ok(""));
-        assert_eq!(
-            sincronizar(&git, Path::new("/p")),
-            Ok(Sincronizacion::Avanzo(NUEVO.to_string()))
-        );
+            );
+        assert!(sincronizar(&git, Path::new("/p"))
+            .is_ok_and(|s| s.aviso().is_some_and(|t| t.contains("no está en main"))));
     }
 
     #[test]
@@ -195,17 +200,38 @@ mod tests {
     }
 
     #[test]
-    fn a_dirty_main_checkout_is_a_notice_not_an_error() {
+    fn a_main_checkout_with_kept_local_changes_still_advances() {
         let git = base()
             .con(&format!("merge-base --is-ancestor {VIEJO} {NUEVO}"), Ok(""))
             .con(
                 "worktree list --porcelain",
                 Ok("worktree /repo\nbranch refs/heads/main"),
             )
-            .con("status --porcelain --untracked-files=no", Ok(" M a.txt"));
+            .con(&format!("merge --ff-only {NUEVO}"), Ok(""));
+        assert_eq!(
+            sincronizar(&git, Path::new("/p")),
+            Ok(Sincronizacion::Avanzo(NUEVO.to_string()))
+        );
+    }
+
+    #[test]
+    fn a_colliding_local_change_is_a_notice_not_an_error() {
+        let git = base()
+            .con(&format!("merge-base --is-ancestor {VIEJO} {NUEVO}"), Ok(""))
+            .con(
+                "worktree list --porcelain",
+                Ok("worktree /repo\nbranch refs/heads/main"),
+            )
+            .con(
+                &format!("merge --ff-only {NUEVO}"),
+                Err("error: Your local changes to the following files would be \
+                     overwritten by merge:\n\ta.txt\nAborting"),
+            );
         assert!(sincronizar(&git, Path::new("/p")).is_ok_and(|s| s
             .aviso()
-            .is_some_and(|t| t.contains("checkout /repo sin sincronizar"))));
+            .is_some_and(|t| t.contains("checkout /repo sin sincronizar")
+                && t.contains("a.txt")
+                && !t.contains('\n'))));
     }
 
     /// Fails the first `fetch` with `cannot lock ref`, then answers as `base()`.
@@ -234,9 +260,9 @@ mod tests {
                 .con(&format!("merge-base --is-ancestor {VIEJO} {NUEVO}"), Ok(""))
                 .con(
                     "worktree list --porcelain",
-                    Ok("worktree /wt\nbranch refs/heads/dev/x"),
+                    Ok("worktree /wt\nbranch refs/heads/main"),
                 )
-                .con(&format!("update-ref {LOCAL} {NUEVO} {VIEJO}"), Ok("")),
+                .con(&format!("merge --ff-only {NUEVO}"), Ok("")),
             std::cell::Cell::new(0),
         );
         assert_eq!(

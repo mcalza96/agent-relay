@@ -50,7 +50,9 @@ pub(crate) fn reap(
     let mut done = Vec::new();
     let listed = worktree::list(&git, Path::new(repo)).unwrap_or_default();
     for path in listed {
-        let meta = relay_request::lineas_sync::metadata(&path).ok().flatten();
+        let meta = relay_request::worktree_marca::metadata(&path)
+            .ok()
+            .flatten();
         let had_meta = meta.is_some();
         if let Some(meta) = meta {
             if let Some(line) = sweep_close(repo, &meta, &path, dry, busy, older, now) {

@@ -7,18 +7,8 @@ use relay_engine::alarma_merge::MundoAlarma;
 use relay_gate::cola::Entrada;
 use serde_json::json;
 use std::path::Path;
-use std::process::Command;
 
-fn git(dir: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 fn commit(dir: &Path, n: &str) -> String {
     std::fs::write(dir.join(n), n).unwrap();

@@ -119,28 +119,14 @@ fn sellar_candados(
 }
 
 fn aviso_falta_preview(a: &Aprobacion, pedidos: &[String]) -> Option<String> {
-    let mut linea = None;
-    for p in pedidos {
-        let d = recibo(a.root, p);
-        if con_preview(&d) {
-            return None;
-        }
-        if let Some(l) = d
-            .get("linea")
-            .and_then(Value::as_str)
-            .filter(|l| !l.is_empty())
-        {
-            linea = Some(l.to_string());
-        }
+    if pedidos.iter().any(|p| con_preview(&recibo(a.root, p))) {
+        return None;
     }
-    let root = a.root.display();
-    let comando = match &linea {
-        Some(l) => format!("relay dev_worktree registrar-preview {root} --linea {l} --sin-preview"),
-        None => format!(
-            "relay dev_worktree registrar-preview {root} --pedido {} --sin-preview",
-            pedidos.first()?
-        ),
-    };
+    let comando = format!(
+        "relay dev_worktree registrar-preview {} --pedido {} --sin-preview",
+        a.root.display(),
+        pedidos.first()?
+    );
     let texto = format!(
         "[encargo] la firma de la PR #{} está completa sin UI pero no hay preview registrado: \
          sin preview se sigue asumiendo UI y no se mergea. Si el cambio no tiene UI, el comando es: {comando}",

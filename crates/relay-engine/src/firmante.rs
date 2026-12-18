@@ -122,12 +122,7 @@ fn guardar(root: &Path, registro: &Map<String, Value>) -> Result<(), String> {
     let mut texto = serde_json::to_string_pretty(&Value::Object(registro.clone()))
         .map_err(|e| e.to_string())?;
     texto.push('\n');
-    let tmp = root.join(format!(".pm-sessions.json.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, texto).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, root.join(".pm-sessions.json")).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        e.to_string()
-    })
+    relay_core::fs::write_atomic(&root.join(".pm-sessions.json"), texto).map_err(|e| e.to_string())
 }
 
 /// `(harness, id)` stored for the mailbox; a legacy plain string has no harness.

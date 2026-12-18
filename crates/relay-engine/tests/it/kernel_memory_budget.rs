@@ -229,6 +229,7 @@ fn medir() {
                 legacy: None,
                 reconciliar: Some(&mut reconciliar),
                 motor: Some(&mut motor),
+                tmp_roots: &[],
             });
         }
         let pico_rust = PICO.load(Ordering::Relaxed) as i64;

@@ -41,6 +41,7 @@ fn cfg() -> SeleccionCfg {
         grafo: "cargo".into(),
         por_unidad: "-p {unidad}".into(),
         todas: "--workspace".into(),
+        amplia: None,
     }
 }
 

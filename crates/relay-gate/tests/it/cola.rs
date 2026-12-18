@@ -591,6 +591,9 @@ fn a_new_head_leaves_the_running_row_of_its_pr() {
     assert_eq!(pedidos.len(), 2);
 }
 
+// Unix only: the rival holder is a python child locking with fcntl.flock;
+// Windows has no fcntl (its mandatory locks are the product's own path).
+#[cfg(unix)]
 #[test]
 fn un_solo_drenador_gana_el_candado() {
     // `test_un_solo_drenador`: one process drains the queue per gestion.
@@ -672,13 +675,9 @@ fn fixture_conflicto_queda_en_espera_con_motivo() {
 }
 
 /// Non-blocking drainer lock: the second owner loses (UN-SOLO-DRENADOR).
+#[cfg(unix)]
 fn tomar_drenador(candado: &std::path::Path) -> Option<std::fs::File> {
-    let archivo = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(candado)
-        .ok()?;
-    fs4::FileExt::try_lock(&archivo).ok().map(|()| archivo)
+    relay_core::fs::try_lock_path(candado).ok()
 }
 
 #[test]

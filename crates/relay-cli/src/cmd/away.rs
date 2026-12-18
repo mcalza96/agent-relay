@@ -3,9 +3,12 @@
 //! While the window is open the PO lands an urgent fix alone: `on <inbox>
 //! --until HH:MM` opens it (owner only; the shell guard keeps blocking
 //! `away on` for agents, untouched), `off` closes it, `status` prints it,
-//! and `merge <inbox> --pr N` lands a `<po>/*` PR without the owner only
-//! while the window is open and every check passes. Fail-closed: each
-//! refusal names the first condition that failed.
+//! and `merge <inbox> --pr N` queues a `<po>/*` PR without the owner only
+//! while the window is open and every check passes. The queue is the one
+//! path to main: it fuses main into the PR, runs the full suite and pushes,
+//! like any merge; the window's checks stand in for a request and its
+//! signature. Fail-closed: each refusal names the first condition that
+//! failed.
 //!
 //! The production-Python net reuses the canonical measurement
 //! (`relay_rules::files::neto_python`, the same one the registrar enforces);
@@ -13,7 +16,7 @@
 //! exists. Times are local wall clock gathered once from `date`; every
 //! pure piece takes the clock as a parameter, so tests inject it.
 //! `merge` runs behind the [`Mundo`] seam: production shells out to
-//! `gh`/`git` and the delivery gate, tests script a double.
+//! `gh`/`git` and writes the queue, tests script a double.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -298,7 +301,7 @@ pub struct Pr {
     pub cuerpo: String,
 }
 
-/// Outside world of `merge`: `gh`, `git`, the delivery gate and the skill.
+/// Outside world of `merge`: `gh`, `git` and the gate queue.
 /// Tests script a double; production shells out.
 pub trait Mundo {
     /// `gh pr view N --json headRefName,headRefOid,body`.
@@ -313,17 +316,15 @@ pub trait Mundo {
     fn diff(&self, proyecto: &Path, base: &str, head: &str) -> Option<String>;
     /// `git grep -qwF <last> <head> -- <path>`.
     fn definido(&self, proyecto: &Path, head: &str, ruta: &str, ultimo: &str) -> bool;
-    /// The delivery gate over `head` (`urgente`); `Err` is the red detail.
-    fn entrega(&self, proyecto: &Path, gestion: &Path, head: &str, pr: u64) -> Result<(), String>;
-    /// `gh pr merge N --squash --match-head-commit <head>`.
-    fn fusionar(&self, proyecto: &Path, numero: u64, head: &str) -> Result<(), String>;
-    /// Advance the installed skill the way the merge queue does after a
-    /// merge (`skill_al_dia`, detached: build, publish, single-flight); one
-    /// line to report.
-    fn skill(&self, inbox: &Path) -> String;
-    /// Bring the app's main checkout to `origin/main` (the same
-    /// `cierre_main::sincronizar` the close uses); one line to report.
-    fn sincronizar(&self, proyecto: &Path) -> Result<String, String>;
+    /// Queue PR `numero` at `head` in the gate queue of `inbox`'s gestion,
+    /// the one path to main; `Ok` is the queued row id.
+    fn encolar(
+        &self,
+        proyecto: &Path,
+        inbox: &Path,
+        numero: u64,
+        head: &str,
+    ) -> Result<String, String>;
     /// Mailbox that merges in the project: the role holding `mergear`
     /// (since 2026-11-24 the PO and the technical role are one, `tecnica`),
     /// else the PO.
@@ -334,7 +335,7 @@ pub trait Mundo {
     fn reloj(&self) -> Reloj;
 }
 
-/// Production [`Mundo`]: real `gh`, `git`, gate and skill checkout.
+/// Production [`Mundo`]: real `gh`, `git` and gate queue.
 pub struct MundoReal;
 
 fn gh(proyecto: &Path, args: &[&str]) -> Result<String, String> {
@@ -432,55 +433,24 @@ impl Mundo for MundoReal {
                 .is_ok()
     }
 
-    fn entrega(&self, proyecto: &Path, gestion: &Path, head: &str, pr: u64) -> Result<(), String> {
-        let req = relay_gate::delivery::Request {
-            project: proyecto.to_path_buf(),
-            gestion: gestion.to_path_buf(),
-            head: head.to_string(),
-            base: None,
-            ticket: None,
-            pr: Some(pr),
-            gate_base: None,
-            class: "urgente".to_string(),
-            wait_s: 0.0,
-            sha_dev: None,
-            home: None,
-            disco: relay_gate::tree::Disco::Maquina,
-        };
-        let tool = crate::raiz::raiz_repo().unwrap_or_else(|| proyecto.to_path_buf());
-        match relay_gate::delivery::deliver(&req, &relay_git::arbol::GitCli, &tool) {
-            Err(e) => Err(e.to_string()),
-            Ok(reporte) => match reporte.outcome {
-                relay_gate::delivery::Outcome::Ok => Ok(()),
-                relay_gate::delivery::Outcome::Red { detail, .. }
-                | relay_gate::delivery::Outcome::Timeout { detail }
-                | relay_gate::delivery::Outcome::NoResults { detail } => Err(detail),
-            },
-        }
-    }
-
-    fn fusionar(&self, proyecto: &Path, numero: u64, head: &str) -> Result<(), String> {
-        gh(
+    fn encolar(
+        &self,
+        proyecto: &Path,
+        inbox: &Path,
+        numero: u64,
+        head: &str,
+    ) -> Result<String, String> {
+        let gestion = relay_config::gestion_de_args(None, proyecto);
+        let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
+        relay_engine::merge_encolar::encolar_away(
             proyecto,
-            &[
-                "pr",
-                "merge",
-                &numero.to_string(),
-                "--squash",
-                "--match-head-commit",
-                head,
-            ],
+            inbox,
+            &gestion,
+            numero,
+            head,
+            &self.po_mailbox(proyecto),
+            &relay,
         )
-        .map(|_| ())
-    }
-
-    fn skill(&self, inbox: &Path) -> String {
-        crate::skill_al_dia::schedule_detached_advance(inbox)
-    }
-
-    fn sincronizar(&self, proyecto: &Path) -> Result<String, String> {
-        relay_engine::cierre_main::sincronizar(&relay_git::arbol::GitCli, proyecto)
-            .map(|resultado| resultado.linea())
     }
 
     fn po_mailbox(&self, proyecto: &Path) -> String {
@@ -543,33 +513,17 @@ pub fn merge_con(mundo: &dyn Mundo, inbox: &str, numero: u64, proyecto: &Path) -
         },
         red_neto(&numstat),
     );
-    let motivo = match motivo {
-        None => {
-            let gestion = relay_config::gestion_de_args(None, proyecto);
-            match mundo.entrega(proyecto, &gestion, &pr.head, numero) {
-                Ok(()) => None,
-                Err(detalle) => Some(format!("the test selection is red: {detalle}")),
-            }
-        }
-        Some(motivo) => Some(motivo),
-    };
     if let Some(motivo) = motivo {
         eprintln!("away merge #{numero}: refused: {motivo}");
         return 1;
     }
-    if let Err(e) = mundo.fusionar(proyecto, numero, &pr.head) {
-        eprintln!("away merge #{numero}: error: {e}");
-        return 1;
-    }
-    // Same fast-forward the close runs: a direct merge leaves the shared
-    // checkout behind until someone pulls by hand. A refusal is informed,
-    // never fatal: the PR is already merged.
-    let checkout = match mundo.sincronizar(proyecto) {
-        Ok(linea) => linea,
-        Err(e) => format!("checkout sin sincronizar: {e}"),
+    let fila = match mundo.encolar(proyecto, Path::new(inbox), numero, &pr.head) {
+        Ok(fila) => fila,
+        Err(e) => {
+            eprintln!("away merge #{numero}: error: {e}");
+            return 1;
+        }
     };
-    println!("{checkout}");
-    println!("skill: {}", mundo.skill(Path::new(inbox)));
     let dir = PathBuf::from(inbox)
         .parent()
         .map(Path::to_path_buf)
@@ -583,8 +537,7 @@ pub fn merge_con(mundo: &dyn Mundo, inbox: &str, numero: u64, proyecto: &Path) -
     }
     let head12 = pr.head.get(..12).unwrap_or(&pr.head);
     let linea = format!(
-        "- {} #{numero} {} {head12}: merged by the PO while away (delivery gate green); \
-         {checkout}\n",
+        "- {} #{numero} {} {head12}: queued by the PO while away as gate row {fila}\n",
         muestra(reloj.epoch, reloj.offset),
         pr.rama,
     );
@@ -593,7 +546,7 @@ pub fn merge_con(mundo: &dyn Mundo, inbox: &str, numero: u64, proyecto: &Path) -
         eprintln!("away merge #{numero}: error: {e}");
         return 1;
     }
-    println!("away merge #{numero}: merged {head12}");
+    println!("away merge #{numero}: queued {head12} as gate row {fila}");
     0
 }
 

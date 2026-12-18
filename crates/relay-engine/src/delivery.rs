@@ -11,7 +11,7 @@ use relay_git::arbol::Git;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-pub use relay_request::lineas_sync::MARKER;
+pub use relay_request::worktree_marca::MARKER;
 
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
@@ -20,7 +20,7 @@ fn text<'a>(v: &'a Value, k: &str) -> &'a str {
 /// The marker of a worktree created by this cycle, or `None` (`metadata`):
 /// the line commands' reader, one check for both.
 pub fn marker(dir: &Path) -> Result<Option<Value>, String> {
-    relay_request::lineas_sync::metadata(dir)
+    relay_request::worktree_marca::metadata(dir)
 }
 
 /// The launch record's worktree is still the launch's (`pedido_vivo`;

@@ -1,36 +1,20 @@
-//! Architecture ratchet (FUENTE-UNICA-S3, plan step 5): no mailbox-view file
-//! IO may (re)appear outside the two doors in `relay-notify`.
-//!
-//! Scanned: every `crates/*/src/**/*.rs`, production code only (comments
-//! stripped, `#[cfg(test)]` items skipped — test fixtures may stage legacy
-//! files freely). A file hits when its production code builds a mailbox-view
-//! path: since the cut, message rows are `mensaje.*` facts in `eventos.db`
-//! and the `.md` files are generated views. The hit set must equal the
-//! allowlist EXACTLY:
-//!
-//! - `relay-notify/src/semilla.rs` — the one-time legacy importer (the only
-//!   production code that parses a pre-cut `<buzon>.md` and its `archivo/`
-//!   rows).
-//! - `relay-notify/src/mailbox.rs` — the single writer: it owns the live
-//!   view path (`<buzon>.md`) and appends the monthly archive views. Rows
-//!   still come from the events; the files are never read for rows.
-
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! Shared scanner of the architecture ratchets: production lines of every
+//! `crates/*/src` file (comments stripped, `#[cfg(test)]` items skipped).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Mailbox-view path shapes: the dead `.md.seq` sidecar, the legacy live
-/// path, the live view path and the monthly archive view path.
-const PATTERNS: [&str; 4] = [".md.seq", "{buzon}.md", "\"{}.md\"", "-{mes}.md"];
-
-const ALLOWLIST: &[&str] = &[
-    "crates/relay-notify/src/mailbox.rs",
-    "crates/relay-notify/src/semilla.rs",
-];
+/// The workspace root above `crates/relay-log`.
+pub fn workspace_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root above crates/relay-log")
+        .to_path_buf()
+}
 
 /// Strips `//` and `/* */` comments, string-aware (double-quoted only).
-fn strip_comments(text: &str) -> Vec<String> {
+pub fn strip_comments(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut in_block = false;
     for raw in text.lines() {
@@ -80,7 +64,7 @@ fn strip_comments(text: &str) -> Vec<String> {
     out
 }
 
-fn brace_delta(line: &str) -> i32 {
+pub fn brace_delta(line: &str) -> i32 {
     let mut delta = 0;
     let mut in_string = false;
     let mut escape = false;
@@ -107,7 +91,7 @@ fn brace_delta(line: &str) -> i32 {
 
 /// Production lines: comment-stripped, `#[cfg(test)]` items skipped by
 /// brace balance (a `;`-terminated item without braces ends the skip).
-fn production_lines(text: &str) -> Vec<String> {
+pub fn production_lines(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut skipping = false;
     let mut depth = 0;
@@ -144,24 +128,54 @@ fn production_lines(text: &str) -> Vec<String> {
     out
 }
 
-fn is_hit(path: &Path) -> bool {
+/// Files under `src` whose production code names `pattern`.
+pub fn hits(root: &Path, pattern: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut stack = vec![root.join("crates")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|x| x == "rs")
+                && path.components().any(|c| c.as_os_str() == "src")
+                && production_lines(&std::fs::read_to_string(&path).unwrap_or_default())
+                    .iter()
+                    .any(|l| l.contains(pattern))
+            {
+                found.insert(
+                    path.strip_prefix(root)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                );
+            }
+        }
+    }
+    found
+}
+
+fn is_hit(path: &Path, patterns: &[&str]) -> bool {
     let Ok(text) = std::fs::read_to_string(path) else {
         return false;
     };
     production_lines(&text)
         .iter()
-        .any(|l| PATTERNS.iter().any(|p| l.contains(p)))
+        .any(|l| patterns.iter().any(|p| l.contains(p)))
 }
 
-fn collect(dir: &Path, root: &Path, out: &mut BTreeSet<String>) {
+fn collect(dir: &Path, root: &Path, patterns: &[&str], out: &mut BTreeSet<String>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            collect(&path, root, out);
-        } else if path.extension().is_some_and(|x| x == "rs") && is_hit(&path) {
+            collect(&path, root, patterns, out);
+        } else if path.extension().is_some_and(|x| x == "rs") && is_hit(&path, patterns) {
             out.insert(
                 path.strip_prefix(root)
                     .unwrap_or(&path)
@@ -172,13 +186,17 @@ fn collect(dir: &Path, root: &Path, out: &mut BTreeSet<String>) {
     }
 }
 
-#[test]
-fn no_mailbox_view_file_io_outside_the_doors() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("workspace root above crates/relay-log")
-        .to_path_buf();
+/// The `crates/*/src` files whose production code names any of `patterns`
+/// (`relay-log` itself skipped when `skip_relay_log`) must equal `allowlist`
+/// exactly; `what` and `hint` name the ratchet in the failure.
+pub fn ratchet(
+    patterns: &[&str],
+    skip_relay_log: bool,
+    allowlist: &[&str],
+    what: &str,
+    hint: &str,
+) {
+    let root = workspace_root();
     let mut found = BTreeSet::new();
     let crates_dir = root.join("crates");
     let Ok(crates) = std::fs::read_dir(&crates_dir) else {
@@ -186,20 +204,38 @@ fn no_mailbox_view_file_io_outside_the_doors() {
     };
     for crate_dir in crates.flatten() {
         let src = crate_dir.path().join("src");
-        if !src.is_dir() {
+        if (skip_relay_log && crate_dir.file_name() == "relay-log") || !src.is_dir() {
             continue;
         }
-        collect(&src, &root, &mut found);
+        collect(&src, &root, patterns, &mut found);
     }
-    let allowed: BTreeSet<String> = ALLOWLIST.iter().map(|s| (*s).to_string()).collect();
+    let allowed: BTreeSet<String> = allowlist.iter().map(|s| (*s).to_string()).collect();
     if found == allowed {
         return;
     }
     let extra: Vec<&String> = found.difference(&allowed).collect();
     let drained: Vec<&String> = allowed.difference(&found).collect();
     panic!(
-        "mailbox-view file hits changed (ratchet):\n\
-         new hits (route mailbox rows through relay-notify Mailbox / relay_log::buzon): {extra:?}\n\
+        "{what} changed (ratchet):\n\
+         new hits ({hint}): {extra:?}\n\
          drained allowlist entries (remove them above): {drained:?}"
     );
+}
+
+/// Each retired literal may be named in production code only by its listed files.
+pub fn literals(patterns: &[(&str, &[&str])]) {
+    let root = workspace_root();
+    for (pattern, allowed) in patterns {
+        let found = hits(&root, pattern);
+        let want: BTreeSet<String> = allowed.iter().map(|s| (*s).to_string()).collect();
+        if found == want {
+            continue;
+        }
+        let extra: Vec<&String> = found.difference(&want).collect();
+        let missing: Vec<&String> = want.difference(&found).collect();
+        panic!(
+            "retired literal {pattern:?}: unexpected hits {extra:?}, \
+             missing allowlist hits {missing:?}"
+        );
+    }
 }

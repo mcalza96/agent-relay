@@ -65,6 +65,38 @@ fn a_busy_dev_session_without_its_live_run_is_not_running() {
     assert_eq!(sin_ps.estado("huerfana"), Ok(Estado::Ocupada));
 }
 
+/// 2026-12-17: the wake resumed a dev through `opencode serve`, so its turn
+/// had no `opencode run` of its own; the turn read orphaned and the motor
+/// told the PM nobody worked the ticket while the dev was committing.
+#[test]
+fn a_dev_turn_resumed_through_a_service_older_than_the_turn_is_running() {
+    let (dir, _) = store(&[]);
+    let path = dir.path().join("opencode.db");
+    let db = Connection::open(&path).unwrap();
+    db.execute(
+        "insert into session_v2 (id, title, time_busy, time_idle) \
+         values ('reanudada', 'dev A [A--PM-x--1]', 30000, 20000)",
+        [],
+    )
+    .unwrap();
+    let sin_corrida = || Opencode::en(&path).con_procesos(Some(Vec::new()));
+    assert_eq!(
+        sin_corrida().con_servicio(Some(10_000)).estado("reanudada"),
+        Ok(Estado::Ocupada),
+        "the service started before the turn: the turn may run there"
+    );
+    assert_eq!(
+        sin_corrida().con_servicio(Some(40_000)).estado("reanudada"),
+        Ok(Estado::Inactiva),
+        "a service restarted after the turn began lost that turn"
+    );
+    assert_eq!(
+        sin_corrida().con_servicio(None).estado("reanudada"),
+        Ok(Estado::Inactiva),
+        "no service and no run: orphaned"
+    );
+}
+
 #[test]
 fn a_store_without_the_table_or_file_is_not_observed() {
     let dir = tempfile::tempdir().unwrap();

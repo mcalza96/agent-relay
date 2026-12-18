@@ -60,6 +60,9 @@ pub struct Opencode {
     /// session busy with no run carrying its title is not running (see
     /// [`Self::con_procesos`]).
     corridas: Option<Vec<String>>,
+    /// Start (epoch ms) of the oldest live `opencode serve`, when known: a
+    /// dev turn the wake resumed runs there, with no `opencode run` of its own.
+    servicio_desde: Option<i64>,
 }
 
 impl Opencode {
@@ -69,6 +72,7 @@ impl Opencode {
         Self {
             db: db.into(),
             corridas: None,
+            servicio_desde: None,
         }
     }
 
@@ -85,7 +89,12 @@ impl Opencode {
     /// shares it instead.
     pub fn del_entorno(entorno: &dyn Entorno) -> Option<Self> {
         let db = Self::ruta_del_entorno(entorno)?;
-        Some(Self::en(db).con_procesos(corridas_vivas()))
+        let foto = foto_viva();
+        Some(
+            Self::en(db)
+                .con_procesos(foto.as_ref().map(|f| f.corridas.clone()))
+                .con_servicio(foto.and_then(|f| f.servicio_desde_ms)),
+        )
     }
 
     /// Store path without the live-run scan: state readers that never judge
@@ -110,6 +119,19 @@ impl Opencode {
     #[must_use]
     pub fn con_procesos(mut self, corridas: Option<Vec<String>>) -> Self {
         self.corridas = corridas;
+        self
+    }
+
+    /// Bind the start (epoch ms) of the oldest live `opencode serve`. The
+    /// wake delivers into a dev session through the service, so a turn that
+    /// began after the service started may run there with no `opencode run`
+    /// carrying its title: it is not orphaned. A turn older than every live
+    /// service lost it to a restart and still reads orphaned.
+    /// 2026-12-17: FLUJO-FIRMA-AL-DRENADOR, resumed at 19:53 by the motor's
+    /// push, committed at 20:08 and read «nadie lo está trabajando» at 20:16.
+    #[must_use]
+    pub fn con_servicio(mut self, desde_ms: Option<i64>) -> Self {
+        self.servicio_desde = desde_ms;
         self
     }
 }
@@ -390,6 +412,20 @@ pub fn interrumpir_opencode(binario: &str, sesion: &str) -> Result<(), String> {
         .map(|_| ())
 }
 
+/// `session.prompt` queued on `sesion`: the cut session takes `mensaje` as
+/// its next turn and keeps its history. Queued so a session still settling
+/// the interrupt takes it right after, without waiting on the store.
+///
+/// # Errors
+/// The service's (or CLI's) error when the call fails.
+pub fn reanudar_opencode(binario: &str, sesion: &str, mensaje: &str) -> Result<(), String> {
+    use crate::harness_opencode::{ApiOpencode, CliApi};
+    let datos = serde_json::json!({"text": mensaje, "delivery": "queue"}).to_string();
+    CliApi::nuevo(binario.into())
+        .api("session.prompt", Some(sesion), Some(&datos), &[])
+        .map(|_| ())
+}
+
 /// PIDs of the live `opencode run` processes whose command line carries
 /// `marca` (a dev's request id is in its run title).
 #[must_use]
@@ -550,7 +586,24 @@ pub fn activas_opencode(binario: &str) -> Option<Vec<String>> {
 /// Process-wide cache of the live-run snapshot: one read per
 /// window at most, however many ports the pass builds, and a fresh read
 /// right after a launch ([`invalidar_corridas`]).
-static CACHE: std::sync::Mutex<Option<CorridasCache>> = std::sync::Mutex::new(None);
+static CACHE: std::sync::Mutex<Option<CorridasCache<Foto>>> = std::sync::Mutex::new(None);
+
+/// One process snapshot: the live `opencode run` lines and the start of the
+/// oldest live `opencode serve` (epoch ms), read from the same listing.
+#[derive(Debug, Clone, Default)]
+pub struct Foto {
+    /// Command lines of the live `opencode run` processes.
+    pub corridas: Vec<String>,
+    /// Start of the oldest live `opencode serve`, if one runs.
+    pub servicio_desde_ms: Option<i64>,
+}
+
+/// The shared snapshot ([`corridas_vivas`] reads its run lines).
+pub fn foto_viva() -> Option<Foto> {
+    let mut guardia = CACHE.lock().ok()?;
+    let cache = guardia.get_or_insert_with(CorridasCache::nuevo);
+    cache.vivas(&foto_de_listar)
+}
 
 /// Command lines of the live `opencode run` processes; `None` when the
 /// snapshot cannot be read (then no busy session is judged orphaned).
@@ -563,9 +616,7 @@ static CACHE: std::sync::Mutex<Option<CorridasCache>> = std::sync::Mutex::new(No
 /// cached reading ([`invalidar_corridas`]) so the next pass counts the new
 /// dev instead of waiting out the window.
 pub fn corridas_vivas() -> Option<Vec<String>> {
-    let mut guardia = CACHE.lock().ok()?;
-    let cache = guardia.get_or_insert_with(CorridasCache::nuevo);
-    cache.vivas(&corridas_de_listar)
+    foto_viva().map(|f| f.corridas)
 }
 
 /// Drop the cached snapshot: the next [`corridas_vivas`] reads
@@ -583,13 +634,13 @@ pub const CORRIDAS_TTL: std::time::Duration = std::time::Duration::from_secs(60)
 
 /// One read per window: the first `vivas` call reads, later calls in the
 /// window share its lines. The runner is injected so tests count reads.
-pub struct CorridasCache {
+pub struct CorridasCache<T = Vec<String>> {
     ttl: std::time::Duration,
     cuando: Option<std::time::Instant>,
-    lineas: Option<Vec<String>>,
+    lineas: Option<T>,
 }
 
-impl CorridasCache {
+impl<T: Clone> CorridasCache<T> {
     /// Empty cache with the production window.
     pub fn nuevo() -> Self {
         CorridasCache {
@@ -609,7 +660,7 @@ impl CorridasCache {
     }
 
     /// Live command lines, spawning at most once per window.
-    pub fn vivas(&mut self, runner: &dyn Fn() -> Option<Vec<String>>) -> Option<Vec<String>> {
+    pub fn vivas(&mut self, runner: &dyn Fn() -> Option<T>) -> Option<T> {
         if let (Some(cuando), Some(lineas)) = (self.cuando, self.lineas.clone()) {
             if cuando.elapsed() < self.ttl {
                 return Some(lineas);
@@ -630,24 +681,46 @@ impl CorridasCache {
     }
 }
 
-fn corridas_de_listar() -> Option<Vec<String>> {
+fn foto_de_listar() -> Option<Foto> {
     let tabla = relay_core::proceso::listar()?;
-    Some(
-        tabla
-            .iter()
-            .filter(|p| es_corrida(&p.command_line()))
-            .map(relay_core::proceso::ProcesoInfo::command_line)
-            .collect(),
-    )
+    let mut foto = Foto::default();
+    for p in &tabla {
+        let linea = p.command_line();
+        if es_corrida(&linea) {
+            foto.corridas.push(linea);
+        } else if es_servicio(&linea) {
+            let desde = i64::try_from(p.start_time)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(1000);
+            foto.servicio_desde_ms = Some(foto.servicio_desde_ms.map_or(desde, |s| s.min(desde)));
+        }
+    }
+    Some(foto)
+}
+
+/// Whether a command line is an `opencode serve` (first token's basename
+/// starts with `opencode`, second token is `serve`): the service the wake
+/// delivers through.
+fn es_servicio(linea: &str) -> bool {
+    let mut partes = linea.split_whitespace();
+    partes.next().is_some_and(|p| {
+        p.rsplit('/')
+            .next()
+            .is_some_and(|n| n.starts_with("opencode"))
+    }) && partes.next() == Some("serve")
 }
 
 impl Opencode {
-    /// A dev session (`dev …`) with no live `opencode run` carrying its title.
-    fn sin_corrida(&self, titulo: Option<&str>) -> bool {
+    /// A dev session (`dev …`) busy since `ocupada_ms` with no live
+    /// `opencode run` carrying its title and no live service old enough to
+    /// be running that turn.
+    fn sin_corrida(&self, titulo: Option<&str>, ocupada_ms: i64) -> bool {
         let (Some(corridas), Some(titulo)) = (&self.corridas, titulo) else {
             return false;
         };
-        titulo.starts_with("dev ") && !corridas.iter().any(|c| c.contains(titulo))
+        titulo.starts_with("dev ")
+            && !corridas.iter().any(|c| c.contains(titulo))
+            && !self.servicio_desde.is_some_and(|s| s <= ocupada_ms)
     }
 }
 
@@ -708,7 +781,7 @@ impl Opencode {
             let estado = match (archivado, ocupada, libre) {
                 (Some(_), _, _) => Estado::Muerta,
                 (None, Some(b), l) if b > l.unwrap_or(0) => {
-                    if self.sin_corrida(titulo.as_deref()) {
+                    if self.sin_corrida(titulo.as_deref(), b) {
                         Estado::Inactiva
                     } else {
                         Estado::Ocupada
@@ -845,7 +918,7 @@ mod tests_corridas {
             llamadas.set(llamadas.get() + 1);
             Some(vec!["opencode run --title [x]".to_string()])
         };
-        let mut cache = CorridasCache::con_ttl(CORRIDAS_TTL);
+        let mut cache = CorridasCache::<Vec<String>>::con_ttl(CORRIDAS_TTL);
         assert!(cache.vivas(&runner).is_some());
         assert!(cache.vivas(&runner).is_some());
         assert!(cache.vivas(&runner).is_some());
@@ -863,7 +936,7 @@ mod tests_corridas {
             llamadas.set(llamadas.get() + 1);
             Some(Vec::new())
         };
-        let mut cache = CorridasCache::con_ttl(Duration::ZERO);
+        let mut cache = CorridasCache::<Vec<String>>::con_ttl(Duration::ZERO);
         assert!(cache.vivas(&runner).is_some());
         assert!(cache.vivas(&runner).is_some());
         assert_eq!(llamadas.get(), 2, "ttl cero: cada lectura pregunta");
@@ -873,7 +946,7 @@ mod tests_corridas {
     fn invalidar_tras_lanzar_hace_que_la_pasada_siguiente_cuente_al_dev() {
         let corrida_nueva = "opencode run --title \"dev NUEVO [NUEVO--PM-x--1]\"";
         let llamadas = Cell::new(0_u32);
-        let mut cache = CorridasCache::con_ttl(CORRIDAS_TTL);
+        let mut cache = CorridasCache::<Vec<String>>::con_ttl(CORRIDAS_TTL);
         // Pasada sin el dev: la foto no lo trae y queda cacheado.
         let vivas = cache.vivas(&|| {
             llamadas.set(llamadas.get() + 1);
