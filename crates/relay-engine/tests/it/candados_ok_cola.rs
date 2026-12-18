@@ -398,3 +398,79 @@ fn una_espera_por_otro_motivo_no_se_reencola() {
     assert_eq!(filas[0].id, "G-1");
     assert_eq!(filas[0].estado, "espera");
 }
+
+#[test]
+fn la_fila_viva_recibe_el_motivo_sellado_en_el_barrido() {
+    let c = caso();
+    // Una fila viva (encolada) sin motivo: la firma con --candados-ok debe
+    // sellarla antes de que corra, o la cadena la rechaza por candados y la
+    // deja roja para siempre.
+    let previa: Entrada = serde_json::from_value(json!({
+        "id": "G-1", "seq": 1, "proyecto": "app", "project": c.project,
+        "sha": c.head, "head": c.head, "pr": 7, "tipo": "merge",
+        "etapa": "merge", "clase": "mejora", "ticket": "T-1",
+        "quien": "PM-x", "estado": "encolado", "encolado_ts": 1_700_000_000.0,
+        "reintentos": 0, "veredicto": null, "candados_ok": null,
+    }))
+    .unwrap();
+    relay_gate::cola_io::escribir(&c.gestion, &[previa]).unwrap();
+
+    let _ = firmar(&c, Some(MOTIVO));
+    assert!(drenar(&c).is_empty());
+    let filas = filas(&c);
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert_eq!(filas[0].id, "G-1");
+    assert_eq!(filas[0].estado, "encolado");
+    assert_eq!(
+        filas[0].resto.get("candados_ok").and_then(Value::as_str),
+        Some(MOTIVO),
+        "{:?}",
+        filas[0]
+    );
+}
+
+#[test]
+fn una_fila_corriendo_que_falla_por_firma_se_reencola_en_el_barrido() {
+    let c = caso();
+    // La firma llega mientras la fila corre y ya dejó veredicto rojo por
+    // falta de firma: el barrido la reencola en el acto (falla_ahora) en vez
+    // de saltarla por viva y perder el evento al avanzar el cursor.
+    let receta = format!(
+        "faltan aprobaciones tecnica para PR #7 sobre HEAD {}; registra con: \
+         relay dev_worktree aprobar {} --pr 7 --sha {}",
+        &c.head[..12],
+        c.root.display(),
+        c.head
+    );
+    let previa: Entrada = serde_json::from_value(json!({
+        "id": "G-1", "seq": 1, "proyecto": "app", "project": c.project,
+        "sha": c.head, "head": c.head, "pr": 7, "tipo": "merge",
+        "etapa": "merge", "clase": "mejora", "ticket": "T-1",
+        "quien": "PM-x", "estado": "corriendo", "encolado_ts": 1_700_000_000.0,
+        "inicio_ts": 1_700_000_100.0, "reintentos": 0, "candados_ok": null,
+        "veredicto": {"estado": "rojo", "detalle": receta, "ts": 1_700_000_200.0},
+    }))
+    .unwrap();
+    relay_gate::cola_io::escribir(&c.gestion, &[previa]).unwrap();
+
+    let _ = firmar(&c, Some(MOTIVO));
+    let hechos = drenar(&c);
+    let [(7, Veredicto::Procede(Resultado::Encolado(id)))] = hechos.as_slice() else {
+        panic!("{hechos:?}");
+    };
+    let filas = filas(&c);
+    assert_eq!(filas.len(), 2, "{filas:?}");
+    let vieja = fila(&c, "G-1");
+    assert_eq!(
+        vieja.resto.get("reencolado_firma"),
+        Some(&Value::from(id.clone())),
+        "{vieja:?}"
+    );
+    let nueva = fila(&c, id);
+    assert_eq!(nueva.estado, "encolado");
+    assert_eq!(
+        nueva.resto.get("candados_ok").and_then(Value::as_str),
+        Some(MOTIVO),
+        "{nueva:?}"
+    );
+}

@@ -281,15 +281,14 @@ pub fn merge_vivo(cola: &[relay_gate::cola::Entrada], pr: u64, head: &str) -> bo
     })
 }
 
-/// `head` has a merge row that may be waiting for the signature: a wait or
-/// a red. Whether it is for the signature is [`reencolar_por_firma`]'s
-/// call, never this sweep's.
-fn fila_que_espera_firma(cola: &[relay_gate::cola::Entrada], pr: u64, head: &str) -> bool {
+/// `head` has a merge row a signature may move: a wait, a red, or a live row
+/// (a run seals its locks at its start); which one is [`reencolar_por_firma`]'s call.
+fn fila_para_firma(cola: &[relay_gate::cola::Entrada], pr: u64, head: &str) -> bool {
     cola.iter().any(|f| {
         f.tipo == "merge"
             && f.pr == Some(pr)
             && relay_gate::cola::head_de(f) == Some(head)
-            && (f.estado == "espera" || f.estado == "rojo")
+            && (f.estado == "rojo" || VIVAS.contains(&f.estado.as_str()))
     })
 }
 
@@ -346,13 +345,14 @@ fn reencolar_por_firma_en_barrido(
     if firma_nativa::juzgar(&juicio).is_err() {
         return Ok(None);
     }
-    match reencolar_por_firma(gestion, pr, head, ahora_ts, fecha).map_err(|e| e.to_string())? {
-        FirmaFila::Reencolada(id) => {
-            refrescar_candados_en_fila(root, gestion, pr, head, &id)?;
-            Ok(Some(id))
-        }
-        FirmaFila::Viva(_) | FirmaFila::RojaOtra(_) | FirmaFila::Nada => Ok(None),
-    }
+    let (id, nueva) =
+        match reencolar_por_firma(gestion, pr, head, ahora_ts, fecha).map_err(|e| e.to_string())? {
+            FirmaFila::Reencolada(id) => (id, true),
+            FirmaFila::Viva(id) => (id, false),
+            FirmaFila::RojaOtra(_) | FirmaFila::Nada => return Ok(None),
+        };
+    refrescar_candados_en_fila(root, gestion, pr, head, &id)?;
+    Ok(nueva.then_some(id))
 }
 
 /// The drainer's single enqueue decision (FLUJO-COLA-AL-MOTOR).
@@ -403,7 +403,7 @@ pub fn encolar_listas(
         };
         // A wait or red for lack of the signature goes back to the queue
         // once the policy holds; the row itself says whether it was for it.
-        if fila_que_espera_firma(&cola, pr, &head) {
+        if fila_para_firma(&cola, pr, &head) {
             if let Some(id) =
                 reencolar_por_firma_en_barrido(root, gestion, pr, &head, git, ahora_ts, &fecha)?
             {
