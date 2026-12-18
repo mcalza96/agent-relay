@@ -1,7 +1,7 @@
 //! Indicators for `observa`: the table and the snapshot over the drained
 //! context. Every decision lives here; callers only read files and render.
 
-use super::formato::{dia_de, epoch_valor, flotante, mediana};
+use super::formato::{epoch_valor, flotante, mediana};
 use crate::pulso;
 use serde_json::{json, Map, Value};
 
@@ -171,46 +171,6 @@ fn numericos<'a>(filas: impl Iterator<Item = &'a Value>, clave: &str) -> Vec<Val
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     d
-}
-
-/// `observa_gates`: volume, duration, reds, queue and warnings.
-pub fn observa_gates(filas: &[Value]) -> Value {
-    let resumen = gates_resumen(filas);
-    let durs = numericos(filas.iter(), "duracion_s");
-    let cola: Vec<&Value> = filas
-        .iter()
-        .filter(|f| f.get("pr").is_none_or(Value::is_null))
-        .collect();
-    let cola_durs = numericos(cola.iter().copied(), "duracion_s");
-    let mut por_dia: Map<String, Value> = Map::new();
-    for f in filas {
-        let dia = dia_de(f.get("inicio").and_then(Value::as_str));
-        let e = por_dia.entry(dia).or_insert(json!(0));
-        *e = json!(e.as_i64().unwrap_or(0) + 1);
-    }
-    let sin_rep = filas
-        .iter()
-        .filter(|f| {
-            f.get("avisos").and_then(Value::as_array).is_some_and(|a| {
-                a.iter()
-                    .any(|x| x.as_str().is_some_and(|s| s.contains("sin reporte")))
-            })
-        })
-        .count();
-    let mediana_s = mediana(&durs);
-    let max_s = durs.last().cloned().unwrap_or(Value::Null);
-    let cola_med = mediana(&cola_durs);
-    json!({
-        "n": filas.len(), "ok": filas.iter().filter(|f| f.get("resultado").and_then(Value::as_str) == Some("ok")).count(),
-        "rojos": resumen["rojos"], "mediana_s": mediana_s,
-        "max_s": max_s,
-        "cola_n": cola.len(),
-        "cola_rojos": cola.iter().filter(|f| pulso::es_rojo_real(f)).count(),
-        "cola_mediana_s": cola_med,
-        "sin_reporte": sin_rep, "por_dia": por_dia,
-        "sin_fallos": resumen["sin_fallos"], "top_fallos": resumen["top_fallos"],
-        "arboles_mixtos": resumen["arboles_mixtos"], "arboles": resumen["arboles"],
-    })
 }
 
 pub fn c_gate(c: &Value) -> (Value, Value, String) {

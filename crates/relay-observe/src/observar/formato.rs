@@ -23,103 +23,10 @@ pub(crate) fn flotante(v: &Value) -> Option<f64> {
     }
 }
 
-/// `str(float)` de Python: integral con `.0`, resto en forma corta.
-pub(crate) fn py_num(x: f64) -> String {
-    if x.fract() == 0.0 && x.is_finite() && x.abs() < 1e16 {
-        format!("{x:.1}")
-    } else {
-        format!("{x}")
-    }
-}
-
-/// `str(round(x, 1))` de Python (mitades al par).
-pub(crate) fn py_redondea1(x: f64) -> String {
-    py_num((x * 10.0).round_ties_even() / 10.0)
-}
-
-/// `round(100 * parte / total)` de Python como entero (mitades al par).
-pub(crate) fn py_porciento(parte: f64, total: f64) -> i64 {
-    if total == 0.0 {
-        return 0;
-    }
-    (100.0 * parte / total).round_ties_even() as i64
-}
-
 /// Mediana que conserva el tipo en conteos impares (`statistics.median`).
 pub(crate) fn mediana(vals: &[Value]) -> Value {
     let refs: Vec<&Value> = vals.iter().collect();
     crate::pulso::mediana_val(&refs)
-}
-
-/// p90 por rango más cercano (`firmas._p90`).
-pub(crate) fn p90(vals: &[Value]) -> Value {
-    let refs: Vec<&Value> = vals.iter().collect();
-    crate::pulso::p90_val(&refs)
-}
-
-/// `(mediana, p90)` o `(None, None)` sin valores.
-pub(crate) fn stat(vals: &[Value]) -> (Value, Value) {
-    if vals.is_empty() {
-        (Value::Null, Value::Null)
-    } else {
-        (mediana(vals), p90(vals))
-    }
-}
-
-/// Entero si es integral (la mediana de n par puede dar .5).
-pub(crate) fn dev_num_val(v: Value) -> Value {
-    match v {
-        Value::Number(n) => n
-            .as_f64()
-            .map(crate::pulso::entero_o_decimal)
-            .unwrap_or(Value::Number(n)),
-        otro => otro,
-    }
-}
-
-/// Verdad de Python sobre un valor JSON (`or`, `if`, `any`).
-pub(crate) fn py_verdadero(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(m) => !m.is_empty(),
-    }
-}
-
-/// Celda de la tabla de devs: `s/d` sin valor, integral sin decimal.
-pub(crate) fn celda(v: &Value) -> String {
-    match v {
-        Value::Null => "s/d".to_string(),
-        Value::Number(n) => format!("{n}"),
-        Value::String(s) => s.clone(),
-        Value::Bool(b) => format!("{b}"),
-        _ => v.to_string(),
-    }
-}
-
-/// `AAAA-MM-DD` del sello o `sin-fecha` (nunca inventa fecha).
-///
-/// Python lo saca de `fromisoformat` con respaldo en una búsqueda de la
-/// expresión `(\d{4}-\d{2}-\d{2})`: el primer encaje manda sin validar.
-pub(crate) fn dia_de(sello: Option<&str>) -> String {
-    let s = sello.unwrap_or("");
-    let b = s.as_bytes();
-    let mut i = 0;
-    while i + 10 <= b.len() {
-        if b[i + 4] == b'-'
-            && b[i + 7] == b'-'
-            && b[i..i + 4].iter().all(u8::is_ascii_digit)
-            && b[i + 5..i + 7].iter().all(u8::is_ascii_digit)
-            && b[i + 8..i + 10].iter().all(u8::is_ascii_digit)
-        {
-            return s[i..i + 10].to_string();
-        }
-        i += 1;
-    }
-    "sin-fecha".to_string()
 }
 
 fn dos(s: &str) -> Option<i64> {
@@ -264,15 +171,6 @@ mod pruebas {
     use serde_json::json;
 
     #[test]
-    fn dia_o_sin_fecha() {
-        assert_eq!(dia_de(Some("2026-11-24T10:00:00-03:00")), "2026-11-24");
-        assert_eq!(dia_de(Some("2026-11-24 10:00 -0300")), "2026-11-24");
-        assert_eq!(dia_de(Some("2026-13-45")), "2026-13-45");
-        assert_eq!(dia_de(None), "sin-fecha");
-        assert_eq!(dia_de(Some("basura")), "sin-fecha");
-    }
-
-    #[test]
     fn epoch_tres_zonas() {
         assert_eq!(epoch_valor(&json!("2026-11-24")), None);
         assert_eq!(epoch_valor(&json!(true)), None);
@@ -292,14 +190,5 @@ mod pruebas {
             iso_con_offset(1700000000.0, -180),
             "2023-11-14T19:13:20-03:00"
         );
-    }
-
-    #[test]
-    fn numeros_como_python() {
-        assert_eq!(py_num(50.0), "50.0");
-        assert_eq!(py_num(12.5), "12.5");
-        assert_eq!(py_redondea1(399.66666666666663), "399.7");
-        assert_eq!(py_redondea1(200.0), "200.0");
-        assert_eq!(py_porciento(400.0, 1400.0), 29);
     }
 }
