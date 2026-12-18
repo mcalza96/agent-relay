@@ -152,10 +152,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("parse_args", &[]),
     ("opcion", &[]),
     ("bridge_now", &[]),
-    (
-        "fail",
-        &["relay-gate/src/delivery.rs", "relay-engine/src/rotar.rs"],
-    ),
+    ("fail", &["relay-gate/src/delivery.rs"]),
     ("civil_from_days", &[]),
     ("epoch_now", &["relay-core/src/entorno.rs"]),
     ("stamp", &[]),
@@ -211,7 +208,6 @@ const TABLE: &[(&str, &[&str])] = &[
         &["relay-log/src/consultas.rs", "relay-request/src/recibos.rs"],
     ),
     ("es_verdad", &["relay-core/src/json.rs"]),
-    ("evidencia_ticket", &["relay-avisos/src/resuelto.rs"]),
     ("ticket_de_pedido", &["relay-core/src/ticket_id.rs"]),
     ("es_fin_ancla", &["relay-board/src/focus.rs"]),
     // NR-HOMONIMOS-A2: registry-session rule in engine::destinatario;

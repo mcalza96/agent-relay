@@ -1,13 +1,8 @@
 //! A reminder whose fact already resolved is never sent (RUST-31).
 //!
 //! `referencia_de` is the only query: it takes the reference the message
-//! already carries and returns it. Evidence comes from injected provider
-//! outputs (PR state, ancestor check, ticket state), so this module stays
-//! pure: the `notice` handler reads the network and the disk.
-
-/// Evidence that the fact already resolved, or `None`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Evidencia(pub String);
+//! already carries and returns it, so this module stays pure: the `notice`
+//! handler reads the network and the disk.
 
 /// A structured PR reference found in a text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,30 +141,6 @@ fn ticket(texto: &str) -> Option<String> {
         resto = &resto[pos + 1..];
     }
     None
-}
-
-/// PR evidence: merged/closed wins; an open PR only closes on an sha in main.
-#[must_use]
-pub fn evidencia_pr(repo: &str, num: u64, sha: Option<&str>, estado_pr: &str) -> Option<Evidencia> {
-    match estado_pr {
-        "merged" | "closed" => Some(Evidencia(format!("PR {repo}#{num} {estado_pr}"))),
-        _ => sha.and_then(|s| {
-            if s.is_empty() {
-                None
-            } else {
-                Some(Evidencia(format!("sha {s} en origin/main de {repo}")))
-            }
-        }),
-    }
-}
-
-/// Ticket evidence from the STATUS row state.
-#[must_use]
-pub fn evidencia_ticket(ticket: &str, estado: &str) -> Option<Evidencia> {
-    match estado {
-        "closed" | "dropped" => Some(Evidencia(format!("ticket {ticket} {estado}"))),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

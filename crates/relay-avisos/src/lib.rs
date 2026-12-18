@@ -27,7 +27,7 @@ pub use autorizacion::{Decision, Denegado, Marca, Tipo};
 pub use drenar::Reporte;
 pub use dueno::{es_pregunta, etiqueta_dueno};
 pub use identidad::{desde_sesion, Resolucion};
-pub use resuelto::{referencia_de, Evidencia};
+pub use resuelto::referencia_de;
 pub use ruteo::{Clase, Modo};
 
 /// Library errors (`anyhow` only lives in `relay-cli`).
