@@ -26,7 +26,7 @@ pub mod traza;
 pub use autorizacion::{Decision, Denegado, Tipo};
 pub use drenar::Reporte;
 pub use identidad::{desde_sesion, Resolucion};
-pub use resuelto::{referencia_de, Evidencia};
+pub use resuelto::Evidencia;
 pub use ruteo::{Clase, Modo};
 
 /// Library errors (`anyhow` only lives in `relay-cli`).
