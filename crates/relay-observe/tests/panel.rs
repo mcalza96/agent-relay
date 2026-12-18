@@ -21,7 +21,10 @@ fn machine() -> Value {
 }
 
 fn plain() -> Option<Mode> {
-    Some(Mode { color: false, unicode: true })
+    Some(Mode {
+        color: false,
+        unicode: true,
+    })
 }
 
 fn ascii() -> Option<Mode> {

@@ -289,7 +289,16 @@ mod tests {
     fn paint_without_color_returns_plain_text() {
         assert_eq!(paint("12", Some(RED), false, false, None), "12");
         assert_eq!(
-            paint("12", Some(RED), false, false, Some(Mode { color: false, unicode: true })),
+            paint(
+                "12",
+                Some(RED),
+                false,
+                false,
+                Some(Mode {
+                    color: false,
+                    unicode: true
+                })
+            ),
             "12"
         );
     }
@@ -307,23 +316,83 @@ mod tests {
 
     #[test]
     fn mark_survives_without_color_or_unicode() {
-        assert_eq!(mark(Some("regular"), Some(Mode { color: false, unicode: true })), "▲");
+        assert_eq!(
+            mark(
+                Some("regular"),
+                Some(Mode {
+                    color: false,
+                    unicode: true
+                })
+            ),
+            "▲"
+        );
         assert_eq!(mark(Some("regular"), Some(Mode::ascii())), "!");
         assert_eq!(mark(Some("malo"), Some(Mode::ascii())), "X");
-        assert_eq!(mark(None, Some(Mode { color: false, unicode: true })), "");
+        assert_eq!(
+            mark(
+                None,
+                Some(Mode {
+                    color: false,
+                    unicode: true
+                })
+            ),
+            ""
+        );
     }
 
     #[test]
     fn bar_marks_eighths_and_ascii_fallback() {
-        let full = bar(Some(8.0), Some(8.0), None, Some(Mode { color: false, unicode: true }), 8);
+        let full = bar(
+            Some(8.0),
+            Some(8.0),
+            None,
+            Some(Mode {
+                color: false,
+                unicode: true,
+            }),
+            8,
+        );
         assert_eq!(full, "████████");
-        let half = bar(Some(4.0), Some(8.0), None, Some(Mode { color: false, unicode: true }), 8);
+        let half = bar(
+            Some(4.0),
+            Some(8.0),
+            None,
+            Some(Mode {
+                color: false,
+                unicode: true,
+            }),
+            8,
+        );
         assert_eq!(visible_width(&half), 8);
         assert_eq!(
             bar(Some(4.0), Some(8.0), None, Some(Mode::ascii()), 8),
             "####...."
         );
-        assert_eq!(bar(None, Some(8.0), None, Some(Mode { color: false, unicode: true }), 8), "");
-        assert_eq!(bar(Some(1.0), Some(0.0), None, Some(Mode { color: false, unicode: true }), 8), "");
+        assert_eq!(
+            bar(
+                None,
+                Some(8.0),
+                None,
+                Some(Mode {
+                    color: false,
+                    unicode: true
+                }),
+                8
+            ),
+            ""
+        );
+        assert_eq!(
+            bar(
+                Some(1.0),
+                Some(0.0),
+                None,
+                Some(Mode {
+                    color: false,
+                    unicode: true
+                }),
+                8
+            ),
+            ""
+        );
     }
 }

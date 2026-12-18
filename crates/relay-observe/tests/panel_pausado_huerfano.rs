@@ -13,7 +13,10 @@ use relay_observe::style::Mode;
 use serde_json::{json, Value};
 
 fn plain() -> Option<Mode> {
-    Some(Mode { color: false, unicode: true })
+    Some(Mode {
+        color: false,
+        unicode: true,
+    })
 }
 
 /// One per-project detail, as `panel_live` hands it to `foto_maquina`.
