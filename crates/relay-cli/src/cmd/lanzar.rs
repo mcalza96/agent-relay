@@ -25,7 +25,7 @@ pub fn run(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("vigia") {
         return vigia(&args[1..]);
     }
-    const USO: &str = "usage: relay lanzar ROOT [--repo P] | relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pm PM --salida F";
+    const USO: &str = "usage: relay lanzar ROOT [--repo P] | relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pedido P --pm PM --salida F";
     let Some(root) = args.first() else {
         eprintln!("{USO}");
         return 2;
@@ -172,7 +172,7 @@ impl Ojos for OjosReales {
 
 fn vigia(args: &[String]) -> i32 {
     const USO: &str =
-        "usage: relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pm PM --salida F";
+        "usage: relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pedido P --pm PM --salida F";
     // The positional root goes through the single chokepoint: a flag, a
     // missing dir, or a non-mailbox answers the exact usage (exit 2) and
     // the watch below never writes under an unchecked path.
