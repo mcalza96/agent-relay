@@ -152,7 +152,7 @@ A mano solo quedan las decisiones: `deferred`, `dropped` (final, siempre con
 `relay status marcar … in progress|reported|closed|pending` se rechaza y dice que se derivan.
 El barrido ya no cierra filas: `relay status` deriva el estado (`estado_derivado`) y lo
 escribe con `sincronizar`. El flujo Git y sus evidencias están en `references/file-mode.md`.
-Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket declara `**Línea:** <nombre>`: tope 5, un solo PR y un solo localhost; una línea puede cerrarse con 1 pedido). Con PR en revisión se congela la línea declarada, no el trabajo: el PM sigue lanzando los tickets siguientes sin choque y los integra después del merge (`relay inbox`: `_pms_libres`, `_oportunidades`). Ver `references/file-mode.md`, «Línea».
+Cada pedido va a su propia PR; no hay ramas de línea (`pm/<línea>`, retiradas el 2026-12-17). Con PR en revisión el PM sigue lanzando los tickets siguientes sin choque.
 - Each dev edits only its own row on the board.
 - A return goes to a **new dev session**, with a self-contained prompt that lists only what must be
   fixed (`references/prompts.md`).
@@ -260,18 +260,14 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
     leaves it open. `relay compromiso mios <inbox> --buzon <B>` lists each open commitment, how
     long it has been quiet, and its next action. The stop hook and the idle plugin show the same
     list. Before ending a turn, act on each row, or say why it is waiting and on whom.
-12. **Un worktree temporal por encargo.** El lanzador crea cada dev desde `main` (o desde
-    `pm/<línea>` si el ticket declara `**Línea:** <nombre>`) y registra repositorio, base, rama y
-    directorio. El dev entrega un commit con `relay dev_worktree entregar`. El PM verifica; sin línea
-    declarada, sube la rama del pedido y abre su PR con `registrar-pr --pedido`: una PR por pedido,
-    sin integrar, congelar ni cerrar línea; si la rama quedó atrasada con fusión limpia, `mergear`
+12. **Un worktree temporal por encargo.** El lanzador crea cada dev desde `main` y registra repositorio, base, rama y
+    directorio. El dev entrega un commit con `relay dev_worktree entregar`. El PM verifica,
+    sube la rama del pedido y abre su PR con `registrar-pr --pedido`: una PR por pedido;
+    si la rama quedó atrasada con fusión limpia, `mergear`
     la integra y no se reubica: `reubicar` rechaza esa puesta al día limpia de una PR registrada.
     Solo con conflicto se reubica en el worktree del pedido con
     `relay dev_worktree reubicar` (resuelve allí los conflictos, nunca en una rama paralela ni con
-    cherry-pick: la cabeza transplantada se rechaza). Los pedidos de línea no se reubican ni abren
-    PR por pedido (`registrar-pr --pedido` los rechaza y deriva a `registrar-pr --linea`): el PM
-    los integra a la línea con `integrar` (`linea sincronizar` solo ante conflicto con main) y abre UN solo
-    PR ya resuelto por línea. Luego hace push de la rama, abre el
+    cherry-pick: la cabeza transplantada se rechaza). Luego hace push de la rama, abre el
     PR y registra su identidad/head real con `registrar-pr`: registrar no corre suite (comprueba firmas
     y origen); `mergear` encola en la fila, que fusiona main en la PR (F), corre la completa
     una vez sobre F y empuja ese mismo F a main; en rojo devuelve la PR. El PM cierra su verificación con
@@ -281,8 +277,7 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
     No hay comando de vista previa (PREVIEW-FUERA, dueño 2026-12-07): `registrar-preview` solo
     registra «sin preview» (`references/pr-preview.md`).
     Con la firma del rol sobre el SHA exacto (sin UI basta la firma técnica más el gate; con UI el rol firma tras presentar el preview; nunca dos firmas del mismo actor) hace merge y cierre en un comando, `relay dev_worktree mergear <gestion/inbox> --pr <N>`
-    (mergea solo el head revisado, cierra y avisa al PM para marcar closed; con el PR de una línea
-    cierra la línea entera). Antes del merge exige firmas y candados, y el gate corre sobre la fusión F (el árbol que llega a main);
+    (mergea solo el head revisado, cierra y avisa al PM para marcar closed). Antes del merge exige firmas y candados, y el gate corre sobre la fusión F (el árbol que llega a main);
     si main avanzó, mergear la integra sola dentro de la fila; la PR vuelve al PM
     solo si mergear rechaza por conflicto de texto. Es la única entrada a main: la guarda bloquea `gh pr merge` y `git push`
     a main de la aplicación. No hay retoque propio: un PR sin pedido no mergea; `mergear --pr <N>`

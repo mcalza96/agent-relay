@@ -25,7 +25,6 @@ fn filas(raiz: &Path, casa: Option<&Path>, ahora: i64) -> Option<Vec<Fila>> {
         ahora_min: None,
         ahora_epoch: Some(ahora as f64),
         memo_dir: &memo,
-        registros_linea: None,
         estados: None,
     };
     Some(

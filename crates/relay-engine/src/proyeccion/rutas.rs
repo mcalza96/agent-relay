@@ -69,16 +69,6 @@ pub fn ruta_normal(ruta: &str) -> String {
     out
 }
 
-/// Repo registered for this gestion, or empty (absolute paths then lstrip).
-pub(crate) fn repo_registrado(gestion: &Path, casa: Option<&Path>) -> PathBuf {
-    let Some(casa) = casa else {
-        return PathBuf::new();
-    };
-    relay_config::repo_de_registro(gestion, casa)
-        .map(PathBuf::from)
-        .unwrap_or_default()
-}
-
 pub(crate) fn realpath(p: &Path) -> String {
     std::fs::canonicalize(p)
         .map(|c| c.to_string_lossy().into_owned())

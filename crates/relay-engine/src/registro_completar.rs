@@ -241,7 +241,7 @@ pub fn completar(c: &Completar<'_>) -> Result<Value, String> {
         .ok_or_else(|| format!("sin recibo legible para {}", c.request_id))?;
     // The single identity primitive: a field the receipt lost (`session`
     // null after `reubicar` on pre-fix launches) is not a contradiction.
-    if relay_request::integrar_reglas::identidad_contradice(&actual, &vigente) {
+    if relay_request::identidad::identidad_contradice(&actual, &vigente) {
         return Err(
             "la entrega ya no corresponde al lanzamiento; revisa y repite \
                     registrar-pr; no se registra"

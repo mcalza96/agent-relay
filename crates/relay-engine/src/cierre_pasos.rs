@@ -10,9 +10,9 @@ use crate::recursos::{terminate_inside, ProcessTable, SystemProcesses};
 use relay_core::json::texto;
 use relay_git::arbol::Git;
 use relay_request::close::verificar_cierre;
-use relay_request::lineas_sync::{gitdir, metadata};
 use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::retiro::guardia_porcelana;
+use relay_request::worktree_marca::{gitdir, metadata};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -190,11 +190,6 @@ fn proyectos(root: &Path) -> Vec<String> {
     }
     for proyecto in relay_log::proyectos_cola(root) {
         agrega(&mut vistos, &proyecto);
-    }
-    // FUENTE-UNICA-S8: line records live in eventos.db (frozen legacy
-    // `.lineas/*.json` records still answer through the same reader).
-    for v in relay_log::lineas_todas(relay_log::connection_for(root).as_ref(), root) {
-        agrega(&mut vistos, texto(&v, "project"));
     }
     vistos
 }
@@ -444,13 +439,9 @@ mod tests {
         .map_err(|e| e.to_string())?;
         std::fs::write(lanzar.join("c.json"), r#"{"id": "c", "project": "/pc"}"#)
             .map_err(|e| e.to_string())?;
-        let lineas = root.join(".lineas");
-        std::fs::create_dir(&lineas).map_err(|e| e.to_string())?;
-        std::fs::write(lineas.join("x.json"), r#"{"project": "/pl"}"#)
-            .map_err(|e| e.to_string())?;
         let mut vistos = proyectos(root);
         vistos.sort();
-        assert_eq!(vistos, ["/pa", "/pb", "/pc", "/pl"]);
+        assert_eq!(vistos, ["/pa", "/pb", "/pc"]);
         // A table row without any file still names its project.
         let db = relay_log::ruta_db(root);
         let base = relay_log::conectar(&db).map_err(|e| e.to_string())?;
@@ -462,7 +453,7 @@ mod tests {
         drop(base);
         let mut vistos = proyectos(root);
         vistos.sort();
-        assert_eq!(vistos, ["/pa", "/pb", "/pc", "/pd", "/pl"]);
+        assert_eq!(vistos, ["/pa", "/pb", "/pc", "/pd"]);
         Ok(())
     }
 

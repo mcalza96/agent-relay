@@ -132,12 +132,6 @@ pub fn rama_de_recibos(
     })
 }
 
-/// Whether a launch must work on the branch of its PR (`reusar_rama`).
-#[must_use]
-pub fn debe_reusar(retry: bool, linea: Option<&str>) -> bool {
-    retry && linea.is_none()
-}
-
 /// Previous head a retry without a PR continues (PM-MECHANICAL-BY-CODE 1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Previa {

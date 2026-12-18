@@ -4,7 +4,6 @@
 //! integra is reverted, the worktree and the anchor branch are retired and
 //! the receipt is written `closed` with `sin_merge` and the report.
 
-use crate::dev_worktree_descartar::revertir;
 use relay_core::json::texto;
 use relay_engine::cierre_git::marker_coincide;
 use relay_engine::cierre_pasos::{borrar_rama_si_libre, retirar_worktree};
@@ -12,9 +11,9 @@ use relay_engine::lanzamiento::entrada;
 use relay_engine::proyeccion::status::{lane, SOLO_LECTURA};
 use relay_engine::sesion_dev::{exigir_idle, harness_propio};
 use relay_git::arbol::Git;
-use relay_request::integrar_reglas::{identidad_contradice, IDENTIDAD};
-use relay_request::lineas_sync::metadata;
+use relay_request::identidad::{identidad_contradice, IDENTIDAD};
 use relay_request::recibo_escritor::{self, Cambio};
+use relay_request::worktree_marca::metadata;
 use serde_json::{Map, Value};
 use std::path::Path;
 
@@ -193,8 +192,6 @@ pub fn cerrar_sin_merge(
     let project = Path::new(texto(&entry, "project"));
     let dir = Path::new(texto(&entry, "directory"));
     exigir_idle(root, &entry, previo.as_ref(), &harness_propio(project))?;
-    // LINEA-REVERT: an integra in the line goes out by revert before anything is retired.
-    let revertido = revertir(root, &entry)?.is_some();
     if dir.exists() {
         if !marker_coincide(metadata(dir)?.as_ref(), &entry) {
             return Err("metadata no coincide".into());
@@ -208,7 +205,7 @@ pub fn cerrar_sin_merge(
         .map(|t| t.trim().to_string());
     if let Some(t) = &tip {
         let base = texto(&entry, "base");
-        if !revertido && git.correr(project, &["diff", "--quiet", base, t]).is_err() {
+        if git.correr(project, &["diff", "--quiet", base, t]).is_err() {
             return Err(
                 "la rama trae cambios; un ticket de solo lectura no deja commits \
                         (usa el cierre con merge)"

@@ -152,7 +152,6 @@ fn the_cli_and_the_auto_merge_leave_one_live_row() {
             head: Some(&c.head),
             candados_ok: None,
             merge_auto: true,
-            linea: None,
             git: &GitCli,
             forja: &f,
         },
@@ -201,20 +200,6 @@ fn the_registered_lock_authorization_is_inherited_only_over_its_head() {
     recibo(&previo, "T-1", json!({"candados_ok": "motivo M-1"}));
     let id = gate(&mergear(&por_pr(&previo, &f)).unwrap());
     assert!(fila(&previo, &id)["candados_ok"].is_null());
-}
-
-#[test]
-fn a_line_pr_goes_by_its_line_like_the_auto_merge() {
-    let c = caso();
-    lanzar(&c, &["T-1", "T-2"]);
-    recibo(&c, "T-1", json!({"linea": "linea-x"}));
-    recibo(&c, "T-2", json!({"linea": "linea-x"}));
-    let f = FalsoGitHub::default();
-    let id = gate(&mergear(&por_pr(&c, &f)).unwrap());
-    assert_eq!(
-        fila(&c, &id)["origen"],
-        json!({"linea": "linea-x", "pr": 7})
-    );
 }
 
 #[test]

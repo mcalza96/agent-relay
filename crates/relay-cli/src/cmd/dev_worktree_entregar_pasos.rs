@@ -9,11 +9,11 @@ use relay_core::entorno::Reloj as _;
 use relay_core::json::texto;
 use relay_engine::delivery::{self};
 use relay_engine::lanzamiento::entrada;
-use relay_engine::merge_encolar::{clase_del_pedido, destino_entrega, encolar_entrega};
+use relay_engine::merge_encolar::{clase_del_pedido, encolar_entrega};
 use relay_engine::recursos::{on_delivered, on_superseded};
 use relay_gate::{delivery as puerta, evidencia};
 use relay_git::arbol::{Git, GitCli};
-use relay_request::lineas_descarte::candado_lanzar;
+use relay_request::candado::candado_lanzar;
 use relay_request::recibo_escritor::{self, Cambio};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -486,7 +486,7 @@ pub(crate) fn remate_entrega(
         if marca {
             let ticket = texto(entry, "ticket");
             let ticket = (!ticket.is_empty()).then(|| ticket.to_string());
-            let destino = destino_entrega(root, texto(entry, "linea"))?;
+            let destino = relay_git::MAIN_REF.to_string();
             let informe = puerta::full(
                 &puerta::FullRequest {
                     project: project.clone(),
@@ -675,9 +675,6 @@ pub(crate) fn registrar_entrega(
         if let Some(v) = entry.get(k) {
             campos.insert(k.into(), v.clone());
         }
-    }
-    if let Some(linea) = entry.get("linea") {
-        campos.insert("linea".into(), linea.clone());
     }
     campos.insert("commit".into(), Value::String(sha.to_string()));
     let foto = relay_log::receipt_at(root, id);

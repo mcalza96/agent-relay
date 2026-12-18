@@ -112,7 +112,6 @@ fn pedido(m: &Mundo) -> Pedido<'_> {
         cause: Some("rojo-dev"),
         retry_sha: None,
         project: m.project.to_str(),
-        linea: None,
         harness: None,
         modelo: None,
     }

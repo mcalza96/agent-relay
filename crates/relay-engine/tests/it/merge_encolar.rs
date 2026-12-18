@@ -116,7 +116,6 @@ fn encargo<'a>(c: &'a Caso, f: &'a FalsoGitHub) -> Encargo<'a> {
             head: Some(&c.head),
             candados_ok: None,
             merge_auto: false,
-            linea: None,
             git: &GitCli,
             forja: f,
         },

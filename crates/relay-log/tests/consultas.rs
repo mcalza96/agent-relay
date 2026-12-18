@@ -1,4 +1,4 @@
-//! RUST-67: `pedidos_de_pr`, `vivos` y `por_linea` sobre la proyeccion.
+//! RUST-67: `pedidos_de_pr` y `vivos` sobre la proyeccion.
 //!
 //! Sin barrido cuadratico: cada consulta usa su indice de expresion
 //! (`esquema.rs`) y `EXPLAIN QUERY PLAN` lo clava. La paridad con
@@ -8,11 +8,10 @@
 use relay_log::{
     conectar, connect_if_present, delivery_rows,
     esquema::{ESQUEMA, VERSION_ESQUEMA},
-    ids_eventos, ids_recibos, next_event_id, pedidos_de_pr, por_linea, queue_rows,
-    recibos_de_linea, row_suffix, row_ts, ruta_db, vivos,
+    ids_eventos, ids_recibos, next_event_id, pedidos_de_pr, queue_rows, row_suffix, row_ts,
+    ruta_db, vivos,
 };
 use serde_json::json;
-use std::collections::BTreeMap;
 use std::fmt::Debug;
 use tempfile::tempdir;
 
@@ -99,15 +98,6 @@ fn vivos_excluye_los_finales_y_el_no_vigente() {
     assert_eq!(valor(vivos(&base)), vec!["A", "B", "C", "D", "G"]);
 }
 
-#[test]
-fn por_linea_agrupa_los_no_finales_con_linea() {
-    let (_tmp, base) = base();
-    let mut esperado = BTreeMap::new();
-    esperado.insert("x".to_string(), vec!["A".to_string(), "C".to_string()]);
-    esperado.insert("y".to_string(), vec!["D".to_string(), "G".to_string()]);
-    assert_eq!(valor(por_linea(&base)), esperado);
-}
-
 /// Salida textual de `EXPLAIN QUERY PLAN` para la consulta dada.
 fn plan(base: &rusqlite::Connection, sql: &str, p: &[&dyn rusqlite::ToSql]) -> String {
     let mut consulta = valor(base.prepare(&format!("EXPLAIN QUERY PLAN {sql}")));
@@ -130,16 +120,12 @@ fn planes_tocan_como_maximo_o_resultado() {
         AND json_extract(datos, '$.status') = 'delivered'";
     let select_vivos = "SELECT id FROM recibos WHERE sufijo = '.delivery'
         AND json_extract(datos, '$.status') NOT IN ('closed', 'descartado', 'superseded', 'dropped')";
-    let select_linea = "SELECT id FROM recibos WHERE sufijo = '.delivery'
-        AND json_extract(datos, '$.status') NOT IN ('closed', 'descartado', 'superseded', 'dropped')
-        AND json_extract(datos, '$.linea') IS NOT NULL";
     let select_causa = "SELECT substr(ts, 1, 10), json_extract(datos, '$.causa'), COUNT(*) FROM recibos
         WHERE json_extract(datos, '$.causa') IN ('rojo-dev', 'alcance-partido', 'bug-flujo', 'choque-pr', 'premisa-falsa')
         GROUP BY 1, 2 ORDER BY 1, 2";
     for (nombre, sql, parametros) in [
         ("pr", select_pr, rusqlite::params![7i64]),
         ("vivos", select_vivos, rusqlite::params![]),
-        ("linea", select_linea, rusqlite::params![]),
         ("causa", select_causa, rusqlite::params![]),
     ] {
         let detalle = plan(&base, sql, parametros);
@@ -159,15 +145,13 @@ fn planes_tocan_como_maximo_o_resultado() {
 #[test]
 fn paridad_con_python_sobre_la_fixture() {
     let (_tmp, base) = base();
-    let grupos = valor(por_linea(&base));
     let texto = valor(serde_json::to_string(&json!({
         "pedidos_de_pr_7": valor(pedidos_de_pr(&base, 7)),
         "pedidos_de_pr_8": valor(pedidos_de_pr(&base, 8)),
         "pedidos_de_pr_9": valor(pedidos_de_pr(&base, 9)),
         "vivos": valor(vivos(&base)),
-        "por_linea": grupos,
     })));
-    insta::assert_snapshot!(texto, @r###"{"pedidos_de_pr_7":["A","B","G"],"pedidos_de_pr_8":["C"],"pedidos_de_pr_9":[],"por_linea":{"x":["A","C"],"y":["D","G"]},"vivos":["A","B","C","D","G"]}"###);
+    insta::assert_snapshot!(texto, @r###"{"pedidos_de_pr_7":["A","B","G"],"pedidos_de_pr_8":["C"],"pedidos_de_pr_9":[],"vivos":["A","B","C","D","G"]}"###);
 }
 
 // DB-CONSULTAS-A: esquema que se descubre solo, vistas estables y migracion.
@@ -381,30 +365,6 @@ fn ids_recibos_and_ids_eventos_cover_the_table() {
         [],
     ));
     assert_eq!(valor(ids_eventos(&base)), vec!["A"]);
-}
-
-/// FUENTE-UNICA-R1: `recibos_de_linea` returns every `.delivery` row of the
-/// line (final states included, the caller filters), oldest first by `ts`.
-/// The queue-suffix `H` never lands here.
-#[test]
-fn recibos_de_linea_returns_every_row_oldest_first() {
-    let (_tmp, base) = base();
-    let filas = valor(recibos_de_linea(&base, "x"));
-    let ids: Vec<&str> = filas.iter().map(|f| f.id.as_str()).collect();
-    assert_eq!(ids, vec!["A", "C", "E"], "incluye la final E");
-    assert!(
-        filas
-            .iter()
-            .all(|f| { f.datos.get("linea").and_then(|v| v.as_str()) == Some("x") }),
-        "{filas:?}"
-    );
-    assert!(valor(recibos_de_linea(&base, "y"))
-        .iter()
-        .any(|f| f.id == "D"));
-    assert!(valor(recibos_de_linea(&base, "y"))
-        .iter()
-        .any(|f| f.id == "G"));
-    assert!(valor(recibos_de_linea(&base, "nada")).is_empty());
 }
 
 /// FUENTE-UNICA-R3: queue rows are every non-`.delivery` row (the fixture's

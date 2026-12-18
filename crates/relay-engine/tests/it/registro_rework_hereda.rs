@@ -253,7 +253,6 @@ fn el_rework_hereda_empuja_con_lease_al_head_entregado() {
         &c.root,
         B,
         &recibos,
-        false,
     )
     .unwrap();
     assert_eq!(head_remoto(&c, &rama), nuevo);
@@ -271,7 +270,6 @@ fn el_lease_rechaza_si_la_rama_remota_se_movio_del_head_registrado() {
         &c.root,
         B,
         &recibos,
-        false,
     )
     .unwrap_err();
     assert_eq!(head_remoto(&c, &rama), tercero, "{e:?}");
@@ -317,7 +315,6 @@ fn el_relanzamiento_en_rama_propia_empuja_sin_lease() {
         &c.root,
         B,
         &recibos,
-        false,
     )
     .unwrap();
     assert_eq!(head_remoto(&c, &propia), nuevo);
@@ -362,7 +359,6 @@ fn rework_push_moves_the_receipt_head() {
         &c.root,
         A,
         &recibos,
-        false,
     )
     .unwrap();
     assert_eq!(head_remoto(&c, &rama), nuevo);

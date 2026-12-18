@@ -44,16 +44,12 @@ mod despertar_fixture;
 mod despertar_tokens;
 #[path = "cmd/dev_worktree.rs"]
 mod dev_worktree;
-#[path = "cmd/dev_worktree_abrir.rs"]
-mod dev_worktree_abrir;
 #[path = "cmd/dev_worktree_aprobar.rs"]
 mod dev_worktree_aprobar;
 #[path = "cmd/dev_worktree_cerrar.rs"]
 mod dev_worktree_cerrar;
 #[path = "cmd/dev_worktree_descartar.rs"]
 mod dev_worktree_descartar;
-#[path = "cmd/dev_worktree_descartar_linea.rs"]
-mod dev_worktree_descartar_linea;
 #[path = "cmd/dev_worktree_entregar.rs"]
 mod dev_worktree_entregar;
 #[path = "cmd/dev_worktree_entregar_encolado.rs"]
@@ -62,10 +58,6 @@ mod dev_worktree_entregar_encolado;
 mod dev_worktree_entregar_pasos;
 #[path = "cmd/dev_worktree_help.rs"]
 mod dev_worktree_help;
-#[path = "cmd/dev_worktree_integrar.rs"]
-mod dev_worktree_integrar;
-#[path = "cmd/dev_worktree_integrar_pr.rs"]
-mod dev_worktree_integrar_pr;
 #[path = "cmd/dev_worktree_mergear.rs"]
 mod dev_worktree_mergear;
 #[path = "cmd/dev_worktree_migrar_descartes.rs"]

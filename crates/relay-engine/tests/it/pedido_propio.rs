@@ -163,15 +163,6 @@ fn a_pr_by_someone_else_is_refused() {
 }
 
 #[test]
-fn a_line_pr_goes_through_its_line_not_here() {
-    let c = caso("pm/calidad");
-    let gh = forja("pm/calidad", &c.head, "dueno", "dueno", "open");
-    let e = correr(&c, &c.head, "PO", &gh).unwrap_err();
-    assert!(e.contains("registrar-pr --linea"), "{e}");
-    assert!(relay_log::launches_at(&c.root).is_empty());
-}
-
-#[test]
 fn a_dev_pr_already_has_its_request() {
     let c = caso("dev/T-1");
     let gh = forja("dev/T-1", &c.head, "dueno", "dueno", "open");
@@ -215,7 +206,6 @@ fn registrar_pr_registers_the_own_request_like_any_other() {
         request_id: &id,
         pr: 9,
         sha: &c.head,
-        via_linea: false,
         sin_rojo: None,
         candados_ok: None,
         estado_ok: None,

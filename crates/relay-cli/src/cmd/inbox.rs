@@ -505,7 +505,7 @@ One mailbox per PM so they can tell each other what they need to know
   sondeo <inbox> --sesion S --comando CMD
                                     ok, or `sondeo <s>`: same state probe, no news (guard)
   traza <inbox> <mailbox> M-N       where a message got: written, decision, wake, seen, read
-  lanzar <inbox> --pm PM-x --ticket ID --prompt <path> --repo <app> [--retry --causa CAUSA] [--linea L]
+  lanzar <inbox> --pm PM-x --ticket ID --prompt <path> --repo <app> [--retry --causa CAUSA]
                                     queue a dev; the launcher starts it, never by hand
 ";
 

@@ -155,7 +155,6 @@ fn registrar_pr_chain_reads_a_base_only_receipt() {
         request_id: "T-1",
         pr: 7,
         sha: &head,
-        via_linea: false,
         sin_rojo: None,
         candados_ok: None,
         estado_ok: None,
@@ -377,11 +376,10 @@ fn revisar_ok_reads_the_commit_from_a_base_row() {
     assert_eq!(hecho.fila["veredicto"], json!("ok"));
 }
 
-/// Item 6 (merge readers): the line, the missing preview and the live lock
+/// Item 6 (merge readers): the missing preview and the live lock
 /// authorization all answer from base rows.
 #[test]
 fn merge_readers_answer_from_base_rows() {
-    use relay_engine::merge_auto::linea_del_pedido;
     use relay_engine::merge_encolar::candados_ok_vigente;
     use relay_engine::merge_previo::falta_preview;
     let (_tmp, root) = inbox();
@@ -391,10 +389,9 @@ fn merge_readers_answer_from_base_rows() {
         "T-1",
         "delivered",
         ".delivery",
-        json!({"pr": 7, "pr_head": head, "linea": "lote-a",
+        json!({"pr": 7, "pr_head": head,
                "candados_ok": "motivo M-1", "candados_ok_head": head}),
     );
-    assert_eq!(linea_del_pedido(&root, "T-1").as_deref(), Some("lote-a"));
     assert!(falta_preview(&root, 7), "no preview registered on the row");
     assert_eq!(
         candados_ok_vigente(&root, 7, None, Some(&head))
@@ -532,62 +529,6 @@ fn mergear_by_pr_queues_from_a_base_row() {
     assert_eq!(out["estado"], json!("merge-encolado"), "{out}");
 }
 
-/// Item 7 (`aviso_pr`): the line notice names every live base-row request.
-#[test]
-fn aviso_pr_names_base_row_requests_of_the_line() {
-    use relay_engine::aviso_pr::{avisar, Aviso};
-    use relay_git::arbol::GitCli;
-
-    let d = tempfile::tempdir().unwrap();
-    let p = d.path();
-    git(p, &["init", "-q", "-b", "main"]);
-    git(p, &["config", "user.email", "t@t"]);
-    git(p, &["config", "user.name", "t"]);
-    std::fs::write(p.join("a.txt"), "uno\n").unwrap();
-    git(p, &["add", "."]);
-    git(p, &["commit", "-qm", "base"]);
-    let base_sha = git(p, &["rev-parse", "HEAD"]);
-    std::fs::write(p.join("b.txt"), "dos\n").unwrap();
-    git(p, &["add", "."]);
-    git(p, &["commit", "-qm", "dos"]);
-    let head = git(p, &["rev-parse", "HEAD"]);
-
-    let inbox_dir = tempfile::tempdir().unwrap();
-    let root = inbox_dir.path();
-    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    for id in ["L-1--PM-x--1", "L-2--PM-x--1"] {
-        stage_row(
-            root,
-            id,
-            "delivered",
-            ".delivery",
-            json!({"linea": "L", "project": p.to_str().unwrap()}),
-        );
-    }
-    let entry = json!({"id": "L-1--PM-x--1", "linea": "L", "project": p.to_str().unwrap(),
-                       "base": base_sha, "pm": "PM-x"});
-    let data = json!({"pr": 5, "pr_head": head, "pr_repo": "o/r"});
-    let mid = avisar(&Aviso {
-        root,
-        entry: &entry,
-        data: &data,
-        git: &GitCli,
-        entorno: &Mundo,
-    })
-    .unwrap();
-    assert!(mid.is_some());
-    let mut texto = String::new();
-    for e in std::fs::read_dir(root).unwrap().flatten() {
-        if e.path().extension().is_some_and(|x| x == "md") {
-            texto.push_str(&std::fs::read_to_string(e.path()).unwrap());
-        }
-    }
-    assert!(
-        texto.contains("(pedidos L-1--PM-x--1, L-2--PM-x--1)"),
-        "{texto}"
-    );
-}
-
 /// Item 7 (`firma_nativa`): a live return on a base row brakes the merge.
 #[test]
 fn frenos_reads_a_return_from_a_base_row() {
@@ -636,40 +577,21 @@ fn pm_destination_and_ticket_situation_read_base_rows() {
 }
 
 /// Item 7 (direct plan readers): open deliveries list base rows
-/// (with their path) and an integrated line receipt closes its ticket.
+/// (with their path) and a reported row is not closed.
 #[test]
 fn plan_readers_read_base_rows() {
     use relay_engine::proyeccion::{cerrados_oportunidades, entregas_abiertas};
 
     let d = tempfile::tempdir().unwrap();
-    let p = d.path().join("app");
-    std::fs::create_dir_all(&p).unwrap();
-    git(&p, &["init", "-q", "-b", "main"]);
-    git(&p, &["config", "user.email", "t@t"]);
-    git(&p, &["config", "user.name", "t"]);
-    std::fs::write(p.join("a.txt"), "uno\n").unwrap();
-    git(&p, &["add", "."]);
-    git(&p, &["commit", "-qm", "base"]);
-    let main = git(&p, &["rev-parse", "HEAD"]);
-    git(&p, &["checkout", "-qb", "lin-x"]);
-    std::fs::write(p.join("a.txt"), "dos\n").unwrap();
-    git(&p, &["commit", "-qam", "linea"]);
-
     let gestion = d.path().join("gestion");
     let root = gestion.join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    std::fs::create_dir_all(root.join(".lineas")).unwrap();
-    std::fs::write(
-        root.join(".lineas/L.json"),
-        json!({"linea": "L", "project": p, "branch": "lin-x", "base": main}).to_string(),
-    )
-    .unwrap();
     stage_row(
         &root,
         "L-1--PM-x--1",
         "delivered",
         ".delivery",
-        json!({"linea": "L", "ticket": "T-1", "linea_integrada": true, "pm": "PM-x"}),
+        json!({"ticket": "T-1", "pm": "PM-x"}),
     );
     stage_row(
         &root,
@@ -694,11 +616,10 @@ fn plan_readers_read_base_rows() {
         "T-1".to_string(),
         vec!["pm/x".to_string(), "—".to_string(), "reported".to_string()],
     )];
-    let lineas = vec!["L".to_string()];
-    let cerrados = cerrados_oportunidades(&filas, &lineas, Some(&root), Some(&gestion));
+    let cerrados = cerrados_oportunidades(&filas, Some(&root), Some(&gestion));
     assert!(
-        cerrados.contains("T-1"),
-        "integrated line receipt closes T-1: {cerrados:?}"
+        !cerrados.contains("T-1"),
+        "a reported row is not closed: {cerrados:?}"
     );
 }
 
@@ -796,7 +717,7 @@ fn launch_check_reads_base_rows() {
     .unwrap();
     let root = gestion.join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    assert!(refusal(&gestion, "DEP-HIJO", None, false).is_some());
+    assert!(refusal(&gestion, "DEP-HIJO", false).is_some());
     stage_row(
         &root,
         "DEP-PRED--PM-x--1",
@@ -805,7 +726,7 @@ fn launch_check_reads_base_rows() {
         json!({"ticket": "DEP-PRED"}),
     );
     assert_eq!(
-        refusal(&gestion, "DEP-HIJO", None, false),
+        refusal(&gestion, "DEP-HIJO", false),
         None,
         "the predecessor derives closed from the base receipt"
     );

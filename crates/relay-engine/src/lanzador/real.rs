@@ -146,7 +146,7 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn escribir(&mut self, entry: &Value) -> Result<(), String> {
-        let _candado = relay_request::lineas_descarte::candado_lanzar(self.root)?;
+        let _candado = relay_request::candado::candado_lanzar(self.root)?;
         super::reserva::escribir(self.root, &Self::ruta(entry), entry, &ahora_iso()).map(|_| ())
     }
 

@@ -9,22 +9,15 @@ use std::path::Path;
 
 /// `args` start at `cerrar`.
 pub fn run(args: &[String]) -> i32 {
-    let con_valor = [
-        "--pedido",
-        "--integrado",
-        "--linea",
-        "--pr-head",
-        "--reporte",
-    ];
+    let con_valor = ["--pedido", "--integrado", "--reporte"];
     let root = posicional(&args[1..], &con_valor);
-    let objetivo = flag(args, "--pedido").or(flag(args, "--linea"));
+    let objetivo = flag(args, "--pedido");
     if flag_present(args, "--sin-merge") {
-        let (Some(root), Some(id), Some(reporte), None, None) = (
+        let (Some(root), Some(id), Some(reporte), None) = (
             root,
             flag(args, "--pedido"),
             flag(args, "--reporte"),
             flag(args, "--integrado"),
-            flag(args, "--linea"),
         ) else {
             eprintln!("error: --sin-merge exige --pedido y --reporte, y no lleva --integrado");
             return 2;
@@ -41,8 +34,7 @@ pub fn run(args: &[String]) -> i32 {
     }
     let (Some(root), Some(id), Some(sha)) = (root, objetivo, flag(args, "--integrado")) else {
         eprintln!(
-            "uso: relay dev_worktree cerrar <root> (--pedido ID | --linea X [--pr-head H]) \
-             --integrado SHA [--sincronizar]"
+            "uso: relay dev_worktree cerrar <root> --pedido ID --integrado SHA [--sincronizar]"
         );
         return 2;
     };
@@ -54,17 +46,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     let sincroniza = flag_present(args, "--sincronizar");
-    let resultado = if flag(args, "--linea").is_some() {
-        relay_engine::cierre_linea::cerrar_linea(
-            &root,
-            id,
-            sha,
-            sincroniza,
-            flag(args, "--pr-head"),
-        )
-    } else {
-        cerrar(&root, id, sha, sincroniza)
-    };
+    let resultado = cerrar(&root, id, sha, sincroniza);
     terminar(args, &root, resultado)
 }
 

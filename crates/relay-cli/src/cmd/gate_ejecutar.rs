@@ -677,24 +677,14 @@ fn cerrar_merge(fila: &Entrada, root: &Path, pr: u64, fusion: &str) -> Result<St
             .map_or_else(|e| format!("checkout sin sincronizar: {e}"), |s| s.linea());
         return Ok(format!("F {fusion} (away #{pr}); {checkout}"));
     }
-    let id = blame_id(fila, root, pr);
+    let id = blame_id(fila);
     let candados = texto(fila, "origen_candados").or_else(|| texto(fila, "candados_ok"));
     let cierre = Merge::nuevo(&id, pr, fusion, candados.as_deref());
-    if let Some(linea) = linea_origen(fila) {
-        let head = fila.head.clone().filter(|h| !h.is_empty());
-        return relay_engine::tras_merge::cerrar_tras_merge_linea(
-            root,
-            &linea,
-            &cierre,
-            head.as_deref(),
-        )
-        .map(constancia);
-    }
     relay_engine::tras_merge::cerrar_tras_merge(root, &cierre).map(constancia)
 }
 
-/// The request the push closes: the origin's request, else the line's first.
-fn blame_id(fila: &Entrada, root: &Path, pr: u64) -> String {
+/// The request the push closes: the origin's request, else the row's ticket.
+fn blame_id(fila: &Entrada) -> String {
     if let Some(id) = texto(fila, "request_id") {
         return id;
     }
@@ -702,30 +692,8 @@ fn blame_id(fila: &Entrada, root: &Path, pr: u64) -> String {
         if let Some(id) = origen.get("request_id").and_then(Value::as_str) {
             return id.to_string();
         }
-        if origen.get("linea").and_then(Value::as_str).is_some() {
-            let pedidos = relay_request::recibos::pedidos_de_pr(root, pr);
-            let todos = relay_log::receipts_at(root);
-            let linea = linea_origen(fila).unwrap_or_default();
-            if let Some(id) = pedidos.into_iter().find(|id| {
-                todos
-                    .get(id)
-                    .and_then(|d| d.get("linea"))
-                    .and_then(Value::as_str)
-                    == Some(linea.as_str())
-            }) {
-                return id;
-            }
-        }
     }
     fila.ticket.clone().unwrap_or_default()
-}
-
-fn linea_origen(fila: &Entrada) -> Option<String> {
-    fila.resto
-        .get("origen")?
-        .get("linea")?
-        .as_str()
-        .map(str::to_string)
 }
 
 fn constancia(valor: Value) -> String {

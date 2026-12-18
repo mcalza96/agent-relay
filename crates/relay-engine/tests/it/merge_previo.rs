@@ -92,7 +92,6 @@ fn previo<'a>(c: &'a Caso, head: &'a str, forja: &'a FalsoGitHub) -> Previo<'a> 
         head: Some(head),
         candados_ok: None,
         merge_auto: false,
-        linea: None,
         git: &GitCli,
         forja,
     }

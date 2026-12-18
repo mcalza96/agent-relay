@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 /// Empty role sessions, mirroring `pulse_roles.VACIO` (blind by default).
 fn sesiones_vacias() -> Value {
     json!({
-        "po": {"buzon": "", "estado": "sin sesión", "linea": "", "min": null},
+        "po": {"buzon": "", "estado": "sin sesión", "min": null},
         "pms": [],
         "activos": 0,
         "registrados": 0,

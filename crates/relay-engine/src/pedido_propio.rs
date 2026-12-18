@@ -12,8 +12,7 @@
 //! - a caller that is not the `po` mailbox;
 //! - a PR that is not open, or whose head is not `sha`;
 //! - a PR authored by someone other than the forge account the caller runs as;
-//! - a line PR (`pm/*`: those go through `--linea`) and a dev PR (`dev/*`:
-//!   those already have their request).
+//! - a dev PR (`dev/*`: those already have their request).
 //!
 //! Review: the author is the PO, so its own `revisar ok` is refused
 //! (`revisar_aplicar`); a PM's verdict or the owner's `/merge` after the last
@@ -93,12 +92,6 @@ pub fn crear(p: &Propio<'_>) -> Result<String, String> {
         ));
     }
     let rama = lleno(&pr, &["head", "ref"]);
-    if rama.starts_with("pm/") {
-        return Err(format!(
-            "el PR #{} es de la línea «{rama}»: va por `registrar-pr --linea`, no por --pedido-propio",
-            p.pr
-        ));
-    }
     if rama.starts_with("dev/") {
         return Err(format!(
             "el PR #{} es de la rama de dev «{rama}»: ya tiene su pedido; usa `registrar-pr --pedido`",

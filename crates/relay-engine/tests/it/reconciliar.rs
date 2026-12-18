@@ -98,42 +98,6 @@ fn pedido_suelto_mergeado_se_cierra() {
 }
 
 #[test]
-fn linea_mergeada_se_cierra_entera_desde_su_punta() {
-    let recibos = [
-        recibo("P1", json!({"pr_head": SHA, "linea": "L"})),
-        recibo("P2", json!({"commit": "b".repeat(40), "linea": "L"})),
-    ];
-    assert_eq!(
-        decidir(&recibos, &doble(), AHORA, GRACIA_S),
-        [
-            Efecto::CerrarLinea {
-                linea: "L".into(),
-                sha: SHA.into()
-            },
-            // FLUJO-CIERRE-WEB-MERGE: el miembro en main cierra por pedido,
-            // nunca se cae en silencio tras el cierre de línea.
-            Efecto::Cerrar {
-                id: "P2".into(),
-                sha: "b".repeat(40)
-            },
-        ]
-    );
-    // Without the tip receipt (the one with `pr_head`), the line does not
-    // close, but the member already in main still closes on its own.
-    let solo = [
-        recibo("P1", json!({"pr_head": "e".repeat(40), "linea": "L"})),
-        recibo("P2", json!({"commit": "b".repeat(40), "linea": "L"})),
-    ];
-    assert_eq!(
-        decidir(&solo, &doble(), AHORA, GRACIA_S),
-        [Efecto::Cerrar {
-            id: "P2".into(),
-            sha: "b".repeat(40)
-        }]
-    );
-}
-
-#[test]
 fn fuera_de_main_y_cerrados_no_se_tocan() {
     let recibos = [
         recibo("P1", json!({"commit": "e".repeat(40)})),
@@ -300,31 +264,6 @@ fn squash_mergeado_se_cierra_con_el_merge_de_la_forja() {
             id: "P1".into(),
             sha: merge
         }]
-    );
-}
-
-/// FLUJO-CIERRE-WEB-MERGE criterio 2: la línea con `sin_integrar` en main no
-/// devuelve `Ok` silencioso; los miembros en main emiten cierre por pedido y
-/// el que sigue fuera se queda quieto.
-#[test]
-fn linea_con_miembros_en_main_emite_cierres_por_pedido() {
-    let recibos = [
-        recibo("P1", json!({"pr_head": SHA, "linea": "L"})),
-        recibo("P2", json!({"commit": "b".repeat(40), "linea": "L"})),
-        recibo("P3", json!({"commit": "c".repeat(40), "linea": "L"})),
-    ];
-    assert_eq!(
-        decidir(&recibos, &doble(), AHORA, GRACIA_S),
-        [
-            Efecto::CerrarLinea {
-                linea: "L".into(),
-                sha: SHA.into()
-            },
-            Efecto::Cerrar {
-                id: "P2".into(),
-                sha: "b".repeat(40)
-            },
-        ]
     );
 }
 
@@ -593,23 +532,6 @@ fn merge_del_viejo_en_cola_no_hay_reemplazo() {
         ..Doble::default()
     };
     assert!(decidir(&recibos, &vista, AHORA, GRACIA_S).is_empty());
-}
-
-#[test]
-fn pedido_de_linea_no_se_reemplaza() {
-    let r1 = recibo(
-        "R1",
-        json!({"ticket": "T", "pr": 10, "linea": "L", "created": 100.0}),
-    );
-    let r2 = recibo(
-        "R2",
-        json!({"ticket": "T", "retry": true, "created": 200.0}),
-    );
-    let vista = Doble {
-        verdes: ["R2".to_string()].into_iter().collect(),
-        ..Doble::default()
-    };
-    assert!(decidir(&[r1, r2], &vista, AHORA, GRACIA_S).is_empty());
 }
 
 #[test]
