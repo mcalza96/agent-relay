@@ -14,7 +14,6 @@ pub mod evento;
 pub mod fs;
 pub mod ids;
 pub mod inbox;
-pub mod invariantes;
 pub mod json;
 pub mod lectura_acotada;
 pub mod legacy;
@@ -46,7 +45,6 @@ pub use evento::{Actor, Evento, Instante};
 pub use ids::{
     ArbolId, Buzon, ErrorId, IntentoId, NumeroPr, PedidoId, RaizProyecto, SesionId, Sha, Ticket,
 };
-pub use invariantes::{invariantes, Violacion};
 pub use legacy::Desconocido;
 pub use names::{adapter_name_valid, board_state_of, path_safe_name, BOARD_STATES};
 pub use reloj::{epoch_of, fmt_cuando};

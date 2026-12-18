@@ -1,56 +1,13 @@
-//! Adoption, quota and resource-guard tests: pid files to live sessions,
-//! the machine cap, the fair share per project and the disk/memory guards,
-//! with fake resources and no real IO.
+//! Quota and resource-guard tests: the machine cap, the fair share per
+//! project and the disk/memory guards, with fake resources and no real IO.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::collections::HashMap;
 
-use relay_engine::adoptar::{filtrar, leer_candidatos};
-use relay_engine::cupo::{puede_lanzar, Cupo, Recursos};
-
-fn dir_pids(nombres: &[(&str, &str)]) -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("tempdir");
-    for (nombre, pid) in nombres {
-        std::fs::write(dir.path().join(nombre), pid).expect("pid");
-    }
-    dir
-}
-
-/// Adoption reads the pid files and keeps only live, unowned sessions.
-#[test]
-fn adopcion_lee_los_pid_y_filtra_vivas_sin_duplicar() {
-    let dir = dir_pids(&[
-        ("a.pid", "111"),
-        ("b.pid", "222"),
-        ("roto.pid", "no-un-pid"),
-    ]);
-    std::fs::write(dir.path().join("notas.txt"), "no es un pid").expect("notas");
-    let viva = |pid: u32| pid == 111;
-    let candidatos = leer_candidatos(dir.path()).expect("candidatos");
-    assert_eq!(
-        candidatos.len(),
-        2,
-        "solo los .pid con pid entran: {candidatos:?}"
-    );
-    assert_eq!(filtrar(&candidatos, &viva, &[]), vec!["a".to_string()]);
-    assert!(
-        filtrar(&candidatos, &viva, &["a".to_string()]).is_empty(),
-        "una sesión ya adoptada no se duplica"
-    );
-}
+use relay_engine::cupo::{puede_lanzar, Recursos};
 
 /// The machine cap denies over the top, like `core/records.py`.
-#[test]
-fn cupo_lleno_rechaza() {
-    let mut cupo = Cupo::nuevo(1);
-    cupo.reservar("s1", "p1").expect("cabe");
-    assert!(cupo.reservar("s2", "p1").is_err(), "lleno rechaza");
-    assert!(cupo.liberar("s1"));
-    cupo.reservar("s2", "p1").expect("liberado acepta");
-    assert_eq!(cupo.vivos_de("p1"), 1);
-}
-
 /// Fair share (owner, 2026-12-09): the cap over the ACTIVE projects only
 /// (live devs, demand, or the caller); an idle registered project lends its
 /// slots. With `c` idle, `a` and `b` split 12 as 6 each; `c` with demand

@@ -7,7 +7,6 @@
 use crate::avisos_real::EntornoReal;
 use relay_avisos::envio::Entorno;
 use relay_gate::cola::Entrada;
-use relay_gate::evidencia::{self, FilaJuez};
 use relay_gate::{atribucion, cola_reintento, heredado};
 use relay_git::arbol::{Git, GitCli};
 use relay_request::alarmas::Mundo;
@@ -123,31 +122,6 @@ impl Mundo for MundoAlarma {
     }
 }
 
-/// The gate book (the recorded gate events), one value per row.
-fn libro(gestion: &Path) -> Vec<Value> {
-    relay_log::gate::rows_for(gestion)
-}
-
-/// Tests main fails today in `project`, by the book's judge (MAIN-ROJO-UNA-REGLA);
-/// `[]` when its tree has current green or no data.
-fn fallos_de_main(gestion: &Path, project: &str) -> Vec<String> {
-    let raiz = Path::new(project);
-    let Some(arbol) = MundoAlarma::git(raiz, &["rev-parse", &format!("{MAIN}^{{tree}}")]) else {
-        return Vec::new();
-    };
-    let nombre = raiz.file_name().map(|n| n.to_string_lossy().into_owned());
-    let filas: Vec<FilaJuez> = libro(gestion)
-        .iter()
-        .filter_map(Value::as_object)
-        .filter(|r| r.get("proyecto").and_then(Value::as_str) == nombre.as_deref())
-        .map(|r| FilaJuez {
-            verde: relay_gate::delivery::green(r),
-            ..FilaJuez::desde_valor(&Value::Object(r.clone()))
-        })
-        .collect();
-    evidencia::fallos_en(&filas, &arbol)
-}
-
 /// `gate.veredicto_merge` as a direct call: records the typed cohort
 /// event for the verdict and returns how many cohort orders took it
 /// (0 → legacy path).
@@ -159,20 +133,4 @@ pub fn veredicto(root: &Path, pr: u64, head: &str, verde: bool) -> Result<usize,
     let en = relay_gate::delivery::iso_utc(ahora);
     let pedidos = relay_request::recibos::pedidos_de_pr(root, pr);
     crate::cohorte_eventos::registrar_veredicto(root, &pedidos, &head, verde, &en)
-}
-
-/// `cola.reencolar_espera` as a direct call: the waiting rows whose main
-/// moved and no longer fails their tests.
-pub fn reencolar_espera(gestion: &Path, main_sha: Option<&str>) -> Result<Vec<String>, String> {
-    let main_de = |project: &str| match main_sha {
-        Some(s) => Some(s.to_string()),
-        None => MundoAlarma::git(Path::new(project), &["rev-parse", MAIN]),
-    };
-    let fallos = |project: &str| fallos_de_main(gestion, project);
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64());
-    let iso = crate::consumidor::ahora_iso();
-    cola_reintento::reencolar_espera(gestion, &main_de, &fallos, ts, &iso)
-        .map_err(|e| e.to_string())
 }

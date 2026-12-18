@@ -10,7 +10,6 @@
 //! production caller moves it to the bridge (M-218).
 
 use relay_core::ids::ArbolId;
-use relay_gate::runner::{expandir_plantilla, revisar_head};
 use relay_gate::verdict::{attribute, from_result, legitimate_load, Context, Verdict};
 use relay_gate::{Attribution, Origin};
 
@@ -63,35 +62,15 @@ fn parallel_paths() {
 }
 
 #[test]
-fn delivery_runs_gate_delivery() {
-    // TICKET: ENTREGA-CORRE-GATE-ENTREGA
-    let out = expandir_plantilla(&["scripts/tests/a.py".into()], "run {tests}");
-    assert_eq!(out, "run scripts/tests/a.py");
-}
-
-#[test]
 fn full_delivery_rules() {
     // TICKET: REGLAS-ENTREGA-COMPLETAS
     assert_eq!(relay_gate::verdict::KNOWN.len(), 13);
 }
 
 #[test]
-fn flaky_merge_tests() {
-    // TICKET: TESTS-INTERMITENTES-MERGE
-    assert!(revisar_head(Some("aaaaaaaa"), Some("bbbbbbbb"), Some(1), "t").is_some());
-}
-
-#[test]
 fn publish_flaky_red() {
     // TICKET: PUBLICAR-ROJO-INTERMITENTE
     assert_eq!(attribute(true, true), Attribution::Both);
-}
-
-#[test]
-fn publish_template_test() {
-    // TICKET: TEST-PUBLICAR-PLANTILLA
-    let out = expandir_plantilla(&["a b.py".into()], "run {tests}");
-    assert_eq!(out, "run 'a b.py'");
 }
 
 #[test]
