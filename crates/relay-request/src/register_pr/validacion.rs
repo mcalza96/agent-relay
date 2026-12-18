@@ -121,12 +121,6 @@ pub fn head_de_pr(numero: u64, cabezas: &[Option<String>]) -> Result<Option<Stri
     Ok(registradas.into_iter().next().map(str::to_string))
 }
 
-/// Whether the request already owns `numero` (the PR belongs to the `Pedido`).
-#[must_use]
-pub fn pr_heredada(pr_dato: Option<u64>, numero: u64) -> bool {
-    pr_dato == Some(numero)
-}
-
 /// Validates the report's `## Transiciones` section (MAQUINA-CONTRATO-C).
 ///
 /// The single pure check lives in `relay_core::maquina` (shared with the

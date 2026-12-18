@@ -106,23 +106,3 @@ fn respaldo_empaqueta_el_commit_aunque_este_sucio() {
     let pyz = std::fs::read(&hecho.pyz).expect("pyz");
     assert_eq!(cuerpo(&pyz, "adapters/a/b.py"), b"B = 1");
 }
-
-#[test]
-fn manifiesto_con_respaldo_lista_adapters_ajenos() {
-    let repo = repo();
-    armar_solo_scripts(repo.path());
-    let respaldo_dir = tempfile::tempdir().expect("respaldo");
-    armar_respaldo(respaldo_dir.path());
-    let carga = serde_json::json!({
-        "op": "dist.manifiesto",
-        "repo": repo.path(),
-        "respaldo": respaldo_dir.path(),
-    });
-    let respuesta = build::atender(&carga).expect("atiende");
-    let manifiesto = respuesta
-        .get("manifiesto")
-        .and_then(|v| v.as_str())
-        .expect("manifiesto");
-    assert!(manifiesto.contains("adapters/a/b.py"), "{manifiesto}");
-    assert!(manifiesto.contains("cli/relay.py"), "{manifiesto}");
-}

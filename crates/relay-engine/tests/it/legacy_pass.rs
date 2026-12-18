@@ -9,7 +9,6 @@ use relay_engine::daemon::{tick, Avisar, ReporteTick, Tick};
 use relay_engine::instalacion::{describe, install_plan, plist, LEGACY_LABEL, MOTOR_LABEL};
 use relay_engine::legacy_pass::{
     ChildOutcome, ChildRunner, LegacyPass, LiveRunner, LEGACY_EVENT, LEGACY_LATCH,
-    LEGACY_TIMEOUT_SECS,
 };
 use std::path::{Path, PathBuf};
 
@@ -124,7 +123,7 @@ impl Scratch {
                 "barrido".to_string(),
                 "--pass".to_string(),
             ],
-            LEGACY_TIMEOUT_SECS,
+            600,
             &self.log(),
             &self.latch(),
             &mut |event, text| {
@@ -163,7 +162,7 @@ fn failure_warns_once_per_episode() {
         relay_engine::legacy_pass::run_step(
             &mut runner,
             &["relay".to_string()],
-            LEGACY_TIMEOUT_SECS,
+            600,
             &scratch.log(),
             &scratch.latch(),
             &mut |event, text| {
@@ -215,7 +214,7 @@ fn success_clears_the_open_latch_silently() {
     let fired = relay_engine::legacy_pass::run_step(
         &mut runner,
         &["relay".to_string()],
-        LEGACY_TIMEOUT_SECS,
+        600,
         &scratch.log(),
         &scratch.latch(),
         &mut |event, text| seen.push((event.to_string(), text.to_string())),
@@ -304,7 +303,7 @@ impl Home {
                     "barrido".to_string(),
                     "--pass".to_string(),
                 ],
-                timeout_secs: LEGACY_TIMEOUT_SECS,
+                timeout_secs: 600,
             }),
             reconciliar: None,
             motor: None,

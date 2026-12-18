@@ -9,7 +9,7 @@ use relay_core::testkit::github::FalsoGitHub;
 use relay_git::{es_repositorio, identidad};
 use relay_request::identidad::identidad_contradice;
 use relay_request::register_pr::validacion::{
-    head_de_pr, pr_heredada, require_report_transitions, validar_registro, Observada,
+    head_de_pr, require_report_transitions, validar_registro, Observada,
 };
 use relay_request::register_pr::{
     es_reintentable, exigir_unica, otras_ajenas, rama_de_recibos, Ajena, DecisionAjenas,
@@ -97,9 +97,6 @@ fn pr_reencontrada_no_crea_otra_y_el_pedido_la_hereda() {
         &[],
     );
     assert!(ajenas.is_empty(), "la propia PR nunca es ajena");
-    assert!(pr_heredada(Some(PR_VIEJA), PR_VIEJA));
-    assert!(!pr_heredada(None, PR_VIEJA));
-    assert!(!pr_heredada(Some(PR_VIEJA), PR_NUEVA));
 }
 
 // RETRY-PR-UNICA C6: marks once the PR of the superseded attempt; the same one never.
