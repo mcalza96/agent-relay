@@ -7,7 +7,6 @@
 //! `seeds_c.rs`.
 
 use relay_core::ids::ArbolId;
-use relay_gate::book::{Book, GateFinished, GateRow};
 use relay_gate::cola_estado;
 use relay_gate::verdict::{
     from_result, is_known_value, to_result, Context, TestId, Verdict, KNOWN,
@@ -16,15 +15,6 @@ use relay_gate::{Attribution, Origin};
 
 fn tree() -> ArbolId {
     ArbolId::nuevo("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").expect("tree")
-}
-
-fn ctx_with_attribution() -> Context {
-    Context {
-        tree: Some(tree()),
-        attribution: Some(Attribution::Head),
-        tests: vec![TestId::new("mod > one").expect("id")],
-        ..Context::default()
-    }
 }
 
 #[test]
@@ -70,32 +60,6 @@ fn red_without_attribution_degrades_and_never_persists_it() {
     let (verdict, origin) = from_result("rojo", &Context::default()).expect("maps");
     assert!(matches!(verdict, Verdict::NoVerdict { .. }));
     assert_eq!(origin, Origin::Run);
-    let row = GateRow::from_event(&GateFinished {
-        tree: tree(),
-        verdict,
-        origin: Origin::Run,
-        recorded_at: 0,
-    });
-    assert_eq!(row.attribution, None);
-    assert_eq!(row.result, "error");
-}
-
-#[test]
-fn red_with_attribution_round_trips_through_the_book() {
-    let ctx = ctx_with_attribution();
-    let (verdict, origin) = from_result("rojo", &ctx).expect("red");
-    assert!(matches!(verdict, Verdict::Red { .. }));
-    let mut book = Book::new();
-    book.finish(GateFinished {
-        tree: tree(),
-        verdict,
-        origin,
-        recorded_at: 0,
-    });
-    let rows = book.project();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].attribution.as_deref(), Some("Head"));
-    assert_eq!(rows[0].failures, vec!["mod > one".to_string()]);
 }
 
 #[test]

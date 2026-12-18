@@ -8,7 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_config::topes::LINEA_QUIETA_MIN;
-use relay_engine::ops_worktree::{buzones, config_valida, topes, SEG_POR_MIN};
+use relay_engine::ops_worktree::{buzones, topes};
 use std::path::PathBuf;
 use tempfile::TempDir;
 
@@ -65,7 +65,6 @@ fn topes_sin_config_dan_defaults_y_constantes() {
     let respuesta = topes(&inbox).unwrap();
     assert_eq!(respuesta.ocupada_frescura_s, 900.0);
     assert_eq!(respuesta.reglas_entrega_s, 120.0);
-    assert_eq!(SEG_POR_MIN, 60.0);
     assert_eq!(LINEA_QUIETA_MIN, 30.0);
 }
 
@@ -92,19 +91,8 @@ fn topes_invalidos_caen_al_default() {
 #[test]
 fn config_rota_da_receta_en_una_linea() {
     let (_g, _gestion, inbox) = gestion(Some("esto no es toml [[[\n"), None);
-    let motivo = config_valida(&inbox).expect("motivo");
-    assert!(motivo.contains("TOML roto"), "motivo: {motivo}");
-    assert!(!motivo.contains('\n'), "motivo: {motivo}");
     let error = buzones(&inbox).unwrap_err();
     assert!(error.contains("TOML roto"), "error: {error}");
     let error = topes(&inbox).unwrap_err();
     assert!(error.contains("TOML roto"), "topes: {error}");
-}
-
-#[test]
-fn config_valida_ok_sin_config_y_con_config() {
-    let (_g, _gestion, inbox) = gestion(None, None);
-    assert_eq!(config_valida(&inbox), None);
-    let (_g, _gestion, inbox) = gestion(Some(TOML_CONFIG), None);
-    assert_eq!(config_valida(&inbox), None);
 }

@@ -35,12 +35,6 @@ pub fn minimo() -> f64 {
     relay_config::topes::disco_min_gb()
 }
 
-/// [`minimo`] with the machine dir injected (tests).
-#[must_use]
-pub fn minimo_en(dir: Option<&Path>) -> f64 {
-    relay_config::topes::disco_min_gb_en(dir)
-}
-
 /// Free GB on the volume of `ruta`; infinite when it cannot be read
 /// (fail-open: an unreadable disk never blocks or alarms). Owned by
 /// `relay-core::fs` (`espacio_libre_gb`): no `nix` here.
@@ -293,22 +287,6 @@ pub fn ya_avisado(raiz: &Path, dia: &str) -> bool {
     relay_log::buzon::clave_contiene(&base, &format!("disco-bajo:{dia}")).unwrap_or(false)
 }
 
-/// `(texto, clave)` of the daily notice over exactly `paths`, sized now.
-/// The pass calls this with the full candidates; tests call it with fake
-/// dirs so they never scan the machine.
-#[must_use]
-pub fn aviso_medido(
-    libre: f64,
-    minimo: f64,
-    dia: &str,
-    paths: &[PathBuf],
-) -> Option<(String, String)> {
-    if libre >= minimo {
-        return None;
-    }
-    let medidas = measure_top(paths);
-    aviso_con(libre, minimo, dia, &medidas)
-}
 /// `(texto, clave)` of the daily notice when `libre` is under `minimo`,
 /// naming the biggest dirs among the home, the worktree roots, the
 /// engine's `extras` build caches and the temp roots; `dia` (YYYY-MM-DD)

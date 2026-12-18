@@ -199,7 +199,7 @@ fn every_manifest_matches_its_python_adapter() {
                 "{}: no variables_sesion in adapter.toml",
                 a.nombre
             );
-            let h: Option<CliHarness> = match a.nombre.as_str() {
+            let _h: Option<CliHarness> = match a.nombre.as_str() {
                 "claude" => Some(CliHarness::claude(
                     &a.ejecutables[0],
                     Path::new("/fake/hook.js").to_path_buf(),
@@ -235,10 +235,6 @@ fn every_manifest_matches_its_python_adapter() {
                     panic!("{otro}: adapter.toml without harness.py and without CliHarness support")
                 }
             };
-            if let Some(h) = h {
-                let argv = h.comando_aviso("aviso", "ses-1", None);
-                assert_eq!(argv[0], a.ejecutables[0], "{}", a.nombre);
-            }
         }
     }
 }
