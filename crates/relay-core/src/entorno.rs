@@ -298,12 +298,11 @@ impl Reloj for Sistema {
 /// A supervised child process: a live handle with an owner, never a bare pid.
 ///
 /// The engine spawns every dev session as a child in its own process group;
-/// dropping or stopping it kills the whole group. Pid files on disk only
-/// serve to adopt sessions on restart (see `relay-engine::adoptar`).
+/// dropping or stopping it kills the whole group.
 /// Unit tests use [`testkit::FalsoProceso`]: a scheduled fake `sleep` with
 /// no process behind it, driven by the fake clock.
 pub trait Proceso {
-    /// Operating-system pid, for pid-file adoption only.
+    /// Operating-system pid.
     fn pid(&self) -> u32;
     /// Still running. A zombie counts as finished: the owner reaps it.
     fn viva(&self) -> bool;

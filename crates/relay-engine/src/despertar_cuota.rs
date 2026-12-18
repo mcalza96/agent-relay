@@ -26,14 +26,6 @@ pub fn ruta_cuota(root: &Path, harness: &str) -> Option<std::path::PathBuf> {
     Some(root.join(format!("{CUOTA_PREFIJO}{harness}")))
 }
 
-/// Live resume time of the mark, or `None` when missing, past or shapeless.
-#[must_use]
-pub fn cuota_hasta(marca: Option<&Value>, ahora: f64) -> Option<f64> {
-    let hasta = marca?.get("hasta")?.as_str()?;
-    let ts = relay_core::tiempo::parsear_iso(hasta)?;
-    (ts > ahora).then_some(ts)
-}
-
 /// Decision for `atender_cuota`: create the mark once per episode, or skip.
 ///
 /// `marca` is the current mark file content (`None` when missing); `reanudar`
@@ -105,56 +97,4 @@ pub fn cuota_reencolados(marca: &Value, registros: &[Value]) -> Vec<String> {
         }
     }
     fuera
-}
-
-/// One blockage notice: which unread non-wake message keys are new.
-#[must_use]
-pub fn bloqueo_nuevos(mensajes: &[Value], enviados: &HashSet<String>, buzon: &str) -> Vec<Value> {
-    mensajes
-        .iter()
-        .filter(|m| {
-            m.get("sender").and_then(Value::as_str) != Some("wake")
-                && m.get("unread").and_then(Value::as_bool) == Some(true)
-        })
-        .filter_map(|m| {
-            let id = m.get("id")?.as_str()?;
-            let clave = format!("{buzon} {id}");
-            (!enviados.contains(&clave)).then(|| {
-                json!({"clave": clave, "id": id,
-                       "enviado": m.get("sent").cloned().unwrap_or(Value::Null)})
-            })
-        })
-        .collect()
-}
-
-/// Candidate pids with their cwd inside `top`, plus script matches.
-///
-/// `vistos` maps pid to its resolved cwd; `scripts` maps pid to the resolved
-/// absolute script paths of its command (first token and first non-option
-/// token, like `procesos.script_en`; the caller resolves them). The caller
-/// keeps the signals and the waits; only the selection moves here.
-#[must_use]
-pub fn procesos_candidatos(
-    vistos: &HashMap<i64, String>,
-    scripts: &HashMap<i64, Vec<String>>,
-    top: &str,
-) -> Vec<i64> {
-    let mut fuera: HashSet<i64> = HashSet::new();
-    for (pid, cwd) in vistos {
-        if dentro(cwd, top) {
-            fuera.insert(*pid);
-        }
-    }
-    for (pid, rutas) in scripts {
-        if rutas.iter().any(|parte| dentro(parte, top)) {
-            fuera.insert(*pid);
-        }
-    }
-    let mut lista: Vec<i64> = fuera.into_iter().collect();
-    lista.sort_unstable();
-    lista
-}
-
-fn dentro(ruta: &str, top: &str) -> bool {
-    ruta == top || ruta.starts_with(&format!("{top}/"))
 }

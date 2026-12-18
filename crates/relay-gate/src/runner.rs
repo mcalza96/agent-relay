@@ -53,56 +53,8 @@ pub struct Corrida {
     pub expiro: bool,
 }
 
-/// `reemplazado` row left by the gate when the head moved.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FilaReemplazada {
-    pub etapa: String,
-    pub resultado: String,
-    pub modo: String,
-    pub sha: String,
-    pub tree: String,
-    pub registrado: String,
-    pub actual: String,
-    pub fallos: Vec<String>,
-}
-
-/// Check the recorded head against the observed one.
-///
-/// `None` when it does not apply or nothing changed; `Some(row)` when it
-/// changed. No git here: `tree` arrives resolved.
-#[must_use]
-pub fn revisar_head(
-    registrado: Option<&str>,
-    actual: Option<&str>,
-    pr: Option<u64>,
-    tree: &str,
-) -> Option<FilaReemplazada> {
-    let (Some(registrado), Some(actual), Some(_)) = (registrado, actual, pr) else {
-        return None;
-    };
-    if registrado.is_empty() || actual.is_empty() || registrado == actual {
-        return None;
-    }
-    Some(FilaReemplazada {
-        etapa: "reemplazado".to_string(),
-        resultado: "reemplazado".to_string(),
-        modo: "reemplazado".to_string(),
-        sha: registrado.to_string(),
-        tree: tree.to_string(),
-        registrado: registrado.to_string(),
-        actual: actual.to_string(),
-        fallos: Vec::new(),
-    })
-}
-
 /// Support files are the package, not tests; the rule lives in `relay_rules::red`.
 pub use relay_rules::red::es_soporte;
-
-/// Prose is not production: `.md` files never drive the red.
-#[must_use]
-pub fn es_prosa(ruta: &str) -> bool {
-    ruta.ends_with(".md")
-}
 
 /// `shlex.quote`: quotes only when the text needs it.
 #[must_use]
@@ -116,20 +68,6 @@ pub fn citar(texto: &str) -> String {
     } else {
         format!("'{}'", texto.replace('\'', "'\\''"))
     }
-}
-
-/// Expand a declared `rojo` template: `{tests}` becomes the quoted paths.
-#[must_use]
-pub fn expandir_plantilla(rutas: &[String], plantilla: &str) -> String {
-    let mut ordenadas = rutas.to_vec();
-    ordenadas.sort();
-    ordenadas.dedup();
-    let lista = ordenadas
-        .iter()
-        .map(|r| citar(r))
-        .collect::<Vec<_>>()
-        .join(" ");
-    plantilla.replace("{tests}", &lista)
 }
 
 /// Copy `tubo` into `buf` chunk by chunk until EOF.

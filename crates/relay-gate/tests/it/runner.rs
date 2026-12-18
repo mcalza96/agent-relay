@@ -317,8 +317,6 @@ fn cubre_soporte_y_prosa() {
     assert!(runner::es_soporte("scripts/tests/__init__.py"));
     assert!(runner::es_soporte("scripts/tests/conftest.py"));
     assert!(!runner::es_soporte("scripts/tests/test_x.py"));
-    assert!(runner::es_prosa("notas.md"));
-    assert!(!runner::es_prosa("scripts/gate/runner.py"));
 }
 
 // M-222 cubre `test_gate_fases.py` (row carries the real run output)

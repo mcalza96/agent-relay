@@ -13,8 +13,6 @@
 
 use relay_dist::snapshot;
 #[cfg(unix)]
-use relay_dist::snapshot::staged;
-#[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(unix)]
 use std::sync::Arc;
@@ -72,10 +70,10 @@ fn two_hundred_readers_see_old_complete_or_new_complete() {
         }));
     }
     for _ in 0..5 {
-        let nuevo = staged(&skill);
+        let nuevo = tmp.path().join("skill.nuevo");
         arbol(tmp.path(), "skill.nuevo", "nueva");
         snapshot::publicar(&nuevo, &skill).expect("publicar");
-        let nuevo = staged(&skill);
+        let nuevo = tmp.path().join("skill.nuevo");
         arbol(tmp.path(), "skill.nuevo", "vieja");
         snapshot::publicar(&nuevo, &skill).expect("publicar");
     }
@@ -94,30 +92,12 @@ fn prune_never_takes_the_snapshot_a_reader_holds() {
     let snap = snapshot::ruta(&base, &sha);
     std::fs::create_dir_all(&snap).expect("snapshot");
     std::fs::write(snap.join("version"), "fija\n").expect("marker");
-    let _uso = snapshot::adquirir(&snap).expect("shared lock");
+    let candado = relay_core::fs::open_lock(&snap.join(".uso")).expect("lock file");
+    relay_core::fs::acquire_shared(&candado).expect("shared lock");
     // Age the snapshot past the TTL without touching the clock: `ahora` is
     // injected, so a future instant makes the fresh tree old.
     let ahora = relay_core::entorno::epoch_now_secs() + 25 * 3600;
     let fuera = snapshot::podar(&base, &snap, ahora).expect("podar");
     assert_eq!(fuera, 0);
     assert!(snap.is_dir());
-}
-
-#[test]
-fn two_concurrent_uses_do_not_block_each_other() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let snap = tmp.path().join("snap");
-    std::fs::create_dir_all(&snap).expect("snapshot");
-    let _primero = snapshot::adquirir(&snap).expect("first shared lock");
-    // A second shared use returns at once: with an exclusive lock it would hang.
-    let (tx, rx) = std::sync::mpsc::channel();
-    let ruta = snap.clone();
-    std::thread::spawn(move || {
-        let segundo = snapshot::adquirir(&ruta);
-        tx.send(segundo.is_ok()).expect("send");
-    });
-    let ok = rx
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .expect("second use must not block");
-    assert!(ok);
 }

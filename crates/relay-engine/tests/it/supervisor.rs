@@ -9,61 +9,28 @@
 use std::collections::HashMap;
 
 use relay_core::testkit::FalsoProceso;
-use relay_engine::adoptar::{filtrar, leer_candidatos};
 use relay_engine::cupo::{puede_lanzar, Cupo, Recursos};
 use relay_engine::supervisor::Supervisor;
-
-fn dir_pids(nombres: &[(&str, &str)]) -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("tempdir");
-    for (nombre, pid) in nombres {
-        std::fs::write(dir.path().join(nombre), pid).expect("pid");
-    }
-    dir
-}
 
 /// Criterion 1: killing the engine and restarting adopts the live sessions
 /// and launches no duplicates.
 #[test]
 fn reinicio_adopta_vivas_sin_duplicar() {
-    let dir = dir_pids(&[
-        ("a.pid", "111"),
-        ("b.pid", "222"),
-        ("viejo.pid", "999"),
-        ("roto.pid", "no-un-pid"),
-    ]);
-    std::fs::write(dir.path().join("notas.txt"), "no es un pid").expect("notas");
-    let viva = |pid: u32| pid == 111;
-
-    let candidatos = leer_candidatos(dir.path()).expect("candidatos");
-    assert_eq!(
-        candidatos.len(),
-        3,
-        "solo los .pid con pid entran: {candidatos:?}"
-    );
-
     // First boot adopts the only live session.
     let mut motor = Supervisor::<FalsoProceso>::nuevo(4);
-    let adoptadas = filtrar(&candidatos, &viva, &motor.sesiones());
-    assert_eq!(adoptadas, vec!["a".to_string()]);
-    for sesion in &adoptadas {
-        motor
-            .adoptar(sesion, FalsoProceso::nuevo(111), "p1")
-            .expect("adopta");
-    }
+    motor
+        .adoptar("a", FalsoProceso::nuevo(111), "p1")
+        .expect("adopta");
     assert_eq!(motor.vivos(), 1);
     assert_eq!(motor.lanzamientos(), 0, "adoptar no lanza");
 
-    // Restart: the same directory adopts nothing new and launches nothing.
-    let mut de_nuevo = Supervisor::<FalsoProceso>::nuevo(4);
-    let otra_vez = filtrar(&candidatos, &viva, &motor.sesiones());
-    assert!(otra_vez.is_empty(), "sin duplicados: {otra_vez:?}");
-    for sesion in filtrar(&candidatos, &viva, &de_nuevo.sesiones()) {
-        de_nuevo
-            .adoptar(&sesion, FalsoProceso::nuevo(111), "p1")
-            .expect("adopta");
-    }
-    assert_eq!(de_nuevo.vivos(), 1);
-    assert_eq!(de_nuevo.lanzamientos(), 0);
+    // Restart: the same session is already owned, so it is not adopted twice.
+    assert!(
+        motor.adoptar("a", FalsoProceso::nuevo(111), "p1").is_err(),
+        "sin duplicados"
+    );
+    assert_eq!(motor.vivos(), 1);
+    assert_eq!(motor.lanzamientos(), 0);
 }
 
 /// Criterion 2: a finished child frees its quota in less than 1 s.

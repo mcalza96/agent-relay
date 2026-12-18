@@ -1,10 +1,7 @@
-//! RUST-53B maintenance: quota per project, log rotation with a cap and
-//! terminal-worktree reap over fixture repos.
+//! RUST-53B maintenance: log rotation with a cap and terminal-worktree
+//! reap over fixture repos.
 //!
 //! Deleted Python tests and their replacements here:
-//!
-//! `test_barrido_maquina.py` maps to `cuota_*` (same budget, floor and
-//! leftover-flow numbers the Python run printed before deletion).
 //!
 //! `test_log_fondo_rota.py` maps to `rotacion_*` (append-fd rotation,
 //! below-cap no-op, dead logs moved exactly once).
@@ -18,11 +15,9 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_engine::mantencion::{attention_marks, order_by_attention, quota_for, share};
 use relay_engine::rotar::{self, DEAD_LOGS, DEAD_MARK, DEFAULT_CAP, LIVE_LOG};
 use relay_git::worktree::{self, Class, Verdict};
 use relay_git::{Git, GitCli};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 fn sh(repo: &Path, args: &[&str]) {
@@ -74,64 +69,6 @@ fn age(path: &Path, hours: f64) {
                 .and_then(|f| f.set_modified(old));
         }
     }
-}
-
-// --- quota: Replacement: test_barrido_maquina.py -> cuota_* ---
-
-#[test]
-fn cuota_un_proyecto_recibe_el_presupuesto_completo() {
-    assert_eq!(quota_for(300.0, 1, 60.0), 300.0);
-    let repos = vec!["/r/a".to_string()];
-    assert_eq!(
-        share(300.0, 60.0, &repos, &HashMap::new()),
-        vec![("/r/a".to_string(), 300.0)]
-    );
-}
-
-#[test]
-fn cuota_reparto_conservador_y_flujo_de_lo_no_usado() {
-    let repos = ["/r/a", "/r/b", "/r/c"].map(str::to_string).to_vec();
-    assert_eq!(
-        share(300.0, 60.0, &repos, &HashMap::new()),
-        repos.iter().map(|r| (r.clone(), 100.0)).collect::<Vec<_>>()
-    );
-    let mut usado = HashMap::new();
-    usado.insert("/r/a".to_string(), 10.0);
-    assert_eq!(
-        share(300.0, 60.0, &repos, &usado),
-        vec![
-            ("/r/a".to_string(), 100.0),
-            ("/r/b".to_string(), 145.0),
-            ("/r/c".to_string(), 145.0),
-        ]
-    );
-    // Parity pin with the Python run before deletion:
-    // `{'/r/a': 100.0, '/r/b': 145.0, '/r/c': 145.0}`.
-}
-
-#[test]
-fn cuota_piso_y_casos_borde() {
-    assert_eq!(quota_for(30.0, 2, 60.0), 60.0);
-    assert_eq!(quota_for(0.0, 3, 60.0), 0.0);
-    assert_eq!(quota_for(300.0, 0, 60.0), 0.0);
-}
-
-#[test]
-fn cuota_orden_sin_inanicion_y_marcas_alternadas() {
-    let entradas = vec![("b".to_string(), 2000.0), ("a".to_string(), 1000.0)];
-    assert_eq!(
-        order_by_attention(&entradas),
-        vec!["a".to_string(), "b".to_string()]
-    );
-    // Marks are touched in reverse pass order with rising instants: whoever
-    // ran last carries the oldest mark and starts the next pass.
-    let marcas = attention_marks(&["a".to_string(), "b".to_string()], 3000.0);
-    assert_eq!(
-        marcas,
-        vec![("b".to_string(), 3000.0), ("a".to_string(), 3001.0)]
-    );
-    let segunda = order_by_attention(&marcas);
-    assert_eq!(segunda, vec!["b".to_string(), "a".to_string()]);
 }
 
 // --- rotation: Replacement: test_log_fondo_rota.py -> rotacion_* ---

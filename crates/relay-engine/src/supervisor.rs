@@ -4,8 +4,7 @@
 //! The engine spawns each session as a child in its own process group with
 //! kill-on-drop; discarding or stopping kills the whole group. The machine
 //! quota with a fair share per project ([`crate::cupo`]) counts the live
-//! handles the supervisor owns. Pid files on disk only serve to adopt
-//! sessions on restart ([`crate::adoptar`]); the capacity is handed to the
+//! handles the supervisor owns. The capacity is handed to the
 //! session by argument or file, never by an inherited variable.
 //!
 //! The live engine wires `tokio::process` to [`relay_core::entorno::Criador`]
@@ -65,8 +64,7 @@ impl<P: Proceso> Supervisor<P> {
     }
 
     /// Adopts a live session after a restart: counts quota, never launches.
-    /// Unknown or duplicate sessions are rejected; use [`crate::adoptar::filtrar`]
-    /// first so only live, unowned sessions arrive here.
+    /// Unknown or duplicate sessions are rejected.
     pub fn adoptar(&mut self, sesion: &str, hijo: P, proyecto: &str) -> Result<(), Rechazo> {
         if self.hijos.contains_key(sesion) {
             return Err(Rechazo::Lleno {

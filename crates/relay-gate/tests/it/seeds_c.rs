@@ -12,7 +12,6 @@
 use relay_core::ids::ArbolId;
 use relay_gate::book::{Book, GateFinished, GateRow};
 use relay_gate::resumen::{check_suite, known_list};
-use relay_gate::runner::{expandir_plantilla, revisar_head};
 use relay_gate::verdict::{
     attribute, from_result, legitimate_load, to_result, Context, TestId, Verdict,
 };
@@ -154,13 +153,6 @@ fn queue_no_overlap_reject() {
 }
 
 #[test]
-fn delivery_runs_gate_delivery() {
-    // TICKET: ENTREGA-CORRE-GATE-ENTREGA
-    let out = expandir_plantilla(&["scripts/tests/a.py".into()], "run {tests}");
-    assert_eq!(out, "run scripts/tests/a.py");
-}
-
-#[test]
 fn delivery_locks_always() {
     // TICKET: ENTREGA-CANDADOS-SIEMPRE
     let allowed = known_list("a\n");
@@ -181,22 +173,9 @@ fn full_delivery_rules() {
 }
 
 #[test]
-fn flaky_merge_tests() {
-    // TICKET: TESTS-INTERMITENTES-MERGE
-    assert!(revisar_head(Some("aaaaaaaa"), Some("bbbbbbbb"), Some(1), "t").is_some());
-}
-
-#[test]
 fn publish_flaky_red() {
     // TICKET: PUBLICAR-ROJO-INTERMITENTE
     assert_eq!(attribute(true, true), Attribution::Both);
-}
-
-#[test]
-fn publish_template_test() {
-    // TICKET: TEST-PUBLICAR-PLANTILLA
-    let out = expandir_plantilla(&["a b.py".into()], "run {tests}");
-    assert_eq!(out, "run 'a b.py'");
 }
 
 #[test]
