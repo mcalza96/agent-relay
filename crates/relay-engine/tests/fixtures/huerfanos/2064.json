@@ -1,0 +1,22 @@
+{
+  "verdict": "clean",
+  "signals": [
+    "NET-REDUCE: 31 fewer symbols"
+  ],
+  "duplicacion_introducida": [],
+  "huerfanos_nuevos": [],
+  "new_edges": [],
+  "net_symbols": {
+    "auxiliary": 0,
+    "core": -17,
+    "test": -14
+  },
+  "net_total": -31,
+  "debiles_delta": 0,
+  "concentration": {
+    "before": 8,
+    "after": 8
+  },
+  "change_heat_pct": 0.0,
+  "files_touched": 2
+}

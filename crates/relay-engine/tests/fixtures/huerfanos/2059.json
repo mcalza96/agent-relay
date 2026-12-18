@@ -1,0 +1,35 @@
+{
+  "verdict": "clean",
+  "signals": [
+    "NET-REDUCE: 49 fewer symbols"
+  ],
+  "duplicacion_introducida": [],
+  "huerfanos_nuevos": [
+    {
+      "name": "evidencia_pr",
+      "file": "crates/relay-avisos/src/resuelto.rs",
+      "area": "core",
+      "nuevo": false
+    },
+    {
+      "name": "evidencia_ticket",
+      "file": "crates/relay-avisos/src/resuelto.rs",
+      "area": "core",
+      "nuevo": false
+    }
+  ],
+  "new_edges": [],
+  "net_symbols": {
+    "auxiliary": 0,
+    "core": -39,
+    "test": -10
+  },
+  "net_total": -49,
+  "debiles_delta": -1,
+  "concentration": {
+    "before": 8,
+    "after": 8
+  },
+  "change_heat_pct": 0.03,
+  "files_touched": 6
+}
