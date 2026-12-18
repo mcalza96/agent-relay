@@ -43,22 +43,29 @@ const ALIAS: &[(&str, &str)] = &[
     ("dropped", "discarded"),
 ];
 
-/// Toda grafía de un estado final (canónica o vieja), citada para SQL:
+/// Toda grafía de `estados` (canónica o vieja), citada para SQL:
 /// `'integrated', 'superseded', …`. Las consultas la derivan de aquí en vez
 /// de repetir la lista.
-fn finales_sql() -> String {
-    FINALES_CANONICOS
+pub(crate) fn estados_sql(estados: &[&str]) -> String {
+    estados
         .iter()
-        .copied()
-        .chain(
-            ALIAS
-                .iter()
-                .filter(|(_, c)| FINALES_CANONICOS.contains(c))
-                .map(|(v, _)| *v),
-        )
+        .flat_map(|e| {
+            let canonico = normalizar(e);
+            std::iter::once(canonico).chain(
+                ALIAS
+                    .iter()
+                    .filter(move |(_, c)| *c == canonico)
+                    .map(|(v, _)| *v),
+            )
+        })
         .map(|e| format!("'{e}'"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Grafías de todos los finales, para el SQL de los lectores.
+pub(crate) fn finales_sql() -> String {
+    estados_sql(FINALES_CANONICOS)
 }
 
 /// ¿Estado final? Compara la forma normalizada: `descartado` y `discarded`
