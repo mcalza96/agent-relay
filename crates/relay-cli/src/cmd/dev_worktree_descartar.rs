@@ -1,14 +1,14 @@
 //! `relay dev_worktree descartar <root> --pedido ID --causa CAUSA [--detener]`
 //! (RUST-66 step 2, MD-4; RELANZAR-MOTIVO): retires a request that will not be integrated.
 //! Port of `worktree/close.py::descartar`, `_descartar_pendiente`,
-//! `retirar_si_huerfana` and `worktree/delivery.py::abort`:
+//! and `worktree/delivery.py::abort`:
 //!
 //! - never launched (`.json`/`.json.blocked` pending or blocked) → renamed
 //!   `.json.discarded` with its cause, projected so the cause lands in the
 //!   transition event;
-//! - launched without a delivery (or a stub without commit) → the line's
-//!   integra is reverted, the worktree and branch are retired and the
-//!   receipt is written `descartado` with its cause;
+//! - launched without a delivery (or a stub without commit) → the worktree
+//!   and branch are retired and the receipt is written `descartado` with its
+//!   cause;
 //! - delivered or superseded → same retirement over the delivered commit,
 //!   with the preview worktree too.
 //!
@@ -17,29 +17,24 @@
 //! under both `causa` (the accounting key the per-day reader counts) and
 //! `motivo` (the legacy key summaries display).
 //!
-//! Then an open line left without live requests nor an open PR is discarded.
 //! `--detener` first stops the dev: its turn is interrupted through the
 //! harness and its `opencode run` tree is terminated, then the discard runs.
 
 use crate::args::flag;
-use crate::dev_worktree_integrar_pr::sigue_abierta;
 use relay_core::json::texto;
 use relay_engine::cierre_git::marker_coincide;
 use relay_engine::cierre_pasos::{borrar_rama_si_libre, preview_extra, retirar_worktree};
 use relay_engine::consumidor::ahora_iso;
 use relay_engine::delivery::{live_entry, resolve};
 use relay_engine::lanzamiento::entrada;
-use relay_engine::proyeccion::recibos::vivos_por_linea;
-use relay_engine::sesion_dev::{bloqueo_revert, exigir_idle, harness_propio};
+use relay_engine::sesion_dev::{exigir_idle, harness_propio};
 use relay_engine::stuck::{self, DISCARDED_STATUS};
 use relay_git::arbol::{Git, GitCli};
-use relay_request::integrar_reglas::IDENTIDAD;
-use relay_request::lineas::{self, GitCliLinea};
-use relay_request::lineas_descarte::{candado_lanzar, descartar_linea};
-use relay_request::lineas_integra::revertir_integra;
-use relay_request::lineas_sync::metadata;
+use relay_request::candado::candado_lanzar;
+use relay_request::identidad::IDENTIDAD;
 use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::retiro::{motivo_pedido_vivo, PedidoVivo};
+use relay_request::worktree_marca::metadata;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -193,42 +188,6 @@ pub(crate) fn terminalizar_recibo(root: &Path, id: &str, cause: &str) -> Result<
     Ok(())
 }
 
-/// Reverts the request's integra in its open line (`revertir_integra`); a
-/// conflict tells the PM and stops with the line intact. The new line head
-/// when an integra was reverted.
-pub(crate) fn revertir(root: &Path, entry: &Value) -> Result<Option<String>, String> {
-    let (nombre, id) = (texto(entry, "linea"), texto(entry, "id"));
-    if nombre.is_empty() {
-        return Ok(None);
-    }
-    let hecho = revertir_integra(
-        root,
-        nombre,
-        id,
-        texto(entry, "ticket"),
-        "cerrado sin merge",
-    )?;
-    let Some(conflicto) = hecho.get("conflicto").and_then(Value::as_array) else {
-        return Ok(hecho
-            .get("head")
-            .and_then(Value::as_str)
-            .map(str::to_string));
-    };
-    let archivos: Vec<&str> = conflicto.iter().filter_map(Value::as_str).collect();
-    let lista = if archivos.is_empty() {
-        "sin archivos listados".to_string()
-    } else {
-        archivos.join(", ")
-    };
-    let ln = lineas::leer(root, nombre).unwrap_or_default();
-    bloqueo_revert(root, entry, &ln, &lista, &format!("revert de Integra {id}"));
-    Err(format!(
-        "conflicto al revertir Integra {id} en {} ({lista}): revert abortado, línea intacta, \
-         PM avisado con [bloqueo]",
-        texto(&ln, "branch")
-    ))
-}
-
 /// Requests whose receipts still hold a branch (`branch_guard._motivo_pedido_vivo`):
 /// every receipt but the terminal ones.
 fn pedidos_vivos(root: &Path) -> Vec<PedidoVivo> {
@@ -331,33 +290,10 @@ fn escribir_descartado(
     recibo_escritor::actualizar(root, id, &cambio, "descartar")
 }
 
-/// LINEA-HUERFANA: the open line left without live requests nor an open PR
-/// is discarded (`retirar_si_huerfana`).
-fn retirar_si_huerfana(root: &Path, entry: &Value, hecho: Value) -> Result<Value, String> {
-    let nombre = texto(entry, "linea");
-    if nombre.is_empty() || !lineas::registro_vivo(root, nombre, &GitCliLinea) {
-        return Ok(hecho);
-    }
-    if vivos_por_linea(root, None)
-        .get(nombre)
-        .is_some_and(|v| !v.is_empty())
-    {
-        return Ok(hecho);
-    }
-    if let Some(pr) = lineas::pr_abierta_de_linea(root, nombre) {
-        if sigue_abierta(Path::new(texto(entry, "project")), pr) != Some(false) {
-            return Ok(hecho);
-        }
-    }
-    descartar_linea(root, nombre, "sin pedidos vivos", &ahora_iso())?;
-    Ok(hecho)
-}
-
 /// Pre-delivery exit (`delivery.abort`) and the `descartado` receipt. The
 /// launch lock covers the receipt check, the retirement and the `descartado`
 /// write, so a concurrent delivery cannot slip between the check and the
-/// write; it drops before `retirar_si_huerfana`, which takes the lock again
-/// to discard the line.
+/// write.
 fn sin_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
     let (target_liberado, conservadas) = {
         let _candado = candado_lanzar(root)?;
@@ -413,12 +349,9 @@ fn sin_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
             campos.insert(k.into(), v.clone());
         }
     }
-    if !texto(&entry, "linea").is_empty() {
-        campos.insert("linea".into(), entry["linea"].clone());
-    }
     campos.insert("target_liberado".into(), target_liberado.into());
     let hecho = escribir_descartado(root, id, cause, campos, None)?;
-    retirar_si_huerfana(root, &entry, con_ramas(hecho, &conservadas))
+    Ok(con_ramas(hecho, &conservadas))
 }
 /// A green gate leaves en_gate until signed: only a live queue row runs.
 fn gate_vivo(root: &Path, id: &str) -> bool {
@@ -494,7 +427,6 @@ fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
         return Err("el commit entregado ya está integrado en main: usa cerrar".into());
     }
     exigir_idle(root, &entry, Some(&data), &harness_propio(&project))?;
-    revertir(root, &entry)?;
     let dir = Path::new(texto(&entry, "directory"));
     if dir.exists() && !marker_coincide(metadata(dir)?.as_ref(), &entry) {
         return Err("metadata no coincide".into());
@@ -504,7 +436,7 @@ fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
     let mut extra_campos = Map::new();
     extra_campos.insert("target_liberado".into(), target_liberado.into());
     let hecho = escribir_descartado(root, id, cause, extra_campos, Some(data))?;
-    retirar_si_huerfana(root, &entry, con_ramas(hecho, &conservadas))
+    Ok(con_ramas(hecho, &conservadas))
 }
 
 /// Retires request `id` with `motivo`; idempotent.
@@ -578,7 +510,7 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
         match entrada(root, id, git) {
             Err(e) if e == SIN_LANZAMIENTO => None,
             Err(e) => return Err(e),
-            Ok(entry) => {
+            Ok(_) => {
                 let ruta = recibo(root, id);
                 // FUENTE-UNICA-R4: presence is the receipt (row first via
                 // `leer_recibo`), not the legacy file: since the write cut
@@ -589,11 +521,7 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
                 if stub && ruta.exists() {
                     std::fs::remove_file(&ruta).map_err(|e| e.to_string())?;
                 }
-                let sin = actual.is_none_or(|d| es_stub(&d));
-                if sin {
-                    revertir(root, &entry)?;
-                }
-                Some(sin)
+                Some(actual.is_none_or(|d| es_stub(&d)))
             }
         }
     };

@@ -110,9 +110,6 @@ impl Mundo for Fake {
     fn diff_vacio(&self, _p: &str, h: &str) -> Option<bool> {
         self.empty_heads.as_ref().map(|heads| heads.contains(h))
     }
-    fn linea(&self, _nombre: &str) -> Option<Value> {
-        None
-    }
     fn existe(&self, _d: &str) -> bool {
         true
     }

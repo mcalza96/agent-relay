@@ -18,11 +18,11 @@ use relay_git::{Git, GitCli};
 use relay_harness::sesion::Opencode;
 use serde_json::{json, Map, Value};
 
-use crate::avanzar::{self, Contexto, Efectos, Falla, Proyecto, FINAL};
+use crate::avanzar::{self, Contexto, Efectos, Falla, Proyecto};
 use crate::lanzador::tick_real::TickReal;
 use crate::legacy_pass::ChildRunner;
 use crate::reconciliar::{Aviso, Paso, SalidaPaso, TOPE_HIJO_S};
-use crate::reglas::{EntregaAutorizada, Integrar, Mundo, PrQuieta, Reanudar, Registrar, Stuck};
+use crate::reglas::{EntregaAutorizada, Mundo, PrQuieta, Reanudar, Registrar, Stuck};
 use relay_core::json::texto_lleno;
 
 /// The only main ref that is read (the background fetch keeps it fresh).
@@ -155,47 +155,17 @@ impl MundoReal<'_> {
         )
     }
 
-    /// `(project, branch, directory, pedidos, es_linea)` of a line or a request.
+    /// `(project, branch, directory, pedidos)` of a request.
     fn objetivo(&self, nombre: &str, recibos: &[(String, Value)]) -> Result<Destino, Falla> {
-        if let Some(ln) = self.linea(nombre) {
-            let campo = |k: &str| texto_lleno(&ln, k).unwrap_or("").to_string();
-            let pedidos = recibos
-                .iter()
-                .filter(|(_, d)| {
-                    texto_lleno(d, "linea") == Some(nombre)
-                        && !texto_lleno(d, "status")
-                            .is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
-                        && texto_lleno(d, "linea_integrada").is_some()
-                })
-                .map(|(pid, d)| {
-                    let id = texto_lleno(d, "id").unwrap_or(pid).to_string();
-                    let ticket = texto_lleno(d, "ticket").unwrap_or(&id).to_string();
-                    let commit = texto_lleno(d, "linea_integrada")
-                        .or_else(|| texto_lleno(d, "commit"))
-                        .unwrap_or("")
-                        .to_string();
-                    (id, ticket, commit)
-                })
-                .collect();
-            return Ok((
-                campo("project"),
-                campo("branch"),
-                campo("directory"),
-                pedidos,
-                true,
-            ));
-        }
         let entry = self
             .entradas
             .get(nombre)
             .ok_or_else(|| Falla::Error("pedido sin lanzamiento único registrado".into()))?;
         let mut rama = texto_lleno(entry, "branch").unwrap_or("").to_string();
-        if relay_request::register_pr::debe_reusar(
-            entry
-                .get("retry")
-                .is_some_and(|r| r.as_bool().unwrap_or(!r.is_null())),
-            texto_lleno(entry, "linea"),
-        ) {
+        if entry
+            .get("retry")
+            .is_some_and(|r| r.as_bool().unwrap_or(!r.is_null()))
+        {
             let lite: Vec<relay_request::register_pr::Recibo> =
                 recibos.iter().map(|(pid, d)| recibo_lite(pid, d)).collect();
             let ticket = texto_lleno(entry, "ticket").unwrap_or(nombre);
@@ -213,26 +183,24 @@ impl MundoReal<'_> {
             rama,
             texto_lleno(entry, "directory").unwrap_or("").to_string(),
             vec![(nombre.to_string(), ticket, String::new())],
-            false,
         ))
     }
 }
 
 /// The receipt fields `register_pr` reads (`_recibo_lite`).
-/// `(project, branch, directory, pedidos, es_linea)`: where `asegurar` pushes.
-type Destino = (String, String, String, Vec<(String, String, String)>, bool);
+/// `(project, branch, directory, pedidos)`: where `asegurar` pushes.
+type Destino = (String, String, String, Vec<(String, String, String)>);
 
 /// What `asegurar` opens a PR for, once the branch is pushed.
 pub struct Objetivo<'a> {
     pub proyecto: &'a str,
     pub rama: &'a str,
-    /// The request id, or the line name.
+    /// The request id.
     pub nombre: &'a str,
     /// The pushed head.
     pub sha: &'a str,
     /// `(request, ticket, commit)` the PR carries.
     pub pedidos: &'a [(String, String, String)],
-    pub es_linea: bool,
 }
 
 /// The forge half of `asegurar` (port of `open_pr.asegurar` after the push): reuse the
@@ -258,16 +226,14 @@ pub fn abrir_o_reusar(
             (propia, abiertas)
         }
     };
-    if !o.es_linea {
-        crate::pr_unica::exigir_unica_cabeza(
-            inbox,
-            o,
-            &pulls,
-            recibos,
-            entradas,
-            existente.as_ref().map(|p| p.0),
-        )?;
-    }
+    crate::pr_unica::exigir_unica_cabeza(
+        inbox,
+        o,
+        &pulls,
+        recibos,
+        entradas,
+        existente.as_ref().map(|p| p.0),
+    )?;
     let (pr, sha) = match existente {
         Some(par) => par,
         None => {
@@ -314,11 +280,8 @@ pub fn empujar_rama(
     inbox: &Path,
     nombre: &str,
     recibos: &[(String, Value)],
-    es_linea: bool,
 ) -> Result<String, Falla> {
-    let heredado = if es_linea {
-        None
-    } else {
+    let heredado = {
         let antecesores = crate::registro_completar::antecesores(inbox, nombre);
         antecesores.iter().find_map(|a| {
             let (_, d) = recibos
@@ -358,9 +321,7 @@ pub fn empujar_rama(
         }
         _ => correr(&["push", "origin", rama]),
     }?;
-    if !es_linea {
-        seguir_cabeza_empujada(inbox, nombre, rama, sha)?;
-    }
+    seguir_cabeza_empujada(inbox, nombre, rama, sha)?;
     Ok(salida)
 }
 
@@ -440,7 +401,6 @@ fn filas_lanzables(inbox: &Path, ahora: f64, cuando: &str) -> Vec<crate::lanzabl
         ahora_min: crate::lanzables::minutos_de_instante(cuando),
         ahora_epoch: Some(ahora),
         memo_dir: Path::new(""),
-        registros_linea: None,
         estados: None,
     };
     let diffs = crate::proyeccion::CacheDiffs::persistente(&gestion);
@@ -537,10 +497,6 @@ impl Mundo for MundoReal<'_> {
 
     fn tope_gate_s(&self, proyecto: &str) -> f64 {
         Self::topes(proyecto).gate_tope_s
-    }
-
-    fn linea(&self, nombre: &str) -> Option<Value> {
-        relay_request::lineas::leer(&self.inbox, nombre).ok()
     }
 
     fn existe(&self, directorio: &str) -> bool {
@@ -669,64 +625,38 @@ impl Mundo for MundoReal<'_> {
         nombre: &str,
         recibos: &[(String, Value)],
     ) -> Result<(u64, String), Falla> {
-        let (proyecto, rama, directorio, pedidos, es_linea) = self.objetivo(nombre, recibos)?;
+        let (proyecto, rama, directorio, pedidos) = self.objetivo(nombre, recibos)?;
         if proyecto.is_empty() || rama.is_empty() || directorio.is_empty() {
             return Err(Falla::Error(format!(
                 "{nombre}: sin proyecto, rama o directorio registrados"
             )));
         }
         let sha = Self::git(&directorio, &["rev-parse", "HEAD"])?;
-        empujar_rama(
-            &proyecto,
-            &rama,
-            &sha,
-            &self.inbox,
-            nombre,
-            recibos,
-            es_linea,
-        )?;
-        // A line with a registered PR still open reuses it, without listing pulls.
-        let registrada = if es_linea {
-            recibos
-                .iter()
-                .filter(|(_, d)| {
-                    texto_lleno(d, "linea") == Some(nombre)
-                        && !texto_lleno(d, "status")
-                            .is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
-                })
-                .filter_map(|(_, d)| d.get("pr").and_then(Value::as_u64))
-                .min()
-                .and_then(|pr| self.head_real(&proyecto, pr).ok().map(|h| (pr, h)))
-        } else {
-            None
-        };
+        empujar_rama(&proyecto, &rama, &sha, &self.inbox, nombre, recibos)?;
         let objetivo = Objetivo {
             proyecto: &proyecto,
             rama: &rama,
             nombre,
             sha: &sha,
             pedidos: &pedidos,
-            es_linea,
         };
         let (pr, sha) = abrir_o_reusar(
             &mut relay_git::GhCli,
             &self.inbox,
             &objetivo,
-            registrada,
+            None,
             recibos,
             self.entradas,
         )?;
-        if !es_linea {
-            // RETRY-PR-UNICA: noted as soon as it is known, never as `pr`.
-            proyectar(
-                &self.inbox,
-                nombre,
-                json!({"pr_abierta": pr, "pr_abierta_rama": rama}),
-                &[],
-                &self.cuando,
-            )
-            .map_err(Falla::Error)?;
-        }
+        // RETRY-PR-UNICA: noted as soon as it is known, never as `pr`.
+        proyectar(
+            &self.inbox,
+            nombre,
+            json!({"pr_abierta": pr, "pr_abierta_rama": rama}),
+            &[],
+            &self.cuando,
+        )
+        .map_err(Falla::Error)?;
         Ok((pr, sha))
     }
 
@@ -1063,7 +993,6 @@ impl PasoMotor<'_> {
             firmas_cache: RefCell::new(None),
             tope_quieta: RefCell::new(BTreeMap::new()),
         });
-        let mut integrar = Integrar { mundo: &mundo };
         let mut registrar = Registrar::new(&mundo, &recibos, &tickets);
         let mut reanudar = Reanudar::new(&mundo);
         let mut autorizada = EntregaAutorizada { mundo: &mundo };
@@ -1082,7 +1011,6 @@ impl PasoMotor<'_> {
             },
             &mut [
                 &mut atascado,
-                &mut integrar,
                 &mut registrar,
                 &mut quieta,
                 &mut reanudar,

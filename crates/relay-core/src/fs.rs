@@ -29,6 +29,14 @@ pub fn release(file: &File) -> io::Result<()> {
     file.unlock()
 }
 
+/// Blocking shared lock on an open file: every reader coexists, a writer
+/// waits for all of them (the snapshot guard: many gate children read,
+/// the prune needs to be alone). The file must be opened through
+/// [`open_lock`]: Windows refuses a lock on an append-only handle.
+pub fn acquire_shared(file: &File) -> io::Result<()> {
+    file.lock_shared()
+}
+
 /// Opens (creating it) the lock file at `path` with the access rights a
 /// file lock needs on every platform: `LockFileEx` on Windows refuses a
 /// handle without `GENERIC_READ` or `GENERIC_WRITE`, and an append-only
@@ -113,6 +121,30 @@ pub fn canonical(path: &Path) -> io::Result<PathBuf> {
     {
         std::fs::canonicalize(path)
     }
+}
+
+/// Sets the modification time of `path`, file or directory.
+///
+/// Windows cannot open a directory without `FILE_FLAG_BACKUP_SEMANTICS`,
+/// and `SetFileTime` needs a handle carrying `FILE_WRITE_ATTRIBUTES`; Unix
+/// opens the path for reading and calls `futimens`. Fixtures that age a
+/// tree call this instead of spelling the OS.
+pub fn fijar_mtime(path: &Path, cuando: std::time::SystemTime) -> io::Result<()> {
+    #[cfg(unix)]
+    let archivo = File::open(path)?;
+    #[cfg(windows)]
+    let archivo = {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Opens a directory instead of failing (CreateFileW would refuse it).
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        // The right `SetFileTime` checks on the handle.
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+        std::fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)?
+    };
+    archivo.set_modified(cuando)
 }
 
 /// `path` for an external tool's argv: the Windows verbatim prefix
@@ -283,6 +315,84 @@ pub fn file_stamp(md: &std::fs::Metadata) -> (u64, i128) {
     (inode, mtime_ns)
 }
 
+/// Sets the modification time of `path`, file or directory.
+///
+/// Windows refuses `File::open` on a directory (`Access is denied`); the
+/// handle there is opened with `FILE_FLAG_BACKUP_SEMANTICS` and
+/// `FILE_WRITE_ATTRIBUTES`, the access `SetFileTime` needs. Unix opens a
+/// directory like any file. One primitive, so no caller names the OS.
+pub fn set_modified(path: &Path, time: std::time::SystemTime) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES,
+        };
+        let file = std::fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)?;
+        file.set_modified(time)
+    }
+    #[cfg(not(windows))]
+    {
+        File::open(path)?.set_modified(time)
+    }
+}
+
+/// How long a Windows rename or removal waits for a handle another
+/// process still holds on the tree.
+#[cfg(windows)]
+const ESPERA_COMPARTIDA: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Windows refusing a path someone still holds open: `ERROR_ACCESS_DENIED`
+/// (a directory with an open child) or `ERROR_SHARING_VIOLATION`. The
+/// handle closes soon (a reader of one file), so waiting wins the race.
+#[cfg(windows)]
+fn compartido(e: &io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(5 | 32))
+}
+
+/// Runs `op` again while Windows reports an open handle, up to
+/// [`ESPERA_COMPARTIDA`] with growing pauses. Everywhere else, and for
+/// every other error, it is one attempt: the retry exists for a mandatory
+/// lock that Unix does not have.
+fn reintentando<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    #[cfg(windows)]
+    {
+        let limite = std::time::Instant::now() + ESPERA_COMPARTIDA;
+        let mut pausa = std::time::Duration::from_millis(1);
+        loop {
+            match op() {
+                Err(e) if compartido(&e) && std::time::Instant::now() < limite => {
+                    std::thread::sleep(pausa);
+                    pausa = (pausa * 2).min(std::time::Duration::from_millis(100));
+                }
+                otro => return otro,
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        op()
+    }
+}
+
+/// [`std::fs::rename`] that waits out a handle still open on the tree:
+/// Windows refuses to move a directory while a reader holds a file inside
+/// it. The rename stays atomic when it lands; waiting only decides who
+/// wins the race, never the visibility.
+pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    reintentando(|| std::fs::rename(from, to))
+}
+
+/// [`std::fs::remove_dir_all`] that waits out open handles the same way:
+/// a file opened with delete sharing goes away, the directory holding it
+/// only once the last handle closes.
+pub fn remove_dir_all(path: &Path) -> io::Result<()> {
+    reintentando(|| std::fs::remove_dir_all(path))
+}
+
 /// Creates `dst` pointing at `src` (the ticket's `enlazar`): a symlink on
 /// Unix; on Windows a plain copy (file) or recursive copy (dir), since
 /// junctions need no extra dependency to stay honest about. Fails when `dst`
@@ -302,6 +412,26 @@ pub fn enlazar(src: &Path, dst: &Path) -> io::Result<()> {
     }
 }
 
+/// Replaces `ruta` with `contenido` in one step: creates the parent,
+/// writes a sibling temp file named after this process and write, renames
+/// it over `ruta`, and removes the temp file when the write or the rename
+/// fails. A reader sees the old file or the new one, never half of it; two
+/// writers (processes or threads) never share a temp file.
+pub fn write_atomic(ruta: &Path, contenido: impl AsRef<[u8]>) -> io::Result<()> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if let Some(padre) = ruta.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(padre)?;
+    }
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut nombre = ruta.file_name().unwrap_or_default().to_os_string();
+    nombre.push(format!(".{}.{seq}.tmp", std::process::id()));
+    let tmp = ruta.with_file_name(nombre);
+    let hecho = std::fs::write(&tmp, contenido).and_then(|()| std::fs::rename(&tmp, ruta));
+    if hecho.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    hecho
+}
 /// Cargo profile the installed skill builds with (`[profile.skill]`):
 /// `target/skill` is what a trim must keep.
 pub const SKILL_PROFILE: &str = "skill";
@@ -809,6 +939,23 @@ mod pruebas {
 
     use super::*;
 
+    #[test]
+    fn write_atomic_creates_the_parent_replaces_and_leaves_no_temp() {
+        let dir = tempfile::tempdir().unwrap();
+        let ruta = dir.path().join("a/b/state.json");
+        write_atomic(&ruta, "one").unwrap();
+        write_atomic(&ruta, b"two").unwrap();
+        assert_eq!(std::fs::read_to_string(&ruta).unwrap(), "two");
+        let hermanos: Vec<_> = std::fs::read_dir(ruta.parent().unwrap()).unwrap().collect();
+        assert_eq!(hermanos.len(), 1, "no temp file left behind");
+        let sobre_dir = dir.path().join("a");
+        assert!(
+            write_atomic(&sobre_dir, "x").is_err(),
+            "a directory is not replaced"
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
     fn mtime_of(path: &Path) -> std::time::SystemTime {
         std::fs::metadata(path).unwrap().modified().unwrap()
     }
@@ -1067,6 +1214,38 @@ mod lock_tests {
         let dir = tempfile::tempdir().unwrap();
         let candado = lock_dir(dir.path());
         assert!(candado.is_ok(), "directory lock: {candado:?}");
+    }
+
+    /// Shared locks coexist; the exclusive one waits for both. The open is
+    /// read+write: an append-only handle cannot be locked on Windows.
+    #[test]
+    fn shared_locks_coexist_and_exclude_the_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let ruta = dir.path().join("uso.lock");
+        let uno = open_lock(&ruta).unwrap();
+        let dos = open_lock(&ruta).unwrap();
+        acquire_shared(&uno).unwrap();
+        acquire_shared(&dos).unwrap();
+        let escritor = try_lock_path(&ruta);
+        assert_eq!(
+            escritor.unwrap_err().kind(),
+            io::ErrorKind::WouldBlock,
+            "a shared reader excludes the exclusive lock"
+        );
+        drop(uno);
+        drop(dos);
+        assert!(try_lock_path(&ruta).is_ok(), "both readers gone, writer in");
+    }
+
+    /// A directory's mtime is reachable on every platform (Windows needs
+    /// a backup-semantics handle, not `File::open`).
+    #[test]
+    fn set_modified_reaches_a_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let cuando = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+        set_modified(dir.path(), cuando).unwrap();
+        let leido = std::fs::metadata(dir.path()).unwrap().modified().unwrap();
+        assert_eq!(leido, cuando);
     }
 
     /// A local remote is a `file:///` URL with slashes: a bare path is

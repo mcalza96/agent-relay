@@ -71,9 +71,6 @@ impl Mundo for Falso {
     fn tope_gate_s(&self, _p: &str) -> f64 {
         900.0
     }
-    fn linea(&self, _nombre: &str) -> Option<Value> {
-        None
-    }
     fn existe(&self, _d: &str) -> bool {
         true
     }

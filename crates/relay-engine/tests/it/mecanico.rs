@@ -13,7 +13,6 @@ use relay_git::arbol::GitCli;
 use relay_request::register_pr::{previa_sin_pr, Lanzamiento, Recibo};
 use serde_json::json;
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::process::Command;
 
 const TICKET: &str = "PM-MECHANICAL-BY-CODE";
@@ -247,20 +246,7 @@ fn rojo_mecanico_sale_del_log_de_la_fila() {
     );
 }
 
-fn git(repo: &Path, args: &[&str]) -> String {
-    let salida = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        salida.status.success(),
-        "{}",
-        String::from_utf8_lossy(&salida.stderr)
-    );
-    String::from_utf8_lossy(&salida.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 // Goal 3: `retocar` runs `[retoque] comandos`, commits with the trailer and
 // delivers the new head again; without the section it refuses naming it.

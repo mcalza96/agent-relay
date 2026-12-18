@@ -17,8 +17,6 @@ pub trait Comprobaciones {
     fn main_fresco(&self, project: &Path) -> Result<String, String>;
     /// `_exigir_lanzable`: one launchable row, predecessors closed.
     fn lanzable(&self, gestion: &Path, entry: &Value) -> Result<(), String>;
-    /// `(branch, pm, project)` of a line, syncing it with main first.
-    fn linea_al_dia(&self, entry: &Value, project: &Path, main: &str) -> Result<String, String>;
     /// Base checks (consumer or self-hosted) and the `[estado]` seed.
     fn validar_base(&self, project: &Path, base: &str, main: &str) -> Result<(), String>;
     fn sembrar(&self, project: &Path, dir: &Path);
@@ -89,9 +87,6 @@ pub fn preparar(
         base
     } else if !rama_pr.is_empty() {
         g(&["rev-parse", &format!("refs/heads/{rama}^{{commit}}")])?
-    } else if !texto(entry, "linea").is_empty() {
-        let rama_linea = c.linea_al_dia(entry, project, &main)?;
-        g(&["rev-parse", &format!("refs/heads/{rama_linea}^{{commit}}")])?
     } else {
         main.clone()
     };

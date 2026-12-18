@@ -403,16 +403,16 @@ fn sessions_blind_malformed_and_live_counts() {
     assert_eq!(roles::sesiones(&json!({"ciego": true})), vacio);
     assert_eq!(roles::sesiones(&json!({"po": {"buzon": "PO-x"}})), vacio);
     let viva = json!({"ciego": false,
-        "po": {"buzon": "PO-x", "estado": "trabajando", "linea": "l", "min": 1},
-        "pms": [{"buzon": "PM-a", "estado": "trabajando", "linea": "l", "min": 1},
-                {"buzon": "PM-b", "estado": "ocioso", "linea": "l", "min": 2}],
+        "po": {"buzon": "PO-x", "estado": "trabajando", "min": 1},
+        "pms": [{"buzon": "PM-a", "estado": "trabajando", "min": 1},
+                {"buzon": "PM-b", "estado": "ocioso", "min": 2}],
         "lanzables": true});
     let s = roles::sesiones(&viva);
     assert_eq!(s["activos"], 1);
     assert_eq!(s["registrados"], 2);
     assert_eq!(s["alerta"], false);
     let muerta = json!({"ciego": false,
-        "po": {"buzon": "PO-x", "estado": "sin sesión", "linea": "", "min": null},
+        "po": {"buzon": "PO-x", "estado": "sin sesión", "min": null},
         "pms": [], "lanzables": false});
     assert_eq!(roles::sesiones(&muerta)["alerta"], json!(true));
 }

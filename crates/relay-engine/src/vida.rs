@@ -17,7 +17,6 @@ pub enum Estado {
     Lanzado,
     EnGate,
     Entregado,
-    Integrado,
     Registrado,
     Firmado,
     Mergeado,
@@ -38,7 +37,6 @@ impl Estado {
             Self::Lanzado => "lanzado",
             Self::EnGate => "en_gate",
             Self::Entregado => "entregado",
-            Self::Integrado => "integrado",
             Self::Registrado => "registrado",
             Self::Firmado => "firmado",
             Self::Mergeado => "mergeado",
@@ -173,9 +171,6 @@ fn de_recibo(d: &Value, st: &str, o: &Observado) -> Estado {
     let pr = d.get("pr").filter(|v| !v.is_null());
     if pr.is_some_and(|p| (o.firmado)(p)) {
         return Estado::Firmado;
-    }
-    if si("linea_integrada") {
-        return Estado::Integrado;
     }
     if pr.is_some() {
         Estado::Registrado

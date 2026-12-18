@@ -51,7 +51,6 @@ fn a_stale_memo_is_computed_and_an_idle_gestion_has_no_demand() {
         ahora_min: Some(600),
         ahora_epoch: Some(ahora),
         memo_dir: &memo,
-        registros_linea: None,
         estados: None,
     };
     let p = relay_engine::proyeccion::leer(&entrada, &relay_engine::proyeccion::CliDiffs);

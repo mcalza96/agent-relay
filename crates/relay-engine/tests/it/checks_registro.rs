@@ -5,7 +5,6 @@
 use relay_engine::checks_registro::{exigir, Contexto};
 use relay_git::arbol::GitCli;
 use std::path::Path;
-use std::process::Command;
 
 /// Serializes the process-wide `HOME` swap below: tests of one binary run
 /// in parallel threads sharing one environment.
@@ -52,16 +51,7 @@ impl Drop for IsolatedHome {
     }
 }
 
-fn git(repo: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 fn proyecto(checks: &str) -> (tempfile::TempDir, String) {
     let d = tempfile::tempdir().unwrap();

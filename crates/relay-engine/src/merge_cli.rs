@@ -5,7 +5,6 @@
 //! error here.
 
 use crate::lanzamiento::entrada;
-use crate::merge_auto::linea_comun;
 use crate::merge_encolar::{encolar_merge, Encargo, Salida};
 use crate::merge_previo::Previo;
 use relay_core::json::texto_lleno;
@@ -31,11 +30,10 @@ pub struct Mergear<'a> {
     pub relay: &'a Path,
 }
 
-/// The request and line to merge: an explicit request, the PR's single
-/// line, or the PR's single request.
-fn resolver(m: &Mergear) -> Result<(String, Option<String>), String> {
+/// The request to merge: an explicit request, or the PR's single request.
+fn resolver(m: &Mergear) -> Result<String, String> {
     if let Some(id) = m.pedido {
-        return Ok((id.to_string(), None));
+        return Ok(id.to_string());
     }
     let pr = m.pr.ok_or("indica --pedido o --pr")?;
     let hallados = recibos::pedidos_de_pr(m.root, pr);
@@ -44,11 +42,8 @@ fn resolver(m: &Mergear) -> Result<(String, Option<String>), String> {
             "PR #{pr} sin pedido: no hay retoque propio; crea el pedido con un PM"
         ));
     }
-    if let Some(l) = linea_comun(m.root, &hallados) {
-        return Ok((hallados[0].clone(), Some(l)));
-    }
     match hallados.as_slice() {
-        [uno] => Ok((uno.clone(), None)),
+        [uno] => Ok(uno.clone()),
         _ => Err(format!(
             "PR #{pr}: {} entregas pendientes lo registran; usa --pedido",
             hallados.len()
@@ -57,8 +52,8 @@ fn resolver(m: &Mergear) -> Result<(String, Option<String>), String> {
 }
 
 pub fn mergear(m: &Mergear) -> Result<Value, String> {
-    let (id, linea) = resolver(m)?;
-    if linea.is_none() && m.sin_rojo.is_some_and(|s| !s.trim().is_empty()) {
+    let id = resolver(m)?;
+    if m.sin_rojo.is_some_and(|s| !s.trim().is_empty()) {
         return Err(MSJ_SIN_ROJO_CON_PEDIDO.to_string());
     }
     let entry = entrada(m.root, &id, m.git)?;
@@ -84,17 +79,12 @@ pub fn mergear(m: &Mergear) -> Result<Value, String> {
             head: Some(&head),
             candados_ok: m.candados_ok,
             merge_auto: false,
-            linea: linea.as_deref(),
             git: m.git,
             forja: m.forja,
         },
         ticket: texto_lleno(&entry, "ticket"),
         pm: texto_lleno(&entry, "pm"),
-        request_id: if linea.is_some() {
-            None
-        } else {
-            Some(id.as_str())
-        },
+        request_id: Some(id.as_str()),
         sin_rojo: None,
         relay: m.relay,
     };

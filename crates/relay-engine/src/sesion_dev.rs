@@ -1,13 +1,11 @@
-//! A dev session's end and the PM's revert notice, shared by every
-//! worktree transition (integrar, cerrar, descartar, reubicar, sin-merge):
-//! which harness reads the session, whether it ended, and the `[bloqueo]`
-//! sent when a revert in a line conflicts.
+//! A dev session's end, shared by every worktree transition (cerrar,
+//! descartar, reubicar, sin-merge): which harness reads the session and
+//! whether it ended.
 
-use crate::avisos_real::{config_de, EntornoReal};
+use crate::avisos_real::config_de;
 use crate::proyeccion::recibos::devs_procesados;
-use relay_avisos::envio::{enviar, Envio};
 use relay_config::roles;
-use relay_core::entorno::{exe_real, Sistema};
+use relay_core::entorno::Sistema;
 use relay_core::json::texto;
 use relay_git::arbol::{Git, GitCli};
 use relay_harness::sesion::{exigir_terminada, Estado, NoObservada, ObservarSesion, Opencode};
@@ -119,31 +117,6 @@ pub fn harness_propio(repo: &Path) -> String {
     de(repo)
         .or_else(|| relay_core::raiz::raiz_repo().and_then(|r| de(&r)))
         .unwrap_or_default()
-}
-
-/// Tells the PM which files stopped the revert in its line (`_bloqueo_revert`).
-/// `operacion` names it: `reintegra de <id>` or `revert de Integra <id>`.
-pub fn bloqueo_revert(root: &Path, entry: &Value, ln: &Value, archivos: &str, operacion: &str) {
-    let texto_aviso = format!(
-        "[bloqueo] {operacion} en {rama} en conflicto ({archivos}): revert \
-         abortado, línea intacta. Resuélvelo a mano en {dir} y repite.",
-        rama = texto(ln, "branch"),
-        dir = texto(ln, "directory"),
-    );
-    let envio = Envio {
-        clase: "tecnico",
-        remitente: "dev_worktree",
-        texto: &texto_aviso,
-        pm: Some(texto(entry, "pm")).filter(|p| !p.is_empty()),
-        ..Envio::default()
-    };
-    let entorno = EntornoReal {
-        root: root.to_path_buf(),
-        relay: exe_real(),
-    };
-    if let Err(e) = enviar(root, &envio, &entorno) {
-        eprintln!("integrar: [bloqueo] no enviado ({e})");
-    }
 }
 
 #[cfg(test)]

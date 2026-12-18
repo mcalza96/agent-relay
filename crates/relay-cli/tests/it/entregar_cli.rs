@@ -578,11 +578,11 @@ fn native_entregar_completes_on_green_evidence() -> Result<(), String> {
             "status": recibo["status"], "commit": "<sha>",
             "project": recibo["project"] == json!(m.app.to_string_lossy()),
             "branch": recibo["branch"], "base": recibo["base"].is_string(),
-            "session": recibo["session"], "linea": recibo.get("linea"),
+            "session": recibo["session"],
         }))
         .map_err(|e| e.to_string())?,
     );
-    insta::assert_snapshot!(normalizado, @r#"{"base":true,"branch":"dev/RT-1--PM-x--001","commit":"<sha>","linea":null,"project":true,"session":"ses-1","status":"delivered"}"#);
+    insta::assert_snapshot!(normalizado, @r#"{"base":true,"branch":"dev/RT-1--PM-x--001","commit":"<sha>","project":true,"session":"ses-1","status":"delivered"}"#);
     let buzon = std::fs::read_to_string(m.root.join("PM-x.md")).unwrap_or_default();
     assert!(
         buzon.contains(&format!("[listo] {ID} {}", m.tip)),

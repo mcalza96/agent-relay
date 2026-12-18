@@ -31,18 +31,13 @@ const AYUDA: &str = "\
 usage: relay dev_worktree <action> <root> [...]
 live actions, one per line:
   aprobar <root> --pr N --sha SHA: approve the PR head of a delivery
-  cerrar <root> (--pedido ID | --linea X) --integrado SHA: close a delivery or a line
+  cerrar <root> --pedido ID --integrado SHA: close a delivery
   cerrar_tras_merge <root> --pedido ID --pr N --sha SHA: close after the merge lands
   descartar <root> --pedido ID --causa CAUSA: discard a delivery
   entregar <root> --pedido ID --commit SHA: deliver a commit for a request
-  integrar <root> --pedido ID: integrate a delivery
-  linea abrir <root> --linea L --pm P --repo R: open a line worktree
-  linea descartar <root> --linea L --motivo M: discard a line
-  linea podar-remotas <root>: prune remote line branches
-  linea sincronizar <root> --linea L: sync a line
   mergear <root> (--pedido ID | --pr N): merge an approved PR
-  registrar-pr <root> (--pedido ID | --linea L | --pedido-propio) --pr N --sha SHA: register a PR
-  registrar-preview <root> (--pedido ID | --linea L): register a preview
+  registrar-pr <root> (--pedido ID | --pedido-propio) --pr N --sha SHA: register a PR
+  registrar-preview <root> --pedido ID: register a preview
   retener <root> --pedido ID --motivo M: hold a delivery
   retirar_ticket <root> --ticket T --causa CAUSA: withdraw a ticket
   retirar_restos <root> --directorio DIR: withdraw leftover paths
@@ -105,24 +100,12 @@ fn native_usage_errors_come_from_the_binary() {
             "soltar requiere --pedido",
         ),
         (
-            vec!["dev_worktree", "integrar"],
-            "uso: relay dev_worktree integrar",
-        ),
-        (
             vec!["dev_worktree", "revisar"],
             "uso: relay dev_worktree revisar",
         ),
         (
             vec!["dev_worktree", "aprobar"],
             "uso: relay dev_worktree aprobar",
-        ),
-        (
-            vec!["dev_worktree", "linea", "abrir", &root],
-            "linea abrir requiere --pm y --repo",
-        ),
-        (
-            vec!["dev_worktree", "linea", "sincronizar", &root],
-            "linea sincronizar requiere --linea",
         ),
     ] {
         let (code, _, err) = relay(&args);
@@ -138,7 +121,7 @@ fn malformed_cerrar_answers_the_native_usage() {
     let root = dir.path().to_string_lossy().to_string();
     let (code, _, err) = relay(&["dev_worktree", "cerrar", &root]);
     assert_eq!(code, 2, "{err}");
-    assert!(err.contains("--pedido") && err.contains("--linea"), "{err}");
+    assert!(err.contains("--pedido"), "{err}");
 }
 
 #[test]

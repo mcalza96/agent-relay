@@ -587,13 +587,7 @@ impl Pulse {
                 _ => None,
             }
         };
-        let muestra = crate::panel_muestra::muestra(
-            &self.gestion,
-            clock.now,
-            &self.state.open,
-            &mins,
-            &observar,
-        );
+        let muestra = crate::panel_muestra::muestra(&self.gestion, clock.now, &mins, &observar);
 
         // PANEL-LIVIANO: no token store and no metricas tail; the photo
         // reads them as absent (the views that drew them are gone).

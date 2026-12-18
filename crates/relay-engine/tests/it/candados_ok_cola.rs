@@ -15,20 +15,10 @@ use relay_git::arbol::{Git, GitCli};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const MOTIVO: &str = "M-17844: asserts movidos a test_y";
 
-fn git(repo: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 struct Nadie;
 
@@ -184,7 +174,6 @@ fn encolar_sin_flag(c: &Caso, f: &FalsoGitHub) -> Salida {
             head: Some(&c.head),
             candados_ok: None,
             merge_auto: false,
-            linea: None,
             git: &GitCli,
             forja: f,
         },

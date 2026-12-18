@@ -359,13 +359,7 @@ pub fn escribir_memo_demanda(
         "ts": ahora,
         "turno": turno,
     });
-    if std::fs::create_dir_all(memo_dir).is_err() {
-        return;
-    }
-    let tmp = ruta.with_extension(format!("json.{}.tmp", std::process::id()));
-    if std::fs::write(&tmp, dato.to_string()).is_ok() && std::fs::rename(&tmp, &ruta).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
+    let _ = relay_core::fs::write_atomic(&ruta, dato.to_string());
 }
 
 /// Short gestion name for the fair-share motive (`-gestion` suffix trimmed).

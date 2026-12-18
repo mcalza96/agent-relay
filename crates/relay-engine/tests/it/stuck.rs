@@ -84,9 +84,6 @@ impl Mundo for Fake {
     fn tope_gate_s(&self, _project: &str) -> f64 {
         900.0
     }
-    fn linea(&self, _name: &str) -> Option<Value> {
-        None
-    }
     fn existe(&self, _dir: &str) -> bool {
         true
     }

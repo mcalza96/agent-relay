@@ -4,6 +4,9 @@
 //! función pura de archivos commiteados (config y roles versionados) y el
 //! hash es reproducible en cualquier clon.
 
+/// This file, as the workspace names it: part of the generator.
+pub(crate) const FUENTE: &str = file!();
+
 use serde_json::Value;
 use std::collections::BTreeMap;
 

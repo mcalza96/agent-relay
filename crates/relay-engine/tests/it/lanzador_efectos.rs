@@ -131,7 +131,7 @@ fn a_launch_blocks_before_the_cli_requeues_on_quota_and_is_uncertain_without_a_s
 }
 
 #[test]
-fn a_retry_outside_a_line_reuses_the_open_pr_branch_found_through_the_launch_log() {
+fn a_retry_reuses_the_open_pr_branch_found_through_the_launch_log() {
     use relay_engine::lanzador::rama_pr::reusar;
     let d = tempfile::tempdir().unwrap();
     let q = d.path().join(".lanzar");
@@ -160,11 +160,6 @@ fn a_retry_outside_a_line_reuses_the_open_pr_branch_found_through_the_launch_log
         reusar(d.path(), &serde_json::json!({"id": "P2", "ticket": "T"})).is_none(),
         "no retry"
     );
-    assert!(reusar(
-        d.path(),
-        &serde_json::json!({"id": "P2", "ticket": "T", "retry": true, "linea": "l"})
-    )
-    .is_none());
 }
 
 #[test]

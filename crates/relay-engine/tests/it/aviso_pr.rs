@@ -8,7 +8,6 @@ use relay_git::arbol::GitCli;
 use relay_rules::presign::Salida;
 use serde_json::{json, Value};
 use std::path::Path;
-use std::process::Command;
 
 struct Mundo;
 
@@ -42,16 +41,7 @@ fn salida(detalles: usize, avisos: usize, devoluciones: usize) -> Salida {
     }
 }
 
-fn git(repo: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
+use relay_core::testkit::git::run as git;
 
 fn commit(repo: &Path, archivo: &str, texto: &str) -> String {
     let ruta = repo.join(archivo);
@@ -238,34 +228,6 @@ fn sin_ui_el_encargo_pide_solo_la_firma_tecnica_en_una_linea() {
     ] {
         assert!(fila.contains(trozo), "{trozo}: {fila}");
     }
-}
-
-/// Port of `test_congela::test_aviso_de_linea_lista_cada_pedido`: a line PR
-/// notice names every live request of the line (the single-request form is
-/// `avisa_una_vez_por_head`).
-#[test]
-fn el_aviso_de_una_linea_nombra_cada_pedido_vivo() {
-    let d = repo();
-    let p = d.path();
-    let base = commit(p, "a.txt", "uno\n");
-    let head = commit(p, "b.txt", "dos\n");
-    let inbox = tempfile::tempdir().unwrap();
-    let root = inbox.path();
-    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    for id in ["L-1--PM-x--1", "L-2--PM-x--1"] {
-        let rec = json!({"id": id, "linea": "L", "status": "delivered",
-                         "project": p.to_str().unwrap()});
-        std::fs::write(root.join(format!(".lanzar/{id}.delivery")), rec.to_string()).unwrap();
-    }
-    let entry = json!({"id": "L-1--PM-x--1", "linea": "L", "project": p.to_str().unwrap(),
-                       "base": base, "pm": "PM-x"});
-    let data = json!({"pr": 5, "pr_head": head, "pr_repo": "o/r"});
-    assert!(llamar(root, &entry, &data).is_some());
-    let texto = buzones(root);
-    assert!(
-        texto.contains("(pedidos L-1--PM-x--1, L-2--PM-x--1)"),
-        "{texto}"
-    );
 }
 
 fn aviso(root: &Path, p: &Path, base: &str, id: &str, pr: u64, head: &str) -> Option<String> {

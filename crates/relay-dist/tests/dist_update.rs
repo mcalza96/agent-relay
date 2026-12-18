@@ -6,9 +6,11 @@
 
 #![allow(clippy::expect_used)]
 
-use relay_dist::forge::FakeForge;
 use relay_dist::update;
 use std::path::{Path, PathBuf};
+
+#[cfg(unix)]
+use relay_dist::forge::FakeForge;
 
 fn sha_de(contenido: &[u8]) -> String {
     relay_dist::stored_zip::sha256_hex(contenido)
@@ -114,6 +116,8 @@ fn rollback_sin_anterior_rechaza() {
     assert_eq!(std::fs::read(&destino).expect("lee"), b"solo");
 }
 
+// No Windows asset is published (activo_para returns None there).
+#[cfg(unix)]
 #[test]
 fn feliz_por_gh_instala_y_guarda_anterior() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -138,6 +142,8 @@ fn feliz_por_gh_instala_y_guarda_anterior() {
     assert_eq!(forge.descargados.borrow().len(), 1);
 }
 
+// No Windows asset is published (activo_para returns None there).
+#[cfg(unix)]
 #[test]
 fn sha_distinto_no_instala() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -162,6 +168,8 @@ fn sha_distinto_no_instala() {
     assert!(!update::anterior_de(&destino).exists());
 }
 
+// No Windows asset is published (activo_para returns None there).
+#[cfg(unix)]
 #[test]
 fn sin_gh_ni_token_error_claro() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -181,6 +189,8 @@ fn sin_gh_ni_token_error_claro() {
     assert_eq!(std::fs::read(&destino).expect("lee"), b"relay-viejo");
 }
 
+// No Windows asset is published (activo_para returns None there).
+#[cfg(unix)]
 #[test]
 fn respaldo_con_token_sin_gh() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -229,6 +239,8 @@ fn respaldo_con_token_sin_gh() {
     );
 }
 
+// No Windows asset is published (activo_para returns None there).
+#[cfg(unix)]
 #[test]
 fn ultimo_sin_assets_falla_claro() {
     let err = relay_dist::forge::ultimo_de(b"{}", "prueba/releases").expect_err("sin assets");
@@ -257,6 +269,8 @@ fn acceso_denegado_huele_a_login() {
     assert!(!update::es_falta_acceso("todo bien"));
 }
 
+// No Windows asset is published (activo_para returns None there).
+#[cfg(unix)]
 #[test]
 fn sin_acceso_error_claro_sin_cambios() {
     let tmp = tempfile::tempdir().expect("tempdir");

@@ -1,18 +1,19 @@
-//! `relay rendimiento <gestion> [--dias N] [--json]`: foto de solo lectura
-//! del consumo y los tiempos del flujo (RENDIMIENTO-CMD).
+//! `relay rendimiento <gestion> [--dias N] [--desde FECHA] [--json]`: foto de
+//! solo lectura del consumo y los tiempos del flujo (RENDIMIENTO-CMD).
 //!
-//! Cinco secciones, cada una con la fuente que el flujo ya registra:
+//! Seis secciones, cada una con la fuente que el flujo ya registra:
 //!
 //! 1. pasos por pedido (`inbox/.relay/eventos.db`, primer evento de cada tipo);
-//! 2. cola del gate (`.sesiones/gate-cola.jsonl`, última fila por id);
-//! 3. subcomandos (`~/.agent-relay/tiempos.jsonl`, dos primeros tokens de `cmd`);
-//! 4. procesos (foto `ps`: RSS y %CPU agrupados por tipo);
-//! 5. disco (rutas administradas + espacio libre).
+//! 2. tramos por PR (`eventos.db`, puntos del recorrido de cada PR y su mediana);
+//! 3. cola del gate (`.sesiones/gate-cola.jsonl`, última fila por id);
+//! 4. subcomandos (`~/.agent-relay/tiempos.jsonl`, dos primeros tokens de `cmd`);
+//! 5. procesos (foto `ps`: RSS y %CPU agrupados por tipo);
+//! 6. disco (rutas administradas + espacio libre).
 //!
 //! No escribe nada: `eventos.db` se abre `mode=ro` con `query_only`, y el
 //! resto son lecturas de archivos, de la tabla de procesos y del volumen.
-//! La ventana es `--dias N` (pasos 3 por defecto; gate y subcomandos 1) y el
-//! reloj es el del sistema, solo al leer.
+//! La ventana es `--dias N` (pasos 3 por defecto; gate y subcomandos 1), los
+//! tramos aceptan `--desde FECHA`, y el reloj es el del sistema, solo al leer.
 
 #![forbid(unsafe_code)]
 
@@ -28,9 +29,11 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-const USO: &str = "uso: relay rendimiento <gestion> [--dias N] [--json]\n\
-     \x20 --dias N  ventana en días (pasos 3 por defecto; gate y subcomandos 1)\n\
-     \x20 --json    el mismo informe como objeto, para la fila de seguimiento";
+const USO: &str = "uso: relay rendimiento <gestion> [--dias N] [--desde FECHA] [--json]\n\
+     \x20 --dias N    ventana en días (pasos 3 por defecto; gate y subcomandos 1)\n\
+     \x20 --desde F   inicio de la ventana de los tramos de PR (ISO o YYYY-MM-DD;\n\
+     \x20             por defecto, la de pasos)\n\
+     \x20 --json      el mismo informe como objeto, para la fila de seguimiento";
 
 /// Tipos de evento que marcan los pasos, en el orden del flujo.
 const TIPOS: [&str; 7] = [
@@ -129,6 +132,12 @@ struct Informe {
     dias_gate: i64,
     dias_sub: i64,
     pasos: Vec<FilaPaso>,
+    /// Tramos por PR (`None` sin `eventos.db` legible).
+    tramos: Option<Vec<FilaTramo>>,
+    /// Mediana y p90 por tramo sobre las PRs de la ventana.
+    tramos_resumen: Vec<FilaResumenTramo>,
+    /// Inicio de la ventana de los tramos (epoch).
+    desde_tramos: i64,
     gate: Vec<FilaGate>,
     subcomandos: Vec<FilaCmd>,
     subcomandos_largos: Vec<FilaCmd>,
@@ -253,6 +262,232 @@ fn pasos(inbox: &Path, desde: i64, hasta: i64) -> Vec<FilaPaso> {
         hasta,
     ));
     filas
+}
+
+// ── 1b. Tramos de PR ────────────────────────────────────────────────────
+
+/// Puntos del recorrido de una PR, en el orden en que el núcleo los registra:
+/// entrega del dev, revisión del PM (`ARevision`, el paso tipado que escribe
+/// `registrar-pr`), registro de la PR (`PrAbierta`), firma del PO, encolado del
+/// drenador, inicio y fin de la corrida de merge del gate, y merge del motor.
+/// Cada tramo une dos consecutivos y queda vacío si falta cualquiera de los dos.
+/// `revisar ok` no deja evento propio: no se estima.
+const PUNTOS: [&str; 8] = [
+    "entrega",
+    "revisión",
+    "registro",
+    "firma",
+    "encolado",
+    "inicio gate",
+    "fin gate",
+    "merge",
+];
+
+/// Índices de `PUNTOS` que no vienen de un evento tipado.
+const ENCOLADO: usize = 4;
+const GATE_INICIO: usize = 5;
+const GATE_FIN: usize = 6;
+
+/// Tipos de evento del núcleo que marcan un punto del recorrido, con su índice
+/// en `PUNTOS`. `gate.finished` no está aquí porque aporta dos puntos (inicio y
+/// fin de la corrida) y se lee aparte.
+const EVENTOS: [(&str, usize); 6] = [
+    ("Entregado", 0),
+    ("ARevision", 1),
+    ("PrAbierta", 2),
+    ("Firmada", 3),
+    ("EncoladaMerge", ENCOLADO),
+    ("Mergeada", PUNTOS.len() - 1),
+];
+
+/// Tipo del hecho del gate en el registro.
+const GATE: &str = "gate.finished";
+
+/// PRs que lista el informe de texto; el JSON las trae todas.
+const TRAMOS_TEXTO_MAX: usize = 20;
+
+/// Punto que marca un evento tipado.
+fn punto_de(tipo: &str) -> Option<usize> {
+    EVENTOS.iter().find(|(t, _)| *t == tipo).map(|(_, i)| *i)
+}
+
+/// Número de PR de una fila: la columna plana (`pr`, la que llevan las filas
+/// del gate) o el campo bajo el nombre del evento (`{"PrAbierta": {"pr": N}}`,
+/// la forma en que `relay-log` serializa los eventos tipados).
+fn pr_de_datos(tipo: &str, datos: &Value) -> Option<i64> {
+    let numero = |v: &Value| {
+        v.as_i64()
+            .or_else(|| v.as_u64().and_then(|u| i64::try_from(u).ok()))
+    };
+    datos
+        .get("pr")
+        .and_then(numero)
+        .or_else(|| datos.get(tipo).and_then(|d| d.get("pr")).and_then(numero))
+}
+
+/// Corrida del gate como (inicio, fin), o `None` si es la del gate de entrega
+/// (corre antes de la PR y no es parte del recorrido del merge). `inicio` es el
+/// ts de la fila (su arranque) y `fin` su `fin` o `inicio + duracion_s`;
+/// cualquiera ausente queda ausente, nunca se completa.
+fn gate_de(datos: &Value, ts: i64) -> Option<(i64, Option<i64>)> {
+    if datos.get("etapa").and_then(Value::as_str) == Some("entrega") {
+        return None;
+    }
+    let inicio = datos
+        .get("inicio")
+        .and_then(Ts::de_valor)
+        .map_or(ts, |t| t.utc);
+    let fin = datos
+        .get("fin")
+        .and_then(Ts::de_valor)
+        .map(|t| t.utc)
+        .or_else(|| {
+            datos
+                .get("duracion_s")
+                .and_then(Value::as_i64)
+                .map(|s| inicio + s)
+        });
+    Some((inicio, fin))
+}
+
+/// Una PR con el primer instante de cada punto (epoch; `None` = sin evento).
+#[derive(Debug, Clone, Default)]
+struct FilaTramo {
+    pr: i64,
+    puntos: [Option<i64>; PUNTOS.len()],
+}
+
+impl FilaTramo {
+    /// Segundos del tramo `i`: `None` si falta un extremo o el fin precede al
+    /// inicio. Nunca se estima.
+    fn tramo(&self, i: usize) -> Option<i64> {
+        let (ini, fin) = (self.puntos[i]?, self.puntos[i + 1]?);
+        (fin >= ini).then_some(fin - ini)
+    }
+}
+
+/// El resumen de un tramo sobre las PRs de la ventana.
+#[derive(Debug, Clone)]
+struct FilaResumenTramo {
+    id: String,
+    nombre: String,
+    n: usize,
+    mediana_s: Option<f64>,
+    p90_s: Option<f64>,
+}
+
+/// Primer instante de cada punto por PR, desde `eventos.db` (la única verdad),
+/// sin archivo ni contador aparte. Una PR entra si algún punto suyo cae en
+/// `[desde, hasta]`; el gate de merge elegido es la primera corrida tras el
+/// encolado (sin encolado, la primera), y una corrida posterior queda dentro
+/// del tramo fin→merge. `None` si la base no se puede leer.
+fn leer_tramos(inbox: &Path, desde: i64, hasta: i64) -> Option<Vec<FilaTramo>> {
+    let base = relay_log::abrir_lectura(&relay_log::ruta_db(inbox)).ok()?;
+    let tipos: Vec<&str> = EVENTOS.iter().map(|(t, _)| *t).chain([GATE]).collect();
+    let marcas = vec!["?"; tipos.len()].join(",");
+    let sql =
+        format!("SELECT pedido, tipo, datos, ts FROM eventos WHERE tipo IN ({marcas}) ORDER BY id");
+    let mut consulta = base.prepare(&sql).ok()?;
+    let filas = consulta
+        .query_map(rusqlite::params_from_iter(tipos.iter()), |fila| {
+            Ok((
+                fila.get::<_, String>(0)?,
+                fila.get::<_, String>(1)?,
+                fila.get::<_, String>(2)?,
+                fila.get::<_, String>(3)?,
+            ))
+        })
+        .ok()?;
+    let filas: Vec<(String, String, String, String)> = filas.flatten().collect();
+    // PR de cada pedido: el último `PrAbierta` manda (una PR por pedido).
+    let mut pr_de: BTreeMap<String, i64> = BTreeMap::new();
+    for (pedido, tipo, datos, _) in &filas {
+        if tipo == "PrAbierta" {
+            if let Some(pr) = serde_json::from_str::<Value>(datos)
+                .ok()
+                .as_ref()
+                .and_then(|d| pr_de_datos(tipo, d))
+            {
+                pr_de.insert(pedido.clone(), pr);
+            }
+        }
+    }
+
+    /// Acumulado de una PR antes de resolver el gate.
+    #[derive(Default)]
+    struct Crudo {
+        marcas: [Option<i64>; PUNTOS.len()],
+        gates: Vec<(i64, Option<i64>)>,
+    }
+    let mut por_pr: BTreeMap<i64, Crudo> = BTreeMap::new();
+    for (pedido, tipo, datos, ts) in &filas {
+        let Some(t) = Ts::parse(ts).map(|t| t.utc) else {
+            continue;
+        };
+        let datos: Value = serde_json::from_str(datos).unwrap_or(Value::Null);
+        if tipo == GATE {
+            let Some(pr) = pr_de_datos(tipo, &datos) else {
+                continue;
+            };
+            if let Some((inicio, fin)) = gate_de(&datos, t) {
+                por_pr.entry(pr).or_default().gates.push((inicio, fin));
+            }
+            continue;
+        }
+        let Some(pr) = pr_de.get(pedido).copied() else {
+            continue;
+        };
+        let Some(i) = punto_de(tipo) else {
+            continue;
+        };
+        let c = por_pr.entry(pr).or_default();
+        c.marcas[i] = Some(c.marcas[i].map_or(t, |actual| actual.min(t)));
+    }
+    let out: Vec<FilaTramo> = por_pr
+        .into_iter()
+        .map(|(pr, c)| {
+            let mut puntos = c.marcas;
+            let encolado = puntos[ENCOLADO];
+            let gate = c
+                .gates
+                .iter()
+                .filter(|(inicio, _)| encolado.is_none_or(|e| *inicio >= e))
+                .min_by_key(|(inicio, _)| *inicio);
+            if let Some((inicio, fin)) = gate {
+                puntos[GATE_INICIO] = Some(*inicio);
+                puntos[GATE_FIN] = *fin;
+            }
+            FilaTramo { pr, puntos }
+        })
+        .filter(|f| {
+            f.puntos
+                .iter()
+                .flatten()
+                .any(|t| desde <= *t && *t <= hasta)
+        })
+        .collect();
+    Some(out)
+}
+
+/// Resumen por tramo: mediana y p90 de las muestras cuyo punto de inicio cae
+/// en la ventana, con su n. Un tramo sin muestras queda `None`.
+fn resumen_tramos(filas: &[FilaTramo], desde: i64, hasta: i64) -> Vec<FilaResumenTramo> {
+    (0..PUNTOS.len() - 1)
+        .map(|i| {
+            let vals: Vec<i64> = filas
+                .iter()
+                .filter(|f| f.puntos[i].is_some_and(|t| desde <= t && t <= hasta))
+                .filter_map(|f| f.tramo(i))
+                .collect();
+            FilaResumenTramo {
+                id: format!("T{}", i + 1),
+                nombre: format!("{} → {}", PUNTOS[i], PUNTOS[i + 1]),
+                n: vals.len(),
+                mediana_s: mediana_i(&vals),
+                p90_s: p90(&vals),
+            }
+        })
+        .collect()
 }
 
 // ── 2. Gate ─────────────────────────────────────────────────────────────
@@ -665,11 +900,12 @@ fn iso(epoch: i64) -> String {
     Ts { utc: epoch, off: 0 }.iso()
 }
 
-fn informe(gestion: &Path, dias: Option<i64>) -> Informe {
+fn informe(gestion: &Path, dias: Option<i64>, desde: Option<i64>) -> Informe {
     let ahora = epoch_now() as i64;
     let dias_pasos = dias.unwrap_or(3);
     let dias_gate = dias.unwrap_or(1);
     let dias_sub = dias.unwrap_or(1);
+    let desde_tramos = desde.unwrap_or(ahora - dias_pasos * 86_400);
     let repo = repo_actual();
     let adapters = firmante::adapters(&firmante::dir_adapters(
         repo.as_deref().unwrap_or_else(|| Path::new(".")),
@@ -682,12 +918,20 @@ fn informe(gestion: &Path, dias: Option<i64>) -> Informe {
     )
     .into_iter()
     .partition(|f| !es_larga_vida(f));
+    let tramos = leer_tramos(&gestion.join("inbox"), desde_tramos, ahora);
+    let tramos_resumen = tramos
+        .as_deref()
+        .map(|filas| resumen_tramos(filas, desde_tramos, ahora))
+        .unwrap_or_default();
     Informe {
         ahora: iso(ahora),
         dias_pasos,
         dias_gate,
         dias_sub,
         pasos: pasos(&gestion.join("inbox"), ahora - dias_pasos * 86_400, ahora),
+        tramos,
+        tramos_resumen,
+        desde_tramos,
         gate: gate(gestion, (ahora - dias_gate * 86_400) as f64, ahora as f64),
         subcomandos,
         subcomandos_largos,
@@ -719,6 +963,23 @@ impl Informe {
                 "mediana_s": opcion_json(f.mediana_s),
                 "p90_s": opcion_json(f.p90_s),
             })).collect::<Vec<_>>(),
+            "tramos": {
+                "desde": iso(self.desde_tramos),
+                "puntos": PUNTOS,
+                "prs": self.tramos.as_ref().map(|filas| filas.iter().map(|f| json!({
+                    "pr": f.pr,
+                    "tramos_s": (0..PUNTOS.len() - 1)
+                        .map(|i| opcion_json(f.tramo(i)))
+                        .collect::<Vec<_>>(),
+                })).collect::<Vec<_>>()),
+                "resumen": self.tramos_resumen.iter().map(|r| json!({
+                    "tramo": r.id,
+                    "nombre": r.nombre,
+                    "n": r.n,
+                    "mediana_s": opcion_json(r.mediana_s),
+                    "p90_s": opcion_json(r.p90_s),
+                })).collect::<Vec<_>>(),
+            },
             "gate": self.gate.iter().map(|f| json!({
                 "tipo": f.tipo,
                 "n": f.n,
@@ -818,6 +1079,64 @@ impl Informe {
                     minutos(f.mediana_s),
                     minutos(f.p90_s)
                 ));
+            }
+        }
+        out.push('\n');
+
+        out.push_str(&format!(
+            "## Tramos de PR (eventos.db; primer evento de cada punto por PR; desde {})\n",
+            iso(self.desde_tramos)
+        ));
+        let segs = |s: Option<f64>| match s {
+            Some(s) if s >= 3_600.0 => format!("{:.1} h", s / 3_600.0),
+            Some(s) if s >= 60.0 => format!("{:.1} min", s / 60.0),
+            Some(s) => format!("{s:.0} s"),
+            None => "-".to_string(),
+        };
+        match &self.tramos {
+            None => out.push_str(&format!(
+                "{sin}: tramos de PR (sin eventos legibles en inbox/.relay/eventos.db)\n"
+            )),
+            Some(filas) if filas.is_empty() => {
+                out.push_str(&format!("{sin}: sin PR con eventos en la ventana\n"));
+            }
+            Some(filas) => {
+                out.push_str(&format!(
+                    "{:<4} {:<26} {:>4} {:>10} {:>10}\n",
+                    "tramo", "nombre", "n", "mediana", "p90"
+                ));
+                for r in &self.tramos_resumen {
+                    out.push_str(&format!(
+                        "{:<4} {:<26} {:>4} {:>10} {:>10}\n",
+                        r.id,
+                        r.nombre,
+                        r.n,
+                        segs(r.mediana_s),
+                        segs(r.p90_s)
+                    ));
+                }
+                out.push_str(&format!(
+                    "{:>7} {}\n",
+                    "PR",
+                    (0..PUNTOS.len() - 1)
+                        .map(|i| format!("{:>10}", format!("T{}", i + 1)))
+                        .collect::<String>()
+                ));
+                let recorte = filas.len().saturating_sub(TRAMOS_TEXTO_MAX);
+                for f in &filas[recorte..] {
+                    out.push_str(&format!("{:>7}", format!("#{}", f.pr)));
+                    for i in 0..PUNTOS.len() - 1 {
+                        out.push_str(&format!(" {:>10}", segs(f.tramo(i).map(|s| s as f64))));
+                    }
+                    out.push('\n');
+                }
+                if recorte > 0 {
+                    out.push_str(&format!("(+{recorte} PRs anteriores; --json trae todas)\n"));
+                }
+                out.push_str(
+                    "(- = falta el evento o el fin precede al inicio; mediana y p90 \
+                     cuentan el tramo cuyo inicio cae en la ventana)\n",
+                );
             }
         }
         out.push('\n');
@@ -958,13 +1277,24 @@ pub fn run(args: &[String]) -> i32 {
         None if pide_dias => return crate::salida::uso(USO),
         None => None,
     };
-    let Some(gestion) = args::posicional(args, &["--dias"]) else {
+    let pide_desde = args
+        .iter()
+        .any(|a| a == "--desde" || a.starts_with("--desde="));
+    let desde = match args::tomar_o_igual(args, "--desde") {
+        Some(texto) => match Ts::parse(&texto) {
+            Some(t) => Some(t.utc),
+            None => return crate::salida::uso(USO),
+        },
+        None if pide_desde => return crate::salida::uso(USO),
+        None => None,
+    };
+    let Some(gestion) = args::posicional(args, &["--dias", "--desde"]) else {
         return crate::salida::uso(USO);
     };
-    imprimir(&gestion, dias, args.iter().any(|a| a == "--json"))
+    imprimir(&gestion, dias, desde, args.iter().any(|a| a == "--json"))
 }
 
-fn imprimir(gestion: &str, dias: Option<i64>, json: bool) -> i32 {
+fn imprimir(gestion: &str, dias: Option<i64>, desde: Option<i64>, json: bool) -> i32 {
     let Some(gestion) = Path::new(gestion)
         .canonicalize()
         .ok()
@@ -972,7 +1302,7 @@ fn imprimir(gestion: &str, dias: Option<i64>, json: bool) -> i32 {
     else {
         return crate::salida::falla("rendimiento", "no existe la gestión");
     };
-    let informe = informe(&gestion, dias);
+    let informe = informe(&gestion, dias, desde);
     if json {
         println!("{:#}", informe.json());
     } else {

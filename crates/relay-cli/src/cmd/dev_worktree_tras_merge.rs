@@ -1,11 +1,11 @@
 //! `relay dev_worktree tras-merge`: argument parsing over
 //! [`relay_engine::tras_merge`].
 
-use relay_engine::tras_merge::{cerrar_tras_merge, cerrar_tras_merge_linea, Merge};
+use relay_engine::tras_merge::{cerrar_tras_merge, Merge};
 use serde_json::Value;
 use std::path::Path;
 
-/// `relay dev_worktree cerrar_tras_merge <root> [--linea X [--pr-head H]] --pedido ID --pr N --sha SHA [--candados-ok M]`.
+/// `relay dev_worktree cerrar_tras_merge <root> --pedido ID --pr N --sha SHA [--candados-ok M]`.
 pub fn run(args: &[String]) -> i32 {
     let f = |n: &str| args.windows(2).find(|w| w[0] == n).map(|w| w[1].as_str());
     let root = match args.get(1) {
@@ -30,10 +30,6 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     };
     let candados_ok = f("--candados-ok");
-    if let Some(linea) = f("--linea") {
-        let m = Merge::nuevo(id, pr, sha, candados_ok);
-        return terminar(cerrar_tras_merge_linea(&root, linea, &m, f("--pr-head")));
-    }
     let hecho = cerrar_tras_merge(&root, &Merge::nuevo(id, pr, sha, candados_ok));
     terminar(hecho)
 }

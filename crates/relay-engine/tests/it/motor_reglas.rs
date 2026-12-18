@@ -1,4 +1,4 @@
-//! RUST-65 C: the motor rules (`integrar`, `registrar`, `resume`) and their
+//! RUST-65 C: the motor rules (`registrar`, `resume`) and their
 //! shared machinery, over a fake world and fake effects.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -8,7 +8,7 @@ use std::path::Path;
 
 use relay_engine::avanzar::{pasar, Contexto, Efectos, Falla, Proyecto, Regla};
 use relay_engine::reglas::{
-    merge_del_dueno, pr_propia, Integrar, Mundo, Reanudar, Registrar, MARCA_FIRMA_GITHUB,
+    merge_del_dueno, pr_propia, Mundo, Reanudar, Registrar, MARCA_FIRMA_GITHUB,
     MARCA_RECHAZO_GITHUB, MARCA_REGISTRO,
 };
 use serde_json::{json, Value};
@@ -61,7 +61,6 @@ struct Falso {
     /// argv prefix → answer of `relay`.
     respuestas: Vec<(String, Result<String, Falla>)>,
     vivo: bool,
-    lineas: BTreeMap<String, Value>,
     fila: Option<String>,
     conversacion: Option<(Value, Value)>,
     /// How many times the rules fetched a PR conversation.
@@ -94,9 +93,6 @@ impl Mundo for Falso {
     }
     fn tope_gate_s(&self, _p: &str) -> f64 {
         TOPE
-    }
-    fn linea(&self, nombre: &str) -> Option<Value> {
-        self.lineas.get(nombre).cloned()
     }
     fn existe(&self, _d: &str) -> bool {
         true
@@ -163,7 +159,7 @@ fn recibo(id: &str, extra: Value) -> Value {
     d
 }
 
-/// One pass with all three rules; returns the effects.
+/// One pass with both rules; returns the effects.
 fn correr(
     mundo: Falso,
     recibos: Vec<(String, Value)>,
@@ -190,10 +186,9 @@ fn correr(
             po: "claude",
             efectos: &mut efe,
         };
-        let mut i = Integrar { mundo: &celda };
         let mut r = Registrar::new(&celda, &recibos, &tickets);
         let mut s = Reanudar::new(&celda);
-        let mut reglas: [&mut dyn Regla; 3] = [&mut i, &mut r, &mut s];
+        let mut reglas: [&mut dyn Regla; 2] = [&mut r, &mut s];
         pasar(
             &mut ctx,
             &recibos,
@@ -206,6 +201,18 @@ fn correr(
         );
     }
     (celda.into_inner(), efe)
+}
+
+/// A world whose PR is open and whose `registrar-pr` refuses with `motivo`.
+fn rechaza_registro(motivo: &str) -> Falso {
+    Falso {
+        asegurada: Some((42, "f00d".into())),
+        respuestas: vec![(
+            "dev_worktree registrar-pr".into(),
+            Err(Falla::Error(motivo.into())),
+        )],
+        ..Falso::default()
+    }
 }
 
 fn uno(id: &str, d: Value) -> Vec<(String, Value)> {
@@ -250,7 +257,7 @@ fn motor_apagado_final_retenido_o_sin_lanzamiento_no_tocan_el_recibo() {
         po: "claude",
         efectos: &mut efe,
     };
-    let mut i = Integrar { mundo: &celda };
+    let mut i = Reanudar::new(&celda);
     let cambio = pasar(
         &mut ctx,
         &recibos,
@@ -266,88 +273,12 @@ fn motor_apagado_final_retenido_o_sin_lanzamiento_no_tocan_el_recibo() {
 }
 
 #[test]
-fn integrar_aplica_a_entrega_de_linea_y_corre_el_cli() {
-    let mut m = Falso::default();
-    m.lineas
-        .insert("L".into(), json!({"status": "open", "directory": "/wt"}));
-    let (m, _) = correr(
-        m,
-        uno("r1", recibo("r1", json!({"linea": "L"}))),
-        vec![("r1".into(), entrada("r1", json!({"linea": "L"})))],
-        AHORA,
-        Efe::default(),
-    );
-    assert_eq!(m.llamadas, vec!["dev_worktree integrar /g/inbox r1"]);
-}
-
-#[test]
-fn integrar_no_toca_linea_cerrada_ni_ticket_terminal() {
-    let mut m = Falso::default();
-    m.lineas
-        .insert("L".into(), json!({"status": "closed", "directory": "/wt"}));
-    let (m, _) = correr(
-        m,
-        uno("r1", recibo("r1", json!({"linea": "L"}))),
-        vec![("r1".into(), entrada("r1", json!({"linea": "L"})))],
-        AHORA,
-        Efe::default(),
-    );
-    assert!(!m.llamadas.iter().any(|l| l.contains("integrar")));
-    let mut m = Falso {
-        fila: Some("closed".into()),
-        ..Falso::default()
-    };
-    m.lineas
-        .insert("L".into(), json!({"status": "open", "directory": "/wt"}));
-    let (m, _) = correr(
-        m,
-        uno("r1", recibo("r1", json!({"linea": "L"}))),
-        vec![("r1".into(), entrada("r1", json!({"linea": "L"})))],
-        AHORA,
-        Efe::default(),
-    );
-    assert!(!m.llamadas.iter().any(|l| l.contains("integrar")));
-}
-
-#[test]
-fn rechazo_pasajero_de_la_linea_queda_como_espera_sin_aviso() {
-    let mut m = Falso::default();
-    m.lineas
-        .insert("L".into(), json!({"status": "open", "directory": "/wt"}));
-    m.respuestas.push((
-        "dev_worktree integrar".into(),
-        Err(Falla::Error(
-            "la línea L está congelada por el PR #9 registrado".into(),
-        )),
-    ));
-    let (_, e) = correr(
-        m,
-        uno("r1", recibo("r1", json!({"linea": "L"}))),
-        vec![("r1".into(), entrada("r1", json!({"linea": "L"})))],
-        AHORA,
-        Efe::default(),
-    );
-    let r = &e.recibos["r1"];
-    assert_eq!(r["espera"]["tipo"], "linea");
-    assert_eq!(r["espera"]["proximo"], AHORA + 600.0);
-    assert!(r.get("excepcion").is_none());
-    assert!(e.avisos.is_empty());
-}
-
-#[test]
 fn excepcion_avisa_una_vez_por_regla_y_commit() {
     let correr_una = |efe: Efe| {
-        let mut m = Falso::default();
-        m.lineas
-            .insert("L".into(), json!({"status": "open", "directory": "/wt"}));
-        m.respuestas.push((
-            "dev_worktree integrar".into(),
-            Err(Falla::Error("conflicto al integrar".into())),
-        ));
         correr(
-            m,
-            uno("r1", recibo("r1", json!({"linea": "L"}))),
-            vec![("r1".into(), entrada("r1", json!({"linea": "L"})))],
+            rechaza_registro("conflicto al registrar"),
+            uno("r1", recibo("r1", json!({}))),
+            vec![("r1".into(), entrada("r1", json!({})))],
             AHORA,
             efe,
         )
@@ -358,8 +289,8 @@ fn excepcion_avisa_una_vez_por_regla_y_commit() {
     assert_eq!(e.avisos[0].0, "PM-x");
     assert!(e.avisos[0]
         .2
-        .contains("el motor no pudo aplicar integrar a r1: conflicto al integrar"));
-    assert_eq!(e.recibos["r1"]["excepcion"]["regla"], "integrar");
+        .contains("el motor no pudo aplicar registrar a r1: conflicto al registrar"));
+    assert_eq!(e.recibos["r1"]["excepcion"]["regla"], "registrar");
     // Same commit: pending on the PM, the rule is skipped and nothing repeats.
     let e = correr_una(e);
     assert_eq!(e.avisos.len(), 1);
@@ -372,44 +303,41 @@ fn excepcion_se_limpia_cuando_cambia_el_commit() {
         "r1".into(),
         recibo(
             "r1",
-            json!({"commit": "c2", "linea": "L",
-        "excepcion": {"regla": "integrar", "motivo": "x", "commit": "c1"}, "avisado_ts": 1.0}),
+            json!({"commit": "c2",
+        "excepcion": {"regla": "registrar", "motivo": "x", "commit": "c1"}, "avisado_ts": 1.0}),
         ),
     );
-    let mut m = Falso::default();
-    m.lineas
-        .insert("L".into(), json!({"status": "open", "directory": "/wt"}));
+    let m = Falso {
+        asegurada: Some((42, "f00d".into())),
+        ..Falso::default()
+    };
     let (m, e) = correr(
         m,
         uno("r1", Value::Null),
-        vec![("r1".into(), entrada("r1", json!({"linea": "L"})))],
+        vec![("r1".into(), entrada("r1", json!({})))],
         AHORA,
         efe,
     );
     assert!(e.recibos["r1"].get("excepcion").is_none());
     assert!(e.recibos["r1"].get("avisado_ts").is_none());
-    assert_eq!(m.llamadas, vec!["dev_worktree integrar /g/inbox r1"]);
+    assert_eq!(
+        m.llamadas,
+        vec![
+            "asegurar r1",
+            "dev_worktree registrar-pr /g/inbox --pedido r1 --pr 42 --sha f00d",
+        ]
+    );
 }
 
 #[test]
 fn seguimiento_recuerda_al_pm_y_luego_escala_al_po() {
     let base = recibo(
         "r1",
-        json!({"linea": "L",
-        "excepcion": {"regla": "integrar", "motivo": "conflicto", "commit": "c1"},
+        json!({"excepcion": {"regla": "registrar", "motivo": "conflicto", "commit": "c1"},
         "avisado_ts": AHORA - TOPE - 1.0}),
     );
-    let mundo = || {
-        let mut m = Falso::default();
-        m.lineas
-            .insert("L".into(), json!({"status": "open", "directory": "/wt"}));
-        m.respuestas.push((
-            "dev_worktree integrar".into(),
-            Err(Falla::Error("conflicto".into())),
-        ));
-        m
-    };
-    let ent = vec![("r1".into(), entrada("r1", json!({"linea": "L"})))];
+    let mundo = || rechaza_registro("conflicto");
+    let ent = vec![("r1".into(), entrada("r1", json!({})))];
     let (_, e) = correr(mundo(), uno("r1", base), ent.clone(), AHORA, Efe::default());
     assert_eq!(e.avisos.len(), 1, "un recordatorio");
     assert_eq!(e.avisos[0].0, "PM-x");
@@ -480,26 +408,6 @@ fn transitorio_reintenta_con_espaciado_y_tras_el_tope_es_excepcion() {
     assert_eq!(e.avisos.len(), 1);
 }
 
-#[test]
-fn espera_de_registrar_reemplaza_la_transitoria_de_integrar_en_una_linea() {
-    // Same as the Python motor: the next rule's wait overwrites the skipped one.
-    let mut m = Falso::default();
-    m.lineas
-        .insert("L".into(), json!({"status": "open", "directory": "/wt"}));
-    let mut efe = Efe::default();
-    efe.recibos.insert("r1".into(), recibo("r1", json!({"linea": "L", "espera": {"regla": "integrar",
-        "tipo": "transitorio", "de": null, "commit": "c1", "intentos": 1, "proximo": AHORA + 60.0}})));
-    let (m, e) = correr(
-        m,
-        uno("r1", Value::Null),
-        vec![("r1".into(), entrada("r1", json!({"linea": "L"})))],
-        AHORA,
-        efe,
-    );
-    assert!(m.llamadas.is_empty());
-    assert_eq!(e.recibos["r1"]["espera"]["regla"], "registrar");
-}
-
 // ------------------------------------------------------------------ registrar
 
 #[test]
@@ -522,6 +430,26 @@ fn registrar_abre_y_registra_la_pr_de_un_pedido_sin_linea() {
             "dev_worktree registrar-pr /g/inbox --pedido r1 --pr 42 --sha f00d",
         ]
     );
+}
+
+/// An own request has no worktree and `registrar-pr --pedido-propio`
+/// records its PR right after the delivery: the motor never registers it,
+/// even in the instant the receipt is delivered without `pr` (M-19541).
+#[test]
+fn registrar_no_toca_un_pedido_propio_entregado_sin_pr() {
+    let m = Falso {
+        asegurada: Some((42, "f00d".into())),
+        ..Falso::default()
+    };
+    let (m, e) = correr(
+        m,
+        uno("PO-1", recibo("PO-1", json!({"propio": "claude"}))),
+        vec![("PO-1".into(), entrada("PO-1", json!({})))],
+        AHORA,
+        Efe::default(),
+    );
+    assert!(m.llamadas.is_empty(), "{:?}", m.llamadas);
+    assert!(e.avisos.is_empty());
 }
 
 #[test]
@@ -595,67 +523,6 @@ fn registrar_cierra_la_pr_del_intento_reemplazado() {
         Efe::default(),
     );
     assert_eq!(m.cerradas, vec![40]);
-}
-
-#[test]
-fn pedido_de_linea_sin_integrar_espera_sin_aviso_y_huerfano_avisa_al_pm() {
-    let ent = vec![("r1".into(), entrada("r1", json!({"linea": "L"})))];
-    // Line alive but frozen by a PR: integrar waits, registrar declares nothing.
-    let mut m = Falso::default();
-    m.lineas
-        .insert("L".into(), json!({"status": "closed", "directory": "/wt"}));
-    let (_, e) = correr(
-        m,
-        uno("r1", recibo("r1", json!({"linea": "L"}))),
-        ent.clone(),
-        AHORA,
-        Efe::default(),
-    );
-    assert_eq!(
-        e.recibos["r1"]["espera"]["motivo"],
-        "línea L cerrada sin PR"
-    );
-    assert_eq!(e.avisos.len(), 1);
-    assert!(e.avisos[0].2.contains("sin salida automática en registrar"));
-    // Huérfano (sin registro de la línea): integrar lo intenta; aquí falla y registrar no corre.
-    let (_, e2) = correr(
-        Falso::default(),
-        uno("r1", recibo("r1", json!({"linea": "L"}))),
-        ent,
-        AHORA,
-        Efe::default(),
-    );
-    assert!(
-        e2.recibos["r1"].get("excepcion").is_none()
-            || e2.recibos["r1"]["excepcion"]["regla"] == "integrar"
-    );
-}
-
-#[test]
-fn linea_integrada_sin_pendientes_registra_la_pr_de_la_linea() {
-    let mut m = Falso {
-        asegurada: Some((7, "beef".into())),
-        ..Falso::default()
-    };
-    m.lineas
-        .insert("L".into(), json!({"status": "open", "directory": "/wt"}));
-    let (m, _) = correr(
-        m,
-        uno(
-            "r1",
-            recibo("r1", json!({"linea": "L", "linea_integrada": "c1"})),
-        ),
-        vec![("r1".into(), entrada("r1", json!({"linea": "L"})))],
-        AHORA,
-        Efe::default(),
-    );
-    assert_eq!(
-        m.llamadas,
-        vec![
-            "asegurar L",
-            "dev_worktree registrar-pr /g/inbox --linea L --pr 7 --sha beef"
-        ]
-    );
 }
 
 #[test]
@@ -872,16 +739,12 @@ fn merge_desde_github_en_rojo_comenta_una_vez_y_espera() {
 }
 
 #[test]
-fn pr_propia_de_lote_y_de_retry() {
+fn pr_propia_de_retry_y_de_rama() {
     assert_eq!(
         pr_propia(&json!({"rama_pr": "dev/a"})).as_deref(),
         Some("dev/a")
     );
     assert_eq!(pr_propia(&json!({"pr_retry": 3})).as_deref(), Some("PR #3"));
-    assert_eq!(
-        pr_propia(&json!({"pr": 4, "linea": "lote-x"})).as_deref(),
-        Some("PR #4")
-    );
     assert_eq!(
         pr_propia(&json!({"id": "r1", "branch": "dev/r0"})).as_deref(),
         Some("dev/r0")
@@ -1032,51 +895,6 @@ fn recordatorio_lleva_el_motivo_de_ahora() {
     assert_eq!(e.avisos.len(), 1);
     assert!(e.avisos[0].2.contains("nuevo."));
     assert!(!e.avisos[0].2.contains("viejo"));
-}
-
-#[test]
-fn pedido_de_linea_con_otro_en_vuelo_espera_sin_aviso() {
-    let mut m = Falso::default();
-    m.lineas
-        .insert("L".into(), json!({"status": "open", "directory": "/wt"}));
-    let recibos = vec![
-        (
-            "r0".to_string(),
-            recibo("r0", json!({"linea": "L", "status": "lanzado"})),
-        ),
-        (
-            "r1".to_string(),
-            recibo("r1", json!({"linea": "L", "linea_integrada": "c1"})),
-        ),
-    ];
-    let ent = vec![("r1".into(), entrada("r1", json!({"linea": "L"})))];
-    let (m, e) = correr(m, recibos, ent, AHORA, Efe::default());
-    assert!(m.llamadas.is_empty(), "no abre PR con un pedido en vuelo");
-    assert_eq!(
-        e.recibos["r1"]["espera"]["motivo"],
-        "línea L con 1 pedido sin integrar"
-    );
-    assert!(e.avisos.is_empty());
-}
-
-#[test]
-fn lote_con_pr_propia_registra_y_sin_ella_espera() {
-    let m = Falso {
-        asegurada: Some((9, "aa".into())),
-        ..Falso::default()
-    };
-    let d = recibo(
-        "r1",
-        json!({"linea": "lote-1", "pr_retry": 9, "rama_pr": "dev/r0"}),
-    );
-    let (m, _) = correr(
-        m,
-        uno("r1", d),
-        vec![("r1".into(), entrada("r1", json!({})))],
-        AHORA,
-        Efe::default(),
-    );
-    assert_eq!(m.llamadas[0], "asegurar r1");
 }
 
 #[test]

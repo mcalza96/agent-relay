@@ -94,7 +94,6 @@ impl<G: Git> Comprobaciones for Reales<'_, G> {
             gestion,
             entry.get("id").and_then(Value::as_str).unwrap_or(""),
             entry.get("ticket").and_then(Value::as_str),
-            entry.get("linea").and_then(Value::as_str),
             entry
                 .get("retry")
                 .is_some_and(|r| r.as_bool() == Some(true)),
@@ -102,25 +101,6 @@ impl<G: Git> Comprobaciones for Reales<'_, G> {
             Some(e) => Err(e),
             None => Ok(()),
         }
-    }
-
-    fn linea_al_dia(&self, entry: &Value, project: &Path, main: &str) -> Result<String, String> {
-        let nombre = entry.get("linea").and_then(Value::as_str).unwrap_or("");
-        let ln = relay_request::lineas::leer(self.root, nombre)?;
-        let campo = |k: &str| ln.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-        let mismo = Path::new(&campo("project")).canonicalize().ok() == project.canonicalize().ok();
-        if !mismo || ln.get("pm") != entry.get("pm") {
-            return Err(format!("la línea {nombre} es de otro PM o proyecto"));
-        }
-        let rama = campo("branch");
-        let punta = self.g(
-            project,
-            &["rev-parse", &format!("refs/heads/{rama}^{{commit}}")],
-        )?;
-        if !relay_git::ancestro(self.git, project, main, &punta).unwrap_or(false) {
-            relay_request::lineas_sync::sincronizar_linea(self.root, nombre, true)?;
-        }
-        Ok(rama)
     }
 
     fn validar_base(&self, project: &Path, base: &str, main: &str) -> Result<(), String> {

@@ -665,6 +665,7 @@ fn proyecto_pausado_poda_finales_en_el_tick() -> Result<(), String> {
         legacy: None,
         reconciliar: None,
         motor: None,
+        tmp_roots: &[],
     });
     assert!(
         !m.dir.exists(),

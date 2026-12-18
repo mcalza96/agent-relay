@@ -255,12 +255,7 @@ impl Watcher {
             cursor: self.cursor,
         };
         let text = serde_json::to_string(&memory).map_err(|e| e.to_string())?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+        relay_core::fs::write_atomic(path, text).map_err(|e| e.to_string())
     }
 
     /// One pass: at most one query per PR (criterion 1). A reported PR is not

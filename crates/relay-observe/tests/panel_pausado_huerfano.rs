@@ -34,7 +34,7 @@ fn detalle(nombre: &str, gestion: &str, gates: Value) -> Value {
         "tokens": {"roles": [], "mes": {"parcial": false}},
         "lineas": {"hoy": []},
         "sesiones": {
-            "po": {"buzon": "PO", "estado": "sin sesión", "linea": "", "min": null},
+            "po": {"buzon": "PO", "estado": "sin sesión", "min": null},
             "pms": [], "activos": 1, "registrados": 1,
             "po_vivo": true, "lanzables": true, "ciego": false, "alerta": false,
         },
