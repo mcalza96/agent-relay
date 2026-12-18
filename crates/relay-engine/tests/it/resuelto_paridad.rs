@@ -5,7 +5,7 @@
 //! Cada expectativa es la salida exacta del Python capturada antes de borrarlo.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_avisos::resuelto::{evidencia_pr as pura_pr, evidencia_ticket as pura_ticket};
+use relay_avisos::resuelto::{evidencia_ticket as pura_ticket, Evidencia};
 use relay_engine::resuelto_io;
 use std::collections::HashMap;
 use std::path::Path;
@@ -107,7 +107,7 @@ fn paridad_pr_mergeada_y_abierta() {
     let mut memo = HashMap::new();
     assert_eq!(
         resuelto_io::evidencia_pr("o/r", 5, None, &root, true, &mut memo),
-        pura_pr("o/r", 5, None, "merged"),
+        Some(Evidencia("PR o/r#5 merged".to_string())),
         "PR mergeada cierra como el Python"
     );
     assert_eq!(

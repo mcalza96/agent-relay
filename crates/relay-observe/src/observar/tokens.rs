@@ -352,3 +352,82 @@ pub fn pasada<P: Puerto>(
     }
     (filas, toco_estado)
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod pruebas {
+    use super::*;
+
+    fn lee(nombre: &str) -> String {
+        let ruta = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("observar")
+            .join(nombre);
+        std::fs::read_to_string(ruta).expect("fixture")
+    }
+
+    #[test]
+    fn tokens_casos_reproducen_al_python() {
+        let casos: Value = serde_json::from_str(&lee("tokens-casos.json")).expect("casos");
+        for caso in casos.as_array().expect("casos") {
+            let sal = diferencia(&caso["payload"]);
+            assert_eq!(sal["dif"], caso["esperado"]["dif"], "{}", caso["nombre"]);
+            assert_eq!(
+                sal["hueco"], caso["esperado"]["hueco"],
+                "{}",
+                caso["nombre"]
+            );
+            assert_eq!(
+                sal["desde"], caso["esperado"]["desde"],
+                "{}",
+                caso["nombre"]
+            );
+            assert_eq!(
+                sal["hasta"], caso["esperado"]["hasta"],
+                "{}",
+                caso["nombre"]
+            );
+            assert_eq!(
+                sal["escribir"], caso["esperado"]["escribir"],
+                "{}",
+                caso["nombre"]
+            );
+        }
+    }
+
+    #[test]
+    fn tokens_primera_muestra_es_solo_linea_base() {
+        let sal = diferencia(&json!({
+            "anterior": null,
+            "totales": {"entrada": 1, "cache": 2, "salida": 3},
+            "ts": 1700000000.0, "intervalo": 600.0,
+            "ahora_iso": "2026-11-30T11:10:00-03:00",
+        }));
+        assert_eq!(sal["escribir"], Value::Bool(false));
+        assert_eq!(sal["hueco"], Value::Bool(false));
+    }
+
+    #[test]
+    fn tokens_ciego_repetido_no_escribe() {
+        let sal = diferencia(&json!({
+            "anterior": {"ts": 1699999000.0, "totales": null},
+            "totales": null,
+            "ts": 1700000000.0, "intervalo": 600.0,
+            "ahora_iso": "2026-11-30T11:10:00-03:00",
+        }));
+        assert_eq!(sal["escribir"], Value::Bool(false));
+    }
+
+    #[test]
+    fn tokens_dif_negativa_se_anula() {
+        let sal = diferencia(&json!({
+            "anterior": {"ts": 1699999000.0, "totales": {"entrada": 5, "cache": 5, "salida": 5}},
+            "totales": {"entrada": 6, "cache": 1, "salida": 6},
+            "ts": 1700000000.0, "intervalo": 600.0,
+            "ahora_iso": "2026-11-30T11:10:00-03:00",
+        }));
+        assert!(sal["dif"].is_null());
+        assert_eq!(sal["escribir"], Value::Bool(true));
+    }
+}

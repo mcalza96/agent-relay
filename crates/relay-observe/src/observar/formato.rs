@@ -1,9 +1,8 @@
 //! Formato compatible con Python para `observar` (RUST-84C).
 //!
-//! La tabla y el snapshot deben reproducir byte por byte lo que imprimía
-//! `scripts/observe/observe.py`: enteros sin decimal, flotantes integrales
-//! con `.0`, medianas que conservan el tipo en conteos impares y p90 por
-//! rango más cercano. Todo lo que ya existe en `pulso` se reutiliza.
+//! Enteros sin decimal y sellos ISO con el mismo desplazamiento que
+//! imprimía `scripts/observe/observe.py`. Todo lo que ya existe en `pulso`
+//! se reutiliza.
 
 use serde_json::Value;
 
@@ -12,83 +11,6 @@ pub(crate) fn entero(v: &Value) -> Option<i64> {
     match v {
         Value::Number(n) => n.as_i64(),
         _ => None,
-    }
-}
-
-/// `str(float)` de Python: integral con `.0`, resto en forma corta.
-pub(crate) fn py_num(x: f64) -> String {
-    if x.fract() == 0.0 && x.is_finite() && x.abs() < 1e16 {
-        format!("{x:.1}")
-    } else {
-        format!("{x}")
-    }
-}
-
-/// `str(round(x, 1))` de Python (mitades al par).
-pub(crate) fn py_redondea1(x: f64) -> String {
-    py_num((x * 10.0).round_ties_even() / 10.0)
-}
-
-/// `round(100 * parte / total)` de Python como entero (mitades al par).
-pub(crate) fn py_porciento(parte: f64, total: f64) -> i64 {
-    if total == 0.0 {
-        return 0;
-    }
-    (100.0 * parte / total).round_ties_even() as i64
-}
-
-/// Mediana que conserva el tipo en conteos impares (`statistics.median`).
-pub(crate) fn mediana(vals: &[Value]) -> Value {
-    let refs: Vec<&Value> = vals.iter().collect();
-    crate::pulso::mediana_val(&refs)
-}
-
-/// p90 por rango más cercano (`firmas._p90`).
-pub(crate) fn p90(vals: &[Value]) -> Value {
-    let refs: Vec<&Value> = vals.iter().collect();
-    crate::pulso::p90_val(&refs)
-}
-
-/// `(mediana, p90)` o `(None, None)` sin valores.
-pub(crate) fn stat(vals: &[Value]) -> (Value, Value) {
-    if vals.is_empty() {
-        (Value::Null, Value::Null)
-    } else {
-        (mediana(vals), p90(vals))
-    }
-}
-
-/// Entero si es integral (la mediana de n par puede dar .5).
-pub(crate) fn dev_num_val(v: Value) -> Value {
-    match v {
-        Value::Number(n) => n
-            .as_f64()
-            .map(crate::pulso::entero_o_decimal)
-            .unwrap_or(Value::Number(n)),
-        otro => otro,
-    }
-}
-
-/// Verdad de Python sobre un valor JSON (`or`, `if`, `any`).
-pub(crate) fn py_verdadero(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(m) => !m.is_empty(),
-    }
-}
-
-/// Celda de la tabla de devs: `s/d` sin valor, integral sin decimal.
-pub(crate) fn celda(v: &Value) -> String {
-    match v {
-        Value::Null => "s/d".to_string(),
-        Value::Number(n) => format!("{n}"),
-        Value::String(s) => s.clone(),
-        Value::Bool(b) => format!("{b}"),
-        _ => v.to_string(),
     }
 }
 
@@ -149,14 +71,5 @@ mod pruebas {
             iso_con_offset(1700000000.0, -180),
             "2023-11-14T19:13:20-03:00"
         );
-    }
-
-    #[test]
-    fn numeros_como_python() {
-        assert_eq!(py_num(50.0), "50.0");
-        assert_eq!(py_num(12.5), "12.5");
-        assert_eq!(py_redondea1(399.66666666666663), "399.7");
-        assert_eq!(py_redondea1(200.0), "200.0");
-        assert_eq!(py_porciento(400.0, 1400.0), 29);
     }
 }
