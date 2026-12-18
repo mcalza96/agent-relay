@@ -178,8 +178,6 @@ const TABLE: &[(&str, &[&str])] = &[
     // the strict `ancla.rs` copy now reuses it.
     // NR-HOMONIMOS-A1: one pedido-ticket rule (`rules::trailer`);
     // the `board` and `request` copies now reuse it.
-    // NR-HOMONIMOS-A1: one ticket-evidence rule (`avisos::resuelto`);
-    // the engine IO wrapper only scans STATUS.md and reuses it.
     // NR-HOMONIMOS-A1: one delivered-ids rule per shape (SQL in `log`,
     // root-based in `request`); the engine copy now reuses `request`.
     // NR-HOMONIMOS-A1: one merge-head rule (`request::recibos`, over its
@@ -210,7 +208,6 @@ const TABLE: &[(&str, &[&str])] = &[
         &["relay-log/src/consultas.rs", "relay-request/src/recibos.rs"],
     ),
     ("es_verdad", &["relay-core/src/json.rs"]),
-    ("evidencia_ticket", &["relay-avisos/src/resuelto.rs"]),
     ("ticket_de_pedido", &["relay-core/src/ticket_id.rs"]),
     ("es_fin_ancla", &["relay-board/src/focus.rs"]),
     // NR-HOMONIMOS-A2: registry-session rule in engine::destinatario;

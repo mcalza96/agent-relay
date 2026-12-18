@@ -1,10 +1,4 @@
-//! RUST-53B maintenance: log rotation with a cap and terminal-worktree
-//! reap over fixture repos.
-//!
-//! Deleted Python tests and their replacements here:
-//!
-//! `test_log_fondo_rota.py` maps to `rotacion_*` (append-fd rotation,
-//! below-cap no-op, dead logs moved exactly once).
+//! RUST-53B maintenance: terminal-worktree reap over fixture repos.
 //!
 //! `test_worktrees_terminales.py` maps to `worktrees_*` (discarded worktree
 //! retired, uncommitted work conserved as a branch, delivered kept).
@@ -15,7 +9,6 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_engine::rotar::{self, DEAD_LOGS, DEAD_MARK, DEFAULT_CAP, LIVE_LOG};
 use relay_git::worktree::{self, Class, Verdict};
 use relay_git::{Git, GitCli};
 use std::path::{Path, PathBuf};
@@ -73,82 +66,8 @@ fn age(path: &Path, hours: f64) {
 
 // --- quota: Replacement: test_barrido_maquina.py -> cuota_* ---
 
-// --- rotation: Replacement: test_log_fondo_rota.py -> rotacion_* ---
-
 fn casa() -> tempfile::TempDir {
     tempfile::TempDir::new().unwrap()
-}
-
-#[test]
-fn rotacion_con_descriptor_abierto_en_append() {
-    let tmp = casa();
-    let logs = tmp.path().join("Library").join("Logs");
-    std::fs::create_dir_all(&logs).unwrap();
-    let vivo = logs.join(LIVE_LOG);
-    let previo = "linea anterior\n".repeat((DEFAULT_CAP as usize) / 15 + 1);
-    assert!((previo.len() as u64) > DEFAULT_CAP);
-    std::fs::write(&vivo, previo.as_bytes()).unwrap();
-    let copia = logs.join(format!("{LIVE_LOG}.1"));
-    {
-        use std::io::Write;
-        let mut viejo = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&vivo)
-            .unwrap();
-        assert!(rotar::rotate(&vivo, DEFAULT_CAP).unwrap());
-        assert_eq!(std::fs::read(&copia).unwrap(), previo.as_bytes());
-        viejo.write_all(b"escritura tardia\n").unwrap();
-        viejo.flush().unwrap();
-    }
-    assert_eq!(std::fs::read(&vivo).unwrap(), b"escritura tardia\n");
-    assert_eq!(std::fs::read(&copia).unwrap(), previo.as_bytes());
-    assert!(!logs.join(format!("{LIVE_LOG}.2")).exists());
-}
-
-#[test]
-fn rotacion_bajo_el_tope_no_toca_nada() {
-    let tmp = casa();
-    let logs = tmp.path().join("Library").join("Logs");
-    std::fs::create_dir_all(&logs).unwrap();
-    let vivo = logs.join(LIVE_LOG);
-    std::fs::write(&vivo, b"corto\n").unwrap();
-    assert!(!rotar::rotate(&vivo, DEFAULT_CAP).unwrap());
-    assert!(!logs.join(format!("{LIVE_LOG}.1")).exists());
-    assert_eq!(std::fs::read(&vivo).unwrap(), b"corto\n");
-}
-
-#[test]
-fn rotacion_muertos_se_mueven_una_sola_vez() {
-    let tmp = casa();
-    let logs = tmp.path().join("Library").join("Logs");
-    let sesiones = tmp.path().join("ges").join(".sesiones");
-    std::fs::create_dir_all(&logs).unwrap();
-    std::fs::create_dir_all(&sesiones).unwrap();
-    for (raiz, nombre) in [
-        (&logs, DEAD_LOGS[2]),
-        (&sesiones, DEAD_LOGS[0]),
-        (&sesiones, DEAD_LOGS[1]),
-    ] {
-        std::fs::write(raiz.join(nombre), format!("contenido de {nombre}")).unwrap();
-    }
-    let raices = [logs.as_path(), sesiones.as_path()];
-    let lineas = rotar::move_dead(&raices, DEAD_MARK);
-    assert_eq!(lineas.len(), 2, "{lineas:?}");
-    for (raiz, nombre) in [
-        (&logs, DEAD_LOGS[2]),
-        (&sesiones, DEAD_LOGS[0]),
-        (&sesiones, DEAD_LOGS[1]),
-    ] {
-        assert!(!raiz.join(nombre).exists());
-        assert_eq!(
-            std::fs::read_to_string(raiz.join("archivo").join(nombre)).unwrap(),
-            format!("contenido de {nombre}")
-        );
-    }
-    // One-time move: a reappeared name is not moved again.
-    std::fs::write(sesiones.join(DEAD_LOGS[0]), "resucitado").unwrap();
-    rotar::move_dead(&raices, DEAD_MARK);
-    assert!(sesiones.join(DEAD_LOGS[0]).exists());
 }
 
 // --- worktrees: Replacement: test_worktrees_terminales.py -> worktrees_* ---

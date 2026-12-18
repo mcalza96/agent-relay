@@ -1,6 +1,6 @@
 //! Proyección pura de lo pendiente (PENDIENTES-PROYECCION, D2).
 //!
-//! Ports the pure projection in `scripts/board/pending.py`: `recorta`,
+//! Ports the pure projection in `scripts/board/pending.py`:
 //! `oportunidades_lineas`, `_pm`, `_cola_gates`, `_planes` (via
 //! `focus.avance_plan`) and the `bloque` label. Injected data only: no IO,
 //! no threads, no clock. The caller resolves the board rows, the gate
@@ -10,87 +10,8 @@
 
 use std::collections::HashMap;
 
-/// Tope de tamaño del bloque del ancla (D3, 2 KB).
-pub const TOPE_BLOQUE_BYTES: usize = 2 * 1024;
-/// Primera línea del bloque que `relay ancla` agrega al ancla.
-pub const ETIQUETA: &str = "[pendientes]";
 /// Fallback cuando el cálculo no termina a tiempo.
 pub const NO_CALCULADO: &str = "[pendientes] no calculado";
-/// Plantilla de la cola del recorte (`{n}` = líneas que faltan).
-pub const COLA_FMT: &str = "… y {n} más: `relay pendientes`";
-
-/// Cola del recorte con el conteo de líneas que faltan.
-pub fn cola_mas(n: usize) -> String {
-    COLA_FMT.replace("{n}", &n.to_string())
-}
-
-/// Cabeza del texto recortada por BYTES; la cola dice cuántas líneas faltan.
-///
-/// Byte semantics match `pending._recorta`: the budget counts the UTF-8
-/// bytes of the `"\n"`-joined lines, and the fallback truncates the tail
-/// line to `tope` bytes ignoring a trailing partial sequence.
-pub fn recorta(texto: &str, tope: usize) -> String {
-    let lineas: Vec<&str> = texto.lines().collect();
-    let mut visibles: Vec<&str> = Vec::new();
-    let mut bytes = 0usize;
-    for linea in &lineas {
-        let suma = if visibles.is_empty() {
-            linea.len()
-        } else {
-            1 + linea.len()
-        };
-        if bytes + suma > tope {
-            break;
-        }
-        bytes += suma;
-        visibles.push(linea);
-    }
-    if visibles.len() == lineas.len() {
-        return visibles.join("\n");
-    }
-    loop {
-        let faltan = lineas.len() - visibles.len();
-        let cola = cola_mas(faltan);
-        let suma = if visibles.is_empty() {
-            cola.len()
-        } else {
-            1 + cola.len()
-        };
-        if bytes + suma <= tope {
-            let mut salida = visibles.join("\n");
-            if !visibles.is_empty() {
-                salida.push('\n');
-            }
-            salida.push_str(&cola);
-            return salida;
-        }
-        let Some(quitada) = visibles.pop() else {
-            return trunca_bytes(&cola, tope);
-        };
-        bytes -= if visibles.is_empty() {
-            quitada.len()
-        } else {
-            1 + quitada.len()
-        };
-    }
-}
-
-/// Primeros `tope` bytes, sin partir un carácter (`decode(..., "ignore")`).
-fn trunca_bytes(s: &str, tope: usize) -> String {
-    let mut n = tope.min(s.len());
-    while n > 0 && !s.is_char_boundary(n) {
-        n -= 1;
-    }
-    s[..n].to_string()
-}
-
-/// Bloque del ancla: etiqueta más texto recortado a 2 KB (`pending.bloque`).
-pub fn bloque_con_texto(pendientes_texto: &str) -> String {
-    recorta(
-        &format!("{ETIQUETA}\n{}", pendientes_texto.trim()),
-        TOPE_BLOQUE_BYTES,
-    )
-}
 
 /// Una fila lanzable del PM (`launchable.lanzables`, ya filtrada por `pm`).
 pub struct FilaLanzable {
@@ -305,29 +226,6 @@ pub fn planes_lineas(planes: &[Plan]) -> Vec<String> {
 #[cfg(test)]
 mod pruebas {
     use super::*;
-
-    #[test]
-    fn recorta_respeta_bytes_y_cola() {
-        assert_eq!(recorta("a\nb", 4), "a\nb");
-        // "aaa\nbbb" llena 7 bytes; la tercera línea no cabe y la cola
-        // tampoco, así que cae a la cola truncada a 7 bytes ("…" = 3 bytes):
-        // igual que `pending._recorta` (`cola.encode()[:7]` = "… y 3").
-        assert_eq!(recorta("aaa\nbbb\nccc", 7), "… y 3");
-    }
-
-    #[test]
-    fn recorta_cabe_cola_exacta() {
-        // Con tope para dos líneas más la cola de 2, las tres líneas caben
-        // enteras y no hay recorte (Python devuelve el texto intacto).
-        let texto = "aa\nbb\ncc";
-        let salida = recorta(texto, 2 + 1 + cola_mas(2).len());
-        assert_eq!(salida, texto);
-    }
-
-    #[test]
-    fn bloque_lleva_etiqueta() {
-        assert_eq!(bloque_con_texto("PO:\n  x\n"), "[pendientes]\nPO:\n  x");
-    }
 
     #[test]
     fn pm_vacio() {
