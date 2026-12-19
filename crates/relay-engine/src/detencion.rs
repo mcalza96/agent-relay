@@ -32,6 +32,21 @@ pub fn marcar(root: &Path, id: &str, estado: &str, razon: Option<&str>) -> Resul
     recibo_escritor::actualizar(root, id, &cambio, "detener").map(|_| ())
 }
 
+/// The one stop door (DETENER-CON-PRUEBA): closes the request's surface,
+/// marks `deteniendo`, stops `sesion` through the harness factory with the
+/// dev process the launch recorded, and records the outcome ([`anotar`]).
+/// `datos` is the receipt or launch entry (ticket, PM, `dev`). Every stop
+/// comes through here: `descartar --detener`, the motor's `Detener` effect
+/// and the delivered-dev closure (DEV-VIDA-INTENTO point 2).
+pub fn detener(root: &Path, id: &str, harness: &str, sesion: &str, datos: &Value) -> Detencion {
+    crate::sesion_dev::cerrar_superficie(root, id);
+    let proceso = crate::reacciones::proceso_dev(datos);
+    let _ = marcar(root, id, DETENIENDO, None);
+    let resultado = relay_harness::fabrica::detener_de_recibo(harness, sesion, id, proceso);
+    anotar(root, id, datos, &resultado);
+    resultado
+}
+
 /// Records `resultado` on the receipt of `id`: `detenido` with proof, or
 /// `detencion_incierta` plus a PM notice without it. `datos` is the receipt
 /// (or launch entry) the ticket and the PM come from.

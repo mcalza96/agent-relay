@@ -103,16 +103,23 @@ impl Stuck<'_> {
                 // only when the sweep would otherwise take the receipt.
                 recent_activity: false,
                 started: Some(inicio),
+                attempt_cap_s: self.mundo.borrow().tope_intento_s(
+                    texto_lleno(entry, "project")
+                        .or_else(|| texto_lleno(datos, "project"))
+                        .unwrap_or(""),
+                ),
                 now: ahora,
             },
             datos,
         )?;
-        // A dead harness session must not bury a dev that still shows
-        // signs of life (fresh commit, live `entregar`, recent worktree
-        // writes): the watcher cuts without warning and the session
-        // record goes stale mid-delivery. The probe runs here, once per
-        // would-be sweep — never as a per-tick walk over every dev.
-        if nombre == "lanzado" && !vivo && self.mundo.borrow().recent_activity(entry, datos) {
+        // Neither a dead harness session nor the per-attempt cap buries a
+        // dev that still shows signs of life (fresh commit, live
+        // `entregar`, recent worktree writes): the watcher cuts without
+        // warning and the session record goes stale mid-delivery, and a
+        // long attempt that keeps committing is real progress. The probe
+        // runs here, once per would-be sweep — never as a per-tick walk
+        // over every dev.
+        if nombre == "lanzado" && self.mundo.borrow().recent_activity(entry, datos) {
             None
         } else {
             Some((nombre.to_string(), decision))

@@ -146,6 +146,8 @@ delta_max_filas = 200  # CAZA-BUGS-MUSE: tope de filas del delta en el prompt
 frontera_lineas = 926  # tope del registro; antes literal en test_merge_candados_reintento
 pm_rotar_tokens = 150000000  # PM-SESION-ROTA (M-2330): tope de la rotación
 reglas_entrega_s = 120  # REGLAS-EN-ENTREGAR: tope para prefirma y gate_reglas en sincronia
+cierre_entrega_s = 120  # DEV-VIDA-INTENTO: gracia tras la entrega antes de detener a un dev ocioso y vivo
+intento_tope_s = 21600  # DEV-VIDA-INTENTO: tope duro de un intento sin avance real
 
 # TOPES-POR-COHESION fase 2: R5 cuenta código, no saltos. El núcleo no nombra
 # lenguaje: solo lee el marcador que cada extensión declara aquí.

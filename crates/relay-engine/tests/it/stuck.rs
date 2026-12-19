@@ -259,6 +259,7 @@ fn old_queued_receipt_with_a_live_queue_file_keeps_its_receipt() {
             gate_verdict: None,
             recent_activity: false,
             started: Some(NOW - age),
+            attempt_cap_s: stuck::STUCK_TIMEOUT_S,
             now: NOW,
         };
         assert_eq!(stuck::decide(&held, &receipt("r1", "encolado", age)), None);
@@ -404,6 +405,7 @@ fn old_en_gate_receipt_with_a_green_verdict_and_no_live_row_keeps_its_receipt() 
         gate_verdict: verdict,
         recent_activity: false,
         started: Some(NOW - age),
+        attempt_cap_s: stuck::STUCK_TIMEOUT_S,
         now: NOW,
     };
     assert_eq!(
@@ -582,11 +584,12 @@ fn launched_receipt_without_live_session_leaves_limbo_and_unblocks_dependent() {
     );
 }
 
-/// A live dev and a fresh receipt keep theirs: the sweep only takes dead ends.
+/// A live dev under its per-attempt cap and a fresh receipt keep theirs:
+/// the sweep only takes dead ends.
 #[test]
 fn live_dev_fresh_receipt_or_live_gate_keep_theirs() {
     let age = stuck::STUCK_TIMEOUT_S + 100.0;
-    // Live session: the dev still owns the receipt.
+    // Live session under the cap: the dev still owns the receipt.
     let (_, effects) = run(
         Fake {
             alive: true,
@@ -594,7 +597,14 @@ fn live_dev_fresh_receipt_or_live_gate_keep_theirs() {
             actividad: false,
         },
         one("r1", receipt("r1", "lanzado", age)),
-        vec![("r1".into(), entry("r1", "T-9", json!({})))],
+        vec![(
+            "r1".into(),
+            entry(
+                "r1",
+                "T-9",
+                json!({"ts": NOW - stuck::STUCK_TIMEOUT_S + 60.0}),
+            ),
+        )],
         NOW,
         Effects::default(),
     );
@@ -622,6 +632,7 @@ fn live_dev_fresh_receipt_or_live_gate_keep_theirs() {
         gate_verdict: None,
         recent_activity: false,
         started: Some(NOW - age),
+        attempt_cap_s: stuck::STUCK_TIMEOUT_S,
         now: NOW,
     };
     assert_eq!(stuck::decide(&live, &receipt), None);
@@ -884,11 +895,13 @@ fn dead_dev_with_work_on_disk_keeps_its_receipt_and_notifies_once() {
     assert_eq!(effects.receipts["r1"]["status"], stuck::CAIDO_STATUS);
 }
 
-/// DEV-MUERTO-PRONTO: a `lanzado` with a live dev is never swept, however
-/// old — the grace and the 6 h both lose to the live session.
+/// DEV-MUERTO-PRONTO: a `lanzado` with a live dev is never swept by the
+/// dead-dev grace nor by the receipt's age; only the per-attempt cap
+/// (DEV-VIDA-INTENTO point 4, counted from the launch) ends it.
 #[test]
-fn live_dev_never_loses_its_receipt_however_old() {
+fn live_dev_under_the_attempt_cap_keeps_its_receipt_however_old() {
     let age = 7.0 * 3600.0;
+    let launched = stuck::STUCK_TIMEOUT_S - 3600.0;
     let (_, effects) = run(
         Fake {
             alive: true,
@@ -896,7 +909,10 @@ fn live_dev_never_loses_its_receipt_however_old() {
             actividad: false,
         },
         one("r1", receipt("r1", "lanzado", age)),
-        vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))],
+        vec![(
+            "r1".into(),
+            entry("r1", "T-9", json!({"ts": NOW - launched})),
+        )],
         NOW,
         Effects::default(),
     );
@@ -985,6 +1001,7 @@ fn dead_lanzado_with_a_queued_or_green_gate_keeps_its_receipt() {
         gate_verdict: verdict,
         recent_activity: false,
         started: Some(NOW - age),
+        attempt_cap_s: stuck::STUCK_TIMEOUT_S,
         now: NOW,
     };
     assert_eq!(stuck::decide(&input(true, None), &old), None);
@@ -1016,6 +1033,7 @@ fn a_lanzado_with_recent_signs_of_life_never_goes_caido() {
         gate_verdict: None,
         recent_activity: actividad,
         started: Some(NOW - age),
+        attempt_cap_s: stuck::STUCK_TIMEOUT_S,
         now: NOW,
     };
     assert_eq!(stuck::decide(&input(true), &old), None);
@@ -1042,4 +1060,54 @@ fn a_dead_lanzado_with_recent_signs_of_life_keeps_its_receipt() {
     assert_eq!(effects.receipts["r1"]["status"], "lanzado");
     assert!(effects.notices.is_empty());
     assert!(!stuck::already_swept(&effects.receipts["r1"]));
+}
+
+/// DEV-VIDA-INTENTO point 4 (test d): a live `lanzado` past the
+/// per-attempt cap without signs of life fails: it moves to `Caido`
+/// (`sin_entrega`, a final status that holds no slot) and its PM hears it
+/// once, naming the cap. The same attempt still showing signs of life
+/// keeps its receipt (real progress).
+#[test]
+fn a_live_lanzado_past_the_attempt_cap_fails_and_frees_its_slot() {
+    let age = stuck::STUCK_TIMEOUT_S + 60.0;
+    let entries = || vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))];
+    let (_, effects) = run(
+        Fake {
+            alive: true,
+            ..Default::default()
+        },
+        one("r1", receipt("r1", "lanzado", age)),
+        entries(),
+        NOW,
+        Effects::default(),
+    );
+    let swept = &effects.receipts["r1"];
+    assert_eq!(swept["status"], stuck::CAIDO_STATUS);
+    assert!(swept["motivo"]
+        .as_str()
+        .unwrap()
+        .starts_with(stuck::CAP_REASON_PREFIX));
+    assert!(!cola_lanzar::abierto(
+        swept["status"].as_str().unwrap(),
+        false
+    ));
+    assert_eq!(effects.notices.len(), 1);
+    assert!(
+        effects.notices[0].2.contains("per-attempt cap"),
+        "{:?}",
+        effects.notices
+    );
+    let (_, effects) = run(
+        Fake {
+            alive: true,
+            actividad: true,
+            ..Default::default()
+        },
+        one("r1", receipt("r1", "lanzado", age)),
+        entries(),
+        NOW,
+        Effects::default(),
+    );
+    assert_eq!(effects.receipts["r1"]["status"], "lanzado");
+    assert!(effects.notices.is_empty());
 }
