@@ -292,7 +292,13 @@ fn situacion_con(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> Situacion {
         return Situacion::Fuera;
     }
     let vivo = recibos
-        .values()
+        .iter()
+        // A review round's receipt is never the dev's life (DEV-VIDA-INTENTO,
+        // caso medido): its session says nothing about the dev of the pedido.
+        .filter(|(id, d)| {
+            !id.starts_with(crate::revisores::PREFIJO) && !crate::revisores::es_revision(d)
+        })
+        .map(|(_, d)| d)
         .filter(|d| d.get("ticket").and_then(|v| v.as_str()) == Some(ticket))
         .any(|d| {
             let estado = d.get("status").and_then(|v| v.as_str()).unwrap_or("");
@@ -421,7 +427,11 @@ fn dev_idle_sin_entrega(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> bool {
     let procesados = l.procesados;
     let puerto = crate::recursos::puerto_real(raiz);
     l.lanzamientos.iter().any(|p| {
-        p.ticket == ticket
+        // A reviewer's record beside the pedido is neither the dev's life nor
+        // its death (DEV-VIDA-INTENTO, caso medido).
+        !crate::revisores::es_revision(&p.datos)
+            && !p.id.starts_with(crate::revisores::PREFIJO)
+            && p.ticket == ticket
             && !p.sesion.is_empty()
             && !procesados.contains(&p.sesion)
             && !es_terminal(&p.estado)
@@ -442,7 +452,9 @@ fn dev_titular_terminado(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> bool {
     use crate::destinatario::es_terminal;
     let procesados = l.procesados;
     let vivo = l.lanzamientos.iter().any(|p| {
-        p.ticket == ticket
+        !crate::revisores::es_revision(&p.datos)
+            && !p.id.starts_with(crate::revisores::PREFIJO)
+            && p.ticket == ticket
             && !p.sesion.is_empty()
             && !procesados.contains(&p.sesion)
             && !es_terminal(&p.estado)
@@ -503,6 +515,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn board_rows_read_ticket_lane_and_written_state() {
@@ -609,5 +622,75 @@ mod tests {
         );
         assert!(codex_res.unwrap_err().contains("a mano"));
         assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+    }
+
+    /// DEV-VIDA-INTENTO, caso medido (M-19873/M-6973): a reviewer's session
+    /// registered beside the pedido is neither the dev's life nor its death.
+    /// Before the fix the idle reviewer read as an idle, undelivered dev (a
+    /// false `IdleSinEntrega` push) and the busy one kept the ticket alive.
+    #[test]
+    fn un_revisor_junto_al_pedido_no_cuenta_como_vida_ni_muerte_del_dev() {
+        use relay_avisos::compromiso::{Situacion, Titular};
+
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("inbox");
+        let lanzar = inbox.join(".lanzar");
+        std::fs::create_dir_all(&lanzar).unwrap();
+        // The harness store: one reviewer session idle, one busy.
+        let db = dir.path().join("opencode.db");
+        let base = rusqlite::Connection::open(&db).unwrap();
+        base.execute_batch(
+            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, time_archived INTEGER, \
+             time_busy INTEGER, time_idle INTEGER, title TEXT)",
+        )
+        .unwrap();
+        for (sesion, busy, idle) in [
+            ("ses_rev_ociosa_1", 100, 200),
+            ("ses_rev_ocupada_2", 200, 100),
+            ("ses_dev_viva_3", 200, 100),
+        ] {
+            base.execute(
+                "INSERT INTO session_v2 (id, time_archived, time_busy, time_idle, title) \
+                 VALUES (?1, NULL, ?2, ?3, 'revisor-T')",
+                rusqlite::params![sesion, busy, idle],
+            )
+            .unwrap();
+        }
+        drop(base);
+        std::env::set_var("OPENCODE_DB", &db);
+        // Two review rounds over the same ticket: one idle, one busy, plus
+        // the dev's own live record. The launch record keeps its role and
+        // the prefix survives anyway.
+        let log = [
+            json!({"id": "REV-T--aaaa--inverso", "ticket": "T", "session": "ses_rev_ociosa_1", "status": "lanzado", "rol": "revisor"}),
+            json!({"id": "REV-T--aaaa--comportamiento", "ticket": "T", "session": "ses_rev_ocupada_2", "status": "lanzado", "rol": "revisor"}),
+            json!({"id": "P-dev-vivo", "ticket": "T", "session": "ses_dev_viva_3", "status": "lanzado"}),
+        ];
+        std::fs::write(
+            lanzar.join("log"),
+            log.iter().map(|l| format!("{l}\n")).collect::<String>(),
+        )
+        .unwrap();
+        for (id, sesion) in [
+            ("REV-T--aaaa--inverso", "ses_rev_ociosa_1"),
+            ("REV-T--aaaa--comportamiento", "ses_rev_ocupada_2"),
+        ] {
+            std::fs::write(
+                lanzar.join(format!("{id}.delivery")),
+                json!({"id": id, "ticket": "T", "status": "lanzado", "session": sesion, "harness": "opencode"})
+                    .to_string(),
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            titular(&inbox, "dev-T"),
+            Titular::Existe,
+            "la sesión ociosa del revisor no es la muerte del dev"
+        );
+        assert_eq!(
+            situacion_ticket(&inbox, "T"),
+            Situacion::Espera,
+            "la sesión ocupada del revisor no es la vida del dev"
+        );
     }
 }

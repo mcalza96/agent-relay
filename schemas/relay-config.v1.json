@@ -843,7 +843,8 @@
             "vigia_corte_gracia_s": 300,
             "vigia_huella_mb": 2048,
             "vigia_intervalo_s": 60,
-            "vigia_lento_s": 2
+            "vigia_lento_s": 2,
+            "vigia_silencio_modelo_min": 10
           }
         },
         "ui": {
@@ -1334,6 +1335,11 @@
         "vigia_lento_s": {
           "format": "double",
           "type": "number"
+        },
+        "vigia_silencio_modelo_min": {
+          "description": "Minutes of model silence before the watcher's one notice of the\nstretch (DEV-VIDA-INTENTO point 1): silence never interrupts.",
+          "format": "double",
+          "type": "number"
         }
       },
       "required": [
@@ -1383,6 +1389,7 @@
         "aviso_pm_sin_leer_min",
         "pm_vivo_min",
         "vigia_lento_s",
+        "vigia_silencio_modelo_min",
         "barrido_intervalo_s",
         "kick_intervalo_s",
         "gate_disco_min_gb",
