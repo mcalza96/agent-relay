@@ -44,7 +44,7 @@ pub trait Superficie {
 /// The receipt record of a launch hosted by `s` (stored next to the
 /// session and the pid, read back by [`crate::fabrica::cerrar_de_recibo`]).
 #[must_use]
-pub fn recibo(s: &dyn Superficie, abierta: &Abierta) -> Value {
+pub fn registro_de_superficie(s: &dyn Superficie, abierta: &Abierta) -> Value {
     json!({"nombre": s.nombre(), "handle": abierta.handle})
 }
 

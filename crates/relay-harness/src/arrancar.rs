@@ -309,7 +309,7 @@ pub fn arrancar_en(
             return directo();
         }
     };
-    let registro = crate::superficie::recibo(s, &abierta);
+    let registro = crate::superficie::registro_de_superficie(s, &abierta);
     let proceso = Hospedado {
         superficie: s,
         abierta,
