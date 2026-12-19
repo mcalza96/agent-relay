@@ -126,6 +126,14 @@ fn corre(skill: &Path, casa: &Path, inbox: &Path, base: &Path, cwd: &Path) -> Sa
     cmd.env("SCRUM_SKILL", skill);
     cmd.env("AGENT_RELAY_DIR", casa);
     cmd.env("HOME", base.join("home"));
+    cmd.env(
+        "PATH",
+        format!(
+            "{}:{}",
+            base.join("bin").display(),
+            std::env::var("PATH").unwrap_or_default()
+        ),
+    );
     for var in [
         "SCRUM_GESTION",
         "GESTION",
@@ -405,4 +413,78 @@ fn plugin_version_moves_with_hooks() {
         hash, 0x3330_53fb_66fd_9935,
         "hooks/ changed since 0.3.4: bump plugin.json + marketplace.json and re-pin this digest"
     );
+}
+
+/// Skill catalog offering `version` for the buzon-relay plugin.
+fn ofrecer_plugin(skill: &Path, version: &str) {
+    std::fs::create_dir_all(skill.join(".claude-plugin")).unwrap();
+    std::fs::write(
+        skill.join(".claude-plugin/marketplace.json"),
+        format!(r#"{{"plugins": [{{"name": "buzon-relay", "version": "{version}"}}]}}"#),
+    )
+    .unwrap();
+}
+
+/// `installed_plugins.json` under the fixture HOME: one project row.
+fn instalar_registro(base: &Path, project: &Path, version: &str) {
+    let file = base.join("home/.claude/plugins/installed_plugins.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        format!(
+            r#"{{"version": 2, "plugins": {{"buzon-relay@agent-relay": [{{"scope": "project", "projectPath": "{}", "version": "{version}"}}]}}}}"#,
+            project.display()
+        ),
+    )
+    .unwrap();
+}
+
+/// Fake `claude` on PATH: records its argv and exits 0. Returns the log.
+fn doble_claude(base: &Path) -> PathBuf {
+    let bin = base.join("bin/claude");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    let llamadas = base.join("claude-llamadas.txt");
+    std::fs::write(
+        &bin,
+        format!("#!/bin/sh\necho \"$@\" >> '{}'\n", llamadas.display()),
+    )
+    .unwrap();
+    relay_core::fs::make_executable(&bin).unwrap();
+    llamadas
+}
+
+#[test]
+fn a_stale_installed_plugin_is_updated_and_announced() {
+    let base = tempfile::tempdir().unwrap();
+    let skill = skill_clone(base.path());
+    ofrecer_plugin(&skill, "0.3.2");
+    let (project, inbox, casa) = proyecto(base.path());
+    instalar_registro(base.path(), &project, "0.3.0");
+    let llamadas = doble_claude(base.path());
+    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
+    assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let llamadas = std::fs::read_to_string(llamadas).unwrap();
+    assert!(
+        llamadas.contains("plugin update buzon-relay@agent-relay"),
+        "{llamadas}"
+    );
+    assert!(llamadas.contains("--scope project"), "{llamadas}");
+    assert!(
+        stdout.contains("plugin actualizado de 0.3.0 a 0.3.2: reinicia o recarga los plugins"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn a_matching_plugin_version_runs_nothing() {
+    let base = tempfile::tempdir().unwrap();
+    let skill = skill_clone(base.path());
+    ofrecer_plugin(&skill, "0.3.2");
+    let (project, inbox, casa) = proyecto(base.path());
+    instalar_registro(base.path(), &project, "0.3.2");
+    let llamadas = doble_claude(base.path());
+    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
+    assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(!llamadas.exists(), "no CLI call for a matching version");
+    assert!(!stdout.contains("plugin actualizado"), "{stdout}");
 }
