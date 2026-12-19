@@ -23,6 +23,34 @@ impl<'a> Reanudar<'a> {
     }
 }
 
+/// ENCARGO-RESUELTO-AL-ENTREGAR: once the pedido is no longer stopped, the
+/// `resume:sin-causa` notice stops being pending in the PM's mailbox. The
+/// mailbox's own mechanism marks it resolved (the one a superseded fact
+/// uses, `relay_avisos::envio::reemplazar`): the unread row is annotated
+/// and acked. A notice the PM already read, or none, is left alone.
+pub(crate) fn resolver_encargo(inbox: &Path, pm: &str, ticket: &str, pedido: &str, cuando: &str) {
+    let Ok(buzon) = relay_notify::mailbox::Mailbox::new(inbox, pm) else {
+        return;
+    };
+    let Ok(mensajes) = buzon.messages() else {
+        return;
+    };
+    let cabeza = format!("[encargo] {ticket}:");
+    let detenido = format!("{pedido} pedido detenido");
+    for m in mensajes {
+        if !m.unread()
+            || m.sender != "motor"
+            || !m.text.starts_with(&cabeza)
+            || !m.text.contains(&detenido)
+        {
+            continue;
+        }
+        let _ = buzon.rewrite_unread(&m.id, Some((cuando, "")), |texto| {
+            format!("{texto} (sistema: pedido ya no está detenido)")
+        });
+    }
+}
+
 fn salidas(inbox: &Path, entry: &Value, pid: &str, ticket: &str, motivo: &str) -> String {
     let pm = texto_lleno(entry, "pm").unwrap_or("");
     format!(
