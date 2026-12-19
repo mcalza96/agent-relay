@@ -350,9 +350,18 @@ fn from_an_empty_directory_to_a_merge_reaching_the_gate() {
     let fila = |o: &Output| -> Value {
         serde_json::from_slice(&o.stdout).unwrap_or_else(|_| json!({"salida": texto(o)}))
     };
+    // The gate queue is the real effect of a queued merge, not the summary.
+    let cola = gestion.join(".sesiones").join("gate-cola.jsonl");
+    let en_cola = || -> usize {
+        std::fs::read_to_string(&cola)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .count()
+    };
 
     // Without the PM's review the merge stops and names the missing review:
-    // it is an error and it asks for no gate.
+    // it is an error, it asks for no gate and it queues nothing.
     let o = mergear();
     assert_eq!(o.status.code(), Some(2), "{}", texto(&o));
     let v = fila(&o);
@@ -362,6 +371,7 @@ fn from_an_empty_directory_to_a_merge_reaching_the_gate() {
     assert!(salida.contains("falta revisar ok del PM"), "{v}");
     assert!(salida.contains("PR #7"), "{v}");
     assert!(salida.contains("dev_worktree revisar"), "{v}");
+    assert_eq!(en_cola(), 0, "sin revisión no se encola nada");
 
     // The ok through the same command the product uses; the reviewer (the PO)
     // is not the author of the PR.
@@ -387,4 +397,5 @@ fn from_an_empty_directory_to_a_merge_reaching_the_gate() {
         v["gate_pedido"].as_str().is_some_and(|g| !g.is_empty()),
         "{v}"
     );
+    assert_eq!(en_cola(), 1, "el ok del PM encola el merge");
 }
