@@ -100,6 +100,17 @@ impl<G: Git> TickReal<'_, G> {
 
 impl<G: Git> Reconcilio for TickReal<'_, G> {
     fn respaldo(&mut self, entry: &Value) -> (Option<String>, bool) {
+        // A reviewer claim already carries its session: it is never
+        // requeued as a launch that lost it.
+        if crate::revisores::es_entrada(entry) {
+            return (
+                entry
+                    .get("session")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                true,
+            );
+        }
         match (campo(entry, "harness"), &self.opencode) {
             ("" | "opencode", Some(o)) => (
                 o.sesion_por_titulo(campo(entry, "title")).ok().flatten(),
@@ -166,6 +177,27 @@ impl<G: Git> Tick for TickReal<'_, G> {
         reconciliar(
             self,
             self.root.to_path_buf().as_path(),
+            relay_core::entorno::epoch_now(),
+        );
+        // REVISORES-AL-REGISTRAR: the reviewer lane is drained here too. A
+        // finished verdict is recorded and noticed; a dead one is noticed as
+        // unavailable. Nothing of it blocks the dev queue.
+        let estado = |sid: &str| -> Option<&'static str> {
+            use relay_harness::sesion::{Estado as S, ObservarSesion};
+            Some(match self.opencode.as_ref()?.estado(sid).ok()? {
+                S::Ocupada => "ocupada",
+                S::Inactiva => "inactiva",
+                S::Muerta => "muerta",
+            })
+        };
+        let entorno = crate::avisos_real::EntornoReal {
+            root: self.root.to_path_buf(),
+            relay: self.relay.map(std::path::Path::to_path_buf),
+        };
+        crate::revisores::procesar(
+            self.root,
+            &estado,
+            &entorno,
             relay_core::entorno::epoch_now(),
         );
     }
@@ -260,13 +292,17 @@ impl<G: Git> Tick for TickReal<'_, G> {
         ) {
             return Some(e);
         }
-        let gate: Vec<Value> = relay_gate::cola_io::leer(&self.gestion)
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|e| serde_json::to_value(e).ok())
-            .collect();
-        if let Some(e) = rechazo_entrega_en_cola(c.campo("ticket"), &gate) {
-            return Some(e);
+        // A reviewer of an already registered PR is not a new dev delivery:
+        // the gate queue of the ticket does not hold it.
+        if !crate::revisores::es_entrada(&c.datos) {
+            let gate: Vec<Value> = relay_gate::cola_io::leer(&self.gestion)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|e| serde_json::to_value(e).ok())
+                .collect();
+            if let Some(e) = rechazo_entrega_en_cola(c.campo("ticket"), &gate) {
+                return Some(e);
+            }
         }
         let project = c
             .campo("project")
@@ -309,7 +345,11 @@ impl<G: Git> Tick for TickReal<'_, G> {
             return Some(e);
         }
         let ticket = c.campo("ticket").unwrap_or("").to_string();
+        let revisor = crate::revisores::es_entrada(&c.datos);
         let texto = match std::fs::read_to_string(c.campo("prompt").unwrap_or("")) {
+            // The reviewer prompt is the rendered template: it already
+            // carries its own destination, no `TO: dev-` is prepended.
+            Ok(t) if revisor => t,
             Ok(t) => prompt_dev(&t, &ticket),
             Err(e) => return Some(e.to_string()),
         };

@@ -49,8 +49,13 @@ pub fn asistente(root: &Path) -> String {
 }
 
 /// The receipt of the request the notice is about: by ticket, else by PR.
+/// Review requests share the queue and carry the ticket, but they are not
+/// the request: they never answer for it (their id could sort first).
 fn pedido(root: &Path, ticket: Option<&str>, pr: Option<u64>) -> Value {
-    let todos = relay_log::receipts_at(root);
+    let todos: Vec<(String, Value)> = relay_log::receipts_at(root)
+        .into_iter()
+        .filter(|(_, d)| !crate::revisores::es_entrada(d))
+        .collect();
     if let Some(t) = ticket {
         if let Some(d) = todos.iter().find_map(|(id, d)| {
             (id == t || d.get("ticket").and_then(Value::as_str) == Some(t)).then_some(d)

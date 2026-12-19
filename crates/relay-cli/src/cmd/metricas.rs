@@ -188,9 +188,13 @@ pub fn run(args: &[String]) -> i32 {
             return 1;
         }
     };
+    // REVISORES-AL-REGISTRAR: the reviewer lane's numbers, the input to
+    // decide phase 3 (binding or not). Read from the management's store.
+    let revisiones = relay_engine::revisores::metricas(&gestion);
     if args.iter().any(|a| a == "--json") {
         let mut j = informe.json();
         j["escrito"] = destino.display().to_string().into();
+        j["revisiones"] = revisiones.json();
         println!("{j}");
         return 0;
     }
@@ -204,6 +208,8 @@ pub fn run(args: &[String]) -> i32 {
     println!("{}", informe.linea.render());
     println!();
     println!("{}", informe.perdidas.render());
+    println!();
+    println!("{}", revisiones.linea());
     println!();
     println!("escrito: {}", destino.display());
     0
