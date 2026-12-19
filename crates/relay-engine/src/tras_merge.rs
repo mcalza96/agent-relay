@@ -3,7 +3,7 @@
 use crate::avisos_real::{config_de, EntornoReal};
 use crate::cierre::cerrar;
 use relay_avisos::envio::{enviar, hecho_merge, Entorno, Envio};
-use relay_config::roles::{buzon_de_rol, PO_POR_DEFECTO};
+use relay_config::po_de;
 use relay_core::json::texto;
 use relay_git::arbol::GitCli;
 use relay_request::alarmas::retirar_rojos_mergeados;
@@ -102,11 +102,10 @@ fn integrado(root: &Path, m: &Merge, entry: &Value, result: &Value, cuerpo: &str
         .get("sin-sincronizar")
         .and_then(Value::as_str)
         .map(|a| format!("Aviso: {a}. "));
-    let roles = config_de(root).roles_vigentes();
-    let po = buzon_de_rol(&roles, "po").unwrap_or(PO_POR_DEFECTO);
+    let po = po_de(&config_de(root));
     let pm = Some(texto(entry, "pm"))
         .filter(|p| !p.is_empty())
-        .or(aviso.as_ref().map(|_| po));
+        .or(aviso.as_ref().map(|_| po.as_str()));
     let candados = m
         .candados_ok
         .map(str::trim)

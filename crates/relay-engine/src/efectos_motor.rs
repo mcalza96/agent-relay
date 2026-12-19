@@ -83,7 +83,7 @@ struct Lecturas<'m> {
 
 impl Ejecutor for EfectosMotor<'_> {
     fn buzon_de_rol(&self, rol: &str) -> Option<String> {
-        crate::avisos_real::buzon_de_rol(self.raiz, rol)
+        relay_config::buzon_de_rol_en(self.raiz, rol)
     }
 
     fn publicar_estado(&self, pedido: &str, head: &str, verde: bool) -> Result<(), String> {
@@ -460,7 +460,7 @@ fn dev_titular_terminado(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> bool {
 /// Whether `buzon` is a role mailbox of the project or a registered PM.
 fn buzon_existe(raiz: &Path, buzon: &str) -> bool {
     let cfg = crate::avisos_real::config_de(raiz);
-    let roles = cfg.roles_vigentes();
+    let roles = relay_config::roles_efectivos(&cfg);
     let mut nombres: Vec<&str> = roles.keys().map(String::as_str).collect();
     nombres.push("po");
     nombres.push("tecnica");

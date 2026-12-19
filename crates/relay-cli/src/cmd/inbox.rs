@@ -46,10 +46,10 @@ fn root_of(args: &Args) -> Option<&str> {
 /// another mailbox (agent-relay: `claude`) never leaves a message in a
 /// `PO.md` nobody reads. Any other name, or no declaration, stays as is.
 fn po_alias(root: &Path, to: &str) -> String {
-    if to != relay_config::roles::PO_POR_DEFECTO {
+    if !relay_config::es_nombre_po(to) {
         return to.to_string();
     }
-    relay_engine::avisos_real::buzon_de_rol(root, "po").unwrap_or_else(|| to.to_string())
+    relay_config::buzon_de_rol_en(root, "po").unwrap_or_else(|| to.to_string())
 }
 
 /// `send --pide <tipo> --ticket <ID> [--head <SHA>] [--reemplazo <test::nombre>]… "<motivo>"`:

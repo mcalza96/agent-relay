@@ -9,6 +9,7 @@ mod ancla;
 mod away;
 mod baseline;
 mod bases_sueltas_cli;
+mod buzon_unico;
 mod cerrar_cli;
 mod cerrar_mergeada_rebasada;
 mod cerrar_sin_merge_cli;

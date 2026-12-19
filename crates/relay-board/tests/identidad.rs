@@ -57,10 +57,11 @@ fn sin_config_rigen_los_historicos() {
     std::fs::create_dir_all(&sub).expect("subdirectorio");
     let valores = relay_board::identidad::valores_en(&sub).expect("sin config no falla");
     assert_eq!(valores.po, "PO");
-    assert_eq!(valores.buzones, vec!["PO", "claude"]);
+    // Dueño 2026-12-18: sin [roles.tecnica], técnica lee el buzón del PO.
+    assert_eq!(valores.buzones, vec!["PO"]);
     assert_eq!(valores.po_espera_min, 10.0);
     assert_eq!(valores.pendientes_tope_s, None);
-    insta::assert_snapshot!(serde_json::to_string(&a_json(&valores)).expect("serializa"), @r###"{"buzones":["PO","claude"],"pendientes_tope_s":null,"po":"PO","po_espera_min":10.0}"###);
+    insta::assert_snapshot!(serde_json::to_string(&a_json(&valores)).expect("serializa"), @r###"{"buzones":["PO"],"pendientes_tope_s":null,"po":"PO","po_espera_min":10.0}"###);
 }
 
 #[test]

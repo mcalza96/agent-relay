@@ -1135,11 +1135,7 @@ fn aviso_linea(
         root: root.to_path_buf(),
         relay: std::env::current_exe().ok(),
     };
-    let po = relay_engine::avisos_real::config_de(root)
-        .roles_vigentes()
-        .get("po")
-        .and_then(|r| r.buzon.clone())
-        .filter(|b| !b.is_empty());
+    let po = Some(relay_config::po_de_en(root)).filter(|b| !b.is_empty());
     let mut destinos = vec![fila.quien.clone().filter(|q| !q.is_empty())];
     if fila.tipo == "merge" {
         destinos.push(po.clone());

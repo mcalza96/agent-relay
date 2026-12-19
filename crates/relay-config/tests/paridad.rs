@@ -102,7 +102,7 @@ fn roles_responden_como_python() {
     let roles = config.roles_vigentes();
     assert_eq!(relay_config::harness(&roles, "pm"), Some("codex"));
     assert_eq!(relay_config::modelo(&roles, "dev"), Some("gpt-6-luna"));
-    assert!(relay_config::puede(&roles, "claude", "mergear"));
+    assert!(relay_config::puede(&roles, "PO", "mergear"));
     assert!(!relay_config::puede(&roles, "claude", "aprobar:po"));
     assert!(!relay_config::puede(&roles, "nadie", "autoriza:tope"));
     assert!(!relay_config::puede(
@@ -114,12 +114,13 @@ fn roles_responden_como_python() {
 
 #[test]
 fn the_mailbox_that_merges_is_the_role_holding_mergear() {
-    // `relay away merge` refused claude as "only the PO (PO)": the po role
-    // has no mailbox, and merging is the tecnica role's action (claude).
+    // Merging is the tecnica role's action; without a declared tecnica
+    // mailbox it reads the PO's (dueño 2026-12-18: tecnica falls back to the
+    // PO mailbox, never to a hard-coded `claude`).
     let roles = leer_fixture().roles_vigentes();
     assert_eq!(
         relay_config::roles::buzon_con_accion(&roles, "mergear"),
-        Some("claude")
+        Some("PO")
     );
     assert_eq!(
         relay_config::roles::buzon_con_accion(&roles, "no-existe"),

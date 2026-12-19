@@ -50,10 +50,12 @@ pub fn pasar(
 ) -> Vec<String> {
     let tecnica = ejecutor
         .buzon_de_rol("tecnica")
-        .unwrap_or_else(|| "claude".to_string());
+        .or_else(|| relay_config::buzon_de_rol_en(raiz, "tecnica"))
+        .unwrap_or_default();
     let po = ejecutor
         .buzon_de_rol("po")
-        .unwrap_or_else(|| "PO".to_string());
+        .or_else(|| relay_config::buzon_de_rol_en(raiz, "po"))
+        .unwrap_or_default();
     let Some(filas) = filas(raiz, casa, ahora) else {
         return vec!["trabados: lanzables no respondió; sin cambios".to_string()];
     };

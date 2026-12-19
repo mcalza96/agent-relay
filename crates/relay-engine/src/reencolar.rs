@@ -188,7 +188,7 @@ pub fn dictamen(c: &Criterio) -> Result<(), String> {
         ));
     }
     if let Some(actor) = c.actor.map(str::trim).filter(|a| !a.is_empty()) {
-        let po = crate::avisos_real::buzon_de_rol(c.root, "po").unwrap_or_default();
+        let po = relay_config::buzon_de_rol_en(c.root, "po").unwrap_or_default();
         let es_pm = c.pm.is_some_and(|pm| pm == actor);
         if !es_pm && actor != po {
             return Err(format!(

@@ -349,9 +349,56 @@ fn with_ui_the_po_and_tecnica_mailboxes_each_get_the_encargo() {
     }
 }
 
-/// FIRMA-AVISO-ZONAS (#1820 shape): a repo without UI whose protected
-/// zones the diff never touches. `project` is its path, `base` its
-/// `origin/main` head.
+/// M-5349: the `--pide candados-ok` request is written to the mailbox that
+/// holds the authorization (técnica), resolved from the management, never
+/// to the PM that owns the pedido nor to a historic literal.
+#[test]
+fn the_candados_request_goes_to_the_declared_tecnica_mailbox() {
+    const PO: &str = "PO-de-prueba";
+    const TEC: &str = "TEC-de-prueba";
+    let d = repo();
+    let p = d.path();
+    std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
+    std::fs::write(
+        p.join(".agent-relay/proyecto.toml"),
+        "merge_autoriza = [\"tecnica\"]\n",
+    )
+    .unwrap();
+    let base = commit(
+        p,
+        "tests/test_a.py",
+        "def test_a():\n    assert 1 == 1\n    assert 2 == 2\n",
+    );
+    let head = commit(p, "tests/test_a.py", "def test_a():\n    assert 1 == 1\n");
+    let gestion = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(gestion.path().join(".agent-relay")).unwrap();
+    std::fs::write(
+        gestion.path().join(".agent-relay/proyecto.toml"),
+        format!(
+            "[roles.po]\nbuzon = \"{PO}\"\n\
+             [roles.tecnica]\nbuzon = \"{TEC}\"\n\
+             acciones = [\"aprobar:tecnica\", \"autoriza:candados-ok\"]\n"
+        ),
+    )
+    .unwrap();
+    let root = gestion.path().join("inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    let entry = json!({"id": "T-8--PM-x--1", "project": p.to_str().unwrap(), "base": base,
+                       "pm": "PM-x"});
+    let data = json!({"pr": 8, "pr_head": head, "pr_repo": "o/r"});
+    assert!(llamar(&root, &entry, &data).is_some());
+    let tec = std::fs::read_to_string(root.join(format!("{TEC}.md"))).unwrap_or_default();
+    assert!(tec.contains("--pide candados-ok"), "{tec}");
+    assert!(
+        !root.join("PM-x.md").exists(),
+        "the request must not go to the pedido's PM"
+    );
+    assert!(
+        !root.join("claude.md").exists(),
+        "the request must not go to the historic technical mailbox"
+    );
+}
+
 fn repo_fuera_de_zonas() -> (tempfile::TempDir, String, String) {
     let d = repo();
     let proyecto = d.path().to_str().unwrap().to_string();

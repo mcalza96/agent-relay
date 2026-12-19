@@ -47,7 +47,8 @@ fn buzones_sin_config_dan_los_historicos() {
     let (_g, _gestion, inbox) = gestion(None, None);
     let mapa = buzones(&inbox).unwrap();
     assert_eq!(mapa.get("po").map(String::as_str), Some("PO"));
-    assert_eq!(mapa.get("tecnica").map(String::as_str), Some("claude"));
+    // Dueño 2026-12-18: sin [roles.tecnica], técnica lee el buzón del PO.
+    assert_eq!(mapa.get("tecnica").map(String::as_str), Some("PO"));
     assert_eq!(mapa.get("urgencias"), None);
 }
 

@@ -5,8 +5,7 @@
 //! State: `<inbox>/.pr-watch.json` (`notified`), lock `<inbox>/.pr-watch.lock`.
 
 use relay_avisos::envio::{enviar, Envio};
-use relay_config::roles::PO_POR_DEFECTO;
-use relay_engine::avisos_real::{buzon_de_rol, EntornoReal};
+use relay_engine::avisos_real::EntornoReal;
 use relay_git::{abiertas, GhCli};
 use relay_notify::mailbox::token_delivered;
 use serde_json::Value;
@@ -27,7 +26,11 @@ pub fn run(args: &[String]) -> i32 {
 
 /// The sweep notices; a failure is one retryable line, not an error.
 fn escanear(repo: &Path) -> Vec<String> {
-    let root = relay_config::gestion_declarada(repo).join("inbox");
+    // A dev worktree answers with its owning management (marker), like
+    // `registrar`; elsewhere the declared gestion or the checkout itself.
+    let root = super::verificar::raiz_gestion(&relay_core::entorno::Sistema, repo)
+        .unwrap_or_else(|_| relay_config::gestion_declarada(repo))
+        .join("inbox");
     if !root.is_dir() {
         return vec![format!("PRs: buzón ausente: {}", root.display())];
     }
@@ -56,7 +59,7 @@ fn barrer(repo: &Path, root: &Path) -> Result<Vec<String>, String> {
     let (name, pulls) = abiertas(&GhCli, &repo.to_string_lossy()).map_err(|e| e.to_string())?;
     let path = root.join(".pr-watch.json");
     let mut seen = notificados(&path)?;
-    let po = buzon_de_rol(root, "po").unwrap_or_else(|| PO_POR_DEFECTO.to_string());
+    let po = relay_config::po_de_en(root);
     let entorno = EntornoReal {
         root: root.to_path_buf(),
         relay: std::env::current_exe().ok(),
