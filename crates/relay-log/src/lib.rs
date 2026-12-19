@@ -69,6 +69,15 @@ pub use relaunch_cause::{
 /// entra solo por `registrar_latido`, sin pasar por la tabla de transiciones.
 pub const TIPO_LATIDO_CHECK: &str = "check.tick";
 
+/// Canonical UTC stamp for a written `ts`: the one normalizer lives in
+/// `relay_core::tiempo::utc`, so no writer stores the machine's local
+/// offset. An unparseable legacy stamp passes through unchanged (history
+/// keeps its text and readers normalize it).
+#[must_use]
+pub fn ts_utc(texto: &str) -> String {
+    relay_core::tiempo::utc(texto).unwrap_or_else(|| texto.to_string())
+}
+
 /// ¿Es un tipo reservado (hoy solo el latido del check)?
 #[must_use]
 pub fn es_reservado(tipo: &str) -> bool {

@@ -18,13 +18,15 @@ const TRAMOS: [&str; 4] = [
 
 /// Canonical request-cycle stages (METRICAS-PERT), in order. A stage sample
 /// spans two consecutive entries of this list when both were observed for
-/// the same request.
-const STAGES: [&str; 9] = [
+/// the same request. `RevisionPm` is the PM's review fact (REVISION-PM-
+/// EXIGIDA): the tramo review → signature → queue is measured on it.
+const STAGES: [&str; 10] = [
     "Lanzado",
     "Arrancado",
     "Entregado",
     "ARevision",
     "PrAbierta",
+    "RevisionPm",
     "Firmada",
     "EncoladaMerge",
     "GateTerminado",
@@ -131,7 +133,7 @@ fn stage_stats(f: &Fuentes, v: &Ventana) -> (String, usize) {
             0,
         );
     }
-    let mut first: BTreeMap<String, [Option<Ts>; 9]> = BTreeMap::new();
+    let mut first: BTreeMap<String, [Option<Ts>; 10]> = BTreeMap::new();
     for event in &f.typed_events {
         let Some(index) = STAGES.iter().position(|stage| *stage == event.kind) else {
             continue;
@@ -139,7 +141,7 @@ fn stage_stats(f: &Fuentes, v: &Ventana) -> (String, usize) {
         let Some(ts) = event.ts.filter(|ts| v.dentro(Some(*ts))) else {
             continue;
         };
-        let slots = first.entry(event.request.clone()).or_insert([None; 9]);
+        let slots = first.entry(event.request.clone()).or_insert([None; 10]);
         if slots[index].is_none_or(|current| ts < current) {
             slots[index] = Some(ts);
         }

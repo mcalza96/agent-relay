@@ -83,7 +83,7 @@ pub(crate) fn escribir(
     })?;
     let dentro = cuerpo(&plano)?.clone();
     let actor = campo_texto(&dentro, "actor")?;
-    let ts = campo_texto(&dentro, "en")?;
+    let ts = crate::ts_utc(&campo_texto(&dentro, "en")?);
     let intento = dentro
         .get("intento")
         .and_then(|v| v.as_str())
@@ -809,6 +809,9 @@ fn registrar_recibo_modo(
     // pass non-RFC3339 stamps that must still yield a valid typed event, so
     // history keeps the epoch fallback. The live path never invents one:
     // an unparseable stamp with no parseable receipt date fails closed.
+    // Whatever parses is stored in UTC: the one normalizer, never a local
+    // offset (old rows keep their text and readers normalize it).
+    let ts = crate::ts_utc(ts);
     let en_t = match Instante::nuevo(ts.to_string()) {
         Ok(i) => i,
         Err(_) => {
@@ -991,6 +994,7 @@ pub fn registrar_latido(
     origen: &str,
 ) -> Result<i64, Error> {
     let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let ts = crate::ts_utc(ts);
     tx.execute(
         "INSERT INTO eventos(pedido, intento, tipo, datos, actor, ts, origen)
          VALUES(?1, NULL, ?2, '{}', ?3, ?4, ?5)",

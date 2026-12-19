@@ -72,6 +72,9 @@ fn esperada(
         (Fase::EnColaMerge, Paso::AbrirPr) => va(Fase::PrAbierta),
         (Fase::PrAbierta, Paso::Firmar) => va(Fase::Firmada),
         (Fase::Firmada, Paso::Firmar) => va(Fase::Firmada),
+        // FLUJO-UN-ACTO-UN-EVENTO: outside every signature zone the queue is
+        // entered without a signature; it is its own act.
+        (Fase::PrAbierta, Paso::Encolar) => va(Fase::EnColaMerge),
         (Fase::Firmada, Paso::Encolar) => va(Fase::EnColaMerge),
         (Fase::EnColaMerge, Paso::Encolar) => va(Fase::EnColaMerge),
         (Fase::EnColaMerge, Paso::Mergar) => va(Fase::Mergeado),

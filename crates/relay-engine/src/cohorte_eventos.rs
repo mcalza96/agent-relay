@@ -1,11 +1,12 @@
-//! Typed command events (CONS-MAQUINA, ex EVENTOS-T1b): `aprobar`,
-//! `encolar_merge` and the merge gate record their own step through
-//! `relay_log::registrar` for every order of the PR. An order without a
-//! stored projection is a legacy order: it is seeded from its receipt
-//! through the history importer (`importar_recibo`, the only place the
-//! shortest-path derivation with its fill-in values still lives), never
+//! Typed command events (CONS-MAQUINA, ex EVENTOS-T1b): the merge queue,
+//! the close of a forge merge and the merge gate record their own step
+//! through `relay_log::registrar` for every order of the PR. An order
+//! without a stored projection is a legacy order: it is seeded from its
+//! receipt through the history importer (`importar_recibo`, the only place
+//! the shortest-path derivation with its fill-in values still lives), never
 //! through the live one-transition write; a step the table refuses is an
-//! error and writes nothing (fail-closed).
+//! error and writes nothing (fail-closed). The signature is not recorded
+//! here: it is the PO's own act (`aprobar`).
 
 use relay_core::estado::Estado;
 use relay_core::evento::{Actor, Evento, Instante};
@@ -13,95 +14,33 @@ use relay_core::ids::{PedidoId, Sha};
 use relay_request::recibos;
 use std::path::Path;
 
-/// Records `Firmada{head}` for every order of PR `pr` not yet covered over
-/// `head`, then `EncoladaMerge` for all of them: the typed walk a merge
-/// stands on (`encolar_merge`, and a manual `fusionar` over a judged head).
-/// `aprobar` may have recorded the signature first; never stack a second
-/// event for a covered order. `nota` binds the signature to its provenance
-/// (None for a real signature); without a stored projection this is a no-op
-/// through [`registrar_pedidos`].
-pub fn registrar_firmada_y_encolada(
-    root: &Path,
-    pr: u64,
-    head: &str,
-    actor: &str,
-    en: &str,
-    nota: Option<&str>,
-) -> Result<usize, String> {
-    registrar_firmada_y_encolada_pedidos(
-        root,
-        &recibos::pedidos_de_pr(root, pr),
-        head,
-        actor,
-        en,
-        nota,
-    )
+/// Records `EncoladaMerge` for every order of PR `pr`: the queue step a
+/// merge stands on. The signature is its own act (`aprobar`, which records
+/// the real signer); the queue never records one.
+pub fn registrar_encolada(root: &Path, pr: u64, actor: &str, en: &str) -> Result<usize, String> {
+    registrar_encolada_pedidos(root, &recibos::pedidos_de_pr(root, pr), actor, en)
 }
 
-/// The shared walk over an explicit order list: `Firmada{head}` when
-/// uncovered, then `EncoladaMerge`.
-fn registrar_firmada_y_encolada_pedidos(
+/// The shared walk over an explicit order list: one `EncoladaMerge` per
+/// order, nothing else.
+fn registrar_encolada_pedidos(
     root: &Path,
     pedidos: &[String],
-    head: &str,
     actor: &str,
     en: &str,
-    nota: Option<&str>,
 ) -> Result<usize, String> {
-    let head_sha = Sha::nuevo(head).map_err(|e| e.to_string())?;
-    let nota = nota.map(str::to_string);
-    // The order owes `Firmada{head}` by its standing state, not by history:
-    // a merge red sends a signed order back to `PrAbierta` while its old
-    // `Firmada` over the same head stays in the log (#2018, #1930).
-    let sin_firmada: Vec<String> = match relay_log::connect_if_present(&relay_log::ruta_db(root)) {
-        Some(base) => pedidos
-            .iter()
-            .filter(|id| debe_firmada(&base, id, head))
-            .cloned()
-            .collect(),
-        None => pedidos.to_vec(),
-    };
-    let n = registrar_pedidos(root, &sin_firmada, actor, en, |pedido, actor, en| {
-        Evento::Firmada {
-            pedido,
-            head: head_sha.clone(),
-            actor,
-            en,
-            // Seeded from the approvals file: signer identity is unrecorded.
-            harness: None,
-            sesion: None,
-            nota: nota.clone(),
-        }
-    })?;
-    let m = registrar_pedidos(root, pedidos, actor, en, |pedido, actor, en| {
+    registrar_pedidos(root, pedidos, actor, en, |pedido, actor, en| {
         Evento::EncoladaMerge { pedido, actor, en }
-    })?;
-    Ok(n + m)
+    })
 }
 
-/// Whether `id` still owes `Firmada{head}` before `EncoladaMerge`: an open
-/// PR, or a signature over another head. A legacy order without a stored
-/// projection falls back to the log (any `Firmada` over `head`).
-fn debe_firmada(base: &rusqlite::Connection, id: &str, head: &str) -> bool {
-    let proyectada = PedidoId::nuevo(id.to_string())
-        .ok()
-        .and_then(|pid| relay_log::proyeccion::leer(base, &pid).ok().flatten());
-    match proyectada.as_ref().map(|p| p.estado()) {
-        Some(Estado::PrAbierta { .. }) => true,
-        Some(Estado::Firmada { head: firmado }) => {
-            firmado.as_ref().map(|h| h.as_str()) != Some(head)
-        }
-        Some(_) => false,
-        None => !relay_log::firmada_cubre(base, id, head).unwrap_or(false),
-    }
-}
-
-/// Records `Mergeada` for each listed order that lacks it, walking the
-/// same steps `fusionar` records for its merge through the shared walk
-/// above (only over the missing ones, with the rebuilt-signature note)
-/// then `Mergeada`: the close of a forge-merged PR whose head was rebased
-/// owes the machine that step before `Cerrado`, and an order already
-/// `Mergeada` records nothing.
+/// Records `Mergeada` for each listed order that lacks it, after the queue
+/// step (`EncoladaMerge`, the shared walk above) for the ones still outside
+/// it: the close of a forge-merged PR whose head was rebased owes the
+/// machine that step before `Cerrado`, and an order already `Mergeada`
+/// records nothing. No signature is ever rebuilt: the forge merge is not a
+/// PO act, and a `Firmada` without a real signer is exactly what this
+/// ticket separates.
 pub fn registrar_mergeada_si_falta(
     root: &Path,
     pedidos: &[String],
@@ -111,18 +50,11 @@ pub fn registrar_mergeada_si_falta(
 ) -> Result<usize, String> {
     let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
         // No event base: no projection stands anywhere, so every order owes
-        // the full walk before `Mergeada`.
+        // the queue step before `Mergeada`.
         if pedidos.is_empty() {
             return Ok(0);
         }
-        registrar_firmada_y_encolada_pedidos(
-            root,
-            pedidos,
-            head,
-            actor,
-            en,
-            Some("reconstruida por cerrar: merge por forja sin firma del head"),
-        )?;
+        registrar_encolada_pedidos(root, pedidos, actor, en)?;
         return registrar_pedidos(root, pedidos, actor, en, |pedido, actor, en| {
             Evento::Mergeada {
                 pedido,
@@ -141,10 +73,9 @@ pub fn registrar_mergeada_si_falta(
         return Ok(0);
     }
     // CIERRE-PR-MERGEADA: an order already standing in the merge queue (or
-    // merged) went through the signature and queue steps; rebuilding a
-    // `Firmada` over it is refused by the transition table (`Firmada` is
-    // invalid in `EnColaMerge`), so only `Mergeada` is owed. Earlier orders
-    // still owe the full walk.
+    // merged) went through the queue step; a second `EncoladaMerge` over it
+    // adds nothing, so only `Mergeada` is owed. Earlier orders still owe the
+    // queue step.
     let en_cola = |id: &String| {
         let Ok(pid) = PedidoId::nuevo(id.clone()) else {
             return false;
@@ -156,18 +87,11 @@ pub fn registrar_mergeada_si_falta(
     };
     let previos: Vec<String> = faltan.iter().filter(|id| !en_cola(id)).cloned().collect();
     // Nobody signed this head: the forge merged it with no signature
-    // (#1672, #1685, #1679), so the rebuilt signature says so instead of
-    // passing as a real one.
+    // (#1672, #1685, #1679). The queue step is recorded so the machine can
+    // take `Mergeada`; no fake signature passes as a real one.
     if !previos.is_empty() {
         alinear_head_de_pr(root, &base, &previos, head, actor, en)?;
-        registrar_firmada_y_encolada_pedidos(
-            root,
-            &previos,
-            head,
-            actor,
-            en,
-            Some("reconstruida por cerrar: merge por forja sin firma del head"),
-        )?;
+        registrar_encolada_pedidos(root, &previos, actor, en)?;
     }
     registrar_pedidos(root, &faltan, actor, en, |pedido, actor, en| {
         Evento::Mergeada {
@@ -183,7 +107,7 @@ pub fn registrar_mergeada_si_falta(
 /// last `PrAbierta` (a re-place pushed after the record, #1672). Records
 /// `PrAbierta{pr, head}` for every order whose projection stands on that PR
 /// with another head, the same head-change step the motor records, so the
-/// rebuilt `Firmada{head}` that follows binds to the merged head (I3)
+/// `EncoladaMerge` that follows is the queue step of the merged head
 /// instead of being refused on every reconcile pass.
 fn alinear_head_de_pr(
     root: &Path,

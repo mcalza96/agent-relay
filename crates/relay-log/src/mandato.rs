@@ -86,6 +86,7 @@ fn insertar(
         [id],
         |f| f.get(0),
     )?;
+    let ts = crate::ts_utc(ts);
     tx.execute(
         "INSERT INTO eventos(pedido, intento, tipo, datos, actor, ts, origen)
          VALUES(?1, NULL, ?2, ?3, ?4, ?5, ?6)",

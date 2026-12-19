@@ -271,16 +271,16 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
         for id in recibos::pedidos_de_pr(a.root, a.pr) {
             let pid = relay_core::ids::PedidoId::nuevo(&id).map_err(|e| e.to_string())?;
             // Idempotent re-sign: an order already queued past the signature
-            // for this head keeps its coverage. Recording again would fail
-            // closed (`Firmada` only walks from `PrAbierta`/`Firmada`), while
-            // the requeue step below still reports the live row. Past the
+            // keeps its coverage. Recording again would fail closed
+            // (`Firmada` only walks from `PrAbierta`/`Firmada`), while the
+            // requeue step below still reports the live row. Past the
             // signature the policy is necessarily complete (the merge only
-            // queued on a satisfied policy), so skipping loses no signer.
-            let cubierta = relay_log::proyeccion::leer(&base, &pid)
+            // queued on a satisfied policy), so skipping loses no signer:
+            // the queue entry is its own act and never implies one.
+            let en_cola = relay_log::proyeccion::leer(&base, &pid)
                 .map_err(|e| e.to_string())?
-                .is_some_and(|p| *p.estado() == relay_core::estado::Estado::EnColaMerge)
-                && relay_log::firmada_cubre(&base, &id, a.sha).map_err(|e| e.to_string())?;
-            if cubierta {
+                .is_some_and(|p| *p.estado() == relay_core::estado::Estado::EnColaMerge);
+            if en_cola {
                 continue;
             }
             let evento = relay_core::evento::Evento::Firmada {

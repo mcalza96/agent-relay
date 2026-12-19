@@ -3,9 +3,10 @@
 //! signature over it is refused by the transition table (`Firmada` is
 //! invalid in `EnColaMerge`), so the close of a forge-merged PR whose head
 //! moved without updating the receipt used to fail instead of closing.
-//! Earlier orders still owe the full walk (signature plus queue), and when
+//! Earlier orders still owe the queue step, and when
 //! the forge merged a head the machine never saw (#1672: the PR moved past
-//! its last `PrAbierta`), the walk first records that head.
+//! its last `PrAbierta`), the walk first records that head. The walk never
+//! fabricates a `Firmada`: the forge merge is not a PO act.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::estado::{Estado, Pedido};
@@ -180,13 +181,21 @@ fn mergeada_si_falta_con_head_no_visto_registra_el_head_y_mergea() {
         ACTOR,
         AHORA,
     )
-    .expect("the merged head is recorded before its rebuilt signature");
+    .expect("the merged head is recorded before its queue step");
     assert_eq!(estado_de(&root, "T-2"), Estado::Mergeado);
     let base = relay_log::conectar(&ruta).expect("eventos.db");
     assert!(
-        relay_log::firmada_cubre(&base, "T-2", HEAD).expect("cubre"),
-        "the rebuilt signature binds to the merged head"
+        !relay_log::firmada_cubre(&base, "T-2", HEAD).expect("cubre"),
+        "no fabricated signature over the merged head"
     );
+    let encoladas: i64 = base
+        .query_row(
+            "SELECT COUNT(*) FROM eventos WHERE pedido = 'T-2' AND tipo = 'EncoladaMerge'",
+            [],
+            |f| f.get(0),
+        )
+        .expect("cuenta");
+    assert_eq!(encoladas, 1, "the queue step of the merged head lands");
 }
 
 /// #1930: a gate on the old head was still running when the PR moved to a
@@ -257,10 +266,10 @@ fn un_veredicto_de_un_head_viejo_no_mueve_el_pedido() {
 
 /// #2018: a red merge gate sent the signed order back to `PrAbierta` on the
 /// same head; its old `Firmada` stays in the log. The owner then merged the
-/// PR by hand: closing it must sign that head again before `EncoladaMerge`,
-/// not skip the signature because the log once had it.
+/// PR by hand: closing it records the queue step over that head again (the
+/// queue is an act of its own), never a second signature.
 #[test]
-fn mergeada_si_falta_tras_rojo_de_merge_vuelve_a_firmar_el_mismo_head() {
+fn mergeada_si_falta_tras_rojo_de_merge_encola_el_mismo_head() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = tmp.path().join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).expect(".lanzar");
@@ -295,6 +304,6 @@ fn mergeada_si_falta_tras_rojo_de_merge_vuelve_a_firmar_el_mismo_head() {
         ACTOR,
         AHORA,
     )
-    .expect("the returned order is signed again and merged");
+    .expect("the returned order is queued again and merged");
     assert_eq!(estado_de(&root, "T-4"), Estado::Mergeado);
 }

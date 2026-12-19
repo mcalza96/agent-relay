@@ -223,7 +223,13 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Descartado => Err(invalida(p, e)),
         },
         Evento::EncoladaMerge { .. } => match p.estado() {
-            Estado::Firmada { .. } | Estado::EnColaMerge => pr::encolar(p),
+            // One act, one event: entering the queue is its own step. A
+            // signed order comes from `Firmada`; one outside every
+            // signature zone needs no signature and comes straight from
+            // `PrAbierta`. The queue never records the signature itself.
+            Estado::PrAbierta { .. } | Estado::Firmada { .. } | Estado::EnColaMerge => {
+                pr::encolar(p)
+            }
             // MERGE-REENCOLAR-MISMO-HEAD: el rojo del gate de merge devuelve
             // el pedido, pero el head sigue firmado y verde en entrega; el PM
             // o el PO lo reencolan sobre el mismo head por el camino
@@ -233,7 +239,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Devuelto => pr::reencolar(p),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
-            Estado::PrAbierta { .. } | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
+            Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
             Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
         },

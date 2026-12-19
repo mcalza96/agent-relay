@@ -5,7 +5,7 @@
 //! matrix (14 states x 16 events x gate green/red = 448 pairs): the probe
 //! order built here is independent from the one inside `maquina`, so a
 //! mismatch means the probe lost a valid pair (or admits an invalid one).
-//! The allowed-pair counts (66 green, 65 red) pin the known contract, and
+//! The allowed-pair counts (67 green, 66 red) pin the known contract, and
 //! the reachability tests pin it further: every state is reachable from
 //! `Alta`, and every non-terminal state reaches a terminal
 //! (`Cerrado`/`Descartado`).
@@ -269,8 +269,9 @@ fn is_allowed_matches_aplicar_on_the_full_matrix() {
         // `Devuelto` → `Mergeada` repair to both; RECONCILE-NO-REVIVE adds
         // the `CierreHistorico` column; MERGE-REENCOLAR-MISMO-HEAD adds the
         // `Devuelto` → `EncoladaMerge` requeue to both;
-        // REUBICAR-TRAS-ROJO-MERGE adds `Devuelto` → `PrAbierta` to both.
-        assert_eq!(allowed, if verde { 66 } else { 65 }, "gate verde={verde}");
+        // REUBICAR-TRAS-ROJO-MERGE adds `Devuelto` → `PrAbierta` to both;
+        // FLUJO-UN-ACTO-UN-EVENTO adds `PrAbierta` → `EncoladaMerge` to both.
+        assert_eq!(allowed, if verde { 67 } else { 66 }, "gate verde={verde}");
     }
     assert_eq!(pairs, 448, "14 states x 16 events x green/red");
 }

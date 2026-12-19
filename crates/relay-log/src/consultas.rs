@@ -43,6 +43,41 @@ const ALIAS: &[(&str, &str)] = &[
     ("dropped", "discarded"),
 ];
 
+/// Orders event rows by the instant their `ts` names, normalizing the
+/// legacy offsets at read time: the store keeps old `+00:00` and local
+/// `-03:00` rows, and a textual compare mixes them three hours apart. The
+/// stored text is never edited.
+fn ordenar_por_ts(filas: &mut [Value]) {
+    filas.sort_by_key(instante_de_ts);
+}
+
+/// Epoch of a row's `ts` (or its signature `fecha`), parsed with the one
+/// time reader; `None` sorts first, like an unreadable stamp.
+fn instante_de_ts(fila: &Value) -> Option<i64> {
+    fila.get("ts")
+        .or_else(|| fila.get("fecha"))
+        .and_then(Value::as_str)
+        .and_then(relay_core::tiempo::parsear_iso)
+        .map(|e| e as i64)
+}
+
+/// Rewrites a row's stamp to canonical UTC (`Z`), old row or new: the read
+/// migration that keeps every consumer on one format without editing the
+/// store.
+fn normalizar_ts(fila: &mut Value) {
+    let campo = if fila.get("ts").is_some() {
+        "ts"
+    } else {
+        "fecha"
+    };
+    let Some(texto) = fila.get(campo).and_then(Value::as_str) else {
+        return;
+    };
+    if let Some(utc) = relay_core::tiempo::utc(texto) {
+        fila[campo] = json!(utc);
+    }
+}
+
 /// Toda grafía de `estados` (canónica o vieja), citada para SQL:
 /// `'integrated', 'superseded', …`. Las consultas la derivan de aquí en vez
 /// de repetir la lista.
@@ -595,14 +630,20 @@ fn json_por_id(base: &Connection, tabla: &str, id: &str) -> Result<Option<Value>
         .transpose()
 }
 
-/// Línea del pedido: eventos por `ts`, estado de la proyección y recibo.
+/// Línea del pedido: eventos por instante, estado de la proyección y recibo.
 pub fn linea_pedido(base: &Connection, pedido: &str, limite: i64) -> Result<Value, Error> {
-    let eventos = todas(
+    let mut eventos = todas(
         base,
         "SELECT id, pedido, ticket, intento, tipo, pr, actor, ts, origen
-         FROM v_pedido WHERE pedido = ?1 ORDER BY ts LIMIT ?2",
+         FROM v_pedido WHERE pedido = ?1 ORDER BY id LIMIT ?2",
         rusqlite::params![pedido, limite],
     )?;
+    // Read migration: old rows keep their offset in the store; the reader
+    // compares and prints them in UTC.
+    ordenar_por_ts(&mut eventos);
+    for evento in &mut eventos {
+        normalizar_ts(evento);
+    }
     let proyeccion = json_por_id(base, "pedidos", pedido)?;
     let recibo = json_por_id(base, "recibos", pedido)?.unwrap_or(Value::Null);
     let estado = proyeccion
@@ -617,7 +658,7 @@ pub fn linea_pedido(base: &Connection, pedido: &str, limite: i64) -> Result<Valu
 pub fn resumen_ticket(base: &Connection, ticket: &str, limite: i64) -> Result<Value, Error> {
     let filas = todas(
         base,
-        "SELECT pedido, pr, estado FROM v_ticket WHERE ticket = ?1 ORDER BY ts LIMIT ?2",
+        "SELECT pedido, pr, estado FROM v_ticket WHERE ticket = ?1 ORDER BY evento_id LIMIT ?2",
         rusqlite::params![ticket, limite],
     )?;
     let mut intentos: Vec<(String, Value, Vec<i64>)> = Vec::new();
@@ -651,12 +692,16 @@ pub fn resumen_ticket(base: &Connection, ticket: &str, limite: i64) -> Result<Va
 
 /// La PR: pedidos y firmas (`Firmada`).
 pub fn resumen_pr(base: &Connection, pr: i64, limite: i64) -> Result<Value, Error> {
-    let filas = todas(
+    let mut filas = todas(
         base,
         "SELECT pedido, tipo, actor, ts, origen
-         FROM v_pr WHERE pr = ?1 ORDER BY ts LIMIT ?2",
+         FROM v_pr WHERE pr = ?1 ORDER BY evento_id LIMIT ?2",
         rusqlite::params![pr, limite],
     )?;
+    ordenar_por_ts(&mut filas);
+    for fila in &mut filas {
+        normalizar_ts(fila);
+    }
     let mut pedidos: Vec<String> = Vec::new();
     let mut firmas: Vec<Value> = Vec::new();
     for fila in &filas {
@@ -733,7 +778,7 @@ pub fn firmas(base: &Connection) -> Result<Vec<Value>, Error> {
                 json_extract(e.datos, '$.Firmada.nota'),
                 json_extract(r.datos, '$.pr')
          FROM eventos e LEFT JOIN recibos r ON r.id = e.pedido
-         WHERE e.tipo = 'Firmada' ORDER BY e.ts, e.id",
+         WHERE e.tipo = 'Firmada' ORDER BY e.id",
     )?;
     let filas = consulta.query_map([], |fila| {
         let pedido: String = fila.get(0)?;
@@ -765,7 +810,12 @@ pub fn firmas(base: &Connection) -> Result<Vec<Value>, Error> {
         }
         Ok(Value::Object(fila_json))
     })?;
-    filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
+    let mut out = filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)?;
+    ordenar_por_ts(&mut out);
+    for fila in &mut out {
+        normalizar_ts(fila);
+    }
+    Ok(out)
 }
 
 /// Session registry rows as legacy-shaped objects

@@ -53,7 +53,7 @@ One place says which transitions exist and who may write `eventos.db`: the motor
 | Trabajando | - | - | x | - | - | - | - | - | - | x | x | - | x | - | x | - |
 | Entregado | - | x | x | x | - | - | - | - | x | x | x | x | x | - | x | - |
 | EnRevision | - | - | - | - | x | - | - | - | x | x | - | x | x | - | x | - |
-| PrAbierta | - | - | - | - | x | x | - | - | x | - | - | x | x | - | x | - |
+| PrAbierta | - | - | - | - | x | x | x | - | x | - | - | x | x | - | x | - |
 | Firmada | - | - | - | - | x | x | x | - | x | - | - | x | x | - | x | - |
 | EnColaMerge | - | - | - | - | x | - | x | x | x | - | - | x | x | - | x | x |
 | Mergeado | - | - | - | - | - | - | - | x | x | - | - | - | x | - | x | x |

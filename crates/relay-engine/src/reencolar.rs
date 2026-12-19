@@ -5,7 +5,8 @@
 //! La tabla pura abre la puerta (`Devuelto` + `EncoladaMerge`); este
 //! módulo exige el cuándo, fail-closed y con el motivo en el mensaje:
 //! - el pedido está `Devuelto`;
-//! - el head es el firmado (`Firmada` lo cubre);
+//! - el head es el del pedido: el firmado (`Firmada` lo cubre) o el
+//!   registrado (la cola es un acto propio, sin firma implícita);
 //! - el gate de entrega sobre ese head está verde;
 //! - la vuelta vino del gate de merge, no de una revisión: el último
 //!   veredicto del pedido es un `GateTerminado` en rojo sobre ese head
@@ -141,9 +142,18 @@ pub fn dictamen(c: &Criterio) -> Result<(), String> {
             ));
         }
     }
-    if !relay_log::firmada_cubre(&base, c.pedido, c.head).map_err(|e| e.to_string())? {
+    // The head is the one the order stands on: signed over it, or the
+    // registered PR head (the queue is its own act since
+    // FLUJO-UN-ACTO-UN-EVENTO, so a queued head need not carry a
+    // `Firmada` event). Anything else fails closed.
+    let firmado = relay_log::firmada_cubre(&base, c.pedido, c.head).map_err(|e| e.to_string())?;
+    let registrado = relay_log::head_vigente(&base, c.pedido)
+        .map_err(|e| e.to_string())?
+        .as_deref()
+        == Some(c.head);
+    if !firmado && !registrado {
         return Err(format!(
-            "{}: el head {} no es el firmado del pedido; sin firma no hay reencolado",
+            "{}: el head {} no es el firmado ni el registrado del pedido; sin ese head no hay reencolado",
             c.pedido,
             corto(c.head),
         ));

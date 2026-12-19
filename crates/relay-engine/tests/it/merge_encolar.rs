@@ -185,6 +185,10 @@ struct CasoFirma {
 }
 
 fn caso_firma() -> CasoFirma {
+    caso_firma_con_zonas("[\"a.txt\"]")
+}
+
+fn caso_firma_con_zonas(zonas: &str) -> CasoFirma {
     let mut repo = Repo::nuevo().unwrap();
     let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
@@ -197,7 +201,7 @@ fn caso_firma() -> CasoFirma {
     repo.escribir(
         ".agent-relay/proyecto.toml",
         &format!(
-            "gestion = '{}'\nui = false\n[firma]\nzonas = [\"a.txt\"]\n",
+            "gestion = '{}'\nui = false\n[firma]\nzonas = {zonas}\n",
             gestion.display()
         ),
     )
@@ -311,6 +315,55 @@ fn receta_falta_firma(c: &CasoFirma) -> String {
         c.root.display(),
         c.head
     )
+}
+
+fn encargo_firma<'a>(c: &'a CasoFirma, f: &'a FalsoGitHub) -> Encargo<'a> {
+    Encargo {
+        previo: Previo {
+            project: &c.project,
+            root: &c.root,
+            gestion: &c.gestion,
+            pr: 7,
+            head: Some(&c.head),
+            candados_ok: None,
+            merge_auto: false,
+            git: &GitCli,
+            forja: f,
+        },
+        ticket: Some("T-1"),
+        pm: Some("PM-x"),
+        request_id: Some("T-1"),
+        sin_rojo: None,
+        relay: Path::new("/no/existe/bin/relay"),
+    }
+}
+
+/// FLUJO-UN-ACTO-UN-EVENTO (a): a PR outside every signature zone needs no
+/// signature, so queueing it is its own act: `EncoladaMerge` lands and no
+/// `Firmada` is ever written by the queue.
+#[test]
+fn a_pr_outside_the_signature_zones_queues_without_a_firmada() {
+    let c = caso_firma_con_zonas("[\"otro.txt\"]");
+    // Seed the store from the staged delivery: the order stands at
+    // `PrAbierta`, so queueing it is the step under test.
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    relay_log::importar(&mut base, &c.root).unwrap();
+    drop(base);
+    let f = FalsoGitHub::default();
+    let s = encolar_merge(&encargo_firma(&c, &f)).unwrap();
+    assert!(matches!(s, Salida::Encolado(_)), "{s:?}");
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    assert!(
+        relay_log::firmas(&base).unwrap().is_empty(),
+        "the queue never records a signature"
+    );
+    let pid = relay_core::ids::PedidoId::nuevo("T-1").unwrap();
+    let estado = relay_log::proyeccion::leer(&base, &pid)
+        .unwrap()
+        .unwrap()
+        .estado()
+        .clone();
+    assert_eq!(estado, relay_core::estado::Estado::EnColaMerge);
 }
 
 #[test]
