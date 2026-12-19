@@ -637,8 +637,8 @@ fn avisar_ronda(
 ///
 /// A claim whose head is no longer registered is discarded. With an output
 /// file, the verdict is recorded (or the failure, when the JSON is invalid).
-/// Without one, a dead or idle session and an expired claim count as a failed
-/// review. Every path retires the claim; nothing here blocks a merge.
+/// Without one, a dead session and an expired claim count as a failed review;
+/// a live one (busy or idle) is waited on up to [`LIMITE_REVISION_S`]. Every path retires the claim; nothing here blocks a merge.
 pub fn procesar(
     root: &Path,
     estado: &dyn Fn(&Value) -> Option<&'static str>,
@@ -679,25 +679,28 @@ pub fn procesar(
                 };
                 let ts = relay_core::tiempo::parsear_iso(&entrada.ts).unwrap_or(ahora_s);
                 match vivo {
-                    // A busy turn is waited on, but not forever: past the
-                    // limit it counts as failed like an unobservable one.
-                    Some("ocupada") => {
+                    // Only a dead session (its process ended) has finished
+                    // without a verdict.
+                    Some("muerta") => caer(
+                        root,
+                        entry,
+                        "la sesión terminó sin escribir su veredicto",
+                        entorno,
+                    ),
+                    // A live session, busy or idle between the steps of its
+                    // turn, is waited on, but not forever: past the limit it
+                    // counts as failed like an unobservable one.
+                    Some(otro) => {
                         if ahora_s - ts < LIMITE_REVISION_S {
                             continue;
                         }
                         caer(
                             root,
                             entry,
-                            "la revisión agotó su tiempo sin veredicto (sesión ocupada)",
+                            &format!("la revisión agotó su tiempo sin veredicto (sesión {otro})"),
                             entorno,
                         )
                     }
-                    Some(_) => caer(
-                        root,
-                        entry,
-                        "la sesión terminó sin escribir su veredicto",
-                        entorno,
-                    ),
                     None => {
                         // No session yet: an expired claim never started.
                         // With an unobservable session, wait up to two hours.
@@ -739,7 +742,7 @@ pub fn procesar(
 }
 
 /// Hours a review may stay claimed without a verdict before it counts as
-/// failed: an unobservable session, or a busy one that never ends (a review
+/// failed: an unobservable session, or a live one that never ends (a review
 /// is consultive: it never blocks, but it does not linger forever either).
 pub const LIMITE_REVISION_S: f64 = 7200.0;
 
@@ -1331,6 +1334,147 @@ mod pruebas {
         assert_eq!(revs.len(), 1);
         assert_eq!(revs[0].veredicto, None, "a failure, not a vote");
         assert!(revs[0].motivo.as_deref().unwrap_or("").contains("ocupada"));
+    }
+
+    /// Writes a launched claim for `lente` of `P-1` at `h`, waiting on
+    /// `expected`; returns the claim timestamp in seconds.
+    fn reclamo(c: &Caso, h: &str, lente: &str, lentes: &[&str], cuando: &str) -> f64 {
+        let rid = id("P-1", h, lente);
+        let datos = json!({
+            "id": rid, "rol": ROL, "revisado": "P-1", "head": h,
+            "lente": lente, "lentes": lentes,
+            "ticket": "T-1", "pm": "PM-1", "harness": "opencode",
+            "session": format!("ses_{lente}"), "status": "launching",
+            "expected": dir(&c.root).join(format!("{rid}.json")).to_string_lossy(),
+        });
+        reserva::escribir(
+            &c.root,
+            &qdir(&c.root).join(format!("{rid}.json.claim")),
+            &datos,
+            cuando,
+        )
+        .unwrap();
+        relay_core::tiempo::parsear_iso(cuando).unwrap()
+    }
+
+    fn revisiones(c: &Caso) -> Vec<relay_log::consultas::Revision> {
+        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        relay_log::consultas::revisiones_de(&base, "P-1")
+    }
+
+    fn escribir_veredicto(c: &Caso, h: &str, lente: &str) {
+        let salida = json!({
+            "pedido": "P-1", "head_revisado": h, "lente": lente,
+            "veredicto": "ok", "hallazgos": [],
+        });
+        std::fs::create_dir_all(dir(&c.root)).unwrap();
+        std::fs::write(
+            dir(&c.root).join(format!("{}.json", id("P-1", h, lente))),
+            salida.to_string(),
+        )
+        .unwrap();
+    }
+
+    // (a) una sesión inactiva (entre pasos de un turno vivo) sin JSON antes
+    // del tope no cae: se espera como a una ocupada.
+    #[test]
+    fn una_sesion_inactiva_sin_json_antes_del_tope_no_cae() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let ts = reclamo(
+            &c,
+            &h,
+            LENTE_INVERSO,
+            &[LENTE_INVERSO],
+            "2026-12-19T00:00:00Z",
+        );
+        let estado = |_: &Value| Some("inactiva");
+        procesar(&c.root, &estado, &Mundo, ts + 10.0);
+        assert!(revisiones(&c).is_empty(), "an idle session is waited on");
+        assert!(cola(&c)
+            .iter()
+            .any(|e| e.suffix.ends_with(relay_log::CLAIM_SUFFIX)));
+    }
+
+    // (b) una sesión muerta sin JSON cae una sola vez.
+    #[test]
+    fn una_sesion_muerta_sin_json_cae_una_vez() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let ts = reclamo(
+            &c,
+            &h,
+            LENTE_INVERSO,
+            &[LENTE_INVERSO],
+            "2026-12-19T00:00:00Z",
+        );
+        let estado = |_: &Value| Some("muerta");
+        procesar(&c.root, &estado, &Mundo, ts + 10.0);
+        procesar(&c.root, &estado, &Mundo, ts + 20.0);
+        let revs = revisiones(&c);
+        assert_eq!(revs.len(), 1, "one failure, not one per tick");
+        assert!(revs[0]
+            .motivo
+            .as_deref()
+            .unwrap_or("")
+            .contains("sin escribir su veredicto"));
+    }
+
+    // (c) dos lentes del mismo pedido: cuando una escribe su JSON y termina,
+    // la otra (inactiva entre pasos en ese tick) sigue y escribe el suyo.
+    #[test]
+    fn dos_lentes_una_termina_y_la_otra_sigue() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let lentes = [LENTE_INVERSO, LENTE_COMPORTAMIENTO];
+        let cuando = "2026-12-19T00:00:00Z";
+        let ts = reclamo(&c, &h, LENTE_INVERSO, &lentes, cuando);
+        reclamo(&c, &h, LENTE_COMPORTAMIENTO, &lentes, cuando);
+        escribir_veredicto(&c, &h, LENTE_INVERSO);
+        let estado = |e: &Value| {
+            if texto(e, "lente") == LENTE_INVERSO {
+                Some("muerta")
+            } else {
+                Some("inactiva")
+            }
+        };
+        procesar(&c.root, &estado, &Mundo, ts + 10.0);
+        let revs = revisiones(&c);
+        assert_eq!(revs.len(), 1, "{revs:?}");
+        assert_eq!(revs[0].lente, LENTE_INVERSO);
+        escribir_veredicto(&c, &h, LENTE_COMPORTAMIENTO);
+        procesar(&c.root, &estado, &Mundo, ts + 20.0);
+        let revs = revisiones(&c);
+        assert_eq!(revs.len(), 2, "{revs:?}");
+        assert!(
+            revs.iter().all(|r| r.veredicto.as_deref() == Some("ok")),
+            "{revs:?}"
+        );
+    }
+
+    // (d) una sesión inactiva pasado el tope cae con el motivo de tiempo
+    // agotado.
+    #[test]
+    fn una_sesion_inactiva_pasado_el_tope_cae_por_tiempo() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let ts = reclamo(
+            &c,
+            &h,
+            LENTE_INVERSO,
+            &[LENTE_INVERSO],
+            "2026-12-19T00:00:00Z",
+        );
+        let estado = |_: &Value| Some("inactiva");
+        procesar(&c.root, &estado, &Mundo, ts + LIMITE_REVISION_S + 1.0);
+        let revs = revisiones(&c);
+        assert_eq!(revs.len(), 1);
+        let motivo = revs[0].motivo.as_deref().unwrap_or("");
+        assert!(motivo.contains("agotó su tiempo"), "{motivo}");
     }
 
     // (d3) el lanzamiento guarda el proceso: un harness sin lector de sesión
