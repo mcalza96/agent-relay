@@ -220,7 +220,7 @@ pub fn juzgar(j: &Juicio) -> Result<Vec<FirmaUsada>, String> {
         None => ui_de_pr(j.root, j.pr, j.git)? != Some(false),
     };
     let cfg = proyecto::leer(j.project).map_err(|e| e.to_string())?;
-    let mapa = cfg.roles_vigentes();
+    let mapa = relay_config::roles_efectivos(&cfg);
     let configuradas =
         (ui && !cfg.merge_autoriza.is_empty()).then_some(cfg.merge_autoriza.as_slice());
     // APPROVALS-TO-PM: outside every protected `[firma]` zone no signature

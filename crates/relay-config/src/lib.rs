@@ -26,11 +26,14 @@ pub use proyecto::{
     UiValor,
 };
 pub use registro::{leer_registro, EntradaRegistro, Pausado, Registro};
-pub use roles::{exigir, harness, modelo, puede, RolEntrada, ACCIONES};
+pub use roles::{
+    es_alias_de_rol, es_nombre_po, exigir, harness, modelo, puede, RolEntrada, ACCIONES,
+};
 pub use rutas::{
-    dir_gestion, gestion_de, gestion_de_args, gestion_declarada, gestion_hasta, gestion_raiz,
-    inbox_de, po_con_accion, po_de, po_de_en, po_que_mergea, raiz_inbox, repo_de, repo_de_registro,
-    resolver_base, ruta_ticket, rutas_de_gestion, ARCHIVO_UMBRALES,
+    buzon_de_rol_de, buzon_de_rol_en, buzon_de_rol_en_gestion, dir_gestion, gestion_de,
+    gestion_de_args, gestion_declarada, gestion_hasta, gestion_raiz, inbox_de, po_con_accion,
+    po_de, po_de_en, po_que_mergea, raiz_inbox, repo_de, repo_de_registro, resolver_base,
+    roles_efectivos, roles_efectivos_en, ruta_ticket, rutas_de_gestion, ARCHIVO_UMBRALES,
 };
 pub use topes::{Topes, CLAVES as TOPES_CLAVES};
 

@@ -184,8 +184,7 @@ fn informe(repo: &Path, minutos: f64, db: Option<&rusqlite::Connection>, ahora_m
             out.push('\n');
         }
     }
-    let buzon_po = relay_engine::avisos_real::buzon_de_rol(&inbox, "po")
-        .unwrap_or_else(|| relay_config::roles::PO_POR_DEFECTO.to_string());
+    let buzon_po = relay_config::po_de_en(&inbox);
     let mensajes = Mailbox::new(&inbox, &buzon_po)
         .and_then(|b| b.messages())
         .unwrap_or_default();

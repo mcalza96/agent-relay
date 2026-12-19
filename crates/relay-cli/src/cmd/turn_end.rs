@@ -149,8 +149,7 @@ pub fn por_compromiso(inbox: &std::path::Path, para: &str, activo: bool) -> Opti
     }
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).ok()?;
     let abiertas = relay_log::compromiso::abiertas_de(&base, para).ok()?;
-    let po =
-        relay_engine::avisos_real::buzon_de_rol(inbox, "po").unwrap_or_else(|| "PO".to_string());
+    let po = relay_config::po_de_en(inbox);
     for e in abiertas.into_iter().filter(|e| e.objeto.is_some()) {
         let objeto = e.objeto.as_deref().unwrap_or("");
         // EMPUJE-ESPERA-PO: a ticket whose registered PR awaits the PO's

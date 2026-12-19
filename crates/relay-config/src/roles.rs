@@ -26,9 +26,29 @@ pub const ACCIONES: &[&str] = &[
     "autoriza:tope",
 ];
 
-/// Buzones históricos cuando nadie los declara (nunca literales sueltos).
-pub const PO_POR_DEFECTO: &str = "PO";
-pub const BUZON_TECNICO_HISTORICO: &str = "claude";
+/// Buzón histórico del PO cuando nadie lo declara (nunca literales sueltos).
+///
+/// PO-BUZON-UNICO: privado a este crate. El único lector es el resolver
+/// (`buzon_de_rol`); cada crate pregunta por rol y nunca nombra el histórico.
+const PO_POR_DEFECTO: &str = "PO";
+
+/// ¿Es `nombre` el nombre canónico del rol dueño (`PO`)? El alias
+/// `relay inbox send --to PO` lo resuelve al buzón declarado, aunque el rol
+/// lea hoy otro buzón.
+#[must_use]
+pub fn es_nombre_po(nombre: &str) -> bool {
+    nombre == PO_POR_DEFECTO
+}
+
+/// ¿Es `nombre` un alias de rol del dueño (`PO-costos`): el canónico `PO` o
+/// el buzón que el rol lee hoy? Un alias sin buzón real nunca abre un buzón
+/// fantasma.
+#[must_use]
+pub fn es_alias_de_rol(nombre: &str, po: &str) -> bool {
+    [PO_POR_DEFECTO, po]
+        .iter()
+        .any(|rol| nombre.starts_with(&format!("{rol}-")))
+}
 
 /// ¿Pertenece a la familia cerrada (`AUTORIZACION-TIPADA`, fail-closed)?
 #[must_use]
@@ -37,7 +57,7 @@ pub fn es_autorizacion(accion: &str) -> bool {
 }
 
 /// Una entrada de `[roles.<rol>]`: todo opcional, como en Python.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RolEntrada {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -121,7 +141,11 @@ pub fn vigentes(
     roles
 }
 
-/// Buzón declarado para `rol`: `po` y `tecnica` traen histórico sin config.
+/// Buzón declarado para `rol`: `po` y `tecnica` responden siempre.
+///
+/// `po` sin declaración lee [`PO_POR_DEFECTO`]; `tecnica` sin declaración lee
+/// el buzón del PO (decisión del dueño 2026-12-18): para volver a `claude`
+/// la gestión declara `buzon = "claude"` en `[roles.tecnica]`.
 #[must_use]
 pub fn buzon_de_rol<'a>(roles: &'a HashMap<String, RolEntrada>, rol: &str) -> Option<&'a str> {
     match rol {
@@ -131,12 +155,10 @@ pub fn buzon_de_rol<'a>(roles: &'a HashMap<String, RolEntrada>, rol: &str) -> Op
                 .and_then(|e| e.buzon.as_deref())
                 .unwrap_or(PO_POR_DEFECTO),
         ),
-        "tecnica" => Some(
-            roles
-                .get("tecnica")
-                .and_then(|e| e.buzon.as_deref())
-                .unwrap_or(BUZON_TECNICO_HISTORICO),
-        ),
+        "tecnica" => roles
+            .get("tecnica")
+            .and_then(|e| e.buzon.as_deref())
+            .or_else(|| buzon_de_rol(roles, "po")),
         otro => roles.get(otro).and_then(|e| e.buzon.as_deref()),
     }
 }
@@ -152,7 +174,7 @@ pub fn es_pm(buzon: &str, cfg: &ProyectoConfig) -> bool {
 /// Roles que ocupa hoy `buzon`, ordenados.
 #[must_use]
 pub fn roles_de_buzon(buzon: &str, cfg: &ProyectoConfig) -> Vec<String> {
-    let v = cfg.roles_vigentes();
+    let v = crate::rutas::roles_efectivos(cfg);
     let mut roles: Vec<String> = v
         .keys()
         .chain(["po".to_string(), "tecnica".to_string()].iter())

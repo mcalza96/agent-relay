@@ -53,7 +53,7 @@ fn po_para_en(gestion: &Path, casa: Option<&Path>) -> (String, Option<PathBuf>) 
                 Some(PathBuf::from(repo_s)),
             )
         }
-        None => ("PO".to_string(), None),
+        None => (relay_config::po_de_en(gestion), None),
     }
 }
 

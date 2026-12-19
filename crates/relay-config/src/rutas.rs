@@ -2,12 +2,13 @@
 //! definitions of `gestion_de`, `po_de` and `repo_de` every crate used to
 //! copy, plus the named variants whose semantics actually differed.
 
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 use relay_core::entorno::{Entorno, Sistema};
 
 use crate::proyecto::{self, ProyectoConfig, RUTA_CONFIG, RUTA_LOCAL, RUTA_RESERVA};
-use crate::roles;
+use crate::roles::{self, RolEntrada};
 
 fn real(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
@@ -115,25 +116,109 @@ pub fn gestion_de_args(flag: Option<String>, repo: &Path) -> PathBuf {
     repo.to_path_buf()
 }
 
+/// Management config that owns role mailboxes for `config`: the `gestion`
+/// it declares, read once. `None` when it declares none (or a relative one
+/// cannot be located because the config came from memory).
+fn config_de_gestion(config: &ProyectoConfig) -> Option<ProyectoConfig> {
+    let gestion = config
+        .gestion
+        .as_deref()
+        .map(str::trim)
+        .filter(|g| !g.is_empty() && *g != "." && *g != "./")?;
+    let rel = Path::new(gestion);
+    let dir = if rel.is_absolute() {
+        rel.to_path_buf()
+    } else {
+        // The config file lives in `<proyecto>/.agent-relay/` (or is the
+        // legacy `<proyecto>/.scrum.toml`): a relative gestion joins the
+        // project checkout.
+        let ruta = config.ruta.as_deref()?;
+        let carpeta = ruta.parent()?;
+        let base = if carpeta.file_name().is_some_and(|n| n == ".agent-relay") {
+            carpeta.parent()?
+        } else {
+            carpeta
+        };
+        base.join(rel)
+    };
+    proyecto::leer(&dir).ok()
+}
+
+/// Overlays the management's mailbox policy on the checkout's roles:
+/// `buzon` and `acciones` are declared in the management, while
+/// `harness`/`modelo` stay from the checkout (machine-dependent values).
+fn superponer(roles: &mut HashMap<String, RolEntrada>, gestion: HashMap<String, RolEntrada>) {
+    for (rol, m) in gestion {
+        let e = roles.entry(rol).or_default();
+        if m.buzon.is_some() {
+            e.buzon = m.buzon;
+        }
+        if !m.acciones.is_empty() {
+            e.acciones = m.acciones;
+        }
+    }
+}
+
+/// Roles that own role mailboxes for `config` (PO-BUZON-UNICO): the
+/// management it declares supplies `buzon` and `acciones` (mailboxes are
+/// declared there); `harness`/`modelo` stay from `config`, which is where the
+/// machine-dependent values live.
+#[must_use]
+pub fn roles_efectivos(config: &ProyectoConfig) -> HashMap<String, RolEntrada> {
+    let mut roles = config.roles_vigentes();
+    if let Some(gestion) = config_de_gestion(config) {
+        superponer(&mut roles, gestion.roles_vigentes());
+    }
+    roles
+}
+
+/// Role mailboxes for `config` when the management is known by another
+/// route (a dev worktree's marker knows it though its checkout declares no
+/// `gestion`): same overlay as [`roles_efectivos`].
+#[must_use]
+pub fn roles_efectivos_en(config: &ProyectoConfig, gestion: &Path) -> HashMap<String, RolEntrada> {
+    let mut roles = config.roles_vigentes();
+    if let Ok(g) = proyecto::leer(gestion) {
+        superponer(&mut roles, g.roles_vigentes());
+    }
+    roles
+}
+
+/// Mailbox of `rol` under `config`: the single resolver every consumer
+/// asks. A declared value always wins; the historic one only fills silence.
+#[must_use]
+pub fn buzon_de_rol_de(config: &ProyectoConfig, rol: &str) -> Option<String> {
+    roles::buzon_de_rol(&roles_efectivos(config), rol).map(str::to_string)
+}
+
+/// Mailbox of `rol` under the config that governs `root` (see
+/// [`buzon_de_rol_de`]).
+#[must_use]
+pub fn buzon_de_rol_en(root: &Path, rol: &str) -> Option<String> {
+    let cfg = proyecto::leer(&resolver_base(root)).unwrap_or_else(|_| ProyectoConfig::vacia());
+    buzon_de_rol_de(&cfg, rol)
+}
+
+/// Mailbox of `rol` under `root` when the management is known by another
+/// route (see [`roles_efectivos_en`]).
+#[must_use]
+pub fn buzon_de_rol_en_gestion(root: &Path, gestion: &Path, rol: &str) -> Option<String> {
+    let cfg = proyecto::leer(&resolver_base(root)).unwrap_or_else(|_| ProyectoConfig::vacia());
+    roles::buzon_de_rol(&roles_efectivos_en(&cfg, gestion), rol).map(str::to_string)
+}
+
 /// Buzon of the PO role over the effective config (`roles.po`); when no
 /// mailbox is declared the historic `PO` rules.
 #[must_use]
 pub fn po_de(config: &ProyectoConfig) -> String {
-    let roles_vigentes = config.roles_vigentes();
-    roles::buzon_de_rol(&roles_vigentes, "po")
-        .unwrap_or(roles::PO_POR_DEFECTO)
-        .to_string()
+    buzon_de_rol_de(config, "po").unwrap_or_default()
 }
 
 /// PO mailbox of the project at `repo`, or the historic `PO` when the
 /// config cannot be read.
 #[must_use]
 pub fn po_de_en(repo: &Path) -> String {
-    proyecto::leer(repo)
-        .ok()
-        .map(|cfg| cfg.roles_vigentes())
-        .and_then(|vigentes| roles::buzon_de_rol(&vigentes, "po").map(str::to_string))
-        .unwrap_or_else(|| "PO".to_string())
+    buzon_de_rol_en(repo, "po").unwrap_or_default()
 }
 
 /// Mailbox the motor and daemon escalate to: the single role that merges
@@ -148,11 +233,10 @@ pub fn po_que_mergea(repo: &str) -> String {
 /// Mailbox of the single role holding `accion` in `repo`, else its PO.
 #[must_use]
 pub fn po_con_accion(repo: &Path, accion: &str) -> String {
-    proyecto::leer(repo)
-        .ok()
-        .map(|cfg| cfg.roles_vigentes())
-        .and_then(|vigentes| roles::buzon_con_accion(&vigentes, accion).map(str::to_string))
-        .unwrap_or_else(|| po_de_en(repo))
+    let cfg = proyecto::leer(&resolver_base(repo)).unwrap_or_else(|_| ProyectoConfig::vacia());
+    roles::buzon_con_accion(&roles_efectivos(&cfg), accion)
+        .map(str::to_string)
+        .unwrap_or_else(|| po_de(&cfg))
 }
 
 /// The repo under `raiz/*` whose config declares `gestion`, or `gestion`.

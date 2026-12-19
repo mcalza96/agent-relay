@@ -68,10 +68,10 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     let sesion = tomar(args, "--sesion")
         .or_else(|| sistema.var("AGENT_RELAY_SESION"))
         .unwrap_or_else(super::wake_pm::fresco);
-    let config =
-        relay_config::leer(&arbol).unwrap_or_else(|_| relay_config::ProyectoConfig::vacia());
-    let roles = config.roles_vigentes();
-    let buzon = relay_config::roles::buzon_de_rol(&roles, &rol).map(str::to_string);
+    // PO-BUZON-UNICO: the management's declaration wins over the checkout's
+    // silence; the checkout keeps its own roles (a PM line, say) for the ones
+    // the management does not name.
+    let buzon = relay_config::buzon_de_rol_en_gestion(&arbol, &gestion, &rol);
     let base = match relay_log::conectar(&relay_log::ruta_db(&inbox)) {
         Ok(b) => b,
         Err(e) => return crate::salida::falla("relay registrar", &format!("event store: {e}")),
