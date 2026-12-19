@@ -445,6 +445,9 @@ impl<G: Git> Tick for TickReal<'_, G> {
         );
         let binario = relay_harness::fabrica::binario_de(&harness);
         let adapter = relay_harness::fabrica::lanzar_con(&harness, &binario, &skill());
+        let superficie = config
+            .superficie_dev()
+            .and_then(|n| relay_harness::fabrica::superficie_con(&n));
         let corriendo = self.corriendo();
         let mut real = Real {
             root: self.root,
@@ -457,6 +460,8 @@ impl<G: Git> Tick for TickReal<'_, G> {
             opencode: self.opencode.clone(),
             corriendo: &corriendo,
             dev: None,
+            superficie: superficie.as_deref(),
+            hospedado: None,
         };
         let ahora = i64::try_from(
             std::time::SystemTime::now()

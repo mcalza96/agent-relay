@@ -10,9 +10,10 @@ use super::tick::qdir;
 use crate::consumidor::ahora_iso;
 use relay_core::json::texto;
 use relay_git::arbol::Git;
-use relay_harness::arrancar::{arrancar_con, LIMITE_CLI};
+use relay_harness::arrancar::{arrancar_en, LIMITE_CLI};
 use relay_harness::lanzar_opencode::{Arranque, Lanzar};
 use relay_harness::sesion::Opencode;
+use relay_harness::superficie::Superficie;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -74,6 +75,11 @@ pub struct Real<'a, G: Git> {
     pub corriendo: &'a dyn Fn(&Value) -> Option<bool>,
     /// The dev process `arrancar` started, recorded by `registrar`.
     pub dev: Option<u32>,
+    /// Surface the dev role runs on (`[roles.dev].superficie`), if any.
+    pub superficie: Option<&'a dyn Superficie>,
+    /// The surface tab `arrancar` opened, recorded by `registrar` in the
+    /// receipt so the stop closes it.
+    pub hospedado: Option<Value>,
 }
 
 impl<G: Git> Real<'_, G> {
@@ -199,7 +205,10 @@ impl<G: Git> Mundo for Real<'_, G> {
         }
         let adapter = self.adapter;
         let conocida = adapter.sesion_del_comando(&cmd);
-        match arrancar_con(
+        let titulo = format!("dev {} [{}]", texto(entry, "ticket"), texto(entry, "id"));
+        match arrancar_en(
+            self.superficie,
+            &titulo,
             &cmd,
             prompt,
             Path::new(texto(entry, "directory")),
@@ -209,10 +218,11 @@ impl<G: Git> Mundo for Real<'_, G> {
             conocida.as_deref(),
             LIMITE_CLI,
         ) {
-            Ok((sid, pid)) => {
-                self.dev = Some(pid);
-                self.vigilar(entry, &sid, pid, &salida);
-                Ok(sid)
+            Ok(arrancado) => {
+                self.dev = Some(arrancado.pid);
+                self.hospedado = arrancado.superficie;
+                self.vigilar(entry, &arrancado.sid, arrancado.pid, &salida);
+                Ok(arrancado.sid)
             }
             Err(f) if adapter.cuota_agotada(&f.salida) => {
                 let ahora = std::time::SystemTime::now()
@@ -255,7 +265,11 @@ impl<G: Git> Mundo for Real<'_, G> {
                 &ahora_iso(),
             );
         }
-        super::registrar::registrar(self.root, entry, sid, self.harness, self.dev, &ahora_iso())
+        let mut entry = entry.clone();
+        if let (Some(m), Some(h)) = (entry.as_object_mut(), self.hospedado.clone()) {
+            m.insert("superficie".into(), h);
+        }
+        super::registrar::registrar(self.root, &entry, sid, self.harness, self.dev, &ahora_iso())
     }
 
     fn registrada(&mut self, id: &str) -> Option<String> {

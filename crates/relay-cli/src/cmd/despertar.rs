@@ -196,7 +196,7 @@ fn sin_sesion_msg(buzon: &str, harness: &str) -> String {
     format!("skipped: no hay sesion {harness} para {buzon} (hook+check)")
 }
 
-fn repo_principal_gestion(gestion: &Path) -> PathBuf {
+pub(crate) fn repo_principal_gestion(gestion: &Path) -> PathBuf {
     crate::despertar_tokens::repo_principal(gestion)
         .map(PathBuf::from)
         .unwrap_or_else(|| gestion.to_path_buf())

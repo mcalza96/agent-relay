@@ -119,6 +119,21 @@ pub fn harness_propio(repo: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// Closes the surface tab the receipt of `pedido` records (ORCA-ADAPTER),
+/// before the harness stop: a dev hosted in a visible tab stops with it.
+/// Best effort, logged: the harness stop (kill by the pedido marker) stays
+/// the fallback.
+pub fn cerrar_superficie(root: &Path, pedido: &str) {
+    let Some(registro) =
+        crate::receipt_base::show(root, pedido).and_then(|d| d.get("superficie").cloned())
+    else {
+        return;
+    };
+    if let Err(e) = relay_harness::fabrica::cerrar_de_recibo(&registro) {
+        eprintln!("[aviso] {pedido}: the surface tab did not close ({e})");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]

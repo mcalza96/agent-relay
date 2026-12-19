@@ -373,6 +373,8 @@ fn moving_a_claim_is_a_transition_through_the_single_writer() {
         opencode: None,
         corriendo: &|_| None,
         dev: None,
+        superficie: None,
+        hospedado: None,
     };
     real.mover(&mut entry, ".blocked").unwrap();
     let destino = root.join(".lanzar").join(format!("{id}.json.blocked"));

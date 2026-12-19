@@ -174,3 +174,72 @@ pub fn verificar_contrato<H: Harness>(nombre: &str, harness: &mut H) -> Vec<Stri
 
     fallos
 }
+
+/// A fake `orca` in `dir`: every call appends `--- <argv one per line>` to
+/// `argv.log`; `terminal create` runs its `--command` in the background like
+/// the Orca daemon (its pid is the `processId`) and remembers the title;
+/// `terminal list` lists the remembered titles as live; `status` fails when
+/// `estado_falla` is set.
+///
+/// Returns `(binary, argv log)`. Unix only (a `sh` script).
+///
+/// # Panics
+/// When the temp dir cannot hold the script.
+#[cfg(unix)]
+#[allow(clippy::expect_used)]
+#[must_use]
+pub fn orca_falso(
+    dir: &std::path::Path,
+    estado_falla: bool,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let log = dir.join("argv.log");
+    let titulos = dir.join("titulos");
+    let bin = dir.join("orca");
+    let status = if estado_falla {
+        "exit 1"
+    } else {
+        "echo '{\"ok\":true}'"
+    };
+    std::fs::write(
+        &bin,
+        format!(
+            r#"#!/bin/sh
+echo --- >> '{log}'
+for a in "$@"; do echo "$a" >> '{log}'; done
+case "$1 $2" in
+  "status --json") {status} ;;
+  "terminal create")
+    shift 2
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --command) cmd="$2"; shift ;;
+        --title) titulo="$2"; shift ;;
+      esac
+      shift
+    done
+    echo "$titulo" >> '{titulos}'
+    /bin/sh -c "$cmd" </dev/null >/dev/null 2>&1 &
+    echo "{{\"ok\":true,\"result\":{{\"terminal\":{{\"handle\":\"term_prueba\",\"processId\":$!}}}}}}"
+    ;;
+  "terminal list")
+    printf '{{"ok":true,"result":{{"terminals":['
+    sep=""
+    if [ -f '{titulos}' ]; then
+      while IFS= read -r t; do
+        printf '%s{{"title":"%s","verdict":"live"}}' "$sep" "$t"; sep=","
+      done < '{titulos}'
+    fi
+    printf ']}}}}\n'
+    ;;
+  "terminal close") echo '{{"ok":true}}' ;;
+  *) exit 2 ;;
+esac
+"#,
+            log = log.display(),
+            titulos = titulos.display(),
+        ),
+    )
+    .expect("write the orca double");
+    relay_core::fs::make_executable(&bin).expect("make the orca double executable");
+    (bin, log)
+}
