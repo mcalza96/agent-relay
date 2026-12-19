@@ -165,6 +165,44 @@ pub struct FirmaUsada {
     pub fila: Map<String, Value>,
 }
 
+/// A PM `ok` the merge decision reads: the head it binds, who reviewed and
+/// who authored the request (`propio`), who may never review it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevisionPm {
+    pub head: String,
+    pub por: String,
+    pub autor: Option<String>,
+}
+
+impl RevisionPm {
+    /// Whether this `ok` covers `sha`: the exact head, or another head with
+    /// the same merged tree (`misma`, like a signature). The request's author
+    /// never approves its own request.
+    fn cubre(&self, sha: &str, misma: &dyn Fn(&str) -> bool) -> bool {
+        if self.autor.as_deref() == Some(self.por.as_str()) {
+            return false;
+        }
+        self.head == sha || (sha_valido(&self.head) && misma(&self.head))
+    }
+}
+
+/// Whether the review the merge demands is there: a PM `ok` covering `sha`
+/// (exact or inherited by the same merged tree), or the owner's `/merge`
+/// bound to a signature naming its comment URL.
+fn revisada(e: &Exigir) -> bool {
+    let cubre = |head: &str| head == e.sha || (sha_valido(head) && (e.misma)(head));
+    let del_dueno = e.merge_dueno.iter().any(|(head, url)| {
+        cubre(head)
+            && e.filas.iter().any(|f| {
+                f.get("sha").and_then(Value::as_str) == Some(head.as_str())
+                    && f.get("nota")
+                        .and_then(Value::as_str)
+                        .is_some_and(|n| n.contains(url.as_str()))
+            })
+    });
+    del_dueno || e.revisiones.iter().any(|r| r.cubre(e.sha, e.misma))
+}
+
 /// Inputs of `exigir`, gathered by the bridge.
 pub struct Exigir<'a> {
     /// The PR number (only for recipes).
@@ -181,6 +219,11 @@ pub struct Exigir<'a> {
     pub requeridas: &'a [String],
     /// Every signature row of the PR (any role, any sha).
     pub filas: &'a [Map<String, Value>],
+    /// PM `ok` facts of the PR (typed events and legacy receipt revisions).
+    pub revisiones: &'a [RevisionPm],
+    /// Heads the owner authorized with `/merge`, with the comment URL the
+    /// signature must name (`(head, url)` from the receipt marker).
+    pub merge_dueno: &'a [(String, String)],
     /// Whether the row's tree merges to the same tree as `sha`
     /// (`misma_fusion`, gathered over git by the caller).
     pub misma: &'a dyn Fn(&str) -> bool,
@@ -336,6 +379,13 @@ pub fn exigir(e: &Exigir) -> Result<Vec<FirmaUsada>, String> {
             e.root,
             e.pr,
             e.sha,
+        ));
+    }
+    if !revisada(e) {
+        return Err(format!(
+            "falta revisar ok del PM para PR #{} sobre HEAD {}; el PM (o el PO, nunca el autor) \
+             revisa con: relay dev_worktree revisar <pedido> ok",
+            e.pr, e.sha
         ));
     }
     Ok(usadas

@@ -94,6 +94,44 @@ fn a_live_return_brakes_and_an_old_one_does_not() {
 }
 
 #[test]
+fn the_owners_merge_marker_counts_with_the_signature_that_names_it() {
+    let c = caso("ui = false\n");
+    let url = "https://github.com/o/r/pull/7#issuecomment-1";
+    recibo(
+        &c,
+        "T-1",
+        json!({"preview": "",
+               "merge_github_firma_pedida": {"pr": 7, "head": HEAD, "nota": url}}),
+    );
+    let firmas = |nota: Option<String>| {
+        let mut f = json!({"pr": 7, "sha": HEAD, "por": "tecnica"});
+        if let Some(n) = nota {
+            f["nota"] = json!(n);
+        }
+        std::fs::write(
+            c.gestion.join(".sesiones/aprobaciones.jsonl"),
+            format!("{f}\n"),
+        )
+        .unwrap();
+    };
+    let j = Juicio {
+        project: &c.project,
+        root: &c.root,
+        gestion: &c.gestion,
+        pr: 7,
+        sha: HEAD,
+        ui: None,
+        git: &GitCli,
+    };
+    firmas(Some(format!("comentario /merge del dueño: {url}")));
+    assert!(juzgar(&j).is_ok());
+    // The marker alone is not the review: the signature must name the URL.
+    firmas(None);
+    let falta = juzgar(&j).expect_err("sin revisión no cumple");
+    assert!(falta.starts_with("falta revisar ok del PM"), "{falta}");
+}
+
+#[test]
 fn the_session_registry_skips_one_being_created() {
     let c = caso("");
     std::fs::write(
@@ -134,5 +172,12 @@ fn the_pending_motive_names_the_missing_signature_until_it_is_there() {
         ),
     )
     .unwrap();
+    let falta = juzgar(&j).expect_err("sin revisión no cumple");
+    assert!(falta.starts_with("falta revisar ok del PM"), "{falta}");
+    recibo(
+        &c,
+        "T-1",
+        json!({"preview": "", "revision": {"veredicto": "ok", "commit": HEAD, "por": "PM-x"}}),
+    );
     assert!(juzgar(&j).is_ok());
 }

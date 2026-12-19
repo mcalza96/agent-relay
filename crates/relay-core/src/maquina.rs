@@ -72,6 +72,7 @@ pub fn event_name(event: &Evento) -> &'static str {
         Evento::GateTerminado { .. } => "GateTerminado",
         Evento::Revisado { .. } => "Revisado",
         Evento::RevisionCaida { .. } => "RevisionCaida",
+        Evento::RevisionPm { .. } => "RevisionPm",
     }
 }
 

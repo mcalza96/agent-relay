@@ -1037,6 +1037,50 @@ pub fn revisiones_todas(base: &Connection) -> Vec<Revision> {
     )
 }
 
+/// One PM `ok` over a head: the review the merge decision reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevisionPm {
+    pub pedido: String,
+    pub head: String,
+    pub por: String,
+}
+
+/// PM `ok` facts of one order still live, oldest first: only those after its
+/// last `Devuelto` (a return supersedes the review it came after).
+pub fn revisiones_pm_de(base: &Connection, pedido: &str) -> Vec<RevisionPm> {
+    let Ok(mut consulta) = base.prepare(
+        "SELECT pedido, datos FROM eventos \
+         WHERE tipo = 'RevisionPm' AND pedido = ?1 \
+           AND id > COALESCE((SELECT MAX(id) FROM eventos \
+                              WHERE pedido = ?1 AND tipo = 'Devuelto'), 0) \
+         ORDER BY id",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(filas) = consulta.query_map([pedido], |fila| {
+        let pedido: String = fila.get(0)?;
+        let datos: String = fila.get(1)?;
+        Ok((pedido, datos))
+    }) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (pedido, datos) in filas.flatten() {
+        let Ok(datos) = serde_json::from_str::<Value>(&datos) else {
+            continue;
+        };
+        let Some(cuerpo) = datos.get("RevisionPm") else {
+            continue;
+        };
+        let campo = |k: &str| cuerpo.get(k).and_then(Value::as_str).map(str::to_string);
+        let (Some(head), Some(por)) = (campo("head"), campo("actor")) else {
+            continue;
+        };
+        out.push(RevisionPm { pedido, head, por });
+    }
+    out
+}
+
 #[cfg(test)]
 mod finales_tests {
     use super::*;
