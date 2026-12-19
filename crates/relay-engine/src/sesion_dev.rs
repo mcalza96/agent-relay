@@ -77,6 +77,11 @@ pub fn exigir_idle(
             o.insert("dev".into(), dev.clone());
         }
     }
+    // A request no dev ever ran (an own PR: no session, no process) has no
+    // session to wait for.
+    if sesion.is_empty() && crate::reacciones::proceso_dev(&datos).is_none() {
+        return Ok(());
+    }
     let observa = PorViveza {
         viveza: crate::reacciones::viveza_de(
             &datos,
@@ -218,5 +223,14 @@ mod tests {
             exigir_terminada(&con(Viveza::Muerta), "s", false, false),
             Ok(())
         );
+    }
+    /// An own PR's request never had a dev: no session and no process, so
+    /// discarding or closing it waits for nothing (PO-2136 could not be
+    /// discarded after VIVEZA-RESTO).
+    #[test]
+    fn a_request_without_a_dev_has_no_session_to_wait_for() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let propio = json!({"directory": "/wt"});
+        assert_eq!(exigir_idle(root.path(), &propio, None, "opencode"), Ok(()));
     }
 }
