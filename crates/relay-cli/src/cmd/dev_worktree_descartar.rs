@@ -29,6 +29,7 @@ use relay_engine::delivery::{live_entry, resolve};
 use relay_engine::lanzamiento::entrada;
 use relay_engine::sesion_dev::{exigir_idle, harness_propio};
 use relay_engine::stuck::{self, DISCARDED_STATUS};
+use relay_gate::tree::pr_abierta;
 use relay_git::arbol::{Git, GitCli};
 use relay_request::candado::candado_lanzar;
 use relay_request::identidad::IDENTIDAD;
@@ -373,6 +374,38 @@ fn otra_entrega_viva(root: &Path, id: &str) -> bool {
     vivas.len() > 1 || vivas.iter().any(|p| p.as_str() != id)
 }
 
+/// Refuses to discard the current owner of an open PR (DESCARTAR-PEDIDO-VIVO):
+/// the PM abandons on purpose by closing the PR first (`gh pr close`), never
+/// by a flag. The owner is the newest delivered receipt registering the PR,
+/// the live set the merge queue itself uses ([`relay_request::recibos::pedidos_de_pr`]);
+/// older ones are predecessors the motor already replaces. The forge is the
+/// only source of the PR state (no projection stores it), read through the
+/// shared seam; an unreadable answer is doubt and refuses like an open PR.
+fn exigir_pr_cerrada(root: &Path, id: &str, entry: &Value, data: &Value) -> Result<(), String> {
+    let Some(pr) = data.get("pr").and_then(Value::as_u64).filter(|n| *n > 0) else {
+        return Ok(());
+    };
+    if relay_request::recibos::pedidos_de_pr(root, pr)
+        .last()
+        .map(String::as_str)
+        != Some(id)
+    {
+        return Ok(());
+    }
+    let project = Path::new(texto(entry, "project"));
+    match pr_abierta(project, pr) {
+        Some(false) => Ok(()),
+        Some(true) => Err(format!(
+            "la PR #{pr} sigue abierta y el pedido {id} es su dueño vigente: \
+             cierra la PR #{pr} primero (gh pr close {pr}); después repite descartar"
+        )),
+        None => Err(format!(
+            "no se pudo leer el estado de la PR #{pr} del pedido {id}: si sigue abierta, \
+             cierra la PR #{pr} primero (gh pr close {pr}); después repite descartar"
+        )),
+    }
+}
+
 /// A pending or superseded delivery is retired over its commit.
 fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
     let entry = entrada(root, id, git)?;
@@ -403,7 +436,8 @@ fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
                 root.display()
             ));
         }
-        "delivered" | "superseded" => {}
+        "delivered" => exigir_pr_cerrada(root, id, &entry, &data)?,
+        "superseded" => {}
         "en_gate" if !gate_vivo(root, id) => {}
         "en_gate" => return Err("su gate corre o está en cola; espera el veredicto".into()),
         _ => return Err("solo una entrega pendiente o superada se descarta".into()),

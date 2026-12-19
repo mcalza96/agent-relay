@@ -678,6 +678,54 @@ fn an_orphan_receipt_without_launch_or_queue_is_terminalized() {
     assert_eq!((code, v["causa"].as_str()), (0, Some("bug-flujo")), "{err}");
 }
 
+/// A receipt in `estado` registering PR `pr`, both as the live file and as
+/// the table row the discard and the PR's live set read.
+fn entregar_pr(m: &Mundo, estado: &str, pr: u64) {
+    let mut recibo = m.entry.clone();
+    recibo["status"] = json!(estado);
+    recibo["commit"] = json!(m.tip);
+    recibo["pr"] = json!(pr);
+    recibo["pr_head"] = json!(m.tip);
+    recibo["pr_repo"] = json!("owner/app");
+    std::fs::write(m.ruta(), recibo.to_string()).unwrap();
+    let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts)
+         VALUES(?1, ?2, 'h', '.delivery', '2026-12-01T00:00:00Z')
+         ON CONFLICT(id) DO UPDATE SET datos = excluded.datos",
+        rusqlite::params![ID, recibo.to_string()],
+    )
+    .unwrap();
+}
+
+/// DESCARTAR-PEDIDO-VIVO: a `delivered` request that is the current owner
+/// of an open PR is not discarded: the PM closes the PR first. A
+/// `superseded` receipt with the same PR, or a `delivered` one whose PR is
+/// closed, still discards.
+#[test]
+fn a_delivered_owner_of_an_open_pr_is_refused() {
+    let args = ["descartar", "--pedido", ID, "--causa", "choque-pr"];
+    let m = Mundo::nuevo();
+    entregar_pr(&m, "delivered", 7);
+    let (code, _, err) = m.cli_con_path(&args, Some(&m.gh_path("OPEN")));
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("PR #7"), "names the PR: {err}");
+    assert!(err.contains("cierra la PR #7 primero"), "{err}");
+    assert!(m.dir.exists(), "a refused discard keeps the worktree");
+    assert_eq!(m.recibo()["status"], "delivered");
+
+    let sup = Mundo::nuevo();
+    entregar_pr(&sup, "superseded", 7);
+    let (code, _, err) = sup.cli_con_path(&args, Some(&sup.gh_path("OPEN")));
+    assert_eq!(code, 0, "{err}");
+
+    let cerrada = Mundo::nuevo();
+    entregar_pr(&cerrada, "delivered", 7);
+    let (code, v, err) = cerrada.cli_con_path(&args, Some(&cerrada.gh_path("CLOSED")));
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v["status"], "descartado");
+}
+
 /// A queued request whose stopped state is spelled «bloqueado» (the
 /// Spanish writer) discards like «blocked» (12-12: NR-ENGINE-DESPERTAR
 /// stuck: descartar said only pending/blocked, relanzar said queued).
