@@ -118,7 +118,13 @@ fn sacar_de_la_cola(root: &Path, id: &str) -> Result<(), String> {
 /// through the receipt writer carrying both `motivo` (display) and `causa`,
 /// so the projection lands the cause in the transition event. The consumed
 /// queue file is retired after.
-fn descartar_pendiente(root: &Path, id: &str, motivo: &str, cause: &str) -> Result<Value, String> {
+fn descartar_pendiente(
+    root: &Path,
+    id: &str,
+    motivo: &str,
+    cause: &str,
+    nota: Option<&str>,
+) -> Result<Value, String> {
     // FUENTE-UNICA-S2 item 4a: the queue stage comes from `relay-log`
     // (table rows plus live files, resolved there); this command never
     // reads the queue files itself any more.
@@ -131,7 +137,7 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str, cause: &str) -> Resu
         .filter(|e| e.suffix == pendiente || e.suffix == bloqueado);
     let Some(entrada_cola) = en_cola else {
         if let Some(actual) = relay_log::receipt_at(root, id) {
-            return descartar_huerfano(root, id, cause, actual);
+            return descartar_huerfano(root, id, cause, nota, actual);
         }
         return entrada
             .filter(|e| e.suffix == descartado)
@@ -156,6 +162,9 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str, cause: &str) -> Resu
     datos.remove("status");
     datos.insert("causa".into(), cause.into());
     datos.insert("motivo".into(), motivo.into());
+    if let Some(nota) = nota {
+        datos.insert("nota".into(), nota.into());
+    }
     datos.insert("fecha".into(), ahora_iso().into());
     let cambio = Cambio {
         a: Some("discarded".into()),
@@ -179,7 +188,13 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str, cause: &str) -> Resu
 /// one is terminalized as is. Before this it was returned unchanged and the
 /// discard reported success without discarding (12-12: RUST-70-STATUS
 /// …14919 stuck `en_gate` since 12-06 kept its ticket `in progress`).
-fn descartar_huerfano(root: &Path, id: &str, cause: &str, actual: Value) -> Result<Value, String> {
+fn descartar_huerfano(
+    root: &Path,
+    id: &str,
+    cause: &str,
+    nota: Option<&str>,
+    actual: Value,
+) -> Result<Value, String> {
     let estado = relay_log::consultas::normalizar(texto(&actual, "status"));
     if relay_log::consultas::es_final(estado) {
         return Ok(actual);
@@ -189,7 +204,7 @@ fn descartar_huerfano(root: &Path, id: &str, cause: &str, actual: Value) -> Resu
         "en_gate" if gate_vivo(root, id) => {
             Err("su gate corre o está en cola; espera el veredicto".into())
         }
-        _ => escribir_descartado(root, id, cause, Map::new(), Some(actual)),
+        _ => escribir_descartado(root, id, cause, nota, Map::new(), Some(actual)),
     }
 }
 
@@ -203,7 +218,7 @@ pub(crate) fn terminalizar_recibo(root: &Path, id: &str, cause: &str) -> Result<
     if terminal {
         return Ok(());
     }
-    escribir_descartado(root, id, cause, Map::new(), None)?;
+    escribir_descartado(root, id, cause, None, Map::new(), None)?;
     Ok(())
 }
 
@@ -292,12 +307,18 @@ fn escribir_descartado(
     root: &Path,
     id: &str,
     cause: &str,
+    nota: Option<&str>,
     extra: Map<String, Value>,
     esperado: Option<Value>,
 ) -> Result<Value, String> {
     let mut datos = stuck::discard_fields(cause);
     datos.remove("status");
     datos.insert("causa".into(), cause.into());
+    // The PM's text is a note, never the cause: the cause was derived from
+    // the recorded fact (CAUSA-DERIVADA).
+    if let Some(nota) = nota {
+        datos.insert("nota".into(), nota.into());
+    }
     datos.insert("fecha".into(), ahora_iso().into());
     datos.extend(extra);
     let cambio = Cambio {
@@ -313,7 +334,13 @@ fn escribir_descartado(
 /// launch lock covers the receipt check, the retirement and the `descartado`
 /// write, so a concurrent delivery cannot slip between the check and the
 /// write.
-fn sin_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
+fn sin_entrega(
+    root: &Path,
+    id: &str,
+    cause: &str,
+    nota: Option<&str>,
+    git: &dyn Git,
+) -> Result<Value, String> {
     let (target_liberado, conservadas) = {
         let _candado = candado_lanzar(root)?;
         let entry = entrada(root, id, git)?;
@@ -369,7 +396,7 @@ fn sin_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
         }
     }
     campos.insert("target_liberado".into(), target_liberado.into());
-    let hecho = escribir_descartado(root, id, cause, campos, None)?;
+    let hecho = escribir_descartado(root, id, cause, nota, campos, None)?;
     Ok(con_ramas(hecho, &conservadas))
 }
 /// A green gate leaves en_gate until signed: only a live queue row runs.
@@ -425,7 +452,13 @@ fn exigir_pr_cerrada(root: &Path, id: &str, entry: &Value, data: &Value) -> Resu
 }
 
 /// A pending or superseded delivery is retired over its commit.
-fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
+fn con_entrega(
+    root: &Path,
+    id: &str,
+    cause: &str,
+    nota: Option<&str>,
+    git: &dyn Git,
+) -> Result<Value, String> {
     let entry = entrada(root, id, git)?;
     let data = relay_log::receipt_at(root, id).ok_or("falta una entrega con commit")?;
     // Legacy damage: an identity field absent from the receipt is not a
@@ -469,7 +502,7 @@ fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
         // Legacy route without a worktree: nothing to resolve, revert or
         // retire, and a commit already in main does not block. Terminalize
         // the receipt only; a repeat sees `discarded` above and is a no-op.
-        return escribir_descartado(root, id, cause, Map::new(), Some(data))
+        return escribir_descartado(root, id, cause, nota, Map::new(), Some(data))
             .map(|hecho| con_ramas(hecho, &[]));
     }
     let project = PathBuf::from(texto(&entry, "project"));
@@ -487,7 +520,7 @@ fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
     let conservadas = retirar_restos(root, git, &entry, Some(&tip), extra.as_deref())?;
     let mut extra_campos = Map::new();
     extra_campos.insert("target_liberado".into(), target_liberado.into());
-    let hecho = escribir_descartado(root, id, cause, extra_campos, Some(data))?;
+    let hecho = escribir_descartado(root, id, cause, nota, extra_campos, Some(data))?;
     Ok(con_ramas(hecho, &conservadas))
 }
 
@@ -516,8 +549,59 @@ pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Detencion {
 }
 
 pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
-    let cause =
-        relay_log::parse_relaunch_cause(cause.trim()).ok_or_else(relay_log::discard_usage)?;
+    descartar_con(root, id, Some(cause), false, git)
+}
+
+/// The session of the request, receipt first then launch record: the watcher
+/// log is keyed by it.
+fn sesion_del_pedido(root: &Path, id: &str, git: &dyn Git) -> String {
+    let del_recibo = relay_log::receipt_at(root, id)
+        .and_then(|r| r.get("session").and_then(Value::as_str).map(str::to_string));
+    del_recibo
+        .or_else(|| {
+            entrada(root, id, git)
+                .ok()
+                .and_then(|e| e.get("session").and_then(Value::as_str).map(str::to_string))
+        })
+        .unwrap_or_default()
+}
+
+/// Discards `id`, deriving the cause from the recorded fact
+/// (CAUSA-DERIVADA): a watcher cut, the provider error text, a stuck sweep
+/// or a requested stop wins over the PM's text, which lands as `nota`. With
+/// no recorded fact the legacy PM cause is kept, and without one either the
+/// discard refuses with the usage.
+pub fn descartar_con(
+    root: &Path,
+    id: &str,
+    causa_pm: Option<&str>,
+    detener: bool,
+    git: &dyn Git,
+) -> Result<Value, String> {
+    let explicita = match causa_pm.map(str::trim).filter(|c| !c.is_empty()) {
+        Some(c) => Some(
+            relay_log::parse_relaunch_cause(c)
+                .ok_or_else(relay_log::discard_usage)?
+                .to_string(),
+        ),
+        None => None,
+    };
+    let recibo_actual = relay_log::receipt_at(root, id);
+    let hechos = relay_log::causa_derivada::hechos(
+        recibo_actual.as_ref(),
+        relay_log::causa_derivada::corte_del_vigia(root, &sesion_del_pedido(root, id, git)),
+        detener,
+        false,
+    );
+    let derivada = relay_log::causa_derivada::derivar(&hechos).map(|c| c.nombre().to_string());
+    let (cause, nota) = match (derivada, explicita) {
+        (Some(derivada), Some(pm)) => (derivada, Some(pm)),
+        (Some(derivada), None) => (derivada, None),
+        (None, Some(pm)) => (pm, None),
+        (None, None) => return Err(relay_log::discard_usage()),
+    };
+    let cause = cause.as_str();
+    let nota = nota.as_deref();
     sacar_de_la_cola(root, id)?;
     // C6: the discard is already logged (`.json.discarded`) but the receipt
     // is not terminal: the event is the single source of truth, so project
@@ -536,7 +620,10 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
                 .get("causa")
                 .and_then(Value::as_str)
                 .map(str::to_string)
-                .filter(|c| relay_log::parse_relaunch_cause(c).is_some());
+                .filter(|c| {
+                    relay_log::parse_relaunch_cause(c).is_some()
+                        || relay_log::causa_derivada::es_derivada(c)
+                });
             terminalizar_recibo(root, id, stored.as_deref().unwrap_or(cause))?;
         }
     }
@@ -565,7 +652,7 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
         }
     };
     let Some(sin_recibo) = sin_recibo else {
-        let hecho = descartar_pendiente(root, id, cause, cause)?;
+        let hecho = descartar_pendiente(root, id, cause, cause, nota)?;
         // TABLERO-AL-DIA: el descarte pone al día la fila del ticket con la
         // misma derivación de `status sincronizar`. Fail-open.
         crate::status::refrescar_ticket(
@@ -575,9 +662,9 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
         return Ok(hecho);
     };
     let hecho = if sin_recibo {
-        sin_entrega(root, id, cause, git)?
+        sin_entrega(root, id, cause, nota, git)?
     } else {
-        con_entrega(root, id, cause, git)?
+        con_entrega(root, id, cause, nota, git)?
     };
     crate::status::refrescar_ticket(
         &relay_config::gestion_de(root),
@@ -592,12 +679,14 @@ pub fn run(args: &[String]) -> i32 {
     let root = args.iter().enumerate().skip(1).find_map(|(i, a)| {
         (!a.starts_with("--") && !con_valor.contains(&args[i - 1].as_str())).then_some(a)
     });
-    let (Some(root), Some(id), Some(cause)) = (root, flag(args, "--pedido"), flag(args, "--causa"))
-    else {
+    let (Some(root), Some(id)) = (root, flag(args, "--pedido")) else {
         eprintln!("{}", relay_log::discard_usage());
         return 2;
     };
-    if relay_log::parse_relaunch_cause(cause).is_none() {
+    // The cause is optional now: the engine derives it from the recorded
+    // fact. An explicit text is still validated (a typo must not pass).
+    let causa = flag(args, "--causa");
+    if causa.is_some_and(|c| relay_log::parse_relaunch_cause(c).is_none()) {
         eprintln!("{}", relay_log::discard_usage());
         return 2;
     }
@@ -608,7 +697,8 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
-    if args.iter().any(|a| a == "--detener") {
+    let detener_pedido = args.iter().any(|a| a == "--detener");
+    if detener_pedido {
         if let Detencion::SinPrueba(razon) = detener(&root, id, &GitCli) {
             eprintln!(
                 "error: detención sin prueba del pedido {id}: {razon}\n\
@@ -617,7 +707,7 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     }
-    match descartar(&root, id, cause, &GitCli) {
+    match descartar_con(&root, id, causa, detener_pedido, &GitCli) {
         Ok(v) => {
             if args.iter().any(|a| a == "--completo") {
                 println!("{v}");
@@ -625,6 +715,12 @@ pub fn run(args: &[String]) -> i32 {
                 println!("{}", crate::dev_worktree::resumir(v, &root));
             }
             0
+        }
+        // A usage refusal (no cause and no recorded fact to derive one)
+        // answers the exact usage alone, like every other bad invocation.
+        Err(e) if e == relay_log::discard_usage() => {
+            eprintln!("{e}");
+            2
         }
         Err(e) => {
             eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
@@ -745,7 +841,7 @@ mod pruebas {
         let dir = buzon();
         let root = dir.path();
         encolar(root, "P-1", "encolado");
-        descartar_pendiente(root, "P-1", "ya no va", "duplicado").expect("descarta");
+        descartar_pendiente(root, "P-1", "ya no va", "duplicado", None).expect("descarta");
         assert!(
             !root.join(".lanzar").join("P-1.json").exists(),
             "la fila encolada se retira"

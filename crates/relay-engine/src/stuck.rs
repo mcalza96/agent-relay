@@ -363,7 +363,7 @@ pub fn dead_dev_notice(
         "[encargo] {ticket}: {id} ended without delivery with work on disk \
          (commits past the base or uncommitted changes): the work stays in \
          {rescued}; relaunch with `relay inbox lanzar {} --pm {pm} \
-         --ticket {ticket} --retry --causa bug-flujo`; nothing was swept so \
+         --ticket {ticket} --retry`; nothing was swept so \
          that work is not lost.",
         inbox.display(),
     )
@@ -384,8 +384,27 @@ pub fn caido_notice(ticket: &str, id: &str, reason: &str, inbox: &Path, pm: &str
     format!(
         "[stuck] {ticket}: {id} {hecho}; \
          now Caido ({reason}). Relaunch with \
-         `relay inbox lanzar {} --pm {pm} --ticket {ticket} --retry --causa bug-flujo` \
+         `relay inbox lanzar {} --pm {pm} --ticket {ticket} --retry` \
          if still wanted.",
         inbox.display(),
     )
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    /// CAUSA-DERIVADA: los avisos no dictan la causa del PM; el motor la
+    /// deriva del hecho registrado.
+    #[test]
+    fn los_avisos_no_dictan_la_causa_del_pm() {
+        let en = Path::new("/g/inbox");
+        for texto in [
+            notice("T", "P", "lanzado", "atascado: lanzado 600s"),
+            caido_notice("T", "P", "atascado: lanzado 600s", en, "PM-a"),
+            dead_dev_notice("T", "P", "/w", "dev/P", en, "PM-a"),
+        ] {
+            assert!(!texto.contains("--causa"), "{texto}");
+        }
+    }
 }

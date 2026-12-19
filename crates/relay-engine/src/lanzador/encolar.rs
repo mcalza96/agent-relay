@@ -352,22 +352,53 @@ pub fn causa_heredada(root: &Path, ticket: &str) -> Option<String> {
         .and_then(|d| relay_log::parse_revision_cause(&d.causa).map(str::to_string))
 }
 
+/// Causa derivada del último lanzamiento del `ticket` (CAUSA-DERIVADA): el
+/// hecho ya registrado en su recibo (corte del vigía, texto de error del
+/// proveedor, atasco, detención pedida). `None` cuando no hay hecho que la
+/// nombre: el retry sigue rechazándose con el uso exacto.
+fn causa_del_predecesor(root: &Path, ticket: &str) -> Option<String> {
+    let log = relay_log::launches_at(root);
+    let entry = log.iter().rev().find(|e| s(e, "ticket") == Some(ticket))?;
+    let pid = s(entry, "id")?;
+    let recibo = crate::receipt_base::show(root, pid);
+    let sesion = recibo
+        .as_ref()
+        .and_then(|r| r.get("session").and_then(Value::as_str))
+        .map(str::to_string)
+        .or_else(|| s(entry, "session").map(str::to_string))
+        .unwrap_or_default();
+    let detencion = recibo.as_ref().is_some_and(|r| {
+        r.get("detencion").and_then(Value::as_str) == Some(crate::detencion::DETENIDO)
+            || r.get("status")
+                .and_then(Value::as_str)
+                .is_some_and(|st| relay_log::consultas::normalizar(st) == "detenido")
+    });
+    let hechos = relay_log::causa_derivada::hechos(
+        recibo.as_ref(),
+        relay_log::causa_derivada::corte_del_vigia(root, &sesion),
+        detencion,
+        false,
+    );
+    relay_log::causa_derivada::derivar(&hechos).map(|c| c.nombre().to_string())
+}
+
 /// Enqueues the request and returns its id, or the refusal text.
 pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     // A retry relaunches with a closed cause (RETRY-CAUSA-REVISION): the
     // review list, so rework after a `devuelve` keeps its real cause. The
     // explicit `--causa` wins when it parses; without one the previous
-    // request's `Devuelto` cause is inherited. Without either the superseded
-    // event could not be counted per day, so the retry is refused.
-    let heredada: Option<String> = if q.retry && q.cause.is_none() {
-        causa_heredada(q.root, q.ticket)
+    // request's `Devuelto` cause is inherited, else the cause derived from
+    // the recorded fact (CAUSA-DERIVADA). Without any the superseded event
+    // could not be counted per day, so the retry is refused.
+    let derivada: Option<String> = if q.retry && q.cause.is_none() {
+        causa_heredada(q.root, q.ticket).or_else(|| causa_del_predecesor(q.root, q.ticket))
     } else {
         None
     };
     let cause = if q.retry {
         match q.cause.and_then(relay_log::parse_revision_cause) {
             Some(cause) => Some(cause),
-            None => match heredada.as_deref() {
+            None => match derivada.as_deref() {
                 Some(causa) => Some(causa),
                 None => return Err(relay_log::launch_usage()),
             },
