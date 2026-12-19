@@ -102,12 +102,10 @@ pub enum UiValor {
     Globs(Vec<String>),
 }
 
-/// `[firma]`: protected zones whose diffs still need the technical signature.
+/// `[firma]`: protected zones, no longer read by the merge decision.
 ///
-/// A PR whose diff touches none of these globs merges with the PM's
-/// `revisar ok` plus a green gate, without `aprobar:tecnica`. Globs come
-/// from config, never from hard-coded paths. A missing or empty `zonas`
-/// fails closed: every PR keeps requiring the signature.
+/// Since REVISION-UNICA-PO every PR needs the PO's signature, inside or
+/// outside these globs; the key still parses so existing configs load.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FirmaCfg {
@@ -684,8 +682,8 @@ pub struct ProyectoConfig {
     pub skill_min: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merge_autoriza: Vec<String>,
-    /// Protected zones (`[firma] zonas`): diffs outside them need no
-    /// technical signature, only the PM's `revisar ok` plus a green gate.
+    /// Protected zones (`[firma] zonas`): parsed, not read by the merge
+    /// decision (REVISION-UNICA-PO: every PR needs the PO's signature).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub firma: Option<FirmaCfg>,
     /// `[revisores]`: reviewer sessions per PR head.

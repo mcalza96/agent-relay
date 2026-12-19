@@ -60,18 +60,19 @@ fn recibo(c: &Caso, head: &str, preview: bool) {
     crate::recibo_tipado::escribir(&c.root, &d);
 }
 
-/// The PM's `ok` as the legacy receipt revision (the in-flight queue),
-/// written through the typed receipt path: the table is the single source,
-/// so mutating only the file would be invisible to the decision.
-fn revisar(c: &Caso, head: &str, por: &str) {
+/// A PM verdict as the receipt revision over `commit`, written through the
+/// typed receipt path: the table is the single source, so mutating only the
+/// file would be invisible to the decision.
+fn revisar(c: &Caso, veredicto: &str, commit: &str, por: &str) {
     let ruta = c.root.join(".lanzar/T-1.delivery");
     let mut d: Value = serde_json::from_str(&std::fs::read_to_string(&ruta).unwrap()).unwrap();
-    d["revision"] = json!({"veredicto": "ok", "commit": head, "por": por});
+    d["revision"] = json!({"veredicto": veredicto, "commit": commit, "por": por,
+                           "motivo": "falta evidencia"});
     crate::recibo_tipado::escribir(&c.root, &d);
 }
 
-/// Declares an unrelated protected zone: this PR touches none, so no
-/// signature is required and only the PM's review decides.
+/// Declares an unrelated protected zone: this PR touches none. Since
+/// REVISION-UNICA-PO zones no longer exempt a PR from the PO's signature.
 fn fuera_de_zona(c: &Caso) {
     std::fs::write(
         c.project.join(".agent-relay/proyecto.toml"),
@@ -81,13 +82,9 @@ fn fuera_de_zona(c: &Caso) {
 }
 
 fn firmar(c: &Caso, head: &str) {
-    firmar_como(c, head, "tecnica");
-}
-
-fn firmar_como(c: &Caso, head: &str, por: &str) {
     std::fs::write(
         c.gestion.join(".sesiones/aprobaciones.jsonl"),
-        format!("{}\n", json!({"pr": 7, "sha": head, "por": por})),
+        format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
     )
     .unwrap();
 }
@@ -131,76 +128,108 @@ fn a_missing_signature_refuses_and_a_signed_clean_pr_queues() {
     };
     assert!(m.contains("tecnica") || m.contains("firma"), "{m}");
     firmar(&c, &head);
-    let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
-        panic!("without a PM ok the merge still waits");
-    };
-    assert!(m.starts_with("falta revisar ok del PM"), "{m}");
-    revisar(&c, &head, "PM-x");
     assert_eq!(prechequear(&previo(&c, &head, &f)), None);
 }
 
-/// REVISION-PM-EXIGIDA (a): outside every zone no signature is required,
-/// but the PM's `ok` is.
+/// REVISION-UNICA-PO (a): the PO's signature without any PM `ok` queues,
+/// also outside every `[firma]` zone.
 #[test]
-fn an_out_of_zone_pr_without_a_pm_ok_does_not_queue() {
+fn a_pr_signed_by_the_po_without_a_pm_ok_queues() {
     let c = caso();
     fuera_de_zona(&c);
     let main = git(&c.project, &["rev-parse", "main"]);
     let head = rama(&c, &main, "dos\n");
     recibo(&c, &head, true);
+    firmar(&c, &head);
     let f = FalsoGitHub::default();
-    let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
-        panic!("a missing PM review is a Firma brake");
-    };
-    assert!(m.starts_with("falta revisar ok del PM"), "{m}");
+    assert_eq!(prechequear(&previo(&c, &head, &f)), None);
 }
 
-/// REVISION-PM-EXIGIDA (b): with the PM's `ok` it queues.
+/// REVISION-UNICA-PO (b): a PM `ok` without the PO's signature does not
+/// queue, inside or outside the zones.
 #[test]
-fn an_out_of_zone_pr_with_a_pm_ok_queues() {
+fn a_pm_ok_without_the_pos_signature_does_not_queue() {
     let c = caso();
     fuera_de_zona(&c);
     let main = git(&c.project, &["rev-parse", "main"]);
     let head = rama(&c, &main, "dos\n");
     recibo(&c, &head, true);
-    revisar(&c, &head, "PM-x");
+    revisar(&c, "ok", &head, "PM-x");
     let f = FalsoGitHub::default();
-    assert_eq!(prechequear(&previo(&c, &head, &f)), None);
+    let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
+        panic!("a missing PO signature is a Firma brake");
+    };
+    assert!(m.starts_with("faltan aprobaciones tecnica"), "{m}");
 }
 
-/// REVISION-PM-EXIGIDA (c): the PO never approves its own request, not even
-/// with its signature; a PM's `ok` does.
+/// REVISION-UNICA-PO (c): the PO's own request passes with the PO's
+/// signature; no PM reviews it.
 #[test]
-fn the_pos_own_request_is_not_reviewed_by_the_po() {
+fn the_pos_own_request_passes_with_its_signature() {
     let c = caso();
-    std::fs::write(c.project.join(".agent-relay/proyecto.toml"), "ui = true\n").unwrap();
     let main = git(&c.project, &["rev-parse", "main"]);
     let head = rama(&c, &main, "dos\n");
     recibo(&c, &head, true);
     let ruta = c.root.join(".lanzar/T-1.delivery");
     let mut d: Value = serde_json::from_str(&std::fs::read_to_string(&ruta).unwrap()).unwrap();
     d["propio"] = json!("PO");
-    std::fs::write(&ruta, d.to_string()).unwrap();
-    firmar_como(&c, &head, "po");
-    revisar(&c, &head, "PO");
+    crate::recibo_tipado::escribir(&c.root, &d);
     let f = FalsoGitHub::default();
     let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
-        panic!("the PO cannot review its own request");
+        panic!("unsigned, the own request waits for the PO");
     };
-    assert!(m.starts_with("falta revisar ok del PM"), "{m}");
-    revisar(&c, &head, "PM-x");
+    assert!(m.starts_with("faltan aprobaciones tecnica"), "{m}");
+    firmar(&c, &head);
     assert_eq!(prechequear(&previo(&c, &head, &f)), None);
 }
 
-/// The drainer's enqueue waits for the review without a red alarm: it is
-/// `Pendiente`, and no queue row is written.
+/// REVISION-UNICA-PO (d): a live PM `devuelve` is a veto: it brakes even
+/// with the PO's signature on the head.
 #[test]
-fn without_a_pm_ok_the_enqueue_is_pending_and_writes_no_row() {
+fn a_live_pm_return_vetoes_a_signed_head() {
+    let c = caso();
+    let main = git(&c.project, &["rev-parse", "main"]);
+    let head = rama(&c, &main, "dos\n");
+    recibo(&c, &head, true);
+    firmar(&c, &head);
+    revisar(&c, "devuelve", "c1", "PM-x");
+    let f = FalsoGitHub::default();
+    let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
+        panic!("a live return is a Firma brake");
+    };
+    assert!(m.contains("devolvió el pedido T-1"), "{m}");
+}
+
+/// REVISION-UNICA-PO (e): a new head with another merged tree carries no
+/// signature: it does not queue until the PO signs it.
+#[test]
+fn a_new_head_without_a_signature_does_not_queue() {
+    let c = caso();
+    let main = git(&c.project, &["rev-parse", "main"]);
+    let viejo = rama(&c, &main, "dos\n");
+    firmar(&c, &viejo);
+    let head = rama(&c, &main, "tres\n");
+    recibo(&c, &head, true);
+    revisar(&c, "ok", &head, "PM-x");
+    let f = FalsoGitHub::default();
+    let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
+        panic!("the old signature does not cover a new tree");
+    };
+    assert!(m.starts_with("faltan aprobaciones tecnica"), "{m}");
+    firmar(&c, &head);
+    assert_eq!(prechequear(&previo(&c, &head, &f)), None);
+}
+
+/// The drainer's enqueue waits for the PO's signature without a red alarm:
+/// it is `Pendiente` even with the PM's `ok`, and no queue row is written.
+#[test]
+fn without_the_pos_signature_the_enqueue_is_pending_and_writes_no_row() {
     let c = caso();
     fuera_de_zona(&c);
     let main = git(&c.project, &["rev-parse", "main"]);
     let head = rama(&c, &main, "dos\n");
     recibo(&c, &head, true);
+    revisar(&c, "ok", &head, "PM-x");
     let f = FalsoGitHub::default();
     let mut p = previo(&c, &head, &f);
     p.merge_auto = true;
@@ -214,7 +243,7 @@ fn without_a_pm_ok_the_enqueue_is_pending_and_writes_no_row() {
     };
     let salida = encolar_merge(&encargo).unwrap();
     assert!(
-        matches!(salida, Salida::Pendiente(ref m) if m.starts_with("falta revisar ok del PM")),
+        matches!(salida, Salida::Pendiente(ref m) if m.starts_with("faltan aprobaciones tecnica")),
         "{salida:?}"
     );
     assert!(
@@ -235,7 +264,6 @@ fn a_text_conflict_with_main_is_refused_with_its_files() {
     let head = rama(&c, &base, "la PR cambió\n");
     recibo(&c, &head, true);
     firmar(&c, &head);
-    revisar(&c, &head, "PM-x");
     let f = FalsoGitHub::default();
     let m = prechequear(&previo(&c, &head, &f)).unwrap();
     assert_eq!(
@@ -285,7 +313,6 @@ fn a_mechanical_text_conflict_queues_with_both_additions() {
     let head = git(&c.project, &["rev-parse", "HEAD"]);
     recibo(&c, &head, true);
     firmar(&c, &head);
-    revisar(&c, &head, "PM-x");
     // Red side: plain git sees the conflict, which today's code refuses.
     let (limpia, archivos) =
         previa_fusion(&GitCli, &c.project, "refs/remotes/origin/main", &head).unwrap();

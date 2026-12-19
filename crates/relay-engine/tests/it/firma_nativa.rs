@@ -4,7 +4,9 @@
 //! `review.devueltas`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::firma_nativa::{frenos, juzgar, sesion_de_buzon, ui_de_pr, Juicio};
+use relay_engine::firma_nativa::{
+    firma_que_cubre, frenos, juzgar, sesion_de_buzon, ui_de_pr, Cobertura, Juicio,
+};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -93,8 +95,10 @@ fn a_live_return_brakes_and_an_old_one_does_not() {
     assert!(frenos(&c.root, 7).unwrap().is_empty());
 }
 
+/// The owner's `/merge` is a signature: it covers the head, and the queue
+/// knows it is the owner's only when the signature names the marker's URL.
 #[test]
-fn the_owners_merge_marker_counts_with_the_signature_that_names_it() {
+fn the_owners_merge_marker_marks_the_signature_that_names_it() {
     let c = caso("ui = false\n");
     let url = "https://github.com/o/r/pull/7#issuecomment-1";
     recibo(
@@ -123,12 +127,24 @@ fn the_owners_merge_marker_counts_with_the_signature_that_names_it() {
         ui: None,
         git: &GitCli,
     };
+    // The marker alone is no signature: nothing covers the head.
+    let falta = juzgar(&j).expect_err("sin firma no cumple");
+    assert!(falta.contains("faltan aprobaciones tecnica"), "{falta}");
+    assert_eq!(firma_que_cubre(&j).unwrap(), None);
     firmas(Some(format!("comentario /merge del dueño: {url}")));
     assert!(juzgar(&j).is_ok());
-    // The marker alone is not the review: the signature must name the URL.
+    assert_eq!(
+        firma_que_cubre(&j).unwrap(),
+        Some(Cobertura {
+            head: HEAD.to_string(),
+            del_dueno: true,
+            por: Some("tecnica".to_string()),
+        })
+    );
+    // The PO's own signature covers too; it is not the owner's.
     firmas(None);
-    let falta = juzgar(&j).expect_err("sin revisión no cumple");
-    assert!(falta.starts_with("falta revisar ok del PM"), "{falta}");
+    assert!(juzgar(&j).is_ok());
+    assert!(!firma_que_cubre(&j).unwrap().unwrap().del_dueno);
 }
 
 #[test]
@@ -172,12 +188,6 @@ fn the_pending_motive_names_the_missing_signature_until_it_is_there() {
         ),
     )
     .unwrap();
-    let falta = juzgar(&j).expect_err("sin revisión no cumple");
-    assert!(falta.starts_with("falta revisar ok del PM"), "{falta}");
-    recibo(
-        &c,
-        "T-1",
-        json!({"preview": "", "revision": {"veredicto": "ok", "commit": HEAD, "por": "PM-x"}}),
-    );
+    // REVISION-UNICA-PO: the signature is the whole review; no PM `ok`.
     assert!(juzgar(&j).is_ok());
 }

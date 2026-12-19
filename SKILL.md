@@ -171,8 +171,9 @@ Cada pedido va a su propia PR; no hay ramas de línea (`pm/<línea>`, retiradas 
    is then pushed to main (one gate at a time). The PM still re-runs every
    other pasted command and compares the output, and
    checks the dev's session log. A report is a claim, not evidence.
-   Cierra con `revisar <id> ok|devuelve`: sin ese comando el merge no pasa, aunque estén todas
-   las firmas. Lo escribe el PM dueño del pedido o el PO, nunca el dev que entregó.
+   Puede dejar `revisar <id> ok|devuelve` (el PM dueño del pedido o el PO, nunca el dev que
+   entregó): el `ok` se acepta pero no hace falta; un `devuelve` vivo frena el merge. La revisión
+   que decide es la firma del PO (REVISION-UNICA-PO).
 3. **Verdict rule.** Any false or unverifiable data means **returned**, even if the code is right.
    If only the form is wrong and no data is false, the verdict is **closed with notes**.
 4. **Gates don't overfit.** A change to a gate or threshold needs three things:
@@ -244,7 +245,7 @@ Cada pedido va a su propia PR; no hay ramas de línea (`pm/<línea>`, retiradas 
     Al buzón con rol `po`, un PM solo escribe lo que pide (`[decisión]`, `[bloqueo]`, `[encargo]`, `[al-dueño]`); `[respuesta]`, `[aviso]` y `[reporte]` salen con 2 y nombran `relay estado`, `relay status` o `relay inbox send --pide`.
     Una `[respuesta]` de PM al PO pasa solo si cita un `M-NNN` abierto del PO a ese PM y ese encargo no tiene objeto (con objeto se rechaza: se cierra solo cuando el pedido se lanza o se entrega; no respondas); quien abrió un encargo por error lo retira con `relay inbox retract <inbox> M-NNN --from <remitente> "<motivo>"` (`cierre = "retirado: <motivo>"`); los mensajes de sistema llevan clave (clase, objeto, head) y un head nuevo deja una sola fila sin leer (la anterior queda reemplazada por el sistema).
     Autorizaciones: `relay inbox send --pide sin-rojo|candados-ok|tope --ticket <ID> [--head <sha>] [--reemplazo <test::nombre>]… "<motivo>"` no escribe `--to`: el tipo resuelve el buzón con `autoriza:<tipo>` y, si ninguno lo tiene, va por `al-dueño` (fail-closed). `candados-ok` sin `--reemplazo` va al dueño. La autorización queda abierta hasta que ese buzón responda citando su `M-NNN`; `relay estado --rol tecnica` la lista en «Autorizaciones pendientes».
-    APPROVALS-TO-PM (owner 2026-12-08): a PR whose diff touches no protected `[firma]` zone needs only the PM's `revisar ok` plus a green gate; the engine merges it without `aprobar:tecnica`. Protected zones are globs from `proyecto.toml`, never hard-coded; a PR with UI keeps its preview rule.
+    REVISION-UNICA-PO (owner 2026-12-19, replaces APPROVALS-TO-PM): every PR, inside or outside the `[firma]` zones, merges on the PO's signature (`aprobar`) over the registered head plus a green gate. The PM's `revisar ok` is accepted but never required; a live `devuelve` still brakes. `[firma] zonas` is no longer read by the merge decision; a PR with UI keeps its preview rule.
 
     The PM reads them first and acks them after acting, and `relay inbox check` flags the
     ones left unread. A message to an idle PM wakes it (no cap on wakes; past
@@ -270,10 +271,11 @@ Cada pedido va a su propia PR; no hay ramas de línea (`pm/<línea>`, retiradas 
     cherry-pick: la cabeza transplantada se rechaza). Luego hace push de la rama, abre el
     PR y registra su identidad/head real con `registrar-pr`: registrar no corre suite (comprueba firmas
     y origen); `mergear` encola en la fila, que fusiona main en la PR (F), corre la completa
-    una vez sobre F y empuja ese mismo F a main; en rojo devuelve la PR. El PM cierra su verificación con
-    `revisar <id> ok|devuelve`; con el motor encendido, el `revisar ok` encola el merge y lo
-    integra el motor, no el PM. `registrar-pr` avisa al PO (el PM no escribe ese aviso);
-    el PO firma con la firma única del rol y `mergear` ejecuta el merge a main.
+    una vez sobre F y empuja ese mismo F a main; en rojo devuelve la PR. El PM puede dejar
+    `revisar <id> ok|devuelve` (el `ok` no hace falta; un `devuelve` vivo frena). `registrar-pr`
+    avisa al PO (el PM no escribe ese aviso); el PO firma con la firma única del rol y, con el
+    motor encendido, esa firma encola el merge y lo integra el motor; sin la firma no se encola
+    («faltan aprobaciones …»).
     No hay comando de vista previa (PREVIEW-FUERA, dueño 2026-12-07): `registrar-preview` solo
     registra «sin preview» (`references/pr-preview.md`).
     Con la firma del rol sobre el SHA exacto (sin UI basta la firma técnica más el gate; con UI el rol firma tras presentar el preview; nunca dos firmas del mismo actor) hace merge y cierre en un comando, `relay dev_worktree mergear <gestion/inbox> --pr <N>`
@@ -285,8 +287,8 @@ Cada pedido va a su propia PR; no hay ramas de línea (`pm/<línea>`, retiradas 
     a un PM (dueño, 2026-11-24). Única excepción: un PR que el PO abrió él mismo (rol `po`, rama
     que no es `dev/*` ni `pm/*`, autor la cuenta de la forja con que corre) entra con
     `registrar-pr --pedido-propio --pr <N> --sha <head>`, que crea un pedido sin dev; de ahí en
-    adelante todo es igual, salvo que el PO no se aprueba a sí mismo: revisa un PM o el dueño
-    comenta `/merge` sobre el último commit. A mano, tras el merge, apaga su
+    adelante todo es igual: basta la firma del PO, o el `/merge` del dueño sobre el último
+    commit. A mano, tras el merge, apaga su
     preview, sincroniza main y ejecuta
     `relay dev_worktree cerrar <gestion/inbox> --pedido <ID> --integrado <SHA> --sincronizar`:
     exige sesión idle, entrega integrada y gate verde del SHA actual antes de eliminar worktree
@@ -344,8 +346,9 @@ A ticket is not closed without all of these. The PM checks them one by one, not 
 5. No test of the form «the real output of case X passes».
 6. The report is a pointer plus a short summary. The payload stays in the repo.
 7. A verifier other than the dev approved the work. If the criterion is fully mechanical, a
-   deterministic gate can replace the verifier. El verificador deja su veredicto con
-   `revisar <id> ok|devuelve` sobre el commit entregado; el texto libre «revisado» no cuenta.
+   deterministic gate can replace the verifier. El veredicto que decide es la firma del PO
+   (`aprobar`) sobre el head registrado; un `revisar <id> devuelve` vivo frena el merge y el
+   texto libre «revisado» no cuenta.
 8. The report ends with the logbook, the runtime's records show the session was one-shot, and the
    verdict (with the cause of any return) is recorded in the review and the ticket's row.
 9. Whatever the ticket created outside the repo's tracked files is gone: worktrees, dev servers,

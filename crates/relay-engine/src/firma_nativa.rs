@@ -110,34 +110,6 @@ fn ui_en_diff(globs: &[String], datos: &Value, git: &dyn Git) -> bool {
         .any(|ruta| globs.iter().any(|g| relay_rules::red::fnmatch(g, ruta)))
 }
 
-/// Paths changed by `sha` against `origin/main` (`None` when git cannot
-/// tell: the caller fails closed and treats the diff as protected).
-fn archivos_de_pr(project: &Path, sha: &str, git: &dyn Git) -> Option<Vec<String>> {
-    let rango = format!("refs/remotes/origin/main...{sha}");
-    let salida = git.correr(project, &["diff", "--name-only", &rango]).ok()?;
-    Some(
-        salida
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-            .collect(),
-    )
-}
-
-/// Whether the diff of `sha` against `origin/main` touches a protected
-/// zone (the shared zone predicate: [`juzgar`] and the `registrar-pr`
-/// notice both call this, so the two never drift apart). Fail closed:
-/// an unknown diff, or no declared zones, counts as touching.
-#[must_use]
-pub fn toca_zona_pr(project: &Path, sha: &str, zonas: &[String], git: &dyn Git) -> bool {
-    archivos_de_pr(project, sha, git)
-        .map(|archivos| {
-            let refs: Vec<&str> = archivos.iter().map(String::as_str).collect();
-            zonas.is_empty() || firmar::toca_zona(zonas, &refs)
-        })
-        .unwrap_or(true)
-}
 /// The one UI rule of a PR: `None` without a delivery that says it. The
 /// first receipt that decides wins (`op_ui` walks them in order).
 pub fn ui_de_pr(root: &Path, pr: u64, git: &dyn Git) -> Result<Option<bool>, String> {
@@ -189,79 +161,25 @@ pub fn frenos(root: &Path, pr: u64) -> Result<Vec<String>, String> {
     Ok(crate::revisar::frenos_sobre(&lista))
 }
 
-/// The review facts of a PR the merge decision reads.
-#[derive(Debug, Default)]
-pub struct Revisiones {
-    /// PM `ok` facts (typed events and legacy receipt revisions), each with
-    /// its request author (`propio`), who may never review it.
-    pub ok: Vec<firmar::RevisionPm>,
-    /// Heads the owner authorized with `/merge`, paired with the comment
-    /// URL: the receipt marker the motor writes only after reading the
-    /// owner's comment. The signature that names the URL makes it count.
-    pub merge_dueno: Vec<(String, String)>,
-}
-
-/// The review facts of PR `pr`, in one pass over its receipts: PM approvals
-/// (`Approved { source: pm }`) still live, the legacy receipt `revision` an `ok` already stored
-/// (so the in-flight queue keeps moving), and the owner's `/merge` markers.
-pub fn revisiones_de_pr(root: &Path, pr: u64) -> Revisiones {
+/// Heads the owner authorized with `/merge` on PR `pr`, paired with the
+/// comment URL: the receipt marker the motor writes only after reading the
+/// owner's comment. A signature whose note names the URL is the owner's.
+pub fn merge_dueno_de_pr(root: &Path, pr: u64) -> Vec<(String, String)> {
     // The single receipt reader (table plus gap files): a base created by a
     // notice must not hide a receipt the files still hold.
-    let docs = relay_log::receipts_at(root);
-    let ids: Vec<&String> = docs
-        .iter()
-        .filter(|(_, d)| {
+    relay_log::receipts_at(root)
+        .into_values()
+        .filter(|d| {
             d.get("pr").and_then(Value::as_u64) == Some(pr)
                 && d.get("status").and_then(Value::as_str) == Some("delivered")
         })
-        .map(|(id, _)| id)
-        .collect();
-    let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
-    let mut out = Revisiones::default();
-    for id in ids {
-        let doc = docs.get(id).cloned().unwrap_or_else(|| json!({}));
-        let autor = s(&doc, "propio").map(str::to_string);
-        if let Some(base) = &base {
-            for r in relay_log::consultas::revisiones_pm_de(base, id) {
-                out.ok.push(firmar::RevisionPm {
-                    head: r.head,
-                    por: r.por,
-                    autor: autor.clone(),
-                });
-            }
-        }
-        if let Some(rev) = doc.get("revision").filter(|r| r.is_object()) {
-            let head = rev
-                .get("commit")
-                .and_then(Value::as_str)
-                .filter(|h| !h.is_empty());
-            if rev.get("veredicto").and_then(Value::as_str) == Some("ok") {
-                if let Some(head) = head {
-                    out.ok.push(firmar::RevisionPm {
-                        head: head.to_string(),
-                        por: rev
-                            .get("por")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                        autor: autor.clone(),
-                    });
-                }
-            }
-        }
-        if let Some(marca) = doc.get(crate::reglas::MARCA_FIRMA_GITHUB) {
-            let (Some(head), Some(url)) = (
-                marca.get("head").and_then(Value::as_str),
-                marca.get("nota").and_then(Value::as_str),
-            ) else {
-                continue;
-            };
-            if !head.is_empty() && url.starts_with("https://") {
-                out.merge_dueno.push((head.to_string(), url.to_string()));
-            }
-        }
-    }
-    out
+        .filter_map(|doc| {
+            let marca = doc.get(crate::reglas::MARCA_FIRMA_GITHUB)?;
+            let head = s(marca, "head")?;
+            let url = s(marca, "nota").filter(|u| u.starts_with("https://"))?;
+            Some((head.to_string(), url.to_string()))
+        })
+        .collect()
 }
 
 /// `(harness, session)` registered for the mailbox, if verified.
@@ -288,20 +206,60 @@ pub struct Juicio<'a> {
     pub git: &'a dyn Git,
 }
 
-/// The signatures that satisfy the policy, or the exact recipe.
+/// The signature that covers `j.sha` when `juzgar` passes: the head it was
+/// given on (`j.sha` itself, or another head with the same merged tree),
+/// who signed and whether it is the owner's `/merge`. The exact head wins
+/// over an inherited one. `None` while the policy is not met. The queue
+/// records an inherited approval from it (EVENTO-APROBADA,
+/// COLA-REUBICA-ARBOL).
+pub fn firma_que_cubre(j: &Juicio) -> Result<Option<Cobertura>, String> {
+    let Ok(usadas) = juzgar(j) else {
+        return Ok(None);
+    };
+    let firmas: Vec<(&str, &Map<String, Value>)> = usadas
+        .iter()
+        .filter_map(|u| {
+            let sha = u.fila.get("sha").and_then(Value::as_str)?;
+            firmar::sha_valido(sha).then_some((sha, &u.fila))
+        })
+        .collect();
+    let Some((head, fila)) = firmas
+        .iter()
+        .find(|(sha, _)| *sha == j.sha)
+        .or_else(|| firmas.first())
+    else {
+        return Ok(None);
+    };
+    let nota = fila.get("nota").and_then(Value::as_str).unwrap_or_default();
+    let del_dueno = merge_dueno_de_pr(j.root, j.pr)
+        .iter()
+        .any(|(h, url)| h == head && nota.contains(url.as_str()));
+    Ok(Some(Cobertura {
+        head: (*head).to_string(),
+        del_dueno,
+        por: fila
+            .get("por")
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty())
+            .map(str::to_string),
+    }))
+}
+
+/// The signature [`firma_que_cubre`] found for a head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cobertura {
+    /// The head the signature was given on.
+    pub head: String,
+    /// The owner's `/merge`, not the PO's own signature.
+    pub del_dueno: bool,
+    /// The signing role, if recorded.
+    pub por: Option<String>,
+}
+
+/// The signatures that satisfy the policy, or the exact recipe: gathers the
+/// `Exigir` of `j` (receipts, rows, roles, git) for the pure decision
+/// [`firmar::exigir`].
 pub fn juzgar(j: &Juicio) -> Result<Vec<FirmaUsada>, String> {
-    con_exigir(j, firmar::exigir)
-}
-
-/// The review that covers `j.sha` under the same gathering `juzgar` uses
-/// ([`firmar::revision_que_cubre`]): exact, or inherited by the merged tree.
-pub fn revision_que_cubre(j: &Juicio) -> Result<Option<firmar::Cobertura>, String> {
-    con_exigir(j, |e| Ok(firmar::revision_que_cubre(e)))
-}
-
-/// Gathers the `Exigir` of `j` (receipts, rows, roles, git) and hands it to
-/// the pure decision `f`.
-fn con_exigir<R>(j: &Juicio, f: impl FnOnce(&Exigir) -> Result<R, String>) -> Result<R, String> {
     let ui = match j.ui {
         Some(u) => u,
         None => ui_de_pr(j.root, j.pr, j.git)? != Some(false),
@@ -310,16 +268,10 @@ fn con_exigir<R>(j: &Juicio, f: impl FnOnce(&Exigir) -> Result<R, String>) -> Re
     let mapa = relay_config::roles_efectivos(&cfg);
     let configuradas =
         (ui && !cfg.merge_autoriza.is_empty()).then_some(cfg.merge_autoriza.as_slice());
-    // APPROVALS-TO-PM: outside every protected `[firma]` zone no signature
-    // is required (the PM's `revisar ok` plus a green gate merge). No
-    // declared zones, or a diff git cannot tell, fails closed.
-    let zonas: &[String] = cfg
-        .firma
-        .as_ref()
-        .map(|f| f.zonas.as_slice())
-        .unwrap_or(&[]);
-    let toca = toca_zona_pr(j.project, j.sha, zonas, j.git);
-    let requeridas = firmar::politica_zonas(ui, toca, configuradas)?;
+    // REVISION-UNICA-PO: the PO's signature is the one review that decides,
+    // for every PR; the PM's `ok` is never required (its `devuelve` still
+    // brakes, through `frenos`).
+    let requeridas = firmar::politica(ui, configuradas)?;
     let registrado = recibos::head_registrado(j.root, j.pr)?;
     let frenos = frenos(j.root, j.pr)?;
     let filas: Vec<Map<String, Value>> = recibos::firmas_de_pr(j.gestion, j.pr);
@@ -336,8 +288,7 @@ fn con_exigir<R>(j: &Juicio, f: impl FnOnce(&Exigir) -> Result<R, String>) -> Re
         relay_git::fusion::misma_fusion(&GitRef(j.git), j.project, origen, j.sha, None)
     };
     let root = j.root.to_string_lossy();
-    let revisiones = revisiones_de_pr(j.root, j.pr);
-    f(&Exigir {
+    firmar::exigir(&Exigir {
         pr: j.pr,
         sha: j.sha,
         root: &root,
@@ -345,8 +296,6 @@ fn con_exigir<R>(j: &Juicio, f: impl FnOnce(&Exigir) -> Result<R, String>) -> Re
         frenos: &frenos,
         requeridas: &requeridas,
         filas: &filas,
-        revisiones: &revisiones.ok,
-        merge_dueno: &revisiones.merge_dueno,
         misma: &misma,
         buzon_de: &buzon,
         roles_de: &roles_de,

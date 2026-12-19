@@ -19,9 +19,9 @@
 //! that mints the next attempt of the same line (same ticket `PO-<pr>`, id
 //! `PO-<pr>-<n>`, `retry`), so the returned one is never read again.
 //!
-//! Review: the author is the PO, so its own `revisar ok` is refused
-//! (`revisar_aplicar`); a PM's verdict or the owner's `/merge` after the last
-//! commit is what lets it merge.
+//! Review: the PO's signature (`aprobar`) is the one review that decides, as
+//! for every PR (REVISION-UNICA-PO); the owner's `/merge` after the last
+//! commit still counts. A PM's `ok` is never required.
 
 use crate::lanzador::registrar::registrar as registrar_lanzamiento;
 use crate::lanzador::reserva::escribir;

@@ -163,16 +163,9 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
         .as_ref()
         .filter(|c| con_ui && !c.merge_autoriza.is_empty())
         .map(|c| c.merge_autoriza.as_slice());
-    // The judge's own zone predicate (APPROVALS-TO-PM): outside every
-    // protected `[firma]` zone no signature is required without UI, so
-    // the notice below stays informative and never pages for one.
-    let zonas: &[String] = cfg
-        .as_ref()
-        .and_then(|c| c.firma.as_ref())
-        .map(|f| f.zonas.as_slice())
-        .unwrap_or(&[]);
-    let toca = crate::firma_nativa::toca_zona_pr(project, head, zonas, a.git);
-    let firmas = crate::firmar::politica_zonas(con_ui, toca, configuradas)?;
+    // The judge's own policy (REVISION-UNICA-PO): every PR needs the PO's
+    // signature, so the notice always asks for it.
+    let firmas = crate::firmar::politica(con_ui, configuradas)?;
     let borrados = if campo(data, "candados_ok").trim().is_empty() {
         borrados_de_pr(
             a.git,
@@ -207,29 +200,7 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     let gestion = a.root.parent().unwrap_or(a.root);
     let covering = covering_signature_sha(a.root, gestion, project, pr, head, con_ui, a.git);
     let mut mid = None;
-    if firmas.is_empty() {
-        // Out-of-zone diff without UI: `juzgar` requires no signature
-        // (the PM's `revisar ok` plus a green gate merge it), so the PO
-        // gets this informative `[aviso]` — never a signature `[encargo]`.
-        if !status_notice_sent(a.root, &objeto, head) {
-            let texto = format!(
-                "[aviso] PR #{pr} {alcance} head {}: entra con revisar ok + gate, sin firma tecnica \
-                 (fuera de las zonas [firma]); para frenarla, encargo al PM antes del revisar ok. {token}",
-                head.get(..12).unwrap_or(head)
-            );
-            let envio = Envio {
-                clase: "estado",
-                remitente: "registrar-pr",
-                texto: &texto_con(&texto, &prefirma),
-                ticket,
-                pr: Some(pr),
-                objeto: Some(&objeto),
-                head: Some(head),
-                ..Envio::default()
-            };
-            enviar(a.root, &envio, a.entorno)?;
-        }
-    } else if let Some(covering_sha) = &covering {
+    if let Some(covering_sha) = &covering {
         if !status_notice_sent(a.root, &objeto, head) {
             let text = format!(
                 "[estado] signature of {} covers {}: only combines main {token}",

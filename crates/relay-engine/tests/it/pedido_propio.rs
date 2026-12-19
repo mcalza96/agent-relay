@@ -179,14 +179,15 @@ fn revisar_como(c: &Caso, id: &str, por: &str) -> Result<Value, String> {
     .map(|h| h.fila)
 }
 
-/// No self-review: the PO that created the request cannot approve it; a PM can.
+/// REVISION-UNICA-PO: the PO's signature decides its own request, so its
+/// `revisar ok` is no longer refused (accepted, never needed); a PM's too.
 #[test]
-fn the_po_cannot_review_ok_its_own_request_but_a_pm_can() {
+fn the_po_and_a_pm_may_review_ok_the_own_request() {
     let c = caso("po/algo");
     let gh = forja("po/algo", &c.head, "dueno", "dueno", "open");
     let id = correr(&c, &c.head, "PO", &gh).unwrap();
-    let e = revisar_como(&c, &id, "PO").unwrap_err();
-    assert!(e.contains("no se aprueba a sí mismo"), "{e}");
+    let fila = revisar_como(&c, &id, "PO").unwrap();
+    assert_eq!(fila["veredicto"], "ok", "{fila}");
     let fila = revisar_como(&c, &id, "PM-nucleo").unwrap();
     assert_eq!(fila["veredicto"], "ok", "{fila}");
 }

@@ -425,12 +425,12 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         }
     }
     // EVENTO-APROBADA: queueing stands on the `Approved` already recorded at
-    // `head` (`revisar ok`, `aprobar`). A review of another head with the
-    // same merged tree covers this one (the rule `exigir` applies): that
-    // inherited approval is recorded first, citing its origin. Otherwise the
-    // queue records no approval, so the table refuses an order nobody
-    // approved on this head; the refusal queues nothing and names what is
-    // missing.
+    // `head` (the PO's `aprobar`, REVISION-UNICA-PO). A signature of another
+    // head with the same merged tree covers this one (the rule `exigir`
+    // applies): that inherited approval is recorded first, citing its
+    // origin. Otherwise the queue records no approval, so the table refuses
+    // an order nobody approved on this head; the refusal queues nothing and
+    // names what is missing.
     let juicio = crate::firma_nativa::Juicio {
         project: p.project,
         root: p.root,
@@ -440,14 +440,14 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         ui: None,
         git: p.git,
     };
-    if let Some(cubre) = crate::firma_nativa::revision_que_cubre(&juicio)? {
+    if let Some(cubre) = crate::firma_nativa::firma_que_cubre(&juicio)? {
         crate::cohorte_eventos::heredar_aprobacion(p.root, p.pr, head, &cubre, quien, &ahora)?;
     }
     let sin_aprobar = crate::cohorte_eventos::rechazan_encolada(p.root, p.pr, quien, &ahora)?;
     if !sin_aprobar.is_empty() {
         let motivo = format!(
-            "PR #{} sin aprobación registrada sobre el head {} ({}): revisar ok, y aprobar \
-             en zona [firma], sobre este head",
+            "PR #{} sin aprobación registrada sobre el head {} ({}): falta la firma del PO \
+             (aprobar) sobre este head",
             p.pr,
             relay_core::texto::corto(head),
             sin_aprobar.join(", ")

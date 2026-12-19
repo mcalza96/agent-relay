@@ -384,28 +384,6 @@ fn ok_without_a_pr_only_writes_the_verdict() {
     assert_eq!(recibo(&c)["revision"]["veredicto"], "ok");
 }
 
-/// REVISION-PM-EXIGIDA (e): `revisar ok` leaves its own event in the log
-/// (pedido, head, revisor), and a later `devuelve` supersedes it.
-#[test]
-fn ok_registra_su_evento_de_revision_y_un_devuelve_lo_supersede() {
-    let c = caso(Some(
-        json!({"id": "T-1", "commit": COMMIT, "status": "delivered"}),
-    ));
-    como(&c, PM, "ok", "", "").unwrap();
-    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
-    let filas = relay_log::consultas::revisiones_pm_de(&base, "T-1");
-    assert_eq!(filas.len(), 1, "{filas:?}");
-    assert_eq!(filas[0].head, COMMIT);
-    assert_eq!(filas[0].por, PM);
-    drop(base);
-    como(&c, PM, "devuelve", "faltó evidencia", "revision-calidad").unwrap();
-    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
-    assert!(
-        relay_log::consultas::revisiones_pm_de(&base, "T-1").is_empty(),
-        "an ok a return superseded is not live"
-    );
-}
-
 /// EVENTO-APROBADA (b): `revisar ok` is one `Approved{pm}` on the reviewed
 /// head and nothing else: no `RevisionPm`, no second event.
 #[test]
