@@ -18,6 +18,7 @@ pub mod mensajes;
 pub mod presupuesto;
 pub mod revisores;
 pub mod turnos;
+pub mod uso;
 
 use fecha::Ts;
 use fuentes::Fuentes;

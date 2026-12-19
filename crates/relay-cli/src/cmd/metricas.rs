@@ -8,8 +8,9 @@
 
 use relay_core::entorno::{Entorno, Reloj, Sistema};
 use relay_git::GitCli;
-use relay_harness::fuente_tokens::opencode_messages;
+use relay_harness::fuente_tokens::{claude_root, claude_usage, opencode_messages, UsageRead};
 use relay_harness::sesion::Opencode;
+use relay_observe::metricas::uso::{m15_uso, UsageSource};
 use relay_observe::metricas::{despliegue, escribir, fecha::Ts, medir, revisores, tabla, Gh};
 use relay_observe::observar::tokens::{self, FilaMensaje, Puerto};
 use serde_json::Value;
@@ -127,6 +128,27 @@ impl Puerto for PuertoTokens {
     }
 }
 
+/// Claude Code usage of the management's repository (METRICAS-TOKENS-CLAUDE):
+/// the transcripts under the Claude root, read-only. Opencode can answer
+/// the same [`UsageSource`] later from its store.
+pub(crate) struct ClaudeUsage {
+    pub(crate) root: Option<PathBuf>,
+    pub(crate) repo: Option<PathBuf>,
+}
+
+impl UsageSource for ClaudeUsage {
+    fn harness(&self) -> &str {
+        "claude"
+    }
+
+    fn read(&self, start_s: f64, end_s: f64) -> UsageRead {
+        match (&self.root, &self.repo) {
+            (Some(root), Some(repo)) => claude_usage(root, repo, start_s, end_s),
+            _ => UsageRead::default(),
+        }
+    }
+}
+
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
     let Some(gestion) = crate::args::posicional(args, &["--dias", "--ahora"]) else {
@@ -171,7 +193,7 @@ pub fn run(args: &[String]) -> i32 {
         puerto: &puerto,
     };
     let tiempos = relay_core::entorno::agent_relay_dir();
-    let informe = medir(
+    let mut informe = medir(
         &gestion,
         dias,
         ahora,
@@ -181,6 +203,11 @@ pub fn run(args: &[String]) -> i32 {
         Some(lector),
         tiempos.as_deref(),
     );
+    let claude = ClaudeUsage {
+        root: claude_root(&Sistema),
+        repo: informe.repo.clone(),
+    };
+    informe.medidas.extend(m15_uso(&claude, &informe.ventana));
     let destino = match escribir(&informe) {
         Ok(d) => d,
         Err(e) => {
