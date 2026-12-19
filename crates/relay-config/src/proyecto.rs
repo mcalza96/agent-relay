@@ -388,8 +388,11 @@ pub struct MapaCfg {
     pub alta: Option<StrOLista>,
     /// `[mapa] duplicados`: command template with `{worktree}` and `{base}`
     /// placeholders; its stdout lines feed the delivery report's
-    /// `## Posibles duplicados` section. Absent changes nothing but the
-    /// `sin-config` note in that report.
+    /// `## Posibles duplicados` section. A JSON-object stdout whose arrays
+    /// carry `name`/`file`/`twin` entries lists new functions with a twin:
+    /// each must be explained in the report's `## Gemelos` section or
+    /// `entregar` refuses. Absent changes nothing but the `sin-config`
+    /// note in that report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplicados: Option<String>,
     /// `[mapa] preparar` entries (MAPA-PREPARAR): tools to initialize

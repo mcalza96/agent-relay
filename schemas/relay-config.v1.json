@@ -304,7 +304,7 @@
           ]
         },
         "duplicados": {
-          "description": "`[mapa] duplicados`: command template with `{worktree}` and `{base}`\nplaceholders; its stdout lines feed the delivery report's\n`## Posibles duplicados` section. Absent changes nothing but the\n`sin-config` note in that report.",
+          "description": "`[mapa] duplicados`: command template with `{worktree}` and `{base}`\nplaceholders; its stdout lines feed the delivery report's\n`## Posibles duplicados` section. A JSON-object stdout whose arrays\ncarry `name`/`file`/`twin` entries lists new functions with a twin:\neach must be explained in the report's `## Gemelos` section or\n`entregar` refuses. Absent changes nothing but the `sin-config`\nnote in that report.",
           "type": [
             "string",
             "null"
