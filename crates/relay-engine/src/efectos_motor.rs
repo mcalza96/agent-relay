@@ -99,7 +99,10 @@ impl Ejecutor for EfectosMotor<'_> {
         let harness = crate::receipt_base::show(self.raiz, pedido)
             .and_then(|d| d.get("harness").and_then(Value::as_str).map(str::to_string))
             .unwrap_or_default();
-        relay_harness::fabrica::detener_de_recibo(&harness, sesion, pedido)
+        match relay_harness::fabrica::detener_de_recibo(&harness, sesion, pedido) {
+            relay_core::proceso::Detencion::Probada(_) => Ok(()),
+            relay_core::proceso::Detencion::SinPrueba(razon) => Err(razon),
+        }
     }
 
     fn retirar_worktree(&self, pedido: &str) -> Result<Option<String>, String> {
@@ -562,7 +565,12 @@ mod tests {
         let claude = bin.join("claude");
         std::fs::write(
             &claude,
-            format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()),
+            format!(
+                "#!/bin/sh\n\
+                 if [ \"$1\" = \"stop\" ]; then echo \"$@\" >> '{}'; fi\n\
+                 if [ \"$1\" = \"agents\" ]; then printf '[]'; fi\n",
+                log.display()
+            ),
         )
         .unwrap();
         relay_core::fs::make_executable(&claude).unwrap();

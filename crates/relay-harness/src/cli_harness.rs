@@ -26,6 +26,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use relay_core::proceso::{Detencion, Fuente};
+
 use crate::ficticio::Ficticio;
 use crate::lanzar_opencode::{Arranque, Lanzar};
 use crate::trait_harness::Harness;
@@ -450,29 +452,66 @@ impl Harness for CliHarness {
     }
 
     /// Claude stops with `claude stop <short id>`: the short id is the first
-    /// eight characters of the session id the receipt keeps. Codex has no
-    /// interrupt and keeps the trait default.
-    fn detener(&self, sesion: &str) -> Result<(), String> {
+    /// eight characters of the session id the receipt keeps. The stop is a
+    /// request, not proof: `claude agents --json` must no longer list the
+    /// session. Codex has no interrupt and keeps the trait default.
+    fn detener(&self, sesion: &str) -> Detencion {
         if self.sabor != Sabor::Claude {
-            return Err("el harness no soporta interrumpir".to_string());
+            return Detencion::SinPrueba("el harness no soporta interrumpir".to_string());
         }
         let corto: String = sesion.chars().take(8).collect();
         if corto.is_empty() {
-            return Err("sin sesion que detener".to_string());
+            return Detencion::SinPrueba("sin sesion que detener".to_string());
         }
-        let out = std::process::Command::new(&self.binario)
+        let out = match std::process::Command::new(&self.binario)
             .args(["stop", &corto])
             .stdin(std::process::Stdio::null())
             .output()
-            .map_err(|e| format!("{} stop {corto}: {e}", self.binario))?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(format!(
+        {
+            Ok(out) => out,
+            Err(e) => {
+                return Detencion::SinPrueba(format!("{} stop {corto}: {e}", self.binario));
+            }
+        };
+        if !out.status.success() {
+            return Detencion::SinPrueba(format!(
                 "{} stop {corto}: {}",
                 self.binario,
                 String::from_utf8_lossy(&out.stderr).trim()
-            ))
+            ));
+        }
+        match agentes(&self.binario) {
+            Some(ids) if ids.iter().any(|id| id == sesion || id.starts_with(&corto)) => {
+                Detencion::SinPrueba(format!(
+                    "la sesión {corto} sigue en `{} agents --json` tras stop; repite",
+                    self.binario
+                ))
+            }
+            Some(_) => Detencion::Probada(Fuente::Ausente),
+            None => Detencion::SinPrueba(format!(
+                "no se pudo verificar la ausencia de {corto}: `{} agents --json` no respondió",
+                self.binario
+            )),
         }
     }
+}
+
+/// Short and full session ids `claude agents --json` reports; `None` when
+/// the binary cannot be run or its answer is not the expected list.
+fn agentes(binario: &str) -> Option<Vec<String>> {
+    let out = std::process::Command::new(binario)
+        .args(["agents", "--json"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let lista: Value = serde_json::from_slice(&out.stdout).ok()?;
+    let mut ids = Vec::new();
+    for agente in lista.as_array()? {
+        for clave in ["id", "sessionId"] {
+            if let Some(id) = agente.get(clave).and_then(Value::as_str) {
+                ids.push(id.to_string());
+            }
+        }
+    }
+    Some(ids)
 }

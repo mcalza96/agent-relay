@@ -57,13 +57,11 @@ pub trait Harness {
     }
 
     /// Stop `sesion` and whatever it runs. Idempotent: a session already
-    /// stopped, or none, is `Ok`. The default is a harness without an
-    /// interrupt: it stops nothing (never a guessed PID) and says why.
-    ///
-    /// # Errors
-    /// The reason the session could not be stopped.
-    fn detener(&self, _sesion: &str) -> Result<(), String> {
-        Err("el harness no soporta interrumpir".to_string())
+    /// stopped, or none, is a proof of absence. The default is a harness
+    /// without an interrupt: it stops nothing (never a guessed PID) and says
+    /// why as `SinPrueba`.
+    fn detener(&self, _sesion: &str) -> relay_core::proceso::Detencion {
+        relay_core::proceso::Detencion::SinPrueba("el harness no soporta interrumpir".to_string())
     }
 
     /// Wake `sesion` of `buzon` with `aviso`. The engine runs `Despertar`
