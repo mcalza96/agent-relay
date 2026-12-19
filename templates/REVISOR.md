@@ -73,4 +73,5 @@ review. `veredicto` is `ok` or `devuelve`. `confidence` is `high`, `medium`
 or `low`: how sure you are of the verdict. If `no_verificado` lists anything,
 `confidence` cannot be `high` (such a JSON is discarded as a failed review).
 Each finding carries `severity`: `blocking` (the PR must not merge as is) or
-`minor`. End after writing the file.
+`minor`. A finding without `severity` counts as `blocking`. End after
+writing the file.

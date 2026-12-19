@@ -393,7 +393,7 @@ pub struct Hallazgo {
     pub archivo: String,
     pub linea: Option<u64>,
     pub evidencia: String,
-    /// `severity: "blocking"`; absent or `minor` is not blocking.
+    /// `severity: "blocking"`, or absent (fail closed); only `minor` is not.
     pub blocking: bool,
 }
 
@@ -492,8 +492,9 @@ pub fn leer_veredicto(salida: &str) -> Result<Veredicto, String> {
                         .unwrap_or("")
                         .to_string();
                     let severity = match h.get("severity").and_then(Value::as_str) {
-                        None | Some("minor") => Ok(false),
-                        Some("blocking") => Ok(true),
+                        // Fail closed: a finding without a severity is blocking.
+                        None | Some("blocking") => Ok(true),
+                        Some("minor") => Ok(false),
                         Some(otra) => Err(format!("severity desconocida {otra:?}")),
                     };
                     (!archivo.is_empty()).then(|| {
@@ -1358,13 +1359,26 @@ mod pruebas {
             "hallazgos": [
                 {"archivo": "a.rs", "linea": 1, "evidencia": "e", "severity": "blocking"},
                 {"archivo": "b.rs", "linea": 2, "evidencia": "e", "severity": "minor"},
-                {"archivo": "c.rs", "linea": 3, "evidencia": "e"},
+                {"archivo": "c.rs", "linea": 3, "evidencia": "e", "severity": "minor"},
                 {"archivo": "d.rs", "linea": 4, "evidencia": "e", "severity": "blocking"},
             ],
         }));
         assert_eq!(revs.len(), 1);
         assert_eq!(revs[0].n_hallazgos, 4);
         assert_eq!(revs[0].n_blocking, 2);
+    }
+
+    // A finding without `severity` counts as blocking: a reviewer that forgets
+    // the field cannot lower the gravity of what it found.
+    #[test]
+    fn a_finding_without_severity_counts_as_blocking() {
+        let revs = registrar_salida(&json!({
+            "pedido": "P-1", "lente": LENTE_INVERSO, "veredicto": "devuelve",
+            "confidence": "medium",
+            "hallazgos": [{"archivo": "a.rs", "linea": 1, "evidencia": "e"}],
+        }));
+        assert_eq!(revs.len(), 1);
+        assert_eq!(revs[0].n_blocking, 1);
     }
 
     // (d) revisor caído: evento de caída y aviso, sin bloquear el pedido.
