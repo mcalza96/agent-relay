@@ -114,3 +114,20 @@ mod vida_lecturas_una;
 mod vinculo;
 mod wakeup_config_paridad;
 mod worktree_config;
+
+/// Default-cap entry of the pruning suite: the product wrapper was
+/// test-only, so the helper lives with the tests.
+fn reconcile_terminal(
+    root: &std::path::Path,
+    git: &dyn relay_git::arbol::Git,
+    puerto: Option<&dyn relay_engine::lanzador::encolar::Puerto>,
+) -> Vec<String> {
+    relay_engine::recursos::reconcile_terminal_con_tope(
+        root,
+        git,
+        puerto,
+        relay_core::entorno::epoch_now(),
+        relay_engine::recursos::PRUNE_PASS_CAP,
+    )
+    .lines
+}
