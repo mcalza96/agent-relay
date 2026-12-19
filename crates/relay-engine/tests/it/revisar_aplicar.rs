@@ -501,14 +501,29 @@ fn the_sweep_skips_a_pr_with_a_live_row_at_its_head() {
 /// cause and the literal motive.
 #[test]
 fn a_return_by_the_po_notifies_the_owning_pm_with_the_motive_and_cause() {
-    let c = caso(Some(json!({"id": "T-1", "ticket": "T", "commit": COMMIT, "pr": 7,
-                              "pr_head": PR_HEAD, "status": "delivered"})));
-    como(&c, "claude", "devuelve", "faltó evidencia", "revision-calidad").unwrap();
+    let c = caso(Some(
+        json!({"id": "T-1", "ticket": "T", "commit": COMMIT, "pr": 7,
+                              "pr_head": PR_HEAD, "status": "delivered"}),
+    ));
+    como(
+        &c,
+        "claude",
+        "devuelve",
+        "faltó evidencia",
+        "revision-calidad",
+    )
+    .unwrap();
     let mensajes = Mailbox::new(&c.root, PM).unwrap().messages().unwrap();
     assert_eq!(mensajes.len(), 1, "{mensajes:?}");
     let texto = &mensajes[0].text;
     assert!(texto.starts_with("[encargo] T:"), "{texto}");
-    for esperado in ["T-1", "PR #7", PR_HEAD, "revision-calidad", "faltó evidencia"] {
+    for esperado in [
+        "T-1",
+        "PR #7",
+        PR_HEAD,
+        "revision-calidad",
+        "faltó evidencia",
+    ] {
         assert!(texto.contains(esperado), "{esperado} missing in {texto}");
     }
 }
