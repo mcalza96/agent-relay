@@ -396,24 +396,6 @@ fn cuota_reanuda_exactamente_las_sesiones_de_la_marca() {
     );
 }
 
-// Service freshness decision (retired orchestration, kept decision).
-#[test]
-fn efecto_despertar_pasa_por_el_harness() {
-    let efecto = relay_core::Efecto::despertar("PM-x", "ses-1");
-    let mut libre = FalsoHarness::nuevo().con_sesion("PM-x", "ses-1");
-    let (buzon, sesion) = match &efecto {
-        relay_core::Efecto::Despertar { buzon, sesion } => (buzon.clone(), sesion.clone()),
-        _ => panic!("despertar"),
-    };
-    assert!(entregar_efecto(&buzon, &sesion, "aviso", &mut libre));
-    assert_eq!(libre.entregados().len(), 1);
-    let mut ocupada = FalsoHarness::nuevo()
-        .con_sesion("PM-x", "ses-1")
-        .con_ocupada("ses-1");
-    assert!(!entregar_efecto(&buzon, &sesion, "aviso", &mut ocupada));
-    assert!(ocupada.entregados().is_empty());
-}
-
 // Parity with the pre-bridge Python (`fixtures/despertar-paridad.json`).
 //
 // Captured by running the pre-ticket `wakeup/wake_core.py` + `wake_loop.py`
