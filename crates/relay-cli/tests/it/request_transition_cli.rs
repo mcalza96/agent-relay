@@ -25,7 +25,10 @@ fn transition(root: &Path, args: &[&str]) -> (Option<i32>, String, String) {
         root.to_string_lossy().to_string(),
     ];
     cmd.extend(args.iter().map(|s| s.to_string()));
-    let salida = relay_core::testkit::bin::relay!().args(&cmd).output().unwrap();
+    let salida = relay_core::testkit::bin::relay!()
+        .args(&cmd)
+        .output()
+        .unwrap();
     (
         salida.status.code(),
         String::from_utf8_lossy(&salida.stdout).trim().to_string(),
@@ -278,7 +281,10 @@ fn solicitud(root: &Path, sub: &str, resto: &[&str]) -> (Option<i32>, String, St
         root.to_string_lossy().to_string(),
     ];
     cmd.extend(resto.iter().map(|s| s.to_string()));
-    let salida = relay_core::testkit::bin::relay!().args(&cmd).output().unwrap();
+    let salida = relay_core::testkit::bin::relay!()
+        .args(&cmd)
+        .output()
+        .unwrap();
     (
         salida.status.code(),
         String::from_utf8_lossy(&salida.stdout).trim().to_string(),

@@ -24,7 +24,10 @@ fn reconcile(root: &Path, extra: &[&str]) -> (Option<i32>, String, String) {
         root.to_string_lossy().to_string(),
     ];
     args.extend(extra.iter().map(|s| s.to_string()));
-    let salida = relay_core::testkit::bin::relay!().args(&args).output().unwrap();
+    let salida = relay_core::testkit::bin::relay!()
+        .args(&args)
+        .output()
+        .unwrap();
     (
         salida.status.code(),
         String::from_utf8_lossy(&salida.stdout).trim().to_string(),

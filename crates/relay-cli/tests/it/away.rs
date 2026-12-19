@@ -7,7 +7,6 @@
 
 #![allow(clippy::expect_used)]
 
-
 fn corre(args: &[&str], cwd: &std::path::Path) -> (i32, String, String) {
     let salida = relay_core::testkit::bin::relay!()
         .args(args)

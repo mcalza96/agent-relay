@@ -1,6 +1,5 @@
 //! DB-CONSULTAS-B: `relay db` over a test database, one JSON per command.
 
-
 use serde_json::Value;
 
 // DB-CONSULTAS-B (rework TESTS-UN-BINARIO): `relay db` sobre una base de

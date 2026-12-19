@@ -23,10 +23,14 @@ pub struct MundoFalso {
     pub llamadas: Vec<String>,
     /// Respuesta de `sesion_viva`.
     pub vivo: bool,
+    /// Respuesta de `dev_ocioso`; `None` cuando el dev no vive.
+    pub ocioso: Option<bool>,
     /// Tope de detenido, segundos.
     pub tope_detenido_s: f64,
     /// Tope del gate, segundos.
     pub tope_gate_s: f64,
+    /// Tope del cierre tras la entrega, segundos.
+    pub tope_cierre_s: f64,
     /// Tope de PR quieta, segundos; `None` deja el del trait.
     pub tope_quieta_s: Option<f64>,
     /// Respuesta de `existe`.
@@ -57,6 +61,8 @@ pub struct MundoFalso {
     pub comentarios: Vec<String>,
     /// PRs cerradas.
     pub cerradas: Vec<u64>,
+    /// Paradas pedidas a `detener_dev`.
+    pub detenidos: Cell<u32>,
     /// La forja rechaza el cierre.
     pub falla_cierre: bool,
     /// PRs que la forja ya tenía fusionadas al cerrar.
@@ -87,8 +93,10 @@ impl Default for MundoFalso {
             respuestas: Vec::new(),
             llamadas: Vec::new(),
             vivo: false,
+            ocioso: None,
             tope_detenido_s: 1800.0,
             tope_gate_s: 900.0,
+            tope_cierre_s: relay_config::topes::Topes::default().cierre_entrega_s,
             tope_quieta_s: None,
             existe: true,
             fila: None,
@@ -104,6 +112,7 @@ impl Default for MundoFalso {
             asegurada: None,
             comentarios: Vec::new(),
             cerradas: Vec::new(),
+            detenidos: Cell::new(0),
             falla_cierre: false,
             merged: BTreeSet::new(),
             concedida: None,
@@ -132,11 +141,21 @@ impl Mundo for MundoFalso {
         self.sesion_consultada.set(true);
         self.vivo
     }
+    fn dev_ocioso(&self, _datos: &Value) -> Option<bool> {
+        self.ocioso
+    }
     fn tope_detenido_s(&self, _p: &str) -> f64 {
         self.tope_detenido_s
     }
     fn tope_gate_s(&self, _p: &str) -> f64 {
         self.tope_gate_s
+    }
+    fn tope_cierre_s(&self, _p: &str) -> f64 {
+        self.tope_cierre_s
+    }
+    fn detener_dev(&self, _id: &str, _datos: &Value) -> Result<(), String> {
+        self.detenidos.set(self.detenidos.get() + 1);
+        Ok(())
     }
     fn tope_quieta_s(&self, _p: &str) -> f64 {
         self.tope_quieta_s
@@ -248,6 +267,8 @@ mod tests {
         let m = MundoFalso::default();
         let datos = serde_json::json!({});
         assert!(!m.sesion_viva(&datos));
+        assert_eq!(m.dev_ocioso(&datos), None);
+        assert_eq!(m.detenidos.get(), 0);
         assert!(m.existe("/cualquiera"));
         assert_eq!(m.estado_fila(&datos), None);
         assert_eq!(m.pr_abierta("/p", 1), None);
