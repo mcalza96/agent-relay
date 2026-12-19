@@ -5,7 +5,7 @@
 
 use relay_core::testkit::github::FalsoGitHub;
 use relay_core::testkit::repo::Repo;
-use relay_engine::merge_previo::{falta_preview, prechequear, Freno, Previo};
+use relay_engine::merge_previo::{falta_preview, prechequear, previa_fusion, Freno, Previo};
 use relay_git::arbol::GitCli;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -136,6 +136,48 @@ fn the_preview_is_missing_only_without_the_key() {
     assert!(falta_preview(&c.root, 7));
     recibo(&c, "h", true);
     assert!(!falta_preview(&c.root, 7));
+}
+
+/// COLA-MERGE-MECANICA: two branches adding a different `pub mod` in the
+/// same `lib.rs` and one test at the end of the same file each. The raw
+/// fusion is a text conflict (today's refusal); the precheck resolves it
+/// mechanically and the merge queues with both additions.
+#[test]
+fn a_mechanical_text_conflict_queues_with_both_additions() {
+    let c = caso();
+    std::fs::write(c.project.join("lib.rs"), "pub mod a;\n").unwrap();
+    git(&c.project, &["add", "lib.rs"]);
+    git(&c.project, &["commit", "-qm", "lib"]);
+    let base = git(&c.project, &["rev-parse", "main"]);
+    std::fs::write(
+        c.project.join("lib.rs"),
+        "pub mod a;\npub mod main_mod;\n\n#[test]\nfn main_test() {}\n",
+    )
+    .unwrap();
+    git(&c.project, &["commit", "-qam", "main"]);
+    let nuevo_main = git(&c.project, &["rev-parse", "main"]);
+    git(
+        &c.project,
+        &["update-ref", "refs/remotes/origin/main", &nuevo_main],
+    );
+    git(&c.project, &["checkout", "-q", "--detach", &base]);
+    std::fs::write(
+        c.project.join("lib.rs"),
+        "pub mod a;\npub mod head_mod;\n\n#[test]\nfn head_test() {}\n",
+    )
+    .unwrap();
+    git(&c.project, &["commit", "-qam", "head"]);
+    let head = git(&c.project, &["rev-parse", "HEAD"]);
+    recibo(&c, &head, true);
+    firmar(&c, &head);
+    // Red side: plain git sees the conflict, which today's code refuses.
+    let (limpia, archivos) =
+        previa_fusion(&GitCli, &c.project, "refs/remotes/origin/main", &head).unwrap();
+    assert!(!limpia);
+    assert!(archivos.contains(&"lib.rs".to_string()), "{archivos:?}");
+    // Green side: the precheck resolves it and the request queues.
+    let f = FalsoGitHub::default();
+    assert_eq!(prechequear(&previo(&c, &head, &f)), None);
 }
 
 /// FLUJO-ARBOL-ANTES-DE-COLA: the declared tree tests run over the fusion
@@ -324,6 +366,143 @@ mod arbol_antes_de_cola {
             sin_rojo: None,
             relay: Path::new("/no/existe/bin/relay"),
         }
+    }
+
+    /// A project with a real `Cargo.toml` and a fake `cargo` on PATH: the
+    /// binary exits 0 only when the fused `lib.rs` carries both sides' lines
+    /// (or always fails with `verde=false`), so the precheck's compile
+    /// verification decides the request.
+    fn caso_mecanico(verde: bool) -> Arbol {
+        let d = tempfile::tempdir().unwrap();
+        let gestion = d.path().join("gestion");
+        let root = gestion.join("inbox");
+        let project = d.path().join("app");
+        let cache = d.path().join("cache");
+        let marca = d.path().join("cache-vista");
+        let target = d.path().join("target-compartido");
+        let marca_target = d.path().join("target-visto");
+        let bin = d.path().join("bin");
+        std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+        std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
+        std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        let cargo = bin.join("cargo");
+        let chequeo = if verde {
+            "grep -q main_agrega lib.rs && grep -q head_agrega lib.rs"
+        } else {
+            "false"
+        };
+        std::fs::write(
+            &cargo,
+            format!(
+                "#!/bin/sh\n\
+                 printf '%s' \"${{RELAY_CACHE_VISTA:-}}\" > '{marca}'\n\
+                 printf '%s' \"${{CARGO_TARGET_DIR:-}}\" > '{marca_target}'\n\
+                 if ! {chequeo}; then\n\
+                 \x20 mkdir -p reports\n\
+                 \x20 printf '%s' '<testsuites><testsuite name=\"mec\" tests=\"1\" failures=\"1\"><testcase classname=\"mec\" name=\"compila\"><failure message=\"no compila\"/></testcase></testsuite></testsuites>' > reports/junit.xml\n\
+                 \x20 echo 'error: no compila'\n\
+                 \x20 exit 1\n\
+                 fi\n\
+                 exit 0\n",
+                marca = marca.display(),
+                marca_target = marca_target.display()
+            ),
+        )
+        .unwrap();
+        relay_core::fs::make_executable(&cargo).unwrap();
+        std::fs::write(
+            project.join(".agent-relay/proyecto.toml"),
+            format!(
+                "ui = false\njunit = [\"reports/junit.xml\"]\n\
+                 [entorno_dev]\nPATH = \"{}:/usr/bin:/bin\"\nCARGO_TARGET_DIR = \"{}\"\n\
+                 [resources.cache]\ndir = \"{}\"\nrequires = \"sh\"\n\
+                 env = {{ RELAY_CACHE_VISTA = \"{{dir}}\" }}\n",
+                bin.display(),
+                target.display(),
+                cache.display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            project.join("Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.0.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        std::fs::write(project.join("lib.rs"), "base\n").unwrap();
+        git(&project, &["init", "-q", "-b", "main"]);
+        git(&project, &["config", "user.email", "t@t"]);
+        git(&project, &["config", "user.name", "t"]);
+        git(&project, &["add", "."]);
+        git(&project, &["commit", "-qm", "base"]);
+        let base = git(&project, &["rev-parse", "HEAD"]);
+        std::fs::write(project.join("lib.rs"), "base\nmain_agrega\n").unwrap();
+        git(&project, &["commit", "-qam", "main"]);
+        let main = git(&project, &["rev-parse", "HEAD"]);
+        git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
+        git(&project, &["checkout", "-q", "--detach", &base]);
+        std::fs::write(project.join("lib.rs"), "base\nhead_agrega\n").unwrap();
+        git(&project, &["commit", "-qam", "head"]);
+        let head = git(&project, &["rev-parse", "HEAD"]);
+        std::fs::write(
+            root.join(".lanzar/T-1.delivery"),
+            json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": head,
+                   "project": project, "commit": "c1", "preview": "", "pm": "PM-x"})
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            gestion.join(".sesiones/aprobaciones.jsonl"),
+            format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
+        )
+        .unwrap();
+        Arbol {
+            _d: d,
+            gestion,
+            root,
+            project,
+            cache,
+            marca,
+            target,
+            marca_target,
+            head,
+        }
+    }
+
+    #[test]
+    fn a_mechanical_conflict_runs_cargo_check_in_the_tree_and_queues_when_green() {
+        let c = caso_mecanico(true);
+        let casa = tempfile::tempdir().unwrap();
+        maquina(casa.path());
+        let _dir = EnvGuard::set("AGENT_RELAY_DIR", casa.path());
+        let _held = EnvGuard::remove("RELAY_SLOT_HELD");
+        let _target = EnvGuard::remove("CARGO_TARGET_DIR");
+        let f = FalsoGitHub::default();
+        assert_eq!(prechequear(&c.previo(&f)), None);
+        assert_eq!(
+            std::fs::read_to_string(&c.marca_target).unwrap(),
+            c.target.display().to_string(),
+            "la verificación compila en el target del gate"
+        );
+    }
+
+    #[test]
+    fn a_mechanical_conflict_whose_cargo_check_fails_keeps_the_refusal() {
+        let c = caso_mecanico(false);
+        let casa = tempfile::tempdir().unwrap();
+        maquina(casa.path());
+        let _dir = EnvGuard::set("AGENT_RELAY_DIR", casa.path());
+        let _held = EnvGuard::remove("RELAY_SLOT_HELD");
+        let _target = EnvGuard::remove("CARGO_TARGET_DIR");
+        let f = FalsoGitHub::default();
+        let freno = prechequear(&c.previo(&f));
+        assert!(c.marca_target.exists(), "la verificación cargo corrió");
+        let freno = freno.unwrap();
+        assert!(
+            freno.motivo().contains("conflictos de texto"),
+            "{}",
+            freno.motivo()
+        );
     }
 
     #[test]

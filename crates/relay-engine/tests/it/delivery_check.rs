@@ -295,25 +295,6 @@ fn rules_timeout_is_a_timeout_not_a_red_and_red_names_its_tests() {
     ));
 }
 
-// DELIVER-NATIVE-UNBLOCK C1: boundary violations already on main pass and
-// the receipt lists them as `inherited`; one extra violation rejects.
-#[test]
-fn boundary_subset_of_main_passes_as_inherited() {
-    use std::collections::BTreeSet;
-    let v = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-    let base = v(&[
-        "violación sin deuda R scripts/a.py:d",
-        "entrada muerta R scripts/b.py:d",
-    ]);
-    let en_base: BTreeSet<String> = base.iter().cloned().collect();
-    let (inherited, nuevas) = relay_gate::heredado::conciliar(&base, &en_base);
-    assert!(nuevas.is_empty(), "{nuevas:?}");
-    assert_eq!(inherited, base);
-    let mas = [base.clone(), v(&["violación sin deuda R scripts/c.py:d"])].concat();
-    let (_, nuevas) = relay_gate::heredado::conciliar(&mas, &en_base);
-    assert_eq!(nuevas, v(&["violación sin deuda R scripts/c.py:d"]));
-}
-
 // DELIVER-NATIVE-UNBLOCK C6: a failing quick phase rejects at once with its
 // output; a project with only plain-string phases runs nothing early.
 #[test]

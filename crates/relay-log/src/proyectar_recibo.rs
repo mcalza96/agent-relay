@@ -26,12 +26,16 @@ pub const DELIVERY_SUFFIX: &str = ".delivery";
 /// `QueueEntry::suffix` against this instead of spelling it out.
 pub const CLAIM_SUFFIX: &str = ".json.claim";
 
+/// File suffix of a retired queue entry (superseded or discarded): the
+/// terminal stage a reader compares against instead of spelling it out.
+pub const DISCARDED_SUFFIX: &str = ".json.discarded";
+
 /// Sufijos que hoy leen los módulos Python de la cola.
 pub const SUFIJOS: [&str; 5] = [
     ".json",
     ".json.claim",
     ".json.blocked",
-    ".json.discarded",
+    DISCARDED_SUFFIX,
     ".delivery",
 ];
 

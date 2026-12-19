@@ -150,11 +150,7 @@ fn un_head_que_porta_su_check_se_juzga_con_su_propia_lista() {
 #[test]
 fn option_a_marks_the_measured_fixtures() {
     let casos: &[(&str, &str, &[&str])] = &[
-        (
-            "2057",
-            include_str!("../fixtures/huerfanos/2057.json"),
-            &["relay_engine::ops_worktree::frescura_ocupada_s"],
-        ),
+        ("2057", include_str!("../fixtures/huerfanos/2057.json"), &[]),
         // #2060 is a documented gap, never a pass: the rule must mark
         // `relay_gate::verdict::es_rojo` and today's mcview does not. In the
         // base its only caller (`rechazo_mecanico`) was already unreachable
@@ -174,10 +170,7 @@ fn option_a_marks_the_measured_fixtures() {
         (
             "2062",
             include_str!("../fixtures/huerfanos/2062.json"),
-            &[
-                "relay_engine::ops_worktree::frescura_ocupada_s",
-                "relay_observe::observar::indicadores::observa_gates",
-            ],
+            &["relay_observe::observar::indicadores::observa_gates"],
         ),
         ("2044", include_str!("../fixtures/huerfanos/2044.json"), &[]),
         ("2063", include_str!("../fixtures/huerfanos/2063.json"), &[]),

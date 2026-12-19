@@ -15,7 +15,9 @@ use crate::Error;
 
 /// Records the session `sesion` launched for `rol`, replacing any previous
 /// row for the same pair (the registry keeps the latest launch per role).
-/// `buzon` is `None` for dev launches, like the legacy file row.
+/// `buzon` is `None` for dev launches, like the legacy file row. A mailbox
+/// session holds one identity: registering it with a mailbox retires its
+/// rows under other roles, so the mailbox resolver answers the current one.
 pub fn registrar(
     base: &Connection,
     rol: &str,
@@ -25,6 +27,12 @@ pub fn registrar(
     sesion: &str,
     ts: &str,
 ) -> Result<(), Error> {
+    if buzon.is_some() {
+        base.execute(
+            "DELETE FROM sesiones WHERE sesion = ?1 AND rol <> ?2",
+            params![sesion, rol.trim().to_lowercase()],
+        )?;
+    }
     base.execute(
         "INSERT INTO sesiones(sesion, rol, hash, buzon, harness, ts)
          VALUES(?1, ?2, ?3, ?4, ?5, ?6)

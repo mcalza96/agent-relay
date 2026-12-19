@@ -122,13 +122,6 @@ pub fn decidir(e: &Entrada) -> Option<(Paso, Dueno)> {
     None
 }
 
-/// Whether a `closed` receipt with a still-open PR must be retired on the
-/// forge: only a proven empty diff closes it (fail closed).
-#[must_use]
-pub fn debe_cerrar_vacia(recibo_cerrado: bool, pr_abierta: bool, diff_vacio: Option<bool>) -> bool {
-    recibo_cerrado && pr_abierta && diff_vacio == Some(true)
-}
-
 /// Quiet seconds from the `[topes]` minutes.
 #[must_use]
 pub fn tope_s(topes_min: f64) -> f64 {
