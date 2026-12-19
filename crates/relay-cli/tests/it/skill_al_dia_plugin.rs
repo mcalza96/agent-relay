@@ -9,12 +9,9 @@
 // (WIN-CI-BLOQUEANTE).
 #![cfg(unix)]
 
+use relay_core::testkit::binario;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn binario() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_relay"))
-}
 
 fn git(dir: &Path, args: &[&str]) {
     let salida = Command::new("git")

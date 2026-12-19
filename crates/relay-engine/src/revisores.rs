@@ -1024,6 +1024,17 @@ mod pruebas {
     use relay_core::ids::PedidoId;
     use relay_git::arbol::GitCli;
 
+    fn entorno() -> relay_avisos::testkit::EntornoFalso {
+        relay_avisos::testkit::EntornoFalso {
+            destinos: vec!["PM-1".to_string()],
+            asistente: "PO".to_string(),
+            ventana_s: 0.0,
+            epoch: std::cell::Cell::new(0.0),
+            cuando: "2026-12-19 00:00 +0000".to_string(),
+            ..relay_avisos::testkit::EntornoFalso::default()
+        }
+    }
+
     /// A management/inbox, an app checkout and the request's worktree.
     struct Caso {
         _d: tempfile::TempDir,
@@ -1116,28 +1127,6 @@ mod pruebas {
             &format!("test/{head}#1"),
         )
         .unwrap();
-    }
-
-    #[derive(Default)]
-    struct Mundo;
-
-    impl Entorno for Mundo {
-        fn destinos(&self, _: &str, _: Option<&str>, _: Option<u64>) -> Vec<String> {
-            vec!["PM-1".to_string()]
-        }
-        fn asistente(&self) -> String {
-            "PO".to_string()
-        }
-        fn ventana_s(&self) -> f64 {
-            0.0
-        }
-        fn epoch(&self) -> f64 {
-            0.0
-        }
-        fn cuando(&self) -> String {
-            "2026-12-19 00:00 +0000".to_string()
-        }
-        fn despertar(&self, _: &str) {}
     }
 
     #[test]
@@ -1260,7 +1249,7 @@ mod pruebas {
         })
         .to_string();
         assert_eq!(
-            recibir(&c.root, &entry, &salida, &Mundo).unwrap(),
+            recibir(&c.root, &entry, &salida, &entorno()).unwrap(),
             Procesado::Descartado
         );
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
@@ -1286,7 +1275,7 @@ mod pruebas {
         })
         .to_string();
         assert!(matches!(
-            recibir(&c.root, &entry, &salida, &Mundo).unwrap(),
+            recibir(&c.root, &entry, &salida, &entorno()).unwrap(),
             Procesado::Registrado(_)
         ));
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
@@ -1313,7 +1302,7 @@ mod pruebas {
         });
         let mut salida = salida.clone();
         salida["head_revisado"] = json!(h);
-        let hecho = recibir(&c.root, &entry, &salida.to_string(), &Mundo).unwrap();
+        let hecho = recibir(&c.root, &entry, &salida.to_string(), &entorno()).unwrap();
         assert!(matches!(hecho, Procesado::Registrado(_)), "{hecho:?}");
         let linea = linea_para_revisar(&c.root, "P-1");
         assert!(linea.contains("confianza"), "the PM line shows it: {linea}");
@@ -1403,7 +1392,7 @@ mod pruebas {
         )
         .unwrap();
         let estado = |_: &Value| Some("muerta");
-        procesar(&c.root, &estado, &Mundo, 1.0);
+        procesar(&c.root, &estado, &entorno(), 1.0);
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
         let revs = relay_log::consultas::revisiones_de(&base, "P-1");
         assert_eq!(revs.len(), 1);
@@ -1448,12 +1437,12 @@ mod pruebas {
         let ts = relay_core::tiempo::parsear_iso(cuando).unwrap();
         let estado = |_: &Value| Some("ocupada");
         // Within the limit the busy session is waited on: no event.
-        procesar(&c.root, &estado, &Mundo, ts + 10.0);
+        procesar(&c.root, &estado, &entorno(), ts + 10.0);
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
         assert!(relay_log::consultas::revisiones_de(&base, "P-1").is_empty());
         drop(base);
         // Past it, the claim fails with its notice instead of never ending.
-        procesar(&c.root, &estado, &Mundo, ts + LIMITE_REVISION_S + 1.0);
+        procesar(&c.root, &estado, &entorno(), ts + LIMITE_REVISION_S + 1.0);
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
         let revs = relay_log::consultas::revisiones_de(&base, "P-1");
         assert_eq!(revs.len(), 1);
@@ -1515,7 +1504,7 @@ mod pruebas {
             "2026-12-19T00:00:00Z",
         );
         let estado = |_: &Value| Some("inactiva");
-        procesar(&c.root, &estado, &Mundo, ts + 10.0);
+        procesar(&c.root, &estado, &entorno(), ts + 10.0);
         assert!(revisiones(&c).is_empty(), "an idle session is waited on");
         assert!(cola(&c)
             .iter()
@@ -1536,8 +1525,8 @@ mod pruebas {
             "2026-12-19T00:00:00Z",
         );
         let estado = |_: &Value| Some("muerta");
-        procesar(&c.root, &estado, &Mundo, ts + 10.0);
-        procesar(&c.root, &estado, &Mundo, ts + 20.0);
+        procesar(&c.root, &estado, &entorno(), ts + 10.0);
+        procesar(&c.root, &estado, &entorno(), ts + 20.0);
         let revs = revisiones(&c);
         assert_eq!(revs.len(), 1, "one failure, not one per tick");
         assert!(revs[0]
@@ -1566,12 +1555,12 @@ mod pruebas {
                 Some("inactiva")
             }
         };
-        procesar(&c.root, &estado, &Mundo, ts + 10.0);
+        procesar(&c.root, &estado, &entorno(), ts + 10.0);
         let revs = revisiones(&c);
         assert_eq!(revs.len(), 1, "{revs:?}");
         assert_eq!(revs[0].lente, LENTE_INVERSO);
         escribir_veredicto(&c, &h, LENTE_COMPORTAMIENTO);
-        procesar(&c.root, &estado, &Mundo, ts + 20.0);
+        procesar(&c.root, &estado, &entorno(), ts + 20.0);
         let revs = revisiones(&c);
         assert_eq!(revs.len(), 2, "{revs:?}");
         assert!(
@@ -1595,7 +1584,7 @@ mod pruebas {
             "2026-12-19T00:00:00Z",
         );
         let estado = |_: &Value| Some("inactiva");
-        procesar(&c.root, &estado, &Mundo, ts + LIMITE_REVISION_S + 1.0);
+        procesar(&c.root, &estado, &entorno(), ts + LIMITE_REVISION_S + 1.0);
         let revs = revisiones(&c);
         assert_eq!(revs.len(), 1);
         let motivo = revs[0].motivo.as_deref().unwrap_or("");

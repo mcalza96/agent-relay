@@ -5,47 +5,15 @@
 //! the consultable class only leaves the estado row.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_avisos::envio::{enviar, hecho_enviado, leer_hechos, Entorno, Envio};
+use relay_avisos::envio::{enviar, hecho_enviado, leer_hechos, Envio};
+use relay_avisos::testkit::EntornoFalso;
 use relay_notify::mailbox::Mailbox;
-use std::cell::{Cell, RefCell};
 use std::path::Path;
 
-struct Mundo {
-    destinos: Vec<String>,
-    ahora: Cell<f64>,
-    ventana: f64,
-    despertados: RefCell<Vec<String>>,
-}
-
-impl Mundo {
-    fn new(destinos: &[&str]) -> Self {
-        Self {
-            destinos: destinos.iter().map(|d| (*d).to_string()).collect(),
-            ahora: Cell::new(1000.0),
-            ventana: 60.0,
-            despertados: RefCell::new(Vec::new()),
-        }
-    }
-}
-
-impl Entorno for Mundo {
-    fn destinos(&self, _: &str, _: Option<&str>, _: Option<u64>) -> Vec<String> {
-        self.destinos.clone()
-    }
-    fn asistente(&self) -> String {
-        "asistente".to_string()
-    }
-    fn ventana_s(&self) -> f64 {
-        self.ventana
-    }
-    fn epoch(&self) -> f64 {
-        self.ahora.get()
-    }
-    fn cuando(&self) -> String {
-        "2026-12-07T12:00:00-03:00".to_string()
-    }
-    fn despertar(&self, buzon: &str) {
-        self.despertados.borrow_mut().push(buzon.to_string());
+fn mundo(destinos: &[&str]) -> EntornoFalso {
+    EntornoFalso {
+        destinos: destinos.iter().map(|d| (*d).to_string()).collect(),
+        ..EntornoFalso::default()
     }
 }
 
@@ -68,7 +36,7 @@ fn hecho<'a>(texto: &'a str, remitente: &'a str) -> Envio<'a> {
 #[test]
 fn three_emitters_of_one_fact_share_a_row_and_one_wake() {
     let d = tempfile::tempdir().unwrap();
-    let m = Mundo::new(&["claude"]);
+    let m = mundo(&["claude"]);
     let a = enviar(d.path(), &hecho("[bloqueo] uno", "gate-cola"), &m).unwrap();
     let b = enviar(d.path(), &hecho("[bloqueo] dos", "mergear"), &m).unwrap();
     let c = enviar(d.path(), &hecho("[bloqueo] tres", "aprobar"), &m).unwrap();
@@ -83,9 +51,9 @@ fn three_emitters_of_one_fact_share_a_row_and_one_wake() {
 #[test]
 fn a_text_already_said_is_never_resent_even_past_the_window() {
     let d = tempfile::tempdir().unwrap();
-    let m = Mundo::new(&["claude"]);
+    let m = mundo(&["claude"]);
     enviar(d.path(), &hecho("[bloqueo] uno", "gate-cola"), &m).unwrap();
-    m.ahora.set(5000.0);
+    m.epoch.set(5000.0);
     enviar(d.path(), &hecho("[bloqueo]   uno", "gate-cola"), &m).unwrap();
     assert_eq!(filas(d.path(), "claude").len(), 1);
 }
@@ -93,7 +61,7 @@ fn a_text_already_said_is_never_resent_even_past_the_window() {
 #[test]
 fn a_read_row_or_a_closed_window_opens_a_new_message() {
     let d = tempfile::tempdir().unwrap();
-    let m = Mundo::new(&["claude"]);
+    let m = mundo(&["claude"]);
     let first = enviar(d.path(), &hecho("[bloqueo] uno", "gate-cola"), &m)
         .unwrap()
         .unwrap();
@@ -102,7 +70,7 @@ fn a_read_row_or_a_closed_window_opens_a_new_message() {
         .ack(&[first], "2026-12-07T12:01:00-03:00", "claude")
         .unwrap();
     enviar(d.path(), &hecho("[bloqueo] dos", "gate-cola"), &m).unwrap();
-    m.ahora.set(5000.0);
+    m.epoch.set(5000.0);
     enviar(d.path(), &hecho("[bloqueo] tres", "gate-cola"), &m).unwrap();
     assert_eq!(filas(d.path(), "claude").len(), 3);
     assert_eq!(m.despertados.borrow().len(), 3);
@@ -111,7 +79,7 @@ fn a_read_row_or_a_closed_window_opens_a_new_message() {
 #[test]
 fn without_a_fact_the_class_key_writes_once_per_mailbox() {
     let d = tempfile::tempdir().unwrap();
-    let m = Mundo::new(&["claude", "PM-rust"]);
+    let m = mundo(&["claude", "PM-rust"]);
     let envio = Envio {
         clase: "tecnico",
         remitente: "registrar-pr",
@@ -131,7 +99,7 @@ fn without_a_fact_the_class_key_writes_once_per_mailbox() {
 #[test]
 fn a_new_head_replaces_the_unread_row_of_the_old_one() {
     let d = tempfile::tempdir().unwrap();
-    let m = Mundo::new(&["claude"]);
+    let m = mundo(&["claude"]);
     let mut envio = Envio {
         clase: "bloqueo",
         remitente: "registrar-pr",
@@ -158,7 +126,7 @@ fn a_new_head_replaces_the_unread_row_of_the_old_one() {
 #[test]
 fn no_recipient_goes_to_the_assistant_labelled_for_the_owner() {
     let d = tempfile::tempdir().unwrap();
-    let m = Mundo::new(&[]);
+    let m = mundo(&[]);
     let envio = Envio {
         clase: "tecnico",
         remitente: "mergear",
@@ -177,7 +145,7 @@ fn no_recipient_goes_to_the_assistant_labelled_for_the_owner() {
 #[test]
 fn the_explicit_pm_wins_and_duplicates_collapse() {
     let d = tempfile::tempdir().unwrap();
-    let m = Mundo::new(&["claude", "claude"]);
+    let m = mundo(&["claude", "claude"]);
     let envio = Envio {
         clase: "firma",
         remitente: "registrar-pr",
@@ -199,7 +167,7 @@ fn a_consultable_class_only_leaves_the_estado_row() {
     let g = tempfile::tempdir().unwrap();
     let root = g.path().join("inbox");
     std::fs::create_dir_all(&root).unwrap();
-    let m = Mundo::new(&["claude"]);
+    let m = mundo(&["claude"]);
     let envio = Envio {
         clase: "estado",
         remitente: "mergear",
@@ -222,7 +190,7 @@ fn a_consultable_class_only_leaves_the_estado_row() {
 #[test]
 fn an_unknown_class_fails_before_writing() {
     let d = tempfile::tempdir().unwrap();
-    let m = Mundo::new(&["claude"]);
+    let m = mundo(&["claude"]);
     let envio = Envio {
         clase: "inventada",
         remitente: "mergear",

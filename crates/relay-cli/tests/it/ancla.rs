@@ -2,15 +2,12 @@
 //! line yields the expected anchor; with a PM `AGENT_RELAY_BUZON` the PM
 //! anchor and its pending block come out. Both cases live in this one test.
 
+use relay_core::testkit::binario;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static CONTADOR: AtomicU64 = AtomicU64::new(0);
-
-fn binario() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_relay"))
-}
 
 /// Temp project acting as its own gestion: valid focus files (no flags).
 fn proyecto() -> PathBuf {

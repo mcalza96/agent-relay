@@ -9,7 +9,8 @@
 #![allow(clippy::expect_used)]
 #![allow(clippy::unwrap_used)]
 
-use std::path::{Path, PathBuf};
+use relay_core::testkit::binario;
+use std::path::Path;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
@@ -19,10 +20,6 @@ use std::time::{Duration, Instant};
 /// KERNEL-PASADA-ACOTADA). A bound, not a target: a healthy run returns as
 /// soon as the condition holds.
 const TOPE_ESPERA: Duration = Duration::from_secs(120);
-
-fn binario() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_relay"))
-}
 
 /// Hermetic env, like the baseline's: a blank HOME with no skill, no
 /// session, far from any checkout. AGENT_RELAY_DIR is cleared so only the

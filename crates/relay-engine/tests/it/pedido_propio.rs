@@ -2,7 +2,7 @@
 //! the PO opened by hand is missing, and refuses everything else.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_avisos::envio::Entorno;
+use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::github::FalsoGitHub;
 use relay_core::testkit::repo::Repo;
 use relay_engine::lanzamiento::entrada;
@@ -11,27 +11,6 @@ use relay_engine::registro_pr::{registrar, Registro};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-
-struct Mundo;
-
-impl Entorno for Mundo {
-    fn destinos(&self, _: &str, _: Option<&str>, _: Option<u64>) -> Vec<String> {
-        vec!["PO".to_string()]
-    }
-    fn asistente(&self) -> String {
-        "asistente".to_string()
-    }
-    fn ventana_s(&self) -> f64 {
-        60.0
-    }
-    fn epoch(&self) -> f64 {
-        1000.0
-    }
-    fn cuando(&self) -> String {
-        "2026-12-17T12:00:00-03:00".to_string()
-    }
-    fn despertar(&self, _: &str) {}
-}
 
 struct Caso {
     _repo: Repo,
@@ -191,7 +170,7 @@ fn registrar_pr_registers_the_own_request_like_any_other() {
         git: &GitCli,
         forja: &mut gh,
         relay: Path::new("/no/existe/bin/relay"),
-        entorno: &Mundo,
+        entorno: &entorno(),
     };
     let fila = registrar(&mut r).unwrap();
     assert_eq!(fila["pr"], json!(9), "{fila}");
@@ -293,4 +272,12 @@ fn the_real_clock_stamp_is_accepted_by_the_event_log() {
     assert_eq!(id, "PO-9");
     let recibo = relay_log::receipt_at(&c.root, &id).unwrap();
     assert_eq!(recibo["status"], json!("delivered"), "{recibo}");
+}
+
+fn entorno() -> EntornoFalso {
+    EntornoFalso {
+        destinos: vec!["PO".to_string()],
+        cuando: "2026-12-17T12:00:00-03:00".to_string(),
+        ..EntornoFalso::default()
+    }
 }

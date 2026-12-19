@@ -7,12 +7,8 @@
 
 #![allow(clippy::expect_used)]
 
-use std::path::PathBuf;
+use relay_core::testkit::binario;
 use std::process::Command;
-
-fn binario() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_relay"))
-}
 
 fn corre(args: &[&str], cwd: &std::path::Path) -> (i32, String, String) {
     let salida = Command::new(binario())

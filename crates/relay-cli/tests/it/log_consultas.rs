@@ -1,13 +1,9 @@
 //! DB-CONSULTAS-B: `relay db` over a test database, one JSON per command.
 
-use std::path::PathBuf;
+use relay_core::testkit::binario;
 use std::process::Command;
 
 use serde_json::Value;
-
-fn binario() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_relay"))
-}
 
 // DB-CONSULTAS-B (rework TESTS-UN-BINARIO): `relay db` sobre una base de
 // prueba, un JSON por comando. La semilla es SQL directa (no el camino de

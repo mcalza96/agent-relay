@@ -96,6 +96,7 @@ pub mod sesion_dev;
 pub mod sondeo;
 pub mod stuck;
 pub mod tablero;
+pub mod testkit;
 pub mod trabados_pase;
 pub mod tras_merge;
 pub mod vida;

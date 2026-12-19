@@ -8,15 +8,12 @@
 //! the second file.
 #![allow(clippy::expect_used)]
 
+use relay_core::testkit::binario;
 use relay_engine::lanzador::mapa::{self, EntornoAlta};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
-
-fn binario() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_relay"))
-}
 
 /// A fake project (sibling of the gestion, declared in its config) and a
 /// gestion holding one ticket without any `## Files` section;

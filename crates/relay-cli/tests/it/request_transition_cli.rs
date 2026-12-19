@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use relay_core::testkit::binario;
 use relay_core::testkit::repo::git::correr as git;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -10,10 +11,6 @@ use std::process::Command;
 const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const ID: &str = "T9--PM-t--001";
-
-fn binario() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_relay"))
-}
 
 fn inbox() -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();

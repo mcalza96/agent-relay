@@ -7,12 +7,9 @@
 
 #![allow(clippy::unwrap_used)]
 
+use relay_core::testkit::binario;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn binario() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_relay"))
-}
 
 fn inbox() -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();

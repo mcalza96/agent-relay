@@ -4,15 +4,12 @@
 //! Only std: the fixture is copied to a tempdir and the binary runs with
 //! `--gestion` pointing at it (no git needed: `CliDiffs` degrades to empty).
 
+use relay_core::testkit::binario;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static CONTADOR: AtomicU64 = AtomicU64::new(0);
-
-fn binario() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_relay"))
-}
 
 fn copiar(recurso: &Path, destino: &Path) {
     if recurso.is_dir() {

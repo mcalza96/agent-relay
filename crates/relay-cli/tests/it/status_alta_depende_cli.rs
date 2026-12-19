@@ -5,12 +5,9 @@
 //! `depende` would write it, and `depende` to a ghost still refuses.
 #![allow(clippy::expect_used)]
 
+use relay_core::testkit::binario;
 use std::path::PathBuf;
 use std::process::Command;
-
-fn binario() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_relay"))
-}
 
 fn gestion() -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().expect("tempdir");

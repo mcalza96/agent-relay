@@ -11,13 +11,10 @@
 #![allow(clippy::expect_used)]
 #![allow(clippy::unwrap_used)]
 
+use relay_core::testkit::binario;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-
-fn binario() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_relay"))
-}
 
 /// Hermetic env, like the Python baseline's isolated one: a blank HOME with
 /// no skill (the freshness gate passes through), no session, far from any
