@@ -90,6 +90,26 @@ pub fn preparar(
     } else {
         main.clone()
     };
+    // RETRY-DENTRO-DE-RAMA: with `--retry <sha>` and an inherited branch the
+    // worktree is created on the branch, so the branch must contain the
+    // rescued commit; otherwise the rescue would be silently ignored. The
+    // branch wins only when it does.
+    if !rama_pr.is_empty() {
+        if let Some(sha) = rescate_sha.as_deref() {
+            let rama_ref = format!("refs/heads/{rama}");
+            if git
+                .correr(project, &["merge-base", "--is-ancestor", sha, &rama_ref])
+                .is_err()
+            {
+                let punta = g(&["rev-parse", &rama_ref]).unwrap_or_else(|_| "desconocida".into());
+                return Err(format!(
+                    "la rama heredada {rama} (punta {punta}) no contiene el commit rescatado \
+                     {sha}: --retry reanuda en ese commit y la rama gana solo si lo contiene; \
+                     rebasa {rama} sobre {sha} o quita --retry"
+                ));
+            }
+        }
+    }
     c.validar_base(project, &base, &main)?;
     if let Some(p) = dir.parent() {
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
