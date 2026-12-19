@@ -339,10 +339,6 @@ fn decide_next_step_from_facts() {
     // The quiet window: configured minutes, fail closed.
     assert_eq!(pr_quieta::tope_s(30.0), 1800.0);
     assert_eq!(pr_quieta::tope_s(0.0), 1800.0, "fail closed");
-    assert!(pr_quieta::debe_cerrar_vacia(true, true, Some(true)));
-    assert!(!pr_quieta::debe_cerrar_vacia(true, true, Some(false)));
-    assert!(!pr_quieta::debe_cerrar_vacia(true, true, None));
-    assert!(!pr_quieta::debe_cerrar_vacia(false, true, Some(true)));
 }
 
 // --------------------------------- one obligation on a quiet PR

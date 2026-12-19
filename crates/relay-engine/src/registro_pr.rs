@@ -316,7 +316,7 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
     let excepcion = no_vacio(r.sin_rojo).map(str::to_string);
     let repo = project.to_string_lossy();
     let reciente = relay_git::identidad(&*r.forja, &repo, pr, false).map_err(|e| e.to_string())?;
-    completar(&Completar {
+    let asentado = completar(&Completar {
         root,
         request_id: id,
         pr,
@@ -331,5 +331,12 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
         forja: &*r.forja,
         relay: r.relay,
         entorno: r.entorno,
-    })
+    })?;
+    // REVISORES-AL-REGISTRAR: the head is accepted and the PR registered, so
+    // the consultive reviewer round is enqueued for it. A review that cannot
+    // be enqueued never fails the registration: it is said and skipped.
+    if let Err(e) = crate::revisores::al_registrar(root, &entry, &asentado, &main, r.git) {
+        eprintln!("registrar-pr: revisión no encolada: {e}");
+    }
+    Ok(asentado)
 }

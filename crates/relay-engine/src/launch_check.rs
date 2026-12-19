@@ -491,39 +491,3 @@ pub fn check_launch(gestion: &Path, id: &str, ticket: Option<&str>, retry: bool)
     }
     refusal(gestion, &ticket, retry)
 }
-
-/// Epoch seconds of an ISO-8601 start (`fromisoformat` output, `Z` or numeric
-/// offset, optional fraction); `None` on anything else.
-pub(crate) fn epoch_segundos(inicio: &str) -> Option<f64> {
-    let (fecha, resto) = inicio.split_once('T')?;
-    let mut f = fecha.split('-');
-    let (anio, mes, dia): (i64, i64, i64) = (
-        f.next()?.parse().ok()?,
-        f.next()?.parse().ok()?,
-        f.next()?.parse().ok()?,
-    );
-    let (hora, resto) = match resto.split_once(['+', '-', 'Z']) {
-        Some((h, _)) => (h, &resto[h.len()..]),
-        None => (resto, ""),
-    };
-    let mut t = hora.split(':');
-    let (hh, mm): (i64, i64) = (t.next()?.parse().ok()?, t.next()?.parse().ok()?);
-    let seg: f64 = t.next()?.parse().ok()?;
-    let compensacion: f64 = if resto.is_empty() || resto == "Z" {
-        0.0
-    } else {
-        let signo = if resto.starts_with('-') { -1.0 } else { 1.0 };
-        let cuerpo = &resto[1..];
-        let (oh, om) = match cuerpo.split_once(':') {
-            Some((h, m)) => (h.parse::<f64>().ok()?, m.parse::<f64>().ok()?),
-            None if cuerpo.len() == 4 => (
-                cuerpo[..2].parse::<f64>().ok()?,
-                cuerpo[2..].parse::<f64>().ok()?,
-            ),
-            None => (cuerpo.parse::<f64>().ok()?, 0.0),
-        };
-        signo * (oh * 3600.0 + om * 60.0)
-    };
-    let dias = relay_core::entorno::dias_desde_civil_checked(anio, mes, dia)?;
-    Some(dias as f64 * 86400.0 + hh as f64 * 3600.0 + mm as f64 * 60.0 + seg - compensacion)
-}

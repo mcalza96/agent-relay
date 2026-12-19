@@ -175,7 +175,7 @@ mod tests {
     }
 
     #[test]
-    fn pedido_id_da_ticket_y_pm() {
+    fn pedido_id_da_ticket() {
         assert_eq!(ticket_de_pedido("T-1--PM-x--001").as_deref(), Some("T-1"));
         assert_eq!(ticket_de_pedido("").as_deref(), None);
         assert_eq!(ticket_de_pedido("--PM-x").as_deref(), None);

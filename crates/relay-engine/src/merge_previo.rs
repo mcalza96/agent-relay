@@ -159,12 +159,65 @@ fn tests_de_arbol(p: &Previo, main: &str, head: &str) -> Option<Freno> {
     // parents, built without touching the index or the worktree.
     let (_arbol, commit) =
         relay_git::fusion::fusion_temporal(p.git, p.project, main, head, p.pr, None).ok()?;
-    let cfg = relay_gate::delivery::config_del_arbol(p.git, p.project, commit.as_str())
+    tests_de_arbol_en(p, commit.as_str())
+}
+
+/// [`tests_de_arbol`] over a fusion commit already built (a mechanically
+/// resolved one is verified and tested without building it twice).
+fn tests_de_arbol_en(p: &Previo, commit: &str) -> Option<Freno> {
+    let cfg = relay_gate::delivery::config_del_arbol(p.git, p.project, commit)
         .ok()?
         .0;
     if cfg.tests_arbol.is_empty() {
         return None;
     }
+    con_ranura(|con_ranura| {
+        let (cache, _avisos) = relay_config::proyecto::cache_env(&cfg);
+        let mut extra = cache;
+        if con_ranura {
+            // The slot is already ours: the heavy commands of the phases must
+            // not wait for a second one (the same marker a gate run exports).
+            extra.insert(relay_gate::ranuras::HELD_ENV.to_string(), "1".to_string());
+        }
+        let setup = relay_gate::tree::Setup {
+            project: p.project.to_path_buf(),
+            gestion: p.gestion.to_path_buf(),
+            tool: p.project.to_path_buf(),
+            tip: commit.to_string(),
+            phases: relay_gate::delivery::tests_arbol_phases(&cfg),
+            junit: cfg.junit.clone(),
+            known_failures: cfg.fallos_conocidos.clone(),
+            extra,
+            overlay: None,
+            state: relay_gate::tree::State::from_config(cfg.estado.as_ref()).ok()?,
+            timeout_s: cfg.topes.gate_tope_s,
+            test_max_s: cfg.topes.pt_test_max_s,
+            failures_max: cfg.topes.pt_fallos_max,
+            clean_junit: false,
+            disco: relay_gate::tree::Disco::Maquina,
+        };
+        let inicio = std::time::Instant::now();
+        let ran = relay_gate::tree::run(&setup, p.git, false).ok()?;
+        let rojo = ran.run.code != 0
+            || ran.run.timed_out
+            || relay_gate::resumen::count(ran.summary.as_ref())
+                .is_some_and(|c| relay_gate::verdict::cuenta_con_fallos(c.fallidos, c.errores));
+        eprintln!(
+            "[prechequeo] tests de árbol del PR #{} sobre origin/main: {} en {:.1} s",
+            p.pr,
+            if rojo { "rojo" } else { "verde" },
+            inicio.elapsed().as_secs_f64()
+        );
+        rojo.then(|| Freno::Otro(motivo_arbol(p.pr, &ran)))
+    })
+    .flatten()
+}
+
+/// The machine lock and heavy slot of one precheck tree run, held while
+/// `f` runs; `None` when the machine has no free capacity (the merge then
+/// queues and the gate decides, exactly as today). `f` receives whether a
+/// slot is held, for the `RELAY_SLOT_HELD` marker.
+fn con_ranura<T>(f: impl FnOnce(bool) -> T) -> Option<T> {
     let mut con_ranura = std::env::var_os(relay_gate::ranuras::HELD_ENV).is_some();
     let (_candado, ranura) = match relay_core::entorno::agent_relay_dir() {
         Some(maquina) => {
@@ -184,43 +237,142 @@ fn tests_de_arbol(p: &Previo, main: &str, head: &str) -> Option<Freno> {
         None => (None, None),
     };
     con_ranura |= ranura.is_some();
-    let (cache, _avisos) = relay_config::proyecto::cache_env(&cfg);
-    let mut extra = cache;
-    if con_ranura {
-        // The slot is already ours: the heavy commands of the phases must not
-        // wait for a second one (the same marker a gate run exports).
-        extra.insert(relay_gate::ranuras::HELD_ENV.to_string(), "1".to_string());
-    }
-    let setup = relay_gate::tree::Setup {
-        project: p.project.to_path_buf(),
-        gestion: p.gestion.to_path_buf(),
-        tool: p.project.to_path_buf(),
-        tip: commit.as_str().to_string(),
-        phases: relay_gate::delivery::tests_arbol_phases(&cfg),
-        junit: cfg.junit.clone(),
-        known_failures: cfg.fallos_conocidos.clone(),
-        extra,
-        overlay: None,
-        state: relay_gate::tree::State::from_config(cfg.estado.as_ref()).ok()?,
-        timeout_s: cfg.topes.gate_tope_s,
-        test_max_s: cfg.topes.pt_test_max_s,
-        failures_max: cfg.topes.pt_fallos_max,
-        clean_junit: false,
-        disco: relay_gate::tree::Disco::Maquina,
-    };
-    let inicio = std::time::Instant::now();
-    let ran = relay_gate::tree::run(&setup, p.git, false).ok()?;
-    let rojo = ran.run.code != 0
-        || ran.run.timed_out
-        || relay_gate::resumen::count(ran.summary.as_ref())
-            .is_some_and(|c| relay_gate::verdict::cuenta_con_fallos(c.fallidos, c.errores));
-    eprintln!(
-        "[prechequeo] tests de árbol del PR #{} sobre origin/main: {} en {:.1} s",
-        p.pr,
-        if rojo { "rojo" } else { "verde" },
-        inicio.elapsed().as_secs_f64()
+    Some(f(con_ranura))
+}
+
+/// A mechanical resolution of `head` over `main`, verified before use: the
+/// resolved fusion compiles (`cargo check --all-targets`, with the project's
+/// warnings on the crates the PR touches) and passes the deleted-assertions
+/// rule. `Some(commit)` only when every check is green; any failure discards
+/// the whole resolution and keeps today's refusal.
+fn resolver_verificado(
+    p: &Previo,
+    main: &str,
+    head: &str,
+    cfg: &relay_config::proyecto::ProyectoConfig,
+) -> Option<String> {
+    let mec = relay_git::fusion::fusion_mecanica(p.git, p.project, main, head).ok()??;
+    let nombres: Vec<&str> = mec.reglas.iter().map(|r| r.nombre()).collect();
+    let mensaje = format!(
+        "precheck: mechanical fusion ({}) for PR #{}",
+        nombres.join(", "),
+        p.pr
     );
-    rojo.then(|| Freno::Otro(motivo_arbol(p.pr, &ran)))
+    let commit = p
+        .git
+        .correr(
+            p.project,
+            &[
+                "-c",
+                "user.name=precheck",
+                "-c",
+                "user.email=precheck@local",
+                "commit-tree",
+                mec.arbol.as_str(),
+                "-p",
+                main,
+                "-p",
+                head,
+                "-m",
+                &mensaje,
+            ],
+        )
+        .ok()?;
+    let commit = primera_linea(&commit, "");
+    let cfg_f = relay_gate::delivery::config_del_arbol(p.git, p.project, &commit)
+        .ok()?
+        .0;
+    // A project without Cargo.toml has nothing to compile (fixtures, other
+    // languages): the merge-tree checks and the lock rule still decide.
+    if p.git
+        .correr(
+            p.project,
+            &["cat-file", "-e", &format!("{commit}:Cargo.toml")],
+        )
+        .is_ok()
+    {
+        con_ranura(|con_ranura| {
+            let (cache, _avisos) = relay_config::proyecto::cache_env(&cfg_f);
+            let mut extra = cache;
+            if con_ranura {
+                extra.insert(relay_gate::ranuras::HELD_ENV.to_string(), "1".to_string());
+            }
+            let setup = relay_gate::tree::Setup {
+                project: p.project.to_path_buf(),
+                gestion: p.gestion.to_path_buf(),
+                tool: p.project.to_path_buf(),
+                tip: commit.clone(),
+                phases: vec!["cargo check --all-targets".to_string()],
+                junit: Vec::new(),
+                known_failures: None,
+                extra,
+                overlay: None,
+                state: relay_gate::tree::State::from_config(cfg_f.estado.as_ref()).ok()?,
+                timeout_s: cfg_f.topes.gate_tope_s,
+                test_max_s: cfg_f.topes.pt_test_max_s,
+                failures_max: cfg_f.topes.pt_fallos_max,
+                clean_junit: false,
+                disco: relay_gate::tree::Disco::Maquina,
+            };
+            let ran = relay_gate::tree::run(&setup, p.git, false).ok()?;
+            if ran.run.code != 0 || ran.run.timed_out {
+                return None;
+            }
+            sin_avisos_en_tocados(&ran.run.output, p, main, head).then_some(())
+        })
+        .flatten()?;
+    }
+    let globs = cfg
+        .tests_glob
+        .clone()
+        .unwrap_or_else(|| relay_rules::red::TESTS_GLOB_DEFAULT.to_string());
+    match relay_gate::borrados::revisar(p.git, p.project, &commit, p.candados_ok, &globs) {
+        Ok(relay_gate::borrados::Salida::Pasa(_)) => Some(commit),
+        _ => None,
+    }
+}
+
+/// Whether the compiler printed no warning in a crate the PR touches: a
+/// warning elsewhere is main's own debt and never blocks this merge.
+fn sin_avisos_en_tocados(output: &str, p: &Previo, main: &str, head: &str) -> bool {
+    let base = p
+        .git
+        .correr(p.project, &["merge-base", main, head])
+        .unwrap_or_default();
+    let diff = p
+        .git
+        .correr(p.project, &["diff", "--name-only", base.trim(), head])
+        .unwrap_or_default();
+    let mut tocados = std::collections::BTreeSet::new();
+    for ruta in diff.lines() {
+        if let Some(resto) = ruta.strip_prefix("crates/") {
+            if let Some((krate, _)) = resto.split_once('/') {
+                tocados.insert(krate.to_string());
+            }
+        }
+    }
+    if tocados.is_empty() {
+        return true;
+    }
+    let mut en_aviso = false;
+    for linea in output.lines() {
+        let t = linea.trim_start();
+        if t.starts_with("warning:") || t.starts_with("error:") {
+            en_aviso = true;
+        } else if let Some(ruta) = t.strip_prefix("--> ") {
+            let en_crate_tocado = en_aviso
+                && ruta
+                    .trim()
+                    .strip_prefix("crates/")
+                    .and_then(|resto| resto.split_once('/'))
+                    .is_some_and(|(krate, _)| tocados.contains(krate));
+            if en_crate_tocado {
+                return false;
+            }
+            en_aviso = false;
+        }
+    }
+    true
 }
 
 /// `None` when the merge may queue; else the reason of the first check
@@ -300,15 +452,22 @@ pub fn prechequear(p: &Previo) -> Option<Freno> {
                     return Some(freno);
                 }
             }
-            Ok((false, archivos)) => {
-                let lista: Vec<&str> = archivos.iter().take(5).map(String::as_str).collect();
-                return Some(Freno::Otro(format!(
-                    "el PR #{} atrasa origin/main con conflictos de texto ({}): ponla al día y \
+            Ok((false, archivos)) => match resolver_verificado(p, main, &head, &cfg) {
+                Some(commit) => {
+                    if let Some(freno) = tests_de_arbol_en(p, &commit) {
+                        return Some(freno);
+                    }
+                }
+                None => {
+                    let lista: Vec<&str> = archivos.iter().take(5).map(String::as_str).collect();
+                    return Some(Freno::Otro(format!(
+                        "el PR #{} atrasa origin/main con conflictos de texto ({}): ponla al día y \
 vuelve a registrar",
-                    p.pr,
-                    lista.join(", ")
-                )));
-            }
+                        p.pr,
+                        lista.join(", ")
+                    )));
+                }
+            },
             Err(_) => return None,
         }
     }

@@ -4,14 +4,7 @@
     "NET-REDUCE: 164 fewer symbols"
   ],
   "duplicacion_introducida": [],
-  "huerfanos_nuevos": [
-    {
-      "name": "frescura_ocupada_s",
-      "file": "crates/relay-engine/src/ops_worktree.rs",
-      "area": "core",
-      "nuevo": false
-    }
-  ],
+  "huerfanos_nuevos": [],
   "new_edges": [
     {
       "origin": "crates/relay-observe/src/style.rs:289",
