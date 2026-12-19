@@ -885,7 +885,7 @@ fn send_db(inbox: &Path, db: &Path, from: &str, to: &str, text: &str, re: Option
     relay_db(inbox, db, &args)
 }
 
-/// Temp opencode store with `ses-viva-cli` busy. The title avoids `dev ` so
+/// Temp opencode store with `ses_viva_cli` busy. The title avoids `dev ` so
 /// no live-process check orphans the session.
 fn busy_store() -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -898,7 +898,7 @@ fn busy_store() -> (tempfile::TempDir, PathBuf) {
     .expect("schema");
     base.execute(
         "INSERT INTO session_v2 (id, time_archived, time_busy, time_idle, title) \
-         VALUES ('ses-viva-cli', NULL, 200, 100, 'PM-x')",
+         VALUES ('ses_viva_cli', NULL, 200, 100, 'PM-x')",
         [],
     )
     .expect("row");
@@ -973,7 +973,7 @@ fn re_to_a_live_dev_delivers_like_before() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let (_store, db) = busy_store();
-    lanzamiento(inbox, "P9", "ses-viva-cli", "lanzado", "VIVO");
+    lanzamiento(inbox, "P9", "ses_viva_cli", "lanzado", "VIVO");
 
     let id = id_of(&send_db(
         inbox,
