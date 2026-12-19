@@ -289,27 +289,10 @@ pub(crate) fn verificar_mapas(
     if cfg.orientar.is_empty() && cfg.existe.is_empty() {
         return Ok(None);
     }
-    let git = GitCli;
-    let base = texto(entry, "base");
-    let rango = if base.is_empty() {
-        format!("{sha}^..{sha}")
-    } else {
-        format!("{base}..{sha}")
-    };
+    let desde = base_de_entrega(&GitCli, project, entry, sha);
     let nombres = |filtro: &str| -> Result<Vec<String>, String> {
-        git.correr(
-            project,
-            &["diff", "--name-only", "--no-renames", filtro, &rango],
-        )
-        .map(|salida| {
-            salida
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .map(str::to_string)
-                .collect()
-        })
-        .map_err(|e| format!("[regla:mapas] no se pudo leer el diff del commit ({e})"))
+        relay_git::archivos_de_trabajo(&GitCli, project, &desde, sha, Some(filtro))
+            .map_err(|e| format!("[regla:mapas] no se pudo leer el diff del commit ({e})"))
     };
     let modificados = nombres("--diff-filter=d")?;
     let mut nuevos = nombres("--diff-filter=A")?;
@@ -329,6 +312,17 @@ pub(crate) fn verificar_mapas(
     verificar_mapas_con(Some(&cfg), llamadas.as_deref(), &modificados, &nuevos)
 }
 
+/// Base of the dev's own work at delivery (BASE-DE-TRABAJO-UNICA): its merge
+/// base with the current main, so a dev that synced with main is not
+/// charged main's files. Without one, the launch base, else the commit's
+/// parent. Every fallback is an ancestor of `sha`, so the
+/// `archivos_de_trabajo` diff from it starts exactly there.
+fn base_de_entrega(git: &dyn Git, project: &Path, entry: &Value, sha: &str) -> String {
+    relay_git::base_de_trabajo(git, project, MAIN, sha)
+        .or_else(|| Some(texto(entry, "base").to_string()).filter(|b| !b.is_empty()))
+        .unwrap_or_else(|| format!("{sha}^"))
+}
+
 /// Interrupts the superseded dev's turn: the single `--detener` primitive
 /// (`dev_worktree_descartar::detener`), shared, not duplicated.
 pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String> {
@@ -341,6 +335,9 @@ pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String
 }
 
 /// The base the red attributes to: what main had, not the previous attempt.
+/// Not [`relay_git::base_de_trabajo`] alone: it prefers main itself when the
+/// head merges onto it cleanly (the red is attributed to today's main), and
+/// only falls back to the merge base.
 fn base_de_main(git: &dyn Git, project: &Path, sha: &str, base: Option<&str>) -> Option<String> {
     let hallada = git
         .correr(
@@ -353,11 +350,7 @@ fn base_de_main(git: &dyn Git, project: &Path, sha: &str, base: Option<&str>) ->
                 .ok()
                 .map(|s| s.trim().to_string())
         })
-        .or_else(|| {
-            git.correr(project, &["merge-base", MAIN, sha])
-                .ok()
-                .map(|s| s.trim().to_string())
-        })
+        .or_else(|| relay_git::base_de_trabajo(git, project, MAIN, sha))
         .filter(|s| s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit()));
     hallada.or_else(|| base.map(str::to_string))
 }
@@ -549,6 +542,7 @@ pub(crate) fn revisar_duplicados(
     entry: &Value,
     gestion: &Path,
     id: &str,
+    sha: &str,
 ) -> Result<(), String> {
     let project = PathBuf::from(texto(entry, "project"));
     let cfg = relay_config::proyecto::leer(&project)
@@ -560,8 +554,8 @@ pub(crate) fn revisar_duplicados(
     } else {
         dir.to_string()
     };
-    let base = texto(entry, "base");
-    let resultado = relay_engine::mapa::duplicados(cfg.as_ref(), &worktree, base);
+    let base = base_de_entrega(&GitCli, &project, entry, sha);
+    let resultado = relay_engine::mapa::duplicados(cfg.as_ref(), &worktree, &base);
     relay_engine::mapa::registrar(root, &resultado);
     let ticket = relay_engine::launch_check::ticket_of(id, Some(texto(entry, "ticket")));
     let gestion_entry = texto(entry, "gestion");
@@ -673,7 +667,7 @@ pub(crate) fn remate_entrega(
     // MAPA-DUPLICADOS-ENTREGA / GEMELOS-ANTES-DE-ENTREGAR: the single run,
     // before enqueue/complete so both lanes carry it; never in `--revisar`
     // (handled above).
-    revisar_duplicados(root, entry, &gestion, id)?;
+    revisar_duplicados(root, entry, &gestion, id, sha)?;
     let tree = git
         .correr(&project, &["rev-parse", &format!("{sha}^{{tree}}")])
         .map_err(|e| e.to_string())?

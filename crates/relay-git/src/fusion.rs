@@ -445,10 +445,9 @@ pub fn fusion_mecanica(
     let Some(temporal) = Temporal::nuevo() else {
         return Ok(None);
     };
-    let Ok(punto) = git.correr(repo, &["merge-base", main, head]) else {
+    let Some(punto) = crate::ancestro::base_de_trabajo(git, repo, main, head) else {
         return Ok(None);
     };
-    let punto = punto.trim().to_string();
     let indice = temporal.ruta("index");
     let indice_txt = indice.to_string_lossy().into_owned();
     let env = [("GIT_INDEX_FILE", indice_txt.as_str())];

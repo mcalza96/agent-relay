@@ -438,3 +438,55 @@ fn un_solo_llamado_a_duplicados_por_entrega() -> Result<(), String> {
     assert_eq!(cuenta(&m), 2, "un llamado más en la entrega que pasa");
     Ok(())
 }
+
+/// BASE-DE-TRABAJO-UNICA: `{base}` is the dev's merge base with the current
+/// main, not the launch base: after syncing with main, the provider must
+/// not see main's own functions as the dev's new code.
+#[test]
+fn la_base_de_duplicados_es_la_base_comun_con_main() -> Result<(), String> {
+    let m = Mundo::nuevo(
+        "gate_entrega = [\"exit 1\"]\n\
+         [mapa]\n\
+         comando = \"true\"\n\
+         duplicados = \"echo base={base}\"\n\
+         timeout_s = 5\n",
+    )?;
+    let app = m
+        .gestion
+        .parent()
+        .map(|b| b.join("app"))
+        .ok_or("sin base")?;
+    std::fs::write(app.join("de_main.txt"), "m\n").map_err(|e| e.to_string())?;
+    correr(&app, "git", &["add", "de_main.txt"])?;
+    correr(&app, "git", &["commit", "-q", "-m", "main avanza"])?;
+    let main = correr(&app, "git", &["rev-parse", "HEAD"])?;
+    correr(
+        &app,
+        "git",
+        &["update-ref", "refs/remotes/origin/main", &main],
+    )?;
+    correr(&m.dir, "git", &["merge", "-q", "--no-edit", &main])?;
+    let sha = correr(&m.dir, "git", &["rev-parse", "HEAD"])?;
+    let reporte = m.reporte().replace(&m.tip, &sha);
+    std::fs::write(
+        m.gestion
+            .join("epic-x")
+            .join("reports")
+            .join(format!("{TICKET}.md")),
+        reporte,
+    )
+    .map_err(|e| e.to_string())?;
+    let m = Mundo { tip: sha, ..m };
+    let (rc, out, err) = m.entregar();
+    assert_eq!(rc, 0, "{out}{err}");
+    let reporte = m.reporte();
+    assert!(
+        reporte.contains(&format!("base={main}")),
+        "{{base}} es la base común con main:\n{reporte}"
+    );
+    assert!(
+        !reporte.contains(&format!("base={}", m.base_sha)),
+        "{{base}} no es la base del lanzamiento:\n{reporte}"
+    );
+    Ok(())
+}

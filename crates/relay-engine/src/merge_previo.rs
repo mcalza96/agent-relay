@@ -62,11 +62,11 @@ fn vista(p: &Previo) -> Option<(String, String)> {
 /// Paths both sides touched since their base: the candidates for a text
 /// conflict, for the message only.
 fn en_conflicto(git: &dyn Git, project: &Path, main: &str, head: &str) -> Vec<String> {
-    let Ok(base) = git.correr(project, &["merge-base", main, head]) else {
+    let Some(base) = relay_git::base_de_trabajo(git, project, main, head) else {
         return Vec::new();
     };
     let lado = |punta: &str| -> Vec<String> {
-        git.correr(project, &["diff", "--name-only", base.trim(), punta])
+        git.correr(project, &["diff", "--name-only", &base, punta])
             .map(|s| s.lines().map(str::to_string).collect())
             .unwrap_or_default()
     };
@@ -335,16 +335,10 @@ fn resolver_verificado(
 /// Whether the compiler printed no warning in a crate the PR touches: a
 /// warning elsewhere is main's own debt and never blocks this merge.
 fn sin_avisos_en_tocados(output: &str, p: &Previo, main: &str, head: &str) -> bool {
-    let base = p
-        .git
-        .correr(p.project, &["merge-base", main, head])
-        .unwrap_or_default();
-    let diff = p
-        .git
-        .correr(p.project, &["diff", "--name-only", base.trim(), head])
-        .unwrap_or_default();
+    let diff =
+        relay_git::archivos_de_trabajo(p.git, p.project, main, head, None).unwrap_or_default();
     let mut tocados = std::collections::BTreeSet::new();
-    for ruta in diff.lines() {
+    for ruta in &diff {
         if let Some(resto) = ruta.strip_prefix("crates/") {
             if let Some((krate, _)) = resto.split_once('/') {
                 tocados.insert(krate.to_string());

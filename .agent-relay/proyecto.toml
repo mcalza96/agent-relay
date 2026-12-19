@@ -394,6 +394,9 @@ max_sin_rango = 300
 [entrega.mapas]
 orientar = ["mcview --orient", "mcview_orient"]
 existe = ["mcview --exists", "mcview_exists"]
+# Only files the map provider indexes need an existence query: mcview
+# indexes the language its `mcview.toml` declares (rust).
+codigo = ["rs"]
 
 # REVISORES-AL-REGISTRAR (dueño 2026-12-19): al registrar un head, el motor
 # encola una sesión de revisión por lente (solo lectura, una vuelta, en el
