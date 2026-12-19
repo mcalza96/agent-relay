@@ -8,13 +8,14 @@
 //! ```
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use relay_core::entorno::{entorno_git, Entorno, Sistema};
 use relay_git::arbol::{arbol_fusion, GitCli};
 use relay_git::fusion::fusion_mecanica;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 fn git(repo: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
+    let out = entorno_git()
         .arg("-C")
         .arg(repo)
         .args(args)
@@ -26,7 +27,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
 #[test]
 #[ignore = "measurement over local history, not part of the suite"]
 fn cuenta_las_fusiones_de_la_ventana() {
-    let repo = std::env::var("RELAY_MEDIR_REPO").expect("RELAY_MEDIR_REPO");
+    let repo = Sistema.var("RELAY_MEDIR_REPO").expect("RELAY_MEDIR_REPO");
     let repo = Path::new(&repo);
     let lista = git(
         repo,
