@@ -176,8 +176,9 @@ pub(crate) fn escribir(
 }
 
 /// COMPROMISO-CIERRA-EN-TERMINAL: the terminal event and the end of what
-/// was owed on its PR and ticket are one act, written in the same
-/// transaction. The PR number comes from the projection, else from the
+/// was owed on its PR (and, once integrated, its ticket) are one act,
+/// written in the same transaction. A discard ends the PR only: the ticket
+/// is relaunched, so its commitment stays (owner 2026-12-12). The PR number comes from the projection, else from the
 /// receipt row, which also names the repo.
 fn cerrar_compromisos(
     tx: &rusqlite::Transaction<'_>,
@@ -205,7 +206,7 @@ fn cerrar_compromisos(
     crate::compromiso::cerrar_en_terminal(
         tx,
         num.map(|n| (n, repo.as_deref())),
-        pedido.ticket().as_str(),
+        (!matches!(evento, Evento::Descartado { .. })).then(|| pedido.ticket().as_str()),
         &cierre,
         &cuando,
     )

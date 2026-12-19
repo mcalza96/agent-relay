@@ -1173,26 +1173,21 @@ fn the_merge_event_closes_every_commitment_on_its_pr_and_ticket_at_once() {
     }
 }
 
-/// COMPROMISO-CIERRA-EN-TERMINAL: `Descartado` ends what was owed on the
-/// discarded request's ticket in the same act.
+/// COMPROMISO-CIERRA-EN-TERMINAL: `Descartado` ends the request's PR in
+/// the same act, while the ticket commitment stays open: a discard is
+/// progress, the ticket gets relaunched (owner 2026-12-12).
 #[test]
-fn the_discard_event_closes_the_ticket_commitment() {
+fn the_discard_event_closes_the_pr_but_keeps_the_ticket_commitment() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let mut db = base(tmp.path());
-    for status in ["pending", "lanzado"] {
-        escribir(
-            &mut db,
-            tmp.path(),
-            "X--PM-x--1",
-            &doc("X", "X--PM-x--1", status),
-        );
-    }
-    abrir_en(&db, "PM-x", "M-x", "ticket:X");
-    abrir_en(&db, "PM-x", "M-y", "ticket:Y");
+    registrar_pr(&mut db, tmp.path(), "T--PM-x--1", H1, "owner/app");
+    abrir_en(&db, "PM-x", "M-pr", &format!("pr:owner/app#7@{H1}"));
+    abrir_en(&db, "PM-x", "M-t", "ticket:T");
+    abrir_en(&db, "PM-x", "M-otra", &format!("pr:owner/app#8@{H1}"));
     emitir(
         &mut db,
         relay_core::evento::Evento::Descartado {
-            pedido: PedidoId::nuevo("X--PM-x--1").expect("id"),
+            pedido: PedidoId::nuevo("T--PM-x--1").expect("id"),
             motivo: "dropped".to_string(),
             actor: relay_core::evento::Actor::nuevo("test").expect("actor"),
             en: relay_core::evento::Instante::nuevo("2026-12-12T00:00:00Z").expect("instant"),
@@ -1200,8 +1195,13 @@ fn the_discard_event_closes_the_ticket_commitment() {
         "d-0",
     );
     assert_eq!(
-        cierre_de(&db, "M-x").as_deref(),
-        Some("hecho: Descartado (X--PM-x--1)")
+        cierre_de(&db, "M-pr").as_deref(),
+        Some("hecho: Descartado (T--PM-x--1)"),
+        "the discarded request's PR dies with it"
     );
-    assert!(cierre_de(&db, "M-y").is_none(), "another ticket: untouched");
+    assert!(
+        cierre_de(&db, "M-t").is_none(),
+        "a discard is progress on the ticket, not its end"
+    );
+    assert!(cierre_de(&db, "M-otra").is_none(), "another PR: untouched");
 }

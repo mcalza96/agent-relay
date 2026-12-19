@@ -7,12 +7,14 @@
 //! explicitly with `abrir`) and closes only on a recorded fact: a message
 //! from that PM with `--re M-NNN`, or an outcome of the object the sender
 //! declared (`pr:<repo>#<N>@<head>`, `ticket:ID`), read from `eventos` after
-//! the watermark. A request's terminal event (`Mergeada`, `Cerrado`,
-//! `Descartado`) closes every row on its PR and ticket in the transaction
-//! that writes it ([`cerrar_en_terminal`]). Short of that, a launch, a
-//! delivery or a dev that ended without delivering is progress
-//! ([`Movimiento::Avance`]), which moves the watermark and restarts the
-//! quiet clock, never an end (owner 2026-12-12: «para que no se rindan»). One open `ticket:` commitment per holder: a
+//! the watermark. A request's terminal event closes, in the transaction that
+//! writes it, every row on its PR (`Mergeada`, `Cerrado`, `Descartado`) and,
+//! when the ticket was integrated (`Mergeada`, `Cerrado`), on its ticket
+//! ([`cerrar_en_terminal`]). A `ticket:` commitment is owed until the ticket
+//! is integrated or dropped: a launch, a delivery, a discard or a dev that
+//! ended without delivering is progress ([`Movimiento::Avance`]), which moves
+//! the watermark and restarts the quiet clock, never an end (owner
+//! 2026-12-12: «para que no se rindan»: a discarded ticket is relaunched). One open `ticket:` commitment per holder: a
 //! further `[encargo]` on the same object opens only its own object-less
 //! message row, which `--re` closes (RE-ENCARGO-CON-OBJETO).
 //! `relay avisos pasar` closes the done rows and reminds and escalates the
@@ -629,17 +631,22 @@ pub fn filas_con_objeto(base: &Connection, prefijo: &str) -> Result<Vec<Encargo>
 /// COMPROMISO-CIERRA-EN-TERMINAL: a request's terminal event (`Mergeada`,
 /// `Cerrado`, `Descartado`) closes, inside the writer's transaction, every
 /// open commitment on its PR — any head, the legacy `pr:N` shape included —
-/// and on its ticket. Nothing owed on an object that already ended waits
-/// for its `vence_ts`. A row naming another repo stays owed; one whose repo
-/// is unknown on either side is the PR's.
+/// and, when `ticket` is given (the ticket was integrated), on its ticket.
+/// A discard passes no ticket: it is progress on the ticket, which gets
+/// relaunched (owner 2026-12-12). Nothing owed on an object that already
+/// ended waits for its `vence_ts`. A row naming another repo stays owed;
+/// one whose repo is unknown on either side is the PR's.
 pub(crate) fn cerrar_en_terminal(
     base: &Connection,
     pr: Option<(u64, Option<&str>)>,
-    ticket: &str,
+    ticket: Option<&str>,
     cierre: &str,
     ts: &str,
 ) -> Result<(), Error> {
-    let mut filas = abiertas_objeto(base, &format!("ticket:{ticket}"))?;
+    let mut filas = match ticket {
+        Some(ticket) => abiertas_objeto(base, &format!("ticket:{ticket}"))?,
+        None => Vec::new(),
+    };
     if let Some((num, repo)) = pr {
         let prefijos = match repo {
             Some(repo) => vec![format!("pr:{num}"), format!("pr:{repo}#{num}")],
@@ -810,8 +817,9 @@ fn cierre_gate_test(base: &Connection, desde: i64, resto: &str) -> Result<Movimi
 /// never the dead `recibo.escrito`.
 ///
 /// A request's terminal event (`Mergeada`, `Cerrado`, `Descartado`) is not
-/// read here: writing it already closed every row on its PR and ticket
-/// ([`cerrar_en_terminal`], COMPROMISO-CIERRA-EN-TERMINAL).
+/// read here for `pr:`: writing it already closed every row on its PR, and
+/// on its ticket when integrated ([`cerrar_en_terminal`],
+/// COMPROMISO-CIERRA-EN-TERMINAL).
 ///
 /// - `pr:[<repo>#]<N>[@<head>]`: a delivery at a head other than the one at
 ///   opening is done; so is a PR whose requests all ended before the row
@@ -823,8 +831,9 @@ fn cierre_gate_test(base: &Connection, desde: i64, resto: &str) -> Result<Movimi
 ///   or a full-suite green run implying it. A later failure keeps it
 ///   open; a reply never closes it.
 /// - `ticket:ID`: a ticket already integrated in the projection is done.
-///   Any other change of a request's status (launched, delivered, ended
-///   without delivering) is progress: the last one is returned. Whether the
+///   Any other change of a request's status (launched, delivered,
+///   discarded, ended without delivering) is progress: the last one is
+///   returned. Whether the
 ///   ticket was dropped or reached main without a closed receipt is the
 ///   caller's to add (the board lives outside this base).
 ///   A dev's question about its own ticket (`por_resultado` is `None`) is
