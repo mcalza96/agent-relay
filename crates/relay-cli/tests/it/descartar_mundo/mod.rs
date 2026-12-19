@@ -111,13 +111,42 @@ impl Mundo {
         self.cli(&["descartar", "--pedido", id, "--causa", causa])
     }
 
+    /// PATH with a fake `gh` whose `pr view` answers `estado` (OPEN/CLOSED):
+    /// the forge seam the discard reads, never the real one.
+    pub fn gh_path(&self, estado: &str) -> String {
+        let bin = self.root.parent().unwrap().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let ruta = bin.join("gh");
+        std::fs::write(
+            &ruta,
+            format!("#!/bin/sh\necho '{{\"state\":\"{estado}\",\"mergeCommit\":null}}'\n"),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&ruta, std::fs::Permissions::from_mode(0o755)).unwrap();
+        format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        )
+    }
+
     /// `relay dev_worktree <accion> <root> <resto…> --completo` from the app.
     pub fn cli(&self, args: &[&str]) -> (i32, Value, String) {
+        self.cli_con_path(args, None)
+    }
+
+    /// [`Self::cli`] with an explicit `PATH` (the fake forge), when given.
+    pub fn cli_con_path(&self, args: &[&str], path: Option<&str>) -> (i32, Value, String) {
         let root = self.root.to_string_lossy().to_string();
-        let o = Command::new(env!("CARGO_BIN_EXE_relay"))
-            .current_dir(&self.app)
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_relay"));
+        cmd.current_dir(&self.app)
             .env("SCRUM_GESTION", self.root.parent().unwrap())
-            .env_remove("AGENT_RELAY_BUZON")
+            .env_remove("AGENT_RELAY_BUZON");
+        if let Some(path) = path {
+            cmd.env("PATH", path);
+        }
+        let o = cmd
             .arg("dev_worktree")
             .arg(args[0])
             .arg(&root)
