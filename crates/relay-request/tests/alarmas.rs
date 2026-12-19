@@ -405,10 +405,15 @@ fn a_closed_pr_fulfils_the_obligation_its_red_opened() {
         relay_log::compromiso::Movimiento::Quieto
     );
     cerrar(&root, "T-7--PM-x--1", 7, H1, "owner/app");
-    assert_eq!(
-        relay_log::compromiso::movimiento(&base, &e).expect("q"),
-        relay_log::compromiso::Movimiento::Hecho("pr 7 closed (T-7--PM-x--1)".to_string())
-    );
+    // COMPROMISO-CIERRA-EN-TERMINAL: the merge event itself closed the row.
+    let cierre: Option<String> = base
+        .query_row(
+            "SELECT cierre FROM compromiso WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NOT NULL",
+            [e.para.as_str(), e.id.as_str()],
+            |f| f.get(0),
+        )
+        .ok();
+    assert_eq!(cierre.as_deref(), Some("hecho: Mergeada (T-7--PM-x--1)"));
 }
 
 #[test]
