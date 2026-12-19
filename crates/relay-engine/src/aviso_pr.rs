@@ -7,11 +7,11 @@
 //! `[firma]` zone (no UI) no signature is required at all: the PO gets
 //! an informative `[aviso]` instead of any `[encargo]`.
 
-use crate::avisos_real::buzon_de_rol;
 use crate::decisiones_entrega::{decisiones, ruta_reporte};
 use crate::prefirma::{borrados_de_pr, globs_de};
 use crate::prefirma_aplicar::{aplicar, marca, texto_con};
 use relay_avisos::envio::{enviar, Entorno, Envio};
+use relay_config::buzon_de_rol_en;
 use relay_gate::candados::{resumen, Hallazgo};
 use relay_git::arbol::Git;
 use serde_json::Value;
@@ -134,7 +134,7 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     let head = campo(data, "pr_head");
     let repo = campo(data, "pr_repo");
     let token = format!("[pr:{repo}#{pr}@{head}]");
-    let po = buzon_de_rol(a.root, "po").unwrap_or_default();
+    let po = buzon_de_rol_en(a.root, "po").unwrap_or_default();
     if relay_notify::mailbox::token_delivered(a.root, &po, &token, false).unwrap_or(false) {
         return Ok(None);
     }
@@ -187,7 +187,7 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     let candados = (!borrados.is_empty()).then(|| parte_candados(pr, head, &borrados));
     let mut por_buzon: Vec<(String, Vec<String>)> = Vec::new();
     for firma in &firmas {
-        let buzon = buzon_de_rol(a.root, firma).unwrap_or_default();
+        let buzon = buzon_de_rol_en(a.root, firma).unwrap_or_default();
         match por_buzon.iter_mut().find(|(b, _)| *b == buzon) {
             Some((_, fs)) => fs.push(firma.clone()),
             None => por_buzon.push((buzon, vec![firma.clone()])),
@@ -292,7 +292,11 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     }
     if !borrados.is_empty() {
         let texto = encargo_candados(entry, data, &borrados);
-        let pm = Some(campo(entry, "pm")).filter(|p| !p.is_empty());
+        // The candados-ok authorization belongs to the role that holds it,
+        // resolved from the management like every other role mailbox: the
+        // request must reach the signer, not the PM that owns the pedido.
+        let pm = relay_config::po_con_accion(a.root, "autoriza:candados-ok");
+        let pm = Some(pm.as_str()).filter(|p| !p.is_empty());
         let envio = Envio {
             clase: "tecnico",
             remitente: "registrar-pr",

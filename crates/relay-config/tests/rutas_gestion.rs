@@ -165,13 +165,13 @@ fn la_escalada_va_al_buzon_que_mergea_y_si_no_al_po() {
     for (repo, toml) in [
         (
             &con,
-            "[roles.po]\nacciones = [\"aprobar:po\"]\n\n[roles.tecnica]\nacciones = [\"aprobar:tecnica\", \"mergear\"]\n",
+            "[roles.po]\nacciones = [\"aprobar:po\"]\n\n[roles.tecnica]\nbuzon = \"TEC\"\nacciones = [\"aprobar:tecnica\", \"mergear\"]\n",
         ),
         (&sin, "[roles.dev]\nharness = \"opencode\"\n"),
     ] {
         std::fs::create_dir_all(repo.join(".agent-relay")).expect("config dir");
         std::fs::write(repo.join(".agent-relay").join("proyecto.toml"), toml).expect("config");
     }
-    assert_eq!(rutas::po_que_mergea(&con.display().to_string()), "claude");
+    assert_eq!(rutas::po_que_mergea(&con.display().to_string()), "TEC");
     assert_eq!(rutas::po_que_mergea(&sin.display().to_string()), "PO");
 }

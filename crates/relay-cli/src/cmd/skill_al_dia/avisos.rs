@@ -56,8 +56,7 @@ pub(crate) fn warn_blocked(raiz: Option<&str>, mensaje: &str, sha: Option<&str>)
         }
     }
     let base = Path::new(&root);
-    let po =
-        relay_engine::avisos_real::buzon_de_rol(base, "po").unwrap_or_else(|| "PO".to_string());
+    let po = relay_config::po_de_en(base);
     let _ = send(&root, &po, mensaje);
     if let Some(sha) = sha {
         mark_warned(&root, sha);

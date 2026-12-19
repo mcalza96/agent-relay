@@ -26,7 +26,7 @@ pub(crate) fn config_vigente(base: &Path) -> Result<ProyectoConfig, String> {
 /// `Err(recipe)`.
 pub fn buzones(base: &Path) -> Result<BTreeMap<String, String>, String> {
     let config = config_vigente(base)?;
-    let mapa = config.roles_vigentes();
+    let mapa = relay_config::roles_efectivos(&config);
     let mut buzones = BTreeMap::new();
     let mut roles_vec: Vec<&str> = mapa.keys().map(String::as_str).collect();
     roles_vec.extend(crate::firmar::ROLES);

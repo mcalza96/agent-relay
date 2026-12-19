@@ -7,7 +7,7 @@
 //! recipe is printed. `ok` retries the auto-merge of the receipt's PR.
 //! The decision itself is [`crate::revisar::op_review`].
 
-use crate::avisos_real::buzon_de_rol;
+use relay_config::buzon_de_rol_en;
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::PedidoId;
 use relay_core::json::texto_opt;
@@ -97,7 +97,7 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
             r.id, r.por
         ));
     }
-    let po = buzon_de_rol(r.root, "po").unwrap_or_default();
+    let po = buzon_de_rol_en(r.root, "po").unwrap_or_default();
     let es_pm = !r.por.is_empty() && (r.por == po || r.por.starts_with("PM-"));
     // A request the PO created has no owning PM: any PM may review it.
     let propio = texto_opt(&actual, "propio").is_some();

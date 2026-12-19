@@ -263,8 +263,9 @@ fn roles_sesion(
 ) -> std::collections::BTreeMap<String, String> {
     let mut roles = std::collections::BTreeMap::new();
     if let Ok(registro) = relay_engine::destinatario::registro(raiz) {
+        let po = relay_config::po_de_en(raiz);
         for (buzon, sid) in registro {
-            let rol = if buzon.eq_ignore_ascii_case("PO") {
+            let rol = if buzon == po {
                 Some("PO")
             } else if buzon.starts_with("PM") {
                 Some("PM")
@@ -444,8 +445,9 @@ pub(crate) fn resumen_uso(
     // Without a store the registry still attributes log sessions.
     if roles.is_empty() {
         if let Ok(registro) = relay_engine::destinatario::registro(&raiz) {
+            let po = relay_config::po_de_en(&raiz);
             for (buzon, sid) in registro {
-                if buzon.eq_ignore_ascii_case("PO") {
+                if buzon == po {
                     roles.insert(sid, "PO".to_string());
                 } else if buzon.starts_with("PM") {
                     roles.insert(sid, "PM".to_string());

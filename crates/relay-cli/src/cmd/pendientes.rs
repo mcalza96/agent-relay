@@ -165,21 +165,24 @@ pub fn run(args: &[String]) -> i32 {
         }
         i += 1;
     }
+    let gestion = match tomar(args, "--gestion") {
+        Some(g) => PathBuf::from(g),
+        None => relay_config::gestion_raiz(Path::new(proyecto.as_deref().unwrap_or("."))),
+    };
     let buzon = tomar(args, "--buzon")
         .or_else(|| {
             Sistema
                 .var("AGENT_RELAY_BUZON")
                 .filter(|s| !s.trim().is_empty())
         })
-        .unwrap_or_else(|| "PO".to_string());
-    let gestion = match tomar(args, "--gestion") {
-        Some(g) => PathBuf::from(g),
-        None => relay_config::gestion_raiz(Path::new(proyecto.as_deref().unwrap_or("."))),
-    };
+        .unwrap_or_else(|| relay_config::po_de_en(&gestion));
     let root = gestion.join("inbox");
     let ahora = relay_core::entorno::epoch_now_fijo();
     let buzon = buzon.trim();
-    let es_po = buzon == "PO" || buzon.ends_with("/PO") || buzon == "po";
+    let nombre = buzon.rsplit('/').next().unwrap_or(buzon);
+    let es_po = relay_config::es_nombre_po(nombre)
+        || nombre == "po"
+        || nombre == relay_config::po_de_en(&gestion);
     let lanz = gather_lanzables(&gestion, args);
     if !es_po {
         // The PM section reads only launchables/open deliveries/unread
@@ -291,9 +294,7 @@ pub fn estado(args: &[String]) -> i32 {
         println!("{}", estado_json(&gestion));
         return 0;
     }
-    let roles = relay_engine::avisos_real::config_de(Path::new(".")).roles_vigentes();
-    let buzon =
-        relay_config::roles::buzon_de_rol(&roles, &rol).map_or_else(|| rol.clone(), str::to_string);
+    let buzon = relay_config::buzon_de_rol_en(&gestion, &rol).unwrap_or_else(|| rol.clone());
     run(&[
         "--gestion".to_string(),
         gestion.to_string_lossy().into_owned(),

@@ -20,8 +20,7 @@ const USO: &str = "usage: relay compromiso mios <inbox> --buzon BUXON [--empuje]
 /// One short line for an open commitment: holder, object (or the message
 /// id when the row carries none), quiet-since, and its next action.
 pub fn line_for(inbox: &Path, e: &Encargo) -> String {
-    let po =
-        relay_engine::avisos_real::buzon_de_rol(inbox, "po").unwrap_or_else(|| "PO".to_string());
+    let po = relay_config::po_de_en(inbox);
     let hechos = relay_avisos::siguiente::hechos_de(e);
     let accion = relay_avisos::siguiente::siguiente(e.objeto.as_deref(), &hechos);
     let text = relay_avisos::siguiente::texto(&accion, e, &inbox.to_string_lossy(), &po)
@@ -40,8 +39,7 @@ pub fn line_for(inbox: &Path, e: &Encargo) -> String {
 pub fn mios_lines(inbox: &Path, buzon: &str) -> Result<Vec<String>, String> {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
     let rows = relay_log::compromiso::abiertas_de(&base, buzon).map_err(|e| e.to_string())?;
-    let po =
-        relay_engine::avisos_real::buzon_de_rol(inbox, "po").unwrap_or_else(|| "PO".to_string());
+    let po = relay_config::po_de_en(inbox);
     Ok(rows
         .iter()
         .map(|e| {

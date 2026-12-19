@@ -317,7 +317,11 @@ pub fn lee_buzon(gestion: &Path, buzon: &str, po_buzon: &str) -> Vec<Mensaje> {
     if !relay_core::names::path_safe_name(buzon) {
         return Vec::new();
     }
-    let vivo = if buzon == "PO" { po_buzon } else { buzon };
+    let vivo = if relay_config::es_nombre_po(buzon) {
+        po_buzon
+    } else {
+        buzon
+    };
     let raiz = gestion.join("inbox");
     let en_fila = |m: &relay_notify::format::Message| Mensaje {
         id: m.id.clone(),

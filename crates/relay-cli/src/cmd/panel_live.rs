@@ -547,8 +547,7 @@ impl Pulse {
                 // The registry below names the sessions; observe exactly
                 // those (unknown sessions read `Muerta` inside `estados`).
                 let inbox = self.gestion.join("inbox");
-                let po = relay_engine::avisos_real::buzon_de_rol(&inbox, "po")
-                    .unwrap_or_else(|| "PO".to_string());
+                let po = relay_config::po_de_en(&inbox);
                 let wanted: Vec<String> = session_registry(&self.gestion, &po)
                     .into_iter()
                     .filter(|e| e.harness.is_empty() || e.harness == "opencode")
