@@ -59,7 +59,8 @@ pub fn mensaje(ticket: &str, id: &str, razon: &str, extra: &str) -> String {
 }
 
 /// Notifies the request's PM that the stop could not be proven: the slot
-/// and the worktree stay taken, so silence would strand the ticket.
+/// and the worktree stay taken, so silence would strand the ticket. The
+/// same request and reason is noticed once, not once per retry.
 fn avisar(root: &Path, id: &str, datos: &Value, razon: &str, marca: Option<&str>) {
     let ticket = texto(datos, "ticket");
     let pm = texto(datos, "pm");
@@ -74,6 +75,10 @@ fn avisar(root: &Path, id: &str, datos: &Value, razon: &str, marca: Option<&str>
         texto: &mensaje,
         ticket: Some(ticket).filter(|t| !t.is_empty()),
         pm: Some(pm).filter(|p| !p.is_empty()),
+        // One fact per request and reason (UN-MENSAJE-POR-HECHO): the motor
+        // retries an unproven stop every pass, the PM hears it once.
+        objeto: Some(id),
+        head: Some(razon),
         ..relay_avisos::envio::Envio::default()
     };
     let entorno = EntornoReal {
@@ -146,5 +151,31 @@ mod pruebas {
         assert!(texto.contains("[bloqueo] T-1"), "{texto}");
         assert!(texto.contains("sin --detener"), "{texto}");
         assert!(!texto.contains("repite"), "{texto}");
+    }
+
+    /// A stop that stays unproven pass after pass (a terminal receipt, which
+    /// the receipt writer no longer marks, whose dev cannot be proven gone)
+    /// pages the PM once: the same request and reason is one fact.
+    #[test]
+    fn la_misma_detencion_incierta_avisa_una_sola_vez() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+        let datos = serde_json::json!({
+            "id": ID, "ticket": "T-1", "pm": "PM-x", "status": "descartado"
+        });
+        std::fs::write(
+            root.join(".lanzar").join(format!("{ID}.delivery")),
+            datos.to_string(),
+        )
+        .unwrap();
+        let razon = Detencion::SinPrueba("sigue 99".into());
+        anotar(root, ID, &datos, &razon);
+        anotar(root, ID, &datos, &razon);
+        let avisos = relay_notify::mailbox::Mailbox::new(root, "PM-x")
+            .unwrap()
+            .messages()
+            .unwrap();
+        assert_eq!(avisos.len(), 1, "one notice, not one per pass");
     }
 }
