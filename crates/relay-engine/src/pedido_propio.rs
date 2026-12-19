@@ -14,6 +14,11 @@
 //! - a PR authored by someone other than the forge account the caller runs as;
 //! - a dev PR (`dev/*`: those already have their request).
 //!
+//! A returned PR (`revisar devuelve` takes the receipt to `superseded`) is
+//! fixed with a new head and registered again: like a PM's `lanzar --retry`,
+//! that mints the next attempt of the same line (same ticket `PO-<pr>`, id
+//! `PO-<pr>-<n>`, `retry`), so the returned one is never read again.
+//!
 //! Review: the author is the PO, so its own `revisar ok` is refused
 //! (`revisar_aplicar`); a PM's verdict or the owner's `/merge` after the last
 //! commit is what lets it merge.
@@ -46,7 +51,7 @@ pub struct Propio<'a> {
     pub cuando: &'a str,
 }
 
-/// Id of the request that stands for PR `pr`.
+/// Ticket of the line of PR `pr`, and id of its first attempt.
 #[must_use]
 pub fn pedido_de(pr: u64) -> String {
     format!("PO-{pr}")
@@ -67,8 +72,45 @@ fn lleno<'a>(v: &'a Value, ruta: &[&str]) -> &'a str {
     actual.as_str().unwrap_or_default()
 }
 
-/// Creates the request of PR `pr` and returns its id. Idempotent: a second
-/// call for the same PR answers the same id and writes nothing.
+/// Where the line of a PR stands.
+enum Intento {
+    /// An attempt whose receipt is not final: answered as is.
+    Vivo(String),
+    /// The id the next attempt takes; `retry` when an earlier one exists.
+    Nuevo { id: String, retry: bool },
+}
+
+/// The attempt of `ticket` to answer. An attempt is live unless its receipt
+/// is final; the next id follows the launcher's `<base>-<n>` rule.
+fn intento(root: &Path, ticket: &str) -> Intento {
+    let ids: Vec<String> = relay_log::launches_at(root)
+        .iter()
+        .filter(|e| texto(e, "ticket") == ticket || texto(e, "id") == ticket)
+        .map(|e| texto(e, "id").to_string())
+        .collect();
+    let final_ = |id: &str| {
+        relay_log::receipt_at(root, id)
+            .and_then(|r| r.get("status").and_then(Value::as_str).map(str::to_string))
+            .is_some_and(|s| relay_log::consultas::es_final(&s))
+    };
+    if let Some(vivo) = ids.iter().find(|id| !final_(id)) {
+        return Intento::Vivo(vivo.clone());
+    }
+    let mut id = ticket.to_string();
+    let mut n = 0;
+    while ids.contains(&id) || qdir(root).join(format!("{id}.json")).exists() {
+        n += 1;
+        id = format!("{ticket}-{n}");
+    }
+    Intento::Nuevo {
+        id,
+        retry: !ids.is_empty(),
+    }
+}
+
+/// Creates the request of PR `pr` and returns its id. Idempotent: while an
+/// attempt is live, a second call answers its id and writes nothing; once
+/// it is final (returned, discarded) the call creates the next attempt.
 pub fn crear(p: &Propio<'_>) -> Result<String, String> {
     let po = buzon_de_rol_en(p.root, "po").unwrap_or_default();
     if p.buzon.is_empty() || p.buzon != po {
@@ -126,14 +168,12 @@ pub fn crear(p: &Propio<'_>) -> Result<String, String> {
         ));
     }
 
-    let id = pedido_de(p.pr);
+    let ticket = pedido_de(p.pr);
+    let (id, retry) = match intento(p.root, &ticket) {
+        Intento::Vivo(vivo) => return Ok(vivo),
+        Intento::Nuevo { id, retry } => (id, retry),
+    };
     PedidoId::nuevo(id.as_str()).map_err(|e| format!("id inválido ({e})"))?;
-    if relay_log::launches_at(p.root)
-        .iter()
-        .any(|e| texto(e, "id") == id)
-    {
-        return Ok(id);
-    }
     p.git
         .correr(p.project, &["fetch", "origin", "main"])
         .map_err(|e| e.to_string())?;
@@ -147,7 +187,8 @@ pub fn crear(p: &Propio<'_>) -> Result<String, String> {
     let (directorio, _) = ubicacion(p.project, &id);
     let entrada = json!({
         "id": id,
-        "ticket": id,
+        "ticket": ticket,
+        "retry": retry,
         "pm": p.buzon,
         "from": p.buzon,
         "title": lleno(&pr, &["title"]),
