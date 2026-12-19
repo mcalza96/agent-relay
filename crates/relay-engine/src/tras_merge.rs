@@ -1,4 +1,4 @@
-//! RUST-66 step 2: close after a merge, one notice, sweep; a failed close of a commit in main stays pending.
+//! RUST-66 step 2: close after a merge, one notice, sweep; a failed close of a commit in main stays pending for the motor.
 
 use crate::avisos_real::{config_de, EntornoReal};
 use crate::cierre::cerrar;
@@ -81,7 +81,7 @@ pub fn cerrar_tras_merge(root: &Path, m: &Merge) -> Result<Value, String> {
         Ok(r) => r,
         Err(e) => return pendiente(root, m, &entry, &data, &e),
     };
-    if texto(&data, "status") == "closed" || recibo(root, m.id).get("cierre-pendiente").is_some() {
+    if texto(&data, "status") == "closed" {
         return Ok(result); // a retry: the PM was already notified
     }
     let despliegue = result
@@ -125,7 +125,9 @@ fn integrado(root: &Path, m: &Merge, entry: &Value, result: &Value, cuerpo: &str
     avisar(root, envio, m.pr, head, "ok");
 }
 
-/// Merge in main with a failed close: pending in the receipt and one notice per fact.
+/// Merge in main with a failed close: pending in the receipt, no notice. The
+/// motor retries the close once the merge row leaves the queue and owns the
+/// one notice a close that keeps failing earns (CIERRE-UN-DUENO).
 fn pendiente(
     root: &Path,
     m: &Merge,
@@ -152,13 +154,8 @@ fn pendiente(
     }
     let motivo = error.trim();
     let pend = json!({"hecho": clave, "pr": m.pr, "head": head, "main": m.sha, "motivo": motivo});
-    let ahora = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64());
-    let datos: Map<String, Value> =
-        serde_json::from_value(json!({"cierre-pendiente": pend, "avisado_ts": ahora,
-        "excepcion": {"regla": "reconciliar", "motivo": motivo, "commit": data.get("commit")}}))
-        .unwrap_or_default();
+    let mut datos = Map::new();
+    datos.insert("cierre-pendiente".into(), pend.clone());
     recibo_escritor::actualizar(
         root,
         m.id,
@@ -168,27 +165,5 @@ fn pendiente(
         },
         "mergear",
     )?;
-    let ticket = Some(texto(entry, "ticket"))
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| m.id.split("--").next().unwrap_or(m.id));
-    let texto_aviso = format!(
-        "[encargo] {ticket}: merge de PR #{} en main {corto} con cierre pendiente: {motivo}. El cierre se reintenta solo; no se repite el gate del merge.", m.pr);
-    let pm = Some(texto(entry, "pm")).filter(|p| !p.is_empty());
-    let (ticket, pr) = (Some(ticket), Some(m.pr));
-    let envio = Envio {
-        clase: "tecnico",
-        texto: &texto_aviso,
-        pm,
-        ticket,
-        pr,
-        ..Envio::default()
-    };
-    avisar(
-        root,
-        envio,
-        m.pr,
-        head,
-        &format!("cierre pendiente en {corto}"),
-    );
     Ok(json!({"estado": "ok", "cierre-pendiente": pend}))
 }

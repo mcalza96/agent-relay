@@ -187,7 +187,7 @@ pub fn mostrar_recibos(
 /// ticket. The raw forms ([`mostrar_todos`], [`recibos_con_ruta`],
 /// [`show_deliveries`], [`receipt_at`]) answer the stored document
 /// verbatim for readers that write it back or hold the id.
-fn graft_ticket(id: &str, datos: &mut Value) {
+pub fn graft_ticket(id: &str, datos: &mut Value) {
     if datos.get("ticket").and_then(Value::as_str).is_some() {
         return;
     }
