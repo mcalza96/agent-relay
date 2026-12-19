@@ -102,12 +102,14 @@ mod tests {
 
     #[test]
     fn a_delivery_pairs_with_its_send_and_a_missing_send_is_counted_apart() {
-        let mut f = Fuentes::default();
-        f.despertares = vec![
-            despertar(Some("2026-12-19 10:00 +0000"), "2026-12-19 10:05 +0000"),
-            despertar(Some("2026-12-19 11:00 +0000"), "2026-12-19 11:30 +0000"),
-            despertar(None, "2026-12-19 12:00 +0000"),
-        ];
+        let f = Fuentes {
+            despertares: vec![
+                despertar(Some("2026-12-19 10:00 +0000"), "2026-12-19 10:05 +0000"),
+                despertar(Some("2026-12-19 11:00 +0000"), "2026-12-19 11:30 +0000"),
+                despertar(None, "2026-12-19 12:00 +0000"),
+            ],
+            ..Fuentes::default()
+        };
         let v = Ventana::nueva(1, Ts::parse("2026-12-19T23:00:00Z").expect("ahora"));
         let m = m11_latencia_despertar(&f, &v);
         assert!(m.nombre.starts_with("12."));
