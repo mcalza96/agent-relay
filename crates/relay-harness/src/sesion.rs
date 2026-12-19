@@ -884,14 +884,24 @@ pub fn detener_sesion_opencode(sesion: &str, marca: &str) -> Result<(), String> 
             }
         }
     }
-    pids_corrida(marca)
-        .into_iter()
-        .for_each(relay_core::proceso::terminar_arbol);
+    let mut sin_prueba: Vec<String> = Vec::new();
+    pids_corrida(marca).into_iter().for_each(|pid| {
+        if let relay_core::proceso::Detencion::SinPrueba(razon) =
+            relay_core::proceso::terminar_arbol(pid)
+        {
+            sin_prueba.push(format!("{pid}: {razon}"));
+        }
+    });
     let quedan = pids_corrida(marca);
     if quedan.is_empty() {
         Ok(())
     } else {
-        Err(format!("siguen vivos {quedan:?}; repite"))
+        let extra = if sin_prueba.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", sin_prueba.join("; "))
+        };
+        Err(format!("siguen vivos {quedan:?}{extra}; repite"))
     }
 }
 

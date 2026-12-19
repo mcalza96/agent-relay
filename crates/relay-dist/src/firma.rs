@@ -232,14 +232,18 @@ pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathB
             Some(estado) => break estado,
             None => {
                 if inicio.elapsed() >= timeout {
-                    relay_core::proceso::terminar_arbol(hijo.id() as i32);
+                    let detencion = relay_core::proceso::terminar_arbol(hijo.id() as i32);
                     let _ = hijo.kill();
                     let _ = hijo.wait();
                     let _ = std::fs::remove_file(&log);
+                    let razon = detencion
+                        .razon()
+                        .map(|r| format!("; detención sin prueba: {r}"))
+                        .unwrap_or_default();
                     return Err(Error::Build {
                         step: "timeout",
                         detail: format!(
-                            "cargo build --profile {PERFIL} past {}s",
+                            "cargo build --profile {PERFIL} past {}s{razon}",
                             timeout.as_secs()
                         ),
                     });

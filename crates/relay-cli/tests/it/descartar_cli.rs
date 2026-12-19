@@ -562,25 +562,100 @@ fn a_launched_discard_goes_terminal_in_the_table_and_leaves_vivos() {
 
 /// 2026-12-10 (M-11150): `--detener` routed to the Python harness, whose
 /// opencode adapter was retired, so no live dev could be discarded. It is
-/// native now: with no live `opencode run` for the request there is nothing
-/// to interrupt and the discard proceeds.
+/// native now: a claude-harness dev is stopped through the one factory door
+/// and the discard proceeds only with proof of exit.
 #[test]
 fn detener_is_native_and_discards_a_stopped_dev() {
     let m = Mundo::nuevo();
-    let (code, v, err) = m.cli(&[
-        "descartar",
-        "--pedido",
-        ID,
-        "--causa",
-        "premisa-falsa",
-        "--detener",
-    ]);
+    m.entregar("delivered");
+    let path = con_claude(&m, "[]");
+    let (code, v, err) = m.cli_con_path(
+        &[
+            "descartar",
+            "--pedido",
+            ID,
+            "--causa",
+            "premisa-falsa",
+            "--detener",
+        ],
+        Some(&path),
+    );
     assert_eq!(code, 0, "{err}");
     assert_eq!(v["status"], "descartado");
+    assert_eq!(m.recibo()["detencion"], json!("detenido"), "{}", m.recibo());
+    let argv = m.root.parent().unwrap().join("bin-claude").join("argv.log");
+    assert_eq!(
+        std::fs::read_to_string(argv).unwrap().trim(),
+        "stop ses-1",
+        "the stop went through the harness door"
+    );
     assert!(
         !m.dir.exists() && m.rama(),
         "a local-only tip keeps its branch"
     );
+}
+
+/// PATH with a fake claude that logs `stop` and answers `agents --json`
+/// with `agentes`; the launch record names the claude harness.
+fn con_claude(m: &Mundo, agentes: &str) -> String {
+    let mut entry = m.entry.clone();
+    entry["harness"] = json!("claude");
+    std::fs::write(m.root.join(".lanzar").join("log"), format!("{entry}\n")).unwrap();
+    let bin = m.root.parent().unwrap().join("bin-claude");
+    std::fs::create_dir_all(&bin).unwrap();
+    let log = bin.join("argv.log");
+    let ruta = bin.join("claude");
+    std::fs::write(
+        &ruta,
+        format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = \"stop\" ]; then echo \"$@\" >> '{}'; fi\n\
+             if [ \"$1\" = \"agents\" ]; then printf '%s' '{agentes}'; fi\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&ruta, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    path
+}
+
+/// A session still listed after `stop` is `SinPrueba`: the receipt records
+/// `detencion_incierta`, the worktree and slot stay taken, and the command
+/// fails instead of reporting a discard it did not do.
+#[test]
+fn an_unproven_stop_is_detencion_incierta_and_keeps_everything() {
+    let m = Mundo::nuevo();
+    m.entregar("delivered");
+    let path = con_claude(&m, r#"[{"id":"ses-1","sessionId":"ses-1"}]"#);
+    let (code, _, err) = m.cli_con_path(
+        &[
+            "descartar",
+            "--pedido",
+            ID,
+            "--causa",
+            "premisa-falsa",
+            "--detener",
+        ],
+        Some(&path),
+    );
+    assert_eq!(code, 2, "no false success: {err}");
+    assert!(err.contains("detención sin prueba"), "{err}");
+    let recibo = m.recibo();
+    assert_eq!(recibo["detencion"], json!("detencion_incierta"), "{recibo}");
+    assert!(
+        recibo["detencion_razon"]
+            .as_str()
+            .is_some_and(|r| r.contains("sigue")),
+        "{recibo}"
+    );
+    assert_ne!(recibo["status"], json!("descartado"), "{recibo}");
+    assert!(m.dir.exists(), "the worktree is not released silently");
 }
 
 /// The exact usage refusing `descartar` without a closed cause.
