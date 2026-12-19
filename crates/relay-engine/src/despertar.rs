@@ -3,7 +3,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use relay_harness::Harness;
@@ -73,10 +73,12 @@ pub enum Directiva {
     NoDespertable,
     /// The opt-out is already logged: report it, never record it twice.
     NoDespertableYa,
-    /// Everything new is groupable and the last wake is recent: wait.
+    /// Everything new is groupable and the last wake is recent: wait,
+    /// leaving the batch pending.
     Agrupado { nuevos: Vec<String> },
-    /// Session busy: log and end at once, the retry is someone else's turn.
-    Ocupada,
+    /// Session busy: leave the batch pending and end at once; the idle
+    /// edge (or the motor backstop) retries it.
+    Ocupada { nuevos: Vec<String> },
     /// Deliver a notice for the unread ids.
     Entregar,
 }
@@ -111,10 +113,12 @@ pub fn decidir_ronda(ronda: &Ronda) -> Directiva {
             .ultimo
             .is_some_and(|u| ronda.ahora - u < ronda.ventana_s)
     {
-        return Directiva::Agrupado { nuevos };
+        return Directiva::Agrupado {
+            nuevos: nuevos.clone(),
+        };
     }
     if ronda.ocupada {
-        return Directiva::Ocupada;
+        return Directiva::Ocupada { nuevos };
     }
     Directiva::Entregar
 }
@@ -126,6 +130,9 @@ pub struct Puerta<'a> {
     pub construir_aviso: &'a mut dyn FnMut(&[String]) -> (String, Vec<String>),
     /// Records the decision line (appends to `.wakes.log`).
     pub registrar_decision: &'a mut dyn FnMut(&str),
+    /// Records the batch as pending (session busy or grouping window): the
+    /// idle edge or the motor backstop delivers it later.
+    pub dejar_pendiente: Option<&'a mut dyn FnMut(&[String], &str)>,
     /// Line when no session is bound.
     pub mensaje_sin_sesion: &'a dyn Fn() -> String,
     /// Auxiliary per-round observation; failures never block the wake.
@@ -141,7 +148,7 @@ pub struct Puerta<'a> {
 /// Each round the caller lists the unread, the nucleus decides, the harness
 /// delivers. One notice per sleeping batch; busy ends the loop at once.
 #[allow(clippy::too_many_arguments)]
-pub fn bucle<H: Harness>(
+pub fn bucle<H: Harness + ?Sized>(
     root: &Path,
     buzon: &str,
     harness: &mut H,
@@ -210,14 +217,20 @@ pub fn bucle<H: Harness>(
                 let Some(sid) = ronda.sid.clone() else {
                     return (puerta.mensaje_sin_sesion)();
                 };
+                if let Some(pendiente) = puerta.dejar_pendiente.as_deref_mut() {
+                    pendiente(&nuevos, "agrupado");
+                }
                 let que = format!("agrupado: {sid} espera {}", nuevos.join(" "));
                 (puerta.registrar_decision)(&que);
                 return que;
             }
-            Directiva::Ocupada => {
+            Directiva::Ocupada { nuevos } => {
                 let Some(sid) = ronda.sid.clone() else {
                     return (puerta.mensaje_sin_sesion)();
                 };
+                if let Some(pendiente) = puerta.dejar_pendiente.as_deref_mut() {
+                    pendiente(&nuevos, "busy");
+                }
                 let que = format!("busy: {sid}");
                 (puerta.registrar_decision)(&que);
                 return que;
@@ -253,6 +266,105 @@ pub fn bucle<H: Harness>(
             }
         }
     }
+}
+
+/// Minimum age of a pending mark before the motor retries it: the idle edge
+/// is the mechanism, this is only the safety net.
+pub const PENDIENTE_MIN_S: f64 = 300.0;
+
+/// One mailbox with mail left pending by an old wake.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pendiente {
+    /// Mailbox whose wake stayed pending.
+    pub buzon: String,
+    /// Unread message ids still pending.
+    pub ids: Vec<String>,
+    /// Epoch of the oldest pending mark.
+    pub desde: f64,
+}
+
+/// Pending marks older than `min_s`, one entry per mailbox.
+///
+/// The pending is unread and unannounced mail, never a queue: a mark stops
+/// counting once the message was delivered (a later `aviso.despertado`)
+/// or read. An unreadable mailbox keeps its marks and the retried wake
+/// decides. Reads `eventos.db` read-only and never creates it.
+#[must_use]
+pub fn pendientes_vencidos(inbox: &Path, ahora: f64, min_s: f64) -> Vec<Pendiente> {
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(inbox)) else {
+        return Vec::new();
+    };
+    let Ok(mut consulta) = base.prepare(
+        "SELECT e.pedido, e.ts FROM eventos e
+          WHERE e.tipo = 'aviso.pendiente'
+            AND NOT EXISTS (
+              SELECT 1 FROM eventos d
+              WHERE d.tipo = 'aviso.despertado' AND d.pedido = e.pedido AND d.id > e.id)
+          ORDER BY e.id",
+    ) else {
+        return Vec::new();
+    };
+    let filas = consulta.query_map([], |f| Ok((f.get::<_, String>(0)?, f.get::<_, String>(1)?)));
+    let mut por_buzon: BTreeMap<String, (f64, Vec<String>)> = BTreeMap::new();
+    let Ok(filas) = filas else {
+        return Vec::new();
+    };
+    for (pedido, ts) in filas.flatten() {
+        let Some(resto) = pedido.strip_prefix("aviso:") else {
+            continue;
+        };
+        let Some((buzon, id)) = resto.split_once(':') else {
+            continue;
+        };
+        let Some(cuando) = relay_core::tiempo::parsear_estampa(&ts) else {
+            continue;
+        };
+        if ahora - cuando < min_s {
+            continue;
+        }
+        let entrada = por_buzon
+            .entry(buzon.to_string())
+            .or_insert((cuando, Vec::new()));
+        entrada.0 = entrada.0.min(cuando);
+        if !entrada.1.iter().any(|i| i == id) {
+            entrada.1.push(id.to_string());
+        }
+    }
+    por_buzon
+        .into_iter()
+        .filter_map(|(buzon, (desde, ids))| {
+            let sin_leer: Option<HashSet<String>> =
+                relay_notify::mailbox::Mailbox::new(inbox, &buzon)
+                    .and_then(|b| b.messages())
+                    .ok()
+                    .map(|ms| {
+                        ms.into_iter()
+                            .filter(|m| m.unread())
+                            .map(|m| m.id)
+                            .collect()
+                    });
+            let ids: Vec<String> = match &sin_leer {
+                Some(set) => ids.into_iter().filter(|i| set.contains(i)).collect(),
+                None => ids,
+            };
+            (!ids.is_empty()).then_some(Pendiente { buzon, ids, desde })
+        })
+        .collect()
+}
+
+/// Retries every pending mark older than `min_s` through `despertar`;
+/// returns what was retried (the motor logs and counts it).
+pub fn retomar_vencidos(
+    inbox: &Path,
+    ahora: f64,
+    min_s: f64,
+    despertar: &mut dyn FnMut(&str),
+) -> Vec<Pendiente> {
+    let vencidos = pendientes_vencidos(inbox, ahora, min_s);
+    for pendiente in &vencidos {
+        despertar(&pendiente.buzon);
+    }
+    vencidos
 }
 
 /// Tail window for the last-wake scan: the log grows unbounded, the decision
