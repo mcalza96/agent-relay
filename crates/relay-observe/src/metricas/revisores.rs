@@ -53,37 +53,62 @@ pub struct Fuente {
     pub db: bool,
 }
 
-impl Fuente {
-    /// Reads the facts of `gestion` and the `[revisores]` of `repo`. Human
-    /// voices are classified with the effective roles: the PO and the
-    /// technical role are the PO; a PM line is a PM.
-    pub fn leer(gestion: &Path, repo: Option<&Path>) -> Fuente {
-        let inbox = gestion.join("inbox");
-        let base = relay_log::connect_if_present(&relay_log::ruta_db(&inbox));
+/// Whose voice an actor carries, with the effective roles of a management:
+/// the PO and the technical role are the PO; a PM line is a PM.
+#[derive(Debug, Clone)]
+pub struct Voces {
+    po: BTreeSet<String>,
+    proyecto: ProyectoConfig,
+}
+
+impl Voces {
+    /// The roles of `gestion` with the project config of `repo`.
+    pub fn leer(gestion: &Path, repo: Option<&Path>) -> Voces {
         let proyecto = repo
             .and_then(|r| relay_config::proyecto::leer(r).ok())
             .unwrap_or_else(ProyectoConfig::vacia);
         let roles = relay_config::roles_efectivos_en(&proyecto, gestion);
-        let po: BTreeSet<&str> = ["po", "tecnica"]
+        let po = ["po", "tecnica"]
             .iter()
             .filter_map(|rol| relay_config::roles::buzon_de_rol(&roles, rol))
+            .map(str::to_string)
             .collect();
-        let voice = |actor: &str| {
-            if relay_config::es_nombre_po(actor) || po.contains(actor) {
-                Some(Voice::Po)
-            } else if relay_config::roles::es_pm(actor, &proyecto) {
-                Some(Voice::Pm)
-            } else {
-                None
-            }
-        };
+        Voces { po, proyecto }
+    }
+
+    /// The voice of `actor`, `None` for a tool or a machine.
+    #[must_use]
+    pub fn de(&self, actor: &str) -> Option<Voice> {
+        if relay_config::es_nombre_po(actor) || self.po.contains(actor) {
+            Some(Voice::Po)
+        } else if relay_config::roles::es_pm(actor, &self.proyecto) {
+            Some(Voice::Pm)
+        } else {
+            None
+        }
+    }
+
+    /// The `[revisores]` of the project, when declared.
+    #[must_use]
+    pub fn revisores(&self) -> Option<&RevisoresCfg> {
+        self.proyecto.revisores.as_ref()
+    }
+}
+
+impl Fuente {
+    /// Reads the facts of `gestion` and the `[revisores]` of `repo`, each
+    /// actor classified by [`Voces`].
+    pub fn leer(gestion: &Path, repo: Option<&Path>) -> Fuente {
+        let voces = Voces::leer(gestion, repo);
+        let inbox = gestion.join("inbox");
+        let base = relay_log::connect_if_present(&relay_log::ruta_db(&inbox));
         let facts = base
             .as_ref()
             .map(relay_log::consultas::review_facts)
             .unwrap_or_default()
             .into_iter()
             .map(|f| Fact {
-                voice: voice(&f.actor),
+                voice: voces.de(&f.actor),
                 ts: Ts::parse(&f.ts),
                 pedido: f.pedido,
                 kind: f.kind,
@@ -91,7 +116,7 @@ impl Fuente {
             .collect();
         Fuente {
             facts,
-            cfg: proyecto.revisores.clone(),
+            cfg: voces.revisores().cloned(),
             db: base.is_some(),
         }
     }

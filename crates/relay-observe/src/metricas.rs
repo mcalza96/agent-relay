@@ -5,6 +5,7 @@
 //! source and denominator; a missing datum says `sin dato`, it is never
 //! estimated. The clock is an argument: nothing here reads it.
 
+pub mod actos_pm;
 pub mod despertar;
 pub mod despliegue;
 pub mod fecha;
@@ -234,6 +235,13 @@ pub fn medir(
     medidas.push(m9);
     medidas.push(m10);
     medidas.push(despertar::m11_latencia_despertar(&f, &ventana));
+    let voces = revisores::Voces::leer(gestion, f.repo.as_deref());
+    let es_pm = |actor: &str| voces.de(actor) == Some(revisores::Voice::Pm);
+    medidas.extend(actos_pm::measures(
+        &actos_pm::Fuente::leer(gestion, &f.typed_events),
+        &es_pm,
+        &ventana,
+    ));
     Informe {
         gestion: gestion.to_path_buf(),
         repo: f.repo.clone(),
