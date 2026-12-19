@@ -1745,7 +1745,7 @@ mod pruebas {
         })
         .to_string();
         assert!(matches!(
-            recibir(&c.root, &entry, &salida, &Mundo).unwrap(),
+            recibir(&c.root, &entry, &salida, &entorno()).unwrap(),
             Procesado::Registrado(_)
         ));
     }
