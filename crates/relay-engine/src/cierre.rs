@@ -7,7 +7,7 @@ use crate::cierre_git::{esperados, integrado, marker_coincide};
 use crate::cierre_main::{fusion_vacia, sincronizar};
 use crate::cierre_pasos::{
     borrar_rama_si_libre, cabeza_o_huerfano, manual, preview_extra, releer_ya_cerrado,
-    retirar_worktree, transicionar, ya_cerrado,
+    retirar_worktree, transicionar, verificar_o_releer, ya_cerrado,
 };
 use crate::delivery::{dirty, resolve};
 use crate::lanzamiento::{entrada, ubicacion, vinculo};
@@ -260,12 +260,11 @@ pub fn cerrar(
     if let Some(sello) = sello_cierre(&cuadro) {
         cambios.insert("cerrado-por".into(), json!(sello));
     }
-    if let Some(mut c) = releer_ya_cerrado(&git, root, id, &project, &sha)? {
+    let pr_para_cierre = data.get("pr").and_then(Value::as_u64).filter(|n| *n > 0);
+    if let Some(mut c) = verificar_o_releer(&git, root, id, &project, &sha, cambios, data)? {
         anotar_target_liberado(&mut c, &directory);
         return Ok(c);
     }
-    let pr_para_cierre = data.get("pr").and_then(Value::as_u64).filter(|n| *n > 0);
-    transicionar(root, id, "verified", cambios, Some(data))?;
     if let Some(dir) = extra.filter(|d| d.exists()) {
         git.correr(&project, &["worktree", "remove", &dir.to_string_lossy()])
             .map_err(|e| e.to_string())?;

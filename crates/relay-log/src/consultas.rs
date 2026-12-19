@@ -771,17 +771,18 @@ pub fn firmas(base: &Connection) -> Result<Vec<Value>, Error> {
 /// Session registry rows as legacy-shaped objects
 /// (`sesion`, `rol`, `hash`, `buzon`, `harness`).
 pub fn sesiones(base: &Connection) -> Result<Vec<Value>, Error> {
-    let mut consulta =
-        base.prepare("SELECT sesion, rol, hash, buzon, harness FROM sesiones ORDER BY rowid")?;
+    let mut consulta = base
+        .prepare("SELECT sesion, rol, hash, buzon, harness, token FROM sesiones ORDER BY rowid")?;
     let filas = consulta.query_map([], |fila| {
         let sesion: String = fila.get(0)?;
         let rol: String = fila.get(1)?;
         let hash: Option<String> = fila.get(2)?;
         let buzon: Option<String> = fila.get(3)?;
         let harness: Option<String> = fila.get(4)?;
+        let token: Option<String> = fila.get(5)?;
         Ok(json!({
             "sesion": sesion, "rol": rol, "hash": hash,
-            "buzon": buzon, "harness": harness,
+            "buzon": buzon, "harness": harness, "token": token,
         }))
     })?;
     filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)

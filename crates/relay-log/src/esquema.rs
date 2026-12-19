@@ -191,6 +191,10 @@ pub const ESQUEMA: &[Objeto] = &[
             Columna("buzon", "mailbox, NULL for dev launches"),
             Columna("harness", "launching harness"),
             Columna("ts", "launch time"),
+            Columna(
+                "token",
+                "agent token relay minted (survives /clear); NULL when unknown",
+            ),
         ],
     ),
     Objeto(
@@ -355,6 +359,7 @@ CREATE TABLE IF NOT EXISTS sesiones(
   buzon TEXT,
   harness TEXT,
   ts TEXT NOT NULL,
+  token TEXT,
   PRIMARY KEY(sesion, rol)
 );
 CREATE TABLE IF NOT EXISTS lineas(
@@ -551,6 +556,7 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
         base.execute_batch(&format!("PRAGMA user_version = {VERSION_ESQUEMA}"))?;
     }
     crate::compromiso::migrar(&base)?;
+    crate::sesiones::migrar(&base)?;
     if !existia || puede_migrar(ruta) {
         activar_vacio_incremental(&base);
     }

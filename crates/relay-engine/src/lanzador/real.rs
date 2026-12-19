@@ -205,6 +205,9 @@ impl<G: Git> Mundo for Real<'_, G> {
         }
         let adapter = self.adapter;
         let conocida = adapter.sesion_del_comando(&cmd);
+        // IDENTIDAD-AGENTE: el token viaja en el entorno del agente; el id
+        // del proveedor es un atributo que cambia con `/clear` o relanzamiento.
+        super::entorno_dev::con_agente(&mut entorno, entry.get("agente").and_then(Value::as_str));
         let titulo = format!("dev {} [{}]", texto(entry, "ticket"), texto(entry, "id"));
         match arrancar_en(
             self.superficie,
