@@ -50,6 +50,19 @@ pub fn es_entrada(entry: &Value) -> bool {
     entry.get("rol").and_then(Value::as_str) == Some(ROL)
 }
 
+/// Is this launch record or receipt a review round's, never the dev's own?
+/// The `rol` field when it survived, else the request-id prefix (a launch
+/// record keeps only the fields of `registrar::CAMPOS`): a reviewer's session
+/// is never the dev's life nor its death (DEV-VIDA-INTENTO, caso medido).
+#[must_use]
+pub fn es_revision(datos: &Value) -> bool {
+    es_entrada(datos)
+        || datos
+            .get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| id.starts_with(PREFIJO))
+}
+
 /// Request id of one lens over one head: unique per (pedido, head, lens).
 #[must_use]
 pub fn id(pedido: &str, head: &str, lente: &str) -> String {

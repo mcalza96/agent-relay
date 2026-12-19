@@ -39,18 +39,28 @@ enum Sabotaje {
 }
 
 /// Oraculo fase a fase: a donde lleva cada paso valido, `None` si es invalido.
-fn esperada(fase: Fase, paso: &Paso) -> Option<Fase> {
+/// `fallos` y `liquidado` acompañan a la fase: el intento vivo se liquida una
+/// sola vez y el tercer fallo corta el relanzamiento (DEV-VIDA-INTENTO
+/// puntos 3 y 5).
+fn esperada(
+    fase: Fase,
+    fallos: usize,
+    liquidado: bool,
+    paso: &Paso,
+) -> Option<(Fase, usize, bool)> {
     if matches!(paso, Paso::Basura(_)) {
         return None;
     }
-    let va = |hasta| Some(hasta);
+    let va = |hasta| Some((hasta, fallos, liquidado));
+    // El primer final del intento vivo manda; un reporte posterior no lo cambia.
+    let liquida = |hasta| Some((hasta, fallos, true));
     match (fase, paso) {
-        (Fase::Alta, Paso::Lanzar) => va(Fase::Encolado),
+        (Fase::Alta, Paso::Lanzar) => Some((Fase::Encolado, fallos, false)),
         (Fase::Encolado, Paso::Arrancar) => va(Fase::Trabajando),
         (Fase::Entregado, Paso::Arrancar) => va(Fase::Trabajando),
-        (Fase::Trabajando, Paso::Entregar) => va(Fase::Entregado),
-        (Fase::Entregado, Paso::Entregar) => va(Fase::Entregado),
-        (Fase::Caido, Paso::Entregar) => va(Fase::Entregado),
+        (Fase::Trabajando, Paso::Entregar) => liquida(Fase::Entregado),
+        (Fase::Entregado, Paso::Entregar) => liquida(Fase::Entregado),
+        (Fase::Caido, Paso::Entregar) => liquida(Fase::Entregado),
         (Fase::Entregado, Paso::Revisar) => va(Fase::EnRevision),
         (Fase::EnRevision, Paso::AbrirPr) => va(Fase::PrAbierta),
         (Fase::PrAbierta, Paso::AbrirPr) => va(Fase::PrAbierta),
@@ -86,9 +96,12 @@ fn esperada(fase: Fase, paso: &Paso) -> Option<Fase> {
         ) => va(Fase::Cerrado),
         (Fase::Cerrado, Paso::Cerrar) => va(Fase::Cerrado),
         (Fase::Encolado | Fase::Trabajando | Fase::Entregado | Fase::EnRevision, Paso::Detener) => {
-            va(Fase::Detenido)
+            liquida(Fase::Detenido)
         }
-        (Fase::Encolado | Fase::Trabajando | Fase::Entregado, Paso::Caer) => va(Fase::Caido),
+        (Fase::Encolado | Fase::Trabajando | Fase::Entregado, Paso::Caer) => {
+            let fallos = if liquidado { fallos } else { fallos + 1 };
+            Some((Fase::Caido, fallos, true))
+        }
         (
             Fase::Entregado
             | Fase::EnRevision
@@ -96,8 +109,16 @@ fn esperada(fase: Fase, paso: &Paso) -> Option<Fase> {
             | Fase::Firmada
             | Fase::EnColaMerge,
             Paso::Devolver,
-        ) => va(Fase::Devuelto),
-        (Fase::Detenido | Fase::Caido | Fase::Devuelto, Paso::Reintentar) => va(Fase::Encolado),
+        ) => {
+            // Un devuelto tambien liquida el intento vivo como fallo cuando
+            // aun estaba abierto.
+            let fallos = if liquidado { fallos } else { fallos + 1 };
+            Some((Fase::Devuelto, fallos, true))
+        }
+        (Fase::Detenido | Fase::Caido | Fase::Devuelto, Paso::Reintentar) if fallos >= 3 => None,
+        (Fase::Detenido | Fase::Caido | Fase::Devuelto, Paso::Reintentar) => {
+            Some((Fase::Encolado, fallos, false))
+        }
         (_, Paso::Descartar) => match fase {
             Fase::Cerrado | Fase::Descartado => None,
             _ => va(Fase::Descartado),
@@ -141,9 +162,12 @@ impl Fijos {
 
 /// Arma el evento con los datos del propio pedido (coherente).
 fn construir(sut: &Pedido, paso: &Paso, f: &Fijos) -> Evento {
-    let primero_o = |sut: &Pedido| {
+    // The latest attempt is the live one: a report of an older, already
+    // liquidated attempt is ignored by the machine (DEV-VIDA-INTENTO point 5),
+    // so the generator reports on the latest.
+    let ultimo_o = |sut: &Pedido| {
         sut.intentos()
-            .first()
+            .last()
             .map_or(f.intento(9), |i| i.id().clone())
     };
     let fresco = || f.intento(sut.intentos().len() + 1);
@@ -166,10 +190,10 @@ fn construir(sut: &Pedido, paso: &Paso, f: &Fijos) -> Evento {
         },
         Paso::Arrancar => Evento::Arrancado {
             pedido,
-            intento: primero_o(sut),
+            intento: ultimo_o(sut),
             sesion: sut
                 .intentos()
-                .first()
+                .last()
                 .and_then(|i| i.sesion())
                 .cloned()
                 .unwrap_or_else(|| f.ses.clone()),
@@ -178,7 +202,7 @@ fn construir(sut: &Pedido, paso: &Paso, f: &Fijos) -> Evento {
         },
         Paso::Entregar => Evento::Entregado {
             pedido,
-            intento: primero_o(sut),
+            intento: ultimo_o(sut),
             head: f.head.clone(),
             actor,
             en,
@@ -221,7 +245,7 @@ fn construir(sut: &Pedido, paso: &Paso, f: &Fijos) -> Evento {
         },
         Paso::Caer => Evento::Caido {
             pedido,
-            intento: primero_o(sut),
+            intento: ultimo_o(sut),
             motivo: "murio".to_string(),
             actor,
             en,
@@ -272,8 +296,9 @@ fn construir(sut: &Pedido, paso: &Paso, f: &Fijos) -> Evento {
     }
 }
 
-/// Pasos validos desde una fase, segun el oraculo.
-fn pasos_validos(fase: &Fase) -> Vec<Paso> {
+/// Pasos validos desde una fase con `fallos` y el intento vivo liquidado o
+/// no, segun el oraculo.
+fn pasos_validos(fase: Fase, fallos: usize, liquidado: bool) -> Vec<Paso> {
     let todos = [
         Paso::Lanzar,
         Paso::Arrancar,
@@ -292,7 +317,7 @@ fn pasos_validos(fase: &Fase) -> Vec<Paso> {
     ];
     todos
         .into_iter()
-        .filter(|p: &Paso| esperada(*fase, p).is_some())
+        .filter(|p: &Paso| esperada(fase, fallos, liquidado, p).is_some())
         .collect()
 }
 
@@ -319,19 +344,20 @@ fn any_paso() -> impl Strategy<Value = Paso> {
     ]
 }
 
-/// Modelo de referencia: solo la fase; el oraculo es la tabla §3.
+/// Modelo de referencia: la fase y los fallos acumulados (el cortacircuito
+/// del tercer fallo, DEV-VIDA-INTENTO punto 3); el oraculo es la tabla §3.
 struct Modelo;
 
 impl ReferenceStateMachine for Modelo {
-    type State = Fase;
+    type State = (Fase, usize, bool);
     type Transition = Paso;
 
     fn init_state() -> BoxedStrategy<Self::State> {
-        Just(Fase::Alta).boxed()
+        Just((Fase::Alta, 0, false)).boxed()
     }
 
-    fn transitions(fase: &Self::State) -> BoxedStrategy<Self::Transition> {
-        let validos = pasos_validos(fase);
+    fn transitions(estado: &Self::State) -> BoxedStrategy<Self::Transition> {
+        let validos = pasos_validos(estado.0, estado.1, estado.2);
         if validos.is_empty() {
             return any_paso().boxed(); // final: todo evento se rechaza
         }
@@ -342,8 +368,8 @@ impl ReferenceStateMachine for Modelo {
         .boxed()
     }
 
-    fn apply(fase: Self::State, paso: &Self::Transition) -> Self::State {
-        esperada(fase, paso).unwrap_or(fase)
+    fn apply(estado: Self::State, paso: &Self::Transition) -> Self::State {
+        esperada(estado.0, estado.1, estado.2, paso).unwrap_or(estado)
     }
 }
 
@@ -354,13 +380,13 @@ impl StateMachineTest for Tabla {
     type SystemUnderTest = Pedido;
     type Reference = Modelo;
 
-    fn init_test(_fase: &Fase) -> Pedido {
+    fn init_test(_estado: &(Fase, usize, bool)) -> Pedido {
         let id = PedidoId::nuevo("P-PROP").expect("fijo valido");
         let ticket = Ticket::nuevo("PROP").expect("fijo valido");
         Pedido::nuevo(id, ticket, "dev/prop".into())
     }
 
-    fn apply(sut: Pedido, esperado: &Fase, paso: Paso) -> Pedido {
+    fn apply(sut: Pedido, esperado: &(Fase, usize, bool), paso: Paso) -> Pedido {
         let fijos = Fijos::nuevos();
         let evento = construir(&sut, &paso, &fijos);
         let fase_antes = sut.estado().fase();
@@ -372,7 +398,7 @@ impl StateMachineTest for Tabla {
                 );
                 assert_eq!(
                     t.nuevo_pedido().estado().fase(),
-                    *esperado,
+                    esperado.0,
                     "aplicar discrepa del oraculo en {paso:?}"
                 );
                 let avisos: Vec<&Efecto> = t
@@ -380,11 +406,12 @@ impl StateMachineTest for Tabla {
                     .iter()
                     .filter(|e| matches!(e, Efecto::Avisar { .. }))
                     .collect();
-                let esperados = avisos_de(fase_antes, *esperado, sut.id().as_str());
+                let esperados = avisos_de(fase_antes, esperado.0, sut.id().as_str());
                 assert_eq!(
                     avisos.len(),
                     esperados.len(),
-                    "avisos de mas o de menos en {fase_antes:?}->{esperado:?}"
+                    "avisos de mas o de menos en {fase_antes:?}->{:?}",
+                    esperado.0
                 );
                 for (dado, pedido) in avisos.iter().zip(esperados.iter()) {
                     assert_eq!(*dado, pedido, "aviso distinto al de TABLA");
@@ -393,8 +420,9 @@ impl StateMachineTest for Tabla {
             }
             Err(rechazo) => {
                 let _ = rechazo;
+                let liquidado = sut.intentos().last().and_then(|i| i.fin()).is_some();
                 assert!(
-                    esperada(fase_antes, &paso).is_none(),
+                    esperada(fase_antes, sut.fallos(), liquidado, &paso).is_none(),
                     "rechazo inesperado en {paso:?} desde {fase_antes:?}"
                 );
                 sut
@@ -402,8 +430,8 @@ impl StateMachineTest for Tabla {
         }
     }
 
-    fn check_invariants(sut: &Pedido, esperado: &Fase) {
-        assert_eq!(sut.estado().fase(), *esperado, "fase a la deriva");
+    fn check_invariants(sut: &Pedido, esperado: &(Fase, usize, bool)) {
+        assert_eq!(sut.estado().fase(), esperado.0, "fase a la deriva");
     }
 }
 
