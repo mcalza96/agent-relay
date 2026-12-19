@@ -650,40 +650,6 @@ fn arbol_de(raiz: i32, tabla: &[(i32, i32, bool)]) -> Vec<i32> {
     arbol
 }
 
-/// Members of the tree (descendants plus the root) still running. A zombie
-/// is dead: it has exited and only waits for its parent to reap it. When
-/// the root is the caller's own unreaped child, `kill(pid, 0)` still
-/// succeeds on it, so [`viva`] alone kept the loop waiting the whole grace
-/// and then [`LIMITE_KILL`] on a tree that was already gone (SUITE-MITAD).
-/// `conocidos` keeps every pid ever seen in the tree: once the root exits,
-/// its orphans are reparented and the ppid walk no longer finds them.
-#[cfg(unix)]
-fn vivos_del_arbol(raiz: i32, conocidos: &mut Vec<i32>) -> Vec<i32> {
-    let tabla = tabla_unix();
-    for pid in arbol_de(raiz, &tabla) {
-        if !conocidos.contains(&pid) {
-            conocidos.push(pid);
-        }
-    }
-    let zombi: HashSet<i32> = tabla.iter().filter(|f| f.2).map(|f| f.0).collect();
-    conocidos
-        .iter()
-        .copied()
-        .filter(|pid| !zombi.contains(pid) && viva(*pid))
-        .collect()
-}
-
-/// Members of the tree still running, on Windows (no zombies there).
-#[cfg(windows)]
-fn vivos_del_arbol(raiz: i32, conocidos: &mut Vec<i32>) -> Vec<i32> {
-    for pid in descendientes(raiz) {
-        if !conocidos.contains(&pid) {
-            conocidos.push(pid);
-        }
-    }
-    conocidos.iter().copied().filter(|pid| viva(*pid)).collect()
-}
-
 /// Where the proof that a process tree is gone comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fuente {
@@ -872,11 +838,7 @@ fn misma_identidad(foto: &Fila, actual: &Fila) -> bool {
 fn vivos(conocidos: &[Fila], actual: &[Fila]) -> Vec<Fila> {
     conocidos
         .iter()
-        .filter(|foto| {
-            actual
-                .iter()
-                .any(|a| !a.zombi && misma_identidad(foto, a))
-        })
+        .filter(|foto| actual.iter().any(|a| !a.zombi && misma_identidad(foto, a)))
         .copied()
         .collect()
 }
@@ -890,19 +852,22 @@ fn vivos(conocidos: &[Fila], actual: &[Fila]) -> Vec<Fila> {
 ///
 /// Returns the proof: [`Detencion::Probada`] when the photographed identity
 /// is gone, [`Detencion::SinPrueba`] when the table cannot be read or an
-/// identity outlives [`LIMITE_KILL`].
+/// identity outlives the kill limit.
 ///
 /// Soft is SIGTERM / hard is SIGKILL on unix; soft is a console break /
 /// hard is `TerminateProcess` on Windows.
 pub fn terminar_arbol(raiz: i32) -> Detencion {
-    terminar_arbol_con(raiz, Limites::REALES, &foto_de_tabla, &|pid, clase| {
-        match clase {
+    terminar_arbol_con(
+        raiz,
+        Limites::REALES,
+        &foto_de_tabla,
+        &|pid, clase| match clase {
             Senal::Suave => suave(pid),
             Senal::Dura => {
                 fuerte(pid);
             }
-        }
-    })
+        },
+    )
 }
 
 /// [`terminar_arbol`] over an injected table and signal (tests drive a
@@ -955,9 +920,7 @@ fn terminar_arbol_con(
                 // Final re-read: the proof is the last table, never the
                 // intent of the kill.
                 let Some(final_tabla) = tabla() else {
-                    return Detencion::SinPrueba(
-                        "la tabla de procesos dejó de leerse".to_string(),
-                    );
+                    return Detencion::SinPrueba("la tabla de procesos dejó de leerse".to_string());
                 };
                 let quedan: Vec<i32> = vivos(&conocidos, &final_tabla)
                     .iter()
