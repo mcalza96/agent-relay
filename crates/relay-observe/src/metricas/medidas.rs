@@ -195,7 +195,12 @@ fn stage_stats(f: &Fuentes, v: &Ventana) -> (String, usize) {
 /// no reason at all): the only motives the list ever names.
 pub(crate) fn causa_devolucion(reason: Option<&str>) -> String {
     match reason {
-        Some(r) if relay_log::REVISION_CAUSES.contains(&r) => r.to_string(),
+        Some(r)
+            if relay_log::REVISION_CAUSES.contains(&r)
+                || relay_log::causa_derivada::es_derivada(r) =>
+        {
+            r.to_string()
+        }
         _ => "sin clasificar".to_string(),
     }
 }

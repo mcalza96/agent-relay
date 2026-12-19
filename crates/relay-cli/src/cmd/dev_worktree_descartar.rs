@@ -603,7 +603,7 @@ pub fn descartar_con(
         (Some(derivada), Some(pm)) => (derivada, Some(pm)),
         (Some(derivada), None) => (derivada, None),
         (None, Some(pm)) => (pm, None),
-        (None, None) => return Err(relay_log::discard_usage().into()),
+        (None, None) => return Err(relay_log::discard_usage()),
     };
     let cause = cause.as_str();
     let nota = nota.as_deref();
