@@ -77,6 +77,10 @@ pub fn exigir_idle(
             o.insert("dev".into(), dev.clone());
         }
     }
+    // An own PR's request: no dev ever ran, its session is synthetic.
+    if crate::pedido_propio::es_sesion_propia(sesion) {
+        return Ok(());
+    }
     let observa = PorViveza {
         viveza: crate::reacciones::viveza_de(
             &datos,
@@ -218,5 +222,17 @@ mod tests {
             exigir_terminada(&con(Viveza::Muerta), "s", false, false),
             Ok(())
         );
+    }
+    /// An own PR's request never had a dev: its session is the synthetic
+    /// `propio-<id>`, which no harness reads, so discarding or closing it
+    /// waits for nothing (PO-2136 could not be discarded after VIVEZA-RESTO).
+    #[test]
+    fn an_own_request_has_no_session_to_wait_for() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let propio = json!({
+            "directory": "/wt",
+            "session": crate::pedido_propio::sesion_propia("PO-2136"),
+        });
+        assert_eq!(exigir_idle(root.path(), &propio, None, "opencode"), Ok(()));
     }
 }
