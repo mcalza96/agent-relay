@@ -225,6 +225,7 @@ mod arbol_antes_de_cola {
 
     struct Arbol {
         _d: tempfile::TempDir,
+        _repo: Repo,
         gestion: PathBuf,
         root: PathBuf,
         project: PathBuf,
@@ -259,9 +260,10 @@ mod arbol_antes_de_cola {
     /// and the `[resources.cache]` and target markers.
     fn caso_arbol(tests_arbol: bool, rompe: bool) -> Arbol {
         let d = tempfile::tempdir().unwrap();
+        let repo = Repo::nuevo().unwrap();
         let gestion = d.path().join("gestion");
         let root = gestion.join("inbox");
-        let project = d.path().join("app");
+        let project = repo.app().to_path_buf();
         let cache = d.path().join("cache");
         let marca = d.path().join("cache-vista");
         let target = d.path().join("target-compartido");
@@ -346,6 +348,7 @@ mod arbol_antes_de_cola {
         .unwrap();
         Arbol {
             _d: d,
+            _repo: repo,
             gestion,
             root,
             project,
@@ -374,9 +377,10 @@ mod arbol_antes_de_cola {
     /// verification decides the request.
     fn caso_mecanico(verde: bool) -> Arbol {
         let d = tempfile::tempdir().unwrap();
+        let repo = Repo::nuevo().unwrap();
         let gestion = d.path().join("gestion");
         let root = gestion.join("inbox");
-        let project = d.path().join("app");
+        let project = repo.app().to_path_buf();
         let cache = d.path().join("cache");
         let marca = d.path().join("cache-vista");
         let target = d.path().join("target-compartido");
@@ -430,9 +434,6 @@ mod arbol_antes_de_cola {
         )
         .unwrap();
         std::fs::write(project.join("lib.rs"), "base\n").unwrap();
-        git(&project, &["init", "-q", "-b", "main"]);
-        git(&project, &["config", "user.email", "t@t"]);
-        git(&project, &["config", "user.name", "t"]);
         git(&project, &["add", "."]);
         git(&project, &["commit", "-qm", "base"]);
         let base = git(&project, &["rev-parse", "HEAD"]);
@@ -458,6 +459,7 @@ mod arbol_antes_de_cola {
         .unwrap();
         Arbol {
             _d: d,
+            _repo: repo,
             gestion,
             root,
             project,
