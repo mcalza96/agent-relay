@@ -216,3 +216,48 @@ fn refusals_are_errors_and_queue_nothing() {
     assert!(mergear(&sin_firma).is_err());
     assert!(relay_gate::cola_io::leer(&c.gestion).unwrap().is_empty());
 }
+
+fn aprobadas(c: &Caso) -> i64 {
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    base.query_row(
+        "SELECT COUNT(*) FROM eventos WHERE tipo IN ('Approved', 'Firmada')",
+        [],
+        |f| f.get(0),
+    )
+    .unwrap()
+}
+
+/// EVENTO-APROBADA (a): a PR whose review lives only on the receipt (no
+/// `Approved` event) is not queued; the queue never fabricates the
+/// approval. (e): queueing an approved head writes no approval either.
+#[test]
+fn the_queue_takes_only_a_recorded_approval_and_never_writes_one() {
+    let c = caso();
+    lanzar(&c, &["T-1"]);
+    let doc = json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": c.head,
+                     "project": c.project, "commit": "c1", "pm": "PM-x", "preview": "",
+                     "revision": {"veredicto": "ok", "commit": c.head, "por": "PM-x"}});
+    std::fs::write(c.root.join(".lanzar/T-1.delivery"), doc.to_string()).unwrap();
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    relay_log::importar_recibo(
+        &mut base,
+        &c.root,
+        &relay_core::ids::PedidoId::nuevo("T-1").unwrap(),
+        &doc,
+        "2026-12-19T00:00:00Z",
+        "test",
+        "test/sin-aprobar#1",
+    )
+    .unwrap();
+    drop(base);
+    let f = FalsoGitHub::default();
+    let error = mergear(&por_pr(&c, &f)).unwrap_err();
+    assert!(error.contains("sin aprobación registrada"), "{error}");
+    assert_eq!(aprobadas(&c), 0, "a refusal records no approval");
+    assert!(relay_gate::cola_io::leer(&c.gestion).unwrap().is_empty());
+
+    crate::recibo_tipado::aprobar_revision(&c.root, &doc);
+    assert_eq!(aprobadas(&c), 1);
+    gate(&mergear(&por_pr(&c, &f)).unwrap());
+    assert_eq!(aprobadas(&c), 1, "queueing records no approval");
+}

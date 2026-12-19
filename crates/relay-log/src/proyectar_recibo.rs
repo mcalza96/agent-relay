@@ -49,7 +49,7 @@ pub fn estado_legacy(estado: &Estado) -> &'static str {
         Estado::Entregado => "delivered",
         Estado::EnRevision => "verified",
         Estado::PrAbierta { .. } => "registrado",
-        Estado::Firmada { .. } => "firmado",
+        Estado::Approved { .. } => "firmado",
         Estado::EnColaMerge => "integrado",
         Estado::Mergeado => "mergeado",
         Estado::Cerrado => "closed",

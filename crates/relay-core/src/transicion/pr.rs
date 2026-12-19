@@ -1,4 +1,4 @@
-//! PR stage of the transition table: open, sign, queue, merge and the
+//! PR stage of the transition table: open, approve, queue, merge and the
 //! merge gate's verdict (MD-7). Split from `transicion.rs` by size.
 
 use super::{con_pr, mover, Rechazo, Transicion};
@@ -17,7 +17,7 @@ pub(super) fn abrir_pr(p: &Pedido, pr: NumeroPr, head: &Sha) -> Result<Transicio
     let mut base = p.clone();
     con_pr(&mut base, pr)?;
     let previo = match p.estado() {
-        Estado::PrAbierta { head, .. } | Estado::Firmada { head } => head.as_ref(),
+        Estado::PrAbierta { head, .. } | Estado::Approved { head } => head.as_ref(),
         _ => None,
     };
     let efectos = if previo == Some(head) {
@@ -25,36 +25,51 @@ pub(super) fn abrir_pr(p: &Pedido, pr: NumeroPr, head: &Sha) -> Result<Transicio
     } else {
         vec![Efecto::LaunchReviewers { head: head.clone() }]
     };
-    Ok(mover(
-        &base,
+    let aprobado = base.aprobado() == Some(head);
+    base.fijar_aprobado(None);
+    let hasta = if aprobado {
+        Estado::Approved {
+            head: Some(head.clone()),
+        }
+    } else {
         Estado::PrAbierta {
             pr: Some(pr),
             head: Some(head.clone()),
-        },
-        efectos,
-    ))
+        }
+    };
+    Ok(mover(&base, hasta, efectos))
 }
 
-pub(super) fn firmar(p: &Pedido, head: &Sha) -> Result<Transicion, Rechazo> {
+/// EVENTO-APROBADA: an approval of the delivered head before the PR is
+/// registered. The state does not move (the gate and the PR registration
+/// still follow); the order keeps the head, and `abrir_pr` on that same
+/// head lands in `Approved`. A later approval replaces an earlier one.
+pub(super) fn aprobar_antes_de_pr(p: &Pedido, head: &Sha) -> Result<Transicion, Rechazo> {
+    let mut nuevo = p.clone();
+    nuevo.fijar_aprobado(Some(head.clone()));
+    Ok(Transicion::nueva(nuevo, vec![]))
+}
+
+pub(super) fn aprobar(p: &Pedido, head: &Sha) -> Result<Transicion, Rechazo> {
     if p.pr().is_none() {
         return Err(Rechazo::PrSinRegistrar);
     }
     match p.estado() {
-        Estado::Firmada { head: Some(h) } if h == head => Ok(mover(
+        Estado::Approved { head: Some(h) } if h == head => Ok(mover(
             p,
-            Estado::Firmada {
+            Estado::Approved {
                 head: Some(head.clone()),
             },
             vec![],
         )),
-        Estado::PrAbierta { head: Some(h), .. } | Estado::Firmada { head: Some(h) }
+        Estado::PrAbierta { head: Some(h), .. } | Estado::Approved { head: Some(h) }
             if h != head =>
         {
             Err(Rechazo::HeadDistinto)
         }
-        Estado::PrAbierta { .. } | Estado::Firmada { .. } => Ok(mover(
+        Estado::PrAbierta { .. } | Estado::Approved { .. } => Ok(mover(
             p,
-            Estado::Firmada {
+            Estado::Approved {
                 head: Some(head.clone()),
             },
             vec![],

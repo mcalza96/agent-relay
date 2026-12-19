@@ -1,6 +1,6 @@
 //! Signing binds the exact registered head.
 //!
-//! Pure decision half of the approval check: a `Firmada{head}`
+//! Pure decision half of the approval check: an `Approved{head}`
 //! only exists when `head == pr.head`. The gatherer brings (receipts,
 //! signature rows, mailbox roles, `misma_fusion` over git) and the binary
 //! decides; every recipe keeps the exact Spanish wording, so the pinned

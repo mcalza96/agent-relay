@@ -358,7 +358,7 @@ pub fn lanzar_ronda(
         .map(|p| p.estado().clone());
     if !matches!(
         estado,
-        Some(Estado::PrAbierta { .. } | Estado::Firmada { .. } | Estado::EnColaMerge)
+        Some(Estado::PrAbierta { .. } | Estado::Approved { .. } | Estado::EnColaMerge)
     ) {
         return Ok(Vec::new());
     }

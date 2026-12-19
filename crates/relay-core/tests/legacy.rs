@@ -47,7 +47,7 @@ fn esperado(status: &str) -> Option<Estado> {
             pr: None,
             head: None,
         },
-        "firmado" => Estado::Firmada { head: None },
+        "firmado" => Estado::Approved { head: None },
         "integrado" | "mergeado" => Estado::Mergeado,
         "superseded" => Estado::Devuelto,
         "sin_entrega" | "excepcion" => Estado::Caido,

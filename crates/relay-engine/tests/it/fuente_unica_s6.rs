@@ -78,14 +78,21 @@ fn caso() -> Caso {
 /// session like every launched one (`registrar` stamps it): the launch
 /// record IS the receipt, so the replacement query covers it.
 fn stage_delivered_receipt(root: &Path, id: &str, pr: u64) {
+    stage_receipt_with(root, id, pr, json!({}));
+}
+
+fn stage_receipt_with(root: &Path, id: &str, pr: u64, extra: Value) {
     let pid = relay_core::ids::PedidoId::nuevo(id).unwrap();
     let ruta = root.join(".lanzar").join(format!("{id}.delivery"));
-    let datos = json!({
+    let mut datos = json!({
         "id": id, "status": "delivered", "ticket": "T-1",
         "pr": pr, "pr_head": SHA, "project": "/app",
         "session": "ses-T-1",
         "_sufijo": ".delivery", "_ruta": ruta.to_string_lossy(),
     });
+    for (k, v) in extra.as_object().unwrap() {
+        datos[k] = v.clone();
+    }
     let mut base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
     relay_log::importar_recibo(
         &mut base,
@@ -100,6 +107,10 @@ fn stage_delivered_receipt(root: &Path, id: &str, pr: u64) {
 }
 
 fn firmar(c: &Caso) -> Result<Value, String> {
+    firmar_con(c, "ok")
+}
+
+fn firmar_con(c: &Caso, nota: &str) -> Result<Value, String> {
     let s = Nadie;
     let f = Firmante {
         root: &c.root,
@@ -112,7 +123,7 @@ fn firmar(c: &Caso) -> Result<Value, String> {
         root: &c.root,
         pr: 7,
         sha: SHA,
-        nota: Some("ok"),
+        nota: Some(nota),
         candados_ok: None,
         sin_preview: false,
         buzon: "claude",
@@ -123,10 +134,10 @@ fn firmar(c: &Caso) -> Result<Value, String> {
     })
 }
 
-fn eventos_firmada(root: &Path) -> Vec<Value> {
+fn eventos_aprobada(root: &Path) -> Vec<Value> {
     let base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
     let mut q = base
-        .prepare("SELECT datos, actor FROM eventos WHERE tipo = 'Firmada'")
+        .prepare("SELECT datos, actor FROM eventos WHERE tipo = 'Approved'")
         .unwrap();
     q.query_map([], |fila| {
         let datos: String = fila.get(0)?;
@@ -149,13 +160,36 @@ fn signature_is_event_only_no_file_row() {
     // The native event carries the same signature. No adapter verifies a
     // session in this fixture, so the signer identity stays unrecorded
     // (`None` reads as unrecorded); the note is bound.
-    let eventos = eventos_firmada(&c.root);
+    // EVENTO-APROBADA (c): the signature is one `Approved{supervisor}`.
+    let eventos = eventos_aprobada(&c.root);
     assert_eq!(eventos.len(), 1);
     assert_eq!(eventos[0]["actor"], json!("po"));
-    assert_eq!(eventos[0]["datos"]["Firmada"]["head"], json!(SHA));
-    assert_eq!(eventos[0]["datos"]["Firmada"]["harness"], Value::Null);
-    assert_eq!(eventos[0]["datos"]["Firmada"]["sesion"], Value::Null);
-    assert_eq!(eventos[0]["datos"]["Firmada"]["nota"], json!("ok"));
+    assert_eq!(eventos[0]["datos"]["Approved"]["head"], json!(SHA));
+    assert_eq!(
+        eventos[0]["datos"]["Approved"]["source"],
+        json!("supervisor")
+    );
+    assert_eq!(eventos[0]["datos"]["Approved"]["harness"], Value::Null);
+    assert_eq!(eventos[0]["datos"]["Approved"]["sesion"], Value::Null);
+    assert_eq!(eventos[0]["datos"]["Approved"]["nota"], json!("ok"));
+}
+
+/// EVENTO-APROBADA: a signature that names the owner's `/merge` comment
+/// the motor read for this head is the owner's approval.
+#[test]
+fn a_signature_naming_the_owners_merge_is_the_owners_approval() {
+    let c = caso();
+    let url = "https://github.com/o/r/pull/7#issuecomment-1";
+    stage_receipt_with(
+        &c.root,
+        "T-1--x",
+        7,
+        json!({"merge_github_firma_pedida": {"pr": 7, "head": SHA, "nota": url}}),
+    );
+    firmar_con(&c, &format!("comentario /merge del dueño: {url}")).unwrap();
+    let eventos = eventos_aprobada(&c.root);
+    assert_eq!(eventos.len(), 1);
+    assert_eq!(eventos[0]["datos"]["Approved"]["source"], json!("owner"));
 }
 
 #[test]

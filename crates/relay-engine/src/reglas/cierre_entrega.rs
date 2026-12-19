@@ -35,7 +35,7 @@ impl CierreEntrega<'_> {
             Ok(Estado::Entregado
                 | Estado::EnRevision
                 | Estado::PrAbierta { .. }
-                | Estado::Firmada { .. }
+                | Estado::Approved { .. }
                 | Estado::Mergeado)
         )
     }

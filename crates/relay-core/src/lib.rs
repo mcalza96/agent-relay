@@ -42,7 +42,7 @@ pub use entorno::{
     Entorno, GitHub, Reloj, Sistema,
 };
 pub use estado::{Estado, Fase, Intento, Pedido};
-pub use evento::{Actor, Evento, Instante};
+pub use evento::{Actor, ApprovalSource, Evento, Instante};
 pub use ids::{
     ArbolId, Buzon, ErrorId, IntentoId, NumeroPr, PedidoId, RaizProyecto, SesionId, Sha, Ticket,
 };

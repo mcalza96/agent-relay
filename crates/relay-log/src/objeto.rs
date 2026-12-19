@@ -23,6 +23,7 @@ const TIPOS: &[&str] = &[
     "ARevision",
     "PrAbierta",
     "Firmada",
+    "Approved",
     "EncoladaMerge",
     "Mergeada",
     "Cerrado",
@@ -77,7 +78,7 @@ fn estado_de(tipo: &str, datos: &Value) -> Option<&'static str> {
         "Entregado" => Some("delivered"),
         "ARevision" => Some("verified"),
         "PrAbierta" => Some("registrado"),
-        "Firmada" => Some("firmado"),
+        "Firmada" | "Approved" => Some("firmado"),
         "EncoladaMerge" => Some("integrado"),
         "Mergeada" => Some("mergeado"),
         "Cerrado" => Some("closed"),
@@ -101,7 +102,7 @@ fn estado_de(tipo: &str, datos: &Value) -> Option<&'static str> {
 }
 
 /// `head` the event registers, from its own payload (`Entregado`,
-/// `PrAbierta`, `Firmada` and `GateTerminado` carry one; a launch base or a
+/// `PrAbierta`, `Approved` (and the legacy `Firmada`) and `GateTerminado` carry one; a launch base or a
 /// review tree is not a registered head).
 fn head_de(tipo: &str, datos: &Value) -> Option<String> {
     datos

@@ -263,6 +263,21 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
         .and_then(Value::as_str)
         .unwrap_or("po")
         .to_string();
+    // EVENTO-APROBADA: the signature is the supervisor's `Approved`, or the
+    // owner's when it names the `/merge` comment the motor read for this
+    // head (the same binding `firmar::exigir` demands).
+    let nota = a.nota.filter(|n| !n.is_empty());
+    let del_dueno = nota.is_some_and(|n| {
+        firma_nativa::revisiones_de_pr(a.root, a.pr)
+            .merge_dueno
+            .iter()
+            .any(|(h, url)| h == a.sha && n.contains(url.as_str()))
+    });
+    let source = if del_dueno {
+        relay_core::evento::ApprovalSource::Owner
+    } else {
+        relay_core::evento::ApprovalSource::Supervisor
+    };
     // The cohort gate (`cohorte_eventos::registrar`) no longer applies: its
     // "untouched legacy path" WAS the file. The signature records natively
     // for every projected order of the PR, fail-closed on machine rejection.
@@ -271,26 +286,21 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
         for id in recibos::pedidos_de_pr(a.root, a.pr) {
             let pid = relay_core::ids::PedidoId::nuevo(&id).map_err(|e| e.to_string())?;
             // Idempotent re-sign: an order already queued past the signature
-            // for this head keeps its coverage. Recording again would fail
-            // closed (`Firmada` only walks from `PrAbierta`/`Firmada`), while
-            // the requeue step below still reports the live row. Past the
-            // signature the policy is necessarily complete (the merge only
-            // queued on a satisfied policy), so skipping loses no signer.
-            let cubierta = relay_log::proyeccion::leer(&base, &pid)
-                .map_err(|e| e.to_string())?
-                .is_some_and(|p| *p.estado() == relay_core::estado::Estado::EnColaMerge)
-                && relay_log::firmada_cubre(&base, &id, a.sha).map_err(|e| e.to_string())?;
-            if cubierta {
+            // for this head keeps its coverage. Past the signature the policy
+            // is necessarily complete (the merge only queued on a satisfied
+            // policy), so skipping loses no signer.
+            if crate::cohorte_eventos::aprobada_en_cola(&base, &pid, a.sha)? {
                 continue;
             }
-            let evento = relay_core::evento::Evento::Firmada {
+            let evento = relay_core::evento::Evento::Approved {
                 pedido: pid,
                 head: head.clone(),
+                source,
                 actor: relay_core::evento::Actor::nuevo(&actor).map_err(|e| e.to_string())?,
                 en: relay_core::evento::Instante::nuevo(&fecha).map_err(|e| e.to_string())?,
                 harness: firma.as_ref().map(|(h, _)| h.clone()),
                 sesion: firma.as_ref().map(|(_, s)| s.clone()),
-                nota: a.nota.filter(|n| !n.is_empty()).map(str::to_string),
+                nota: nota.map(str::to_string),
             };
             let n = relay_log::next_event_id(&base).map_err(|e| e.to_string())?;
             relay_log::registrar(&mut base, &evento, &format!("aprobar:{id}#{n}"), None)

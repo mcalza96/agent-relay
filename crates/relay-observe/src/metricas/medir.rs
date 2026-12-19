@@ -613,7 +613,7 @@ fn verdad(v: Option<&Value>) -> bool {
 /// PRs firmados y gates con `rojo_heredado` posteriores, por día.
 pub fn medir_rojos(gestion: &Path, desde: &str, hasta: &str) -> Result<Rojos, Error> {
     validar_ventana(desde, hasta)?;
-    // FUENTE-UNICA-S6: the `Firmada` events plus the frozen file rows,
+    // FUENTE-UNICA-S6: the signature `Approved` events (and legacy `Firmada`) plus the frozen file rows,
     // deduped ([`relay_log::firmas_todas`]).
     let firmas: Vec<Value> = relay_log::firmas_todas(
         relay_log::connect_if_present(&relay_log::ruta_db(&gestion.join("inbox"))).as_ref(),

@@ -179,9 +179,9 @@ fn devuelve_con_data_mueve_a_devuelto() {
             "--id",
             ID,
             "--a",
-            "Firmada",
+            "Approved",
             "--data",
-            &format!(r#"{{"head":"{HEAD}"}}"#),
+            &format!(r#"{{"head":"{HEAD}","source":"supervisor"}}"#),
         ],
         &["--id", ID, "--a", "EncoladaMerge"],
     ];

@@ -424,11 +424,32 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
             }
         }
     }
-    // Queueing for merge stands on the signature at `head` (already
-    // verified above from the approvals): record it if the typed walk has
-    // not got it yet — idempotent when `aprobar` recorded it first, and
-    // FUENTE-UNICA-S6 (one signature, one event) inside the helper.
-    crate::cohorte_eventos::registrar_firmada_y_encolada(p.root, p.pr, head, quien, &ahora, None)?;
+    // EVENTO-APROBADA: queueing stands on the `Approved` already recorded at
+    // `head` (`revisar ok`, `aprobar`); it records no approval of its own, so
+    // the table refuses an order nobody approved on this head (an approval
+    // inherited from another head with the same merged tree included). The
+    // refusal queues nothing and names what is missing.
+    let sin_aprobar = crate::cohorte_eventos::rechazan_encolada(p.root, p.pr, quien, &ahora)?;
+    if !sin_aprobar.is_empty() {
+        let motivo = format!(
+            "PR #{} sin aprobación registrada sobre el head {} ({}): revisar ok, y aprobar \
+             en zona [firma], sobre este head",
+            p.pr,
+            relay_core::texto::corto(head),
+            sin_aprobar.join(", ")
+        );
+        let fila: Entrada = serde_json::from_value(json!({
+            "id": e.ticket.unwrap_or_default(), "pr": p.pr, "head": head,
+            "quien": e.pm, "merge_auto": p.merge_auto,
+        }))
+        .map_err(|x| x.to_string())?;
+        let mundo = MundoAlarma::nuevo(p.root, Some(e.relay.to_path_buf()), PathBuf::new());
+        alarmas::alarma_merge_rojo(p.root, &fila, "rechazado", &motivo, &mundo)?;
+        return Ok(Salida::Rechazado(motivo));
+    }
+    crate::cohorte_eventos::registrar(p.root, p.pr, quien, &ahora, |pedido, actor, en| {
+        relay_core::evento::Evento::EncoladaMerge { pedido, actor, en }
+    })?;
     let salida =
         relay_gate::cola_io::enqueue(p.gestion, nuevo, &ahora).map_err(|x| x.to_string())?;
     if let Some(pid) = salida.dueno_reemplazado.filter(|p| *p > 0) {

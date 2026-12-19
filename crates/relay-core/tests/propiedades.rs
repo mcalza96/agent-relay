@@ -54,15 +54,15 @@ fn esperada(fase: Fase, paso: &Paso) -> Option<Fase> {
         (Fase::Entregado, Paso::Revisar) => va(Fase::EnRevision),
         (Fase::EnRevision, Paso::AbrirPr) => va(Fase::PrAbierta),
         (Fase::PrAbierta, Paso::AbrirPr) => va(Fase::PrAbierta),
-        (Fase::Firmada, Paso::AbrirPr) => va(Fase::PrAbierta),
+        (Fase::Approved, Paso::AbrirPr) => va(Fase::PrAbierta),
         // COLA-HEAD-NUEVO: registrar la PR con un head nuevo es la
         // salida de la cola (MAQUINA.md §3: `EnColaMerge` + `PrAbierta`
         // es `x`); tambien cubre el primer registro desde la cola
         // (Devuelto --reencolar--> EnColaMerge, sin firma previa).
         (Fase::EnColaMerge, Paso::AbrirPr) => va(Fase::PrAbierta),
-        (Fase::PrAbierta, Paso::Firmar) => va(Fase::Firmada),
-        (Fase::Firmada, Paso::Firmar) => va(Fase::Firmada),
-        (Fase::Firmada, Paso::Encolar) => va(Fase::EnColaMerge),
+        (Fase::PrAbierta, Paso::Firmar) => va(Fase::Approved),
+        (Fase::Approved, Paso::Firmar) => va(Fase::Approved),
+        (Fase::Approved, Paso::Encolar) => va(Fase::EnColaMerge),
         (Fase::EnColaMerge, Paso::Encolar) => va(Fase::EnColaMerge),
         (Fase::EnColaMerge, Paso::Mergar) => va(Fase::Mergeado),
         (Fase::Mergeado, Paso::Mergar) => va(Fase::Mergeado),
@@ -79,7 +79,7 @@ fn esperada(fase: Fase, paso: &Paso) -> Option<Fase> {
             Fase::Entregado
             | Fase::EnRevision
             | Fase::PrAbierta
-            | Fase::Firmada
+            | Fase::Approved
             | Fase::EnColaMerge
             | Fase::Mergeado,
             Paso::Cerrar,
@@ -93,7 +93,7 @@ fn esperada(fase: Fase, paso: &Paso) -> Option<Fase> {
             Fase::Entregado
             | Fase::EnRevision
             | Fase::PrAbierta
-            | Fase::Firmada
+            | Fase::Approved
             | Fase::EnColaMerge,
             Paso::Devolver,
         ) => va(Fase::Devuelto),
@@ -149,7 +149,7 @@ fn construir(sut: &Pedido, paso: &Paso, f: &Fijos) -> Evento {
     let fresco = || f.intento(sut.intentos().len() + 1);
     let pr_actual = sut.pr().unwrap_or(NumeroPr::nuevo(7).expect("fijo"));
     let head_actual = match sut.estado() {
-        Estado::PrAbierta { head: Some(h), .. } | Estado::Firmada { head: Some(h) } => h.clone(),
+        Estado::PrAbierta { head: Some(h), .. } | Estado::Approved { head: Some(h) } => h.clone(),
         _ => f.head.clone(),
     };
     let pedido = f.pedido.clone();

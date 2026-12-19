@@ -201,8 +201,8 @@ pub struct Revisiones {
     pub merge_dueno: Vec<(String, String)>,
 }
 
-/// The review facts of PR `pr`, in one pass over its receipts: `RevisionPm`
-/// events still live, the legacy receipt `revision` an `ok` already stored
+/// The review facts of PR `pr`, in one pass over its receipts: PM approvals
+/// (`Approved { source: pm }`) still live, the legacy receipt `revision` an `ok` already stored
 /// (so the in-flight queue keeps moving), and the owner's `/merge` markers.
 pub fn revisiones_de_pr(root: &Path, pr: u64) -> Revisiones {
     // The single receipt reader (table plus gap files): a base created by a

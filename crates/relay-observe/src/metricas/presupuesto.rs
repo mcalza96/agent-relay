@@ -61,7 +61,7 @@ const ENTREGA: [&str; 7] = [
     "Entregado",
     "ARevision",
     "PrAbierta",
-    "Firmada",
+    "Approved",
     "EncoladaMerge",
     "GateTerminado",
     "Cerrado",

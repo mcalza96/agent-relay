@@ -36,11 +36,12 @@ const USO: &str = "uso: relay rendimiento <gestion> [--dias N] [--desde FECHA] [
      \x20 --json      el mismo informe como objeto, para la fila de seguimiento";
 
 /// Tipos de evento que marcan los pasos, en el orden del flujo.
-const TIPOS: [&str; 7] = [
+const TIPOS: [&str; 8] = [
     "Lanzado",
     "Arrancado",
     "Entregado",
     "PrAbierta",
+    "Approved",
     "Firmada",
     "EncoladaMerge",
     "Cerrado",
@@ -51,8 +52,8 @@ const PASOS: [(&str, &str, &str, &str); 6] = [
     ("P1", "Lanzar", "Lanzado", "Arrancado"),
     ("P2", "Implementar", "Arrancado", "Entregado"),
     ("P3", "Abrir PR", "Entregado", "PrAbierta"),
-    ("P4", "Firmar", "PrAbierta", "Firmada"),
-    ("P5", "Encolar", "Firmada", "EncoladaMerge"),
+    ("P4", "Firmar", "PrAbierta", "Approved"),
+    ("P5", "Encolar", "Approved", "EncoladaMerge"),
     ("P6", "Merge", "EncoladaMerge", "Cerrado"),
 ];
 
@@ -202,6 +203,8 @@ fn primeros_eventos(inbox: &Path) -> Option<BTreeMap<String, BTreeMap<String, i6
         let Some(t) = Ts::parse(&ts) else {
             continue;
         };
+        // A legacy `Firmada` is the same step as `Approved`.
+        let tipo = relay_core::evento::tipo_vigente(&tipo).to_string();
         let e = por_pedido
             .entry(pedido)
             .or_default()
@@ -291,10 +294,11 @@ const GATE_FIN: usize = 6;
 /// Tipos de evento del núcleo que marcan un punto del recorrido, con su índice
 /// en `PUNTOS`. `gate.finished` no está aquí porque aporta dos puntos (inicio y
 /// fin de la corrida) y se lee aparte.
-const EVENTOS: [(&str, usize); 6] = [
+const EVENTOS: [(&str, usize); 7] = [
     ("Entregado", 0),
     ("ARevision", 1),
     ("PrAbierta", 2),
+    ("Approved", 3),
     ("Firmada", 3),
     ("EncoladaMerge", ENCOLADO),
     ("Mergeada", PUNTOS.len() - 1),

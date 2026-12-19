@@ -205,9 +205,10 @@ fn en_cola_de_merge(c: &Caso) {
     let actor = Actor::nuevo("po").unwrap();
     let en = Instante::nuevo("2026-12-08T00:00:01Z").unwrap();
     for evento in [
-        Evento::Firmada {
+        Evento::Approved {
             pedido: pedido.clone(),
             head: Sha::nuevo(PR_HEAD).unwrap(),
+            source: relay_core::evento::ApprovalSource::Pm,
             actor: actor.clone(),
             en: en.clone(),
             harness: None,
@@ -280,7 +281,7 @@ fn devuelve_registra_el_evento_y_mueve_a_devuelto() {
             "Entregado",
             "ARevision",
             "PrAbierta",
-            "Firmada",
+            "Approved",
             "EncoladaMerge",
             "Devuelto"
         ]
@@ -403,6 +404,36 @@ fn ok_registra_su_evento_de_revision_y_un_devuelve_lo_supersede() {
         relay_log::consultas::revisiones_pm_de(&base, "T-1").is_empty(),
         "an ok a return superseded is not live"
     );
+}
+
+/// EVENTO-APROBADA (b): `revisar ok` is one `Approved{pm}` on the reviewed
+/// head and nothing else: no `RevisionPm`, no second event.
+#[test]
+fn ok_records_exactly_one_pm_approval() {
+    let c = caso(Some(
+        json!({"id": "T-1", "commit": COMMIT, "status": "delivered"}),
+    ));
+    como(&c, PM, "ok", "", "").unwrap();
+    let todos = tipos(&c);
+    assert_eq!(
+        todos.last().map(String::as_str),
+        Some("Approved"),
+        "{todos:?}"
+    );
+    assert_eq!(todos.iter().filter(|t| *t == "Approved").count(), 1);
+    assert!(!todos.iter().any(|t| t == "RevisionPm" || t == "Firmada"));
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let datos: String = base
+        .query_row(
+            "SELECT datos FROM eventos WHERE pedido = 'T-1' AND tipo = 'Approved'",
+            [],
+            |f| f.get(0),
+        )
+        .unwrap();
+    let datos: Value = serde_json::from_str(&datos).unwrap();
+    assert_eq!(datos["Approved"]["source"], "pm");
+    assert_eq!(datos["Approved"]["head"], COMMIT);
+    assert_eq!(datos["Approved"]["actor"], PM);
 }
 
 /// The dev and a foreign PM cannot judge; no receipt, no review.

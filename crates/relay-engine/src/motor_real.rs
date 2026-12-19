@@ -110,7 +110,7 @@ pub struct MundoReal<'a> {
     forja: RefCell<crate::forja_memo::ForjaMemo>,
     /// Gate event rows per project, read once per tick.
     gates: RefCell<BTreeMap<String, Option<Vec<Value>>>>,
-    /// Signature rows: the `Firmada` events first
+    /// Signature rows: the signature `Approved` events first
     /// (FUENTE-UNICA-S6; backfilled from the file on import), the legacy
     /// file rows as fallback. Read once per tick.
     firmas_cache: RefCell<Option<Vec<Value>>>,
@@ -649,7 +649,7 @@ impl Mundo for MundoReal<'_> {
         if let Some(filas) = self.firmas_cache.borrow().clone() {
             return filas;
         }
-        // FUENTE-UNICA-S6: the `Firmada` events plus the frozen file rows,
+        // FUENTE-UNICA-S6: the signature `Approved` events (and legacy `Firmada`) plus the frozen file rows,
         // deduped ([`relay_log::firmas_todas`]).
         let gestion = self.gestion();
         let filas = relay_log::firmas_todas(
