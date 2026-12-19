@@ -60,6 +60,21 @@ async function pushCommitments(api, sessionID, title) {
   return injectTurnEnd(api, sessionID, out);
 }
 
+// DESPERTAR-EN-BORDE: the idle edge hands back the mail a busy wake left
+// pending. The core decides and delivers (`relay borde`); the plugin only
+// reports that this session went inactive, before `compromiso mios`.
+// Fail-open: a failed call never blocks the turn.
+function borde(projectDir, relayPy, root, sessionID) {
+  try {
+    const [cmd, ...args] = relayCmdPara(
+      projectDir, relayPy, "borde", root, "--sesion", sessionID, "--estado", "idle",
+    );
+    return execFileSync(cmd, args, { encoding: "utf8", timeout: 15000 }).trim();
+  } catch {
+    return "";
+  }
+}
+
 // TURN-END-OPENCODE-VIVO (owner 2026-12-09): every idle outcome leaves one
 // line in `<inbox>/.turn-end.log` (date, session, push or idle-no-push,
 // injected yes/no, via synthetic/prompt), so a live `experimental.idle` is
@@ -234,6 +249,9 @@ return {
           measure(root(), sid, "idle-no-push", session?.parentID ? "dev" : "no-title");
           return; // devs are one-shot
         }
+        // The edge first: deliver what a busy wake left pending. Then the
+        // turn-end policy and the commitment push, as before.
+        borde(PROJECT, RELAY, root(), sid);
         const stopActive = turnEndPushed.has(sid);
         const lastText = await readLastAssistant(api, sid);
         if (!lastText) {

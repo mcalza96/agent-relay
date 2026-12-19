@@ -14,14 +14,14 @@ fn put(repo: &Path, file: &str, text: &str) {
     std::fs::write(p, text).unwrap();
 }
 
-/// `(tmp, base, head)`: head deletes Python test `test_b` and adds a Rust
+/// `(repo, base, head)`: head deletes Python test `test_b` and adds a Rust
 /// test `nueva` (with `rust_lines` filler lines) in `crates/relay-x/tests/d.rs`.
-fn caso(rust_lines: usize, rust_src: Option<&str>) -> (tempfile::TempDir, String, String) {
-    let d = tempfile::tempdir().unwrap();
-    let p = d.path();
-    git(p, &["init", "-q", "-b", "main"]);
-    git(p, &["config", "user.email", "t@t"]);
-    git(p, &["config", "user.name", "t"]);
+fn caso(
+    rust_lines: usize,
+    rust_src: Option<&str>,
+) -> (relay_core::testkit::repo::Repo, String, String) {
+    let d = relay_core::testkit::repo::Repo::nuevo().unwrap();
+    let p = d.app();
     let py: String = (0..10).map(|i| format!("    x{i} = 1\n")).collect();
     put(
         p,
@@ -45,8 +45,8 @@ fn caso(rust_lines: usize, rust_src: Option<&str>) -> (tempfile::TempDir, String
     (d, base, head)
 }
 
-fn run(c: &(tempfile::TempDir, String, String), body: &str) -> Result<(), String> {
-    exigir_reemplazos(&GitCli, c.0.path(), &c.1, &c.2, body)
+fn run(c: &(relay_core::testkit::repo::Repo, String, String), body: &str) -> Result<(), String> {
+    exigir_reemplazos(&GitCli, c.0.app(), &c.1, &c.2, body)
 }
 
 const OK: &str = "Replacement: crates/relay-x/tests/d.rs::nueva";
@@ -73,8 +73,8 @@ fn a_missing_test_in_an_existing_file_is_fatal_and_named() {
 }
 
 /// Adds `lines` production Python lines on top of the case head.
-fn crecer_python(c: &mut (tempfile::TempDir, String, String), lines: usize) {
-    let p = c.0.path();
+fn crecer_python(c: &mut (relay_core::testkit::repo::Repo, String, String), lines: usize) {
+    let p = c.0.app();
     put(p, "scripts/x.py", &"x = 1\n".repeat(lines));
     git(p, &["add", "."]);
     git(p, &["commit", "-qm", "grow"]);

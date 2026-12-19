@@ -43,6 +43,8 @@ pub const ARRANQUE_ESPERA_S: u64 = 60;
 pub const ARRANQUE_POLL_S: u64 = 2;
 /// Fact recorded per woken message.
 pub const TIPO_DESPERTADO: &str = "aviso.despertado";
+/// Fact recorded per message a wake left pending (busy or grouped).
+pub const TIPO_PENDIENTE: &str = "aviso.pendiente";
 
 /// Registry entry of `buzon`: `(harness, id, creating, line)`.
 fn entrada(inbox: &Path, buzon: &str) -> Option<(String, String, bool, Option<String>)> {
@@ -59,7 +61,7 @@ fn entrada(inbox: &Path, buzon: &str) -> Option<(String, String, bool, Option<St
 }
 
 /// `inbox/.pausa`: only its owner and the PO wake while it exists.
-fn pausa_niega(inbox: &Path, gestion: &Path, buzon: &str) -> bool {
+pub(crate) fn pausa_niega(inbox: &Path, gestion: &Path, buzon: &str) -> bool {
     let Ok(texto) = std::fs::read_to_string(inbox.join(".pausa")) else {
         return false;
     };
@@ -71,43 +73,16 @@ fn pausa_niega(inbox: &Path, gestion: &Path, buzon: &str) -> bool {
     buzon != dueno && buzon != po
 }
 
-/// Pending marks left by a busy wake: each mailbox not being woken right
-/// now gets its own `relay despertar` (event-driven).
-fn retomar_pendientes(inbox: &Path, propio: &str) {
-    let Ok(entradas) = std::fs::read_dir(dir_pendiente(inbox)) else {
-        return;
-    };
-    let Ok(binario) = std::env::current_exe() else {
-        return;
-    };
-    for e in entradas.flatten() {
-        let nombre = e.file_name().to_string_lossy().to_string();
-        if nombre == propio || nombre.ends_with(".en-curso") {
-            continue;
-        }
-        let Some(candado) = en_curso(inbox, &nombre) else {
-            continue;
-        };
-        drop(candado);
-        let _ = std::fs::remove_file(e.path());
-        let _ = std::process::Command::new(&binario)
-            .arg("despertar")
-            .arg(inbox)
-            .arg(&nombre)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-    }
-}
-
-fn dir_pendiente(inbox: &Path) -> PathBuf {
+/// Lock directory of the wakes. The name is historical (it held the retired
+/// pending marks): only the `.en-curso` locks live here now, and keeping the
+/// path lets a wake from an older binary exclude a newer one during upgrade.
+fn dir_candado(inbox: &Path) -> PathBuf {
     inbox.join(".consumidores").join("despertar-pendiente")
 }
 
 /// Non-blocking flock for the whole retry; `None` when another waker holds it.
-fn en_curso(inbox: &Path, buzon: &str) -> Option<File> {
-    let dir = dir_pendiente(inbox);
+pub(crate) fn en_curso(inbox: &Path, buzon: &str) -> Option<File> {
+    let dir = dir_candado(inbox);
     std::fs::create_dir_all(&dir).ok()?;
     relay_core::fs::try_lock_path(&dir.join(format!("{buzon}.en-curso"))).ok()
 }
@@ -179,6 +154,29 @@ fn anotar_despertados(inbox: &Path, buzon: &str, sid: &str, ids: &[&str], harnes
     }
 }
 
+/// Records one `aviso.pendiente` fact per id left pending (fail-open).
+///
+/// The pending is unread and unannounced mail, so no queue is written: the
+/// fact keeps the first moment it waited (its `ts`) and the reason, which is
+/// what the motor backstop ages and what the wake metric pairs.
+fn anotar_pendientes(inbox: &Path, buzon: &str, sid: &str, ids: &[String], motivo: &str) {
+    let Ok(base) = relay_log::conectar(&relay_log::ruta_db(inbox)) else {
+        return;
+    };
+    let cuando = crate::salida::ahora_sello();
+    for id in ids {
+        let _ = relay_log::aviso::registrar(
+            &base,
+            buzon,
+            id,
+            TIPO_PENDIENTE,
+            &json!({"sesion": sid, "motivo": motivo}),
+            &format!("{motivo}:{sid}"),
+            &cuando,
+        );
+    }
+}
+
 /// The model `proyecto.toml` declares for `buzon` when it runs on this
 /// harness: a role bound to that very mailbox (`buzon = "PM-x"`) first, so
 /// one PM can switch model alone; else `po` for the PO mailbox and `pm`
@@ -196,7 +194,7 @@ fn sin_sesion_msg(buzon: &str, harness: &str) -> String {
     format!("skipped: no hay sesion {harness} para {buzon} (hook+check)")
 }
 
-fn repo_principal_gestion(gestion: &Path) -> PathBuf {
+pub(crate) fn repo_principal_gestion(gestion: &Path) -> PathBuf {
     crate::despertar_tokens::repo_principal(gestion)
         .map(PathBuf::from)
         .unwrap_or_else(|| gestion.to_path_buf())
@@ -239,6 +237,30 @@ pub(crate) fn modelo_del_rol_en(
 
 /// One wake attempt; returns the decision line.
 pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
+    despertar_con_espera(
+        inbox,
+        buzon,
+        Some((
+            Duration::from_secs(ARRANQUE_ESPERA_S),
+            Duration::from_secs(ARRANQUE_POLL_S),
+        )),
+    )
+}
+
+/// One wake attempt without waiting for the session to start: the
+/// inactivity edge already knows the session is idle and a hook must never
+/// block its turn.
+pub(crate) fn despertar_sin_confirmar(inbox: &Path, buzon: &str) -> String {
+    despertar_con_espera(inbox, buzon, None)
+}
+
+/// [`despertar`] with the start confirmation optional: `Some((espera,
+/// poll))` wraps the driver in [`Confirmando`], `None` delivers once.
+fn despertar_con_espera(
+    inbox: &Path,
+    buzon: &str,
+    confirmar: Option<(Duration, Duration)>,
+) -> String {
     // Token sampling runs on every pass, before the wake.
     muestrear_tokens(inbox);
     let Some((harness_name, sid_reg, creando, linea)) = entrada(inbox, buzon) else {
@@ -416,33 +438,50 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
         }
     };
     let sin_sesion = || sin_sesion_msg(buzon, harness_fact);
+    let mut pendiente =
+        |ids: &[String], motivo: &str| anotar_pendientes(inbox, buzon, &sid_reg, ids, motivo);
     let mut puerta = Puerta {
         construir_aviso: &mut construir,
         registrar_decision: &mut decidir,
+        dejar_pendiente: Some(&mut pendiente),
         mensaje_sin_sesion: &sin_sesion,
         observar_ronda: None,
         avisar_sin_sesion: None,
         tras_entregar: None,
     };
-    let mut confirmando = Confirmando {
-        h: driver.as_mut(),
-        inbox,
-        buzon,
-        ids: &ids_vigentes,
-        espera: Duration::from_secs(ARRANQUE_ESPERA_S),
-        poll: Duration::from_secs(ARRANQUE_POLL_S),
-        fallo_etiqueta: "session.prompt refused",
-    };
-    bucle(
-        inbox,
-        buzon,
-        &mut confirmando,
-        &mut leer,
-        &anunciados,
-        &mut puerta,
-        topes.ventana_wake_s,
-        &relay_core::entorno::epoch_now,
-    )
+    match confirmar {
+        Some((espera, poll)) => {
+            let mut confirmando = Confirmando {
+                h: driver.as_mut(),
+                inbox,
+                buzon,
+                ids: &ids_vigentes,
+                espera,
+                poll,
+                fallo_etiqueta: "session.prompt refused",
+            };
+            bucle(
+                inbox,
+                buzon,
+                &mut confirmando,
+                &mut leer,
+                &anunciados,
+                &mut puerta,
+                topes.ventana_wake_s,
+                &relay_core::entorno::epoch_now,
+            )
+        }
+        None => bucle(
+            inbox,
+            buzon,
+            driver.as_mut(),
+            &mut leer,
+            &anunciados,
+            &mut puerta,
+            topes.ventana_wake_s,
+            &relay_core::entorno::epoch_now,
+        ),
+    }
 }
 
 fn uso() -> i32 {
@@ -451,7 +490,7 @@ fn uso() -> i32 {
 }
 
 /// Runs the wake; retries while busy up to `dp_turno_sin_tokens_s`, then
-/// leaves the pending mark the next event resumes.
+/// leaves the pending fact the idle edge (or the motor backstop) resumes.
 pub fn run(args: &[String]) -> i32 {
     let [root, buzon] = args else {
         return uso();
@@ -498,14 +537,7 @@ pub fn run(args: &[String]) -> i32 {
         }
         std::thread::sleep(Duration::from_secs(POLL_S));
     };
-    let marca = dir_pendiente(&inbox).join(buzon);
-    if linea.starts_with("busy:") {
-        let _ = File::create(&marca);
-    } else {
-        let _ = std::fs::remove_file(&marca);
-    }
     drop(candado);
-    retomar_pendientes(&inbox, buzon);
     println!("{linea}");
     0
 }

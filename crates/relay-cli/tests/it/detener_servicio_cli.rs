@@ -90,7 +90,7 @@ exit 0
 }
 
 struct Mundo {
-    _tmp: tempfile::TempDir,
+    _repo: relay_core::testkit::repo::Repo,
     app: PathBuf,
     root: PathBuf,
     dir: PathBuf,
@@ -106,27 +106,12 @@ impl Mundo {
     /// one commit, launch record and marker (no receipt), plus a service
     /// store with the dev, a child and a grandchild, all busy.
     fn nuevo(id: &str) -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let base = relay_core::fs::canonical(tmp.path()).unwrap();
-        let app = base.join("app");
+        let repo = relay_core::testkit::repo::Repo::nuevo().unwrap();
+        let base = repo.base().to_path_buf();
+        let app = repo.app().to_path_buf();
         let root = base.join("gestion").join("inbox");
         std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-        std::fs::create_dir_all(&app).unwrap();
-        correr(&base, "git", &["init", "-q", "--bare", "origin.git"]);
-        let remoto = relay_core::fs::url_git_local(&base.join("origin.git"));
-        for args in [
-            &["init", "-q", "-b", "main"][..],
-            &["config", "user.email", "t@example.test"],
-            &["config", "user.name", "T"],
-            &["config", "core.hooksPath", "/dev/null"],
-            &["remote", "add", "origin", &remoto],
-            &["commit", "-q", "--allow-empty", "-m", "base"],
-            &["push", "-q", "origin", "main"],
-            &["fetch", "-q", "origin"],
-        ] {
-            correr(&app, "git", args);
-        }
-        let base_sha = correr(&app, "git", &["rev-parse", "HEAD"]);
+        let base_sha = repo.head().to_string();
         let dir = base.join(".scrum-worktrees").join("app").join(id);
         let rama = format!("dev/{id}");
         let dir_s = dir.to_string_lossy().to_string();
@@ -177,7 +162,7 @@ impl Mundo {
         std::fs::create_dir_all(&bin).unwrap();
         doble_servicio(&bin, &log);
         Mundo {
-            _tmp: tmp,
+            _repo: repo,
             app,
             root,
             dir,

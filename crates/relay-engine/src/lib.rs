@@ -6,7 +6,6 @@
 //! owner from here on: this crate decides, the Python modules bridge.
 #![forbid(unsafe_code)]
 
-pub mod alarma_harness;
 pub mod alarma_merge;
 pub mod aprobar;
 pub mod autoexec;
@@ -39,6 +38,7 @@ pub mod despertar_cuota;
 pub use despertar as despertar_log;
 pub mod destinatario;
 pub mod destinatario_envio;
+pub mod detencion;
 pub mod efectos_motor;
 pub mod empujon;
 pub mod firma_nativa;
@@ -90,6 +90,7 @@ pub mod resuelto_io;
 pub mod retoque;
 pub mod revisar;
 pub mod revisar_aplicar;
+pub mod revisores;
 pub mod seed;
 pub mod sesion_dev;
 pub mod sondeo;

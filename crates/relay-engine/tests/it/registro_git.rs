@@ -17,18 +17,14 @@ fn commit(repo: &Path, archivo: &str, texto: &str) -> String {
     git(repo, &["rev-parse", "HEAD"])
 }
 
-fn repo() -> tempfile::TempDir {
-    let d = tempfile::tempdir().unwrap();
-    git(d.path(), &["init", "-q", "-b", "main"]);
-    git(d.path(), &["config", "user.email", "t@t"]);
-    git(d.path(), &["config", "user.name", "t"]);
-    d
+fn repo() -> relay_core::testkit::repo::Repo {
+    relay_core::testkit::repo::Repo::nuevo().unwrap()
 }
 
 #[test]
 fn ancestry_and_the_merge_precheck_name_the_conflict() {
     let d = repo();
-    let p = d.path();
+    let p = d.app();
     let base = commit(p, "a.txt", "uno\n");
     git(p, &["checkout", "-qb", "pr"]);
     let head = commit(p, "a.txt", "pr\n");
@@ -65,7 +61,7 @@ fn the_d41_gate_reads_port_and_adapters_from_git() {
         assert!(!es_de_adapter(r) && !es_de_adapter(&format!("o{r}")), "{r}");
     }
     let d = repo();
-    let p = d.path();
+    let p = d.app();
     let puerto = "def exigir_capacidades_nuevas(): pass\nBASICA = \"basica\"\nCONOCIDAS = frozenset({BASICA})\n";
     commit(p, "scripts/harness.py", puerto);
     let marca = "[matriz]\n\"basica\" = { estado = \"verificado\", fecha = \"2026-11-22\", evidencia = \"ok\" }\n";

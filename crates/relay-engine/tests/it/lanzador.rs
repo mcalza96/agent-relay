@@ -269,6 +269,30 @@ fn a_dev_that_died_without_reporting_is_reaped_once() {
 }
 
 #[test]
+fn a_delivered_discarded_or_reviewer_receipt_is_not_reaped() {
+    use relay_engine::lanzador::reap::muertos;
+    let d = tempfile::tempdir().unwrap();
+    let q = d.path().join(".lanzar");
+    std::fs::create_dir_all(&q).unwrap();
+    let lineas = [
+        // Delivered: its session ended interrupted after the delivery.
+        json!({"id": "P1", "ticket": "T1", "pm": "PM-a", "session": "s1", "status": "delivered"}),
+        // Discarded by `descartar --detener`: the discard already reported it.
+        json!({"id": "P2", "ticket": "T2", "pm": "PM-a", "session": "s2", "status": "discarded"}),
+        // A review round's receipt: a reviewer death is not a dev notice.
+        json!({"id": "P3", "ticket": "T3", "pm": "PM-a", "session": "s3", "rol": "revisor", "status": "lanzado"}),
+        // Still working: the real death is still reported.
+        json!({"id": "P4", "ticket": "T4", "pm": "PM-b", "session": "s4", "status": "lanzado"}),
+    ];
+    let log: String = lineas.iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(q.join("log"), log).unwrap();
+    let m = muertos(d.path(), &|_: &str| Some("boom".to_string()));
+    assert_eq!(m.len(), 1);
+    assert_eq!(m[0].sesion, "s4");
+    assert_eq!(m[0].ticket, "T4");
+}
+
+#[test]
 fn a_claimed_request_moves_to_claim_and_a_repeated_block_writes_nothing() {
     use relay_engine::lanzador::reserva::{bloquear, reclamar};
     let d = tempfile::tempdir().unwrap();

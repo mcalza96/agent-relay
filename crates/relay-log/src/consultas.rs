@@ -939,9 +939,125 @@ pub fn sesiones_todas(base: Option<&Connection>, gestion: &Path) -> Vec<Value> {
     out
 }
 
+/// One reviewer fact of the log (REVISORES-AL-REGISTRAR): a lens either
+/// produced a verdict (`veredicto`) or failed (`motivo`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Revision {
+    pub pedido: String,
+    pub head: String,
+    pub lente: String,
+    pub veredicto: Option<String>,
+    pub n_hallazgos: u32,
+    pub motivo: Option<String>,
+    /// The lens's confidence; a legacy or failed review reads as `Low`.
+    pub confidence: relay_core::evento::Confidence,
+    /// Findings of severity `blocking`.
+    pub n_blocking: u32,
+}
+
+impl Revision {
+    fn de(pedido: &str, datos: &Value) -> Option<Self> {
+        let (tipo, cuerpo) = if let Some(c) = datos.get("Revisado") {
+            ("Revisado", c)
+        } else {
+            ("RevisionCaida", datos.get("RevisionCaida")?)
+        };
+        let campo = |k: &str| cuerpo.get(k).and_then(Value::as_str).map(str::to_string);
+        let cuenta = |k: &str| {
+            u32::try_from(cuerpo.get(k).and_then(Value::as_u64).unwrap_or(0)).unwrap_or(u32::MAX)
+        };
+        let confidence = relay_core::evento::Confidence::or_low(
+            campo("confidence").and_then(|c| relay_core::evento::Confidence::parse(&c)),
+        );
+        Some(Self {
+            pedido: pedido.to_string(),
+            head: campo("head")?,
+            lente: campo("lente")?,
+            veredicto: (tipo == "Revisado").then(|| campo("veredicto")).flatten(),
+            n_hallazgos: cuenta("n_hallazgos"),
+            motivo: (tipo == "RevisionCaida").then(|| campo("motivo")).flatten(),
+            confidence,
+            n_blocking: cuenta("n_blocking"),
+        })
+    }
+}
+
+fn revisiones_where(
+    base: &Connection,
+    sql: &str,
+    filtro: &[&dyn rusqlite::ToSql],
+) -> Vec<Revision> {
+    let Ok(mut consulta) = base.prepare(sql) else {
+        return Vec::new();
+    };
+    let Ok(filas) = consulta.query_map(filtro, |fila| {
+        let pedido: String = fila.get(0)?;
+        let datos: String = fila.get(1)?;
+        Ok((pedido, datos))
+    }) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for fila in filas.flatten() {
+        if let Ok(datos) = serde_json::from_str::<Value>(&fila.1) {
+            if let Some(r) = Revision::de(&fila.0, &datos) {
+                out.push(r);
+            }
+        }
+    }
+    out
+}
+
+/// Reviewer facts of one order, oldest first.
+pub fn revisiones_de(base: &Connection, pedido: &str) -> Vec<Revision> {
+    revisiones_where(
+        base,
+        "SELECT pedido, datos FROM eventos \
+         WHERE tipo IN ('Revisado','RevisionCaida') AND pedido = ?1 ORDER BY id",
+        &[&pedido],
+    )
+}
+
+/// Every reviewer fact of the store, oldest first (the metrics input).
+pub fn revisiones_todas(base: &Connection) -> Vec<Revision> {
+    revisiones_where(
+        base,
+        "SELECT pedido, datos FROM eventos \
+         WHERE tipo IN ('Revisado','RevisionCaida') ORDER BY id",
+        &[],
+    )
+}
+
 #[cfg(test)]
 mod finales_tests {
     use super::*;
+
+    // REVISOR-CONFIANZA (c): a `Revisado` recorded before the confidence
+    // field existed reads as `low`, with no blocking findings.
+    #[test]
+    fn an_old_revisado_without_confidence_reads_as_low() {
+        use relay_core::evento::{Confidence, Evento};
+        let viejo = serde_json::json!({"Revisado": {
+            "pedido": "P-1", "head": "abc1234", "lente": "inverso",
+            "veredicto": "ok", "n_hallazgos": 0,
+            "actor": "revisor", "en": "2026-12-19T00:00:00Z",
+        }});
+        let Some(r) = Revision::de("P-1", &viejo) else {
+            panic!("the old fact still reads");
+        };
+        assert_eq!(r.confidence, Confidence::Low);
+        assert_eq!(r.n_blocking, 0);
+        let Ok(Evento::Revisado {
+            confidence,
+            n_blocking,
+            ..
+        }) = serde_json::from_value::<Evento>(viejo)
+        else {
+            panic!("the old event still parses");
+        };
+        assert_eq!(Confidence::or_low(confidence), Confidence::Low);
+        assert_eq!(n_blocking, 0);
+    }
 
     #[test]
     fn finales_sql_names_every_spelling_es_final_accepts() {

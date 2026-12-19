@@ -682,6 +682,17 @@
           ],
           "description": "`[retoque]`: mechanical fix-up of the PM; absent changes nothing\n(`retocar` refuses naming the section)."
         },
+        "revisores": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RevisoresCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[revisores]`: consultive reviewer sessions at registration."
+        },
         "rojo": {
           "type": [
             "string",
@@ -903,6 +914,28 @@
       },
       "type": "object"
     },
+    "RevisoresCfg": {
+      "additionalProperties": false,
+      "description": "`[revisores]`: consultive reviewer sessions the motor launches when\n`registrar-pr` accepts a head (REVISORES-AL-REGISTRAR).\n\nAbsent section: nothing runs. `n` caps how many lenses run per head and\n`lentes` names them in order (one session per lens, the executor comes\nfrom `[roles.revisor]`). The verdict is consultive: it reaches the PM\nbefore its own `revisar` and never blocks a merge.",
+      "properties": {
+        "lentes": {
+          "default": [],
+          "description": "Lenses to run, in order; `n` trims the list.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "n": {
+          "default": 0,
+          "description": "How many lenses run per registered head (0: none).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "RolEntrada": {
       "additionalProperties": false,
       "description": "Una entrada de `[roles.<rol>]`: todo opcional, como en Python.",
@@ -926,6 +959,13 @@
           ]
         },
         "modelo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "superficie": {
+          "description": "Where the role's processes run visibly (a surface adapter name under\n`adapters/`); absent means launched directly, as always.",
           "type": [
             "string",
             "null"

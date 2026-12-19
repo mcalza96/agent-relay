@@ -96,10 +96,24 @@ impl Ejecutor for EfectosMotor<'_> {
 
     fn detener_sesion(&self, pedido: &str, sesion: &str) -> Result<(), String> {
         // The harness is the receipt's own; the factory resolves it by name.
-        let harness = crate::receipt_base::show(self.raiz, pedido)
-            .and_then(|d| d.get("harness").and_then(Value::as_str).map(str::to_string))
-            .unwrap_or_default();
-        relay_harness::fabrica::detener_de_recibo(&harness, sesion, pedido)
+        let datos = crate::receipt_base::show(self.raiz, pedido).unwrap_or(Value::Null);
+        let harness = datos
+            .get("harness")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        crate::sesion_dev::cerrar_superficie(self.raiz, pedido);
+        let proceso = crate::reacciones::proceso_dev(&datos);
+        let _ = crate::detencion::marcar(self.raiz, pedido, crate::detencion::DETENIENDO, None);
+        let resultado =
+            relay_harness::fabrica::detener_de_recibo(&harness, sesion, pedido, proceso);
+        // Same durable state and PM notice as the CLI, one helper
+        // (DETENER-CON-PRUEBA): the outbox keeps the row on `SinPrueba`.
+        crate::detencion::anotar(self.raiz, pedido, &datos, &resultado);
+        match resultado {
+            relay_core::proceso::Detencion::Probada(_) => Ok(()),
+            relay_core::proceso::Detencion::SinPrueba(razon) => Err(razon),
+        }
     }
 
     fn retirar_worktree(&self, pedido: &str) -> Result<Option<String>, String> {
@@ -546,7 +560,7 @@ mod tests {
     /// SESION-DETENER-AL-CERRAR: the receipt's harness, not a literal in the
     /// engine, picks how the session stops. A claude receipt runs
     /// `claude stop <short id>` (a PATH double records it); a codex receipt
-    /// stops nothing and says why.
+    /// with no recorded pid says the real exit.
     // The double is a `#!/bin/sh` script (WIN-CI-BLOQUEANTE); Windows has no
     // `sh`. The engine's stop path is covered on Windows by relay-core.
     #[cfg(unix)]
@@ -562,7 +576,12 @@ mod tests {
         let claude = bin.join("claude");
         std::fs::write(
             &claude,
-            format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()),
+            format!(
+                "#!/bin/sh\n\
+                 if [ \"$1\" = \"stop\" ]; then echo \"$@\" >> '{}'; fi\n\
+                 if [ \"$1\" = \"agents\" ]; then printf '[]'; fi\n",
+                log.display()
+            ),
         )
         .unwrap();
         relay_core::fs::make_executable(&claude).unwrap();
@@ -584,7 +603,7 @@ mod tests {
             std::fs::read_to_string(&log).unwrap().trim(),
             "stop c8563b52"
         );
-        assert!(codex_res.unwrap_err().contains("no soporta interrumpir"));
+        assert!(codex_res.unwrap_err().contains("a mano"));
         assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
     }
 }

@@ -332,7 +332,12 @@ pub(crate) fn verificar_mapas(
 /// Interrupts the superseded dev's turn: the single `--detener` primitive
 /// (`dev_worktree_descartar::detener`), shared, not duplicated.
 pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String> {
-    crate::dev_worktree_descartar::detener(root, id, git)
+    match crate::dev_worktree_descartar::detener(root, id, git) {
+        relay_core::proceso::Detencion::Probada(_) => Ok(()),
+        relay_core::proceso::Detencion::SinPrueba(razon) => {
+            Err(format!("no se pudo detener el pedido {id}: {razon}"))
+        }
+    }
 }
 
 /// The base the red attributes to: what main had, not the previous attempt.
@@ -947,7 +952,9 @@ pub(crate) fn tras_entregado(root: &Path, id: &str, entry: &Value) {
             .and_then(|r| r.get("status").and_then(Value::as_str).map(str::to_string))
             .is_some_and(|s| VIVOS.contains(&s.as_str()));
         if viva {
-            let _ = detener(root, &pid, &git);
+            if let Err(e) = detener(root, &pid, &git) {
+                eprintln!("entregar: el intento previo {pid} no quedó detenido ({e})");
+            }
         }
         if let Err(e) = marcar_superado_previo(root, &pid, id, &git) {
             eprintln!("entregar: el intento previo {pid} no queda superseded ({e})");

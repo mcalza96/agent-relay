@@ -220,6 +220,47 @@ fn only_a_failed_or_interrupted_last_idle_turn_reports_its_error() {
 }
 
 #[test]
+fn a_resumed_session_with_a_turn_in_flight_is_not_dead() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opencode.db");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "create table session_v2 (id text primary key, parent_id text, title text, \
+         directory text, time_archived integer, time_busy integer, time_idle integer);
+         create table session_message (session_id text, type text, data text, time_created integer);",
+    )
+    .unwrap();
+    let row = |sid: &str, busy: i64, idle: i64, data: &str| {
+        db.execute(
+            "insert into session_v2 (id, time_busy, time_idle) values (?1, ?2, ?3)",
+            rusqlite::params![sid, busy, idle],
+        )
+        .unwrap();
+        db.execute(
+            "insert into session_message values (?1, 'idle', ?2, ?3)",
+            rusqlite::params![sid, data, idle],
+        )
+        .unwrap();
+    };
+    // Interrupted at 20 and resumed: the new turn started at 30.
+    row(
+        "reanudada",
+        30,
+        20,
+        r#"{"outcome":"interrupted","error":{"message":"Session interrupted: user"}}"#,
+    );
+    // Interrupted and nothing after it: the death still reports.
+    row("parada", 20, 20, r#"{"outcome":"interrupted"}"#);
+    let o = Opencode::en(&path);
+    assert_eq!(
+        o.ultimo_fallo("reanudada"),
+        None,
+        "a later turn is in flight"
+    );
+    assert_eq!(o.ultimo_fallo("parada"), Some("session interrupted".into()));
+}
+
+#[test]
 fn a_session_that_never_worked_reports_its_last_activity() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("opencode.db");

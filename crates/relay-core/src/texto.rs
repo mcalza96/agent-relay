@@ -2,6 +2,21 @@
 //! family every crate used to copy, in its three semantic variants, and
 //! the one-line motive `primera_linea` and the 12-char sha `corto`.
 
+/// `shlex.quote`: quotes only when the text needs it (POSIX single quotes,
+/// so nothing inside is expanded).
+#[must_use]
+pub fn citar(texto: &str) -> String {
+    let seguro = !texto.is_empty()
+        && texto
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"@%+=:,./-_".contains(&b));
+    if seguro {
+        texto.to_string()
+    } else {
+        format!("'{}'", texto.replace('\'', "'\\''"))
+    }
+}
+
 /// Word char for token-boundary scans: alphanumeric (Unicode) or `_`.
 #[must_use]
 pub fn es_palabra(c: char) -> bool {

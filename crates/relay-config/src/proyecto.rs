@@ -116,6 +116,44 @@ pub struct FirmaCfg {
     pub zonas: Vec<String>,
 }
 
+/// `[revisores]`: consultive reviewer sessions the motor launches when
+/// `registrar-pr` accepts a head (REVISORES-AL-REGISTRAR).
+///
+/// Absent section: nothing runs. `n` caps how many lenses run per head and
+/// `lentes` names them in order (one session per lens, the executor comes
+/// from `[roles.revisor]`). The verdict is consultive: it reaches the PM
+/// before its own `revisar` and never blocks a merge.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevisoresCfg {
+    /// How many lenses run per registered head (0: none).
+    #[serde(default)]
+    pub n: usize,
+    /// Lenses to run, in order; `n` trims the list.
+    #[serde(default)]
+    pub lentes: Vec<String>,
+}
+
+impl RevisoresCfg {
+    /// The lenses that actually run: the first `n` declared, without
+    /// duplicates or blanks.
+    #[must_use]
+    pub fn vigentes(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for lente in &self.lentes {
+            let lente = lente.trim();
+            if lente.is_empty() || out.iter().any(|l| l == lente) {
+                continue;
+            }
+            out.push(lente.to_string());
+            if out.len() >= self.n {
+                break;
+            }
+        }
+        out
+    }
+}
+
 /// `[seleccion]`: which units of the tree a delivery gate tests.
 ///
 /// The core expands `{seleccion}` in a `gate_entrega` phase into the
@@ -593,6 +631,9 @@ pub struct ProyectoConfig {
     /// technical signature, only the PM's `revisar ok` plus a green gate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub firma: Option<FirmaCfg>,
+    /// `[revisores]`: consultive reviewer sessions at registration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revisores: Option<RevisoresCfg>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motor: Option<bool>,
     /// MAQUINA-CONTRATO-C: the project opts in to `registrar-pr` and the
@@ -711,6 +752,7 @@ impl Default for ProyectoConfig {
             skill_min: None,
             merge_autoriza: Vec::new(),
             firma: None,
+            revisores: None,
             motor: None,
             maquina_transiciones: false,
             ui: None,
@@ -774,6 +816,13 @@ impl ProyectoConfig {
     #[must_use]
     pub fn modelo_dev(&self) -> Option<String> {
         crate::roles::modelo(&self.roles_vigentes(), "dev").map(str::to_string)
+    }
+
+    /// The dev role's surface this config makes effective (`local.toml`
+    /// may set it per machine, like `harness` and `modelo`).
+    #[must_use]
+    pub fn superficie_dev(&self) -> Option<String> {
+        crate::roles::superficie(&self.roles_vigentes(), "dev").map(str::to_string)
     }
 
     /// La config como JSON: lo que imprime `relay config show --json`.
@@ -860,7 +909,7 @@ fn fusionar(
 
 /// Claves de `[roles.<rol>]` que `local.toml` puede fijar: lo que depende de
 /// la máquina (harness instalado, modelo en uso), nunca la política.
-const CLAVES_DE_ROL_LOCALES: [&str; 2] = ["harness", "modelo"];
+const CLAVES_DE_ROL_LOCALES: [&str; 3] = ["harness", "modelo", "superficie"];
 
 /// Separa de `local` los `harness`/`modelo` por rol (lo único que la máquina
 /// manda) y devuelve `roles.<rol> = { harness?, modelo? }` para aplicarlos
@@ -896,7 +945,7 @@ fn roles_locales(
                     origen: RUTA_LOCAL.to_string(),
                     rol: rol.clone(),
                     motivo: format!(
-                        "[roles.{rol}] en local.toml solo puede fijar harness o modelo (no {})",
+                        "[roles.{rol}] en local.toml solo puede fijar harness, modelo o superficie (no {})",
                         ajenas.join(", ")
                     ),
                 });

@@ -7,9 +7,11 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use relay_core::estado::Estado;
 use serde_json::Value;
 
 use super::tick::qdir;
+use crate::revisores;
 
 /// Sessions already reaped, one per line.
 pub const FALLIDAS: &str = ".failed";
@@ -42,6 +44,20 @@ fn texto(e: &Value, k: &str) -> String {
         .to_string()
 }
 
+/// Whether the receipt still stands in the working phase: the request state
+/// machine reads its `status` (a delivered, discarded, closed, superseded or
+/// otherwise finished receipt is not a live dev). A status the machine does
+/// not know keeps the old behavior unless the receipt owner already calls it
+/// final; a record without status keeps it too.
+fn en_trabajo(e: &Value) -> bool {
+    let status = e.get("status").and_then(Value::as_str).unwrap_or("");
+    let sufijo = e.get("_sufijo").and_then(Value::as_str).unwrap_or("");
+    match Estado::desde_legacy(status, sufijo) {
+        Ok(estado) => estado == Estado::Trabajando,
+        Err(_) => !relay_log::consultas::es_final(status),
+    }
+}
+
 /// Sessions of the launch records whose last turn failed or was
 /// interrupted and were not reaped yet.
 ///
@@ -51,6 +67,11 @@ fn texto(e: &Value, k: &str) -> String {
 /// with the frozen log: it bounded the parse of a file that no longer
 /// grows. `fallida` is the harness question. Every reaped session is added
 /// to `.failed`, so a death is reported once.
+///
+/// Only a live dev is reaped: a receipt already out of the working phase
+/// (delivered, discarded, closed, superseded, ...) or a review round's
+/// receipt never produces the notice. The discard already reports its own
+/// stop, and a delivered request needs no death notice.
 pub fn muertos(root: &Path, fallida: &dyn Fn(&str) -> Option<String>) -> Vec<Muerto> {
     let q = qdir(root);
     let registros = relay_log::launches_at(root);
@@ -62,6 +83,9 @@ pub fn muertos(root: &Path, fallida: &dyn Fn(&str) -> Option<String>) -> Vec<Mue
         .collect();
     let mut out = Vec::new();
     for e in registros {
+        if revisores::es_entrada(&e) || !en_trabajo(&e) {
+            continue;
+        }
         let Some(sesion) = e
             .get("session")
             .and_then(Value::as_str)

@@ -37,11 +37,7 @@ fn sh(repo: &Path, args: &[&str]) {
 /// Fixture repo with one commit on main; returns its path inside `base`.
 fn repo(base: &Path, nombre: &str) -> PathBuf {
     let repo = base.join(nombre);
-    std::fs::create_dir_all(&repo).unwrap();
-    sh(&repo, &["init", "-q", "-b", "main"]);
-    std::fs::write(repo.join("base.txt"), "base\n").unwrap();
-    sh(&repo, &["add", "-A"]);
-    sh(&repo, &["commit", "-qm", "base"]);
+    relay_core::testkit::repo::git::init(&repo, "base.txt", "base\n").unwrap();
     repo
 }
 

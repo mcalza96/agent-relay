@@ -7,6 +7,15 @@
     "ArbolId": {
       "type": "string"
     },
+    "Confidence": {
+      "description": "How sure a reviewer lens is of its verdict (`Revisado`). A lens that left\nsomething unverified cannot be `High`.",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "type": "string"
+    },
     "Estado": {
       "description": "Estado estable del pedido. Solo el motor transiciona entre ellos.",
       "oneOf": [
@@ -737,6 +746,115 @@
           },
           "required": [
             "GateTerminado"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A reviewer lens finished over `head` (REVISORES-AL-REGISTRAR). It is\nconsultive: it never moves the order's state, it only records the\nverdict the PM reads before its own `revisar`.",
+          "properties": {
+            "Revisado": {
+              "additionalProperties": false,
+              "properties": {
+                "actor": {
+                  "$ref": "#/$defs/Actor"
+                },
+                "confidence": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Confidence"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "How sure the lens is of its verdict. `None` (an event recorded\nbefore the field existed) counts as `low`: see `Confidence::or_low`."
+                },
+                "en": {
+                  "$ref": "#/$defs/Instante"
+                },
+                "head": {
+                  "$ref": "#/$defs/Sha"
+                },
+                "lente": {
+                  "type": "string"
+                },
+                "n_blocking": {
+                  "default": 0,
+                  "description": "Findings of severity `blocking` (a subset of `n_hallazgos`).",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "n_hallazgos": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "pedido": {
+                  "$ref": "#/$defs/PedidoId"
+                },
+                "veredicto": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "pedido",
+                "head",
+                "lente",
+                "veredicto",
+                "n_hallazgos",
+                "actor",
+                "en"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "Revisado"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A reviewer lens produced no verdict (died, timed out, invalid JSON).\nOpen failure: recorded and noticed, never blocking.",
+          "properties": {
+            "RevisionCaida": {
+              "additionalProperties": false,
+              "properties": {
+                "actor": {
+                  "$ref": "#/$defs/Actor"
+                },
+                "en": {
+                  "$ref": "#/$defs/Instante"
+                },
+                "head": {
+                  "$ref": "#/$defs/Sha"
+                },
+                "lente": {
+                  "type": "string"
+                },
+                "motivo": {
+                  "type": "string"
+                },
+                "pedido": {
+                  "$ref": "#/$defs/PedidoId"
+                }
+              },
+              "required": [
+                "pedido",
+                "head",
+                "lente",
+                "motivo",
+                "actor",
+                "en"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "RevisionCaida"
           ],
           "type": "object"
         }

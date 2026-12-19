@@ -130,8 +130,11 @@ pub fn abierto(root: &Path, ticket: &str, retry: bool, p: &dyn Puerto) -> Option
     } else {
         &[".json", ".json.claim", ".json.blocked"]
     };
+    // Review requests share the queue but are not dev requests of the
+    // ticket: they never make it look "already open" (nor block a retry).
     let cola: Vec<EntradaCola> = cola_de(root, ticket, sufijos)
         .iter()
+        .filter(|(_, v)| !crate::revisores::es_entrada(v))
         .map(|(r, v)| EntradaCola {
             id: id_de(r, v),
             ticket: Some(ticket.into()),
@@ -140,7 +143,7 @@ pub fn abierto(root: &Path, ticket: &str, retry: bool, p: &dyn Puerto) -> Option
         .collect();
     let resueltos: Vec<EntradaCola> = log
         .iter()
-        .filter(|e| s(e, "ticket") == Some(ticket))
+        .filter(|e| s(e, "ticket") == Some(ticket) && !crate::revisores::es_entrada(e))
         .map(|e| EntradaCola {
             id: s(e, "id").unwrap_or("").into(),
             ticket: Some(ticket.into()),

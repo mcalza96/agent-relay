@@ -1,9 +1,8 @@
 //! Native `dist install` (RUST-92B-INSTALL): parity port of `dist/install.py`.
 //!
 //! Installs project entries (the `AGENTS.md`/`CLAUDE.md` pointer, `.opencode`
-//! plugins, per-harness hooks, `fija_modo_binario`), not just binary plus
-//! skill. Entry contents live in [`super::entradas`], gate presets in
-//! [`super::presets`]; the atomic skill install already lives in
+//! plugins, per-harness hooks), not just binary plus skill. Entry contents
+//! live in [`super::entradas`]; the atomic skill install already lives in
 //! [`super::snapshot`] (RUST-56) and is reused, not repeated here.
 //!
 //! Split of effects (PLAN 6.0, same as RUST-56): the binary decides and
@@ -13,7 +12,7 @@
 //! preset prompt plus `contrato.main` matrix). Intentional gaps are listed
 //! in the PR, like `update` documents its own.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use thiserror::Error;
 
 use super::entradas::Modo;
@@ -272,91 +271,4 @@ pub fn informe(hecho: &Hecho, check: bool) -> String {
         salida.push_str(&format!("Aviso: {aviso}\n"));
     }
     salida
-}
-
-/// Serves the `dist install` bridge calls; `Err` is a usage error.
-pub fn atender(payload: &serde_json::Value) -> Result<serde_json::Value, String> {
-    let op = payload
-        .get("op")
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| "dist: la carga trae {\"op\": …}".to_string())?;
-    let texto = |k: &str| {
-        payload
-            .get(k)
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("")
-    };
-    // Bridge key, new name first (`dir_adapters` / `dir_base`), old name
-    // while old checkouts still call (RUST-93B5-RESTO renames the Python side).
-    let texto_o = |nueva: &str, vieja: &str| {
-        let t = texto(nueva);
-        if t.is_empty() {
-            texto(vieja)
-        } else {
-            t
-        }
-    };
-    let modo_txt = texto("modo");
-    let modo = || {
-        super::entradas::modo_de(if modo_txt.is_empty() {
-            None
-        } else {
-            Some(modo_txt)
-        })
-    };
-    match op {
-        "dist.entries" => {
-            let dir = Path::new(texto_o("dir_adapters", "adapters_dir"));
-            let base_txt = texto_o("dir_base", "adapters_base");
-            let base = if base_txt.is_empty() {
-                dir
-            } else {
-                Path::new(base_txt)
-            };
-            // Legacy `modo`/`modulos` payload keys are ignored: entries no
-            // longer carry Python shortcuts in either mode.
-            let mapa = super::entradas::entries(dir, base);
-            Ok(serde_json::json!({ "entries": mapa }))
-        }
-        "dist.install" => {
-            let pyz_txt = texto("pyz");
-            let pyz = (!pyz_txt.is_empty()).then(|| PathBuf::from(pyz_txt));
-            let check = payload
-                .get("check")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-            let dir = Path::new(texto_o("dir_adapters", "adapters_dir"));
-            let base_txt = texto_o("dir_base", "adapters_base");
-            let p = Parametros {
-                project: Path::new(texto("project")),
-                gestion: Path::new(texto("gestion")),
-                adapters_dir: dir,
-                adapters_base: if base_txt.is_empty() {
-                    dir
-                } else {
-                    Path::new(base_txt)
-                },
-                modo: modo()?,
-                check,
-                replace: payload
-                    .get("replace")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false),
-                pyz: pyz.as_deref(),
-            };
-            let hecho = instalar(&p).map_err(|e| e.to_string())?;
-            Ok(serde_json::json!({
-                "escritos": hecho.escritos,
-                "errores": hecho.errores,
-                "warnings": hecho.warnings,
-                "informe": informe(&hecho, check),
-            }))
-        }
-        "dist.fija_modo" => {
-            super::entradas::fija_modo_binario(Path::new(texto("project")))
-                .map_err(|e| e.to_string())?;
-            Ok(serde_json::json!({"ok": true}))
-        }
-        _ => Err(format!("dist: op desconocida ({op})")),
-    }
 }

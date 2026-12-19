@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use relay_core::testkit::repo::Repo;
 use relay_engine::lanzador::encolar::Puerto;
 
 /// Harness port doubles for the retirement tests: the one liveness
@@ -67,7 +68,7 @@ fn correr(dir: &Path, prog: &str, args: &[&str]) -> Result<String, String> {
 }
 
 struct Mundo {
-    _tmp: tempfile::TempDir,
+    _repo: Repo,
     base: PathBuf,
     app: PathBuf,
     gestion: PathBuf,
@@ -86,9 +87,9 @@ impl Mundo {
     }
 
     fn nuevo_con(id: &str, session: &str, integrado: bool) -> Result<Self, String> {
-        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let base = relay_core::fs::canonical(tmp.path()).map_err(|e| e.to_string())?;
-        let app = base.join("app");
+        let repo = Repo::nuevo().map_err(|e| e.to_string())?;
+        let base = repo.base().to_path_buf();
+        let app = repo.app().to_path_buf();
         let gestion = base.join("gestion");
         let root = gestion.join("inbox");
         std::fs::create_dir_all(root.join(".lanzar")).map_err(|e| e.to_string())?;
@@ -101,28 +102,8 @@ impl Mundo {
             ),
         )
         .map_err(|e| e.to_string())?;
-        let remoto = base.join("origin.git");
-        let remoto_s = relay_core::fs::url_git_local(&remoto);
-        std::fs::create_dir_all(&app).map_err(|e| e.to_string())?;
-        for args in [
-            &["init", "-q", "--bare", "origin.git"][..],
-            &["init", "-q", "-b", "main"][..],
-            &["config", "user.email", "t@example.test"],
-            &["config", "user.name", "T"],
-            &["config", "core.hooksPath", "/dev/null"],
-            &["remote", "add", "origin", &remoto_s],
-            &["commit", "-q", "--allow-empty", "-m", "base"],
-            &["push", "-q", "origin", "main"],
-            &["fetch", "-q", "origin"],
-        ] {
-            if args[0] == "init" && args.contains(&"--bare") {
-                correr(&base, "git", args)?;
-            } else {
-                correr(&app, "git", args)?;
-            }
-        }
         let m = Mundo {
-            _tmp: tmp,
+            _repo: repo,
             base,
             app,
             gestion,
@@ -249,8 +230,7 @@ fn discarded_por_el_escritor_unico_retira_worktree_y_rama() -> Result<(), String
     let m = Mundo::nuevo("", true)?;
     let hecho = m.descartar_por_escritor()?;
     assert_eq!(hecho["status"], json!("discarded"), "{hecho}");
-    let lineas =
-        relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli, None);
+    let lineas = crate::reconcile_terminal(&m.root, &relay_git::arbol::GitCli, None);
     assert!(!m.dir.exists(), "the worktree goes: {lineas:?}");
     assert!(!m.rama_existe(), "the local branch goes: {lineas:?}");
     assert!(
@@ -269,11 +249,7 @@ fn discarded_por_el_escritor_unico_retira_worktree_y_rama() -> Result<(), String
 fn discarded_con_sesion_viva_conserva_y_informa() -> Result<(), String> {
     let m = Mundo::nuevo("ses_viva123", true)?;
     m.descartar_por_escritor()?;
-    let lineas = relay_engine::recursos::reconcile_terminal(
-        &m.root,
-        &relay_git::arbol::GitCli,
-        Some(&ocupada()),
-    );
+    let lineas = crate::reconcile_terminal(&m.root, &relay_git::arbol::GitCli, Some(&ocupada()));
     assert!(m.dir.is_dir(), "a live session keeps the worktree");
     assert!(m.rama_existe(), "and its branch");
     assert!(
@@ -291,11 +267,7 @@ fn discarded_con_sesion_viva_conserva_y_informa() -> Result<(), String> {
 fn terminal_con_sesion_idle_retira_su_worktree() -> Result<(), String> {
     let m = Mundo::nuevo("ses_idle_1", true)?;
     m.descartar_por_escritor()?;
-    let lineas = relay_engine::recursos::reconcile_terminal(
-        &m.root,
-        &relay_git::arbol::GitCli,
-        Some(&idle()),
-    );
+    let lineas = crate::reconcile_terminal(&m.root, &relay_git::arbol::GitCli, Some(&idle()));
     assert!(!m.dir.exists(), "an idle session retires the worktree");
     assert!(!m.rama_existe(), "and its branch: {lineas:?}");
     assert!(
@@ -313,11 +285,7 @@ fn terminal_con_sesion_idle_retira_su_worktree() -> Result<(), String> {
 fn terminal_con_sesion_en_curso_conserva_live_session() -> Result<(), String> {
     let m = Mundo::nuevo("ses_run_1", true)?;
     m.descartar_por_escritor()?;
-    let lineas = relay_engine::recursos::reconcile_terminal(
-        &m.root,
-        &relay_git::arbol::GitCli,
-        Some(&ocupada()),
-    );
+    let lineas = crate::reconcile_terminal(&m.root, &relay_git::arbol::GitCli, Some(&ocupada()));
     assert!(m.dir.is_dir(), "a running session keeps the worktree");
     assert!(
         lineas
@@ -334,11 +302,8 @@ fn terminal_con_sesion_en_curso_conserva_live_session() -> Result<(), String> {
 fn terminal_con_harness_no_consultable_conserva_con_esa_razon() -> Result<(), String> {
     let m = Mundo::nuevo("ses_x_1", true)?;
     m.descartar_por_escritor()?;
-    let lineas = relay_engine::recursos::reconcile_terminal(
-        &m.root,
-        &relay_git::arbol::GitCli,
-        Some(&sin_harness()),
-    );
+    let lineas =
+        crate::reconcile_terminal(&m.root, &relay_git::arbol::GitCli, Some(&sin_harness()));
     assert!(m.dir.is_dir(), "an unanswerable harness keeps the worktree");
     assert!(m.rama_existe(), "and its branch");
     assert!(
@@ -359,11 +324,7 @@ fn terminal_con_harness_claude_conserva_con_no_consultable() -> Result<(), Strin
     let m = Mundo::nuevo("ses_run_1", true)?;
     m.descartar_por_escritor()?;
     fijar_harness(&m, "claude", "3f9a8b7c-1d2e-4f5a-9b8c-7d6e5f4a3b2c")?;
-    let lineas = relay_engine::recursos::reconcile_terminal(
-        &m.root,
-        &relay_git::arbol::GitCli,
-        Some(&ocupada()),
-    );
+    let lineas = crate::reconcile_terminal(&m.root, &relay_git::arbol::GitCli, Some(&ocupada()));
     assert!(m.dir.is_dir(), "another harness keeps the worktree");
     assert!(m.rama_existe(), "and its branch");
     assert!(
@@ -416,8 +377,7 @@ fn discarded_con_cambios_sin_commit_conserva_y_informa() -> Result<(), String> {
     let m = Mundo::nuevo("", true)?;
     std::fs::write(m.dir.join("suelto.txt"), "wip").map_err(|e| e.to_string())?;
     m.descartar_por_escritor()?;
-    let lineas =
-        relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli, None);
+    let lineas = crate::reconcile_terminal(&m.root, &relay_git::arbol::GitCli, None);
     assert!(m.dir.is_dir(), "dirty worktree stays: {lineas:?}");
     assert!(
         m.dir.join("suelto.txt").is_file(),
@@ -438,8 +398,7 @@ fn discarded_con_cambios_sin_commit_conserva_y_informa() -> Result<(), String> {
 fn discarded_con_commit_fuera_de_main_conserva_solo_la_rama() -> Result<(), String> {
     let m = Mundo::nuevo("", false)?;
     m.descartar_por_escritor()?;
-    let lineas =
-        relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli, None);
+    let lineas = crate::reconcile_terminal(&m.root, &relay_git::arbol::GitCli, None);
     assert!(!m.dir.exists(), "the worktree goes: {lineas:?}");
     assert!(m.rama_existe(), "the branch holds the commit: {lineas:?}");
     assert!(
@@ -861,22 +820,14 @@ fn cache_compartida_con_titular_de_slot_vivo_no_se_toca() -> Result<(), String> 
 fn kept_no_se_repite_con_el_mismo_motivo() -> Result<(), String> {
     let m = Mundo::nuevo("ses_viva123", true)?;
     m.descartar_por_escritor()?;
-    let primera = relay_engine::recursos::reconcile_terminal(
-        &m.root,
-        &relay_git::arbol::GitCli,
-        Some(&ocupada()),
-    );
+    let primera = crate::reconcile_terminal(&m.root, &relay_git::arbol::GitCli, Some(&ocupada()));
     assert!(
         primera
             .iter()
             .any(|l| l.contains(ID) && l.contains("live session")),
         "first tick reports: {primera:?}"
     );
-    let segunda = relay_engine::recursos::reconcile_terminal(
-        &m.root,
-        &relay_git::arbol::GitCli,
-        Some(&ocupada()),
-    );
+    let segunda = crate::reconcile_terminal(&m.root, &relay_git::arbol::GitCli, Some(&ocupada()));
     assert!(
         !segunda.iter().any(|l| l.contains(ID)),
         "same reason, next tick: silent: {segunda:?}"
@@ -909,11 +860,7 @@ fn kept_no_se_repite_con_el_mismo_motivo() -> Result<(), String> {
         }
     }
     std::fs::write(m.dir.join("suelto.txt"), "wip").map_err(|e| e.to_string())?;
-    let tercera = relay_engine::recursos::reconcile_terminal(
-        &m.root,
-        &relay_git::arbol::GitCli,
-        Some(&ocupada()),
-    );
+    let tercera = crate::reconcile_terminal(&m.root, &relay_git::arbol::GitCli, Some(&ocupada()));
     assert!(
         tercera
             .iter()

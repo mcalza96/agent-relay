@@ -228,6 +228,7 @@ fn a_registered_session_stamps_harness_and_session_on_the_row() {
         nombre: "claude".into(),
         variables_sesion: vec!["CLAUDE_CODE_SESSION_ID".into()],
         ejecutables: vec!["claude".into()],
+        vista: vec![],
     }];
     let s = BajoClaude;
     let f = Firmante {

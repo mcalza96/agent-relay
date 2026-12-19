@@ -143,12 +143,6 @@ impl Git for FalsoGit {
     }
 }
 
-/// Tree of `rev` (`rev-parse <rev>^{tree}`).
-pub fn arbol_de(git: &impl Git, repo: &Path, rev: &str) -> Result<ArbolId, Error> {
-    let arbol = git.correr(repo, &["rev-parse", &format!("{rev}^{{tree}}")])?;
-    ArbolId::nuevo(primera_linea(&arbol)).map_err(Error::Id)
-}
-
 /// Merge base of `a` and `b` (`merge-base`).
 pub fn base(git: &impl Git, repo: &Path, a: &str, b: &str) -> Result<Sha, Error> {
     let sha = git.correr(repo, &["merge-base", a, b])?;
@@ -211,28 +205,6 @@ mod pruebas {
 
     fn repo() -> PathBuf {
         PathBuf::from("/tmp/no-existe-rust-42")
-    }
-
-    #[test]
-    fn arbol_toma_la_primera_linea() {
-        let git = FalsoGit::default().con("rev-parse a^{tree}", Ok("a1234567\nextra"));
-        let arbol = arbol_de(&git, &repo(), "a");
-        assert!(matches!(&arbol, Ok(a) if a.as_str() == "a1234567"));
-    }
-
-    #[test]
-    fn arbol_invalido_es_error_de_id() {
-        let git = FalsoGit::default().con("rev-parse a^{tree}", Ok("no-es-hex!!"));
-        assert!(matches!(arbol_de(&git, &repo(), "a"), Err(Error::Id(_))));
-    }
-
-    #[test]
-    fn sin_respuesta_falla_cerrado() {
-        let git = FalsoGit::default();
-        assert!(matches!(
-            arbol_de(&git, &repo(), "a"),
-            Err(Error::Git { .. })
-        ));
     }
 
     #[test]

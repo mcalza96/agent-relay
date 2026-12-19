@@ -128,7 +128,11 @@ pub fn limpiar(
             );
             continue;
         }
-        relay_core::proceso::terminar_arbol(pid32);
+        let detencion = relay_core::proceso::terminar_arbol(pid32);
+        let razon = detencion
+            .razon()
+            .map(|r| format!(" ({r})"))
+            .unwrap_or_default();
         registra_log(
             raiz,
             buzon,
@@ -136,7 +140,7 @@ pub fn limpiar(
             &if espero(pid, 20) {
                 format!("limpieza {sid}: terminado {pid} (cwd en worktree)")
             } else {
-                format!("limpieza falló {sid}: {pid} sigue vivo")
+                format!("limpieza falló {sid}: {pid} sigue vivo{razon}")
             },
         );
     }

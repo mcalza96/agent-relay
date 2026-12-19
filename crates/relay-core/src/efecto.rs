@@ -56,15 +56,6 @@ impl Efecto {
         }
     }
 
-    /// Es un aviso a este destinatario.
-    #[must_use]
-    pub fn avisa_a(&self, destinatario: &str) -> bool {
-        matches!(
-            self,
-            Self::Avisar { destinatario: d, .. } if d == destinatario
-        )
-    }
-
     /// Wake-up for a sleeping mailbox session, run by the engine.
     #[must_use]
     pub fn despertar(buzon: &str, sesion: &str) -> Self {

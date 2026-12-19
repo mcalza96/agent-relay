@@ -382,8 +382,12 @@ impl<A: ApiOpencode> Harness for OpencodeHarness<A> {
         Some(max.is_some_and(|m| m as f64 > ts))
     }
 
-    fn detener(&self, sesion: &str) -> Result<(), String> {
-        crate::sesion::detener_sesion_opencode(sesion, "")
+    fn detener(&self, sesion: &str) -> relay_core::proceso::Detencion {
+        use relay_core::proceso::{Detencion, Fuente};
+        match crate::sesion::detener_sesion_opencode(sesion, "") {
+            Ok(()) => Detencion::Probada(Fuente::SalidaObservada),
+            Err(e) => Detencion::SinPrueba(e),
+        }
     }
 
     fn sesion_fallida(&self, sesion: &str) -> Option<String> {

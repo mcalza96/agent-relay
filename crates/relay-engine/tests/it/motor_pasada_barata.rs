@@ -17,6 +17,7 @@
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
+use relay_core::testkit::repo::Repo;
 use relay_core::GitHub;
 use relay_engine::lanzador::encolar::Puerto;
 use relay_engine::reconciliar::{Vista, VistaReal};
@@ -202,7 +203,7 @@ impl relay_git::arbol::Git for GitContado {
 /// Fixture mínima de poda: repo con `origin/main`, lanzamiento y recibo
 /// terminal, worktree administrado con sesión viva (se conserva).
 struct Poda {
-    _tmp: tempfile::TempDir,
+    _repo: Repo,
     root: PathBuf,
     dir: PathBuf,
     revision: PathBuf,
@@ -210,9 +211,9 @@ struct Poda {
 
 impl Poda {
     fn nueva() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let base = relay_core::fs::canonical(tmp.path()).unwrap();
-        let app = base.join("app");
+        let repo = Repo::nuevo().unwrap();
+        let base = repo.base().to_path_buf();
+        let app = repo.app().to_path_buf();
         let gestion = base.join("gestion");
         let root = gestion.join("inbox");
         std::fs::create_dir_all(root.join(".lanzar")).unwrap();
@@ -225,29 +226,6 @@ impl Poda {
             ),
         )
         .unwrap();
-        let correr = |dir: &Path, args: &[&str]| {
-            let o = std::process::Command::new("git")
-                .current_dir(dir)
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(o.status.success(), "git {args:?}");
-        };
-        correr(&base, &["init", "-q", "--bare", "origin.git"]);
-        let remoto = relay_core::fs::url_git_local(&base.join("origin.git"));
-        std::fs::create_dir_all(&app).unwrap();
-        for args in [
-            &["init", "-q", "-b", "main"][..],
-            &["config", "user.email", "t@example.test"],
-            &["config", "user.name", "T"],
-            &["config", "core.hooksPath", "/dev/null"],
-            &["remote", "add", "origin", &remoto],
-            &["commit", "-q", "--allow-empty", "-m", "base"],
-            &["push", "-q", "origin", "main"],
-            &["fetch", "-q", "origin"],
-        ] {
-            correr(&app, args);
-        }
         let dir = base.join(".scrum-worktrees").join("app").join(ID);
         std::fs::create_dir_all(&dir).unwrap();
         let rama = format!("dev/{ID}");
@@ -271,7 +249,7 @@ impl Poda {
             .join("motor")
             .join("poda-revision.json");
         Poda {
-            _tmp: tmp,
+            _repo: repo,
             root,
             dir,
             revision,
@@ -287,7 +265,7 @@ fn poda_sin_cambios_no_vuelve_a_git_antes_del_intervalo() {
     let git = GitContado {
         llamadas: Cell::new(0),
     };
-    let primera = relay_engine::recursos::reconcile_terminal(&f.root, &git, Some(&PuertoFalso));
+    let primera = crate::reconcile_terminal(&f.root, &git, Some(&PuertoFalso));
     assert!(
         primera
             .iter()
@@ -297,7 +275,7 @@ fn poda_sin_cambios_no_vuelve_a_git_antes_del_intervalo() {
     assert!(f.dir.is_dir(), "el worktree sigue");
     let tras_primera = git.llamadas.get();
     assert!(tras_primera > 0, "la primera pasada sí usa git");
-    let segunda = relay_engine::recursos::reconcile_terminal(&f.root, &git, Some(&PuertoFalso));
+    let segunda = crate::reconcile_terminal(&f.root, &git, Some(&PuertoFalso));
     assert!(segunda.is_empty(), "sin cambios, sin líneas: {segunda:?}");
     assert_eq!(
         git.llamadas.get(),
@@ -311,7 +289,7 @@ fn poda_sin_cambios_no_vuelve_a_git_antes_del_intervalo() {
     let revisado = entrada.get("revisado").and_then(Value::as_f64).unwrap();
     entrada["revisado"] = json!(revisado - 601.0);
     std::fs::write(&f.revision, memo.to_string()).unwrap();
-    let _ = relay_engine::recursos::reconcile_terminal(&f.root, &git, Some(&PuertoFalso));
+    let _ = crate::reconcile_terminal(&f.root, &git, Some(&PuertoFalso));
     assert!(
         git.llamadas.get() > tras_primera,
         "pasado el intervalo vuelve a git"

@@ -8,8 +8,8 @@
 
 use relay_config::ProyectoConfig;
 use relay_engine::recursos::{
-    build_dirs, liberar_target, low_disk_line, plan, plan_sweep, relieve_disk, remove_build_dirs,
-    Candidate, Transition,
+    build_dirs, liberar_target, plan, plan_sweep, relieve_disk, remove_build_dirs, Candidate,
+    Transition,
 };
 use serde_json::json;
 use std::path::PathBuf;
@@ -345,10 +345,6 @@ fn superseded_with_a_live_session_keeps_the_worktree_without_build_dirs() {
 // Criterion 7: the disk refusal names the resource, never «cupo lleno».
 #[test]
 fn the_disk_refusal_says_low_disk() {
-    assert_eq!(low_disk_line(18.5, 20.0), "low disk: 18.5 GB free < 20 GB");
-    assert_eq!(low_disk_line(20.0, 20.0), "low disk: 20 GB free < 20 GB");
-    let line = low_disk_line(19.0, 20.0);
-    assert!(line.starts_with("low disk") && !line.contains("cupo"));
     let (_, reason) = relay_engine::cupo::puede_lanzar(
         10,
         &std::collections::HashMap::from([("a-gestion".to_string(), 1)]),
@@ -448,8 +444,7 @@ fn reconcile_terminal_skips_open_receipts_and_missing_worktrees() {
         let cuerpo = json!({"id": id, "status": status, "directory": dir});
         std::fs::write(lanzar.join(format!("{id}.delivery")), cuerpo.to_string()).unwrap();
     }
-    let lines =
-        relay_engine::recursos::reconcile_terminal(root.path(), &relay_git::arbol::GitCli, None);
+    let lines = crate::reconcile_terminal(root.path(), &relay_git::arbol::GitCli, None);
     // PODA-PAREJA: a kept worktree is reported with its reason, never
     // silent; open and missing-directory receipts still say nothing.
     assert_eq!(
@@ -533,7 +528,7 @@ fn mundo_entregado(sesion: Option<serde_json::Value>) -> MundoEntregado {
     let id = "T-9--PM-a--001".to_string();
     let dir = base_path.join(".scrum-worktrees").join("app").join(&id);
     std::fs::create_dir_all(&dir).unwrap();
-    git_en(&dir, &["init", "-q"]);
+    relay_core::testkit::repo::iniciar(&dir).unwrap();
     git_en(&dir, &["config", "user.email", "t@t.t"]);
     git_en(&dir, &["config", "user.name", "t"]);
     std::fs::write(dir.join("kept.rs"), b"tracked").unwrap();

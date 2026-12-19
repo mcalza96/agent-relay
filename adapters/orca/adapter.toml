@@ -1,0 +1,53 @@
+# Orca surface adapter (ORCA-ADAPTER). Orca is a *surface*, not a harness:
+# the harness (opencode, claude, grok) still builds the argv, owns the
+# session and stops it; Orca only hosts its process in a visible tab of the
+# desktop app (`orca terminal create --worktree path:<dir> --command …`).
+# Selected per role with `superficie = "orca"` under `[roles.<rol>]`
+# (overridable per machine in `.agent-relay/local.toml`); the name-to-adapter
+# map lives in `crates/relay-harness/src/fabrica.rs::superficie_con`.
+tipo = "superficie"
+
+# Capability matrix of the surface, from the PO rehearsal of 2026-12-19
+# (Orca 1.4.x, 441 commands, opencode as the hosted harness). Kept under
+# `[capacidades]`, not `[matriz]`: `[matriz]` is the harness port mark, and
+# a surface declaring port keys there would read as a harness to the
+# launcher's guard check and to the D-41 completeness gate.
+[capacidades.guard]
+estado = "verificado"
+fecha = "2026-12-19"
+evidencia = "orca agent launch --agent opencode: git stash refused by the worktree's .opencode/plugin guard (bloqueado: git-stash) under the Orca overlay"
+
+[capacidades."entorno-agent-launch"]
+estado = "no-soporta"
+fecha = "2026-12-19"
+motivo = "orca agent launch: AGENT_RELAY_BUZON empty, the agent is born from the Orca daemon and does not inherit the caller's environment"
+
+[capacidades."entorno-terminal"]
+estado = "verificado"
+fecha = "2026-12-19"
+evidencia = "orca terminal create --command \"env AGENT_RELAY_BUZON=PM-prueba opencode run …\": the agent printed BUZON=PM-prueba and its OPENCODE_SESSION_ID"
+
+[capacidades.identidad]
+estado = "verificado"
+fecha = "2026-12-19"
+evidencia = "OPENCODE_SESSION_ID set in the agent's shell; the session lands in opencode.db with its --title"
+
+[capacidades."ocupado-ocioso"]
+estado = "verificado"
+fecha = "2026-12-19"
+evidencia = "orca terminal wait --for tui-idle|exit --timeout-ms N"
+
+[capacidades.detener]
+estado = "verificado"
+fecha = "2026-12-19"
+evidencia = "orca terminal close left no live process"
+
+[capacidades.vista]
+estado = "verificado"
+fecha = "2026-12-19"
+evidencia = "opencode -s <id> in an Orca tab + opencode api session.prompt (today's wake): the tab showed the turn and the VISTA-OK answer live"
+
+[capacidades.bots]
+estado = "no-soporta"
+fecha = "2026-12-19"
+motivo = "orca bot create answers 'Run this from a bot's chat': only the owner creates bots, from the UI"

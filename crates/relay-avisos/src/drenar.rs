@@ -272,20 +272,22 @@ fn retirar_worktree(
     }
 }
 
-/// Ask the harness to stop one attempt's session; a failure stays pending.
+/// Ask the harness to stop one attempt's session; a failure stays pending
+/// and tells the caller the stop is still unproven.
 fn detener_sesion(
     base: &Connection,
     cuando: &str,
     aviso: &Aviso,
     ejecutor: &dyn Ejecutor,
     reporte: &mut Reporte,
-) {
+) -> bool {
     let Some(sesion) = aviso.cuerpo.get("sesion").and_then(|v| v.as_str()) else {
-        return;
+        return true;
     };
     let hecho = ejecutor
         .detener_sesion(&aviso.pedido, sesion)
         .and_then(|()| marcar_entregado(base, cuando, aviso));
+    let exito = hecho.is_ok();
     let linea = match hecho {
         Ok(()) => {
             reporte.entregados += 1;
@@ -297,6 +299,7 @@ fn detener_sesion(
         }
     };
     reporte.lineas.push(linea);
+    exito
 }
 
 /// Current phase and branch of every order in the projection.
@@ -450,7 +453,17 @@ pub fn entregar_avisos(
     let mut reporte = Reporte::default();
     let cuando = relay_core::fmt_cuando(ahora);
     let mapa = fases(base)?;
-    for aviso in avisos_pendientes(base)? {
+    let avisos = avisos_pendientes(base)?;
+    // DETENER-CON-PRUEBA: a worktree is never retired while the stop of the
+    // same request is unproven. The `Detener` row is queued before the
+    // `RetirarWorktree` one; if it failed and stays pending, the retire waits
+    // (and shows up in the pass lines) instead of releasing the slot silently.
+    let mut detener_pendiente: std::collections::HashSet<String> = avisos
+        .iter()
+        .filter(|a| a.destinatario == relay_core::efecto::DESTINO_DETENER)
+        .map(|a| a.pedido.clone())
+        .collect();
+    for aviso in avisos {
         let Some((_, rama)) = mapa.get(&aviso.pedido).cloned() else {
             reporte.omitidas += 1;
             continue;
@@ -460,10 +473,20 @@ pub fn entregar_avisos(
             continue;
         }
         if aviso.destinatario == relay_core::efecto::DESTINO_DETENER {
-            detener_sesion(base, &cuando, &aviso, ejecutor, &mut reporte);
+            if detener_sesion(base, &cuando, &aviso, ejecutor, &mut reporte) {
+                detener_pendiente.remove(&aviso.pedido);
+            }
             continue;
         }
         if aviso.destinatario == relay_core::efecto::DESTINO_RETIRAR {
+            if detener_pendiente.contains(&aviso.pedido) {
+                reporte.omitidas += 1;
+                reporte.lineas.push(format!(
+                    "retirar: {} en espera de detención probada",
+                    aviso.pedido
+                ));
+                continue;
+            }
             retirar_worktree(base, raiz, &cuando, &aviso, &rama, ejecutor, &mut reporte);
             continue;
         }

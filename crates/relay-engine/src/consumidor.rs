@@ -128,7 +128,9 @@ impl Proceso for HijoReal {
     }
     fn matar(&mut self) {
         if let Ok(pid) = i32::try_from(self.pid) {
-            relay_core::proceso::terminar_arbol(pid);
+            // candado-detencion: acepta-sin-prueba: el evento ya terminó; un
+            // árbol que sobrevive al SIGKILL no tiene otra salida desde aquí.
+            let _ = relay_core::proceso::terminar_arbol(pid);
         }
     }
 }

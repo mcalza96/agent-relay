@@ -17,11 +17,12 @@
 //! under both `causa` (the accounting key the per-day reader counts) and
 //! `motivo` (the legacy key summaries display).
 //!
-//! `--detener` first stops the dev: its turn is interrupted through the
-//! harness and its `opencode run` tree is terminated, then the discard runs.
+//! `--detener` first stops the dev through its harness; the discard runs
+//! only with proof of exit.
 
 use crate::args::flag;
 use relay_core::json::texto;
+use relay_core::proceso::{Detencion, Fuente};
 use relay_engine::cierre_git::marker_coincide;
 use relay_engine::cierre_pasos::{borrar_rama_si_libre, preview_extra, retirar_worktree};
 use relay_engine::consumidor::ahora_iso;
@@ -66,9 +67,11 @@ fn es_stub(d: &Value) -> bool {
 /// Ends a running gate owner and its whole tree (`gate/queue.py::_matar`):
 /// the owner is a harness whose children (a background `cargo test`, the test
 /// binary, the `relay` it spawns) outlive a bare PID kill.
-fn matar(pid: i64) {
-    if let Ok(pid) = i32::try_from(pid) {
-        relay_core::proceso::terminar_arbol(pid);
+fn matar(pid: i64) -> Detencion {
+    match i32::try_from(pid) {
+        Ok(pid) => relay_core::proceso::terminar_arbol(pid),
+        // Out of i32 range is no live process (`viva_i64` reads it dead).
+        Err(_) => Detencion::Probada(Fuente::Ausente),
     }
 }
 
@@ -90,8 +93,23 @@ fn sacar_de_la_cola(root: &Path, id: &str) -> Result<(), String> {
     let gestion = root.parent().unwrap_or(root);
     let hecho = relay_gate::cola_io::withdraw(gestion, Some(&root.to_string_lossy()), id)
         .map_err(|e| e.to_string())?;
-    hecho.duenos.into_iter().filter(|p| *p > 0).for_each(matar);
-    Ok(())
+    let sin_prueba: Vec<String> = hecho
+        .duenos
+        .into_iter()
+        .filter(|p| *p > 0)
+        .filter_map(|pid| match matar(pid) {
+            Detencion::Probada(_) => None,
+            Detencion::SinPrueba(razon) => Some(format!("{pid}: {razon}")),
+        })
+        .collect();
+    if sin_prueba.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "los dueños de la cola no murieron con prueba: {}",
+            sin_prueba.join("; ")
+        ))
+    }
 }
 
 /// A never-launched request leaves the launch queue (`_descartar_pendiente`)
@@ -474,40 +492,32 @@ fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
 }
 
 /// Retires request `id` with `motivo`; idempotent.
-/// `--detener` (`state._detener`): interrupts the dev's session tree through
-/// its harness and terminates its `opencode run` tree. A request never
-/// launched has nothing to stop. Only opencode is supported; another harness
-/// fails with a message instead of signalling a guessed PID.
+/// `--detener` (`state._detener`): stops the dev through the one harness
+/// door ([`relay_harness::fabrica::detener_de_recibo`]) and records the
+/// durable stop state on the receipt: `deteniendo` before the attempt,
+/// `detenido` only with proof, `detencion_incierta` with the reason when
+/// there is none. A request never launched has nothing to stop.
 ///
-/// The receipt's session is what stops the dev: service devs
-/// (`opencode-real serve --service`) leave no `opencode run` process of
-/// their own, so an empty process table no longer ends this early. Children
-/// and grandchildren (by `parent_id`) are interrupted with it, through the
-/// shared [`relay_harness::sesion::detener_arbol`] primitive; the run tree
-/// kill below only covers `opencode run` mode on top.
-pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String> {
+/// The receipt's session is what stops the dev: service devs leave no run
+/// process of their own, so an empty process table never ends this early.
+/// Children and grandchildren are interrupted with it inside the harness.
+pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Detencion {
     let entry = match entrada(root, id, git) {
-        Err(e) if e == SIN_LANZAMIENTO => return Ok(()),
-        r => r?,
+        Err(e) if e == SIN_LANZAMIENTO => return Detencion::Probada(Fuente::Ausente),
+        Err(e) => return Detencion::SinPrueba(e),
+        Ok(entry) => entry,
     };
     let project = PathBuf::from(texto(&entry, "project"));
     let propio = harness_propio(&project);
     let harness = relay_engine::sesion_dev::harness_de(&entry, &propio).to_string();
     let sesion = texto(&entry, "session").to_string();
-    let pids = relay_harness::sesion::pids_corrida(id);
-    // Another harness has no session interrupt: only its run processes can
-    // stop it, so an idle stub retires like before (M-11150 keeps passing).
-    if !(harness.is_empty() || harness == "opencode") {
-        if pids.is_empty() {
-            return Ok(());
-        }
-        return Err(format!(
-            "no se pudo detener el pedido {id}: el harness {harness} no soporta interrumpir"
-        ));
-    }
-    // One stop primitive, shared with the motor's `Detener` effect.
-    relay_harness::sesion::detener_sesion_opencode(&sesion, id)
-        .map_err(|e| format!("no se pudo detener el pedido {id}: {e}"))
+    relay_engine::sesion_dev::cerrar_superficie(root, id);
+    let proceso = relay_engine::reacciones::proceso_dev(&entry);
+    let _ = relay_engine::detencion::marcar(root, id, relay_engine::detencion::DETENIENDO, None);
+    let resultado = relay_harness::fabrica::detener_de_recibo(&harness, &sesion, id, proceso);
+    // State and PM notice in one owner shared with the motor's effect.
+    relay_engine::detencion::anotar(root, id, &entry, &resultado);
+    resultado
 }
 
 pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
@@ -604,8 +614,11 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     if args.iter().any(|a| a == "--detener") {
-        if let Err(e) = detener(&root, id, &GitCli) {
-            eprintln!("error: {e}");
+        if let Detencion::SinPrueba(razon) = detener(&root, id, &GitCli) {
+            eprintln!(
+                "error: detención sin prueba del pedido {id}: {razon}\n\
+                 no se descarta: el cupo y el worktree siguen tomados hasta resolverlo"
+            );
             return 2;
         }
     }
@@ -628,6 +641,85 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    /// The CLI never names a harness: the factory owns the name map.
+    #[test]
+    fn la_cli_no_nombra_harness() {
+        let fuente = include_str!("dev_worktree_descartar.rs");
+        let prohibido = ["open", "code"].concat();
+        assert!(
+            !fuente.contains(&prohibido),
+            "la CLI vuelve a nombrar un harness; usa fabrica::detener_con"
+        );
+    }
+
+    /// Ratchet de `SinPrueba` (DETENER-CON-PRUEBA): un llamador que acepta la
+    /// detención sin prueba se anota con la marca de abajo y entra a esta
+    /// lista, que solo baja. Cada entrada es un motivo, uno por línea anotada.
+    const ACEPTAN_SINPRUEBA: &[&str] = &[
+        "consumidor: el evento ya terminó y nadie reintenta desde ahí",
+        "vigia: el plazo ya se cortó y nadie reintenta desde ahí",
+        "merge_encolar: el dueño reemplazado ya no es de este pedido (encolar)",
+        "merge_encolar: el dueño reemplazado ya no es de este pedido (firmar)",
+        "gate runner: hijo propio del gate que ya pasó su tope",
+    ];
+
+    #[test]
+    fn los_llamadores_que_aceptan_sinprueba_solo_bajan() {
+        let fuentes = [
+            (
+                "crates/relay-cli/src/cmd/dev_worktree_descartar.rs",
+                include_str!("dev_worktree_descartar.rs"),
+            ),
+            (
+                "crates/relay-cli/src/cmd/dev_worktree_entregar_pasos.rs",
+                include_str!("dev_worktree_entregar_pasos.rs"),
+            ),
+            (
+                "crates/relay-engine/src/efectos_motor.rs",
+                include_str!("../../../relay-engine/src/efectos_motor.rs"),
+            ),
+            (
+                "crates/relay-engine/src/consumidor.rs",
+                include_str!("../../../relay-engine/src/consumidor.rs"),
+            ),
+            (
+                "crates/relay-engine/src/lanzador/vigia.rs",
+                include_str!("../../../relay-engine/src/lanzador/vigia.rs"),
+            ),
+            (
+                "crates/relay-engine/src/merge_encolar.rs",
+                include_str!("../../../relay-engine/src/merge_encolar.rs"),
+            ),
+            (
+                "crates/relay-gate/src/runner.rs",
+                include_str!("../../../relay-gate/src/runner.rs"),
+            ),
+            (
+                "crates/relay-harness/src/sesion.rs",
+                include_str!("../../../relay-harness/src/sesion.rs"),
+            ),
+            (
+                "crates/relay-avisos/src/limpieza.rs",
+                include_str!("../../../relay-avisos/src/limpieza.rs"),
+            ),
+            (
+                "crates/relay-dist/src/firma.rs",
+                include_str!("../../../relay-dist/src/firma.rs"),
+            ),
+        ];
+        let mut anotados = Vec::new();
+        let marca = ["candado-detencion", "acepta-sin-prueba"].join(": ");
+        for (ruta, fuente) in fuentes {
+            for _ in fuente.lines().filter(|l| l.contains(&marca)) {
+                anotados.push(ruta);
+            }
+        }
+        assert!(
+            anotados.len() <= ACEPTAN_SINPRUEBA.len(),
+            "un llamador nuevo acepta SinPrueba sin bajar la lista: {anotados:?}"
+        );
+    }
 
     fn buzon() -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("tempdir");

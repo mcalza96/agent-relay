@@ -66,6 +66,10 @@ pub struct RolEntrada {
     pub harness: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modelo: Option<String>,
+    /// Where the role's processes run visibly (a surface adapter name under
+    /// `adapters/`); absent means launched directly, as always.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superficie: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub acciones: Vec<String>,
 }
@@ -126,6 +130,7 @@ pub fn vigentes(
                 buzon: d.buzon.clone().or_else(|| b.buzon.clone()),
                 harness: d.harness.clone().or_else(|| b.harness.clone()),
                 modelo: d.modelo.clone().or_else(|| b.modelo.clone()),
+                superficie: d.superficie.clone().or_else(|| b.superficie.clone()),
                 acciones: if d.acciones.is_empty() {
                     b.acciones.clone()
                 } else {
@@ -208,6 +213,15 @@ pub fn buzon_con_accion<'a>(
 #[must_use]
 pub fn harness<'a>(roles: &'a HashMap<String, RolEntrada>, rol: &str) -> Option<&'a str> {
     roles.get(rol).and_then(|e| e.harness.as_deref())
+}
+
+/// Surface of the `rol`, or `None` when it declares none.
+#[must_use]
+pub fn superficie<'a>(roles: &'a HashMap<String, RolEntrada>, rol: &str) -> Option<&'a str> {
+    roles
+        .get(rol)
+        .and_then(|e| e.superficie.as_deref())
+        .filter(|s| !s.is_empty())
 }
 
 /// Modelo del `rol`, o `None` si no se declara.

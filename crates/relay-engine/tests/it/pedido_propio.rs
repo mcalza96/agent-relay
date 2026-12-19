@@ -4,14 +4,13 @@
 
 use relay_avisos::envio::Entorno;
 use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::repo::Repo;
 use relay_engine::lanzamiento::entrada;
 use relay_engine::pedido_propio::{crear, pedido_de, Propio};
 use relay_engine::registro_pr::{registrar, Registro};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-
-use relay_core::testkit::git::run as git;
 
 struct Mundo;
 
@@ -35,7 +34,7 @@ impl Entorno for Mundo {
 }
 
 struct Caso {
-    _d: tempfile::TempDir,
+    _repo: Repo,
     root: PathBuf,
     project: PathBuf,
     head: String,
@@ -43,38 +42,25 @@ struct Caso {
 
 /// An application with a bare `origin`, `main`, and the PO's branch `rama`.
 fn caso(rama: &str) -> Caso {
-    let d = tempfile::tempdir().unwrap();
-    let base = relay_core::fs::canonical(d.path()).unwrap();
-    let gestion = base.join("gestion");
+    let mut repo = Repo::nuevo().unwrap();
+    let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
-    let project = base.join("app");
-    let origen = base.join("origen.git");
+    let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    git(&base, &["init", "-q", "--bare", "-b", "main", "origen.git"]);
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
-    std::fs::write(
-        project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = '{}'\nui = false\n", gestion.display()),
+    repo.escribir(
+        ".agent-relay/proyecto.toml",
+        &format!("gestion = '{}'\nui = false\n", gestion.display()),
     )
     .unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    git(
-        &project,
-        &["remote", "add", "origin", origen.to_str().unwrap()],
-    );
-    git(&project, &["push", "-q", "origin", "main"]);
-    git(&project, &["checkout", "-qb", rama]);
-    std::fs::write(project.join("a.txt"), "dos\n").unwrap();
-    git(&project, &["commit", "-qam", "cambio del po"]);
-    let head = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["checkout", "-q", "main"]);
+    repo.escribir("a.txt", "uno\n").unwrap();
+    repo.cometer("base").unwrap();
+    repo.git(&["push", "-q", "origin", "main"]).unwrap();
+    repo.git(&["checkout", "-qb", rama]).unwrap();
+    repo.escribir("a.txt", "dos\n").unwrap();
+    let head = repo.cometer("cambio del po").unwrap();
+    repo.git(&["checkout", "-q", "main"]).unwrap();
     Caso {
-        _d: d,
+        _repo: repo,
         root,
         project,
         head,

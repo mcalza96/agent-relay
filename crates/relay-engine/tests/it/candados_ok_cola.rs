@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::repo::Repo;
 use relay_engine::aprobar::{aprobar, Aprobacion};
 use relay_engine::firmante::{Firmante, Sistema};
 use relay_engine::merge_auto::{encolar_listas, Resultado, Veredicto};
@@ -17,8 +18,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const MOTIVO: &str = "M-17844: asserts movidos a test_y";
-
-use relay_core::testkit::git::run as git;
 
 struct Nadie;
 
@@ -38,7 +37,7 @@ impl Sistema for Nadie {
 }
 
 struct Caso {
-    _d: tempfile::TempDir,
+    _repo: Repo,
     gestion: PathBuf,
     root: PathBuf,
     project: PathBuf,
@@ -46,44 +45,39 @@ struct Caso {
 }
 
 fn caso() -> Caso {
-    let d = tempfile::tempdir().unwrap();
-    let base = relay_core::fs::canonical(d.path()).unwrap();
-    let gestion = base.join("gestion");
+    let mut repo = Repo::nuevo().unwrap();
+    let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
-    let project = base.join("app");
+    let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    std::fs::create_dir_all(project.join("tests")).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
     // Sin UI pero con zona protegida: la firma tecnica es exigible y el
     // juicio es determinista (mismo fixture que merge_encolar::caso_firma).
-    std::fs::write(
-        project.join(".agent-relay/proyecto.toml"),
-        format!(
+    repo.escribir(
+        ".agent-relay/proyecto.toml",
+        &format!(
             "gestion = '{}'\nui = false\n[firma]\nzonas = [\"a.txt\"]\n",
             gestion.display()
         ),
     )
     .unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    std::fs::write(
-        project.join("tests/test_x.py"),
+    repo.escribir("a.txt", "uno\n").unwrap();
+    repo.escribir(
+        "tests/test_x.py",
         "def test_x():\n    assert uno\n    assert dos\n    assert tres\n",
     )
     .unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    let main = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
+    repo.cometer("base").unwrap();
+    let main = repo.head().to_string();
+    repo.git(&["update-ref", "refs/remotes/origin/main", main.as_str()])
+        .unwrap();
     // El PR: toca la zona firmada y borra los tres asserts.
-    std::fs::write(project.join("a.txt"), "dos\n").unwrap();
-    std::fs::write(project.join("tests/test_x.py"), "def test_x():\n    pass\n").unwrap();
-    git(&project, &["commit", "-qam", "pr"]);
-    let head = git(&project, &["rev-parse", "HEAD"]);
+    repo.escribir("a.txt", "dos\n").unwrap();
+    repo.escribir("tests/test_x.py", "def test_x():\n    pass\n")
+        .unwrap();
+    repo.cometer("pr").unwrap();
+    let head = repo.head().to_string();
     std::fs::write(
         root.join(".agent-relay/proyecto.toml"),
         "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
@@ -102,7 +96,7 @@ fn caso() -> Caso {
     )
     .unwrap();
     Caso {
-        _d: d,
+        _repo: repo,
         gestion,
         root,
         project,

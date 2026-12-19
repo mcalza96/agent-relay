@@ -212,6 +212,76 @@ pub enum Evento {
         actor: Actor,
         en: Instante,
     },
+    /// A reviewer lens finished over `head` (REVISORES-AL-REGISTRAR). It is
+    /// consultive: it never moves the order's state, it only records the
+    /// verdict the PM reads before its own `revisar`.
+    Revisado {
+        pedido: PedidoId,
+        head: Sha,
+        lente: String,
+        veredicto: String,
+        n_hallazgos: u32,
+        actor: Actor,
+        en: Instante,
+        /// How sure the lens is of its verdict. `None` (an event recorded
+        /// before the field existed) counts as `low`: see `Confidence::or_low`.
+        #[serde(default)]
+        confidence: Option<Confidence>,
+        /// Findings of severity `blocking` (a subset of `n_hallazgos`).
+        #[serde(default)]
+        n_blocking: u32,
+    },
+    /// A reviewer lens produced no verdict (died, timed out, invalid JSON).
+    /// Open failure: recorded and noticed, never blocking.
+    RevisionCaida {
+        pedido: PedidoId,
+        head: Sha,
+        lente: String,
+        motivo: String,
+        actor: Actor,
+        en: Instante,
+    },
+}
+
+/// How sure a reviewer lens is of its verdict (`Revisado`). A lens that left
+/// something unverified cannot be `High`.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Confidence {
+    Low,
+    Medium,
+    High,
+}
+
+impl Confidence {
+    /// Parses the reviewer's spelling (`high`, `medium`, `low`).
+    #[must_use]
+    pub fn parse(texto: &str) -> Option<Self> {
+        match texto {
+            "high" => Some(Self::High),
+            "medium" => Some(Self::Medium),
+            "low" => Some(Self::Low),
+            _ => None,
+        }
+    }
+
+    /// The reviewer's spelling.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Low => "low",
+        }
+    }
+
+    /// A missing confidence (a legacy fact) counts as `Low`.
+    #[must_use]
+    pub fn or_low(valor: Option<Self>) -> Self {
+        valor.unwrap_or(Self::Low)
+    }
 }
 
 impl Evento {
@@ -234,7 +304,9 @@ impl Evento {
             | Self::Descartado { pedido, .. }
             | Self::Reintentado { pedido, .. }
             | Self::CierreHistorico { pedido, .. }
-            | Self::GateTerminado { pedido, .. } => pedido,
+            | Self::GateTerminado { pedido, .. }
+            | Self::Revisado { pedido, .. }
+            | Self::RevisionCaida { pedido, .. } => pedido,
         }
     }
 
@@ -258,6 +330,8 @@ impl Evento {
             Self::Reintentado { .. } => "Reintentado",
             Self::CierreHistorico { .. } => "CierreHistorico",
             Self::GateTerminado { .. } => "GateTerminado",
+            Self::Revisado { .. } => "Revisado",
+            Self::RevisionCaida { .. } => "RevisionCaida",
         }
     }
 }

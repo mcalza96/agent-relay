@@ -72,21 +72,6 @@ impl Clase {
             Self::Estado => Modo::Consultable,
         }
     }
-
-    /// Every class, for table tests.
-    #[must_use]
-    pub fn todas() -> [Clase; 8] {
-        [
-            Self::Firma,
-            Self::Autorizacion,
-            Self::Decision,
-            Self::AlDueno,
-            Self::Tecnico,
-            Self::Resultado,
-            Self::Estado,
-            Self::Bloqueo,
-        ]
-    }
 }
 
 impl FromStr for Clase {
@@ -174,7 +159,17 @@ mod pruebas {
 
     #[test]
     fn tabla_una_fila_por_clase() {
-        let filas: Vec<(&str, &str, &str)> = Clase::todas()
+        let clases = [
+            Clase::Firma,
+            Clase::Autorizacion,
+            Clase::Decision,
+            Clase::AlDueno,
+            Clase::Tecnico,
+            Clase::Resultado,
+            Clase::Estado,
+            Clase::Bloqueo,
+        ];
+        let filas: Vec<(&str, &str, &str)> = clases
             .iter()
             .map(|c| (c.nombre(), c.rol(), c.modo().nombre()))
             .collect();

@@ -401,16 +401,3 @@ impl Serialize for Topes {
         estado.end()
     }
 }
-
-impl Topes {
-    /// Intervalos de relojes (`RELOJES` de `thresholds.py`): el período vive
-    /// aquí, sin copias; `None` no existe porque todo reloj Rust produce.
-    #[must_use]
-    pub fn relojes(&self) -> [(&'static str, f64); 3] {
-        [
-            ("barrido_intervalo_s", self.barrido_intervalo_s),
-            ("kick_intervalo_s", self.kick_intervalo_s),
-            ("vigia_intervalo_s", self.vigia_intervalo_s),
-        ]
-    }
-}

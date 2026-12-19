@@ -39,6 +39,9 @@ pub const CAMPOS: [&str; 21] = [
     "pr_retry",
     "retry_sha",
     "agente",
+    // The surface tab hosting the dev (`{"nombre", "handle"}`), when the
+    // role runs on one: the stop closes it.
+    "superficie",
 ];
 
 fn campos(entry: &Value, sin_id: bool) -> Map<String, Value> {

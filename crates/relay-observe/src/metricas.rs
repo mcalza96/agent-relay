@@ -5,6 +5,7 @@
 //! source and denominator; a missing datum says `sin dato`, it is never
 //! estimated. The clock is an argument: nothing here reads it.
 
+pub mod despertar;
 pub mod despliegue;
 pub mod fecha;
 pub mod fuentes;
@@ -221,6 +222,7 @@ pub fn medir(
     let (m10, perdidas) = linea::medir_perdidas(&f, &ventana);
     medidas.push(m9);
     medidas.push(m10);
+    medidas.push(despertar::m11_latencia_despertar(&f, &ventana));
     Informe {
         gestion: gestion.to_path_buf(),
         repo: f.repo.clone(),

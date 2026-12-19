@@ -10,9 +10,10 @@ use super::tick::qdir;
 use crate::consumidor::ahora_iso;
 use relay_core::json::texto;
 use relay_git::arbol::Git;
-use relay_harness::arrancar::{arrancar_con, LIMITE_CLI};
+use relay_harness::arrancar::{arrancar_en, LIMITE_CLI};
 use relay_harness::lanzar_opencode::{Arranque, Lanzar};
 use relay_harness::sesion::Opencode;
+use relay_harness::superficie::Superficie;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -74,6 +75,11 @@ pub struct Real<'a, G: Git> {
     pub corriendo: &'a dyn Fn(&Value) -> Option<bool>,
     /// The dev process `arrancar` started, recorded by `registrar`.
     pub dev: Option<u32>,
+    /// Surface the dev role runs on (`[roles.dev].superficie`), if any.
+    pub superficie: Option<&'a dyn Superficie>,
+    /// The surface tab `arrancar` opened, recorded by `registrar` in the
+    /// receipt so the stop closes it.
+    pub hospedado: Option<Value>,
 }
 
 impl<G: Git> Real<'_, G> {
@@ -117,6 +123,12 @@ impl<G: Git> Real<'_, G> {
 
 impl<G: Git> Mundo for Real<'_, G> {
     fn preparar(&mut self, entry: &Value) -> Result<Value, String> {
+        // REVISORES-AL-REGISTRAR: a reviewer runs in the request's own
+        // worktree at the registered head, already prepared by its dev. No
+        // worktree is created or re-pointed here.
+        if crate::revisores::es_entrada(entry) {
+            return Ok(Value::Null);
+        }
         let mut pedido = entry.clone();
         let extra = super::rama_pr::reusar(self.root, entry);
         if let (Some(p), Some(e)) = (
@@ -153,12 +165,17 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn arrancar(&mut self, entry: &Value, prompt: &str) -> Result<String, FallaCli> {
+        let buzon = if crate::revisores::es_entrada(entry) {
+            format!("{}-{}", crate::revisores::ROL, texto(entry, "ticket"))
+        } else {
+            format!("dev-{}", texto(entry, "ticket"))
+        };
         let a = Arranque {
             binario: self.binario,
             titulo: texto(entry, "title"),
             perfil: entry.get("perfil").and_then(Value::as_str),
             expected: entry.get("expected").and_then(Value::as_str),
-            buzon: &format!("dev-{}", texto(entry, "ticket")),
+            buzon: &buzon,
             modelo: self.modelo,
             directorio: entry.get("directory").and_then(Value::as_str),
         };
@@ -191,7 +208,10 @@ impl<G: Git> Mundo for Real<'_, G> {
         // IDENTIDAD-AGENTE: el token viaja en el entorno del agente; el id
         // del proveedor es un atributo que cambia con `/clear` o relanzamiento.
         super::entorno_dev::con_agente(&mut entorno, entry.get("agente").and_then(Value::as_str));
-        match arrancar_con(
+        let titulo = format!("dev {} [{}]", texto(entry, "ticket"), texto(entry, "id"));
+        match arrancar_en(
+            self.superficie,
+            &titulo,
             &cmd,
             prompt,
             Path::new(texto(entry, "directory")),
@@ -201,10 +221,11 @@ impl<G: Git> Mundo for Real<'_, G> {
             conocida.as_deref(),
             LIMITE_CLI,
         ) {
-            Ok((sid, pid)) => {
-                self.dev = Some(pid);
-                self.vigilar(entry, &sid, pid, &salida);
-                Ok(sid)
+            Ok(arrancado) => {
+                self.dev = Some(arrancado.pid);
+                self.hospedado = arrancado.superficie;
+                self.vigilar(entry, &arrancado.sid, arrancado.pid, &salida);
+                Ok(arrancado.sid)
             }
             Err(f) if adapter.cuota_agotada(&f.salida) => {
                 let ahora = std::time::SystemTime::now()
@@ -234,7 +255,24 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn registrar(&mut self, entry: &Value, sid: &str) -> Result<(), String> {
-        super::registrar::registrar(self.root, entry, sid, self.harness, self.dev, &ahora_iso())
+        // A reviewer is not a pedido: its claim keeps the session, no
+        // receipt moves (the consultive facts live in `Revisado` events
+        // once the verdict arrives).
+        if crate::revisores::es_entrada(entry) {
+            return crate::revisores::registrar_lanzamiento(
+                self.root,
+                entry,
+                sid,
+                self.harness,
+                self.dev,
+                &ahora_iso(),
+            );
+        }
+        let mut entry = entry.clone();
+        if let (Some(m), Some(h)) = (entry.as_object_mut(), self.hospedado.clone()) {
+            m.insert("superficie".into(), h);
+        }
+        super::registrar::registrar(self.root, &entry, sid, self.harness, self.dev, &ahora_iso())
     }
 
     fn registrada(&mut self, id: &str) -> Option<String> {
@@ -287,6 +325,11 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn prompt(&mut self, entry: &Value) -> String {
+        // The reviewer prompt is the rendered template, self-contained: no
+        // dev delivery block, no path rewrite of a ticket text.
+        if crate::revisores::es_entrada(entry) {
+            return texto(entry, "_prompt_text").to_string();
+        }
         let (root, project, id, ticket, pm) = (
             self.root.to_string_lossy().to_string(),
             texto(entry, "project"),
@@ -410,7 +453,10 @@ mod tests {
     fn the_dev_child_without_limits_gets_the_computed_caps() -> std::io::Result<()> {
         let dir = tempfile::tempdir()?;
         let env = dev_child_env(dir.path());
-        let n = relay_core::dev_limits::dev_threads(super::super::cupo_maquina::tope());
+        let n = relay_core::dev_limits::threads_for(
+            relay_core::dev_limits::machine_cores(),
+            super::super::cupo_maquina::tope(),
+        );
         for (k, v) in relay_core::dev_limits::thread_env(n) {
             assert_eq!(env.get(&k), Some(&v), "{k}");
         }

@@ -98,6 +98,8 @@ fn prompt_de(m: &Montaje, entry: &Value) -> String {
         opencode: None,
         corriendo: &corriendo,
         dev: None,
+        superficie: None,
+        hospedado: None,
     };
     Mundo::prompt(&mut real, entry)
 }

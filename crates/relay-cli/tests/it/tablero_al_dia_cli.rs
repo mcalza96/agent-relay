@@ -39,7 +39,7 @@ fn fila_estado() -> String {
 }
 
 struct Mundo {
-    _tmp: tempfile::TempDir,
+    _repo: relay_core::testkit::repo::Repo,
     app: PathBuf,
     root: PathBuf,
     dir: PathBuf,
@@ -49,28 +49,13 @@ struct Mundo {
 
 impl Mundo {
     fn nuevo() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let base = relay_core::fs::canonical(tmp.path()).unwrap();
-        let (app, remoto) = (base.join("app"), base.join("origin.git"));
+        let repo = relay_core::testkit::repo::Repo::nuevo().unwrap();
+        let base = repo.base().to_path_buf();
+        let app = repo.app().to_path_buf();
         let gestion = base.join("gestion");
         let root = gestion.join("inbox");
         std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-        std::fs::create_dir_all(&app).unwrap();
-        correr(&base, "git", &["init", "-q", "--bare", "origin.git"]);
-        let remoto_s = relay_core::fs::url_git_local(&remoto);
-        for args in [
-            &["init", "-q", "-b", "main"][..],
-            &["config", "user.email", "t@example.test"],
-            &["config", "user.name", "T"],
-            &["config", "core.hooksPath", "/dev/null"],
-            &["remote", "add", "origin", &remoto_s],
-            &["commit", "-q", "--allow-empty", "-m", "base"],
-            &["push", "-q", "origin", "main"],
-            &["fetch", "-q", "origin"],
-        ] {
-            correr(&app, "git", args);
-        }
-        let base_sha = correr(&app, "git", &["rev-parse", "HEAD"]);
+        let base_sha = repo.head().to_string();
         let dir = base.join(".scrum-worktrees").join("app").join(ID);
         let rama = format!("dev/{ID}");
         let dir_s = dir.to_string_lossy().to_string();
@@ -114,7 +99,7 @@ impl Mundo {
         std::fs::write(bin.join("gh"), "#!/bin/sh\necho '[]'\n").unwrap();
         correr(&bin, "chmod", &["755", "gh"]);
         Mundo {
-            _tmp: tmp,
+            _repo: repo,
             app,
             root,
             dir,

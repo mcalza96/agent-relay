@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_engine::firmante::{
-    adapters, sesion_actual, sesion_registrada, Adapter, Firmante, Sistema,
+    adapters, dir_adapters, sesion_actual, sesion_registrada, Adapter, Firmante, Sistema,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -35,6 +35,7 @@ fn claude() -> Vec<Adapter> {
         nombre: "claude".into(),
         variables_sesion: vec!["CLAUDE_CODE_SESSION_ID".into()],
         ejecutables: vec!["claude".into()],
+        vista: vec![],
     }]
 }
 
@@ -225,4 +226,12 @@ fn every_manifest_matches_its_python_adapter() {
             }
         }
     }
+}
+
+#[test]
+fn dir_adapters_is_the_adapters_folder_of_the_root() {
+    assert_eq!(
+        dir_adapters(Path::new("/repo/skill")).as_path(),
+        Path::new("/repo/skill/adapters")
+    );
 }
