@@ -41,7 +41,7 @@
 //! wrappers and their callers) and 5 (legacy file readers): every
 //! receipt/queue enumeration now answers from `relay_log` root readers
 //! (`receipt_at`, `receipts_with_path_at`, `queue_at`,
-//! `terminal_ids_at`, `discarded_queue_at`) and the S2 drained list is
+//! `discarded_queue_at`) and the S2 drained list is
 //! exactly those groups' files.
 
 const PATTERNS: [&str; 8] = [

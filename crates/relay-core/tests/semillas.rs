@@ -145,7 +145,9 @@ fn dev_detenido_despierta() {
 fn motor_registra_pr_quieta() {
     let p = corre(&ped(), &[flujo_base(), vec![S::Encolar]].concat());
     let t = corre_t(&p, &[S::Encolar]);
-    assert!(t[0].efectos().iter().any(|e| e.avisa_a("pm-urgencias")));
+    assert!(t[0].efectos().iter().any(
+        |e| matches!(e, Efecto::Avisar { destinatario, .. } if destinatario == "pm-urgencias")
+    ));
 }
 
 // CERRAR-UNLOCK-IDEMPOTENTE: cerrar lo cerrado no cambia nada.

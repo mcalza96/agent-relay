@@ -41,7 +41,7 @@ fn caso() -> Caso {
     let rec = json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": head,
                      "project": project, "commit": "c1", "preview": "",
                      "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}});
-    std::fs::write(root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
+    crate::recibo_tipado::escribir(&root, &rec);
     Caso {
         _repo: repo,
         gestion,
@@ -72,9 +72,20 @@ fn without_signatures_the_merge_is_pending_with_its_notice() {
     );
 }
 
+/// Drops the fixture's event DB: back to receipt files with no events, the
+/// shape of a request that registered no head (RONDA-POR-HEAD: the head
+/// is read from the events only).
+fn sin_eventos(c: &Caso) {
+    let db = relay_log::ruta_db(&c.root);
+    for sufijo in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{sufijo}", db.display()));
+    }
+}
+
 #[test]
 fn a_pr_with_requests_but_no_head_names_the_missing_registration() {
     let c = caso();
+    sin_eventos(&c);
     std::fs::write(
         c.root.join(".lanzar/T-1.delivery"),
         json!({"id": "T-1", "pr": 7, "status": "delivered",
@@ -170,6 +181,7 @@ fn a_signed_head_queues_once_and_another_sha_is_dropped() {
 #[test]
 fn a_pr_without_registered_head_does_nothing() {
     let c = caso();
+    sin_eventos(&c);
     std::fs::remove_file(c.root.join(".lanzar/T-1.delivery")).unwrap();
     let f = FalsoGitHub::default();
     assert_eq!(
@@ -211,7 +223,7 @@ fn a_rule_two_rejection_carries_its_motive_to_the_row_and_the_notice() {
     let rec = json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": head,
                      "project": project, "commit": "c1", "preview": "",
                      "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}});
-    std::fs::write(root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
+    crate::recibo_tipado::escribir(&root, &rec);
     std::fs::write(
         gestion.join(".sesiones/aprobaciones.jsonl"),
         format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),

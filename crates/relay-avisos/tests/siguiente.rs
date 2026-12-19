@@ -10,7 +10,7 @@ use relay_avisos::compromiso::PLAZO_SECS;
 use relay_avisos::drenar::{pasar, Ejecutor};
 use relay_avisos::evidencia::{Sesiones, Turno};
 use relay_avisos::siguiente::{
-    huella, siguiente, texto, Accion, DevIdlePush, FinishedDev, Hechos, QuietPr, Stuck,
+    hechos_de, huella, siguiente, texto, Accion, DevIdlePush, FinishedDev, Hechos, QuietPr, Stuck,
 };
 use relay_avisos::terminados::{pasar_terminados, Buzones};
 use relay_avisos::trabados::{abrir, bloqueados};
@@ -821,5 +821,102 @@ fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
         relay_log::compromiso::abiertos(&base).expect("rows").len(),
         1,
         "the push opened another commitment"
+    );
+}
+
+/// A row carrying only what `hechos_de` and `texto` read.
+fn fila(de: &str, objeto: Option<&str>) -> relay_log::compromiso::Encargo {
+    relay_log::compromiso::Encargo {
+        para: "PM-x".to_string(),
+        id: "M-9".to_string(),
+        de: de.to_string(),
+        abierta_ts: CUANDO.to_string(),
+        objeto: objeto.map(str::to_string),
+        desde: 0,
+        head: None,
+        progreso_ts: None,
+        empujes: 0,
+        hechos: None,
+        huella: None,
+        huella_n: 0,
+        huella_ts: None,
+        raiz: None,
+    }
+}
+
+#[test]
+fn a_system_reminder_names_the_fact_and_the_blocker_path() {
+    // `inbox send --to mergear` is refused, so the reminder must never
+    // name it: the obligation closes on the fact, and blockers go to the
+    // resolved PO mailbox as `[bloqueo]` citing the id (never a literal
+    // `PO.md` nobody reads).
+    for de in ["mergear", "lanzador"] {
+        let e = fila(de, Some("pr:owner/app#7@abc"));
+        let texto = texto(
+            &siguiente(e.objeto.as_deref(), &hechos_de(&e)),
+            &e,
+            "inbox",
+            "claude",
+        );
+        assert!(!texto.contains(&format!("--to {de}")), "{texto}");
+        assert!(!texto.contains("[respuesta]"), "{texto}");
+        assert!(texto.contains("head nuevo"), "{texto}");
+        assert!(texto.contains("merge"), "{texto}");
+        assert!(texto.contains("cierre"), "{texto}");
+        assert!(texto.contains("[bloqueo]"), "{texto}");
+        assert!(texto.contains("--to claude"), "{texto}");
+        assert!(!texto.contains("--to PO "), "{texto}");
+        assert!(texto.contains("--re M-9"), "{texto}");
+    }
+}
+
+#[test]
+fn a_system_question_names_the_event_never_the_refused_reply() {
+    // M-18433: the Stop hook rendered `inbox send --to gate-cola --re
+    // M-18433` for a `gate-test:` row, which `inbox send` refuses (system
+    // senders never receive). The reminder points at the event that closes
+    // it — the green gate run — and at the PO blocker path instead.
+    for objeto in [Some("gate-test:demo:m::wobbly"), None] {
+        let e = fila("gate-cola", objeto);
+        let texto = texto(
+            &siguiente(e.objeto.as_deref(), &hechos_de(&e)),
+            &e,
+            "inbox",
+            "claude",
+        );
+        assert!(!texto.contains("--to gate-cola"), "{texto}");
+        assert!(!texto.contains("[respuesta]"), "{texto}");
+        assert!(texto.contains("[bloqueo]"), "{texto}");
+        assert!(texto.contains("--to claude"), "{texto}");
+        assert!(texto.contains("--re M-9"), "{texto}");
+    }
+    let e = fila("gate-cola", Some("gate-test:demo:m::wobbly"));
+    let texto = texto(
+        &siguiente(e.objeto.as_deref(), &hechos_de(&e)),
+        &e,
+        "inbox",
+        "claude",
+    );
+    assert!(texto.contains("gate"), "{texto}");
+    assert!(
+        texto.contains("--objeto gate-test:demo:m::wobbly"),
+        "{texto}"
+    );
+}
+
+#[test]
+fn a_person_reminder_names_the_reply_that_closes_it() {
+    // The person branch of `texto` (siguiente.rs): the reply that closes the
+    // obligation names the sender, the PO mailbox and the id.
+    let e = fila("claude", None);
+    let texto = texto(
+        &siguiente(e.objeto.as_deref(), &hechos_de(&e)),
+        &e,
+        "inbox",
+        "claude",
+    );
+    assert!(
+        texto.contains("--to claude --from PM-x --re M-9"),
+        "{texto}"
     );
 }

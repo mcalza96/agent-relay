@@ -3,11 +3,8 @@
 //! entregar on accept) emits it. Regression for M-6732: a dev with the
 //! binary kept sending `[listo]` and the PM got two notices.
 
-use std::path::PathBuf;
-use std::process::Command;
-
 fn relay(args: &[&str]) -> (i32, String, String) {
-    let mut cmd = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")));
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.args(args);
     // The native send wakes the addressee; the suite never launches anything.
     cmd.env("SCRUM_TEST_REPO", "1");

@@ -32,6 +32,9 @@ that run in the container use `<exec prefix>`.
 - changing the model, the effort, or the config;
 - hacer push, abrir PR, hacer merge a main o publicar. El PM sube la rama y abre el PR; el PO hace el merge.
 
+**Reintento y base:** en un reintento, para traer main: `git merge origin/main`; nunca cherry-pick ni
+`merge -s ours` (la historia duplicada pasa la regla de base pero ensucia main).
+
 If a gate seems to need a change: STOP and report.
 
 **Deliver:** run `entregar --revisar` until green, then `entregar`.

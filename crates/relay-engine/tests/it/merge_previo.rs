@@ -57,7 +57,7 @@ fn recibo(c: &Caso, head: &str, preview: bool) {
     if preview {
         d["preview"] = json!("");
     }
-    std::fs::write(c.root.join(".lanzar/T-1.delivery"), d.to_string()).unwrap();
+    crate::recibo_tipado::escribir(&c.root, &d);
 }
 
 /// The PM's `ok` as the legacy receipt revision (the in-flight queue).
@@ -448,14 +448,12 @@ mod arbol_antes_de_cola {
         git(&project, &["add", "."]);
         git(&project, &["commit", "-qm", "pr"]);
         let head = git(&project, &["rev-parse", "HEAD"]);
-        std::fs::write(
-            root.join(".lanzar/T-1.delivery"),
-            json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": head,
+        crate::recibo_tipado::escribir(
+            &root,
+            &json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": head,
                    "project": project, "commit": "c1", "preview": "", "pm": "PM-x",
-                   "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}})
-            .to_string(),
-        )
-        .unwrap();
+                   "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}}),
+        );
         std::fs::write(
             gestion.join(".sesiones/aprobaciones.jsonl"),
             format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
@@ -560,14 +558,12 @@ mod arbol_antes_de_cola {
         std::fs::write(project.join("lib.rs"), "base\nhead_agrega\n").unwrap();
         git(&project, &["commit", "-qam", "head"]);
         let head = git(&project, &["rev-parse", "HEAD"]);
-        std::fs::write(
-            root.join(".lanzar/T-1.delivery"),
-            json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": head,
+        crate::recibo_tipado::escribir(
+            &root,
+            &json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": head,
                    "project": project, "commit": "c1", "preview": "", "pm": "PM-x",
-                   "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}})
-            .to_string(),
-        )
-        .unwrap();
+                   "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}}),
+        );
         std::fs::write(
             gestion.join(".sesiones/aprobaciones.jsonl"),
             format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),

@@ -112,7 +112,9 @@ impl Mundo {
     }
 
     /// PATH with a fake `gh` whose `pr view` answers `estado` (OPEN/CLOSED):
-    /// the forge seam the discard reads, never the real one.
+    /// the forge seam the discard reads, never the real one. Unix only: the
+    /// fake is a `sh` script.
+    #[cfg(unix)]
     pub fn gh_path(&self, estado: &str) -> String {
         let bin = self.root.parent().unwrap().join("bin");
         std::fs::create_dir_all(&bin).unwrap();

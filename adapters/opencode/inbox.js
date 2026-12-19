@@ -25,6 +25,13 @@ const root = () => join(raizGestion(PROJECT), "inbox");
 const BIN = fileURLToPath(new URL("../../bin/relay", import.meta.url));
 const RELAY = process.env.RELAY_PY || BIN;
 
+// IDENTIDAD-AGENTE: el título de una sesión puede llevar el token acuñado
+// (`PM-x · agente:<token>`, opencode serve comparte un proceso y no hay
+// entorno por sesión). El buzón es siempre la primera ficha del título.
+export function buzonDelTitulo(titulo) {
+  return String(titulo || "").split(" · ")[0].trim();
+}
+
 // COMPROMISO-C2: an idle session asks one thing — its open commitments
 // and their next action (`relay compromiso mios`) — and gets that answer
 // injected as a synthetic message. `experimental.idle` is the SDK hook
@@ -51,6 +58,21 @@ async function pushCommitments(api, sessionID, title) {
   }
   if (!out) return null;
   return injectTurnEnd(api, sessionID, out);
+}
+
+// DESPERTAR-EN-BORDE: the idle edge hands back the mail a busy wake left
+// pending. The core decides and delivers (`relay borde`); the plugin only
+// reports that this session went inactive, before `compromiso mios`.
+// Fail-open: a failed call never blocks the turn.
+function borde(projectDir, relayPy, root, sessionID) {
+  try {
+    const [cmd, ...args] = relayCmdPara(
+      projectDir, relayPy, "borde", root, "--sesion", sessionID, "--estado", "idle",
+    );
+    return execFileSync(cmd, args, { encoding: "utf8", timeout: 15000 }).trim();
+  } catch {
+    return "";
+  }
 }
 
 // TURN-END-OPENCODE-VIVO (owner 2026-12-09): every idle outcome leaves one
@@ -227,10 +249,13 @@ return {
           measure(root(), sid, "idle-no-push", session?.parentID ? "dev" : "no-title");
           return; // devs are one-shot
         }
+        // The edge first: deliver what a busy wake left pending. Then the
+        // turn-end policy and the commitment push, as before.
+        borde(PROJECT, RELAY, root(), sid);
         const stopActive = turnEndPushed.has(sid);
         const lastText = await readLastAssistant(api, sid);
         if (!lastText) {
-          const via = await pushCommitments(api, sid, session.title);
+          const via = await pushCommitments(api, sid, buzonDelTitulo(session.title));
           if (via) {
             turnEndPushed.add(sid);
             measure(root(), sid, "push", `compromiso:${via}`);
@@ -239,7 +264,7 @@ return {
           }
           return;
         }
-        const consulted = checkTurnEnd(PROJECT, RELAY, lastText, stopActive, session.title, root());
+        const consulted = checkTurnEnd(PROJECT, RELAY, lastText, stopActive, buzonDelTitulo(session.title), root());
         if (consulted.status === "block" && !stopActive) {
           const via = await injectTurnEnd(api, sid, consulted.reason);
           if (via) {
@@ -254,7 +279,7 @@ return {
         // Skipped when this turn already injected (stopActive), so an
         // idle retry never pushes twice.
         if (!stopActive) {
-          const via = await pushCommitments(api, sid, session.title);
+          const via = await pushCommitments(api, sid, buzonDelTitulo(session.title));
           if (via) {
             turnEndPushed.add(sid);
             measure(root(), sid, "push", `compromiso:${via}`);

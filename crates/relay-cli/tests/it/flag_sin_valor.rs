@@ -4,8 +4,7 @@
 //! nothing signed or registered. Absent optional flags stay absent: they
 //! reach the downstream checks instead of being rejected here.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
 fn relay(root: &Path, args: &[&str]) -> (i32, String, String) {
     let full: Vec<String> = std::iter::once("dev_worktree")
@@ -14,7 +13,7 @@ fn relay(root: &Path, args: &[&str]) -> (i32, String, String) {
         .chain(args.iter().copied())
         .map(str::to_string)
         .collect();
-    match Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")))
+    match relay_core::testkit::bin::relay!()
         .args(&full)
         .env("AGENT_RELAY_BUZON", "PM-x")
         .output()

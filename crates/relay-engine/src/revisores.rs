@@ -1,6 +1,8 @@
-//! Native reviewers at registration (REVISORES-AL-REGISTRAR).
+//! Native reviewers per PR head (REVISORES-AL-REGISTRAR, RONDA-POR-HEAD).
 //!
-//! When `registrar-pr` accepts a head, the motor enqueues one consultive
+//! When the PR head of a request changes (a `PrAbierta` at a new head, from
+//! `registrar-pr` or from a push), the transition asks for
+//! `Efecto::LaunchReviewers` and the motor enqueues one consultive
 //! review per lens into the launch queue (same queue, same machine quota as a
 //! dev). A reviewer runs once, fresh, reading only in the request's worktree
 //! at that head, and writes one JSON verdict. The motor records it as
@@ -13,6 +15,7 @@
 
 use relay_avisos::envio::{Entorno, Envio};
 use relay_config::proyecto::{self, RevisoresCfg};
+use relay_core::evento::Confidence;
 use relay_core::json::texto;
 use relay_git::arbol::Git;
 use serde_json::{json, Map, Value};
@@ -162,17 +165,6 @@ pub fn render(plantilla: &str, datos: &[(&str, &str)]) -> String {
         salida = salida.replace(&format!("{{{{{clave}}}}}"), valor);
     }
     salida
-}
-
-/// The head the receipt stands for (the registered PR head).
-#[must_use]
-pub fn head_vigente(root: &Path, pedido: &str) -> Option<String> {
-    let recibo = crate::receipt_base::show(root, pedido)?;
-    ["pr_head", "commit"]
-        .iter()
-        .find_map(|k| recibo.get(*k).and_then(Value::as_str))
-        .filter(|h| !h.is_empty())
-        .map(str::to_string)
 }
 
 /// Enqueues one review per lens for `e.head`, after retiring the pending
@@ -344,24 +336,47 @@ pub fn registrar_lanzamiento(
     Ok(())
 }
 
-/// Hook of `registrar-pr`: with `[revisores]` declared, enqueues the round for
-/// the accepted head. A review failure never fails a registration (the caller
-/// prints it).
-pub fn al_registrar(
+/// Runs the engine's `LaunchReviewers` effect (RONDA-POR-HEAD): with
+/// `[revisores]` declared, enqueues the round for `head` of `pedido`. A head
+/// that is no longer the current one, or an order that left the PR stages
+/// (merged, closed, discarded), has nothing to review. The launch record
+/// names the project, ticket and worktree; the diff base is `origin/main`
+/// (the launch base when it cannot be read).
+pub fn lanzar_ronda(
     root: &Path,
-    entry: &Value,
-    recibo: &Value,
-    base: &str,
+    pedido: &str,
+    head: &str,
     git: &dyn Git,
 ) -> Result<Vec<String>, String> {
-    let project = Path::new(texto(entry, "project"));
+    use relay_core::estado::Estado;
+    if relay_log::head_vigente_at(root, pedido).as_deref() != Some(head) {
+        return Ok(Vec::new());
+    }
+    let pid = relay_core::ids::PedidoId::nuevo(pedido).map_err(|e| e.to_string())?;
+    let estado = relay_log::connect_if_present(&relay_log::ruta_db(root))
+        .and_then(|b| relay_log::proyeccion::leer(&b, &pid).ok().flatten())
+        .map(|p| p.estado().clone());
+    if !matches!(
+        estado,
+        Some(Estado::PrAbierta { .. } | Estado::Firmada { .. } | Estado::EnColaMerge)
+    ) {
+        return Ok(Vec::new());
+    }
+    let entry = relay_log::launches_at(root)
+        .into_iter()
+        .rev()
+        .find(|e| texto(e, "id") == pedido)
+        .ok_or_else(|| format!("{pedido}: sin registro de lanzamiento"))?;
+    let project = Path::new(texto(&entry, "project"));
     let Some(cfg) = config(project) else {
         return Ok(Vec::new());
     };
-    let head = texto(recibo, "pr_head");
-    if head.is_empty() {
-        return Ok(Vec::new());
-    }
+    let base = git
+        .correr(project, &["rev-parse", "origin/main"])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| texto(&entry, "base").to_string());
     let conf = proyecto::leer(project).map_err(|e| e.to_string())?;
     let roles = conf.roles_vigentes();
     let harness = relay_config::roles::harness(&roles, ROL)
@@ -372,14 +387,14 @@ pub fn al_registrar(
         .unwrap_or_default();
     let e = Encargo {
         root,
-        pedido: texto(entry, "id"),
-        ticket: texto(entry, "ticket"),
-        pm: texto(entry, "pm"),
+        pedido,
+        ticket: texto(&entry, "ticket"),
+        pm: texto(&entry, "pm"),
         head,
-        base,
+        base: &base,
         project,
-        gestion: texto(entry, "gestion"),
-        workdir: Path::new(texto(entry, "directory")),
+        gestion: texto(&entry, "gestion"),
+        workdir: Path::new(texto(&entry, "directory")),
         harness: &harness,
         modelo: &modelo,
     };
@@ -392,6 +407,8 @@ pub struct Hallazgo {
     pub archivo: String,
     pub linea: Option<u64>,
     pub evidencia: String,
+    /// `severity: "blocking"`, or absent (fail closed); only `minor` is not.
+    pub blocking: bool,
 }
 
 impl Hallazgo {
@@ -413,11 +430,23 @@ pub struct Veredicto {
     pub lente: String,
     pub veredicto: String,
     pub hallazgos: Vec<Hallazgo>,
+    /// The lens's confidence; absent reads as `Low`.
+    pub confidence: Confidence,
+}
+
+impl Veredicto {
+    /// Findings of severity `blocking`.
+    #[must_use]
+    pub fn n_blocking(&self) -> u32 {
+        u32::try_from(self.hallazgos.iter().filter(|h| h.blocking).count()).unwrap_or(u32::MAX)
+    }
 }
 
 /// Parses the reviewer JSON. Invalid JSON, a missing head/lens or an unknown
 /// verdict is an error (the caller records a failed review); `devuelve`
-/// without one concrete finding is also invalid (a vote needs evidence).
+/// without one concrete finding is also invalid (a vote needs evidence), and
+/// so is `high` confidence with something left in `no_verificado`. An unknown
+/// confidence or severity spelling is invalid too.
 pub fn leer_veredicto(salida: &str) -> Result<Veredicto, String> {
     let v: Value =
         serde_json::from_str(salida.trim()).map_err(|e| format!("JSON inválido: {e}"))?;
@@ -439,6 +468,20 @@ pub fn leer_veredicto(salida: &str) -> Result<Veredicto, String> {
     let veredicto = campo("veredicto");
     if veredicto != "ok" && veredicto != "devuelve" {
         return Err(format!("veredicto desconocido {veredicto:?}"));
+    }
+    let confidence = match v.get("confidence").and_then(Value::as_str) {
+        None => Confidence::Low,
+        Some(c) => Confidence::parse(c.trim()).ok_or(format!("confidence desconocida {c:?}"))?,
+    };
+    let no_verificado = v
+        .get("no_verificado")
+        .and_then(Value::as_array)
+        .is_some_and(|xs| {
+            xs.iter()
+                .any(|x| x.as_str().map_or(!x.is_null(), |t| !t.trim().is_empty()))
+        });
+    if confidence == Confidence::High && no_verificado {
+        return Err("confidence high con no_verificado: lo no verificado baja la confianza".into());
     }
     let hallazgos: Vec<Hallazgo> = v
         .get("hallazgos")
@@ -462,14 +505,24 @@ pub fn leer_veredicto(salida: &str) -> Result<Veredicto, String> {
                         .and_then(Value::as_str)
                         .unwrap_or("")
                         .to_string();
-                    (!archivo.is_empty()).then_some(Hallazgo {
-                        archivo,
-                        linea,
-                        evidencia,
+                    let severity = match h.get("severity").and_then(Value::as_str) {
+                        // Fail closed: a finding without a severity is blocking.
+                        None | Some("blocking") => Ok(true),
+                        Some("minor") => Ok(false),
+                        Some(otra) => Err(format!("severity desconocida {otra:?}")),
+                    };
+                    (!archivo.is_empty()).then(|| {
+                        severity.map(|blocking| Hallazgo {
+                            archivo,
+                            linea,
+                            evidencia,
+                            blocking,
+                        })
                     })
                 })
-                .collect()
+                .collect::<Result<_, _>>()
         })
+        .transpose()?
         .unwrap_or_default();
     if veredicto == "devuelve" && hallazgos.is_empty() {
         return Err("devuelve sin hallazgos: un voto necesita evidencia".into());
@@ -480,6 +533,7 @@ pub fn leer_veredicto(salida: &str) -> Result<Veredicto, String> {
         lente,
         veredicto,
         hallazgos,
+        confidence,
     })
 }
 
@@ -498,8 +552,7 @@ struct EventoRevision<'a> {
     pedido: &'a str,
     head: &'a str,
     lente: &'a str,
-    veredicto: Option<&'a str>,
-    n_hallazgos: u32,
+    veredicto: Option<&'a Veredicto>,
     motivo: &'a str,
 }
 
@@ -514,14 +567,16 @@ impl EventoRevision<'_> {
         let en = Instante::nuevo(ahora.as_str()).map_err(|e| e.to_string())?;
         let actor = Actor::nuevo(ROL).map_err(|e| e.to_string())?;
         let evento = match self.veredicto {
-            Some(veredicto) => Evento::Revisado {
+            Some(v) => Evento::Revisado {
                 pedido: pid,
                 head,
                 lente: self.lente.to_string(),
-                veredicto: veredicto.to_string(),
-                n_hallazgos: self.n_hallazgos,
+                veredicto: v.veredicto.clone(),
+                n_hallazgos: u32::try_from(v.hallazgos.len()).unwrap_or(u32::MAX),
                 actor,
                 en,
+                confidence: Some(v.confidence),
+                n_blocking: v.n_blocking(),
             },
             None => Evento::RevisionCaida {
                 pedido: pid,
@@ -637,11 +692,14 @@ fn avisar_ronda(
 ///
 /// A claim whose head is no longer registered is discarded. With an output
 /// file, the verdict is recorded (or the failure, when the JSON is invalid).
-/// Without one, a dead or idle session and an expired claim count as a failed
-/// review. Every path retires the claim; nothing here blocks a merge.
+/// Without one, a dead session and an expired claim count as a failed review;
+/// a live one is waited on up to [`LIMITE_REVISION_S`]. Liveness is
+/// `viveza` (production: [`crate::reacciones::viveza_de`], the one owner;
+/// an idle session whose recorded process still runs is alive). Every path
+/// retires the claim; nothing here blocks a merge.
 pub fn procesar(
     root: &Path,
-    estado: &dyn Fn(&Value) -> Option<&'static str>,
+    viveza: &dyn Fn(&Value) -> crate::reacciones::Viveza,
     entorno: &dyn Entorno,
     ahora_s: f64,
 ) {
@@ -661,7 +719,7 @@ pub fn procesar(
             retirar(root, entry, "entrada de revisión incompleta");
             continue;
         }
-        let vigente = head_vigente(root, pedido);
+        let vigente = relay_log::head_vigente_at(root, pedido);
         if vigente.as_deref() != Some(head) {
             retirar(root, entry, "head ya no vigente");
             continue;
@@ -672,33 +730,37 @@ pub fn procesar(
             Some(texto) => recibir(root, entry, &texto, entorno),
             None => {
                 let sesion = texto(entry, "session");
+                use crate::reacciones::Viveza;
                 let vivo = if sesion.is_empty() {
-                    None
+                    Viveza::NoConsultable
                 } else {
-                    estado(entry)
+                    viveza(entry)
                 };
                 let ts = relay_core::tiempo::parsear_iso(&entrada.ts).unwrap_or(ahora_s);
                 match vivo {
-                    // A busy turn is waited on, but not forever: past the
-                    // limit it counts as failed like an unobservable one.
-                    Some("ocupada") => {
+                    // Only a dead session (its process ended) has finished
+                    // without a verdict.
+                    Viveza::Muerta => caer(
+                        root,
+                        entry,
+                        "la sesión terminó sin escribir su veredicto",
+                        entorno,
+                    ),
+                    // A live session, busy or idle between the steps of its
+                    // turn, is waited on, but not forever: past the limit it
+                    // counts as failed like an unobservable one.
+                    Viveza::Viva => {
                         if ahora_s - ts < LIMITE_REVISION_S {
                             continue;
                         }
                         caer(
                             root,
                             entry,
-                            "la revisión agotó su tiempo sin veredicto (sesión ocupada)",
+                            "la revisión agotó su tiempo sin veredicto (sesión viva)",
                             entorno,
                         )
                     }
-                    Some(_) => caer(
-                        root,
-                        entry,
-                        "la sesión terminó sin escribir su veredicto",
-                        entorno,
-                    ),
-                    None => {
+                    Viveza::NoConsultable => {
                         // No session yet: an expired claim never started.
                         // With an unobservable session, wait up to two hours.
                         let limite = if sesion.is_empty() {
@@ -739,7 +801,7 @@ pub fn procesar(
 }
 
 /// Hours a review may stay claimed without a verdict before it counts as
-/// failed: an unobservable session, or a busy one that never ends (a review
+/// failed: an unobservable session, or a live one that never ends (a review
 /// is consultive: it never blocks, but it does not linger forever either).
 pub const LIMITE_REVISION_S: f64 = 7200.0;
 
@@ -755,7 +817,6 @@ fn caer(
         head: texto(entry, "head"),
         lente: texto(entry, "lente"),
         veredicto: None,
-        n_hallazgos: 0,
         motivo,
     }
     .registrar(root)?;
@@ -784,8 +845,7 @@ fn recibir(
         pedido,
         head,
         lente,
-        veredicto: Some(&veredicto.veredicto),
-        n_hallazgos: u32::try_from(veredicto.hallazgos.len()).unwrap_or(u32::MAX),
+        veredicto: Some(&veredicto),
         motivo: "",
     }
     .registrar(root)?;
@@ -833,7 +893,7 @@ fn retirar(root: &Path, entry: &Value, motivo: &str) {
 /// «revisión en curso/no disponible». Never a requirement.
 #[must_use]
 pub fn linea_para_revisar(root: &Path, pedido: &str) -> String {
-    let head = head_vigente(root, pedido);
+    let head = relay_log::head_vigente_at(root, pedido);
     let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
         return "Revisores: revisión en curso/no disponible".to_string();
     };
@@ -843,7 +903,13 @@ pub fn linea_para_revisar(root: &Path, pedido: &str) -> String {
             continue;
         }
         partes.push(match r.veredicto {
-            Some(v) => format!("{} {} ({} hallazgos)", r.lente, v, r.n_hallazgos),
+            Some(v) => format!(
+                "{} {} ({} hallazgos) confianza {}",
+                r.lente,
+                v,
+                r.n_hallazgos,
+                r.confidence.as_str()
+            ),
             None => format!(
                 "{} revisión caída ({})",
                 r.lente,
@@ -973,6 +1039,7 @@ pub fn metricas(gestion: &Path) -> Metricas {
 #[allow(clippy::unwrap_used)]
 mod pruebas {
     use super::*;
+    use crate::reacciones::Viveza;
     use relay_core::ids::PedidoId;
     use relay_git::arbol::GitCli;
 
@@ -1053,7 +1120,7 @@ mod pruebas {
         let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
         let pid = PedidoId::nuevo("P-1").unwrap();
         let doc = json!({
-            "id": "P-1", "status": "registrado", "pr": 7, "pr_head": head,
+            "id": "P-1", "status": "delivered", "pr": 7, "pr_head": head,
             "commit": head, "ticket": "T-1", "branch": "dev/T-1", "base": head,
             "intento": "I-1", "project": c.project.to_string_lossy(),
             "directory": c.workdir.to_string_lossy(),
@@ -1253,6 +1320,86 @@ mod pruebas {
         assert!(linea.contains("inverso devuelve (1 hallazgos)"), "{linea}");
     }
 
+    /// Records one verdict of `P-1` at a fresh head and returns its facts.
+    fn registrar_salida(salida: &Value) -> Vec<relay_log::consultas::Revision> {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let entry = json!({
+            "id": id("P-1", &h, LENTE_INVERSO), "rol": ROL, "revisado": "P-1",
+            "head": h, "lente": LENTE_INVERSO, "lentes": [LENTE_INVERSO],
+            "ticket": "T-1", "pm": "PM-1",
+        });
+        let mut salida = salida.clone();
+        salida["head_revisado"] = json!(h);
+        let hecho = recibir(&c.root, &entry, &salida.to_string(), &Mundo).unwrap();
+        assert!(matches!(hecho, Procesado::Registrado(_)), "{hecho:?}");
+        let linea = linea_para_revisar(&c.root, "P-1");
+        assert!(linea.contains("confianza"), "the PM line shows it: {linea}");
+        revisiones(&c)
+    }
+
+    // REVISOR-CONFIANZA (a): the verdict's confidence reaches `Revisado`.
+    #[test]
+    fn a_verdict_with_confidence_is_recorded_in_revisado() {
+        let revs = registrar_salida(&json!({
+            "pedido": "P-1", "lente": LENTE_INVERSO, "veredicto": "ok",
+            "confidence": "medium", "hallazgos": [],
+        }));
+        assert_eq!(revs.len(), 1);
+        assert_eq!(revs[0].confidence, Confidence::Medium);
+    }
+
+    // REVISOR-CONFIANZA (b): unverified items forbid `high` confidence.
+    #[test]
+    fn high_confidence_with_unverified_items_is_an_invalid_verdict() {
+        let salida = json!({
+            "pedido": "P", "head_revisado": "abc1234", "lente": "inverso",
+            "veredicto": "ok", "confidence": "high", "hallazgos": [],
+            "no_verificado": ["could not run the binary"],
+        })
+        .to_string();
+        let err = leer_veredicto(&salida).unwrap_err();
+        assert!(err.contains("no_verificado"), "{err}");
+        // The same verdict at medium is accepted.
+        let medio = salida.replace("\"high\"", "\"medium\"");
+        assert_eq!(
+            leer_veredicto(&medio).unwrap().confidence,
+            Confidence::Medium
+        );
+    }
+
+    // REVISOR-CONFIANZA (d): `n_blocking` counts only `blocking` findings.
+    #[test]
+    fn n_blocking_counts_only_blocking_findings() {
+        let revs = registrar_salida(&json!({
+            "pedido": "P-1", "lente": LENTE_INVERSO, "veredicto": "devuelve",
+            "confidence": "high",
+            "hallazgos": [
+                {"archivo": "a.rs", "linea": 1, "evidencia": "e", "severity": "blocking"},
+                {"archivo": "b.rs", "linea": 2, "evidencia": "e", "severity": "minor"},
+                {"archivo": "c.rs", "linea": 3, "evidencia": "e", "severity": "minor"},
+                {"archivo": "d.rs", "linea": 4, "evidencia": "e", "severity": "blocking"},
+            ],
+        }));
+        assert_eq!(revs.len(), 1);
+        assert_eq!(revs[0].n_hallazgos, 4);
+        assert_eq!(revs[0].n_blocking, 2);
+    }
+
+    // A finding without `severity` counts as blocking: a reviewer that forgets
+    // the field cannot lower the gravity of what it found.
+    #[test]
+    fn a_finding_without_severity_counts_as_blocking() {
+        let revs = registrar_salida(&json!({
+            "pedido": "P-1", "lente": LENTE_INVERSO, "veredicto": "devuelve",
+            "confidence": "medium",
+            "hallazgos": [{"archivo": "a.rs", "linea": 1, "evidencia": "e"}],
+        }));
+        assert_eq!(revs.len(), 1);
+        assert_eq!(revs[0].n_blocking, 1);
+    }
+
     // (d) revisor caído: evento de caída y aviso, sin bloquear el pedido.
     #[test]
     fn un_revisor_caido_avisa_y_no_bloquea() {
@@ -1274,7 +1421,7 @@ mod pruebas {
             "2026-12-19T00:00:00Z",
         )
         .unwrap();
-        let estado = |_: &Value| Some("muerta");
+        let estado = |_: &Value| Viveza::Muerta;
         procesar(&c.root, &estado, &Mundo, 1.0);
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
         let revs = relay_log::consultas::revisiones_de(&base, "P-1");
@@ -1286,7 +1433,10 @@ mod pruebas {
             .unwrap_or("")
             .contains("sin escribir su veredicto"));
         // The order kept its state and the claim was retired.
-        assert_eq!(head_vigente(&c.root, "P-1").as_deref(), Some(h.as_str()));
+        assert_eq!(
+            relay_log::head_vigente_at(&c.root, "P-1").as_deref(),
+            Some(h.as_str())
+        );
         assert!(cola(&c)
             .iter()
             .all(|e| !e.suffix.ends_with(relay_log::CLAIM_SUFFIX)));
@@ -1318,7 +1468,7 @@ mod pruebas {
         )
         .unwrap();
         let ts = relay_core::tiempo::parsear_iso(cuando).unwrap();
-        let estado = |_: &Value| Some("ocupada");
+        let estado = |_: &Value| Viveza::Viva;
         // Within the limit the busy session is waited on: no event.
         procesar(&c.root, &estado, &Mundo, ts + 10.0);
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
@@ -1330,7 +1480,152 @@ mod pruebas {
         let revs = relay_log::consultas::revisiones_de(&base, "P-1");
         assert_eq!(revs.len(), 1);
         assert_eq!(revs[0].veredicto, None, "a failure, not a vote");
-        assert!(revs[0].motivo.as_deref().unwrap_or("").contains("ocupada"));
+        assert!(revs[0]
+            .motivo
+            .as_deref()
+            .unwrap_or("")
+            .contains("sesión viva"));
+    }
+
+    /// Writes a launched claim for `lente` of `P-1` at `h`, waiting on
+    /// `expected`; returns the claim timestamp in seconds.
+    fn reclamo(c: &Caso, h: &str, lente: &str, lentes: &[&str], cuando: &str) -> f64 {
+        let rid = id("P-1", h, lente);
+        let datos = json!({
+            "id": rid, "rol": ROL, "revisado": "P-1", "head": h,
+            "lente": lente, "lentes": lentes,
+            "ticket": "T-1", "pm": "PM-1", "harness": "opencode",
+            "session": format!("ses_{lente}"), "status": "launching",
+            "expected": dir(&c.root).join(format!("{rid}.json")).to_string_lossy(),
+        });
+        reserva::escribir(
+            &c.root,
+            &qdir(&c.root).join(format!("{rid}.json.claim")),
+            &datos,
+            cuando,
+        )
+        .unwrap();
+        relay_core::tiempo::parsear_iso(cuando).unwrap()
+    }
+
+    fn revisiones(c: &Caso) -> Vec<relay_log::consultas::Revision> {
+        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        relay_log::consultas::revisiones_de(&base, "P-1")
+    }
+
+    fn escribir_veredicto(c: &Caso, h: &str, lente: &str) {
+        let salida = json!({
+            "pedido": "P-1", "head_revisado": h, "lente": lente,
+            "veredicto": "ok", "hallazgos": [],
+        });
+        std::fs::create_dir_all(dir(&c.root)).unwrap();
+        std::fs::write(
+            dir(&c.root).join(format!("{}.json", id("P-1", h, lente))),
+            salida.to_string(),
+        )
+        .unwrap();
+    }
+
+    // (a) una sesión inactiva (entre pasos de un turno vivo) sin JSON antes
+    // del tope no cae: se espera como a una ocupada.
+    #[test]
+    fn una_sesion_inactiva_sin_json_antes_del_tope_no_cae() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let ts = reclamo(
+            &c,
+            &h,
+            LENTE_INVERSO,
+            &[LENTE_INVERSO],
+            "2026-12-19T00:00:00Z",
+        );
+        let estado = |_: &Value| Viveza::Viva;
+        procesar(&c.root, &estado, &Mundo, ts + 10.0);
+        assert!(revisiones(&c).is_empty(), "an idle session is waited on");
+        assert!(cola(&c)
+            .iter()
+            .any(|e| e.suffix.ends_with(relay_log::CLAIM_SUFFIX)));
+    }
+
+    // (b) una sesión muerta sin JSON cae una sola vez.
+    #[test]
+    fn una_sesion_muerta_sin_json_cae_una_vez() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let ts = reclamo(
+            &c,
+            &h,
+            LENTE_INVERSO,
+            &[LENTE_INVERSO],
+            "2026-12-19T00:00:00Z",
+        );
+        let estado = |_: &Value| Viveza::Muerta;
+        procesar(&c.root, &estado, &Mundo, ts + 10.0);
+        procesar(&c.root, &estado, &Mundo, ts + 20.0);
+        let revs = revisiones(&c);
+        assert_eq!(revs.len(), 1, "one failure, not one per tick");
+        assert!(revs[0]
+            .motivo
+            .as_deref()
+            .unwrap_or("")
+            .contains("sin escribir su veredicto"));
+    }
+
+    // (c) dos lentes del mismo pedido: cuando una escribe su JSON y termina,
+    // la otra (inactiva entre pasos en ese tick) sigue y escribe el suyo.
+    #[test]
+    fn dos_lentes_una_termina_y_la_otra_sigue() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let lentes = [LENTE_INVERSO, LENTE_COMPORTAMIENTO];
+        let cuando = "2026-12-19T00:00:00Z";
+        let ts = reclamo(&c, &h, LENTE_INVERSO, &lentes, cuando);
+        reclamo(&c, &h, LENTE_COMPORTAMIENTO, &lentes, cuando);
+        escribir_veredicto(&c, &h, LENTE_INVERSO);
+        let estado = |e: &Value| {
+            if texto(e, "lente") == LENTE_INVERSO {
+                Viveza::Muerta
+            } else {
+                Viveza::Viva
+            }
+        };
+        procesar(&c.root, &estado, &Mundo, ts + 10.0);
+        let revs = revisiones(&c);
+        assert_eq!(revs.len(), 1, "{revs:?}");
+        assert_eq!(revs[0].lente, LENTE_INVERSO);
+        escribir_veredicto(&c, &h, LENTE_COMPORTAMIENTO);
+        procesar(&c.root, &estado, &Mundo, ts + 20.0);
+        let revs = revisiones(&c);
+        assert_eq!(revs.len(), 2, "{revs:?}");
+        assert!(
+            revs.iter().all(|r| r.veredicto.as_deref() == Some("ok")),
+            "{revs:?}"
+        );
+    }
+
+    // (d) una sesión inactiva pasado el tope cae con el motivo de tiempo
+    // agotado.
+    #[test]
+    fn una_sesion_inactiva_pasado_el_tope_cae_por_tiempo() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let ts = reclamo(
+            &c,
+            &h,
+            LENTE_INVERSO,
+            &[LENTE_INVERSO],
+            "2026-12-19T00:00:00Z",
+        );
+        let estado = |_: &Value| Viveza::Viva;
+        procesar(&c.root, &estado, &Mundo, ts + LIMITE_REVISION_S + 1.0);
+        let revs = revisiones(&c);
+        assert_eq!(revs.len(), 1);
+        let motivo = revs[0].motivo.as_deref().unwrap_or("");
+        assert!(motivo.contains("agotó su tiempo"), "{motivo}");
     }
 
     // (d3) el lanzamiento guarda el proceso: un harness sin lector de sesión
@@ -1369,14 +1664,139 @@ mod pruebas {
     #[test]
     fn sin_config_de_revisores_no_se_encola_nada() {
         let c = caso(None);
-        let entry = json!({
-            "id": "P-1", "ticket": "T-1", "pm": "PM-1",
+        lanzar_p1(&c);
+        sembrar_pedido(&c, &head('a'));
+        let ids = lanzar_ronda(&c.root, "P-1", &head('a'), &GitCli).unwrap();
+        assert!(ids.is_empty(), "{ids:?}");
+        assert!(cola(&c).is_empty());
+    }
+
+    /// Writes the launch record of `P-1` (the fields the round reads).
+    fn lanzar_p1(c: &Caso) {
+        let entrada = json!({
+            "id": "P-1", "ticket": "T-1", "pm": "PM-1", "branch": "dev/T-1",
+            "base": "0123456789abcdef0123456789abcdef01234567",
             "project": c.project.to_string_lossy(), "gestion": c.gestion,
             "directory": c.workdir.to_string_lossy(),
         });
-        let recibo = json!({"pr_head": head('a')});
-        let ids = al_registrar(&c.root, &entry, &recibo, &head('b'), &GitCli).unwrap();
-        assert!(ids.is_empty(), "{ids:?}");
-        assert!(cola(&c).is_empty());
+        std::fs::create_dir_all(c.root.join(".lanzar")).unwrap();
+        std::fs::write(c.root.join(".lanzar/log"), format!("{entrada}\n")).unwrap();
+    }
+
+    /// A `PrAbierta` of `P-1` at `head` written straight as an event, the way
+    /// a push or a cohort re-place lands it (no `registrar-pr`).
+    fn pr_abierta(c: &Caso, head: &str) {
+        use relay_core::evento::{Actor, Evento, Instante};
+        use relay_core::ids::{NumeroPr, Sha};
+        let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        let evento = Evento::PrAbierta {
+            pedido: PedidoId::nuevo("P-1").unwrap(),
+            pr: NumeroPr::nuevo(7).unwrap(),
+            head: Sha::nuevo(head).unwrap(),
+            actor: Actor::nuevo("empujar").unwrap(),
+            en: Instante::nuevo("2026-12-19T00:01:00Z").unwrap(),
+        };
+        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
+        relay_log::registrar(&mut base, &evento, &format!("test/push#{n}"), None).unwrap();
+    }
+
+    /// Runs the engine's event-scoped effects pass once.
+    fn pasar_efectos(c: &Caso) {
+        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        relay_avisos::drenar::entregar_avisos(
+            &base,
+            &c.root,
+            1_800_000_000,
+            &crate::efectos_motor::EfectosMotor::new(&c.root),
+        )
+        .unwrap();
+    }
+
+    /// Pending (not discarded) reviewer requests per head.
+    fn pendientes(c: &Caso, h: &str) -> usize {
+        cola(c)
+            .iter()
+            .filter(|x| x.data["head"].as_str() == Some(h) && x.suffix == ".json")
+            .count()
+    }
+
+    // RONDA-POR-HEAD (a): a head that moves without a successful
+    // `registrar-pr` (a push whose registration is refused afterwards) still
+    // gets its round: the round is the engine's effect of the new head.
+    #[test]
+    fn a_new_head_without_registration_enqueues_its_round() {
+        let c = caso(Some(CONFIG));
+        lanzar_p1(&c);
+        let (h1, h2) = (head('a'), head('b'));
+        sembrar_pedido(&c, &h1);
+        pr_abierta(&c, &h2);
+        pasar_efectos(&c);
+        assert_eq!(pendientes(&c, &h2), 2, "{:?}", cola(&c));
+        assert_eq!(pendientes(&c, &h1), 0, "the old head is not reviewed");
+    }
+
+    // RONDA-POR-HEAD (b): reviewer, signature and merge read one head for
+    // the same PR, the order's last `PrAbierta`, even when the receipt was
+    // not rewritten (a cohort re-place lands only the event).
+    #[test]
+    fn reviewer_signature_and_merge_read_the_same_head() {
+        let c = caso(Some(CONFIG));
+        let (h1, h2) = (head('a'), head('b'));
+        sembrar_pedido(&c, &h1);
+        pr_abierta(&c, &h2);
+        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        let eventos = relay_log::head_vigente(&base, "P-1").unwrap();
+        assert_eq!(eventos.as_deref(), Some(h2.as_str()));
+        // Signature (`firma_nativa::juzgar`) and merge (`merge_cli`,
+        // `merge_auto`) read the PR head through `head_registrado`.
+        assert_eq!(
+            relay_request::recibos::head_registrado(&c.root, 7).unwrap(),
+            eventos
+        );
+        // The reviewer keeps only a verdict of that same head.
+        let entry = json!({
+            "id": id("P-1", &h2, LENTE_INVERSO), "rol": ROL, "revisado": "P-1",
+            "head": h2, "lente": LENTE_INVERSO, "lentes": [LENTE_INVERSO],
+            "ticket": "T-1", "pm": "PM-1",
+        });
+        let salida = json!({
+            "pedido": "P-1", "head_revisado": h2, "lente": LENTE_INVERSO,
+            "veredicto": "ok", "hallazgos": [],
+        })
+        .to_string();
+        assert!(matches!(
+            recibir(&c.root, &entry, &salida, &Mundo).unwrap(),
+            Procesado::Registrado(_)
+        ));
+    }
+
+    // RONDA-POR-HEAD (c): the same head registered twice is one round, even
+    // when the first one fell: relaunching a fallen round is another act.
+    #[test]
+    fn the_same_head_twice_is_one_round() {
+        let c = caso(Some(CONFIG));
+        lanzar_p1(&c);
+        let (h1, h2) = (head('a'), head('b'));
+        sembrar_pedido(&c, &h1);
+        pr_abierta(&c, &h2);
+        pasar_efectos(&c);
+        for x in cola(&c) {
+            let mut d = x.data.clone();
+            d["_path"] = json!(x.path.to_string_lossy());
+            retirar(&c.root, &d, "cayó");
+        }
+        assert_eq!(pendientes(&c, &h2), 0, "the round fell");
+        pr_abierta(&c, &h2);
+        pasar_efectos(&c);
+        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        let rondas: i64 = base
+            .query_row(
+                "SELECT COUNT(*) FROM outbox WHERE clave LIKE '%:revisores:' || ?1",
+                [h2.as_str()],
+                |f| f.get(0),
+            )
+            .unwrap();
+        assert_eq!(rondas, 1);
+        assert_eq!(pendientes(&c, &h2), 0, "no second round for the same head");
     }
 }

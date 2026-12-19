@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 use std::path::Path;
 
 /// `CAMPOS_REGISTRO`: the request fields the launch log keeps.
-pub const CAMPOS: [&str; 20] = [
+pub const CAMPOS: [&str; 22] = [
     "pm",
     "ticket",
     "prompt",
@@ -38,6 +38,10 @@ pub const CAMPOS: [&str; 20] = [
     "rama_pr",
     "pr_retry",
     "retry_sha",
+    "agente",
+    // The surface tab hosting the dev (`{"nombre", "handle"}`), when the
+    // role runs on one: the stop closes it.
+    "superficie",
 ];
 
 fn campos(entry: &Value, sin_id: bool) -> Map<String, Value> {
@@ -131,6 +135,12 @@ pub fn registrar(
                     relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
                 let rol = entry.get("rol").and_then(Value::as_str).unwrap_or("dev");
                 registrar_sesion(&base, rol, &hash, harness, sid, cuando)?;
+                // IDENTIDAD-AGENTE: el token del lanzamiento queda en la fila
+                // de la sesión; un relanzamiento del mismo pedido lo reusa.
+                if let Some(token) = entry.get("agente").and_then(Value::as_str) {
+                    relay_log::sesiones::vincular_token(&base, sid, rol, token)
+                        .map_err(|e| e.to_string())?;
+                }
             }
         }
     }

@@ -8,10 +8,9 @@
 //! cases of `test_publicar.py` (the dev/inconsistent rejections).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn relay(args: &[&str], env_extra: &[(&str, &str)]) -> (i32, String, String) {
-    let mut cmd = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")));
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.args(args);
     for (k, v) in env_extra {
         cmd.env(k, v);

@@ -22,6 +22,7 @@ expression: "informe.markdown().replace(&tmp, \"<TMP>\")"
 | 9. Gate tests — sin proyecto | runs 6 · gate time sin dato: no runs with split data · tests sin dato: no per-test data recorded in the window | gate events in eventos.db (fases, suite_s, preparacion_s, espera_s, pruebas) | gate runs of sin proyecto in the window (n=6) | 2026-11-23 |
 | 10. Línea (estaciones) | sin dato: línea por estación (sin dir de máquina) | tiempos.jsonl (sin dir de máquina) | líneas de tiempos.jsonl en la ventana (n=0) | 2026-11-23 |
 | 11. Pérdidas del flujo (etapas) | sin dato: pérdidas por etapa (sin Lanzado en la ventana) | inbox/.relay/eventos.db eventos (Lanzado, Arrancado, Entregado, PrAbierta, Descartado, Cerrado) + git log --merges repo | pedidos con Lanzado en la ventana (n=0) | 2026-11-23 |
+| 12. Latencia del despertar envío→entrega | sin dato: latencia envío→entrega del despertar (sin pares en la ventana) | eventos.db (mensaje.enviado → aviso.despertado) | despertares entregados en la ventana con envío registrado (n=0 de 0) | 2026-11-23 |
 
 ## Línea
 

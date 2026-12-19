@@ -314,14 +314,20 @@ fn from_an_empty_directory_to_a_merge_reaching_the_gate() {
                "project": app, "commit": "c1", "pm": "PM-x", "preview": ""})
     .to_string();
     std::fs::write(root.join(format!(".lanzar/{id}.delivery")), &datos).unwrap();
-    // The event store `init` built is the source of truth once it exists.
-    let base_db = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
-    base_db
-        .execute(
-            "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', '.delivery', '2026-12-16T00:00:00Z')",
-            rusqlite::params![id, datos],
-        )
-        .unwrap();
+    // The event store `init` built is the source of truth once it exists:
+    // the receipt and its events (the PR head is read from them only,
+    // RONDA-POR-HEAD).
+    let mut base_db = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
+    relay_log::importar_recibo(
+        &mut base_db,
+        &root,
+        &relay_core::ids::PedidoId::nuevo(id).unwrap(),
+        &serde_json::from_str(&datos).unwrap(),
+        "2026-12-16T00:00:00Z",
+        "test",
+        "test/recibo/T-1",
+    )
+    .unwrap();
 
     let ghbin = base.join("ghbin");
     std::fs::create_dir_all(&ghbin).unwrap();

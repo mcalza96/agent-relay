@@ -3,6 +3,7 @@
 // adapters/lib. La respuesta va en el formato de Claude que grok acepta
 // (`hookSpecificOutput.permissionDecision` / `updatedInput`); un bloqueo sale
 // por exit 2, el mismo deny que grok documenta (10-hooks.md).
+import { execFileSync } from "node:child_process";
 import { aplicarReglasCompartidas } from "../lib/shell_guard.js";
 import { devWorktree, inboxRoot } from "../lib/gestion.js";
 
@@ -89,8 +90,56 @@ export function procesar(payload, env = process.env) {
   return salidaTrasReglas(payload, e);
 }
 
+// DESPERTAR-EN-BORDE: el `Stop` de grok es el borde de inactividad. El núcleo
+// decide y entrega lo pendiente; este hook solo informa la inactividad de una
+// sesión de relay. Fail-open: un fallo nunca frena el cierre del turno.
+export function esParada(payload) {
+  const evento = String(payload?.hook_event_name || payload?.hookEventName || "").toLowerCase();
+  return evento === "stop";
+}
+
+// El ejecutable del núcleo: el argv que el plugin de claude recibe por
+// entorno, o `relay` del PATH (el lanzador lo deja ahí para sus hijos).
+export function relayArgv(env = process.env) {
+  const crudo = env.AGENT_RELAY_RELAY;
+  if (crudo) {
+    try {
+      const valor = JSON.parse(crudo);
+      if (Array.isArray(valor) && valor.length && valor.every(x => typeof x === "string")) {
+        return valor;
+      }
+    } catch {}
+  }
+  return ["relay"];
+}
+
+// argv del borde, o null cuando el evento no lo pide (no es Stop, no es una
+// sesión de relay o no hay id de sesión).
+export function pedidoBorde(payload, env = process.env) {
+  if (!esParada(payload)) return null;
+  const dir = payload.cwd || "";
+  if (!sesionRelay(dir, env)) return null;
+  const sesion = payload.session_id || payload.sessionId || env.GROK_SESSION_ID;
+  if (!sesion) return null;
+  return [
+    ...relayArgv(env),
+    "borde", inboxRoot(dir), "--sesion", sesion, "--estado", "idle",
+  ];
+}
+
+function borde(payload) {
+  const argv = pedidoBorde(payload);
+  if (!argv) return;
+  try {
+    execFileSync(argv[0], argv.slice(1), {
+      encoding: "utf8", timeout: 15000, stdio: ["ignore", "ignore", "ignore"],
+    });
+  } catch {}
+}
+
 export function crear() {
   const guard = () => leerPayload(payload => {
+    if (esParada(payload)) return borde(payload);
     const salida = procesar(payload);
     if (salida) console.log(JSON.stringify(salida));
   });

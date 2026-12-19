@@ -330,31 +330,3 @@ fn informe_y_manifiesto_fijan_la_paridad() {
     insta::assert_snapshot!(normaliza(&build::informe(&salida)));
     insta::assert_snapshot!(normaliza(&build::manifiesto(&archivos, &version)));
 }
-
-#[test]
-fn puente_manifiesto_responde_json() {
-    let tmp = repo();
-    armar(tmp.path());
-    let carga = serde_json::json!({"op": "dist.manifiesto", "repo": tmp.path()});
-    let respuesta = build::atender(&carga).expect("atiende");
-    assert_eq!(
-        respuesta
-            .get("version")
-            .and_then(|v| v.as_str())
-            .expect("version")
-            .len(),
-        7
-    );
-    let manifiesto = respuesta
-        .get("manifiesto")
-        .and_then(|v| v.as_str())
-        .expect("manifiesto");
-    assert!(manifiesto.contains("cli/relay.py"), "{manifiesto}");
-}
-
-#[test]
-fn puente_op_desconocida_falla_claro() {
-    let carga = serde_json::json!({"op": "dist.nada"});
-    let err = build::atender(&carga).expect_err("desconocida");
-    assert!(err.contains("dist.nada"), "{err}");
-}

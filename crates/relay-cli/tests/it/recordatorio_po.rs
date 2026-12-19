@@ -3,11 +3,12 @@
 //! the printed command must be accepted as is, including `--re` to the
 //! system-sent `M` it reminds.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
+
+use relay_avisos::siguiente::{hechos_de, siguiente, texto};
 
 fn relay(args: &[&str]) -> (i32, String, String) {
-    let mut cmd = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")));
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.args(args);
     // The native send wakes the addressee; the suite never launches anything.
     cmd.env("SCRUM_TEST_REPO", "1");
@@ -81,9 +82,14 @@ fn the_printed_system_reminder_is_sendable_as_is() {
         .and_then(|b| relay_log::compromiso::obtener(&b, "PM-x", "M-9"))
         .expect("row")
         .expect("open row");
-    let po = relay_config::po_de_en(&inbox);
+    let po = relay_config::buzon_de_rol_en(&inbox, "po").unwrap_or_else(|| "PO".to_string());
     assert_eq!(po, "claude", "the fixture declares po=claude");
-    let texto = relay_avisos::compromiso::recordatorio(&fila, &inbox.to_string_lossy(), &po);
+    let texto = texto(
+        &siguiente(fila.objeto.as_deref(), &hechos_de(&fila)),
+        &fila,
+        &inbox.to_string_lossy(),
+        &po,
+    );
     assert!(texto.contains("--to claude"), "{texto}");
     assert!(!texto.contains("--to PO "), "{texto}");
 

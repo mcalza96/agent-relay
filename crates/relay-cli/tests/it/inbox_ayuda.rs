@@ -1,12 +1,10 @@
 //! `relay inbox` with no action or `--help` prints the native usage, which
 //! names `lanzar` (the Python help it fell to did not).
 
-use std::process::Command;
-
 #[test]
 fn inbox_help_is_native_and_names_lanzar() {
     for args in [&["inbox"][..], &["inbox", "--help"][..]] {
-        let out = Command::new(env!("CARGO_BIN_EXE_relay"))
+        let out = relay_core::testkit::bin::relay!()
             .args(args)
             .output()
             .unwrap();

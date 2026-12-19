@@ -127,10 +127,8 @@ pub fn rechazo_candado_pr(
     head: &str,
     candados_ok: Option<&str>,
 ) -> Result<Option<String>, Error> {
-    let base = git
-        .correr(project, &["merge-base", main, head])
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|_| main.to_string());
+    let base =
+        relay_git::base_de_trabajo(git, project, main, head).unwrap_or_else(|| main.to_string());
     rechazo_candado_gate(git, project, &base, head, candados_ok)
 }
 
@@ -993,7 +991,7 @@ fn gate_env(
     let parent = format!("{tip}^2");
     let base = ["origin/main", parent.as_str()]
         .iter()
-        .find_map(|origin| git.correr(project, &["merge-base", origin, tip]).ok())
+        .find_map(|origin| relay_git::base_de_trabajo(git, project, origin, tip))
         .or_else(|| gate_base.map(str::to_string));
     if let Some(base) = base {
         env.insert("GATE_BASE".to_string(), base);
@@ -2076,8 +2074,8 @@ pub fn full(
     }
     let gate_base = match &req.gate_base {
         Some(base) => Some(
-            git.correr(&req.project, &["merge-base", base, &tip])
-                .map_err(fail)?,
+            relay_git::base_de_trabajo(git, &req.project, base, &tip)
+                .ok_or_else(|| fail(format!("git merge-base {base} {tip}: sin base común")))?,
         ),
         None => None,
     };

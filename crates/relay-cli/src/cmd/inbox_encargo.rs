@@ -64,18 +64,19 @@ fn ticket_ref_en(inbox: &Path, texto: &str) -> Option<String> {
     None
 }
 
-/// The fix text for a `[bloqueo]` naming a PR or ticket without `--objeto`,
-/// or `Ok(())` when the text names neither.
-fn arreglo_bloqueo(inbox: &Path, texto: &str) -> Result<(), String> {
+/// The fix text for a `[bloqueo]` or a person's `[encargo]` (`etiqueta`)
+/// naming a PR or ticket without `--objeto`, or `Ok(())` when the text
+/// names neither.
+fn arreglo_objeto(inbox: &Path, etiqueta: &str, texto: &str) -> Result<(), String> {
     if let Some(n) = pr_ref_en(texto) {
         return Err(format!(
-            "--objeto: this [bloqueo] names #{n} but declares no --objeto; \
+            "--objeto: this [{etiqueta}] names #{n} but declares no --objeto; \
              add --objeto pr:{n} so its commitment closes on the PR outcome"
         ));
     }
     if let Some(ticket) = ticket_ref_en(inbox, texto) {
         return Err(format!(
-            "--objeto: this [bloqueo] names ticket {ticket} but declares no --objeto; \
+            "--objeto: this [{etiqueta}] names ticket {ticket} but declares no --objeto; \
              add --objeto ticket:{ticket} so its commitment closes on the ticket outcome"
         ));
     }
@@ -111,19 +112,23 @@ pub fn validar(
             }
         }
     }
-    // A [bloqueo] that names a PR (`#NNNN`) or an existing ticket must
-    // declare --objeto, so the commitment it opens closes on that object's
-    // outcome instead of accumulating as a loose question. A dev sender
-    // naming its own ticket is exempt: `registrar` implies that object
-    // from the sender name. Only a [bloqueo] that opens a commitment owes
-    // an object: one that opens none (to its own sender) would be refused
-    // the --objeto it was told to add.
+    // A [bloqueo], or a person's [encargo], that names a PR (`#NNNN`) or
+    // an existing ticket must declare --objeto, so the commitment it opens
+    // closes on that object's outcome instead of accumulating as a loose
+    // question the engine escalates. System notices keep their own
+    // objects. A dev sender naming its own ticket is exempt: `registrar`
+    // implies that object from the sender name. Only a message that opens
+    // a commitment owes an object: one that opens none (to its own sender)
+    // would be refused the --objeto it was told to add.
+    let etiqueta = relay_avisos::ruteo::etiqueta(req.text);
+    let debe_objeto = etiqueta == "bloqueo"
+        || (etiqueta == "encargo" && !relay_avisos::ruteo::es_sistema(req.sender));
     if e.objeto.is_none()
-        && relay_avisos::ruteo::etiqueta(req.text) == "bloqueo"
+        && debe_objeto
         && relay_avisos::compromiso::abre(req.text, req.sender, to, true)
         && relay_avisos::compromiso::objeto_implicito(req.sender).is_none()
     {
-        arreglo_bloqueo(inbox, req.text)?;
+        arreglo_objeto(inbox, &etiqueta, req.text)?;
     }
     let Some(id) = e.re else {
         return Ok(());
@@ -318,7 +323,9 @@ mod pruebas {
 
     fn abierta(inbox: &std::path::Path, id: &str) -> bool {
         let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-        relay_log::compromiso::abierto(&base, "PM-x", id).expect("row")
+        relay_log::compromiso::obtener(&base, "PM-x", id)
+            .expect("row")
+            .is_some()
     }
 
     #[test]
@@ -425,6 +432,45 @@ mod pruebas {
         let (req, e) = respuesta_a("M-9");
         super::registrar(inbox, "PO", &req, &resultado(), &e).expect("register");
         assert!(abierta(inbox, "M-9"), "a reply closed the system row");
+    }
+
+    fn encargo(
+        sender: &'static str,
+        text: &'static str,
+        objeto: Option<&'static str>,
+    ) -> Result<(), String> {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let req = relay_notify::mailbox::SendRequest {
+            sender,
+            text,
+            when: CUANDO,
+            ticket: "",
+            event: None,
+        };
+        let e = super::Encargo { re: None, objeto };
+        super::validar(tmp.path(), "PM-x", &req, &e)
+    }
+
+    #[test]
+    fn person_encargo_naming_a_pr_without_objeto_is_refused_with_the_fix() {
+        let err = encargo("PO", "[encargo] revisa #2117", None).expect_err("refused");
+        assert!(err.contains("[encargo] names #2117"), "{err}");
+        assert!(err.contains("add --objeto pr:2117"), "{err}");
+    }
+
+    #[test]
+    fn person_encargo_naming_a_pr_with_objeto_passes() {
+        encargo("PO", "[encargo] revisa #2117", Some("pr:2117")).expect("passes");
+    }
+
+    #[test]
+    fn person_encargo_naming_nothing_passes() {
+        encargo("PO", "[encargo] revisa la cola", None).expect("passes");
+    }
+
+    #[test]
+    fn system_encargo_naming_a_pr_passes() {
+        encargo("vigilante", "[encargo] revisa #2117", None).expect("passes");
     }
 
     #[test]

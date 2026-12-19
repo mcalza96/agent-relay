@@ -3,10 +3,20 @@
 variables_sesion = ["OPENCODE_SESSION_ID"]
 ejecutables = ["opencode", "opencode-real", "opencode-pty"]
 
+# Inactivity edge (DESPERTAR-EN-BORDE): the adapter event that calls
+# `relay borde <inbox> --sesion <sid> --estado idle`, delivering mail a busy
+# wake left pending. Documentation of the contract only.
+evento_inactivo = "experimental.idle"
+
 # Dev child model key (DEV-SIN-CREDENCIALES): the only model credential the
 # launcher passes to a dev child of this adapter; every other known model
 # key never passes. Session vars above pass too.
 llave_modelo = "OPENCODE_API_KEY"
+
+# View command of a registered session (ORCA-ADAPTER): what a surface tab
+# runs to show a PM's session live (`relay orca vistas`). `{sesion}` is the
+# session id; the turn the wake delivers through the service shows in it.
+vista = ["opencode", "-s", "{sesion}"]
 
 # Capability matrix of the adapter (ADAPTER-MARCA-TOML): this file is the
 # port mark. States mirror the [matriz.*] states below (HARNESS-MATRIZ-F2).

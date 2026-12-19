@@ -8,9 +8,8 @@
 //! - its PR was closed without merge: discard it, or repoint the receipt to
 //!   an open PR with the same head (the relay);
 //! - its PR head, line integration or delivered commit is an ancestor of
-//!   `origin/main` and no recent merge is being closed by `mergear`: close
-//!   the request, or the whole line from the receipt that carries the
-//!   line's `pr_head`.
+//!   `origin/main` and no merge of it is alive in the gate queue (that
+//!   merge is `mergear`'s, which closes its own): close the request.
 //!
 //! The decision is pure over a [`Vista`]; the effects run through an
 //! [`Ejecutor`]. Production closes and discards with the same CLI a PO
@@ -93,8 +92,9 @@ pub trait Vista {
     fn entrega_verde(&self, _datos: &Value) -> bool {
         false
     }
-    /// A merge of the request running or queued in the gate queue.
-    /// Default: assumed (fail closed, the predecessor stays).
+    /// A merge of the request's PR at its head alive in the gate queue:
+    /// `mergear` owns that request's close. Default: assumed (fail closed,
+    /// neither closed nor replaced).
     fn merge_en_cola(&self, _datos: &Value) -> bool {
         true
     }
@@ -291,25 +291,8 @@ fn antiguedad<'a>(datos: &'a Value, id: &'a str) -> (f64, &'a str) {
     )
 }
 
-/// A merge younger than the grace is being closed by `mergear`.
-fn en_gracia(datos: &Value, ahora: f64, gracia_s: f64) -> bool {
-    let mergeado = texto_lleno(datos, "merged_at").or_else(|| {
-        datos
-            .get("observado")
-            .and_then(|o| texto_lleno(o, "merged_at"))
-    });
-    mergeado
-        .and_then(relay_core::epoch_of)
-        .is_some_and(|cuando| ahora - (cuando as f64) < gracia_s)
-}
-
 /// Effects for the receipts of one gestion, in receipt order.
-pub fn decidir(
-    recibos: &[(String, Value)],
-    vista: &dyn Vista,
-    ahora: f64,
-    gracia_s: f64,
-) -> Vec<Efecto> {
+pub fn decidir(recibos: &[(String, Value)], vista: &dyn Vista) -> Vec<Efecto> {
     let mut efectos = Vec::new();
     for (id, datos) in recibos {
         if !abierto(datos) {
@@ -342,7 +325,9 @@ pub fn decidir(
         if sha.is_empty() {
             continue;
         }
-        if en_gracia(datos, ahora, gracia_s) {
+        // A merge alive in the gate queue is `mergear`'s, and `mergear`
+        // closes its own request: one closer per merge (CIERRE-UN-DUENO).
+        if vista.merge_en_cola(datos) {
             continue;
         }
         efectos.push(Efecto::Cerrar {
@@ -485,14 +470,13 @@ pub fn pasar(
     vista: &dyn Vista,
     ejecutor: &mut dyn Ejecutor,
     ahora: f64,
-    gracia_s: f64,
 ) -> (Vec<String>, Vec<Aviso>) {
     thread_local! {
         static MEMORIA: RefCell<MemoriaFallos> = RefCell::new(MemoriaFallos::nuevo());
     }
     MEMORIA.with(|memoria| {
         let mut memoria = memoria.borrow_mut();
-        let salida = pasar_con_memoria(inbox, vista, ejecutor, ahora, gracia_s, &mut memoria);
+        let salida = pasar_con_memoria(inbox, vista, ejecutor, ahora, &mut memoria);
         (salida.lineas, salida.avisos)
     })
 }
@@ -504,10 +488,9 @@ pub fn pasar_con_memoria(
     vista: &dyn Vista,
     ejecutor: &mut dyn Ejecutor,
     ahora: f64,
-    gracia_s: f64,
     memoria: &mut MemoriaFallos,
 ) -> SalidaPaso {
-    pasar_en(inbox, vista, ejecutor, ahora, gracia_s, memoria, None)
+    pasar_en(inbox, vista, ejecutor, ahora, memoria, None)
 }
 
 /// [`pasar_con_memoria`] over the receipts of `alcance` only, or every
@@ -518,7 +501,6 @@ pub fn pasar_en(
     vista: &dyn Vista,
     ejecutor: &mut dyn Ejecutor,
     ahora: f64,
-    gracia_s: f64,
     memoria: &mut MemoriaFallos,
     alcance: Option<&crate::novedades::Alcance>,
 ) -> SalidaPaso {
@@ -541,10 +523,7 @@ pub fn pasar_en(
     } else {
         decidir_huerfanos(&recibos, vista, inbox.parent().unwrap_or(inbox))
     };
-    for efecto in decidir(&recibos, vista, ahora, gracia_s)
-        .into_iter()
-        .chain(huerfanos)
-    {
+    for efecto in decidir(&recibos, vista).into_iter().chain(huerfanos) {
         let id = match &efecto {
             Efecto::Cerrar { id, .. }
             | Efecto::Descartar { id, .. }
@@ -613,15 +592,15 @@ pub fn cerrar_pr_del_viejo(gh: &mut dyn GitHub, datos: &Value, nuevo: &str) -> R
         return Ok(());
     }
     let proyecto = texto_lleno(datos, "project").unwrap_or("");
-    let nombre = texto_lleno(datos, "pr_repo")
-        .map(str::to_string)
-        .or_else(|| gh.nombre_forja(proyecto).ok());
-    let Some(nombre) = nombre else { return Ok(()) };
-    gh.cerrar_pr(
-        &nombre,
+    // The close runs in the project checkout (the forge is inferred by `gh`
+    // there); `pr_repo` is only the API route of `pr_de_forja` above.
+    relay_git::retirar_pr(
+        gh,
+        proyecto,
         pr,
         &format!("Replaced by its rework {nuevo}; closing so the rework registers."),
     )
+    .map(|_| ())
     .map_err(|e| e.to_string())
 }
 
@@ -940,31 +919,17 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
     }
 
     fn merge_en_cola(&self, datos: &Value) -> bool {
-        let id = texto_lleno(datos, "id").unwrap_or("");
-        if relay_core::json::es_verdad(datos.get("merge_queued"))
-            || relay_core::json::es_verdad(datos.get("merge_encolado"))
-            || datos.get("merge").is_some_and(|m| !m.is_null())
-        {
-            return true;
-        }
         let Some(gestion) = self.gestion.as_deref() else {
             return true;
         };
-        let Ok(filas) = relay_gate::cola_io::leer(gestion) else {
+        let Ok(cola) = relay_gate::cola_io::leer(gestion) else {
             return true;
         };
         let pr = datos.get("pr").and_then(Value::as_u64).unwrap_or(0);
-        filas.iter().any(|f| {
-            f.tipo == "merge"
-                && relay_gate::cola::VIVOS.contains(&f.estado.as_str())
-                && (f.resto.get("request_id").and_then(Value::as_str) == Some(id)
-                    || f.resto
-                        .get("origen")
-                        .and_then(|o| o.get("request_id"))
-                        .and_then(Value::as_str)
-                        == Some(id)
-                    || (pr > 0 && f.pr == Some(pr)))
-        })
+        let head = texto_lleno(datos, "pr_head")
+            .or_else(|| texto_lleno(datos, "commit"))
+            .unwrap_or("");
+        crate::merge_auto::merge_vivo(&cola, pr, head)
     }
 }
 
@@ -1031,6 +996,14 @@ impl Ejecutor for EjecutorReal<'_> {
     }
 
     fn proyectar(&mut self, id: &str, datos: &Value, campos: Value) -> Result<(), String> {
+        // `datos` is the photo the pass read. Under the launch lock the live
+        // receipt must still be that photo: a writer that moved it meanwhile
+        // (a concurrent close) would be undone by this stale write, so
+        // nothing is written and the next pass decides over the new receipt.
+        let _candado = relay_request::candado::candado_lanzar(&self.inbox)?;
+        if !misma_foto(&self.inbox, id, datos) {
+            return Err(relay_log::Error::ReciboCambiado.to_string());
+        }
         let mut nuevos = datos.clone();
         let mapa = nuevos.as_object_mut().ok_or("recibo sin objeto")?;
         for (clave, valor) in campos.as_object().into_iter().flatten() {
@@ -1075,6 +1048,21 @@ impl Ejecutor for EjecutorReal<'_> {
             }
         }
     }
+}
+
+/// The live receipt of `id` is still `foto`, both read as the pass reads
+/// a receipt (ticket grafted, the pass's own `_` keys aside).
+fn misma_foto(inbox: &Path, id: &str, foto: &Value) -> bool {
+    let como_pasada = |datos: &Value| {
+        let mut neto = datos.clone();
+        relay_log::proyectar_recibo::graft_ticket(id, &mut neto);
+        if let Some(mapa) = neto.as_object_mut() {
+            mapa.retain(|clave, _| !clave.starts_with('_'));
+        }
+        neto
+    };
+    relay_log::receipt_at(inbox, id)
+        .is_some_and(|vigente| como_pasada(&vigente) == como_pasada(foto))
 }
 
 /// Whether `origen` already owns its event row: the same transition
@@ -1135,19 +1123,19 @@ impl Paso for PasoReal<'_> {
         self.listadas = Some(lista);
     }
 
-    fn pasar(&mut self, inbox: &Path, repo: &str, ahora: f64, cuando: &str) -> SalidaPaso {
-        self.pasar_real(inbox, repo, ahora, cuando, None)
+    fn pasar(&mut self, inbox: &Path, _repo: &str, ahora: f64, cuando: &str) -> SalidaPaso {
+        self.pasar_real(inbox, ahora, cuando, None)
     }
 
     fn pasar_acotado(
         &mut self,
         inbox: &Path,
-        repo: &str,
+        _repo: &str,
         ahora: f64,
         cuando: &str,
         alcance: &crate::novedades::Alcance,
     ) -> SalidaPaso {
-        self.pasar_real(inbox, repo, ahora, cuando, Some(alcance))
+        self.pasar_real(inbox, ahora, cuando, Some(alcance))
     }
 }
 
@@ -1155,13 +1143,10 @@ impl PasoReal<'_> {
     fn pasar_real(
         &mut self,
         inbox: &Path,
-        repo: &str,
         ahora: f64,
         cuando: &str,
         alcance: Option<&crate::novedades::Alcance>,
     ) -> SalidaPaso {
-        let gracia_min =
-            relay_config::leer(Path::new(repo)).map_or(30.0, |cfg| cfg.topes.gracia_cierre_min);
         let gh = relay_git::GhCli;
         let vista = VistaReal::new(&gh)
             .con_gestion(inbox.parent().unwrap_or(inbox))
@@ -1181,7 +1166,6 @@ impl PasoReal<'_> {
             &vista,
             &mut ejecutor,
             ahora,
-            gracia_min * 60.0,
             &mut *self.memoria,
             alcance,
         );

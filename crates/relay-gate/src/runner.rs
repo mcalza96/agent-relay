@@ -53,19 +53,9 @@ pub struct Corrida {
     pub expiro: bool,
 }
 
-/// `shlex.quote`: quotes only when the text needs it.
-#[must_use]
-pub fn citar(texto: &str) -> String {
-    let seguro = !texto.is_empty()
-        && texto
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"@%+=:,./-_".contains(&b));
-    if seguro {
-        texto.to_string()
-    } else {
-        format!("'{}'", texto.replace('\'', "'\\''"))
-    }
-}
+/// `shlex.quote`, owned by `relay-core` (the launcher's surface wrapper
+/// quotes with it too).
+pub use relay_core::texto::citar;
 
 /// Copy `tubo` into `buf` chunk by chunk until EOF.
 fn leer_en<R: Read + Send + 'static>(
@@ -175,7 +165,10 @@ pub fn correr(
                     // the single process owner, then the direct child either
                     // way. The child keeps no group of its own: the timeout
                     // path never relied on one.
-                    relay_core::proceso::terminar_arbol(hijo.id() as i32);
+                    // candado-detencion: acepta-sin-prueba: es un hijo propio del
+                    // gate que ya pasó su tope; `expiro` sigue su curso y su
+                    // liveness no cambia el veredicto.
+                    let _ = relay_core::proceso::terminar_arbol(hijo.id() as i32);
                     let _ = hijo.kill();
                     expiro = true;
                     break;

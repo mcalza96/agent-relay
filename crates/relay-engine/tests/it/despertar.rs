@@ -10,16 +10,18 @@
 
 use relay_core::tiempo::{iso_segundos, parsear_estampa};
 use relay_engine::despertar::{
-    bucle, cola_log, decidir_ronda, es_agrupable, estampa, etiqueta_de, ids_anunciados, registrar,
-    ultimo_despertar, Directiva, NoLeido, Puerta, Ronda,
+    bucle, cola_log, decidir_ronda, es_agrupable, estampa, etiqueta_de, ids_anunciados, leer_log,
+    pendientes_vencidos, registrar, retomar_vencidos, ultimo_despertar, Directiva, NoLeido, Puerta,
+    Ronda,
 };
 use relay_engine::despertar_ancla::{
-    anclas_entregadas, anotar_ancla, debe_traer_ancla, diferencia, entregar_efecto, filas_ancla,
-    huella, motivo_ancla, MotivoAncla,
+    anclas_entregadas, anotar_ancla, debe_traer_ancla, diferencia, filas_ancla, huella,
+    motivo_ancla, MotivoAncla,
 };
 use relay_engine::despertar_cuota::{cuota_atender, cuota_reencolados};
 use relay_harness::testkit::FalsoHarness;
 use std::collections::HashSet;
+use std::path::Path;
 
 fn ronda_base() -> Ronda {
     Ronda {
@@ -70,6 +72,7 @@ fn un_aviso_a_buzon_dormido_produce_exactamente_un_despertar() {
         let mut puerta = Puerta {
             construir_aviso: &mut construir,
             registrar_decision: &mut registrar_linea,
+            dejar_pendiente: None,
             mensaje_sin_sesion: &sin_sesion,
             observar_ronda: None,
             avisar_sin_sesion: None,
@@ -205,7 +208,12 @@ fn ronda_agrupada_espera_solo_con_ventana_y_despertar_reciente() {
 fn ronda_ocupada_termina_sin_entregar() {
     let mut ronda = ronda_base();
     ronda.ocupada = true;
-    assert_eq!(decidir_ronda(&ronda), Directiva::Ocupada);
+    assert_eq!(
+        decidir_ronda(&ronda),
+        Directiva::Ocupada {
+            nuevos: vec!["M-1".to_string()]
+        }
+    );
     let casa = tempdir();
     let root = casa.path();
     let mut harness = FalsoHarness::nuevo()
@@ -225,6 +233,7 @@ fn ronda_ocupada_termina_sin_entregar() {
     let mut puerta = Puerta {
         construir_aviso: &mut construir,
         registrar_decision: &mut registrar_linea,
+        dejar_pendiente: None,
         mensaje_sin_sesion: &sin_sesion,
         observar_ronda: None,
         avisar_sin_sesion: None,
@@ -263,6 +272,7 @@ fn bucle_con_anunciados_congelados_choca_con_el_tope() {
     let mut puerta = Puerta {
         construir_aviso: &mut construir,
         registrar_decision: &mut registrar_linea,
+        dejar_pendiente: None,
         mensaje_sin_sesion: &sin_sesion,
         observar_ronda: None,
         avisar_sin_sesion: None,
@@ -396,24 +406,6 @@ fn cuota_reanuda_exactamente_las_sesiones_de_la_marca() {
     );
 }
 
-// Service freshness decision (retired orchestration, kept decision).
-#[test]
-fn efecto_despertar_pasa_por_el_harness() {
-    let efecto = relay_core::Efecto::despertar("PM-x", "ses-1");
-    let mut libre = FalsoHarness::nuevo().con_sesion("PM-x", "ses-1");
-    let (buzon, sesion) = match &efecto {
-        relay_core::Efecto::Despertar { buzon, sesion } => (buzon.clone(), sesion.clone()),
-        _ => panic!("despertar"),
-    };
-    assert!(entregar_efecto(&buzon, &sesion, "aviso", &mut libre));
-    assert_eq!(libre.entregados().len(), 1);
-    let mut ocupada = FalsoHarness::nuevo()
-        .con_sesion("PM-x", "ses-1")
-        .con_ocupada("ses-1");
-    assert!(!entregar_efecto(&buzon, &sesion, "aviso", &mut ocupada));
-    assert!(ocupada.entregados().is_empty());
-}
-
 // Parity with the pre-bridge Python (`fixtures/despertar-paridad.json`).
 //
 // Captured by running the pre-ticket `wakeup/wake_core.py` + `wake_loop.py`
@@ -523,6 +515,7 @@ fn corre_caso(
         let mut puerta = Puerta {
             construir_aviso: &mut construir,
             registrar_decision: &mut registrar_linea,
+            dejar_pendiente: None,
             mensaje_sin_sesion: &sin_sesion,
             observar_ronda: None,
             avisar_sin_sesion: None,
@@ -664,4 +657,179 @@ fn paridad_cuota_con_el_python_previo() {
         .map(|v| v.as_str().unwrap().to_string())
         .collect();
     assert_eq!(cuota_reencolados(marca_reanudar, &registros), reencolados);
+}
+
+// DESPERTAR-EN-BORDE: a wake that cannot deliver leaves the batch pending and
+// the idle edge (or the motor backstop) retries it, with no new queue.
+
+/// One wake pass over the real decision log; the pending sink collects what
+/// the nucleus left for the edge.
+fn pasada(
+    root: &Path,
+    harness: &mut FalsoHarness,
+    mensajes: &[(&str, &str)],
+    ventana_s: f64,
+    ahora: f64,
+    pendientes: &mut Vec<(Vec<String>, String)>,
+) -> String {
+    let sin_leer: Vec<NoLeido> = mensajes
+        .iter()
+        .map(|(id, texto)| NoLeido {
+            id: (*id).to_string(),
+            texto: (*texto).to_string(),
+        })
+        .collect();
+    let mut no_leidos = || sin_leer.clone();
+    let anunciados = |sid: &str| ids_anunciados(&leer_log(root), "PM-x", sid);
+    let mut construir = |ids: &[String]| (format!("aviso {}", ids.join(" ")), ids.to_vec());
+    let mut registrar_linea = |que: &str| {
+        registrar(root, "PM-x", que, ahora, 0).expect("registra");
+    };
+    let sin_sesion = || "sin sesion".to_string();
+    let mut dejar = |ids: &[String], motivo: &str| {
+        pendientes.push((ids.to_vec(), motivo.to_string()));
+    };
+    let mut puerta = Puerta {
+        construir_aviso: &mut construir,
+        registrar_decision: &mut registrar_linea,
+        dejar_pendiente: Some(&mut dejar),
+        mensaje_sin_sesion: &sin_sesion,
+        observar_ronda: None,
+        avisar_sin_sesion: None,
+        tras_entregar: None,
+    };
+    bucle(
+        root,
+        "PM-x",
+        harness,
+        &mut no_leidos,
+        &anunciados,
+        &mut puerta,
+        ventana_s,
+        &|| ahora,
+    )
+}
+
+#[test]
+fn borde_ocupado_queda_pendiente_y_el_borde_idle_lo_entrega_una_vez() {
+    let casa = tempdir();
+    let root = casa.path();
+    let mensajes = [("M-1", "[encargo] hazlo")];
+    let mut pendientes = Vec::new();
+    // Busy session: no delivery, the batch stays pending.
+    let mut ocupado = FalsoHarness::nuevo()
+        .con_sesion("PM-x", "ses-1")
+        .con_ocupada("ses-1");
+    let linea = pasada(root, &mut ocupado, &mensajes, 0.0, 1_000.0, &mut pendientes);
+    assert_eq!(linea, "busy: ses-1");
+    assert!(ocupado.entregados().is_empty());
+    assert_eq!(
+        pendientes,
+        vec![(vec!["M-1".to_string()], "busy".to_string())]
+    );
+    // Idle edge: the same pending batch is delivered exactly once.
+    let mut libre = FalsoHarness::nuevo().con_sesion("PM-x", "ses-1");
+    pasada(root, &mut libre, &mensajes, 0.0, 1_000.0, &mut pendientes);
+    assert_eq!(libre.entregados().len(), 1);
+    assert_eq!(libre.entregados()[0].0, "ses-1");
+    // Second edge with no new mail: nothing.
+    let mut otra = FalsoHarness::nuevo().con_sesion("PM-x", "ses-1");
+    pasada(root, &mut otra, &mensajes, 0.0, 1_000.0, &mut pendientes);
+    assert!(otra.entregados().is_empty());
+    assert_eq!(pendientes.len(), 1, "only the busy pass left a mark");
+}
+
+#[test]
+fn borde_agrupable_tambien_queda_pendiente() {
+    let casa = tempdir();
+    let root = casa.path();
+    // A wake 100 s ago, inside the 300 s grouping window.
+    registrar(root, "PM-x", "woke ses-1 for M-0", 900.0, 0).expect("registra");
+    let mut harness = FalsoHarness::nuevo().con_sesion("PM-x", "ses-1");
+    let mut pendientes = Vec::new();
+    let linea = pasada(
+        root,
+        &mut harness,
+        &[("M-1", "[aviso] info")],
+        300.0,
+        1_000.0,
+        &mut pendientes,
+    );
+    assert!(linea.starts_with("agrupado:"), "{linea}");
+    assert!(harness.entregados().is_empty());
+    assert_eq!(
+        pendientes,
+        vec![(vec!["M-1".to_string()], "agrupado".to_string())]
+    );
+}
+
+#[test]
+fn borde_respaldo_entrega_un_pendiente_viejo_sin_borde() {
+    let casa = tempdir();
+    let inbox = casa.path().join("inbox");
+    std::fs::create_dir_all(inbox.join(".relay")).expect("dirs");
+    let base = relay_log::esquema::conectar(&relay_log::ruta_db(&inbox)).expect("eventos.db");
+    let sent = "2026-12-19 09:50 +0000";
+    // M-1: old pending, still unread: the backstop retries it.
+    // M-2: old pending, already delivered later: resolved.
+    // M-3: old pending, read since: resolved.
+    // M-4: fresh pending: the edge still owns it.
+    for id in ["M-1", "M-2", "M-3", "M-4"] {
+        relay_log::buzon::record_sent(&base, "PM-x", id, "motor", "[encargo] x", sent, 0)
+            .expect("sent");
+    }
+    relay_log::buzon::record_ack(&base, "PM-x", "M-3", sent, "2026-12-19 09:55 +0000", "PM-x")
+        .expect("ack");
+    for (id, ts) in [
+        ("M-1", "2026-12-19 09:52 +0000"),
+        ("M-2", "2026-12-19 09:52 +0000"),
+        ("M-3", "2026-12-19 09:52 +0000"),
+        ("M-4", "2026-12-19 09:58 +0000"),
+    ] {
+        relay_log::aviso::registrar(
+            &base,
+            "PM-x",
+            id,
+            "aviso.pendiente",
+            &serde_json::json!({"motivo": "busy"}),
+            "busy:ses-1",
+            ts,
+        )
+        .expect("pendiente");
+    }
+    relay_log::aviso::registrar(
+        &base,
+        "PM-x",
+        "M-2",
+        "aviso.despertado",
+        &serde_json::json!({"sesion": "ses-1"}),
+        "opencode:ses-1",
+        "2026-12-19 09:53 +0000",
+    )
+    .expect("despertado");
+    drop(base);
+    let ahora = relay_core::tiempo::parsear_estampa("2026-12-19 10:00 +0000").expect("ahora");
+    let vencidos = pendientes_vencidos(&inbox, ahora, 300.0);
+    assert_eq!(vencidos.len(), 1, "{vencidos:?}");
+    assert_eq!(vencidos[0].buzon, "PM-x");
+    assert_eq!(vencidos[0].ids, vec!["M-1".to_string()]);
+    // No edge: the backstop itself wakes the mailbox and the wake delivers.
+    let mut harness = FalsoHarness::nuevo().con_sesion("PM-x", "ses-1");
+    let mut retomados = Vec::new();
+    let mut despertar = |buzon: &str| {
+        retomados.push(buzon.to_string());
+        let mut pendientes = Vec::new();
+        pasada(
+            &inbox,
+            &mut harness,
+            &[("M-1", "[encargo] x")],
+            0.0,
+            ahora,
+            &mut pendientes,
+        );
+    };
+    let retomados_por_el_respaldo = retomar_vencidos(&inbox, ahora, 300.0, &mut despertar);
+    assert_eq!(retomados_por_el_respaldo.len(), 1);
+    assert_eq!(retomados, vec!["PM-x".to_string()]);
+    assert_eq!(harness.entregados().len(), 1);
 }

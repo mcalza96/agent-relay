@@ -171,15 +171,42 @@ pub fn deriva_returned(recibo: &serde_json::Value, en_main: bool) -> bool {
     })
 }
 
+/// Whether the receipt decides the row: a discarded or superseded attempt
+/// never does; a `closed` receipt is the integration itself and stays.
+#[must_use]
+pub fn decides_row(entrega: &Entrega) -> bool {
+    let status = entrega
+        .datos
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    !relay_log::consultas::es_final(status) || relay_log::consultas::normalizar(status) == "closed"
+}
+
+/// Whether the receipt records an integrated attempt: the `mergeado`
+/// status a `Mergeada` event projects, or an imported `merged_at`. A squash
+/// merge leaves the PR head out of main, so `en_main` alone misses it.
+fn merged(entrega: &Entrega) -> bool {
+    let status = entrega
+        .datos
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    matches!(
+        relay_log::consultas::normalizar(status),
+        "mergeado" | "mergeada" | "integrado"
+    ) || entrega.datos.get("merged_at").is_some_and(|v| !v.is_null())
+}
+
 /// The single state computation, from receipts and `origin/main`.
 ///
 /// Mirrors `status.estado_derivado` decision order: sticky `deferred` /
 /// `dropped`; `returned` unless a merge in main or a posterior launch wins;
-/// live launches beat deliveries; the last delivery decides (`returned`,
-/// squash-close, `in progress` without PR, `reported` with PR, `closed`
-/// when the deliveries cover the declared `## Partes`); forge PR closes;
-/// migration grace for written `closed`/`reported` without any receipt or
-/// live launch; else `pending`. Returns `(derivado, motivo)`.
+/// live launches beat deliveries; the last deciding delivery decides
+/// (`returned`, squash-close, `in progress` without PR, `reported` with PR,
+/// `closed` when the deliveries cover the declared `## Partes`); forge PR
+/// closes; migration grace for written `closed`/`reported` without any
+/// receipt or live launch; else `pending`. Returns `(derivado, motivo)`.
 ///
 /// FUENTE-UNICA-S6: no `Cierra:`-trailer input (the mechanism is dead).
 #[must_use]
@@ -211,8 +238,9 @@ pub fn derivar(
         let motivo = motivo_para("in progress").to_string();
         return ("in progress".to_string(), motivo);
     }
-    if let Some(vigente) = entregas.last() {
-        let puesta = vigente.en_main;
+    let decidibles: Vec<&Entrega> = entregas.iter().filter(|e| decides_row(e)).collect();
+    if let Some(vigente) = decidibles.last() {
+        let puesta = vigente.en_main || merged(vigente);
         if deriva_returned(&vigente.datos, puesta) {
             let motivo = motivo_para("returned").to_string();
             return ("returned".to_string(), motivo);
@@ -229,7 +257,7 @@ pub fn derivar(
             let motivo = motivo_para("reported").to_string();
             return ("reported".to_string(), motivo);
         }
-        if entregas.len() >= partes_len.max(1) {
+        if decidibles.len() >= partes_len.max(1) {
             let motivo = motivo_para("closed").to_string();
             return ("closed".to_string(), motivo);
         }

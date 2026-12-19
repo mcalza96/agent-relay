@@ -58,7 +58,7 @@ impl MundoAlarma {
             .or_else(|| Self::git(project, &["rev-parse", MAIN]))
             .ok_or("no se pudo leer main")?;
         Ok(match Self::resto(p, "fusion") {
-            Some(f) => Self::git(project, &["merge-base", &base, f]).unwrap_or(base),
+            Some(f) => relay_git::base_de_trabajo(&GitCli, project, &base, f).unwrap_or(base),
             None => base,
         })
     }

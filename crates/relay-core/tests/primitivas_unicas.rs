@@ -1049,3 +1049,298 @@ fn el_candado_de_repos_falla_con_un_archivo_nuevo_y_con_uno_migrado() {
     );
     assert!(veredicto_repos(&nuevo, &["relay-x/tests/it/nuevo.rs"]).is_empty());
 }
+
+/// TESTS-DIR-AISLADO: ningún test pide el binario de relay
+/// (`CARGO_BIN_EXE_relay`) fuera de `relay-core/src/testkit/bin.rs`, el
+/// constructor que siempre fija `AGENT_RELAY_DIR` en un temporal del test.
+/// Cubre `crates/*/tests/**` completos y, en `src`, desde `#[cfg(test)]`
+/// (los `*_pruebas.rs` son test enteros), como el candado de repos.
+///
+/// Trinquete: `VIOLADORES` lista los archivos que todavía piden el binario
+/// crudo y solo puede achicarse a partir de `LINEA_BASE`, la foto congelada
+/// del día que se agregó la regla. Un archivo nuevo violando la regla, uno
+/// que ya migró y sigue listado, o una entrada que no esté en la línea base,
+/// fallan.
+#[test]
+fn no_test_launches_relay_outside_testkit_bin() {
+    const OWNER: &str = "relay-core/src/testkit/bin.rs";
+
+    const LINEA_BASE: &[&str] = &[
+        "relay-cli/tests/it/alarma.rs",
+        "relay-cli/tests/it/ancla.rs",
+        "relay-cli/tests/it/away.rs",
+        "relay-cli/tests/it/baseline.rs",
+        "relay-cli/tests/it/bases_sueltas_cli.rs",
+        "relay-cli/tests/it/buzon_unico.rs",
+        "relay-cli/tests/it/cerrar_cli.rs",
+        "relay-cli/tests/it/cerrar_mergeada_rebasada.rs",
+        "relay-cli/tests/it/cerrar_tras_merge_cli.rs",
+        "relay-cli/tests/it/compromiso_cli.rs",
+        "relay-cli/tests/it/control.rs",
+        "relay-cli/tests/it/descartar_mundo/mod.rs",
+        "relay-cli/tests/it/despertar_grok.rs",
+        "relay-cli/tests/it/detener_servicio_cli.rs",
+        "relay-cli/tests/it/dev_worktree_cli.rs",
+        "relay-cli/tests/it/dev_worktree_raiz_buzon_cli.rs",
+        "relay-cli/tests/it/dev_worktree.rs",
+        "relay-cli/tests/it/dist_cli.rs",
+        "relay-cli/tests/it/encargo_obligacion.rs",
+        "relay-cli/tests/it/entregar_cli.rs",
+        "relay-cli/tests/it/entregar_duplicados.rs",
+        "relay-cli/tests/it/entregar_encolado.rs",
+        "relay-cli/tests/it/estado_cli.rs",
+        "relay-cli/tests/it/estado_rapido.rs",
+        "relay-cli/tests/it/flag_sin_valor.rs",
+        "relay-cli/tests/it/gate_rojo_recibo.rs",
+        "relay-cli/tests/it/gate_tests_avisar.rs",
+        "relay-cli/tests/it/generar_estricto.rs",
+        "relay-cli/tests/it/inbox_ack.rs",
+        "relay-cli/tests/it/inbox_avisar.rs",
+        "relay-cli/tests/it/inbox_ayuda.rs",
+        "relay-cli/tests/it/inbox_listo_cli.rs",
+        "relay-cli/tests/it/inbox_messages.rs",
+        "relay-cli/tests/it/inbox_pide.rs",
+        "relay-cli/tests/it/inbox_po_alias.rs",
+        "relay-cli/tests/it/inbox_re_objeto.rs",
+        "relay-cli/tests/it/inbox_re_sin_sesion.rs",
+        "relay-cli/tests/it/inbox_sondeo_cli.rs",
+        "relay-cli/tests/it/instalacion_limpia.rs",
+        "relay-cli/tests/it/lanzables_cli.rs",
+        "relay-cli/tests/it/lanzar_retry_cli.rs",
+        "relay-cli/tests/it/lectura_cli.rs",
+        "relay-cli/tests/it/linea_metricas_cli.rs",
+        "relay-cli/tests/it/log_consultas.rs",
+        "relay-cli/tests/it/mapa_compactacion_cli.rs",
+        "relay-cli/tests/it/mapa_preparar.rs",
+        "relay-cli/tests/it/mapa_racha.rs",
+        "relay-cli/tests/it/mapa_uso.rs",
+        "relay-cli/tests/it/migrar_descartes_cli.rs",
+        "relay-cli/tests/it/motor_unico.rs",
+        "relay-cli/tests/it/orca_vistas_cli.rs",
+        "relay-cli/tests/it/pr_watch_scan_cli.rs",
+        "relay-cli/tests/it/pulso_cli.rs",
+        "relay-cli/tests/it/raiz_symlink.rs",
+        "relay-cli/tests/it/recordatorio_po.rs",
+        "relay-cli/tests/it/recursos_ranuras.rs",
+        "relay-cli/tests/it/registrar_preview_cli.rs",
+        "relay-cli/tests/it/rendimiento_cli.rs",
+        "relay-cli/tests/it/request_reconcile_cli.rs",
+        "relay-cli/tests/it/request_transition_cli.rs",
+        "relay-cli/tests/it/ruta_no_es_buzon.rs",
+        "relay-cli/tests/it/scan_cli.rs",
+        "relay-cli/tests/it/skill_al_dia_plugin.rs",
+        "relay-cli/tests/it/skill_tras_merge_cli.rs",
+        "relay-cli/tests/it/status_alta_depende_cli.rs",
+        "relay-cli/tests/it/status_alta_deps.rs",
+        "relay-cli/tests/it/status_alta_mapa.rs",
+        "relay-cli/tests/it/status_decision_cli.rs",
+        "relay-cli/tests/it/status_marcar_cli.rs",
+        "relay-cli/tests/it/status_reactivar.rs",
+        "relay-cli/tests/it/tablero_al_dia_cli.rs",
+        "relay-cli/tests/it/tiempos_isolated.rs",
+        "relay-cli/tests/it/turn_end_compromiso.rs",
+        "relay-cli/tests/it/turn_end_encargo.rs",
+        "relay-cli/tests/it/turn_end_progreso.rs",
+        "relay-cli/tests/it/wake_cli.rs",
+    ];
+
+    const VIOLADORES: &[&str] = &[
+        "relay-cli/tests/it/ancla.rs",
+        "relay-cli/tests/it/away.rs",
+        "relay-cli/tests/it/baseline.rs",
+        "relay-cli/tests/it/buzon_unico.rs",
+        "relay-cli/tests/it/cerrar_cli.rs",
+        "relay-cli/tests/it/cerrar_mergeada_rebasada.rs",
+        "relay-cli/tests/it/cerrar_tras_merge_cli.rs",
+        "relay-cli/tests/it/descartar_mundo/mod.rs",
+        "relay-cli/tests/it/despertar_grok.rs",
+        "relay-cli/tests/it/detener_servicio_cli.rs",
+        "relay-cli/tests/it/entregar_cli.rs",
+        "relay-cli/tests/it/entregar_duplicados.rs",
+        "relay-cli/tests/it/entregar_encolado.rs",
+        "relay-cli/tests/it/estado_rapido.rs",
+        "relay-cli/tests/it/gate_rojo_recibo.rs",
+        "relay-cli/tests/it/gate_tests_avisar.rs",
+        "relay-cli/tests/it/inbox_ack.rs",
+        "relay-cli/tests/it/inbox_sondeo_cli.rs",
+        "relay-cli/tests/it/instalacion_limpia.rs",
+        "relay-cli/tests/it/lanzables_cli.rs",
+        "relay-cli/tests/it/lectura_cli.rs",
+        "relay-cli/tests/it/linea_metricas_cli.rs",
+        "relay-cli/tests/it/log_consultas.rs",
+        "relay-cli/tests/it/mapa_compactacion_cli.rs",
+        "relay-cli/tests/it/mapa_preparar.rs",
+        "relay-cli/tests/it/mapa_uso.rs",
+        "relay-cli/tests/it/migrar_descartes_cli.rs",
+        "relay-cli/tests/it/motor_unico.rs",
+        "relay-cli/tests/it/orca_vistas_cli.rs",
+        "relay-cli/tests/it/pr_watch_scan_cli.rs",
+        "relay-cli/tests/it/pulso_cli.rs",
+        "relay-cli/tests/it/raiz_symlink.rs",
+        "relay-cli/tests/it/recursos_ranuras.rs",
+        "relay-cli/tests/it/rendimiento_cli.rs",
+        "relay-cli/tests/it/request_reconcile_cli.rs",
+        "relay-cli/tests/it/request_transition_cli.rs",
+        "relay-cli/tests/it/ruta_no_es_buzon.rs",
+        "relay-cli/tests/it/scan_cli.rs",
+        "relay-cli/tests/it/skill_al_dia_plugin.rs",
+        "relay-cli/tests/it/status_alta_depende_cli.rs",
+        "relay-cli/tests/it/status_alta_deps.rs",
+        "relay-cli/tests/it/status_alta_mapa.rs",
+        "relay-cli/tests/it/status_decision_cli.rs",
+        "relay-cli/tests/it/status_marcar_cli.rs",
+        "relay-cli/tests/it/status_reactivar.rs",
+        "relay-cli/tests/it/tiempos_isolated.rs",
+    ];
+
+    // El trinquete solo se achica: cada entrada activa viene de la base.
+    let mut base = LINEA_BASE.iter();
+    for archivo in VIOLADORES {
+        assert!(
+            base.any(|b| b == archivo),
+            "{archivo} no está en la línea base: el trinquete solo se achica"
+        );
+    }
+
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut actuales: Vec<String> = vec![];
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel == OWNER {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        let Some(segmento) = lineas_de_test(&rel, &text) else {
+            continue;
+        };
+        if pide_el_binario(&segmento) {
+            actuales.push(rel);
+        }
+    }
+
+    let problemas = veredicto_binario(&actuales, VIOLADORES);
+    assert!(problemas.is_empty(), "{}", problemas.join("\n"));
+}
+
+/// Veredicto del candado del binario: una violación nueva por archivo y una
+/// entrada estancada por cada archivo del trinquete que ya no viola.
+fn veredicto_binario(actuales: &[String], permitidos: &[&str]) -> Vec<String> {
+    let mut problemas = Vec::new();
+    for archivo in actuales {
+        if !permitidos.contains(&archivo.as_str()) {
+            problemas.push(format!(
+                "{archivo}: pide el binario relay fuera de testkit::bin \
+                 (usa relay_core::testkit::bin::relay!)"
+            ));
+        }
+    }
+    for archivo in permitidos {
+        if !actuales.iter().any(|a| a == archivo) {
+            problemas.push(format!(
+                "{archivo}: ya no pide el binario relay; sácalo del trinquete (la lista solo se achica)"
+            ));
+        }
+    }
+    problemas
+}
+
+/// Si el segmento de test pide el binario: nombra `CARGO_BIN_EXE_relay` en
+/// una línea de código (los comentarios no cuentan).
+fn pide_el_binario(lineas: &[&str]) -> bool {
+    // Partido para que este archivo no se nombre a sí mismo como violador.
+    const NEEDLE: &str = concat!("CARGO_BIN_EXE", "_relay");
+    lineas
+        .iter()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .any(|l| l.contains(NEEDLE))
+}
+
+/// El candado falla con un archivo nuevo que pide el binario, y falla si el
+/// trinquete trae un archivo que ya no lo pide.
+#[test]
+fn el_candado_de_binario_falla_con_un_archivo_nuevo_y_con_uno_migrado() {
+    let nuevo = vec!["relay-x/tests/it/nuevo.rs".to_string()];
+    let problemas = veredicto_binario(&nuevo, &["relay-x/tests/it/viejo.rs"]);
+    assert!(
+        problemas
+            .iter()
+            .any(|l| l.contains("nuevo.rs") && l.contains("testkit::bin::relay!")),
+        "{problemas:?}"
+    );
+    assert!(
+        problemas
+            .iter()
+            .any(|l| l.contains("viejo.rs") && l.contains("solo se achica")),
+        "{problemas:?}"
+    );
+    assert!(veredicto_binario(&nuevo, &["relay-x/tests/it/nuevo.rs"]).is_empty());
+}
+
+/// BASE-DE-TRABAJO-UNICA: the work base of a head (`merge-base main head`)
+/// has one definition, `relay_git::base_de_trabajo`. A bare `"merge-base", `
+/// argv (not `--is-ancestor`) anywhere else in a `src` tree fails. The
+/// exception list only shrinks.
+#[test]
+fn merge_base_lives_only_in_ancestro() {
+    const OWNER: &str = "relay-git/src/ancestro.rs";
+    // Ancestry read by output comparison (`merge-base head remote == head`),
+    // not a work base: documented at the call.
+    const EXCEPTIONS: &[&str] = &["relay-dist/src/publish.rs"];
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut violations: Vec<String> = vec![];
+    let mut owner_hit = false;
+    let mut exception_hits: Vec<&str> = vec![];
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !rel.starts_with("relay-") || !rel.contains("/src/") {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        for (i, line) in text.lines().enumerate() {
+            if line.trim_start().starts_with("//")
+                || !line.contains("\"merge-base\", ")
+                || line.contains("\"--is-ancestor\"")
+            {
+                continue;
+            }
+            if rel == OWNER {
+                owner_hit = true;
+            } else if let Some(e) = EXCEPTIONS.iter().find(|e| rel == **e) {
+                exception_hits.push(e);
+            } else {
+                violations.push(format!(
+                    "{rel}:{}: merge-base outside relay_git::base_de_trabajo",
+                    i + 1
+                ));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "copied merge-base work bases:\n{}",
+        violations.join("\n")
+    );
+    assert!(owner_hit, "{OWNER} defines no merge-base (stale owner?)");
+    for e in EXCEPTIONS {
+        assert!(
+            exception_hits.contains(e),
+            "exception {e} no longer calls merge-base: remove it from the list"
+        );
+    }
+}

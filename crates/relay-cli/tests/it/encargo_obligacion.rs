@@ -6,7 +6,7 @@
 #![allow(clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 const CUANDO: &str = "2026-12-08 15:04 +0000";
 
@@ -14,7 +14,7 @@ fn relay(inbox: &Path, args: &[&str]) -> Output {
     // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
     // fixture provisions the marker the writer would create on first send.
     std::fs::create_dir_all(inbox.join(".relay")).expect("mailbox marker");
-    Command::new(env!("CARGO_BIN_EXE_relay"))
+    relay_core::testkit::bin::relay!()
         .args(args)
         .env("RELAY_INBOX_CUANDO", CUANDO)
         .env("SCRUM_TEST_REPO", inbox)
@@ -76,7 +76,7 @@ fn an_encargo_stays_open_after_the_ack_and_closes_only_with_re() {
         inbox,
         "claude",
         "PM-x",
-        "[encargo] registra la PR #1268",
+        "[encargo] registra la PR del pedido",
         None,
     ));
     assert_eq!(abiertos(inbox), vec![("PM-x".to_string(), id.clone())]);
@@ -857,7 +857,7 @@ fn relay_db(inbox: &Path, db: &Path, args: &[&str]) -> Output {
     // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
     // fixture provisions the marker the writer would create on first send.
     std::fs::create_dir_all(inbox.join(".relay")).expect("mailbox marker");
-    Command::new(env!("CARGO_BIN_EXE_relay"))
+    relay_core::testkit::bin::relay!()
         .args(args)
         .env("RELAY_INBOX_CUANDO", CUANDO)
         .env("SCRUM_TEST_REPO", inbox)
@@ -885,7 +885,7 @@ fn send_db(inbox: &Path, db: &Path, from: &str, to: &str, text: &str, re: Option
     relay_db(inbox, db, &args)
 }
 
-/// Temp opencode store with `ses-viva-cli` busy. The title avoids `dev ` so
+/// Temp opencode store with `ses_viva_cli` busy. The title avoids `dev ` so
 /// no live-process check orphans the session.
 fn busy_store() -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -898,7 +898,7 @@ fn busy_store() -> (tempfile::TempDir, PathBuf) {
     .expect("schema");
     base.execute(
         "INSERT INTO session_v2 (id, time_archived, time_busy, time_idle, title) \
-         VALUES ('ses-viva-cli', NULL, 200, 100, 'PM-x')",
+         VALUES ('ses_viva_cli', NULL, 200, 100, 'PM-x')",
         [],
     )
     .expect("row");
@@ -923,7 +923,9 @@ fn lanzamiento(inbox: &Path, id: &str, sesion: &str, estado: &str, ticket: &str)
 
 fn abierta(inbox: &Path, id: &str) -> bool {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::compromiso::abierto(&base, "PM-x", id).expect("row")
+    relay_log::compromiso::obtener(&base, "PM-x", id)
+        .expect("row")
+        .is_some()
 }
 
 #[test]
@@ -971,7 +973,7 @@ fn re_to_a_live_dev_delivers_like_before() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let (_store, db) = busy_store();
-    lanzamiento(inbox, "P9", "ses-viva-cli", "lanzado", "VIVO");
+    lanzamiento(inbox, "P9", "ses_viva_cli", "lanzado", "VIVO");
 
     let id = id_of(&send_db(
         inbox,

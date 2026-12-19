@@ -54,8 +54,11 @@ fn a_merged_request_closes_and_its_pm_hears_it_once() {
     assert!(!log.exists(), "no post-merge sweep fires (SWEEP-OFF)");
 }
 
+/// CIERRE-UN-DUENO: `mergear` leaves the pending close to the motor, which
+/// owns its one notice: no `[encargo]` without an action, and no
+/// `excepcion` written in the motor's name.
 #[test]
-fn a_failed_close_in_main_stays_pending_with_one_notice() {
+fn a_failed_close_in_main_stays_pending_without_a_notice() {
     let m = Mundo::nuevo();
     entregada_en_main(&m);
     std::fs::write(m.dir.join("suelto.txt"), "x").unwrap();
@@ -72,16 +75,13 @@ fn a_failed_close_in_main_stays_pending_with_one_notice() {
     }
     let recibo = m.recibo();
     assert_eq!(
-        (
-            recibo["status"].as_str(),
-            recibo["excepcion"]["regla"].as_str()
-        ),
-        (Some("delivered"), Some("reconciliar"))
+        (recibo["status"].as_str(), recibo.get("excepcion")),
+        (Some("delivered"), None)
     );
     assert!(recibo["cierre-pendiente"]["motivo"]
         .to_string()
         .contains("suelto.txt"));
-    assert_eq!(avisos(&m, "PM-a", "con cierre pendiente"), 1);
+    assert_eq!(avisos(&m, "PM-a", "con cierre pendiente"), 0);
 }
 
 #[test]

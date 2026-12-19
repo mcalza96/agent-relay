@@ -344,18 +344,6 @@ pub fn ticket_de(e: &Encargo) -> Option<&str> {
     relay_log::compromiso::por_resultado(&e.para, &e.de, e.objeto.as_deref())
 }
 
-/// Reminder to the holder: the next action [`crate::siguiente`] derives
-/// from the row's merged producer facts (COMPROMISO C4). A `ticket:`
-/// commitment closes only on its outcome, so its action names the next
-/// step instead of an answer; a system sender takes no reply, so its
-/// action names the fact that closes the obligation and the blocker path.
-#[must_use]
-pub fn recordatorio(e: &Encargo, inbox: &str, po: &str) -> String {
-    let hechos = crate::siguiente::hechos_de(e);
-    let accion = crate::siguiente::siguiente(e.objeto.as_deref(), &hechos);
-    crate::siguiente::texto(&accion, e, inbox, po)
-}
-
 /// What the holder failed to do, for an escalation line.
 fn falta(e: &Encargo) -> String {
     match ticket_de(e) {

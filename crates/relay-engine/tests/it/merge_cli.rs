@@ -80,7 +80,7 @@ fn recibo(c: &Caso, id: &str, extra: Value) {
     for (k, v) in extra.as_object().unwrap() {
         d[k] = v.clone();
     }
-    std::fs::write(c.root.join(format!(".lanzar/{id}.delivery")), d.to_string()).unwrap();
+    crate::recibo_tipado::escribir(&c.root, &d);
 }
 
 fn por_pr<'a>(c: &'a Caso, f: &'a FalsoGitHub) -> Mergear<'a> {

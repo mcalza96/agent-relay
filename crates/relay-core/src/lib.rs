@@ -12,6 +12,7 @@ pub mod entorno;
 pub mod estado;
 pub mod evento;
 pub mod fs;
+pub mod identidad;
 pub mod ids;
 pub mod inbox;
 pub mod json;

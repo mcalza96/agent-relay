@@ -55,6 +55,18 @@ pub struct TypedEvent {
     pub pr: Option<i64>,
 }
 
+/// One wake delivery with the send of the message it woke for.
+#[derive(Debug, Clone)]
+pub struct Despertar {
+    pub buzon: String,
+    pub id: String,
+    /// Send instant of the message (`mensaje.enviado`); `None` when its fact
+    /// was retired.
+    pub enviado: Option<Ts>,
+    /// Delivery instant of the wake (`aviso.despertado`).
+    pub entregado: Ts,
+}
+
 /// Everything all the measures read.
 #[derive(Default)]
 pub struct Fuentes {
@@ -85,6 +97,9 @@ pub struct Fuentes {
     /// port models outside this set list as `sin tarifa`. Empty when
     /// neither can be read (then every named model lists).
     pub tarifas: BTreeSet<String>,
+    /// Wake deliveries (`aviso.despertado`) with the send of their message
+    /// (`mensaje.enviado`), earliest delivery per message.
+    pub despertares: Vec<Despertar>,
 }
 
 /// Python truthiness of an optional JSON value.
@@ -395,6 +410,77 @@ fn read_typed_events(gestion: &Path) -> (Vec<TypedEvent>, bool) {
     (events, true)
 }
 
+/// Wake deliveries paired with the send of their message, read-only over
+/// `eventos.db` (`aviso.despertado` + `mensaje.enviado`). Earliest delivery
+/// per message wins; a message whose send fact was retired keeps
+/// `enviado = None`, counted apart by the measure.
+fn leer_despertares(gestion: &Path) -> Vec<Despertar> {
+    let inbox = gestion.join("inbox");
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&inbox)) else {
+        return Vec::new();
+    };
+    let Ok(mut consulta) = base.prepare(
+        "SELECT pedido, tipo, datos, ts FROM eventos
+          WHERE tipo IN ('mensaje.enviado', 'aviso.despertado') ORDER BY id",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(filas) = consulta.query_map([], |fila| {
+        Ok((
+            fila.get::<_, String>(0)?,
+            fila.get::<_, String>(1)?,
+            fila.get::<_, String>(2)?,
+            fila.get::<_, String>(3)?,
+        ))
+    }) else {
+        return Vec::new();
+    };
+    let mut enviados: HashMap<(String, String), Ts> = HashMap::new();
+    let mut entregas: BTreeMap<(String, String), Ts> = BTreeMap::new();
+    for (pedido, tipo, datos, ts) in filas.flatten() {
+        let Some(cuando) = Ts::parse(&ts) else {
+            continue;
+        };
+        if tipo == "mensaje.enviado" {
+            let Some(buzon) = pedido.strip_prefix("buzon:") else {
+                continue;
+            };
+            let id = serde_json::from_str::<Value>(&datos)
+                .ok()
+                .and_then(|d| d.get("id").and_then(Value::as_str).map(str::to_string));
+            if let Some(id) = id {
+                enviados
+                    .entry((buzon.to_string(), id))
+                    .and_modify(|t| *t = (*t).min(cuando))
+                    .or_insert(cuando);
+            }
+        } else {
+            let Some((buzon, id)) = pedido
+                .strip_prefix("aviso:")
+                .and_then(|resto| resto.split_once(':'))
+            else {
+                continue;
+            };
+            entregas
+                .entry((buzon.to_string(), id.to_string()))
+                .and_modify(|t| *t = (*t).min(cuando))
+                .or_insert(cuando);
+        }
+    }
+    entregas
+        .into_iter()
+        .map(|((buzon, id), entregado)| {
+            let enviado = enviados.get(&(buzon.clone(), id.clone())).copied();
+            Despertar {
+                buzon,
+                id,
+                enviado,
+                entregado,
+            }
+        })
+        .collect()
+}
+
 /// Session-registry harness by session id, read-only over `eventos.db`
 /// (`sesiones` table). An unreadable or absent database reads empty: the
 /// caller then says `sin dato`, it never estimates.
@@ -482,6 +568,7 @@ impl Fuentes {
             typed_events_db,
             sesiones_harness: leer_sesiones_harness(gestion),
             tarifas: leer_tarifas(gestion),
+            despertares: leer_despertares(gestion),
             gestion: gestion.to_path_buf(),
             altas: leer_altas(git, gestion, v),
             merges: rep

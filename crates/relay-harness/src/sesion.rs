@@ -184,6 +184,14 @@ impl Opencode {
         if !matches!(outcome, Some("failed") | Some("interrupted")) {
             return None;
         }
+        // The failed idle is not the last word when a later turn is already
+        // in flight: an interrupted turn that was resumed says nothing
+        // about the session now. The state probe (same store, same orphan
+        // rule as the quota) answers that; without it the old fail-closed
+        // reading stays.
+        if matches!(self.estado(sesion), Ok(Estado::Ocupada)) {
+            return None;
+        }
         let mensaje = match data.get("error") {
             Some(serde_json::Value::Object(e)) => e
                 .get("message")
@@ -650,15 +658,6 @@ impl<T: Clone> CorridasCache<T> {
         }
     }
 
-    /// Empty cache with a custom window (tests).
-    pub fn con_ttl(ttl: std::time::Duration) -> Self {
-        CorridasCache {
-            ttl,
-            cuando: None,
-            lineas: None,
-        }
-    }
-
     /// Live command lines, spawning at most once per window.
     pub fn vivas(&mut self, runner: &dyn Fn() -> Option<T>) -> Option<T> {
         if let (Some(cuando), Some(lineas)) = (self.cuando, self.lineas.clone()) {
@@ -670,14 +669,6 @@ impl<T: Clone> CorridasCache<T> {
         self.cuando = Some(std::time::Instant::now());
         self.lineas = Some(lineas.clone());
         Some(lineas)
-    }
-
-    /// Drop the cached reading: the next [`CorridasCache::vivas`] spawns
-    /// again. The launch path calls it after starting a dev so the next
-    /// pass counts the new run instead of reusing a stale window.
-    pub fn invalidar(&mut self) {
-        self.cuando = None;
-        self.lineas = None;
     }
 }
 
@@ -893,23 +884,32 @@ pub fn detener_sesion_opencode(sesion: &str, marca: &str) -> Result<(), String> 
             }
         }
     }
-    pids_corrida(marca)
-        .into_iter()
-        .for_each(relay_core::proceso::terminar_arbol);
+    let mut sin_prueba: Vec<String> = Vec::new();
+    pids_corrida(marca).into_iter().for_each(|pid| {
+        if let relay_core::proceso::Detencion::SinPrueba(razon) =
+            relay_core::proceso::terminar_arbol(pid)
+        {
+            sin_prueba.push(format!("{pid}: {razon}"));
+        }
+    });
     let quedan = pids_corrida(marca);
     if quedan.is_empty() {
         Ok(())
     } else {
-        Err(format!("siguen vivos {quedan:?}; repite"))
+        let extra = if sin_prueba.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", sin_prueba.join("; "))
+        };
+        Err(format!("siguen vivos {quedan:?}{extra}; repite"))
     }
 }
 
 #[cfg(test)]
 mod tests_corridas {
     #![allow(clippy::unwrap_used)]
-    use super::{CorridasCache, CORRIDAS_TTL};
+    use super::CorridasCache;
     use std::cell::Cell;
-    use std::time::Duration;
 
     #[test]
     fn una_ventana_hace_un_solo_listar() {
@@ -918,7 +918,7 @@ mod tests_corridas {
             llamadas.set(llamadas.get() + 1);
             Some(vec!["opencode run --title [x]".to_string()])
         };
-        let mut cache = CorridasCache::<Vec<String>>::con_ttl(CORRIDAS_TTL);
+        let mut cache = CorridasCache::<Vec<String>>::nuevo();
         assert!(cache.vivas(&runner).is_some());
         assert!(cache.vivas(&runner).is_some());
         assert!(cache.vivas(&runner).is_some());
@@ -936,32 +936,14 @@ mod tests_corridas {
             llamadas.set(llamadas.get() + 1);
             Some(Vec::new())
         };
-        let mut cache = CorridasCache::<Vec<String>>::con_ttl(Duration::ZERO);
+        // ttl en cero: la ventana vence al instante y cada lectura pregunta.
+        let mut cache = CorridasCache::<Vec<String>> {
+            ttl: std::time::Duration::ZERO,
+            cuando: None,
+            lineas: None,
+        };
         assert!(cache.vivas(&runner).is_some());
         assert!(cache.vivas(&runner).is_some());
         assert_eq!(llamadas.get(), 2, "ttl cero: cada lectura pregunta");
-    }
-
-    #[test]
-    fn invalidar_tras_lanzar_hace_que_la_pasada_siguiente_cuente_al_dev() {
-        let corrida_nueva = "opencode run --title \"dev NUEVO [NUEVO--PM-x--1]\"";
-        let llamadas = Cell::new(0_u32);
-        let mut cache = CorridasCache::<Vec<String>>::con_ttl(CORRIDAS_TTL);
-        // Pasada sin el dev: la foto no lo trae y queda cacheado.
-        let vivas = cache.vivas(&|| {
-            llamadas.set(llamadas.get() + 1);
-            Some(Vec::new())
-        });
-        assert_eq!(vivas, Some(Vec::new()));
-        assert_eq!(llamadas.get(), 1);
-        // El lanzamiento invalida: la pasada siguiente vuelve a listar y
-        // ya ve la corrida del dev recién lanzado.
-        cache.invalidar();
-        let vivas = cache.vivas(&|| {
-            llamadas.set(llamadas.get() + 1);
-            Some(vec![corrida_nueva.to_string()])
-        });
-        assert_eq!(vivas, Some(vec![corrida_nueva.to_string()]));
-        assert_eq!(llamadas.get(), 2, "tras invalidar vuelve a preguntar");
     }
 }

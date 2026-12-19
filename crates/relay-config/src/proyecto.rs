@@ -116,8 +116,8 @@ pub struct FirmaCfg {
     pub zonas: Vec<String>,
 }
 
-/// `[revisores]`: consultive reviewer sessions the motor launches when
-/// `registrar-pr` accepts a head (REVISORES-AL-REGISTRAR).
+/// `[revisores]`: consultive reviewer sessions the motor launches when the
+/// PR head changes (REVISORES-AL-REGISTRAR, RONDA-POR-HEAD).
 ///
 /// Absent section: nothing runs. `n` caps how many lenses run per head and
 /// `lentes` names them in order (one session per lens, the executor comes
@@ -388,8 +388,11 @@ pub struct MapaCfg {
     pub alta: Option<StrOLista>,
     /// `[mapa] duplicados`: command template with `{worktree}` and `{base}`
     /// placeholders; its stdout lines feed the delivery report's
-    /// `## Posibles duplicados` section. Absent changes nothing but the
-    /// `sin-config` note in that report.
+    /// `## Posibles duplicados` section. A JSON-object stdout whose arrays
+    /// carry `name`/`file`/`twin` entries lists new functions with a twin:
+    /// each must be explained in the report's `## Gemelos` section or
+    /// `entregar` refuses. Absent changes nothing but the `sin-config`
+    /// note in that report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplicados: Option<String>,
     /// `[mapa] preparar` entries (MAPA-PREPARAR): tools to initialize
@@ -818,6 +821,13 @@ impl ProyectoConfig {
         crate::roles::modelo(&self.roles_vigentes(), "dev").map(str::to_string)
     }
 
+    /// The dev role's surface this config makes effective (`local.toml`
+    /// may set it per machine, like `harness` and `modelo`).
+    #[must_use]
+    pub fn superficie_dev(&self) -> Option<String> {
+        crate::roles::superficie(&self.roles_vigentes(), "dev").map(str::to_string)
+    }
+
     /// La config como JSON: lo que imprime `relay config show --json`.
     pub fn a_json(&self) -> Result<String, Error> {
         serde_json::to_string_pretty(self).map_err(|e| Error::Json {
@@ -902,7 +912,7 @@ fn fusionar(
 
 /// Claves de `[roles.<rol>]` que `local.toml` puede fijar: lo que depende de
 /// la máquina (harness instalado, modelo en uso), nunca la política.
-const CLAVES_DE_ROL_LOCALES: [&str; 2] = ["harness", "modelo"];
+const CLAVES_DE_ROL_LOCALES: [&str; 3] = ["harness", "modelo", "superficie"];
 
 /// Separa de `local` los `harness`/`modelo` por rol (lo único que la máquina
 /// manda) y devuelve `roles.<rol> = { harness?, modelo? }` para aplicarlos
@@ -938,7 +948,7 @@ fn roles_locales(
                     origen: RUTA_LOCAL.to_string(),
                     rol: rol.clone(),
                     motivo: format!(
-                        "[roles.{rol}] en local.toml solo puede fijar harness o modelo (no {})",
+                        "[roles.{rol}] en local.toml solo puede fijar harness, modelo o superficie (no {})",
                         ajenas.join(", ")
                     ),
                 });

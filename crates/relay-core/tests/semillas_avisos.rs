@@ -9,12 +9,18 @@ use relay_core::{Efecto, Rechazo};
 mod pasos;
 
 use pasos::*;
+
+/// The dead `Efecto::avisa_a` oracle, kept test-side: does this effect
+/// address `destinatario`?
+fn avisa(e: &Efecto, destinatario: &str) -> bool {
+    matches!(e, Efecto::Avisar { destinatario: d, .. } if d == destinatario)
+}
 // AVISO-ESTADO-ACTUAL: EnRevision avisa al PM, una sola vez.
 #[test]
 fn aviso_estado_actual() {
     let t = corre_t(&ped(), &hasta_revision());
     assert_eq!(avisos(&t[3]).len(), 1);
-    assert!(avisos(&t[3])[0].avisa_a("pm"));
+    assert!(avisa(avisos(&t[3])[0], "pm"));
 }
 
 // AVISO-MOTOR-UNA-VEZ: repetir revision no re-avisa (se rechaza).
@@ -33,7 +39,7 @@ fn aviso_escalado_una_vez() {
     let p = corre(&ped(), &[flujo_base(), vec![S::Encolar]].concat());
     let t = corre_t(&p, &[S::Encolar]);
     assert_eq!(avisos(&t[0]).len(), 1);
-    assert!(avisos(&t[0])[0].avisa_a("pm-urgencias"));
+    assert!(avisa(avisos(&t[0])[0], "pm-urgencias"));
 }
 
 // AVISO-SE-REPITE: head nuevo re-avisa al PO sin duplicar.
@@ -42,7 +48,7 @@ fn aviso_se_repite() {
     let p = corre(&ped(), &flujo_base()[..5]);
     let t = corre_t(&p, &[S::AbrirB(7)]);
     assert_eq!(avisos(&t[0]).len(), 1);
-    assert!(avisos(&t[0])[0].avisa_a("po"));
+    assert!(avisa(avisos(&t[0])[0], "po"));
 }
 
 // MOTOR-AVISO-ACTUAL: devolver avisa al PM del pedido.
@@ -50,7 +56,7 @@ fn aviso_se_repite() {
 fn motor_aviso_actual() {
     let t = corre_t(&ped(), &[hasta_entregado(), vec![S::Devolver]].concat());
     assert_eq!(avisos(&t[3]).len(), 1);
-    assert!(avisos(&t[3])[0].avisa_a("pm"));
+    assert!(avisa(avisos(&t[3])[0], "pm"));
 }
 
 // RUTEO-DEDUP-TECNICO: cada transicion tiene su propia clave.

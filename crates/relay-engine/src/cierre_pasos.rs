@@ -61,6 +61,26 @@ pub fn transicionar(
     recibo_escritor::actualizar(root, id, &cambio, "cerrar")
 }
 
+/// Moves the receipt to `verified` over the photo `foto`. When the photo no
+/// longer holds because another close already won, answers that close's
+/// receipt instead of failing; any other collision stays an error.
+pub fn verificar_o_releer(
+    git: &dyn Git,
+    root: &Path,
+    id: &str,
+    project: &Path,
+    sha: &str,
+    cambios: Map<String, Value>,
+    foto: Value,
+) -> Result<Option<Value>, String> {
+    match transicionar(root, id, "verified", cambios, Some(foto)) {
+        Ok(_) => Ok(None),
+        Err(e) => releer_ya_cerrado(git, root, id, project, sha)?
+            .map(Some)
+            .ok_or(e),
+    }
+}
+
 /// The worktree's HEAD, or an orphan (HEAD on a missing ref) when `permitir`.
 /// When `permitir` the delivered tip is already in main, so merge-step
 /// residue must not block the close: merged implies integrado and the

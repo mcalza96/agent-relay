@@ -21,6 +21,8 @@ mod args;
 mod avisos;
 #[path = "cmd/away.rs"]
 mod away;
+#[path = "cmd/borde.rs"]
+mod borde;
 #[path = "cmd/check_report.rs"]
 mod check_report;
 #[path = "cmd/compromiso.rs"]
@@ -158,6 +160,8 @@ mod pulso_vistas;
 #[path = "cmd/quien.rs"]
 mod quien;
 use relay_core::raiz;
+#[path = "cmd/orca.rs"]
+mod orca;
 #[path = "cmd/recursos.rs"]
 mod recursos;
 #[path = "cmd/registrar.rs"]
@@ -219,6 +223,8 @@ const EXENTOS_PUERTA: &[&str] = &[
     "quien",
     "init",
     "registrar",
+    // ORCA-ADAPTER: opens viewer tabs only; it changes no relay state.
+    "orca",
 ];
 
 fn cli() -> Command {
@@ -607,6 +613,7 @@ fn cli() -> Command {
     for name in [
         "archivar",
         "away",
+        "borde",
         "build",
         "config",
         "costo_fondo",
@@ -633,10 +640,12 @@ fn cli() -> Command {
         "init",
         "registrar",
         "verificar",
+        "orca",
     ] {
         let texto = match name {
             "archivar" => "archive (native)",
             "away" => "away mode (native)",
+            "borde" => "inactivity edge (native): <inbox> --sesion <sid> --estado idle|working",
             "build" => "dist alias (native)",
             "config" => "project config (native): show|env-cache|cache-arbol",
             "costo_fondo" => "background cost ledger (native)",
@@ -665,6 +674,9 @@ fn cli() -> Command {
                 "register this session (native): --rol <rol> [--harness H] [--sesion ID]"
             }
             "verificar" => "session gate (native): [proyecto]",
+            "orca" => {
+                "Orca surface (native): vistas <inbox> opens one tab per registered PM session (`PM <buzon>`), idempotent"
+            }
             _ => "native",
         };
         toplevel = toplevel.subcommand(
@@ -878,6 +890,7 @@ fn main() {
             tiempos::salir(dist::alias(canonical, &remaining(&matches, subcommand)))
         }
         "away" => tiempos::salir(away::run(&remaining(&matches, subcommand))),
+        "borde" => tiempos::salir(borde::run(&remaining(&matches, subcommand))),
         "trinquete" => tiempos::salir(trinquete::run(&remaining(&matches, subcommand))),
         "presupuesto" => tiempos::salir(presupuesto::run(&remaining(&matches, subcommand))),
         "motor" => {
@@ -957,6 +970,9 @@ fn main() {
         }
         "verificar" => {
             tiempos::salir(verificar::run(&remaining(&matches, subcommand)));
+        }
+        "orca" => {
+            tiempos::salir(orca::run(&remaining(&matches, subcommand)));
         }
         _ => {}
     }

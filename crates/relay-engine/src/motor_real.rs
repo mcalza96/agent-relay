@@ -22,7 +22,9 @@ use crate::avanzar::{self, Contexto, Efectos, Falla, Proyecto};
 use crate::lanzador::tick_real::TickReal;
 use crate::legacy_pass::ChildRunner;
 use crate::reconciliar::{Aviso, Paso, SalidaPaso, TOPE_HIJO_S};
-use crate::reglas::{EntregaAutorizada, Mundo, PrQuieta, Reanudar, Registrar, Stuck};
+use crate::reglas::{
+    CierreEntrega, EntregaAutorizada, Mundo, PrQuieta, Reanudar, Registrar, Stuck,
+};
 use relay_core::json::texto_lleno;
 
 /// The only main ref that is read (the background fetch keeps it fresh).
@@ -531,6 +533,35 @@ impl Mundo for MundoReal<'_> {
         Self::topes(proyecto).gate_tope_s
     }
 
+    fn tope_intento_s(&self, proyecto: &str) -> f64 {
+        Self::topes(proyecto).intento_tope_s
+    }
+
+    fn tope_cierre_s(&self, proyecto: &str) -> f64 {
+        Self::topes(proyecto).cierre_entrega_s
+    }
+
+    fn dev_ocioso(&self, datos: &Value) -> Option<bool> {
+        let puerto = crate::recursos::puerto_real(&self.inbox);
+        let viveza = crate::reacciones::viveza_de(
+            datos,
+            Some(&puerto),
+            relay_core::proceso::viva,
+            relay_core::proceso::sigue,
+        );
+        (viveza == crate::reacciones::Viveza::Viva)
+            .then(|| crate::reacciones::ociosa(datos, Some(&puerto)))
+    }
+
+    fn detener_dev(&self, id: &str, datos: &Value) -> Result<(), String> {
+        let harness = texto_lleno(datos, "harness").unwrap_or("");
+        let sesion = texto_lleno(datos, "session").unwrap_or("");
+        match crate::detencion::detener(&self.inbox, id, harness, sesion, datos) {
+            relay_core::proceso::Detencion::Probada(_) => Ok(()),
+            relay_core::proceso::Detencion::SinPrueba(razon) => Err(razon),
+        }
+    }
+
     fn existe(&self, directorio: &str) -> bool {
         Path::new(directorio).is_dir()
     }
@@ -699,6 +730,10 @@ impl Mundo for MundoReal<'_> {
 
     fn cerrar_pr(&mut self, proyecto: &str, pr: u64, comentario: &str) -> Result<(), String> {
         relay_git::GhCli.cerrar_pr(proyecto, pr, comentario)
+    }
+
+    fn retirar_pr(&mut self, proyecto: &str, pr: u64, comentario: &str) -> Result<bool, String> {
+        relay_git::retirar_pr(&mut relay_git::GhCli, proyecto, pr, comentario)
     }
 
     fn tope_quieta_s(&self, proyecto: &str) -> f64 {
@@ -1026,6 +1061,7 @@ impl PasoMotor<'_> {
             inbox: inbox.to_path_buf(),
         };
         let mut quieta = PrQuieta::new(&mundo);
+        let mut cierre = CierreEntrega { mundo: &mundo };
         let avance = avanzar::pasar(
             &mut ctx,
             &recibos,
@@ -1040,6 +1076,7 @@ impl PasoMotor<'_> {
                 &mut quieta,
                 &mut reanudar,
                 &mut autorizada,
+                &mut cierre,
             ],
         );
         // PR-QUIETA: a `closed` receipt with a still-open, empty-diff PR

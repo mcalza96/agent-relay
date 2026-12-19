@@ -98,6 +98,11 @@ pub trait Ejecutor {
     fn retirar_worktree(&self, _pedido: &str) -> Result<Option<String>, String> {
         Ok(None)
     }
+    /// Enqueues the reviewer round for `head` of `pedido` (RONDA-POR-HEAD).
+    /// The default does nothing, for executors that own no reviewers.
+    fn lanzar_revisores(&self, _pedido: &str, _head: &str) -> Result<(), String> {
+        Ok(())
+    }
     /// Wakes the session of `buzon` after a new message lands there. A
     /// message written without a wake waits for the next one: a PM that was
     /// busy when the original arrived never sees its reminder.
@@ -272,20 +277,51 @@ fn retirar_worktree(
     }
 }
 
-/// Ask the harness to stop one attempt's session; a failure stays pending.
-fn detener_sesion(
+/// Enqueue one reviewer round. The row lands delivered either way: a round
+/// that cannot be enqueued never blocks the order and is said in the pass
+/// lines, not retried every pass (the review is consultive). It is not a
+/// notice, so it does not count as one delivered.
+fn lanzar_revisores(
     base: &Connection,
     cuando: &str,
     aviso: &Aviso,
     ejecutor: &dyn Ejecutor,
     reporte: &mut Reporte,
 ) {
+    let head = aviso
+        .cuerpo
+        .get("head")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let linea = match ejecutor.lanzar_revisores(&aviso.pedido, head) {
+        Ok(()) => format!("revisores: {} {head}", aviso.pedido),
+        Err(e) => format!("revisores: {} sin encolar ({e})", aviso.pedido),
+    };
+    reporte.lineas.push(linea);
+    if let Err(e) = marcar_entregado(base, cuando, aviso) {
+        reporte.omitidas += 1;
+        reporte
+            .lineas
+            .push(format!("revisores: {} sin marcar ({e})", aviso.pedido));
+    }
+}
+
+/// Ask the harness to stop one attempt's session; a failure stays pending
+/// and tells the caller the stop is still unproven.
+fn detener_sesion(
+    base: &Connection,
+    cuando: &str,
+    aviso: &Aviso,
+    ejecutor: &dyn Ejecutor,
+    reporte: &mut Reporte,
+) -> bool {
     let Some(sesion) = aviso.cuerpo.get("sesion").and_then(|v| v.as_str()) else {
-        return;
+        return true;
     };
     let hecho = ejecutor
         .detener_sesion(&aviso.pedido, sesion)
         .and_then(|()| marcar_entregado(base, cuando, aviso));
+    let exito = hecho.is_ok();
     let linea = match hecho {
         Ok(()) => {
             reporte.entregados += 1;
@@ -297,6 +333,7 @@ fn detener_sesion(
         }
     };
     reporte.lineas.push(linea);
+    exito
 }
 
 /// Current phase and branch of every order in the projection.
@@ -450,7 +487,17 @@ pub fn entregar_avisos(
     let mut reporte = Reporte::default();
     let cuando = relay_core::fmt_cuando(ahora);
     let mapa = fases(base)?;
-    for aviso in avisos_pendientes(base)? {
+    let avisos = avisos_pendientes(base)?;
+    // DETENER-CON-PRUEBA: a worktree is never retired while the stop of the
+    // same request is unproven. The `Detener` row is queued before the
+    // `RetirarWorktree` one; if it failed and stays pending, the retire waits
+    // (and shows up in the pass lines) instead of releasing the slot silently.
+    let mut detener_pendiente: std::collections::HashSet<String> = avisos
+        .iter()
+        .filter(|a| a.destinatario == relay_core::efecto::DESTINO_DETENER)
+        .map(|a| a.pedido.clone())
+        .collect();
+    for aviso in avisos {
         let Some((_, rama)) = mapa.get(&aviso.pedido).cloned() else {
             reporte.omitidas += 1;
             continue;
@@ -460,10 +507,24 @@ pub fn entregar_avisos(
             continue;
         }
         if aviso.destinatario == relay_core::efecto::DESTINO_DETENER {
-            detener_sesion(base, &cuando, &aviso, ejecutor, &mut reporte);
+            if detener_sesion(base, &cuando, &aviso, ejecutor, &mut reporte) {
+                detener_pendiente.remove(&aviso.pedido);
+            }
+            continue;
+        }
+        if aviso.destinatario == relay_core::efecto::DESTINO_REVISORES {
+            lanzar_revisores(base, &cuando, &aviso, ejecutor, &mut reporte);
             continue;
         }
         if aviso.destinatario == relay_core::efecto::DESTINO_RETIRAR {
+            if detener_pendiente.contains(&aviso.pedido) {
+                reporte.omitidas += 1;
+                reporte.lineas.push(format!(
+                    "retirar: {} en espera de detención probada",
+                    aviso.pedido
+                ));
+                continue;
+            }
             retirar_worktree(base, raiz, &cuando, &aviso, &rama, ejecutor, &mut reporte);
             continue;
         }

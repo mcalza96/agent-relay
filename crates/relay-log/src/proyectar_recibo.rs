@@ -187,7 +187,7 @@ pub fn mostrar_recibos(
 /// ticket. The raw forms ([`mostrar_todos`], [`recibos_con_ruta`],
 /// [`show_deliveries`], [`receipt_at`]) answer the stored document
 /// verbatim for readers that write it back or hold the id.
-fn graft_ticket(id: &str, datos: &mut Value) {
+pub fn graft_ticket(id: &str, datos: &mut Value) {
     if datos.get("ticket").and_then(Value::as_str).is_some() {
         return;
     }
@@ -313,55 +313,6 @@ pub fn queue_entry_at(root: &Path, id: &str) -> Option<QueueEntry> {
     queue_at(root)
         .into_iter()
         .find(|e| e.name.strip_suffix(&e.suffix).unwrap_or(&e.name) == id)
-}
-
-/// Ids with a terminal certificate under the inbox root `root`: a FINAL
-/// `.delivery` (live or archived) or a discarded queue record (live or
-/// archived), so the launch-log archiver never scans the queue itself.
-#[must_use]
-pub fn terminal_ids_at(root: &Path) -> std::collections::HashSet<String> {
-    let qdir = root.join(".lanzar");
-    let mut finales = std::collections::HashSet::new();
-    for base in [qdir.clone(), qdir.join("archivo")] {
-        let Ok(rd) = fs::read_dir(&base) else {
-            continue;
-        };
-        for e in rd.filter_map(|e| e.ok()) {
-            let p = e.path();
-            if p.is_dir() {
-                if let Ok(rd2) = fs::read_dir(&p) {
-                    for f in rd2.filter_map(|f| f.ok()) {
-                        nota_final(f.path(), &mut finales);
-                    }
-                }
-                continue;
-            }
-            nota_final(p, &mut finales);
-        }
-    }
-    finales
-}
-
-fn nota_final(p: PathBuf, finales: &mut std::collections::HashSet<String>) {
-    let nombre = p
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    if let Some(pid) = nombre.strip_suffix(".json.discarded") {
-        finales.insert(pid.to_string());
-    } else if nombre.ends_with(DELIVERY_SUFFIX) {
-        if let Some(m) = leer_json(&p).and_then(|v| v.as_object().cloned()) {
-            let estado = m.get("status").and_then(Value::as_str).unwrap_or("");
-            let pid = m
-                .get("id")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .unwrap_or_else(|| nombre.trim_end_matches(DELIVERY_SUFFIX).to_string());
-            if crate::consultas::es_final(estado) {
-                finales.insert(pid);
-            }
-        }
-    }
 }
 
 /// The discarded queue records of the inbox root `root`, as

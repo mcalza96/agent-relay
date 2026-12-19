@@ -304,7 +304,7 @@
           ]
         },
         "duplicados": {
-          "description": "`[mapa] duplicados`: command template with `{worktree}` and `{base}`\nplaceholders; its stdout lines feed the delivery report's\n`## Posibles duplicados` section. Absent changes nothing but the\n`sin-config` note in that report.",
+          "description": "`[mapa] duplicados`: command template with `{worktree}` and `{base}`\nplaceholders; its stdout lines feed the delivery report's\n`## Posibles duplicados` section. A JSON-object stdout whose arrays\ncarry `name`/`file`/`twin` entries lists new functions with a twin:\neach must be explained in the report's `## Gemelos` section or\n`entregar` refuses. Absent changes nothing but the `sin-config`\nnote in that report.",
           "type": [
             "string",
             "null"
@@ -757,6 +757,7 @@
             "bloqueo_stale_min": 10,
             "busy_largo_min": 20,
             "caza_max_dia": 1,
+            "cierre_entrega_s": 120,
             "cita_minima": 20,
             "cupo_ocioso_min": 10,
             "delta_max_filas": 200,
@@ -777,6 +778,7 @@
             "gracia_cierre_min": 30,
             "idle_s": 1200,
             "inactividad_min": 60,
+            "intento_tope_s": 21600,
             "job_tope_ms": 1800000,
             "kick_intervalo_s": 300,
             "main_rojo_min": 10,
@@ -916,7 +918,7 @@
     },
     "RevisoresCfg": {
       "additionalProperties": false,
-      "description": "`[revisores]`: consultive reviewer sessions the motor launches when\n`registrar-pr` accepts a head (REVISORES-AL-REGISTRAR).\n\nAbsent section: nothing runs. `n` caps how many lenses run per head and\n`lentes` names them in order (one session per lens, the executor comes\nfrom `[roles.revisor]`). The verdict is consultive: it reaches the PM\nbefore its own `revisar` and never blocks a merge.",
+      "description": "`[revisores]`: consultive reviewer sessions the motor launches when the\nPR head changes (REVISORES-AL-REGISTRAR, RONDA-POR-HEAD).\n\nAbsent section: nothing runs. `n` caps how many lenses run per head and\n`lentes` names them in order (one session per lens, the executor comes\nfrom `[roles.revisor]`). The verdict is consultive: it reaches the PM\nbefore its own `revisar` and never blocks a merge.",
       "properties": {
         "lentes": {
           "default": [],
@@ -959,6 +961,13 @@
           ]
         },
         "modelo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "superficie": {
+          "description": "Where the role's processes run visibly (a surface adapter name under\n`adapters/`); absent means launched directly, as always.",
           "type": [
             "string",
             "null"
@@ -1074,6 +1083,11 @@
           "format": "double",
           "type": "number"
         },
+        "cierre_entrega_s": {
+          "description": "Grace after a delivery before an idle, still-live dev is stopped\n(DEV-VIDA-INTENTO point 2), in seconds.",
+          "format": "double",
+          "type": "number"
+        },
         "cita_minima": {
           "format": "double",
           "type": "number"
@@ -1151,6 +1165,11 @@
           "type": "number"
         },
         "inactividad_min": {
+          "format": "double",
+          "type": "number"
+        },
+        "intento_tope_s": {
+          "description": "Hard cap of one attempt (`lanzado`) without real progress before it\nfails, frees its slot and escalates (DEV-VIDA-INTENTO point 4), in\nseconds.",
           "format": "double",
           "type": "number"
         },
@@ -1310,7 +1329,9 @@
         "tmp_huerfano_h",
         "relay_procesos_alarma",
         "pr_quieta_min",
-        "panel_prs_n"
+        "panel_prs_n",
+        "cierre_entrega_s",
+        "intento_tope_s"
       ],
       "type": "object"
     },

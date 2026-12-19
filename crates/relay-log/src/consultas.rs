@@ -93,8 +93,9 @@ pub fn pedidos_de_pr(base: &Connection, pr: i64) -> Result<Vec<String>, Error> {
         .map_err(Error::Sql)
 }
 
-/// The head of the order's last `PrAbierta` (`None` without one): the head
-/// a gate verdict must match to speak for the order.
+/// The head of the order's last `PrAbierta` (`None` without one): the one
+/// current head of the order (RONDA-POR-HEAD). A gate verdict, a reviewer
+/// verdict, the signature and the merge all match it.
 pub fn head_vigente(base: &Connection, pedido: &str) -> Result<Option<String>, Error> {
     let mut consulta = base.prepare(
         "SELECT json_extract(datos, '$.PrAbierta.head') FROM eventos
@@ -105,6 +106,14 @@ pub fn head_vigente(base: &Connection, pedido: &str) -> Result<Option<String>, E
         Some(fila) => Ok(fila.get::<_, Option<String>>(0)?),
         None => Ok(None),
     }
+}
+
+/// [`head_vigente`] under the inbox `root`; `None` without an event DB
+/// (it is never created here) or on a read failure.
+#[must_use]
+pub fn head_vigente_at(root: &Path, pedido: &str) -> Option<String> {
+    let base = crate::connect_if_present(&crate::ruta_db(root))?;
+    head_vigente(&base, pedido).ok().flatten()
 }
 
 /// Whether the order already carries a `Firmada` event at `head`:
@@ -762,17 +771,18 @@ pub fn firmas(base: &Connection) -> Result<Vec<Value>, Error> {
 /// Session registry rows as legacy-shaped objects
 /// (`sesion`, `rol`, `hash`, `buzon`, `harness`).
 pub fn sesiones(base: &Connection) -> Result<Vec<Value>, Error> {
-    let mut consulta =
-        base.prepare("SELECT sesion, rol, hash, buzon, harness FROM sesiones ORDER BY rowid")?;
+    let mut consulta = base
+        .prepare("SELECT sesion, rol, hash, buzon, harness, token FROM sesiones ORDER BY rowid")?;
     let filas = consulta.query_map([], |fila| {
         let sesion: String = fila.get(0)?;
         let rol: String = fila.get(1)?;
         let hash: Option<String> = fila.get(2)?;
         let buzon: Option<String> = fila.get(3)?;
         let harness: Option<String> = fila.get(4)?;
+        let token: Option<String> = fila.get(5)?;
         Ok(json!({
             "sesion": sesion, "rol": rol, "hash": hash,
-            "buzon": buzon, "harness": harness,
+            "buzon": buzon, "harness": harness, "token": token,
         }))
     })?;
     filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
@@ -948,6 +958,10 @@ pub struct Revision {
     pub veredicto: Option<String>,
     pub n_hallazgos: u32,
     pub motivo: Option<String>,
+    /// The lens's confidence; a legacy or failed review reads as `Low`.
+    pub confidence: relay_core::evento::Confidence,
+    /// Findings of severity `blocking`.
+    pub n_blocking: u32,
 }
 
 impl Revision {
@@ -958,19 +972,21 @@ impl Revision {
             ("RevisionCaida", datos.get("RevisionCaida")?)
         };
         let campo = |k: &str| cuerpo.get(k).and_then(Value::as_str).map(str::to_string);
+        let cuenta = |k: &str| {
+            u32::try_from(cuerpo.get(k).and_then(Value::as_u64).unwrap_or(0)).unwrap_or(u32::MAX)
+        };
+        let confidence = relay_core::evento::Confidence::or_low(
+            campo("confidence").and_then(|c| relay_core::evento::Confidence::parse(&c)),
+        );
         Some(Self {
             pedido: pedido.to_string(),
             head: campo("head")?,
             lente: campo("lente")?,
             veredicto: (tipo == "Revisado").then(|| campo("veredicto")).flatten(),
-            n_hallazgos: u32::try_from(
-                cuerpo
-                    .get("n_hallazgos")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0),
-            )
-            .unwrap_or(u32::MAX),
+            n_hallazgos: cuenta("n_hallazgos"),
             motivo: (tipo == "RevisionCaida").then(|| campo("motivo")).flatten(),
+            confidence,
+            n_blocking: cuenta("n_blocking"),
         })
     }
 }
@@ -1068,6 +1084,33 @@ pub fn revisiones_pm_de(base: &Connection, pedido: &str) -> Vec<RevisionPm> {
 #[cfg(test)]
 mod finales_tests {
     use super::*;
+
+    // REVISOR-CONFIANZA (c): a `Revisado` recorded before the confidence
+    // field existed reads as `low`, with no blocking findings.
+    #[test]
+    fn an_old_revisado_without_confidence_reads_as_low() {
+        use relay_core::evento::{Confidence, Evento};
+        let viejo = serde_json::json!({"Revisado": {
+            "pedido": "P-1", "head": "abc1234", "lente": "inverso",
+            "veredicto": "ok", "n_hallazgos": 0,
+            "actor": "revisor", "en": "2026-12-19T00:00:00Z",
+        }});
+        let Some(r) = Revision::de("P-1", &viejo) else {
+            panic!("the old fact still reads");
+        };
+        assert_eq!(r.confidence, Confidence::Low);
+        assert_eq!(r.n_blocking, 0);
+        let Ok(Evento::Revisado {
+            confidence,
+            n_blocking,
+            ..
+        }) = serde_json::from_value::<Evento>(viejo)
+        else {
+            panic!("the old event still parses");
+        };
+        assert_eq!(Confidence::or_low(confidence), Confidence::Low);
+        assert_eq!(n_blocking, 0);
+    }
 
     #[test]
     fn finales_sql_names_every_spelling_es_final_accepts() {

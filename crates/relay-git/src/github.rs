@@ -138,6 +138,72 @@ impl GitHub for GhCli {
     }
 }
 
+/// PR state as the forge reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrState {
+    /// Open against its base.
+    Open,
+    /// Merged into its base.
+    Merged,
+    /// Closed without merge.
+    Closed,
+}
+
+impl PrState {
+    /// Parses the `state` of `gh pr view` (`OPEN`, `MERGED`, `CLOSED`);
+    /// anything else is doubt (`None`).
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "OPEN" => Some(Self::Open),
+            "MERGED" => Some(Self::Merged),
+            "CLOSED" => Some(Self::Closed),
+            _ => None,
+        }
+    }
+
+    /// The forge already finished the PR (merged or closed): closing it,
+    /// commenting or warning about it would be noise.
+    #[must_use]
+    pub fn hecha(self) -> bool {
+        matches!(self, Self::Merged | Self::Closed)
+    }
+}
+
+/// State of a PR from the raw body of `GitHub::pr_view`; `None` on a read
+/// failure or an odd shape (doubt: the caller goes on).
+#[must_use]
+pub fn estado_pr(crudo: Result<String, String>) -> Option<PrState> {
+    let vista: Value = serde_json::from_str(&crudo.ok()?).ok()?;
+    PrState::parse(vista.get("state")?.as_str()?)
+}
+
+/// Closes the PR with a comment once: a PR the forge already has `MERGED`
+/// or `CLOSED` is done, so it is neither closed nor commented (the open
+/// listing can be stale). `Ok(false)` when there was nothing to do,
+/// `Ok(true)` when this call closed it, `Err` when it is still open and
+/// the close failed.
+pub fn retirar_pr(
+    gh: &mut dyn GitHub,
+    repo: &str,
+    numero: u64,
+    comentario: &str,
+) -> Result<bool, String> {
+    if estado_pr(gh.pr_view(repo, numero)).is_some_and(PrState::hecha) {
+        return Ok(false);
+    }
+    match gh.cerrar_pr(repo, numero, comentario) {
+        Ok(()) => Ok(true),
+        Err(e) => {
+            if estado_pr(gh.pr_view(repo, numero)).is_some_and(PrState::hecha) {
+                Ok(false)
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
 fn origen_url(repo: &str) -> Option<String> {
     let salida = relay_core::entorno::entorno_git()
         .arg("-C")
@@ -250,5 +316,106 @@ mod pruebas_nombre {
         ] {
             assert_eq!(nombre_de_github(url), None, "{url}");
         }
+    }
+}
+
+#[cfg(test)]
+mod pruebas_retiro {
+    use super::{retirar_pr, PrState};
+    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::GitHub;
+    use std::cell::Cell;
+
+    const ABIERTA: &str = r#"{"state":"OPEN","mergeCommit":null}"#;
+    const MERGEADA: &str = r#"{"state":"MERGED","mergeCommit":{"oid":"abc"}}"#;
+
+    #[test]
+    fn estado_pr_lee_la_vista_y_la_duda_es_none() {
+        assert_eq!(super::estado_pr(Ok(ABIERTA.into())), Some(PrState::Open));
+        assert_eq!(super::estado_pr(Ok(MERGEADA.into())), Some(PrState::Merged));
+        assert_eq!(super::estado_pr(Err("gh caído".into())), None);
+        assert_eq!(super::estado_pr(Ok("{}".into())), None);
+    }
+
+    #[test]
+    fn una_pr_mergeada_o_cerrada_no_se_cierra_ni_se_comenta() {
+        for (numero, vista) in [
+            (7, MERGEADA),
+            (8, r#"{"state":"CLOSED","mergeCommit":null}"#),
+        ] {
+            let clave = format!("pr view {numero}");
+            let mut gh = FalsoGitHub::default().con(&clave, Ok(vista));
+            assert_eq!(retirar_pr(&mut gh, "/p", numero, "listo"), Ok(false));
+            assert!(gh.cerradas.is_empty() && gh.comentarios.is_empty());
+        }
+    }
+
+    #[test]
+    fn una_pr_abierta_se_cierra_una_vez_con_su_comentario() {
+        let mut gh = FalsoGitHub::default().con("pr view 7", Ok(ABIERTA));
+        assert_eq!(retirar_pr(&mut gh, "/p", 7, "listo"), Ok(true));
+        assert_eq!(gh.cerradas, [7]);
+        assert_eq!(gh.comentarios, [(7, "listo".to_string())]);
+    }
+
+    #[test]
+    fn un_fallo_real_con_la_pr_abierta_se_conserva() {
+        let mut gh = FalsoGitHub::default()
+            .con("pr view 7", Ok(ABIERTA))
+            .con("pr close 7", Err("GH 503"));
+        assert!(retirar_pr(&mut gh, "/p", 7, "listo").is_err());
+        assert!(gh.cerradas.is_empty());
+    }
+
+    /// The merge wins the race after the close-time pre-check: the failed
+    /// close re-reads the forge, sees it merged and reports nothing.
+    #[test]
+    fn la_carrera_con_el_merge_no_genera_aviso() {
+        struct Carrera {
+            vistas: Cell<u32>,
+        }
+        impl GitHub for Carrera {
+            fn repo_visto(&self, _repo: &str) -> Result<String, String> {
+                unreachable!("not used")
+            }
+            fn nombre_forja(&self, _repo: &str) -> Result<String, String> {
+                unreachable!("not used")
+            }
+            fn api(&self, _repo: &str, _ruta: &str) -> Result<String, String> {
+                unreachable!("not used")
+            }
+            fn pr_view(&self, _repo: &str, _numero: u64) -> Result<String, String> {
+                let n = self.vistas.get();
+                self.vistas.set(n + 1);
+                Ok(if n == 0 { ABIERTA } else { MERGEADA }.to_string())
+            }
+            fn crear_pr(
+                &mut self,
+                _repo: &str,
+                _base: &str,
+                _head: &str,
+                _titulo: &str,
+                _cuerpo: &str,
+            ) -> Result<u64, String> {
+                unreachable!("not used")
+            }
+            fn cerrar_pr(
+                &mut self,
+                _repo: &str,
+                _numero: u64,
+                _comentario: &str,
+            ) -> Result<(), String> {
+                Err("Pull request can't be closed because it was already merged".into())
+            }
+            fn comentar(&self, _repo: &str, _numero: u64, _texto: &str) -> Result<(), String> {
+                unreachable!("not used")
+            }
+        }
+
+        let mut gh = Carrera {
+            vistas: Cell::new(0),
+        };
+        assert_eq!(retirar_pr(&mut gh, "/p", 7, "listo"), Ok(false));
+        assert_eq!(gh.vistas.get(), 2, "the failed close re-checks the forge");
     }
 }

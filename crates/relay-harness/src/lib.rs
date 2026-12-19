@@ -16,6 +16,7 @@ pub mod reclamo;
 pub mod sesion;
 pub mod sesiones;
 pub mod sesiones_decision;
+pub mod superficie;
 pub mod testkit;
 pub mod tienda;
 pub mod trait_harness;

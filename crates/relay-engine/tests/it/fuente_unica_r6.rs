@@ -657,7 +657,7 @@ fn reconciliar_reads_base_rows() {
         en_main: [sha.clone()].into_iter().collect(),
     };
     let mut ejecutor = Registro::default();
-    let (_salidas, _avisos) = pasar(&root, &doble, &mut ejecutor, 1_765_000_000.0, 1800.0);
+    let (_salidas, _avisos) = pasar(&root, &doble, &mut ejecutor, 1_765_000_000.0);
     assert_eq!(
         ejecutor.aplicados,
         [Efecto::Cerrar {

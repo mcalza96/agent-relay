@@ -5,8 +5,6 @@
 //! lectores la toleren por venir de un binario anterior.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::process::Command;
-
 #[test]
 fn generar_falla_sobre_una_clave_mal_escrita() {
     let tmp = tempfile::tempdir().unwrap();
@@ -18,7 +16,7 @@ fn generar_falla_sobre_una_clave_mal_escrita() {
         "gate = \"true\"\n[mapa]\ncomando = \"x\"\nconsultaa = \"y\"\n",
     )
     .unwrap();
-    let salida = Command::new(env!("CARGO_BIN_EXE_relay"))
+    let salida = relay_core::testkit::bin::relay!()
         .args(["generar"])
         .arg(&app)
         .output()

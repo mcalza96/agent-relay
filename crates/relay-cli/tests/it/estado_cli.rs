@@ -1,14 +1,12 @@
 //! ESTADO-NATIVO: `relay estado <inbox> --rol R` answers natively with the
 //! pending work of that role's mailbox (it used to die in Python).
 
-use std::process::Command;
-
 #[test]
 fn estado_is_native_and_reads_the_mailbox_of_the_role() {
     let dir = tempfile::tempdir().unwrap();
     let inbox = dir.path().join("inbox");
     std::fs::create_dir_all(&inbox).unwrap();
-    let salida = Command::new(env!("CARGO_BIN_EXE_relay"))
+    let salida = relay_core::testkit::bin::relay!(dir.path())
         .args(["estado", &inbox.to_string_lossy(), "--rol", "PM-a"])
         .current_dir(dir.path())
         .env("RELAY_DESDE_RUST", "1")
@@ -27,7 +25,7 @@ fn estado_is_native_and_reads_the_mailbox_of_the_role() {
 
 #[test]
 fn estado_rejects_an_unknown_flag() {
-    let salida = Command::new(env!("CARGO_BIN_EXE_relay"))
+    let salida = relay_core::testkit::bin::relay!()
         .args(["estado", "--nada"])
         .output()
         .unwrap();

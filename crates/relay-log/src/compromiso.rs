@@ -7,11 +7,14 @@
 //! explicitly with `abrir`) and closes only on a recorded fact: a message
 //! from that PM with `--re M-NNN`, or an outcome of the object the sender
 //! declared (`pr:<repo>#<N>@<head>`, `ticket:ID`), read from `eventos` after
-//! the watermark. A `ticket:` commitment is owed until the ticket is
-//! integrated or dropped: a launch, a delivery, a discard or a dev that ended
-//! without delivering is progress ([`Movimiento::Avance`]), which moves the
-//! watermark and restarts the quiet clock, never an end (owner 2026-12-12:
-//! «para que no se rindan»). One open `ticket:` commitment per holder: a
+//! the watermark. A request's terminal event closes, in the transaction that
+//! writes it, every row on its PR (`Mergeada`, `Cerrado`, `Descartado`) and,
+//! when the ticket was integrated (`Mergeada`, `Cerrado`), on its ticket
+//! ([`cerrar_en_terminal`]). A `ticket:` commitment is owed until the ticket
+//! is integrated or dropped: a launch, a delivery, a discard or a dev that
+//! ended without delivering is progress ([`Movimiento::Avance`]), which moves
+//! the watermark and restarts the quiet clock, never an end (owner
+//! 2026-12-12: «para que no se rindan»: a discarded ticket is relaunched). One open `ticket:` commitment per holder: a
 //! further `[encargo]` on the same object opens only its own object-less
 //! message row, which `--re` closes (RE-ENCARGO-CON-OBJETO).
 //! `relay avisos pasar` closes the done rows and reminds and escalates the
@@ -363,11 +366,6 @@ fn lookup_head(base: &Connection, n: &str) -> Result<Option<String>, Error> {
     crate::objeto::cabeza_pr(base, n)
 }
 
-/// Whether `id` is an open `[encargo]` owed by `quien`.
-pub fn abierto(base: &Connection, quien: &str, id: &str) -> Result<bool, Error> {
-    Ok(obtener(base, quien, id)?.is_some())
-}
-
 /// Columns read into an [`Encargo`], in [`fila`]'s order.
 const COLUMNAS: &str =
     "para, id, de, abierta_ts, objeto, desde, head, progreso_ts, empujes, hechos, huella, huella_n, huella_ts, raiz";
@@ -630,6 +628,51 @@ pub fn filas_con_objeto(base: &Connection, prefijo: &str) -> Result<Vec<Encargo>
     Ok(filas.collect::<Result<Vec<_>, _>>()?)
 }
 
+/// COMPROMISO-CIERRA-EN-TERMINAL: a request's terminal event (`Mergeada`,
+/// `Cerrado`, `Descartado`) closes, inside the writer's transaction, every
+/// open commitment on its PR — any head, the legacy `pr:N` shape included —
+/// and, when `ticket` is given (the ticket was integrated), on its ticket.
+/// A discard passes no ticket: it is progress on the ticket, which gets
+/// relaunched (owner 2026-12-12). Nothing owed on an object that already
+/// ended waits for its `vence_ts`. A row naming another repo stays owed;
+/// one whose repo is unknown on either side is the PR's.
+pub(crate) fn cerrar_en_terminal(
+    base: &Connection,
+    pr: Option<(u64, Option<&str>)>,
+    ticket: Option<&str>,
+    cierre: &str,
+    ts: &str,
+) -> Result<(), Error> {
+    let mut filas = match ticket {
+        Some(ticket) => abiertas_objeto(base, &format!("ticket:{ticket}"))?,
+        None => Vec::new(),
+    };
+    if let Some((num, repo)) = pr {
+        let prefijos = match repo {
+            Some(repo) => vec![format!("pr:{num}"), format!("pr:{repo}#{num}")],
+            None => vec!["pr:".to_string()],
+        };
+        for prefijo in prefijos {
+            filas.extend(filas_con_objeto(base, &prefijo)?.into_iter().filter(|e| {
+                e.objeto
+                    .as_deref()
+                    .and_then(pr_de_objeto)
+                    .is_some_and(|(suyo, n, _)| {
+                        n == num
+                            && match (suyo.as_deref(), repo) {
+                                (Some(a), Some(b)) => a == b,
+                                _ => true,
+                            }
+                    })
+            }));
+        }
+    }
+    for e in filas {
+        cerrar(base, &e.para, &e.id, cierre, ts)?;
+    }
+    Ok(())
+}
+
 /// Stamp the generating mandate (`MD-N`) on an open row (COMPROMISO-C2).
 pub fn fijar_raiz(base: &Connection, e: &Encargo, raiz: &str) -> Result<(), Error> {
     base.execute(
@@ -773,19 +816,27 @@ fn cierre_gate_test(base: &Connection, desde: i64, resto: &str) -> Result<Movimi
 /// feed ([`crate::objeto::hechos`]): the events `registrar_recibo` wrote,
 /// never the dead `recibo.escrito`.
 ///
+/// A request's terminal event (`Mergeada`, `Cerrado`, `Descartado`) is not
+/// read here for `pr:`: writing it already closed every row on its PR, and
+/// on its ticket when integrated ([`cerrar_en_terminal`],
+/// COMPROMISO-CIERRA-EN-TERMINAL).
+///
 /// - `pr:[<repo>#]<N>[@<head>]`: a delivery at a head other than the one at
-///   opening, a `Mergeada` event (the PR merged, even before any `closed`
-///   receipt lands), or an end (`closed`, `discarded`): done. When the
-///   object names a repo, deliveries recorded under another repo do not
-///   count.
+///   opening is done; so is a PR whose requests all ended before the row
+///   opened (read from the projection). When the object names a repo,
+///   deliveries recorded under another repo do not count.
+///   Not done, a status change of a request of the PR's ticket (the
+///   tickets whose events name the PR) is progress, as on `ticket:`: a
+///   relaunch carries no PR until it registers one.
 /// - `gate-test:<project>:<test>` (a system notice like the flaky-test
 ///   one): done when the gate's latest verdict on the test after the
 ///   watermark is green — a run of the project naming the test passed,
 ///   or a full-suite green run implying it. A later failure keeps it
 ///   open; a reply never closes it.
-/// - `ticket:ID`: a request of ID `closed` (integrated) is done. Any other
-///   change of a request's status (launched, delivered, discarded, ended
-///   without delivering) is progress: the last one is returned. Whether the
+/// - `ticket:ID`: a ticket already integrated in the projection is done.
+///   Any other change of a request's status (launched, delivered,
+///   discarded, ended without delivering) is progress: the last one is
+///   returned. Whether the
 ///   ticket was dropped or reached main without a closed receipt is the
 ///   caller's to add (the board lives outside this base).
 ///   A dev's question about its own ticket (`por_resultado` is `None`) is
@@ -795,34 +846,17 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
     if let Some((repo, num, apertura)) = e.objeto.as_deref().and_then(pr_de_objeto) {
         let valor = num.to_string();
         let apertura = apertura.or(e.head.clone());
-        // A final receipt state wins over an earlier step; the first logged
-        // `Mergeada` or new-head registration is kept aside for when no
-        // final event follows. `Mergeada` alone fulfils (ALARMA-ROJO-
-        // CIERRA): a PR merged on the forge may never land a `closed`
-        // receipt, and `mergeado` is not a final receipt state.
+        // The first new-head registration after the watermark fulfils.
         let mut candidata: Option<String> = None;
         for r in crate::objeto::hechos(base, e.desde)? {
             if r.pr.as_deref() != Some(valor.as_str()) {
                 continue;
             }
-            if let Some(repo) = repo.as_deref() {
-                if r.pr_repo
-                    .as_deref()
-                    .is_some_and(|v| !v.is_empty() && v != repo)
-                {
-                    continue;
-                }
-            }
-            if FINALES.contains(&crate::consultas::normalizar(r.status.as_str())) {
-                return Ok(Movimiento::Hecho(format!(
-                    "pr {num} {} ({})",
-                    r.status, r.pedido
-                )));
+            if otro_repo(r.pr_repo.as_deref(), repo.as_deref()) {
+                continue;
             }
             if candidata.is_none() {
-                if crate::consultas::normalizar(r.status.as_str()) == "mergeado" {
-                    candidata = Some(format!("pr {num} mergeado ({})", r.pedido));
-                } else if let Some(head) = r.head.as_deref() {
+                if let Some(head) = r.head.as_deref() {
                     // Any event that registers a head (`Entregado`,
                     // `PrAbierta`, `Firmada`, `GateTerminado`) at one other
                     // than the opening head fulfils: registering the new
@@ -837,8 +871,22 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
         if let Some(cierre) = candidata {
             return Ok(Movimiento::Hecho(cierre));
         }
-        return Ok(vigente_pr(base, num, repo.as_deref(), apertura.as_deref())?
-            .map_or(Movimiento::Quieto, Movimiento::Hecho));
+        if let Some(cierre) = vigente_pr(base, num, repo.as_deref(), apertura.as_deref())? {
+            return Ok(Movimiento::Hecho(cierre));
+        }
+        // Not done: a status change of the PR's ticket (a relaunch names no
+        // PR yet) is progress, read exactly as on a `ticket:` object.
+        let mut avance = Movimiento::Quieto;
+        for ticket in tickets_de_pr(base, num, repo.as_deref())? {
+            if let mov @ Movimiento::Avance(evento, _) =
+                avance_de_ticket(base, &ticket, e.desde, repo.as_deref())?
+            {
+                if !matches!(avance, Movimiento::Avance(previo, _) if previo >= evento) {
+                    avance = mov;
+                }
+            }
+        }
+        return Ok(avance);
     }
     let Some(ticket) = e.objeto.as_deref().and_then(|o| o.strip_prefix("ticket:")) else {
         // A system gate notice (`gate-test:<project>:<test>`): the green
@@ -852,22 +900,37 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
         }
         return Ok(Movimiento::Quieto);
     };
-    let mut ultimo = std::collections::HashMap::new();
-    let mut avance = Movimiento::Quieto;
     if let Some(pedido) = ticket_integrado(base, ticket)? {
         return Ok(Movimiento::Hecho(format!(
             "ticket {ticket} integrado ({pedido})"
         )));
     }
-    for r in crate::objeto::hechos(base, e.desde)? {
-        if !r.pedido.starts_with(&format!("{ticket}--")) {
-            continue;
+    let avance = avance_de_ticket(base, ticket, e.desde, None)?;
+    // A dev's question about its ticket is moot once the ticket moves.
+    if por_resultado(&e.para, &e.de, e.objeto.as_deref()).is_none() {
+        if let Movimiento::Avance(_, nota) = avance {
+            return Ok(Movimiento::Hecho(nota));
         }
-        if crate::consultas::normalizar(r.status.as_str()) == "closed" {
-            return Ok(Movimiento::Hecho(format!(
-                "ticket {ticket} integrado ({})",
-                r.pedido
-            )));
+    }
+    Ok(avance)
+}
+
+/// The last change of status of a request of `ticket` after `desde`
+/// (launched, delivered, discarded, ended without delivering), or `Quieto`.
+/// A payload-only rewrite of the same status is not a change. When `repo`
+/// is named, a request recorded under another repo does not count.
+fn avance_de_ticket(
+    base: &Connection,
+    ticket: &str,
+    desde: i64,
+    repo: Option<&str>,
+) -> Result<Movimiento, Error> {
+    let prefijo = format!("{ticket}--");
+    let mut ultimo = std::collections::HashMap::new();
+    let mut avance = Movimiento::Quieto;
+    for r in crate::objeto::hechos(base, desde)? {
+        if !r.pedido.starts_with(&prefijo) || otro_repo(r.pr_repo.as_deref(), repo) {
+            continue;
         }
         let previo = ultimo
             .entry(r.pedido.clone())
@@ -880,13 +943,28 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
             *previo = Some(r.status.clone());
         }
     }
-    // A dev's question about its ticket is moot once the ticket moves.
-    if por_resultado(&e.para, &e.de, e.objeto.as_deref()).is_none() {
-        if let Movimiento::Avance(_, nota) = avance {
-            return Ok(Movimiento::Hecho(nota));
-        }
-    }
     Ok(avance)
+}
+
+/// Whether a request recorded under `registrado` belongs to another repo
+/// than the object's `repo` (an unnamed side never excludes).
+fn otro_repo(registrado: Option<&str>, repo: Option<&str>) -> bool {
+    matches!((registrado, repo), (Some(v), Some(repo)) if !v.is_empty() && v != repo)
+}
+
+/// The tickets whose request events name PR `num` (the generated
+/// `eventos.pr`; a gate run row naming the PR is no request).
+/// When `repo` is named, a request recorded under another repo does not count.
+fn tickets_de_pr(base: &Connection, num: u64, repo: Option<&str>) -> Result<Vec<String>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT DISTINCT e.ticket FROM eventos e LEFT JOIN recibos r ON r.id = e.pedido
+          WHERE e.pr = ?1 AND instr(e.pedido, '--') > 0 AND e.ticket IS NOT NULL AND e.ticket != ''
+            AND (?2 IS NULL OR COALESCE(json_extract(r.datos, '$.pr_repo'), '') IN ('', ?2))
+          ORDER BY e.ticket",
+    )?;
+    let num = i64::try_from(num).unwrap_or(i64::MAX);
+    let filas = consulta.query_map(params![num, repo], |f| f.get::<_, String>(0))?;
+    Ok(filas.collect::<Result<Vec<_>, _>>()?)
 }
 
 /// Whether the relaunch chain of the superseded request `id` ended: its last

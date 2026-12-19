@@ -73,15 +73,17 @@ fn dir_unico(prefijo: &str) -> Resultado<PathBuf> {
     crate::fs::canonical(&ruta).map_err(fallo)
 }
 
-/// Guarda de un directorio temporal: lo borra al salir del alcance.
-struct Temporal(PathBuf);
+/// Guarda de un directorio temporal: lo borra al salir del alcance. La
+/// comparten los fixtures de este módulo y el constructor del binario
+/// (`testkit::bin`), que necesita un registro de máquina temporal por test.
+pub(crate) struct Temporal(PathBuf);
 
 impl Temporal {
-    fn nuevo() -> Resultado<Self> {
-        dir_unico("plantilla").map(Self)
+    pub(crate) fn nuevo(prefijo: &str) -> Resultado<Self> {
+        dir_unico(prefijo).map(Self)
     }
 
-    fn ruta(&self) -> &Path {
+    pub(crate) fn ruta(&self) -> &Path {
         &self.0
     }
 }
@@ -119,7 +121,7 @@ fn correr(dir: &Path, args: &[&str]) -> Resultado<String> {
 }
 
 fn construir_plantilla() -> Resultado<Plantilla> {
-    let temporal = Temporal::nuevo()?;
+    let temporal = Temporal::nuevo("plantilla")?;
     let base = temporal.ruta();
     let origin = base.join("origin.git");
     let app = base.join("app");

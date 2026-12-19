@@ -2,9 +2,16 @@ name: CI
 
 on:
   # PR branches run once, through pull_request; main runs on push.
+  # CI-WINDOWS-SELECCION: PRs and main pushes build everything and run only
+  # the touched crates plus their dependents; the full suite runs daily, by
+  # hand and on every release tag.
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
 
 # A new push to the same ref cancels the run it supersedes: macOS hosted
 # runners are scarce, and a queued run nobody will read only delays others.
@@ -14,7 +21,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # WIN-CI-BLOQUEANTE: Windows is a full suite check, mandatory (no
+  # WIN-CI-BLOQUEANTE: Windows is a mandatory check (no
   # `continue-on-error`). macOS is not here: the local gate runs the full
   # suite on macOS over the exact tree before every merge, so a hosted macOS
   # run only repeated it (and queued 15-25 min for a runner).
@@ -28,6 +35,10 @@ jobs:
         os: [windows-latest]
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The selection diffs against the PR base or the previous main
+          # commit, so both must be in the clone.
+          fetch-depth: 0
       # CI-COMO-GATE: the suite runs exactly what the local gate runs (one
       # process per test), so environment-mutating tests cannot collide the
       # way they do under `cargo test`.
@@ -35,8 +46,33 @@ jobs:
         uses: taiki-e/install-action@v2.91.2
         with:
           tool: nextest@0.9.152
+      # A compile error in any crate still fails every run, selected or not.
+      - name: build
+        run: cargo nextest run --workspace --profile ci --no-run
+      # Full suite on schedule, workflow_dispatch and tags; otherwise the
+      # selection from scripts/ci-seleccion.sh (empty for a docs-only diff).
+      - name: selection
+        id: sel
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$EVENT" == "pull_request" ]]; then
+            sel="$(scripts/ci-seleccion.sh "$PR_BASE" HEAD)"
+          elif [[ "$EVENT" == "push" && "$REF_TYPE" == "branch" ]]; then
+            sel="$(scripts/ci-seleccion.sh "$PUSH_BEFORE" HEAD)"
+          else
+            sel="--workspace"
+          fi
+          echo "selection: ${sel:-<none, build only>}"
+          echo "args=$sel" >> "$GITHUB_OUTPUT"
       - name: suite
-        run: cargo nextest run --workspace --profile ci
+        if: steps.sel.outputs.args != ''
+        shell: bash
+        run: cargo nextest run --profile ci ${{ steps.sel.outputs.args }}
       - name: Upload JUnit report
         if: always()
         uses: actions/upload-artifact@v4
