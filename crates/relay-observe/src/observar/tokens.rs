@@ -410,6 +410,7 @@ mod pruebas {
     #[test]
     fn tokens_ciego_repetido_no_escribe() {
         let sal = diferencia(&json!({
+
             "anterior": {"ts": 1699999000.0, "totales": null},
             "totales": null,
             "ts": 1700000000.0, "intervalo": 600.0,
@@ -421,6 +422,7 @@ mod pruebas {
     #[test]
     fn tokens_dif_negativa_se_anula() {
         let sal = diferencia(&json!({
+
             "anterior": {"ts": 1699999000.0, "totales": {"entrada": 5, "cache": 5, "salida": 5}},
             "totales": {"entrada": 6, "cache": 1, "salida": 6},
             "ts": 1700000000.0, "intervalo": 600.0,
