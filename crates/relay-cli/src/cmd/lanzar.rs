@@ -9,8 +9,8 @@ use relay_engine::lanzador::consumo::tick;
 use relay_engine::lanzador::encolar::PuertoHarness;
 use relay_engine::lanzador::tick_real::TickReal;
 use relay_engine::lanzador::uno::{uno, Resultado};
-use relay_engine::lanzador::vigia::{NoInterrumpe, Ojos, Vigia, Vigilado};
-use relay_harness::sesion::{interrumpir_opencode, Opencode};
+use relay_engine::lanzador::vigia::{Ojos, Vigia, Vigilado};
+use relay_harness::sesion::Opencode;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -101,11 +101,6 @@ struct OjosReales {
     desde: u64,
 }
 
-/// The nudge after a cut: short, and it says why the turn stopped so the dev
-/// resumes instead of repeating work.
-const CONTINUAR: &str =
-    "Continúa desde donde quedaste: el vigía interrumpió tu turno por inactividad. No repitas lo ya hecho.";
-
 impl OjosReales {
     /// Whether this harness adapter speaks the opencode service (the only
     /// one wired here; an empty name means opencode, the default).
@@ -121,20 +116,6 @@ impl Ojos for OjosReales {
     fn herramienta(&self) -> Option<Option<(String, i64)>> {
         let o = self.opencode.as_ref().filter(|_| self.es_opencode())?;
         Some(o.herramienta_en_curso(&self.sid))
-    }
-    fn interrumpir(&mut self) -> Result<(), NoInterrumpe> {
-        if !self.es_opencode() {
-            return Err(NoInterrumpe::NoSoportado);
-        }
-        let binario = relay_harness::lanzar_opencode::binario();
-        interrumpir_opencode(&binario, &self.sid).map_err(NoInterrumpe::Fallo)
-    }
-    fn reanudar(&mut self) -> bool {
-        if !self.es_opencode() {
-            return false;
-        }
-        let binario = relay_harness::lanzar_opencode::binario();
-        relay_harness::sesion::reanudar_opencode(&binario, &self.sid, CONTINUAR).is_ok()
     }
     fn proceso_vivo(&self, vigilado: u32) -> bool {
         // The worktree process is the general fact; the exact-argv delivery
@@ -206,8 +187,8 @@ fn vigia(args: &[String]) -> i32 {
         &pm,
         topes.dp_turno_sin_tokens_s as u64,
         topes.busy_largo_min,
+        topes.vigia_silencio_modelo_min,
         asistente(&root) != po,
-        topes.vigia_corte_gracia_s as u64,
     );
     let mut o = OjosReales {
         root: root.clone(),
@@ -221,7 +202,6 @@ fn vigia(args: &[String]) -> i32 {
         desde: u64::try_from(relay_core::entorno::epoch_now_millis() / 1000).unwrap_or(0),
     };
     v.vigilar(&mut o, &mut Vigilado::nuevo(pid), Duration::from_secs(5));
-    v.eof(&mut o);
     0
 }
 

@@ -270,7 +270,8 @@
     "vigia_corte_gracia_s": 300,
     "vigia_huella_mb": 2048,
     "vigia_intervalo_s": 5,
-    "vigia_lento_s": 2
+    "vigia_lento_s": 2,
+    "vigia_silencio_modelo_min": 10
   },
   "ui": false
 }
