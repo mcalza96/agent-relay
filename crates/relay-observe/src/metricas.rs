@@ -16,6 +16,7 @@ pub mod medir;
 pub mod mensajes;
 pub mod presupuesto;
 pub mod turnos;
+pub mod uso;
 
 use fecha::Ts;
 use fuentes::Fuentes;
