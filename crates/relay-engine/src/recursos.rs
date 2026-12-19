@@ -424,6 +424,50 @@ fn arbol(tabla: &[relay_core::proceso::ProcesoInfo], raiz: u32) -> Vec<u32> {
     vistos
 }
 
+/// Whether a live process of the dev's turn runs under the watched CLI's
+/// worktree (VIGIA-SEGUNDO-PLANO): the dev's own background work holds the
+/// watcher's silence. `desde` is the epoch second the watcher started, so
+/// the harness's own long-lived helpers (MCP servers born with the session)
+/// do not hold it forever. Best-effort snapshot scan, like
+/// `delivery_in_flight`: a missed process only fails to add this
+/// protection, it never cuts by itself.
+#[must_use]
+pub fn trabajo_in_flight(vigilado: u32, desde: u64) -> bool {
+    let Some(tabla) = relay_core::proceso::listar() else {
+        return false;
+    };
+    trabajo_en_curso(&tabla, vigilado, std::process::id(), desde)
+}
+
+/// Pure over one process snapshot: a live process outside `vigilado`'s tree
+/// and `propio`'s ancestor chain has its cwd under the watched CLI's cwd (the
+/// launcher starts the dev in its worktree) and was born after `desde`. The
+/// watched tree is dropped for the same reason as in `entrega_en_curso`: its
+/// argv quotes the turn's own prompt. A row without cwd (a platform that
+/// hides it) never matches.
+#[must_use]
+pub fn trabajo_en_curso(
+    tabla: &[relay_core::proceso::ProcesoInfo],
+    vigilado: u32,
+    propio: u32,
+    desde: u64,
+) -> bool {
+    let Some(top) = tabla
+        .iter()
+        .find(|p| p.pid == vigilado)
+        .map(|p| &p.cwd)
+        .filter(|c| !c.as_os_str().is_empty())
+    else {
+        return false;
+    };
+    let top = std::fs::canonicalize(top).unwrap_or_else(|_| top.clone());
+    let mut fuera = relay_core::proceso::ancestros(tabla, propio);
+    fuera.extend(arbol(tabla, vigilado));
+    tabla.iter().any(|p| {
+        !p.zombie && !fuera.contains(&p.pid) && p.start_time > desde && p.cwd.starts_with(&top)
+    })
+}
+
 /// Whether `p` is the relay executable itself running `dev_worktree
 /// entregar` with `--pedido` exactly `id`: a harness or a shell whose argv
 /// merely quotes that command (the dev prompt) is not a delivery, and an id
@@ -2112,7 +2156,7 @@ pub fn request_of_worktree(dir: &Path) -> Option<String> {
 mod signal_probes {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use super::{entrega_en_curso, recent_commit, recently_modified};
+    use super::{entrega_en_curso, recent_commit, recently_modified, trabajo_en_curso};
     use relay_git::arbol::FalsoGit;
     use std::path::Path;
 
@@ -2280,6 +2324,119 @@ mod signal_probes {
             .con("rev-parse --verify dev", Ok("abc"))
             .con("log -1 --format=%ct dev", Err("broken"));
         assert!(recent_commit(&sin_log, project, "dev", dir, 1_800.0, ahora));
+    }
+
+    /// The dev worktree: the watched CLI's cwd in the fixed table.
+    const WT: &str = "/w/VIGIA-SEGUNDO-PLANO--PM-rust--20261219083835-2020";
+
+    /// One row placed in a directory and born at an epoch second.
+    fn en(
+        mut p: relay_core::proceso::ProcesoInfo,
+        cwd: &str,
+        start_time: u64,
+    ) -> relay_core::proceso::ProcesoInfo {
+        p.cwd = cwd.into();
+        p.start_time = start_time;
+        p
+    }
+
+    #[test]
+    fn a_live_process_of_the_dev_under_its_worktree_holds_the_vigia() {
+        const DESDE: u64 = 950;
+        let cli = en(dev(100), WT, 900);
+        // The harness's own helper (an MCP server) was born with the session,
+        // before the watcher: it lives under the worktree forever and must
+        // not hold the cut.
+        let mcp = en(
+            fila(
+                150,
+                50,
+                "/Users/mcalzadilla/.local/bin/mcview",
+                &["mcview", "--mcp"],
+            ),
+            WT,
+            900,
+        );
+        // The dev's own background work: a shell waiting on its build.
+        let shell = en(
+            fila(
+                200,
+                70,
+                "/bin/zsh",
+                &["/bin/zsh", "-c", "while kill -0 9; do sleep 5; done"],
+            ),
+            WT,
+            1_000,
+        );
+        // Its build child sits deeper in the same worktree.
+        let hijo = en(
+            fila(201, 200, "/bin/cargo", &["cargo", "nextest"]),
+            &format!("{WT}/target"),
+            1_000,
+        );
+        assert!(trabajo_en_curso(
+            &[cli.clone(), mcp.clone(), shell],
+            100,
+            999,
+            DESDE
+        ));
+        assert!(trabajo_en_curso(
+            &[cli.clone(), mcp.clone(), hijo],
+            100,
+            999,
+            DESDE
+        ));
+        // A delivery is one more process of the turn: absorbed by the same
+        // fact, no second condition.
+        let entrega = en(entrega(300, 70, PEDIDO), WT, 1_000);
+        assert!(trabajo_en_curso(
+            &[cli.clone(), mcp.clone(), entrega],
+            100,
+            999,
+            DESDE
+        ));
+        // Only the pre-existing helper: nothing of the dev is alive.
+        assert!(!trabajo_en_curso(
+            &[cli.clone(), mcp.clone()],
+            100,
+            999,
+            DESDE
+        ));
+        // Born in the watcher's own second: not newer than the floor.
+        let justo = en(fila(202, 70, "/bin/zsh", &["/bin/zsh"]), WT, DESDE);
+        assert!(!trabajo_en_curso(
+            &[cli.clone(), mcp.clone(), justo],
+            100,
+            999,
+            DESDE
+        ));
+    }
+
+    #[test]
+    fn work_elsewhere_the_watched_tree_this_chain_and_zombies_never_hold() {
+        const DESDE: u64 = 950;
+        let cli = en(dev(100), WT, 900);
+        let fuera_dir = en(fila(400, 70, "/bin/zsh", &["/bin/zsh"]), "/otro", 1_000);
+        let arbol_propio = en(fila(101, 100, "/bin/zsh", &["/bin/zsh"]), WT, 1_000);
+        let cadena = en(fila(999, 998, "/bin/relay", &["relay"]), WT, 1_000);
+        let mut zombi = en(fila(401, 70, "/bin/zsh", &["/bin/zsh"]), WT, 1_000);
+        zombi.zombie = true;
+        let tabla = vec![cli, fuera_dir, arbol_propio, cadena, zombi];
+        assert!(!trabajo_en_curso(&tabla, 100, 999, DESDE));
+        // No watched row (or no cwd) is no worktree: never holds.
+        let shell = en(fila(200, 70, "/bin/zsh", &["/bin/zsh"]), WT, 1_000);
+        assert!(!trabajo_en_curso(
+            std::slice::from_ref(&shell),
+            100,
+            999,
+            DESDE
+        ));
+        assert!(!trabajo_en_curso(
+            &[en(dev(100), "", 900), shell],
+            100,
+            999,
+            DESDE
+        ));
     }
 
     #[test]

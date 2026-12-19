@@ -21,6 +21,23 @@ use std::path::{Path, PathBuf};
 /// Suffix of every worktree delivery refusal (same literal as Python).
 pub(crate) const SUFIJO: &str =
     "corrige en este worktree, haz commit y vuelve a entregar; no es una ronda nueva";
+
+/// Refusal of a red quick phase, shared by `entregar` and `reubicar`: names
+/// the phase and its output, then the next step (`siguiente`).
+pub(crate) fn fase_rapida_roja(
+    rapidas: &relay_engine::delivery_check::Quick,
+    rechazo: &str,
+    siguiente: &str,
+) -> String {
+    let detalle = rapidas.output.trim();
+    let fase = rapidas.phase.as_deref().unwrap_or("?");
+    if rapidas.timeout {
+        return format!(
+            "[regla:fase-rapida] {rechazo}: fase rápida excedió el tope ({fase}):\n{detalle}; achica la fase o repite con la máquina libre. {siguiente}"
+        );
+    }
+    format!("[regla:fase-rapida] {rechazo}: fase rápida en rojo ({fase}):\n{detalle}. {siguiente}")
+}
 /// Receipt note when the dev session's harness record cannot be read: the
 /// delivery proceeds (an unmeasurable session never fails closed) and the
 /// PM sees it as `mapas: sin registro`.

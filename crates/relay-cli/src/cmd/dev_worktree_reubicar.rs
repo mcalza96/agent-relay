@@ -4,9 +4,11 @@
 //! `worktree/close.py::rebase`. Only on conflict: a registered PR whose
 //! merge with main is clean is integrated by the merge row (SOLO-CONFLICTO).
 
+use crate::dev_worktree_entregar_pasos::fase_rapida_roja;
 use crate::dev_worktree_sin_merge::exigir_limpio;
 use relay_core::json::texto;
 use relay_engine::cierre_git::marker_coincide;
+use relay_engine::delivery_check::quick;
 use relay_engine::lanzamiento::entrada;
 use relay_engine::sesion_dev::{exigir_idle, harness_propio};
 use relay_git::arbol::{Git, GitCli};
@@ -207,6 +209,18 @@ pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Valu
         }
     }
     exigir_limpio(git, &dir)?;
+    // REUBICAR-FASES-RAPIDAS: the same quick phases of `gate_entrega` that
+    // `entregar` already runs, over the merged tree, before registering it:
+    // a sync that leaves the tree red never reaches the PR. A red keeps the
+    // move in progress: fix, commit and repeat with --continuar.
+    let rapidas = quick(&project, &dir)?;
+    if !rapidas.ok {
+        return Err(fase_rapida_roja(
+            &rapidas,
+            "reubicación rechazada",
+            "la reubicación sigue en curso: corrige en este worktree, haz commit y repite con --continuar; no es una ronda nueva",
+        ));
+    }
     let mut reubicada = data
         .get("reubicada")
         .and_then(Value::as_array)

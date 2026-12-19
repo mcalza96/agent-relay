@@ -4,8 +4,8 @@
 //! running tool interrupts once and, when the harness can resume, hands the
 //! same session a short continue message before reporting anything; a retry
 //! that goes silent too is reported as a `[bloqueo]` for the PM, once. A
-//! live `entregar` process of the watched pedido also holds the silence:
-//! it may be waiting for a heavy slot or running its phase, so the clock
+//! live process of the dev's turn under its worktree also holds the
+//! silence: it may be a build, a test run or a delivery, so the clock
 //! restarts when it ends instead of cutting a turn that is only waiting.
 //! A tool running past `busy_min` is reported once. A cut is verified: if the
 //! CLI stays alive and quiet past `gracia_s`, the watcher terminates the
@@ -39,10 +39,10 @@ pub trait Ojos {
     fn reanudar(&mut self) -> bool {
         false
     }
-    /// Whether a live `entregar` process of the watched pedido still runs
-    /// outside `vigilado`'s tree: its silence is a wait for a heavy slot or
-    /// its phase, not a lost turn.
-    fn entrega_viva(&self, _vigilado: u32) -> bool {
+    /// Whether a live process of the dev's turn still runs outside
+    /// `vigilado`'s tree: its silence is a wait on its own work (a build, a
+    /// test run, a delivery), not a lost turn.
+    fn proceso_vivo(&self, _vigilado: u32) -> bool {
         false
     }
     fn avisar(&mut self, clase: &str, texto: &str);
@@ -102,9 +102,9 @@ pub struct Vigia {
     avisado_corte: bool,
     /// A cut was already handed back to the session: never resume twice.
     reintentado: bool,
-    /// The last silence was held by a live delivery: the first quiet tick
-    /// after it ends restarts the clock instead of counting.
-    espera_entrega: bool,
+    /// The last silence was held by a live dev process: the first quiet
+    /// tick after it ends restarts the clock instead of counting.
+    espera_proceso: bool,
 }
 
 impl Vigia {
@@ -134,7 +134,7 @@ impl Vigia {
             terminado: false,
             avisado_corte: false,
             reintentado: false,
-            espera_entrega: false,
+            espera_proceso: false,
         }
     }
 
@@ -167,15 +167,15 @@ impl Vigia {
             }
             return;
         }
-        if o.entrega_viva(p.pid()) {
-            self.espera_entrega = true;
+        if o.proceso_vivo(p.pid()) {
+            self.espera_proceso = true;
             self.callado = 0;
             return;
         }
-        if self.espera_entrega {
-            // The delivery ended: its wait is not the dev's silence, so the
+        if self.espera_proceso {
+            // The process ended: its wait is not the dev's silence, so the
             // clock runs again from here, not from the last message.
-            self.espera_entrega = false;
+            self.espera_proceso = false;
             self.callado = 0;
             return;
         }
