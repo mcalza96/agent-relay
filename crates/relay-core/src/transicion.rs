@@ -342,13 +342,14 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Mergeado | Estado::Cerrado | Estado::Detenido => Err(invalida(p, e)),
             Estado::Caido | Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
         },
-        // REVISORES-AL-REGISTRAR: a reviewer's fact is consultive. It is
-        // recorded in the log for the PM to read, but it never moves the
-        // order. A legacy `RevisionPm` stays put too: the PM's `ok` is now
-        // an `Approved`.
-        Evento::Revisado { .. } | Evento::RevisionCaida { .. } | Evento::RevisionPm { .. } => {
-            Ok(Transicion::nueva(p.clone(), vec![]))
-        }
+        // One lens's vote, the round's record and the legacy PM `ok` are
+        // facts, not transitions: the round decides through its own
+        // `Approved` or `Devuelto` (VEREDICTO-COMBINADO), the PM's `ok`
+        // through `Approved`.
+        Evento::Revisado { .. }
+        | Evento::RevisionCaida { .. }
+        | Evento::RoundDecided { .. }
+        | Evento::RevisionPm { .. } => Ok(Transicion::nueva(p.clone(), vec![])),
     }
 }
 

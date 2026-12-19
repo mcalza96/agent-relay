@@ -276,6 +276,7 @@ fn intento_viejo_devuelto_no_calla_al_po() {
             motivo: "po returned it".to_string(),
             actor: actor(),
             en: en(),
+            cause: None,
         },
         "devuelto-test",
         None,

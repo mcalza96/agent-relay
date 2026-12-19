@@ -304,6 +304,15 @@ pub fn estado(args: &[String]) -> i32 {
     // ESTADO-POR-HOOKS: a life nobody could verify still holds its slot;
     // the board says which and why instead of counting it silently.
     let inbox = gestion.join("inbox");
+    // VEREDICTO-COMBINADO: a binding round the reviewers escalated waits on
+    // the supervisor; until ESTADO-ESCALADO records it, the board says it.
+    let escalados = relay_engine::revisores::escalados(&inbox);
+    if !escalados.is_empty() {
+        println!(
+            "revisores escalados (los resuelve el supervisor): {}",
+            escalados.join(", ")
+        );
+    }
     let puerto = relay_engine::recursos::puerto_real(&inbox);
     let ciegos = relay_engine::lanzador::vivos::no_verificables(&inbox, Some(&puerto));
     if !ciegos.is_empty() {

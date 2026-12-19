@@ -403,8 +403,11 @@ codigo = ["rs"]
 
 # REVISORES-AL-REGISTRAR (dueño 2026-12-19): al registrar un head, el motor
 # encola una sesión de revisión por lente (solo lectura, una vuelta, en el
-# worktree del pedido). El veredicto es consultivo: llega al PM antes de su
-# `revisar` y nunca bloquea el merge. Sin `[revisores]` no corre nada.
+# worktree del pedido). VEREDICTO-COMBINADO: la ronda se combina en un
+# veredicto; `decide` (por defecto "off") dice si mueve el pedido: "off" lo
+# deja como decisión sombra que mide `relay metricas`, "fuera_de_zona" aprueba
+# o devuelve los heads fuera de las zonas [firma]. Sin `[revisores]` no corre
+# nada.
 [revisores]
 n = 2
 lentes = ["inverso", "comportamiento"]

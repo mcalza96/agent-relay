@@ -107,6 +107,7 @@ pub(crate) fn cadena(
                         motivo,
                         actor,
                         en,
+                        cause: None,
                     });
                 }
                 return Ok(v);

@@ -256,7 +256,7 @@ impl<G: Git> Mundo for Real<'_, G> {
 
     fn registrar(&mut self, entry: &Value, sid: &str) -> Result<(), String> {
         // A reviewer is not a pedido: its claim keeps the session, no
-        // receipt moves (the consultive facts live in `Revisado` events
+        // receipt moves (the lens facts live in `Revisado` events
         // once the verdict arrives).
         if crate::revisores::es_entrada(entry) {
             return crate::revisores::registrar_lanzamiento(

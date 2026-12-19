@@ -144,6 +144,7 @@ fn all_events(verde: bool) -> Vec<Evento> {
             motivo: "revisa".to_string(),
             actor: a.clone(),
             en: t.clone(),
+            cause: None,
         },
         Evento::Descartado {
             pedido: p.clone(),
@@ -807,6 +808,7 @@ fn devuelto() -> Evento {
         motivo: "revisa".to_string(),
         actor: actor(),
         en: at(),
+        cause: None,
     }
 }
 

@@ -1065,6 +1065,40 @@ pub fn revisiones_de(base: &Connection, pedido: &str) -> Vec<Revision> {
     .collect()
 }
 
+/// One combined verdict of the reviewers over a head (`RoundDecided`,
+/// VEREDICTO-COMBINADO).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoundDecision {
+    pub pedido: String,
+    pub head: String,
+    /// `approve`, `return`, `escalate:<class>`.
+    pub decision: String,
+    /// Whether it moved the order (else a shadow decision).
+    pub decides: bool,
+}
+
+/// Every `RoundDecided` of the log, oldest first.
+pub fn round_decisions(base: &Connection) -> Vec<RoundDecision> {
+    event_rows(
+        base,
+        "SELECT pedido, tipo, datos, actor, ts FROM eventos \
+         WHERE tipo = 'RoundDecided' ORDER BY id",
+        &[],
+    )
+    .into_iter()
+    .filter_map(|f| {
+        let cuerpo = f.datos.get("RoundDecided")?;
+        let campo = |k: &str| cuerpo.get(k).and_then(Value::as_str).map(str::to_string);
+        Some(RoundDecision {
+            head: campo("head")?,
+            decision: campo("decision")?,
+            decides: cuerpo.get("decides").and_then(Value::as_bool)?,
+            pedido: f.pedido,
+        })
+    })
+    .collect()
+}
+
 /// What one fact read by the reviewer metrics says (REVISORES-MEDIDOS).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewFactKind {

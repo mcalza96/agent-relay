@@ -664,6 +664,17 @@
                 "actor": {
                   "$ref": "#/$defs/Actor"
                 },
+                "cause": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/ReturnCause"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Who returned it, when the writer names it (VEREDICTO-COMBINADO):\n`review` is the reviewers' combined verdict. `None` on every\nother writer and on rows recorded before the field."
+                },
                 "en": {
                   "$ref": "#/$defs/Instante"
                 },
@@ -838,7 +849,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A reviewer lens finished over `head` (REVISORES-AL-REGISTRAR). It is\nconsultive: it never moves the order's state, it only records the\nverdict the PM reads before its own `revisar`.",
+          "description": "A reviewer lens finished over `head` (REVISORES-AL-REGISTRAR). One\nlens's vote of the round: the round's combined verdict is its own\nevent (`Approved` or `Devuelto`, VEREDICTO-COMBINADO).",
           "properties": {
             "Revisado": {
               "additionalProperties": false,
@@ -905,7 +916,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A reviewer lens produced no verdict (died, timed out, invalid JSON).\nOpen failure: recorded and noticed, never blocking.",
+          "description": "A reviewer lens produced no verdict (died, timed out, invalid JSON).\nThe lens runs once more; a second fall escalates the round.",
           "properties": {
             "RevisionCaida": {
               "additionalProperties": false,
@@ -942,6 +953,52 @@
           },
           "required": [
             "RevisionCaida"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The reviewers' combined verdict over `head` (VEREDICTO-COMBINADO):\none per round. `decision` is [`crate::veredicto::Combined::label`];\n`decides` says whether it moved the order (with `decide = off`, a\nhead in a `[firma]` zone or an order no longer open at that head it is\na shadow decision), and `efecto` says what happened. A fact: it never\nmoves the order; the binding decision is its own `Approved` or\n`Devuelto`.",
+          "properties": {
+            "RoundDecided": {
+              "additionalProperties": false,
+              "properties": {
+                "actor": {
+                  "$ref": "#/$defs/Actor"
+                },
+                "decides": {
+                  "type": "boolean"
+                },
+                "decision": {
+                  "type": "string"
+                },
+                "efecto": {
+                  "type": "string"
+                },
+                "en": {
+                  "$ref": "#/$defs/Instante"
+                },
+                "head": {
+                  "$ref": "#/$defs/Sha"
+                },
+                "pedido": {
+                  "$ref": "#/$defs/PedidoId"
+                }
+              },
+              "required": [
+                "pedido",
+                "head",
+                "decision",
+                "decides",
+                "efecto",
+                "actor",
+                "en"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "RoundDecided"
           ],
           "type": "object"
         },
@@ -1104,6 +1161,16 @@
     "RaizProyecto": {
       "description": "Raiz del proyecto: siempre absoluta, se valida al construirse.",
       "type": "string"
+    },
+    "ReturnCause": {
+      "description": "Why an order was returned (`Devuelto`), when its writer says it.",
+      "oneOf": [
+        {
+          "const": "review",
+          "description": "The reviewers' combined verdict (VEREDICTO-COMBINADO).",
+          "type": "string"
+        }
+      ]
     },
     "SesionId": {
       "type": "string"

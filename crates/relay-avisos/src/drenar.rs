@@ -287,7 +287,7 @@ fn retirar_worktree(
 
 /// Enqueue one reviewer round. The row lands delivered either way: a round
 /// that cannot be enqueued never blocks the order and is said in the pass
-/// lines, not retried every pass (the review is consultive). It is not a
+/// lines, not retried every pass (a round is never a delivery). It is not a
 /// notice, so it does not count as one delivered.
 fn lanzar_revisores(
     base: &Connection,

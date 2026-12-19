@@ -187,6 +187,7 @@ fn build_event(
             motivo: convert(texto(data, "motivo"), "motivo", Ok)?,
             actor,
             en: at,
+            cause: None,
         }),
         "Descartado" => Ok(Evento::Descartado {
             pedido,

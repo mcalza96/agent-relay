@@ -73,6 +73,7 @@ pub fn event_name(event: &Evento) -> &'static str {
         Evento::GateTerminado { .. } => "GateTerminado",
         Evento::Revisado { .. } => "Revisado",
         Evento::RevisionCaida { .. } => "RevisionCaida",
+        Evento::RoundDecided { .. } => "RoundDecided",
         Evento::RevisionPm { .. } => "RevisionPm",
     }
 }
@@ -254,6 +255,7 @@ fn catalog_events(verde: bool) -> Option<Vec<Evento>> {
             motivo: "revisa".to_string(),
             actor: actor.clone(),
             en: en.clone(),
+            cause: None,
         },
         Evento::Descartado {
             pedido: pedido.clone(),

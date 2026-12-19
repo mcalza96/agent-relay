@@ -197,6 +197,11 @@ pub enum Evento {
         motivo: String,
         actor: Actor,
         en: Instante,
+        /// Who returned it, when the writer names it (VEREDICTO-COMBINADO):
+        /// `review` is the reviewers' combined verdict. `None` on every
+        /// other writer and on rows recorded before the field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<ReturnCause>,
     },
     /// Fuera del flujo, con motivo.
     Descartado {
@@ -234,9 +239,9 @@ pub enum Evento {
         actor: Actor,
         en: Instante,
     },
-    /// A reviewer lens finished over `head` (REVISORES-AL-REGISTRAR). It is
-    /// consultive: it never moves the order's state, it only records the
-    /// verdict the PM reads before its own `revisar`.
+    /// A reviewer lens finished over `head` (REVISORES-AL-REGISTRAR). One
+    /// lens's vote of the round: the round's combined verdict is its own
+    /// event (`Approved` or `Devuelto`, VEREDICTO-COMBINADO).
     Revisado {
         pedido: PedidoId,
         head: Sha,
@@ -254,12 +259,28 @@ pub enum Evento {
         n_blocking: u32,
     },
     /// A reviewer lens produced no verdict (died, timed out, invalid JSON).
-    /// Open failure: recorded and noticed, never blocking.
+    /// The lens runs once more; a second fall escalates the round.
     RevisionCaida {
         pedido: PedidoId,
         head: Sha,
         lente: String,
         motivo: String,
+        actor: Actor,
+        en: Instante,
+    },
+    /// The reviewers' combined verdict over `head` (VEREDICTO-COMBINADO):
+    /// one per round. `decision` is [`crate::veredicto::Combined::label`];
+    /// `decides` says whether it moved the order (with `decide = off`, a
+    /// head in a `[firma]` zone or an order no longer open at that head it is
+    /// a shadow decision), and `efecto` says what happened. A fact: it never
+    /// moves the order; the binding decision is its own `Approved` or
+    /// `Devuelto`.
+    RoundDecided {
+        pedido: PedidoId,
+        head: Sha,
+        decision: String,
+        decides: bool,
+        efecto: String,
         actor: Actor,
         en: Instante,
     },
@@ -324,6 +345,16 @@ impl ApprovalSource {
             Self::Owner => "owner",
         }
     }
+}
+
+/// Why an order was returned (`Devuelto`), when its writer says it.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum ReturnCause {
+    /// The reviewers' combined verdict (VEREDICTO-COMBINADO).
+    Review,
 }
 
 /// How sure a reviewer lens is of its verdict (`Revisado`). A lens that left
@@ -391,6 +422,7 @@ impl Evento {
             | Self::GateTerminado { pedido, .. }
             | Self::Revisado { pedido, .. }
             | Self::RevisionCaida { pedido, .. }
+            | Self::RoundDecided { pedido, .. }
             | Self::RevisionPm { pedido, .. } => pedido,
         }
     }
@@ -418,6 +450,7 @@ impl Evento {
             Self::GateTerminado { .. } => "GateTerminado",
             Self::Revisado { .. } => "Revisado",
             Self::RevisionCaida { .. } => "RevisionCaida",
+            Self::RoundDecided { .. } => "RoundDecided",
             Self::RevisionPm { .. } => "RevisionPm",
         }
     }
