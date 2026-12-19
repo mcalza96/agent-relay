@@ -417,9 +417,7 @@ impl Mundo for MundoReal {
     }
 
     fn diff(&self, proyecto: &Path, base: &str, head: &str) -> Option<String> {
-        let neto = relay_git::arbol::GitCli
-            .correr(proyecto, &["merge-base", base, head])
-            .ok()?;
+        let neto = relay_git::base_de_trabajo(&relay_git::arbol::GitCli, proyecto, base, head)?;
         relay_git::arbol::GitCli
             .correr(proyecto, &["diff", "--unified=3", &neto, head, "--"])
             .ok()

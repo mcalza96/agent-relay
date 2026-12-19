@@ -1258,3 +1258,64 @@ fn el_candado_de_dobles_falla_con_un_archivo_nuevo_y_con_uno_migrado() {
     );
     assert!(veredicto_dobles(&["relay-x/tests/it/viejo.rs".to_string()], &regla).is_empty());
 }
+
+/// BASE-DE-TRABAJO-UNICA: the work base of a head (`merge-base main head`)
+/// has one definition, `relay_git::base_de_trabajo`. A bare `"merge-base", `
+/// argv (not `--is-ancestor`) anywhere else in a `src` tree fails. The
+/// exception list only shrinks.
+#[test]
+fn merge_base_lives_only_in_ancestro() {
+    const OWNER: &str = "relay-git/src/ancestro.rs";
+    // Ancestry read by output comparison (`merge-base head remote == head`),
+    // not a work base: documented at the call.
+    const EXCEPTIONS: &[&str] = &["relay-dist/src/publish.rs"];
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut violations: Vec<String> = vec![];
+    let mut owner_hit = false;
+    let mut exception_hits: Vec<&str> = vec![];
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !rel.starts_with("relay-") || !rel.contains("/src/") {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        for (i, line) in text.lines().enumerate() {
+            if line.trim_start().starts_with("//")
+                || !line.contains("\"merge-base\", ")
+                || line.contains("\"--is-ancestor\"")
+            {
+                continue;
+            }
+            if rel == OWNER {
+                owner_hit = true;
+            } else if let Some(e) = EXCEPTIONS.iter().find(|e| rel == **e) {
+                exception_hits.push(e);
+            } else {
+                violations.push(format!(
+                    "{rel}:{}: merge-base outside relay_git::base_de_trabajo",
+                    i + 1
+                ));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "copied merge-base work bases:\n{}",
+        violations.join("\n")
+    );
+    assert!(owner_hit, "{OWNER} defines no merge-base (stale owner?)");
+    for e in EXCEPTIONS {
+        assert!(
+            exception_hits.contains(e),
+            "exception {e} no longer calls merge-base: remove it from the list"
+        );
+    }
+}

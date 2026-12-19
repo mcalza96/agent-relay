@@ -4,29 +4,129 @@
 //! an environment claim alone never accredits. `desde_sesion` returns the
 //! mailbox and session the launcher uses.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::Error;
 
 /// Name of the session registry inside an inbox root.
 pub const REGISTRO_SESIONES: &str = ".pm-sessions.json";
 
+/// Registry field carrying the agent token relay minted
+/// (`AGENT_RELAY_AGENTE`, IDENTIDAD-AGENTE).
+pub const CAMPO_TOKEN: &str = "token";
+
+/// Registry field carrying the ordered provider-id lineage, oldest first.
+pub const CAMPO_LINAJE: &str = "sesiones";
+
 /// Session entries by mailbox, as read from the registry file.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub struct Registro {
-    entradas: HashMap<String, Entrada>,
+    entradas: BTreeMap<String, Entrada>,
 }
 
-/// One registry entry.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+/// One registry entry: the provider id (current), the agent token and the
+/// lineage of provider ids that id went through (`/clear`, rotation,
+/// relaunch). Unknown fields are kept verbatim for the next writer.
+#[derive(Debug, Clone, Default)]
 pub struct Entrada {
-    /// Session id holding the mailbox.
+    /// Current session id holding the mailbox.
     pub id: String,
     /// The entry is being created: not usable yet.
     pub creando: bool,
+    /// Token relay minted for this agent; survives a provider-id change.
+    pub token: Option<String>,
+    /// Provider ids of this agent, oldest first (current last).
+    pub linaje: relay_core::identidad::Linaje,
+    resto: Map<String, Value>,
+}
+
+impl Entrada {
+    fn desde_valor(valor: &Value) -> Self {
+        let mut e = Self::default();
+        match valor {
+            Value::String(s) => e.id = s.trim().to_string(),
+            Value::Object(m) => {
+                e.resto = m.clone();
+                e.id = m
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                e.creando = m.get("creating").and_then(Value::as_bool).unwrap_or(false);
+                e.token = m
+                    .get(CAMPO_TOKEN)
+                    .and_then(Value::as_str)
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| relay_core::identidad::token_valido(t));
+                if let Some(ids) = m.get(CAMPO_LINAJE).and_then(Value::as_array) {
+                    e.linaje =
+                        relay_core::identidad::Linaje::desde(ids.iter().filter_map(Value::as_str));
+                }
+            }
+            _ => {}
+        }
+        e.linaje.anotar(&e.id);
+        if e.id.is_empty() {
+            e.id = e.linaje.actual().unwrap_or_default().to_string();
+        }
+        e
+    }
+
+    fn a_valor(&self) -> Value {
+        let mut m = self.resto.clone();
+        m.insert("id".to_string(), Value::String(self.id.clone()));
+        if self.creando {
+            m.insert("creating".to_string(), Value::Bool(true));
+        }
+        if let Some(t) = &self.token {
+            m.insert(CAMPO_TOKEN.to_string(), Value::String(t.clone()));
+        }
+        if self.linaje.todas().len() > 1 {
+            m.insert(
+                CAMPO_LINAJE.to_string(),
+                serde_json::json!(self.linaje.todas()),
+            );
+        }
+        Value::Object(m)
+    }
+
+    /// Provider ids of this agent, oldest first (current last).
+    #[must_use]
+    pub fn sesiones(&self) -> &[String] {
+        self.linaje.todas()
+    }
+
+    /// Whether `sesion` is the current id or an ancestor.
+    #[must_use]
+    pub fn conoce(&self, sesion: &str) -> bool {
+        self.linaje.contiene(sesion)
+    }
+
+    /// Records `sesion` as successor; false when it was already known.
+    pub fn sucesora(&mut self, sesion: &str) -> bool {
+        let sesion = sesion.trim();
+        // The id it leaves behind is part of the chain even on a hand-built
+        // entry that never went through `desde_valor`.
+        self.linaje.anotar(&self.id);
+        if !self.linaje.anotar(sesion) {
+            return false;
+        }
+        self.id = sesion.to_string();
+        true
+    }
+
+    /// Binds `token` when the entry has none yet (legacy entry migration).
+    pub fn vincular(&mut self, token: &str) -> bool {
+        if self.token.is_some() || !relay_core::identidad::token_valido(token) {
+            return false;
+        }
+        self.token = Some(token.trim().to_string());
+        true
+    }
 }
 
 impl Registro {
@@ -51,28 +151,109 @@ impl Registro {
 
     fn parsear(texto: &str) -> Result<Self, String> {
         let valor: Value = serde_json::from_str(texto).map_err(|e| e.to_string())?;
-        let mut entradas = HashMap::new();
+        let mut entradas = BTreeMap::new();
         if let Some(mapa) = valor.as_object() {
             for (buzon, entrada) in mapa {
-                let id = entrada
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let creando = entrada
-                    .get("creating")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                entradas.insert(buzon.clone(), Entrada { id, creando });
+                entradas.insert(buzon.clone(), Entrada::desde_valor(entrada));
             }
         }
         Ok(Self { entradas })
+    }
+
+    /// Replaces the registry file atomically, keeping unknown fields.
+    pub fn guardar(&self, raiz_inbox: &Path) -> Result<(), Error> {
+        let ruta = raiz_inbox.join(REGISTRO_SESIONES);
+        let mapa: BTreeMap<&str, Value> = self
+            .entradas
+            .iter()
+            .map(|(b, e)| (b.as_str(), e.a_valor()))
+            .collect();
+        let mut texto = serde_json::to_string_pretty(&mapa).map_err(|e| Error::Json {
+            path: ruta.display().to_string(),
+            reason: e.to_string(),
+        })?;
+        texto.push('\n');
+        relay_core::fs::write_atomic(&ruta, texto).map_err(|e| Error::Io {
+            path: ruta.display().to_string(),
+            reason: e.to_string(),
+        })
     }
 
     /// Looks up the entry holding this mailbox.
     #[must_use]
     pub fn entrada(&self, buzon: &str) -> Option<&Entrada> {
         self.entradas.get(buzon)
+    }
+
+    /// Every entry, mailbox order.
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &Entrada)> {
+        self.entradas.iter()
+    }
+
+    /// The mailbox this token owns, if registered.
+    #[must_use]
+    pub fn por_token(&self, token: &str) -> Option<(&str, &Entrada)> {
+        let token = token.trim();
+        if token.is_empty() {
+            return None;
+        }
+        self.entradas
+            .iter()
+            .find_map(|(b, e)| (e.token.as_deref() == Some(token)).then_some((b.as_str(), e)))
+    }
+
+    /// Records a successor id for `buzon`; false when nothing changed.
+    pub fn anotar_sucesora(&mut self, buzon: &str, sesion: &str) -> bool {
+        self.entradas
+            .get_mut(buzon)
+            .is_some_and(|e| e.sucesora(sesion))
+    }
+
+    /// Binds a token to a legacy `buzon`; false when it already has one.
+    pub fn vincular_token(&mut self, buzon: &str, token: &str) -> bool {
+        self.entradas
+            .get_mut(buzon)
+            .is_some_and(|e| e.vincular(token))
+    }
+}
+
+/// Sets the token on a registry entry `Value` (any writer's shape).
+pub fn poner_token(entrada: &mut Value, token: &str) {
+    if !relay_core::identidad::token_valido(token) {
+        return;
+    }
+    if let Value::Object(m) = entrada {
+        if m.get(CAMPO_TOKEN)
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
+        {
+            m.insert(
+                CAMPO_TOKEN.to_string(),
+                Value::String(token.trim().to_string()),
+            );
+        }
+    }
+}
+
+/// Records `sesion` as the successor in a registry entry `Value`.
+pub fn poner_sucesora(entrada: &mut Value, sesion: &str) {
+    let sesion = sesion.trim();
+    if sesion.is_empty() {
+        return;
+    }
+    let Value::Object(m) = entrada else { return };
+    let mut linaje = relay_core::identidad::Linaje::desde(
+        m.get(CAMPO_LINAJE)
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str))
+            .into_iter()
+            .flatten()
+            .map(str::to_string)
+            .chain(m.get("id").and_then(Value::as_str).map(str::to_string)),
+    );
+    if linaje.anotar(sesion) || linaje.actual() != Some(sesion) {
+        m.insert("id".to_string(), Value::String(sesion.to_string()));
+        m.insert(CAMPO_LINAJE.to_string(), serde_json::json!(linaje.todas()));
     }
 }
 
@@ -126,6 +307,143 @@ pub fn desde_sesion(sesion: &str, reclamos: &[String], registro: &Registro) -> R
         };
     }
     Resolucion::Ajena
+}
+
+/// A provider id worth recording: hooks default to `unknown` when the
+/// payload carries none, and that is not a session.
+fn id_util(sesion: &str) -> bool {
+    let s = sesion.trim();
+    !s.is_empty() && s != "unknown"
+}
+
+/// What the resolution proved and the registry should record: a new
+/// provider id for a token's lineage, or the token of a legacy entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Anotacion {
+    /// A successor id joined the lineage of `buzon`.
+    Sucesora { buzon: String, sesion: String },
+    /// A legacy entry matched by id: bind `token` to it.
+    Vincular { buzon: String, token: String },
+}
+
+/// Identity by token first: the token is the agent, the provider id an
+/// attribute (IDENTIDAD-AGENTE).
+///
+/// With a token, the entry owning it is the agent's mailbox whatever the
+/// provider id is (a `/clear` id is recorded as a successor). A mailbox
+/// held by another token is never adopted: it reads `Relevada` (or `Ajena`
+/// when nothing claims it). A legacy entry without a token still resolves by
+/// id, and the caller binds the token to it. Without a token this is
+/// exactly [`desde_sesion`].
+#[must_use]
+pub fn resolver(
+    sesion: &str,
+    token: Option<&str>,
+    reclamos: &[String],
+    registro: &Registro,
+) -> (Resolucion, Option<Anotacion>) {
+    let sesion = sesion.trim();
+    let Some(token) = token
+        .map(str::trim)
+        .filter(|t| relay_core::identidad::token_valido(t))
+    else {
+        return (desde_sesion(sesion, reclamos, registro), None);
+    };
+    // The token's own entry decides, before any claim or id.
+    if let Some((buzon, entrada)) = registro.por_token(token) {
+        if !entrada.creando {
+            let anot = (id_util(sesion) && !entrada.conoce(sesion)).then(|| Anotacion::Sucesora {
+                buzon: buzon.to_string(),
+                sesion: sesion.to_string(),
+            });
+            return (
+                Resolucion::Vigente {
+                    buzon: buzon.to_string(),
+                    sesion: sesion.to_string(),
+                },
+                anot,
+            );
+        }
+    }
+    // A registry id hit wins over claims, but a foreign token never adopts.
+    for (buzon, entrada) in registro.iter() {
+        if entrada.creando || entrada.id != sesion || sesion.is_empty() {
+            continue;
+        }
+        match entrada.token.as_deref() {
+            Some(_) => continue,
+            None => {
+                return (
+                    Resolucion::Vigente {
+                        buzon: buzon.clone(),
+                        sesion: sesion.to_string(),
+                    },
+                    Some(Anotacion::Vincular {
+                        buzon: buzon.clone(),
+                        token: token.to_string(),
+                    }),
+                );
+            }
+        }
+    }
+    for buzon in reclamos {
+        let Some(entrada) = registro.entrada(buzon) else {
+            continue;
+        };
+        if entrada.creando || entrada.id.is_empty() {
+            continue;
+        }
+        if entrada.token.as_deref() == Some(token) {
+            return (
+                Resolucion::Vigente {
+                    buzon: buzon.clone(),
+                    sesion: sesion.to_string(),
+                },
+                None,
+            );
+        }
+        return (
+            Resolucion::Relevada {
+                buzon: buzon.clone(),
+                vigente: entrada.id.clone(),
+            },
+            None,
+        );
+    }
+    (Resolucion::Ajena, None)
+}
+
+/// Records an [`Anotacion`] in `registro`; `true` when the file changed.
+pub fn anotar(registro: &mut Registro, anotacion: Option<&Anotacion>) -> bool {
+    match anotacion {
+        Some(Anotacion::Sucesora { buzon, sesion }) => registro.anotar_sucesora(buzon, sesion),
+        Some(Anotacion::Vincular { buzon, token }) => registro.vincular_token(buzon, token),
+        None => false,
+    }
+}
+
+/// Resolves with the token and persists what it proved (lineage or token
+/// binding), under the registry lock. The read path of the guard and of
+/// `relay quien` at session start.
+pub fn resolver_y_anotar(
+    raiz_inbox: &Path,
+    sesion: &str,
+    token: Option<&str>,
+    reclamos: &[String],
+) -> Result<Resolucion, Error> {
+    let _candado =
+        relay_core::fs::lock_path(&raiz_inbox.join(".pm-sessions.lock")).map_err(|e| {
+            Error::Io {
+                path: raiz_inbox.join(".pm-sessions.lock").display().to_string(),
+                reason: e.to_string(),
+            }
+        })?;
+    let mut registro = Registro::leer(raiz_inbox)?;
+    let (resolucion, anotacion) = resolver(sesion, token, reclamos, &registro);
+    if anotar(&mut registro, anotacion.as_ref()) {
+        registro.guardar(raiz_inbox)?;
+    }
+    Ok(resolucion)
 }
 
 /// `PM-auditoría` and `PM-auditoria` are the same mailbox: prompts bring
@@ -237,17 +555,23 @@ mod pruebas {
     use super::*;
 
     fn registro(pares: &[(&str, &str, bool)]) -> Registro {
-        let mut entradas = HashMap::new();
+        let mut entradas = BTreeMap::new();
         for (buzon, id, creando) in pares {
             entradas.insert(
                 (*buzon).to_string(),
                 Entrada {
                     id: (*id).to_string(),
                     creando: *creando,
+                    ..Entrada::default()
                 },
             );
         }
         Registro { entradas }
+    }
+
+    fn con_token(mut reg: Registro, buzon: &str, token: &str) -> Registro {
+        reg.vincular_token(buzon, token);
+        reg
     }
 
     /// Family E seeds from MAQUINA-ESTADOS §1, one case each.
@@ -301,6 +625,127 @@ mod pruebas {
             desde_sesion("", &["PM-x".to_string()], &reg),
             Resolucion::Ajena
         );
+    }
+
+    /// IDENTIDAD-AGENTE (a): the same token after `/clear` stays current and
+    /// the new provider id joins the lineage without touching the file.
+    #[test]
+    fn token_sobrevive_al_cambio_de_id() {
+        let reg = con_token(registro(&[("PM-x", "ses_1", false)]), "PM-x", "tok-1");
+        let (res, anot) = resolver("ses_2", Some("tok-1"), &[], &reg);
+        assert_eq!(
+            res,
+            Resolucion::Vigente {
+                buzon: "PM-x".to_string(),
+                sesion: "ses_2".to_string(),
+            }
+        );
+        assert_eq!(
+            anot,
+            Some(Anotacion::Sucesora {
+                buzon: "PM-x".to_string(),
+                sesion: "ses_2".to_string(),
+            })
+        );
+        // Ya anotada: nada que escribir.
+        let mut reg = reg;
+        assert!(anotar(&mut reg, anot.as_ref()));
+        let (_, otra) = resolver("ses_2", Some("tok-1"), &[], &reg);
+        assert_eq!(otra, None);
+        let entrada = reg.entrada("PM-x").expect("entrada");
+        assert_eq!(
+            entrada.sesiones(),
+            ["ses_1".to_string(), "ses_2".to_string()]
+        );
+        assert_eq!(entrada.id, "ses_2");
+    }
+
+    /// IDENTIDAD-AGENTE (c): a token that is not the mailbox's never adopts it.
+    #[test]
+    fn token_ajeno_no_adopta_un_buzon() {
+        let reg = con_token(registro(&[("PM-x", "ses_1", false)]), "PM-x", "tok-1");
+        let (res, anot) = resolver("ses_1", Some("tok-2"), &["PM-x".to_string()], &reg);
+        assert_eq!(
+            res,
+            Resolucion::Relevada {
+                buzon: "PM-x".to_string(),
+                vigente: "ses_1".to_string(),
+            }
+        );
+        assert_eq!(anot, None);
+        // Ni siquiera con el id exacto del registro.
+        let (res, _) = resolver("ses_1", Some("tok-2"), &[], &reg);
+        assert_eq!(res, Resolucion::Ajena);
+    }
+
+    /// A legacy entry without a token still resolves by id and gets bound.
+    #[test]
+    fn entrada_legada_se_vuelve_a_vincular() {
+        let reg = registro(&[("PM-x", "ses_1", false)]);
+        let (res, anot) = resolver("ses_1", Some("tok-1"), &[], &reg);
+        assert!(matches!(res, Resolucion::Vigente { .. }));
+        assert_eq!(
+            anot,
+            Some(Anotacion::Vincular {
+                buzon: "PM-x".to_string(),
+                token: "tok-1".to_string(),
+            })
+        );
+    }
+
+    /// Sin token, el camino actual no cambia.
+    #[test]
+    fn sin_token_es_el_camino_actual() {
+        let reg = registro(&[("PM-x", "ses_otra", false)]);
+        assert_eq!(
+            resolver("ses_1", None, &["PM-x".to_string()], &reg),
+            (
+                Resolucion::Relevada {
+                    buzon: "PM-x".to_string(),
+                    vigente: "ses_otra".to_string(),
+                },
+                None
+            )
+        );
+    }
+
+    /// The file keeps unknown fields and the lineage survives a re-read.
+    #[test]
+    fn guardar_conserva_campos_y_linaje() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join(REGISTRO_SESIONES),
+            r#"{"PM-x": {"id": "ses_1", "harness": "opencode", "token": "tok-1",
+                 "creating": false}, "PO": "ses_po"}"#,
+        )
+        .expect("write");
+        let res =
+            resolver_y_anotar(dir.path(), "ses_2", Some("tok-1"), &[]).expect("resuelve y anota");
+        assert!(matches!(res, Resolucion::Vigente { .. }));
+        let texto = std::fs::read_to_string(dir.path().join(REGISTRO_SESIONES)).expect("read");
+        let valor: Value = serde_json::from_str(&texto).expect("json");
+        assert_eq!(valor["PM-x"]["harness"], "opencode");
+        assert_eq!(valor["PM-x"]["id"], "ses_2");
+        assert_eq!(valor["PM-x"]["token"], "tok-1");
+        assert_eq!(
+            valor["PM-x"]["sesiones"],
+            serde_json::json!(["ses_1", "ses_2"])
+        );
+        // La entrada sin token no se toca.
+        assert_eq!(valor["PO"]["id"], "ses_po");
+        let reg = Registro::leer(dir.path()).expect("relee");
+        assert!(reg.entrada("PM-x").expect("PM-x").conoce("ses_1"));
+    }
+
+    #[test]
+    fn poner_en_value_legado() {
+        let mut v = serde_json::json!({"id": "ses_1", "harness": "claude"});
+        poner_token(&mut v, "tok-1");
+        poner_sucesora(&mut v, "ses_2");
+        assert_eq!(v["token"], "tok-1");
+        assert_eq!(v["id"], "ses_2");
+        assert_eq!(v["sesiones"], serde_json::json!(["ses_1", "ses_2"]));
+        assert_eq!(v["harness"], "claude");
     }
 
     #[test]

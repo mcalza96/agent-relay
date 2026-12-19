@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use relay_avisos::evidencia::texto_usuario;
-use relay_avisos::identidad::{desde_sesion, destinatario_de, plain, Registro, Resolucion};
+use relay_avisos::identidad::{destinatario_de, plain, resolver_y_anotar, Resolucion};
 use relay_core::entorno::Entorno;
 use relay_harness::reclamo::Contexto;
 use relay_harness::sesion::Opencode;
@@ -55,6 +55,16 @@ fn conocidas(root: &Path) -> Vec<String> {
             if let Some(id) = entrada.get(clave).and_then(Value::as_str) {
                 ids.push(id.to_string());
             }
+        }
+        // IDENTIDAD-AGENTE: every member of the lineage counts as known, so
+        // a session after `/clear` still trusts its own title.
+        if let Some(ids_linaje) = entrada.get("sesiones").and_then(Value::as_array) {
+            ids.extend(
+                ids_linaje
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string),
+            );
         }
     }
     ids
@@ -231,8 +241,9 @@ fn ultima_lectura(root: &Path, ctx: &Contexto) -> Option<String> {
     None
 }
 
-/// Claims in order: environment, title, last own read.
-fn reclamos(root: &Path, sesion: &str, entorno: &dyn Entorno) -> Vec<String> {
+/// Claims in order: environment, title, last own read; plus the token the
+/// title carries (opencode serve shares one process, so no per-session env).
+fn reclamos(root: &Path, sesion: &str, entorno: &dyn Entorno) -> (Vec<String>, Option<String>) {
     let mut out: Vec<String> = Vec::new();
     let mut suma = |b: String| {
         if gestionado(root, &b) && !out.contains(&b) {
@@ -246,8 +257,12 @@ fn reclamos(root: &Path, sesion: &str, entorno: &dyn Entorno) -> Vec<String> {
         }
     }
     let Some(ctx) = Opencode::del_entorno(entorno).and_then(|o| o.contexto_reclamo(sesion)) else {
-        return out;
+        return (out, None);
     };
+    let token = ctx
+        .titulo
+        .as_deref()
+        .and_then(relay_core::identidad::token_del_titulo);
     if conocidas(root).iter().any(|id| id == sesion) {
         if let Some(titulo) = ctx.titulo.as_deref() {
             let t = titulo.trim_start();
@@ -263,20 +278,24 @@ fn reclamos(root: &Path, sesion: &str, entorno: &dyn Entorno) -> Vec<String> {
     if let Some(leido) = ultima_lectura(root, &ctx) {
         suma(leido);
     }
-    out
+    (out, token)
 }
 
 /// Entry point: `relevada <root> --sesion <id>`. The root arrives already
 /// resolved through the single chokepoint (`inbox` command), so this only
-/// reads and never creates directories.
+/// reads and never creates directories. The token comes from the agent's
+/// environment or, in a shared server, from the session title; with it the
+/// provider id is an attribute and a new one joins the lineage.
 pub fn run(root: &Path, sesion: &str) -> i32 {
     let sesion = sesion.trim();
     let entorno = relay_core::entorno::Sistema;
     let resolucion = if sesion.is_empty() {
         Resolucion::Ajena
     } else {
-        match Registro::leer(root) {
-            Ok(registro) => desde_sesion(sesion, &reclamos(root, sesion, &entorno), &registro),
+        let (claims, token_titulo) = reclamos(root, sesion, &entorno);
+        let token = relay_core::identidad::token_de(&entorno).or(token_titulo);
+        match resolver_y_anotar(root, sesion, token.as_deref(), &claims) {
+            Ok(resolucion) => resolucion,
             Err(_) => Resolucion::Ajena,
         }
     };

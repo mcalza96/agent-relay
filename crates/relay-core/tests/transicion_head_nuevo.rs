@@ -203,3 +203,45 @@ fn veredicto_del_gate_con_el_head_viejo_tras_el_cambio_no_mergea() {
         }
     );
 }
+
+/// RONDA-POR-HEAD: a `PrAbierta` at a head other than the one the order
+/// stood on asks for the reviewer round; the same head asks for nothing.
+#[test]
+fn only_a_new_head_asks_for_the_reviewer_round() {
+    use relay_core::efecto::Efecto;
+    let ronda = |p: &Pedido, head: &str| {
+        aplicar(
+            p,
+            &Evento::PrAbierta {
+                pedido: pedido(),
+                pr: NumeroPr::nuevo(PR).expect("fixed"),
+                head: sha(head),
+                actor: actor(),
+                en: at(),
+            },
+        )
+        .expect("opens")
+        .efectos()
+        .iter()
+        .filter(|e| matches!(e, Efecto::LaunchReviewers { .. }))
+        .cloned()
+        .collect::<Vec<_>>()
+    };
+    let viejo = abrir_pr(
+        &firmar(&abrir_pr(&en_cola_merge(), HEAD_NUEVO), HEAD_NUEVO),
+        HEAD_VIEJO,
+    );
+    assert_eq!(
+        ronda(&viejo, HEAD_NUEVO),
+        vec![Efecto::LaunchReviewers {
+            head: sha(HEAD_NUEVO)
+        }]
+    );
+    assert!(ronda(&viejo, HEAD_VIEJO).is_empty(), "same head, no round");
+    let firmada = firmar(&viejo, HEAD_VIEJO);
+    assert!(
+        ronda(&firmada, HEAD_VIEJO).is_empty(),
+        "signed head restated"
+    );
+    assert_eq!(ronda(&en_cola_merge(), HEAD_NUEVO).len(), 1, "queue exit");
+}

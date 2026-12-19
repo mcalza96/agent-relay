@@ -86,10 +86,10 @@ pub fn exigir_capacidades_harness(
     base: &str,
     head: &str,
 ) -> Result<(), String> {
-    let Ok(mb) = git.correr(project, &["merge-base", base, head]) else {
+    let Some(mb) = relay_git::base_de_trabajo(git, project, base, head) else {
         return Ok(());
     };
-    let mb = mb.trim();
+    let mb = mb.as_str();
     let (Some(base_source), Some(head_source)) = (
         fuente_puerto(git, project, mb),
         fuente_puerto(git, project, head),

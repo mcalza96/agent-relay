@@ -784,3 +784,41 @@ fn mapas_de_la_sesion_gobiernan_la_entrega() -> Result<(), String> {
     assert_eq!(recibo["mapas"], json!("sin registro"), "{recibo}");
     Ok(())
 }
+
+/// BASE-DE-TRABAJO-UNICA: a dev that synced with main after launch is not
+/// asked the existence query for a file main brought. The rule reads the
+/// dev's work from its merge base with the current main, not from the
+/// launch base (#2119 was refused over a main file).
+#[test]
+fn mapas_no_piden_existencia_de_archivos_de_main() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    std::fs::write(
+        m.app.join(".agent-relay").join("proyecto.toml"),
+        "gate_entrega = [\"exit 1\"]\n\n[entrega.mapas]\n\
+         orientar = [\"mcview --orient\"]\nexiste = [\"mcview --exists\"]\n",
+    )
+    .map_err(|e| e.to_string())?;
+    // Main advances with a new file; the dev syncs with it.
+    std::fs::write(m.app.join("de_main.txt"), "m\n").map_err(|e| e.to_string())?;
+    correr(&m.app, "git", &["add", "de_main.txt"])?;
+    correr(&m.app, "git", &["commit", "-q", "-m", "main avanza"])?;
+    correr(&m.app, "git", &["push", "-q", "origin", "main"])?;
+    correr(&m.dir, "git", &["merge", "-q", "--no-edit", "origin/main"])?;
+    let sha = correr(&m.dir, "git", &["rev-parse", "HEAD"])?;
+
+    let db = tienda_de_sesion(&m.base)?;
+    let db_s = db.to_string_lossy().to_string();
+    let env = [("OPENCODE_DB", db_s.as_str())];
+    for comando in ["mcview --orient hecho.txt", "mcview --exists hecho.txt"] {
+        parte(
+            &db,
+            &format!(
+                r#"{{"type":"tool","tool":"bash","state":{{"input":{{"command":"{comando}"}}}}}}"#
+            ),
+        )?;
+    }
+    let (rc, out, err) = m.entregar_env(ID, &["--commit", &sha, "--revisar"], &env);
+    assert!(!err.contains("de_main.txt"), "{err}");
+    assert_eq!(rc, 0, "{out}{err}");
+    Ok(())
+}

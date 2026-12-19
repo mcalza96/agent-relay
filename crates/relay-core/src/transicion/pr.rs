@@ -6,16 +6,32 @@ use crate::efecto::Efecto;
 use crate::estado::{Estado, Pedido};
 use crate::ids::{NumeroPr, Sha};
 
+/// Opens (or re-points) the PR at `head`. A head other than the one the
+/// order already stood on asks for its reviewer round (RONDA-POR-HEAD);
+/// restating the same head asks for nothing, even if that round fell.
+/// States that carry no head (`EnRevision`, `EnColaMerge`, `Devuelto`)
+/// count as a new head: the receipt write only reaches here from the queue
+/// with a head other than the signed one (COLA-HEAD-NUEVO), and from a
+/// return only through `reubicar`, which moves the head.
 pub(super) fn abrir_pr(p: &Pedido, pr: NumeroPr, head: &Sha) -> Result<Transicion, Rechazo> {
     let mut base = p.clone();
     con_pr(&mut base, pr)?;
+    let previo = match p.estado() {
+        Estado::PrAbierta { head, .. } | Estado::Firmada { head } => head.as_ref(),
+        _ => None,
+    };
+    let efectos = if previo == Some(head) {
+        vec![]
+    } else {
+        vec![Efecto::LaunchReviewers { head: head.clone() }]
+    };
     Ok(mover(
         &base,
         Estado::PrAbierta {
             pr: Some(pr),
             head: Some(head.clone()),
         },
-        vec![],
+        efectos,
     ))
 }
 

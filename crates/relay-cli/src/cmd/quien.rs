@@ -60,26 +60,77 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
             &format!("no existe la carpeta de buzones {}", raiz.display()),
         );
     }
+    // IDENTIDAD-AGENTE: el token manda sobre el id del proveedor.
+    let token = relay_core::identidad::token_de(sistema);
+    // Primera fuente: las filas del registro por sesión. Con token, una fila
+    // de otro token no resuelve: el id es un atributo, no la identidad.
     let mut buzon = super::verificar::registrados(raiz.parent().unwrap_or(raiz.as_path()))
         .into_iter()
-        .filter_map(|f| {
-            if sesion
+        .filter(|f| {
+            sesion
                 .as_deref()
                 .is_some_and(|s| f.sesion.as_deref() == Some(s))
-            {
-                f.buzon
-            } else {
-                None
-            }
         })
-        .next();
+        .find(|f| match (token.as_deref(), f.token.as_deref()) {
+            (Some(token), Some(dueño)) => token == dueño,
+            _ => true,
+        })
+        .and_then(|f| f.buzon);
+    // Si la sesión cambió (`/clear`), se anota la sucesora en el linaje del
+    // registro. El hook de inicio reporta token + id del proveedor: se anota en
+    // la fila de la sesión (idempotente, nunca pisa otro token) para que un
+    // relanzamiento lo encuentre.
+    if let (Some(token), Some(sesion)) = (token.as_deref(), sesion.as_deref()) {
+        if let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&raiz)) {
+            let _ = relay_log::sesiones::vincular_token_sesion(&base, sesion, token);
+        }
+    }
     if buzon.is_none() {
+        if let Some(token) = token.as_deref() {
+            if let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&raiz)) {
+                buzon = relay_log::sesiones::por_token(&base, token)
+                    .ok()
+                    .and_then(|filas| {
+                        filas.iter().rev().find_map(|f| {
+                            f.get("buzon")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_string)
+                        })
+                    });
+            }
+        }
+    }
+    let mut vetado = false;
+    if buzon.is_none() {
+        if let (Some(token), Some(sesion)) = (token.as_deref(), sesion.as_deref()) {
+            let mut reclamos: Vec<String> = Vec::new();
+            if let Some(env) = sistema.var("AGENT_RELAY_BUZON") {
+                let env = relay_avisos::identidad::plain(env.trim());
+                if !env.is_empty() {
+                    reclamos.push(env);
+                }
+            }
+            match relay_avisos::identidad::resolver_y_anotar(&raiz, sesion, Some(token), &reclamos)
+            {
+                Ok(relay_avisos::identidad::Resolucion::Vigente { buzon: b, .. }) => {
+                    buzon = Some(b);
+                }
+                // Un token ajeno o desconocido no adopta el buzón: no se cae
+                // al entorno ni al id del registro, igual que `inbox relevada`
+                // (que lee un error del registro como ajena).
+                Ok(relay_avisos::identidad::Resolucion::Relevada { .. })
+                | Ok(relay_avisos::identidad::Resolucion::Ajena)
+                | Err(_) => vetado = true,
+            }
+        }
+    }
+    if buzon.is_none() && !vetado {
         buzon = sistema
             .var("AGENT_RELAY_BUZON")
             .map(|b| b.trim().to_string())
             .filter(|b| !b.is_empty());
     }
-    if buzon.is_none() {
+    if buzon.is_none() && !vetado {
         if let Ok(mapa) = relay_engine::destinatario::registro(&raiz) {
             buzon = sesion.as_deref().and_then(|s| {
                 mapa.iter()

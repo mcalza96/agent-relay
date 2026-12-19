@@ -1,6 +1,7 @@
 //! Ancestry primitives (CONS-PRIMITIVAS): the single
 //! `merge-base --is-ancestor` definitions every crate used to copy, plus
-//! the two semantic variants callers actually differed on.
+//! the two semantic variants callers actually differed on, and the single
+//! "work of a head" base (BASE-DE-TRABAJO-UNICA): `merge-base main head`.
 
 use std::path::Path;
 
@@ -53,6 +54,47 @@ pub fn contar_rango(git: &impl Git, repo: &Path, base: &str, head: &str) -> Resu
         args: format!("rev-list --count {base}..{head}"),
         detalle: "la cuenta no es un número".to_string(),
     })
+}
+
+/// Where the work of `head` starts against `main`: their merge base, so a
+/// head synced with main is not charged main's own files. `None` when git
+/// cannot answer; each caller keeps its own fallback.
+#[must_use]
+pub fn base_de_trabajo<G: Git + ?Sized>(
+    git: &G,
+    repo: &Path,
+    main: &str,
+    head: &str,
+) -> Option<String> {
+    let salida = git.correr(repo, &["merge-base", main, head]).ok()?;
+    Some(crate::arbol::primera_linea(&salida).trim().to_string()).filter(|b| !b.is_empty())
+}
+
+/// Files the work of `head` touches since [`base_de_trabajo`]
+/// (`diff --name-only --no-renames base..head`), narrowed by an optional
+/// `--diff-filter=...`. No merge base is an error, never "nothing changed".
+pub fn archivos_de_trabajo<G: Git + ?Sized>(
+    git: &G,
+    repo: &Path,
+    main: &str,
+    head: &str,
+    filtro: Option<&str>,
+) -> Result<Vec<String>, Error> {
+    let base = base_de_trabajo(git, repo, main, head).ok_or_else(|| Error::Git {
+        args: format!("merge-base {main} {head}"),
+        detalle: "sin base común".to_string(),
+    })?;
+    let rango = format!("{base}..{head}");
+    let mut args = vec!["diff", "--name-only", "--no-renames"];
+    args.extend(filtro);
+    args.push(&rango);
+    Ok(git
+        .correr(repo, &args)?
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect())
 }
 
 /// Direct parents of `commit`, in git's order (empty for a root); a git
@@ -140,6 +182,32 @@ mod pruebas {
     fn cuenta_ilegible_falla() {
         let git = FalsoGit::default().con("rev-list --count a..b", Ok("muchos\n"));
         assert!(contar_rango(&git, &repo(), "a", "b").is_err());
+    }
+
+    #[test]
+    fn base_de_trabajo_es_la_base_comun() {
+        let git = FalsoGit::default().con("merge-base m h", Ok("b\n"));
+        assert_eq!(
+            base_de_trabajo(&git, &repo(), "m", "h").as_deref(),
+            Some("b")
+        );
+        assert_eq!(
+            base_de_trabajo(&FalsoGit::default(), &repo(), "m", "h"),
+            None
+        );
+    }
+
+    #[test]
+    fn archivos_de_trabajo_desde_la_base_comun() {
+        let git = FalsoGit::default().con("merge-base m h", Ok("b\n")).con(
+            "diff --name-only --no-renames --diff-filter=A b..h",
+            Ok("src/a.rs\n\nsrc/b.rs\n"),
+        );
+        assert_eq!(
+            archivos_de_trabajo(&git, &repo(), "m", "h", Some("--diff-filter=A")).ok(),
+            Some(vec!["src/a.rs".to_string(), "src/b.rs".to_string()])
+        );
+        assert!(archivos_de_trabajo(&FalsoGit::default(), &repo(), "m", "h", None).is_err());
     }
 
     #[test]

@@ -16,7 +16,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use regex::Regex;
-use relay_avisos::identidad::{destinatario_de, plain};
+use relay_avisos::identidad::{destinatario_de, plain, poner_sucesora, poner_token};
 use relay_core::entorno::{Entorno, Sistema};
 use relay_engine::despertar::registrar;
 use relay_harness::harness_opencode::{ApiOpencode, CliApi};
@@ -310,6 +310,7 @@ fn lanzar_pm_grok(
     modelo: Option<&str>,
     gestion: &Path,
     prompt: &str,
+    token: &str,
 ) -> Result<(), String> {
     let skill = relay_core::fs::skill_dir();
     let hook_js = skill.join("adapters/grok/hook.js");
@@ -324,6 +325,8 @@ fn lanzar_pm_grok(
         modelo,
         Some(&repo.to_string_lossy()),
     );
+    // IDENTIDAD-AGENTE: el token va delante del binario, junto al buzón.
+    cmd.insert(2, format!("{}={token}", relay_core::identidad::VARIABLE));
     cmd.push(prompt.to_string());
     let inbox = gestion.join("inbox");
     std::fs::create_dir_all(inbox.join(".despertar")).map_err(|e| e.to_string())?;
@@ -356,8 +359,25 @@ fn configurar_grok(
     candado
         .lock()
         .map_err(|e| format!("sin candado del registro: {e}"))?;
-    let registros = sesiones::load(root).map_err(error)?;
+    let mut registros = sesiones::load(root).map_err(error)?;
     let entrada = registros.get(pm).cloned();
+    // IDENTIDAD-AGENTE: mismo token que el resto de los harnesses; el id
+    // del proveedor puede cambiar sin perder el buzón.
+    let token = entrada
+        .as_ref()
+        .and_then(|e| e.get(relay_avisos::identidad::CAMPO_TOKEN))
+        .and_then(Value::as_str)
+        .filter(|t| relay_core::identidad::token_valido(t))
+        .map(str::to_string)
+        .unwrap_or_else(fresco);
+    let mut vinculado = registros.clone();
+    if let Some(e) = vinculado.get_mut(pm) {
+        poner_token(e, &token);
+    }
+    if vinculado != registros {
+        sesiones::save(root, &vinculado).map_err(error)?;
+        registros = vinculado;
+    }
     let previous = entrada
         .as_ref()
         .and_then(sesiones::entry_id)
@@ -404,7 +424,13 @@ fn configurar_grok(
             true,
             &relay_engine::consumidor::ahora_iso(),
         )
-        .map_err(error)
+        .map_err(error)?;
+        let mut vuelta = sesiones::load(root).map_err(error)?;
+        if let Some(e) = vuelta.get_mut(pm) {
+            poner_token(e, &token);
+            poner_sucesora(e, sid);
+        }
+        sesiones::save(root, &vuelta).map_err(error)
     };
     match decision::plan(pm, &ev, &fresh) {
         decision::Plan::Keep { sid } => Ok(sid),
@@ -412,14 +438,15 @@ fn configurar_grok(
         decision::Plan::Adopt { .. } => Err("grok no adopta sesiones por ID".to_string()),
         decision::Plan::Stage { sid } => {
             let mut escenario = registros.clone();
-            escenario.insert(
-                pm.to_string(),
-                decision::stage_card(propio, &sid, replace, ev.replaces.as_deref()),
-            );
+            let mut ficha = decision::stage_card(propio, &sid, replace, ev.replaces.as_deref());
+            poner_token(&mut ficha, &token);
+            poner_sucesora(&mut ficha, &sid);
+            escenario.insert(pm.to_string(), ficha);
             sesiones::save(root, &escenario).map_err(error)?;
             let prompt = pm_arranque_grok(&Sistema, gestion, pm);
-            let nacida = lanzar_pm_grok(repo, pm, &sid, modelo.as_deref(), gestion, &prompt)
-                .and_then(|()| enlazar(&sid));
+            let nacida =
+                lanzar_pm_grok(repo, pm, &sid, modelo.as_deref(), gestion, &prompt, &token)
+                    .and_then(|()| enlazar(&sid));
             if let Err(motivo) = nacida {
                 if let (Some(_), Some(vieja)) = (replace, entrada) {
                     if !creating {
@@ -466,8 +493,25 @@ fn configurar(
 ) -> Result<String, String> {
     let _candado = relay_core::fs::lock_path(&root.join(".pm-sessions.lock"))
         .map_err(|e| format!("sin candado del registro: {e}"))?;
-    let registros = sesiones::load(root).map_err(error)?;
+    let mut registros = sesiones::load(root).map_err(error)?;
     let entrada = registros.get(pm).cloned();
+    // IDENTIDAD-AGENTE: el token sobrevive a `/clear` y a los relevos; se
+    // conserva si ya estaba y se acuña una sola vez por buzón.
+    let token = entrada
+        .as_ref()
+        .and_then(|e| e.get(relay_avisos::identidad::CAMPO_TOKEN))
+        .and_then(Value::as_str)
+        .filter(|t| relay_core::identidad::token_valido(t))
+        .map(str::to_string)
+        .unwrap_or_else(fresco);
+    let mut vinculado = registros.clone();
+    if let Some(e) = vinculado.get_mut(pm) {
+        poner_token(e, &token);
+    }
+    if vinculado != registros {
+        sesiones::save(root, &vinculado).map_err(error)?;
+        registros = vinculado;
+    }
     let propio = propio(root, repo, pm, entrada.as_ref())?;
     if propio == "grok" {
         return configurar_grok(root, pm, adopt, replace, repo);
@@ -522,6 +566,14 @@ fn configurar(
             &relay_engine::consumidor::ahora_iso(),
         )
         .map_err(error)?;
+        // La proyección de `finish` reescribe la entrada: el token y el
+        // linaje se reponen en el mismo candado para que `/clear` no los pierda.
+        let mut vuelta = sesiones::load(root).map_err(error)?;
+        if let Some(e) = vuelta.get_mut(pm) {
+            poner_token(e, &token);
+            poner_sucesora(e, sid);
+        }
+        sesiones::save(root, &vuelta).map_err(error)?;
         if let Some(viejo) = replace {
             let _ = registrar(
                 root,
@@ -533,6 +585,7 @@ fn configurar(
         }
         Ok(())
     };
+    let titulo = relay_core::identidad::titulo_con_token(pm, &token);
     match decision::plan(pm, &ev, &fresco()) {
         decision::Plan::Keep { sid } => Ok(sid),
         decision::Plan::Refuse(motivo) => Err(motivo),
@@ -540,15 +593,15 @@ fn configurar(
         decision::Plan::Stage { sid } => {
             let repo = repo.ok_or_else(|| "crear una sesión requiere --repo".to_string())?;
             let mut escenario = registros.clone();
-            escenario.insert(
-                pm.to_string(),
-                decision::stage_card(&propio, &sid, replace, ev.replaces.as_deref()),
-            );
+            let mut ficha = decision::stage_card(&propio, &sid, replace, ev.replaces.as_deref());
+            poner_token(&mut ficha, &token);
+            poner_sucesora(&mut ficha, &sid);
+            escenario.insert(pm.to_string(), ficha);
             sesiones::save(root, &escenario).map_err(error)?;
             let nacida = if puerto.elegible(root, &sid) {
                 Ok(())
             } else {
-                puerto.crear(&sid, pm, repo)
+                puerto.crear(&sid, &titulo, repo)
             }
             .and_then(|()| enlazar(&sid, puerto.elegible(root, &sid)));
             if let Err(motivo) = nacida {

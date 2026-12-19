@@ -18,6 +18,10 @@ pub const DESTINO_DETENER: &str = "detener";
 /// Outbox recipient of [`Efecto::RetirarWorktree`]: the engine retires it.
 pub const DESTINO_RETIRAR: &str = "retirar-worktree";
 
+/// Outbox recipient of [`Efecto::LaunchReviewers`]: the engine enqueues the
+/// reviewer round.
+pub const DESTINO_REVISORES: &str = "revisores";
+
 /// Lo que una transicion le pide al motor, fuera del pedido.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -44,6 +48,9 @@ pub enum Efecto {
     Despertar { buzon: String, sesion: String },
     /// Publishes the `agent-relay/gate` commit status for `head` on GitHub.
     PublicarEstado { head: Sha, verde: bool },
+    /// Enqueues the reviewer round for the PR's new `head` (RONDA-POR-HEAD):
+    /// only a head that differs from the one the order already stood on.
+    LaunchReviewers { head: Sha },
 }
 
 impl Efecto {

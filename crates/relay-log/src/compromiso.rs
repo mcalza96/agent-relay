@@ -825,6 +825,9 @@ fn cierre_gate_test(base: &Connection, desde: i64, resto: &str) -> Result<Movimi
 ///   opening is done; so is a PR whose requests all ended before the row
 ///   opened (read from the projection). When the object names a repo,
 ///   deliveries recorded under another repo do not count.
+///   Not done, a status change of a request of the PR's ticket (the
+///   tickets whose events name the PR) is progress, as on `ticket:`: a
+///   relaunch carries no PR until it registers one.
 /// - `gate-test:<project>:<test>` (a system notice like the flaky-test
 ///   one): done when the gate's latest verdict on the test after the
 ///   watermark is green — a run of the project naming the test passed,
@@ -849,13 +852,8 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
             if r.pr.as_deref() != Some(valor.as_str()) {
                 continue;
             }
-            if let Some(repo) = repo.as_deref() {
-                if r.pr_repo
-                    .as_deref()
-                    .is_some_and(|v| !v.is_empty() && v != repo)
-                {
-                    continue;
-                }
+            if otro_repo(r.pr_repo.as_deref(), repo.as_deref()) {
+                continue;
             }
             if candidata.is_none() {
                 if let Some(head) = r.head.as_deref() {
@@ -873,8 +871,22 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
         if let Some(cierre) = candidata {
             return Ok(Movimiento::Hecho(cierre));
         }
-        return Ok(vigente_pr(base, num, repo.as_deref(), apertura.as_deref())?
-            .map_or(Movimiento::Quieto, Movimiento::Hecho));
+        if let Some(cierre) = vigente_pr(base, num, repo.as_deref(), apertura.as_deref())? {
+            return Ok(Movimiento::Hecho(cierre));
+        }
+        // Not done: a status change of the PR's ticket (a relaunch names no
+        // PR yet) is progress, read exactly as on a `ticket:` object.
+        let mut avance = Movimiento::Quieto;
+        for ticket in tickets_de_pr(base, num, repo.as_deref())? {
+            if let mov @ Movimiento::Avance(evento, _) =
+                avance_de_ticket(base, &ticket, e.desde, repo.as_deref())?
+            {
+                if !matches!(avance, Movimiento::Avance(previo, _) if previo >= evento) {
+                    avance = mov;
+                }
+            }
+        }
+        return Ok(avance);
     }
     let Some(ticket) = e.objeto.as_deref().and_then(|o| o.strip_prefix("ticket:")) else {
         // A system gate notice (`gate-test:<project>:<test>`): the green
@@ -888,15 +900,36 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
         }
         return Ok(Movimiento::Quieto);
     };
-    let mut ultimo = std::collections::HashMap::new();
-    let mut avance = Movimiento::Quieto;
     if let Some(pedido) = ticket_integrado(base, ticket)? {
         return Ok(Movimiento::Hecho(format!(
             "ticket {ticket} integrado ({pedido})"
         )));
     }
-    for r in crate::objeto::hechos(base, e.desde)? {
-        if !r.pedido.starts_with(&format!("{ticket}--")) {
+    let avance = avance_de_ticket(base, ticket, e.desde, None)?;
+    // A dev's question about its ticket is moot once the ticket moves.
+    if por_resultado(&e.para, &e.de, e.objeto.as_deref()).is_none() {
+        if let Movimiento::Avance(_, nota) = avance {
+            return Ok(Movimiento::Hecho(nota));
+        }
+    }
+    Ok(avance)
+}
+
+/// The last change of status of a request of `ticket` after `desde`
+/// (launched, delivered, discarded, ended without delivering), or `Quieto`.
+/// A payload-only rewrite of the same status is not a change. When `repo`
+/// is named, a request recorded under another repo does not count.
+fn avance_de_ticket(
+    base: &Connection,
+    ticket: &str,
+    desde: i64,
+    repo: Option<&str>,
+) -> Result<Movimiento, Error> {
+    let prefijo = format!("{ticket}--");
+    let mut ultimo = std::collections::HashMap::new();
+    let mut avance = Movimiento::Quieto;
+    for r in crate::objeto::hechos(base, desde)? {
+        if !r.pedido.starts_with(&prefijo) || otro_repo(r.pr_repo.as_deref(), repo) {
             continue;
         }
         let previo = ultimo
@@ -910,13 +943,28 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
             *previo = Some(r.status.clone());
         }
     }
-    // A dev's question about its ticket is moot once the ticket moves.
-    if por_resultado(&e.para, &e.de, e.objeto.as_deref()).is_none() {
-        if let Movimiento::Avance(_, nota) = avance {
-            return Ok(Movimiento::Hecho(nota));
-        }
-    }
     Ok(avance)
+}
+
+/// Whether a request recorded under `registrado` belongs to another repo
+/// than the object's `repo` (an unnamed side never excludes).
+fn otro_repo(registrado: Option<&str>, repo: Option<&str>) -> bool {
+    matches!((registrado, repo), (Some(v), Some(repo)) if !v.is_empty() && v != repo)
+}
+
+/// The tickets whose request events name PR `num` (the generated
+/// `eventos.pr`; a gate run row naming the PR is no request).
+/// When `repo` is named, a request recorded under another repo does not count.
+fn tickets_de_pr(base: &Connection, num: u64, repo: Option<&str>) -> Result<Vec<String>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT DISTINCT e.ticket FROM eventos e LEFT JOIN recibos r ON r.id = e.pedido
+          WHERE e.pr = ?1 AND instr(e.pedido, '--') > 0 AND e.ticket IS NOT NULL AND e.ticket != ''
+            AND (?2 IS NULL OR COALESCE(json_extract(r.datos, '$.pr_repo'), '') IN ('', ?2))
+          ORDER BY e.ticket",
+    )?;
+    let num = i64::try_from(num).unwrap_or(i64::MAX);
+    let filas = consulta.query_map(params![num, repo], |f| f.get::<_, String>(0))?;
+    Ok(filas.collect::<Result<Vec<_>, _>>()?)
 }
 
 /// Whether the relaunch chain of the superseded request `id` ended: its last

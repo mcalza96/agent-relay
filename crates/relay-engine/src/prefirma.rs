@@ -154,10 +154,10 @@ pub fn borrados_de_pr(
     if base.is_empty() {
         return Vec::new();
     }
-    let Ok(neto) = git.correr(project, &["merge-base", &base, head]) else {
+    let Some(neto) = relay_git::base_de_trabajo(git, project, base.trim(), head) else {
         return Vec::new();
     };
-    let Ok(diff) = git.correr(project, &["diff", "--unified=3", neto.trim(), head, "--"]) else {
+    let Ok(diff) = git.correr(project, &["diff", "--unified=3", &neto, head, "--"]) else {
         return Vec::new();
     };
     let pruebas: BTreeSet<String> = relay_rules::red::pruebas_en_diff(&diff, globs)

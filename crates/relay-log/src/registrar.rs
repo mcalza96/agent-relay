@@ -151,6 +151,22 @@ pub(crate) fn escribir(
                     params![clave, relay_core::efecto::DESTINO_GITHUB, cuerpo],
                 )?;
             }
+            Efecto::LaunchReviewers { head } => {
+                // One round per (order, head): restating a head never
+                // queues a second one (RONDA-POR-HEAD).
+                let cuerpo = serde_json::json!({
+                    "pedido": evento.pedido().as_str(),
+                    "tipo": "LaunchReviewers",
+                    "head": head.as_str(),
+                })
+                .to_string();
+                let clave = format!("{}:revisores:{}", evento.pedido().as_str(), head.as_str());
+                tx.execute(
+                    "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts)
+                     VALUES(?1, ?2, ?3, NULL)",
+                    params![clave, relay_core::efecto::DESTINO_REVISORES, cuerpo],
+                )?;
+            }
             Efecto::Detener { sesion } => {
                 let cuerpo = serde_json::json!({"pedido": evento.pedido().as_str(), "tipo": "Detener", "sesion": sesion.as_str()}).to_string();
                 let clave = format!("{}:detener:{}", evento.pedido().as_str(), sesion.as_str());

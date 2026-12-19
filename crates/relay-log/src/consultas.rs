@@ -93,8 +93,9 @@ pub fn pedidos_de_pr(base: &Connection, pr: i64) -> Result<Vec<String>, Error> {
         .map_err(Error::Sql)
 }
 
-/// The head of the order's last `PrAbierta` (`None` without one): the head
-/// a gate verdict must match to speak for the order.
+/// The head of the order's last `PrAbierta` (`None` without one): the one
+/// current head of the order (RONDA-POR-HEAD). A gate verdict, a reviewer
+/// verdict, the signature and the merge all match it.
 pub fn head_vigente(base: &Connection, pedido: &str) -> Result<Option<String>, Error> {
     let mut consulta = base.prepare(
         "SELECT json_extract(datos, '$.PrAbierta.head') FROM eventos
@@ -105,6 +106,14 @@ pub fn head_vigente(base: &Connection, pedido: &str) -> Result<Option<String>, E
         Some(fila) => Ok(fila.get::<_, Option<String>>(0)?),
         None => Ok(None),
     }
+}
+
+/// [`head_vigente`] under the inbox `root`; `None` without an event DB
+/// (it is never created here) or on a read failure.
+#[must_use]
+pub fn head_vigente_at(root: &Path, pedido: &str) -> Option<String> {
+    let base = crate::connect_if_present(&crate::ruta_db(root))?;
+    head_vigente(&base, pedido).ok().flatten()
 }
 
 /// Whether the order already carries a `Firmada` event at `head`:
@@ -762,17 +771,18 @@ pub fn firmas(base: &Connection) -> Result<Vec<Value>, Error> {
 /// Session registry rows as legacy-shaped objects
 /// (`sesion`, `rol`, `hash`, `buzon`, `harness`).
 pub fn sesiones(base: &Connection) -> Result<Vec<Value>, Error> {
-    let mut consulta =
-        base.prepare("SELECT sesion, rol, hash, buzon, harness FROM sesiones ORDER BY rowid")?;
+    let mut consulta = base
+        .prepare("SELECT sesion, rol, hash, buzon, harness, token FROM sesiones ORDER BY rowid")?;
     let filas = consulta.query_map([], |fila| {
         let sesion: String = fila.get(0)?;
         let rol: String = fila.get(1)?;
         let hash: Option<String> = fila.get(2)?;
         let buzon: Option<String> = fila.get(3)?;
         let harness: Option<String> = fila.get(4)?;
+        let token: Option<String> = fila.get(5)?;
         Ok(json!({
             "sesion": sesion, "rol": rol, "hash": hash,
-            "buzon": buzon, "harness": harness,
+            "buzon": buzon, "harness": harness, "token": token,
         }))
     })?;
     filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)

@@ -147,32 +147,9 @@ fn a_closed_pr_is_refused() {
 #[test]
 fn registrar_pr_registers_the_own_request_like_any_other() {
     let c = caso("po/algo");
-    let pr = json!({"number": 9, "state": "open", "draft": false, "title": "Arregla algo",
-        "html_url": "https://github.com/o/app/pull/9", "user": {"login": "dueno"},
-        "base": {"ref": "main", "repo": {"full_name": "o/app"}},
-        "head": {"ref": "po/algo", "sha": c.head, "repo": {"full_name": "o/app"}}});
-    let mut gh = forja("po/algo", &c.head, "dueno", "dueno", "open").con(
-        "api repos/o/app/pulls?state=open&base=main&per_page=100",
-        Ok(&json!([[pr]]).to_string()),
-    );
+    let mut gh = forja_con_lista(&c.head);
     let id = correr(&c, &c.head, "PO", &gh).unwrap();
-    let mut r = Registro {
-        root: &c.root,
-        request_id: &id,
-        pr: 9,
-        sha: &c.head,
-        sin_rojo: None,
-        candados_ok: None,
-        estado_ok: None,
-        firma: None,
-        tool: Path::new("/no/existe"),
-        cupo: Value::Null,
-        git: &GitCli,
-        forja: &mut gh,
-        relay: Path::new("/no/existe/bin/relay"),
-        entorno: &entorno(),
-    };
-    let fila = registrar(&mut r).unwrap();
+    let fila = registrar_pr(&c, &id, &c.head, &mut gh).unwrap();
     assert_eq!(fila["pr"], json!(9), "{fila}");
     let recibo = relay_log::receipt_at(&c.root, &id).unwrap();
     assert_eq!(recibo["pr"], json!(9), "{recibo}");
@@ -272,6 +249,103 @@ fn the_real_clock_stamp_is_accepted_by_the_event_log() {
     assert_eq!(id, "PO-9");
     let recibo = relay_log::receipt_at(&c.root, &id).unwrap();
     assert_eq!(recibo["status"], json!("delivered"), "{recibo}");
+}
+
+fn forja_con_lista(head: &str) -> FalsoGitHub {
+    let pr = json!({"number": 9, "state": "open", "draft": false, "title": "Arregla algo",
+        "html_url": "https://github.com/o/app/pull/9", "user": {"login": "dueno"},
+        "base": {"ref": "main", "repo": {"full_name": "o/app"}},
+        "head": {"ref": "po/algo", "sha": head, "repo": {"full_name": "o/app"}}});
+    forja("po/algo", head, "dueno", "dueno", "open").con(
+        "api repos/o/app/pulls?state=open&base=main&per_page=100",
+        Ok(&json!([[pr]]).to_string()),
+    )
+}
+
+fn registrar_pr(c: &Caso, id: &str, head: &str, gh: &mut FalsoGitHub) -> Result<Value, String> {
+    let mut r = Registro {
+        root: &c.root,
+        request_id: id,
+        pr: 9,
+        sha: head,
+        sin_rojo: None,
+        candados_ok: None,
+        estado_ok: None,
+        firma: None,
+        tool: Path::new("/no/existe"),
+        cupo: Value::Null,
+        git: &GitCli,
+        forja: gh,
+        relay: Path::new("/no/existe/bin/relay"),
+        entorno: &entorno(),
+    };
+    registrar(&mut r)
+}
+
+/// A new head on the PO's branch, the way the PO fixes a returned PR.
+fn nuevo_head(c: &mut Caso) -> String {
+    c._repo.git(&["checkout", "-q", "po/algo"]).unwrap();
+    c._repo.escribir("a.txt", "tres\n").unwrap();
+    let head = c._repo.cometer("arreglo tras la devolución").unwrap();
+    c._repo.git(&["checkout", "-q", "main"]).unwrap();
+    head
+}
+
+/// A PM returns the PO's own PR (its receipt goes `superseded`); after the
+/// fix, `--pedido-propio` mints the next attempt of the same line, which
+/// `registrar-pr` takes and `aprobar`/`mergear` find. The returned one is
+/// never read again.
+#[test]
+fn a_returned_own_pr_gets_a_new_attempt_for_the_new_head() {
+    use relay_engine::revisar_aplicar::{revisar, Revision};
+    let mut c = caso("po/algo");
+    let mut gh = forja_con_lista(&c.head);
+    let primero = correr(&c, &c.head, "PO", &gh).unwrap();
+    registrar_pr(&c, &primero, &c.head.clone(), &mut gh).unwrap();
+    revisar(&Revision {
+        root: &c.root,
+        id: &primero,
+        veredicto: "devuelve",
+        motivo: "falta un caso",
+        causa: "rojo-dev",
+        por: "PM-nucleo",
+        git: &GitCli,
+        forja: &FalsoGitHub::default(),
+        relay: Path::new("/no/existe/bin/relay"),
+    })
+    .unwrap();
+    let viejo = relay_log::receipt_at(&c.root, &primero).unwrap();
+    assert_eq!(viejo["status"], json!("superseded"), "{viejo}");
+
+    let head = nuevo_head(&mut c);
+    let mut gh = forja_con_lista(&head);
+    let segundo = correr(&c, &head, "PO", &gh).unwrap();
+    assert_ne!(segundo, primero);
+    // Same line as the returned attempt: the ticket is the lineage.
+    let e = entrada(&c.root, &segundo, &GitCli).unwrap();
+    assert_eq!(e["ticket"], json!(pedido_de(9)), "{e}");
+    assert_eq!(e["retry"], json!(true), "{e}");
+    let recibo = relay_log::receipt_at(&c.root, &segundo).unwrap();
+    assert_eq!(recibo["status"], json!("delivered"), "{recibo}");
+    assert_eq!(recibo["commit"], json!(head));
+
+    let fila = registrar_pr(&c, &segundo, &head, &mut gh).unwrap();
+    assert_eq!(fila["pr"], json!(9), "{fila}");
+    // What `aprobar` and `mergear` read: only the new attempt, at the new head.
+    assert_eq!(
+        relay_request::recibos::pedidos_de_pr(&c.root, 9),
+        vec![segundo.clone()]
+    );
+    assert_eq!(
+        relay_request::recibos::head_registrado(&c.root, 9).unwrap(),
+        Some(head.clone())
+    );
+
+    // Asking again for the same head answers the live attempt, writes nothing.
+    let antes = relay_log::launches_at(&c.root).len();
+    let tercero = correr(&c, &head, "PO", &gh).unwrap();
+    assert_eq!(tercero, segundo);
+    assert_eq!(relay_log::launches_at(&c.root).len(), antes);
 }
 
 fn entorno() -> EntornoFalso {

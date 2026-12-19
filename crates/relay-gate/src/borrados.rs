@@ -39,9 +39,14 @@ pub fn revisar(
     let sha = git
         .correr(project, &["rev-parse", &format!("{head}^{{commit}}")])
         .map_err(|e| e.to_string())?;
-    let base = git
-        .correr(project, &["merge-base", &main, &sha])
-        .map_err(|e| e.to_string())?;
+    let base =
+        relay_git::base_de_trabajo(git, project, main.trim(), sha.trim()).ok_or_else(|| {
+            format!(
+                "git merge-base {} {}: sin base común",
+                main.trim(),
+                sha.trim()
+            )
+        })?;
     let diff = git
         .correr(project, &["diff", "--unified=3", &base, &sha, "--"])
         .unwrap_or_default();

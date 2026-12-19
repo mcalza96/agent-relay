@@ -84,6 +84,7 @@ mod prefirma_aplicar;
 mod preview_espera;
 mod prompt;
 mod reacciones;
+mod recibo_tipado;
 mod reconciliar;
 mod recursos;
 mod recursos_build_dirs;

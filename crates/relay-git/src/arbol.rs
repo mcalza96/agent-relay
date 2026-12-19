@@ -5,7 +5,7 @@
 //! tests use [`FalsoGit`] or the fixture repos in
 //! `relay_core::testkit::git`. No `std::env` here.
 
-use relay_core::ids::{ArbolId, Sha};
+use relay_core::ids::ArbolId;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -141,12 +141,6 @@ impl Git for FalsoGit {
             }),
         }
     }
-}
-
-/// Merge base of `a` and `b` (`merge-base`).
-pub fn base(git: &impl Git, repo: &Path, a: &str, b: &str) -> Result<Sha, Error> {
-    let sha = git.correr(repo, &["merge-base", a, b])?;
-    Sha::nuevo(primera_linea(&sha)).map_err(Error::Id)
 }
 
 /// Tree of the `main`+`head` fusion without touching index or worktree.

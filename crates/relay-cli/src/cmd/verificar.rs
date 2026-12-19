@@ -104,6 +104,8 @@ pub(crate) struct Fila {
     pub(crate) hash: Option<String>,
     pub(crate) buzon: Option<String>,
     pub(crate) harness: Option<String>,
+    /// Agent token that owns the row (IDENTIDAD-AGENTE); `None` is legacy.
+    pub(crate) token: Option<String>,
 }
 
 /// Private registry rows: the `sesiones` table plus the frozen
@@ -131,6 +133,10 @@ pub(crate) fn registrados(raiz_gestion: &Path) -> Vec<Fila> {
             .map(str::to_string),
         harness: v
             .get("harness")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string),
+        token: v
+            .get("token")
             .and_then(serde_json::Value::as_str)
             .map(str::to_string),
     })
