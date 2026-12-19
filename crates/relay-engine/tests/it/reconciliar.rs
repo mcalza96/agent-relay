@@ -12,7 +12,6 @@ use relay_engine::reconciliar::{
 use serde_json::{json, Value};
 
 const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const GRACIA_S: f64 = 30.0 * 60.0;
 const AHORA: f64 = 1_765_000_000.0;
 
 #[derive(Default)]
@@ -91,7 +90,7 @@ fn doble() -> Doble {
 fn pedido_suelto_mergeado_se_cierra() {
     let recibos = [recibo("P1", json!({"pr_head": SHA}))];
     assert_eq!(
-        decidir(&recibos, &doble(), AHORA, GRACIA_S),
+        decidir(&recibos, &doble()),
         [Efecto::Cerrar {
             id: "P1".into(),
             sha: SHA.into()
@@ -105,22 +104,7 @@ fn fuera_de_main_y_cerrados_no_se_tocan() {
         recibo("P1", json!({"commit": "e".repeat(40)})),
         recibo("P2", json!({"pr_head": SHA, "status": "closed"})),
     ];
-    assert!(decidir(&recibos, &doble(), AHORA, GRACIA_S).is_empty());
-}
-
-#[test]
-fn gracia_se_respeta() {
-    let reciente = recibo(
-        "P1",
-        json!({"pr_head": SHA, "merged_at": "2025-12-06T05:46:00Z"}),
-    );
-    let ahora = relay_core::epoch_of("2025-12-06T05:50:00Z").unwrap() as f64;
-    assert!(decidir(&[reciente], &doble(), ahora, GRACIA_S).is_empty());
-    let viejo = recibo(
-        "P1",
-        json!({"pr_head": SHA, "merged_at": "2020-01-01T00:00:00Z"}),
-    );
-    assert_eq!(decidir(&[viejo], &doble(), ahora, GRACIA_S).len(), 1);
+    assert!(decidir(&recibos, &doble()).is_empty());
 }
 
 #[test]
@@ -129,7 +113,7 @@ fn pr_cerrada_sin_relevo_se_descarta_y_con_relevo_se_reapunta() {
     vista.cerradas.insert(7, "f".repeat(40));
     let recibos = [recibo("P1", json!({"pr": 7, "pr_head": SHA}))];
     assert_eq!(
-        decidir(&recibos, &vista, AHORA, GRACIA_S),
+        decidir(&recibos, &vista),
         [Efecto::Descartar {
             id: "P1".into(),
             pr: 7
@@ -137,7 +121,7 @@ fn pr_cerrada_sin_relevo_se_descarta_y_con_relevo_se_reapunta() {
     );
     vista.relevos.insert("f".repeat(40), 9);
     assert_eq!(
-        decidir(&recibos, &vista, AHORA, GRACIA_S),
+        decidir(&recibos, &vista),
         [Efecto::Relevar {
             id: "P1".into(),
             pr: 7,
@@ -162,7 +146,7 @@ fn fallo_del_cierre_anota_y_avisa_una_sola_vez() {
         falla: Some("worktree con cambios".into()),
         ..Registro::default()
     };
-    let (salidas, avisos) = pasar(inbox, &doble(), &mut ejecutor, AHORA, GRACIA_S);
+    let (salidas, avisos) = pasar(inbox, &doble(), &mut ejecutor, AHORA);
     assert_eq!(salidas.len(), 1);
     assert_eq!(avisos.len(), 1);
     assert_eq!(avisos[0].0, "PM-x");
@@ -176,7 +160,7 @@ fn fallo_del_cierre_anota_y_avisa_una_sola_vez() {
         json!({"regla": REGLA, "motivo": "worktree con cambios", "commit": "c".repeat(40)});
     con_excepcion["avisado_ts"] = json!(AHORA);
     escribir(inbox, &id, &con_excepcion);
-    let (_, avisos) = pasar(inbox, &doble(), &mut ejecutor, AHORA, GRACIA_S);
+    let (_, avisos) = pasar(inbox, &doble(), &mut ejecutor, AHORA);
     assert!(avisos.is_empty());
 }
 
@@ -186,7 +170,7 @@ fn exito_no_anota_ni_avisa() {
     let (id, datos) = recibo("P1", json!({"pr_head": SHA}));
     escribir(tmp.path(), &id, &datos);
     let mut ejecutor = Registro::default();
-    let (salidas, avisos) = pasar(tmp.path(), &doble(), &mut ejecutor, AHORA, GRACIA_S);
+    let (salidas, avisos) = pasar(tmp.path(), &doble(), &mut ejecutor, AHORA);
     assert_eq!(
         ejecutor.aplicados,
         [Efecto::Cerrar {
@@ -262,7 +246,7 @@ fn squash_mergeado_se_cierra_con_el_merge_de_la_forja() {
         recibo("P2", json!({"pr": 8, "pr_head": "f".repeat(40)})),
     ];
     assert_eq!(
-        decidir(&recibos, &vista, AHORA, GRACIA_S),
+        decidir(&recibos, &vista),
         [Efecto::Cerrar {
             id: "P1".into(),
             sha: merge
@@ -303,6 +287,8 @@ fn suelto_squash_web_con_head_movido_se_cierra_con_el_merge() {
     })
     .to_string();
     let gh = FalsoGitHub::default().con("api repos/owner/app/pulls/7", Ok(respuesta.as_str()));
+    // An empty gate queue: no live merge holds the close.
+    let gestion = tempfile::tempdir().unwrap();
     let datos = json!({
         "id": "P9", "project": proyecto, "status": "delivered",
         "pr": 7, "pr_repo": "owner/app", "branch": "dev/P9",
@@ -311,9 +297,7 @@ fn suelto_squash_web_con_head_movido_se_cierra_con_el_merge() {
     assert_eq!(
         decidir(
             &[("P9".to_string(), datos)],
-            &VistaReal::new(&gh),
-            AHORA,
-            GRACIA_S
+            &VistaReal::new(&gh).con_gestion(gestion.path())
         ),
         [Efecto::Cerrar {
             id: "P9".into(),
@@ -361,6 +345,8 @@ fn merged_pr_with_a_stale_receipt_head_still_closes() {
     })
     .to_string();
     let gh = FalsoGitHub::default().con("api repos/owner/app/pulls/7", Ok(respuesta.as_str()));
+    // An empty gate queue: no live merge holds the close.
+    let gestion = tempfile::tempdir().unwrap();
     let datos = json!({
         "id": "P9", "project": proyecto, "status": "delivered",
         "pr": 7, "pr_repo": "owner/app", "branch": "dev/P9",
@@ -369,9 +355,7 @@ fn merged_pr_with_a_stale_receipt_head_still_closes() {
     assert_eq!(
         decidir(
             &[("P9".to_string(), datos)],
-            &VistaReal::new(&gh),
-            AHORA,
-            GRACIA_S
+            &VistaReal::new(&gh).con_gestion(gestion.path())
         ),
         [Efecto::Cerrar {
             id: "P9".into(),
@@ -417,7 +401,7 @@ fn rework() -> (Vec<(String, Value)>, Doble) {
 fn rework_verde_reemplaza_a_su_predecesor() {
     let (recibos, vista) = rework();
     assert_eq!(
-        decidir(&recibos, &vista, AHORA, GRACIA_S),
+        decidir(&recibos, &vista),
         [Efecto::Reemplazar {
             viejo: "R1".into(),
             nuevo: "R2".into(),
@@ -435,7 +419,7 @@ fn rework_revision_calidad_reemplaza_a_su_predecesor() {
         campos.insert("causa".into(), json!("revision-calidad"));
     }
     assert_eq!(
-        decidir(&recibos, &vista, AHORA, GRACIA_S),
+        decidir(&recibos, &vista),
         [Efecto::Reemplazar {
             viejo: "R1".into(),
             nuevo: "R2".into(),
@@ -450,13 +434,13 @@ fn rework_sin_causa_cerrada_no_reemplaza() {
     if let Some(campos) = recibos[1].1.as_object_mut() {
         campos.remove("causa");
     }
-    assert_eq!(decidir(&recibos, &vista, AHORA, GRACIA_S), []);
+    assert_eq!(decidir(&recibos, &vista), []);
 }
 
 #[test]
 fn sin_gate_verde_del_rework_no_hay_reemplazo() {
     let (recibos, _) = rework();
-    assert!(decidir(&recibos, &Doble::default(), AHORA, GRACIA_S).is_empty());
+    assert!(decidir(&recibos, &Doble::default()).is_empty());
 }
 
 #[test]
@@ -467,7 +451,7 @@ fn sin_retry_no_hay_reemplazo() {
         verdes: ["R2".to_string()].into_iter().collect(),
         ..Doble::default()
     };
-    assert!(decidir(&[r1, r2], &vista, AHORA, GRACIA_S).is_empty());
+    assert!(decidir(&[r1, r2], &vista).is_empty());
 }
 
 #[test]
@@ -481,7 +465,7 @@ fn tickets_distintos_no_hay_reemplazo() {
         verdes: ["R2".to_string()].into_iter().collect(),
         ..Doble::default()
     };
-    assert!(decidir(&[r1, r2], &vista, AHORA, GRACIA_S).is_empty());
+    assert!(decidir(&[r1, r2], &vista).is_empty());
 }
 
 #[test]
@@ -492,7 +476,7 @@ fn merge_del_viejo_en_cola_no_hay_reemplazo() {
         merges_en_cola: ["R1".to_string()].into_iter().collect(),
         ..Doble::default()
     };
-    assert!(decidir(&recibos, &vista, AHORA, GRACIA_S).is_empty());
+    assert!(decidir(&recibos, &vista).is_empty());
 }
 
 #[test]
@@ -511,7 +495,7 @@ fn viejo_con_otro_efecto_no_se_reemplaza() {
         ..Doble::default()
     };
     assert_eq!(
-        decidir(&[r1, r2], &vista, AHORA, GRACIA_S),
+        decidir(&[r1, r2], &vista),
         [Efecto::Cerrar {
             id: "R1".into(),
             sha: SHA.into()
@@ -625,7 +609,7 @@ fn reemplazo_aplicado_avisa_una_vez_al_pm() {
         verdes: ["R2".to_string()].into_iter().collect(),
         ..Doble::default()
     };
-    let (salidas, avisos) = pasar(inbox, &vista, &mut ejecutor, AHORA, GRACIA_S);
+    let (salidas, avisos) = pasar(inbox, &vista, &mut ejecutor, AHORA);
     assert_eq!(salidas.len(), 1);
     assert_eq!(
         ejecutor.aplicados,
@@ -795,4 +779,156 @@ fn failure_memory_stays_bounded_across_many_distinct_receipts() {
         );
     }
     assert!(!memoria.is_empty());
+}
+
+/// CIERRE-UN-DUENO: a merge alive in the gate queue belongs to `mergear`,
+/// which closes its own request: the motor does not race it.
+#[test]
+fn a_live_queued_merge_is_not_closed_by_the_motor() {
+    let mut vista = doble();
+    vista.merges_en_cola.insert("P1".into());
+    let recibos = [recibo("P1", json!({"pr": 7, "pr_head": SHA}))];
+    assert!(decidir(&recibos, &vista).is_empty());
+}
+
+/// The production view asks the queue through `merge_auto::merge_vivo`:
+/// a live merge row of the receipt's PR at its head, nothing else.
+#[test]
+fn the_real_view_reads_the_live_merge_row_of_the_receipt_head() {
+    use relay_core::testkit::github::FalsoGitHub;
+    use relay_engine::reconciliar::VistaReal;
+    let tmp = tempfile::tempdir().unwrap();
+    let gestion = tmp.path();
+    let fila = |estado: &str, head: &str| -> relay_gate::cola::Entrada {
+        serde_json::from_value(
+            json!({"id": "G-1", "seq": 1, "proyecto": "/p", "tipo": "merge",
+            "pr": 7, "head": head, "estado": estado}),
+        )
+        .unwrap()
+    };
+    let datos = json!({"id": "P1", "pr": 7, "pr_head": SHA, "project": "/p"});
+    let gh = FalsoGitHub::default();
+    for (estado, head, vivo) in [
+        ("corriendo", SHA, true),
+        ("encolado", SHA, true),
+        ("ok", SHA, false),
+        ("corriendo", "b".repeat(40).as_str(), false),
+    ] {
+        relay_gate::cola_io::escribir(gestion, &[fila(estado, head)]).unwrap();
+        let vista = VistaReal::new(&gh).con_gestion(gestion);
+        assert_eq!(vista.merge_en_cola(&datos), vivo, "{estado} {head}");
+    }
+}
+
+const PEDIDO: &str = "T-1--PM-x--20261219000000-1";
+
+/// A runner whose first `cerrar` meets a concurrent close: `mergear`
+/// verified the receipt while the motor's child ran, so the child fails.
+struct CierreAjeno {
+    ruta: std::path::PathBuf,
+    ganador: Value,
+    corridas: u32,
+}
+
+impl relay_engine::legacy_pass::ChildRunner for CierreAjeno {
+    fn run_pass(
+        &mut self,
+        _argv: &[String],
+        _tope: u64,
+    ) -> Result<relay_engine::legacy_pass::ChildOutcome, String> {
+        self.corridas += 1;
+        let code = if self.corridas == 1 {
+            std::fs::write(&self.ruta, self.ganador.to_string()).unwrap();
+            1
+        } else {
+            0
+        };
+        Ok(relay_engine::legacy_pass::ChildOutcome {
+            code,
+            output: "el recibo cambió durante la transición; reintenta".into(),
+            timed_out: false,
+        })
+    }
+}
+
+/// CIERRE-UN-DUENO: the failure bookkeeping is projected over the photo the
+/// pass read. When another closer moved the receipt meanwhile, nothing is
+/// written (the stale photo never overwrites `verified`), no human notice
+/// goes out, and the next pass closes.
+#[test]
+fn a_photo_collision_writes_nothing_notifies_nobody_and_the_next_pass_closes() {
+    use relay_engine::reconciliar::{pasar_con_memoria, EjecutorReal};
+    let tmp = tempfile::tempdir().unwrap();
+    let inbox = tmp.path().join("inbox");
+    let (_, datos) = recibo(
+        PEDIDO,
+        json!({"pr_head": SHA, "ticket": "T-1", "pm": "PM-x"}),
+    );
+    escribir(&inbox, PEDIDO, &datos);
+    let ruta = inbox.join(".lanzar").join(format!("{PEDIDO}.delivery"));
+    let mut ganador = datos.clone();
+    ganador["status"] = json!("verified");
+    ganador["verified"] = json!(SHA);
+    let mut runner = CierreAjeno {
+        ruta: ruta.clone(),
+        ganador: ganador.clone(),
+        corridas: 0,
+    };
+    let mut memoria = MemoriaFallos::nuevo();
+    let mut ejecutor = EjecutorReal {
+        runner: &mut runner,
+        relay: std::path::PathBuf::from("relay"),
+        inbox: inbox.clone(),
+        cuando: "2026-12-19T00:00:00Z".into(),
+    };
+    let primera = pasar_con_memoria(&inbox, &doble(), &mut ejecutor, AHORA, &mut memoria);
+    assert_eq!(primera.fallidos, 1);
+    assert!(primera.avisos.is_empty(), "{:?}", primera.avisos);
+    let guardado = relay_log::receipt_at(&inbox, PEDIDO).unwrap();
+    assert_eq!(guardado["verified"], json!(SHA), "{guardado}");
+    assert!(guardado.get("excepcion").is_none(), "{guardado}");
+    let segunda = pasar_con_memoria(&inbox, &doble(), &mut ejecutor, AHORA, &mut memoria);
+    assert_eq!((segunda.ok, segunda.fallidos), (1, 0));
+    assert!(segunda.avisos.is_empty());
+    assert_eq!(runner.corridas, 2);
+}
+
+/// CIERRE-UN-DUENO: two closers over one receipt. The loser's move to
+/// `verified` collides with the photo it read; when the winner already
+/// closed, the loser answers that close instead of failing (no error, so
+/// no notice). A collision with a receipt still open stays an error.
+#[test]
+fn two_closers_one_closes_the_other_rereads() {
+    use relay_core::testkit::repo::Repo;
+    use relay_engine::cierre_pasos::verificar_o_releer;
+    use relay_git::GitCli;
+    let repo = Repo::nuevo().unwrap();
+    let app = repo.app().to_path_buf();
+    let main = repo.git(&["rev-parse", "HEAD"]).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let inbox = tmp.path().join("inbox");
+    let (_, leido) = recibo(PEDIDO, json!({"pr_head": main, "ticket": "T-1"}));
+    let mut ganador = leido.clone();
+    ganador["status"] = json!("closed");
+    ganador["verified"] = json!(main);
+    escribir(&inbox, PEDIDO, &ganador);
+    let cambios = serde_json::Map::new();
+    let releido = verificar_o_releer(
+        &GitCli,
+        &inbox,
+        PEDIDO,
+        &app,
+        &main,
+        cambios.clone(),
+        leido.clone(),
+    )
+    .unwrap()
+    .expect("the winner's close");
+    assert_eq!(releido["status"], json!("closed"));
+    let mut abierto = leido.clone();
+    abierto["preview"] = json!({"sha": main});
+    escribir(&inbox, PEDIDO, &abierto);
+    let error =
+        verificar_o_releer(&GitCli, &inbox, PEDIDO, &app, &main, cambios, leido).unwrap_err();
+    assert!(error.contains("cambió"), "{error}");
 }

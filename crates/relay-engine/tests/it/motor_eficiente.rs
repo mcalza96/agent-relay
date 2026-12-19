@@ -18,7 +18,6 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const GRACIA_S: f64 = 30.0 * 60.0;
 const AHORA: f64 = 1_765_000_000.0;
 
 /// Child runner that never runs: receipt projections do not need it.
@@ -90,16 +89,25 @@ fn entrega(id: &str) -> Value {
     json!({"id": id, "status": "delivered", "project": "/x"})
 }
 
+/// A delivered receipt on disk: the photo `proyectar` compares against.
+fn sembrar_entrega(inbox: &Path, id: &str) -> Value {
+    let dir = inbox.join(".lanzar");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{id}.delivery")), entrega(id).to_string()).unwrap();
+    entrega(id)
+}
+
 #[test]
 fn two_supersede_projections_share_no_origin() {
     let banco = banco("fixture-dos");
     let mut runner = RunnerOk;
     for id in ["ME1--PM-x--1", "ME2--PM-x--2"] {
+        let foto = sembrar_entrega(&banco.inbox, id);
         proyectar_en(
             &banco.inbox,
             &mut runner,
             id,
-            &entrega(id),
+            &foto,
             json!({"status": "superseded", "motivo": "ticket cerrado"}),
         )
         .unwrap_or_else(|err| panic!("{id}: {err}"));
@@ -130,22 +138,19 @@ fn same_supersede_twice_is_already_applied() {
     let banco = banco("fixture-repite");
     let mut runner = RunnerOk;
     let campos = || json!({"status": "superseded", "motivo": "ticket cerrado"});
-    proyectar_en(
-        &banco.inbox,
-        &mut runner,
-        "ME3--PM-x--3",
-        &entrega("ME3--PM-x--3"),
-        campos(),
-    )
-    .unwrap_or_else(|err| panic!("reapply: {err}"));
+    let foto = sembrar_entrega(&banco.inbox, "ME3--PM-x--3");
+    proyectar_en(&banco.inbox, &mut runner, "ME3--PM-x--3", &foto, campos())
+        .unwrap_or_else(|err| panic!("reapply: {err}"));
     let tras_primera = cuenta_origenes(&banco.inbox);
-    // Reapplying the same transition is a no-op: already `Devuelto`, the
-    // typed walk is empty and no row is added.
+    // Reapplying the same transition over the receipt as the next pass
+    // reads it is a no-op: already `Devuelto`, the typed walk is empty and
+    // no row is added. (The stale first photo would be refused instead.)
+    let releida = relay_log::receipt_at(&banco.inbox, "ME3--PM-x--3").unwrap();
     proyectar_en(
         &banco.inbox,
         &mut runner,
         "ME3--PM-x--3",
-        &entrega("ME3--PM-x--3"),
+        &releida,
         campos(),
     )
     .unwrap_or_else(|err| panic!("reapply: {err}"));
@@ -191,7 +196,7 @@ fn decidir_skips_close_without_sha() {
         ),
     ];
     assert!(
-        decidir(&recibos, &VistaVacia, AHORA, GRACIA_S).is_empty(),
+        decidir(&recibos, &VistaVacia).is_empty(),
         "an empty SHA closes nothing"
     );
 }
@@ -231,6 +236,10 @@ impl Vista for VistaFija {
     fn relevo(&self, _datos: &Value, _pr: u64, _head: &str) -> Option<u64> {
         None
     }
+
+    fn merge_en_cola(&self, _datos: &Value) -> bool {
+        false
+    }
 }
 
 fn escribir(inbox: &Path, id: &str, commit: &str) {
@@ -252,18 +261,18 @@ fn failed_effect_runs_once_until_receipt_changes() {
     };
     let mut ejecutor = FallaSiempre::default();
     let mut memoria = MemoriaFallos::nuevo();
-    let primera = pasar_con_memoria(&inbox, &vista, &mut ejecutor, AHORA, GRACIA_S, &mut memoria);
+    let primera = pasar_con_memoria(&inbox, &vista, &mut ejecutor, AHORA, &mut memoria);
     assert_eq!(ejecutor.llamadas, 1);
     assert_eq!(primera.fallidos, 1);
     assert_eq!(primera.avisos.len(), 1, "the failure notice fires once");
-    let segunda = pasar_con_memoria(&inbox, &vista, &mut ejecutor, AHORA, GRACIA_S, &mut memoria);
+    let segunda = pasar_con_memoria(&inbox, &vista, &mut ejecutor, AHORA, &mut memoria);
     assert_eq!(ejecutor.llamadas, 1, "same receipt: no re-run");
     assert_eq!(segunda.omitidos, 1);
     assert_eq!(segunda.fallidos, 0);
     assert!(segunda.lineas.is_empty(), "no log line on the skip");
     assert!(segunda.avisos.is_empty(), "no second notice");
     escribir(&inbox, "P1", &"e".repeat(40));
-    let _ = pasar_con_memoria(&inbox, &vista, &mut ejecutor, AHORA, GRACIA_S, &mut memoria);
+    let _ = pasar_con_memoria(&inbox, &vista, &mut ejecutor, AHORA, &mut memoria);
     assert_eq!(ejecutor.llamadas, 2, "a changed receipt runs again");
 }
 
