@@ -35,10 +35,7 @@ pub struct TickReal<'a, G: Git> {
 
 impl<G: Git> TickReal<'_, G> {
     fn corriendo(&self) -> impl Fn(&Value) -> Option<bool> + '_ {
-        let puerto = super::encolar::PuertoOpencode {
-            root: self.root.to_path_buf(),
-            opencode: self.opencode.clone(),
-        };
+        let puerto = super::encolar::PuertoHarness::new(self.root, self.opencode.clone());
         move |e: &Value| corriendo(Some(&puerto), e)
     }
 
@@ -111,7 +108,7 @@ impl<G: Git> Reconcilio for TickReal<'_, G> {
             );
         }
         match (campo(entry, "harness"), &self.opencode) {
-            ("" | "opencode", Some(o)) => (
+            (h, Some(o)) if relay_harness::tienda::propia(h) => (
                 o.sesion_por_titulo(campo(entry, "title")).ok().flatten(),
                 true,
             ),
@@ -183,10 +180,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
         // unavailable. Nothing of it blocks the dev queue.
         // The one liveness owner (VIVEZA-INACTIVA-NO-ES-MUERTA): the claim's
         // own harness first, the process its launch recorded behind it.
-        let puerto = super::encolar::PuertoOpencode {
-            root: self.root.to_path_buf(),
-            opencode: self.opencode.clone(),
-        };
+        let puerto = super::encolar::PuertoHarness::new(self.root, self.opencode.clone());
         let viveza = |e: &Value| {
             crate::reacciones::viveza_de(
                 e,

@@ -10,7 +10,7 @@
 use std::collections::{HashSet, VecDeque};
 
 use relay_core::estado::{Estado, Pedido};
-use relay_core::evento::{Actor, Evento, Instante};
+use relay_core::evento::{Actor, ApprovalSource, Evento, Instante};
 use relay_core::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha, Ticket};
 use relay_core::transicion;
 use serde_json::Value;
@@ -145,9 +145,10 @@ fn candidates(
         });
     }
     v.extend([
-        Evento::Firmada {
+        Evento::Approved {
             pedido: p(),
             head: head.clone(),
+            source: ApprovalSource::de_firmante(false),
             actor: a(),
             en: t(),
             // Derived backfill: signer identity is unknown, so it stays
@@ -222,7 +223,7 @@ fn alcanza(actual: &Estado, destino: &Estado) -> bool {
                 head: head_d,
             },
         ) => (pr_d.is_none() || pr_d == pr_a) && (head_d.is_none() || head_d == head_a),
-        (Estado::Firmada { head: head_a }, Estado::Firmada { head: head_d }) => {
+        (Estado::Approved { head: head_a }, Estado::Approved { head: head_d }) => {
             head_d.is_none() || head_d == head_a
         }
         _ => actual == destino,

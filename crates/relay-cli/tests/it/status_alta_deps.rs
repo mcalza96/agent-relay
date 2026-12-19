@@ -5,11 +5,6 @@
 #![allow(clippy::expect_used)]
 
 use std::path::PathBuf;
-use std::process::Command;
-
-fn binario() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_relay"))
-}
 
 fn gestion() -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -41,7 +36,7 @@ fn relay(g: &std::path::Path, resto: &[&str]) -> std::process::Output {
     args.extend(resto.iter().take(1).copied());
     args.push(&g);
     args.extend(resto.iter().skip(1).copied());
-    Command::new(binario())
+    relay_core::testkit::bin::relay!()
         .args(&args)
         .output()
         .expect("el binario relay corre")
@@ -86,7 +81,7 @@ fn alta_sin_flag_copia_depends_on_del_cuerpo_y_lanzables_espera() {
         "la columna Depends on queda con la del cuerpo"
     );
 
-    let salida = Command::new(binario())
+    let salida = relay_core::testkit::bin::relay!()
         .args(["lanzables", "--json", "--gestion"])
         .arg(&g)
         .output()

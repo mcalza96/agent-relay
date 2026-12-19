@@ -10,12 +10,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use relay_core::entorno::Sistema;
 use relay_core::GitHub;
 use relay_git::{Git, GitCli};
 // COMPROMISO C3: no direct harness resume here any more (the dev rung of
 // the commitments ladder pushes the dev mailbox instead).
-use relay_harness::sesion::Opencode;
 use serde_json::{json, Map, Value};
 
 use crate::avanzar::{self, Contexto, Efectos, Falla, Proyecto};
@@ -110,7 +108,7 @@ pub struct MundoReal<'a> {
     forja: RefCell<crate::forja_memo::ForjaMemo>,
     /// Gate event rows per project, read once per tick.
     gates: RefCell<BTreeMap<String, Option<Vec<Value>>>>,
-    /// Signature rows: the `Firmada` events first
+    /// Signature rows: the signature `Approved` events first
     /// (FUENTE-UNICA-S6; backfilled from the file on import), the legacy
     /// file rows as fallback. Read once per tick.
     firmas_cache: RefCell<Option<Vec<Value>>>,
@@ -649,7 +647,7 @@ impl Mundo for MundoReal<'_> {
         if let Some(filas) = self.firmas_cache.borrow().clone() {
             return filas;
         }
-        // FUENTE-UNICA-S6: the `Firmada` events plus the frozen file rows,
+        // FUENTE-UNICA-S6: the signature `Approved` events (and legacy `Firmada`) plus the frozen file rows,
         // deduped ([`relay_log::firmas_todas`]).
         let gestion = self.gestion();
         let filas = relay_log::firmas_todas(
@@ -1103,7 +1101,7 @@ impl PasoMotor<'_> {
             project: Some(PathBuf::from(repo)),
             relay: Some(&self.relay),
             git: &git,
-            opencode: Opencode::del_entorno(&Sistema),
+            opencode: relay_harness::fabrica::tienda(),
             candado: None,
             candado_maquina: None,
         };
@@ -1148,6 +1146,7 @@ impl PasoMotor<'_> {
 mod tests {
     use super::*;
     use crate::avanzar::Regla;
+    use crate::testkit::MundoFalso;
 
     fn inbox_con(filas: &[(&str, Value)]) -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -1167,70 +1166,6 @@ mod tests {
 
     fn ids(recibos: &[(String, Value)]) -> Vec<&str> {
         recibos.iter().map(|(id, _)| id.as_str()).collect()
-    }
-
-    #[derive(Default)]
-    struct Forja {
-        cerradas: Vec<u64>,
-        abierta: Option<bool>,
-        asegurada: Option<(u64, String)>,
-    }
-
-    impl Mundo for Forja {
-        fn relay(&mut self, _args: &[&str]) -> Result<String, Falla> {
-            Ok(String::new())
-        }
-        fn sesion_viva(&self, _datos: &Value) -> bool {
-            unimplemented!("not used by the sweep")
-        }
-        fn tope_detenido_s(&self, _proyecto: &str) -> f64 {
-            unimplemented!("not used by the sweep")
-        }
-        fn tope_gate_s(&self, _proyecto: &str) -> f64 {
-            unimplemented!("not used by the sweep")
-        }
-        fn existe(&self, _directorio: &str) -> bool {
-            unimplemented!("not used by the sweep")
-        }
-        fn estado_fila(&self, _entry: &Value) -> Option<String> {
-            unimplemented!("not used by the sweep")
-        }
-        fn conversacion(&self, _p: &str, _n: &str, _pr: u64) -> Result<(Value, Value), Falla> {
-            unimplemented!("not used by the sweep")
-        }
-        fn pr_abierta(&self, _p: &str, _pr: u64) -> Option<bool> {
-            self.abierta
-        }
-        fn prs_abiertas(&self, _p: &str) -> Option<BTreeSet<u64>> {
-            Some(BTreeSet::from([7]))
-        }
-        fn head_real(&self, _p: &str, _pr: u64) -> Result<String, Falla> {
-            unimplemented!("not used by the sweep")
-        }
-        fn firmas(&self) -> Vec<Value> {
-            unimplemented!("not used by the sweep")
-        }
-        fn filas_gate(&self, _p: &str) -> Option<Vec<Value>> {
-            unimplemented!("not used by the sweep")
-        }
-        fn arbol_de_main(&self, _p: &str, _h: &str) -> Option<String> {
-            unimplemented!("not used by the sweep")
-        }
-        fn asegurar(&mut self, _n: &str, _r: &[(String, Value)]) -> Result<(u64, String), Falla> {
-            self.asegurada
-                .clone()
-                .ok_or_else(|| Falla::Error("sin PR".into()))
-        }
-        fn comentar(&mut self, _p: &str, _pr: u64, _t: &str) -> Result<(), Falla> {
-            unimplemented!("not used by the sweep")
-        }
-        fn cerrar_pr(&mut self, _p: &str, pr: u64, _c: &str) -> Result<(), String> {
-            self.cerradas.push(pr);
-            Ok(())
-        }
-        fn diff_vacio(&self, _p: &str, head: &str) -> Option<bool> {
-            Some(head == "h7")
-        }
     }
 
     #[derive(Default)]
@@ -1287,7 +1222,11 @@ mod tests {
             cerrados[0].1["ticket"], "T-UNO",
             "graft like root-based readers"
         );
-        let mundo = RefCell::new(Forja::default());
+        let mundo = RefCell::new(MundoFalso {
+            prs_abiertas: Some(BTreeSet::from([7])),
+            diff_vacio: Some(BTreeSet::from(["h7".to_string()])),
+            ..MundoFalso::default()
+        });
         let mut avisos = Vec::new();
         let lineas = PrQuieta::barrer(&cerrados, &mundo, "PM-z", &mut avisos);
         assert_eq!(
@@ -1332,10 +1271,12 @@ mod tests {
         )]
         .into();
         let tickets = tickets_por_id(&entradas);
-        let mundo = RefCell::new(Forja {
+        let mundo = RefCell::new(MundoFalso {
             abierta: Some(true),
             asegurada: Some((42, "f00d".into())),
-            ..Forja::default()
+            prs_abiertas: Some(BTreeSet::from([7])),
+            diff_vacio: Some(BTreeSet::from(["h7".to_string()])),
+            ..MundoFalso::default()
         });
         let mut efectos = EfectosNulos;
         let mut ctx = Contexto {

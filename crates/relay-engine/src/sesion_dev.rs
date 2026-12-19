@@ -27,9 +27,10 @@ impl ObservarSesion for PorViveza {
         match self.viveza {
             Viveza::Viva => Ok(Estado::Ocupada),
             Viveza::Muerta => Ok(Estado::Muerta),
-            Viveza::NoConsultable => Err(NoObservada(format!(
-                "el harness {} no informa el estado de la sesión",
-                self.harness
+            Viveza::NoConsultable(razon) => Err(NoObservada(format!(
+                "el harness {} no informa el estado de la sesión ({})",
+                self.harness,
+                razon.as_str()
             ))),
         }
     }
@@ -99,17 +100,15 @@ pub fn exigir_idle(
 }
 
 /// The harness that ran a launch: the one it recorded, else the one its
-/// session id names (`ses_…` is opencode's), else the project's dev role.
-/// The role is today's config: a launch older than a harness change must
-/// not be read with the new one.
+/// session id names (the port's map), else the project's dev role. The
+/// role is today's config: a launch older than a harness change must not
+/// be read with the new one.
 pub fn harness_de<'a>(entry: &'a Value, propio: &'a str) -> &'a str {
-    match texto(entry, "harness") {
-        "" if relay_harness::lanzar_opencode::es_sesion_opencode(texto(entry, "session")) => {
-            "opencode"
-        }
-        "" => propio,
-        h => h,
-    }
+    relay_harness::fabrica::harness_de_sesion(
+        texto(entry, "harness"),
+        texto(entry, "session"),
+        propio,
+    )
 }
 
 /// The dev harness of the project's roles, else agent-relay's own (`lanzar.propio`).
@@ -198,7 +197,7 @@ mod tests {
     #[test]
     fn a_harness_without_a_reader_names_itself_and_fails_closed() {
         let ciego = PorViveza {
-            viveza: crate::reacciones::Viveza::NoConsultable,
+            viveza: crate::reacciones::Viveza::NoConsultable(crate::reacciones::Razon::SinReporte),
             harness: "codex".into(),
         };
         let err = exigir_terminada(&ciego, "s", false, false).unwrap_err();

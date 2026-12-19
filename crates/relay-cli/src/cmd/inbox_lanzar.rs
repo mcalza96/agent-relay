@@ -3,7 +3,7 @@
 
 use relay_core::entorno::Sistema;
 use relay_engine::consumidor::{asegurar, CriadorReal, Evento};
-use relay_engine::lanzador::encolar::{encolar, Pedido, PuertoOpencode};
+use relay_engine::lanzador::encolar::{encolar, Pedido, PuertoHarness};
 use relay_harness::sesion::Opencode;
 use std::path::{Path, PathBuf};
 
@@ -111,10 +111,7 @@ pub fn run(args: &[String]) -> i32 {
         harness: flags.get("--harness").map(String::as_str),
         modelo: flags.get("--modelo").map(String::as_str),
     };
-    let puerto = PuertoOpencode {
-        root: real.clone(),
-        opencode: Opencode::del_entorno(&Sistema),
-    };
+    let puerto = PuertoHarness::new(&real, Opencode::del_entorno(&Sistema));
     match encolar(&q, &puerto) {
         Ok(id) => {
             println!("{id}");

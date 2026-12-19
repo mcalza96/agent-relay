@@ -64,7 +64,7 @@ impl Estado {
                 pr: None,
                 head: None,
             },
-            "firmado" => Self::Firmada { head: None },
+            "firmado" => Self::Approved { head: None },
             // `state_store.py:452` lo deriva de `linea_integrada`; `importar.rs:193`
             // fija este mismo destino antes de llamar al traductor común.
             "integrado" | "mergeado" => Self::Mergeado,

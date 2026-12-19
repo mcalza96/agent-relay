@@ -201,8 +201,8 @@ pub struct Revisiones {
     pub merge_dueno: Vec<(String, String)>,
 }
 
-/// The review facts of PR `pr`, in one pass over its receipts: `RevisionPm`
-/// events still live, the legacy receipt `revision` an `ok` already stored
+/// The review facts of PR `pr`, in one pass over its receipts: PM approvals
+/// (`Approved { source: pm }`) still live, the legacy receipt `revision` an `ok` already stored
 /// (so the in-flight queue keeps moving), and the owner's `/merge` markers.
 pub fn revisiones_de_pr(root: &Path, pr: u64) -> Revisiones {
     // The single receipt reader (table plus gap files): a base created by a
@@ -290,6 +290,18 @@ pub struct Juicio<'a> {
 
 /// The signatures that satisfy the policy, or the exact recipe.
 pub fn juzgar(j: &Juicio) -> Result<Vec<FirmaUsada>, String> {
+    con_exigir(j, firmar::exigir)
+}
+
+/// The review that covers `j.sha` under the same gathering `juzgar` uses
+/// ([`firmar::revision_que_cubre`]): exact, or inherited by the merged tree.
+pub fn revision_que_cubre(j: &Juicio) -> Result<Option<firmar::Cobertura>, String> {
+    con_exigir(j, |e| Ok(firmar::revision_que_cubre(e)))
+}
+
+/// Gathers the `Exigir` of `j` (receipts, rows, roles, git) and hands it to
+/// the pure decision `f`.
+fn con_exigir<R>(j: &Juicio, f: impl FnOnce(&Exigir) -> Result<R, String>) -> Result<R, String> {
     let ui = match j.ui {
         Some(u) => u,
         None => ui_de_pr(j.root, j.pr, j.git)? != Some(false),
@@ -325,7 +337,7 @@ pub fn juzgar(j: &Juicio) -> Result<Vec<FirmaUsada>, String> {
     };
     let root = j.root.to_string_lossy();
     let revisiones = revisiones_de_pr(j.root, j.pr);
-    firmar::exigir(&Exigir {
+    f(&Exigir {
         pr: j.pr,
         sha: j.sha,
         root: &root,

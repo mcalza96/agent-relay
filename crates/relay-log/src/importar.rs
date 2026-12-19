@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use relay_core::entorno::{Reloj, Sistema};
 use relay_core::estado::{Estado, Pedido};
-use relay_core::evento::{Actor, Evento, Instante};
+use relay_core::evento::{Actor, ApprovalSource, Evento, Instante};
 use relay_core::ids::{NumeroPr, PedidoId, Sha};
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde_json::Value;
@@ -279,7 +279,7 @@ fn add_sesiones(plan: &mut Plan, registro: &[Linea]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Signature lines become `Firmada` events over the receipt of their PR.
+/// Signature lines become `Approved` events (the supervisor's) over the receipt of their PR.
 fn add_firmas(
     plan: &mut Plan,
     firmas: &[Linea],
@@ -315,9 +315,11 @@ fn add_firmas(
             });
             continue;
         };
-        let evento = Evento::Firmada {
+        // A signature file row always names its signer role (`por`).
+        let evento = Evento::Approved {
             pedido: pedido_de(recibo, &linea.origen)?,
             head: sha,
+            source: ApprovalSource::Supervisor,
             actor: actor_de(&linea.fila)?,
             en: instante_de(&linea.fila)?,
             harness: texto_opt(&linea.fila, "harness").map(str::to_string),
@@ -391,7 +393,7 @@ fn destino(estado_py: &str, sufijo: &str, datos: &Value, origen: &str) -> Result
             pr: pr_de(datos),
             head: sha_de(datos, &["pr_head", "commit"]),
         },
-        Estado::Firmada { .. } => Estado::Firmada {
+        Estado::Approved { .. } => Estado::Approved {
             head: sha_de(datos, &["pr_head", "commit", "base"]),
         },
         otro => otro,

@@ -3,14 +3,9 @@
 //! anchor and its pending block come out. Both cases live in this one test.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static CONTADOR: AtomicU64 = AtomicU64::new(0);
-
-fn binario() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_relay"))
-}
 
 /// Temp project acting as its own gestion: valid focus files (no flags).
 fn proyecto() -> PathBuf {
@@ -39,7 +34,7 @@ fn proyecto() -> PathBuf {
 
 /// `relay ancla <proyecto>` with a controlled turn identity.
 fn corre(dir: &Path, buzon: Option<&str>) -> (i32, String) {
-    let mut cmd = Command::new(binario());
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.arg("ancla").arg(dir);
     for var in [
         "AGENT_RELAY_BUZON",

@@ -5,14 +5,9 @@
 //! `--gestion` pointing at it (no git needed: `CliDiffs` degrades to empty).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static CONTADOR: AtomicU64 = AtomicU64::new(0);
-
-fn binario() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_relay"))
-}
 
 fn copiar(recurso: &Path, destino: &Path) {
     if recurso.is_dir() {
@@ -61,7 +56,7 @@ fn esperado() -> Vec<serde_json::Value> {
 fn lanzables_json_trae_los_tickets_y_motivos() {
     let dir = fixture();
     let gestion = dir.join("gestion");
-    let salida = Command::new(binario())
+    let salida = relay_core::testkit::bin::relay!()
         .args(["lanzables", "--json", "--gestion"])
         .arg(&gestion)
         .output()
@@ -127,7 +122,7 @@ fn a_dependency_declared_only_in_the_ticket_file_blocks_the_launch() {
     .unwrap();
     std::fs::write(gestion.join("inbox").join("PM-a.md"), "").unwrap();
     let consultar = |gestion: &Path| -> serde_json::Value {
-        let salida = Command::new(binario())
+        let salida = relay_core::testkit::bin::relay!()
             .args(["lanzables", "--json", "--gestion"])
             .arg(gestion)
             .output()
@@ -170,7 +165,7 @@ fn a_dependency_declared_only_in_the_ticket_file_blocks_the_launch() {
 
 #[test]
 fn sin_json_sale_2() {
-    let salida = Command::new(binario())
+    let salida = relay_core::testkit::bin::relay!()
         .arg("lanzables")
         .output()
         .expect("el binario relay corre");
@@ -204,7 +199,7 @@ fn lanzables_json_muestra_semilla_e_hijo_fuera_de_orden() {
         std::fs::write(epic.join("tickets").join(format!("{id}.md")), texto).unwrap();
     }
     std::fs::write(gestion.join("inbox").join("PM-a.md"), "").unwrap();
-    let salida = Command::new(binario())
+    let salida = relay_core::testkit::bin::relay!()
         .args(["lanzables", "--json", "--gestion"])
         .arg(&gestion)
         .output()

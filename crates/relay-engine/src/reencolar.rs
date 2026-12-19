@@ -5,7 +5,7 @@
 //! La tabla pura abre la puerta (`Devuelto` + `EncoladaMerge`); este
 //! módulo exige el cuándo, fail-closed y con el motivo en el mensaje:
 //! - el pedido está `Devuelto`;
-//! - el head es el firmado (`Firmada` lo cubre);
+//! - el head es el aprobado (`Approved` lo cubre);
 //! - el gate de entrega sobre ese head está verde;
 //! - la vuelta vino del gate de merge, no de una revisión: el último
 //!   veredicto del pedido es un `GateTerminado` en rojo sobre ese head
@@ -141,7 +141,7 @@ pub fn dictamen(c: &Criterio) -> Result<(), String> {
             ));
         }
     }
-    if !relay_log::firmada_cubre(&base, c.pedido, c.head).map_err(|e| e.to_string())? {
+    if !relay_log::aprobada_cubre(&base, c.pedido, c.head).map_err(|e| e.to_string())? {
         return Err(format!(
             "{}: el head {} no es el firmado del pedido; sin firma no hay reencolado",
             c.pedido,

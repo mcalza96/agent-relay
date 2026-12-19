@@ -1,5 +1,6 @@
-//! `relay borde <inbox> --sesion <sid> --estado idle|working`: the
-//! inactivity edge of a session, harness-agnostic.
+//! `relay borde <inbox> --sesion <sid> --estado idle|working|waiting
+//! [--pid <pid>]`: the inactivity edge of a session and the one channel an
+//! agent reports its own state through, harness-agnostic.
 //!
 //! A wake that found the session busy (or a recent wake window) leaves its
 //! mail pending; the edge is the event that retries it, with no clock. In
@@ -8,6 +9,12 @@
 //! nothing: the wake on mail arrival already left the pending mark. Each
 //! adapter calls it from the idle event its `adapter.toml` declares as
 //! `evento_inactivo`; the core names no harness.
+//!
+//! ESTADO-POR-HOOKS: every call is also a fact. The state, the reporting
+//! agent process (`--pid`, with its start time read here) and the time land
+//! in `estado_agente` of `eventos.db`; the engine's liveness owner
+//! (`reacciones::viveza_de`) reads it before any harness store or process
+//! scan, and only while that same process runs.
 
 use std::path::{Path, PathBuf};
 
@@ -16,7 +23,8 @@ use serde_json::{Map, Value};
 use crate::despertar;
 
 /// Exact usage of the command.
-pub const USO: &str = "uso: relay borde <inbox> --sesion <sid> --estado idle|working";
+pub const USO: &str =
+    "uso: relay borde <inbox> --sesion <sid> --estado idle|working|waiting [--pid <pid>]";
 
 /// State the adapter reports for the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +33,21 @@ pub enum Estado {
     Idle,
     /// The session is working: nothing is delivered.
     Working,
+    /// The session waits on its user (a permission, a question): nothing
+    /// is delivered either.
+    Waiting,
+}
+
+impl Estado {
+    /// The word the hook passed, as the fact stores it.
+    #[must_use]
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Working => "working",
+            Self::Waiting => "waiting",
+        }
+    }
 }
 
 /// One parsed call.
@@ -33,6 +56,8 @@ pub struct Args {
     pub inbox: PathBuf,
     pub sesion: String,
     pub estado: Estado,
+    /// The reporting agent process, when the hook named it.
+    pub pid: Option<u32>,
 }
 
 fn parsear(args: &[String]) -> Result<Args, String> {
@@ -42,17 +67,47 @@ fn parsear(args: &[String]) -> Result<Args, String> {
     let estado = match crate::args::tomar_validado(args, "--estado")?.as_deref() {
         Some("idle") => Estado::Idle,
         Some("working") => Estado::Working,
-        Some(otro) => return Err(format!("estado desconocido {otro:?}: usa idle|working")),
-        None => return Err("--estado requiere un valor (idle|working)".to_string()),
+        Some("waiting") => Estado::Waiting,
+        Some(otro) => {
+            return Err(format!(
+                "estado desconocido {otro:?}: usa idle|working|waiting"
+            ))
+        }
+        None => return Err("--estado requiere un valor (idle|working|waiting)".to_string()),
     };
-    let root = crate::args::posicional(args, &["--sesion", "--estado"])
+    let pid = match crate::args::tomar_validado(args, "--pid")? {
+        Some(p) => Some(
+            p.parse::<u32>()
+                .ok()
+                .filter(|p| *p > 1)
+                .ok_or_else(|| format!("--pid inválido {p:?}"))?,
+        ),
+        None => None,
+    };
+    let root = crate::args::posicional(args, &["--sesion", "--estado", "--pid"])
         .ok_or_else(|| "falta <inbox>".to_string())?;
     let inbox = relay_core::inbox::require_inbox_arg(Some(&root), USO)?;
     Ok(Args {
         inbox,
         sesion,
         estado,
+        pid,
     })
+}
+
+/// Stores the report of `sesion` as a fact. The start time of `pid` is
+/// read now, while the hook's parent runs: without it the report cannot
+/// name its process and the reader will not trust it. Best effort: a hook
+/// never fails its turn over the store.
+pub fn reportar(inbox: &Path, sesion: &str, estado: Estado, pid: Option<u32>) {
+    let proceso = pid.and_then(|p| relay_core::proceso::inicio(p).map(|i| (p, i)));
+    let ts = relay_core::tiempo::ahora_iso();
+    let escrito = relay_log::conectar(&relay_log::ruta_db(inbox)).and_then(|base| {
+        relay_log::estado_agente::reportar(&base, sesion, estado.nombre(), proceso, &ts)
+    });
+    if let Err(e) = escrito {
+        eprintln!("[aviso] borde: the report of {sesion} was not stored ({e})");
+    }
 }
 
 /// Mailboxes the registry binds to `sesion`, sorted. A binding whose
@@ -84,8 +139,8 @@ fn buzones_de_sesion(inbox: &Path, sesion: &str) -> Vec<String> {
 /// mailbox of the session, under the same per-mailbox lock as any wake.
 /// `working` only reports: the pending mark was already left by the wake.
 pub fn borde(inbox: &Path, sesion: &str, estado: Estado) -> Vec<String> {
-    if estado == Estado::Working {
-        return vec![format!("borde: working {sesion}")];
+    if estado != Estado::Idle {
+        return vec![format!("borde: {} {sesion}", estado.nombre())];
     }
     let buzones = buzones_de_sesion(inbox, sesion);
     if buzones.is_empty() {
@@ -120,6 +175,7 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
+    reportar(&a.inbox, &a.sesion, a.estado, a.pid);
     for linea in borde(&a.inbox, &a.sesion, a.estado) {
         println!("{linea}");
     }
@@ -172,5 +228,32 @@ mod tests {
         assert!(parsear(&v(&["/x", "--sesion", "s"])).is_err());
         assert!(parsear(&v(&["/x", "--sesion", "s", "--estado", "otro"])).is_err());
         assert!(parsear(&v(&["--sesion", "s", "--estado", "idle"])).is_err());
+        assert!(parsear(&v(&[
+            "/x", "--sesion", "s", "--estado", "idle", "--pid", "1"
+        ]))
+        .is_err());
+        assert!(parsear(&v(&[
+            "/x", "--sesion", "s", "--estado", "idle", "--pid", "x"
+        ]))
+        .is_err());
+    }
+
+    #[test]
+    fn a_report_is_a_fact_naming_its_process() {
+        let dir = inbox(r#"{"PM-a":{"id":"ses-1"}}"#);
+        let raiz = dir.path().join("inbox");
+        let yo = std::process::id();
+        reportar(&raiz, "ses-1", Estado::Working, Some(yo));
+        reportar(&raiz, "ses-2", Estado::Waiting, None);
+        let base = relay_log::conectar(&relay_log::ruta_db(&raiz)).expect("store");
+        let r = relay_log::estado_agente::todos(&base);
+        assert_eq!(r["ses-1"].estado, "working");
+        assert_eq!(r["ses-1"].proceso.map(|p| p.0), Some(yo));
+        assert_eq!(r["ses-2"].estado, "waiting");
+        assert_eq!(r["ses-2"].proceso, None);
+        assert_eq!(
+            borde(&raiz, "ses-1", Estado::Waiting),
+            vec!["borde: waiting ses-1".to_string()]
+        );
     }
 }

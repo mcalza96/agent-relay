@@ -19,6 +19,7 @@ pub mod limpieza;
 pub mod ruteo;
 pub mod siguiente;
 pub mod terminados;
+pub mod testkit;
 pub mod trabados;
 pub mod traza;
 

@@ -15,6 +15,7 @@ pub mod medidas;
 pub mod medir;
 pub mod mensajes;
 pub mod presupuesto;
+pub mod revisores;
 pub mod turnos;
 pub mod uso;
 
@@ -97,6 +98,14 @@ impl Medida {
         }
     }
 
+    /// The row as JSON (`relay metricas --json`).
+    pub fn json(&self) -> Value {
+        json!({
+            "nombre": self.nombre, "valor": self.valor, "fuente": self.fuente,
+            "denominador": self.denominador, "desde": self.desde,
+        })
+    }
+
     fn fila(&self) -> String {
         format!(
             "| {} | {} | {} | {} | {} |",
@@ -124,6 +133,16 @@ pub fn p50_p90(valores: &[f64]) -> String {
     format!("p50 {:.2} h · p90 {:.2} h · n={}", q(0.5), q(0.9), o.len())
 }
 
+/// Markdown table of `medidas`, one row each with source and denominator.
+pub fn tabla(medidas: &[Medida]) -> String {
+    let mut t = vec![
+        "| métrica | valor | fuente | denominador | desde |".to_string(),
+        "|---|---|---|---|---|".to_string(),
+    ];
+    t.extend(medidas.iter().map(Medida::fila));
+    t.join("\n")
+}
+
 /// The finished report.
 pub struct Informe {
     pub gestion: PathBuf,
@@ -139,12 +158,7 @@ pub struct Informe {
 
 impl Informe {
     pub fn tabla(&self) -> String {
-        let mut t = vec![
-            "| métrica | valor | fuente | denominador | desde |".to_string(),
-            "|---|---|---|---|---|".to_string(),
-        ];
-        t.extend(self.medidas.iter().map(Medida::fila));
-        t.join("\n")
+        tabla(&self.medidas)
     }
 
     pub fn repo_texto(&self) -> String {
@@ -177,10 +191,7 @@ impl Informe {
             "comando": self.comando,
             "ventana": self.ventana.texto(),
             "repo": self.repo_texto(),
-            "medidas": self.medidas.iter().map(|m| json!({
-                "nombre": m.nombre, "valor": m.valor, "fuente": m.fuente,
-                "denominador": m.denominador, "desde": m.desde,
-            })).collect::<Vec<_>>(),
+            "medidas": self.medidas.iter().map(Medida::json).collect::<Vec<_>>(),
             "gate_tests": serde_json::to_value(&self.gate_tests).unwrap_or(Value::Null),
             "linea": self.linea.json(),
             "perdidas": self.perdidas.json(),

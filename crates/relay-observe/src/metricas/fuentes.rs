@@ -314,13 +314,14 @@ fn leer_commits(
 /// Event kinds of the request cycle, the return fact and the discard fact:
 /// the only `eventos.tipo` values measures 1 (stages), 2 (rounds) and 7
 /// (relaunches) read.
-pub const TYPED_EVENT_KINDS: [&str; 11] = [
+pub const TYPED_EVENT_KINDS: [&str; 12] = [
     "Lanzado",
     "Arrancado",
     "Entregado",
     "ARevision",
     "PrAbierta",
     "Firmada",
+    "Approved",
     "EncoladaMerge",
     "GateTerminado",
     "Cerrado",
@@ -404,7 +405,8 @@ fn read_typed_events(gestion: &Path) -> (Vec<TypedEvent>, bool) {
             reason: reason_of(&datos, &kind),
             ts: Ts::parse(&ts_text),
             request,
-            kind,
+            // A legacy `Firmada` is the same stage as `Approved`.
+            kind: relay_core::evento::tipo_vigente(&kind).to_string(),
         });
     }
     (events, true)

@@ -1,4 +1,4 @@
-//! 13. Tokens per day and session class (METRICAS-TOKENS-CLAUDE).
+//! 15. Tokens per day and session class (METRICAS-TOKENS-CLAUDE).
 //!
 //! One [`UsageSource`] per harness answers the same [`UsageRead`] shape; this
 //! module only sums by UTC day and class (main session vs sub-agent) and
@@ -18,7 +18,7 @@ pub trait UsageSource {
     fn read(&self, start_s: f64, end_s: f64) -> UsageRead;
 }
 
-const NAME: &str = "13. Tokens por día y clase";
+const NAME: &str = "15. Tokens por día y clase";
 
 #[derive(Default)]
 struct Sum {
@@ -49,7 +49,7 @@ fn class(m: &UsageMessage) -> &'static str {
 
 /// One row per (UTC day, class) with data, plus one `sin dato` row naming
 /// unreadable files; a window without a single message says `sin dato`.
-pub fn m13_uso(source: &dyn UsageSource, v: &Ventana) -> Vec<Medida> {
+pub fn m15_uso(source: &dyn UsageSource, v: &Ventana) -> Vec<Medida> {
     let read = source.read(v.inicio.utc as f64, v.fin.utc as f64);
     let harness = source.harness();
     let fuente = format!(
@@ -158,7 +158,7 @@ mod tests {
             unread: vec!["s.jsonl: permission denied".into()],
             scope: "proj".into(),
         };
-        let rows = m13_uso(&Fixed(read), &ventana());
+        let rows = m15_uso(&Fixed(read), &ventana());
         let pares: Vec<(String, String, String)> = rows
             .iter()
             .map(|m| (m.nombre.clone(), m.valor.clone(), m.denominador.clone()))
@@ -167,22 +167,22 @@ mod tests {
             pares,
             vec![
                 (
-                    "13. Tokens por día y clase · h principal · 2026-12-18".into(),
+                    "15. Tokens por día y clase · h principal · 2026-12-18".into(),
                     "entrada=11 salida=22 cache leída=33 cache creada=44".into(),
                     "mensajes del asistente del día UTC (n=2)".into(),
                 ),
                 (
-                    "13. Tokens por día y clase · h subagente · 2026-12-18".into(),
+                    "15. Tokens por día y clase · h subagente · 2026-12-18".into(),
                     "entrada=100 salida=200 cache leída=300 cache creada=400".into(),
                     "mensajes del asistente del día UTC (n=1)".into(),
                 ),
                 (
-                    "13. Tokens por día y clase · h principal · 2026-12-19".into(),
+                    "15. Tokens por día y clase · h principal · 2026-12-19".into(),
                     "entrada=1000 salida=2000 cache leída=3000 cache creada=4000".into(),
                     "mensajes del asistente del día UTC (n=1)".into(),
                 ),
                 (
-                    "13. Tokens por día y clase · h ilegibles".into(),
+                    "15. Tokens por día y clase · h ilegibles".into(),
                     "sin dato: 1 archivo(s) sin lectura (s.jsonl: permission denied)".into(),
                     "archivos de la ventana sin lectura (n=1)".into(),
                 ),
@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn an_empty_window_says_sin_dato() {
-        let rows = m13_uso(&Fixed(UsageRead::default()), &ventana());
+        let rows = m15_uso(&Fixed(UsageRead::default()), &ventana());
         assert_eq!(rows.len(), 1);
         assert!(rows[0].valor.starts_with("sin dato"));
     }

@@ -1145,9 +1145,6 @@ fn no_test_launches_relay_outside_testkit_bin() {
     ];
 
     const VIOLADORES: &[&str] = &[
-        "relay-cli/tests/it/ancla.rs",
-        "relay-cli/tests/it/away.rs",
-        "relay-cli/tests/it/baseline.rs",
         "relay-cli/tests/it/buzon_unico.rs",
         "relay-cli/tests/it/cerrar_cli.rs",
         "relay-cli/tests/it/cerrar_mergeada_rebasada.rs",
@@ -1164,29 +1161,20 @@ fn no_test_launches_relay_outside_testkit_bin() {
         "relay-cli/tests/it/inbox_ack.rs",
         "relay-cli/tests/it/inbox_sondeo_cli.rs",
         "relay-cli/tests/it/instalacion_limpia.rs",
-        "relay-cli/tests/it/lanzables_cli.rs",
         "relay-cli/tests/it/lectura_cli.rs",
         "relay-cli/tests/it/linea_metricas_cli.rs",
-        "relay-cli/tests/it/log_consultas.rs",
         "relay-cli/tests/it/mapa_compactacion_cli.rs",
         "relay-cli/tests/it/mapa_preparar.rs",
         "relay-cli/tests/it/mapa_uso.rs",
         "relay-cli/tests/it/migrar_descartes_cli.rs",
-        "relay-cli/tests/it/motor_unico.rs",
         "relay-cli/tests/it/orca_vistas_cli.rs",
         "relay-cli/tests/it/pr_watch_scan_cli.rs",
         "relay-cli/tests/it/pulso_cli.rs",
         "relay-cli/tests/it/raiz_symlink.rs",
         "relay-cli/tests/it/recursos_ranuras.rs",
         "relay-cli/tests/it/rendimiento_cli.rs",
-        "relay-cli/tests/it/request_reconcile_cli.rs",
-        "relay-cli/tests/it/request_transition_cli.rs",
         "relay-cli/tests/it/ruta_no_es_buzon.rs",
         "relay-cli/tests/it/scan_cli.rs",
-        "relay-cli/tests/it/skill_al_dia_plugin.rs",
-        "relay-cli/tests/it/status_alta_depende_cli.rs",
-        "relay-cli/tests/it/status_alta_deps.rs",
-        "relay-cli/tests/it/status_alta_mapa.rs",
         "relay-cli/tests/it/status_decision_cli.rs",
         "relay-cli/tests/it/status_marcar_cli.rs",
         "relay-cli/tests/it/status_reactivar.rs",
@@ -1282,6 +1270,196 @@ fn el_candado_de_binario_falla_con_un_archivo_nuevo_y_con_uno_migrado() {
         "{problemas:?}"
     );
     assert!(veredicto_binario(&nuevo, &["relay-x/tests/it/nuevo.rs"]).is_empty());
+}
+
+/// Una fila por doble compartido del testkit: qué se define, dónde vive el
+/// único dueño y el trinquete de archivos que todavía lo repiten.
+struct ReglaDoble {
+    /// Nombre definido por el test (`fn <nombre>`) o `Mundo` para el `impl`.
+    nombre: &'static str,
+    /// Archivo del testkit que lo define.
+    dueno: &'static str,
+    /// Foto congelada del día que se agregó la regla: ninguna entrada nueva
+    /// puede entrar al trinquete.
+    linea_base: &'static [&'static str],
+    /// Archivos que todavía violan la regla; solo se achica.
+    violadores: &'static [&'static str],
+}
+
+/// TESTKIT-DOBLES: los dobles que cada test arma a mano (el epoch fijo de los
+/// avisos y el mundo de las reglas) viven una vez en el testkit de su crate.
+/// Una regla nueva es una fila acá, no una función nueva.
+const DOBLES: &[ReglaDoble] = &[
+    ReglaDoble {
+        nombre: "epoch",
+        dueno: "relay-avisos/src/testkit.rs",
+        linea_base: &[
+            "relay-avisos/tests/envio.rs",
+            "relay-engine/tests/it/aviso_pr.rs",
+            "relay-engine/tests/it/aviso_pr_cubre.rs",
+            "relay-engine/tests/it/aviso_pr_mapa.rs",
+            "relay-engine/tests/it/fuente_unica_r6.rs",
+            "relay-engine/tests/it/pedido_propio.rs",
+            "relay-engine/tests/it/prefirma_aplicar.rs",
+            "relay-engine/tests/it/preview_espera.rs",
+            "relay-engine/tests/it/registro_completar.rs",
+            "relay-engine/tests/it/registro_pr.rs",
+            "relay-engine/tests/it/registro_rework_hereda.rs",
+            "relay-request/tests/alarmas.rs",
+        ],
+        violadores: &[],
+    },
+    ReglaDoble {
+        nombre: "Mundo",
+        dueno: "relay-engine/src/testkit.rs",
+        linea_base: &[
+            "relay-engine/src/motor_real.rs",
+            "relay-engine/tests/it/entrega_motor.rs",
+            "relay-engine/tests/it/motor_reglas.rs",
+            "relay-engine/tests/it/pr_quieta.rs",
+            "relay-engine/tests/it/stuck.rs",
+        ],
+        violadores: &[],
+    },
+];
+
+/// Módulo del dueño para el mensaje (`relay-core/src/testkit.rs` →
+/// `relay_core::testkit`).
+fn modulo(dueno: &str) -> String {
+    let (crate_, resto) = dueno.split_once("/src/").unwrap_or(("", dueno));
+    let resto = resto.trim_end_matches(".rs").replace('/', "::");
+    format!("{crate_}::{resto}").replace('-', "_")
+}
+
+/// Si el segmento de test define el doble `nombre` fuera del testkit. Para
+/// `Mundo` solo cuenta el trait de las reglas: un `impl Mundo` de
+/// `merge_cadena`, del lanzador o de otro crate es otro contrato.
+fn define_doble(nombre: &str, lineas: &[&str]) -> bool {
+    let codigo = || {
+        lineas
+            .iter()
+            .copied()
+            .filter(|l| !l.trim_start().starts_with("//"))
+    };
+    if nombre != "Mundo" {
+        // Solo definiciones con cuerpo: `fn epoch(&self) -> f64;` es la
+        // declaración del trait, no una copia.
+        return codigo().any(|l| defines(l, nombre) && l.contains('{'));
+    }
+    let mut importa_reglas = false;
+    let mut implementa = false;
+    for linea in codigo() {
+        if linea.trim_start().starts_with("use ")
+            && linea.contains("reglas")
+            && (linea.contains("Mundo") || linea.contains('*'))
+        {
+            importa_reglas = true;
+        }
+        if linea.contains("impl") && linea.contains("Mundo for") {
+            implementa = true;
+            if linea.contains("reglas") {
+                importa_reglas = true;
+            }
+        }
+    }
+    implementa && importa_reglas
+}
+
+/// Veredicto del trinquete de dobles: una violación nueva por archivo y una
+/// entrada estancada por cada archivo listado que ya no viola.
+fn veredicto_dobles(actuales: &[String], regla: &ReglaDoble) -> Vec<String> {
+    let mut problemas = Vec::new();
+    let uso = format!("{}::{}", modulo(regla.dueno), regla.nombre);
+    for archivo in actuales {
+        if !regla.violadores.contains(&archivo.as_str()) {
+            problemas.push(format!(
+                "{archivo}: define `{}` propio en código de test (usa {uso})",
+                regla.nombre
+            ));
+        }
+    }
+    for archivo in regla.violadores {
+        assert!(
+            regla.linea_base.contains(archivo),
+            "{archivo} no está en la línea base del trinquete de `{}`",
+            regla.nombre
+        );
+        if !actuales.iter().any(|a| a == archivo) {
+            problemas.push(format!(
+                "{archivo}: ya no define `{}`; sácalo del trinquete (la lista solo se achica)",
+                regla.nombre
+            ));
+        }
+    }
+    problemas
+}
+
+/// TESTKIT-DOBLES: ningún test define su propio `fn epoch` ni implementa el
+/// `Mundo` de las reglas fuera del testkit compartido (el binario lo cubre
+/// `no_test_launches_relay_outside_testkit_bin`).
+#[test]
+fn no_test_defines_its_own_shared_double() {
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut actuales: Vec<(&str, String)> = vec![];
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        let Some(segmento) = lineas_de_test(&rel, &text) else {
+            continue;
+        };
+        for regla in DOBLES {
+            if rel == regla.dueno {
+                continue;
+            }
+            if define_doble(regla.nombre, &segmento) {
+                actuales.push((regla.nombre, rel.clone()));
+            }
+        }
+    }
+
+    let mut problemas = Vec::new();
+    for regla in DOBLES {
+        let de_regla: Vec<String> = actuales
+            .iter()
+            .filter(|(nombre, _)| *nombre == regla.nombre)
+            .map(|(_, archivo)| archivo.clone())
+            .collect();
+        problemas.extend(veredicto_dobles(&de_regla, regla));
+    }
+    assert!(problemas.is_empty(), "{}", problemas.join("\n"));
+}
+
+/// El trinquete de dobles falla con un archivo nuevo y con uno ya migrado.
+#[test]
+fn el_candado_de_dobles_falla_con_un_archivo_nuevo_y_con_uno_migrado() {
+    let regla = ReglaDoble {
+        nombre: "epoch",
+        dueno: "relay-avisos/src/testkit.rs",
+        linea_base: &["relay-x/tests/it/viejo.rs"],
+        violadores: &["relay-x/tests/it/viejo.rs"],
+    };
+    let problemas = veredicto_dobles(&["relay-x/tests/it/nuevo.rs".to_string()], &regla);
+    assert!(
+        problemas
+            .iter()
+            .any(|l| l.contains("nuevo.rs") && l.contains("relay_avisos::testkit::epoch")),
+        "{problemas:?}"
+    );
+    assert!(
+        problemas
+            .iter()
+            .any(|l| l.contains("viejo.rs") && l.contains("solo se achica")),
+        "{problemas:?}"
+    );
+    assert!(veredicto_dobles(&["relay-x/tests/it/viejo.rs".to_string()], &regla).is_empty());
 }
 
 /// BASE-DE-TRABAJO-UNICA: the work base of a head (`merge-base main head`)

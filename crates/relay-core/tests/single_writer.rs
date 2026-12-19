@@ -139,7 +139,7 @@ fn all_states() -> Vec<Estado> {
             pr: Some(NumeroPr::nuevo(7).expect("fixed")),
             head: Some(sha()),
         },
-        Estado::Firmada { head: Some(sha()) },
+        Estado::Approved { head: Some(sha()) },
         Estado::EnColaMerge,
         Estado::Mergeado,
         Estado::Cerrado,

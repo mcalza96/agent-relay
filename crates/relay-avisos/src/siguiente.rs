@@ -215,7 +215,7 @@ pub fn retenido_vivo(base: &rusqlite::Connection, ticket: &str) -> Option<String
 /// asked by `titular`, still without its `--re` answer), or the ticket's
 /// first `PrAbierta` pedido — a registered PR with no technical signature
 /// on the current head — stands with no open PO `[encargo]` on the ticket
-/// or PR and no other live pedido of the ticket. A signed head (`Firmada`,
+/// or PR and no other live pedido of the ticket. A signed head (`Approved`,
 /// merge queued in `EnColaMerge`) waits on the gate; an open PO encargo or
 /// another live pedido waits on the PM: neither ever pages the PO.
 /// Fail-open (`None`): an unreadable store keeps today's pushing instead of
@@ -522,7 +522,7 @@ fn encargo_po_abierto(
 /// the machine state, read through the pedidos projection the motor
 /// writes — never the receipt's legacy `status`, whose `delivered` also
 /// covers `Entregado` and orders already returned by a red merge gate).
-/// A signed head (`Firmada`, or merge queued in `EnColaMerge`) waits on
+/// A signed head (`Approved`, or merge queued in `EnColaMerge`) waits on
 /// the gate; an open PO `[encargo]` on the ticket or PR, or another live
 /// pedido of the ticket, waits on the PM: none of them ever pages the PO.
 /// A merge-gate red that returned the pedido (`GateTerminado` red on the
@@ -530,7 +530,7 @@ fn encargo_po_abierto(
 /// is back in `PrAbierta` on that same head: only a newer-head `PrAbierta`
 /// pages the PO again.
 /// Only pedidos that still work or wait count as live (`Encolado`,
-/// `Trabajando`, `Entregado`, `EnRevision`, `Firmada`, `EnColaMerge`):
+/// `Trabajando`, `Entregado`, `EnRevision`, `Approved`, `EnColaMerge`):
 /// dead attempts (`Devuelto`, `Caido`, `Detenido`) and `Alta` never
 /// silence a real PO wait (M-5613) — and neither does a counting state
 /// with an open red merge to the holder.
@@ -586,7 +586,7 @@ fn pr_viva_del_ticket(
                 | Fase::Trabajando
                 | Fase::Entregado
                 | Fase::EnRevision
-                | Fase::Firmada
+                | Fase::Approved
                 | Fase::EnColaMerge
         ) {
             otro_vivo = true;

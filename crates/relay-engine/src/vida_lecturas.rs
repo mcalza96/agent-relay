@@ -133,7 +133,7 @@ pub fn procesados(root: &Path) -> BTreeSet<String> {
 }
 
 fn firmas(gestion: &Path) -> Vec<Value> {
-    // FUENTE-UNICA-S6: the `Firmada` events plus the frozen file rows,
+    // FUENTE-UNICA-S6: the signature `Approved` events (and legacy `Firmada`) plus the frozen file rows,
     // deduped ([`relay_log::firmas_todas`]).
     relay_log::firmas_todas(
         relay_log::connect_if_present(&relay_log::ruta_db(&gestion.join("inbox"))).as_ref(),
@@ -148,7 +148,7 @@ fn firmado_de(firmas: &[Value], pr: &Value) -> bool {
     })
 }
 
-/// The PR carries the role signature: the `Firmada` events first, the
+/// The PR carries the role signature: the signature `Approved` events first, the
 /// legacy `gestion/.sesiones/aprobaciones.jsonl` rows as fallback.
 #[must_use]
 pub fn firmado(gestion: &Path, pr: &Value) -> bool {

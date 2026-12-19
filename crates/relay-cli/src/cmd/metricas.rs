@@ -10,8 +10,8 @@ use relay_core::entorno::{Entorno, Reloj, Sistema};
 use relay_git::GitCli;
 use relay_harness::fuente_tokens::{claude_root, claude_usage, opencode_messages, UsageRead};
 use relay_harness::sesion::Opencode;
-use relay_observe::metricas::uso::{m13_uso, UsageSource};
-use relay_observe::metricas::{despliegue, escribir, fecha::Ts, medir, Gh};
+use relay_observe::metricas::uso::{m15_uso, UsageSource};
+use relay_observe::metricas::{despliegue, escribir, fecha::Ts, medir, revisores, tabla, Gh};
 use relay_observe::observar::tokens::{self, FilaMensaje, Puerto};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -207,7 +207,7 @@ pub fn run(args: &[String]) -> i32 {
         root: claude_root(&Sistema),
         repo: informe.repo.clone(),
     };
-    informe.medidas.extend(m13_uso(&claude, &informe.ventana));
+    informe.medidas.extend(m15_uso(&claude, &informe.ventana));
     let destino = match escribir(&informe) {
         Ok(d) => d,
         Err(e) => {
@@ -215,13 +215,14 @@ pub fn run(args: &[String]) -> i32 {
             return 1;
         }
     };
-    // REVISORES-AL-REGISTRAR: the reviewer lane's numbers, the input to
-    // decide phase 3 (binding or not). Read from the management's store.
-    let revisiones = relay_engine::revisores::metricas(&gestion);
+    // REVISORES-MEDIDOS: the lenses against the human returns, over the last
+    // N comparable heads (not the day window), from the event log only.
+    let revisores =
+        revisores::measures(&revisores::Fuente::leer(&gestion, informe.repo.as_deref()));
     if args.iter().any(|a| a == "--json") {
         let mut j = informe.json();
         j["escrito"] = destino.display().to_string().into();
-        j["revisiones"] = revisiones.json();
+        j["revisores"] = revisores.iter().map(|m| m.json()).collect::<Value>();
         println!("{j}");
         return 0;
     }
@@ -236,7 +237,7 @@ pub fn run(args: &[String]) -> i32 {
     println!();
     println!("{}", informe.perdidas.render());
     println!();
-    println!("{}", revisiones.linea());
+    println!("{}", tabla(&revisores));
     println!();
     println!("escrito: {}", destino.display());
     0

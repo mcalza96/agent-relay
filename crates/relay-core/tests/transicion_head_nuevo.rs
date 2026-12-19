@@ -158,7 +158,7 @@ fn head_nuevo_desde_la_cola_vuelve_a_pr_abierta_y_se_refirma() {
     let refirmada = firmar(&reabierta, HEAD_NUEVO);
     assert_eq!(
         refirmada.estado(),
-        &Estado::Firmada {
+        &Estado::Approved {
             head: Some(sha(HEAD_NUEVO)),
         }
     );

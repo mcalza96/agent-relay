@@ -260,3 +260,32 @@ fn el_guard_de_grok_se_reescribe_solo_si_cambia() {
         "sin temporales"
     );
 }
+
+// ESTADO-POR-HOOKS: the claude dev settings also carry the state events,
+// each running the adapter's `reporte` with the claude pid from `$PPID`.
+#[test]
+fn lanzar_claude_lleva_los_hooks_de_estado() {
+    let h = claude_falso();
+    let a = Arranque {
+        binario: "/fake/claude",
+        titulo: "dev T [P-1]",
+        buzon: "PM-x",
+        ..Default::default()
+    };
+    let cmd = h.comando(&a).unwrap();
+    let ajustes: serde_json::Value = serde_json::from_str(&cmd[5]).unwrap();
+    for evento in ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure"] {
+        let comando = ajustes["hooks"][evento][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{evento} has no hook: {ajustes}"));
+        assert!(
+            comando.starts_with("AGENT_RELAY_HOOK_PID=$PPID node "),
+            "{comando}"
+        );
+        assert!(
+            comando.contains("file:///s/adapters/claude/hook.js"),
+            "{comando}"
+        );
+        assert!(comando.contains("g.default.reporte()"), "{comando}");
+    }
+}
