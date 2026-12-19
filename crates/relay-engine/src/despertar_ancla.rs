@@ -10,8 +10,6 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use relay_harness::Harness;
-
 /// Anchor record: `{buzon: {sid: {huella, ts, filas}}}`.
 pub const ANCLA_ESTADO: &str = ".ancla-entregada.json";
 
@@ -224,14 +222,4 @@ pub fn diferencia(texto: &str, previas: Option<&BTreeMap<String, String>>) -> St
         "Cambio de ancla desde tu último despertar (solo lo nuevo):\n\n{}",
         nuevas.join("\n")
     )
-}
-
-/// Runs one `Despertar` effect through the harness.
-pub fn entregar_efecto<H: Harness>(
-    buzon: &str,
-    sesion: &str,
-    aviso: &str,
-    harness: &mut H,
-) -> bool {
-    harness.despertar(buzon, sesion, aviso)
 }

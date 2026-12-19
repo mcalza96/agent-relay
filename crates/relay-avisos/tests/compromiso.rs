@@ -319,7 +319,9 @@ fn a_system_bloqueo_opens_nothing_and_reminds_nobody() {
     );
     // ...and it closes: no event can ever fulfil it (M-8237 stayed open a week).
     assert!(
-        !relay_log::compromiso::abierto(&base, "PM-x", "M-7").expect("abierto"),
+        !relay_log::compromiso::obtener(&base, "PM-x", "M-7")
+            .expect("abierto")
+            .is_some(),
         "a system row without an object stayed open"
     );
 }
@@ -1064,7 +1066,9 @@ fn an_ended_board_row_closes_every_commitment_on_its_ticket() {
         Some("closed")
     );
     // A live row keeps the question on it open.
-    assert!(relay_log::compromiso::abierto(&base, "claude", "M-3").expect("abierto"));
+    assert!(relay_log::compromiso::obtener(&base, "claude", "M-3")
+        .expect("abierto")
+        .is_some());
 }
 
 /// MOTOR-TIEMPO-DATOS: the term is data. A commitment whose stored

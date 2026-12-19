@@ -11,9 +11,6 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// How long the child pass may run before it is killed.
-pub const LEGACY_TIMEOUT_SECS: u64 = 600;
-
 /// Alarm event of a failed legacy pass.
 pub const LEGACY_EVENT: &str = "motor-legacy";
 

@@ -3,87 +3,70 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use relay_core::testkit::repo::git::correr as git;
+use relay_core::testkit::repo::Repo;
 use relay_git::{misma_fusion, GitCli};
 use std::path::Path;
 use std::process::Command;
 
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
 fn commit(dir: &Path, file: &str, text: &str, msg: &str) -> String {
-    std::fs::write(dir.join(file), text).unwrap();
-    git(dir, &["add", "-A"]);
-    git(dir, &["commit", "-q", "-m", msg]);
-    git(dir, &["rev-parse", "HEAD"])
+    relay_core::testkit::repo::git::cometer(dir, file, text, msg).unwrap()
 }
 
 /// (repo, signed PR head, main) where both sides changed line 2 of f.txt.
-fn conflicted() -> (tempfile::TempDir, String, String) {
-    let tmp = tempfile::tempdir().unwrap();
-    let p = tmp.path();
-    git(p, &["init", "-q", "-b", "main"]);
-    git(p, &["config", "user.email", "t@t"]);
-    git(p, &["config", "user.name", "t"]);
+fn conflicted() -> (Repo, String, String) {
+    let r = Repo::nuevo().unwrap();
+    let p = r.app();
     commit(p, "f.txt", "a\nb\n", "base");
     git(p, &["checkout", "-q", "-b", "pr"]);
     let signed = commit(p, "f.txt", "a\nP\n", "pr");
     git(p, &["checkout", "-q", "main"]);
     let main = commit(p, "f.txt", "a\nM\n", "main");
     git(p, &["checkout", "-q", "pr"]);
-    (tmp, signed, main)
+    (r, signed, main)
 }
 
-/// Merge main into the PR, resolve f.txt to `resolved`, return the head.
+/// Merge main into the PR (expected to conflict), resolve f.txt to
+/// `resolved`, return the head.
 fn resolve(p: &Path, main: &str, resolved: &str) -> String {
-    git(p, &["merge", "-q", main]);
+    let _ = Command::new("git")
+        .arg("-C")
+        .arg(p)
+        .args(["merge", "-q", main])
+        .output();
     commit(p, "f.txt", resolved, "update with main")
 }
 
 #[test]
 fn a_resolution_that_only_combines_both_sides_keeps_the_signature() {
     let (t, signed, main) = conflicted();
-    let head = resolve(t.path(), &main, "a\nM\nP\n");
-    assert!(misma_fusion(&GitCli, t.path(), &signed, &head, Some(&main)));
+    let head = resolve(t.app(), &main, "a\nM\nP\n");
+    assert!(misma_fusion(&GitCli, t.app(), &signed, &head, Some(&main)));
 }
 
 #[test]
 fn a_resolution_with_a_new_line_asks_for_the_signature_again() {
     let (t, signed, main) = conflicted();
-    let head = resolve(t.path(), &main, "a\nM\nP\nnew\n");
-    assert!(!misma_fusion(
-        &GitCli,
-        t.path(),
-        &signed,
-        &head,
-        Some(&main)
-    ));
+    let head = resolve(t.app(), &main, "a\nM\nP\nnew\n");
+    assert!(!misma_fusion(&GitCli, t.app(), &signed, &head, Some(&main)));
 }
 
 #[test]
 fn a_new_commit_on_top_of_the_signed_head_is_not_an_update() {
     let (t, signed, main) = conflicted();
-    let head = commit(t.path(), "f.txt", "a\nP\n\n", "touch");
-    assert!(!misma_fusion(
-        &GitCli,
-        t.path(),
-        &signed,
-        &head,
-        Some(&main)
-    ));
+    let head = commit(t.app(), "f.txt", "a\nP\n\n", "touch");
+    assert!(!misma_fusion(&GitCli, t.app(), &signed, &head, Some(&main)));
 }
 
 #[test]
 fn an_edit_to_another_file_inside_the_merge_asks_again() {
     let (t, signed, main) = conflicted();
-    let p = t.path();
-    git(p, &["merge", "-q", &main]);
+    let p = t.app();
+    let _ = Command::new("git")
+        .arg("-C")
+        .arg(p)
+        .args(["merge", "-q", &main])
+        .output();
     std::fs::write(p.join("f.txt"), "a\nM\nP\n").unwrap();
     std::fs::write(p.join("g.txt"), "sneaked\n").unwrap();
     git(p, &["add", "-A"]);

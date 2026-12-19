@@ -6,6 +6,7 @@
 //! `PO`/`claude`: it proves the requirement, not a single configuration.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use relay_core::testkit::repo::Repo;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,16 +17,16 @@ const TEC: &str = "TEC-de-prueba";
 const SESION: &str = "S-PRUEBA";
 
 struct Arbol {
-    _dir: tempfile::TempDir,
+    _repo: Repo,
     app: PathBuf,
     gestion: PathBuf,
     inbox: PathBuf,
 }
 
 fn arbol() -> Arbol {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let app = dir.path().join("app");
-    let gestion = dir.path().join("gestion");
+    let repo = Repo::nuevo().expect("repo");
+    let app = repo.app().to_path_buf();
+    let gestion = repo.base().join("gestion");
     let inbox = gestion.join("inbox");
     std::fs::create_dir_all(app.join(".agent-relay")).expect("app config dir");
     std::fs::create_dir_all(gestion.join(".agent-relay")).expect("gestion config dir");
@@ -51,15 +52,9 @@ fn arbol() -> Arbol {
     .expect("app local");
     // A real checkout root: `relay registrar` resolves the git top level,
     // never the worktree that hosts the test runner.
-    let git = Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(&app)
-        .status()
-        .expect("git runs");
-    assert!(git.success(), "git init");
     relay_gate::arbol_config::escribir_vigente(&app).expect("generated tree");
     Arbol {
-        _dir: dir,
+        _repo: repo,
         app,
         gestion,
         inbox,

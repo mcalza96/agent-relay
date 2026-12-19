@@ -9,6 +9,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::repo::Repo;
 use relay_engine::lanzamiento::ubicacion;
 use relay_engine::merge_cli::{mergear, Mergear, MSJ_SIN_ROJO_CON_PEDIDO};
 use relay_engine::merge_encolar::{encolar_merge, Encargo, Salida};
@@ -17,10 +18,8 @@ use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-use relay_core::testkit::git::run as git;
-
 struct Caso {
-    _d: tempfile::TempDir,
+    _repo: Repo,
     gestion: PathBuf,
     root: PathBuf,
     project: PathBuf,
@@ -28,37 +27,30 @@ struct Caso {
 }
 
 fn caso() -> Caso {
-    let d = tempfile::tempdir().unwrap();
-    let base = relay_core::fs::canonical(d.path()).unwrap();
-    let gestion = base.join("gestion");
+    let mut repo = Repo::nuevo().unwrap();
+    let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
-    let project = base.join("app");
+    let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
-    std::fs::write(
-        project.join(".agent-relay/proyecto.toml"),
-        format!("ui = false\ngestion = '{}'\n", gestion.display()),
+    repo.escribir(
+        ".agent-relay/proyecto.toml",
+        &format!("ui = false\ngestion = '{}'\n", gestion.display()),
     )
     .unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    let main = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
-    std::fs::write(project.join("a.txt"), "dos\n").unwrap();
-    git(&project, &["commit", "-qam", "pr"]);
-    let head = git(&project, &["rev-parse", "HEAD"]);
+    repo.escribir("a.txt", "uno\n").unwrap();
+    let main = repo.cometer("base").unwrap();
+    repo.git(&["update-ref", "refs/remotes/origin/main", &main])
+        .unwrap();
+    repo.escribir("a.txt", "dos\n").unwrap();
+    let head = repo.cometer("pr").unwrap();
     std::fs::write(
         gestion.join(".sesiones/aprobaciones.jsonl"),
         format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
     )
     .unwrap();
     Caso {
-        _d: d,
+        _repo: repo,
         gestion,
         root,
         project,

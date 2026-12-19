@@ -12,6 +12,7 @@ use relay_core::estado::Estado;
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{PedidoId, Sha};
 use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::repo::Repo;
 use relay_engine::lanzamiento::ubicacion;
 use relay_engine::merge_cli::{mergear, Mergear};
 use relay_git::arbol::GitCli;
@@ -24,10 +25,8 @@ const FALLO_AJENO: &str = "status_alta_mapa::StatusAltaMapa::test_el_tope_corta_
 const FALLO_PROPIO: &str = "pagos::Cobro::test_cobra";
 const TEST_ENTREGA: &str = "pagos.Cobro.test_cobra";
 
-use relay_core::testkit::git::run as git;
-
 struct Caso {
-    _d: tempfile::TempDir,
+    repo: Repo,
     gestion: PathBuf,
     root: PathBuf,
     project: PathBuf,
@@ -35,37 +34,33 @@ struct Caso {
 }
 
 fn caso() -> Caso {
-    let d = tempfile::tempdir().unwrap();
-    let base = relay_core::fs::canonical(d.path()).unwrap();
-    let gestion = base.join("gestion");
+    let mut repo = Repo::nuevo().unwrap();
+    let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
-    let project = base.join("app");
+    let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
-    std::fs::write(
-        project.join(".agent-relay/proyecto.toml"),
-        format!("ui = false\ngestion = '{}'\n", gestion.display()),
+    repo.git(&["remote", "remove", "origin"]).unwrap();
+    repo.escribir(
+        ".agent-relay/proyecto.toml",
+        &format!("ui = false\ngestion = '{}'\n", gestion.display()),
     )
     .unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    let main = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
-    std::fs::write(project.join("a.txt"), "dos\n").unwrap();
-    git(&project, &["commit", "-qam", "pr"]);
-    let head = git(&project, &["rev-parse", "HEAD"]);
+    repo.escribir("a.txt", "uno\n").unwrap();
+    repo.cometer("base").unwrap();
+    let main = repo.head().to_string();
+    repo.git(&["update-ref", "refs/remotes/origin/main", main.as_str()])
+        .unwrap();
+    repo.escribir("a.txt", "dos\n").unwrap();
+    repo.cometer("pr").unwrap();
+    let head = repo.head().to_string();
     std::fs::write(
         gestion.join(".sesiones/aprobaciones.jsonl"),
         format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
     )
     .unwrap();
     Caso {
-        _d: d,
+        repo,
         gestion,
         root,
         project,
@@ -346,17 +341,19 @@ fn con_main_nuevo_el_rojo_propio_reencola_el_mismo_head() {
     rojo_merge(&c, 1);
     entrega_verde(&c, &[TEST_ENTREGA]);
     fila_roja(&c, FALLO_PROPIO);
-    let viejo = git(&c.project, &["rev-parse", "refs/remotes/origin/main"]);
+    let viejo = c
+        .repo
+        .git(&["rev-parse", "refs/remotes/origin/main"])
+        .unwrap();
     std::fs::write(c.project.join("b.txt"), "arreglo en main\n").unwrap();
-    let arbol = git(&c.project, &["write-tree"]);
-    let nuevo = git(
-        &c.project,
-        &["commit-tree", &arbol, "-p", &viejo, "-m", "fix main"],
-    );
-    git(
-        &c.project,
-        &["update-ref", "refs/remotes/origin/main", &nuevo],
-    );
+    let arbol = c.repo.git(&["write-tree"]).unwrap();
+    let nuevo = c
+        .repo
+        .git(&["commit-tree", &arbol, "-p", &viejo, "-m", "fix main"])
+        .unwrap();
+    c.repo
+        .git(&["update-ref", "refs/remotes/origin/main", &nuevo])
+        .unwrap();
     mergear(&por_pr(&c, &f)).expect("main nuevo reencola el mismo head");
     assert_eq!(encoladas_merge(&c), 2, "una EncoladaMerge nueva");
 }
@@ -365,15 +362,17 @@ fn con_main_nuevo_el_rojo_propio_reencola_el_mismo_head() {
 #[test]
 fn main_avanzo_compara_la_base_de_la_fusion_con_origin_main() {
     let c = caso();
-    let base = git(&c.project, &["rev-parse", "refs/remotes/origin/main"]);
+    let base = c
+        .repo
+        .git(&["rev-parse", "refs/remotes/origin/main"])
+        .unwrap();
     let gc = GitCli;
     assert!(!relay_engine::reencolar::main_avanzo(
         &gc, &c.project, &c.head
     ));
-    git(
-        &c.project,
-        &["update-ref", "refs/remotes/origin/main", &c.head],
-    );
+    c.repo
+        .git(&["update-ref", "refs/remotes/origin/main", &c.head])
+        .unwrap();
     assert!(relay_engine::reencolar::main_avanzo(
         &gc, &c.project, &c.head
     ));

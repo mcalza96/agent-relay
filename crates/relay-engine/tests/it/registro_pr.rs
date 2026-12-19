@@ -4,6 +4,7 @@
 
 use relay_avisos::envio::Entorno;
 use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::repo::Repo;
 use relay_engine::lanzamiento::ubicacion;
 use relay_engine::registro_pr::{registrar, Registro, MOTIVO_SHA_REVISADO};
 use relay_git::arbol::GitCli;
@@ -31,10 +32,8 @@ impl Entorno for Mundo {
     fn despertar(&self, _: &str) {}
 }
 
-use relay_core::testkit::git::run as git;
-
 struct Caso {
-    _d: tempfile::TempDir,
+    _repo: Repo,
     root: PathBuf,
     project: PathBuf,
     main: String,
@@ -42,30 +41,24 @@ struct Caso {
 }
 
 fn caso() -> Caso {
-    let d = tempfile::tempdir().unwrap();
-    let base = relay_core::fs::canonical(d.path()).unwrap();
-    let gestion = base.join("gestion");
+    let mut repo = Repo::nuevo().unwrap();
+    let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
-    let project = base.join("app");
+    let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
-    std::fs::write(
-        project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = '{}'\nui = false\n", gestion.display()),
+    repo.escribir(
+        ".agent-relay/proyecto.toml",
+        &format!("gestion = '{}'\nui = false\n", gestion.display()),
     )
     .unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    let main = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["checkout", "-qb", "dev/T-1"]);
-    std::fs::write(project.join("a.txt"), "dos\n").unwrap();
-    git(&project, &["commit", "-qam", "pr"]);
-    let head = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["checkout", "-q", "main"]);
+    repo.escribir("a.txt", "uno\n").unwrap();
+    repo.cometer("base").unwrap();
+    let main = repo.head().to_string();
+    repo.git(&["checkout", "-qb", "dev/T-1"]).unwrap();
+    repo.escribir("a.txt", "dos\n").unwrap();
+    repo.cometer("pr").unwrap();
+    let head = repo.head().to_string();
+    repo.git(&["checkout", "-q", "main"]).unwrap();
     let (dir, rama) = ubicacion(&project, "T-1");
     let lanz = json!({"id": "T-1", "project": project, "branch": rama, "base": main,
                       "directory": dir, "gestion": gestion});
@@ -75,7 +68,7 @@ fn caso() -> Caso {
     rec["commit"] = json!(head);
     std::fs::write(root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
     Caso {
-        _d: d,
+        _repo: repo,
         root,
         project,
         main,
@@ -249,7 +242,7 @@ fn a_report_with_a_valid_transitions_section_registers() {
         Some("# MOTOR-X\n\n## Transiciones\n\n- registrar-pr -> EnRevision -> PrAbierta\n"),
     );
     let mut gh = forja_titulo(&c.head, "MOTOR-X: arregla");
-    // The fixture has no `origin` remote, so registration may still stop at
+    // The fixture's origin has no PR ref, so registration may still stop at
     // the fetch; it must not stop at the transitions check.
     if let Err(e) = correr(&c, &c.head, &mut gh) {
         assert!(!e.contains("## Transiciones"), "{e}");
@@ -267,7 +260,7 @@ fn a_report_without_a_transitions_section_registers_when_the_project_did_not_opt
         Some("# MOTOR-X\n\n## Decisiones fuera del ticket\n\nNinguna.\n"),
     );
     let mut gh = forja_titulo(&c.head, "MOTOR-X: arregla");
-    // The fixture has no `origin` remote, so registration may still stop at
+    // The fixture's origin has no PR ref, so registration may still stop at
     // the fetch; it must not stop at the transitions check.
     if let Err(e) = correr(&c, &c.head, &mut gh) {
         assert!(!e.contains("## Transiciones"), "{e}");

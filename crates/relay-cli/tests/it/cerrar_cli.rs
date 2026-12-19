@@ -3,6 +3,7 @@
 //! worktree, its launch record and receipt. Replaces the Python unit tests
 //! that drove `close.close` with doubles.
 
+use relay_core::testkit::repo::Repo;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,7 +26,7 @@ fn correr(dir: &Path, prog: &str, args: &[&str]) -> Result<String, String> {
 }
 
 struct Mundo {
-    _tmp: tempfile::TempDir,
+    _repo: Repo,
     app: PathBuf,
     root: PathBuf,
     dir: PathBuf,
@@ -37,26 +38,11 @@ impl Mundo {
     /// Application with `main` pushed to `origin`, and the request's worktree
     /// on `dev/<ID>` with one delivered commit, also pushed.
     fn nuevo() -> Result<Self, String> {
-        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let base = relay_core::fs::canonical(tmp.path()).map_err(|e| e.to_string())?;
-        let (app, remoto) = (base.join("app"), base.join("origin.git"));
+        let repo = Repo::nuevo().map_err(|e| e.to_string())?;
+        let base = repo.base().to_path_buf();
+        let app = repo.app().to_path_buf();
         let root = base.join("gestion").join("inbox");
         std::fs::create_dir_all(root.join(".lanzar")).map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(&app).map_err(|e| e.to_string())?;
-        correr(&base, "git", &["init", "-q", "--bare", "origin.git"])?;
-        let remoto_s = relay_core::fs::url_git_local(&remoto);
-        for args in [
-            &["init", "-q", "-b", "main"][..],
-            &["config", "user.email", "t@example.test"],
-            &["config", "user.name", "T"],
-            &["config", "core.hooksPath", "/dev/null"],
-            &["remote", "add", "origin", &remoto_s],
-            &["commit", "-q", "--allow-empty", "-m", "base"],
-            &["push", "-q", "origin", "main"],
-            &["fetch", "-q", "origin"],
-        ] {
-            correr(&app, "git", args)?;
-        }
         let base_sha = correr(&app, "git", &["rev-parse", "HEAD"])?;
         let dir = base.join(".scrum-worktrees").join("app").join(ID);
         let rama = format!("dev/{ID}");
@@ -100,7 +86,7 @@ impl Mundo {
         std::fs::write(bin.join("gh"), "#!/bin/sh\necho '[]'\n").map_err(|e| e.to_string())?;
         correr(&bin, "chmod", &["755", "gh"])?;
         Ok(Mundo {
-            _tmp: tmp,
+            _repo: repo,
             app,
             root,
             dir,

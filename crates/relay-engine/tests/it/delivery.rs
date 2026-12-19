@@ -3,34 +3,11 @@
 
 #![allow(clippy::unwrap_used)]
 
+use relay_core::testkit::repo::git::correr as git;
 use relay_engine::delivery::{live_entry, validate};
 use relay_git::arbol::GitCli;
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
 
 struct Fixture {
     _tmp: tempfile::TempDir,
@@ -46,12 +23,7 @@ fn fixture() -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
     let root = relay_core::fs::canonical(tmp.path()).unwrap();
     let app = root.join("app");
-    std::fs::create_dir_all(&app).unwrap();
-    git(&app, &["init", "-q", "-b", "main"]);
-    std::fs::write(app.join("a.txt"), "a\n").unwrap();
-    git(&app, &["add", "a.txt"]);
-    git(&app, &["commit", "-q", "-m", "base"]);
-    let base = git(&app, &["rev-parse", "HEAD"]);
+    let base = relay_core::testkit::repo::git::init(&app, "a.txt", "a\n").unwrap();
     let dir = root.join(".scrum-worktrees").join("app").join(ID);
     git(
         &app,
@@ -405,18 +377,12 @@ fn lanzado() -> Lanzado {
     let project = base.join("app");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
         format!("gestion = '{}'\nui = false\n", gestion.display()),
     )
     .unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    let main = git(&project, &["rev-parse", "HEAD"]);
+    let main = relay_core::testkit::repo::git::init(&project, "a.txt", "uno\n").unwrap();
     git(&project, &["checkout", "-qb", "dev/T-1"]);
     std::fs::write(project.join("a.txt"), "dos\n").unwrap();
     git(&project, &["commit", "-qam", "pr"]);
@@ -546,7 +512,7 @@ fn fixture_rebased() -> Rebased {
     let root = relay_core::fs::canonical(tmp.path()).unwrap();
     let app = root.join("app");
     std::fs::create_dir_all(&app).unwrap();
-    git(&app, &["init", "-q", "-b", "main"]);
+    relay_core::testkit::repo::iniciar(&app).unwrap();
     std::fs::write(app.join("a.txt"), "a\n").unwrap();
     git(&app, &["add", "a.txt"]);
     git(&app, &["commit", "-q", "-m", "root"]);

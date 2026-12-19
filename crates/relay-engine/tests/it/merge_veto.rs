@@ -10,6 +10,7 @@
 
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{PedidoId, Sha};
+use relay_core::testkit::repo::Repo;
 use relay_engine::merge_veto::{
     registrar_mergeada_tras_devolucion, veto_pedidos, NOTA_INTEGRADO_TRAS_DEVOLUCION,
 };
@@ -40,7 +41,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 struct Caso {
-    _d: tempfile::TempDir,
+    _repo: Repo,
     root: PathBuf,
     project: PathBuf,
 }
@@ -48,23 +49,19 @@ struct Caso {
 /// Inbox (`gestion/inbox`) plus a git `project` whose `origin/main` the
 /// test moves with `update-ref`, so `en_main` answers deterministically.
 fn caso() -> Caso {
-    let d = tempfile::tempdir().unwrap();
-    let base: PathBuf = relay_core::fs::canonical(d.path()).unwrap();
-    let project = base.join("app");
-    let gestion = base.join("gestion");
+    let repo = Repo::nuevo().unwrap();
+    let project = repo.app().to_path_buf();
+    let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
     std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    std::fs::write(
-        project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = '{}'\n", gestion.display()),
+    repo.escribir(
+        ".agent-relay/proyecto.toml",
+        &format!("gestion = '{}'\n", gestion.display()),
     )
     .unwrap();
-    git(&base, &["init", "-q", "-b", "main", "app"]);
-    git(&project, &["commit", "-q", "--allow-empty", "-m", "base"]);
     Caso {
-        _d: d,
+        _repo: repo,
         root,
         project,
     }

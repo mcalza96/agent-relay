@@ -318,7 +318,9 @@ mod pruebas {
 
     fn abierta(inbox: &std::path::Path, id: &str) -> bool {
         let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-        relay_log::compromiso::abierto(&base, "PM-x", id).expect("row")
+        relay_log::compromiso::obtener(&base, "PM-x", id)
+            .expect("row")
+            .is_some()
     }
 
     #[test]
