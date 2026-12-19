@@ -7,6 +7,7 @@
 
 use relay_engine::destinatario::{dev_vivo, es_terminal, Lanzamiento};
 use relay_engine::destinatario_envio::validar_para_envio;
+use relay_engine::reacciones::Viveza;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -76,7 +77,8 @@ fn paridad_validar_cli_con_registro() {
     insta::assert_snapshot!("destinatario_error_alias", error(&inbox, "PO-otro"));
 }
 
-/// `dev-` vive con sesión ocupada y recibo abierto, como `_dev_buzon_vivo`.
+/// `dev-` vive con un dev vivo (`viveza_de` dice `Viva`) y recibo abierto,
+/// como `_dev_buzon_vivo`; un harness sin respuesta no cuenta como vivo.
 #[test]
 fn paridad_dev_vivo() {
     let pedidos = vec![Lanzamiento {
@@ -84,30 +86,37 @@ fn paridad_dev_vivo() {
         sesion: "s1".to_string(),
         estado: "lanzado".to_string(),
         ticket: "T1".to_string(),
+        datos: serde_json::json!({"session": "s1"}),
     }];
+    let viva = |_: &serde_json::Value| Viveza::Viva;
+    let muerta = |_: &serde_json::Value| Viveza::Muerta;
+    let ciega = |_: &serde_json::Value| Viveza::NoConsultable;
     let ninguno = HashSet::new();
     assert!(!es_terminal("lanzado"));
     assert!(es_terminal("cerrado"));
-    assert!(dev_vivo("dev-T1", &pedidos, &ninguno, &|_| true, &|_| {
+    assert!(dev_vivo("dev-T1", &pedidos, &ninguno, &viva, &|_| {
         false
     }));
-    assert!(!dev_vivo("dev-T1", &pedidos, &ninguno, &|_| false, &|_| {
+    assert!(!dev_vivo("dev-T1", &pedidos, &ninguno, &muerta, &|_| {
         false
     }));
-    assert!(!dev_vivo("dev-T1", &pedidos, &ninguno, &|_| true, &|_| {
+    assert!(!dev_vivo("dev-T1", &pedidos, &ninguno, &ciega, &|_| {
+        false
+    }));
+    assert!(!dev_vivo("dev-T1", &pedidos, &ninguno, &viva, &|_| {
         true
     }));
     assert!(!dev_vivo(
         "dev-T1",
         &pedidos,
         &HashSet::from(["s1".to_string()]),
-        &|_| true,
+        &viva,
         &|_| false
     ));
-    assert!(!dev_vivo("dev-T2", &pedidos, &ninguno, &|_| true, &|_| {
+    assert!(!dev_vivo("dev-T2", &pedidos, &ninguno, &viva, &|_| {
         false
     }));
-    assert!(!dev_vivo("PM-x", &pedidos, &ninguno, &|_| true, &|_| false));
+    assert!(!dev_vivo("PM-x", &pedidos, &ninguno, &viva, &|_| false));
 }
 
 /// Sin registro no hay manera de distinguir un buzón propio de un fantasma:

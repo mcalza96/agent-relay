@@ -220,6 +220,9 @@ pub struct Lanzamiento {
     pub sesion: String,
     pub estado: String,
     pub ticket: String,
+    /// The whole launch record (`session`, `harness`, `dev`): what
+    /// [`crate::reacciones::viveza_de`] reads.
+    pub datos: serde_json::Value,
 }
 
 /// States that never own a `dev-` mailbox anymore: every final state in any
@@ -230,15 +233,16 @@ pub fn es_terminal(estado: &str) -> bool {
     relay_log::consultas::es_final(estado) || matches!(estado, "verified" | "finished")
 }
 
-/// Live dev behind `buzon` (`dev-<ticket>`): a standing request with a busy
-/// session and no terminal receipt. Child sessions always write to
-/// `dev-<ticket>`; a PM-owned mailbox never equals one, so the ticket
-/// decides.
+/// Live dev behind `buzon` (`dev-<ticket>`): a standing request whose dev
+/// lives (`viveza`, production: [`crate::reacciones::viveza_de`]; only
+/// `Viva` counts, an unanswerable harness does not) and no terminal
+/// receipt. Child sessions always write to `dev-<ticket>`; a PM-owned
+/// mailbox never equals one, so the ticket decides.
 pub fn dev_vivo(
     buzon: &str,
     lanzamientos: &[Lanzamiento],
     procesados: &HashSet<String>,
-    ocupada: &dyn Fn(&str) -> bool,
+    viveza: &dyn Fn(&serde_json::Value) -> crate::reacciones::Viveza,
     recibo_terminal: &dyn Fn(&str) -> bool,
 ) -> bool {
     let Some(ticket) = buzon.strip_prefix("dev-") else {
@@ -251,7 +255,7 @@ pub fn dev_vivo(
         if es_terminal(&pedido.estado) || pedido.ticket != ticket {
             continue;
         }
-        if !ocupada(&pedido.sesion) {
+        if viveza(&pedido.datos) != crate::reacciones::Viveza::Viva {
             continue;
         }
         if !pedido.id.is_empty() && recibo_terminal(&pedido.id) {

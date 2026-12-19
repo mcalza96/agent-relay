@@ -1516,6 +1516,9 @@ struct OrphanProof<'a> {
     receipt_final: bool,
     launch_final: bool,
     harness: Option<&'a str>,
+    /// The dev process the launch recorded (`dev: {pid, inicio}`), when
+    /// the marker or the receipt carries it.
+    dev: Option<&'a Value>,
     puerto: Option<&'a dyn crate::lanzador::encolar::Puerto>,
 }
 
@@ -1541,7 +1544,17 @@ fn retire_orphan(
     if matches!(session, None | Some(Value::Null)) {
         return json!({"freed": [], "kept": "session unknown in the worktree marker"});
     }
-    match crate::reacciones::viveza(session, proof.harness, proof.puerto, pid_vivo_real) {
+    let registro = json!({
+        "session": session.cloned().unwrap_or(Value::Null),
+        "harness": proof.harness,
+        "dev": proof.dev.cloned().unwrap_or(Value::Null),
+    });
+    match crate::reacciones::viveza_de(
+        &registro,
+        proof.puerto,
+        pid_vivo_real,
+        relay_core::proceso::sigue,
+    ) {
         crate::reacciones::Viveza::Viva => {
             return json!({"freed": [], "kept": SESION_EN_CURSO});
         }
@@ -1699,6 +1712,7 @@ pub fn sweep_orphans_con_tope(
                     receipt_final: false,
                     launch_final: finales_lanzamiento.contains(&id),
                     harness: marker.get("harness").and_then(Value::as_str),
+                    dev: marker.get("dev"),
                     puerto,
                 },
             );
@@ -1776,6 +1790,7 @@ pub fn sweep_orphans_con_tope(
                     .get("harness")
                     .or_else(|| receipt.get("harness"))
                     .and_then(Value::as_str),
+                dev: fuente.get("dev").or_else(|| receipt.get("dev")),
                 puerto,
             },
         );

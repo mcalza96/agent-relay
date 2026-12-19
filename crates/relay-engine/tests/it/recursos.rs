@@ -155,7 +155,7 @@ fn missing_branch_is_not_unpushed_work() {
 #[test]
 fn live_session_keeps_the_worktree_with_the_reason() {
     use relay_engine::lanzador::encolar::Puerto;
-    use relay_engine::reacciones::{viveza, Viveza};
+    use relay_engine::reacciones::{viveza_de, Viveza};
     use relay_engine::recursos::{plan, Outcome, Transition};
     use relay_engine::recursos::{HARNESS_NO_CONSULTABLE, SESION_EN_CURSO};
     assert_eq!(plan(Transition::Terminal, false, false), Outcome::FreeAll);
@@ -173,6 +173,15 @@ fn live_session_keeps_the_worktree_with_the_reason() {
             false
         }
     }
+    // A record with only the session: the reading the retired
+    // session-only `viveza` gave, now through the one owner.
+    let ver = |sesion: Option<&serde_json::Value>,
+               harness: Option<&str>,
+               puerto: Option<&dyn Puerto>,
+               pid_vivo: fn(i32) -> bool| {
+        let registro = json!({"session": sesion.cloned().unwrap_or(serde_json::Value::Null), "harness": harness});
+        viveza_de(&registro, puerto, pid_vivo, |_, _| false)
+    };
     let viva = Falso {
         estado: Some("ocupada"),
     };
@@ -181,32 +190,32 @@ fn live_session_keeps_the_worktree_with_the_reason() {
     };
     let ciega = Falso { estado: None };
     assert_eq!(
-        viveza(Some(&json!("ses_da94402fcffe")), None, Some(&viva), |_| {
+        ver(Some(&json!("ses_da94402fcffe")), None, Some(&viva), |_| {
             false
         }),
         Viveza::Viva
     );
     assert_eq!(
-        viveza(Some(&json!("ses_da94402fcffe")), None, Some(&idle), |_| {
+        ver(Some(&json!("ses_da94402fcffe")), None, Some(&idle), |_| {
             true
         }),
         Viveza::Muerta
     );
     assert_eq!(
-        viveza(Some(&json!("ses_da94402fcffe")), None, Some(&ciega), |_| {
+        ver(Some(&json!("ses_da94402fcffe")), None, Some(&ciega), |_| {
             true
         }),
         Viveza::NoConsultable
     );
     assert_eq!(
-        viveza(Some(&json!("ses_da94402fcffe")), None, None, |_| true),
+        ver(Some(&json!("ses_da94402fcffe")), None, None, |_| true),
         Viveza::NoConsultable
     );
     assert_eq!(
-        viveza(Some(&json!("")), None, Some(&viva), |_| true),
+        ver(Some(&json!("")), None, Some(&viva), |_| true),
         Viveza::Muerta
     );
-    assert_eq!(viveza(None, None, Some(&viva), |_| true), Viveza::Muerta);
+    assert_eq!(ver(None, None, Some(&viva), |_| true), Viveza::Muerta);
     assert_eq!(SESION_EN_CURSO, "live session in the worktree");
     assert_eq!(HARNESS_NO_CONSULTABLE, "harness no consultable");
     assert_eq!(

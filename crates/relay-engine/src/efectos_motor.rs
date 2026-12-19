@@ -102,15 +102,10 @@ impl Ejecutor for EfectosMotor<'_> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        crate::sesion_dev::cerrar_superficie(self.raiz, pedido);
-        let proceso = crate::reacciones::proceso_dev(&datos);
-        let _ = crate::detencion::marcar(self.raiz, pedido, crate::detencion::DETENIENDO, None);
-        let resultado =
-            relay_harness::fabrica::detener_de_recibo(&harness, sesion, pedido, proceso);
-        // Same durable state and PM notice as the CLI, one helper
-        // (DETENER-CON-PRUEBA): the outbox keeps the row on `SinPrueba`.
-        crate::detencion::anotar(self.raiz, pedido, &datos, &resultado);
-        match resultado {
+        // The one stop door, shared with the CLI and the delivered-dev
+        // closure (DETENER-CON-PRUEBA): the outbox keeps the row on
+        // `SinPrueba`.
+        match crate::detencion::detener(self.raiz, pedido, &harness, sesion, &datos) {
             relay_core::proceso::Detencion::Probada(_) => Ok(()),
             relay_core::proceso::Detencion::SinPrueba(razon) => Err(razon),
         }
@@ -210,19 +205,14 @@ const EN_CURSO: [&str; 5] = ["launching", "launched", "lanzado", "in_gate", "en_
 const CON_SESION: [&str; 3] = ["launching", "launched", "lanzado"];
 
 /// The one liveness question the launcher and the motor already use for
-/// `sin-dev-vivo` (see `motor_real::sesion_viva`): the harness runs this
-/// receipt's session right now (`Puerto::estado`, never the shape of the
-/// datum). Only `ocupada` on the entry's own harness is alive;
-/// `inactiva`/`muerta` are not. An unanswerable harness stays alive
+/// `sin-dev-vivo` (see `motor_real::sesion_viva`), answered by
+/// [`crate::reacciones::viveza_de`]: a running turn lives, and so does an
+/// idle session whose recorded dev process still runs
+/// (VIVEZA-INACTIVA-NO-ES-MUERTA). An unanswerable harness stays alive
 /// (fail closed: a working dev is never declared stopped).
 #[must_use]
 pub fn sesion_viva(raiz: &Path, datos: &Value) -> bool {
-    use relay_core::entorno::Sistema;
-    use relay_harness::sesion::Opencode;
-    let puerto = crate::lanzador::encolar::PuertoOpencode {
-        root: raiz.to_path_buf(),
-        opencode: Opencode::del_entorno(&Sistema),
-    };
+    let puerto = crate::recursos::puerto_real(raiz);
     !matches!(
         crate::reacciones::viveza_de(
             datos,
@@ -417,7 +407,10 @@ fn titular_con(raiz: &Path, buzon: &str, l: &Lecturas<'_>) -> Titular {
 }
 
 /// A live (not processed, not terminal) launch record of `ticket` whose
-/// receipt still says launched and whose session the harness sees idle.
+/// receipt still says launched, whose session the harness sees idle and
+/// whose dev no longer lives ([`sesion_viva`]): an idle session with its
+/// recorded process still running is working (a background command), not
+/// waiting for the dev rung's push (VIVEZA-INACTIVA-NO-ES-MUERTA).
 fn dev_idle_sin_entrega(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> bool {
     use crate::destinatario::es_terminal;
     use crate::destinatario_envio::{estado_recibo, sesion_inactiva};
@@ -434,6 +427,7 @@ fn dev_idle_sin_entrega(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> bool {
                 Some("lanzado" | "launched" | "launching")
             )
             && sesion_inactiva(&p.sesion)
+            && !sesion_viva(raiz, &p.datos)
     })
 }
 

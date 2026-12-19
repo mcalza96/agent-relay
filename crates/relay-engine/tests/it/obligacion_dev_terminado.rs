@@ -31,7 +31,7 @@ impl Ejecutor for Roles {
     fn despertar(&self, _: &str) {}
 }
 
-/// Temp opencode store with `ses-viva` and `ses-viva-2` busy, shared by every
+/// Temp opencode store with `ses_viva` and `ses_viva_2` busy, shared by every
 /// test in this file. One path for all (concurrent `set_var` of the same
 /// value is benign); titles avoid `dev ` so no live-process check orphans
 /// them. Tests without launch records never read it.
@@ -46,7 +46,7 @@ fn fondo_ocupado() -> &'static std::path::Path {
              time_busy INTEGER, time_idle INTEGER, title TEXT)",
         )
         .expect("schema");
-        for sesion in ["ses-viva", "ses-viva-2"] {
+        for sesion in ["ses_viva", "ses_viva_2"] {
             base.execute(
                 "INSERT INTO session_v2 (id, time_archived, time_busy, time_idle, title) \
                  VALUES (?1, NULL, 200, 100, 'PM-x')",
@@ -184,7 +184,7 @@ fn motor_keeps_reminding_a_live_dev() {
     let inbox = tmp.path();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     abrir(&base, "PM-x", "M-8", "dev-VIVO");
-    lanzamiento(inbox, "P9", "ses-viva", "lanzado", "VIVO");
+    lanzamiento(inbox, "P9", "ses_viva", "lanzado", "VIVO");
 
     let t0 = epoch_of(ABIERTA).expect("epoch");
     let terminado = |de: &str| dev_terminado(inbox, de);
@@ -216,7 +216,7 @@ fn motor_keeps_obligation_open_when_a_newer_attempt_is_still_live() {
     // Old attempt already discarded (terminal receipt); new one running.
     lanzamiento(inbox, "P4", "ses-vieja", "descartado", "T5");
     recibo(inbox, "P4", "T5", "descartado");
-    lanzamiento(inbox, "P5", "ses-viva-2", "lanzado", "T5");
+    lanzamiento(inbox, "P5", "ses_viva_2", "lanzado", "T5");
 
     let t0 = epoch_of(ABIERTA).expect("epoch");
     let terminado = |de: &str| dev_terminado(inbox, de);
@@ -246,6 +246,6 @@ fn dev_terminado_matches_the_send_refusal() {
     assert!(dev_terminado(inbox, "dev-SIN-SESION"));
     lanzamiento(inbox, "P2", "ses-muerta", "descartado", "OTRO");
     assert!(dev_terminado(inbox, "dev-OTRO"));
-    lanzamiento(inbox, "P9", "ses-viva", "lanzado", "VIVO");
+    lanzamiento(inbox, "P9", "ses_viva", "lanzado", "VIVO");
     assert!(!dev_terminado(inbox, "dev-VIVO"));
 }

@@ -10,12 +10,14 @@ use serde_json::Value;
 
 use crate::avanzar::Falla;
 
+mod cierre_entrega;
 mod entrega_autorizada;
 mod pr_quieta;
 mod reanudar;
 mod registrar;
 mod stuck;
 
+pub use self::cierre_entrega::CierreEntrega;
 pub use self::entrega_autorizada::EntregaAutorizada;
 pub use self::pr_quieta::PrQuieta;
 pub use self::reanudar::Reanudar;
@@ -35,6 +37,13 @@ pub trait Mundo {
     fn tope_detenido_s(&self, proyecto: &str) -> f64;
     /// `gate_tope_s` of the project.
     fn tope_gate_s(&self, proyecto: &str) -> f64;
+    /// `intento_tope_s` of the project: the hard cap of one live attempt
+    /// without real progress (DEV-VIDA-INTENTO point 4). Default: the
+    /// config default (doubles that do not care).
+    fn tope_intento_s(&self, proyecto: &str) -> f64 {
+        let _ = proyecto;
+        relay_config::topes::Topes::default().intento_tope_s
+    }
     /// Does `directorio` exist?
     fn existe(&self, directorio: &str) -> bool;
     /// STATUS cell state of the request's ticket (`returned`, `closed`, …).
@@ -96,6 +105,28 @@ pub trait Mundo {
     fn recent_activity(&self, entry: &Value, datos: &Value) -> bool {
         let _ = (entry, datos);
         false
+    }
+    /// Whether the request's dev lives idle between turns
+    /// (DEV-VIDA-INTENTO point 2): `None` when it does not live
+    /// ([`crate::reacciones::viveza_de`] is not `Viva`), `Some(true)` when
+    /// its harness reports the turn closed ([`crate::reacciones::ociosa`]),
+    /// `Some(false)` in a turn or when the turn is not observable. Default:
+    /// no live dev (doubles decide).
+    fn dev_ocioso(&self, datos: &Value) -> Option<bool> {
+        let _ = datos;
+        None
+    }
+    /// `cierre_entrega_s` of the project: the grace after a delivery.
+    fn tope_cierre_s(&self, proyecto: &str) -> f64 {
+        let _ = proyecto;
+        relay_config::topes::Topes::default().cierre_entrega_s
+    }
+    /// Stops the request's dev through the one stop door
+    /// (`detencion::detener`); `Err` carries why no exit was proven.
+    /// Default: no door in this world.
+    fn detener_dev(&self, id: &str, datos: &Value) -> Result<(), String> {
+        let _ = (id, datos);
+        Err("sin puerta de detención en este mundo".to_string())
     }
     /// Quiet-PR tope of the project, in seconds (PR-QUIETA).
     fn tope_quieta_s(&self, proyecto: &str) -> f64 {
