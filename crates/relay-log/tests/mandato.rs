@@ -36,26 +36,24 @@ fn a_new_mandate_supersedes_the_addressees_live_one() {
         ("MD-1", "MD-2", "MD-3")
     );
     let ahora = "2026-12-06T04:00:00Z";
-    assert_eq!(
-        mandato::vigente(&b, "claude", ahora).unwrap().unwrap().id,
-        "MD-3"
-    );
-    assert_eq!(mandato::vigentes(&b, ahora).unwrap().len(), 2);
+    let vivos = mandato::vigentes(&b, ahora).unwrap();
+    assert_eq!(vivos.iter().find(|m| m.to == "claude").unwrap().id, "MD-3");
+    assert_eq!(vivos.len(), 2);
 }
 
 #[test]
 fn the_deadline_and_a_close_end_the_mandate() {
     let (_d, mut b) = base();
     let m = mandato::abrir(&mut b, nuevo("claude", Some("2026-12-06T11:00:00Z"))).unwrap();
-    assert!(mandato::vigente(&b, "claude", "2026-12-06T10:59:59Z")
-        .unwrap()
-        .is_some());
-    assert!(mandato::vigente(&b, "claude", "2026-12-06T11:00:00Z")
-        .unwrap()
-        .is_none());
+    let de_claude = |b: &rusqlite::Connection, ahora: &str| {
+        mandato::vigentes(b, ahora)
+            .unwrap()
+            .iter()
+            .any(|m| m.to == "claude")
+    };
+    assert!(de_claude(&b, "2026-12-06T10:59:59Z"));
+    assert!(!de_claude(&b, "2026-12-06T11:00:00Z"));
     assert!(mandato::cerrar(&mut b, &m.id, "done", "claude", "2026-12-06T05:00:00Z").unwrap());
     assert!(!mandato::cerrar(&mut b, &m.id, "done", "claude", "2026-12-06T05:00:01Z").unwrap());
-    assert!(mandato::vigente(&b, "claude", "2026-12-06T05:00:02Z")
-        .unwrap()
-        .is_none());
+    assert!(!de_claude(&b, "2026-12-06T05:00:02Z"));
 }

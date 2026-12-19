@@ -208,11 +208,19 @@ fn the_launched_dev_starts_at_niceness_ten_and_children_inherit() {
     .unwrap();
     // Every live child of the dev: a later fork reads the same niceness.
     let tabla = relay_core::proceso::listar().expect("snapshot runs");
-    let propio = relay_core::proceso::prioridad(pid);
+    let nice = |p: u32| {
+        Command::new("ps")
+            .args(["-o", "nice=", "-p", &p.to_string()])
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|s| s.trim().parse::<i32>().ok())
+    };
+    let propio = nice(pid);
     let hijos: Vec<i32> = tabla
         .iter()
         .filter(|p| p.ppid == pid)
-        .map(|p| relay_core::proceso::prioridad(p.pid).unwrap_or(-99))
+        .map(|p| nice(p.pid).unwrap_or(-99))
         .collect();
     let _ = Command::new("kill").arg(pid.to_string()).status();
     assert_eq!(

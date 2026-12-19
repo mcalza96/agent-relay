@@ -29,17 +29,6 @@ pub const SINGLE_WRITER_CRATE: &str = "relay-log";
 /// (that would be a cycle), so the value lives here as contract.
 pub const EVENT_STORE_FILE: &str = "eventos.db";
 
-/// Which crate may open `file_name` read-write: the single writer for the
-/// event store, nothing for any other file.
-#[must_use]
-pub fn writer_for(file_name: &str) -> Option<&'static str> {
-    if file_name == EVENT_STORE_FILE {
-        Some(SINGLE_WRITER_CRATE)
-    } else {
-        None
-    }
-}
-
 /// Short stable name of a state. Exhaustive: a new state breaks the build.
 #[must_use]
 pub fn state_name(state: &Estado) -> &'static str {

@@ -270,8 +270,7 @@ fn contract_table_covers_all_states_and_events() {
     }
 
     assert_eq!(
-        maquina::writer_for(EVENT_STORE_FILE),
-        Some(SINGLE_WRITER_CRATE)
+        (EVENT_STORE_FILE, SINGLE_WRITER_CRATE),
+        ("eventos.db", "relay-log")
     );
-    assert_eq!(maquina::writer_for("other.db"), None);
 }

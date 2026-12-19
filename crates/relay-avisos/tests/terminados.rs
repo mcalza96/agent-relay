@@ -408,6 +408,14 @@ fn fresh_job_waits_and_stale_job_is_noted() {
 fn store_history_reads_prompt_shell_commits_and_jobs() {
     let tmp = TempDir::new().expect("tempdir");
     let db_path = tmp.path().join("opencode.db");
+    // La tienda se abre por el puerto real: el entorno falso solo declara
+    // la ruta del store.
+    struct Db(String);
+    impl relay_core::entorno::Entorno for Db {
+        fn var(&self, nombre: &str) -> Option<String> {
+            (nombre == "OPENCODE_DB").then(|| self.0.clone())
+        }
+    }
     let base = rusqlite::Connection::open(&db_path).expect("open");
     base.execute_batch(
         "CREATE TABLE session_v2(id TEXT PRIMARY KEY, time_archived INTEGER, time_busy INTEGER,
@@ -431,7 +439,7 @@ fn store_history_reads_prompt_shell_commits_and_jobs() {
     ).expect("seed");
     drop(base);
 
-    let tienda = Tienda::en(db_path);
+    let tienda = Tienda::del_entorno(&Db(db_path.to_string_lossy().into_owned())).expect("tienda");
     assert_eq!(tienda.estado("ses_9"), Some(Estado::Muerta));
     assert_eq!(tienda.estado("ses_otra"), Some(Estado::Muerta));
     let turno = tienda.turno("ses_9");

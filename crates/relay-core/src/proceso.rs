@@ -1000,17 +1000,6 @@ pub fn listar() -> Option<Vec<ProcesoInfo>> {
     )
 }
 
-/// Ports in use by `pid`. `sysinfo` exposes no socket ownership on any
-/// platform, so this always answers `None` («no data»): the primitive says
-/// so instead of inventing an empty answer, and the caller proceeds
-/// without the datum (the way the old `ps` misses behaved). A platform
-/// that learns socket ownership can fill this in without caller changes.
-#[must_use]
-pub fn puertos_de(pid: i32) -> Option<Vec<u16>> {
-    let _ = pid;
-    None
-}
-
 /// Pids with a file open under `dir`. `sysinfo` exposes no open-file paths
 /// (only counts), so this always answers `None` («no data»): callers that
 /// guard a directory proceed on their remaining probes (cwd, environment)
@@ -1049,34 +1038,6 @@ pub fn senal_dura(pid: i32) -> bool {
     #[cfg(windows)]
     {
         windows::terminar_seguro(pid)
-    }
-}
-
-/// Niceness of `pid` (unix `getpriority`). `None` when the pid is gone or
-/// unreadable, and always on Windows, where priority classes are not
-/// niceness values. The primitive exists so no test or caller spawns an
-/// inspection binary just to read a priority back.
-#[must_use]
-#[allow(unsafe_code)]
-pub fn prioridad(pid: u32) -> Option<i32> {
-    #[cfg(unix)]
-    {
-        // SAFETY: PRIO_PROCESS on a caller-supplied pid is a plain read;
-        // the -1 error sentinel is told from a real -1 by errno.
-        let valor = unsafe { libc::getpriority(libc::PRIO_PROCESS, pid) };
-        if valor == -1
-            && std::io::Error::last_os_error()
-                .raw_os_error()
-                .is_some_and(|e| e != 0)
-        {
-            return None;
-        }
-        Some(valor)
-    }
-    #[cfg(windows)]
-    {
-        let _ = pid;
-        None
     }
 }
 
@@ -1453,7 +1414,6 @@ mod tests {
             .expect("own pid in the snapshot");
         assert!(!fila.name.is_empty(), "own row carries a name: {fila:?}");
         assert!(fila.start_time > 0, "own row carries a start time");
-        assert_eq!(super::puertos_de(i32::try_from(propio).unwrap()), None);
         assert_eq!(
             super::pids_con_archivos_bajo(std::path::Path::new("/")),
             None
