@@ -160,14 +160,6 @@ pub fn cerrar(
     Ok(true)
 }
 
-/// The addressee's live mandate at `ahora`, if any.
-pub fn vigente(base: &Connection, para: &str, ahora: &str) -> Result<Option<Mandato>, Error> {
-    Ok(abiertos(base)?
-        .into_iter()
-        .rev()
-        .find(|m| m.to == para && m.vigente_en(ahora)))
-}
-
 /// Every live mandate at `ahora`.
 pub fn vigentes(base: &Connection, ahora: &str) -> Result<Vec<Mandato>, Error> {
     Ok(abiertos(base)?

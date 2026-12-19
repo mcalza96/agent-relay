@@ -265,7 +265,7 @@ fn poda_sin_cambios_no_vuelve_a_git_antes_del_intervalo() {
     let git = GitContado {
         llamadas: Cell::new(0),
     };
-    let primera = relay_engine::recursos::reconcile_terminal(&f.root, &git, Some(&PuertoFalso));
+    let primera = crate::reconcile_terminal(&f.root, &git, Some(&PuertoFalso));
     assert!(
         primera
             .iter()
@@ -275,7 +275,7 @@ fn poda_sin_cambios_no_vuelve_a_git_antes_del_intervalo() {
     assert!(f.dir.is_dir(), "el worktree sigue");
     let tras_primera = git.llamadas.get();
     assert!(tras_primera > 0, "la primera pasada sí usa git");
-    let segunda = relay_engine::recursos::reconcile_terminal(&f.root, &git, Some(&PuertoFalso));
+    let segunda = crate::reconcile_terminal(&f.root, &git, Some(&PuertoFalso));
     assert!(segunda.is_empty(), "sin cambios, sin líneas: {segunda:?}");
     assert_eq!(
         git.llamadas.get(),
@@ -289,7 +289,7 @@ fn poda_sin_cambios_no_vuelve_a_git_antes_del_intervalo() {
     let revisado = entrada.get("revisado").and_then(Value::as_f64).unwrap();
     entrada["revisado"] = json!(revisado - 601.0);
     std::fs::write(&f.revision, memo.to_string()).unwrap();
-    let _ = relay_engine::recursos::reconcile_terminal(&f.root, &git, Some(&PuertoFalso));
+    let _ = crate::reconcile_terminal(&f.root, &git, Some(&PuertoFalso));
     assert!(
         git.llamadas.get() > tras_primera,
         "pasado el intervalo vuelve a git"

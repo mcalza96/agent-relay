@@ -283,25 +283,6 @@ pub fn remove_temp_dirs(id: &str) -> Vec<PathBuf> {
     remove_temp_dirs_in(Path::new(&tmp), id)
 }
 
-/// Shortest rendering of a GB figure (`18.5`, not `18.500000`).
-fn short(n: f64) -> String {
-    if n == n.trunc() {
-        format!("{}", n as u64)
-    } else {
-        format!("{n}")
-    }
-}
-
-/// The disk refusal names the resource: `low disk: X GB free < Y GB`.
-#[must_use]
-pub fn low_disk_line(free_gb: f64, min_gb: f64) -> String {
-    format!(
-        "low disk: {} GB free < {} GB",
-        short(free_gb),
-        short(min_gb)
-    )
-}
-
 /// The harness could not be asked whether the session runs: the worktree
 /// is kept fail-closed and this is the recorded reason.
 pub const HARNESS_NO_CONSULTABLE: &str = "harness no consultable";
@@ -753,7 +734,7 @@ fn poda_state_path(root: &Path) -> PathBuf {
 
 /// The last reported kept reason per request, across ticks.
 ///
-/// `reconcile_terminal` runs every tick and a kept worktree would repeat
+/// `reconcile_terminal_con_tope` runs every tick and a kept worktree would repeat
 /// its line in `motor.log` forever. The memory persists under the motor
 /// state dir: a kept reason is reported only when it changes (or first
 /// appears); a freed request forgets its reason, so a later keep reports
@@ -1422,23 +1403,7 @@ fn push_notice(
 /// The pass retires at most `tope` worktrees: kept ones are evaluated
 /// but never consume the cap, so a removable worktree behind any number
 /// of kept ones is still reached in the same pass.
-pub fn reconcile_terminal(
-    root: &Path,
-    git: &dyn Git,
-    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
-) -> Vec<String> {
-    reconcile_terminal_con_tope(
-        root,
-        git,
-        puerto,
-        relay_core::entorno::epoch_now(),
-        PRUNE_PASS_CAP,
-    )
-    .lines
-}
-
-/// [`reconcile_terminal`] over at most `tope` worktree retirements, also
-/// returning the once-only PM notices of newly kept worktrees.
+/// Returns the once-only PM notices of newly kept worktrees.
 pub fn reconcile_terminal_con_tope(
     root: &Path,
     git: &dyn Git,
