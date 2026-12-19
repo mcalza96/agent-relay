@@ -80,7 +80,8 @@ pub enum Situacion {
 
 /// One producer ensuring an object's commitment (COMPROMISO C4): the
 /// object's commitment for `holder`, opened by `sender` under `message_id`
-/// if the holder owes nothing on it yet, with `facts` merged into the row.
+/// if nobody owes the object yet (else handed over or merged, see
+/// [`asegurar_compromiso`]), with `facts` merged into the row.
 pub struct EnsureRequest<'a> {
     /// Mailbox that owes the outcome.
     pub holder: &'a str,
@@ -102,16 +103,21 @@ pub struct EnsureRequest<'a> {
 /// What [`asegurar_compromiso`] left open: the row, and whether it is new.
 pub struct Asegurado {
     pub encargo: Encargo,
-    /// True when this call opened the row (the producer may notify now);
-    /// false when the holder already owed the object (merge only).
+    /// True when this call opened the row or handed it to this holder or
+    /// head (the producer may notify now); false when the row stayed as it
+    /// was (merge only).
     pub is_new: bool,
 }
 
 /// The single point where producers open commitments (COMPROMISO C4):
-/// ensure `holder` owes `object`, merge `facts` into the row, and report
-/// whether the row is new. Refuses object-less or malformed objects, so no
-/// producer can open a row nobody closes by outcome. (`inbox send` keeps
-/// its own `abrir` for user `[encargo]`/`[bloqueo]` messages.)
+/// ensure `object` is owed, merge `facts` into the row, and report
+/// whether the row is new. One open row per object
+/// (COMPROMISO-UNO-POR-OBJETO, the head is not part of the identity): when
+/// one is open, the ensure hands it to `holder` (and to the object's head)
+/// when the ladder lets it climb (see `toma`), else merges into it as it
+/// stands. Refuses object-less or malformed objects, so no producer can
+/// open a row nobody closes by outcome. (`inbox send` keeps its own
+/// `abrir` for user `[encargo]`/`[bloqueo]` messages.)
 pub fn asegurar_compromiso(
     base: &rusqlite::Connection,
     req: &EnsureRequest<'_>,
@@ -159,6 +165,43 @@ fn estampar_raiz(
     }
 }
 
+/// Whether `requester` takes over the object's open commitment held by
+/// `holder` (COMPROMISO-UNO-POR-OBJETO). The ladder runs dev → PM → roles
+/// (PO, technical, owner) and only climbs: a launch hands the ticket to its
+/// dev; a live dev keeps it until the ladder closes its row (the PM then
+/// takes the debt); a PM never takes it back from a role it escalated to.
+/// A holder of the same rung keeps it: re-ensuring producers (the board,
+/// stuck tickets) would otherwise flip it every pass.
+fn toma(holder: &str, requester: &str) -> bool {
+    fn peldano(buzon: &str) -> u8 {
+        if buzon.starts_with("dev-") {
+            0
+        } else if buzon.starts_with("PM-") {
+            1
+        } else {
+            2
+        }
+    }
+    if holder == requester {
+        return true;
+    }
+    match (peldano(holder), peldano(requester)) {
+        (_, 0) => true,
+        (0, _) => false,
+        (h, r) => r > h,
+    }
+}
+
+/// The next key to try when one is taken: `id#2`, `id#3`, …
+fn siguiente_clave(candidate: &str) -> String {
+    match candidate.rsplit_once('#') {
+        Some((stem, n)) if n.parse::<u32>().is_ok() => {
+            format!("{stem}#{}", n.parse::<u32>().unwrap_or(1) + 1)
+        }
+        _ => format!("{candidate}#2"),
+    }
+}
+
 fn asegurar(
     base: &rusqlite::Connection,
     req: &EnsureRequest<'_>,
@@ -171,25 +214,58 @@ fn asegurar(
             req.object
         )));
     }
-    if let Some(existing) = relay_log::compromiso::abierta_en(base, req.holder, req.object)? {
+    // COMPROMISO-UNO-POR-OBJETO: one open commitment per object, whoever
+    // holds it and at whichever head: the ensure merges into it, handing it
+    // over when the ladder says so, never opening a second row.
+    if let Some(existing) = relay_log::compromiso::abierta_del_objeto(base, req.object)? {
+        let mut existing = existing;
+        let mut is_new = false;
+        // The taker brings its head along; a kept row keeps its own.
+        let (holder, object) = if toma(&existing.para, req.holder) {
+            (req.holder.to_string(), req.object.to_string())
+        } else {
+            (
+                existing.para.clone(),
+                existing
+                    .objeto
+                    .clone()
+                    .unwrap_or_else(|| req.object.to_string()),
+            )
+        };
+        if holder != existing.para || existing.objeto.as_deref() != Some(object.as_str()) {
+            let mut candidate = if holder == existing.para || req.message_id.is_empty() {
+                existing.id.clone()
+            } else {
+                req.message_id.to_string()
+            };
+            while !relay_log::compromiso::reasignar(
+                base, &existing, &holder, &candidate, req.sender, &object,
+            )? {
+                candidate = siguiente_clave(&candidate);
+                if candidate.len() > existing.id.len().max(req.message_id.len()) + 4 {
+                    return Err(crate::Error::Drenaje(format!(
+                        "no free key to hand {} over to {holder}",
+                        existing.id
+                    )));
+                }
+            }
+            existing =
+                relay_log::compromiso::obtener(base, &holder, &candidate)?.unwrap_or(existing);
+            is_new = true;
+        }
         if !req.facts.vacio() {
             let mut merged = crate::siguiente::hechos_de(&existing);
             merged.merge(req.facts);
             let json =
                 serde_json::to_string(&merged).map_err(|e| crate::Error::Drenaje(e.to_string()))?;
             relay_log::compromiso::fijar_hechos(base, &existing, &json)?;
-            let refreshed =
-                relay_log::compromiso::obtener(base, req.holder, &existing.id)?.unwrap_or(existing);
-            let refreshed = estampar_raiz(base, &refreshed, root)?;
-            return Ok(Asegurado {
-                encargo: refreshed,
-                is_new: false,
-            });
+            existing = relay_log::compromiso::obtener(base, &existing.para, &existing.id)?
+                .unwrap_or(existing);
         }
         let existing = estampar_raiz(base, &existing, root)?;
         return Ok(Asegurado {
             encargo: existing,
-            is_new: false,
+            is_new,
         });
     }
     if req.message_id.is_empty() {
@@ -221,12 +297,7 @@ fn asegurar(
         {
             break opened;
         }
-        match candidate.rsplit_once('#') {
-            Some((stem, n)) if n.parse::<u32>().is_ok() => {
-                candidate = format!("{stem}#{}", n.parse::<u32>().unwrap_or(1) + 1);
-            }
-            _ => candidate = format!("{candidate}#2"),
-        }
+        candidate = siguiente_clave(&candidate);
         if candidate.len() > req.message_id.len() + 4 {
             return Err(crate::Error::Drenaje(format!(
                 "ensured commitment vanished for {} on {}",

@@ -260,12 +260,17 @@ fn an_encargo_whose_object_moved_closes_instead_of_reminding() {
     assert!(relay_log::compromiso::abiertos(&base)
         .expect("rows")
         .is_empty());
+    // COMPROMISO-UNO-POR-OBJETO: the write that registered the new head
+    // closed it, so the pass has nothing left to close.
+    assert_eq!(
+        cierre_de(&base, "PM-x", "pr:5"),
+        Some(format!("pr 5 registrada en {}", &HEAD5[..12])),
+    );
     assert!(
-        reporte.lineas.iter().any(|l| l
-            == &format!(
-                "compromiso M-7 de PM-x: pr 5 registrada en {}",
-                &HEAD5[..12]
-            )),
+        !reporte
+            .lineas
+            .iter()
+            .any(|l| l.starts_with("compromiso M-7")),
         "{:?}",
         reporte.lineas
     );
@@ -972,11 +977,11 @@ fn an_integrated_ticket_with_a_stale_cell_owes_no_board_commitment() {
     );
 }
 
-/// A ticket waiting on others owes nothing to anyone: a PM's [bloqueo] on it
-/// closes too (12-12: «S7 waits on S6» kept the PO owing S7), while the
-/// silent dependency fact of the trabados pass keeps its own row.
+/// A ticket waiting on others owes nothing to anyone: nobody is pushed on
+/// it (12-12: «S7 waits on S6» kept the PO owing S7), while the silent
+/// dependency fact of the trabados pass stays as the ticket's one row.
 #[test]
-fn a_waiting_ticket_closes_every_commitment_but_the_dependency_fact() {
+fn a_waiting_ticket_keeps_only_its_silent_dependency_commitment() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let board = Tablero(std::cell::RefCell::new(vec![board_row(
@@ -1008,19 +1013,22 @@ fn a_waiting_ticket_closes_every_commitment_but_the_dependency_fact() {
     relay_avisos::trabados::abrir(&base, inbox, &dep, "claude", ABIERTA, "PO").expect("dep");
 
     pasar(&base, inbox, t0 + 60, &board, &|_: &str| false).expect("pass");
-    assert!(relay_log::compromiso::abiertas_de(&base, "claude")
-        .expect("rows")
-        .is_empty());
-    assert_eq!(
-        cierre_de(&base, "claude", "ticket:T-1").as_deref(),
-        Some("en espera")
+    // COMPROMISO-UNO-POR-OBJETO: the dependency fact merged into the one
+    // row on the ticket (the PM ranks below the role holding it), so the
+    // ticket's single commitment is the silent dependency wait: it stays,
+    // and nobody is pushed.
+    let abiertas = relay_log::compromiso::abiertas_objeto(&base, "ticket:T-1").expect("rows");
+    assert_eq!(abiertas.len(), 1, "one row on the ticket: {abiertas:?}");
+    assert!(
+        matches!(
+            relay_avisos::siguiente::hechos_de(&abiertas[0]).stuck,
+            Some(relay_avisos::siguiente::Stuck::WaitingDependency(_))
+        ),
+        "the dependency fact row must stay: {abiertas:?}"
     );
-    assert_eq!(
-        relay_log::compromiso::abiertas_de(&base, "PM-x")
-            .expect("rows")
-            .len(),
-        1,
-        "the dependency fact row must stay"
+    assert!(
+        textos(inbox, "claude").is_empty(),
+        "pushed a waiting ticket"
     );
 }
 
@@ -1266,4 +1274,90 @@ fn a_quiet_row_does_not_hide_a_later_one() {
     pasar(&base, inbox, t0 + 3600, &ej, &|_: &str| false).expect("pass");
     assert_eq!(textos(inbox, "PM-a").len(), 1, "the first row never woke");
     assert_eq!(abiertas_vencidas(&base, t0 + 3600), 0);
+}
+
+fn asegurar(
+    base: &rusqlite::Connection,
+    holder: &str,
+    message_id: &str,
+    object: &str,
+) -> relay_avisos::compromiso::Asegurado {
+    relay_avisos::compromiso::asegurar_compromiso(
+        base,
+        &relay_avisos::compromiso::EnsureRequest {
+            holder,
+            message_id,
+            sender: "motor",
+            when: ABIERTA,
+            object,
+            origin: "",
+            facts: &relay_avisos::siguiente::Hechos::default(),
+        },
+    )
+    .expect("ensure")
+}
+
+fn abiertas_en(base: &rusqlite::Connection, prefijo: &str) -> Vec<(String, String, String)> {
+    relay_log::compromiso::abiertos(base)
+        .expect("rows")
+        .into_iter()
+        .filter_map(|e| {
+            let o = e.objeto.clone()?;
+            o.starts_with(prefijo).then_some((e.para, e.id, o))
+        })
+        .collect()
+}
+
+/// COMPROMISO-UNO-POR-OBJETO: two producers ensuring the same object for
+/// different holders leave one open row (6 objects held twice on 12-19:
+/// a dev row plus claude's `trabado:lanzable`). The ladder decides who
+/// holds it: a launch hands it to the dev, a live dev keeps it against a
+/// PM or role, an escalation climbs from the PM to a role and never falls
+/// back.
+#[test]
+fn one_open_commitment_per_object_whoever_ensures_it() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let base = relay_log::conectar(&relay_log::ruta_db(tmp.path())).expect("db");
+
+    asegurar(&base, "PM-x", "tablero:T@1", "ticket:T");
+    let dev = asegurar(&base, "dev-T", "T--PM-x--1", "ticket:T");
+    assert!(dev.is_new, "the launch hands the ticket to its dev");
+    let claude = asegurar(&base, "claude", "M-20038", "ticket:T");
+    assert!(!claude.is_new, "a live dev keeps its ticket");
+    asegurar(&base, "PM-x", "tablero:T@2", "ticket:T");
+    assert_eq!(
+        abiertas_en(&base, "ticket:T"),
+        vec![(
+            "dev-T".to_string(),
+            "T--PM-x--1".to_string(),
+            "ticket:T".to_string()
+        )],
+        "one row, held by the dev"
+    );
+
+    asegurar(&base, "PM-x", "M-1", "pr:owner/app#7@h1");
+    let po = asegurar(&base, "po", "M-2", "pr:owner/app#7@h1");
+    assert!(po.is_new, "the escalation hands the PR to the PO");
+    asegurar(&base, "PM-x", "M-3", "pr:owner/app#7@h2");
+    assert_eq!(
+        abiertas_en(&base, "pr:"),
+        vec![(
+            "po".to_string(),
+            "M-2".to_string(),
+            "pr:owner/app#7@h1".to_string()
+        )],
+        "one row on the PR, held by the PO: the PM never takes it back"
+    );
+    let nuevo = asegurar(&base, "po", "M-4", "pr:owner/app#7@h2");
+    assert!(nuevo.is_new, "the holder's new head moves the row");
+    assert_eq!(
+        abiertas_en(&base, "pr:"),
+        vec![(
+            "po".to_string(),
+            "M-2".to_string(),
+            "pr:owner/app#7@h2".to_string()
+        )],
+        "the same row follows the head"
+    );
+    assert_eq!(nuevo.encargo.head.as_deref(), Some("h2"));
 }
