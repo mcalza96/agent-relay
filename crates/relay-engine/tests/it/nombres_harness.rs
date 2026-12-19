@@ -14,6 +14,7 @@ use std::path::Path;
 const PERMITIDOS: &[(&str, usize)] = &[
     ("carga_pase.rs", 2),
     ("destinatario_envio.rs", 1),
+    ("efectos_motor.rs", 3),
     ("lanzador/entorno_dev.rs", 25),
     ("lanzador/real.rs", 5),
     ("lanzador/registrar.rs", 1),

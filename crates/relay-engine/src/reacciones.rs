@@ -106,7 +106,7 @@ pub enum Razon {
 impl Razon {
     /// The stable word of the reason.
     #[must_use]
-    pub fn texto(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::SinReporte => "sin-reporte",
             Self::TiendaMuda => "tienda-sin-respuesta",

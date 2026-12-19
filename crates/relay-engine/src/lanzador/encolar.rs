@@ -478,7 +478,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             let detalle = match entrada.map(|e| (s(e, "session").unwrap_or(""), viveza(e, p))) {
                 Some((sid, crate::reacciones::Viveza::Viva)) => format!(" con dev vivo {sid}"),
                 Some((_, crate::reacciones::Viveza::NoConsultable(r))) => {
-                    format!(" no observable ({})", r.texto())
+                    format!(" no observable ({})", r.as_str())
                 }
                 _ => String::new(),
             };

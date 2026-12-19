@@ -30,7 +30,7 @@ impl ObservarSesion for PorViveza {
             Viveza::NoConsultable(razon) => Err(NoObservada(format!(
                 "el harness {} no informa el estado de la sesión ({})",
                 self.harness,
-                razon.texto()
+                razon.as_str()
             ))),
         }
     }

@@ -419,7 +419,7 @@ fn sin_hooks_no_verificable_con_razon_y_cuenta_para_el_cupo() {
     let nada = Reportado(None);
     let v = viveza_de(&claude, Some(&nada), |_| true, |_, _| true);
     assert_eq!(v, Viveza::NoConsultable(Razon::SinReporte));
-    assert_eq!(Razon::SinReporte.texto(), "sin-reporte");
+    assert_eq!(Razon::SinReporte.as_str(), "sin-reporte");
     assert_eq!(
         relay_engine::lanzador::vivos::corriendo(Some(&nada), &claude),
         None

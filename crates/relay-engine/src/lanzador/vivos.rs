@@ -121,7 +121,7 @@ pub fn no_verificables(
         relay_core::proceso::viva,
         relay_core::proceso::sigue,
     ) {
-        crate::reacciones::Viveza::NoConsultable(r) => Some(r.texto()),
+        crate::reacciones::Viveza::NoConsultable(r) => Some(r.as_str()),
         _ => None,
     };
     vivos_en(root, &|e| corriendo(puerto, e))
