@@ -88,7 +88,7 @@ mod pruebas {
     use super::*;
     use relay_core::proceso::Fuente;
 
-    const ID: &str = "TK-1--PM-a--001";
+    const ID: &str = "P-1";
 
     /// A proven stop marks `detenido` and sends nothing.
     #[test]
@@ -97,7 +97,7 @@ mod pruebas {
         let root = dir.path();
         std::fs::create_dir_all(root.join(".lanzar")).unwrap();
         let datos = serde_json::json!({
-            "id": ID, "ticket": "T-1", "pm": "PM-x", "status": "lanzado"
+            "id": ID, "ticket": "T-1", "pm": "PM-x", "status": "delivered", "commit": "a".repeat(40)
         });
         std::fs::write(
             root.join(".lanzar").join(format!("{ID}.delivery")),
@@ -105,10 +105,7 @@ mod pruebas {
         )
         .unwrap();
         anotar(root, ID, &datos, &Detencion::Probada(Fuente::Ausente));
-        let recibo: Value = serde_json::from_str(
-            &std::fs::read_to_string(root.join(".lanzar").join(format!("{ID}.delivery"))).unwrap(),
-        )
-        .unwrap();
+        let recibo = relay_log::receipt_at(root, ID).expect("recibo");
         assert_eq!(recibo["detencion"], "detenido");
         assert!(
             relay_notify::mailbox::Mailbox::new(root, "PM-x")
@@ -128,7 +125,7 @@ mod pruebas {
         let root = dir.path();
         std::fs::create_dir_all(root.join(".lanzar")).unwrap();
         let datos = serde_json::json!({
-            "id": ID, "ticket": "T-1", "pm": "PM-x", "status": "lanzado"
+            "id": ID, "ticket": "T-1", "pm": "PM-x", "status": "delivered", "commit": "a".repeat(40)
         });
         std::fs::write(
             root.join(".lanzar").join(format!("{ID}.delivery")),
@@ -136,10 +133,7 @@ mod pruebas {
         )
         .unwrap();
         anotar(root, ID, &datos, &Detencion::SinPrueba("sigue 99".into()));
-        let recibo: Value = serde_json::from_str(
-            &std::fs::read_to_string(root.join(".lanzar").join(format!("{ID}.delivery"))).unwrap(),
-        )
-        .unwrap();
+        let recibo = relay_log::receipt_at(root, ID).expect("recibo");
         assert_eq!(recibo["detencion"], "detencion_incierta");
         assert_eq!(recibo["detencion_razon"], "sigue 99");
         let avisos = relay_notify::mailbox::Mailbox::new(root, "PM-x")

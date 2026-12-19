@@ -564,7 +564,7 @@ mod tests {
     /// SESION-DETENER-AL-CERRAR: the receipt's harness, not a literal in the
     /// engine, picks how the session stops. A claude receipt runs
     /// `claude stop <short id>` (a PATH double records it); a codex receipt
-    /// stops nothing and says why.
+    /// with no recorded pid says the real exit.
     // The double is a `#!/bin/sh` script (WIN-CI-BLOQUEANTE); Windows has no
     // `sh`. The engine's stop path is covered on Windows by relay-core.
     #[cfg(unix)]
@@ -607,7 +607,7 @@ mod tests {
             std::fs::read_to_string(&log).unwrap().trim(),
             "stop c8563b52"
         );
-        assert!(codex_res.unwrap_err().contains("no soporta interrumpir"));
+        assert!(codex_res.unwrap_err().contains("a mano"));
         assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
     }
 }
