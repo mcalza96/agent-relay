@@ -564,6 +564,7 @@ fn a_launched_discard_goes_terminal_in_the_table_and_leaves_vivos() {
 /// opencode adapter was retired, so no live dev could be discarded. It is
 /// native now: a claude-harness dev is stopped through the one factory door
 /// and the discard proceeds only with proof of exit.
+#[cfg(unix)]
 #[test]
 fn detener_is_native_and_discards_a_stopped_dev() {
     let m = Mundo::nuevo();
@@ -597,6 +598,7 @@ fn detener_is_native_and_discards_a_stopped_dev() {
 
 /// PATH with a fake claude that logs `stop` and answers `agents --json`
 /// with `agentes`; the launch record names the claude harness.
+#[cfg(unix)]
 fn con_claude(m: &Mundo, agentes: &str) -> String {
     let mut entry = m.entry.clone();
     entry["harness"] = json!("claude");
@@ -628,6 +630,7 @@ fn con_claude(m: &Mundo, agentes: &str) -> String {
 /// A session still listed after `stop` is `SinPrueba`: the receipt records
 /// `detencion_incierta`, the worktree and slot stay taken, and the command
 /// fails instead of reporting a discard it did not do.
+#[cfg(unix)]
 #[test]
 fn an_unproven_stop_is_detencion_incierta_and_keeps_everything() {
     let m = Mundo::nuevo();
@@ -755,6 +758,7 @@ fn an_orphan_receipt_without_launch_or_queue_is_terminalized() {
 
 /// A receipt in `estado` registering PR `pr`, both as the live file and as
 /// the table row the discard and the PR's live set read.
+#[cfg(unix)]
 fn entregar_pr(m: &Mundo, estado: &str, pr: u64) {
     let mut recibo = m.entry.clone();
     recibo["status"] = json!(estado);
