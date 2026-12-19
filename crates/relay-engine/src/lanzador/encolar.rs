@@ -153,7 +153,10 @@ pub fn abierto(root: &Path, ticket: &str, retry: bool, p: &dyn Puerto) -> Option
     pedido_abierto(&cola, &resueltos, ticket, retry)
 }
 
-/// `_review_pending`: a fresh report or a succeeded idle turn.
+/// `_review_pending`: a fresh report, or a succeeded last turn whose dev
+/// is gone. Whether it is gone is [`crate::reacciones::viveza_de`]'s answer
+/// (VIVEZA-RESTO): an idle session whose recorded process still runs is
+/// still working, and an unobservable one proves nothing.
 fn revision_pendiente(root: &Path, e: &Value, p: &dyn Puerto) -> bool {
     if let (Some(exp), Some(ts)) = (s(e, "expected"), s(e, "ts")) {
         let reporte = real(root).parent().unwrap_or(root).join(exp);
@@ -170,7 +173,17 @@ fn revision_pendiente(root: &Path, e: &Value, p: &dyn Puerto) -> bool {
         }
     }
     s(e, "session")
-        .is_some_and(|sid| !matches!(p.estado(sid), None | Some("ocupada")) && p.turno_ok(sid))
+        .is_some_and(|sid| viveza(e, p) == crate::reacciones::Viveza::Muerta && p.turno_ok(sid))
+}
+
+/// The one liveness answer for a launch entry, through `p`.
+fn viveza(e: &Value, p: &dyn Puerto) -> crate::reacciones::Viveza {
+    crate::reacciones::viveza_de(
+        e,
+        Some(p),
+        relay_core::proceso::viva,
+        relay_core::proceso::sigue,
+    )
 }
 
 fn cambio(a: &str, datos: Map<String, Value>) -> Cambio {
@@ -352,22 +365,53 @@ pub fn causa_heredada(root: &Path, ticket: &str) -> Option<String> {
         .and_then(|d| relay_log::parse_revision_cause(&d.causa).map(str::to_string))
 }
 
+/// Causa derivada del último lanzamiento del `ticket` (CAUSA-DERIVADA): el
+/// hecho ya registrado en su recibo (corte del vigía, texto de error del
+/// proveedor, atasco, detención pedida). `None` cuando no hay hecho que la
+/// nombre: el retry sigue rechazándose con el uso exacto.
+fn causa_del_predecesor(root: &Path, ticket: &str) -> Option<String> {
+    let log = relay_log::launches_at(root);
+    let entry = log.iter().rev().find(|e| s(e, "ticket") == Some(ticket))?;
+    let pid = s(entry, "id")?;
+    let recibo = crate::receipt_base::show(root, pid);
+    let sesion = recibo
+        .as_ref()
+        .and_then(|r| r.get("session").and_then(Value::as_str))
+        .map(str::to_string)
+        .or_else(|| s(entry, "session").map(str::to_string))
+        .unwrap_or_default();
+    let detencion = recibo.as_ref().is_some_and(|r| {
+        r.get("detencion").and_then(Value::as_str) == Some(crate::detencion::DETENIDO)
+            || r.get("status")
+                .and_then(Value::as_str)
+                .is_some_and(|st| relay_log::consultas::normalizar(st) == "detenido")
+    });
+    let hechos = relay_log::causa_derivada::hechos(
+        recibo.as_ref(),
+        relay_log::causa_derivada::corte_del_vigia(root, &sesion),
+        detencion,
+        false,
+    );
+    relay_log::causa_derivada::derivar(&hechos).map(|c| c.nombre().to_string())
+}
+
 /// Enqueues the request and returns its id, or the refusal text.
 pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     // A retry relaunches with a closed cause (RETRY-CAUSA-REVISION): the
     // review list, so rework after a `devuelve` keeps its real cause. The
     // explicit `--causa` wins when it parses; without one the previous
-    // request's `Devuelto` cause is inherited. Without either the superseded
-    // event could not be counted per day, so the retry is refused.
-    let heredada: Option<String> = if q.retry && q.cause.is_none() {
-        causa_heredada(q.root, q.ticket)
+    // request's `Devuelto` cause is inherited, else the cause derived from
+    // the recorded fact (CAUSA-DERIVADA). Without any the superseded event
+    // could not be counted per day, so the retry is refused.
+    let derivada: Option<String> = if q.retry && q.cause.is_none() {
+        causa_heredada(q.root, q.ticket).or_else(|| causa_del_predecesor(q.root, q.ticket))
     } else {
         None
     };
     let cause = if q.retry {
         match q.cause.and_then(relay_log::parse_revision_cause) {
             Some(cause) => Some(cause),
-            None => match heredada.as_deref() {
+            None => match derivada.as_deref() {
                 Some(causa) => Some(causa),
                 None => return Err(relay_log::launch_usage()),
             },
@@ -422,13 +466,13 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             }
         }
         if let Some(a) = abierto(&root, q.ticket, q.retry, p) {
-            let sid = log
+            let entrada = log
                 .iter()
                 .find(|e| s(e, "id") == Some(&a))
-                .and_then(|e| s(e, "session"));
-            let detalle = match sid.map(|x| p.estado(x)) {
-                Some(Some("ocupada")) => format!(" con dev vivo {}", sid.unwrap_or("")),
-                Some(None | Some("muerta")) => " no observable".into(),
+                .filter(|e| s(e, "session").is_some());
+            let detalle = match entrada.map(|e| (s(e, "session").unwrap_or(""), viveza(e, p))) {
+                Some((sid, crate::reacciones::Viveza::Viva)) => format!(" con dev vivo {sid}"),
+                Some((_, crate::reacciones::Viveza::NoConsultable)) => " no observable".into(),
                 _ => String::new(),
             };
             return Err(format!(
@@ -599,12 +643,7 @@ pub struct PuertoOpencode {
 
 impl Puerto for PuertoOpencode {
     fn corriendo(&self, entry: &Value) -> Option<bool> {
-        let hechos = procesados(&self.root);
-        super::vivos::corriendo_opencode(
-            self.opencode.as_ref()?,
-            &|sid| hechos.contains(sid),
-            entry,
-        )
+        super::vivos::corriendo(Some(self), entry)
     }
     fn estado(&self, sid: &str) -> Option<&'static str> {
         use relay_harness::sesion::{Estado as S, ObservarSesion};

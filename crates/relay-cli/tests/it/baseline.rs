@@ -11,10 +11,8 @@
 #![allow(clippy::expect_used)]
 #![allow(clippy::unwrap_used)]
 
-use relay_core::testkit::binario;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Command;
 
 /// Hermetic env, like the Python baseline's isolated one: a blank HOME with
 /// no skill (the freshness gate passes through), no session, far from any
@@ -33,7 +31,7 @@ fn entorno(tmp: &Path) -> Vec<(String, String)> {
 }
 
 fn corre(nombre: &str, args: &[&str], tmp: &Path) -> (i32, String, String) {
-    let mut cmd = Command::new(binario());
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.arg(nombre);
     cmd.args(args);
     cmd.current_dir(tmp);
@@ -169,7 +167,7 @@ fn desconocidos_nunca_delegan_a_python() {
 #[test]
 fn superficie_en_ingles_y_sin_alias() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let mut cmd = Command::new(binario());
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.arg("--help");
     cmd.current_dir(tmp.path());
     cmd.env_clear();

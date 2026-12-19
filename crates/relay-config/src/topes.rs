@@ -102,6 +102,13 @@ pub struct Topes {
     pub pr_quieta_min: f64,
     /// Merged PRs shown per project in the panel efficiency block.
     pub panel_prs_n: f64,
+    /// Grace after a delivery before an idle, still-live dev is stopped
+    /// (DEV-VIDA-INTENTO point 2), in seconds.
+    pub cierre_entrega_s: f64,
+    /// Hard cap of one attempt (`lanzado`) without real progress before it
+    /// fails, frees its slot and escalates (DEV-VIDA-INTENTO point 4), in
+    /// seconds.
+    pub intento_tope_s: f64,
 }
 
 impl Default for Topes {
@@ -161,6 +168,8 @@ impl Default for Topes {
             relay_procesos_alarma: 200.0,
             pr_quieta_min: 30.0,
             panel_prs_n: 10.0,
+            cierre_entrega_s: 120.0,
+            intento_tope_s: 21600.0,
         }
     }
 }
@@ -220,6 +229,8 @@ pub const CLAVES: &[&str] = &[
     "relay_procesos_alarma",
     "pr_quieta_min",
     "panel_prs_n",
+    "cierre_entrega_s",
+    "intento_tope_s",
 ];
 
 /// Número no negativo desde un valor TOML, o el motivo para el aviso.
@@ -311,6 +322,8 @@ impl<'de> Deserialize<'de> for Topes {
         tope!(mapa, salida, relay_procesos_alarma);
         tope!(mapa, salida, pr_quieta_min);
         tope!(mapa, salida, panel_prs_n);
+        tope!(mapa, salida, cierre_entrega_s);
+        tope!(mapa, salida, intento_tope_s);
         if let Some(clave) = mapa.keys().next() {
             return Err(D::Error::custom(format!("umbral desconocido {clave:?}")));
         }
@@ -326,7 +339,7 @@ impl Serialize for Topes {
         S: serde::Serializer,
     {
         use serde::ser::SerializeStruct as _;
-        let mut estado = salida.serialize_struct("Topes", 50)?;
+        let mut estado = salida.serialize_struct("Topes", 55)?;
         macro_rules! campo {
             ($f:ident) => {{
                 let v = self.$f;
@@ -398,6 +411,8 @@ impl Serialize for Topes {
         campo!(relay_procesos_alarma);
         campo!(pr_quieta_min);
         campo!(panel_prs_n);
+        campo!(cierre_entrega_s);
+        campo!(intento_tope_s);
         estado.end()
     }
 }

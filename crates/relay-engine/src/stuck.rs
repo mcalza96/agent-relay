@@ -38,6 +38,17 @@ pub const STUCK_TIMEOUT_S: f64 = 21_600.0;
 /// being reported alive.
 pub const DEAD_DEV_GRACE_S: f64 = 600.0;
 
+/// Prefix of the reason a live `lanzado` past its per-attempt cap writes
+/// (DEV-VIDA-INTENTO point 4), under the `atascado:` prefix
+/// [`already_swept`] recognises.
+pub const CAP_REASON_PREFIX: &str = "atascado: lanzado sobre el tope";
+
+/// Reason a live `lanzado` without real progress past `cap_s` lands with.
+#[must_use]
+pub fn cap_reason(cap_s: f64) -> String {
+    format!("{CAP_REASON_PREFIX} {}s", cap_s as u64)
+}
+
 /// Window a commit or worktree write still counts as a sign of life
 /// (30 min): a dev that committed or wrote that recently is working, even
 /// when its harness session already reads dead (the watcher cuts without
@@ -179,6 +190,10 @@ pub struct Input<'a> {
     /// dev showing these is working with a stale session record, never a
     /// dead dev: the sweep keeps its receipt however old.
     pub recent_activity: bool,
+    /// Hard cap of one attempt (`[topes] intento_tope_s`, only gates a live
+    /// `lanzado`): past it without recent signs of life the attempt fails
+    /// instead of holding its slot forever (DEV-VIDA-INTENTO point 4).
+    pub attempt_cap_s: f64,
     /// Now, in epoch seconds.
     pub now: f64,
 }
@@ -186,10 +201,11 @@ pub struct Input<'a> {
 /// The discard-or-Caido reason, or `None` when the receipt stays.
 ///
 /// Age is only the minimum threshold: past it, only a fact without an owner
-/// leaves limbo. A live dev (`lanzado`), recent signs of life on a `lanzado`
-/// whose session reads dead, a queue file (`encolado`), a live gate row or
-/// a green verdict (`en_gate`) owns the receipt; a dead end past the
-/// deadline does not. A dead `lanzado` past the grace always leaves to
+/// leaves limbo. Recent signs of life on a `lanzado`, a queue file
+/// (`encolado`), a live gate row or a green verdict (`en_gate`) owns the
+/// receipt; a dead end past the deadline does not. A live dev owns its
+/// `lanzado` only up to the per-attempt cap ([`Input::attempt_cap_s`]).
+/// A dead `lanzado` past the grace, or a live one past the cap, leaves to
 /// `Caido`, with or without work on disk (the work only changes the PM
 /// notice to an `[encargo]`).
 #[must_use]
@@ -203,8 +219,8 @@ pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
         return None;
     }
     // A `lanzado` with a dead session only gets the short grace
-    // (DEV-MUERTO-PRONTO); every other case keeps the owner-wide 6 h.
-    // A live `lanzado` still never goes, however old.
+    // (DEV-MUERTO-PRONTO); a live one its per-attempt cap
+    // (DEV-VIDA-INTENTO); every other case keeps the owner-wide 6 h.
     let entregado_a_cola = input.gate_live || input.gate_verdict == Some(GateVerdict::Green);
     // ROJO-NO-ES-CAIDO: a `lanzado` whose delivery the gate judged red is
     // a delivered dev awaiting rework, not a dead one. The red verdict
@@ -220,6 +236,13 @@ pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
         return None;
     }
     let sin_dev = name == "lanzado" && !input.session_alive;
+    // DEV-VIDA-INTENTO point 4: a live `lanzado` is no longer kept forever;
+    // past the per-attempt cap without signs of life it fails like a dead
+    // one, so its slot frees and the PM hears it.
+    if name == "lanzado" && input.session_alive {
+        return (input.now - started > input.attempt_cap_s)
+            .then(|| cap_reason(input.attempt_cap_s));
+    }
     let deadline = if sin_dev {
         DEAD_DEV_GRACE_S
     } else {
@@ -230,7 +253,6 @@ pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
     }
     match name {
         "encolado" if input.queue_held => None,
-        "lanzado" if input.session_alive => None,
         "en_gate" if entregado_a_cola => None,
         _ => reason_for(name),
     }
@@ -341,7 +363,7 @@ pub fn dead_dev_notice(
         "[encargo] {ticket}: {id} ended without delivery with work on disk \
          (commits past the base or uncommitted changes): the work stays in \
          {rescued}; relaunch with `relay inbox lanzar {} --pm {pm} \
-         --ticket {ticket} --retry --causa bug-flujo`; nothing was swept so \
+         --ticket {ticket} --retry`; nothing was swept so \
          that work is not lost.",
         inbox.display(),
     )
@@ -354,11 +376,35 @@ pub fn dead_dev_notice(
 /// [`already_swept`]).
 #[must_use]
 pub fn caido_notice(ticket: &str, id: &str, reason: &str, inbox: &Path, pm: &str) -> String {
+    let hecho = if reason.starts_with(CAP_REASON_PREFIX) {
+        "ran past the per-attempt cap without progress; its dev is stopped and its slot freed"
+    } else {
+        "ended without delivery with a dead dev"
+    };
     format!(
-        "[stuck] {ticket}: {id} ended without delivery with a dead dev; \
+        "[stuck] {ticket}: {id} {hecho}; \
          now Caido ({reason}). Relaunch with \
-         `relay inbox lanzar {} --pm {pm} --ticket {ticket} --retry --causa bug-flujo` \
+         `relay inbox lanzar {} --pm {pm} --ticket {ticket} --retry` \
          if still wanted.",
         inbox.display(),
     )
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    /// CAUSA-DERIVADA: los avisos no dictan la causa del PM; el motor la
+    /// deriva del hecho registrado.
+    #[test]
+    fn los_avisos_no_dictan_la_causa_del_pm() {
+        let en = Path::new("/g/inbox");
+        for texto in [
+            notice("T", "P", "lanzado", "atascado: lanzado 600s"),
+            caido_notice("T", "P", "atascado: lanzado 600s", en, "PM-a"),
+            dead_dev_notice("T", "P", "/w", "dev/P", en, "PM-a"),
+        ] {
+            assert!(!texto.contains("--causa"), "{texto}");
+        }
+    }
 }

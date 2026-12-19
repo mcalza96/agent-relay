@@ -2,9 +2,7 @@
 //! line yields the expected anchor; with a PM `AGENT_RELAY_BUZON` the PM
 //! anchor and its pending block come out. Both cases live in this one test.
 
-use relay_core::testkit::binario;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static CONTADOR: AtomicU64 = AtomicU64::new(0);
@@ -36,7 +34,7 @@ fn proyecto() -> PathBuf {
 
 /// `relay ancla <proyecto>` with a controlled turn identity.
 fn corre(dir: &Path, buzon: Option<&str>) -> (i32, String) {
-    let mut cmd = Command::new(binario());
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.arg("ancla").arg(dir);
     for var in [
         "AGENT_RELAY_BUZON",

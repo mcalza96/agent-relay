@@ -693,10 +693,13 @@ fn avisar_ronda(
 /// A claim whose head is no longer registered is discarded. With an output
 /// file, the verdict is recorded (or the failure, when the JSON is invalid).
 /// Without one, a dead session and an expired claim count as a failed review;
-/// a live one (busy or idle) is waited on up to [`LIMITE_REVISION_S`]. Every path retires the claim; nothing here blocks a merge.
+/// a live one is waited on up to [`LIMITE_REVISION_S`]. Liveness is
+/// `viveza` (production: [`crate::reacciones::viveza_de`], the one owner;
+/// an idle session whose recorded process still runs is alive). Every path
+/// retires the claim; nothing here blocks a merge.
 pub fn procesar(
     root: &Path,
-    estado: &dyn Fn(&Value) -> Option<&'static str>,
+    viveza: &dyn Fn(&Value) -> crate::reacciones::Viveza,
     entorno: &dyn Entorno,
     ahora_s: f64,
 ) {
@@ -727,16 +730,17 @@ pub fn procesar(
             Some(texto) => recibir(root, entry, &texto, entorno),
             None => {
                 let sesion = texto(entry, "session");
+                use crate::reacciones::Viveza;
                 let vivo = if sesion.is_empty() {
-                    None
+                    Viveza::NoConsultable
                 } else {
-                    estado(entry)
+                    viveza(entry)
                 };
                 let ts = relay_core::tiempo::parsear_iso(&entrada.ts).unwrap_or(ahora_s);
                 match vivo {
                     // Only a dead session (its process ended) has finished
                     // without a verdict.
-                    Some("muerta") => caer(
+                    Viveza::Muerta => caer(
                         root,
                         entry,
                         "la sesión terminó sin escribir su veredicto",
@@ -745,18 +749,18 @@ pub fn procesar(
                     // A live session, busy or idle between the steps of its
                     // turn, is waited on, but not forever: past the limit it
                     // counts as failed like an unobservable one.
-                    Some(otro) => {
+                    Viveza::Viva => {
                         if ahora_s - ts < LIMITE_REVISION_S {
                             continue;
                         }
                         caer(
                             root,
                             entry,
-                            &format!("la revisión agotó su tiempo sin veredicto (sesión {otro})"),
+                            "la revisión agotó su tiempo sin veredicto (sesión viva)",
                             entorno,
                         )
                     }
-                    None => {
+                    Viveza::NoConsultable => {
                         // No session yet: an expired claim never started.
                         // With an unobservable session, wait up to two hours.
                         let limite = if sesion.is_empty() {
@@ -1035,6 +1039,7 @@ pub fn metricas(gestion: &Path) -> Metricas {
 #[allow(clippy::unwrap_used)]
 mod pruebas {
     use super::*;
+    use crate::reacciones::Viveza;
     use relay_core::ids::PedidoId;
     use relay_git::arbol::GitCli;
 
@@ -1405,7 +1410,7 @@ mod pruebas {
             "2026-12-19T00:00:00Z",
         )
         .unwrap();
-        let estado = |_: &Value| Some("muerta");
+        let estado = |_: &Value| Viveza::Muerta;
         procesar(&c.root, &estado, &entorno(), 1.0);
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
         let revs = relay_log::consultas::revisiones_de(&base, "P-1");
@@ -1452,7 +1457,7 @@ mod pruebas {
         )
         .unwrap();
         let ts = relay_core::tiempo::parsear_iso(cuando).unwrap();
-        let estado = |_: &Value| Some("ocupada");
+        let estado = |_: &Value| Viveza::Viva;
         // Within the limit the busy session is waited on: no event.
         procesar(&c.root, &estado, &entorno(), ts + 10.0);
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
@@ -1464,7 +1469,11 @@ mod pruebas {
         let revs = relay_log::consultas::revisiones_de(&base, "P-1");
         assert_eq!(revs.len(), 1);
         assert_eq!(revs[0].veredicto, None, "a failure, not a vote");
-        assert!(revs[0].motivo.as_deref().unwrap_or("").contains("ocupada"));
+        assert!(revs[0]
+            .motivo
+            .as_deref()
+            .unwrap_or("")
+            .contains("sesión viva"));
     }
 
     /// Writes a launched claim for `lente` of `P-1` at `h`, waiting on
@@ -1520,7 +1529,7 @@ mod pruebas {
             &[LENTE_INVERSO],
             "2026-12-19T00:00:00Z",
         );
-        let estado = |_: &Value| Some("inactiva");
+        let estado = |_: &Value| Viveza::Viva;
         procesar(&c.root, &estado, &entorno(), ts + 10.0);
         assert!(revisiones(&c).is_empty(), "an idle session is waited on");
         assert!(cola(&c)
@@ -1541,7 +1550,7 @@ mod pruebas {
             &[LENTE_INVERSO],
             "2026-12-19T00:00:00Z",
         );
-        let estado = |_: &Value| Some("muerta");
+        let estado = |_: &Value| Viveza::Muerta;
         procesar(&c.root, &estado, &entorno(), ts + 10.0);
         procesar(&c.root, &estado, &entorno(), ts + 20.0);
         let revs = revisiones(&c);
@@ -1567,9 +1576,9 @@ mod pruebas {
         escribir_veredicto(&c, &h, LENTE_INVERSO);
         let estado = |e: &Value| {
             if texto(e, "lente") == LENTE_INVERSO {
-                Some("muerta")
+                Viveza::Muerta
             } else {
-                Some("inactiva")
+                Viveza::Viva
             }
         };
         procesar(&c.root, &estado, &entorno(), ts + 10.0);
@@ -1600,7 +1609,7 @@ mod pruebas {
             &[LENTE_INVERSO],
             "2026-12-19T00:00:00Z",
         );
-        let estado = |_: &Value| Some("inactiva");
+        let estado = |_: &Value| Viveza::Viva;
         procesar(&c.root, &estado, &entorno(), ts + LIMITE_REVISION_S + 1.0);
         let revs = revisiones(&c);
         assert_eq!(revs.len(), 1);

@@ -4,31 +4,11 @@
 //! `github` escribe la forja que las semillas RETRY-* repiten.
 #![forbid(unsafe_code)]
 
+pub mod bin;
 pub mod github;
 pub mod repo;
 
 pub use repo::git;
-
-use std::path::PathBuf;
-
-/// Ruta del binario `relay` bajo prueba.
-///
-/// Cargo define `CARGO_BIN_EXE_relay` al compilar los tests de integración de
-/// `relay-cli`, no los de este crate: se lee en ejecución y, si el test corre
-/// a mano sin esa variable, se usa el `relay` hermano del directorio `deps/`
-/// donde vive el binario de test.
-pub fn binario() -> PathBuf {
-    if let Some(ruta) = std::env::var_os("CARGO_BIN_EXE_relay") {
-        return PathBuf::from(ruta);
-    }
-    crate::entorno::exe_real()
-        .and_then(|exe| {
-            exe.parent()
-                .and_then(std::path::Path::parent)
-                .map(std::path::Path::to_path_buf)
-        })
-        .map_or_else(|| PathBuf::from("relay"), |dir| dir.join("relay"))
-}
 
 use crate::entorno::{Entorno, Reloj};
 use crate::evento::Instante;

@@ -11,43 +11,14 @@ use super::lanzar::lanzar;
 use super::real::Real;
 use super::reconciliar::{pid_vivo, reconciliar, Reconcilio};
 use super::uno::Tick;
-use super::vivos::{corriendo_opencode, vivos_en};
+use super::vivos::{corriendo, vivos_en};
 use crate::consumidor::ahora_iso;
-use crate::vida_lecturas::procesados;
 use relay_core::json::texto as campo;
 use relay_git::arbol::Git;
 use relay_harness::sesion::Opencode;
 use relay_request::recibo_escritor::{actualizar, Cambio};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-
-/// Session state of one claim, by the harness it declares: opencode's store
-/// answers for opencode; a harness without a store reader is read by the
-/// process its launch recorded (`dev {pid, inicio}`), so a claude/grok
-/// reviewer falls when it dies instead of waiting out the claim's two hours.
-/// `None` (unobservable) keeps the time limit in charge.
-fn sesion_del_reclamo(e: &Value, opencode: Option<&Opencode>) -> Option<&'static str> {
-    use relay_harness::sesion::{Estado as S, ObservarSesion};
-    let sid = campo(e, "session");
-    if sid.is_empty() {
-        return None;
-    }
-    let estado = if relay_harness::tienda::propia(campo(e, "harness")) {
-        opencode?.estado(sid).ok()?
-    } else {
-        let (pid, desde) = crate::reacciones::proceso_dev(e)?;
-        if relay_core::proceso::sigue(pid, desde) {
-            S::Ocupada
-        } else {
-            S::Muerta
-        }
-    };
-    Some(match estado {
-        S::Ocupada => "ocupada",
-        S::Inactiva => "inactiva",
-        S::Muerta => "muerta",
-    })
-}
 
 /// The real world of one launcher tick.
 pub struct TickReal<'a, G: Git> {
@@ -64,11 +35,11 @@ pub struct TickReal<'a, G: Git> {
 
 impl<G: Git> TickReal<'_, G> {
     fn corriendo(&self) -> impl Fn(&Value) -> Option<bool> + '_ {
-        let hechos = procesados(self.root);
-        move |e: &Value| {
-            let o = self.opencode.as_ref()?;
-            corriendo_opencode(o, &|sid| hechos.contains(sid), e)
-        }
+        let puerto = super::encolar::PuertoOpencode {
+            root: self.root.to_path_buf(),
+            opencode: self.opencode.clone(),
+        };
+        move |e: &Value| corriendo(Some(&puerto), e)
     }
 
     fn project_path(&self, c: &Candidato) -> PathBuf {
@@ -210,15 +181,27 @@ impl<G: Git> Tick for TickReal<'_, G> {
         // REVISORES-AL-REGISTRAR: the reviewer lane is drained here too. A
         // finished verdict is recorded and noticed; a dead one is noticed as
         // unavailable. Nothing of it blocks the dev queue.
-        let estado =
-            |e: &Value| -> Option<&'static str> { sesion_del_reclamo(e, self.opencode.as_ref()) };
+        // The one liveness owner (VIVEZA-INACTIVA-NO-ES-MUERTA): the claim's
+        // own harness first, the process its launch recorded behind it.
+        let puerto = super::encolar::PuertoOpencode {
+            root: self.root.to_path_buf(),
+            opencode: self.opencode.clone(),
+        };
+        let viveza = |e: &Value| {
+            crate::reacciones::viveza_de(
+                e,
+                Some(&puerto),
+                relay_core::proceso::viva,
+                relay_core::proceso::sigue,
+            )
+        };
         let entorno = crate::avisos_real::EntornoReal {
             root: self.root.to_path_buf(),
             relay: self.relay.map(std::path::Path::to_path_buf),
         };
         crate::revisores::procesar(
             self.root,
-            &estado,
+            &viveza,
             &entorno,
             relay_core::entorno::epoch_now(),
         );
@@ -477,47 +460,5 @@ impl<G: Git> Tick for TickReal<'_, G> {
             relay_harness::sesion::invalidar_corridas();
         }
         sid
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod pruebas {
-    use super::*;
-    use serde_json::json;
-
-    /// A reviewer claim of `harness`, with the launch record when given.
-    fn claim(harness: &str, dev: Option<(u32, u64)>) -> Value {
-        let mut e = json!({"rol": "revisor", "session": "s-1", "harness": harness});
-        if let Some((pid, inicio)) = dev {
-            e["dev"] = json!({"pid": pid, "inicio": inicio});
-        }
-        e
-    }
-
-    #[test]
-    fn el_harness_del_reclamo_elige_el_lector() {
-        let yo = std::process::id();
-        let inicio = relay_core::proceso::inicio(yo).unwrap();
-        // A store at hand that knows nothing of this session: a reader that
-        // were always opencode would answer `None` for the rows below.
-        let tienda = Opencode::en("/no/existe");
-        // A harness without a store reads its process: alive is busy...
-        assert_eq!(
-            sesion_del_reclamo(&claim("grok", Some((yo, inicio))), Some(&tienda)),
-            Some("ocupada")
-        );
-        // ...and gone is dead, so the claim falls on the next tick.
-        assert_eq!(
-            sesion_del_reclamo(&claim("grok", Some((u32::MAX, 0))), Some(&tienda)),
-            Some("muerta")
-        );
-        // No launch record: unobservable, the time limit decides.
-        assert_eq!(
-            sesion_del_reclamo(&claim("claude", None), Some(&tienda)),
-            None
-        );
-        // opencode without its store is unobservable too, never invented.
-        assert_eq!(sesion_del_reclamo(&claim("opencode", None), None), None);
     }
 }

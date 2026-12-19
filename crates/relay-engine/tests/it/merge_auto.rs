@@ -39,7 +39,8 @@ fn caso() -> Caso {
     let lanz = json!({"id": "T-1", "project": project, "ticket": "T-1", "pm": "PM-x"});
     std::fs::write(root.join(".lanzar/log"), format!("{lanz}\n")).unwrap();
     let rec = json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": head,
-                     "project": project, "commit": "c1", "preview": ""});
+                     "project": project, "commit": "c1", "preview": "",
+                     "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}});
     crate::recibo_tipado::escribir(&root, &rec);
     Caso {
         _repo: repo,
@@ -220,7 +221,8 @@ fn a_rule_two_rejection_carries_its_motive_to_the_row_and_the_notice() {
     let lanz = json!({"id": "T-1", "project": project, "ticket": "T-1", "pm": "PM-x"});
     std::fs::write(root.join(".lanzar/log"), format!("{lanz}\n")).unwrap();
     let rec = json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": head,
-                     "project": project, "commit": "c1", "preview": ""});
+                     "project": project, "commit": "c1", "preview": "",
+                     "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}});
     crate::recibo_tipado::escribir(&root, &rec);
     std::fs::write(
         gestion.join(".sesiones/aprobaciones.jsonl"),

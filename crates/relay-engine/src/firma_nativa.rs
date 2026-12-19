@@ -189,6 +189,81 @@ pub fn frenos(root: &Path, pr: u64) -> Result<Vec<String>, String> {
     Ok(crate::revisar::frenos_sobre(&lista))
 }
 
+/// The review facts of a PR the merge decision reads.
+#[derive(Debug, Default)]
+pub struct Revisiones {
+    /// PM `ok` facts (typed events and legacy receipt revisions), each with
+    /// its request author (`propio`), who may never review it.
+    pub ok: Vec<firmar::RevisionPm>,
+    /// Heads the owner authorized with `/merge`, paired with the comment
+    /// URL: the receipt marker the motor writes only after reading the
+    /// owner's comment. The signature that names the URL makes it count.
+    pub merge_dueno: Vec<(String, String)>,
+}
+
+/// The review facts of PR `pr`, in one pass over its receipts: `RevisionPm`
+/// events still live, the legacy receipt `revision` an `ok` already stored
+/// (so the in-flight queue keeps moving), and the owner's `/merge` markers.
+pub fn revisiones_de_pr(root: &Path, pr: u64) -> Revisiones {
+    // The single receipt reader (table plus gap files): a base created by a
+    // notice must not hide a receipt the files still hold.
+    let docs = relay_log::receipts_at(root);
+    let ids: Vec<&String> = docs
+        .iter()
+        .filter(|(_, d)| {
+            d.get("pr").and_then(Value::as_u64) == Some(pr)
+                && d.get("status").and_then(Value::as_str) == Some("delivered")
+        })
+        .map(|(id, _)| id)
+        .collect();
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
+    let mut out = Revisiones::default();
+    for id in ids {
+        let doc = docs.get(id).cloned().unwrap_or_else(|| json!({}));
+        let autor = s(&doc, "propio").map(str::to_string);
+        if let Some(base) = &base {
+            for r in relay_log::consultas::revisiones_pm_de(base, id) {
+                out.ok.push(firmar::RevisionPm {
+                    head: r.head,
+                    por: r.por,
+                    autor: autor.clone(),
+                });
+            }
+        }
+        if let Some(rev) = doc.get("revision").filter(|r| r.is_object()) {
+            let head = rev
+                .get("commit")
+                .and_then(Value::as_str)
+                .filter(|h| !h.is_empty());
+            if rev.get("veredicto").and_then(Value::as_str) == Some("ok") {
+                if let Some(head) = head {
+                    out.ok.push(firmar::RevisionPm {
+                        head: head.to_string(),
+                        por: rev
+                            .get("por")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        autor: autor.clone(),
+                    });
+                }
+            }
+        }
+        if let Some(marca) = doc.get(crate::reglas::MARCA_FIRMA_GITHUB) {
+            let (Some(head), Some(url)) = (
+                marca.get("head").and_then(Value::as_str),
+                marca.get("nota").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            if !head.is_empty() && url.starts_with("https://") {
+                out.merge_dueno.push((head.to_string(), url.to_string()));
+            }
+        }
+    }
+    out
+}
+
 /// `(harness, session)` registered for the mailbox, if verified.
 #[must_use]
 pub fn sesion_de_buzon(root: &Path, buzon: &str) -> Option<(String, String)> {
@@ -249,6 +324,7 @@ pub fn juzgar(j: &Juicio) -> Result<Vec<FirmaUsada>, String> {
         relay_git::fusion::misma_fusion(&GitRef(j.git), j.project, origen, j.sha, None)
     };
     let root = j.root.to_string_lossy();
+    let revisiones = revisiones_de_pr(j.root, j.pr);
     firmar::exigir(&Exigir {
         pr: j.pr,
         sha: j.sha,
@@ -257,6 +333,8 @@ pub fn juzgar(j: &Juicio) -> Result<Vec<FirmaUsada>, String> {
         frenos: &frenos,
         requeridas: &requeridas,
         filas: &filas,
+        revisiones: &revisiones.ok,
+        merge_dueno: &revisiones.merge_dueno,
         misma: &misma,
         buzon_de: &buzon,
         roles_de: &roles_de,

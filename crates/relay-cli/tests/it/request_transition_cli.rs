@@ -3,10 +3,8 @@
 
 #![allow(clippy::unwrap_used)]
 
-use relay_core::testkit::binario;
 use relay_core::testkit::repo::git::correr as git;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -27,7 +25,7 @@ fn transition(root: &Path, args: &[&str]) -> (Option<i32>, String, String) {
         root.to_string_lossy().to_string(),
     ];
     cmd.extend(args.iter().map(|s| s.to_string()));
-    let salida = Command::new(binario()).args(&cmd).output().unwrap();
+    let salida = relay_core::testkit::bin::relay!().args(&cmd).output().unwrap();
     (
         salida.status.code(),
         String::from_utf8_lossy(&salida.stdout).trim().to_string(),
@@ -36,7 +34,7 @@ fn transition(root: &Path, args: &[&str]) -> (Option<i32>, String, String) {
 }
 
 fn show(root: &Path) -> (Option<i32>, String, String) {
-    let salida = Command::new(binario())
+    let salida = relay_core::testkit::bin::relay!()
         .args([
             "request",
             "show",
@@ -56,7 +54,7 @@ fn show(root: &Path) -> (Option<i32>, String, String) {
 }
 
 fn sin_buzon(dir: &Path, args: &[&str]) -> (Option<i32>, String, String) {
-    let salida = Command::new(binario())
+    let salida = relay_core::testkit::bin::relay!()
         .args(args)
         .current_dir(dir)
         .env_remove("RELAY_INBOX")
@@ -280,7 +278,7 @@ fn solicitud(root: &Path, sub: &str, resto: &[&str]) -> (Option<i32>, String, St
         root.to_string_lossy().to_string(),
     ];
     cmd.extend(resto.iter().map(|s| s.to_string()));
-    let salida = Command::new(binario()).args(&cmd).output().unwrap();
+    let salida = relay_core::testkit::bin::relay!().args(&cmd).output().unwrap();
     (
         salida.status.code(),
         String::from_utf8_lossy(&salida.stdout).trim().to_string(),
@@ -333,7 +331,7 @@ fn a_devuelto(root: &Path, id: &str, head: &str) {
 }
 
 fn estado_de(root: &Path, id: &str) -> String {
-    let salida = Command::new(binario())
+    let salida = relay_core::testkit::bin::relay!()
         .args([
             "request",
             "show",

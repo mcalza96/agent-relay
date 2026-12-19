@@ -303,8 +303,10 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
         },
         // REVISORES-AL-REGISTRAR: a reviewer's fact is consultive. It is
         // recorded in the log for the PM to read, but it never moves the
-        // order: the PM's own `revisar` keeps deciding.
-        Evento::Revisado { .. } | Evento::RevisionCaida { .. } => {
+        // order: the PM's own `revisar` keeps deciding. The PM's `ok` is
+        // the same kind of fact: the merge decision reads it, the state
+        // stays put.
+        Evento::Revisado { .. } | Evento::RevisionCaida { .. } | Evento::RevisionPm { .. } => {
             Ok(Transicion::nueva(p.clone(), vec![]))
         }
     }

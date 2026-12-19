@@ -15,6 +15,7 @@
 pub mod acotar;
 pub mod aviso;
 pub mod buzon;
+pub mod causa_derivada;
 pub mod compromiso;
 pub mod consultas;
 pub mod decision;

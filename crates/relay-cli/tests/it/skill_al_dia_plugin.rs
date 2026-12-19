@@ -9,7 +9,6 @@
 // (WIN-CI-BLOQUEANTE).
 #![cfg(unix)]
 
-use relay_core::testkit::binario;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -118,7 +117,7 @@ type Salida = (i32, String, String);
 /// `relay skill_al_dia <inbox>` against the throwaway skill, with HOME and
 /// the registry pointed at the fixture so nothing real is touched.
 fn corre(skill: &Path, casa: &Path, inbox: &Path, base: &Path, cwd: &Path) -> Salida {
-    let mut cmd = Command::new(binario());
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.arg("skill_al_dia").arg(inbox).current_dir(cwd);
     cmd.env("SCRUM_SKILL", skill);
     cmd.env("AGENT_RELAY_DIR", casa);
@@ -236,7 +235,7 @@ fn bloqueado(inbox: &Path) -> bool {
 
 #[test]
 fn build_head_answers_without_the_gate() {
-    let salida = Command::new(binario())
+    let salida = relay_core::testkit::bin::relay!()
         .arg("--build-head")
         .env_remove("SCRUM_SKILL")
         .env_remove("SCRUM_TEST_REPO")
@@ -304,7 +303,7 @@ fn an_old_binary_without_build_head_is_recompiled() {
 /// `relay recursos slot build -- true` (the cargo shim) against a stale
 /// skill; `build_head` set as a skill build sets it for its children.
 fn shim(skill: &Path, casa: &Path, base: &Path, cwd: &Path, build_head: bool) -> Salida {
-    let mut cmd = Command::new(binario());
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.args(["recursos", "slot", "build", "--", "true"])
         .current_dir(cwd)
         .env("SCRUM_SKILL", skill)

@@ -834,30 +834,90 @@ impl Perdidas {
     }
 }
 
+/// Cause of one request's discard, derived from its typed events
+/// (CAUSA-DERIVADA). The recorded fact wins over the PM's typed text: a
+/// stuck sweep, a provider error or the watcher names itself. `None` means a
+/// replacement: discarded before any delivery and with no death behind it,
+/// the request continues as a new one, so it is neither a loss nor a second
+/// entry in the funnel.
+fn causa_de_descarte(eventos: &[(String, Option<String>)]) -> Option<String> {
+    let kinds: BTreeSet<&str> = eventos.iter().map(|(k, _)| k.as_str()).collect();
+    let textos: Vec<&str> = eventos
+        .iter()
+        .filter(|(k, _)| k == "Caido" || k == "Descartado" || k == "Detenido")
+        .filter_map(|(_, r)| r.as_deref())
+        .collect();
+    // A cause the engine already derived names itself: `reemplazo` is the
+    // one that leaves the funnel, the rest are real losses.
+    let descarte = eventos
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "Descartado")
+        .and_then(|(_, r)| r.as_deref());
+    match descarte {
+        Some("reemplazo") => return None,
+        Some(r) if relay_log::causa_derivada::es_derivada(r) => return Some(r.to_string()),
+        _ => {}
+    }
+    let vigia = |t: &&str| {
+        let t = t.to_lowercase();
+        t.contains("vigia") || t.contains("vigía")
+    };
+    if textos.iter().any(vigia) {
+        return Some("vigia".to_string());
+    }
+    if textos
+        .iter()
+        .any(|t| relay_log::causa_derivada::es_error_de_proveedor(t))
+    {
+        return Some("proveedor".to_string());
+    }
+    if textos.iter().any(|t| t.starts_with("atascado:")) {
+        return Some("atascado".to_string());
+    }
+    if kinds.contains("Detenido") {
+        return Some("detencion".to_string());
+    }
+    let delivered = ["Entregado", "PrAbierta", "Firmada"]
+        .iter()
+        .any(|k| kinds.contains(k));
+    if !delivered && !kinds.contains("Caido") {
+        return None;
+    }
+    Some(descarte.unwrap_or("(no reason recorded)").to_string())
+}
+
 /// Funnel core over `(request, kind, reason, is_merge)` rows: the highest
-/// stage each request reached. `Descartado` carries the loss cause;
-/// `atascado: …` groups as `atascado`. Pure, so tests pin the sums without
-/// a database.
+/// stage each request reached. `Descartado` carries the loss cause, derived
+/// from the request's events ([`causa_de_descarte`]): a replacement leaves
+/// the funnel, a death names its fact and `atascado: …` groups as `atascado`.
+/// Pure, so tests pin the sums without a database.
 fn embudo(
     filas: &[(String, String, Option<String>)],
     merges: &BTreeSet<String>,
 ) -> (Vec<Etapa>, usize) {
     const NOMBRES: [&str; 5] = ["Lanzado", "Arrancado", "Entregado", "PrAbierta", "Merge"];
-    let mut kindly: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut motivo: BTreeMap<String, String> = BTreeMap::new();
+    let mut por_pedido: BTreeMap<String, Vec<(String, Option<String>)>> = BTreeMap::new();
     for (request, kind, reason) in filas {
-        kindly
+        por_pedido
             .entry(request.clone())
             .or_default()
-            .insert(kind.clone());
-        if kind == "Descartado" {
-            let causa = match reason.as_deref() {
-                Some(r) if r.starts_with("atascado:") => "atascado".to_string(),
-                Some(r) if !r.is_empty() => r.to_string(),
-                _ => "(no reason recorded)".to_string(),
-            };
-            motivo.insert(request.clone(), causa);
+            .push((kind.clone(), reason.clone()));
+    }
+    let mut kindly: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut motivo: BTreeMap<String, String> = BTreeMap::new();
+    for (request, eventos) in por_pedido {
+        let kinds: BTreeSet<String> = eventos.iter().map(|(k, _)| k.clone()).collect();
+        if kinds.contains("Descartado") {
+            match causa_de_descarte(&eventos) {
+                Some(causa) => {
+                    motivo.insert(request.clone(), causa);
+                }
+                // Replacement: not a loss and not a second entry.
+                None => continue,
+            }
         }
+        kindly.insert(request, kinds);
     }
     // Highest stage per request: Merge when its ticket merged or it closed.
     let mut maximo: BTreeMap<String, usize> = BTreeMap::new();
@@ -1246,6 +1306,11 @@ mod tests {
             ("P2".to_string(), "Lanzado".to_string(), None),
             (
                 "P2".to_string(),
+                "Caido".to_string(),
+                Some("test rojo".to_string()),
+            ),
+            (
+                "P2".to_string(),
                 "Descartado".to_string(),
                 Some("bug-flujo".to_string()),
             ),
@@ -1292,6 +1357,85 @@ mod tests {
             );
         }
         assert_eq!(etapas[4].entraron, 1, "P1 llegó a merge");
+    }
+
+    /// CAUSA-DERIVADA: el reemplazo sin muerte no cuenta como perdido y la
+    /// pérdida se desglosa por la causa derivada del hecho (proveedor,
+    /// atasco, detención), no por el texto que tipeó el PM.
+    #[test]
+    fn perdidas_separan_reemplazo_de_muerte_y_desglosan_la_causa() {
+        let filas = vec![
+            // Reemplazo: descartado sin muerte y sin entrega.
+            ("R".to_string(), "Lanzado".to_string(), None),
+            (
+                "R".to_string(),
+                "Descartado".to_string(),
+                Some("bug-flujo".to_string()),
+            ),
+            // Muerte por error del proveedor.
+            ("P".to_string(), "Lanzado".to_string(), None),
+            (
+                "P".to_string(),
+                "Caido".to_string(),
+                Some("Timed out waiting for response".to_string()),
+            ),
+            (
+                "P".to_string(),
+                "Descartado".to_string(),
+                Some("bug-flujo".to_string()),
+            ),
+            // Muerte por atasco del vigía de plazos.
+            ("A".to_string(), "Lanzado".to_string(), None),
+            (
+                "A".to_string(),
+                "Caido".to_string(),
+                Some("atascado: lanzado 600s".to_string()),
+            ),
+            (
+                "A".to_string(),
+                "Descartado".to_string(),
+                Some("bug-flujo".to_string()),
+            ),
+            // Detención pedida.
+            ("D".to_string(), "Lanzado".to_string(), None),
+            (
+                "D".to_string(),
+                "Detenido".to_string(),
+                Some("parado por el PM".to_string()),
+            ),
+            (
+                "D".to_string(),
+                "Descartado".to_string(),
+                Some("bug-flujo".to_string()),
+            ),
+            // Causa ya derivada por el motor al descartar.
+            ("V".to_string(), "Lanzado".to_string(), None),
+            (
+                "V".to_string(),
+                "Descartado".to_string(),
+                Some("vigia".to_string()),
+            ),
+        ];
+        let (etapas, total) = embudo(&filas, &BTreeSet::new());
+        assert_eq!(total, 4, "el reemplazo no entra al embudo");
+        let lanzado = &etapas[0];
+        assert_eq!(lanzado.entraron, 4);
+        assert_eq!(
+            lanzado.perdidos,
+            vec![
+                ("atascado".to_string(), 1),
+                ("detencion".to_string(), 1),
+                ("proveedor".to_string(), 1),
+                ("vigia".to_string(), 1),
+            ],
+            "el desglose nombra el hecho, no el texto del PM"
+        );
+        assert_eq!(lanzado.en_curso, 0);
+        assert_eq!(
+            lanzado.perdidos.iter().map(|(_, n)| n).sum::<usize>(),
+            4,
+            "el desglose suma los perdidos"
+        );
     }
 
     #[test]

@@ -3,13 +3,9 @@
 //! `relay-engine/tests/registro_preview.rs`; here only the CLI contract.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn relay(args: &[&str]) -> (i32, String, String) {
-    match Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")))
-        .args(args)
-        .output()
-    {
+    match relay_core::testkit::bin::relay!().args(args).output() {
         Ok(o) => (
             o.status.code().unwrap_or(-1),
             String::from_utf8_lossy(&o.stdout).to_string(),

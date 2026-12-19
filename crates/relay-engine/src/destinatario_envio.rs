@@ -36,6 +36,7 @@ pub fn lanzamientos_de(inbox: &Path) -> Vec<Lanzamiento> {
             sesion: campo("session"),
             estado: campo("status"),
             ticket: campo("ticket"),
+            datos: valor.clone(),
         });
     }
     salida
@@ -48,29 +49,6 @@ pub fn procesados_de(inbox: &Path) -> HashSet<String> {
     relay_log::notice::devs_notified(inbox)
         .into_iter()
         .collect()
-}
-
-/// Whether the harness sees `sesion` running a turn right now. Without a
-/// reachable store nothing is busy (same fail-closed as the send check).
-fn sesion_ocupada(sesion: &str) -> bool {
-    use relay_core::entorno::Sistema;
-    use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
-    Opencode::del_entorno(&Sistema)
-        .as_ref()
-        .and_then(|puerto| puerto.estado(sesion).ok())
-        .is_some_and(|estado| estado == Estado::Ocupada)
-}
-
-/// Whether the harness sees `sesion` alive but idle (its turn ended). An
-/// unreadable store is not idle: the caller fails closed.
-#[must_use]
-pub fn sesion_inactiva(sesion: &str) -> bool {
-    use relay_core::entorno::Sistema;
-    use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
-    Opencode::del_entorno(&Sistema)
-        .as_ref()
-        .and_then(|puerto| puerto.estado(sesion).ok())
-        .is_some_and(|estado| estado == Estado::Inactiva)
 }
 
 /// Raw `status` of the receipt of `pid` (table row first, then the live,
@@ -90,11 +68,21 @@ pub fn dev_terminado(inbox: &Path, destino: &str) -> bool {
     if !destino.starts_with("dev-") {
         return false;
     }
+    // The one liveness owner (VIVEZA-INACTIVA-NO-ES-MUERTA): an idle
+    // session whose recorded dev process still runs can still answer.
+    let puerto = crate::recursos::puerto_real(inbox);
     !dev_vivo(
         destino,
         &lanzamientos_de(inbox),
         &procesados_de(inbox),
-        &sesion_ocupada,
+        &|datos| {
+            crate::reacciones::viveza_de(
+                datos,
+                Some(&puerto),
+                relay_core::proceso::viva,
+                relay_core::proceso::sigue,
+            )
+        },
         &|pid| recibo_terminal(inbox, pid),
     )
 }

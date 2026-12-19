@@ -120,6 +120,63 @@ fn head_de(directorio: &str) -> Option<String> {
         .then(|| String::from_utf8_lossy(&salida.stdout).trim().to_string())
 }
 
+/// Receipt field with the epoch second after which a delivered dev that
+/// still lives idle is stopped (DEV-VIDA-INTENTO point 2).
+pub const CIERRE_EN: &str = "cierre_en";
+
+/// Receipt field with the head [`CIERRE_EN`] was set for: a repeated report
+/// of the same delivery never extends the closure, a new delivery does.
+pub const CIERRE_HEAD: &str = "cierre_head";
+
+/// Receipt statuses that record `Entregado` (the dev's delivery: queued to
+/// the gate, or delivered).
+const ENTREGADO: &[&str] = &["en_gate", "delivered"];
+
+/// Sets the delivered-dev closure on `recibo` in the same write that
+/// records its delivery: `cierre_en = ahora_s + gracia_s` for the receipt's
+/// head (`pr_head`, else `commit`). A receipt already closed for that head
+/// keeps its stamp, so a repeated report does not extend it; `gracia_s` is
+/// only read when a stamp is due.
+pub fn sellar_cierre(
+    recibo: &mut Map<String, Value>,
+    ahora_s: f64,
+    gracia_s: impl FnOnce() -> f64,
+) {
+    let entregado = recibo
+        .get("status")
+        .and_then(Value::as_str)
+        .is_some_and(|e| ENTREGADO.contains(&e));
+    let head = ["pr_head", "commit"]
+        .iter()
+        .find_map(|k| {
+            recibo
+                .get(*k)
+                .and_then(Value::as_str)
+                .filter(|t| !t.is_empty())
+        })
+        .map(str::to_string);
+    let Some(head) = head.filter(|_| entregado) else {
+        return;
+    };
+    if recibo.get(CIERRE_HEAD).and_then(Value::as_str) == Some(head.as_str()) {
+        return;
+    }
+    let en = (ahora_s + gracia_s()).round();
+    recibo.insert(CIERRE_EN.to_string(), Value::from(en));
+    recibo.insert(CIERRE_HEAD.to_string(), Value::String(head));
+}
+
+/// `cierre_entrega_s` of `proyecto` (`[topes]`), else the default.
+fn gracia_cierre(proyecto: &str) -> f64 {
+    Some(proyecto)
+        .filter(|p| !p.is_empty())
+        .and_then(|p| relay_config::leer(Path::new(p)).ok())
+        .map_or_else(
+            || relay_config::Topes::default().cierre_entrega_s,
+            |c| c.topes.cierre_entrega_s,
+        )
+}
+
 /// Validate `cambio` against `vigente` and return the merged receipt.
 pub fn aplicar(id: &str, vigente: Value, cambio: &Cambio) -> Result<Map<String, Value>, String> {
     if cambio.datos.contains_key("status") {
@@ -238,7 +295,15 @@ pub fn actualizar_con(
         .get("status")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let recibo = aplicar(id, vigente.clone(), cambio)?;
+    let mut recibo = aplicar(id, vigente.clone(), cambio)?;
+    let proyecto = recibo
+        .get("project")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    sellar_cierre(&mut recibo, relay_core::entorno::epoch_now(), || {
+        gracia_cierre(&proyecto)
+    });
     let texto_ruta = ruta.display().to_string();
     let mut carga: Map<String, Value> = recibo
         .iter()

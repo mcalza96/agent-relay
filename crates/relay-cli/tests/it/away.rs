@@ -7,11 +7,9 @@
 
 #![allow(clippy::expect_used)]
 
-use relay_core::testkit::binario;
-use std::process::Command;
 
 fn corre(args: &[&str], cwd: &std::path::Path) -> (i32, String, String) {
-    let salida = Command::new(binario())
+    let salida = relay_core::testkit::bin::relay!()
         .args(args)
         .current_dir(cwd)
         .env("RELAY_REPO", "/inexistente")
@@ -80,7 +78,7 @@ fn fusion_sin_ventana_rechaza_antes_del_gate() {
         permisos.set_mode(0o755);
         std::fs::set_permissions(&ruta, permisos).expect("x");
     }
-    let salida = Command::new(binario())
+    let salida = relay_core::testkit::bin::relay!()
         .args([
             "away",
             "merge",

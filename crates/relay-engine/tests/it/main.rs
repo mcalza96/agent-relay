@@ -13,6 +13,7 @@ mod aviso_pr_mapa;
 mod avisos_hecho;
 mod candados_ok_cola;
 mod checks_registro;
+mod cierre_entrega;
 mod cierre_git;
 mod cohorte_cierre;
 mod compromiso_dev;

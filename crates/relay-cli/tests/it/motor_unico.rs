@@ -9,9 +9,8 @@
 #![allow(clippy::expect_used)]
 #![allow(clippy::unwrap_used)]
 
-use relay_core::testkit::binario;
 use std::path::Path;
-use std::process::{Child, Command};
+use std::process::Child;
 use std::time::{Duration, Instant};
 
 /// Upper bound for each wait. A pass that passes takes 5–27 s on the gate
@@ -39,7 +38,7 @@ fn entorno(tmp: &Path) -> Vec<(String, String)> {
 
 fn spawn(nombre: &str, args: &[&str], tmp: &Path, casa: &Path) -> Child {
     let casa_s = casa.to_string_lossy().into_owned();
-    let mut cmd = Command::new(binario());
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.arg(nombre);
     cmd.args(args);
     cmd.args(["--casa", casa_s.as_str()]);
@@ -118,7 +117,7 @@ fn esperar_muerte(hijo: &mut Child, que: &str) {
 fn help_prints_usage_on_stdout_without_lock() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let casa = tmp.path().join("casa");
-    let mut cmd = Command::new(binario());
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.arg("motor");
     cmd.arg("--help");
     cmd.current_dir(tmp.path());

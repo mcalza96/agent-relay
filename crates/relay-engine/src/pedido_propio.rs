@@ -64,6 +64,13 @@ pub fn sesion_propia(id: &str) -> String {
     format!("propio-{id}")
 }
 
+/// Whether `sesion` is the id [`sesion_propia`] gives: a request no dev ran,
+/// so there is no session to observe or wait for.
+#[must_use]
+pub fn es_sesion_propia(sesion: &str) -> bool {
+    sesion.starts_with("propio-")
+}
+
 fn lleno<'a>(v: &'a Value, ruta: &[&str]) -> &'a str {
     let mut actual = v;
     for clave in ruta {

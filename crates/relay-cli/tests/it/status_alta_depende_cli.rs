@@ -5,9 +5,7 @@
 //! `depende` would write it, and `depende` to a ghost still refuses.
 #![allow(clippy::expect_used)]
 
-use relay_core::testkit::binario;
 use std::path::PathBuf;
-use std::process::Command;
 
 fn gestion() -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -32,7 +30,7 @@ fn relay(g: &std::path::Path, resto: &[&str]) -> std::process::Output {
     args.extend(resto.iter().take(1).copied());
     args.push(&g);
     args.extend(resto.iter().skip(1).copied());
-    Command::new(binario())
+    relay_core::testkit::bin::relay!()
         .args(&args)
         .output()
         .expect("el binario relay corre")
@@ -133,7 +131,7 @@ fn writers_with_help_or_missing_args_print_usage_without_panicking() {
         for resto in [vec!["--help"], vec![], vec!["/no/such/gestion"]] {
             let mut args = vec!["status", sub];
             args.extend(resto.iter().copied());
-            let out = Command::new(binario())
+            let out = relay_core::testkit::bin::relay!()
                 .args(&args)
                 .output()
                 .expect("relay status");

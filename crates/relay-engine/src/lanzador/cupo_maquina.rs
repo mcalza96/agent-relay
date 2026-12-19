@@ -97,18 +97,13 @@ pub fn cache_candidates(proyectos: &[(PathBuf, PathBuf)]) -> Vec<crate::recursos
             let marker = crate::delivery::marker(&wt).ok().flatten();
             let protegido = match &marker {
                 Some(m) => {
-                    let puerto = crate::lanzador::encolar::PuertoOpencode {
-                        root: gestion.join("inbox"),
-                        opencode: relay_harness::sesion::Opencode::del_entorno(
-                            &relay_core::entorno::Sistema,
-                        ),
-                    };
+                    let puerto = crate::recursos::puerto_real(&gestion.join("inbox"));
                     !matches!(
-                        crate::reacciones::viveza(
-                            m.get("session"),
-                            m.get("harness").and_then(Value::as_str),
+                        crate::reacciones::viveza_de(
+                            m,
                             Some(&puerto),
-                            relay_core::proceso::viva
+                            relay_core::proceso::viva,
+                            relay_core::proceso::sigue
                         ),
                         crate::reacciones::Viveza::Muerta
                     )

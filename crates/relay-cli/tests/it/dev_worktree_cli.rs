@@ -1,14 +1,8 @@
 //! RUST-66 paso 2 (A2): `relay dev_worktree retener|soltar` is served by the
 //! binary. No `unwrap`/`expect`: failures are asserted.
 
-use std::path::PathBuf;
-use std::process::Command;
-
 fn relay(args: &[&str]) -> (i32, String, String) {
-    match Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")))
-        .args(args)
-        .output()
-    {
+    match relay_core::testkit::bin::relay!().args(args).output() {
         Ok(o) => (
             o.status.code().unwrap_or(-1),
             String::from_utf8_lossy(&o.stdout).to_string(),
@@ -111,7 +105,7 @@ fn revisar_is_native_and_reads_id_verdict_and_root() {
     assert!(std::fs::create_dir_all(root.join(".lanzar")).is_ok());
     let r = root.to_str().unwrap_or_default();
     let salida = |args: &[&str]| -> (Option<i32>, String) {
-        match Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")))
+        match relay_core::testkit::bin::relay!()
             .args(args)
             .env("AGENT_RELAY_BUZON", "PM-x")
             .output()
@@ -164,7 +158,7 @@ fn mergear_is_native_and_refuses_without_request_or_owner_decision() {
     )
     .is_ok());
     for flag in ["--sin-rojo", "--candados-ok"] {
-        let o = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")))
+        let o = relay_core::testkit::bin::relay!()
             .args([
                 "dev_worktree",
                 "mergear",

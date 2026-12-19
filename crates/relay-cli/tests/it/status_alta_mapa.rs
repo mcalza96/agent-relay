@@ -8,11 +8,9 @@
 //! the second file.
 #![allow(clippy::expect_used)]
 
-use relay_core::testkit::binario;
 use relay_engine::lanzador::mapa::{self, EntornoAlta};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 /// A fake project (sibling of the gestion, declared in its config) and a
@@ -58,7 +56,7 @@ fn mapa_toml(alta: &str, max_chars: u64, timeout_s: u64) -> String {
 }
 
 fn alta(g: &Path) -> std::process::Output {
-    Command::new(binario())
+    relay_core::testkit::bin::relay!()
         .args([
             "status",
             "alta",

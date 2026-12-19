@@ -1,7 +1,5 @@
 //! DB-CONSULTAS-B: `relay db` over a test database, one JSON per command.
 
-use relay_core::testkit::binario;
-use std::process::Command;
 
 use serde_json::Value;
 
@@ -9,7 +7,7 @@ use serde_json::Value;
 // prueba, un JSON por comando. La semilla es SQL directa (no el camino de
 // `request transition`): los comandos `pr`/`pendientes` necesitan filas
 // `Firmada` y `compromiso` que esa vía no produce. Se comparte el ayudante
-// `binario()` de este archivo para no duplicarlo.
+// `relay!()` del testkit para no duplicarlo.
 
 /// Inbox temporal: T1 (PR 7 firmada) y un encargo a PM-x.
 fn semilla_db() -> tempfile::TempDir {
@@ -31,7 +29,7 @@ fn semilla_db() -> tempfile::TempDir {
 
 /// `relay db args... --inbox DIR`: (código, stdout).
 fn db(tmp: &tempfile::TempDir, args: &[&str]) -> (i32, String) {
-    let salida = Command::new(binario())
+    let salida = relay_core::testkit::bin::relay!()
         .arg("db")
         .args(args)
         .arg("--inbox")
