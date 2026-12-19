@@ -559,7 +559,7 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
 
 /// The session of the request, receipt first then launch record: the watcher
 /// log is keyed by it.
-fn sesion_de(root: &Path, id: &str, git: &dyn Git) -> String {
+fn sesion_del_pedido(root: &Path, id: &str, git: &dyn Git) -> String {
     let del_recibo = relay_log::receipt_at(root, id)
         .and_then(|r| r.get("session").and_then(Value::as_str).map(str::to_string));
     del_recibo
@@ -594,7 +594,7 @@ pub fn descartar_con(
     let recibo_actual = relay_log::receipt_at(root, id);
     let hechos = relay_log::causa_derivada::hechos(
         recibo_actual.as_ref(),
-        relay_log::causa_derivada::corte_del_vigia(root, &sesion_de(root, id, git)),
+        relay_log::causa_derivada::corte_del_vigia(root, &sesion_del_pedido(root, id, git)),
         detener,
         false,
     );
