@@ -51,18 +51,6 @@ pub fn procesados_de(inbox: &Path) -> HashSet<String> {
         .collect()
 }
 
-/// Whether the harness sees `sesion` alive but idle (its turn ended). An
-/// unreadable store is not idle: the caller fails closed.
-#[must_use]
-pub fn sesion_inactiva(sesion: &str) -> bool {
-    use relay_core::entorno::Sistema;
-    use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
-    Opencode::del_entorno(&Sistema)
-        .as_ref()
-        .and_then(|puerto| puerto.estado(sesion).ok())
-        .is_some_and(|estado| estado == Estado::Inactiva)
-}
-
 /// Raw `status` of the receipt of `pid` (table row first, then the live,
 /// then the archived legacy file for gap ids — through the single reader
 /// in relay-log). `None` when no readable receipt carries one.

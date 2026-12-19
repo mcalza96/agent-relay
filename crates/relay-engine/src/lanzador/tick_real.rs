@@ -11,9 +11,8 @@ use super::lanzar::lanzar;
 use super::real::Real;
 use super::reconciliar::{pid_vivo, reconciliar, Reconcilio};
 use super::uno::Tick;
-use super::vivos::{corriendo_opencode, vivos_en};
+use super::vivos::{corriendo, vivos_en};
 use crate::consumidor::ahora_iso;
-use crate::vida_lecturas::procesados;
 use relay_core::json::texto as campo;
 use relay_git::arbol::Git;
 use relay_harness::sesion::Opencode;
@@ -36,11 +35,11 @@ pub struct TickReal<'a, G: Git> {
 
 impl<G: Git> TickReal<'_, G> {
     fn corriendo(&self) -> impl Fn(&Value) -> Option<bool> + '_ {
-        let hechos = procesados(self.root);
-        move |e: &Value| {
-            let o = self.opencode.as_ref()?;
-            corriendo_opencode(o, &|sid| hechos.contains(sid), e)
-        }
+        let puerto = super::encolar::PuertoOpencode {
+            root: self.root.to_path_buf(),
+            opencode: self.opencode.clone(),
+        };
+        move |e: &Value| corriendo(Some(&puerto), e)
     }
 
     fn project_path(&self, c: &Candidato) -> PathBuf {

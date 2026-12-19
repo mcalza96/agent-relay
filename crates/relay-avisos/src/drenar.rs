@@ -103,6 +103,14 @@ pub trait Ejecutor {
     fn lanzar_revisores(&self, _pedido: &str, _head: &str) -> Result<(), String> {
         Ok(())
     }
+    /// Whether the dev of one launch record still lives. The engine owns
+    /// the answer (`reacciones::viveza_de`: an idle session whose recorded
+    /// process still runs lives); this crate must not depend on it
+    /// (VIVEZA-RESTO). The default is fail-closed: an executor that cannot
+    /// tell keeps the dev alive, so no finished-dev notice goes out.
+    fn dev_vivo(&self, _registro: &serde_json::Value) -> bool {
+        true
+    }
     /// Wakes the session of `buzon` after a new message lands there. A
     /// message written without a wake waits for the next one: a PM that was
     /// busy when the original arrived never sees its reminder.
@@ -444,7 +452,7 @@ pub fn pasar(
         terminado,
         &mut reporte,
     )?;
-    for linea in crate::terminados::pasar_si_toca(base, raiz, ahora) {
+    for linea in crate::terminados::pasar_si_toca(base, raiz, ahora, &|r| ejecutor.dev_vivo(r)) {
         if let Some(pm) = crate::terminados::avisado(&linea) {
             reporte.despertar.insert(pm.to_string());
         }

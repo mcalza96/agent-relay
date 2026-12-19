@@ -786,7 +786,7 @@ fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
         base: &base,
         raiz: inbox,
     };
-    let avisos = pasar_terminados(&base, inbox, ahora_ms, &sesiones, &mut buzones);
+    let avisos = pasar_terminados(&base, inbox, ahora_ms, &sesiones, &|_| false, &mut buzones);
     assert_eq!(avisos.len(), 1, "{avisos:?}");
 
     // One commitment, one immediate notice; both facts merged on the row.

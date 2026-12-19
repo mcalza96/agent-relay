@@ -153,7 +153,10 @@ pub fn abierto(root: &Path, ticket: &str, retry: bool, p: &dyn Puerto) -> Option
     pedido_abierto(&cola, &resueltos, ticket, retry)
 }
 
-/// `_review_pending`: a fresh report or a succeeded idle turn.
+/// `_review_pending`: a fresh report, or a succeeded last turn whose dev
+/// is gone. Whether it is gone is [`crate::reacciones::viveza_de`]'s answer
+/// (VIVEZA-RESTO): an idle session whose recorded process still runs is
+/// still working, and an unobservable one proves nothing.
 fn revision_pendiente(root: &Path, e: &Value, p: &dyn Puerto) -> bool {
     if let (Some(exp), Some(ts)) = (s(e, "expected"), s(e, "ts")) {
         let reporte = real(root).parent().unwrap_or(root).join(exp);
@@ -170,7 +173,17 @@ fn revision_pendiente(root: &Path, e: &Value, p: &dyn Puerto) -> bool {
         }
     }
     s(e, "session")
-        .is_some_and(|sid| !matches!(p.estado(sid), None | Some("ocupada")) && p.turno_ok(sid))
+        .is_some_and(|sid| viveza(e, p) == crate::reacciones::Viveza::Muerta && p.turno_ok(sid))
+}
+
+/// The one liveness answer for a launch entry, through `p`.
+fn viveza(e: &Value, p: &dyn Puerto) -> crate::reacciones::Viveza {
+    crate::reacciones::viveza_de(
+        e,
+        Some(p),
+        relay_core::proceso::viva,
+        relay_core::proceso::sigue,
+    )
 }
 
 fn cambio(a: &str, datos: Map<String, Value>) -> Cambio {
@@ -453,13 +466,13 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             }
         }
         if let Some(a) = abierto(&root, q.ticket, q.retry, p) {
-            let sid = log
+            let entrada = log
                 .iter()
                 .find(|e| s(e, "id") == Some(&a))
-                .and_then(|e| s(e, "session"));
-            let detalle = match sid.map(|x| p.estado(x)) {
-                Some(Some("ocupada")) => format!(" con dev vivo {}", sid.unwrap_or("")),
-                Some(None | Some("muerta")) => " no observable".into(),
+                .filter(|e| s(e, "session").is_some());
+            let detalle = match entrada.map(|e| (s(e, "session").unwrap_or(""), viveza(e, p))) {
+                Some((sid, crate::reacciones::Viveza::Viva)) => format!(" con dev vivo {sid}"),
+                Some((_, crate::reacciones::Viveza::NoConsultable)) => " no observable".into(),
                 _ => String::new(),
             };
             return Err(format!(
@@ -630,12 +643,7 @@ pub struct PuertoOpencode {
 
 impl Puerto for PuertoOpencode {
     fn corriendo(&self, entry: &Value) -> Option<bool> {
-        let hechos = procesados(&self.root);
-        super::vivos::corriendo_opencode(
-            self.opencode.as_ref()?,
-            &|sid| hechos.contains(sid),
-            entry,
-        )
+        super::vivos::corriendo(Some(self), entry)
     }
     fn estado(&self, sid: &str) -> Option<&'static str> {
         use relay_harness::sesion::{Estado as S, ObservarSesion};

@@ -82,6 +82,10 @@ struct Lecturas<'m> {
 }
 
 impl Ejecutor for EfectosMotor<'_> {
+    /// The one liveness owner (VIVEZA-RESTO): see [`sesion_viva`].
+    fn dev_vivo(&self, registro: &Value) -> bool {
+        sesion_viva(self.raiz, registro)
+    }
     fn buzon_de_rol(&self, rol: &str) -> Option<String> {
         relay_config::buzon_de_rol_en(self.raiz, rol)
     }
@@ -413,8 +417,9 @@ fn titular_con(raiz: &Path, buzon: &str, l: &Lecturas<'_>) -> Titular {
 /// waiting for the dev rung's push (VIVEZA-INACTIVA-NO-ES-MUERTA).
 fn dev_idle_sin_entrega(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> bool {
     use crate::destinatario::es_terminal;
-    use crate::destinatario_envio::{estado_recibo, sesion_inactiva};
+    use crate::destinatario_envio::estado_recibo;
     let procesados = l.procesados;
+    let puerto = crate::recursos::puerto_real(raiz);
     l.lanzamientos.iter().any(|p| {
         p.ticket == ticket
             && !p.sesion.is_empty()
@@ -426,7 +431,7 @@ fn dev_idle_sin_entrega(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> bool {
                 estado_recibo(raiz, &p.id).as_deref(),
                 Some("lanzado" | "launched" | "launching")
             )
-            && sesion_inactiva(&p.sesion)
+            && crate::reacciones::ociosa(&p.datos, Some(&puerto))
             && !sesion_viva(raiz, &p.datos)
     })
 }
