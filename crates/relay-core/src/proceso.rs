@@ -22,7 +22,6 @@
 // `unsafe` (the unix `statvfs` read).
 
 use std::collections::HashMap;
-#[cfg(unix)]
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -685,46 +684,297 @@ fn vivos_del_arbol(raiz: i32, conocidos: &mut Vec<i32>) -> Vec<i32> {
     conocidos.iter().copied().filter(|pid| viva(*pid)).collect()
 }
 
+/// Where the proof that a process tree is gone comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fuente {
+    /// The tree exited while we watched it, after the soft signal.
+    SalidaObservada,
+    /// Nothing of the tree was in the process table at the snapshot or at
+    /// the final read.
+    Ausente,
+    /// The hard kill was delivered and the same identities were confirmed
+    /// gone afterwards.
+    Confirmada,
+}
+
+/// Outcome of [`terminar_arbol`]: proof of exit, or the reason there is
+/// none. A caller that accepts [`Detencion::SinPrueba`] must say so: the
+/// tree may still run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Detencion {
+    /// Every process of the snapshot is gone, with where the proof came from.
+    Probada(Fuente),
+    /// Something of the snapshot may still run; the reason says what.
+    SinPrueba(String),
+}
+
+impl Detencion {
+    /// Whether the tree is provably gone.
+    #[must_use]
+    pub fn es_probada(&self) -> bool {
+        matches!(self, Self::Probada(_))
+    }
+
+    /// The proof source, when there is one.
+    #[must_use]
+    pub fn fuente(&self) -> Option<Fuente> {
+        match self {
+            Self::Probada(fuente) => Some(*fuente),
+            Self::SinPrueba(_) => None,
+        }
+    }
+
+    /// Why the stop could not be proven, when it could not.
+    #[must_use]
+    pub fn razon(&self) -> Option<&str> {
+        match self {
+            Self::Probada(_) => None,
+            Self::SinPrueba(razon) => Some(razon),
+        }
+    }
+}
+
+/// One process row of the tree snapshot: the identity a signal is checked
+/// against. A later process reusing `pid` has another `inicio`, so it is
+/// never mistaken for this one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Fila {
+    pid: i32,
+    ppid: i32,
+    inicio: u64,
+    pgid: i32,
+    zombi: bool,
+}
+
+/// What kind of signal the sweep sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Senal {
+    Suave,
+    Dura,
+}
+
+/// Timing of one sweep; constants outside, short values in the tests.
+#[derive(Debug, Clone, Copy)]
+struct Limites {
+    gracia: Duration,
+    paso: Duration,
+    limite: Duration,
+}
+
+impl Limites {
+    const REALES: Self = Self {
+        gracia: GRACIA,
+        paso: PASO,
+        limite: LIMITE_KILL,
+    };
+}
+
+/// Process group of `pid`; 0 when unreadable (then only pid and start time
+/// identify it, never wider).
+#[cfg(unix)]
+fn pgid_de(pid: i32) -> i32 {
+    nix::unistd::getpgid(Some(Pid::from_raw(pid))).map_or(0, |p| p.as_raw())
+}
+
+/// Process group of `pid`; 0 when unreadable (then only pid and start time
+/// identify it, never wider).
+#[cfg(windows)]
+fn pgid_de(_pid: i32) -> i32 {
+    0
+}
+
+/// The whole table with the identity fields of the sweep, one cheap
+/// snapshot. `None` when it cannot be read.
+#[cfg(unix)]
+fn foto_de_tabla() -> Option<Vec<Fila>> {
+    use sysinfo::{ProcessRefreshKind, RefreshKind, System};
+    let sistema =
+        System::new_with_specifics(RefreshKind::new().with_processes(ProcessRefreshKind::new()));
+    let filas: Vec<Fila> = sistema
+        .processes()
+        .values()
+        .filter_map(|p| {
+            let pid = i32::try_from(p.pid().as_u32()).ok()?;
+            Some(Fila {
+                pid,
+                ppid: p
+                    .parent()
+                    .and_then(|ppid| i32::try_from(ppid.as_u32()).ok())
+                    .unwrap_or(0),
+                inicio: p.start_time(),
+                pgid: pgid_de(pid),
+                zombi: p.status() == sysinfo::ProcessStatus::Zombie,
+            })
+        })
+        .collect();
+    (!filas.is_empty()).then_some(filas)
+}
+
+/// The whole table with the identity fields of the sweep (Windows has no
+/// process groups: `pgid` stays 0).
+#[cfg(windows)]
+fn foto_de_tabla() -> Option<Vec<Fila>> {
+    listar().map(|tabla| {
+        tabla
+            .into_iter()
+            .filter_map(|p| {
+                Some(Fila {
+                    pid: i32::try_from(p.pid).ok()?,
+                    ppid: i32::try_from(p.ppid).unwrap_or(0),
+                    inicio: p.start_time,
+                    pgid: 0,
+                    zombi: p.zombie,
+                })
+            })
+            .collect()
+    })
+}
+
+/// `raiz` plus its descendants in one snapshot (ppid walk, cycle-safe),
+/// keeping the snapshot rows.
+fn arbol_de_filas(raiz: i32, tabla: &[Fila]) -> Vec<Fila> {
+    let mut hijos: HashMap<i32, Vec<&Fila>> = HashMap::new();
+    for fila in tabla {
+        hijos.entry(fila.ppid).or_default().push(fila);
+    }
+    let mut vistos: HashSet<i32> = HashSet::from([raiz]);
+    let mut cola = vec![raiz];
+    let mut pids = Vec::new();
+    while let Some(actual) = cola.pop() {
+        if let Some(mas) = hijos.get(&actual) {
+            for fila in mas {
+                if vistos.insert(fila.pid) {
+                    pids.push(fila.pid);
+                    cola.push(fila.pid);
+                }
+            }
+        }
+    }
+    std::iter::once(raiz)
+        .chain(pids)
+        .filter_map(|pid| tabla.iter().find(|f| f.pid == pid).copied())
+        .collect()
+}
+
+/// Whether `actual` is still the process `foto` saw: same pid, same start
+/// time and same process group. A reused pid is another process, so it
+/// reads as gone (and never receives a signal); an unreadable start time
+/// (0) never matches, so an unidentified pid is never killed.
+fn misma_identidad(foto: &Fila, actual: &Fila) -> bool {
+    foto.inicio != 0
+        && foto.pid == actual.pid
+        && foto.inicio == actual.inicio
+        && foto.pgid == actual.pgid
+}
+
+/// The tree members of `conocidos` still running as the same process, in
+/// `actual`.
+fn vivos(conocidos: &[Fila], actual: &[Fila]) -> Vec<Fila> {
+    conocidos
+        .iter()
+        .filter(|foto| {
+            actual
+                .iter()
+                .any(|a| !a.zombi && misma_identidad(foto, a))
+        })
+        .copied()
+        .collect()
+}
+
 /// Ends the whole tree: a soft signal to every descendant and the root,
-/// then the hard kill to whoever is still alive past [`GRACIA`]. A fresh
-/// scan each round covers children spawned after the first signal. Never
-/// fails and never blocks past the grace plus [`LIMITE_KILL`].
+/// then the hard kill to whoever still runs as the same process past
+/// [`GRACIA`]. The table is photographed before the root is signalled; a
+/// later process that merely reused a pid (another start time or process
+/// group) is never signalled and never read as alive. A fresh scan each
+/// round covers children spawned after the first signal.
+///
+/// Returns the proof: [`Detencion::Probada`] when the photographed identity
+/// is gone, [`Detencion::SinPrueba`] when the table cannot be read or an
+/// identity outlives [`LIMITE_KILL`].
+///
 /// Soft is SIGTERM / hard is SIGKILL on unix; soft is a console break /
 /// hard is `TerminateProcess` on Windows.
-pub fn terminar_arbol(raiz: i32) {
+pub fn terminar_arbol(raiz: i32) -> Detencion {
+    terminar_arbol_con(raiz, Limites::REALES, &foto_de_tabla, &|pid, clase| {
+        match clase {
+            Senal::Suave => suave(pid),
+            Senal::Dura => {
+                fuerte(pid);
+            }
+        }
+    })
+}
+
+/// [`terminar_arbol`] over an injected table and signal (tests drive a
+/// reused pid without touching real processes).
+fn terminar_arbol_con(
+    raiz: i32,
+    limites: Limites,
+    tabla: &dyn Fn() -> Option<Vec<Fila>>,
+    senal: &dyn Fn(i32, Senal),
+) -> Detencion {
     if raiz <= 0 {
-        return;
+        return Detencion::Probada(Fuente::Ausente);
     }
-    let mut conocidos = descendientes(raiz);
-    for pid in &conocidos {
-        suave(*pid);
+    let Some(inicial) = tabla() else {
+        return Detencion::SinPrueba("no se pudo leer la tabla de procesos".to_string());
+    };
+    let mut conocidos = arbol_de_filas(raiz, &inicial);
+    if vivos(&conocidos, &inicial).is_empty() {
+        return Detencion::Probada(Fuente::Ausente);
     }
-    suave(raiz);
-    conocidos.push(raiz);
-    let termino = Instant::now() + GRACIA;
+    for fila in vivos(&conocidos, &inicial) {
+        senal(fila.pid, Senal::Suave);
+    }
+    let termino = Instant::now() + limites.gracia;
+    let mut mato = false;
     loop {
-        std::thread::sleep(PASO);
-        let vivos = vivos_del_arbol(raiz, &mut conocidos);
-        if vivos.is_empty() {
-            return;
+        std::thread::sleep(limites.paso);
+        let Some(actual) = tabla() else {
+            return Detencion::SinPrueba("la tabla de procesos dejó de leerse".to_string());
+        };
+        for fila in arbol_de_filas(raiz, &actual) {
+            if !conocidos.iter().any(|k| k.pid == fila.pid) {
+                conocidos.push(fila);
+            }
+        }
+        let siguen = vivos(&conocidos, &actual);
+        if siguen.is_empty() {
+            return Detencion::Probada(if mato {
+                Fuente::Confirmada
+            } else {
+                Fuente::SalidaObservada
+            });
         }
         if Instant::now() >= termino {
-            for pid in &vivos {
-                fuerte(*pid);
+            for fila in &siguen {
+                senal(fila.pid, Senal::Dura);
             }
-            let fin = Instant::now() + LIMITE_KILL;
-            loop {
-                std::thread::sleep(PASO);
-                if vivos_del_arbol(raiz, &mut conocidos).is_empty() {
-                    return;
-                }
-                if Instant::now() >= fin {
-                    return;
-                }
+            mato = true;
+            if Instant::now() >= termino + limites.limite {
+                // Final re-read: the proof is the last table, never the
+                // intent of the kill.
+                let Some(final_tabla) = tabla() else {
+                    return Detencion::SinPrueba(
+                        "la tabla de procesos dejó de leerse".to_string(),
+                    );
+                };
+                let quedan: Vec<i32> = vivos(&conocidos, &final_tabla)
+                    .iter()
+                    .map(|f| f.pid)
+                    .collect();
+                return if quedan.is_empty() {
+                    Detencion::Probada(Fuente::Confirmada)
+                } else {
+                    Detencion::SinPrueba(format!(
+                        "siguen vivos {quedan:?} tras SIGKILL; revisa a mano"
+                    ))
+                };
             }
-        }
-        for pid in &vivos {
-            suave(*pid);
+        } else {
+            for fila in &siguen {
+                senal(fila.pid, Senal::Suave);
+            }
         }
     }
 }
@@ -1241,7 +1491,10 @@ pub fn adopt_children() -> usize {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::{duenos, soltar, viva, viva_i64, viva_u64, Duenos, CAMPOS_DUENO};
+    use super::{
+        duenos, misma_identidad, soltar, terminar_arbol_con, viva, viva_i64, viva_u64, Detencion,
+        Duenos, Fila, Fuente, Limites, Senal, CAMPOS_DUENO,
+    };
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
@@ -1410,6 +1663,94 @@ mod tests {
     #[test]
     fn campos_dueno_son_los_dos_conocidos() {
         assert_eq!(CAMPOS_DUENO, ["dueno", "drenador"]);
+    }
+
+    // ── Detener con prueba (DETENER-CON-PRUEBA) ──────────────────────────
+
+    fn fila(pid: i32, inicio: u64) -> Fila {
+        Fila {
+            pid,
+            ppid: 1,
+            inicio,
+            pgid: pid,
+            zombi: false,
+        }
+    }
+
+    fn limites_cortos() -> Limites {
+        Limites {
+            gracia: std::time::Duration::from_millis(20),
+            paso: std::time::Duration::from_millis(1),
+            limite: std::time::Duration::from_millis(20),
+        }
+    }
+
+    /// A pid reused by a later process (another start time) never gets the
+    /// hard kill, and reads as gone: the photographed process is.
+    #[test]
+    fn pid_reutilizado_con_otra_hora_de_inicio_no_recibe_sigkill() {
+        let foto = fila(42, 100);
+        let reutilizado = fila(42, 200);
+        assert!(!misma_identidad(&foto, &reutilizado));
+        let vueltas = std::cell::Cell::new(0);
+        let tabla = || {
+            vueltas.set(vueltas.get() + 1);
+            Some(if vueltas.get() == 1 {
+                vec![foto]
+            } else {
+                vec![reutilizado]
+            })
+        };
+        let duras = std::cell::RefCell::new(Vec::new());
+        let senal = |pid: i32, clase: Senal| {
+            if clase == Senal::Dura {
+                duras.borrow_mut().push(pid);
+            }
+        };
+        let r = terminar_arbol_con(42, limites_cortos(), &tabla, &senal);
+        assert_eq!(r, Detencion::Probada(Fuente::SalidaObservada));
+        assert!(duras.borrow().is_empty(), "{:?}", duras.borrow());
+    }
+
+    /// A process that keeps its identity past the grace and the kill limit
+    /// is `SinPrueba`, never a false success.
+    #[test]
+    fn un_proceso_que_no_muere_devuelve_sin_prueba() {
+        let foto = fila(43, 100);
+        let tabla = || Some(vec![foto]);
+        let duras = std::cell::RefCell::new(Vec::new());
+        let senal = |pid: i32, clase: Senal| {
+            if clase == Senal::Dura {
+                duras.borrow_mut().push(pid);
+            }
+        };
+        let r = terminar_arbol_con(43, limites_cortos(), &tabla, &senal);
+        assert!(duras.borrow().contains(&43), "{:?}", duras.borrow());
+        let Detencion::SinPrueba(razon) = r else {
+            panic!("se esperaba SinPrueba, llegó {r:?}");
+        };
+        assert!(razon.contains("43"), "{razon}");
+    }
+
+    /// An unreadable table mid-sweep is doubt, not proof.
+    #[test]
+    fn una_tabla_ilegible_es_sin_prueba() {
+        let foto = fila(44, 100);
+        let vueltas = std::cell::Cell::new(0);
+        let tabla = || {
+            vueltas.set(vueltas.get() + 1);
+            (vueltas.get() == 1).then(|| vec![foto])
+        };
+        let r = terminar_arbol_con(44, limites_cortos(), &tabla, &|_, _| {});
+        assert!(!r.es_probada());
+        assert!(r.razon().unwrap().contains("tabla"), "{r:?}");
+    }
+
+    /// Nothing of the tree in the table is proof of absence, not a failure.
+    #[test]
+    fn un_arbol_ausente_es_prueba_de_ausencia() {
+        let r = terminar_arbol_con(45, limites_cortos(), &|| Some(vec![]), &|_, _| {});
+        assert_eq!(r, Detencion::Probada(Fuente::Ausente));
     }
 
     #[test]
