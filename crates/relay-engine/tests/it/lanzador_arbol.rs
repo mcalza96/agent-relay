@@ -175,6 +175,18 @@ fn a_retry_branch_without_the_rescued_sha_fails_loudly_and_the_normal_case_uses_
         !d.join(".scrum-worktrees/app/P1").exists(),
         "fails before touching disk"
     );
+    // A branch that does not exist is not the same case: the ancestry check
+    // cannot run, and the error says the branch or the sha is missing.
+    let e = serde_json::json!({"id": "P3", "rama_pr": "feat/inexistente", "retry_sha": rescatado});
+    let err = preparar(&GitCli, &C, &root, &repo, &e)
+        .expect_err("an unknown branch cannot be checked: must fail");
+    assert!(err.contains("feat/inexistente"), "names the branch: {err}");
+    assert!(err.contains(&rescatado), "names the sha: {err}");
+    assert!(err.contains("no existen"), "says they do not exist: {err}");
+    assert!(
+        !d.join(".scrum-worktrees/app/P3").exists(),
+        "fails before touching disk"
+    );
     // GREEN normal case: the inherited branch is the rescued commit plus the
     // PM rebase, so it contains the sha and the worktree is created on it.
     g(&["checkout", "-q", "-b", "feat/contiene", &rescatado]);

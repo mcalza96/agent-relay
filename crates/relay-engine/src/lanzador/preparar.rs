@@ -97,16 +97,23 @@ pub fn preparar(
     if !rama_pr.is_empty() {
         if let Some(sha) = rescate_sha.as_deref() {
             let rama_ref = format!("refs/heads/{rama}");
-            if git
-                .correr(project, &["merge-base", "--is-ancestor", sha, &rama_ref])
-                .is_err()
-            {
-                let punta = g(&["rev-parse", &rama_ref]).unwrap_or_else(|_| "desconocida".into());
-                return Err(format!(
-                    "la rama heredada {rama} (punta {punta}) no contiene el commit rescatado \
-                     {sha}: --retry reanuda en ese commit y la rama gana solo si lo contiene; \
-                     rebasa {rama} sobre {sha} o quita --retry"
-                ));
+            match relay_git::ancestro(git, project, sha, &rama_ref) {
+                Ok(true) => {}
+                Ok(false) => {
+                    let punta =
+                        g(&["rev-parse", &rama_ref]).unwrap_or_else(|_| "desconocida".into());
+                    return Err(format!(
+                        "la rama heredada {rama} (punta {punta}) no contiene el commit rescatado \
+                         {sha}: --retry reanuda en ese commit y la rama gana solo si lo contiene; \
+                         relanza sin --retry"
+                    ));
+                }
+                Err(e) => {
+                    return Err(format!(
+                        "no pude comprobar si la rama heredada {rama} contiene el commit \
+                         rescatado {sha}: la rama o el commit no existen ({e})"
+                    ));
+                }
             }
         }
     }
