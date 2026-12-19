@@ -149,3 +149,34 @@ pub fn detener_con(
         otro => Detencion::SinPrueba(format!("el harness {otro} no soporta interrumpir")),
     }
 }
+
+/// The session store the engine reads dev life from, behind the port: the
+/// engine holds a [`Tienda`] and never names whose store it is
+/// (ESTADO-POR-HOOKS point 4). Today only opencode keeps one.
+pub type Tienda = Opencode;
+
+/// This machine's session store, if any.
+#[must_use]
+pub fn tienda() -> Option<Tienda> {
+    Opencode::del_entorno(&relay_core::entorno::Sistema)
+}
+
+/// Whether [`Tienda`] observes `sesion` of a launch run by `harness` (empty
+/// or missing is the default harness). Any other harness, or a session id
+/// not of the store's shape, is not the store's to answer.
+#[must_use]
+pub fn tienda_observa(harness: Option<&str>, sesion: &str) -> bool {
+    crate::tienda::propia(harness.map_or("", str::trim))
+        && crate::lanzar_opencode::es_sesion_opencode(sesion)
+}
+
+/// The harness that ran a launch: the one it recorded, else the one its
+/// session id names, else `propio` (the project's dev role).
+#[must_use]
+pub fn harness_de_sesion<'a>(registrado: &'a str, sesion: &str, propio: &'a str) -> &'a str {
+    match registrado {
+        "" if crate::lanzar_opencode::es_sesion_opencode(sesion) => "opencode",
+        "" => propio,
+        h => h,
+    }
+}

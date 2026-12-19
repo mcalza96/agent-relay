@@ -645,7 +645,7 @@ fn cli() -> Command {
         let texto = match name {
             "archivar" => "archive (native)",
             "away" => "away mode (native)",
-            "borde" => "inactivity edge (native): <inbox> --sesion <sid> --estado idle|working",
+            "borde" => "inactivity edge and agent state report (native): <inbox> --sesion <sid> --estado idle|working|waiting [--pid <pid>]",
             "build" => "dist alias (native)",
             "config" => "project config (native): show|env-cache|cache-arbol",
             "costo_fondo" => "background cost ledger (native)",

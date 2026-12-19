@@ -205,11 +205,11 @@ fn live_session_keeps_the_worktree_with_the_reason() {
         ver(Some(&json!("ses_da94402fcffe")), None, Some(&ciega), |_| {
             true
         }),
-        Viveza::NoConsultable
+        Viveza::NoConsultable(relay_engine::reacciones::Razon::TiendaMuda)
     );
     assert_eq!(
         ver(Some(&json!("ses_da94402fcffe")), None, None, |_| true),
-        Viveza::NoConsultable
+        Viveza::NoConsultable(relay_engine::reacciones::Razon::TiendaMuda)
     );
     assert_eq!(
         ver(Some(&json!("")), None, Some(&viva), |_| true),

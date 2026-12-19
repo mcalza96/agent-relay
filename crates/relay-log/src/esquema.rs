@@ -198,6 +198,20 @@ pub const ESQUEMA: &[Objeto] = &[
         ],
     ),
     Objeto(
+        "estado_agente",
+        "latest state each agent reported through its hooks (ESTADO-POR-HOOKS)",
+        &[
+            Columna("sesion", "provider session id (PK)"),
+            Columna("estado", "working, idle or waiting"),
+            Columna("pid", "reporting agent process; NULL when unnamed"),
+            Columna(
+                "inicio",
+                "start time of pid (epoch seconds); NULL when unread",
+            ),
+            Columna("ts", "report time"),
+        ],
+    ),
+    Objeto(
         "lineas",
         "open PM lines (FUENTE-UNICA-S8: replaces .lineas/*.json)",
         &[
@@ -557,6 +571,7 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
     }
     crate::compromiso::migrar(&base)?;
     crate::sesiones::migrar(&base)?;
+    crate::estado_agente::migrar(&base)?;
     if !existia || puede_migrar(ruta) {
         activar_vacio_incremental(&base);
     }

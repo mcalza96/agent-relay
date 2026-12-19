@@ -21,6 +21,7 @@ pub mod consultas;
 pub mod decision;
 pub mod esquema;
 pub mod estado;
+pub mod estado_agente;
 pub mod gate;
 pub mod importar;
 pub mod importar_chain;

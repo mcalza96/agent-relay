@@ -5,6 +5,7 @@
 // DIST-MODO: `relayCmdPara` resuelve el ejecutable del proyecto leyendo la
 // clave relay de su `.agent-relay/local.toml` (binario del proyecto o el
 // nativo de la skill, lo de hoy).
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { modoRelay, rutaBinario } from "./gestion.js";
@@ -36,4 +37,31 @@ export function relayBinario(ancla) {
 
 export function relayCmdPara(projectDir, ancla, modulo, ...args) {
   return [...ejecutableRelay(projectDir, ancla), modulo, ...args];
+}
+
+// The core executable a hook calls: the argv the launcher passes by
+// environment (`AGENT_RELAY_RELAY`, a JSON list), else `relay` from PATH
+// (the launcher leaves it there for its children).
+export function relayArgv(env = process.env) {
+  const crudo = env.AGENT_RELAY_RELAY;
+  if (crudo) {
+    try {
+      const valor = JSON.parse(crudo);
+      if (Array.isArray(valor) && valor.length && valor.every(x => typeof x === "string")) {
+        return valor;
+      }
+    } catch {}
+  }
+  return ["relay"];
+}
+
+// Runs one hook call to the core, fail-open: a failure never stops the
+// agent's turn. `argv` null means the event asked for nothing.
+export function correrSinFallar(argv) {
+  if (!argv) return;
+  try {
+    execFileSync(argv[0], argv.slice(1), {
+      encoding: "utf8", timeout: 15000, stdio: ["ignore", "ignore", "ignore"],
+    });
+  } catch {}
 }

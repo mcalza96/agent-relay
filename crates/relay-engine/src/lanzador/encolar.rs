@@ -24,6 +24,11 @@ pub trait Puerto {
     fn nacio_muerta(&self, _entry: &Value) -> bool {
         false
     }
+    /// The agent's own latest report of `sid` (ESTADO-POR-HOOKS), `None`
+    /// when it never reported.
+    fn reporte(&self, _sid: &str) -> Option<relay_log::estado_agente::Reporte> {
+        None
+    }
 }
 
 /// One `relay inbox lanzar` call.
@@ -472,7 +477,9 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
                 .filter(|e| s(e, "session").is_some());
             let detalle = match entrada.map(|e| (s(e, "session").unwrap_or(""), viveza(e, p))) {
                 Some((sid, crate::reacciones::Viveza::Viva)) => format!(" con dev vivo {sid}"),
-                Some((_, crate::reacciones::Viveza::NoConsultable)) => " no observable".into(),
+                Some((_, crate::reacciones::Viveza::NoConsultable(r))) => {
+                    format!(" no observable ({})", r.texto())
+                }
                 _ => String::new(),
             };
             return Err(format!(
@@ -635,32 +642,61 @@ fn estado_crudo(root: &Path, e: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// The opencode port (devs run on opencode; other harnesses: unobservable).
-pub struct PuertoOpencode {
+/// The production port: the agents' own reports in `eventos.db`
+/// (ESTADO-POR-HOOKS) and the machine's session store, which the harness
+/// port owns ([`relay_harness::fabrica::Tienda`]); the engine names no
+/// harness here.
+pub struct PuertoHarness {
     pub root: PathBuf,
-    pub opencode: Option<relay_harness::sesion::Opencode>,
+    pub tienda: Option<relay_harness::fabrica::Tienda>,
+    /// The reports of `root`'s store, read once per port on first use.
+    reportes:
+        std::sync::OnceLock<std::collections::BTreeMap<String, relay_log::estado_agente::Reporte>>,
 }
 
-impl Puerto for PuertoOpencode {
+impl PuertoHarness {
+    /// The port over `root` and `tienda`; the reports load lazily.
+    #[must_use]
+    pub fn new(root: &Path, tienda: Option<relay_harness::fabrica::Tienda>) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            tienda,
+            reportes: std::sync::OnceLock::new(),
+        }
+    }
+}
+
+impl Puerto for PuertoHarness {
+    fn reporte(&self, sid: &str) -> Option<relay_log::estado_agente::Reporte> {
+        self.reportes
+            .get_or_init(|| {
+                let inbox = relay_core::inbox::resolve_inbox(&self.root);
+                relay_log::abrir_lectura(&relay_log::ruta_db(&inbox))
+                    .map(|b| relay_log::estado_agente::todos(&b))
+                    .unwrap_or_default()
+            })
+            .get(sid)
+            .cloned()
+    }
     fn corriendo(&self, entry: &Value) -> Option<bool> {
         super::vivos::corriendo(Some(self), entry)
     }
     fn estado(&self, sid: &str) -> Option<&'static str> {
         use relay_harness::sesion::{Estado as S, ObservarSesion};
-        Some(match self.opencode.as_ref()?.estado(sid).ok()? {
+        Some(match self.tienda.as_ref()?.estado(sid).ok()? {
             S::Ocupada => "ocupada",
             S::Inactiva => "inactiva",
             S::Muerta => "muerta",
         })
     }
     fn turno_ok(&self, sid: &str) -> bool {
-        self.opencode
+        self.tienda
             .as_ref()
             .and_then(|o| o.ultimo_resultado(sid))
             .is_some_and(|r| r == "succeeded")
     }
     fn nacio_muerta(&self, entry: &Value) -> bool {
-        let (Some(o), Some(sid)) = (self.opencode.as_ref(), s(entry, "session")) else {
+        let (Some(o), Some(sid)) = (self.tienda.as_ref(), s(entry, "session")) else {
             return false;
         };
         let desde = s(entry, "project").map_or(self.root.as_path(), Path::new);

@@ -73,6 +73,7 @@ mod motor_origen;
 mod motor_pasada_barata;
 mod motor_pr_unica;
 mod motor_reglas;
+mod nombres_harness;
 mod novedades;
 mod obligacion_dev_terminado;
 mod pedido_propio;

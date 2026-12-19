@@ -90,7 +90,8 @@ fn paridad_dev_vivo() {
     }];
     let viva = |_: &serde_json::Value| Viveza::Viva;
     let muerta = |_: &serde_json::Value| Viveza::Muerta;
-    let ciega = |_: &serde_json::Value| Viveza::NoConsultable;
+    let ciega =
+        |_: &serde_json::Value| Viveza::NoConsultable(relay_engine::reacciones::Razon::SinReporte);
     let ninguno = HashSet::new();
     assert!(!es_terminal("lanzado"));
     assert!(es_terminal("cerrado"));

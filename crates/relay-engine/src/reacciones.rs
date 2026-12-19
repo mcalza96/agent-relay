@@ -80,14 +80,38 @@ fn detenido(e: &Entrada) -> bool {
 /// live?" (VIVEZA-INACTIVA-NO-ES-MUERTA).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Viveza {
-    /// The harness runs this session right now, or its idle session still
-    /// has the dev process the launch recorded running.
+    /// The agent reported itself and that process still runs, the harness
+    /// runs this session right now, or its idle session still has the dev
+    /// process the launch recorded running.
     Viva,
     /// Archived, missing, empty or absent; or idle with its recorded
     /// process gone: nobody works there.
     Muerta,
-    /// The harness could not be asked: keep fail-closed, say why.
-    NoConsultable,
+    /// Nobody could tell: keep fail-closed (it counts for the quota) and
+    /// say why (ESTADO-POR-HOOKS).
+    NoConsultable(Razon),
+}
+
+/// Why a life could not be verified, as `relay estado` shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Razon {
+    /// No hook report, no session store for its harness and no recorded
+    /// dev process.
+    SinReporte,
+    /// The session store exists for its harness but did not answer, and no
+    /// recorded dev process fills in.
+    TiendaMuda,
+}
+
+impl Razon {
+    /// The stable word of the reason.
+    #[must_use]
+    pub fn texto(self) -> &'static str {
+        match self {
+            Self::SinReporte => "sin-reporte",
+            Self::TiendaMuda => "tienda-sin-respuesta",
+        }
+    }
 }
 
 /// What the session's own harness says, before the recorded process is
@@ -101,16 +125,29 @@ enum Lectura {
     /// Archived, missing, empty or absent.
     Muerta,
     /// No port for this harness, or the port could not answer.
-    NoConsultable,
+    NoConsultable(Razon),
+}
+
+/// The agent's own report of `sesion` (ESTADO-POR-HOOKS), when its process
+/// (same pid, same start time) still runs: `Some(idle)`. A report whose
+/// process is gone, or that named none, proves nothing and reads `None`.
+fn reportada(
+    sesion: Option<&Value>,
+    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+    sigue: &impl Fn(u32, u64) -> bool,
+) -> Option<bool> {
+    let sid = sesion?.as_str().map(str::trim).filter(|s| !s.is_empty())?;
+    let r = puerto?.reporte(sid)?;
+    let (pid, desde) = r.proceso?;
+    sigue(pid, desde).then(|| r.estado == "idle")
 }
 
 /// The harness reading of `sesion`. A numeric session is a pid, checked
 /// with `pid_vivo`. A named session is asked to the harness port (the one
 /// the launcher uses, `Puerto::estado`), never to the shape of the datum.
-/// `harness` is the record's harness (`""`/missing is the opencode
-/// default): the port only observes opencode (`ses_…` ids), so any other
-/// harness, or a sid not of the opencode shape (a claude/codex uuid),
-/// reads `NoConsultable`, never `Muerta`.
+/// `harness` is the record's harness; whether the session store observes
+/// it is the port's answer ([`relay_harness::fabrica::tienda_observa`]),
+/// so any other harness reads `NoConsultable`, never `Muerta`.
 fn lectura(
     sesion: Option<&Value>,
     harness: Option<&str>,
@@ -131,18 +168,17 @@ fn lectura(
         }
         Some(Value::String(s)) if !s.trim().is_empty() => {
             let sid = s.trim();
-            let opencode = matches!(harness.map(str::trim), None | Some("") | Some("opencode"));
-            if !opencode || !relay_harness::lanzar_opencode::es_sesion_opencode(sid) {
-                return Lectura::NoConsultable;
+            if !relay_harness::fabrica::tienda_observa(harness, sid) {
+                return Lectura::NoConsultable(Razon::SinReporte);
             }
             let Some(p) = puerto else {
-                return Lectura::NoConsultable;
+                return Lectura::NoConsultable(Razon::TiendaMuda);
             };
             match p.estado(sid) {
                 Some("ocupada") => Lectura::Ocupada,
                 Some("inactiva") => Lectura::Inactiva,
                 Some(_) => Lectura::Muerta,
-                None => Lectura::NoConsultable,
+                None => Lectura::NoConsultable(Razon::TiendaMuda),
             }
         }
         _ => Lectura::Muerta,
@@ -161,17 +197,21 @@ pub fn proceso_dev(datos: &Value) -> Option<(u32, u64)> {
 /// The one liveness question (VIVEZA-INACTIVA-NO-ES-MUERTA): does the dev of
 /// this launch record (receipt, launch entry or worktree marker) live?
 ///
-/// - A running turn lives (a wake-resumed turn runs in `opencode serve`,
-///   with no process of its own; the store's orphan rule already reads a
-///   busy session without any run as idle).
+/// - First the agent's own word (ESTADO-POR-HOOKS): a hook report whose
+///   process still runs is `Viva`, working or idle, with no store read and
+///   no process scan. A report whose process is gone proves nothing: the
+///   evidence below answers.
+/// - A running turn lives (a wake-resumed turn runs in the harness
+///   server, with no process of its own; the store's orphan rule already
+///   reads a busy session without any run as idle).
 /// - An idle session lives while the dev process the launch recorded
-///   (`sigue(pid, inicio)`) still runs: `opencode run` keeps the turn
-///   closed while it waits on a background command. With that process
+///   (`sigue(pid, inicio)`) still runs: the CLI keeps the turn closed
+///   while it waits on a background command. With that process
 ///   gone, or without a record (older receipts, markers), it is `Muerta`.
 /// - Archived, missing or empty is `Muerta`.
-/// - A harness that cannot be asked (claude, grok, codex: no session
-///   reader) is answered by the recorded process; without one it stays
-///   `NoConsultable` (fail closed).
+/// - A harness that cannot be asked (no session store) is answered by the
+///   recorded process; without one it stays `NoConsultable` with its
+///   reason (fail closed).
 ///
 /// No caller keeps its own exception: every reader of dev life comes here.
 pub fn viveza_de(
@@ -180,6 +220,9 @@ pub fn viveza_de(
     pid_vivo: impl Fn(i32) -> bool,
     sigue: impl Fn(u32, u64) -> bool,
 ) -> Viveza {
+    if reportada(datos.get("session"), puerto, &sigue).is_some() {
+        return Viveza::Viva;
+    }
     let proceso = || proceso_dev(datos).map(|(pid, desde)| sigue(pid, desde));
     match lectura(
         datos.get("session"),
@@ -193,21 +236,24 @@ pub fn viveza_de(
             Some(true) => Viveza::Viva,
             _ => Viveza::Muerta,
         },
-        Lectura::NoConsultable => match proceso() {
+        Lectura::NoConsultable(razon) => match proceso() {
             Some(true) => Viveza::Viva,
             Some(false) => Viveza::Muerta,
-            None => Viveza::NoConsultable,
+            None => Viveza::NoConsultable(razon),
         },
     }
 }
 
-/// Whether the session of this record sits between turns as its own
-/// harness store reports it (`inactiva`). Not a liveness answer (that is
-/// [`viveza_de`]): the delivered-dev closure (DEV-VIDA-INTENTO point 2)
-/// stops a live dev only when this holds, and waits while a turn runs. A
-/// harness without a session reader never reads idle: its turn is not
-/// observable, so it is never cut mid-turn.
+/// Whether the session of this record sits between turns: the agent's own
+/// `idle` report while its process runs, else its harness store's
+/// `inactiva`. Not a liveness answer (that is [`viveza_de`]): the
+/// delivered-dev closure (DEV-VIDA-INTENTO point 2) stops a live dev only
+/// when this holds, and waits while a turn runs. Without either source a
+/// turn is not observable, so it is never cut mid-turn.
 pub fn ociosa(datos: &Value, puerto: Option<&dyn crate::lanzador::encolar::Puerto>) -> bool {
+    if let Some(idle) = reportada(datos.get("session"), puerto, &relay_core::proceso::sigue) {
+        return idle;
+    }
     lectura(
         datos.get("session"),
         datos.get("harness").and_then(Value::as_str),

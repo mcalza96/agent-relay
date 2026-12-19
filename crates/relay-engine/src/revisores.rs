@@ -732,7 +732,7 @@ pub fn procesar(
                 let sesion = texto(entry, "session");
                 use crate::reacciones::Viveza;
                 let vivo = if sesion.is_empty() {
-                    Viveza::NoConsultable
+                    Viveza::NoConsultable(crate::reacciones::Razon::SinReporte)
                 } else {
                     viveza(entry)
                 };
@@ -760,7 +760,7 @@ pub fn procesar(
                             entorno,
                         )
                     }
-                    Viveza::NoConsultable => {
+                    Viveza::NoConsultable(_) => {
                         // No session yet: an expired claim never started.
                         // With an unobservable session, wait up to two hours.
                         let limite = if sesion.is_empty() {
