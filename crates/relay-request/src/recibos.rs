@@ -42,20 +42,14 @@ pub fn pedidos_de_pr(root: &Path, pr: u64) -> Vec<String> {
     ids
 }
 
-/// The head to merge of PR `pr`: the one `pr_head` of its delivered
-/// receipts, `None` with none, an error when they disagree (`head_de_pr`).
+/// The head to merge of PR `pr`: the one current head
+/// ([`relay_log::head_vigente`], the last `PrAbierta`) of its delivered
+/// requests, `None` with none, an error when they disagree (`head_de_pr`).
+/// Without an event DB no request has a head (RONDA-POR-HEAD: one reader).
 pub fn head_registrado(root: &Path, pr: u64) -> Result<Option<String>, String> {
-    let recibos = relay_log::receipts_at(root);
     let cabezas: Vec<Option<String>> = pedidos_de_pr(root, pr)
         .iter()
-        .map(|id| {
-            recibos
-                .get(id)
-                .and_then(|d| d.get("pr_head"))
-                .and_then(|h| h.as_str())
-                .filter(|h| !h.is_empty())
-                .map(str::to_string)
-        })
+        .map(|id| relay_log::head_vigente_at(root, id))
         .collect();
     crate::register_pr::validacion::head_de_pr(pr, &cabezas)
 }

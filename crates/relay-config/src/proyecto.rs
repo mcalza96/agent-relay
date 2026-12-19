@@ -116,8 +116,8 @@ pub struct FirmaCfg {
     pub zonas: Vec<String>,
 }
 
-/// `[revisores]`: consultive reviewer sessions the motor launches when
-/// `registrar-pr` accepts a head (REVISORES-AL-REGISTRAR).
+/// `[revisores]`: consultive reviewer sessions the motor launches when the
+/// PR head changes (REVISORES-AL-REGISTRAR, RONDA-POR-HEAD).
 ///
 /// Absent section: nothing runs. `n` caps how many lenses run per head and
 /// `lentes` names them in order (one session per lens, the executor comes

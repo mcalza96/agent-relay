@@ -127,6 +127,11 @@ impl Ejecutor for EfectosMotor<'_> {
         Ok(retiro.aviso)
     }
 
+    fn lanzar_revisores(&self, pedido: &str, head: &str) -> Result<(), String> {
+        crate::revisores::lanzar_ronda(self.raiz, pedido, head, &relay_git::arbol::GitCli)
+            .map(|_| ())
+    }
+
     fn situacion_ticket(&self, ticket: &str) -> Situacion {
         situacion_con(self.raiz, ticket, &self.lecturas())
     }

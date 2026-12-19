@@ -38,8 +38,8 @@ pub mod sesiones;
 
 pub use consultas::{
     delivery_rows, firmada_cubre, firmas, firmas_todas, gate_rows, gate_rows_modo,
-    gate_rows_resumen, gate_rows_resumen_tras, head_vigente, ids_eventos, ids_recibos,
-    lanzamientos, lanzamientos_todos, launches_at, linea_pedido, mergeada_registrada,
+    gate_rows_resumen, gate_rows_resumen_tras, head_vigente, head_vigente_at, ids_eventos,
+    ids_recibos, lanzamientos, lanzamientos_todos, launches_at, linea_pedido, mergeada_registrada,
     next_event_id, pedidos_de_pr, pendientes_de, queue_rows, resumen_pr, resumen_ticket,
     rojos_merge, row_suffix, row_ts, sesiones, sesiones_todas, tickets_desde, ultimo_evento,
     ultimo_gate_terminado, ultimo_id_evento, vivos, QueueRow,
