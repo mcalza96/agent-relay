@@ -90,6 +90,9 @@ pub struct Topes {
     pub aviso_pm_sin_leer_min: f64,
     pub pm_vivo_min: f64,
     pub vigia_lento_s: f64,
+    /// Minutes of model silence before the watcher's one notice of the
+    /// stretch (DEV-VIDA-INTENTO point 1): silence never interrupts.
+    pub vigia_silencio_modelo_min: f64,
     pub barrido_intervalo_s: f64,
     pub kick_intervalo_s: f64,
     pub gate_disco_min_gb: f64,
@@ -161,6 +164,7 @@ impl Default for Topes {
             aviso_pm_sin_leer_min: 30.0,
             pm_vivo_min: 10.0,
             vigia_lento_s: 2.0,
+            vigia_silencio_modelo_min: 10.0,
             barrido_intervalo_s: 120.0,
             kick_intervalo_s: 300.0,
             gate_disco_min_gb: 20.0,
@@ -222,6 +226,7 @@ pub const CLAVES: &[&str] = &[
     "aviso_pm_sin_leer_min",
     "pm_vivo_min",
     "vigia_lento_s",
+    "vigia_silencio_modelo_min",
     "barrido_intervalo_s",
     "kick_intervalo_s",
     "gate_disco_min_gb",
@@ -308,6 +313,7 @@ impl<'de> Deserialize<'de> for Topes {
         tope!(mapa, salida, aviso_pm_sin_leer_min);
         tope!(mapa, salida, pm_vivo_min);
         tope!(mapa, salida, vigia_lento_s);
+        tope!(mapa, salida, vigia_silencio_modelo_min);
         tope!(mapa, salida, barrido_intervalo_s);
         tope!(mapa, salida, kick_intervalo_s);
         tope!(mapa, salida, gate_disco_min_gb);
@@ -339,7 +345,7 @@ impl Serialize for Topes {
         S: serde::Serializer,
     {
         use serde::ser::SerializeStruct as _;
-        let mut estado = salida.serialize_struct("Topes", 55)?;
+        let mut estado = salida.serialize_struct("Topes", 56)?;
         macro_rules! campo {
             ($f:ident) => {{
                 let v = self.$f;
@@ -396,6 +402,7 @@ impl Serialize for Topes {
         campo!(aviso_pm_sin_leer_min);
         campo!(pm_vivo_min);
         campo!(vigia_lento_s);
+        campo!(vigia_silencio_modelo_min);
         campo!(barrido_intervalo_s);
         campo!(kick_intervalo_s);
         campo!(gate_disco_min_gb);

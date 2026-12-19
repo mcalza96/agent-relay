@@ -860,6 +860,15 @@
         }
       ]
     },
+    "Fin": {
+      "description": "Como termino un intento: solo un `Fallo` cuenta para el corte por pedido\n(DEV-VIDA-INTENTO punto 3); una detencion pedida nunca suma.",
+      "enum": [
+        "exito",
+        "fallo",
+        "detenido"
+      ],
+      "type": "string"
+    },
     "Instante": {
       "description": "Momento del hecho en RFC 3339, sin reloj propio: lo pone el motor.",
       "type": "string"
@@ -871,6 +880,18 @@
         "base": {
           "$ref": "#/$defs/Sha",
           "description": "`origin/main` al nacer el intento, nunca la punta heredada (I1)."
+        },
+        "fin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Fin"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Como termino; `None` mientras vive. Falta en pedidos viejos."
         },
         "id": {
           "$ref": "#/$defs/IntentoId"
