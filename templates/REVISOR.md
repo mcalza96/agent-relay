@@ -59,8 +59,9 @@ with exactly this JSON shape:
   "head_revisado": "{{head}}",
   "lente": "{{lente}}",
   "veredicto": "ok",
+  "confidence": "medium",
   "hallazgos": [
-    {"archivo": "crates/x/src/y.rs", "linea": 10, "evidencia": "<what you read there>"}
+    {"archivo": "crates/x/src/y.rs", "linea": 10, "evidencia": "<what you read there>", "severity": "blocking"}
   ],
   "no_verificado": ["<what you could not check and why>"]
 }
@@ -68,4 +69,9 @@ with exactly this JSON shape:
 
 `head_revisado` must be the head above, verbatim (the full SHA). A JSON that
 omits it, names another head, or does not parse is discarded as a failed
-review. `veredicto` is `ok` or `devuelve`. End after writing the file.
+review. `veredicto` is `ok` or `devuelve`. `confidence` is `high`, `medium`
+or `low`: how sure you are of the verdict. If `no_verificado` lists anything,
+`confidence` cannot be `high` (such a JSON is discarded as a failed review).
+Each finding carries `severity`: `blocking` (the PR must not merge as is) or
+`minor`. A finding without `severity` counts as `blocking`. End after
+writing the file.
