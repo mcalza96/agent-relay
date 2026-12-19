@@ -31,3 +31,18 @@ Las PRs siguen el flujo del proyecto: trabajo en un worktree propio, un commit
 por encargo con su reporte y evidencia, gates en verde y verificación del PM.
 El PM abre la PR, el PO la presenta al dueño y ejecuta el merge una vez
 verificado el cierre.
+
+## Requisitos de máquina
+
+El gate de entrega compila el workspace para Windows en una fase rápida
+(`cargo check --workspace --all-targets --target x86_64-pc-windows-gnu`), para
+que un `std::os::unix` sin `#[cfg(unix)]` no llegue a main. La fase falla
+cerrada: sin el target o sin mingw-w64, la entrega se rechaza. Instálalos una
+vez:
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+brew install mingw-w64   # macOS; en Linux, el paquete mingw-w64 de tu distro
+```
+
+mingw-w64 hace falta porque `libsqlite3-sys` compila C para el target.
