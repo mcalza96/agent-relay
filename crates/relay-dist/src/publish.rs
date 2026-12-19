@@ -100,7 +100,9 @@ pub fn exigir_dueno(sesion: &Sesion) -> Result<(), Error> {
 ///
 /// `merge-base <head> <remoto>` prints `head` itself exactly when `head`
 /// is an ancestor of the remote, so the answer is an output comparison
-/// instead of an exit-code read.
+/// instead of an exit-code read. Not `relay_git::base_de_trabajo`: this is
+/// an ancestry read whose missing remote / unrelated histories answer
+/// "no" instead of failing (BASE-DE-TRABAJO-UNICA, listed exception).
 pub fn esta_en_main(git: &impl Git, repo: &Path, head: &str) -> Result<bool, Error> {
     match git.correr(repo, &["merge-base", head, REMOTO]) {
         Ok(base) => Ok(base.lines().next() == Some(head)),
