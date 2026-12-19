@@ -931,7 +931,6 @@ fn no_test_creates_a_git_repo_outside_testkit_repo() {
         "relay-engine/tests/it/aviso_pr_mapa.rs",
         "relay-engine/tests/it/kernel_memory_budget.rs",
         "relay-engine/tests/it/registro_completar.rs",
-        "relay-engine/tests/it/resuelto_paridad.rs",
         "relay-engine/tests/it/retry_desde_trabajando.rs",
         "relay-gate/tests/it/arbol_generado_gate.rs",
         "relay-gate/tests/it/arbol_huerfano.rs",
