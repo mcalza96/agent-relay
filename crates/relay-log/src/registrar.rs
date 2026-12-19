@@ -105,6 +105,12 @@ pub(crate) fn escribir(
         ],
     )?;
     proyeccion::guardar(tx, transicion.nuevo_pedido(), &ts)?;
+    if matches!(
+        evento,
+        Evento::Mergeada { .. } | Evento::Cerrado { .. } | Evento::Descartado { .. }
+    ) {
+        cerrar_compromisos(tx, evento, transicion.nuevo_pedido(), &ts)?;
+    }
     for efecto in transicion.efectos() {
         match efecto {
             Efecto::Avisar {
@@ -167,6 +173,42 @@ pub(crate) fn escribir(
         }
     }
     Ok(())
+}
+
+/// COMPROMISO-CIERRA-EN-TERMINAL: the terminal event and the end of what
+/// was owed on its PR and ticket are one act, written in the same
+/// transaction. The PR number comes from the projection, else from the
+/// receipt row, which also names the repo.
+fn cerrar_compromisos(
+    tx: &rusqlite::Transaction<'_>,
+    evento: &Evento,
+    pedido: &Pedido,
+    ts: &str,
+) -> Result<(), Error> {
+    let (pr_recibo, repo): (Option<String>, Option<String>) = tx
+        .query_row(
+            "SELECT CAST(json_extract(datos, '$.pr') AS TEXT), json_extract(datos, '$.pr_repo')
+               FROM recibos WHERE id = ?1",
+            [evento.pedido().as_str()],
+            |f| Ok((f.get(0)?, f.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or_default();
+    let num = pedido
+        .pr()
+        .map(relay_core::ids::NumeroPr::get)
+        .or_else(|| pr_recibo.and_then(|n| n.parse().ok()))
+        .filter(|n| *n > 0);
+    let repo = repo.filter(|r| !r.is_empty());
+    let cuando = relay_core::epoch_of(ts).map_or_else(|| ts.to_string(), relay_core::fmt_cuando);
+    let cierre = format!("hecho: {} ({})", evento.nombre(), evento.pedido().as_str());
+    crate::compromiso::cerrar_en_terminal(
+        tx,
+        num.map(|n| (n, repo.as_deref())),
+        pedido.ticket().as_str(),
+        &cierre,
+        &cuando,
+    )
 }
 
 /// Registra el evento: aplica la tabla y persiste evento + proyeccion +

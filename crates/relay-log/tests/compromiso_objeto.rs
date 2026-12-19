@@ -356,8 +356,9 @@ fn a_finished_pr_ends_the_commitment() {
     d["pr_repo"] = json!("owner/app");
     escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
     assert_eq!(
-        movimiento(&db, &uno(&db, "M-1")).expect("q"),
-        Movimiento::Hecho("pr 7 closed (T--PM-x--1)".to_string())
+        cierre_de(&db, "M-1").as_deref(),
+        Some("hecho: Mergeada (T--PM-x--1)"),
+        "the merge event itself closed it"
     );
     sin_escrito(&db);
 }
@@ -439,8 +440,9 @@ fn an_integrated_ticket_walked_as_typed_events_ends_the_commitment() {
     d["pr_repo"] = json!("owner/app");
     escribir(&mut db, tmp.path(), "RUST-9--PM-r--1", &d);
     assert_eq!(
-        movimiento(&db, &uno(&db, "M-1")).expect("q"),
-        Movimiento::Hecho("ticket RUST-9 integrado (RUST-9--PM-r--1)".to_string())
+        cierre_de(&db, "M-1").as_deref(),
+        Some("hecho: Mergeada (RUST-9--PM-r--1)"),
+        "the merge event itself closed it"
     );
     sin_escrito(&db);
 }
@@ -918,8 +920,9 @@ fn a_merged_pr_closes_the_red_obligation_without_a_closed_receipt() {
     escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
     merge_queue(&mut db, "T--PM-x--1");
     assert_eq!(
-        movimiento(&db, &uno(&db, "M-red")).expect("q"),
-        Movimiento::Hecho("pr 7 mergeado (T--PM-x--1)".to_string())
+        cierre_de(&db, "M-red").as_deref(),
+        Some("hecho: Mergeada (T--PM-x--1)"),
+        "the merge event itself closed it"
     );
     sin_escrito(&db);
 }
@@ -1104,4 +1107,101 @@ fn a_superseded_pr_request_ends_when_its_relaunch_chain_ends() {
         matches!(m, Movimiento::Hecho(ref n) if n.contains("sin pedido vivo")),
         "{m:?}"
     );
+}
+
+/// `cierre` of the row `id`, `None` while it is open.
+fn cierre_de(base: &Connection, id: &str) -> Option<String> {
+    base.query_row(
+        "SELECT cierre FROM compromiso WHERE id = ?1 AND cerrada_ts IS NOT NULL",
+        params![id],
+        |f| f.get(0),
+    )
+    .ok()
+}
+
+fn abrir_en(base: &Connection, para: &str, id: &str, objeto: &str) {
+    abrir(
+        base,
+        para,
+        id,
+        "claude",
+        TS,
+        Some(objeto),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
+}
+
+/// COMPROMISO-CIERRA-EN-TERMINAL: `Mergeada` closes, in the transaction that
+/// writes it and before any pass, every open commitment on its PR — one per
+/// head included (#2115 kept two, M-19805 on #2123 waited for `vence_ts`) —
+/// and the one on its ticket, while other PRs and repos stay owed.
+#[test]
+fn the_merge_event_closes_every_commitment_on_its_pr_and_ticket_at_once() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut db = base(tmp.path());
+    registrar_pr(&mut db, tmp.path(), "T--PM-x--1", H1, "owner/app");
+    abrir_en(&db, "PM-x", "M-legacy", &format!("pr:7@{H1}"));
+    abrir_en(&db, "PM-x", "M-h1", &format!("pr:owner/app#7@{H1}"));
+    abrir_en(&db, "PM-y", "M-h2", &format!("pr:owner/app#7@{H2}"));
+    abrir_en(&db, "PM-x", "M-ticket", "ticket:T");
+    abrir_en(&db, "PM-x", "M-otra", &format!("pr:owner/app#70@{H1}"));
+    abrir_en(&db, "PM-x", "M-repo", &format!("pr:other/app#7@{H1}"));
+    abrir_en(&db, "PM-x", "M-ocho", &format!("pr:8@{H1}"));
+    let mut d = doc("T", "T--PM-x--1", "firmado");
+    d["commit"] = json!(H1);
+    d["pr"] = json!(7);
+    d["pr_head"] = json!(H1);
+    d["pr_repo"] = json!("owner/app");
+    escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
+    for id in ["M-legacy", "M-h1", "M-h2", "M-ticket"] {
+        assert!(cierre_de(&db, id).is_none(), "{id} open before the merge");
+    }
+    merge_queue(&mut db, "T--PM-x--1");
+    for id in ["M-legacy", "M-h1", "M-h2", "M-ticket"] {
+        assert_eq!(
+            cierre_de(&db, id).as_deref(),
+            Some("hecho: Mergeada (T--PM-x--1)"),
+            "{id} closed by the merge itself"
+        );
+    }
+    for id in ["M-otra", "M-repo", "M-ocho"] {
+        assert!(
+            cierre_de(&db, id).is_none(),
+            "{id} is another PR: untouched"
+        );
+    }
+}
+
+/// COMPROMISO-CIERRA-EN-TERMINAL: `Descartado` ends what was owed on the
+/// discarded request's ticket in the same act.
+#[test]
+fn the_discard_event_closes_the_ticket_commitment() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut db = base(tmp.path());
+    for status in ["pending", "lanzado"] {
+        escribir(
+            &mut db,
+            tmp.path(),
+            "X--PM-x--1",
+            &doc("X", "X--PM-x--1", status),
+        );
+    }
+    abrir_en(&db, "PM-x", "M-x", "ticket:X");
+    abrir_en(&db, "PM-x", "M-y", "ticket:Y");
+    emitir(
+        &mut db,
+        relay_core::evento::Evento::Descartado {
+            pedido: PedidoId::nuevo("X--PM-x--1").expect("id"),
+            motivo: "dropped".to_string(),
+            actor: relay_core::evento::Actor::nuevo("test").expect("actor"),
+            en: relay_core::evento::Instante::nuevo("2026-12-12T00:00:00Z").expect("instant"),
+        },
+        "d-0",
+    );
+    assert_eq!(
+        cierre_de(&db, "M-x").as_deref(),
+        Some("hecho: Descartado (X--PM-x--1)")
+    );
+    assert!(cierre_de(&db, "M-y").is_none(), "another ticket: untouched");
 }
