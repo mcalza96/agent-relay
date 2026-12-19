@@ -60,12 +60,14 @@ fn recibo(c: &Caso, head: &str, preview: bool) {
     crate::recibo_tipado::escribir(&c.root, &d);
 }
 
-/// The PM's `ok` as the legacy receipt revision (the in-flight queue).
+/// The PM's `ok` as the legacy receipt revision (the in-flight queue),
+/// written through the typed receipt path: the table is the single source,
+/// so mutating only the file would be invisible to the decision.
 fn revisar(c: &Caso, head: &str, por: &str) {
     let ruta = c.root.join(".lanzar/T-1.delivery");
     let mut d: Value = serde_json::from_str(&std::fs::read_to_string(&ruta).unwrap()).unwrap();
     d["revision"] = json!({"veredicto": "ok", "commit": head, "por": por});
-    std::fs::write(ruta, d.to_string()).unwrap();
+    crate::recibo_tipado::escribir(&c.root, &d);
 }
 
 /// Declares an unrelated protected zone: this PR touches none, so no
