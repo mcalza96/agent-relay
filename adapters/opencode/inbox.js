@@ -25,6 +25,13 @@ const root = () => join(raizGestion(PROJECT), "inbox");
 const BIN = fileURLToPath(new URL("../../bin/relay", import.meta.url));
 const RELAY = process.env.RELAY_PY || BIN;
 
+// IDENTIDAD-AGENTE: el título de una sesión puede llevar el token acuñado
+// (`PM-x · agente:<token>`, opencode serve comparte un proceso y no hay
+// entorno por sesión). El buzón es siempre la primera ficha del título.
+export function buzonDelTitulo(titulo) {
+  return String(titulo || "").split(" · ")[0].trim();
+}
+
 // COMPROMISO-C2: an idle session asks one thing — its open commitments
 // and their next action (`relay compromiso mios`) — and gets that answer
 // injected as a synthetic message. `experimental.idle` is the SDK hook
@@ -230,7 +237,7 @@ return {
         const stopActive = turnEndPushed.has(sid);
         const lastText = await readLastAssistant(api, sid);
         if (!lastText) {
-          const via = await pushCommitments(api, sid, session.title);
+          const via = await pushCommitments(api, sid, buzonDelTitulo(session.title));
           if (via) {
             turnEndPushed.add(sid);
             measure(root(), sid, "push", `compromiso:${via}`);
@@ -239,7 +246,7 @@ return {
           }
           return;
         }
-        const consulted = checkTurnEnd(PROJECT, RELAY, lastText, stopActive, session.title, root());
+        const consulted = checkTurnEnd(PROJECT, RELAY, lastText, stopActive, buzonDelTitulo(session.title), root());
         if (consulted.status === "block" && !stopActive) {
           const via = await injectTurnEnd(api, sid, consulted.reason);
           if (via) {
@@ -254,7 +261,7 @@ return {
         // Skipped when this turn already injected (stopActive), so an
         // idle retry never pushes twice.
         if (!stopActive) {
-          const via = await pushCommitments(api, sid, session.title);
+          const via = await pushCommitments(api, sid, buzonDelTitulo(session.title));
           if (via) {
             turnEndPushed.add(sid);
             measure(root(), sid, "push", `compromiso:${via}`);

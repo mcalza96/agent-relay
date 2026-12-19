@@ -65,6 +65,36 @@ fn firmada(harness: Option<&str>, sesion: Option<&str>, nota: Option<&str>) -> E
     }
 }
 
+/// IDENTIDAD-AGENTE (b): a relaunched session is registered under the same
+/// token, and the token finds every provider id of its lineage.
+#[test]
+fn session_token_survives_a_relaunch() {
+    let temporal = valor(tempfile::tempdir());
+    let base = valor(conectar(&ruta_db(temporal.path())));
+    for sid in ["ses_1", "ses_2"] {
+        valor(relay_log::sesiones::registrar(
+            &base,
+            "dev-T",
+            "h",
+            Some("dev-T"),
+            "claude",
+            sid,
+            "2026-12-19T00:00:00Z",
+        ));
+        valor(relay_log::sesiones::vincular_token(
+            &base, sid, "dev-T", "tok-1",
+        ));
+    }
+    let filas = valor(relay_log::sesiones::por_token(&base, "tok-1"));
+    let ids: Vec<&str> = filas
+        .iter()
+        .filter_map(|f| f.get("sesion").and_then(Value::as_str))
+        .collect();
+    assert_eq!(ids, ["ses_1", "ses_2"]);
+    // Un token ajeno no encuentra el buzón.
+    assert!(valor(relay_log::sesiones::por_token(&base, "tok-2")).is_empty());
+}
+
 /// A native signature lands in `firmas` with its signer identity and PR.
 #[test]
 fn native_signature_answers_with_signer_and_pr() {

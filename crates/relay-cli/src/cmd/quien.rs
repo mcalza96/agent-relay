@@ -73,13 +73,59 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
             }
         })
         .next();
+    // IDENTIDAD-AGENTE: el token manda sobre el id del proveedor. Si la
+    // sesión cambió (`/clear`), se anota la sucesora en el linaje del registro.
+    let token = relay_core::identidad::token_de(sistema);
+    // El hook de inicio reporta token + id del proveedor: se anota en la fila
+    // de la sesión (idempotente) para que un relanzamiento lo encuentre.
+    if let (Some(token), Some(sesion)) = (token.as_deref(), sesion.as_deref()) {
+        if let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&raiz)) {
+            let _ = relay_log::sesiones::vincular_token_sesion(&base, sesion, token);
+        }
+    }
     if buzon.is_none() {
+        if let Some(token) = token.as_deref() {
+            if let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&raiz)) {
+                buzon = relay_log::sesiones::por_token(&base, token)
+                    .ok()
+                    .and_then(|filas| {
+                        filas.iter().rev().find_map(|f| {
+                            f.get("buzon")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_string)
+                        })
+                    });
+            }
+        }
+    }
+    let mut vetado = false;
+    if buzon.is_none() {
+        if let (Some(token), Some(sesion)) = (token.as_deref(), sesion.as_deref()) {
+            let mut reclamos: Vec<String> = Vec::new();
+            if let Some(env) = sistema.var("AGENT_RELAY_BUZON") {
+                let env = relay_avisos::identidad::plain(env.trim());
+                if !env.is_empty() {
+                    reclamos.push(env);
+                }
+            }
+            match relay_avisos::identidad::resolver_y_anotar(&raiz, sesion, Some(token), &reclamos)
+            {
+                Ok(relay_avisos::identidad::Resolucion::Vigente { buzon: b, .. }) => {
+                    buzon = Some(b);
+                }
+                // Un token ajeno no adopta el buzón: no se cae al entorno.
+                Ok(relay_avisos::identidad::Resolucion::Relevada { .. }) => vetado = true,
+                _ => {}
+            }
+        }
+    }
+    if buzon.is_none() && !vetado {
         buzon = sistema
             .var("AGENT_RELAY_BUZON")
             .map(|b| b.trim().to_string())
             .filter(|b| !b.is_empty());
     }
-    if buzon.is_none() {
+    if buzon.is_none() && !vetado {
         if let Ok(mapa) = relay_engine::destinatario::registro(&raiz) {
             buzon = sesion.as_deref().and_then(|s| {
                 mapa.iter()
