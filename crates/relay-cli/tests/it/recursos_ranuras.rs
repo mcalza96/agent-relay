@@ -95,7 +95,7 @@ fn spawn_holder(home: &Path, program: &str) -> Child {
 /// SIGKILL the whole holder group: relay and its `sleep` die together, the
 /// file lock dies with relay, and nothing outlives the test.
 fn kill_holder(child: &mut Child) {
-    relay_core::proceso::terminar_arbol(child.id() as i32);
+    let _ = relay_core::proceso::terminar_arbol(child.id() as i32);
     let _ = child.wait();
 }
 

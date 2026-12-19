@@ -96,10 +96,25 @@ impl Ejecutor for EfectosMotor<'_> {
 
     fn detener_sesion(&self, pedido: &str, sesion: &str) -> Result<(), String> {
         // The harness is the receipt's own; the factory resolves it by name.
-        let harness = crate::receipt_base::show(self.raiz, pedido)
-            .and_then(|d| d.get("harness").and_then(Value::as_str).map(str::to_string))
-            .unwrap_or_default();
-        match relay_harness::fabrica::detener_de_recibo(&harness, sesion, pedido) {
+        let datos = crate::receipt_base::show(self.raiz, pedido).unwrap_or(Value::Null);
+        let harness = datos
+            .get("harness")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let proceso = crate::reacciones::proceso_dev(&datos);
+        let _ = crate::detencion::marcar(
+            self.raiz,
+            pedido,
+            crate::detencion::DETENIENDO,
+            None,
+        );
+        let resultado =
+            relay_harness::fabrica::detener_de_recibo(&harness, sesion, pedido, proceso);
+        // Same durable state and PM notice as the CLI, one helper
+        // (DETENER-CON-PRUEBA): the outbox keeps the row on `SinPrueba`.
+        crate::detencion::anotar(self.raiz, pedido, &datos, &resultado);
+        match resultado {
             relay_core::proceso::Detencion::Probada(_) => Ok(()),
             relay_core::proceso::Detencion::SinPrueba(razon) => Err(razon),
         }

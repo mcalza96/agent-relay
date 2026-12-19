@@ -39,6 +39,7 @@ pub mod despertar_cuota;
 pub use despertar as despertar_log;
 pub mod destinatario;
 pub mod destinatario_envio;
+pub mod detencion;
 pub mod efectos_motor;
 pub mod empujon;
 pub mod firma_nativa;

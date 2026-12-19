@@ -67,9 +67,11 @@ fn es_stub(d: &Value) -> bool {
 /// Ends a running gate owner and its whole tree (`gate/queue.py::_matar`):
 /// the owner is a harness whose children (a background `cargo test`, the test
 /// binary, the `relay` it spawns) outlive a bare PID kill.
-fn matar(pid: i64) {
-    if let Ok(pid) = i32::try_from(pid) {
-        relay_core::proceso::terminar_arbol(pid);
+fn matar(pid: i64) -> Detencion {
+    match i32::try_from(pid) {
+        Ok(pid) => relay_core::proceso::terminar_arbol(pid),
+        // Out of i32 range is no live process (`viva_i64` reads it dead).
+        Err(_) => Detencion::Probada(Fuente::Ausente),
     }
 }
 
@@ -91,8 +93,23 @@ fn sacar_de_la_cola(root: &Path, id: &str) -> Result<(), String> {
     let gestion = root.parent().unwrap_or(root);
     let hecho = relay_gate::cola_io::withdraw(gestion, Some(&root.to_string_lossy()), id)
         .map_err(|e| e.to_string())?;
-    hecho.duenos.into_iter().filter(|p| *p > 0).for_each(matar);
-    Ok(())
+    let sin_prueba: Vec<String> = hecho
+        .duenos
+        .into_iter()
+        .filter(|p| *p > 0)
+        .filter_map(|pid| match matar(pid) {
+            Detencion::Probada(_) => None,
+            Detencion::SinPrueba(razon) => Some(format!("{pid}: {razon}")),
+        })
+        .collect();
+    if sin_prueba.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "los dueños de la cola no murieron con prueba: {}",
+            sin_prueba.join("; ")
+        ))
+    }
 }
 
 /// A never-launched request leaves the launch queue (`_descartar_pendiente`)
@@ -494,72 +511,14 @@ pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Detencion {
     let propio = harness_propio(&project);
     let harness = relay_engine::sesion_dev::harness_de(&entry, &propio).to_string();
     let sesion = texto(&entry, "session").to_string();
-    let _ = marcar_detencion(root, id, DETENIENDO, None);
-    let resultado = relay_harness::fabrica::detener_de_recibo(&harness, &sesion, id);
-    match &resultado {
-        Detencion::Probada(_) => {
-            let _ = marcar_detencion(root, id, DETENIDO, None);
-        }
-        Detencion::SinPrueba(razon) => {
-            let marca = marcar_detencion(root, id, DETENCION_INCIERTA, Some(razon));
-            avisar_detencion_incierta(root, &entry, razon, marca.err().as_deref());
-        }
-    }
+    let proceso = relay_engine::reacciones::proceso_dev(&entry);
+    let _ =
+        relay_engine::detencion::marcar(root, id, relay_engine::detencion::DETENIENDO, None);
+    let resultado =
+        relay_harness::fabrica::detener_de_recibo(&harness, &sesion, id, proceso);
+    // State and PM notice in one owner shared with the motor's effect.
+    relay_engine::detencion::anotar(root, id, &entry, &resultado);
     resultado
-}
-
-/// Durable stop states on the receipt (`detencion` field, never `status`:
-/// the request keeps its own state until a human resolves the doubt).
-pub(crate) const DETENIENDO: &str = "deteniendo";
-pub(crate) const DETENIDO: &str = "detenido";
-pub(crate) const DETENCION_INCIERTA: &str = "detencion_incierta";
-
-/// Writes the stop state on the receipt through the one receipt writer.
-fn marcar_detencion(
-    root: &Path,
-    id: &str,
-    estado: &str,
-    razon: Option<&str>,
-) -> Result<(), String> {
-    let mut datos = Map::new();
-    datos.insert("detencion".into(), estado.into());
-    if let Some(razon) = razon {
-        datos.insert("detencion_razon".into(), razon.into());
-    }
-    let cambio = Cambio {
-        datos,
-        ..Cambio::default()
-    };
-    recibo_escritor::actualizar(root, id, &cambio, "detener").map(|_| ())
-}
-
-/// Notifies the request's PM that the stop could not be proven: the slot
-/// and the worktree stay taken, so silence would strand the ticket.
-fn avisar_detencion_incierta(root: &Path, entry: &Value, razon: &str, marca: Option<&str>) {
-    let ticket = texto(entry, "ticket");
-    let id = texto(entry, "id");
-    let extra = marca
-        .map(|e| format!(" (además no se pudo marcar el recibo: {e})"))
-        .unwrap_or_default();
-    let mensaje = format!(
-        "[bloqueo] {ticket}: no se pudo probar la detención del pedido {id}: {razon}{extra}. \
-         El cupo y el worktree siguen tomados; revisa el proceso a mano y repite \
-         `relay dev_worktree descartar <inbox> --pedido {id} --causa <causa> --detener` \
-         cuando ya no esté."
-    );
-    let envio = relay_avisos::envio::Envio {
-        clase: "resultado",
-        remitente: "descartar",
-        texto: &mensaje,
-        ticket: Some(ticket).filter(|t| !t.is_empty()),
-        pm: Some(texto(entry, "pm")).filter(|p| !p.is_empty()),
-        ..relay_avisos::envio::Envio::default()
-    };
-    let entorno = relay_engine::avisos_real::EntornoReal {
-        root: root.to_path_buf(),
-        relay: None,
-    };
-    let _ = relay_avisos::envio::enviar(root, &envio, &entorno);
 }
 
 pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
@@ -697,9 +656,14 @@ mod pruebas {
 
     /// Ratchet de `SinPrueba` (DETENER-CON-PRUEBA): un llamador que acepta la
     /// detención sin prueba se anota con la marca de abajo y entra a esta
-    /// lista, que solo baja. Hoy nadie la acepta: todo `SinPrueba` se rechaza
-    /// o se convierte en error.
-    const ACEPTAN_SINPRUEBA: &[&str] = &[];
+    /// lista, que solo baja. Cada entrada es un motivo, uno por línea anotada.
+    const ACEPTAN_SINPRUEBA: &[&str] = &[
+        "consumidor: el evento ya terminó y nadie reintenta desde ahí",
+        "vigia: el plazo ya se cortó y nadie reintenta desde ahí",
+        "merge_encolar: el dueño reemplazado ya no es de este pedido (encolar)",
+        "merge_encolar: el dueño reemplazado ya no es de este pedido (firmar)",
+        "gate runner: hijo propio del gate que ya pasó su tope",
+    ];
 
     #[test]
     fn los_llamadores_que_aceptan_sinprueba_solo_bajan() {
@@ -715,6 +679,34 @@ mod pruebas {
             (
                 "crates/relay-engine/src/efectos_motor.rs",
                 include_str!("../../../relay-engine/src/efectos_motor.rs"),
+            ),
+            (
+                "crates/relay-engine/src/consumidor.rs",
+                include_str!("../../../relay-engine/src/consumidor.rs"),
+            ),
+            (
+                "crates/relay-engine/src/lanzador/vigia.rs",
+                include_str!("../../../relay-engine/src/lanzador/vigia.rs"),
+            ),
+            (
+                "crates/relay-engine/src/merge_encolar.rs",
+                include_str!("../../../relay-engine/src/merge_encolar.rs"),
+            ),
+            (
+                "crates/relay-gate/src/runner.rs",
+                include_str!("../../../relay-gate/src/runner.rs"),
+            ),
+            (
+                "crates/relay-harness/src/sesion.rs",
+                include_str!("../../../relay-harness/src/sesion.rs"),
+            ),
+            (
+                "crates/relay-avisos/src/limpieza.rs",
+                include_str!("../../../relay-avisos/src/limpieza.rs"),
+            ),
+            (
+                "crates/relay-dist/src/firma.rs",
+                include_str!("../../../relay-dist/src/firma.rs"),
             ),
         ];
         let mut anotados = Vec::new();

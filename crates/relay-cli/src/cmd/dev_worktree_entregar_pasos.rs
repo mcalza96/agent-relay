@@ -952,7 +952,9 @@ pub(crate) fn tras_entregado(root: &Path, id: &str, entry: &Value) {
             .and_then(|r| r.get("status").and_then(Value::as_str).map(str::to_string))
             .is_some_and(|s| VIVOS.contains(&s.as_str()));
         if viva {
-            let _ = detener(root, &pid, &git);
+            if let Err(e) = detener(root, &pid, &git) {
+                eprintln!("entregar: el intento previo {pid} no quedó detenido ({e})");
+            }
         }
         if let Err(e) = marcar_superado_previo(root, &pid, id, &git) {
             eprintln!("entregar: el intento previo {pid} no queda superseded ({e})");

@@ -43,6 +43,7 @@ fn claude_receipt_runs_stop_with_the_short_session_id() {
         &bin,
         "c8563b52-cb63-4878-a4d7-fc3910f4d0de",
         "P-1",
+        None,
     );
     assert_eq!(r, Detencion::Probada(Fuente::Ausente), "{r:?}");
     assert_eq!(
@@ -56,7 +57,7 @@ fn claude_receipt_runs_stop_with_the_short_session_id() {
 #[test]
 fn claude_stop_with_the_session_still_listed_is_sin_prueba() {
     let (_d, bin, _log) = doble_con(0, r#"[{"id":"c8563b52","sessionId":"c8563b52-cb63-4878"}]"#);
-    let r = detener_con("claude", &bin, "c8563b52-cb63-4878", "P-1");
+    let r = detener_con("claude", &bin, "c8563b52-cb63-4878", "P-1", None);
     let Detencion::SinPrueba(razon) = r else {
         panic!("se esperaba SinPrueba, llegó {r:?}");
     };
@@ -67,40 +68,64 @@ fn claude_stop_with_the_session_still_listed_is_sin_prueba() {
 #[test]
 fn claude_stop_without_a_readable_agent_list_is_sin_prueba() {
     let (_d, bin, _log) = doble_con(0, "no es json");
-    let r = detener_con("claude", &bin, "c8563b52-cb63", "P-1");
+    let r = detener_con("claude", &bin, "c8563b52-cb63", "P-1", None);
     assert!(matches!(r, Detencion::SinPrueba(_)), "{r:?}");
 }
 
 #[test]
 fn claude_stop_failure_is_reported() {
     let (_d, bin, _log) = doble(3);
-    let r = detener_con("claude", &bin, "c8563b52-cb63", "P-1");
+    let r = detener_con("claude", &bin, "c8563b52-cb63", "P-1", None);
     let Detencion::SinPrueba(razon) = r else {
         panic!("se esperaba SinPrueba, llegó {r:?}");
     };
     assert!(razon.contains("stop c8563b52"), "{razon}");
 }
 
+/// Without a pid snapshot there is nothing a CLI harness can stop: the
+/// reason gives the real exit (by hand, discard without `--detener`), never
+/// a retry that cannot work.
 #[test]
-fn codex_receipt_stops_nothing_and_says_why() {
+fn codex_and_grok_without_a_pid_snapshot_say_the_real_exit() {
     let (_d, bin, log) = doble(0);
-    let r = detener_con("codex", &bin, "thread-1", "P-1");
-    assert!(r.razon().unwrap().contains("no soporta interrumpir"));
-    assert!(!log.exists());
+    for harness in ["codex", "grok"] {
+        let r = detener_con(harness, &bin, "sesion-1", "P-1", None);
+        let Detencion::SinPrueba(razon) = r else {
+            panic!("se esperaba SinPrueba, llegó {r:?}");
+        };
+        assert!(razon.contains("a mano"), "{razon}");
+        assert!(razon.contains("sin --detener"), "{razon}");
+        assert!(!razon.contains("repite"), "{razon}");
+        assert!(!log.exists());
+    }
 }
 
+/// With the receipt's pid snapshot the tree is stopped and its absence
+/// verified: a real child stands in for the dev process.
 #[test]
-fn grok_receipt_stops_nothing_and_says_why() {
-    let (_d, bin, log) = doble(0);
-    let r = detener_con("grok", &bin, "0190-sesion", "P-1");
-    assert!(r.razon().unwrap().contains("no soporta interrumpir"));
-    assert!(!log.exists());
+fn codex_and_grok_with_a_pid_snapshot_stop_that_tree() {
+    let (_d, bin, _log) = doble(0);
+    for harness in ["codex", "grok"] {
+        let mut hijo = std::process::Command::new("sleep")
+            .arg("120")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = hijo.id();
+        let inicio = relay_core::proceso::inicio(pid).expect("start time");
+        let r = detener_con(harness, &bin, "sesion-1", "P-1", Some((pid, inicio)));
+        assert!(r.es_probada(), "{harness}: {r:?}");
+        let _ = hijo.wait();
+        assert!(
+            !relay_core::proceso::viva_u64(u64::from(pid)),
+            "{harness}: {pid} sigue vivo"
+        );
+    }
 }
 
 #[test]
 fn unknown_harness_is_not_guessed() {
     let (_d, bin, log) = doble(0);
-    let r = detener_con("otro", &bin, "s", "P-1");
+    let r = detener_con("otro", &bin, "s", "P-1", None);
     assert!(r
         .razon()
         .unwrap()
@@ -114,6 +139,6 @@ fn opencode_receipt_does_not_run_the_claude_binary() {
     // No session and a mark no process carries: opencode's primitive stops
     // nothing and never calls the real `opencode` CLI. A real call against
     // a busy service makes opencode restart it, killing every live dev.
-    let _ = detener_con("opencode", &bin, "", "P-ninguno");
+    let _ = detener_con("opencode", &bin, "", "P-ninguno", None);
     assert!(!log.exists());
 }

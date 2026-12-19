@@ -3,9 +3,22 @@
 //! child that ignores SIGTERM dies by SIGKILL past the grace period.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::proceso::{descendientes, terminar_arbol, viva, GRACIA};
+use relay_core::proceso::{terminar_arbol, viva, GRACIA};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
+
+/// Direct children of `pid`, from `pgrep` (no process-table twin in tests).
+fn hijos(pid: i32) -> Vec<i32> {
+    let out = Command::new("pgrep")
+        .arg("-P")
+        .arg(pid.to_string())
+        .output()
+        .expect("pgrep");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.trim().parse().ok())
+        .collect()
+}
 
 /// Spawns `sh -c script`; the caller reaps the child.
 fn spawn_shell(script: &str) -> Child {
@@ -21,7 +34,7 @@ fn await_descendant(child: &Child) -> i32 {
     let limite = Instant::now() + Duration::from_secs(5);
     loop {
         let pid = child.id() as i32;
-        if let Some(&nieto) = descendientes(pid).first() {
+        if let Some(&nieto) = hijos(pid).first() {
             return nieto;
         }
         assert!(Instant::now() < limite, "no grandchild appeared");
@@ -47,11 +60,10 @@ fn a_child_with_a_grandchild_in_another_group_all_die() {
     let raiz = child.id() as i32;
     let nieto = await_descendant(&child);
     assert_ne!(nieto, raiz);
-    terminar_arbol(raiz);
+    let _ = terminar_arbol(raiz);
     let _ = child.wait();
     await_gone(raiz);
     await_gone(nieto);
-    assert!(descendientes(raiz).is_empty());
 }
 
 /// A child that ignores SIGTERM (`trap "" TERM` is inherited by `sleep`)
@@ -75,7 +87,7 @@ fn a_child_that_ignores_sigterm_dies_by_sigkill_past_the_grace() {
     assert_eq!(linea.trim(), "listo");
     let raiz = child.id() as i32;
     let inicio = Instant::now();
-    terminar_arbol(raiz);
+    let _ = terminar_arbol(raiz);
     let transcurrido = inicio.elapsed();
     let _ = child.wait();
     await_gone(raiz);
@@ -88,7 +100,7 @@ fn a_child_that_ignores_sigterm_dies_by_sigkill_past_the_grace() {
 /// Killing a pid that is already gone (or nonsense) is a silent no-op.
 #[test]
 fn killing_a_gone_or_invalid_pid_is_a_no_op() {
-    terminar_arbol(0);
-    terminar_arbol(-3);
-    terminar_arbol(1 << 30);
+    let _ = terminar_arbol(0);
+    let _ = terminar_arbol(-3);
+    let _ = terminar_arbol(1 << 30);
 }

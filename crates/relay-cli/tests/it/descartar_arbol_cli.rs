@@ -8,9 +8,22 @@
 mod descartar_mundo;
 
 use descartar_mundo::{Mundo, ID};
-use relay_core::proceso::{descendientes, terminar_arbol, viva};
+use relay_core::proceso::{terminar_arbol, viva};
 use std::process::Command;
 use std::time::{Duration, Instant};
+
+/// Direct children of `pid`, from `pgrep` (no process-table twin in tests).
+fn hijos(pid: i32) -> Vec<i32> {
+    let out = Command::new("pgrep")
+        .arg("-P")
+        .arg(pid.to_string())
+        .output()
+        .expect("pgrep");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.trim().parse().ok())
+        .collect()
+}
 
 /// Plant a running gate row owning `dueno` for this request.
 fn fila_gate(m: &Mundo, dueno: u32) {
@@ -52,7 +65,7 @@ fn descartar_ends_the_live_gate_owner_tree_not_just_its_pid() {
     let pid = dueno.id() as i32;
     let limite = Instant::now() + Duration::from_secs(5);
     let nieto = loop {
-        if let Some(&nieto) = descendientes(pid).first() {
+        if let Some(&nieto) = hijos(pid).first() {
             break nieto;
         }
         assert!(Instant::now() < limite, "no sleep child appeared");
@@ -64,8 +77,7 @@ fn descartar_ends_the_live_gate_owner_tree_not_just_its_pid() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(v["status"], "descartado");
     let _ = dueno.wait();
-    terminar_arbol(pid);
+    let _ = terminar_arbol(pid);
     await_gone(pid);
     await_gone(nieto);
-    assert!(descendientes(pid).is_empty());
 }

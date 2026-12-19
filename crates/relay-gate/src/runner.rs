@@ -175,7 +175,10 @@ pub fn correr(
                     // the single process owner, then the direct child either
                     // way. The child keeps no group of its own: the timeout
                     // path never relied on one.
-                    relay_core::proceso::terminar_arbol(hijo.id() as i32);
+                    // candado-detencion: acepta-sin-prueba: es un hijo propio del
+                    // gate que ya pasó su tope; `expiro` sigue su curso y su
+                    // liveness no cambia el veredicto.
+                    let _ = relay_core::proceso::terminar_arbol(hijo.id() as i32);
                     let _ = hijo.kill();
                     expiro = true;
                     break;

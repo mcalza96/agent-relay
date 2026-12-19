@@ -80,6 +80,9 @@ pub struct CliHarness {
     hook_js: Option<PathBuf>,
     agente: Option<BuscarAgente>,
     sesiones: Ficticio,
+    /// The dev process the receipt recorded (`dev: {pid, inicio}`), when it
+    /// has one: what a harness without a session interrupt can stop.
+    proceso: Option<(u32, u64)>,
     /// grok's hooks directory; `None` resolves `$GROK_HOME/hooks` or
     /// `~/.grok/hooks` at launch (tests point it at a temp dir).
     hooks_grok: Option<PathBuf>,
@@ -95,6 +98,7 @@ impl CliHarness {
             hook_js: Some(hook_js),
             agente: Some(agente),
             sesiones: Ficticio::nuevo(),
+            proceso: None,
             hooks_grok: None,
         }
     }
@@ -108,6 +112,7 @@ impl CliHarness {
             hook_js: None,
             agente: None,
             sesiones: Ficticio::nuevo(),
+            proceso: None,
             hooks_grok: None,
         }
     }
@@ -121,6 +126,7 @@ impl CliHarness {
             hook_js: Some(hook_js),
             agente: None,
             sesiones: Ficticio::nuevo(),
+            proceso: None,
             hooks_grok: None,
         }
     }
@@ -130,6 +136,14 @@ impl CliHarness {
     #[must_use]
     pub fn con_hooks_grok(mut self, dir: PathBuf) -> Self {
         self.hooks_grok = Some(dir);
+        self
+    }
+
+    /// The dev process the receipt recorded (`dev: {pid, inicio}`): the only
+    /// thing a harness without a session interrupt can stop with proof.
+    #[must_use]
+    pub fn con_proceso(mut self, proceso: Option<(u32, u64)>) -> Self {
+        self.proceso = proceso;
         self
     }
 
@@ -454,10 +468,18 @@ impl Harness for CliHarness {
     /// Claude stops with `claude stop <short id>`: the short id is the first
     /// eight characters of the session id the receipt keeps. The stop is a
     /// request, not proof: `claude agents --json` must no longer list the
-    /// session. Codex has no interrupt and keeps the trait default.
+    /// session. Codex and grok expose no session interrupt: they stop the dev
+    /// process the receipt recorded, when it has one.
     fn detener(&self, sesion: &str) -> Detencion {
         if self.sabor != Sabor::Claude {
-            return Detencion::SinPrueba("el harness no soporta interrumpir".to_string());
+            return match self.proceso {
+                Some((pid, inicio)) => relay_core::proceso::terminar_identidad(pid, inicio),
+                None => Detencion::SinPrueba(
+                    "este harness no expone una señal de parada y el recibo no trae el pid \
+                     del dev; verifica el proceso a mano y descarta el pedido sin --detener"
+                        .to_string(),
+                ),
+            };
         }
         let corto: String = sesion.chars().take(8).collect();
         if corto.is_empty() {

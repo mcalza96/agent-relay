@@ -43,10 +43,16 @@ pub fn lanzar_con(harness: &str, binario: &str, skill: &Path) -> Box<dyn Lanzar>
 }
 
 /// Stops `sesion` through the harness the receipt of `pedido` names (empty
-/// means opencode, the default). A harness without an interrupt answers
-/// `SinPrueba` with its reason; the drainer logs it to `motor.log`.
-pub fn detener_de_recibo(harness: &str, sesion: &str, pedido: &str) -> Detencion {
-    detener_con(harness, &binario_claude(), sesion, pedido)
+/// means opencode, the default), with the dev process the receipt recorded
+/// (`dev: {pid, inicio}`) when it has one. A harness without an interrupt
+/// answers `SinPrueba` with its reason; the drainer logs it to `motor.log`.
+pub fn detener_de_recibo(
+    harness: &str,
+    sesion: &str,
+    pedido: &str,
+    proceso: Option<(u32, u64)>,
+) -> Detencion {
+    detener_con(harness, &binario_claude(), sesion, pedido, proceso)
 }
 
 /// Config the wake needs beyond the registry row.
@@ -92,8 +98,16 @@ pub fn despertar_con(harness: &str, skill: &Path, ctx: DespertarCtx) -> Option<B
 
 /// [`detener_de_recibo`] with the claude binary injected (test doubles).
 /// The one door: every caller stops a dev through here, never by harness
-/// name in its own code.
-pub fn detener_con(harness: &str, binario_claude: &str, sesion: &str, pedido: &str) -> Detencion {
+/// name in its own code. `proceso` is the receipt's recorded dev process
+/// (`dev: {pid, inicio}`), which codex and grok stop when their session has
+/// no interrupt.
+pub fn detener_con(
+    harness: &str,
+    binario_claude: &str,
+    sesion: &str,
+    pedido: &str,
+    proceso: Option<(u32, u64)>,
+) -> Detencion {
     match harness {
         // Opencode also kills the `opencode run` marked with the pedido.
         "" | "opencode" => crate::sesion::detener_sesion_opencode(sesion, pedido)
@@ -103,8 +117,10 @@ pub fn detener_con(harness: &str, binario_claude: &str, sesion: &str, pedido: &s
         "claude" => {
             CliHarness::claude(binario_claude, PathBuf::new(), Box::new(|_| None)).detener(sesion)
         }
-        "codex" => CliHarness::codex("codex").detener(sesion),
-        "grok" => CliHarness::grok("grok", PathBuf::new()).detener(sesion),
+        "codex" => CliHarness::codex("codex").con_proceso(proceso).detener(sesion),
+        "grok" => CliHarness::grok("grok", PathBuf::new())
+            .con_proceso(proceso)
+            .detener(sesion),
         otro => Detencion::SinPrueba(format!("el harness {otro} no soporta interrumpir")),
     }
 }

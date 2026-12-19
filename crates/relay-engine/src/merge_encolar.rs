@@ -156,7 +156,9 @@ pub fn encolar_entrega(
         relay_gate::cola_io::enqueue(gestion, nuevo, &ahora_iso).map_err(|e| e.to_string())?;
     if let Some(pid) = hecho.dueno_reemplazado.filter(|p| *p > 0) {
         if let Ok(pid) = i32::try_from(pid) {
-            relay_core::proceso::terminar_arbol(pid);
+            // candado-detencion: acepta-sin-prueba: el dueño reemplazado ya no
+            // es de este pedido; la fila nueva manda y el drenador despierta.
+            let _ = relay_core::proceso::terminar_arbol(pid);
         }
     }
     despertar_drenador(gestion, relay);
@@ -426,7 +428,9 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         relay_gate::cola_io::enqueue(p.gestion, nuevo, &ahora).map_err(|x| x.to_string())?;
     if let Some(pid) = salida.dueno_reemplazado.filter(|p| *p > 0) {
         if let Ok(pid) = i32::try_from(pid) {
-            relay_core::proceso::terminar_arbol(pid);
+            // candado-detencion: acepta-sin-prueba: el dueño reemplazado ya no
+            // es de este pedido; la fila nueva manda y el drenador despierta.
+            let _ = relay_core::proceso::terminar_arbol(pid);
         }
     }
     despertar_drenador(p.gestion, e.relay);
