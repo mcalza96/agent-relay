@@ -33,7 +33,7 @@ fn correr(dir: &Path, prog: &str, args: &[&str]) -> Result<String, String> {
 }
 
 struct Mundo {
-    _tmp: tempfile::TempDir,
+    _repo: relay_core::testkit::repo::Repo,
     app: PathBuf,
     root: PathBuf,
     dir: PathBuf,
@@ -50,29 +50,15 @@ impl Mundo {
     /// receipt (whose `pr_head` stays the tip) and was squashed into a
     /// single-parent commit (#1932).
     fn nuevo(mergeada: bool, crecida: bool) -> Result<Self, String> {
-        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let base = relay_core::fs::canonical(tmp.path()).map_err(|e| e.to_string())?;
-        let (app, remoto) = (base.join("app"), base.join("origin.git"));
+        let mut repo = relay_core::testkit::repo::Repo::nuevo().map_err(|e| e.to_string())?;
+        let base = repo.base().to_path_buf();
+        let app = repo.app().to_path_buf();
         let root = base.join("gestion").join("inbox");
         std::fs::create_dir_all(root.join(".lanzar")).map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(&app).map_err(|e| e.to_string())?;
-        correr(&base, "git", &["init", "-q", "--bare", "origin.git"])?;
-        let remoto_s = relay_core::fs::url_git_local(&remoto);
-        for args in [
-            &["init", "-q", "-b", "main"][..],
-            &["config", "user.email", "t@example.test"],
-            &["config", "user.name", "T"],
-            &["config", "core.hooksPath", "/dev/null"],
-            &["remote", "add", "origin", &remoto_s],
-        ] {
-            correr(&app, "git", args)?;
-        }
         std::fs::write(app.join("hecho.txt"), "base\n").map_err(|e| e.to_string())?;
-        correr(&app, "git", &["add", "hecho.txt"])?;
-        correr(&app, "git", &["commit", "-q", "-m", "base"])?;
+        repo.cometer("base").map_err(|e| e.to_string())?;
         correr(&app, "git", &["push", "-q", "origin", "main"])?;
-        correr(&app, "git", &["fetch", "-q", "origin"])?;
-        let base_sha = correr(&app, "git", &["rev-parse", "HEAD"])?;
+        let base_sha = repo.head().to_string();
         // The delivery: tip over the base, on its managed worktree.
         let dir = base.join(".scrum-worktrees").join("app").join(ID);
         let rama = format!("dev/{ID}");
@@ -195,7 +181,7 @@ impl Mundo {
         std::fs::write(bin.join("gh"), stub).map_err(|e| e.to_string())?;
         correr(&bin, "chmod", &["755", "gh"])?;
         Ok(Mundo {
-            _tmp: tmp,
+            _repo: repo,
             app,
             root,
             dir,

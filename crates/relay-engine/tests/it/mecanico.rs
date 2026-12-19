@@ -7,6 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use relay_core::testkit::repo::git::correr as git;
 use relay_engine::retoque;
 use relay_git::arbol::GitCli;
 use relay_request::register_pr::{previa_sin_pr, Lanzamiento, Recibo};
@@ -86,8 +87,6 @@ fn retry_sin_pr_continua_el_intento_previo() {
     .is_none());
 }
 
-use relay_core::testkit::git::run as git;
-
 // Goal 3: `retocar` runs `[retoque] comandos`, commits with the trailer and
 // delivers the new head again; without the section it refuses naming it.
 #[test]
@@ -102,16 +101,8 @@ fn retocar_corre_fija_y_entrega_de_nuevo() {
     std::fs::create_dir_all(&dir).unwrap();
     // Both the project (the launch must come from the main checkout) and the
     // request worktree are git checkouts; the fix-up commits in the latter.
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
-    git(&dir, &["init", "-q", "-b", "main"]);
-    git(&dir, &["config", "user.email", "t@t"]);
-    git(&dir, &["config", "user.name", "t"]);
-    std::fs::write(dir.join("a.txt"), "uno\n").unwrap();
-    git(&dir, &["add", "."]);
-    git(&dir, &["commit", "-qm", "base"]);
-    let base = git(&dir, &["rev-parse", "HEAD"]);
+    relay_core::testkit::repo::iniciar(&project).unwrap();
+    let base = relay_core::testkit::repo::git::init(&dir, "a.txt", "uno\n").unwrap();
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
         "[retoque]\ncomandos = [\"printf 'retoque\\\\n' >> a.txt\"]\nfases = [\"fase-x\"]\n",

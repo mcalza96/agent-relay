@@ -47,7 +47,7 @@ fn armar(dir: &Path) {
         "scripts/relay.py",
         "def main(argv=None):\n    return 0\n",
     )
-    .expect("init");
+    .expect("repo");
     // Bug 1 (PY-REFS-RESIDUO): the checkout marker is the workspace manifest,
     // not the retired `scripts/relay.py`. Untracked: `prepara` ignores
     // untracked files, and `listar` only sees committed ones.

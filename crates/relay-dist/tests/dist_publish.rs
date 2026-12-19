@@ -19,13 +19,13 @@ fn armar(dir: &Path) -> String {
     for d in ["scripts", "scripts/cli"] {
         std::fs::create_dir_all(dir.join(d)).expect("mkdir");
     }
-    let head = relay_core::testkit::git::init(
+    let head = relay_core::testkit::repo::git::init(
         dir,
         "scripts/relay.py",
         "def main(argv=None):\n    return 0\n",
     )
-    .expect("init");
-    relay_core::testkit::git::cometer(dir, "scripts/cli/relay.py", "MAIN = 1\n", "suma")
+    .expect("repo");
+    relay_core::testkit::repo::git::cometer(dir, "scripts/cli/relay.py", "MAIN = 1\n", "suma")
         .expect("cometer");
     // Bug 1 (PY-REFS-RESIDUO): checkout marker (untracked: invisible to the
     // dirt check and to `ls-files`).
@@ -115,15 +115,16 @@ fn puerta_solo_dueno() {
 #[test]
 fn en_main_compara_con_origin_main() {
     let base = repo();
-    let (_bare, clon) = relay_core::testkit::git::con_remoto(base.path(), "pub").expect("remoto");
+    let (_bare, clon) =
+        relay_core::testkit::repo::git::con_remoto(base.path(), "pub").expect("remoto");
     let git = relay_git::GitCli;
     let head = corre(&clon, &["rev-parse", "HEAD"]);
     assert!(publish::esta_en_main(&git, &clon, &head).expect("en main"));
-    relay_core::testkit::git::cometer(&clon, "nuevo.txt", "x\n", "avanza").expect("avanza");
+    relay_core::testkit::repo::git::cometer(&clon, "nuevo.txt", "x\n", "avanza").expect("avanza");
     let head2 = corre(&clon, &["rev-parse", "HEAD"]);
     assert!(!publish::esta_en_main(&git, &clon, &head2).expect("adelantado"));
     let solo = repo();
-    relay_core::testkit::git::init(solo.path(), "f.txt", "x\n").expect("init");
+    relay_core::testkit::repo::git::init(solo.path(), "f.txt", "x\n").expect("repo");
     let head3 = corre(solo.path(), &["rev-parse", "HEAD"]);
     assert!(!publish::esta_en_main(&git, solo.path(), &head3).expect("sin remoto"));
 }

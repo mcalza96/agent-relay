@@ -7,9 +7,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::repo::git as fixture;
 use relay_engine::merge_auto::{encolar_listas, Resultado, Veredicto};
 use relay_engine::revisar_aplicar::{revisar, Hecho, Revision};
-use relay_git::arbol::GitCli;
+use relay_git::arbol::{Git, GitCli};
 use relay_notify::mailbox::Mailbox;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -35,9 +36,12 @@ fn caso(recibo: Option<Value>) -> Caso {
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join("epic-x")).unwrap();
     std::fs::write(gestion.join("epic-x/STATUS.md"), "| T-1 | reported |\n").unwrap();
-    std::fs::write(
-        project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = '{}'\n", gestion.display()),
+    // Su propio HEAD: sin repo propio, git sube al checkout que contiene el
+    // tempdir y `main` deja de ser la config del proyecto de prueba.
+    relay_core::testkit::repo::git::init(
+        &project,
+        ".agent-relay/proyecto.toml",
+        &format!("gestion = '{}'\n", gestion.display()),
     )
     .unwrap();
     std::fs::write(
@@ -396,8 +400,6 @@ fn only_the_owner_pm_or_the_po_reviews_a_delivered_receipt() {
     assert!(!e.is_empty());
 }
 
-use relay_core::testkit::git::run as git;
-
 /// MERGE-MOTIVO-PERDIDO: `ok` over a PR whose precheck rejects reports the
 /// literal motive in `merge_auto` instead of a bare `merge-rechazado`.
 #[test]
@@ -412,28 +414,21 @@ fn ok_with_a_rejecting_precheck_reports_the_motive() {
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
     std::fs::create_dir_all(gestion.join("epic-x")).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    let main = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
+    let main = fixture::init(&project, "a.txt", "uno\n").unwrap();
+    GitCli
+        .correr(&project, &["update-ref", "refs/remotes/origin/main", &main])
+        .unwrap();
     // Production delta plus a test named with an incident id: rule 1 stays
     // out (the diff touches a module), rule 2 fires.
-    std::fs::write(project.join("a.txt"), "dos\n").unwrap();
-    std::fs::create_dir_all(project.join("tests")).unwrap();
     // Same as merge_auto: incident id built at runtime, never a literal.
     let id = format!("m{}", 1447);
+    std::fs::create_dir_all(project.join("tests")).unwrap();
     std::fs::write(
         project.join(format!("tests/test_{id}.py")),
         format!("def test_{id}_rechazo():\n    assert True\n"),
     )
     .unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qam", "pr"]);
-    let head = git(&project, &["rev-parse", "HEAD"]);
+    let head = fixture::cometer(&project, "a.txt", "dos\n", "pr").unwrap();
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
         format!("gestion = '{}'\nui = false\n", gestion.display()),

@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use relay_core::testkit::repo::Repo;
 use relay_engine::lanzador::encolar::Puerto;
 
 /// Harness port doubles for the retirement tests: the one liveness
@@ -67,7 +68,7 @@ fn correr(dir: &Path, prog: &str, args: &[&str]) -> Result<String, String> {
 }
 
 struct Mundo {
-    _tmp: tempfile::TempDir,
+    _repo: Repo,
     base: PathBuf,
     app: PathBuf,
     gestion: PathBuf,
@@ -86,9 +87,9 @@ impl Mundo {
     }
 
     fn nuevo_con(id: &str, session: &str, integrado: bool) -> Result<Self, String> {
-        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let base = relay_core::fs::canonical(tmp.path()).map_err(|e| e.to_string())?;
-        let app = base.join("app");
+        let repo = Repo::nuevo().map_err(|e| e.to_string())?;
+        let base = repo.base().to_path_buf();
+        let app = repo.app().to_path_buf();
         let gestion = base.join("gestion");
         let root = gestion.join("inbox");
         std::fs::create_dir_all(root.join(".lanzar")).map_err(|e| e.to_string())?;
@@ -101,28 +102,8 @@ impl Mundo {
             ),
         )
         .map_err(|e| e.to_string())?;
-        let remoto = base.join("origin.git");
-        let remoto_s = relay_core::fs::url_git_local(&remoto);
-        std::fs::create_dir_all(&app).map_err(|e| e.to_string())?;
-        for args in [
-            &["init", "-q", "--bare", "origin.git"][..],
-            &["init", "-q", "-b", "main"][..],
-            &["config", "user.email", "t@example.test"],
-            &["config", "user.name", "T"],
-            &["config", "core.hooksPath", "/dev/null"],
-            &["remote", "add", "origin", &remoto_s],
-            &["commit", "-q", "--allow-empty", "-m", "base"],
-            &["push", "-q", "origin", "main"],
-            &["fetch", "-q", "origin"],
-        ] {
-            if args[0] == "init" && args.contains(&"--bare") {
-                correr(&base, "git", args)?;
-            } else {
-                correr(&app, "git", args)?;
-            }
-        }
         let m = Mundo {
-            _tmp: tmp,
+            _repo: repo,
             base,
             app,
             gestion,

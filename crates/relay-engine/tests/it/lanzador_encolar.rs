@@ -8,7 +8,6 @@
 use relay_engine::lanzador::encolar::{abierto, encolar, Pedido, Puerto};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 struct Caido;
 impl Puerto for Caido {
@@ -38,11 +37,7 @@ fn mundo() -> Mundo {
     let root = gestion.join("inbox");
     std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(&project)
-        .status()
-        .unwrap();
+    relay_core::testkit::repo::iniciar(&project).unwrap();
     std::fs::write(
         project.join(".agent-relay/local.toml"),
         format!("gestion = '{}'\n", gestion.display()),

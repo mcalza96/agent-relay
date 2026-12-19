@@ -5,6 +5,7 @@
 //! the «No retires manualmente» trailer); the snapshots below pin the Rust
 //! side. No `unwrap`/`expect`: failures are asserted.
 
+use relay_core::testkit::repo::{Constructor, Repo};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -37,7 +38,7 @@ fn correr(dir: &Path, prog: &str, args: &[&str]) -> Result<String, String> {
 }
 
 struct Mundo {
-    _tmp: tempfile::TempDir,
+    _repo: Repo,
     base: PathBuf,
     app: PathBuf,
     root: PathBuf,
@@ -52,27 +53,12 @@ impl Mundo {
     /// worker the delivery wakes goes red without touching the receipt: the
     /// enqueue assertions stay deterministic.
     fn nuevo() -> Result<Self, String> {
-        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let base = relay_core::fs::canonical(tmp.path()).map_err(|e| e.to_string())?;
-        let (app, root) = (base.join("app"), base.join("gestion").join("inbox"));
+        let repo = Repo::con(Constructor::nuevo().config("gate_entrega = [\"exit 1\"]\n"))
+            .map_err(|e| e.to_string())?;
+        let base = repo.base().to_path_buf();
+        let app = repo.app().to_path_buf();
+        let root = base.join("gestion").join("inbox");
         std::fs::create_dir_all(root.join(".lanzar")).map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(&app).map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(app.join(".agent-relay")).map_err(|e| e.to_string())?;
-        std::fs::write(
-            app.join(".agent-relay").join("proyecto.toml"),
-            "gate_entrega = [\"exit 1\"]\n",
-        )
-        .map_err(|e| format!("proyecto.toml: {e}"))?;
-        for args in [
-            &["init", "-q", "-b", "main"][..],
-            &["config", "user.email", "t@example.test"],
-            &["config", "user.name", "T"],
-            &["config", "commit.gpgsign", "false"],
-            &["config", "core.hooksPath", "/dev/null"],
-            &["commit", "-q", "--allow-empty", "-m", "base"],
-        ] {
-            correr(&app, "git", args)?;
-        }
         let base_sha = correr(&app, "git", &["rev-parse", "HEAD"])?;
         let dir = base.join(".scrum-worktrees").join("app").join(ID);
         let rama = format!("dev/{ID}");
@@ -108,7 +94,7 @@ impl Mundo {
         std::fs::write(root.join(".lanzar").join("log"), format!("{entry}\n"))
             .map_err(|e| e.to_string())?;
         Ok(Mundo {
-            _tmp: tmp,
+            _repo: repo,
             base,
             app,
             root,
