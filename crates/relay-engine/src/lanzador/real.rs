@@ -123,6 +123,12 @@ impl<G: Git> Real<'_, G> {
 
 impl<G: Git> Mundo for Real<'_, G> {
     fn preparar(&mut self, entry: &Value) -> Result<Value, String> {
+        // REVISORES-AL-REGISTRAR: a reviewer runs in the request's own
+        // worktree at the registered head, already prepared by its dev. No
+        // worktree is created or re-pointed here.
+        if crate::revisores::es_entrada(entry) {
+            return Ok(Value::Null);
+        }
         let mut pedido = entry.clone();
         let extra = super::rama_pr::reusar(self.root, entry);
         if let (Some(p), Some(e)) = (
@@ -159,12 +165,17 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn arrancar(&mut self, entry: &Value, prompt: &str) -> Result<String, FallaCli> {
+        let buzon = if crate::revisores::es_entrada(entry) {
+            format!("{}-{}", crate::revisores::ROL, texto(entry, "ticket"))
+        } else {
+            format!("dev-{}", texto(entry, "ticket"))
+        };
         let a = Arranque {
             binario: self.binario,
             titulo: texto(entry, "title"),
             perfil: entry.get("perfil").and_then(Value::as_str),
             expected: entry.get("expected").and_then(Value::as_str),
-            buzon: &format!("dev-{}", texto(entry, "ticket")),
+            buzon: &buzon,
             modelo: self.modelo,
             directorio: entry.get("directory").and_then(Value::as_str),
         };
@@ -241,6 +252,19 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn registrar(&mut self, entry: &Value, sid: &str) -> Result<(), String> {
+        // A reviewer is not a pedido: its claim keeps the session, no
+        // receipt moves (the consultive facts live in `Revisado` events
+        // once the verdict arrives).
+        if crate::revisores::es_entrada(entry) {
+            return crate::revisores::registrar_lanzamiento(
+                self.root,
+                entry,
+                sid,
+                self.harness,
+                self.dev,
+                &ahora_iso(),
+            );
+        }
         let mut entry = entry.clone();
         if let (Some(m), Some(h)) = (entry.as_object_mut(), self.hospedado.clone()) {
             m.insert("superficie".into(), h);
@@ -298,6 +322,11 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn prompt(&mut self, entry: &Value) -> String {
+        // The reviewer prompt is the rendered template, self-contained: no
+        // dev delivery block, no path rewrite of a ticket text.
+        if crate::revisores::es_entrada(entry) {
+            return texto(entry, "_prompt_text").to_string();
+        }
         let (root, project, id, ticket, pm) = (
             self.root.to_string_lossy().to_string(),
             texto(entry, "project"),

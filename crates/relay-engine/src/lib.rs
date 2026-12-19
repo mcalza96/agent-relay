@@ -90,6 +90,7 @@ pub mod resuelto_io;
 pub mod retoque;
 pub mod revisar;
 pub mod revisar_aplicar;
+pub mod revisores;
 pub mod seed;
 pub mod sesion_dev;
 pub mod sondeo;

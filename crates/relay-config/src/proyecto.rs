@@ -116,6 +116,44 @@ pub struct FirmaCfg {
     pub zonas: Vec<String>,
 }
 
+/// `[revisores]`: consultive reviewer sessions the motor launches when
+/// `registrar-pr` accepts a head (REVISORES-AL-REGISTRAR).
+///
+/// Absent section: nothing runs. `n` caps how many lenses run per head and
+/// `lentes` names them in order (one session per lens, the executor comes
+/// from `[roles.revisor]`). The verdict is consultive: it reaches the PM
+/// before its own `revisar` and never blocks a merge.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevisoresCfg {
+    /// How many lenses run per registered head (0: none).
+    #[serde(default)]
+    pub n: usize,
+    /// Lenses to run, in order; `n` trims the list.
+    #[serde(default)]
+    pub lentes: Vec<String>,
+}
+
+impl RevisoresCfg {
+    /// The lenses that actually run: the first `n` declared, without
+    /// duplicates or blanks.
+    #[must_use]
+    pub fn vigentes(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for lente in &self.lentes {
+            let lente = lente.trim();
+            if lente.is_empty() || out.iter().any(|l| l == lente) {
+                continue;
+            }
+            out.push(lente.to_string());
+            if out.len() >= self.n {
+                break;
+            }
+        }
+        out
+    }
+}
+
 /// `[seleccion]`: which units of the tree a delivery gate tests.
 ///
 /// The core expands `{seleccion}` in a `gate_entrega` phase into the
@@ -593,6 +631,9 @@ pub struct ProyectoConfig {
     /// technical signature, only the PM's `revisar ok` plus a green gate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub firma: Option<FirmaCfg>,
+    /// `[revisores]`: consultive reviewer sessions at registration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revisores: Option<RevisoresCfg>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motor: Option<bool>,
     /// MAQUINA-CONTRATO-C: the project opts in to `registrar-pr` and the
@@ -711,6 +752,7 @@ impl Default for ProyectoConfig {
             skill_min: None,
             merge_autoriza: Vec::new(),
             firma: None,
+            revisores: None,
             motor: None,
             maquina_transiciones: false,
             ui: None,

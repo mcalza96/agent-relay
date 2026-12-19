@@ -22,6 +22,7 @@ Coordina las líneas y presenta localhost + cambios al dueño. Es el cuello secu
 - pm · asignar
 - pm-ejecutable · buzón PM-ejecutable
 - po · aprobar:po, asignar
+- revisor
 - tecnica · aprobar:tecnica, mergear, cerrar, autoriza:sin-rojo, autoriza:candados-ok, autoriza:tope
 
 PMs, líneas y decisiones vivas: `relay panel` / gestión.

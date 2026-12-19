@@ -301,6 +301,12 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Mergeado | Estado::Cerrado | Estado::Detenido => Err(invalida(p, e)),
             Estado::Caido | Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
         },
+        // REVISORES-AL-REGISTRAR: a reviewer's fact is consultive. It is
+        // recorded in the log for the PM to read, but it never moves the
+        // order: the PM's own `revisar` keeps deciding.
+        Evento::Revisado { .. } | Evento::RevisionCaida { .. } => {
+            Ok(Transicion::nueva(p.clone(), vec![]))
+        }
     }
 }
 

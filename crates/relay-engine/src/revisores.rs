@@ -1,0 +1,1382 @@
+//! Native reviewers at registration (REVISORES-AL-REGISTRAR).
+//!
+//! When `registrar-pr` accepts a head, the motor enqueues one consultive
+//! review per lens into the launch queue (same queue, same machine quota as a
+//! dev). A reviewer runs once, fresh, reading only in the request's worktree
+//! at that head, and writes one JSON verdict. The motor records it as
+//! `Evento::Revisado` (or `RevisionCaida`) and tells the PM of the request;
+//! the PM's own `revisar` keeps deciding.
+//!
+//! Nothing here is binding: a head change discards old verdicts, a dead
+//! reviewer is noticed and never blocks, and without `[revisores]` no review
+//! is enqueued at all.
+
+use relay_avisos::envio::{Entorno, Envio};
+use relay_config::proyecto::{self, RevisoresCfg};
+use relay_core::json::texto;
+use relay_git::arbol::Git;
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+
+use crate::lanzador::{reserva, tick::qdir};
+
+/// Role that executes a review (`[roles.revisor]`).
+pub const ROL: &str = "revisor";
+/// Prefix of a review request id, so it never reads as a dev request.
+pub const PREFIJO: &str = "REV-";
+/// Reverse lens: what the diff deletes, asserts without replacement.
+pub const LENTE_INVERSO: &str = "inverso";
+/// Behavior lens: duplicates, edge cases, mixed changes, unmet claims.
+pub const LENTE_COMPORTAMIENTO: &str = "comportamiento";
+/// The prompt template, versioned in this repo (English, no machine paths):
+/// every path it needs is filled at render time.
+pub const PLANTILLA: &str = include_str!("../../../templates/REVISOR.md");
+
+/// Reviewer config under `project`, only when it would run something.
+#[must_use]
+pub fn config(project: &Path) -> Option<RevisoresCfg> {
+    proyecto::leer(project)
+        .ok()
+        .and_then(|c| c.revisores)
+        .filter(|c| !c.vigentes().is_empty())
+}
+
+/// Is this launch-queue entry a review request?
+#[must_use]
+pub fn es_entrada(entry: &Value) -> bool {
+    entry.get("rol").and_then(Value::as_str) == Some(ROL)
+}
+
+/// Request id of one lens over one head: unique per (pedido, head, lens).
+#[must_use]
+pub fn id(pedido: &str, head: &str, lente: &str) -> String {
+    let corto = head.get(..12).unwrap_or(head);
+    format!("{PREFIJO}{pedido}--{corto}--{lente}")
+}
+
+/// Where review artifacts live, inside the launch queue.
+#[must_use]
+pub fn dir(root: &Path) -> PathBuf {
+    qdir(root).join("revisiones")
+}
+
+/// Everything one review round needs, resolved by the caller.
+pub struct Encargo<'a> {
+    pub root: &'a Path,
+    pub pedido: &'a str,
+    pub ticket: &'a str,
+    pub pm: &'a str,
+    pub head: &'a str,
+    pub base: &'a str,
+    pub project: &'a Path,
+    pub gestion: &'a str,
+    pub workdir: &'a Path,
+    pub harness: &'a str,
+    pub modelo: &'a str,
+}
+
+/// The queue entries of one review round (any suffix), by id.
+fn entradas(root: &Path) -> Vec<relay_log::QueueEntry> {
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
+    relay_log::show_queue(base.as_ref(), root)
+        .into_iter()
+        .filter(|e| es_entrada(&e.data))
+        .collect()
+}
+
+/// A short bounded diff (base...head) for the prompt.
+fn diff_acotado(git: &dyn Git, workdir: &Path, base: &str, head: &str) -> String {
+    let rango = format!("{base}...{head}");
+    let mut texto = match git.correr(workdir, &["diff", "--stat", &rango]) {
+        Ok(s) => s,
+        Err(e) => return format!("(git diff no disponible: {e})"),
+    };
+    if let Ok(cuerpo) = git.correr(workdir, &["diff", &rango]) {
+        texto.push('\n');
+        texto.push_str(&cuerpo);
+    }
+    acotar(&texto, 1200, 120_000)
+}
+
+/// Keeps at most `max_lineas` lines and `max_chars` characters with a marker.
+fn acotar(texto: &str, max_lineas: usize, max_chars: usize) -> String {
+    let mut salida = String::new();
+    for (n, linea) in texto.lines().enumerate() {
+        if n >= max_lineas || salida.len() + linea.len() > max_chars {
+            salida.push_str("\n[… recortado: el diff completo se lee con git diff]\n");
+            break;
+        }
+        salida.push_str(linea);
+        salida.push('\n');
+    }
+    salida
+}
+
+/// The orphan detector over base..head, bounded; a missing mcview is said,
+/// not hidden.
+fn huerfanas(workdir: &Path, base: &str) -> String {
+    let salida = std::process::Command::new("mcview")
+        .args(["--json", "--diff", base])
+        .current_dir(workdir)
+        .stdin(std::process::Stdio::null())
+        .output();
+    match salida {
+        Ok(o) if o.status.success() => acotar(&String::from_utf8_lossy(&o.stdout), 200, 40_000),
+        Ok(o) => format!(
+            "(mcview salió {}: {})",
+            o.status,
+            String::from_utf8_lossy(&o.stderr).trim()
+        ),
+        Err(e) => format!("(mcview no disponible: {e})"),
+    }
+}
+
+/// The guide of one lens (English, the prompt's language).
+#[must_use]
+pub fn lente_guia(lente: &str) -> String {
+    match lente {
+        LENTE_INVERSO => "Reverse walk of what the diff deletes. For every product symbol whose \
+caller or test the diff removes, confirm with `git grep -n -w <symbol> <head> -- crates` that a \
+product use remains: not its definition, a `use`/`pub use`, an `impl` of its own type, a comment \
+or a test. Also: an assertion removed without a replacement assertion covering the same behavior \
+is a coverage finding. Enum variants, constructors and fields count too."
+            .to_string(),
+        LENTE_COMPORTAMIENTO => "Behavior, four passes over the diff. (1) Duplicates: a new \
+function that already exists elsewhere in the repo for the same purpose, under any shape (search \
+by purpose, not only by name). (2) Edge cases the change gets wrong: empty, one element, error \
+path, boundary. (3) Mixed changes: unrelated edits hidden in the same commit. (4) Claims: what the \
+commit message says it does versus what the diff actually does."
+            .to_string(),
+        otra => format!(
+            "Lens `{otra}`: report only defects the diff supports, each with archivo:línea and \
+literal evidence."
+        ),
+    }
+}
+
+/// Renders the template: every `{{clave}}` is replaced; unknown ones are left.
+#[must_use]
+pub fn render(plantilla: &str, datos: &[(&str, &str)]) -> String {
+    let mut salida = plantilla.to_string();
+    for (clave, valor) in datos {
+        salida = salida.replace(&format!("{{{{{clave}}}}}"), valor);
+    }
+    salida
+}
+
+/// The head the receipt stands for (the registered PR head).
+#[must_use]
+pub fn head_vigente(root: &Path, pedido: &str) -> Option<String> {
+    let recibo = crate::receipt_base::show(root, pedido)?;
+    ["pr_head", "commit"]
+        .iter()
+        .find_map(|k| recibo.get(*k).and_then(Value::as_str))
+        .filter(|h| !h.is_empty())
+        .map(str::to_string)
+}
+
+/// Enqueues one review per lens for `e.head`, after retiring the pending
+/// reviews of an older head of the same request.
+///
+/// Every request is a normal launch-queue entry (`rol = revisor`) with the
+/// request's worktree as its directory and its output path as `expected`;
+/// the read-only rules travel in the prompt as instructions (the session
+/// guard has no rule for the reviewer role, so nothing blocks a write there)
+/// and the prompt is written beside it. Idempotent: a lens already queued for
+/// this head is not queued twice.
+pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec<String>, String> {
+    let lentes = cfg.vigentes();
+    if lentes.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !e.workdir.is_dir() {
+        return Err(format!(
+            "no existe el worktree del pedido {} ({})",
+            e.pedido,
+            e.workdir.display()
+        ));
+    }
+    superseder(e.root, e.pedido, e.head)?;
+    let dir = dir(e.root);
+    std::fs::create_dir_all(&dir).map_err(|x| format!("{}: {x}", dir.display()))?;
+    let ya: Vec<relay_log::QueueEntry> = entradas(e.root);
+    let mut ids = Vec::new();
+    let cuando = crate::consumidor::ahora_iso();
+    for lente in &lentes {
+        let id = id(e.pedido, e.head, lente);
+        if ya.iter().any(|x| {
+            x.data.get("id").and_then(Value::as_str) == Some(id.as_str())
+                && !x.suffix.ends_with(relay_log::DISCARDED_SUFFIX)
+        }) {
+            ids.push(id);
+            continue;
+        }
+        let salida = dir.join(format!("{id}.json"));
+        let prompt = dir.join(format!("{id}.prompt.md"));
+        let (guia, diff, huer, destino) = (
+            lente_guia(lente),
+            diff_acotado(git, e.workdir, e.base, e.head),
+            huerfanas(e.workdir, e.base),
+            salida.to_string_lossy().to_string(),
+        );
+        let texto = render(
+            PLANTILLA,
+            &[
+                ("ticket", e.ticket),
+                ("pedido", e.pedido),
+                ("base", e.base),
+                ("head", e.head),
+                ("lente", lente),
+                ("lente_guia", &guia),
+                ("diff", &diff),
+                ("huerfanas", &huer),
+                ("salida", &destino),
+            ],
+        );
+        std::fs::write(&prompt, texto).map_err(|x| format!("{}: {x}", prompt.display()))?;
+        let mut m = Map::new();
+        for (k, v) in [
+            ("id", json!(id)),
+            ("rol", json!(ROL)),
+            ("revisado", json!(e.pedido)),
+            ("lente", json!(lente)),
+            ("lentes", json!(lentes)),
+            ("head", json!(e.head)),
+            ("base", json!(e.base)),
+            ("ticket", json!(e.ticket)),
+            ("pm", json!(e.pm)),
+            ("project", json!(e.project.to_string_lossy())),
+            ("gestion", json!(e.gestion)),
+            ("directory", json!(e.workdir.to_string_lossy())),
+            ("harness", json!(e.harness)),
+            ("modelo", json!(e.modelo)),
+            ("expected", json!(salida.to_string_lossy())),
+            ("prompt", json!(prompt.to_string_lossy())),
+            ("status", json!("pending")),
+            ("created", json!(cuando)),
+            (
+                "title",
+                json!(format!(
+                    "revisor {lente} {}",
+                    &e.head[..12.min(e.head.len())]
+                )),
+            ),
+        ] {
+            m.insert(k.to_string(), v);
+        }
+        let ruta = qdir(e.root).join(format!("{id}.json"));
+        reserva::escribir(e.root, &ruta, &Value::Object(m), &cuando)?;
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+/// Retires the pending reviews of other heads of `pedido`: a review of a head
+/// that is no longer the registered one is obsolete by construction. Claims
+/// already running are left to finish; their result is discarded on arrival
+/// by the head check.
+fn superseder(root: &Path, pedido: &str, head: &str) -> Result<(), String> {
+    let cuando = crate::consumidor::ahora_iso();
+    for entrada in entradas(root) {
+        let datos = &entrada.data;
+        if datos.get("revisado").and_then(Value::as_str) != Some(pedido)
+            || datos.get("head").and_then(Value::as_str) == Some(head)
+        {
+            continue;
+        }
+        let sufijo = entrada.suffix.as_str();
+        if sufijo.ends_with(relay_log::CLAIM_SUFFIX)
+            || sufijo.ends_with(relay_log::DISCARDED_SUFFIX)
+        {
+            continue;
+        }
+        let id = datos.get("id").and_then(Value::as_str).unwrap_or("");
+        let mut nuevos = datos.clone();
+        if let Some(m) = nuevos.as_object_mut() {
+            m.insert("status".into(), json!("descartado"));
+            m.insert("motivo".into(), json!("head nuevo registrado"));
+            m.insert("superseded_by_head".into(), json!(head));
+        }
+        let destino = qdir(root).join(format!("{id}{}", relay_log::DISCARDED_SUFFIX));
+        reserva::escribir(root, &destino, &nuevos, &cuando)?;
+        if !entrada.path.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(&entrada.path);
+        }
+    }
+    Ok(())
+}
+
+/// Records the reviewer session on its queue entry (a review is not a pedido
+/// transition: no receipt moves, the claim keeps the session) and in the
+/// sessions registry.
+pub fn registrar_lanzamiento(
+    root: &Path,
+    entry: &Value,
+    sid: &str,
+    harness: &str,
+    dev: Option<u32>,
+    cuando: &str,
+) -> Result<(), String> {
+    let mut datos = entry.clone();
+    if let Some(m) = datos.as_object_mut() {
+        m.insert("session".into(), json!(sid));
+        m.insert("status".into(), json!("launching"));
+        m.insert("fase".into(), json!("revisando"));
+        // The same launch record a dev receipt keeps: a harness without a
+        // session store reads the reviewer by its process.
+        if let Some((pid, desde)) = dev.and_then(|p| relay_core::proceso::inicio(p).map(|t| (p, t)))
+        {
+            m.insert("dev".into(), json!({"pid": pid, "inicio": desde}));
+        }
+    }
+    let ruta = PathBuf::from(texto(entry, "_path"));
+    reserva::escribir(root, &ruta, &datos, cuando)?;
+    let arbol = ["directory", "project"]
+        .iter()
+        .find_map(|k| entry.get(*k).and_then(Value::as_str))
+        .unwrap_or("");
+    if let Some(hash) = relay_gate::arbol_config::hash_archivos(Path::new(arbol)) {
+        let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
+        let rol = format!("{ROL}-{}", texto(entry, "ticket"));
+        relay_log::sesiones::registrar(&base, &rol, &hash, None, harness, sid, cuando)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Hook of `registrar-pr`: with `[revisores]` declared, enqueues the round for
+/// the accepted head. A review failure never fails a registration (the caller
+/// prints it).
+pub fn al_registrar(
+    root: &Path,
+    entry: &Value,
+    recibo: &Value,
+    base: &str,
+    git: &dyn Git,
+) -> Result<Vec<String>, String> {
+    let project = Path::new(texto(entry, "project"));
+    let Some(cfg) = config(project) else {
+        return Ok(Vec::new());
+    };
+    let head = texto(recibo, "pr_head");
+    if head.is_empty() {
+        return Ok(Vec::new());
+    }
+    let conf = proyecto::leer(project).map_err(|e| e.to_string())?;
+    let roles = conf.roles_vigentes();
+    let harness = relay_config::roles::harness(&roles, ROL)
+        .map(str::to_string)
+        .unwrap_or_else(|| crate::lanzador::elegir::default_dev_harness(project));
+    let modelo = relay_config::roles::modelo(&roles, ROL)
+        .map(str::to_string)
+        .unwrap_or_default();
+    let e = Encargo {
+        root,
+        pedido: texto(entry, "id"),
+        ticket: texto(entry, "ticket"),
+        pm: texto(entry, "pm"),
+        head,
+        base,
+        project,
+        gestion: texto(entry, "gestion"),
+        workdir: Path::new(texto(entry, "directory")),
+        harness: &harness,
+        modelo: &modelo,
+    };
+    encolar(&cfg, &e, git)
+}
+
+/// One finding of a reviewer verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hallazgo {
+    pub archivo: String,
+    pub linea: Option<u64>,
+    pub evidencia: String,
+}
+
+impl Hallazgo {
+    /// `archivo:línea` as the notice shows it.
+    #[must_use]
+    pub fn ubicacion(&self) -> String {
+        match self.linea {
+            Some(n) => format!("{}:{n}", self.archivo),
+            None => self.archivo.clone(),
+        }
+    }
+}
+
+/// A parsed reviewer verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Veredicto {
+    pub pedido: String,
+    pub head: String,
+    pub lente: String,
+    pub veredicto: String,
+    pub hallazgos: Vec<Hallazgo>,
+}
+
+/// Parses the reviewer JSON. Invalid JSON, a missing head/lens or an unknown
+/// verdict is an error (the caller records a failed review); `devuelve`
+/// without one concrete finding is also invalid (a vote needs evidence).
+pub fn leer_veredicto(salida: &str) -> Result<Veredicto, String> {
+    let v: Value =
+        serde_json::from_str(salida.trim()).map_err(|e| format!("JSON inválido: {e}"))?;
+    let campo = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let head = campo("head_revisado");
+    if head.is_empty() {
+        return Err("falta head_revisado".into());
+    }
+    let lente = campo("lente");
+    if lente.is_empty() {
+        return Err("falta lente".into());
+    }
+    let veredicto = campo("veredicto");
+    if veredicto != "ok" && veredicto != "devuelve" {
+        return Err(format!("veredicto desconocido {veredicto:?}"));
+    }
+    let hallazgos: Vec<Hallazgo> = v
+        .get("hallazgos")
+        .and_then(Value::as_array)
+        .map(|xs| {
+            xs.iter()
+                .filter_map(|h| {
+                    let archivo = h
+                        .get("archivo")
+                        .and_then(Value::as_str)
+                        .or_else(|| h.get("archivo_linea").and_then(Value::as_str))
+                        .unwrap_or("")
+                        .to_string();
+                    let linea = h.get("linea").and_then(Value::as_u64).or_else(|| {
+                        h.get("archivo_linea")
+                            .and_then(Value::as_str)
+                            .and_then(|t| t.rsplit(':').next().and_then(|n| n.parse().ok()))
+                    });
+                    let evidencia = h
+                        .get("evidencia")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    (!archivo.is_empty()).then_some(Hallazgo {
+                        archivo,
+                        linea,
+                        evidencia,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if veredicto == "devuelve" && hallazgos.is_empty() {
+        return Err("devuelve sin hallazgos: un voto necesita evidencia".into());
+    }
+    Ok(Veredicto {
+        pedido: campo("pedido"),
+        head,
+        lente,
+        veredicto,
+        hallazgos,
+    })
+}
+
+/// What processing one finished review did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Procesado {
+    /// Head no longer current: the verdict was discarded, no event.
+    Descartado,
+    /// The verdict was recorded.
+    Registrado(Veredicto),
+    /// No verdict: recorded as a failed review.
+    Caido(String),
+}
+
+struct EventoRevision<'a> {
+    pedido: &'a str,
+    head: &'a str,
+    lente: &'a str,
+    veredicto: Option<&'a str>,
+    n_hallazgos: u32,
+    motivo: &'a str,
+}
+
+impl EventoRevision<'_> {
+    fn registrar(&self, root: &Path) -> Result<(), String> {
+        use relay_core::entorno::{Reloj, Sistema};
+        use relay_core::evento::{Actor, Evento, Instante};
+        use relay_core::ids::{PedidoId, Sha};
+        let pid = PedidoId::nuevo(self.pedido).map_err(|e| e.to_string())?;
+        let head = Sha::nuevo(self.head).map_err(|e| e.to_string())?;
+        let ahora = Sistema.ahora();
+        let en = Instante::nuevo(ahora.as_str()).map_err(|e| e.to_string())?;
+        let actor = Actor::nuevo(ROL).map_err(|e| e.to_string())?;
+        let evento = match self.veredicto {
+            Some(veredicto) => Evento::Revisado {
+                pedido: pid,
+                head,
+                lente: self.lente.to_string(),
+                veredicto: veredicto.to_string(),
+                n_hallazgos: self.n_hallazgos,
+                actor,
+                en,
+            },
+            None => Evento::RevisionCaida {
+                pedido: pid,
+                head,
+                lente: self.lente.to_string(),
+                motivo: self.motivo.to_string(),
+                actor,
+                en,
+            },
+        };
+        let mut base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
+        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
+        relay_log::registrar(
+            &mut base,
+            &evento,
+            &format!("revisor#{}#{n}", self.pedido),
+            None,
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+}
+
+/// Summary of one completed round for the PM notice.
+fn resumen(dir: &Path, pedido: &str, head: &str, lentes: &[String]) -> String {
+    let corto = head.get(..12).unwrap_or(head);
+    let mut lineas = vec![format!("[revisión] {} head {corto}:", pedido)];
+    let mut hallazgos = Vec::new();
+    for lente in lentes {
+        let ruta = dir.join(format!("{}.json", id(pedido, head, lente)));
+        match std::fs::read_to_string(&ruta)
+            .map_err(|e| e.to_string())
+            .and_then(|t| leer_veredicto(&t))
+        {
+            Ok(v) => {
+                lineas.push(format!(
+                    "- {}: {} ({} hallazgos)",
+                    v.lente,
+                    v.veredicto,
+                    v.hallazgos.len()
+                ));
+                for h in v.hallazgos {
+                    hallazgos.push(format!("- {} {}: {}", v.lente, h.ubicacion(), h.evidencia));
+                }
+            }
+            Err(motivo) => lineas.push(format!("- {lente}: revisión no disponible ({motivo})")),
+        }
+    }
+    lineas.extend(hallazgos);
+    lineas.push(
+        "Es consultivo: tu `revisar ok|devuelve` sigue mandando y un devuelve del revisor no \
+         bloquea el merge."
+            .to_string(),
+    );
+    lineas.join("\n")
+}
+
+/// Sends the one notice per (pedido, head) once every requested lens finished.
+fn avisar_ronda(
+    root: &Path,
+    entry: &Value,
+    entorno: &dyn Entorno,
+    completed: &[String],
+) -> Result<(), String> {
+    let pedido = texto(entry, "revisado");
+    let head = texto(entry, "head");
+    let lentes: Vec<String> = entry
+        .get("lentes")
+        .and_then(Value::as_array)
+        .map(|xs| {
+            xs.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    if lentes.is_empty() || !lentes.iter().all(|l| completed.contains(l)) {
+        return Ok(());
+    }
+    let dir = dir(root);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let marca = dir.join(format!(
+        "{}--{}.avisado",
+        pedido,
+        &head[..12.min(head.len())]
+    ));
+    if marca.exists() {
+        return Ok(());
+    }
+    let cuerpo = resumen(&dir, pedido, head, &lentes);
+    let objeto = format!("revision:{pedido}");
+    let hecho = format!("revisor:{pedido}:{head}");
+    let envio = Envio {
+        clase: "resultado",
+        remitente: ROL,
+        texto: &cuerpo,
+        ticket: Some(texto(entry, "ticket")).filter(|t| !t.is_empty()),
+        pm: Some(texto(entry, "pm")).filter(|t| !t.is_empty()),
+        objeto: Some(&objeto),
+        head: Some(head),
+        hecho: Some(&hecho),
+        ..Envio::default()
+    };
+    if let Err(e) = relay_avisos::envio::enviar(root, &envio, entorno) {
+        // The verdict is already recorded; a notice that cannot go out is
+        // said and does not undo it.
+        eprintln!("revisor: aviso al PM no enviado: {e}");
+    }
+    std::fs::write(&marca, "").map_err(|e| e.to_string())
+}
+
+/// Processes the finished reviews of the queue: one claim per review.
+///
+/// A claim whose head is no longer registered is discarded. With an output
+/// file, the verdict is recorded (or the failure, when the JSON is invalid).
+/// Without one, a dead or idle session and an expired claim count as a failed
+/// review. Every path retires the claim; nothing here blocks a merge.
+pub fn procesar(
+    root: &Path,
+    estado: &dyn Fn(&Value) -> Option<&'static str>,
+    entorno: &dyn Entorno,
+    ahora_s: f64,
+) {
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
+    let reclamos: Vec<relay_log::QueueEntry> = relay_log::show_queue(base.as_ref(), root)
+        .into_iter()
+        .filter(|e| es_entrada(&e.data) && e.suffix.ends_with(relay_log::CLAIM_SUFFIX))
+        .collect();
+    // The list is a snapshot: no read connection stays open while the loop
+    // writes events and queue rows.
+    drop(base);
+    for entrada in reclamos {
+        let entry = &entrada.data;
+        let pedido = texto(entry, "revisado");
+        let head = texto(entry, "head");
+        if pedido.is_empty() || head.is_empty() {
+            retirar(root, entry, "entrada de revisión incompleta");
+            continue;
+        }
+        let vigente = head_vigente(root, pedido);
+        if vigente.as_deref() != Some(head) {
+            retirar(root, entry, "head ya no vigente");
+            continue;
+        }
+        let esperado = PathBuf::from(texto(entry, "expected"));
+        let salida = std::fs::read_to_string(&esperado).ok();
+        let resultado = match salida {
+            Some(texto) => recibir(root, entry, &texto, entorno),
+            None => {
+                let sesion = texto(entry, "session");
+                let vivo = if sesion.is_empty() {
+                    None
+                } else {
+                    estado(entry)
+                };
+                let ts = relay_core::tiempo::parsear_iso(&entrada.ts).unwrap_or(ahora_s);
+                match vivo {
+                    // A busy turn is waited on, but not forever: past the
+                    // limit it counts as failed like an unobservable one.
+                    Some("ocupada") => {
+                        if ahora_s - ts < LIMITE_REVISION_S {
+                            continue;
+                        }
+                        caer(
+                            root,
+                            entry,
+                            "la revisión agotó su tiempo sin veredicto (sesión ocupada)",
+                            entorno,
+                        )
+                    }
+                    Some(_) => caer(
+                        root,
+                        entry,
+                        "la sesión terminó sin escribir su veredicto",
+                        entorno,
+                    ),
+                    None => {
+                        // No session yet: an expired claim never started.
+                        // With an unobservable session, wait up to two hours.
+                        let limite = if sesion.is_empty() {
+                            crate::lanzador::reconciliar::LIMITE_CLI_S
+                        } else {
+                            LIMITE_REVISION_S
+                        };
+                        if ahora_s - ts < limite {
+                            continue;
+                        }
+                        caer(
+                            root,
+                            entry,
+                            "la revisión agotó su tiempo sin veredicto",
+                            entorno,
+                        )
+                    }
+                }
+            }
+        };
+        match resultado {
+            Ok(procesado) => {
+                let motivo = match &procesado {
+                    Procesado::Descartado => "head ya no vigente",
+                    Procesado::Registrado(_) => "revisado",
+                    Procesado::Caido(_) => "revisión caída",
+                };
+                retirar(root, entry, motivo);
+            }
+            Err(e) => {
+                // Open failure: the claim is retired with the reason, never
+                // retried forever (a review is consultive, not a delivery).
+                eprintln!("revisor {}: {e}", texto(entry, "id"));
+                retirar(root, entry, &format!("revisión no procesada: {e}"));
+            }
+        }
+    }
+}
+
+/// Hours a review may stay claimed without a verdict before it counts as
+/// failed: an unobservable session, or a busy one that never ends (a review
+/// is consultive: it never blocks, but it does not linger forever either).
+pub const LIMITE_REVISION_S: f64 = 7200.0;
+
+/// Records a failed lens (no verdict) and closes the round if it was last.
+fn caer(
+    root: &Path,
+    entry: &Value,
+    motivo: &str,
+    entorno: &dyn Entorno,
+) -> Result<Procesado, String> {
+    EventoRevision {
+        pedido: texto(entry, "revisado"),
+        head: texto(entry, "head"),
+        lente: texto(entry, "lente"),
+        veredicto: None,
+        n_hallazgos: 0,
+        motivo,
+    }
+    .registrar(root)?;
+    let completas = lentes_completas(root, entry);
+    avisar_ronda(root, entry, entorno, &completas)?;
+    Ok(Procesado::Caido(motivo.to_string()))
+}
+
+/// Records one review result entry: the event and, when the round closed,
+/// the PM notice.
+fn recibir(
+    root: &Path,
+    entry: &Value,
+    salida: &str,
+    entorno: &dyn Entorno,
+) -> Result<Procesado, String> {
+    let pedido = texto(entry, "revisado");
+    let head = texto(entry, "head");
+    let lente = texto(entry, "lente");
+    let veredicto = match leer_veredicto(salida) {
+        Ok(v) if v.head == head => v,
+        Ok(_) => return Ok(Procesado::Descartado),
+        Err(motivo) => return caer(root, entry, &motivo, entorno),
+    };
+    EventoRevision {
+        pedido,
+        head,
+        lente,
+        veredicto: Some(&veredicto.veredicto),
+        n_hallazgos: u32::try_from(veredicto.hallazgos.len()).unwrap_or(u32::MAX),
+        motivo: "",
+    }
+    .registrar(root)?;
+    let completas = lentes_completas(root, entry);
+    avisar_ronda(root, entry, entorno, &completas)?;
+    Ok(Procesado::Registrado(veredicto))
+}
+
+/// Lenses with a recorded fact (verdict or failure) for this entry's head.
+fn lentes_completas(root: &Path, entry: &Value) -> Vec<String> {
+    let pedido = texto(entry, "revisado");
+    let head = texto(entry, "head");
+    let base = match relay_log::connect_if_present(&relay_log::ruta_db(root)) {
+        Some(b) => b,
+        None => return Vec::new(),
+    };
+    relay_log::consultas::revisiones_de(&base, pedido)
+        .into_iter()
+        .filter(|r| r.head == head)
+        .map(|r| r.lente)
+        .collect()
+}
+
+/// Retires a processed claim: the terminal queue row, then the claim file.
+fn retirar(root: &Path, entry: &Value, motivo: &str) {
+    let id = texto(entry, "id");
+    if id.is_empty() {
+        return;
+    }
+    let mut datos = entry.clone();
+    if let Some(m) = datos.as_object_mut() {
+        m.insert("status".into(), json!("descartado"));
+        m.insert("motivo".into(), json!(motivo));
+    }
+    let destino = qdir(root).join(format!("{id}{}", relay_log::DISCARDED_SUFFIX));
+    let cuando = crate::consumidor::ahora_iso();
+    if reserva::escribir(root, &destino, &datos, &cuando).is_ok() {
+        if let Some(ruta) = entry.get("_path").and_then(Value::as_str) {
+            let _ = std::fs::remove_file(ruta);
+        }
+    }
+}
+
+/// One line for `revisar ok`: the reviewer verdicts of the current head, or
+/// «revisión en curso/no disponible». Never a requirement.
+#[must_use]
+pub fn linea_para_revisar(root: &Path, pedido: &str) -> String {
+    let head = head_vigente(root, pedido);
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
+        return "Revisores: revisión en curso/no disponible".to_string();
+    };
+    let mut partes = Vec::new();
+    for r in relay_log::consultas::revisiones_de(&base, pedido) {
+        if Some(r.head.as_str()) != head.as_deref() {
+            continue;
+        }
+        partes.push(match r.veredicto {
+            Some(v) => format!("{} {} ({} hallazgos)", r.lente, v, r.n_hallazgos),
+            None => format!(
+                "{} revisión caída ({})",
+                r.lente,
+                r.motivo.unwrap_or_default()
+            ),
+        });
+    }
+    if partes.is_empty() {
+        "Revisores: revisión en curso/no disponible".to_string()
+    } else {
+        format!("Revisores: {}", partes.join(" · "))
+    }
+}
+
+/// Metrics of the reviewer lane over one management: verdicts, agreement with
+/// the PM's own `revisar`, and merged PRs carrying an unattended `devuelve`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Metricas {
+    pub ok: usize,
+    pub devuelve: usize,
+    pub caidas: usize,
+    pub pm_coincide: usize,
+    pub pm_comparables: usize,
+    pub mergeadas_con_devuelve: usize,
+}
+
+impl Metricas {
+    /// One line for `relay metricas`.
+    #[must_use]
+    pub fn linea(&self) -> String {
+        let acuerdo = if self.pm_comparables == 0 {
+            "sin dato".to_string()
+        } else {
+            format!("{}/{}", self.pm_coincide, self.pm_comparables)
+        };
+        format!(
+            "Revisiones: {} (ok {}, devuelve {}, caídas {}) · PM coincide: {acuerdo} · \
+             PRs mergeadas con devuelve del revisor: {}",
+            self.ok + self.devuelve + self.caidas,
+            self.ok,
+            self.devuelve,
+            self.caidas,
+            self.mergeadas_con_devuelve,
+        )
+    }
+
+    /// The same numbers as JSON.
+    #[must_use]
+    pub fn json(&self) -> Value {
+        json!({
+            "ok": self.ok,
+            "devuelve": self.devuelve,
+            "caidas": self.caidas,
+            "pm_coincide": self.pm_coincide,
+            "pm_comparables": self.pm_comparables,
+            "mergeadas_con_devuelve": self.mergeadas_con_devuelve,
+        })
+    }
+}
+
+/// Aggregates [`Metricas`] from the management's event store and receipts.
+/// The PM's verdict comes from the receipt (`revision`), the only durable
+/// record of an `ok`; a head the PM reviewed another commit of is not
+/// comparable and is not counted.
+#[must_use]
+pub fn metricas(gestion: &Path) -> Metricas {
+    let root = if gestion.join("inbox").is_dir() {
+        gestion.join("inbox")
+    } else {
+        gestion.to_path_buf()
+    };
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&root)) else {
+        return Metricas::default();
+    };
+    let revisiones = relay_log::consultas::revisiones_todas(&base);
+    let recibos: std::collections::HashMap<String, Value> =
+        relay_log::receipts_at(&root).into_iter().collect();
+    let mut m = Metricas::default();
+    let mut por_pedido: std::collections::BTreeMap<String, Vec<&relay_log::consultas::Revision>> =
+        std::collections::BTreeMap::new();
+    for r in &revisiones {
+        match r.veredicto.as_deref() {
+            Some("ok") => m.ok += 1,
+            Some("devuelve") => m.devuelve += 1,
+            _ => m.caidas += 1,
+        }
+        por_pedido.entry(r.pedido.clone()).or_default().push(r);
+    }
+    for (pedido, rs) in &por_pedido {
+        let Some(recibo) = recibos.get(pedido) else {
+            continue;
+        };
+        let commit = recibo.get("commit").and_then(Value::as_str).unwrap_or("");
+        let pm = recibo
+            .get("revision")
+            .and_then(|r| r.get("veredicto"))
+            .and_then(Value::as_str);
+        // One reviewer voice per head: devuelve if any lens said so.
+        let mut por_head: std::collections::BTreeMap<&str, bool> =
+            std::collections::BTreeMap::new();
+        for r in rs {
+            let e = por_head.entry(r.head.as_str()).or_insert(false);
+            *e = *e || r.veredicto.as_deref() == Some("devuelve");
+        }
+        // Agreement is only comparable on the same commit: the PM's revision
+        // names its commit, and the reviewer round is grouped per head.
+        if let (Some(pm), Some(devuelve)) = (pm, por_head.get(commit)) {
+            m.pm_comparables += 1;
+            let revisor = if *devuelve { "devuelve" } else { "ok" };
+            if pm == revisor {
+                m.pm_coincide += 1;
+            }
+        }
+        let mergeada = recibo
+            .get("status")
+            .and_then(Value::as_str)
+            .map(relay_log::consultas::normalizar)
+            .is_some_and(|s| matches!(s, "mergeado" | "mergeada" | "integrado"));
+        if mergeada && por_head.get(commit) == Some(&true) {
+            m.mergeadas_con_devuelve += 1;
+        }
+    }
+    m
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod pruebas {
+    use super::*;
+    use relay_core::ids::PedidoId;
+    use relay_git::arbol::GitCli;
+
+    /// A management/inbox, an app checkout and the request's worktree.
+    struct Caso {
+        _d: tempfile::TempDir,
+        root: PathBuf,
+        project: PathBuf,
+        gestion: String,
+        workdir: PathBuf,
+    }
+
+    fn caso(revisores: Option<&str>) -> Caso {
+        let d = tempfile::tempdir().unwrap();
+        let base = relay_core::fs::canonical(d.path()).unwrap();
+        let gestion = base.join("gestion");
+        let root = gestion.join("inbox");
+        let project = base.join("app");
+        let workdir = base.join("worktree");
+        for dir in [&root, &project, &workdir] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
+        std::fs::write(
+            project.join(".agent-relay/proyecto.toml"),
+            format!(
+                "gestion = '{}'\nui = false\n{}",
+                gestion.display(),
+                revisores.unwrap_or("")
+            ),
+        )
+        .unwrap();
+        Caso {
+            _d: d,
+            root,
+            project,
+            gestion: gestion.to_string_lossy().to_string(),
+            workdir,
+        }
+    }
+
+    const CONFIG: &str = "[revisores]\nn = 2\nlentes = [\"inverso\", \"comportamiento\"]\n";
+
+    fn cfg() -> RevisoresCfg {
+        RevisoresCfg {
+            n: 2,
+            lentes: vec![LENTE_INVERSO.into(), LENTE_COMPORTAMIENTO.into()],
+        }
+    }
+
+    fn head(c: char) -> String {
+        c.to_string().repeat(40)
+    }
+
+    fn encargo<'a>(c: &'a Caso, head: &'a str) -> Encargo<'a> {
+        Encargo {
+            root: &c.root,
+            pedido: "P-1",
+            ticket: "T-1",
+            pm: "PM-1",
+            head,
+            base: "0123456789abcdef0123456789abcdef01234567",
+            project: &c.project,
+            gestion: &c.gestion,
+            workdir: &c.workdir,
+            harness: "opencode",
+            modelo: "m",
+        }
+    }
+
+    fn cola(c: &Caso) -> Vec<relay_log::QueueEntry> {
+        entradas(&c.root)
+    }
+
+    /// Seeds the registration receipt of `P-1` with `head` as its PR head,
+    /// through the importer (the same projection the real registration leaves).
+    fn sembrar_pedido(c: &Caso, head: &str) {
+        let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        let pid = PedidoId::nuevo("P-1").unwrap();
+        let doc = json!({
+            "id": "P-1", "status": "registrado", "pr": 7, "pr_head": head,
+            "commit": head, "ticket": "T-1", "branch": "dev/T-1", "base": head,
+            "intento": "I-1", "project": c.project.to_string_lossy(),
+            "directory": c.workdir.to_string_lossy(),
+        });
+        crate::receipt_base::sembrar_si_sin_proyeccion(
+            &mut base,
+            &c.root,
+            &pid,
+            &doc,
+            "2026-12-19T00:00:00Z",
+            "test",
+            &format!("test/{head}#1"),
+        )
+        .unwrap();
+    }
+
+    #[derive(Default)]
+    struct Mundo;
+
+    impl Entorno for Mundo {
+        fn destinos(&self, _: &str, _: Option<&str>, _: Option<u64>) -> Vec<String> {
+            vec!["PM-1".to_string()]
+        }
+        fn asistente(&self) -> String {
+            "PO".to_string()
+        }
+        fn ventana_s(&self) -> f64 {
+            0.0
+        }
+        fn epoch(&self) -> f64 {
+            0.0
+        }
+        fn cuando(&self) -> String {
+            "2026-12-19 00:00 +0000".to_string()
+        }
+        fn despertar(&self, _: &str) {}
+    }
+
+    #[test]
+    fn vigentes_trims_to_n_without_duplicates() {
+        let cfg = RevisoresCfg {
+            n: 2,
+            lentes: vec![
+                "inverso".into(),
+                " ".into(),
+                "inverso".into(),
+                "comportamiento".into(),
+                "x".into(),
+            ],
+        };
+        assert_eq!(cfg.vigentes(), ["inverso", "comportamiento"]);
+        assert!(RevisoresCfg::default().vigentes().is_empty());
+    }
+
+    #[test]
+    fn the_template_has_no_machine_paths() {
+        for needle in ["/Users/", "/home/", "mcalzadilla", "agent-relay-gestion"] {
+            assert!(!PLANTILLA.contains(needle), "template leaks {needle}");
+        }
+    }
+
+    // The template says the limits are instructions, not a guard: no rule
+    // enforces read-only for the reviewer role today.
+    #[test]
+    fn the_template_does_not_promise_a_guard_for_the_reviewer() {
+        assert!(PLANTILLA.contains("no guard rule"));
+        assert!(!PLANTILLA.contains("the guard blocks"));
+    }
+
+    #[test]
+    fn a_verdict_needs_its_head_and_evidence() {
+        let ok = r#"{"pedido":"P","head_revisado":"abc1234","lente":"inverso","veredicto":"ok","hallazgos":[]}"#;
+        let v = leer_veredicto(ok).unwrap();
+        assert_eq!(v.veredicto, "ok");
+        let sin_head = r#"{"pedido":"P","lente":"inverso","veredicto":"ok"}"#;
+        assert!(leer_veredicto(sin_head)
+            .unwrap_err()
+            .contains("head_revisado"));
+        let sin_evidencia = r#"{"pedido":"P","head_revisado":"abc1234","lente":"inverso","veredicto":"devuelve","hallazgos":[]}"#;
+        assert!(leer_veredicto(sin_evidencia)
+            .unwrap_err()
+            .contains("sin hallazgos"));
+        let con = r#"{"pedido":"P","head_revisado":"abc1234","lente":"inverso","veredicto":"devuelve","hallazgos":[{"archivo":"a.rs","linea":3,"evidencia":"e"}]}"#;
+        assert_eq!(
+            leer_veredicto(con).unwrap().hallazgos[0].ubicacion(),
+            "a.rs:3"
+        );
+    }
+
+    // (a) registrar un head encola n peticiones, una por lente.
+    #[test]
+    fn registrar_un_head_encola_una_peticion_por_lente() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        let ids = encolar(&cfg(), &encargo(&c, &h), &GitCli).unwrap();
+        assert_eq!(ids.len(), 2, "{ids:?}");
+        let e = cola(&c);
+        assert_eq!(e.len(), 2);
+        for x in &e {
+            assert_eq!(x.data["rol"], "revisor");
+            assert_eq!(x.data["head"], h);
+            assert_eq!(x.data["revisado"], "P-1");
+            assert_eq!(x.data["harness"], "opencode");
+            let expected = Path::new(x.data["expected"].as_str().unwrap());
+            assert_eq!(expected.parent(), Some(dir(&c.root).as_path()));
+            let prompt = std::fs::read_to_string(x.data["prompt"].as_str().unwrap()).unwrap();
+            assert!(prompt.contains("TO: revisor-T-1"), "{prompt}");
+            assert!(prompt.contains(&h), "the head is in the prompt");
+            assert!(!prompt.contains("{{"), "no placeholder survives:\n{prompt}");
+        }
+        // Idempotent: the same head is not queued twice.
+        encolar(&cfg(), &encargo(&c, &h), &GitCli).unwrap();
+        assert_eq!(cola(&c).len(), 2);
+    }
+
+    // (b) un head nuevo anula las revisiones pendientes del anterior.
+    #[test]
+    fn un_head_nuevo_anula_las_revisiones_del_anterior() {
+        let c = caso(Some(CONFIG));
+        let (h1, h2) = (head('a'), head('b'));
+        encolar(&cfg(), &encargo(&c, &h1), &GitCli).unwrap();
+        encolar(&cfg(), &encargo(&c, &h2), &GitCli).unwrap();
+        let e = cola(&c);
+        let viejas: Vec<_> = e
+            .iter()
+            .filter(|x| x.data["head"].as_str() == Some(h1.as_str()))
+            .collect();
+        assert_eq!(viejas.len(), 2);
+        for x in viejas {
+            assert!(x.suffix.ends_with(".discarded"), "{}", x.suffix);
+            assert_eq!(x.data["status"], "descartado");
+            assert_eq!(x.data["motivo"], "head nuevo registrado");
+        }
+        assert_eq!(
+            e.iter()
+                .filter(|x| x.data["head"].as_str() == Some(h2.as_str()) && x.suffix == ".json")
+                .count(),
+            2
+        );
+    }
+
+    // (c) un JSON con head_revisado viejo se descarta, sin evento.
+    #[test]
+    fn un_json_con_head_viejo_se_descarta() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        let entry = json!({
+            "id": id("P-1", &h, LENTE_INVERSO), "rol": ROL, "revisado": "P-1",
+            "head": h, "lente": LENTE_INVERSO, "lentes": [LENTE_INVERSO],
+            "ticket": "T-1", "pm": "PM-1",
+            "expected": dir(&c.root).join("x.json").to_string_lossy(),
+        });
+        let salida = json!({
+            "pedido": "P-1", "head_revisado": head('b'), "lente": LENTE_INVERSO,
+            "veredicto": "ok", "hallazgos": [],
+        })
+        .to_string();
+        assert_eq!(
+            recibir(&c.root, &entry, &salida, &Mundo).unwrap(),
+            Procesado::Descartado
+        );
+        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        assert!(relay_log::consultas::revisiones_de(&base, "P-1").is_empty());
+    }
+
+    // The accepted path: matching head records `Revisado` (with its count)
+    // and closes the round with the one notice.
+    #[test]
+    fn un_veredicto_del_head_vigente_se_registra_y_avisa_la_ronda() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let entry = json!({
+            "id": id("P-1", &h, LENTE_INVERSO), "rol": ROL, "revisado": "P-1",
+            "head": h, "lente": LENTE_INVERSO, "lentes": [LENTE_INVERSO],
+            "ticket": "T-1", "pm": "PM-1",
+        });
+        let salida = json!({
+            "pedido": "P-1", "head_revisado": h, "lente": LENTE_INVERSO,
+            "veredicto": "devuelve",
+            "hallazgos": [{"archivo": "a.rs", "linea": 3, "evidencia": "sin llamador"}],
+        })
+        .to_string();
+        assert!(matches!(
+            recibir(&c.root, &entry, &salida, &Mundo).unwrap(),
+            Procesado::Registrado(_)
+        ));
+        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        let revs = relay_log::consultas::revisiones_de(&base, "P-1");
+        assert_eq!(revs.len(), 1);
+        assert_eq!(revs[0].veredicto.as_deref(), Some("devuelve"));
+        assert_eq!(revs[0].n_hallazgos, 1);
+        let marca = dir(&c.root).join(format!("P-1--{}.avisado", &h[..12]));
+        assert!(marca.exists(), "one notice per (pedido, head)");
+        // The PM line shows the verdict.
+        let linea = linea_para_revisar(&c.root, "P-1");
+        assert!(linea.contains("inverso devuelve (1 hallazgos)"), "{linea}");
+    }
+
+    // (d) revisor caído: evento de caída y aviso, sin bloquear el pedido.
+    #[test]
+    fn un_revisor_caido_avisa_y_no_bloquea() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let rid = id("P-1", &h, LENTE_INVERSO);
+        let datos = json!({
+            "id": rid, "rol": ROL, "revisado": "P-1", "head": h,
+            "lente": LENTE_INVERSO, "lentes": [LENTE_INVERSO],
+            "ticket": "T-1", "pm": "PM-1", "harness": "opencode",
+            "session": "ses_1", "status": "launching",
+            "expected": dir(&c.root).join("no-existe.json").to_string_lossy(),
+        });
+        reserva::escribir(
+            &c.root,
+            &qdir(&c.root).join(format!("{rid}.json.claim")),
+            &datos,
+            "2026-12-19T00:00:00Z",
+        )
+        .unwrap();
+        let estado = |_: &Value| Some("muerta");
+        procesar(&c.root, &estado, &Mundo, 1.0);
+        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        let revs = relay_log::consultas::revisiones_de(&base, "P-1");
+        assert_eq!(revs.len(), 1);
+        assert_eq!(revs[0].veredicto, None, "a failure, not a vote");
+        assert!(revs[0]
+            .motivo
+            .as_deref()
+            .unwrap_or("")
+            .contains("sin escribir su veredicto"));
+        // The order kept its state and the claim was retired.
+        assert_eq!(head_vigente(&c.root, "P-1").as_deref(), Some(h.as_str()));
+        assert!(cola(&c)
+            .iter()
+            .all(|e| !e.suffix.ends_with(relay_log::CLAIM_SUFFIX)));
+        let linea = linea_para_revisar(&c.root, "P-1");
+        assert!(linea.contains("revisión caída"), "{linea}");
+    }
+
+    // (d2) una sesión ocupada para siempre también cae: el tope del reclamo
+    // se aplica igual que al camino sin sesión observable.
+    #[test]
+    fn una_sesion_ocupada_mas_alla_del_tope_cae() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let rid = id("P-1", &h, LENTE_INVERSO);
+        let datos = json!({
+            "id": rid, "rol": ROL, "revisado": "P-1", "head": h,
+            "lente": LENTE_INVERSO, "lentes": [LENTE_INVERSO],
+            "ticket": "T-1", "pm": "PM-1", "harness": "opencode",
+            "session": "ses_1", "status": "launching",
+            "expected": dir(&c.root).join("no-existe.json").to_string_lossy(),
+        });
+        let cuando = "2026-12-19T00:00:00Z";
+        reserva::escribir(
+            &c.root,
+            &qdir(&c.root).join(format!("{rid}.json.claim")),
+            &datos,
+            cuando,
+        )
+        .unwrap();
+        let ts = relay_core::tiempo::parsear_iso(cuando).unwrap();
+        let estado = |_: &Value| Some("ocupada");
+        // Within the limit the busy session is waited on: no event.
+        procesar(&c.root, &estado, &Mundo, ts + 10.0);
+        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        assert!(relay_log::consultas::revisiones_de(&base, "P-1").is_empty());
+        drop(base);
+        // Past it, the claim fails with its notice instead of never ending.
+        procesar(&c.root, &estado, &Mundo, ts + LIMITE_REVISION_S + 1.0);
+        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        let revs = relay_log::consultas::revisiones_de(&base, "P-1");
+        assert_eq!(revs.len(), 1);
+        assert_eq!(revs[0].veredicto, None, "a failure, not a vote");
+        assert!(revs[0].motivo.as_deref().unwrap_or("").contains("ocupada"));
+    }
+
+    // (d3) el lanzamiento guarda el proceso: un harness sin lector de sesión
+    // se observa por él.
+    #[test]
+    fn el_lanzamiento_del_revisor_guarda_su_proceso() {
+        let c = caso(Some(CONFIG));
+        let rid = id("P-1", &head('a'), LENTE_INVERSO);
+        let ruta = qdir(&c.root).join(format!("{rid}.json.claim"));
+        let entry = json!({
+            "id": rid, "rol": ROL, "revisado": "P-1", "head": head('a'),
+            "lente": LENTE_INVERSO, "ticket": "T-1", "pm": "PM-1",
+            "directory": c.workdir.to_string_lossy(),
+            "project": c.project.to_string_lossy(),
+            "_path": ruta.to_string_lossy(),
+        });
+        let yo = std::process::id();
+        registrar_lanzamiento(
+            &c.root,
+            &entry,
+            "ses_1",
+            "claude",
+            Some(yo),
+            "2026-12-19T00:00:00Z",
+        )
+        .unwrap();
+        let guardado = cola(&c)
+            .into_iter()
+            .find(|e| e.data["session"] == "ses_1")
+            .map(|e| e.data)
+            .unwrap();
+        assert_eq!(guardado["dev"]["pid"], yo);
+    }
+
+    // (e) sin [revisores] no se encola nada.
+    #[test]
+    fn sin_config_de_revisores_no_se_encola_nada() {
+        let c = caso(None);
+        let entry = json!({
+            "id": "P-1", "ticket": "T-1", "pm": "PM-1",
+            "project": c.project.to_string_lossy(), "gestion": c.gestion,
+            "directory": c.workdir.to_string_lossy(),
+        });
+        let recibo = json!({"pr_head": head('a')});
+        let ids = al_registrar(&c.root, &entry, &recibo, &head('b'), &GitCli).unwrap();
+        assert!(ids.is_empty(), "{ids:?}");
+        assert!(cola(&c).is_empty());
+    }
+}

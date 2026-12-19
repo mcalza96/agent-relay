@@ -119,6 +119,92 @@ fn prepare_creates_the_locked_worktree_once_and_refuses_another_requests_folder(
 }
 
 #[test]
+fn a_retry_branch_without_the_rescued_sha_fails_loudly_and_the_normal_case_uses_the_branch() {
+    use relay_engine::lanzador::preparar::{preparar, Comprobaciones};
+    use relay_git::arbol::{Git, GitCli};
+    use std::path::Path;
+    struct C;
+    impl Comprobaciones for C {
+        fn main_fresco(&self, p: &Path) -> Result<String, String> {
+            GitCli
+                .correr(p, &["rev-parse", "HEAD"])
+                .map_err(|e| e.to_string())
+        }
+        fn lanzable(&self, _: &Path, _: &serde_json::Value) -> Result<(), String> {
+            Ok(())
+        }
+        fn validar_base(&self, _: &Path, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn sembrar(&self, _: &Path, _: &Path) {}
+    }
+    let d = tempfile::tempdir().unwrap();
+    let d = relay_core::fs::canonical(d.path()).unwrap();
+    let (repo, root) = (d.join("app"), d.join("g/inbox"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    let g = |args: &[&str]| GitCli.correr(&repo, args).unwrap();
+    let commit = |m: &str| {
+        g(&[
+            "-c",
+            "user.email=a@b",
+            "-c",
+            "user.name=a",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            m,
+        ])
+    };
+    g(&["init", "-q", "-b", "main"]);
+    commit("base");
+    let viejo = g(&["rev-parse", "HEAD"]).trim().to_string();
+    g(&["branch", "feat/heredada"]);
+    commit("rescatado");
+    let rescatado = g(&["rev-parse", "HEAD"]).trim().to_string();
+    // RED: `feat/heredada` is at the parent, it does not contain the rescued
+    // commit, so today the worktree is created on the branch and the rescue
+    // is silently ignored.
+    let e = serde_json::json!({"id": "P1", "rama_pr": "feat/heredada", "retry_sha": rescatado});
+    let err = preparar(&GitCli, &C, &root, &repo, &e)
+        .expect_err("the branch does not contain the rescued sha: must fail");
+    assert!(err.contains(&rescatado), "names the sha: {err}");
+    assert!(err.contains(&viejo), "names the branch tip: {err}");
+    assert!(
+        !d.join(".scrum-worktrees/app/P1").exists(),
+        "fails before touching disk"
+    );
+    // A branch that does not exist is not the same case: the ancestry check
+    // cannot run, and the error says the branch or the sha is missing.
+    let e = serde_json::json!({"id": "P3", "rama_pr": "feat/inexistente", "retry_sha": rescatado});
+    let err = preparar(&GitCli, &C, &root, &repo, &e)
+        .expect_err("an unknown branch cannot be checked: must fail");
+    assert!(err.contains("feat/inexistente"), "names the branch: {err}");
+    assert!(err.contains(&rescatado), "names the sha: {err}");
+    assert!(err.contains("no existen"), "says they do not exist: {err}");
+    assert!(
+        !d.join(".scrum-worktrees/app/P3").exists(),
+        "fails before touching disk"
+    );
+    // GREEN normal case: the inherited branch is the rescued commit plus the
+    // PM rebase, so it contains the sha and the worktree is created on it.
+    g(&["checkout", "-q", "-b", "feat/contiene", &rescatado]);
+    commit("rebase pm");
+    let punta = g(&["rev-parse", "HEAD"]).trim().to_string();
+    g(&["checkout", "-q", "main"]);
+    let e = serde_json::json!({"id": "P2", "rama_pr": "feat/contiene", "retry_sha": rescatado});
+    let m = preparar(&GitCli, &C, &root, &repo, &e).unwrap();
+    assert_eq!(m["branch"], "feat/contiene");
+    assert_eq!(m["retry_sha"], rescatado.as_str());
+    let dir = d.join(".scrum-worktrees/app/P2");
+    assert_eq!(
+        GitCli.correr(&dir, &["rev-parse", "HEAD"]).unwrap().trim(),
+        punta
+    );
+}
+
+#[test]
 fn the_seed_pins_the_trees_own_target_and_keeps_a_versioned_config() {
     use relay_engine::lanzador::preparar::sembrar;
     let d = tempfile::tempdir().unwrap();
