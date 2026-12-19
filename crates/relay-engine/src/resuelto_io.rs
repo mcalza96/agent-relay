@@ -1,181 +1,20 @@
-//! Disk/network side of resolved-reference evidence (IO half of
-//! `messaging.resuelto`; decisions stay pure in `relay_avisos::resuelto`).
-//! `gh`, `git` and a `STATUS.md` scan fail open to `None`, like Python.
+//! Disk/network side of live returns over delivery receipts.
+//! `git` fails open to `None`, like Python.
 
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use relay_avisos::resuelto::Evidencia;
 use serde_json::Value;
-
-use relay_core::status_table::{ticket_rows, STATE_CELL};
-
-/// `gh pr view` state of the PR, lowercased; `None` when `gh` fails.
-pub fn pr_estado(repo: &str, num: u64) -> Option<String> {
-    let salida = std::process::Command::new("gh")
-        .args([
-            "pr",
-            "view",
-            &num.to_string(),
-            "--repo",
-            repo,
-            "--json",
-            "state",
-        ])
-        .output()
-        .ok()?;
-    if !salida.status.success() {
-        return None;
-    }
-    let valor: Value = serde_json::from_slice(&salida.stdout).ok()?;
-    Some(
-        valor
-            .get("state")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_lowercase(),
-    )
-}
-
-/// Local directory of the reference repo (`_repo_path`: sibling wins, else `root`).
-pub fn repo_camino(repo: &str, root: &Path) -> PathBuf {
-    let base = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
-    if repo.is_empty() {
-        return base;
-    }
-    let nombre = repo.rsplit('/').next().unwrap_or(repo);
-    let candidato = base
-        .parent()
-        .map(|p| p.join(nombre))
-        .unwrap_or_else(|| base.clone());
-    if candidato.join(".git").is_dir() {
-        candidato
-    } else {
-        base
-    }
-}
-
-/// Whether `sha` is an ancestor of `origin/main` in the reference repo.
-pub fn es_ancestro(repo: &str, sha: &str, root: &Path) -> bool {
-    relay_git::en_main(&relay_git::GitCli, &repo_camino(repo, root), sha)
-}
-
-/// PRs merged per local receipts (`closed` + number), without new network.
-pub fn prs_mergeadas(root: &Path) -> HashSet<u64> {
-    let mut salida = HashSet::new();
-    for (_, datos) in recibos_de(root) {
-        if datos.get("status").and_then(Value::as_str) != Some("closed") {
-            continue;
-        }
-        if let Some(pr) = datos.get("pr").and_then(Value::as_u64) {
-            salida.insert(pr);
-        }
-    }
-    salida
-}
 
 /// `(pid, receipt)` of every legible `.delivery`, live or archived.
 ///
 /// FUENTE-UNICA-R3 item 10: the enumeration is the single relay-log reader
 /// (`show_deliveries`: `.delivery` table rows unioned with the live and
 /// archived files, deduplicated by id with the row winning). The old walk
-/// listed a live+archived same-id pair twice; `prs_mergeadas` (a set) and
-/// `devoluciones` (a per-id lookup) see the same id set with each id once.
+/// listed a live+archived same-id pair twice; `devoluciones` (a per-id
+/// lookup) sees the same id set with each id once.
 pub fn recibos_de(root: &Path) -> Vec<(String, Value)> {
     let base = crate::receipt_base::base(root);
     relay_log::show_deliveries(base.as_ref(), root)
-}
-
-/// Ticket state from the `STATUS.md` scan (`_estado_ticket`); `None` unreadable.
-///
-/// Rows come normalized from [`relay_core::status_table::ticket_rows`]:
-/// the `Estado` column is already in cell 3 whatever each board's column
-/// order is. Short headerless rows keep it last (legacy fallback).
-pub fn estado_ticket(ticket: &str, root: &Path) -> Option<String> {
-    let base = std::path::absolute(root)
-        .unwrap_or_else(|_| root.to_path_buf())
-        .parent()
-        .map(Path::to_path_buf)?;
-    let mut patrones: Vec<PathBuf> = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(&base) {
-        for entrada in rd.flatten() {
-            let status = entrada.path().join("STATUS.md");
-            if status.is_file() {
-                patrones.push(status);
-            }
-        }
-    }
-    patrones.sort();
-    for ruta in patrones {
-        let texto = std::fs::read_to_string(&ruta).unwrap_or_default();
-        for (id, celdas) in ticket_rows(&texto) {
-            if id != ticket {
-                continue;
-            }
-            let celda = if celdas.len() <= STATE_CELL {
-                celdas.last().map(String::as_str).unwrap_or("")
-            } else {
-                celdas.get(STATE_CELL).map(String::as_str).unwrap_or("")
-            };
-            let celda = celda.trim();
-            if celda.is_empty() {
-                continue;
-            }
-            let primero: String = celda.split_whitespace().next().unwrap_or("").to_lowercase();
-            return Some(primero);
-        }
-    }
-    None
-}
-
-/// PR evidence, one query per PR per pass via `memo` (`red = false`: local).
-pub fn evidencia_pr(
-    repo: &str,
-    num: u64,
-    sha: Option<&str>,
-    root: &Path,
-    red: bool,
-    memo: &mut HashMap<(String, u64), String>,
-) -> Option<Evidencia> {
-    if num == 0 {
-        let sha = sha.filter(|s| !s.is_empty())?;
-        return es_ancestro(repo, sha, root).then(|| {
-            let donde = if repo.is_empty() {
-                repo_camino("", root).display().to_string()
-            } else {
-                repo.to_string()
-            };
-            Evidencia(format!("sha {sha} en origin/main de {donde}"))
-        });
-    }
-    let clave = (repo.to_string(), num);
-    if !memo.contains_key(&clave) {
-        let estado = if red {
-            pr_estado(repo, num)?
-        } else if prs_mergeadas(root).contains(&num) {
-            "merged".to_string()
-        } else {
-            "open".to_string()
-        };
-        memo.insert(clave.clone(), estado);
-    }
-    match memo.get(&clave).map(String::as_str) {
-        Some("merged" | "closed") => {
-            let estado = memo.get(&clave).cloned().unwrap_or_default();
-            Some(Evidencia(format!("PR {repo}#{num} {estado}")))
-        }
-        _ => {
-            let sha = sha.filter(|s| !s.is_empty())?;
-            es_ancestro(repo, sha, root)
-                .then(|| Evidencia(format!("sha {sha} en origin/main de {repo}")))
-        }
-    }
-}
-
-/// Ticket evidence from the `STATUS.md` scan next to `root`.
-pub fn evidencia_ticket_en_raiz(ticket: &str, root: &Path) -> Option<Evidencia> {
-    let estado = estado_ticket(ticket, root)?;
-    relay_avisos::resuelto::evidencia_ticket(ticket, &estado)
 }
 
 /// Live returns on this sha: `(pid, pm, true)` with a recent wake.
@@ -238,72 +77,4 @@ fn devuelve(datos: &Value) -> bool {
             .map(str::to_string),
         revision,
     })
-}
-
-#[cfg(test)]
-#[allow(clippy::expect_used)]
-mod pruebas {
-    use super::*;
-
-    #[test]
-    fn repo_camino_hermano_gana_y_raro_cae_a_root() {
-        let dir = tempfile::Builder::new()
-            .prefix("resuelto-io-repo-")
-            .tempdir()
-            .expect("tempdir");
-        let root = dir.path().join("work");
-        std::fs::create_dir_all(&root).expect("root");
-        let hermano = dir.path().join("r");
-        std::fs::create_dir_all(hermano.join(".git")).expect("hermano");
-        assert_eq!(repo_camino("o/r", &root), hermano);
-        assert_eq!(repo_camino("", &root), root);
-    }
-
-    #[test]
-    fn estado_ticket_lee_primera_celda_tras_el_ticket() {
-        let dir = tempfile::Builder::new()
-            .prefix("resuelto-io-ticket-")
-            .tempdir()
-            .expect("tempdir");
-        let gest = dir.path().join("g");
-        std::fs::create_dir_all(gest.join("epica")).expect("epica");
-        std::fs::write(
-            gest.join("epica").join("STATUS.md"),
-            "| ABC-123 | x | closed hecho |\n| ABC-9 | x | open noted |\n",
-        )
-        .expect("status");
-        let inbox = gest.join("inbox");
-        std::fs::create_dir_all(&inbox).expect("inbox");
-        assert_eq!(estado_ticket("ABC-123", &inbox).as_deref(), Some("closed"));
-        assert_eq!(estado_ticket("ABC-9", &inbox).as_deref(), Some("open"));
-        assert_eq!(estado_ticket("ABC-404", &inbox), None);
-        assert_eq!(
-            evidencia_ticket_en_raiz("ABC-123", &inbox),
-            Some(Evidencia("ticket ABC-123 closed".to_string()))
-        );
-        assert_eq!(evidencia_ticket_en_raiz("ABC-9", &inbox), None);
-    }
-
-    #[test]
-    fn estado_ticket_follows_the_header_on_reordered_boards() {
-        let dir = tempfile::Builder::new()
-            .prefix("resuelto-io-header-")
-            .tempdir()
-            .expect("tempdir");
-        let gest = dir.path().join("g");
-        std::fs::create_dir_all(gest.join("epic-optim")).expect("epic");
-        std::fs::write(
-            gest.join("epic-optim").join("STATUS.md"),
-            "| Linea | PM | Fase | Lane | Estado |\n|---|---|---|---|---|\n\
-             | D-319 | PM-calidad | f | pm/b | closed |\n",
-        )
-        .expect("status");
-        let inbox = gest.join("inbox");
-        std::fs::create_dir_all(&inbox).expect("inbox");
-        assert_eq!(estado_ticket("D-319", &inbox).as_deref(), Some("closed"));
-        assert_eq!(
-            evidencia_ticket_en_raiz("D-319", &inbox),
-            Some(Evidencia("ticket D-319 closed".to_string()))
-        );
-    }
 }

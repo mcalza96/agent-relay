@@ -2,12 +2,7 @@
 //!
 //! Replaces (mapping `borrado → reemplazo`, PO M-6513):
 #![allow(clippy::expect_used, clippy::unwrap_used)]
-//! - `test_suite_una_vez.py` → `suite_guard_*`
-//! - `test_suite_completa_recursiva.py` → `suite_guard_inventario_*`
-//! - `test_fondo_recarga.py` → `cabeza_hijo_*`
-//! - `test_drenador_sin_bucle_activo.py` → `espera_*`
 //! - `test_un_solo_drenador.py` → `un_solo_drenador_*`
-//! - `test_gate_concurrencia_config.py` → `concurrencia_*`
 //! - `test_gate_carril_entrega.py` → `reclamar_*`
 //!
 //! Kept on purpose (PO: a test exercising logic still in Python stays):
@@ -20,11 +15,9 @@ use relay_core::testkit::git as gemelas;
 use relay_gate::cola::{
     self, invariante_i4, orden_por_defecto, Encolado, Entrada, Nuevo, SIN_VEREDICTO,
 };
-use relay_gate::drenar::{self, MENSAJE_SUITE_MANUAL};
 use relay_gate::evidencia;
 use relay_git::{fusion, mensaje_fusion, misma_fusion, GitCli};
 use serde_json::{Map, Value};
-use std::collections::HashMap;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -159,10 +152,8 @@ proptest! {
 fn paridad(nombre: &str) -> Value {
     let texto = match nombre {
         "cola" => include_str!("paridad/cola.json"),
-        "drenar" => include_str!("paridad/drenar.json"),
         "origen" => include_str!("paridad/origen.json"),
         "fusion" => include_str!("paridad/fusion.json"),
-        "suite" => include_str!("paridad/suite.json"),
         _ => panic!("sin paridad"),
     };
     serde_json::from_str(texto).expect("paridad valida")
@@ -203,76 +194,6 @@ fn paridad_encolar_dedup_y_reemplazo() {
     let id2 = pedidos[e2.indice].id.clone();
     let fin = cola::terminar(&mut pedidos, &id2, "ok", Some("verde".into()), 0.0);
     assert_eq!(pedidos[fin.unwrap()].estado, "ok");
-}
-
-#[test]
-fn paridad_drenar_relevo_y_espera() {
-    let p = paridad("drenar");
-    assert_eq!(p["plazo_min_s"], 0.05);
-    // Backoff sequence matches the capture exactly.
-    let mut espera = drenar::espera_nueva();
-    let vacias: HashMap<String, drenar::Firma> = HashMap::new();
-    let mut firma_n = 0u64;
-    let mut vistas_c = || {
-        firma_n += 1;
-        HashMap::from([(
-            "c".to_string(),
-            drenar::Firma {
-                inodo: 1,
-                tamano: firma_n,
-                mtime_ns: 1,
-            },
-        )])
-    };
-    let pasos = [
-        drenar::esperar_evento(&mut espera, true, vacias.clone(), 0.2),
-        drenar::esperar_evento(&mut espera, false, vistas_c(), 0.2),
-        drenar::esperar_evento(&mut espera, false, vistas_c(), 0.2),
-        drenar::esperar_evento(&mut espera, false, vistas_c(), 0.2),
-        drenar::esperar_evento(&mut espera, false, vistas_c(), 0.2),
-    ];
-    let nombres: Vec<&str> = pasos
-        .iter()
-        .map(|e| match e {
-            drenar::Evento::Hijo => "hijo",
-            drenar::Evento::Cola => "cola",
-            drenar::Evento::Plazo => "plazo",
-        })
-        .collect();
-    let registrados: Vec<(String, f64)> = p["espera_secuencia"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|par| {
-            (
-                par[0].as_str().unwrap().to_string(),
-                par[1].as_f64().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        nombres,
-        registrados
-            .iter()
-            .map(|par| par.0.as_str())
-            .collect::<Vec<_>>()
-    );
-    assert!(registrados.iter().all(|par| par.1 == 0.05));
-    assert_eq!(espera.plazo, 0.05);
-    // Skill reload rule matches the capture.
-    assert_eq!(p["cabeza_igual"], "a".repeat(40));
-    assert_eq!(p["cabeza_cambio_propio"], "a".repeat(40));
-    assert_eq!(p["cabeza_cambio_ajeno"], "b".repeat(40));
-    assert_eq!(p["cabeza_sin_foto"], "c".repeat(40));
-    assert_eq!(p["relevo_cambio_propio"], true);
-    assert_eq!(p["relevo_cambio_ajeno"], false);
-    assert_eq!(p["relevo_ajeno_no_cierra"], true);
-    assert_eq!(
-        drenar::cabeza_hijo(Some("a"), Some("b"), true).as_deref(),
-        Some("b")
-    );
-    assert!(drenar::debe_relevar(Some("a"), Some("b"), false));
-    assert!(!drenar::debe_relevar(Some("a"), Some("b"), true));
 }
 
 #[test]
@@ -363,137 +284,9 @@ fn paridad_fusion_mensaje_y_solape() {
     assert_eq!(p["fusion_padres_ok"].as_array().unwrap().len(), 2);
 }
 
-#[test]
-fn paridad_suite_guard_rechaza_la_completa() {
-    let p = paridad("suite");
-    let inventario: Vec<String> = serde_json::from_value(p["inventario"].clone()).unwrap();
-    assert!(inventario.len() > 100);
-    let argv = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
-    assert!(drenar::es_suite_completa(
-        &argv("relay discover -s tests"),
-        "relay",
-        &inventario
-    ));
-    assert!(!drenar::es_suite_completa(
-        &argv("relay discover -s tests -k TestX"),
-        "relay",
-        &inventario
-    ));
-    assert!(!drenar::es_suite_completa(
-        &argv("pytest tests/test_gate_cola.py -k foo"),
-        "pytest",
-        &inventario
-    ));
-    assert_eq!(
-        drenar::es_suite_completa(&argv("pytest -p no:cacheprovider"), "pytest", &inventario),
-        p["-p no:cacheprovider"].as_bool().unwrap()
-    );
-    assert_eq!(
-        drenar::es_suite_completa(&argv("pytest tests/ -x"), "pytest", &inventario),
-        p["tests/ -x"].as_bool().unwrap()
-    );
-    assert!(!drenar::es_suite_completa(
-        &argv("relay gate_cola avanzar g"),
-        "relay",
-        &inventario
-    ));
-    assert!(
-        drenar::reclamar_turno(&argv("relay discover -s tests"), "relay", &inventario, true)
-            == Some("heredado")
-    );
-    assert!(drenar::reclamar_turno(
-        &argv("pytest tests/test_gate_cola.py"),
-        "pytest",
-        &inventario,
-        false
-    )
-    .is_none());
-    assert!(MENSAJE_SUITE_MANUAL.starts_with(&p["mensaje"].as_str().unwrap()[..40]));
-}
-
 // ---------------------------------------------------------------------------
 // Named replacements for the deleted Python tests
 // ---------------------------------------------------------------------------
-
-#[test]
-fn suite_guard_con_filtro_corre_sin_marca() {
-    let inventario = vec!["test_gate_cola.py".to_string(), "test_otro.py".to_string()];
-    let argv = [
-        "relay".to_string(),
-        "discover".to_string(),
-        "-s".to_string(),
-        "tests".to_string(),
-        "-k".to_string(),
-        "TestX".to_string(),
-    ];
-    assert!(!drenar::es_suite_completa(&argv, "relay", &inventario));
-    assert!(drenar::reclamar_turno(&argv, "relay", &inventario, false).is_none());
-}
-
-#[test]
-fn suite_guard_inventario_acotado_no_es_completa() {
-    // `test_suite_completa_recursiva`: a narrow selection is not the suite.
-    let inventario = (0..10)
-        .map(|i| format!("test_mod{i}.py"))
-        .collect::<Vec<_>>();
-    let argv = [
-        "pytest".to_string(),
-        "test_mod1.py".to_string(),
-        "-k".to_string(),
-        "x".to_string(),
-    ];
-    assert!(!drenar::es_suite_completa(&argv, "pytest", &inventario));
-    let ancha = [
-        "pytest".to_string(),
-        "test_mod1.py".to_string(),
-        "test_mod2.py".to_string(),
-        "test_mod3.py".to_string(),
-        "test_mod4.py".to_string(),
-        "test_mod5.py".to_string(),
-        "test_mod6.py".to_string(),
-    ];
-    assert!(drenar::es_suite_completa(&ancha, "pytest", &inventario));
-}
-
-#[test]
-fn cabeza_hijo_elige_instalada_con_cambio_ajeno() {
-    // `test_fondo_recarga`: the child runs the vintage it was claimed with.
-    assert_eq!(
-        drenar::cabeza_hijo(Some("a"), Some("b"), false).as_deref(),
-        Some("a")
-    );
-    assert_eq!(
-        drenar::cabeza_hijo(None, Some("b"), false).as_deref(),
-        Some("b")
-    );
-    assert_eq!(drenar::cabeza_hijo(None, None, false), None);
-}
-
-#[test]
-fn espera_eventos_con_retraso() {
-    // `test_drenador_sin_bucle_activo`: the drainer waits, it never polls.
-    let mut espera = drenar::espera_nueva();
-    assert_eq!(espera.plazo, drenar::PLAZO_MIN_S);
-    let vacias: HashMap<String, drenar::Firma> = HashMap::new();
-    assert_eq!(
-        drenar::esperar_evento(&mut espera, false, vacias.clone(), 0.5),
-        drenar::Evento::Plazo
-    );
-    assert!(espera.plazo > drenar::PLAZO_MIN_S);
-    assert_eq!(
-        drenar::esperar_evento(&mut espera, true, vacias, 0.5),
-        drenar::Evento::Hijo
-    );
-    assert_eq!(espera.plazo, drenar::PLAZO_MIN_S);
-}
-
-#[test]
-fn concurrencia_minimo_uno() {
-    // `test_gate_concurrencia_config`: invalid quota fails closed to 1.
-    assert_eq!(drenar::normaliza_concurrencia(Some(3), 1), 3);
-    assert_eq!(drenar::normaliza_concurrencia(Some(0), 5), 1);
-    assert_eq!(drenar::normaliza_concurrencia(None, 2), 2);
-}
 
 #[test]
 fn reclamar_merge_antes_que_entrega() {
