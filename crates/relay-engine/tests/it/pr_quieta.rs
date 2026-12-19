@@ -73,6 +73,11 @@ struct Fake {
     signed: bool,
     queued: bool,
     empty_heads: Option<BTreeSet<String>>,
+    /// PRs the forge already merged/closed when the close runs (the listing
+    /// above may still say open: it was read earlier).
+    merged: BTreeSet<u64>,
+    /// The forge rejects every close and the PR stays open.
+    falla_cierre: bool,
     closed: Vec<u64>,
     comments: Vec<String>,
     quiet_min: Option<f64>,
@@ -149,6 +154,15 @@ impl Mundo for Fake {
         self.closed.push(pr);
         self.comments.push(comentario.into());
         Ok(())
+    }
+    fn retirar_pr(&mut self, p: &str, pr: u64, comentario: &str) -> Result<bool, String> {
+        if self.merged.contains(&pr) {
+            return Ok(false);
+        }
+        if self.falla_cierre {
+            return Err("gh: la PR sigue abierta".into());
+        }
+        self.cerrar_pr(p, pr, comentario).map(|()| true)
     }
 }
 
@@ -482,6 +496,12 @@ fn sweep_closes_only_proven_empty_closed_prs() {
         "names the head: {comment}"
     );
     assert_eq!(world.borrow().listings.get(), 2, "one listing per project");
+    assert!(
+        notices
+            .iter()
+            .any(|(_, _, _, texto)| texto.contains("cerrada en GitHub")),
+        "the closed PR keeps its notice: {notices:?}"
+    );
     // Forge-unknown receipts are never touched: fail closed.
     let unknown = RefCell::new(Fake {
         open: None,
@@ -492,6 +512,66 @@ fn sweep_closes_only_proven_empty_closed_prs() {
     assert!(PrQuieta::barrer(&receipts[0..1], &unknown, "claude", &mut notices).is_empty());
     assert!(unknown.borrow().closed.is_empty());
     assert!(notices.is_empty());
+}
+
+/// The listing was read before the forge merged the PR: the close-time view
+/// says it is already done, so no close runs and no notice is written.
+#[test]
+fn sweep_leaves_a_pr_merged_after_the_listing_alone() {
+    let receipt = delivered(
+        "a",
+        "/repo",
+        7,
+        "h9",
+        json!({"status": "closed", "ticket": "T-9", "pm": "PM-z"}),
+    );
+    let world = RefCell::new(Fake {
+        open: Some(BTreeSet::from([7])),
+        empty_heads: Some(BTreeSet::from(["h9".to_string()])),
+        merged: BTreeSet::from([7]),
+        ..Fake::default()
+    });
+    let mut notices = Vec::new();
+    let lines = PrQuieta::barrer(
+        &[("a".to_string(), receipt)],
+        &world,
+        "claude",
+        &mut notices,
+    );
+    assert!(lines.is_empty());
+    assert!(notices.is_empty(), "no notice for a merged PR: {notices:?}");
+    assert!(world.borrow().closed.is_empty());
+    assert!(world.borrow().comments.is_empty());
+}
+
+/// A real close failure (the PR is still open and the forge rejects the
+/// close) keeps its `[encargo]`, exactly once.
+#[test]
+fn sweep_keeps_the_notice_of_a_real_close_failure() {
+    let receipt = delivered(
+        "a",
+        "/repo",
+        7,
+        "h9",
+        json!({"status": "closed", "ticket": "T-9", "pm": "PM-z"}),
+    );
+    let world = RefCell::new(Fake {
+        open: Some(BTreeSet::from([7])),
+        empty_heads: Some(BTreeSet::from(["h9".to_string()])),
+        falla_cierre: true,
+        ..Fake::default()
+    });
+    let mut notices = Vec::new();
+    let lines = PrQuieta::barrer(
+        &[("a".to_string(), receipt)],
+        &world,
+        "claude",
+        &mut notices,
+    );
+    assert!(lines.is_empty());
+    assert_eq!(notices.len(), 1, "one notice: {notices:?}");
+    assert!(notices[0].3.contains("[encargo]"));
+    assert!(notices[0].3.contains("no pudo cerrar la PR #7"));
 }
 
 // --------------------------------- one listing per project per tick

@@ -242,10 +242,10 @@ impl PrQuieta<'_> {
     /// Retires the PRs of `closed` receipts whose diff against main is
     /// empty (the pass skips final receipts, so the rule above never sees
     /// them): the forge close plus one notice per PR; a failed close is
-    /// reported and retried next tick, a forge-closed PR needs nothing.
-    /// One open-PR listing per project per tick: receipts are grouped
-    /// first, the forge is never asked per receipt. Returns one motor-log
-    /// line per closed PR.
+    /// reported and retried next tick, a PR the forge already merged or
+    /// closed needs nothing. One open-PR listing per project per tick:
+    /// receipts are grouped first, the forge is never asked per receipt.
+    /// Returns one motor-log line per closed PR.
     pub fn barrer(
         recibos: &[(String, Value)],
         mundo: &RefCell<dyn Mundo + '_>,
@@ -293,12 +293,12 @@ impl PrQuieta<'_> {
                 }
                 let ticket = texto_lleno(datos, "ticket").unwrap_or(id).to_string();
                 let pm = texto_lleno(datos, "pm").unwrap_or(po).to_string();
-                match mundo.borrow_mut().cerrar_pr(
+                match mundo.borrow_mut().retirar_pr(
                     proyecto,
                     pr,
                     &crate::pr_quieta::texto_cierre(pr, head),
                 ) {
-                    Ok(()) => {
+                    Ok(true) => {
                         salidas.push(format!(
                             "pr-quieta: PR #{pr} de {id} vacía contra main; cerrada en GitHub"
                         ));
@@ -312,6 +312,8 @@ impl PrQuieta<'_> {
                             ),
                         ));
                     }
+                    // The forge already has it merged/closed: nothing to do.
+                    Ok(false) => {}
                     Err(e) => avisos.push((
                         pm,
                         ticket.clone(),

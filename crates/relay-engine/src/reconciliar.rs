@@ -613,15 +613,15 @@ pub fn cerrar_pr_del_viejo(gh: &mut dyn GitHub, datos: &Value, nuevo: &str) -> R
         return Ok(());
     }
     let proyecto = texto_lleno(datos, "project").unwrap_or("");
-    let nombre = texto_lleno(datos, "pr_repo")
-        .map(str::to_string)
-        .or_else(|| gh.nombre_forja(proyecto).ok());
-    let Some(nombre) = nombre else { return Ok(()) };
-    gh.cerrar_pr(
-        &nombre,
+    // The close runs in the project checkout (the forge is inferred by `gh`
+    // there); `pr_repo` is only the API route of `pr_de_forja` above.
+    relay_git::retirar_pr(
+        gh,
+        proyecto,
         pr,
         &format!("Replaced by its rework {nuevo}; closing so the rework registers."),
     )
+    .map(|_| ())
     .map_err(|e| e.to_string())
 }
 

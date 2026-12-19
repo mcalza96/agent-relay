@@ -21,7 +21,7 @@ pub use fusion::{
     misma_fusion, traer_main, union_de_elementos, Mecanica, Regla, VistaPr, FETCH_SIN_CREDENCIALES,
 };
 pub use github::pulls::{abiertas, crear, identidad, PullIdentity, PullResumida};
-pub use github::{es_repositorio, es_sha40, nombre_origen, GhCli};
+pub use github::{es_repositorio, es_sha40, estado_pr, nombre_origen, retirar_pr, GhCli, PrState};
 pub use memo::{ruta_memo, MemoGit, MEMO_NOMBRE};
 
 /// What can fail in this library (`thiserror`, no `anyhow`).
