@@ -351,8 +351,12 @@ fn from_an_empty_directory_to_a_merge_reaching_the_gate() {
         serde_json::from_slice(&o.stdout).unwrap_or_else(|_| json!({"salida": texto(o)}))
     };
 
-    // Without the PM's review the merge stops and names the missing review.
-    let v = fila(&mergear());
+    // Without the PM's review the merge stops and names the missing review:
+    // it is an error and it asks for no gate.
+    let o = mergear();
+    assert_eq!(o.status.code(), Some(2), "{}", texto(&o));
+    let v = fila(&o);
+    assert!(v["gate_pedido"].is_null(), "{v}");
     assert_ne!(v["estado"], "merge-encolado", "{v}");
     let salida = v["salida"].as_str().unwrap_or_default();
     assert!(salida.contains("falta revisar ok del PM"), "{v}");
@@ -375,7 +379,9 @@ fn from_an_empty_directory_to_a_merge_reaching_the_gate() {
     );
     assert!(r.status.success(), "{}", texto(&r));
 
-    let v = fila(&mergear());
+    let o = mergear();
+    assert!(o.status.success(), "{}", texto(&o));
+    let v = fila(&o);
     assert_eq!(v["estado"], "merge-encolado", "{v}");
     assert!(
         v["gate_pedido"].as_str().is_some_and(|g| !g.is_empty()),
