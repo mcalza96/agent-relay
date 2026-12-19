@@ -17,11 +17,12 @@
 //! under both `causa` (the accounting key the per-day reader counts) and
 //! `motivo` (the legacy key summaries display).
 //!
-//! `--detener` first stops the dev: its turn is interrupted through the
-//! harness and its `opencode run` tree is terminated, then the discard runs.
+//! `--detener` first stops the dev through its harness; the discard runs
+//! only with proof of exit.
 
 use crate::args::flag;
 use relay_core::json::texto;
+use relay_core::proceso::{Detencion, Fuente};
 use relay_engine::cierre_git::marker_coincide;
 use relay_engine::cierre_pasos::{borrar_rama_si_libre, preview_extra, retirar_worktree};
 use relay_engine::consumidor::ahora_iso;
@@ -474,40 +475,91 @@ fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
 }
 
 /// Retires request `id` with `motivo`; idempotent.
-/// `--detener` (`state._detener`): interrupts the dev's session tree through
-/// its harness and terminates its `opencode run` tree. A request never
-/// launched has nothing to stop. Only opencode is supported; another harness
-/// fails with a message instead of signalling a guessed PID.
+/// `--detener` (`state._detener`): stops the dev through the one harness
+/// door ([`relay_harness::fabrica::detener_de_recibo`]) and records the
+/// durable stop state on the receipt: `deteniendo` before the attempt,
+/// `detenido` only with proof, `detencion_incierta` with the reason when
+/// there is none. A request never launched has nothing to stop.
 ///
-/// The receipt's session is what stops the dev: service devs
-/// (`opencode-real serve --service`) leave no `opencode run` process of
-/// their own, so an empty process table no longer ends this early. Children
-/// and grandchildren (by `parent_id`) are interrupted with it, through the
-/// shared [`relay_harness::sesion::detener_arbol`] primitive; the run tree
-/// kill below only covers `opencode run` mode on top.
-pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String> {
+/// The receipt's session is what stops the dev: service devs leave no run
+/// process of their own, so an empty process table never ends this early.
+/// Children and grandchildren are interrupted with it inside the harness.
+pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Detencion {
     let entry = match entrada(root, id, git) {
-        Err(e) if e == SIN_LANZAMIENTO => return Ok(()),
-        r => r?,
+        Err(e) if e == SIN_LANZAMIENTO => return Detencion::Probada(Fuente::Ausente),
+        Err(e) => return Detencion::SinPrueba(e),
+        Ok(entry) => entry,
     };
     let project = PathBuf::from(texto(&entry, "project"));
     let propio = harness_propio(&project);
     let harness = relay_engine::sesion_dev::harness_de(&entry, &propio).to_string();
     let sesion = texto(&entry, "session").to_string();
-    let pids = relay_harness::sesion::pids_corrida(id);
-    // Another harness has no session interrupt: only its run processes can
-    // stop it, so an idle stub retires like before (M-11150 keeps passing).
-    if !(harness.is_empty() || harness == "opencode") {
-        if pids.is_empty() {
-            return Ok(());
+    let _ = marcar_detencion(root, id, DETENIENDO, None);
+    let resultado = relay_harness::fabrica::detener_de_recibo(&harness, &sesion, id);
+    match &resultado {
+        Detencion::Probada(_) => {
+            let _ = marcar_detencion(root, id, DETENIDO, None);
         }
-        return Err(format!(
-            "no se pudo detener el pedido {id}: el harness {harness} no soporta interrumpir"
-        ));
+        Detencion::SinPrueba(razon) => {
+            let marca = marcar_detencion(root, id, DETENCION_INCIERTA, Some(razon));
+            avisar_detencion_incierta(root, &entry, razon, marca.err().as_deref());
+        }
     }
-    // One stop primitive, shared with the motor's `Detener` effect.
-    relay_harness::sesion::detener_sesion_opencode(&sesion, id)
-        .map_err(|e| format!("no se pudo detener el pedido {id}: {e}"))
+    resultado
+}
+
+/// Durable stop states on the receipt (`detencion` field, never `status`:
+/// the request keeps its own state until a human resolves the doubt).
+pub(crate) const DETENIENDO: &str = "deteniendo";
+pub(crate) const DETENIDO: &str = "detenido";
+pub(crate) const DETENCION_INCIERTA: &str = "detencion_incierta";
+
+/// Writes the stop state on the receipt through the one receipt writer.
+fn marcar_detencion(
+    root: &Path,
+    id: &str,
+    estado: &str,
+    razon: Option<&str>,
+) -> Result<(), String> {
+    let mut datos = Map::new();
+    datos.insert("detencion".into(), estado.into());
+    if let Some(razon) = razon {
+        datos.insert("detencion_razon".into(), razon.into());
+    }
+    let cambio = Cambio {
+        datos,
+        ..Cambio::default()
+    };
+    recibo_escritor::actualizar(root, id, &cambio, "detener").map(|_| ())
+}
+
+/// Notifies the request's PM that the stop could not be proven: the slot
+/// and the worktree stay taken, so silence would strand the ticket.
+fn avisar_detencion_incierta(root: &Path, entry: &Value, razon: &str, marca: Option<&str>) {
+    let ticket = texto(entry, "ticket");
+    let id = texto(entry, "id");
+    let extra = marca
+        .map(|e| format!(" (además no se pudo marcar el recibo: {e})"))
+        .unwrap_or_default();
+    let mensaje = format!(
+        "[bloqueo] {ticket}: no se pudo probar la detención del pedido {id}: {razon}{extra}. \
+         El cupo y el worktree siguen tomados; revisa el proceso a mano y repite \
+         `relay dev_worktree descartar <inbox> --pedido {id} --causa <causa> --detener` \
+         cuando ya no esté."
+    );
+    let envio = relay_avisos::envio::Envio {
+        clase: "resultado",
+        remitente: "descartar",
+        texto: &mensaje,
+        ticket: Some(ticket).filter(|t| !t.is_empty()),
+        pm: Some(texto(entry, "pm")).filter(|p| !p.is_empty()),
+        ..relay_avisos::envio::Envio::default()
+    };
+    let entorno = relay_engine::avisos_real::EntornoReal {
+        root: root.to_path_buf(),
+        relay: None,
+    };
+    let _ = relay_avisos::envio::enviar(root, &envio, &entorno);
 }
 
 pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
@@ -604,8 +656,11 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     if args.iter().any(|a| a == "--detener") {
-        if let Err(e) = detener(&root, id, &GitCli) {
-            eprintln!("error: {e}");
+        if let Detencion::SinPrueba(razon) = detener(&root, id, &GitCli) {
+            eprintln!(
+                "error: detención sin prueba del pedido {id}: {razon}\n\
+                 no se descarta: el cupo y el worktree siguen tomados hasta resolverlo"
+            );
             return 2;
         }
     }
@@ -628,6 +683,52 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    /// The CLI never names a harness: the factory owns the name map.
+    #[test]
+    fn la_cli_no_nombra_harness() {
+        let fuente = include_str!("dev_worktree_descartar.rs");
+        let prohibido = ["open", "code"].concat();
+        assert!(
+            !fuente.contains(&prohibido),
+            "la CLI vuelve a nombrar un harness; usa fabrica::detener_con"
+        );
+    }
+
+    /// Ratchet de `SinPrueba` (DETENER-CON-PRUEBA): un llamador que acepta la
+    /// detención sin prueba se anota con la marca de abajo y entra a esta
+    /// lista, que solo baja. Hoy nadie la acepta: todo `SinPrueba` se rechaza
+    /// o se convierte en error.
+    const ACEPTAN_SINPRUEBA: &[&str] = &[];
+
+    #[test]
+    fn los_llamadores_que_aceptan_sinprueba_solo_bajan() {
+        let fuentes = [
+            (
+                "crates/relay-cli/src/cmd/dev_worktree_descartar.rs",
+                include_str!("dev_worktree_descartar.rs"),
+            ),
+            (
+                "crates/relay-cli/src/cmd/dev_worktree_entregar_pasos.rs",
+                include_str!("dev_worktree_entregar_pasos.rs"),
+            ),
+            (
+                "crates/relay-engine/src/efectos_motor.rs",
+                include_str!("../../../relay-engine/src/efectos_motor.rs"),
+            ),
+        ];
+        let mut anotados = Vec::new();
+        let marca = ["candado-detencion", "acepta-sin-prueba"].join(": ");
+        for (ruta, fuente) in fuentes {
+            for _ in fuente.lines().filter(|l| l.contains(&marca)) {
+                anotados.push(ruta);
+            }
+        }
+        assert!(
+            anotados.len() <= ACEPTAN_SINPRUEBA.len(),
+            "un llamador nuevo acepta SinPrueba sin bajar la lista: {anotados:?}"
+        );
+    }
 
     fn buzon() -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("tempdir");
