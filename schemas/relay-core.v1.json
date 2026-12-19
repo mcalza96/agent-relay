@@ -7,6 +7,15 @@
     "ArbolId": {
       "type": "string"
     },
+    "Confidence": {
+      "description": "How sure a reviewer lens is of its verdict (`Revisado`). A lens that left\nsomething unverified cannot be `High`.",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "type": "string"
+    },
     "Estado": {
       "description": "Estado estable del pedido. Solo el motor transiciona entre ellos.",
       "oneOf": [
@@ -750,6 +759,18 @@
                 "actor": {
                   "$ref": "#/$defs/Actor"
                 },
+                "confidence": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Confidence"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "How sure the lens is of its verdict. `None` (an event recorded\nbefore the field existed) counts as `low`: see `Confidence::or_low`."
+                },
                 "en": {
                   "$ref": "#/$defs/Instante"
                 },
@@ -758,6 +779,13 @@
                 },
                 "lente": {
                   "type": "string"
+                },
+                "n_blocking": {
+                  "default": 0,
+                  "description": "Findings of severity `blocking` (a subset of `n_hallazgos`).",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
                 },
                 "n_hallazgos": {
                   "format": "uint32",

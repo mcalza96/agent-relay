@@ -13,6 +13,7 @@
 
 use relay_avisos::envio::{Entorno, Envio};
 use relay_config::proyecto::{self, RevisoresCfg};
+use relay_core::evento::Confidence;
 use relay_core::json::texto;
 use relay_git::arbol::Git;
 use serde_json::{json, Map, Value};
@@ -392,6 +393,8 @@ pub struct Hallazgo {
     pub archivo: String,
     pub linea: Option<u64>,
     pub evidencia: String,
+    /// `severity: "blocking"`; absent or `minor` is not blocking.
+    pub blocking: bool,
 }
 
 impl Hallazgo {
@@ -413,11 +416,23 @@ pub struct Veredicto {
     pub lente: String,
     pub veredicto: String,
     pub hallazgos: Vec<Hallazgo>,
+    /// The lens's confidence; absent reads as `Low`.
+    pub confidence: Confidence,
+}
+
+impl Veredicto {
+    /// Findings of severity `blocking`.
+    #[must_use]
+    pub fn n_blocking(&self) -> u32 {
+        u32::try_from(self.hallazgos.iter().filter(|h| h.blocking).count()).unwrap_or(u32::MAX)
+    }
 }
 
 /// Parses the reviewer JSON. Invalid JSON, a missing head/lens or an unknown
 /// verdict is an error (the caller records a failed review); `devuelve`
-/// without one concrete finding is also invalid (a vote needs evidence).
+/// without one concrete finding is also invalid (a vote needs evidence), and
+/// so is `high` confidence with something left in `no_verificado`. An unknown
+/// confidence or severity spelling is invalid too.
 pub fn leer_veredicto(salida: &str) -> Result<Veredicto, String> {
     let v: Value =
         serde_json::from_str(salida.trim()).map_err(|e| format!("JSON inválido: {e}"))?;
@@ -439,6 +454,20 @@ pub fn leer_veredicto(salida: &str) -> Result<Veredicto, String> {
     let veredicto = campo("veredicto");
     if veredicto != "ok" && veredicto != "devuelve" {
         return Err(format!("veredicto desconocido {veredicto:?}"));
+    }
+    let confidence = match v.get("confidence").and_then(Value::as_str) {
+        None => Confidence::Low,
+        Some(c) => Confidence::parse(c.trim()).ok_or(format!("confidence desconocida {c:?}"))?,
+    };
+    let no_verificado = v
+        .get("no_verificado")
+        .and_then(Value::as_array)
+        .is_some_and(|xs| {
+            xs.iter()
+                .any(|x| x.as_str().map_or(!x.is_null(), |t| !t.trim().is_empty()))
+        });
+    if confidence == Confidence::High && no_verificado {
+        return Err("confidence high con no_verificado: lo no verificado baja la confianza".into());
     }
     let hallazgos: Vec<Hallazgo> = v
         .get("hallazgos")
@@ -462,14 +491,23 @@ pub fn leer_veredicto(salida: &str) -> Result<Veredicto, String> {
                         .and_then(Value::as_str)
                         .unwrap_or("")
                         .to_string();
-                    (!archivo.is_empty()).then_some(Hallazgo {
-                        archivo,
-                        linea,
-                        evidencia,
+                    let severity = match h.get("severity").and_then(Value::as_str) {
+                        None | Some("minor") => Ok(false),
+                        Some("blocking") => Ok(true),
+                        Some(otra) => Err(format!("severity desconocida {otra:?}")),
+                    };
+                    (!archivo.is_empty()).then(|| {
+                        severity.map(|blocking| Hallazgo {
+                            archivo,
+                            linea,
+                            evidencia,
+                            blocking,
+                        })
                     })
                 })
-                .collect()
+                .collect::<Result<_, _>>()
         })
+        .transpose()?
         .unwrap_or_default();
     if veredicto == "devuelve" && hallazgos.is_empty() {
         return Err("devuelve sin hallazgos: un voto necesita evidencia".into());
@@ -480,6 +518,7 @@ pub fn leer_veredicto(salida: &str) -> Result<Veredicto, String> {
         lente,
         veredicto,
         hallazgos,
+        confidence,
     })
 }
 
@@ -498,8 +537,7 @@ struct EventoRevision<'a> {
     pedido: &'a str,
     head: &'a str,
     lente: &'a str,
-    veredicto: Option<&'a str>,
-    n_hallazgos: u32,
+    veredicto: Option<&'a Veredicto>,
     motivo: &'a str,
 }
 
@@ -514,14 +552,16 @@ impl EventoRevision<'_> {
         let en = Instante::nuevo(ahora.as_str()).map_err(|e| e.to_string())?;
         let actor = Actor::nuevo(ROL).map_err(|e| e.to_string())?;
         let evento = match self.veredicto {
-            Some(veredicto) => Evento::Revisado {
+            Some(v) => Evento::Revisado {
                 pedido: pid,
                 head,
                 lente: self.lente.to_string(),
-                veredicto: veredicto.to_string(),
-                n_hallazgos: self.n_hallazgos,
+                veredicto: v.veredicto.clone(),
+                n_hallazgos: u32::try_from(v.hallazgos.len()).unwrap_or(u32::MAX),
                 actor,
                 en,
+                confidence: Some(v.confidence),
+                n_blocking: v.n_blocking(),
             },
             None => Evento::RevisionCaida {
                 pedido: pid,
@@ -758,7 +798,6 @@ fn caer(
         head: texto(entry, "head"),
         lente: texto(entry, "lente"),
         veredicto: None,
-        n_hallazgos: 0,
         motivo,
     }
     .registrar(root)?;
@@ -787,8 +826,7 @@ fn recibir(
         pedido,
         head,
         lente,
-        veredicto: Some(&veredicto.veredicto),
-        n_hallazgos: u32::try_from(veredicto.hallazgos.len()).unwrap_or(u32::MAX),
+        veredicto: Some(&veredicto),
         motivo: "",
     }
     .registrar(root)?;
@@ -846,7 +884,13 @@ pub fn linea_para_revisar(root: &Path, pedido: &str) -> String {
             continue;
         }
         partes.push(match r.veredicto {
-            Some(v) => format!("{} {} ({} hallazgos)", r.lente, v, r.n_hallazgos),
+            Some(v) => format!(
+                "{} {} ({} hallazgos) confianza {}",
+                r.lente,
+                v,
+                r.n_hallazgos,
+                r.confidence.as_str()
+            ),
             None => format!(
                 "{} revisión caída ({})",
                 r.lente,
@@ -1254,6 +1298,73 @@ mod pruebas {
         // The PM line shows the verdict.
         let linea = linea_para_revisar(&c.root, "P-1");
         assert!(linea.contains("inverso devuelve (1 hallazgos)"), "{linea}");
+    }
+
+    /// Records one verdict of `P-1` at a fresh head and returns its facts.
+    fn registrar_salida(salida: &Value) -> Vec<relay_log::consultas::Revision> {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let entry = json!({
+            "id": id("P-1", &h, LENTE_INVERSO), "rol": ROL, "revisado": "P-1",
+            "head": h, "lente": LENTE_INVERSO, "lentes": [LENTE_INVERSO],
+            "ticket": "T-1", "pm": "PM-1",
+        });
+        let mut salida = salida.clone();
+        salida["head_revisado"] = json!(h);
+        let hecho = recibir(&c.root, &entry, &salida.to_string(), &Mundo).unwrap();
+        assert!(matches!(hecho, Procesado::Registrado(_)), "{hecho:?}");
+        let linea = linea_para_revisar(&c.root, "P-1");
+        assert!(linea.contains("confianza"), "the PM line shows it: {linea}");
+        revisiones(&c)
+    }
+
+    // REVISOR-CONFIANZA (a): the verdict's confidence reaches `Revisado`.
+    #[test]
+    fn a_verdict_with_confidence_is_recorded_in_revisado() {
+        let revs = registrar_salida(&json!({
+            "pedido": "P-1", "lente": LENTE_INVERSO, "veredicto": "ok",
+            "confidence": "medium", "hallazgos": [],
+        }));
+        assert_eq!(revs.len(), 1);
+        assert_eq!(revs[0].confidence, Confidence::Medium);
+    }
+
+    // REVISOR-CONFIANZA (b): unverified items forbid `high` confidence.
+    #[test]
+    fn high_confidence_with_unverified_items_is_an_invalid_verdict() {
+        let salida = json!({
+            "pedido": "P", "head_revisado": "abc1234", "lente": "inverso",
+            "veredicto": "ok", "confidence": "high", "hallazgos": [],
+            "no_verificado": ["could not run the binary"],
+        })
+        .to_string();
+        let err = leer_veredicto(&salida).unwrap_err();
+        assert!(err.contains("no_verificado"), "{err}");
+        // The same verdict at medium is accepted.
+        let medio = salida.replace("\"high\"", "\"medium\"");
+        assert_eq!(
+            leer_veredicto(&medio).unwrap().confidence,
+            Confidence::Medium
+        );
+    }
+
+    // REVISOR-CONFIANZA (d): `n_blocking` counts only `blocking` findings.
+    #[test]
+    fn n_blocking_counts_only_blocking_findings() {
+        let revs = registrar_salida(&json!({
+            "pedido": "P-1", "lente": LENTE_INVERSO, "veredicto": "devuelve",
+            "confidence": "high",
+            "hallazgos": [
+                {"archivo": "a.rs", "linea": 1, "evidencia": "e", "severity": "blocking"},
+                {"archivo": "b.rs", "linea": 2, "evidencia": "e", "severity": "minor"},
+                {"archivo": "c.rs", "linea": 3, "evidencia": "e"},
+                {"archivo": "d.rs", "linea": 4, "evidencia": "e", "severity": "blocking"},
+            ],
+        }));
+        assert_eq!(revs.len(), 1);
+        assert_eq!(revs[0].n_hallazgos, 4);
+        assert_eq!(revs[0].n_blocking, 2);
     }
 
     // (d) revisor caído: evento de caída y aviso, sin bloquear el pedido.
