@@ -284,7 +284,9 @@ Cada pedido va a su propia PR; no hay ramas de línea (`pm/<línea>`, retiradas 
     sin pedido registrado rechaza y manda a crear el pedido, y todo cambio del rol va como pedido
     a un PM (dueño, 2026-11-24). Única excepción: un PR que el PO abrió él mismo (rol `po`, rama
     que no es `dev/*` ni `pm/*`, autor la cuenta de la forja con que corre) entra con
-    `registrar-pr --pedido-propio --pr <N> --sha <head>`, que crea un pedido sin dev; de ahí en
+    `registrar-pr --pedido-propio --pr <N> --sha <head> [--ticket <ID>]`, que crea un pedido sin
+    dev (con `--ticket`, el pedido es de ese ticket: no se relanza mientras la PR viva y su cierre
+    cierra el ticket); de ahí en
     adelante todo es igual, salvo que el PO no se aprueba a sí mismo: revisa un PM o el dueño
     comenta `/merge` sobre el último commit. A mano, tras el merge, apaga su
     preview, sincroniza main y ejecuta

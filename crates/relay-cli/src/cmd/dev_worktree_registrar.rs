@@ -1,8 +1,9 @@
-//! `relay dev_worktree registrar-pr <root> (--pedido ID | --pedido-propio)
-//! --pr N --sha SHA [--sin-rojo MOTIVO] [--candados-ok MOTIVO]
+//! `relay dev_worktree registrar-pr <root> (--pedido ID | --pedido-propio
+//! [--ticket ID]) --pr N --sha SHA [--sin-rojo MOTIVO] [--candados-ok MOTIVO]
 //! [--estado-ok MOTIVO] [--regate MOTIVO] [--completo]`: registration is native.
 //! `--pedido-propio` (the `po` mailbox only) first creates the request of a PR
-//! the PO opened itself (`relay_engine::pedido_propio`), then registers it. The
+//! the PO opened itself (`relay_engine::pedido_propio`), tied to the ticket it
+//! implements when `--ticket` names one, then registers it. The
 //! application is the checkout it runs from, or `--repo DIR`: never the tool's. `--sin-rojo` and
 //! `--candados-ok` are the owner's: each needs a decision or typed
 //! authorization that cites it. `--regate` is accepted but has no effect:
@@ -22,9 +23,10 @@ use relay_git::github::GhCli;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-const CON_VALOR: [&str; 8] = [
+const CON_VALOR: [&str; 9] = [
     "--repo",
     "--pedido",
+    "--ticket",
     "--pr",
     "--sha",
     "--sin-rojo",
@@ -56,7 +58,7 @@ fn checkout_principal(repo: &Path) -> Result<PathBuf, String> {
 pub fn run(args: &[String]) -> i32 {
     let root = posicional(&args[1..], &CON_VALOR);
     let Some(root) = root else {
-        eprintln!("uso: relay dev_worktree registrar-pr <root> (--pedido ID | --pedido-propio) --pr N --sha SHA");
+        eprintln!("uso: relay dev_worktree registrar-pr <root> (--pedido ID | --pedido-propio [--ticket ID]) --pr N --sha SHA");
         return 2;
     };
     let root = match relay_core::inbox::require_inbox(Path::new(&root)) {
@@ -81,6 +83,12 @@ fn ejecutar(args: &[String], root: &Path) -> Result<Value, String> {
     let es_propio = flag_present(args, "--pedido-propio");
     if es_propio == pedido.is_some() {
         return Err("registrar-pr exige --pedido o --pedido-propio, uno solo".to_string());
+    }
+    let ticket = flag(args, "--ticket");
+    if ticket.is_some() && !es_propio {
+        return Err(
+            "--ticket solo va con --pedido-propio: un pedido lanzado ya trae su ticket".to_string(),
+        );
     }
     let pr = flag(args, "--pr")
         .and_then(|p| p.parse::<u64>().ok())
@@ -135,6 +143,7 @@ fn ejecutar(args: &[String], root: &Path) -> Result<Value, String> {
                 project: &principal,
                 pr,
                 sha,
+                ticket,
                 buzon,
                 git: &GitCli,
                 forja: &forja,
