@@ -701,6 +701,10 @@ impl Mundo for MundoReal<'_> {
         relay_git::GhCli.cerrar_pr(proyecto, pr, comentario)
     }
 
+    fn retirar_pr(&mut self, proyecto: &str, pr: u64, comentario: &str) -> Result<bool, String> {
+        relay_git::retirar_pr(&mut relay_git::GhCli, proyecto, pr, comentario)
+    }
+
     fn tope_quieta_s(&self, proyecto: &str) -> f64 {
         if let Some(tope) = self.tope_quieta.borrow().get(proyecto) {
             return *tope;

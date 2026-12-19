@@ -16,30 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-/// PR state as GitHub reports it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PrState {
-    /// Open against its base.
-    Open,
-    /// Merged into its base.
-    Merged,
-    /// Closed without merge.
-    Closed,
-}
-
-impl PrState {
-    /// Parses the `state` of `gh pr view` (`OPEN`, `MERGED`, `CLOSED`);
-    /// anything else is doubt (`None`).
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "OPEN" => Some(Self::Open),
-            "MERGED" => Some(Self::Merged),
-            "CLOSED" => Some(Self::Closed),
-            _ => None,
-        }
-    }
-}
+pub use relay_git::PrState;
 
 /// Minimal view of a PR for the verdict.
 #[derive(Debug, Clone, PartialEq, Eq)]

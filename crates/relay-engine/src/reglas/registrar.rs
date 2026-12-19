@@ -330,7 +330,7 @@ impl<'a> Registrar<'a> {
             if self.mundo.borrow().pr_abierta(&proyecto, anterior) != Some(true) {
                 continue;
             }
-            if let Err(e) = self.mundo.borrow_mut().cerrar_pr(
+            if let Err(e) = self.mundo.borrow_mut().retirar_pr(
                 &proyecto,
                 anterior,
                 &format!("Reemplazada por #{pr_nueva} ({id})"),
