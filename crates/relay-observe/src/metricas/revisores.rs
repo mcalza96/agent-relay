@@ -161,7 +161,7 @@ impl Ratio {
         (self.total > 0).then(|| self.part as f64 / self.total as f64)
     }
 
-    fn text(self) -> String {
+    fn percent(self) -> String {
         porcentaje(Some(self.part as i64), self.total as i64)
     }
 }
@@ -461,25 +461,25 @@ pub fn measures(f: &Fuente) -> Vec<Medida> {
         ),
         row(
             "13b. Revisores: recall (PM+PO)",
-            r.per_lens(|l| r.recall(None, l).text()),
+            r.per_lens(|l| r.recall(None, l).percent()),
             returns.to_string(),
             since.clone(),
         ),
         row(
             "13c. Revisores: recall PM",
-            r.per_lens(|l| r.recall(Some(Voice::Pm), l).text()),
+            r.per_lens(|l| r.recall(Some(Voice::Pm), l).percent()),
             format!("{returns}; solo Devuelto de un PM"),
             since.clone(),
         ),
         row(
             "13d. Revisores: recall PO",
-            r.per_lens(|l| r.recall(Some(Voice::Po), l).text()),
+            r.per_lens(|l| r.recall(Some(Voice::Po), l).percent()),
             format!("{returns}; solo Devuelto del PO"),
             since.clone(),
         ),
         row(
             "13e. Revisores: devoluciones falsas",
-            r.per_lens(|l| r.false_returns(l).text()),
+            r.per_lens(|l| r.false_returns(l).percent()),
             "devuelve de la lente; falsa: RevisionPm sin Devuelto humano, Mergeada y sin \
              gate rojo tras el ok"
                 .to_string(),
@@ -487,7 +487,7 @@ pub fn measures(f: &Fuente) -> Vec<Medida> {
         ),
         row(
             "13f. Revisores: caídas",
-            r.per_lens(|l| r.falls(l).text()),
+            r.per_lens(|l| r.falls(l).percent()),
             "corridas de lente (Revisado + RevisionCaida) en los heads medidos".to_string(),
             since.clone(),
         ),
