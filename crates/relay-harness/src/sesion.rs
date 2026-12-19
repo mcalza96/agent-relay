@@ -893,9 +893,9 @@ pub fn detener_sesion_opencode(sesion: &str, marca: &str) -> Result<(), String> 
             }
         }
     }
-    pids_corrida(marca)
-        .into_iter()
-        .for_each(relay_core::proceso::terminar_arbol);
+    pids_corrida(marca).into_iter().for_each(|pid| {
+        let _ = relay_core::proceso::terminar_arbol(pid);
+    });
     let quedan = pids_corrida(marca);
     if quedan.is_empty() {
         Ok(())

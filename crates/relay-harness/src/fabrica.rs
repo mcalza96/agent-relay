@@ -7,6 +7,7 @@ use crate::harness_opencode::{CliApi, OpencodeHarness};
 use crate::lanzar_opencode::Lanzar;
 use crate::sesion::Opencode;
 use crate::Harness;
+use relay_core::proceso::{Detencion, Fuente};
 use std::path::{Path, PathBuf};
 
 /// The claude CLI binary the receipts' devs run under.
@@ -42,9 +43,9 @@ pub fn lanzar_con(harness: &str, binario: &str, skill: &Path) -> Box<dyn Lanzar>
 }
 
 /// Stops `sesion` through the harness the receipt of `pedido` names (empty
-/// means opencode, the default). A harness without an interrupt answers with
-/// its reason; the drainer logs it to `motor.log`.
-pub fn detener_de_recibo(harness: &str, sesion: &str, pedido: &str) -> Result<(), String> {
+/// means opencode, the default). A harness without an interrupt answers
+/// `SinPrueba` with its reason; the drainer logs it to `motor.log`.
+pub fn detener_de_recibo(harness: &str, sesion: &str, pedido: &str) -> Detencion {
     detener_con(harness, &binario_claude(), sesion, pedido)
 }
 
@@ -90,20 +91,20 @@ pub fn despertar_con(harness: &str, skill: &Path, ctx: DespertarCtx) -> Option<B
 }
 
 /// [`detener_de_recibo`] with the claude binary injected (test doubles).
-pub fn detener_con(
-    harness: &str,
-    binario_claude: &str,
-    sesion: &str,
-    pedido: &str,
-) -> Result<(), String> {
+/// The one door: every caller stops a dev through here, never by harness
+/// name in its own code.
+pub fn detener_con(harness: &str, binario_claude: &str, sesion: &str, pedido: &str) -> Detencion {
     match harness {
         // Opencode also kills the `opencode run` marked with the pedido.
-        "" | "opencode" => crate::sesion::detener_sesion_opencode(sesion, pedido),
+        "" | "opencode" => crate::sesion::detener_sesion_opencode(sesion, pedido)
+            .map_or_else(Detencion::SinPrueba, |()| {
+                Detencion::Probada(Fuente::SalidaObservada)
+            }),
         "claude" => {
             CliHarness::claude(binario_claude, PathBuf::new(), Box::new(|_| None)).detener(sesion)
         }
         "codex" => CliHarness::codex("codex").detener(sesion),
         "grok" => CliHarness::grok("grok", PathBuf::new()).detener(sesion),
-        otro => Err(format!("el harness {otro} no soporta interrumpir")),
+        otro => Detencion::SinPrueba(format!("el harness {otro} no soporta interrumpir")),
     }
 }
