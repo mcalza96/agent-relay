@@ -99,6 +99,9 @@ struct OjosReales {
     pedido: String,
     harness: String,
     opencode: Option<Opencode>,
+    /// Epoch second the watcher started: only processes born after it are
+    /// the dev's own work, not the harness's long-lived helpers.
+    desde: u64,
 }
 
 /// The nudge after a cut: short, and it says why the turn stopped so the dev
@@ -136,8 +139,11 @@ impl Ojos for OjosReales {
         let binario = relay_harness::lanzar_opencode::binario();
         relay_harness::sesion::reanudar_opencode(&binario, &self.sid, CONTINUAR).is_ok()
     }
-    fn entrega_viva(&self, vigilado: u32) -> bool {
-        relay_engine::recursos::delivery_in_flight(&self.pedido, vigilado)
+    fn proceso_vivo(&self, vigilado: u32) -> bool {
+        // The worktree process is the general fact; the exact-argv delivery
+        // stays because a delivery may run from another cwd.
+        relay_engine::recursos::trabajo_in_flight(vigilado, self.desde)
+            || relay_engine::recursos::delivery_in_flight(&self.pedido, vigilado)
     }
     fn avisar(&mut self, clase: &str, texto: &str) {
         let e = Envio {
@@ -215,6 +221,7 @@ fn vigia(args: &[String]) -> i32 {
         pedido: flag(args, "--pedido").unwrap_or("").into(),
         harness: flag(args, "--harness").unwrap_or("").into(),
         opencode: Opencode::del_entorno(&Sistema),
+        desde: u64::try_from(relay_core::entorno::epoch_now_millis() / 1000).unwrap_or(0),
     };
     v.vigilar(&mut o, &mut Vigilado::nuevo(pid), Duration::from_secs(5));
     v.eof(&mut o);

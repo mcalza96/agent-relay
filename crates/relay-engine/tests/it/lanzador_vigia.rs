@@ -16,9 +16,9 @@ struct Falso {
     sin_soporte: bool,
     reanuda: bool,
     reanudaciones: usize,
-    entrega: bool,
-    /// Watched pid the last `entrega_viva` was asked about.
-    entrega_pid: Cell<u32>,
+    proceso: bool,
+    /// Watched pid the last `proceso_vivo` was asked about.
+    proceso_pid: Cell<u32>,
     avisos: Vec<String>,
     textos: Vec<String>,
     registro: Vec<String>,
@@ -44,9 +44,9 @@ impl Ojos for Falso {
         self.reanudaciones += 1;
         true
     }
-    fn entrega_viva(&self, vigilado: u32) -> bool {
-        self.entrega_pid.set(vigilado);
-        self.entrega
+    fn proceso_vivo(&self, vigilado: u32) -> bool {
+        self.proceso_pid.set(vigilado);
+        self.proceso
     }
     fn avisar(&mut self, clase: &str, texto: &str) {
         self.avisos.push(format!(
@@ -193,14 +193,14 @@ fn output_growth_before_the_grace_period_cancels_termination() {
 }
 
 #[test]
-fn a_live_delivery_holds_the_silence_and_restarts_the_clock_when_it_ends() {
+fn a_live_dev_process_holds_the_silence_and_restarts_the_clock_when_it_ends() {
     let mut o = Falso {
-        entrega: true,
+        proceso: true,
         ..Falso::default()
     };
     let mut p = dormido(i64::MAX / 1000);
     let mut v = Vigia::nuevo("ses_h", "T", "PM-x", 60, 30.0, false, 300);
-    // Two plazos of silence with the delivery alive: no cut, no notice.
+    // Two plazos of silence with the dev's process alive: no cut, no notice.
     o.reloj = 60_000;
     sincronizar(&o, &mut p);
     v.silencio(&mut o, &mut p);
@@ -209,19 +209,19 @@ fn a_live_delivery_holds_the_silence_and_restarts_the_clock_when_it_ends() {
     v.silencio(&mut o, &mut p);
     assert!(
         o.avisos.is_empty() && o.registro.is_empty(),
-        "una entrega viva no corta ni avisa: {:?} {:?}",
+        "un proceso vivo del dev no corta ni avisa: {:?} {:?}",
         o.avisos,
         o.registro
     );
-    assert_eq!(o.entrega_pid.get(), 7, "se pregunta por el pid vigilado");
+    assert_eq!(o.proceso_pid.get(), 7, "se pregunta por el pid vigilado");
     // It ends: the tick that sees it end only restarts the clock.
-    o.entrega = false;
+    o.proceso = false;
     o.reloj = 180_000;
     sincronizar(&o, &mut p);
     v.silencio(&mut o, &mut p);
     assert!(
         o.avisos.is_empty() && o.registro.is_empty(),
-        "el plazo corre desde el fin de la entrega, no desde el último mensaje"
+        "el plazo corre desde el fin del proceso, no desde el último mensaje"
     );
     // One plazo later the silence is the dev's again: cut as before.
     o.reloj = 240_000;
