@@ -6,12 +6,6 @@
   "duplicacion_introducida": [],
   "huerfanos_nuevos": [
     {
-      "name": "frescura_ocupada_s",
-      "file": "crates/relay-engine/src/ops_worktree.rs",
-      "area": "core",
-      "nuevo": false
-    },
-    {
       "name": "observa_gates",
       "file": "crates/relay-observe/src/observar/indicadores.rs",
       "area": "core",
