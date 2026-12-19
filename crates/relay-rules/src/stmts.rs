@@ -165,15 +165,6 @@ pub fn abre_bloque(texto_logica: &str) -> bool {
     }
 }
 
-/// Whether the first segment of a logical line carries an inline suite.
-pub fn tiene_suite(texto_logica: &str) -> bool {
-    let primero = partir_puntoycoma(texto_logica)
-        .into_iter()
-        .next()
-        .unwrap_or_default();
-    cola_suite(primero.trim()).is_some_and(|c| !c.trim().is_empty())
-}
-
 /// Split on top-level `;` (masked text: strings already blanked).
 pub(crate) fn partir_puntoycoma(texto: &str) -> Vec<String> {
     let mut partes = vec![];
