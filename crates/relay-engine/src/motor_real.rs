@@ -1148,6 +1148,7 @@ impl PasoMotor<'_> {
 mod tests {
     use super::*;
     use crate::avanzar::Regla;
+    use crate::testkit::MundoFalso;
 
     fn inbox_con(filas: &[(&str, Value)]) -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -1167,70 +1168,6 @@ mod tests {
 
     fn ids(recibos: &[(String, Value)]) -> Vec<&str> {
         recibos.iter().map(|(id, _)| id.as_str()).collect()
-    }
-
-    #[derive(Default)]
-    struct Forja {
-        cerradas: Vec<u64>,
-        abierta: Option<bool>,
-        asegurada: Option<(u64, String)>,
-    }
-
-    impl Mundo for Forja {
-        fn relay(&mut self, _args: &[&str]) -> Result<String, Falla> {
-            Ok(String::new())
-        }
-        fn sesion_viva(&self, _datos: &Value) -> bool {
-            unimplemented!("not used by the sweep")
-        }
-        fn tope_detenido_s(&self, _proyecto: &str) -> f64 {
-            unimplemented!("not used by the sweep")
-        }
-        fn tope_gate_s(&self, _proyecto: &str) -> f64 {
-            unimplemented!("not used by the sweep")
-        }
-        fn existe(&self, _directorio: &str) -> bool {
-            unimplemented!("not used by the sweep")
-        }
-        fn estado_fila(&self, _entry: &Value) -> Option<String> {
-            unimplemented!("not used by the sweep")
-        }
-        fn conversacion(&self, _p: &str, _n: &str, _pr: u64) -> Result<(Value, Value), Falla> {
-            unimplemented!("not used by the sweep")
-        }
-        fn pr_abierta(&self, _p: &str, _pr: u64) -> Option<bool> {
-            self.abierta
-        }
-        fn prs_abiertas(&self, _p: &str) -> Option<BTreeSet<u64>> {
-            Some(BTreeSet::from([7]))
-        }
-        fn head_real(&self, _p: &str, _pr: u64) -> Result<String, Falla> {
-            unimplemented!("not used by the sweep")
-        }
-        fn firmas(&self) -> Vec<Value> {
-            unimplemented!("not used by the sweep")
-        }
-        fn filas_gate(&self, _p: &str) -> Option<Vec<Value>> {
-            unimplemented!("not used by the sweep")
-        }
-        fn arbol_de_main(&self, _p: &str, _h: &str) -> Option<String> {
-            unimplemented!("not used by the sweep")
-        }
-        fn asegurar(&mut self, _n: &str, _r: &[(String, Value)]) -> Result<(u64, String), Falla> {
-            self.asegurada
-                .clone()
-                .ok_or_else(|| Falla::Error("sin PR".into()))
-        }
-        fn comentar(&mut self, _p: &str, _pr: u64, _t: &str) -> Result<(), Falla> {
-            unimplemented!("not used by the sweep")
-        }
-        fn cerrar_pr(&mut self, _p: &str, pr: u64, _c: &str) -> Result<(), String> {
-            self.cerradas.push(pr);
-            Ok(())
-        }
-        fn diff_vacio(&self, _p: &str, head: &str) -> Option<bool> {
-            Some(head == "h7")
-        }
     }
 
     #[derive(Default)]
@@ -1287,7 +1224,11 @@ mod tests {
             cerrados[0].1["ticket"], "T-UNO",
             "graft like root-based readers"
         );
-        let mundo = RefCell::new(Forja::default());
+        let mundo = RefCell::new(MundoFalso {
+            prs_abiertas: Some(BTreeSet::from([7])),
+            diff_vacio: Some(BTreeSet::from(["h7".to_string()])),
+            ..MundoFalso::default()
+        });
         let mut avisos = Vec::new();
         let lineas = PrQuieta::barrer(&cerrados, &mundo, "PM-z", &mut avisos);
         assert_eq!(
@@ -1332,10 +1273,12 @@ mod tests {
         )]
         .into();
         let tickets = tickets_por_id(&entradas);
-        let mundo = RefCell::new(Forja {
+        let mundo = RefCell::new(MundoFalso {
             abierta: Some(true),
             asegurada: Some((42, "f00d".into())),
-            ..Forja::default()
+            prs_abiertas: Some(BTreeSet::from([7])),
+            diff_vacio: Some(BTreeSet::from(["h7".to_string()])),
+            ..MundoFalso::default()
         });
         let mut efectos = EfectosNulos;
         let mut ctx = Contexto {

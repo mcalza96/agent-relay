@@ -420,20 +420,6 @@ pub fn interrumpir_opencode(binario: &str, sesion: &str) -> Result<(), String> {
         .map(|_| ())
 }
 
-/// `session.prompt` queued on `sesion`: the cut session takes `mensaje` as
-/// its next turn and keeps its history. Queued so a session still settling
-/// the interrupt takes it right after, without waiting on the store.
-///
-/// # Errors
-/// The service's (or CLI's) error when the call fails.
-pub fn reanudar_opencode(binario: &str, sesion: &str, mensaje: &str) -> Result<(), String> {
-    use crate::harness_opencode::{ApiOpencode, CliApi};
-    let datos = serde_json::json!({"text": mensaje, "delivery": "queue"}).to_string();
-    CliApi::nuevo(binario.into())
-        .api("session.prompt", Some(sesion), Some(&datos), &[])
-        .map(|_| ())
-}
-
 /// PIDs of the live `opencode run` processes whose command line carries
 /// `marca` (a dev's request id is in its run title).
 #[must_use]

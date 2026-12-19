@@ -2,34 +2,13 @@
 //! Python tests of `register.completar`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_avisos::envio::Entorno;
+use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::github::FalsoGitHub;
 use relay_engine::lanzamiento::ubicacion;
 use relay_engine::registro_completar::{completar, Completar};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
-
-struct Mundo;
-
-impl Entorno for Mundo {
-    fn destinos(&self, _: &str, _: Option<&str>, _: Option<u64>) -> Vec<String> {
-        vec!["PO".to_string()]
-    }
-    fn asistente(&self) -> String {
-        "asistente".to_string()
-    }
-    fn ventana_s(&self) -> f64 {
-        60.0
-    }
-    fn epoch(&self) -> f64 {
-        1000.0
-    }
-    fn cuando(&self) -> String {
-        "2026-12-07T12:00:00-03:00".to_string()
-    }
-    fn despertar(&self, _: &str) {}
-}
 
 use relay_core::testkit::git::run as git;
 
@@ -103,7 +82,7 @@ fn correr(c: &Caso, reciente: &str) -> Result<Value, String> {
         git: &GitCli,
         forja: &f,
         relay: Path::new("/no/existe/bin/relay"),
-        entorno: &Mundo,
+        entorno: &entorno(),
     })
 }
 
@@ -156,4 +135,11 @@ fn un_cambio_de_estado_durante_el_gate_no_registra() {
         e.contains("cambió de estado") || e.contains("cambió durante el gate"),
         "{e}"
     );
+}
+
+fn entorno() -> EntornoFalso {
+    EntornoFalso {
+        destinos: vec!["PO".to_string()],
+        ..EntornoFalso::default()
+    }
 }

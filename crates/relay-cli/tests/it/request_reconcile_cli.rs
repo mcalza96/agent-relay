@@ -8,11 +8,6 @@
 #![allow(clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-fn binario() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_relay"))
-}
 
 fn inbox() -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
@@ -29,7 +24,10 @@ fn reconcile(root: &Path, extra: &[&str]) -> (Option<i32>, String, String) {
         root.to_string_lossy().to_string(),
     ];
     args.extend(extra.iter().map(|s| s.to_string()));
-    let salida = Command::new(binario()).args(&args).output().unwrap();
+    let salida = relay_core::testkit::bin::relay!()
+        .args(&args)
+        .output()
+        .unwrap();
     (
         salida.status.code(),
         String::from_utf8_lossy(&salida.stdout).trim().to_string(),

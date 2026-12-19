@@ -54,6 +54,16 @@ pub enum Estado {
     Descartado,
 }
 
+/// Como termino un intento: solo un `Fallo` cuenta para el corte por pedido
+/// (DEV-VIDA-INTENTO punto 3); una detencion pedida nunca suma.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Fin {
+    Exito,
+    Fallo,
+    Detenido,
+}
+
 /// Un intento dentro del pedido: fija su base al nacer y no la suelta.
 /// La sesion se ata al arrancar (`Arrancado`): un intento anunciado aun no
 /// tiene sesion viva (`None`), y `aplicar` la fija una sola vez.
@@ -65,13 +75,21 @@ pub struct Intento {
     base: Sha,
     /// Sesion que ejecuta; `None` hasta que arranca de verdad.
     sesion: Option<SesionId>,
+    /// Como termino; `None` mientras vive. Falta en pedidos viejos.
+    #[serde(default)]
+    fin: Option<Fin>,
 }
 
 impl Intento {
     /// Nace con su base fijada; no hay forma de cambiarla despues.
     /// La sesion llega al arrancar (`None` = anunciado, sin sesion viva).
     pub fn nuevo(id: IntentoId, base: Sha, sesion: Option<SesionId>) -> Self {
-        Self { id, base, sesion }
+        Self {
+            id,
+            base,
+            sesion,
+            fin: None,
+        }
     }
 
     /// Identificador del intento.
@@ -95,6 +113,20 @@ impl Intento {
     /// Ata la sesion al arrancar; solo la llama `aplicar` (RUST-11).
     pub(crate) fn fijar_sesion(&mut self, sesion: SesionId) {
         self.sesion = Some(sesion);
+    }
+
+    /// Como termino el intento, si ya termino.
+    #[must_use]
+    pub fn fin(&self) -> Option<Fin> {
+        self.fin
+    }
+
+    /// Liquida el intento una sola vez: el primer final manda y un reporte
+    /// o latido posterior no lo reescribe (DEV-VIDA-INTENTO punto 5).
+    pub(crate) fn liquidar(&mut self, fin: Fin) {
+        if self.fin.is_none() {
+            self.fin = Some(fin);
+        }
     }
 }
 
@@ -240,6 +272,16 @@ impl Pedido {
     #[must_use]
     pub fn intentos(&self) -> &[Intento] {
         &self.intentos
+    }
+
+    /// Intentos que terminaron en fallo (DEV-VIDA-INTENTO punto 3): el corte
+    /// por pedido cuenta solo estos; una detencion pedida o un exito no suman.
+    #[must_use]
+    pub fn fallos(&self) -> usize {
+        self.intentos
+            .iter()
+            .filter(|i| i.fin() == Some(Fin::Fallo))
+            .count()
     }
 
     /// Estado estable actual; solo `aplicar` (RUST-11) lo mueve.

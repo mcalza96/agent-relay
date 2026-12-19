@@ -50,6 +50,19 @@ pub fn es_entrada(entry: &Value) -> bool {
     entry.get("rol").and_then(Value::as_str) == Some(ROL)
 }
 
+/// Is this launch record or receipt a review round's, never the dev's own?
+/// The `rol` field when it survived, else the request-id prefix (a launch
+/// record keeps only the fields of `registrar::CAMPOS`): a reviewer's session
+/// is never the dev's life nor its death (DEV-VIDA-INTENTO, caso medido).
+#[must_use]
+pub fn es_revision(datos: &Value) -> bool {
+    es_entrada(datos)
+        || datos
+            .get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| id.starts_with(PREFIJO))
+}
+
 /// Request id of one lens over one head: unique per (pedido, head, lens).
 #[must_use]
 pub fn id(pedido: &str, head: &str, lente: &str) -> String {
@@ -924,117 +937,6 @@ pub fn linea_para_revisar(root: &Path, pedido: &str) -> String {
     }
 }
 
-/// Metrics of the reviewer lane over one management: verdicts, agreement with
-/// the PM's own `revisar`, and merged PRs carrying an unattended `devuelve`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Metricas {
-    pub ok: usize,
-    pub devuelve: usize,
-    pub caidas: usize,
-    pub pm_coincide: usize,
-    pub pm_comparables: usize,
-    pub mergeadas_con_devuelve: usize,
-}
-
-impl Metricas {
-    /// One line for `relay metricas`.
-    #[must_use]
-    pub fn linea(&self) -> String {
-        let acuerdo = if self.pm_comparables == 0 {
-            "sin dato".to_string()
-        } else {
-            format!("{}/{}", self.pm_coincide, self.pm_comparables)
-        };
-        format!(
-            "Revisiones: {} (ok {}, devuelve {}, caídas {}) · PM coincide: {acuerdo} · \
-             PRs mergeadas con devuelve del revisor: {}",
-            self.ok + self.devuelve + self.caidas,
-            self.ok,
-            self.devuelve,
-            self.caidas,
-            self.mergeadas_con_devuelve,
-        )
-    }
-
-    /// The same numbers as JSON.
-    #[must_use]
-    pub fn json(&self) -> Value {
-        json!({
-            "ok": self.ok,
-            "devuelve": self.devuelve,
-            "caidas": self.caidas,
-            "pm_coincide": self.pm_coincide,
-            "pm_comparables": self.pm_comparables,
-            "mergeadas_con_devuelve": self.mergeadas_con_devuelve,
-        })
-    }
-}
-
-/// Aggregates [`Metricas`] from the management's event store and receipts.
-/// The PM's verdict comes from the receipt (`revision`), the only durable
-/// record of an `ok`; a head the PM reviewed another commit of is not
-/// comparable and is not counted.
-#[must_use]
-pub fn metricas(gestion: &Path) -> Metricas {
-    let root = if gestion.join("inbox").is_dir() {
-        gestion.join("inbox")
-    } else {
-        gestion.to_path_buf()
-    };
-    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&root)) else {
-        return Metricas::default();
-    };
-    let revisiones = relay_log::consultas::revisiones_todas(&base);
-    let recibos: std::collections::HashMap<String, Value> =
-        relay_log::receipts_at(&root).into_iter().collect();
-    let mut m = Metricas::default();
-    let mut por_pedido: std::collections::BTreeMap<String, Vec<&relay_log::consultas::Revision>> =
-        std::collections::BTreeMap::new();
-    for r in &revisiones {
-        match r.veredicto.as_deref() {
-            Some("ok") => m.ok += 1,
-            Some("devuelve") => m.devuelve += 1,
-            _ => m.caidas += 1,
-        }
-        por_pedido.entry(r.pedido.clone()).or_default().push(r);
-    }
-    for (pedido, rs) in &por_pedido {
-        let Some(recibo) = recibos.get(pedido) else {
-            continue;
-        };
-        let commit = recibo.get("commit").and_then(Value::as_str).unwrap_or("");
-        let pm = recibo
-            .get("revision")
-            .and_then(|r| r.get("veredicto"))
-            .and_then(Value::as_str);
-        // One reviewer voice per head: devuelve if any lens said so.
-        let mut por_head: std::collections::BTreeMap<&str, bool> =
-            std::collections::BTreeMap::new();
-        for r in rs {
-            let e = por_head.entry(r.head.as_str()).or_insert(false);
-            *e = *e || r.veredicto.as_deref() == Some("devuelve");
-        }
-        // Agreement is only comparable on the same commit: the PM's revision
-        // names its commit, and the reviewer round is grouped per head.
-        if let (Some(pm), Some(devuelve)) = (pm, por_head.get(commit)) {
-            m.pm_comparables += 1;
-            let revisor = if *devuelve { "devuelve" } else { "ok" };
-            if pm == revisor {
-                m.pm_coincide += 1;
-            }
-        }
-        let mergeada = recibo
-            .get("status")
-            .and_then(Value::as_str)
-            .map(relay_log::consultas::normalizar)
-            .is_some_and(|s| matches!(s, "mergeado" | "mergeada" | "integrado"));
-        if mergeada && por_head.get(commit) == Some(&true) {
-            m.mergeadas_con_devuelve += 1;
-        }
-    }
-    m
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod pruebas {
@@ -1042,6 +944,17 @@ mod pruebas {
     use crate::reacciones::Viveza;
     use relay_core::ids::PedidoId;
     use relay_git::arbol::GitCli;
+
+    fn entorno() -> relay_avisos::testkit::EntornoFalso {
+        relay_avisos::testkit::EntornoFalso {
+            destinos: vec!["PM-1".to_string()],
+            asistente: "PO".to_string(),
+            ventana_s: 0.0,
+            epoch: std::cell::Cell::new(0.0),
+            cuando: "2026-12-19 00:00 +0000".to_string(),
+            ..relay_avisos::testkit::EntornoFalso::default()
+        }
+    }
 
     /// A management/inbox, an app checkout and the request's worktree.
     struct Caso {
@@ -1087,6 +1000,7 @@ mod pruebas {
         RevisoresCfg {
             n: 2,
             lentes: vec![LENTE_INVERSO.into(), LENTE_COMPORTAMIENTO.into()],
+            ..RevisoresCfg::default()
         }
     }
 
@@ -1137,28 +1051,6 @@ mod pruebas {
         .unwrap();
     }
 
-    #[derive(Default)]
-    struct Mundo;
-
-    impl Entorno for Mundo {
-        fn destinos(&self, _: &str, _: Option<&str>, _: Option<u64>) -> Vec<String> {
-            vec!["PM-1".to_string()]
-        }
-        fn asistente(&self) -> String {
-            "PO".to_string()
-        }
-        fn ventana_s(&self) -> f64 {
-            0.0
-        }
-        fn epoch(&self) -> f64 {
-            0.0
-        }
-        fn cuando(&self) -> String {
-            "2026-12-19 00:00 +0000".to_string()
-        }
-        fn despertar(&self, _: &str) {}
-    }
-
     #[test]
     fn vigentes_trims_to_n_without_duplicates() {
         let cfg = RevisoresCfg {
@@ -1170,6 +1062,7 @@ mod pruebas {
                 "comportamiento".into(),
                 "x".into(),
             ],
+            ..RevisoresCfg::default()
         };
         assert_eq!(cfg.vigentes(), ["inverso", "comportamiento"]);
         assert!(RevisoresCfg::default().vigentes().is_empty());
@@ -1279,7 +1172,7 @@ mod pruebas {
         })
         .to_string();
         assert_eq!(
-            recibir(&c.root, &entry, &salida, &Mundo).unwrap(),
+            recibir(&c.root, &entry, &salida, &entorno()).unwrap(),
             Procesado::Descartado
         );
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
@@ -1305,7 +1198,7 @@ mod pruebas {
         })
         .to_string();
         assert!(matches!(
-            recibir(&c.root, &entry, &salida, &Mundo).unwrap(),
+            recibir(&c.root, &entry, &salida, &entorno()).unwrap(),
             Procesado::Registrado(_)
         ));
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
@@ -1332,7 +1225,7 @@ mod pruebas {
         });
         let mut salida = salida.clone();
         salida["head_revisado"] = json!(h);
-        let hecho = recibir(&c.root, &entry, &salida.to_string(), &Mundo).unwrap();
+        let hecho = recibir(&c.root, &entry, &salida.to_string(), &entorno()).unwrap();
         assert!(matches!(hecho, Procesado::Registrado(_)), "{hecho:?}");
         let linea = linea_para_revisar(&c.root, "P-1");
         assert!(linea.contains("confianza"), "the PM line shows it: {linea}");
@@ -1422,7 +1315,7 @@ mod pruebas {
         )
         .unwrap();
         let estado = |_: &Value| Viveza::Muerta;
-        procesar(&c.root, &estado, &Mundo, 1.0);
+        procesar(&c.root, &estado, &entorno(), 1.0);
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
         let revs = relay_log::consultas::revisiones_de(&base, "P-1");
         assert_eq!(revs.len(), 1);
@@ -1470,12 +1363,12 @@ mod pruebas {
         let ts = relay_core::tiempo::parsear_iso(cuando).unwrap();
         let estado = |_: &Value| Viveza::Viva;
         // Within the limit the busy session is waited on: no event.
-        procesar(&c.root, &estado, &Mundo, ts + 10.0);
+        procesar(&c.root, &estado, &entorno(), ts + 10.0);
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
         assert!(relay_log::consultas::revisiones_de(&base, "P-1").is_empty());
         drop(base);
         // Past it, the claim fails with its notice instead of never ending.
-        procesar(&c.root, &estado, &Mundo, ts + LIMITE_REVISION_S + 1.0);
+        procesar(&c.root, &estado, &entorno(), ts + LIMITE_REVISION_S + 1.0);
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
         let revs = relay_log::consultas::revisiones_de(&base, "P-1");
         assert_eq!(revs.len(), 1);
@@ -1541,7 +1434,7 @@ mod pruebas {
             "2026-12-19T00:00:00Z",
         );
         let estado = |_: &Value| Viveza::Viva;
-        procesar(&c.root, &estado, &Mundo, ts + 10.0);
+        procesar(&c.root, &estado, &entorno(), ts + 10.0);
         assert!(revisiones(&c).is_empty(), "an idle session is waited on");
         assert!(cola(&c)
             .iter()
@@ -1562,8 +1455,8 @@ mod pruebas {
             "2026-12-19T00:00:00Z",
         );
         let estado = |_: &Value| Viveza::Muerta;
-        procesar(&c.root, &estado, &Mundo, ts + 10.0);
-        procesar(&c.root, &estado, &Mundo, ts + 20.0);
+        procesar(&c.root, &estado, &entorno(), ts + 10.0);
+        procesar(&c.root, &estado, &entorno(), ts + 20.0);
         let revs = revisiones(&c);
         assert_eq!(revs.len(), 1, "one failure, not one per tick");
         assert!(revs[0]
@@ -1592,12 +1485,12 @@ mod pruebas {
                 Viveza::Viva
             }
         };
-        procesar(&c.root, &estado, &Mundo, ts + 10.0);
+        procesar(&c.root, &estado, &entorno(), ts + 10.0);
         let revs = revisiones(&c);
         assert_eq!(revs.len(), 1, "{revs:?}");
         assert_eq!(revs[0].lente, LENTE_INVERSO);
         escribir_veredicto(&c, &h, LENTE_COMPORTAMIENTO);
-        procesar(&c.root, &estado, &Mundo, ts + 20.0);
+        procesar(&c.root, &estado, &entorno(), ts + 20.0);
         let revs = revisiones(&c);
         assert_eq!(revs.len(), 2, "{revs:?}");
         assert!(
@@ -1621,7 +1514,7 @@ mod pruebas {
             "2026-12-19T00:00:00Z",
         );
         let estado = |_: &Value| Viveza::Viva;
-        procesar(&c.root, &estado, &Mundo, ts + LIMITE_REVISION_S + 1.0);
+        procesar(&c.root, &estado, &entorno(), ts + LIMITE_REVISION_S + 1.0);
         let revs = revisiones(&c);
         assert_eq!(revs.len(), 1);
         let motivo = revs[0].motivo.as_deref().unwrap_or("");
@@ -1765,7 +1658,7 @@ mod pruebas {
         })
         .to_string();
         assert!(matches!(
-            recibir(&c.root, &entry, &salida, &Mundo).unwrap(),
+            recibir(&c.root, &entry, &salida, &entorno()).unwrap(),
             Procesado::Registrado(_)
         ));
     }

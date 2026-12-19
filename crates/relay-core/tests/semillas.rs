@@ -47,7 +47,8 @@ fn retry_misma_pr() {
         &[
             flujo_base()[..5].to_vec(),
             vec![S::Devolver, S::Reintentar("I-2")],
-            hasta_revision()[1..].to_vec(),
+            // El intento nuevo I-2 es el vivo: el viejo ya no reporta.
+            vec![S::Arrancar("I-2"), S::Entregar("I-2"), S::Revisar],
             abrir,
         ]
         .concat(),
@@ -193,4 +194,80 @@ fn entrega_clase_por_ticket() {
         falla(&p, &S::PedidoAjeno),
         Rechazo::PedidoDistinto(_)
     ));
+}
+
+// DEV-VIDA-INTENTO 5: latidos y reportes de un intento ya liquidado se ignoran.
+#[test]
+fn reporte_de_intento_viejo_no_cambia_el_nuevo() {
+    let p = corre(
+        &ped(),
+        &[
+            S::Lanzar("I-1"),
+            S::Arrancar("I-1"),
+            S::Caer("I-1"),
+            S::Reintentar("I-2"),
+            S::Arrancar("I-2"),
+        ],
+    );
+    let t = relay_core::aplicar(&p, &ev(&p, &S::Entregar("I-1"))).expect("se ignora");
+    assert!(
+        matches!(t.nuevo_pedido().estado(), Estado::Trabajando),
+        "la entrega vieja no mueve el pedido: {:?}",
+        t.nuevo_pedido().estado()
+    );
+    assert_eq!(
+        t.nuevo_pedido().intentos().last().map(|i| i.id().as_str()),
+        Some("I-2")
+    );
+    assert!(t.efectos().is_empty());
+    // La muerte vieja tampoco tumba al intento nuevo.
+    let t = relay_core::aplicar(&p, &ev(&p, &S::Caer("I-1"))).expect("se ignora");
+    assert!(
+        matches!(t.nuevo_pedido().estado(), Estado::Trabajando),
+        "la muerte vieja no corta el intento nuevo: {:?}",
+        t.nuevo_pedido().estado()
+    );
+    // Un latido (arranque reportado) del intento viejo se ignora sin romper:
+    // en `Encolado` el evento sí llega a la máquina.
+    let q = corre(
+        &ped(),
+        &[
+            S::Lanzar("I-1"),
+            S::Arrancar("I-1"),
+            S::Caer("I-1"),
+            S::Reintentar("I-2"),
+        ],
+    );
+    let t = relay_core::aplicar(&q, &ev(&q, &S::Arrancar("I-1")));
+    assert!(t.is_ok(), "el latido viejo se ignora, no rompe: {t:?}");
+    assert!(matches!(
+        t.expect("ignorado").nuevo_pedido().estado(),
+        Estado::Encolado
+    ));
+}
+
+// DEV-VIDA-INTENTO 3: al tercer fallo no se relanza; una detencion no suma.
+#[test]
+fn tercer_fallo_corta_la_cadena_y_una_detencion_no_suma() {
+    let p = corre(
+        &ped(),
+        &[
+            S::Lanzar("I-1"),
+            S::Arrancar("I-1"),
+            S::Caer("I-1"),
+            S::Reintentar("I-2"),
+            S::Arrancar("I-2"),
+            S::Caer("I-2"),
+            S::Reintentar("I-3"),
+            S::Arrancar("I-3"),
+            S::Detener,
+        ],
+    );
+    // Dos fallos y una detencion: la cadena sigue.
+    let t = relay_core::aplicar(&p, &ev(&p, &S::Reintentar("I-4")))
+        .expect("una detencion pedida no suma al cortacircuito");
+    let p = corre(t.nuevo_pedido(), &[S::Arrancar("I-4"), S::Caer("I-4")]);
+    // Tercer fallo: no hay relanzamiento.
+    let r = relay_core::aplicar(&p, &ev(&p, &S::Reintentar("I-5")));
+    assert!(r.is_err(), "el tercer fallo ya no se relanza: {r:?}");
 }

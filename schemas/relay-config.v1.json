@@ -69,6 +69,46 @@
       },
       "type": "object"
     },
+    "CriterioRevisoresCfg": {
+      "additionalProperties": false,
+      "description": "`[revisores.criterio]`: thresholds of the reviewers' exit criterion, as\nfractions (`0.05` is 5 %). Each one is optional; an absent one is not\nchecked. Only `relay metricas` reads them, and it only reports.",
+      "properties": {
+        "caidas_max": {
+          "description": "Highest fraction of lens runs that fell without a verdict.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "falsas_max": {
+          "description": "Highest fraction of lens returns over a head a human approved and\nthat merged without a red.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "heads_min": {
+          "description": "Least comparable heads measured.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "recall_min": {
+          "description": "Least fraction of human returns (PM and PO) some lens also returned.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "DevLimitsCfg": {
       "additionalProperties": false,
       "description": "`[dev_limits]`: bounds of every dev child of the project\n(DEV-RECURSOS-ACOTADOS). Absent, the launcher computes the thread cap\nfrom the machine (`relay_core::dev_limits::threads_for`); with\n`threads`, that value rules for every capped variable the project does\nnot pin itself in `[entorno_dev]`.",
@@ -803,7 +843,8 @@
             "vigia_corte_gracia_s": 300,
             "vigia_huella_mb": 2048,
             "vigia_intervalo_s": 60,
-            "vigia_lento_s": 2
+            "vigia_lento_s": 2,
+            "vigia_silencio_modelo_min": 10
           }
         },
         "ui": {
@@ -920,6 +961,17 @@
       "additionalProperties": false,
       "description": "`[revisores]`: consultive reviewer sessions the motor launches when the\nPR head changes (REVISORES-AL-REGISTRAR, RONDA-POR-HEAD).\n\nAbsent section: nothing runs. `n` caps how many lenses run per head and\n`lentes` names them in order (one session per lens, the executor comes\nfrom `[roles.revisor]`). The verdict is consultive: it reaches the PM\nbefore its own `revisar` and never blocks a merge.",
       "properties": {
+        "criterio": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CriterioRevisoresCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[revisores.criterio]`: the exit thresholds `relay metricas` checks\nthe measured lenses against. Absent: no verdict is shown."
+        },
         "lentes": {
           "default": [],
           "description": "Lenses to run, in order; `n` trims the list.",
@@ -934,6 +986,15 @@
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "ventana": {
+          "description": "Comparable heads `relay metricas` measures the lenses over (the last\nones); absent: 50.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -1274,6 +1335,11 @@
         "vigia_lento_s": {
           "format": "double",
           "type": "number"
+        },
+        "vigia_silencio_modelo_min": {
+          "description": "Minutes of model silence before the watcher's one notice of the\nstretch (DEV-VIDA-INTENTO point 1): silence never interrupts.",
+          "format": "double",
+          "type": "number"
         }
       },
       "required": [
@@ -1323,6 +1389,7 @@
         "aviso_pm_sin_leer_min",
         "pm_vivo_min",
         "vigia_lento_s",
+        "vigia_silencio_modelo_min",
         "barrido_intervalo_s",
         "kick_intervalo_s",
         "gate_disco_min_gb",

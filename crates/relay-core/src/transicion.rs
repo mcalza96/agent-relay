@@ -7,11 +7,15 @@
 
 use crate::avisos_tabla::avisos_de;
 use crate::efecto::Efecto;
-use crate::estado::{Estado, Intento, Pedido};
+use crate::estado::{Estado, Fin, Intento, Pedido};
 use crate::evento::Evento;
 use crate::ids::{ArbolId, IntentoId, NumeroPr, SesionId, Sha};
 
 mod pr;
+
+/// Fallos de la cadena de intentos que abren el cortacircuito del pedido
+/// (DEV-VIDA-INTENTO punto 3): al tercero no se relanza solo.
+pub const TOPE_FALLOS: usize = 3;
 
 /// El pedido nuevo mas lo que el motor debe ejecutar fuera de el.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +71,12 @@ pub enum Rechazo {
     /// Par (estado, evento) sin transicion en `MAQUINA-ESTADOS.md` §3.
     #[error("transicion invalida: {evento} en estado {estado}")]
     TransicionInvalida { estado: String, evento: String },
+    /// La cadena de intentos llego al tope de fallos (DEV-VIDA-INTENTO
+    /// punto 3): no se relanza solo; el PM decide con el aviso delante.
+    #[error(
+        "cortacircuito: el pedido acumula {fallos} intentos fallidos; no se relanza solo, el PM decide"
+    )]
+    Cortacircuito { fallos: usize },
 }
 
 fn invalida(p: &Pedido, e: &Evento) -> Rechazo {
@@ -98,6 +108,28 @@ fn intento_nuevo(p: &Pedido, id: &IntentoId) -> Result<(), Rechazo> {
         Err(Rechazo::IntentoDuplicado)
     } else {
         Ok(())
+    }
+}
+
+/// The latest attempt is the only one whose reports still count
+/// (DEV-VIDA-INTENTO point 5): a heartbeat or delivery of an older,
+/// already liquidated attempt never moves the new one.
+fn es_ultimo(p: &Pedido, intento: &IntentoId) -> bool {
+    p.intentos().last().is_some_and(|i| i.id() == intento)
+}
+
+/// Liquidates `intento` with `fin`; the first final stands, so a late report
+/// never rewrites how an attempt ended.
+fn liquidar(p: &mut Pedido, intento: &IntentoId, fin: Fin) {
+    if let Some(i) = p.intento_mut(intento) {
+        i.liquidar(fin);
+    }
+}
+
+/// Liquidates the latest attempt, if it has one and is still open.
+fn liquidar_ultimo(p: &mut Pedido, fin: Fin) {
+    if let Some(id) = p.intentos().last().map(Intento::id).cloned() {
+        liquidar(p, &id, fin);
     }
 }
 
@@ -342,6 +374,14 @@ fn lanzar(p: &Pedido, intento: &IntentoId, base: &Sha, rama: &str) -> Result<Tra
 }
 
 fn arrancar(p: &Pedido, intento: &IntentoId, sesion: &SesionId) -> Result<Transicion, Rechazo> {
+    if !p.intentos().iter().any(|i| i.id() == intento) {
+        return Err(Rechazo::IntentoDesconocido);
+    }
+    // A heartbeat of an attempt a retry already replaced is ignored: the new
+    // attempt owns the pedido (DEV-VIDA-INTENTO point 5).
+    if !es_ultimo(p, intento) {
+        return Ok(Transicion::nueva(p.clone(), vec![]));
+    }
     let mut nuevo = p.clone();
     let vivo = nuevo
         .intento_mut(intento)
@@ -359,7 +399,14 @@ fn entregar(p: &Pedido, intento: &IntentoId) -> Result<Transicion, Rechazo> {
     if !p.intentos().iter().any(|i| i.id() == intento) {
         return Err(Rechazo::IntentoDesconocido);
     }
-    Ok(mover(p, Estado::Entregado, vec![]))
+    // A delivery of an attempt a retry already replaced is ignored: it does
+    // not move the new attempt to `Entregado` (DEV-VIDA-INTENTO point 5).
+    if !es_ultimo(p, intento) {
+        return Ok(Transicion::nueva(p.clone(), vec![]));
+    }
+    let mut nuevo = p.clone();
+    liquidar(&mut nuevo, intento, Fin::Exito);
+    Ok(mover(&nuevo, Estado::Entregado, vec![]))
 }
 
 fn revisar(p: &Pedido, arbol: &ArbolId) -> Result<Transicion, Rechazo> {
@@ -403,22 +450,35 @@ fn cerrar(p: &Pedido) -> Result<Transicion, Rechazo> {
 }
 
 fn detener(p: &Pedido) -> Result<Transicion, Rechazo> {
-    Ok(mover(p, Estado::Detenido, detener_ultimo(p)))
+    let mut nuevo = p.clone();
+    // A requested stop is not a failure (DEV-VIDA-INTENTO point 3): it is
+    // liquidated as `Detenido`, which the circuit never counts.
+    liquidar_ultimo(&mut nuevo, Fin::Detenido);
+    Ok(mover(&nuevo, Estado::Detenido, detener_ultimo(p)))
 }
 
 fn caer(p: &Pedido, intento: &IntentoId) -> Result<Transicion, Rechazo> {
     let Some(caido) = p.intentos().iter().find(|i| i.id() == intento) else {
         return Err(Rechazo::IntentoDesconocido);
     };
+    // The death of an attempt a retry already replaced is ignored: it never
+    // takes the new attempt down (DEV-VIDA-INTENTO point 5).
+    if !es_ultimo(p, intento) {
+        return Ok(Transicion::nueva(p.clone(), vec![]));
+    }
     let mut efectos = efecto_detener(caido);
     efectos.push(Efecto::RetirarWorktree {
         pedido: p.id().clone(),
     });
-    Ok(mover(p, Estado::Caido, efectos))
+    let mut nuevo = p.clone();
+    liquidar(&mut nuevo, intento, Fin::Fallo);
+    Ok(mover(&nuevo, Estado::Caido, efectos))
 }
 
 fn devolver(p: &Pedido) -> Result<Transicion, Rechazo> {
-    Ok(mover(p, Estado::Devuelto, vec![]))
+    let mut nuevo = p.clone();
+    liquidar_ultimo(&mut nuevo, Fin::Fallo);
+    Ok(mover(&nuevo, Estado::Devuelto, vec![]))
 }
 
 fn descartar(p: &Pedido) -> Result<Transicion, Rechazo> {
@@ -427,6 +487,11 @@ fn descartar(p: &Pedido) -> Result<Transicion, Rechazo> {
 }
 
 fn reintentar(p: &Pedido, intento: &IntentoId, base: &Sha) -> Result<Transicion, Rechazo> {
+    // DEV-VIDA-INTENTO point 3: the third failed attempt opens the circuit;
+    // the PM decides from the notice instead of the system relaunching.
+    if p.fallos() >= TOPE_FALLOS {
+        return Err(Rechazo::Cortacircuito { fallos: p.fallos() });
+    }
     intento_nuevo(p, intento)?;
     let mut nuevo = p.clone();
     nuevo.agregar_intento(Intento::nuevo(intento.clone(), base.clone(), None));
