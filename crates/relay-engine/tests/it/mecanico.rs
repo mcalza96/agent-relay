@@ -12,7 +12,6 @@ use relay_git::arbol::GitCli;
 use serde_json::json;
 use std::process::Command;
 
-
 // Goal 3: `retocar` runs `[retoque] comandos`, commits with the trailer and
 // delivers the new head again; without the section it refuses naming it.
 #[test]
