@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_avisos::envio::Entorno;
+use relay_core::testkit::repo::Repo;
 use relay_engine::aviso_pr::{avisar, Aviso};
 use relay_git::arbol::GitCli;
 use relay_rules::presign::Salida;
@@ -52,12 +53,10 @@ fn commit(repo: &Path, archivo: &str, texto: &str) -> String {
     git(repo, &["rev-parse", "HEAD"])
 }
 
-fn repo() -> tempfile::TempDir {
-    let d = tempfile::tempdir().unwrap();
-    git(d.path(), &["init", "-q", "-b", "main"]);
-    git(d.path(), &["config", "user.email", "t@t"]);
-    git(d.path(), &["config", "user.name", "t"]);
-    d
+fn repo() -> Repo {
+    let repo = Repo::nuevo().unwrap();
+    repo.git(&["remote", "remove", "origin"]).unwrap();
+    repo
 }
 
 fn buzones(root: &Path) -> String {
@@ -85,7 +84,7 @@ fn llamar(root: &Path, entry: &Value, data: &Value) -> Option<String> {
 #[test]
 fn avisa_una_vez_por_head() {
     let d = repo();
-    let p = d.path();
+    let p = d.app();
     let base = commit(p, "a.txt", "uno\n");
     let head = commit(p, "b.txt", "dos\n");
     let inbox = tempfile::tempdir().unwrap();
@@ -110,7 +109,7 @@ fn avisa_una_vez_por_head() {
 #[test]
 fn un_assert_borrado_pide_candados_al_pm() {
     let d = repo();
-    let p = d.path();
+    let p = d.app();
     let base = commit(
         p,
         "tests/test_a.py",
@@ -142,7 +141,7 @@ fn un_assert_borrado_pide_candados_al_pm() {
 #[test]
 fn con_candados_ok_no_se_pide_nada() {
     let d = repo();
-    let p = d.path();
+    let p = d.app();
     let base = commit(
         p,
         "tests/test_a.py",
@@ -163,7 +162,7 @@ fn con_candados_ok_no_se_pide_nada() {
 #[test]
 fn un_assert_que_trae_main_por_sync_no_pide_candados() {
     let d = repo();
-    let p = d.path();
+    let p = d.app();
     commit(p, "tests/test_a.py", "def test_a():\n    assert x == 1\n");
     let main1 = commit(p, "tests/test_b.py", "def test_b():\n    assert z == 2\n");
     git(p, &["checkout", "-q", "-b", "pr"]);
@@ -195,7 +194,7 @@ fn un_assert_que_trae_main_por_sync_no_pide_candados() {
 #[test]
 fn sin_ui_el_encargo_pide_solo_la_firma_tecnica_en_una_linea() {
     let d = repo();
-    let p = d.path();
+    let p = d.app();
     std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
     std::fs::write(p.join(".agent-relay/proyecto.toml"), "ui = false\n").unwrap();
     let base = commit(p, "a.txt", "uno\n");
@@ -244,7 +243,7 @@ fn aviso(root: &Path, p: &Path, base: &str, id: &str, pr: u64, head: &str) -> Op
 #[test]
 fn a_new_head_replaces_the_previous_notice() {
     let d = repo();
-    let p = d.path();
+    let p = d.app();
     let base = commit(p, "a.txt", "uno\n");
     let viejo = commit(p, "b.txt", "dos\n");
     let nuevo = commit(p, "c.txt", "tres\n");
@@ -267,7 +266,7 @@ fn a_new_head_replaces_the_previous_notice() {
 #[test]
 fn notices_of_distinct_prs_do_not_replace_each_other() {
     let d = repo();
-    let p = d.path();
+    let p = d.app();
     let base = commit(p, "a.txt", "uno\n");
     let a = commit(p, "b.txt", "dos\n");
     let b = commit(p, "c.txt", "tres\n");
@@ -286,7 +285,7 @@ fn notices_of_distinct_prs_do_not_replace_each_other() {
 #[test]
 fn the_signature_notice_carries_the_criteria_table_for_the_po() {
     let d = repo();
-    let p = d.path();
+    let p = d.app();
     let base = commit(p, "a.txt", "uno\n");
     let head = commit(p, "b.txt", "dos\n");
     let inbox = tempfile::tempdir().unwrap();
@@ -317,7 +316,7 @@ fn the_signature_notice_carries_the_criteria_table_for_the_po() {
 #[test]
 fn with_ui_the_po_and_tecnica_mailboxes_each_get_the_encargo() {
     let d = repo();
-    let p = d.path();
+    let p = d.app();
     std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
     std::fs::write(
         p.join(".agent-relay/proyecto.toml"),
@@ -352,9 +351,9 @@ fn with_ui_the_po_and_tecnica_mailboxes_each_get_the_encargo() {
 /// FIRMA-AVISO-ZONAS (#1820 shape): a repo without UI whose protected
 /// zones the diff never touches. `project` is its path, `base` its
 /// `origin/main` head.
-fn repo_fuera_de_zonas() -> (tempfile::TempDir, String, String) {
+fn repo_fuera_de_zonas() -> (Repo, String, String) {
     let d = repo();
-    let proyecto = d.path().to_str().unwrap().to_string();
+    let proyecto = d.app().to_str().unwrap().to_string();
     let p = Path::new(&proyecto).to_path_buf();
     std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
     std::fs::write(

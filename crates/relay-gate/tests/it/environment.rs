@@ -23,8 +23,6 @@ const SOLO_MIXED: &str = r#"<testsuite tests="2" failures="1" errors="0"><testca
 const FAIL_FOUR: &str = r#"<testsuite tests="4" failures="4" errors="0"><testcase classname="m" name="t1"><failure message="x"/></testcase><testcase classname="m" name="t2"><failure message="x"/></testcase><testcase classname="m" name="t3"><failure message="x"/></testcase><testcase classname="m" name="t4"><failure message="x"/></testcase></testsuite>"#;
 const SOLO_PASS_FOUR: &str = r#"<testsuite tests="4" failures="0" errors="0"><testcase classname="m" name="t1"/><testcase classname="m" name="t2"/><testcase classname="m" name="t3"/><testcase classname="m" name="t4"/></testsuite>"#;
 
-use relay_core::testkit::git::run as git;
-
 /// Temp repo with the gate and rerun fixtures; `solo` selects the rerun
 /// JUnit the `rojo` template copies over the gate one.
 fn repo(
@@ -35,9 +33,6 @@ fn repo(
     let project = tempfile::tempdir().unwrap();
     let gestion = tempfile::tempdir().unwrap();
     let p = project.path();
-    git(p, &["init", "-q", "-b", "main"]);
-    git(p, &["config", "user.email", "t@t"]);
-    git(p, &["config", "user.name", "t"]);
     std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
     std::fs::create_dir_all(p.join("fx")).unwrap();
     let rojo = if with_rojo {
@@ -52,15 +47,13 @@ fn repo(
          tests_glob = \"fx/tests/**/test_*.py\"\n\
          {rojo}"
     );
-    std::fs::write(p.join(".agent-relay/proyecto.toml"), config).unwrap();
     relay_gate::arbol_generado::escribir_vigente(p).unwrap();
     std::fs::write(p.join("fx/gate.xml"), gate_xml).unwrap();
     if let Some(solo) = solo_xml {
         std::fs::write(p.join("fx/solo.xml"), solo).unwrap();
     }
-    git(p, &["add", "."]);
-    git(p, &["commit", "-q", "-m", "base"]);
-    let head = git(p, &["rev-parse", "HEAD"]);
+    relay_core::testkit::repo::git::init(p, ".agent-relay/proyecto.toml", &config).unwrap();
+    let head = relay_core::testkit::repo::git::commit(p, "HEAD").unwrap();
     (project, gestion, head)
 }
 
@@ -100,20 +93,15 @@ fn full_repo(gate_xml: &str, solo_xml: &str) -> (tempfile::TempDir, tempfile::Te
     let p = root.path().join("app");
     std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
     std::fs::create_dir_all(p.join("fx")).unwrap();
-    git(&p, &["init", "-q", "-b", "main"]);
-    git(&p, &["config", "user.email", "t@t"]);
-    git(&p, &["config", "user.name", "t"]);
     let config = "gate = \"mkdir -p r && cp fx/gate.xml r/a.xml && exit 1\"\n\
          junit = \"r/a.xml\"\n\
          tests_glob = \"fx/tests/**/test_*.py\"\n\
          rojo = \": {tests} && mkdir -p r && cp fx/solo.xml r/a.xml && grep -q '<failure' r/a.xml && exit 1; exit 0\"\n";
-    std::fs::write(p.join(".agent-relay/proyecto.toml"), config).unwrap();
     relay_gate::arbol_generado::escribir_vigente(&p).unwrap();
     std::fs::write(p.join("fx/gate.xml"), gate_xml).unwrap();
     std::fs::write(p.join("fx/solo.xml"), solo_xml).unwrap();
-    git(&p, &["add", "."]);
-    git(&p, &["commit", "-q", "-m", "base"]);
-    let head = git(&p, &["rev-parse", "HEAD"]);
+    relay_core::testkit::repo::git::init(&p, ".agent-relay/proyecto.toml", config).unwrap();
+    let head = relay_core::testkit::repo::git::commit(&p, "HEAD").unwrap();
     (root, gestion, head)
 }
 
@@ -213,9 +201,6 @@ fn a_rerun_without_results_keeps_the_red_with_a_note() {
     let project = tempfile::tempdir().unwrap();
     let gestion = tempfile::tempdir().unwrap();
     let p = project.path();
-    git(p, &["init", "-q", "-b", "main"]);
-    git(p, &["config", "user.email", "t@t"]);
-    git(p, &["config", "user.name", "t"]);
     std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
     std::fs::create_dir_all(p.join("fx")).unwrap();
     std::fs::write(
@@ -228,9 +213,8 @@ fn a_rerun_without_results_keeps_the_red_with_a_note() {
     .unwrap();
     relay_gate::arbol_generado::escribir_vigente(p).unwrap();
     std::fs::write(p.join("fx/gate.xml"), FAIL_ONE).unwrap();
-    git(p, &["add", "."]);
-    git(p, &["commit", "-q", "-m", "base"]);
-    let head = git(p, &["rev-parse", "HEAD"]);
+    relay_core::testkit::repo::git::init(p, "fx/gate.xml", FAIL_ONE).unwrap();
+    let head = relay_core::testkit::repo::git::commit(p, "HEAD").unwrap();
     let report = run_deliver(p, gestion.path(), &head);
     let Outcome::Red { failures, .. } = report.outcome else {
         panic!("expected red: {:?}", report.outcome);

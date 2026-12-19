@@ -38,7 +38,7 @@ fn git_stdout(dir: &Path, args: &[&str]) -> String {
 /// A git repo with `build/.gitignore` tracked and `build/salida.bin` not.
 fn repo_with_tracked_gitignore() -> tempfile::TempDir {
     let wt = tempfile::tempdir().unwrap();
-    git(wt.path(), &["init"]);
+    relay_core::testkit::repo::iniciar(wt.path()).unwrap();
     git(wt.path(), &["config", "user.email", "t@t"]);
     git(wt.path(), &["config", "user.name", "t"]);
     std::fs::create_dir_all(wt.path().join("build")).unwrap();
@@ -73,7 +73,7 @@ fn tracked_gitignore_survives_untracked_output_goes() {
 #[test]
 fn dir_without_tracked_files_goes_entirely() {
     let wt = tempfile::tempdir().unwrap();
-    git(wt.path(), &["init"]);
+    relay_core::testkit::repo::iniciar(wt.path()).unwrap();
     git(wt.path(), &["config", "user.email", "t@t"]);
     git(wt.path(), &["config", "user.name", "t"]);
     std::fs::write(wt.path().join("seed.txt"), b"seed").unwrap();

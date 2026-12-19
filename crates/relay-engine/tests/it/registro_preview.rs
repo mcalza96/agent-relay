@@ -4,46 +4,43 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::repo::git::correr as git;
+use relay_core::testkit::repo::Repo;
 use relay_engine::lanzamiento::{entrada, ubicacion};
 use relay_engine::registro_preview::registrar_sin_preview;
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
-use relay_core::testkit::git::run as git;
-
 struct Caso {
-    _d: tempfile::TempDir,
+    _repo: Repo,
     root: PathBuf,
     project: PathBuf,
     head: String,
 }
 
 fn caso() -> Caso {
-    let d = tempfile::tempdir().unwrap();
-    let base = relay_core::fs::canonical(d.path()).unwrap();
-    let gestion = base.join("gestion");
+    let mut repo = Repo::nuevo().unwrap();
+    let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
-    let project = base.join("app");
+    let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
-    std::fs::write(
-        project.join(".agent-relay/proyecto.toml"),
-        format!("gestion = '{}'\nui = false\n", gestion.display()),
+    repo.escribir(
+        ".agent-relay/proyecto.toml",
+        &format!("gestion = '{}'\nui = false\n", gestion.display()),
     )
     .unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    let main = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["checkout", "-qb", "dev/T-1"]);
-    std::fs::write(project.join("a.txt"), "dos\n").unwrap();
-    git(&project, &["commit", "-qam", "pr"]);
-    let head = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["checkout", "-q", "main"]);
+    repo.escribir("a.txt", "uno\n").unwrap();
+    repo.git(&["add", "-A"]).unwrap();
+    repo.git(&["commit", "-q", "--amend", "-m", "base"])
+        .unwrap();
+    let main = repo.git(&["rev-parse", "HEAD"]).unwrap();
+    repo.git(&["push", "-qf", "origin", "main"]).unwrap();
+    repo.git(&["checkout", "-qb", "dev/T-1"]).unwrap();
+    repo.escribir("a.txt", "dos\n").unwrap();
+    repo.cometer("pr").unwrap();
+    let head = repo.head().to_string();
+    repo.git(&["checkout", "-q", "main"]).unwrap();
     let (dir, rama) = ubicacion(&project, "T-1");
     let lanz = json!({"id": "T-1", "project": project, "branch": rama, "base": main,
                       "directory": dir, "gestion": gestion});
@@ -59,7 +56,7 @@ fn caso() -> Caso {
     }
     std::fs::write(root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
     Caso {
-        _d: d,
+        _repo: repo,
         root,
         project,
         head,
@@ -139,7 +136,6 @@ fn the_empty_preview_is_recorded_with_the_observed_pr() {
 #[test]
 fn a_merged_rebased_pr_records_the_empty_preview() {
     let c = caso();
-    let base = c.project.parent().unwrap().to_path_buf();
     git(&c.project, &["checkout", "-q", "main"]);
     std::fs::write(c.project.join("a.txt"), "main\n").unwrap();
     git(&c.project, &["commit", "-qam", "main2"]);
@@ -153,16 +149,6 @@ fn a_merged_rebased_pr_records_the_empty_preview() {
         &["merge", "-q", "--no-ff", "-m", "merge", "pr-reb"],
     );
     let merge_sha = git(&c.project, &["rev-parse", "HEAD"]);
-    git(&base, &["init", "-q", "--bare", "origin.git"]);
-    git(
-        &c.project,
-        &[
-            "remote",
-            "add",
-            "origin",
-            &base.join("origin.git").to_string_lossy(),
-        ],
-    );
     git(&c.project, &["push", "-q", "origin", "main"]);
     git(&c.project, &["fetch", "-q", "origin"]);
     let mut r = recibo(&c);
