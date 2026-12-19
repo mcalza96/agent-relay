@@ -184,6 +184,14 @@ impl Opencode {
         if !matches!(outcome, Some("failed") | Some("interrupted")) {
             return None;
         }
+        // The failed idle is not the last word when a later turn is already
+        // in flight: an interrupted turn that was resumed says nothing
+        // about the session now. The state probe (same store, same orphan
+        // rule as the quota) answers that; without it the old fail-closed
+        // reading stays.
+        if matches!(self.estado(sesion), Ok(Estado::Ocupada)) {
+            return None;
+        }
         let mensaje = match data.get("error") {
             Some(serde_json::Value::Object(e)) => e
                 .get("message")
