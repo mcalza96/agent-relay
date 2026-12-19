@@ -903,3 +903,20 @@ fn a_system_question_names_the_event_never_the_refused_reply() {
         "{texto}"
     );
 }
+
+#[test]
+fn a_person_reminder_names_the_reply_that_closes_it() {
+    // The person branch of `texto` (siguiente.rs): the reply that closes the
+    // obligation names the sender, the PO mailbox and the id.
+    let e = fila("claude", None);
+    let texto = texto(
+        &siguiente(e.objeto.as_deref(), &hechos_de(&e)),
+        &e,
+        "inbox",
+        "claude",
+    );
+    assert!(
+        texto.contains("--to claude --from PM-x --re M-9"),
+        "{texto}"
+    );
+}
