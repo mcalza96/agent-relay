@@ -10,6 +10,8 @@
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::Path;
 use std::process::{Command, Stdio};
+
+use crate::superficie::{Abierta, Superficie};
 use std::time::{Duration, Instant};
 
 /// The CLI gets this long to print its session id (`_LIMITE_CLI_S`).
@@ -121,19 +123,80 @@ pub fn arrancar_con(
     // Last: on macOS it replaces the exec so the agent, not relay, answers
     // for its file access to the privacy prompts.
     relay_core::proceso::responsable_propio(&mut mando, env);
-    let mut hijo = mando.spawn().map_err(|e| falla(e.to_string()))?;
+    let hijo = mando.spawn().map_err(|e| falla(e.to_string()))?;
     if let Err(nota) = relay_core::dev_limits::lower_child_priority(hijo.id()) {
         eprintln!("[aviso] dev keeps the launcher priority ({nota}); launching anyway");
     }
     if let Some(sid) = conocida.filter(|s| !s.is_empty()) {
         return Ok((sid.to_string(), soltar(hijo)));
     }
+    esperar_sesion(Hijo(hijo), salida, &err_ruta, sesion, limite)
+}
+
+/// A process the launcher watches until it prints its session id: its own
+/// child, or one a surface hosts (ORCA-ADAPTER).
+trait Vigilado {
+    /// `Some(code)` once it ended.
+    fn terminado(&mut self) -> Option<Option<i32>>;
+    fn matar(&mut self);
+    /// Lets go of it, returning the pid the dev watcher follows.
+    fn soltar(self) -> u32;
+}
+
+struct Hijo(std::process::Child);
+
+impl Vigilado for Hijo {
+    fn terminado(&mut self) -> Option<Option<i32>> {
+        self.0.try_wait().ok().flatten().map(|e| e.code())
+    }
+    fn matar(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+    fn soltar(self) -> u32 {
+        soltar(self.0)
+    }
+}
+
+/// A process a surface hosts: alive while its pid is, stopped by closing
+/// its tab.
+struct Hospedado<'a> {
+    superficie: &'a dyn Superficie,
+    abierta: Abierta,
+}
+
+impl Vigilado for Hospedado<'_> {
+    fn terminado(&mut self) -> Option<Option<i32>> {
+        (!relay_core::proceso::viva_u64(u64::from(self.abierta.pid))).then_some(None)
+    }
+    fn matar(&mut self) {
+        let _ = self.superficie.cerrar(&self.abierta.handle);
+    }
+    fn soltar(self) -> u32 {
+        self.abierta.pid
+    }
+}
+
+/// Tails `salida` until `sesion` finds an id in a complete stdout line
+/// (then lets go of `proceso`), the process ends (its output and code) or
+/// `limite` passes (it is stopped).
+fn esperar_sesion(
+    mut proceso: impl Vigilado,
+    salida: &Path,
+    err_ruta: &Path,
+    sesion: &dyn Fn(&str) -> Option<String>,
+    limite: Duration,
+) -> Result<(String, u32), SinSesion> {
+    let falla = |salida: String| SinSesion {
+        salida,
+        codigo: None,
+    };
     let mut lector = BufReader::new(std::fs::File::open(salida).map_err(|e| falla(e.to_string()))?);
     let mut leido = String::new();
     let mut linea = String::new();
     let inicio = Instant::now();
     loop {
-        let terminado = hijo.try_wait().ok().flatten();
+        let terminado = proceso.terminado();
         // Read every complete line written so far; a partial one waits.
         loop {
             linea.clear();
@@ -142,7 +205,7 @@ pub fn arrancar_con(
                 Ok(n) if n > 0 && (linea.ends_with('\n') || terminado.is_some()) => {
                     leido.push_str(&linea);
                     if let Some(sid) = sesion(linea.trim()) {
-                        return Ok((sid, soltar(hijo)));
+                        return Ok((sid, proceso.soltar()));
                     }
                 }
                 _ => {
@@ -151,24 +214,113 @@ pub fn arrancar_con(
                 }
             }
         }
-        if let Some(estado) = terminado {
-            let err = std::fs::read_to_string(&err_ruta).unwrap_or_default();
+        if let Some(codigo) = terminado {
+            let err = std::fs::read_to_string(err_ruta).unwrap_or_default();
             let salida = [leido.trim(), err.trim()]
                 .iter()
                 .filter(|s| !s.is_empty())
                 .copied()
                 .collect::<Vec<_>>()
                 .join("\n");
-            return Err(SinSesion {
-                salida,
-                codigo: estado.code(),
-            });
+            return Err(SinSesion { salida, codigo });
         }
         if inicio.elapsed() >= limite {
-            let _ = hijo.kill();
-            let _ = hijo.wait();
+            proceso.matar();
             return Err(falla(format!("no sessionID in {}s", limite.as_secs())));
         }
         std::thread::sleep(PAUSA);
     }
+}
+
+/// How a launch started: the session id, the pid the dev watcher follows
+/// and, when a surface hosts it, the receipt record of its tab.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Arrancado {
+    pub sid: String,
+    pub pid: u32,
+    pub superficie: Option<serde_json::Value>,
+}
+
+/// [`arrancar_con`] through `superficie` when one is configured
+/// (ORCA-ADAPTER): the same argv, env and prompt run in a visible tab
+/// titled `titulo`, stdout still lands in `salida` (and in the tab) and the
+/// launcher tails it exactly as for its own child. Fails open: a surface
+/// that is unavailable or refuses the tab leaves one `[aviso]` line in the
+/// launcher's log and the launch goes direct, as without a surface.
+#[allow(clippy::too_many_arguments)]
+pub fn arrancar_en(
+    superficie: Option<&dyn Superficie>,
+    titulo: &str,
+    cmd: &[String],
+    prompt: &str,
+    dir: &Path,
+    salida: &Path,
+    env: &[(String, String)],
+    sesion: &dyn Fn(&str) -> Option<String>,
+    conocida: Option<&str>,
+    limite: Duration,
+) -> Result<Arrancado, SinSesion> {
+    let directo = || {
+        arrancar_con(cmd, prompt, dir, salida, env, sesion, conocida, limite).map(|(sid, pid)| {
+            Arrancado {
+                sid,
+                pid,
+                superficie: None,
+            }
+        })
+    };
+    let Some(s) = superficie else {
+        return directo();
+    };
+    if !s.disponible() {
+        eprintln!(
+            "[aviso] surface {} unavailable; launching {titulo} directly",
+            s.nombre()
+        );
+        return directo();
+    }
+    let falla = |salida: String| SinSesion {
+        salida,
+        codigo: None,
+    };
+    let cmd = relay_core::dev_limits::low_priority_argv(cmd);
+    let Some((programa, args)) = cmd.split_first() else {
+        return Err(falla("empty command".into()));
+    };
+    let argv: Vec<String> = std::iter::once(resolver(programa).to_string_lossy().into_owned())
+        .chain(args.iter().cloned())
+        .collect();
+    let err_ruta = relay_core::logs_dev::ruta_err(salida);
+    std::fs::File::create(salida).map_err(|e| falla(e.to_string()))?;
+    std::fs::File::create(&err_ruta).map_err(|e| falla(e.to_string()))?;
+    let guion = crate::superficie::ruta_guion(salida);
+    std::fs::write(
+        &guion,
+        crate::superficie::guion(&argv, prompt, env, dir, salida, &err_ruta),
+    )
+    .map_err(|e| falla(e.to_string()))?;
+    let abierta = match s.abrir(dir, titulo, &crate::superficie::comando_guion(&guion)) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!(
+                "[aviso] surface {} refused {titulo} ({e}); launching directly",
+                s.nombre()
+            );
+            return directo();
+        }
+    };
+    let registro = crate::superficie::recibo(s, &abierta);
+    let proceso = Hospedado {
+        superficie: s,
+        abierta,
+    };
+    let (sid, pid) = match conocida.filter(|c| !c.is_empty()) {
+        Some(c) => (c.to_string(), proceso.soltar()),
+        None => esperar_sesion(proceso, salida, &err_ruta, sesion, limite)?,
+    };
+    Ok(Arrancado {
+        sid,
+        pid,
+        superficie: Some(registro),
+    })
 }

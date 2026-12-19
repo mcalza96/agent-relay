@@ -58,6 +58,7 @@ mod mapa_uso;
 mod migrar_descartes_cli;
 mod motor_unico;
 mod nextest_tope;
+mod orca_vistas_cli;
 mod pr_watch_scan_cli;
 mod pulso_cli;
 mod raiz_symlink;

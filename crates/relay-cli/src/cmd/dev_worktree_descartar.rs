@@ -494,6 +494,7 @@ pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String
     let propio = harness_propio(&project);
     let harness = relay_engine::sesion_dev::harness_de(&entry, &propio).to_string();
     let sesion = texto(&entry, "session").to_string();
+    relay_engine::sesion_dev::cerrar_superficie(root, id);
     let pids = relay_harness::sesion::pids_corrida(id);
     // Another harness has no session interrupt: only its run processes can
     // stop it, so an idle stub retires like before (M-11150 keeps passing).
