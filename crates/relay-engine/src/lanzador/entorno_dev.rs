@@ -133,6 +133,19 @@ pub fn adapters_dir(relay: Option<&Path>) -> Option<PathBuf> {
     Some(crate::firmante::dir_adapters(skill))
 }
 
+/// Adds the agent token of the launch (`AGENT_RELAY_AGENTE`) to a dev
+/// environment (IDENTIDAD-AGENTE). It is not part of the inherited
+/// allowlist: the launcher injects it, so a relaunch of the same request
+/// reuses the token stored in its entry while the provider id may change.
+pub fn con_agente(entorno: &mut Vec<(String, String)>, token: Option<&str>) {
+    let Some(token) = token.map(str::trim).filter(|t| !t.is_empty()) else {
+        return;
+    };
+    let clave = relay_core::identidad::VARIABLE;
+    entorno.retain(|(k, _)| k != clave);
+    entorno.push((clave.to_string(), token.to_string()));
+}
+
 fn is_foreign(nombre: &str, decl: &Declaracion) -> bool {
     decl.known_keys.iter().any(|k| k == nombre) && decl.model_key.as_deref() != Some(nombre)
 }
@@ -333,6 +346,27 @@ mod tests {
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
         assert_eq!(mapa["LANG"], "C");
+    }
+
+    /// IDENTIDAD-AGENTE (b): el token del lanzamiento llega al hijo, y un
+    /// relanzamiento del mismo pedido lo reusa (el id del proveedor cambia).
+    #[test]
+    fn the_agent_token_reaches_the_dev_child_and_is_not_duplicated() {
+        let mut entorno = entorno_hijo(&padre(), &BTreeMap::new(), &decl_opencode());
+        con_agente(&mut entorno, Some("tok-1"));
+        con_agente(&mut entorno, Some("tok-1"));
+        let tokens: Vec<&str> = entorno
+            .iter()
+            .filter(|(k, _)| k == relay_core::identidad::VARIABLE)
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(tokens, ["tok-1"]);
+        // Sin token (o vacío) el entorno queda como estaba.
+        let mut sin = entorno_hijo(&padre(), &BTreeMap::new(), &decl_opencode());
+        let antes = sin.clone();
+        con_agente(&mut sin, None);
+        con_agente(&mut sin, Some("  "));
+        assert_eq!(sin, antes);
     }
 
     #[test]

@@ -82,6 +82,13 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     {
         return crate::salida::falla("relay registrar", &format!("cannot register: {e}"));
     }
+    // IDENTIDAD-AGENTE: el token del proceso queda en la fila; el id del
+    // proveedor es un atributo que `/clear` puede cambiar.
+    if let Some(token) = relay_core::identidad::token_de(sistema) {
+        if let Err(e) = relay_log::sesiones::vincular_token(&base, &sesion, &rol, &token) {
+            return crate::salida::falla("relay registrar", &format!("cannot bind token: {e}"));
+        }
+    }
     println!("registered {sesion} as {rol} ({harness}); export AGENT_RELAY_SESION={sesion}");
     0
 }

@@ -483,7 +483,8 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             uniq = format!("{base}-{n}");
         }
         let mut data = json!({"id": uniq, "pm": q.pm, "ticket": q.ticket, "prompt": prompt, "from": q.sender.unwrap_or(q.pm),
-            "created": local("%Y-%m-%d %H:%M %z"), "status": "pending", "retry": q.retry, "project": project, "harness": q.harness});
+            "created": local("%Y-%m-%d %H:%M %z"), "status": "pending", "retry": q.retry, "project": project, "harness": q.harness,
+            "agente": relay_harness::cli_harness::uuid_sesion()});
         if let Some(sha) = q.retry_sha.filter(|s| !s.is_empty()) {
             data["retry_sha"] = json!(sha);
         }
