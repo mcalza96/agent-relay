@@ -702,6 +702,7 @@ fn entregar_pr(m: &Mundo, estado: &str, pr: u64) {
 /// of an open PR is not discarded: the PM closes the PR first. A
 /// `superseded` receipt with the same PR, or a `delivered` one whose PR is
 /// closed, still discards.
+#[cfg(unix)]
 #[test]
 fn a_delivered_owner_of_an_open_pr_is_refused() {
     let args = ["descartar", "--pedido", ID, "--causa", "choque-pr"];
