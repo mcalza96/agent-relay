@@ -5,7 +5,6 @@
 //! p50/p90 in minutes, overall and per delivery day. A delivery whose send
 //! fact was retired is counted apart, never estimated.
 
-use super::fecha::Ts;
 use super::fuentes::Fuentes;
 use super::{Medida, Ventana, SIN};
 use std::collections::BTreeMap;
@@ -80,6 +79,7 @@ pub fn m11_latencia_despertar(f: &Fuentes, v: &Ventana) -> Medida {
 mod tests {
     use super::super::fuentes::Despertar;
     use super::*;
+    use crate::metricas::fecha::Ts;
 
     fn despertar(enviado: Option<&str>, entregado: &str) -> Despertar {
         Despertar {
