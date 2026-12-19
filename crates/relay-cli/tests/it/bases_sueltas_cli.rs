@@ -5,10 +5,8 @@
 //! delivered to the inbox mailboxes.
 #![allow(clippy::expect_used)]
 
-use std::process::Command;
-
 fn relay(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_relay"))
+    relay_core::testkit::bin::relay!()
         .args(args)
         .output()
         .expect("relay runs")
@@ -94,7 +92,7 @@ fn gestion_root_with_board_wins_over_scrum_gestion() {
     std::fs::create_dir_all(otra.join("inbox")).expect("otra inbox");
 
     let gestion_arg = gestion.to_string_lossy().into_owned();
-    let shown = Command::new(env!("CARGO_BIN_EXE_relay"))
+    let shown = relay_core::testkit::bin::relay!()
         .env("SCRUM_GESTION", otra.as_os_str())
         .env_remove("GESTION")
         .args(["status", "revisar", &gestion_arg])

@@ -3,13 +3,12 @@
 //! the printed command must be accepted as is, including `--re` to the
 //! system-sent `M` it reminds.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
 use relay_avisos::siguiente::{hechos_de, siguiente, texto};
 
 fn relay(args: &[&str]) -> (i32, String, String) {
-    let mut cmd = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")));
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.args(args);
     // The native send wakes the addressee; the suite never launches anything.
     cmd.env("SCRUM_TEST_REPO", "1");

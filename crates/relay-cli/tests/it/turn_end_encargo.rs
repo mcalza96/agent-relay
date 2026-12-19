@@ -10,7 +10,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const CUANDO: &str = "2026-12-01 12:00 +0000";
 
@@ -29,7 +29,7 @@ fn temporal(nombre: &str) -> PathBuf {
 }
 
 fn relay(inbox: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_relay"))
+    relay_core::testkit::bin::relay!()
         .args(args)
         .env("RELAY_INBOX_CUANDO", CUANDO)
         .env("SCRUM_TEST_REPO", inbox)
@@ -66,7 +66,7 @@ fn encargar(inbox: &Path, objeto: &str) -> String {
 /// One Stop event closing with a plain report; returns the hook's JSON (Null
 /// when it prints nothing).
 fn parar(inbox: &Path, repo: &Path, activo: bool) -> serde_json::Value {
-    let mut hijo = Command::new(env!("CARGO_BIN_EXE_relay"))
+    let mut hijo = relay_core::testkit::bin::relay!()
         .args(["turn-end", "--to", "PM-x", "--inbox"])
         .arg(inbox)
         .stdin(Stdio::piped())

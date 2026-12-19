@@ -5,7 +5,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 fn temporal(nombre: &str) -> PathBuf {
     let n = std::time::SystemTime::now()
@@ -33,7 +33,7 @@ fn preparar(nombre: &str) -> (PathBuf, PathBuf) {
         "| Ticket | Lane | Depends on | Estado |\n| T-1 algo | PO | x | pending |\n",
     )
     .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_relay"))
+    let out = relay_core::testkit::bin::relay!()
         .args(["mandate", "open", "--inbox"])
         .arg(&inbox)
         .args([
@@ -68,7 +68,7 @@ fn parar_con(
     cierre: &str,
     transcript: Option<&Path>,
 ) -> serde_json::Value {
-    let mut hijo = Command::new(env!("CARGO_BIN_EXE_relay"))
+    let mut hijo = relay_core::testkit::bin::relay!()
         .args(["turn-end", "--to", "PO", "--inbox"])
         .arg(inbox)
         .stdin(Stdio::piped())

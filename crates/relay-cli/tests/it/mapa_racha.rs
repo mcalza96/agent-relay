@@ -7,7 +7,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn proyecto(consulta: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -29,7 +28,7 @@ fn racha(
     herramienta: &str,
     objetivo: &str,
 ) -> (i32, String) {
-    let out = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")))
+    let out = relay_core::testkit::bin::relay!()
         .args([
             "mapa",
             "racha",
@@ -99,7 +98,7 @@ fn a_missing_query_program_returns_empty_and_exit_zero() {
 #[test]
 fn consulta_runs_the_config_template_for_the_worktree() {
     let (_dir, wt, estado) = proyecto("echo MAPA-C {q} {worktree}");
-    let out = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")))
+    let out = relay_core::testkit::bin::relay!()
         .args([
             "mapa",
             "consulta",
@@ -118,7 +117,7 @@ fn consulta_runs_the_config_template_for_the_worktree() {
     );
     // No config at all: still fail-open.
     let sin = tempfile::tempdir().expect("tempdir");
-    let out = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")))
+    let out = relay_core::testkit::bin::relay!()
         .args([
             "mapa",
             "consulta",

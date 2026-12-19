@@ -2,11 +2,8 @@
 //! production door over `relay_request::alarmas::alarma_infra_interrumpida`.
 //! The live case is a queue row with no JUnit: one notice, then silence.
 
-use std::path::PathBuf;
-use std::process::Command;
-
 fn relay(args: &[&str]) -> (i32, String, String) {
-    let mut cmd = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")));
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.args(args);
     // The native alarm wakes the addressee; the suite never launches anything.
     cmd.env("SCRUM_TEST_REPO", "1");

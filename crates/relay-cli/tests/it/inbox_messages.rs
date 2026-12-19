@@ -3,11 +3,8 @@
 //! previous skill row read. The live case is the skill sync, which stops
 //! parsing mailbox files and dates in Python.
 
-use std::path::PathBuf;
-use std::process::Command;
-
 fn relay(args: &[&str]) -> (i32, String, String) {
-    let mut cmd = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")));
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.args(args);
     cmd.env("SCRUM_TEST_REPO", "1");
     match cmd.output() {

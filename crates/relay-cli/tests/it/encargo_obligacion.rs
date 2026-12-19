@@ -6,7 +6,7 @@
 #![allow(clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 const CUANDO: &str = "2026-12-08 15:04 +0000";
 
@@ -14,7 +14,7 @@ fn relay(inbox: &Path, args: &[&str]) -> Output {
     // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
     // fixture provisions the marker the writer would create on first send.
     std::fs::create_dir_all(inbox.join(".relay")).expect("mailbox marker");
-    Command::new(env!("CARGO_BIN_EXE_relay"))
+    relay_core::testkit::bin::relay!()
         .args(args)
         .env("RELAY_INBOX_CUANDO", CUANDO)
         .env("SCRUM_TEST_REPO", inbox)
@@ -857,7 +857,7 @@ fn relay_db(inbox: &Path, db: &Path, args: &[&str]) -> Output {
     // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
     // fixture provisions the marker the writer would create on first send.
     std::fs::create_dir_all(inbox.join(".relay")).expect("mailbox marker");
-    Command::new(env!("CARGO_BIN_EXE_relay"))
+    relay_core::testkit::bin::relay!()
         .args(args)
         .env("RELAY_INBOX_CUANDO", CUANDO)
         .env("SCRUM_TEST_REPO", inbox)
