@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
-use crate::format::{format_read, is_id, is_valid_name, normalize, render, Message};
+use crate::format::{format_read, is_valid_name, normalize, render, Message};
 use crate::{semilla, Error};
 
 /// Parameters of `send`. `when` fixes the timestamp (clock injection in tests).
@@ -601,14 +601,4 @@ pub fn seconds(text: &str) -> Option<i64> {
     };
     let dias = relay_core::entorno::dias_desde_civil(year, i64::from(month), i64::from(day));
     Some(dias * 86_400 + hour * 3600 + minute * 60 + second - offset)
-}
-
-/// An `M-NNN` ID and its number, for boundary tests.
-#[must_use]
-pub fn number(id: &str) -> Option<i64> {
-    if is_id(id) {
-        id[2..].parse().ok()
-    } else {
-        None
-    }
 }

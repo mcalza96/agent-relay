@@ -102,6 +102,7 @@ impl Ejecutor for EfectosMotor<'_> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
+        crate::sesion_dev::cerrar_superficie(self.raiz, pedido);
         let proceso = crate::reacciones::proceso_dev(&datos);
         let _ = crate::detencion::marcar(self.raiz, pedido, crate::detencion::DETENIENDO, None);
         let resultado =

@@ -346,3 +346,21 @@ test('Candado sesión al leer: inbox read recibe AGENT_RELAY_SESION con el id de
     AGENT_RELAY_BUZON: 'PM-prueba',
   })
 })
+
+test('BUZON-RERESUELVE: a session re-registered under another mailbox is woken by the new one', async ($, on) => {
+  const argv: unknown[][] = []
+  const avisos: string[] = []
+  const o: Opciones = { mtime: () => 1000, argv, avisos, ids: ['M-7'], buzon: 'PO' }
+  const reloj = preparar(on, o)
+  await $.session.start(origen)
+  // The registry now names another mailbox for this session (relay registrar --rol ...).
+  o.buzon = 'claude'
+  await $.turn.start({ text: 'trabajando', turnId: 't1' })
+  await $.turn.complete({
+    answer: 'OK', durationMs: 10, isAborted: false, turnId: 't1', reason: 'answer',
+  })
+  await reloj.settle()
+  expect(argv.some(a => a.includes('claude') && a.includes('read'))).toBe(true)
+  expect(avisos).toHaveLength(1)
+  expect(avisos[0]).toContain('buzón claude (M-7)')
+})

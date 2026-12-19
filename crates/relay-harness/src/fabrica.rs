@@ -6,6 +6,7 @@ use crate::despertar_grok::GrokDespertarHarness;
 use crate::harness_opencode::{CliApi, OpencodeHarness};
 use crate::lanzar_opencode::Lanzar;
 use crate::sesion::Opencode;
+use crate::superficie::{Orca, Superficie};
 use crate::Harness;
 use relay_core::proceso::{Detencion, Fuente};
 use std::path::{Path, PathBuf};
@@ -53,6 +54,28 @@ pub fn detener_de_recibo(
     proceso: Option<(u32, u64)>,
 ) -> Detencion {
     detener_con(harness, &binario_claude(), sesion, pedido, proceso)
+}
+
+/// The surface adapter `nombre` names (ORCA-ADAPTER), or `None` for an
+/// unknown name: the port owns this map too, so the engine passes the role
+/// config's `superficie` through without matching it.
+#[must_use]
+pub fn superficie_con(nombre: &str) -> Option<Box<dyn Superficie>> {
+    match nombre {
+        "orca" => Some(Box::new(Orca::en("orca"))),
+        _ => None,
+    }
+}
+
+/// Closes the tab the receipt's `superficie` record (`{"nombre", "handle"}`)
+/// names. Best effort: the harness stop still runs after it.
+pub fn cerrar_de_recibo(superficie: &serde_json::Value) -> Result<(), String> {
+    let nombre = superficie.get("nombre").and_then(serde_json::Value::as_str);
+    let handle = superficie.get("handle").and_then(serde_json::Value::as_str);
+    match (nombre.and_then(superficie_con), handle) {
+        (Some(s), Some(h)) if !h.is_empty() => s.cerrar(h),
+        _ => Ok(()),
+    }
 }
 
 /// Config the wake needs beyond the registry row.

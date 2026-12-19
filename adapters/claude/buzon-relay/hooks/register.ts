@@ -18,6 +18,10 @@ type Revisar = (ruta: string) => Promise<void>
 let revisar: Revisar | null = null
 let raizInbox: string | null = null
 let rutaBuzon: string | null = null
+// BUZON-RERESUELVE: the mailbox is asked again on every idle edge. A session
+// whose role changed after it started (re-registered under another mailbox)
+// otherwise watched its old mailbox for the rest of its life.
+let reresolver: (() => Promise<void>) | null = null
 
 type Quien = { inbox: string; buzon: string | null }
 
@@ -90,7 +94,10 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       enTurno = false
       // Lo que llegó durante el turno se atiende al quedar inactiva, sin reloj.
-      if (revisar && rutaBuzon) void revisar(rutaBuzon)
+      void (async () => {
+        if (reresolver) await reresolver()
+        if (revisar && rutaBuzon) await revisar(rutaBuzon)
+      })()
     }
     return next(e)
   })
@@ -113,6 +120,7 @@ export const register: Register = on => {
     revisar = null
     raizInbox = null
     rutaBuzon = null
+    reresolver = null
     if (!e.isInteractive) return next(e)  // una sesión -p ya la despierta el driver
 
     const argv = await argvDe($)
@@ -128,13 +136,27 @@ export const register: Register = on => {
       return next(e)
     }
     raizInbox = q.inbox
-    const rutaInicial = `${q.inbox}/${q.buzon}.md`
+    let rutaInicial = `${q.inbox}/${q.buzon}.md`
     rutaBuzon = rutaInicial
     // Línea base: sin correo nuevo no se lanza ningún proceso.
     let ultimoMtime = (await $.fs.stat(rutaInicial).catch(() => undefined))?.mtimeMs ?? 0
     let ocupado = false
-    const raizFija = q.inbox
-    const buzon = q.buzon
+    let raizFija = q.inbox
+    let buzon = q.buzon
+    const cwd = e.cwd.replace(/[\\/]+$/, '')
+    reresolver = async () => {
+      const nuevo = await quien($, argv, cwd, sesion)
+      if (!nuevo?.buzon) return
+      const ruta = `${nuevo.inbox}/${nuevo.buzon}.md`
+      if (ruta === rutaInicial) return
+      raizFija = nuevo.inbox
+      buzon = nuevo.buzon
+      rutaInicial = ruta
+      rutaBuzon = ruta
+      raizInbox = nuevo.inbox
+      ultimoMtime = 0  // the new mailbox's unread mail is read at once
+      $.ui.status(`buzón: ahora ${buzon}`)
+    }
 
     revisar = async (ruta: string) => {
       if (ocupado || enTurno) return
@@ -191,6 +213,11 @@ export const register: Register = on => {
 
   on('classic.FileChanged', async ($, e, next) => {
     if (revisar && e.event !== 'unlink' && e.file_path) void revisar(e.file_path)
-    return next(e)
+    const r = await next(e)
+    // After a re-resolve the watch list follows the current mailbox.
+    if (rutaBuzon && e.file_path && e.file_path !== rutaBuzon) {
+      return { ...(r ?? {}), watchPaths: [rutaBuzon] }
+    }
+    return r
   })
 }

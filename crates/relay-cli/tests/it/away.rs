@@ -59,27 +59,13 @@ fn ciclo_abrir_ver_estado_cerrar() {
 #[test]
 fn fusion_sin_ventana_rechaza_antes_del_gate() {
     let tmp = buzon();
-    let repo = tmp.path().join("repo");
-    std::fs::create_dir_all(&repo).expect("repo");
-    git(&repo, &["init", "-q", "-b", "main"]);
-    std::fs::write(repo.join("f.txt"), "uno\n").expect("f");
-    git(&repo, &["add", "-A"]);
-    git(&repo, &["commit", "-qm", "base"]);
-    let desnudo = tmp.path().join("origin.git");
-    std::fs::create_dir_all(&desnudo).expect("bare");
-    git(&desnudo, &["init", "-q", "--bare"]);
-    git(
-        &repo,
-        &[
-            "remote",
-            "add",
-            "origin",
-            &relay_core::fs::url_git_local(&desnudo),
-        ],
-    );
-    git(&repo, &["checkout", "-qb", "PO-1/fix"]);
-    git(&repo, &["push", "-q", "origin", "main", "PO-1/fix"]);
-    let head = git_salida(&repo, &["rev-parse", "HEAD"]);
+    let mundo = relay_core::testkit::repo::Repo::nuevo().unwrap();
+    let repo = mundo.app().to_path_buf();
+    mundo.git(&["checkout", "-qb", "PO-1/fix"]).unwrap();
+    mundo
+        .git(&["push", "-q", "origin", "main", "PO-1/fix"])
+        .unwrap();
+    let head = mundo.git(&["rev-parse", "HEAD"]).unwrap();
     let inbox = tmp.path().join("PO-1.md");
     std::fs::write(&inbox, "buzon\n").expect("inbox");
     let inbox = inbox.to_string_lossy().into_owned();
@@ -128,33 +114,6 @@ fn fusion_sin_ventana_rechaza_antes_del_gate() {
         error.contains("away window closed: the owner merges"),
         "{error}"
     );
-}
-
-fn git(repo: &std::path::Path, args: &[&str]) {
-    let salida = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@t")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@t")
-        .output()
-        .expect("git");
-    assert!(salida.status.success(), "{args:?}");
-}
-
-fn git_salida(repo: &std::path::Path, args: &[&str]) -> String {
-    let salida = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .output()
-        .expect("git");
-    assert!(salida.status.success(), "{args:?}");
-    String::from_utf8_lossy(&salida.stdout).trim().to_owned()
 }
 
 #[test]

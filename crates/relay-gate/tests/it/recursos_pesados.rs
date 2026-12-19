@@ -3,48 +3,24 @@
 //! Without `[resources.heavy]` the PATH is untouched (criterion 4).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use relay_core::testkit::repo::{Constructor, Repo};
 use relay_gate::delivery::{deliver, Outcome, Request};
 use relay_git::arbol::GitCli;
 use std::path::Path;
-use std::process::Command;
 
 const PASS: &str = r#"<testsuite tests="2" failures="0" errors="0"><testcase classname="m" name="a"/><testcase classname="m" name="b"/></testsuite>"#;
 
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
-fn repo(config: &str) -> (tempfile::TempDir, tempfile::TempDir, String) {
-    let project = tempfile::tempdir().unwrap();
+fn repo(config: &str) -> (Repo, tempfile::TempDir, String) {
+    let mut project = Repo::con(
+        Constructor::nuevo()
+            .config(config)
+            .archivo("fx/pass.xml", PASS),
+    )
+    .unwrap();
     let gestion = tempfile::tempdir().unwrap();
-    let p = project.path();
-    git(p, &["init", "-q", "-b", "main"]);
-    git(p, &["config", "user.email", "t@t"]);
-    git(p, &["config", "user.name", "t"]);
-    std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
-    std::fs::create_dir_all(p.join("fx")).unwrap();
-    std::fs::write(p.join(".agent-relay/proyecto.toml"), config).unwrap();
-    relay_gate::arbol_generado::escribir_vigente(p).unwrap();
-    std::fs::write(p.join("fx/pass.xml"), PASS).unwrap();
-    git(p, &["add", "."]);
-    git(p, &["commit", "-q", "-m", "base"]);
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(p)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .unwrap();
-    let head = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    relay_gate::arbol_generado::escribir_vigente(project.app()).unwrap();
+    project.cometer("arbol").unwrap();
+    let head = project.head().to_string();
     (project, gestion, head)
 }
 
@@ -70,7 +46,7 @@ fn gate_phases_run_with_the_heavy_shim_path() {
          [resources.heavy]\n\
          commands = [\"cargo build\"]\n",
     );
-    let report = deliver_report(p.path(), g.path(), &head);
+    let report = deliver_report(p.app(), g.path(), &head);
     assert_eq!(report.outcome, Outcome::Ok);
     // The shims live under the machine dir, which the test setup points at
     // a scratch dir: never the real `~/.agent-relay`.
@@ -93,7 +69,7 @@ fn gate_phases_without_heavy_have_no_shim_path() {
          junit = [\"r/a.xml\"]\n",
     );
     let before = std::env::var_os("PATH").unwrap_or_default();
-    let report = deliver_report(p.path(), g.path(), &head);
+    let report = deliver_report(p.app(), g.path(), &head);
     assert_eq!(report.outcome, Outcome::Ok);
     let seen = format!("PATH={}", before.to_string_lossy());
     assert!(

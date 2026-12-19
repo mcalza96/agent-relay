@@ -27,46 +27,21 @@ fn relay(args: &[&str], env_extra: &[(&str, &str)]) -> (i32, String, String) {
     }
 }
 
-fn git(repo: &Path, args: &[&str]) {
-    let o = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@t")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@t")
-        .output()
-        .expect("git");
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-}
-
-fn toca(repo: &Path, ruta: &str, contenido: &str) {
-    let destino = repo.join(ruta);
-    std::fs::create_dir_all(destino.parent().expect("padre")).expect("mkdir");
-    std::fs::write(&destino, contenido).expect("escribe");
-}
-
 fn repo_fixture() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().expect("tempdir");
     let repo = tmp.path().join("repo");
+    // Bug 1 (PY-REFS-RESIDUO): checkout marker.
+    relay_core::testkit::repo::git::init(&repo, "Cargo.toml", "[workspace]\n").expect("repo");
+    for d in ["scripts", "scripts/cli", "adapters/a"] {
+        std::fs::create_dir_all(repo.join(d)).expect("mkdir");
+    }
     for (ruta, contenido) in [
-        // Bug 1 (PY-REFS-RESIDUO): checkout marker.
-        ("Cargo.toml", "[workspace]\n"),
         ("scripts/relay.py", "def main(argv=None):\n    return 0\n"),
         ("scripts/cli/relay.py", "MAIN = 1\n"),
         ("adapters/a/b.py", "B = 1\n"),
     ] {
-        toca(&repo, ruta, contenido);
+        relay_core::testkit::repo::git::cometer(&repo, ruta, contenido, "fixture").expect("repo");
     }
-    git(&repo, &["init", "-q", "-b", "main"]);
-    git(&repo, &["add", "-A"]);
-    git(&repo, &["commit", "-qm", "fixture"]);
     tmp
 }
 

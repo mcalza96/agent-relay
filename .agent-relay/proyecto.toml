@@ -183,6 +183,9 @@ modelo = "opencode-go/iceman-contributor-free"
 [roles.dev]
 harness = "grok"
 modelo = "composer-2.5"
+# ORCA-ADAPTER: `superficie = "orca"` hosts each dev in a visible tab of the
+# Orca app (the harness above still runs it); a machine may set it in
+# `.agent-relay/local.toml`. Absent = direct launch, as today.
 
 # CAZA-BUGS-MUSE: sesión efímera de solo lectura que caza bugs del flujo.
 # Ningún nombre de harness o modelo vive en el código: se resuelve aquí.

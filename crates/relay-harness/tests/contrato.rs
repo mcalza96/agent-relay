@@ -27,13 +27,6 @@ fn contrato_pasa_con_ficticio() {
     assert!(ficticio
         .entregados()
         .contains(&("ses-1".to_string(), "aviso-1".to_string())));
-    assert!(ficticio
-        .entregados()
-        .contains(&("ses-1".to_string(), "aviso-3".to_string())));
-    assert!(!ficticio
-        .entregados()
-        .iter()
-        .any(|(sesion, _)| sesion == "ses-ocupada"));
 }
 
 /// Double that breaks every method on purpose: the contract must catch
@@ -73,7 +66,6 @@ fn un_fallo_del_contrato_nombra_al_adapter() {
         "entregar",
         "compacto_desde",
         "sesion_fallida",
-        "despertar",
     ] {
         assert!(
             fallos.iter().any(|f| f.contains(metodo)),

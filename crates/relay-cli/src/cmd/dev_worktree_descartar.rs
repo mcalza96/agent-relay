@@ -511,6 +511,7 @@ pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Detencion {
     let propio = harness_propio(&project);
     let harness = relay_engine::sesion_dev::harness_de(&entry, &propio).to_string();
     let sesion = texto(&entry, "session").to_string();
+    relay_engine::sesion_dev::cerrar_superficie(root, id);
     let proceso = relay_engine::reacciones::proceso_dev(&entry);
     let _ = relay_engine::detencion::marcar(root, id, relay_engine::detencion::DETENIENDO, None);
     let resultado = relay_harness::fabrica::detener_de_recibo(&harness, &sesion, id, proceso);

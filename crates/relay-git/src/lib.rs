@@ -15,7 +15,7 @@ pub use ancestro::{
     ancestro, ancestro_cli, ancestro_verified, contar_rango, en_main, padres, punta_a_salvo,
     MAIN_REF,
 };
-pub use arbol::{arbol_de, arbol_fusion, base, Git, GitCli};
+pub use arbol::{arbol_fusion, base, Git, GitCli};
 pub use fusion::{
     empujar, es_fallo_credenciales, fusion, fusion_mecanica, fusion_temporal, mensaje_fusion,
     misma_fusion, traer_main, union_de_elementos, Mecanica, Regla, VistaPr, FETCH_SIN_CREDENCIALES,

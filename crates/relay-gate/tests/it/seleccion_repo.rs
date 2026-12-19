@@ -4,25 +4,11 @@
 #![allow(clippy::unwrap_used)]
 
 use relay_config::proyecto::SeleccionCfg;
+use relay_core::testkit::repo::git::correr as git;
+use relay_core::testkit::repo::Repo;
 use relay_gate::seleccion::{alcance, Alcance};
 use relay_git::arbol::GitCli;
 use std::path::Path;
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = relay_core::entorno::entorno_git()
-        .arg("-C")
-        .arg(dir)
-        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
 
 fn manifiesto(dir: &Path, nombre: &str, deps: &[&str]) {
     let d = dir.join("crates").join(nombre);
@@ -53,9 +39,8 @@ fn tocar(dir: &Path, nombre: &str) -> String {
 
 #[test]
 fn selects_the_touched_crate_and_its_dependents_and_every_crate_from_the_root() {
-    let tmp = tempfile::tempdir().unwrap();
-    let p = tmp.path();
-    git(p, &["init", "-q"]);
+    let d = Repo::nuevo().unwrap();
+    let p = d.app();
     manifiesto(p, "core", &[]);
     manifiesto(p, "log", &["core"]);
     manifiesto(p, "engine", &["log"]);

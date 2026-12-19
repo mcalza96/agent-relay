@@ -963,6 +963,13 @@
             "string",
             "null"
           ]
+        },
+        "superficie": {
+          "description": "Where the role's processes run visibly (a surface adapter name under\n`adapters/`); absent means launched directly, as always.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"

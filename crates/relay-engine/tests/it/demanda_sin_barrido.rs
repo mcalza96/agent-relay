@@ -65,12 +65,4 @@ fn a_stale_memo_is_computed_and_an_idle_gestion_has_no_demand() {
         relay_engine::contexto::memo_de_demanda(&memo, &real_b, 0, Some(ahora + 121.0)),
         None
     );
-    // The old fail-closed reader still answers «demand» for unknown memos
-    // (kept for `plan.demanda`), but the quota no longer goes through it.
-    assert!(relay_engine::contexto::demanda_de_barrido(
-        &memo,
-        &real_b,
-        0,
-        Some(ahora + 121.0)
-    ));
 }

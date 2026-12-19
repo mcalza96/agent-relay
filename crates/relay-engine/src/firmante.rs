@@ -17,9 +17,14 @@ pub struct Adapter {
     pub nombre: String,
     pub variables_sesion: Vec<String>,
     pub ejecutables: Vec<String>,
+    /// View command template of a session (`{sesion}` is its id), shown by
+    /// a surface tab; empty when the harness declares none.
+    pub vista: Vec<String>,
 }
 
-/// Every adapter of `dir` with a readable `adapter.toml`, sorted by name.
+/// Every harness adapter of `dir` with a readable `adapter.toml`, sorted by
+/// name. A surface adapter (`tipo = "superficie"`, ORCA-ADAPTER) hosts a
+/// harness's processes but has no session of its own, so it is no identity.
 #[must_use]
 pub fn adapters(dir: &Path) -> Vec<Adapter> {
     let mut nombres: Vec<String> = std::fs::read_dir(dir)
@@ -35,6 +40,9 @@ pub fn adapters(dir: &Path) -> Vec<Adapter> {
         .filter_map(|nombre| {
             let texto = std::fs::read_to_string(dir.join(&nombre).join("adapter.toml")).ok()?;
             let t: toml::Table = texto.parse().ok()?;
+            if t.get("tipo").and_then(toml::Value::as_str) == Some("superficie") {
+                return None;
+            }
             let lista = |k: &str| -> Vec<String> {
                 t.get(k)
                     .and_then(toml::Value::as_array)
@@ -49,6 +57,7 @@ pub fn adapters(dir: &Path) -> Vec<Adapter> {
             Some(Adapter {
                 variables_sesion: lista("variables_sesion"),
                 ejecutables: lista("ejecutables"),
+                vista: lista("vista"),
                 nombre,
             })
         })

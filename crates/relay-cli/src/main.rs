@@ -158,6 +158,8 @@ mod pulso_vistas;
 #[path = "cmd/quien.rs"]
 mod quien;
 use relay_core::raiz;
+#[path = "cmd/orca.rs"]
+mod orca;
 #[path = "cmd/recursos.rs"]
 mod recursos;
 #[path = "cmd/registrar.rs"]
@@ -219,6 +221,8 @@ const EXENTOS_PUERTA: &[&str] = &[
     "quien",
     "init",
     "registrar",
+    // ORCA-ADAPTER: opens viewer tabs only; it changes no relay state.
+    "orca",
 ];
 
 fn cli() -> Command {
@@ -633,6 +637,7 @@ fn cli() -> Command {
         "init",
         "registrar",
         "verificar",
+        "orca",
     ] {
         let texto = match name {
             "archivar" => "archive (native)",
@@ -665,6 +670,9 @@ fn cli() -> Command {
                 "register this session (native): --rol <rol> [--harness H] [--sesion ID]"
             }
             "verificar" => "session gate (native): [proyecto]",
+            "orca" => {
+                "Orca surface (native): vistas <inbox> opens one tab per registered PM session (`PM <buzon>`), idempotent"
+            }
             _ => "native",
         };
         toplevel = toplevel.subcommand(
@@ -957,6 +965,9 @@ fn main() {
         }
         "verificar" => {
             tiempos::salir(verificar::run(&remaining(&matches, subcommand)));
+        }
+        "orca" => {
+            tiempos::salir(orca::run(&remaining(&matches, subcommand)));
         }
         _ => {}
     }

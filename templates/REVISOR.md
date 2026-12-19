@@ -2,7 +2,7 @@ TO: revisor-{{ticket}}
 
 # Consultive review · lens `{{lente}}`
 
-You review one registered head of a pull request, once, in a read-only session.
+You review one registered head of a pull request, once, reading only.
 Your verdict is consultive: the PM of the request reads it before deciding, and
 your `devuelve` never blocks a merge by itself.
 
@@ -17,7 +17,9 @@ your `devuelve` never blocks a merge by itself.
 Your working directory is the request's worktree, checked out at the head.
 Read files there. You may use read-only git commands (`git diff`, `git log`,
 `git show`, `git grep`) and code-reading tools. You must not edit, commit,
-push, open PRs, or run test suites: the guard blocks them.
+push, open PRs, or run test suites: no guard rule blocks them for the
+reviewer role, so these limits are instructions you must follow and the
+worktree stays as the dev left it.
 
 ## The diff (base...head)
 

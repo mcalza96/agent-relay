@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 use std::path::Path;
 
 /// `CAMPOS_REGISTRO`: the request fields the launch log keeps.
-pub const CAMPOS: [&str; 20] = [
+pub const CAMPOS: [&str; 21] = [
     "pm",
     "ticket",
     "prompt",
@@ -38,6 +38,9 @@ pub const CAMPOS: [&str; 20] = [
     "rama_pr",
     "pr_retry",
     "retry_sha",
+    // The surface tab hosting the dev (`{"nombre", "handle"}`), when the
+    // role runs on one: the stop closes it.
+    "superficie",
 ];
 
 fn campos(entry: &Value, sin_id: bool) -> Map<String, Value> {

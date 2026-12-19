@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::repo::{Constructor, Repo};
 use relay_engine::merge_encolar::{
     candados_ok_vigente, clase_ticket, encolar_merge, Encargo, Salida,
 };
@@ -10,8 +11,6 @@ use relay_engine::merge_previo::Previo;
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-
-use relay_core::testkit::git::run as git;
 
 fn firmantes() -> Vec<String> {
     vec!["PO".into(), "claude".into()]
@@ -34,7 +33,7 @@ fn only_a_validated_bug_header_is_a_bug() {
 }
 
 struct Caso {
-    _d: tempfile::TempDir,
+    _repo: Repo,
     gestion: PathBuf,
     root: PathBuf,
     project: PathBuf,
@@ -42,27 +41,25 @@ struct Caso {
 }
 
 fn caso() -> Caso {
-    let d = tempfile::tempdir().unwrap();
-    let gestion = d.path().join("gestion");
+    let repo = Repo::con(
+        Constructor::nuevo()
+            .config("ui = false\n")
+            .archivo("a.txt", "uno\n"),
+    )
+    .unwrap();
+    let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
-    let project = d.path().join("app");
+    let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
-    std::fs::write(project.join(".agent-relay/proyecto.toml"), "ui = false\n").unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    let main = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
+    let main = repo.head().to_string();
+    repo.git(&["update-ref", "refs/remotes/origin/main", main.as_str()])
+        .unwrap();
     std::fs::write(project.join("a.txt"), "dos\n").unwrap();
-    git(&project, &["commit", "-qam", "pr"]);
-    let head = git(&project, &["rev-parse", "HEAD"]);
+    repo.git(&["commit", "-qam", "pr"]).unwrap();
+    let head = repo.git(&["rev-parse", "HEAD"]).unwrap();
     Caso {
-        _d: d,
+        _repo: repo,
         gestion,
         root,
         project,
@@ -177,7 +174,7 @@ impl Sistema for Nadie {
 }
 
 struct CasoFirma {
-    _d: tempfile::TempDir,
+    _repo: Repo,
     gestion: PathBuf,
     root: PathBuf,
     project: PathBuf,
@@ -185,36 +182,31 @@ struct CasoFirma {
 }
 
 fn caso_firma() -> CasoFirma {
-    let d = tempfile::tempdir().unwrap();
-    let base = relay_core::fs::canonical(d.path()).unwrap();
-    let gestion = base.join("gestion");
+    let mut repo = Repo::nuevo().unwrap();
+    let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
-    let project = base.join("app");
+    let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
-    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    git(&project, &["init", "-q", "-b", "main"]);
-    git(&project, &["config", "user.email", "t@t"]);
-    git(&project, &["config", "user.name", "t"]);
     // Sin UI pero con zona protegida: la firma tecnica es exigible y el
     // juicio es determinista (no depende de globs ni del ticket).
-    std::fs::write(
-        project.join(".agent-relay/proyecto.toml"),
-        format!(
+    repo.escribir(
+        ".agent-relay/proyecto.toml",
+        &format!(
             "gestion = '{}'\nui = false\n[firma]\nzonas = [\"a.txt\"]\n",
             gestion.display()
         ),
     )
     .unwrap();
-    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-    git(&project, &["add", "."]);
-    git(&project, &["commit", "-qm", "base"]);
-    let main = git(&project, &["rev-parse", "HEAD"]);
-    git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
+    repo.escribir("a.txt", "uno\n").unwrap();
+    repo.cometer("base").unwrap();
+    let main = repo.head().to_string();
+    repo.git(&["update-ref", "refs/remotes/origin/main", main.as_str()])
+        .unwrap();
     std::fs::write(project.join("a.txt"), "dos\n").unwrap();
-    git(&project, &["commit", "-qam", "pr"]);
-    let head = git(&project, &["rev-parse", "HEAD"]);
+    repo.git(&["commit", "-qam", "pr"]).unwrap();
+    let head = repo.git(&["rev-parse", "HEAD"]).unwrap();
     std::fs::write(
         root.join(".agent-relay/proyecto.toml"),
         "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
@@ -233,7 +225,7 @@ fn caso_firma() -> CasoFirma {
     )
     .unwrap();
     CasoFirma {
-        _d: d,
+        _repo: repo,
         gestion,
         root,
         project,
