@@ -48,46 +48,17 @@ fn fusionar(
     }
     let en = |v: &[&String]| v.iter().map(|s| (*s).clone()).collect::<Vec<String>>();
     let (sb, sa, sc) = (en(&ent_b), en(&ent_a), en(&ent_c));
-    use std::collections::HashSet;
-    let (set_b, set_a, set_c): (HashSet<&str>, HashSet<&str>, HashSet<&str>) = (
-        sb.iter().map(String::as_str).collect(),
-        sa.iter().map(String::as_str).collect(),
-        sc.iter().map(String::as_str).collect(),
-    );
-    let mut resultado: HashSet<&str> = set_a.intersection(&set_c).copied().collect();
-    resultado.extend(set_a.difference(&set_b).copied());
-    resultado.extend(set_c.difference(&set_b).copied());
+    let salida = relay_git::fusion::union_de_elementos(&sb, &sa, &sc);
     let mut por_clave = std::collections::HashMap::new();
-    for linea in &resultado {
+    for linea in &salida {
         let c = clave(linea);
-        if por_clave.get(&c).is_some_and(|prev| prev != linea) {
+        if por_clave
+            .get(&c)
+            .is_some_and(|prev: &&str| *prev != linea.as_str())
+        {
             return (String::new(), false);
         }
-        por_clave.insert(c, *linea);
-    }
-    let mut salida: Vec<&str> = Vec::new();
-    let mut vistos: HashSet<&str> = HashSet::new();
-    for linea in &sa {
-        let l = linea.as_str();
-        if resultado.contains(l) && vistos.insert(l) {
-            salida.push(l);
-        }
-    }
-    for (i, linea) in sc.iter().enumerate() {
-        let l = linea.as_str();
-        if !resultado.contains(l) || vistos.contains(l) {
-            continue;
-        }
-        let vecina = sc[..i]
-            .iter()
-            .rev()
-            .find(|otra| vistos.contains(otra.as_str()))
-            .map(String::as_str);
-        match vecina.and_then(|v| salida.iter().position(|s| *s == v)) {
-            Some(pos) => salida.insert(pos + 1, l),
-            None => salida.push(l),
-        }
-        vistos.insert(l);
+        por_clave.insert(c, linea.as_str());
     }
     let cabecera: Vec<&str> = if cab_a != cab_b {
         cab_a.iter().map(|s| s.as_str()).collect()
@@ -95,7 +66,7 @@ fn fusionar(
         cab_c.iter().map(|s| s.as_str()).collect()
     };
     let mut partes: Vec<&str> = cabecera;
-    partes.extend(salida);
+    partes.extend(salida.iter().map(String::as_str));
     let mut texto = partes.join("\n");
     if [base, ours, theirs].iter().any(|b| b.ends_with(b"\n")) {
         texto.push('\n');

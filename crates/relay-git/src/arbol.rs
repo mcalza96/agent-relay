@@ -26,6 +26,13 @@ pub trait Git {
     ) -> Result<String, Error> {
         self.correr(repo, args)
     }
+
+    /// Run and return stdout as raw bytes: file contents are not trimmed and
+    /// not forced through UTF-8 (`git cat-file blob`). Defaults to `correr`
+    /// for doubles; the real CLI keeps the exact bytes.
+    fn correr_bytes(&self, repo: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
+        self.correr(repo, args).map(String::into_bytes)
+    }
 }
 
 /// The real CLI.
@@ -34,6 +41,28 @@ pub struct GitCli;
 impl Git for GitCli {
     fn correr(&self, repo: &Path, args: &[&str]) -> Result<String, Error> {
         self.correr_con_env(repo, args, &[])
+    }
+
+    fn correr_bytes(&self, repo: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
+        let inicio = std::time::Instant::now();
+        let salida = relay_core::entorno::entorno_git()
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .envs(relay_core::entorno::SESSION_NO_EDITOR)
+            .output();
+        relay_core::medida::externo("git", args, inicio.elapsed());
+        let salida = salida.map_err(|e| Error::Git {
+            args: args.join(" "),
+            detalle: e.to_string(),
+        })?;
+        if !salida.status.success() {
+            return Err(Error::Git {
+                args: args.join(" "),
+                detalle: String::from_utf8_lossy(&salida.stderr).trim().to_string(),
+            });
+        }
+        Ok(salida.stdout)
     }
 
     fn correr_con_env(
