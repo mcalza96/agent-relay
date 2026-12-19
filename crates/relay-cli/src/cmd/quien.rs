@@ -60,24 +60,26 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
             &format!("no existe la carpeta de buzones {}", raiz.display()),
         );
     }
+    // IDENTIDAD-AGENTE: el token manda sobre el id del proveedor.
+    let token = relay_core::identidad::token_de(sistema);
+    // Primera fuente: las filas del registro por sesión. Con token, una fila
+    // de otro token no resuelve: el id es un atributo, no la identidad.
     let mut buzon = super::verificar::registrados(raiz.parent().unwrap_or(raiz.as_path()))
         .into_iter()
-        .filter_map(|f| {
-            if sesion
+        .filter(|f| {
+            sesion
                 .as_deref()
                 .is_some_and(|s| f.sesion.as_deref() == Some(s))
-            {
-                f.buzon
-            } else {
-                None
-            }
         })
-        .next();
-    // IDENTIDAD-AGENTE: el token manda sobre el id del proveedor. Si la
-    // sesión cambió (`/clear`), se anota la sucesora en el linaje del registro.
-    let token = relay_core::identidad::token_de(sistema);
-    // El hook de inicio reporta token + id del proveedor: se anota en la fila
-    // de la sesión (idempotente) para que un relanzamiento lo encuentre.
+        .find(|f| match (token.as_deref(), f.token.as_deref()) {
+            (Some(token), Some(dueño)) => token == dueño,
+            _ => true,
+        })
+        .and_then(|f| f.buzon);
+    // Si la sesión cambió (`/clear`), se anota la sucesora en el linaje del
+    // registro. El hook de inicio reporta token + id del proveedor: se anota en
+    // la fila de la sesión (idempotente, nunca pisa otro token) para que un
+    // relanzamiento lo encuentre.
     if let (Some(token), Some(sesion)) = (token.as_deref(), sesion.as_deref()) {
         if let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&raiz)) {
             let _ = relay_log::sesiones::vincular_token_sesion(&base, sesion, token);
@@ -113,9 +115,12 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
                 Ok(relay_avisos::identidad::Resolucion::Vigente { buzon: b, .. }) => {
                     buzon = Some(b);
                 }
-                // Un token ajeno no adopta el buzón: no se cae al entorno.
-                Ok(relay_avisos::identidad::Resolucion::Relevada { .. }) => vetado = true,
-                _ => {}
+                // Un token ajeno o desconocido no adopta el buzón: no se cae
+                // al entorno ni al id del registro, igual que `inbox relevada`
+                // (que lee un error del registro como ajena).
+                Ok(relay_avisos::identidad::Resolucion::Relevada { .. })
+                | Ok(relay_avisos::identidad::Resolucion::Ajena)
+                | Err(_) => vetado = true,
             }
         }
     }

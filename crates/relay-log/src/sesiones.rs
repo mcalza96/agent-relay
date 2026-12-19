@@ -73,14 +73,16 @@ pub fn vincular_token(
 }
 
 /// [`vincular_token`] for every row of the session (the hook knows the
-/// provider id and the token, not the role).
+/// provider id and the token, not the role). A row already carrying another
+/// token is never overwritten: the provider id is an attribute, not the
+/// identity (IDENTIDAD-AGENTE), so a foreign token cannot adopt it by id.
 pub fn vincular_token_sesion(base: &Connection, sesion: &str, token: &str) -> Result<(), Error> {
     let token = token.trim();
     if token.is_empty() {
         return Ok(());
     }
     base.execute(
-        "UPDATE sesiones SET token = ?1 WHERE sesion = ?2",
+        "UPDATE sesiones SET token = ?1 WHERE sesion = ?2 AND (token IS NULL OR token = ?1)",
         params![token, sesion],
     )?;
     Ok(())

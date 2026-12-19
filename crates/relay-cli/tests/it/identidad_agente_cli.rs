@@ -132,3 +132,87 @@ fn quien_resuelve_por_token_y_un_token_ajeno_no_adopta() {
     assert_eq!(json["buzon"], Value::Null);
     assert_eq!(registro(&inbox)["dev-T"]["id"], "ses_2");
 }
+
+fn repo(dir: &Path) {
+    std::fs::create_dir_all(dir).expect("repo");
+    let git = Command::new("git")
+        .args(["init", "-q"])
+        .arg(dir)
+        .status()
+        .expect("git runs");
+    assert!(git.success());
+}
+
+/// (c) con el id vigente igual a la sesión consultada y un token ajeno,
+/// `quien` no adopta el buzón por id ni por el entorno, y coincide con
+/// `inbox relevada` (ambos leen la sesión como ajena).
+#[test]
+fn quien_y_relevada_coinciden_con_el_id_vigente_y_token_ajeno() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let gestion = tmp.path().join("gestion");
+    let inbox = gestion.join("inbox");
+    std::fs::create_dir_all(&inbox).expect("inbox");
+    std::fs::create_dir_all(inbox.join(".relay")).expect("marker");
+    std::fs::write(inbox.join(".pm-sessions.json"), CON_TOKEN).expect("registro");
+    let app = tmp.path().join("app");
+    repo(&app);
+    let out = relay(
+        &inbox,
+        &["quien", app.to_str().expect("utf8"), "--sesion", "ses_1"],
+        &[
+            ("AGENT_RELAY_AGENTE", "tok-2"),
+            // Un reclamo que el registro no conoce: la resolución es Ajena.
+            ("AGENT_RELAY_BUZON", "PM-otro"),
+            ("SCRUM_GESTION", gestion.to_str().expect("utf8")),
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let json: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(json["buzon"], Value::Null);
+    assert_eq!(relevada(&inbox, "ses_1", Some("tok-2")), "ajena");
+}
+
+/// (c) la primera fuente (fila de sesión en `eventos.db`) tampoco resuelve por
+/// id con un token ajeno, y el token del dueño no se sobrescribe.
+#[test]
+fn una_fila_de_sesion_con_token_ajeno_no_resuelve_ni_se_reescribe() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let gestion = tmp.path().join("gestion");
+    let inbox = gestion.join("inbox");
+    std::fs::create_dir_all(&inbox).expect("inbox");
+    std::fs::write(inbox.join(".pm-sessions.json"), CON_TOKEN).expect("registro");
+    {
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("db");
+        relay_log::sesiones::registrar(
+            &base,
+            "dev",
+            "hash",
+            Some("PM-x"),
+            "claude",
+            "ses_1",
+            "2026-12-19T00:00:00Z",
+        )
+        .expect("fila");
+        relay_log::sesiones::vincular_token(&base, "ses_1", "dev", "tok-1").expect("token");
+    }
+    let app = tmp.path().join("app");
+    repo(&app);
+    let out = relay(
+        &inbox,
+        &["quien", app.to_str().expect("utf8"), "--sesion", "ses_1"],
+        &[
+            ("AGENT_RELAY_AGENTE", "tok-2"),
+            ("SCRUM_GESTION", gestion.to_str().expect("utf8")),
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let json: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(json["buzon"], Value::Null);
+    let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("db");
+    let filas = relay_log::sesiones_todas(Some(&base), &gestion);
+    let fila = filas
+        .iter()
+        .find(|f| f.get("sesion").and_then(Value::as_str) == Some("ses_1"))
+        .expect("fila de la sesión");
+    assert_eq!(fila.get("token").and_then(Value::as_str), Some("tok-1"));
+}
