@@ -190,7 +190,7 @@ pub fn fusion(
 
 /// `(tree, commit)` of the `head` over `main` fusion, index-free.
 ///
-/// A text conflict is first offered to [`resolver_mecanico`]: the tree it
+/// A text conflict is first offered to [`fusion_mecanica`]: the tree it
 /// decides is used and the commit message carries the rules that applied.
 pub fn fusion_temporal<G: Git + ?Sized>(
     git: &G,
