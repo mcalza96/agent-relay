@@ -69,10 +69,18 @@ pub fn run(args: &[String]) -> i32 {
             if let Some(m) = h.marcar {
                 println!("{m}");
             }
+            let revisiones = h
+                .fila
+                .get("revisiones")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
             if flag_present(args, "--completo") {
                 println!("{}", h.fila);
             } else {
                 println!("{}", crate::dev_worktree::resumir(h.fila, Path::new(&root)));
+            }
+            if let Some(revisiones) = revisiones {
+                println!("{revisiones}");
             }
             0
         }

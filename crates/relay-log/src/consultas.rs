@@ -938,6 +938,89 @@ pub fn sesiones_todas(base: Option<&Connection>, gestion: &Path) -> Vec<Value> {
     out
 }
 
+/// One reviewer fact of the log (REVISORES-AL-REGISTRAR): a lens either
+/// produced a verdict (`veredicto`) or failed (`motivo`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Revision {
+    pub pedido: String,
+    pub head: String,
+    pub lente: String,
+    pub veredicto: Option<String>,
+    pub n_hallazgos: u32,
+    pub motivo: Option<String>,
+}
+
+impl Revision {
+    fn de(pedido: &str, datos: &Value) -> Option<Self> {
+        let (tipo, cuerpo) = if let Some(c) = datos.get("Revisado") {
+            ("Revisado", c)
+        } else {
+            ("RevisionCaida", datos.get("RevisionCaida")?)
+        };
+        let campo = |k: &str| cuerpo.get(k).and_then(Value::as_str).map(str::to_string);
+        Some(Self {
+            pedido: pedido.to_string(),
+            head: campo("head")?,
+            lente: campo("lente")?,
+            veredicto: (tipo == "Revisado").then(|| campo("veredicto")).flatten(),
+            n_hallazgos: u32::try_from(
+                cuerpo
+                    .get("n_hallazgos")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+            )
+            .unwrap_or(u32::MAX),
+            motivo: (tipo == "RevisionCaida").then(|| campo("motivo")).flatten(),
+        })
+    }
+}
+
+fn revisiones_where(
+    base: &Connection,
+    sql: &str,
+    filtro: &[&dyn rusqlite::ToSql],
+) -> Vec<Revision> {
+    let Ok(mut consulta) = base.prepare(sql) else {
+        return Vec::new();
+    };
+    let Ok(filas) = consulta.query_map(filtro, |fila| {
+        let pedido: String = fila.get(0)?;
+        let datos: String = fila.get(1)?;
+        Ok((pedido, datos))
+    }) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for fila in filas.flatten() {
+        if let Ok(datos) = serde_json::from_str::<Value>(&fila.1) {
+            if let Some(r) = Revision::de(&fila.0, &datos) {
+                out.push(r);
+            }
+        }
+    }
+    out
+}
+
+/// Reviewer facts of one order, oldest first.
+pub fn revisiones_de(base: &Connection, pedido: &str) -> Vec<Revision> {
+    revisiones_where(
+        base,
+        "SELECT pedido, datos FROM eventos \
+         WHERE tipo IN ('Revisado','RevisionCaida') AND pedido = ?1 ORDER BY id",
+        &[&pedido],
+    )
+}
+
+/// Every reviewer fact of the store, oldest first (the metrics input).
+pub fn revisiones_todas(base: &Connection) -> Vec<Revision> {
+    revisiones_where(
+        base,
+        "SELECT pedido, datos FROM eventos \
+         WHERE tipo IN ('Revisado','RevisionCaida') ORDER BY id",
+        &[],
+    )
+}
+
 #[cfg(test)]
 mod finales_tests {
     use super::*;

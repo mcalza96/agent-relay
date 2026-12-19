@@ -166,6 +166,9 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
         fila["causa"] = revision["causa"].clone();
         return Ok(Hecho { fila, marcar: None });
     }
+    // REVISORES-AL-REGISTRAR: the reviewer verdicts of this head are shown,
+    // never demanded. They are consultive; the PM's `ok` is the decision.
+    fila["revisiones"] = json!(crate::revisores::linea_para_revisar(r.root, r.id));
     if pr.is_some() {
         // FLUJO-COLA-AL-MOTOR: the review is recorded; the drainer decides
         // the enqueue (`merge_auto::encolar_listas`) and reports it.
