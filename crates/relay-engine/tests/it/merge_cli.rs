@@ -75,7 +75,8 @@ fn lanzar(c: &Caso, ids: &[&str]) {
 
 fn recibo(c: &Caso, id: &str, extra: Value) {
     let mut d = json!({"id": id, "pr": 7, "status": "delivered", "pr_head": c.head,
-                       "project": c.project, "commit": "c1", "pm": "PM-x", "preview": ""});
+                       "project": c.project, "commit": "c1", "pm": "PM-x", "preview": "",
+                       "revision": {"veredicto": "ok", "commit": c.head, "por": "PM-x"}});
     for (k, v) in extra.as_object().unwrap() {
         d[k] = v.clone();
     }

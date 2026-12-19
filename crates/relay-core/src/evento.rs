@@ -234,6 +234,15 @@ pub enum Evento {
         actor: Actor,
         en: Instante,
     },
+    /// The PM's `ok` over `head`: the review the merge decision demands.
+    /// Consultive like the lens facts (it never moves the order), but unlike
+    /// them it is the PM's own verdict, recorded by `revisar`.
+    RevisionPm {
+        pedido: PedidoId,
+        head: Sha,
+        actor: Actor,
+        en: Instante,
+    },
 }
 
 impl Evento {
@@ -258,7 +267,8 @@ impl Evento {
             | Self::CierreHistorico { pedido, .. }
             | Self::GateTerminado { pedido, .. }
             | Self::Revisado { pedido, .. }
-            | Self::RevisionCaida { pedido, .. } => pedido,
+            | Self::RevisionCaida { pedido, .. }
+            | Self::RevisionPm { pedido, .. } => pedido,
         }
     }
 
@@ -284,6 +294,7 @@ impl Evento {
             Self::GateTerminado { .. } => "GateTerminado",
             Self::Revisado { .. } => "Revisado",
             Self::RevisionCaida { .. } => "RevisionCaida",
+            Self::RevisionPm { .. } => "RevisionPm",
         }
     }
 }

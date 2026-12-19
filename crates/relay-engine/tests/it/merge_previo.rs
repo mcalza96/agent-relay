@@ -5,9 +5,10 @@
 
 use relay_core::testkit::github::FalsoGitHub;
 use relay_core::testkit::repo::Repo;
+use relay_engine::merge_encolar::{encolar_merge, Encargo, Salida};
 use relay_engine::merge_previo::{falta_preview, prechequear, previa_fusion, Freno, Previo};
 use relay_git::arbol::GitCli;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 use relay_core::testkit::git::run as git;
@@ -59,10 +60,32 @@ fn recibo(c: &Caso, head: &str, preview: bool) {
     std::fs::write(c.root.join(".lanzar/T-1.delivery"), d.to_string()).unwrap();
 }
 
+/// The PM's `ok` as the legacy receipt revision (the in-flight queue).
+fn revisar(c: &Caso, head: &str, por: &str) {
+    let ruta = c.root.join(".lanzar/T-1.delivery");
+    let mut d: Value = serde_json::from_str(&std::fs::read_to_string(&ruta).unwrap()).unwrap();
+    d["revision"] = json!({"veredicto": "ok", "commit": head, "por": por});
+    std::fs::write(ruta, d.to_string()).unwrap();
+}
+
+/// Declares an unrelated protected zone: this PR touches none, so no
+/// signature is required and only the PM's review decides.
+fn fuera_de_zona(c: &Caso) {
+    std::fs::write(
+        c.project.join(".agent-relay/proyecto.toml"),
+        "ui = false\n[firma]\nzonas = [\"crates/**\"]\n",
+    )
+    .unwrap();
+}
+
 fn firmar(c: &Caso, head: &str) {
+    firmar_como(c, head, "tecnica");
+}
+
+fn firmar_como(c: &Caso, head: &str, por: &str) {
     std::fs::write(
         c.gestion.join(".sesiones/aprobaciones.jsonl"),
-        format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
+        format!("{}\n", json!({"pr": 7, "sha": head, "por": por})),
     )
     .unwrap();
 }
@@ -106,7 +129,96 @@ fn a_missing_signature_refuses_and_a_signed_clean_pr_queues() {
     };
     assert!(m.contains("tecnica") || m.contains("firma"), "{m}");
     firmar(&c, &head);
+    let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
+        panic!("without a PM ok the merge still waits");
+    };
+    assert!(m.starts_with("falta revisar ok del PM"), "{m}");
+    revisar(&c, &head, "PM-x");
     assert_eq!(prechequear(&previo(&c, &head, &f)), None);
+}
+
+/// REVISION-PM-EXIGIDA (a): outside every zone no signature is required,
+/// but the PM's `ok` is.
+#[test]
+fn an_out_of_zone_pr_without_a_pm_ok_does_not_queue() {
+    let c = caso();
+    fuera_de_zona(&c);
+    let main = git(&c.project, &["rev-parse", "main"]);
+    let head = rama(&c, &main, "dos\n");
+    recibo(&c, &head, true);
+    let f = FalsoGitHub::default();
+    let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
+        panic!("a missing PM review is a Firma brake");
+    };
+    assert!(m.starts_with("falta revisar ok del PM"), "{m}");
+}
+
+/// REVISION-PM-EXIGIDA (b): with the PM's `ok` it queues.
+#[test]
+fn an_out_of_zone_pr_with_a_pm_ok_queues() {
+    let c = caso();
+    fuera_de_zona(&c);
+    let main = git(&c.project, &["rev-parse", "main"]);
+    let head = rama(&c, &main, "dos\n");
+    recibo(&c, &head, true);
+    revisar(&c, &head, "PM-x");
+    let f = FalsoGitHub::default();
+    assert_eq!(prechequear(&previo(&c, &head, &f)), None);
+}
+
+/// REVISION-PM-EXIGIDA (c): the PO never approves its own request, not even
+/// with its signature; a PM's `ok` does.
+#[test]
+fn the_pos_own_request_is_not_reviewed_by_the_po() {
+    let c = caso();
+    std::fs::write(c.project.join(".agent-relay/proyecto.toml"), "ui = true\n").unwrap();
+    let main = git(&c.project, &["rev-parse", "main"]);
+    let head = rama(&c, &main, "dos\n");
+    recibo(&c, &head, true);
+    let ruta = c.root.join(".lanzar/T-1.delivery");
+    let mut d: Value = serde_json::from_str(&std::fs::read_to_string(&ruta).unwrap()).unwrap();
+    d["propio"] = json!("PO");
+    std::fs::write(&ruta, d.to_string()).unwrap();
+    firmar_como(&c, &head, "po");
+    revisar(&c, &head, "PO");
+    let f = FalsoGitHub::default();
+    let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
+        panic!("the PO cannot review its own request");
+    };
+    assert!(m.starts_with("falta revisar ok del PM"), "{m}");
+    revisar(&c, &head, "PM-x");
+    assert_eq!(prechequear(&previo(&c, &head, &f)), None);
+}
+
+/// The drainer's enqueue waits for the review without a red alarm: it is
+/// `Pendiente`, and no queue row is written.
+#[test]
+fn without_a_pm_ok_the_enqueue_is_pending_and_writes_no_row() {
+    let c = caso();
+    fuera_de_zona(&c);
+    let main = git(&c.project, &["rev-parse", "main"]);
+    let head = rama(&c, &main, "dos\n");
+    recibo(&c, &head, true);
+    let f = FalsoGitHub::default();
+    let mut p = previo(&c, &head, &f);
+    p.merge_auto = true;
+    let encargo = Encargo {
+        previo: p,
+        ticket: Some("T-1"),
+        pm: Some("PM-x"),
+        request_id: Some("T-1"),
+        sin_rojo: None,
+        relay: Path::new("/no/existe/bin/relay"),
+    };
+    let salida = encolar_merge(&encargo).unwrap();
+    assert!(
+        matches!(salida, Salida::Pendiente(ref m) if m.starts_with("falta revisar ok del PM")),
+        "{salida:?}"
+    );
+    assert!(
+        relay_gate::cola_io::leer(&c.gestion).unwrap().is_empty(),
+        "a pending merge writes no queue row"
+    );
 }
 
 #[test]
@@ -121,6 +233,7 @@ fn a_text_conflict_with_main_is_refused_with_its_files() {
     let head = rama(&c, &base, "la PR cambió\n");
     recibo(&c, &head, true);
     firmar(&c, &head);
+    revisar(&c, &head, "PM-x");
     let f = FalsoGitHub::default();
     let m = prechequear(&previo(&c, &head, &f)).unwrap();
     assert_eq!(
@@ -170,6 +283,7 @@ fn a_mechanical_text_conflict_queues_with_both_additions() {
     let head = git(&c.project, &["rev-parse", "HEAD"]);
     recibo(&c, &head, true);
     firmar(&c, &head);
+    revisar(&c, &head, "PM-x");
     // Red side: plain git sees the conflict, which today's code refuses.
     let (limpia, archivos) =
         previa_fusion(&GitCli, &c.project, "refs/remotes/origin/main", &head).unwrap();
@@ -337,7 +451,8 @@ mod arbol_antes_de_cola {
         std::fs::write(
             root.join(".lanzar/T-1.delivery"),
             json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": head,
-                   "project": project, "commit": "c1", "preview": "", "pm": "PM-x"})
+                   "project": project, "commit": "c1", "preview": "", "pm": "PM-x",
+                   "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}})
             .to_string(),
         )
         .unwrap();
@@ -448,7 +563,8 @@ mod arbol_antes_de_cola {
         std::fs::write(
             root.join(".lanzar/T-1.delivery"),
             json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": head,
-                   "project": project, "commit": "c1", "preview": "", "pm": "PM-x"})
+                   "project": project, "commit": "c1", "preview": "", "pm": "PM-x",
+                   "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}})
             .to_string(),
         )
         .unwrap();

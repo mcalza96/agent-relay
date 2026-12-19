@@ -48,21 +48,18 @@ fn recibo(root: &Path, id: &str) -> Option<Value> {
     crate::receipt_base::show(root, id)
 }
 
-/// Records `Devuelto` through the single writer with the reviewer as actor:
-/// an invalid transition for the current state fails and nothing is
-/// written. Legacy receipts without a projection seed as history first
-/// (CONS-MAQUINA R2), exactly like the other live writers.
-fn registrar_devuelto(root: &Path, id: &str, por: &str, revision: &Value) -> Result<(), String> {
+/// Records `evento` through the single writer, seeding the projection from
+/// the receipt first when the order has none (legacy receipts, CONS-MAQUINA
+/// R2), exactly like the other live writers.
+fn registrar_en_log(
+    root: &Path,
+    id: &str,
+    por: &str,
+    revision: &Value,
+    evento: Evento,
+) -> Result<(), String> {
     let pid = PedidoId::nuevo(id).map_err(|e| e.to_string())?;
     let fecha = texto_opt(revision, "fecha").unwrap_or_default().to_string();
-    let evento = Evento::Devuelto {
-        pedido: pid.clone(),
-        motivo: texto_opt(revision, "motivo")
-            .unwrap_or_default()
-            .to_string(),
-        actor: Actor::nuevo(por).map_err(|e| e.to_string())?,
-        en: Instante::nuevo(fecha.clone()).map_err(|e| e.to_string())?,
-    };
     let mut base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
     if let Some(doc) = crate::receipt_base::show(root, id) {
         crate::receipt_base::sembrar_si_sin_proyeccion(
@@ -79,6 +76,43 @@ fn registrar_devuelto(root: &Path, id: &str, por: &str, revision: &Value) -> Res
     relay_log::registrar(&mut base, &evento, &format!("revisar:{id}#{n}"), None)
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// Records `Devuelto` through the single writer with the reviewer as actor:
+/// an invalid transition for the current state fails and nothing is
+/// written. Legacy receipts without a projection seed as history first
+/// (CONS-MAQUINA R2), exactly like the other live writers.
+fn registrar_devuelto(root: &Path, id: &str, por: &str, revision: &Value) -> Result<(), String> {
+    let pid = PedidoId::nuevo(id).map_err(|e| e.to_string())?;
+    let fecha = texto_opt(revision, "fecha").unwrap_or_default().to_string();
+    let evento = Evento::Devuelto {
+        pedido: pid.clone(),
+        motivo: texto_opt(revision, "motivo")
+            .unwrap_or_default()
+            .to_string(),
+        actor: Actor::nuevo(por).map_err(|e| e.to_string())?,
+        en: Instante::nuevo(fecha.clone()).map_err(|e| e.to_string())?,
+    };
+    registrar_en_log(root, id, por, revision, evento)
+}
+
+/// Records the PM's `ok` over the reviewed head: the merge decision reads it
+/// (a later `Devuelto` supersedes it).
+fn registrar_ok(
+    root: &Path,
+    id: &str,
+    por: &str,
+    revision: &Value,
+    head: &str,
+) -> Result<(), String> {
+    let evento = Evento::RevisionPm {
+        pedido: PedidoId::nuevo(id).map_err(|e| e.to_string())?,
+        head: relay_core::ids::Sha::nuevo(head).map_err(|e| e.to_string())?,
+        actor: Actor::nuevo(por).map_err(|e| e.to_string())?,
+        en: Instante::nuevo(texto_opt(revision, "fecha").unwrap_or_default())
+            .map_err(|e| e.to_string())?,
+    };
+    registrar_en_log(root, id, por, revision, evento)
 }
 
 /// Best-effort notice of a return to the owning PM: ticket, request, PR, head,
@@ -176,6 +210,19 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
             .map_or(0, |d| d.as_secs()),
     ));
     let devuelve = r.veredicto == "devuelve";
+    // The review event binds the registered head (the receipt revision keeps
+    // the dev commit): validated before any write, recorded after it.
+    let head_ok = if devuelve {
+        None
+    } else {
+        let head = texto_opt(&actual, "pr_head")
+            .filter(|h| !h.is_empty())
+            .or_else(|| texto_opt(&actual, "commit"))
+            .unwrap_or_default();
+        relay_core::ids::Sha::nuevo(head)
+            .map_err(|e| format!("{}: el head a revisar no es un sha válido ({e})", r.id))?;
+        Some(head.to_string())
+    };
     if devuelve {
         // The verdict is the event: record it before the receipt lands, so
         // an invalid transition fails with nothing written. The receipt
@@ -206,6 +253,11 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
     let pr = escrito.get("pr").and_then(Value::as_u64);
     if devuelve {
         avisar_devolucion(r, &escrito, ticket, dueno, pr);
+    } else if let Some(head) = head_ok {
+        // The review is the merge fact: it leaves its own event over the
+        // registered head (the receipt revision stays as the legacy view the
+        // brakes read).
+        registrar_ok(r.root, r.id, r.por, &revision, &head)?;
     }
     let mut fila = json!({
         "id": r.id, "veredicto": revision["veredicto"], "commit": revision["commit"],

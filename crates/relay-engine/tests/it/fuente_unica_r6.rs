@@ -482,7 +482,8 @@ fn mergear_by_pr_queues_from_a_base_row() {
         "delivered",
         ".delivery",
         json!({"pr": 7, "pr_head": head, "project": project, "commit": "c1",
-               "pm": "PM-x", "preview": ""}),
+               "pm": "PM-x", "preview": "",
+               "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}}),
     );
     let f = FalsoGitHub::default();
     let out = mergear(&Mergear {

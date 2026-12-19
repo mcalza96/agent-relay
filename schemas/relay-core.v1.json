@@ -829,6 +829,40 @@
             "RevisionCaida"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The PM's `ok` over `head`: the review the merge decision demands.\nConsultive like the lens facts (it never moves the order), but unlike\nthem it is the PM's own verdict, recorded by `revisar`.",
+          "properties": {
+            "RevisionPm": {
+              "additionalProperties": false,
+              "properties": {
+                "actor": {
+                  "$ref": "#/$defs/Actor"
+                },
+                "en": {
+                  "$ref": "#/$defs/Instante"
+                },
+                "head": {
+                  "$ref": "#/$defs/Sha"
+                },
+                "pedido": {
+                  "$ref": "#/$defs/PedidoId"
+                }
+              },
+              "required": [
+                "pedido",
+                "head",
+                "actor",
+                "en"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "RevisionPm"
+          ],
+          "type": "object"
         }
       ]
     },

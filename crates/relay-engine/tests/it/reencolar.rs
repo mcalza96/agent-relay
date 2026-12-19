@@ -80,7 +80,8 @@ fn lanzar(c: &Caso) {
 
 fn recibo(c: &Caso) {
     let d = json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": c.head,
-                   "project": c.project, "commit": "c1", "pm": ACTOR, "preview": ""});
+                   "project": c.project, "commit": "c1", "pm": ACTOR, "preview": "",
+                   "revision": {"veredicto": "ok", "commit": c.head, "por": ACTOR}});
     std::fs::write(c.root.join(".lanzar/T-1.delivery"), d.to_string()).unwrap();
 }
 
