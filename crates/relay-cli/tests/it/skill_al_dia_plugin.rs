@@ -379,7 +379,7 @@ fn plugin_version_moves_with_hooks() {
         &std::fs::read_to_string(root.join(".claude-plugin/marketplace.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(plugin["version"], "0.3.2");
+    assert_eq!(plugin["version"], "0.3.3");
     assert_eq!(
         marketplace["plugins"][0]["version"], plugin["version"],
         "marketplace and plugin versions move together"
@@ -402,7 +402,7 @@ fn plugin_version_moves_with_hooks() {
         }
     }
     assert_eq!(
-        hash, 0x37db_9a0e_91e4_7788,
-        "hooks/ changed since 0.3.2: bump plugin.json + marketplace.json and re-pin this digest"
+        hash, 0xda45_3e4f_7a81_5165,
+        "hooks/ changed since 0.3.3: bump plugin.json + marketplace.json and re-pin this digest"
     );
 }

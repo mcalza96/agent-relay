@@ -311,14 +311,21 @@ pub fn dir_hooks_grok() -> Option<PathBuf> {
         .map(|h| h.join("hooks"))
 }
 
-/// Writes the `PreToolUse` guard into grok's hooks directory, only when its
-/// content changed. grok loads hooks from files alone: the `GROK_CONFIG`
-/// overlay drops them (GROK-ENSAYO, 2026-12-17). The file is global, so
-/// `hook.js` acts only inside a relay session and leaves the rest alone.
+/// Writes the `PreToolUse` guard and the `Stop` inactivity edge into grok's
+/// hooks directory, only when its content changed. grok loads hooks from
+/// files alone: the `GROK_CONFIG` overlay drops them (GROK-ENSAYO,
+/// 2026-12-17). The file is global, so `hook.js` acts only inside a relay
+/// session and leaves the rest alone.
 pub fn instalar_guard_grok(dir: &Path, hook: &str) -> Result<(), String> {
     let gancho = json!({"type": "command", "command": hook});
+    let parada = gancho.clone();
     let ajustes = json!({
-        "hooks": {"PreToolUse": [{"matcher": MATCHER_GROK, "hooks": [gancho]}]},
+        "hooks": {
+            "PreToolUse": [{"matcher": MATCHER_GROK, "hooks": [gancho]}],
+            // DESPERTAR-EN-BORDE: `Stop` is grok's inactivity edge; the same
+            // entry answers it by calling `relay borde --estado idle`.
+            "Stop": [{"hooks": [parada]}],
+        },
     });
     let texto = format!("{ajustes}\n");
     let ruta = dir.join(ARCHIVO_GUARD_GROK);

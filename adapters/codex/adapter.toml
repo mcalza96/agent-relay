@@ -3,6 +3,11 @@
 variables_sesion = ["CODEX_THREAD_ID"]
 ejecutables = ["codex"]
 
+# Inactivity edge (DESPERTAR-EN-BORDE): codex runs one `codex exec` per turn,
+# so there is no persistent session to report an idle edge; the motor
+# backstop retries its pending wakes.
+evento_inactivo = ""
+
 # Dev child model key (DEV-SIN-CREDENCIALES): the only model credential the
 # launcher passes to a dev child of this adapter; every other known model
 # key never passes. Session vars above pass too.

@@ -467,6 +467,8 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     let mut cpu_stuck = 0.0;
     let mut cpu_prune = 0.0;
     let mut cpu_preview = 0.0;
+    let mut ms_pendiente = Duration::ZERO;
+    let mut cpu_pendiente = 0.0;
     let mut ms_reconciliar = Duration::ZERO;
     let mut ms_reglas = Duration::ZERO;
     let mut ms_alarmas = Duration::ZERO;
@@ -702,6 +704,29 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                             ));
                         }
                     }
+                    // 3e. Pending wake backstop (DESPERTAR-EN-BORDE): the
+                    // idle edge of the session is the mechanism; a pending
+                    // mark older than the margin is retried here so a lost
+                    // edge cannot park mail forever.
+                    let marca = Instant::now();
+                    let cpu = cpu_now_ms();
+                    let vencidos = crate::despertar::retomar_vencidos(
+                        &raiz,
+                        ahora,
+                        crate::despertar::PENDIENTE_MIN_S,
+                        &mut |buzon| {
+                            relay_avisos::drenar::Ejecutor::despertar(&efectos, buzon);
+                        },
+                    );
+                    if !vencidos.is_empty() {
+                        lineas.push(format!(
+                            "pendiente: retomo {} despertar(es) con mas de {} min",
+                            vencidos.len(),
+                            (crate::despertar::PENDIENTE_MIN_S / 60.0) as u64
+                        ));
+                    }
+                    ms_pendiente += marca.elapsed();
+                    cpu_pendiente += cpu_now_ms() - cpu;
                     if !lineas.is_empty() {
                         use std::io::Write;
                         if let Ok(mut log) = std::fs::OpenOptions::new()
@@ -831,10 +856,11 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         ("stuck".to_string(), ms_totales(ms_stuck)),
         ("prune".to_string(), ms_totales(ms_prune)),
         ("preview".to_string(), ms_totales(ms_preview)),
+        ("pendiente".to_string(), ms_totales(ms_pendiente)),
         ("reconciliar".to_string(), ms_totales(ms_reconciliar)),
         ("reglas".to_string(), ms_totales(ms_reglas)),
     ]);
-    let cpu_drenar = cpu_drain_notices + cpu_stuck + cpu_prune + cpu_preview;
+    let cpu_drenar = cpu_drain_notices + cpu_stuck + cpu_prune + cpu_preview + cpu_pendiente;
     reporte.cpu_ms = BTreeMap::from([
         ("drenar".to_string(), cpu_ms_totales(cpu_drenar)),
         (
@@ -844,6 +870,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         ("stuck".to_string(), cpu_ms_totales(cpu_stuck)),
         ("prune".to_string(), cpu_ms_totales(cpu_prune)),
         ("preview".to_string(), cpu_ms_totales(cpu_preview)),
+        ("pendiente".to_string(), cpu_ms_totales(cpu_pendiente)),
     ]);
     reporte.proyectos.sort();
     reporte.proyectos.dedup();

@@ -129,17 +129,21 @@ test("idle hook is experimental.idle with the SDK shape: [] wakes, items wait", 
     // old `if (req?.background)` treated `[]` as truthy and never nudged.
     await hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
     let hechas = calls(seen);
-    assert.equal(hechas.length, 1);
-    assert.ok(hechas[0].includes("compromiso"));
-    assert.ok(hechas[0].includes("mios"));
-    assert.ok(hechas[0].includes("PM-x"));
+    assert.equal(hechas.length, 2);
+    // DESPERTAR-EN-BORDE: the edge runs first, before the commitment push.
+    assert.ok(hechas[0].includes("borde"));
+    assert.ok(hechas[0].includes("--sesion") && hechas[0].includes("ses1"));
+    assert.ok(hechas[0].includes("--estado") && hechas[0].includes("idle"));
+    assert.equal(hechas[1][0], "compromiso");
+    assert.ok(hechas[1].includes("mios"));
+    assert.ok(hechas[1].includes("PM-x"));
 
     // Real background work still waits: no send attempt.
     await hooks["experimental.idle"]({
       sessionID: "ses1",
       background: [{ kind: "subagent", sessionID: "ses1" }],
     });
-    assert.equal(calls(seen).length, 1);
+    assert.equal(calls(seen).length, 2);
   });
 });
 

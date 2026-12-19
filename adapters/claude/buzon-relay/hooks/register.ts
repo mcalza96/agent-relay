@@ -22,6 +22,9 @@ let rutaBuzon: string | null = null
 // whose role changed after it started (re-registered under another mailbox)
 // otherwise watched its old mailbox for the rest of its life.
 let reresolver: (() => Promise<void>) | null = null
+// DESPERTAR-EN-BORDE: el borde de inactividad se llama en `turn.complete`,
+// antes de revisar el buzón; lo arma `session.start` con la sesión y el buzón.
+let borde: (() => Promise<void>) | null = null
 
 type Quien = { inbox: string; buzon: string | null }
 
@@ -93,9 +96,12 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
       enTurno = false
-      // Lo que llegó durante el turno se atiende al quedar inactiva, sin reloj.
+      // Lo que llegó durante el turno se atiende al quedar inactiva, sin reloj:
+      // primero se reresuelve el buzón, luego el borde entrega lo pendiente en
+      // el núcleo y al final se revisa la ruta vigente.
       void (async () => {
         if (reresolver) await reresolver()
+        if (borde) await borde().catch(() => undefined)
         if (revisar && rutaBuzon) await revisar(rutaBuzon)
       })()
     }
@@ -118,6 +124,7 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     revisar = null
+    borde = null
     raizInbox = null
     rutaBuzon = null
     reresolver = null
@@ -156,6 +163,15 @@ export const register: Register = on => {
       raizInbox = nuevo.inbox
       ultimoMtime = 0  // the new mailbox's unread mail is read at once
       $.ui.status(`buzón: ahora ${buzon}`)
+    }
+
+    // El borde de inactividad: el núcleo decide y entrega lo pendiente.
+    // Fail-open: un fallo del comando nunca frena el turno.
+    borde = async () => {
+      if (!sesion) return
+      await $.process.run([...argv, 'borde', raizFija, '--sesion', sesion, '--estado', 'idle'], {
+        cwd, timeoutMs: 15_000, env: entorno(sesion, buzon),
+      })
     }
 
     revisar = async (ruta: string) => {

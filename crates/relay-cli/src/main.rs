@@ -21,6 +21,8 @@ mod args;
 mod avisos;
 #[path = "cmd/away.rs"]
 mod away;
+#[path = "cmd/borde.rs"]
+mod borde;
 #[path = "cmd/check_report.rs"]
 mod check_report;
 #[path = "cmd/compromiso.rs"]
@@ -611,6 +613,7 @@ fn cli() -> Command {
     for name in [
         "archivar",
         "away",
+        "borde",
         "build",
         "config",
         "costo_fondo",
@@ -642,6 +645,7 @@ fn cli() -> Command {
         let texto = match name {
             "archivar" => "archive (native)",
             "away" => "away mode (native)",
+            "borde" => "inactivity edge (native): <inbox> --sesion <sid> --estado idle|working",
             "build" => "dist alias (native)",
             "config" => "project config (native): show|env-cache|cache-arbol",
             "costo_fondo" => "background cost ledger (native)",
@@ -886,6 +890,7 @@ fn main() {
             tiempos::salir(dist::alias(canonical, &remaining(&matches, subcommand)))
         }
         "away" => tiempos::salir(away::run(&remaining(&matches, subcommand))),
+        "borde" => tiempos::salir(borde::run(&remaining(&matches, subcommand))),
         "trinquete" => tiempos::salir(trinquete::run(&remaining(&matches, subcommand))),
         "presupuesto" => tiempos::salir(presupuesto::run(&remaining(&matches, subcommand))),
         "motor" => {

@@ -3,6 +3,11 @@
 variables_sesion = ["OPENCODE_SESSION_ID"]
 ejecutables = ["opencode", "opencode-real", "opencode-pty"]
 
+# Inactivity edge (DESPERTAR-EN-BORDE): the adapter event that calls
+# `relay borde <inbox> --sesion <sid> --estado idle`, delivering mail a busy
+# wake left pending. Documentation of the contract only.
+evento_inactivo = "experimental.idle"
+
 # Dev child model key (DEV-SIN-CREDENCIALES): the only model credential the
 # launcher passes to a dev child of this adapter; every other known model
 # key never passes. Session vars above pass too.
