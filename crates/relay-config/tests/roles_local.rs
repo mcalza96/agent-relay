@@ -1,4 +1,4 @@
-//! CONFIG-ROLES-LOCAL: `local.toml` fija `harness` y `modelo` de cada rol.
+//! CONFIG-ROLES-LOCAL: `local.toml` fija `harness`, `modelo` y `superficie` de cada rol.
 //!
 //! Lo que depende de la máquina (harness instalado, modelo en uso) lo decide
 //! `local.toml`; el resto de claves del rol conserva la precedencia de
@@ -16,10 +16,10 @@ fn proyecto(versionado: &str, local: &str) -> tempfile::TempDir {
 }
 
 #[test]
-fn local_fija_harness_y_modelo_y_conserva_lo_versionado() {
+fn local_fija_harness_modelo_y_superficie_y_conserva_lo_versionado() {
     let tmp = proyecto(
         "[roles.dev]\nharness = \"grok\"\nmodelo = \"composer-2.5\"\nacciones = [\"asignar\"]\n",
-        "[roles.dev]\nharness = \"claude\"\nmodelo = \"claude-sonnet-5-5\"\n",
+        "[roles.dev]\nharness = \"claude\"\nmodelo = \"claude-sonnet-5-5\"\nsuperficie = \"orca\"\n",
     );
     let roles = relay_config::leer_estricto(tmp.path())
         .expect("la config se lee")
@@ -35,10 +35,27 @@ fn local_fija_harness_y_modelo_y_conserva_lo_versionado() {
         "el modelo de la máquina manda sobre el versionado"
     );
     assert_eq!(
+        relay_config::superficie(&roles, "dev"),
+        Some("orca"),
+        "la superficie de la máquina se declara en local.toml"
+    );
+    assert_eq!(
         roles.get("dev").expect("rol dev").acciones,
         vec!["asignar".to_string()],
         "las acciones versionadas se conservan"
     );
+}
+
+#[test]
+fn la_superficie_se_lee_del_versionado_y_vacia_es_error() {
+    let tmp = proyecto("[roles.dev]\nsuperficie = \"orca\"\n", "");
+    let roles = relay_config::leer_estricto(tmp.path())
+        .expect("la config se lee")
+        .roles_vigentes();
+    assert_eq!(relay_config::superficie(&roles, "dev"), Some("orca"));
+    let rota = proyecto("[roles.dev]\nsuperficie = \" \"\n", "");
+    let error = relay_config::leer_estricto(rota.path()).expect_err("superficie vacía es error");
+    assert!(error.to_string().contains("superficie"), "{error}");
 }
 
 #[test]

@@ -136,6 +136,8 @@ mod metricas;
 mod motor;
 #[path = "cmd/motor_install.rs"]
 mod motor_install;
+#[path = "cmd/orca.rs"]
+mod orca;
 #[path = "cmd/panel_live.rs"]
 mod panel_live;
 #[cfg(test)]
@@ -620,6 +622,7 @@ fn cli() -> Command {
         "lanzar",
         "lectura",
         "mapa",
+        "orca",
         "pendientes",
         "publicar",
         "install",
@@ -650,6 +653,7 @@ fn cli() -> Command {
             "lanzar" => "launcher (native)",
             "lectura" => "bounded-read verdict (native): decidir",
             "mapa" => "exploration map query + read streak (native): consulta|racha",
+            "orca" => "orca surface (native): vistas <inbox> [--cwd DIR]",
             "pendientes" => "pending projection (native)",
             "publicar" => "dist alias (native)",
             "install" => "dist alias (native): [PROJECT]",
@@ -868,6 +872,7 @@ fn main() {
             let args = remaining(&matches, subcommand);
             tiempos::salir(lanzables::run(&args));
         }
+        "orca" => tiempos::salir(orca::run(&remaining(&matches, subcommand))),
         "costo_fondo" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(costo_fondo::run(&args));

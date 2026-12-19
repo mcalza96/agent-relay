@@ -776,6 +776,13 @@ impl ProyectoConfig {
         crate::roles::modelo(&self.roles_vigentes(), "dev").map(str::to_string)
     }
 
+    /// The surface that hosts dev processes (`orca`), if the dev role names
+    /// one. `local.toml` may override it per machine.
+    #[must_use]
+    pub fn superficie_dev(&self) -> Option<String> {
+        crate::roles::superficie(&self.roles_vigentes(), "dev").map(str::to_string)
+    }
+
     /// La config como JSON: lo que imprime `relay config show --json`.
     pub fn a_json(&self) -> Result<String, Error> {
         serde_json::to_string_pretty(self).map_err(|e| Error::Json {
@@ -859,14 +866,15 @@ fn fusionar(
 }
 
 /// Claves de `[roles.<rol>]` que `local.toml` puede fijar: lo que depende de
-/// la máquina (harness instalado, modelo en uso), nunca la política.
-const CLAVES_DE_ROL_LOCALES: [&str; 2] = ["harness", "modelo"];
+/// la máquina (harness instalado, modelo en uso, superficie disponible),
+/// nunca la política.
+const CLAVES_DE_ROL_LOCALES: [&str; 3] = ["harness", "modelo", "superficie"];
 
-/// Separa de `local` los `harness`/`modelo` por rol (lo único que la máquina
-/// manda) y devuelve `roles.<rol> = { harness?, modelo? }` para aplicarlos
-/// tras la fusión. Cualquier otra clave bajo `[roles.*]` en `local.toml`
-/// sería un cambio de política silencioso (`acciones`, `buzon`): el lector
-/// estricto la rechaza y el tolerante la poda.
+/// Separa de `local` los `harness`/`modelo`/`superficie` por rol (lo único
+/// que la máquina manda) y devuelve `roles.<rol> = { harness?, modelo?,
+/// superficie? }` para aplicarlos tras la fusión. Cualquier otra clave bajo
+/// `[roles.*]` en `local.toml` sería un cambio de política silencioso
+/// (`acciones`, `buzon`): el lector estricto la rechaza y el tolerante la poda.
 fn roles_locales(
     local: &mut toml::map::Map<String, toml::Value>,
     tolerant: bool,
@@ -896,7 +904,7 @@ fn roles_locales(
                     origen: RUTA_LOCAL.to_string(),
                     rol: rol.clone(),
                     motivo: format!(
-                        "[roles.{rol}] en local.toml solo puede fijar harness o modelo (no {})",
+                        "[roles.{rol}] en local.toml solo puede fijar harness, modelo o superficie (no {})",
                         ajenas.join(", ")
                     ),
                 });

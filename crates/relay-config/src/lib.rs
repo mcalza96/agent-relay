@@ -27,7 +27,7 @@ pub use proyecto::{
 };
 pub use registro::{leer_registro, EntradaRegistro, Pausado, Registro};
 pub use roles::{
-    es_alias_de_rol, es_nombre_po, exigir, harness, modelo, puede, RolEntrada, ACCIONES,
+    es_alias_de_rol, es_nombre_po, exigir, harness, modelo, puede, superficie, RolEntrada, ACCIONES,
 };
 pub use rutas::{
     buzon_de_rol_de, buzon_de_rol_en, buzon_de_rol_en_gestion, dir_gestion, gestion_de,

@@ -41,3 +41,18 @@ pub fn primera_linea(t: &str, vacio: &str) -> String {
 pub fn corto(sha: &str) -> &str {
     sha.get(..12).unwrap_or(sha)
 }
+
+/// Quotes one argv for a POSIX shell: safe tokens pass whole, anything
+/// else is single-quoted with inner quotes escaped.
+#[must_use]
+pub fn citar(texto: &str) -> String {
+    let seguro = !texto.is_empty()
+        && texto
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"@%+=:,./-_".contains(&b));
+    if seguro {
+        texto.to_string()
+    } else {
+        format!("'{}'", texto.replace('\'', "'\\''"))
+    }
+}

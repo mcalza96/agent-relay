@@ -6,6 +6,7 @@ use crate::despertar_grok::GrokDespertarHarness;
 use crate::harness_opencode::{CliApi, OpencodeHarness};
 use crate::lanzar_opencode::Lanzar;
 use crate::sesion::Opencode;
+use crate::superficie::Superficie;
 use crate::Harness;
 use std::path::{Path, PathBuf};
 
@@ -89,6 +90,23 @@ pub fn despertar_con(harness: &str, skill: &Path, ctx: DespertarCtx) -> Option<B
     }
 }
 
+/// The [`Superficie`] `nombre` declares (ORCA-ADAPTER): empty means none,
+/// and an installed surface that is not available here also means none (the
+/// caller launches as always and warns). The port owns the name map, so no
+/// other module matches a surface name.
+///
+/// # Errors
+/// A name that is not a registered surface.
+pub fn superficie_con(nombre: &str) -> Result<Option<Box<dyn Superficie>>, String> {
+    match nombre {
+        "" => Ok(None),
+        "orca" => Ok(crate::orca::Orca::del_entorno().map(|o| Box::new(o) as Box<dyn Superficie>)),
+        otro => Err(format!(
+            "superficie desconocida '{otro}': usa 'orca' o nada para lanzar sin superficie"
+        )),
+    }
+}
+
 /// [`detener_de_recibo`] with the claude binary injected (test doubles).
 pub fn detener_con(
     harness: &str,
@@ -105,5 +123,23 @@ pub fn detener_con(
         "codex" => CliHarness::codex("codex").detener(sesion),
         "grok" => CliHarness::grok("grok", PathBuf::new()).detener(sesion),
         otro => Err(format!("el harness {otro} no soporta interrumpir")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::superficie_con;
+
+    #[test]
+    fn la_superficie_se_despacha_solo_aqui() {
+        assert!(
+            superficie_con("").unwrap().is_none(),
+            "sin nombre no hay superficie"
+        );
+        assert!(
+            superficie_con("otra").is_err(),
+            "un nombre desconocido es error"
+        );
     }
 }

@@ -96,10 +96,36 @@ impl Ejecutor for EfectosMotor<'_> {
 
     fn detener_sesion(&self, pedido: &str, sesion: &str) -> Result<(), String> {
         // The harness is the receipt's own; the factory resolves it by name.
-        let harness = crate::receipt_base::show(self.raiz, pedido)
-            .and_then(|d| d.get("harness").and_then(Value::as_str).map(str::to_string))
-            .unwrap_or_default();
-        relay_harness::fabrica::detener_de_recibo(&harness, sesion, pedido)
+        let recibo = crate::receipt_base::show(self.raiz, pedido);
+        let campo = |k: &str| {
+            recibo
+                .as_ref()
+                .and_then(|d| d.get(k))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        let resultado =
+            relay_harness::fabrica::detener_de_recibo(&campo("harness"), sesion, pedido);
+        // The surface tab is closed too (ORCA-ADAPTER): under a surface the
+        // tab, not this process, owns the dev. Idempotent: no tab, nothing
+        // happens, and the harness stop above stays the answer.
+        let (proyecto, ticket) = (campo("project"), campo("ticket"));
+        if !proyecto.is_empty() && !ticket.is_empty() {
+            let superficie = crate::avisos_real::config_de(Path::new(&proyecto))
+                .superficie_dev()
+                .unwrap_or_default();
+            match relay_harness::fabrica::superficie_con(&superficie) {
+                Ok(Some(sup)) => {
+                    if let Err(e) = sup.cerrar(&format!("dev {ticket}")) {
+                        eprintln!("[aviso] no se cerró la pestaña dev {ticket}: {e}");
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("[aviso] {e}"),
+            }
+        }
+        resultado
     }
 
     fn retirar_worktree(&self, pedido: &str) -> Result<Option<String>, String> {

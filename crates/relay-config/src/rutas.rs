@@ -146,7 +146,8 @@ fn config_de_gestion(config: &ProyectoConfig) -> Option<ProyectoConfig> {
 
 /// Overlays the management's mailbox policy on the checkout's roles:
 /// `buzon` and `acciones` are declared in the management, while
-/// `harness`/`modelo` stay from the checkout (machine-dependent values).
+/// `harness`/`modelo`/`superficie` stay from the checkout (machine-dependent
+/// values).
 fn superponer(roles: &mut HashMap<String, RolEntrada>, gestion: HashMap<String, RolEntrada>) {
     for (rol, m) in gestion {
         let e = roles.entry(rol).or_default();

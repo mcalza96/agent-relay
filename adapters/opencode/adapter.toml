@@ -8,6 +8,10 @@ ejecutables = ["opencode", "opencode-real", "opencode-pty"]
 # key never passes. Session vars above pass too.
 llave_modelo = "OPENCODE_API_KEY"
 
+# View command of one registered session (ORCA-ADAPTER): `relay orca vistas`
+# fills {sesion} and opens it in a tab of the surface.
+comando_vista = "opencode -s {sesion}"
+
 # Capability matrix of the adapter (ADAPTER-MARCA-TOML): this file is the
 # port mark. States mirror the [matriz.*] states below (HARNESS-MATRIZ-F2).
 [matriz.basica]

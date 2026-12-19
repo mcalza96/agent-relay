@@ -1,0 +1,47 @@
+# Identity data of the orca surface (ORCA-ADAPTER), read by the native
+# signer like any adapter mark. Orca is a SURFACE, not a harness: it hosts
+# the process of the internal harness in a visible terminal, so identity
+# (`variables_sesion`, `llave_modelo`) is never duplicated here; it stays
+# with the harness that actually runs the agent.
+ejecutables = ["orca"]
+
+# Capability matrix fixed by the PO's ensayo (Orca 441 commands, opencode
+# subq, 2026-12-19). States: verificado with evidence, no-soporta with a
+# reason, pendiente with a ticket.
+[matriz.guard]
+estado = "verificado"
+fecha = "2026-12-19"
+evidencia = "orca agent launch --agent opencode en un worktree de agent-relay: el agente corrió git stash y el guard lo bloqueó (git-stash); los plugins de .opencode/plugin/ del worktree cargan bajo el overlay de OPENCODE_CONFIG_DIR de Orca"
+
+[matriz.entorno]
+estado = "verificado"
+fecha = "2026-12-19"
+evidencia = "orca terminal create --command \"env … opencode run …\": el agente imprimió BUZON=PM-prueba SESION=ses_d71a57c5…; por agent launch NO se soporta (el agente nace del daemon de Orca y no hereda el entorno del llamador: BUZON vacío)"
+
+[matriz.identidad]
+estado = "verificado"
+fecha = "2026-12-19"
+evidencia = "OPENCODE_SESSION_ID en el shell del agente lanzado; la sesión queda en opencode.db con el --title del pedido"
+
+[matriz.vida]
+estado = "verificado"
+fecha = "2026-12-19"
+evidencia = "orca terminal wait --for tui-idle|exit --timeout-ms N distingue trabajando de ocioso"
+
+[matriz.detener]
+estado = "verificado"
+fecha = "2026-12-19"
+evidencia = "orca terminal close no dejó proceso vivo"
+
+[matriz.vista-pm]
+estado = "verificado"
+fecha = "2026-12-19"
+evidencia = "opencode -s <id> en una pestaña de Orca + opencode api session.prompt: la pestaña mostró el turno y la respuesta VISTA-OK en vivo"
+
+[matriz.bots]
+estado = "no-soporta"
+motivo = "orca bot create responde «Run this from a bot's chat»: solo el dueño crea bots desde la UI; fuera de alcance hasta que el CLI lo permita"
+
+[matriz.cuota]
+estado = "pendiente"
+ticket = "ORCA-ADAPTER"

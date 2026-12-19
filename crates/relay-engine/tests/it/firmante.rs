@@ -187,6 +187,17 @@ fn every_manifest_matches_its_python_adapter() {
                 "ficticio: the in-memory double names no executable"
             );
             continue;
+        } else if a.nombre == "orca" {
+            // ORCA-ADAPTER: orca is a surface, not a harness. Its executable
+            // hosts the internal harness's process; identity (session
+            // variable, model key) stays with that harness and is never
+            // duplicated here.
+            assert_eq!(a.ejecutables, vec!["orca".to_string()], "orca executable");
+            assert!(
+                a.variables_sesion.is_empty(),
+                "orca duplicates no session variable"
+            );
+            continue;
         } else {
             assert!(
                 !a.ejecutables.is_empty(),

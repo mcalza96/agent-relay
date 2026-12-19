@@ -372,6 +372,7 @@ fn moving_a_claim_is_a_transition_through_the_single_writer() {
         modelo: None,
         opencode: None,
         corriendo: &|_| None,
+        superficie: None,
         dev: None,
     };
     real.mover(&mut entry, ".blocked").unwrap();

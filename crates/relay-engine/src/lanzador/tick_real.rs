@@ -383,6 +383,22 @@ impl<G: Git> Tick for TickReal<'_, G> {
         );
         let binario = relay_harness::fabrica::binario_de(&harness);
         let adapter = relay_harness::fabrica::lanzar_con(&harness, &binario, &skill());
+        // A surface only hosts the process: an unknown name is a config
+        // error, an unavailable one fails open (launch as always, warned).
+        let superficie_nombre = config.superficie_dev().unwrap_or_default();
+        let superficie = match relay_harness::fabrica::superficie_con(&superficie_nombre) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("[aviso] {e}");
+                None
+            }
+        };
+        if !superficie_nombre.is_empty() && superficie.is_none() {
+            eprintln!(
+                "[aviso] superficie {superficie_nombre} no disponible en esta máquina: \
+                 se lanza el dev como siempre"
+            );
+        }
         let corriendo = self.corriendo();
         let mut real = Real {
             root: self.root,
@@ -394,6 +410,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
             modelo: modelo.as_deref(),
             opencode: self.opencode.clone(),
             corriendo: &corriendo,
+            superficie: superficie.as_deref(),
             dev: None,
         };
         let ahora = i64::try_from(

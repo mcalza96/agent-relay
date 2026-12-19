@@ -13,6 +13,7 @@ use relay_git::arbol::Git;
 use relay_harness::arrancar::{arrancar_con, LIMITE_CLI};
 use relay_harness::lanzar_opencode::{Arranque, Lanzar};
 use relay_harness::sesion::Opencode;
+use relay_harness::superficie::{comando, Hospedar, Superficie};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -72,6 +73,9 @@ pub struct Real<'a, G: Git> {
     pub modelo: Option<&'a str>,
     pub opencode: Option<Opencode>,
     pub corriendo: &'a dyn Fn(&Value) -> Option<bool>,
+    /// Optional surface hosting the dev process (ORCA-ADAPTER): it only
+    /// shows the tab; the harness keeps identity, life and stop.
+    pub superficie: Option<&'a dyn Superficie>,
     /// The dev process `arrancar` started, recorded by `registrar`.
     pub dev: Option<u32>,
 }
@@ -112,6 +116,65 @@ impl<G: Git> Real<'_, G> {
             .stderr(Stdio::null());
         relay_core::proceso::detach(&mut mando);
         let _ = relay_core::proceso::soltar(&mut mando);
+    }
+
+    /// Starts the dev inside a surface tab instead of as this process's
+    /// child. The tab gets the harness argv plus its environment on the
+    /// command line (the surface daemon inherits nothing); identity still
+    /// comes from the harness: its argv when it fixes an id, else its store
+    /// by the request title. No watcher: there is no child pid to watch, and
+    /// the harness store keeps answering whether the session lives.
+    fn arrancar_en_superficie(
+        &mut self,
+        sup: &dyn Superficie,
+        entry: &Value,
+        prompt: &str,
+        cmd: &[String],
+        entorno: &[(String, String)],
+        salida: &Path,
+    ) -> Result<String, FallaCli> {
+        let titulo = format!("dev {}", texto(entry, "ticket"));
+        // The tab inherits nothing from the launcher: the whole dev env goes
+        // on the command line, plus the mailbox the guard adapters read.
+        let mut entorno = entorno.to_vec();
+        if !entorno.iter().any(|(k, _)| k == "AGENT_RELAY_BUZON") {
+            entorno.push((
+                "AGENT_RELAY_BUZON".to_string(),
+                format!("dev-{}", texto(entry, "ticket")),
+            ));
+        }
+        // The receipt's readers expect the launch output files even when the
+        // tab, not this process, owns the agent's output.
+        let _ = std::fs::File::create(salida);
+        let _ = std::fs::File::create(relay_core::logs_dev::ruta_err(salida));
+        sup.crear(&Hospedar {
+            directorio: Path::new(texto(entry, "directory")),
+            titulo: &titulo,
+            comando: &comando(&entorno, cmd, prompt),
+        })
+        .map_err(FallaCli::Otra)?;
+        if let Some(sid) = self.adapter.sesion_del_comando(cmd) {
+            return Ok(sid);
+        }
+        let Some(o) = self.opencode.as_ref() else {
+            return Err(FallaCli::Otra(format!(
+                "{titulo}: la superficie no expone el id de sesión y {} no lo fija en su argv",
+                self.harness
+            )));
+        };
+        let inicio = std::time::Instant::now();
+        while inicio.elapsed() < LIMITE_CLI {
+            match o.sesion_por_titulo(texto(entry, "title")) {
+                Ok(Some(sid)) => return Ok(sid),
+                Err(e) => return Err(FallaCli::Otra(e)),
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(250)),
+            }
+        }
+        Err(FallaCli::Otra(format!(
+            "{titulo}: sin sesión en la tienda de {} tras {}s",
+            self.harness,
+            LIMITE_CLI.as_secs()
+        )))
     }
 }
 
@@ -185,6 +248,9 @@ impl<G: Git> Mundo for Real<'_, G> {
                     BTreeMap::from([("TMPDIR".to_string(), tmp.to_string_lossy().into_owned())]),
                 );
             }
+        }
+        if let Some(sup) = self.superficie {
+            return self.arrancar_en_superficie(sup, entry, prompt, &cmd, &entorno, &salida);
         }
         let adapter = self.adapter;
         let conocida = adapter.sesion_del_comando(&cmd);
@@ -410,6 +476,100 @@ mod tests {
         let n = relay_core::dev_limits::dev_threads(super::super::cupo_maquina::tope());
         for (k, v) in relay_core::dev_limits::thread_env(n) {
             assert_eq!(env.get(&k), Some(&v), "{k}");
+        }
+        Ok(())
+    }
+
+    /// ORCA-ADAPTER: under a surface the tab hosts the harness process, the
+    /// command carries the dev environment (the surface daemon inherits
+    /// nothing) and the session id still comes from the harness store.
+    #[test]
+    fn la_superficie_hospeda_el_dev_y_la_sesion_sale_del_harness() -> std::io::Result<()> {
+        use super::Real;
+        use crate::lanzador::lanzar::Mundo;
+        use relay_harness::sesion::Opencode;
+        use relay_harness::superficie::{Hospedar, Pestana, Superficie};
+        use serde_json::{json, Value};
+        use std::cell::RefCell;
+
+        #[derive(Default)]
+        struct Falsa {
+            creados: RefCell<Vec<(std::path::PathBuf, String, String)>>,
+        }
+        impl Superficie for Falsa {
+            fn nombre(&self) -> &'static str {
+                "falsa"
+            }
+            fn crear(&self, h: &Hospedar<'_>) -> Result<(), String> {
+                self.creados.borrow_mut().push((
+                    h.directorio.to_path_buf(),
+                    h.titulo.to_string(),
+                    h.comando.to_string(),
+                ));
+                Ok(())
+            }
+            fn pestanas(&self) -> Result<Vec<Pestana>, String> {
+                Ok(Vec::new())
+            }
+            fn cerrar_id(&self, _id: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("inbox");
+        std::fs::create_dir_all(root.join(".lanzar"))?;
+        let proyecto = tmp.path().join("proyecto");
+        std::fs::create_dir_all(&proyecto)?;
+        let worktree = tmp.path().join("wt");
+        std::fs::create_dir_all(&worktree)?;
+        let db = tmp.path().join("opencode.db");
+        let c = rusqlite::Connection::open(&db).map_err(std::io::Error::other)?;
+        c.execute_batch(
+            "create table session_v2 (id text, title text);\n\
+             insert into session_v2 values ('ses_1', 'dev T-1');",
+        )
+        .map_err(std::io::Error::other)?;
+        drop(c);
+
+        let git = relay_git::arbol::GitCli;
+        let adapter = relay_harness::lanzar_opencode::LanzarOpencode;
+        let corriendo = |_: &Value| None;
+        let sup = Falsa::default();
+        let mut real = Real {
+            root: root.as_path(),
+            relay: None,
+            git: &git,
+            adapter: &adapter,
+            harness: "opencode",
+            binario: "opencode",
+            modelo: None,
+            opencode: Some(Opencode::en(&db)),
+            corriendo: &corriendo,
+            superficie: Some(&sup),
+            dev: None,
+        };
+        let entry = json!({
+            "id": "T-1--PM-x--1", "ticket": "T-1", "pm": "PM-x",
+            "title": "dev T-1", "project": proyecto.to_string_lossy(),
+            "directory": worktree.to_string_lossy(), "harness": "opencode"
+        });
+        let sid = Mundo::arrancar(&mut real, &entry, "haz el ticket")
+            .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
+        assert_eq!(sid, "ses_1", "la sesión sale de la tienda del harness");
+        assert_eq!(real.dev, None, "sin hijo no hay vigía");
+        let creados = sup.creados.borrow();
+        assert_eq!(creados.len(), 1);
+        let (dir, titulo, comando) = &creados[0];
+        assert_eq!(dir, &worktree);
+        assert_eq!(titulo, "dev T-1");
+        for parte in [
+            "AGENT_RELAY_BUZON=dev-T-1",
+            "OPENCODE_CONFIG_CONTENT=",
+            "opencode run",
+            "haz el ticket",
+        ] {
+            assert!(comando.contains(parte), "{parte}: {comando}");
         }
         Ok(())
     }

@@ -930,6 +930,13 @@
             "string",
             "null"
           ]
+        },
+        "superficie": {
+          "description": "Surface that hosts the role's process (ORCA-ADAPTER): `orca` shows a\ndev in the Orca UI. It never carries identity or control: the\nharness keeps both.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"

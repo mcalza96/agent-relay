@@ -64,6 +64,11 @@ pub struct RolEntrada {
     pub buzon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
+    /// Surface that hosts the role's process (ORCA-ADAPTER): `orca` shows a
+    /// dev in the Orca UI. It never carries identity or control: the
+    /// harness keeps both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superficie: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modelo: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -98,6 +103,15 @@ impl RolEntrada {
                 });
             }
         }
+        if let Some(superficie) = &self.superficie {
+            if superficie.trim().is_empty() {
+                return Err(Error::Rol {
+                    origen: origen.to_string(),
+                    rol: rol.to_string(),
+                    motivo: format!("[roles.{rol}].superficie debe ser una cadena no vacía"),
+                });
+            }
+        }
         if let Some(modelo) = &self.modelo {
             if modelo.trim().is_empty() {
                 return Err(Error::Rol {
@@ -125,6 +139,7 @@ pub fn vigentes(
             (Some(b), Some(d)) => RolEntrada {
                 buzon: d.buzon.clone().or_else(|| b.buzon.clone()),
                 harness: d.harness.clone().or_else(|| b.harness.clone()),
+                superficie: d.superficie.clone().or_else(|| b.superficie.clone()),
                 modelo: d.modelo.clone().or_else(|| b.modelo.clone()),
                 acciones: if d.acciones.is_empty() {
                     b.acciones.clone()
@@ -208,6 +223,12 @@ pub fn buzon_con_accion<'a>(
 #[must_use]
 pub fn harness<'a>(roles: &'a HashMap<String, RolEntrada>, rol: &str) -> Option<&'a str> {
     roles.get(rol).and_then(|e| e.harness.as_deref())
+}
+
+/// Superficie que hospeda el proceso del `rol` (`orca`), o `None`.
+#[must_use]
+pub fn superficie<'a>(roles: &'a HashMap<String, RolEntrada>, rol: &str) -> Option<&'a str> {
+    roles.get(rol).and_then(|e| e.superficie.as_deref())
 }
 
 /// Modelo del `rol`, o `None` si no se declara.
