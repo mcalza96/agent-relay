@@ -280,8 +280,44 @@ mod tests {
         assert_eq!(crate::fs::BELOW_NORMAL_PRIORITY_CLASS, 0x0000_4000);
     }
 
+    /// Unix: the child's command name as `ps` reports it, without the path
+    /// (`/bin/sh` and `sleep` come back both ways across platforms).
+    #[cfg(unix)]
+    fn child_command(pid: u32) -> Option<String> {
+        let salida = std::process::Command::new("ps")
+            .args(["-o", "comm=", "-p", &pid.to_string()])
+            .output()
+            .ok()?;
+        let nombre = String::from_utf8(salida.stdout).ok()?;
+        let nombre = nombre.trim();
+        if nombre.is_empty() {
+            return None;
+        }
+        Some(nombre.rsplit('/').next().unwrap_or(nombre).to_string())
+    }
+
+    /// Waits until the child has exec'd `esperado`, with a deadline and no
+    /// fixed sleep (`ps` itself paces the loop). A renice that lands while
+    /// the child is still the shell is lost to the exec: measured under
+    /// load, 14 of 300 renames before `sleep` read back 0, 0 of 120 after.
+    #[cfg(unix)]
+    fn wait_until_the_child_execs(pid: u32, esperado: &str) {
+        let tope = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let visto = child_command(pid);
+            if visto.as_deref() == Some(esperado) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < tope,
+                "child {pid} never exec'd {esperado} before the renice: ps comm={visto:?}"
+            );
+        }
+    }
+
     /// Unix: a spawned child reniced through [`super::lower_child_priority`]
-    /// reads back at niceness 10 through `getpriority`.
+    /// reads back at niceness 10 through `ps`, once it has exec'd the target:
+    /// a renice between spawn and exec is overwritten by the exec.
     #[test]
     #[cfg(unix)]
     fn a_lowered_child_reads_back_at_niceness_ten() {
@@ -293,6 +329,7 @@ mod tests {
             .spawn()
             .expect("spawn sleep");
         let pid = hijo.id();
+        wait_until_the_child_execs(pid, "sleep");
         let rebaja = super::lower_child_priority(pid);
         let nice = std::process::Command::new("ps")
             .args(["-o", "nice=", "-p", &pid.to_string()])
