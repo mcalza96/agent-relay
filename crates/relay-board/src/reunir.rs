@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::derivar::{derivar, Entrega, Lanzamiento};
+use crate::derivar::{decides_row, derivar, Entrega, Lanzamiento};
 use relay_core::names::board_state_of;
 
 /// A receipt with its ticket and precomputed `en_main`.
@@ -162,18 +162,12 @@ pub fn derivar_ticket(
         .recibos
         .values()
         .filter(|r| r.ticket == ticket)
-        // A discarded or superseded attempt never decides the state; a
-        // `closed` receipt is the integration itself and stays.
-        .filter(|r| {
-            let status = r.datos.get("status").and_then(|v| v.as_str()).unwrap_or("");
-            !relay_log::consultas::es_final(status)
-                || relay_log::consultas::normalizar(status) == "closed"
-        })
         .map(|r| Entrega {
             id: r.id.clone(),
             datos: r.datos.clone(),
             en_main: r.en_main,
         })
+        .filter(decides_row)
         .collect();
     entregas.sort_by(|a, b| a.id.cmp(&b.id));
     let lanz: Vec<Lanzamiento> = tablero
