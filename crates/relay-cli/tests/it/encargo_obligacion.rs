@@ -76,7 +76,7 @@ fn an_encargo_stays_open_after_the_ack_and_closes_only_with_re() {
         inbox,
         "claude",
         "PM-x",
-        "[encargo] registra la PR #1268",
+        "[encargo] registra la PR del pedido",
         None,
     ));
     assert_eq!(abiertos(inbox), vec![("PM-x".to_string(), id.clone())]);
