@@ -47,7 +47,10 @@ impl Instante {
         if !bien {
             return Err("instante invalido, se espera RFC 3339".to_string());
         }
-        Ok(Self(texto))
+        // One owner of the stored stamp: whatever offset the caller brings
+        // (the launcher's local `ahora_iso`, a legacy receipt date), the
+        // event carries UTC. Read paths normalize old rows the same way.
+        Ok(Self(crate::tiempo::utc(&texto).unwrap_or(texto)))
     }
 
     /// Vista prestada.
@@ -109,12 +112,14 @@ pub enum Evento {
         actor: Actor,
         en: Instante,
     },
-    /// Signature bound to the exact `head` (I3). The optional signer
-    /// identity (`harness`, `sesion`) feeds the same-actor double-signature
-    /// guard, and `nota` binds the signature to the request that asked for
-    /// it (FUENTE-UNICA-S6: the file row carried all three). `None` reads
-    /// as "unrecorded", like a legacy file row without the key; the machine
-    /// ignores every field but `head`.
+    /// The signature bound to the exact `head` (I3): the signer's own act,
+    /// recorded by `aprobar`. The queue never writes one (it records
+    /// `EncoladaMerge`), so a row here always names who signed. The
+    /// optional signer identity (`harness`, `sesion`) feeds the same-actor
+    /// double-signature guard, and `nota` binds the signature to the
+    /// request that asked for it (FUENTE-UNICA-S6: the file row carried
+    /// all three). `None` reads as "unrecorded", like a legacy file row
+    /// without the key; the machine ignores every field but `head`.
     Firmada {
         pedido: PedidoId,
         head: Sha,

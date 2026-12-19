@@ -35,15 +35,24 @@ pub fn parsear_iso(texto: &str) -> Option<f64> {
     if h.next().is_some() || hh > 23 || mm > 59 || ss >= 61.0 {
         return None;
     }
-    let zona = zona.strip_suffix(":00").unwrap_or(zona);
-    let (zh, zm): (i64, i64) = if zona == "+00" || zona == "+00:00" {
-        (0, 0)
-    } else {
-        let z = zona.strip_prefix(['+', '-'])?;
-        let mut z = z.split(':');
-        (z.next()?.parse().ok()?, z.next()?.parse().ok()?)
+    let signo = match zona.as_bytes().first() {
+        Some(b'+') => 1.0,
+        Some(b'-') => -1.0,
+        _ => return None,
     };
-    let signo = if zona.starts_with('-') { -1.0 } else { 1.0 };
+    let resto = &zona[1..];
+    let (zh, zm): (i64, i64) = if let Some((h, m)) = resto.split_once(':') {
+        (h.parse().ok()?, m.parse().ok()?)
+    } else if resto.len() == 4 {
+        (resto[..2].parse().ok()?, resto[2..].parse().ok()?)
+    } else if resto.len() == 2 {
+        (resto.parse().ok()?, 0)
+    } else {
+        return None;
+    };
+    if zh > 23 || zm > 59 {
+        return None;
+    }
     let dias = crate::entorno::dias_desde_civil(anyo, mes, dia);
     Some(
         dias as f64 * 86_400.0 + (hh * 3_600 + mm * 60) as f64 + ss
@@ -157,23 +166,50 @@ pub fn waketime_de(salida: &str) -> Option<String> {
     }
 }
 
-/// Current local time with numeric offset (`YYYY-MM-DDTHH:MM:SS±HH:MM`),
-/// for stamp lines.
+/// Current instant as the machine's local civil stamp
+/// (`YYYY-MM-DDTHH:MM:SS±HH:MM`), for display fields: queue bookkeeping,
+/// log lines and local day windows. Stored event `ts` never use it: every
+/// one goes through [`utc`], the single normalizer to UTC `Z`.
 #[must_use]
 pub fn ahora_iso() -> String {
-    // `date` prints `+HHMM`; stamps use `+HH:MM`.
-    std::process::Command::new("date")
-        .arg("+%Y-%m-%dT%H:%M:%S%z")
-        .output()
-        .ok()
-        .map(|o| {
-            let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            if t.len() > 5 {
-                let (a, b) = t.split_at(t.len() - 2);
-                format!("{a}:{b}")
-            } else {
-                t
-            }
-        })
-        .unwrap_or_default()
+    crate::entorno::stamp_local()
+}
+
+/// Canonical UTC stamp (`YYYY-MM-DDTHH:MM:SSZ`) for any accepted instant;
+/// `None` when it does not parse. The single normalizer of stored `ts`:
+/// writers emit it, readers apply it to old rows instead of editing the
+/// store (legacy rows carry `+00:00` or the machine's local offset).
+#[must_use]
+pub fn utc(texto: &str) -> Option<String> {
+    parsear_iso(texto).map(instante_de)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn every_offset_spelling_names_the_same_instant() {
+        let z = parsear_iso("2026-12-08T03:00:00Z").unwrap();
+        assert_eq!(parsear_iso("2026-12-08T00:00:00-03:00"), Some(z));
+        assert_eq!(parsear_iso("2026-12-08T03:00:00+00:00"), Some(z));
+        assert_eq!(parsear_iso("2026-12-08T03:00:00+0000"), Some(z));
+    }
+
+    #[test]
+    fn utc_normalizes_every_offset_to_z() {
+        assert_eq!(
+            utc("2026-12-08T00:00:00-03:00").as_deref(),
+            Some("2026-12-08T03:00:00Z")
+        );
+        assert_eq!(
+            utc("2026-12-08T03:00:00+00:00").as_deref(),
+            Some("2026-12-08T03:00:00Z")
+        );
+        assert_eq!(
+            utc("2026-12-08T03:00:00Z").as_deref(),
+            Some("2026-12-08T03:00:00Z")
+        );
+    }
 }
