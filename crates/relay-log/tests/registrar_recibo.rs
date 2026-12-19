@@ -3,8 +3,9 @@
 use relay_core::ids::PedidoId;
 use relay_log::{
     conectar, mostrar_recibo, mostrar_recibos, mostrar_todos, proyectos_cola, queue_sustains,
-    recibos_con_ruta, registrar_latido, registrar_recibo, ruta_db, show_deliveries, show_queue,
-    verificar, Error,
+    recibos_cerrados_con_ruta, recibos_con_ruta, recibos_de_pasada_con_ruta,
+    recibos_vivos_con_ruta, registrar_latido, registrar_recibo, ruta_db, show_deliveries,
+    show_queue, verificar, Error,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -1028,4 +1029,246 @@ fn descartado_tipado_reexpresa_el_recibo() {
     ));
     let fila = opcion(valor(mostrar_recibo(&base, &raiz, &id)));
     assert_eq!(fila["status"], json!("descartado"), "{fila}");
+}
+
+/// KERNEL-PASADA-ACOTADA point 1: the live pass keeps a pedido that only
+/// exists as a file (written after the last import) and drops a terminal
+/// one, reading the file-only ids one by one.
+#[test]
+fn recibos_vivos_con_ruta_keeps_file_only_live_receipt() {
+    let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-vivos");
+    let lanzar = raiz.join(".lanzar");
+    valor(std::fs::create_dir_all(&lanzar));
+    let fila = json!({"id": "C-1", "status": "closed"}).to_string();
+    valor(base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', ?3, '2026-12-05T00:00:00Z')",
+        rusqlite::params!["C-1", fila, ".delivery"],
+    ));
+    // The row is terminal: its leftover file must not resurrect it.
+    valor(std::fs::write(
+        lanzar.join("C-1.delivery"),
+        "{\"id\":\"C-1\",\"status\":\"delivered\"}",
+    ));
+    valor(std::fs::write(
+        lanzar.join("E-1.delivery"),
+        "{\"id\":\"E-1\",\"status\":\"delivered\"}",
+    ));
+    valor(std::fs::write(
+        lanzar.join("F-1.delivery"),
+        "{\"id\":\"F-1\",\"status\":\"closed\"}",
+    ));
+    let vivas: Vec<String> = valor(recibos_vivos_con_ruta(Some(&base), &raiz))
+        .into_iter()
+        .map(|(id, _, _)| id)
+        .collect();
+    assert!(
+        vivas.contains(&"E-1".to_string()),
+        "file-only live receipt is kept: {vivas:?}"
+    );
+    assert!(
+        !vivas.contains(&"F-1".to_string()),
+        "file-only terminal stays out"
+    );
+    assert!(
+        !vivas.contains(&"C-1".to_string()),
+        "terminal row stays out"
+    );
+}
+
+/// The pass groups by ticket: a receipt without one gets it from the id
+/// prefix, like every root-based enumeration.
+#[test]
+fn recibos_vivos_con_ruta_grafts_the_ticket() {
+    let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-graft");
+    let lanzar = raiz.join(".lanzar");
+    valor(std::fs::create_dir_all(&lanzar));
+    let suelto = "OTRO-TICKET--PM-test--002";
+    valor(std::fs::write(
+        lanzar.join(format!("{suelto}.delivery")),
+        json!({"id": suelto, "status": "delivered"}).to_string(),
+    ));
+    let vivas = valor(recibos_vivos_con_ruta(Some(&base), &raiz));
+    let fila = opcion(vivas.iter().find(|(id, _, _)| id == ID));
+    assert_eq!(fila.2["ticket"], "RUST22-PARIDAD");
+    let otra = opcion(vivas.iter().find(|(id, _, _)| id == suelto));
+    assert_eq!(otra.2["ticket"], "OTRO-TICKET");
+}
+
+/// The sweep reads the closed receipts the pass leaves out, row or file.
+#[test]
+fn recibos_cerrados_con_ruta_answers_the_closed_rows() {
+    let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-cerrados");
+    let lanzar = raiz.join(".lanzar");
+    valor(std::fs::create_dir_all(&lanzar));
+    let fila = json!({"id": "C-2", "status": "closed", "pr": 4}).to_string();
+    valor(base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', ?3, '2026-12-05T00:00:00Z')",
+        rusqlite::params!["C-2", fila, ".delivery"],
+    ));
+    valor(std::fs::write(
+        lanzar.join("C-3.delivery"),
+        json!({"id": "C-3", "status": "cerrado", "pr": 5}).to_string(),
+    ));
+    let cerrados: Vec<String> = valor(recibos_cerrados_con_ruta(Some(&base), &raiz))
+        .into_iter()
+        .map(|(id, _, _)| id)
+        .collect();
+    assert_eq!(cerrados, vec!["C-2".to_string(), "C-3".to_string()]);
+}
+
+/// The pass keeps a superseded receipt that still carries its pointer (the
+/// single closer needs it) and still drops a final one without it.
+#[test]
+fn recibos_de_pasada_con_ruta_keeps_superseded_with_pointer() {
+    let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-pasada");
+    let lanzar = raiz.join(".lanzar");
+    valor(std::fs::create_dir_all(&lanzar));
+    for (id, fila) in [
+        (
+            "S-1",
+            json!({"id": "S-1", "status": "superseded", "superseded_by": "S-2", "pr": 4}),
+        ),
+        ("S-2", json!({"id": "S-2", "status": "delivered"})),
+        ("C-1", json!({"id": "C-1", "status": "closed", "pr": 5})),
+    ] {
+        valor(base.execute(
+            "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', ?3, '2026-12-05T00:00:00Z')",
+            rusqlite::params![id, fila.to_string(), ".delivery"],
+        ));
+    }
+    let ids: Vec<String> = valor(recibos_de_pasada_con_ruta(Some(&base), &raiz))
+        .into_iter()
+        .map(|(id, _, _)| id)
+        .collect();
+    assert!(
+        ids.contains(&"S-1".to_string()),
+        "superseded with pointer stays: {ids:?}"
+    );
+    assert!(ids.contains(&"S-2".to_string()), "delivered stays: {ids:?}");
+    assert!(
+        !ids.contains(&"C-1".to_string()),
+        "closed without pointer stays out: {ids:?}"
+    );
+}
+
+fn escribir(ruta: &std::path::Path, bytes: &[u8]) {
+    valor(std::fs::write(ruta, bytes));
+}
+
+fn cola_marcada(n: usize) -> Vec<u8> {
+    let mut v = vec![b'a'; n - 8];
+    v.extend_from_slice(b"FINALTAG");
+    v
+}
+
+/// The writer's own names (`relay-harness::arrancar`, `lanzador::real`),
+/// never a literal: `<id>.out` and its stderr `<id>.err`.
+fn logs(lanzar: &std::path::Path, id: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let out = relay_core::logs_dev::ruta_out(lanzar, id);
+    let err = relay_core::logs_dev::ruta_err(&out);
+    (out, err)
+}
+
+/// A discarded request keeps the tail of the stderr log the writer really
+/// creates. Reading `<id>.out.err` as the error log would truncate an empty
+/// file and delete the real `<id>.err`, so this fails as an assertion.
+#[test]
+fn discarded_keeps_the_err_tail_of_the_name_the_writer_uses() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path().to_path_buf();
+    let lanzar = raiz.join(".lanzar");
+    valor(std::fs::create_dir_all(&lanzar));
+    let (out, err) = logs(&lanzar, "C-7");
+    escribir(&out, b"out");
+    escribir(&err, &cola_marcada(200 * 1024));
+    relay_log::retencion::retener_logs(&raiz, "C-7", "discarded");
+    assert!(!out.exists(), ".out must be gone");
+    assert!(err.exists(), "the err tail must survive a discard");
+    let cola = std::fs::read(&err).unwrap_or_default();
+    assert_eq!(cola.len(), relay_log::retencion::COLA_ERR_MAX as usize);
+    assert!(cola.ends_with(b"FINALTAG"), "the tail is the last bytes");
+}
+
+#[test]
+fn terminal_receipt_drops_dev_logs_and_keeps_err_tail_on_error() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path().to_path_buf();
+    let lanzar = raiz.join(".lanzar");
+    valor(std::fs::create_dir_all(&lanzar));
+    let mut base = valor(conectar(&ruta_db(&raiz)));
+    // Discarded with a crashed session: `.out` goes, `.err` shrinks to 64 KB.
+    let (out, err) = logs(&lanzar, ID);
+    escribir(&out, &[b'o'; 4096]);
+    escribir(&err, &cola_marcada(200 * 1024));
+    let id = valor(PedidoId::nuevo(ID));
+    let ruta = lanzar.join(format!("{ID}.json.discarded"));
+    let carga = json!({"id": ID, "status": "descartado", "por": "dev-test",
+        "_ruta": ruta.to_string_lossy()});
+    valor(registrar_recibo(
+        &mut base,
+        &raiz,
+        &id,
+        &carga,
+        "2026-12-16T00:00:00Z",
+        "dev-test",
+        "origen-retencion",
+    ));
+    assert!(!out.exists(), ".out must be gone");
+    assert!(err.exists(), "the err tail must survive a discard");
+    let cola = std::fs::read(&err).unwrap_or_default();
+    assert_eq!(cola.len(), relay_log::retencion::COLA_ERR_MAX as usize);
+    assert!(cola.ends_with(b"FINALTAG"), "the tail is the last bytes");
+
+    // Closed (clean end): nothing of the logs stays.
+    let (out, err) = logs(&lanzar, "B-9");
+    escribir(&out, b"x");
+    escribir(&err, b"y");
+    relay_log::retencion::retener_logs(&raiz, "B-9", "closed");
+    assert!(!out.exists());
+    assert!(!err.exists());
+
+    // A live request keeps its logs.
+    let (out, err) = logs(&lanzar, "V-1");
+    escribir(&out, b"x");
+    escribir(&err, b"y");
+    relay_log::retencion::retener_logs(&raiz, "V-1", "lanzado");
+    assert!(out.exists());
+    assert!(err.exists());
+}
+
+#[test]
+fn schema_migration_applies_retention_once_to_existing_terminals() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path().to_path_buf();
+    let lanzar = raiz.join(".lanzar");
+    valor(std::fs::create_dir_all(&lanzar));
+    let base = valor(conectar(&ruta_db(&raiz)));
+    for (id, estado) in [("T-1", "closed"), ("T-2", "discarded"), ("L-1", "lanzado")] {
+        valor(base.execute(
+            "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', '.json', '2026-12-05T00:00:00Z')",
+            rusqlite::params![id, json!({"id": id, "status": estado}).to_string()],
+        ));
+        let (out, err) = logs(&lanzar, id);
+        escribir(&out, b"salida");
+        escribir(&err, &cola_marcada(100 * 1024));
+    }
+    valor(base.pragma_update(None, "user_version", 8));
+    drop(base);
+    let otra = valor(conectar(&ruta_db(&raiz)));
+    let (t1_out, t1_err) = logs(&lanzar, "T-1");
+    let (t2_out, t2_err) = logs(&lanzar, "T-2");
+    let (l1_out, _) = logs(&lanzar, "L-1");
+    assert!(!t1_out.exists());
+    assert!(!t1_err.exists());
+    assert!(!t2_out.exists());
+    assert_eq!(
+        valor(std::fs::metadata(&t2_err)).len(),
+        relay_log::retencion::COLA_ERR_MAX
+    );
+    assert!(l1_out.exists(), "live request untouched");
+    // Second connection: version is current, the migration does not run again.
+    escribir(&t1_out, b"nuevo");
+    drop(otra);
+    let _tercera = valor(conectar(&ruta_db(&raiz)));
+    assert!(t1_out.exists(), "migration runs only once");
 }

@@ -89,15 +89,6 @@ pub fn decidir(arriendo: Option<&Arriendo>, ahora: f64, vivo: bool) -> Decision 
     })
 }
 
-/// End of a fresh lease, or `None` when another live lease rules.
-#[must_use]
-pub fn adquirir(arriendo: Option<&Arriendo>, ahora: f64, vivo: bool, plazo_s: f64) -> Option<f64> {
-    match decidir(arriendo, ahora, vivo) {
-        Decision::Vigente => None,
-        Decision::SinArriendo | Decision::Relevo(_) => Some(ahora + plazo_s),
-    }
-}
-
 /// Extended end of my own lease, or `None` when it is no longer mine.
 #[must_use]
 pub fn renovar(
@@ -208,7 +199,7 @@ impl Plazos {
     /// Registers the leases seen on disk; drops the ones gone.
     ///
     /// A rewritten lease (another end) is a new deadline: its fire and
-    /// escalation memory resets, exactly like a fresh [`adquirir`].
+    /// escalation memory resets, exactly like a fresh lease.
     pub fn registrar(&mut self, vistos: Vec<Plazo>) {
         self.pendientes.clear();
         let mut vivos = HashMap::new();

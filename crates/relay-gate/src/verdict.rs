@@ -21,18 +21,6 @@ pub enum Attribution {
     Both,
 }
 
-impl Attribution {
-    /// Stable name in the book and the Python bridge.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Head => "Head",
-            Self::Base => "Base",
-            Self::Both => "Both",
-        }
-    }
-}
-
 impl FromStr for Attribution {
     type Err = Error;
 
@@ -139,7 +127,7 @@ pub fn detalle_rechazo(
 /// in the gate run and passes alone on the same tree. The row stays green
 /// (`ok` / `ok-incremental`): it is not a regression of the PR, but the
 /// notice names the tests. There is no dedicated `resultado` value on
-/// purpose: every existing reader (`es_verde`, `es_rojo`, `rojo_real`,
+/// purpose: every existing reader (`es_verde`, `rojo_real`,
 /// the harvest) judges the row by its green result, so the delivery is not
 /// returned and `registrar` / `mergear` accept it.
 pub const ENVIRONMENT_DEPENDENT: &str = "environment-dependent";
@@ -286,12 +274,6 @@ pub fn is_known_value(result: &str) -> bool {
         || RED.contains(&result)
 }
 
-/// Is this a red value of the catalog? (mechanical refusals only fire on reds).
-#[must_use]
-pub fn es_rojo(result: &str) -> bool {
-    RED.contains(&result)
-}
-
 /// Total mapping: `(verdict, origin)` for each historical value.
 ///
 /// A red without attribution degrades to `NoVerdict`, never to a default
@@ -329,16 +311,6 @@ pub fn from_result(result: &str, ctx: &Context) -> Result<(Verdict, Origin), Err
         ));
     }
     Err(Error::UnknownResult(result.to_string()))
-}
-
-/// Inverse projection for the gate event row: always one of the 13 values.
-#[must_use]
-pub const fn to_result(verdict: &Verdict) -> &'static str {
-    match verdict {
-        Verdict::Green => "verde",
-        Verdict::Red { .. } => "rojo",
-        Verdict::NoVerdict { .. } => "error",
-    }
 }
 
 #[cfg(test)]
@@ -414,8 +386,6 @@ mod tests {
             false,
             false
         ));
-        assert!(!es_rojo("ok-incremental"));
-        assert!(!es_rojo("ok"));
         assert!(!is_known_value(ENVIRONMENT_DEPENDENT));
         assert!(from_result(ENVIRONMENT_DEPENDENT, &Context::default()).is_err());
     }

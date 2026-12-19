@@ -154,19 +154,15 @@ fn every_consumer_follows_the_declared_po_mailbox() {
     );
 
     // relay-engine: wakeup, notices, routing and authorization.
-    let ficha = relay_engine::wakeup_config::ficha_json(Some(&t.inbox), PO).expect("wakeup ficha");
+    let wakeup = relay_engine::wakeup_config::leer_para(Some(&t.inbox)).expect("wakeup config");
     check(
-        "relay_engine::wakeup_config::ficha_json(inbox).po",
-        ficha.get("po").and_then(Value::as_str).unwrap_or_default(),
+        "relay_engine::wakeup_config::leer_para(inbox).po",
+        &relay_config::po_de(&wakeup),
         PO,
     );
     check(
-        "relay_engine::wakeup_config::ficha_json(inbox).gestionada",
-        &ficha
-            .get("gestionada")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-            .to_string(),
+        "relay_engine::wakeup_config::gestionada(po)",
+        &relay_engine::wakeup_config::gestionada(PO, &wakeup).to_string(),
         "true",
     );
     check(

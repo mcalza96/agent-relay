@@ -3,16 +3,18 @@
 //! ([`encolar_listas`]) runs [`merge_si_cumple`] over the registered
 //! `pr_head`. Without requests, head or a met policy it does nothing.
 
-use crate::merge_encolar::{encolar_merge, Encargo, Salida};
+use crate::firma_nativa::{self, Juicio};
+use crate::merge_encolar::{candados_ok_vigente, encolar_merge, Encargo, Salida};
 use crate::merge_previo::Previo;
 use relay_core::json::texto_lleno;
 use relay_core::texto::corto;
 use relay_core::GitHub;
+use relay_gate::cola_reintento::{reencolar_por_firma, FirmaFila};
 use relay_git::arbol::Git;
 use relay_request::recibos;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What the automatic merge reads.
 pub struct Auto<'a> {
@@ -34,8 +36,6 @@ pub enum Resultado {
 
 /// Why the automatic merge did not queue: every former silent `None` of
 /// [`merge_si_cumple`] carries one (an enum, never free text per branch).
-/// `RojaOtra` is built by `aprobar`, not by [`merge_si_cumple`]: it shares
-/// the same envelope so the signed row always says why nothing queued.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoEncolado {
     /// The PR has requests but none fixed a head (`pr_head` missing).
@@ -50,13 +50,6 @@ pub enum NoEncolado {
     SinPedidos { pr: u64 },
     /// The mailbox log points to zero or several projects.
     ProyectoAmbiguo { pr: u64, proyectos: usize },
-    /// The queue holds a red row for another cause: the signature moves
-    /// nothing. Built by `aprobar` from the row's own `detalle`.
-    RojaOtra {
-        pr: u64,
-        fila: String,
-        detalle: String,
-    },
 }
 
 impl NoEncolado {
@@ -66,7 +59,6 @@ impl NoEncolado {
     pub const SHA_DISTINTO: &'static str = "sha-distinto-del-head";
     pub const SIN_PEDIDOS: &'static str = "pr-sin-pedidos";
     pub const PROYECTO_AMBIGUO: &'static str = "proyecto-ambiguo";
-    pub const ROJA_OTRA: &'static str = "roja-otra";
 
     /// Stable machine code of this motive.
     #[must_use]
@@ -76,7 +68,6 @@ impl NoEncolado {
             NoEncolado::ShaDistinto { .. } => Self::SHA_DISTINTO,
             NoEncolado::SinPedidos { .. } => Self::SIN_PEDIDOS,
             NoEncolado::ProyectoAmbiguo { .. } => Self::PROYECTO_AMBIGUO,
-            NoEncolado::RojaOtra { .. } => Self::ROJA_OTRA,
         }
     }
 
@@ -102,13 +93,6 @@ impl NoEncolado {
             NoEncolado::ProyectoAmbiguo { proyectos, .. } => {
                 format!("el buzón no apunta a un único proyecto ({proyectos}); no se encola")
             }
-            NoEncolado::RojaOtra { fila, detalle, .. } => {
-                if detalle.trim().is_empty() {
-                    format!("la fila {fila} está en rojo por otro motivo; la firma no la mueve")
-                } else {
-                    detalle.clone()
-                }
-            }
         }
     }
 
@@ -129,10 +113,6 @@ impl NoEncolado {
             }
             NoEncolado::ProyectoAmbiguo { pr, .. } => format!(
                 "deja un solo project en el registro y repite: \
-                 relay dev_worktree aprobar {root} --pr {pr} --sha {sha}"
-            ),
-            NoEncolado::RojaOtra { pr, fila, .. } => format!(
-                "corrige el rojo de la fila {fila} y repite: \
                  relay dev_worktree aprobar {root} --pr {pr} --sha {sha}"
             ),
         }
@@ -173,14 +153,10 @@ pub fn registrada(
     Ok(Ok((pedidos, head)))
 }
 
-/// The verdict: the outcome when there is something to merge, else the
-/// exact motive why nothing queued.
-pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
-    let (pedidos, head) = match registrada(a.root, a.pr, None)? {
-        Ok(par) => par,
-        Err(m) => return Ok(Veredicto::NoProcede(m)),
-    };
-    let lanzamientos: Vec<Value> = relay_log::launches_at(a.root)
+/// The single project of the mailbox log and its launch records, or why the
+/// sweep cannot decide.
+fn proyecto_unico(root: &Path, pr: u64) -> Result<(PathBuf, Vec<Value>), NoEncolado> {
+    let lanzamientos: Vec<Value> = relay_log::launches_at(root)
         .into_iter()
         .filter(|e| texto_lleno(e, "project").is_some())
         .collect();
@@ -190,12 +166,26 @@ pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
         .collect();
     let n_proyectos = proyectos.len();
     let [project] = proyectos.into_iter().collect::<Vec<_>>()[..] else {
-        return Ok(Veredicto::NoProcede(NoEncolado::ProyectoAmbiguo {
-            pr: a.pr,
+        return Err(NoEncolado::ProyectoAmbiguo {
+            pr,
             proyectos: n_proyectos,
-        }));
+        });
     };
-    let project = Path::new(project);
+    Ok((PathBuf::from(project), lanzamientos))
+}
+
+/// The verdict: the outcome when there is something to merge, else the
+/// exact motive why nothing queued.
+pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
+    let (pedidos, head) = match registrada(a.root, a.pr, None)? {
+        Ok(par) => par,
+        Err(m) => return Ok(Veredicto::NoProcede(m)),
+    };
+    let (project, lanzamientos) = match proyecto_unico(a.root, a.pr) {
+        Ok(par) => par,
+        Err(m) => return Ok(Veredicto::NoProcede(m)),
+    };
+    let project = project.as_path();
     let gestion = a.root.parent().unwrap_or(a.root);
     // Non-empty: the `SinPedidos` return above covers the empty case.
     let primero = &pedidos[0];
@@ -249,6 +239,80 @@ pub fn merge_vivo(cola: &[relay_gate::cola::Entrada], pr: u64, head: &str) -> bo
     })
 }
 
+/// `head` has a merge row a signature may move: a wait, a red, or a live row
+/// (a run seals its locks at its start); which one is [`reencolar_por_firma`]'s call.
+fn fila_para_firma(cola: &[relay_gate::cola::Entrada], pr: u64, head: &str) -> bool {
+    cola.iter().any(|f| {
+        f.tipo == "merge"
+            && f.pr == Some(pr)
+            && relay_gate::cola::head_de(f) == Some(head)
+            && (f.estado == "rojo" || VIVAS.contains(&f.estado.as_str()))
+    })
+}
+
+/// Refreshes `candados_ok` on queue row `id` from the seal stamped on the
+/// PR's receipts (CANDADOS-OK-A-COLA): a row queued before the signature
+/// carries no motive, and the chain would refuse it for candados despite
+/// the seal over this exact head. Same reader and head key as
+/// `encolar_merge`; no stamp in force leaves the row untouched.
+fn refrescar_candados_en_fila(
+    root: &Path,
+    gestion: &Path,
+    pr: u64,
+    sha: &str,
+    id: &str,
+) -> Result<(), String> {
+    let Some(motivo) = candados_ok_vigente(root, pr, None, Some(sha))? else {
+        return Ok(());
+    };
+    relay_gate::cola_io::con_bloqueo(gestion, || {
+        let mut filas = relay_gate::cola_io::leer(gestion)?;
+        for fila in filas.iter_mut().filter(|f| f.id == id) {
+            fila.resto.insert("candados_ok".into(), json!(motivo));
+        }
+        relay_gate::cola_io::escribir(gestion, &filas)
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// A merge row of `head` waiting for the signature (or red for lack of it)
+/// goes back to the queue once the policy holds (FLUJO-FIRMA-AL-DRENADOR):
+/// the drainer decides it, never `aprobar`. Returns the new row id when one
+/// was queued; a row for another motive stays untouched.
+fn reencolar_por_firma_en_barrido(
+    root: &Path,
+    gestion: &Path,
+    pr: u64,
+    head: &str,
+    git: &dyn Git,
+    ahora_ts: f64,
+    fecha: &str,
+) -> Result<Option<String>, String> {
+    let Ok((project, _)) = proyecto_unico(root, pr) else {
+        return Ok(None);
+    };
+    let juicio = Juicio {
+        project: &project,
+        root,
+        gestion,
+        pr,
+        sha: head,
+        ui: None,
+        git,
+    };
+    if firma_nativa::juzgar(&juicio).is_err() {
+        return Ok(None);
+    }
+    let (id, nueva) =
+        match reencolar_por_firma(gestion, pr, head, ahora_ts, fecha).map_err(|e| e.to_string())? {
+            FirmaFila::Reencolada(id) => (id, true),
+            FirmaFila::Viva(id) => (id, false),
+            FirmaFila::RojaOtra(_) | FirmaFila::Nada => return Ok(None),
+        };
+    refrescar_candados_en_fila(root, gestion, pr, head, &id)?;
+    Ok(nueva.then_some(id))
+}
+
 /// The drainer's single enqueue decision (FLUJO-COLA-AL-MOTOR).
 ///
 /// Every PR whose request got a new event since the stored cursor goes
@@ -286,11 +350,25 @@ pub fn encolar_listas(
         .collect();
     let gestion = root.parent().unwrap_or(root);
     let cola = relay_gate::cola_io::leer(gestion).map_err(|e| e.to_string())?;
+    let ahora_ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    let fecha = relay_gate::delivery::iso_utc(ahora_ts as u64);
     let mut hechos = Vec::new();
     for pr in prs {
         let Some(head) = recibos::head_registrado(root, pr)? else {
             continue;
         };
+        // A wait or red for lack of the signature goes back to the queue
+        // once the policy holds; the row itself says whether it was for it.
+        if fila_para_firma(&cola, pr, &head) {
+            if let Some(id) =
+                reencolar_por_firma_en_barrido(root, gestion, pr, &head, git, ahora_ts, &fecha)?
+            {
+                hechos.push((pr, Veredicto::Procede(Resultado::Encolado(id))));
+                continue;
+            }
+        }
         if merge_vivo(&cola, pr, &head) {
             continue;
         }

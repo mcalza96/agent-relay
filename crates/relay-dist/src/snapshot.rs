@@ -5,7 +5,7 @@
 //! and gate children keep running on snapshots under `<base>/skill/<sha12>`
 //! guarded by a shared lock while [`podar`] needs an exclusive one.
 
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -14,9 +14,6 @@ use thiserror::Error;
 
 /// Snapshot pruning: entries older than this go away when unused.
 pub const CONSERVAR_HORAS: u64 = 24;
-
-/// Staging suffix the atomic install swaps in.
-pub const SUFIJO_NUEVO: &str = ".nuevo";
 
 /// Backup suffix of the displaced tree, cleaned best-effort.
 pub const SUFIJO_VIEJO: &str = ".viejo";
@@ -60,20 +57,6 @@ pub fn ruta(base: &Path, sha: &str) -> PathBuf {
 pub fn existente(base: &Path, sha: &str) -> Option<PathBuf> {
     let ruta = ruta(base, sha);
     ruta.is_dir().then_some(ruta)
-}
-
-/// Shared-use guard of a snapshot: coexists with other readers, blocks the
-/// prune. Lock releases on drop.
-pub struct Uso {
-    _candado: File,
-}
-
-/// Acquires the shared lock of a snapshot (blocks like the Python `usar`).
-pub fn adquirir(ruta: &Path) -> Result<Uso, Error> {
-    // Read+write: Windows cannot lock an append-only handle.
-    let candado = relay_core::fs::open_lock(&ruta.join(".uso")).map_err(|e| fs("snapshot", e))?;
-    relay_core::fs::acquire_shared(&candado).map_err(|e| fs("snapshot", e))?;
-    Ok(Uso { _candado: candado })
 }
 
 /// Prunes snapshots older than [`CONSERVAR_HORAS`] nobody uses.
@@ -126,76 +109,6 @@ pub fn podar(base: &Path, conservar: &Path, ahora: u64) -> Result<usize, Error> 
         fuera += 1;
     }
     Ok(fuera)
-}
-
-/// Snapshot of the skill checkout at its HEAD for one gate child
-/// (GATE-HIJO-SKILL-AL-DIA): `git archive` extracted beside the others and
-/// renamed into `<base>/skill/<sha12>` in one step, or the existing one,
-/// touched so the 24 h prune never takes it while a gate uses it. Old
-/// unused snapshots are pruned. Any failure is an error and the caller
-/// runs the installed skill instead (fail-open, as before).
-pub fn instantanea(skill: &Path, base: &Path, ahora: u64) -> Result<PathBuf, Error> {
-    use std::process::{Command, Stdio};
-    let fallo = |detalle: String| Error::Fs {
-        paso: "snapshot",
-        detalle,
-    };
-    let salida = relay_core::entorno::entorno_git()
-        .arg("-C")
-        .arg(skill)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .map_err(|e| fallo(e.to_string()))?;
-    let sha = String::from_utf8_lossy(&salida.stdout).trim().to_string();
-    if !salida.status.success() || sha.is_empty() {
-        return Err(fallo("la skill no es un checkout de git".into()));
-    }
-    let raiz = base.join("skill");
-    fs::create_dir_all(&raiz).map_err(|e| fs("snapshot", e))?;
-    let destino = ruta(base, &sha);
-    if destino.is_dir() {
-        let _ = relay_core::fs::fijar_mtime(&destino, SystemTime::now());
-    } else {
-        let tmp = raiz.join(format!(".tmp-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).map_err(|e| fs("snapshot", e))?;
-        let extraido = (|| {
-            let mut git = relay_core::entorno::entorno_git()
-                .arg("-C")
-                .arg(skill)
-                .args(["archive", &sha])
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|e| e.to_string())?;
-            let tubo = git.stdout.take().ok_or("git archive sin salida")?;
-            let tar = Command::new("tar")
-                .arg("-x")
-                .arg("-C")
-                .arg(&tmp)
-                .stdin(tubo)
-                .status()
-                .map_err(|e| e.to_string())?;
-            let git = git.wait().map_err(|e| e.to_string())?;
-            if git.success() && tar.success() {
-                Ok(())
-            } else {
-                Err(format!("git archive {git}, tar {tar}"))
-            }
-        })();
-        if let Err(detalle) = extraido {
-            let _ = fs::remove_dir_all(&tmp);
-            return Err(fallo(detalle));
-        }
-        if let Err(e) = fs::rename(&tmp, &destino) {
-            let _ = fs::remove_dir_all(&tmp);
-            if !destino.is_dir() {
-                return Err(fs("snapshot", e));
-            }
-        }
-    }
-    let _ = podar(base, &destino, ahora);
-    Ok(destino)
 }
 
 /// Publishes the staged tree with one rename: readers see the old tree
@@ -267,23 +180,10 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
     }
 }
 
-/// Staging directory of an install: `<skill>.nuevo`, clean of crashed runs.
-#[must_use]
-pub fn staged(skill: &Path) -> PathBuf {
-    let nombre = skill
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    skill
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join(format!("{nombre}{SUFIJO_NUEVO}"))
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests_snapshot {
-    use super::{adquirir, existente, podar, publicar, ruta, staged};
+    use super::{existente, podar, publicar, ruta};
     use std::time::{Duration, SystemTime};
 
     fn vieja(base: &std::path::Path, nombre: &str, horas: u64) {
@@ -301,7 +201,9 @@ mod tests_snapshot {
         vieja(base, &"a".repeat(12), 25);
         vieja(base, &"b".repeat(12), 1);
         let conservar = ruta(base, &"a".repeat(40));
-        let _uso = adquirir(&conservar).expect("shared lock");
+        let candado = relay_core::fs::open_lock(&conservar.join(".uso")).expect("lock file");
+        relay_core::fs::acquire_shared(&candado).expect("shared lock");
+        let _candado = candado;
         // The lock, not the age, is what keeps it: age the use marker too.
         let mtime = SystemTime::now() - Duration::from_secs(25 * 3600);
         relay_core::fs::set_modified(&conservar.join(".uso"), mtime).expect("age use");
@@ -341,7 +243,7 @@ mod tests_snapshot {
         let skill = tmp.path().join("skill");
         std::fs::create_dir_all(skill.join("bin")).expect("old tree");
         std::fs::write(skill.join("version"), "vieja\n").expect("old version");
-        let nuevo = staged(&skill);
+        let nuevo = tmp.path().join("skill.nuevo");
         std::fs::create_dir_all(&nuevo).expect("new tree");
         std::fs::write(nuevo.join("version"), "nueva\n").expect("new version");
         publicar(&nuevo, &skill).expect("publicar");
@@ -373,7 +275,7 @@ mod tests_snapshot {
             .to_string_lossy()
             .into_owned();
         std::fs::create_dir_all(padre.join(format!("{nombre}.viejo"))).expect("stale");
-        let nuevo = staged(&skill);
+        let nuevo = padre.join(format!("{nombre}.nuevo"));
         std::fs::create_dir_all(&nuevo).expect("new tree");
         std::fs::write(nuevo.join("version"), "nueva\n").expect("new version");
         publicar(&nuevo, &skill).expect("publicar");
@@ -381,60 +283,5 @@ mod tests_snapshot {
             std::fs::read_to_string(skill.join("version")).expect("read"),
             "nueva\n"
         );
-    }
-
-    #[test]
-    fn instantanea_extrae_el_head_una_vez_y_la_reusa() {
-        let tmp = tempfile::tempdir().expect("tmp");
-        let skill = tmp.path().join("skill-repo");
-        std::fs::create_dir_all(&skill).expect("skill dir");
-        let git = |args: &[&str]| {
-            let ok = std::process::Command::new("git")
-                .arg("-C")
-                .arg(&skill)
-                .args([
-                    "-c",
-                    "user.name=t",
-                    "-c",
-                    "user.email=t@t",
-                    "-c",
-                    "commit.gpgsign=false",
-                ])
-                .args(args)
-                .status()
-                .expect("git")
-                .success();
-            assert!(ok, "git {args:?}");
-        };
-        git(&["init", "-q"]);
-        std::fs::write(skill.join("version"), "uno\n").expect("write");
-        git(&["add", "version"]);
-        git(&["commit", "-q", "-m", "uno"]);
-        let base = tmp.path().join("casa");
-        let ahora = relay_core::entorno::epoch_now_secs();
-        let primera = super::instantanea(&skill, &base, ahora).expect("snapshot");
-        assert_eq!(
-            std::fs::read_to_string(primera.join("version")).expect("read"),
-            "uno\n"
-        );
-        std::fs::write(skill.join("version"), "sucio\n").expect("write");
-        let otra = super::instantanea(&skill, &base, ahora).expect("snapshot");
-        assert_eq!(otra, primera);
-        assert_eq!(
-            std::fs::read_to_string(otra.join("version")).expect("read"),
-            "uno\n"
-        );
-        let sobrantes = std::fs::read_dir(base.join("skill"))
-            .expect("dir")
-            .filter_map(Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().starts_with(".tmp-"))
-            .count();
-        assert_eq!(sobrantes, 0);
-    }
-
-    #[test]
-    fn instantanea_sin_git_es_error() {
-        let tmp = tempfile::tempdir().expect("tmp");
-        assert!(super::instantanea(tmp.path(), &tmp.path().join("casa"), 0).is_err());
     }
 }

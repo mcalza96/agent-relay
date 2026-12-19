@@ -14,7 +14,6 @@ use relay_avisos::envio::{enviar, Envio};
 use relay_config::buzon_de_rol_en;
 use relay_config::proyecto;
 use relay_core::GitHub;
-use relay_gate::cola_reintento::{reencolar_por_firma, FirmaFila};
 use relay_git::arbol::Git;
 use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::recibos;
@@ -120,32 +119,6 @@ fn sellar_candados(
     Ok(())
 }
 
-/// Refreshes `candados_ok` on queue row `id` from the seal stamped on the
-/// PR's receipts (CANDADOS-OK-A-COLA): a row queued before this signature
-/// — or the clone `reencolar_por_firma` inherited from it — carries no
-/// motive, and the chain would refuse it for candados despite the seal
-/// over this exact head. Same reader and head key as `encolar_merge`;
-/// no stamp in force leaves the row untouched.
-fn refrescar_candados_en_fila(
-    root: &Path,
-    gestion: &Path,
-    pr: u64,
-    sha: &str,
-    id: &str,
-) -> Result<(), String> {
-    let Some(motivo) = crate::merge_encolar::candados_ok_vigente(root, pr, None, Some(sha))? else {
-        return Ok(());
-    };
-    relay_gate::cola_io::con_bloqueo(gestion, || {
-        let mut filas = relay_gate::cola_io::leer(gestion)?;
-        for fila in filas.iter_mut().filter(|f| f.id == id) {
-            fila.resto.insert("candados_ok".into(), json!(motivo));
-        }
-        relay_gate::cola_io::escribir(gestion, &filas)
-    })
-    .map_err(|e| e.to_string())
-}
-
 fn aviso_falta_preview(a: &Aprobacion, pedidos: &[String]) -> Option<String> {
     if pedidos.iter().any(|p| con_preview(&recibo(a.root, p))) {
         return None;
@@ -197,28 +170,6 @@ fn resultado_json(r: &Resultado) -> Value {
 fn no_encolado_json(m: &NoEncolado, root: &Path, sha: Option<&str>) -> Value {
     json!({"estado": "no-encolado", "codigo": m.codigo(),
            "motivo": m.motivo(), "accion": m.accion(root, sha)})
-}
-
-/// Motive of a red row for another cause (`RojaOtra`): the row's own
-/// `detalle`, so the signed row says why the queue did not move.
-fn motivo_roja_otra(gestion: &Path, id: &str, pr: u64) -> NoEncolado {
-    let detalle = relay_gate::cola_io::leer(gestion)
-        .unwrap_or_default()
-        .into_iter()
-        .find(|f| f.id == id)
-        .and_then(|f| {
-            f.resto
-                .get("detalle")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-        .filter(|d| !d.trim().is_empty())
-        .unwrap_or_default();
-    NoEncolado::RojaOtra {
-        pr,
-        fila: id.to_string(),
-        detalle,
-    }
 }
 
 /// Whether the signed row left the merge unqueued for lack of a
@@ -346,67 +297,34 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
                 .map_err(|e| format!("{id}: {e}"))?;
         }
     }
-    // FIRMA-REENCOLA-MERGE: the signature may land after the merge already
-    // failed for lack of it. The queue row of this PR and head decides in
-    // the same step: a wait or red for lack of signature goes back to the
-    // queue (only then is `merge-encolado` reported); a live row picks the
-    // signature up when its run starts and reports `en-cola`; a red for
-    // another motive stays; no row runs the normal auto-merge.
+    // FLUJO-COLA-AL-MOTOR / FLUJO-FIRMA-AL-DRENADOR: the signature is
+    // recorded; the drainer decides the enqueue (`merge_auto::encolar_listas`),
+    // also when a merge row was waiting for this signature. Only the cheap
+    // checks and the policy stay here, to name what is missing.
     let cola_gestion = a.root.parent().unwrap_or(a.root);
-    let mut already_queued: Option<String> = None;
-    let mut merge_auto: Option<Value> = None;
     let mut pendiente = false;
-    match reencolar_por_firma(cola_gestion, a.pr, a.sha, ahora_ts, &fecha)
-        .map_err(|e| e.to_string())?
-    {
-        FirmaFila::Reencolada(id) => {
-            refrescar_candados_en_fila(a.root, cola_gestion, a.pr, a.sha, &id)?;
+    let merge_auto: Value = if let Err(m) = registrada(a.root, a.pr, Some(a.sha))? {
+        no_encolado_json(&m, a.root, Some(a.sha))
+    } else {
+        let juicio = Juicio {
+            project,
+            root: a.root,
+            gestion: &gestion,
+            pr: a.pr,
+            sha: a.sha,
+            ui: Some(ui),
+            git: a.git,
+        };
+        if let Err(m) = firma_nativa::juzgar(&juicio) {
+            pendiente = true;
+            let aviso = relay_core::texto::primera_linea(&m, "política sin cumplir");
+            resultado_json(&Resultado::Pendiente(aviso))
+        } else {
             crate::merge_encolar::despertar_drenador(cola_gestion, a.relay);
-            merge_auto = Some(resultado_json(&Resultado::Encolado(id)));
+            json!("drenador-despertado")
         }
-        FirmaFila::Viva(id) => {
-            refrescar_candados_en_fila(a.root, cola_gestion, a.pr, a.sha, &id)?;
-            already_queued = Some(id);
-        }
-        FirmaFila::RojaOtra(id) => {
-            let motivo = motivo_roja_otra(cola_gestion, &id, a.pr);
-            merge_auto = Some(no_encolado_json(&motivo, a.root, Some(a.sha)));
-        }
-        FirmaFila::Nada => {
-            // FLUJO-COLA-AL-MOTOR: the signature is recorded; the drainer
-            // decides the enqueue (`merge_auto::encolar_listas`). Only the
-            // cheap checks and the policy stay here, to name what is missing.
-            if let Err(m) = registrada(a.root, a.pr, Some(a.sha))? {
-                merge_auto = Some(no_encolado_json(&m, a.root, Some(a.sha)));
-            } else {
-                let juicio = Juicio {
-                    project,
-                    root: a.root,
-                    gestion: &gestion,
-                    pr: a.pr,
-                    sha: a.sha,
-                    ui: Some(ui),
-                    git: a.git,
-                };
-                if let Err(m) = firma_nativa::juzgar(&juicio) {
-                    pendiente = true;
-                    let aviso = relay_core::texto::primera_linea(&m, "política sin cumplir");
-                    merge_auto = Some(resultado_json(&Resultado::Pendiente(aviso)));
-                } else {
-                    crate::merge_encolar::despertar_drenador(cola_gestion, a.relay);
-                    merge_auto = Some(json!("drenador-despertado"));
-                }
-            }
-        }
-    }
-    if let Some(m) = merge_auto {
-        fila.insert("merge_auto".into(), m);
-    } else if let Some(id) = &already_queued {
-        fila.insert(
-            "merge_auto".into(),
-            json!({"estado": "en-cola", "gate_pedido": id}),
-        );
-    }
+    };
+    fila.insert("merge_auto".into(), merge_auto);
     let completa_sin_ui = || {
         firma_nativa::juzgar(&Juicio {
             project,

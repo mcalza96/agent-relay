@@ -183,7 +183,7 @@ pub fn pasar_inactivos(
         efectos.avisar(
             buzon,
             &ticket,
-            None,
+            Some("empujon"),
             &format!("[empujon] {}: {}", buzon, empujon.motivo),
         );
         let hecho = {

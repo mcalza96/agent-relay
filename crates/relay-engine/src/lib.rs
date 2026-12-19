@@ -6,7 +6,6 @@
 //! owner from here on: this crate decides, the Python modules bridge.
 #![forbid(unsafe_code)]
 
-pub mod adoptar;
 pub mod alarma_harness;
 pub mod alarma_merge;
 pub mod aprobar;
@@ -16,7 +15,6 @@ pub mod aviso_pr;
 pub mod avisos_real;
 pub mod capacidades_harness;
 pub mod carga_pase;
-pub mod caza;
 pub mod checks_registro;
 pub mod cierre;
 pub mod cierre_git;
@@ -55,7 +53,6 @@ pub mod lanzador;
 pub mod lanzamiento;
 pub mod launch_check;
 pub mod legacy_pass;
-pub mod mantencion;
 pub mod mapa;
 pub mod merge_auto;
 pub mod merge_cadena;
@@ -88,7 +85,6 @@ pub mod registro_pr;
 pub mod registro_preview;
 pub mod registro_reemplazo;
 pub mod reglas;
-pub mod reparo_registro;
 pub mod reposo_macos;
 pub mod resuelto_io;
 pub mod retoque;
@@ -99,7 +95,6 @@ pub mod seed;
 pub mod sesion_dev;
 pub mod sondeo;
 pub mod stuck;
-pub mod supervisor;
 pub mod tablero;
 pub mod trabados_pase;
 pub mod tras_merge;

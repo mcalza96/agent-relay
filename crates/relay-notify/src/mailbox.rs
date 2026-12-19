@@ -246,8 +246,12 @@ impl Mailbox {
     }
 
     fn send_locked(&self, text: &str, request: &SendRequest<'_>) -> Result<SendResult, Error> {
-        semilla::ensure(&self.root, &self.pm)?;
         let base = self.events()?;
+        // One connection per send: a seeded mailbox (the common case) is a
+        // single probe on it, with no second open and no walk over events.
+        if !relay_log::buzon::seeded(&base, &self.pm)? {
+            semilla::ensure(&self.root, &self.pm)?;
+        }
         // FUENTE-UNICA-S7: the retired per-mailbox `<pm>.avisos.db` moves
         // its keys in once, then the single `eventos.db` outbox reserves.
         let _ = relay_log::buzon::importar_claves(&base, &self.root, &self.pm);

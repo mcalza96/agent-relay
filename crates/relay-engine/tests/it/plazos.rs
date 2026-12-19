@@ -8,12 +8,10 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_core::reloj::{despertar_entre, minutos_despiertos, recortar, Vigilia};
+use relay_core::reloj::{minutos_despiertos, recortar};
 use relay_engine::autoexec;
 use relay_engine::aviso_pr::{linea_aviso, LineaAviso};
-use relay_engine::plazos::{
-    adquirir, decidir, renovar, Accion, Arriendo, Causa, Decision, Plazo, Plazos,
-};
+use relay_engine::plazos::{decidir, renovar, Accion, Arriendo, Causa, Decision, Plazo, Plazos};
 use relay_engine::reposo_macos;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -79,18 +77,8 @@ fn paridad_reloj() {
         minutos_despiertos(0.0, 600.0, &Vec::new()),
         f["reposo.minutos_sin_fuente"].as_f64().expect("minutos")
     ));
-    assert!(cerca(
-        despertar_entre(0.0, 1000.0, &fuente).expect("despertar"),
-        f["reposo.despertar"].as_f64().expect("despertar")
-    ));
     // A failing source is no sleep.
     assert!(minutos_despiertos(0.0, 100.0, &Vec::new()) == 100.0 / 60.0);
-    // First pass after waking is silent; the next one measures.
-    let mut vigilia = Vigilia::nueva();
-    assert!(vigilia.pasada_muda(500.0, &fuente, 86400.0));
-    assert!(!vigilia.pasada_muda(500.0, &fuente, 86400.0));
-    let mut vacia = Vigilia::nueva();
-    assert!(!vacia.pasada_muda(500.0, &Vec::new(), 86400.0));
 }
 
 #[test]
@@ -135,7 +123,6 @@ fn paridad_arriendo() {
         decidir(arriendo(999, 1200.0).as_ref(), 1000.0, false),
         Decision::Relevo(Causa::DuenoMuerto)
     ));
-    assert_eq!(adquirir(None, 1000.0, true, 60.0), Some(1060.0));
     assert_eq!(
         renovar(arriendo(222, 1060.0).as_ref(), 222, 1060.0, 1010.0, 60.0),
         f["plazo.renovar"].as_f64()

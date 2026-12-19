@@ -651,35 +651,28 @@ fn every_transitory_state_has_a_deadline_in_one_place() {
         "launching",
         "in_gate",
     ] {
-        assert!(
-            stuck::timeout_for(state).is_some(),
-            "{state} has no deadline"
-        );
-        assert!(stuck::is_transitory(state), "{state} is not transitory");
+        assert!(stuck::canonical(state).is_some(), "{state} has no deadline");
         assert!(
             stuck::reason_for(state).unwrap().starts_with("atascado:"),
             "{state} reason"
         );
     }
-    // One home: every transitory spelling resolves to the same timeout.
-    let timeout = stuck::STUCK_TIMEOUT_S;
-    for state in stuck::TRANSITORY_STATES {
-        assert_eq!(stuck::timeout_for(state), Some(timeout));
+    // One home: every transitory spelling resolves to the same canonical name.
+    for state in ["encolado", "lanzado", "en_gate"] {
+        assert_eq!(stuck::canonical(state), Some(state));
     }
     // The full catalog: each state the machine reads or writes either needs
     // a deadline (transitory) or explicitly needs none (everything else).
-    let mut catalog: Vec<&str> = Vec::new();
-    catalog.extend(stuck::TRANSITORY_STATES.iter().copied());
-    catalog.extend(relay_log::consultas::ESTADOS.iter().copied());
+    let mut catalog: Vec<&str> = vec!["encolado", "lanzado", "en_gate"];
     catalog.extend(cola_lanzar::ABIERTOS.iter().copied());
     catalog.extend(cola_lanzar::CON_RECIBO.iter().copied());
     catalog.extend(cola_lanzar::TERMINALES.iter().copied());
     catalog.extend(cola_lanzar::LEGADO.iter().copied());
     catalog.extend(cola_lanzar::VIVOS.iter().copied());
     for state in catalog {
-        let needs = stuck::is_transitory(state);
+        let needs = stuck::canonical(state).is_some();
         assert_eq!(
-            stuck::timeout_for(state).is_some(),
+            stuck::reason_for(state).is_some(),
             needs,
             "{state}: deadline coverage disagrees with transitory set"
         );
@@ -702,7 +695,7 @@ fn every_transitory_state_has_a_deadline_in_one_place() {
         "sin_entrega",
         "excepcion",
     ] {
-        assert_eq!(stuck::timeout_for(state), None, "{state}");
+        assert_eq!(stuck::reason_for(state), None, "{state}");
     }
 }
 

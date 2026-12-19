@@ -5,7 +5,6 @@
 #![deny(unsafe_code)]
 
 pub mod avisos_tabla;
-pub mod capacidad;
 pub mod carga;
 pub mod dev_limits;
 pub mod efecto;
@@ -15,10 +14,10 @@ pub mod evento;
 pub mod fs;
 pub mod ids;
 pub mod inbox;
-pub mod invariantes;
 pub mod json;
 pub mod lectura_acotada;
 pub mod legacy;
+pub mod logs_dev;
 pub mod maquina;
 pub mod medida;
 pub mod names;
@@ -33,7 +32,6 @@ pub mod unbounded_scan;
 pub mod wake;
 
 pub use avisos_tabla::{avisos_de, destinatarios, TABLA};
-pub use capacidad::{Alcance, Capacidad, Rol};
 pub use efecto::Efecto;
 /// Single common double (`relay-core::testkit`).
 pub mod testkit;
@@ -47,7 +45,6 @@ pub use evento::{Actor, Evento, Instante};
 pub use ids::{
     ArbolId, Buzon, ErrorId, IntentoId, NumeroPr, PedidoId, RaizProyecto, SesionId, Sha, Ticket,
 };
-pub use invariantes::{invariantes, Violacion};
 pub use legacy::Desconocido;
 pub use names::{adapter_name_valid, board_state_of, path_safe_name, BOARD_STATES};
 pub use reloj::{epoch_of, fmt_cuando};
@@ -71,8 +68,6 @@ pub struct RelayCoreV1 {
     pub evento: Evento,
     /// Fija `Estado`, a donde traduce `desde_legacy`.
     pub estado: Estado,
-    /// Fija `Capacidad` y su `Alcance`.
-    pub capacidad: Capacidad,
     /// Fija `RaizProyecto`.
     pub raiz: RaizProyecto,
 }

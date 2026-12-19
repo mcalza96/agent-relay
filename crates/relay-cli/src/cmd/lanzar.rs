@@ -25,7 +25,7 @@ pub fn run(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("vigia") {
         return vigia(&args[1..]);
     }
-    const USO: &str = "usage: relay lanzar ROOT [--repo P] | relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pm PM --salida F";
+    const USO: &str = "usage: relay lanzar ROOT [--repo P] | relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pedido P --pm PM --salida F";
     let Some(root) = args.first() else {
         eprintln!("{USO}");
         return 2;
@@ -96,6 +96,7 @@ struct OjosReales {
     sid: String,
     pm: String,
     ticket: String,
+    pedido: String,
     harness: String,
     opencode: Option<Opencode>,
 }
@@ -135,6 +136,9 @@ impl Ojos for OjosReales {
         let binario = relay_harness::lanzar_opencode::binario();
         relay_harness::sesion::reanudar_opencode(&binario, &self.sid, CONTINUAR).is_ok()
     }
+    fn entrega_viva(&self, vigilado: u32) -> bool {
+        relay_engine::recursos::delivery_in_flight(&self.pedido, vigilado)
+    }
     fn avisar(&mut self, clase: &str, texto: &str) {
         let e = Envio {
             clase,
@@ -168,7 +172,7 @@ impl Ojos for OjosReales {
 
 fn vigia(args: &[String]) -> i32 {
     const USO: &str =
-        "usage: relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pm PM --salida F";
+        "usage: relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pedido P --pm PM --salida F";
     // The positional root goes through the single chokepoint: a flag, a
     // missing dir, or a non-mailbox answers the exact usage (exit 2) and
     // the watch below never writes under an unchecked path.
@@ -208,6 +212,7 @@ fn vigia(args: &[String]) -> i32 {
         sid: sid.into(),
         pm,
         ticket: flag(args, "--ticket").unwrap_or("").into(),
+        pedido: flag(args, "--pedido").unwrap_or("").into(),
         harness: flag(args, "--harness").unwrap_or("").into(),
         opencode: Opencode::del_entorno(&Sistema),
     };

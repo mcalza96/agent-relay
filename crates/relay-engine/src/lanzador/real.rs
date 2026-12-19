@@ -100,6 +100,8 @@ impl<G: Git> Real<'_, G> {
             .args([
                 "--ticket",
                 texto(entry, "ticket"),
+                "--pedido",
+                texto(entry, "id"),
                 "--pm",
                 texto(entry, "pm"),
             ])
@@ -161,7 +163,7 @@ impl<G: Git> Mundo for Real<'_, G> {
             directorio: entry.get("directory").and_then(Value::as_str),
         };
         let cmd = self.adapter.comando(&a).map_err(FallaCli::Otra)?;
-        let salida = qdir(self.root).join(format!("{}.out", texto(entry, "id")));
+        let salida = relay_core::logs_dev::ruta_out(&qdir(self.root), texto(entry, "id"));
         // TARGET-COMPARTIDO + DEV-SIN-CREDENCIALES + DEV-RECURSOS-ACOTADOS:
         // the thread caps plus the project's `[entorno_dev]` reach the dev
         // child through the explicit allowlist of the harness's
