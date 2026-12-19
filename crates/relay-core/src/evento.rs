@@ -212,6 +212,28 @@ pub enum Evento {
         actor: Actor,
         en: Instante,
     },
+    /// A reviewer lens finished over `head` (REVISORES-AL-REGISTRAR). It is
+    /// consultive: it never moves the order's state, it only records the
+    /// verdict the PM reads before its own `revisar`.
+    Revisado {
+        pedido: PedidoId,
+        head: Sha,
+        lente: String,
+        veredicto: String,
+        n_hallazgos: u32,
+        actor: Actor,
+        en: Instante,
+    },
+    /// A reviewer lens produced no verdict (died, timed out, invalid JSON).
+    /// Open failure: recorded and noticed, never blocking.
+    RevisionCaida {
+        pedido: PedidoId,
+        head: Sha,
+        lente: String,
+        motivo: String,
+        actor: Actor,
+        en: Instante,
+    },
 }
 
 impl Evento {
@@ -234,7 +256,9 @@ impl Evento {
             | Self::Descartado { pedido, .. }
             | Self::Reintentado { pedido, .. }
             | Self::CierreHistorico { pedido, .. }
-            | Self::GateTerminado { pedido, .. } => pedido,
+            | Self::GateTerminado { pedido, .. }
+            | Self::Revisado { pedido, .. }
+            | Self::RevisionCaida { pedido, .. } => pedido,
         }
     }
 
@@ -258,6 +282,8 @@ impl Evento {
             Self::Reintentado { .. } => "Reintentado",
             Self::CierreHistorico { .. } => "CierreHistorico",
             Self::GateTerminado { .. } => "GateTerminado",
+            Self::Revisado { .. } => "Revisado",
+            Self::RevisionCaida { .. } => "RevisionCaida",
         }
     }
 }

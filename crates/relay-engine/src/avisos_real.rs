@@ -7,7 +7,7 @@
 
 use relay_avisos::envio::Entorno;
 use relay_avisos::ruteo;
-use relay_config::{proyecto, roles, ProyectoConfig};
+use relay_config::{buzon_de_rol_en, proyecto, ProyectoConfig};
 use relay_core::Reloj;
 use relay_request::recibos;
 use serde_json::Value;
@@ -31,40 +31,31 @@ pub fn config_de(desde: &Path) -> ProyectoConfig {
     }
 }
 
-/// Mailbox of `rol` under the config that governs `root`.
-#[must_use]
-pub fn buzon_de_rol(root: &Path, rol: &str) -> Option<String> {
-    let mapa = config_de(root).roles_vigentes();
-    roles::buzon_de_rol(&mapa, rol).map(str::to_string)
-}
-
-/// The owner's assistant: `asistente_dueno`, else the declared PO mailbox,
-/// else the historic PO mailbox (`po` and `tecnica` shared it).
+/// The owner's assistant: `asistente_dueno`, else the declared PO mailbox
+/// (the single resolver fills the historic one when nothing is declared).
 #[must_use]
 pub fn asistente(root: &Path) -> String {
     let mut d = root.to_path_buf();
-    let mut vistos = Vec::new();
     loop {
         let c = config_de(&d);
         if let Some(a) = c.asistente_dueno.clone().filter(|a| !a.is_empty()) {
             return a;
         }
-        vistos.push(c);
         if d.join(".git").exists() || !d.pop() {
             break;
         }
     }
-    vistos
-        .iter()
-        .find_map(|c| c.roles.get("po").and_then(|r| r.buzon.clone()))
-        .unwrap_or_else(|| {
-            buzon_de_rol(root, "po").unwrap_or_else(|| roles::BUZON_TECNICO_HISTORICO.to_string())
-        })
+    buzon_de_rol_en(root, "po").unwrap_or_default()
 }
 
 /// The receipt of the request the notice is about: by ticket, else by PR.
+/// Review requests share the queue and carry the ticket, but they are not
+/// the request: they never answer for it (their id could sort first).
 fn pedido(root: &Path, ticket: Option<&str>, pr: Option<u64>) -> Value {
-    let todos = relay_log::receipts_at(root);
+    let todos: Vec<(String, Value)> = relay_log::receipts_at(root)
+        .into_iter()
+        .filter(|(_, d)| !crate::revisores::es_entrada(d))
+        .collect();
     if let Some(t) = ticket {
         if let Some(d) = todos.iter().find_map(|(id, d)| {
             (id == t || d.get("ticket").and_then(Value::as_str) == Some(t)).then_some(d)
@@ -100,7 +91,7 @@ fn buzon_firma(root: &Path, pedido: &Value, pr: Option<u64>) -> Vec<String> {
     crate::firmar::politica(ui, configuradas)
         .unwrap_or_default()
         .iter()
-        .filter_map(|rol| buzon_de_rol(root, rol))
+        .filter_map(|rol| buzon_de_rol_en(root, rol))
         .collect()
 }
 
@@ -125,7 +116,7 @@ impl Entorno for EntornoReal {
                 .map(|b| vec![b.to_string()])
                 .unwrap_or_default(),
             "firma" => buzon_firma(&self.root, &pedido(&self.root, ticket, pr), pr),
-            rol => buzon_de_rol(&self.root, rol).into_iter().collect(),
+            rol => buzon_de_rol_en(&self.root, rol).into_iter().collect(),
         }
     }
 

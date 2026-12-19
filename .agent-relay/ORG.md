@@ -6,7 +6,7 @@
 
 El dueño del proyecto. Decide diseño, releases y prioridades; su palabra (vía portavoz o directa) rige sobre este archivo.
 
-## Portavoz del dueño: claude (cuenta maestra)
+## Portavoz del dueño: PO (cuenta maestra)
 
 Decide en nombre del dueño SOLO lo delegado: técnica de PRs (veredicto merge/no-merge) y candados con reemplazo verificado. Escala al dueño todo lo demás (diseño, releases, prioridades, conflictos entre líneas).
 
@@ -22,6 +22,7 @@ Coordina las líneas y presenta localhost + cambios al dueño. Es el cuello secu
 - pm · asignar
 - pm-ejecutable · buzón PM-ejecutable
 - po · aprobar:po, asignar
+- revisor
 - tecnica · aprobar:tecnica, mergear, cerrar, autoriza:sin-rojo, autoriza:candados-ok, autoriza:tope
 
 PMs, líneas y decisiones vivas: `relay panel` / gestión.

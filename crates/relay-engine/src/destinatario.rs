@@ -7,7 +7,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use relay_config::roles::PO_POR_DEFECTO;
 use serde_json::Value;
 
 /// `.pm-sessions.json` of the inbox; missing reads as no sessions.
@@ -59,12 +58,7 @@ pub fn nombres_validos(
     asistente: &str,
     sesiones: &HashMap<String, String>,
 ) -> HashSet<String> {
-    let mut validos = HashSet::from([
-        PO_POR_DEFECTO.to_string(),
-        po.to_string(),
-        tecnica.to_string(),
-        asistente.to_string(),
-    ]);
+    let mut validos = HashSet::from([po.to_string(), tecnica.to_string(), asistente.to_string()]);
     validos.extend(sesiones.keys().cloned());
     validos
 }
@@ -197,9 +191,7 @@ pub fn error(destino: &str, validos: &HashSet<String>) -> String {
 /// A `PO-costos` alias never opens a ghost mailbox: it must name the role.
 #[must_use]
 pub fn alias_de_rol(destino: &str, po: &str) -> bool {
-    [PO_POR_DEFECTO, po]
-        .iter()
-        .any(|rol| destino.starts_with(&format!("{rol}-")))
+    relay_config::es_alias_de_rol(destino, po)
 }
 
 /// Whether `nombre` can name the mailbox file a reply is written to

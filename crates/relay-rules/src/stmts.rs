@@ -149,22 +149,6 @@ fn cola_suite(segmento: &str) -> Option<String> {
     None
 }
 
-/// Whether the first segment opens a block whose suite starts on the next line.
-pub fn abre_bloque(texto_logica: &str) -> bool {
-    let primero = partir_puntoycoma(texto_logica)
-        .into_iter()
-        .next()
-        .unwrap_or_default();
-    let primero = primero.trim();
-    if primero.is_empty() {
-        return false;
-    }
-    match cola_suite(primero) {
-        Some(cola) => cola.trim().is_empty(),
-        None => false,
-    }
-}
-
 /// Split on top-level `;` (masked text: strings already blanked).
 pub(crate) fn partir_puntoycoma(texto: &str) -> Vec<String> {
     let mut partes = vec![];
@@ -203,15 +187,6 @@ mod pruebas {
             .iter()
             .filter(|(_, abre)| abre.is_none())
             .count()
-    }
-
-    #[test]
-    fn try_else_finally_abren_bloque() {
-        assert!(abre_bloque("try:"));
-        assert!(abre_bloque("else:"));
-        assert!(abre_bloque("finally:"));
-        assert!(abre_bloque("except Exception:"));
-        assert!(!abre_bloque("import resource"));
     }
 
     #[test]

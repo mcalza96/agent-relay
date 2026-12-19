@@ -98,8 +98,7 @@ pub fn muestra(
         Some(m) => m,
         None => return ciega(),
     };
-    let po =
-        relay_engine::avisos_real::buzon_de_rol(&inbox, "po").unwrap_or_else(|| "PO".to_string());
+    let po = relay_config::po_de_en(&inbox);
     // The PO row: without a registry entry there is no session, and that is
     // `sin sesión`, never a blind sample on its own.
     let po_dato = mapa.get(po.as_str());

@@ -396,24 +396,12 @@ pub struct SesionRegistro {
     pub harness: String,
 }
 
-/// Mailbox of the PO role under the config governing `gestion`: the same
-/// walk-up `avisos_real::config_de` does (first folder up declaring
-/// `.agent-relay` or `.scrum.toml`, never above its git checkout),
-/// falling back to the historic `PO` mailbox.
+/// Mailbox of the PO role under the config governing `gestion`, through the
+/// single resolver of `relay-config` (walk-up, management declaration first,
+/// historic `PO` only when nothing is declared).
 #[must_use]
 pub fn po_mailbox(gestion: &Path) -> String {
-    let mut dir = gestion.to_path_buf();
-    loop {
-        let declares = dir.join(".agent-relay").is_dir() || dir.join(".scrum.toml").is_file();
-        if declares {
-            if let Ok(cfg) = relay_config::proyecto::leer(&dir) {
-                return relay_config::rutas::po_de(&cfg);
-            }
-        }
-        if dir.join(".git").exists() || !dir.pop() {
-            return relay_config::roles::PO_POR_DEFECTO.to_string();
-        }
-    }
+    relay_config::po_de_en(gestion)
 }
 
 /// Every session to read token rows for: live mailbox bindings first, then

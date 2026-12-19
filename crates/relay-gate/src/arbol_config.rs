@@ -7,7 +7,7 @@
 /// This file, as the workspace names it: part of the generator.
 pub(crate) const FUENTE: &str = file!();
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use crate::arbol_fuente::{contenidos, fuente_de, hash_de, Fuente};
@@ -90,19 +90,28 @@ fn skill_min_de(valor: &toml::map::Map<String, toml::Value>) -> Option<String> {
 }
 
 fn po_y_portavoz(roles: &BTreeMap<String, Value>) -> (String, String) {
-    let buzon = |rol: &str, historico: &str| {
-        roles
-            .get(rol)
-            .and_then(|e| e.get("buzon"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(historico)
+    let mapa: HashMap<String, relay_config::RolEntrada> = roles
+        .iter()
+        .filter_map(|(rol, entrada)| {
+            let buzon = entrada
+                .get("buzon")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())?;
+            Some((
+                rol.clone(),
+                relay_config::RolEntrada {
+                    buzon: Some(buzon.to_string()),
+                    ..Default::default()
+                },
+            ))
+        })
+        .collect();
+    let de = |rol: &str| {
+        relay_config::roles::buzon_de_rol(&mapa, rol)
+            .unwrap_or_default()
             .to_string()
     };
-    (
-        buzon("po", relay_config::roles::PO_POR_DEFECTO),
-        buzon("tecnica", relay_config::roles::BUZON_TECNICO_HISTORICO),
-    )
+    (de("po"), de("tecnica"))
 }
 
 pub(crate) fn fuente_de_config(valor: &toml::map::Map<String, toml::Value>) -> Fuente {

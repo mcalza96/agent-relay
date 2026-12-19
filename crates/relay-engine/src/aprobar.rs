@@ -4,13 +4,14 @@
 //! module gathers identity and rows and applies the effects: the signature
 //! row, the candados stamp, the automatic merge and the preview notice.
 
-use crate::avisos_real::{buzon_de_rol, EntornoReal};
+use crate::avisos_real::EntornoReal;
 use crate::firma_nativa::{self, Juicio};
 use crate::firma_ops::{approve, candados_stamp};
 use crate::firmante::{sesion_registrada, Firmante};
 use crate::merge_auto::{registrada, NoEncolado, Resultado};
 use crate::registro_preview::registrar_sin_preview;
 use relay_avisos::envio::{enviar, Envio};
+use relay_config::buzon_de_rol_en;
 use relay_config::proyecto;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
@@ -68,11 +69,11 @@ fn sin_preview_de_pr(a: &Aprobacion) -> Result<(), String> {
 fn identidad(root: &Path, buzon: &str) -> Result<Vec<String>, String> {
     let ocupados: Vec<String> = ["po", "tecnica"]
         .iter()
-        .filter(|r| !buzon.is_empty() && buzon_de_rol(root, r).as_deref() == Some(buzon))
+        .filter(|r| !buzon.is_empty() && buzon_de_rol_en(root, r).as_deref() == Some(buzon))
         .map(|r| (*r).to_string())
         .collect();
     if ocupados.is_empty() {
-        let de = |r| buzon_de_rol(root, r).unwrap_or_else(|| r.to_string());
+        let de = |r| buzon_de_rol_en(root, r).unwrap_or_else(|| r.to_string());
         // One mailbox may own both roles: name it once, never twice.
         let mut nombres = vec![de("po")];
         let tecnica = de("tecnica");
@@ -136,7 +137,7 @@ fn aviso_falta_preview(a: &Aprobacion, pedidos: &[String]) -> Option<String> {
         root: a.root.to_path_buf(),
         relay: Some(a.relay.to_path_buf()),
     };
-    let clases: &[&str] = if buzon_de_rol(a.root, "po") == buzon_de_rol(a.root, "tecnica") {
+    let clases: &[&str] = if buzon_de_rol_en(a.root, "po") == buzon_de_rol_en(a.root, "tecnica") {
         &["autorizacion"]
     } else {
         &["autorizacion", "estado"]

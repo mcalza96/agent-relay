@@ -179,6 +179,41 @@ fn session_registry_round_trips() {
     );
 }
 
+/// A mailbox session holds one identity: registering it under another role
+/// retires the row of the old role, so `relay quien` resolves the mailbox it
+/// is registered for now (a PO session moved from `po` to `tecnica` kept
+/// answering `PO` and its wake plugin watched a mailbox nobody wrote to).
+#[test]
+fn a_mailbox_session_registered_under_a_new_role_drops_the_old_one() {
+    let temporal = valor(tempfile::tempdir());
+    let base = valor(conectar(&ruta_db(temporal.path())));
+    valor(relay_log::sesiones::registrar(
+        &base,
+        "po",
+        "abc",
+        Some("PO"),
+        "claude",
+        "ses-1",
+        "2026-12-19T12:00:00Z",
+    ));
+    valor(relay_log::sesiones::registrar(
+        &base,
+        "tecnica",
+        "abc",
+        Some("claude"),
+        "claude",
+        "ses-1",
+        "2026-12-19T13:00:00Z",
+    ));
+    let filas = valor(relay_log::sesiones(&base));
+    assert_eq!(filas.len(), 1);
+    assert_eq!(filas[0].get("rol").and_then(Value::as_str), Some("tecnica"));
+    assert_eq!(
+        filas[0].get("buzon").and_then(Value::as_str),
+        Some("claude")
+    );
+}
+
 /// The `registro.jsonl` backfill feeds the same table.
 #[test]
 fn session_backfill_answers_registry_rows() {

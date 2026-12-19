@@ -24,10 +24,7 @@ pub struct Valores {
 /// Buzón del rol técnica sobre la config vigente (`roles.tecnica`).
 #[must_use]
 pub fn tecnica_de(config: &ProyectoConfig) -> String {
-    let roles = config.roles_vigentes();
-    relay_config::roles::buzon_de_rol(&roles, "tecnica")
-        .unwrap_or(relay_config::roles::BUZON_TECNICO_HISTORICO)
-        .to_string()
+    relay_config::buzon_de_rol_de(config, "tecnica").unwrap_or_default()
 }
 
 /// Buzones firmantes sin duplicados (`roles.buzones_del_rol`).

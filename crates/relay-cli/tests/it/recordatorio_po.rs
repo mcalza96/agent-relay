@@ -81,8 +81,7 @@ fn the_printed_system_reminder_is_sendable_as_is() {
         .and_then(|b| relay_log::compromiso::obtener(&b, "PM-x", "M-9"))
         .expect("row")
         .expect("open row");
-    let po =
-        relay_engine::avisos_real::buzon_de_rol(&inbox, "po").unwrap_or_else(|| "PO".to_string());
+    let po = relay_config::po_de_en(&inbox);
     assert_eq!(po, "claude", "the fixture declares po=claude");
     let texto = relay_avisos::compromiso::recordatorio(&fila, &inbox.to_string_lossy(), &po);
     assert!(texto.contains("--to claude"), "{texto}");

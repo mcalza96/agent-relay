@@ -18,11 +18,11 @@
 //! (`revisar_aplicar`); a PM's verdict or the owner's `/merge` after the last
 //! commit is what lets it merge.
 
-use crate::avisos_real::buzon_de_rol;
 use crate::lanzador::registrar::registrar as registrar_lanzamiento;
 use crate::lanzador::reserva::escribir;
 use crate::lanzador::tick::qdir;
 use crate::lanzamiento::ubicacion;
+use relay_config::buzon_de_rol_en;
 use relay_core::ids::PedidoId;
 use relay_core::json::texto;
 use relay_core::GitHub;
@@ -70,7 +70,7 @@ fn lleno<'a>(v: &'a Value, ruta: &[&str]) -> &'a str {
 /// Creates the request of PR `pr` and returns its id. Idempotent: a second
 /// call for the same PR answers the same id and writes nothing.
 pub fn crear(p: &Propio<'_>) -> Result<String, String> {
-    let po = buzon_de_rol(p.root, "po").unwrap_or_default();
+    let po = buzon_de_rol_en(p.root, "po").unwrap_or_default();
     if p.buzon.is_empty() || p.buzon != po {
         return Err(format!(
             "--pedido-propio es del rol po: el buzón «{}» no lo es (el del po es «{po}»); un PR \

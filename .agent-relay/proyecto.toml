@@ -63,6 +63,7 @@ tests_arbol = [
   "-p relay-engine --test it -E 'test(/^definiciones_unicas::/)'",
   "-p relay-gate --test humo_entradas",
   "-p relay-gate --test it -E 'test(/^tests_arbol::/)'",
+  "-p relay-config --test roles_buzon",
 ]
 # GATE-UNA-COMPILACION (2026-12-15): the separate `cargo build -p relay-cli
 # --bin relay` + AGENT_RELAY_BIN (GATE-BINARIO-FRESCO, M-8201) served Python
@@ -382,3 +383,17 @@ max_sin_rango = 300
 [entrega.mapas]
 orientar = ["mcview --orient", "mcview_orient"]
 existe = ["mcview --exists", "mcview_exists"]
+
+# REVISORES-AL-REGISTRAR (dueño 2026-12-19): al registrar un head, el motor
+# encola una sesión de revisión por lente (solo lectura, una vuelta, en el
+# worktree del pedido). El veredicto es consultivo: llega al PM antes de su
+# `revisar` y nunca bloquea el merge. Sin `[revisores]` no corre nada.
+[revisores]
+n = 2
+lentes = ["inverso", "comportamiento"]
+
+# El ejecutor es un rol más: el mismo lanzador de los devs lo arranca, y
+# `local.toml` lo puede pisar por máquina (harness/modelo).
+[roles.revisor]
+harness = "opencode"
+modelo = "opencode-go/subq-savant-1.4-free"

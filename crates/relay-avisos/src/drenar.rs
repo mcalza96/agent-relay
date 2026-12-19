@@ -143,13 +143,14 @@ pub trait Ejecutor {
 }
 
 /// Mailbox for a recipient role. `pm` resolves through the order branch
-/// (`dev/<ticket>--<PM-line>...`); without a PM segment it falls back to
-/// `PO`, fail-closed (never drop a notice; the owner sees it).
-fn mailbox_for(role: &str, branch: &str) -> String {
+/// (`dev/<ticket>--<PM-line>...`); without a PM segment it falls back to the
+/// PO's resolved mailbox, fail-closed (never drop a notice; the owner sees
+/// it).
+fn mailbox_for(role: &str, branch: &str, po: &str) -> String {
     match role {
-        "po" => "PO".to_string(),
+        "po" => po.to_string(),
         "pm-urgencias" => "PM-urgencias".to_string(),
-        "pm" => pm_mailbox_from_branch(branch).unwrap_or_else(|| "PO".to_string()),
+        "pm" => pm_mailbox_from_branch(branch).unwrap_or_else(|| po.to_string()),
         other => other.to_string(),
     }
 }
@@ -164,12 +165,15 @@ fn pm_mailbox_from_branch(branch: &str) -> Option<String> {
 
 /// Mailbox of a recipient: the PM by branch, any other role by registry.
 fn buzon_de(destinatario: &str, rama: &str, ejecutor: &dyn Ejecutor) -> String {
+    let po = ejecutor
+        .buzon_de_rol("po")
+        .unwrap_or_else(|| "po".to_string());
     if destinatario == "pm" {
-        return mailbox_for(destinatario, rama);
+        return mailbox_for(destinatario, rama, &po);
     }
     ejecutor
         .buzon_de_rol(destinatario)
-        .unwrap_or_else(|| mailbox_for(destinatario, rama))
+        .unwrap_or_else(|| mailbox_for(destinatario, rama, &po))
 }
 
 /// Publish one commit status once; a failure leaves it for the next pass.
@@ -1079,11 +1083,15 @@ mod pruebas {
     #[test]
     fn pm_branch_resolves_pm_mailbox() {
         assert_eq!(
-            mailbox_for("pm", "dev/RUST-32-x--PM-rust--20261204-1"),
+            mailbox_for("pm", "dev/RUST-32-x--PM-rust--20261204-1", "PO"),
             "PM-rust"
         );
-        assert_eq!(mailbox_for("po", "dev/whatever"), "PO");
-        assert_eq!(mailbox_for("pm-urgencias", "dev/whatever"), "PM-urgencias");
-        assert_eq!(mailbox_for("pm", "dev/sem"), "PO");
+        assert_eq!(mailbox_for("po", "dev/whatever", "PO"), "PO");
+        assert_eq!(
+            mailbox_for("pm-urgencias", "dev/whatever", "PO"),
+            "PM-urgencias"
+        );
+        assert_eq!(mailbox_for("pm", "dev/sem", "PO"), "PO");
+        assert_eq!(mailbox_for("pm", "dev/sem", "PO-declarado"), "PO-declarado");
     }
 }

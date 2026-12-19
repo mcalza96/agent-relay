@@ -7,7 +7,6 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use relay_config::roles::{self, PO_POR_DEFECTO};
 use relay_core::entorno::Entorno;
 use thiserror::Error;
 
@@ -20,9 +19,6 @@ pub const NOMBRES: [&str; 3] = [
 
 /// Focus marker files.
 pub const PROJECT: &str = "PROJECT.md";
-
-/// Mailbox of the owner when nothing declares it (`core/roles.py`).
-pub const PO_HISTORICO: &str = PO_POR_DEFECTO;
 
 /// What can go wrong resolving or reading the anchor. A broken focus file
 /// (non-UTF-8) or a broken config aborts the command like the Python
@@ -132,9 +128,7 @@ pub fn raiz_roles(base: &Path) -> PathBuf {
 pub fn buzon_po(base: &Path) -> Result<String, Error> {
     let dir = raiz_roles(base);
     match relay_config::leer(&dir) {
-        Ok(cfg) => Ok(roles::buzon_de_rol(&cfg.roles_vigentes(), "po")
-            .unwrap_or(PO_HISTORICO)
-            .to_string()),
+        Ok(cfg) => Ok(relay_config::po_de(&cfg)),
         Err(e) => Err(Error::Config(e.to_string())),
     }
 }
