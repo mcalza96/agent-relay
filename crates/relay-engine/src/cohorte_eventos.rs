@@ -61,6 +61,63 @@ pub fn rechazan_encolada(
     Ok(fuera)
 }
 
+/// Records, for every order of PR `pr` standing open on `head` without an
+/// approval of it, the approval `cubre` proved inherited from another head
+/// with the same merged tree (COLA-REUBICA-ARBOL: a re-placed head keeps its
+/// review, no re-signing). The note cites the origin head. An exact-head
+/// coverage records nothing: that approval is already the order's own.
+pub fn heredar_aprobacion(
+    root: &Path,
+    pr: u64,
+    head: &str,
+    cubre: &crate::firmar::Cobertura,
+    actor: &str,
+    en: &str,
+) -> Result<usize, String> {
+    if cubre.head == head {
+        return Ok(0);
+    }
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
+        return Ok(0);
+    };
+    let mut pedidos = Vec::new();
+    for id in recibos::pedidos_de_pr(root, pr) {
+        let pid = PedidoId::nuevo(id.as_str()).map_err(|e| e.to_string())?;
+        let abierta = relay_log::proyeccion::leer(&base, &pid)
+            .map_err(|e| e.to_string())?
+            .is_some_and(|p| {
+                matches!(p.estado(), Estado::PrAbierta { head: Some(h), .. } if h.as_str() == head)
+            });
+        if abierta {
+            pedidos.push(id);
+        }
+    }
+    drop(base);
+    let head_sha = Sha::nuevo(head).map_err(|e| e.to_string())?;
+    let source = if cubre.del_dueno {
+        ApprovalSource::Owner
+    } else {
+        ApprovalSource::Pm
+    };
+    let quien = cubre.por.as_deref().unwrap_or(actor);
+    let nota = format!(
+        "heredada de {}: misma fusión",
+        relay_core::texto::corto(&cubre.head)
+    );
+    registrar_pedidos(root, &pedidos, quien, en, |pedido, actor, en| {
+        Evento::Approved {
+            pedido,
+            head: head_sha.clone(),
+            source,
+            actor,
+            en,
+            harness: None,
+            sesion: None,
+            nota: Some(nota.clone()),
+        }
+    })
+}
+
 /// The note of the approval a close rebuilds for a forge merge nobody
 /// approved on the machine.
 const NOTA_RECONSTRUIDA: &str = "reconstruida por cerrar: merge por forja sin firma del head";

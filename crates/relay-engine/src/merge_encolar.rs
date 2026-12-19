@@ -425,10 +425,24 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         }
     }
     // EVENTO-APROBADA: queueing stands on the `Approved` already recorded at
-    // `head` (`revisar ok`, `aprobar`); it records no approval of its own, so
-    // the table refuses an order nobody approved on this head (an approval
-    // inherited from another head with the same merged tree included). The
-    // refusal queues nothing and names what is missing.
+    // `head` (`revisar ok`, `aprobar`). A review of another head with the
+    // same merged tree covers this one (the rule `exigir` applies): that
+    // inherited approval is recorded first, citing its origin. Otherwise the
+    // queue records no approval, so the table refuses an order nobody
+    // approved on this head; the refusal queues nothing and names what is
+    // missing.
+    let juicio = crate::firma_nativa::Juicio {
+        project: p.project,
+        root: p.root,
+        gestion: p.gestion,
+        pr: p.pr,
+        sha: head,
+        ui: None,
+        git: p.git,
+    };
+    if let Some(cubre) = crate::firma_nativa::revision_que_cubre(&juicio)? {
+        crate::cohorte_eventos::heredar_aprobacion(p.root, p.pr, head, &cubre, quien, &ahora)?;
+    }
     let sin_aprobar = crate::cohorte_eventos::rechazan_encolada(p.root, p.pr, quien, &ahora)?;
     if !sin_aprobar.is_empty() {
         let motivo = format!(

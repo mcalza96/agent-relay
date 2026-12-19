@@ -186,12 +186,16 @@ impl RevisionPm {
     }
 }
 
-/// Whether the review the merge demands is there: a PM `ok` covering `sha`
-/// (exact or inherited by the same merged tree), or the owner's `/merge`
-/// bound to a signature naming its comment URL.
-fn revisada(e: &Exigir) -> bool {
+/// The review that covers `sha`: the head it was given on (`sha` itself, or
+/// another head with the same merged tree), whether it is the owner's
+/// `/merge` bound to a signature naming its comment URL, and the PM who
+/// reviewed. The exact head wins over an inherited one. The one owner of
+/// "this review covers this head": `exigir` demands it, and the queue
+/// records an inherited approval from it (EVENTO-APROBADA).
+#[must_use]
+pub fn revision_que_cubre(e: &Exigir) -> Option<Cobertura> {
     let cubre = |head: &str| head == e.sha || (sha_valido(head) && (e.misma)(head));
-    let del_dueno = e.merge_dueno.iter().any(|(head, url)| {
+    let del_dueno = e.merge_dueno.iter().filter(|(head, url)| {
         cubre(head)
             && e.filas.iter().any(|f| {
                 f.get("sha").and_then(Value::as_str) == Some(head.as_str())
@@ -200,7 +204,37 @@ fn revisada(e: &Exigir) -> bool {
                         .is_some_and(|n| n.contains(url.as_str()))
             })
     });
-    del_dueno || e.revisiones.iter().any(|r| r.cubre(e.sha, e.misma))
+    let candidatas = del_dueno
+        .map(|(head, _)| Cobertura {
+            head: head.clone(),
+            del_dueno: true,
+            por: None,
+        })
+        .chain(
+            e.revisiones
+                .iter()
+                .filter(|r| r.cubre(e.sha, e.misma))
+                .map(|r| Cobertura {
+                    head: r.head.clone(),
+                    del_dueno: false,
+                    por: Some(r.por.clone()).filter(|p| !p.is_empty()),
+                }),
+        )
+        .collect::<Vec<_>>();
+    let exacta = candidatas.iter().position(|c| c.head == e.sha);
+    let i = exacta.or((!candidatas.is_empty()).then_some(0))?;
+    candidatas.into_iter().nth(i)
+}
+
+/// The review [`revision_que_cubre`] found for a head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cobertura {
+    /// The head the review was given on.
+    pub head: String,
+    /// The owner's `/merge`, not a PM `ok`.
+    pub del_dueno: bool,
+    /// The PM who reviewed, if recorded.
+    pub por: Option<String>,
 }
 
 /// Inputs of `exigir`, gathered by the bridge.
@@ -381,7 +415,7 @@ pub fn exigir(e: &Exigir) -> Result<Vec<FirmaUsada>, String> {
             e.sha,
         ));
     }
-    if !revisada(e) {
+    if revision_que_cubre(e).is_none() {
         return Err(format!(
             "falta revisar ok del PM para PR #{} sobre HEAD {}; el PM (o el PO, nunca el autor) \
              revisa con: relay dev_worktree revisar <pedido> ok",
