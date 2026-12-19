@@ -121,6 +121,7 @@ fn sembrar(root: &Path, pedido: &str, head: &str, devuelto: bool, proyecto: &Pat
             motivo: "m".to_string(),
             actor: actor.clone(),
             en: Instante::nuevo(T2).unwrap(),
+            cause: None,
         });
     }
     for evento in eventos {
@@ -175,6 +176,7 @@ fn devuelto_antes_del_push_retira_la_fila_sin_fusionar() {
             motivo: "m".to_string(),
             actor: Actor::nuevo(PO).unwrap(),
             en: Instante::nuevo(T2).unwrap(),
+            cause: None,
         },
         "veto/T-1#devuelto",
         None,

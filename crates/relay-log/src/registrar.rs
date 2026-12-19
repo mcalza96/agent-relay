@@ -688,6 +688,7 @@ fn one_event(
             motivo: motivo_doc()?,
             actor: a(),
             en: t(),
+            cause: None,
         }),
         Estado::Descartado => Ok(Evento::Descartado {
             pedido: p(),

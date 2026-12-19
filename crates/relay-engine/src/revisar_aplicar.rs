@@ -92,6 +92,7 @@ fn registrar_devuelto(root: &Path, id: &str, por: &str, revision: &Value) -> Res
             .to_string(),
         actor: Actor::nuevo(por).map_err(|e| e.to_string())?,
         en: Instante::nuevo(fecha.clone()).map_err(|e| e.to_string())?,
+        cause: None,
     };
     registrar_en_log(root, id, por, revision, evento)
 }
@@ -284,7 +285,7 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
         return Ok(Hecho { fila, marcar: None });
     }
     // REVISORES-AL-REGISTRAR: the reviewer verdicts of this head are shown,
-    // never demanded. They are consultive; the PM's `ok` is the decision.
+    // never demanded here (their round decides on its own, VEREDICTO-COMBINADO).
     fila["revisiones"] = json!(crate::revisores::linea_para_revisar(r.root, r.id));
     if pr.is_some() {
         // FLUJO-COLA-AL-MOTOR: the review is recorded; the drainer decides

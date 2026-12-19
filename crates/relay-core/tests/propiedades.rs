@@ -255,6 +255,7 @@ fn construir(sut: &Pedido, paso: &Paso, f: &Fijos) -> Evento {
             motivo: "reubicar".to_string(),
             actor,
             en,
+            cause: None,
         },
         Paso::Descartar => Evento::Descartado {
             pedido,

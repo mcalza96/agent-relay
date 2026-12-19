@@ -197,6 +197,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
             self.root,
             &viveza,
             &entorno,
+            &relay_git::arbol::GitCli,
             relay_core::entorno::epoch_now(),
         );
     }

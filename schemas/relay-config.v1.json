@@ -109,6 +109,21 @@
       },
       "type": "object"
     },
+    "Decide": {
+      "description": "`[revisores] decide`: where the reviewers' combined verdict moves the\norder.",
+      "oneOf": [
+        {
+          "const": "off",
+          "description": "Shadow decision: measured by `relay metricas`, no transition.",
+          "type": "string"
+        },
+        {
+          "const": "fuera_de_zona",
+          "description": "The verdict approves or returns heads outside every `[firma]` zone;\na head in a zone stays a shadow decision.",
+          "type": "string"
+        }
+      ]
+    },
     "DevLimitsCfg": {
       "additionalProperties": false,
       "description": "`[dev_limits]`: bounds of every dev child of the project\n(DEV-RECURSOS-ACOTADOS). Absent, the launcher computes the thread cap\nfrom the machine (`relay_core::dev_limits::threads_for`); with\n`threads`, that value rules for every capped variable the project does\nnot pin itself in `[entorno_dev]`.",
@@ -731,7 +746,7 @@
               "type": "null"
             }
           ],
-          "description": "`[revisores]`: consultive reviewer sessions at registration."
+          "description": "`[revisores]`: reviewer sessions per PR head."
         },
         "rojo": {
           "type": [
@@ -959,7 +974,7 @@
     },
     "RevisoresCfg": {
       "additionalProperties": false,
-      "description": "`[revisores]`: consultive reviewer sessions the motor launches when the\nPR head changes (REVISORES-AL-REGISTRAR, RONDA-POR-HEAD).\n\nAbsent section: nothing runs. `n` caps how many lenses run per head and\n`lentes` names them in order (one session per lens, the executor comes\nfrom `[roles.revisor]`). The verdict is consultive: it reaches the PM\nbefore its own `revisar` and never blocks a merge.",
+      "description": "`[revisores]`: reviewer sessions the motor launches when the PR head\nchanges (REVISORES-AL-REGISTRAR, RONDA-POR-HEAD).\n\nAbsent section: nothing runs. `n` caps how many lenses run per head and\n`lentes` names them in order (one session per lens, the executor comes\nfrom `[roles.revisor]`). `decide` says whether the round's combined\nverdict moves the order (VEREDICTO-COMBINADO).",
       "properties": {
         "criterio": {
           "anyOf": [
@@ -971,6 +986,10 @@
             }
           ],
           "description": "`[revisores.criterio]`: the exit thresholds `relay metricas` checks\nthe measured lenses against. Absent: no verdict is shown."
+        },
+        "decide": {
+          "$ref": "#/$defs/Decide",
+          "description": "Whether the combined verdict decides (VEREDICTO-COMBINADO); absent:\n`off`."
         },
         "lentes": {
           "default": [],

@@ -191,6 +191,7 @@ fn candidates(
             motivo: ctx.motivo.clone(),
             actor: a(),
             en: t(),
+            cause: None,
         },
         Evento::Descartado {
             pedido: p(),
