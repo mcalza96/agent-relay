@@ -110,7 +110,7 @@ test('Avisa una vez por id, no inyecta durante un turno y no repite lo leído', 
   const avisos: string[] = []
   let mtimeMs = 1000
   const reloj = preparar(on, {
-    mtime: () => mtimeMs, argv, avisos, ids: ['M-1'],
+    mtime: () => mtimeMs, argv, avisos, ids: ['M-1'], sesionApi: 'ses_1',
   })
   await $.session.start(origen)
 
@@ -129,7 +129,11 @@ test('Avisa una vez por id, no inyecta durante un turno y no repite lo leído', 
   mtimeMs = 3000
   await cambio($, reloj)
   expect(avisos).toHaveLength(1)
-  expect(argv).toHaveLength(2)
+  // DESPERTAR-EN-BORDE: turn.complete calls the edge first, then the read.
+  expect(argv).toHaveLength(3)
+  expect(argv[1]).toEqual([
+    '/fixture/skill/bin/relay', 'borde', INBOX, '--sesion', 'ses_1', '--estado', 'idle',
+  ])
   expect(argv.every(a => a.every(x => typeof x === 'string' && !x.includes('../')))).toBe(true)
 })
 

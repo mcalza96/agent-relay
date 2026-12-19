@@ -16,6 +16,9 @@ let enTurno = false
 
 type Revisar = (ruta: string) => Promise<void>
 let revisar: Revisar | null = null
+// DESPERTAR-EN-BORDE: el borde de inactividad se llama en `turn.complete`,
+// antes de revisar el buzón; lo arma `session.start` con la sesión y el buzón.
+let borde: (() => Promise<void>) | null = null
 let raizInbox: string | null = null
 let rutaBuzon: string | null = null
 
@@ -89,7 +92,9 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
       enTurno = false
-      // Lo que llegó durante el turno se atiende al quedar inactiva, sin reloj.
+      // El borde entrega lo que quedó pendiente en el núcleo; luego lo que
+      // llegó durante el turno se atiende al quedar inactiva, sin reloj.
+      if (borde) await borde().catch(() => undefined)
       if (revisar && rutaBuzon) void revisar(rutaBuzon)
     }
     return next(e)
@@ -111,6 +116,7 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     revisar = null
+    borde = null
     raizInbox = null
     rutaBuzon = null
     if (!e.isInteractive) return next(e)  // una sesión -p ya la despierta el driver
@@ -135,6 +141,15 @@ export const register: Register = on => {
     let ocupado = false
     const raizFija = q.inbox
     const buzon = q.buzon
+
+    // El borde de inactividad: el núcleo decide y entrega lo pendiente.
+    // Fail-open: un fallo del comando nunca frena el turno.
+    borde = async () => {
+      if (!sesion) return
+      await $.process.run([...argv, 'borde', raizFija, '--sesion', sesion, '--estado', 'idle'], {
+        cwd: e.cwd, timeoutMs: 15_000, env: entorno(sesion, buzon),
+      })
+    }
 
     revisar = async (ruta: string) => {
       if (ocupado || enTurno) return
