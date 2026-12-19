@@ -41,7 +41,7 @@ command ──asks──▶ transition (relay-core, pure) ──▶ event (relay
 
 - A **request** (`pedido`) is one attempt at one ticket. Its life is the state machine in
   [`docs/MAQUINA.md`](docs/MAQUINA.md): `Alta → Encolado → Trabajando → Entregado →
-  EnRevision → PrAbierta → Firmada → EnColaMerge → Mergeado → Cerrado`, plus `Detenido`,
+  EnRevision → PrAbierta → Approved → EnColaMerge → Mergeado → Cerrado`, plus `Detenido`,
   `Caido`, `Devuelto`, `Descartado`.
 - A **commitment** is «this holder owes this outcome» (`ticket:`, `pr:`, `msg:`). It closes on
   the outcome, never on an acknowledgement.

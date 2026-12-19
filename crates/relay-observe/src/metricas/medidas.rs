@@ -25,7 +25,7 @@ const STAGES: [&str; 9] = [
     "Entregado",
     "ARevision",
     "PrAbierta",
-    "Firmada",
+    "Approved",
     "EncoladaMerge",
     "GateTerminado",
     "Cerrado",

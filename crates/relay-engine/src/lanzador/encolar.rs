@@ -212,7 +212,7 @@ fn con_entrega(root: &Path, pid: &str, status: Option<&str>) -> bool {
                     EstadoMaquina::Entregado
                         | EstadoMaquina::EnRevision
                         | EstadoMaquina::PrAbierta { .. }
-                        | EstadoMaquina::Firmada { .. }
+                        | EstadoMaquina::Approved { .. }
                         | EstadoMaquina::EnColaMerge
                         | EstadoMaquina::Mergeado
                 );

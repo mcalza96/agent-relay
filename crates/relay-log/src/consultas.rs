@@ -116,13 +116,20 @@ pub fn head_vigente_at(root: &Path, pedido: &str) -> Option<String> {
     head_vigente(&base, pedido).ok().flatten()
 }
 
-/// Whether the order already carries a `Firmada` event at `head`:
-/// signature ensures skip covered orders instead of stacking a redundant row.
-pub fn firmada_cubre(base: &Connection, pedido: &str, head: &str) -> Result<bool, Error> {
+/// The approved head of an approval row (`Approved`, or a legacy `Firmada`
+/// read the same way): one SQL expression over `datos`.
+pub(crate) const HEAD_APROBADO: &str =
+    "COALESCE(json_extract(datos, '$.Approved.head'), json_extract(datos, '$.Firmada.head'))";
+
+/// Whether the order already carries an approval (`Approved`, or a legacy
+/// `Firmada`) at `head`: writers skip covered orders instead of stacking a
+/// redundant row.
+pub fn aprobada_cubre(base: &Connection, pedido: &str, head: &str) -> Result<bool, Error> {
     let n: i64 = base.query_row(
-        "SELECT COUNT(*) FROM eventos
-         WHERE tipo = 'Firmada' AND pedido = ?1
-           AND json_extract(datos, '$.Firmada.head') = ?2",
+        &format!(
+            "SELECT COUNT(*) FROM eventos
+             WHERE tipo IN ('Approved', 'Firmada') AND pedido = ?1 AND {HEAD_APROBADO} = ?2"
+        ),
         rusqlite::params![pedido, head],
         |fila| fila.get(0),
     )?;
@@ -649,7 +656,7 @@ pub fn resumen_ticket(base: &Connection, ticket: &str, limite: i64) -> Result<Va
     Ok(json!({"ticket": ticket, "intentos": intentos}))
 }
 
-/// La PR: pedidos y firmas (`Firmada`).
+/// La PR: pedidos y aprobaciones (`Approved`, o la `Firmada` vieja).
 pub fn resumen_pr(base: &Connection, pr: i64, limite: i64) -> Result<Value, Error> {
     let filas = todas(
         base,
@@ -672,7 +679,10 @@ pub fn resumen_pr(base: &Connection, pr: i64, limite: i64) -> Result<Value, Erro
         if !pedidos.contains(&pedido) {
             pedidos.push(pedido.clone());
         }
-        if fila.get("tipo").and_then(Value::as_str) == Some("Firmada") {
+        if matches!(
+            fila.get("tipo").and_then(Value::as_str),
+            Some("Approved" | "Firmada")
+        ) {
             firmas.push(json!({
                 "pedido": pedido,
                 "actor": fila.get("actor").cloned().unwrap_or(Value::Null),
@@ -720,21 +730,32 @@ pub fn marca_novedad(base: &Connection) -> Result<i64, Error> {
     )?)
 }
 /// Recorded signatures as legacy-shaped rows (`pr`, `sha`, `por`, `fecha`,
-/// plus `harness`/`sesion`/`nota` when recorded). The PR comes from the
-/// receipt of the signed order — native `Firmada` events carry no PR
-/// (their generated `pr` column is NULL) — so a signature whose receipt
-/// is gone answers without `pr`, like an unmapped legacy row.
+/// plus `harness`/`sesion`/`nota` when recorded): the `Approved` of the
+/// supervisor or the owner, and every legacy `Firmada`. The PM's `ok` is no
+/// signature. The PR comes from the receipt of the signed order — native
+/// approval events carry no PR (their generated `pr` column is NULL) — so a
+/// signature whose receipt is gone answers without `pr`, like an unmapped
+/// legacy row.
 pub fn firmas(base: &Connection) -> Result<Vec<Value>, Error> {
-    let mut consulta = base.prepare(
-        "SELECT e.pedido, e.actor, e.ts,
-                json_extract(e.datos, '$.Firmada.head'),
-                json_extract(e.datos, '$.Firmada.harness'),
-                json_extract(e.datos, '$.Firmada.sesion'),
-                json_extract(e.datos, '$.Firmada.nota'),
+    let campo = |k: &str| {
+        format!(
+            "COALESCE(json_extract(e.datos, '$.Approved.{k}'), \
+             json_extract(e.datos, '$.Firmada.{k}'))"
+        )
+    };
+    let mut consulta = base.prepare(&format!(
+        "SELECT e.pedido, e.actor, e.ts, {}, {}, {}, {},
                 json_extract(r.datos, '$.pr')
          FROM eventos e LEFT JOIN recibos r ON r.id = e.pedido
-         WHERE e.tipo = 'Firmada' ORDER BY e.ts, e.id",
-    )?;
+         WHERE e.tipo = 'Firmada'
+            OR (e.tipo = 'Approved'
+                AND json_extract(e.datos, '$.Approved.source') IN ('supervisor', 'owner'))
+         ORDER BY e.ts, e.id",
+        campo("head"),
+        campo("harness"),
+        campo("sesion"),
+        campo("nota"),
+    ))?;
     let filas = consulta.query_map([], |fila| {
         let pedido: String = fila.get(0)?;
         let por: String = fila.get(1)?;
@@ -893,7 +914,7 @@ pub fn lanzamientos_todos(base: Option<&Connection>, raiz: &Path) -> Vec<Value> 
     out
 }
 
-/// Signature rows as the readers knew them: the `Firmada` events plus
+/// Signature rows as the readers knew them: the signature `Approved` events (and legacy `Firmada`) plus
 /// the frozen `.sesiones/aprobaciones.jsonl` rows, deduped by (pr, head,
 /// signer), the event winning. The event row is a superset (the importer
 /// backfills every file key), so no merge is needed.
@@ -1129,13 +1150,14 @@ pub struct RevisionPm {
     pub por: String,
 }
 
-/// PM `ok` facts of one order still live, oldest first: only those after its
-/// last `Devuelto` (a return supersedes the review it came after).
+/// PM `ok` facts of one order still live, oldest first: its
+/// `Approved { source: pm }` (and the legacy `RevisionPm`), only those after
+/// its last `Devuelto` (a return supersedes the review it came after).
 pub fn revisiones_pm_de(base: &Connection, pedido: &str) -> Vec<RevisionPm> {
     let filas = event_rows(
         base,
         "SELECT pedido, tipo, datos, actor, ts FROM eventos \
-         WHERE tipo = 'RevisionPm' AND pedido = ?1 \
+         WHERE tipo IN ('Approved', 'RevisionPm') AND pedido = ?1 \
            AND id > COALESCE((SELECT MAX(id) FROM eventos \
                               WHERE pedido = ?1 AND tipo = 'Devuelto'), 0) \
          ORDER BY id",
@@ -1143,8 +1165,10 @@ pub fn revisiones_pm_de(base: &Connection, pedido: &str) -> Vec<RevisionPm> {
     );
     let mut out = Vec::new();
     for fila in filas {
-        let Some(cuerpo) = fila.datos.get("RevisionPm") else {
-            continue;
+        let cuerpo = match (fila.datos.get("Approved"), fila.datos.get("RevisionPm")) {
+            (Some(a), _) if a.get("source").and_then(Value::as_str) == Some("pm") => a,
+            (None, Some(r)) => r,
+            _ => continue,
         };
         let campo = |k: &str| cuerpo.get(k).and_then(Value::as_str).map(str::to_string);
         let (Some(head), Some(por)) = (campo("head"), campo("actor")) else {

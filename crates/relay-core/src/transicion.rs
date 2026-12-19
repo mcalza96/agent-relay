@@ -157,7 +157,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Alta => lanzar(p, intento, base, rama),
             Estado::Encolado | Estado::Trabajando | Estado::Entregado => Err(invalida(p, e)),
             Estado::EnRevision | Estado::PrAbierta { .. } => Err(invalida(p, e)),
-            Estado::Firmada { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
+            Estado::Approved { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
             Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
         },
@@ -170,7 +170,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Encolado | Estado::Entregado => arrancar(p, intento, sesion),
             Estado::Alta | Estado::Trabajando => Err(invalida(p, e)),
             Estado::EnRevision | Estado::PrAbierta { .. } => Err(invalida(p, e)),
-            Estado::Firmada { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
+            Estado::Approved { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
             Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
         },
@@ -181,7 +181,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             // the delivery, so it lands `Entregado` instead of a relaunch.
             Estado::Caido => entregar(p, intento),
             Estado::Alta | Estado::Encolado | Estado::EnRevision => Err(invalida(p, e)),
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
+            Estado::PrAbierta { .. } | Estado::Approved { .. } => Err(invalida(p, e)),
             Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
             Estado::Detenido | Estado::Devuelto => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
@@ -190,7 +190,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Entregado => revisar(p, arbol),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::EnRevision | Estado::PrAbierta { .. } => Err(invalida(p, e)),
-            Estado::Firmada { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
+            Estado::Approved { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
             Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
         },
@@ -200,7 +200,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             // signature of the old SHA falls, back to `PrAbierta`.
             Estado::EnRevision
             | Estado::PrAbierta { .. }
-            | Estado::Firmada { .. }
+            | Estado::Approved { .. }
             | Estado::EnColaMerge => pr::abrir_pr(p, *pr, head),
             // REUBICAR-TRAS-ROJO-MERGE: a PR returned by the merge gate whose
             // head now conflicts with main is moved onto main by the PM
@@ -214,16 +214,25 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
         },
-        Evento::Firmada { head, .. } => match p.estado() {
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => pr::firmar(p, head),
-            Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
+        // A legacy `Firmada` replays like the `Approved` that replaced it.
+        Evento::Approved { head, .. } | Evento::Firmada { head, .. } => match p.estado() {
+            Estado::PrAbierta { .. } | Estado::Approved { .. } => pr::aprobar(p, head),
+            // A review of the delivered commit before the PR exists: kept on
+            // the order, it approves the PR that opens on that same head. A
+            // legacy `Firmada` was only ever written over a registered PR.
+            Estado::Entregado | Estado::EnRevision if matches!(e, Evento::Approved { .. }) => {
+                pr::aprobar_antes_de_pr(p, head)
+            }
             Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
+            Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
             Estado::Detenido | Estado::Caido | Estado::Devuelto => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
         },
+        // EVENTO-APROBADA: only an approved head enters the queue; the
+        // queue never records the approval itself.
         Evento::EncoladaMerge { .. } => match p.estado() {
-            Estado::Firmada { .. } | Estado::EnColaMerge => pr::encolar(p),
+            Estado::Approved { .. } | Estado::EnColaMerge => pr::encolar(p),
             // MERGE-REENCOLAR-MISMO-HEAD: el rojo del gate de merge devuelve
             // el pedido, pero el head sigue firmado y verde en entrega; el PM
             // o el PO lo reencolan sobre el mismo head por el camino
@@ -247,7 +256,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Devuelto => pr::mergear(p),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
+            Estado::PrAbierta { .. } | Estado::Approved { .. } => Err(invalida(p, e)),
             Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
         },
@@ -256,7 +265,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             // closes retire an order whose content already reached main
             // without a forge merge event (the receipt close in `relay_engine::cierre`).
             Estado::Entregado | Estado::EnRevision => cerrar(p),
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => cerrar(p),
+            Estado::PrAbierta { .. } | Estado::Approved { .. } => cerrar(p),
             Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => cerrar(p),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
@@ -266,7 +275,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Encolado | Estado::Trabajando => detener(p),
             Estado::Entregado | Estado::EnRevision => detener(p),
             Estado::Alta | Estado::PrAbierta { .. } => Err(invalida(p, e)),
-            Estado::Firmada { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
+            Estado::Approved { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
             Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
         },
@@ -274,14 +283,14 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Encolado | Estado::Trabajando => caer(p, intento),
             Estado::Entregado => caer(p, intento),
             Estado::Alta | Estado::EnRevision => Err(invalida(p, e)),
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
+            Estado::PrAbierta { .. } | Estado::Approved { .. } => Err(invalida(p, e)),
             Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
             Estado::Detenido | Estado::Caido | Estado::Devuelto => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
         },
         Evento::Devuelto { .. } => match p.estado() {
             Estado::Entregado | Estado::EnRevision => devolver(p),
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => devolver(p),
+            Estado::PrAbierta { .. } | Estado::Approved { .. } => devolver(p),
             Estado::EnColaMerge => devolver(p),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::Mergeado | Estado::Cerrado | Estado::Detenido => Err(invalida(p, e)),
@@ -291,7 +300,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Cerrado | Estado::Descartado => Err(invalida(p, e)),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => descartar(p),
             Estado::Entregado | Estado::EnRevision => descartar(p),
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => descartar(p),
+            Estado::PrAbierta { .. } | Estado::Approved { .. } => descartar(p),
             Estado::EnColaMerge | Estado::Mergeado => descartar(p),
             Estado::Detenido | Estado::Caido | Estado::Devuelto => descartar(p),
         },
@@ -300,7 +309,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Devuelto => reintentar(p, intento, base),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
+            Estado::PrAbierta { .. } | Estado::Approved { .. } => Err(invalida(p, e)),
             Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
         },
@@ -315,7 +324,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
                 | Estado::Entregado
                 | Estado::EnRevision
                 | Estado::PrAbierta { .. }
-                | Estado::Firmada { .. }
+                | Estado::Approved { .. }
                 | Estado::EnColaMerge
                 | Estado::Mergeado
                 | Estado::Detenido
@@ -329,15 +338,14 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Mergeado if *verde => pr::terminar_gate(p, head, true),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
+            Estado::PrAbierta { .. } | Estado::Approved { .. } => Err(invalida(p, e)),
             Estado::Mergeado | Estado::Cerrado | Estado::Detenido => Err(invalida(p, e)),
             Estado::Caido | Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
         },
         // REVISORES-AL-REGISTRAR: a reviewer's fact is consultive. It is
         // recorded in the log for the PM to read, but it never moves the
-        // order: the PM's own `revisar` keeps deciding. The PM's `ok` is
-        // the same kind of fact: the merge decision reads it, the state
-        // stays put.
+        // order. A legacy `RevisionPm` stays put too: the PM's `ok` is now
+        // an `Approved`.
         Evento::Revisado { .. } | Evento::RevisionCaida { .. } | Evento::RevisionPm { .. } => {
             Ok(Transicion::nueva(p.clone(), vec![]))
         }

@@ -126,7 +126,7 @@ fn a_request_walks_lanzado_to_cerrado_as_typed_events() {
             "Entregado",
             "ARevision",
             "PrAbierta",
-            "Firmada",
+            "Approved",
             "EncoladaMerge",
             "Mergeada",
             "Cerrado"

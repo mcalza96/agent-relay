@@ -46,6 +46,7 @@ fn stage_row(root: &Path, id: &str, status: &str, suffix: &str, extra: Value) {
     )
     .unwrap();
     drop(base);
+    crate::recibo_tipado::aprobar_revision(root, &datos);
     let _ = std::fs::remove_file(&ruta);
     assert!(!ruta.is_file(), "staged row keeps no file");
 }

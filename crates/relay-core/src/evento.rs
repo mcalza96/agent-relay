@@ -109,12 +109,12 @@ pub enum Evento {
         actor: Actor,
         en: Instante,
     },
-    /// Signature bound to the exact `head` (I3). The optional signer
-    /// identity (`harness`, `sesion`) feeds the same-actor double-signature
-    /// guard, and `nota` binds the signature to the request that asked for
-    /// it (FUENTE-UNICA-S6: the file row carried all three). `None` reads
-    /// as "unrecorded", like a legacy file row without the key; the machine
-    /// ignores every field but `head`.
+    /// Legacy signature bound to the exact `head` (I3), read only: nothing
+    /// writes it any more, `Approved` replaced it (EVENTO-APROBADA). The log
+    /// keeps the old rows, and [`Evento::aprobacion`] reads one as an
+    /// approval: with a recorded signer (`harness` or `sesion`) it is the
+    /// supervisor's, without one it is the PM's (the queue used to write it
+    /// with no signer). The machine applies it like `Approved`.
     Firmada {
         pedido: PedidoId,
         head: Sha,
@@ -127,6 +127,28 @@ pub enum Evento {
         #[serde(default)]
         sesion: Option<String>,
         /// Request note the signature answers, if any.
+        #[serde(default)]
+        nota: Option<String>,
+    },
+    /// The one decision that lets `head` go to the merge queue
+    /// (EVENTO-APROBADA): who decided is `source`. The optional signer
+    /// identity (`harness`, `sesion`) feeds the same-actor double-signature
+    /// guard, and `nota` binds the approval to the request that asked for it
+    /// (the owner's `/merge` comment URL, FUENTE-UNICA-S6). The machine
+    /// ignores every field but `head`.
+    Approved {
+        pedido: PedidoId,
+        head: Sha,
+        source: ApprovalSource,
+        actor: Actor,
+        en: Instante,
+        /// Harness that signed, when verified.
+        #[serde(default)]
+        harness: Option<String>,
+        /// Session that signed, when verified.
+        #[serde(default)]
+        sesion: Option<String>,
+        /// Request note the approval answers, if any.
         #[serde(default)]
         nota: Option<String>,
     },
@@ -241,15 +263,67 @@ pub enum Evento {
         actor: Actor,
         en: Instante,
     },
-    /// The PM's `ok` over `head`: the review the merge decision demands.
-    /// Consultive like the lens facts (it never moves the order), but unlike
-    /// them it is the PM's own verdict, recorded by `revisar`.
+    /// Legacy PM `ok` over `head`, read only: `revisar ok` now records
+    /// `Approved { source: Pm }` (EVENTO-APROBADA). An old row is still read
+    /// as the PM's approval ([`Evento::aprobacion`]); it never moves the order.
     RevisionPm {
         pedido: PedidoId,
         head: Sha,
         actor: Actor,
         en: Instante,
     },
+}
+
+/// The current name of a stored event type: a legacy `Firmada` row reads as
+/// `Approved`, so readers that group by type see one stage.
+#[must_use]
+pub fn tipo_vigente(tipo: &str) -> &str {
+    if tipo == "Firmada" {
+        "Approved"
+    } else {
+        tipo
+    }
+}
+
+/// Who decided an `Approved` (EVENTO-APROBADA).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum ApprovalSource {
+    /// The PM's `revisar ok`.
+    Pm,
+    /// The combined verdict of the reviewer lenses.
+    Reviewers,
+    /// The supervisor's signature (`aprobar`).
+    Supervisor,
+    /// The owner's `/merge`.
+    Owner,
+}
+
+impl ApprovalSource {
+    /// Who decided a signature that names no source (a legacy `Firmada`, a
+    /// receipt that only says «signed»): with a recorded signer it is the
+    /// supervisor's, without one the PM's (the queue used to sign that way).
+    #[must_use]
+    pub fn de_firmante(con_firmante: bool) -> Self {
+        if con_firmante {
+            Self::Supervisor
+        } else {
+            Self::Pm
+        }
+    }
+
+    /// The stored spelling (`pm`, `reviewers`, `supervisor`, `owner`).
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pm => "pm",
+            Self::Reviewers => "reviewers",
+            Self::Supervisor => "supervisor",
+            Self::Owner => "owner",
+        }
+    }
 }
 
 /// How sure a reviewer lens is of its verdict (`Revisado`). A lens that left
@@ -304,6 +378,7 @@ impl Evento {
             | Self::ARevision { pedido, .. }
             | Self::PrAbierta { pedido, .. }
             | Self::Firmada { pedido, .. }
+            | Self::Approved { pedido, .. }
             | Self::EncoladaMerge { pedido, .. }
             | Self::Mergeada { pedido, .. }
             | Self::Cerrado { pedido, .. }
@@ -330,6 +405,7 @@ impl Evento {
             Self::ARevision { .. } => "ARevision",
             Self::PrAbierta { .. } => "PrAbierta",
             Self::Firmada { .. } => "Firmada",
+            Self::Approved { .. } => "Approved",
             Self::EncoladaMerge { .. } => "EncoladaMerge",
             Self::Mergeada { .. } => "Mergeada",
             Self::Cerrado { .. } => "Cerrado",
@@ -343,6 +419,28 @@ impl Evento {
             Self::Revisado { .. } => "Revisado",
             Self::RevisionCaida { .. } => "RevisionCaida",
             Self::RevisionPm { .. } => "RevisionPm",
+        }
+    }
+
+    /// The approval this fact carries: the head and who decided. `Approved`
+    /// says it; the legacy rows are read without editing the log: a
+    /// `Firmada` with a recorded signer is the supervisor's and one without
+    /// is the PM's, a `RevisionPm` is the PM's.
+    #[must_use]
+    pub fn aprobacion(&self) -> Option<(&Sha, ApprovalSource)> {
+        match self {
+            Self::Approved { head, source, .. } => Some((head, *source)),
+            Self::Firmada {
+                head,
+                harness,
+                sesion,
+                ..
+            } => Some((
+                head,
+                ApprovalSource::de_firmante(harness.is_some() || sesion.is_some()),
+            )),
+            Self::RevisionPm { head, .. } => Some((head, ApprovalSource::Pm)),
+            _ => None,
         }
     }
 }

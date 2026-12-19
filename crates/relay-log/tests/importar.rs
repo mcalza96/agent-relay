@@ -151,7 +151,7 @@ fn estados_proyectados_iguales_a_python() {
       "FIX-ENCOLADO": "Encolado",
       "FIX-ENTREGADO": "Entregado",
       "FIX-EXCEPCION": "Caido",
-      "FIX-FIRMADO": "Firmada",
+      "FIX-FIRMADO": "Approved",
       "FIX-INTEGRADO": "Mergeado",
       "FIX-LANZADO": "Trabajando",
       "FIX-MERGEADO": "Mergeado",

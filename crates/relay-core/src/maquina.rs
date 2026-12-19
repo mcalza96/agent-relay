@@ -15,7 +15,7 @@
 //! read-write open of the event store outside `relay-log` fails the build.
 
 use crate::estado::{Estado, Intento, Pedido};
-use crate::evento::{Actor, Evento, Instante};
+use crate::evento::{Actor, ApprovalSource, Evento, Instante};
 use crate::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha, Ticket};
 use std::collections::BTreeSet;
 
@@ -39,7 +39,7 @@ pub fn state_name(state: &Estado) -> &'static str {
         Estado::Entregado => "Entregado",
         Estado::EnRevision => "EnRevision",
         Estado::PrAbierta { .. } => "PrAbierta",
-        Estado::Firmada { .. } => "Firmada",
+        Estado::Approved { .. } => "Approved",
         Estado::EnColaMerge => "EnColaMerge",
         Estado::Mergeado => "Mergeado",
         Estado::Cerrado => "Cerrado",
@@ -60,6 +60,7 @@ pub fn event_name(event: &Evento) -> &'static str {
         Evento::ARevision { .. } => "ARevision",
         Evento::PrAbierta { .. } => "PrAbierta",
         Evento::Firmada { .. } => "Firmada",
+        Evento::Approved { .. } => "Approved",
         Evento::EncoladaMerge { .. } => "EncoladaMerge",
         Evento::Mergeada { .. } => "Mergeada",
         Evento::Cerrado { .. } => "Cerrado",
@@ -91,15 +92,15 @@ pub fn is_allowed(state: &Estado, event: &Evento) -> bool {
 /// the table does not judge. The filler is permissive on purpose so that
 /// state validity decides the outcome:
 /// - `rama` comes from a `Lanzado` event, so launching is judged by state;
-/// - the state's own PR number is kept when it carries one, a `Firmada`
-///   event over a PR-less state gets a stand-in (a signature needs a
+/// - the state's own PR number is kept when it carries one, an approval
+///   event over a PR-less state gets a stand-in (an approval needs a
 ///   registered PR), and a `PrAbierta` event over a PR-less probe registers
 ///   freely;
 /// - events that need a known attempt (`Arrancado`, `Entregado`, `Caido`)
 ///   find it announced without a session; events that need a fresh attempt
 ///   (`Lanzado`, `Reintentado`) find an empty log.
 ///
-/// Head mismatches still reject: a `Firmada` for another `head` fails on a
+/// Head mismatches still reject: an `Approved` for another `head` fails on a
 /// real order too, so the probe reports it.
 fn probe_for(state: &Estado, event: &Evento) -> Option<Pedido> {
     let ticket = Ticket::nuevo("pedido-sonda").ok()?;
@@ -115,7 +116,7 @@ fn probe_for(state: &Estado, event: &Evento) -> Option<Pedido> {
         _ => None,
     };
     let pr = match event {
-        Evento::Firmada { .. } if pr.is_none() => Some(pr_fallback),
+        Evento::Approved { .. } | Evento::Firmada { .. } if pr.is_none() => Some(pr_fallback),
         _ => pr,
     };
     if let Some(n) = pr {
@@ -151,7 +152,7 @@ fn catalog_states() -> Option<Vec<Estado>> {
             pr: Some(pr),
             head: Some(head.clone()),
         },
-        Estado::Firmada { head: Some(head) },
+        Estado::Approved { head: Some(head) },
         Estado::EnColaMerge,
         Estado::Mergeado,
         Estado::Cerrado,
@@ -209,9 +210,10 @@ fn catalog_events(verde: bool) -> Option<Vec<Evento>> {
             actor: actor.clone(),
             en: en.clone(),
         },
-        Evento::Firmada {
+        Evento::Approved {
             pedido: pedido.clone(),
             head: head.clone(),
+            source: ApprovalSource::Pm,
             actor: actor.clone(),
             en: en.clone(),
             harness: None,
@@ -742,7 +744,7 @@ fn catalog_transition(
 ///
 /// ```text
 /// - registrar-pr refuses a report without the section -> EnRevision -> PrAbierta
-/// - gate rejects a merge row -> `Firmada -> EncoladaMerge`
+/// - gate rejects a merge row -> `Approved -> EncoladaMerge`
 /// ```
 ///
 /// The section runs from its `## Transiciones` heading to the next `#`/`##`

@@ -878,7 +878,7 @@ fn causa_de_descarte(eventos: &[(String, Option<String>)]) -> Option<String> {
     if kinds.contains("Detenido") {
         return Some("detencion".to_string());
     }
-    let delivered = ["Entregado", "PrAbierta", "Firmada"]
+    let delivered = ["Entregado", "PrAbierta", "Approved"]
         .iter()
         .any(|k| kinds.contains(k));
     if !delivered && !kinds.contains("Caido") {
