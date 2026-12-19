@@ -11,7 +11,7 @@
 //! [`crate::arbol_fuente`] y la config fusionada en [`crate::arbol_config`];
 //! aquí solo queda el check del gate, con la misma superficie pública.
 
-pub use crate::arbol_config::{escribir_vigente, hash_archivos, hash_fuente_de};
+pub use crate::arbol_config::{escribir_vigente, hash_archivos};
 pub use crate::arbol_fuente::{contenidos, fuente_de, hash_de, Fuente, SKILL_MIN};
 pub use crate::arbol_limpieza::limpiar;
 

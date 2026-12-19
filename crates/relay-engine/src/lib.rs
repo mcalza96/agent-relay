@@ -6,7 +6,6 @@
 //! owner from here on: this crate decides, the Python modules bridge.
 #![forbid(unsafe_code)]
 
-pub mod alarma_harness;
 pub mod alarma_merge;
 pub mod aprobar;
 pub mod autoexec;

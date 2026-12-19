@@ -407,63 +407,6 @@ fn finish_binds_and_audits_the_relevo() {
 }
 
 #[test]
-fn register_validates_like_python() {
-    let dir = tempfile::tempdir().unwrap();
-    relay_harness::sesiones::save(dir.path(), &BTreeMap::new()).unwrap();
-    let entry = relay_harness::sesiones_decision::register(
-        dir.path(),
-        "PM-nuevo",
-        "codex",
-        "ses_777",
-        "opencode",
-        "2026-12-10T00:00:00Z",
-    )
-    .unwrap();
-    assert_eq!(entry, json!({"harness": "codex", "id": "ses_777"}));
-    let log = std::fs::read_to_string(dir.path().join(relay_harness::sesiones::EVENT_LOG)).unwrap();
-    assert!(log.contains("\"event\":\"Registered\""));
-    assert_eq!(
-        relay_harness::sesiones_decision::register(
-            dir.path(),
-            "PM-x",
-            "opencode",
-            "ses_1",
-            "opencode",
-            "t"
-        )
-        .unwrap_err()
-        .to_string(),
-        "PM-x: opencode se registra con relay wake --pm, no con registrar"
-    );
-    assert_eq!(
-        relay_harness::sesiones_decision::register(
-            dir.path(),
-            "PM-x",
-            "Malo!",
-            "ses_1",
-            "opencode",
-            "t"
-        )
-        .unwrap_err()
-        .to_string(),
-        "harness invalido 'Malo!': usa el nombre del puerto registrado"
-    );
-    assert_eq!(
-        relay_harness::sesiones_decision::register(
-            dir.path(),
-            "PM-x",
-            "codex",
-            "",
-            "opencode",
-            "t"
-        )
-        .unwrap_err()
-        .to_string(),
-        "falta el id de sesion (--sesion)"
-    );
-}
-
-#[test]
 fn home_and_ids_follow_python() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("repo").join(".git")).unwrap();

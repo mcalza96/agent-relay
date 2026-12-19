@@ -4,7 +4,7 @@
 
 use relay_notify::format::normalize;
 use relay_notify::mailbox::token_delivered;
-use relay_notify::{check, number, AckEstado, Key, Mailbox, SendRequest};
+use relay_notify::{check, AckEstado, Key, Mailbox, SendRequest};
 use std::collections::HashSet;
 use std::env;
 use std::path::Path;
@@ -427,7 +427,10 @@ fn concurrent_sends_two_processes() {
     let mailbox = Mailbox::new(dir.path(), "PM-rust").expect("mailbox");
     let messages = mailbox.messages().expect("messages");
     assert_eq!(messages.len(), 100);
-    let numbers: Vec<i64> = messages.iter().filter_map(|m| number(&m.id)).collect();
+    let numbers: Vec<i64> = messages
+        .iter()
+        .filter_map(|m| m.id[2..].parse().ok())
+        .collect();
     assert_eq!(numbers.len(), 100);
     assert_eq!(numbers.iter().copied().collect::<HashSet<_>>().len(), 100);
     assert!(

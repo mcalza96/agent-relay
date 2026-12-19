@@ -38,16 +38,6 @@ pub struct Hallazgo {
     pub detalle: Vec<String>,
 }
 
-impl Hallazgo {
-    /// A single finding with one detail line.
-    pub fn uno(regla: &str, detalle: String) -> Self {
-        Self {
-            regla: regla.to_string(),
-            detalle: vec![detalle],
-        }
-    }
-}
-
 /// Errors: bad payloads or unreadable rule inputs. Git and clock failures
 /// surface at the caller, never here.
 #[derive(Debug, thiserror::Error)]
