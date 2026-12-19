@@ -13,13 +13,14 @@
 //! silently, never a timeout.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use relay_engine::avanzar::{pasar, Contexto, Efectos, Falla, Proyecto, Regla};
+use relay_engine::avanzar::{pasar, Contexto, Efectos, Proyecto, Regla};
 use relay_engine::pr_quieta::{self, Dueno, Paso};
-use relay_engine::reglas::{Mundo, PrQuieta};
+use relay_engine::reglas::PrQuieta;
+use relay_engine::testkit::MundoFalso;
 use serde_json::{json, Value};
 
 const NOW: f64 = 1_000_000.0;
@@ -65,107 +66,6 @@ impl Efectos for Fx {
     }
 }
 
-#[derive(Default)]
-struct Fake {
-    open: Option<BTreeSet<u64>>,
-    red: bool,
-    green: bool,
-    signed: bool,
-    queued: bool,
-    empty_heads: Option<BTreeSet<String>>,
-    /// PRs the forge already merged/closed when the close runs (the listing
-    /// above may still say open: it was read earlier).
-    merged: BTreeSet<u64>,
-    /// The forge rejects every close and the PR stays open.
-    falla_cierre: bool,
-    closed: Vec<u64>,
-    comments: Vec<String>,
-    quiet_min: Option<f64>,
-    listings: Cell<usize>,
-}
-
-impl Mundo for Fake {
-    fn relay(&mut self, _args: &[&str]) -> Result<String, Falla> {
-        Ok(String::new())
-    }
-    fn sesion_viva(&self, _datos: &Value) -> bool {
-        false
-    }
-    fn tope_detenido_s(&self, _p: &str) -> f64 {
-        1800.0
-    }
-    fn tope_gate_s(&self, _p: &str) -> f64 {
-        GATE_TOPE_S
-    }
-    fn tope_quieta_s(&self, _p: &str) -> f64 {
-        self.quiet_min.map_or(QUIET_S, |m| m * 60.0)
-    }
-    fn gate_rojo(&self, _p: &str, _pr: u64, _head: &str) -> bool {
-        self.red
-    }
-    fn gate_verde(&self, _p: &str, _pr: u64, _head: &str) -> bool {
-        self.green
-    }
-    fn firmado_pr(&self, _pr: u64, _head: &str) -> bool {
-        self.signed
-    }
-    fn merge_en_cola(&self, _p: &str, _pr: u64, _head: &str) -> bool {
-        self.queued
-    }
-    fn diff_vacio(&self, _p: &str, h: &str) -> Option<bool> {
-        self.empty_heads.as_ref().map(|heads| heads.contains(h))
-    }
-    fn existe(&self, _d: &str) -> bool {
-        true
-    }
-    fn estado_fila(&self, _e: &Value) -> Option<String> {
-        None
-    }
-    fn conversacion(&self, _p: &str, _n: &str, _pr: u64) -> Result<(Value, Value), Falla> {
-        Err(Falla::Error("no data".into()))
-    }
-    fn pr_abierta(&self, _p: &str, pr: u64) -> Option<bool> {
-        self.open.as_ref().map(|s| s.contains(&pr))
-    }
-    fn prs_abiertas(&self, _p: &str) -> Option<BTreeSet<u64>> {
-        self.listings.set(self.listings.get() + 1);
-        self.open.clone()
-    }
-    fn head_real(&self, _p: &str, _pr: u64) -> Result<String, Falla> {
-        Err(Falla::Error("no head".into()))
-    }
-    fn firmas(&self) -> Vec<Value> {
-        Vec::new()
-    }
-    fn filas_gate(&self, _p: &str) -> Option<Vec<Value>> {
-        None
-    }
-    fn arbol_de_main(&self, _p: &str, _h: &str) -> Option<String> {
-        None
-    }
-    fn asegurar(&mut self, _n: &str, _r: &[(String, Value)]) -> Result<(u64, String), Falla> {
-        Err(Falla::Error("no PR".into()))
-    }
-    fn comentar(&mut self, _p: &str, _pr: u64, texto: &str) -> Result<(), Falla> {
-        self.comments.push(texto.into());
-        Ok(())
-    }
-    fn cerrar_pr(&mut self, _p: &str, pr: u64, comentario: &str) -> Result<(), String> {
-        self.closed.push(pr);
-        self.comments.push(comentario.into());
-        Ok(())
-    }
-    fn retirar_pr(&mut self, p: &str, pr: u64, comentario: &str) -> Result<bool, String> {
-        if self.merged.contains(&pr) {
-            return Ok(false);
-        }
-        if self.falla_cierre {
-            return Err("gh: la PR sigue abierta".into());
-        }
-        self.cerrar_pr(p, pr, comentario).map(|()| true)
-    }
-}
-
 fn launch_entry(id: &str, project: &str) -> Value {
     json!({"id": id, "ticket": "T-1", "pm": "PM-x", "project": project,
            "branch": format!("dev/{id}"), "base": "abc"})
@@ -182,7 +82,7 @@ fn delivered(id: &str, project: &str, pr: u64, head: &str, extra: Value) -> Valu
 }
 
 /// One motor pass with only the quiet-PR rule over `pairs`.
-fn run_many(world: Fake, pairs: Vec<(String, Value)>, now: f64, fx: Fx) -> (Fake, Fx) {
+fn run_many(world: MundoFalso, pairs: Vec<(String, Value)>, now: f64, fx: Fx) -> (MundoFalso, Fx) {
     let mut fx = fx;
     for (id, receipt) in &pairs {
         fx.receipts
@@ -225,7 +125,7 @@ fn run_many(world: Fake, pairs: Vec<(String, Value)>, now: f64, fx: Fx) -> (Fake
 }
 
 /// One motor pass over a single receipt.
-fn run(world: Fake, id: &str, receipt: Value, now: f64, fx: Fx) -> (Fake, Fx) {
+fn run(world: MundoFalso, id: &str, receipt: Value, now: f64, fx: Fx) -> (MundoFalso, Fx) {
     run_many(world, vec![(id.to_string(), receipt)], now, fx)
 }
 
@@ -363,15 +263,15 @@ fn decide_next_step_from_facts() {
 /// same quiet PR adds nothing.
 #[test]
 fn same_step_notifies_once() {
-    let world = || Fake {
-        open: Some(BTreeSet::from([5])),
-        red: true,
-        quiet_min: Some(5.0),
-        ..Fake::default()
+    let world = || MundoFalso {
+        prs_abiertas: Some(BTreeSet::from([5])),
+        rojo: true,
+        tope_quieta_s: Some(300.0),
+        ..MundoFalso::default()
     };
     let receipt = delivered("r1", "/repo", 5, "h2", json!({}));
     let (w, fx) = run(world(), "r1", receipt, NOW, Fx::default());
-    assert!(w.closed.is_empty(), "a quiet PR is never closed");
+    assert!(w.cerradas.is_empty(), "a quiet PR is never closed");
     assert!(fx.notices.is_empty(), "first sight only records");
     assert_eq!(fx.receipts["r1"]["pr_quieta"]["paso"], "gate-rojo");
     // Same head and step before the configured window: still quiet.
@@ -408,11 +308,11 @@ fn same_step_notifies_once() {
 /// (#2044 and #2046 were sent to rework with green gates).
 #[test]
 fn the_registration_red_check_record_is_not_a_red_gate() {
-    let world = || Fake {
-        open: Some(BTreeSet::from([5])),
-        green: true,
-        quiet_min: Some(5.0),
-        ..Fake::default()
+    let world = || MundoFalso {
+        prs_abiertas: Some(BTreeSet::from([5])),
+        verde: true,
+        tope_quieta_s: Some(300.0),
+        ..MundoFalso::default()
     };
     let receipt = delivered(
         "r1",
@@ -430,12 +330,12 @@ fn the_registration_red_check_record_is_not_a_red_gate() {
 /// opens a «gate en rojo» commitment while the row is live (#1995, G-4130).
 #[test]
 fn a_live_queue_row_silences_an_older_red() {
-    let world = || Fake {
-        open: Some(BTreeSet::from([5])),
-        red: true,
-        queued: true,
-        quiet_min: Some(5.0),
-        ..Fake::default()
+    let world = || MundoFalso {
+        prs_abiertas: Some(BTreeSet::from([5])),
+        rojo: true,
+        en_cola: true,
+        tope_quieta_s: Some(300.0),
+        ..MundoFalso::default()
     };
     let receipt = delivered("r1", "/repo", 5, "h2", json!({}));
     let (_, fx) = run(world(), "r1", receipt, NOW, Fx::default());
@@ -473,29 +373,29 @@ fn sweep_closes_only_proven_empty_closed_prs() {
             delivered("e", "/repo", 0, "", json!({"status": "closed"})),
         ),
     ];
-    let world = RefCell::new(Fake {
-        open: Some(BTreeSet::from([3, 7, 8, 9])),
-        empty_heads: Some(BTreeSet::from([
+    let world = RefCell::new(MundoFalso {
+        prs_abiertas: Some(BTreeSet::from([3, 7, 8, 9])),
+        diff_vacio: Some(BTreeSet::from([
             "h9".to_string(),
             "h8".to_string(),
             "h3".to_string(),
         ])),
-        ..Fake::default()
+        ..MundoFalso::default()
     });
     let mut notices = Vec::new();
     let lines = PrQuieta::barrer(&receipts, &world, "claude", &mut notices);
     // `b` is not closed, `c` is not empty, `e` has no PR: only 7 and 3.
-    let mut closed_prs = world.borrow().closed.clone();
+    let mut closed_prs = world.borrow().cerradas.clone();
     closed_prs.sort_unstable();
     assert_eq!(closed_prs, vec![3, 7]);
     assert_eq!(lines.len(), 2);
     assert_eq!(notices.len(), 2);
-    let comment = &world.borrow().comments[0];
+    let comment = &world.borrow().comentarios[0];
     assert!(
         comment.contains("h3") || comment.contains("h9"),
         "names the head: {comment}"
     );
-    assert_eq!(world.borrow().listings.get(), 2, "one listing per project");
+    assert_eq!(world.borrow().listados.get(), 2, "one listing per project");
     assert!(
         notices
             .iter()
@@ -503,14 +403,14 @@ fn sweep_closes_only_proven_empty_closed_prs() {
         "the closed PR keeps its notice: {notices:?}"
     );
     // Forge-unknown receipts are never touched: fail closed.
-    let unknown = RefCell::new(Fake {
-        open: None,
-        empty_heads: Some(BTreeSet::from(["h9".to_string()])),
-        ..Fake::default()
+    let unknown = RefCell::new(MundoFalso {
+        prs_abiertas: None,
+        diff_vacio: Some(BTreeSet::from(["h9".to_string()])),
+        ..MundoFalso::default()
     });
     let mut notices = Vec::new();
     assert!(PrQuieta::barrer(&receipts[0..1], &unknown, "claude", &mut notices).is_empty());
-    assert!(unknown.borrow().closed.is_empty());
+    assert!(unknown.borrow().cerradas.is_empty());
     assert!(notices.is_empty());
 }
 
@@ -525,11 +425,11 @@ fn sweep_leaves_a_pr_merged_after_the_listing_alone() {
         "h9",
         json!({"status": "closed", "ticket": "T-9", "pm": "PM-z"}),
     );
-    let world = RefCell::new(Fake {
-        open: Some(BTreeSet::from([7])),
-        empty_heads: Some(BTreeSet::from(["h9".to_string()])),
+    let world = RefCell::new(MundoFalso {
+        prs_abiertas: Some(BTreeSet::from([7])),
+        diff_vacio: Some(BTreeSet::from(["h9".to_string()])),
         merged: BTreeSet::from([7]),
-        ..Fake::default()
+        ..MundoFalso::default()
     });
     let mut notices = Vec::new();
     let lines = PrQuieta::barrer(
@@ -540,8 +440,8 @@ fn sweep_leaves_a_pr_merged_after_the_listing_alone() {
     );
     assert!(lines.is_empty());
     assert!(notices.is_empty(), "no notice for a merged PR: {notices:?}");
-    assert!(world.borrow().closed.is_empty());
-    assert!(world.borrow().comments.is_empty());
+    assert!(world.borrow().cerradas.is_empty());
+    assert!(world.borrow().comentarios.is_empty());
 }
 
 /// A real close failure (the PR is still open and the forge rejects the
@@ -555,11 +455,11 @@ fn sweep_keeps_the_notice_of_a_real_close_failure() {
         "h9",
         json!({"status": "closed", "ticket": "T-9", "pm": "PM-z"}),
     );
-    let world = RefCell::new(Fake {
-        open: Some(BTreeSet::from([7])),
-        empty_heads: Some(BTreeSet::from(["h9".to_string()])),
+    let world = RefCell::new(MundoFalso {
+        prs_abiertas: Some(BTreeSet::from([7])),
+        diff_vacio: Some(BTreeSet::from(["h9".to_string()])),
         falla_cierre: true,
-        ..Fake::default()
+        ..MundoFalso::default()
     });
     let mut notices = Vec::new();
     let lines = PrQuieta::barrer(
@@ -580,10 +480,10 @@ fn sweep_keeps_the_notice_of_a_real_close_failure() {
 /// the forge is never asked per receipt.
 #[test]
 fn one_forge_listing_per_project_per_tick() {
-    let world = Fake {
-        open: Some(BTreeSet::from([5, 6, 7])),
-        red: true,
-        ..Fake::default()
+    let world = MundoFalso {
+        prs_abiertas: Some(BTreeSet::from([5, 6, 7])),
+        rojo: true,
+        ..MundoFalso::default()
     };
     let pairs = vec![
         ("a".to_string(), delivered("a", "/repo", 5, "h1", json!({}))),
@@ -595,7 +495,7 @@ fn one_forge_listing_per_project_per_tick() {
     ];
     let (world, _) = run_many(world, pairs, NOW, Fx::default());
     assert_eq!(
-        world.listings.get(),
+        world.listados.get(),
         2,
         "one listing per project, not per receipt"
     );

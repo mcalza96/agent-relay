@@ -4,6 +4,7 @@
 
 use relay_avisos::envio::Entorno;
 use relay_avisos::envio::{self, Envio};
+use relay_avisos::testkit::EntornoFalso;
 use relay_gate::cola::{Entrada, Nuevo};
 use relay_gate::cola_io;
 use relay_notify::mailbox::Mailbox;
@@ -12,32 +13,8 @@ use serde_json::Map;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-struct Env;
-
-impl Entorno for Env {
-    fn destinos(&self, clase: &str, _: Option<&str>, _: Option<u64>) -> Vec<String> {
-        match clase {
-            "autorizacion" => vec!["tecnica".into()],
-            "tecnico" => vec!["PM-x".into()],
-            _ => vec!["PO".into()],
-        }
-    }
-    fn asistente(&self) -> String {
-        "asistente".into()
-    }
-    fn ventana_s(&self) -> f64 {
-        60.0
-    }
-    fn epoch(&self) -> f64 {
-        1000.0
-    }
-    fn cuando(&self) -> String {
-        "2026-12-07T12:00:00-03:00".into()
-    }
-    fn despertar(&self, _: &str) {}
-}
-
 struct Prueba {
+    env: EntornoFalso,
     gestion: PathBuf,
     veredicto: &'static str,
     main_hoy: &'static str,
@@ -46,7 +23,7 @@ struct Prueba {
 
 impl Mundo for Prueba {
     fn entorno(&self) -> &dyn Entorno {
-        &Env
+        &self.env
     }
     fn gestion(&self, _: &Entrada) -> PathBuf {
         self.gestion.clone()
@@ -239,6 +216,7 @@ fn otra_fila(fila: &Entrada) -> Entrada {
 
 fn prueba(d: &Path, veredicto: &'static str, main_hoy: &'static str) -> Prueba {
     Prueba {
+        env: entorno(),
         gestion: d.to_path_buf(),
         veredicto,
         main_hoy,
@@ -533,14 +511,14 @@ fn a_main_red_without_requeue_notices_the_pm_and_opens_an_obligation() {
 #[test]
 fn an_infra_interruption_notices_once() {
     let (_d, root, fila) = gestion();
-    let t = alarma_infra_interrumpida(&root, &fila, "sin-resultados: junit vacío\nmás", &Env)
+    let t = alarma_infra_interrumpida(&root, &fila, "sin-resultados: junit vacío\nmás", &entorno())
         .unwrap()
         .unwrap();
     assert_eq!(
         t,
         "[aviso] interrumpido por infraestructura, reintentado: sin-resultados: junit vacío; sin firma ni devolución al PM"
     );
-    assert!(alarma_infra_interrumpida(&root, &fila, "otra", &Env)
+    assert!(alarma_infra_interrumpida(&root, &fila, "otra", &entorno())
         .unwrap()
         .is_none());
 }
@@ -612,7 +590,7 @@ fn two_reds_of_one_pr_leave_the_second_and_merge_retires_them() {
             objeto: Some(&objeto),
             head: Some(&head),
         },
-        &Env,
+        &entorno(),
     )
     .unwrap();
     assert!(rojos(&root).is_empty());
@@ -877,4 +855,15 @@ fn a_touched_red_notices_as_before() {
         t,
         format!("[bloqueo] #7 merge rojo · 1 tests · {}", fila.id)
     );
+}
+
+fn entorno() -> EntornoFalso {
+    EntornoFalso {
+        destinos: vec!["PO".to_string()],
+        destinos_por_clase: std::collections::BTreeMap::from([
+            ("autorizacion".to_string(), vec!["tecnica".to_string()]),
+            ("tecnico".to_string(), vec!["PM-x".to_string()]),
+        ]),
+        ..EntornoFalso::default()
+    }
 }

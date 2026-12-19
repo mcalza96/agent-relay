@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use relay_avisos::envio::Entorno;
+use relay_avisos::testkit::EntornoFalso;
 use serde_json::{json, Value};
 
 use relay_core::ids::PedidoId;
@@ -54,27 +55,6 @@ fn inbox() -> (tempfile::TempDir, PathBuf) {
     let root = tmp.path().join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     (tmp, root)
-}
-
-struct Mundo;
-
-impl Entorno for Mundo {
-    fn destinos(&self, _: &str, _: Option<&str>, _: Option<u64>) -> Vec<String> {
-        vec!["PO".to_string()]
-    }
-    fn asistente(&self) -> String {
-        "asistente".to_string()
-    }
-    fn ventana_s(&self) -> f64 {
-        60.0
-    }
-    fn epoch(&self) -> f64 {
-        1000.0
-    }
-    fn cuando(&self) -> String {
-        "2026-12-07T12:00:00-03:00".to_string()
-    }
-    fn despertar(&self, _: &str) {}
 }
 
 /// Items 1+2: the whole `registrar-pr` chain (phase 1 read, `unica`, phase 2
@@ -148,7 +128,7 @@ fn registrar_pr_chain_reads_a_base_only_receipt() {
         git: &GitCli,
         forja: &mut gh,
         relay: Path::new("/no/existe/bin/relay"),
-        entorno: &Mundo,
+        entorno: &entorno(),
     };
     let escrito = registrar(&mut r).unwrap();
     assert_eq!(escrito["pr"], json!(7), "{escrito}");
@@ -283,7 +263,7 @@ fn prefirma_records_on_a_base_only_receipt() {
     stage_row(root, id, "delivered", ".delivery", json!({}));
     let entry = json!({"id": id, "project": p.to_str().unwrap(), "base": main_sha, "pm": "PM-x"});
     let data = json!({"pr": 7, "pr_head": head});
-    let r = aplicar(root, &entry, &data, &GitCli, &Mundo).unwrap();
+    let r = aplicar(root, &entry, &data, &GitCli, &entorno()).unwrap();
     assert!(r.is_none(), "the conflict returns the PR to its PM");
     let pid = PedidoId::nuevo(id).unwrap();
     let base_con = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
@@ -832,4 +812,11 @@ fn lanzador_registrar_takes_the_session_over_the_launching_claim_row() {
     };
     assert_eq!(doc["status"], json!("lanzado"), "{doc}");
     assert_eq!(doc["session"], json!("ses-2"), "{doc}");
+}
+
+fn entorno() -> EntornoFalso {
+    EntornoFalso {
+        destinos: vec!["PO".to_string()],
+        ..EntornoFalso::default()
+    }
 }

@@ -7,33 +7,12 @@
 //! no por error de compilación.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_avisos::envio::Entorno;
+use relay_avisos::testkit::EntornoFalso;
 use relay_engine::aviso_pr::{avisar, Aviso};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-struct Mundo;
-
-impl Entorno for Mundo {
-    fn destinos(&self, _: &str, _: Option<&str>, _: Option<u64>) -> Vec<String> {
-        vec!["PO".to_string()]
-    }
-    fn asistente(&self) -> String {
-        "asistente".to_string()
-    }
-    fn ventana_s(&self) -> f64 {
-        60.0
-    }
-    fn epoch(&self) -> f64 {
-        1000.0
-    }
-    fn cuando(&self) -> String {
-        "2026-12-07T12:00:00-03:00".to_string()
-    }
-    fn despertar(&self, _: &str) {}
-}
 
 fn git(repo: &Path, args: &[&str]) {
     let o = Command::new("git")
@@ -130,7 +109,7 @@ fn avisar_caso(c: &Caso) {
         entry: &c.entry,
         data: &c.data,
         git: &GitCli,
-        entorno: &Mundo,
+        entorno: &entorno(),
     })
     .unwrap();
     assert!(mid.is_some(), "{}", buzones(&c.root));
@@ -187,4 +166,11 @@ fn sin_seccion_ni_motivo_el_encargo_trae_sin_seccion() {
         texto.contains("sin mapa de duplicados (sin-seccion)"),
         "{texto}"
     );
+}
+
+fn entorno() -> EntornoFalso {
+    EntornoFalso {
+        destinos: vec!["PO".to_string()],
+        ..EntornoFalso::default()
+    }
 }

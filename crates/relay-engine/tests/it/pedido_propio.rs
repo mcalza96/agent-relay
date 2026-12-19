@@ -2,7 +2,7 @@
 //! the PO opened by hand is missing, and refuses everything else.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_avisos::envio::Entorno;
+use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::github::FalsoGitHub;
 use relay_core::testkit::repo::Repo;
 use relay_engine::lanzamiento::entrada;
@@ -11,27 +11,6 @@ use relay_engine::registro_pr::{registrar, Registro};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-
-struct Mundo;
-
-impl Entorno for Mundo {
-    fn destinos(&self, _: &str, _: Option<&str>, _: Option<u64>) -> Vec<String> {
-        vec!["PO".to_string()]
-    }
-    fn asistente(&self) -> String {
-        "asistente".to_string()
-    }
-    fn ventana_s(&self) -> f64 {
-        60.0
-    }
-    fn epoch(&self) -> f64 {
-        1000.0
-    }
-    fn cuando(&self) -> String {
-        "2026-12-17T12:00:00-03:00".to_string()
-    }
-    fn despertar(&self, _: &str) {}
-}
 
 struct Caso {
     _repo: Repo,
@@ -298,7 +277,7 @@ fn registrar_pr(c: &Caso, id: &str, head: &str, gh: &mut FalsoGitHub) -> Result<
         git: &GitCli,
         forja: gh,
         relay: Path::new("/no/existe/bin/relay"),
-        entorno: &Mundo,
+        entorno: &entorno(),
     };
     registrar(&mut r)
 }
@@ -367,4 +346,12 @@ fn a_returned_own_pr_gets_a_new_attempt_for_the_new_head() {
     let tercero = correr(&c, &head, "PO", &gh).unwrap();
     assert_eq!(tercero, segundo);
     assert_eq!(relay_log::launches_at(&c.root).len(), antes);
+}
+
+fn entorno() -> EntornoFalso {
+    EntornoFalso {
+        destinos: vec!["PO".to_string()],
+        cuando: "2026-12-17T12:00:00-03:00".to_string(),
+        ..EntornoFalso::default()
+    }
 }

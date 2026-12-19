@@ -2,7 +2,7 @@
 //! `register.register_pr` rejections.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_avisos::envio::Entorno;
+use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::github::FalsoGitHub;
 use relay_core::testkit::repo::Repo;
 use relay_engine::lanzamiento::ubicacion;
@@ -10,27 +10,6 @@ use relay_engine::registro_pr::{registrar, Registro, MOTIVO_SHA_REVISADO};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-
-struct Mundo;
-
-impl Entorno for Mundo {
-    fn destinos(&self, _: &str, _: Option<&str>, _: Option<u64>) -> Vec<String> {
-        vec!["PO".to_string()]
-    }
-    fn asistente(&self) -> String {
-        "asistente".to_string()
-    }
-    fn ventana_s(&self) -> f64 {
-        60.0
-    }
-    fn epoch(&self) -> f64 {
-        1000.0
-    }
-    fn cuando(&self) -> String {
-        "2026-12-07T12:00:00-03:00".to_string()
-    }
-    fn despertar(&self, _: &str) {}
-}
 
 struct Caso {
     _repo: Repo,
@@ -110,7 +89,7 @@ fn correr(c: &Caso, sha: &str, gh: &mut FalsoGitHub) -> Result<Value, String> {
         git: &GitCli,
         forja: gh,
         relay: Path::new("/no/existe/bin/relay"),
-        entorno: &Mundo,
+        entorno: &entorno(),
     };
     registrar(&mut r)
 }
@@ -307,4 +286,11 @@ fn a_second_registrar_of_the_same_pedido_exits_in_course() {
     assert!(e.contains("already in course"), "{e}");
     assert!(e.contains("T-1"), "{e}");
     assert!(gh.cerradas.is_empty(), "no work happened");
+}
+
+fn entorno() -> EntornoFalso {
+    EntornoFalso {
+        destinos: vec!["PO".to_string()],
+        ..EntornoFalso::default()
+    }
 }

@@ -4,7 +4,7 @@
 //! queue row must report `merge_auto.estado == "en-cola"`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_avisos::envio::Entorno;
+use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::github::FalsoGitHub as FakeGitHub;
 use relay_engine::aprobar::{aprobar, Aprobacion};
 use relay_engine::aviso_pr::{avisar, Aviso};
@@ -16,27 +16,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const SIGN_SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
-struct World;
-
-impl Entorno for World {
-    fn destinos(&self, _: &str, _: Option<&str>, _: Option<u64>) -> Vec<String> {
-        vec!["PO".to_string()]
-    }
-    fn asistente(&self) -> String {
-        "assistant".to_string()
-    }
-    fn ventana_s(&self) -> f64 {
-        60.0
-    }
-    fn epoch(&self) -> f64 {
-        1000.0
-    }
-    fn cuando(&self) -> String {
-        "2026-12-07T12:00:00-03:00".to_string()
-    }
-    fn despertar(&self, _: &str) {}
-}
 
 fn run_git(repo: &Path, args: &[&str]) -> String {
     let output = run_git_may_fail(repo, args);
@@ -162,7 +141,7 @@ fn call_avisar(case: &SyncCase) -> Option<String> {
     let entry = json!({"id": "T-9--PM-x--1", "project": case.project,
                        "base": case.base, "pm": "PM-x"});
     let data = json!({"pr": 9, "pr_head": case.head, "pr_repo": "o/r"});
-    let world = World;
+    let world = entorno();
     avisar(&Aviso {
         root: &case.root,
         entry: &entry,
@@ -341,4 +320,12 @@ fn signing_over_a_live_queue_row_does_not_write_it() {
         .collect();
     assert_eq!(queue.len(), 1, "the live row is the only queue row");
     assert!(queue[0].contains("G-3406"), "{}", queue[0]);
+}
+
+fn entorno() -> EntornoFalso {
+    EntornoFalso {
+        destinos: vec!["PO".to_string()],
+        asistente: "assistant".to_string(),
+        ..EntornoFalso::default()
+    }
 }

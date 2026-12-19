@@ -4,6 +4,7 @@
 //! cadence on the injected clock) plus the 2 h cap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::github::FalsoGitHub;
 use relay_core::testkit::repo::{Constructor, Repo};
 use relay_core::GitHub;
@@ -317,27 +318,6 @@ fn wait_cap_sends_bloqueo_once() {
     assert_eq!(g.avisos.len(), 1, "exactly once");
 }
 
-struct Mundo;
-
-impl relay_avisos::envio::Entorno for Mundo {
-    fn destinos(&self, _: &str, _: Option<&str>, _: Option<u64>) -> Vec<String> {
-        vec!["PO".to_string()]
-    }
-    fn asistente(&self) -> String {
-        "asistente".to_string()
-    }
-    fn ventana_s(&self) -> f64 {
-        60.0
-    }
-    fn epoch(&self) -> f64 {
-        1000.0
-    }
-    fn cuando(&self) -> String {
-        "2026-12-09T12:00:00-03:00".to_string()
-    }
-    fn despertar(&self, _: &str) {}
-}
-
 struct Caso {
     _repo: Repo,
     root: PathBuf,
@@ -405,7 +385,7 @@ fn registrar(c: &Caso, statuses: &str) -> Value {
         git: &GitCli,
         forja: &f,
         relay: Path::new("/no/existe/bin/relay"),
-        entorno: &Mundo,
+        entorno: &entorno(),
     })
     .unwrap()
 }
@@ -514,4 +494,12 @@ fn db_only_final_receipt_never_polls() {
     assert!(lineas.is_empty(), "{lineas:?}");
     assert!(g.avisos.is_empty(), "{:?}", g.avisos);
     assert_eq!(f.consultas.get(), 0, "a final receipt never polls");
+}
+
+fn entorno() -> EntornoFalso {
+    EntornoFalso {
+        destinos: vec!["PO".to_string()],
+        cuando: "2026-12-09T12:00:00-03:00".to_string(),
+        ..EntornoFalso::default()
+    }
 }

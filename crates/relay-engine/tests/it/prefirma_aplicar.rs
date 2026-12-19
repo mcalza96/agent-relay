@@ -3,34 +3,13 @@
 //! `devolucion_prefirma`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_avisos::envio::Entorno;
+use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::repo::git::correr as git;
 use relay_engine::prefirma_aplicar::{aplicar, marca, texto_con};
 use relay_git::arbol::GitCli;
 use relay_rules::presign::Salida;
 use serde_json::json;
 use std::path::Path;
-
-struct Mundo;
-
-impl Entorno for Mundo {
-    fn destinos(&self, _: &str, _: Option<&str>, _: Option<u64>) -> Vec<String> {
-        vec!["PO".to_string()]
-    }
-    fn asistente(&self) -> String {
-        "asistente".to_string()
-    }
-    fn ventana_s(&self) -> f64 {
-        60.0
-    }
-    fn epoch(&self) -> f64 {
-        1000.0
-    }
-    fn cuando(&self) -> String {
-        "2026-12-07T12:00:00-03:00".to_string()
-    }
-    fn despertar(&self, _: &str) {}
-}
 
 fn salida(detalles: usize, avisos: usize, devoluciones: usize) -> Salida {
     let v = |n: usize, p: &str| (0..n).map(|i| format!("{p}{i}")).collect();
@@ -110,7 +89,7 @@ fn un_conflicto_devuelve_la_pr_al_pm_y_no_avisa_al_po() {
         json!({"id": "T-1--PM-x--1", "project": p.to_str().unwrap(), "base": main, "pm": "PM-x"});
     let data = json!({"pr": 7, "pr_head": head});
 
-    let r = aplicar(root, &entry, &data, &GitCli, &Mundo).unwrap();
+    let r = aplicar(root, &entry, &data, &GitCli, &entorno()).unwrap();
     assert!(r.is_none(), "a returned PR emits no notice");
     let pm = std::fs::read_to_string(root.join("PM-x.md")).unwrap();
     assert!(
@@ -154,7 +133,7 @@ fn una_devolucion_abre_obligacion_con_objeto_que_solo_cierra_el_hecho() {
         json!({"id": "T-1--PM-x--1", "project": p.to_str().unwrap(), "base": main, "pm": "PM-x"});
     let data = json!({"pr": 7, "pr_repo": "owner/app", "pr_head": head});
 
-    let r = aplicar(root, &entry, &data, &GitCli, &Mundo).unwrap();
+    let r = aplicar(root, &entry, &data, &GitCli, &entorno()).unwrap();
     assert!(r.is_none(), "a returned PR emits no notice");
     let pm = std::fs::read_to_string(root.join("PM-x.md")).unwrap();
     assert!(
@@ -208,9 +187,16 @@ fn sin_hallazgos_devuelve_la_salida_para_el_aviso() {
         &entry,
         &json!({"pr": 8, "pr_head": head}),
         &GitCli,
-        &Mundo,
+        &entorno(),
     )
     .unwrap()
     .unwrap();
     assert!(r.ok && r.devoluciones.is_empty());
+}
+
+fn entorno() -> EntornoFalso {
+    EntornoFalso {
+        destinos: vec!["PO".to_string()],
+        ..EntornoFalso::default()
+    }
 }

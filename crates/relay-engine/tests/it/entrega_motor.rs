@@ -3,12 +3,13 @@
 //! no session is ever launched.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use relay_engine::avanzar::{pasar, Contexto, Efectos, Falla, Proyecto, Regla};
-use relay_engine::reglas::{EntregaAutorizada, Mundo};
+use relay_engine::avanzar::{pasar, Contexto, Efectos, Proyecto, Regla};
+use relay_engine::reglas::EntregaAutorizada;
+use relay_engine::testkit::MundoFalso;
 use serde_json::{json, Value};
 
 const AHORA: f64 = 1_000_000.0;
@@ -49,81 +50,12 @@ impl Efectos for Efe {
     fn estado(&mut self, _ticket: &str, _texto: &str) {}
 }
 
-#[derive(Default)]
-struct Falso {
-    llamadas: Vec<String>,
-    sesion_consultada: Cell<bool>,
-    concedida: Option<Option<String>>,
-}
-
-impl Mundo for Falso {
-    fn relay(&mut self, args: &[&str]) -> Result<String, Falla> {
-        self.llamadas.push(args.join(" "));
-        Ok(String::new())
-    }
-    fn sesion_viva(&self, _datos: &Value) -> bool {
-        self.sesion_consultada.set(true);
-        false
-    }
-    fn tope_detenido_s(&self, _p: &str) -> f64 {
-        1800.0
-    }
-    fn tope_gate_s(&self, _p: &str) -> f64 {
-        900.0
-    }
-    fn existe(&self, _d: &str) -> bool {
-        true
-    }
-    fn estado_fila(&self, _e: &Value) -> Option<String> {
-        None
-    }
-    fn conversacion(&self, _p: &str, _n: &str, _pr: u64) -> Result<(Value, Value), Falla> {
-        Err(Falla::Error("sin datos".into()))
-    }
-    fn pr_abierta(&self, _p: &str, _pr: u64) -> Option<bool> {
-        None
-    }
-    fn head_real(&self, _p: &str, _pr: u64) -> Result<String, Falla> {
-        Err(Falla::Error("sin head".into()))
-    }
-    fn firmas(&self) -> Vec<Value> {
-        Vec::new()
-    }
-    fn filas_gate(&self, _p: &str) -> Option<Vec<Value>> {
-        None
-    }
-    fn arbol_de_main(&self, _p: &str, _h: &str) -> Option<String> {
-        None
-    }
-    fn asegurar(&mut self, nombre: &str, _r: &[(String, Value)]) -> Result<(u64, String), Falla> {
-        self.llamadas.push(format!("asegurar {nombre}"));
-        Err(Falla::Error("sin PR".into()))
-    }
-    fn comentar(&mut self, _p: &str, _pr: u64, _texto: &str) -> Result<(), Falla> {
-        Ok(())
-    }
-    fn cerrar_pr(&mut self, _p: &str, _pr: u64, _c: &str) -> Result<(), String> {
-        Ok(())
-    }
-    fn autorizacion_concedida(
-        &mut self,
-        _inbox: &Path,
-        tipo: &str,
-        head: &str,
-        _pr: Option<u64>,
-    ) -> Option<String> {
-        self.llamadas
-            .push(format!("autorizacion_concedida {tipo} {head}"));
-        self.concedida.clone().expect("concesión sin programar")
-    }
-}
-
 fn entrada(id: &str) -> Value {
     json!({"id": id, "ticket": "T-1", "pm": "PM-x", "project": "/repo",
            "branch": format!("dev/{id}"), "base": "abc", "directory": "/wt"})
 }
 
-fn correr(mundo: Falso, id: &str, datos: Value, ahora: f64) -> (Falso, Efe) {
+fn correr(mundo: MundoFalso, id: &str, datos: Value, ahora: f64) -> (MundoFalso, Efe) {
     let mut efe = Efe::default();
     efe.recibos.insert(id.to_string(), datos.clone());
     let recibos = vec![(id.to_string(), datos)];
@@ -167,9 +99,9 @@ fn recibo(id: &str, extra: Value) -> Value {
 fn blocked_granted_is_delivered_with_the_authorization_and_no_session() {
     // DELIVER-NATIVE-UNBLOCK C4: granted `candados-ok` for the blocked head
     // delivers it with that authorization; no new session is launched.
-    let m = Falso {
+    let m = MundoFalso {
         concedida: Some(Some("M-12: candados-ok".into())),
-        ..Falso::default()
+        ..MundoFalso::default()
     };
     let (m, e) = correr(
         m,
@@ -209,9 +141,9 @@ fn blocked_granted_is_delivered_with_the_authorization_and_no_session() {
 fn blocked_without_grant_waits_quietly() {
     // DELIVER-NATIVE-UNBLOCK C4: no grant yet — the receipt stays `blocked`
     // under a quiet wait, the next tick re-checks.
-    let m = Falso {
+    let m = MundoFalso {
         concedida: Some(None),
-        ..Falso::default()
+        ..MundoFalso::default()
     };
     let (_m, e) = correr(
         m,
