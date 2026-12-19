@@ -332,7 +332,12 @@ pub(crate) fn verificar_mapas(
 /// Interrupts the superseded dev's turn: the single `--detener` primitive
 /// (`dev_worktree_descartar::detener`), shared, not duplicated.
 pub(crate) fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String> {
-    crate::dev_worktree_descartar::detener(root, id, git)
+    match crate::dev_worktree_descartar::detener(root, id, git) {
+        relay_core::proceso::Detencion::Probada(_) => Ok(()),
+        relay_core::proceso::Detencion::SinPrueba(razon) => {
+            Err(format!("no se pudo detener el pedido {id}: {razon}"))
+        }
+    }
 }
 
 /// The base the red attributes to: what main had, not the previous attempt.
