@@ -5,12 +5,12 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use serde_json::{json, Value};
 
 fn relay(inbox: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_relay"));
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.args(args)
         .env("SCRUM_TEST_REPO", inbox)
         .env_remove("AGENT_RELAY_BUZON")

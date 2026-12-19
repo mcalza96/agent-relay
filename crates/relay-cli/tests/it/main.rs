@@ -24,6 +24,7 @@ mod detener_servicio_cli;
 mod dev_worktree;
 mod dev_worktree_cli;
 mod dev_worktree_raiz_buzon_cli;
+mod dir_aislado;
 mod dist_cli;
 mod encargo_obligacion;
 mod entregar_cli;

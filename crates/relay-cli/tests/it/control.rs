@@ -7,12 +7,11 @@
 //! report must name every section and the fixture rows; misuse exits 2.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use rusqlite::Connection;
 
 fn relay(args: &[&str], envs: &[(&str, &str)]) -> (i32, String, String) {
-    let mut cmd = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")));
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.args(args);
     for (k, v) in envs {
         cmd.env(k, v);

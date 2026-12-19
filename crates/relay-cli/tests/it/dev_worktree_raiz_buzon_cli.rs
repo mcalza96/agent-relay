@@ -14,11 +14,9 @@
 mod descartar_mundo;
 
 use descartar_mundo::{correr, Mundo, ID};
-use std::path::PathBuf;
-use std::process::Command;
 
 fn relay(args: &[&str], buzon: &str, gestion: Option<&str>) -> (i32, String, String) {
-    let mut cmd = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")));
+    let mut cmd = relay_core::testkit::bin::relay!();
     cmd.arg("dev_worktree").args(args);
     cmd.env("AGENT_RELAY_BUZON", buzon);
     if let Some(g) = gestion {

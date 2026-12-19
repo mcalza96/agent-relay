@@ -4,6 +4,7 @@
 //! `github` escribe la forja que las semillas RETRY-* repiten.
 #![forbid(unsafe_code)]
 
+pub mod bin;
 pub mod github;
 pub mod repo;
 

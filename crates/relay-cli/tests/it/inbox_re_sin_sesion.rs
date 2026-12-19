@@ -8,13 +8,13 @@
 #![allow(clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 const CUANDO: &str = "2026-12-13 16:04 +0000";
 const SIN_SESION: &str = "PO-mcview";
 
 fn relay(inbox: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_relay"))
+    relay_core::testkit::bin::relay!()
         .args(args)
         .env("RELAY_INBOX_CUANDO", CUANDO)
         .env("SCRUM_TEST_REPO", inbox)

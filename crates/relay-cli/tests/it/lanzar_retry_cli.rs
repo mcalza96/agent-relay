@@ -4,14 +4,8 @@
 //! chokepoint only accepts mailboxes, so the gate tests provision one).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::PathBuf;
-use std::process::Command;
-
 fn relay(args: &[&str]) -> (i32, String, String) {
-    match Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")))
-        .args(args)
-        .output()
-    {
+    match relay_core::testkit::bin::relay!().args(args).output() {
         Ok(o) => (
             o.status.code().unwrap_or(-1),
             String::from_utf8_lossy(&o.stdout).to_string(),

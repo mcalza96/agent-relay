@@ -252,7 +252,7 @@ impl Mundo {
 
     fn ejecutar(&self) -> (i32, String, String) {
         let path = format!("{}:{}", self.gh.display(), std::env::var("PATH").unwrap());
-        let out = Command::new(env!("CARGO_BIN_EXE_relay"))
+        let out = relay_core::testkit::bin::relay!()
             .current_dir(&self.app)
             .args([
                 "gate_cola",
@@ -286,7 +286,7 @@ impl Mundo {
         // test drives the same command directly, with the same environment.
         let path = format!("{}:{}", self.gh.display(), std::env::var("PATH").unwrap());
         let inbox = self.gestion.join("inbox");
-        let out = Command::new(env!("CARGO_BIN_EXE_relay"))
+        let out = relay_core::testkit::bin::relay!()
             .current_dir(&self.app)
             .args(["skill_al_dia", "--fondo"])
             .arg(&inbox)

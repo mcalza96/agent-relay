@@ -3,7 +3,6 @@
 //! `raiz = MD-N`, and the deleted planner verbs answer usage errors.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn temporal(nombre: &str) -> PathBuf {
     let n = std::time::SystemTime::now()
@@ -19,7 +18,7 @@ fn temporal(nombre: &str) -> PathBuf {
 }
 
 fn relay(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_relay"))
+    relay_core::testkit::bin::relay!()
         .args(args)
         .env_remove("RELAY_INBOX")
         .output()
