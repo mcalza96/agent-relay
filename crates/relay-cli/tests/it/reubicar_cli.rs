@@ -28,6 +28,20 @@ fn entregar_con_pr(m: &Mundo, pr: Option<u64>) {
     }
 }
 
+/// origin/main declares `cmd` as a quick phase of `gate_entrega`.
+fn main_declara_fase(m: &Mundo, cmd: &str) {
+    std::fs::create_dir_all(m.app.join(".agent-relay")).unwrap();
+    std::fs::write(
+        m.app.join(".agent-relay/proyecto.toml"),
+        format!("gate_entrega = [{{cmd = \"{cmd}\", quick = true}}]\n"),
+    )
+    .unwrap();
+    correr(&m.app, "git", &["add", ".agent-relay/proyecto.toml"]);
+    correr(&m.app, "git", &["commit", "-q", "-m", "fase rápida"]);
+    correr(&m.app, "git", &["push", "-q", "origin", "main"]);
+    correr(&m.app, "git", &["fetch", "-q", "origin"]);
+}
+
 fn reubicar(m: &Mundo, modo: &[&str]) -> (i32, Value, String) {
     let mut args = vec!["reubicar", "--pedido", ID];
     args.extend_from_slice(modo);
@@ -136,4 +150,39 @@ fn a_registered_pr_in_conflict_is_still_moved_by_hand() {
     let r = m.recibo();
     assert_eq!(r["commit"], json!(m.tip));
     assert_eq!(r["reubicando"]["desde"], json!(m.tip));
+}
+
+/// REUBICAR-FASES-RAPIDAS: a merge whose tree leaves a quick phase red is
+/// refused with the phase and its output, without registering the commit;
+/// the move stays in progress and `--continuar` re-runs the check after the
+/// fix.
+#[test]
+fn a_red_quick_phase_after_the_merge_is_not_registered() {
+    let m = Mundo::nuevo();
+    main_avanza(&m, "otro.txt");
+    main_declara_fase(
+        &m,
+        "grep -q compatible hecho.txt || { echo 'hecho.txt no marca compatible'; exit 1; }",
+    );
+    entregar_con_pr(&m, None);
+    let antes = m.recibo();
+    let (code, _, err) = reubicar(&m, &[]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("[regla:fase-rapida]"), "{err}");
+    assert!(err.contains("fase rápida en rojo"), "{err}");
+    assert!(err.contains("hecho.txt no marca compatible"), "{err}");
+    assert!(err.contains("--continuar"), "{err}");
+    let despues = m.recibo();
+    assert_eq!(despues["commit"], antes["commit"], "{despues}");
+    assert!(despues.get("reubicada").is_none(), "{despues}");
+    assert_eq!(despues["reubicando"]["desde"], json!(m.tip), "{despues}");
+    assert_ne!(rev(&m, "HEAD"), m.tip, "el merge quedó en el worktree");
+    std::fs::write(m.dir.join("hecho.txt"), "x\ncompatible\n").unwrap();
+    correr(&m.dir, "git", &["add", "hecho.txt"]);
+    correr(&m.dir, "git", &["commit", "-q", "-m", "compatible"]);
+    let (code, data, err) = reubicar(&m, &["--continuar"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(json!(rev(&m, "HEAD")), data["commit"]);
+    assert!(data.get("reubicando").is_none(), "{data}");
+    assert_eq!(data["reubicada"][0]["desde"], json!(m.tip));
 }

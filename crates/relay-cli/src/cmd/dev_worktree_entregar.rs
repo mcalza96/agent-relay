@@ -105,15 +105,10 @@ fn entregar(
     if !veredicto {
         let rapidas = quick(&project, &dir)?;
         if !rapidas.ok {
-            let detalle = rapidas.output.trim();
-            let fase = rapidas.phase.as_deref().unwrap_or("?");
-            if rapidas.timeout {
-                return Err(format!(
-                    "[regla:fase-rapida] entrega rechazada: fase rápida excedió el tope ({fase}):\n{detalle}; achica la fase o repite con la máquina libre. {SUFIJO}"
-                ));
-            }
-            return Err(format!(
-                "[regla:fase-rapida] entrega rechazada: fase rápida en rojo ({fase}):\n{detalle}. {SUFIJO}"
+            return Err(pasos::fase_rapida_roja(
+                &rapidas,
+                "entrega rechazada",
+                SUFIJO,
             ));
         }
     }
