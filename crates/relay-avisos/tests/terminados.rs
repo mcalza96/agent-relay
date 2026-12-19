@@ -1,7 +1,7 @@
 //! Finished devs tell their PM once, with a ticket obligation (RUST-95).
 #![allow(clippy::expect_used)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use tempfile::TempDir;
@@ -19,6 +19,21 @@ struct Falso {
     turnos: HashMap<String, Turno>,
     commits: HashMap<String, Vec<String>>,
     trabajos: HashMap<String, (String, i64)>,
+    /// Idle sessions whose recorded dev process still runs: the engine's
+    /// `viveza_de` answers them alive (VIVEZA-RESTO).
+    procesos_vivos: HashSet<String>,
+}
+
+impl Falso {
+    /// The fake liveness owner: a busy session lives, and so does one whose
+    /// recorded process runs.
+    fn vivo(&self, registro: &serde_json::Value) -> bool {
+        let sesion = registro
+            .get("session")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        self.estados.get(sesion) == Some(&Estado::Ocupada) || self.procesos_vivos.contains(sesion)
+    }
 }
 
 impl Sesiones for Falso {
@@ -75,7 +90,14 @@ impl Mundo {
     }
 
     fn pasa_con(&self, destino: &mut dyn Destino) -> Vec<String> {
-        pasar_terminados(&self.base, &self.raiz, AHORA_MS, &self.sesiones, destino)
+        pasar_terminados(
+            &self.base,
+            &self.raiz,
+            AHORA_MS,
+            &self.sesiones,
+            &|r| self.sesiones.vivo(r),
+            destino,
+        )
     }
 
     fn pasa(&self) -> Vec<String> {
@@ -304,6 +326,27 @@ fn busy_or_idle_without_a_turn_sends_nothing() {
         .sesiones
         .estados
         .insert("ses_quieta".to_string(), Estado::Inactiva);
+
+    assert!(mundo.pasa().is_empty());
+    assert!(mundo.textos("PM-x").is_empty());
+    assert!(mundo.marcas().is_empty());
+}
+
+/// VIVEZA-RESTO: an idle session whose recorded dev process still runs (a
+/// background command) is a living dev, never a finished one.
+#[test]
+fn idle_with_its_recorded_process_alive_sends_nothing() {
+    let mut mundo = Mundo::nuevo();
+    mundo.lanzar("ses_1", "PM-x", "X", "X--PM-x--1");
+    mundo
+        .sesiones
+        .estados
+        .insert("ses_1".to_string(), Estado::Inactiva);
+    mundo
+        .sesiones
+        .turnos
+        .insert("ses_1".to_string(), turno_vivo("esperando el build"));
+    mundo.sesiones.procesos_vivos.insert("ses_1".to_string());
 
     assert!(mundo.pasa().is_empty());
     assert!(mundo.textos("PM-x").is_empty());

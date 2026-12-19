@@ -5,44 +5,33 @@
 use crate::avisos_real::config_de;
 use crate::proyeccion::recibos::devs_procesados;
 use relay_config::roles;
-use relay_core::entorno::Sistema;
 use relay_core::json::texto;
 use relay_git::arbol::{Git, GitCli};
-use relay_harness::sesion::{exigir_terminada, Estado, NoObservada, ObservarSesion, Opencode};
+use relay_harness::sesion::{exigir_terminada, Estado, NoObservada, ObservarSesion};
 use serde_json::Value;
 use std::path::Path;
 
-/// Harness without a native store reader: it cannot tell, like
-/// `NoSoportado` in Python (passes only for a delivered receipt).
-struct SinLector(String);
-
-impl ObservarSesion for SinLector {
-    fn estado(&self, _: &str) -> Result<Estado, NoObservada> {
-        Err(NoObservada(format!(
-            "el harness {} no informa el estado de la sesión",
-            self.0
-        )))
-    }
+/// The session's end as [`crate::reacciones::viveza_de`] answers it, in
+/// the shape [`exigir_terminada`] reads (VIVEZA-RESTO): a live dev is busy
+/// (an idle session whose recorded process still runs included), a dead
+/// one is over, and an unobservable one names its harness and passes only
+/// for a delivered or processed receipt (like `NoSoportado` in Python).
+struct PorViveza {
+    viveza: crate::reacciones::Viveza,
+    harness: String,
 }
 
-/// A harness without a session reader whose launch recorded the dev
-/// process: the process answers (alive = a turn may still run).
-struct PorProceso(bool);
-
-impl ObservarSesion for PorProceso {
+impl ObservarSesion for PorViveza {
     fn estado(&self, _: &str) -> Result<Estado, NoObservada> {
-        Ok(if self.0 {
-            Estado::Ocupada
-        } else {
-            Estado::Muerta
-        })
-    }
-}
-
-pub fn lector(harness: &str) -> Box<dyn ObservarSesion> {
-    match (harness, Opencode::del_entorno(&Sistema)) {
-        ("opencode", Some(oc)) => Box::new(oc),
-        _ => Box::new(SinLector(harness.to_string())),
+        use crate::reacciones::Viveza;
+        match self.viveza {
+            Viveza::Viva => Ok(Estado::Ocupada),
+            Viveza::Muerta => Ok(Estado::Muerta),
+            Viveza::NoConsultable => Err(NoObservada(format!(
+                "el harness {} no informa el estado de la sesión",
+                self.harness
+            ))),
+        }
     }
 }
 
@@ -80,17 +69,25 @@ pub fn exigir_idle(
     propio: &str,
 ) -> Result<(), String> {
     let sesion = texto(entry, "session");
-    let harness = harness_de(entry, propio);
-    let dev = crate::reacciones::proceso_dev(entry)
-        .or_else(|| data.and_then(crate::reacciones::proceso_dev));
-    let observa: Box<dyn ObservarSesion> = match dev {
-        Some((pid, desde)) if harness != "opencode" => {
-            Box::new(PorProceso(relay_core::proceso::sigue(pid, desde)))
+    // The launch entry speaks for the session; the process its receipt
+    // recorded fills in when the entry carries none.
+    let mut datos = entry.clone();
+    if crate::reacciones::proceso_dev(entry).is_none() {
+        if let (Some(dev), Some(o)) = (data.and_then(|d| d.get("dev")), datos.as_object_mut()) {
+            o.insert("dev".into(), dev.clone());
         }
-        _ => lector(harness),
+    }
+    let observa = PorViveza {
+        viveza: crate::reacciones::viveza_de(
+            &datos,
+            Some(&crate::recursos::puerto_real(root)),
+            relay_core::proceso::viva,
+            relay_core::proceso::sigue,
+        ),
+        harness: harness_de(entry, propio).to_string(),
     };
     exigir_terminada(
-        observa.as_ref(),
+        &observa,
         sesion,
         data.is_some_and(|d| entregado(&GitCli, entry, d)),
         devs_procesados(root).contains(sesion),
@@ -196,10 +193,29 @@ mod tests {
     /// codex half of `test_sid_codex_ausente_de_la_db_de_opencode_no_se_rechaza_por_eso`.
     #[test]
     fn a_harness_without_a_reader_names_itself_and_fails_closed() {
-        let err = exigir_terminada(lector("codex").as_ref(), "s", false, false).unwrap_err();
+        let ciego = PorViveza {
+            viveza: crate::reacciones::Viveza::NoConsultable,
+            harness: "codex".into(),
+        };
+        let err = exigir_terminada(&ciego, "s", false, false).unwrap_err();
         assert!(err.contains("el harness codex no informa"), "{err}");
+        assert_eq!(exigir_terminada(&ciego, "s", true, false), Ok(()));
+    }
+
+    /// VIVEZA-RESTO: the transitions read the one liveness owner. A living
+    /// dev (an idle session whose recorded process still runs included)
+    /// stops them even after delivering; a dead one lets them through.
+    #[test]
+    fn a_living_dev_stops_the_transition_and_a_dead_one_passes() {
+        use crate::reacciones::Viveza;
+        let con = |viveza| PorViveza {
+            viveza,
+            harness: "opencode".into(),
+        };
+        assert!(exigir_terminada(&con(Viveza::Viva), "s", false, false).is_err());
+        assert!(exigir_terminada(&con(Viveza::Viva), "s", true, true).is_err());
         assert_eq!(
-            exigir_terminada(lector("codex").as_ref(), "s", true, false),
+            exigir_terminada(&con(Viveza::Muerta), "s", false, false),
             Ok(())
         );
     }

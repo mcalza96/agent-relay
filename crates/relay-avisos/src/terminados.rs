@@ -35,6 +35,9 @@ pub struct Lanzamiento {
     pub pedido: Option<String>,
     pub directorio: Option<String>,
     pub expected: Option<String>,
+    /// The whole launch record: the liveness owner reads its harness,
+    /// session and recorded dev process.
+    pub datos: serde_json::Value,
 }
 
 fn texto(v: &serde_json::Value, k: &str) -> Option<String> {
@@ -75,6 +78,7 @@ fn de_fila(v: &serde_json::Value) -> Option<Lanzamiento> {
         pedido: texto(v, "id"),
         directorio: texto(v, "directory"),
         expected: texto(v, "expected"),
+        datos: v.clone(),
     })
 }
 
@@ -177,11 +181,15 @@ impl Destino for Buzones<'_> {
 }
 
 /// One pass over the finished devs: a notice per dev that ended silent.
+/// `vivo` answers whether the dev of a launch record still lives (the
+/// engine's `reacciones::viveza_de`, VIVEZA-RESTO): a living dev, an idle
+/// one whose recorded process still runs included, is never noticed.
 pub fn pasar_terminados(
     base: &Connection,
     raiz: &Path,
     ahora_ms: i64,
     sesiones: &dyn Sesiones,
+    vivo: &dyn Fn(&serde_json::Value) -> bool,
     destino: &mut dyn Destino,
 ) -> Vec<String> {
     let mut lineas = Vec::new();
@@ -219,7 +227,7 @@ pub fn pasar_terminados(
         let Some(estado) = sesiones.estado(&r.sesion) else {
             continue;
         };
-        if estado == relay_harness::sesion::Estado::Ocupada {
+        if vivo(&r.datos) {
             continue;
         }
         let turno = sesiones.turno(&r.sesion);
@@ -324,7 +332,12 @@ pub fn avisado(linea: &str) -> Option<&str> {
 
 /// The finished-dev step of `drenar::pasar`: silent without a store.
 #[must_use]
-pub fn pasar_si_toca(base: &Connection, raiz: &Path, ahora_s: i64) -> Vec<String> {
+pub fn pasar_si_toca(
+    base: &Connection,
+    raiz: &Path,
+    ahora_s: i64,
+    vivo: &dyn Fn(&serde_json::Value) -> bool,
+) -> Vec<String> {
     if leer_registro(raiz).is_empty() {
         return Vec::new();
     }
@@ -337,6 +350,7 @@ pub fn pasar_si_toca(base: &Connection, raiz: &Path, ahora_s: i64) -> Vec<String
         raiz,
         ahora_s.saturating_mul(1000),
         &tienda,
+        vivo,
         &mut buzones,
     )
 }

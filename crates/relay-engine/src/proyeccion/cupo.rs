@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::lanzables::Cupo;
-use relay_harness::sesion::ObservarSesion;
+use crate::lanzador::encolar::Puerto;
 
 use super::rutas::realpath;
 
@@ -138,15 +138,11 @@ pub fn demanda_de_otra(
 /// slot only while its session runs a turn and an `en_gate` one while its
 /// gate runs.
 fn vivos_cuenta(raiz: &Path) -> u64 {
-    let store = relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema);
-    vivos_cuenta_con(raiz, store.as_ref().map(|o| o as &dyn ObservarSesion))
+    vivos_cuenta_con(raiz, Some(&crate::recursos::puerto_real(raiz)))
 }
 
-fn vivos_cuenta_con(raiz: &Path, store: Option<&dyn ObservarSesion>) -> u64 {
-    let hechos = crate::vida_lecturas::procesados(raiz);
-    let corriendo = |e: &serde_json::Value| {
-        crate::lanzador::vivos::corriendo_opencode(store?, &|sid| hechos.contains(sid), e)
-    };
+fn vivos_cuenta_con(raiz: &Path, puerto: Option<&dyn Puerto>) -> u64 {
+    let corriendo = |e: &serde_json::Value| crate::lanzador::vivos::corriendo(puerto, e);
     let vivos = crate::lanzador::vivos::vivos_en(raiz, &corriendo);
     let cuenta = vivos.len() as u64;
     // Live ids only in the base join through the same life machine;
@@ -200,15 +196,29 @@ fn vivos_cuenta_con(raiz: &Path, store: Option<&dyn ObservarSesion>) -> u64 {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
-    use super::{vivos_cuenta, vivos_cuenta_con, ObservarSesion};
+    use super::{vivos_cuenta, vivos_cuenta_con};
+    use crate::lanzador::encolar::{Puerto, PuertoOpencode};
+    use serde_json::Value;
 
-    struct Tienda(relay_harness::sesion::Estado);
-    impl ObservarSesion for Tienda {
-        fn estado(
-            &self,
-            _s: &str,
-        ) -> Result<relay_harness::sesion::Estado, relay_harness::sesion::NoObservada> {
-            Ok(self.0)
+    /// A store that answers one state for every session.
+    struct Tienda(&'static str);
+    impl Puerto for Tienda {
+        fn corriendo(&self, _: &Value) -> Option<bool> {
+            None
+        }
+        fn estado(&self, _: &str) -> Option<&'static str> {
+            Some(self.0)
+        }
+        fn turno_ok(&self, _: &str) -> bool {
+            false
+        }
+    }
+
+    /// The real port over one opencode store.
+    fn puerto(dir: &std::path::Path, o: relay_harness::sesion::Opencode) -> PuertoOpencode {
+        PuertoOpencode {
+            root: dir.to_path_buf(),
+            opencode: Some(o),
         }
     }
 
@@ -229,22 +239,43 @@ mod tests {
 
     #[test]
     fn a_launched_dev_whose_session_is_idle_holds_no_slot() {
-        use relay_harness::sesion::Estado;
         let dir = tempfile::tempdir().unwrap();
         lanzado_con_sesion(dir.path());
-        assert_eq!(
-            vivos_cuenta_con(dir.path(), Some(&Tienda(Estado::Inactiva))),
-            0
-        );
-        assert_eq!(
-            vivos_cuenta_con(dir.path(), Some(&Tienda(Estado::Ocupada))),
-            1
-        );
+        assert_eq!(vivos_cuenta_con(dir.path(), Some(&Tienda("inactiva"))), 0);
+        assert_eq!(vivos_cuenta_con(dir.path(), Some(&Tienda("ocupada"))), 1);
         assert_eq!(
             vivos_cuenta_con(dir.path(), None),
             1,
             "blind store counts it"
         );
+    }
+
+    /// VIVEZA-RESTO: an idle session whose recorded dev process still runs
+    /// (a background command) holds its slot; with that process gone it
+    /// frees it. Before, idle freed the slot whatever the process did.
+    #[test]
+    fn an_idle_dev_whose_recorded_process_runs_holds_its_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let lanzar = dir.path().join(".lanzar");
+        std::fs::create_dir_all(&lanzar).unwrap();
+        let yo = std::process::id();
+        let inicio = relay_core::proceso::inicio(yo).unwrap();
+        let fila = |pid: u32, desde: u64| {
+            serde_json::json!({
+                "id": "B--PM-x--2", "ticket": "B", "session": "ses_b",
+                "dev": {"pid": pid, "inicio": desde},
+            })
+            .to_string()
+        };
+        std::fs::write(
+            lanzar.join("B--PM-x--2.delivery"),
+            "{\"id\":\"B--PM-x--2\",\"status\":\"lanzado\",\"session\":\"ses_b\"}",
+        )
+        .unwrap();
+        std::fs::write(lanzar.join("log"), format!("{}\n", fila(yo, inicio))).unwrap();
+        assert_eq!(vivos_cuenta_con(dir.path(), Some(&Tienda("inactiva"))), 1);
+        std::fs::write(lanzar.join("log"), format!("{}\n", fila(u32::MAX, 0))).unwrap();
+        assert_eq!(vivos_cuenta_con(dir.path(), Some(&Tienda("inactiva"))), 0);
     }
 
     /// Lanzar un dev y contar en la pasada siguiente: sin la corrida en
@@ -258,12 +289,18 @@ mod tests {
         crate::proyeccion::cupo_fixture::seed_busy_session(&db, "ses_b", "dev B [B--PM-x--2]");
         // Pasada con el `ps` anterior al lanzamiento: no cuenta.
         let antes = Opencode::en(db.clone()).con_procesos(Some(Vec::new()));
-        assert_eq!(vivos_cuenta_con(dir.path(), Some(&antes)), 0);
+        assert_eq!(
+            vivos_cuenta_con(dir.path(), Some(&puerto(dir.path(), antes))),
+            0
+        );
         // Pasada siguiente al lanzamiento, ya con su corrida: cuenta.
         let despues = Opencode::en(db).con_procesos(Some(vec![
             "opencode run --title \"dev B [B--PM-x--2]\"".to_string(),
         ]));
-        assert_eq!(vivos_cuenta_con(dir.path(), Some(&despues)), 1);
+        assert_eq!(
+            vivos_cuenta_con(dir.path(), Some(&puerto(dir.path(), despues))),
+            1
+        );
     }
 
     #[test]

@@ -86,24 +86,24 @@ fn cuenta(est: Estado, visto: bool, cupo: bool, gate_vivo: &dyn Fn() -> bool) ->
     vida(est, visto).cuenta(cupo)
 }
 
-/// The opencode answer for the quota (`activas`): busy runs; a session the
-/// store has no row for runs while it has a title and the reap did not
-/// process it.
+/// The quota answer for one launch entry (`activas`), from the one
+/// liveness owner [`crate::reacciones::viveza_de`]
+/// (VIVEZA-INACTIVA-NO-ES-MUERTA): a running turn holds its slot, and so
+/// does an idle session whose recorded dev process still runs (a background
+/// command); dead frees it; `None` when nobody can tell (fail-closed, it
+/// counts).
 #[must_use]
-pub fn corriendo_opencode(
-    observar: &dyn relay_harness::sesion::ObservarSesion,
-    procesado: &dyn Fn(&str) -> bool,
-    entry: &Value,
-) -> Option<bool> {
-    use relay_harness::sesion::Estado as S;
-    let sid = entry
-        .get("session")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())?;
-    match observar.estado(sid).ok()? {
-        S::Ocupada => Some(true),
-        S::Inactiva => Some(false),
-        S::Muerta => Some(entry.get("title").is_some_and(|t| !t.is_null()) && !procesado(sid)),
+pub fn corriendo(puerto: Option<&dyn super::encolar::Puerto>, entry: &Value) -> Option<bool> {
+    use crate::reacciones::Viveza;
+    match crate::reacciones::viveza_de(
+        entry,
+        puerto,
+        relay_core::proceso::viva,
+        relay_core::proceso::sigue,
+    ) {
+        Viveza::Viva => Some(true),
+        Viveza::Muerta => Some(false),
+        Viveza::NoConsultable => None,
     }
 }
 
