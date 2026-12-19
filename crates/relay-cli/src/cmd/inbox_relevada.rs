@@ -26,7 +26,7 @@ fn gestionado(root: &Path, buzon: &str) -> bool {
     if buzon.starts_with("PM-") {
         return true;
     }
-    if relay_engine::avisos_real::buzon_de_rol(root, "po").as_deref() == Some(buzon) {
+    if relay_config::buzon_de_rol_en(root, "po").as_deref() == Some(buzon) {
         return true;
     }
     let config = relay_engine::avisos_real::config_de(root);
@@ -255,7 +255,7 @@ fn reclamos(root: &Path, sesion: &str, entorno: &dyn Entorno) -> Vec<String> {
                 .find(|c: char| !relay_core::texto::es_palabra_extendida(c))
                 .unwrap_or(t.len());
             let nombre = &t[..fin];
-            if nombre == "PO" || nombre.starts_with("PM-") {
+            if relay_config::es_nombre_po(nombre) || nombre.starts_with("PM-") {
                 suma(plain(nombre));
             }
         }

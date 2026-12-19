@@ -265,7 +265,9 @@ fn fallo(
     ejecutor.proyectar(id, datos, campos).ok()?;
     estrena.then(|| {
         let ticket = texto_lleno(datos, "ticket").unwrap_or(id).to_string();
-        let pm = texto_lleno(datos, "pm").unwrap_or("PO").to_string();
+        let pm = texto_lleno(datos, "pm")
+            .map(str::to_string)
+            .unwrap_or_else(|| relay_config::po_de_en(inbox));
         let texto_aviso = format!(
             "[encargo] {ticket}: el motor no pudo aplicar {REGLA} a {id}: {motivo}. \
              Resuélvelo y corre `relay dev_worktree cerrar {} --pedido {id} --integrado <sha>`",
@@ -569,7 +571,7 @@ pub fn pasar_en(
                         .get(viejo)
                         .cloned()
                         .or_else(|| texto_lleno(&datos, "pm").map(str::to_string))
-                        .unwrap_or_else(|| "PO".to_string());
+                        .unwrap_or_else(|| relay_config::po_de_en(inbox));
                     salida.avisos.push((
                         pm,
                         ticket,

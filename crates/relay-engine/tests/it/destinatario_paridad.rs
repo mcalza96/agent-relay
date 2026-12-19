@@ -66,11 +66,12 @@ fn paridad_validar_cli_con_registro() {
         "check es un remitente de sistema y no recibe mensajes; \
          escribe a PM-jefe (sin sesión registrada ni rol válido)"
     );
-    // El alias sin buzón real sugiere el rol, igual que el Python.
+    // El alias sin buzón real sugiere los buzones válidos; el PO declarado
+    // (PM-jefe) no coincide con el nombre canónico `PO`.
     assert_eq!(
         error(&inbox, "PO-otro"),
         "destino 'PO-otro' sin sesión registrada ni rol válido; \
-         buzones válidos más parecidos: PO, PM-otra, PM-tec"
+         buzones válidos más parecidos: PM-otra, PM-tec, PM-x"
     );
     insta::assert_snapshot!("destinatario_error_alias", error(&inbox, "PO-otro"));
 }

@@ -25,7 +25,7 @@ fn config_con_ruta(desde: &Path) -> Result<Option<ProyectoConfig>, String> {
 }
 
 fn roles_de(cfg: Option<&ProyectoConfig>) -> HashMap<String, RolEntrada> {
-    cfg.map(ProyectoConfig::roles_vigentes).unwrap_or_default()
+    cfg.map(relay_config::roles_efectivos).unwrap_or_default()
 }
 
 fn declara_autoriza(r: &HashMap<String, RolEntrada>) -> bool {
@@ -269,7 +269,7 @@ pub fn exigir_decision_dueno(e: &Exigencia) -> Result<(), String> {
     let Some(cfg) = config_con_ruta(e.base)? else {
         return Ok(());
     };
-    let r = cfg.roles_vigentes();
+    let r = relay_config::roles_efectivos(&cfg);
     if !r.values().any(|x| x.acciones.iter().any(|a| a == e.accion)) {
         return Ok(());
     }

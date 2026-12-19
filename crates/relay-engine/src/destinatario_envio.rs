@@ -115,10 +115,8 @@ pub fn recibo_terminal(inbox: &Path, pid: &str) -> bool {
 /// a missing one frees the historic mailboxes.
 pub fn validar_para_envio(inbox: &Path, destino: &str) -> Result<(), String> {
     use crate::avisos_real;
-    use relay_config::roles::{BUZON_TECNICO_HISTORICO, PO_POR_DEFECTO};
     if SISTEMA.contains(&destino) {
-        let po =
-            avisos_real::buzon_de_rol(inbox, "po").unwrap_or_else(|| PO_POR_DEFECTO.to_string());
+        let po = relay_config::po_de_en(inbox);
         return Err(format!(
             "{destino} es un remitente de sistema y no recibe mensajes; \
              escribe a {po} (sin sesión registrada ni rol válido)"
@@ -132,9 +130,8 @@ pub fn validar_para_envio(inbox: &Path, destino: &str) -> Result<(), String> {
         };
     }
     let registros = registro(inbox)?;
-    let po = avisos_real::buzon_de_rol(inbox, "po").unwrap_or_else(|| PO_POR_DEFECTO.to_string());
-    let tecnica = avisos_real::buzon_de_rol(inbox, "tecnica")
-        .unwrap_or_else(|| BUZON_TECNICO_HISTORICO.to_string());
+    let po = relay_config::po_de_en(inbox);
+    let tecnica = relay_config::buzon_de_rol_en(inbox, "tecnica").unwrap_or_default();
     let validos = nombres_validos(&po, &tecnica, &avisos_real::asistente(inbox), &registros);
     if destino.starts_with("PM-") || validos.contains(destino) {
         return Ok(());

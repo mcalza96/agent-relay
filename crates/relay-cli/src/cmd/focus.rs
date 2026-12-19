@@ -87,7 +87,7 @@ fn lineas_pm(root: &Path, pm: &str) -> Vec<String> {
 }
 
 fn es_po(buzon: &str) -> bool {
-    buzon == "PO" || buzon.ends_with("/PO") || buzon == "po"
+    relay_config::es_nombre_po(buzon.rsplit('/').next().unwrap_or(buzon)) || buzon == "po"
 }
 
 /// The project objective, or `None` when unwritten.
