@@ -753,7 +753,6 @@ pub fn terminar_arbol(raiz: i32) -> Detencion {
 /// pid is another process, so the recorded one reads as gone. The same
 /// identity is checked again after the sweep: a `Probada` never covers a
 /// process that still runs.
-#[must_use]
 pub fn terminar_identidad(pid: u32, inicio: u64) -> Detencion {
     if !sigue(pid, inicio) {
         return Detencion::Probada(Fuente::Ausente);

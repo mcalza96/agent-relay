@@ -117,7 +117,9 @@ pub fn detener_con(
         "claude" => {
             CliHarness::claude(binario_claude, PathBuf::new(), Box::new(|_| None)).detener(sesion)
         }
-        "codex" => CliHarness::codex("codex").con_proceso(proceso).detener(sesion),
+        "codex" => CliHarness::codex("codex")
+            .con_proceso(proceso)
+            .detener(sesion),
         "grok" => CliHarness::grok("grok", PathBuf::new())
             .con_proceso(proceso)
             .detener(sesion),

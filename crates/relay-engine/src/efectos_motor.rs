@@ -103,12 +103,7 @@ impl Ejecutor for EfectosMotor<'_> {
             .unwrap_or_default()
             .to_string();
         let proceso = crate::reacciones::proceso_dev(&datos);
-        let _ = crate::detencion::marcar(
-            self.raiz,
-            pedido,
-            crate::detencion::DETENIENDO,
-            None,
-        );
+        let _ = crate::detencion::marcar(self.raiz, pedido, crate::detencion::DETENIENDO, None);
         let resultado =
             relay_harness::fabrica::detener_de_recibo(&harness, sesion, pedido, proceso);
         // Same durable state and PM notice as the CLI, one helper

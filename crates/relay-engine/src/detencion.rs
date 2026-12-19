@@ -66,7 +66,7 @@ fn avisar(root: &Path, id: &str, datos: &Value, razon: &str, marca: Option<&str>
     let extra = marca
         .map(|e| format!(" (además no se pudo marcar el recibo: {e})"))
         .unwrap_or_default();
-    let etiqueta = if ticket.is_empty() { id } else { &ticket };
+    let etiqueta = if ticket.is_empty() { id } else { ticket };
     let mensaje = mensaje(etiqueta, id, razon, &extra);
     let envio = relay_avisos::envio::Envio {
         clase: "resultado",
@@ -85,6 +85,7 @@ fn avisar(root: &Path, id: &str, datos: &Value, razon: &str, marca: Option<&str>
 
 #[cfg(test)]
 mod pruebas {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use relay_core::proceso::Fuente;
 
