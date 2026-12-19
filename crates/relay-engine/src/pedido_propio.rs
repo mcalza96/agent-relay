@@ -16,8 +16,13 @@
 //!
 //! A returned PR (`revisar devuelve` takes the receipt to `superseded`) is
 //! fixed with a new head and registered again: like a PM's `lanzar --retry`,
-//! that mints the next attempt of the same line (same ticket `PO-<pr>`, id
-//! `PO-<pr>-<n>`, `retry`), so the returned one is never read again.
+//! that mints the next attempt of the same line (id `<line>-<n>`, same
+//! ticket, `retry`), so the returned one is never read again.
+//!
+//! The ticket: with `--ticket T` the PR implements `T`, and its request is
+//! named and stamped like any launched request of `T` (id `T--PO-<pr>`,
+//! ticket `T`), so the launcher, the board and the terminal events read it
+//! as `T`'s request. Without it the line is `PO-<pr>` and owns no ticket.
 //!
 //! Review: the author is the PO, so its own `revisar ok` is refused
 //! (`revisar_aplicar`); a PM's verdict or the owner's `/merge` after the last
@@ -43,6 +48,8 @@ pub struct Propio<'a> {
     pub project: &'a Path,
     pub pr: u64,
     pub sha: &'a str,
+    /// The ticket the PR implements, if any.
+    pub ticket: Option<&'a str>,
     /// `AGENT_RELAY_BUZON` of the caller.
     pub buzon: &'a str,
     pub git: &'a dyn Git,
@@ -51,10 +58,22 @@ pub struct Propio<'a> {
     pub cuando: &'a str,
 }
 
-/// Ticket of the line of PR `pr`, and id of its first attempt.
+/// Ticket of the line of PR `pr` when it names none, and id of its first
+/// attempt.
 #[must_use]
 pub fn pedido_de(pr: u64) -> String {
     format!("PO-{pr}")
+}
+
+/// Id of the first attempt of PR `pr`: `<ticket>--PO-<pr>` when it
+/// implements `ticket` (the `<ticket>--…` shape every launched request has,
+/// which the readers that take the ticket from the id rely on), else
+/// [`pedido_de`].
+fn linea(pr: u64, ticket: Option<&str>) -> String {
+    match ticket {
+        Some(t) => format!("{t}--{}", pedido_de(pr)),
+        None => pedido_de(pr),
+    }
 }
 
 /// Session id a own request carries: one per request, so the launcher's
@@ -87,13 +106,25 @@ enum Intento {
     Nuevo { id: String, retry: bool },
 }
 
-/// The attempt of `ticket` to answer. An attempt is live unless its receipt
-/// is final; the next id follows the launcher's `<base>-<n>` rule.
-fn intento(root: &Path, ticket: &str) -> Intento {
+/// Whether `id` is an attempt of the line that starts at `base`: `base`
+/// itself or `<base>-<n>`. By id, not by ticket: a ticket's dev requests
+/// are not attempts of the PO's PR.
+fn de_la_linea(id: &str, base: &str) -> bool {
+    id.strip_prefix(base).is_some_and(|resto| {
+        resto.is_empty()
+            || resto
+                .strip_prefix('-')
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// The attempt of the line `base` to answer. An attempt is live unless its
+/// receipt is final; the next id follows the launcher's `<base>-<n>` rule.
+fn intento(root: &Path, base: &str) -> Intento {
     let ids: Vec<String> = relay_log::launches_at(root)
         .iter()
-        .filter(|e| texto(e, "ticket") == ticket || texto(e, "id") == ticket)
         .map(|e| texto(e, "id").to_string())
+        .filter(|id| de_la_linea(id, base))
         .collect();
     let final_ = |id: &str| {
         relay_log::receipt_at(root, id)
@@ -103,11 +134,11 @@ fn intento(root: &Path, ticket: &str) -> Intento {
     if let Some(vivo) = ids.iter().find(|id| !final_(id)) {
         return Intento::Vivo(vivo.clone());
     }
-    let mut id = ticket.to_string();
+    let mut id = base.to_string();
     let mut n = 0;
     while ids.contains(&id) || qdir(root).join(format!("{id}.json")).exists() {
         n += 1;
-        id = format!("{ticket}-{n}");
+        id = format!("{base}-{n}");
     }
     Intento::Nuevo {
         id,
@@ -119,6 +150,17 @@ fn intento(root: &Path, ticket: &str) -> Intento {
 /// attempt is live, a second call answers its id and writes nothing; once
 /// it is final (returned, discarded) the call creates the next attempt.
 pub fn crear(p: &Propio<'_>) -> Result<String, String> {
+    if let Some(t) = p.ticket {
+        let gestion = p.root.parent().unwrap_or(p.root);
+        if !relay_core::ticket_id::es_ticket(t)
+            || t.contains("--")
+            || !crate::launch_check::existe_ticket(gestion, t)
+        {
+            return Err(format!(
+                "--ticket «{t}» no es un ticket de esta gestión: sin fila ni archivo de ticket"
+            ));
+        }
+    }
     let po = buzon_de_rol_en(p.root, "po").unwrap_or_default();
     if p.buzon.is_empty() || p.buzon != po {
         return Err(format!(
@@ -175,8 +217,8 @@ pub fn crear(p: &Propio<'_>) -> Result<String, String> {
         ));
     }
 
-    let ticket = pedido_de(p.pr);
-    let (id, retry) = match intento(p.root, &ticket) {
+    let ticket = p.ticket.map_or_else(|| pedido_de(p.pr), str::to_string);
+    let (id, retry) = match intento(p.root, &linea(p.pr, p.ticket)) {
         Intento::Vivo(vivo) => return Ok(vivo),
         Intento::Nuevo { id, retry } => (id, retry),
     };
