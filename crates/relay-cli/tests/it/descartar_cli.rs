@@ -822,3 +822,39 @@ fn a_bloqueado_request_is_discarded_like_blocked() {
     );
     assert!(!bloqueado.exists());
 }
+
+/// CAUSA-DERIVADA (a): un dev cortado por el vigía se descarta con causa
+/// `vigia`, derivada del registro del vigía, y el texto del PM queda de nota.
+#[test]
+fn a_watcher_cut_derives_the_vigia_cause() {
+    let m = Mundo::nuevo();
+    let mut recibo = m.entry.clone();
+    recibo["status"] = json!("lanzado");
+    std::fs::write(m.ruta(), recibo.to_string()).unwrap();
+    std::fs::write(
+        m.root.join(".vigilante-turnos.log"),
+        json!({"sid": "ses-1", "accion": "corte", "detalle": "interrumpido por el vigía"})
+            .to_string()
+            + "\n",
+    )
+    .unwrap();
+    let (code, v, err) = m.descartar(ID, "bug-flujo");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v["causa"], "vigia", "{v}");
+    assert_eq!(v["nota"], "bug-flujo", "{v}");
+}
+
+/// CAUSA-DERIVADA (c): el texto de error del proveedor en el recibo deriva
+/// `proveedor`, no el `bug-flujo` que tipea el PM.
+#[test]
+fn a_provider_error_derives_the_proveedor_cause() {
+    let m = Mundo::nuevo();
+    let mut recibo = m.entry.clone();
+    recibo["status"] = json!("lanzado");
+    recibo["motivo"] = json!("Timed out waiting for response");
+    std::fs::write(m.ruta(), recibo.to_string()).unwrap();
+    let (code, v, err) = m.descartar(ID, "bug-flujo");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v["causa"], "proveedor", "{v}");
+    assert_eq!(v["nota"], "bug-flujo", "{v}");
+}
