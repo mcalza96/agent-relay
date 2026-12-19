@@ -10,6 +10,7 @@ use relay_core::testkit::github::FalsoGitHub;
 use relay_engine::merge_auto::{encolar_listas, Resultado, Veredicto};
 use relay_engine::revisar_aplicar::{revisar, Hecho, Revision};
 use relay_git::arbol::GitCli;
+use relay_notify::mailbox::Mailbox;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -493,4 +494,32 @@ fn the_sweep_skips_a_pr_with_a_live_row_at_its_head() {
     relay_gate::cola_io::escribir(&c.gestion, &[viva]).unwrap();
     como(&c, PM, "ok", "", "").unwrap();
     assert!(drenar(&c).is_empty());
+}
+
+/// DEVUELVE-AVISA-PM: the PO returns a request owned by `PM-x`; the owning PM
+/// gets one notice carrying the ticket, the request, the PR, the head, the
+/// cause and the literal motive.
+#[test]
+fn a_return_by_the_po_notifies_the_owning_pm_with_the_motive_and_cause() {
+    let c = caso(Some(json!({"id": "T-1", "ticket": "T", "commit": COMMIT, "pr": 7,
+                              "pr_head": PR_HEAD, "status": "delivered"})));
+    como(&c, "claude", "devuelve", "faltó evidencia", "revision-calidad").unwrap();
+    let mensajes = Mailbox::new(&c.root, PM).unwrap().messages().unwrap();
+    assert_eq!(mensajes.len(), 1, "{mensajes:?}");
+    let texto = &mensajes[0].text;
+    assert!(texto.starts_with("[encargo] T:"), "{texto}");
+    for esperado in ["T-1", "PR #7", PR_HEAD, "revision-calidad", "faltó evidencia"] {
+        assert!(texto.contains(esperado), "{esperado} missing in {texto}");
+    }
+}
+
+/// DEVUELVE-AVISA-PM: a PM returning its own request already knows: no notice.
+#[test]
+fn a_pm_returning_its_own_request_sends_no_notice() {
+    let c = caso(Some(
+        json!({"id": "T-1", "commit": COMMIT, "status": "delivered"}),
+    ));
+    como(&c, PM, "devuelve", "faltó evidencia", "revision-calidad").unwrap();
+    let mensajes = Mailbox::new(&c.root, PM).unwrap().messages().unwrap();
+    assert!(mensajes.is_empty(), "{mensajes:?}");
 }
