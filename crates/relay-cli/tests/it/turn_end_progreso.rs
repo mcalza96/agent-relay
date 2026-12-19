@@ -21,35 +21,12 @@ fn temporal(nombre: &str) -> PathBuf {
     dir
 }
 
-fn git(repo: &Path, args: &[&str]) {
-    let ok = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        ok.status.success(),
-        "{}",
-        String::from_utf8_lossy(&ok.stderr)
-    );
-}
-
 /// An epic board with one pending PO row plus a mandate over that epic:
 /// opening the mandate ensures the PO's `ticket:T-1` commitment.
 fn preparar(nombre: &str) -> (PathBuf, PathBuf) {
     let dir = temporal(nombre);
     let (inbox, repo) = (dir.join("inbox"), dir.join("repo"));
-    git(&repo, &["init", "-q"]);
-    git(&repo, &["commit", "-q", "--allow-empty", "-m", "0"]);
+    relay_core::testkit::repo::git::init(&repo, "a.txt", "0\n").unwrap();
     std::fs::create_dir_all(dir.join("epic-x")).unwrap();
     std::fs::write(
         dir.join("epic-x").join("STATUS.md"),

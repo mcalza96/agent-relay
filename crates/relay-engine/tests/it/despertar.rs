@@ -15,8 +15,8 @@ use relay_engine::despertar::{
     Ronda,
 };
 use relay_engine::despertar_ancla::{
-    anclas_entregadas, anotar_ancla, debe_traer_ancla, diferencia, entregar_efecto, filas_ancla,
-    huella, motivo_ancla, MotivoAncla,
+    anclas_entregadas, anotar_ancla, debe_traer_ancla, diferencia, filas_ancla, huella,
+    motivo_ancla, MotivoAncla,
 };
 use relay_engine::despertar_cuota::{cuota_atender, cuota_reencolados};
 use relay_harness::testkit::FalsoHarness;
@@ -404,24 +404,6 @@ fn cuota_reanuda_exactamente_las_sesiones_de_la_marca() {
             .map(|s| if s == "a" { "A" } else { "B" }.to_string())
             .collect::<Vec<_>>()
     );
-}
-
-// Service freshness decision (retired orchestration, kept decision).
-#[test]
-fn efecto_despertar_pasa_por_el_harness() {
-    let efecto = relay_core::Efecto::despertar("PM-x", "ses-1");
-    let mut libre = FalsoHarness::nuevo().con_sesion("PM-x", "ses-1");
-    let (buzon, sesion) = match &efecto {
-        relay_core::Efecto::Despertar { buzon, sesion } => (buzon.clone(), sesion.clone()),
-        _ => panic!("despertar"),
-    };
-    assert!(entregar_efecto(&buzon, &sesion, "aviso", &mut libre));
-    assert_eq!(libre.entregados().len(), 1);
-    let mut ocupada = FalsoHarness::nuevo()
-        .con_sesion("PM-x", "ses-1")
-        .con_ocupada("ses-1");
-    assert!(!entregar_efecto(&buzon, &sesion, "aviso", &mut ocupada));
-    assert!(ocupada.entregados().is_empty());
 }
 
 // Parity with the pre-bridge Python (`fixtures/despertar-paridad.json`).

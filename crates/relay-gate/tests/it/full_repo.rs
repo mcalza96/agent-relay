@@ -7,6 +7,7 @@
 //! declared state and the warm tree.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use relay_core::testkit::repo::{iniciar, Constructor, Repo};
 use relay_gate::delivery::{full, FullRequest, Outcome, NO_GATE, NO_JUNIT};
 use relay_gate::tree::{run, Setup, State};
 use relay_git::arbol::GitCli;
@@ -17,31 +18,20 @@ use std::path::Path;
 const PASS: &str = r#"<testsuite tests="2" failures="0" errors="0"><testcase classname="m" name="a"/><testcase classname="m" name="b"/></testsuite>"#;
 const FAIL: &str = r#"<testsuite tests="2" failures="1" errors="0"><testcase classname="m" name="a"/><testcase classname="m" name="roto"><failure message="x"/></testcase></testsuite>"#;
 
-use relay_core::testkit::git::run as git;
-
 /// Project dir inside its own temp root (the warm tree lives next to it).
-fn repo(config: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, tempfile::TempDir, String) {
-    let root = tempfile::tempdir().unwrap();
+fn repo(config: &str, files: &[(&str, &str)]) -> (Repo, tempfile::TempDir, String) {
     let gestion = tempfile::tempdir().unwrap();
-    let p = root.path().join("app");
-    std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
-    std::fs::create_dir_all(p.join("fx")).unwrap();
-    git(&p, &["init", "-q", "-b", "main"]);
-    git(&p, &["config", "user.email", "t@t"]);
-    git(&p, &["config", "user.name", "t"]);
-    std::fs::write(p.join(".agent-relay/proyecto.toml"), config).unwrap();
-    relay_gate::arbol_generado::escribir_vigente(&p).unwrap();
-    std::fs::write(p.join("fx/pass.xml"), PASS).unwrap();
-    std::fs::write(p.join("fx/fail.xml"), FAIL).unwrap();
-    for (path, text) in files {
-        let target = p.join(path);
-        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-        std::fs::write(target, text).unwrap();
-    }
-    git(&p, &["add", "."]);
-    git(&p, &["commit", "-q", "-m", "base"]);
-    let head = git(&p, &["rev-parse", "HEAD"]);
-    (root, gestion, head)
+    let mut r = Repo::con(
+        Constructor::nuevo()
+            .config(config)
+            .archivo("fx/pass.xml", PASS)
+            .archivo("fx/fail.xml", FAIL)
+            .archivos(files),
+    )
+    .unwrap();
+    relay_gate::arbol_generado::escribir_vigente(r.app()).unwrap();
+    let head = r.cometer("vigente").unwrap();
+    (r, gestion, head)
 }
 
 fn request(root: &Path, gestion: &Path, head: &str) -> FullRequest {
@@ -360,16 +350,16 @@ fn the_row_records_the_merge_base_with_main_not_its_tip() {
         &[],
     );
     let p = r.path().join("app");
-    git(&p, &["checkout", "-q", "-b", "dev"]);
+    r.git(&["checkout", "-q", "-b", "dev"]).unwrap();
     std::fs::write(p.join("dev.txt"), "d\n").unwrap();
-    git(&p, &["add", "."]);
-    git(&p, &["commit", "-q", "-m", "dev"]);
-    let head = git(&p, &["rev-parse", "HEAD"]);
-    git(&p, &["checkout", "-q", "main"]);
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "dev"]).unwrap();
+    let head = r.git(&["rev-parse", "HEAD"]).unwrap();
+    r.git(&["checkout", "-q", "main"]).unwrap();
     std::fs::write(p.join("main.txt"), "m\n").unwrap();
-    git(&p, &["add", "."]);
-    git(&p, &["commit", "-q", "-m", "main"]);
-    let main = git(&p, &["rev-parse", "HEAD"]);
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "main"]).unwrap();
+    let main = r.git(&["rev-parse", "HEAD"]).unwrap();
     let req = FullRequest {
         gate_base: Some(main.clone()),
         ..request(r.path(), g.path(), &head)
@@ -383,7 +373,7 @@ fn the_row_records_the_merge_base_with_main_not_its_tip() {
 fn installing(key_in_project: &str) -> String {
     let (r, g, _) = repo("", &[(".gitignore", "vendor/\n"), ("lock.txt", "v2\n")]);
     let p = r.path().join("app");
-    let head = git(&p, &["rev-parse", "HEAD"]);
+    let head = r.git(&["rev-parse", "HEAD"]).unwrap();
     std::fs::create_dir_all(p.join("vendor")).unwrap();
     std::fs::write(p.join("vendor/v.txt"), "old\n").unwrap();
     std::fs::write(p.join("lock.txt"), key_in_project).unwrap();
@@ -431,20 +421,21 @@ fn merge_over(
     lint: &str,
     after: &str,
     dev_files: &[(&str, &str)],
-) -> (tempfile::TempDir, tempfile::TempDir, String) {
+) -> (Repo, tempfile::TempDir, String) {
     let config = "gate = [\"mkdir -p r && cp fx/pass.xml r/a.xml\", \"sh lint.sh\", \"sh after.sh\"]\njunit = \"r/a.xml\"\n";
     let (r, g, _) = repo(config, &[("lint.sh", lint), ("after.sh", after)]);
     let p = r.path().join("app");
-    git(&p, &["checkout", "-q", "-b", "dev"]);
+    r.git(&["checkout", "-q", "-b", "dev"]).unwrap();
     std::fs::write(p.join("dev.txt"), "d\n").unwrap();
     for (path, text) in dev_files {
         std::fs::write(p.join(path), text).unwrap();
     }
-    git(&p, &["add", "."]);
-    git(&p, &["commit", "-q", "-m", "dev"]);
-    git(&p, &["checkout", "-q", "main"]);
-    git(&p, &["merge", "-q", "--no-ff", "-m", "F", "dev"]);
-    let f = git(&p, &["rev-parse", "HEAD"]);
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "dev"]).unwrap();
+    r.git(&["checkout", "-q", "main"]).unwrap();
+    r.git(&["merge", "-q", "--no-ff", "-m", "F", "dev"])
+        .unwrap();
+    let f = r.git(&["rev-parse", "HEAD"]).unwrap();
     (r, g, f)
 }
 
@@ -502,9 +493,9 @@ fn after_an_outside_advance_only_the_selection_since_the_green_base_runs() {
     );
     let p = r.path().join("app");
     std::fs::write(p.join("otro"), "x").unwrap();
-    git(&p, &["add", "otro"]);
-    git(&p, &["commit", "-q", "-m", "outside advance"]);
-    let head = git(&p, &["rev-parse", "HEAD"]);
+    r.git(&["add", "otro"]).unwrap();
+    r.git(&["commit", "-q", "-m", "outside advance"]).unwrap();
+    let head = r.git(&["rev-parse", "HEAD"]).unwrap();
     let req = FullRequest {
         seleccion_desde: Some(base.clone()),
         ..request(r.path(), g.path(), &head)
@@ -546,7 +537,7 @@ fn a_linked_dependency_is_replaced_by_a_clone_never_kept() {
     std::fs::create_dir_all(project.join("deps/pkg")).unwrap();
     std::fs::write(project.join("deps/pkg/x.js"), "x").unwrap();
     std::fs::create_dir_all(&tree).unwrap();
-    git(&tree, &["init", "-q"]);
+    iniciar(&tree).unwrap();
     std::fs::write(tree.join(".gitignore"), "deps/\n").unwrap();
     std::os::unix::fs::symlink(project.join("deps"), tree.join("deps")).unwrap();
     clone_state(&project, &tree, &state(&["deps"]));

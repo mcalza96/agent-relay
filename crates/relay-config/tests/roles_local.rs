@@ -67,3 +67,19 @@ fn en_tolerante_el_local_no_cambia_la_politica() {
         "local.toml no fija acciones ni en modo tolerante"
     );
 }
+
+/// ORCA-ADAPTER: the dev role's surface is declared in the versioned file
+/// and a machine may override it in `local.toml`, like `harness`; without
+/// the key no surface is in force (today's direct launch).
+#[test]
+fn local_overrides_the_role_surface_and_absent_means_none() {
+    let tmp = proyecto(
+        "[roles.dev]\nharness = \"opencode\"\nsuperficie = \"ninguna\"\n",
+        "[roles.dev]\nsuperficie = \"orca\"\n",
+    );
+    let cfg = relay_config::leer_estricto(tmp.path()).expect("the config reads");
+    assert_eq!(cfg.superficie_dev().as_deref(), Some("orca"));
+    let sin = proyecto("[roles.dev]\nharness = \"opencode\"\n", "");
+    let cfg = relay_config::leer_estricto(sin.path()).expect("the config reads");
+    assert_eq!(cfg.superficie_dev(), None, "absent key: direct launch");
+}

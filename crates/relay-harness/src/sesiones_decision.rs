@@ -7,7 +7,7 @@
 use serde_json::Value;
 use std::path::Path;
 
-use super::sesiones::{emit, valid_harness, Error, SessionEvent};
+use super::sesiones::{emit, Error, SessionEvent};
 
 /// Rotation gate (PM-SESION-ROTA): over `[topes].pm_rotar_tokens` with the
 /// session observably idle, present and unlocked. Fail-closed throughout.
@@ -211,38 +211,4 @@ pub fn finish(
             },
         ),
     }
-}
-
-/// Binds a hook-registered session, emitting `Registered`.
-pub fn register(
-    root: &Path,
-    buzon: &str,
-    harness: &str,
-    sid: &str,
-    own: &str,
-    at: &str,
-) -> Result<Value, Error> {
-    if harness == own {
-        return Err(Error::Rejected(format!(
-            "{buzon}: {own} se registra con relay wake --pm, no con registrar"
-        )));
-    }
-    if !valid_harness(harness) {
-        return Err(Error::Rejected(format!(
-            "harness invalido '{harness}': usa el nombre del puerto registrado"
-        )));
-    }
-    if sid.is_empty() {
-        return Err(Error::Rejected(
-            "falta el id de sesion (--sesion)".to_string(),
-        ));
-    }
-    let event = SessionEvent::Registered {
-        buzon: buzon.to_string(),
-        session: sid.to_string(),
-        harness: harness.to_string(),
-        at: at.to_string(),
-    };
-    emit(root, &event)?;
-    Ok(serde_json::json!({"harness": harness, "id": sid}))
 }

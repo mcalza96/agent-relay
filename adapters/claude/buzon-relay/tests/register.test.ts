@@ -131,9 +131,11 @@ test('Avisa una vez por id, no inyecta durante un turno y no repite lo leído', 
   expect(avisos).toHaveLength(1)
   // DESPERTAR-EN-BORDE: turn.complete calls the edge first, then the read.
   expect(argv).toHaveLength(3)
-  expect(argv[1]).toEqual([
+  expect(argv[0]).toEqual([
     '/fixture/skill/bin/relay', 'borde', INBOX, '--sesion', 'ses_1', '--estado', 'idle',
   ])
+  expect(argv[1]).toContain(INBOX)
+  expect(argv[2]).toContain(INBOX)
   expect(argv.every(a => a.every(x => typeof x === 'string' && !x.includes('../')))).toBe(true)
 })
 
@@ -349,4 +351,22 @@ test('Candado sesión al leer: inbox read recibe AGENT_RELAY_SESION con el id de
     AGENT_RELAY_SESION: 'ses_relay',
     AGENT_RELAY_BUZON: 'PM-prueba',
   })
+})
+
+test('BUZON-RERESUELVE: a session re-registered under another mailbox is woken by the new one', async ($, on) => {
+  const argv: unknown[][] = []
+  const avisos: string[] = []
+  const o: Opciones = { mtime: () => 1000, argv, avisos, ids: ['M-7'], buzon: 'PO' }
+  const reloj = preparar(on, o)
+  await $.session.start(origen)
+  // The registry now names another mailbox for this session (relay registrar --rol ...).
+  o.buzon = 'claude'
+  await $.turn.start({ text: 'trabajando', turnId: 't1' })
+  await $.turn.complete({
+    answer: 'OK', durationMs: 10, isAborted: false, turnId: 't1', reason: 'answer',
+  })
+  await reloj.settle()
+  expect(argv.some(a => a.includes('claude') && a.includes('read'))).toBe(true)
+  expect(avisos).toHaveLength(1)
+  expect(avisos[0]).toContain('buzón claude (M-7)')
 })

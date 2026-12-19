@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_avisos::envio::Entorno;
+use relay_core::testkit::repo::git::correr as git;
 use relay_engine::prefirma_aplicar::{aplicar, marca, texto_con};
 use relay_git::arbol::GitCli;
 use relay_rules::presign::Salida;
@@ -41,8 +42,6 @@ fn salida(detalles: usize, avisos: usize, devoluciones: usize) -> Salida {
     }
 }
 
-use relay_core::testkit::git::run as git;
-
 fn commit(repo: &Path, archivo: &str, texto: &str) -> String {
     let ruta = repo.join(archivo);
     std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
@@ -54,9 +53,7 @@ fn commit(repo: &Path, archivo: &str, texto: &str) -> String {
 
 fn repo() -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
-    git(d.path(), &["init", "-q", "-b", "main"]);
-    git(d.path(), &["config", "user.email", "t@t"]);
-    git(d.path(), &["config", "user.name", "t"]);
+    relay_core::testkit::repo::iniciar(d.path()).unwrap();
     d
 }
 

@@ -2,8 +2,8 @@
 //!
 //! When `registrar-pr` accepts a head, the motor enqueues one consultive
 //! review per lens into the launch queue (same queue, same machine quota as a
-//! dev). A reviewer runs once, fresh, read-only in the request's worktree at
-//! that head, and writes one JSON verdict. The motor records it as
+//! dev). A reviewer runs once, fresh, reading only in the request's worktree
+//! at that head, and writes one JSON verdict. The motor records it as
 //! `Evento::Revisado` (or `RevisionCaida`) and tells the PM of the request;
 //! the PM's own `revisar` keeps deciding.
 //!
@@ -180,9 +180,10 @@ pub fn head_vigente(root: &Path, pedido: &str) -> Option<String> {
 ///
 /// Every request is a normal launch-queue entry (`rol = revisor`) with the
 /// request's worktree as its directory and its output path as `expected`;
-/// the read-only rules travel in the prompt (the session guard enforces
-/// them) and the prompt is written beside it. Idempotent: a lens already
-/// queued for this head is not queued twice.
+/// the read-only rules travel in the prompt as instructions (the session
+/// guard has no rule for the reviewer role, so nothing blocks a write there)
+/// and the prompt is written beside it. Idempotent: a lens already queued for
+/// this head is not queued twice.
 pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec<String>, String> {
     let lentes = cfg.vigentes();
     if lentes.is_empty() {
@@ -313,6 +314,7 @@ pub fn registrar_lanzamiento(
     entry: &Value,
     sid: &str,
     harness: &str,
+    dev: Option<u32>,
     cuando: &str,
 ) -> Result<(), String> {
     let mut datos = entry.clone();
@@ -320,6 +322,12 @@ pub fn registrar_lanzamiento(
         m.insert("session".into(), json!(sid));
         m.insert("status".into(), json!("launching"));
         m.insert("fase".into(), json!("revisando"));
+        // The same launch record a dev receipt keeps: a harness without a
+        // session store reads the reviewer by its process.
+        if let Some((pid, desde)) = dev.and_then(|p| relay_core::proceso::inicio(p).map(|t| (p, t)))
+        {
+            m.insert("dev".into(), json!({"pid": pid, "inicio": desde}));
+        }
     }
     let ruta = PathBuf::from(texto(entry, "_path"));
     reserva::escribir(root, &ruta, &datos, cuando)?;
@@ -633,7 +641,7 @@ fn avisar_ronda(
 /// review. Every path retires the claim; nothing here blocks a merge.
 pub fn procesar(
     root: &Path,
-    estado: &dyn Fn(&str) -> Option<&'static str>,
+    estado: &dyn Fn(&Value) -> Option<&'static str>,
     entorno: &dyn Entorno,
     ahora_s: f64,
 ) {
@@ -667,10 +675,23 @@ pub fn procesar(
                 let vivo = if sesion.is_empty() {
                     None
                 } else {
-                    estado(sesion)
+                    estado(entry)
                 };
+                let ts = relay_core::tiempo::parsear_iso(&entrada.ts).unwrap_or(ahora_s);
                 match vivo {
-                    Some("ocupada") => continue,
+                    // A busy turn is waited on, but not forever: past the
+                    // limit it counts as failed like an unobservable one.
+                    Some("ocupada") => {
+                        if ahora_s - ts < LIMITE_REVISION_S {
+                            continue;
+                        }
+                        caer(
+                            root,
+                            entry,
+                            "la revisión agotó su tiempo sin veredicto (sesión ocupada)",
+                            entorno,
+                        )
+                    }
                     Some(_) => caer(
                         root,
                         entry,
@@ -680,7 +701,6 @@ pub fn procesar(
                     None => {
                         // No session yet: an expired claim never started.
                         // With an unobservable session, wait up to two hours.
-                        let ts = relay_core::tiempo::parsear_iso(&entrada.ts).unwrap_or(ahora_s);
                         let limite = if sesion.is_empty() {
                             crate::lanzador::reconciliar::LIMITE_CLI_S
                         } else {
@@ -718,9 +738,9 @@ pub fn procesar(
     }
 }
 
-/// Hours a review with an unobservable session may stay claimed before it
-/// counts as failed (a review is consultive: it never blocks, but it does
-/// not linger forever either).
+/// Hours a review may stay claimed without a verdict before it counts as
+/// failed: an unobservable session, or a busy one that never ends (a review
+/// is consultive: it never blocks, but it does not linger forever either).
 pub const LIMITE_REVISION_S: f64 = 7200.0;
 
 /// Records a failed lens (no verdict) and closes the round if it was last.
@@ -1095,6 +1115,14 @@ mod pruebas {
         }
     }
 
+    // The template says the limits are instructions, not a guard: no rule
+    // enforces read-only for the reviewer role today.
+    #[test]
+    fn the_template_does_not_promise_a_guard_for_the_reviewer() {
+        assert!(PLANTILLA.contains("no guard rule"));
+        assert!(!PLANTILLA.contains("the guard blocks"));
+    }
+
     #[test]
     fn a_verdict_needs_its_head_and_evidence() {
         let ok = r#"{"pedido":"P","head_revisado":"abc1234","lente":"inverso","veredicto":"ok","hallazgos":[]}"#;
@@ -1246,7 +1274,7 @@ mod pruebas {
             "2026-12-19T00:00:00Z",
         )
         .unwrap();
-        let estado = |_: &str| Some("muerta");
+        let estado = |_: &Value| Some("muerta");
         procesar(&c.root, &estado, &Mundo, 1.0);
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
         let revs = relay_log::consultas::revisiones_de(&base, "P-1");
@@ -1264,6 +1292,77 @@ mod pruebas {
             .all(|e| !e.suffix.ends_with(relay_log::CLAIM_SUFFIX)));
         let linea = linea_para_revisar(&c.root, "P-1");
         assert!(linea.contains("revisión caída"), "{linea}");
+    }
+
+    // (d2) una sesión ocupada para siempre también cae: el tope del reclamo
+    // se aplica igual que al camino sin sesión observable.
+    #[test]
+    fn una_sesion_ocupada_mas_alla_del_tope_cae() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let rid = id("P-1", &h, LENTE_INVERSO);
+        let datos = json!({
+            "id": rid, "rol": ROL, "revisado": "P-1", "head": h,
+            "lente": LENTE_INVERSO, "lentes": [LENTE_INVERSO],
+            "ticket": "T-1", "pm": "PM-1", "harness": "opencode",
+            "session": "ses_1", "status": "launching",
+            "expected": dir(&c.root).join("no-existe.json").to_string_lossy(),
+        });
+        let cuando = "2026-12-19T00:00:00Z";
+        reserva::escribir(
+            &c.root,
+            &qdir(&c.root).join(format!("{rid}.json.claim")),
+            &datos,
+            cuando,
+        )
+        .unwrap();
+        let ts = relay_core::tiempo::parsear_iso(cuando).unwrap();
+        let estado = |_: &Value| Some("ocupada");
+        // Within the limit the busy session is waited on: no event.
+        procesar(&c.root, &estado, &Mundo, ts + 10.0);
+        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        assert!(relay_log::consultas::revisiones_de(&base, "P-1").is_empty());
+        drop(base);
+        // Past it, the claim fails with its notice instead of never ending.
+        procesar(&c.root, &estado, &Mundo, ts + LIMITE_REVISION_S + 1.0);
+        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        let revs = relay_log::consultas::revisiones_de(&base, "P-1");
+        assert_eq!(revs.len(), 1);
+        assert_eq!(revs[0].veredicto, None, "a failure, not a vote");
+        assert!(revs[0].motivo.as_deref().unwrap_or("").contains("ocupada"));
+    }
+
+    // (d3) el lanzamiento guarda el proceso: un harness sin lector de sesión
+    // se observa por él.
+    #[test]
+    fn el_lanzamiento_del_revisor_guarda_su_proceso() {
+        let c = caso(Some(CONFIG));
+        let rid = id("P-1", &head('a'), LENTE_INVERSO);
+        let ruta = qdir(&c.root).join(format!("{rid}.json.claim"));
+        let entry = json!({
+            "id": rid, "rol": ROL, "revisado": "P-1", "head": head('a'),
+            "lente": LENTE_INVERSO, "ticket": "T-1", "pm": "PM-1",
+            "directory": c.workdir.to_string_lossy(),
+            "project": c.project.to_string_lossy(),
+            "_path": ruta.to_string_lossy(),
+        });
+        let yo = std::process::id();
+        registrar_lanzamiento(
+            &c.root,
+            &entry,
+            "ses_1",
+            "claude",
+            Some(yo),
+            "2026-12-19T00:00:00Z",
+        )
+        .unwrap();
+        let guardado = cola(&c)
+            .into_iter()
+            .find(|e| e.data["session"] == "ses_1")
+            .map(|e| e.data)
+            .unwrap();
+        assert_eq!(guardado["dev"]["pid"], yo);
     }
 
     // (e) sin [revisores] no se encola nada.

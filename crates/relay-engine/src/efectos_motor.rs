@@ -99,6 +99,7 @@ impl Ejecutor for EfectosMotor<'_> {
         let harness = crate::receipt_base::show(self.raiz, pedido)
             .and_then(|d| d.get("harness").and_then(Value::as_str).map(str::to_string))
             .unwrap_or_default();
+        crate::sesion_dev::cerrar_superficie(self.raiz, pedido);
         relay_harness::fabrica::detener_de_recibo(&harness, sesion, pedido)
     }
 

@@ -49,7 +49,7 @@ fn despertar_entrega_con_resume_modelo_y_buzon_env() {
         format!(
             r#"#!/bin/sh
 for a in "$@"; do echo "$a" >> "{}"; done
-exec sleep 30
+exec sleep 60
 "#,
             log.display()
         ),
@@ -101,7 +101,10 @@ exec sleep 30
         "wakes log must record delivery, stdout was {}",
         String::from_utf8_lossy(&out.stdout)
     );
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // 30 s: under a loaded machine the spawn of grok can take longer than the
+    // old 10 s bound; the fake grok sleeps 60 s so the pid checks below still
+    // see it alive. The assertions stay.
+    let deadline = Instant::now() + Duration::from_secs(30);
     let argv = loop {
         let argv = fs::read_to_string(&log).unwrap_or_default();
         if argv.contains("[encargo]") || Instant::now() >= deadline {

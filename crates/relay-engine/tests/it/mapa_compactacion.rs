@@ -61,25 +61,9 @@ fn config_toml_texto(linea: &str, max_chars: u64, timeout_s: u64) -> Option<Mapa
 fn repo(d: &Path) -> (std::path::PathBuf, String) {
     let wt = d.join("wt");
     std::fs::create_dir_all(&wt).unwrap();
-    git(&wt, &["init", "-q", "-b", "main"]);
-    git(&wt, &["config", "user.email", "t@example.test"]);
-    git(&wt, &["config", "user.name", "T"]);
-    git(&wt, &["config", "commit.gpgsign", "false"]);
-    std::fs::write(wt.join("a.rs"), "a0\n").unwrap();
-    std::fs::write(wt.join("b.rs"), "b0\n").unwrap();
-    git(&wt, &["add", "."]);
-    git(&wt, &["commit", "-qm", "base"]);
-    let base = String::from_utf8(
-        Command::new("git")
-            .current_dir(&wt)
-            .args(["rev-parse", "HEAD"])
-            .output()
-            .unwrap()
-            .stdout,
-    )
-    .unwrap()
-    .trim()
-    .to_string();
+    relay_core::testkit::repo::git::init(&wt, "a.rs", "a0\n").unwrap();
+    relay_core::testkit::repo::git::cometer(&wt, "b.rs", "b0\n", "base").unwrap();
+    let base = relay_core::testkit::repo::git::commit(&wt, "HEAD").unwrap();
     std::fs::write(wt.join("a.rs"), "a1\n").unwrap();
     git(&wt, &["add", "."]);
     git(&wt, &["commit", "-qm", "a"]);
