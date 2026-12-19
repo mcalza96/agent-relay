@@ -10,12 +10,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use relay_core::entorno::Sistema;
 use relay_core::GitHub;
 use relay_git::{Git, GitCli};
 // COMPROMISO C3: no direct harness resume here any more (the dev rung of
 // the commitments ladder pushes the dev mailbox instead).
-use relay_harness::sesion::Opencode;
 use serde_json::{json, Map, Value};
 
 use crate::avanzar::{self, Contexto, Efectos, Falla, Proyecto};
@@ -1103,7 +1101,7 @@ impl PasoMotor<'_> {
             project: Some(PathBuf::from(repo)),
             relay: Some(&self.relay),
             git: &git,
-            opencode: Opencode::del_entorno(&Sistema),
+            opencode: relay_harness::fabrica::tienda(),
             candado: None,
             candado_maquina: None,
         };

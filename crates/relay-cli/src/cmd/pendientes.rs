@@ -301,6 +301,18 @@ pub fn estado(args: &[String]) -> i32 {
         "--buzon".to_string(),
         buzon,
     ]);
+    // ESTADO-POR-HOOKS: a life nobody could verify still holds its slot;
+    // the board says which and why instead of counting it silently.
+    let inbox = gestion.join("inbox");
+    let puerto = relay_engine::recursos::puerto_real(&inbox);
+    let ciegos = relay_engine::lanzador::vivos::no_verificables(&inbox, Some(&puerto));
+    if !ciegos.is_empty() {
+        let lista: Vec<String> = ciegos.iter().map(|(id, r)| format!("{id} ({r})")).collect();
+        println!(
+            "vida no verificable (cuenta para el cupo): {}",
+            lista.join(", ")
+        );
+    }
     // MAPA-PREPARAR §4: the technical role sees, after its section,
     // one `Mapa: <listo> falta (<motivo>)` line per map tool still
     // missing after the last attempt. The project is the one named

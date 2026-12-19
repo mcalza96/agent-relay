@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 use relay_engine::lanzador::encolar::Puerto;
-use relay_engine::reacciones::{ociosa, resume, viveza_de, Entrada, Resume, Viveza};
+use relay_engine::reacciones::{ociosa, resume, viveza_de, Entrada, Razon, Resume, Viveza};
 use serde_json::{json, Value};
 
 const TOPE: f64 = 600.0;
@@ -174,12 +174,12 @@ fn solo_ocupada_esta_viva_idle_o_muerta_no() {
     // it is kept fail-closed, saying why.
     assert_eq!(
         ver(Some(&json!("ses_da94402fcffe")), None, None, |_| true),
-        Viveza::NoConsultable
+        Viveza::NoConsultable(Razon::TiendaMuda)
     );
     let s = sin_puerto();
     assert_eq!(
         ver(Some(&json!("ses_da94402fcffe")), None, Some(&s), |_| true),
-        Viveza::NoConsultable
+        Viveza::NoConsultable(Razon::TiendaMuda)
     );
     assert_eq!(
         ver(Some(&json!("")), None, Some(&o), |_| true),
@@ -217,7 +217,7 @@ fn harness_ajeno_al_opencode_nunca_es_muerta() {
     let uuid = json!("3f9a8b7c-1d2e-4f5a-9b8c-7d6e5f4a3b2c");
     assert_eq!(
         ver(Some(&uuid), Some("claude"), Some(&o), |_| true),
-        Viveza::NoConsultable
+        Viveza::NoConsultable(Razon::SinReporte)
     );
     assert_eq!(
         ver(
@@ -226,19 +226,19 @@ fn harness_ajeno_al_opencode_nunca_es_muerta() {
             Some(&o),
             |_| true
         ),
-        Viveza::NoConsultable
+        Viveza::NoConsultable(Razon::SinReporte)
     );
     assert_eq!(
         ver(Some(&uuid), Some("codex"), Some(&o), |_| true),
-        Viveza::NoConsultable
+        Viveza::NoConsultable(Razon::SinReporte)
     );
     assert_eq!(
         ver(Some(&uuid), Some("opencode"), Some(&o), |_| true),
-        Viveza::NoConsultable
+        Viveza::NoConsultable(Razon::SinReporte)
     );
     assert_eq!(
         ver(Some(&uuid), None, Some(&o), |_| true),
-        Viveza::NoConsultable
+        Viveza::NoConsultable(Razon::SinReporte)
     );
 }
 
@@ -281,7 +281,7 @@ fn sin_lector_de_sesion_responde_el_proceso_del_dev() {
     );
     assert_eq!(
         viveza_de(&grok(Value::Null), Some(&o), |_| true, corre),
-        Viveza::NoConsultable,
+        Viveza::NoConsultable(Razon::SinReporte),
         "an older receipt without the process keeps failing closed"
     );
     let opencode = json!({"session": "ses_da94402fcffe", "dev": {"pid": 8, "inicio": 1}});
@@ -342,4 +342,112 @@ fn ociosa_solo_con_el_turno_cerrado_en_su_harness() {
     assert!(!ociosa(&sesion, Some(&sin_puerto())));
     let grok = json!({"session": "56a8388e-7870-40c0-a69c-25a226c6cb87", "harness": "grok"});
     assert!(!ociosa(&grok, Some(&inactiva())));
+}
+
+/// A port that only carries the agent's own report (ESTADO-POR-HOOKS): no
+/// session store answers.
+struct Reportado(Option<relay_log::estado_agente::Reporte>);
+
+impl Puerto for Reportado {
+    fn corriendo(&self, _entry: &Value) -> Option<bool> {
+        None
+    }
+    fn estado(&self, _sid: &str) -> Option<&'static str> {
+        None
+    }
+    fn turno_ok(&self, _sid: &str) -> bool {
+        false
+    }
+    fn reporte(&self, _sid: &str) -> Option<relay_log::estado_agente::Reporte> {
+        self.0.clone()
+    }
+}
+
+fn reporte(estado: &str, proceso: Option<(u32, u64)>) -> Reportado {
+    Reportado(Some(relay_log::estado_agente::Reporte {
+        estado: estado.into(),
+        proceso,
+        ts: "t".into(),
+    }))
+}
+
+/// This test process, as a hook would name it.
+fn yo() -> (u32, u64) {
+    let pid = std::process::id();
+    (pid, relay_core::proceso::inicio(pid).unwrap())
+}
+
+// ESTADO-POR-HOOKS (a): the agent's own working/idle report decides life
+// and idleness while its process runs, with no session store and no
+// recorded dev process; a report whose process is gone proves nothing.
+#[test]
+fn el_reporte_del_hook_decide_sin_tienda_ni_proceso_registrado() {
+    let claude = json!({"session": "3f9a8b7c-1d2e-4f5a-9b8c-7d6e5f4a3b2c", "harness": "claude"});
+    let corre = |pid: u32, desde: u64| (pid, desde) == (7, 100);
+    let trabajando = reporte("working", Some((7, 100)));
+    let ocioso = reporte("idle", Some((7, 100)));
+    let ido = reporte("working", Some((7, 99)));
+    let sin_pid = reporte("working", None);
+    assert_eq!(
+        viveza_de(&claude, Some(&trabajando), |_| false, corre),
+        Viveza::Viva
+    );
+    assert_eq!(
+        viveza_de(&claude, Some(&ocioso), |_| false, corre),
+        Viveza::Viva
+    );
+    assert_eq!(
+        viveza_de(&claude, Some(&ido), |_| false, corre),
+        Viveza::NoConsultable(Razon::SinReporte),
+        "a report whose process ended falls back to the other evidence"
+    );
+    assert_eq!(
+        viveza_de(&claude, Some(&sin_pid), |_| false, corre),
+        Viveza::NoConsultable(Razon::SinReporte)
+    );
+    let mio = yo();
+    assert!(ociosa(&claude, Some(&reporte("idle", Some(mio)))));
+    assert!(!ociosa(&claude, Some(&reporte("working", Some(mio)))));
+    assert!(!ociosa(&claude, Some(&reporte("waiting", Some(mio)))));
+}
+
+// ESTADO-POR-HOOKS (b): without any hook report, store or recorded process
+// the life is not verifiable, says why, and still holds its quota slot.
+#[test]
+fn sin_hooks_no_verificable_con_razon_y_cuenta_para_el_cupo() {
+    let claude = json!({"session": "3f9a8b7c-1d2e-4f5a-9b8c-7d6e5f4a3b2c", "harness": "claude"});
+    let nada = Reportado(None);
+    let v = viveza_de(&claude, Some(&nada), |_| true, |_, _| true);
+    assert_eq!(v, Viveza::NoConsultable(Razon::SinReporte));
+    assert_eq!(Razon::SinReporte.as_str(), "sin-reporte");
+    assert_eq!(
+        relay_engine::lanzador::vivos::corriendo(Some(&nada), &claude),
+        None
+    );
+    assert!(relay_engine::vida::Vida::Desconocido.cuenta(true));
+}
+
+// ESTADO-POR-HOOKS (a), end to end: the fact `relay borde` stores in
+// `eventos.db` is what the production port reads.
+#[test]
+fn el_puerto_real_lee_el_reporte_de_eventos_db() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = dir.path().join("inbox");
+    std::fs::create_dir_all(inbox.join(".relay")).unwrap();
+    let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+    let sid = "3f9a8b7c-1d2e-4f5a-9b8c-7d6e5f4a3b2c";
+    relay_log::estado_agente::reportar(&base, sid, "idle", Some(yo()), "t").unwrap();
+    drop(base);
+    let puerto = relay_engine::lanzador::encolar::PuertoHarness::new(&inbox, None);
+    let claude = json!({"session": sid, "harness": "claude"});
+    assert_eq!(
+        viveza_de(
+            &claude,
+            Some(&puerto),
+            relay_core::proceso::viva,
+            relay_core::proceso::sigue
+        ),
+        Viveza::Viva
+    );
+    assert!(ociosa(&claude, Some(&puerto)));
 }

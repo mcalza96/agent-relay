@@ -171,11 +171,21 @@ impl CliHarness {
 /// The `node` command running the claude adapter hook entry on stdin payload.
 #[must_use]
 pub fn hook_claude(hook_js: &Path) -> String {
+    node_entrada(
+        hook_js,
+        "// guard-puerto (reglas compartidas): enforceStatusSoloStatuspy sobre \
+         eventoDesdeClaude / hookClaudeGuard (shell_guard.js)\n",
+        "guard",
+    )
+}
+
+/// `node -e` importing `hook_js` and running its default export's
+/// `entrada` on the stdin payload, quoted for the hook's `sh -c`. The one
+/// builder of every adapter hook command.
+fn node_entrada(hook_js: &Path, nota: &str, entrada: &str) -> String {
     let uri = format!("file://{}", hook_js.display());
     let js = format!(
-        "// guard-puerto (reglas compartidas): enforceStatusSoloStatuspy sobre \
-         eventoDesdeClaude / hookClaudeGuard (shell_guard.js)\n\
-         const g = await import({}); g.default.guard();",
+        "{nota}const g = await import({}); g.default.{entrada}();",
         json!(uri)
     );
     format!(
@@ -188,16 +198,11 @@ pub fn hook_claude(hook_js: &Path) -> String {
 /// (its `guard` reads grok's camelCase event and applies the shared rules).
 #[must_use]
 pub fn hook_grok(hook_js: &Path) -> String {
-    let uri = format!("file://{}", hook_js.display());
-    let js = format!(
+    node_entrada(
+        hook_js,
         "// guard-puerto (reglas compartidas): eventoDesdePayload sobre el \
-         payload de grok; aplicarReglasCompartidas en adapters/lib\n\
-         const g = await import({}); g.default.guard();",
-        json!(uri)
-    );
-    format!(
-        "node --input-type=module -e '{}'",
-        js.replace('\'', r"'\''")
+         payload de grok; aplicarReglasCompartidas en adapters/lib\n",
+        "guard",
     )
 }
 
@@ -240,18 +245,48 @@ pub fn sesion_claude(linea: &str, agente: &BuscarAgente) -> Option<String> {
     })
 }
 
-/// The argv (without the prompt) starting the claude dev titled `titulo`.
+/// The claude hook events whose entry reports the agent's own state
+/// through `relay borde` (ESTADO-POR-HOOKS); `adapters/claude/hook.js`
+/// maps each one to `working` or `idle`.
+pub const EVENTOS_ESTADO_CLAUDE: [&str; 4] =
+    ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure"];
+
+/// The `node` command running the claude adapter's state report on its
+/// stdin payload. `$PPID`, read by the hook's own shell, is the claude
+/// process: the core stores it with its start time.
+#[must_use]
+pub fn hook_claude_reporte(hook_js: &Path) -> String {
+    format!(
+        "AGENT_RELAY_HOOK_PID=$PPID {}",
+        node_entrada(hook_js, "", "reporte")
+    )
+}
+
+/// The argv (without the prompt) starting the claude dev titled `titulo`:
+/// `hook` guards every tool call, `reporte` answers the state events.
 pub fn comando_claude(
     binario: &str,
     titulo: &str,
     buzon: &str,
     modelo: Option<&str>,
     hook: &str,
+    reporte: &str,
 ) -> Vec<String> {
     let gancho = json!({"type": "command", "command": hook});
+    let mut hooks = serde_json::Map::new();
+    hooks.insert(
+        "PreToolUse".into(),
+        json!([{"matcher": MATCHER_CLAUDE, "hooks": [gancho]}]),
+    );
+    for evento in EVENTOS_ESTADO_CLAUDE {
+        hooks.insert(
+            evento.into(),
+            json!([{"hooks": [{"type": "command", "command": reporte}]}]),
+        );
+    }
     let ajustes = json!({
         "env": {"AGENT_RELAY_BUZON": buzon},
-        "hooks": {"PreToolUse": [{"matcher": MATCHER_CLAUDE, "hooks": [gancho]}]},
+        "hooks": hooks,
     });
     let mut cmd = [binario, "--bg", "-n", titulo, "--settings"]
         .map(str::to_string)
@@ -396,6 +431,7 @@ impl Lanzar for CliHarness {
                 a.buzon,
                 a.modelo,
                 &self.hook(),
+                &hook_claude_reporte(self.hook_js.as_deref().unwrap_or(Path::new(""))),
             )),
             Sabor::Codex => Ok(comando_codex(&self.binario, a.modelo)),
             Sabor::Grok => {

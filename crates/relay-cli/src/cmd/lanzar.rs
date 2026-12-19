@@ -6,7 +6,7 @@ use relay_avisos::envio::{enviar, Envio};
 use relay_core::entorno::Sistema;
 use relay_engine::avisos_real::{asistente, config_de, EntornoReal};
 use relay_engine::lanzador::consumo::tick;
-use relay_engine::lanzador::encolar::PuertoOpencode;
+use relay_engine::lanzador::encolar::PuertoHarness;
 use relay_engine::lanzador::tick_real::TickReal;
 use relay_engine::lanzador::uno::{uno, Resultado};
 use relay_engine::lanzador::vigia::{Ojos, Vigia, Vigilado};
@@ -57,10 +57,7 @@ pub fn run(args: &[String]) -> i32 {
             candado: None,
             candado_maquina: None,
         };
-        let puerto = PuertoOpencode {
-            root: root.clone(),
-            opencode: Opencode::del_entorno(&Sistema),
-        };
+        let puerto = PuertoHarness::new(&root, Opencode::del_entorno(&Sistema));
         let (vivos, _) = relay_engine::lanzador::uno::Tick::vivos(&mut t);
         relay_engine::lanzador::auto::lanzar_auto(
             &root,

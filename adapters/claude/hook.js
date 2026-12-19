@@ -3,6 +3,7 @@
 import { aplicarReglasCompartidas, enforceStatusSoloStatuspy, logBloqueo } from "../lib/shell_guard.js";
 import { isLongCommand } from "../lib/reglas_shell.js";
 import { inboxRoot } from "../lib/gestion.js";
+import { correrSinFallar, relayArgv } from "../lib/relay.js";
 
 // Lo que depende del harness se pasa como dato: la regla compartida no nombra
 // ni la herramienta de subagente ni el campo de background.
@@ -83,6 +84,35 @@ export function procesar(payload) {
   return salidaTrasReglas(payload, e);
 }
 
+// ESTADO-POR-HOOKS: the agent reports its own state to the core through
+// `relay borde`, the one channel. The claude events map to the core's
+// words here, in the adapter; the core names no event. `$PPID` of the
+// hook's shell (passed as AGENT_RELAY_HOOK_PID) is the claude process
+// itself, so the core can tell the report's process from a later one.
+const ESTADO_POR_EVENTO = {
+  sessionstart: "working",
+  userpromptsubmit: "working",
+  stop: "idle",
+  stopfailure: "idle",
+};
+
+// argv of the report, or null: outside a relay launch (no
+// AGENT_RELAY_AGENTE, P5 guard) the hook does nothing at all.
+export function pedidoReporte(payload, env = process.env) {
+  if (!env.AGENT_RELAY_AGENTE) return null;
+  const evento = String(payload?.hook_event_name || "").toLowerCase();
+  const estado = ESTADO_POR_EVENTO[evento];
+  const sesion = payload?.session_id;
+  if (!estado || !sesion) return null;
+  const argv = [
+    ...relayArgv(env),
+    "borde", inboxRoot(payload.cwd || ""), "--sesion", sesion, "--estado", estado,
+  ];
+  const pid = Number.parseInt(env.AGENT_RELAY_HOOK_PID || "", 10);
+  if (pid > 1) argv.push("--pid", String(pid));
+  return argv;
+}
+
 export function crear() {
   const estado = () => leerPayload(payload => {
     const e = eventoDesdePayload(payload);
@@ -92,7 +122,14 @@ export function crear() {
     const salida = procesar(payload);
     if (salida) console.log(JSON.stringify(salida));
   });
-  return { id: "scrum-kanban-agents.hook", traducir: eventoDesdePayload, estado, guard, segundoPlano: _segundoPlano };
+  // Fail-open, unlike the guard: exit 2 on `Stop` would keep the turn going.
+  const reporte = () => {
+    let datos = "";
+    process.stdin.on("data", parte => datos += parte).on("end", () => {
+      try { correrSinFallar(pedidoReporte(JSON.parse(datos || "{}"))); } catch {}
+    });
+  };
+  return { id: "scrum-kanban-agents.hook", traducir: eventoDesdePayload, estado, guard, reporte, segundoPlano: _segundoPlano };
 }
 
 export default crear();
