@@ -937,117 +937,6 @@ pub fn linea_para_revisar(root: &Path, pedido: &str) -> String {
     }
 }
 
-/// Metrics of the reviewer lane over one management: verdicts, agreement with
-/// the PM's own `revisar`, and merged PRs carrying an unattended `devuelve`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Metricas {
-    pub ok: usize,
-    pub devuelve: usize,
-    pub caidas: usize,
-    pub pm_coincide: usize,
-    pub pm_comparables: usize,
-    pub mergeadas_con_devuelve: usize,
-}
-
-impl Metricas {
-    /// One line for `relay metricas`.
-    #[must_use]
-    pub fn linea(&self) -> String {
-        let acuerdo = if self.pm_comparables == 0 {
-            "sin dato".to_string()
-        } else {
-            format!("{}/{}", self.pm_coincide, self.pm_comparables)
-        };
-        format!(
-            "Revisiones: {} (ok {}, devuelve {}, caídas {}) · PM coincide: {acuerdo} · \
-             PRs mergeadas con devuelve del revisor: {}",
-            self.ok + self.devuelve + self.caidas,
-            self.ok,
-            self.devuelve,
-            self.caidas,
-            self.mergeadas_con_devuelve,
-        )
-    }
-
-    /// The same numbers as JSON.
-    #[must_use]
-    pub fn json(&self) -> Value {
-        json!({
-            "ok": self.ok,
-            "devuelve": self.devuelve,
-            "caidas": self.caidas,
-            "pm_coincide": self.pm_coincide,
-            "pm_comparables": self.pm_comparables,
-            "mergeadas_con_devuelve": self.mergeadas_con_devuelve,
-        })
-    }
-}
-
-/// Aggregates [`Metricas`] from the management's event store and receipts.
-/// The PM's verdict comes from the receipt (`revision`), the only durable
-/// record of an `ok`; a head the PM reviewed another commit of is not
-/// comparable and is not counted.
-#[must_use]
-pub fn metricas(gestion: &Path) -> Metricas {
-    let root = if gestion.join("inbox").is_dir() {
-        gestion.join("inbox")
-    } else {
-        gestion.to_path_buf()
-    };
-    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&root)) else {
-        return Metricas::default();
-    };
-    let revisiones = relay_log::consultas::revisiones_todas(&base);
-    let recibos: std::collections::HashMap<String, Value> =
-        relay_log::receipts_at(&root).into_iter().collect();
-    let mut m = Metricas::default();
-    let mut por_pedido: std::collections::BTreeMap<String, Vec<&relay_log::consultas::Revision>> =
-        std::collections::BTreeMap::new();
-    for r in &revisiones {
-        match r.veredicto.as_deref() {
-            Some("ok") => m.ok += 1,
-            Some("devuelve") => m.devuelve += 1,
-            _ => m.caidas += 1,
-        }
-        por_pedido.entry(r.pedido.clone()).or_default().push(r);
-    }
-    for (pedido, rs) in &por_pedido {
-        let Some(recibo) = recibos.get(pedido) else {
-            continue;
-        };
-        let commit = recibo.get("commit").and_then(Value::as_str).unwrap_or("");
-        let pm = recibo
-            .get("revision")
-            .and_then(|r| r.get("veredicto"))
-            .and_then(Value::as_str);
-        // One reviewer voice per head: devuelve if any lens said so.
-        let mut por_head: std::collections::BTreeMap<&str, bool> =
-            std::collections::BTreeMap::new();
-        for r in rs {
-            let e = por_head.entry(r.head.as_str()).or_insert(false);
-            *e = *e || r.veredicto.as_deref() == Some("devuelve");
-        }
-        // Agreement is only comparable on the same commit: the PM's revision
-        // names its commit, and the reviewer round is grouped per head.
-        if let (Some(pm), Some(devuelve)) = (pm, por_head.get(commit)) {
-            m.pm_comparables += 1;
-            let revisor = if *devuelve { "devuelve" } else { "ok" };
-            if pm == revisor {
-                m.pm_coincide += 1;
-            }
-        }
-        let mergeada = recibo
-            .get("status")
-            .and_then(Value::as_str)
-            .map(relay_log::consultas::normalizar)
-            .is_some_and(|s| matches!(s, "mergeado" | "mergeada" | "integrado"));
-        if mergeada && por_head.get(commit) == Some(&true) {
-            m.mergeadas_con_devuelve += 1;
-        }
-    }
-    m
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod pruebas {
@@ -1100,6 +989,7 @@ mod pruebas {
         RevisoresCfg {
             n: 2,
             lentes: vec![LENTE_INVERSO.into(), LENTE_COMPORTAMIENTO.into()],
+            ..RevisoresCfg::default()
         }
     }
 
@@ -1183,6 +1073,7 @@ mod pruebas {
                 "comportamiento".into(),
                 "x".into(),
             ],
+            ..RevisoresCfg::default()
         };
         assert_eq!(cfg.vigentes(), ["inverso", "comportamiento"]);
         assert!(RevisoresCfg::default().vigentes().is_empty());
