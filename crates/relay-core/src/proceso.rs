@@ -462,14 +462,67 @@ pub fn inicio(pid: u32) -> Option<u64> {
         .filter(|t| *t > 0)
 }
 
+/// What the live table says about the process recorded as started at
+/// `desde`, given the start time read now for its pid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Identidad {
+    /// Same start time: the recorded process.
+    Misma,
+    /// Another start time, or recorded before the machine booted: a reused
+    /// pid, the recorded process is gone.
+    Otra,
+    /// The start time cannot be read (another user's process on macOS):
+    /// nothing proves it is the recorded one.
+    Ilegible,
+}
+
+/// Slack for the boot time read back from the clock: a clock correction
+/// after boot moves it by seconds, never by minutes.
+const DERIVA_ARRANQUE: u64 = 120;
+
+/// Boot time of this machine, epoch seconds; `None` when unknown.
+fn arranque() -> Option<u64> {
+    Some(sysinfo::System::boot_time()).filter(|t| *t > 0)
+}
+
+/// [`Identidad`] of a process recorded at `desde`, whose pid now reads
+/// `actual` as its start time (`None` unreadable), on a machine booted at
+/// `arranque`. Nothing recorded before the boot survives it.
+fn identidad(desde: u64, actual: Option<u64>, arranque: Option<u64>) -> Identidad {
+    if desde > 0 && arranque.is_some_and(|b| desde.saturating_add(DERIVA_ARRANQUE) < b) {
+        return Identidad::Otra;
+    }
+    match actual.filter(|t| *t > 0) {
+        Some(t) if desde > 0 && t == desde => Identidad::Misma,
+        Some(_) => Identidad::Otra,
+        None => Identidad::Ilegible,
+    }
+}
+
 /// Whether the process recorded as `pid` started at `desde` still runs:
-/// the pid is alive and, when its start time can be read, it is the same
-/// one (a reused pid is another process, so the recorded one is gone). An
-/// unreadable start time keeps the live pid (fail-closed: never declare a
-/// running dev dead).
+/// the pid is alive and it is not provably another process (another start
+/// time, or recorded before the boot). An unreadable start time keeps the
+/// live pid (fail-closed: never declare a running dev dead); a stop uses
+/// the strict reading instead ([`terminar_identidad`]).
 #[must_use]
 pub fn sigue(pid: u32, desde: u64) -> bool {
-    i32::try_from(pid).is_ok_and(viva) && inicio(pid).is_none_or(|t| t == desde)
+    i32::try_from(pid).is_ok_and(viva)
+        && identidad(desde, inicio(pid), arranque()) != Identidad::Otra
+}
+
+/// Whether the live `pid` is provably the process recorded at `desde`:
+/// alive, with that same start time readable now. `None` when the process
+/// table cannot be read. The reading a signal needs: a pid whose identity
+/// cannot be proven is never treated as the recorded process.
+fn es_el_registrado(pid: u32, desde: u64) -> Option<bool> {
+    if pid <= 1 || !i32::try_from(pid).is_ok_and(viva) {
+        return Some(false);
+    }
+    let actual = listar()?
+        .into_iter()
+        .find(|p| p.pid == pid)
+        .map(|p| p.start_time);
+    Some(identidad(desde, actual, arranque()) == Identidad::Misma)
 }
 
 /// [`viva`] for a `u64` pid; out of `i32` range reads as dead.
@@ -749,19 +802,26 @@ pub fn terminar_arbol(raiz: i32) -> Detencion {
     )
 }
 
-/// [`terminar_arbol`] for a process recorded as `pid` at `inicio`: a reused
-/// pid is another process, so the recorded one reads as gone. The same
-/// identity is checked again after the sweep: a `Probada` never covers a
-/// process that still runs.
+/// [`terminar_arbol`] for a process recorded as `pid` at `inicio`. Only a
+/// pid provably still that process (alive, same start time, started after
+/// the boot) is signalled; any other pid, a reused one or one whose start
+/// time cannot be read (a recycled pid held by another user's daemon after
+/// a reboot), is not the recorded process, so it reads as gone and gets no
+/// signal. The same identity is checked again after the sweep: a `Probada`
+/// never covers a process that still runs.
 pub fn terminar_identidad(pid: u32, inicio: u64) -> Detencion {
-    if !sigue(pid, inicio) {
-        return Detencion::Probada(Fuente::Ausente);
+    match es_el_registrado(pid, inicio) {
+        None => {
+            return Detencion::SinPrueba("no se pudo leer la tabla de procesos".to_string());
+        }
+        Some(false) => return Detencion::Probada(Fuente::Ausente),
+        Some(true) => {}
     }
     let Ok(pid32) = i32::try_from(pid) else {
         return Detencion::SinPrueba(format!("el pid {pid} no cabe en una señal"));
     };
     let detencion = terminar_arbol(pid32);
-    if detencion.es_probada() && sigue(pid, inicio) {
+    if detencion.es_probada() && es_el_registrado(pid, inicio) != Some(false) {
         return Detencion::SinPrueba(format!(
             "el proceso {pid} sigue vivo con la misma hora de inicio tras terminar su árbol"
         ));
@@ -1315,8 +1375,8 @@ pub fn adopt_children() -> usize {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::{
-        duenos, misma_identidad, soltar, terminar_arbol_con, viva, viva_i64, viva_u64, Detencion,
-        Duenos, Fila, Fuente, Limites, Senal, CAMPOS_DUENO,
+        duenos, identidad, misma_identidad, soltar, terminar_arbol_con, viva, viva_i64, viva_u64,
+        Detencion, Duenos, Fila, Fuente, Identidad, Limites, Senal, CAMPOS_DUENO, DERIVA_ARRANQUE,
     };
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
@@ -1608,6 +1668,35 @@ mod tests {
         let r = terminar_arbol_con(44, limites_cortos(), &tabla, &|_, _| {});
         assert!(!r.es_probada());
         assert!(r.razon().unwrap().contains("tabla"), "{r:?}");
+    }
+
+    /// A start time that cannot be read proves nothing: the stop treats it
+    /// as another process, liveness keeps it.
+    #[test]
+    fn una_hora_de_inicio_ilegible_no_es_el_proceso_registrado() {
+        assert_eq!(identidad(500, None, Some(100)), Identidad::Ilegible);
+        assert_eq!(identidad(500, Some(0), Some(100)), Identidad::Ilegible);
+        assert_eq!(identidad(500, Some(500), Some(100)), Identidad::Misma);
+        assert_eq!(identidad(500, Some(501), Some(100)), Identidad::Otra);
+        assert_eq!(identidad(0, Some(0), None), Identidad::Ilegible);
+    }
+
+    /// Nothing recorded before the machine booted survives it, whatever the
+    /// pid reads now (the recycled-pid case after a reboot).
+    #[test]
+    fn un_proceso_registrado_antes_del_arranque_es_otro() {
+        let arranque = 10_000;
+        assert_eq!(identidad(1_000, None, Some(arranque)), Identidad::Otra);
+        assert_eq!(
+            identidad(1_000, Some(1_000), Some(arranque)),
+            Identidad::Otra
+        );
+        // A clock correction moves the boot time by seconds, not minutes.
+        let justo = arranque - DERIVA_ARRANQUE + 1;
+        assert_eq!(
+            identidad(justo, Some(justo), Some(arranque)),
+            Identidad::Misma
+        );
     }
 
     /// Nothing of the tree in the table is proof of absence, not a failure.
