@@ -44,6 +44,7 @@ fn ev(pedido: &str, kind: &str, ts: &str, sesion: Option<&str>) -> TypedEvent {
         reason: None,
         sesion: sesion.map(String::from),
         pr: None,
+        actor: String::new(),
     }
 }
 

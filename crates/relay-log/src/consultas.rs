@@ -1072,7 +1072,8 @@ pub enum ReviewFactKind {
     Head(String),
     /// `Revisado` or `RevisionCaida` of one lens.
     Lens(Revision),
-    /// `RevisionPm`: a human `ok` over this head.
+    /// `Approved { source: pm }` (or the legacy `RevisionPm`): a PM `ok`
+    /// over this head.
     HumanOk(String),
     /// `Devuelto`: a return of the order's current head (the actor says whose).
     Returned,
@@ -1092,7 +1093,7 @@ pub struct ReviewFact {
 }
 
 /// Every fact the reviewer metrics read, oldest first: the lens verdicts,
-/// the human voices (`RevisionPm`, `Devuelto`) and what places them on a
+/// the human voices (`Approved { pm }`, `RevisionPm`, `Devuelto`) and what places them on a
 /// head (`PrAbierta`, `GateTerminado`, `Mergeada`). A row that does not
 /// parse is skipped; a read failure answers empty.
 pub fn review_facts(base: &Connection) -> Vec<ReviewFact> {
@@ -1100,7 +1101,7 @@ pub fn review_facts(base: &Connection) -> Vec<ReviewFact> {
         base,
         "SELECT pedido, tipo, datos, actor, ts FROM eventos \
          WHERE tipo IN ('PrAbierta','Revisado','RevisionCaida','RevisionPm', \
-                        'Devuelto','GateTerminado','Mergeada') ORDER BY id",
+                        'Approved','Devuelto','GateTerminado','Mergeada') ORDER BY id",
         &[],
     );
     let mut out = Vec::new();
@@ -1122,6 +1123,12 @@ pub fn review_facts(base: &Connection) -> Vec<ReviewFact> {
         let kind = match tipo.as_str() {
             "PrAbierta" => head("PrAbierta").map(ReviewFactKind::Head),
             "RevisionPm" => head("RevisionPm").map(ReviewFactKind::HumanOk),
+            // Since EVENTO-APROBADA `revisar ok` records `Approved { pm }`;
+            // other sources are not a PM voice.
+            "Approved" => (datos["Approved"].get("source").and_then(Value::as_str) == Some("pm"))
+                .then(|| head("Approved"))
+                .flatten()
+                .map(ReviewFactKind::HumanOk),
             "Devuelto" => Some(ReviewFactKind::Returned),
             "Mergeada" => Some(ReviewFactKind::Merged),
             "GateTerminado" => head("GateTerminado").and_then(|head| {
@@ -1246,6 +1253,16 @@ mod finales_tests {
             ),
             ("Mergeada", r#"{"Mergeada":{}}"#, "motor"),
             ("Firmada", r#"{"Firmada":{"head":"h1"}}"#, "PO"),
+            (
+                "Approved",
+                r#"{"Approved":{"head":"h2","source":"pm"}}"#,
+                "PM-x",
+            ),
+            (
+                "Approved",
+                r#"{"Approved":{"head":"h2","source":"supervisor"}}"#,
+                "PO",
+            ),
         ];
         for (n, (tipo, datos, actor)) in filas.iter().enumerate() {
             base.execute(
@@ -1256,7 +1273,7 @@ mod finales_tests {
             .unwrap();
         }
         let kinds: Vec<ReviewFactKind> = review_facts(&base).into_iter().map(|f| f.kind).collect();
-        assert_eq!(kinds.len(), 7, "{kinds:?}");
+        assert_eq!(kinds.len(), 8, "{kinds:?}");
         assert_eq!(kinds[0], ReviewFactKind::Head("h1".into()));
         assert!(
             matches!(&kinds[1], ReviewFactKind::Lens(r) if r.veredicto.as_deref() == Some("devuelve"))
@@ -1272,7 +1289,10 @@ mod finales_tests {
             }
         );
         assert_eq!(kinds[6], ReviewFactKind::Merged);
+        // EVENTO-APROBADA: the PM's `Approved` is its `ok`; a supervisor's is not.
+        assert_eq!(kinds[7], ReviewFactKind::HumanOk("h2".into()));
         assert_eq!(review_facts(&base)[3].actor, "PM-x");
+        assert_eq!(review_facts(&base)[7].actor, "PM-x");
     }
 
     #[test]
