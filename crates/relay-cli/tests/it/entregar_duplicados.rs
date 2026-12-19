@@ -41,8 +41,16 @@ struct Mundo {
 
 impl Mundo {
     fn nuevo(config_proyecto: &str) -> Result<Self, String> {
+        Self::nuevo_con(|_| config_proyecto.to_string())
+    }
+
+    /// Like [`Mundo::nuevo`], with the config built from the temp base
+    /// directory (where a test leaves its provider double).
+    fn nuevo_con(config: impl FnOnce(&Path) -> String) -> Result<Self, String> {
         let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
         let base = relay_core::fs::canonical(tmp.path()).map_err(|e| e.to_string())?;
+        let config_proyecto = config(&base);
+        let config_proyecto = config_proyecto.as_str();
         let app = base.join("app");
         let gestion = base.join("gestion");
         let root = gestion.join("inbox");
@@ -153,6 +161,15 @@ impl Mundo {
                 .join(format!("{TICKET}.md")),
         )
         .unwrap_or_default()
+    }
+
+    fn agregar_al_reporte(&self, extra: &str) -> Result<(), String> {
+        let ruta = self
+            .gestion
+            .join("epic-x")
+            .join("reports")
+            .join(format!("{TICKET}.md"));
+        std::fs::write(&ruta, format!("{}\n{extra}", self.reporte())).map_err(|e| e.to_string())
     }
 
     fn tick_log(&self) -> String {
@@ -310,5 +327,114 @@ fn sin_config_el_reporte_trae_sin_config_y_no_bloquea() -> Result<(), String> {
         reporte.contains("Duplicados no revisados: motivo=sin-config"),
         "el reporte trae el motivo:\n{reporte}"
     );
+    Ok(())
+}
+
+/// GEMELOS-ANTES-DE-ENTREGAR: a provider double that prints `salida` as
+/// its structured output and counts every run in `<base>/cuenta`.
+fn con_doble(salida: &str) -> impl FnOnce(&Path) -> String + '_ {
+    move |base: &Path| {
+        let _ = std::fs::write(base.join("salida.json"), salida);
+        let _ = std::fs::write(
+            base.join("doble.sh"),
+            "#!/bin/sh\necho x >> \"$(dirname \"$0\")/cuenta\"\ncat \"$(dirname \"$0\")/salida.json\"\n",
+        );
+        format!(
+            "gate_entrega = [\"exit 1\"]\n\
+             [mapa]\n\
+             comando = \"true\"\n\
+             duplicados = \"sh {} {{base}}\"\n\
+             timeout_s = 5\n",
+            base.join("doble.sh").display()
+        )
+    }
+}
+
+const UN_GEMELO: &str = r#"{"verdict":"review","duplicacion_introducida":[{"name":"hijos_nuevo","file":"src/nuevo.rs","area":"core","jaccard":1.0,"twin":"hijos_viejo (src/viejo.rs)"}]}"#;
+
+fn cuenta(m: &Mundo) -> usize {
+    m.gestion
+        .parent()
+        .map(|b| std::fs::read_to_string(b.join("cuenta")).unwrap_or_default())
+        .unwrap_or_default()
+        .lines()
+        .count()
+}
+
+/// (a) A new function with a structural twin and no `## Gemelos` in the
+/// report: the delivery is refused naming the pair and the project command.
+#[test]
+fn gemelo_sin_porque_rechaza_nombrando_el_par() -> Result<(), String> {
+    let m = Mundo::nuevo_con(con_doble(UN_GEMELO))?;
+    let (rc, out, err) = m.entregar();
+    let salida = format!("{out}{err}");
+    assert_ne!(rc, 0, "{salida}");
+    assert!(salida.contains("[regla:mapas]"), "{salida}");
+    assert!(salida.contains("[mapa] duplicados"), "{salida}");
+    assert!(
+        salida.contains("hijos_nuevo (src/nuevo.rs) → hijos_viejo (src/viejo.rs)"),
+        "el rechazo nombra el par:\n{salida}"
+    );
+    assert!(salida.contains("## Gemelos"), "{salida}");
+    assert!(
+        !salida.contains("mcview"),
+        "el núcleo no nombra herramientas:\n{salida}"
+    );
+    Ok(())
+}
+
+/// (b) The same delivery with `## Gemelos` and one line per pair passes,
+/// and the pair still reaches the report's duplicate section.
+#[test]
+fn gemelo_con_porque_en_el_reporte_pasa() -> Result<(), String> {
+    let m = Mundo::nuevo_con(con_doble(UN_GEMELO))?;
+    m.agregar_al_reporte(
+        "\n## Gemelos\n\n- hijos_nuevo → hijos_viejo: viven en crates de test distintos\n",
+    )?;
+    let (rc, out, err) = m.entregar();
+    assert_eq!(rc, 0, "{out}{err}");
+    let reporte = m.reporte();
+    assert!(reporte.contains("## Gemelos"), "{reporte}");
+    assert!(reporte.contains("## Posibles duplicados"), "{reporte}");
+    assert!(
+        reporte.contains("hijos_nuevo (src/nuevo.rs) → hijos_viejo (src/viejo.rs)"),
+        "{reporte}"
+    );
+    Ok(())
+}
+
+/// (c) A provider over its time limit stays fail-open: the delivery passes
+/// and the report carries the motive.
+#[test]
+fn duplicados_en_timeout_pasa_con_la_nota() -> Result<(), String> {
+    let m = Mundo::nuevo(
+        "gate_entrega = [\"exit 1\"]\n\
+         [mapa]\n\
+         comando = \"true\"\n\
+         duplicados = \"sleep 5\"\n\
+         timeout_s = 1\n",
+    )?;
+    let (rc, out, err) = m.entregar();
+    assert_eq!(rc, 0, "{out}{err}");
+    let reporte = m.reporte();
+    assert!(
+        reporte.contains("Duplicados no revisados: motivo=timeout"),
+        "{reporte}"
+    );
+    Ok(())
+}
+
+/// (d) One run of the duplicate command per delivery, also when it refuses
+/// and when it then passes.
+#[test]
+fn un_solo_llamado_a_duplicados_por_entrega() -> Result<(), String> {
+    let m = Mundo::nuevo_con(con_doble(UN_GEMELO))?;
+    let (rc, out, err) = m.entregar();
+    assert_ne!(rc, 0, "{out}{err}");
+    assert_eq!(cuenta(&m), 1, "un llamado en la entrega rechazada");
+    m.agregar_al_reporte("\n## Gemelos\n\n- hijos_nuevo → hijos_viejo: otro crate\n")?;
+    let (rc, out, err) = m.entregar();
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(cuenta(&m), 2, "un llamado más en la entrega que pasa");
     Ok(())
 }

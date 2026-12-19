@@ -72,7 +72,7 @@ pub(crate) fn filas_verdes(
 /// The duplicate block of the report (MAPA-FIRMA-PO), as
 /// [`relay_engine::mapa::bloque_del_reporte`] reads it: `entregar`
 /// already ran the `[mapa] duplicados` command into the report
-/// (`avisar_duplicados`), so this only copies that section — never
+/// (`revisar_duplicados`), so this only copies that section — never
 /// re-runs the command — and a missing section degrades to the single
 /// `sin mapa de duplicados (motivo)` line.
 fn bloque_mapa(entry: &Value, id: &str) -> String {
@@ -535,13 +535,21 @@ fn rechazar_sesion_ajena(
     ))
 }
 
-/// Duplicate warning (MAPA-DUPLICADOS-ENTREGA): runs `[mapa] duplicados`
-/// over the diff and appends the outcome to the delivery report. Never
-/// refuses and never prints: a warning the gate does not judge, so the
-/// short delivery summary (parsed as JSON by callers) stays intact. Every
-/// failure mode is the engine's fail-open `sin-config`/`fallo`/`timeout`
-/// line in the report plus the measurement event in the tick log.
-pub(crate) fn avisar_duplicados(root: &Path, entry: &Value, gestion: &Path, id: &str) {
+/// Duplicate check (MAPA-DUPLICADOS-ENTREGA, GEMELOS-ANTES-DE-ENTREGAR):
+/// runs `[mapa] duplicados` once over the diff, before the delivery is
+/// recorded, and appends the outcome to the delivery report. Never prints,
+/// so the short delivery summary (parsed as JSON by callers) stays intact.
+/// Refuses only when the structured output pairs a new function with an
+/// existing twin and the report's `## Gemelos` section does not explain
+/// that pair. Every failure mode is the engine's fail-open
+/// `sin-config`/`fallo`/`timeout`/`vacio` line in the report plus the
+/// measurement event in the tick log, never a refusal.
+pub(crate) fn revisar_duplicados(
+    root: &Path,
+    entry: &Value,
+    gestion: &Path,
+    id: &str,
+) -> Result<(), String> {
     let project = PathBuf::from(texto(entry, "project"));
     let cfg = relay_config::proyecto::leer(&project)
         .ok()
@@ -562,14 +570,33 @@ pub(crate) fn avisar_duplicados(root: &Path, entry: &Value, gestion: &Path, id: 
     } else {
         Path::new(gestion_entry)
     };
+    let mut texto_reporte = String::new();
     if let Some(reporte) = relay_engine::delivery_check::report_of(gestion_ref, &ticket) {
-        if let Ok(texto_reporte) = std::fs::read_to_string(&reporte) {
+        if let Ok(leido) = std::fs::read_to_string(&reporte) {
             let _ = std::fs::write(
                 &reporte,
-                relay_engine::mapa::en_el_reporte(&texto_reporte, &resultado),
+                relay_engine::mapa::en_el_reporte(&leido, &resultado),
             );
+            texto_reporte = leido;
         }
     }
+    let pendientes = relay_engine::mapa::gemelos_sin_porque(&texto_reporte, &resultado.gemelos);
+    if pendientes.is_empty() {
+        return Ok(());
+    }
+    let comando = cfg
+        .as_ref()
+        .and_then(|c| c.duplicados.as_deref())
+        .unwrap_or("");
+    let pares: Vec<String> = pendientes.iter().map(|g| g.linea()).collect();
+    Err(format!(
+        "[regla:mapas] entrega rechazada: `[mapa] duplicados` (`{comando}`) encontró {} función(es) nueva(s) con gemelo estructural: {}. \
+         Reutiliza el gemelo, o agrega al reporte la sección `{}` con una línea por par (función nueva → gemelo: porqué); \
+         luego vuelve a entregar; no es una ronda nueva",
+        pares.len(),
+        pares.join("; "),
+        relay_engine::mapa::SECCION_GEMELOS
+    ))
 }
 
 /// Marks a replaced attempt `superseded`: its `Devuelto` event fires through
@@ -643,9 +670,10 @@ pub(crate) fn remate_entrega(
     if let Some(previo) = delivery::prior(root, id, sha)? {
         return Ok(previo);
     }
-    // MAPA-DUPLICADOS-ENTREGA: warning only, before enqueue/complete so
-    // both lanes carry it; never in `--revisar` (handled above).
-    avisar_duplicados(root, entry, &gestion, id);
+    // MAPA-DUPLICADOS-ENTREGA / GEMELOS-ANTES-DE-ENTREGAR: the single run,
+    // before enqueue/complete so both lanes carry it; never in `--revisar`
+    // (handled above).
+    revisar_duplicados(root, entry, &gestion, id)?;
     let tree = git
         .correr(&project, &["rev-parse", &format!("{sha}^{{tree}}")])
         .map_err(|e| e.to_string())?

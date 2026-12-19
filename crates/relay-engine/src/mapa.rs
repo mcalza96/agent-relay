@@ -18,8 +18,12 @@
 //! Duplicate warning at delivery (MAPA-DUPLICADOS-ENTREGA): `entregar`
 //! runs the `[mapa] duplicados` command of the project config over the
 //! dev's diff and leaves its lines in the delivery report under
-//! `## Posibles duplicados`. It is a warning, never a refusal: the gate
-//! gains no new check and the PM decides. MAPA-FIRMA-PO copies that
+//! `## Posibles duplicados`. A plain-text output is a warning only.
+//! GEMELOS-ANTES-DE-ENTREGAR: a JSON-object output carries pairs (every
+//! top-level array entry with string `name`, `file` and `twin` fields);
+//! each new function with a twin must then be reused or explained by one
+//! line in the report's `## Gemelos` section ([`gemelos_sin_porque`]),
+//! or `entregar` refuses. MAPA-FIRMA-PO copies that
 //! section (or the fail-open line's motive, as `sin mapa de duplicados
 //! (motivo)`) into the signature encargo and the delivery notice to the
 //! PM via [`bloque_del_reporte`], without re-running the command.
@@ -212,6 +216,69 @@ pub struct Resultado {
     pub ms: u128,
     /// Provider output kept for the report section (`None` when omitted).
     pub cuerpo: Option<String>,
+    /// New functions paired with an existing twin (structured output only).
+    pub gemelos: Vec<Gemelo>,
+}
+
+/// One new function the duplicate command paired with an existing
+/// structural twin (GEMELOS-ANTES-DE-ENTREGAR).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gemelo {
+    /// Name of the new function.
+    pub nueva: String,
+    /// File of the new function (empty when the provider omits it).
+    pub archivo: String,
+    /// The existing twin as the provider names it (`name (file)`).
+    pub gemelo: String,
+}
+
+impl Gemelo {
+    /// `nueva (archivo) → gemelo`: the pair as the report and the refusal
+    /// show it.
+    #[must_use]
+    pub fn linea(&self) -> String {
+        if self.archivo.is_empty() {
+            format!("{} → {}", self.nueva, self.gemelo)
+        } else {
+            format!("{} ({}) → {}", self.nueva, self.archivo, self.gemelo)
+        }
+    }
+
+    /// The twin's bare name (`gemelo` up to its ` (file)` suffix).
+    fn nombre_gemelo(&self) -> &str {
+        self.gemelo
+            .split(" (")
+            .next()
+            .unwrap_or(&self.gemelo)
+            .trim()
+    }
+}
+
+/// Report body when a structured output pairs no new function.
+pub const SIN_GEMELOS: &str = "ninguna función nueva con gemelo estructural";
+
+/// Pairs of a structured provider output: every entry of a top-level
+/// array that carries string `name` and `twin` fields. `None` when the
+/// output is not a JSON object (a plain-text provider stays a warning).
+fn gemelos_de(salida: &str) -> Option<Vec<Gemelo>> {
+    let serde_json::Value::Object(raiz) = serde_json::from_str(salida.trim()).ok()? else {
+        return None;
+    };
+    let campo =
+        |e: &serde_json::Value, k: &str| e.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    Some(
+        raiz.values()
+            .filter_map(serde_json::Value::as_array)
+            .flatten()
+            .filter_map(|e| {
+                Some(Gemelo {
+                    nueva: campo(e, "name")?,
+                    archivo: campo(e, "file").unwrap_or_default(),
+                    gemelo: campo(e, "twin")?,
+                })
+            })
+            .collect(),
+    )
 }
 
 /// Program plus argv with `{worktree}` and `{base}` replaced by whole
@@ -244,6 +311,7 @@ pub fn duplicados(cfg: Option<&MapaCfg>, worktree: &str, base: &str) -> Resultad
             motivo,
             ms: inicio.elapsed().as_millis(),
             cuerpo,
+            gemelos: Vec::new(),
         }
     };
     let Some(cfg) = cfg else {
@@ -259,6 +327,23 @@ pub fn duplicados(cfg: Option<&MapaCfg>, worktree: &str, base: &str) -> Resultad
     let max = usize::try_from(cfg.max_chars).unwrap_or(usize::MAX);
     match correr(&programa, &args, worktree, tope) {
         Ok(salida) => {
+            if let Some(gemelos) = gemelos_de(&salida) {
+                let cuerpo = if gemelos.is_empty() {
+                    SIN_GEMELOS.to_string()
+                } else {
+                    gemelos
+                        .iter()
+                        .map(Gemelo::linea)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                let chars = cuerpo.chars().count();
+                return Resultado {
+                    candidatos: gemelos.len(),
+                    gemelos,
+                    ..fin(&programa, 0, chars, None, Some(cuerpo))
+                };
+            }
             let recorte: String = salida.chars().take(max).collect();
             let recorte = recorte.trim().to_string();
             if recorte.is_empty() {
@@ -270,6 +355,24 @@ pub fn duplicados(cfg: Option<&MapaCfg>, worktree: &str, base: &str) -> Resultad
         }
         Err(motivo) => fin(&programa, 0, 0, Some(motivo), None),
     }
+}
+
+/// Heading of the section where the dev explains each kept twin.
+pub const SECCION_GEMELOS: &str = "## Gemelos";
+
+/// The pairs `reporte` does not explain: a pair is explained by one line
+/// of its `## Gemelos` section naming both the new function and its twin.
+#[must_use]
+pub fn gemelos_sin_porque<'a>(reporte: &str, gemelos: &'a [Gemelo]) -> Vec<&'a Gemelo> {
+    let seccion = cuerpo_de_seccion(reporte, SECCION_GEMELOS).unwrap_or_default();
+    gemelos
+        .iter()
+        .filter(|g| {
+            !seccion
+                .lines()
+                .any(|l| l.contains(g.nueva.as_str()) && l.contains(g.nombre_gemelo()))
+        })
+        .collect()
 }
 
 /// One line per run in the tick log: provider, candidates, chars and
@@ -352,12 +455,19 @@ pub fn en_el_reporte(texto: &str, resultado: &Resultado) -> String {
 /// The duplicate section `texto` carries (the one [`en_el_reporte`]
 /// wrote), heading included, or `None` without a non-empty section.
 fn seccion_de(texto: &str) -> Option<String> {
+    cuerpo_de_seccion(texto, SECCION_DUPLICADOS)
+        .map(|cuerpo| format!("{SECCION_DUPLICADOS}\n\n{cuerpo}"))
+}
+
+/// Trimmed body of the `encabezado` section of `texto` (up to the next
+/// `## ` heading), or `None` without a non-empty one.
+fn cuerpo_de_seccion(texto: &str, encabezado: &str) -> Option<String> {
     let mut cuerpo: Vec<&str> = Vec::new();
     let mut dentro = false;
     for linea in texto.lines() {
         let recorte = linea.trim();
         if !dentro {
-            if recorte == SECCION_DUPLICADOS {
+            if recorte == encabezado {
                 dentro = true;
             }
             continue;
@@ -371,10 +481,7 @@ fn seccion_de(texto: &str) -> Option<String> {
         return None;
     }
     let cuerpo = cuerpo.join("\n").trim().to_string();
-    if cuerpo.is_empty() {
-        return None;
-    }
-    Some(format!("{SECCION_DUPLICADOS}\n\n{cuerpo}"))
+    (!cuerpo.is_empty()).then_some(cuerpo)
 }
 
 /// The motive of the fail-open line [`bloque`] wrote, or `None` when
@@ -952,6 +1059,7 @@ mod pruebas {
             motivo,
             ms: 1,
             cuerpo: cuerpo.map(str::to_string),
+            gemelos: Vec::new(),
         }
     }
 
