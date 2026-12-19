@@ -21,6 +21,15 @@ fn orca_vistas_opens_one_tab_per_viewable_session_and_is_idempotent() {
     let bin = tmp.path().join("bin");
     fs::create_dir_all(&bin).unwrap();
     let (_, log) = relay_harness::testkit::orca_falso(&bin, false);
+    // The fake orca runs each tab's command: the view command must hit a
+    // double too, never the machine's real harness (it would attach to the
+    // owner's running service).
+    let opencode = bin.join("opencode");
+    fs::write(&opencode, "#!/bin/sh\nexit 0\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&opencode, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let gestion = tmp.path().join("gestion");
     let inbox = gestion.join("inbox");
     let repo = tmp.path().join("app");
