@@ -79,8 +79,10 @@ pub fn cerrar_pr_huerfana(
     }
     let pr = datos.get("pr").and_then(Value::as_u64).filter(|n| *n > 0)?;
     let comentario = comentario_huerfana(sha);
-    gh.cerrar_pr(proyecto, pr, &comentario).ok()?;
-    Some(comentario)
+    // A PR the forge already has merged/closed is done: no close, no comment.
+    relay_git::retirar_pr(gh, proyecto, pr, &comentario)
+        .ok()?
+        .then_some(comentario)
 }
 
 /// The `cerrado-por` stamp: when the tip is already in main but the request
@@ -199,6 +201,21 @@ mod pruebas {
         );
         assert_eq!(
             cerrar_pr_huerfana(&mut gh, "/p/app", &json!({"pr": 0}), &sha, true),
+            None
+        );
+        assert!(gh.cerradas.is_empty() && gh.comentarios.is_empty());
+    }
+
+    #[test]
+    fn a_merged_pr_is_neither_closed_nor_commented() {
+        use relay_core::testkit::github::FalsoGitHub;
+        let sha = "d".repeat(40);
+        let mut gh = FalsoGitHub::default().con(
+            "pr view 7",
+            Ok(r#"{"state":"MERGED","mergeCommit":{"oid":"abc"}}"#),
+        );
+        assert_eq!(
+            cerrar_pr_huerfana(&mut gh, "/p/app", &json!({"pr": 7}), &sha, true),
             None
         );
         assert!(gh.cerradas.is_empty() && gh.comentarios.is_empty());

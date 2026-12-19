@@ -297,7 +297,15 @@ fn un_aviso_que_falla_sigue_pendiente_y_se_reintenta() {
         .expect_err("an invalid mailbox fails the pass");
     assert_eq!(
         pendientes(&mundo.base),
-        vec![("P-9:EnRevision->PrAbierta:po".to_string(), "po".to_string())],
+        vec![
+            ("P-9:EnRevision->PrAbierta:po".to_string(), "po".to_string()),
+            // RONDA-POR-HEAD: the new head's round, queued after the
+            // notices, waits for the pass the failure aborted.
+            (
+                format!("P-9:revisores:{}", "d".repeat(40)),
+                "revisores".to_string()
+            ),
+        ],
         "the failed notice stays pending"
     );
     *po.borrow_mut() = "PO".to_string();

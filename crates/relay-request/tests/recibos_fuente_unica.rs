@@ -93,13 +93,11 @@ fn readers_match_the_file_walk_without_a_base() {
         relay_request::recibos::pedidos_de_pr(&root, 9),
         vec!["T-A--PM-x--1".to_string()]
     );
+    // RONDA-POR-HEAD: the head is read from the events only; without a base
+    // no request has one (the table test below reads both PRs).
     assert_eq!(
         relay_request::recibos::head_registrado(&root, 7).expect("head"),
-        Some(HEAD7.to_string())
-    );
-    assert_eq!(
-        relay_request::recibos::head_registrado(&root, 9).expect("head"),
-        Some(HEAD9.to_string())
+        None
     );
     let rutas: BTreeMap<String, PathBuf> = relay_log::receipts_with_path_at(&root)
         .into_iter()
@@ -118,6 +116,22 @@ fn readers_match_the_file_walk_from_the_table() {
     let mut base = relay_log::conectar(&relay_log::ruta_db(&root)).expect("base");
     let informe = relay_log::importar(&mut base, &root).expect("importa");
     assert!(informe.sin_mapear.is_empty(), "{informe:?}");
+    // RONDA-POR-HEAD: the head is read from the events. The importer gives
+    // the live receipts theirs; the archived delivered D (PR 7) stands for an
+    // order whose events the base already held while it was live.
+    let d = "T-D--PM-x--1";
+    let doc_d: serde_json::Value =
+        serde_json::from_str(&doc(d, "delivered", 7, HEAD7)).expect("doc");
+    relay_log::importar_recibo(
+        &mut base,
+        &root,
+        &relay_core::ids::PedidoId::nuevo(d).expect("id"),
+        &doc_d,
+        "2026-11-01T00:00:00Z",
+        "test",
+        "test/d#1",
+    )
+    .expect("d events");
     drop(base);
     let (todos, de_pr7) = esperados();
     let recibos = relay_log::receipts_at(&root);
@@ -134,6 +148,10 @@ fn readers_match_the_file_walk_from_the_table() {
     assert_eq!(
         relay_request::recibos::head_registrado(&root, 7).expect("head"),
         Some(HEAD7.to_string())
+    );
+    assert_eq!(
+        relay_request::recibos::head_registrado(&root, 9).expect("head"),
+        Some(HEAD9.to_string())
     );
     let rutas: BTreeMap<String, PathBuf> = relay_log::receipts_with_path_at(&root)
         .into_iter()

@@ -3,9 +3,9 @@
 //! el tercer rojo se rechaza; un rojo en un test que la PR sí toca
 //! devuelve el pedido como hoy. A través de `mergear`, que ya existe.
 //!
-//! Montaje como `merge_cli.rs` (recibos en archivos): el primer `mergear`
-//! deja Firmada + EncoladaMerge; el rojo se registra encima y el segundo
-//! `mergear` es el que reencola.
+//! Montaje como `merge_cli.rs` (recibo con sus eventos, RONDA-POR-HEAD):
+//! el primer `mergear` deja Firmada + EncoladaMerge tipadas; el rojo se
+//! registra encima y el segundo `mergear` es el que reencola.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::estado::Estado;
@@ -81,7 +81,7 @@ fn lanzar(c: &Caso) {
 fn recibo(c: &Caso) {
     let d = json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": c.head,
                    "project": c.project, "commit": "c1", "pm": ACTOR, "preview": ""});
-    std::fs::write(c.root.join(".lanzar/T-1.delivery"), d.to_string()).unwrap();
+    crate::recibo_tipado::escribir(&c.root, &d);
 }
 
 fn sha(s: &str) -> Sha {
@@ -121,23 +121,11 @@ fn primer_encolado(c: &Caso, f: &FalsoGitHub) {
 }
 
 /// Rojo del gate de merge sobre el head: el pedido queda `Devuelto` por el
-/// veredicto, no por una revisión. La primera encolada (solo archivos, sin
-/// base) no deja huella tipada; se registra la `EncoladaMerge` que
-/// producción sí caminó al encolar y encima el veredicto rojo. `n`
-/// numera los orígenes (`origen` es UNIQUE en `eventos`).
+/// veredicto, no por una revisión. Cada `mergear` ya dejó su `EncoladaMerge`
+/// tipada; aquí solo entra el veredicto rojo. `n` numera los orígenes
+/// (`origen` es UNIQUE en `eventos`).
 fn rojo_merge(c: &Caso, n: u32) {
     let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).expect("eventos.db");
-    relay_log::registrar(
-        &mut base,
-        &Evento::EncoladaMerge {
-            pedido: pedido_id(),
-            actor: actor(),
-            en: en(),
-        },
-        &format!("encolada-{n}"),
-        None,
-    )
-    .expect("registra la encolada previa al rojo");
     relay_log::registrar(
         &mut base,
         &Evento::GateTerminado {
@@ -393,20 +381,9 @@ fn la_devolucion_de_revision_no_reencola() {
     recibo(&c);
     let f = FalsoGitHub::default();
     primer_encolado(&c, &f);
-    // Devolución de revisión (sin GateTerminado): la encolada que
-    // producción sí caminó y encima el Devuelto del PM.
+    // Devolución de revisión (sin GateTerminado): sobre la encolada que
+    // dejó `mergear`, el Devuelto del PM.
     let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).expect("eventos.db");
-    relay_log::registrar(
-        &mut base,
-        &Evento::EncoladaMerge {
-            pedido: pedido_id(),
-            actor: actor(),
-            en: en(),
-        },
-        "encolada-revision",
-        None,
-    )
-    .expect("registra la encolada previa a la revisión");
     relay_log::registrar(
         &mut base,
         &Evento::Devuelto {

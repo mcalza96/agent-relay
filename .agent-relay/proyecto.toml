@@ -41,10 +41,18 @@ gate = [
 # merges. A BROKEN lock means a step regained a path to the queue. Fails
 # closed when mcview is missing; `grep` until mcview exits nonzero on BROKEN
 # (mcview T-RUST-19CA).
+# GATE-CHEQUEO-WINDOWS (dueño 2026-12-19): the local gate runs on macOS only,
+# so a `std::os::unix` without `#[cfg(unix)]` reached main twice on 12-19
+# (#2127, #2117) and only Windows CI saw it. A quick cross-check compiles
+# every target for Windows before the merge. Fails closed when the target or
+# mingw-w64 is missing, like mcview above (machine requirement in
+# CONTRIBUTING.md). It builds into the tree's own `target/` (freed by
+# `[resources] build_dirs`) through the shared sccache, like the other phases.
 gate_entrega = [
   { cmd = "cargo fmt --check", quick = true },
   { cmd = "salida=$(mcview --locks) && ! printf '%s' \"$salida\" | grep -q BROKEN", quick = true },
   { cmd = "CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets -- -D warnings", quick = true },
+  { cmd = "cargo check --workspace --all-targets --target x86_64-pc-windows-gnu", quick = true },
   "CARGO_BUILD_JOBS=6 cargo nextest run --profile ci {seleccion}",
   'git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check',
 ]
@@ -220,7 +228,7 @@ espera_max_min = 45
 comando = ["codegraph context {titulo} -p {proyecto} --no-code -n 40", "mcview --orient {file} --no-twins"]
 consulta = "mcview --orient {q} --no-twins"
 alta = ["codegraph context {titulo} -p {proyecto} --no-code -n 40", "mcview --orient {file}"]
-duplicados = "mcview --diff {base}"
+duplicados = "mcview --diff {base} --json"
 preparar = [{ listo = "mcview.toml", comando = "mcview --init" }, { listo = ".codegraph", comando = "codegraph init -i" }]
 compactacion = ["codegraph context {files} -p {proyecto} --no-code -n 30", "mcview --orient {principal} --no-twins"]
 herramientas = ["mcview", "codegraph"]
@@ -386,6 +394,9 @@ max_sin_rango = 300
 [entrega.mapas]
 orientar = ["mcview --orient", "mcview_orient"]
 existe = ["mcview --exists", "mcview_exists"]
+# Only files the map provider indexes need an existence query: mcview
+# indexes the language its `mcview.toml` declares (rust).
+codigo = ["rs"]
 
 # REVISORES-AL-REGISTRAR (dueño 2026-12-19): al registrar un head, el motor
 # encola una sesión de revisión por lente (solo lectura, una vuelta, en el

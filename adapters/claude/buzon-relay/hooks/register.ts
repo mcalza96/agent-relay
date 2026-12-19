@@ -14,6 +14,10 @@ const avisados = atom(
 // Turno del hilo principal en curso: no se inyecta nada mientras dura.
 let enTurno = false
 
+// IDENTIDAD-AGENTE: token acuñado por relay para esta sesión (sobrevive a
+// `/clear`). Se lee una vez por evento y viaja a cada comando hijo.
+let tokenAgente: string | undefined
+
 type Revisar = (ruta: string) => Promise<void>
 let revisar: Revisar | null = null
 let raizInbox: string | null = null
@@ -34,7 +38,12 @@ function entorno(sesion: string | undefined, buzon?: string | null) {
   return {
     ...(sesion ? { AGENT_RELAY_SESION: sesion } : {}),
     ...(buzon ? { AGENT_RELAY_BUZON: buzon } : {}),
+    ...(tokenAgente ? { AGENT_RELAY_AGENTE: tokenAgente } : {}),
   }
+}
+
+async function leerToken($: any): Promise<void> {
+  tokenAgente = (await $.env.get('AGENT_RELAY_AGENTE'))?.trim() || undefined
 }
 
 // IDENTIDAD-POR-REGISTRO: el plugin no adivina rutas. `relay quien` (el núcleo)
@@ -112,6 +121,7 @@ export const register: Register = on => {
   // por evento, sin reloj y sin lanzar procesos mientras no cambia.
   on('classic.SessionStart', async ($, e, next) => {
     const r = (await next(e)) ?? {}
+    await leerToken($)
     const argv = await argvDe($)
     if (!argv) return r
     const q = await quien($, argv, e.cwd.replace(/[\\/]+$/, ''), await idSesion($, e))
@@ -130,6 +140,7 @@ export const register: Register = on => {
     reresolver = null
     if (!e.isInteractive) return next(e)  // una sesión -p ya la despierta el driver
 
+    await leerToken($)
     const argv = await argvDe($)
     if (!argv) {
       $.ui.status('buzón: sin AGENT_RELAY_RELAY')

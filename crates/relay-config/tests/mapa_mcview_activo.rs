@@ -67,3 +67,31 @@ fn mcview_sigue_activo_en_todas_las_claves_mapa() {
         mapa.preparar.iter().map(|p| &p.comando).collect::<Vec<_>>()
     );
 }
+
+/// BASE-DE-TRABAJO-UNICA: the existence query only applies to files the map
+/// provider indexes. mcview indexes the language its own `mcview.toml`
+/// declares (`rust` here), so `[entrega.mapas] codigo` names `rs` and a
+/// `.toml` never needs an existence query (#2119 was refused over
+/// `adapters/orca/adapter.toml`).
+#[test]
+fn existencia_solo_para_lo_que_mcview_indexa() {
+    let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mcview = std::fs::read_to_string(raiz.join("mcview.toml")).expect("mcview.toml");
+    assert!(
+        mcview.contains("language = \"rust\""),
+        "mcview.toml declara rust; si cambió, ajusta `codigo`"
+    );
+    let config =
+        relay_config::proyecto::leer_estricto(&raiz).expect("own proyecto.toml parses strict");
+    let mapas = config
+        .entrega
+        .and_then(|e| e.mapas)
+        .expect("[entrega.mapas] is declared");
+    let codigo: Vec<String> = mapas
+        .codigo
+        .iter()
+        .map(|c| c.trim_start_matches('.').to_ascii_lowercase())
+        .collect();
+    assert!(codigo.iter().any(|c| c == "rs"), "codigo: {codigo:?}");
+    assert!(!codigo.iter().any(|c| c == "toml"), "codigo: {codigo:?}");
+}

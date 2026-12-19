@@ -304,7 +304,7 @@
           ]
         },
         "duplicados": {
-          "description": "`[mapa] duplicados`: command template with `{worktree}` and `{base}`\nplaceholders; its stdout lines feed the delivery report's\n`## Posibles duplicados` section. Absent changes nothing but the\n`sin-config` note in that report.",
+          "description": "`[mapa] duplicados`: command template with `{worktree}` and `{base}`\nplaceholders; its stdout lines feed the delivery report's\n`## Posibles duplicados` section. A JSON-object stdout whose arrays\ncarry `name`/`file`/`twin` entries lists new functions with a twin:\neach must be explained in the report's `## Gemelos` section or\n`entregar` refuses. Absent changes nothing but the `sin-config`\nnote in that report.",
           "type": [
             "string",
             "null"
@@ -916,7 +916,7 @@
     },
     "RevisoresCfg": {
       "additionalProperties": false,
-      "description": "`[revisores]`: consultive reviewer sessions the motor launches when\n`registrar-pr` accepts a head (REVISORES-AL-REGISTRAR).\n\nAbsent section: nothing runs. `n` caps how many lenses run per head and\n`lentes` names them in order (one session per lens, the executor comes\nfrom `[roles.revisor]`). The verdict is consultive: it reaches the PM\nbefore its own `revisar` and never blocks a merge.",
+      "description": "`[revisores]`: consultive reviewer sessions the motor launches when the\nPR head changes (REVISORES-AL-REGISTRAR, RONDA-POR-HEAD).\n\nAbsent section: nothing runs. `n` caps how many lenses run per head and\n`lentes` names them in order (one session per lens, the executor comes\nfrom `[roles.revisor]`). The verdict is consultive: it reaches the PM\nbefore its own `revisar` and never blocks a merge.",
       "properties": {
         "lentes": {
           "default": [],

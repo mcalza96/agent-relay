@@ -170,10 +170,15 @@ pub fn encolar_entrega(
 #[must_use]
 pub fn entorno_sin_identidad(relay: &Path) -> Vec<(String, String)> {
     let skill = relay.parent().and_then(Path::parent).unwrap_or(relay);
-    let mut fuera: Vec<String> = ["AGENT_RELAY_BUZON", "PM_LINE", "AGENT_RELAY_SESION"]
-        .iter()
-        .map(|v| (*v).to_string())
-        .collect();
+    let mut fuera: Vec<String> = [
+        "AGENT_RELAY_BUZON",
+        "PM_LINE",
+        "AGENT_RELAY_SESION",
+        relay_core::identidad::VARIABLE,
+    ]
+    .iter()
+    .map(|v| (*v).to_string())
+    .collect();
     for a in crate::firmante::adapters(&crate::firmante::dir_adapters(skill)) {
         fuera.extend(a.variables_sesion);
     }

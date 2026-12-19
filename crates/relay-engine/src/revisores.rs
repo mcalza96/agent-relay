@@ -1,6 +1,8 @@
-//! Native reviewers at registration (REVISORES-AL-REGISTRAR).
+//! Native reviewers per PR head (REVISORES-AL-REGISTRAR, RONDA-POR-HEAD).
 //!
-//! When `registrar-pr` accepts a head, the motor enqueues one consultive
+//! When the PR head of a request changes (a `PrAbierta` at a new head, from
+//! `registrar-pr` or from a push), the transition asks for
+//! `Efecto::LaunchReviewers` and the motor enqueues one consultive
 //! review per lens into the launch queue (same queue, same machine quota as a
 //! dev). A reviewer runs once, fresh, reading only in the request's worktree
 //! at that head, and writes one JSON verdict. The motor records it as
@@ -163,17 +165,6 @@ pub fn render(plantilla: &str, datos: &[(&str, &str)]) -> String {
         salida = salida.replace(&format!("{{{{{clave}}}}}"), valor);
     }
     salida
-}
-
-/// The head the receipt stands for (the registered PR head).
-#[must_use]
-pub fn head_vigente(root: &Path, pedido: &str) -> Option<String> {
-    let recibo = crate::receipt_base::show(root, pedido)?;
-    ["pr_head", "commit"]
-        .iter()
-        .find_map(|k| recibo.get(*k).and_then(Value::as_str))
-        .filter(|h| !h.is_empty())
-        .map(str::to_string)
 }
 
 /// Enqueues one review per lens for `e.head`, after retiring the pending
@@ -345,24 +336,47 @@ pub fn registrar_lanzamiento(
     Ok(())
 }
 
-/// Hook of `registrar-pr`: with `[revisores]` declared, enqueues the round for
-/// the accepted head. A review failure never fails a registration (the caller
-/// prints it).
-pub fn al_registrar(
+/// Runs the engine's `LaunchReviewers` effect (RONDA-POR-HEAD): with
+/// `[revisores]` declared, enqueues the round for `head` of `pedido`. A head
+/// that is no longer the current one, or an order that left the PR stages
+/// (merged, closed, discarded), has nothing to review. The launch record
+/// names the project, ticket and worktree; the diff base is `origin/main`
+/// (the launch base when it cannot be read).
+pub fn lanzar_ronda(
     root: &Path,
-    entry: &Value,
-    recibo: &Value,
-    base: &str,
+    pedido: &str,
+    head: &str,
     git: &dyn Git,
 ) -> Result<Vec<String>, String> {
-    let project = Path::new(texto(entry, "project"));
+    use relay_core::estado::Estado;
+    if relay_log::head_vigente_at(root, pedido).as_deref() != Some(head) {
+        return Ok(Vec::new());
+    }
+    let pid = relay_core::ids::PedidoId::nuevo(pedido).map_err(|e| e.to_string())?;
+    let estado = relay_log::connect_if_present(&relay_log::ruta_db(root))
+        .and_then(|b| relay_log::proyeccion::leer(&b, &pid).ok().flatten())
+        .map(|p| p.estado().clone());
+    if !matches!(
+        estado,
+        Some(Estado::PrAbierta { .. } | Estado::Firmada { .. } | Estado::EnColaMerge)
+    ) {
+        return Ok(Vec::new());
+    }
+    let entry = relay_log::launches_at(root)
+        .into_iter()
+        .rev()
+        .find(|e| texto(e, "id") == pedido)
+        .ok_or_else(|| format!("{pedido}: sin registro de lanzamiento"))?;
+    let project = Path::new(texto(&entry, "project"));
     let Some(cfg) = config(project) else {
         return Ok(Vec::new());
     };
-    let head = texto(recibo, "pr_head");
-    if head.is_empty() {
-        return Ok(Vec::new());
-    }
+    let base = git
+        .correr(project, &["rev-parse", "origin/main"])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| texto(&entry, "base").to_string());
     let conf = proyecto::leer(project).map_err(|e| e.to_string())?;
     let roles = conf.roles_vigentes();
     let harness = relay_config::roles::harness(&roles, ROL)
@@ -373,14 +387,14 @@ pub fn al_registrar(
         .unwrap_or_default();
     let e = Encargo {
         root,
-        pedido: texto(entry, "id"),
-        ticket: texto(entry, "ticket"),
-        pm: texto(entry, "pm"),
+        pedido,
+        ticket: texto(&entry, "ticket"),
+        pm: texto(&entry, "pm"),
         head,
-        base,
+        base: &base,
         project,
-        gestion: texto(entry, "gestion"),
-        workdir: Path::new(texto(entry, "directory")),
+        gestion: texto(&entry, "gestion"),
+        workdir: Path::new(texto(&entry, "directory")),
         harness: &harness,
         modelo: &modelo,
     };
@@ -702,7 +716,7 @@ pub fn procesar(
             retirar(root, entry, "entrada de revisión incompleta");
             continue;
         }
-        let vigente = head_vigente(root, pedido);
+        let vigente = relay_log::head_vigente_at(root, pedido);
         if vigente.as_deref() != Some(head) {
             retirar(root, entry, "head ya no vigente");
             continue;
@@ -875,7 +889,7 @@ fn retirar(root: &Path, entry: &Value, motivo: &str) {
 /// «revisión en curso/no disponible». Never a requirement.
 #[must_use]
 pub fn linea_para_revisar(root: &Path, pedido: &str) -> String {
-    let head = head_vigente(root, pedido);
+    let head = relay_log::head_vigente_at(root, pedido);
     let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
         return "Revisores: revisión en curso/no disponible".to_string();
     };
@@ -1101,7 +1115,7 @@ mod pruebas {
         let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
         let pid = PedidoId::nuevo("P-1").unwrap();
         let doc = json!({
-            "id": "P-1", "status": "registrado", "pr": 7, "pr_head": head,
+            "id": "P-1", "status": "delivered", "pr": 7, "pr_head": head,
             "commit": head, "ticket": "T-1", "branch": "dev/T-1", "base": head,
             "intento": "I-1", "project": c.project.to_string_lossy(),
             "directory": c.workdir.to_string_lossy(),
@@ -1414,7 +1428,10 @@ mod pruebas {
             .unwrap_or("")
             .contains("sin escribir su veredicto"));
         // The order kept its state and the claim was retired.
-        assert_eq!(head_vigente(&c.root, "P-1").as_deref(), Some(h.as_str()));
+        assert_eq!(
+            relay_log::head_vigente_at(&c.root, "P-1").as_deref(),
+            Some(h.as_str())
+        );
         assert!(cola(&c)
             .iter()
             .all(|e| !e.suffix.ends_with(relay_log::CLAIM_SUFFIX)));
@@ -1638,14 +1655,139 @@ mod pruebas {
     #[test]
     fn sin_config_de_revisores_no_se_encola_nada() {
         let c = caso(None);
-        let entry = json!({
-            "id": "P-1", "ticket": "T-1", "pm": "PM-1",
+        lanzar_p1(&c);
+        sembrar_pedido(&c, &head('a'));
+        let ids = lanzar_ronda(&c.root, "P-1", &head('a'), &GitCli).unwrap();
+        assert!(ids.is_empty(), "{ids:?}");
+        assert!(cola(&c).is_empty());
+    }
+
+    /// Writes the launch record of `P-1` (the fields the round reads).
+    fn lanzar_p1(c: &Caso) {
+        let entrada = json!({
+            "id": "P-1", "ticket": "T-1", "pm": "PM-1", "branch": "dev/T-1",
+            "base": "0123456789abcdef0123456789abcdef01234567",
             "project": c.project.to_string_lossy(), "gestion": c.gestion,
             "directory": c.workdir.to_string_lossy(),
         });
-        let recibo = json!({"pr_head": head('a')});
-        let ids = al_registrar(&c.root, &entry, &recibo, &head('b'), &GitCli).unwrap();
-        assert!(ids.is_empty(), "{ids:?}");
-        assert!(cola(&c).is_empty());
+        std::fs::create_dir_all(c.root.join(".lanzar")).unwrap();
+        std::fs::write(c.root.join(".lanzar/log"), format!("{entrada}\n")).unwrap();
+    }
+
+    /// A `PrAbierta` of `P-1` at `head` written straight as an event, the way
+    /// a push or a cohort re-place lands it (no `registrar-pr`).
+    fn pr_abierta(c: &Caso, head: &str) {
+        use relay_core::evento::{Actor, Evento, Instante};
+        use relay_core::ids::{NumeroPr, Sha};
+        let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        let evento = Evento::PrAbierta {
+            pedido: PedidoId::nuevo("P-1").unwrap(),
+            pr: NumeroPr::nuevo(7).unwrap(),
+            head: Sha::nuevo(head).unwrap(),
+            actor: Actor::nuevo("empujar").unwrap(),
+            en: Instante::nuevo("2026-12-19T00:01:00Z").unwrap(),
+        };
+        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
+        relay_log::registrar(&mut base, &evento, &format!("test/push#{n}"), None).unwrap();
+    }
+
+    /// Runs the engine's event-scoped effects pass once.
+    fn pasar_efectos(c: &Caso) {
+        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        relay_avisos::drenar::entregar_avisos(
+            &base,
+            &c.root,
+            1_800_000_000,
+            &crate::efectos_motor::EfectosMotor::new(&c.root),
+        )
+        .unwrap();
+    }
+
+    /// Pending (not discarded) reviewer requests per head.
+    fn pendientes(c: &Caso, h: &str) -> usize {
+        cola(c)
+            .iter()
+            .filter(|x| x.data["head"].as_str() == Some(h) && x.suffix == ".json")
+            .count()
+    }
+
+    // RONDA-POR-HEAD (a): a head that moves without a successful
+    // `registrar-pr` (a push whose registration is refused afterwards) still
+    // gets its round: the round is the engine's effect of the new head.
+    #[test]
+    fn a_new_head_without_registration_enqueues_its_round() {
+        let c = caso(Some(CONFIG));
+        lanzar_p1(&c);
+        let (h1, h2) = (head('a'), head('b'));
+        sembrar_pedido(&c, &h1);
+        pr_abierta(&c, &h2);
+        pasar_efectos(&c);
+        assert_eq!(pendientes(&c, &h2), 2, "{:?}", cola(&c));
+        assert_eq!(pendientes(&c, &h1), 0, "the old head is not reviewed");
+    }
+
+    // RONDA-POR-HEAD (b): reviewer, signature and merge read one head for
+    // the same PR, the order's last `PrAbierta`, even when the receipt was
+    // not rewritten (a cohort re-place lands only the event).
+    #[test]
+    fn reviewer_signature_and_merge_read_the_same_head() {
+        let c = caso(Some(CONFIG));
+        let (h1, h2) = (head('a'), head('b'));
+        sembrar_pedido(&c, &h1);
+        pr_abierta(&c, &h2);
+        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        let eventos = relay_log::head_vigente(&base, "P-1").unwrap();
+        assert_eq!(eventos.as_deref(), Some(h2.as_str()));
+        // Signature (`firma_nativa::juzgar`) and merge (`merge_cli`,
+        // `merge_auto`) read the PR head through `head_registrado`.
+        assert_eq!(
+            relay_request::recibos::head_registrado(&c.root, 7).unwrap(),
+            eventos
+        );
+        // The reviewer keeps only a verdict of that same head.
+        let entry = json!({
+            "id": id("P-1", &h2, LENTE_INVERSO), "rol": ROL, "revisado": "P-1",
+            "head": h2, "lente": LENTE_INVERSO, "lentes": [LENTE_INVERSO],
+            "ticket": "T-1", "pm": "PM-1",
+        });
+        let salida = json!({
+            "pedido": "P-1", "head_revisado": h2, "lente": LENTE_INVERSO,
+            "veredicto": "ok", "hallazgos": [],
+        })
+        .to_string();
+        assert!(matches!(
+            recibir(&c.root, &entry, &salida, &Mundo).unwrap(),
+            Procesado::Registrado(_)
+        ));
+    }
+
+    // RONDA-POR-HEAD (c): the same head registered twice is one round, even
+    // when the first one fell: relaunching a fallen round is another act.
+    #[test]
+    fn the_same_head_twice_is_one_round() {
+        let c = caso(Some(CONFIG));
+        lanzar_p1(&c);
+        let (h1, h2) = (head('a'), head('b'));
+        sembrar_pedido(&c, &h1);
+        pr_abierta(&c, &h2);
+        pasar_efectos(&c);
+        for x in cola(&c) {
+            let mut d = x.data.clone();
+            d["_path"] = json!(x.path.to_string_lossy());
+            retirar(&c.root, &d, "cayó");
+        }
+        assert_eq!(pendientes(&c, &h2), 0, "the round fell");
+        pr_abierta(&c, &h2);
+        pasar_efectos(&c);
+        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        let rondas: i64 = base
+            .query_row(
+                "SELECT COUNT(*) FROM outbox WHERE clave LIKE '%:revisores:' || ?1",
+                [h2.as_str()],
+                |f| f.get(0),
+            )
+            .unwrap();
+        assert_eq!(rondas, 1);
+        assert_eq!(pendientes(&c, &h2), 0, "no second round for the same head");
     }
 }

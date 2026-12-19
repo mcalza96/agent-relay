@@ -951,6 +951,71 @@ fn a_red_obligation_without_movement_stays_open() {
     assert_eq!(abiertos(&db).expect("rows").len(), 1, "still owed");
 }
 
+/// COMPROMISO-PR-AVANCE: a relaunch of the PR's ticket within the term is
+/// progress on the `pr:` commitment, not silence — even though the relaunch
+/// names no PR yet (M-7065 on #2134 escalated six minutes after its dev was
+/// relaunched). Another ticket's launch stays quiet.
+#[test]
+fn a_relaunch_of_the_pr_ticket_is_progress_on_the_pr_commitment() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut db = base(tmp.path());
+    registrar_pr(&mut db, tmp.path(), "T--PM-x--1", H1, "owner/app");
+    abrir(
+        &db,
+        "PM-x",
+        "M-red",
+        "mergear",
+        TS,
+        Some(&format!("pr:owner/app#7@{H1}")),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
+
+    // Another ticket moving says nothing about PR 7.
+    escribir(
+        &mut db,
+        tmp.path(),
+        "U--PM-x--1",
+        &doc("U", "U--PM-x--1", "pending"),
+    );
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-red")).expect("q"),
+        Movimiento::Quieto,
+        "another ticket"
+    );
+
+    // The PR's ticket is relaunched: progress, the quiet clock restarts.
+    escribir(
+        &mut db,
+        tmp.path(),
+        "T--PM-x--2",
+        &doc("T", "T--PM-x--2", "pending"),
+    );
+    let Movimiento::Avance(evento, nota) = movimiento(&db, &uno(&db, "M-red")).expect("q") else {
+        panic!("a relaunch of the PR's ticket is progress");
+    };
+    assert_eq!(nota, "ticket T encolado (T--PM-x--2)");
+    relay_log::compromiso::avanzar(
+        &db,
+        &uno(&db, "M-red"),
+        evento,
+        "2026-12-08 19:00 +0000",
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("advance");
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-red")).expect("q"),
+        Movimiento::Quieto,
+        "no movement after the progress"
+    );
+    assert_eq!(
+        abiertos(&db).expect("rows").len(),
+        1,
+        "the PR is still owed"
+    );
+    sin_escrito(&db);
+}
+
 /// One gate run of project `demo` with this verdict on `m::wobbly`,
 /// through the live path: a `gate.finished` event like the gate writer
 /// records.

@@ -12,16 +12,16 @@ pub mod memo;
 pub mod worktree;
 
 pub use ancestro::{
-    ancestro, ancestro_cli, ancestro_verified, contar_rango, en_main, padres, punta_a_salvo,
-    MAIN_REF,
+    ancestro, ancestro_cli, ancestro_verified, archivos_de_trabajo, base_de_trabajo, contar_rango,
+    en_main, padres, punta_a_salvo, MAIN_REF,
 };
-pub use arbol::{arbol_fusion, base, Git, GitCli};
+pub use arbol::{arbol_fusion, Git, GitCli};
 pub use fusion::{
     empujar, es_fallo_credenciales, fusion, fusion_mecanica, fusion_temporal, mensaje_fusion,
     misma_fusion, traer_main, union_de_elementos, Mecanica, Regla, VistaPr, FETCH_SIN_CREDENCIALES,
 };
 pub use github::pulls::{abiertas, crear, identidad, PullIdentity, PullResumida};
-pub use github::{es_repositorio, es_sha40, nombre_origen, GhCli};
+pub use github::{es_repositorio, es_sha40, estado_pr, nombre_origen, retirar_pr, GhCli, PrState};
 pub use memo::{ruta_memo, MemoGit, MEMO_NOMBRE};
 
 /// What can fail in this library (`thiserror`, no `anyhow`).

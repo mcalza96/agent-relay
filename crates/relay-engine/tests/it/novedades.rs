@@ -119,6 +119,10 @@ impl relay_engine::reconciliar::Vista for TodoEnMain {
     fn relevo(&self, _datos: &serde_json::Value, _pr: u64, _head: &str) -> Option<u64> {
         None
     }
+
+    fn merge_en_cola(&self, _datos: &serde_json::Value) -> bool {
+        false
+    }
 }
 
 fn entrega(inbox: &Path, id: &str, ticket: &str) {
@@ -146,7 +150,6 @@ fn a_scoped_reconcile_touches_only_its_tickets() {
         &TodoEnMain,
         &mut acotado,
         1_765_000_000.0,
-        0.0,
         &mut memoria,
         Some(&alcance),
     );
@@ -158,7 +161,6 @@ fn a_scoped_reconcile_touches_only_its_tickets() {
         &TodoEnMain,
         &mut completo,
         1_765_000_000.0,
-        0.0,
         &mut memoria,
         None,
     );

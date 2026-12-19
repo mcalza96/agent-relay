@@ -98,6 +98,11 @@ pub trait Ejecutor {
     fn retirar_worktree(&self, _pedido: &str) -> Result<Option<String>, String> {
         Ok(None)
     }
+    /// Enqueues the reviewer round for `head` of `pedido` (RONDA-POR-HEAD).
+    /// The default does nothing, for executors that own no reviewers.
+    fn lanzar_revisores(&self, _pedido: &str, _head: &str) -> Result<(), String> {
+        Ok(())
+    }
     /// Wakes the session of `buzon` after a new message lands there. A
     /// message written without a wake waits for the next one: a PM that was
     /// busy when the original arrived never sees its reminder.
@@ -269,6 +274,35 @@ fn retirar_worktree(
                 .lineas
                 .push(format!("retirar: {} sin marcar ({e})", aviso.pedido));
         }
+    }
+}
+
+/// Enqueue one reviewer round. The row lands delivered either way: a round
+/// that cannot be enqueued never blocks the order and is said in the pass
+/// lines, not retried every pass (the review is consultive). It is not a
+/// notice, so it does not count as one delivered.
+fn lanzar_revisores(
+    base: &Connection,
+    cuando: &str,
+    aviso: &Aviso,
+    ejecutor: &dyn Ejecutor,
+    reporte: &mut Reporte,
+) {
+    let head = aviso
+        .cuerpo
+        .get("head")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let linea = match ejecutor.lanzar_revisores(&aviso.pedido, head) {
+        Ok(()) => format!("revisores: {} {head}", aviso.pedido),
+        Err(e) => format!("revisores: {} sin encolar ({e})", aviso.pedido),
+    };
+    reporte.lineas.push(linea);
+    if let Err(e) = marcar_entregado(base, cuando, aviso) {
+        reporte.omitidas += 1;
+        reporte
+            .lineas
+            .push(format!("revisores: {} sin marcar ({e})", aviso.pedido));
     }
 }
 
@@ -476,6 +510,10 @@ pub fn entregar_avisos(
             if detener_sesion(base, &cuando, &aviso, ejecutor, &mut reporte) {
                 detener_pendiente.remove(&aviso.pedido);
             }
+            continue;
+        }
+        if aviso.destinatario == relay_core::efecto::DESTINO_REVISORES {
+            lanzar_revisores(base, &cuando, &aviso, ejecutor, &mut reporte);
             continue;
         }
         if aviso.destinatario == relay_core::efecto::DESTINO_RETIRAR {

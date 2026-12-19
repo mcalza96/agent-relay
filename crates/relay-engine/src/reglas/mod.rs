@@ -71,6 +71,12 @@ pub trait Mundo {
     fn comentar(&mut self, proyecto: &str, pr: u64, texto: &str) -> Result<(), Falla>;
     /// Closes the PR with a comment.
     fn cerrar_pr(&mut self, proyecto: &str, pr: u64, comentario: &str) -> Result<(), String>;
+    /// Closes the PR once through the forge seam: `Ok(false)` when the forge
+    /// already had it merged or closed (nothing called, nothing commented).
+    /// Production wires `relay_git::retirar_pr`; doubles decide directly.
+    fn retirar_pr(&mut self, proyecto: &str, pr: u64, comentario: &str) -> Result<bool, String> {
+        self.cerrar_pr(proyecto, pr, comentario).map(|()| true)
+    }
     /// Does the request's worktree hold work on disk — commits past its
     /// base neither pushed nor integrated, or uncommitted changes
     /// (DEV-MUERTO-PRONTO)? Only the stuck sweep asks, only for a dead
