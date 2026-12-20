@@ -6,7 +6,7 @@
 
 use relay_core::efecto::Efecto;
 use relay_core::estado::{Estado, Pedido};
-use relay_core::evento::{Actor, ApprovalSource, Evento, Instante};
+use relay_core::evento::{Actor, ApprovalSource, Evento, Instante, ReturnCause};
 use relay_core::ids::{ArbolId, IntentoId, PedidoId, SesionId, Sha, Ticket};
 use relay_core::transicion::Transicion;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -107,7 +107,18 @@ pub(crate) fn escribir(
     proyeccion::guardar(tx, transicion.nuevo_pedido(), &ts)?;
     if matches!(
         evento,
-        Evento::Mergeada { .. } | Evento::Cerrado { .. } | Evento::Descartado { .. }
+        Evento::Mergeada { .. }
+            | Evento::Cerrado { .. }
+            | Evento::Descartado { .. }
+            | Evento::EncoladaMerge { .. }
+            | Evento::Approved {
+                source: ApprovalSource::Supervisor,
+                ..
+            }
+            | Evento::Devuelto {
+                cause: Some(ReturnCause::Supervisor),
+                ..
+            }
     ) {
         cerrar_compromisos(tx, evento, transicion.nuevo_pedido(), &ts)?;
     }
@@ -194,6 +205,23 @@ pub(crate) fn escribir(
                     params![clave, relay_core::efecto::DESTINO_RETIRAR, cuerpo],
                 )?;
             }
+            Efecto::Escalar { class } => {
+                // ESTADO-ESCALADO: one row per order and class; the drain
+                // opens the single commitment to the `po` role (never a
+                // mailbox literal) and sends it the decision request.
+                let cuerpo = serde_json::json!({
+                    "pedido": evento.pedido().as_str(),
+                    "tipo": "Escalated",
+                    "clase": class.as_str(),
+                })
+                .to_string();
+                let clave = format!("{}:escalar:{}", evento.pedido().as_str(), class.as_str());
+                tx.execute(
+                    "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts)
+                     VALUES(?1, ?2, ?3, NULL)",
+                    params![clave, "po", cuerpo],
+                )?;
+            }
             _ => {}
         }
     }
@@ -228,13 +256,29 @@ fn cerrar_compromisos(
     let repo = repo.filter(|r| !r.is_empty());
     let cuando = cuando_de(ts);
     let cierre = format!("hecho: {} ({})", evento.nombre(), evento.pedido().as_str());
-    crate::compromiso::cerrar_en_terminal(
-        tx,
-        num.map(|n| (n, repo.as_deref())),
-        (!matches!(evento, Evento::Descartado { .. })).then(|| pedido.ticket().as_str()),
-        &cierre,
-        &cuando,
-    )
+    // ESTADO-ESCALADO: the supervisor's act, the queue's movement or a
+    // discard ends what the escalation owed on the order itself, in the
+    // same transaction (one commitment per order).
+    let objeto = format!("pedido:{}", evento.pedido().as_str());
+    for e in crate::compromiso::abiertas_objeto(tx, &objeto)? {
+        crate::compromiso::cerrar(tx, &e.para, &e.id, &cierre, &cuando)?;
+    }
+    // The PR and ticket obligations end only on the terminal facts, as
+    // before: an approval, a return or the queue's movement is not the PR's
+    // end.
+    if matches!(
+        evento,
+        Evento::Mergeada { .. } | Evento::Cerrado { .. } | Evento::Descartado { .. }
+    ) {
+        crate::compromiso::cerrar_en_terminal(
+            tx,
+            num.map(|n| (n, repo.as_deref())),
+            (!matches!(evento, Evento::Descartado { .. })).then(|| pedido.ticket().as_str()),
+            &cierre,
+            &cuando,
+        )?;
+    }
+    Ok(())
 }
 
 /// A commitment's closing instant, in the mailbox stamp the rows carry.
@@ -711,6 +755,13 @@ fn one_event(
             actor: a(),
             en: t(),
             cause: None,
+        }),
+        Estado::Escalated { class } => Ok(Evento::Escalated {
+            pedido: p(),
+            class: *class,
+            detail: motivo_doc()?,
+            actor: a(),
+            en: t(),
         }),
         Estado::Descartado => Ok(Evento::Descartado {
             pedido: p(),

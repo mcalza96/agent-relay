@@ -6,7 +6,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::estado::Estado;
+use crate::estado::{EscalationClass, Estado};
 use crate::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha};
 
 /// Quien emite el hecho: un rol o la sesion que ejecuta.
@@ -210,6 +210,15 @@ pub enum Evento {
         actor: Actor,
         en: Instante,
     },
+    /// The order needs a human's judgment (ESTADO-ESCALADO): the class says
+    /// why it stopped and `detail` carries the evidence for the supervisor.
+    Escalated {
+        pedido: PedidoId,
+        class: EscalationClass,
+        detail: String,
+        actor: Actor,
+        en: Instante,
+    },
     /// Reintento: intento nuevo con su propia base al nacer.
     Reintentado {
         pedido: PedidoId,
@@ -355,6 +364,8 @@ impl ApprovalSource {
 pub enum ReturnCause {
     /// The reviewers' combined verdict (VEREDICTO-COMBINADO).
     Review,
+    /// The supervisor's `relay resolve ... return` (ESTADO-ESCALADO).
+    Supervisor,
 }
 
 /// How sure a reviewer lens is of its verdict (`Revisado`). A lens that left
@@ -417,6 +428,7 @@ impl Evento {
             | Self::Caido { pedido, .. }
             | Self::Devuelto { pedido, .. }
             | Self::Descartado { pedido, .. }
+            | Self::Escalated { pedido, .. }
             | Self::Reintentado { pedido, .. }
             | Self::CierreHistorico { pedido, .. }
             | Self::GateTerminado { pedido, .. }
@@ -445,6 +457,7 @@ impl Evento {
             Self::Caido { .. } => "Caido",
             Self::Devuelto { .. } => "Devuelto",
             Self::Descartado { .. } => "Descartado",
+            Self::Escalated { .. } => "Escalated",
             Self::Reintentado { .. } => "Reintentado",
             Self::CierreHistorico { .. } => "CierreHistorico",
             Self::GateTerminado { .. } => "GateTerminado",

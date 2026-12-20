@@ -43,7 +43,7 @@ pub use entorno::{
     agent_relay_dir, casa, dias_desde_civil, dias_desde_civil_checked, epoch_now, now_stamp,
     Entorno, GitHub, Reloj, Sistema,
 };
-pub use estado::{Estado, Fase, Fin, Intento, Pedido};
+pub use estado::{EscalationClass, Estado, Fase, Fin, Intento, Pedido};
 pub use evento::{Actor, ApprovalSource, Evento, Instante};
 pub use ids::{
     ArbolId, Buzon, ErrorId, IntentoId, NumeroPr, PedidoId, RaizProyecto, SesionId, Sha, Ticket,
