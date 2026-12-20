@@ -239,7 +239,7 @@ pub enum Rechazo {
 impl Rechazo {
     /// The exact message the launch prints for `ticket`.
     #[must_use]
-    pub fn texto(&self, ticket: &str) -> String {
+    pub fn mensaje(&self, ticket: &str) -> String {
         match self {
             Self::SinFila => {
                 format!("agrega la fila de {ticket} en epic-*/STATUS.md antes de lanzar")
@@ -323,7 +323,7 @@ pub fn rechazo_de(gestion: &Path, ticket: &str, retry: bool) -> Option<Rechazo> 
 /// message of [`rechazo_de`].
 #[must_use]
 pub fn refusal(gestion: &Path, ticket: &str, retry: bool) -> Option<String> {
-    rechazo_de(gestion, ticket, retry).map(|r| r.texto(ticket))
+    rechazo_de(gestion, ticket, retry).map(|r| r.mensaje(ticket))
 }
 
 /// Whether any `epic-*/STATUS.md` exists (fixtures without a gestion skip the row check).
