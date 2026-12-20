@@ -22,6 +22,49 @@ fn uso() -> i32 {
     2
 }
 
+/// The skill source: the checkout that owns this binary (a dev tree has
+/// `SKILL.md` at its root), else the installed skill. `None` when neither
+/// has the skill files.
+fn skill() -> Option<PathBuf> {
+    relay_core::raiz::raiz_repo()
+        .filter(|raiz| raiz.join("SKILL.md").is_file())
+        .or_else(|| Some(relay_core::fs::skill_dir()).filter(|s| s.join("SKILL.md").is_file()))
+}
+
+/// Writes the dev extract (SKILL-DEV-EXTRACTO) beside the generated tree:
+/// one source, the skill, and the launcher embeds the text in the dev
+/// prompt. A missing skill or a renamed heading leaves a note, never a
+/// failed `generar`.
+fn escribir_extracto_dev(proyecto: &Path, cambios: &mut Vec<String>) {
+    let Some(skill) = skill() else {
+        eprintln!(
+            "relay generar: sin skill a mano: no se genera {}",
+            relay_dist::extracto::ARCHIVO
+        );
+        return;
+    };
+    let texto = match relay_dist::extracto::dev(&skill) {
+        Ok(texto) => texto,
+        Err(motivo) => {
+            eprintln!("relay generar: {motivo}");
+            return;
+        }
+    };
+    let ruta = proyecto
+        .join(".agent-relay")
+        .join(relay_dist::extracto::ARCHIVO);
+    if std::fs::read_to_string(&ruta).ok().as_deref() == Some(texto.as_str()) {
+        return;
+    }
+    match std::fs::write(&ruta, texto) {
+        Ok(()) => cambios.push(relay_dist::extracto::ARCHIVO.to_string()),
+        Err(e) => eprintln!(
+            "relay generar: no se escribe {}: {e}",
+            relay_dist::extracto::ARCHIVO
+        ),
+    }
+}
+
 /// Adds the missing root keys before the first table, like
 /// `_completar_config`; never touches private paths.
 fn completar_config(proyecto: &Path, valor: &toml::map::Map<String, toml::Value>) -> Vec<String> {
@@ -105,6 +148,7 @@ pub fn run(args: &[String]) -> i32 {
             return 1;
         }
     }
+    escribir_extracto_dev(&proyecto, &mut cambios);
     let detalle = if cambios.is_empty() {
         "sin cambios".to_string()
     } else {
