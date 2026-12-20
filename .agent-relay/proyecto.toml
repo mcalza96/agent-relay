@@ -382,6 +382,14 @@ zonas = ["crates/relay-gate/**", "crates/relay-engine/**",
 completa = ["cargo test --workspace", "cargo nextest run --workspace"]
 seleccion = "cargo nextest run --profile ci -p <crate>"
 
+# TESTS-EN-EL-HOOK (dueño 2026-12-20): qué comando es una corrida de tests para
+# el gancho compartido de dev. Con esto la salida completa va a un archivo del
+# worktree y el dev recibe el resumen de fallas, lo que el gate correría de más
+# y si un rojo también falla en main. Prefijos, uno por runner: nada de
+# `cargo` cableado en el código.
+[tests]
+runner = ["cargo nextest run", "cargo test", "nextest run"]
+
 # LECTURA-ACOTADA (dueño 2026-12-14): la lectura sin rango de un archivo más
 # largo que esto se rechaza en sesión de dev; la relectura sin cambios
 # también. El núcleo decide (`relay-core::lectura_acotada`), cada harness lo

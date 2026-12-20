@@ -6,10 +6,9 @@
 // (`-p`, `--package`, `--test`) always passes, even when it also carries a
 // full-suite fragment. Only dev worktrees are gated: anywhere else (the main
 // checkout, CI, the gate itself) the rule abstains.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { devWorktree } from "./gestion.js";
 import { logBloqueo, shellSegments } from "./shell_guard.js";
+import { listaDeSeccion, proyectoSeccion, valorDeSeccion } from "./toml_seccion.js";
 
 export const FULL_SUITE_DEV_RULE = "full-suite-dev";
 const CONFIG_SECTION = "suite-dev";
@@ -27,57 +26,11 @@ function collapseSpaces(text) {
 // section, or a non-empty `completa` list is missing: the rule then abstains
 // instead of blocking on a doubt.
 export function suiteDevConfig(projectDir) {
-  let text;
-  try {
-    text = readFileSync(join(projectDir || ".", ".agent-relay", "proyecto.toml"), "utf8");
-  } catch {
-    return null;
-  }
-  let inSection = false;
-  const body = [];
-  for (const line of text.split("\n")) {
-    const header = line.match(/^\s*\[([^\]]+)\]\s*(?:#.*)?$/);
-    if (header) {
-      inSection = header[1].trim() === CONFIG_SECTION;
-      continue;
-    }
-    if (inSection) body.push(line);
-  }
-  if (!body.length) return null;
-  const joined = body.join("\n");
-  const full = [];
-  const assignAt = joined.search(/(^|\n)\s*completa\s*=/);
-  if (assignAt >= 0) {
-    const open = joined.indexOf("[", assignAt);
-    if (open >= 0) {
-      const fragments = [];
-      let i = open + 1, quote = null, current = "", closed = false;
-      while (i < joined.length) {
-        const c = joined[i];
-        if (quote) {
-          if (c === quote) {
-            fragments.push(current);
-            current = "";
-            quote = null;
-          } else current += c;
-        } else if (c === '"' || c === "'") quote = c;
-        else if (c === "]") {
-          closed = true;
-          break;
-        }
-        i++;
-      }
-      if (closed)
-        for (const fragment of fragments) {
-          const clean = collapseSpaces(fragment);
-          if (clean) full.push(clean);
-        }
-    }
-  }
+  const cuerpo = proyectoSeccion(projectDir, CONFIG_SECTION);
+  if (cuerpo === null) return null;
+  const full = listaDeSeccion(cuerpo, "completa").map(collapseSpaces).filter(Boolean);
   if (!full.length) return null;
-  const hint = joined.match(/(^|\n)\s*seleccion\s*=\s*"([^"]*)"/) ||
-    joined.match(/(^|\n)\s*seleccion\s*=\s*'([^']*)'/);
-  return { full, hint: hint ? hint[2].trim() || null : null };
+  return { full, hint: valorDeSeccion(cuerpo, "seleccion") };
 }
 
 // First full-suite fragment matched by any segment of the command, or null.

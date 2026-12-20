@@ -799,6 +799,17 @@
           ],
           "description": "`[supervisor]`: terms of the single supervisor; absent changes\nnothing (defaults rule)."
         },
+        "tests": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TestsCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[tests]`: how the shared dev hook recognizes a test run; absent\nchanges nothing."
+        },
         "tests_arbol": {
           "description": "Tests that read the whole tree (`crates/`) and judge any crate, as\nnextest selectors appended to `cargo nextest run --profile ci`\n(`-p <crate> --test <bin>`, optional `-E` filter). The delivery\nselection runs them always, whatever crates the diff touches, and\n`entregar` runs them in its quick phase before queueing a gate. Empty:\nnothing extra runs.",
           "items": {
@@ -1157,6 +1168,20 @@
             "integer",
             "null"
           ]
+        }
+      },
+      "type": "object"
+    },
+    "TestsCfg": {
+      "additionalProperties": false,
+      "description": "`[tests]`: how the shared dev hook recognizes a test run (TESTS-EN-EL-HOOK).\nThe hook never hardcodes a runner: a command is a test run when one of its\nsegments starts with one of `runner`'s prefixes. Absent, no command is\ntreated as a test run and the hook changes nothing.",
+      "properties": {
+        "runner": {
+          "description": "Command prefixes that start a test run, one per language or runner\n(`\"cargo nextest run\"`, `\"cargo test\"`, `\"pytest\"`, `\"npm test\"`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"
