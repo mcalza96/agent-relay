@@ -468,6 +468,9 @@ fn run_background_in(skill: &str, root: &str) -> i32 {
             break;
         }
     }
+    if let Some(notice) = super::plugin_claude::update_installed() {
+        line = format!("{line}; {notice}");
+    }
     note_cost(Some(root), started, &line);
     println!("{line}");
     0
@@ -549,7 +552,11 @@ pub fn run(args: &[String]) -> i32 {
     // project, adding the relay argv when missing. The startup check
     // (puerta) already repaired a broken argv.
     super::plugin_claude::install_for_mailbox(&root);
-    println!("{}", verdict_line(verdict));
+    let mut line = verdict_line(verdict);
+    if let Some(notice) = super::plugin_claude::update_installed() {
+        line = format!("{line}; {notice}");
+    }
+    println!("{line}");
     0
 }
 
