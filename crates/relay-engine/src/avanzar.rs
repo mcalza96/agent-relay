@@ -486,11 +486,23 @@ pub fn pasar(
                 avance = true;
             }
         }
-        if datos
+        if let Some(espera) = datos
             .get("espera")
             .filter(|e| !e.is_null())
-            .is_some_and(|e| campo(e, "commit") != campo(&datos, "commit"))
+            .filter(|e| campo(e, "commit") != campo(&datos, "commit"))
+            .cloned()
         {
+            // ENCARGO-RESUELTO-AL-ENTREGAR: a `resume` wait that no longer
+            // holds (the pedido moved) also retires its mailbox notice.
+            if texto_lleno(&espera, "regla") == Some(crate::reacciones::RESUME)
+                && texto_lleno(&espera, "tipo") == Some("sin-causa")
+            {
+                let id = texto_lleno(&datos, "id").unwrap_or("");
+                let ticket = ticket_de(entry, &datos, id);
+                let pm = pm_de(entry, &datos, ctx.po);
+                let cuando = relay_core::fmt_cuando(ctx.ahora as i64);
+                crate::reglas::resolver_encargo(ctx.inbox, pm, ticket, id, &cuando);
+            }
             datos = ctx.proyectar(&datos, json!({}), &["espera"]);
             avance = true;
         }

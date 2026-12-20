@@ -20,6 +20,7 @@ mod stuck;
 pub use self::cierre_entrega::CierreEntrega;
 pub use self::entrega_autorizada::EntregaAutorizada;
 pub use self::pr_quieta::PrQuieta;
+pub(crate) use self::reanudar::resolver_encargo;
 pub use self::reanudar::Reanudar;
 pub use self::registrar::{
     epoch, merge_del_dueno, Registrar, MARCA_FIRMA_GITHUB, MARCA_RECHAZO_GITHUB, MARCA_REGISTRO,
