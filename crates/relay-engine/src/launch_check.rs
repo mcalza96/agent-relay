@@ -203,7 +203,7 @@ pub(crate) fn open_predecessors_in(
             continue;
         }
         abiertos.extend(
-            crate::lanzables::deps_fila(cell(celdas, 2), ticket, &cerradas)
+            crate::lanzables::deps_fila(cell(celdas, 2), ticket, cerradas)
                 .into_iter()
                 .filter(|d| !is_reference(d)),
         );
