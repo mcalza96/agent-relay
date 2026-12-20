@@ -11,6 +11,9 @@ fn inbox_help_is_native_and_names_lanzar() {
         let texto = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success(), "{args:?}: {out:?}");
         assert!(texto.contains("usage: relay inbox"), "{args:?}: {texto}");
-        assert!(texto.contains("lanzar <inbox> --pm"), "{args:?}: {texto}");
+        assert!(
+            texto.contains("lanzar <inbox> --ticket"),
+            "{args:?}: {texto}"
+        );
     }
 }

@@ -68,7 +68,7 @@ fn mundo() -> Mundo {
 fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool, cause: Option<&'a str>) -> Pedido<'a> {
     Pedido {
         root: &m.root,
-        pm: "PM-x",
+        pm: Some("PM-x"),
         ticket: "T-1",
         prompt,
         sender: None,
@@ -78,6 +78,7 @@ fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool, cause: Option<&'a str>
         project: m.project.to_str(),
         harness: None,
         modelo: None,
+        rework: None,
     }
 }
 

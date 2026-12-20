@@ -533,8 +533,14 @@ impl<G: Git> Mundo for Real<'_, G> {
                 crate::delivery_check::puntos_para_prompt(Path::new(gestion), ticket)
             }
         };
+        let extracto = super::extracto::del_lanzamiento(
+            (!project.is_empty()).then(|| Path::new(project)),
+            &skill(),
+        );
+        let crudo =
+            super::extracto::con_extracto(texto(entry, "_prompt_text"), extracto.as_deref());
         armar(
-            texto(entry, "_prompt_text"),
+            &crudo,
             &Contexto {
                 id,
                 ticket,

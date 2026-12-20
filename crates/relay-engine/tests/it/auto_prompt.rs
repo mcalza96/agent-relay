@@ -100,6 +100,37 @@ fn el_prompt_auto_trae_el_entregar_exacto_del_pedido_lanzado() {
     );
 }
 
+/// LANZAR-SIN-PM: a lane with no `PM-*` mailbox still launches, and the
+/// canonical dev prompt names no PM and ends in «Entrega y termina».
+#[test]
+fn a_lane_without_pm_launches_and_the_canonical_prompt_names_no_pm() {
+    let (_tmp, project, root) = mundo();
+    let gestion = root.parent().unwrap();
+    std::fs::remove_file(root.join("PM-x.md")).unwrap();
+    std::fs::write(
+        gestion.join("epic-x/STATUS.md"),
+        "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n\
+         |---|---|---|---|---|---|---|\n\
+         | T-1 | sin-pm |  | pending |  |  |  |\n",
+    )
+    .unwrap();
+    let ids = lanzar_auto(&root, Some(&project), None, 0, &Falso);
+    assert_eq!(ids.len(), 1, "no PM owner is no block: {ids:?}");
+    let texto = std::fs::read_to_string(root.join(".lanzar/prompts-auto/T-1-auto.md")).unwrap();
+    // The worktree path may spell PM (the ticket id); the prompt itself
+    // must not.
+    let base = root.parent().unwrap().parent().unwrap();
+    let sin_rutas = texto.replace(&base.to_string_lossy().into_owned(), "<base>");
+    assert!(
+        !sin_rutas.contains("PM"),
+        "the prompt names no PM:\n{texto}"
+    );
+    assert!(
+        texto.trim_end().ends_with("Entrega y termina."),
+        "the prompt ends in the delivery:\n{texto}"
+    );
+}
+
 /// AUTO-DEV-HARNESS: a PM registered on another harness never decides the
 /// dev's harness. The automatic launch leaves it to the project's
 /// `[roles.dev].harness` (2026-12-16: PM-ejecutable on opencode sent two

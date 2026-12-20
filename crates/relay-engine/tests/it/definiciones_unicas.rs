@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 const TABLE: &[(&str, &[&str])] = &[
     ("leer_lineas", &[]),
-    ("leer_sesiones", &["relay-engine/src/proyeccion/armar.rs"]),
+    ("leer_sesiones", &[]),
     ("ruta_normal", &[]),
     ("ruta_relativa", &[]),
     ("repo_registrado", &[]),

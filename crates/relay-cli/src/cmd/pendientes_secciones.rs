@@ -74,10 +74,9 @@ pub(crate) fn seccion_po(
             .unwrap_or("?");
         items.push((
             format!(
-                "lanzable: {} ({epic}). Comando: relay inbox lanzar {} --pm {} --ticket {} --prompt <ruta-al-prompt> --repo <repo>",
+                "lanzable: {} ({epic}). Comando: relay inbox lanzar {} --ticket {} --prompt <ruta-al-prompt> --repo <repo>",
                 f.ticket,
                 root.display(),
-                f.pm,
                 f.ticket,
             ),
             f.ticket.clone(),

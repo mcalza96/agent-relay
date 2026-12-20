@@ -104,7 +104,7 @@ fn mundo() -> Mundo {
 fn pedido(m: &Mundo) -> Pedido<'_> {
     Pedido {
         root: &m.root,
-        pm: "PM-x",
+        pm: Some("PM-x"),
         ticket: "T-1",
         prompt: m.prompt.to_str().unwrap(),
         sender: None,
@@ -114,6 +114,7 @@ fn pedido(m: &Mundo) -> Pedido<'_> {
         project: m.project.to_str(),
         harness: None,
         modelo: None,
+        rework: None,
     }
 }
 

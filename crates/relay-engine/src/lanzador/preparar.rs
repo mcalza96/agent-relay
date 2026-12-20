@@ -15,8 +15,6 @@ use std::path::Path;
 pub trait Comprobaciones {
     /// Fresh `origin/main` sha (fetch then rev-parse).
     fn main_fresco(&self, project: &Path) -> Result<String, String>;
-    /// `_exigir_lanzable`: one launchable row, predecessors closed.
-    fn lanzable(&self, gestion: &Path, entry: &Value) -> Result<(), String>;
     /// Base checks (consumer or self-hosted) and the `[estado]` seed.
     fn validar_base(&self, project: &Path, base: &str, main: &str) -> Result<(), String>;
     fn sembrar(&self, project: &Path, dir: &Path);
@@ -63,7 +61,6 @@ pub fn preparar(
             return Ok(actual);
         }
     }
-    c.lanzable(&gestion, entry)?;
     if dir.exists() {
         return Err("el directorio del pedido ya existe sin metadata válida".into());
     }

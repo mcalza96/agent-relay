@@ -37,6 +37,8 @@ mod flag_sin_valor;
 mod gate_rojo_recibo;
 mod gate_tests_avisar;
 mod generar_estricto;
+mod generar_extracto;
+mod generar_roles;
 mod identidad_agente_cli;
 mod inbox_ack;
 mod inbox_avisar;

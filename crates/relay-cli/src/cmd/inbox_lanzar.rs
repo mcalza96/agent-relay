@@ -66,14 +66,16 @@ pub fn run(args: &[String]) -> i32 {
     let (pos, flags) = (&parsed.pos, &parsed.flags);
     let retry_sha: Option<&str> = parsed.opcionales.get("--retry").and_then(|v| v.as_deref());
     let retry = parsed.opcionales.contains_key("--retry");
-    let (Some(root), Some(pm), Some(ticket), Some(prompt)) = (
-        pos.first(),
-        flags.get("--pm"),
-        flags.get("--ticket"),
-        flags.get("--prompt"),
-    ) else {
+    let (Some(root), Some(ticket), Some(prompt)) =
+        (pos.first(), flags.get("--ticket"), flags.get("--prompt"))
+    else {
         return crate::salida::uso(&relay_log::launch_usage());
     };
+    // A lane is a grouping, not an owner: --pm survives one stage as an
+    // accepted no-op and ROLES-SIN-PREFIJO-PM deletes it.
+    if flags.contains_key("--pm") {
+        eprintln!("relay: --pm es obsoleto y se ignora (se borra en ROLES-SIN-PREFIJO-PM)");
+    }
     // A retry relaunches with a closed cause from the review list
     // (RETRY-CAUSA-REVISION): without `--causa` the previous request's
     // `Devuelto` cause is inherited inside `encolar`, whose refusal is the
@@ -100,7 +102,7 @@ pub fn run(args: &[String]) -> i32 {
     let root: &Path = &real;
     let q = Pedido {
         root,
-        pm,
+        pm: None,
         ticket,
         prompt,
         sender: flags.get("--from").map(String::as_str),
@@ -110,6 +112,7 @@ pub fn run(args: &[String]) -> i32 {
         project: flags.get("--repo").map(String::as_str),
         harness: flags.get("--harness").map(String::as_str),
         modelo: flags.get("--modelo").map(String::as_str),
+        rework: None,
     };
     let puerto = PuertoHarness::new(&real, Opencode::del_entorno(&Sistema));
     match encolar(&q, &puerto) {

@@ -24,9 +24,96 @@ fn buzon() -> (tempfile::TempDir, String) {
     (dir, root)
 }
 
+/// One launchable world: app project whose `local.toml` points at the
+/// mailbox, a prompt file and an empty skill dir (no installed binary, so
+/// the CLI fires no consumer).
+fn mundo() -> (
+    tempfile::TempDir,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let base = relay_core::fs::canonical(dir.path()).unwrap();
+    let gestion = base.join("gestion");
+    let root = gestion.join("inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    std::fs::create_dir_all(root.join(".relay")).unwrap();
+    let project = base.join("app");
+    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
+    std::fs::write(
+        project.join(".agent-relay/local.toml"),
+        format!("gestion = '{}'\n", gestion.display()),
+    )
+    .unwrap();
+    let prompt = gestion.join("T-1.md");
+    std::fs::write(&prompt, "TO: dev T-1\n").unwrap();
+    let skill = base.join("skill-vacia");
+    std::fs::create_dir_all(&skill).unwrap();
+    (dir, project, root, prompt, skill)
+}
+
+/// LANZAR-SIN-PM: `inbox lanzar` no longer needs `--pm`; without it the
+/// request is queued and the id printed.
+#[test]
+fn lanzar_without_pm_enqueues_the_request() {
+    let (_dir, project, root, prompt, skill) = mundo();
+    let (root_s, project_s, prompt_s) = (
+        root.to_string_lossy().into_owned(),
+        project.to_string_lossy().into_owned(),
+        prompt.to_string_lossy().into_owned(),
+    );
+    let out = relay_core::testkit::bin::relay!()
+        .env("SCRUM_SKILL", &skill)
+        .args([
+            "inbox", "lanzar", &root_s, "--ticket", "T-1", "--prompt", &prompt_s, "--repo",
+            &project_s,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    assert!(!id.is_empty(), "prints the request id");
+    assert!(id.starts_with("T-1--"), "{id}");
+}
+
+/// LANZAR-SIN-PM: `--pm` is still accepted one stage, ignored with a
+/// deprecation notice (ROLES-SIN-PREFIJO-PM deletes it).
+#[test]
+fn pm_is_accepted_and_ignored_with_a_deprecation_notice() {
+    let (_dir, project, root, prompt, skill) = mundo();
+    let (root_s, project_s, prompt_s) = (
+        root.to_string_lossy().into_owned(),
+        project.to_string_lossy().into_owned(),
+        prompt.to_string_lossy().into_owned(),
+    );
+    let out = relay_core::testkit::bin::relay!()
+        .env("SCRUM_SKILL", &skill)
+        .args([
+            "inbox", "lanzar", &root_s, "--pm", "PM-x", "--ticket", "T-1", "--prompt", &prompt_s,
+            "--repo", &project_s,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("obsoleto"), "{err}");
+    let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    assert!(!id.contains("PM-x"), "the pm is ignored: {id}");
+}
+
 /// The exact usage refusing a retry without a closed cause (RETRY-CAUSA-REVISION:
 /// the retry accepts the review list).
-const RETRY_USAGE: &str = "usage: relay inbox lanzar ROOT --pm PM --ticket T --prompt P [--from X] [--repo R] [--harness H] [--modelo M] [--retry [SHA] --causa {rojo-dev|alcance-partido|sin-sesion|sin-avance|bug-flujo|choque-pr|premisa-falsa|revision-alcance|revision-calidad}]";
+const RETRY_USAGE: &str = "usage: relay inbox lanzar ROOT --ticket T --prompt P [--pm PM (obsoleto)] [--from X] [--repo R] [--harness H] [--modelo M] [--retry [SHA] --causa {rojo-dev|alcance-partido|sin-sesion|sin-avance|bug-flujo|choque-pr|premisa-falsa|revision-alcance|revision-calidad}]";
 
 #[test]
 fn retry_without_a_cause_refuses_with_the_exact_usage() {
@@ -37,8 +124,6 @@ fn retry_without_a_cause_refuses_with_the_exact_usage() {
         "inbox",
         "lanzar",
         &root,
-        "--pm",
-        "PM-x",
         "--ticket",
         "T-1",
         "--prompt",
@@ -56,8 +141,6 @@ fn retry_with_a_free_text_cause_refuses_with_the_exact_usage() {
             "inbox",
             "lanzar",
             "/tmp/lejos",
-            "--pm",
-            "PM-x",
             "--ticket",
             "T-1",
             "--prompt",
@@ -77,8 +160,6 @@ fn a_cause_without_retry_refuses_with_the_exact_usage() {
         "inbox",
         "lanzar",
         "/tmp/lejos",
-        "--pm",
-        "PM-x",
         "--ticket",
         "T-1",
         "--prompt",
@@ -99,8 +180,6 @@ fn retry_with_a_closed_cause_passes_the_cause_gate() {
         "inbox",
         "lanzar",
         &root,
-        "--pm",
-        "PM-x",
         "--ticket",
         "T-1",
         "--prompt",
@@ -126,8 +205,6 @@ fn retry_with_a_revision_cause_passes_the_cause_gate() {
         "inbox",
         "lanzar",
         &root,
-        "--pm",
-        "PM-x",
         "--ticket",
         "T-1",
         "--prompt",

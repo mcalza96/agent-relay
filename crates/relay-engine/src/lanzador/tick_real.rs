@@ -308,6 +308,23 @@ impl<G: Git> Tick for TickReal<'_, G> {
                 return Some(e);
             }
         }
+        // Board order and open predecessors, before the claim: a refused
+        // request leaves no reservation. The check used to run after
+        // `reclamar`, inside `preparar`, and the blocked row kept its
+        // `fase` (84 zombies in `fase reservado`).
+        let retry = c
+            .datos
+            .get("retry")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if let Some(e) = crate::launch_check::check_launch(
+            &self.gestion,
+            c.campo("id").unwrap_or(""),
+            c.campo("ticket"),
+            retry,
+        ) {
+            return Some(e);
+        }
         let project = c
             .campo("project")
             .filter(|p| !p.is_empty())
