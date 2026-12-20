@@ -94,7 +94,7 @@ fn quien_resuelve_por_token_y_un_token_ajeno_no_adopta() {
     .expect("registro");
     let repo = tmp.path().join("app");
     std::fs::create_dir_all(&repo).expect("repo");
-    relay_core::testkit::repo::iniciar(&repo).expect("repo");
+    relay_core::testkit::repo::init(&repo).expect("repo");
     let env = [
         ("AGENT_RELAY_AGENTE", "tok-1"),
         ("SCRUM_GESTION", gestion.to_str().expect("utf8")),
@@ -130,7 +130,7 @@ fn quien_resuelve_por_token_y_un_token_ajeno_no_adopta() {
 
 fn repo(dir: &Path) {
     std::fs::create_dir_all(dir).expect("repo");
-    relay_core::testkit::repo::iniciar(dir).expect("repo");
+    relay_core::testkit::repo::init(dir).expect("repo");
 }
 
 /// (c) con el id vigente igual a la sesión consultada y un token ajeno,

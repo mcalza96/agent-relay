@@ -18,6 +18,11 @@ pub const REINTENTO_PLAZO: &str = "reintento.plazo";
 const REINTENTO_ESTADO: &str = "reintento.json";
 /// A project refused for machine quota waits for a freed slot.
 const CUPO_RECHAZADO: &str = ".cupo-rechazado";
+/// The harness service did not answer (`Caido.causa = servicio_caido`): the
+/// launch waits for it instead of burning the attempt.
+pub const SERVICIO_CAIDO: &str = "servicio caído";
+/// The one notice of the current service-down episode already went out.
+const SERVICIO_AVISADO: &str = ".servicio-caido-avisado";
 /// First retry after a refusal, in seconds.
 const ESPERA_INICIAL_S: f64 = 120.0;
 /// A refused project waits at most this long between tries.
@@ -32,9 +37,13 @@ fn es_cupo(razon: &str) -> bool {
     razon.starts_with("sin cupo") || razon.starts_with("parte justa")
 }
 
-/// Whether the refusal retries by deadline: disk, memory or machine quota.
+/// Whether the refusal retries by deadline: disk, memory, machine quota or
+/// the harness service not answering.
 fn es_reintentable(razon: &str) -> bool {
-    es_cupo(razon) || razon.starts_with("free disk") || razon == "low memory"
+    es_cupo(razon)
+        || razon.starts_with("free disk")
+        || razon == "low memory"
+        || razon == SERVICIO_CAIDO
 }
 
 /// Backoff of the recorded deadline, in seconds (first 2 min, doubling to 10).
@@ -72,6 +81,35 @@ pub fn registrar(root: &Path, razon: &str, ahora: f64) {
     if es_cupo(razon) {
         let _ = std::fs::write(archivo(root, CUPO_RECHAZADO), razon);
     }
+}
+
+/// Whether the owner still owes the notice of this service-down episode:
+/// `true` the first time, `false` until a launch goes through again.
+pub fn avisar_servicio(root: &Path) -> bool {
+    let marca = archivo(root, SERVICIO_AVISADO);
+    if marca.exists() {
+        return false;
+    }
+    std::fs::write(marca, "").is_ok()
+}
+
+/// Ends the service-down episode: the next one notifies again.
+pub fn limpiar_servicio(root: &Path) {
+    let _ = std::fs::remove_file(archivo(root, SERVICIO_AVISADO));
+}
+
+/// Whether the service-down wait still runs: the episode is open and its
+/// deadline has not passed. The tick skips the queue meanwhile, so a launch
+/// never happens before the wait ends.
+pub fn servicio_esperando(root: &Path, ahora: f64) -> bool {
+    if !archivo(root, SERVICIO_AVISADO).exists() {
+        return false;
+    }
+    std::fs::read_to_string(archivo(root, REINTENTO_PLAZO))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("fin").and_then(serde_json::Value::as_f64))
+        .is_some_and(|fin| fin > ahora)
 }
 
 /// Clears the retry deadline of `root`: the launch went through, so neither
@@ -220,6 +258,21 @@ mod pruebas {
         assert!(!archivo(&inbox, REINTENTO_PLAZO).exists());
         assert!(!archivo(&inbox, REINTENTO_ESTADO).exists());
         assert!(!archivo(&inbox, CUPO_RECHAZADO).exists());
+    }
+
+    /// LANZAMIENTO-SIN-DEV: the service wait gates the queue until its
+    /// deadline; the notice stays one per episode until a launch succeeds.
+    #[test]
+    fn el_servicio_caido_espera_y_avisa_una_vez() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inbox = raiz(dir.path());
+        registrar(&inbox, SERVICIO_CAIDO, 1_000.0);
+        assert!(avisar_servicio(&inbox), "primer aviso del episodio");
+        assert!(!avisar_servicio(&inbox), "el mismo episodio no repite");
+        assert!(servicio_esperando(&inbox, 1_100.0));
+        assert!(!servicio_esperando(&inbox, 1_121.0), "el plazo venció");
+        limpiar_servicio(&inbox);
+        assert!(avisar_servicio(&inbox), "un episodio nuevo vuelve a avisar");
     }
 
     #[test]

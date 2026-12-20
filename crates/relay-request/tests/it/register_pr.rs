@@ -1,11 +1,11 @@
 //! `register-pr`: one PR per request, inherited by every retry (RUST-62, I1).
 //!
 //! The RETRY-* seeds of family A replayed against the real decision core
-//! with a scripted forge (`FalsoGitHub`): no network, no clock, no
+//! with a scripted forge (`FakeGitHub`): no network, no clock, no
 //! background. Each test asserts the decided RESULT (tuple, decision or
 //! message), so a wrong implementation fails by assertion, never by error.
 
-use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::github::FakeGitHub;
 use relay_git::{es_repositorio, identidad};
 use relay_request::identidad::identidad_contradice;
 use relay_request::register_pr::validacion::{
@@ -415,10 +415,10 @@ fn identidad_sale_del_doble_sin_red() {
          \"base\":{{\"ref\":\"main\",\"repo\":{{\"full_name\":\"owner/app\"}}}},\
          \"head\":{{\"ref\":\"dev/x\",\"sha\":\"{HEAD1}\",\"repo\":{{\"full_name\":\"owner/app\"}}}}}}"
     );
-    let gh = FalsoGitHub::default()
-        .con("repo visto", Ok("owner/app"))
-        .con("repo view", Ok("owner/app"))
-        .con("api repos/owner/app/pulls/7", Ok(&crudo));
+    let gh = FakeGitHub::default()
+        .with("repo visto", Ok("owner/app"))
+        .with("repo view", Ok("owner/app"))
+        .with("api repos/owner/app/pulls/7", Ok(&crudo));
     let Ok(id) = identidad(&gh, "/repo", 7, true) else {
         panic!("el doble entrega identidad");
     };

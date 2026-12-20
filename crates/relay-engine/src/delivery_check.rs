@@ -781,11 +781,11 @@ pub struct Quick {
 
 /// The quick delivery phases (`gate_entrega` entries with `quick = true`)
 /// in `directory` of `project`: stops at the first red like the gate
-/// (fail-fast). The declared tree tests (`tests_arbol`) run too, before the
-/// quick gate phases: they judge the whole tree, so a red shows in seconds
-/// instead of spending a gate (SELECCION-ARBOL). A project with neither runs
-/// nothing and answers ok. The caller rejects at once with the output; the
-/// gate still runs every phase on the queued tree.
+/// (fail-fast). The quick gate phases run first and the declared tree tests
+/// (`tests_arbol`) after them: a cheap static red (fmt, locks, clippy) shows
+/// before any test spends minutes (ENTREGA-SIN-REPETIR-SUITE). A project
+/// with neither runs nothing and answers ok. The caller rejects at once
+/// with the output; the gate still runs every phase on the queued tree.
 ///
 /// The phases come from the judged tree's own `proyecto.toml` (`HEAD` of
 /// `directory`), like the gate: main's checkout once asked a branch cut
@@ -795,9 +795,9 @@ pub fn quick(project: &Path, directory: &Path) -> Result<Quick, String> {
     let (config, _) =
         relay_gate::delivery::config_del_arbol(&relay_git::arbol::GitCli, directory, "HEAD")
             .map_err(|e| e.to_string())?;
-    let mut quick = relay_gate::delivery::tests_arbol_phases(&config);
-    let command = serde_json::to_value(config.gate_entrega).unwrap_or(Value::Null);
-    quick.extend(relay_gate::delivery::quick_phases(&command));
+    let command = serde_json::to_value(&config.gate_entrega).unwrap_or(Value::Null);
+    let mut quick = relay_gate::delivery::quick_phases(&command);
+    quick.extend(relay_gate::delivery::tests_arbol_phases(&config));
     if quick.is_empty() {
         return Ok(Quick {
             ok: true,

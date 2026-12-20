@@ -300,7 +300,7 @@ fn quick_red_rejects_at_once_and_plain_strings_run_nothing() {
     let toml = |entrega: &str| {
         let texto = format!("gate_entrega = {entrega}\n");
         std::fs::write(app.join(".agent-relay/proyecto.toml"), &texto).unwrap();
-        relay_core::testkit::repo::git::cometer(
+        relay_core::testkit::repo::git::commit_file(
             &app,
             ".agent-relay/proyecto.toml",
             &texto,
@@ -359,7 +359,7 @@ fn quick_reads_the_phases_of_the_judged_tree_not_the_checkout() {
             .success();
         assert!(ok, "git {args:?}");
     };
-    relay_core::testkit::repo::iniciar(&arbol).unwrap();
+    relay_core::testkit::repo::init(&arbol).unwrap();
     git(&["add", "."]);
     git(&[
         "-c",
@@ -666,4 +666,52 @@ fn a_close_section_without_bullets_is_refused_instead_of_going_quiet() {
         .err()
         .unwrap_or_default();
     assert!(err.contains("sin viñetas"), "{err}");
+}
+
+// ENTREGA-SIN-REPETIR-SUITE: las fases estáticas rápidas (fmt, locks, clippy)
+// corren antes que los tests de árbol: un rojo de test no esconde un fmt roto.
+#[test]
+fn quick_runs_the_static_phases_before_the_tree_tests() {
+    let real_home = std::env::var_os("HOME").unwrap_or_default();
+    let _isolated_home = isolated_home_with_one_slot();
+    use relay_engine::delivery_check::quick;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    std::fs::create_dir_all(app.join(".agent-relay")).unwrap();
+    let marca = app.join("marca.txt");
+    // The nested cargo inherits the isolated HOME: `[entorno_dev]` pins the
+    // toolchain and cargo dirs to the real home (same fixture as the tree
+    // test above).
+    let config = format!(
+        "gate_entrega = [{{ cmd = \"echo fmt >> {marca}\", quick = true }}]\n\
+         tests_arbol = [\"-E 'test(rojo)'\"]\n\
+         [entorno_dev]\n\
+         RUSTUP_HOME = \"{home}/.rustup\"\n\
+         CARGO_HOME = \"{home}/.cargo\"\n",
+        marca = marca.display(),
+        home = real_home.to_string_lossy()
+    );
+    std::fs::write(app.join(".agent-relay/proyecto.toml"), &config).unwrap();
+    std::fs::write(
+        app.join("Cargo.toml"),
+        "[package]\nname = \"mini\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("src/lib.rs"),
+        "#[test]\nfn rojo() {\n    assert_eq!(1, 2, \"rojo de árbol\");\n}\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(app.join(".config")).unwrap();
+    std::fs::write(app.join(".config/nextest.toml"), "[profile.ci]\n").unwrap();
+    // Own HEAD: `quick` reads the judged tree's config.
+    relay_core::testkit::repo::git::init(&app, ".agent-relay/proyecto.toml", &config).unwrap();
+    let rojo = quick(&app, &app).unwrap();
+    assert!(!rojo.ok, "el test de árbol rojo rechaza: {}", rojo.output);
+    assert!(
+        marca.exists(),
+        "la fase estática corre antes que el test de árbol: {}",
+        rojo.output
+    );
 }

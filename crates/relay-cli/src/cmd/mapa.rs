@@ -19,10 +19,13 @@
 //!   no known role are skipped. A shell call delivers its program name,
 //!   so a CLI map invocation counts like an MCP one.
 //! * `racha <sesion> --herramienta <read|grep|glob|shell-lectura|edit>
-//!   --objetivo "<ruta o patrón>"` keeps the per-session read streak in
-//!   the core store: an edit resets it, and the read that reaches
-//!   `[mapa] racha` (default 6) without an edit prints the `consulta`
-//!   for the streak's objectives — once per streak.
+//!   --objetivo "<ruta o patrón>" [--simbolo <ident>]` keeps the per-session
+//!   read streak in the core store: an edit resets it, and the read that
+//!   reaches `[mapa] racha` (default 6) without an edit prints the
+//!   `consulta` for the streak's objectives — once per streak. A
+//!   `--simbolo` (a recursive search of one identifier) also prints the
+//!   answer of the worktree's code index (CodeGraph definition + callers,
+//!   else MCView orientation) right away, capped and fail-open.
 //!
 //! Fail-open by design: no config, a failing or missing command, a
 //! timeout or bad usage all print nothing and exit 0, so the guard
@@ -123,6 +126,7 @@ fn racha(args: &[String]) -> i32 {
     };
     let herramienta = valor(args, "--herramienta").unwrap_or_default();
     let objetivo = valor(args, "--objetivo").unwrap_or_default();
+    let simbolo = valor(args, "--simbolo").unwrap_or_default();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cfg = config_mapa(&cwd);
     let dir = dir_estado();
@@ -134,10 +138,30 @@ fn racha(args: &[String]) -> i32 {
         relay_engine::mapa::umbral(cfg.as_ref()),
     );
     relay_engine::mapa::guardar_estado(&dir, &sesion, &nuevo);
+    let worktree = cwd.to_string_lossy().into_owned();
+    // CODEGRAPH-AL-BUSCAR: a recursive search of one identifier asks the
+    // index right away (definition and callers), without waiting for the
+    // streak; the streak still counts the read and fires exactly as before.
+    if !simbolo.trim().is_empty() {
+        let inicio = Instant::now();
+        if let Some(texto) = relay_engine::mapa::buscar_en_indice(cfg.as_ref(), &simbolo, &worktree)
+        {
+            if let Some(indice) = relay_engine::mapa::indice_en(std::path::Path::new(&worktree)) {
+                relay_engine::mapa::registrar_busqueda(
+                    &dir,
+                    &sesion,
+                    indice,
+                    &simbolo,
+                    texto.chars().count(),
+                    inicio.elapsed().as_millis(),
+                );
+            }
+            println!("{texto}");
+        }
+    }
     if dispara {
         let inicio = Instant::now();
         let q = nuevo.objetivos.join(" ");
-        let worktree = cwd.to_string_lossy().into_owned();
         if let Some(texto) = relay_engine::mapa::consultar(cfg.as_ref(), &q, &worktree) {
             relay_engine::mapa::registrar_evento(
                 &dir,

@@ -20,7 +20,7 @@ fn caso(
     rust_lines: usize,
     rust_src: Option<&str>,
 ) -> (relay_core::testkit::repo::Repo, String, String) {
-    let d = relay_core::testkit::repo::Repo::nuevo().unwrap();
+    let d = relay_core::testkit::repo::Repo::new().unwrap();
     let p = d.app();
     let py: String = (0..10).map(|i| format!("    x{i} = 1\n")).collect();
     put(

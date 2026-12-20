@@ -568,7 +568,7 @@ mod pruebas {
     use super::*;
 
     fn commit(repo: &str, ruta: &str) -> String {
-        relay_core::testkit::repo::git::cometer(Path::new(repo), ruta, ruta, ruta).unwrap()
+        relay_core::testkit::repo::git::commit_file(Path::new(repo), ruta, ruta, ruta).unwrap()
     }
 
     /// Double binary at `<repo>/bin/relay` declaring `head` on
@@ -712,7 +712,7 @@ mod pruebas {
     /// seed holding the latest main and an inbox for the background run.
     #[cfg(unix)]
     fn skill_behind_origin() -> (relay_core::testkit::repo::Repo, String, String, String) {
-        let repo = relay_core::testkit::repo::Repo::nuevo().unwrap();
+        let repo = relay_core::testkit::repo::Repo::new().unwrap();
         let base = repo.base().to_path_buf();
         let origin = repo.origin().to_path_buf();
         let skill = base.join("skill").to_string_lossy().into_owned();

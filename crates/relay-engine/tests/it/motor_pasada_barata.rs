@@ -28,7 +28,7 @@ const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 /// Doble de la forja que cuenta sus llamadas `api`.
 struct ForjaContada {
-    gh: relay_core::testkit::github::FalsoGitHub,
+    gh: relay_core::testkit::github::FakeGitHub,
     llamadas: Cell<usize>,
 }
 
@@ -44,8 +44,8 @@ impl ForjaContada {
             "head": {"ref": "rama", "repo": {"full_name": "o/a"}, "sha": HEAD},
         });
         ForjaContada {
-            gh: relay_core::testkit::github::FalsoGitHub::default()
-                .con("api repos/o/a/pulls/9", Ok(&pr.to_string())),
+            gh: relay_core::testkit::github::FakeGitHub::default()
+                .with("api repos/o/a/pulls/9", Ok(&pr.to_string())),
             llamadas: Cell::new(0),
         }
     }
@@ -62,10 +62,10 @@ impl ForjaContada {
             "head": {"ref": "otra", "repo": {"full_name": "o/a"}, "sha": HEAD},
         }]]);
         ForjaContada {
-            gh: relay_core::testkit::github::FalsoGitHub::default()
-                .con("repo visto", Ok("o/a"))
-                .con("repo view", Ok("o/a"))
-                .con(
+            gh: relay_core::testkit::github::FakeGitHub::default()
+                .with("repo visto", Ok("o/a"))
+                .with("repo view", Ok("o/a"))
+                .with(
                     "api repos/o/a/pulls?state=open&base=main&per_page=100",
                     Ok(&paginas.to_string()),
                 ),
@@ -211,7 +211,7 @@ struct Poda {
 
 impl Poda {
     fn nueva() -> Self {
-        let repo = Repo::nuevo().unwrap();
+        let repo = Repo::new().unwrap();
         let base = repo.base().to_path_buf();
         let app = repo.app().to_path_buf();
         let gestion = base.join("gestion");

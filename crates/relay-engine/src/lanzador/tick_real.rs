@@ -151,6 +151,10 @@ impl<G: Git> Tick for TickReal<'_, G> {
     fn soltar_maquina(&mut self) {
         self.candado_maquina = None;
     }
+    fn espera_servicio(&mut self) -> Option<String> {
+        super::reintento::servicio_esperando(self.root, relay_core::entorno::epoch_now())
+            .then(|| super::reintento::SERVICIO_CAIDO.to_string())
+    }
     fn reconciliar(&mut self) {
         let stamp = ahora_iso()
             .replace(['-', ':', 'T'], "")

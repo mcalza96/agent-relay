@@ -18,7 +18,7 @@ fn commit(repo: &Path, archivo: &str, texto: &str) -> String {
 }
 
 fn repo() -> relay_core::testkit::repo::Repo {
-    relay_core::testkit::repo::Repo::nuevo().unwrap()
+    relay_core::testkit::repo::Repo::new().unwrap()
 }
 
 #[test]

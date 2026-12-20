@@ -39,7 +39,8 @@ fn repo_fixture() -> tempfile::TempDir {
         ("scripts/cli/relay.py", "MAIN = 1\n"),
         ("adapters/a/b.py", "B = 1\n"),
     ] {
-        relay_core::testkit::repo::git::cometer(&repo, ruta, contenido, "fixture").expect("repo");
+        relay_core::testkit::repo::git::commit_file(&repo, ruta, contenido, "fixture")
+            .expect("repo");
     }
     tmp
 }

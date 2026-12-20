@@ -2,7 +2,7 @@
 //! Typed runs of the `gh` CLI behind [`relay_core::GitHub`] (D4, RUST-62).
 //!
 //! [`GitHub`] is the injected seam: production shells out ([`GhCli`]),
-//! tests use [`relay_core::entorno::testkit::FalsoGitHub`]. The checks in
+//! tests use [`relay_core::entorno::testkit::FakeGitHub`]. The checks in
 //! [`validar_identidad`] and [`filtrar_abiertas`] are the byte-identical
 //! port of `pr_watch.pull_identity` / `_pulls`: every rejection keeps the
 //! exact Spanish wording, like `relay-rules` does for its rules.
@@ -322,7 +322,7 @@ mod pruebas_nombre {
 #[cfg(test)]
 mod pruebas_retiro {
     use super::{retirar_pr, PrState};
-    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::github::FakeGitHub;
     use relay_core::GitHub;
     use std::cell::Cell;
 
@@ -344,27 +344,27 @@ mod pruebas_retiro {
             (8, r#"{"state":"CLOSED","mergeCommit":null}"#),
         ] {
             let clave = format!("pr view {numero}");
-            let mut gh = FalsoGitHub::default().con(&clave, Ok(vista));
+            let mut gh = FakeGitHub::default().with(&clave, Ok(vista));
             assert_eq!(retirar_pr(&mut gh, "/p", numero, "listo"), Ok(false));
-            assert!(gh.cerradas.is_empty() && gh.comentarios.is_empty());
+            assert!(gh.closed.is_empty() && gh.comments.is_empty());
         }
     }
 
     #[test]
     fn una_pr_abierta_se_cierra_una_vez_con_su_comentario() {
-        let mut gh = FalsoGitHub::default().con("pr view 7", Ok(ABIERTA));
+        let mut gh = FakeGitHub::default().with("pr view 7", Ok(ABIERTA));
         assert_eq!(retirar_pr(&mut gh, "/p", 7, "listo"), Ok(true));
-        assert_eq!(gh.cerradas, [7]);
-        assert_eq!(gh.comentarios, [(7, "listo".to_string())]);
+        assert_eq!(gh.closed, [7]);
+        assert_eq!(gh.comments, [(7, "listo".to_string())]);
     }
 
     #[test]
     fn un_fallo_real_con_la_pr_abierta_se_conserva() {
-        let mut gh = FalsoGitHub::default()
-            .con("pr view 7", Ok(ABIERTA))
-            .con("pr close 7", Err("GH 503"));
+        let mut gh = FakeGitHub::default()
+            .with("pr view 7", Ok(ABIERTA))
+            .with("pr close 7", Err("GH 503"));
         assert!(retirar_pr(&mut gh, "/p", 7, "listo").is_err());
-        assert!(gh.cerradas.is_empty());
+        assert!(gh.closed.is_empty());
     }
 
     /// The merge wins the race after the close-time pre-check: the failed

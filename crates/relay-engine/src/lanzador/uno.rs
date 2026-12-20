@@ -29,6 +29,12 @@ pub trait Tick {
     /// Releases the machine-wide lock, right after the claim.
     fn soltar_maquina(&mut self) {}
     fn reconciliar(&mut self);
+    /// The harness service is down and its wait still runs: no launch until
+    /// the deadline (LANZAMIENTO-SIN-DEV). The deadline's own fire wakes the
+    /// launcher again, so the wait costs no polling.
+    fn espera_servicio(&mut self) -> Option<String> {
+        None
+    }
     /// `(live here, of them unknown)`.
     fn vivos(&mut self) -> (usize, usize);
     fn puede(&mut self, vivos_local: usize) -> (bool, Option<String>);
@@ -59,6 +65,11 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
     t.acquire();
     t.candado_maquina();
     t.reconciliar();
+    if t.espera_servicio().is_some() {
+        t.soltar_maquina();
+        t.soltar();
+        return Resultado::Vacio;
+    }
     let (vivos, desconocidos) = t.vivos();
     let (puede, razon) = t.puede(vivos);
     if !puede {

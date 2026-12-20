@@ -8,6 +8,9 @@ pub mod build;
 pub mod canonicas;
 /// Installed entries stay canonical (RUST-56).
 pub mod entradas;
+/// Dev extract generated from the skill (SKILL-DEV-EXTRACTO): one source,
+/// no hand copy in the prompt.
+pub mod extracto;
 /// Stable build, install and signing of the skill binary (RUST-FIRMA-ESTABLE).
 pub mod firma;
 /// Release forge seam for `publish` and `update` (RUST-92-DIST, part A).

@@ -10,7 +10,7 @@ use relay_engine::avanzar::{pasar, Contexto, Efectos, Falla, Proyecto, Regla};
 use relay_engine::reglas::{
     merge_del_dueno, Reanudar, Registrar, MARCA_FIRMA_GITHUB, MARCA_RECHAZO_GITHUB, MARCA_REGISTRO,
 };
-use relay_engine::testkit::MundoFalso;
+use relay_engine::testkit::FakeWorld;
 use serde_json::{json, Value};
 
 const AHORA: f64 = 1_000_000.0;
@@ -74,12 +74,12 @@ fn recibo(id: &str, extra: Value) -> Value {
 
 /// One pass with both rules; returns the effects.
 fn correr(
-    mundo: MundoFalso,
+    mundo: FakeWorld,
     recibos: Vec<(String, Value)>,
     entradas: Vec<(String, Value)>,
     ahora: f64,
     efe: Efe,
-) -> (MundoFalso, Efe) {
+) -> (FakeWorld, Efe) {
     let mut efe = efe;
     for (id, d) in &recibos {
         efe.recibos.entry(id.clone()).or_insert_with(|| d.clone());
@@ -117,18 +117,18 @@ fn correr(
 }
 
 /// Mundo con el libro del gate vacío (no ilegible), como el doble anterior.
-fn mundo() -> MundoFalso {
-    MundoFalso {
+fn mundo() -> FakeWorld {
+    FakeWorld {
         gates: Some(Vec::new()),
-        ..MundoFalso::default()
+        ..FakeWorld::default()
     }
 }
 
 /// A world whose PR is open and whose `registrar-pr` refuses with `motivo`.
-fn rechaza_registro(motivo: &str) -> MundoFalso {
-    MundoFalso {
-        asegurada: Some((42, "f00d".into())),
-        respuestas: vec![(
+fn rechaza_registro(motivo: &str) -> FakeWorld {
+    FakeWorld {
+        secured: Some((42, "f00d".into())),
+        responses: vec![(
             "dev_worktree registrar-pr".into(),
             Err(Falla::Error(motivo.into())),
         )],
@@ -156,7 +156,7 @@ fn motor_apagado_final_retenido_o_sin_lanzamiento_no_tocan_el_recibo() {
             AHORA,
             Efe::default(),
         );
-        assert!(m.llamadas.is_empty());
+        assert!(m.calls.is_empty());
         assert!(e.avisos.is_empty());
     }
     let (m, _) = correr(
@@ -166,7 +166,7 @@ fn motor_apagado_final_retenido_o_sin_lanzamiento_no_tocan_el_recibo() {
         AHORA,
         Efe::default(),
     );
-    assert!(m.llamadas.is_empty(), "sin lanzamiento no se toca");
+    assert!(m.calls.is_empty(), "sin lanzamiento no se toca");
     // Encendido apagado.
     let mut efe = Efe::default();
     let recibos = uno("r1", recibo("r1", json!({})));
@@ -190,7 +190,7 @@ fn motor_apagado_final_retenido_o_sin_lanzamiento_no_tocan_el_recibo() {
         &mut [&mut i],
     );
     assert!(!cambio);
-    assert!(celda.borrow().llamadas.is_empty());
+    assert!(celda.borrow().calls.is_empty());
 }
 
 #[test]
@@ -228,8 +228,8 @@ fn excepcion_se_limpia_cuando_cambia_el_commit() {
         "excepcion": {"regla": "registrar", "motivo": "x", "commit": "c1"}, "avisado_ts": 1.0}),
         ),
     );
-    let m = MundoFalso {
-        asegurada: Some((42, "f00d".into())),
+    let m = FakeWorld {
+        secured: Some((42, "f00d".into())),
         ..mundo()
     };
     let (m, e) = correr(
@@ -242,7 +242,7 @@ fn excepcion_se_limpia_cuando_cambia_el_commit() {
     assert!(e.recibos["r1"].get("excepcion").is_none());
     assert!(e.recibos["r1"].get("avisado_ts").is_none());
     assert_eq!(
-        m.llamadas,
+        m.calls,
         vec![
             "asegurar r1",
             "dev_worktree registrar-pr /g/inbox --pedido r1 --pr 42 --sha f00d",
@@ -281,9 +281,9 @@ fn seguimiento_recuerda_al_pm_y_luego_escala_al_po() {
 
 #[test]
 fn transitorio_reintenta_con_espaciado_y_tras_el_tope_es_excepcion() {
-    let mundo = || MundoFalso {
-        asegurada: Some((42, "f00d".into())),
-        respuestas: vec![(
+    let mundo = || FakeWorld {
+        secured: Some((42, "f00d".into())),
+        responses: vec![(
             "dev_worktree registrar-pr".into(),
             Err(Falla::Espera {
                 tipo: "transitorio".into(),
@@ -310,7 +310,7 @@ fn transitorio_reintenta_con_espaciado_y_tras_el_tope_es_excepcion() {
         AHORA + 30.0,
         e,
     );
-    assert!(m.llamadas.is_empty());
+    assert!(m.calls.is_empty());
     e = e2;
     let mut t = AHORA;
     for (n, espaciado) in [(2u64, 120.0), (3, 240.0)] {
@@ -333,8 +333,8 @@ fn transitorio_reintenta_con_espaciado_y_tras_el_tope_es_excepcion() {
 
 #[test]
 fn registrar_abre_y_registra_la_pr_de_un_pedido_sin_linea() {
-    let m = MundoFalso {
-        asegurada: Some((42, "f00d".into())),
+    let m = FakeWorld {
+        secured: Some((42, "f00d".into())),
         ..mundo()
     };
     let (m, _) = correr(
@@ -345,7 +345,7 @@ fn registrar_abre_y_registra_la_pr_de_un_pedido_sin_linea() {
         Efe::default(),
     );
     assert_eq!(
-        m.llamadas,
+        m.calls,
         vec![
             "asegurar r1",
             "dev_worktree registrar-pr /g/inbox --pedido r1 --pr 42 --sha f00d",
@@ -358,8 +358,8 @@ fn registrar_abre_y_registra_la_pr_de_un_pedido_sin_linea() {
 /// even in the instant the receipt is delivered without `pr` (M-19541).
 #[test]
 fn registrar_no_toca_un_pedido_propio_entregado_sin_pr() {
-    let m = MundoFalso {
-        asegurada: Some((42, "f00d".into())),
+    let m = FakeWorld {
+        secured: Some((42, "f00d".into())),
         ..mundo()
     };
     let (m, e) = correr(
@@ -369,15 +369,15 @@ fn registrar_no_toca_un_pedido_propio_entregado_sin_pr() {
         AHORA,
         Efe::default(),
     );
-    assert!(m.llamadas.is_empty(), "{:?}", m.llamadas);
+    assert!(m.calls.is_empty(), "{:?}", m.calls);
     assert!(e.avisos.is_empty());
 }
 
 #[test]
 fn registrar_con_rechazo_sin_linea_sugiere_reubicar_y_avisa_una_vez() {
-    let m = MundoFalso {
-        asegurada: Some((42, "f00d".into())),
-        respuestas: vec![(
+    let m = FakeWorld {
+        secured: Some((42, "f00d".into())),
+        responses: vec![(
             "dev_worktree registrar-pr".into(),
             Err(Falla::Error("rojo-sin-fix.".into())),
         )],
@@ -398,9 +398,9 @@ fn registrar_con_rechazo_sin_linea_sugiere_reubicar_y_avisa_una_vez() {
 
 #[test]
 fn sha_revisado_distinto_es_reintentable_y_no_despierta_al_pm() {
-    let m = MundoFalso {
-        asegurada: Some((42, "f00d".into())),
-        respuestas: vec![(
+    let m = FakeWorld {
+        secured: Some((42, "f00d".into())),
+        responses: vec![(
             "dev_worktree registrar-pr".into(),
             Err(Falla::Error(
                 "el SHA revisado no corresponde al head real del PR".into(),
@@ -421,9 +421,9 @@ fn sha_revisado_distinto_es_reintentable_y_no_despierta_al_pm() {
 
 #[test]
 fn registrar_cierra_la_pr_del_intento_reemplazado() {
-    let m = MundoFalso {
-        asegurada: Some((42, "f00d".into())),
-        abierta: Some(true),
+    let m = FakeWorld {
+        secured: Some((42, "f00d".into())),
+        open: Some(true),
         ..mundo()
     };
     let recibos = vec![
@@ -443,13 +443,13 @@ fn registrar_cierra_la_pr_del_intento_reemplazado() {
         AHORA,
         Efe::default(),
     );
-    assert_eq!(m.cerradas, vec![40]);
+    assert_eq!(m.closed, vec![40]);
 }
 
 #[test]
 fn pr_quieta_sin_gate_vigente_se_re_registra_con_el_head_real() {
     let d = recibo("r1", json!({"pr": 5, "pr_head": "h2", "commit": "h1"}));
-    let m = MundoFalso {
+    let m = FakeWorld {
         head: Some("h2".into()),
         ..mundo()
     };
@@ -461,13 +461,13 @@ fn pr_quieta_sin_gate_vigente_se_re_registra_con_el_head_real() {
         Efe::default(),
     );
     assert_eq!(
-        m.llamadas,
+        m.calls,
         vec!["dev_worktree registrar-pr /g/inbox --pedido r1 --pr 5 --sha h2"]
     );
     assert_eq!(e.recibos["r1"][MARCA_REGISTRO], AHORA);
     // Within the window of the mark, nothing repeats.
     let (m, _) = correr(
-        MundoFalso {
+        FakeWorld {
             head: Some("h2".into()),
             ..mundo()
         },
@@ -476,9 +476,9 @@ fn pr_quieta_sin_gate_vigente_se_re_registra_con_el_head_real() {
         AHORA + 10.0,
         e,
     );
-    assert!(m.llamadas.is_empty());
+    assert!(m.calls.is_empty());
     // A recent green gate row over the head is a running gate: no re-register.
-    let m = MundoFalso {
+    let m = FakeWorld {
         head: Some("h2".into()),
         gates: Some(vec![
             json!({"sha": "h2", "resultado": "ok", "fin_ts": AHORA - 5.0}),
@@ -492,11 +492,11 @@ fn pr_quieta_sin_gate_vigente_se_re_registra_con_el_head_real() {
         AHORA,
         Efe::default(),
     );
-    assert!(m.llamadas.is_empty());
+    assert!(m.calls.is_empty());
     // An old row only counts if its tree is today's fusion tree.
-    let m = MundoFalso {
+    let m = FakeWorld {
         head: Some("h2".into()),
-        arbol: Some("t1".into()),
+        tree: Some("t1".into()),
         gates: Some(vec![
             json!({"sha": "h2", "resultado": "ok", "fin_ts": AHORA - 5000.0, "tree": "t1"}),
         ]),
@@ -509,7 +509,7 @@ fn pr_quieta_sin_gate_vigente_se_re_registra_con_el_head_real() {
         AHORA,
         Efe::default(),
     );
-    assert!(m.llamadas.is_empty());
+    assert!(m.calls.is_empty());
 }
 
 fn conversacion(autor: &str, cuando: &str) -> (Value, Value) {
@@ -546,10 +546,10 @@ fn merge_del_dueno_exige_cuerpo_autor_fecha_y_url() {
     );
 }
 
-fn con_merge(m: MundoFalso) -> MundoFalso {
-    MundoFalso {
-        conversacion: Some(conversacion("o", "2026-12-06T11:00:00Z")),
-        abierta: Some(true),
+fn con_merge(m: FakeWorld) -> FakeWorld {
+    FakeWorld {
+        conversation: Some(conversacion("o", "2026-12-06T11:00:00Z")),
+        open: Some(true),
         ..m
     }
 }
@@ -571,7 +571,7 @@ fn merge_desde_github_sin_firma_pide_la_firma_al_po_una_vez() {
         AHORA,
         Efe::default(),
     );
-    assert!(!m.llamadas.iter().any(|l| l.contains("mergear")));
+    assert!(!m.calls.iter().any(|l| l.contains("mergear")));
     assert_eq!(e.avisos.len(), 1);
     assert_eq!(e.avisos[0].0, "claude");
     assert!(e.avisos[0]
@@ -592,9 +592,9 @@ fn merge_desde_github_sin_firma_pide_la_firma_al_po_una_vez() {
 #[test]
 fn merge_desde_github_no_lee_la_conversacion_de_una_pr_cerrada() {
     let firma = json!({"pr": 5, "sha": "c1", "por": "po", "nota": "/merge https://github.com/o/r/pull/5#issuecomment-1"});
-    let m = MundoFalso {
-        abierta: Some(false),
-        firmas: vec![firma],
+    let m = FakeWorld {
+        open: Some(false),
+        signatures: vec![firma],
         ..con_merge(mundo())
     };
     let (m, _) = correr(
@@ -604,15 +604,15 @@ fn merge_desde_github_no_lee_la_conversacion_de_una_pr_cerrada() {
         AHORA,
         Efe::default(),
     );
-    assert_eq!(m.leidas.get(), 0, "a closed PR costs no GitHub call");
-    assert!(!m.llamadas.iter().any(|l| l.contains("mergear")));
+    assert_eq!(m.reads.get(), 0, "a closed PR costs no GitHub call");
+    assert!(!m.calls.iter().any(|l| l.contains("mergear")));
 }
 
 #[test]
 fn merge_desde_github_firmado_deja_el_encolado_al_drenador() {
     let firma = json!({"pr": 5, "sha": "c1", "por": "po", "nota": "/merge https://github.com/o/r/pull/5#issuecomment-1"});
-    let m = con_merge(MundoFalso {
-        firmas: vec![firma],
+    let m = con_merge(FakeWorld {
+        signatures: vec![firma],
         ..mundo()
     });
     let (m, _) = correr(
@@ -624,9 +624,9 @@ fn merge_desde_github_firmado_deja_el_encolado_al_drenador() {
     );
     // FLUJO-COLA-AL-MOTOR: the signature wakes the drainer; the rule enqueues nothing.
     assert!(
-        !m.llamadas.iter().any(|l| l.contains("mergear")),
+        !m.calls.iter().any(|l| l.contains("mergear")),
         "{:?}",
-        m.llamadas
+        m.calls
     );
 }
 
@@ -634,8 +634,8 @@ fn merge_desde_github_firmado_deja_el_encolado_al_drenador() {
 fn merge_desde_github_en_rojo_comenta_una_vez_y_espera() {
     let firma = json!({"pr": 5, "sha": "c1", "por": "tecnica", "nota": "https://github.com/o/r/pull/5#issuecomment-1"});
     let mundo = || {
-        con_merge(MundoFalso {
-            firmas: vec![firma.clone()],
+        con_merge(FakeWorld {
+            signatures: vec![firma.clone()],
             gates: Some(vec![json!({"sha": "f1", "head": "c1", "resultado": "rojo",
                                "detalle": "gate rojo: test_x"})]),
             ..mundo()
@@ -649,14 +649,14 @@ fn merge_desde_github_en_rojo_comenta_una_vez_y_espera() {
         AHORA,
         Efe::default(),
     );
-    assert_eq!(m.comentarios.len(), 1);
-    assert!(m.comentarios[0].contains("gate rojo: test_x"));
+    assert_eq!(m.comments.len(), 1);
+    assert!(m.comments[0].contains("gate rojo: test_x"));
     assert_eq!(e.recibos["r1"]["espera"]["tipo"], "merge");
     assert!(e.recibos["r1"].get(MARCA_RECHAZO_GITHUB).is_some());
     assert_eq!(e.estados.len(), 1, "constancia de estado, no buzón");
     let (m, _) = correr(mundo(), uno("r1", Value::Null), ent, AHORA + 700.0, e);
     assert!(
-        m.comentarios.is_empty(),
+        m.comments.is_empty(),
         "el mismo rojo no se comenta dos veces"
     );
 }
@@ -733,8 +733,8 @@ fn dependencia_cerrada_retoma_una_vez() {
 #[test]
 fn dev_vivo_o_reciente_no_se_declara_detenido() {
     let (_, e) = correr(
-        MundoFalso {
-            vivo: true,
+        FakeWorld {
+            alive: true,
             ..mundo()
         },
         uno("r1", lanzado(json!({}))),
@@ -762,8 +762,8 @@ fn al_tope_la_causa_resuelta_borra_la_excepcion_sin_recordar() {
         json!({"excepcion": {"regla": "registrar", "motivo": "viejo", "commit": "c1"},
         "avisado_ts": AHORA - TOPE - 1.0}),
     );
-    let m = MundoFalso {
-        asegurada: Some((42, "f00d".into())),
+    let m = FakeWorld {
+        secured: Some((42, "f00d".into())),
         ..mundo()
     };
     let (m, e) = correr(
@@ -773,7 +773,7 @@ fn al_tope_la_causa_resuelta_borra_la_excepcion_sin_recordar() {
         AHORA,
         Efe::default(),
     );
-    assert_eq!(m.llamadas.len(), 2, "reintenta la regla al tope");
+    assert_eq!(m.calls.len(), 2, "reintenta la regla al tope");
     assert!(e.recibos["r1"].get("excepcion").is_none());
     assert!(e.recibos["r1"].get("avisado_ts").is_none());
     assert!(e.avisos.is_empty());
@@ -786,9 +786,9 @@ fn recordatorio_lleva_el_motivo_de_ahora() {
         json!({"excepcion": {"regla": "registrar", "motivo": "viejo", "commit": "c1"},
         "avisado_ts": AHORA - TOPE - 1.0}),
     );
-    let m = MundoFalso {
-        asegurada: Some((42, "f00d".into())),
-        respuestas: vec![(
+    let m = FakeWorld {
+        secured: Some((42, "f00d".into())),
+        responses: vec![(
             "dev_worktree registrar-pr".into(),
             Err(Falla::Error("nuevo.".into())),
         )],
@@ -809,9 +809,9 @@ fn recordatorio_lleva_el_motivo_de_ahora() {
 #[test]
 fn reubicada_con_head_nuevo_se_re_registra_y_reubicando_no() {
     let ent = vec![("r1".into(), entrada("r1", json!({})))];
-    let m = MundoFalso {
+    let m = FakeWorld {
         head: Some("h2".into()),
-        asegurada: Some((5, "h3".into())),
+        secured: Some((5, "h3".into())),
         ..mundo()
     };
     let d = recibo(
@@ -820,7 +820,7 @@ fn reubicada_con_head_nuevo_se_re_registra_y_reubicando_no() {
     );
     let (m, _) = correr(m, uno("r1", d), ent.clone(), AHORA, Efe::default());
     assert_eq!(
-        m.llamadas.last().unwrap(),
+        m.calls.last().unwrap(),
         "dev_worktree registrar-pr /g/inbox --pedido r1 --pr 5 --sha h3"
     );
     let d = recibo(
@@ -828,10 +828,10 @@ fn reubicada_con_head_nuevo_se_re_registra_y_reubicando_no() {
         json!({"pr": 5, "pr_head": "h2", "commit": "h3", "reubicada": true, "reubicando": true}),
     );
     let (m, _) = correr(mundo(), uno("r1", d), ent.clone(), AHORA, Efe::default());
-    assert!(m.llamadas.is_empty());
+    assert!(m.calls.is_empty());
     let d = recibo("r1", json!({"pr": 5, "pr_head": "c1", "reubicada": true}));
     let (m, _) = correr(mundo(), uno("r1", d), ent, AHORA, Efe::default());
-    assert!(m.llamadas.is_empty(), "commit igual al head no aplica");
+    assert!(m.calls.is_empty(), "commit igual al head no aplica");
 }
 
 #[test]
@@ -846,7 +846,7 @@ fn pr_quieta_con_excepcion_del_pm_o_espera_vigente_no_se_toca() {
             d[k] = v.clone();
         }
         let (m, _) = correr(
-            MundoFalso {
+            FakeWorld {
                 head: Some("h2".into()),
                 ..mundo()
             },
@@ -855,7 +855,7 @@ fn pr_quieta_con_excepcion_del_pm_o_espera_vigente_no_se_toca() {
             AHORA,
             Efe::default(),
         );
-        assert!(m.llamadas.is_empty());
+        assert!(m.calls.is_empty());
     }
 }
 
@@ -869,9 +869,9 @@ fn cuota_agotada_de_la_forja_es_espera_transitoria_sin_encargo() {
         falla_forja("HTTP 404: Not Found".into()),
         Falla::Error(_)
     ));
-    let m = MundoFalso {
-        asegurada: Some((42, "f00d".into())),
-        respuestas: vec![(
+    let m = FakeWorld {
+        secured: Some((42, "f00d".into())),
+        responses: vec![(
             "dev_worktree registrar-pr".into(),
             Err(falla_forja("secondary rate limit".into())),
         )],
@@ -906,9 +906,9 @@ fn cierre_del_superseded_solo_si_abierta_distinta_y_del_ticket_y_su_fallo_no_imp
         ]
     };
     // Same PR as the new one: nothing to close.
-    let m = MundoFalso {
-        asegurada: Some((40, "f00d".into())),
-        abierta: Some(true),
+    let m = FakeWorld {
+        secured: Some((40, "f00d".into())),
+        open: Some(true),
         ..mundo()
     };
     let (m, _) = correr(
@@ -921,11 +921,11 @@ fn cierre_del_superseded_solo_si_abierta_distinta_y_del_ticket_y_su_fallo_no_imp
         AHORA,
         Efe::default(),
     );
-    assert!(m.cerradas.is_empty());
+    assert!(m.closed.is_empty());
     // Already closed on the forge: not closed again.
-    let m = MundoFalso {
-        asegurada: Some((42, "f00d".into())),
-        abierta: Some(false),
+    let m = FakeWorld {
+        secured: Some((42, "f00d".into())),
+        open: Some(false),
         ..mundo()
     };
     let (m, _) = correr(
@@ -938,11 +938,11 @@ fn cierre_del_superseded_solo_si_abierta_distinta_y_del_ticket_y_su_fallo_no_imp
         AHORA,
         Efe::default(),
     );
-    assert!(m.cerradas.is_empty());
+    assert!(m.closed.is_empty());
     // Receipt without ticket resolves it from the launch log; another ticket is left alone.
-    let m = MundoFalso {
-        asegurada: Some((42, "f00d".into())),
-        abierta: Some(true),
+    let m = FakeWorld {
+        secured: Some((42, "f00d".into())),
+        open: Some(true),
         ..mundo()
     };
     let recibos = vec![
@@ -951,12 +951,12 @@ fn cierre_del_superseded_solo_si_abierta_distinta_y_del_ticket_y_su_fallo_no_imp
         ("r1".into(), recibo("r1", json!({}))),
     ];
     let (m, _) = correr(m, recibos, ent(), AHORA, Efe::default());
-    assert_eq!(m.cerradas, vec![40]);
+    assert_eq!(m.closed, vec![40]);
     // A failed close is noted and the registration still happens.
-    let m = MundoFalso {
-        asegurada: Some((42, "f00d".into())),
-        abierta: Some(true),
-        falla_cierre: true,
+    let m = FakeWorld {
+        secured: Some((42, "f00d".into())),
+        open: Some(true),
+        close_fails: true,
         ..mundo()
     };
     let (m, e) = correr(
@@ -970,7 +970,7 @@ fn cierre_del_superseded_solo_si_abierta_distinta_y_del_ticket_y_su_fallo_no_imp
         Efe::default(),
     );
     assert!(m
-        .llamadas
+        .calls
         .iter()
         .any(|l| l.starts_with("dev_worktree registrar-pr")));
     assert!(e.recibos["r1"]["cierre_pr_fallido"][0]

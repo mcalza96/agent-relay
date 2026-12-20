@@ -49,7 +49,7 @@ struct Mundo {
 
 impl Mundo {
     fn nuevo() -> Self {
-        let repo = relay_core::testkit::repo::Repo::nuevo().unwrap();
+        let repo = relay_core::testkit::repo::Repo::new().unwrap();
         let base = repo.base().to_path_buf();
         let app = repo.app().to_path_buf();
         let gestion = base.join("gestion");

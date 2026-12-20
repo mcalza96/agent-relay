@@ -2,8 +2,8 @@
 //! Replaces the Python tests of `merge_si_cumple`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::github::FalsoGitHub;
-use relay_core::testkit::repo::{Constructor, Repo};
+use relay_core::testkit::github::FakeGitHub;
+use relay_core::testkit::repo::{Builder, Repo};
 use relay_engine::merge_auto::{
     merge_si_cumple, registrada, Auto, NoEncolado, Resultado, Veredicto,
 };
@@ -20,12 +20,8 @@ struct Caso {
 }
 
 fn caso() -> Caso {
-    let mut repo = Repo::con(
-        Constructor::nuevo()
-            .config("ui = false\n")
-            .archivo("a.txt", "uno\n"),
-    )
-    .unwrap();
+    let mut repo =
+        Repo::with(Builder::new().config("ui = false\n").file("a.txt", "uno\n")).unwrap();
     let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
     let project = repo.app().to_path_buf();
@@ -34,8 +30,8 @@ fn caso() -> Caso {
     let main = repo.head().to_string();
     repo.git(&["update-ref", "refs/remotes/origin/main", &main])
         .unwrap();
-    repo.escribir("a.txt", "dos\n").unwrap();
-    let head = repo.cometer("pr").unwrap();
+    repo.write("a.txt", "dos\n").unwrap();
+    let head = repo.commit("pr").unwrap();
     let lanz = json!({"id": "T-1", "project": project, "ticket": "T-1", "pm": "PM-x"});
     std::fs::write(root.join(".lanzar/log"), format!("{lanz}\n")).unwrap();
     let rec = json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": head,
@@ -51,7 +47,7 @@ fn caso() -> Caso {
     }
 }
 
-fn auto<'a>(c: &'a Caso, f: &'a FalsoGitHub) -> Auto<'a> {
+fn auto<'a>(c: &'a Caso, f: &'a FakeGitHub) -> Auto<'a> {
     Auto {
         root: &c.root,
         pr: 7,
@@ -64,7 +60,7 @@ fn auto<'a>(c: &'a Caso, f: &'a FalsoGitHub) -> Auto<'a> {
 #[test]
 fn without_signatures_the_merge_is_pending_with_its_notice() {
     let c = caso();
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let r = merge_si_cumple(&auto(&c, &f)).unwrap();
     assert!(
         matches!(r, Veredicto::Procede(Resultado::Pendiente(_))),
@@ -93,7 +89,7 @@ fn a_pr_with_requests_but_no_head_names_the_missing_registration() {
         .to_string(),
     )
     .unwrap();
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let Veredicto::NoProcede(m) = merge_si_cumple(&auto(&c, &f)).unwrap() else {
         panic!("expected no-encolado");
     };
@@ -115,7 +111,7 @@ fn an_ambiguous_project_names_its_count() {
     let log = std::fs::read_to_string(c.root.join(".lanzar/log")).unwrap();
     let otro = json!({"id": "T-2", "project": "/otra/app", "ticket": "T-2", "pm": "PM-y"});
     std::fs::write(c.root.join(".lanzar/log"), format!("{log}{otro}\n")).unwrap();
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let Veredicto::NoProcede(m) = merge_si_cumple(&auto(&c, &f)).unwrap() else {
         panic!("expected no-encolado");
     };
@@ -141,7 +137,7 @@ fn a_signed_head_queues_once_and_another_sha_is_dropped() {
         format!("{}\n", json!({"pr": 7, "sha": c.head, "por": "tecnica"})),
     )
     .unwrap();
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     // A signer's sha that is not the registered head: `registrada` drops it.
     let Err(m) = registrada(&c.root, 7, Some("otro")).unwrap() else {
         panic!("expected no-encolado for another sha");
@@ -183,7 +179,7 @@ fn a_pr_without_registered_head_does_nothing() {
     let c = caso();
     sin_eventos(&c);
     std::fs::remove_file(c.root.join(".lanzar/T-1.delivery")).unwrap();
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     assert_eq!(
         merge_si_cumple(&auto(&c, &f)).unwrap(),
         Veredicto::NoProcede(NoEncolado::SinPedidos { pr: 7 })
@@ -194,30 +190,30 @@ fn a_pr_without_registered_head_does_nothing() {
 /// the outcome and the PM notice (never `merge rojo · 0 tests`).
 #[test]
 fn a_rule_two_rejection_carries_its_motive_to_the_row_and_the_notice() {
-    let mut repo = Repo::nuevo().unwrap();
+    let mut repo = Repo::new().unwrap();
     let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
     let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
-    repo.escribir(".agent-relay/proyecto.toml", "ui = false\n")
+    repo.write(".agent-relay/proyecto.toml", "ui = false\n")
         .unwrap();
-    repo.escribir("a.txt", "uno\n").unwrap();
-    let main = repo.cometer("base").unwrap();
+    repo.write("a.txt", "uno\n").unwrap();
+    let main = repo.commit("base").unwrap();
     repo.git(&["update-ref", "refs/remotes/origin/main", &main])
         .unwrap();
     // Production delta plus a test named with an incident id: rule 1 stays
     // out (the diff touches a module), rule 2 fires.
-    repo.escribir("a.txt", "dos\n").unwrap();
+    repo.write("a.txt", "dos\n").unwrap();
     // The incident id is built at runtime so the literal never sits in the
     // tree (the merge precheck would refuse it, rule 2); the assert is the same.
     let id = format!("m{}", 1447);
-    repo.escribir(
+    repo.write(
         &format!("tests/test_{id}.py"),
         &format!("def test_{id}_rechazo():\n    assert True\n"),
     )
     .unwrap();
-    let head = repo.cometer("pr").unwrap();
+    let head = repo.commit("pr").unwrap();
     let lanz = json!({"id": "T-1", "project": project, "ticket": "T-1", "pm": "PM-x"});
     std::fs::write(root.join(".lanzar/log"), format!("{lanz}\n")).unwrap();
     let rec = json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": head,
@@ -229,7 +225,7 @@ fn a_rule_two_rejection_carries_its_motive_to_the_row_and_the_notice() {
         format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
     )
     .unwrap();
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let r = merge_si_cumple(&Auto {
         root: &root,
         pr: 7,

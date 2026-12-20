@@ -6,7 +6,7 @@
 //! role model the wake puts the session on (DESPERTAR-MODELO).
 
 use relay_core::evento::Instante;
-use relay_core::testkit::FalsoReloj;
+use relay_core::testkit::FakeClock;
 use relay_harness::despertar_opencode;
 use relay_harness::sesion::Opencode;
 use relay_harness::testkit::ServicioFalso;
@@ -50,7 +50,7 @@ fn instante(valor: &str) -> Instante {
 fn el_aviso_caducado_no_sale_y_el_vigente_si() {
     let (_dir, db) = tienda();
     let tienda = Opencode::en(&db);
-    let reloj = FalsoReloj("2026-12-09T12:00:00Z");
+    let reloj = FakeClock("2026-12-09T12:00:00Z");
     let mut api = ServicioFalso::nuevo();
 
     // Expired (and exactly at the deadline): unsent, service untouched.

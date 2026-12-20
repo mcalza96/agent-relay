@@ -55,6 +55,7 @@ pub(crate) fn cadena(
             motivo,
             actor: actor.clone(),
             en: en.clone(),
+            causa: None,
         }),
         Estado::Descartado => v.push(Evento::Descartado {
             pedido: id.clone(),

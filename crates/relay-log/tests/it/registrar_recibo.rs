@@ -985,6 +985,50 @@ fn a_delivery_over_a_caido_receipt_with_the_pedido_commit_lands_entregado() {
     );
 }
 
+/// LANZAMIENTO-SIN-DEV: the adapter's cause rides the receipt as data and
+/// lands in the `Caido` event; a legacy receipt without it keeps `None`.
+#[test]
+fn the_caido_event_carries_the_adapter_cause_as_data() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path().to_path_buf();
+    let mut base = valor(conectar(&ruta_db(&raiz)));
+    let id_txt = "SIN-DEV--PM-test--001";
+    let id = valor(PedidoId::nuevo(id_txt));
+    for (n, (estado, causa)) in [
+        ("pending", None),
+        ("lanzado", None),
+        ("sin_entrega", Some("servicio_caido")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut doc = json!({
+            "id": id_txt, "ticket": "SIN-DEV", "branch": format!("dev/{id_txt}"),
+            "base": COMMIT, "intento": "I-1", "session": "ses-1", "status": estado,
+            "motivo": "sin sesion", "por": "test",
+        });
+        if let Some(causa) = causa {
+            doc["causa"] = json!(causa);
+        }
+        valor(registrar_recibo(
+            &mut base,
+            &raiz,
+            &id,
+            &doc,
+            "2026-12-19T00:00:00Z",
+            "test",
+            &format!("sin-dev#{n}"),
+        ));
+    }
+    let datos: String = valor(base.query_row(
+        "SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = 'Caido'",
+        [id_txt],
+        |fila| fila.get(0),
+    ));
+    let evento: Value = valor(serde_json::from_str(&datos));
+    assert_eq!(evento["Caido"]["causa"], "servicio_caido", "{evento}");
+}
+
 /// A typed `Descartado` (`relay request transition`) reexpresses the row:
 /// before, the event landed and the row kept `sin_entrega`, so the
 /// reconciler re-decided the receipt every pass (2026-12-16, mcview).

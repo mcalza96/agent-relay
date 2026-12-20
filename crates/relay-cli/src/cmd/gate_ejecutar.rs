@@ -1231,7 +1231,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
-    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::github::FakeGitHub;
     use relay_core::GitHub as _;
     use relay_gate::cola::Nuevo;
     use relay_git::arbol::FalsoGit;
@@ -1255,7 +1255,7 @@ mod tests {
     /// Scripted gates: they consult the fake forge and the fake git, then
     /// answer, so the row lifecycle runs for real.
     struct Falsas {
-        forja: FalsoGitHub,
+        forja: FakeGitHub,
         git: FalsoGit,
         entrega: (String, String),
         fusion: (String, String),
@@ -1379,13 +1379,13 @@ mod tests {
     fn an_away_row_closes_by_syncing_the_main_checkout() {
         use relay_core::testkit::git;
         let base = tempfile::tempdir().unwrap();
-        let (_bare, clon) = git::con_remoto(base.path(), "p").unwrap();
-        let semilla = base.path().join("p-semilla");
-        let nuevo = git::cometer(&semilla, "f.txt", "base\nsecond\n", "second").unwrap();
+        let (_bare, clon) = git::with_remote(base.path(), "p").unwrap();
+        let seed = base.path().join("p-seed");
+        let nuevo = git::commit_file(&seed, "f.txt", "base\nsecond\n", "second").unwrap();
         let empuja = relay_core::entorno::entorno_git()
             .args([
                 "-C",
-                &semilla.to_string_lossy(),
+                &seed.to_string_lossy(),
                 "push",
                 "-q",
                 "origin",
@@ -1427,7 +1427,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&gestion).unwrap();
         let falsas = Falsas {
-            forja: FalsoGitHub::default(),
+            forja: FakeGitHub::default(),
             git: FalsoGit::default().con("rev-parse --verify abc123^{commit}", Ok("abc123")),
             entrega: ("ok".to_string(), String::new()),
             fusion: ("ok".to_string(), String::new()),
@@ -1463,7 +1463,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&gestion).unwrap();
         let falsas = Falsas {
-            forja: FalsoGitHub::default().con(
+            forja: FakeGitHub::default().with(
                 "api repos/o/a/pulls/7",
                 Ok(r#"{"state":"open","head":{"sha":"f00f00"}}"#),
             ),
@@ -1500,7 +1500,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&gestion).unwrap();
         let falsas = Falsas {
-            forja: FalsoGitHub::default(),
+            forja: FakeGitHub::default(),
             git: FalsoGit::default(),
             entrega: ("ok".to_string(), String::new()),
             fusion: ("ok".to_string(), String::new()),
@@ -1572,7 +1572,7 @@ mod tests {
             .unwrap();
         }
         let falsas = Falsas {
-            forja: FalsoGitHub::default(),
+            forja: FakeGitHub::default(),
             git: FalsoGit::default().con("rev-parse --verify abc123^{commit}", Ok("abc123")),
             entrega: ("ok".to_string(), String::new()),
             fusion: ("ok".to_string(), String::new()),
@@ -1601,7 +1601,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let gestion = dir.path().join("gestion");
         let falsas = Falsas {
-            forja: FalsoGitHub::default(),
+            forja: FakeGitHub::default(),
             git: FalsoGit::default(),
             entrega: ("ok".to_string(), String::new()),
             fusion: ("ok".to_string(), String::new()),
@@ -1690,7 +1690,7 @@ mod tests {
         let programados = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let falsas = FalsasConAvance {
             falsas: Falsas {
-                forja: FalsoGitHub::default().con(
+                forja: FakeGitHub::default().with(
                     "api repos/o/a/pulls/7",
                     Ok(r#"{"state":"open","head":{"sha":"f00f00"}}"#),
                 ),
@@ -1808,7 +1808,7 @@ mod tests {
         let programados = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let falsas = FalsasConAvance {
             falsas: Falsas {
-                forja: FalsoGitHub::default().con(
+                forja: FakeGitHub::default().with(
                     "api repos/o/a/pulls/7",
                     Ok(r#"{"state":"open","head":{"sha":"f00f00"}}"#),
                 ),
@@ -1867,7 +1867,7 @@ mod tests {
     /// Gates that panic when called: a refused run must never reach them.
     fn ciegas() -> Falsas {
         Falsas {
-            forja: FalsoGitHub::default(),
+            forja: FakeGitHub::default(),
             git: FalsoGit::default(),
             entrega: ("ok".to_string(), String::new()),
             fusion: ("ok".to_string(), String::new()),
@@ -1970,7 +1970,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (gestion, root) = cola_nueva(&dir);
         let falsas = Falsas {
-            forja: FalsoGitHub::default(),
+            forja: FakeGitHub::default(),
             git: FalsoGit::default().con("rev-parse --verify abc123^{commit}", Ok("abc123")),
             entrega: ("ok".to_string(), String::new()),
             fusion: ("ok".to_string(), String::new()),

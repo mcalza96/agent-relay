@@ -76,6 +76,38 @@ fn the_role_model_rides_the_argv() {
     );
 }
 
+/// LANZAMIENTO-SIN-DEV: the adapter translates its own signs into the
+/// nucleus enum; the engine never reads harness text.
+#[test]
+fn the_service_down_is_a_typed_cause_not_a_dev_failure() {
+    use relay_core::evento::CausaCaida;
+    use relay_harness::arrancar::SinSesion;
+    let falla = |salida: &str| SinSesion {
+        salida: salida.to_string(),
+        codigo: Some(1),
+        agotado: false,
+        sesion: None,
+    };
+    assert_eq!(
+        LanzarOpencode.causa(&falla("Error: connect ECONNREFUSED 127.0.0.1:4096")),
+        CausaCaida::ServicioCaido
+    );
+    assert_eq!(
+        LanzarOpencode.causa(&falla("panic: no such file")),
+        CausaCaida::ProcesoTerminado
+    );
+    let sin_mensaje = SinSesion {
+        salida: "{\"sessionID\":\"ses_1\"}".into(),
+        codigo: Some(0),
+        agotado: false,
+        sesion: Some("ses_1".into()),
+    };
+    assert_eq!(
+        LanzarOpencode.causa(&sin_mensaje),
+        CausaCaida::SesionSinMensaje
+    );
+}
+
 #[test]
 fn a_model_is_offered_only_when_models_lists_it() {
     use relay_harness::lanzar_opencode::modelos_contiene;
