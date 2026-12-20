@@ -351,6 +351,9 @@ pub fn vencer_lanzamientos(root: &Path, ahora: f64, tope_s: f64) -> Vec<String> 
         let mut nuevo = datos.as_object().cloned().unwrap_or_default();
         nuevo.insert("status".into(), json!("discarded"));
         nuevo.insert("motivo".into(), json!("launch failed"));
+        // The event says it: the launch never got a session
+        // (CAUSA-DESCARTE-SEPARADA), so it is not a flow bug.
+        nuevo.insert("causa".into(), json!("sin-sesion"));
         let fecha = crate::consumidor::ahora_iso();
         nuevo.insert("fecha".into(), json!(fecha.clone()));
         let destino = dir.join(format!("{id}.json.discarded"));

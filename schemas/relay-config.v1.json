@@ -206,7 +206,7 @@
     },
     "FirmaCfg": {
       "additionalProperties": false,
-      "description": "`[firma]`: protected zones, where the automatic reviewers never decide.\n\nSince REVISION-UNICA-PO the merge needs the PO's signature inside or\noutside these globs; the zones only govern where the reviewers' verdict\nmay decide (`revisores`). A missing or empty `zonas` fails closed.",
+      "description": "`[firma]`: protected zones. Inside them the PO signs ([`politica`]);\noutside, the automatic reviewers decide and no signature is required.\n\nA missing or empty `zonas` fails closed (everything is a zone).",
       "properties": {
         "zonas": {
           "description": "Glob patterns (same matching as `ui`), relative to the repo root.",
@@ -544,7 +544,7 @@
               "type": "null"
             }
           ],
-          "description": "Protected zones (`[firma] zonas`): the reviewers decide only outside\nthem; the merge needs the PO's signature everywhere (REVISION-UNICA-PO)."
+          "description": "Protected zones (`[firma] zonas`): the reviewers decide only outside\nthem, and outside them no PO signature is required."
         },
         "gate": {
           "anyOf": [
@@ -853,7 +853,6 @@
             "pausa_alerta_s": 900,
             "pausa_idle_s": 300,
             "pm_compactar_tokens": 120000,
-            "pm_rotar_tokens": 150000000,
             "pm_vivo_min": 10,
             "po_espera_min": 10,
             "pr_quieta_min": 30,
@@ -1320,10 +1319,6 @@
           "format": "double",
           "type": "number"
         },
-        "pm_rotar_tokens": {
-          "format": "double",
-          "type": "number"
-        },
         "pm_vivo_min": {
           "format": "double",
           "type": "number"
@@ -1428,7 +1423,6 @@
         "dp_aviso_max_mensajes",
         "dp_aviso_max_chars",
         "pm_compactar_tokens",
-        "pm_rotar_tokens",
         "al_dueno_min",
         "main_rojo_min",
         "frontera_lineas",

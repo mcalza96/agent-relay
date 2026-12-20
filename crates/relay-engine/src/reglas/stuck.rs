@@ -227,6 +227,9 @@ impl Regla for Stuck<'_> {
             return Ok(());
         }
         let mut campos = crate::stuck::discard_fields(&motivo);
+        // The event names the cause the sweep derived from its own reason,
+        // so the per-day reader counts it without parsing text.
+        campos.insert("causa".into(), json!("atascado"));
         campos.insert("avisado_ts".into(), ctx.ahora.into());
         // DESCARTE-LIBERA-TARGET: the sweep frees the same `<worktree>/target/`
         // the manual discard frees, keeping worktree and code for rescue. Only

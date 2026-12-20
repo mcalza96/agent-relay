@@ -107,9 +107,7 @@ pub fn reemplazar(root: &Path, buzon: &str, viejo: &str, mid: &str, cuando: &str
     let Ok(mb) = Mailbox::new(root, buzon) else {
         return;
     };
-    let _ = mb.rewrite_unread(viejo, Some((cuando, "")), |texto| {
-        format!("{texto} (sistema: reemplazado por {mid})")
-    });
+    let _ = mb.anotar_no_leido(viejo, &format!("sistema: reemplazado por {mid}"), cuando);
 }
 
 fn sin_marca(texto: &str) -> &str {

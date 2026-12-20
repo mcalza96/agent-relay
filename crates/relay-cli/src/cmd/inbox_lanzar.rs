@@ -112,6 +112,7 @@ pub fn run(args: &[String]) -> i32 {
         project: flags.get("--repo").map(String::as_str),
         harness: flags.get("--harness").map(String::as_str),
         modelo: flags.get("--modelo").map(String::as_str),
+        rework: None,
     };
     let puerto = PuertoHarness::new(&real, Opencode::del_entorno(&Sistema));
     match encolar(&q, &puerto) {

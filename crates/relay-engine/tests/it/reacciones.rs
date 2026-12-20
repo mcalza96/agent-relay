@@ -14,10 +14,28 @@ fn decide(datos: Value, de: Value, vivo: bool, inicio: f64) -> Option<Resume> {
         datos: &datos,
         de: &de,
         vivo,
+        actividad: false,
         inicio: Some(inicio),
         ahora: 10_000.0,
         tope_s: TOPE,
     })
+}
+
+/// M-20195: un commit sin entregar o un `entregar` vivo no es «detenido»,
+/// así que no abre el encargo «sin commit ni dependencia».
+#[test]
+fn recent_activity_keeps_the_notice_closed() {
+    let (datos, de) = (lanzado(), json!([]));
+    let e = Entrada {
+        datos: &datos,
+        de: &de,
+        vivo: false,
+        actividad: true,
+        inicio: Some(0.0),
+        ahora: 10_000.0,
+        tope_s: TOPE,
+    };
+    assert_eq!(resume(&e), None);
 }
 
 fn lanzado() -> Value {

@@ -80,7 +80,6 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-avisos/src/terminados.rs",
             "relay-cli/src/cmd/gate_ejecutar.rs",
             "relay-engine/src/avanzar.rs",
-            "relay-engine/src/empujon.rs",
             "relay-engine/src/firma_ops.rs",
             "relay-engine/src/lanzables/motivo.rs",
             "relay-engine/src/lanzador/aviso.rs",
@@ -238,7 +237,6 @@ const TABLE: &[(&str, &[&str])] = &[
     // (recent window, any, concrete mid); the bare name is ambiguous.
     ("sin_leer", &[]),
     ("sin_leer_reciente", &["relay-cli/src/cmd/turn_end.rs"]),
-    ("hay_sin_leer", &["relay-engine/src/empujon.rs"]),
     ("mid_sin_leer", &["relay-request/src/alarmas.rs"]),
     // NR-HOMONIMOS-A2: ticket_de names ten questions (pedido prefix,
     // launch/queue record, receipt map, commitment outcome/object, board
@@ -251,7 +249,6 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-board/src/ancla_mapa.rs",
             "relay-cli/src/cmd/dev_worktree_entregar_encolado.rs",
             "relay-engine/src/avanzar.rs",
-            "relay-engine/src/empujon.rs",
             "relay-engine/src/novedades.rs",
             "relay-engine/src/registro_completar.rs",
             "relay-engine/src/tablero.rs",

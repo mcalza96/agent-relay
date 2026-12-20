@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 
-use crate::sesion::{Estado, ObservarSesion, Opencode};
+use crate::sesion::Opencode;
 
 /// Unknown session: neither table family knows this sid.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -452,33 +452,14 @@ impl Opencode {
         contexto_tokens(d.get("tokens").unwrap_or(&Value::Null))
     }
 
-    /// Token totals of `sid` for the PO/PM sampler, in a single port read
-    /// (`token_samples._detalle_tokens`).
+    /// Token totals of `sid` for the token measure, in a single port read.
     ///
     /// `None` on unknown session, unreadable store or non-integer totals —
-    /// never zeros. No model: the row carries none and the sampler takes it
-    /// from the registry card, like the Python sampler did.
+    /// never zeros.
     #[must_use]
     pub fn totales_sesion(&self, sid: &str) -> Option<Value> {
         let totales = self.detalle(sid).ok()?.totales?;
         let (entrada, cache, salida) = (totales.entrada?, totales.cache?, totales.salida?);
         Some(serde_json::json!({"entrada": entrada, "cache": cache, "salida": salida}))
-    }
-
-    /// Rotation-gate state of `sid`, as `should_rotate` reads it.
-    #[must_use]
-    pub fn estado_cadena(&self, sid: &str) -> &'static str {
-        match self.estado(sid) {
-            Ok(Estado::Inactiva) => "inactiva",
-            Ok(Estado::Ocupada) => "ocupada",
-            Ok(Estado::Muerta) => "muerta",
-            Err(_) => "desconocida",
-        }
-    }
-
-    /// Whether the port still observes `sid`.
-    #[must_use]
-    pub fn presente(&self, sid: &str) -> bool {
-        self.detalle(sid).is_ok()
     }
 }

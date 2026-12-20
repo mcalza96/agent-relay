@@ -301,6 +301,7 @@ pub fn lanzar_auto(
             // resolved by `encolar`; never the PM's own session harness.
             harness: None,
             modelo: None,
+            rework: None,
         };
         let Ok(qid) = encolar(&q, p) else { continue };
         if es_canonico {

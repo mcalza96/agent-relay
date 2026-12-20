@@ -295,10 +295,16 @@ pub fn juzgar(j: &Juicio) -> Result<Vec<FirmaUsada>, String> {
     let mapa = relay_config::roles_efectivos(&cfg);
     let configuradas =
         (ui && !cfg.merge_autoriza.is_empty()).then_some(cfg.merge_autoriza.as_slice());
-    // REVISION-UNICA-PO: the PO's signature is the one review that decides,
-    // for every PR; the PM's `ok` is never required (its `devuelve` still
-    // brakes, through `frenos`).
-    let requeridas = firmar::politica(ui, configuradas)?;
+    // Outside every `[firma]` zone the reviewers decide: no signature is
+    // required. Inside (or unknown diff) the PO's signature is the review;
+    // the PM's `ok` is never required (its `devuelve` still brakes).
+    let zonas: &[String] = cfg
+        .firma
+        .as_ref()
+        .map(|f| f.zonas.as_slice())
+        .unwrap_or(&[]);
+    let en_zona = toca_zona_pr(j.project, j.sha, zonas, j.git);
+    let requeridas = firmar::politica_zonas(ui, configuradas, en_zona)?;
     let registrado = recibos::head_registrado(j.root, j.pr)?;
     let frenos = frenos(j.root, j.pr)?;
     let filas: Vec<Map<String, Value>> = recibos::firmas_de_pr(j.gestion, j.pr);
