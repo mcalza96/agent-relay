@@ -4,7 +4,7 @@
 //! with the motive; without it the auto-merge refuses as always.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::Repo;
 use relay_engine::aprobar::{aprobar, Aprobacion};
 use relay_engine::firmante::{Firmante, Sistema};
@@ -45,7 +45,7 @@ struct Caso {
 }
 
 fn caso() -> Caso {
-    let mut repo = Repo::nuevo().unwrap();
+    let mut repo = Repo::new().unwrap();
     let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
     let project = repo.app().to_path_buf();
@@ -54,7 +54,7 @@ fn caso() -> Caso {
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
     // Sin UI pero con zona protegida: la firma tecnica es exigible y el
     // juicio es determinista (mismo fixture que merge_encolar::caso_firma).
-    repo.escribir(
+    repo.write(
         ".agent-relay/proyecto.toml",
         &format!(
             "gestion = '{}'\nui = false\n[firma]\nzonas = [\"a.txt\"]\n",
@@ -62,21 +62,21 @@ fn caso() -> Caso {
         ),
     )
     .unwrap();
-    repo.escribir("a.txt", "uno\n").unwrap();
-    repo.escribir(
+    repo.write("a.txt", "uno\n").unwrap();
+    repo.write(
         "tests/test_x.py",
         "def test_x():\n    assert uno\n    assert dos\n    assert tres\n",
     )
     .unwrap();
-    repo.cometer("base").unwrap();
+    repo.commit("base").unwrap();
     let main = repo.head().to_string();
     repo.git(&["update-ref", "refs/remotes/origin/main", main.as_str()])
         .unwrap();
     // El PR: toca la zona firmada y borra los tres asserts.
-    repo.escribir("a.txt", "dos\n").unwrap();
-    repo.escribir("tests/test_x.py", "def test_x():\n    pass\n")
+    repo.write("a.txt", "dos\n").unwrap();
+    repo.write("tests/test_x.py", "def test_x():\n    pass\n")
         .unwrap();
-    repo.cometer("pr").unwrap();
+    repo.commit("pr").unwrap();
     let head = repo.head().to_string();
     std::fs::write(
         root.join(".agent-relay/proyecto.toml"),
@@ -112,7 +112,7 @@ fn firmar(c: &Caso, candados_ok: Option<&str>) -> Value {
         propio: "opencode",
         sistema: &s,
     };
-    let forja = FalsoGitHub::default();
+    let forja = FakeGitHub::default();
     aprobar(&Aprobacion {
         root: &c.root,
         pr: 7,
@@ -135,7 +135,7 @@ fn drenar(c: &Caso) -> Vec<(u64, Veredicto)> {
     encolar_listas(
         &c.root,
         &GitCli,
-        &FalsoGitHub::default(),
+        &FakeGitHub::default(),
         Path::new("/no/existe/bin/relay"),
     )
     .unwrap()
@@ -158,7 +158,7 @@ fn fila(c: &Caso, id: &str) -> Entrada {
 
 /// The encolar path a second `mergear` (no flag) travels: same resolution,
 /// no explicit motive.
-fn encolar_sin_flag(c: &Caso, f: &FalsoGitHub) -> Salida {
+fn encolar_sin_flag(c: &Caso, f: &FakeGitHub) -> Salida {
     encolar_merge(&Encargo {
         previo: Previo {
             project: &c.project,
@@ -225,7 +225,7 @@ fn aprobar_con_candados_ok_encola_el_merge_automatico_con_el_motivo() {
         "{con_motivo:?}"
     );
     // Un segundo mergear sin el flag no rechaza: el sello llega a la cola.
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     match encolar_sin_flag(&c, &f) {
         Salida::Encolado(otra) => assert_eq!(otra, id),
         Salida::Rechazado(m) | Salida::Pendiente(m) => {

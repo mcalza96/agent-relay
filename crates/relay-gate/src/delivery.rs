@@ -981,7 +981,12 @@ fn sobre_destino(
         .map(|f| f.trim().to_string())
 }
 
-fn gate_env(
+/// `GATE_BASE`/`GATE_HEAD` of a judged commit: the merge-base with the
+/// destination (`origin/main`, else a merge's second parent, else the
+/// declared `gate_base`) and the tip itself. The single source of the
+/// range every `{seleccion}` expansion reads, gate and dev pre-run alike.
+#[must_use]
+pub fn gate_env(
     git: &dyn relay_git::arbol::Git,
     project: &Path,
     tip: &str,

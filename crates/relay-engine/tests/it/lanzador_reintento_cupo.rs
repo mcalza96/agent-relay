@@ -9,7 +9,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_core::entorno::Criador;
-use relay_core::testkit::{FalsoCriador, FalsoProceso};
+use relay_core::testkit::{FakeProcess, FakeSpawner};
 use relay_engine::cupo::{puede_lanzar, reparto, Recursos};
 use relay_engine::lanzador::elegir::Candidato;
 use relay_engine::lanzador::reintento;
@@ -131,14 +131,14 @@ fn rechazo_por_disco_deja_plazo_y_al_recuperarse_permite() {
 /// Test spawner: records argv, hands out the shared fake child.
 #[derive(Default)]
 struct Registra {
-    criador: FalsoCriador,
+    criador: FakeSpawner,
     lanzados: Mutex<Vec<Vec<String>>>,
 }
 
 impl Criador for Registra {
-    type Hijo = FalsoProceso;
+    type Hijo = FakeProcess;
 
-    fn lanzar(&mut self, programa: &str, args: &[&str]) -> Result<FalsoProceso, String> {
+    fn lanzar(&mut self, programa: &str, args: &[&str]) -> Result<FakeProcess, String> {
         let mut v = vec![programa.to_string()];
         v.extend(args.iter().map(|a| (*a).to_string()));
         self.lanzados.lock().unwrap().push(v);

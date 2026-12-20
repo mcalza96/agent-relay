@@ -24,7 +24,7 @@ struct Arbol {
 }
 
 fn arbol() -> Arbol {
-    let repo = Repo::nuevo().expect("repo");
+    let repo = Repo::new().expect("repo");
     let app = repo.app().to_path_buf();
     let gestion = repo.base().join("gestion");
     let inbox = gestion.join("inbox");

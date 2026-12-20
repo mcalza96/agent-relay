@@ -156,8 +156,9 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
              turno, con llamadas en paralelo donde el harness lo permita.\n\
              Ahorro (12-12): no escribas texto entre herramientas, nadie lo lee; tu salida es el commit, el \
              reporte y el aviso. Corre los tests de lo que tocaste mientras iteras, pero no los repitas «para la \
-             evidencia» antes de entregar: `entregar` corre la selección afectada sobre tu commit y su fila del \
-             gate es la evidencia. Antes de entregar corre `{entrega} \
+             evidencia»: antes de entregar corre `{entrega} \
+             --probar` una vez: corre la selección afectada con el mismo comando del gate y la registra, y el \
+             `entregar` siguiente la reutiliza en vez de repetirla. Antes de entregar corre `{entrega} \
              --revisar`: lista todas las reglas del reporte que fallan de una vez. \
              Busca primero con `grep -n`, mcview o codegraph, y lee solo el rango que necesites (`offset`/`limit`).\n",
             rama = c.rama,
@@ -234,6 +235,13 @@ mod pruebas {
             texto.contains(
                 "/s/bin/relay dev_worktree entregar /g/inbox \
                  --pedido T--PM-a--1 --commit $(git -C /w rev-parse HEAD) --revisar"
+            ),
+            "{texto}"
+        );
+        assert!(
+            texto.contains(
+                "/s/bin/relay dev_worktree entregar /g/inbox \
+                 --pedido T--PM-a--1 --commit $(git -C /w rev-parse HEAD) --probar"
             ),
             "{texto}"
         );

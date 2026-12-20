@@ -3,7 +3,7 @@
 //! Todo corre sobre `tempdir`: las fixtures se copian, nunca se tocan datos reales.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_core::entorno::testkit::FalsoReloj;
+use relay_core::entorno::testkit::FakeClock;
 use relay_core::entorno::Reloj;
 use relay_core::estado::Pedido;
 use relay_core::evento::{Actor, Evento, Instante};
@@ -226,7 +226,7 @@ fn registrar_importa_si_la_base_esta_vacia() {
     let (_tmp, inbox) = fixture();
     let mut base = conectar(&ruta_db(&inbox)).expect("base");
     assert_eq!(conteo(&base, "eventos"), 0);
-    let en = FalsoReloj("2026-12-02T00:00:00Z").ahora();
+    let en = FakeClock("2026-12-02T00:00:00Z").ahora();
     let evento = Evento::Arrancado {
         pedido: PedidoId::nuevo("FIX-ENCOLADO".to_string()).expect("id"),
         intento: IntentoId::nuevo("I-1".to_string()).expect("intento"),

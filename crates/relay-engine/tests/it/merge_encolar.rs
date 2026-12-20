@@ -2,8 +2,8 @@
 //! `encolar_merge`, `candados_ok_vigente` and `focus.clase_ticket`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::github::FalsoGitHub;
-use relay_core::testkit::repo::{Constructor, Repo};
+use relay_core::testkit::github::FakeGitHub;
+use relay_core::testkit::repo::{Builder, Repo};
 use relay_engine::merge_encolar::{
     candados_ok_vigente, clase_ticket, encolar_merge, Encargo, Salida,
 };
@@ -41,12 +41,7 @@ struct Caso {
 }
 
 fn caso() -> Caso {
-    let repo = Repo::con(
-        Constructor::nuevo()
-            .config("ui = false\n")
-            .archivo("a.txt", "uno\n"),
-    )
-    .unwrap();
+    let repo = Repo::with(Builder::new().config("ui = false\n").file("a.txt", "uno\n")).unwrap();
     let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
     let project = repo.app().to_path_buf();
@@ -93,7 +88,7 @@ fn the_registered_lock_authorization_holds_only_over_its_head() {
     assert_eq!(explicita.as_deref(), Some("ya"));
 }
 
-fn encargo<'a>(c: &'a Caso, f: &'a FalsoGitHub) -> Encargo<'a> {
+fn encargo<'a>(c: &'a Caso, f: &'a FakeGitHub) -> Encargo<'a> {
     Encargo {
         previo: Previo {
             project: &c.project,
@@ -118,7 +113,7 @@ fn encargo<'a>(c: &'a Caso, f: &'a FalsoGitHub) -> Encargo<'a> {
 fn an_unsigned_merge_is_refused_and_queues_nothing() {
     let c = caso();
     recibo(&c, json!({}));
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let s = encolar_merge(&encargo(&c, &f)).unwrap();
     assert!(matches!(s, Salida::Rechazado(_)), "{s:?}");
     assert!(relay_gate::cola_io::leer(&c.gestion).unwrap().is_empty());
@@ -133,7 +128,7 @@ fn a_signed_merge_queues_one_merge_row_with_its_origin() {
         format!("{}\n", json!({"pr": 7, "sha": c.head, "por": "tecnica"})),
     )
     .unwrap();
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let s = encolar_merge(&encargo(&c, &f)).unwrap();
     let Salida::Encolado(id) = s else {
         panic!("{s:?}")
@@ -186,7 +181,7 @@ fn caso_firma() -> CasoFirma {
 }
 
 fn caso_firma_con_zonas(zonas: &str) -> CasoFirma {
-    let mut repo = Repo::nuevo().unwrap();
+    let mut repo = Repo::new().unwrap();
     let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
     let project = repo.app().to_path_buf();
@@ -195,7 +190,7 @@ fn caso_firma_con_zonas(zonas: &str) -> CasoFirma {
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
     // Sin UI pero con zona protegida: la firma tecnica es exigible y el
     // juicio es determinista (no depende de globs ni del ticket).
-    repo.escribir(
+    repo.write(
         ".agent-relay/proyecto.toml",
         &format!(
             "gestion = '{}'\nui = false\n[firma]\nzonas = {zonas}\n",
@@ -203,8 +198,8 @@ fn caso_firma_con_zonas(zonas: &str) -> CasoFirma {
         ),
     )
     .unwrap();
-    repo.escribir("a.txt", "uno\n").unwrap();
-    repo.cometer("base").unwrap();
+    repo.write("a.txt", "uno\n").unwrap();
+    repo.commit("base").unwrap();
     let main = repo.head().to_string();
     repo.git(&["update-ref", "refs/remotes/origin/main", main.as_str()])
         .unwrap();
@@ -245,7 +240,7 @@ fn firmar(c: &CasoFirma, sha: &str) -> Result<Value, String> {
         propio: "opencode",
         sistema: &s,
     };
-    let forja = FalsoGitHub::default();
+    let forja = FakeGitHub::default();
     aprobar(&Aprobacion {
         root: &c.root,
         pr: 7,
@@ -288,7 +283,7 @@ fn firmar_y_drenar(c: &CasoFirma) -> String {
     let hechos = relay_engine::merge_auto::encolar_listas(
         &c.root,
         &GitCli,
-        &FalsoGitHub::default(),
+        &FakeGitHub::default(),
         Path::new("/no/existe/bin/relay"),
     )
     .unwrap();

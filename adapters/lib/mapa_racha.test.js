@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { adjuntarMapa, aplicarMapaAResultado } from "./shell_guard.js";
+import { adjuntarMapa, aplicarMapaAResultado, clasificarLectura, identificadorDePatron } from "./shell_guard.js";
 
 function worktreeDev() {
   const dir = mkdtempSync(join(tmpdir(), "mapa-racha-"));
@@ -68,4 +68,55 @@ test("a failing relay and a non-dev session never throw nor attach", () => {
   adjuntarMapa(event, plano, () => { llamadas++; return "MAPA"; });
   assert.equal(llamadas, 0);
   assert.deepEqual(event.result.content, []);
+});
+
+// CODEGRAPH-AL-BUSCAR: solo la búsqueda recursiva de UN identificador pide
+// el índice; una regex o un grep de un archivo siguen siendo lectura común.
+test("only a recursive identifier search carries the symbol", () => {
+  assert.equal(identificadorDePatron("acotarLectura"), "acotarLectura");
+  assert.equal(identificadorDePatron("\\bRacha\\b"), "Racha");
+  assert.equal(identificadorDePatron("^run$"), "run");
+  assert.equal(identificadorDePatron("foo.*"), null);
+  assert.equal(identificadorDePatron("foo|bar"), null);
+  assert.equal(identificadorDePatron("[a-z]+"), null);
+  assert.equal(identificadorDePatron(""), null);
+
+  const grep = (command) => clasificarLectura({ tool: "shell", input: { command } });
+  assert.equal(grep("rg -n acotarLectura crates").simbolo, "acotarLectura");
+  assert.equal(grep("grep -rn 'acotarLectura' crates").simbolo, "acotarLectura");
+  assert.equal(grep("grep -R --include='*.rs' acotarLectura .").simbolo, "acotarLectura");
+  assert.equal(grep("rg --type rust acotarLectura").simbolo, "acotarLectura");
+  assert.equal(grep("rg -e acotarLectura crates").simbolo, "acotarLectura");
+  assert.equal(grep("grep -n acotarLectura crates/relay-core/src/lectura_acotada.rs").simbolo, undefined);
+  assert.equal(grep("grep -rn 'acotar.*' crates").simbolo, undefined);
+  assert.equal(grep("cat acotarLectura.txt").simbolo, undefined);
+  assert.equal(
+    clasificarLectura({ tool: "grep", input: { pattern: "Racha", path: "crates" } }).simbolo,
+    "Racha",
+  );
+  assert.equal(
+    clasificarLectura({ tool: "grep", input: { pattern: "Racha.*", path: "crates" } }).simbolo,
+    null,
+  );
+});
+
+test("the symbol reaches relay mapa racha as --simbolo", () => {
+  const wt = worktreeDev();
+  const llamadas = [];
+  adjuntarMapa(
+    { tool: "grep", sessionID: "ses-3", input: { pattern: "Racha", path: "crates" } },
+    wt,
+    (args) => { llamadas.push(args); return ""; },
+  );
+  assert.deepEqual(llamadas, [[
+    "mapa", "racha", "ses-3", "--herramienta", "grep", "--objetivo", "Racha crates",
+    "--simbolo", "Racha",
+  ]]);
+  // Una lectura que no es búsqueda de identificador no agrega el flag.
+  adjuntarMapa(
+    { tool: "read", sessionID: "ses-3", input: { filePath: "a.rs" } },
+    wt,
+    (args) => { llamadas.push(args); return ""; },
+  );
+  assert.ok(!llamadas[1].includes("--simbolo"), llamadas[1].join(" "));
 });

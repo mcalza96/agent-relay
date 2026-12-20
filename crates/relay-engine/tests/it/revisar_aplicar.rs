@@ -6,7 +6,7 @@
 //! and `test_merge_candados_reintento::test_04_revisar_ok_pasa_el_head_de_la_pr_no_el_del_dev`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::git as fixture;
 use relay_engine::merge_auto::{encolar_listas, Resultado, Veredicto};
 use relay_engine::revisar_aplicar::{revisar, Hecho, Revision};
@@ -76,7 +76,7 @@ fn como(c: &Caso, por: &str, veredicto: &str, motivo: &str, causa: &str) -> Resu
         causa,
         por,
         git: &GitCli,
-        forja: &FalsoGitHub::default(),
+        forja: &FakeGitHub::default(),
         relay: Path::new("/no/existe/bin/relay"),
     })
 }
@@ -87,7 +87,7 @@ fn drenar(c: &Caso) -> Vec<(u64, Veredicto)> {
     encolar_listas(
         &c.root,
         &GitCli,
-        &FalsoGitHub::default(),
+        &FakeGitHub::default(),
         Path::new("/no/existe/bin/relay"),
     )
     .unwrap()
@@ -459,7 +459,7 @@ fn ok_with_a_rejecting_precheck_reports_the_motive() {
         format!("def test_{id}_rechazo():\n    assert True\n"),
     )
     .unwrap();
-    let head = fixture::cometer(&project, "a.txt", "dos\n", "pr").unwrap();
+    let head = fixture::commit_file(&project, "a.txt", "dos\n", "pr").unwrap();
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),
         format!("gestion = '{}'\nui = false\n", gestion.display()),

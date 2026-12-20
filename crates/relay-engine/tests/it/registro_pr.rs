@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_avisos::testkit::EntornoFalso;
-use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::Repo;
 use relay_engine::lanzamiento::ubicacion;
 use relay_engine::registro_pr::{registrar, Registro, MOTIVO_SHA_REVISADO};
@@ -20,22 +20,22 @@ struct Caso {
 }
 
 fn caso() -> Caso {
-    let mut repo = Repo::nuevo().unwrap();
+    let mut repo = Repo::new().unwrap();
     let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
     let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    repo.escribir(
+    repo.write(
         ".agent-relay/proyecto.toml",
         &format!("gestion = '{}'\nui = false\n", gestion.display()),
     )
     .unwrap();
-    repo.escribir("a.txt", "uno\n").unwrap();
-    repo.cometer("base").unwrap();
+    repo.write("a.txt", "uno\n").unwrap();
+    repo.commit("base").unwrap();
     let main = repo.head().to_string();
     repo.git(&["checkout", "-qb", "dev/T-1"]).unwrap();
-    repo.escribir("a.txt", "dos\n").unwrap();
-    repo.cometer("pr").unwrap();
+    repo.write("a.txt", "dos\n").unwrap();
+    repo.commit("pr").unwrap();
     let head = repo.head().to_string();
     repo.git(&["checkout", "-q", "main"]).unwrap();
     let (dir, rama) = ubicacion(&project, "T-1");
@@ -55,26 +55,26 @@ fn caso() -> Caso {
     }
 }
 
-fn forja(head: &str) -> FalsoGitHub {
+fn forja(head: &str) -> FakeGitHub {
     forja_titulo(head, "T-1")
 }
 
-fn forja_titulo(head: &str, titulo: &str) -> FalsoGitHub {
+fn forja_titulo(head: &str, titulo: &str) -> FakeGitHub {
     let pr = json!({"number": 7, "state": "open", "draft": false, "title": titulo,
         "html_url": "https://github.com/o/app/pull/7",
         "base": {"ref": "main", "repo": {"full_name": "o/app"}},
         "head": {"ref": "dev/T-1", "sha": head, "repo": {"full_name": "o/app"}}});
-    FalsoGitHub::default()
-        .con("repo visto", Ok("o/app"))
-        .con("repo view", Ok("o/app"))
-        .con("api repos/o/app/pulls/7", Ok(&pr.to_string()))
-        .con(
+    FakeGitHub::default()
+        .with("repo visto", Ok("o/app"))
+        .with("repo view", Ok("o/app"))
+        .with("api repos/o/app/pulls/7", Ok(&pr.to_string()))
+        .with(
             "api repos/o/app/pulls?state=open&base=main&per_page=100",
             Ok(&json!([[pr]]).to_string()),
         )
 }
 
-fn correr(c: &Caso, sha: &str, gh: &mut FalsoGitHub) -> Result<Value, String> {
+fn correr(c: &Caso, sha: &str, gh: &mut FakeGitHub) -> Result<Value, String> {
     let mut r = Registro {
         root: &c.root,
         request_id: "T-1",
@@ -100,7 +100,7 @@ fn a_reviewed_sha_that_is_not_the_pr_head_is_refused() {
     let mut gh = forja(&c.head);
     let e = correr(&c, &c.main, &mut gh).unwrap_err();
     assert_eq!(e, MOTIVO_SHA_REVISADO);
-    assert!(gh.cerradas.is_empty());
+    assert!(gh.closed.is_empty());
 }
 
 /// Port of `test_registro_exige_partes`: a title that declares a part only
@@ -285,7 +285,7 @@ fn a_second_registrar_of_the_same_pedido_exits_in_course() {
     let e = correr(&c, &c.head, &mut gh).unwrap_err();
     assert!(e.contains("already in course"), "{e}");
     assert!(e.contains("T-1"), "{e}");
-    assert!(gh.cerradas.is_empty(), "no work happened");
+    assert!(gh.closed.is_empty(), "no work happened");
 }
 
 fn entorno() -> EntornoFalso {

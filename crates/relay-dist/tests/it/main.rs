@@ -9,6 +9,7 @@ mod dist_build;
 mod dist_publish;
 mod dist_respaldo;
 mod dist_update;
+mod extracto;
 mod firma;
 mod instalar;
 mod install_sin_atajos_py;

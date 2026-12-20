@@ -9,7 +9,7 @@ use std::path::Path;
 
 use relay_engine::avanzar::{pasar, Contexto, Efectos, Proyecto, Regla};
 use relay_engine::reglas::EntregaAutorizada;
-use relay_engine::testkit::MundoFalso;
+use relay_engine::testkit::FakeWorld;
 use serde_json::{json, Value};
 
 const AHORA: f64 = 1_000_000.0;
@@ -55,7 +55,7 @@ fn entrada(id: &str) -> Value {
            "branch": format!("dev/{id}"), "base": "abc", "directory": "/wt"})
 }
 
-fn correr(mundo: MundoFalso, id: &str, datos: Value, ahora: f64) -> (MundoFalso, Efe) {
+fn correr(mundo: FakeWorld, id: &str, datos: Value, ahora: f64) -> (FakeWorld, Efe) {
     let mut efe = Efe::default();
     efe.recibos.insert(id.to_string(), datos.clone());
     let recibos = vec![(id.to_string(), datos)];
@@ -99,9 +99,9 @@ fn recibo(id: &str, extra: Value) -> Value {
 fn blocked_granted_is_delivered_with_the_authorization_and_no_session() {
     // DELIVER-NATIVE-UNBLOCK C4: granted `candados-ok` for the blocked head
     // delivers it with that authorization; no new session is launched.
-    let m = MundoFalso {
-        concedida: Some(Some("M-12: candados-ok".into())),
-        ..MundoFalso::default()
+    let m = FakeWorld {
+        granted: Some(Some("M-12: candados-ok".into())),
+        ..FakeWorld::default()
     };
     let (m, e) = correr(
         m,
@@ -125,14 +125,14 @@ fn blocked_granted_is_delivered_with_the_authorization_and_no_session() {
     );
     assert!(e.avisos[0].2.contains("candados-ok"), "{}", e.avisos[0].2);
     assert!(
-        !m.llamadas
+        !m.calls
             .iter()
             .any(|l| !l.starts_with("autorizacion_concedida")),
         "solo se consulta la concesión: {:?}",
-        m.llamadas
+        m.calls
     );
     assert!(
-        !m.sesion_consultada.get(),
+        !m.session_checked.get(),
         "ni siquiera se mira si hay sesión viva"
     );
 }
@@ -141,9 +141,9 @@ fn blocked_granted_is_delivered_with_the_authorization_and_no_session() {
 fn blocked_without_grant_waits_quietly() {
     // DELIVER-NATIVE-UNBLOCK C4: no grant yet — the receipt stays `blocked`
     // under a quiet wait, the next tick re-checks.
-    let m = MundoFalso {
-        concedida: Some(None),
-        ..MundoFalso::default()
+    let m = FakeWorld {
+        granted: Some(None),
+        ..FakeWorld::default()
     };
     let (_m, e) = correr(
         m,

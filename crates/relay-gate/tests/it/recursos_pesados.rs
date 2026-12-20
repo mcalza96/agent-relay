@@ -3,7 +3,7 @@
 //! Without `[resources.heavy]` the PATH is untouched (criterion 4).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::repo::{Constructor, Repo};
+use relay_core::testkit::repo::{Builder, Repo};
 use relay_gate::delivery::{deliver, Outcome, Request};
 use relay_git::arbol::GitCli;
 use std::path::Path;
@@ -11,15 +11,10 @@ use std::path::Path;
 const PASS: &str = r#"<testsuite tests="2" failures="0" errors="0"><testcase classname="m" name="a"/><testcase classname="m" name="b"/></testsuite>"#;
 
 fn repo(config: &str) -> (Repo, tempfile::TempDir, String) {
-    let mut project = Repo::con(
-        Constructor::nuevo()
-            .config(config)
-            .archivo("fx/pass.xml", PASS),
-    )
-    .unwrap();
+    let mut project = Repo::with(Builder::new().config(config).file("fx/pass.xml", PASS)).unwrap();
     let gestion = tempfile::tempdir().unwrap();
     relay_gate::arbol_generado::escribir_vigente(project.app()).unwrap();
-    project.cometer("arbol").unwrap();
+    project.commit("arbol").unwrap();
     let head = project.head().to_string();
     (project, gestion, head)
 }

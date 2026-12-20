@@ -151,6 +151,12 @@ pub trait Lanzar {
     fn cuota_agotada(&self, _salida: &str) -> bool {
         false
     }
+    /// Why no usable session came out (LANZAMIENTO-SIN-DEV): the adapter's
+    /// signs, translated to the nucleus enum. The opencode service down is
+    /// not a dev failure; the engine only sees the typed cause.
+    fn causa(&self, falla: &crate::arrancar::SinSesion) -> relay_core::evento::CausaCaida {
+        crate::arrancar::causa_de_lanzamiento(falla, &[])
+    }
 }
 
 /// The opencode CLI: on `PATH`, else `~/.opencode/bin/opencode`.

@@ -170,27 +170,27 @@ mod pruebas {
 
     #[test]
     fn integrated_by_another_close_retires_the_pr_with_a_comment() {
-        use relay_core::testkit::github::FalsoGitHub;
-        let mut gh = FalsoGitHub::default();
+        use relay_core::testkit::github::FakeGitHub;
+        let mut gh = FakeGitHub::default();
         let sha = "a".repeat(40);
         let nota =
             cerrar_pr_huerfana(&mut gh, "/p/app", &json!({"pr": 7}), &sha, true).expect("closed");
-        assert_eq!(gh.cerradas, vec![7]);
-        assert_eq!(gh.comentarios.len(), 1);
-        assert_eq!(gh.comentarios[0].0, 7);
+        assert_eq!(gh.closed, vec![7]);
+        assert_eq!(gh.comments.len(), 1);
+        assert_eq!(gh.comments[0].0, 7);
         assert!(
-            gh.comentarios[0].1.contains(&sha[..12]),
+            gh.comments[0].1.contains(&sha[..12]),
             "the comment names the containing sha: {}",
-            gh.comentarios[0].1
+            gh.comments[0].1
         );
-        assert_eq!(gh.comentarios[0].1, nota);
+        assert_eq!(gh.comments[0].1, nota);
     }
 
     #[test]
     fn no_pr_close_without_an_orphan_or_a_number() {
-        use relay_core::testkit::github::FalsoGitHub;
+        use relay_core::testkit::github::FakeGitHub;
         let sha = "b".repeat(40);
-        let mut gh = FalsoGitHub::default();
+        let mut gh = FakeGitHub::default();
         assert_eq!(
             cerrar_pr_huerfana(&mut gh, "/p/app", &json!({"pr": 7}), &sha, false),
             None
@@ -203,14 +203,14 @@ mod pruebas {
             cerrar_pr_huerfana(&mut gh, "/p/app", &json!({"pr": 0}), &sha, true),
             None
         );
-        assert!(gh.cerradas.is_empty() && gh.comentarios.is_empty());
+        assert!(gh.closed.is_empty() && gh.comments.is_empty());
     }
 
     #[test]
     fn a_merged_pr_is_neither_closed_nor_commented() {
-        use relay_core::testkit::github::FalsoGitHub;
+        use relay_core::testkit::github::FakeGitHub;
         let sha = "d".repeat(40);
-        let mut gh = FalsoGitHub::default().con(
+        let mut gh = FakeGitHub::default().with(
             "pr view 7",
             Ok(r#"{"state":"MERGED","mergeCommit":{"oid":"abc"}}"#),
         );
@@ -218,18 +218,18 @@ mod pruebas {
             cerrar_pr_huerfana(&mut gh, "/p/app", &json!({"pr": 7}), &sha, true),
             None
         );
-        assert!(gh.cerradas.is_empty() && gh.comentarios.is_empty());
+        assert!(gh.closed.is_empty() && gh.comments.is_empty());
     }
 
     #[test]
     fn a_forge_failure_never_fails_the_close() {
-        use relay_core::testkit::github::FalsoGitHub;
+        use relay_core::testkit::github::FakeGitHub;
         let sha = "c".repeat(40);
-        let mut gh = FalsoGitHub::default().con("pr close 7", Err("GH 503"));
+        let mut gh = FakeGitHub::default().with("pr close 7", Err("GH 503"));
         assert_eq!(
             cerrar_pr_huerfana(&mut gh, "/p/app", &json!({"pr": 7}), &sha, true),
             None
         );
-        assert!(gh.cerradas.is_empty());
+        assert!(gh.closed.is_empty());
     }
 }

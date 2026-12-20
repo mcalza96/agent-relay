@@ -6,7 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::repo::git::correr as git;
+use relay_core::testkit::repo::git::run as git;
 use relay_engine::retoque;
 use relay_git::arbol::GitCli;
 use serde_json::json;
@@ -26,7 +26,7 @@ fn retocar_corre_fija_y_entrega_de_nuevo() {
     std::fs::create_dir_all(&dir).unwrap();
     // Both the project (the launch must come from the main checkout) and the
     // request worktree are git checkouts; the fix-up commits in the latter.
-    relay_core::testkit::repo::iniciar(&project).unwrap();
+    relay_core::testkit::repo::init(&project).unwrap();
     let base = relay_core::testkit::repo::git::init(&dir, "a.txt", "uno\n").unwrap();
     std::fs::write(
         project.join(".agent-relay/proyecto.toml"),

@@ -328,7 +328,7 @@ mod pruebas {
         let primera = relay_core::testkit::git::init(&repo, "f.txt", "uno\n").unwrap();
         git_cli(&repo, &["update-ref", "refs/remotes/origin/main", &primera]);
         let segunda =
-            relay_core::testkit::git::cometer(&repo, "f.txt", "uno\ndos\n", "segundo").unwrap();
+            relay_core::testkit::git::commit_file(&repo, "f.txt", "uno\ndos\n", "segundo").unwrap();
         assert_ne!(primera, segunda);
         // El ref se movió: la foto lo ve fresco, sin caché entre procesos.
         let foto = snapshot(&repo.to_string_lossy()).unwrap();
@@ -346,7 +346,7 @@ mod pruebas {
         let repo = base.path().join("skill");
         let cabeza = relay_core::testkit::git::init(&repo, "f.txt", "uno\n").unwrap();
         git_cli(&repo, &["update-ref", "refs/remotes/origin/main", &cabeza]);
-        relay_core::testkit::git::ir(&repo, &cabeza).unwrap();
+        relay_core::testkit::git::checkout(&repo, &cabeza).unwrap();
         assert_eq!(rama_de(&repo.join(".git")), "HEAD");
         let foto = snapshot(&repo.to_string_lossy()).unwrap();
         assert_eq!(foto.branch, "HEAD");

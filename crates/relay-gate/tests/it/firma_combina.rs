@@ -3,19 +3,19 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::repo::git::correr as git;
+use relay_core::testkit::repo::git::run as git;
 use relay_core::testkit::repo::Repo;
 use relay_git::{misma_fusion, GitCli};
 use std::path::Path;
 use std::process::Command;
 
 fn commit(dir: &Path, file: &str, text: &str, msg: &str) -> String {
-    relay_core::testkit::repo::git::cometer(dir, file, text, msg).unwrap()
+    relay_core::testkit::repo::git::commit_file(dir, file, text, msg).unwrap()
 }
 
 /// (repo, signed PR head, main) where both sides changed line 2 of f.txt.
 fn conflicted() -> (Repo, String, String) {
-    let r = Repo::nuevo().unwrap();
+    let r = Repo::new().unwrap();
     let p = r.app();
     commit(p, "f.txt", "a\nb\n", "base");
     git(p, &["checkout", "-q", "-b", "pr"]);

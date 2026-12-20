@@ -62,7 +62,7 @@ fn repo(d: &Path) -> (std::path::PathBuf, String) {
     let wt = d.join("wt");
     std::fs::create_dir_all(&wt).unwrap();
     relay_core::testkit::repo::git::init(&wt, "a.rs", "a0\n").unwrap();
-    relay_core::testkit::repo::git::cometer(&wt, "b.rs", "b0\n", "base").unwrap();
+    relay_core::testkit::repo::git::commit_file(&wt, "b.rs", "b0\n", "base").unwrap();
     let base = relay_core::testkit::repo::git::commit(&wt, "HEAD").unwrap();
     std::fs::write(wt.join("a.rs"), "a1\n").unwrap();
     git(&wt, &["add", "."]);

@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 use relay_config::proyecto::SeleccionCfg;
-use relay_core::testkit::repo::git::correr as git;
+use relay_core::testkit::repo::git::run as git;
 use relay_core::testkit::repo::Repo;
 use relay_gate::seleccion::{alcance, Alcance};
 use relay_git::arbol::GitCli;
@@ -39,7 +39,7 @@ fn tocar(dir: &Path, nombre: &str) -> String {
 
 #[test]
 fn selects_the_touched_crate_and_its_dependents_and_every_crate_from_the_root() {
-    let d = Repo::nuevo().unwrap();
+    let d = Repo::new().unwrap();
     let p = d.app();
     manifiesto(p, "core", &[]);
     manifiesto(p, "log", &["core"]);

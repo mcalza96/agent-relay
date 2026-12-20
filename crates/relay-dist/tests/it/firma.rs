@@ -474,7 +474,7 @@ fn publishes_concurrentes_compilan_una_sola_vez() {
 }
 
 #[cfg(unix)]
-use relay_core::testkit::repo::git::correr as git_en;
+use relay_core::testkit::repo::git::run as git_en;
 
 #[cfg(unix)]
 #[test]

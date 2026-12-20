@@ -193,12 +193,12 @@ fn pull(numero: u64, repo: &str, rama: &str, state: &str, merged: Option<&str>) 
 
 #[test]
 fn pr_cerrada_valida_identidad_y_estado() {
-    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::github::FakeGitHub;
     use relay_engine::reconciliar::VistaReal;
     let datos = json!({"pr": 7, "pr_repo": "owner/app", "project": "/p", "branch": "dev/P1"});
     let ruta = "api repos/owner/app/pulls/7";
     let caso = |respuesta: String| {
-        let gh = FalsoGitHub::default().con(ruta, Ok(&respuesta));
+        let gh = FakeGitHub::default().with(ruta, Ok(&respuesta));
         VistaReal::new(&gh).pr_cerrada(&datos)
     };
     assert_eq!(
@@ -224,10 +224,10 @@ fn pr_cerrada_valida_identidad_y_estado() {
     let transplante = json!({"pr": 7, "pr_repo": "owner/app", "project": "/p",
                              "branch": "dev/P1", "pr_branch": "sim185-pr"});
     let gh =
-        FalsoGitHub::default().con(ruta, Ok(&pull(7, "owner/app", "sim185-pr", "closed", None)));
+        FakeGitHub::default().with(ruta, Ok(&pull(7, "owner/app", "sim185-pr", "closed", None)));
     assert!(VistaReal::new(&gh).pr_cerrada(&transplante).is_some());
     // A forge failure invents nothing.
-    let gh = FalsoGitHub::default().con(ruta, Err("GH 503"));
+    let gh = FakeGitHub::default().with(ruta, Err("GH 503"));
     assert_eq!(VistaReal::new(&gh).pr_cerrada(&datos), None);
 }
 
@@ -261,10 +261,10 @@ fn squash_mergeado_se_cierra_con_el_merge_de_la_forja() {
 /// quedar en `excepcion: reconciliar`.
 #[test]
 fn suelto_squash_web_con_head_movido_se_cierra_con_el_merge() {
-    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::github::FakeGitHub;
     use relay_core::testkit::repo::Repo;
     use relay_engine::reconciliar::VistaReal;
-    let repo = Repo::nuevo().unwrap();
+    let repo = Repo::new().unwrap();
     let app = repo.app().to_path_buf();
     repo.git(&["checkout", "-q", "-b", "dev/P9"]).unwrap();
     std::fs::write(app.join("f.txt"), "change\n").expect("f.txt");
@@ -286,7 +286,7 @@ fn suelto_squash_web_con_head_movido_se_cierra_con_el_merge() {
         "merge_commit_sha": merge,
     })
     .to_string();
-    let gh = FalsoGitHub::default().con("api repos/owner/app/pulls/7", Ok(respuesta.as_str()));
+    let gh = FakeGitHub::default().with("api repos/owner/app/pulls/7", Ok(respuesta.as_str()));
     // An empty gate queue: no live merge holds the close.
     let gestion = tempfile::tempdir().unwrap();
     let datos = json!({
@@ -313,10 +313,10 @@ fn suelto_squash_web_con_head_movido_se_cierra_con_el_merge() {
 /// the request stuck.
 #[test]
 fn merged_pr_with_a_stale_receipt_head_still_closes() {
-    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::github::FakeGitHub;
     use relay_core::testkit::repo::Repo;
     use relay_engine::reconciliar::VistaReal;
-    let repo = Repo::nuevo().unwrap();
+    let repo = Repo::new().unwrap();
     let app = repo.app().to_path_buf();
     repo.git(&["checkout", "-q", "-b", "tmp-viejo"]).unwrap();
     std::fs::write(app.join("viejo.txt"), "old\n").expect("viejo.txt");
@@ -344,7 +344,7 @@ fn merged_pr_with_a_stale_receipt_head_still_closes() {
         "merge_commit_sha": merge,
     })
     .to_string();
-    let gh = FalsoGitHub::default().con("api repos/owner/app/pulls/7", Ok(respuesta.as_str()));
+    let gh = FakeGitHub::default().with("api repos/owner/app/pulls/7", Ok(respuesta.as_str()));
     // An empty gate queue: no live merge holds the close.
     let gestion = tempfile::tempdir().unwrap();
     let datos = json!({
@@ -562,32 +562,32 @@ fn aplicar_reemplazo_descarta_al_viejo_con_el_motivo_esperado() {
 
 #[test]
 fn cerrar_pr_del_viejo_cierra_la_abierta_nombrando_al_nuevo() {
-    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::github::FakeGitHub;
     use relay_engine::reconciliar::cerrar_pr_del_viejo;
     let datos = json!({"id": "R1", "project": "/p", "pr": 10,
                        "pr_repo": "owner/app", "branch": "dev/R1"});
     let respuesta = pull(10, "owner/app", "dev/R1", "open", None);
-    let mut gh = FalsoGitHub::default().con("api repos/owner/app/pulls/10", Ok(respuesta.as_str()));
+    let mut gh = FakeGitHub::default().with("api repos/owner/app/pulls/10", Ok(respuesta.as_str()));
     cerrar_pr_del_viejo(&mut gh, &datos, "R2").unwrap();
-    assert_eq!(gh.cerradas, [10]);
-    assert_eq!(gh.comentarios.len(), 1);
+    assert_eq!(gh.closed, [10]);
+    assert_eq!(gh.comments.len(), 1);
     assert!(
-        gh.comentarios[0].1.contains("R2"),
+        gh.comments[0].1.contains("R2"),
         "the comment names the rework: {}",
-        gh.comentarios[0].1
+        gh.comments[0].1
     );
 }
 
 #[test]
 fn cerrar_pr_del_viejo_no_toca_la_ya_cerrada() {
-    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::github::FakeGitHub;
     use relay_engine::reconciliar::cerrar_pr_del_viejo;
     let datos = json!({"id": "R1", "project": "/p", "pr": 10,
                        "pr_repo": "owner/app", "branch": "dev/R1"});
     let respuesta = pull(10, "owner/app", "dev/R1", "closed", None);
-    let mut gh = FalsoGitHub::default().con("api repos/owner/app/pulls/10", Ok(respuesta.as_str()));
+    let mut gh = FakeGitHub::default().with("api repos/owner/app/pulls/10", Ok(respuesta.as_str()));
     cerrar_pr_del_viejo(&mut gh, &datos, "R2").unwrap();
-    assert!(gh.cerradas.is_empty() && gh.comentarios.is_empty());
+    assert!(gh.closed.is_empty() && gh.comments.is_empty());
 }
 
 #[test]
@@ -634,13 +634,13 @@ fn reemplazo_aplicado_avisa_una_vez_al_pm() {
 /// the forge once per PR.
 #[test]
 fn one_pass_fetches_each_pr_once() {
-    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::github::FakeGitHub;
     use relay_core::GitHub;
     use relay_engine::reconciliar::{Vista, VistaReal};
     use std::cell::Cell;
 
     struct Contador {
-        falso: FalsoGitHub,
+        falso: FakeGitHub,
         llamadas: Cell<u32>,
     }
     impl GitHub for Contador {
@@ -678,7 +678,7 @@ fn one_pass_fetches_each_pr_once() {
     let datos = json!({"pr": 7, "pr_repo": "owner/app", "project": "/p",
                        "branch": "dev/P1", "pr_head": SHA});
     let gh = Contador {
-        falso: FalsoGitHub::default().con(
+        falso: FakeGitHub::default().with(
             "api repos/owner/app/pulls/7",
             Ok(&pull(7, "owner/app", "dev/P1", "open", None)),
         ),
@@ -795,7 +795,7 @@ fn a_live_queued_merge_is_not_closed_by_the_motor() {
 /// a live merge row of the receipt's PR at its head, nothing else.
 #[test]
 fn the_real_view_reads_the_live_merge_row_of_the_receipt_head() {
-    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::github::FakeGitHub;
     use relay_engine::reconciliar::VistaReal;
     let tmp = tempfile::tempdir().unwrap();
     let gestion = tmp.path();
@@ -807,7 +807,7 @@ fn the_real_view_reads_the_live_merge_row_of_the_receipt_head() {
         .unwrap()
     };
     let datos = json!({"id": "P1", "pr": 7, "pr_head": SHA, "project": "/p"});
-    let gh = FalsoGitHub::default();
+    let gh = FakeGitHub::default();
     for (estado, head, vivo) in [
         ("corriendo", SHA, true),
         ("encolado", SHA, true),
@@ -902,7 +902,7 @@ fn two_closers_one_closes_the_other_rereads() {
     use relay_core::testkit::repo::Repo;
     use relay_engine::cierre_pasos::verificar_o_releer;
     use relay_git::GitCli;
-    let repo = Repo::nuevo().unwrap();
+    let repo = Repo::new().unwrap();
     let app = repo.app().to_path_buf();
     let main = repo.git(&["rev-parse", "HEAD"]).unwrap();
     let tmp = tempfile::tempdir().unwrap();

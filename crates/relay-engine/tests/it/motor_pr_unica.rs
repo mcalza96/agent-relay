@@ -1,5 +1,5 @@
 //! PR-UNICA-POR-CABEZA in the motor's `asegurar` (RUST-65): at most one open PR per
-//! ticket or head. The forge is `relay_core::testkit::FalsoGitHub`: no network, no git.
+//! ticket or head. The forge is `relay_core::testkit::FakeGitHub`: no network, no git.
 //!
 //! FUENTE-UNICA-S6 (M-4733, option A, record-then-execute): opening never
 //! closes. The superseded attempt is marked (`superseded_by` on its
@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::github::FakeGitHub;
 use relay_engine::avanzar::Falla;
 use relay_engine::motor_real::{abrir_o_reusar, Objetivo};
 use serde_json::{json, Value};
@@ -37,15 +37,15 @@ fn pull(numero: u64, rama: &str, sha: &str) -> Value {
            "head": {"ref": rama, "sha": sha, "repo": {"full_name": "owner/app"}}})
 }
 
-fn forja(pulls: &[Value]) -> FalsoGitHub {
+fn forja(pulls: &[Value]) -> FakeGitHub {
     let pagina = json!([pulls]).to_string();
-    let mut gh = FalsoGitHub {
-        proxima: 631,
-        ..FalsoGitHub::default()
+    let mut gh = FakeGitHub {
+        next: 631,
+        ..FakeGitHub::default()
     }
-    .con("repo visto", Ok("owner/app"))
-    .con("repo view", Ok("owner/app"));
-    gh.respuestas.insert(PULLS.into(), Ok(pagina));
+    .with("repo visto", Ok("owner/app"))
+    .with("repo view", Ok("owner/app"));
+    gh.responses.insert(PULLS.into(), Ok(pagina));
     gh
 }
 
@@ -108,7 +108,7 @@ fn marca(root: &Path, id: &str) -> Value {
 
 fn abrir(
     root: &Path,
-    gh: &mut FalsoGitHub,
+    gh: &mut FakeGitHub,
     recibos: &[(String, Value)],
     entradas: &BTreeMap<String, Value>,
 ) -> Result<(u64, String), Falla> {
@@ -146,8 +146,8 @@ fn relanzamiento_marca_al_superseded_y_abre_sin_cerrar() {
         abrir(&c.root, &mut gh, &recibos, &ent).unwrap(),
         (631, HEAD_B.into())
     );
-    assert!(gh.cerradas.is_empty());
-    assert_eq!(gh.creadas, vec![("main".into(), rama(B))]);
+    assert!(gh.closed.is_empty());
+    assert_eq!(gh.created, vec![("main".into(), rama(B))]);
     let d = marca(&c.root, A);
     assert_eq!(d["superseded_by"], json!(B));
 }
@@ -194,7 +194,7 @@ fn a_returned_round_keeps_the_ticket_branch_and_pr() {
     };
     let (pr, sha) = abrir_o_reusar(&mut gh, &root, &o, &recibos, &ent).unwrap();
     assert_eq!((pr, sha.as_str()), (2073, HEAD_A));
-    assert!(gh.creadas.is_empty(), "{:?}", gh.creadas);
+    assert!(gh.created.is_empty(), "{:?}", gh.created);
 }
 
 #[test]
@@ -206,7 +206,7 @@ fn misma_rama_se_reutiliza_sin_crear_ni_cerrar() {
         abrir(&c.root, &mut gh, &[recibo(B, TICKET, "delivered")], &ent).unwrap(),
         (631, HEAD_B.into())
     );
-    assert!(gh.creadas.is_empty() && gh.cerradas.is_empty());
+    assert!(gh.created.is_empty() && gh.closed.is_empty());
 }
 
 #[test]
@@ -223,7 +223,7 @@ fn otro_pedido_vivo_o_lanzado_sin_recibo_rechaza_y_no_crea() {
         let ent = entradas(&[(A, TICKET), (B, TICKET)]);
         let texto = error(abrir(&c.root, &mut gh, &recibos, &ent));
         assert!(texto.contains("#625") && texto.contains(A), "{texto}");
-        assert!(gh.creadas.is_empty() && gh.cerradas.is_empty());
+        assert!(gh.created.is_empty() && gh.closed.is_empty());
     }
 }
 
@@ -233,13 +233,13 @@ fn forja_caida_no_bloquea_la_apertura() {
     // forge cannot stop the new PR. The scripted close failure below is
     // never even attempted.
     let c = caja(&[(A, TICKET, "superseded")]);
-    let mut gh = forja(&[pull(625, &rama(A), HEAD_A)]).con("pr close 625", Err("gh: red caída"));
+    let mut gh = forja(&[pull(625, &rama(A), HEAD_A)]).with("pr close 625", Err("gh: red caída"));
     let ent = entradas(&[(A, TICKET), (B, TICKET)]);
     assert_eq!(
         abrir(&c.root, &mut gh, &[recibo(A, TICKET, "superseded")], &ent).unwrap(),
         (631, HEAD_B.into())
     );
-    assert!(gh.cerradas.is_empty());
+    assert!(gh.closed.is_empty());
     assert_eq!(marca(&c.root, A)["superseded_by"], json!(B));
 }
 
@@ -254,7 +254,7 @@ fn rechazo_con_dos_ajenas_no_marca_ninguna() {
     ];
     let texto = error(abrir(&c.root, &mut gh, &recibos, &ent));
     assert!(texto.contains("#627"), "{texto}");
-    assert!(gh.cerradas.is_empty() && gh.creadas.is_empty());
+    assert!(gh.closed.is_empty() && gh.created.is_empty());
     assert!(marca(&c.root, A).get("superseded_by").is_none());
 }
 
@@ -264,7 +264,7 @@ fn misma_cabeza_de_rama_desconocida_rechaza() {
     let mut gh = forja(&[pull(700, "feature/ajena", HEAD_B)]);
     let texto = error(abrir(&c.root, &mut gh, &[], &entradas(&[(B, TICKET)])));
     assert!(texto.contains("ya tiene la cabeza"), "{texto}");
-    assert!(gh.creadas.is_empty());
+    assert!(gh.created.is_empty());
 }
 
 #[test]
@@ -278,7 +278,7 @@ fn otro_ticket_no_se_toca() {
             .0,
         631
     );
-    assert!(gh.cerradas.is_empty());
+    assert!(gh.closed.is_empty());
 }
 
 #[test]
@@ -291,7 +291,7 @@ fn descartado_solo_gana_el_puntero_y_abre() {
     let ent = entradas(&[(A, TICKET), (B, TICKET)]);
     let recibos = [recibo(A, TICKET, "descartado")];
     assert_eq!(abrir(&c.root, &mut gh, &recibos, &ent).unwrap().0, 631);
-    assert!(gh.cerradas.is_empty());
+    assert!(gh.closed.is_empty());
     let d = marca(&c.root, A);
     assert_eq!(d["status"], json!("descartado"));
     assert_eq!(d["superseded_by"], json!(B));
@@ -307,7 +307,7 @@ fn pr_propia_existente_reutiliza_y_marca_la_anterior() {
         abrir(&c.root, &mut gh, &recibos, &ent).unwrap(),
         (631, HEAD_B.into())
     );
-    assert!(gh.cerradas.is_empty());
-    assert!(gh.creadas.is_empty());
+    assert!(gh.closed.is_empty());
+    assert!(gh.created.is_empty());
     assert_eq!(marca(&c.root, A)["superseded_by"], json!(B));
 }

@@ -249,6 +249,7 @@ fn construir(sut: &Pedido, paso: &Paso, f: &Fijos) -> Evento {
             motivo: "murio".to_string(),
             actor,
             en,
+            causa: None,
         },
         Paso::Devolver => Evento::Devuelto {
             pedido,
