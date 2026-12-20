@@ -645,6 +645,10 @@ mod arbol_antes_de_cola {
         assert!(c.marca_target.exists(), "la verificación cargo corrió");
         let freno = freno.unwrap();
         assert!(
+            matches!(freno, Freno::Conflicto { .. }),
+            "un conflicto de texto es su propio freno: {freno:?}"
+        );
+        assert!(
             freno.motivo().contains("conflictos de texto"),
             "{}",
             freno.motivo()

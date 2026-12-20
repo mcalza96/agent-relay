@@ -35,7 +35,6 @@ live actions, one per line:
   retener <root> --pedido ID --motivo M: hold a delivery
   retirar_ticket <root> --ticket T --causa CAUSA: withdraw a ticket
   retirar_restos <root> --directorio DIR: withdraw leftover paths
-  retocar <root> --pedido ID: retouch a delivery
   reubicar <root> --pedido ID [--continuar|--abortar]: rebase a delivery
   revisar <id> ok|devuelve [--motivo M] [--causa CAUSA] [--root R]: record the reviewer verdict
   soltar <root> --pedido ID: release a held delivery

@@ -296,6 +296,29 @@ pub fn ultimo_gate_terminado(
     }
 }
 
+/// Last event that can return the order, newest first: a `Devuelto` (with
+/// its cause in the body) or a `GateTerminado` (the merge gate's verdict,
+/// green or red). ROJO-MERGE-A-DEV reads it to tell which return is
+/// pending: a red gate has no `Devuelto` of its own, so the cause is
+/// derived from the event, never from a field.
+pub fn ultimo_retorno(base: &Connection, pedido: &str) -> Result<Option<(String, Value)>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT tipo, datos FROM eventos
+         WHERE pedido = ?1 AND tipo IN ('Devuelto','GateTerminado') ORDER BY id DESC LIMIT 1",
+    )?;
+    let mut filas = consulta.query_map(rusqlite::params![pedido], |fila| {
+        Ok((fila.get::<_, String>(0)?, fila.get::<_, String>(1)?))
+    })?;
+    let Some(fila) = filas.next() else {
+        return Ok(None);
+    };
+    let (tipo, texto) = fila.map_err(Error::Sql)?;
+    let datos: Value = serde_json::from_str(&texto).map_err(|e| Error::Json {
+        motivo: e.to_string(),
+    })?;
+    Ok(Some((tipo, datos)))
+}
+
 /// Reds of the merge gate over `head` for the order: one `GateTerminado`
 /// in red per red. MERGE-REENCOLAR-MISMO-HEAD caps the requeues per head
 /// at two, so the third red has no way back.

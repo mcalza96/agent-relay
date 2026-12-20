@@ -108,10 +108,11 @@ pub fn dirty(git: &dyn Git, dir: &Path) -> Result<(), String> {
 /// rule (`avisos` stays empty for the owning PM).
 ///
 /// Before the gate the dev worktree heals itself with the project's
-/// `[retoque] comandos` (the same commands `retocar` runs). Without the
-/// section the checks behave as before; with it a failing command refuses
-/// the delivery, and touched files refuse it with the exact commit command
-/// so the dev delivers a healed head instead of mechanical red.
+/// `[retoque] comandos` (the same commands the motor runs on a mechanical
+/// merge red). Without the section the checks behave as before; with it a
+/// failing command refuses the delivery, and touched files refuse it with
+/// the exact commit command so the dev delivers a healed head instead of
+/// mechanical red.
 pub fn validate(
     git: &dyn Git,
     entry: Value,

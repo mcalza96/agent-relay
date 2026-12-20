@@ -1,11 +1,12 @@
-//! `relay dev_worktree retocar`: the PM's mechanical fix-up in the request's
-//! worktree (PM-MECHANICAL-BY-CODE 3).
+//! Mechanical retouch of a request's worktree (PM-MECHANICAL-BY-CODE 3,
+//! ROJO-MERGE-A-DEV): the engine invokes it on a merge red whose red phases
+//! are all declared under `[retoque] fases`.
 //!
 //! Runs `[retoque] comandos` with `sh -c` in the verified worktree, commits
-//! the tracked fixes with the `Retoque: <pedido>` trailer, and the CLI
-//! delivers the new head again. Refuses naming `[retoque]` when the project
-//! does not declare it. Language-agnostic: no language is named here; the
-//! project declares its own commands and mechanical phases.
+//! the tracked fixes with the `Retoque: <pedido>` trailer, and delivers the
+//! new head again. Refuses naming `[retoque]` when the project does not
+//! declare it. Language-agnostic: no language is named here; the project
+//! declares its own commands and mechanical phases.
 
 #![forbid(unsafe_code)]
 
@@ -63,6 +64,13 @@ fn exigir_sin_modificados(git: &dyn Git, dir: &Path) -> Result<(), String> {
 pub fn read_commands(project: &Path) -> Result<Option<Vec<String>>, String> {
     let config = relay_config::proyecto::leer(project).map_err(|e| e.to_string())?;
     Ok(config.retoque.map(|r| r.comandos))
+}
+
+/// Declared `[retoque] fases` of the project: the gate phases the commands
+/// heal. Empty without the section, so nothing is ever called mechanical.
+pub fn read_phases(project: &Path) -> Result<Vec<String>, String> {
+    let config = relay_config::proyecto::leer(project).map_err(|e| e.to_string())?;
+    Ok(config.retoque.map_or_else(Vec::new, |r| r.fases))
 }
 
 /// Runs shell commands with `sh -c` in `dir`, stopping at the first red one.

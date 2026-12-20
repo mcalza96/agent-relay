@@ -128,11 +128,21 @@ fn diff_acotado(git: &dyn Git, workdir: &Path, base: &str, head: &str) -> String
 }
 
 /// Keeps at most `max_lineas` lines and `max_chars` characters with a marker.
-fn acotar(texto: &str, max_lineas: usize, max_chars: usize) -> String {
+pub(crate) fn acotar(texto: &str, max_lineas: usize, max_chars: usize) -> String {
+    acotar_con(
+        texto,
+        max_lineas,
+        max_chars,
+        "\n[… recortado: el diff completo se lee con git diff]\n",
+    )
+}
+
+/// [`acotar`] with the caller's own marker: one bounding rule, several texts.
+pub(crate) fn acotar_con(texto: &str, max_lineas: usize, max_chars: usize, marca: &str) -> String {
     let mut salida = String::new();
     for (n, linea) in texto.lines().enumerate() {
         if n >= max_lineas || salida.len() + linea.len() > max_chars {
-            salida.push_str("\n[… recortado: el diff completo se lee con git diff]\n");
+            salida.push_str(marca);
             break;
         }
         salida.push_str(linea);
@@ -1078,6 +1088,7 @@ fn decidir(
                 format!("; rework encolado ({intento})")
             }
             Ok(crate::rework::Obra::Escalado) => "; rework sin converger: escalado".to_string(),
+            Ok(crate::rework::Obra::Retocado { .. }) => "; retoque reentregado".to_string(),
             Ok(crate::rework::Obra::Ignorado) => String::new(),
             Err(e) => format!("; rework no encolado: {e}"),
         }

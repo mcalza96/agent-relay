@@ -101,10 +101,16 @@ pub fn previa_fusion(
 }
 
 /// Why a merge may not queue: the signature policy is unmet (the merge
-/// waits for a signature), or any other check refused.
+/// waits for a signature), a text conflict with main, or any other check
+/// refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Freno {
     Firma(String),
+    /// Text conflict with main: the motive and the files both sides touched.
+    Conflicto {
+        motivo: String,
+        archivos: Vec<String>,
+    },
     Otro(String),
 }
 
@@ -113,6 +119,7 @@ impl Freno {
     pub fn motivo(&self) -> &str {
         match self {
             Freno::Firma(m) | Freno::Otro(m) => m,
+            Freno::Conflicto { motivo, .. } => motivo,
         }
     }
 }
@@ -454,12 +461,15 @@ pub fn prechequear(p: &Previo) -> Option<Freno> {
                 }
                 None => {
                     let lista: Vec<&str> = archivos.iter().take(5).map(String::as_str).collect();
-                    return Some(Freno::Otro(format!(
-                        "el PR #{} atrasa origin/main con conflictos de texto ({}): ponla al día y \
+                    return Some(Freno::Conflicto {
+                        motivo: format!(
+                            "el PR #{} atrasa origin/main con conflictos de texto ({}): ponla al día y \
 vuelve a registrar",
-                        p.pr,
-                        lista.join(", ")
-                    )));
+                            p.pr,
+                            lista.join(", ")
+                        ),
+                        archivos,
+                    });
                 }
             },
             Err(_) => return None,
