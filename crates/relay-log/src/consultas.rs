@@ -1237,9 +1237,168 @@ pub fn review_facts(base: &Connection) -> Vec<ReviewFact> {
     out
 }
 
+/// One `Escalated` of the log and the act that resolved it, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Escalada {
+    /// Order the escalation is about.
+    pub pedido: String,
+    /// Instant the `Escalated` event was recorded.
+    pub escalado: String,
+    /// Instant of the act that resolved it: the supervisor's approve or
+    /// return, or a discard, merge or close of the order after it.
+    pub resuelto: Option<String>,
+}
+
+/// The orders merged to main, once each, oldest first.
+pub fn mergeados(base: &Connection) -> Vec<String> {
+    let filas = event_rows(
+        base,
+        "SELECT pedido, tipo, datos, actor, ts FROM eventos \
+         WHERE tipo = 'Mergeada' ORDER BY id",
+        &[],
+    );
+    let mut vistos = std::collections::BTreeSet::new();
+    filas
+        .into_iter()
+        .filter(|f| vistos.insert(f.pedido.clone()))
+        .map(|f| f.pedido)
+        .collect()
+}
+
+/// Every escalation of the log, oldest first, paired with the first later act
+/// that resolved it (the supervisor's `Approved`/`Devuelto`, or a
+/// `Descartado`, `Mergeada` or `Cerrado` of the order). An unresolved
+/// escalation keeps `resuelto` empty; a second escalation of the same order
+/// is its own row.
+pub fn escaladas(base: &Connection) -> Vec<Escalada> {
+    let filas = event_rows(
+        base,
+        "SELECT pedido, tipo, datos, actor, ts FROM eventos \
+         WHERE tipo IN ('Escalated','Approved','Devuelto','Descartado','Mergeada','Cerrado') \
+         ORDER BY id",
+        &[],
+    );
+    let mut abiertas: Vec<Escalada> = Vec::new();
+    let mut cerradas: Vec<Escalada> = Vec::new();
+    for EventRow {
+        pedido,
+        tipo,
+        datos,
+        ts,
+        ..
+    } in filas
+    {
+        if tipo == "Escalated" {
+            abiertas.push(Escalada {
+                pedido,
+                escalado: ts,
+                resuelto: None,
+            });
+            continue;
+        }
+        let resuelve = match tipo.as_str() {
+            "Approved" => {
+                datos["Approved"].get("source").and_then(Value::as_str) == Some("supervisor")
+            }
+            "Devuelto" => {
+                datos["Devuelto"].get("cause").and_then(Value::as_str) == Some("supervisor")
+            }
+            _ => true,
+        };
+        if !resuelve {
+            continue;
+        }
+        if let Some(i) = abiertas
+            .iter()
+            .position(|e| e.pedido == pedido && e.resuelto.is_none())
+        {
+            let mut e = abiertas.remove(i);
+            e.resuelto = Some(ts);
+            cerradas.push(e);
+        }
+    }
+    cerradas.extend(abiertas);
+    cerradas.sort_by(|a, b| a.escalado.cmp(&b.escalado));
+    cerradas
+}
+
 #[cfg(test)]
 mod finales_tests {
     use super::*;
+
+    // VIGIA-SUPERVISOR: an escalation pairs with the act that resolved it,
+    // never with an unrelated event, and a later escalation of the same
+    // order is its own row.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn escalations_pair_with_their_resolution() {
+        let d = tempfile::tempdir().unwrap();
+        let base = crate::conectar(&d.path().join("eventos.db")).unwrap();
+        let filas = [
+            (
+                "P-1",
+                "Escalated",
+                r#"{"Escalated":{"class":"gate_red"}}"#,
+                "2026-12-19T00:00:00Z",
+            ),
+            (
+                "P-2",
+                "Escalated",
+                r#"{"Escalated":{"class":"gate_red"}}"#,
+                "2026-12-19T00:10:00Z",
+            ),
+            (
+                "P-1",
+                "Approved",
+                r#"{"Approved":{"head":"abc","source":"pm"}}"#,
+                "2026-12-19T00:20:00Z",
+            ),
+            (
+                "P-1",
+                "Approved",
+                r#"{"Approved":{"head":"abc","source":"supervisor"}}"#,
+                "2026-12-19T00:30:00Z",
+            ),
+            (
+                "P-3",
+                "Escalated",
+                r#"{"Escalated":{"class":"stuck"}}"#,
+                "2026-12-19T00:40:00Z",
+            ),
+            (
+                "P-3",
+                "Escalated",
+                r#"{"Escalated":{"class":"stuck"}}"#,
+                "2026-12-19T00:50:00Z",
+            ),
+            (
+                "P-3",
+                "Descartado",
+                r#"{"Descartado":{"motivo":"no"}}"#,
+                "2026-12-19T01:00:00Z",
+            ),
+        ];
+        for (n, (pedido, tipo, datos, ts)) in filas.into_iter().enumerate() {
+            base.execute(
+                "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) \
+                 VALUES(?1, ?2, ?3, 'test', ?4, ?5)",
+                rusqlite::params![pedido, tipo, datos, ts, format!("origen-{n}")],
+            )
+            .unwrap();
+        }
+        let filas = escaladas(&base);
+        assert_eq!(filas.len(), 4, "{filas:?}");
+        assert_eq!(filas[0].pedido, "P-1");
+        assert_eq!(filas[0].resuelto.as_deref(), Some("2026-12-19T00:30:00Z"));
+        assert_eq!(filas[1].pedido, "P-2");
+        assert_eq!(filas[1].resuelto, None);
+        // P-3's first escalation takes the discard; the second stays open.
+        assert_eq!(filas[2].pedido, "P-3");
+        assert_eq!(filas[2].escalado, "2026-12-19T00:40:00Z");
+        assert_eq!(filas[2].resuelto.as_deref(), Some("2026-12-19T01:00:00Z"));
+        assert_eq!(filas[3].escalado, "2026-12-19T00:50:00Z");
+        assert_eq!(filas[3].resuelto, None);
+    }
 
     // REVISOR-CONFIANZA (c): a `Revisado` recorded before the confidence
     // field existed reads as `low`, with no blocking findings.

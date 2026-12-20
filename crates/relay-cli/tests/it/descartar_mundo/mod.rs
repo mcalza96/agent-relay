@@ -53,7 +53,7 @@ impl Mundo {
     /// Application with `main` on `origin` and the request's worktree on
     /// `dev/<ID>` with one commit; launch record, marker, no receipt.
     pub fn nuevo() -> Self {
-        let repo = Repo::nuevo().unwrap();
+        let repo = Repo::new().unwrap();
         let base = repo.base().to_path_buf();
         let app = repo.app().to_path_buf();
         let root = base.join("gestion").join("inbox");

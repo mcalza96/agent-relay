@@ -37,6 +37,20 @@
 //! section, and the delivery proceeds exactly as without this step.
 //! Every run leaves one measurement event (provider, candidates, chars,
 //! ms, or omitted reason) in the launcher tick log.
+//!
+//! Identifier search (CODEGRAPH-AL-BUSCAR): a recursive grep of one
+//! identifier asks the code index already initialized in the worktree
+//! (CodeGraph `query` + `callers`, else MCView `--orient`) and the answer
+//! rides along the tool result. Fail-open and capped: no index, a failure,
+//! a timeout or empty output add nothing, and the grep is never delayed
+//! beyond the short cap.
+//!
+//! Delivery diff (MCVIEW-AUTOMATICO): `entregar` runs `mcview --diff` over
+//! the delivered commit against its delivery base and leaves the output in
+//! the report under `## Diff contra main`; a missing program, a failure, a
+//! timeout or an empty output only write their motive
+//! (`Diff no revisado: motivo=…`) and the delivery proceeds. The core names
+//! the program ([`DIFF_PROGRAMA`]): no config key and no adapter decides it.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -120,6 +134,173 @@ pub fn consultar(cfg: Option<&MapaCfg>, q: &str, worktree: &str) -> Option<Strin
     Some(recorte)
 }
 
+/// Code index the hook asks about a searched identifier: the one already
+/// initialized in the worktree, never one it installs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Indice {
+    /// CodeGraph: `query` (the definition) plus `callers`.
+    Codegraph,
+    /// MCView: `--orient` (the file, its symbols and who uses them).
+    Mcview,
+}
+
+impl Indice {
+    /// Provider name as the attached text and the measurement line show it.
+    #[must_use]
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Self::Codegraph => "codegraph",
+            Self::Mcview => "mcview",
+        }
+    }
+}
+
+/// Wall time cap of the whole symbol lookup: a slow index adds nothing and
+/// must never delay the grep it accompanies.
+pub const BUSQUEDA_TOPE_S: u64 = 3;
+
+/// Chars cap of the symbol lookup when the project has no `[mapa] max_chars`.
+const BUSQUEDA_MAX_CHARS: usize = 4000;
+
+/// The code index already initialized in `worktree`, if any. CodeGraph wins
+/// when both exist: its `query`/`callers` answer the definition and the
+/// callers directly; MCView's orientation is the fallback.
+#[must_use]
+pub fn indice_en(worktree: &Path) -> Option<Indice> {
+    if worktree.join(".codegraph").is_dir() {
+        return Some(Indice::Codegraph);
+    }
+    if worktree.join("mcview.toml").is_file() || worktree.join(".mcview").is_dir() {
+        return Some(Indice::Mcview);
+    }
+    None
+}
+
+/// The index's answer about `simbolo` in `worktree`, cut to `[mapa]
+/// max_chars`: `None` means nothing to add. Fail-open: no index, no program,
+/// a failure, a timeout or empty output all leave the grep exactly as it was.
+#[must_use]
+pub fn buscar_en_indice(cfg: Option<&MapaCfg>, simbolo: &str, worktree: &str) -> Option<String> {
+    let indice = indice_en(Path::new(worktree))?;
+    let tope =
+        Duration::from_secs(cfg.map_or(BUSQUEDA_TOPE_S, |c| c.timeout_s.clamp(1, BUSQUEDA_TOPE_S)));
+    let max = cfg.map_or(BUSQUEDA_MAX_CHARS, |c| {
+        usize::try_from(c.max_chars).unwrap_or(usize::MAX)
+    });
+    buscar_en_indice_con(indice, simbolo, worktree, tope, max, correr)
+}
+
+/// [`buscar_en_indice`] with the index, the caps and the executor injected:
+/// the tests pin the commands and the fail-open paths without real binaries.
+pub fn buscar_en_indice_con(
+    indice: Indice,
+    simbolo: &str,
+    worktree: &str,
+    tope: Duration,
+    max_chars: usize,
+    mut correr: impl FnMut(&str, &[String], &str, Duration) -> Result<String, &'static str>,
+) -> Option<String> {
+    let simbolo = simbolo.trim();
+    if simbolo.is_empty() {
+        return None;
+    }
+    let inicio = Instant::now();
+    let mut bloques: Vec<String> = Vec::new();
+    for (etiqueta, programa, args) in pasos_del_indice(indice, simbolo, worktree) {
+        let Some(restante) = tope.checked_sub(inicio.elapsed()).filter(|r| !r.is_zero()) else {
+            break;
+        };
+        if let Ok(salida) = correr(programa, &args, worktree, restante) {
+            let texto = sin_ansi(&salida);
+            let texto = texto.trim();
+            if !texto.is_empty() && !sin_resolver(texto) {
+                bloques.push(format!("{etiqueta}:\n{texto}"));
+            }
+        }
+    }
+    if bloques.is_empty() {
+        return None;
+    }
+    let texto = format!(
+        "`{simbolo}` en el índice ({}):\n{}",
+        indice.nombre(),
+        bloques.join("\n\n")
+    );
+    Some(texto.chars().take(max_chars).collect())
+}
+
+/// The commands one index runs, in order, with the label each block gets.
+fn pasos_del_indice(
+    indice: Indice,
+    simbolo: &str,
+    worktree: &str,
+) -> Vec<(&'static str, &'static str, Vec<String>)> {
+    match indice {
+        Indice::Codegraph => vec![
+            (
+                "definición",
+                "codegraph",
+                vec![
+                    "query".to_string(),
+                    simbolo.to_string(),
+                    "-p".to_string(),
+                    worktree.to_string(),
+                    "-l".to_string(),
+                    "5".to_string(),
+                ],
+            ),
+            (
+                "llamadores",
+                "codegraph",
+                vec![
+                    "callers".to_string(),
+                    simbolo.to_string(),
+                    "-p".to_string(),
+                    worktree.to_string(),
+                    "-l".to_string(),
+                    "10".to_string(),
+                ],
+            ),
+        ],
+        Indice::Mcview => vec![(
+            "orientación",
+            "mcview",
+            vec![
+                "--orient".to_string(),
+                simbolo.to_string(),
+                "--no-twins".to_string(),
+            ],
+        )],
+    }
+}
+
+/// Removes terminal escapes a tool writes even when its stdout is a pipe
+/// (CodeGraph does): the hook text is read by the model, not a terminal.
+fn sin_ansi(texto: &str) -> String {
+    let mut salida = String::with_capacity(texto.len());
+    let mut chars = texto.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            for n in chars.by_ref() {
+                if n.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            salida.push(c);
+        }
+    }
+    salida
+}
+
+/// MCView answers `did not resolve: X` (exit 0) for a name its index does
+/// not know: that is neither a definition nor callers, so it adds nothing.
+fn sin_resolver(texto: &str) -> bool {
+    texto
+        .lines()
+        .all(|l| l.trim().is_empty() || l.trim().starts_with("did not resolve"))
+}
+
 /// File name for one session's streak: the id restricted to filename
 /// characters plus a short hash, so odd ids cannot escape the directory
 /// or collide after sanitizing.
@@ -181,16 +362,48 @@ pub fn guardar_estado(dir: &Path, sesion: &str, estado: &Racha) -> bool {
 /// session, streak length, chars injected and wall time in ms — the
 /// rows the MAPA-EXPLORACION measurement compares against the baseline.
 pub fn registrar_evento(dir: &Path, sesion: &str, lecturas: u64, chars: usize, ms: u128) {
+    anotar_evento(
+        dir,
+        &serde_json::json!({
+            "evento": "mapa-inyectado",
+            "sesion": sesion,
+            "racha": lecturas,
+            "chars": chars,
+            "ms": ms,
+        }),
+    );
+}
+
+/// One symbol-lookup event line (`eventos.jsonl`): provider, symbol, chars
+/// attached and wall time in ms — the rows the CODEGRAPH-AL-BUSCAR
+/// measurement compares grep searches against.
+pub fn registrar_busqueda(
+    dir: &Path,
+    sesion: &str,
+    indice: Indice,
+    simbolo: &str,
+    chars: usize,
+    ms: u128,
+) {
+    anotar_evento(
+        dir,
+        &serde_json::json!({
+            "evento": "mapa-busqueda",
+            "sesion": sesion,
+            "indice": indice.nombre(),
+            "simbolo": simbolo,
+            "chars": chars,
+            "ms": ms,
+        }),
+    );
+}
+
+/// Appends one event line to the state directory's `eventos.jsonl`; a
+/// failure (no dir, no permission) only loses the measurement.
+fn anotar_evento(dir: &Path, linea: &serde_json::Value) {
     if std::fs::create_dir_all(dir).is_err() {
         return;
     }
-    let linea = serde_json::json!({
-        "evento": "mapa-inyectado",
-        "sesion": sesion,
-        "racha": lecturas,
-        "chars": chars,
-        "ms": ms,
-    });
     let _ = std::fs::OpenOptions::new()
         .append(true)
         .create(true)
@@ -379,11 +592,7 @@ pub fn gemelos_sin_porque<'a>(reporte: &str, gemelos: &'a [Gemelo]) -> Vec<&'a G
 /// time (or why the warning was omitted). Single line: the provider is
 /// restricted to filename characters, like the launch map's event.
 pub fn registrar(root: &Path, resultado: &Resultado) {
-    let proveedor: String = resultado
-        .proveedor
-        .chars()
-        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        .collect();
+    let proveedor = proveedor_limpio(&resultado.proveedor);
     let linea = match resultado.motivo {
         None => format!(
             "mapa-duplicados proveedor={proveedor} candidatos={} chars={} ms={}",
@@ -394,9 +603,22 @@ pub fn registrar(root: &Path, resultado: &Resultado) {
             resultado.ms
         ),
     };
+    anotar(root, &linea);
+}
+
+/// Provider name reduced to filename characters: one tick-log token.
+fn proveedor_limpio(proveedor: &str) -> String {
+    proveedor
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .collect()
+}
+
+/// Writes one measurement line in the launcher tick log.
+fn anotar(root: &Path, linea: &str) {
     crate::consumidor::linea(
         &crate::lanzador::tick::qdir(root).join(crate::lanzador::tick::TICK_LOG),
-        &linea,
+        linea,
     );
 }
 
@@ -421,11 +643,23 @@ pub fn bloque(resultado: &Resultado) -> String {
 /// commit therefore never stacks sections.
 #[must_use]
 pub fn en_el_reporte(texto: &str, resultado: &Resultado) -> String {
+    reemplazar_bloque(
+        texto,
+        SECCION_DUPLICADOS,
+        "Duplicados no revisados:",
+        &bloque(resultado),
+    )
+}
+
+/// `texto` with any previous block of `encabezado` (its section or the
+/// fail-open line starting with `prefijo`) replaced by `bloque`, appended at
+/// the end. Re-delivering the same commit therefore never stacks blocks.
+fn reemplazar_bloque(texto: &str, encabezado: &str, prefijo: &str, bloque: &str) -> String {
     let mut conservado: Vec<&str> = Vec::new();
     let mut dentro = false;
     for linea in texto.lines() {
         let recorte = linea.trim();
-        if recorte == SECCION_DUPLICADOS {
+        if recorte == encabezado {
             dentro = true;
             continue;
         }
@@ -436,7 +670,7 @@ pub fn en_el_reporte(texto: &str, resultado: &Resultado) -> String {
                 continue;
             }
         }
-        if linea.starts_with("Duplicados no revisados:") {
+        if linea.starts_with(prefijo) {
             continue;
         }
         conservado.push(linea);
@@ -446,9 +680,9 @@ pub fn en_el_reporte(texto: &str, resultado: &Resultado) -> String {
     }
     let base = conservado.join("\n");
     if base.is_empty() {
-        bloque(resultado)
+        bloque.to_string()
     } else {
-        format!("{base}\n\n{}", bloque(resultado))
+        format!("{base}\n\n{bloque}")
     }
 }
 
@@ -539,6 +773,146 @@ pub fn bloque_del_reporte(texto: Option<&str>, cfg: Option<&MapaCfg>) -> String 
         _ => "sin-config",
     };
     format!("sin mapa de duplicados ({motivo})")
+}
+
+/// Delivery diff (MCVIEW-AUTOMATICO): `entregar` runs `mcview --diff` over
+/// the delivered commit against its delivery base and leaves the output in
+/// the ticket report, so the PO reads it at signing. The core names the
+/// program, like the area map
+/// ([`crate::lanzador::mapa::AREA_PROGRAMA`]): no config key and no adapter
+/// decides it. Fail-open everywhere: a missing program, a failure, a timeout
+/// or an empty output write only their motive and the delivery proceeds.
+pub const DIFF_PROGRAMA: &str = "mcview";
+
+/// Hardest wait of the delivery diff, in seconds (the `[mapa]` default
+/// timeout): past it the report says `timeout` and the delivery proceeds.
+pub const DIFF_TOPE_S: u64 = 15;
+
+/// Most chars of the delivery diff kept in the report (the `[mapa]`
+/// default budget): a huge diff never floods the ticket report.
+pub const DIFF_MAX_CHARS: usize = 4000;
+
+/// Heading of the delivery diff section.
+pub const SECCION_DIFF: &str = "## Diff contra main";
+
+/// Prefix of the fail-open line when the delivery diff is omitted.
+const DIFF_SIN_REVISAR: &str = "Diff no revisado:";
+
+/// What one delivery-diff run measured.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultadoDiff {
+    /// Program the run names.
+    pub proveedor: String,
+    /// Output chars kept (`0` when omitted).
+    pub chars: usize,
+    /// Why the diff was omitted (`None` when the section is written).
+    pub motivo: Option<&'static str>,
+    /// Wall time of the attempt, in milliseconds.
+    pub ms: u128,
+    /// Provider output kept for the report (`None` when omitted).
+    pub cuerpo: Option<String>,
+}
+
+impl ResultadoDiff {
+    /// An attempt that never ran (no worktree at the delivered commit, ...),
+    /// carrying its motive.
+    #[must_use]
+    pub fn omitido(motivo: &'static str) -> Self {
+        Self {
+            proveedor: DIFF_PROGRAMA.to_string(),
+            chars: 0,
+            motivo: Some(motivo),
+            ms: 0,
+            cuerpo: None,
+        }
+    }
+}
+
+/// Runs `mcview --diff <base>` in `worktree`, capped at [`DIFF_TOPE_S`] and
+/// [`DIFF_MAX_CHARS`]: the production entry.
+#[must_use]
+pub fn diff_de_entrega(worktree: &str, base: &str) -> ResultadoDiff {
+    diff_de_entrega_con(
+        DIFF_PROGRAMA,
+        worktree,
+        base,
+        Duration::from_secs(DIFF_TOPE_S),
+        DIFF_MAX_CHARS,
+    )
+}
+
+/// [`diff_de_entrega`] with the program, wait and budget injected: the
+/// tests run a stub instead of the real mcview.
+#[must_use]
+pub fn diff_de_entrega_con(
+    programa: &str,
+    worktree: &str,
+    base: &str,
+    tope: Duration,
+    max: usize,
+) -> ResultadoDiff {
+    let inicio = Instant::now();
+    let args = ["--diff".to_string(), base.to_string()];
+    let (motivo, cuerpo) = match correr(programa, &args, worktree, tope) {
+        Ok(salida) => {
+            let recorte: String = salida.chars().take(max).collect();
+            let recorte = recorte.trim().to_string();
+            if recorte.is_empty() {
+                (Some("vacio"), None)
+            } else {
+                (None, Some(recorte))
+            }
+        }
+        Err(motivo) => (Some(motivo), None),
+    };
+    ResultadoDiff {
+        proveedor: programa.to_string(),
+        chars: cuerpo.as_deref().map_or(0, |c| c.chars().count()),
+        motivo,
+        ms: inicio.elapsed().as_millis(),
+        cuerpo,
+    }
+}
+
+/// One line per delivery-diff run in the tick log, like [`registrar`].
+pub fn registrar_diff(root: &Path, resultado: &ResultadoDiff) {
+    let proveedor = proveedor_limpio(&resultado.proveedor);
+    let linea = match resultado.motivo {
+        None => format!(
+            "mapa-diff proveedor={proveedor} chars={} ms={}",
+            resultado.chars, resultado.ms
+        ),
+        Some(motivo) => format!(
+            "mapa-diff omitido proveedor={proveedor} motivo={motivo} ms={}",
+            resultado.ms
+        ),
+    };
+    anotar(root, &linea);
+}
+
+/// The report block for one delivery diff: the section with the output, or
+/// the single fail-open line naming the motive.
+#[must_use]
+pub fn bloque_diff(resultado: &ResultadoDiff) -> String {
+    match &resultado.cuerpo {
+        Some(cuerpo) => format!("{SECCION_DIFF}\n\n{}\n", cuerpo.trim()),
+        None => format!(
+            "Diff no revisado: motivo={}\n",
+            resultado.motivo.unwrap_or("fallo")
+        ),
+    }
+}
+
+/// `texto` with any previous diff block (section or fail-open line)
+/// replaced by this run's, appended at the end.
+#[must_use]
+pub fn diff_en_el_reporte(texto: &str, resultado: &ResultadoDiff) -> String {
+    reemplazar_bloque(
+        texto,
+        SECCION_DIFF,
+        DIFF_SIN_REVISAR,
+        &bloque_diff(resultado),
+    )
 }
 
 /// Seconds between two tick-driven `preparar` attempts for one
@@ -1081,6 +1455,70 @@ mod pruebas {
         assert_eq!(en_el_reporte(&tres, &fallo), tres, "{tres}");
     }
 
+    fn diff(cuerpo: Option<&str>, motivo: Option<&'static str>) -> ResultadoDiff {
+        ResultadoDiff {
+            proveedor: "doble".to_string(),
+            chars: cuerpo.map_or(0, str::len),
+            motivo,
+            ms: 1,
+            cuerpo: cuerpo.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn el_diff_reemplaza_su_bloque_sin_apilarlo() {
+        let texto = "# R\n\n## Decisiones fuera del ticket\n\nNinguna.\n";
+        let ok = diff(Some("DIFF vs main"), None);
+        let una = diff_en_el_reporte(texto, &ok);
+        let dos = diff_en_el_reporte(&una, &ok);
+        assert_eq!(una, dos, "{una}");
+        assert_eq!(una.matches("## Diff contra main").count(), 1, "{una}");
+        let fallo = diff(None, Some("timeout"));
+        let tres = diff_en_el_reporte(&dos, &fallo);
+        assert!(!tres.contains("## Diff contra main"), "{tres}");
+        assert!(tres.contains("Diff no revisado: motivo=timeout"), "{tres}");
+        assert_eq!(diff_en_el_reporte(&tres, &fallo), tres, "{tres}");
+    }
+
+    // The doubles are `#!/bin/sh` scripts; Windows has no `sh`
+    // (WIN-CI-BLOQUEANTE).
+    #[cfg(unix)]
+    #[test]
+    fn el_diff_corre_el_programa_acotado() -> Result<(), Box<dyn std::error::Error>> {
+        let d = tempfile::tempdir()?;
+        let guion = d.path().join("mcview-doble.sh");
+        std::fs::write(&guion, "#!/bin/sh\necho \"DIFF $@\"\nseq 1 50\n")?;
+        relay_core::fs::make_executable(&guion)?;
+        let r = diff_de_entrega_con(
+            &guion.to_string_lossy(),
+            "",
+            "abc123",
+            Duration::from_secs(5),
+            40,
+        );
+        assert_eq!(r.motivo, None);
+        let cuerpo = r.cuerpo.unwrap_or_default();
+        assert!(cuerpo.starts_with("DIFF --diff abc123"), "{cuerpo}");
+        assert!(cuerpo.chars().count() <= 40, "{cuerpo}");
+        assert_eq!(r.chars, cuerpo.chars().count());
+
+        let lento = d.path().join("lento.sh");
+        std::fs::write(&lento, "#!/bin/sh\nsleep 5\n")?;
+        relay_core::fs::make_executable(&lento)?;
+        let r = diff_de_entrega_con(
+            &lento.to_string_lossy(),
+            "",
+            "abc123",
+            Duration::from_millis(50),
+            10,
+        );
+        assert_eq!(r.motivo, Some("timeout"));
+
+        let falta = diff_de_entrega_con("/no/existe/mcview", "", "b", Duration::from_secs(1), 10);
+        assert_eq!(falta.motivo, Some("sin-programa"));
+        Ok(())
+    }
+
     fn llamada(rol: &str, herramienta: &str, ts: &str) -> LlamadaUso {
         LlamadaUso {
             rol: rol.to_string(),
@@ -1197,5 +1635,138 @@ mod pruebas {
             (resumenes[2].rol.as_str(), resumenes[2].inyectados),
             ("PO", 1)
         );
+    }
+
+    #[test]
+    fn el_indice_es_el_que_ya_esta_en_el_worktree() -> Result<(), Box<dyn std::error::Error>> {
+        let d = tempfile::tempdir()?;
+        assert_eq!(indice_en(d.path()), None);
+        std::fs::write(d.path().join("mcview.toml"), "")?;
+        assert_eq!(indice_en(d.path()), Some(Indice::Mcview));
+        std::fs::create_dir(d.path().join(".codegraph"))?;
+        assert_eq!(indice_en(d.path()), Some(Indice::Codegraph));
+        Ok(())
+    }
+
+    #[test]
+    fn la_busqueda_pide_definicion_y_llamadores_y_recorta() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut llamadas: Vec<Vec<String>> = Vec::new();
+        let texto = buscar_en_indice_con(
+            Indice::Codegraph,
+            "Racha",
+            "/wt",
+            Duration::from_secs(3),
+            4000,
+            |programa, args, dir, tope| {
+                assert_eq!(programa, "codegraph");
+                assert_eq!(dir, "/wt");
+                assert!(!tope.is_zero());
+                llamadas.push(args.to_vec());
+                Ok(match args[0].as_str() {
+                    "query" => "struct Racha · mapa.rs:72".to_string(),
+                    _ => "siguiente · mapa.rs:92".to_string(),
+                })
+            },
+        )
+        .ok_or("la búsqueda debía contestar")?;
+        assert!(texto.contains("(codegraph)"), "{texto}");
+        assert!(
+            texto.contains("definición:") && texto.contains("Racha · mapa.rs:72"),
+            "{texto}"
+        );
+        assert!(
+            texto.contains("llamadores:") && texto.contains("siguiente · mapa.rs:92"),
+            "{texto}"
+        );
+        assert_eq!(llamadas.len(), 2, "{llamadas:?}");
+        assert_eq!(llamadas[0][0], "query");
+        assert_eq!(llamadas[1][0], "callers");
+        assert!(llamadas[0].contains(&"Racha".to_string()), "{llamadas:?}");
+
+        let mut args_mcview: Vec<String> = Vec::new();
+        let texto = buscar_en_indice_con(
+            Indice::Mcview,
+            "Racha",
+            "/wt",
+            Duration::from_secs(3),
+            4000,
+            |_, args, _, _| {
+                args_mcview = args.to_vec();
+                Ok("\u{1b}[36mORIENTACION\u{1b}[0m".to_string())
+            },
+        )
+        .ok_or("mcview debía contestar")?;
+        assert!(
+            texto.contains("(mcview)") && texto.contains("ORIENTACION"),
+            "{texto}"
+        );
+        assert!(!texto.contains('\u{1b}'), "sin escapes: {texto:?}");
+        let vistos: Vec<&str> = args_mcview.iter().map(String::as_str).collect();
+        assert_eq!(vistos, ["--orient", "Racha", "--no-twins"]);
+
+        assert_eq!(
+            buscar_en_indice_con(
+                Indice::Mcview,
+                "foo",
+                "/wt",
+                Duration::from_secs(1),
+                100,
+                |_, _, _, _| Ok("  did not resolve: foo".to_string()),
+            ),
+            None,
+            "una respuesta sin resolución no agrega nada"
+        );
+
+        let corto = buscar_en_indice_con(
+            Indice::Mcview,
+            "Racha",
+            "/wt",
+            Duration::from_secs(3),
+            10,
+            |_, _, _, _| Ok("0123456789ABCDEF".to_string()),
+        )
+        .ok_or("debía contestar")?;
+        assert_eq!(corto.chars().count(), 10, "{corto}");
+        Ok(())
+    }
+
+    #[test]
+    fn una_busqueda_sin_indice_o_sin_respuesta_no_agrega_nada() {
+        let llamadas = std::cell::Cell::new(0);
+        let mut correr = |_: &str, _: &[String], _: &str, _: Duration| {
+            llamadas.set(llamadas.get() + 1);
+            Err("fallo")
+        };
+        assert_eq!(
+            buscar_en_indice_con(
+                Indice::Codegraph,
+                "x",
+                "/wt",
+                Duration::from_secs(1),
+                100,
+                &mut correr,
+            ),
+            None
+        );
+        assert_eq!(llamadas.get(), 2, "ambos pasos se intentan aunque fallen");
+        assert_eq!(
+            buscar_en_indice_con(
+                Indice::Mcview,
+                "  ",
+                "/wt",
+                Duration::from_secs(1),
+                100,
+                &mut correr,
+            ),
+            None,
+            "sin símbolo no corre"
+        );
+        assert_eq!(
+            buscar_en_indice_con(Indice::Mcview, "x", "/wt", Duration::ZERO, 100, &mut correr,),
+            None,
+            "sin tiempo no corre"
+        );
+        assert_eq!(llamadas.get(), 2);
     }
 }

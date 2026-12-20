@@ -189,7 +189,7 @@ pub enum Resultado {
 /// `ahora` is the caller-read clock (epoch seconds); the lease-owner probe
 /// and cut go through the single process owner, so no OS code lives here.
 /// Spawns go through `criador`: production passes [`CriadorReal`], tests the
-/// [`FalsoCriador`][relay_core::testkit::FalsoCriador] double (launch count
+/// [`FakeSpawner`][relay_core::testkit::FakeSpawner] double (launch count
 /// observed, nothing spawned).
 pub fn asegurar(e: &Evento, ahora: f64, criador: &mut impl Criador) -> Resultado {
     if !e.raiz.is_dir() {

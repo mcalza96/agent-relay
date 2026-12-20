@@ -43,7 +43,7 @@ fn mundo() -> Mundo {
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     relay_core::testkit::repo::git::init(&project, "f.txt", "hola\n").unwrap();
     std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
-    relay_core::testkit::repo::git::cometer(
+    relay_core::testkit::repo::git::commit_file(
         &project,
         ".agent-relay/local.toml",
         &format!("gestion = '{}'\n", gestion.display()),
@@ -68,7 +68,7 @@ fn mundo() -> Mundo {
 fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool, cause: Option<&'a str>) -> Pedido<'a> {
     Pedido {
         root: &m.root,
-        pm: "PM-x",
+        pm: Some("PM-x"),
         ticket: "T-1",
         prompt,
         sender: None,
@@ -167,7 +167,7 @@ fn trabajo_por_rescatar_mira_suciedad_y_commits() {
     std::fs::write(m.project.join("otra.txt"), "nueva\n").unwrap();
     assert!(trabajo_por_rescatar(&m.root, &limpia));
     std::fs::remove_file(m.project.join("otra.txt")).unwrap();
-    relay_core::testkit::repo::git::cometer(&m.project, "f.txt", "cambio\n", "avance").unwrap();
+    relay_core::testkit::repo::git::commit_file(&m.project, "f.txt", "cambio\n", "avance").unwrap();
     assert!(trabajo_por_rescatar(&m.root, &limpia));
     assert!(!trabajo_por_rescatar(&m.root, &json!({"id": "x"})));
 }

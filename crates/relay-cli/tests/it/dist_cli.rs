@@ -39,7 +39,8 @@ fn repo_fixture() -> tempfile::TempDir {
         ("scripts/cli/relay.py", "MAIN = 1\n"),
         ("adapters/a/b.py", "B = 1\n"),
     ] {
-        relay_core::testkit::repo::git::cometer(&repo, ruta, contenido, "fixture").expect("repo");
+        relay_core::testkit::repo::git::commit_file(&repo, ruta, contenido, "fixture")
+            .expect("repo");
     }
     tmp
 }
@@ -156,6 +157,9 @@ fn install_en_home_temporal_deja_entradas_y_verifica() {
     let arg = repo.to_string_lossy().to_string();
     let home_arg = home.to_string_lossy().to_string();
     let env = [("HOME", home_arg.as_str())];
+    // Install and check must use the same adapters dir: check verifies
+    // exactly the entries install wrote.
+    let adapters = "/tmp/ad-vacia-install-e2e";
     let (code, out, err) = relay(
         &[
             "dist",
@@ -163,7 +167,7 @@ fn install_en_home_temporal_deja_entradas_y_verifica() {
             "--repo",
             &arg,
             "--adapters-dir",
-            "/tmp/ad-vacia-install-e2e",
+            adapters,
         ],
         &env,
     );
@@ -171,7 +175,18 @@ fn install_en_home_temporal_deja_entradas_y_verifica() {
     assert!(out.contains("instaladas"), "{out}");
     assert!(!repo.join("scripts/inbox.py").exists());
     assert!(repo.join("AGENTS.md").is_file());
-    let (code, out, err) = relay(&["dist", "install", "--repo", &arg, "--check"], &env);
+    let (code, out, err) = relay(
+        &[
+            "dist",
+            "install",
+            "--repo",
+            &arg,
+            "--check",
+            "--adapters-dir",
+            adapters,
+        ],
+        &env,
+    );
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("verificadas"), "{out}");
     let (code, _, err) = relay(&["--help"], &env);
@@ -190,19 +205,17 @@ fn install_corto_con_proyecto_posicional_equivale_a_dist_install() {
     let arg = repo.to_string_lossy().to_string();
     let home_arg = home.to_string_lossy().to_string();
     let env = [("HOME", home_arg.as_str())];
-    let (code, out, err) = relay(
-        &[
-            "install",
-            &arg,
-            "--adapters-dir",
-            "/tmp/ad-vacia-install-corto",
-        ],
-        &env,
-    );
+    // Install and check must use the same adapters dir: check verifies
+    // exactly the entries install wrote.
+    let adapters = "/tmp/ad-vacia-install-corto";
+    let (code, out, err) = relay(&["install", &arg, "--adapters-dir", adapters], &env);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("instaladas"), "{out}");
     assert!(repo.join("AGENTS.md").is_file());
-    let (code, out, err) = relay(&["install", &arg, "--check"], &env);
+    let (code, out, err) = relay(
+        &["install", &arg, "--check", "--adapters-dir", adapters],
+        &env,
+    );
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("verificadas"), "{out}");
 }

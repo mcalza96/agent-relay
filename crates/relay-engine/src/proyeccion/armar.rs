@@ -142,8 +142,6 @@ fn reunir<D: Diffs>(
             cerrados.insert(ticket);
         }
     }
-    let sesiones = leer_sesiones(&root);
-    let pms = buzones_gestionados(&root, &sesiones);
     let cola = relay_log::queue_at(&root);
     let registros = relay_log::launches_at(&root);
     let estados = estados_cola(&root, &cola, &registros, &recibos, estados_vivos);
@@ -223,7 +221,6 @@ fn reunir<D: Diffs>(
             candidatos,
             cerrados,
             dropped,
-            pms,
             cupo: crate::lanzables::Cupo {
                 puede: true,
                 motivo: None,
@@ -413,42 +410,6 @@ impl Dependencias {
 /// Whether the written state of row `c` is one of `prefs`.
 fn fila_es(c: &[String], prefs: &[&str]) -> bool {
     estado_escrito(celda(c, 3)).is_some_and(|e| prefs.iter().any(|p| e == *p))
-}
-
-/// Managed mailboxes: `PM-*` files plus session keys.
-pub(crate) fn buzones_gestionados(root: &Path, sesiones: &BTreeMap<String, String>) -> Vec<String> {
-    let mut pms = BTreeSet::new();
-    if let Ok(rd) = std::fs::read_dir(root) {
-        for e in rd.filter_map(|e| e.ok()) {
-            let nombre = e.file_name().to_string_lossy().into_owned();
-            if let Some(base) = nombre.strip_suffix(".md") {
-                if base.starts_with("PM-") || sesiones.contains_key(base) {
-                    pms.insert(base.to_string());
-                }
-            }
-        }
-    }
-    pms.extend(sesiones.keys().cloned());
-    pms.into_iter().collect()
-}
-
-/// `.pm-sessions.json`: mailbox → session id.
-pub(crate) fn leer_sesiones(root: &Path) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    let texto = match std::fs::read_to_string(root.join(".pm-sessions.json")) {
-        Ok(t) => t,
-        Err(_) => return out,
-    };
-    if let Ok(serde_json::Value::Object(mapa)) = serde_json::from_str::<serde_json::Value>(&texto) {
-        for (k, v) in mapa {
-            if let Some(s) = v.get("id").and_then(|v| v.as_str()) {
-                out.insert(k, s.to_string());
-            } else if let Some(s) = v.as_str() {
-                out.insert(k, s.to_string());
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]

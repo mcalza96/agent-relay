@@ -154,6 +154,18 @@ pub trait Ejecutor {
     fn pm_del_ticket(&self, _ticket: &str) -> Option<String> {
         None
     }
+    /// The owner's mailbox, where `[al-dueño]` notices land with a wake.
+    /// Default: none, so an executor without an owner keeps the notice on
+    /// the holder's mailbox.
+    fn dueno(&self) -> Option<String> {
+        None
+    }
+    /// The supervisor's terms and life (epic-supervisor-unico). Default:
+    /// the historical owner term and an unverifiable life, so an escalation
+    /// is never waited on in vain.
+    fn supervisor(&self) -> crate::compromiso::Supervisor {
+        crate::compromiso::Supervisor::default()
+    }
     /// Every STATUS board row (COMPROMISO-C2): each pass ensures one
     /// `ticket:` commitment per row that names a PM and has not ended.
     /// Default: no board, so legacy doubles pass without one.
@@ -163,13 +175,12 @@ pub trait Ejecutor {
 }
 
 /// Mailbox for a recipient role. `pm` resolves through the order branch
-/// (`dev/<ticket>--<PM-line>...`); without a PM segment it falls back to the
-/// PO's resolved mailbox, fail-closed (never drop a notice; the owner sees
-/// it).
+/// (`dev/<ticket>--<PM-line>...`), then the configured PM role; it never
+/// falls back to the PO (SU-8: the PO is the supervisor, not a catch-all).
 fn mailbox_for(role: &str, branch: &str, po: &str) -> String {
     match role {
         "po" => po.to_string(),
-        "pm" => pm_mailbox_from_branch(branch).unwrap_or_else(|| po.to_string()),
+        "pm" => pm_mailbox_from_branch(branch).unwrap_or_default(),
         other => other.to_string(),
     }
 }
@@ -182,13 +193,16 @@ fn pm_mailbox_from_branch(branch: &str) -> Option<String> {
         .map(|r| format!("PM-{r}"))
 }
 
-/// Mailbox of a recipient: the PM by branch, any other role by registry.
+/// Mailbox of a recipient: the PM by branch (else the configured PM role),
+/// any other role by registry.
 fn buzon_de(destinatario: &str, rama: &str, ejecutor: &dyn Ejecutor) -> String {
     let po = ejecutor
         .buzon_de_rol("po")
         .unwrap_or_else(|| "po".to_string());
     if destinatario == "pm" {
-        return mailbox_for(destinatario, rama, &po);
+        return pm_mailbox_from_branch(rama)
+            .or_else(|| ejecutor.buzon_de_rol("pm"))
+            .unwrap_or_default();
     }
     ejecutor
         .buzon_de_rol(destinatario)
@@ -267,14 +281,26 @@ fn retirar_worktree(
         }
     };
     if let Some(texto) = hecho {
-        let buzon = buzon_de("pm", rama, ejecutor);
-        let clave = format!("{}:aviso", aviso.clave);
-        if let Err(e) = enviar(raiz, &buzon, &texto, cuando, &aviso.pedido, &clave, reporte) {
+        // SU-8: without a PM mailbox the notice goes to the owner, never to
+        // the PO as a catch-all; without one either, it is said and dropped.
+        let buzon = match buzon_de("pm", rama, ejecutor) {
+            b if b.is_empty() => ejecutor.dueno().unwrap_or_default(),
+            b => b,
+        };
+        if buzon.is_empty() {
             reporte.omitidas += 1;
             reporte
                 .lineas
-                .push(format!("retirar: {} sin avisar ({e})", aviso.pedido));
-            return;
+                .push(format!("retirar: {} sin buzón para avisar", aviso.pedido));
+        } else {
+            let clave = format!("{}:aviso", aviso.clave);
+            if let Err(e) = enviar(raiz, &buzon, &texto, cuando, &aviso.pedido, &clave, reporte) {
+                reporte.omitidas += 1;
+                reporte
+                    .lineas
+                    .push(format!("retirar: {} sin avisar ({e})", aviso.pedido));
+                return;
+            }
         }
     }
     match marcar_entregado(base, cuando, aviso) {
@@ -459,6 +485,76 @@ fn enviar(
     Ok(())
 }
 
+/// ESTADO-ESCALADO: opens the single commitment that owes this order's
+/// judgment to the `po` role and sends it the decision request. Without a
+/// configured `po` role it fails naming the config and leaves the row for
+/// the next pass: no mailbox is invented.
+fn escalar(
+    base: &Connection,
+    raiz: &Path,
+    ahora: i64,
+    cuando: &str,
+    aviso: &Aviso,
+    ejecutor: &dyn Ejecutor,
+    reporte: &mut Reporte,
+) -> Result<(), Error> {
+    let Some(po) = ejecutor.buzon_de_rol("po") else {
+        reporte.omitidas += 1;
+        reporte.lineas.push(format!(
+            "escalar: {} sin buzón para el rol po (configura [roles] po)",
+            aviso.pedido
+        ));
+        return Ok(());
+    };
+    let objeto = format!("pedido:{}", aviso.pedido);
+    let facts = crate::siguiente::Hechos::default();
+    let asegurado = crate::compromiso::asegurar_compromiso(
+        base,
+        &crate::compromiso::EnsureRequest {
+            holder: &po,
+            message_id: &aviso.clave,
+            sender: REMITENTE,
+            when: cuando,
+            object: &objeto,
+            origin: "escalado",
+            facts: &facts,
+        },
+    )?;
+    // VIGIA-SUPERVISOR: the escalation's next look is the owner term, or now
+    // when the supervisor's life is not verifiably alive (fail closed: the
+    // owner is never waited for on a mailbox nobody may read).
+    let sup = ejecutor.supervisor();
+    let vence = if sup.vida == crate::compromiso::VidaSupervisor::Viva {
+        ahora.saturating_add(sup.dueno_secs.max(1))
+    } else {
+        ahora
+    };
+    relay_log::compromiso::fijar_vence(base, &asegurado.encargo, Some(vence))?;
+    let clase = aviso
+        .cuerpo
+        .get("clase")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unclassified_failure");
+    let texto = format!(
+        "[decisión] pedido {} escalado ({clase}): resuélvelo con \
+         `relay resolve <inbox> {} approve|return|discard`",
+        aviso.pedido, aviso.pedido
+    );
+    let clave_mensaje = format!("{}:mensaje", aviso.clave);
+    enviar(
+        raiz,
+        &po,
+        &texto,
+        cuando,
+        &aviso.pedido,
+        &clave_mensaje,
+        reporte,
+    )?;
+    marcar_entregado(base, cuando, aviso).map_err(Error::Drenaje)?;
+    reporte.entregados += 1;
+    Ok(())
+}
+
 /// Drain the outbox, run the commitments ladder and the finished-dev and
 /// disk notices (see the module docs), with the engine's [`Ejecutor`] for
 /// registry roles and GitHub statuses. `terminado` tells whether a `dev-`
@@ -474,6 +570,14 @@ pub fn pasar(
 ) -> Result<Reporte, Error> {
     let mut reporte = entregar_avisos(base, raiz, ahora, ejecutor)?;
     let cuando = relay_core::fmt_cuando(ahora);
+    // SPOOL: an agent report kept on disk while the store was down lands
+    // before anything reads estado_agente this pass.
+    let _ = relay_log::estado_agente::drenar_spool(raiz, base);
+    // CORREO-REBOTE: unread mail of a finished dev returns to its sender
+    // before the commitment ladder can expire it.
+    for linea in crate::rebote::pasar(base, raiz, &cuando, terminado)? {
+        reporte.lineas.push(linea);
+    }
     pasar_compromisos(
         base,
         raiz,
@@ -569,6 +673,10 @@ pub fn entregar_avisos(
                 continue;
             }
             retirar_worktree(base, raiz, &cuando, &aviso, &rama, ejecutor, &mut reporte);
+            continue;
+        }
+        if aviso.tipo == "Escalated" {
+            escalar(base, raiz, ahora, &cuando, &aviso, ejecutor, &mut reporte)?;
             continue;
         }
         let buzon = buzon_de(&aviso.destinatario, &rama, ejecutor);
@@ -1038,6 +1146,12 @@ fn pasar_compromisos(
             reporte.omitidas += 1;
             continue;
         };
+        // VIGIA-SUPERVISOR: an escalation's only rung before the owner is
+        // the supervisor itself; it never climbs through the technical role.
+        if crate::compromiso::es_escalamiento(&e) {
+            pasar_escalamiento(base, raiz, ahora, cuando, &e, quieto, ejecutor, reporte)?;
+            continue;
+        }
         let paso = paso(quieto, ahora, plazo);
         if paso == Paso::Nada {
             relay_log::compromiso::fijar_vence(base, &e, Some(quieto.saturating_add(plazo)))?;
@@ -1138,6 +1252,52 @@ fn pasar_compromisos(
     Ok(())
 }
 
+/// VIGIA-SUPERVISOR: the ladder of the commitment an `Escalated` notice
+/// opened. The supervisor is the only holder before the owner, so there is
+/// no technical rung. While the supervisor verifiably lives, the owner
+/// hears at `dueno_secs` from the quiet clock; a supervisor whose life is
+/// terminated or cannot be verified is not waited on: the owner hears at
+/// once. The notice is `[al-dueño]` (with a wake) and goes out once per
+/// escalation: its idempotency key is the quiet stretch's `dueno` key.
+#[allow(clippy::too_many_arguments)]
+fn pasar_escalamiento(
+    base: &Connection,
+    raiz: &Path,
+    ahora: i64,
+    cuando: &str,
+    e: &relay_log::compromiso::Encargo,
+    quieto: i64,
+    ejecutor: &dyn Ejecutor,
+    reporte: &mut Reporte,
+) -> Result<(), Error> {
+    use crate::compromiso::{clave, escalamiento_al_dueno, VidaSupervisor};
+    let sup = ejecutor.supervisor();
+    let term = sup.dueno_secs.max(1);
+    let edad = ahora.saturating_sub(quieto);
+    if sup.vida == VidaSupervisor::Viva && edad < term {
+        // Not due yet: wake exactly when the owner term runs out, not on the
+        // generic ladder's next term.
+        relay_log::compromiso::fijar_vence(base, e, Some(quieto.saturating_add(term)))?;
+        return Ok(());
+    }
+    let antes = reporte.lineas.len();
+    let destino = ejecutor.dueno().unwrap_or_else(|| e.para.clone());
+    let texto = escalamiento_al_dueno(e);
+    enviar(
+        raiz,
+        &destino,
+        &texto,
+        cuando,
+        "",
+        &clave(e, "dueno"),
+        reporte,
+    )?;
+    reporte.escalados += reporte.lineas.len() - antes;
+    // The row stays open (the supervisor may still resolve); the loop's next
+    // term re-checks it and the `dueno` key keeps the notice to one.
+    Ok(())
+}
+
 /// COMPROMISO C3: keep the ticket owed when its holder is gone. The PM
 /// that owns the board row (else the PM that asked, `e.de`) takes an open
 /// `ticket:` commitment if it has none; with `progreso` the row also
@@ -1198,13 +1358,14 @@ mod pruebas {
     use super::mailbox_for;
 
     #[test]
-    fn pm_branch_resolves_pm_mailbox() {
+    fn pm_branch_resolves_pm_mailbox_and_never_falls_to_po() {
         assert_eq!(
             mailbox_for("pm", "dev/RUST-32-x--PM-rust--20261204-1", "PO"),
             "PM-rust"
         );
         assert_eq!(mailbox_for("po", "dev/whatever", "PO"), "PO");
-        assert_eq!(mailbox_for("pm", "dev/sem", "PO"), "PO");
-        assert_eq!(mailbox_for("pm", "dev/sem", "PO-declarado"), "PO-declarado");
+        // SU-8: the PO is the supervisor, not the catch-all of an unknown PM.
+        assert_eq!(mailbox_for("pm", "dev/sem", "PO"), "");
+        assert_eq!(mailbox_for("pm", "dev/sem", "PO-declarado"), "");
     }
 }

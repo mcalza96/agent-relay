@@ -18,12 +18,70 @@ use std::time::{Duration, Instant};
 pub const LIMITE_CLI: Duration = Duration::from_secs(300);
 const PAUSA: Duration = Duration::from_millis(100);
 
-/// Why no session id came out.
+/// Why no usable session came out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SinSesion {
     /// stdout and stderr of the CLI, for the quota detector and the notice.
     pub salida: String,
+    /// The CLI's exit code, when it ended (`None` on the wait limit).
     pub codigo: Option<i32>,
+    /// The wait limit passed with the CLI still silent: the service never
+    /// answered.
+    pub agotado: bool,
+    /// The session the CLI opened before dying, when it printed one: the
+    /// session exists but never sent a first message.
+    pub sesion: Option<String>,
+}
+
+impl SinSesion {
+    /// The cause when the adapter recognises no sign of its own: a session
+    /// that opened and died is a dev failure without a first message, a
+    /// silent wait is the service not answering, and anything else is the
+    /// process ending on its own.
+    #[must_use]
+    pub fn causa(&self) -> relay_core::evento::CausaCaida {
+        use relay_core::evento::CausaCaida;
+        if self.sesion.is_some() {
+            CausaCaida::SesionSinMensaje
+        } else if self.agotado {
+            CausaCaida::ServicioCaido
+        } else {
+            CausaCaida::ProcesoTerminado
+        }
+    }
+}
+
+/// Markers a CLI prints when what failed is the harness service, not the
+/// ticket's code: no listener, a dropped socket, an unavailable API.
+const MARCAS_SERVICIO: &[&str] = &[
+    "econnrefused",
+    "econnreset",
+    "connection refused",
+    "connection reset",
+    "socket hang up",
+    "fetch failed",
+    "service unavailable",
+];
+
+/// Whether `salida` names the harness service as the failure (any adapter's
+/// own signs on top of the shared ones). Pure text: the adapter decides.
+#[must_use]
+pub fn servicio_sin_responder(salida: &str) -> bool {
+    let texto = salida.to_lowercase();
+    MARCAS_SERVICIO.iter().any(|m| texto.contains(m))
+}
+
+/// The cause of `falla`, with `marcas` added to the shared service signs:
+/// the one translation every adapter reuses, so a service failure is never
+/// read as a dev failure and no adapter repeats the rule.
+#[must_use]
+pub fn causa_de_lanzamiento(falla: &SinSesion, marcas: &[&str]) -> relay_core::evento::CausaCaida {
+    let texto = falla.salida.to_lowercase();
+    if servicio_sin_responder(&falla.salida) || marcas.iter().any(|m| texto.contains(m)) {
+        relay_core::evento::CausaCaida::ServicioCaido
+    } else {
+        falla.causa()
+    }
 }
 
 /// Lets go of a running child: a reaper thread waits for it, so a dev that
@@ -92,6 +150,8 @@ pub fn arrancar_con(
     let falla = |salida: String| SinSesion {
         salida,
         codigo: None,
+        agotado: false,
+        sesion: None,
     };
     // The dev harness process starts at low priority (its children inherit
     // it); the gate never goes through here. On Unix the child renices
@@ -190,6 +250,8 @@ fn esperar_sesion(
     let falla = |salida: String| SinSesion {
         salida,
         codigo: None,
+        agotado: false,
+        sesion: None,
     };
     let mut lector = BufReader::new(std::fs::File::open(salida).map_err(|e| falla(e.to_string()))?);
     let mut leido = String::new();
@@ -205,6 +267,25 @@ fn esperar_sesion(
                 Ok(n) if n > 0 && (linea.ends_with('\n') || terminado.is_some()) => {
                     leido.push_str(&linea);
                     if let Some(sid) = sesion(linea.trim()) {
+                        // LANZAMIENTO-SIN-DEV: a session printed by a process
+                        // that already ended opened and died without a first
+                        // message. Report it with the session and the exit,
+                        // instead of trusting an id nobody will ever use.
+                        if let Some(codigo) = terminado {
+                            let err = std::fs::read_to_string(err_ruta).unwrap_or_default();
+                            let salida = [leido.trim(), err.trim()]
+                                .iter()
+                                .filter(|s| !s.is_empty())
+                                .copied()
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            return Err(SinSesion {
+                                salida,
+                                codigo,
+                                agotado: false,
+                                sesion: Some(sid),
+                            });
+                        }
                         return Ok((sid, proceso.soltar()));
                     }
                 }
@@ -222,11 +303,21 @@ fn esperar_sesion(
                 .copied()
                 .collect::<Vec<_>>()
                 .join("\n");
-            return Err(SinSesion { salida, codigo });
+            return Err(SinSesion {
+                salida,
+                codigo,
+                agotado: false,
+                sesion: None,
+            });
         }
         if inicio.elapsed() >= limite {
             proceso.matar();
-            return Err(falla(format!("no sessionID in {}s", limite.as_secs())));
+            return Err(SinSesion {
+                salida: format!("no sessionID in {}s", limite.as_secs()),
+                codigo: None,
+                agotado: true,
+                sesion: None,
+            });
         }
         std::thread::sleep(PAUSA);
     }
@@ -282,6 +373,8 @@ pub fn arrancar_en(
     let falla = |salida: String| SinSesion {
         salida,
         codigo: None,
+        agotado: false,
+        sesion: None,
     };
     let cmd = relay_core::dev_limits::low_priority_argv(cmd);
     let Some((programa, args)) = cmd.split_first() else {

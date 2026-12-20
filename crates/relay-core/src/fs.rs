@@ -1263,7 +1263,7 @@ mod lock_tests {
     #[test]
     fn con_remoto_pushes_over_the_local_url() {
         let dir = tempfile::tempdir().unwrap();
-        let resultado = crate::testkit::git::con_remoto(dir.path(), "app");
+        let resultado = crate::testkit::git::with_remote(dir.path(), "app");
         assert!(resultado.is_ok(), "{resultado:?}");
     }
 }

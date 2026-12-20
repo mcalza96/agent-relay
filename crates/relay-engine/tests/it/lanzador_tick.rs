@@ -56,7 +56,11 @@ impl Tick for Mundo {
         true
     }
     fn reclamar(&mut self, c: &mut Candidato) -> Result<(), String> {
-        self.log.push(format!("reclama {}", c.campo("id").unwrap()));
+        let id = c.campo("id").unwrap().to_string();
+        self.log.push(format!("reclama {id}"));
+        // The claim takes the request out of the queue, like the row does.
+        self.cola
+            .retain(|e| e.get("id").and_then(Value::as_str) != Some(id.as_str()));
         Ok(())
     }
     fn proyectar(&mut self, id: &str, cambio: &str) {
@@ -100,6 +104,24 @@ fn a_tick_skips_paused_exhausted_and_refused_requests_and_claims_the_first_launc
             "P4 encolado",
         ]
     );
+}
+
+/// LANZAR-SIN-PM: the only cap is the machine quota. Seven requests of the
+/// same line (same PM) all launch, one per tick, with quota free.
+#[test]
+fn seven_requests_of_one_line_launch_with_machine_quota_free() {
+    let mut vista = BTreeSet::new();
+    let mut m = Mundo {
+        cola: (0..7)
+            .map(|i| json!({"id": format!("P{i}"), "ticket": format!("T{i}"), "pm": "PM-linea"}))
+            .collect(),
+        ..Mundo::default()
+    };
+    let mut lanzados = Vec::new();
+    while let Resultado::Lanzado(sid) = uno(&mut m, &mut vista) {
+        lanzados.push(sid);
+    }
+    assert_eq!(lanzados.len(), 7, "no per-PM cap: {lanzados:?}");
 }
 
 fn fila(ticket: &str, motivo: Option<&str>) -> Fila {

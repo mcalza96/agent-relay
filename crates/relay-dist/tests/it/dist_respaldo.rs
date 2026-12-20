@@ -50,7 +50,7 @@ fn armar_solo_scripts(dir: &Path) {
         ("scripts/cli/relay.py", "MAIN = 1\n"),
         ("scripts/core/layout.py", "LAYERS = {'core': 0}\n"),
     ] {
-        relay_core::testkit::git::cometer(dir, archivo, contenido, "suma").expect("cometer");
+        relay_core::testkit::git::commit_file(dir, archivo, contenido, "suma").expect("cometer");
     }
     // Bug 1 (PY-REFS-RESIDUO): checkout marker (untracked: invisible to the
     // dirt check and to `ls-files`).
@@ -69,7 +69,7 @@ fn armar_respaldo(dir: &Path) {
         "def main(argv=None):\n    return 0\n",
     )
     .expect("init");
-    relay_core::testkit::git::cometer(dir, "adapters/a/b.py", "B = 1\n", "adapters")
+    relay_core::testkit::git::commit_file(dir, "adapters/a/b.py", "B = 1\n", "adapters")
         .expect("cometer");
     // Bug 1 (PY-REFS-RESIDUO): checkout marker (untracked).
     std::fs::write(dir.join("Cargo.toml"), "[workspace]\n").expect("manifiesto");

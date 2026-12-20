@@ -5,8 +5,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_avisos::testkit::EntornoFalso;
-use relay_core::testkit::github::FalsoGitHub;
-use relay_core::testkit::repo::{Constructor, Repo};
+use relay_core::testkit::github::FakeGitHub;
+use relay_core::testkit::repo::{Builder, Repo};
 use relay_core::GitHub;
 use relay_engine::daemon::Avisar;
 use relay_engine::lanzamiento::ubicacion;
@@ -44,13 +44,13 @@ impl Avisar for Graba {
 
 /// Forge double counting the deploy-status polls, plus every API call.
 struct Cuenta {
-    inner: FalsoGitHub,
+    inner: FakeGitHub,
     consultas: Cell<usize>,
     todas: Cell<usize>,
 }
 
 impl Cuenta {
-    fn nueva(inner: FalsoGitHub) -> Self {
+    fn nueva(inner: FakeGitHub) -> Self {
         Self {
             inner,
             consultas: Cell::new(0),
@@ -154,11 +154,11 @@ fn pr_json(head: &str, estado: &str) -> String {
     )
 }
 
-fn forja(head: &str, estado_pr: &str, statuses: &str) -> FalsoGitHub {
-    FalsoGitHub::default()
-        .con("repo visto", Ok("o/r"))
-        .con("api repos/o/r/pulls/7", Ok(&pr_json(head, estado_pr)))
-        .con(
+fn forja(head: &str, estado_pr: &str, statuses: &str) -> FakeGitHub {
+    FakeGitHub::default()
+        .with("repo visto", Ok("o/r"))
+        .with("api repos/o/r/pulls/7", Ok(&pr_json(head, estado_pr)))
+        .with(
             &format!("api repos/o/r/commits/{head}/statuses"),
             Ok(statuses),
         )
@@ -326,10 +326,10 @@ struct Caso {
 }
 
 fn caso() -> Caso {
-    let mut repo = Repo::con(
-        Constructor::nuevo()
-            .archivo(".gitignore", "inbox/\n")
-            .archivo("a.txt", "uno\n"),
+    let mut repo = Repo::with(
+        Builder::new()
+            .file(".gitignore", "inbox/\n")
+            .file("a.txt", "uno\n"),
     )
     .unwrap();
     repo.git(&["remote", "remove", "origin"]).unwrap();
@@ -337,8 +337,8 @@ fn caso() -> Caso {
     let root = project.join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     let base = repo.head().to_string();
-    repo.escribir("b.txt", "dos\n").unwrap();
-    let head = repo.cometer("pr").unwrap();
+    repo.write("b.txt", "dos\n").unwrap();
+    let head = repo.commit("pr").unwrap();
     let (dir, rama) = ubicacion(&project, ID);
     let lanz = json!({"id": ID, "project": project, "branch": rama, "base": base,
                       "directory": dir, "pm": "PM-x"});
@@ -367,7 +367,7 @@ fn observado(head: &str) -> Map<String, Value> {
 
 fn registrar(c: &Caso, statuses: &str) -> Value {
     let obs = observado(&c.head);
-    let f = FalsoGitHub::default().con("repo visto", Ok("o/r")).con(
+    let f = FakeGitHub::default().with("repo visto", Ok("o/r")).with(
         &format!("api repos/o/r/commits/{}/statuses", c.head),
         Ok(statuses),
     );

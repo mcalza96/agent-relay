@@ -1101,7 +1101,7 @@ impl PasoMotor<'_> {
             project: Some(PathBuf::from(repo)),
             relay: Some(&self.relay),
             git: &git,
-            opencode: relay_harness::fabrica::tienda(),
+            tienda: relay_harness::fabrica::tienda(),
             candado: None,
             candado_maquina: None,
         };
@@ -1146,7 +1146,7 @@ impl PasoMotor<'_> {
 mod tests {
     use super::*;
     use crate::avanzar::Regla;
-    use crate::testkit::MundoFalso;
+    use crate::testkit::FakeWorld;
 
     fn inbox_con(filas: &[(&str, Value)]) -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -1222,15 +1222,15 @@ mod tests {
             cerrados[0].1["ticket"], "T-UNO",
             "graft like root-based readers"
         );
-        let mundo = RefCell::new(MundoFalso {
-            prs_abiertas: Some(BTreeSet::from([7])),
-            diff_vacio: Some(BTreeSet::from(["h7".to_string()])),
-            ..MundoFalso::default()
+        let mundo = RefCell::new(FakeWorld {
+            open_prs: Some(BTreeSet::from([7])),
+            empty_diff: Some(BTreeSet::from(["h7".to_string()])),
+            ..FakeWorld::default()
         });
         let mut avisos = Vec::new();
         let lineas = PrQuieta::barrer(&cerrados, &mundo, "PM-z", &mut avisos);
         assert_eq!(
-            mundo.borrow().cerradas,
+            mundo.borrow().closed,
             vec![7],
             "the closed receipt's empty PR is closed"
         );
@@ -1271,12 +1271,12 @@ mod tests {
         )]
         .into();
         let tickets = tickets_por_id(&entradas);
-        let mundo = RefCell::new(MundoFalso {
-            abierta: Some(true),
-            asegurada: Some((42, "f00d".into())),
-            prs_abiertas: Some(BTreeSet::from([7])),
-            diff_vacio: Some(BTreeSet::from(["h7".to_string()])),
-            ..MundoFalso::default()
+        let mundo = RefCell::new(FakeWorld {
+            open: Some(true),
+            secured: Some((42, "f00d".into())),
+            open_prs: Some(BTreeSet::from([7])),
+            empty_diff: Some(BTreeSet::from(["h7".to_string()])),
+            ..FakeWorld::default()
         });
         let mut efectos = EfectosNulos;
         let mut ctx = Contexto {
@@ -1299,7 +1299,7 @@ mod tests {
             .avanzar(&mut ctx, entry, &mut datos)
             .expect("avanza");
         assert_eq!(
-            mundo.borrow().cerradas,
+            mundo.borrow().closed,
             vec![40],
             "the superseded attempt's open PR is closed"
         );

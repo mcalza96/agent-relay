@@ -51,6 +51,13 @@ impl Lanzar for LanzarClaude {
     fn sesion_de_linea(&self, linea: &str) -> Option<String> {
         sesion_claude(linea, &self.agente)
     }
+
+    /// The claude daemon down is a service failure, not a dev one
+    /// (LANZAMIENTO-SIN-DEV): the engine waits and retries instead of
+    /// burning the attempt.
+    fn causa(&self, falla: &crate::arrancar::SinSesion) -> relay_core::evento::CausaCaida {
+        crate::arrancar::causa_de_lanzamiento(falla, &["daemon"])
+    }
 }
 
 impl LanzarClaude {

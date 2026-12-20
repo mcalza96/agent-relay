@@ -247,9 +247,14 @@ pub fn sesion_claude(linea: &str, agente: &BuscarAgente) -> Option<String> {
 
 /// The claude hook events whose entry reports the agent's own state
 /// through `relay borde` (ESTADO-POR-HOOKS); `adapters/claude/hook.js`
-/// maps each one to `working` or `idle`.
-pub const EVENTOS_ESTADO_CLAUDE: [&str; 4] =
-    ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure"];
+/// maps each one to `working`, `idle` or the terminal `ended`.
+pub const EVENTOS_ESTADO_CLAUDE: [&str; 5] = [
+    "SessionStart",
+    "UserPromptSubmit",
+    "Stop",
+    "StopFailure",
+    "SessionEnd",
+];
 
 /// The `node` command running the claude adapter's state report on its
 /// stdin payload. `$PPID`, read by the hook's own shell, is the claude
@@ -369,7 +374,12 @@ pub fn dir_hooks_grok() -> Option<PathBuf> {
 /// session and leaves the rest alone.
 pub fn instalar_guard_grok(dir: &Path, hook: &str) -> Result<(), String> {
     let gancho = json!({"type": "command", "command": hook});
-    let parada = gancho.clone();
+    // ESTADO-POR-HOOKS: `$PPID` of the hook's shell is the grok process;
+    // the Stop entry hands it to the adapter, which reports it with the edge.
+    let parada = json!({
+        "type": "command",
+        "command": format!("AGENT_RELAY_HOOK_PID=$PPID {hook}"),
+    });
     let ajustes = json!({
         "hooks": {
             "PreToolUse": [{"matcher": MATCHER_GROK, "hooks": [gancho]}],
@@ -480,6 +490,18 @@ impl Lanzar for CliHarness {
     fn cuota_agotada(&self, salida: &str) -> bool {
         matches!(self.sabor, Sabor::Codex | Sabor::Grok)
             && salida.to_lowercase().contains("usage limit")
+    }
+
+    /// Why no usable session came out (LANZAMIENTO-SIN-DEV): each CLI names
+    /// its own service failure in its own words; the shared markers plus the
+    /// per-sabor ones decide here, and the nucleus only sees the cause.
+    fn causa(&self, falla: &crate::arrancar::SinSesion) -> relay_core::evento::CausaCaida {
+        let marcas: &[&str] = match self.sabor {
+            Sabor::Claude => &["daemon", "api error: 5"],
+            Sabor::Codex => &["stream error", "502"],
+            Sabor::Grok => &["model_not_found", "503"],
+        };
+        crate::arrancar::causa_de_lanzamiento(falla, marcas)
     }
 }
 

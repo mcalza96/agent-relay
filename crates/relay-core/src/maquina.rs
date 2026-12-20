@@ -14,7 +14,7 @@
 //! projections. The `single_writer` architecture test pins this: any raw
 //! read-write open of the event store outside `relay-log` fails the build.
 
-use crate::estado::{Estado, Intento, Pedido};
+use crate::estado::{EscalationClass, Estado, Intento, Pedido};
 use crate::evento::{Actor, ApprovalSource, Evento, Instante};
 use crate::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha, Ticket};
 use std::collections::BTreeSet;
@@ -46,6 +46,7 @@ pub fn state_name(state: &Estado) -> &'static str {
         Estado::Detenido => "Detenido",
         Estado::Caido => "Caido",
         Estado::Devuelto => "Devuelto",
+        Estado::Escalated { .. } => "Escalated",
         Estado::Descartado => "Descartado",
     }
 }
@@ -68,6 +69,7 @@ pub fn event_name(event: &Evento) -> &'static str {
         Evento::Caido { .. } => "Caido",
         Evento::Devuelto { .. } => "Devuelto",
         Evento::Descartado { .. } => "Descartado",
+        Evento::Escalated { .. } => "Escalated",
         Evento::Reintentado { .. } => "Reintentado",
         Evento::CierreHistorico { .. } => "CierreHistorico",
         Evento::GateTerminado { .. } => "GateTerminado",
@@ -160,6 +162,9 @@ fn catalog_states() -> Option<Vec<Estado>> {
         Estado::Detenido,
         Estado::Caido,
         Estado::Devuelto,
+        Estado::Escalated {
+            class: EscalationClass::ReviewersDisagree,
+        },
         Estado::Descartado,
     ])
 }
@@ -214,7 +219,9 @@ fn catalog_events(verde: bool) -> Option<Vec<Evento>> {
         Evento::Approved {
             pedido: pedido.clone(),
             head: head.clone(),
-            source: ApprovalSource::Pm,
+            // REVISION-UNICA-PO: the supervisor is the signer of the contract;
+            // the PM's legacy `ok` is not a transition of its own.
+            source: ApprovalSource::Supervisor,
             actor: actor.clone(),
             en: en.clone(),
             harness: None,
@@ -249,6 +256,7 @@ fn catalog_events(verde: bool) -> Option<Vec<Evento>> {
             motivo: "boom".to_string(),
             actor: actor.clone(),
             en: en.clone(),
+            causa: None,
         },
         Evento::Devuelto {
             pedido: pedido.clone(),
@@ -260,6 +268,13 @@ fn catalog_events(verde: bool) -> Option<Vec<Evento>> {
         Evento::Descartado {
             pedido: pedido.clone(),
             motivo: "fuera".to_string(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        Evento::Escalated {
+            pedido: pedido.clone(),
+            class: EscalationClass::UnclassifiedFailure,
+            detail: "detalle".to_string(),
             actor: actor.clone(),
             en: en.clone(),
         },

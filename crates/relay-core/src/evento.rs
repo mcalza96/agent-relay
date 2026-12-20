@@ -6,7 +6,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::estado::Estado;
+use crate::estado::{EscalationClass, Estado};
 use crate::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha};
 
 /// Quien emite el hecho: un rol o la sesion que ejecuta.
@@ -193,6 +193,12 @@ pub enum Evento {
         motivo: String,
         actor: Actor,
         en: Instante,
+        /// Por qué no hubo sesión usable, cuando el adapter del harness lo
+        /// reportó (LANZAMIENTO-SIN-DEV): dato tipado, nunca texto libre.
+        /// `None` en las filas anteriores al campo y en las caídas que no
+        /// vienen de un lanzamiento.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        causa: Option<CausaCaida>,
     },
     /// Devuelto para reintentar o reubicar, con motivo.
     Devuelto {
@@ -210,6 +216,15 @@ pub enum Evento {
     Descartado {
         pedido: PedidoId,
         motivo: String,
+        actor: Actor,
+        en: Instante,
+    },
+    /// The order needs a human's judgment (ESTADO-ESCALADO): the class says
+    /// why it stopped and `detail` carries the evidence for the supervisor.
+    Escalated {
+        pedido: PedidoId,
+        class: EscalationClass,
+        detail: String,
         actor: Actor,
         en: Instante,
     },
@@ -358,6 +373,59 @@ impl ApprovalSource {
 pub enum ReturnCause {
     /// The reviewers' combined verdict (VEREDICTO-COMBINADO).
     Review,
+    /// The supervisor's `relay resolve ... return` (ESTADO-ESCALADO).
+    Supervisor,
+}
+
+/// Why one launch ended without a usable session (`Caido.causa`).
+///
+/// The harness adapter reports it at launch time (LANZAMIENTO-SIN-DEV): the
+/// nucleus never infers it from a timeout, and never names a harness. Each
+/// adapter translates its own signs into this enum.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CausaCaida {
+    /// The harness service did not answer (down or unresponsive): waiting and
+    /// retrying is the decision, not a dev failure.
+    ServicioCaido,
+    /// The harness process ended before the session worked; its code and
+    /// output are the detail.
+    ProcesoTerminado,
+    /// The session opened but never sent its first message.
+    SesionSinMensaje,
+}
+
+impl CausaCaida {
+    /// Stable name written into receipts and events.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ServicioCaido => "servicio_caido",
+            Self::ProcesoTerminado => "proceso_terminado",
+            Self::SesionSinMensaje => "sesion_sin_mensaje",
+        }
+    }
+
+    /// Parses the stable name; an unknown one is `None` (a legacy row never
+    /// invents a cause).
+    #[must_use]
+    pub fn parse(texto: &str) -> Option<Self> {
+        match texto {
+            "servicio_caido" => Some(Self::ServicioCaido),
+            "proceso_terminado" => Some(Self::ProcesoTerminado),
+            "sesion_sin_mensaje" => Some(Self::SesionSinMensaje),
+            _ => None,
+        }
+    }
+
+    /// Whether the cause is the service, not the dev: the launcher waits and
+    /// retries instead of burning the attempt.
+    #[must_use]
+    pub fn es_servicio(self) -> bool {
+        self == Self::ServicioCaido
+    }
 }
 
 /// How sure a reviewer lens is of its verdict (`Revisado`). A lens that left
@@ -420,6 +488,7 @@ impl Evento {
             | Self::Caido { pedido, .. }
             | Self::Devuelto { pedido, .. }
             | Self::Descartado { pedido, .. }
+            | Self::Escalated { pedido, .. }
             | Self::Reintentado { pedido, .. }
             | Self::CierreHistorico { pedido, .. }
             | Self::GateTerminado { pedido, .. }
@@ -448,6 +517,7 @@ impl Evento {
             Self::Caido { .. } => "Caido",
             Self::Devuelto { .. } => "Devuelto",
             Self::Descartado { .. } => "Descartado",
+            Self::Escalated { .. } => "Escalated",
             Self::Reintentado { .. } => "Reintentado",
             Self::CierreHistorico { .. } => "CierreHistorico",
             Self::GateTerminado { .. } => "GateTerminado",

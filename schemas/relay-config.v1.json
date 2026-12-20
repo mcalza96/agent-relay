@@ -788,6 +788,17 @@
           ],
           "description": "`[suite-dev]`: full suite refused in dev sessions; absent changes nothing."
         },
+        "supervisor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SupervisorCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[supervisor]`: terms of the single supervisor; absent changes\nnothing (defaults rule)."
+        },
         "tests_arbol": {
           "description": "Tests that read the whole tree (`crates/`) and judge any crate, as\nnextest selectors appended to `cargo nextest run --profile ci`\n(`-p <crate> --test <bin>`, optional `-E` filter). The delivery\nselection runs them always, whatever crates the diff touches, and\n`entregar` runs them in its quick phase before queueing a gate. Empty:\nnothing extra runs.",
           "items": {
@@ -974,7 +985,7 @@
     },
     "RevisoresCfg": {
       "additionalProperties": false,
-      "description": "`[revisores]`: reviewer sessions the motor launches when the PR head\nchanges (REVISORES-AL-REGISTRAR, RONDA-POR-HEAD).\n\nAbsent section: nothing runs. `n` caps how many lenses run per head and\n`lentes` names them in order (one session per lens, the executor comes\nfrom `[roles.revisor]`). `decide` says whether the round's combined\nverdict moves the order (VEREDICTO-COMBINADO).",
+      "description": "`[revisores]`: reviewer sessions the motor launches when the PR head\nchanges (REVISORES-AL-REGISTRAR, RONDA-POR-HEAD).\n\nAbsent section: nothing runs. `n` caps how many lenses run per head and\n`lentes` names them in order (one session per lens, the executor comes\nfrom `[roles.revisor]`). `lentes_zona` adds lenses only on heads touching\na `[firma]` zone, beyond `n` and in shadow (LENTE-NUCLEO). `decide` says\nwhether the round's combined verdict moves the order\n(VEREDICTO-COMBINADO).",
       "properties": {
         "criterio": {
           "anyOf": [
@@ -994,6 +1005,13 @@
         "lentes": {
           "default": [],
           "description": "Lenses to run, in order; `n` trims the list.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "lentes_zona": {
+          "description": "Lenses added only when the head touches a `[firma]` zone. They run\nafter `lentes`, do not count against `n`, and stay out of the\ncombined verdict until FIRMA-ZONAS.",
           "items": {
             "type": "string"
           },
@@ -1122,6 +1140,22 @@
           "description": "Selection command suggested instead.",
           "type": [
             "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SupervisorCfg": {
+      "additionalProperties": false,
+      "description": "`[supervisor]`: terms of the single supervisor\n(epic-supervisor-unico). Absent table or absent key, the historical\nvalue rules.",
+      "properties": {
+        "dueno_min": {
+          "description": "Minutes an unanswered escalation waits before the owner hears it\n(30 when absent or not positive). A supervisor whose life cannot be\nverified is not waited for: the owner hears at once.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         }

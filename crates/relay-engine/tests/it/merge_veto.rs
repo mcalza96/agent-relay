@@ -49,13 +49,13 @@ struct Caso {
 /// Inbox (`gestion/inbox`) plus a git `project` whose `origin/main` the
 /// test moves with `update-ref`, so `en_main` answers deterministically.
 fn caso() -> Caso {
-    let repo = Repo::nuevo().unwrap();
+    let repo = Repo::new().unwrap();
     let project = repo.app().to_path_buf();
     let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
     std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    repo.escribir(
+    repo.write(
         ".agent-relay/proyecto.toml",
         &format!("gestion = '{}'\n", gestion.display()),
     )

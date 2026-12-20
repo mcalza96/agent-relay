@@ -23,6 +23,38 @@ impl<'a> Reanudar<'a> {
     }
 }
 
+/// Dedup key of the `resume:sin-causa` notice. The pedido is part of it so
+/// two orders of the same ticket never share one notice (and one key never
+/// retires the other's).
+fn clave_sin_causa(pedido: &str) -> String {
+    format!("resume:sin-causa:{pedido}")
+}
+
+/// ENCARGO-RESUELTO-AL-ENTREGAR: once the pedido is no longer stopped, the
+/// `resume:sin-causa` notice stops being pending in the PM's mailbox. The
+/// notice is found by its fact key in `buzon_claves`, never by its text: the
+/// unread row of that `M-NNN` is annotated and acked like a superseded fact
+/// (`reemplazar`). A notice the PM already read, or none, is left alone.
+pub(crate) fn resolver_encargo(inbox: &Path, pm: &str, ticket: &str, pedido: &str, cuando: &str) {
+    let Ok(buzon) = relay_notify::mailbox::Mailbox::new(inbox, pm) else {
+        return;
+    };
+    let clave = relay_notify::mailbox::Key {
+        ticket: ticket.to_string(),
+        event: clave_sin_causa(pedido),
+        recipient: pm.to_string(),
+    };
+    let Ok(base) = relay_log::conectar(&relay_log::ruta_db(inbox)) else {
+        return;
+    };
+    let Ok(Some(mid)) = relay_log::buzon::clave_registrada(&base, &clave.text()) else {
+        return;
+    };
+    let _ = buzon.rewrite_unread(&mid, Some((cuando, "")), |texto| {
+        format!("{texto} (sistema: pedido ya no está detenido)")
+    });
+}
+
 fn salidas(inbox: &Path, entry: &Value, pid: &str, ticket: &str, motivo: &str) -> String {
     let pm = texto_lleno(entry, "pm").unwrap_or("");
     format!(
@@ -141,8 +173,8 @@ impl Regla for Reanudar<'_> {
                         "[encargo] {ticket}: {id} {motivo}; {}",
                         salidas(ctx.inbox, entry, &id, &ticket, motivo)
                     );
-                    ctx.efectos
-                        .avisar(&pm, &ticket, Some("resume:sin-causa"), &texto);
+                    let clave = clave_sin_causa(&id);
+                    ctx.efectos.avisar(&pm, &ticket, Some(&clave), &texto);
                 }
             }
             None => {}

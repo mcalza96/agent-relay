@@ -4,9 +4,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_avisos::testkit::EntornoFalso;
-use relay_core::testkit::github::FalsoGitHub;
-use relay_core::testkit::repo::git::correr as git;
-use relay_core::testkit::repo::{Constructor, Repo};
+use relay_core::testkit::github::FakeGitHub;
+use relay_core::testkit::repo::git::run as git;
+use relay_core::testkit::repo::{Builder, Repo};
 use relay_engine::lanzamiento::ubicacion;
 use relay_engine::motor_real::empujar_rama;
 use relay_engine::registro_completar::{completar, Completar};
@@ -24,10 +24,10 @@ struct Caso {
 }
 
 fn caso(cabezas: usize) -> Caso {
-    let repo = Repo::con(
-        Constructor::nuevo()
-            .archivo(".gitignore", "inbox/\n")
-            .archivo("a.txt", "uno\n"),
+    let repo = Repo::with(
+        Builder::new()
+            .file(".gitignore", "inbox/\n")
+            .file("a.txt", "uno\n"),
     )
     .unwrap();
     let base = repo.head().to_string();
@@ -83,7 +83,7 @@ fn registrar(c: &Caso, id: &str, data: &Value, head: &str) -> Result<Value, Stri
     .as_object()
     .cloned()
     .unwrap();
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     completar(&Completar {
         root: &c.root,
         request_id: id,

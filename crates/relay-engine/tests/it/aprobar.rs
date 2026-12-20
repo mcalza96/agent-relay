@@ -5,7 +5,7 @@
 //! test_firma_identidad (session stamped on the row).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::github::FakeGitHub;
 use relay_engine::aprobar::{aprobar, sin_pr_registrada, Aprobacion};
 use relay_engine::firmante::{Adapter, Firmante, Sistema};
 use relay_git::arbol::GitCli;
@@ -92,7 +92,7 @@ fn firmar_como(
     sin_preview: bool,
     f: &Firmante,
 ) -> Result<Value, String> {
-    let forja = FalsoGitHub::default();
+    let forja = FakeGitHub::default();
     aprobar(&Aprobacion {
         root: &c.root,
         pr: 7,

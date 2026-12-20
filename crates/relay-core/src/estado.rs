@@ -8,6 +8,50 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{IntentoId, NumeroPr, PedidoId, SesionId, Sha, Ticket};
 
+/// Por que un pedido necesita juicio humano (ESTADO-ESCALADO): la clase viaja
+/// en el estado y en el hecho, y el supervisor la resuelve con `relay resolve`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EscalationClass {
+    /// The reviewer lenses did not agree on the same head.
+    ReviewersDisagree,
+    /// A lens left its verdict unverified or unsure.
+    LowConfidence,
+    /// The rework did not converge after its rounds.
+    ReworkNotConverging,
+    /// The locks cover code that is still live.
+    LocksCoverLiveCode,
+    /// Anything else that needs judgment.
+    UnclassifiedFailure,
+}
+
+impl EscalationClass {
+    /// The stored spelling (`reviewers_disagree`, ...).
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ReviewersDisagree => "reviewers_disagree",
+            Self::LowConfidence => "low_confidence",
+            Self::ReworkNotConverging => "rework_not_converging",
+            Self::LocksCoverLiveCode => "locks_cover_live_code",
+            Self::UnclassifiedFailure => "unclassified_failure",
+        }
+    }
+
+    /// Parses the stored spelling; `None` for anything else.
+    #[must_use]
+    pub fn parse(texto: &str) -> Option<Self> {
+        match texto {
+            "reviewers_disagree" => Some(Self::ReviewersDisagree),
+            "low_confidence" => Some(Self::LowConfidence),
+            "rework_not_converging" => Some(Self::ReworkNotConverging),
+            "locks_cover_live_code" => Some(Self::LocksCoverLiveCode),
+            "unclassified_failure" => Some(Self::UnclassifiedFailure),
+            _ => None,
+        }
+    }
+}
+
 /// Estado estable del pedido. Solo el motor transiciona entre ellos.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -50,6 +94,12 @@ pub enum Estado {
     Caido,
     /// Devuelto para reintentar o reubicar.
     Devuelto,
+    /// Needs a human's judgment (ESTADO-ESCALADO): only `relay resolve`
+    /// leaves it, and the class says why it stopped.
+    Escalated {
+        /// Why it stopped.
+        class: EscalationClass,
+    },
     /// Fuera del flujo, terminal.
     Descartado,
 }
@@ -172,6 +222,7 @@ pub enum Fase {
     Detenido,
     Caido,
     Devuelto,
+    Escalated,
     Descartado,
 }
 
@@ -193,6 +244,7 @@ impl Estado {
             Self::Detenido => "Detenido",
             Self::Caido => "Caido",
             Self::Devuelto => "Devuelto",
+            Self::Escalated { .. } => "Escalated",
             Self::Descartado => "Descartado",
         }
     }
@@ -214,6 +266,7 @@ impl Estado {
             Self::Detenido => Fase::Detenido,
             Self::Caido => Fase::Caido,
             Self::Devuelto => Fase::Devuelto,
+            Self::Escalated { .. } => Fase::Escalated,
             Self::Descartado => Fase::Descartado,
         }
     }

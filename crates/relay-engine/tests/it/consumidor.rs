@@ -5,7 +5,7 @@
 //! `i32::MAX` is never alive, and only unix spawns a killable sleeper.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::FalsoCriador;
+use relay_core::testkit::FakeSpawner;
 use relay_engine::consumidor::{asegurar, ruta, Evento, Resultado};
 use std::path::Path;
 
@@ -34,7 +34,7 @@ fn without_a_lease_it_launches_and_bumps_the_generation() {
     }
     let d = tempfile::tempdir().unwrap();
     let argv = vec!["/bin/true".to_string()];
-    let mut criador = FalsoCriador::nuevo(7);
+    let mut criador = FakeSpawner::new(7);
     assert_eq!(
         asegurar(&evento(d.path(), &argv), 0.0, &mut criador),
         Resultado::Lanza(1)
@@ -43,7 +43,7 @@ fn without_a_lease_it_launches_and_bumps_the_generation() {
         asegurar(&evento(d.path(), &argv), 0.0, &mut criador),
         Resultado::Lanza(2)
     );
-    assert_eq!(criador.lanzados, 2);
+    assert_eq!(criador.launched, 2);
     assert!(log(d.path()).contains("lanza g=2"));
 }
 
@@ -60,12 +60,12 @@ fn a_live_lease_in_force_is_busy_and_launches_nothing() {
     )
     .unwrap();
     let argv = vec!["/bin/true".to_string()];
-    let mut criador = FalsoCriador::nuevo(7);
+    let mut criador = FakeSpawner::new(7);
     assert_eq!(
         asegurar(&evento(d.path(), &argv), 100.0, &mut criador),
         Resultado::Ocupado(1)
     );
-    assert_eq!(criador.lanzados, 0);
+    assert_eq!(criador.launched, 0);
     assert!(log(d.path()).contains("ocupado g=1"));
 }
 
@@ -82,13 +82,13 @@ fn an_expired_own_lease_is_relieved_without_a_kill() {
     )
     .unwrap();
     let argv = vec!["/bin/true".to_string()];
-    let mut criador = FalsoCriador::nuevo(7);
+    let mut criador = FakeSpawner::new(7);
     assert_eq!(
         asegurar(&evento(d.path(), &argv), 100.0, &mut criador),
         Resultado::Relevo(1, "plazo vencido")
     );
     assert!(relay_core::proceso::viva(propio()), "no suicide");
-    assert_eq!(criador.lanzados, 1);
+    assert_eq!(criador.launched, 1);
     assert!(log(d.path()).contains("relevo g=1 (plazo vencido)"));
 }
 
@@ -101,12 +101,12 @@ fn a_dead_owner_is_relieved_without_a_kill() {
     let plazo = ruta(d.path(), "gate-drenador", "plazo");
     std::fs::write(&plazo, r#"{"pid": 2147483647, "inicio": 0, "fin": 500}"#).unwrap();
     let argv = vec!["/bin/true".to_string()];
-    let mut criador = FalsoCriador::nuevo(7);
+    let mut criador = FakeSpawner::new(7);
     assert_eq!(
         asegurar(&evento(d.path(), &argv), 100.0, &mut criador),
         Resultado::Relevo(1, "dueño muerto")
     );
-    assert_eq!(criador.lanzados, 1);
+    assert_eq!(criador.launched, 1);
     assert!(log(d.path()).contains("relevo g=1 (dueño muerto)"));
 }
 
@@ -135,7 +135,7 @@ fn an_expired_live_owner_is_killed_and_relieved() {
     )
     .unwrap();
     let argv = vec!["/bin/true".to_string()];
-    let mut criador = FalsoCriador::nuevo(7);
+    let mut criador = FakeSpawner::new(7);
     assert_eq!(
         asegurar(&evento(d.path(), &argv), 100.0, &mut criador),
         Resultado::Relevo(1, "plazo vencido")
@@ -153,7 +153,7 @@ fn an_expired_live_owner_is_killed_and_relieved() {
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    assert_eq!(criador.lanzados, 1);
+    assert_eq!(criador.launched, 1);
     assert!(log(d.path()).contains("relevo g=1 (plazo vencido)"));
     let _ = hijo.wait();
 }
@@ -174,19 +174,19 @@ fn code_from_a_dev_worktree_is_refused() {
     std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gd.display())).unwrap();
     std::fs::write(wt.join("bin/relay"), "").unwrap();
     let argv = vec![wt.join("bin/relay").to_string_lossy().into_owned()];
-    let mut criador = FalsoCriador::nuevo(7);
+    let mut criador = FakeSpawner::new(7);
     let r = asegurar(&evento(&raiz, &argv), 0.0, &mut criador);
     assert!(
         matches!(r, Resultado::Negado(ref t) if t.starts_with("negado: código de worktree de dev")),
         "{r:?}"
     );
-    assert_eq!(criador.lanzados, 0);
+    assert_eq!(criador.launched, 0);
 }
 
 #[test]
 fn a_missing_root_is_invalid() {
     let argv = vec!["/bin/true".to_string()];
-    let mut criador = FalsoCriador::nuevo(7);
+    let mut criador = FakeSpawner::new(7);
     assert_eq!(
         asegurar(&evento(Path::new("/no/existe/x"), &argv), 0.0, &mut criador),
         Resultado::RaizInvalida

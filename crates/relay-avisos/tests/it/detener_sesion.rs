@@ -58,6 +58,7 @@ fn caido() -> Evento {
         motivo: "died".to_string(),
         actor: actor(),
         en: instante(),
+        causa: None,
     }
 }
 

@@ -50,13 +50,13 @@ impl Mundo {
     /// receipt (whose `pr_head` stays the tip) and was squashed into a
     /// single-parent commit (#1932).
     fn nuevo(mergeada: bool, crecida: bool) -> Result<Self, String> {
-        let mut repo = relay_core::testkit::repo::Repo::nuevo().map_err(|e| e.to_string())?;
+        let mut repo = relay_core::testkit::repo::Repo::new().map_err(|e| e.to_string())?;
         let base = repo.base().to_path_buf();
         let app = repo.app().to_path_buf();
         let root = base.join("gestion").join("inbox");
         std::fs::create_dir_all(root.join(".lanzar")).map_err(|e| e.to_string())?;
         std::fs::write(app.join("hecho.txt"), "base\n").map_err(|e| e.to_string())?;
-        repo.cometer("base").map_err(|e| e.to_string())?;
+        repo.commit("base").map_err(|e| e.to_string())?;
         correr(&app, "git", &["push", "-q", "origin", "main"])?;
         let base_sha = repo.head().to_string();
         // The delivery: tip over the base, on its managed worktree.

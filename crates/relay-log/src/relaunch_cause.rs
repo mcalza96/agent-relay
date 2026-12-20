@@ -60,7 +60,7 @@ pub fn choice_syntax() -> String {
 #[must_use]
 pub fn launch_usage() -> String {
     format!(
-        "usage: relay inbox lanzar ROOT --pm PM --ticket T --prompt P \
+        "usage: relay inbox lanzar ROOT --ticket T --prompt P [--pm PM (obsoleto)] \
          [--from X] [--repo R] [--harness H] [--modelo M] [--retry [SHA] --causa {}]",
         revision_choice_syntax()
     )

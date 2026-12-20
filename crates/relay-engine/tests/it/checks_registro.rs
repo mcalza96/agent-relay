@@ -2,7 +2,7 @@
 //! freno as checks, owner 2026-12-07).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::repo::git::correr as git;
+use relay_core::testkit::repo::git::run as git;
 use relay_engine::checks_registro::{exigir, huerfanos_de, Contexto, AVISO_MARCA};
 use relay_git::arbol::GitCli;
 use std::path::Path;

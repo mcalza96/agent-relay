@@ -11,7 +11,7 @@
 use relay_core::estado::Estado;
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{PedidoId, Sha};
-use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::Repo;
 use relay_engine::lanzamiento::ubicacion;
 use relay_engine::merge_cli::{mergear, Mergear};
@@ -34,25 +34,25 @@ struct Caso {
 }
 
 fn caso() -> Caso {
-    let mut repo = Repo::nuevo().unwrap();
+    let mut repo = Repo::new().unwrap();
     let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
     let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
     repo.git(&["remote", "remove", "origin"]).unwrap();
-    repo.escribir(
+    repo.write(
         ".agent-relay/proyecto.toml",
         &format!("ui = false\ngestion = '{}'\n", gestion.display()),
     )
     .unwrap();
-    repo.escribir("a.txt", "uno\n").unwrap();
-    repo.cometer("base").unwrap();
+    repo.write("a.txt", "uno\n").unwrap();
+    repo.commit("base").unwrap();
     let main = repo.head().to_string();
     repo.git(&["update-ref", "refs/remotes/origin/main", main.as_str()])
         .unwrap();
-    repo.escribir("a.txt", "dos\n").unwrap();
-    repo.cometer("pr").unwrap();
+    repo.write("a.txt", "dos\n").unwrap();
+    repo.commit("pr").unwrap();
     let head = repo.head().to_string();
     std::fs::write(
         gestion.join(".sesiones/aprobaciones.jsonl"),
@@ -101,7 +101,7 @@ fn en() -> Instante {
     Instante::nuevo(AHORA).expect("instante")
 }
 
-fn por_pr<'a>(c: &'a Caso, f: &'a FalsoGitHub) -> Mergear<'a> {
+fn por_pr<'a>(c: &'a Caso, f: &'a FakeGitHub) -> Mergear<'a> {
     Mergear {
         root: &c.root,
         pedido: None,
@@ -116,7 +116,7 @@ fn por_pr<'a>(c: &'a Caso, f: &'a FalsoGitHub) -> Mergear<'a> {
 }
 
 /// Primer `mergear`: deja Firmada + EncoladaMerge sobre el head.
-fn primer_encolado(c: &Caso, f: &FalsoGitHub) {
+fn primer_encolado(c: &Caso, f: &FakeGitHub) {
     let salida = mergear(&por_pr(c, f)).expect("primer encolado");
     assert_eq!(salida["estado"], "merge-encolado", "{salida}");
 }
@@ -218,7 +218,7 @@ fn tras_rojo_ajeno_mergear_reencola_el_mismo_head() {
     let c = caso();
     lanzar(&c);
     recibo(&c);
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     primer_encolado(&c, &f);
     rojo_merge(&c, 1);
     entrega_verde(&c, &[TEST_ENTREGA]);
@@ -265,7 +265,7 @@ fn el_tercer_rojo_sobre_el_mismo_head_se_rechaza() {
     let c = caso();
     lanzar(&c);
     recibo(&c);
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     primer_encolado(&c, &f);
     rojo_merge(&c, 1);
     entrega_verde(&c, &[TEST_ENTREGA]);
@@ -301,7 +301,7 @@ fn el_rojo_en_un_test_tocado_devuelve_el_pedido_como_hoy() {
     let c = caso();
     lanzar(&c);
     recibo(&c);
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     primer_encolado(&c, &f);
     rojo_merge(&c, 1);
     entrega_verde(&c, &[TEST_ENTREGA]);
@@ -325,7 +325,7 @@ fn con_main_nuevo_el_rojo_propio_reencola_el_mismo_head() {
     let c = caso();
     lanzar(&c);
     recibo(&c);
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     primer_encolado(&c, &f);
     rojo_merge(&c, 1);
     entrega_verde(&c, &[TEST_ENTREGA]);
@@ -380,7 +380,7 @@ fn la_devolucion_de_revision_no_reencola() {
     let c = caso();
     lanzar(&c);
     recibo(&c);
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     primer_encolado(&c, &f);
     // Devolución de revisión (sin GateTerminado): sobre la encolada que
     // dejó `mergear`, el Devuelto del PM.
@@ -410,7 +410,7 @@ fn el_reencolado_exige_al_pm_o_al_po() {
     let c = caso();
     lanzar(&c);
     recibo(&c);
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     primer_encolado(&c, &f);
     rojo_merge(&c, 1);
     entrega_verde(&c, &[TEST_ENTREGA]);
@@ -439,7 +439,7 @@ fn el_rojo_sin_resultados_reencola_y_el_rojo_mudo_no() {
     let c = caso();
     lanzar(&c);
     recibo(&c);
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     primer_encolado(&c, &f);
     rojo_merge(&c, 1);
     entrega_verde(&c, &[TEST_ENTREGA]);

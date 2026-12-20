@@ -106,7 +106,7 @@ impl Mundo {
     /// one commit, launch record and marker (no receipt), plus a service
     /// store with the dev, a child and a grandchild, all busy.
     fn nuevo(id: &str) -> Self {
-        let repo = relay_core::testkit::repo::Repo::nuevo().unwrap();
+        let repo = relay_core::testkit::repo::Repo::new().unwrap();
         let base = repo.base().to_path_buf();
         let app = repo.app().to_path_buf();
         let root = base.join("gestion").join("inbox");

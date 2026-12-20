@@ -8,6 +8,11 @@ ejecutables = ["opencode", "opencode-real", "opencode-pty"]
 # wake left pending. Documentation of the contract only.
 evento_inactivo = "experimental.idle"
 
+# Agent state (ESTADO-POR-HOOKS): the `estado.js` plugin reports
+# `session.status`, the idle event and session errors to `relay borde
+# <inbox> --sesion <sid> --estado working|idle --pid <opencode pid>`, and does
+# nothing without AGENT_RELAY_AGENTE. Documentation of the contract only.
+
 # Dev child model key (DEV-SIN-CREDENCIALES): the only model credential the
 # launcher passes to a dev child of this adapter; every other known model
 # key never passes. Session vars above pass too.

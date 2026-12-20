@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use relay_core::testkit::repo::git::correr as git;
+use relay_core::testkit::repo::git::run as git;
 use relay_engine::delivery::{live_entry, validate};
 use relay_git::arbol::GitCli;
 use serde_json::json;
@@ -409,17 +409,17 @@ fn lanzado() -> Lanzado {
 /// (equivale al archivo proyectado) y materializa la proyección.
 #[test]
 fn registrar_sin_preview_advances_on_a_retry_without_a_projected_file() {
-    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::github::FakeGitHub;
     use relay_engine::registro_preview::registrar_sin_preview;
     let c = lanzado();
     let pr = json!({"number": 7, "state": "open", "title": "T-1",
         "html_url": "https://github.com/o/app/pull/7",
         "base": {"ref": "main", "repo": {"full_name": "o/app"}},
         "head": {"ref": "dev/T-1", "sha": c.head, "repo": {"full_name": "o/app"}}});
-    let f = FalsoGitHub::default()
-        .con("repo visto", Ok("o/app"))
-        .con("repo view", Ok("o/app"))
-        .con("api repos/o/app/pulls/7", Ok(&pr.to_string()));
+    let f = FakeGitHub::default()
+        .with("repo visto", Ok("o/app"))
+        .with("repo view", Ok("o/app"))
+        .with("api repos/o/app/pulls/7", Ok(&pr.to_string()));
     registrar_sin_preview(&c.root, "T-1", Some(7), &GitCli, &f).unwrap();
     // FUENTE-UNICA-R4: the preview stamp lands in the row only.
     let r: serde_json::Value = {
@@ -437,7 +437,7 @@ fn registrar_sin_preview_advances_on_a_retry_without_a_projected_file() {
 /// más «sin entrega registrada»).
 #[test]
 fn revisar_finds_the_delivery_of_a_retry_without_a_projected_file() {
-    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::github::FakeGitHub;
     use relay_engine::revisar_aplicar::{revisar, Revision};
     let d = tempfile::tempdir().unwrap();
     let base = relay_core::fs::canonical(d.path()).unwrap();
@@ -479,7 +479,7 @@ fn revisar_finds_the_delivery_of_a_retry_without_a_projected_file() {
         causa: "",
         por: "PM-x",
         git: &GitCli,
-        forja: &FalsoGitHub::default(),
+        forja: &FakeGitHub::default(),
         relay: Path::new("/no/existe/bin/relay"),
     })
     .unwrap();
@@ -512,7 +512,7 @@ fn fixture_rebased() -> Rebased {
     let root = relay_core::fs::canonical(tmp.path()).unwrap();
     let app = root.join("app");
     std::fs::create_dir_all(&app).unwrap();
-    relay_core::testkit::repo::iniciar(&app).unwrap();
+    relay_core::testkit::repo::init(&app).unwrap();
     std::fs::write(app.join("a.txt"), "a\n").unwrap();
     git(&app, &["add", "a.txt"]);
     git(&app, &["commit", "-q", "-m", "root"]);

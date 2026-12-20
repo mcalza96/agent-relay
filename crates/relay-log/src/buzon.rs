@@ -394,6 +394,19 @@ fn siguiente_numero(base: &Connection, mailbox: &str) -> Result<i64, Error> {
     )?)
 }
 
+/// The `M-NNN` id already recorded for a send `clave`, if any. Read-only:
+/// unlike [`reservar`] it never takes a number, so retiring a notice can
+/// find its row without reserving a new id.
+pub fn clave_registrada(base: &Connection, clave: &str) -> Result<Option<String>, Error> {
+    Ok(base
+        .query_row(
+            "SELECT id FROM buzon_claves WHERE clave = ?1",
+            [clave],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?)
+}
+
 /// Reserves the stable `M-NNN` id of one send (FUENTE-UNICA-S7: the single
 /// outbox lives in `eventos.db`; the per-mailbox `<pm>.avisos.db` files are
 /// retired). A known `clave` returns its recorded id with `false` (an
@@ -402,14 +415,7 @@ fn siguiente_numero(base: &Connection, mailbox: &str) -> Result<i64, Error> {
 /// `true`. The caller holds the mailbox file lock, so the read-compute-write
 /// stays serial per mailbox like the old AUTOINCREMENT.
 pub fn reservar(base: &Connection, mailbox: &str, clave: &str) -> Result<(String, bool), Error> {
-    if let Some(id) = base
-        .query_row(
-            "SELECT id FROM buzon_claves WHERE clave = ?1",
-            [clave],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
-    {
+    if let Some(id) = clave_registrada(base, clave)? {
         return Ok((id, false));
     }
     let n = siguiente_numero(base, mailbox)?;

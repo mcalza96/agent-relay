@@ -58,6 +58,8 @@ mod dev_worktree_entregar;
 mod dev_worktree_entregar_encolado;
 #[path = "cmd/dev_worktree_entregar_pasos.rs"]
 mod dev_worktree_entregar_pasos;
+#[path = "cmd/dev_worktree_entregar_probar.rs"]
+mod dev_worktree_entregar_probar;
 #[path = "cmd/dev_worktree_help.rs"]
 mod dev_worktree_help;
 #[path = "cmd/dev_worktree_mergear.rs"]
@@ -170,6 +172,8 @@ mod registrar;
 mod rendimiento;
 #[path = "cmd/request.rs"]
 mod request;
+#[path = "cmd/resolve.rs"]
+mod resolve;
 mod salida;
 #[path = "cmd/scan.rs"]
 mod scan;
@@ -254,6 +258,19 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("request")
             .about("request state (native): transition | show | reconcile | reparar-mergeada")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    toplevel = toplevel.subcommand(
+        Command::new("resolve")
+            .about("supervisor exit from an escalated order (native): <inbox> <pedido> approve | return \"<motivo>\" | discard \"<motivo>\"")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -779,6 +796,10 @@ fn main() {
                     tiempos::salir(2);
                 }
             }
+        }
+        "resolve" => {
+            let args = remaining(&matches, subcommand);
+            tiempos::salir(resolve::run(&args));
         }
         "gate" => {
             let args = remaining(&matches, subcommand);

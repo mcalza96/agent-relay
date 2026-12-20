@@ -1523,6 +1523,174 @@ fn merge_base_lives_only_in_ancestro() {
     }
 }
 
+/// TESTKIT-EN-INGLES: the testkit identifiers are English. `PALABRAS_TESTKIT`
+/// is the Spanish vocabulary frequent in this repo; `LINEA_BASE_TESTKIT` is
+/// the frozen snapshot from the day the lock was added, so the list only
+/// shrinks (a new word fails `the_spanish_word_list_only_shrinks`). Words the
+/// testkit cannot avoid (trait method names of `Mundo`, `Reloj`, `Proceso`,
+/// `Criador`, `Instante::nuevo`, `ruta_externa`, ...) are deliberately absent.
+const PALABRAS_TESTKIT: &[&str] = &[
+    "archivo",
+    "casa",
+    "construida",
+    "contenido",
+    "correr",
+    "desde",
+    "destino",
+    "dormido",
+    "entrada",
+    "esperado",
+    "fallo",
+    "falso",
+    "fin",
+    "lanzados",
+    "linea",
+    "llamadas",
+    "matado",
+    "mensaje",
+    "padre",
+    "plantilla",
+    "prefijo",
+    "prueba",
+    "rama",
+    "remoto",
+    "respuestas",
+    "resultado",
+    "salida",
+    "semilla",
+    "siguiente",
+    "temporal",
+    "texto",
+    "unico",
+    "veces",
+];
+
+/// Frozen snapshot of `PALABRAS_TESTKIT`: the lock list never grows back.
+const LINEA_BASE_TESTKIT: &[&str] = &[
+    "archivo",
+    "casa",
+    "construida",
+    "contenido",
+    "correr",
+    "desde",
+    "destino",
+    "dormido",
+    "entrada",
+    "esperado",
+    "fallo",
+    "falso",
+    "fin",
+    "lanzados",
+    "linea",
+    "llamadas",
+    "matado",
+    "mensaje",
+    "padre",
+    "plantilla",
+    "prefijo",
+    "prueba",
+    "rama",
+    "remoto",
+    "respuestas",
+    "resultado",
+    "salida",
+    "semilla",
+    "siguiente",
+    "temporal",
+    "texto",
+    "unico",
+    "veces",
+];
+
+/// Splits `texto` into identifier words: tokens of letters, digits and `_`,
+/// cut at `_` and at lower→upper CamelCase boundaries, lowercased.
+fn palabras_de_identificadores(texto: &str) -> Vec<String> {
+    let mut partes = Vec::new();
+    for token in texto.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+        for trozo in token.split('_') {
+            let mut actual = String::new();
+            let mut previo_minuscula = false;
+            for c in trozo.chars() {
+                if c.is_uppercase() && previo_minuscula && !actual.is_empty() {
+                    partes.push(actual.to_lowercase());
+                    actual = String::new();
+                }
+                previo_minuscula = c.is_lowercase() || c.is_numeric();
+                actual.push(c);
+            }
+            if !actual.is_empty() {
+                partes.push(actual.to_lowercase());
+            }
+        }
+    }
+    partes
+}
+
+/// Spanish words used by the identifiers of `texto`.
+fn palabras_espanolas(texto: &str, palabras: &[&str]) -> Vec<String> {
+    palabras_de_identificadores(texto)
+        .into_iter()
+        .filter(|p| palabras.contains(&p.as_str()))
+        .collect()
+}
+
+/// Every source file of the testkit modules of relay-core and relay-engine.
+fn collect_testkit(out: &mut Vec<PathBuf>) {
+    let root = workspace_root().join("crates");
+    collect_rs(&root.join("relay-core").join("src").join("testkit"), out);
+    out.push(root.join("relay-core").join("src").join("testkit.rs"));
+    out.push(root.join("relay-engine").join("src").join("testkit.rs"));
+}
+
+/// TESTKIT-EN-INGLES: no testkit identifier uses a Spanish word.
+#[test]
+fn testkit_identifiers_are_english() {
+    let mut files = vec![];
+    collect_testkit(&mut files);
+    assert!(!files.is_empty(), "no testkit files scanned");
+
+    let mut violations: Vec<String> = vec![];
+    for file in &files {
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        for (i, line) in text.lines().enumerate() {
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            for palabra in palabras_espanolas(line, PALABRAS_TESTKIT) {
+                violations.push(format!("{}:{}: `{palabra}`", file.display(), i + 1));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "testkit identifiers in Spanish:\n{}",
+        violations.join("\n")
+    );
+}
+
+/// The lock fails with a new Spanish identifier in the testkit.
+#[test]
+fn the_testkit_lock_fails_with_a_new_spanish_identifier() {
+    let violaciones = palabras_espanolas("pub fn casa_de_prueba() {}", PALABRAS_TESTKIT);
+    assert!(violaciones.iter().any(|v| v == "casa"), "{violaciones:?}");
+    assert!(violaciones.iter().any(|v| v == "prueba"), "{violaciones:?}");
+    assert!(
+        palabras_espanolas("pub fn fixture_home() {}", PALABRAS_TESTKIT).is_empty(),
+        "an English identifier must pass"
+    );
+}
+
+/// The Spanish word list only shrinks: no word outside the frozen snapshot.
+#[test]
+fn the_spanish_word_list_only_shrinks() {
+    for palabra in PALABRAS_TESTKIT {
+        assert!(
+            LINEA_BASE_TESTKIT.contains(palabra),
+            "{palabra} is not in the baseline: the list only shrinks"
+        );
+    }
+}
+
 /// TESTS-UN-BINARIO-POR-CRATE (owner 2026-12-19): every `tests/*.rs` was its
 /// own test binary, linked against the whole tree on every gate (~125 links a
 /// run, and sccache does not cache a link). Every crate with integration

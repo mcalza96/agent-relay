@@ -6,7 +6,7 @@ One place says which transitions exist and who may write `eventos.db`: the motor
 
 `relay-log` is the only crate that opens `eventos.db` read-write (SQLite WAL). The motor writes through it (`registrar`, `registrar_recibo`); every other crate reads through `consultas` or the projections.
 
-## States (14)
+## States (15)
 
 - Alta
 - Encolado
@@ -21,9 +21,10 @@ One place says which transitions exist and who may write `eventos.db`: the motor
 - Detenido
 - Caido
 - Devuelto
+- Escalated
 - Descartado
 
-## Events (16)
+## Events (17)
 
 - Lanzado
 - Arrancado
@@ -38,6 +39,7 @@ One place says which transitions exist and who may write `eventos.db`: the motor
 - Caido
 - Devuelto
 - Descartado
+- Escalated
 - Reintentado
 - CierreHistorico
 - GateTerminado
@@ -46,22 +48,23 @@ One place says which transitions exist and who may write `eventos.db`: the motor
 
 `x` means the motor accepts the event in that state; `-` means it rejects it.
 
-| state | Lanzado | Arrancado | Entregado | ARevision | PrAbierta | Approved | EncoladaMerge | Mergeada | Cerrado | Detenido | Caido | Devuelto | Descartado | Reintentado | CierreHistorico | GateTerminado |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Alta | x | - | - | - | - | - | - | - | - | - | - | - | x | - | - | - |
-| Encolado | - | x | - | - | - | - | - | - | - | x | x | - | x | - | x | - |
-| Trabajando | - | - | x | - | - | - | - | - | - | x | x | - | x | - | x | - |
-| Entregado | - | x | x | x | - | x | - | - | x | x | x | x | x | - | x | - |
-| EnRevision | - | - | - | - | x | x | - | - | x | x | - | x | x | - | x | - |
-| PrAbierta | - | - | - | - | x | x | - | - | x | - | - | x | x | - | x | - |
-| Approved | - | - | - | - | x | x | x | - | x | - | - | x | x | - | x | - |
-| EnColaMerge | - | - | - | - | x | - | x | x | x | - | - | x | x | - | x | x |
-| Mergeado | - | - | - | - | - | - | - | x | x | - | - | - | x | - | x | x |
-| Cerrado | - | - | - | - | - | - | - | - | x | - | - | - | - | - | - | - |
-| Detenido | - | - | - | - | - | - | - | - | - | - | - | - | x | x | x | - |
-| Caido | - | - | x | - | - | - | - | - | - | - | - | - | x | x | x | - |
-| Devuelto | - | - | - | - | x | - | x | x | - | - | - | - | x | x | - | - |
-| Descartado | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - |
+| state | Lanzado | Arrancado | Entregado | ARevision | PrAbierta | Approved | EncoladaMerge | Mergeada | Cerrado | Detenido | Caido | Devuelto | Descartado | Escalated | Reintentado | CierreHistorico | GateTerminado |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Alta | x | - | - | - | - | - | - | - | - | - | - | - | x | - | - | - | - |
+| Encolado | - | x | - | - | - | - | - | - | - | x | x | - | x | - | - | x | - |
+| Trabajando | - | - | x | - | - | - | - | - | - | x | x | - | x | - | - | x | - |
+| Entregado | - | x | x | x | - | x | - | - | x | x | x | x | x | - | - | x | - |
+| EnRevision | - | - | - | - | x | x | - | - | x | x | - | x | x | - | - | x | - |
+| PrAbierta | - | - | - | - | x | x | - | - | x | - | - | x | x | x | - | x | - |
+| Approved | - | - | - | - | x | x | x | - | x | - | - | x | x | - | - | x | - |
+| EnColaMerge | - | - | - | - | x | - | x | x | x | - | - | x | x | - | - | x | x |
+| Mergeado | - | - | - | - | - | - | - | x | x | - | - | - | x | - | - | x | x |
+| Cerrado | - | - | - | - | - | - | - | - | x | - | - | - | - | - | - | - | - |
+| Detenido | - | - | - | - | - | - | - | - | - | - | - | - | x | - | x | x | - |
+| Caido | - | - | x | - | - | - | - | - | - | - | - | - | x | x | x | x | - |
+| Devuelto | - | - | - | - | x | - | x | x | - | - | - | - | x | x | x | - | - |
+| Escalated | - | - | - | - | - | x | - | - | - | - | - | x | x | - | - | x | - |
+| Descartado | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - |
 
 ## Red gate
 
