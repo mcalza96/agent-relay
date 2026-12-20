@@ -443,6 +443,14 @@ pub fn pasar(
 ) -> Result<Reporte, Error> {
     let mut reporte = entregar_avisos(base, raiz, ahora, ejecutor)?;
     let cuando = relay_core::fmt_cuando(ahora);
+    // SPOOL: an agent report kept on disk while the store was down lands
+    // before anything reads estado_agente this pass.
+    let _ = relay_log::estado_agente::drenar_spool(raiz, base);
+    // CORREO-REBOTE: unread mail of a finished dev returns to its sender
+    // before the commitment ladder can expire it.
+    for linea in crate::rebote::pasar(base, raiz, &cuando, terminado)? {
+        reporte.lineas.push(linea);
+    }
     pasar_compromisos(
         base,
         raiz,
