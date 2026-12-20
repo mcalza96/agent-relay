@@ -159,6 +159,11 @@ fn fila(c: &Caso, id: &str) -> Entrada {
 /// The encolar path a second `mergear` (no flag) travels: same resolution,
 /// no explicit motive.
 fn encolar_sin_flag(c: &Caso, f: &FakeGitHub) -> Salida {
+    encolar_con(c, f, &GitCli)
+}
+
+/// [`encolar_sin_flag`] over an injected git (a double that can act mid-pass).
+fn encolar_con(c: &Caso, f: &FakeGitHub, git: &dyn Git) -> Salida {
     encolar_merge(&Encargo {
         previo: Previo {
             project: &c.project,
@@ -168,7 +173,7 @@ fn encolar_sin_flag(c: &Caso, f: &FakeGitHub) -> Salida {
             head: Some(&c.head),
             candados_ok: None,
             merge_auto: false,
-            git: &GitCli,
+            git,
             forja: f,
         },
         ticket: Some("T-1"),
@@ -178,6 +183,24 @@ fn encolar_sin_flag(c: &Caso, f: &FakeGitHub) -> Salida {
         relay: Path::new("/no/existe/bin/relay"),
     })
     .unwrap()
+}
+
+/// Git double that runs `hacer` once, when `disparo` runs: the seal landing
+/// in the middle of the precheck, as `aprobar` in another process does.
+struct SellaEnMedio<'a> {
+    disparo: &'static str,
+    hecho: std::cell::Cell<bool>,
+    hacer: &'a dyn Fn(),
+}
+
+impl Git for SellaEnMedio<'_> {
+    fn correr(&self, repo: &Path, args: &[&str]) -> Result<String, relay_git::Error> {
+        if !self.hecho.get() && args.join(" ").starts_with(self.disparo) {
+            self.hecho.set(true);
+            (self.hacer)();
+        }
+        GitCli.correr(repo, args)
+    }
 }
 
 #[test]
@@ -233,6 +256,68 @@ fn aprobar_con_candados_ok_encola_el_merge_automatico_con_el_motivo() {
         }
     }
     assert_eq!(filas(&c).len(), 1);
+}
+
+/// CANDADOS-UNA-VEZ (a): `aprobar --candados-ok` and `mergear` run over the
+/// same head at once: the seal lands while the precheck runs, so the candados
+/// rejection is not emitted, the merge queues with the motive and no
+/// `[bloqueo]` goes out.
+#[test]
+fn el_sello_que_llega_durante_el_prechequeo_encola_en_vez_de_rechazar() {
+    let c = caso();
+    // La firma ya está; el sello, todavía no.
+    let _ = firmar(&c, None);
+    let f = FakeGitHub::default();
+    let hacer = || {
+        let _ = firmar(&c, Some(MOTIVO));
+    };
+    let git = SellaEnMedio {
+        disparo: "diff --unified=3",
+        hecho: std::cell::Cell::new(false),
+        hacer: &hacer,
+    };
+    let s = encolar_con(&c, &f, &git);
+    let Salida::Encolado(id) = s else {
+        panic!("el sello llegó en la misma pasada y el merge no encoló: {s:?}")
+    };
+    assert_eq!(
+        fila(&c, &id)
+            .resto
+            .get("candados_ok")
+            .and_then(Value::as_str),
+        Some(MOTIVO),
+        "la fila lleva el sello que llegó"
+    );
+}
+
+/// CANDADOS-UNA-VEZ (b): a `candados_ok` seal covers deleted assertions only.
+/// A head that also violates the test types is returned even with the seal,
+/// never enqueued.
+#[test]
+fn el_sello_no_cubre_una_violacion_de_tipos_de_test() {
+    let mut c = caso();
+    // The head keeps the deleted asserts and adds a test name with an incident
+    // id: D-334 rule 2, which no seal covers.
+    c._repo
+        .write(
+            "tests/test_x.py",
+            "def test_x():\n    pass\n\ndef test_M-452():\n    pass\n",
+        )
+        .unwrap();
+    let head = c._repo.commit("tipos").unwrap();
+    c.head = head;
+    crate::recibo_tipado::escribir(
+        &c.root,
+        &json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": c.head,
+                "project": c.project, "commit": "c1"}),
+    );
+    let _ = firmar(&c, Some(MOTIVO));
+    let hechos = drenar(&c);
+    let [(7, Veredicto::Procede(Resultado::Rechazado(motivo)))] = hechos.as_slice() else {
+        panic!("{hechos:?}");
+    };
+    assert!(motivo.contains("test-types"), "{motivo}");
+    assert!(filas(&c).is_empty(), "{:?}", filas(&c));
 }
 
 #[test]

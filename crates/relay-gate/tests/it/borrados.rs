@@ -70,6 +70,35 @@ fn a_deleted_assertion_refuses_without_reason_and_passes_with_one() {
     );
 }
 
+/// D-334 wins over the lock rule: a head that both deletes an assertion and
+/// adds a lone test file is `Tipos` with and without a seal, never `Rechazo`
+/// (which a `candados_ok` seal would lift).
+#[test]
+fn a_type_violation_wins_over_a_deleted_assertion_and_its_seal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    git(repo, &["init", "-q", "-b", "main"]);
+    let main = commit(repo, "tests/test_a.py", TEST);
+    git(repo, &["update-ref", "refs/remotes/origin/main", &main]);
+    std::fs::write(
+        repo.join("tests/test_a.py"),
+        "def test_a(self):\n    self.assertTrue(True)\n",
+    )
+    .unwrap();
+    // The new test file trips rule 1 (no paired module) in the same head.
+    let head = commit(
+        repo,
+        "tests/test_b.py",
+        "def test_b(self):\n    assert True\n",
+    );
+    for sello in [None, Some("refactor")] {
+        match revisar(&GitCli, repo, &head, sello, GLOBS).unwrap() {
+            Salida::Tipos(t) => assert!(t.contains("test-types rule 1"), "{t}"),
+            otra => panic!("{sello:?}: {otra:?}"),
+        }
+    }
+}
+
 #[test]
 fn an_added_assertion_or_an_unknown_head_never_asks_for_a_reason() {
     let tmp = tempfile::tempdir().unwrap();

@@ -38,7 +38,7 @@ pub mod wake;
 pub use avisos_tabla::{avisos_de, destinatarios, TABLA};
 pub use efecto::Efecto;
 pub use merge_decision::{
-    merge_decision, Approval, Decision, MergeFacts, Precheck, MISSING_APPROVAL,
+    merge_decision, Approval, Candados, Decision, MergeFacts, Precheck, MISSING_APPROVAL,
 };
 /// Single common double (`relay-core::testkit`).
 pub mod testkit;
