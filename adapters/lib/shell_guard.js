@@ -699,8 +699,58 @@ function ejecutarRelayScan(projectDir, args) {
 // u edición), llama a `relay mapa racha` —la cuenta vive en el núcleo— y,
 // si devuelve texto, lo adjunta al resultado de la herramienta. Nunca
 // bloquea ni lanza: cualquier fallo del núcleo deja la lectura intacta.
+// CODEGRAPH-AL-BUSCAR: si la lectura es una búsqueda recursiva de un
+// identificador, el símbolo viaja en `--simbolo` y el núcleo agrega la
+// definición y los llamadores del índice.
 // Solo sesiones dev (worktree de dev, como `rolPregunta`): PM y PO fuera.
 const LECTURA_SHELL = /^\s*(?:cat|head|tail|grep|rg|find|ls)\b|^\s*sed\s+-n\b/;
+
+// CODEGRAPH-AL-BUSCAR: una búsqueda recursiva de un identificador es la
+// señal de que el dev busca dónde vive algo. El adapter solo la reconoce y
+// pasa el símbolo; el núcleo decide con qué índice (codegraph o mcview)
+// contestarla. Nada de esto bloquea ni reemplaza el grep.
+const BUSCADORES_RECURSIVOS = new Set(["grep", "rg"]);
+
+// Opciones que consumen el argumento siguiente: sin saltarlas, `rg --type rust foo`
+// tomaría `rust` por patrón.
+const OPCIONES_CON_VALOR = new Set([
+  "-A", "-B", "-C", "-m", "-f", "-g", "-t", "-T",
+  "--include", "--exclude", "--exclude-dir", "--type", "--glob", "--color",
+  "--context", "--after-context", "--before-context",
+]);
+
+// `foo`, `\bfoo\b` y `^foo$` son el mismo identificador; `foo.*`, `foo|bar`
+// o `[a-z]` son regex y quedan como búsqueda normal.
+export function identificadorDePatron(patron) {
+  const limpio = String(patron || "").trim()
+    .replace(/\\b/g, "").replace(/^\^/, "").replace(/\$$/, "");
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(limpio) ? limpio : null;
+}
+
+// El patrón de la búsqueda recursiva del segmento, o null. `grep` necesita
+// -r/-R/--recursive; `rg` ya es recursivo. -e/--regexp nombra el patrón.
+function patronRecursivo(words) {
+  const programa = basename(words[0] || "");
+  if (!BUSCADORES_RECURSIVOS.has(programa)) return null;
+  let recursivo = programa === "rg";
+  let patron = null;
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i];
+    if (w === "--") { patron = words[i + 1] ?? null; break; }
+    if (w.startsWith("-") && w.length > 1) {
+      if (programa === "grep" &&
+        (/^-[A-Za-z]*[rR]/.test(w) || w === "--recursive" || w === "--dereference-recursive")) recursivo = true;
+      if (w === "--files") return null;
+      if (w === "-e" || w === "--regexp") { patron = words[i + 1] ?? null; break; }
+      if (w.startsWith("--regexp=")) { patron = w.slice("--regexp=".length); break; }
+      if (OPCIONES_CON_VALOR.has(w)) { i++; continue; }
+      continue;
+    }
+    patron = w;
+    break;
+  }
+  return recursivo ? patron : null;
+}
 
 export function clasificarLectura(event) {
   const tool = event?.tool;
@@ -709,14 +759,23 @@ export function clasificarLectura(event) {
     return { herramienta: "edit", objetivo: String(input.filePath || input.path || "") };
   if (tool === "read")
     return { herramienta: "read", objetivo: String(input.filePath || input.path || "") };
-  if (tool === "grep")
-    return { herramienta: "grep", objetivo: [input.pattern, input.path].filter(Boolean).join(" ") };
+  if (tool === "grep") {
+    const patron = String(input.pattern || "");
+    return {
+      herramienta: "grep",
+      objetivo: [patron, input.path].filter(Boolean).join(" "),
+      simbolo: identificadorDePatron(patron),
+    };
+  }
   if (tool === "glob")
     return { herramienta: "glob", objetivo: String(input.pattern || "") };
   if (tool === "shell" || tool === "bash") {
     const cmd = String(input.command || "");
     if (!LECTURA_SHELL.test(cmd)) return null;
-    return { herramienta: "shell-lectura", objetivo: cmd.trim().slice(0, 300) };
+    const clase = { herramienta: "shell-lectura", objetivo: cmd.trim().slice(0, 300) };
+    const simbolo = identificadorDePatron(patronRecursivo(shellSegments(cmd)[0] || []));
+    if (simbolo) clase.simbolo = simbolo;
+    return clase;
   }
   return null;
 }
@@ -768,10 +827,12 @@ export function adjuntarMapa(event, projectDir, ejecutar = null) {
     const clase = clasificarLectura(event);
     if (!clase) return;
     const correr = ejecutar || ((args) => ejecutarRelayMapa(projectDir, args));
-    const texto = String(correr([
+    const argv = [
       "mapa", "racha", event.sessionID || "unknown",
       "--herramienta", clase.herramienta, "--objetivo", clase.objetivo,
-    ]) || "").trim();
+    ];
+    if (clase.simbolo) argv.push("--simbolo", clase.simbolo);
+    const texto = String(correr(argv) || "").trim();
     if (!texto) return;
     event.mapaContexto = `mapa de lo que estás buscando: ${texto}`;
     if (event.result !== undefined) aplicarMapaAResultado(event);

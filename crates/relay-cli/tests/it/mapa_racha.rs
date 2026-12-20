@@ -130,3 +130,100 @@ fn consulta_runs_the_config_template_for_the_worktree() {
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
 }
+
+// CODEGRAPH-AL-BUSCAR: la búsqueda recursiva de un identificador adjunta la
+// definición y los llamadores del índice que ya esté en el worktree. Los
+// dobles son `#!/bin/sh` (Windows no tiene sh).
+#[cfg(unix)]
+fn shim(dir: &Path, nombre: &str, guion: &str) {
+    let ruta = dir.join(nombre);
+    std::fs::write(&ruta, guion).expect("shim");
+    relay_core::fs::make_executable(&ruta).expect("permisos del shim");
+}
+
+#[cfg(unix)]
+fn racha_con_simbolo(wt: &Path, estado: &Path, path: &Path, simbolo: &str) -> (i32, String) {
+    let out = relay_core::testkit::bin::relay!()
+        .args([
+            "mapa",
+            "racha",
+            "ses-9",
+            "--herramienta",
+            "grep",
+            "--objetivo",
+            "Racha crates",
+            "--simbolo",
+            simbolo,
+        ])
+        .current_dir(wt)
+        .env("AGENT_RELAY_MAPA_DIR", estado)
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                path.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        )
+        .output()
+        .expect("relay runs");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).to_string(),
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn una_busqueda_de_identificador_adjunta_el_indice_y_mide() {
+    let (dir, wt, estado) = proyecto("echo MAPA-NORMAL");
+    std::fs::write(wt.join("mcview.toml"), "[project]\n").expect("mcview.toml");
+    let shims = dir.path().join("shims");
+    std::fs::create_dir_all(&shims).expect("shims");
+    shim(&shims, "mcview", "#!/bin/sh\necho \"ORIENT $@\"\n");
+    let (code, out) = racha_con_simbolo(&wt, &estado, &shims, "Racha");
+    assert_eq!(code, 0);
+    assert!(out.contains("(mcview)"), "{out}");
+    assert!(out.contains("ORIENT --orient Racha --no-twins"), "{out}");
+    let eventos = std::fs::read_to_string(estado.join("eventos.jsonl")).expect("eventos");
+    assert!(
+        eventos.contains("\"evento\":\"mapa-busqueda\"")
+            && eventos.contains("\"indice\":\"mcview\"")
+            && eventos.contains("\"simbolo\":\"Racha\""),
+        "{eventos}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn con_codegraph_la_busqueda_pide_definicion_y_llamadores() {
+    let (dir, wt, estado) = proyecto("echo MAPA-NORMAL");
+    std::fs::create_dir_all(wt.join(".codegraph")).expect(".codegraph");
+    std::fs::write(wt.join("mcview.toml"), "[project]\n").expect("mcview.toml");
+    let shims = dir.path().join("shims");
+    std::fs::create_dir_all(&shims).expect("shims");
+    shim(&shims, "codegraph", "#!/bin/sh\necho \"CG $@\"\n");
+    let (code, out) = racha_con_simbolo(&wt, &estado, &shims, "Racha");
+    assert_eq!(code, 0);
+    assert!(out.contains("(codegraph)"), "{out}");
+    assert!(out.contains("CG query Racha"), "{out}");
+    assert!(out.contains("CG callers Racha"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn sin_indice_o_con_indice_que_falla_la_busqueda_no_agrega_nada() {
+    let (dir, wt, estado) = proyecto("echo MAPA-NORMAL");
+    let shims = dir.path().join("shims");
+    std::fs::create_dir_all(&shims).expect("shims");
+    let (code, out) = racha_con_simbolo(&wt, &estado, &shims, "Racha");
+    assert_eq!(code, 0);
+    assert_eq!(out, "", "sin índice no hay nada que adjuntar: {out}");
+    assert!(!estado.join("eventos.jsonl").exists());
+
+    std::fs::write(wt.join("mcview.toml"), "[project]\n").expect("mcview.toml");
+    shim(&shims, "mcview", "#!/bin/sh\nexit 1\n");
+    let (code, out) = racha_con_simbolo(&wt, &estado, &shims, "Racha");
+    assert_eq!(code, 0);
+    assert_eq!(out, "", "un índice que falla no agrega ni rompe: {out}");
+}
