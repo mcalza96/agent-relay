@@ -3,7 +3,7 @@
 //! notices (DEV-VIDA-INTENTO point 1): it never interrupts nor kills.
 
 use relay_core::entorno::Proceso;
-use relay_core::testkit::FalsoProceso;
+use relay_core::testkit::FakeProcess;
 use relay_engine::lanzador::vigia::{Ojos, Vigia};
 use std::cell::Cell;
 use std::time::Duration;
@@ -59,12 +59,12 @@ impl Ojos for Falso {
 
 /// Fake child ending at `fin_ms` of the eyes' clock: the suite drives both
 /// clocks in lockstep, like `vigilar` does on every step.
-fn dormido(fin_ms: i64) -> FalsoProceso {
-    FalsoProceso::dormido(7, fin_ms as f64 / 1000.0)
+fn dormido(fin_ms: i64) -> FakeProcess {
+    FakeProcess::asleep(7, fin_ms as f64 / 1000.0)
 }
 
 /// Advances the fake sleep to the eyes' clock.
-fn sincronizar(o: &Falso, p: &mut FalsoProceso) {
+fn sincronizar(o: &Falso, p: &mut FakeProcess) {
     p.fijar_ahora(o.reloj as f64 / 1000.0);
 }
 

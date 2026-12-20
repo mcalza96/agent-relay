@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use relay_engine::avanzar::{pasar, Contexto, Efectos, Proyecto, Regla};
 use relay_engine::reglas::Reanudar;
-use relay_engine::testkit::MundoFalso;
+use relay_engine::testkit::FakeWorld;
 use relay_notify::mailbox::{Mailbox, SendRequest};
 use serde_json::{json, Value};
 
@@ -96,8 +96,8 @@ fn correr(efe: &mut Efe, id: &str) {
     let recibos = vec![(id.to_string(), efe.recibos[id].clone())];
     let mut entradas = BTreeMap::new();
     entradas.insert(id.to_string(), entrada(id));
-    let mundo = MundoFalso {
-        tope_detenido_s: TOPE,
+    let mundo = FakeWorld {
+        stop_timeout_s: TOPE,
         ..Default::default()
     };
     let celda = std::cell::RefCell::new(mundo);

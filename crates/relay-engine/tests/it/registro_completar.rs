@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_avisos::testkit::EntornoFalso;
-use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::github::FakeGitHub;
 use relay_engine::lanzamiento::ubicacion;
 use relay_engine::registro_completar::{completar, Completar};
 use relay_git::arbol::GitCli;
@@ -67,7 +67,7 @@ fn observado(head: &str) -> Map<String, Value> {
 
 fn correr(c: &Caso, reciente: &str) -> Result<Value, String> {
     let obs = observado(&c.head);
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     completar(&Completar {
         root: &c.root,
         request_id: ID,

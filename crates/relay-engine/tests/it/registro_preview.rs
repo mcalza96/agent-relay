@@ -3,8 +3,8 @@
 //! `_binding` and `register.registrar_sin_preview`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::github::FalsoGitHub;
-use relay_core::testkit::repo::git::correr as git;
+use relay_core::testkit::github::FakeGitHub;
+use relay_core::testkit::repo::git::run as git;
 use relay_core::testkit::repo::Repo;
 use relay_engine::lanzamiento::{entrada, ubicacion};
 use relay_engine::registro_preview::registrar_sin_preview;
@@ -20,25 +20,25 @@ struct Caso {
 }
 
 fn caso() -> Caso {
-    let mut repo = Repo::nuevo().unwrap();
+    let mut repo = Repo::new().unwrap();
     let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
     let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    repo.escribir(
+    repo.write(
         ".agent-relay/proyecto.toml",
         &format!("gestion = '{}'\nui = false\n", gestion.display()),
     )
     .unwrap();
-    repo.escribir("a.txt", "uno\n").unwrap();
+    repo.write("a.txt", "uno\n").unwrap();
     repo.git(&["add", "-A"]).unwrap();
     repo.git(&["commit", "-q", "--amend", "-m", "base"])
         .unwrap();
     let main = repo.git(&["rev-parse", "HEAD"]).unwrap();
     repo.git(&["push", "-qf", "origin", "main"]).unwrap();
     repo.git(&["checkout", "-qb", "dev/T-1"]).unwrap();
-    repo.escribir("a.txt", "dos\n").unwrap();
-    repo.cometer("pr").unwrap();
+    repo.write("a.txt", "dos\n").unwrap();
+    repo.commit("pr").unwrap();
     let head = repo.head().to_string();
     repo.git(&["checkout", "-q", "main"]).unwrap();
     let (dir, rama) = ubicacion(&project, "T-1");
@@ -63,15 +63,15 @@ fn caso() -> Caso {
     }
 }
 
-fn forja(head: &str) -> FalsoGitHub {
+fn forja(head: &str) -> FakeGitHub {
     let pr = json!({"number": 7, "state": "open", "title": "T-1",
         "html_url": "https://github.com/o/app/pull/7",
         "base": {"ref": "main", "repo": {"full_name": "o/app"}},
         "head": {"ref": "dev/T-1", "sha": head, "repo": {"full_name": "o/app"}}});
-    FalsoGitHub::default()
-        .con("repo visto", Ok("o/app"))
-        .con("repo view", Ok("o/app"))
-        .con("api repos/o/app/pulls/7", Ok(&pr.to_string()))
+    FakeGitHub::default()
+        .with("repo visto", Ok("o/app"))
+        .with("repo view", Ok("o/app"))
+        .with("api repos/o/app/pulls/7", Ok(&pr.to_string()))
 }
 
 fn recibo(c: &Caso) -> Value {
@@ -160,10 +160,10 @@ fn a_merged_rebased_pr_records_the_empty_preview() {
         "base": {"ref": "main", "repo": {"full_name": "o/app"}},
         "head": {"ref": "dev/T-1", "sha": head_rebasado,
                  "repo": {"full_name": "o/app"}}});
-    let f = FalsoGitHub::default()
-        .con("repo visto", Ok("o/app"))
-        .con("repo view", Ok("o/app"))
-        .con("api repos/o/app/pulls/7", Ok(&pr.to_string()));
+    let f = FakeGitHub::default()
+        .with("repo visto", Ok("o/app"))
+        .with("repo view", Ok("o/app"))
+        .with("api repos/o/app/pulls/7", Ok(&pr.to_string()));
     registrar_sin_preview(&c.root, "T-1", Some(7), &GitCli, &f).unwrap();
     let r = recibo(&c);
     assert_eq!(r["preview"], Value::Null);

@@ -8,7 +8,7 @@
 //! `test_salida_corta`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::Repo;
 use relay_engine::lanzamiento::ubicacion;
 use relay_engine::merge_cli::{mergear, Mergear, MSJ_SIN_ROJO_CON_PEDIDO};
@@ -27,23 +27,23 @@ struct Caso {
 }
 
 fn caso() -> Caso {
-    let mut repo = Repo::nuevo().unwrap();
+    let mut repo = Repo::new().unwrap();
     let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
     let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
-    repo.escribir(
+    repo.write(
         ".agent-relay/proyecto.toml",
         &format!("ui = false\ngestion = '{}'\n", gestion.display()),
     )
     .unwrap();
-    repo.escribir("a.txt", "uno\n").unwrap();
-    let main = repo.cometer("base").unwrap();
+    repo.write("a.txt", "uno\n").unwrap();
+    let main = repo.commit("base").unwrap();
     repo.git(&["update-ref", "refs/remotes/origin/main", &main])
         .unwrap();
-    repo.escribir("a.txt", "dos\n").unwrap();
-    let head = repo.cometer("pr").unwrap();
+    repo.write("a.txt", "dos\n").unwrap();
+    let head = repo.commit("pr").unwrap();
     std::fs::write(
         gestion.join(".sesiones/aprobaciones.jsonl"),
         format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
@@ -83,7 +83,7 @@ fn recibo(c: &Caso, id: &str, extra: Value) {
     crate::recibo_tipado::escribir(&c.root, &d);
 }
 
-fn por_pr<'a>(c: &'a Caso, f: &'a FalsoGitHub) -> Mergear<'a> {
+fn por_pr<'a>(c: &'a Caso, f: &'a FakeGitHub) -> Mergear<'a> {
     Mergear {
         root: &c.root,
         pedido: None,
@@ -112,7 +112,7 @@ fn by_pr_the_single_request_is_queued_over_the_registered_head() {
     let c = caso();
     lanzar(&c, &["T-1"]);
     recibo(&c, "T-1", json!({}));
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let id = gate(&mergear(&por_pr(&c, &f)).unwrap());
     let fila = fila(&c, &id);
     assert_eq!(fila["tipo"], "merge");
@@ -125,7 +125,7 @@ fn the_cli_and_the_auto_merge_leave_one_live_row() {
     let c = caso();
     lanzar(&c, &["T-1"]);
     recibo(&c, "T-1", json!({}));
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let auto = encolar_merge(&Encargo {
         previo: Previo {
             project: &c.project,
@@ -159,7 +159,7 @@ fn the_cli_and_the_auto_merge_leave_one_live_row() {
 fn the_registered_lock_authorization_is_inherited_only_over_its_head() {
     let c = caso();
     lanzar(&c, &["T-1"]);
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     recibo(
         &c,
         "T-1",
@@ -188,7 +188,7 @@ fn the_registered_lock_authorization_is_inherited_only_over_its_head() {
 #[test]
 fn refusals_are_errors_and_queue_nothing() {
     let c = caso();
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let sin_nada = Mergear {
         pr: None,
         ..por_pr(&c, &f)
@@ -250,7 +250,7 @@ fn the_queue_takes_only_a_recorded_approval_and_never_writes_one() {
     )
     .unwrap();
     drop(base);
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let error = mergear(&por_pr(&c, &f)).unwrap_err();
     assert!(error.contains("sin aprobación registrada"), "{error}");
     assert_eq!(aprobadas(&c), 0, "a refusal records no approval");
@@ -298,7 +298,7 @@ fn a_new_head_with_the_same_merge_inherits_the_approval_and_another_tree_is_refu
     let nuevo = c._repo.git(&["rev-parse", "HEAD"]).unwrap();
     assert_ne!(nuevo, viejo);
     re_registrar(&c, &viejo, &nuevo);
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let id = gate(&mergear(&por_pr(&c, &f)).unwrap());
     assert_eq!(fila(&c, &id)["head"], json!(nuevo));
     let notas = notas_aprobadas(&c);

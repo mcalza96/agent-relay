@@ -3,7 +3,7 @@
 //! Todo corre sobre `tempdir`: prohibido tocar datos reales.
 #![allow(clippy::expect_used)]
 
-use relay_core::entorno::testkit::FalsoReloj;
+use relay_core::entorno::testkit::FakeClock;
 use relay_core::entorno::Reloj;
 use relay_core::estado::{Estado, Pedido};
 use relay_core::evento::{Actor, Evento};
@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::{Arc, Barrier};
 
 fn reloj() -> String {
-    FalsoReloj("2026-12-02T00:00:00Z")
+    FakeClock("2026-12-02T00:00:00Z")
         .ahora()
         .as_str()
         .to_string()

@@ -64,7 +64,7 @@ fn armar(dir: &Path) {
         ("adapters/solo.py", "X = 1\n"),
         ("adapters/a/b.py", "B = 1\n"),
     ] {
-        relay_core::testkit::git::cometer(dir, archivo, contenido, "suma").expect("cometer");
+        relay_core::testkit::git::commit_file(dir, archivo, contenido, "suma").expect("cometer");
     }
 }
 

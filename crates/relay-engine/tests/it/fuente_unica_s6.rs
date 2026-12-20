@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::github::FakeGitHub;
 use relay_engine::aprobar::{aprobar, Aprobacion};
 use relay_engine::firmante::{Firmante, Sistema};
 use relay_git::arbol::GitCli;
@@ -118,7 +118,7 @@ fn firmar_con(c: &Caso, nota: &str) -> Result<Value, String> {
         propio: "opencode",
         sistema: &s,
     };
-    let forja = FalsoGitHub::default();
+    let forja = FakeGitHub::default();
     aprobar(&Aprobacion {
         root: &c.root,
         pr: 7,

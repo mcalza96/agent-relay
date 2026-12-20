@@ -5,7 +5,7 @@
 //! the «No retires manualmente» trailer); the snapshots below pin the Rust
 //! side. No `unwrap`/`expect`: failures are asserted.
 
-use relay_core::testkit::repo::{Constructor, Repo};
+use relay_core::testkit::repo::{Builder, Repo};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -53,7 +53,7 @@ impl Mundo {
     /// worker the delivery wakes goes red without touching the receipt: the
     /// enqueue assertions stay deterministic.
     fn nuevo() -> Result<Self, String> {
-        let repo = Repo::con(Constructor::nuevo().config("gate_entrega = [\"exit 1\"]\n"))
+        let repo = Repo::with(Builder::new().config("gate_entrega = [\"exit 1\"]\n"))
             .map_err(|e| e.to_string())?;
         let base = repo.base().to_path_buf();
         let app = repo.app().to_path_buf();

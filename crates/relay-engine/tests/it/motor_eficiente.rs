@@ -296,10 +296,10 @@ impl ChildRunner for RunnerFalla {
 /// that failed on the first pass instead of running it again.
 #[test]
 fn shared_step_memory_skips_the_failed_effect() {
-    let mut fixture = Repo::nuevo().unwrap();
+    let mut fixture = Repo::new().unwrap();
     let proyecto = fixture.app().to_path_buf();
-    fixture.escribir("a.txt", "uno\n").unwrap();
-    let sha = fixture.cometer("base").unwrap();
+    fixture.write("a.txt", "uno\n").unwrap();
+    let sha = fixture.commit("base").unwrap();
     fixture
         .git(&["update-ref", "refs/remotes/origin/main", &sha])
         .unwrap();

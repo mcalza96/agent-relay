@@ -454,10 +454,10 @@ fn un_solo_drenador_gana_el_candado() {
 fn fixture_atrasada_sin_solape_se_integra_sin_sync() {
     // Criterion 2a: a lagging PR with no overlap integrates without sync.
     let dir = tempfile::tempdir().expect("tempdir");
-    let (_bare, clon) = gemelas::con_remoto(dir.path(), "cola").expect("remoto");
-    gemelas::rama(&clon, "pr1").expect("rama");
-    let head = gemelas::cometer(&clon, "f.txt", "pr1\n", "PR 1").expect("commit");
-    gemelas::ir(&clon, "main").expect("vuelta");
+    let (_bare, clon) = gemelas::with_remote(dir.path(), "cola").expect("remoto");
+    gemelas::branch(&clon, "pr1").expect("rama");
+    let head = gemelas::commit_file(&clon, "f.txt", "pr1\n", "PR 1").expect("commit");
+    gemelas::checkout(&clon, "main").expect("vuelta");
     let git = GitCli;
     let main = gemelas::commit(&clon, "main").expect("main");
     let vista = relay_git::VistaPr::default();
@@ -472,11 +472,11 @@ fn fixture_conflicto_queda_en_espera_con_motivo() {
     let dir = tempfile::tempdir().expect("tempdir");
     let repo = dir.path().join("pelea");
     let _ = gemelas::init(&repo, "f.txt", "base\n").expect("init");
-    let main = gemelas::arbol(&repo, "HEAD").expect("arbol");
-    gemelas::rama(&repo, "pr").expect("rama");
-    let head = gemelas::cometer(&repo, "f.txt", "pr\n", "PR").expect("head");
-    gemelas::ir(&repo, "main").expect("vuelta");
-    let _ = gemelas::cometer(&repo, "f.txt", "main\n", "main").expect("main");
+    let main = gemelas::tree(&repo, "HEAD").expect("arbol");
+    gemelas::branch(&repo, "pr").expect("rama");
+    let head = gemelas::commit_file(&repo, "f.txt", "pr\n", "PR").expect("head");
+    gemelas::checkout(&repo, "main").expect("vuelta");
+    let _ = gemelas::commit_file(&repo, "f.txt", "main\n", "main").expect("main");
     let git = GitCli;
     let vista = relay_git::VistaPr::default();
     let intento = fusion(&git, &repo, &main, &head, 1, &vista);

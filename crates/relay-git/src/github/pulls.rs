@@ -313,7 +313,7 @@ pub fn crear(
 #[cfg(test)]
 mod pruebas {
     use super::*;
-    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::github::FakeGitHub;
 
     fn identidad_cruda(numero: u64, rama: &str, sha: &str) -> String {
         format!(
@@ -324,11 +324,11 @@ mod pruebas {
         )
     }
 
-    fn doble(numero: u64, rama: &str, sha: &str) -> FalsoGitHub {
-        FalsoGitHub::default()
-            .con("repo visto", Ok("owner/app"))
-            .con("repo view", Ok("owner/app"))
-            .con(
+    fn doble(numero: u64, rama: &str, sha: &str) -> FakeGitHub {
+        FakeGitHub::default()
+            .with("repo visto", Ok("owner/app"))
+            .with("repo view", Ok("owner/app"))
+            .with(
                 &format!("api repos/owner/app/pulls/{numero}"),
                 Ok(&identidad_cruda(numero, rama, sha)),
             )
@@ -346,9 +346,9 @@ mod pruebas {
 
     #[test]
     fn forja_distinta_de_origin_falla_cerrado() {
-        let gh = FalsoGitHub::default()
-            .con("repo visto", Ok("owner/app"))
-            .con("repo view", Ok("otra/app"));
+        let gh = FakeGitHub::default()
+            .with("repo visto", Ok("owner/app"))
+            .with("repo view", Ok("otra/app"));
         assert!(matches!(
             identidad(&gh, "/repo", 7, false),
             Err(Error::Forja { .. })
@@ -358,10 +358,10 @@ mod pruebas {
     #[test]
     fn cerrada_con_require_open_se_rechaza() {
         let crudo = identidad_cruda(7, "dev/x", &"a".repeat(40)).replace("\"open\"", "\"closed\"");
-        let gh = FalsoGitHub::default()
-            .con("repo visto", Ok("owner/app"))
-            .con("repo view", Ok("owner/app"))
-            .con("api repos/owner/app/pulls/7", Ok(&crudo));
+        let gh = FakeGitHub::default()
+            .with("repo visto", Ok("owner/app"))
+            .with("repo view", Ok("owner/app"))
+            .with("api repos/owner/app/pulls/7", Ok(&crudo));
         let Err(err) = identidad(&gh, "/repo", 7, true) else {
             panic!("la cerrada se rechaza");
         };
@@ -378,10 +378,10 @@ mod pruebas {
         for ausente in ["null", "\"\"", "\"   \"", "123", "[]", "{}"] {
             let crudo = identidad_cruda(7, "dev/x", &"a".repeat(40))
                 .replace("\"title\":\"T-1\"", &format!("\"title\":{ausente}"));
-            let gh = FalsoGitHub::default()
-                .con("repo visto", Ok("owner/app"))
-                .con("repo view", Ok("owner/app"))
-                .con("api repos/owner/app/pulls/7", Ok(&crudo));
+            let gh = FakeGitHub::default()
+                .with("repo visto", Ok("owner/app"))
+                .with("repo view", Ok("owner/app"))
+                .with("api repos/owner/app/pulls/7", Ok(&crudo));
             let Err(err) = identidad(&gh, "/repo", 7, false) else {
                 panic!("título {ausente} se rechaza");
             };

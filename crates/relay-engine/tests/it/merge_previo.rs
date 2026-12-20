@@ -3,7 +3,7 @@
 //! `_falta_preview`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::Repo;
 use relay_engine::merge_encolar::{encolar_merge, Encargo, Salida};
 use relay_engine::merge_previo::{falta_preview, prechequear, previa_fusion, Freno, Previo};
@@ -22,16 +22,16 @@ struct Caso {
 
 /// `main` with `a.txt`; `origin/main` points at it.
 fn caso() -> Caso {
-    let mut repo = Repo::nuevo().unwrap();
+    let mut repo = Repo::new().unwrap();
     let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
     let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
-    repo.escribir(".agent-relay/proyecto.toml", "ui = false\n")
+    repo.write(".agent-relay/proyecto.toml", "ui = false\n")
         .unwrap();
-    repo.escribir("a.txt", "uno\n").unwrap();
-    repo.cometer("base").unwrap();
+    repo.write("a.txt", "uno\n").unwrap();
+    repo.commit("base").unwrap();
     let main = repo.head().to_string();
     repo.git(&["update-ref", "refs/remotes/origin/main", main.as_str()])
         .unwrap();
@@ -89,7 +89,7 @@ fn firmar(c: &Caso, head: &str) {
     .unwrap();
 }
 
-fn previo<'a>(c: &'a Caso, head: &'a str, forja: &'a FalsoGitHub) -> Previo<'a> {
+fn previo<'a>(c: &'a Caso, head: &'a str, forja: &'a FakeGitHub) -> Previo<'a> {
     Previo {
         project: &c.project,
         root: &c.root,
@@ -106,7 +106,7 @@ fn previo<'a>(c: &'a Caso, head: &'a str, forja: &'a FalsoGitHub) -> Previo<'a> 
 #[test]
 fn a_pr_without_request_is_refused_first() {
     let c = caso();
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let m = prechequear(&previo(&c, "abc", &f)).unwrap();
     assert_eq!(
         m,
@@ -122,7 +122,7 @@ fn a_missing_signature_refuses_and_a_signed_clean_pr_queues() {
     let main = git(&c.project, &["rev-parse", "main"]);
     let head = rama(&c, &main, "dos\n");
     recibo(&c, &head, true);
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
         panic!("a missing signature is a Firma brake");
     };
@@ -141,7 +141,7 @@ fn a_pr_signed_by_the_po_without_a_pm_ok_queues() {
     let head = rama(&c, &main, "dos\n");
     recibo(&c, &head, true);
     firmar(&c, &head);
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     assert_eq!(prechequear(&previo(&c, &head, &f)), None);
 }
 
@@ -155,7 +155,7 @@ fn a_pm_ok_without_the_pos_signature_does_not_queue() {
     let head = rama(&c, &main, "dos\n");
     recibo(&c, &head, true);
     revisar(&c, "ok", &head, "PM-x");
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
         panic!("a missing PO signature is a Firma brake");
     };
@@ -174,7 +174,7 @@ fn the_pos_own_request_passes_with_its_signature() {
     let mut d: Value = serde_json::from_str(&std::fs::read_to_string(&ruta).unwrap()).unwrap();
     d["propio"] = json!("PO");
     crate::recibo_tipado::escribir(&c.root, &d);
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
         panic!("unsigned, the own request waits for the PO");
     };
@@ -193,7 +193,7 @@ fn a_live_pm_return_vetoes_a_signed_head() {
     recibo(&c, &head, true);
     firmar(&c, &head);
     revisar(&c, "devuelve", "c1", "PM-x");
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
         panic!("a live return is a Firma brake");
     };
@@ -211,7 +211,7 @@ fn a_new_head_without_a_signature_does_not_queue() {
     let head = rama(&c, &main, "tres\n");
     recibo(&c, &head, true);
     revisar(&c, "ok", &head, "PM-x");
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
         panic!("the old signature does not cover a new tree");
     };
@@ -230,7 +230,7 @@ fn without_the_pos_signature_the_enqueue_is_pending_and_writes_no_row() {
     let head = rama(&c, &main, "dos\n");
     recibo(&c, &head, true);
     revisar(&c, "ok", &head, "PM-x");
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let mut p = previo(&c, &head, &f);
     p.merge_auto = true;
     let encargo = Encargo {
@@ -264,7 +264,7 @@ fn a_text_conflict_with_main_is_refused_with_its_files() {
     let head = rama(&c, &base, "la PR cambió\n");
     recibo(&c, &head, true);
     firmar(&c, &head);
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let m = prechequear(&previo(&c, &head, &f)).unwrap();
     assert_eq!(
         m.motivo(),
@@ -319,7 +319,7 @@ fn a_mechanical_text_conflict_queues_with_both_additions() {
     assert!(!limpia);
     assert!(archivos.contains(&"lib.rs".to_string()), "{archivos:?}");
     // Green side: the precheck resolves it and the request queues.
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     assert_eq!(prechequear(&previo(&c, &head, &f)), None);
 }
 
@@ -380,7 +380,7 @@ mod arbol_antes_de_cola {
     }
 
     impl Arbol {
-        fn previo<'a>(&'a self, forja: &'a FalsoGitHub) -> Previo<'a> {
+        fn previo<'a>(&'a self, forja: &'a FakeGitHub) -> Previo<'a> {
             Previo {
                 project: &self.project,
                 root: &self.root,
@@ -403,7 +403,7 @@ mod arbol_antes_de_cola {
     /// and the `[resources.cache]` and target markers.
     fn caso_arbol(tests_arbol: bool, rompe: bool) -> Arbol {
         let d = tempfile::tempdir().unwrap();
-        let repo = Repo::nuevo().unwrap();
+        let repo = Repo::new().unwrap();
         let gestion = d.path().join("gestion");
         let root = gestion.join("inbox");
         let project = repo.app().to_path_buf();
@@ -459,7 +459,7 @@ mod arbol_antes_de_cola {
         )
         .unwrap();
         std::fs::write(project.join("a.txt"), "uno\n").unwrap();
-        relay_core::testkit::repo::iniciar(&project).unwrap();
+        relay_core::testkit::repo::init(&project).unwrap();
         git(&project, &["add", "."]);
         git(&project, &["commit", "-qm", "base"]);
         let base = git(&project, &["rev-parse", "HEAD"]);
@@ -502,7 +502,7 @@ mod arbol_antes_de_cola {
         }
     }
 
-    fn encargo<'a>(c: &'a Arbol, f: &'a FalsoGitHub) -> Encargo<'a> {
+    fn encargo<'a>(c: &'a Arbol, f: &'a FakeGitHub) -> Encargo<'a> {
         Encargo {
             previo: c.previo(f),
             ticket: Some("T-1"),
@@ -519,7 +519,7 @@ mod arbol_antes_de_cola {
     /// verification decides the request.
     fn caso_mecanico(verde: bool) -> Arbol {
         let d = tempfile::tempdir().unwrap();
-        let repo = Repo::nuevo().unwrap();
+        let repo = Repo::new().unwrap();
         let gestion = d.path().join("gestion");
         let root = gestion.join("inbox");
         let project = repo.app().to_path_buf();
@@ -620,7 +620,7 @@ mod arbol_antes_de_cola {
         let _dir = EnvGuard::set("AGENT_RELAY_DIR", casa.path());
         let _held = EnvGuard::remove("RELAY_SLOT_HELD");
         let _target = EnvGuard::remove("CARGO_TARGET_DIR");
-        let f = FalsoGitHub::default();
+        let f = FakeGitHub::default();
         assert_eq!(prechequear(&c.previo(&f)), None);
         assert_eq!(
             std::fs::read_to_string(&c.marca_target).unwrap(),
@@ -637,7 +637,7 @@ mod arbol_antes_de_cola {
         let _dir = EnvGuard::set("AGENT_RELAY_DIR", casa.path());
         let _held = EnvGuard::remove("RELAY_SLOT_HELD");
         let _target = EnvGuard::remove("CARGO_TARGET_DIR");
-        let f = FalsoGitHub::default();
+        let f = FakeGitHub::default();
         let freno = prechequear(&c.previo(&f));
         assert!(c.marca_target.exists(), "la verificación cargo corrió");
         let freno = freno.unwrap();
@@ -656,7 +656,7 @@ mod arbol_antes_de_cola {
         let _dir = EnvGuard::set("AGENT_RELAY_DIR", casa.path());
         let _held = EnvGuard::remove("RELAY_SLOT_HELD");
         let _target = EnvGuard::remove("CARGO_TARGET_DIR");
-        let f = FalsoGitHub::default();
+        let f = FakeGitHub::default();
         let salida = encolar_merge(&encargo(&c, &f)).unwrap();
         let Salida::Rechazado(motivo) = salida else {
             panic!("{salida:?}")
@@ -687,7 +687,7 @@ mod arbol_antes_de_cola {
         let _dir = EnvGuard::set("AGENT_RELAY_DIR", casa.path());
         let _held = EnvGuard::remove("RELAY_SLOT_HELD");
         let _target = EnvGuard::remove("CARGO_TARGET_DIR");
-        let f = FalsoGitHub::default();
+        let f = FakeGitHub::default();
         assert_eq!(prechequear(&c.previo(&f)), None);
         assert_eq!(
             std::fs::read_to_string(&c.marca).unwrap(),
@@ -708,7 +708,7 @@ mod arbol_antes_de_cola {
         maquina(casa.path());
         let _dir = EnvGuard::set("AGENT_RELAY_DIR", casa.path());
         let _held = EnvGuard::remove("RELAY_SLOT_HELD");
-        let f = FalsoGitHub::default();
+        let f = FakeGitHub::default();
         assert_eq!(prechequear(&c.previo(&f)), None);
         assert!(!c.marca.exists(), "sin tests_arbol no corre nada");
     }
@@ -723,7 +723,7 @@ mod arbol_antes_de_cola {
         let slots = casa.path().join("slots");
         std::fs::create_dir_all(&slots).unwrap();
         let candado = relay_core::fs::try_lock_path(&slots.join("merge-prechequeo.lock")).unwrap();
-        let f = FalsoGitHub::default();
+        let f = FakeGitHub::default();
         assert_eq!(
             prechequear(&c.previo(&f)),
             None,

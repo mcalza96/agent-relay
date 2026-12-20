@@ -3,7 +3,7 @@
 //! `test_atribucion_viva` (G-1982, G-2236, ...).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::repo::git::correr as git;
+use relay_core::testkit::repo::git::run as git;
 use relay_engine::alarma_merge::MundoAlarma;
 use relay_gate::cola::Entrada;
 use serde_json::json;
@@ -28,7 +28,7 @@ fn fila(extra: serde_json::Value) -> Entrada {
 fn the_gate_base_wins_and_an_old_base_is_recomputed_against_the_fusion() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path();
-    relay_core::testkit::repo::iniciar(p).unwrap();
+    relay_core::testkit::repo::init(p).unwrap();
     git(p, &["config", "user.email", "t@t"]);
     git(p, &["config", "user.name", "t"]);
     let comun = commit(p, "a");

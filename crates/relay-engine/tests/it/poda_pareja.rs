@@ -87,7 +87,7 @@ impl Mundo {
     }
 
     fn nuevo_con(id: &str, session: &str, integrado: bool) -> Result<Self, String> {
-        let repo = Repo::nuevo().map_err(|e| e.to_string())?;
+        let repo = Repo::new().map_err(|e| e.to_string())?;
         let base = repo.base().to_path_buf();
         let app = repo.app().to_path_buf();
         let gestion = base.join("gestion");

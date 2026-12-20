@@ -33,7 +33,7 @@ fn commit(repo: &Path, archivo: &str, texto: &str) -> String {
 }
 
 fn repo() -> Repo {
-    let repo = Repo::nuevo().unwrap();
+    let repo = Repo::new().unwrap();
     repo.git(&["remote", "remove", "origin"]).unwrap();
     repo
 }

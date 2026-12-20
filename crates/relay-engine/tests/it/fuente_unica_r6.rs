@@ -16,7 +16,7 @@ use relay_avisos::testkit::EntornoFalso;
 use serde_json::{json, Value};
 
 use relay_core::ids::PedidoId;
-use relay_core::testkit::repo::git::correr as git;
+use relay_core::testkit::repo::git::run as git;
 use relay_core::testkit::repo::Repo;
 
 /// Project `datos` for `id` at `suffix`, then drop its file: the row stays
@@ -62,27 +62,27 @@ fn inbox() -> (tempfile::TempDir, PathBuf) {
 /// revalidation) works over a base row whose file was never written.
 #[test]
 fn registrar_pr_chain_reads_a_base_only_receipt() {
-    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::github::FakeGitHub;
     use relay_engine::lanzamiento::ubicacion;
     use relay_engine::registro_pr::{registrar, Registro};
     use relay_git::arbol::GitCli;
 
-    let mut repo = Repo::nuevo().unwrap();
+    let mut repo = Repo::new().unwrap();
     let base = repo.base().to_path_buf();
     let gestion = base.join("gestion");
     let root = gestion.join("inbox");
     let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    repo.escribir(
+    repo.write(
         ".agent-relay/proyecto.toml",
         &format!("gestion = '{}'\nui = false\n", gestion.display()),
     )
     .unwrap();
-    repo.escribir("a.txt", "uno\n").unwrap();
-    repo.cometer("base").unwrap();
+    repo.write("a.txt", "uno\n").unwrap();
+    repo.commit("base").unwrap();
     repo.git(&["checkout", "-qb", "dev/T-1"]).unwrap();
-    repo.escribir("a.txt", "dos\n").unwrap();
-    repo.cometer("pr").unwrap();
+    repo.write("a.txt", "dos\n").unwrap();
+    repo.commit("pr").unwrap();
     let head = repo.head().to_string();
     repo.git(&["checkout", "-q", "main"]).unwrap();
     let (dir, rama) = ubicacion(&project, "T-1");
@@ -107,11 +107,11 @@ fn registrar_pr_chain_reads_a_base_only_receipt() {
         "html_url": "https://github.com/o/app/pull/7",
         "base": {"ref": "main", "repo": {"full_name": "o/app"}},
         "head": {"ref": "dev/T-1", "sha": head, "repo": {"full_name": "o/app"}}});
-    let mut gh = FalsoGitHub::default()
-        .con("repo visto", Ok("o/app"))
-        .con("repo view", Ok("o/app"))
-        .con("api repos/o/app/pulls/7", Ok(&pr.to_string()))
-        .con(
+    let mut gh = FakeGitHub::default()
+        .with("repo visto", Ok("o/app"))
+        .with("repo view", Ok("o/app"))
+        .with("api repos/o/app/pulls/7", Ok(&pr.to_string()))
+        .with(
             "api repos/o/app/pulls?state=open&base=main&per_page=100",
             Ok(&json!([[pr]]).to_string()),
         );
@@ -154,7 +154,7 @@ fn ajenos_finds_the_foreign_base_row() {
 /// preview, so it refuses to overwrite it (the file read alone missed it).
 #[test]
 fn aprobar_sin_preview_refuses_over_a_base_row_preview() {
-    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::github::FakeGitHub;
     use relay_engine::aprobar::{aprobar, Aprobacion};
     use relay_engine::firmante::{Firmante, Sistema};
     use relay_git::arbol::GitCli;
@@ -217,7 +217,7 @@ fn aprobar_sin_preview_refuses_over_a_base_row_preview() {
         propio: "opencode",
         sistema: &nadir,
     };
-    let forja = FalsoGitHub::default();
+    let forja = FakeGitHub::default();
     let e = aprobar(&Aprobacion {
         root: &root,
         pr: 7,
@@ -282,7 +282,7 @@ fn prefirma_records_on_a_base_only_receipt() {
 /// Item 5: `revisar ok` judges over the commit of a base-only receipt.
 #[test]
 fn revisar_ok_reads_the_commit_from_a_base_row() {
-    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::github::FakeGitHub;
     use relay_engine::revisar_aplicar::{revisar, Revision};
     use relay_git::arbol::GitCli;
 
@@ -328,7 +328,7 @@ fn revisar_ok_reads_the_commit_from_a_base_row() {
         causa: "",
         por: "PM-x",
         git: &GitCli,
-        forja: &FalsoGitHub::default(),
+        forja: &FakeGitHub::default(),
         relay: Path::new("/no/existe/bin/relay"),
     })
     .unwrap();
@@ -365,25 +365,25 @@ fn merge_readers_answer_from_base_rows() {
 /// (pending without signatures, like the file fixture).
 #[test]
 fn merge_si_cumple_reads_the_head_from_a_base_row() {
-    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::github::FakeGitHub;
     use relay_engine::merge_auto::{merge_si_cumple, Auto, Resultado, Veredicto};
     use relay_git::arbol::GitCli;
 
-    let mut repo = Repo::nuevo().unwrap();
+    let mut repo = Repo::new().unwrap();
     let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
     let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
-    repo.escribir(".agent-relay/proyecto.toml", "ui = false\n")
+    repo.write(".agent-relay/proyecto.toml", "ui = false\n")
         .unwrap();
-    repo.escribir("a.txt", "uno\n").unwrap();
-    repo.cometer("base").unwrap();
+    repo.write("a.txt", "uno\n").unwrap();
+    repo.commit("base").unwrap();
     let main = repo.head().to_string();
     repo.git(&["update-ref", "refs/remotes/origin/main", main.as_str()])
         .unwrap();
-    repo.escribir("a.txt", "dos\n").unwrap();
-    repo.cometer("pr").unwrap();
+    repo.write("a.txt", "dos\n").unwrap();
+    repo.commit("pr").unwrap();
     let head = repo.head().to_string();
     std::fs::write(
         root.join(".lanzar/log"),
@@ -400,7 +400,7 @@ fn merge_si_cumple_reads_the_head_from_a_base_row() {
         ".delivery",
         json!({"pr": 7, "pr_head": head, "project": project, "commit": "c1", "preview": ""}),
     );
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let r = merge_si_cumple(&Auto {
         root: &root,
         pr: 7,
@@ -418,29 +418,29 @@ fn merge_si_cumple_reads_the_head_from_a_base_row() {
 /// Item 6: `mergear --pr` resolves and queues from base rows alone.
 #[test]
 fn mergear_by_pr_queues_from_a_base_row() {
-    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::testkit::github::FakeGitHub;
     use relay_engine::lanzamiento::ubicacion;
     use relay_engine::merge_cli::{mergear, Mergear};
     use relay_git::arbol::GitCli;
 
-    let mut repo = Repo::nuevo().unwrap();
+    let mut repo = Repo::new().unwrap();
     let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
     let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
-    repo.escribir(
+    repo.write(
         ".agent-relay/proyecto.toml",
         &format!("ui = false\ngestion = '{}'\n", gestion.display()),
     )
     .unwrap();
-    repo.escribir("a.txt", "uno\n").unwrap();
-    repo.cometer("base").unwrap();
+    repo.write("a.txt", "uno\n").unwrap();
+    repo.commit("base").unwrap();
     let main = repo.head().to_string();
     repo.git(&["update-ref", "refs/remotes/origin/main", main.as_str()])
         .unwrap();
-    repo.escribir("a.txt", "dos\n").unwrap();
-    repo.cometer("pr").unwrap();
+    repo.write("a.txt", "dos\n").unwrap();
+    repo.commit("pr").unwrap();
     let head = repo.head().to_string();
     std::fs::write(
         gestion.join(".sesiones/aprobaciones.jsonl"),
@@ -466,7 +466,7 @@ fn mergear_by_pr_queues_from_a_base_row() {
                "pm": "PM-x", "preview": "",
                "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}}),
     );
-    let f = FalsoGitHub::default();
+    let f = FakeGitHub::default();
     let out = mergear(&Mergear {
         root: &root,
         pedido: None,

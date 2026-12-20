@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 use relay_core::epoch_of;
-use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::github::FakeGitHub;
 use relay_request::deploy;
 use serde_json::json;
 
@@ -82,7 +82,7 @@ fn aviso_nombra_el_bloqueo() {
 
 #[test]
 fn gh_caido_no_tumba_el_flujo() {
-    let gh = FalsoGitHub::default().con("repo visto", Ok("o/r"));
+    let gh = FakeGitHub::default().with("repo visto", Ok("o/r"));
     assert_eq!(
         deploy::estado(&gh, "/repo", &"a".repeat(40))["estado"],
         "desconocido"
@@ -93,21 +93,21 @@ fn gh_caido_no_tumba_el_flujo() {
 #[test]
 fn repo_de_github_sale_del_remoto_sin_repo_view() {
     // No "repo view" answer: calling it would fail the test.
-    let gh = FalsoGitHub::default()
-        .con("repo visto", Ok("o/r"))
-        .con("api repos/o/r/commits/abc/statuses", Ok("[]"));
+    let gh = FakeGitHub::default()
+        .with("repo visto", Ok("o/r"))
+        .with("api repos/o/r/commits/abc/statuses", Ok("[]"));
     assert_eq!(deploy::estado(&gh, "/repo", "abc")["estado"], "sin_estado");
 }
 
 #[test]
 fn remoto_no_github_mantiene_repo_view() {
-    let gh = FalsoGitHub::default()
-        .con(
+    let gh = FakeGitHub::default()
+        .with(
             "repo visto",
             Err("origin no identifica un repositorio owner/name"),
         )
-        .con("repo view", Ok("o/r"))
-        .con(
+        .with("repo view", Ok("o/r"))
+        .with(
             "api repos/o/r/deployments?per_page=100",
             Ok(r#"[{"created_at": "2026-11-10T18:00:00Z"}]"#),
         );
