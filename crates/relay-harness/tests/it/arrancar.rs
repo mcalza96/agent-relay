@@ -124,6 +124,50 @@ fn a_silent_cli_is_killed_at_the_limit() {
     assert!(fallo.salida.contains("no sessionID"), "{}", fallo.salida);
 }
 
+/// LANZAMIENTO-SIN-DEV: a silent wait is the service not answering, and the
+/// failure says so instead of the engine inferring it 600 s later.
+#[test]
+fn a_silent_wait_reports_the_service_as_its_cause() {
+    use relay_core::evento::CausaCaida;
+    let d = tempfile::tempdir().unwrap();
+    let fallo = arrancar(
+        &sh("sleep 30"),
+        "p",
+        d.path(),
+        &d.path().join("o"),
+        &[],
+        &sesion_de_linea,
+        Duration::from_millis(300),
+    )
+    .unwrap_err();
+    assert!(fallo.agotado);
+    assert_eq!(fallo.causa(), CausaCaida::ServicioCaido);
+}
+
+/// LANZAMIENTO-SIN-DEV: a session printed by a process that already ended
+/// opened and died without a first message: the failure keeps the session
+/// and the exit code instead of trusting an id nobody will use.
+#[test]
+fn a_session_from_an_ended_process_reports_the_session_without_a_message() {
+    use relay_core::evento::CausaCaida;
+    let d = tempfile::tempdir().unwrap();
+    let fallo = arrancar(
+        &sh(r#"echo "{\"sessionID\":\"ses_efimera\"}"; exit 4"#),
+        "p",
+        d.path(),
+        &d.path().join("o"),
+        &[],
+        &sesion_de_linea,
+        Duration::from_secs(10),
+    )
+    .unwrap_err();
+    assert_eq!(
+        (fallo.sesion.as_deref(), fallo.codigo),
+        (Some("ses_efimera"), Some(4))
+    );
+    assert_eq!(fallo.causa(), CausaCaida::SesionSinMensaje);
+}
+
 /// A released dev that ends is reaped: its pid stops answering as alive.
 /// Without the reaper a long-lived launcher keeps it as a zombie, which
 /// still answers `kill -0`, so its watcher never ends.

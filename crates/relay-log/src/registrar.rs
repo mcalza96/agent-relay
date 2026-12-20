@@ -6,7 +6,7 @@
 
 use relay_core::efecto::Efecto;
 use relay_core::estado::{Estado, Pedido};
-use relay_core::evento::{Actor, ApprovalSource, Evento, Instante};
+use relay_core::evento::{Actor, ApprovalSource, CausaCaida, Evento, Instante};
 use relay_core::ids::{ArbolId, IntentoId, PedidoId, SesionId, Sha, Ticket};
 use relay_core::transicion::Transicion;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -704,6 +704,9 @@ fn one_event(
             motivo: motivo_doc()?,
             actor: a(),
             en: t(),
+            // LANZAMIENTO-SIN-DEV: the adapter's cause rides the receipt as
+            // data; a legacy or unknown value never invents one.
+            causa: CausaCaida::parse(texto_o(datos, "causa", "")),
         }),
         Estado::Devuelto => Ok(Evento::Devuelto {
             pedido: p(),

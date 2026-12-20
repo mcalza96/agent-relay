@@ -181,6 +181,7 @@ fn build_event(
             motivo: convert(texto(data, "motivo"), "motivo", Ok)?,
             actor,
             en: at,
+            causa: relay_core::evento::CausaCaida::parse(texto(data, "causa")),
         }),
         "Devuelto" => Ok(Evento::Devuelto {
             pedido,

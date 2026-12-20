@@ -249,6 +249,7 @@ fn catalog_events(verde: bool) -> Option<Vec<Evento>> {
             motivo: "boom".to_string(),
             actor: actor.clone(),
             en: en.clone(),
+            causa: None,
         },
         Evento::Devuelto {
             pedido: pedido.clone(),

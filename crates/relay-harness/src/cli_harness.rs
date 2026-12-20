@@ -481,6 +481,18 @@ impl Lanzar for CliHarness {
         matches!(self.sabor, Sabor::Codex | Sabor::Grok)
             && salida.to_lowercase().contains("usage limit")
     }
+
+    /// Why no usable session came out (LANZAMIENTO-SIN-DEV): each CLI names
+    /// its own service failure in its own words; the shared markers plus the
+    /// per-sabor ones decide here, and the nucleus only sees the cause.
+    fn causa(&self, falla: &crate::arrancar::SinSesion) -> relay_core::evento::CausaCaida {
+        let marcas: &[&str] = match self.sabor {
+            Sabor::Claude => &["daemon", "api error: 5"],
+            Sabor::Codex => &["stream error", "502"],
+            Sabor::Grok => &["model_not_found", "503"],
+        };
+        crate::arrancar::causa_de_lanzamiento(falla, marcas)
+    }
 }
 
 impl Harness for CliHarness {

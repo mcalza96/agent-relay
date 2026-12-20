@@ -190,6 +190,12 @@ pub enum Evento {
         motivo: String,
         actor: Actor,
         en: Instante,
+        /// Por qué no hubo sesión usable, cuando el adapter del harness lo
+        /// reportó (LANZAMIENTO-SIN-DEV): dato tipado, nunca texto libre.
+        /// `None` en las filas anteriores al campo y en las caídas que no
+        /// vienen de un lanzamiento.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        causa: Option<CausaCaida>,
     },
     /// Devuelto para reintentar o reubicar, con motivo.
     Devuelto {
@@ -355,6 +361,57 @@ impl ApprovalSource {
 pub enum ReturnCause {
     /// The reviewers' combined verdict (VEREDICTO-COMBINADO).
     Review,
+}
+
+/// Why one launch ended without a usable session (`Caido.causa`).
+///
+/// The harness adapter reports it at launch time (LANZAMIENTO-SIN-DEV): the
+/// nucleus never infers it from a timeout, and never names a harness. Each
+/// adapter translates its own signs into this enum.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CausaCaida {
+    /// The harness service did not answer (down or unresponsive): waiting and
+    /// retrying is the decision, not a dev failure.
+    ServicioCaido,
+    /// The harness process ended before the session worked; its code and
+    /// output are the detail.
+    ProcesoTerminado,
+    /// The session opened but never sent its first message.
+    SesionSinMensaje,
+}
+
+impl CausaCaida {
+    /// Stable name written into receipts and events.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ServicioCaido => "servicio_caido",
+            Self::ProcesoTerminado => "proceso_terminado",
+            Self::SesionSinMensaje => "sesion_sin_mensaje",
+        }
+    }
+
+    /// Parses the stable name; an unknown one is `None` (a legacy row never
+    /// invents a cause).
+    #[must_use]
+    pub fn parse(texto: &str) -> Option<Self> {
+        match texto {
+            "servicio_caido" => Some(Self::ServicioCaido),
+            "proceso_terminado" => Some(Self::ProcesoTerminado),
+            "sesion_sin_mensaje" => Some(Self::SesionSinMensaje),
+            _ => None,
+        }
+    }
+
+    /// Whether the cause is the service, not the dev: the launcher waits and
+    /// retries instead of burning the attempt.
+    #[must_use]
+    pub fn es_servicio(self) -> bool {
+        self == Self::ServicioCaido
+    }
 }
 
 /// How sure a reviewer lens is of its verdict (`Revisado`). A lens that left

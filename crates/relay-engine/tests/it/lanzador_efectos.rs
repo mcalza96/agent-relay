@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod lanzar_doble {
+    use relay_core::evento::CausaCaida;
     use relay_engine::lanzador::lanzar::{FallaCli, Mundo};
     use serde_json::Value;
     #[derive(Default)]
@@ -44,6 +45,19 @@ mod lanzar_doble {
         }
         fn pausar_harness(&mut self, h: &str, _: Option<&str>) {
             self.hechos.push(format!("pausa {h}"));
+        }
+        fn sin_sesion(
+            &mut self,
+            _: &mut Value,
+            causa: CausaCaida,
+            detalle: &str,
+            sesion: Option<&str>,
+        ) {
+            self.hechos.push(format!(
+                "sin_sesion {} {detalle} {}",
+                causa.as_str(),
+                sesion.unwrap_or("")
+            ));
         }
         fn avisar(&mut self, _: &Value, m: &str) {
             self.hechos.push(format!("aviso {m}"));
@@ -127,6 +141,48 @@ fn a_launch_blocks_before_the_cli_requeues_on_quota_and_is_uncertain_without_a_s
     assert!(
         !inc.hechos.iter().any(|h| h.starts_with("mover")),
         "the claim stays"
+    );
+}
+
+/// LANZAMIENTO-SIN-DEV: the adapter's cause reaches the engine as data and
+/// decides at once; the engine never waits 600 s to infer it.
+#[test]
+fn the_adapter_cause_decides_the_failed_launch() {
+    use lanzar_doble::M;
+    use relay_core::evento::CausaCaida;
+    use relay_engine::lanzador::lanzar::{lanzar, FallaCli};
+    let falla = |causa, sesion: Option<String>| FallaCli::SinSesion {
+        causa,
+        detalle: "el servicio no responde".into(),
+        sesion,
+    };
+    let mut serv = M {
+        cli: Some(Err(falla(CausaCaida::ServicioCaido, None))),
+        ..M::default()
+    };
+    assert_eq!(
+        lanzar(&mut serv, &mut serde_json::json!({"id": "P1"}), 9),
+        None
+    );
+    assert_eq!(
+        serv.hechos.last().map(String::as_str),
+        Some("sin_sesion servicio_caido el servicio no responde ")
+    );
+
+    let mut dev = M {
+        cli: Some(Err(falla(
+            CausaCaida::SesionSinMensaje,
+            Some("ses_1".into()),
+        ))),
+        ..M::default()
+    };
+    assert_eq!(
+        lanzar(&mut dev, &mut serde_json::json!({"id": "P1"}), 9),
+        None
+    );
+    assert_eq!(
+        dev.hechos.last().map(String::as_str),
+        Some("sin_sesion sesion_sin_mensaje el servicio no responde ses_1")
     );
 }
 

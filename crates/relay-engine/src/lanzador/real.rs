@@ -8,6 +8,7 @@ use super::lanzar::{FallaCli, Mundo};
 use super::prompt::{armar, Contexto};
 use super::tick::qdir;
 use crate::consumidor::ahora_iso;
+use relay_core::evento::CausaCaida;
 use relay_core::json::texto;
 use relay_git::arbol::Git;
 use relay_harness::arrancar::{arrancar_en, LIMITE_CLI};
@@ -85,6 +86,43 @@ pub struct Real<'a, G: Git> {
 impl<G: Git> Real<'_, G> {
     fn ruta(entry: &Value) -> PathBuf {
         PathBuf::from(texto(entry, "_path"))
+    }
+
+    /// Returns a failed launch to the queue for the normal relaunch. With
+    /// `cuenta` the attempt counter grows and, past the bound, the claim is
+    /// held `uncertain` with one notice (a broken CLI never spins); a
+    /// service failure keeps the counter (it is not the dev's fault) and
+    /// always requeues: its wait deadline paces the next try.
+    fn devolver(&mut self, entry: &mut Value, detalle: &str, cuenta: bool) {
+        let intentos = entry.get("intentos").and_then(Value::as_u64).unwrap_or(0);
+        let retener = cuenta && intentos >= super::reconciliar::REINTENTOS_INICIO;
+        if let Some(m) = entry.as_object_mut() {
+            for k in ["launcher_pid", "fase", "cli_desde"] {
+                m.remove(k);
+            }
+            if retener {
+                m.insert("status".into(), json!("uncertain"));
+                m.insert("error".into(), json!(detalle));
+            } else {
+                if cuenta {
+                    m.insert("intentos".into(), json!(intentos + 1));
+                }
+                m.insert("status".into(), json!("pending"));
+                m.insert("error".into(), Value::Null);
+            }
+        }
+        let _ = self.escribir(entry);
+        if retener {
+            self.avisar(
+                entry,
+                &format!(
+                    "el lanzamiento falló {intentos} veces sin sesión ({detalle}); \
+                     reserva retenida, requiere reconciliación"
+                ),
+            );
+            return;
+        }
+        let _ = self.mover(entry, ".json");
     }
 
     /// Spawns `relay lanzar vigia` detached from the launcher; a reaper
@@ -238,12 +276,82 @@ impl<G: Git> Mundo for Real<'_, G> {
                     )),
                 })
             }
-            Err(f) => Err(FallaCli::Otra(if f.salida.is_empty() {
-                format!("el CLI terminó sin sessionID (código {:?})", f.codigo)
-            } else {
-                f.salida
-            })),
+            Err(f) => Err(FallaCli::SinSesion {
+                causa: adapter.causa(&f),
+                detalle: if f.salida.is_empty() {
+                    format!("el CLI terminó sin sessionID (código {:?})", f.codigo)
+                } else {
+                    f.salida
+                },
+                sesion: f.sesion,
+            }),
         }
+    }
+
+    fn sin_sesion(
+        &mut self,
+        entry: &mut Value,
+        causa: CausaCaida,
+        detalle: &str,
+        sesion: Option<&str>,
+    ) {
+        let id = texto(entry, "id").to_string();
+        let ahora = relay_core::entorno::epoch_now();
+        // Service down is not the dev's failure: wait for it, tell the owner
+        // once per episode and keep the attempt, never relaunch blindly.
+        if causa.es_servicio() {
+            super::reintento::registrar(self.root, super::reintento::SERVICIO_CAIDO, ahora);
+            if super::reintento::avisar_servicio(self.root) {
+                self.avisar(
+                    entry,
+                    &format!(
+                        "el servicio del harness no responde: {detalle}. \
+                         Reintento con espera; no se relanza a ciegas."
+                    ),
+                );
+            }
+            self.devolver(entry, detalle, false);
+            return;
+        }
+        if let Some(sid) = sesion.filter(|s| !s.is_empty()) {
+            // The session opened and died before its first message: record
+            // it (Lanzado + Arrancado) and land the attempt `Caido` with the
+            // adapter's cause as data, right away, never after a blind wait.
+            if self.registrar(entry, sid).is_ok() {
+                let mut datos = serde_json::Map::new();
+                datos.insert("motivo".into(), json!(detalle));
+                datos.insert("causa".into(), json!(causa.as_str()));
+                let caido = relay_request::recibo_escritor::actualizar(
+                    self.root,
+                    &id,
+                    &relay_request::recibo_escritor::Cambio {
+                        a: Some("sin_entrega".into()),
+                        datos,
+                        ..relay_request::recibo_escritor::Cambio::default()
+                    },
+                    "lanzador",
+                )
+                .is_ok();
+                // The session is recorded either way: never requeue it. If
+                // the projection did not land, the stuck sweep takes the
+                // receipt with its own notice.
+                self.avisar(
+                    entry,
+                    &format!(
+                        "el dev abrió la sesión {sid} y murió sin el primer mensaje{}{detalle}",
+                        if caido {
+                            ""
+                        } else {
+                            " (no se pudo marcar Caido; el barrido lo tomará): "
+                        }
+                    ),
+                );
+                return;
+            }
+        }
+        // A dev failure without a usable session: back to the queue for the
+        // normal relaunch (bounded, so a broken CLI never spins).
+        self.devolver(entry, detalle, true);
     }
 
     fn sesion_recuperada(&mut self, entry: &Value) -> Option<String> {
@@ -272,7 +380,20 @@ impl<G: Git> Mundo for Real<'_, G> {
         if let (Some(m), Some(h)) = (entry.as_object_mut(), self.hospedado.clone()) {
             m.insert("superficie".into(), h);
         }
-        super::registrar::registrar(self.root, &entry, sid, self.harness, self.dev, &ahora_iso())
+        let hecho = super::registrar::registrar(
+            self.root,
+            &entry,
+            sid,
+            self.harness,
+            self.dev,
+            &ahora_iso(),
+        );
+        if hecho.is_ok() {
+            // A session really started: the service-down episode is over, so
+            // the next one notifies again.
+            super::reintento::limpiar_servicio(self.root);
+        }
+        hecho
     }
 
     fn registrada(&mut self, id: &str) -> Option<String> {

@@ -138,6 +138,7 @@ fn all_events(verde: bool) -> Vec<Evento> {
             motivo: "boom".to_string(),
             actor: a.clone(),
             en: t.clone(),
+            causa: None,
         },
         Evento::Devuelto {
             pedido: p.clone(),
