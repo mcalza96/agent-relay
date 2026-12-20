@@ -12,7 +12,7 @@
 
 use relay_core::entorno::{Reloj, Sistema};
 use relay_core::estado::EscalationClass;
-use relay_core::evento::{Actor, Evento, Instante, ReturnCause};
+use relay_core::evento::{Actor, Evento, ReturnCause};
 use relay_core::ids::{IntentoId, PedidoId, Sha};
 use relay_core::json::texto;
 use serde_json::Value;
@@ -64,10 +64,6 @@ pub struct Hallazgo {
 struct UltimoRevisado {
     lente: String,
     n_blocking: u32,
-}
-
-fn ahora() -> Instante {
-    Sistema.ahora()
 }
 
 fn actor() -> Result<Actor, String> {
@@ -408,7 +404,7 @@ fn escalar(root: &Path, pedido: &PedidoId, ronda: usize, ultima: &Devuelto) -> R
             ultima.actor, ultima.fecha, ultima.motivo
         ),
         actor: actor()?,
-        en: ahora(),
+        en: Sistema.ahora(),
     };
     registrar(root, &evento, "rework")
 }
@@ -455,7 +451,7 @@ pub fn tras_devuelto(root: &Path, pedido: &str) -> Result<Obra, String> {
         intento: IntentoId::nuevo(intento_txt.clone()).map_err(|e| e.to_string())?,
         base: Sha::nuevo(d.base.clone()).map_err(|e| e.to_string())?,
         actor: actor()?,
-        en: ahora(),
+        en: Sistema.ahora(),
     };
     registrar(root, &evento, "rework")?;
     let prompt_txt = prompt.to_string_lossy().to_string();
@@ -490,7 +486,7 @@ pub fn tras_devuelto(root: &Path, pedido: &str) -> Result<Obra, String> {
                 intento: IntentoId::nuevo(intento_txt.clone()).map_err(|x| x.to_string())?,
                 motivo: motivo.clone(),
                 actor: actor()?,
-                en: ahora(),
+                en: Sistema.ahora(),
                 causa: None,
             };
             let _ = registrar(root, &caido, "rework");
@@ -499,7 +495,7 @@ pub fn tras_devuelto(root: &Path, pedido: &str) -> Result<Obra, String> {
                 class: EscalationClass::UnclassifiedFailure,
                 detail: motivo.clone(),
                 actor: actor()?,
-                en: ahora(),
+                en: Sistema.ahora(),
             };
             let _ = registrar(root, &escalado, "rework");
             Err(motivo)
