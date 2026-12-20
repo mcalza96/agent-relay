@@ -9,8 +9,6 @@ pub enum Motivo {
     NoLanzar,
     /// A request for the same ticket is still open.
     PedidoAbierto { id: String },
-    /// No owning PM for the lane.
-    SinPm,
     /// A previous part of the same ticket is not integrated yet.
     ParteAnterior { siguiente: String },
     /// Open dependencies.
@@ -40,7 +38,6 @@ impl Motivo {
         match self {
             Motivo::NoLanzar => "marca «NO lanzar»".to_string(),
             Motivo::PedidoAbierto { id } => format!("pedido abierto: {id}"),
-            Motivo::SinPm => "sin PM dueño para la lane".to_string(),
             Motivo::ParteAnterior { siguiente } => {
                 format!("parte anterior sin integrar: {siguiente}")
             }

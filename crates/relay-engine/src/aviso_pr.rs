@@ -361,15 +361,16 @@ pub fn linea_aviso(a: &LineaAviso) -> String {
         ticket
     };
     let pm = texto(entry.get("pm"));
-    let pm = if pm.is_empty() { "?".to_string() } else { pm };
     let mut partes = vec![
         format!("PR #{pr}"),
         head12.clone(),
         base_ticket,
-        format!("PM {pm}"),
         resumen_gate(a.filas, entry, data),
         format!("firma {}", firmas.join("+")),
     ];
+    if !pm.is_empty() {
+        partes.insert(3, format!("PM {pm}"));
+    }
     let candados = a.candados.unwrap_or("");
     if !candados.is_empty() {
         partes.push(candados.to_string());

@@ -76,9 +76,7 @@ fn texto_encargo(e: &Encargo<'_>) -> String {
          3. Prohibido: push, PR, merge o preview; publicar; cambiar modelo o configuración; \
          editar `STATUS.md`: el tablero se deriva de tu entrega; leer sets ocultos. \
          Lo que necesite sesión va en `## Qué mirar con sesión` del reporte.\n\
-         4. Después de entregar avisa a tu PM por buzón con el ticket, el reporte y el `gate_pedido`, \
-         y termina: no esperes el gate; el veredicto del gate le llega al PM. \
-         Si algo del gate parece necesitar cambio: STOP y reporta.\n",
+         4. Si algo del gate parece necesitar cambio: STOP y reporta. Entrega y termina.\n",
         ticket = e.ticket,
         ruta_ticket = e.ruta_ticket,
         reporte = e.reporte,
@@ -262,10 +260,7 @@ pub fn lanzar_auto(
         if encolados.len() >= POR_TICK {
             break;
         }
-        let (Some(ticket), Some(pm)) = (
-            c.get("ticket").and_then(Value::as_str),
-            c.get("pm").and_then(Value::as_str),
-        ) else {
+        let Some(ticket) = c.get("ticket").and_then(Value::as_str) else {
             continue;
         };
         let (prompt, es_canonico) = match primero(&gestion, "prompts", &format!("{ticket}-dev.md"))
@@ -294,7 +289,7 @@ pub fn lanzar_auto(
         let (prompt_s, project_s) = (prompt.to_string_lossy(), project.to_string_lossy());
         let q = Pedido {
             root,
-            pm,
+            pm: None,
             ticket,
             prompt: &prompt_s,
             sender: Some("lanzador"),
@@ -335,7 +330,7 @@ pub fn lanzar_auto(
                 clase: "resultado",
                 remitente: "lanzador",
                 texto: &aviso,
-                pm: Some(pm),
+                pm: None,
                 ticket: Some(ticket),
                 ..Envio::default()
             },

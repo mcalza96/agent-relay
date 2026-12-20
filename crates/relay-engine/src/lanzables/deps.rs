@@ -4,50 +4,6 @@
 
 use std::collections::BTreeSet;
 
-/// Owning mailbox of a lane cell (`pm/ejecutable` → `PM-ejecutable`).
-///
-/// Case-insensitive like `re.match(r"(?i)pm[/-](.+)", token)`; without the
-/// prefix the token itself must name a mailbox.
-pub fn pm_de_lane(lane: &str, pms: &[String]) -> Option<String> {
-    let token = lane
-        .split(|c: char| c.is_whitespace() || c == '(')
-        .next()
-        .unwrap_or("");
-    let mut rest = None;
-    for prefijo in ["pm/", "pm-", "PM/", "PM-"] {
-        if let Some(r) = token.strip_prefix(prefijo) {
-            if !r.is_empty() {
-                rest = Some(r);
-            }
-            break;
-        }
-    }
-    // `Pm/` and other cases: ASCII case-insensitive `pm[/-]`.
-    let resto = rest.or_else(|| {
-        if token.len() > 3
-            && token[..2].eq_ignore_ascii_case("pm")
-            && (token.as_bytes()[2] == b'/' || token.as_bytes()[2] == b'-')
-            && !token[3..].is_empty()
-        {
-            Some(&token[3..])
-        } else {
-            None
-        }
-    });
-    let candidatos: Vec<String> = match resto {
-        Some(r) => vec![format!("PM-{r}")],
-        None => vec![token.to_string()],
-    };
-    for cand in candidatos {
-        for pm in pms {
-            if pm.eq_ignore_ascii_case(&cand) {
-                return Some(pm.clone());
-            }
-        }
-    }
-    None
-}
-
 /// Whether any cell carries the «NO lanzar» mark (word-boundaried, ASCII).
 pub fn sin_lanzar(celdas: &str) -> bool {
     let lower = celdas.to_lowercase();

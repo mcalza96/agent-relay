@@ -82,9 +82,14 @@ fn lanzables_json_trae_los_tickets_y_motivos() {
         let got = por_ticket
             .get(ticket)
             .unwrap_or_else(|| panic!("falta {ticket}"));
-        for clave in ["motivo", "pm", "files", "avisar", "cumplidas", "alertas"] {
+        for clave in ["motivo", "files", "avisar", "cumplidas", "alertas"] {
             assert_eq!(got.get(clave), fila.get(clave), "{clave} de {ticket}");
         }
+        // LANZAR-SIN-PM: a lane is a grouping, not an owner.
+        assert!(
+            got.get("pm").is_none_or(|v| v.is_null()),
+            "pm de {ticket}: {got}"
+        );
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

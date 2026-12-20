@@ -69,9 +69,6 @@ fn prepare_creates_the_locked_worktree_once_and_refuses_another_requests_folder(
                 .correr(p, &["rev-parse", "HEAD"])
                 .map_err(|e| e.to_string())
         }
-        fn lanzable(&self, _: &Path, _: &serde_json::Value) -> Result<(), String> {
-            Ok(())
-        }
         fn validar_base(&self, _: &Path, _: &str, _: &str) -> Result<(), String> {
             Ok(())
         }
@@ -129,9 +126,6 @@ fn a_retry_branch_without_the_rescued_sha_fails_loudly_and_the_normal_case_uses_
             GitCli
                 .correr(p, &["rev-parse", "HEAD"])
                 .map_err(|e| e.to_string())
-        }
-        fn lanzable(&self, _: &Path, _: &serde_json::Value) -> Result<(), String> {
-            Ok(())
         }
         fn validar_base(&self, _: &Path, _: &str, _: &str) -> Result<(), String> {
             Ok(())
