@@ -1110,8 +1110,6 @@ impl PasoMotor<'_> {
             crate::reglas::lanzar_tick(&mut lanzamiento, &filas, &mut vista, pendiente),
             crate::lanzador::uno::Resultado::Lanzado(_)
         );
-        // REGISTRO-TRAS-MERGE D: tras avanzar, el tick empuja a los PM
-        // inactivos con trabajo (evento, no ronda).
         let mut salidas = if lanzo {
             vec![format!("motor: lanzó un pedido en {}", inbox.display())]
         } else if avance {
@@ -1119,14 +1117,6 @@ impl PasoMotor<'_> {
         } else {
             Vec::new()
         };
-        if alcance.is_none() {
-            salidas.extend(crate::empujon::pasar_inactivos(
-                inbox,
-                repo,
-                ahora,
-                &mut efectos,
-            ));
-        }
         salidas.extend(salidas_quieta);
         // Rule failures surface as notices (counted as alarms by the tick),
         // so every line here is applied work.

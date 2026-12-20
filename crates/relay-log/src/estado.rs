@@ -10,6 +10,7 @@
 //! `lineas` and `sesiones` facts, the row never passes through the
 //! request state machine. This module is the only writer.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use rusqlite::{params, Connection};
@@ -51,6 +52,24 @@ pub fn registrar(base: &Connection, clave: &str, datos: &str, ts: &str) -> Resul
         params![clave, datos, ts],
     )?;
     Ok(())
+}
+
+/// Every row whose key starts with `prefijo`, key to payload, sorted by key.
+/// A missing database or table reads as no rows: callers start from empty.
+#[must_use]
+pub fn con_prefijo(root: &Path, prefijo: &str) -> BTreeMap<String, String> {
+    let Some(base) = crate::connection_for(root) else {
+        return BTreeMap::new();
+    };
+    let Ok(mut consulta) = base.prepare(
+        "SELECT clave, datos FROM estado_residual WHERE clave LIKE ?1 || '%' ORDER BY clave",
+    ) else {
+        return BTreeMap::new();
+    };
+    let Ok(filas) = consulta.query_map([prefijo], |fila| Ok((fila.get(0)?, fila.get(1)?))) else {
+        return BTreeMap::new();
+    };
+    filas.filter_map(Result::ok).collect()
 }
 
 /// Removes the state row under `clave`; an absent database reads as

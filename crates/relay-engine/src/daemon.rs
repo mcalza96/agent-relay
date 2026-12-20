@@ -466,11 +466,9 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     let inicio = Instant::now();
     let mut ms_drenar = Duration::ZERO;
     let mut ms_drain_notices = Duration::ZERO;
-    let mut ms_stuck = Duration::ZERO;
     let mut ms_prune = Duration::ZERO;
     let mut ms_preview = Duration::ZERO;
     let mut cpu_drain_notices = 0.0;
-    let mut cpu_stuck = 0.0;
     let mut cpu_prune = 0.0;
     let mut cpu_preview = 0.0;
     let mut ms_pendiente = Duration::ZERO;
@@ -655,19 +653,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                     );
                     ms_drain_notices += marca.elapsed();
                     cpu_drain_notices += cpu_now_ms() - cpu;
-                    // 3a. Stuck tickets become obligations (EVENTOS-TRABADOS).
-                    let marca = Instant::now();
-                    let cpu = cpu_now_ms();
-                    let mut lineas = crate::trabados_pase::pasar_si_toca(
-                        &base,
-                        &raiz,
-                        Some(casa),
-                        ahora as i64,
-                        &cuando,
-                        &efectos,
-                    );
-                    ms_stuck += marca.elapsed();
-                    cpu_stuck += cpu_now_ms() - cpu;
+                    let mut lineas = Vec::new();
                     // 3b. Terminal requests whose worktree outlived the
                     // transition effect (live session at the time) free it
                     // once the guards allow, and the orphan sweep retires
@@ -859,21 +845,19 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         ("alarmas".to_string(), ms_totales(ms_alarmas)),
         ("drenar".to_string(), ms_totales(ms_drenar)),
         ("drain_notices".to_string(), ms_totales(ms_drain_notices)),
-        ("stuck".to_string(), ms_totales(ms_stuck)),
         ("prune".to_string(), ms_totales(ms_prune)),
         ("preview".to_string(), ms_totales(ms_preview)),
         ("pendiente".to_string(), ms_totales(ms_pendiente)),
         ("reconciliar".to_string(), ms_totales(ms_reconciliar)),
         ("reglas".to_string(), ms_totales(ms_reglas)),
     ]);
-    let cpu_drenar = cpu_drain_notices + cpu_stuck + cpu_prune + cpu_preview + cpu_pendiente;
+    let cpu_drenar = cpu_drain_notices + cpu_prune + cpu_preview + cpu_pendiente;
     reporte.cpu_ms = BTreeMap::from([
         ("drenar".to_string(), cpu_ms_totales(cpu_drenar)),
         (
             "drain_notices".to_string(),
             cpu_ms_totales(cpu_drain_notices),
         ),
-        ("stuck".to_string(), cpu_ms_totales(cpu_stuck)),
         ("prune".to_string(), cpu_ms_totales(cpu_prune)),
         ("preview".to_string(), cpu_ms_totales(cpu_preview)),
         ("pendiente".to_string(), cpu_ms_totales(cpu_pendiente)),

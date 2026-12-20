@@ -50,6 +50,26 @@ fn residual_state_roundtrips_overwrites_and_deletes_by_key() {
         "{\"waketime\":\"w\"}"
     );
 
+    // Every row under a prefix, for the passes that keep one card per key.
+    assert!(relay_log::estado::con_prefijo(root, "motivo:").is_empty());
+    valor(relay_log::estado::guardar(
+        root,
+        "motivo:T-1",
+        "{\"desde\":1}",
+    ));
+    valor(relay_log::estado::guardar(
+        root,
+        "motivo:T-2",
+        "{\"desde\":2}",
+    ));
+    let motivo = relay_log::estado::con_prefijo(root, "motivo:");
+    assert_eq!(motivo.len(), 2);
+    assert_eq!(
+        motivo.get("motivo:T-2").map(String::as_str),
+        Some("{\"desde\":2}")
+    );
+    assert!(relay_log::estado::con_prefijo(root, "otro:").is_empty());
+
     valor(relay_log::estado::borrar(root, "away"));
     assert_eq!(relay_log::estado::leer(root, "away"), None);
     assert!(relay_log::estado::leer(root, "reposo").is_some());
