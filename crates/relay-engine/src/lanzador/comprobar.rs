@@ -1,12 +1,10 @@
 //! The real [`Comprobaciones`] of `prepare` (RUST-91A-LANZADOR L3): fresh
-//! `origin/main`, the launchable row (`request.check_launch`), a line
-//! brought up to date, the canonical entries and the base checks, and the
-//! worktree seed.
+//! `origin/main`, a line brought up to date, the canonical entries and the
+//! base checks, and the worktree seed.
 
 use super::preparar::{sembrar, Comprobaciones};
 use relay_dist::canonicas::{errores, validar_auto_hospedada, validar_consumidor, Instalacion};
 use relay_git::arbol::Git;
-use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 const MAIN: &str = "refs/remotes/origin/main^{commit}";
@@ -87,20 +85,6 @@ impl<G: Git> Comprobaciones for Reales<'_, G> {
     fn main_fresco(&self, project: &Path) -> Result<String, String> {
         self.g(project, &["fetch", "origin", "main"])?;
         self.g(project, &["rev-parse", MAIN])
-    }
-
-    fn lanzable(&self, gestion: &Path, entry: &Value) -> Result<(), String> {
-        match crate::launch_check::check_launch(
-            gestion,
-            entry.get("id").and_then(Value::as_str).unwrap_or(""),
-            entry.get("ticket").and_then(Value::as_str),
-            entry
-                .get("retry")
-                .is_some_and(|r| r.as_bool() == Some(true)),
-        ) {
-            Some(e) => Err(e),
-            None => Ok(()),
-        }
     }
 
     fn validar_base(&self, project: &Path, base: &str, main: &str) -> Result<(), String> {

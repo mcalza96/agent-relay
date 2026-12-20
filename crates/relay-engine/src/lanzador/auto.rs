@@ -101,7 +101,7 @@ fn canonico(
          Sesión nueva, un solo encargo, one-shot. No tienes memoria de trabajo anterior: \
          todo lo que necesitas está en los archivos que cita este prompt.\n\n\
          1. Lee el ticket: {ruta_ticket}. Es la única fuente de la tarea.\n\
-         2. Lee las reglas de la skill en {skill_md} y {prompts_md} antes de empezar (reporte y aviso al PM).\n\
+         2. Lee las reglas de la skill en {skill_md} y {prompts_md} antes de empezar (reporte).\n\
          3. Entrega (D-26b): corre los tests de lo que tocaste; haz commit de tus archivos; nombra cada ruta tocada fuera del ticket en `## Decisiones fuera del ticket` con una línea de porqué; \
          escribe {reporte} citando el SHA (`git rev-parse HEAD`); regístralo con \
          `{entrega}`. \
@@ -109,9 +109,7 @@ fn canonico(
          4. Prohibido: push, PR, merge o preview; publicar; cambiar modelo o configuración; \
          editar `STATUS.md`: el tablero se deriva de tu entrega; leer sets ocultos. \
          Lo que necesite sesión va en `## Qué mirar con sesión` del reporte.\n\
-         5. Después de entregar avisa a tu PM por buzón con el ticket, el reporte y el `gate_pedido`, \
-         y termina: no esperes el gate; el veredicto del gate le llega al PM. \
-         Si algo del gate parece necesitar cambio: STOP y reporta.\n"
+         5. Si algo del gate parece necesitar cambio: STOP y reporta. Entrega y termina.\n"
     );
     let dir = qdir(root).join("prompts-auto");
     std::fs::create_dir_all(&dir)?;
@@ -244,10 +242,7 @@ pub fn lanzar_auto(
         if encolados.len() >= POR_TICK {
             break;
         }
-        let (Some(ticket), Some(pm)) = (
-            c.get("ticket").and_then(Value::as_str),
-            c.get("pm").and_then(Value::as_str),
-        ) else {
+        let Some(ticket) = c.get("ticket").and_then(Value::as_str) else {
             continue;
         };
         let (prompt, es_canonico) = match primero(&gestion, "prompts", &format!("{ticket}-dev.md"))
@@ -276,7 +271,7 @@ pub fn lanzar_auto(
         let (prompt_s, project_s) = (prompt.to_string_lossy(), project.to_string_lossy());
         let q = Pedido {
             root,
-            pm,
+            pm: None,
             ticket,
             prompt: &prompt_s,
             sender: Some("lanzador"),
@@ -317,7 +312,7 @@ pub fn lanzar_auto(
                 clase: "resultado",
                 remitente: "lanzador",
                 texto: &aviso,
-                pm: Some(pm),
+                pm: None,
                 ticket: Some(ticket),
                 ..Envio::default()
             },
