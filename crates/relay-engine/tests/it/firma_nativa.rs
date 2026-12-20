@@ -105,7 +105,6 @@ fn the_owners_merge_marker_marks_the_signature_that_names_it() {
     let j = Juicio {
         project: &c.project,
         root: &c.root,
-        gestion: &c.gestion,
         pr: 7,
         sha: HEAD,
         git: &GitCli,
@@ -146,7 +145,6 @@ fn the_pending_motive_names_the_missing_signature_until_it_is_there() {
     let j = Juicio {
         project: &c.project,
         root: &c.root,
-        gestion: &c.gestion,
         pr: 7,
         sha: HEAD,
         git: &GitCli,

@@ -95,11 +95,9 @@ pub fn heredar_aprobacion(
     }
     drop(base);
     let head_sha = Sha::nuevo(head).map_err(|e| e.to_string())?;
-    let source = if cubre.del_dueno {
-        ApprovalSource::Owner
-    } else {
-        ApprovalSource::Supervisor
-    };
+    // The inherited row keeps the source it was given with: an inherited PM
+    // or reviewer approval is not the supervisor's.
+    let source = cubre.source;
     let quien = cubre.por.as_deref().unwrap_or(actor);
     let nota = format!(
         "heredada de {}: misma fusión",

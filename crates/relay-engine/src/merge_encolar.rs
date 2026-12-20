@@ -379,7 +379,6 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
     let juicio = Juicio {
         project: p.project,
         root: p.root,
-        gestion: p.gestion,
         pr: p.pr,
         sha: head,
         git: p.git,

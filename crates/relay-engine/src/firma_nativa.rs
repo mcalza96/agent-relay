@@ -199,7 +199,6 @@ pub fn merge_dueno_de_pr(root: &Path, pr: u64) -> Vec<(String, String)> {
 pub struct Juicio<'a> {
     pub project: &'a Path,
     pub root: &'a Path,
-    pub gestion: &'a Path,
     pub pr: u64,
     pub sha: &'a str,
     pub git: &'a dyn Git,

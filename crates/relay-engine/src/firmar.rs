@@ -66,21 +66,9 @@ pub fn politica(ui: bool, configuradas: Option<&[String]>) -> Result<Vec<String>
     Ok(firmas)
 }
 
-/// The policy narrowed by the protected zones: outside every `[firma]`
-/// zone the automatic reviewers decide, so no signature is required. Inside
-/// (or with an unknown diff: the caller fails closed) it is [`politica`].
-pub fn politica_zonas(
-    ui: bool,
-    configuradas: Option<&[String]>,
-    en_zona: bool,
-) -> Result<Vec<String>, String> {
-    let roles = politica(ui, configuradas)?;
-    Ok(if en_zona { roles } else { Vec::new() })
-}
-
 /// Whether any touched file falls inside a protected zone: where the
-/// automatic reviewers may decide (`revisores`) and where the signature
-/// policy applies ([`politica_zonas`]).
+/// automatic reviewers may decide (`revisores`) and where the merge
+/// decision requires the supervisor's signature.
 ///
 /// Zones are globs from config (`[firma] zonas`), never hard-coded paths;
 /// matching is the same case-sensitive `fnmatch` the UI rule uses (`*`
