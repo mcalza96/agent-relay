@@ -239,20 +239,43 @@ fn quitar_punteros(texto: &str) -> String {
 }
 
 /// End of the first sentence chunk: after a `.`, `!` or `?` and the
-/// whitespace that follows it. Abbreviations do not cut.
+/// whitespace that follows it, or at a blank line (a sentence never crosses
+/// a paragraph). Abbreviations do not cut, and neither does the dot of a
+/// name (`SKILL.md`, `v1.2`) unless the line ends there or a new sentence
+/// starts in caps.
 fn corte_de_oracion(texto: &str) -> usize {
+    let parrafo = fin_de_parrafo(texto);
     let bytes = texto.as_bytes();
-    for (i, b) in bytes.iter().enumerate() {
-        if !matches!(b, b'.' | b'!' | b'?') {
+    for i in 0..parrafo {
+        if !matches!(bytes[i], b'.' | b'!' | b'?') {
             continue;
         }
         let mut j = i + 1;
         while j < bytes.len() && bytes[j].is_ascii_whitespace() {
             j += 1;
         }
-        if j > i + 1 && !abrevia(&texto[..i]) {
-            return j;
+        if j == i + 1 || abrevia(&texto[..i]) {
+            continue;
         }
+        let salto = texto[i + 1..j].contains('\n');
+        let siguiente = texto[j..].chars().next();
+        if bytes[i] == b'.' && !salto && !siguiente.is_none_or(char::is_uppercase) {
+            continue;
+        }
+        return j;
+    }
+    parrafo
+}
+
+/// End of the first paragraph: after a blank line, or the end of the text.
+fn fin_de_parrafo(texto: &str) -> usize {
+    let mut inicio = 0;
+    for linea in texto.split_inclusive('\n') {
+        let fin = inicio + linea.len();
+        if inicio > 0 && linea.trim().is_empty() {
+            return fin;
+        }
+        inicio = fin;
     }
     texto.len()
 }
@@ -339,5 +362,15 @@ mod pruebas {
     fn un_item_descartado_no_pega_el_siguiente_a_la_linea_anterior() {
         let texto = "- uno.\n- dos: `references/x.md`.\n- tres.\n";
         assert_eq!(sin_punteros(texto), "- uno.\n\n- tres.\n");
+    }
+
+    /// A pointer in its own paragraph does not take the prompt header with
+    /// it: the dot of `SKILL.md` is not a sentence end.
+    #[test]
+    fn un_puntero_no_se_lleva_el_parrafo_anterior() {
+        let texto = "TO: dev-T\n\nhaz T\n\nLee las reglas en /s/SKILL.md y /s/references/prompts.md antes de empezar.";
+        let limpio = sin_punteros(texto);
+        assert!(limpio.starts_with("TO: dev-T\n\nhaz T"), "{limpio:?}");
+        assert_eq!(nombre_vetado(&limpio), None, "{limpio:?}");
     }
 }

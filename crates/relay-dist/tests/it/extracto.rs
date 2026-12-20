@@ -79,3 +79,14 @@ fn un_encabezado_renombrado_falla_nombrando_la_fuente() {
         "{e}"
     );
 }
+
+/// El archivo versionado en `.agent-relay/` es exactamente lo que genera
+/// `relay generar`: nadie lo edita a mano.
+#[test]
+fn el_extracto_versionado_es_el_generado() {
+    let raiz = skill();
+    let generado = extracto::dev(&raiz).expect("extracto desde la skill");
+    let versionado = std::fs::read_to_string(raiz.join(".agent-relay").join(extracto::ARCHIVO))
+        .expect("extracto versionado");
+    assert_eq!(versionado, generado, "regenera con `relay generar`");
+}
