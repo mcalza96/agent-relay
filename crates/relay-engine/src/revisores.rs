@@ -168,7 +168,11 @@ pub fn lente_guia(lente: &str) -> String {
 caller or test the diff removes, confirm with `git grep -n -w <symbol> <head> -- crates` that a \
 product use remains: not its definition, a `use`/`pub use`, an `impl` of its own type, a comment \
 or a test. Also: an assertion removed without a replacement assertion covering the same behavior \
-is a coverage finding. Enum variants, constructors and fields count too."
+is a coverage finding. Enum variants, constructors and fields count too. Then account for every \
+assertion the diff removes from a test file: one `candados` entry per removed assertion line \
+(shape in Output), `replaced` when another assertion covers the same behavior, `dead_code` when \
+the code it covered has no use left (`usos` 0), `covers_live` when that code is still live. Never \
+classify an assertion you did not see removed."
             .to_string(),
         LENTE_COMPORTAMIENTO => "Behavior, four passes over the diff. (1) Duplicates: a new \
 function that already exists elsewhere in the repo for the same purpose, under any shape (search \
@@ -550,6 +554,59 @@ pub struct Veredicto {
     pub hallazgos: Vec<Finding>,
     /// The lens's confidence; absent reads as `Low`.
     pub confidence: Confidence,
+    /// Deleted assertions classified by the inverse lens (CANDADOS-POR-LENTE);
+    /// empty for every other lens and for a verdict without the field.
+    pub candados: Vec<Candado>,
+}
+
+/// What the inverse lens says one deleted assertion does (CANDADOS-POR-LENTE).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaseCandado {
+    /// An assertion covering the same behavior lives at `donde`.
+    Replaced,
+    /// The code the assertion covered has no use left.
+    DeadCode,
+    /// The assertion covered code that is still live at `donde`.
+    CoversLive,
+}
+
+impl ClaseCandado {
+    /// The stored spelling (`replaced`, `dead_code`, `covers_live`).
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Replaced => "replaced",
+            Self::DeadCode => "dead_code",
+            Self::CoversLive => "covers_live",
+        }
+    }
+
+    fn parse(texto: &str) -> Option<Self> {
+        match texto {
+            "replaced" => Some(Self::Replaced),
+            "dead_code" => Some(Self::DeadCode),
+            "covers_live" => Some(Self::CoversLive),
+            _ => None,
+        }
+    }
+}
+
+/// One deleted assertion classified by the inverse lens: the gate's own
+/// `Hallazgo` (test file and removed line) plus the class and its evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candado {
+    /// Test file the assertion was removed from.
+    pub archivo: String,
+    /// The removed assertion line, trimmed (the gate's `Hallazgo.linea`).
+    pub afirmacion: String,
+    /// What the deletion does.
+    pub clase: ClaseCandado,
+    /// `archivo:línea` of the replacement, or of the live code it covers.
+    pub donde: Option<String>,
+    /// Uses of the covered code: zero on `dead_code`.
+    pub usos: Option<u32>,
+    /// What the lens read to say it.
+    pub evidencia: String,
 }
 
 impl Veredicto {
@@ -645,6 +702,11 @@ pub fn leer_veredicto(salida: &str) -> Result<Veredicto, String> {
     if veredicto == "devuelve" && hallazgos.is_empty() {
         return Err("devuelve sin hallazgos: un voto necesita evidencia".into());
     }
+    let candados = match v.get("candados") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(xs)) => xs.iter().map(leer_candado).collect::<Result<Vec<_>, _>>()?,
+        Some(_) => return Err("candados no es una lista".into()),
+    };
     Ok(Veredicto {
         pedido: campo("pedido"),
         head,
@@ -652,6 +714,68 @@ pub fn leer_veredicto(salida: &str) -> Result<Veredicto, String> {
         veredicto,
         hallazgos,
         confidence,
+        candados,
+    })
+}
+
+/// Whether `donde` is an `archivo:línea` location with a numeric line.
+fn ubicacion(donde: &str) -> bool {
+    donde
+        .rsplit_once(':')
+        .is_some_and(|(archivo, linea)| !archivo.is_empty() && linea.parse::<u64>().is_ok())
+}
+
+/// One `candados` entry of the inverse lens's verdict: the removed line, its
+/// class, the class's payload (`donde` or `usos`) and the evidence.
+fn leer_candado(x: &Value) -> Result<Candado, String> {
+    let campo = |k: &str| {
+        x.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let archivo = campo("archivo");
+    // The gate's Hallazgo carries the removed line already trimmed; accept a
+    // pasted diff line with its `-` too.
+    let afirmacion = campo("assert").trim_start_matches('-').trim().to_string();
+    if archivo.is_empty() || afirmacion.is_empty() {
+        return Err("candado sin archivo o assert".into());
+    }
+    let texto = campo("clase");
+    let clase = ClaseCandado::parse(&texto)
+        .ok_or_else(|| format!("clase de candado desconocida {texto:?}"))?;
+    let donde = Some(campo("donde")).filter(|d| !d.is_empty());
+    let usos = x
+        .get("usos")
+        .and_then(Value::as_u64)
+        .map(|u| u32::try_from(u).unwrap_or(u32::MAX));
+    match clase {
+        ClaseCandado::Replaced | ClaseCandado::CoversLive => {
+            if !donde.as_deref().is_some_and(ubicacion) {
+                return Err(format!(
+                    "candado {} sin donde archivo:línea",
+                    clase.as_str()
+                ));
+            }
+        }
+        ClaseCandado::DeadCode => {
+            if usos != Some(0) {
+                return Err("candado dead_code sin usos = 0".into());
+            }
+        }
+    }
+    let evidencia = campo("evidencia");
+    if evidencia.is_empty() {
+        return Err("candado sin evidencia".into());
+    }
+    Ok(Candado {
+        archivo,
+        afirmacion,
+        clase,
+        donde,
+        usos,
+        evidencia,
     })
 }
 
@@ -1041,6 +1165,174 @@ fn aplicar(
     Ok(hecho.to_string())
 }
 
+/// What the inverse lens's classification decides over one head
+/// (CANDADOS-POR-LENTE).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Candados {
+    /// Nothing deleted, no inverse verdict, or an incomplete or unsure
+    /// classification: no seal and no escalation.
+    Nada,
+    /// Every deleted assertion is replaced or dead code, confidently: the
+    /// motive the seal carries.
+    Sellar(String),
+    /// Some deleted assertion still covers live code: the detail to escalate.
+    Escalar(String),
+}
+
+/// The PR of `pedido` as its receipt names it.
+fn pr_de(root: &Path, pedido: &str) -> Option<u64> {
+    crate::receipt_base::show(root, pedido)?
+        .get("pr")
+        .and_then(Value::as_u64)
+}
+
+/// Classifies the deleted assertions of `entry`'s head from the inverse lens's
+/// verdict, checked against the gate's own detection
+/// ([`crate::prefirma::borrados_de_pr`] is the same scan as
+/// `relay_gate::borrados::revisar`): every detected assertion must be
+/// classified once. `covers_live` on any of them escalates; all
+/// `replaced`/`dead_code` with high confidence seals.
+fn candados_de(root: &Path, entry: &Value, git: &dyn Git) -> Candados {
+    let pedido = texto(entry, "revisado");
+    let head = texto(entry, "head");
+    let project = Path::new(texto(entry, "project"));
+    if pedido.is_empty() || head.is_empty() || !project.is_dir() {
+        return Candados::Nada;
+    }
+    // Only the lens that ran this round and decides speaks: a stale file of
+    // a lens the round no longer reads decides nothing.
+    if !deciden_de(entry).iter().any(|l| l == LENTE_INVERSO) {
+        return Candados::Nada;
+    }
+    let Ok(v) = veredicto_de(&dir(root), pedido, head, LENTE_INVERSO) else {
+        return Candados::Nada;
+    };
+    if v.candados.is_empty() {
+        return Candados::Nada;
+    }
+    let borrados = crate::prefirma::borrados_de_pr(
+        git,
+        project,
+        texto(entry, "base"),
+        head,
+        &crate::prefirma::globs_de(project),
+    );
+    if borrados.is_empty() {
+        return Candados::Nada;
+    }
+    let mut pendientes: Vec<(&str, &str)> = borrados
+        .iter()
+        .map(|h| (h.ruta.as_str(), h.linea.as_str()))
+        .collect();
+    let mut cubiertos: Vec<&Candado> = Vec::new();
+    for c in &v.candados {
+        if let Some(i) = pendientes
+            .iter()
+            .position(|(ruta, linea)| *ruta == c.archivo && *linea == c.afirmacion)
+        {
+            pendientes.remove(i);
+            cubiertos.push(c);
+        }
+    }
+    if !pendientes.is_empty() {
+        return Candados::Nada;
+    }
+    if let Some(c) = cubiertos
+        .iter()
+        .find(|c| c.clase == ClaseCandado::CoversLive)
+    {
+        return Candados::Escalar(format!(
+            "{}: el assert borrado «{}» cubre código vivo en {} ({})",
+            c.archivo,
+            c.afirmacion,
+            c.donde.as_deref().unwrap_or("?"),
+            c.evidencia
+        ));
+    }
+    if v.confidence != Confidence::High {
+        return Candados::Nada;
+    }
+    Candados::Sellar(format!(
+        "reviewers: {} asserts borrados con reemplazo o código muerto (inverso {})",
+        cubiertos.len(),
+        head.get(..12).unwrap_or(head)
+    ))
+}
+
+/// Records the supervisor escalation of a locks decision: the one
+/// `Escalated` event the state machine parks with (ESTADO-ESCALADO).
+fn escalar_candados(
+    root: &Path,
+    pedido: &str,
+    detalle: &str,
+    actor: relay_core::evento::Actor,
+    en: relay_core::evento::Instante,
+) -> Result<(), String> {
+    let evento = relay_core::evento::Evento::Escalated {
+        pedido: relay_core::ids::PedidoId::nuevo(pedido).map_err(|e| e.to_string())?,
+        class: relay_core::estado::EscalationClass::LocksCoverLiveCode,
+        detail: detalle.to_string(),
+        actor,
+        en,
+    };
+    registrar_evento(root, pedido, &evento)
+}
+
+/// The locks decision before the round's own (CANDADOS-POR-LENTE): `Some`
+/// when it replaces the decision with a seal plus approval, or with the
+/// supervisor escalation; `None` leaves the round's decision as it is.
+fn decidir_candados(
+    root: &Path,
+    entry: &Value,
+    git: &dyn Git,
+    veredicto: &Combined,
+    actor: &relay_core::evento::Actor,
+    en: &relay_core::evento::Instante,
+) -> Result<Option<(String, String)>, String> {
+    if !matches!(veredicto, Combined::Approve | Combined::Escalate(_)) {
+        return Ok(None);
+    }
+    match candados_de(root, entry, git) {
+        Candados::Nada => Ok(None),
+        Candados::Escalar(detalle) => {
+            let pedido = texto(entry, "revisado");
+            escalar_candados(root, pedido, &detalle, actor.clone(), en.clone())?;
+            Ok(Some((
+                format!(
+                    "escalate:{}",
+                    relay_core::estado::EscalationClass::LocksCoverLiveCode.as_str()
+                ),
+                "escalado (locks_cover_live_code): lo resuelve el supervisor".to_string(),
+            )))
+        }
+        Candados::Sellar(motivo) => {
+            if !matches!(veredicto, Combined::Approve) {
+                return Ok(None);
+            }
+            let pedido = texto(entry, "revisado");
+            let head = texto(entry, "head");
+            let pr = pr_de(root, pedido)
+                .ok_or_else(|| format!("{pedido}: el recibo no nombra su PR"))?;
+            // A seal in force over this head (a person's motive, or an
+            // earlier round) is the authorization: never overwrite it.
+            if crate::merge_encolar::candados_ok_vigente(root, pr, None, Some(head))?.is_some() {
+                return Ok(None);
+            }
+            crate::sello_candados::sellar(
+                root,
+                pr,
+                head,
+                &motivo,
+                None,
+                Some(crate::sello_candados::POR_REVISORES),
+                "revisores",
+            )?;
+            let hecho = aplicar(root, pedido, head, veredicto, actor.clone(), en.clone())?;
+            Ok(Some((veredicto.label(), hecho)))
+        }
+    }
+}
+
 /// Decides a complete round once per (pedido, head): the binding event when
 /// the project lets the verdict decide over this head, the shadow decision
 /// otherwise; then its `RoundDecided` fact and the one notice.
@@ -1062,11 +1354,18 @@ fn decidir(
     let actor = Actor::nuevo(ROL).map_err(|e| e.to_string())?;
     let en = Instante::nuevo(Sistema.ahora().as_str()).map_err(|e| e.to_string())?;
     let sombra = sombra(root, entry, git);
+    let mut rotulo = veredicto.label();
     let (decides, efecto) = match &sombra {
         Some(por) => (false, por.clone()),
-        None => match aplicar(root, pedido, head, veredicto, actor.clone(), en.clone()) {
-            Ok(hecho) => (true, hecho),
-            Err(e) => (false, format!("no aplicado: {e}")),
+        None => match decidir_candados(root, entry, git, veredicto, &actor, &en)? {
+            Some((etiqueta, hecho)) => {
+                rotulo = etiqueta;
+                (true, hecho)
+            }
+            None => match aplicar(root, pedido, head, veredicto, actor.clone(), en.clone()) {
+                Ok(hecho) => (true, hecho),
+                Err(e) => (false, format!("no aplicado: {e}")),
+            },
         },
     };
     // REWORK-POR-MOTOR: a binding return is relaunched by the motor (or
@@ -1090,14 +1389,14 @@ fn decidir(
         &Evento::RoundDecided {
             pedido: relay_core::ids::PedidoId::nuevo(pedido).map_err(|e| e.to_string())?,
             head: relay_core::ids::Sha::nuevo(head).map_err(|e| e.to_string())?,
-            decision: veredicto.label(),
+            decision: rotulo.clone(),
             decides,
             efecto: efecto.clone(),
             actor,
             en,
         },
     )?;
-    let decision = format!("{} → {efecto}{rework}", veredicto.label());
+    let decision = format!("{rotulo} → {efecto}{rework}");
     let dir = dir(root);
     let cuerpo = resumen(&dir, pedido, head, lentes, &decision);
     let objeto = format!("revision:{pedido}");
@@ -2707,5 +3006,211 @@ mod pruebas {
             "no launch of a reviewer"
         );
         assert!(!tablero.vivos.contains(&rid));
+    }
+
+    // CANDADOS-POR-LENTE: the inverse lens's classification, checked against
+    // the gate's detection, seals `candados_ok` or escalates.
+
+    const MAIN: &str = "1111111111111111111111111111111111111111";
+    const BASE: &str = "2222222222222222222222222222222222222222";
+
+    /// A diff removing one assertion line from a test file.
+    const BORRADO: &str = "diff --git a/tests/test_x.py b/tests/test_x.py\n\
+--- a/tests/test_x.py\n\
++++ b/tests/test_x.py\n\
+@@ -1,2 +1,1 @@\n\
+ def test_x():\n\
+-    assert uno\n";
+
+    /// `git_con` plus the reads of the deleted-assertions scan and of the
+    /// gate's own lock rule over the same head.
+    fn git_con_borrados(h: &str) -> relay_git::arbol::FalsoGit {
+        git_con(h, "docs/x.md")
+            .con("rev-parse --verify origin/main^{commit}", Ok(MAIN))
+            .con("rev-parse refs/remotes/origin/main", Ok(MAIN))
+            .con(&format!("rev-parse {h}^{{commit}}"), Ok(h))
+            .con(&format!("merge-base {MAIN} {h}"), Ok(BASE))
+            .con(&format!("diff --unified=3 {BASE} {h} --"), Ok(BORRADO))
+    }
+
+    /// The inverse lens's verdict with its `candados` classification,
+    /// written and recorded as the queue does.
+    fn votar_inverso(c: &Caso, h: &str, confidence: &str, candados: Value, git: &dyn Git) {
+        let lentes = [LENTE_INVERSO, LENTE_COMPORTAMIENTO];
+        let salida = json!({
+            "pedido": "P-1", "head_revisado": h, "lente": LENTE_INVERSO,
+            "veredicto": "ok", "confidence": confidence, "hallazgos": [],
+            "candados": candados,
+        })
+        .to_string();
+        std::fs::create_dir_all(dir(&c.root)).unwrap();
+        std::fs::write(
+            dir(&c.root).join(format!("{}.json", id("P-1", h, LENTE_INVERSO))),
+            &salida,
+        )
+        .unwrap();
+        let entry = json!({
+            "id": id("P-1", h, LENTE_INVERSO), "rol": ROL, "revisado": "P-1",
+            "head": h, "lente": LENTE_INVERSO, "lentes": lentes,
+            "ticket": "T-1", "pm": "PM-1", "project": c.project.to_string_lossy(),
+        });
+        let hecho = recibir(&c.root, &entry, &salida, &entorno(), git).unwrap();
+        assert!(matches!(hecho, Procesado::Registrado(_)), "{hecho:?}");
+    }
+
+    /// The seal the reviewers left on `P-1`'s receipt, if any.
+    fn sello(c: &Caso) -> Option<Value> {
+        crate::receipt_base::show(&c.root, "P-1")?
+            .get("candados_ok")
+            .cloned()
+    }
+
+    #[test]
+    fn a_candado_needs_its_class_payload_and_evidence() {
+        let h = head('a');
+        let json = |c: &str| {
+            format!(
+                r#"{{"pedido":"P","head_revisado":"{h}","lente":"inverso","veredicto":"ok","candados":[{c}]}}"#
+            )
+        };
+        let ok = |c: &str| leer_veredicto(&json(c));
+        assert!(ok(
+            r#"{"archivo":"t.rs","assert":"assert x","clase":"replaced","donde":"t.rs:2","evidencia":"e"}"#
+        )
+        .is_ok());
+        assert!(ok(
+            r#"{"archivo":"t.rs","assert":"- assert x","clase":"dead_code","usos":0,"evidencia":"e"}"#
+        )
+        .is_ok());
+        for mala in [
+            r#"{"archivo":"t.rs","assert":"assert x","clase":"covers_live","donde":"t.rs","evidencia":"e"}"#,
+            r#"{"archivo":"t.rs","assert":"assert x","clase":"dead_code","usos":1,"evidencia":"e"}"#,
+            r#"{"archivo":"t.rs","assert":"assert x","clase":"muerto","evidencia":"e"}"#,
+            r#"{"archivo":"t.rs","assert":"assert x","clase":"replaced","donde":"t.rs:2"}"#,
+        ] {
+            assert!(ok(mala).is_err(), "{mala}");
+        }
+    }
+
+    #[test]
+    fn a_confident_replacement_seals_the_locks_as_reviewers() {
+        let c = caso(Some(DECIDE));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let git = git_con_borrados(&h);
+        votar(&c, &h, &[(LENTE_COMPORTAMIENTO, "ok", "high", ok())], &git);
+        votar_inverso(
+            &c,
+            &h,
+            "high",
+            json!([{"archivo": "tests/test_x.py", "assert": "assert uno",
+                    "clase": "replaced", "donde": "tests/test_y.py:3",
+                    "evidencia": "the same check moved to test_y"}]),
+            &git,
+        );
+        let aprobadas = eventos(&c, "Approved");
+        assert_eq!(aprobadas.len(), 1, "{aprobadas:?}");
+        assert_eq!(aprobadas[0]["source"], "reviewers");
+        assert_eq!(estado_p1(&c), "Approved");
+        let r = crate::receipt_base::show(&c.root, "P-1").unwrap();
+        assert!(
+            r["candados_ok"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("reviewers"),
+            "{r}"
+        );
+        assert_eq!(r["candados_ok_head"], h);
+        assert_eq!(r["candados_ok_por"], "reviewers");
+        // The chain accepts the sealed motive over the same head.
+        let con = relay_gate::borrados::revisar(
+            &git,
+            &c.project,
+            &h,
+            r["candados_ok"].as_str(),
+            "tests/*",
+        )
+        .unwrap();
+        assert!(
+            matches!(con, relay_gate::borrados::Salida::Pasa(Some(_))),
+            "{con:?}"
+        );
+    }
+
+    #[test]
+    fn a_live_code_assertion_escalates_as_locks_cover_live_code() {
+        let c = caso(Some(DECIDE));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let git = git_con_borrados(&h);
+        votar(&c, &h, &[(LENTE_COMPORTAMIENTO, "ok", "high", ok())], &git);
+        votar_inverso(
+            &c,
+            &h,
+            "high",
+            json!([{"archivo": "tests/test_x.py", "assert": "assert uno",
+                    "clase": "covers_live", "donde": "src/x.rs:40",
+                    "evidencia": "x is still called at src/x.rs:40"}]),
+            &git,
+        );
+        assert!(eventos(&c, "Approved").is_empty());
+        let escalados = eventos(&c, "Escalated");
+        assert_eq!(escalados.len(), 1, "{escalados:?}");
+        assert_eq!(escalados[0]["class"], "locks_cover_live_code");
+        assert_eq!(estado_p1(&c), "Escalated");
+        assert!(sello(&c).is_none(), "no seal on an escalation");
+    }
+
+    #[test]
+    fn a_fallen_inverse_lens_seals_nothing() {
+        let c = caso(Some(DECIDE));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let git = git_con_borrados(&h);
+        votar(&c, &h, &[(LENTE_COMPORTAMIENTO, "ok", "high", ok())], &git);
+        let entry = json!({
+            "id": id("P-1", &h, LENTE_INVERSO), "rol": ROL, "revisado": "P-1",
+            "head": h, "lente": LENTE_INVERSO,
+            "lentes": [LENTE_INVERSO, LENTE_COMPORTAMIENTO],
+            "ticket": "T-1", "pm": "PM-1", "project": c.project.to_string_lossy(),
+        });
+        // One fall retries, the second escalates the round.
+        caer(&c.root, &entry, "murió", &entorno(), &git).unwrap();
+        caer(&c.root, &entry, "murió", &entorno(), &git).unwrap();
+        assert!(sello(&c).is_none(), "a fallen lens does not seal");
+        assert!(
+            eventos(&c, "Escalated").is_empty(),
+            "no locks escalation without a classification"
+        );
+    }
+
+    #[test]
+    fn an_incomplete_or_unsure_classification_seals_nothing() {
+        // An incomplete classification at high confidence approves without
+        // sealing: nothing is classified, nothing is sealed.
+        let c = caso(Some(DECIDE));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let git = git_con_borrados(&h);
+        votar(&c, &h, &[(LENTE_COMPORTAMIENTO, "ok", "high", ok())], &git);
+        votar_inverso(&c, &h, "high", json!([]), &git);
+        assert!(sello(&c).is_none(), "an empty classification does not seal");
+        assert_eq!(estado_p1(&c), "Approved");
+        // A complete one at medium confidence is not sure enough.
+        let c = caso(Some(DECIDE));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let git = git_con_borrados(&h);
+        votar(&c, &h, &[(LENTE_COMPORTAMIENTO, "ok", "high", ok())], &git);
+        votar_inverso(
+            &c,
+            &h,
+            "medium",
+            json!([{"archivo": "tests/test_x.py", "assert": "assert uno",
+                    "clase": "replaced", "donde": "tests/test_y.py:3",
+                    "evidencia": "maybe moved"}]),
+            &git,
+        );
+        assert!(sello(&c).is_none(), "medium confidence does not seal");
     }
 }

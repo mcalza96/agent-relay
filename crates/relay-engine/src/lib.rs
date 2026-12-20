@@ -93,6 +93,7 @@ pub mod revisar_aplicar;
 pub mod revisores;
 pub mod rework;
 pub mod seed;
+pub mod sello_candados;
 pub mod sesion_dev;
 pub mod sondeo;
 pub mod stuck;

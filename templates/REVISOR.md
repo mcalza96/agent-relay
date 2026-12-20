@@ -76,5 +76,18 @@ review. `veredicto` is `ok` or `devuelve`. `confidence` is `high`, `medium`
 or `low`: how sure you are of the verdict. If `no_verificado` lists anything,
 `confidence` cannot be `high` (such a JSON is discarded as a failed review).
 Each finding carries `severity`: `blocking` (the PR must not merge as is) or
-`minor`. A finding without `severity` counts as `blocking`. End after
-writing the file.
+`minor`. A finding without `severity` counts as `blocking`.
+
+The `inverso` lens also writes `candados`, one entry per assertion line the
+diff removes from a test file:
+
+```json
+{"archivo": "tests/x_test.py", "assert": "assert y == 2", "clase": "replaced",
+ "donde": "tests/x_test.py:12", "usos": null, "evidencia": "<what you read>"}
+```
+
+`clase` is `replaced` (an assertion now covers the same behavior at
+`donde`), `dead_code` (the code it covered has no use left: `usos` is 0) or
+`covers_live` (that code is still live at `donde`). `donde` is
+`archivo:línea`. An entry without its payload or evidence is an invalid
+verdict. End after writing the file.
