@@ -363,6 +363,18 @@ impl ApprovalSource {
             Self::Owner => "owner",
         }
     }
+
+    /// Parses the stored spelling; `None` for anything else.
+    #[must_use]
+    pub fn parse(texto: &str) -> Option<Self> {
+        match texto {
+            "pm" => Some(Self::Pm),
+            "reviewers" => Some(Self::Reviewers),
+            "supervisor" => Some(Self::Supervisor),
+            "owner" => Some(Self::Owner),
+            _ => None,
+        }
+    }
 }
 
 /// Why an order was returned (`Devuelto`), when its writer says it.

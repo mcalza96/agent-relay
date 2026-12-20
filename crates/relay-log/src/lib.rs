@@ -39,7 +39,7 @@ pub mod retiro;
 pub mod sesiones;
 
 pub use consultas::{
-    aprobada_cubre, delivery_rows, firmas, firmas_todas, gate_rows, gate_rows_modo,
+    aprobaciones, aprobada_cubre, delivery_rows, firmas, firmas_todas, gate_rows, gate_rows_modo,
     gate_rows_resumen, gate_rows_resumen_tras, head_vigente, head_vigente_at, huellas_recibos,
     ids_eventos, ids_recibos, lanzamientos, lanzamientos_todos, launches_at, linea_pedido,
     mergeada_registrada, next_event_id, pedidos_de_pr, pendientes_de, queue_rows, resumen_pr,

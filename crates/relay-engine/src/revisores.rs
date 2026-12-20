@@ -2174,7 +2174,7 @@ mod pruebas {
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
         let eventos = relay_log::head_vigente(&base, "P-1").unwrap();
         assert_eq!(eventos.as_deref(), Some(h2.as_str()));
-        // Signature (`firma_nativa::juzgar`) and merge (`merge_cli`,
+        // The signature judgement and the merge (`merge_cli`,
         // `merge_auto`) read the PR head through `head_registrado`.
         assert_eq!(
             relay_request::recibos::head_registrado(&c.root, 7).unwrap(),

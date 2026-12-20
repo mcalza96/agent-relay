@@ -171,6 +171,58 @@ pub fn aprobada_cubre(base: &Connection, pedido: &str, head: &str) -> Result<boo
     Ok(n > 0)
 }
 
+/// Every approval the log holds (`Approved`, the legacy `Firmada`, and
+/// `RevisionPm`) as `{pedido, head, source, actor, nota, ts}`, oldest
+/// first. `source` is the stored one; a legacy row is read the way
+/// [`relay_core::evento::ApprovalSource::de_firmante`] reads it (a
+/// `RevisionPm` is the PM's). A row without a head is skipped: it settles
+/// nothing.
+pub fn aprobaciones(base: &Connection) -> Result<Vec<Value>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT pedido, actor, ts, tipo, datos FROM eventos
+         WHERE tipo IN ('Approved', 'Firmada', 'RevisionPm') ORDER BY id",
+    )?;
+    let filas = consulta.query_map([], |fila| {
+        Ok((
+            fila.get::<_, String>(0)?,
+            fila.get::<_, String>(1)?,
+            fila.get::<_, String>(2)?,
+            fila.get::<_, String>(3)?,
+            fila.get::<_, String>(4)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for fila in filas {
+        let (pedido, actor, ts, tipo, texto) = fila.map_err(Error::Sql)?;
+        let datos: Value = serde_json::from_str(&texto).map_err(|e| Error::Json {
+            motivo: e.to_string(),
+        })?;
+        let Some(cuerpo) = datos.get(&tipo) else {
+            continue;
+        };
+        let Some(head) = cuerpo.get("head").and_then(Value::as_str) else {
+            continue;
+        };
+        let con_firmante = ["harness", "sesion"]
+            .iter()
+            .any(|k| cuerpo.get(*k).is_some_and(|v| !v.is_null()));
+        let source = match tipo.as_str() {
+            "RevisionPm" => relay_core::evento::ApprovalSource::Pm,
+            "Firmada" => relay_core::evento::ApprovalSource::de_firmante(con_firmante),
+            _ => cuerpo
+                .get("source")
+                .and_then(Value::as_str)
+                .and_then(relay_core::evento::ApprovalSource::parse)
+                .unwrap_or_else(|| relay_core::evento::ApprovalSource::de_firmante(con_firmante)),
+        };
+        out.push(json!({
+            "pedido": pedido, "head": head, "source": source.as_str(),
+            "actor": actor, "nota": cuerpo.get("nota").cloned(), "ts": ts,
+        }));
+    }
+    Ok(out)
+}
+
 /// Last typed event of the order (`tipo, actor, ts` by row id, `None`
 /// without rows). The merge veto reads it just before the push: anything
 /// but `EncoladaMerge` withdraws the row. A read failure is an error, so
@@ -1536,5 +1588,62 @@ mod finales_tests {
             assert!(sql.contains(&format!("'{e}'")), "{e} en {sql}");
         }
         assert!(!sql.contains("'blocked'") && !sql.contains("'bloqueado'"));
+    }
+
+    // PUNTO-UNICO-MERGE: every approval answers with its head and source;
+    // a legacy row reads by its signer and `RevisionPm` is the PM's.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn approvals_carry_their_head_and_source() {
+        let d = tempfile::tempdir().unwrap();
+        let base = crate::conectar(&d.path().join("eventos.db")).unwrap();
+        let filas = [
+            (
+                "P-1",
+                "Approved",
+                r#"{"Approved":{"head":"aaa","source":"pm"}}"#,
+            ),
+            (
+                "P-1",
+                "Approved",
+                r#"{"Approved":{"head":"aaa","source":"supervisor"}}"#,
+            ),
+            (
+                "P-2",
+                "Firmada",
+                r#"{"Firmada":{"head":"bbb","harness":"claude"}}"#,
+            ),
+            ("P-2", "Firmada", r#"{"Firmada":{"head":"ccc"}}"#),
+            ("P-3", "RevisionPm", r#"{"RevisionPm":{"head":"ddd"}}"#),
+        ];
+        for (n, (pedido, tipo, datos)) in filas.into_iter().enumerate() {
+            base.execute(
+                "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) \
+                 VALUES(?1, ?2, ?3, 'test', '2026-12-19T00:00:00Z', ?4)",
+                rusqlite::params![pedido, tipo, datos, format!("origen-{n}")],
+            )
+            .unwrap();
+        }
+        let vistas: Vec<(String, String, String)> = aprobaciones(&base)
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    r["pedido"].as_str().unwrap().to_string(),
+                    r["head"].as_str().unwrap().to_string(),
+                    r["source"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            vistas,
+            vec![
+                ("P-1".into(), "aaa".into(), "pm".into()),
+                ("P-1".into(), "aaa".into(), "supervisor".into()),
+                ("P-2".into(), "bbb".into(), "supervisor".into()),
+                ("P-2".into(), "ccc".into(), "pm".into()),
+                ("P-3".into(), "ddd".into(), "pm".into()),
+            ]
+        );
     }
 }

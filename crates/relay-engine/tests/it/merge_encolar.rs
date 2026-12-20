@@ -159,16 +159,13 @@ fn a_clean_sync_with_main_keeps_the_signature_and_the_locks() {
         gestion: &c.gestion,
         pr: 7,
         sha: &synced,
-        ui: Some(false),
         git: &GitCli,
     };
-    let usadas = juzgar(&juicio).unwrap_or_else(|e| panic!("la firma se hereda: {e}"));
-    assert!(
-        usadas
-            .iter()
-            .any(|u| u.fila.get("sha").and_then(Value::as_str) == Some(c.head.as_str())),
-        "{usadas:?}"
-    );
+    let usada = juzgar(&juicio)
+        .unwrap_or_else(|e| panic!("la firma se hereda: {e}"))
+        .unwrap_or_else(|| panic!("la firma se hereda"));
+    assert_eq!(usada.head, c.head);
+    assert!(usada.heredada, "{usada:?}");
     assert_eq!(
         candados_ok_vigente(&c.root, 7, None, Some(&synced))
             .unwrap()
@@ -352,6 +349,48 @@ fn filas_cola(c: &CasoFirma) -> Vec<relay_gate::cola::Entrada> {
     relay_gate::cola_io::leer(&c.gestion).unwrap()
 }
 
+/// PUNTO-UNICO-MERGE (c): inside a `[firma]` zone only the supervisor or
+/// the owner approve. The PM's `ok` alone waits (quietly in the drainer)
+/// and writes no row; the PO's signature then queues it.
+#[test]
+fn in_a_zone_a_pm_approval_waits_and_the_pos_signature_queues() {
+    let c = caso_firma();
+    crate::recibo_tipado::escribir(
+        &c.root,
+        &json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": c.head,
+                "project": c.project, "commit": "c1",
+                "revision": {"veredicto": "ok", "commit": c.head, "por": "PM-x"}}),
+    );
+    let f = FakeGitHub::default();
+    let encargo = Encargo {
+        previo: Previo {
+            project: &c.project,
+            root: &c.root,
+            gestion: &c.gestion,
+            pr: 7,
+            head: Some(&c.head),
+            candados_ok: None,
+            merge_auto: true,
+            git: &GitCli,
+            forja: &f,
+        },
+        ticket: Some("T-1"),
+        pm: Some("PM-x"),
+        request_id: Some("T-1"),
+        sin_rojo: None,
+        relay: Path::new("/no/existe/bin/relay"),
+    };
+    let s = encolar_merge(&encargo).unwrap();
+    assert!(
+        matches!(s, Salida::Pendiente(ref m) if m == "falta aprobación"),
+        "{s:?}"
+    );
+    assert!(filas_cola(&c).is_empty(), "a wait writes no queue row");
+    firmar(&c, &c.head).unwrap();
+    let s = encolar_merge(&encargo).unwrap();
+    assert!(matches!(s, Salida::Encolado(_)), "{s:?}");
+}
+
 /// Una fila de merge en el estado dado para el head del caso.
 fn escribir_fila(c: &CasoFirma, id: &str, seq: u64, estado: &str, extra: Value) {
     let mut fila = json!({
@@ -436,26 +475,6 @@ fn un_rojo_por_falta_de_firma_se_reencola_con_la_firma_de_ese_head() {
         c.head
     );
     assert!(reencolada.resto.get("detalle").is_none(), "{reencolada:?}");
-}
-
-#[test]
-fn una_espera_de_firma_se_reencola_con_la_firma_de_ese_head() {
-    let c = caso_firma();
-    escribir_fila(
-        &c,
-        "G-1",
-        1,
-        "espera",
-        json!({"espera": "firma", "motivo": "espera: firma",
-               "detalle": receta_falta_firma(&c)}),
-    );
-    assert_eq!(firmar_y_drenar(&c), "G-2");
-    let filas = filas_cola(&c);
-    assert_eq!(filas.len(), 2, "{filas:?}");
-    assert_eq!(
-        filas.iter().find(|f| f.id == "G-2").unwrap().estado,
-        "encolado"
-    );
 }
 
 #[test]

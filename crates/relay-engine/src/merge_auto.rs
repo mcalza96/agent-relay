@@ -3,16 +3,14 @@
 //! ([`encolar_listas`]) runs [`merge_si_cumple`] over the registered
 //! `pr_head`. Without requests, head or a met policy it does nothing.
 
-use crate::firma_nativa::{self, Juicio};
-use crate::merge_encolar::{candados_ok_vigente, encolar_merge, Encargo, Salida};
+use crate::merge_encolar::{encolar_merge, Encargo, Salida};
 use crate::merge_previo::Previo;
 use relay_core::json::texto_lleno;
 use relay_core::texto::corto;
 use relay_core::GitHub;
-use relay_gate::cola_reintento::{reencolar_por_firma, FirmaFila};
 use relay_git::arbol::Git;
 use relay_request::recibos;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -252,97 +250,6 @@ pub fn merge_vivo(cola: &[relay_gate::cola::Entrada], pr: u64, head: &str) -> bo
     })
 }
 
-/// `head` has a merge row a signature may move: a wait, a red, or a live row
-/// (a run seals its locks at its start); which one is [`reencolar_por_firma`]'s call.
-fn fila_para_firma(cola: &[relay_gate::cola::Entrada], pr: u64, head: &str) -> bool {
-    cola.iter().any(|f| {
-        f.tipo == "merge"
-            && f.pr == Some(pr)
-            && relay_gate::cola::head_de(f) == Some(head)
-            && (f.estado == "rojo" || VIVAS.contains(&f.estado.as_str()))
-    })
-}
-
-/// Refreshes `candados_ok` on queue row `id` from the seal stamped on the
-/// PR's receipts (CANDADOS-OK-A-COLA): a row queued before the signature
-/// carries no motive, and the chain would refuse it for candados despite
-/// the seal over this exact head. Same reader and head key as
-/// `encolar_merge`; no stamp in force leaves the row untouched.
-fn refrescar_candados_en_fila(
-    root: &Path,
-    gestion: &Path,
-    pr: u64,
-    sha: &str,
-    id: &str,
-) -> Result<(), String> {
-    let Some(motivo) = candados_ok_vigente(root, pr, None, Some(sha))? else {
-        return Ok(());
-    };
-    relay_gate::cola_io::con_bloqueo(gestion, || {
-        let mut filas = relay_gate::cola_io::leer(gestion)?;
-        for fila in filas.iter_mut().filter(|f| f.id == id) {
-            fila.resto.insert("candados_ok".into(), json!(motivo));
-        }
-        relay_gate::cola_io::escribir(gestion, &filas)
-    })
-    .map_err(|e| e.to_string())
-}
-
-/// What the drainer's signature step did with a row waiting for it.
-enum PorFirma {
-    /// A new row was queued.
-    Encolada(String),
-    /// A live row of the head stays.
-    Viva,
-    /// The signature policy still does not hold: the precheck can only say
-    /// the same, so it is not run again this pass.
-    Pendiente,
-    /// No row to move by signature.
-    Nada,
-}
-
-/// A merge row of `head` waiting for the signature (or red for lack of it)
-/// goes back to the queue once the policy holds (FLUJO-FIRMA-AL-DRENADOR):
-/// the drainer decides it, never `aprobar`. Returns the new row id when one
-/// was queued; a row for another motive stays untouched.
-fn reencolar_por_firma_en_barrido(
-    root: &Path,
-    gestion: &Path,
-    pr: u64,
-    head: &str,
-    git: &dyn Git,
-    ahora_ts: f64,
-    fecha: &str,
-) -> Result<PorFirma, String> {
-    let Ok((project, _)) = proyecto_unico(root, pr) else {
-        return Ok(PorFirma::Nada);
-    };
-    let juicio = Juicio {
-        project: &project,
-        root,
-        gestion,
-        pr,
-        sha: head,
-        ui: None,
-        git,
-    };
-    if firma_nativa::juzgar(&juicio).is_err() {
-        return Ok(PorFirma::Pendiente);
-    }
-    match reencolar_por_firma(gestion, pr, head, ahora_ts, fecha).map_err(|e| e.to_string())? {
-        FirmaFila::Reencolada(id) => {
-            refrescar_candados_en_fila(root, gestion, pr, head, &id)?;
-            Ok(PorFirma::Encolada(id))
-        }
-        FirmaFila::Viva(id) => {
-            // The live row still gets the sealed motive before it runs.
-            refrescar_candados_en_fila(root, gestion, pr, head, &id)?;
-            Ok(PorFirma::Viva)
-        }
-        FirmaFila::RojaOtra(_) | FirmaFila::Nada => Ok(PorFirma::Nada),
-    }
-}
-
 /// The drainer's single enqueue decision (FLUJO-COLA-AL-MOTOR).
 ///
 /// Every PR whose request got a new event since the stored cursor goes
@@ -380,27 +287,11 @@ pub fn encolar_listas(
         .collect();
     let gestion = root.parent().unwrap_or(root);
     let cola = relay_gate::cola_io::leer(gestion).map_err(|e| e.to_string())?;
-    let ahora_ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64());
-    let fecha = relay_gate::delivery::iso_utc(ahora_ts as u64);
     let mut hechos = Vec::new();
     for pr in prs {
         let Some(head) = recibos::head_registrado(root, pr)? else {
             continue;
         };
-        // A wait or red for lack of the signature goes back to the queue
-        // once the policy holds; the row itself says whether it was for it.
-        if fila_para_firma(&cola, pr, &head) {
-            match reencolar_por_firma_en_barrido(root, gestion, pr, &head, git, ahora_ts, &fecha)? {
-                PorFirma::Encolada(id) => {
-                    hechos.push((pr, Veredicto::Procede(Resultado::Encolado(id))));
-                    continue;
-                }
-                PorFirma::Pendiente => continue,
-                PorFirma::Viva | PorFirma::Nada => {}
-            }
-        }
         if merge_vivo(&cola, pr, &head) {
             continue;
         }

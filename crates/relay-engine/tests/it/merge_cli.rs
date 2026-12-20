@@ -348,7 +348,7 @@ fn a_new_head_with_the_same_merge_inherits_the_approval_and_another_tree_is_refu
     re_registrar(&otro, &viejo, &distinto);
     let error = mergear(&por_pr(&otro, &f)).unwrap_err();
     assert!(
-        error.contains(&distinto),
+        error.contains("falta aprobación"),
         "refused on the new head: {error}"
     );
     assert_eq!(aprobadas(&otro), 1, "no approval is inherited across trees");

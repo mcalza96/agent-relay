@@ -641,11 +641,12 @@ pub fn prechequear(p: &Previo) -> Option<Freno> {
         gestion: p.gestion,
         pr: p.pr,
         sha: &head,
-        ui: Some(ui),
         git: p.git,
     };
-    if let Err(m) = firma_nativa::juzgar(&juicio) {
-        return Some(Freno::Firma(primera_linea(&m, "política sin cumplir")));
+    match firma_nativa::juzgar(&juicio) {
+        Ok(Some(_)) => {}
+        Ok(None) => return Some(Freno::Firma("falta aprobación".to_string())),
+        Err(m) => return Some(Freno::Otro(primera_linea(&m, "rechazado sin detalle"))),
     }
     if !p.merge_auto && ui && falta_preview(p.root, p.pr) {
         return Some(Freno::Otro(
