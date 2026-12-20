@@ -60,7 +60,7 @@ pub fn pasar(
         return vec!["trabados: lanzables no respondió; sin cambios".to_string()];
     };
     let mut vigentes = de_lanzables(&filas, &tecnica);
-    match bloqueados(base, &tecnica) {
+    match bloqueados(base, &tecnica, &|b| ejecutor.es_buzon_de_rol(b)) {
         Ok(b) => vigentes.extend(b),
         Err(e) => return vec![format!("trabados: {e}")],
     }

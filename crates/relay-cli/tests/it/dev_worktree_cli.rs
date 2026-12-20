@@ -103,6 +103,12 @@ fn revisar_is_native_and_reads_id_verdict_and_root() {
     };
     let root = tmp.path().join("inbox");
     assert!(std::fs::create_dir_all(root.join(".lanzar")).is_ok());
+    assert!(std::fs::create_dir_all(root.join(".agent-relay")).is_ok());
+    assert!(std::fs::write(
+        root.join(".agent-relay/proyecto.toml"),
+        "[roles.pm]\nbuzon = \"PM-x\"\n",
+    )
+    .is_ok());
     let r = root.to_str().unwrap_or_default();
     let salida = |args: &[&str]| -> (Option<i32>, String) {
         match relay_core::testkit::bin::relay!()

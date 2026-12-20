@@ -69,8 +69,7 @@ fn flag_or_id_as_inbox_exits_2_and_creates_nothing() {
             "t",
         ][..],
         &[
-            "inbox", "lanzar", "G-1", "--pm", "PM-x", "--ticket", "T-1", "--prompt", "p", "--repo",
-            "r",
+            "inbox", "lanzar", "G-1", "--ticket", "T-1", "--prompt", "p", "--repo", "r",
         ][..],
         &["costo_fondo", "resumen", "G-1"][..],
         &["costo_fondo", "resumen", "--help"][..],

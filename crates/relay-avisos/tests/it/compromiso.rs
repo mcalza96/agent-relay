@@ -10,6 +10,21 @@ use relay_notify::mailbox::Mailbox;
 
 const ABIERTA: &str = "2026-12-08 15:04 +0000";
 
+/// Config with the given role mailboxes: only these count as managed.
+fn cfg_de_roles(pares: &[(&str, &str)]) -> relay_config::ProyectoConfig {
+    let mut cfg = relay_config::ProyectoConfig::vacia();
+    for (rol, buzon) in pares {
+        cfg.roles.insert(
+            (*rol).to_string(),
+            relay_config::roles::RolEntrada {
+                buzon: Some((*buzon).to_string()),
+                ..Default::default()
+            },
+        );
+    }
+    cfg
+}
+
 #[derive(Default)]
 struct Tecnica(std::cell::RefCell<Vec<String>>);
 
@@ -127,14 +142,15 @@ fn the_term_decides_reminder_then_escalation() {
     // COMPROMISO C3: the project's term moves the whole ladder.
     assert_eq!(paso(t0, t0 + 59, 60), Paso::Nada);
     assert_eq!(paso(t0, t0 + 60, 60), Paso::Recordar);
-    assert!(abre("[encargo] x", "claude", "PM-rust", false));
-    assert!(!abre("[encargo] x", "registrar-pr", "PM-rust", false));
-    assert!(!abre("[encargo] x", "claude", "claude", false));
-    assert!(!abre("[aviso] x", "claude", "PM-rust", false));
+    let cfg = cfg_de_roles(&[("pm-rust", "PM-rust")]);
+    assert!(abre("[encargo] x", "claude", "PM-rust", false, &cfg));
+    assert!(!abre("[encargo] x", "registrar-pr", "PM-rust", false, &cfg));
+    assert!(!abre("[encargo] x", "claude", "claude", false, &cfg));
+    assert!(!abre("[aviso] x", "claude", "PM-rust", false, &cfg));
     // S1: a system [encargo] opens one only with a declared object.
-    assert!(abre("[encargo] x", "lanzador", "PM-rust", true));
-    assert!(!abre("[aviso] x", "lanzador", "PM-rust", true));
-    assert!(!abre("[encargo] x", "lanzador", "claude", true));
+    assert!(abre("[encargo] x", "lanzador", "PM-rust", true, &cfg));
+    assert!(!abre("[aviso] x", "lanzador", "PM-rust", true, &cfg));
+    assert!(!abre("[encargo] x", "lanzador", "claude", true, &cfg));
 }
 
 #[test]
@@ -282,12 +298,19 @@ fn a_system_bloqueo_opens_nothing_and_reminds_nobody() {
     // could answer (`inbox send --to relay` is refused), so the "sigue
     // abierto" reminder fired forever.
     for de in ["relay", "lanzables", "motor"] {
-        assert!(!abre("[bloqueo] x", de, "PM-x", false), "{de}");
-        assert!(!abre("[bloqueo] x", de, "PM-x", true), "{de}");
-        assert!(!abre("[encargo] x", de, "PM-x", false), "{de}");
+        let cfg = cfg_de_roles(&[("pm-x", "PM-x")]);
+        assert!(!abre("[bloqueo] x", de, "PM-x", false, &cfg), "{de}");
+        assert!(!abre("[bloqueo] x", de, "PM-x", true, &cfg), "{de}");
+        assert!(!abre("[encargo] x", de, "PM-x", false, &cfg), "{de}");
     }
     // A real sender still opens one.
-    assert!(abre("[bloqueo] x", "dev-T", "PM-x", false));
+    assert!(abre(
+        "[bloqueo] x",
+        "dev-T",
+        "PM-x",
+        false,
+        &cfg_de_roles(&[])
+    ));
 
     // A legacy row from a system sender goes silent: no reminder, no
     // escalation, even past both terms.
@@ -1297,6 +1320,29 @@ fn asegurar(
     .expect("ensure")
 }
 
+fn asegurar_arriba(
+    base: &rusqlite::Connection,
+    holder: &str,
+    message_id: &str,
+    object: &str,
+    arriba: &str,
+) -> relay_avisos::compromiso::Asegurado {
+    relay_avisos::compromiso::asegurar_para_arriba(
+        base,
+        &relay_avisos::compromiso::EnsureRequest {
+            holder,
+            message_id,
+            sender: "motor",
+            when: ABIERTA,
+            object,
+            origin: "",
+            facts: &relay_avisos::siguiente::Hechos::default(),
+        },
+        arriba,
+    )
+    .expect("ensure")
+}
+
 fn abiertas_en(base: &rusqlite::Connection, prefijo: &str) -> Vec<(String, String, String)> {
     relay_log::compromiso::abiertos(base)
         .expect("rows")
@@ -1311,9 +1357,9 @@ fn abiertas_en(base: &rusqlite::Connection, prefijo: &str) -> Vec<(String, Strin
 /// COMPROMISO-UNO-POR-OBJETO: two producers ensuring the same object for
 /// different holders leave one open row (6 objects held twice on 12-19:
 /// a dev row plus claude's `trabado:lanzable`). The ladder decides who
-/// holds it: a launch hands it to the dev, a live dev keeps it against a
-/// PM or role, an escalation climbs from the PM to a role and never falls
-/// back.
+/// holds it: a launch hands it to the dev, a live dev keeps it against
+/// any role, and the project's top role (the PO) takes it from a lower
+/// one and never loses it back.
 #[test]
 fn one_open_commitment_per_object_whoever_ensures_it() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -1336,7 +1382,7 @@ fn one_open_commitment_per_object_whoever_ensures_it() {
     );
 
     asegurar(&base, "PM-x", "M-1", "pr:owner/app#7@h1");
-    let po = asegurar(&base, "po", "M-2", "pr:owner/app#7@h1");
+    let po = asegurar_arriba(&base, "po", "M-2", "pr:owner/app#7@h1", "po");
     assert!(po.is_new, "the escalation hands the PR to the PO");
     asegurar(&base, "PM-x", "M-3", "pr:owner/app#7@h2");
     assert_eq!(

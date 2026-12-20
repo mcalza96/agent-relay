@@ -28,7 +28,8 @@ fn sin_config_rige_lo_historico() {
     let cfg = wakeup_config::leer_para(Some(&inbox)).unwrap();
     assert_eq!(relay_config::po_de(&cfg), "PO");
     assert!(wakeup_config::gestionada("PO", &cfg));
-    assert!(wakeup_config::gestionada("PM-algo", &cfg));
+    // A `PM-` name without a role in the config is not managed.
+    assert!(!wakeup_config::gestionada("PM-algo", &cfg));
     assert!(!wakeup_config::gestionada("tec", &cfg));
     let (h, m) = wakeup_config::harness_modelo("tecnica", &cfg);
     assert_eq!((h, m), (None, None));

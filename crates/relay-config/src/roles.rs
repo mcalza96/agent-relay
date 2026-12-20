@@ -168,12 +168,25 @@ pub fn buzon_de_rol<'a>(roles: &'a HashMap<String, RolEntrada>, rol: &str) -> Op
     }
 }
 
-/// ¿Es un buzón con sesión propia: el PO o una línea `PM-<línea>`?
+/// ¿Es `buzon` el buzón de algún rol vigente (`[roles]` + `[por_defecto]`)?
 ///
-/// Un buzón técnico propio NO es PM.
+/// El nombre no decide el rol: un buzón llamado `PM-x` sin rol declarado no
+/// es gestionado. `po` y `tecnica` responden siempre (su buzón por defecto).
+#[must_use]
+pub fn es_buzon_de_rol(roles: &HashMap<String, RolEntrada>, buzon: &str) -> bool {
+    !buzon.is_empty()
+        && roles
+            .keys()
+            .chain(["po".to_string(), "tecnica".to_string()].iter())
+            .any(|rol| buzon_de_rol(roles, rol) == Some(buzon))
+}
+
+/// ¿Es un buzón con sesión propia: el PO o el buzón de un rol declarado?
+///
+/// El nombre no decide el rol: un buzón sin rol declarado no es gestionado.
 #[must_use]
 pub fn es_pm(buzon: &str, cfg: &ProyectoConfig) -> bool {
-    !buzon.is_empty() && (buzon == crate::po_de(cfg) || buzon.starts_with("PM-"))
+    es_buzon_de_rol(&crate::rutas::roles_efectivos(cfg), buzon)
 }
 
 /// Roles que ocupa hoy `buzon`, ordenados.

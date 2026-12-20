@@ -10,10 +10,23 @@ use std::process::Output;
 
 const CUANDO: &str = "2026-12-08 15:04 +0000";
 
+/// Provisions the mailbox marker and the role mailboxes this suite names:
+/// the name of a mailbox decides nothing.
+fn prepara(inbox: &Path) {
+    std::fs::create_dir_all(inbox.join(".relay")).expect("mailbox marker");
+    std::fs::create_dir_all(inbox.join(".agent-relay")).expect("config dir");
+    std::fs::write(
+        inbox.join(".agent-relay/proyecto.toml"),
+        "[roles.pm]\nbuzon = \"PM-x\"\n[roles.pm-a]\nbuzon = \"PM-a\"\n\
+         [roles.pm-y]\nbuzon = \"PM-y\"\n[roles.pm-z]\nbuzon = \"PM-z\"\n",
+    )
+    .expect("config");
+}
+
 fn relay(inbox: &Path, args: &[&str]) -> Output {
     // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
     // fixture provisions the marker the writer would create on first send.
-    std::fs::create_dir_all(inbox.join(".relay")).expect("mailbox marker");
+    prepara(inbox);
     relay_core::testkit::bin::relay!()
         .args(args)
         .env("RELAY_INBOX_CUANDO", CUANDO)
@@ -856,7 +869,7 @@ fn bloqueo_to_its_own_sender_naming_a_ticket_needs_no_objeto() {
 fn relay_db(inbox: &Path, db: &Path, args: &[&str]) -> Output {
     // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
     // fixture provisions the marker the writer would create on first send.
-    std::fs::create_dir_all(inbox.join(".relay")).expect("mailbox marker");
+    prepara(inbox);
     relay_core::testkit::bin::relay!()
         .args(args)
         .env("RELAY_INBOX_CUANDO", CUANDO)

@@ -121,7 +121,8 @@ pub fn validar_para_envio(inbox: &Path, destino: &str) -> Result<(), String> {
     let po = relay_config::po_de_en(inbox);
     let tecnica = relay_config::buzon_de_rol_en(inbox, "tecnica").unwrap_or_default();
     let validos = nombres_validos(&po, &tecnica, &avisos_real::asistente(inbox), &registros);
-    if destino.starts_with("PM-") || validos.contains(destino) {
+    let cfg = avisos_real::config_de(inbox);
+    if relay_config::roles::es_pm(destino, &cfg) || validos.contains(destino) {
         return Ok(());
     }
     // Without a registry no own mailbox can be told apart from a ghost.

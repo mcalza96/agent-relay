@@ -54,7 +54,7 @@ fn mundo() -> (
     (dir, project, root, prompt, skill)
 }
 
-/// LANZAR-SIN-PM: `inbox lanzar` no longer needs `--pm`; without it the
+/// LANZAR-SIN-PM: a lane is a grouping, not an owner; without one the
 /// request is queued and the id printed.
 #[test]
 fn lanzar_without_pm_enqueues_the_request() {
@@ -82,38 +82,18 @@ fn lanzar_without_pm_enqueues_the_request() {
     assert!(id.starts_with("T-1--"), "{id}");
 }
 
-/// LANZAR-SIN-PM: `--pm` is still accepted one stage, ignored with a
-/// deprecation notice (ROLES-SIN-PREFIJO-PM deletes it).
+/// ROLES-SIN-PREFIJO-PM: `--pm` was deleted; an unknown flag is refused by
+/// name instead of riding along as a positional.
 #[test]
-fn pm_is_accepted_and_ignored_with_a_deprecation_notice() {
-    let (_dir, project, root, prompt, skill) = mundo();
-    let (root_s, project_s, prompt_s) = (
-        root.to_string_lossy().into_owned(),
-        project.to_string_lossy().into_owned(),
-        prompt.to_string_lossy().into_owned(),
-    );
-    let out = relay_core::testkit::bin::relay!()
-        .env("SCRUM_SKILL", &skill)
-        .args([
-            "inbox", "lanzar", &root_s, "--pm", "PM-x", "--ticket", "T-1", "--prompt", &prompt_s,
-            "--repo", &project_s,
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{:?}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("obsoleto"), "{err}");
-    let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    assert!(!id.contains("PM-x"), "the pm is ignored: {id}");
+fn pm_is_an_unknown_argument() {
+    let (code, _, err) = relay(&["inbox", "lanzar", "--pm", "PM-x"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("argumento desconocido --pm"), "{err}");
 }
 
 /// The exact usage refusing a retry without a closed cause (RETRY-CAUSA-REVISION:
 /// the retry accepts the review list).
-const RETRY_USAGE: &str = "usage: relay inbox lanzar ROOT --ticket T --prompt P [--pm PM (obsoleto)] [--from X] [--repo R] [--harness H] [--modelo M] [--retry [SHA] --causa {rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa|revision-alcance|revision-calidad}]";
+const RETRY_USAGE: &str = "usage: relay inbox lanzar ROOT --ticket T --prompt P [--from X] [--repo R] [--harness H] [--modelo M] [--retry [SHA] --causa {rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa|revision-alcance|revision-calidad}]";
 
 #[test]
 fn retry_without_a_cause_refuses_with_the_exact_usage() {

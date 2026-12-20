@@ -454,7 +454,7 @@ fn revisar_finds_the_delivery_of_a_retry_without_a_projected_file() {
     .unwrap();
     std::fs::write(
         root.join(".agent-relay/proyecto.toml"),
-        "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
+        "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n[roles.pm]\nbuzon = \"PM-x\"\n",
     )
     .unwrap();
     std::fs::write(

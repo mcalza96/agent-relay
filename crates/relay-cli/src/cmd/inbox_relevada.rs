@@ -17,26 +17,14 @@ use relay_harness::reclamo::Contexto;
 use relay_harness::sesion::Opencode;
 use serde_json::Value;
 
-/// A mailbox with a managed session: a `PM-` line, the PO, or a declared
-/// mailbox of a role with a session (`po`, `tecnica`).
+/// A mailbox with a managed session: the PO or a mailbox declared by a role
+/// in `[roles]`. The name of the mailbox decides nothing.
 fn gestionado(root: &Path, buzon: &str) -> bool {
     if buzon.is_empty() {
         return false;
     }
-    if buzon.starts_with("PM-") {
-        return true;
-    }
-    if relay_config::buzon_de_rol_en(root, "po").as_deref() == Some(buzon) {
-        return true;
-    }
     let config = relay_engine::avisos_real::config_de(root);
-    ["po", "tecnica"].iter().any(|rol| {
-        config
-            .roles
-            .get(*rol)
-            .and_then(|e| e.buzon.as_deref())
-            .is_some_and(|b| b == buzon)
-    })
+    relay_config::roles::es_pm(buzon, &config)
 }
 
 /// Sessions the registry knows (current or replaced): only their title
@@ -270,7 +258,7 @@ fn reclamos(root: &Path, sesion: &str, entorno: &dyn Entorno) -> (Vec<String>, O
                 .find(|c: char| !relay_core::texto::es_palabra_extendida(c))
                 .unwrap_or(t.len());
             let nombre = &t[..fin];
-            if relay_config::es_nombre_po(nombre) || nombre.starts_with("PM-") {
+            if gestionado(root, nombre) {
                 suma(plain(nombre));
             }
         }

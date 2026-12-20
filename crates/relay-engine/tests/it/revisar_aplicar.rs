@@ -46,7 +46,7 @@ fn caso(recibo: Option<Value>) -> Caso {
     .unwrap();
     std::fs::write(
         root.join(".agent-relay/proyecto.toml"),
-        "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
+        "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n[roles.pm]\nbuzon = \"PM-x\"\n",
     )
     .unwrap();
     std::fs::write(
@@ -467,7 +467,7 @@ fn ok_with_a_rejecting_precheck_reports_the_motive() {
     .unwrap();
     std::fs::write(
         root.join(".agent-relay/proyecto.toml"),
-        "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
+        "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n[roles.pm]\nbuzon = \"PM-x\"\n",
     )
     .unwrap();
     std::fs::write(

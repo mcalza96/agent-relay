@@ -195,7 +195,7 @@ fn aprobar_sin_preview_refuses_over_a_base_row_preview() {
     .unwrap();
     std::fs::write(
         root.join(".agent-relay/proyecto.toml"),
-        "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
+        "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n[roles.pm]\nbuzon = \"PM-x\"\n",
     )
     .unwrap();
     std::fs::write(
@@ -301,7 +301,7 @@ fn revisar_ok_reads_the_commit_from_a_base_row() {
     .unwrap();
     std::fs::write(
         root.join(".agent-relay/proyecto.toml"),
-        "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
+        "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n[roles.pm]\nbuzon = \"PM-x\"\n",
     )
     .unwrap();
     std::fs::write(

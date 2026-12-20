@@ -269,7 +269,7 @@ fn refuses_a_harness_without_its_mark() {
 
 /// The exact usage refusing a retry without a closed cause (RETRY-CAUSA-REVISION:
 /// the retry accepts the review list).
-const RETRY_USAGE: &str = "usage: relay inbox lanzar ROOT --ticket T --prompt P [--pm PM (obsoleto)] [--from X] [--repo R] [--harness H] [--modelo M] [--retry [SHA] --causa {rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa|revision-alcance|revision-calidad}]";
+const RETRY_USAGE: &str = "usage: relay inbox lanzar ROOT --ticket T --prompt P [--from X] [--repo R] [--harness H] [--modelo M] [--retry [SHA] --causa {rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa|revision-alcance|revision-calidad}]";
 
 #[test]
 fn a_retry_without_a_cause_refuses_with_the_exact_usage() {

@@ -649,7 +649,7 @@ pub fn escalar_espera_po(
         waiting_po: Some(detalle.to_string()),
         ..Default::default()
     };
-    crate::compromiso::asegurar_compromiso(
+    crate::compromiso::asegurar_para_arriba(
         base,
         &crate::compromiso::EnsureRequest {
             holder: po,
@@ -660,6 +660,7 @@ pub fn escalar_espera_po(
             origin: "espera-po",
             facts: &facts,
         },
+        po,
     )?;
     Ok(Some(resultado.id))
 }

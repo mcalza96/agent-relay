@@ -25,6 +25,12 @@ fn send(inbox: &Path, from: &str, to: &str, text: &str, extra: &[&str]) -> Outpu
     // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
     // fixture provisions the marker the writer would create on first send.
     std::fs::create_dir_all(inbox.join(".relay")).expect("mailbox marker");
+    std::fs::create_dir_all(inbox.join(".agent-relay")).expect("config dir");
+    std::fs::write(
+        inbox.join(".agent-relay/proyecto.toml"),
+        "[roles.pm]\nbuzon = \"PM-x\"\n[roles.pm-y]\nbuzon = \"PM-y\"\n",
+    )
+    .expect("config");
     let root = inbox.to_string_lossy().into_owned();
     let mut args = vec!["inbox", "send", root.as_str(), "--to", to, "--from", from];
     args.extend(extra.iter().copied());

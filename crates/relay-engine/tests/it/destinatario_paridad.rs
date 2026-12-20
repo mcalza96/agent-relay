@@ -39,29 +39,28 @@ fn error(inbox: &Path, destino: &str) -> String {
     validar_para_envio(inbox, destino).unwrap_err()
 }
 
-/// `validar_cli` con registro: los PM pasan, el sistema y los devs caídos no.
+/// `validar_cli` con registro: los buzones de rol y los registrados pasan;
+/// un `PM-` sin rol ni sesión, el sistema y los devs caídos no.
 #[test]
 fn paridad_validar_cli_con_registro() {
     let dir = fixture();
     let inbox = dir.path().join("inbox");
-    for destino in [
-        "PM-jefe",
-        "PM-x",
-        "PM-fantasma",
-        "PM-x PM-fantasma",
-        "dev-9",
-    ] {
-        // `PM-*` pasa sin abrir el puerto; `dev-9` necesita sesión ocupada.
-        if destino.starts_with("dev-") {
-            assert_eq!(
-                error(&inbox, destino),
-                "dev terminado: usa relay inbox lanzar",
-                "{destino}"
-            );
-        } else {
-            assert!(validar_para_envio(&inbox, destino).is_ok(), "{destino}");
-        }
+    for destino in ["PM-jefe", "PM-x"] {
+        assert!(validar_para_envio(&inbox, destino).is_ok(), "{destino}");
     }
+    for destino in ["PM-fantasma", "PM-x PM-fantasma"] {
+        assert!(
+            error(&inbox, destino).starts_with(&format!(
+                "destino '{destino}' sin sesión registrada ni rol válido"
+            )),
+            "{destino}"
+        );
+    }
+    // `dev-9` necesita sesión ocupada.
+    assert_eq!(
+        error(&inbox, "dev-9"),
+        "dev terminado: usa relay inbox lanzar"
+    );
     assert_eq!(
         error(&inbox, "check"),
         "check es un remitente de sistema y no recibe mensajes; \

@@ -50,7 +50,10 @@ fn es_dev(checkout: &Path) -> bool {
 fn sesion_de(repo: &Path) -> publish::Sesion {
     let buzon = Sistema.var("AGENT_RELAY_BUZON").unwrap_or_default();
     let po = relay_config::po_de_en(repo);
-    let es_pm = !buzon.trim().is_empty() && (buzon.trim() == po || buzon.trim().starts_with("PM-"));
+    let es_pm = !buzon.trim().is_empty() && {
+        let cfg = relay_engine::avisos_real::config_de(repo);
+        relay_config::roles::es_pm(buzon.trim(), &cfg)
+    };
     publish::sesion_de(
         if buzon.trim().is_empty() {
             None

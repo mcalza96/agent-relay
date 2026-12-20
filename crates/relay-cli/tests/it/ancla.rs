@@ -20,6 +20,11 @@ fn proyecto() -> PathBuf {
     )
     .unwrap();
     std::fs::write(
+        dir.join(".agent-relay").join("proyecto.toml"),
+        "[roles.pm]\nbuzon = \"PM-ui\"\n",
+    )
+    .unwrap();
+    std::fs::write(
         dir.join("focus").join("PROJECT.md"),
         "# Focus of project DEMO\n\n**Level:** project\n**State:** active\n\n## Objective\n\n> probar el ancla\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | objective | project | probar el ancla | 2026-12-09 | — | in force |\n",
     )
