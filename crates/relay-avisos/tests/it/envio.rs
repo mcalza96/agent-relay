@@ -261,3 +261,109 @@ fn an_unknown_class_fails_before_writing() {
     assert!(enviar(d.path(), &envio, &m).is_err());
     assert!(filas(d.path(), "claude").is_empty());
 }
+
+/// One typed event row (the filter reads `pedido`, `tipo` and the head in
+/// `datos`; the rest is the schema's filler).
+fn evento(root: &Path, pedido: &str, tipo: &str, head: Option<&str>) {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let datos = match head {
+        Some(h) => serde_json::json!({tipo: {"head": h}}),
+        None => serde_json::json!({tipo: {}}),
+    };
+    relay_log::conectar(&relay_log::ruta_db(root))
+        .unwrap()
+        .execute(
+            "INSERT INTO eventos(pedido,tipo,datos,actor,ts,origen)
+             VALUES(?1,?2,?3,'test','2026-12-20T00:00:00Z',?4)",
+            rusqlite::params![pedido, tipo, datos.to_string(), format!("test:{tipo}:{n}")],
+        )
+        .unwrap();
+}
+
+fn h(c: char) -> String {
+    c.to_string().repeat(40)
+}
+
+/// AVISO-HEAD-VIGENTE (a): a reviewer verdict about a head the order already
+/// left (a newer `PrAbierta`) never reaches the mailbox.
+#[test]
+fn a_review_of_a_replaced_head_is_not_sent() {
+    let d = tempfile::tempdir().unwrap();
+    let m = mundo(&["PM-x"]);
+    evento(d.path(), "T-1--PM-x--1", "PrAbierta", Some(&h('a')));
+    evento(d.path(), "T-1--PM-x--1", "PrAbierta", Some(&h('b')));
+    let envio = Envio {
+        clase: "resultado",
+        remitente: "revisor",
+        texto: "[aviso] ronda del head viejo",
+        ticket: Some("T-1"),
+        objeto: Some("revision:T-1--PM-x--1"),
+        head: Some(&h('a')),
+        ..Envio::default()
+    };
+    assert_eq!(enviar(d.path(), &envio, &m).unwrap(), None);
+    assert!(filas(d.path(), "PM-x").is_empty());
+}
+
+/// AVISO-HEAD-VIGENTE (a): a `Devuelto` after the `PrAbierta` also retires
+/// notices about that head.
+#[test]
+fn a_review_after_the_return_is_not_sent() {
+    let d = tempfile::tempdir().unwrap();
+    let m = mundo(&["PM-x"]);
+    evento(d.path(), "T-1--PM-x--1", "PrAbierta", Some(&h('a')));
+    evento(d.path(), "T-1--PM-x--1", "Devuelto", None);
+    let envio = Envio {
+        clase: "resultado",
+        remitente: "revisor",
+        texto: "[aviso] ronda devuelta",
+        ticket: Some("T-1"),
+        objeto: Some("revision:T-1--PM-x--1"),
+        head: Some(&h('a')),
+        ..Envio::default()
+    };
+    assert_eq!(enviar(d.path(), &envio, &m).unwrap(), None);
+    assert!(filas(d.path(), "PM-x").is_empty());
+}
+
+/// AVISO-HEAD-VIGENTE: a delivery after a return names a head no
+/// `PrAbierta` registered yet: it is not stale and its notice goes out.
+#[test]
+fn a_delivery_of_a_new_head_after_a_return_is_sent() {
+    let d = tempfile::tempdir().unwrap();
+    let m = mundo(&["PM-x"]);
+    evento(d.path(), "T-1--PM-x--1", "PrAbierta", Some(&h('a')));
+    evento(d.path(), "T-1--PM-x--1", "Devuelto", None);
+    let envio = Envio {
+        clase: "tecnico",
+        remitente: "dev_worktree",
+        texto: "[listo] T-1 entrega nueva",
+        ticket: Some("T-1--PM-x--1"),
+        objeto: Some("T-1"),
+        head: Some(&h('b')),
+        ..Envio::default()
+    };
+    assert!(enviar(d.path(), &envio, &m).unwrap().is_some());
+    assert_eq!(filas(d.path(), "PM-x").len(), 1);
+}
+
+/// AVISO-HEAD-VIGENTE (c): the notice about the current head goes out.
+#[test]
+fn a_review_of_the_current_head_is_sent() {
+    let d = tempfile::tempdir().unwrap();
+    let m = mundo(&["PM-x"]);
+    evento(d.path(), "T-1--PM-x--1", "PrAbierta", Some(&h('a')));
+    evento(d.path(), "T-1--PM-x--1", "PrAbierta", Some(&h('b')));
+    let envio = Envio {
+        clase: "resultado",
+        remitente: "revisor",
+        texto: "[aviso] ronda del head vigente",
+        ticket: Some("T-1"),
+        objeto: Some("revision:T-1--PM-x--1"),
+        head: Some(&h('b')),
+        ..Envio::default()
+    };
+    assert!(enviar(d.path(), &envio, &m).unwrap().is_some());
+    assert_eq!(filas(d.path(), "PM-x").len(), 1);
+}

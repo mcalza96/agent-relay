@@ -250,6 +250,26 @@ pub fn merge_vivo(cola: &[relay_gate::cola::Entrada], pr: u64, head: &str) -> bo
     })
 }
 
+/// Records a failed sweep over `pr` as a fact of each of its orders, with
+/// the notice: the cursor may advance because the fact names the orders
+/// again on the next sweep, which retries the PR. A write failure fails the
+/// sweep (the cursor then stays put).
+fn fallar(
+    base: &mut rusqlite::Connection,
+    root: &Path,
+    pr: u64,
+    head: Option<&str>,
+    e: &str,
+) -> Result<(), String> {
+    eprintln!("merge auto: PR #{pr} se salta ({e})");
+    let fecha = crate::consumidor::ahora_iso();
+    for pedido in recibos::pedidos_de_pr(root, pr) {
+        relay_log::merge_auto::registrar(base, &pedido, pr, head, e, &fecha)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// The drainer's single enqueue decision (FLUJO-COLA-AL-MOTOR).
 ///
 /// Every PR whose request got a new event since the stored cursor goes
@@ -264,7 +284,7 @@ pub fn encolar_listas(
     forja: &dyn GitHub,
     relay: &Path,
 ) -> Result<Vec<(u64, Veredicto)>, String> {
-    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
+    let Some(mut base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
         return Ok(Vec::new());
     };
     let cursor_path = crate::consumidor::ruta(root, "encolar", "cursor");
@@ -289,7 +309,16 @@ pub fn encolar_listas(
     let cola = relay_gate::cola_io::leer(gestion).map_err(|e| e.to_string())?;
     let mut hechos = Vec::new();
     for pr in prs {
-        let Some(head) = recibos::head_registrado(root, pr)? else {
+        let head = match recibos::head_registrado(root, pr) {
+            Ok(head) => head,
+            // One corrupt row skips this PR with a notice, never the whole
+            // sweep (the other PRs keep their turn).
+            Err(e) => {
+                fallar(&mut base, root, pr, None, &e)?;
+                continue;
+            }
+        };
+        let Some(head) = head else {
             continue;
         };
         if merge_vivo(&cola, pr, &head) {
@@ -303,11 +332,12 @@ pub fn encolar_listas(
             relay,
         }) {
             Ok(v) => v,
-            // One corrupt row (an unreadable approval, a bad event) skips
-            // this PR with a notice: the sweep goes on and the cursor
-            // advances instead of aborting every other PR.
+            // The failure is recorded as a fact of the PR's orders: the
+            // next sweep reads it and retries the PR instead of losing it
+            // when the cursor advances. If the fact cannot be written the
+            // sweep fails, so the cursor does not advance either.
             Err(e) => {
-                eprintln!("merge auto: PR #{pr} se salta ({e})");
+                fallar(&mut base, root, pr, Some(&head), &e)?;
                 continue;
             }
         };

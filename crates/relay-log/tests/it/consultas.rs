@@ -85,10 +85,10 @@ fn base() -> (tempfile::TempDir, rusqlite::Connection) {
 }
 
 /// The one approval reader folds the typed events: `Approved` keeps its
-/// stored source, a legacy `Firmada` reads by its signer and `RevisionPm`
-/// is the PM's.
+/// stored source and a legacy `Firmada` reads by its signer. The legacy
+/// `RevisionPm` is not an approval (SU-9).
 #[test]
-fn aprobaciones_reads_every_approval_source_once() {
+fn aprobaciones_reads_the_approvals_and_not_the_legacy_pm_review() {
     use relay_core::evento::{Actor, ApprovalSource, Evento, Instante};
     use relay_core::ids::{PedidoId, Sha};
     let (_tmp, base) = base();
@@ -138,7 +138,7 @@ fn aprobaciones_reads_every_approval_source_once() {
         ));
     }
     let filas = valor(relay_log::aprobaciones(&base));
-    assert_eq!(filas.len(), 3);
+    assert_eq!(filas.len(), 2, "RevisionPm no aprueba: {filas:?}");
     assert_eq!(filas[0]["head"], head);
     assert_eq!(filas[0]["source"], "supervisor");
     assert_eq!(filas[0]["nota"], "nota");
@@ -146,7 +146,10 @@ fn aprobaciones_reads_every_approval_source_once() {
         filas[1]["source"], "pm",
         "Firmada without a signer is the PM's"
     );
-    assert_eq!(filas[2]["source"], "pm", "RevisionPm is the PM's");
+    assert!(
+        filas.iter().all(|f| f["pedido"] != "C"),
+        "RevisionPm queda fuera: {filas:?}"
+    );
 }
 
 #[test]

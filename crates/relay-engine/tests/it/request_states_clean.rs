@@ -164,13 +164,13 @@ fn trabajo_por_rescatar_mira_suciedad_y_commits() {
     let m = mundo();
     let limpia =
         json!({"id": "x", "directory": m.project.to_str().unwrap(), "base": cabeza(&m.project)});
-    assert!(!trabajo_por_rescatar(&m.root, &limpia));
+    assert!(!trabajo_por_rescatar(&m.root, &limpia, None));
     std::fs::write(m.project.join("otra.txt"), "nueva\n").unwrap();
-    assert!(trabajo_por_rescatar(&m.root, &limpia));
+    assert!(trabajo_por_rescatar(&m.root, &limpia, None));
     std::fs::remove_file(m.project.join("otra.txt")).unwrap();
     relay_core::testkit::repo::git::commit_file(&m.project, "f.txt", "cambio\n", "avance").unwrap();
-    assert!(trabajo_por_rescatar(&m.root, &limpia));
-    assert!(!trabajo_por_rescatar(&m.root, &json!({"id": "x"})));
+    assert!(trabajo_por_rescatar(&m.root, &limpia, None));
+    assert!(!trabajo_por_rescatar(&m.root, &json!({"id": "x"}), None));
 }
 
 /// C3: 14 min stays, 15 min without a session discards.

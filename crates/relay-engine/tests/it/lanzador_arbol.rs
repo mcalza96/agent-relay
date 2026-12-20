@@ -344,3 +344,45 @@ fn the_seed_keeps_the_trees_own_target_without_the_key() {
         "{c}"
     );
 }
+
+// CODEGRAPH-SIN-INDICE: a fresh worktree reuses the checkout's code index,
+// like it reuses the compiled build dirs, and never overwrites its own.
+#[test]
+fn the_seed_clones_the_code_indexes_the_checkout_already_has() {
+    use relay_engine::lanzador::preparar::sembrar_con;
+    let d = tempfile::tempdir().unwrap();
+    let (app, wt) = (d.path().join("app"), d.path().join("wt"));
+    std::fs::create_dir_all(app.join(".agent-relay")).unwrap();
+    std::fs::write(
+        app.join(".agent-relay/proyecto.toml"),
+        "[mapa]\nherramientas = [\"mcview\", \"codegraph\"]\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(app.join(".codegraph")).unwrap();
+    std::fs::write(app.join(".codegraph/codegraph.db"), "db\n").unwrap();
+    std::fs::create_dir_all(app.join(".mcview/cache")).unwrap();
+    std::fs::write(app.join(".mcview/cache/pack.frm"), "frm\n").unwrap();
+    std::fs::create_dir_all(wt.join(".mcview")).unwrap();
+    std::fs::write(wt.join(".mcview/propio.txt"), "dev\n").unwrap();
+    sembrar_con(&app, &wt, None).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(wt.join(".codegraph/codegraph.db")).unwrap(),
+        "db\n"
+    );
+    assert!(
+        !wt.join(".mcview/cache/pack.frm").exists(),
+        "its own index is not overwritten"
+    );
+    assert!(wt.join(".mcview/propio.txt").is_file());
+
+    // Only `[mapa] herramientas` decides: without it nothing is seeded.
+    std::fs::write(
+        app.join(".agent-relay/proyecto.toml"),
+        "[mapa]\nracha = 6\n",
+    )
+    .unwrap();
+    let otro = d.path().join("wt2");
+    std::fs::create_dir_all(&otro).unwrap();
+    sembrar_con(&app, &otro, None).unwrap();
+    assert!(!otro.join(".codegraph").exists());
+}

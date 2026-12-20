@@ -289,6 +289,12 @@ pub fn enviar(root: &Path, envio: &Envio<'_>, e: &dyn Entorno) -> Result<Option<
         }
         return Ok(None);
     }
+    // AVISO-HEAD-VIGENTE: the one filter at the send point. A notice about a
+    // head the order already left (newer `PrAbierta`, `Devuelto`, retry)
+    // writes nothing; the events that produced it stay in the log.
+    if !crate::vigencia::aviso_vigente(root, envio) {
+        return Ok(None);
+    }
     let mut destinos: Vec<String> = match envio.pm {
         Some(pm) => vec![pm.to_string()],
         None => e.destinos(envio.clase, envio.ticket, envio.pr),
