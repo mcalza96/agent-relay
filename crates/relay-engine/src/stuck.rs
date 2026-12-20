@@ -265,7 +265,7 @@ pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
 /// A discarded stage sustains nothing.
 #[must_use]
 pub fn queue_held(inbox: &Path, id: &str) -> bool {
-    let base = crate::receipt_base::base(inbox);
+    let base = relay_engine_base::receipt_base::base(inbox);
     relay_log::queue_sustains(base.as_ref(), inbox, id)
 }
 

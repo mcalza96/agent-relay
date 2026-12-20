@@ -77,7 +77,7 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
     } else {
         real(Path::new(&project))
     };
-    if crate::lanzamiento::es_copia_de_skill(&project) {
+    if relay_engine_base::lanzamiento::es_copia_de_skill(&project) {
         return Err(format!("el repo resuelto ({}) es la skill instalada o un snapshot suyo, no la aplicación; encola desde el checkout de la aplicación o con --repo <checkout de la aplicación> ({origen})", project.display()));
     }
     // The gestion is a git checkout too: run from its cwd without --repo it
@@ -100,7 +100,7 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
 /// The PM a request names must have a registered session when the project
 /// asks for one: the launcher wakes it when the dev finishes.
 pub(crate) fn exigir_sesion_pm(q: &Pedido, root: &Path, project: &Path) -> Result<(), String> {
-    if !crate::vida_lecturas::sesion_pm_exigida(root, q.pm)? {
+    if !relay_engine_base::vida_lecturas::sesion_pm_exigida(root, q.pm)? {
         return Ok(());
     }
     let (r, pj) = (root.to_string_lossy(), project.to_string_lossy());

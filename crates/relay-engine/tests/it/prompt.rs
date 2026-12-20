@@ -5,7 +5,7 @@
 //! mailbox rejects a hand-sent `[listo]` from a `dev-*` sender (EXIT:1).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::lanzador::prompt::{armar, Contexto};
+use relay_engine_base::lanzador::prompt::{armar, Contexto};
 use std::path::Path;
 
 fn contexto<'a>(gestion: &'a str, directorio: &'a str) -> Contexto<'a> {

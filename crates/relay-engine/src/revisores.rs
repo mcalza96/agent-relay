@@ -27,7 +27,8 @@ use relay_git::arbol::Git;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
-use crate::lanzador::{reserva, tick::qdir};
+use crate::lanzador::reserva;
+use relay_engine_base::lanzador::tick::qdir;
 
 /// Role that executes a review (`[roles.revisor]`).
 pub const ROL: &str = "revisor";
@@ -212,7 +213,7 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
     std::fs::create_dir_all(&dir).map_err(|x| format!("{}: {x}", dir.display()))?;
     let ya: Vec<relay_log::QueueEntry> = entradas(e.root);
     let mut ids = Vec::new();
-    let cuando = crate::consumidor::ahora_iso();
+    let cuando = relay_engine_base::consumidor::ahora_iso();
     for lente in &lentes {
         let id = id(e.pedido, e.head, lente);
         if ya.iter().any(|x| {
@@ -316,7 +317,7 @@ fn descartar(
         }
     }
     let destino = qdir(root).join(format!("{id}{}", relay_log::DISCARDED_SUFFIX));
-    reserva::escribir(root, &destino, &nuevos, &crate::consumidor::ahora_iso())?;
+    reserva::escribir(root, &destino, &nuevos, &relay_engine_base::consumidor::ahora_iso())?;
     if let Some(ruta) = ruta.filter(|r| !r.as_os_str().is_empty()) {
         let _ = std::fs::remove_file(ruta);
     }
@@ -802,7 +803,7 @@ fn reintentar(root: &Path, entry: &Value, lente: &str) -> Result<(), String> {
     let dir = dir(root);
     let salida = dir.join(format!("{base_id}.json"));
     let _ = std::fs::remove_file(&salida);
-    let cuando = crate::consumidor::ahora_iso();
+    let cuando = relay_engine_base::consumidor::ahora_iso();
     let mut m = Map::new();
     for k in [
         "rol",
@@ -1148,7 +1149,7 @@ pub fn procesar(
                         // No session yet: an expired claim never started.
                         // With an unobservable session, wait up to two hours.
                         let limite = if sesion.is_empty() {
-                            crate::lanzador::reconciliar::LIMITE_CLI_S
+                            relay_engine_base::lanzador::reconciliar::LIMITE_CLI_S
                         } else {
                             LIMITE_REVISION_S
                         };
@@ -1382,7 +1383,7 @@ mod pruebas {
             "intento": "I-1", "project": c.project.to_string_lossy(),
             "directory": c.workdir.to_string_lossy(),
         });
-        crate::receipt_base::sembrar_si_sin_proyeccion(
+        relay_engine_base::receipt_base::sembrar_si_sin_proyeccion(
             &mut base,
             &c.root,
             &pid,

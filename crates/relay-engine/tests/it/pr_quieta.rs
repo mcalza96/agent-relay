@@ -18,9 +18,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use relay_engine::avanzar::{pasar, Contexto, Efectos, Proyecto, Regla};
-use relay_engine::pr_quieta::{self, Dueno, Paso};
+use relay_engine_base::pr_quieta::{self, Dueno, Paso};
 use relay_engine::reglas::PrQuieta;
-use relay_engine::testkit::MundoFalso;
+use relay_engine_entrega::testkit::MundoFalso;
 use serde_json::{json, Value};
 
 const NOW: f64 = 1_000_000.0;

@@ -2,7 +2,7 @@
 //! one test per criterion, over a real git repo.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::registro_reemplazo::exigir_reemplazos;
+use relay_engine_servicio::registro_reemplazo::exigir_reemplazos;
 use relay_git::arbol::GitCli;
 use std::path::Path;
 

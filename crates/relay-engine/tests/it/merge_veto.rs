@@ -11,7 +11,7 @@
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{PedidoId, Sha};
 use relay_core::testkit::repo::Repo;
-use relay_engine::merge_veto::{
+use relay_engine_merge::merge_veto::{
     registrar_mergeada_tras_devolucion, veto_pedidos, NOTA_INTEGRADO_TRAS_DEVOLUCION,
 };
 use relay_git::arbol::GitCli;

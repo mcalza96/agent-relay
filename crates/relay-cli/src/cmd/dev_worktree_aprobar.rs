@@ -5,10 +5,10 @@
 
 use crate::args::{flag_present, flag_validado, posicional};
 use relay_config::roles;
-use relay_engine::aprobar::{aprobar, Aprobacion};
+use relay_engine_entrega::aprobar::{aprobar, Aprobacion};
 use relay_engine::avisos_real::config_de;
-use relay_engine::decision_dueno::{exigir_decision_dueno, Exigencia};
-use relay_engine::firmante::{adapters, dir_adapters, Firmante, SistemaReal};
+use relay_engine_servicio::decision_dueno::{exigir_decision_dueno, Exigencia};
+use relay_engine_base::firmante::{adapters, dir_adapters, Firmante, SistemaReal};
 use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
 use serde_json::Value;
@@ -54,7 +54,7 @@ pub fn run(args: &[String]) -> i32 {
 /// Exit code of a signed row: 1 when the merge stayed unqueued for lack of
 /// a PR registration (the signature is saved and printed anyway), else 0.
 fn codigo_salida(fila: &Value) -> i32 {
-    if relay_engine::aprobar::sin_pr_registrada(fila) {
+    if relay_engine_entrega::aprobar::sin_pr_registrada(fila) {
         1
     } else {
         0
@@ -114,7 +114,7 @@ fn ejecutar(args: &[String], root: &Path) -> Result<serde_json::Value, String> {
 #[cfg(test)]
 mod tests {
     use super::codigo_salida;
-    use relay_engine::merge_auto::NoEncolado;
+    use relay_engine_entrega::merge_auto::NoEncolado;
     use serde_json::json;
 
     #[test]

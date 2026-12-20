@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::cola_lanzar::EntradaCola;
+use relay_engine_base::cola_lanzar::EntradaCola;
 
 use super::tickets::es_sin_entrega;
 
@@ -254,11 +254,11 @@ pub(crate) fn pedido_para_ticket(
             .iter()
             .find(|e| e.id == pid)
             .map_or("encolado", |e| e.estado.as_str());
-        if crate::cola_lanzar::abierto(estado, false) {
+        if relay_engine_base::cola_lanzar::abierto(estado, false) {
             return Some(pid);
         }
     }
-    crate::cola_lanzar::pedido_abierto(&[], &estados.1, ticket, false)
+    relay_engine_base::cola_lanzar::pedido_abierto(&[], &estados.1, ticket, false)
 }
 
 /// Merged PR numbers from closed receipts.

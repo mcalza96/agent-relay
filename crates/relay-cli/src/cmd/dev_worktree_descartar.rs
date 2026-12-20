@@ -23,11 +23,11 @@
 use crate::args::flag;
 use relay_core::json::texto;
 use relay_core::proceso::{Detencion, Fuente};
-use relay_engine::cierre_git::marker_coincide;
-use relay_engine::cierre_pasos::{borrar_rama_si_libre, preview_extra, retirar_worktree};
-use relay_engine::consumidor::ahora_iso;
+use relay_engine_motor::cierre_git::marker_coincide;
+use relay_engine_motor::cierre_pasos::{borrar_rama_si_libre, preview_extra, retirar_worktree};
+use relay_engine_base::consumidor::ahora_iso;
 use relay_engine::delivery::{live_entry, resolve};
-use relay_engine::lanzamiento::entrada;
+use relay_engine_base::lanzamiento::entrada;
 use relay_engine::sesion_dev::{exigir_idle, harness_propio};
 use relay_engine::stuck::{self, DISCARDED_STATUS};
 use relay_gate::tree::pr_abierta;
@@ -401,7 +401,7 @@ fn sin_entrega(
 }
 /// A green gate leaves en_gate until signed: only a live queue row runs.
 fn gate_vivo(root: &Path, id: &str) -> bool {
-    relay_engine::vida_lecturas::en_gate(root.parent().unwrap_or(root), Some(id), None)
+    relay_engine_base::vida_lecturas::en_gate(root.parent().unwrap_or(root), Some(id), None)
 }
 
 /// Another live receipt also names `id`, by map key or inner `id`: the
@@ -771,15 +771,15 @@ mod pruebas {
                 include_str!("../../../relay-engine/src/efectos_motor.rs"),
             ),
             (
-                "crates/relay-engine/src/consumidor.rs",
+                "crates/relay-engine-base/src/consumidor.rs",
                 include_str!("../../../relay-engine/src/consumidor.rs"),
             ),
             (
-                "crates/relay-engine/src/lanzador/vigia.rs",
+                "crates/relay-engine-lanzador/src/lanzador/vigia.rs",
                 include_str!("../../../relay-engine/src/lanzador/vigia.rs"),
             ),
             (
-                "crates/relay-engine/src/merge_encolar.rs",
+                "crates/relay-engine-entrega/src/merge_encolar.rs",
                 include_str!("../../../relay-engine/src/merge_encolar.rs"),
             ),
             (

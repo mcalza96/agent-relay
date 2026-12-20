@@ -5,9 +5,9 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_engine::daemon::{tick, Avisar, ReporteTick, Tick};
-use relay_engine::instalacion::{describe, install_plan, plist, LEGACY_LABEL, MOTOR_LABEL};
-use relay_engine::legacy_pass::{
+use relay_engine_motor::daemon::{tick, Avisar, ReporteTick, Tick};
+use relay_engine_base::instalacion::{describe, install_plan, plist, LEGACY_LABEL, MOTOR_LABEL};
+use relay_engine_servicio::legacy_pass::{
     ChildOutcome, ChildRunner, LegacyPass, LiveRunner, LEGACY_EVENT, LEGACY_LATCH,
 };
 use std::path::{Path, PathBuf};
@@ -116,7 +116,7 @@ impl Scratch {
 
     fn step(&self, runner: &mut FakeRunner) -> u32 {
         let mut alarms = Alarms::default();
-        let fired = relay_engine::legacy_pass::run_step(
+        let fired = relay_engine_servicio::legacy_pass::run_step(
             runner,
             &[
                 "relay".to_string(),
@@ -159,7 +159,7 @@ fn failure_warns_once_per_episode() {
     assert!(latch.contains("\"warned\":true"), "latch opens: {latch}");
     let second = {
         let mut alarms = Alarms::default();
-        relay_engine::legacy_pass::run_step(
+        relay_engine_servicio::legacy_pass::run_step(
             &mut runner,
             &["relay".to_string()],
             600,
@@ -179,7 +179,7 @@ fn timeout_warns_like_a_failure() {
     let scratch = Scratch::fresh();
     let mut runner = FakeRunner::hangs();
     let mut seen = Vec::new();
-    let fired = relay_engine::legacy_pass::run_step(
+    let fired = relay_engine_servicio::legacy_pass::run_step(
         &mut runner,
         &["relay".to_string()],
         7,
@@ -211,7 +211,7 @@ fn success_clears_the_open_latch_silently() {
     assert_eq!(scratch.step(&mut runner), 1);
     let mut runner = FakeRunner::ok();
     let mut seen = Vec::new();
-    let fired = relay_engine::legacy_pass::run_step(
+    let fired = relay_engine_servicio::legacy_pass::run_step(
         &mut runner,
         &["relay".to_string()],
         600,
@@ -289,12 +289,12 @@ impl Home {
         tick(Tick {
             casa: &self.casa,
             ahora: 1000.0,
-            sin_latido_min: relay_engine::daemon::SIN_LATIDO_MIN,
+            sin_latido_min: relay_engine_motor::daemon::SIN_LATIDO_MIN,
             drenar: false,
             fuente: &empty,
             avisos: alarms,
             relay_procesos: 0,
-            relay_umbral: relay_engine::daemon::RELAY_PROCESOS_ALARMA,
+            relay_umbral: relay_engine_motor::daemon::RELAY_PROCESOS_ALARMA,
             sleep_hold: None,
             legacy: Some(LegacyPass {
                 runner,
@@ -385,7 +385,7 @@ fn install_plan_covers_both_plist_actions() {
     );
     // The written text is the rendered motor plist, same shape as before.
     let write_text = plan.iter().find_map(|action| match action {
-        relay_engine::instalacion::InstallAction::WriteMotor { text, .. } => Some(text.clone()),
+        relay_engine_base::instalacion::InstallAction::WriteMotor { text, .. } => Some(text.clone()),
         _ => None,
     });
     assert_eq!(
@@ -441,13 +441,13 @@ fn plist_is_byte_for_byte_the_old_one() {
         ),
         esperado
     );
-    let spec = relay_engine::instalacion::motor_spec(
+    let spec = relay_engine_base::instalacion::motor_spec(
         "/opt/relay/bin/relay",
         "/Users/po/.agent-relay",
         "/usr/bin:/bin",
         "/src/app",
     );
-    assert_eq!(relay_engine::instalacion::plist_from_spec(&spec), esperado);
+    assert_eq!(relay_engine_base::instalacion::plist_from_spec(&spec), esperado);
     assert_eq!(spec.label, MOTOR_LABEL);
     assert_eq!(
         spec.command,

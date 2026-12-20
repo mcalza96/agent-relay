@@ -8,9 +8,8 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_engine::lanzables::{
-    deps_fila, evaluar, Candidato, Cupo, Espera, EstadoEspera, Proyeccion,
-};
+use relay_engine::lanzables::{evaluar, Candidato, Cupo, Proyeccion};
+use relay_engine_base::lanzables::{deps_fila, Espera, EstadoEspera};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -147,7 +146,7 @@ fn motivo_bloqueado_por_pedido_abierto() {
 /// keeps the ticket blocked naming its id.
 #[test]
 fn ticket_with_only_discarded_requests_is_launchable() {
-    use relay_engine::cola_lanzar::{pedido_abierto, EntradaCola};
+    use relay_engine_base::cola_lanzar::{pedido_abierto, EntradaCola};
     let discarded = |id: &str, estado: &str| EntradaCola {
         id: id.to_string(),
         ticket: Some("T-1".to_string()),
@@ -332,7 +331,7 @@ fn una_espera(
 ) -> (Vec<Espera>, Option<String>) {
     let vacio = BTreeSet::new();
     let verdes: BTreeSet<String> = verdes.iter().map(|s| (*s).to_string()).collect();
-    relay_engine::lanzables::resolver_espera(
+    relay_engine_base::lanzables::espera::resolver_espera(
         depende,
         &vacio,
         &vacio,
@@ -383,7 +382,7 @@ fn al_cumplirse_avisar_conserva_un_solo_separador() {
 
 #[test]
 fn fila_open_se_lee_como_estado_escrito() {
-    use relay_engine::proyeccion::estado_escrito;
+    use relay_engine_base::proyeccion::status::estado_escrito;
     assert_eq!(estado_escrito("open 2026-11-19").as_deref(), Some("open"));
     assert_eq!(estado_escrito("opener").as_deref(), None);
 }

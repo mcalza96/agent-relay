@@ -133,7 +133,7 @@ fn mergeada_si_falta_sobre_encolado_no_reconstruye_la_firma() {
     drop(base);
     assert_eq!(estado_de(&root, "T-1"), Estado::EnColaMerge);
 
-    let n = relay_engine::cohorte_eventos::registrar_mergeada_si_falta(
+    let n = relay_engine_entrega::cohorte_eventos::registrar_mergeada_si_falta(
         &root,
         &["T-1".to_string()],
         HEAD,
@@ -173,7 +173,7 @@ fn mergeada_si_falta_con_head_no_visto_registra_el_head_y_mergea() {
         Estado::PrAbierta { head: Some(h), .. } if h == sha(STALE)
     ));
 
-    relay_engine::cohorte_eventos::registrar_mergeada_si_falta(
+    relay_engine_entrega::cohorte_eventos::registrar_mergeada_si_falta(
         &root,
         &["T-2".to_string()],
         HEAD,
@@ -233,7 +233,7 @@ fn un_veredicto_de_un_head_viejo_no_mueve_el_pedido() {
     assert_eq!(estado_de(&root, "T-3"), Estado::EnColaMerge);
 
     let pedidos = ["T-3".to_string()];
-    let viejo = relay_engine::cohorte_eventos::registrar_veredicto(
+    let viejo = relay_engine_entrega::cohorte_eventos::registrar_veredicto(
         &root,
         &pedidos,
         &sha(STALE),
@@ -244,7 +244,7 @@ fn un_veredicto_de_un_head_viejo_no_mueve_el_pedido() {
     assert_eq!(viejo, 0, "the old head's verdict is skipped");
     assert_eq!(estado_de(&root, "T-3"), Estado::EnColaMerge);
 
-    let nuevo = relay_engine::cohorte_eventos::registrar_veredicto(
+    let nuevo = relay_engine_entrega::cohorte_eventos::registrar_veredicto(
         &root,
         &pedidos,
         &sha(HEAD),
@@ -288,7 +288,7 @@ fn mergeada_si_falta_tras_rojo_de_merge_vuelve_a_firmar_el_mismo_head() {
     drop(base);
     assert!(matches!(estado_de(&root, "T-4"), Estado::PrAbierta { .. }));
 
-    relay_engine::cohorte_eventos::registrar_mergeada_si_falta(
+    relay_engine_entrega::cohorte_eventos::registrar_mergeada_si_falta(
         &root,
         &["T-4".to_string()],
         STALE,

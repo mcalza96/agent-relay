@@ -10,9 +10,9 @@
 
 use relay_core::entorno::Criador;
 use relay_core::testkit::{FalsoCriador, FalsoProceso};
-use relay_engine::cupo::{puede_lanzar, reparto, Recursos};
+use relay_engine_base::cupo::{puede_lanzar, reparto, Recursos};
 use relay_engine::lanzador::elegir::Candidato;
-use relay_engine::lanzador::reintento;
+use relay_engine_entrega::lanzador::reintento;
 use relay_engine::lanzador::uno::{uno, Resultado, Tick};
 use serde_json::json;
 use std::collections::{BTreeSet, HashMap};
@@ -83,14 +83,14 @@ fn rechazo_por_disco_deja_plazo_y_al_recuperarse_permite() {
     assert!(razon.starts_with("free disk"), "{razon}");
     // El tick rechazado registra el plazo: primer reintento en 2 minutos.
     reintento::registrar(&inbox, &razon, 1_000.0);
-    let arriendo = relay_engine::plazos::Arriendo::leer(
+    let arriendo = relay_engine_base::plazos::Arriendo::leer(
         &inbox.join(".lanzar").join(reintento::REINTENTO_PLAZO),
     )
     .expect("plazo");
     assert_eq!(arriendo.fin, 1_000.0 + 120.0);
     // El mecanismo existente lo dispara: el plazo vence y avisa una vez.
-    let mut plazos = relay_engine::plazos::Plazos::nuevos();
-    plazos.registrar(vec![relay_engine::plazos::Plazo {
+    let mut plazos = relay_engine_base::plazos::Plazos::nuevos();
+    plazos.registrar(vec![relay_engine_base::plazos::Plazo {
         id: inbox
             .join(".lanzar")
             .join(reintento::REINTENTO_PLAZO)

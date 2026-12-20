@@ -6,9 +6,9 @@
 
 use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::github::FalsoGitHub as FakeGitHub;
-use relay_engine::aprobar::{aprobar, Aprobacion};
-use relay_engine::aviso_pr::{avisar, Aviso};
-use relay_engine::firmante::{Firmante, Sistema};
+use relay_engine_entrega::aprobar::{aprobar, Aprobacion};
+use relay_engine_entrega::aviso_pr::{avisar, Aviso};
+use relay_engine_base::firmante::{Firmante, Sistema};
 use relay_git::arbol::GitCli;
 use serde_json::json;
 use std::collections::HashMap;

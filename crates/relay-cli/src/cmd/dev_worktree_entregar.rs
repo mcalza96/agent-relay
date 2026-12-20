@@ -16,7 +16,7 @@
 use crate::args::flag;
 use relay_engine::delivery::{self};
 use relay_engine::delivery_check::{quick, reglas, Reglas};
-use relay_engine::lanzamiento::entrada;
+use relay_engine_base::lanzamiento::entrada;
 use relay_git::arbol::GitCli;
 
 use serde_json::{json, Value};
@@ -88,9 +88,9 @@ fn entregar(
     // ENTREGAR-UNA-VEZ: un veredicto por commit. El árbol identifica el
     // contenido (nunca el tiempo): un `--revisar` verde previo sobre el
     // mismo árbol salta las reglas y va directo a encolar.
-    let tree = relay_engine::delivery_veredicto::arbol(&git, &project, &sha)
+    let tree = relay_engine_servicio::delivery_veredicto::arbol(&git, &project, &sha)
         .map_err(|e| format!("[regla:veredicto] no se pudo leer el árbol del commit ({e})"))?;
-    let veredicto = !revisar && relay_engine::delivery_veredicto::vigente(root, id, &tree);
+    let veredicto = !revisar && relay_engine_servicio::delivery_veredicto::vigente(root, id, &tree);
     // RETRY-TRAE-DEVOLUCION: entregar el mismo HEAD que una devolución
     // previa del ticket se rechaza nombrando esa devolución.
     let ticket_pedido = relay_engine::launch_check::ticket_of(
@@ -98,7 +98,7 @@ fn entregar(
         Some(texto(&entry, "ticket")).filter(|t| !t.is_empty()),
     );
     if let Some(rechazo) =
-        relay_engine::lanzador::devolucion::rechazo_sha(root, &ticket_pedido, id, &sha)
+        relay_engine_base::lanzador::devolucion::rechazo_sha(root, &ticket_pedido, id, &sha)
     {
         return Err(rechazo);
     }
@@ -160,7 +160,7 @@ fn entregar(
         println!("mapas: {nota}");
     }
     if revisar {
-        relay_engine::delivery_veredicto::guardar(root, id, &tree, &sha)?;
+        relay_engine_servicio::delivery_veredicto::guardar(root, id, &tree, &sha)?;
         return Ok(json!({"id": id, "sha": sha, "status": "listo-para-entregar"}));
     }
     pasos::remate_entrega(root, id, &entry, &sha, regate, &|puerta| {
@@ -229,7 +229,7 @@ pub fn run(args: &[String]) -> i32 {
             // for quota wake at once instead of waiting for their deadline.
             // `--revisar` ends nothing, so it wakes nobody.
             if !args.iter().any(|a| a == "--revisar") {
-                relay_engine::lanzador::reintento::despertar_rechazados(
+                relay_engine_entrega::lanzador::reintento::despertar_rechazados(
                     relay_core::entorno::agent_relay_dir().as_deref(),
                 );
             }

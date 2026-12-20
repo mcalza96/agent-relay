@@ -14,10 +14,10 @@
 
 use relay_core::estado::Pedido;
 use relay_core::ids::{PedidoId, Ticket};
-use relay_engine::daemon::{tick, Avisar, Tick};
-use relay_engine::legacy_pass::{ChildOutcome, ChildRunner};
-use relay_engine::motor_real::PasoMotor;
-use relay_engine::reconciliar::{MemoriaFallos, PasoReal};
+use relay_engine_motor::daemon::{tick, Avisar, Tick};
+use relay_engine_servicio::legacy_pass::{ChildOutcome, ChildRunner};
+use relay_engine_motor::motor_real::PasoMotor;
+use relay_engine_motor::reconciliar::{MemoriaFallos, PasoReal};
 use std::alloc::{GlobalAlloc, Layout};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -221,12 +221,12 @@ fn medir_pasadas(pasadas: usize, pedidos: usize, eventos: usize) -> (Vec<i64>, i
             let _ = tick(Tick {
                 casa: &casa,
                 ahora: AHORA,
-                sin_latido_min: relay_engine::daemon::SIN_LATIDO_MIN,
+                sin_latido_min: relay_engine_motor::daemon::SIN_LATIDO_MIN,
                 drenar: true,
                 fuente: &fuente,
                 avisos: &mut avisos,
                 relay_procesos: 0,
-                relay_umbral: relay_engine::daemon::RELAY_PROCESOS_ALARMA,
+                relay_umbral: relay_engine_motor::daemon::RELAY_PROCESOS_ALARMA,
                 sleep_hold: None,
                 legacy: None,
                 reconciliar: Some(&mut reconciliar),

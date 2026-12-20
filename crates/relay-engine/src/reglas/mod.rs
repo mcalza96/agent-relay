@@ -130,7 +130,7 @@ pub trait Mundo {
     /// Quiet-PR tope of the project, in seconds (PR-QUIETA).
     fn tope_quieta_s(&self, proyecto: &str) -> f64 {
         let _ = proyecto;
-        crate::pr_quieta::tope_s(crate::pr_quieta::DEFAULT_QUIETA_MIN)
+        relay_engine_base::pr_quieta::tope_s(relay_engine_base::pr_quieta::DEFAULT_QUIETA_MIN)
     }
     /// The gate judged `head` of the PR red (a gate event row).
     fn gate_rojo(&self, proyecto: &str, pr: u64, head: &str) -> bool {

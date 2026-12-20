@@ -10,8 +10,8 @@
 use relay_engine::avanzar::vencer_lanzamientos;
 use relay_engine::lanzador::encolar::{abierto, encolar, trabajo_por_rescatar, Pedido, Puerto};
 use relay_engine::reacciones::{lanzamiento_vencido, Lanzamiento};
-use relay_engine::reconciliar::{decidir_huerfanos, Efecto, Vista};
-use relay_engine::vida::{estado, Estado, Observado};
+use relay_engine_motor::reconciliar::{decidir_huerfanos, Efecto, Vista};
+use relay_engine_base::vida::{estado, Estado, Observado};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -250,7 +250,7 @@ fn vencer_lanzamientos_descarta_solo_el_vencido() {
 fn observado<'a>(recibo: &'a Value) -> Observado<'a> {
     Observado {
         recibo: Some(recibo),
-        en_cola: &|| Option::<relay_engine::vida::Estado>::None,
+        en_cola: &|| Option::<relay_engine_base::vida::Estado>::None,
         lanzado: &|| false,
         en_gate: &|| false,
         procesado: &|_| false,

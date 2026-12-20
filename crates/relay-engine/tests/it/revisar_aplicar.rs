@@ -8,8 +8,8 @@
 
 use relay_core::testkit::github::FalsoGitHub;
 use relay_core::testkit::repo::git as fixture;
-use relay_engine::merge_auto::{encolar_listas, Resultado, Veredicto};
-use relay_engine::revisar_aplicar::{revisar, Hecho, Revision};
+use relay_engine_entrega::merge_auto::{encolar_listas, Resultado, Veredicto};
+use relay_engine_entrega::revisar_aplicar::{revisar, Hecho, Revision};
 use relay_git::arbol::{Git, GitCli};
 use relay_notify::mailbox::Mailbox;
 use serde_json::{json, Value};

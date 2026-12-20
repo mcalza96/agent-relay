@@ -1,11 +1,11 @@
 //! `relay dev_worktree retocar <root> --pedido ID`: the PM's mechanical
-//! fix-up in the request's worktree (`relay_engine::retoque::aplicar`:
+//! fix-up in the request's worktree (`relay_engine_base::retoque::aplicar`:
 //! `[retoque] comandos`, commit with the `Retoque: <pedido>` trailer). The
 //! new head is delivered again through the request's own `dev_worktree entregar`.
 
 use crate::args::{flag, posicional};
 use relay_core::json::texto;
-use relay_engine::retoque;
+use relay_engine_base::retoque;
 use relay_git::arbol::GitCli;
 use std::path::PathBuf;
 

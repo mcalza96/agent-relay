@@ -5,9 +5,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::deps::{deps_crudos, deps_fila, pm_de_lane, sin_lanzar};
-use super::espera::{espera, Espera};
-use super::motivo::Motivo;
+use relay_engine_base::lanzables::deps::{deps_crudos, deps_fila, pm_de_lane, sin_lanzar};
+use relay_engine_base::lanzables::espera::{espera, Espera};
+use relay_engine_base::lanzables::motivo::Motivo;
 
 /// One candidate row: an `open`/`pending` board row with resolved inputs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

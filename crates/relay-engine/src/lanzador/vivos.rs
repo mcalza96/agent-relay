@@ -1,12 +1,12 @@
 //! Live devs of an inbox for the machine quota (RUST-91A-LANZADOR L2c):
-//! ports `records.vivos_en` over [`crate::vida`].
+//! ports `records.vivos_en` over [`relay_engine_base::vida`].
 
 use std::path::Path;
 
 use serde_json::Value;
 
-use crate::vida::{estado, vida, Estado, Observado};
-use crate::vida_lecturas::{procesados, Lecturas};
+use relay_engine_base::vida::{estado, vida, Estado, Observado};
+use relay_engine_base::vida_lecturas::{procesados, Lecturas};
 
 /// The launch-log entries whose life counts for the quota, plus the claims
 /// not logged yet. `corriendo` is the harness answer for one entry
@@ -137,7 +137,7 @@ pub fn no_verificables(
 #[cfg(test)]
 mod tests_cuenta {
     use super::cuenta;
-    use crate::vida::Estado;
+    use relay_engine_base::vida::Estado;
 
     #[test]
     fn an_en_gate_receipt_holds_a_slot_only_while_its_gate_runs() {

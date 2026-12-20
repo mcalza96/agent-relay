@@ -4,7 +4,7 @@
 
 use relay_core::entorno::Proceso;
 use relay_core::testkit::FalsoProceso;
-use relay_engine::lanzador::vigia::{Ojos, Vigia};
+use relay_engine_lanzador::lanzador::vigia::{Ojos, Vigia};
 use std::cell::Cell;
 use std::time::Duration;
 

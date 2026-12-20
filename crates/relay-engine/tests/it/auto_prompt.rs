@@ -8,7 +8,7 @@
 //! inbox, `--pedido <id del pedido lanzado>` y el SHA de su worktree.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::lanzador::auto::lanzar_auto;
+use relay_engine_entrega::lanzador::auto::lanzar_auto;
 use relay_engine::lanzador::encolar::Puerto;
 use serde_json::Value;
 use std::process::Command;
@@ -88,7 +88,7 @@ fn el_prompt_auto_trae_el_entregar_exacto_del_pedido_lanzado() {
         "falta la ruta del inbox {} en el prompt auto:\n{texto}",
         root.display()
     );
-    let dir = relay_engine::lanzamiento::ubicacion(&project, id).0;
+    let dir = relay_engine_base::lanzamiento::ubicacion(&project, id).0;
     let exacta = format!(
         "dev_worktree entregar {} --pedido {id} --commit $(git -C {} rev-parse HEAD)",
         root.display(),

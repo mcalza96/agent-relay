@@ -34,7 +34,7 @@ pub struct Previo<'a> {
 #[must_use]
 pub fn falta_preview(root: &Path, pr: u64) -> bool {
     let ids = recibos::pedidos_de_pr(root, pr);
-    let docs = crate::receipt_base::docs_de(root, &ids);
+    let docs = relay_engine_base::receipt_base::docs_de(root, &ids);
     ids.iter().any(|id| {
         docs.get(id).cloned().flatten().is_some_and(|d| {
             d.get("pr").and_then(Value::as_u64) == Some(pr) && d.get("preview").is_none()
@@ -50,11 +50,11 @@ fn vista(p: &Previo) -> Option<(String, String)> {
         .forja
         .api(&repo, &format!("repos/{nombre}/pulls/{}", p.pr))
         .ok()?;
-    let v = crate::merged_watch::PrView::from_rest(&serde_json::from_str(&texto).ok()?)?;
+    let v = relay_engine_base::merged_watch::PrView::from_rest(&serde_json::from_str(&texto).ok()?)?;
     let estado = match v.state {
-        crate::merged_watch::PrState::Open => "OPEN",
-        crate::merged_watch::PrState::Merged => "MERGED",
-        crate::merged_watch::PrState::Closed => "CLOSED",
+        relay_engine_base::merged_watch::PrState::Open => "OPEN",
+        relay_engine_base::merged_watch::PrState::Merged => "MERGED",
+        relay_engine_base::merged_watch::PrState::Closed => "CLOSED",
     };
     Some((estado.to_string(), v.head))
 }

@@ -2,7 +2,7 @@
 //! sobre estas fixtures (sin config: histórico; con proyecto.toml: `[roles]`/`[topes]`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::wakeup_config;
+use relay_engine_servicio::wakeup_config;
 
 const PROYECTO_F2: &str = "[roles.po]\nbuzon = \"PO\"\n\
     [roles.tecnica]\nbuzon = \"tec\"\nacciones = []\n\

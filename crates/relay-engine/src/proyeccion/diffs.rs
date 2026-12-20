@@ -72,7 +72,7 @@ impl Diffs for CliDiffs {
 /// Inside an open [`Pasada`] the instance of a gestion is shared by every
 /// reader of the pass (MOTOR-PASADA-COMPARTIDA) and also remembers the
 /// pass's gather and order map of that gestion, each valid while its input
-/// fingerprint ([`super::huella`]) stays the same.
+/// fingerprint ([`relay_engine_base::proyeccion::huella`]) stays the same.
 #[derive(Default, Clone)]
 pub struct CacheDiffs(std::rc::Rc<Memo>);
 
@@ -124,7 +124,7 @@ impl CacheDiffs {
             let mut p = p.borrow_mut();
             let mapa = p.as_mut()?;
             Some(
-                mapa.entry(super::rutas::realpath(base))
+                mapa.entry(relay_engine_base::proyeccion::rutas::realpath(base))
                     .or_insert_with(|| Self::nueva(base))
                     .clone(),
             )

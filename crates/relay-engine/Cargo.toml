@@ -19,6 +19,7 @@ path = "tests/it/main.rs"
 workspace = true
 
 [dependencies]
+relay-engine-base = { path = "../relay-engine-base" }
 relay-board = { path = "../relay-board" }
 dhat = { version = "0.3", optional = true }
 relay-avisos = { path = "../relay-avisos" }
@@ -45,6 +46,12 @@ toml.workspace = true
 dhat-heap = ["dep:dhat"]
 
 [dev-dependencies]
+relay-engine-base = { path = "../relay-engine-base" }
+relay-engine-entrega = { path = "../relay-engine-entrega" }
+relay-engine-lanzador = { path = "../relay-engine-lanzador" }
+relay-engine-merge = { path = "../relay-engine-merge" }
+relay-engine-motor = { path = "../relay-engine-motor" }
+relay-engine-servicio = { path = "../relay-engine-servicio" }
 proptest.workspace = true
 tempfile.workspace = true
 insta.workspace = true

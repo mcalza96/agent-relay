@@ -1,10 +1,10 @@
 //! Pausing a harness whose quota ran out (RUST-91A-LANZADOR L3): ports
-//! `wake_loop.atender_cuota` over [`crate::despertar_cuota::cuota_atender`].
+//! `wake_loop.atender_cuota` over [`relay_engine_base::despertar_cuota::cuota_atender`].
 //! The mark keeps the live sessions of that harness (they come back on
 //! resume); the notice goes once, to the owner's assistant and the PO.
 
 use super::vivos::con_vida;
-use crate::despertar_cuota::{cuota_atender, ruta_cuota};
+use relay_engine_base::despertar_cuota::{cuota_atender, ruta_cuota};
 use serde_json::Value;
 use std::path::Path;
 

@@ -125,7 +125,7 @@ pub fn harness_propio(repo: &Path) -> String {
 /// the fallback.
 pub fn cerrar_superficie(root: &Path, pedido: &str) {
     let Some(registro) =
-        crate::receipt_base::show(root, pedido).and_then(|d| d.get("superficie").cloned())
+        relay_engine_base::receipt_base::show(root, pedido).and_then(|d| d.get("superficie").cloned())
     else {
         return;
     };

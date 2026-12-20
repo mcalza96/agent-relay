@@ -5,9 +5,9 @@
 use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::github::FalsoGitHub;
 use relay_core::testkit::repo::Repo;
-use relay_engine::lanzamiento::entrada;
+use relay_engine_base::lanzamiento::entrada;
 use relay_engine::pedido_propio::{crear, pedido_de, Propio};
-use relay_engine::registro_pr::{registrar, Registro};
+use relay_engine_motor::registro_pr::{registrar, Registro};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -175,7 +175,7 @@ fn registrar_pr_registers_the_own_request_like_any_other() {
 }
 
 fn revisar_como(c: &Caso, id: &str, por: &str) -> Result<Value, String> {
-    use relay_engine::revisar_aplicar::{revisar, Revision};
+    use relay_engine_entrega::revisar_aplicar::{revisar, Revision};
     revisar(&Revision {
         root: &c.root,
         id,
@@ -311,7 +311,7 @@ fn nuevo_head(c: &mut Caso) -> String {
 /// never read again.
 #[test]
 fn a_returned_own_pr_gets_a_new_attempt_for_the_new_head() {
-    use relay_engine::revisar_aplicar::{revisar, Revision};
+    use relay_engine_entrega::revisar_aplicar::{revisar, Revision};
     let mut c = caso("po/algo");
     let mut gh = forja_con_lista(&c.head);
     let primero = correr(&c, &c.head, "PO", &gh).unwrap();
@@ -526,7 +526,7 @@ fn an_own_pr_without_a_ticket_leaves_the_board_alone() {
 /// still on the ticket; a ticket name that is not an id is refused.
 #[test]
 fn a_returned_own_pr_with_a_ticket_keeps_its_line_and_ticket() {
-    use relay_engine::revisar_aplicar::{revisar, Revision};
+    use relay_engine_entrega::revisar_aplicar::{revisar, Revision};
     let mut c = caso("po/algo");
     tablero_con_ticket(&c);
     let mut gh = forja_con_lista(&c.head);

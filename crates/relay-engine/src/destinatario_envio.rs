@@ -56,7 +56,7 @@ pub fn procesados_de(inbox: &Path) -> HashSet<String> {
 /// in relay-log). `None` when no readable receipt carries one.
 #[must_use]
 pub fn estado_recibo(inbox: &Path, pid: &str) -> Option<String> {
-    crate::receipt_base::show(inbox, pid)
+    relay_engine_base::receipt_base::show(inbox, pid)
         .and_then(|v| v.get("status").and_then(Value::as_str).map(str::to_string))
 }
 
@@ -91,7 +91,7 @@ pub fn dev_terminado(inbox: &Path, destino: &str) -> bool {
 /// The state predicate is [`es_terminal`]: the canonical finals in every
 /// spelling plus the dev phases that already ended.
 pub fn recibo_terminal(inbox: &Path, pid: &str) -> bool {
-    crate::receipt_base::show(inbox, pid).is_some_and(|doc| {
+    relay_engine_base::receipt_base::show(inbox, pid).is_some_and(|doc| {
         doc.get("status")
             .and_then(Value::as_str)
             .is_some_and(es_terminal)

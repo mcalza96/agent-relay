@@ -9,7 +9,7 @@
 //! `.sesiones/registro.jsonl` rewrite are cut.
 
 use super::reserva::escribir;
-use super::tick::qdir;
+use relay_engine_base::lanzador::tick::qdir;
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{IntentoId, PedidoId, Sha, Ticket};
 use rusqlite::TransactionBehavior;
@@ -148,7 +148,7 @@ pub fn registrar(
         let _ = std::fs::remove_file(p);
     }
     let recibo = qdir(root).join(format!("{id}.delivery"));
-    let vigente: Value = crate::receipt_base::show(root, id)
+    let vigente: Value = relay_engine_base::receipt_base::show(root, id)
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({}));
     let estado = relay_log::consultas::normalizar(

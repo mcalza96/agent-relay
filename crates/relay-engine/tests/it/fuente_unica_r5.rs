@@ -185,7 +185,7 @@ fn claiming_moves_the_row_suffix_to_claim() {
 /// transition (`.json` row + file, claim retired) with its single notice.
 #[test]
 fn a_fileless_orphan_claim_returns_to_the_queue_as_a_transition() {
-    use relay_engine::lanzador::reconciliar::{reconciliar, Reconcilio};
+    use relay_engine_base::lanzador::reconciliar::{reconciliar, Reconcilio};
     #[derive(Default)]
     struct Doble {
         root: PathBuf,
@@ -280,7 +280,7 @@ fn a_fileless_claim_counts_for_the_quota() {
 /// table, so a fileless delivered row still lends its PR branch.
 #[test]
 fn branch_reuse_reads_the_delivery_from_the_base() {
-    use relay_engine::lanzador::rama_pr::reusar;
+    use relay_engine_base::lanzador::rama_pr::reusar;
     let (_tmp, root) = inbox();
     stage_row(
         &root,
@@ -344,7 +344,7 @@ fn the_open_request_lookup_sees_the_base_queue_rows() {
 /// claim file retired, the row suffix moved with them.
 #[test]
 fn moving_a_claim_is_a_transition_through_the_single_writer() {
-    use relay_engine::lanzador::lanzar::Mundo;
+    use relay_engine_base::lanzador::lanzar::Mundo;
     use relay_engine::lanzador::real::Real;
     use relay_harness::lanzar_opencode::LanzarOpencode;
     let (_tmp, root) = inbox();

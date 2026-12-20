@@ -4,10 +4,10 @@
 //! already ports it.
 
 use super::comprobar::{skill, Reales};
-use super::lanzar::{FallaCli, Mundo};
-use super::prompt::{armar, Contexto};
-use super::tick::qdir;
-use crate::consumidor::ahora_iso;
+use relay_engine_base::lanzador::lanzar::{FallaCli, Mundo};
+use relay_engine_base::lanzador::prompt::{armar, Contexto};
+use relay_engine_base::lanzador::tick::qdir;
+use relay_engine_base::consumidor::ahora_iso;
 use relay_core::json::texto;
 use relay_git::arbol::Git;
 use relay_harness::arrancar::{arrancar_en, LIMITE_CLI};
@@ -39,7 +39,7 @@ pub fn relay_para(project: &Path) -> String {
 /// Declared dev environment with the thread caps filled in: the caps of
 /// this machine at the declared `[dev_limits]` (or the computed default)
 /// under the project's `[entorno_dev]` (declared keys win per variable).
-/// This is the `declarado` map for `super::entorno_dev`, which then applies
+/// This is the `declarado` map for `relay_engine_base::lanzador::entorno_dev`, which then applies
 /// the harness allowlist (launcher values win per key, credentials and
 /// foreign model keys never pass). The gate never goes through here, so its
 /// config and priority stay as they are.
@@ -130,7 +130,7 @@ impl<G: Git> Mundo for Real<'_, G> {
             return Ok(Value::Null);
         }
         let mut pedido = entry.clone();
-        let extra = super::rama_pr::reusar(self.root, entry);
+        let extra = relay_engine_base::lanzador::rama_pr::reusar(self.root, entry);
         if let (Some(p), Some(e)) = (
             pedido.as_object_mut(),
             extra.as_ref().and_then(Value::as_object),
@@ -188,16 +188,16 @@ impl<G: Git> Mundo for Real<'_, G> {
         // `~/.ssh` stays visible, no real sandbox).
         let proyecto = Path::new(texto(entry, "project"));
         let mut entorno =
-            super::entorno_dev::entorno_dev_para(self.harness, self.relay, dev_child_env(proyecto));
+            relay_engine_base::lanzador::entorno_dev::entorno_dev_para(self.harness, self.relay, dev_child_env(proyecto));
         if let Ok(config) = relay_config::leer(proyecto) {
             let (recursos, avisos) = relay_config::proyecto::cache_env(&config);
             for aviso in avisos {
                 eprintln!("[aviso] {aviso}");
             }
-            super::entorno_dev::con_recursos(&mut entorno, recursos);
+            relay_engine_base::lanzador::entorno_dev::con_recursos(&mut entorno, recursos);
             let worktree = Path::new(texto(entry, "directory"));
             if let Some(tmp) = crate::recursos::dev_tmpdir(&config, worktree) {
-                super::entorno_dev::con_recursos(
+                relay_engine_base::lanzador::entorno_dev::con_recursos(
                     &mut entorno,
                     BTreeMap::from([("TMPDIR".to_string(), tmp.to_string_lossy().into_owned())]),
                 );
@@ -207,7 +207,7 @@ impl<G: Git> Mundo for Real<'_, G> {
         let conocida = adapter.sesion_del_comando(&cmd);
         // IDENTIDAD-AGENTE: el token viaja en el entorno del agente; el id
         // del proveedor es un atributo que cambia con `/clear` o relanzamiento.
-        super::entorno_dev::con_agente(&mut entorno, entry.get("agente").and_then(Value::as_str));
+        relay_engine_base::lanzador::entorno_dev::con_agente(&mut entorno, entry.get("agente").and_then(Value::as_str));
         let titulo = format!("dev {} [{}]", texto(entry, "ticket"), texto(entry, "id"));
         match arrancar_en(
             self.superficie,
@@ -321,7 +321,7 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn omitir_tick(&mut self, motivo: &str) {
-        println!("{}", super::tick::omitido(self.root, motivo));
+        println!("{}", relay_engine_base::lanzador::tick::omitido(self.root, motivo));
     }
 
     fn prompt(&mut self, entry: &Value) -> String {
@@ -359,9 +359,9 @@ impl<G: Git> Mundo for Real<'_, G> {
                 "<ruta-del-reporte>"
             ])
         );
-        let solo = crate::proyeccion::status::lane(Path::new(texto(entry, "gestion")), ticket)
+        let solo = relay_engine_base::proyeccion::status::lane(Path::new(texto(entry, "gestion")), ticket)
             .as_deref()
-            == Some(crate::proyeccion::status::SOLO_LECTURA);
+            == Some(relay_engine_base::proyeccion::status::SOLO_LECTURA);
         let mapa_cfg = if project.is_empty() {
             None
         } else {
@@ -373,26 +373,26 @@ impl<G: Git> Mundo for Real<'_, G> {
             "" => ticket,
             t => t,
         };
-        let (mapa, medicion) = super::mapa::generar(
+        let (mapa, medicion) = relay_engine_base::lanzador::mapa::generar(
             mapa_cfg.as_ref(),
             titulo,
             texto(entry, "directory"),
             project,
         );
-        super::mapa::registrar(self.root, &medicion);
+        relay_engine_base::lanzador::mapa::registrar(self.root, &medicion);
         // MAPA-AREA-EN-ENCARGO: el encargo trae el mapa del área que cita
         // el ticket (orient por objetivo citado, fail-open con motivo).
         let (area, medicion_area) =
-            super::mapa::generar_area(texto(entry, "_prompt_text"), texto(entry, "directory"));
-        super::mapa::registrar_area(self.root, &medicion_area);
+            relay_engine_base::lanzador::mapa::generar_area(texto(entry, "_prompt_text"), texto(entry, "directory"));
+        relay_engine_base::lanzador::mapa::registrar_area(self.root, &medicion_area);
         // LANZAR-TRAE-DEVOLUCION: todo lanzamiento del ticket trae las
         // devoluciones vigentes (también sin `--retry`): la devolución
         // pertenece al ticket, no a la forma de lanzarlo. Lo ya integrado no
         // vuelve a aparecer (`previas` filtra por el corte de `Mergeada`).
-        let propias = super::devolucion::previas(self.root, ticket, Some(id));
-        let vistas: Vec<super::prompt::Devolucion<'_>> = propias
+        let propias = relay_engine_base::lanzador::devolucion::previas(self.root, ticket, Some(id));
+        let vistas: Vec<relay_engine_base::lanzador::prompt::Devolucion<'_>> = propias
             .iter()
-            .map(|d| super::prompt::Devolucion {
+            .map(|d| relay_engine_base::lanzador::prompt::Devolucion {
                 pedido: &d.pedido,
                 por: &d.por,
                 causa: &d.causa,

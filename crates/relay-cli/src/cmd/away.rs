@@ -440,7 +440,7 @@ impl Mundo for MundoReal {
     ) -> Result<String, String> {
         let gestion = relay_config::gestion_de_args(None, proyecto);
         let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
-        relay_engine::merge_encolar::encolar_away(
+        relay_engine_entrega::merge_encolar::encolar_away(
             proyecto,
             inbox,
             &gestion,

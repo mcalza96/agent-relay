@@ -302,7 +302,7 @@ pub fn vencer_lanzamientos(root: &Path, ahora: f64, tope_s: f64) -> Vec<String> 
     let Ok(_candado) = relay_request::candado::candado_lanzar(root) else {
         return vencidos;
     };
-    let base = crate::receipt_base::base(root);
+    let base = relay_engine_base::receipt_base::base(root);
     let dir = root.join(".lanzar");
     for entry in relay_log::show_queue(base.as_ref(), root) {
         if !entry.name.ends_with(".json.claim") {
@@ -351,7 +351,7 @@ pub fn vencer_lanzamientos(root: &Path, ahora: f64, tope_s: f64) -> Vec<String> 
         let mut nuevo = datos.as_object().cloned().unwrap_or_default();
         nuevo.insert("status".into(), json!("discarded"));
         nuevo.insert("motivo".into(), json!("launch failed"));
-        let fecha = crate::consumidor::ahora_iso();
+        let fecha = relay_engine_base::consumidor::ahora_iso();
         nuevo.insert("fecha".into(), json!(fecha.clone()));
         let destino = dir.join(format!("{id}.json.discarded"));
         if crate::lanzador::reserva::escribir(root, &destino, &Value::Object(nuevo), &fecha)

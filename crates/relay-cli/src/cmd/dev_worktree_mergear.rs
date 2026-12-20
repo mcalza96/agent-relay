@@ -4,8 +4,8 @@
 //! `lanzar` rule launches from its own tick; a refusal changes nothing.
 
 use crate::args::{flag, flag_present, posicional};
-use relay_engine::decision_dueno::{exigir_decision_dueno, Exigencia};
-use relay_engine::merge_cli::{mergear, Mergear};
+use relay_engine_servicio::decision_dueno::{exigir_decision_dueno, Exigencia};
+use relay_engine_entrega::merge_cli::{mergear, Mergear};
 use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
 use std::path::{Path, PathBuf};

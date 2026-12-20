@@ -6,7 +6,7 @@
 //! [`firmar::exigir`]); this module only reads receipts, tickets, the
 //! sessions registry, the project config and git.
 
-use crate::firmar::{self, Exigir, FirmaUsada};
+use relay_engine_base::firmar::{self, Exigir, FirmaUsada};
 use relay_config::proyecto::{self, UiValor};
 use relay_config::roles;
 use relay_git::arbol::Git;
@@ -23,7 +23,7 @@ fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 /// The receipts of PR `pr`: `(id, data)`; an unreadable one is `{}`.
 fn recibos_de_pr(root: &Path, pr: u64) -> Vec<(String, Value)> {
     let ids = recibos::pedidos_de_pr(root, pr);
-    let docs = crate::receipt_base::docs_de(root, &ids);
+    let docs = relay_engine_base::receipt_base::docs_de(root, &ids);
     ids.into_iter()
         .map(|id| {
             let d = docs
@@ -173,7 +173,7 @@ pub fn ui_de_pr(root: &Path, pr: u64, git: &dyn Git) -> Result<Option<bool>, Str
             "pide_preview": ticket_pide_preview(root, &d), "globs": globs,
         }));
     }
-    Ok(crate::firma_ops::ui(pr, declarado, &filas))
+    Ok(relay_engine_base::firma_ops::ui(pr, declarado, &filas))
 }
 
 /// PM brakes: a live `devuelve` on the delivered commit.
@@ -185,7 +185,7 @@ pub fn frenos(root: &Path, pr: u64) -> Result<Vec<String>, String> {
                    "revision": d.get("revision").filter(|r| r.is_object())})
         })
         .collect();
-    Ok(crate::revisar::frenos_sobre(&lista))
+    Ok(relay_engine_base::revisar::frenos_sobre(&lista))
 }
 
 /// Heads the owner authorized with `/merge` on PR `pr`, paired with the

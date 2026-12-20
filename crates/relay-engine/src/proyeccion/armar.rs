@@ -5,12 +5,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::lanzables::{resolver_espera, Proyeccion};
+use relay_engine_base::lanzables::espera::resolver_espera;
+use crate::lanzables::evaluar::Proyeccion;
 
 use super::cupo::cupo_de;
 use super::diffs::Diffs;
 use super::recibos::{estados_cola, pedido_para_ticket, prs_mergeadas, recibos_por_ticket};
-use super::status::{celda, estado_escrito, tickets_de_status};
+use relay_engine_base::proyeccion::status::{celda, estado_escrito, tickets_de_status};
 use super::tickets::{derivacion, es_sin_entrega, siguiente_parte, Derivacion};
 use relay_core::status_table::board_rows;
 
@@ -68,7 +69,7 @@ pub(crate) fn leer_sin_cupo<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccio
 fn reunion<D: Diffs>(entrada: &Entrada, diffs: &D) -> std::rc::Rc<Reunion> {
     if entrada.estados.is_none() {
         if let Some(pasada) = super::CacheDiffs::en_pasada(entrada.gestion) {
-            let huella = super::huella::entradas(entrada.gestion);
+            let huella = relay_engine_base::proyeccion::huella::entradas(entrada.gestion);
             return pasada.reunion(huella, || reunir(entrada.gestion, None, diffs));
         }
     }
@@ -114,7 +115,7 @@ fn reunir<D: Diffs>(
     diffs: &D,
 ) -> Reunion {
     #[cfg(test)]
-    super::conteo::anotar("leer", gestion);
+    relay_engine_base::proyeccion::conteo::anotar("leer", gestion);
     let root = gestion.join("inbox");
     let filas = board_rows(gestion);
     let por_ticket = por_ticket(&filas);
@@ -148,7 +149,7 @@ fn reunir<D: Diffs>(
     let registros = relay_log::launches_at(&root);
     let estados = estados_cola(&root, &cola, &registros, &recibos, estados_vivos);
     let merges = prs_mergeadas(&recibos);
-    let decisiones = crate::contexto::decisiones_tomadas(gestion);
+    let decisiones = relay_engine_base::contexto::decisiones_tomadas(gestion);
     let mut deriv: BTreeMap<String, Derivacion> = BTreeMap::new();
     for ticket in por_ticket.keys() {
         let d = derivacion(ticket, &recibos, diffs, gestion);
@@ -239,7 +240,7 @@ fn reunir<D: Diffs>(
 /// A live request without a delivery for `ticket`: only caller-resolved
 /// states exclude here; the file-visible subset never invents liveness.
 fn en_vuelo(
-    registros: &[crate::cola_lanzar::EntradaCola],
+    registros: &[relay_engine_base::cola_lanzar::EntradaCola],
     recibos: &BTreeMap<String, serde_json::Value>,
     ticket: &str,
 ) -> bool {
@@ -247,7 +248,7 @@ fn en_vuelo(
     registros.iter().any(|e| {
         e.ticket.as_deref() == Some(ticket)
             && !entregas.contains(e.id.as_str())
-            && crate::cola_lanzar::VIVOS.contains(&e.estado.as_str())
+            && relay_engine_base::cola_lanzar::VIVOS.contains(&e.estado.as_str())
     })
 }
 
@@ -295,7 +296,7 @@ pub fn entregas_abiertas(root: &Path) -> Vec<EntregaAbierta> {
         .filter_map(|e| Some((e.get("id")?.as_str()?, e)))
         .collect();
     let mut abiertas = Vec::new();
-    let base = crate::receipt_base::base(root);
+    let base = relay_engine_base::receipt_base::base(root);
     for (pid, ruta, datos) in
         relay_log::receipts_with_paths(base.as_ref(), root).unwrap_or_default()
     {
@@ -403,7 +404,7 @@ impl Dependencias {
         else {
             return Vec::new();
         };
-        crate::lanzables::deps_crudos(celda(primera, 2), ticket)
+        relay_engine_base::lanzables::deps::deps_crudos(celda(primera, 2), ticket)
             .into_iter()
             .filter(|d| !self.cerrados.contains(d))
             .collect()

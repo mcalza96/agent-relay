@@ -13,8 +13,8 @@ use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{PedidoId, Sha};
 use relay_core::testkit::github::FalsoGitHub;
 use relay_core::testkit::repo::Repo;
-use relay_engine::lanzamiento::ubicacion;
-use relay_engine::merge_cli::{mergear, Mergear};
+use relay_engine_base::lanzamiento::ubicacion;
+use relay_engine_entrega::merge_cli::{mergear, Mergear};
 use relay_git::arbol::GitCli;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -356,16 +356,16 @@ fn main_avanzo_compara_la_base_de_la_fusion_con_origin_main() {
         .git(&["rev-parse", "refs/remotes/origin/main"])
         .unwrap();
     let gc = GitCli;
-    assert!(!relay_engine::reencolar::main_avanzo(
+    assert!(!relay_engine_servicio::reencolar::main_avanzo(
         &gc, &c.project, &c.head
     ));
     c.repo
         .git(&["update-ref", "refs/remotes/origin/main", &c.head])
         .unwrap();
-    assert!(relay_engine::reencolar::main_avanzo(
+    assert!(relay_engine_servicio::reencolar::main_avanzo(
         &gc, &c.project, &c.head
     ));
-    assert!(!relay_engine::reencolar::main_avanzo(
+    assert!(!relay_engine_servicio::reencolar::main_avanzo(
         &gc,
         &c.project,
         "no-existe"
@@ -415,7 +415,7 @@ fn el_reencolado_exige_al_pm_o_al_po() {
     rojo_merge(&c, 1);
     entrega_verde(&c, &[TEST_ENTREGA]);
     fila_roja(&c, FALLO_AJENO);
-    let criterio = |actor| relay_engine::reencolar::Criterio {
+    let criterio = |actor| relay_engine_servicio::reencolar::Criterio {
         root: &c.root,
         gestion: &c.gestion,
         pedido: "T-1",
@@ -424,9 +424,9 @@ fn el_reencolado_exige_al_pm_o_al_po() {
         pm: Some(ACTOR),
         actor,
     };
-    assert!(relay_engine::reencolar::dictamen(&criterio(None)).is_ok());
-    assert!(relay_engine::reencolar::dictamen(&criterio(Some(ACTOR))).is_ok());
-    let e = relay_engine::reencolar::dictamen(&criterio(Some("dev-ajeno")))
+    assert!(relay_engine_servicio::reencolar::dictamen(&criterio(None)).is_ok());
+    assert!(relay_engine_servicio::reencolar::dictamen(&criterio(Some(ACTOR))).is_ok());
+    let e = relay_engine_servicio::reencolar::dictamen(&criterio(Some("dev-ajeno")))
         .expect_err("un tercero no reencola");
     assert!(e.contains("solo el PM del pedido o el PO"), "{e}");
 }

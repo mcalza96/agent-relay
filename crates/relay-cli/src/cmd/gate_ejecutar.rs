@@ -201,23 +201,23 @@ impl Puertas for Produccion {
                 .unwrap_or(0.0),
         };
         let vista = relay_git::fusion::VistaPr::default();
-        let paso = relay_engine::merge_cadena::Paso {
+        let paso = relay_engine_merge::merge_cadena::Paso {
             project: &project,
             gestion,
             numero: pr,
             head: &head,
             vista: &vista,
         };
-        let fusion = match relay_engine::merge_cadena::fusionar(&GitCli, &paso, base, &mundo) {
-            Ok(relay_engine::merge_cadena::Fin::Empujado(f)) => f,
-            Ok(relay_engine::merge_cadena::Fin::Rojo(detalle)) => {
+        let fusion = match relay_engine_merge::merge_cadena::fusionar(&GitCli, &paso, base, &mundo) {
+            Ok(relay_engine_merge::merge_cadena::Fin::Empujado(f)) => f,
+            Ok(relay_engine_merge::merge_cadena::Fin::Rojo(detalle)) => {
                 let _ = veredicto_tipado(&root, pr, &head, false);
                 return ("rojo".to_string(), primera(&detalle));
             }
-            Ok(relay_engine::merge_cadena::Fin::Tope(detalle)) => {
+            Ok(relay_engine_merge::merge_cadena::Fin::Tope(detalle)) => {
                 return ("interrumpido".to_string(), primera(&detalle));
             }
-            Ok(relay_engine::merge_cadena::Fin::Conflicto(detalle)) => {
+            Ok(relay_engine_merge::merge_cadena::Fin::Conflicto(detalle)) => {
                 // CONFLICTO-DEVUELVE: a text conflict with main is a merge
                 // verdict too. Without it the order stayed `EnColaMerge`:
                 // no signature, no re-registration and no requeue moved it
@@ -316,7 +316,7 @@ fn devolver_a_la_cola(gestion: &Path, lider: &str, motivos: &[(String, String)])
 /// merge rows of the same project, one chain and one suite. `None` keeps
 /// the single path byte for byte (batch of 1 included).
 fn lote_turno(tool: &Path, gestion: &Path, fila: &Entrada) -> Option<LoteEjecutado> {
-    use relay_engine::merge_lote::{fusionar_lote, DestinoMiembro, Miembro, TOPE_LOTE};
+    use relay_engine_merge::merge_lote::{fusionar_lote, DestinoMiembro, Miembro, TOPE_LOTE};
     let root = raiz_de(fila)?;
     let pr = fila.pr?;
     let project = proyecto_de(fila);
@@ -535,8 +535,8 @@ impl Lugar {
         candados_ok: Option<String>,
         espera_s: f64,
         (fusion, base, desde): (&str, &str, Option<&str>),
-    ) -> relay_engine::merge_cadena::Puerta {
-        let g = relay_engine::merge_cadena::PuertaMerge {
+    ) -> relay_engine_merge::merge_cadena::Puerta {
+        let g = relay_engine_merge::merge_cadena::PuertaMerge {
             project: &self.project,
             gestion: &self.gestion,
             tool: &self.tool,
@@ -545,7 +545,7 @@ impl Lugar {
             candados_ok,
             espera_s,
         };
-        relay_engine::merge_cadena::puerta_completa(&g, fusion, base, desde)
+        relay_engine_merge::merge_cadena::puerta_completa(&g, fusion, base, desde)
     }
 
     fn head_actual(&self, numero: u64) -> Option<String> {
@@ -560,7 +560,7 @@ impl Lugar {
     }
 
     fn veto(&self, numero: u64, fila: &str) -> Option<String> {
-        relay_engine::merge_veto::veto_merge(&self.root, &self.gestion, numero, Some(fila))
+        relay_engine_merge::merge_veto::veto_merge(&self.root, &self.gestion, numero, Some(fila))
     }
 
     fn publicar(&self, fila: &str, campos: Value) {
@@ -588,13 +588,13 @@ struct MundoFusion {
     espera_s: f64,
 }
 
-impl relay_engine::merge_cadena::Mundo for MundoFusion {
+impl relay_engine_merge::merge_cadena::Mundo for MundoFusion {
     fn puerta(
         &self,
         fusion: &str,
         base: &str,
         desde: Option<&str>,
-    ) -> relay_engine::merge_cadena::Puerta {
+    ) -> relay_engine_merge::merge_cadena::Puerta {
         self.lugar.puerta(
             self.numero,
             self.candados_ok.clone(),
@@ -628,8 +628,8 @@ struct MundoLoteProd {
     sellos: Vec<(String, u64, Option<String>)>,
 }
 
-impl relay_engine::merge_lote::MundoLote for MundoLoteProd {
-    fn puerta(&self, numero: u64, fusion: &str, base: &str) -> relay_engine::merge_cadena::Puerta {
+impl relay_engine_merge::merge_lote::MundoLote for MundoLoteProd {
+    fn puerta(&self, numero: u64, fusion: &str, base: &str) -> relay_engine_merge::merge_cadena::Puerta {
         let candados_ok = self
             .sellos
             .iter()
@@ -657,7 +657,7 @@ impl relay_engine::merge_lote::MundoLote for MundoLoteProd {
 
 /// Best-effort typed event for a merge verdict (`gate.veredicto_merge`).
 fn veredicto_tipado(root: &Path, pr: u64, head: &str, verde: bool) -> usize {
-    match relay_engine::alarma_merge::veredicto(root, pr, head, verde) {
+    match relay_engine_entrega::alarma_merge::veredicto(root, pr, head, verde) {
         Ok(n) => n,
         Err(e) => {
             eprintln!("aviso: veredicto {pr}/{head}: {e}");
@@ -668,19 +668,19 @@ fn veredicto_tipado(root: &Path, pr: u64, head: &str, verde: bool) -> usize {
 
 /// Close after the push: the line or the request, natively.
 fn cerrar_merge(fila: &Entrada, root: &Path, pr: u64, fusion: &str) -> Result<String, String> {
-    use relay_engine::tras_merge::Merge;
+    use relay_engine_motor::tras_merge::Merge;
     // An away row stands for no request: nothing to close but the shared
     // checkout, which would stay behind main until someone pulls by hand.
     // Unsynced (tracked changes) is reported, never an error: F is on main.
-    if relay_engine::merge_encolar::es_away(fila.resto.get("origen")) {
-        let checkout = relay_engine::cierre_main::sincronizar(&GitCli, &proyecto_de(fila))
+    if relay_engine_entrega::merge_encolar::es_away(fila.resto.get("origen")) {
+        let checkout = relay_engine_base::cierre_main::sincronizar(&GitCli, &proyecto_de(fila))
             .map_or_else(|e| format!("checkout sin sincronizar: {e}"), |s| s.linea());
         return Ok(format!("F {fusion} (away #{pr}); {checkout}"));
     }
     let id = blame_id(fila);
     let candados = texto(fila, "origen_candados").or_else(|| texto(fila, "candados_ok"));
     let cierre = Merge::nuevo(&id, pr, fusion, candados.as_deref());
-    relay_engine::tras_merge::cerrar_tras_merge(root, &cierre).map(constancia)
+    relay_engine_motor::tras_merge::cerrar_tras_merge(root, &cierre).map(constancia)
 }
 
 /// The request the push closes: the origin's request, else the row's ticket.
@@ -940,7 +940,7 @@ pub(crate) fn ejecutar_una(
         Err(e) => {
             eprintln!("gate_cola ejecutar: {e}");
             if let Some(relay) = relay {
-                relay_engine::merge_encolar::despertar_drenador(gestion, relay);
+                relay_engine_entrega::merge_encolar::despertar_drenador(gestion, relay);
             }
             return Ok(("error".to_string(), e));
         }
@@ -959,7 +959,7 @@ pub(crate) fn ejecutar_una(
             // notice pass below resolves git touches for the failing tests;
             // the next gate must not wait for it.
             if let Some(relay) = relay {
-                relay_engine::merge_encolar::despertar_drenador(gestion, relay);
+                relay_engine_entrega::merge_encolar::despertar_drenador(gestion, relay);
             }
             // MERGE-CIERRA-ANTES-DE-SKILL: every member row already closed
             // above; one detached advance for the whole turn, never one per
@@ -989,7 +989,7 @@ pub(crate) fn ejecutar_una(
     // below resolves git touches for the failing tests; the next gate
     // must not wait for it.
     if let Some(relay) = relay {
-        relay_engine::merge_encolar::despertar_drenador(gestion, relay);
+        relay_engine_entrega::merge_encolar::despertar_drenador(gestion, relay);
     }
     // MERGE-CIERRA-ANTES-DE-SKILL: only after the row closed above; the
     // detached advance never holds the lane, and a non-merge or non-green
@@ -1023,7 +1023,7 @@ pub(crate) fn avisar_fila(
         detalle.to_string()
     };
     let mundo =
-        relay_engine::alarma_merge::MundoAlarma::nuevo(&root, relay.clone(), tool.to_path_buf());
+        relay_engine_entrega::alarma_merge::MundoAlarma::nuevo(&root, relay.clone(), tool.to_path_buf());
     if estado == "interrumpido" && cola_reintento::sin_resultados(Some(fila), &causa) {
         let entorno = relay_engine::avisos_real::EntornoReal {
             root: root.clone(),

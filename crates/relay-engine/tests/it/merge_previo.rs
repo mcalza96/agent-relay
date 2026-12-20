@@ -5,7 +5,7 @@
 
 use relay_core::testkit::github::FalsoGitHub;
 use relay_core::testkit::repo::Repo;
-use relay_engine::merge_encolar::{encolar_merge, Encargo, Salida};
+use relay_engine_entrega::merge_encolar::{encolar_merge, Encargo, Salida};
 use relay_engine::merge_previo::{falta_preview, prechequear, previa_fusion, Freno, Previo};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
@@ -328,7 +328,7 @@ fn a_mechanical_text_conflict_queues_with_both_additions() {
 #[cfg(unix)]
 mod arbol_antes_de_cola {
     use super::*;
-    use relay_engine::merge_encolar::{encolar_merge, Encargo, Salida};
+    use relay_engine_entrega::merge_encolar::{encolar_merge, Encargo, Salida};
 
     /// The machine registry of the test: slots and disk floor isolated.
     fn maquina(dir: &Path) {

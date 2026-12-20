@@ -46,7 +46,7 @@ fn vistas(s: &dyn Superficie, inbox: &Path, skill: &Path) -> i32 {
         Ok(r) => r,
         Err(e) => return crate::salida::falla("relay orca vistas", &e.to_string()),
     };
-    let adapters = relay_engine::firmante::adapters(&relay_engine::firmante::dir_adapters(skill));
+    let adapters = relay_engine_base::firmante::adapters(&relay_engine_base::firmante::dir_adapters(skill));
     let gestion = relay_config::gestion_de(inbox);
     let checkout = crate::despertar::repo_principal_gestion(&gestion);
     let mut codigo = 0;

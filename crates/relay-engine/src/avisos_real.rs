@@ -88,7 +88,7 @@ fn buzon_firma(root: &Path, pedido: &Value, pr: Option<u64>) -> Vec<String> {
     };
     let configuradas =
         (ui && !cfg.merge_autoriza.is_empty()).then_some(cfg.merge_autoriza.as_slice());
-    crate::firmar::politica(ui, configuradas)
+    relay_engine_base::firmar::politica(ui, configuradas)
         .unwrap_or_default()
         .iter()
         .filter_map(|rol| buzon_de_rol_en(root, rol))

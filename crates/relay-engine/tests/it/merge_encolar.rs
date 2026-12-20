@@ -4,7 +4,7 @@
 
 use relay_core::testkit::github::FalsoGitHub;
 use relay_core::testkit::repo::{Constructor, Repo};
-use relay_engine::merge_encolar::{
+use relay_engine_entrega::merge_encolar::{
     candados_ok_vigente, clase_ticket, encolar_merge, Encargo, Salida,
 };
 use relay_engine::merge_previo::Previo;
@@ -152,8 +152,8 @@ fn a_signed_merge_queues_one_merge_row_with_its_origin() {
 // un rojo por otro motivo no cambia.
 // ---------------------------------------------------------------------------
 
-use relay_engine::aprobar::{aprobar, Aprobacion};
-use relay_engine::firmante::{Firmante, Sistema};
+use relay_engine_entrega::aprobar::{aprobar, Aprobacion};
+use relay_engine_base::firmante::{Firmante, Sistema};
 use std::collections::HashMap;
 
 struct Nadie;
@@ -281,7 +281,7 @@ fn escribir_fila(c: &CasoFirma, id: &str, seq: u64, estado: &str, extra: Value) 
 fn firmar_y_drenar(c: &CasoFirma) -> String {
     let fila = firmar(c, &c.head).unwrap();
     assert_eq!(fila["merge_auto"], "drenador-despertado", "{fila}");
-    let hechos = relay_engine::merge_auto::encolar_listas(
+    let hechos = relay_engine_entrega::merge_auto::encolar_listas(
         &c.root,
         &GitCli,
         &FalsoGitHub::default(),
@@ -291,8 +291,8 @@ fn firmar_y_drenar(c: &CasoFirma) -> String {
     match hechos.as_slice() {
         [(
             7,
-            relay_engine::merge_auto::Veredicto::Procede(
-                relay_engine::merge_auto::Resultado::Encolado(id),
+            relay_engine_entrega::merge_auto::Veredicto::Procede(
+                relay_engine_entrega::merge_auto::Resultado::Encolado(id),
             ),
         )] => id.clone(),
         otro => panic!("{otro:?}"),

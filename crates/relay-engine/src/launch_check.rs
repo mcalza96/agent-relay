@@ -5,9 +5,9 @@
 
 #![forbid(unsafe_code)]
 
-use crate::lanzables::deps_crudos;
-use crate::proyeccion::estado_escrito;
-use crate::proyeccion::rutas::glob_simple;
+use relay_engine_base::lanzables::deps::deps_crudos;
+use relay_engine_base::proyeccion::status::estado_escrito;
+use relay_engine_base::proyeccion::rutas::glob_simple;
 use relay_core::status_table::board_rows;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -98,7 +98,7 @@ pub type MapaOrden = (BTreeSet<String>, BTreeMap<String, (usize, String)>);
 pub fn mapa_orden(gestion: &Path) -> MapaOrden {
     match crate::proyeccion::CacheDiffs::en_pasada(gestion) {
         Some(pasada) => {
-            let huella = crate::proyeccion::huella::tickets(gestion);
+            let huella = relay_engine_base::proyeccion::huella::tickets(gestion);
             (*pasada.orden(huella, || escanear_orden(gestion))).clone()
         }
         None => escanear_orden(gestion),
@@ -108,11 +108,11 @@ pub fn mapa_orden(gestion: &Path) -> MapaOrden {
 /// The scan behind [`mapa_orden`].
 fn escanear_orden(gestion: &Path) -> MapaOrden {
     #[cfg(test)]
-    crate::proyeccion::conteo::anotar("mapa_orden", gestion);
+    relay_engine_base::proyeccion::conteo::anotar("mapa_orden", gestion);
     let mut semillas = BTreeSet::new();
     let mut madres: BTreeMap<String, (String, String)> = BTreeMap::new();
     let patron = gestion.join("epic-*");
-    for epica in crate::proyeccion::rutas::glob_simple(&patron).unwrap_or_default() {
+    for epica in relay_engine_base::proyeccion::rutas::glob_simple(&patron).unwrap_or_default() {
         let dir = epica.join("tickets");
         let Ok(rd) = std::fs::read_dir(&dir) else {
             continue;

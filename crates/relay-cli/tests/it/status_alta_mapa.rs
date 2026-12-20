@@ -8,7 +8,7 @@
 //! the second file.
 #![allow(clippy::expect_used)]
 
-use relay_engine::lanzador::mapa::{self, EntornoAlta};
+use relay_engine_base::lanzador::mapa::{self, EntornoAlta};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

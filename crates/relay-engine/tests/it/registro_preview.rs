@@ -6,8 +6,8 @@
 use relay_core::testkit::github::FalsoGitHub;
 use relay_core::testkit::repo::git::correr as git;
 use relay_core::testkit::repo::Repo;
-use relay_engine::lanzamiento::{entrada, ubicacion};
-use relay_engine::registro_preview::registrar_sin_preview;
+use relay_engine_base::lanzamiento::{entrada, ubicacion};
+use relay_engine_servicio::registro_preview::registrar_sin_preview;
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::PathBuf;

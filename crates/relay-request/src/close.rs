@@ -1,4 +1,4 @@
-//! Close verdicts shared by the engine's close (`relay_engine::cierre`):
+//! Close verdicts shared by the engine's close (`relay_engine_motor::cierre`):
 //! the already-closed check, the `cerrado-por` stamp and the orphan-PR
 //! close. Spanish recipes keep the exact Python wording.
 

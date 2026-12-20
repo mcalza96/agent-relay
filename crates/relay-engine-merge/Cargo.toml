@@ -1,0 +1,21 @@
+[package]
+name = "relay-engine-merge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+relay-core = { path = "../relay-core" }
+relay-engine-base = { path = "../relay-engine-base" }
+relay-gate = { path = "../relay-gate" }
+relay-git = { path = "../relay-git" }
+relay-log = { path = "../relay-log" }
+serde_json.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
+insta.workspace = true

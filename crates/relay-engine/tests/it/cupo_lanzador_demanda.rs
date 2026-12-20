@@ -38,7 +38,7 @@ fn an_idle_gestion_does_not_cap_the_busy_one_at_its_fair_share() {
         &a,
         7,
         &|_| Some(false),
-        &relay_engine::cupo::Recursos::default(),
+        &relay_engine_base::cupo::Recursos::default(),
     );
     assert!(puede, "{motivo:?}");
 }

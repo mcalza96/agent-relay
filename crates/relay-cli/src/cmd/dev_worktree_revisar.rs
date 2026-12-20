@@ -3,7 +3,7 @@
 //! `--causa` de la lista cerrada (`relay_log::REVISION_CAUSES`).
 
 use crate::args::{flag, flag_present};
-use relay_engine::revisar_aplicar::{revisar, Revision};
+use relay_engine_entrega::revisar_aplicar::{revisar, Revision};
 use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
 use std::path::{Path, PathBuf};

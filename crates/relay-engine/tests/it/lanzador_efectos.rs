@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod lanzar_doble {
-    use relay_engine::lanzador::lanzar::{FallaCli, Mundo};
+    use relay_engine_base::lanzador::lanzar::{FallaCli, Mundo};
     use serde_json::Value;
     #[derive(Default)]
     pub struct M {
@@ -60,7 +60,7 @@ mod lanzar_doble {
 #[test]
 fn a_launch_blocks_before_the_cli_requeues_on_quota_and_is_uncertain_without_a_session() {
     use lanzar_doble::M;
-    use relay_engine::lanzador::lanzar::{lanzar, FallaCli};
+    use relay_engine_base::lanzador::lanzar::{lanzar, FallaCli};
     let e = || serde_json::json!({"id": "P1", "ticket": "T"});
     let mut ok = M {
         cli: Some(Ok("ses_1".into())),
@@ -132,7 +132,7 @@ fn a_launch_blocks_before_the_cli_requeues_on_quota_and_is_uncertain_without_a_s
 
 #[test]
 fn a_retry_reuses_the_open_pr_branch_found_through_the_launch_log() {
-    use relay_engine::lanzador::rama_pr::reusar;
+    use relay_engine_base::lanzador::rama_pr::reusar;
     let d = tempfile::tempdir().unwrap();
     let q = d.path().join(".lanzar");
     std::fs::create_dir_all(q.join("archivo/2026")).unwrap();
@@ -305,7 +305,7 @@ fn a_quota_pause_marks_the_live_sessions_of_that_harness_once() {
 
 #[test]
 fn orphan_claims_record_return_or_hold_uncertain_with_one_notice() {
-    use relay_engine::lanzador::reconciliar::{reconciliar, Reconcilio};
+    use relay_engine_base::lanzador::reconciliar::{reconciliar, Reconcilio};
     use serde_json::{json, Value};
     #[derive(Default)]
     struct Doble {

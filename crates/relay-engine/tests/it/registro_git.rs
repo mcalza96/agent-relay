@@ -47,7 +47,7 @@ fn ancestry_and_the_merge_precheck_name_the_conflict() {
 
 #[test]
 fn the_d41_gate_reads_port_and_adapters_from_git() {
-    use relay_engine::capacidades_harness::{
+    use relay_engine_servicio::capacidades_harness::{
         cambia_matriz, es_de_adapter, exigir_capacidades_harness,
     };
     assert!(es_de_adapter("scripts/harness.py") && es_de_adapter("adapters/x/adapter.toml"));

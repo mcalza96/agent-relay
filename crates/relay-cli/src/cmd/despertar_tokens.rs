@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use relay_core::entorno::{Entorno, Sistema};
-use relay_engine::despertar::registrar;
+use relay_engine_servicio::despertar::registrar;
 use relay_harness::sesion::Opencode;
 use relay_harness::sesiones_decision::should_rotate;
 use relay_harness::Harness;
@@ -214,7 +214,7 @@ pub(crate) fn muestrear_tokens(inbox: &Path) {
         Ok(r) => r,
         Err(_) => return,
     };
-    let cfg = match relay_engine::wakeup_config::leer_para(Some(&gestion)) {
+    let cfg = match relay_engine_servicio::wakeup_config::leer_para(Some(&gestion)) {
         Ok(c) => c,
         Err(_) => return,
     };
@@ -257,7 +257,7 @@ pub(crate) fn muestrear_tokens(inbox: &Path) {
         fichas.insert(
             buzon.clone(),
             tokens::Ficha {
-                gestionada: relay_engine::wakeup_config::gestionada(buzon, &cfg),
+                gestionada: relay_engine_servicio::wakeup_config::gestionada(buzon, &cfg),
                 es_pm: relay_config::roles::es_pm(buzon, &cfg),
             },
         );

@@ -263,7 +263,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
         Evento::Cerrado { .. } => match p.estado() {
             // Delivered onward too: the integrated-elsewhere and manual
             // closes retire an order whose content already reached main
-            // without a forge merge event (the receipt close in `relay_engine::cierre`).
+            // without a forge merge event (the receipt close in `relay_engine_motor::cierre`).
             Estado::Entregado | Estado::EnRevision => cerrar(p),
             Estado::PrAbierta { .. } | Estado::Approved { .. } => cerrar(p),
             Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => cerrar(p),

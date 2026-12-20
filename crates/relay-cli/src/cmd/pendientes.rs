@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use relay_board::reunir;
 use relay_core::entorno::{Entorno, Reloj, Sistema};
-use relay_engine::{vida, vida_lecturas};
+use relay_engine_base::{vida, vida_lecturas};
 
 pub(crate) fn uso() -> i32 {
     eprintln!("uso: relay pendientes [PROYECTO] [--buzon BUZON]");
@@ -79,7 +79,7 @@ pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
     let entrada = relay_engine::proyeccion::Entrada {
         gestion,
         casa: Some(&casa),
-        ahora_min: relay_engine::lanzables::minutos_de_instante(Sistema.ahora().as_str()),
+        ahora_min: relay_engine_base::lanzables::espera::minutos_de_instante(Sistema.ahora().as_str()),
         ahora_epoch: Some(relay_core::entorno::epoch_now_fijo()),
         memo_dir: &memo,
         estados: Some(estados),
@@ -334,7 +334,7 @@ pub fn estado(args: &[String]) -> i32 {
             std::path::PathBuf::from(".")
         };
         if let Ok(mapa) = relay_config::proyecto::leer(&proyecto) {
-            for linea in relay_engine::mapa::lineas_falta(
+            for linea in relay_engine_lanzador::mapa::lineas_falta(
                 mapa.mapa.as_ref(),
                 &proyecto,
                 &crate::mapa::dir_estado(),

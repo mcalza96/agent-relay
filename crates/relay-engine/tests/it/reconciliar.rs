@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use relay_engine::reconciliar::{
+use relay_engine_motor::reconciliar::{
     decidir, pasar, Efecto, Ejecutor, MemoriaFallos, Vista, MAX_FALLOS_RECORDADOS, REGLA,
 };
 use serde_json::{json, Value};
@@ -194,7 +194,7 @@ fn pull(numero: u64, repo: &str, rama: &str, state: &str, merged: Option<&str>) 
 #[test]
 fn pr_cerrada_valida_identidad_y_estado() {
     use relay_core::testkit::github::FalsoGitHub;
-    use relay_engine::reconciliar::VistaReal;
+    use relay_engine_motor::reconciliar::VistaReal;
     let datos = json!({"pr": 7, "pr_repo": "owner/app", "project": "/p", "branch": "dev/P1"});
     let ruta = "api repos/owner/app/pulls/7";
     let caso = |respuesta: String| {
@@ -263,7 +263,7 @@ fn squash_mergeado_se_cierra_con_el_merge_de_la_forja() {
 fn suelto_squash_web_con_head_movido_se_cierra_con_el_merge() {
     use relay_core::testkit::github::FalsoGitHub;
     use relay_core::testkit::repo::Repo;
-    use relay_engine::reconciliar::VistaReal;
+    use relay_engine_motor::reconciliar::VistaReal;
     let repo = Repo::nuevo().unwrap();
     let app = repo.app().to_path_buf();
     repo.git(&["checkout", "-q", "-b", "dev/P9"]).unwrap();
@@ -315,7 +315,7 @@ fn suelto_squash_web_con_head_movido_se_cierra_con_el_merge() {
 fn merged_pr_with_a_stale_receipt_head_still_closes() {
     use relay_core::testkit::github::FalsoGitHub;
     use relay_core::testkit::repo::Repo;
-    use relay_engine::reconciliar::VistaReal;
+    use relay_engine_motor::reconciliar::VistaReal;
     let repo = Repo::nuevo().unwrap();
     let app = repo.app().to_path_buf();
     repo.git(&["checkout", "-q", "-b", "tmp-viejo"]).unwrap();
@@ -366,7 +366,7 @@ fn merged_pr_with_a_stale_receipt_head_still_closes() {
 
 #[test]
 fn merge_de_forja_exige_el_head_entregado_y_el_merge() {
-    use relay_engine::reconciliar::merge_de_forja;
+    use relay_engine_motor::reconciliar::merge_de_forja;
     let tip = "e".repeat(40);
     let pr = |head: &str, merged: Option<&str>| json!({"head": {"sha": head}, "merged_at": merged, "merge_commit_sha": "m".repeat(40)});
     assert_eq!(
@@ -507,14 +507,14 @@ struct RunnerFalso {
     argv: Vec<Vec<String>>,
 }
 
-impl relay_engine::legacy_pass::ChildRunner for RunnerFalso {
+impl relay_engine_servicio::legacy_pass::ChildRunner for RunnerFalso {
     fn run_pass(
         &mut self,
         argv: &[String],
         _tope: u64,
-    ) -> Result<relay_engine::legacy_pass::ChildOutcome, String> {
+    ) -> Result<relay_engine_servicio::legacy_pass::ChildOutcome, String> {
         self.argv.push(argv.to_vec());
-        Ok(relay_engine::legacy_pass::ChildOutcome {
+        Ok(relay_engine_servicio::legacy_pass::ChildOutcome {
             code: 0,
             output: String::new(),
             timed_out: false,
@@ -524,7 +524,7 @@ impl relay_engine::legacy_pass::ChildRunner for RunnerFalso {
 
 #[test]
 fn aplicar_reemplazo_descarta_al_viejo_con_el_motivo_esperado() {
-    use relay_engine::reconciliar::EjecutorReal;
+    use relay_engine_motor::reconciliar::EjecutorReal;
     use std::path::PathBuf;
     let mut runner = RunnerFalso { argv: Vec::new() };
     let mut ejecutor = EjecutorReal {
@@ -563,7 +563,7 @@ fn aplicar_reemplazo_descarta_al_viejo_con_el_motivo_esperado() {
 #[test]
 fn cerrar_pr_del_viejo_cierra_la_abierta_nombrando_al_nuevo() {
     use relay_core::testkit::github::FalsoGitHub;
-    use relay_engine::reconciliar::cerrar_pr_del_viejo;
+    use relay_engine_motor::reconciliar::cerrar_pr_del_viejo;
     let datos = json!({"id": "R1", "project": "/p", "pr": 10,
                        "pr_repo": "owner/app", "branch": "dev/R1"});
     let respuesta = pull(10, "owner/app", "dev/R1", "open", None);
@@ -581,7 +581,7 @@ fn cerrar_pr_del_viejo_cierra_la_abierta_nombrando_al_nuevo() {
 #[test]
 fn cerrar_pr_del_viejo_no_toca_la_ya_cerrada() {
     use relay_core::testkit::github::FalsoGitHub;
-    use relay_engine::reconciliar::cerrar_pr_del_viejo;
+    use relay_engine_motor::reconciliar::cerrar_pr_del_viejo;
     let datos = json!({"id": "R1", "project": "/p", "pr": 10,
                        "pr_repo": "owner/app", "branch": "dev/R1"});
     let respuesta = pull(10, "owner/app", "dev/R1", "closed", None);
@@ -636,7 +636,7 @@ fn reemplazo_aplicado_avisa_una_vez_al_pm() {
 fn one_pass_fetches_each_pr_once() {
     use relay_core::testkit::github::FalsoGitHub;
     use relay_core::GitHub;
-    use relay_engine::reconciliar::{Vista, VistaReal};
+    use relay_engine_motor::reconciliar::{Vista, VistaReal};
     use std::cell::Cell;
 
     struct Contador {
@@ -699,7 +699,7 @@ fn one_pass_fetches_each_pr_once() {
 #[test]
 fn superseder_retira_al_huerfano_caido_como_descartado() {
     use relay_core::estado::Fase;
-    use relay_engine::reconciliar::EjecutorReal;
+    use relay_engine_motor::reconciliar::EjecutorReal;
     let dir = tempfile::tempdir().unwrap();
     let inbox = dir.path().join("inbox");
     std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
@@ -796,7 +796,7 @@ fn a_live_queued_merge_is_not_closed_by_the_motor() {
 #[test]
 fn the_real_view_reads_the_live_merge_row_of_the_receipt_head() {
     use relay_core::testkit::github::FalsoGitHub;
-    use relay_engine::reconciliar::VistaReal;
+    use relay_engine_motor::reconciliar::VistaReal;
     let tmp = tempfile::tempdir().unwrap();
     let gestion = tmp.path();
     let fila = |estado: &str, head: &str| -> relay_gate::cola::Entrada {
@@ -830,12 +830,12 @@ struct CierreAjeno {
     corridas: u32,
 }
 
-impl relay_engine::legacy_pass::ChildRunner for CierreAjeno {
+impl relay_engine_servicio::legacy_pass::ChildRunner for CierreAjeno {
     fn run_pass(
         &mut self,
         _argv: &[String],
         _tope: u64,
-    ) -> Result<relay_engine::legacy_pass::ChildOutcome, String> {
+    ) -> Result<relay_engine_servicio::legacy_pass::ChildOutcome, String> {
         self.corridas += 1;
         let code = if self.corridas == 1 {
             std::fs::write(&self.ruta, self.ganador.to_string()).unwrap();
@@ -843,7 +843,7 @@ impl relay_engine::legacy_pass::ChildRunner for CierreAjeno {
         } else {
             0
         };
-        Ok(relay_engine::legacy_pass::ChildOutcome {
+        Ok(relay_engine_servicio::legacy_pass::ChildOutcome {
             code,
             output: "el recibo cambió durante la transición; reintenta".into(),
             timed_out: false,
@@ -857,7 +857,7 @@ impl relay_engine::legacy_pass::ChildRunner for CierreAjeno {
 /// goes out, and the next pass closes.
 #[test]
 fn a_photo_collision_writes_nothing_notifies_nobody_and_the_next_pass_closes() {
-    use relay_engine::reconciliar::{pasar_con_memoria, EjecutorReal};
+    use relay_engine_motor::reconciliar::{pasar_con_memoria, EjecutorReal};
     let tmp = tempfile::tempdir().unwrap();
     let inbox = tmp.path().join("inbox");
     let (_, datos) = recibo(
@@ -900,7 +900,7 @@ fn a_photo_collision_writes_nothing_notifies_nobody_and_the_next_pass_closes() {
 #[test]
 fn two_closers_one_closes_the_other_rereads() {
     use relay_core::testkit::repo::Repo;
-    use relay_engine::cierre_pasos::verificar_o_releer;
+    use relay_engine_motor::cierre_pasos::verificar_o_releer;
     use relay_git::GitCli;
     let repo = Repo::nuevo().unwrap();
     let app = repo.app().to_path_buf();

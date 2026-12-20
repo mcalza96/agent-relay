@@ -5,8 +5,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::firma_ops::{approve, candados, candados_stamp, ui};
-use relay_engine::firmar::{cabeza_ok, doble_firma, politica, rol_firmante, Exigir};
+use relay_engine_base::firma_ops::{approve, candados, candados_stamp, ui};
+use relay_engine_base::firmar::{cabeza_ok, doble_firma, politica, rol_firmante, Exigir};
 use serde_json::{json, Map, Value};
 
 const HEAD_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -96,11 +96,11 @@ fn exige_todas_las_firmas_sobre_el_head_exacto() {
         roles_de: &roles,
         sesion_de: &|_| None,
     };
-    let err = relay_engine::firmar::exigir(&e).unwrap_err();
+    let err = relay_engine_base::firmar::exigir(&e).unwrap_err();
     assert!(err.contains("faltan aprobaciones tecnica"), "{err}");
     let filas = vec![fila("po", HEAD_A), fila("tecnica", HEAD_A)];
     let e2 = Exigir { filas: &filas, ..e };
-    let usadas = relay_engine::firmar::exigir(&e2).unwrap();
+    let usadas = relay_engine_base::firmar::exigir(&e2).unwrap();
     assert_eq!(usadas.len(), 2);
     for u in &usadas {
         assert!(u.fila.get("heredada").is_none());
@@ -217,7 +217,7 @@ fn herencia_del_mismo_arbol_autoriza_sin_filas_nuevas() {
         roles_de: &|buzon| roles_mapa.get(buzon).cloned().unwrap_or_default(),
         sesion_de: &|_| None,
     };
-    let usadas = relay_engine::firmar::exigir(&e).unwrap();
+    let usadas = relay_engine_base::firmar::exigir(&e).unwrap();
     assert_eq!(usadas.len(), 2);
     for u in &usadas {
         assert_eq!(u.fila.get("sha").and_then(Value::as_str), Some(HEAD_A));
@@ -236,12 +236,12 @@ fn arbol_distinto_y_rol_ajeno_no_heredan() {
     let filas = vec![fila("tecnica", HEAD_A)];
     let requeridas = vec!["po".to_string(), "tecnica".to_string()];
     let e = exigir_base(HEAD_B, &requeridas, &filas, &|_| true);
-    let err = relay_engine::firmar::exigir(&e).unwrap_err();
+    let err = relay_engine_base::firmar::exigir(&e).unwrap_err();
     assert!(err.contains("faltan aprobaciones po"), "{err}");
     assert!(!err.contains("tecnica"), "{err}");
     let filas = vec![fila("po", HEAD_A)];
     let e = exigir_base(HEAD_B, &requeridas, &filas, &|_| true);
-    let err = relay_engine::firmar::exigir(&e).unwrap_err();
+    let err = relay_engine_base::firmar::exigir(&e).unwrap_err();
     assert!(err.contains("faltan aprobaciones tecnica"), "{err}");
     assert!(err.contains(&HEAD_A[..12]), "{err}");
 }
@@ -274,7 +274,7 @@ fn arbol_distinto_no_hereda_aunque_haya_firmas() {
         roles_de: &|buzon| roles_mapa.get(buzon).cloned().unwrap_or_default(),
         sesion_de: &|_| None,
     };
-    let err = relay_engine::firmar::exigir(&e).unwrap_err();
+    let err = relay_engine_base::firmar::exigir(&e).unwrap_err();
     assert!(err.contains("faltan aprobaciones po"), "{err}");
     assert!(err.contains("tecnica"), "{err}");
 }
@@ -285,11 +285,11 @@ fn arbol_distinto_no_hereda_aunque_haya_firmas() {
 fn the_pos_signature_alone_satisfies_the_decision() {
     let requeridas = vec!["tecnica".to_string()];
     let e = exigir_base(HEAD_A, &requeridas, &[], &|_| false);
-    let err = relay_engine::firmar::exigir(&e).unwrap_err();
+    let err = relay_engine_base::firmar::exigir(&e).unwrap_err();
     assert!(err.contains("faltan aprobaciones tecnica"), "{err}");
     let filas = vec![fila("tecnica", HEAD_A)];
     let usadas =
-        relay_engine::firmar::exigir(&exigir_base(HEAD_A, &requeridas, &filas, &|_| false))
+        relay_engine_base::firmar::exigir(&exigir_base(HEAD_A, &requeridas, &filas, &|_| false))
             .unwrap();
     assert_eq!(usadas.len(), 1);
 }
@@ -305,7 +305,7 @@ fn a_live_return_vetoes_even_a_signed_head() {
         frenos: &frenos,
         ..exigir_base(HEAD_A, &requeridas, &filas, &|_| false)
     };
-    let err = relay_engine::firmar::exigir(&e).unwrap_err();
+    let err = relay_engine_base::firmar::exigir(&e).unwrap_err();
     assert!(err.contains("devuelto por PM-x"), "{err}");
 }
 
@@ -322,9 +322,9 @@ fn the_owners_merge_signature_satisfies_the_policy() {
     let filas = vec![firma];
     let requeridas = vec!["po".to_string()];
     let e = exigir_base(HEAD_A, &requeridas, &filas, &|_| false);
-    assert!(relay_engine::firmar::exigir(&e).is_ok());
+    assert!(relay_engine_base::firmar::exigir(&e).is_ok());
     let e = exigir_base(HEAD_A, &requeridas, &[], &|_| false);
-    assert!(relay_engine::firmar::exigir(&e).is_err());
+    assert!(relay_engine_base::firmar::exigir(&e).is_err());
 }
 
 #[test]
@@ -346,7 +346,7 @@ fn firma_unida_cubre_el_rol_pendiente() {
         roles_de: &|buzon| roles_mapa.get(buzon).cloned().unwrap_or_default(),
         sesion_de: &|_| None,
     };
-    let usadas = relay_engine::firmar::exigir(&e).unwrap();
+    let usadas = relay_engine_base::firmar::exigir(&e).unwrap();
     assert_eq!(usadas.len(), 2);
     assert_eq!(
         usadas[1].fila.get("por").and_then(Value::as_str),
@@ -385,7 +385,7 @@ fn misma_sesion_del_rol_cubre_sin_segunda_firma() {
             }
         },
     };
-    let usadas = relay_engine::firmar::exigir(&e).unwrap();
+    let usadas = relay_engine_base::firmar::exigir(&e).unwrap();
     assert_eq!(usadas.len(), 2);
     assert!(usadas[1]
         .fila

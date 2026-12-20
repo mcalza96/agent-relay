@@ -91,7 +91,7 @@ impl Ejecutor for EfectosMotor<'_> {
     }
 
     fn publicar_estado(&self, pedido: &str, head: &str, verde: bool) -> Result<(), String> {
-        let proyecto = crate::receipt_base::show(self.raiz, pedido)
+        let proyecto = relay_engine_base::receipt_base::show(self.raiz, pedido)
             .and_then(|d| d.get("project").cloned())
             .and_then(|v| v.as_str().map(str::to_string))
             .ok_or_else(|| format!("{pedido}: el recibo no nombra su proyecto"))?;
@@ -100,7 +100,7 @@ impl Ejecutor for EfectosMotor<'_> {
 
     fn detener_sesion(&self, pedido: &str, sesion: &str) -> Result<(), String> {
         // The harness is the receipt's own; the factory resolves it by name.
-        let datos = crate::receipt_base::show(self.raiz, pedido).unwrap_or(Value::Null);
+        let datos = relay_engine_base::receipt_base::show(self.raiz, pedido).unwrap_or(Value::Null);
         let harness = datos
             .get("harness")
             .and_then(Value::as_str)
@@ -179,7 +179,7 @@ impl Ejecutor for EfectosMotor<'_> {
     fn top_extras(&self) -> Vec<std::path::PathBuf> {
         let casa = relay_core::entorno::agent_relay_dir();
         let proyectos: Vec<(std::path::PathBuf, std::path::PathBuf)> =
-            crate::contexto::proyectos_registrados(casa.as_deref())
+            relay_engine_base::contexto::proyectos_registrados(casa.as_deref())
                 .into_iter()
                 .filter(|(_, g)| std::path::Path::new(g).is_dir())
                 .map(|(repo, gestion)| {
@@ -241,7 +241,7 @@ pub fn sesion_viva(raiz: &Path, datos: &Value) -> bool {
 /// hold instead of inventing a wait away.
 #[must_use]
 pub fn cola_con_espera_normal(raiz: &Path, ticket: &str) -> bool {
-    let base = crate::receipt_base::base(raiz);
+    let base = relay_engine_base::receipt_base::base(raiz);
     let ahora = relay_core::entorno::epoch_now();
     relay_log::show_queue(base.as_ref(), raiz)
         .into_iter()
@@ -277,7 +277,7 @@ fn situacion_con(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> Situacion {
         .filas
         .iter()
         .filter(|(_, id, _)| id == ticket)
-        .map(|(_, _, c)| crate::proyeccion::estado_escrito(c.get(3).map_or("", String::as_str)))
+        .map(|(_, _, c)| relay_engine_base::proyeccion::status::estado_escrito(c.get(3).map_or("", String::as_str)))
         .collect();
     if !estados.is_empty() && estados.iter().all(|e| e.as_deref() == Some("dropped")) {
         return Situacion::Hecho("dropped".to_string());
@@ -357,7 +357,7 @@ pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
             .filter(|c| c.starts_with("PM-"));
         let state = celdas
             .get(3)
-            .and_then(|c| crate::proyeccion::estado_escrito(c))
+            .and_then(|c| relay_engine_base::proyeccion::status::estado_escrito(c))
             .unwrap_or_default();
         rows.push(relay_avisos::drenar::BoardRow {
             waiting: en_espera.contains(&ticket),
@@ -469,7 +469,7 @@ fn dev_titular_terminado(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> bool {
     }
     // A request still in the launch queue has no launch record yet: its
     // dev has not started, it has not finished either.
-    let cola = crate::lanzador::tick::qdir(raiz);
+    let cola = relay_engine_base::lanzador::tick::qdir(raiz);
     let Ok(rd) = std::fs::read_dir(&cola) else {
         return true;
     };

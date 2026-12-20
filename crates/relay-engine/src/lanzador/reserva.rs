@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 
 use super::elegir::Candidato;
-use crate::ops::titulo;
+use relay_engine_base::ops::titulo;
 
 const SUFIJOS: [&str; 5] = [
     ".json.claim",
@@ -19,7 +19,7 @@ const SUFIJOS: [&str; 5] = [
 ];
 
 /// Writes `datos` as the queue file `ruta` of `inbox` through `relay-log`.
-pub(crate) fn escribir(
+pub fn escribir(
     inbox: &Path,
     ruta: &Path,
     datos: &Value,

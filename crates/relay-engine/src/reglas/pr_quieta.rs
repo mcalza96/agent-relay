@@ -38,8 +38,8 @@ pub struct PrQuieta<'a> {
 #[derive(Debug, Clone)]
 struct VistaQuieta {
     proyecto: String,
-    paso: crate::pr_quieta::Paso,
-    dueno: crate::pr_quieta::Dueno,
+    paso: relay_engine_base::pr_quieta::Paso,
+    dueno: relay_engine_base::pr_quieta::Dueno,
 }
 
 impl<'a> PrQuieta<'a> {
@@ -99,7 +99,7 @@ impl PrQuieta<'_> {
         if !self.abiertas(&proyecto)?.contains(&pr) {
             return None;
         }
-        let e = crate::pr_quieta::Entrada {
+        let e = relay_engine_base::pr_quieta::Entrada {
             pr_abierta: true,
             // Only the gate rows judge red: the receipt's `rojo` field is
             // the red-check record `registrar-pr` writes on every
@@ -113,7 +113,7 @@ impl PrQuieta<'_> {
             diff_vacio: false,
             recibo_cerrado: false,
         };
-        let (paso, dueno) = crate::pr_quieta::decidir(&e)?;
+        let (paso, dueno) = relay_engine_base::pr_quieta::decidir(&e)?;
         Some(VistaQuieta {
             proyecto,
             paso,
@@ -143,7 +143,7 @@ impl Regla for PrQuieta<'_> {
         if self.decision(entry, datos, &id).is_some() {
             return Ok(true);
         }
-        Ok(datos.get(crate::pr_quieta::MARCA_QUIETA).is_some())
+        Ok(datos.get(relay_engine_base::pr_quieta::MARCA_QUIETA).is_some())
     }
 
     fn avanzar(
@@ -156,23 +156,23 @@ impl Regla for PrQuieta<'_> {
         let pr = entero(datos, "pr").unwrap_or(0);
         let head = texto_lleno(datos, "pr_head").unwrap_or("").to_string();
         let Some(v) = self.decision(entry, datos, &id) else {
-            if datos.get(crate::pr_quieta::MARCA_QUIETA).is_some() {
-                *datos = ctx.proyectar(datos, json!({}), &[crate::pr_quieta::MARCA_QUIETA]);
+            if datos.get(relay_engine_base::pr_quieta::MARCA_QUIETA).is_some() {
+                *datos = ctx.proyectar(datos, json!({}), &[relay_engine_base::pr_quieta::MARCA_QUIETA]);
             }
             return Ok(());
         };
         let (paso, dueno) = (v.paso, v.dueno);
         let marca = datos
-            .get(crate::pr_quieta::MARCA_QUIETA)
+            .get(relay_engine_base::pr_quieta::MARCA_QUIETA)
             .cloned()
             .unwrap_or(Value::Null);
-        if crate::pr_quieta::misma_marca(&marca, pr, &head, paso) {
+        if relay_engine_base::pr_quieta::misma_marca(&marca, pr, &head, paso) {
             let tope = self.mundo.borrow().tope_quieta_s(&v.proyecto);
-            if crate::pr_quieta::vencida(&marca, ctx.ahora, tope) {
+            if relay_engine_base::pr_quieta::vencida(&marca, ctx.ahora, tope) {
                 let ticket = ticket_de(entry, datos, &id).to_string();
                 let buzon = match dueno {
-                    crate::pr_quieta::Dueno::Pm => pm_de(entry, datos, ctx.po).to_string(),
-                    crate::pr_quieta::Dueno::Po => ctx.po.to_string(),
+                    relay_engine_base::pr_quieta::Dueno::Pm => pm_de(entry, datos, ctx.po).to_string(),
+                    relay_engine_base::pr_quieta::Dueno::Po => ctx.po.to_string(),
                 };
                 // COMPROMISO C4: `siguiente` words the notice from the
                 // quiet step fact (no per-rule text), and the rule
@@ -225,13 +225,13 @@ impl Regla for PrQuieta<'_> {
                     m.insert("avisado".into(), json!(true));
                     m.insert("avisado_ts".into(), json!(ctx.ahora));
                 }
-                *datos = ctx.proyectar(datos, json!({crate::pr_quieta::MARCA_QUIETA: aviso}), &[]);
+                *datos = ctx.proyectar(datos, json!({relay_engine_base::pr_quieta::MARCA_QUIETA: aviso}), &[]);
             }
             return Ok(());
         }
         *datos = ctx.proyectar(
             datos,
-            json!({crate::pr_quieta::MARCA_QUIETA: crate::pr_quieta::marca_nueva(pr, &head, paso, ctx.ahora)}),
+            json!({relay_engine_base::pr_quieta::MARCA_QUIETA: relay_engine_base::pr_quieta::marca_nueva(pr, &head, paso, ctx.ahora)}),
             &[],
         );
         Ok(())
@@ -296,7 +296,7 @@ impl PrQuieta<'_> {
                 match mundo.borrow_mut().retirar_pr(
                     proyecto,
                     pr,
-                    &crate::pr_quieta::texto_cierre(pr, head),
+                    &relay_engine_base::pr_quieta::texto_cierre(pr, head),
                 ) {
                     Ok(true) => {
                         salidas.push(format!(
