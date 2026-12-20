@@ -370,7 +370,7 @@ fn moving_a_claim_is_a_transition_through_the_single_writer() {
         harness: "opencode",
         binario: "opencode",
         modelo: None,
-        opencode: None,
+        tienda: None,
         corriendo: &|_| None,
         dev: None,
         superficie: None,

@@ -47,17 +47,20 @@ pub fn run(args: &[String]) -> i32 {
     let mut lanzado: Option<String> = None;
     let trabajar = |arriendo: &mut relay_engine::lanzador::consumo::ArriendoTick| {
         let git = relay_git::arbol::GitCli;
+        // One store snapshot for the tick and its port: two `del_entorno`
+        // calls read the process table twice.
+        let tienda = relay_harness::fabrica::tienda();
         let mut t = TickReal {
             root: &root,
             gestion: root.parent().unwrap_or(&root).to_path_buf(),
             project: project.clone(),
             relay: Some(&relay),
             git: &git,
-            opencode: Opencode::del_entorno(&Sistema),
+            tienda: tienda.clone(),
             candado: None,
             candado_maquina: None,
         };
-        let puerto = PuertoHarness::new(&root, Opencode::del_entorno(&Sistema));
+        let puerto = PuertoHarness::new(&root, tienda);
         let (vivos, _) = relay_engine::lanzador::uno::Tick::vivos(&mut t);
         relay_engine::lanzador::auto::lanzar_auto(
             &root,
