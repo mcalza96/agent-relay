@@ -1809,4 +1809,3 @@ fn the_one_binary_lock_names_a_crate_with_two_binaries_and_passes_one() {
         "{stale:?}"
     );
 }
-
