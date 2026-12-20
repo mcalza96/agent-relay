@@ -24,6 +24,7 @@ pub mod terminados;
 pub mod testkit;
 pub mod trabados;
 pub mod traza;
+pub mod vigencia;
 
 pub use autorizacion::{Decision, Denegado, Tipo};
 pub use drenar::Reporte;
