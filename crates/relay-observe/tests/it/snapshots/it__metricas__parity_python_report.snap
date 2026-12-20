@@ -1,5 +1,5 @@
 ---
-source: crates/relay-observe/tests/metricas.rs
+source: crates/relay-observe/tests/it/metricas.rs
 expression: "informe.markdown().replace(&tmp, \"<TMP>\")"
 ---
 # Métricas sinceras — 2026-11-30
@@ -35,5 +35,11 @@ Fuente: tiempos.jsonl (sin dir de máquina) · denominador: líneas de tiempos.j
 sin dato: pérdidas por etapa (sin Lanzado en la ventana)
 
 Fuente: inbox/.relay/eventos.db eventos (Lanzado, Arrancado, Entregado, PrAbierta, Descartado, Cerrado) + git log --merges repo · denominador: pedidos con Lanzado en la ventana (n=0)
+
+### Descartes por causa y día
+
+| día | causa | descartes |
+|---|---|---|
+| sin dato | | 0 |
 
 Regla: cada métrica declara fuente y denominador; lo que no está registrado se dice `sin dato`, nunca se estima.

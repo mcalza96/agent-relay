@@ -105,7 +105,14 @@ fn resolver(
                 en,
                 cause: Some(ReturnCause::Supervisor),
             };
-            registrar(&mut base, &evento)?
+            let paso = registrar(&mut base, &evento)?;
+            // REWORK-POR-MOTOR: the supervisor's return is the input of the
+            // motor's rework (round 1–2 relaunches, the third escalates).
+            drop(base);
+            if let Err(e) = relay_engine::rework::tras_devuelto(&inbox, id.as_str()) {
+                eprintln!("relay resolve: rework no encolado: {e}");
+            }
+            paso
         }
         "discard" => {
             let motivo = motivo_unico(motivo, "discard")?;

@@ -503,6 +503,34 @@ fn rewrite_unread_applies_the_reemplazar_note() {
     );
 }
 
+/// CAUSA-DESCARTE-SEPARADA: the one note primitive both the replacement and
+/// the resolved order call: appends the note to the unread row and stamps it
+/// read; a row already read never changes.
+#[test]
+fn anotar_no_leido_is_the_one_note_primitive() {
+    let dir = tempdir("avisos-anotar-");
+    let root = dir.path();
+    let mailbox = Mailbox::new(root, "PM-x").expect("mailbox");
+    send_message(&mailbox, "dev-A", "[aviso] a", "T1");
+    assert!(mailbox
+        .anotar_no_leido(
+            "M-1",
+            "sistema: pedido ya no está detenido",
+            "2026-12-08 10:01 +0000"
+        )
+        .expect("note"));
+    let rows = mailbox.messages().expect("messages");
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].unread());
+    assert_eq!(
+        rows[0].text,
+        "[aviso] a (sistema: pedido ya no está detenido)"
+    );
+    assert!(!mailbox
+        .anotar_no_leido("M-1", "otra", "2026-12-08 10:02 +0000")
+        .expect("note"));
+}
+
 /// Characterization (FUENTE-UNICA-S3): the grouped-fact suffix appends to
 /// the unread row and leaves it unread.
 #[test]

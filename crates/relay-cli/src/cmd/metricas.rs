@@ -124,10 +124,6 @@ impl Puerto for PuertoTokens {
             llamadas: detalle.turnos.iter().map(|t| t.herramientas.len()).sum(),
         })
     }
-
-    fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
-        false
-    }
 }
 
 /// Claude Code usage of the management's repository (METRICAS-TOKENS-CLAUDE):
@@ -315,9 +311,6 @@ mod tests {
         assert_eq!(puerto.totales("ses-otra"), None);
         let vacio = PuertoTokens { tienda: None };
         assert_eq!(vacio.totales("ses_1"), None);
-        // Rotation never fires from the metrics port.
-        let mut puerto = puerto;
-        assert!(!puerto.relevar("PM-x", "ses_1", 999_999));
     }
 
     /// TURNOS-AGRUPADOS: the same port answers turn summaries from the

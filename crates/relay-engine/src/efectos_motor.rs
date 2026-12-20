@@ -352,18 +352,22 @@ fn situacion_con(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> Situacion {
 pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
     let gestion = raiz.parent().unwrap_or(raiz);
     let cfg = crate::avisos_real::config_de(raiz);
-    let en_espera: std::collections::BTreeSet<String> =
-        crate::proyeccion::lanzables(&crate::proyeccion::Entrada {
-            gestion,
-            casa: None,
-            ahora_min: None,
-            ahora_epoch: None,
-            memo_dir: Path::new(""),
-            estados: None,
-        })
-        .into_iter()
+    let filas = crate::proyeccion::lanzables(&crate::proyeccion::Entrada {
+        gestion,
+        casa: None,
+        ahora_min: None,
+        ahora_epoch: None,
+        memo_dir: Path::new(""),
+        estados: None,
+    });
+    let en_espera: std::collections::BTreeSet<&str> = filas
+        .iter()
         .filter(|f| f.espera_ajena)
-        .map(|f| f.ticket)
+        .map(|f| f.ticket.as_str())
+        .collect();
+    let motivos: std::collections::BTreeMap<&str, &str> = filas
+        .iter()
+        .filter_map(|f| Some((f.ticket.as_str(), f.motivo.as_deref()?)))
         .collect();
     let mut seen = std::collections::BTreeSet::new();
     let mut rows = Vec::new();
@@ -384,7 +388,8 @@ pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
             .and_then(|c| crate::proyeccion::estado_escrito(c))
             .unwrap_or_default();
         rows.push(relay_avisos::drenar::BoardRow {
-            waiting: en_espera.contains(&ticket),
+            waiting: en_espera.contains(ticket.as_str()),
+            motivo: motivos.get(ticket.as_str()).map(|m| (*m).to_string()),
             ticket,
             holder,
             state,

@@ -74,6 +74,19 @@ pub fn candados(
     head: Option<&str>,
     recibos: &[Value],
 ) -> Option<String> {
+    candados_en(pr, explicito, head, recibos, &|_| false)
+}
+
+/// [`candados`] with the signature's inheritance rule: a seal fixed on
+/// another head covers `head` when `misma` says the merged tree is the same
+/// (a clean sync with main keeps the authorization, like the signature).
+pub fn candados_en(
+    pr: u64,
+    explicito: Option<&str>,
+    head: Option<&str>,
+    recibos: &[Value],
+    misma: &dyn Fn(&str) -> bool,
+) -> Option<String> {
     let explicito = explicito.unwrap_or_default();
     if !explicito.trim().is_empty() {
         return Some(explicito.to_string());
@@ -95,7 +108,8 @@ pub fn candados(
         let esperado = head
             .map(str::to_string)
             .or_else(|| texto(recibo.get("pr_head")));
-        if fijado.is_some() && fijado == esperado {
+        let Some(fijado) = fijado else { continue };
+        if Some(fijado.as_str()) == esperado.as_deref() || (esperado.is_some() && misma(&fijado)) {
             return Some(motivo);
         }
     }

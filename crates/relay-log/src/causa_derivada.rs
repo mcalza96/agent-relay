@@ -13,7 +13,15 @@ use std::path::Path;
 pub const LOG_VIGIA: &str = ".vigilante-turnos.log";
 
 /// Derived cause names, in the order they win.
-pub const CAUSAS: &[&str] = &["vigia", "proveedor", "atascado", "detencion", "reemplazo"];
+pub const CAUSAS: &[&str] = &[
+    "vigia",
+    "proveedor",
+    "atascado",
+    "detencion",
+    "reemplazo",
+    "sin-sesion",
+    "sin-avance",
+];
 
 /// Why a request was lost, as derived from recorded facts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +36,11 @@ pub enum Causa {
     Detencion,
     /// The PM replaced it with no prior death.
     Reemplazo,
+    /// The launch never got a session: there is nothing to resume.
+    SinSesion,
+    /// A session existed but never advanced: it died before its first
+    /// message, or its turn closed waiting for something that does not run.
+    SinAvance,
 }
 
 impl Causa {
@@ -40,6 +53,8 @@ impl Causa {
             Causa::Atascado => "atascado",
             Causa::Detencion => "detencion",
             Causa::Reemplazo => "reemplazo",
+            Causa::SinSesion => "sin-sesion",
+            Causa::SinAvance => "sin-avance",
         }
     }
 }
@@ -91,6 +106,15 @@ pub struct Hechos<'a> {
     pub detencion: bool,
     /// The request was replaced with no prior death.
     pub reemplazo: bool,
+    /// The receipt landed `Caido` (status `sin_entrega`).
+    pub caido: bool,
+    /// The typed cause of that `Caido`, when the adapter reported one.
+    pub caido_causa: Option<&'a str>,
+    /// A session was recorded for the request.
+    pub sesion: bool,
+    /// The receipt waits on `resume` with no dependency: a closed turn
+    /// waiting for something that does not run.
+    pub espera_sin_causa: bool,
 }
 
 /// The derived cause, strongest fact first, or `None` when nothing is
@@ -99,6 +123,19 @@ pub struct Hechos<'a> {
 pub fn derivar(h: &Hechos<'_>) -> Option<Causa> {
     if h.corte_vigia {
         return Some(Causa::Vigia);
+    }
+    // A launch that ended `Caido`: the event already says whether a session
+    // existed. One that opened and died before its first message had a
+    // session without advancing; one that never opened is `sin-sesion`. The
+    // typed fact wins over text heuristics (`Timed out…`) and over the
+    // sweep's `atascado:` mechanism: the outcome is a dead launch.
+    if h.caido {
+        let sin_mensaje = h.caido_causa == Some("sesion_sin_mensaje");
+        return Some(if sin_mensaje || h.sesion {
+            Causa::SinAvance
+        } else {
+            Causa::SinSesion
+        });
     }
     if h.error.is_some_and(es_error_de_proveedor) {
         return Some(Causa::Proveedor);
@@ -111,6 +148,11 @@ pub fn derivar(h: &Hechos<'_>) -> Option<Causa> {
     }
     if h.reemplazo {
         return Some(Causa::Reemplazo);
+    }
+    // A closed turn waiting for something that does not run: the dev had a
+    // session and stopped advancing (PARTIR-RELAY-ENGINE, intento 1).
+    if h.espera_sin_causa {
+        return Some(Causa::SinAvance);
     }
     None
 }
@@ -159,12 +201,30 @@ pub fn hechos<'a>(
     } else {
         motivo
     };
+    let estado = campo("status");
+    let caido = matches!(
+        crate::consultas::normalizar(estado),
+        "sin_entrega" | "excepcion" | "caido"
+    );
+    let caido_causa: Option<&'a str> = campo("causa")
+        .split(',')
+        .map(str::trim)
+        .find(|c| relay_core::evento::CausaCaida::parse(c).is_some());
+    let espera_sin_causa = recibo.and_then(|r| r.get("espera")).is_some_and(|e| {
+        e.get("regla").and_then(Value::as_str) == Some("resume")
+            && e.get("de")
+                .is_none_or(|d| d.is_null() || d.as_str().is_some_and(str::is_empty))
+    });
     Hechos {
         corte_vigia,
         error: (!error.is_empty()).then_some(error),
         atascado: motivo.starts_with("atascado:"),
         detencion,
         reemplazo,
+        caido,
+        caido_causa,
+        sesion: !campo("session").is_empty(),
+        espera_sin_causa,
     }
 }
 
@@ -250,5 +310,59 @@ mod pruebas {
             derivar(&hechos(Some(&r), false, false, false)),
             Some(Causa::Proveedor)
         );
+    }
+
+    /// CAUSA-DESCARTE-SEPARADA: un `Caido` sin sesión se separa de uno que
+    /// abrió sesión y no avanzó, en vez de caer todos en `bug-flujo`.
+    #[test]
+    fn un_caido_separa_sin_sesion_de_sin_avance() {
+        let r = serde_json::json!({"status": "sin_entrega", "causa": "proceso_terminado"});
+        assert_eq!(
+            derivar(&hechos(Some(&r), false, false, false)),
+            Some(Causa::SinSesion)
+        );
+        let r = serde_json::json!({
+            "status": "sin_entrega", "causa": "sesion_sin_mensaje", "session": "ses-1"
+        });
+        assert_eq!(
+            derivar(&hechos(Some(&r), false, false, false)),
+            Some(Causa::SinAvance)
+        );
+        // Sin causa tipada, la sesión registrada decide.
+        let r = serde_json::json!({"status": "sin_entrega", "session": "ses-1"});
+        assert_eq!(
+            derivar(&hechos(Some(&r), false, false, false)),
+            Some(Causa::SinAvance)
+        );
+    }
+
+    /// PARTIR-RELAY-ENGINE intento 1: el turno cerrado esperando algo que no
+    /// corre es `sin-avance`, no un fallo de flujo.
+    #[test]
+    fn esperar_sin_dependencia_es_sin_avance() {
+        let r = serde_json::json!({
+            "espera": {"regla": "resume", "tipo": "sin-causa", "de": null}
+        });
+        assert_eq!(
+            derivar(&hechos(Some(&r), false, false, false)),
+            Some(Causa::SinAvance)
+        );
+        let r = serde_json::json!({
+            "espera": {"regla": "resume", "tipo": "ticket", "de": "T-0"}
+        });
+        assert_eq!(derivar(&hechos(Some(&r), false, false, false)), None);
+    }
+
+    /// La causa guardada en el recibo sigue nombrando el hecho aunque el
+    /// descarte se repita: nunca se inventa una nueva.
+    #[test]
+    fn la_causa_guardada_del_caido_se_lee_tipificada() {
+        let r = serde_json::json!({"status": "sin_entrega", "causa": "servicio_caido"});
+        assert_eq!(
+            hechos(Some(&r), false, false, false).caido_causa,
+            Some("servicio_caido")
+        );
+        let r = serde_json::json!({"status": "sin_entrega", "causa": "rojo-dev"});
+        assert_eq!(hechos(Some(&r), false, false, false).caido_causa, None);
     }
 }

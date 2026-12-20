@@ -596,6 +596,23 @@ fn detener_is_native_and_discards_a_stopped_dev() {
     );
 }
 
+/// Punto 12: `detener` corta la sesión y conserva la entrega intacta; el
+/// recibo solo gana el estado de detención.
+#[cfg(unix)]
+#[test]
+fn detener_keeps_the_delivery() {
+    let m = Mundo::nuevo();
+    m.entregar("delivered");
+    let path = con_claude(&m, "[]");
+    let (code, v, err) = m.cli_con_path(&["detener", "--pedido", ID], Some(&path));
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v["detencion"], json!("detenido"));
+    let recibo = m.recibo();
+    assert_eq!(recibo["status"], json!("delivered"), "{recibo}");
+    assert_eq!(recibo["commit"], json!(m.tip), "{recibo}");
+    assert_eq!(recibo["detencion"], json!("detenido"), "{recibo}");
+}
+
 /// PATH with a fake claude that logs `stop` and answers `agents --json`
 /// with `agentes`; the launch record names the claude harness.
 #[cfg(unix)]
@@ -662,7 +679,7 @@ fn an_unproven_stop_is_detencion_incierta_and_keeps_everything() {
 }
 
 /// The exact usage refusing `descartar` without a closed cause.
-const DISCARD_USAGE: &str = "usage: relay dev_worktree descartar <root> --pedido ID --causa {rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa}";
+const DISCARD_USAGE: &str = "usage: relay dev_worktree descartar <root> --pedido ID --causa {rojo-dev|alcance-partido|sin-sesion|sin-avance|bug-flujo|choque-pr|premisa-falsa}";
 
 #[test]
 fn without_a_cause_descartar_refuses_with_the_exact_usage() {

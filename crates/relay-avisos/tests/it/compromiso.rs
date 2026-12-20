@@ -746,6 +746,7 @@ fn board_row(ticket: &str, holder: Option<&str>, state: &str) -> BoardRow {
         holder: holder.map(str::to_string),
         state: state.to_string(),
         waiting: false,
+        motivo: None,
     }
 }
 
@@ -1406,4 +1407,75 @@ fn one_open_commitment_per_object_whoever_ensures_it() {
         "the same row follows the head"
     );
     assert_eq!(nuevo.encargo.head.as_deref(), Some("h2"));
+}
+
+/// Board row with a launch motive, as `relay lanzables` words it.
+fn board_row_motivo(ticket: &str, waiting: bool, motivo: &str) -> BoardRow {
+    BoardRow {
+        motivo: Some(motivo.to_string()),
+        waiting,
+        ..board_row(ticket, None, "pending")
+    }
+}
+
+/// `Escalated` events the log holds.
+fn escalados(inbox: &std::path::Path) -> i64 {
+    relay_log::conectar(&relay_log::ruta_db(inbox))
+        .expect("db")
+        .query_row(
+            "SELECT COUNT(*) FROM eventos WHERE tipo = 'Escalated'",
+            [],
+            |fila| fila.get(0),
+        )
+        .expect("count")
+}
+
+/// ESTADO-ESCALADO: a motive nobody moves past the term parks the ticket's
+/// order as `Escalated{UnclassifiedFailure}`, once.
+#[test]
+fn an_unclassified_motive_escalates_once() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    abrir_pr_feed(inbox, "T-9--PM-x--1", "T-9", 7, DEF);
+    let board = Tablero(std::cell::RefCell::new(vec![board_row_motivo(
+        "T-9",
+        false,
+        "T-9 es semilla: detalla el ticket y borra `estado: semilla` antes de lanzar",
+    )]));
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    let pasa = |t: i64| pasar(&base, inbox, t, &board, &|_: &str| false).expect("pass");
+
+    pasa(t0);
+    assert_eq!(escalados(inbox), 0, "escalated on first sight");
+    pasa(t0 + PLAZO_SECS - 1);
+    assert_eq!(escalados(inbox), 0, "escalated before the term");
+    pasa(t0 + PLAZO_SECS);
+    assert_eq!(
+        escalados(inbox),
+        1,
+        "the motive did not escalate at the term"
+    );
+    pasa(t0 + 3 * PLAZO_SECS);
+    assert_eq!(escalados(inbox), 1, "the same motive escalated twice");
+}
+
+/// ESTADO-ESCALADO: an open dependency is a legitimate wait; past four
+/// terms it still escalates nothing.
+#[test]
+fn a_dependency_past_its_term_never_escalates() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    abrir_pr_feed(inbox, "T-9--PM-x--1", "T-9", 7, DEF);
+    let board = Tablero(std::cell::RefCell::new(vec![board_row_motivo(
+        "T-9",
+        true,
+        "dependencia abierta: T-1",
+    )]));
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    for t in [t0, t0 + PLAZO_SECS, t0 + 4 * PLAZO_SECS] {
+        pasar(&base, inbox, t, &board, &|_: &str| false).expect("pass");
+    }
+    assert_eq!(escalados(inbox), 0, "a dependency is a legitimate wait");
 }

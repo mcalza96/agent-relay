@@ -177,10 +177,23 @@ fn proyecto_unico(root: &Path, pr: u64) -> Result<(PathBuf, Vec<Value>), NoEncol
 /// The verdict: the outcome when there is something to merge, else the
 /// exact motive why nothing queued.
 pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
-    let (pedidos, head) = match registrada(a.root, a.pr, None)? {
+    merge_si_cumple_con(a, None, None, None)
+}
+
+/// [`merge_si_cumple`] with what a manual `mergear` brings: an explicit
+/// head, a lock authorization and the request it names. One decision for
+/// both paths (the drainer and the CLI).
+pub fn merge_si_cumple_con(
+    a: &Auto,
+    head: Option<&str>,
+    candados_ok: Option<&str>,
+    request_id: Option<&str>,
+) -> Result<Veredicto, String> {
+    let (pedidos, registrado) = match registrada(a.root, a.pr, None)? {
         Ok(par) => par,
         Err(m) => return Ok(Veredicto::NoProcede(m)),
     };
+    let head = head.unwrap_or(&registrado);
     let (project, lanzamientos) = match proyecto_unico(a.root, a.pr) {
         Ok(par) => par,
         Err(m) => return Ok(Veredicto::NoProcede(m)),
@@ -188,12 +201,12 @@ pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
     let project = project.as_path();
     let gestion = a.root.parent().unwrap_or(a.root);
     // Non-empty: the `SinPedidos` return above covers the empty case.
-    let primero = &pedidos[0];
+    let primero = request_id.unwrap_or(&pedidos[0]);
     let datos = crate::receipt_base::show(a.root, primero).unwrap_or(Value::Null);
     let lanzamiento = lanzamientos
         .iter()
         .rev()
-        .find(|e| texto_lleno(e, "id") == Some(primero.as_str()))
+        .find(|e| texto_lleno(e, "id") == Some(primero))
         .cloned()
         .unwrap_or(Value::Null);
     let ticket = texto_lleno(&lanzamiento, "ticket")
@@ -206,15 +219,15 @@ pub fn merge_si_cumple(a: &Auto) -> Result<Veredicto, String> {
             root: a.root,
             gestion,
             pr: a.pr,
-            head: Some(&head),
-            candados_ok: None,
+            head: Some(head),
+            candados_ok,
             merge_auto: true,
             git: a.git,
             forja: a.forja,
         },
         ticket: ticket.as_deref(),
         pm: pm.as_deref(),
-        request_id: Some(primero.as_str()),
+        request_id: Some(primero),
         sin_rojo: None,
         relay: a.relay,
     };
@@ -275,6 +288,19 @@ fn refrescar_candados_en_fila(
     .map_err(|e| e.to_string())
 }
 
+/// What the drainer's signature step did with a row waiting for it.
+enum PorFirma {
+    /// A new row was queued.
+    Encolada(String),
+    /// A live row of the head stays.
+    Viva,
+    /// The signature policy still does not hold: the precheck can only say
+    /// the same, so it is not run again this pass.
+    Pendiente,
+    /// No row to move by signature.
+    Nada,
+}
+
 /// A merge row of `head` waiting for the signature (or red for lack of it)
 /// goes back to the queue once the policy holds (FLUJO-FIRMA-AL-DRENADOR):
 /// the drainer decides it, never `aprobar`. Returns the new row id when one
@@ -287,9 +313,9 @@ fn reencolar_por_firma_en_barrido(
     git: &dyn Git,
     ahora_ts: f64,
     fecha: &str,
-) -> Result<Option<String>, String> {
+) -> Result<PorFirma, String> {
     let Ok((project, _)) = proyecto_unico(root, pr) else {
-        return Ok(None);
+        return Ok(PorFirma::Nada);
     };
     let juicio = Juicio {
         project: &project,
@@ -301,16 +327,20 @@ fn reencolar_por_firma_en_barrido(
         git,
     };
     if firma_nativa::juzgar(&juicio).is_err() {
-        return Ok(None);
+        return Ok(PorFirma::Pendiente);
     }
-    let (id, nueva) =
-        match reencolar_por_firma(gestion, pr, head, ahora_ts, fecha).map_err(|e| e.to_string())? {
-            FirmaFila::Reencolada(id) => (id, true),
-            FirmaFila::Viva(id) => (id, false),
-            FirmaFila::RojaOtra(_) | FirmaFila::Nada => return Ok(None),
-        };
-    refrescar_candados_en_fila(root, gestion, pr, head, &id)?;
-    Ok(nueva.then_some(id))
+    match reencolar_por_firma(gestion, pr, head, ahora_ts, fecha).map_err(|e| e.to_string())? {
+        FirmaFila::Reencolada(id) => {
+            refrescar_candados_en_fila(root, gestion, pr, head, &id)?;
+            Ok(PorFirma::Encolada(id))
+        }
+        FirmaFila::Viva(id) => {
+            // The live row still gets the sealed motive before it runs.
+            refrescar_candados_en_fila(root, gestion, pr, head, &id)?;
+            Ok(PorFirma::Viva)
+        }
+        FirmaFila::RojaOtra(_) | FirmaFila::Nada => Ok(PorFirma::Nada),
+    }
 }
 
 /// The drainer's single enqueue decision (FLUJO-COLA-AL-MOTOR).
@@ -362,11 +392,13 @@ pub fn encolar_listas(
         // A wait or red for lack of the signature goes back to the queue
         // once the policy holds; the row itself says whether it was for it.
         if fila_para_firma(&cola, pr, &head) {
-            if let Some(id) =
-                reencolar_por_firma_en_barrido(root, gestion, pr, &head, git, ahora_ts, &fecha)?
-            {
-                hechos.push((pr, Veredicto::Procede(Resultado::Encolado(id))));
-                continue;
+            match reencolar_por_firma_en_barrido(root, gestion, pr, &head, git, ahora_ts, &fecha)? {
+                PorFirma::Encolada(id) => {
+                    hechos.push((pr, Veredicto::Procede(Resultado::Encolado(id))));
+                    continue;
+                }
+                PorFirma::Pendiente => continue,
+                PorFirma::Viva | PorFirma::Nada => {}
             }
         }
         if merge_vivo(&cola, pr, &head) {

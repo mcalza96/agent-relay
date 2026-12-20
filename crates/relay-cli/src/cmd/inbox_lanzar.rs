@@ -7,7 +7,8 @@ use relay_engine::lanzador::encolar::{encolar, Pedido, PuertoHarness};
 use relay_harness::sesion::Opencode;
 use std::path::{Path, PathBuf};
 
-const VALORES: [&str; 7] = [
+const VALORES: [&str; 8] = [
+    "--pm",
     "--ticket",
     "--prompt",
     "--from",
@@ -65,20 +66,16 @@ pub fn run(args: &[String]) -> i32 {
     let (pos, flags) = (&parsed.pos, &parsed.flags);
     let retry_sha: Option<&str> = parsed.opcionales.get("--retry").and_then(|v| v.as_deref());
     let retry = parsed.opcionales.contains_key("--retry");
-    // Every flag this subcommand does not declare is refused by name: a
-    // removed flag must not survive as a silent positional.
-    let conocido = |p: &str| VALORES.contains(&p) || p == "--retry";
-    if let Some(desconocido) = pos.iter().find(|p| p.starts_with("--") && !conocido(p)) {
-        return crate::salida::uso(&format!(
-            "relay inbox lanzar: argumento desconocido {desconocido}\n{}",
-            relay_log::launch_usage()
-        ));
-    }
     let (Some(root), Some(ticket), Some(prompt)) =
         (pos.first(), flags.get("--ticket"), flags.get("--prompt"))
     else {
         return crate::salida::uso(&relay_log::launch_usage());
     };
+    // A lane is a grouping, not an owner: --pm survives one stage as an
+    // accepted no-op and ROLES-SIN-PREFIJO-PM deletes it.
+    if flags.contains_key("--pm") {
+        eprintln!("relay: --pm es obsoleto y se ignora (se borra en ROLES-SIN-PREFIJO-PM)");
+    }
     // A retry relaunches with a closed cause from the review list
     // (RETRY-CAUSA-REVISION): without `--causa` the previous request's
     // `Devuelto` cause is inherited inside `encolar`, whose refusal is the
@@ -115,6 +112,7 @@ pub fn run(args: &[String]) -> i32 {
         project: flags.get("--repo").map(String::as_str),
         harness: flags.get("--harness").map(String::as_str),
         modelo: flags.get("--modelo").map(String::as_str),
+        rework: None,
     };
     let puerto = PuertoHarness::new(&real, Opencode::del_entorno(&Sistema));
     match encolar(&q, &puerto) {

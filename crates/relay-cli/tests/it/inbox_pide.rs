@@ -217,10 +217,10 @@ fn pide_without_ticket_or_motive_is_refused_without_writing() {
     );
 }
 
-/// The exact shape `registrar-pr` prints (`aviso_pr::encargo_candados`):
-/// `--pide candados-ok --ticket … --head … --reemplazo <ruta>::<assert> …
-/// "<motivo>"`, shell-split as a person copies it. It runs without usage
-/// and lands in the authorizer's mailbox.
+/// The `--pide candados-ok` form of the authorizer's request,
+/// `--ticket … --head … --reemplazo <ruta>::<assert> … "<motivo>"`,
+/// shell-split as a person copies it. It runs without usage and lands in
+/// the authorizer's mailbox.
 #[test]
 fn the_registrar_pr_notice_form_runs_without_usage() {
     let (_dir, inbox) = gestion(&["autoriza:candados-ok"]);

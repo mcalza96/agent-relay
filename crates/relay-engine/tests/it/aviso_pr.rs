@@ -1,5 +1,5 @@
 //! The «PR listo» notice of `registrar-pr` (replaces the Python tests of
-//! `register._avisar_pr_al_po`, `parte_candados`, `encargo_candados`).
+//! `register._avisar_pr_al_po`, `parte_candados` and `prefirma.aviso_sin_ui`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_avisos::testkit::EntornoFalso;
@@ -86,7 +86,7 @@ fn avisa_una_vez_por_head() {
 }
 
 #[test]
-fn un_assert_borrado_pide_candados_al_pm() {
+fn un_assert_borrado_pide_candados_en_el_encargo_de_firma() {
     let d = repo();
     let p = d.app();
     let base = commit(
@@ -107,14 +107,7 @@ fn un_assert_borrado_pide_candados_al_pm() {
         texto.contains(&format!("aprobar --pr 8 --sha {head} --candados-ok")),
         "{texto}"
     );
-    assert!(
-        texto.contains("--pide candados-ok --ticket T-8--PM-x--1"),
-        "{texto}"
-    );
-    assert!(
-        texto.contains("--reemplazo tests/test_a.py::assert 2 == 2"),
-        "{texto}"
-    );
+    assert!(!texto.contains("--pide candados-ok"), "{texto}");
 }
 
 #[test]
@@ -366,7 +359,8 @@ fn the_candados_request_goes_to_the_declared_tecnica_mailbox() {
     let data = json!({"pr": 8, "pr_head": head, "pr_repo": "o/r"});
     assert!(llamar(&root, &entry, &data).is_some());
     let tec = std::fs::read_to_string(root.join(format!("{TEC}.md"))).unwrap_or_default();
-    assert!(tec.contains("--pide candados-ok"), "{tec}");
+    assert!(tec.contains("candados: "), "{tec}");
+    assert!(tec.contains("--candados-ok"), "{tec}");
     assert!(
         !root.join("PM-x.md").exists(),
         "the request must not go to the pedido's PM"
@@ -411,15 +405,61 @@ fn a_registration_with_locks_leaves_one_message_to_a_signer_that_authorizes() {
         .unwrap();
     assert_eq!(filas.len(), 1, "{filas:#?}");
     let texto = &filas[0].text;
-    assert!(texto.starts_with("[encargo] candados:"), "{texto}");
-    assert!(texto.contains("PR #8"), "{texto}");
+    assert!(texto.starts_with("[encargo] PR #8"), "{texto}");
+    assert!(texto.contains("candados: "), "{texto}");
     assert!(
         texto.contains(&format!("aprobar --pr 8 --sha {head} --candados-ok")),
         "{texto}"
     );
+}
+
+/// PRECHEQUEO-UNICO (c): when the signer and the lock authorizer are
+/// different mailboxes, a registration with deleted assertions leaves one
+/// message, to the signer, carrying the locks line; the authorizer gets none.
+#[test]
+fn a_registration_with_locks_messages_only_the_signer() {
+    const PO: &str = "PO-de-prueba";
+    const TEC: &str = "TEC-de-prueba";
+    let d = repo();
+    let p = d.app();
+    std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
+    std::fs::write(
+        p.join(".agent-relay/proyecto.toml"),
+        "merge_autoriza = [\"po\"]\n",
+    )
+    .unwrap();
+    let base = commit(
+        p,
+        "tests/test_a.py",
+        "def test_a():\n    assert 1 == 1\n    assert 2 == 2\n",
+    );
+    let head = commit(p, "tests/test_a.py", "def test_a():\n    assert 1 == 1\n");
+    let gestion = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(gestion.path().join(".agent-relay")).unwrap();
+    std::fs::write(
+        gestion.path().join(".agent-relay/proyecto.toml"),
+        format!(
+            "[roles.po]\nbuzon = \"{PO}\"\n\
+             [roles.tecnica]\nbuzon = \"{TEC}\"\n\
+             acciones = [\"autoriza:candados-ok\"]\n"
+        ),
+    )
+    .unwrap();
+    let root = gestion.path().join("inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    let entry = json!({"id": "T-8--PM-x--1", "project": p.to_str().unwrap(), "base": base,
+                       "pm": "PM-x"});
+    let data = json!({"pr": 8, "pr_head": head, "pr_repo": "o/r"});
+    assert!(llamar(&root, &entry, &data).is_some());
+    let filas = relay_notify::mailbox::Mailbox::new(&root, PO)
+        .unwrap()
+        .messages()
+        .unwrap();
+    assert_eq!(filas.len(), 1, "{filas:#?}");
+    assert!(filas[0].text.contains("candados: "), "{}", filas[0].text);
     assert!(
-        texto.contains("--pide candados-ok --ticket T-8--PM-x--1"),
-        "{texto}"
+        !root.join(format!("{TEC}.md")).exists(),
+        "el autorizador no recibe un segundo encargo"
     );
 }
 

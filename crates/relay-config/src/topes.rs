@@ -76,7 +76,6 @@ pub struct Topes {
     pub dp_aviso_max_mensajes: f64,
     pub dp_aviso_max_chars: f64,
     pub pm_compactar_tokens: f64,
-    pub pm_rotar_tokens: f64,
     pub al_dueno_min: f64,
     pub main_rojo_min: f64,
     pub frontera_lineas: f64,
@@ -150,7 +149,6 @@ impl Default for Topes {
             dp_aviso_max_mensajes: 10.0,
             dp_aviso_max_chars: 8000.0,
             pm_compactar_tokens: 120000.0,
-            pm_rotar_tokens: 150000000.0,
             al_dueno_min: 10.0,
             main_rojo_min: 10.0,
             frontera_lineas: 0.0,
@@ -212,7 +210,6 @@ pub const CLAVES: &[&str] = &[
     "dp_aviso_max_mensajes",
     "dp_aviso_max_chars",
     "pm_compactar_tokens",
-    "pm_rotar_tokens",
     "al_dueno_min",
     "main_rojo_min",
     "frontera_lineas",
@@ -299,7 +296,6 @@ impl<'de> Deserialize<'de> for Topes {
         tope!(mapa, salida, dp_aviso_max_mensajes);
         tope!(mapa, salida, dp_aviso_max_chars);
         tope!(mapa, salida, pm_compactar_tokens);
-        tope!(mapa, salida, pm_rotar_tokens);
         tope!(mapa, salida, al_dueno_min);
         tope!(mapa, salida, main_rojo_min);
         tope!(mapa, salida, frontera_lineas);
@@ -345,7 +341,7 @@ impl Serialize for Topes {
         S: serde::Serializer,
     {
         use serde::ser::SerializeStruct as _;
-        let mut estado = salida.serialize_struct("Topes", 56)?;
+        let mut estado = salida.serialize_struct("Topes", 55)?;
         macro_rules! campo {
             ($f:ident) => {{
                 let v = self.$f;
@@ -388,7 +384,6 @@ impl Serialize for Topes {
         campo!(dp_aviso_max_mensajes);
         campo!(dp_aviso_max_chars);
         campo!(pm_compactar_tokens);
-        campo!(pm_rotar_tokens);
         campo!(al_dueno_min);
         campo!(main_rojo_min);
         campo!(frontera_lineas);

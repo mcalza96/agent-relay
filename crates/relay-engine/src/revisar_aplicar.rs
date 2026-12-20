@@ -7,8 +7,6 @@
 //! recipe is printed. `ok` retries the auto-merge of the receipt's PR.
 //! The decision itself is [`crate::revisar::op_review`].
 
-use crate::avisos_real::EntornoReal;
-use relay_avisos::envio::Envio;
 use relay_config::buzon_de_rol_en;
 use relay_core::evento::{Actor, ApprovalSource, Evento, Instante};
 use relay_core::ids::PedidoId;
@@ -128,54 +126,6 @@ fn registrar_ok(
     registrar_en_log(root, id, por, revision, evento)
 }
 
-/// Best-effort notice of a return to the owning PM: ticket, request, PR, head,
-/// cause and the full motive. A broken notice only warns on stderr; the
-/// return is already recorded.
-fn avisar_devolucion(
-    r: &Revision,
-    escrito: &Value,
-    ticket: Option<&str>,
-    dueno: Option<&str>,
-    pr: Option<u64>,
-) {
-    let Some(pm) = dueno.filter(|pm| !pm.is_empty() && *pm != r.por) else {
-        return;
-    };
-    let ticket = ticket.filter(|t| !t.is_empty()).unwrap_or(r.id);
-    let head = texto_opt(escrito, "pr_head")
-        .filter(|h| !h.is_empty())
-        .or_else(|| texto_opt(escrito, "commit"))
-        .unwrap_or_default();
-    let causa = r.causa.trim();
-    let pr_txt = pr.map_or_else(|| "PR sin registrar".to_string(), |p| format!("PR #{p}"));
-    let texto = format!(
-        "[encargo] {ticket}: el pedido {} ({pr_txt}, head {head}) fue devuelto: {} (causa {})",
-        r.id,
-        r.motivo.trim(),
-        if causa.is_empty() { "sin causa" } else { causa },
-    );
-    let envio = Envio {
-        clase: "tecnico",
-        remitente: "dev_worktree",
-        texto: &texto,
-        ticket: Some(ticket),
-        pr,
-        pm: Some(pm),
-        objeto: Some(r.id),
-        head: Some(head),
-        hecho: Some("devolucion"),
-    };
-    let entorno = EntornoReal {
-        root: r.root.to_path_buf(),
-        relay: Some(r.relay.to_path_buf()),
-    };
-    if let Err(e) = relay_avisos::envio::enviar(r.root, &envio, &entorno) {
-        eprintln!(
-            "revisar: aviso de devolución al PM no enviado ({e}); la devolución queda registrada"
-        );
-    }
-}
-
 pub fn revisar(r: &Revision) -> Result<Hecho, String> {
     let entry = relay_log::launches_at(r.root)
         .into_iter()
@@ -255,12 +205,10 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
         "revisar",
     )?;
     let pr = escrito.get("pr").and_then(Value::as_u64);
-    if devuelve {
-        avisar_devolucion(r, &escrito, ticket, dueno, pr);
-    } else if let Some(head) = head_ok {
+    if let Some(head) = head_ok {
         // The review is the merge fact: it leaves its own event over the
-        // registered head (the receipt revision stays as the legacy view the
-        // brakes read).
+        // registered head (the receipt revision stays as the legacy view
+        // the brakes read).
         registrar_ok(r.root, r.id, r.por, &revision, &head)?;
     }
     let mut fila = json!({
