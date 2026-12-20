@@ -300,7 +300,7 @@ impl Reloj for Sistema {
 /// The engine spawns every dev session as a child in its own process group;
 /// dropping or stopping it kills the whole group. Pid files on disk only
 /// serve to adopt sessions on restart.
-/// Unit tests use [`testkit::FalsoProceso`]: a scheduled fake `sleep` with
+/// Unit tests use [`testkit::FakeProcess`]: a scheduled fake `sleep` with
 /// no process behind it, driven by the fake clock.
 pub trait Proceso {
     /// Operating-system pid, for pid-file adoption only.
@@ -325,7 +325,7 @@ pub trait Criador {
 
 /// The forge seam: every `gh` call of `registrar-pr`, `open_pr` and the
 /// engine rule goes through here (RUST-62). Production shells out to the
-/// `gh` CLI (`relay-git::GhCli`); tests use [`testkit::FalsoGitHub`].
+/// `gh` CLI (`relay-git::GhCli`); tests use [`testkit::FakeGitHub`].
 /// No `std::env`, no `std::process` here: the seam only moves strings.
 pub trait GitHub {
     /// `owner/name` of the `origin` remote of `repo`.

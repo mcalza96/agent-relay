@@ -37,7 +37,7 @@ fn mundo() -> Mundo {
     let root = gestion.join("inbox");
     std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    relay_core::testkit::repo::iniciar(&project).unwrap();
+    relay_core::testkit::repo::init(&project).unwrap();
     std::fs::write(
         project.join(".agent-relay/local.toml"),
         format!("gestion = '{}'\n", gestion.display()),

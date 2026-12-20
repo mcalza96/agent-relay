@@ -413,11 +413,11 @@ fn real_git_fetch_and_ancestry_without_network() {
     // Fixture repos in a tempdir: `fetch` from the local remote and
     // `merge-base` decide for real, with no `gh` and no network.
     let base = tempfile::tempdir().expect("tempdir");
-    let (_bare, clone) = relay_core::testkit::git::con_remoto(base.path(), "r").expect("remote");
-    relay_core::testkit::git::rama(&clone, "feature").expect("branch");
-    let head =
-        relay_core::testkit::git::cometer(&clone, "f.txt", "change\n", "feature").expect("commit");
-    relay_core::testkit::git::ir(&clone, "main").expect("main");
+    let (_bare, clone) = relay_core::testkit::git::with_remote(base.path(), "r").expect("remote");
+    relay_core::testkit::git::branch(&clone, "feature").expect("branch");
+    let head = relay_core::testkit::git::commit_file(&clone, "f.txt", "change\n", "feature")
+        .expect("commit");
+    relay_core::testkit::git::checkout(&clone, "main").expect("main");
     run_git(
         &clone,
         &["merge", "-q", "--no-ff", "feature", "-m", "merge"],

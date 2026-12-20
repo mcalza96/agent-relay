@@ -2,7 +2,7 @@
 //! integrated, while a squash missing a hunk is still refused (temp repos).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::repo::git::correr as git;
+use relay_core::testkit::repo::git::run as git;
 use relay_engine::cierre_git::integrado;
 use relay_git::arbol::GitCli;
 use std::path::Path;
@@ -18,7 +18,7 @@ fn commit(repo: &Path, archivo: &str, texto: &str) -> String {
 
 fn repo() -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
-    relay_core::testkit::repo::iniciar(d.path()).unwrap();
+    relay_core::testkit::repo::init(d.path()).unwrap();
     d
 }
 

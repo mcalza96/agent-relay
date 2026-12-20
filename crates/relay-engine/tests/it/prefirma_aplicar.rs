@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_avisos::testkit::EntornoFalso;
-use relay_core::testkit::repo::git::correr as git;
+use relay_core::testkit::repo::git::run as git;
 use relay_engine::prefirma_aplicar::{aplicar, marca, texto_con};
 use relay_git::arbol::GitCli;
 use relay_rules::presign::Salida;
@@ -32,7 +32,7 @@ fn commit(repo: &Path, archivo: &str, texto: &str) -> String {
 
 fn repo() -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
-    relay_core::testkit::repo::iniciar(d.path()).unwrap();
+    relay_core::testkit::repo::init(d.path()).unwrap();
     d
 }
 

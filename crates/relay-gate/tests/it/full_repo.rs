@@ -7,7 +7,7 @@
 //! declared state and the warm tree.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::repo::{iniciar, Constructor, Repo};
+use relay_core::testkit::repo::{init, Builder, Repo};
 use relay_gate::delivery::{full, FullRequest, Outcome, NO_GATE, NO_JUNIT};
 use relay_gate::tree::{run, Setup, State};
 use relay_git::arbol::GitCli;
@@ -21,16 +21,16 @@ const FAIL: &str = r#"<testsuite tests="2" failures="1" errors="0"><testcase cla
 /// Project dir inside its own temp root (the warm tree lives next to it).
 fn repo(config: &str, files: &[(&str, &str)]) -> (Repo, tempfile::TempDir, String) {
     let gestion = tempfile::tempdir().unwrap();
-    let mut r = Repo::con(
-        Constructor::nuevo()
+    let mut r = Repo::with(
+        Builder::new()
             .config(config)
-            .archivo("fx/pass.xml", PASS)
-            .archivo("fx/fail.xml", FAIL)
-            .archivos(files),
+            .file("fx/pass.xml", PASS)
+            .file("fx/fail.xml", FAIL)
+            .files(files),
     )
     .unwrap();
     relay_gate::arbol_generado::escribir_vigente(r.app()).unwrap();
-    let head = r.cometer("vigente").unwrap();
+    let head = r.commit("vigente").unwrap();
     (r, gestion, head)
 }
 
@@ -537,7 +537,7 @@ fn a_linked_dependency_is_replaced_by_a_clone_never_kept() {
     std::fs::create_dir_all(project.join("deps/pkg")).unwrap();
     std::fs::write(project.join("deps/pkg/x.js"), "x").unwrap();
     std::fs::create_dir_all(&tree).unwrap();
-    iniciar(&tree).unwrap();
+    init(&tree).unwrap();
     std::fs::write(tree.join(".gitignore"), "deps/\n").unwrap();
     std::os::unix::fs::symlink(project.join("deps"), tree.join("deps")).unwrap();
     clone_state(&project, &tree, &state(&["deps"]));

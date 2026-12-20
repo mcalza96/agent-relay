@@ -269,7 +269,7 @@ mod pruebas {
         std::fs::create_dir_all(&inbox).expect("inbox");
         git(&origin, &["init", "-q", "--bare", "-b", "main"]);
         relay_core::testkit::git::init(&seed, "f.txt", "one\n").expect("init");
-        relay_core::testkit::git::cometer(&seed, "g.txt", "estable\n", "g").expect("g");
+        relay_core::testkit::git::commit_file(&seed, "g.txt", "estable\n", "g").expect("g");
         git(
             &seed,
             &[
@@ -289,7 +289,8 @@ mod pruebas {
                 &relay_core::fs::ruta_externa(&checkout),
             ],
         );
-        relay_core::testkit::git::cometer(&seed, "f.txt", "one\ntwo\n", "second").expect("cometer");
+        relay_core::testkit::git::commit_file(&seed, "f.txt", "one\ntwo\n", "second")
+            .expect("cometer");
         git(&seed, &["push", "-q", "origin", "main"]);
         git(&checkout, &["fetch", "-q", "origin"]);
         let remoto = cabeza(&checkout, "origin/main");

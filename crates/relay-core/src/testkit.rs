@@ -1,7 +1,7 @@
-//! Doble comun para tests: un solo reloj falso en todo el crate.
-//! Un modulo por costado: `repo` arma los repos git de los tests (plantilla
-//! una vez por binario y copia por test) y reexporta el `git` de bajo nivel;
-//! `github` escribe la forja que las semillas RETRY-* repiten.
+//! Shared test double: a single fake clock for the whole crate.
+//! One module per side: `repo` builds the tests' git repos (template once
+//! per binary and a copy per test) and re-exports the low-level `git`;
+//! `github` writes the forge the RETRY-* seeds replay.
 #![forbid(unsafe_code)]
 
 pub mod bin;
@@ -13,13 +13,13 @@ pub use repo::git;
 use crate::entorno::Reloj;
 use crate::evento::Instante;
 
-/// Reloj fijo: siempre la misma hora.
-pub struct FalsoReloj(pub &'static str);
+/// Fixed clock: always the same time.
+pub struct FakeClock(pub &'static str);
 
-impl Reloj for FalsoReloj {
+impl Reloj for FakeClock {
     fn ahora(&self) -> Instante {
-        // Hora fija del doble: si alguien la escribe mal, el test lo
-        // ve como época en vez de tumbar el harness (M-79, sin `expect`).
+        // Fixed double time: a bad string reads as the epoch instead of
+        // taking the harness down (M-79, no `expect`).
         Instante::nuevo(self.0).unwrap_or_else(|_| Instante::epoca())
     }
 }
@@ -28,91 +28,91 @@ use crate::entorno::{Criador, Proceso};
 
 /// Fake supervised child: a scheduled `sleep` with no process behind it.
 ///
-/// Liveness is a deadline over the fake clock: the test advances `ahora`
-/// past `fin` and the child reads as finished, exactly like a `sleep`
+/// Liveness is a deadline over the fake clock: the test advances `now`
+/// past `deadline` and the child reads as finished, exactly like a `sleep`
 /// that ran out. `matar` finishes it at once. Never spawns, never sleeps.
-pub struct FalsoProceso {
+pub struct FakeProcess {
     pid: u32,
     /// Epoch seconds when the fake sleep ends.
-    pub fin: f64,
+    pub deadline: f64,
     /// The test's now; advance it instead of sleeping.
-    pub ahora: f64,
-    matado: bool,
+    pub now: f64,
+    killed: bool,
 }
 
-impl FalsoProceso {
+impl FakeProcess {
     /// A child that runs until killed.
-    pub fn nuevo(pid: u32) -> Self {
+    pub fn new(pid: u32) -> Self {
         Self {
             pid,
-            fin: f64::INFINITY,
-            ahora: 0.0,
-            matado: false,
+            deadline: f64::INFINITY,
+            now: 0.0,
+            killed: false,
         }
     }
 
-    /// A fake `sleep` ending at `fin` (epoch seconds of the fake clock).
-    pub fn dormido(pid: u32, fin: f64) -> Self {
+    /// A fake `sleep` ending at `deadline` (epoch seconds of the fake clock).
+    pub fn asleep(pid: u32, deadline: f64) -> Self {
         Self {
             pid,
-            fin,
-            ahora: 0.0,
-            matado: false,
+            deadline,
+            now: 0.0,
+            killed: false,
         }
     }
 
-    /// Advances the fake clock; past `fin` the child reads as finished.
-    pub fn avanzar(&mut self, ahora: f64) {
-        self.ahora = ahora;
+    /// Advances the fake clock; past `deadline` the child reads as finished.
+    pub fn advance(&mut self, now: f64) {
+        self.now = now;
     }
 }
 
-impl Proceso for FalsoProceso {
+impl Proceso for FakeProcess {
     fn pid(&self) -> u32 {
         self.pid
     }
 
     fn viva(&self) -> bool {
-        !self.matado && self.ahora < self.fin
+        !self.killed && self.now < self.deadline
     }
 
     fn matar(&mut self) {
-        self.matado = true;
+        self.killed = true;
     }
 
-    fn fijar_ahora(&mut self, ahora: f64) {
-        self.ahora = ahora;
+    fn fijar_ahora(&mut self, now: f64) {
+        self.now = now;
     }
 }
 
-/// Fake spawner: hands out `FalsoProceso` handles, counts launches.
+/// Fake spawner: hands out `FakeProcess` handles, counts launches.
 ///
 /// Adopting on restart must not launch (criterion 1): the count proves it.
 #[derive(Default)]
-pub struct FalsoCriador {
-    siguiente: u32,
+pub struct FakeSpawner {
+    next: u32,
     /// How many children were spawned so far.
-    pub lanzados: u32,
+    pub launched: u32,
 }
 
-impl FalsoCriador {
-    /// Spawner yielding pids from `desde`.
-    pub fn nuevo(desde: u32) -> Self {
+impl FakeSpawner {
+    /// Spawner yielding pids from `first_pid`.
+    pub fn new(first_pid: u32) -> Self {
         Self {
-            siguiente: desde,
-            lanzados: 0,
+            next: first_pid,
+            launched: 0,
         }
     }
 }
 
-impl Criador for FalsoCriador {
-    type Hijo = FalsoProceso;
+impl Criador for FakeSpawner {
+    type Hijo = FakeProcess;
 
-    fn lanzar(&mut self, _programa: &str, _args: &[&str]) -> Result<FalsoProceso, String> {
-        self.lanzados += 1;
-        let hijo = FalsoProceso::nuevo(self.siguiente);
-        self.siguiente += 1;
-        Ok(hijo)
+    fn lanzar(&mut self, _program: &str, _args: &[&str]) -> Result<FakeProcess, String> {
+        self.launched += 1;
+        let child = FakeProcess::new(self.next);
+        self.next += 1;
+        Ok(child)
     }
 }
 

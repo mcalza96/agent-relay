@@ -52,7 +52,7 @@ fn ciclo_abrir_ver_estado_cerrar() {
 #[test]
 fn fusion_sin_ventana_rechaza_antes_del_gate() {
     let tmp = buzon();
-    let mundo = relay_core::testkit::repo::Repo::nuevo().unwrap();
+    let mundo = relay_core::testkit::repo::Repo::new().unwrap();
     let repo = mundo.app().to_path_buf();
     mundo.git(&["checkout", "-qb", "PO-1/fix"]).unwrap();
     mundo

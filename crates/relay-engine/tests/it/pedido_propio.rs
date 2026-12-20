@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_avisos::testkit::EntornoFalso;
-use relay_core::testkit::github::FalsoGitHub;
+use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::Repo;
 use relay_engine::lanzamiento::entrada;
 use relay_engine::pedido_propio::{crear, pedido_de, Propio};
@@ -21,22 +21,22 @@ struct Caso {
 
 /// An application with a bare `origin`, `main`, and the PO's branch `rama`.
 fn caso(rama: &str) -> Caso {
-    let mut repo = Repo::nuevo().unwrap();
+    let mut repo = Repo::new().unwrap();
     let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
     let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    repo.escribir(
+    repo.write(
         ".agent-relay/proyecto.toml",
         &format!("gestion = '{}'\nui = false\n", gestion.display()),
     )
     .unwrap();
-    repo.escribir("a.txt", "uno\n").unwrap();
-    repo.cometer("base").unwrap();
+    repo.write("a.txt", "uno\n").unwrap();
+    repo.commit("base").unwrap();
     repo.git(&["push", "-q", "origin", "main"]).unwrap();
     repo.git(&["checkout", "-qb", rama]).unwrap();
-    repo.escribir("a.txt", "dos\n").unwrap();
-    let head = repo.cometer("cambio del po").unwrap();
+    repo.write("a.txt", "dos\n").unwrap();
+    let head = repo.commit("cambio del po").unwrap();
     repo.git(&["checkout", "-q", "main"]).unwrap();
     Caso {
         _repo: repo,
@@ -46,19 +46,19 @@ fn caso(rama: &str) -> Caso {
     }
 }
 
-fn forja(rama: &str, head: &str, autor: &str, yo: &str, estado: &str) -> FalsoGitHub {
+fn forja(rama: &str, head: &str, autor: &str, yo: &str, estado: &str) -> FakeGitHub {
     let pr = json!({"number": 9, "state": estado, "draft": false, "title": "Arregla algo",
         "html_url": "https://github.com/o/app/pull/9", "user": {"login": autor},
         "base": {"ref": "main", "repo": {"full_name": "o/app"}},
         "head": {"ref": rama, "sha": head, "repo": {"full_name": "o/app"}}});
-    FalsoGitHub::default()
-        .con("repo visto", Ok("o/app"))
-        .con("repo view", Ok("o/app"))
-        .con("api repos/o/app/pulls/9", Ok(&pr.to_string()))
-        .con("api user", Ok(&json!({"login": yo}).to_string()))
+    FakeGitHub::default()
+        .with("repo visto", Ok("o/app"))
+        .with("repo view", Ok("o/app"))
+        .with("api repos/o/app/pulls/9", Ok(&pr.to_string()))
+        .with("api user", Ok(&json!({"login": yo}).to_string()))
 }
 
-fn correr(c: &Caso, sha: &str, buzon: &str, gh: &FalsoGitHub) -> Result<String, String> {
+fn correr(c: &Caso, sha: &str, buzon: &str, gh: &FakeGitHub) -> Result<String, String> {
     correr_con(c, sha, buzon, gh, None)
 }
 
@@ -66,7 +66,7 @@ fn correr_con(
     c: &Caso,
     sha: &str,
     buzon: &str,
-    gh: &FalsoGitHub,
+    gh: &FakeGitHub,
     ticket: Option<&str>,
 ) -> Result<String, String> {
     crear(&Propio {
@@ -184,7 +184,7 @@ fn revisar_como(c: &Caso, id: &str, por: &str) -> Result<Value, String> {
         causa: "",
         por,
         git: &GitCli,
-        forja: &FalsoGitHub::default(),
+        forja: &FakeGitHub::default(),
         relay: Path::new("/no/existe/bin/relay"),
     })
     .map(|h| h.fila)
@@ -265,18 +265,18 @@ fn the_real_clock_stamp_is_accepted_by_the_event_log() {
     assert_eq!(recibo["status"], json!("delivered"), "{recibo}");
 }
 
-fn forja_con_lista(head: &str) -> FalsoGitHub {
+fn forja_con_lista(head: &str) -> FakeGitHub {
     let pr = json!({"number": 9, "state": "open", "draft": false, "title": "Arregla algo",
         "html_url": "https://github.com/o/app/pull/9", "user": {"login": "dueno"},
         "base": {"ref": "main", "repo": {"full_name": "o/app"}},
         "head": {"ref": "po/algo", "sha": head, "repo": {"full_name": "o/app"}}});
-    forja("po/algo", head, "dueno", "dueno", "open").con(
+    forja("po/algo", head, "dueno", "dueno", "open").with(
         "api repos/o/app/pulls?state=open&base=main&per_page=100",
         Ok(&json!([[pr]]).to_string()),
     )
 }
 
-fn registrar_pr(c: &Caso, id: &str, head: &str, gh: &mut FalsoGitHub) -> Result<Value, String> {
+fn registrar_pr(c: &Caso, id: &str, head: &str, gh: &mut FakeGitHub) -> Result<Value, String> {
     let mut r = Registro {
         root: &c.root,
         request_id: id,
@@ -299,8 +299,8 @@ fn registrar_pr(c: &Caso, id: &str, head: &str, gh: &mut FalsoGitHub) -> Result<
 /// A new head on the PO's branch, the way the PO fixes a returned PR.
 fn nuevo_head(c: &mut Caso) -> String {
     c._repo.git(&["checkout", "-q", "po/algo"]).unwrap();
-    c._repo.escribir("a.txt", "tres\n").unwrap();
-    let head = c._repo.cometer("arreglo tras la devolución").unwrap();
+    c._repo.write("a.txt", "tres\n").unwrap();
+    let head = c._repo.commit("arreglo tras la devolución").unwrap();
     c._repo.git(&["checkout", "-q", "main"]).unwrap();
     head
 }
@@ -324,7 +324,7 @@ fn a_returned_own_pr_gets_a_new_attempt_for_the_new_head() {
         causa: "rojo-dev",
         por: "PM-nucleo",
         git: &GitCli,
-        forja: &FalsoGitHub::default(),
+        forja: &FakeGitHub::default(),
         relay: Path::new("/no/existe/bin/relay"),
     })
     .unwrap();
@@ -540,7 +540,7 @@ fn a_returned_own_pr_with_a_ticket_keeps_its_line_and_ticket() {
         causa: "rojo-dev",
         por: "PM-nucleo",
         git: &GitCli,
-        forja: &FalsoGitHub::default(),
+        forja: &FakeGitHub::default(),
         relay: Path::new("/no/existe/bin/relay"),
     })
     .unwrap();

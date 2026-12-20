@@ -7,7 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::repo::git::correr as git;
+use relay_core::testkit::repo::git::run as git;
 use relay_engine::delivery::validate;
 use relay_git::arbol::GitCli;
 use serde_json::json;

@@ -12,7 +12,7 @@ use std::path::Path;
 
 use relay_engine::avanzar::{pasar, Contexto, Efectos, Proyecto, Regla};
 use relay_engine::reglas::Stuck;
-use relay_engine::testkit::MundoFalso;
+use relay_engine::testkit::FakeWorld;
 use relay_engine::{cola_lanzar, stuck};
 use serde_json::{json, Value};
 
@@ -75,12 +75,12 @@ fn receipt(id: &str, status: &str, age_s: f64) -> Value {
 }
 
 fn run(
-    world: MundoFalso,
+    world: FakeWorld,
     receipts: Vec<(String, Value)>,
     entries: Vec<(String, Value)>,
     now: f64,
     effects: Effects,
-) -> (MundoFalso, Effects) {
+) -> (FakeWorld, Effects) {
     run_in(
         world,
         receipts,
@@ -92,13 +92,13 @@ fn run(
 }
 
 fn run_in(
-    world: MundoFalso,
+    world: FakeWorld,
     receipts: Vec<(String, Value)>,
     entries: Vec<(String, Value)>,
     now: f64,
     effects: Effects,
     inbox: &Path,
-) -> (MundoFalso, Effects) {
+) -> (FakeWorld, Effects) {
     let mut effects = effects;
     for (id, receipt) in &receipts {
         effects
@@ -176,7 +176,7 @@ fn old_queued_receipt_with_a_live_queue_file_keeps_its_receipt() {
         )
         .unwrap();
         let (_, effects) = run_in(
-            MundoFalso::default(),
+            FakeWorld::default(),
             one("r1", receipt("r1", "encolado", age)),
             vec![("r1".into(), entry("r1", "T-9", json!({})))],
             NOW,
@@ -208,7 +208,7 @@ fn old_queued_receipt_with_a_live_queue_file_keeps_its_receipt() {
     )
     .unwrap();
     let (_, effects) = run_in(
-        MundoFalso::default(),
+        FakeWorld::default(),
         one("r1", receipt("r1", "encolado", age)),
         vec![("r1".into(), entry("r1", "T-9", json!({})))],
         NOW,
@@ -242,7 +242,7 @@ fn fileless_receipt_takes_its_stuck_clock_from_the_base_row() {
     let entry = json!({"id": "r1", "ticket": "T-9", "pm": "PM-q", "project": "/repo",
                        "branch": "dev/r1", "base": "abc"});
     let (_, effects) = run_in(
-        MundoFalso::default(),
+        FakeWorld::default(),
         one("r1", receipt),
         vec![("r1".into(), entry)],
         NOW,
@@ -263,7 +263,7 @@ fn fileless_receipt_takes_its_stuck_clock_from_the_base_row() {
 fn a_stuck_sweep_writes_the_shared_discard_fields() {
     let age = stuck::STUCK_TIMEOUT_S + 100.0;
     let (_, effects) = run(
-        MundoFalso::default(),
+        FakeWorld::default(),
         one("r1", receipt("r1", "encolado", age)),
         vec![("r1".into(), entry("r1", "T-9", json!({})))],
         NOW,
@@ -287,7 +287,7 @@ fn a_stuck_sweep_writes_the_shared_discard_fields() {
 fn a_caido_sweep_writes_the_shared_caido_fields() {
     let age = stuck::DEAD_DEV_GRACE_S + 100.0;
     let (_, effects) = run(
-        MundoFalso::default(),
+        FakeWorld::default(),
         one("r1", receipt("r1", "lanzado", age)),
         vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))],
         NOW,
@@ -321,7 +321,7 @@ fn old_en_gate_receipt_with_a_green_verdict_and_no_live_row_keeps_its_receipt() 
         ],
     );
     let (_, effects) = run_in(
-        MundoFalso::default(),
+        FakeWorld::default(),
         one("r1", receipt("r1", "en_gate", age)),
         vec![("r1".into(), entry("r1", "T-9", json!({})))],
         NOW,
@@ -367,7 +367,7 @@ fn en_gate_whose_gate_died_without_a_verdict_is_swept() {
         ],
     );
     let (_, effects) = run_in(
-        MundoFalso::default(),
+        FakeWorld::default(),
         one("r1", receipt("r1", "en_gate", age)),
         vec![("r1".into(), entry("r1", "T-9", json!({})))],
         NOW,
@@ -447,7 +447,7 @@ fn old_red_en_gate_receipt_is_discarded_with_reason_and_one_notice() {
     red["commit"] = json!("c1");
     let entries = vec![("r1".into(), entry("r1", "T-9", json!({})))];
     let (_, effects) = run(
-        MundoFalso::default(),
+        FakeWorld::default(),
         one("r1", red),
         entries.clone(),
         NOW,
@@ -468,7 +468,7 @@ fn old_red_en_gate_receipt_is_discarded_with_reason_and_one_notice() {
     );
     // A second pass over the swept receipt sends nothing again.
     let (_, effects) = run(
-        MundoFalso::default(),
+        FakeWorld::default(),
         one("r1", Value::Null),
         entries,
         NOW + 3600.0,
@@ -490,7 +490,7 @@ fn launched_receipt_without_live_session_leaves_limbo_and_unblocks_dependent() {
     )];
     assert!(cola_lanzar::abierto("lanzado", false));
     let (_, effects) = run(
-        MundoFalso::default(),
+        FakeWorld::default(),
         receipts,
         entries,
         NOW,
@@ -533,11 +533,11 @@ fn live_dev_fresh_receipt_or_live_gate_keep_theirs() {
     let age = stuck::STUCK_TIMEOUT_S + 100.0;
     // Live session under the cap: the dev still owns the receipt.
     let (_, effects) = run(
-        MundoFalso {
-            vivo: true,
-            trabajo: false,
-            actividad: false,
-            ..MundoFalso::default()
+        FakeWorld {
+            alive: true,
+            work: false,
+            activity: false,
+            ..FakeWorld::default()
         },
         one("r1", receipt("r1", "lanzado", age)),
         vec![(
@@ -555,7 +555,7 @@ fn live_dev_fresh_receipt_or_live_gate_keep_theirs() {
     assert!(effects.notices.is_empty());
     // Fresh receipt: the deadline has not passed.
     let (_, effects) = run(
-        MundoFalso::default(),
+        FakeWorld::default(),
         one("r2", receipt("r2", "encolado", 60.0)),
         vec![("r2".into(), entry("r2", "T-9", json!({"ts": NOW - 60.0})))],
         NOW,
@@ -665,7 +665,7 @@ fn a_stuck_sweep_frees_target_and_keeps_the_code() {
     std::fs::write(dir.join("codigo.rs"), b"fn main() {}").unwrap();
     let age = stuck::DEAD_DEV_GRACE_S + 100.0;
     let (_, effects) = run(
-        MundoFalso::default(),
+        FakeWorld::default(),
         one("r1", receipt("r1", "lanzado", age)),
         vec![(
             "r1".into(),
@@ -693,7 +693,7 @@ fn a_stuck_sweep_frees_target_and_keeps_the_code() {
     let dir2 = wt2.path().join("wt");
     std::fs::create_dir_all(&dir2).unwrap();
     let (_, effects) = run(
-        MundoFalso::default(),
+        FakeWorld::default(),
         one("r2", receipt("r2", "lanzado", age)),
         vec![(
             "r2".into(),
@@ -718,7 +718,7 @@ fn a_stuck_sweep_frees_target_and_keeps_the_code() {
 fn dead_dev_without_work_past_the_grace_is_swept_with_the_dead_reason() {
     let age = stuck::DEAD_DEV_GRACE_S + 60.0; // 11 min
     let (_, effects) = run(
-        MundoFalso::default(),
+        FakeWorld::default(),
         one("r1", receipt("r1", "lanzado", age)),
         vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))],
         NOW,
@@ -754,7 +754,7 @@ fn dead_dev_without_work_past_the_grace_is_swept_with_the_dead_reason() {
 fn dead_dev_inside_the_grace_keeps_its_receipt() {
     let age = stuck::DEAD_DEV_GRACE_S - 300.0; // 5 min
     let (_, effects) = run(
-        MundoFalso::default(),
+        FakeWorld::default(),
         one("r1", receipt("r1", "lanzado", age)),
         vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))],
         NOW,
@@ -783,11 +783,11 @@ fn dead_dev_with_work_on_disk_keeps_its_receipt_and_notifies_once() {
             json!({"ts": NOW - age, "directory": dir.to_string_lossy()}),
         ),
     )];
-    let world = MundoFalso {
-        vivo: false,
-        trabajo: true,
-        actividad: false,
-        ..MundoFalso::default()
+    let world = FakeWorld {
+        alive: false,
+        work: true,
+        activity: false,
+        ..FakeWorld::default()
     };
     let (_, effects) = run(
         world,
@@ -825,11 +825,11 @@ fn dead_dev_with_work_on_disk_keeps_its_receipt_and_notifies_once() {
     assert!(dir.join("codigo.rs").is_file(), "the code stays");
     // A second sweep over the Caido receipt sends nothing again.
     let (_, effects) = run(
-        MundoFalso {
-            vivo: false,
-            trabajo: true,
-            actividad: false,
-            ..MundoFalso::default()
+        FakeWorld {
+            alive: false,
+            work: true,
+            activity: false,
+            ..FakeWorld::default()
         },
         one("r1", Value::Null),
         entries,
@@ -848,11 +848,11 @@ fn live_dev_under_the_attempt_cap_keeps_its_receipt_however_old() {
     let age = 7.0 * 3600.0;
     let launched = stuck::STUCK_TIMEOUT_S - 3600.0;
     let (_, effects) = run(
-        MundoFalso {
-            vivo: true,
-            trabajo: false,
-            actividad: false,
-            ..MundoFalso::default()
+        FakeWorld {
+            alive: true,
+            work: false,
+            activity: false,
+            ..FakeWorld::default()
         },
         one("r1", receipt("r1", "lanzado", age)),
         vec![(
@@ -877,7 +877,7 @@ fn aborted_lanzado_sin_entrega_lands_caido_by_event() {
     // The sweep first: a dead dev past the grace moves to `sin_entrega`.
     let age = stuck::DEAD_DEV_GRACE_S + 60.0;
     let (_, effects) = run(
-        MundoFalso::default(),
+        FakeWorld::default(),
         one("r1", receipt("r1", "lanzado", age)),
         vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))],
         NOW,
@@ -994,8 +994,8 @@ fn a_dead_lanzado_with_recent_signs_of_life_keeps_its_receipt() {
     let age = stuck::DEAD_DEV_GRACE_S + 60.0; // 11 min
     let entries = vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))];
     let (_, effects) = run(
-        MundoFalso {
-            actividad: true,
+        FakeWorld {
+            activity: true,
             ..Default::default()
         },
         one("r1", receipt("r1", "lanzado", age)),
@@ -1018,8 +1018,8 @@ fn a_live_lanzado_past_the_attempt_cap_fails_and_frees_its_slot() {
     let age = stuck::STUCK_TIMEOUT_S + 60.0;
     let entries = || vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))];
     let (_, effects) = run(
-        MundoFalso {
-            vivo: true,
+        FakeWorld {
+            alive: true,
             ..Default::default()
         },
         one("r1", receipt("r1", "lanzado", age)),
@@ -1044,9 +1044,9 @@ fn a_live_lanzado_past_the_attempt_cap_fails_and_frees_its_slot() {
         effects.notices
     );
     let (_, effects) = run(
-        MundoFalso {
-            vivo: true,
-            actividad: true,
+        FakeWorld {
+            alive: true,
+            activity: true,
             ..Default::default()
         },
         one("r1", receipt("r1", "lanzado", age)),

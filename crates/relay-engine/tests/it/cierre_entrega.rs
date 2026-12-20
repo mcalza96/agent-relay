@@ -10,7 +10,7 @@ use std::path::Path;
 
 use relay_engine::avanzar::{pasar, Contexto, Efectos, Proyecto, Regla};
 use relay_engine::reglas::CierreEntrega;
-use relay_engine::testkit::MundoFalso;
+use relay_engine::testkit::FakeWorld;
 use relay_request::recibo_escritor::{sellar_cierre, CIERRE_EN, CIERRE_HEAD};
 use serde_json::{json, Map, Value};
 
@@ -47,7 +47,7 @@ fn delivered(cierre_en: f64) -> Value {
 }
 
 /// One motor pass of the closure rule; returns the receipt and stop count.
-fn pass(world: MundoFalso, receipt: Value) -> (Value, u32) {
+fn pass(world: FakeWorld, receipt: Value) -> (Value, u32) {
     let mut fx = Fx::default();
     fx.receipts.insert("r1".into(), receipt.clone());
     let cell = RefCell::new(world);
@@ -71,15 +71,15 @@ fn pass(world: MundoFalso, receipt: Value) -> (Value, u32) {
             &mut rules,
         );
     }
-    let stopped = cell.borrow().detenidos.get();
+    let stopped = cell.borrow().stopped.get();
     (fx.receipts["r1"].clone(), stopped)
 }
 
 #[test]
 fn a_delivered_idle_dev_is_stopped_once_the_grace_expires() {
-    let idle = || MundoFalso {
-        ocioso: Some(true),
-        vivo: true,
+    let idle = || FakeWorld {
+        idle: Some(true),
+        alive: true,
         ..Default::default()
     };
     let (_, stopped) = pass(idle(), delivered(NOW + 1.0));
@@ -95,9 +95,9 @@ fn a_delivered_idle_dev_is_stopped_once_the_grace_expires() {
 #[test]
 fn a_dev_in_a_turn_restarts_the_count_and_is_never_cut() {
     let (receipt, stopped) = pass(
-        MundoFalso {
-            ocioso: Some(false),
-            vivo: true,
+        FakeWorld {
+            idle: Some(false),
+            alive: true,
             ..Default::default()
         },
         delivered(NOW - 30.0),
@@ -108,7 +108,7 @@ fn a_dev_in_a_turn_restarts_the_count_and_is_never_cut() {
 
 #[test]
 fn a_dead_dev_or_an_undelivered_receipt_is_left_alone() {
-    let (receipt, stopped) = pass(MundoFalso::default(), delivered(NOW - 30.0));
+    let (receipt, stopped) = pass(FakeWorld::default(), delivered(NOW - 30.0));
     assert_eq!(
         (stopped, receipt[CIERRE_EN].clone()),
         (0, json!(NOW - 30.0))
@@ -116,9 +116,9 @@ fn a_dead_dev_or_an_undelivered_receipt_is_left_alone() {
     let mut working = delivered(NOW - 30.0);
     working["status"] = json!("lanzado");
     let (_, stopped) = pass(
-        MundoFalso {
-            ocioso: Some(true),
-            vivo: true,
+        FakeWorld {
+            idle: Some(true),
+            alive: true,
             ..Default::default()
         },
         working,

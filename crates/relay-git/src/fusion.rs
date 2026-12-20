@@ -1606,13 +1606,21 @@ mod pruebas {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("r");
         let base = relay_core::testkit::git::init(&repo, "lib.rs", "pub mod a;\n").unwrap();
-        let main =
-            relay_core::testkit::git::cometer(&repo, "lib.rs", "pub mod a;\npub mod m;\n", "main")
-                .unwrap();
+        let main = relay_core::testkit::git::commit_file(
+            &repo,
+            "lib.rs",
+            "pub mod a;\npub mod m;\n",
+            "main",
+        )
+        .unwrap();
         relay_core::testkit::git::run(&repo, &["checkout", "-q", "--detach", &base]);
-        let head =
-            relay_core::testkit::git::cometer(&repo, "lib.rs", "pub mod a;\npub mod h;\n", "head")
-                .unwrap();
+        let head = relay_core::testkit::git::commit_file(
+            &repo,
+            "lib.rs",
+            "pub mod a;\npub mod h;\n",
+            "head",
+        )
+        .unwrap();
         (dir, repo, main, head)
     }
 
@@ -1622,10 +1630,10 @@ mod pruebas {
         let repo = dir.path().join("r");
         let base = relay_core::testkit::git::init(&repo, "x.rs", "let x = 1;\n").unwrap();
         let main =
-            relay_core::testkit::git::cometer(&repo, "x.rs", "let x = 2;\n", "main").unwrap();
+            relay_core::testkit::git::commit_file(&repo, "x.rs", "let x = 2;\n", "main").unwrap();
         relay_core::testkit::git::run(&repo, &["checkout", "-q", "--detach", &base]);
         let head =
-            relay_core::testkit::git::cometer(&repo, "x.rs", "let x = 3;\n", "head").unwrap();
+            relay_core::testkit::git::commit_file(&repo, "x.rs", "let x = 3;\n", "head").unwrap();
         assert_eq!(
             fusion_mecanica(&crate::arbol::GitCli, &repo, &main, &head).unwrap(),
             None

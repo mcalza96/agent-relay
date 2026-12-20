@@ -300,7 +300,7 @@ fn quick_red_rejects_at_once_and_plain_strings_run_nothing() {
     let toml = |entrega: &str| {
         let texto = format!("gate_entrega = {entrega}\n");
         std::fs::write(app.join(".agent-relay/proyecto.toml"), &texto).unwrap();
-        relay_core::testkit::repo::git::cometer(
+        relay_core::testkit::repo::git::commit_file(
             &app,
             ".agent-relay/proyecto.toml",
             &texto,
@@ -359,7 +359,7 @@ fn quick_reads_the_phases_of_the_judged_tree_not_the_checkout() {
             .success();
         assert!(ok, "git {args:?}");
     };
-    relay_core::testkit::repo::iniciar(&arbol).unwrap();
+    relay_core::testkit::repo::init(&arbol).unwrap();
     git(&["add", "."]);
     git(&[
         "-c",

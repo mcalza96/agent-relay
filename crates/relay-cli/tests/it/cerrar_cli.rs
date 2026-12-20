@@ -38,7 +38,7 @@ impl Mundo {
     /// Application with `main` pushed to `origin`, and the request's worktree
     /// on `dev/<ID>` with one delivered commit, also pushed.
     fn nuevo() -> Result<Self, String> {
-        let repo = Repo::nuevo().map_err(|e| e.to_string())?;
+        let repo = Repo::new().map_err(|e| e.to_string())?;
         let base = repo.base().to_path_buf();
         let app = repo.app().to_path_buf();
         let root = base.join("gestion").join("inbox");
