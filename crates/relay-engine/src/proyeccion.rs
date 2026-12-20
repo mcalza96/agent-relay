@@ -20,10 +20,8 @@ pub mod rutas;
 pub mod status;
 pub mod tickets;
 
-pub use armar::{
-    cerrados_oportunidades, entregas_abiertas, lanzables, leer, Dependencias, Entrada,
-    EntregaAbierta,
-};
+pub(crate) use armar::vista;
+pub use armar::{entregas_abiertas, lanzables, leer, Dependencias, Entrada, EntregaAbierta};
 pub use diffs::{CacheDiffs, CliDiffs, Diffs, Pasada};
 pub use status::{estado_escrito, tickets_de_status};
 
