@@ -43,7 +43,10 @@
 //! (CodeGraph `query` + `callers`, else MCView `--orient`) and the answer
 //! rides along the tool result. Fail-open and capped: no index, a failure,
 //! a timeout or empty output add nothing, and the grep is never delayed
-//! beyond the short cap.
+//! beyond the short cap. The launcher seeds that index in every dev
+//! worktree from the project checkout (CODEGRAPH-SIN-INDICE), and when it
+//! cannot answer the dev sees one line with the motive ([`Omitida`]) while
+//! the measurement keeps it.
 //!
 //! Delivery diff (MCVIEW-AUTOMATICO): `entregar` runs `mcview --diff` over
 //! the delivered commit against its delivery base and leaves the output in
@@ -155,6 +158,64 @@ impl Indice {
     }
 }
 
+/// Why a symbol lookup added nothing (CODEGRAPH-SIN-INDICE). Only the
+/// ones that mean the index could not answer are shown to the dev
+/// ([`Omitida::visible`]); an index that answers «unknown» is not a
+/// failure, so it stays quiet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Omitida {
+    /// No code index initialized in the worktree.
+    SinIndice,
+    /// The cap ran out before an answer.
+    Timeout,
+    /// A step failed (missing program, non-zero exit, unreadable output).
+    Fallo,
+    /// A step answered with empty output.
+    Vacio,
+    /// The index answered that it does not know the symbol.
+    SinResolver,
+}
+
+impl Omitida {
+    /// Name the visible line and the measurement event carry.
+    #[must_use]
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Self::SinIndice => "sin-indice",
+            Self::Timeout => "timeout",
+            Self::Fallo => "fallo",
+            Self::Vacio => "vacio",
+            Self::SinResolver => "sin-resolver",
+        }
+    }
+
+    /// Whether the dev should see it: something broke (missing index,
+    /// timeout, failure), not an index that answered nothing to add.
+    #[must_use]
+    pub fn visible(self) -> bool {
+        matches!(self, Self::SinIndice | Self::Timeout | Self::Fallo)
+    }
+
+    /// The worse of two: a timeout explains more than a failure, which
+    /// explains more than an empty or unresolved answer.
+    fn peor(self, otro: Self) -> Self {
+        fn rango(motivo: Omitida) -> u8 {
+            match motivo {
+                Omitida::Vacio => 0,
+                Omitida::SinResolver => 1,
+                Omitida::Fallo => 2,
+                Omitida::Timeout => 3,
+                Omitida::SinIndice => 4,
+            }
+        }
+        if rango(otro) > rango(self) {
+            otro
+        } else {
+            self
+        }
+    }
+}
+
 /// Wall time cap of the whole symbol lookup: a slow index adds nothing and
 /// must never delay the grep it accompanies.
 pub const BUSQUEDA_TOPE_S: u64 = 3;
@@ -177,11 +238,15 @@ pub fn indice_en(worktree: &Path) -> Option<Indice> {
 }
 
 /// The index's answer about `simbolo` in `worktree`, cut to `[mapa]
-/// max_chars`: `None` means nothing to add. Fail-open: no index, no program,
-/// a failure, a timeout or empty output all leave the grep exactly as it was.
-#[must_use]
-pub fn buscar_en_indice(cfg: Option<&MapaCfg>, simbolo: &str, worktree: &str) -> Option<String> {
-    let indice = indice_en(Path::new(worktree))?;
+/// max_chars`. Fail-open: no index, no program, a failure, a timeout or
+/// empty output all leave the grep exactly as it was; the `Err` names why,
+/// so the dev sees it and the measurement keeps it.
+pub fn buscar_en_indice(
+    cfg: Option<&MapaCfg>,
+    simbolo: &str,
+    worktree: &str,
+) -> Result<String, Omitida> {
+    let indice = indice_en(Path::new(worktree)).ok_or(Omitida::SinIndice)?;
     let tope =
         Duration::from_secs(cfg.map_or(BUSQUEDA_TOPE_S, |c| c.timeout_s.clamp(1, BUSQUEDA_TOPE_S)));
     let max = cfg.map_or(BUSQUEDA_MAX_CHARS, |c| {
@@ -199,34 +264,44 @@ pub fn buscar_en_indice_con(
     tope: Duration,
     max_chars: usize,
     mut correr: impl FnMut(&str, &[String], &str, Duration) -> Result<String, &'static str>,
-) -> Option<String> {
+) -> Result<String, Omitida> {
     let simbolo = simbolo.trim();
     if simbolo.is_empty() {
-        return None;
+        return Err(Omitida::Vacio);
     }
     let inicio = Instant::now();
     let mut bloques: Vec<String> = Vec::new();
+    let mut motivo = Omitida::Vacio;
     for (etiqueta, programa, args) in pasos_del_indice(indice, simbolo, worktree) {
         let Some(restante) = tope.checked_sub(inicio.elapsed()).filter(|r| !r.is_zero()) else {
+            motivo = motivo.peor(Omitida::Timeout);
             break;
         };
-        if let Ok(salida) = correr(programa, &args, worktree, restante) {
-            let texto = sin_ansi(&salida);
-            let texto = texto.trim();
-            if !texto.is_empty() && !sin_resolver(texto) {
-                bloques.push(format!("{etiqueta}:\n{texto}"));
+        match correr(programa, &args, worktree, restante) {
+            Ok(salida) => {
+                let texto = sin_ansi(&salida);
+                let texto = texto.trim();
+                if texto.is_empty() {
+                    motivo = motivo.peor(Omitida::Vacio);
+                } else if sin_resolver(texto) {
+                    motivo = motivo.peor(Omitida::SinResolver);
+                } else {
+                    bloques.push(format!("{etiqueta}:\n{texto}"));
+                }
             }
+            Err("timeout") => motivo = motivo.peor(Omitida::Timeout),
+            Err(_) => motivo = motivo.peor(Omitida::Fallo),
         }
     }
     if bloques.is_empty() {
-        return None;
+        return Err(motivo);
     }
     let texto = format!(
         "`{simbolo}` en el índice ({}):\n{}",
         indice.nombre(),
         bloques.join("\n\n")
     );
-    Some(texto.chars().take(max_chars).collect())
+    Ok(texto.chars().take(max_chars).collect())
 }
 
 /// The commands one index runs, in order, with the label each block gets.
@@ -393,6 +468,31 @@ pub fn registrar_busqueda(
             "indice": indice.nombre(),
             "simbolo": simbolo,
             "chars": chars,
+            "ms": ms,
+        }),
+    );
+}
+
+/// One omitted symbol-lookup event (`eventos.jsonl`): provider (or `-`),
+/// symbol, why nothing was attached and wall time. Same `motivo` names the
+/// map log lines use, so a silent fail-open leaves a trace
+/// (CODEGRAPH-SIN-INDICE).
+pub fn registrar_busqueda_omitida(
+    dir: &Path,
+    sesion: &str,
+    indice: Option<Indice>,
+    simbolo: &str,
+    motivo: Omitida,
+    ms: u128,
+) {
+    anotar_evento(
+        dir,
+        &serde_json::json!({
+            "evento": "mapa-busqueda",
+            "sesion": sesion,
+            "indice": indice.map_or("-", Indice::nombre),
+            "simbolo": simbolo,
+            "motivo": motivo.nombre(),
             "ms": ms,
         }),
     );
@@ -1669,6 +1769,7 @@ mod pruebas {
                 })
             },
         )
+        .ok()
         .ok_or("la búsqueda debía contestar")?;
         assert!(texto.contains("(codegraph)"), "{texto}");
         assert!(
@@ -1696,6 +1797,7 @@ mod pruebas {
                 Ok("\u{1b}[36mORIENTACION\u{1b}[0m".to_string())
             },
         )
+        .ok()
         .ok_or("mcview debía contestar")?;
         assert!(
             texto.contains("(mcview)") && texto.contains("ORIENTACION"),
@@ -1714,7 +1816,7 @@ mod pruebas {
                 100,
                 |_, _, _, _| Ok("  did not resolve: foo".to_string()),
             ),
-            None,
+            Err(Omitida::SinResolver),
             "una respuesta sin resolución no agrega nada"
         );
 
@@ -1726,8 +1828,27 @@ mod pruebas {
             10,
             |_, _, _, _| Ok("0123456789ABCDEF".to_string()),
         )
+        .ok()
         .ok_or("debía contestar")?;
         assert_eq!(corto.chars().count(), 10, "{corto}");
+        // Un paso que contesta gana aunque el siguiente se corte.
+        let parcial = buscar_en_indice_con(
+            Indice::Codegraph,
+            "Racha",
+            "/wt",
+            Duration::from_secs(3),
+            4000,
+            |_, args, _, _| {
+                if args[0] == "query" {
+                    Ok("struct Racha".to_string())
+                } else {
+                    Err("timeout")
+                }
+            },
+        )
+        .ok()
+        .ok_or("la respuesta parcial debía conservarse")?;
+        assert!(parcial.contains("struct Racha"), "{parcial}");
         Ok(())
     }
 
@@ -1747,7 +1868,7 @@ mod pruebas {
                 100,
                 &mut correr,
             ),
-            None
+            Err(Omitida::Fallo)
         );
         assert_eq!(llamadas.get(), 2, "ambos pasos se intentan aunque fallen");
         assert_eq!(
@@ -1759,14 +1880,20 @@ mod pruebas {
                 100,
                 &mut correr,
             ),
-            None,
+            Err(Omitida::Vacio),
             "sin símbolo no corre"
         );
         assert_eq!(
             buscar_en_indice_con(Indice::Mcview, "x", "/wt", Duration::ZERO, 100, &mut correr,),
-            None,
+            Err(Omitida::Timeout),
             "sin tiempo no corre"
         );
         assert_eq!(llamadas.get(), 2);
+        // Solo lo que impide contestar se muestra al dev.
+        assert!(
+            Omitida::SinIndice.visible() && Omitida::Timeout.visible() && Omitida::Fallo.visible()
+        );
+        assert!(!Omitida::Vacio.visible() && !Omitida::SinResolver.visible());
+        assert_eq!(Omitida::SinIndice.nombre(), "sin-indice");
     }
 }

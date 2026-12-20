@@ -51,8 +51,14 @@ fn clave(pr: Option<u64>, head: &str) -> (String, String) {
 }
 
 /// Classes a merge alarm sends under: its notices are found again by them
-/// in the mailbox key store (`merge` is the infrastructure fact).
-const CLASES_ROJO: [&str; 3] = ["autorizacion", "tecnico", "merge"];
+/// in the mailbox key store (`merge` is the infrastructure fact,
+/// `merge-rojo` the red notices shared by their authorization and technical
+/// copies).
+const CLASES_ROJO: [&str; 4] = ["autorizacion", "tecnico", "merge", "merge-rojo"];
+
+/// Fact class of a red merge notice: one row per PR, head and mailbox,
+/// shared by the authorization and technical copies of one rejection.
+const HECHO_ROJO: &str = "merge-rojo";
 
 /// Key head of one red text on `head`: a text already said on this head
 /// is never resent; a new text on it is a new notice.
@@ -193,8 +199,10 @@ fn asegurar_obligacion(
     Ok(())
 }
 
-/// One notice per mailbox, keyed `(objeto, head)` under its class (the
-/// caller replaces the previous rows of other classes itself). Returns
+/// One notice per mailbox, keyed `(objeto, head)` under the red fact (the
+/// caller replaces the previous rows of other classes itself). Emitters of
+/// one fact share the row: the authorization copy and the technical copy of
+/// one rejection never open two messages in the same mailbox. Returns
 /// `(buzon, mid)` of every row written or reused.
 #[allow(clippy::too_many_arguments)]
 fn enviar_uno(
@@ -225,7 +233,7 @@ fn enviar_uno(
                 pm,
                 objeto: Some(objeto),
                 head: Some(head),
-                hecho: None,
+                hecho: Some(HECHO_ROJO),
             },
             e,
         )?

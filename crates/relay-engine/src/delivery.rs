@@ -208,9 +208,52 @@ pub fn validate(
     Ok((entry, sha, errors, Vec::new()))
 }
 
+/// Whether the delivery already recorded for `id` still owns its commit,
+/// so a different commit must be refused (`_recibo_previo`).
+///
+/// The identity is (pedido, intento): a receipt written by another attempt
+/// than the pedido's live one never blocks the new one. On the same attempt
+/// the delivery is alive unless its gate went red (the gate writes the
+/// receipt back to `lanzado`) or its PR is open without merge; a final
+/// receipt of a pedido that is not waiting again is never replaced.
+fn previa_viva(inbox: &Path, id: &str, old: &Value) -> bool {
+    let estado = old.get("status").and_then(Value::as_str).unwrap_or("");
+    let pedido = relay_log::connect_if_present(&relay_log::ruta_db(inbox)).and_then(|base| {
+        let pid = relay_core::ids::PedidoId::nuevo(id).ok()?;
+        relay_log::proyeccion::leer(&base, &pid).ok().flatten()
+    });
+    if let Some(p) = pedido {
+        let vivo = p.intentos().last().map(|i| i.id().as_str().to_string());
+        let previo = old
+            .get("intento")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if let (Some(vivo), Some(previo)) = (vivo, previo) {
+            if vivo != previo {
+                return false;
+            }
+        }
+        return !matches!(
+            p.estado(),
+            relay_core::estado::Estado::Encolado
+                | relay_core::estado::Estado::Trabajando
+                | relay_core::estado::Estado::PrAbierta { .. }
+        );
+    }
+    if relay_log::consultas::es_final(estado) {
+        return true;
+    }
+    // No projection (a receipt file alone): the document answers.
+    let con_pr = old.get("pr").and_then(Value::as_u64).is_some_and(|n| n > 0);
+    let pr_abierta =
+        con_pr && matches!(estado, "delivered" | "verified" | "registrado" | "firmado");
+    !(matches!(estado, "lanzado" | "encolado" | "pending") || pr_abierta)
+}
+
 /// The receipt already delivered for `sha`, `None` when there is none yet
 /// (`_recibo_previo`): the launch receipt (no commit) is completed, not a
-/// delivery; another commit is refused.
+/// delivery; another commit is refused unless the previous delivery is no
+/// longer in force ([`previa_viva`]).
 pub fn prior(inbox: &Path, id: &str, sha: &str) -> Result<Option<Value>, String> {
     // A `--retry` launch never projects the file: read through the single
     // fallback so the native receipt answers like the projected one.
@@ -222,6 +265,7 @@ pub fn prior(inbox: &Path, id: &str, sha: &str) -> Result<Option<Value>, String>
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(c)) if c.is_empty() => Ok(None),
         Some(Value::String(c)) if c == sha => Ok(Some(old)),
+        Some(Value::String(_)) if !previa_viva(inbox, id, &old) => Ok(None),
         Some(Value::String(c)) => {
             let corto: String = c.chars().take(12).collect();
             Err(format!(

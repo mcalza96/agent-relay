@@ -210,20 +210,47 @@ fn con_codegraph_la_busqueda_pide_definicion_y_llamadores() {
     assert!(out.contains("CG callers Racha"), "{out}");
 }
 
+// CODEGRAPH-SIN-INDICE: with no index, a timeout or a failure the dev sees
+// the motive and the map log keeps it; the grep is never blocked.
 #[cfg(unix)]
 #[test]
-fn sin_indice_o_con_indice_que_falla_la_busqueda_no_agrega_nada() {
+fn sin_indice_timeout_o_fallo_el_dev_ve_el_motivo_y_queda_en_el_log() {
     let (dir, wt, estado) = proyecto("echo MAPA-NORMAL");
     let shims = dir.path().join("shims");
     std::fs::create_dir_all(&shims).expect("shims");
     let (code, out) = racha_con_simbolo(&wt, &estado, &shims, "Racha");
     assert_eq!(code, 0);
-    assert_eq!(out, "", "sin índice no hay nada que adjuntar: {out}");
-    assert!(!estado.join("eventos.jsonl").exists());
+    assert!(
+        out.contains("índice de código no disponible: sin-indice"),
+        "{out}"
+    );
+    let eventos = std::fs::read_to_string(estado.join("eventos.jsonl")).expect("eventos");
+    assert!(
+        eventos.contains("\"motivo\":\"sin-indice\"") && eventos.contains("\"indice\":\"-\""),
+        "{eventos}"
+    );
 
     std::fs::write(wt.join("mcview.toml"), "[project]\n").expect("mcview.toml");
     shim(&shims, "mcview", "#!/bin/sh\nexit 1\n");
     let (code, out) = racha_con_simbolo(&wt, &estado, &shims, "Racha");
     assert_eq!(code, 0);
-    assert_eq!(out, "", "un índice que falla no agrega ni rompe: {out}");
+    assert!(
+        out.contains("índice de código no disponible: fallo"),
+        "{out}"
+    );
+
+    std::fs::write(
+        wt.join(".agent-relay/proyecto.toml"),
+        "[mapa]\nconsulta = \"echo MAPA-NORMAL\"\nracha = 6\ntimeout_s = 1\n",
+    )
+    .expect("config");
+    shim(&shims, "mcview", "#!/bin/sh\nsleep 5\n");
+    let (code, out) = racha_con_simbolo(&wt, &estado, &shims, "Racha");
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("índice de código no disponible: timeout"),
+        "{out}"
+    );
+    let eventos = std::fs::read_to_string(estado.join("eventos.jsonl")).expect("eventos");
+    assert!(eventos.contains("\"motivo\":\"timeout\""), "{eventos}");
 }

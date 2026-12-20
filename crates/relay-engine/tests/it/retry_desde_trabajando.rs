@@ -381,3 +381,91 @@ fn retry_hereda_la_punta_del_intento_anterior() {
     let nuevo = encolar(&pedido(&m), &PuertoFijo(None)).unwrap();
     assert_eq!(fila(&m.root, &nuevo)["retry_sha"], json!(punta));
 }
+
+/// Worktree of a delivered predecessor at `dev/<PID>`, with one commit over
+/// the base; answers its tip.
+fn intento_con_commit(m: &Mundo, nombre: &str) -> (PathBuf, String) {
+    let wt = m.project.parent().unwrap().join(nombre);
+    git(
+        &m.project,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            wt.to_str().unwrap(),
+            "-b",
+            &format!("dev/{PID}-{nombre}"),
+        ],
+    );
+    std::fs::write(wt.join("paso.txt"), "avance\n").unwrap();
+    git(&wt, &["add", "."]);
+    git(&wt, &["commit", "-qm", "avance"]);
+    let punta = cabeza(&wt);
+    (wt, punta)
+}
+
+/// AVISO-HEAD-VIGENTE (b): a retry that resumes at the predecessor's tip
+/// already carries that work: no «work to rescue» notice, and the
+/// predecessor is replaced like any other.
+#[test]
+fn retry_desde_la_punta_no_avisa_rescate() {
+    let m = mundo();
+    let (wt, punta) = intento_con_commit(&m, "wt-punta");
+    semilla(&m, PID, "entregado", json!({"commit": punta}));
+    anotar_log(
+        &m,
+        json!({"id": PID, "ticket": "T-1", "pm": "PM-x", "project": m.project,
+               "branch": format!("dev/{PID}"), "base": m.base, "directory": wt}),
+    );
+    let nuevo = encolar(&pedido(&m), &PuertoFijo(None)).unwrap();
+    assert_eq!(fila(&m.root, &nuevo)["retry_sha"], json!(punta));
+    assert_eq!(fila(&m.root, PID)["status"], "superseded");
+    assert!(
+        !m.root.join("PM-x.md").exists(),
+        "la punta ya es la base del reintento: no hay nada que rescatar"
+    );
+}
+
+/// AVISO-HEAD-VIGENTE (b): the old worktree may already be retired; its
+/// commit lives in the project, so the tip is still recognised as the
+/// retry base and nothing is rescued.
+#[test]
+fn retry_desde_la_punta_con_worktree_retirado_no_avisa_rescate() {
+    let m = mundo();
+    let (wt, punta) = intento_con_commit(&m, "wt-ida");
+    semilla(&m, PID, "entregado", json!({"commit": punta}));
+    anotar_log(
+        &m,
+        json!({"id": PID, "ticket": "T-1", "pm": "PM-x", "project": m.project,
+               "branch": format!("dev/{PID}"), "base": m.base, "directory": wt}),
+    );
+    git(
+        &m.project,
+        &["worktree", "remove", "--force", wt.to_str().unwrap()],
+    );
+    let nuevo = encolar(&pedido(&m), &PuertoFijo(None)).unwrap();
+    assert_eq!(fila(&m.root, &nuevo)["retry_sha"], json!(punta));
+    assert_eq!(fila(&m.root, PID)["status"], "superseded");
+    assert!(!m.root.join("PM-x.md").exists());
+}
+
+/// AVISO-HEAD-VIGENTE (b): the exemption is only for the tip: a dirty
+/// worktree is still rescued and noticed.
+#[test]
+fn retry_desde_la_punta_con_arbol_sucio_conserva_y_avisa() {
+    let m = mundo();
+    let (wt, punta) = intento_con_commit(&m, "wt-sucia");
+    std::fs::write(wt.join("sin-commit.txt"), "trabajo\n").unwrap();
+    semilla(&m, PID, "entregado", json!({"commit": punta}));
+    anotar_log(
+        &m,
+        json!({"id": PID, "ticket": "T-1", "pm": "PM-x", "project": m.project,
+               "branch": format!("dev/{PID}"), "base": m.base, "directory": wt}),
+    );
+    encolar(&pedido(&m), &PuertoFijo(None)).unwrap();
+    assert_eq!(fila(&m.root, PID)["status"], "entregado");
+    assert!(
+        m.root.join("PM-x.md").exists(),
+        "el árbol sucio sigue siendo trabajo por rescatar"
+    );
+}

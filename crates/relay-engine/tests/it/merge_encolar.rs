@@ -4,6 +4,7 @@
 
 use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::{Builder, Repo};
+use relay_engine::merge_auto::{encolar_listas, Resultado, Veredicto};
 use relay_engine::merge_encolar::{
     candados_ok_vigente, clase_ticket, encolar_merge, Encargo, Salida,
 };
@@ -169,7 +170,6 @@ fn a_clean_sync_with_main_keeps_the_signature_and_the_locks() {
     let juicio = Juicio {
         project: &c.project,
         root: &c.root,
-        gestion: &c.gestion,
         pr: 7,
         sha: &synced,
         git: &GitCli,
@@ -189,27 +189,65 @@ fn a_clean_sync_with_main_keeps_the_signature_and_the_locks() {
     );
 }
 
-/// PRECHEQUEO-UNICO (e): outside the `[firma]` zones `aprobar` answers that
-/// the signature is not required and writes none.
+/// APROBAR-FUERA-DE-ZONA (a): outside the `[firma]` zones `aprobar` records
+/// the supervisor's approval anyway (the zone rule decides only *when* it is
+/// required), and the drainer's single decision queues the merge.
 #[test]
-fn aprobar_outside_the_zones_answers_not_required() {
+fn aprobar_outside_the_zones_records_the_approval_and_the_sweep_queues() {
     let c = caso_firma_con_zonas("[\"docs/**\"]");
     let fila = firmar(&c, &c.head).unwrap();
-    assert_eq!(fila["estado"], "firma-no-requerida", "{fila}");
+    assert_eq!(fila["merge_auto"], "drenador-despertado", "{fila}");
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let aprobadas = relay_log::aprobaciones(&base).unwrap();
+    assert_eq!(aprobadas.len(), 1, "{aprobadas:?}");
+    assert_eq!(aprobadas[0]["source"], "supervisor", "{aprobadas:?}");
+    drop(base);
+    let hechos = encolar_listas(
+        &c.root,
+        &GitCli,
+        &FakeGitHub::default(),
+        Path::new("/no/existe/bin/relay"),
+    )
+    .unwrap();
     assert!(
-        fila["motivo"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("firma no requerida"),
-        "{fila}"
+        matches!(
+            hechos.as_slice(),
+            [(7, Veredicto::Procede(Resultado::Encolado(_)))]
+        ),
+        "{hechos:?}"
     );
-    let base = relay_log::connect_if_present(&relay_log::ruta_db(&c.root));
+}
+
+/// APROBAR-FUERA-DE-ZONA (b): outside the zones, a PR with neither `aprobar`
+/// nor a reviewer decision still waits for the approval and queues nothing.
+#[test]
+fn outside_the_zones_without_an_approval_the_merge_waits() {
+    let c = caso_firma_con_zonas("[\"docs/**\"]");
+    let f = FakeGitHub::default();
+    let s = encolar_merge(&Encargo {
+        previo: Previo {
+            project: &c.project,
+            root: &c.root,
+            gestion: &c.gestion,
+            pr: 7,
+            head: Some(&c.head),
+            candados_ok: None,
+            merge_auto: true,
+            git: &GitCli,
+            forja: &f,
+        },
+        ticket: Some("T-1"),
+        pm: Some("PM-x"),
+        request_id: Some("T-1"),
+        sin_rojo: None,
+        relay: Path::new("/no/existe/bin/relay"),
+    })
+    .unwrap();
     assert!(
-        base.and_then(|b| relay_log::firmas(&b).ok())
-            .unwrap_or_default()
-            .is_empty(),
-        "no se escribe firma fuera de zona"
+        matches!(s, Salida::Pendiente(ref m) if m.starts_with("faltan aprobaciones")),
+        "{s:?}"
     );
+    assert!(filas_cola(&c).is_empty(), "a wait writes no queue row");
 }
 
 #[test]
@@ -444,6 +482,84 @@ fn firmar_y_drenar(c: &CasoFirma) -> String {
         )] => id.clone(),
         otro => panic!("{otro:?}"),
     }
+}
+
+/// APROBAR-FUERA-DE-ZONA (agregado 5): an error of the sweep is recorded as
+/// a fact of the order, so the next sweep retries the PR instead of losing
+/// it when the cursor advances.
+#[test]
+fn a_failed_sweep_records_the_failure_and_the_next_one_retries() {
+    use relay_core::evento::{Actor, Evento, Instante};
+    use relay_core::ids::{NumeroPr, PedidoId, Sha};
+    let c = caso_firma();
+    firmar(&c, &c.head).unwrap();
+    // A second delivered order of the same PR at another head: the PR has no
+    // one registered head, so the sweep cannot decide it.
+    let otro = "c".repeat(40);
+    crate::recibo_tipado::escribir(
+        &c.root,
+        &json!({"id": "T-2", "pr": 7, "status": "delivered", "pr_head": otro,
+                "project": c.project, "commit": "c2"}),
+    );
+    let hechos = encolar_listas(
+        &c.root,
+        &GitCli,
+        &FakeGitHub::default(),
+        Path::new("/no/existe/bin/relay"),
+    )
+    .unwrap();
+    assert!(hechos.is_empty(), "the failed PR is skipped: {hechos:?}");
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let fallos: i64 = base
+        .query_row(
+            "SELECT COUNT(*) FROM eventos WHERE tipo = 'merge.auto_fallo' AND pedido = ?1",
+            ["T-1"],
+            |f| f.get(0),
+        )
+        .unwrap();
+    assert_eq!(fallos, 1, "the failure is a fact of the order");
+    // The disagreement is fixed: both orders now stand at the same head,
+    // and the second one is signed too (the queue only takes approved heads).
+    for (n, evento) in [
+        Evento::PrAbierta {
+            pedido: PedidoId::nuevo("T-2").unwrap(),
+            pr: NumeroPr::nuevo(7).unwrap(),
+            head: Sha::nuevo(&c.head).unwrap(),
+            actor: Actor::nuevo("test").unwrap(),
+            en: Instante::nuevo("2026-12-19T00:00:00Z").unwrap(),
+        },
+        Evento::Approved {
+            pedido: PedidoId::nuevo("T-2").unwrap(),
+            head: Sha::nuevo(&c.head).unwrap(),
+            source: relay_core::evento::ApprovalSource::Supervisor,
+            actor: Actor::nuevo("test").unwrap(),
+            en: Instante::nuevo("2026-12-19T00:00:00Z").unwrap(),
+            harness: None,
+            sesion: None,
+            nota: None,
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = relay_log::next_event_id(&base).unwrap();
+        relay_log::registrar(&mut base, &evento, &format!("test/t2-{n}#{id}"), None).unwrap();
+    }
+    drop(base);
+    let hechos = encolar_listas(
+        &c.root,
+        &GitCli,
+        &FakeGitHub::default(),
+        Path::new("/no/existe/bin/relay"),
+    )
+    .unwrap();
+    assert!(
+        matches!(
+            hechos.as_slice(),
+            [(7, Veredicto::Procede(Resultado::Encolado(_)))]
+        ),
+        "the recorded failure brings the PR back: {hechos:?}"
+    );
 }
 
 fn receta_falta_firma(c: &CasoFirma) -> String {

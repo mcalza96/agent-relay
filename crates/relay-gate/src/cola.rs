@@ -22,11 +22,6 @@ pub const TIPOS: &[&str] = &["merge", "entrega"];
 pub const SIN_VEREDICTO: &str = "sin veredicto";
 /// Cap of waited tests recorded on a wait (ROJO-ATRIBUIDO).
 pub const TOPE_ESPERA_TESTS: usize = 3;
-/// Legacy wait marker on a merge row held for a missing signature
-/// (FIRMA-REENCOLA-MERGE): `resto["espera"]` was this. Nothing writes it
-/// any more (the approval wakes the sweep, not a wait row); readers keep
-/// skipping old rows.
-pub const ESPERA_FIRMA: &str = "firma";
 /// Mark on a row already requeued for its signature, so a later signature
 /// for the same head does not requeue it again.
 pub const REENCOLADO_FIRMA: &str = "reencolado_firma";
@@ -491,11 +486,6 @@ fn proyecto_de(p: &Entrada) -> &str {
         .unwrap_or(p.proyecto.as_str())
 }
 
-/// Whether the row waits for a signature (`espera: firma`).
-fn espera_firma(p: &Entrada) -> bool {
-    p.resto.get("espera").and_then(Value::as_str) == Some(ESPERA_FIRMA)
-}
-
 /// Claim order between two merges: `bug` first, then enqueue order.
 fn antes_que(a: &Entrada, b: &Entrada) -> bool {
     (orden_clase(a.clase.as_deref()), a.encolado_ts, a.seq)
@@ -507,9 +497,9 @@ fn antes_que(a: &Entrada, b: &Entrada) -> bool {
 /// Batch mates of a merge turn (MERGE-EN-LOTE): the claimed row plus the
 /// queue-ordered signed merge rows of the same project at/after it, capped
 /// at `tope` (the leader counts). A mate is `encolado` with `pr` + `head`,
-/// no `espera: firma` hold, taken by no other batch (`lote_de`) and with a
-/// recorded signature (`firmada`). Rows ahead of the leader keep their own
-/// turn. A batch of 1 is the caller's single path, never this list.
+/// taken by no other batch (`lote_de`) and with a recorded signature
+/// (`firmada`). Rows ahead of the leader keep their own turn. A batch of 1
+/// is the caller's single path, never this list.
 #[must_use]
 pub fn lote_candidatos(
     filas: &[Entrada],
@@ -520,7 +510,7 @@ pub fn lote_candidatos(
     let Some(lider) = filas.iter().find(|p| p.id == id) else {
         return Vec::new();
     };
-    if lider.tipo != "merge" || espera_firma(lider) {
+    if lider.tipo != "merge" {
         return Vec::new();
     }
     let firmada_lider = lider
@@ -543,7 +533,7 @@ pub fn lote_candidatos(
         if otro.id == id || otro.tipo != "merge" || otro.estado != "encolado" {
             continue;
         }
-        if proyecto_de(otro) != proyecto || espera_firma(otro) {
+        if proyecto_de(otro) != proyecto {
             continue;
         }
         if otro.resto.get("lote_de").is_some() {

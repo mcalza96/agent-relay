@@ -123,6 +123,10 @@ fn sync_case(with_conflict: bool) -> SyncCase {
         receipt.to_string(),
     )
     .unwrap();
+    // The frozen files become events once, as the real migration does: the
+    // signature of `signed_sha` reaches the event log the readers use.
+    let mut db = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
+    relay_log::importar(&mut db, &root).unwrap();
     let project_string = project.to_str().unwrap().to_string();
     SyncCase {
         _repo: repo,
@@ -171,20 +175,19 @@ fn status_notices(case: &SyncCase) -> String {
         .join("\n")
 }
 
-/// PUNTO-UNICO-MERGE: the covering question left `avisar` with the deleted
-/// caller of `juzgar`, so a clean sync asks for the signature again; the
-/// token still makes the encargo idempotent per head.
+/// PUNTO-UNICO-MERGE: a clean sync with main is covered by the signature of
+/// the head it came from (`misma_fusion`), so the notice asks nothing: it
+/// asks what `merge_decision` decides, the same question the merge makes.
 #[test]
-fn a_clean_sync_asks_for_the_signature_again() {
+fn a_clean_sync_covered_by_the_signature_asks_for_nothing() {
     let case = sync_case(false);
-    assert!(call_avisar(&case).is_some(), "the encargo went out");
+    assert_eq!(call_avisar(&case), None, "the covered sync asks nothing");
     let mail = mailbox_text(&case.root);
-    assert!(mail.contains("[encargo] PR #9"), "{mail}");
+    assert!(!mail.contains("[encargo] PR #9"), "{mail}");
     assert!(
-        mail.contains(&format!("[pr:o/r#9@{}]", case.head)),
+        !mail.contains(&format!("[pr:o/r#9@{}]", case.head)),
         "{mail}"
     );
-    assert_eq!(call_avisar(&case), None, "idempotent by token");
 }
 
 #[test]

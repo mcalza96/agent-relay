@@ -27,6 +27,7 @@ pub mod importar;
 pub mod importar_chain;
 mod importar_derivar;
 pub mod mandato;
+pub mod merge_auto;
 pub mod notice;
 pub mod objeto;
 pub mod proyeccion;

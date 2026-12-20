@@ -100,6 +100,24 @@ test("only a recursive identifier search carries the symbol", () => {
   );
 });
 
+// CODEGRAPH-SIN-INDICE: the whole command counts, not only its first
+// segment: `cd … && rg`, pipes and loops carry the symbol too.
+test("every shell segment is classified, not only the first", () => {
+  const grep = (command) => clasificarLectura({ tool: "shell", input: { command } });
+  for (const command of [
+    "cd crates/relay-engine && rg -n acotarLectura",
+    "rg acotarLectura | head -5",
+    "for f in *.rs; do grep -rn acotarLectura \"$f\"; done",
+    "cd . && cat a.rs | grep -rn 'acotarLectura' crates",
+    "FOO=1 do rg acotarLectura .",
+  ]) {
+    assert.equal(grep(command)?.herramienta, "shell-lectura", command);
+    assert.equal(grep(command)?.simbolo, "acotarLectura", command);
+  }
+  assert.equal(grep("cd crates && cargo test --workspace"), null);
+  assert.equal(grep("git grep acotarLectura | head"), null);
+});
+
 test("the symbol reaches relay mapa racha as --simbolo", () => {
   const wt = worktreeDev();
   const llamadas = [];

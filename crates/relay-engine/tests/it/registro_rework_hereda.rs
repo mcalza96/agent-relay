@@ -311,6 +311,41 @@ fn rework_push_moves_the_receipt_head() {
     assert_eq!(r["commit"], json!(viejo), "the delivery stays as delivered");
 }
 
+/// HEAD-UN-DUENO (D4): the pedido's own registered head is a lease target
+/// too. A correction rebased away from the PR head replaces it under the
+/// lease of the head the PR has today, and the lease rejects a remote that
+/// moved since.
+#[test]
+fn el_mismo_pedido_arrienda_el_head_de_su_propio_pr() {
+    let (c, rama, viejo, nuevo, _tercero) = caso_remoto();
+    let recibos = recibos_remotos(&c, &viejo, &nuevo);
+    sembrar_remoto(&c, &rama, &viejo);
+    empujar_rama(
+        c.project.to_str().unwrap(),
+        &rama,
+        &nuevo,
+        &c.root,
+        A,
+        &recibos,
+    )
+    .unwrap();
+    assert_eq!(head_remoto(&c, &rama), nuevo);
+
+    let (c, rama, viejo, nuevo, tercero) = caso_remoto();
+    let recibos = recibos_remotos(&c, &viejo, &nuevo);
+    sembrar_remoto(&c, &rama, &tercero);
+    let e = empujar_rama(
+        c.project.to_str().unwrap(),
+        &rama,
+        &nuevo,
+        &c.root,
+        A,
+        &recibos,
+    )
+    .unwrap_err();
+    assert_eq!(head_remoto(&c, &rama), tercero, "{e:?}");
+}
+
 fn entorno() -> EntornoFalso {
     EntornoFalso {
         destinos: vec!["PO".to_string()],

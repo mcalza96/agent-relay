@@ -595,6 +595,65 @@ fn native_entregar_completes_on_green_evidence() -> Result<(), String> {
     Ok(())
 }
 
+/// HEAD-UN-DUENO (D6, criterion 2): after a red gate the same attempt may
+/// re-deliver a new commit; the previous one is replaced and the new head's
+/// `Entregado` event records it on the live attempt.
+#[test]
+fn a_new_commit_redelivers_the_same_attempt_after_a_red_gate() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    m.evidencia_verde(&m.arbol(&m.tip))?;
+    let (rc, out, err) = m.entregar(ID, &["--commit", &m.tip, "--completo"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let primero: Value = serde_json::from_str(out.trim()).map_err(|e| format!("recibo: {e}"))?;
+    assert_eq!(primero["commit"], json!(m.tip), "{primero}");
+    // The gate runs and goes red: it writes the receipt back to `lanzado`
+    // (gate_ejecutar::best_effort_lanzado, through the receipt projector)
+    // and keeps the delivered commit.
+    {
+        let pid = relay_core::ids::PedidoId::nuevo(ID).map_err(|e| e.to_string())?;
+        let mut base =
+            relay_log::conectar(&relay_log::ruta_db(&m.root)).map_err(|e| e.to_string())?;
+        relay_log::registrar_recibo(
+            &mut base,
+            &m.root,
+            &pid,
+            &json!({"status": "lanzado"}),
+            &relay_core::tiempo::ahora_iso(),
+            "gate-cola",
+            "gate-cola",
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    // The dev fixes it in the same worktree: a new commit of the same attempt.
+    std::fs::write(m.dir.join("hecho.txt"), "y\n").map_err(|e| e.to_string())?;
+    correr(&m.dir, "git", &["commit", "-qam", "corrección"])?;
+    let nuevo = correr(&m.dir, "git", &["rev-parse", "HEAD"])?;
+    m.evidencia_verde(&m.arbol(&nuevo))?;
+    let (rc, out, err) = m.entregar(ID, &["--commit", &nuevo, "--completo"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let segundo: Value = serde_json::from_str(out.trim()).map_err(|e| format!("reentrega: {e}"))?;
+    assert_eq!(
+        segundo["commit"],
+        json!(nuevo),
+        "the previous delivery is replaced: {segundo}"
+    );
+    // The event that records it: an `Entregado` of the live attempt at the
+    // new head (the red left the pedido in `Trabajando`).
+    let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).map_err(|e| e.to_string())?;
+    let (veces, intento): (i64, String) = base
+        .query_row(
+            "SELECT COUNT(*), COALESCE(MAX(intento), '') FROM eventos
+              WHERE tipo = 'Entregado' AND pedido = ?1
+                AND json_extract(datos, '$.Entregado.head') = ?2",
+            rusqlite::params![ID, nuevo],
+            |fila| Ok((fila.get(0)?, fila.get(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    assert_eq!(veces, 1, "one Entregado of the new head");
+    assert_eq!(intento, "I-1", "the same live attempt");
+    Ok(())
+}
+
 /// RETRY-TRAE-DEVOLUCION criterio 4: entregar el SHA devuelto del pedido
 /// previo del ticket se rechaza nombrando esa devolución (en `main` la
 /// entrega sigue a la cola, así el `assert` sobre el rechazo falla, no la
