@@ -47,26 +47,27 @@ pub const TIPO_DESPERTADO: &str = "aviso.despertado";
 pub const TIPO_PENDIENTE: &str = "aviso.pendiente";
 
 /// Registry entry of `buzon`: `(harness, id, creating, line)`.
+///
+/// A PM lives in `.pm-sessions.json`; a dev does not, so a `dev-<ticket>`
+/// mailbox falls back to its live launch session (the manual wake of an idle
+/// dev used to answer «no hay sesion registrada»).
 fn entrada(inbox: &Path, buzon: &str) -> Option<(String, String, bool, Option<String>)> {
-    // Un dev no vive en el registro de PMs: su sesión sale del lanzamiento y
-    // del recibo del ticket, y solo se despierta si sigue viva.
-    en_registro(inbox, buzon).or_else(|| {
+    let en_registro = std::fs::read_to_string(inbox.join(".pm-sessions.json"))
+        .ok()
+        .and_then(|texto| serde_json::from_str::<Map<String, Value>>(&texto).ok())
+        .and_then(|mapa| {
+            let e = mapa.get(buzon)?.as_object()?;
+            let id = e.get("id")?.as_str().filter(|s| !s.is_empty())?.to_string();
+            let harness = e.get("harness").and_then(Value::as_str)?.to_string();
+            let creando = e
+                .get("creating")
+                .is_some_and(|v| !v.is_null() && v != false);
+            let linea = e.get("linea").and_then(Value::as_str).map(str::to_string);
+            Some((harness, id, creando, linea))
+        });
+    en_registro.or_else(|| {
         sesion_de_dev(inbox, buzon).map(|(harness, id)| (harness, id, false, None))
     })
-}
-
-/// Registry entry of a PM mailbox, exactly as `.pm-sessions.json` stores it.
-fn en_registro(inbox: &Path, buzon: &str) -> Option<(String, String, bool, Option<String>)> {
-    let texto = std::fs::read_to_string(inbox.join(".pm-sessions.json")).ok()?;
-    let mapa: Map<String, Value> = serde_json::from_str(&texto).ok()?;
-    let e = mapa.get(buzon)?.as_object()?;
-    let id = e.get("id")?.as_str().filter(|s| !s.is_empty())?.to_string();
-    let harness = e.get("harness").and_then(Value::as_str)?.to_string();
-    let creando = e
-        .get("creating")
-        .is_some_and(|v| !v.is_null() && v != false);
-    let linea = e.get("linea").and_then(Value::as_str).map(str::to_string);
-    Some((harness, id, creando, linea))
 }
 
 /// `(harness, session)` of the live session behind a `dev-<ticket>` mailbox:
