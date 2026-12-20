@@ -22,6 +22,10 @@ pub const DESTINO_RETIRAR: &str = "retirar-worktree";
 /// reviewer round.
 pub const DESTINO_REVISORES: &str = "revisores";
 
+/// Outbox recipient of [`Efecto::StopReviewers`]: the engine stops the
+/// request's live reviewers.
+pub const DESTINO_DETENER_REVISORES: &str = "detener-revisores";
+
 /// Lo que una transicion le pide al motor, fuera del pedido.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -51,6 +55,10 @@ pub enum Efecto {
     /// Enqueues the reviewer round for the PR's new `head` (RONDA-POR-HEAD):
     /// only a head that differs from the one the order already stood on.
     LaunchReviewers { head: Sha },
+    /// Stops the live reviewers of a merged, closed or discarded request
+    /// and retires their pending rounds (REVISOR-MUERE-CON-PEDIDO): a
+    /// reviewer never outlives the request it reviews.
+    StopReviewers,
 }
 
 impl Efecto {

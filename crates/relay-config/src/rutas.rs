@@ -330,9 +330,6 @@ pub fn inbox_de(project: &Path) -> PathBuf {
     gestion_declarada(project).join("inbox")
 }
 
-/// Legacy thresholds filename: a dir holding it is its own gestion.
-pub const ARCHIVO_UMBRALES: &str = "umbrales.json";
-
 /// Directory whose config governs `desde`: from a file its dirname, then up
 /// while no config file names it; the git checkout holding it is still
 /// checked, nothing above it is.
@@ -360,28 +357,6 @@ pub fn resolver_base(desde: &Path) -> PathBuf {
             Some(padre) => nivel = padre.to_path_buf(),
             None => return nivel,
         }
-    }
-}
-
-/// Management dir of `desde` for the legacy thresholds file: an inbox belongs
-/// to its parent, a dir holding `umbrales.json` is its own, otherwise the
-/// config dir governs.
-#[must_use]
-pub fn dir_gestion(desde: &Path) -> PathBuf {
-    let abs = if desde.is_file() {
-        desde
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| desde.to_path_buf())
-    } else {
-        desde.to_path_buf()
-    };
-    if abs.file_name().is_some_and(|n| n == "inbox") {
-        abs.parent().map(Path::to_path_buf).unwrap_or(abs.clone())
-    } else if abs.join(ARCHIVO_UMBRALES).is_file() {
-        abs
-    } else {
-        resolver_base(desde)
     }
 }
 

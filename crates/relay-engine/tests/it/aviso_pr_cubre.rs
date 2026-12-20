@@ -118,8 +118,7 @@ fn sync_case(with_conflict: bool) -> SyncCase {
     )
     .unwrap();
     let receipt = json!({"id": "T-9--PM-x--1", "pr": 9, "pr_head": head,
-                         "project": project.to_str().unwrap(), "status": "delivered",
-                         "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}});
+                         "project": project.to_str().unwrap(), "status": "delivered"});
     std::fs::write(
         root.join(".lanzar/T-9--PM-x--1.delivery"),
         receipt.to_string(),

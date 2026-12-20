@@ -175,6 +175,15 @@ pub(crate) fn escribir(
                     params![clave, relay_core::efecto::DESTINO_DETENER, cuerpo],
                 )?;
             }
+            Efecto::StopReviewers => {
+                // One stop per order: merge, close and discard share the key.
+                let cuerpo = serde_json::json!({"pedido": evento.pedido().as_str(), "tipo": "StopReviewers"}).to_string();
+                let clave = format!("{}:detener-revisores", evento.pedido().as_str());
+                tx.execute(
+                    "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts) VALUES(?1, ?2, ?3, NULL)",
+                    params![clave, relay_core::efecto::DESTINO_DETENER_REVISORES, cuerpo],
+                )?;
+            }
             Efecto::RetirarWorktree { pedido } => {
                 let cuerpo =
                     serde_json::json!({"pedido": pedido.as_str(), "tipo": "RetirarWorktree"})
@@ -217,7 +226,7 @@ fn cerrar_compromisos(
         .or_else(|| pr_recibo.and_then(|n| n.parse().ok()))
         .filter(|n| *n > 0);
     let repo = repo.filter(|r| !r.is_empty());
-    let cuando = relay_core::epoch_of(ts).map_or_else(|| ts.to_string(), relay_core::fmt_cuando);
+    let cuando = cuando_de(ts);
     let cierre = format!("hecho: {} ({})", evento.nombre(), evento.pedido().as_str());
     crate::compromiso::cerrar_en_terminal(
         tx,
@@ -226,6 +235,11 @@ fn cerrar_compromisos(
         &cierre,
         &cuando,
     )
+}
+
+/// A commitment's closing instant, in the mailbox stamp the rows carry.
+fn cuando_de(ts: &str) -> String {
+    relay_core::epoch_of(ts).map_or_else(|| ts.to_string(), relay_core::fmt_cuando)
 }
 
 /// Registra el evento: aplica la tabla y persiste evento + proyeccion +
@@ -257,6 +271,7 @@ pub fn registrar(
     }
     // Pura: si rechaza, se devuelve el error y la `tx` cae sin commitear.
     let transicion = relay_core::aplicar(&vigente, evento)?;
+    let desde = crate::consultas::ultimo_id_evento(&tx)?;
     escribir(&tx, evento, &transicion, origen)?;
     // La reparación `Devuelto` → `Mergeado` también reexpresa el recibo a
     // `mergeado` en la misma transacción: si el recibo quedara en
@@ -285,6 +300,13 @@ pub fn registrar(
             &ts,
         )?;
     }
+    let plano = serde_json::to_value(evento).map_err(|e| Error::Json {
+        motivo: e.to_string(),
+    })?;
+    // COMPROMISO-UNO-POR-OBJETO: a head this event registers closes what
+    // was owed on its PR at another head, in the same act.
+    let en = cuando_de(&campo_texto(cuerpo(&plano)?, "en")?);
+    crate::compromiso::cerrar_heads_viejos(&tx, desde, &en)?;
     tx.commit()?;
     Ok(transicion)
 }
@@ -841,6 +863,7 @@ fn registrar_recibo_modo(
         }
     };
     let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let desde = crate::consultas::ultimo_id_evento(&tx)?;
     let mut vigente = proyeccion::leer(&tx, id)?;
     // A receipt rewrite that restates the open PR at the signed head keeps
     // the signature (and a queued order stays queued): the receipt cannot
@@ -981,6 +1004,10 @@ fn registrar_recibo_modo(
          sufijo = excluded.sufijo, ts = excluded.ts",
         params![id.as_str(), texto, huella_actual, extension, ts],
     )?;
+    // COMPROMISO-UNO-POR-OBJETO: once the receipt row is current (the feed
+    // names the request's PR and repo as written now), a head these events
+    // register closes what was owed on its PR at another head.
+    crate::compromiso::cerrar_heads_viejos(&tx, desde, &cuando_de(ts))?;
     tx.commit()?;
     if !historial {
         crate::retencion::retener_logs(raiz, id.as_str(), status);

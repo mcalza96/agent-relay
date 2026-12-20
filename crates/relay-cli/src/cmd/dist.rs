@@ -309,7 +309,7 @@ fn install_cli(args: &[String]) -> i32 {
 /// binary runs from (else the installed skill). `--check` only reports.
 /// True when the plugin is (or was left) installed.
 fn plugin_claude(project: &Path, check: bool) -> bool {
-    use super::skill_al_dia::plugin_claude::{ensure, estado};
+    use super::skill_al_dia::plugin_claude::{ensure, estado, estado_plugin, installed_file};
     let skill = match relay_core::raiz::raiz_repo().or_else(|| {
         super::skill_al_dia::rutas::skill_dir()
             .ok()
@@ -331,7 +331,11 @@ fn plugin_claude(project: &Path, check: bool) -> bool {
         return true;
     }
     if check {
-        return match estado(project, &skill) {
+        let problema = estado(project, &skill).or_else(|| {
+            let file = installed_file();
+            estado_plugin(&skill, file.as_deref())
+        });
+        return match problema {
             None => {
                 println!("plugin buzon-relay: instalado");
                 true

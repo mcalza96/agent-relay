@@ -131,6 +131,10 @@ impl Ejecutor for EfectosMotor<'_> {
             .map(|_| ())
     }
 
+    fn detener_revisores(&self, pedido: &str) -> Result<(), String> {
+        crate::revisores::detener_ronda(self.raiz, pedido, &crate::revisores::detener_sesion)
+    }
+
     fn situacion_ticket(&self, ticket: &str) -> Situacion {
         situacion_con(self.raiz, ticket, &self.lecturas())
     }

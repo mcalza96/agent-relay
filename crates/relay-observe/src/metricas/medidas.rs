@@ -4,7 +4,7 @@
 
 use super::fecha::Ts;
 use super::fuentes::{texto_de, verdad, Fuentes};
-use super::{p50_p90, porcentaje, Medida, Ventana, SIN};
+use super::{p50_p90, porcentaje, Medida, Unidad, Ventana, SIN};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -87,7 +87,7 @@ pub fn m1_lead_time(f: &Fuentes, v: &Ventana) -> Medida {
                 let r = if vals.is_empty() {
                     format!("{SIN}: sin pares observados")
                 } else {
-                    p50_p90(vals)
+                    p50_p90(vals, Unidad::Horas)
                 };
                 format!("{n} {r}")
             })
@@ -96,7 +96,7 @@ pub fn m1_lead_time(f: &Fuentes, v: &Ventana) -> Medida {
         // merge): orders lost on the way never enter it.
         format!(
             "{}; tramos: {}; mediana solo de supervivientes",
-            p50_p90(&pares),
+            p50_p90(&pares, Unidad::Horas),
             t.join("; ")
         )
     };

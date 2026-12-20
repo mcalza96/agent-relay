@@ -30,10 +30,10 @@ pub use roles::{
     es_alias_de_rol, es_nombre_po, exigir, harness, modelo, puede, RolEntrada, ACCIONES,
 };
 pub use rutas::{
-    buzon_de_rol_de, buzon_de_rol_en, buzon_de_rol_en_gestion, dir_gestion, gestion_de,
-    gestion_de_args, gestion_declarada, gestion_hasta, gestion_raiz, inbox_de, po_con_accion,
-    po_de, po_de_en, po_que_mergea, raiz_inbox, repo_de, repo_de_registro, resolver_base,
-    roles_efectivos, roles_efectivos_en, ruta_ticket, rutas_de_gestion, ARCHIVO_UMBRALES,
+    buzon_de_rol_de, buzon_de_rol_en, buzon_de_rol_en_gestion, gestion_de, gestion_de_args,
+    gestion_declarada, gestion_hasta, gestion_raiz, inbox_de, po_con_accion, po_de, po_de_en,
+    po_que_mergea, raiz_inbox, repo_de, repo_de_registro, resolver_base, roles_efectivos,
+    roles_efectivos_en, ruta_ticket, rutas_de_gestion,
 };
 pub use topes::{Topes, CLAVES as TOPES_CLAVES};
 
@@ -120,16 +120,8 @@ pub fn codesign_identity_en(home: &Path) -> Option<String> {
 /// [`ProyectoConfig::precios`] holds.
 ///
 /// Fail-open like [`codesign_identity`]: a missing file, a broken one or
-/// no `[precios]` table reads as no machine tariff, never red.
-#[must_use]
-pub fn precios_maquina() -> std::collections::HashMap<String, serde_json::Value> {
-    let Some(dir) = relay_core::entorno::agent_relay_dir() else {
-        return std::collections::HashMap::new();
-    };
-    precios_maquina_en(&dir)
-}
-
-/// [`precios_maquina`] with its machine dir injected (tests).
+/// no `[precios]` table reads as no machine tariff, never red. The machine
+/// dir `dir` is injected by the caller.
 #[must_use]
 pub fn precios_maquina_en(dir: &Path) -> std::collections::HashMap<String, serde_json::Value> {
     let Ok(texto) = std::fs::read_to_string(dir.join("config.toml")) else {

@@ -113,20 +113,3 @@ pub fn revisar(gestion: &Path) -> Vec<String> {
     }
     flags
 }
-
-/// Normalized Lane of the ticket's only row (`worktree/state.py::lane`).
-pub fn lane(gestion: &Path, ticket: &str) -> Option<String> {
-    let filas = filas(gestion, Some(ticket), "STATUS.md");
-    if filas.len() != 1 || filas[0].2.len() < 2 {
-        return None;
-    }
-    Some(
-        filas[0].2[1]
-            .trim_matches(|c| c == '*' || c == ' ')
-            .to_lowercase()
-            .replace('-', " ")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
-}

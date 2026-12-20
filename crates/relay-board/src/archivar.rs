@@ -122,8 +122,6 @@ pub fn ruta_archivo(vivo: &Path, nombre: &str, mes: &str) -> PathBuf {
 
 /// Retention of the append/archive legs (`archive.py`, `records.py`).
 pub const RETENCION_DIAS: f64 = 7.0;
-/// Terminal receipts that never deliver (`records.FINAL`).
-pub const FINALES: [&str; 4] = ["descartado", "superseded", "dropped", "closed"];
 
 /// Epoch UTC of a stamp value (`records.epoch`): number, ISO with offset or
 /// `Z`, or local `AAAA-MM-DD HH:MM ±ZZZZ`. A bare date is NOT a stamp.

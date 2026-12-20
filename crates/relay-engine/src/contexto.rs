@@ -7,7 +7,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 /// One freeze rule: decision file, glob list, exempt tickets.
@@ -351,43 +351,4 @@ pub fn escribir_memo_demanda(
         "turno": turno,
     });
     let _ = relay_core::fs::write_atomic(&ruta, dato.to_string());
-}
-
-/// Short gestion name for the fair-share motive (`-gestion` suffix trimmed).
-#[must_use]
-pub fn nombre_proyecto(gestion_real: &str) -> String {
-    let base = gestion_real.trim_end_matches('/');
-    let nombre = base.rsplit('/').next().unwrap_or(base);
-    nombre
-        .strip_suffix("-gestion")
-        .unwrap_or(nombre)
-        .to_string()
-}
-
-/// `frontera.txt` R5 tops: route → top, from the repo root.
-pub fn topes_r5(repo: &Path) -> BTreeMap<String, u64> {
-    let mut topes = BTreeMap::new();
-    let texto = match std::fs::read_to_string(repo.join("scripts").join("frontera.txt")) {
-        Ok(t) => t,
-        Err(_) => return topes,
-    };
-    for linea in texto.lines() {
-        let t = linea.trim();
-        if t.is_empty() || t.starts_with('#') {
-            continue;
-        }
-        let mut partes = t.split_whitespace();
-        let (regla, ruta_det, _ticket) = match (partes.next(), partes.next(), partes.next()) {
-            (Some(a), Some(b), Some(c)) => (a, b, c),
-            _ => continue,
-        };
-        if regla != "R5" {
-            continue;
-        }
-        let (ruta, detalle) = ruta_det.split_once(':').unwrap_or((ruta_det, ""));
-        if let Ok(tope) = detalle.parse::<u64>() {
-            topes.insert(ruta.to_string(), tope);
-        }
-    }
-    topes
 }

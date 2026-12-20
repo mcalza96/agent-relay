@@ -91,8 +91,7 @@ fn caso() -> Caso {
     std::fs::write(
         root.join(".lanzar/T-1.delivery"),
         json!({"id": "T-1", "pr": 7, "status": "delivered",
-               "pr_head": head, "project": project, "commit": "c1",
-               "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}})
+               "pr_head": head, "project": project, "commit": "c1"})
         .to_string(),
     )
     .unwrap();

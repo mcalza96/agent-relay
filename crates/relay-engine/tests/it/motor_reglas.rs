@@ -8,8 +8,7 @@ use std::path::Path;
 
 use relay_engine::avanzar::{pasar, Contexto, Efectos, Falla, Proyecto, Regla};
 use relay_engine::reglas::{
-    merge_del_dueno, pr_propia, Reanudar, Registrar, MARCA_FIRMA_GITHUB, MARCA_RECHAZO_GITHUB,
-    MARCA_REGISTRO,
+    merge_del_dueno, Reanudar, Registrar, MARCA_FIRMA_GITHUB, MARCA_RECHAZO_GITHUB, MARCA_REGISTRO,
 };
 use relay_engine::testkit::MundoFalso;
 use serde_json::{json, Value};
@@ -660,20 +659,6 @@ fn merge_desde_github_en_rojo_comenta_una_vez_y_espera() {
         m.comentarios.is_empty(),
         "el mismo rojo no se comenta dos veces"
     );
-}
-
-#[test]
-fn pr_propia_de_retry_y_de_rama() {
-    assert_eq!(
-        pr_propia(&json!({"rama_pr": "dev/a"})).as_deref(),
-        Some("dev/a")
-    );
-    assert_eq!(pr_propia(&json!({"pr_retry": 3})).as_deref(), Some("PR #3"));
-    assert_eq!(
-        pr_propia(&json!({"id": "r1", "branch": "dev/r0"})).as_deref(),
-        Some("dev/r0")
-    );
-    assert_eq!(pr_propia(&json!({"id": "r1", "branch": "dev/r1"})), None);
 }
 
 // ------------------------------------------------------------------ resume

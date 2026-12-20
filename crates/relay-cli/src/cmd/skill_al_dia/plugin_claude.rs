@@ -11,7 +11,9 @@
 //! (the deleted `scripts/relay.py`, RUST-94-CORTE-FINAL) is rewritten to
 //! the native binary; the startup check in the skill gate says so on
 //! stderr when it corrects one. Both `relay install` and `skill_al_dia`
-//! write through [`ensure`]; `relay install --check` reads [`estado`].
+//! write through [`ensure`]; `skill_al_dia` also brings every installed
+//! copy of the plugin to the skill's version through the [`PluginCli`]
+//! port, and `relay install --check` reads [`estado`] plus [`estado_plugin`].
 
 use std::path::{Path, PathBuf};
 
@@ -26,6 +28,9 @@ const MARKETPLACE: &str = "agent-relay";
 
 /// `enabledPlugins` key enabling the plugin (`buzon-relay@agent-relay`).
 const PLUGIN_KEY: &str = "buzon-relay@agent-relay";
+
+/// Marketplace entry name of the plugin.
+const PLUGIN_NAME: &str = "buzon-relay";
 
 /// Environment variable carrying the relay argv for the plugin.
 const RELAY_ENV: &str = "AGENT_RELAY_RELAY";
@@ -224,6 +229,147 @@ fn keep_local_ignored(project: &Path) -> Result<(), String> {
     std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// `~/.claude/plugins/installed_plugins.json`: the single source of the
+/// installed plugin state (never a copy in the settings).
+pub fn installed_file() -> Option<PathBuf> {
+    relay_core::entorno::casa().map(|home| home.join(".claude/plugins/installed_plugins.json"))
+}
+
+/// One installed row of the plugin: scope, owning project and version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installed {
+    pub scope: String,
+    pub project: Option<PathBuf>,
+    pub version: String,
+}
+
+/// The plugin rows of `installed_plugins.json`; an unreadable file has none.
+fn installed_rows(file: &Path) -> Vec<Installed> {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return Vec::new();
+    };
+    let Ok(json) = serde_json::from_str::<Value>(&text) else {
+        return Vec::new();
+    };
+    json.get("plugins")
+        .and_then(|plugins| plugins.get(PLUGIN_KEY))
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    Some(Installed {
+                        scope: row
+                            .get("scope")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        project: row
+                            .get("projectPath")
+                            .and_then(Value::as_str)
+                            .map(PathBuf::from),
+                        version: row.get("version").and_then(Value::as_str)?.to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The plugin version the skill offers, from its marketplace catalog.
+fn offered_version(skill: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(skill.join(".claude-plugin/marketplace.json")).ok()?;
+    let json: Value = serde_json::from_str(&text).ok()?;
+    let plugins = json.get("plugins").and_then(Value::as_array)?;
+    plugins
+        .iter()
+        .find(|p| p.get("name").and_then(Value::as_str) == Some(PLUGIN_NAME))
+        .or_else(|| plugins.first())
+        .and_then(|p| p.get("version"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+/// Numeric sort key of a version (`0.10.0` sorts after `0.3.0`).
+fn version_key(version: &str) -> Vec<u64> {
+    version
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse().ok())
+        .collect()
+}
+
+/// Version half of `relay install --check`: every installed row must match
+/// the skill's version. `None` when they agree or the skill declares none;
+/// else one line naming both.
+pub fn estado_plugin(skill: &Path, file: Option<&Path>) -> Option<String> {
+    let available = offered_version(skill)?;
+    installed_rows(file?)
+        .into_iter()
+        .find(|row| row.version != available)
+        .map(|row| {
+            format!(
+                "instalado {} y disponible {available} (corre `relay skill_al_dia <buzon>`)",
+                row.version
+            )
+        })
+}
+
+/// The harness CLI operation the plugin adapter needs: bring one installed
+/// row to the marketplace version. The real port is the claude CLI; tests
+/// answer with a double.
+pub trait PluginCli {
+    fn update(&self, installed: &Installed) -> Result<(), String>;
+}
+
+/// The claude CLI as the plugin port: `claude plugin update <plugin>` per
+/// row, in the row's project for the project/local scopes.
+pub struct ClaudeCli;
+
+impl PluginCli for ClaudeCli {
+    fn update(&self, installed: &Installed) -> Result<(), String> {
+        let mut cmd = std::process::Command::new(relay_harness::fabrica::binario_claude());
+        cmd.args(["plugin", "update", PLUGIN_KEY, "-y", "--json"]);
+        if !installed.scope.is_empty() {
+            cmd.args(["--scope", &installed.scope]);
+        }
+        if let Some(project) = &installed.project {
+            cmd.current_dir(project);
+        }
+        let output = cmd.output().map_err(|e| e.to_string())?;
+        if output.status.success() {
+            return Ok(());
+        }
+        Err(String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .next()
+            .unwrap_or("plugin update failed")
+            .to_string())
+    }
+}
+
+/// Updates every installed row whose version differs from the skill's,
+/// through `cli`; returns the notice when at least one moved.
+pub fn sync_installed(skill: &Path, file: &Path, cli: &dyn PluginCli) -> Option<String> {
+    let available = offered_version(skill)?;
+    let stale: Vec<Installed> = installed_rows(file)
+        .into_iter()
+        .filter(|row| row.version != available)
+        .collect();
+    let mut moved: Vec<&Installed> = Vec::new();
+    for row in &stale {
+        if cli.update(row).is_ok() {
+            moved.push(row);
+        }
+    }
+    let desde = moved
+        .iter()
+        .min_by_key(|row| version_key(&row.version))
+        .map(|row| row.version.clone())?;
+    Some(format!(
+        "plugin actualizado de {desde} a {available}: reinicia o recarga los plugins"
+    ))
+}
+
 /// What `relay install --check` reports: `None` when the plugin is
 /// installed for `project` and points at files that exist, else the first
 /// problem in one line. Writes nothing.
@@ -336,6 +482,14 @@ pub(crate) fn install_for_mailbox(mailbox: &str) {
         return;
     };
     let _ = ensure(&project, Path::new(&skill));
+}
+
+/// Installer path: bring every installed copy of the plugin to the skill's
+/// version. Returns the notice when one moved.
+pub(crate) fn update_installed() -> Option<String> {
+    let skill = skill_dir().ok()?;
+    let file = installed_file()?;
+    sync_installed(Path::new(&skill), &file, &ClaudeCli)
 }
 
 #[cfg(test)]
@@ -511,5 +665,110 @@ mod pruebas {
         let outcome = ensure(&project, &skill).unwrap();
         assert_eq!(outcome.corrected, None, "an existing file is not rewritten");
         assert_eq!(read_settings(&project)["env"]["AGENT_RELAY_RELAY"], stored);
+    }
+
+    /// A skill whose marketplace catalog offers `version`.
+    fn skill_with_plugin(base: &Path, version: &str) -> PathBuf {
+        let skill = skill_with_binary(base);
+        std::fs::create_dir_all(skill.join(".claude-plugin")).unwrap();
+        std::fs::write(
+            skill.join(".claude-plugin/marketplace.json"),
+            serde_json::json!({"plugins": [{"name": PLUGIN_NAME, "version": version}]}).to_string(),
+        )
+        .unwrap();
+        skill
+    }
+
+    /// `installed_plugins.json` with one row per `(scope, project, version)`.
+    fn write_installed(base: &Path, rows: &[(&str, Option<&str>, &str)]) -> PathBuf {
+        let path = base.join("installed_plugins.json");
+        let rows: Vec<Value> = rows
+            .iter()
+            .map(|(scope, project, version)| {
+                let mut row = serde_json::json!({"scope": scope, "version": version});
+                if let Some(project) = project {
+                    row["projectPath"] = Value::String((*project).to_string());
+                }
+                row
+            })
+            .collect();
+        std::fs::write(
+            &path,
+            serde_json::json!({"version": 2, "plugins": {PLUGIN_KEY: rows}}).to_string(),
+        )
+        .unwrap();
+        path
+    }
+
+    #[derive(Default)]
+    struct DobleCli(std::cell::RefCell<Vec<Installed>>);
+
+    impl PluginCli for DobleCli {
+        fn update(&self, installed: &Installed) -> Result<(), String> {
+            self.0.borrow_mut().push(installed.clone());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_installed_copy_behind_the_skill_is_updated_and_announced() {
+        let base = tempfile::tempdir().unwrap();
+        let skill = skill_with_plugin(base.path(), "0.3.2");
+        let file = write_installed(base.path(), &[("project", Some("/p"), "0.3.0")]);
+        let cli = DobleCli::default();
+        assert_eq!(
+            sync_installed(&skill, &file, &cli).as_deref(),
+            Some("plugin actualizado de 0.3.0 a 0.3.2: reinicia o recarga los plugins")
+        );
+        assert_eq!(cli.0.borrow().len(), 1, "one CLI call per stale row");
+        assert_eq!(cli.0.borrow()[0].scope, "project");
+    }
+
+    #[test]
+    fn a_matching_copy_invokes_nothing() {
+        let base = tempfile::tempdir().unwrap();
+        let skill = skill_with_plugin(base.path(), "0.3.2");
+        let file = write_installed(base.path(), &[("local", Some("/p"), "0.3.2")]);
+        let cli = DobleCli::default();
+        assert_eq!(sync_installed(&skill, &file, &cli), None);
+        assert!(cli.0.borrow().is_empty(), "no update for a matching row");
+    }
+
+    #[test]
+    fn every_installed_row_is_updated_and_the_oldest_is_named() {
+        let base = tempfile::tempdir().unwrap();
+        let skill = skill_with_plugin(base.path(), "0.3.2");
+        let file = write_installed(
+            base.path(),
+            &[
+                ("project", Some("/p"), "0.3.0"),
+                ("local", Some("/p"), "0.2.0"),
+                ("user", None, "0.3.2"),
+            ],
+        );
+        let cli = DobleCli::default();
+        assert_eq!(
+            sync_installed(&skill, &file, &cli).as_deref(),
+            Some("plugin actualizado de 0.2.0 a 0.3.2: reinicia o recarga los plugins")
+        );
+        assert_eq!(
+            cli.0.borrow().len(),
+            2,
+            "each stale scope, not the fresh one"
+        );
+    }
+
+    #[test]
+    fn check_names_the_installed_and_the_available_version() {
+        let base = tempfile::tempdir().unwrap();
+        let skill = skill_with_plugin(base.path(), "0.3.2");
+        let file = write_installed(base.path(), &[("project", Some("/p"), "0.3.0")]);
+        let problema = estado_plugin(&skill, Some(&file)).expect("a stale copy is a problem");
+        assert!(
+            problema.contains("0.3.0") && problema.contains("0.3.2"),
+            "{problema}"
+        );
+        let file = write_installed(base.path(), &[("project", Some("/p"), "0.3.2")]);
+        assert_eq!(estado_plugin(&skill, Some(&file)), None);
     }
 }

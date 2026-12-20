@@ -25,6 +25,7 @@ pub mod names;
 pub mod proceso;
 pub mod raiz;
 pub mod reloj;
+pub mod rotation;
 pub mod status_table;
 pub mod texto;
 pub mod ticket_id;

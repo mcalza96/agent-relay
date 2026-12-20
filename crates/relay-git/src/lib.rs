@@ -12,8 +12,8 @@ pub mod memo;
 pub mod worktree;
 
 pub use ancestro::{
-    ancestro, ancestro_cli, ancestro_verified, archivos_de_trabajo, base_de_trabajo, contar_rango,
-    en_main, padres, punta_a_salvo, MAIN_REF,
+    ancestro, ancestro_verified, archivos_de_trabajo, base_de_trabajo, contar_rango, en_main,
+    padres, punta_a_salvo, MAIN_REF,
 };
 pub use arbol::{arbol_fusion, Git, GitCli};
 pub use fusion::{

@@ -6,22 +6,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_engine::firma_ops::{approve, candados, candados_stamp, ui};
-use relay_engine::firmar::{
-    cabeza_ok, doble_firma, politica, politica_zonas, rol_firmante, toca_zona, Exigir, RevisionPm,
-};
+use relay_engine::firmar::{cabeza_ok, doble_firma, politica, rol_firmante, Exigir};
 use serde_json::{json, Map, Value};
 
 const HEAD_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-
-/// A PM `ok` over `head`, authored by nobody (`propio` absent).
-fn ok(head: &str) -> RevisionPm {
-    RevisionPm {
-        head: head.to_string(),
-        por: "PM-x".to_string(),
-        autor: None,
-    }
-}
 
 fn fila(por: &str, sha: &str) -> Map<String, Value> {
     let mut m = Map::new();
@@ -43,7 +32,6 @@ fn exigir_base<'a>(
     requeridas: &'a [String],
     filas: &'a [Map<String, Value>],
     misma: &'a dyn Fn(&str) -> bool,
-    revisiones: &'a [RevisionPm],
 ) -> Exigir<'a> {
     Exigir {
         pr: 7,
@@ -53,8 +41,6 @@ fn exigir_base<'a>(
         frenos: &[],
         requeridas,
         filas,
-        revisiones,
-        merge_dueno: &[],
         misma,
         buzon_de: &|_| String::new(),
         roles_de: &|_| Vec::new(),
@@ -97,7 +83,6 @@ fn exige_todas_las_firmas_sobre_el_head_exacto() {
             vec!["tecnica".to_string()]
         }
     };
-    let revisiones = vec![ok(HEAD_A)];
     let e = Exigir {
         pr: 7,
         sha: HEAD_A,
@@ -106,8 +91,6 @@ fn exige_todas_las_firmas_sobre_el_head_exacto() {
         frenos: &[],
         requeridas: &["po".to_string(), "tecnica".to_string()],
         filas: &filas,
-        revisiones: &revisiones,
-        merge_dueno: &[],
         misma: &|_| false,
         buzon_de: &buzon,
         roles_de: &roles,
@@ -147,48 +130,6 @@ fn politica_por_defecto_y_receta() {
     assert!(politica(true, Some(&dup)).is_err());
     let mala = vec!["inventado".to_string()];
     assert!(politica(true, Some(&mala)).is_err());
-}
-
-// APPROVALS-TO-PM change 3: protected zones are globs from config, never
-// hard-coded. Outside every zone no signature is required (the PM's
-// `revisar ok` plus a green gate merge); inside, the usual policy applies.
-#[test]
-fn zonas_protegidas_deciden_firmas_requeridas() {
-    let zonas = vec![
-        "crates/relay-gate/**".to_string(),
-        "crates/relay-engine/**".to_string(),
-        "crates/relay-core/**".to_string(),
-        ".agent-relay/proyecto.toml".to_string(),
-    ];
-    assert!(toca_zona(&zonas, &["crates/relay-gate/src/borrados.rs"]));
-    assert!(toca_zona(&zonas, &["crates/relay-engine/src/firmar.rs"]));
-    assert!(toca_zona(&zonas, &[".agent-relay/proyecto.toml"]));
-    assert!(!toca_zona(&zonas, &["scripts/worktree/away.py"]));
-    assert!(!toca_zona(&zonas, &[]));
-    assert!(!toca_zona(&[], &["crates/relay-gate/src/borrados.rs"]));
-    // Outside the zones nothing is required without UI: `revisar ok` plus the gate merge.
-    assert_eq!(
-        politica_zonas(false, false, None).unwrap(),
-        Vec::<String>::new()
-    );
-    // With UI the preview rule always applies, even outside every zone.
-    assert_eq!(
-        politica_zonas(true, false, Some(&["po".to_string()])).unwrap(),
-        vec!["po".to_string()]
-    );
-    assert_eq!(
-        politica_zonas(true, false, None).unwrap(),
-        vec!["po".to_string()]
-    );
-    // Inside the zones the usual policy still applies.
-    assert_eq!(
-        politica_zonas(false, true, None).unwrap(),
-        vec!["tecnica".to_string()]
-    );
-    assert_eq!(
-        politica_zonas(true, true, None).unwrap(),
-        vec!["po".to_string()]
-    );
 }
 
 #[test]
@@ -263,7 +204,6 @@ fn herencia_del_mismo_arbol_autoriza_sin_filas_nuevas() {
     let (buzon_mapa, roles_mapa) = mapas_claude();
     let filas = vec![fila("po", HEAD_A), fila("tecnica", HEAD_A)];
     let misma = |origen: &str| origen == HEAD_A;
-    let revisiones = vec![ok(HEAD_A)];
     let e = Exigir {
         pr: 7,
         sha: HEAD_B,
@@ -272,8 +212,6 @@ fn herencia_del_mismo_arbol_autoriza_sin_filas_nuevas() {
         frenos: &[],
         requeridas: &["po".to_string(), "tecnica".to_string()],
         filas: &filas,
-        revisiones: &revisiones,
-        merge_dueno: &[],
         misma: &misma,
         buzon_de: &|rol| buzon_mapa.get(rol).cloned().unwrap_or_default(),
         roles_de: &|buzon| roles_mapa.get(buzon).cloned().unwrap_or_default(),
@@ -297,13 +235,12 @@ fn arbol_distinto_y_rol_ajeno_no_heredan() {
     // test_mensaje_de_exigir_dice_sha_de_origen.
     let filas = vec![fila("tecnica", HEAD_A)];
     let requeridas = vec!["po".to_string(), "tecnica".to_string()];
-    let revisiones = vec![ok(HEAD_B)];
-    let e = exigir_base(HEAD_B, &requeridas, &filas, &|_| true, &revisiones);
+    let e = exigir_base(HEAD_B, &requeridas, &filas, &|_| true);
     let err = relay_engine::firmar::exigir(&e).unwrap_err();
     assert!(err.contains("faltan aprobaciones po"), "{err}");
     assert!(!err.contains("tecnica"), "{err}");
     let filas = vec![fila("po", HEAD_A)];
-    let e = exigir_base(HEAD_B, &requeridas, &filas, &|_| true, &revisiones);
+    let e = exigir_base(HEAD_B, &requeridas, &filas, &|_| true);
     let err = relay_engine::firmar::exigir(&e).unwrap_err();
     assert!(err.contains("faltan aprobaciones tecnica"), "{err}");
     assert!(err.contains(&HEAD_A[..12]), "{err}");
@@ -324,7 +261,6 @@ fn arbol_distinto_no_hereda_aunque_haya_firmas() {
     let (buzon_mapa, roles_mapa) = mapas_claude();
     let filas = vec![fila("po", HEAD_A), fila("tecnica", HEAD_A)];
     let requeridas = vec!["po".to_string(), "tecnica".to_string()];
-    let revisiones = vec![ok(HEAD_B)];
     let e = Exigir {
         pr: 7,
         sha: HEAD_B,
@@ -333,8 +269,6 @@ fn arbol_distinto_no_hereda_aunque_haya_firmas() {
         frenos: &[],
         requeridas: &requeridas,
         filas: &filas,
-        revisiones: &revisiones,
-        merge_dueno: &[],
         misma: &|_| false,
         buzon_de: &|rol| buzon_mapa.get(rol).cloned().unwrap_or_default(),
         roles_de: &|buzon| roles_mapa.get(buzon).cloned().unwrap_or_default(),
@@ -345,57 +279,40 @@ fn arbol_distinto_no_hereda_aunque_haya_firmas() {
     assert!(err.contains("tecnica"), "{err}");
 }
 
-/// REVISION-PM-EXIGIDA: sin firmas requeridas, el `ok` del PM es lo que
-/// falta; con él, el merge sigue.
+/// REVISION-UNICA-PO: the PO's signature on the head is the whole review;
+/// nothing else is demanded once it is there.
 #[test]
-fn without_a_pm_ok_nothing_queues_even_with_no_signatures_required() {
-    let revisiones: Vec<RevisionPm> = Vec::new();
-    let e = exigir_base(HEAD_A, &[], &[], &|_| false, &revisiones);
+fn the_pos_signature_alone_satisfies_the_decision() {
+    let requeridas = vec!["tecnica".to_string()];
+    let e = exigir_base(HEAD_A, &requeridas, &[], &|_| false);
     let err = relay_engine::firmar::exigir(&e).unwrap_err();
-    assert!(err.starts_with("falta revisar ok del PM"), "{err}");
-    let revisiones = vec![ok(HEAD_A)];
-    assert!(
-        relay_engine::firmar::exigir(&exigir_base(HEAD_A, &[], &[], &|_| false, &revisiones))
-            .is_ok()
-    );
+    assert!(err.contains("faltan aprobaciones tecnica"), "{err}");
+    let filas = vec![fila("tecnica", HEAD_A)];
+    let usadas =
+        relay_engine::firmar::exigir(&exigir_base(HEAD_A, &requeridas, &filas, &|_| false))
+            .unwrap();
+    assert_eq!(usadas.len(), 1);
 }
 
-/// Un `ok` hereda por la misma fusión (como la firma); con otro árbol no.
+/// REVISION-UNICA-PO (d): a live PM `devuelve` is a veto: it refuses even
+/// with the signature there.
 #[test]
-fn an_ok_inherits_through_the_same_merged_tree_only() {
-    let revisiones = vec![ok(HEAD_A)];
-    let e = exigir_base(HEAD_B, &[], &[], &|origen| origen == HEAD_A, &revisiones);
-    assert!(relay_engine::firmar::exigir(&e).is_ok());
-    let e = exigir_base(HEAD_B, &[], &[], &|_| false, &revisiones);
+fn a_live_return_vetoes_even_a_signed_head() {
+    let requeridas = vec!["tecnica".to_string()];
+    let filas = vec![fila("tecnica", HEAD_A)];
+    let frenos = vec!["T-1 devuelto por PM-x: falta evidencia".to_string()];
+    let e = Exigir {
+        frenos: &frenos,
+        ..exigir_base(HEAD_A, &requeridas, &filas, &|_| false)
+    };
     let err = relay_engine::firmar::exigir(&e).unwrap_err();
-    assert!(err.starts_with("falta revisar ok del PM"), "{err}");
+    assert!(err.contains("devuelto por PM-x"), "{err}");
 }
 
-/// El autor de un pedido propio nunca lo revisa: un `ok` suyo no cuenta.
+/// The owner's `/merge` is a signature like any other: the row `aprobar`
+/// writes naming the comment satisfies the policy on its own.
 #[test]
-fn the_author_never_reviews_its_own_request() {
-    let revisiones = vec![RevisionPm {
-        head: HEAD_A.to_string(),
-        por: "PO".to_string(),
-        autor: Some("PO".to_string()),
-    }];
-    let e = exigir_base(HEAD_A, &[], &[], &|_| false, &revisiones);
-    let err = relay_engine::firmar::exigir(&e).unwrap_err();
-    assert!(err.starts_with("falta revisar ok del PM"), "{err}");
-    let revisiones = vec![RevisionPm {
-        por: "PM-x".to_string(),
-        ..ok(HEAD_A)
-    }];
-    assert!(
-        relay_engine::firmar::exigir(&exigir_base(HEAD_A, &[], &[], &|_| false, &revisiones))
-            .is_ok()
-    );
-}
-
-/// El `/merge` del dueño ya existe: cuenta cuando la firma nombra el
-/// comentario que el motor leyó (el marcador del recibo).
-#[test]
-fn the_owners_merge_counts_when_the_signature_names_it() {
+fn the_owners_merge_signature_satisfies_the_policy() {
     let url = "https://github.com/o/r/pull/7#issuecomment-1";
     let mut firma = fila("po", HEAD_A);
     firma.insert(
@@ -403,14 +320,10 @@ fn the_owners_merge_counts_when_the_signature_names_it() {
         json!(format!("comentario /merge del dueño: {url}")),
     );
     let filas = vec![firma];
-    let merge_dueno = vec![(HEAD_A.to_string(), url.to_string())];
-    let revisiones: Vec<RevisionPm> = Vec::new();
-    let mut e = exigir_base(HEAD_A, &[], &filas, &|_| false, &revisiones);
-    e.merge_dueno = &merge_dueno;
+    let requeridas = vec!["po".to_string()];
+    let e = exigir_base(HEAD_A, &requeridas, &filas, &|_| false);
     assert!(relay_engine::firmar::exigir(&e).is_ok());
-    // Sin la firma que nombra el comentario, el marcador no basta.
-    let mut e = exigir_base(HEAD_A, &[], &[], &|_| false, &revisiones);
-    e.merge_dueno = &merge_dueno;
+    let e = exigir_base(HEAD_A, &requeridas, &[], &|_| false);
     assert!(relay_engine::firmar::exigir(&e).is_err());
 }
 
@@ -420,7 +333,6 @@ fn firma_unida_cubre_el_rol_pendiente() {
     // FirmaRolesUnidosTest::test_rojo_sin_fix_firma_po_antigua_cubre_tecnica_sin_ui.
     let (buzon_mapa, roles_mapa) = mapas_claude();
     let filas = vec![fila("po", HEAD_A)];
-    let revisiones = vec![ok(HEAD_A)];
     let e = Exigir {
         pr: 7,
         sha: HEAD_A,
@@ -429,8 +341,6 @@ fn firma_unida_cubre_el_rol_pendiente() {
         frenos: &[],
         requeridas: &["po".to_string(), "tecnica".to_string()],
         filas: &filas,
-        revisiones: &revisiones,
-        merge_dueno: &[],
         misma: &|_| false,
         buzon_de: &|rol| buzon_mapa.get(rol).cloned().unwrap_or_default(),
         roles_de: &|buzon| roles_mapa.get(buzon).cloned().unwrap_or_default(),
@@ -456,7 +366,6 @@ fn misma_sesion_del_rol_cubre_sin_segunda_firma() {
     // scripts/tests/unit/worktree/test_po_tecnico.py (kept file pins the
     // wiring; the decision lives here).
     let filas = vec![fila_sesion("po", HEAD_A, "opencode", "ses-9")];
-    let revisiones = vec![ok(HEAD_A)];
     let e = Exigir {
         pr: 7,
         sha: HEAD_A,
@@ -465,8 +374,6 @@ fn misma_sesion_del_rol_cubre_sin_segunda_firma() {
         frenos: &[],
         requeridas: &["po".to_string(), "tecnica".to_string()],
         filas: &filas,
-        revisiones: &revisiones,
-        merge_dueno: &[],
         misma: &|_| false,
         buzon_de: &|rol| rol.to_string(),
         roles_de: &|_| Vec::new(),

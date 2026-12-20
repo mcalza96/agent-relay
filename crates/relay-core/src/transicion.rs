@@ -345,11 +345,26 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
         // One lens's vote, the round's record and the legacy PM `ok` are
         // facts, not transitions: the round decides through its own
         // `Approved` or `Devuelto` (VEREDICTO-COMBINADO), the PM's `ok`
-        // through `Approved`.
+        // through `Approved`. A merged, closed or discarded request has no
+        // review left (REVISOR-MUERE-CON-PEDIDO): its reviewers were stopped
+        // by the terminal transition, so a late fact is rejected.
         Evento::Revisado { .. }
         | Evento::RevisionCaida { .. }
         | Evento::RoundDecided { .. }
-        | Evento::RevisionPm { .. } => Ok(Transicion::nueva(p.clone(), vec![])),
+        | Evento::RevisionPm { .. } => match p.estado() {
+            Estado::Mergeado | Estado::Cerrado | Estado::Descartado => Err(invalida(p, e)),
+            Estado::Alta
+            | Estado::Encolado
+            | Estado::Trabajando
+            | Estado::Entregado
+            | Estado::EnRevision
+            | Estado::PrAbierta { .. }
+            | Estado::Approved { .. }
+            | Estado::EnColaMerge
+            | Estado::Detenido
+            | Estado::Caido
+            | Estado::Devuelto => Ok(Transicion::nueva(p.clone(), vec![])),
+        },
     }
 }
 
@@ -434,10 +449,13 @@ fn detener_ultimo(p: &Pedido) -> Vec<Efecto> {
 }
 
 /// Effects of a terminal transition: stop the latest attempt's session and
-/// retire the request's worktree. Both are deduplicated by their outbox key
-/// (WORKTREE-AL-CERRAR: one effect, shared by close, drop and discard).
+/// the request's reviewers, and retire the request's worktree. All are
+/// deduplicated by their outbox key (WORKTREE-AL-CERRAR: one effect, shared
+/// by close and discard; REVISOR-MUERE-CON-PEDIDO: the reviewers stop
+/// before their worktree goes).
 fn terminales(p: &Pedido) -> Vec<Efecto> {
     let mut efectos = detener_ultimo(p);
+    efectos.push(Efecto::StopReviewers);
     efectos.push(Efecto::RetirarWorktree {
         pedido: p.id().clone(),
     });

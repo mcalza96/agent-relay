@@ -127,10 +127,7 @@ fn an_unsigned_merge_is_refused_and_queues_nothing() {
 #[test]
 fn a_signed_merge_queues_one_merge_row_with_its_origin() {
     let c = caso();
-    recibo(
-        &c,
-        json!({"revision": {"veredicto": "ok", "commit": c.head, "por": "PM-x"}}),
-    );
+    recibo(&c, json!({}));
     std::fs::write(
         c.gestion.join(".sesiones/aprobaciones.jsonl"),
         format!("{}\n", json!({"pr": 7, "sha": c.head, "por": "tecnica"})),
@@ -227,8 +224,7 @@ fn caso_firma_con_zonas(zonas: &str) -> CasoFirma {
     std::fs::write(
         root.join(".lanzar/T-1.delivery"),
         json!({"id": "T-1", "pr": 7, "status": "delivered",
-               "pr_head": head, "project": project, "commit": "c1",
-               "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}})
+               "pr_head": head, "project": project, "commit": "c1"})
         .to_string(),
     )
     .unwrap();

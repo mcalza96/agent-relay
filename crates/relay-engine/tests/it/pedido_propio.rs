@@ -59,11 +59,22 @@ fn forja(rama: &str, head: &str, autor: &str, yo: &str, estado: &str) -> FalsoGi
 }
 
 fn correr(c: &Caso, sha: &str, buzon: &str, gh: &FalsoGitHub) -> Result<String, String> {
+    correr_con(c, sha, buzon, gh, None)
+}
+
+fn correr_con(
+    c: &Caso,
+    sha: &str,
+    buzon: &str,
+    gh: &FalsoGitHub,
+    ticket: Option<&str>,
+) -> Result<String, String> {
     crear(&Propio {
         root: &c.root,
         project: &c.project,
         pr: 9,
         sha,
+        ticket,
         buzon,
         git: &GitCli,
         forja: gh,
@@ -179,14 +190,15 @@ fn revisar_como(c: &Caso, id: &str, por: &str) -> Result<Value, String> {
     .map(|h| h.fila)
 }
 
-/// No self-review: the PO that created the request cannot approve it; a PM can.
+/// REVISION-UNICA-PO: the PO's signature decides its own request, so its
+/// `revisar ok` is no longer refused (accepted, never needed); a PM's too.
 #[test]
-fn the_po_cannot_review_ok_its_own_request_but_a_pm_can() {
+fn the_po_and_a_pm_may_review_ok_the_own_request() {
     let c = caso("po/algo");
     let gh = forja("po/algo", &c.head, "dueno", "dueno", "open");
     let id = correr(&c, &c.head, "PO", &gh).unwrap();
-    let e = revisar_como(&c, &id, "PO").unwrap_err();
-    assert!(e.contains("no se aprueba a sí mismo"), "{e}");
+    let fila = revisar_como(&c, &id, "PO").unwrap();
+    assert_eq!(fila["veredicto"], "ok", "{fila}");
     let fila = revisar_como(&c, &id, "PM-nucleo").unwrap();
     assert_eq!(fila["veredicto"], "ok", "{fila}");
 }
@@ -218,6 +230,7 @@ fn a_project_that_does_not_own_the_inbox_is_refused() {
         project: &otro.project,
         pr: 9,
         sha: &c.head,
+        ticket: None,
         buzon: "PO",
         git: &GitCli,
         forja: &gh,
@@ -240,6 +253,7 @@ fn the_real_clock_stamp_is_accepted_by_the_event_log() {
         project: &c.project,
         pr: 9,
         sha: &c.head,
+        ticket: None,
         buzon: "PO",
         git: &GitCli,
         forja: &gh,
@@ -354,4 +368,197 @@ fn entorno() -> EntornoFalso {
         cuando: "2026-12-17T12:00:00-03:00".to_string(),
         ..EntornoFalso::default()
     }
+}
+
+/// No git: nothing is on main unless its receipt is closed.
+struct SinMain;
+
+impl relay_engine::proyeccion::Diffs for SinMain {
+    fn nombres(&self, _repo: &str, _rango: &str) -> Vec<String> {
+        Vec::new()
+    }
+    fn trabajo(&self, _dir: &str) -> Vec<String> {
+        Vec::new()
+    }
+    fn is_on_main(&self, _repo: &str, _sha: &str) -> bool {
+        false
+    }
+}
+
+const TICKET: &str = "T-UNO";
+
+/// The gestion of `c` with one pending ticket, `T-UNO`, on the lane of `PM-a`.
+fn tablero_con_ticket(c: &Caso) -> PathBuf {
+    let gestion = c.root.parent().unwrap().to_path_buf();
+    std::fs::write(c.root.join("PM-a.md"), "").unwrap();
+    let epica = gestion.join("epic-x");
+    std::fs::create_dir_all(epica.join("tickets")).unwrap();
+    std::fs::write(
+        epica.join("tickets").join(format!("{TICKET}.md")),
+        format!("# {TICKET}\n\nclase: mejora\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        epica.join("STATUS.md"),
+        format!(
+            "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n\
+             |---|---|---|---|---|---|---|\n\
+             | {TICKET} | pm/a |  | pending |  |  |  |\n"
+        ),
+    )
+    .unwrap();
+    gestion
+}
+
+/// Whether the launcher would offer `ticket` now (a row with no motive).
+fn se_ofrece(gestion: &Path, ticket: &str) -> bool {
+    let memo = gestion.join("memo");
+    std::fs::create_dir_all(&memo).unwrap();
+    let entrada = relay_engine::proyeccion::Entrada {
+        gestion,
+        casa: None,
+        ahora_min: None,
+        ahora_epoch: None,
+        memo_dir: &memo,
+        estados: None,
+    };
+    relay_engine::lanzables::evaluar(&relay_engine::proyeccion::leer(&entrada, &SinMain))
+        .iter()
+        .any(|f| f.ticket == ticket && f.motivo.is_none())
+}
+
+fn cerrado(base: &rusqlite::Connection, id: &str) -> bool {
+    base.query_row(
+        "SELECT cerrada_ts IS NOT NULL FROM compromiso WHERE id = ?1",
+        [id],
+        |f| f.get(0),
+    )
+    .unwrap()
+}
+
+/// PEDIDO-PROPIO-CON-TICKET (audit cases 3 and 6): a PO's own PR that
+/// implements a ticket is that ticket's request. While the PR is open the
+/// launcher does not offer the ticket again; its `Cerrado` closes the
+/// commitments on the ticket, integrates it and derives its row closed.
+#[test]
+fn an_own_pr_with_a_ticket_is_that_tickets_request_until_it_closes() {
+    let c = caso("po/algo");
+    let gestion = tablero_con_ticket(&c);
+    assert!(se_ofrece(&gestion, TICKET), "launchable before the PR");
+    let gh = forja("po/algo", &c.head, "dueno", "dueno", "open");
+    let id = correr_con(&c, &c.head, "PO", &gh, Some(TICKET)).unwrap();
+    // Named like any launched request of the ticket: the prefix is the ticket.
+    assert_eq!(
+        relay_core::ticket_id::ticket_de_pedido(&id).as_deref(),
+        Some(TICKET),
+        "{id}"
+    );
+    let e = entrada(&c.root, &id, &GitCli).unwrap();
+    assert_eq!(e["ticket"], json!(TICKET), "{e}");
+    assert!(
+        !se_ofrece(&gestion, TICKET),
+        "the open own PR must keep {TICKET} out of the launcher"
+    );
+
+    let db = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let objeto = format!("ticket:{TICKET}");
+    for (para, mid) in [("PO", "M-ticket"), ("PM-a", "espera-dep:T-UNO")] {
+        relay_log::compromiso::abrir(
+            &db,
+            para,
+            mid,
+            "motor",
+            "2026-12-17 12:00 +0000",
+            Some(&objeto),
+            relay_log::compromiso::PLAZO_SECS,
+        )
+        .unwrap();
+    }
+    // The close `cerrar` writes: the integration verified, then the receipt
+    // goes `closed`, which records `Cerrado`.
+    use relay_request::recibo_escritor::{actualizar, Cambio};
+    let mut verificado = serde_json::Map::new();
+    verificado.insert("verified".into(), json!(c.head));
+    let pasos = [
+        Cambio {
+            datos: verificado,
+            ..Cambio::default()
+        },
+        Cambio {
+            a: Some("closed".to_string()),
+            ..Cambio::default()
+        },
+    ];
+    for cambio in &pasos {
+        actualizar(&c.root, &id, cambio, "cerrar").unwrap();
+    }
+    for mid in ["M-ticket", "espera-dep:T-UNO"] {
+        assert!(cerrado(&db, mid), "{mid} stays open after Cerrado");
+    }
+    assert_eq!(
+        relay_log::compromiso::ticket_integrado(&db, TICKET).unwrap(),
+        Some(id.clone())
+    );
+    let tablero = relay_engine::tablero::tablero_de(&gestion);
+    let derivado: Vec<(String, String)> = relay_engine::tablero::diferencias(&gestion, &tablero)
+        .into_iter()
+        .map(|(_, t, _, d, _)| (t, d))
+        .collect();
+    assert!(
+        derivado.contains(&(TICKET.to_string(), "closed".to_string())),
+        "{derivado:?}"
+    );
+}
+
+/// Without `--ticket` nothing changes: the request is its own line `PO-<pr>`
+/// and leaves every ticket of the board alone.
+#[test]
+fn an_own_pr_without_a_ticket_leaves_the_board_alone() {
+    let c = caso("po/algo");
+    let gestion = tablero_con_ticket(&c);
+    let gh = forja("po/algo", &c.head, "dueno", "dueno", "open");
+    let id = correr(&c, &c.head, "PO", &gh).unwrap();
+    assert_eq!(id, pedido_de(9));
+    assert!(se_ofrece(&gestion, TICKET));
+}
+
+/// A returned own PR with a ticket gets its next attempt in the same line,
+/// still on the ticket; a ticket name that is not an id is refused.
+#[test]
+fn a_returned_own_pr_with_a_ticket_keeps_its_line_and_ticket() {
+    use relay_engine::revisar_aplicar::{revisar, Revision};
+    let mut c = caso("po/algo");
+    tablero_con_ticket(&c);
+    let mut gh = forja_con_lista(&c.head);
+    let primero = correr_con(&c, &c.head, "PO", &gh, Some(TICKET)).unwrap();
+    registrar_pr(&c, &primero, &c.head.clone(), &mut gh).unwrap();
+    revisar(&Revision {
+        root: &c.root,
+        id: &primero,
+        veredicto: "devuelve",
+        motivo: "falta un caso",
+        causa: "rojo-dev",
+        por: "PM-nucleo",
+        git: &GitCli,
+        forja: &FalsoGitHub::default(),
+        relay: Path::new("/no/existe/bin/relay"),
+    })
+    .unwrap();
+    let head = nuevo_head(&mut c);
+    let gh = forja_con_lista(&head);
+    let segundo = correr_con(&c, &head, "PO", &gh, Some(TICKET)).unwrap();
+    assert_eq!(segundo, format!("{primero}-1"));
+    let e = entrada(&c.root, &segundo, &GitCli).unwrap();
+    assert_eq!(e["ticket"], json!(TICKET), "{e}");
+    assert_eq!(e["retry"], json!(true), "{e}");
+    assert_eq!(
+        correr_con(&c, &head, "PO", &gh, Some(TICKET)).unwrap(),
+        segundo
+    );
+
+    let otro = caso("po/algo");
+    let gh = forja("po/algo", &otro.head, "dueno", "dueno", "open");
+    let e = correr_con(&otro, &otro.head, "PO", &gh, Some("no es id")).unwrap_err();
+    assert!(e.contains("--ticket"), "{e}");
+    assert!(relay_log::launches_at(&otro.root).is_empty());
 }

@@ -7,9 +7,6 @@
 /// Header template; a new mailbox starts with it.
 pub const HEADER: &str = "# Inbox of {pm}\n\nMessages to {pm}. Read the unread ones, act, then `relay inbox ack`. Never edit other rows.\n\n| Id | From | Sent | Message | Read |\n|---|---|---|---|---|\n";
 
-/// Date format of `store.py::FMT`.
-pub const FMT: &str = "%Y-%m-%d %H:%M %z";
-
 /// System senders: their `[bloqueo]` never escalates and gets no reply.
 pub const SYSTEM_SENDERS: &[&str] = &[
     "check",

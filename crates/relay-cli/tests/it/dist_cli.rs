@@ -262,3 +262,49 @@ fn install_deja_el_plugin_del_buzon_por_maquina_y_check_lo_verifica() {
     assert_eq!(code, 0, "{out}{err}");
     assert!(out.contains("plugin buzon-relay: instalado"), "{out}");
 }
+
+#[test]
+fn install_check_fails_when_an_installed_plugin_is_behind() {
+    // La skill ofrece 0.3.2 y `installed_plugins.json` registra 0.3.0:
+    // `--check` nombra ambas y falla.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let repo = tmp.path().join("repo");
+    let skill = tmp.path().join("skill");
+    for dir in [
+        &home,
+        &repo,
+        &skill.join("bin"),
+        &skill.join(".claude-plugin"),
+    ] {
+        std::fs::create_dir_all(dir).expect("dir");
+    }
+    std::fs::write(skill.join("SKILL.md"), "# skill\n").expect("SKILL.md");
+    std::fs::write(skill.join("bin/relay"), "").expect("bin/relay");
+    std::fs::write(
+        skill.join(".claude-plugin/marketplace.json"),
+        r#"{"plugins": [{"name": "buzon-relay", "version": "0.3.2"}]}"#,
+    )
+    .expect("marketplace");
+    let plugins = home.join(".claude/plugins");
+    std::fs::create_dir_all(&plugins).expect("plugins");
+    std::fs::write(
+        plugins.join("installed_plugins.json"),
+        format!(
+            r#"{{"version": 2, "plugins": {{"buzon-relay@agent-relay": [{{"scope": "project", "projectPath": "{}", "version": "0.3.0"}}]}}}}"#,
+            repo.display()
+        ),
+    )
+    .expect("installed");
+    let arg = repo.to_string_lossy().to_string();
+    let env = [
+        ("HOME", home.to_str().expect("home")),
+        ("RELAY_REPO", skill.to_str().expect("skill")),
+    ];
+    let vacia = "/tmp/ad-vacia-install-plugin-version";
+    let (code, out, err) = relay(&["install", &arg, "--adapters-dir", vacia], &env);
+    assert_eq!(code, 0, "{out}{err}");
+    let (code, out, err) = relay(&["install", &arg, "--adapters-dir", vacia, "--check"], &env);
+    assert_ne!(code, 0, "una versión atrasada falla --check: {out}{err}");
+    assert!(out.contains("0.3.0") && out.contains("0.3.2"), "{out}");
+}

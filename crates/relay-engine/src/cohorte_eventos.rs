@@ -63,15 +63,15 @@ pub fn rechazan_encolada(
 }
 
 /// Records, for every order of PR `pr` standing open on `head` without an
-/// approval of it, the approval `cubre` proved inherited from another head
+/// approval of it, the signature `cubre` proved inherited from another head
 /// with the same merged tree (COLA-REUBICA-ARBOL: a re-placed head keeps its
-/// review, no re-signing). The note cites the origin head. An exact-head
+/// signature, no re-signing). The note cites the origin head. An exact-head
 /// coverage records nothing: that approval is already the order's own.
 pub fn heredar_aprobacion(
     root: &Path,
     pr: u64,
     head: &str,
-    cubre: &crate::firmar::Cobertura,
+    cubre: &crate::firma_nativa::Cobertura,
     actor: &str,
     en: &str,
 ) -> Result<usize, String> {
@@ -98,7 +98,7 @@ pub fn heredar_aprobacion(
     let source = if cubre.del_dueno {
         ApprovalSource::Owner
     } else {
-        ApprovalSource::Pm
+        ApprovalSource::Supervisor
     };
     let quien = cubre.por.as_deref().unwrap_or(actor);
     let nota = format!(
