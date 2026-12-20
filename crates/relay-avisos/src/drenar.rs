@@ -171,8 +171,9 @@ pub trait Ejecutor {
         None
     }
     /// The supervisor's terms and life (epic-supervisor-unico). Default:
-    /// the historical owner term and an unverifiable life, so an escalation
-    /// is never waited on in vain.
+    /// the historical owner term and an unverifiable life; an unverifiable
+    /// supervisor waits the term like a live one (only a proven-dead one is
+    /// not waited for).
     fn supervisor(&self) -> crate::compromiso::Supervisor {
         crate::compromiso::Supervisor::default()
     }

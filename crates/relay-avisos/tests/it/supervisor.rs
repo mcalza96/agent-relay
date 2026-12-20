@@ -81,14 +81,19 @@ fn mundo() -> (tempfile::TempDir, rusqlite::Connection, PathBuf) {
 
 /// One undelivered `Escalated` outbox row, as `Efecto::Escalar` writes it.
 fn aviso_escalado(base: &rusqlite::Connection) {
+    aviso_escalado_de(base, "gate_red");
+}
+
+/// A further `Escalated` on the same order, with its own key.
+fn aviso_escalado_de(base: &rusqlite::Connection, clase: &str) {
     let cuerpo = serde_json::json!({
-        "pedido": PEDIDO, "tipo": "Escalated", "clase": "gate_red"
+        "pedido": PEDIDO, "tipo": "Escalated", "clase": clase
     })
     .to_string();
     base.execute(
         "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts)
          VALUES(?1, 'po', ?2, NULL)",
-        rusqlite::params![format!("{PEDIDO}:escalar:gate_red"), cuerpo],
+        rusqlite::params![format!("{PEDIDO}:escalar:{clase}"), cuerpo],
     )
     .expect("outbox row");
 }
@@ -209,5 +214,36 @@ fn an_unverifiable_supervisor_waits_the_owner_term_like_a_live_one() {
         textos(&inbox, "dueno").len(),
         1,
         "one owner notice per escalation"
+    );
+}
+
+/// A second `Escalated` on the same order with a now-dead supervisor must
+/// not inherit the first row's due instant: the term applies to the existing
+/// row too, so the owner hears on the same pass.
+#[test]
+fn a_second_escalated_with_a_terminated_supervisor_expires_now() {
+    let (_tmp, base, inbox) = mundo();
+    aviso_escalado(&base);
+    let viva = Doble::new(VidaSupervisor::Viva, 10 * 60);
+    pasa(&base, &inbox, T0, &viva);
+    assert!(textos(&inbox, "dueno").is_empty(), "not due yet");
+    aviso_escalado_de(&base, "gate_test");
+    let terminada = Doble::new(VidaSupervisor::Terminada, 10 * 60);
+    pasa(&base, &inbox, T0 + 1, &terminada);
+    let dueno = textos(&inbox, "dueno");
+    assert_eq!(
+        dueno.len(),
+        1,
+        "the second escalation expires at once: {dueno:?}"
+    );
+    assert!(
+        dueno[0].starts_with("[al-dueño] supervisor sin proceso"),
+        "{}",
+        dueno[0]
+    );
+    assert_eq!(
+        textos(&inbox, "PO").len(),
+        1,
+        "the dead mailbox gets no second decision"
     );
 }

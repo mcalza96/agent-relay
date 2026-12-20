@@ -288,13 +288,10 @@ fn datos(root: &Path, pedido: &str) -> Result<Datos, String> {
         .or_else(|| campo(r, "ticket"))
         .ok_or_else(|| format!("{pedido}: sin ticket para armar el rework"))?;
     // A role name is never a mailbox: the pm comes from the order, else from
-    // the `po` role's declared mailbox.
+    // the `po` role's resolved mailbox (the resolver always answers for `po`).
     let pm = campo(Some(&entrada), "pm")
         .or_else(|| campo(r, "pm"))
-        .or_else(|| relay_config::buzon_de_rol_en(root, "po"))
-        .ok_or_else(|| {
-            format!("{pedido}: sin pm ni buzón para el rol po (configura [roles] po)")
-        })?;
+        .unwrap_or_else(|| relay_config::po_de_en(root));
     let project = campo(Some(&entrada), "project")
         .or_else(|| campo(r, "project"))
         .ok_or_else(|| format!("{pedido}: sin proyecto para armar el rework"))?;
