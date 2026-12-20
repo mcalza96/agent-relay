@@ -793,25 +793,18 @@ fn lote_toma_hasta_cuatro_firmados_en_orden() {
 }
 
 #[test]
-fn lote_excluye_sin_firma_espera_otro_proyecto_entrega_y_tomada() {
+fn lote_excluye_sin_firma_otro_proyecto_entrega_y_tomada() {
     let mut pedidos = Vec::new();
     let base = 1_700_000_000.0;
     let lider = merge_lote_fila(&mut pedidos, 1, "/p/app", base);
     let buena = merge_lote_fila(&mut pedidos, 2, "/p/app", base + 1.0);
     let sin_firma = merge_lote_fila(&mut pedidos, 3, "/p/app", base + 2.0);
-    let espera = merge_lote_fila(&mut pedidos, 4, "/p/app", base + 3.0);
     let otra = merge_lote_fila(&mut pedidos, 5, "/p/otra", base + 4.0);
     let tomada = merge_lote_fila(&mut pedidos, 6, "/p/app", base + 5.0);
     let mut entrega = nuevo(&"e".repeat(40), "entrega", None, Some("T-1"));
     entrega.proyecto = "/p/app".to_string();
     entrega.ahora_ts = base + 6.0;
     cola::encolar(&mut pedidos, entrega).expect("valid enqueue");
-    pedidos
-        .iter_mut()
-        .find(|p| p.id == espera)
-        .expect("known row")
-        .resto
-        .insert("espera".to_string(), Value::from("firma"));
     pedidos
         .iter_mut()
         .find(|p| p.id == tomada)
@@ -824,7 +817,7 @@ fn lote_excluye_sin_firma_espera_otro_proyecto_entrega_y_tomada() {
         cola::lote_candidatos(&pedidos, &lider, &firmada, 4),
         vec![lider.clone(), buena.clone()]
     );
-    let _ = (sin_firma, espera, otra, tomada);
+    let _ = (sin_firma, otra, tomada);
 }
 
 #[test]

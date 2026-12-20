@@ -287,7 +287,7 @@ fn aprobar_sin_candados_ok_rechaza_el_merge_automatico_por_borrados() {
 }
 
 #[test]
-fn aprobar_sobre_una_espera_de_firma_no_escribe_la_cola() {
+fn aprobar_sobre_una_espera_no_escribe_la_cola() {
     let c = caso();
     // La firma se registra; quien mueve la cola es el drenador.
     let previa: Entrada = serde_json::from_value(json!({
@@ -296,7 +296,7 @@ fn aprobar_sobre_una_espera_de_firma_no_escribe_la_cola() {
         "etapa": "merge", "clase": "mejora", "ticket": "T-1",
         "quien": "PM-x", "estado": "espera", "encolado_ts": 1_700_000_000.0,
         "reintentos": 0, "veredicto": null,
-        "espera": "firma", "motivo": "espera: firma", "candados_ok": null,
+        "espera": "main", "motivo": "espera: main", "candados_ok": null,
     }))
     .unwrap();
     relay_gate::cola_io::escribir(&c.gestion, &[previa]).unwrap();

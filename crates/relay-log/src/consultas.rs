@@ -171,16 +171,17 @@ pub fn aprobada_cubre(base: &Connection, pedido: &str, head: &str) -> Result<boo
     Ok(n > 0)
 }
 
-/// Every approval the log holds (`Approved`, the legacy `Firmada`, and
-/// `RevisionPm`) as `{pedido, head, source, actor, nota, ts}`, oldest
-/// first. `source` is the stored one; a legacy row is read the way
-/// [`relay_core::evento::ApprovalSource::de_firmante`] reads it (a
-/// `RevisionPm` is the PM's). A row without a head is skipped: it settles
-/// nothing.
+/// Every approval the log holds (`Approved`, or the legacy `Firmada`) as
+/// `{pedido, head, source, actor, nota, ts}`, oldest first. `source` is the
+/// stored one; a legacy row is read the way
+/// [`relay_core::evento::ApprovalSource::de_firmante`] reads it. The legacy
+/// `RevisionPm` is not an approval (SU-9: the PM's review no longer
+/// approves), so it is never read here. A row without a head is skipped:
+/// it settles nothing.
 pub fn aprobaciones(base: &Connection) -> Result<Vec<Value>, Error> {
     let mut consulta = base.prepare(
         "SELECT pedido, actor, ts, datos FROM eventos
-         WHERE tipo IN ('Approved', 'Firmada', 'RevisionPm') ORDER BY id",
+         WHERE tipo IN ('Approved', 'Firmada') ORDER BY id",
     )?;
     let filas = consulta.query_map([], |fila| {
         Ok((
@@ -197,7 +198,7 @@ pub fn aprobaciones(base: &Connection) -> Result<Vec<Value>, Error> {
             motivo: e.to_string(),
         })?;
         // One reader of what an approval row means: the typed event already
-        // folds the legacy `Firmada` and `RevisionPm` into it.
+        // folds the legacy `Firmada` into it.
         let Ok(evento) = serde_json::from_value::<relay_core::evento::Evento>(datos.clone()) else {
             continue;
         };
@@ -1605,7 +1606,8 @@ mod finales_tests {
     }
 
     // PUNTO-UNICO-MERGE: every approval answers with its head and source;
-    // a legacy row reads by its signer and `RevisionPm` is the PM's.
+    // a legacy row reads by its signer. `RevisionPm` is not an approval
+    // (SU-9) and never appears.
     #[test]
     #[allow(clippy::unwrap_used)]
     fn approvals_carry_their_head_and_source() {
@@ -1695,7 +1697,6 @@ mod finales_tests {
                 ("P-1".into(), "aaaaaaa".into(), "supervisor".into()),
                 ("P-2".into(), "bbbbbbb".into(), "supervisor".into()),
                 ("P-2".into(), "ccccccc".into(), "pm".into()),
-                ("P-3".into(), "ddddddd".into(), "pm".into()),
             ]
         );
     }
