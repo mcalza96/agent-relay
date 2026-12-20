@@ -16,12 +16,44 @@ pub const SOLO_LECTURA: &str = "solo_lectura";
 /// default (15 %, at least 16k) applies.
 pub const COMPACTACION_BUFFER_TOKENS: u32 = 100_000;
 
-/// `{"compaction":{"buffer":N}}` merged over the file config:
-/// `OPENCODE_CONFIG_CONTENT` is a runtime override (later sources win on
-/// shared keys, the rest is preserved), never a replacement.
+/// One MCP server a `[mapa] herramientas` name starts: the server name and
+/// its argv. The core only passes names; the adapter knows its harness's
+/// config shape and how each map tool speaks MCP. Unknown names are skipped
+/// (fail-open: the launch never depends on a tool being installed).
+fn servidor_mcp(herramienta: &str) -> Option<(&'static str, &'static [&'static str])> {
+    match herramienta.trim().to_lowercase().as_str() {
+        "mcview" => Some(("mcview", &["mcview", "--mcp"])),
+        "codegraph" => Some(("codegraph", &["codegraph", "serve", "--mcp"])),
+        _ => None,
+    }
+}
+
+/// The `mcp` block for the declared map tools: one enabled local server per
+/// known tool, in the project's order and once per repeated name.
+fn mcp_de(herramientas: &[String]) -> Value {
+    let mut servidores = serde_json::Map::new();
+    for h in herramientas {
+        if let Some((nombre, argv)) = servidor_mcp(h) {
+            servidores
+                .entry(nombre.to_string())
+                .or_insert_with(|| json!({"type": "local", "command": argv, "enabled": true}));
+        }
+    }
+    Value::Object(servidores)
+}
+
+/// `OPENCODE_CONFIG_CONTENT` of a dev launch: the compaction buffer plus the
+/// MCP servers of `herramientas` (`[mapa] herramientas`). Merged over the
+/// file config (later sources win on shared keys, the rest is preserved),
+/// never a replacement.
 #[must_use]
-pub fn config_compactacion() -> String {
-    serde_json::json!({"compaction": {"buffer": COMPACTACION_BUFFER_TOKENS}}).to_string()
+pub fn config_lanzamiento(herramientas: &[String]) -> String {
+    let mut config = json!({"compaction": {"buffer": COMPACTACION_BUFFER_TOKENS}});
+    let mcp = mcp_de(herramientas);
+    if mcp.as_object().is_some_and(|m| !m.is_empty()) {
+        config["mcp"] = mcp;
+    }
+    config.to_string()
 }
 
 /// `OPENCODE_CONFIG_CONTENT` of the read-only profile: every action denied
@@ -41,21 +73,27 @@ pub fn config_solo_lectura(expected: &str) -> String {
     json!({"agents": {AGENTE_SOLO_LECTURA: agente}, "compaction": {"buffer": COMPACTACION_BUFFER_TOKENS}}).to_string()
 }
 
-/// The argv (without the prompt) that starts the dev titled `titulo`.
+/// The argv (without the prompt) that starts the dev titled `titulo`, with
+/// the MCP servers of `herramientas` in its config.
 ///
-/// With the read-only `perfil`, `expected` (the output path) is required.
+/// With the read-only `perfil`, `expected` (the output path) is required and
+/// no MCP server is added: that profile allows nothing but its output.
 pub fn comando(
     binario: &str,
     titulo: &str,
     perfil: Option<&str>,
     expected: Option<&str>,
+    herramientas: &[String],
 ) -> Result<Vec<String>, String> {
     let banderas = ["--title", titulo, "--format", "json"].map(str::to_string);
     if perfil != Some(SOLO_LECTURA) {
         return Ok([
             vec![
                 "env".to_string(),
-                format!("OPENCODE_CONFIG_CONTENT={}", config_compactacion()),
+                format!(
+                    "OPENCODE_CONFIG_CONTENT={}",
+                    config_lanzamiento(herramientas)
+                ),
                 binario.to_string(),
                 "run".into(),
             ],
@@ -127,6 +165,10 @@ pub struct Arranque<'a> {
     /// sets the child's cwd, so a harness that repeats it only does so when
     /// its own CLI needs the flag.
     pub directorio: Option<&'a str>,
+    /// Map tools the project declares (`[mapa] herramientas`), by the
+    /// names the config uses: the adapter registers them in its harness's
+    /// config where that harness supports MCP servers.
+    pub herramientas: &'a [String],
 }
 
 /// The only per-harness part of a launch: one launcher
@@ -182,7 +224,7 @@ pub struct LanzarOpencode;
 
 impl Lanzar for LanzarOpencode {
     fn comando(&self, a: &Arranque) -> Result<Vec<String>, String> {
-        let mut cmd = comando(a.binario, a.titulo, a.perfil, a.expected)?;
+        let mut cmd = comando(a.binario, a.titulo, a.perfil, a.expected, a.herramientas)?;
         if let Some(modelo) = a.modelo.filter(|m| !m.is_empty()) {
             cmd.push("--model".to_string());
             cmd.push(modelo.to_string());

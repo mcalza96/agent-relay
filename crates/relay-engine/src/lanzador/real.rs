@@ -208,6 +208,16 @@ impl<G: Git> Mundo for Real<'_, G> {
         } else {
             format!("dev-{}", texto(entry, "ticket"))
         };
+        let proyecto = Path::new(texto(entry, "project"));
+        let config = relay_config::leer(proyecto).ok();
+        // MAPA-COMO-HERRAMIENTA: the declared map tools travel as names, from
+        // `[mapa] herramientas`; the adapter decides how its harness
+        // registers them (MCP servers) and no tool is named here.
+        let herramientas = config
+            .as_ref()
+            .and_then(|c| c.mapa.as_ref())
+            .map(|m| m.herramientas.as_slice())
+            .unwrap_or_default();
         let a = Arranque {
             binario: self.binario,
             titulo: texto(entry, "title"),
@@ -216,6 +226,7 @@ impl<G: Git> Mundo for Real<'_, G> {
             buzon: &buzon,
             modelo: self.modelo,
             directorio: entry.get("directory").and_then(Value::as_str),
+            herramientas,
         };
         let cmd = self.adapter.comando(&a).map_err(FallaCli::Otra)?;
         let salida = relay_core::logs_dev::ruta_out(&qdir(self.root), texto(entry, "id"));
@@ -224,17 +235,16 @@ impl<G: Git> Mundo for Real<'_, G> {
         // child through the explicit allowlist of the harness's
         // `adapter.toml`; launcher credentials never do (known limit:
         // `~/.ssh` stays visible, no real sandbox).
-        let proyecto = Path::new(texto(entry, "project"));
         let mut entorno =
             super::entorno_dev::entorno_dev_para(self.harness, self.relay, dev_child_env(proyecto));
-        if let Ok(config) = relay_config::leer(proyecto) {
-            let (recursos, avisos) = relay_config::proyecto::cache_env(&config);
+        if let Some(config) = config.as_ref() {
+            let (recursos, avisos) = relay_config::proyecto::cache_env(config);
             for aviso in avisos {
                 eprintln!("[aviso] {aviso}");
             }
             super::entorno_dev::con_recursos(&mut entorno, recursos);
             let worktree = Path::new(texto(entry, "directory"));
-            if let Some(tmp) = crate::recursos::dev_tmpdir(&config, worktree) {
+            if let Some(tmp) = crate::recursos::dev_tmpdir(config, worktree) {
                 super::entorno_dev::con_recursos(
                     &mut entorno,
                     BTreeMap::from([("TMPDIR".to_string(), tmp.to_string_lossy().into_owned())]),
