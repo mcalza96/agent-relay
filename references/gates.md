@@ -51,7 +51,7 @@ A change to a gate or a threshold, in either direction, needs all three:
    motivates the change.
 2. **Tests that must still fail.** The ticket lists the cases that must keep being blocked. A
    change that also makes those pass is a loosened gate, not a fixed one.
-3. **A before/after measurement** on a hidden evaluation set, run by the PM. Record it with the
+3. **A before/after measurement** on a hidden evaluation set, run by the supervisor. Record it with the
    code hashes as a baseline (`templates/` has no baseline template, because a table in the review
    is enough).
 
@@ -61,21 +61,22 @@ reports. The dev does not change it.
 ### A test assertion is a gate
 
 Rewriting an assertion so that one's own change passes is changing a gate, and a commit message
-that says «gates intact» is a claim, not evidence. Before closing, the PM runs
+that says «gates intact» is a claim, not evidence. Before closing, the supervisor runs
 `relay candados <repo> <ticket's shas>`: it prints every assertion line the commits removed
 from a test file (a modified assertion counts, since its old line is gone), and exits 1 if there
-is any. Each one is either justified in the report (a rewrite that keeps what the test blocks)
-or goes to the human for the OK above.
+is any. The inverse lens classifies each one: either it is justified in the report (a rewrite that
+keeps what the test blocks) or it goes to the human for the OK above. The motor seals the
+justified ones and escalates the rest (`CANDADOS-POR-LENTE`).
 
 In opencode the launcher does it on its own: when a dev it started finishes, the motor
-runs the check over the dev's commits and sends the list to the PM, even if the dev already
-reported. Commits the PM makes itself after the dev finishes are only caught by the PM's own
-run. Why: in one project, 13 of the 21 commits that touched tests on one day removed assertions,
+runs the check over the dev's commits and hands the list to the inverse lens, even if the dev already
+reported. Commits the supervisor makes itself after the dev finishes are only caught by the
+supervisor's own run. Why: in one project, 13 of the 21 commits that touched tests on one day removed assertions,
 several under a message saying the gates were intact, and nobody looked.
 
 ## A red trunk: the ratchet
 
-«Tests pass with exit 0» never holds once the trunk is red, and then every PM invents its own
+«Tests pass with exit 0» never holds once the trunk is red, and then every session invents its own
 close: «my lane is green», «the failures are someone else's». Each red makes the next one
 invisible. In the project this skill comes from, the trunk carried 9 to 17 failing tests for days,
 and tickets closed on top of them.
@@ -108,7 +109,7 @@ ratchet by mutation: removing any of the three rules must break its lock.
 
 - **Iteration cases** are the examples the dev works against. The dev may see them and debug them.
 - **Validation cases** are separate inputs used only to judge whether the work generalizes. They
-  are chosen and run by the PM.
+  are chosen and run by the supervisor.
 - A case used to iterate is spent for validation. Once a dev has tuned against it, it no longer
   proves anything.
 - **Freeze the evidence.** Validation inputs are copied, hashed (sha256), and made read-only before
@@ -119,7 +120,7 @@ ratchet by mutation: removing any of the three rules must break its lock.
 
 - The hidden sets live in a folder the devs are told **never to read**. Every ticket prompt says
   so.
-- The PM runs the measurements and publishes only aggregate numbers in files the devs read:
+- The supervisor runs the measurements and publishes only aggregate numbers in files the devs read:
   precision, recall, and counts. Never publish item ids or content.
 - Label the sets honestly: a synthetic set and a real set give very different numbers. Report both.
 
@@ -175,8 +176,8 @@ the difference. Don't edit the evaluator that produced the earlier numbers.
   `prechequear`) demands the PO's signature (`aprobar`) over the registered
   head, inside or outside the `[firma]` zones, for dev PRs and for the PO's
   own requests alike; without it the merge is pending with «faltan
-  aprobaciones …». The PM's `revisar ok` is accepted but never required; a
+  aprobaciones …». The supervisor's `revisar ok` is accepted but never required; a
   live `revisar devuelve` still brakes. `[firma] zonas` no longer exempts a PR
-  from the signature (replaces APPROVALS-TO-PM); it only governs where the
+  from the signature (replaces the old approvals-to-mailbox rule); it only governs where the
   automatic reviewers may decide. A PR with UI keeps its
   preview rule.

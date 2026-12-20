@@ -61,7 +61,7 @@ What each role does:
 - **The PO**, when the gate logs or a structural query show a fixture repeated across files, opens
   one ticket for the primitive, the unicity rule with its ratchet, and a first batch of the
   heaviest files, measured before and after. It does not open one ticket per slow test.
-- **The PM** asks for the mcview outputs above in the dev's prompt, pasted literally. Before
+- **The supervisor** asks for the mcview outputs above in the dev's prompt, pasted literally. Before
   `revisar ok` it runs the uniqueness test again on the commit.
 - **The dev** extends the primitive instead of writing a local helper. If the primitive lacks
   something, the dev adds it there, with its own test.
@@ -102,8 +102,8 @@ alone.
 ## Don't repeat, don't poll
 
 - The full suite runs once per tree, in the gate. The dev runs only the affected files
-  (`-p`/`-k` or the affected-module list), until the closing verification. The PM verifies
-  with the gate row and never re-runs the suite. The PM re-runs everything anyway.
+  (`-p`/`-k` or the affected-module list), until the closing verification. The supervisor verifies
+  with the gate row and never re-runs the suite. It re-runs every other pasted command anyway.
 - Never wait with `sleep N` in a loop. Wait once, in the foreground: `wait <pid>`, the command
   itself with a long enough timeout, or a script that blocks on its own lock. If it takes longer
   than the timeout, raise the timeout.

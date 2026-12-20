@@ -24,7 +24,7 @@ command, and an output. «It was slow» is not a lesson.
 - **Mass, uniform failure points at the verifier.** A new gate reported 69 failures on a correct
   artifact: it resolved references from the wrong root. Before you fix a pattern written over free
   text, print the real line it should match.
-- **The ticket states the convention.** If the PM had to deduce a resolution rule by reading the
+- **The ticket states the convention.** If the supervisor had to deduce a resolution rule by reading the
   artifact, the dev had to deduce it too. Write it in the ticket.
 - **Plant the change the contract talks about.** If the contract says «artifact X changes», mutate
   a copy and confirm that the harness fails on exactly that case. Then restore the copy and run the
@@ -61,8 +61,8 @@ command, and an output. «It was slow» is not a lesson.
   look for files that shouldn't be versioned. Also check that deleted files have a copy somewhere.
 
 - **One checkout shared by many agents loses work to `stash`, `checkout`, `restore` and `reset`.**
-  On 2026-11-03 a PM ran `git checkout HEAD -- inbox/` and `git stash push --include-untracked`
-  then `drop`: the mailboxes of every PM went back twice, and other agents' uncommitted work went
+  On 2026-11-03 a session ran `git checkout HEAD -- inbox/` and `git stash push --include-untracked`
+  then `drop`: the mailboxes of every session went back twice, and other agents' uncommitted work went
   with them. Devs did the same to make `tsc` pass (`stash push --keep-index`, `pop`, `drop`,
   `reset HEAD`).
   - In a shared checkout an agent never runs `stash`, `checkout -- <path>`, `restore`, `reset`,
@@ -79,7 +79,7 @@ command, and an output. «It was slow» is not a lesson.
 - **Every worktree carries its own copy of the gate script.** An old copy skips the queue and the
   cache of the new one. The script's first act is to `exec` the copy of the main checkout
   (`git rev-parse --path-format=absolute --git-common-dir`).
-- **A dev that commits its own work skips the gate.** Only the PM commits, after the verification
+- **A dev that commits its own work skips the gate.** Only the verifier commits, after the verification
   of that exact sha (DoD 2).
 
 ## Supervision
@@ -87,7 +87,7 @@ command, and an output. «It was slow» is not a lesson.
 - **When the PO drowns, add a delivery director, not a second PO.** (Superseded on 2026-11-04: the
   director drowned in progress reports too, and became an auditor without a mailbox, measuring on
   demand. What it measures stays the same.) On 2026-11-03 the PO took about
-  one turn a minute, mostly status echoes from PMs. The human put one agent over the PO:
+  one turn a minute, mostly status echoes from the team. The human put one agent over the PO:
   - it reads the runtime's own records every 10 minutes (`relay control <repo> [minutes]`), never
     the agents' accounts: duplicate devs on one ticket, forbidden git or `kill` commands, ungated
     commits, reverted mailboxes, the PO's turns per window;
@@ -109,7 +109,7 @@ command, and an output. «It was slow» is not a lesson.
 
 ## Environment and permissions
 
-- **Workers often have fewer permissions than the PM.** They may be sandboxed from writing to
+- **Workers often have fewer permissions than the supervisor.** They may be sandboxed from writing to
   `/tmp`, blocked from running heredocs or interpreters through pipes, or running as a different
   uid. Write tickets that work under those limits.
 - **A file the agent is forbidden to edit.** When a ticket needs a change to a guarded file, use an
@@ -119,7 +119,7 @@ command, and an output. «It was slow» is not a lesson.
 - **Ownership problems can't be fixed from inside an unprivileged container.** Block the ticket
   with the exact command to run on the host. Use a targeted `find ... -user X -exec chown`, never a
   recursive chown of the root.
-- **A binary on the PM's PATH may be missing from the worker's PATH.** Resolve it explicitly, pass
+- **A binary on the supervisor's PATH may be missing from the worker's PATH.** Resolve it explicitly, pass
   `env`, and try N=1 before N=8.
 - **Free or rate-limited models can hang instead of failing.** The worker stays alive and silent
   until a timeout kills it. When tasks always die at the same elapsed time, read the agent runtime's

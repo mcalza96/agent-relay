@@ -30,7 +30,7 @@ A test is worth the regressions it catches, not its lines or its count.
 
 ## The review recipe
 
-PM-calidad runs it after each ticket of the quality epic closes, and once a
+The supervisor runs it after each ticket of the quality epic closes, and once a
 week. Every number comes from these exact commands, so before and after can be
 compared. The results are a dated row in
 `epic-calidad-tests/reports/SUITE-HEALTH.md`.

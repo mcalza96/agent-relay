@@ -1,7 +1,7 @@
 # Traceability: one-shot sessions, logbooks, and the runtime's own records
 
 The biggest gain in the project this skill comes from was cutting **cycle time**: the time from a
-ticket (or a PM observation) to a verified result. Fast test suites helped, and so did catching
+ticket (or a supervisor observation) to a verified result. Fast test suites helped, and so did catching
 waste in how the agents worked. Neither works unless you can see where the time goes. This file is
 about seeing it.
 
@@ -21,7 +21,7 @@ What this buys:
 Enforcement:
 - The prompt says it (`templates/PROMPT.md`): «This session does only this task. When the report is
   written, stop. If you get another request, answer that it needs a new session.»
-- The PM checks it in the runtime's records: a dev session with more than one user prompt is a
+- The supervisor checks it in the runtime's records: a dev session with more than one user prompt is a
   process failure, and it is recorded in the review.
 - Humans count too: a follow-up question to the dev after the report is a second task. Ask it in
   the next session's prompt instead.
@@ -39,13 +39,13 @@ No times and no counts, because those come from the runtime's records. Agents es
 in the original project an agent wrote 23:00 for work done at 18:26. The logbook is the editorial
 part: why the agent took the path it took. The records are the verifiable part.
 
-The PM compares them. If the logbook says «ran the suite once» and the records show six runs, that
+The supervisor compares them. If the logbook says «ran the suite once» and the records show six runs, that
 is a finding, just like a mismatch in the evidence.
 
 ## 3. The numbers come from the runtime, not from a copy of it
 
 The agent runtime already stores every session: its prompts, each tool call with its command and
-output, and its timestamps. The PM queries that store directly, read-only, when it reviews a task.
+output, and its timestamps. The supervisor queries that store directly, read-only, when it reviews a task.
 There is no second database to ingest, build, and keep in sync.
 
 Why not a trace database of our own: the skill shipped one (`tracer.py`, about 600 lines). In the
@@ -53,7 +53,7 @@ project this skill comes from, nobody ever ingested a session, so the Definition
 recorded trace that could not exist, and closes went on without it. A rule nobody can meet teaches
 agents to skip rules. The queries below answer the same questions from the source.
 
-What the PM looks at, per dev session:
+What the supervisor looks at, per dev session:
 
 | Question | Where it comes from |
 |---|---|
@@ -62,7 +62,7 @@ What the PM looks at, per dev session:
 | How many test runs? | shell calls whose command matches the suite command |
 | Re-reads, failures, hangs | tool calls per file, tool calls that ended in error, the slowest call |
 | What did it really run? | the shell calls, with their output (rule 2) |
-| Did it tell its PM? | a `relay inbox send --to <PM>` among its shell calls |
+| Did it tell its mailbox? | a `relay inbox send --to <buzón>` among its shell calls |
 
 `adapters/opencode.md` («Measuring a session») has the queries for opencode. For another runtime,
 write the same few queries against its store.

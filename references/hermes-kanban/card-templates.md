@@ -89,7 +89,7 @@ Every claim has an opened URL, and the URL is about what the claim says.
 ## Spec mistakes that already cost a lot
 
 - **A spec that describes instead of specifying.** "Implement the token system" names no file, so
-  the dev picks one, and picks differently from what the PM had in mind.
+  the dev picks one, and picks differently from what the supervisor had in mind.
 - **No *Out of scope* section.** The dev refactors too much and the diff stops being reviewable.
 - **A contract with no command.** "Check that it works" is not a contract. A command with an exit
   code is.
