@@ -109,6 +109,98 @@ fn encargo<'a>(c: &'a Caso, f: &'a FakeGitHub) -> Encargo<'a> {
     }
 }
 
+/// PRECHEQUEO-UNICO (b): a clean sync with main keeps the signature and the
+/// `candados_ok` seal: both inherit over the same merged tree.
+#[test]
+fn a_clean_sync_with_main_keeps_the_signature_and_the_locks() {
+    use relay_engine::firma_nativa::{juzgar, Juicio};
+    let c = caso_firma();
+    // The signature on the head as it stands (the legacy row the reader takes).
+    std::fs::write(
+        c.gestion.join(".sesiones/aprobaciones.jsonl"),
+        format!("{}\n", json!({"pr": 7, "sha": c.head, "por": "tecnica"})),
+    )
+    .unwrap();
+    // main advances on another file, from the base (the PR's own branch tip
+    // is not main).
+    let base_main = c
+        ._repo
+        .git(&["rev-parse", "refs/remotes/origin/main"])
+        .unwrap();
+    c._repo
+        .git(&["checkout", "-q", "--detach", &base_main])
+        .unwrap();
+    std::fs::write(c.project.join("otro.txt"), "main\n").unwrap();
+    c._repo.git(&["add", "."]).unwrap();
+    c._repo.git(&["commit", "-qm", "main avanza"]).unwrap();
+    let nuevo_main = c._repo.git(&["rev-parse", "HEAD"]).unwrap();
+    c._repo
+        .git(&["update-ref", "refs/remotes/origin/main", &nuevo_main])
+        .unwrap();
+    // The PR brings main in: a clean sync (merge commit).
+    c._repo
+        .git(&["checkout", "-q", "--detach", &c.head])
+        .unwrap();
+    c._repo
+        .git(&["merge", "-q", "-m", "sync con main", &nuevo_main])
+        .unwrap();
+    let synced = c._repo.git(&["rev-parse", "HEAD"]).unwrap();
+    assert_ne!(synced, c.head);
+    // Re-registered on the synced head, carrying the seal of the old one.
+    crate::recibo_tipado::escribir(
+        &c.root,
+        &json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": synced,
+                "project": c.project, "commit": "c1",
+                "candados_ok": "M-1: asserts movidos", "candados_ok_head": c.head}),
+    );
+    let juicio = Juicio {
+        project: &c.project,
+        root: &c.root,
+        gestion: &c.gestion,
+        pr: 7,
+        sha: &synced,
+        ui: Some(false),
+        git: &GitCli,
+    };
+    let usadas = juzgar(&juicio).unwrap_or_else(|e| panic!("la firma se hereda: {e}"));
+    assert!(
+        usadas
+            .iter()
+            .any(|u| u.fila.get("sha").and_then(Value::as_str) == Some(c.head.as_str())),
+        "{usadas:?}"
+    );
+    assert_eq!(
+        candados_ok_vigente(&c.root, 7, None, Some(&synced))
+            .unwrap()
+            .as_deref(),
+        Some("M-1: asserts movidos"),
+        "el sello se hereda por la misma fusión"
+    );
+}
+
+/// PRECHEQUEO-UNICO (e): outside the `[firma]` zones `aprobar` answers that
+/// the signature is not required and writes none.
+#[test]
+fn aprobar_outside_the_zones_answers_not_required() {
+    let c = caso_firma_con_zonas("[\"docs/**\"]");
+    let fila = firmar(&c, &c.head).unwrap();
+    assert_eq!(fila["estado"], "firma-no-requerida", "{fila}");
+    assert!(
+        fila["motivo"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("firma no requerida"),
+        "{fila}"
+    );
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(&c.root));
+    assert!(
+        base.and_then(|b| relay_log::firmas(&b).ok())
+            .unwrap_or_default()
+            .is_empty(),
+        "no se escribe firma fuera de zona"
+    );
+}
+
 #[test]
 fn an_unsigned_merge_is_refused_and_queues_nothing() {
     let c = caso();

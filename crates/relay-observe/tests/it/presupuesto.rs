@@ -20,9 +20,6 @@ impl Puerto for Tienda {
     fn totales(&self, sid: &str) -> Option<Totales> {
         self.totales.get(sid).copied()
     }
-    fn relevar(&mut self, _b: &str, _s: &str, _c: i64) -> bool {
-        false
-    }
     fn totales_ventana(&self, sid: &str, _d: f64, _h: f64) -> Option<(i64, i64, i64)> {
         self.ventana.get(sid).copied()
     }

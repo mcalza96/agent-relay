@@ -128,7 +128,9 @@ pub(crate) fn sweep_close(
         String::new()
     };
     if action == "discard" && receipt.is_some_and(|r| r.get("commit").is_some()) {
-        return match crate::dev_worktree_descartar::descartar(&root, id, "superseded", &GitCli) {
+        // No PM decision behind a sweep: the cause comes from the recorded
+        // event (the stored discard cause), never typed by hand.
+        return match crate::dev_worktree_descartar::descartar_con(&root, id, None, false, &GitCli) {
             Ok(_) => Some(format!(
                 "discarded {}: superseded delivery{saved}",
                 path.display()

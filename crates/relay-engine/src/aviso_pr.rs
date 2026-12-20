@@ -1,13 +1,11 @@
 //! The «PR listo» notice of `registrar-pr` (RUST-66 B): ports
-//! `register._avisar_pr_al_po`, `parte_candados`, `encargo_candados` and
-//! `prefirma.aviso_sin_ui`. One `[encargo]` per signing mailbox, with the
-//! presign mark; the holder of the lock authorization gets one lock
-//! request per (PR, head) unless its signature request already carries
-//! the locks part. When a
+//! `register._avisar_pr_al_po`, `parte_candados` and `prefirma.aviso_sin_ui`.
+//! One `[encargo]` per signing mailbox, with the
+//! presign mark; the locks are one line of that same encargo. When a
 //! current signature already covers the head, a one-line `[estado]`
 //! replaces the signature encargo instead. Outside every protected
 //! `[firma]` zone (no UI) no signature is required at all: the PO gets
-//! an informative `[aviso]` instead of any `[encargo]`.
+//! no `[encargo]`.
 
 use crate::decisiones_entrega::{decisiones, ruta_reporte};
 use crate::prefirma::{borrados_de_pr, globs_de};
@@ -30,33 +28,6 @@ fn campo<'a>(v: &'a Value, k: &str) -> &'a str {
 pub fn parte_candados(pr: u64, head: &str, borrados: &[Hallazgo]) -> String {
     format!(
         "candados: {}; aprobar --pr {pr} --sha {head} --candados-ok \"<M-NNN>: <motivo>\"",
-        resumen(borrados, 3)
-    )
-}
-
-/// The PM's request to ask for the lock authorization before signing.
-pub fn encargo_candados(entry: &Value, data: &Value, borrados: &[Hallazgo]) -> String {
-    let ticket = Some(campo(entry, "ticket"))
-        .filter(|t| !t.is_empty())
-        .unwrap_or(campo(entry, "id"));
-    let head = campo(data, "pr_head");
-    let reemplazos: Vec<String> = borrados
-        .iter()
-        .map(|h| {
-            format!(
-                "--reemplazo {}::{}",
-                h.ruta,
-                h.linea.chars().take(60).collect::<String>()
-            )
-        })
-        .collect();
-    let comando = format!(
-        "relay inbox send --pide candados-ok --ticket {ticket} --head {head} {} \"reemplazo declarado en el reporte de {ticket}\"",
-        reemplazos.join(" ")
-    );
-    format!(
-        "[encargo] PR #{} borra {}; antes de firmar pide la autorización con: {comando}",
-        data.get("pr").and_then(Value::as_u64).unwrap_or(0),
         resumen(borrados, 3)
     )
 }
@@ -85,6 +56,11 @@ fn covering_signature_sha(
     ui: bool,
     git: &dyn Git,
 ) -> Option<String> {
+    // Without any signature row nothing can cover the head: skip the
+    // judgement (and the reads it does).
+    if relay_request::recibos::firmas_de_pr(gestion, pr).is_empty() {
+        return None;
+    }
     let used = crate::firma_nativa::juzgar(&crate::firma_nativa::Juicio {
         project,
         root,
@@ -180,12 +156,6 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
         Vec::new()
     };
     let candados = (!borrados.is_empty()).then(|| parte_candados(pr, head, &borrados));
-    let pide_candados = (!borrados.is_empty()).then(|| encargo_candados(entry, data, &borrados));
-    // The candados-ok authorization belongs to the role that holds it,
-    // resolved from the management like every other role mailbox: the
-    // request must reach the signer, not the PM that owns the pedido.
-    let autoriza = relay_config::po_con_accion(a.root, "autoriza:candados-ok");
-    let pm = Some(autoriza.as_str()).filter(|p| !p.is_empty());
     let mut por_buzon: Vec<(String, Vec<String>)> = Vec::new();
     for firma in &firmas {
         let buzon = buzon_de_rol_en(a.root, firma).unwrap_or_default();
@@ -208,8 +178,6 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     let gestion = a.root.parent().unwrap_or(a.root);
     let covering = covering_signature_sha(a.root, gestion, project, pr, head, con_ui, a.git);
     let mut mid = None;
-    let en_la_firma =
-        covering.is_none() && pm.is_some_and(|p| por_buzon.iter().any(|(b, _)| b == p));
     if let Some(covering_sha) = &covering {
         if !status_notice_sent(a.root, &objeto, head) {
             let text = format!(
@@ -253,13 +221,6 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
                 texto.push_str("\n\ncriterios: ");
                 texto.push_str(tabla);
             }
-            // One registration, one message per mailbox
-            // (AVISOS-RESULTADO-A-EVENTO): the holder of the lock
-            // authorization gets its request inside the signature request.
-            if let (Some(pide), true) = (&pide_candados, pm == Some(buzon.as_str())) {
-                texto.push_str("\n\n");
-                texto.push_str(pide.strip_prefix(ETIQUETA).unwrap_or(pide));
-            }
             let texto = texto_con(&texto, &prefirma);
             let envio = Envio {
                 clase: "firma",
@@ -277,41 +238,6 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
                 mid = enviado;
             }
         }
-    }
-    if let (Some(texto), false) = (&pide_candados, en_la_firma) {
-        let envio = Envio {
-            clase: "tecnico",
-            remitente: "registrar-pr",
-            texto,
-            ticket,
-            pr: Some(pr),
-            pm,
-            objeto: Some(&objeto),
-            head: Some(head),
-            hecho: None,
-        };
-        enviar(a.root, &envio, a.entorno)?;
-    }
-    if covering.is_none()
-        && !firmas.is_empty()
-        && ui == Some(false)
-        && !por_buzon.iter().any(|(b, _)| *b == po)
-    {
-        let texto = format!(
-            "[aviso] PR #{pr} registrado sin UI {alcance} head {}): sin preview, el encargo fue a la \
-             firma tecnica; sin acción requerida. {token}",
-            head.get(..12).unwrap_or(head)
-        );
-        let envio = Envio {
-            clase: "estado",
-            remitente: "registrar-pr",
-            texto: &texto_con(&texto, &prefirma),
-            pr: Some(pr),
-            objeto: Some(&objeto),
-            head: Some(head),
-            ..Envio::default()
-        };
-        enviar(a.root, &envio, a.entorno)?;
     }
     Ok(mid)
 }
@@ -442,25 +368,26 @@ pub fn linea_aviso(a: &LineaAviso) -> String {
                 .unwrap_or(&cuerpo);
             cuerpo = format!(
                 "{} {cola_corta}",
-                cabecera[..cabecera
-                    .len()
-                    .saturating_sub(cola_corta.len() + 1)
-                    .min(cabecera.len())]
-                    .trim_end()
+                cortar(cabecera, tope.saturating_sub(cola_corta.len() + 1)).trim_end()
             );
         } else {
             let cola_corta = format!("{url} {token}");
             cuerpo = format!(
                 "{} {cola_corta}",
-                cuerpo[..cuerpo
-                    .len()
-                    .saturating_sub(cola_corta.len() + 1)
-                    .min(cuerpo.len())]
-                    .trim_end()
+                cortar(&cuerpo, tope.saturating_sub(cola_corta.len() + 1)).trim_end()
             );
         }
     }
-    cuerpo.get(..tope).unwrap_or(&cuerpo).to_string()
+    cortar(&cuerpo, tope).to_string()
+}
+
+/// `s` cut to at most `n` bytes, on a char boundary.
+fn cortar(s: &str, n: usize) -> &str {
+    let mut fin = n.min(s.len());
+    while fin > 0 && !s.is_char_boundary(fin) {
+        fin -= 1;
+    }
+    &s[..fin]
 }
 
 /// `gate <resultado> <corridos>/<fallidos>/<errores>` of the head row.

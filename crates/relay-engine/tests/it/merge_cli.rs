@@ -11,6 +11,7 @@
 use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::Repo;
 use relay_engine::lanzamiento::ubicacion;
+use relay_engine::merge_auto::{merge_si_cumple, Auto, Resultado, Veredicto};
 use relay_engine::merge_cli::{mergear, Mergear, MSJ_SIN_ROJO_CON_PEDIDO};
 use relay_engine::merge_encolar::{encolar_merge, Encargo, Salida};
 use relay_engine::merge_previo::Previo;
@@ -214,6 +215,33 @@ fn refusals_are_errors_and_queue_nothing() {
         ..por_pr(&c, &f)
     };
     assert!(mergear(&sin_firma).is_err());
+    assert!(relay_gate::cola_io::leer(&c.gestion).unwrap().is_empty());
+}
+
+/// PRECHEQUEO-UNICO (d): the manual `mergear` and the drainer take the same
+/// decision when the signature is missing: one pending motive, no alarm, no
+/// queue row.
+#[test]
+fn the_manual_merge_and_the_drainer_decide_the_same_without_a_signature() {
+    let c = caso();
+    lanzar(&c, &["T-1"]);
+    recibo(&c, "T-1", json!({}));
+    std::fs::write(c.gestion.join(".sesiones/aprobaciones.jsonl"), "").unwrap();
+    let f = FakeGitHub::default();
+    let manual = mergear(&por_pr(&c, &f)).unwrap_err();
+    let auto = merge_si_cumple(&Auto {
+        root: &c.root,
+        pr: 7,
+        git: &GitCli,
+        forja: &f,
+        relay: Path::new("/no/existe/bin/relay"),
+    })
+    .unwrap();
+    let motivo = match auto {
+        Veredicto::Procede(Resultado::Pendiente(m)) => m,
+        otro => panic!("{otro:?}"),
+    };
+    assert_eq!(manual, motivo, "misma decisión en los dos caminos");
     assert!(relay_gate::cola_io::leer(&c.gestion).unwrap().is_empty());
 }
 

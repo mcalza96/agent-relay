@@ -523,9 +523,14 @@ fn a_text_conflict_with_main_returns_the_request() {
         .unwrap()
         .estado()
         .clone();
+    // ROJO-MERGE-A-DEV: the conflict returns the request and the motor's
+    // rework relaunches it at once, so the projection already moved on.
+    // The red merge verdict (`GateTerminado` red) is the return: one round.
+    let ronda = relay_engine::rework::ronda(&root, REQUEST_ID).unwrap();
+    assert_eq!(ronda, 1, "the conflict returns the request\n{out}\n{err}");
     assert_eq!(
         estado,
-        relay_core::estado::Estado::Devuelto,
-        "the conflict returns the request\n{out}\n{err}"
+        relay_core::estado::Estado::Encolado,
+        "the rework relaunches the returned request\n{out}\n{err}"
     );
 }

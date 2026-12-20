@@ -3,7 +3,7 @@
 //!
 //! Registration stores `preview_wait = {sha, since, ultimo}` when
 //! `deploy::estado` reports pending (see [`espera_para`]). Each daemon drain
-//! pass (`daemon::tick`, next to `trabados_pase`) runs [`pasar`]: for every
+//! pass (`daemon::tick`) runs [`pasar`]: for every
 //! receipt with a wait whose PR is still open on the same head, it polls
 //! `deploy::estado` at most every [`CADENCE_S`] seconds, sends ONE
 //! `[encargo]` to the PO mailbox when the preview deploys or fails (with the

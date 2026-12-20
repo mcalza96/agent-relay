@@ -408,6 +408,13 @@ impl Mailbox {
         result
     }
 
+    /// Appends the system note `nota` to one unread live row and stamps it
+    /// read: the one primitive behind every annotated notice (`reemplazar`,
+    /// a resolved order). A read or unknown row stays as it is.
+    pub fn anotar_no_leido(&self, id: &str, nota: &str, cuando: &str) -> Result<bool, Error> {
+        self.rewrite_unread(id, Some((cuando, "")), |texto| format!("{texto} ({nota})"))
+    }
+
     fn rewrite_unread_locked(
         &self,
         id: &str,

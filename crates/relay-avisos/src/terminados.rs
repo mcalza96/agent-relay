@@ -54,6 +54,15 @@ pub fn leer_registro(raiz: &Path) -> Vec<Lanzamiento> {
         .collect()
 }
 
+/// Is this launch record a review round's? `rol` when it survived, else the
+/// request-id prefix (`REV-`), the same two signs the engine uses.
+fn es_revision(v: &serde_json::Value) -> bool {
+    v.get("rol").and_then(serde_json::Value::as_str) == Some("revisor")
+        || v.get("id")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|id| id.starts_with("REV-"))
+}
+
 fn de_fila(v: &serde_json::Value) -> Option<Lanzamiento> {
     let (Some(sesion), Some(pm)) = (texto(v, "session"), texto(v, "pm")) else {
         return None;
@@ -69,6 +78,12 @@ fn de_fila(v: &serde_json::Value) -> Option<Lanzamiento> {
         _ => !relay_harness::lanzar_opencode::es_sesion_opencode(&sesion),
     };
     if foraneo {
+        return None;
+    }
+    // Un revisor nunca entrega: su fin se mide por su veredicto en
+    // `.lanzar/revisiones`, no por commits, y el aviso de dev terminado no
+    // habla por él (CAUSA-DESCARTE-SEPARADA).
+    if es_revision(v) {
         return None;
     }
     Some(Lanzamiento {

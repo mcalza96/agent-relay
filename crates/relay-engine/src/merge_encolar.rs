@@ -40,7 +40,9 @@ pub enum Salida {
 }
 
 /// The lock authorization in force: the explicit one, or the one
-/// registered over `head` in a receipt of the PR (fail closed).
+/// registered over `head` in a receipt of the PR (fail closed). A seal on
+/// another head still covers `head` when their fusion with main is the same
+/// tree (a clean sync keeps it, like the signature).
 pub fn candados_ok_vigente(
     root: &Path,
     pr: u64,
@@ -53,7 +55,19 @@ pub fn candados_ok_vigente(
         .iter()
         .filter_map(|id| docs.get(id).cloned().flatten())
         .collect();
-    Ok(crate::firma_ops::candados(pr, explicito, head, &lista))
+    let project = lista
+        .iter()
+        .find_map(|d| d.get("project").and_then(Value::as_str))
+        .map(PathBuf::from);
+    let misma = |origen: &str| match (project.as_deref(), head) {
+        (Some(p), Some(h)) => {
+            relay_git::fusion::misma_fusion(&relay_git::arbol::GitCli, p, origen, h, None)
+        }
+        _ => false,
+    };
+    Ok(crate::firma_ops::candados_en(
+        pr, explicito, head, &lista, &misma,
+    ))
 }
 
 /// `clase: bug` counts only in a valid header validated by a signer mailbox.

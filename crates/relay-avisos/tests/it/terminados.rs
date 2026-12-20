@@ -168,6 +168,20 @@ fn dead_archived_session_opens_a_ticket_obligation() {
     assert_eq!(mundo.marcas(), vec!["ses_1".to_string()]);
 }
 
+/// CAUSA-DESCARTE-SEPARADA: un revisor nunca entrega; su fin se mide por su
+/// veredicto en `.lanzar/revisiones`, así que no abre encargo de dev.
+#[test]
+fn a_finished_reviewer_opens_no_dev_obligation() {
+    let mut mundo = Mundo::nuevo();
+    mundo.lanzar("ses_rev", "PM-x", "X", "REV-X--abc123--inverso");
+    mundo.muerta("ses_rev", turno_vivo("veredicto escrito"));
+
+    let lineas = mundo.pasa();
+    assert!(lineas.is_empty(), "{lineas:?}");
+    assert!(mundo.textos("PM-x").is_empty());
+    assert!(mundo.compromisos_abiertos().is_empty());
+}
+
 #[test]
 fn delivery_means_handed_over() {
     let mut mundo = Mundo::nuevo();

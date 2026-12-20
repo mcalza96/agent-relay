@@ -16,7 +16,7 @@
 //! (`atascado: …` groups as `atascado`) and the rest shown as still in
 //! progress. Every stage adds up: lost + in progress + advanced = entered.
 
-use super::fuentes::Fuentes;
+use super::fuentes::{Fuentes, TypedEvent};
 use super::medidas::{percentile, ticket_of_request};
 use super::{Medida, Ventana, SIN};
 use serde_json::{json, Value};
@@ -815,12 +815,16 @@ impl Etapa {
     }
 }
 
-/// The funnel over the five cycle stages.
+/// The funnel over the five cycle stages, plus the discards of the window
+/// grouped by day and cause.
 #[derive(Debug, Clone)]
 pub struct Perdidas {
     pub etapas: Vec<Etapa>,
     pub fuente: String,
     pub denominador: String,
+    /// `día -> causa -> descartes`: the table the PO used to build by hand
+    /// with sqlite.
+    pub descartes: BTreeMap<String, BTreeMap<String, usize>>,
 }
 
 impl Perdidas {
@@ -829,13 +833,24 @@ impl Perdidas {
             etapas: Vec::new(),
             fuente,
             denominador,
+            descartes: BTreeMap::new(),
         }
     }
 
     pub fn json(&self) -> Value {
+        let descartes: Vec<Value> = self
+            .descartes
+            .iter()
+            .flat_map(|(dia, causas)| {
+                causas
+                    .iter()
+                    .map(move |(causa, n)| json!({"dia": dia, "causa": causa, "n": n}))
+            })
+            .collect();
         json!({
             "etapas": self.etapas.iter().map(Etapa::json).collect::<Vec<_>>(),
             "fuente": self.fuente, "denominador": self.denominador,
+            "descartes": descartes,
         })
     }
 
@@ -844,8 +859,10 @@ impl Perdidas {
     pub fn render(&self) -> String {
         if self.etapas.is_empty() {
             return format!(
-                "## Pérdidas del flujo\n\n{SIN}: pérdidas por etapa (sin Lanzado en la ventana)\n\nFuente: {} · denominador: {}",
-                self.fuente, self.denominador
+                "## Pérdidas del flujo\n\n{SIN}: pérdidas por etapa (sin Lanzado en la ventana)\n\nFuente: {} · denominador: {}\n\n{}",
+                self.fuente,
+                self.denominador,
+                self.render_descartes()
             );
         }
         let mut t = vec![
@@ -860,6 +877,28 @@ impl Perdidas {
         t.extend(self.etapas.iter().map(Etapa::render));
         t.push(String::new());
         t.push("Cada etapa suma: perdidos + en curso + siguen = entraron.".to_string());
+        t.push(String::new());
+        t.push(self.render_descartes());
+        t.join("\n")
+    }
+
+    /// The discard table, one row per `(day, cause)`, latest day first.
+    fn render_descartes(&self) -> String {
+        let mut t = vec![
+            "### Descartes por causa y día".to_string(),
+            String::new(),
+            "| día | causa | descartes |".to_string(),
+            "|---|---|---|".to_string(),
+        ];
+        let filas: Vec<(&String, &BTreeMap<String, usize>)> = self.descartes.iter().collect();
+        if filas.is_empty() {
+            t.push(format!("| {SIN} | | 0 |"));
+        }
+        for (dia, causas) in filas.into_iter().rev() {
+            for (causa, n) in causas {
+                t.push(format!("| {dia} | {causa} | {n} |"));
+            }
+        }
         t.join("\n")
     }
 }
@@ -915,6 +954,51 @@ fn causa_de_descarte(eventos: &[(String, Option<String>)]) -> Option<String> {
         return None;
     }
     Some(descarte.unwrap_or("(no reason recorded)").to_string())
+}
+
+/// Discards per day and cause over the window: one row per `Descartado`
+/// event, its cause read from the whole request ([`causa_de_descarte`]).
+/// A replacement is named `reemplazo` here because this table lists every
+/// discard, not only the losses the funnel drops.
+fn descartes_por_dia(
+    eventos: &[TypedEvent],
+    v: &Ventana,
+) -> BTreeMap<String, BTreeMap<String, usize>> {
+    let mut por_pedido: BTreeMap<&str, Vec<(String, Option<String>)>> = BTreeMap::new();
+    for e in eventos {
+        por_pedido
+            .entry(e.request.as_str())
+            .or_default()
+            .push((e.kind.clone(), e.reason.clone()));
+    }
+    let mut tabla: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
+    for e in eventos {
+        if e.kind != "Descartado" || !v.dentro(e.ts) {
+            continue;
+        }
+        let Some(ts) = e.ts else { continue };
+        // The derived cause first; a discard with no death behind it keeps
+        // the reason the event stored (a historical `bug-flujo` stays one,
+        // never migrated), and only an empty one is named a replacement.
+        let causa = por_pedido
+            .get(e.request.as_str())
+            .and_then(|eventos| {
+                causa_de_descarte(eventos).or_else(|| {
+                    eventos
+                        .iter()
+                        .rev()
+                        .find(|(k, _)| k == "Descartado")
+                        .and_then(|(_, r)| r.clone())
+                })
+            })
+            .unwrap_or_else(|| "reemplazo".to_string());
+        *tabla
+            .entry(ts.fecha())
+            .or_default()
+            .entry(causa)
+            .or_insert(0) += 1;
+    }
+    tabla
 }
 
 /// Funnel core over `(request, kind, reason, is_merge)` rows: the highest
@@ -1026,6 +1110,7 @@ pub fn medir_perdidas(f: &Fuentes, v: &Ventana) -> (Medida, Perdidas) {
             p,
         );
     }
+    let descartes = descartes_por_dia(&f.typed_events, v);
     let mut pedidos: BTreeSet<String> = BTreeSet::new();
     for e in &f.typed_events {
         if e.kind == "Lanzado" && v.dentro(e.ts) {
@@ -1033,10 +1118,11 @@ pub fn medir_perdidas(f: &Fuentes, v: &Ventana) -> (Medida, Perdidas) {
         }
     }
     if pedidos.is_empty() {
-        let p = Perdidas::vacia(
+        let mut p = Perdidas::vacia(
             fuente.into(),
             "pedidos con Lanzado en la ventana (n=0)".into(),
         );
+        p.descartes = descartes;
         return (
             Medida::nueva(
                 "11. Pérdidas del flujo (etapas)",
@@ -1060,6 +1146,7 @@ pub fn medir_perdidas(f: &Fuentes, v: &Ventana) -> (Medida, Perdidas) {
         denominador: format!("pedidos con Lanzado en la ventana (n={})", pedidos.len()),
         fuente: fuente.into(),
         etapas,
+        descartes,
     };
     let valor = p
         .etapas
@@ -1592,6 +1679,41 @@ mod tests {
             (top.1 - 2.0).abs() < 1e-9,
             "two 1 h deliveries make 2 h, got {}",
             top.1
+        );
+    }
+
+    /// CAUSA-DESCARTE-SEPARADA: la tabla que antes se armaba a mano con
+    /// sqlite sale de los eventos, agrupada por día y causa derivada.
+    #[test]
+    fn descartes_por_dia_agrupa_causa_y_dia() {
+        use super::super::fecha::Ts;
+        let v = ventana();
+        let ev = |request: &str, kind: &str, ts: &str, reason: Option<&str>| TypedEvent {
+            request: request.to_string(),
+            kind: kind.to_string(),
+            ts: Ts::parse(ts),
+            reason: reason.map(str::to_string),
+            sesion: None,
+            pr: None,
+            actor: String::new(),
+        };
+        let dentro = "2026-12-05T12:00:00+00:00";
+        let fuera = "2026-11-20T12:00:00+00:00";
+        let eventos = vec![
+            ev("P1", "Lanzado", dentro, None),
+            ev("P1", "Caido", dentro, Some("atascado: lanzado 600s")),
+            ev("P1", "Descartado", dentro, Some("bug-flujo")),
+            ev("P2", "Lanzado", dentro, None),
+            ev("P2", "Descartado", dentro, Some("sin-sesion")),
+            ev("P3", "Lanzado", fuera, None),
+            ev("P3", "Descartado", fuera, Some("bug-flujo")),
+        ];
+        let tabla = descartes_por_dia(&eventos, &v);
+        assert_eq!(tabla["2026-12-05"]["atascado"], 1);
+        assert_eq!(tabla["2026-12-05"]["sin-sesion"], 1);
+        assert!(
+            !tabla.contains_key("2026-11-20"),
+            "fuera de ventana no cuenta: {tabla:?}"
         );
     }
 }

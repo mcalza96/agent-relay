@@ -7,6 +7,7 @@ const KNOWN: &[&str] = &[
     "cerrar",
     "cerrar_tras_merge",
     "descartar",
+    "detener",
     "entregar",
     "mergear",
     "registrar-pr",
@@ -27,6 +28,7 @@ live actions, one per line:
   cerrar <root> --pedido ID --integrado SHA: close a delivery
   cerrar_tras_merge <root> --pedido ID --pr N --sha SHA: close after the merge lands
   descartar <root> --pedido ID --causa CAUSA: discard a delivery
+  detener <root> --pedido ID: stop a request's dev and keep its delivery
   entregar <root> --pedido ID --commit SHA [--probar]: deliver a commit for a request (--probar runs and records the delivery selection)
   mergear <root> (--pedido ID | --pr N): merge an approved PR
   registrar-pr <root> (--pedido ID | --pedido-propio) --pr N --sha SHA: register a PR

@@ -4,10 +4,7 @@
 //! queue worker completes it with its turn; the precheck's refusal is an
 //! error here.
 
-use crate::lanzamiento::entrada;
-use crate::merge_encolar::{encolar_merge, Encargo, Salida};
-use crate::merge_previo::Previo;
-use relay_core::json::texto_lleno;
+use crate::merge_auto::{merge_si_cumple_con, Auto, Resultado, Veredicto};
 use relay_core::GitHub;
 use relay_git::arbol::Git;
 use relay_request::recibos;
@@ -56,7 +53,6 @@ pub fn mergear(m: &Mergear) -> Result<Value, String> {
     if m.sin_rojo.is_some_and(|s| !s.trim().is_empty()) {
         return Err(MSJ_SIN_ROJO_CON_PEDIDO.to_string());
     }
-    let entry = entrada(m.root, &id, m.git)?;
     let pr = match m.pr {
         Some(pr) => pr,
         None => crate::receipt_base::show(m.root, &id)
@@ -64,32 +60,21 @@ pub fn mergear(m: &Mergear) -> Result<Value, String> {
             .and_then(|v| v.as_u64())
             .ok_or_else(|| format!("{id}: sin PR registrada; corre registrar-pr"))?,
     };
-    let head = match m.head {
-        Some(h) => h.to_string(),
-        None => recibos::head_registrado(m.root, pr)?
-            .ok_or_else(|| format!("PR #{pr}: sin head registrado; repite registrar-pr"))?,
-    };
-    let project = Path::new(texto_lleno(&entry, "project").unwrap_or_default());
-    let encargo = Encargo {
-        previo: Previo {
-            project,
-            root: m.root,
-            gestion: m.root.parent().unwrap_or(m.root),
-            pr,
-            head: Some(&head),
-            candados_ok: m.candados_ok,
-            merge_auto: false,
-            git: m.git,
-            forja: m.forja,
-        },
-        ticket: texto_lleno(&entry, "ticket"),
-        pm: texto_lleno(&entry, "pm"),
-        request_id: Some(id.as_str()),
-        sin_rojo: None,
+    // The same decision point as the drainer: same precheck, same preview
+    // rule, same pending/rejected outcome.
+    let auto = Auto {
+        root: m.root,
+        pr,
+        git: m.git,
+        forja: m.forja,
         relay: m.relay,
     };
-    match encolar_merge(&encargo)? {
-        Salida::Encolado(g) => Ok(json!({"estado": "merge-encolado", "gate_pedido": g})),
-        Salida::Rechazado(motivo) | Salida::Pendiente(motivo) => Err(motivo),
+    match merge_si_cumple_con(&auto, m.head, m.candados_ok, Some(id.as_str()))? {
+        Veredicto::Procede(Resultado::Encolado(g)) => {
+            Ok(json!({"estado": "merge-encolado", "gate_pedido": g}))
+        }
+        Veredicto::Procede(Resultado::Rechazado(motivo))
+        | Veredicto::Procede(Resultado::Pendiente(motivo)) => Err(motivo),
+        Veredicto::NoProcede(motivo) => Err(motivo.motivo()),
     }
 }

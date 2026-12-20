@@ -32,7 +32,7 @@ use relay_notify::format::Message;
 use relay_notify::mailbox::Mailbox;
 use serde_json::{json, Map, Value};
 
-use crate::despertar_tokens::{aviso, muestrear_tokens, Confirmando};
+use crate::despertar_tokens::{aviso, Confirmando};
 
 /// Default harness when the registry omits one (opencode PMs).
 pub(crate) const HARNESS_OPENCODE: &str = "opencode";
@@ -47,17 +47,65 @@ pub const TIPO_DESPERTADO: &str = "aviso.despertado";
 pub const TIPO_PENDIENTE: &str = "aviso.pendiente";
 
 /// Registry entry of `buzon`: `(harness, id, creating, line)`.
+///
+/// A PM lives in `.pm-sessions.json`; a dev does not, so a `dev-<ticket>`
+/// mailbox falls back to its live launch session (the manual wake of an idle
+/// dev used to answer «no hay sesion registrada»).
 fn entrada(inbox: &Path, buzon: &str) -> Option<(String, String, bool, Option<String>)> {
-    let texto = std::fs::read_to_string(inbox.join(".pm-sessions.json")).ok()?;
-    let mapa: Map<String, Value> = serde_json::from_str(&texto).ok()?;
-    let e = mapa.get(buzon)?.as_object()?;
-    let id = e.get("id")?.as_str().filter(|s| !s.is_empty())?.to_string();
-    let harness = e.get("harness").and_then(Value::as_str)?.to_string();
-    let creando = e
-        .get("creating")
-        .is_some_and(|v| !v.is_null() && v != false);
-    let linea = e.get("linea").and_then(Value::as_str).map(str::to_string);
-    Some((harness, id, creando, linea))
+    let en_registro = std::fs::read_to_string(inbox.join(".pm-sessions.json"))
+        .ok()
+        .and_then(|texto| serde_json::from_str::<Map<String, Value>>(&texto).ok())
+        .and_then(|mapa| {
+            let e = mapa.get(buzon)?.as_object()?;
+            let id = e.get("id")?.as_str().filter(|s| !s.is_empty())?.to_string();
+            let harness = e.get("harness").and_then(Value::as_str)?.to_string();
+            let creando = e
+                .get("creating")
+                .is_some_and(|v| !v.is_null() && v != false);
+            let linea = e.get("linea").and_then(Value::as_str).map(str::to_string);
+            Some((harness, id, creando, linea))
+        });
+    en_registro
+        .or_else(|| sesion_de_dev(inbox, buzon).map(|(harness, id)| (harness, id, false, None)))
+}
+
+/// `(harness, session)` of the live session behind a `dev-<ticket>` mailbox:
+/// the ticket's latest launch record and receipt. A reviewer's record is not
+/// the dev's, and a dead session is not wakeable, so both answer `None`.
+fn sesion_de_dev(inbox: &Path, buzon: &str) -> Option<(String, String)> {
+    let ticket = buzon.strip_prefix("dev-").filter(|t| !t.is_empty())?;
+    let entry = relay_log::launches_at(inbox).into_iter().rev().find(|e| {
+        e.get("ticket").and_then(Value::as_str) == Some(ticket)
+            && !relay_engine::revisores::es_revision(e)
+    })?;
+    let id = entry.get("id").and_then(Value::as_str)?.to_string();
+    let recibo = relay_log::receipt_at(inbox, &id).unwrap_or(Value::Null);
+    let campo = |k: &str| {
+        recibo
+            .get(k)
+            .and_then(Value::as_str)
+            .or_else(|| entry.get(k).and_then(Value::as_str))
+    };
+    let sesion = campo("session").filter(|s| !s.is_empty())?;
+    let harness = campo("harness")
+        .filter(|h| !h.is_empty())
+        .unwrap_or(HARNESS_OPENCODE);
+    // The recorded dev process (`dev: {pid, inicio}`) is part of liveness: an
+    // idle session whose process still runs is alive, not dead.
+    let datos = json!({
+        "id": id, "session": sesion, "harness": harness, "dev": recibo.get("dev"),
+    });
+    // An idle session lives in the harness store even when its CLI process
+    // already exited: the wake resumes it, so it is wakeable too.
+    let en_tienda = relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema)
+        .is_some_and(|tienda| {
+            use relay_harness::sesion::ObservarSesion;
+            tienda
+                .estado(sesion)
+                .is_ok_and(|e| e != relay_harness::sesion::Estado::Muerta)
+        });
+    (relay_engine::efectos_motor::sesion_viva(inbox, &datos) || en_tienda)
+        .then(|| (harness.to_string(), sesion.to_string()))
 }
 
 /// `inbox/.pausa`: only its owner and the PO wake while it exists.
@@ -220,6 +268,8 @@ pub(crate) fn modelo_del_rol_en(
         relay_engine::wakeup_config::leer_para(Some(app.as_deref().unwrap_or(gestion))).ok()?;
     let general = if buzon == relay_config::po_de(&cfg) {
         "po"
+    } else if buzon.starts_with("dev-") {
+        "dev"
     } else {
         "pm"
     };
@@ -261,8 +311,6 @@ fn despertar_con_espera(
     buzon: &str,
     confirmar: Option<(Duration, Duration)>,
 ) -> String {
-    // Token sampling runs on every pass, before the wake.
-    muestrear_tokens(inbox);
     let Some((harness_name, sid_reg, creando, linea)) = entrada(inbox, buzon) else {
         return sin_sesion_msg(buzon, HARNESS_OPENCODE);
     };
@@ -643,6 +691,38 @@ mod tests {
             !inbox.join(".wakes.log").exists(),
             "unknown harness must not record a wake"
         );
+    }
+
+    /// CAUSA-DESCARTE-SEPARADA: un dev ocioso con sesión viva no está en el
+    /// registro de PMs, pero su buzón sí se resuelve desde el lanzamiento y
+    /// el recibo del ticket; un revisor no es el dev.
+    #[test]
+    fn a_dev_mailbox_resolves_its_launch_session() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inbox = dir.path().join("inbox");
+        std::fs::create_dir_all(inbox.join(".lanzar")).expect("lanzar");
+        let linea = |v: serde_json::Value| v.to_string();
+        std::fs::write(
+            inbox.join(".lanzar/log"),
+            format!(
+                "{}\n{}\n",
+                linea(serde_json::json!({
+                    "id": "T-1--PM-x--1", "ticket": "T-1", "session": "ses-dev",
+                    "harness": "claude",
+                })),
+                linea(serde_json::json!({
+                    "id": "REV-T-1--abc--inverso", "ticket": "T-1",
+                    "session": "ses-rev", "harness": "claude",
+                })),
+            ),
+        )
+        .expect("log");
+        assert_eq!(
+            sesion_de_dev(&inbox, "dev-T-1"),
+            Some(("claude".to_string(), "ses-dev".to_string()))
+        );
+        assert_eq!(sesion_de_dev(&inbox, "dev-T-2"), None);
+        assert_eq!(sesion_de_dev(&inbox, "PM-x"), None);
     }
 
     #[test]

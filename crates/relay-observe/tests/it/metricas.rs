@@ -239,10 +239,6 @@ impl Puerto for FalsoPuerto {
         None
     }
 
-    fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
-        false
-    }
-
     fn mensajes(&self, sid: &str, desde_s: Option<f64>) -> Vec<FilaMensaje> {
         self.filas
             .get(sid)
@@ -786,9 +782,6 @@ fn m4_names_tariff_less_models_from_totals_without_rows() {
         fn totales(&self, _sid: &str) -> Option<Totales> {
             None
         }
-        fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
-            false
-        }
         fn mensajes(&self, _sid: &str, _desde_s: Option<f64>) -> Vec<FilaMensaje> {
             *self.filas_pedidas.borrow_mut() += 1;
             Vec::new()
@@ -1269,10 +1262,6 @@ fn m4_reads_per_session_window_totals_not_the_rows() {
             None
         }
 
-        fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
-            false
-        }
-
         fn mensajes(&self, sid: &str, desde_s: Option<f64>) -> Vec<FilaMensaje> {
             *self.mensajes_llamados.borrow_mut() += 1;
             self.filas
@@ -1341,10 +1330,6 @@ fn totales_ventana_por_defecto_suma_las_filas() {
     impl Puerto for PuertoMensajes {
         fn totales(&self, _sid: &str) -> Option<Totales> {
             None
-        }
-
-        fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
-            false
         }
 
         fn mensajes(&self, sid: &str, desde_s: Option<f64>) -> Vec<FilaMensaje> {

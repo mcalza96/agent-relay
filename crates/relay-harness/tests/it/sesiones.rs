@@ -2,13 +2,13 @@
 //!
 //! Fixtures mirror `/tmp/par55` captures taken from `wakeup/sessions.py`
 //! and `wakeup/wake.py` before the port (registry bytes, migrate merge,
-//! resolver, validation messages, configure plan, rotation gate).
+//! resolver, validation messages, configure plan).
 
 use relay_harness::sesiones::{
     current_id, entry_id, is_home, merge_legacy, resolve, session, truthy, valid_harness,
     LegacyRow, Resolved, SessionEvent,
 };
-use relay_harness::sesiones_decision::{plan, should_rotate, valid_id, Plan, PlanEvidence};
+use relay_harness::sesiones_decision::{plan, valid_id, Plan, PlanEvidence};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -302,69 +302,6 @@ fn plan_matches_the_configure_branches() {
             sid: "ses_fresh".to_string()
         }
     );
-}
-
-#[test]
-fn rotation_gate_matches_python() {
-    // Over the cap, idle, present and free: rotate.
-    assert!(should_rotate(
-        true,
-        true,
-        false,
-        Some(160_000_000),
-        150_000_000.0,
-        "inactiva",
-        true,
-        true
-    ));
-    // Under the cap, the PO, another state, missing, locked or unmanaged: hold.
-    for (cache, po, state, present, free, managed, pm) in [
-        (Some(10), false, "inactiva", true, true, true, true),
-        (Some(160_000_000), true, "inactiva", true, true, true, true),
-        (Some(160_000_000), false, "ocupada", true, true, true, true),
-        (
-            Some(160_000_000),
-            false,
-            "inactiva",
-            false,
-            true,
-            true,
-            true,
-        ),
-        (
-            Some(160_000_000),
-            false,
-            "inactiva",
-            true,
-            false,
-            true,
-            true,
-        ),
-        (
-            Some(160_000_000),
-            false,
-            "inactiva",
-            true,
-            true,
-            false,
-            true,
-        ),
-        (
-            Some(160_000_000),
-            false,
-            "inactiva",
-            true,
-            true,
-            true,
-            false,
-        ),
-        (None, false, "inactiva", true, true, true, true),
-    ] {
-        assert!(
-            !should_rotate(managed, pm, po, cache, 150_000_000.0, state, present, free),
-            "holds for cache={cache:?} po={po} state={state}"
-        );
-    }
 }
 
 #[test]

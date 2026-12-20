@@ -16,8 +16,8 @@
 //!   fallback), by the archivers/watchers of the raw
 //!   logs. Any new production writer of the directory fails here.
 //! - `"away.json"`: only `relay-cli/away.rs` (the frozen fallback path).
-//! - `"tokens-muestras.json"`: only `relay-cli/despertar_tokens.rs`
-//!   (the frozen fallback path).
+//! - `"tokens-muestras.json"`: nobody — the token sampler that kept the
+//!   baseline is gone.
 //! - `"reposo.json"` and `"main-rojo-avisado"`: nobody — the sleep cache
 //!   is a row now and the main-red sentinel is dead.
 
@@ -29,7 +29,6 @@ const PATTERNS: &[(&str, &[&str])] = &[
             "crates/relay-board/src/archivar.rs",
             "crates/relay-cli/src/cmd/away.rs",
             "crates/relay-cli/src/cmd/costo_fondo.rs",
-            "crates/relay-cli/src/cmd/despertar_tokens.rs",
             "crates/relay-cli/src/cmd/panel_live.rs",
             "crates/relay-cli/src/cmd/verificar.rs",
             "crates/relay-config/src/rutas.rs",
@@ -46,10 +45,7 @@ const PATTERNS: &[(&str, &[&str])] = &[
         ],
     ),
     ("\"away.json\"", &["crates/relay-cli/src/cmd/away.rs"]),
-    (
-        "\"tokens-muestras.json\"",
-        &["crates/relay-cli/src/cmd/despertar_tokens.rs"],
-    ),
+    ("\"tokens-muestras.json\"", &[]),
     ("\"reposo.json\"", &[]),
     ("\"main-rojo-avisado\"", &[]),
 ];

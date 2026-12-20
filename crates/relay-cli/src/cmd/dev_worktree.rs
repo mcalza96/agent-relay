@@ -98,7 +98,7 @@ pub fn is_native(args: &[String]) -> bool {
             "aprobar" | "registrar-pr" | "registrar-preview" | "revisar" | "mergear" | "entregar"
             | "cerrar",
         ) => true,
-        Some("descartar") => true,
+        Some("descartar" | "detener") => true,
         Some("reubicar" | "cerrar_tras_merge" | "migrar-descartes") => true,
         Some("retirar_ticket" | "retirar_restos") => true,
         Some(a) => ACCIONES.contains(&a),
@@ -264,6 +264,9 @@ pub fn run(args: &[String]) -> i32 {
     }
     if accion == "descartar" {
         return crate::dev_worktree_descartar::run(args);
+    }
+    if accion == "detener" {
+        return crate::dev_worktree_descartar::run_detener(args);
     }
     if accion == "migrar-descartes" {
         return crate::dev_worktree_migrar_descartes::run(args);
