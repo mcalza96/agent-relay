@@ -360,6 +360,45 @@ fn prior_reads_the_native_receipt_when_the_retry_never_projected_the_file() {
     assert_eq!(con_archivo["commit"], sin_archivo["commit"]);
 }
 
+/// HEAD-UN-DUENO (D6) criterion 2: a new commit of the same attempt replaces
+/// the previous one when the prior delivery is no longer in force (red gate
+/// or open PR without merge), and never once the PR merged.
+#[test]
+fn a_second_commit_replaces_a_delivery_that_is_no_longer_in_force() {
+    use relay_engine::delivery::prior;
+    let sha = "a".repeat(40);
+    let nuevo = "b".repeat(40);
+    // Red gate: the gate writes the receipt back to `lanzado`.
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_path_buf();
+    recibo_nativo_sin_archivo(
+        &root,
+        "R-1",
+        json!({"id": "R-1", "status": "lanzado", "commit": sha}),
+    );
+    assert_eq!(prior(&root, "R-1", &nuevo).unwrap(), None);
+    // Open PR without merge: the registered head is still replaceable.
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_path_buf();
+    recibo_nativo_sin_archivo(
+        &root,
+        "R-1",
+        json!({"id": "R-1", "status": "delivered", "commit": sha,
+               "pr": 7, "pr_head": sha, "branch": "dev/R-1"}),
+    );
+    assert_eq!(prior(&root, "R-1", &nuevo).unwrap(), None);
+    // Merged PR: the previous receipt is never replaced.
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_path_buf();
+    recibo_nativo_sin_archivo(
+        &root,
+        "R-1",
+        json!({"id": "R-1", "status": "mergeado", "commit": sha,
+               "pr": 7, "pr_head": sha, "branch": "dev/R-1"}),
+    );
+    assert!(prior(&root, "R-1", &nuevo).is_err());
+}
+
 /// Launch fixture with a managed worktree (`registro_preview::caso`): the
 /// receipt lives only in the native table, the file was never projected.
 struct Lanzado {
