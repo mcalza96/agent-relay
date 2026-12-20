@@ -74,11 +74,9 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     // approval in force over this head leaves nothing to sign. The coverage
     // is the one reader the queue uses and the policy is `merge_decision`'s,
     // never a second copy here.
-    let gestion = a.root.parent().unwrap_or(a.root);
     let juicio = crate::firma_nativa::Juicio {
         project,
         root: a.root,
-        gestion,
         pr,
         sha: head,
         git: a.git,
