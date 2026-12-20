@@ -772,15 +772,15 @@ mod pruebas {
             ),
             (
                 "crates/relay-engine-base/src/consumidor.rs",
-                include_str!("../../../relay-engine/src/consumidor.rs"),
+                include_str!("../../../relay-engine-base/src/consumidor.rs"),
             ),
             (
                 "crates/relay-engine-lanzador/src/lanzador/vigia.rs",
-                include_str!("../../../relay-engine/src/lanzador/vigia.rs"),
+                include_str!("../../../relay-engine-lanzador/src/lanzador/vigia.rs"),
             ),
             (
                 "crates/relay-engine-entrega/src/merge_encolar.rs",
-                include_str!("../../../relay-engine/src/merge_encolar.rs"),
+                include_str!("../../../relay-engine-entrega/src/merge_encolar.rs"),
             ),
             (
                 "crates/relay-gate/src/runner.rs",

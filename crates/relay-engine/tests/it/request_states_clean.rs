@@ -285,8 +285,8 @@ fn los_nombres_viejos_se_leen_como_los_nuevos() {
 fn cada_lector_con_lista_normaliza_contra_el_vocabulario_unico() {
     let raiz = Path::new(env!("CARGO_MANIFEST_DIR"));
     let archivos = [
-        "src/vida.rs",
-        "src/cola_lanzar.rs",
+        "../relay-engine-base/src/vida.rs",
+        "../relay-engine-base/src/cola_lanzar.rs",
         "src/avanzar.rs",
         "src/reglas/mod.rs",
         "src/reglas/reanudar.rs",
@@ -294,9 +294,9 @@ fn cada_lector_con_lista_normaliza_contra_el_vocabulario_unico() {
         "src/reglas/pr_quieta.rs",
         "src/reglas/registrar.rs",
         "src/reglas/entrega_autorizada.rs",
-        "src/aviso_pr.rs",
-        "src/motor_real.rs",
-        "src/reconciliar.rs",
+        "../relay-engine-entrega/src/aviso_pr.rs",
+        "../relay-engine-motor/src/motor_real.rs",
+        "../relay-engine-motor/src/reconciliar.rs",
         "src/delivery.rs",
         "src/proyeccion/recibos.rs",
         "src/lanzador/encolar.rs",
