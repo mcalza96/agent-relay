@@ -822,3 +822,119 @@ fn mapas_no_piden_existencia_de_archivos_de_main() -> Result<(), String> {
     assert_eq!(rc, 0, "{out}{err}");
     Ok(())
 }
+
+impl Mundo {
+    /// Commits `texto` as the worktree's `.agent-relay/proyecto.toml` (the
+    /// gate judges the delivered tree's config, never the checkout's) and
+    /// returns the new HEAD.
+    fn config_en_worktree(&self, texto: &str) -> Result<String, String> {
+        let cfg = self.dir.join(".agent-relay").join("proyecto.toml");
+        if let Some(padre) = cfg.parent() {
+            std::fs::create_dir_all(padre).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&cfg, texto).map_err(|e| e.to_string())?;
+        correr(&self.dir, "git", &["add", ".agent-relay/proyecto.toml"])?;
+        correr(
+            &self.dir,
+            "git",
+            &["commit", "-q", "-m", "config de seleccion"],
+        )?;
+        correr(&self.dir, "git", &["rev-parse", "HEAD"])
+    }
+
+    /// The book rows of this gestión, as the delivery book wrote them.
+    fn libro(&self) -> Vec<Value> {
+        let gestion = self.root.parent().unwrap_or(&self.root);
+        relay_log::gate::rows_for(gestion)
+    }
+}
+
+/// ENTREGA-SIN-REPETIR-SUITE: `--probar` corre la selección del gate con el
+/// comando que declara `proyecto.toml` (no cargo), registra su fila en el
+/// libro y no la repite; el `entregar` siguiente la reutiliza sin encolar.
+#[test]
+fn probar_runs_and_registers_the_selection_so_entregar_reuses_it() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    m.recibo_lanzado()?;
+    let corridas = m.base.join("corridas.txt");
+    let config = format!(
+        "gate_entrega = [\"printf '%s\\n' {{seleccion}} >> '{corridas}' && mkdir -p target && \
+         printf '<testsuite tests=\\\"1\\\" failures=\\\"0\\\"><testcase classname=\\\"t\\\" name=\\\"ok\\\"/></testsuite>' \
+         > target/junit.xml\"]\n\
+         junit = [\"target/junit.xml\"]\n\
+         [seleccion]\n\
+         unidades = \"crates\"\n\
+         grafo = \"ninguno\"\n\
+         por_unidad = \"{{unidad}}\"\n\
+         todas = \"todas\"\n",
+        corridas = corridas.display(),
+    );
+    let sha = m.config_en_worktree(&config)?;
+    // 1. Corre la selección declarada (una fase no-cargo) y la registra.
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--probar"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let probado: Value = serde_json::from_str(out.trim()).map_err(|e| format!("probar: {e}"))?;
+    assert_eq!(probado["status"], json!("seleccion-verde"), "{probado}");
+    let corrida = std::fs::read_to_string(&corridas).unwrap_or_default();
+    assert!(
+        corrida.contains("todas"),
+        "el comando sale de proyecto.toml, no de cargo: {corrida:?}"
+    );
+    let arbol = m.arbol(&sha);
+    let fila = m
+        .libro()
+        .into_iter()
+        .find(|f| f.get("tree").and_then(Value::as_str) == Some(arbol.as_str()))
+        .unwrap_or(Value::Null);
+    assert_eq!(fila["modo"], json!("seleccion"), "{fila}");
+    assert_eq!(fila["resultado"], json!("ok-incremental"), "{fila}");
+    // 2. La misma selección sobre el mismo árbol no se corre dos veces.
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--probar"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let reusado: Value = serde_json::from_str(out.trim()).map_err(|e| format!("probar 2: {e}"))?;
+    assert_eq!(reusado["status"], json!("seleccion-reusada"), "{reusado}");
+    assert_eq!(
+        std::fs::read_to_string(&corridas)
+            .unwrap_or_default()
+            .lines()
+            .count(),
+        1,
+        "un verde registrado no se repite"
+    );
+    // 3. El entregar real la reutiliza: recibo delivered, sin gate encolado.
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--completo"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let recibo: Value = serde_json::from_str(out.trim()).map_err(|e| format!("entregar: {e}"))?;
+    assert_eq!(recibo["status"], json!("delivered"), "{recibo}");
+    assert!(recibo.get("gate_pedido").is_none(), "{recibo}");
+    Ok(())
+}
+
+/// ENTREGA-SIN-REPETIR-SUITE: una selección roja no deja un verde en el libro
+/// y el rechazo nombra el test fallido.
+#[test]
+fn probar_red_selection_rejects_naming_the_test() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    m.recibo_lanzado()?;
+    let config = "gate_entrega = [\"echo {seleccion} && mkdir -p target && \
+                  printf '<testsuite tests=\\\"1\\\" failures=\\\"1\\\"><testcase classname=\\\"t\\\" name=\\\"falla\\\"><failure message=\\\"x\\\"/></testcase></testsuite>' \
+                  > target/junit.xml; exit 1\"]\n\
+                  junit = [\"target/junit.xml\"]\n\
+                  [seleccion]\n\
+                  unidades = \"crates\"\n\
+                  grafo = \"ninguno\"\n\
+                  por_unidad = \"{unidad}\"\n\
+                  todas = \"todas\"\n";
+    let sha = m.config_en_worktree(config)?;
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--probar"]);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(err.contains("[regla:seleccion]"), "{err}");
+    assert!(err.contains("t > falla"), "{err}");
+    let arbol = m.arbol(&sha);
+    let verde = m.libro().into_iter().any(|f| {
+        f.get("tree").and_then(Value::as_str) == Some(arbol.as_str())
+            && f.get("resultado").and_then(Value::as_str) == Some("ok-incremental")
+    });
+    assert!(!verde, "un rojo no deja verde en el libro");
+    Ok(())
+}

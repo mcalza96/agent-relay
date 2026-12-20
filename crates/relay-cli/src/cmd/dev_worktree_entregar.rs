@@ -1,4 +1,4 @@
-//! `relay dev_worktree entregar <root> --pedido ID --commit SHA [--regate MOTIVO] [--revisar] [--completo]`
+//! `relay dev_worktree entregar <root> --pedido ID --commit SHA [--regate MOTIVO] [--revisar] [--probar] [--completo]`
 //! (RUST-ENTREGAR-NATIVO): native port of `worktree/delivery.py::deliver`
 //! (+ `completar`, + the `base_red` red-base lane). Every check runs
 //! in-process through relay-engine/gate/request; nothing shells to Python.
@@ -51,6 +51,7 @@ fn entregar(
     commit: &str,
     regate: Option<&str>,
     revisar: bool,
+    probar: bool,
 ) -> Result<Value, String> {
     let git = GitCli;
     let entry = match entrada(root, id, &git) {
@@ -64,6 +65,9 @@ fn entregar(
             if e == "pedido sin lanzamiento único registrado"
                 || e == "pedido sin worktree administrado verificable" =>
         {
+            if probar {
+                return Err("[regla:probar-worktree] --probar corre en el worktree del dev: no hay worktree que probar para este pedido".to_string());
+            }
             if relay_log::queue_entry_at(root, id).is_some_and(|q| q.suffix == ".json") {
                 return crate::dev_worktree_entregar_encolado::entregar_encolado(
                     root, id, commit, regate, revisar,
@@ -102,16 +106,8 @@ fn entregar(
     {
         return Err(rechazo);
     }
-    if !veredicto {
-        let rapidas = quick(&project, &dir)?;
-        if !rapidas.ok {
-            return Err(pasos::fase_rapida_roja(
-                &rapidas,
-                "entrega rechazada",
-                SUFIJO,
-            ));
-        }
-    }
+    // Cheap checks first (ENTREGA-SIN-REPETIR-SUITE): rules (prefirma,
+    // gate_reglas) before any test, so a cheap rejection answers in seconds.
     let base = texto(&entry, "base").to_string();
     let dir_texto = texto(&entry, "directory").to_string();
     let dir_ref = if dir_texto.is_empty() {
@@ -156,12 +152,27 @@ fn entregar(
         }
         return Err(refusal);
     }
+    if !veredicto {
+        let rapidas = quick(&project, &dir)?;
+        if !rapidas.ok {
+            return Err(pasos::fase_rapida_roja(
+                &rapidas,
+                "entrega rechazada",
+                SUFIJO,
+            ));
+        }
+    }
     if let Some(nota) = pasos::verificar_mapas(&project, &entry, &sha)? {
         println!("mapas: {nota}");
     }
     if revisar {
         relay_engine::delivery_veredicto::guardar(root, id, &tree, &sha)?;
-        return Ok(json!({"id": id, "sha": sha, "status": "listo-para-entregar"}));
+        if !probar {
+            return Ok(json!({"id": id, "sha": sha, "status": "listo-para-entregar"}));
+        }
+    }
+    if probar {
+        return crate::dev_worktree_entregar_probar::probar(id, &entry, &sha, &tree);
     }
     pasos::remate_entrega(root, id, &entry, &sha, regate, &|puerta| {
         pasos::completar(root, id, &sha, puerta)
@@ -189,7 +200,7 @@ pub fn run(args: &[String]) -> i32 {
         _ => {
             eprintln!(
                 "uso: relay dev_worktree entregar <root> --pedido ID --commit SHA \
-                 [--regate MOTIVO] [--revisar] [--completo]"
+                 [--regate MOTIVO] [--revisar] [--probar] [--completo]"
             );
             return 2;
         }
@@ -197,14 +208,14 @@ pub fn run(args: &[String]) -> i32 {
     let (Some(id), Some(sha)) = (pedido, commit) else {
         eprintln!(
             "uso: relay dev_worktree entregar <root> --pedido ID --commit SHA \
-             [--regate MOTIVO] [--revisar] [--completo]"
+             [--regate MOTIVO] [--revisar] [--probar] [--completo]"
         );
         return 2;
     };
     if root.trim().is_empty() || id.trim().is_empty() || sha.trim().is_empty() {
         eprintln!(
             "uso: relay dev_worktree entregar <root> --pedido ID --commit SHA \
-             [--regate MOTIVO] [--revisar] [--completo]"
+             [--regate MOTIVO] [--revisar] [--probar] [--completo]"
         );
         return 2;
     }
@@ -212,13 +223,9 @@ pub fn run(args: &[String]) -> i32 {
         Ok(buzon) => buzon,
         Err(e) => return falla(&e),
     };
-    match entregar(
-        &root,
-        id,
-        sha,
-        flag(args, "--regate"),
-        args.iter().any(|a| a == "--revisar"),
-    ) {
+    let revisar = args.iter().any(|a| a == "--revisar");
+    let probar = args.iter().any(|a| a == "--probar");
+    match entregar(&root, id, sha, flag(args, "--regate"), revisar, probar) {
         Ok(valor) => {
             if args.iter().any(|a| a == "--completo") {
                 println!("{valor}");
@@ -227,8 +234,8 @@ pub fn run(args: &[String]) -> i32 {
             }
             // A finished dev may free a machine slot: the projects refused
             // for quota wake at once instead of waiting for their deadline.
-            // `--revisar` ends nothing, so it wakes nobody.
-            if !args.iter().any(|a| a == "--revisar") {
+            // `--revisar`/`--probar` end nothing, so they wake nobody.
+            if !revisar && !probar {
                 relay_engine::lanzador::reintento::despertar_rechazados(
                     relay_core::entorno::agent_relay_dir().as_deref(),
                 );
@@ -238,9 +245,9 @@ pub fn run(args: &[String]) -> i32 {
         Err(e) => {
             // REWORK-BASE-MAIN: a refused delivery pages its PM (rule,
             // pedido, commit, expected base) instead of ending silent.
-            // `--revisar` is the dev iterating, not a delivery, so it
-            // stays quiet.
-            if !args.iter().any(|a| a == "--revisar") {
+            // `--revisar`/`--probar` are the dev iterating, not a delivery,
+            // so they stay quiet.
+            if !revisar && !probar {
                 pasos::avisar_rechazo(&root, id, sha, &e);
             }
             falla(&e)
