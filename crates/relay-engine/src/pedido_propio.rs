@@ -24,9 +24,9 @@
 //! ticket `T`), so the launcher, the board and the terminal events read it
 //! as `T`'s request. Without it the line is `PO-<pr>` and owns no ticket.
 //!
-//! Review: the author is the PO, so its own `revisar ok` is refused
-//! (`revisar_aplicar`); a PM's verdict or the owner's `/merge` after the last
-//! commit is what lets it merge.
+//! Review: the PO's signature (`aprobar`) is the one review that decides, as
+//! for every PR (REVISION-UNICA-PO); the owner's `/merge` after the last
+//! commit still counts. A PM's `ok` is never required.
 
 use crate::lanzador::registrar::registrar as registrar_lanzamiento;
 use crate::lanzador::reserva::escribir;

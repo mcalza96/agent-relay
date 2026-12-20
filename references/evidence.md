@@ -77,14 +77,15 @@ conseguirlas, los devs forjaron la cookie del dueño contra producción.
    `file::symbol` that implements it and the `file::name` test that covers
    it, or `fuera: <reason>`. The `registrar-pr` notice to the PO carries
    that table (`fuera:` rows first): review it before any other evidence,
-   and sign the work with `revisar ok` against it.
+   and sign the work (`aprobar`) against it.
 6. **Re-run the suites yourself** with the canonical command from `EPIC.md`. If there are new red
    tests, check whether they come from another ticket in progress (look at mtimes) before blaming
    this one.
-7. **Cierra con `revisar <id> ok|devuelve`** sobre el commit entregado: sin ese comando la
-   revisión no deja rastro y el merge no pasa, aunque estén todas las firmas. Lo escribe el PM
-   dueño del pedido o el PO, nunca el dev que entregó. Con el motor encendido, `revisar ok`
-   encola el merge y lo integra el motor; el PM no mergea.
+7. **Deja `revisar <id> ok|devuelve`** sobre el commit entregado si tienes un veredicto: el
+   `ok` se acepta pero no hace falta; un `devuelve` vivo frena el merge. Lo escribe el PM
+   dueño del pedido o el PO, nunca el dev que entregó. La revisión que decide es la firma del
+   PO (REVISION-UNICA-PO): con el motor encendido, esa firma encola el merge y lo integra el
+   motor; el PM no mergea.
 
 ## Verdict
 

@@ -169,10 +169,14 @@ the difference. Don't edit the evaluator that produced the earlier numbers.
   items that were really measured.
 - **Fixtures must not contain the token the gate forbids.** Watch comments and docstrings.
 
-## Routine approvals the PM grants (APPROVALS-TO-PM)
+## One review decides the merge (REVISION-UNICA-PO)
 
-- **PO signature only for the core.** A PR whose diff touches no protected
-  zone needs only the PM's `revisar ok` plus a green gate; the engine merges
-  it without `aprobar:tecnica`. Zones are globs from `proyecto.toml`
-  (`[firma] zonas`), never hard-coded paths. A PR with UI keeps its preview
-  rule, and an unreadable diff fails closed (it counts as touching).
+- **The PO's signature, for every PR.** The merge decision (`juzgar` /
+  `prechequear`) demands the PO's signature (`aprobar`) over the registered
+  head, inside or outside the `[firma]` zones, for dev PRs and for the PO's
+  own requests alike; without it the merge is pending with «faltan
+  aprobaciones …». The PM's `revisar ok` is accepted but never required; a
+  live `revisar devuelve` still brakes. `[firma] zonas` no longer exempts a PR
+  from the signature (replaces APPROVALS-TO-PM); it only governs where the
+  automatic reviewers may decide. A PR with UI keeps its
+  preview rule.

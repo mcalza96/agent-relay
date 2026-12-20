@@ -66,7 +66,9 @@ pub fn politica(ui: bool, configuradas: Option<&[String]>) -> Result<Vec<String>
     Ok(firmas)
 }
 
-/// Whether any touched file falls inside a protected zone.
+/// Whether any touched file falls inside a protected zone: where the
+/// automatic reviewers may decide (`revisores`). The merge decision no
+/// longer reads zones (REVISION-UNICA-PO).
 ///
 /// Zones are globs from config (`[firma] zonas`), never hard-coded paths;
 /// matching is the same case-sensitive `fnmatch` the UI rule uses (`*`
@@ -78,24 +80,6 @@ pub fn toca_zona(zonas: &[String], archivos: &[&str]) -> bool {
         .any(|g| archivos.iter().any(|a| relay_rules::red::fnmatch(g, a)))
 }
 
-/// Required roles with protected zones in force (APPROVALS-TO-PM).
-///
-/// A PR without UI whose diff touches no protected zone needs no signature:
-/// the PM's `revisar ok` plus a green gate merge it. With UI the preview
-/// rule always applies, even outside every zone. Inside a zone the usual
-/// `politica` applies. Callers fail closed: an unknown diff counts as
-/// touching, so this function never sees the unknown case as `false`.
-pub fn politica_zonas(
-    ui: bool,
-    toca: bool,
-    configuradas: Option<&[String]>,
-) -> Result<Vec<String>, String> {
-    if ui || toca {
-        politica(ui, configuradas)
-    } else {
-        Ok(Vec::new())
-    }
-}
 /// Which role the mailbox signs as (`aprobar`): its first role in mailbox
 /// order, or — when that one is not required — another required role the
 /// mailbox also holds (FIRMA-ROLES-UNIDOS). `ocupados` is never empty (the
@@ -165,78 +149,6 @@ pub struct FirmaUsada {
     pub fila: Map<String, Value>,
 }
 
-/// A PM `ok` the merge decision reads: the head it binds, who reviewed and
-/// who authored the request (`propio`), who may never review it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RevisionPm {
-    pub head: String,
-    pub por: String,
-    pub autor: Option<String>,
-}
-
-impl RevisionPm {
-    /// Whether this `ok` covers `sha`: the exact head, or another head with
-    /// the same merged tree (`misma`, like a signature). The request's author
-    /// never approves its own request.
-    fn cubre(&self, sha: &str, misma: &dyn Fn(&str) -> bool) -> bool {
-        if self.autor.as_deref() == Some(self.por.as_str()) {
-            return false;
-        }
-        self.head == sha || (sha_valido(&self.head) && misma(&self.head))
-    }
-}
-
-/// The review that covers `sha`: the head it was given on (`sha` itself, or
-/// another head with the same merged tree), whether it is the owner's
-/// `/merge` bound to a signature naming its comment URL, and the PM who
-/// reviewed. The exact head wins over an inherited one. The one owner of
-/// "this review covers this head": `exigir` demands it, and the queue
-/// records an inherited approval from it (EVENTO-APROBADA).
-#[must_use]
-pub fn revision_que_cubre(e: &Exigir) -> Option<Cobertura> {
-    let cubre = |head: &str| head == e.sha || (sha_valido(head) && (e.misma)(head));
-    let del_dueno = e.merge_dueno.iter().filter(|(head, url)| {
-        cubre(head)
-            && e.filas.iter().any(|f| {
-                f.get("sha").and_then(Value::as_str) == Some(head.as_str())
-                    && f.get("nota")
-                        .and_then(Value::as_str)
-                        .is_some_and(|n| n.contains(url.as_str()))
-            })
-    });
-    let candidatas = del_dueno
-        .map(|(head, _)| Cobertura {
-            head: head.clone(),
-            del_dueno: true,
-            por: None,
-        })
-        .chain(
-            e.revisiones
-                .iter()
-                .filter(|r| r.cubre(e.sha, e.misma))
-                .map(|r| Cobertura {
-                    head: r.head.clone(),
-                    del_dueno: false,
-                    por: Some(r.por.clone()).filter(|p| !p.is_empty()),
-                }),
-        )
-        .collect::<Vec<_>>();
-    let exacta = candidatas.iter().position(|c| c.head == e.sha);
-    let i = exacta.or((!candidatas.is_empty()).then_some(0))?;
-    candidatas.into_iter().nth(i)
-}
-
-/// The review [`revision_que_cubre`] found for a head.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Cobertura {
-    /// The head the review was given on.
-    pub head: String,
-    /// The owner's `/merge`, not a PM `ok`.
-    pub del_dueno: bool,
-    /// The PM who reviewed, if recorded.
-    pub por: Option<String>,
-}
-
 /// Inputs of `exigir`, gathered by the bridge.
 pub struct Exigir<'a> {
     /// The PR number (only for recipes).
@@ -253,11 +165,6 @@ pub struct Exigir<'a> {
     pub requeridas: &'a [String],
     /// Every signature row of the PR (any role, any sha).
     pub filas: &'a [Map<String, Value>],
-    /// PM `ok` facts of the PR (typed events and legacy receipt revisions).
-    pub revisiones: &'a [RevisionPm],
-    /// Heads the owner authorized with `/merge`, with the comment URL the
-    /// signature must name (`(head, url)` from the receipt marker).
-    pub merge_dueno: &'a [(String, String)],
     /// Whether the row's tree merges to the same tree as `sha`
     /// (`misma_fusion`, gathered over git by the caller).
     pub misma: &'a dyn Fn(&str) -> bool,
@@ -413,13 +320,6 @@ pub fn exigir(e: &Exigir) -> Result<Vec<FirmaUsada>, String> {
             e.root,
             e.pr,
             e.sha,
-        ));
-    }
-    if revision_que_cubre(e).is_none() {
-        return Err(format!(
-            "falta revisar ok del PM para PR #{} sobre HEAD {}; el PM (o el PO, nunca el autor) \
-             revisa con: relay dev_worktree revisar <pedido> ok",
-            e.pr, e.sha
         ));
     }
     Ok(usadas

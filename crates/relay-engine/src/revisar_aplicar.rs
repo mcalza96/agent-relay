@@ -98,9 +98,9 @@ fn registrar_devuelto(root: &Path, id: &str, por: &str, revision: &Value) -> Res
 }
 
 /// Records the PM's `ok` over the reviewed head as its `Approved`
-/// (EVENTO-APROBADA): the one fact the queue stands on and the merge
-/// decision reads (a later `Devuelto` supersedes it). An order already
-/// queued on an approval of this head keeps it: nothing new to record.
+/// (EVENTO-APROBADA). It is accepted, never required: the merge decision
+/// demands the PO's signature (REVISION-UNICA-PO). An order already queued
+/// on an approval of this head keeps it: nothing new to record.
 fn registrar_ok(
     root: &Path,
     id: &str,
@@ -184,16 +184,6 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
     let datos = recibo(r.root, r.id);
     let actual = datos.clone().unwrap_or_else(|| json!({}));
     let ticket = texto_opt(&entry, "ticket").or_else(|| texto_opt(&actual, "ticket"));
-    // MERGE-PR-DEL-PO: a request the PO created for its own PR (`propio`)
-    // cannot be approved by the same mailbox. A PM's verdict, or the owner's
-    // `/merge` after the last commit, is what lets it merge.
-    if r.veredicto == "ok" && !r.por.is_empty() && texto_opt(&actual, "propio") == Some(r.por) {
-        return Err(format!(
-            "{} es un pedido propio de «{}»: no se aprueba a sí mismo; lo revisa un PM o el dueño \
-             comenta /merge sobre el último commit",
-            r.id, r.por
-        ));
-    }
     let po = buzon_de_rol_en(r.root, "po").unwrap_or_default();
     let es_pm = !r.por.is_empty() && (r.por == po || r.por.starts_with("PM-"));
     // A request the PO created has no owning PM: any PM may review it.

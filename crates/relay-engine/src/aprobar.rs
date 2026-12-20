@@ -268,8 +268,7 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     // head (the same binding `firmar::exigir` demands).
     let nota = a.nota.filter(|n| !n.is_empty());
     let del_dueno = nota.is_some_and(|n| {
-        firma_nativa::revisiones_de_pr(a.root, a.pr)
-            .merge_dueno
+        firma_nativa::merge_dueno_de_pr(a.root, a.pr)
             .iter()
             .any(|(h, url)| h == a.sha && n.contains(url.as_str()))
     });

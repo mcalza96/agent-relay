@@ -294,11 +294,6 @@ fn from_an_empty_directory_to_a_merge_reaching_the_gate() {
     let root = gestion.join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
-    std::fs::write(
-        gestion.join(".sesiones/aprobaciones.jsonl"),
-        format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
-    )
-    .unwrap();
     let id = "T-1";
     let dir = base.join(".scrum-worktrees").join("app").join(id);
     std::fs::write(
@@ -366,29 +361,29 @@ fn from_an_empty_directory_to_a_merge_reaching_the_gate() {
             .count()
     };
 
-    // Without the PM's review the merge stops and names the missing review:
-    // it is an error, it asks for no gate and it queues nothing.
+    // REVISION-UNICA-PO: without the PO's signature the merge stops and names
+    // it: it is an error, it asks for no gate and it queues nothing.
     let o = mergear();
     assert_eq!(o.status.code(), Some(2), "{}", texto(&o));
     let v = fila(&o);
     assert!(v["gate_pedido"].is_null(), "{v}");
     assert_ne!(v["estado"], "merge-encolado", "{v}");
     let salida = v["salida"].as_str().unwrap_or_default();
-    assert!(salida.contains("falta revisar ok del PM"), "{v}");
+    assert!(salida.contains("faltan aprobaciones"), "{v}");
     assert!(salida.contains("PR #7"), "{v}");
-    assert!(salida.contains("dev_worktree revisar"), "{v}");
-    assert_eq!(en_cola(), 0, "sin revisión no se encola nada");
+    assert!(salida.contains("dev_worktree aprobar"), "{v}");
+    assert_eq!(en_cola(), 0, "sin firma no se encola nada");
 
-    // The ok through the same command the product uses; the reviewer (the PO)
-    // is not the author of the PR.
+    // The PO signs through the same command the product uses; no PM `ok`.
     let r = relay(
         &[
             "dev_worktree",
-            "revisar",
-            id,
-            "ok",
-            "--root",
+            "aprobar",
             root.to_str().unwrap(),
+            "--pr",
+            "7",
+            "--sha",
+            &head,
         ],
         &app,
         &[("AGENT_RELAY_BUZON", "PO")],
@@ -403,5 +398,5 @@ fn from_an_empty_directory_to_a_merge_reaching_the_gate() {
         v["gate_pedido"].as_str().is_some_and(|g| !g.is_empty()),
         "{v}"
     );
-    assert_eq!(en_cola(), 1, "el ok del PM encola el merge");
+    assert_eq!(en_cola(), 1, "la firma del PO encola el merge");
 }

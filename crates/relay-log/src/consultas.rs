@@ -1183,47 +1183,6 @@ pub fn review_facts(base: &Connection) -> Vec<ReviewFact> {
     out
 }
 
-/// One PM `ok` over a head: the review the merge decision reads.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RevisionPm {
-    pub pedido: String,
-    pub head: String,
-    pub por: String,
-}
-
-/// PM `ok` facts of one order still live, oldest first: its
-/// `Approved { source: pm }` (and the legacy `RevisionPm`), only those after
-/// its last `Devuelto` (a return supersedes the review it came after).
-pub fn revisiones_pm_de(base: &Connection, pedido: &str) -> Vec<RevisionPm> {
-    let filas = event_rows(
-        base,
-        "SELECT pedido, tipo, datos, actor, ts FROM eventos \
-         WHERE tipo IN ('Approved', 'RevisionPm') AND pedido = ?1 \
-           AND id > COALESCE((SELECT MAX(id) FROM eventos \
-                              WHERE pedido = ?1 AND tipo = 'Devuelto'), 0) \
-         ORDER BY id",
-        &[&pedido],
-    );
-    let mut out = Vec::new();
-    for fila in filas {
-        let cuerpo = match (fila.datos.get("Approved"), fila.datos.get("RevisionPm")) {
-            (Some(a), _) if a.get("source").and_then(Value::as_str) == Some("pm") => a,
-            (None, Some(r)) => r,
-            _ => continue,
-        };
-        let campo = |k: &str| cuerpo.get(k).and_then(Value::as_str).map(str::to_string);
-        let (Some(head), Some(por)) = (campo("head"), campo("actor")) else {
-            continue;
-        };
-        out.push(RevisionPm {
-            pedido: fila.pedido,
-            head,
-            por,
-        });
-    }
-    out
-}
-
 #[cfg(test)]
 mod finales_tests {
     use super::*;
