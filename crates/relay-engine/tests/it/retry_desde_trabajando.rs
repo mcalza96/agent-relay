@@ -114,6 +114,7 @@ fn pedido(m: &Mundo) -> Pedido<'_> {
         project: m.project.to_str(),
         harness: None,
         modelo: None,
+        rework: None,
     }
 }
 

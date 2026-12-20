@@ -1069,6 +1069,21 @@ fn decidir(
             Err(e) => (false, format!("no aplicado: {e}")),
         },
     };
+    // REWORK-POR-MOTOR: a binding return is relaunched by the motor (or
+    // escalated on its third round) right after its `Devuelto`; a shadow
+    // decision moves nothing.
+    let rework = if decides && matches!(veredicto, Combined::Return(_)) {
+        match crate::rework::tras_devuelto(root, pedido) {
+            Ok(crate::rework::Obra::Relanzado { intento, .. }) => {
+                format!("; rework encolado ({intento})")
+            }
+            Ok(crate::rework::Obra::Escalado) => "; rework sin converger: escalado".to_string(),
+            Ok(crate::rework::Obra::Ignorado) => String::new(),
+            Err(e) => format!("; rework no encolado: {e}"),
+        }
+    } else {
+        String::new()
+    };
     registrar_evento(
         root,
         pedido,
@@ -1082,7 +1097,7 @@ fn decidir(
             en,
         },
     )?;
-    let decision = format!("{} → {efecto}", veredicto.label());
+    let decision = format!("{} → {efecto}{rework}", veredicto.label());
     let dir = dir(root);
     let cuerpo = resumen(&dir, pedido, head, lentes, &decision);
     let objeto = format!("revision:{pedido}");
@@ -2474,7 +2489,10 @@ mod pruebas {
             motivo.contains("comportamiento b.rs:9: duplica x"),
             "{motivo}"
         );
-        assert_eq!(estado_p1(&c), "Devuelto");
+        // REWORK-POR-MOTOR: la devolución no queda quieta: el motor la
+        // relanza como intento nuevo y la encola.
+        assert_eq!(estado_p1(&c), "Encolado");
+        assert_eq!(eventos(&c, "Reintentado").len(), 1);
     }
 
     // A lens that falls once runs again (its own queue id, its stale output

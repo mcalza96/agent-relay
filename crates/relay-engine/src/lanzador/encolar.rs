@@ -52,6 +52,10 @@ pub struct Pedido<'a> {
     pub harness: Option<&'a str>,
     /// Model this one request runs on, over `[roles.dev].modelo`.
     pub modelo: Option<&'a str>,
+    /// REWORK-POR-MOTOR: the returned order this launch is the next attempt
+    /// of. The queue entry keeps that id (order = attempt chain), so the
+    /// launcher resumes it as the last `Reintentado` intento.
+    pub rework: Option<&'a str>,
 }
 
 const FINAL: [&str; 4] = ["discarded", "superseded", "dropped", "closed"];
@@ -127,6 +131,18 @@ fn id_de(ruta: &Path, v: &Value) -> String {
 
 /// `pedido_abierto` over the gathered entries.
 pub fn abierto(root: &Path, ticket: &str, retry: bool, p: &dyn Puerto) -> Option<String> {
+    abierto_sin(root, ticket, retry, p, None)
+}
+
+/// [`abierto`] ignoring `excluir`: a rework relaunches the very order its
+/// queue entry is for, so that order never blocks itself.
+fn abierto_sin(
+    root: &Path,
+    ticket: &str,
+    retry: bool,
+    p: &dyn Puerto,
+    excluir: Option<&str>,
+) -> Option<String> {
     let log = relay_log::launches_at(root);
     let ids: Vec<String> = log
         .iter()
@@ -142,6 +158,7 @@ pub fn abierto(root: &Path, ticket: &str, retry: bool, p: &dyn Puerto) -> Option
     let cola: Vec<EntradaCola> = cola_de(root, ticket, sufijos)
         .iter()
         .filter(|(_, v)| !crate::revisores::es_entrada(v))
+        .filter(|(r, v)| Some(id_de(r, v).as_str()) != excluir)
         .map(|(r, v)| EntradaCola {
             id: id_de(r, v),
             ticket: Some(ticket.into()),
@@ -151,6 +168,7 @@ pub fn abierto(root: &Path, ticket: &str, retry: bool, p: &dyn Puerto) -> Option
     let resueltos: Vec<EntradaCola> = log
         .iter()
         .filter(|e| s(e, "ticket") == Some(ticket) && !crate::revisores::es_entrada(e))
+        .filter(|e| s(e, "id") != excluir)
         .map(|e| EntradaCola {
             id: s(e, "id").unwrap_or("").into(),
             ticket: Some(ticket.into()),
@@ -410,16 +428,21 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     // request's `Devuelto` cause is inherited, else the cause derived from
     // the recorded fact (CAUSA-DERIVADA). Without any the superseded event
     // could not be counted per day, so the retry is refused.
-    let derivada: Option<String> = if q.retry && q.cause.is_none() {
+    // REWORK-POR-MOTOR: relaunching a returned order is a retry, but its
+    // cause may be absent (the supervisor's return is free text): the order
+    // keeps its id, so nothing is superseded and no cause is demanded.
+    let retry = q.retry || q.rework.is_some();
+    let derivada: Option<String> = if retry && q.cause.is_none() {
         causa_heredada(q.root, q.ticket).or_else(|| causa_del_predecesor(q.root, q.ticket))
     } else {
         None
     };
-    let cause = if q.retry {
+    let cause = if retry {
         match q.cause.and_then(relay_log::parse_revision_cause) {
             Some(cause) => Some(cause),
             None => match derivada.as_deref() {
                 Some(causa) => Some(causa),
+                None if q.rework.is_some() => None,
                 None => return Err(relay_log::launch_usage()),
             },
         }
@@ -433,16 +456,17 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     std::fs::create_dir_all(&qd).map_err(|e| e.to_string())?;
     let (uniq, data, bloqueados, supersedables, conservados) = {
         let _candado = relay_request::candado::candado_lanzar(&root)?;
-        let bloqueados: Vec<String> = if q.retry {
+        let bloqueados: Vec<String> = if retry {
             cola_de(&root, q.ticket, &[".json.blocked"])
                 .iter()
                 .map(|(r, v)| id_de(r, v))
+                .filter(|id| Some(id.as_str()) != q.rework)
                 .collect()
         } else {
             Vec::new()
         };
         let log = relay_log::launches_at(&root);
-        if q.retry {
+        if retry {
             // RETRY-CON-DEV-VIVO: sin descarte bajo un dev vivo. La misma
             // viveza que el motor usa para `sin-dev-vivo`
             // (`efectos_motor::sesion_viva`, COMPROMISO-DEV-VIVO); nada de
@@ -451,6 +475,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             for e in log.iter().filter(|e| s(e, "ticket") == Some(q.ticket)) {
                 let pid = s(e, "id").unwrap_or("");
                 if pid.is_empty()
+                    || Some(pid) == q.rework
                     || FINAL.contains(&relay_log::consultas::normalizar(
                         estado_crudo(&root, e).as_str(),
                     ))
@@ -472,7 +497,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
                 }
             }
         }
-        if let Some(a) = abierto(&root, q.ticket, q.retry, p) {
+        if let Some(a) = abierto_sin(&root, q.ticket, retry, p, q.rework) {
             let entrada = log
                 .iter()
                 .find(|e| s(e, "id") == Some(&a))
@@ -496,13 +521,14 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         let previos: Vec<&Value> = log
             .iter()
             .filter(|e| s(e, "ticket") == Some(q.ticket))
+            .filter(|e| s(e, "id") != q.rework)
             .filter(|e| {
                 !FINAL.contains(&relay_log::consultas::normalizar(
                     estado_crudo(&root, e).as_str(),
                 ))
             })
             .collect();
-        if !q.retry
+        if !retry
             && previos
                 .last()
                 .is_some_and(|e| revision_pendiente(&root, e, p))
@@ -515,26 +541,29 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             Some(pm) => format!("{}--{pm}--{sello}", q.ticket),
             None => format!("{}--{sello}", q.ticket),
         };
-        let mut uniq = base.clone();
-        // A fileless table row owns its id too: the candidate id must be
-        // free in the queue as served from the base, not only on disk.
-        let base_ids: std::collections::BTreeSet<String> = {
-            let base = relay_log::connect_if_present(&relay_log::ruta_db(&root));
-            relay_log::show_queue(base.as_ref(), &root)
-                .iter()
-                .filter_map(|e| e.name.strip_suffix(&e.suffix).map(str::to_string))
-                .collect()
-        };
-        let mut n = 0;
-        while qd.join(format!("{uniq}.json")).exists()
-            || ids.contains(&uniq)
-            || base_ids.contains(&uniq)
-        {
-            n += 1;
-            uniq = format!("{base}-{n}");
+        // A rework keeps its order's id: the attempt chain lives on it.
+        let mut uniq = q.rework.map_or_else(|| base.clone(), str::to_string);
+        if q.rework.is_none() {
+            // A fileless table row owns its id too: the candidate id must be
+            // free in the queue as served from the base, not only on disk.
+            let base_ids: std::collections::BTreeSet<String> = {
+                let base = relay_log::connect_if_present(&relay_log::ruta_db(&root));
+                relay_log::show_queue(base.as_ref(), &root)
+                    .iter()
+                    .filter_map(|e| e.name.strip_suffix(&e.suffix).map(str::to_string))
+                    .collect()
+            };
+            let mut n = 0;
+            while qd.join(format!("{uniq}.json")).exists()
+                || ids.contains(&uniq)
+                || base_ids.contains(&uniq)
+            {
+                n += 1;
+                uniq = format!("{base}-{n}");
+            }
         }
         let mut data = json!({"id": uniq, "pm": q.pm.unwrap_or(""), "ticket": q.ticket, "prompt": prompt, "from": q.sender.or(q.pm).unwrap_or(""),
-            "created": local("%Y-%m-%d %H:%M %z"), "status": "pending", "retry": q.retry, "project": project, "harness": q.harness,
+            "created": local("%Y-%m-%d %H:%M %z"), "status": "pending", "retry": retry, "project": project, "harness": q.harness,
             "agente": relay_harness::cli_harness::uuid_sesion()});
         if let Some(sha) = q.retry_sha.filter(|s| !s.is_empty()) {
             data["retry_sha"] = json!(sha);
@@ -596,6 +625,11 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     let mut d = data.as_object().cloned().unwrap_or_default();
     d.retain(|k, _| k != "id" && k != "status");
     actualizar(&root, &uniq, &cambio("encolado", d), "lanzar")?;
+    if q.rework.is_some() {
+        // The order keeps its id: a leftover blocked stage of the same id
+        // would resurrect beside the fresh queue row.
+        let _ = std::fs::remove_file(qd.join(format!("{uniq}.json.blocked")));
+    }
     // COMPROMISO C3: launching a dev opens its `ticket:` commitment, held
     // by the dev mailbox and asked by the PM. The ladder's dev rung pushes
     // it while it sits idle; a second launch for the same ticket dedups
