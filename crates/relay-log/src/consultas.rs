@@ -451,6 +451,16 @@ pub fn ids_recibos(base: &Connection) -> Result<Vec<String>, Error> {
         .map_err(Error::Sql)
 }
 
+/// Every receipt as `(id, content hash)`, ordered by id: what a reader
+/// fingerprints to notice a receipt changed without reading its body.
+pub fn huellas_recibos(base: &Connection) -> Result<Vec<(String, String)>, Error> {
+    let mut consulta = base.prepare("SELECT id, huella FROM recibos ORDER BY id")?;
+    let filas = consulta.query_map([], |fila| Ok((fila.get(0)?, fila.get(1)?)))?;
+    filas
+        .collect::<Result<Vec<(String, String)>, _>>()
+        .map_err(Error::Sql)
+}
+
 /// Every pedido with at least one event, ordered, so no SQL stays
 /// outside relay-log.
 pub fn ids_eventos(base: &Connection) -> Result<Vec<String>, Error> {

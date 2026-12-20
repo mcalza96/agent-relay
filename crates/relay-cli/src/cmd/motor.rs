@@ -455,6 +455,9 @@ fn correr(casa: &Path, cada: u64) -> i32 {
     };
     // Children of the image this one replaced: nobody waits for them now.
     relay_core::proceso::adopt_children();
+    // Forge listings leave the motor thread: a slow `gh` no longer holds
+    // the scoped passes behind it (MOTOR-PASADA-COMPARTIDA).
+    relay_engine::forja_memo::activar_fondo();
     rt.block_on(async move {
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
         let propio = relay_engine::autoexec::hash_de(&exe).unwrap_or_default();
