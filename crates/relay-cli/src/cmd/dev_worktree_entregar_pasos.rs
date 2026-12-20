@@ -593,6 +593,59 @@ pub(crate) fn revisar_duplicados(
     ))
 }
 
+/// Delivery diff (MCVIEW-AUTOMATICO): runs the core's `mcview --diff` over
+/// the delivered commit against its delivery base and leaves it in the
+/// ticket report, where the PO reads it at signing. Fail-open: an absent,
+/// slow or failing mcview only writes its motive and the delivery proceeds;
+/// this step never refuses by itself.
+pub(crate) fn revisar_diff(root: &Path, entry: &Value, gestion: &Path, id: &str, sha: &str) {
+    let project = PathBuf::from(texto(entry, "project"));
+    let base = base_de_entrega(&GitCli, &project, entry, sha);
+    let dir = texto(entry, "directory");
+    let resultado = match worktree_en_el_commit(&GitCli, dir, sha) {
+        Some(worktree) => relay_engine::mapa::diff_de_entrega(&worktree, &base),
+        None if !Path::new(dir).is_dir() => {
+            relay_engine::mapa::ResultadoDiff::omitido("sin-worktree")
+        }
+        None => relay_engine::mapa::ResultadoDiff::omitido("head-distinto"),
+    };
+    relay_engine::mapa::registrar_diff(root, &resultado);
+    let ticket = relay_engine::launch_check::ticket_of(id, Some(texto(entry, "ticket")));
+    let gestion_entry = texto(entry, "gestion");
+    let gestion_ref = if gestion_entry.is_empty() {
+        gestion
+    } else {
+        Path::new(gestion_entry)
+    };
+    let Some(reporte) = relay_engine::delivery_check::report_of(gestion_ref, &ticket) else {
+        return;
+    };
+    let Ok(leido) = std::fs::read_to_string(&reporte) else {
+        return;
+    };
+    if let Err(e) = std::fs::write(
+        &reporte,
+        relay_engine::mapa::diff_en_el_reporte(&leido, &resultado),
+    ) {
+        eprintln!(
+            "entregar: el diff no queda en {} ({e}); la entrega sigue",
+            reporte.display()
+        );
+    }
+}
+
+/// `dir` when it is the delivered commit's checkout (mcview reads the
+/// working tree): the queued lane has no worktree, and a moved HEAD would
+/// map another tree.
+fn worktree_en_el_commit(git: &dyn Git, dir: &str, sha: &str) -> Option<String> {
+    let dir = Path::new(dir);
+    if !dir.is_dir() {
+        return None;
+    }
+    let cabeza = git.correr(dir, &["rev-parse", "HEAD"]).ok()?;
+    (cabeza.trim() == sha).then(|| dir.to_string_lossy().into_owned())
+}
+
 /// Marks a replaced attempt `superseded`: its `Devuelto` event fires through
 /// the existing receipt primitive (`recibo_escritor`, never a bare table
 /// write), naming the superseding order. The machine only walks to
@@ -668,6 +721,9 @@ pub(crate) fn remate_entrega(
     // before enqueue/complete so both lanes carry it; never in `--revisar`
     // (handled above).
     revisar_duplicados(root, entry, &gestion, id, sha)?;
+    // MCVIEW-AUTOMATICO: the diff against main lands in the report the PO
+    // signs, fail-open (this step never refuses).
+    revisar_diff(root, entry, &gestion, id, sha);
     let tree = git
         .correr(&project, &["rev-parse", &format!("{sha}^{{tree}}")])
         .map_err(|e| e.to_string())?
