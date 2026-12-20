@@ -74,9 +74,56 @@ const PASS: &str = r#"<testsuite tests="1" failures="0" errors="0"><testcase cla
 
 const README: &str = "# .agent-relay\n\nEste proyecto usa **agent-relay** (skill `scrum-kanban-agents`, versión mínima `0.10.0`).\n\nAntes de tocar nada:\n\n1. Carga la skill (versión mínima `0.10.0`).\n2. Regístrate: `relay registrar --rol <rol>`.\n3. Lee `ORG.md` y `FLUJO.md`.\n\nEn `local.toml` (no versionado), `[roles.<rol>]` solo puede fijar `harness` y `modelo`: mandan sobre `proyecto.toml` en esa máquina.\n\nLos comandos se invocan como `relay …` desde el PATH (`relay trinquete`, `relay init <gestion>` en una máquina limpia), nunca con una ruta absoluta.\n\nGenerado por `relay generar` desde la fuente real (config y roles versionados). No editar a mano: se regenera en una PR cuando cambia la config. Sin datos privados: ni IDs de sesión, ni rutas de máquina, ni contenido de buzones.\n\n";
 
-const ORG: &str = "# ORG.md (generado)\n\n> Generado por `relay generar` desde la fuente real (config y roles versionados). No editar a mano: se regenera en una PR cuando cambia la config. Sin datos privados: ni IDs de sesión, ni rutas de máquina, ni contenido de buzones.\n\n## Dueño\n\nEl dueño del proyecto. Decide diseño, releases y prioridades; su palabra (vía portavoz o directa) rige sobre este archivo.\n\n## Portavoz del dueño: PO (cuenta maestra)\n\nDecide en nombre del dueño SOLO lo delegado: técnica de PRs (veredicto merge/no-merge) y candados con reemplazo verificado. Escala al dueño todo lo demás (diseño, releases, prioridades, conflictos entre líneas).\n\n## PO (product owner): PO\n\nCoordina las líneas y presenta localhost + cambios al dueño. Es el cuello secuencial: cada PR se anuncia al PO; solo si aprueba pasa a técnica. Lleva el backlog y fija el orden de lanzamiento.\n\n## Roles declarados\n\n\nPMs, líneas y decisiones vivas: `relay panel` / gestión.\n\n## Cómo escalar\n\n1. Dev trabado o decisión fuera de su ticket → su PM por buzón (`[bloqueo]`).\n2. Choque entre líneas o duda de diseño → PO; el PO escala al dueño vía portavoz.\n3. `[decisión-dueño]` o veredicto → solo del dueño (vía portavoz); nadie la inventa.\n4. Urgencia (bug validado) → fila de urgencias, el PM avisa al PO.\n\n";
+const ORG: &str = "# ORG.md (generado)
 
-const FLUJO: &str = "# FLUJO.md (generado)\n\n> Generado por `relay generar` desde la fuente real (config y roles versionados). No editar a mano: se regenera en una PR cuando cambia la config. Sin datos privados: ni IDs de sesión, ni rutas de máquina, ni contenido de buzones.\n\nTicket → worktree → gate → PR → aceptación del PO → técnica de PO → merge.\n\n1. **Ticket:** una tarea por sesión; el dev trabaja en su propio worktree.\n2. **Worktree:** el dev entrega un commit; no hace push, PR ni merge.\n3. **Gate:** la suite completa corre una vez por árbol en `relay dev_worktree entregar`, `relay dev_worktree registrar-pr` y `relay dev_worktree mergear`; el dev corre solo los tests de lo que tocó.\n4. **PR:** el PM verifica con evidencia y abre una PR por línea; la técnica firma sobre el head exacto.\n5. **Aceptación:** el PO presenta los cambios al dueño; PO decide la técnica delegada y escala el resto.\n\n## Qué impone el código\n\n- `relay registrar --rol …` exige el hash vigente de esta carpeta; sin `.agent-relay/` o con hash viejo rechaza con los 3 pasos del README.\n- Regeneración idempotente: misma fuente, mismo hash. Solo `relay generar` escribe, en una PR y cuando cambia la config; el barrido no toca el checkout.\n- Sin datos privados en esta carpeta; la ruta de la gestión sigue en `.agent-relay/local.toml`.\n\n";
+> Generado por `relay generar` desde la fuente real (config y roles versionados). No editar a mano: se regenera en una PR cuando cambia la config. Sin datos privados: ni IDs de sesión, ni rutas de máquina, ni contenido de buzones.
+
+## Dueño
+
+El dueño del proyecto. Decide diseño, releases y prioridades; su palabra (vía portavoz o directa) rige sobre este archivo.
+
+## Portavoz del dueño: PO (cuenta maestra)
+
+Decide en nombre del dueño SOLO lo delegado: técnica de PRs (veredicto merge/no-merge) y candados con reemplazo verificado. Escala al dueño todo lo demás (diseño, releases, prioridades, conflictos entre épicas).
+
+## PO (product owner): PO
+
+Es el supervisor: escribe los tickets, resuelve lo escalado (`relay resolve`) y audita; presenta localhost + cambios al dueño y firma. No está en el camino normal: el motor lleva cada pedido por sus estados.
+
+## Roles declarados
+
+
+Roles, pedidos y decisiones vivas: `relay panel` / gestión.
+
+## Cómo escalar
+
+1. Dev trabado o decisión fuera de su ticket → `[bloqueo]` a su buzón.
+2. Duda de diseño o choque entre épicas → PO; el PO escala al dueño vía portavoz.
+3. `[decisión-dueño]` o veredicto → solo del dueño (vía portavoz); nadie la inventa.
+4. Urgencia (bug validado) → `[al-dueño]` al asistente del dueño.
+
+";
+
+const FLUJO: &str = "# FLUJO.md (generado)
+
+> Generado por `relay generar` desde la fuente real (config y roles versionados). No editar a mano: se regenera en una PR cuando cambia la config. Sin datos privados: ni IDs de sesión, ni rutas de máquina, ni contenido de buzones.
+
+Ticket → worktree → entrega → gate → PR → revisión → firma del PO → merge del motor.
+
+1. **Ticket:** una tarea por sesión; el dev trabaja en su propio worktree.
+2. **Worktree:** el dev entrega un commit; no hace push, PR ni merge.
+3. **Gate:** la suite completa corre una vez por árbol en `relay dev_worktree mergear`; `relay dev_worktree entregar` corre la selección afectada sobre el commit del dev y `relay dev_worktree registrar-pr` no corre suite. El dev corre solo los tests de lo que tocó.
+4. **PR:** el motor registra la PR del pedido; los revisores miran el head por lente y el veredicto combinado emite `Approved`.
+5. **Firma:** el PO firma sobre el head exacto (`aprobar`); sin su firma no se encola el merge.
+6. **Merge:** el motor encola, fusiona main en la PR (F), corre la completa sobre F y empuja ese mismo F a main.
+
+## Qué impone el código
+
+- `relay registrar --rol …` exige el hash vigente de esta carpeta; sin `.agent-relay/` o con hash viejo rechaza con los 3 pasos del README.
+- Regeneración idempotente: misma fuente, mismo hash. Solo `relay generar` escribe, en una PR y cuando cambia la config; el barrido no toca el checkout.
+- Sin datos privados en esta carpeta; la ruta de la gestión sigue en `.agent-relay/local.toml`.
+
+";
 
 use relay_core::testkit::git::run as git;
 

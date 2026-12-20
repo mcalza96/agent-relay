@@ -1,7 +1,7 @@
-# Evidence: what a report must contain and how the PM verifies it
+# Evidence: what a report must contain and how the supervisor verifies it
 
 Agents fill gaps with plausible text. A report that says «tests pass» is a claim. What makes it
-evidence is the exact command plus its output, and the PM's ability to reproduce it.
+evidence is the exact command plus its output, and the supervisor's ability to reproduce it.
 
 ## Report format (the dev)
 
@@ -29,7 +29,7 @@ Hard rules:
 - **No hand-written listings.** File sizes and times come from a real command (`ls -l
   --time-style=full-iso`, `stat`, `sha256sum`), pasted as is.
 - **Times come from `date`.** Never estimate or invent a time. An invented time in a status row
-  breaks the timeline that the PM uses to reason about what changed when.
+  breaks the timeline that the supervisor uses to reason about what changed when.
 - **Explain only what you know.** If you saw a test fail and don't know why, write «cause not
   investigated». A plausible explanation without evidence counts as false data.
 - **Declare what you could not really run.** If something was only tested with mocks, say so in
@@ -40,18 +40,18 @@ Hard rules:
 El dev no saca capturas ni hace verificaciones que necesiten login. No usa la cuenta del dueño, ni
 cookies firmadas, ni cuentas de prueba, ni previews con sesión. Su evidencia es código, tsc, tests y
 cualquier comprobación sin sesión. En el reporte deja la sección `## Qué mirar con sesión`: rutas,
-viewport, tema y qué debe verse. El PM la copia al aviso que manda al PO, y el PO levanta un
-localhost para que el dueño lo mire. El guard bloquea los intentos (regla `sesion-solo-po`).
+viewport, tema y qué debe verse. El PO la usa para levantar un localhost y mostrársela al dueño. El
+guard bloquea los intentos (regla `sesion-solo-po`).
 
 Por qué: en una semana, 9 de 31 devoluciones fueron por capturas con el código ya aceptado. Para
 conseguirlas, los devs forjaron la cookie del dueño contra producción.
 
-- El PM **no devuelve** un ticket por falta de capturas. Si `Qué mirar con sesión` falta o es
+- El supervisor **no devuelve** un ticket por falta de capturas. Si `Qué mirar con sesión` falta o es
   vaga, es una nota, salvo que el cambio no se pueda revisar sin ella.
 - Un ticket o prompt no pide capturas al dev. Si la vista no necesita sesión (una página pública),
   la mira el PO en su localhost igual.
 
-## Verification procedure (the PM)
+## Verification procedure (the supervisor)
 
 1. **Open the artifact** at the declared path. Never review only the description.
 2. **Re-run every pasted command** and compare its output with the report. Differences are
@@ -78,14 +78,15 @@ conseguirlas, los devs forjaron la cookie del dueño contra producción.
    it, or `fuera: <reason>`. The `registrar-pr` notice to the PO carries
    that table (`fuera:` rows first): review it before any other evidence,
    and sign the work (`aprobar`) against it.
-6. **Re-run the suites yourself** with the canonical command from `EPIC.md`. If there are new red
+6. **Check the suites from the gate row**, over the exact commit tree: the full suite runs once
+   per tree inside the gate, so do not run it again. If there are new red
    tests, check whether they come from another ticket in progress (look at mtimes) before blaming
    this one.
 7. **Deja `revisar <id> ok|devuelve`** sobre el commit entregado si tienes un veredicto: el
-   `ok` se acepta pero no hace falta; un `devuelve` vivo frena el merge. Lo escribe el PM
-   dueño del pedido o el PO, nunca el dev que entregó. La revisión que decide es la firma del
+   `ok` se acepta pero no hace falta; un `devuelve` vivo frena el merge. Lo escribe el supervisor
+   o el PO, nunca el dev que entregó. La revisión que decide es la firma del
    PO (REVISION-UNICA-PO): con el motor encendido, esa firma encola el merge y lo integra el
-   motor; el PM no mergea.
+   motor.
 
 ## Verdict
 
@@ -98,8 +99,8 @@ conseguirlas, los devs forjaron la cookie del dueño contra producción.
 Why this rule: the cost of a false report is not that one ticket. It is every later decision built
 on it. A team where «the code was fine anyway» closes a ticket learns that evidence is optional.
 
-## The PM is also checked
+## The supervisor is also checked
 
-- The PM's own times come from `date` or from file mtimes.
-- The PM must not leak hidden data (`references/gates.md`) into files the dev reads. If a review
+- The supervisor's own times come from `date` or from file mtimes.
+- The supervisor must not leak hidden data (`references/gates.md`) into files the dev reads. If a review
   mentions a hidden item, remove the mention and record that you did.

@@ -38,7 +38,7 @@ Done when `hermes kanban boards show` prints the new slug as the active board.
 - **Delegated children cannot mutate the board.** A `delegate_task` child context
   cannot `create`/`comment`/`block`/`complete` via the CLI (guarded). Children
   return `{pointer, summary}` and stop; only the parent comments, moves, and
-  closes cards. See `references/parent-focus.md` (one writer, PM keeps its own
+  closes cards. See `references/parent-focus.md` (one writer, the supervisor keeps its own
   short todo, cap open tickets per workstream).
 - **Workers in dispatch context have a safe-write root.** They cannot write to `/tmp`, and they
   cannot run heredocs or `python3 -c`. Check board state with read-only `sqlite3` on
@@ -60,13 +60,13 @@ Done when `hermes kanban boards show` prints the new slug as the active board.
 - **A worker plugin may pin its model.** If the dev runs through a plugin, changing the model can
   mean editing the plugin and the `__init__.py` that imports the constant. Renaming one without the
   other breaks the whole plugin load, and the tool disappears. Run the plugin tests afterwards.
-- **Only `kanban_attach` survives a scratch workspace.** Attach anything the PM must verify later
+- **Only `kanban_attach` survives a scratch workspace.** Attach anything the supervisor must verify later
   (scripts, inventories) to the card.
 - **Dispatch context changes the environment.** Workers see `HERMES_SESSION_SOURCE=kanban` and a
   `HERMES_WRITE_SAFE_ROOT`. Fixtures and logs go under that root, never `/tmp`, and verification
   runs from script files. A contract that asks for a fixture in `/tmp` cannot be met as written.
 - **Make tests declare their root with an environment variable** (falling back to a path derived
-  from `__file__`). Then the PM can run the real test against copied case trees without touching
+  from `__file__`). Then the supervisor can run the real test against copied case trees without touching
   guarded paths. Fallback when a test has no such variable: load it with
   `importlib.util.spec_from_file_location`, reassign its path constants to a temp tree, and run it.
 - **The board is the work queue, not the report.** The user reads chat. Report there, short, with

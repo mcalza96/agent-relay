@@ -27,12 +27,12 @@ triage → todo → ready → running → review → done
   idempotency key. Don't give it an assignee.
 - **Depend.** Express dependencies with the tool's link or parent feature, so they are enforced in
   code and not by convention.
-- **Run.** The worker inherits the card body as its only spec, and it does not see the PM's
+- **Run.** The worker inherits the card body as its only spec, and it does not see the supervisor's
   conversation.
 - **Report.** The worker posts a comment with `{pointer, summary}`. The artifact goes in the repo,
   never inline.
 - **Review.** Apply `references/evidence.md` before approving.
-- **Close.** Only the PM closes, and only when the DoD is green.
+- **Close.** Only the supervisor closes, and only when the DoD is green.
 
 ## Pitfalls seen with dispatching boards
 
@@ -44,7 +44,7 @@ triage → todo → ready → running → review → done
 - **Some tools print `create --json` output indented over several lines.** If you parse only the
   last line, you get `}`, and the dependency links then fail with errors that look like dependency
   bugs. Parse the whole stdout.
-- **Workers run with fewer permissions than the PM.** They often cannot write to `/tmp`, run
+- **Workers run with fewer permissions than the supervisor.** They often cannot write to `/tmp`, run
   heredocs, pipe into an interpreter, or use the board CLI. Write tickets that assume this: script
   files instead of inline code, temp files under the repo, and the board's database opened
   read-only.

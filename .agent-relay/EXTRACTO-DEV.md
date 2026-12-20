@@ -5,11 +5,11 @@
 ## Entrega
 
 **One-shot devs, strictly.** Each dev session receives exactly one task: one ticket part or
-   one return. It writes the report, registers it with `entregar`, notifies the PM, and stops (the
+   one return. It writes the report, registers it with `entregar`, and stops (the
    board row is derived; it does not edit it). It does not accept a second task, a follow-up
    question, or a «while you're at it».
    - Questions for the dev go into the next task's prompt, in a new session.
-   - The PM checks this in the runtime's records: a session with more than one prompt is a process failure,
+   - The supervisor checks this in the runtime's records: a session with more than one prompt is a process failure,
      and it is recorded.
    - Why: in the project this skill comes from, 7 of 18 sessions on one day took several tasks. The
      longest one took 7 prompts and ran for 3.5 hours with 58 test runs. A prompt meant for one
@@ -40,7 +40,7 @@ No times and no counts, because those come from the runtime's records. Agents es
 in the original project an agent wrote 23:00 for work done at 18:26. The logbook is the editorial
 part: why the agent took the path it took. The records are the verifiable part.
 
-The PM compares them. If the logbook says «ran the suite once» and the records show six runs, that
+The supervisor compares them. If the logbook says «ran the suite once» and the records show six runs, that
 is a finding, just like a mismatch in the evidence.
 
 ## Evidencia literal
@@ -75,7 +75,7 @@ Hard rules:
 - **No hand-written listings.** File sizes and times come from a real command (`ls -l
   --time-style=full-iso`, `stat`, `sha256sum`), pasted as is.
 - **Times come from `date`.** Never estimate or invent a time. An invented time in a status row
-  breaks the timeline that the PM uses to reason about what changed when.
+  breaks the timeline that the supervisor uses to reason about what changed when.
 - **Explain only what you know.** If you saw a test fail and don't know why, write «cause not
   investigated». A plausible explanation without evidence counts as false data.
 - **Declare what you could not really run.** If something was only tested with mocks, say so in
@@ -88,13 +88,13 @@ Hard rules:
 El dev no saca capturas ni hace verificaciones que necesiten login. No usa la cuenta del dueño, ni
 cookies firmadas, ni cuentas de prueba, ni previews con sesión. Su evidencia es código, tsc, tests y
 cualquier comprobación sin sesión. En el reporte deja la sección `## Qué mirar con sesión`: rutas,
-viewport, tema y qué debe verse. El PM la copia al aviso que manda al PO, y el PO levanta un
-localhost para que el dueño lo mire. El guard bloquea los intentos (regla `sesion-solo-po`).
+viewport, tema y qué debe verse. El PO la usa para levantar un localhost y mostrársela al dueño. El
+guard bloquea los intentos (regla `sesion-solo-po`).
 
 Por qué: en una semana, 9 de 31 devoluciones fueron por capturas con el código ya aceptado. Para
 conseguirlas, los devs forjaron la cookie del dueño contra producción.
 
-- El PM **no devuelve** un ticket por falta de capturas. Si `Qué mirar con sesión` falta o es
+- El supervisor **no devuelve** un ticket por falta de capturas. Si `Qué mirar con sesión` falta o es
   vaga, es una nota, salvo que el cambio no se pueda revisar sin ella.
 - Un ticket o prompt no pide capturas al dev. Si la vista no necesita sesión (una página pública),
   la mira el PO en su localhost igual.
@@ -110,7 +110,7 @@ conseguirlas, los devs forjaron la cookie del dueño contra producción.
 
 ## Antes de tocar código (regla 13)
 
-**Orient before touching code.** Before changing code, the dev and the PM ask a structural
+**Orient before touching code.** Before changing code, the dev and the supervisor ask a structural
     tool what is already there. A duplicate is born from code nobody looked at. With mcview:
     - `mcview --orient <file>` before the first edit of a file you did not write. Read the users
       it lists with firm evidence.
@@ -118,7 +118,7 @@ conseguirlas, los devs forjaron la cookie del dueño contra producción.
       step-by-step reading skips are where a second copy of existing logic starts.
     - `mcview --exists <draft>` before writing a new function. Not for Rust until mcview fixes
       its false «does not exist» there.
-    - `mcview --diff` against main before delivering. The PM asks for these outputs, pasted as in
+    - `mcview --diff` against main before delivering. The supervisor asks for these outputs, pasted as in
       rule 1, in every dev prompt that touches code.
 
     Its results are structure, not execution: `DEAD_CANDIDATE` is a hypothesis and a duplicate is
@@ -171,8 +171,8 @@ $ grep -n "FAIL\|ERROR" /tmp/suite.txt
 ### Don't repeat, don't poll
 
 - The full suite runs once per tree, in the gate. The dev runs only the affected files
-  (`-p`/`-k` or the affected-module list), until the closing verification. The PM verifies
-  with the gate row and never re-runs the suite. The PM re-runs everything anyway.
+  (`-p`/`-k` or the affected-module list), until the closing verification. The supervisor verifies
+  with the gate row and never re-runs the suite. It re-runs every other pasted command anyway.
 - Never wait with `sleep N` in a loop. Wait once, in the foreground: `wait <pid>`, the command
   itself with a long enough timeout, or a script that blocks on its own lock. If it takes longer
   than the timeout, raise the timeout.

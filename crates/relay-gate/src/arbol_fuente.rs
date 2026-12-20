@@ -122,35 +122,39 @@ pub fn contenidos(f: &Fuente) -> BTreeMap<String, String> {
          (cuenta maestra)\n\nDecide en nombre del dueño SOLO lo delegado: \
          técnica de PRs (veredicto merge/no-merge) y candados con reemplazo \
          verificado. Escala al dueño todo lo demás (diseño, releases, \
-         prioridades, conflictos entre líneas).\n\n## PO (product owner): \
-         {po}\n\nCoordina las líneas y presenta localhost + cambios al dueño. \
-         Es el cuello secuencial: cada PR se anuncia al PO; solo si aprueba \
-         pasa a técnica. Lleva el backlog y fija el orden de \
-         lanzamiento.\n\n## Roles declarados\n\n"
+         prioridades, conflictos entre épicas).\n\n## PO (product owner): \
+         {po}\n\nEs el supervisor: escribe los tickets, resuelve lo escalado \
+         (`relay resolve`) y audita; presenta localhost + cambios al dueño y \
+         firma. No está en el camino normal: el motor lleva cada pedido por \
+         sus estados.\n\n## Roles declarados\n\n"
     );
     for papel in &f.papeles {
         org.push_str(papel);
         org.push('\n');
     }
     org.push_str(
-        "\nPMs, líneas y decisiones vivas: `relay panel` / gestión.\n\n## Cómo \
-         escalar\n\n1. Dev trabado o decisión fuera de su ticket → su PM por \
-         buzón (`[bloqueo]`).\n2. Choque entre líneas o duda de diseño → PO; \
+        "\nRoles, pedidos y decisiones vivas: `relay panel` / gestión.\n\n## Cómo \
+         escalar\n\n1. Dev trabado o decisión fuera de su ticket → `[bloqueo]` \
+         a su buzón.\n2. Duda de diseño o choque entre épicas → PO; \
          el PO escala al dueño vía portavoz.\n3. `[decisión-dueño]` o veredicto \
          → solo del dueño (vía portavoz); nadie la inventa.\n4. Urgencia (bug \
-         validado) → fila de urgencias, el PM avisa al PO.\n\n",
+         validado) → `[al-dueño]` al asistente del dueño.\n\n",
     );
     let flujo = format!(
-        "# FLUJO.md (generado)\n\n> {aviso}\n\nTicket → worktree → gate → PR → \
-         aceptación del PO → técnica de {portavoz} → merge.\n\n1. **Ticket:** \
-         una tarea por sesión; el dev trabaja en su propio worktree.\n2. \
-         **Worktree:** el dev entrega un commit; no hace push, PR ni \
-         merge.\n3. **Gate:** la suite completa corre una vez por árbol en \
-         `relay dev_worktree entregar`, `relay dev_worktree registrar-pr` y `relay dev_worktree mergear`; el dev corre solo los tests \
-         de lo que tocó.\n4. **PR:** el PM verifica con evidencia y abre una \
-         PR por línea; la técnica firma sobre el head exacto.\n5. \
-         **Aceptación:** el PO presenta los cambios al dueño; {portavoz} \
-         decide la técnica delegada y escala el resto.\n\n## Qué impone el \
+        "# FLUJO.md (generado)\n\n> {aviso}\n\nTicket → worktree → entrega → \
+         gate → PR → revisión → firma del PO → merge del motor.\n\n1. \
+         **Ticket:** una tarea por sesión; el dev trabaja en su propio \
+         worktree.\n2. **Worktree:** el dev entrega un commit; no hace push, \
+         PR ni merge.\n3. **Gate:** la suite completa corre una vez por árbol \
+         en `relay dev_worktree mergear`; `relay dev_worktree entregar` corre \
+         la selección afectada sobre el commit del dev y \
+         `relay dev_worktree registrar-pr` no corre suite. El dev corre solo \
+         los tests de lo que tocó.\n4. **PR:** el motor registra la PR del \
+         pedido; los revisores miran el head por lente y el veredicto \
+         combinado emite `Approved`.\n5. **Firma:** el PO firma sobre el head \
+         exacto (`aprobar`); sin su firma no se encola el merge.\n6. \
+         **Merge:** el motor encola, fusiona main en la PR (F), corre la \
+         completa sobre F y empuja ese mismo F a main.\n\n## Qué impone el \
          código\n\n- `relay registrar --rol …` exige el hash vigente de esta \
          carpeta; sin `.agent-relay/` o con hash viejo rechaza con los 3 \
          pasos del README.\n- Regeneración idempotente: misma fuente, mismo \

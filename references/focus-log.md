@@ -1,39 +1,40 @@
 # Focus: the objective survives the context
 
-The PM's context is compacted or restarted many times over an epic. Each compaction keeps the
-recent turns and summarizes the old ones, so the latest message weighs the most. A nuance the human
-adds at the end of a turn («keep A, but adjust B») is still fresh when the summary is written, and
-the original objective A is already a line in the summary. After the compaction the PM reads B as
-the new directive. After three compactions the epic is building something the human never asked
-for, and every step looked reasonable.
+The supervisor's context is compacted or restarted many times over an epic. Each compaction keeps
+the recent turns and summarizes the old ones, so the latest message weighs the most. A nuance the
+human adds at the end of a turn («keep A, but adjust B») is still fresh when the summary is written,
+and the original objective A is already a line in the summary. After the compaction the supervisor
+reads B as the new directive. After three compactions the epic is building something the human
+never asked for, and every step looked reasonable.
 
-The fix is the same as for the board: what must survive goes in a file, not in the PM's memory.
-The focus files (`focus/`, template in `templates/FOCUS.md`) hold the objectives and the directives
-in force, and each PM re-reads them instead of trusting its summary.
+The fix is the same as for the board: what must survive goes in a file, not in the supervisor's
+memory. The focus files (`focus/`, template in `templates/FOCUS.md`) hold the objectives and the
+directives in force, and the supervisor re-reads them instead of trusting its summary.
 
 ## The anchor
 
 Each focus file is an anchor: the objective of its level, the non-goals, and the directives in
-force. It is short (it must fit in one screen) and the PM reads it whole at every re-anchor point.
+force. It is short (it must fit in one screen) and the supervisor reads it whole at every
+re-anchor point.
 
-- The objective is the human's words, quoted verbatim, with the date. The PM never paraphrases it,
-  because a paraphrase written after a compaction carries the drift into the file.
-- **Only the human changes the objective**, by saying so explicitly. The PM may propose a change;
-  it writes it only after the human confirms.
+- The objective is the human's words, quoted verbatim, with the date. The supervisor never
+  paraphrases it, because a paraphrase written after a compaction carries the drift into the file.
+- **Only the human changes the objective**, by saying so explicitly. The supervisor may propose a
+  change; it writes it only after the human confirms.
 - Writing «the current objective» from scratch at the end of every turn is the failure mode, not
-  the fix: the PM would copy its drifted understanding into the file every turn. The anchor is
-  carried forward unchanged unless the human changed it.
+  the fix: the supervisor would copy its drifted understanding into the file every turn. The anchor
+  is carried forward unchanged unless the human changed it.
 - The history of why a directive exists is the directive itself (the human's words and the date)
   plus git. There is no per-turn log: nothing re-reads it, and it grows without bound.
 
 ## Classify every steering message
 
-When the human steers, the PM classifies the message before acting on it and writes it as a
-directive (`D-<n>`) with the human's words quoted:
+When the human steers, the supervisor classifies the message before acting on it and writes it as
+a directive (`D-<n>`) with the human's words quoted:
 
 | Kind | Meaning | Effect on the anchor |
 |---|---|---|
-| `objective` | Replaces or changes what the project or line is for | New objective; the old one is marked `superseded by D-<n>` |
+| `objective` | Replaces or changes what the project or epic is for | New objective; the old one is marked `superseded by D-<n>` |
 | `constraint` | Something that must or must not happen, under the same objective | Added to the directives in force |
 | `nuance` | A refinement of how to do part of the work | Added, scoped to the part it refines (a ticket, a lane) |
 | `decision` | The answer to a STOP point or a question | Added, linked to the ticket |
@@ -42,19 +43,19 @@ directive (`D-<n>`) with the human's words quoted:
   confirms it when asked.
 - **When a message contradicts the anchor, ask; don't pick.** One line: «D-4 says X; this says Y.
   Does Y replace D-4, or apply only to T-07?» Until the human answers, the anchor stays as it is.
-- **Every new row says what it makes obsolete.** Before writing a directive, the PM reads the ones
-  in force at its scope and fills `Supersedes` with the ids the new one contradicts or replaces,
-  or `—` after checking there are none. In the same edit each id named is marked
+- **Every new row says what it makes obsolete.** Before writing a directive, the supervisor reads
+  the ones in force at its scope and fills `Supersedes` with the ids the new one contradicts or
+  replaces, or `—` after checking there are none. In the same edit each id named is marked
   `superseded by D-<n>` and moved to `## Archived`, so the anchor only holds what is in force.
   The lint flags an empty `Supersedes`, an id named there that is still in force, a superseded
   row left in the anchor, and a table without the column. Why: the rule used to be «supersedes
-  only by naming it», which depended on the PM remembering to look; one line held 121
+  only by naming it», which depended on the supervisor remembering to look; one line held 121
   directives in force and 2 superseded.
-- **Level: the default is the narrowest one, the PM's own line.** A message goes to the project
-  file only when the PO says so, or confirms it when asked. A message that contradicts a wider
-  level is a question to the PO, never a line directive that overrides it.
+- **Level: the default is the narrowest one, the epic.** A message goes to the project file only
+  when the PO says so, or confirms it when asked. A message that contradicts a wider level is a
+  question to the PO, never an epic directive that overrides it.
 
-## When the PM writes and re-reads
+## When the supervisor writes and re-reads
 
 - **Re-read the anchor whole:**
   - at the start of every session, before answering anything;
@@ -63,19 +64,24 @@ directive (`D-<n>`) with the human's words quoted:
 - **Write when the human steers**, in the same turn: the directive, in their words, with the date
   from `date`.
 - **Claim every id, never pick it.** A new `D-<n>`, ticket id or migration number comes from
-  `relay focus claim D --by PM-x` (or `claim SIM`, or `claim migracion --files
+  `relay focus claim D` (or `claim SIM`, or `claim migracion --files
   'db/migrations/*.sql'`), which hands out the next free number under a lock and records it in
-  `focus/.ids`. Picking "max + 1" by hand let two PMs take the same id four times in one day.
-- **Lint after writing.** `relay focus check focus/` flags an anchor too long to read whole (mide `focus/PROJECT.md` y `focus/lines/*.md` —o `focus/**/*.md` según repo— y retorna `1` si `lines>60` o `bytes>12000`, con mensaje que indica archivo y tamaño), directive ids that repeat or point nowhere, zero or several objectives in force, and active lines with no new directive in `--stale-days`. Exit 0 means nothing was flagged, `1` si el ancla supera `60` líneas o `12000` bytes (límite anchor: `60` líneas o `12 KB`, `--max-anchor-lines`/`--max-anchor-bytes`).
+  `focus/.ids`. Picking "max + 1" by hand let two sessions take the same id four times in one day.
+- **Lint after writing.** `relay focus check focus/` flags an anchor too long to read whole (mide
+  `focus/PROJECT.md` y cada `epic-*/EPIC.md` y retorna `1` si `lines>60` o `bytes>12000`, con
+  mensaje que indica archivo y tamaño), directive ids that repeat or point nowhere, zero or
+  several objectives in force, and active epics with no new directive in `--stale-days`. Exit 0
+  means nothing was flagged, `1` si el ancla supera `60` líneas o `12000` bytes (límite anchor:
+  `60` líneas o `12 KB`, `--max-anchor-lines`/`--max-anchor-bytes`).
 - **Check before acting.** If the next step doesn't serve the objective, or breaks a directive in
-  force, the PM says so and asks instead of doing it.
+  force, the supervisor says so and asks instead of doing it.
 
 ## Keep the anchor small: split, never summarize
 
-Every PM loads its anchor at the start and after every compaction, so its size is paid again and
-again. When it grows, the tempting fix is to summarize it. Don't: a summary replaces the human's
-words with the PM's, and that is exactly the drift the anchor exists to stop. Split and classify
-instead:
+The supervisor loads its anchor at the start and after every compaction, so its size is paid again
+and again. When it grows, the tempting fix is to summarize it. Don't: a summary replaces the
+human's words with the session's, and that is exactly the drift the anchor exists to stop. Split
+and classify instead:
 
 - **One directive per row.** Never append a new decision inside another row's cell. Each `D-<n>`
   gets its own row with its own kind, scope, date and status, so it can be found, superseded and
@@ -86,10 +92,9 @@ instead:
   only the cron», «yes, run the probe»: once the one-shot's report is verified, the row becomes
   `executed (<report>)` and moves to `## Archived` in the same turn. Its record is the report; in
   the anchor it guides nobody.
-- **Each directive lives in the file of what it governs.** A decision about another line goes to
-  that line's file (ask its PM to write it, since a line file has one writer); one for every line
-  goes to `PROJECT.md` once the PO confirms. A PM that receives every decision and writes them all
-  in its own line makes every other PM load them.
+- **Each directive lives in the file of what it governs.** A decision about an epic goes to that
+  epic's `EPIC.md`; one for everything goes to `PROJECT.md` once the PO confirms. Writing every
+  decision in one file makes every reader load all of them.
 - Move superseded directives to `## Archived` at the end; everything from `## Archived` down is
   never printed. The words move unchanged.
 - La poda cubre también `decisiones/`: cada archivo lleva `estado:` (vigente | cumplida | reemplazada | temporal | mixta), `reemplazada-por:` cuando corresponde y `caduca:` en las temporales; `relay focus check` lo verifica (FLAG si falta `estado:`, si una reemplazada o cumplida está fuera de `decisiones/archivadas/`, o si una directiva en vigor o una decisión vigente cita algo reemplazado; la caducidad vigente sale como AVISO y la verifica el PO; si el PO la marca caducada/vencida en `caduca:`, es FLAG hasta archivar o actualizar).
@@ -101,44 +106,42 @@ instead:
 - If what remains still doesn't fit (more than 60 lines or 12 KB, `--max-anchor-lines`,
   `--max-anchor-bytes`), `relay focus check` retorna `1` con `FLAG <archivo>: anchor is <n> lines/bytes (max ...)`. El trabajo tiene demasiados frentes abiertos: rule 7 applies.
 
-Measured in one project, 2026-11-02: one line's anchor held 67 lines but 29 KB, because one row had
+Measured in one project, 2026-11-02: one anchor held 67 lines but 29 KB, because one row had
 grown to 17 KB with 47 decisions appended to its cell; 13 of them were executed one-shot
 authorizations (8.7 KB). The line-count limit never fired.
 
-## Two levels: project and line
+## Two levels: project and epic
 
 ```
 focus/
-  PROJECT.md      Level: project   the PO's objective, directives for every line
-  lines/
-    ui.md         Level: line      the UI PM's mandate and standing directives
-    data.md       Level: line      the DATA PM's
+  PROJECT.md          Level: project   the PO's objective, directives for every epic
+<gestion>/epic-x/EPIC.md   Level: epic   the epic's objective and standing directives
 ```
 
-- **Project.** The objective of the whole project and the directives every line obeys («never
+- **Project.** The objective of the whole project and the directives every epic obeys («never
   touch the billing schema», «tests stay under 60 s»). It changes rarely.
-- **Line.** One PM's mandate across epics. It outlives the epics.
-- **An epic's objective lives in its own `EPIC.md`** (`file-mode.md`), the one place it is edited.
-  It is not repeated in `focus/`.
-- **A line file has one writer: its PM.** `PROJECT.md` is shared: a PM appends a row only after the
-  PO confirmed it belongs there, re-reads the file right before writing, and never edits rows
-  another PM wrote.
-- **States:** `active`, `paused`, `closed (YYYY-MM-DD)`. Only the PO pauses or closes a line; the
-  lint asks about an active line that has gone quiet.
+- **Epic.** The epic's mandate across tickets. It outlives them, and it is the same file where the
+  tickets are born.
+- There is no line level: `focus/lines/` is ignored, and its directives live in the epic's
+  `EPIC.md`.
+- **The epic file has one writer: the supervisor.** `PROJECT.md` is shared: the supervisor
+  appends a row there only after the PO confirmed it belongs there, re-reads the file right before
+  writing, and never edits a row it did not write.
+- **States:** `active`, `paused`, `closed (YYYY-MM-DD)`. Only the PO pauses or closes an epic; the
+  lint asks about an active epic that has gone quiet.
 - **Devs and subagents never read or write the focus files.** What a dev needs from the objective
-  is already in its ticket, written by the PM (`parent-focus.md`).
+  is already in its ticket, written by the supervisor (`parent-focus.md`).
 
 ## Make the re-read mechanical where the runtime allows it
 
-«Re-read after compaction» is a rule the PM forgets for the same reason it forgets the objective.
-Where the runtime can inject text into the context, let it:
+«Re-read after compaction» is a rule the supervisor forgets for the same reason it forgets the
+objective. Where the runtime can inject text into the context, let it:
 
 - **Claude Code:** `relay ancla` on `SessionStart`, which also fires after every compaction.
-  It is the ONLY entry that formats and prints an anchor: project, the turn's line when the
-  environment names it, the bounded `[pendientes]` block, and the `[ancla]` flags that enforce
-  the size cap (D6). Missing files or a paused line come back as `[focus]` warnings, never as a
-  failure. `relay ancla` is the only entry that formats and prints an anchor; no
-  compatibility alias survives. In the project's
+  It is the ONLY entry that formats and prints an anchor: project, the epic's anchor when
+  `--epic` names it, the bounded `[pendientes]` block, and the `[ancla]` flags that enforce
+  the size cap (D6). Missing files or a paused epic come back as `[focus]` warnings, never as a
+  failure. In the project's
   `.claude/settings.json` (adjust both paths):
 
   ```json
@@ -151,19 +154,21 @@ Where the runtime can inject text into the context, let it:
   ```
 
 - **Other runtimes:** use their session-start or pre-compaction hook if they have one, running
-  `relay ancla <proyecto>`. If there is none, put in the PM's system prompt or project
-  instructions the order to run that command first and to read what it prints. On opencode the
-  common despertar delegates to the same command, so the NUDGE turns get the very same anchor.
+  `relay ancla <proyecto> --epic <epic>`. If there is none, put in the supervisor's system prompt or
+  project instructions the order to run that command first and to read what it prints. On opencode
+  the common despertar delegates to the same command, so the NUDGE turns get the very same anchor.
   That instruction survives compaction because it is not part of the conversation.
 
 ## What was removed, and why
 
-v0.5 to v0.7 added a session-to-line binding, an epic level and a per-turn log. One project used
+v0.5 to v0.7 added a session-to-line binding, a line level and a per-turn log. One project used
 them for a week:
 
-- The PMs ran in a runtime without hooks; the only hooked chat was the PO's, which spans several
-  lines. It ended up bound to two lines, and every unbound chat was told to bind on every prompt.
-- `focus/epics/` held 2 files for 8 real epics, repeating what each `EPIC.md` already said.
-- One line's log reached 283 entries (77 KB) that nothing re-read.
+- The sessions ran in a runtime without hooks; the only hooked chat was the PO's, which spans
+  several epics. It ended up bound to two of them, and every unbound chat was told to bind on
+  every prompt.
+- `focus/epics/` held 2 files for 8 real epics, repeating what each `EPIC.md` already said. The
+  epic level is `EPIC.md` itself, never a copy.
+- One log reached 283 entries (77 KB) that nothing re-read.
 
 A mechanism comes back only when a second project shows the need.
