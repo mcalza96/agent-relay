@@ -65,9 +65,8 @@ fn entrada(inbox: &Path, buzon: &str) -> Option<(String, String, bool, Option<St
             let linea = e.get("linea").and_then(Value::as_str).map(str::to_string);
             Some((harness, id, creando, linea))
         });
-    en_registro.or_else(|| {
-        sesion_de_dev(inbox, buzon).map(|(harness, id)| (harness, id, false, None))
-    })
+    en_registro
+        .or_else(|| sesion_de_dev(inbox, buzon).map(|(harness, id)| (harness, id, false, None)))
 }
 
 /// `(harness, session)` of the live session behind a `dev-<ticket>` mailbox:
