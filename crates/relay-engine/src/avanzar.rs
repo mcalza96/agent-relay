@@ -130,8 +130,7 @@ fn aviso_excepcion(
     let pm = pm_de(entry, datos, ctx.po).to_string();
     let texto = format!(
         "[encargo] {ticket}: el motor no pudo aplicar {regla} a {id}: {motivo}. \
-         Resuélvelo y corre `relay dev_worktree integrar {} {id}`",
-        ctx.inbox.display()
+         Resuélvelo para desbloquear el pedido"
     );
     ctx.efectos
         .avisar(&pm, &ticket, Some(&format!("motor:{regla}")), &texto);
