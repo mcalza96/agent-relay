@@ -502,12 +502,12 @@ fn enviar(
 fn escalar(
     base: &Connection,
     raiz: &Path,
-    ahora: i64,
     cuando: &str,
     aviso: &Aviso,
     ejecutor: &dyn Ejecutor,
     reporte: &mut Reporte,
 ) -> Result<(), Error> {
+    use crate::compromiso::VidaSupervisor;
     let Some(po) = ejecutor.buzon_de_rol("po") else {
         reporte.omitidas += 1;
         reporte.lineas.push(format!(
@@ -516,9 +516,15 @@ fn escalar(
         ));
         return Ok(());
     };
+    // VIGIA-SUPERVISOR: the row is born with its due instant from the
+    // supervisor's life: the owner term when it may still answer, now when
+    // its process is proven dead (so the owner is told on this pass).
+    let sup = ejecutor.supervisor();
+    let terminada = sup.vida == VidaSupervisor::Terminada;
+    let plazo = if terminada { 0 } else { sup.dueno_secs.max(1) };
     let objeto = format!("pedido:{}", aviso.pedido);
     let facts = crate::siguiente::Hechos::default();
-    let asegurado = crate::compromiso::asegurar_compromiso(
+    crate::compromiso::asegurar_con_plazo(
         base,
         &crate::compromiso::EnsureRequest {
             holder: &po,
@@ -529,37 +535,37 @@ fn escalar(
             origin: "escalado",
             facts: &facts,
         },
+        plazo,
     )?;
-    // VIGIA-SUPERVISOR: the escalation's next look is the owner term, or now
-    // when the supervisor's life is not verifiably alive (fail closed: the
-    // owner is never waited for on a mailbox nobody may read).
-    let sup = ejecutor.supervisor();
-    let vence = if sup.vida == crate::compromiso::VidaSupervisor::Viva {
-        ahora.saturating_add(sup.dueno_secs.max(1))
+    if terminada {
+        // A dead mailbox reads nothing: the decision is not written there.
+        // The owner notice of the row carries the escalation instead.
+        reporte.lineas.push(format!(
+            "escalar: {} supervisor sin proceso, no se manda la decisión a {po}",
+            aviso.pedido
+        ));
     } else {
-        ahora
-    };
-    relay_log::compromiso::fijar_vence(base, &asegurado.encargo, Some(vence))?;
-    let clase = aviso
-        .cuerpo
-        .get("clase")
-        .and_then(|v| v.as_str())
-        .unwrap_or("unclassified_failure");
-    let texto = format!(
-        "[decisión] pedido {} escalado ({clase}): resuélvelo con \
-         `relay resolve <inbox> {} approve|return|discard`",
-        aviso.pedido, aviso.pedido
-    );
-    let clave_mensaje = format!("{}:mensaje", aviso.clave);
-    enviar(
-        raiz,
-        &po,
-        &texto,
-        cuando,
-        &aviso.pedido,
-        &clave_mensaje,
-        reporte,
-    )?;
+        let clase = aviso
+            .cuerpo
+            .get("clase")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unclassified_failure");
+        let texto = format!(
+            "[decisión] pedido {} escalado ({clase}): resuélvelo con \
+             `relay resolve <inbox> {} approve|return|discard`",
+            aviso.pedido, aviso.pedido
+        );
+        let clave_mensaje = format!("{}:mensaje", aviso.clave);
+        enviar(
+            raiz,
+            &po,
+            &texto,
+            cuando,
+            &aviso.pedido,
+            &clave_mensaje,
+            reporte,
+        )?;
+    }
     marcar_entregado(base, cuando, aviso).map_err(Error::Drenaje)?;
     reporte.entregados += 1;
     Ok(())
@@ -686,7 +692,7 @@ pub fn entregar_avisos(
             continue;
         }
         if aviso.tipo == "Escalated" {
-            escalar(base, raiz, ahora, &cuando, &aviso, ejecutor, &mut reporte)?;
+            escalar(base, raiz, &cuando, &aviso, ejecutor, &mut reporte)?;
             continue;
         }
         let buzon = buzon_de(&aviso.destinatario, &rama, ejecutor);
@@ -1276,10 +1282,12 @@ fn pasar_compromisos(
 
 /// VIGIA-SUPERVISOR: the ladder of the commitment an `Escalated` notice
 /// opened. The supervisor is the only holder before the owner, so there is
-/// no technical rung. While the supervisor verifiably lives, the owner
-/// hears at `dueno_secs` from the quiet clock; a supervisor whose life is
-/// terminated or cannot be verified is not waited on: the owner hears at
-/// once. The notice is `[al-dueño]` (with a wake) and goes out once per
+/// no technical rung. The owner hears when the quiet clock reaches the
+/// owner term (`edad >= term`), whatever the supervisor's life: an
+/// unverifiable supervisor waits like a live one. The one exception is a
+/// `Terminada` supervisor (its process is proven dead): the owner hears at
+/// once, with the "supervisor sin proceso" text, never the overdue one.
+/// The notice is `[al-dueño]` (with a wake) and goes out once per
 /// escalation: its idempotency key is the quiet stretch's `dueno` key.
 #[allow(clippy::too_many_arguments)]
 fn pasar_escalamiento(
@@ -1292,11 +1300,14 @@ fn pasar_escalamiento(
     ejecutor: &dyn Ejecutor,
     reporte: &mut Reporte,
 ) -> Result<(), Error> {
-    use crate::compromiso::{clave, escalamiento_al_dueno, VidaSupervisor};
+    use crate::compromiso::{
+        clave, escalamiento_al_dueno, escalamiento_sin_proceso, VidaSupervisor,
+    };
     let sup = ejecutor.supervisor();
     let term = sup.dueno_secs.max(1);
     let edad = ahora.saturating_sub(quieto);
-    if sup.vida == VidaSupervisor::Viva && edad < term {
+    let terminada = sup.vida == VidaSupervisor::Terminada;
+    if !terminada && edad < term {
         // Not due yet: wake exactly when the owner term runs out, not on the
         // generic ladder's next term.
         relay_log::compromiso::fijar_vence(base, e, Some(quieto.saturating_add(term)))?;
@@ -1304,7 +1315,11 @@ fn pasar_escalamiento(
     }
     let antes = reporte.lineas.len();
     let destino = ejecutor.dueno().unwrap_or_else(|| e.para.clone());
-    let texto = escalamiento_al_dueno(e);
+    let texto = if terminada {
+        escalamiento_sin_proceso(e)
+    } else {
+        escalamiento_al_dueno(e)
+    };
     enviar(
         raiz,
         &destino,

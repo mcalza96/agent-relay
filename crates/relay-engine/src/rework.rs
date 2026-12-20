@@ -287,9 +287,14 @@ fn datos(root: &Path, pedido: &str) -> Result<Datos, String> {
     let ticket = campo(Some(&entrada), "ticket")
         .or_else(|| campo(r, "ticket"))
         .ok_or_else(|| format!("{pedido}: sin ticket para armar el rework"))?;
+    // A role name is never a mailbox: the pm comes from the order, else from
+    // the `po` role's declared mailbox.
     let pm = campo(Some(&entrada), "pm")
         .or_else(|| campo(r, "pm"))
-        .unwrap_or_else(|| "po".to_string());
+        .or_else(|| relay_config::buzon_de_rol_en(root, "po"))
+        .ok_or_else(|| {
+            format!("{pedido}: sin pm ni buzón para el rol po (configura [roles] po)")
+        })?;
     let project = campo(Some(&entrada), "project")
         .or_else(|| campo(r, "project"))
         .ok_or_else(|| format!("{pedido}: sin proyecto para armar el rework"))?;
@@ -780,6 +785,41 @@ fn relanzar(
 #[allow(clippy::expect_used)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn el_pm_del_rework_sale_del_buzon_del_rol_y_nunca_del_nombre_del_rol() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".lanzar")).expect(".lanzar");
+        std::fs::create_dir_all(root.join(".agent-relay")).expect("config dir");
+        std::fs::write(
+            root.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"claude\"\n",
+        )
+        .expect("config");
+        let pedido = "T-1--PM-x--1";
+        std::fs::write(
+            root.join(".lanzar/log"),
+            format!(
+                "{}\n",
+                serde_json::json!({
+                    "id": pedido, "ticket": "T-1",
+                    "project": root.to_string_lossy(),
+                })
+            ),
+        )
+        .expect("launch log");
+        std::fs::write(
+            root.join(".lanzar").join(format!("{pedido}.delivery")),
+            serde_json::json!({"base": "a".repeat(40)}).to_string(),
+        )
+        .expect("receipt");
+        let d = datos(root, pedido).expect("datos");
+        assert_eq!(
+            d.pm, "claude",
+            "the po role resolves to its mailbox, never to its name"
+        );
+    }
 
     #[test]
     fn un_motivo_de_revision_se_parte_en_lente_ubicacion_y_evidencia() {

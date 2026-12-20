@@ -503,6 +503,18 @@ pub fn escalamiento_al_dueno(e: &Encargo) -> String {
     format!("[al-dueño] obligación vencida: {} {}.", e.para, falta(e))
 }
 
+/// Owner notice when the escalation's supervisor has no process (its session
+/// is proven dead): it says that instead of claiming the obligation is
+/// overdue, which would blame the holder for a mailbox nobody can read.
+#[must_use]
+pub fn escalamiento_sin_proceso(e: &Encargo) -> String {
+    format!(
+        "[al-dueño] supervisor sin proceso: {} {}.",
+        e.para,
+        falta(e)
+    )
+}
+
 /// Escalation to the technical role: what the holder failed to do, the
 /// next action itself (COMPROMISO C4), and the decision it owes.
 #[must_use]

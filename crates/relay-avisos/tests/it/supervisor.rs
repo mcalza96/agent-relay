@@ -1,7 +1,8 @@
 //! VIGIA-SUPERVISOR: an escalation's ladder has one rung before the owner,
-//! the supervisor itself, and it is skipped when the supervisor's life is
-//! not verifiably alive (ESTADO-POR-HOOKS). One `[al-dueño]` per
-//! escalation, never repeated by later passes.
+//! the supervisor itself, and the owner hears at its term whatever the
+//! supervisor's life (ESTADO-POR-HOOKS); only a proven-dead supervisor
+//! (`Terminada`) hands the owner the escalation at once, with its own text.
+//! One `[al-dueño]` per escalation, never repeated by later passes.
 #![allow(clippy::expect_used)]
 
 use std::cell::RefCell;
@@ -154,7 +155,8 @@ fn a_live_supervisor_defers_the_owner_to_its_term_once() {
 }
 
 /// (c) A supervisor whose session ended is not waited for: the owner hears
-/// on the same pass that delivers the escalation.
+/// on the same pass, with the "no process" text (not an overdue blame), and
+/// the decision is not written to the dead mailbox.
 #[test]
 fn a_terminated_supervisor_hands_the_owner_the_escalation_at_once() {
     let (_tmp, base, inbox) = mundo();
@@ -163,16 +165,49 @@ fn a_terminated_supervisor_hands_the_owner_the_escalation_at_once() {
     pasa(&base, &inbox, T0, &doble);
     let dueno = textos(&inbox, "dueno");
     assert_eq!(dueno.len(), 1, "the owner hears at once: {dueno:?}");
-    assert!(dueno[0].starts_with("[al-dueño]"), "{}", dueno[0]);
+    assert!(
+        dueno[0].starts_with("[al-dueño] supervisor sin proceso"),
+        "{}",
+        dueno[0]
+    );
+    assert!(
+        !dueno[0].contains("obligación vencida"),
+        "a dead supervisor is not an overdue holder: {}",
+        dueno[0]
+    );
+    assert!(
+        textos(&inbox, "PO").is_empty(),
+        "no decision to a mailbox proven dead"
+    );
 }
 
-/// A supervisor nobody can observe is treated like a finished one: fail
-/// closed, the owner hears at once instead of waiting on a mute mailbox.
+/// A supervisor nobody can observe is not a dead one: it waits the owner
+/// term exactly like a live supervisor, and only then does the owner hear.
 #[test]
-fn an_unverifiable_supervisor_hands_the_owner_the_escalation_at_once() {
+fn an_unverifiable_supervisor_waits_the_owner_term_like_a_live_one() {
     let (_tmp, base, inbox) = mundo();
     aviso_escalado(&base);
     let doble = Doble::new(VidaSupervisor::NoVerificable, 10 * 60);
     pasa(&base, &inbox, T0, &doble);
-    assert_eq!(textos(&inbox, "dueno").len(), 1);
+    assert_eq!(
+        textos(&inbox, "PO").len(),
+        1,
+        "the decision still reaches the supervisor's mailbox"
+    );
+    assert!(textos(&inbox, "dueno").is_empty(), "not at once");
+    pasa(&base, &inbox, T0 + 10 * 60 - 1, &doble);
+    assert!(
+        textos(&inbox, "dueno").is_empty(),
+        "the owner is not told before the term"
+    );
+    pasa(&base, &inbox, T0 + 10 * 60, &doble);
+    let dueno = textos(&inbox, "dueno");
+    assert_eq!(dueno.len(), 1, "one owner notice at the term: {dueno:?}");
+    assert!(dueno[0].starts_with("[al-dueño]"), "{}", dueno[0]);
+    pasa(&base, &inbox, T0 + 10 * 60 + 1, &doble);
+    assert_eq!(
+        textos(&inbox, "dueno").len(),
+        1,
+        "one owner notice per escalation"
+    );
 }

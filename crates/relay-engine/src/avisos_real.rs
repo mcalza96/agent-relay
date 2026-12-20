@@ -172,46 +172,68 @@ pub fn despertar_buzon(exe: &Path, root: &Path, buzon: &str) {
 }
 
 /// Life of the supervisor session, as ESTADO-POR-HOOKS reports it: the
-/// latest session registered for the `po` role (or holding the `po`
-/// mailbox) is looked up in `estado_agente`. A terminal `ended` report is
-/// `Terminada`; another report counts only while the process it named still
-/// runs; no report, no session or a stale report is `NoVerificable` (the
-/// commitments ladder then tells the owner instead of waiting on a mailbox
-/// nobody may read).
+/// latest session registered for the supervisor mailbox (the same
+/// `po_con_accion("mergear")` the engine escalates to) is looked up in
+/// `estado_agente`. A terminal `ended` report is `Terminada`; another report
+/// counts only while the process it named still runs; a report that names no
+/// process falls back to the harness process the mailbox registry keeps
+/// (`.pm-sessions.json`) before concluding `NoVerificable`.
 #[must_use]
 pub fn vida_supervisor(raiz: &Path) -> relay_avisos::compromiso::VidaSupervisor {
     use relay_avisos::compromiso::VidaSupervisor;
     let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(raiz)) else {
         return VidaSupervisor::NoVerificable;
     };
-    let po = buzon_de_rol_en(raiz, "po");
+    let supervisor = po_con_accion(raiz, "mergear");
     let sesiones = relay_log::consultas::sesiones(&base).unwrap_or_default();
     let sesion = sesiones
         .iter()
-        .filter(|fila| {
-            let rol = fila.get("rol").and_then(Value::as_str);
-            let buzon = fila.get("buzon").and_then(Value::as_str);
-            rol == Some("po") || (po.is_some() && buzon == po.as_deref())
-        })
-        .max_by_key(|fila| {
-            fila.get("ts")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string()
-        })
+        .filter(|fila| fila.get("buzon").and_then(Value::as_str) == Some(supervisor.as_str()))
+        .max_by_key(|fila| fila.get("ts").and_then(Value::as_str).unwrap_or(""))
         .and_then(|fila| fila.get("sesion").and_then(Value::as_str))
         .map(str::to_string);
-    let Some(sesion) = sesion else {
-        return VidaSupervisor::NoVerificable;
-    };
-    match relay_log::estado_agente::todos(&base).get(&sesion) {
+    let reporte = sesion.and_then(|s| relay_log::estado_agente::todos(&base).get(&s).cloned());
+    match reporte {
         Some(r) if r.estado == "ended" => VidaSupervisor::Terminada,
         Some(r) => match r.proceso {
             Some((pid, inicio)) if relay_core::proceso::sigue(pid, inicio) => VidaSupervisor::Viva,
-            _ => VidaSupervisor::NoVerificable,
+            Some(_) => VidaSupervisor::NoVerificable,
+            None => por_registro(raiz, &supervisor),
         },
-        None => VidaSupervisor::NoVerificable,
+        None => por_registro(raiz, &supervisor),
     }
+}
+
+/// Life the mailbox registry still proves when the hook report named no
+/// process: the harness process stored for `buzon`, if it runs.
+fn por_registro(raiz: &Path, buzon: &str) -> relay_avisos::compromiso::VidaSupervisor {
+    use relay_avisos::compromiso::VidaSupervisor;
+    if proceso_registrado(raiz, buzon) {
+        VidaSupervisor::Viva
+    } else {
+        VidaSupervisor::NoVerificable
+    }
+}
+
+/// Whether `.pm-sessions.json` records a process for `buzon` that still runs
+/// (`pid` plus its start time, the token [`relay_core::proceso::sigue`]
+/// checks).
+fn proceso_registrado(raiz: &Path, buzon: &str) -> bool {
+    let Ok(registro) = relay_harness::sesiones::load(raiz) else {
+        return false;
+    };
+    let Some(proceso) = registro.get(buzon).and_then(|e| e.get("proceso")) else {
+        return false;
+    };
+    let pid = proceso
+        .get("pid")
+        .and_then(Value::as_u64)
+        .and_then(|p| u32::try_from(p).ok());
+    let inicio = proceso.get("inicio").and_then(|v| {
+        v.as_u64()
+            .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+    });
+    matches!((pid, inicio), (Some(pid), Some(inicio)) if relay_core::proceso::sigue(pid, inicio))
 }
 
 #[cfg(test)]
@@ -221,13 +243,19 @@ mod tests {
     use super::*;
     use relay_avisos::compromiso::VidaSupervisor;
 
-    /// VIGIA-SUPERVISOR: the supervisor's life is the hook report of its
-    /// `po` session, never a probe of the session.
+    /// VIGIA-SUPERVISOR: the supervisor's life is the hook report of the
+    /// session registered for the mailbox the engine escalates to, and the
+    /// mailbox's own registered process answers when the report names none.
     #[test]
     fn supervisor_life_comes_from_the_hook_report_of_its_session() {
         let dir = tempfile::tempdir().unwrap();
         let inbox = dir.path().join("inbox");
-        std::fs::create_dir_all(&inbox).unwrap();
+        std::fs::create_dir_all(inbox.join(".agent-relay")).unwrap();
+        std::fs::write(
+            inbox.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"PO\"\n",
+        )
+        .unwrap();
         let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
         let ts = "2026-12-20 00:00 +0000";
         assert_eq!(
@@ -242,10 +270,24 @@ mod tests {
             VidaSupervisor::NoVerificable,
             "a session without a report proves nothing"
         );
-        relay_log::estado_agente::reportar(&base, "ses-po", "ended", None, ts).unwrap();
-        assert_eq!(vida_supervisor(&inbox), VidaSupervisor::Terminada);
+        // The registry keeps the harness process of the mailbox: an idle
+        // report that names no process still finds the supervisor alive.
         let pid = std::process::id();
         let inicio = relay_core::proceso::inicio(pid).unwrap();
+        std::fs::write(
+            inbox.join(".pm-sessions.json"),
+            serde_json::json!({"PO": {"proceso": {"pid": pid, "inicio": inicio.to_string()}}})
+                .to_string(),
+        )
+        .unwrap();
+        relay_log::estado_agente::reportar(&base, "ses-po", "idle", None, ts).unwrap();
+        assert_eq!(
+            vida_supervisor(&inbox),
+            VidaSupervisor::Viva,
+            "the registered mailbox process lives"
+        );
+        relay_log::estado_agente::reportar(&base, "ses-po", "ended", None, ts).unwrap();
+        assert_eq!(vida_supervisor(&inbox), VidaSupervisor::Terminada);
         relay_log::estado_agente::reportar(&base, "ses-po", "working", Some((pid, inicio)), ts)
             .unwrap();
         assert_eq!(vida_supervisor(&inbox), VidaSupervisor::Viva);
