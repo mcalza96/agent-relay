@@ -7,7 +7,7 @@
 
 use relay_avisos::envio::Entorno;
 use relay_avisos::ruteo;
-use relay_config::{buzon_de_rol_en, proyecto, ProyectoConfig};
+use relay_config::{buzon_de_rol_en, po_con_accion, proyecto, ProyectoConfig};
 use relay_core::Reloj;
 use relay_request::recibos;
 use serde_json::Value;
@@ -122,6 +122,12 @@ impl Entorno for EntornoReal {
 
     fn asistente(&self) -> String {
         asistente(&self.root)
+    }
+
+    /// The supervisor is the role that merges (`[roles] mergear`), else the
+    /// project's PO: the same resolver the engine escalates to.
+    fn supervisor(&self) -> Option<String> {
+        Some(po_con_accion(&self.root, "mergear"))
     }
 
     fn ventana_s(&self) -> f64 {

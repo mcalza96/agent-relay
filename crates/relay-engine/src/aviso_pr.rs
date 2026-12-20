@@ -15,6 +15,7 @@ use crate::decisiones_entrega::{decisiones, ruta_reporte};
 use crate::prefirma_aplicar::{aplicar, marca, texto_con};
 use relay_avisos::envio::{enviar, Entorno, Envio};
 use relay_config::buzon_de_rol_en;
+use relay_core::merge_decision::{merge_decision, Approval, Decision, MergeFacts, Precheck};
 use relay_git::arbol::Git;
 use serde_json::Value;
 use std::path::Path;
@@ -69,6 +70,38 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     let ui = crate::firma_nativa::ui_de_pr(a.root, pr, a.git)?;
     let project = Path::new(campo(entry, "project"));
     let cfg = relay_config::proyecto::leer(project).ok();
+    // The notice asks what the merge decides (PUNTO-UNICO-MERGE): an
+    // approval in force over this head leaves nothing to sign. The coverage
+    // is the one reader the queue uses and the policy is `merge_decision`'s,
+    // never a second copy here.
+    let gestion = a.root.parent().unwrap_or(a.root);
+    let juicio = crate::firma_nativa::Juicio {
+        project,
+        root: a.root,
+        gestion,
+        pr,
+        sha: head,
+        git: a.git,
+    };
+    // A read failure is not coverage: the encargo goes out as before.
+    let cobertura = crate::firma_nativa::firma_que_cubre(&juicio).ok().flatten();
+    let zonas: &[String] = cfg
+        .as_ref()
+        .and_then(|c| c.firma.as_ref())
+        .map(|f| f.zonas.as_slice())
+        .unwrap_or(&[]);
+    let facts = MergeFacts {
+        head: (!head.is_empty()).then(|| head.to_string()),
+        approval: cobertura.map(|c| Approval {
+            head: c.head,
+            source: c.source,
+        }),
+        in_zone: crate::firma_nativa::toca_zona_pr(project, head, zonas, a.git),
+        precheck: Precheck::Passed,
+    };
+    if merge_decision(&facts) == Decision::Enqueue {
+        return Ok(None);
+    }
     // MAPA-FIRMA-PO: the duplicate block `entregar` already left in the
     // report (cut to `[mapa] max_chars`, or the motive line when absent);
     // copied into the signature encargo below without re-running mcview.
