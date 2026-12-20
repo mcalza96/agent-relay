@@ -18,6 +18,9 @@ pub struct EntornoFalso {
     pub destinos_por_clase: BTreeMap<String, Vec<String>>,
     /// Mailbox del asistente.
     pub asistente: String,
+    /// Mailbox del supervisor (el rol que mergea); `None` deja el respaldo
+    /// histórico al asistente.
+    pub supervisor: Option<String>,
     /// Ventana de deduplicación, segundos.
     pub ventana_s: f64,
     /// Epoch que ven los avisos (mutable: el test puede avanzarlo).
@@ -34,6 +37,7 @@ impl Default for EntornoFalso {
             destinos: Vec::new(),
             destinos_por_clase: BTreeMap::new(),
             asistente: "asistente".to_string(),
+            supervisor: None,
             ventana_s: 60.0,
             epoch: Cell::new(1000.0),
             cuando: "2026-12-07T12:00:00-03:00".to_string(),
@@ -51,6 +55,9 @@ impl Entorno for EntornoFalso {
     }
     fn asistente(&self) -> String {
         self.asistente.clone()
+    }
+    fn supervisor(&self) -> Option<String> {
+        self.supervisor.clone()
     }
     fn ventana_s(&self) -> f64 {
         self.ventana_s

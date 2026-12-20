@@ -324,48 +324,86 @@ pub(crate) fn superseder(
 /// of the worktree over its launch base. Pure over the entry except for the
 /// read-only `git` probes; a missing worktree means nothing to rescue only
 /// when the receipt carries no commit either.
+///
+/// `hasta` is the base the relaunch resumes at (AVISO-HEAD-VIGENTE): when the
+/// old tip is an ancestor of it, that tip is already carried and only a
+/// dirty tree or commits beyond `hasta` still count as work to rescue.
 #[must_use]
-pub fn trabajo_por_rescatar(root: &Path, entry: &Value) -> bool {
+pub fn trabajo_por_rescatar(root: &Path, entry: &Value, hasta: Option<&str>) -> bool {
     let pid = s(entry, "id").unwrap_or("");
-    if let Some(recibo) = (!pid.is_empty())
-        .then(|| crate::receipt_base::show(root, pid))
-        .flatten()
-    {
-        if ["commit", "pr_head"].iter().any(|k| {
-            recibo
-                .get(k)
-                .and_then(Value::as_str)
-                .is_some_and(|v| !v.is_empty())
-        }) || recibo
-            .get("pr")
-            .and_then(Value::as_u64)
-            .is_some_and(|n| n > 0)
-        {
-            return true;
-        }
-    }
     let dir = s(entry, "directory").unwrap_or("");
-    if dir.is_empty() || !Path::new(dir).exists() {
-        return false;
-    }
-    let sucio = relay_core::entorno::entorno_git()
-        .args([
-            "-C",
-            dir,
-            "status",
-            "--porcelain",
-            "--untracked-files=all",
-            ":!target/",
-        ])
-        .output()
-        .is_ok_and(|o| o.status.success() && !String::from_utf8_lossy(&o.stdout).trim().is_empty());
-    if sucio {
+    let existe = !dir.is_empty() && Path::new(dir).exists();
+    let sucio = || {
+        existe
+            && relay_core::entorno::entorno_git()
+                .args([
+                    "-C",
+                    dir,
+                    "status",
+                    "--porcelain",
+                    "--untracked-files=all",
+                    ":!target/",
+                ])
+                .output()
+                .is_ok_and(|o| {
+                    o.status.success() && !String::from_utf8_lossy(&o.stdout).trim().is_empty()
+                })
+    };
+    let recibo = (!pid.is_empty())
+        .then(|| crate::receipt_base::show(root, pid))
+        .flatten();
+    let punta = recibo.as_ref().and_then(|r| {
+        ["commit", "pr_head"]
+            .iter()
+            .find_map(|k| r.get(*k).and_then(Value::as_str).filter(|v| !v.is_empty()))
+    });
+    // The worktree answers ancestry while it exists; its commit is in the
+    // project's object store anyway, so a retired worktree still answers
+    // from there (the retry may run after the old one was superseded).
+    let proyecto = s(entry, "project")
+        .or_else(|| {
+            recibo
+                .as_ref()
+                .and_then(|r| r.get("project").and_then(Value::as_str))
+        })
+        .filter(|p| !p.is_empty());
+    let repo = if existe {
+        Some(Path::new(dir))
+    } else {
+        proyecto.map(Path::new).filter(|p| p.exists())
+    };
+    let cubierta = match (hasta, punta, repo) {
+        (Some(base), Some(punta), Some(repo)) => {
+            !sucio()
+                && relay_git::ancestro(&relay_git::arbol::GitCli, repo, punta, base)
+                    .unwrap_or(false)
+        }
+        _ => false,
+    };
+    if punta.is_some() && !cubierta {
         return true;
     }
-    let base = s(entry, "base").unwrap_or("");
-    if base.is_empty() {
+    if punta.is_none()
+        && recibo
+            .as_ref()
+            .and_then(|r| r.get("pr"))
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n > 0)
+    {
+        return true;
+    }
+    if !existe {
         return false;
     }
+    if sucio() {
+        return true;
+    }
+    let base = hasta
+        .filter(|b| !b.is_empty())
+        .or_else(|| s(entry, "base").filter(|b| !b.is_empty()));
+    let Some(base) = base else {
+        return false;
+    };
     relay_core::entorno::entorno_git()
         .args(["-C", dir, "rev-list", "--count", &format!("{base}..HEAD")])
         .output()
@@ -616,7 +654,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
                     .then(|| punta_del_intento(&root, q.ticket, &log))
                     .flatten()
             });
-        if let Some(sha) = retry_sha {
+        if let Some(sha) = retry_sha.as_deref() {
             data["retry_sha"] = json!(sha);
         }
         if let Some(modelo) = q.modelo.filter(|m| !m.is_empty()) {
@@ -636,7 +674,12 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             let Some(pid) = s(e, "id").map(str::to_string) else {
                 continue;
             };
-            if trabajo_por_rescatar(&root, e) {
+            // AVISO-HEAD-VIGENTE: a retry that resumes at the old tip already
+            // carries its work (the probe sees `retry_sha`), and a reviewer's
+            // request writes no code to rescue.
+            if !crate::revisores::es_revision(e)
+                && trabajo_por_rescatar(&root, e, retry_sha.as_deref())
+            {
                 conservados.push(pid);
             } else {
                 supersedables.push(pid);

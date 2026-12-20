@@ -705,6 +705,36 @@ function ejecutarRelayScan(projectDir, args) {
 // Solo sesiones dev (worktree de dev, como `rolPregunta`): PM y PO fuera.
 const LECTURA_SHELL = /^\s*(?:cat|head|tail|grep|rg|find|ls)\b|^\s*sed\s+-n\b/;
 
+// Shell keywords that can precede a segment's program (`do grep …`,
+// `then cat …`, `FOO=1 rg …`): they are not the program being read.
+const SHELL_PREFIXES = new Set([
+  "do", "then", "else", "elif", "if", "while", "until", "for", "in",
+  "!", "time", "env", "command", "exec", "sudo", "nohup",
+]);
+
+// The segment without shell prefixes or `VAR=value` assignments: what
+// remains starts at the real program (`do grep -rn Foo` -> `grep -rn Foo`).
+function segmentProgram(words) {
+  let i = 0;
+  while (i < words.length &&
+    (SHELL_PREFIXES.has(words[i]) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]))) i++;
+  return words.slice(i);
+}
+
+// Programs that only move the shell around (`cd <wt> && rg …`): they are
+// not the read the segment performs, so they do not decide the class.
+const CONTEXT_ONLY = new Set(["cd", "pushd", "popd"]);
+
+// A command is a read when its first meaningful program is one, or when
+// some segment is a recursive search (the `grep` inside a `for`). A pipe
+// to `head` does not turn `cargo test | head` into a read.
+function isShellRead(segments) {
+  const words = segments.filter((w) => w.length);
+  const first = words.find((w) => !CONTEXT_ONLY.has(basename(w[0])));
+  if (first && LECTURA_SHELL.test(first.join(" "))) return true;
+  return words.some((w) => patronRecursivo(w) !== null);
+}
+
 // CODEGRAPH-AL-BUSCAR: una búsqueda recursiva de un identificador es la
 // señal de que el dev busca dónde vive algo. El adapter solo la reconoce y
 // pasa el símbolo; el núcleo decide con qué índice (codegraph o mcview)
@@ -771,10 +801,16 @@ export function clasificarLectura(event) {
     return { herramienta: "glob", objetivo: String(input.pattern || "") };
   if (tool === "shell" || tool === "bash") {
     const cmd = String(input.command || "");
-    if (!LECTURA_SHELL.test(cmd)) return null;
+    // CODEGRAPH-SIN-INDICE: every segment counts, not only the first:
+    // `cd <wt> && rg Foo`, `rg Foo | head` and `for …; do grep -rn Foo; done`
+    // are dev reads (and searches) too.
+    const segments = shellSegments(cmd).map(segmentProgram);
+    if (!isShellRead(segments)) return null;
     const clase = { herramienta: "shell-lectura", objetivo: cmd.trim().slice(0, 300) };
-    const simbolo = identificadorDePatron(patronRecursivo(shellSegments(cmd)[0] || []));
-    if (simbolo) clase.simbolo = simbolo;
+    for (const words of segments) {
+      const simbolo = identificadorDePatron(patronRecursivo(words));
+      if (simbolo) { clase.simbolo = simbolo; break; }
+    }
     return clase;
   }
   return null;

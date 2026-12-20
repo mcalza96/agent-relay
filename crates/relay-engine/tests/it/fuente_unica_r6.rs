@@ -513,6 +513,46 @@ fn pm_destination_and_ticket_situation_read_base_rows() {
     assert_eq!(situacion_ticket(&root, "T-1"), Situacion::Fuera);
 }
 
+/// AVISO-UNO-POR-HECHO (b): a `tecnico` notice with no PM mailbox reaches the
+/// supervisor (`[roles] mergear`, else the PO), never the owner, and carries
+/// no «sin destinatario» label.
+#[test]
+fn a_technical_notice_without_a_pm_reaches_the_supervisor() {
+    use relay_avisos::envio::{enviar, Envio};
+    use relay_engine::avisos_real::EntornoReal;
+    use relay_notify::mailbox::Mailbox;
+    let (_tmp, root) = inbox();
+    std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
+    std::fs::write(
+        root.join(".agent-relay/proyecto.toml"),
+        "[roles.po]\nbuzon = \"PO\"\n\
+         [roles.tecnica]\nbuzon = \"TEC\"\nacciones = [\"mergear\"]\n",
+    )
+    .unwrap();
+    let env = EntornoReal {
+        root: root.clone(),
+        relay: None,
+    };
+    let envio = Envio {
+        clase: "tecnico",
+        remitente: "mergear",
+        texto: "[bloqueo] #7 merge rechazado · candados",
+        objeto: Some("PR 7"),
+        head: Some("abc"),
+        ..Envio::default()
+    };
+    enviar(&root, &envio, &env).unwrap();
+    let tec = Mailbox::new(&root, "TEC").unwrap().messages().unwrap();
+    assert_eq!(tec.len(), 1, "{tec:?}");
+    assert!(!tec[0].text.contains("sin destinatario"), "{}", tec[0].text);
+    assert!(!tec[0].text.starts_with("[al-dueño]"), "{}", tec[0].text);
+    assert!(Mailbox::new(&root, "PO")
+        .unwrap()
+        .messages()
+        .unwrap()
+        .is_empty());
+}
+
 /// Item 7 (direct plan readers): open deliveries list base rows
 /// (with their path) and a reported row is not closed.
 #[test]
