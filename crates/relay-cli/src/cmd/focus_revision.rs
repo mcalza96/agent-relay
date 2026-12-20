@@ -52,6 +52,13 @@ pub(crate) fn cmd_check(args: &[String]) -> i32 {
     // One file or the whole folder: the project plus the epic it names
     // (or every epic of the gestion).
     let foco = dir_foco(&ruta);
+    // A legacy line file is ignored whole: the notice, nothing else.
+    if ruta.starts_with(foco.join("lines")) {
+        if let Some(aviso) = aviso_lineas(&foco) {
+            println!("{aviso}");
+        }
+        return 0;
+    }
     let archivos: Vec<PathBuf> = if ruta.is_dir() {
         let mut v = Vec::new();
         let proyecto = foco.join("PROJECT.md");

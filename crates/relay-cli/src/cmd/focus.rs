@@ -44,12 +44,13 @@ pub(crate) fn dir_foco(path: &Path) -> PathBuf {
 }
 
 /// Gestion root of a resolved focus dir: the `focus/` parent, else the dir.
+/// A bare `focus` has the empty path as parent: the gestion is `.`.
 pub(crate) fn gestion_del_foco(foco: &Path) -> PathBuf {
     if foco.file_name().is_some_and(|n| n == "focus") {
-        return foco
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| foco.to_path_buf());
+        return match foco.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+            _ => PathBuf::from("."),
+        };
     }
     foco.to_path_buf()
 }

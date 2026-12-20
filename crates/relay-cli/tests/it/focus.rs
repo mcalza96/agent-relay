@@ -30,26 +30,44 @@ fn gestion() -> PathBuf {
     dir
 }
 
-/// `relay <args> <dir>` with the turn identity cleared.
-fn relay(args: &[&str], dir: &Path) -> (i32, String, String) {
-    let mut cmd = relay_core::testkit::bin::relay!();
-    cmd.args(args).arg(dir);
-    for var in [
-        "AGENT_RELAY_BUZON",
-        "PM_LINE",
-        "SCRUM_GESTION",
-        "GESTION",
-        "SCRUM_TEST_REPO",
-        "SCRUM_TEST_GESTION_DIR",
-    ] {
-        cmd.env_remove(var);
-    }
+/// Turn identity vars every `relay` call in these tests clears.
+const ENV_TURNO: [&str; 6] = [
+    "AGENT_RELAY_BUZON",
+    "PM_LINE",
+    "SCRUM_GESTION",
+    "GESTION",
+    "SCRUM_TEST_REPO",
+    "SCRUM_TEST_GESTION_DIR",
+];
+
+fn salida(cmd: &mut std::process::Command) -> (i32, String, String) {
     let salida = cmd.output().unwrap();
     (
         salida.status.code().unwrap_or(1),
         String::from_utf8_lossy(&salida.stdout).into_owned(),
         String::from_utf8_lossy(&salida.stderr).into_owned(),
     )
+}
+
+/// `relay <args> <dir>` with the turn identity cleared.
+fn relay(args: &[&str], dir: &Path) -> (i32, String, String) {
+    let mut cmd = relay_core::testkit::bin::relay!();
+    cmd.args(args).arg(dir);
+    for var in ENV_TURNO {
+        cmd.env_remove(var);
+    }
+    salida(&mut cmd)
+}
+
+/// `relay <args>` with `dir` as the working directory (a bare `focus` path
+/// needs a cwd) and the turn identity cleared.
+fn relay_en(args: &[&str], dir: &Path) -> (i32, String, String) {
+    let mut cmd = relay_core::testkit::bin::relay!();
+    cmd.args(args).current_dir(dir);
+    for var in ENV_TURNO {
+        cmd.env_remove(var);
+    }
+    salida(&mut cmd)
 }
 
 fn cuenta(texto: &str, patrón: &str) -> usize {
@@ -171,5 +189,76 @@ fn archivar_trabaja_sobre_la_epica() {
             ruta.display()
         );
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn check_de_focus_relativo_ilega_a_las_epicas() {
+    let dir = gestion();
+    // A flag inside the epic: only visible when the gestion of `focus` is `.`.
+    let epica = format!(
+        "{EPIC}| D-11 | decision | epic | ya hecha | 2026-12-10 | — | executed (rep.md) |\n"
+    );
+    std::fs::write(dir.join("epic-ui").join("EPIC.md"), epica).unwrap();
+    let (rc, texto, _) = relay_en(&["focus", "check", "focus/"], &dir);
+    assert_eq!(rc, 0, "el foco relativo se revisa:\n{texto}");
+    assert!(
+        texto.contains("D-11 is executed"),
+        "la épica entra aunque el foco venga relativo:\n{texto}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn check_de_un_archivo_de_lineas_solo_avisa() {
+    let dir = gestion();
+    let linea = dir.join("focus").join("lines").join("ui.md");
+    let (rc, texto, _) = relay(&["focus", "check"], &linea);
+    assert_eq!(rc, 0);
+    assert_eq!(cuenta(&texto, "[focus]"), 1, "solo el aviso:\n{texto}");
+    assert!(
+        !texto.contains("FLAG"),
+        "no lintea el archivo de línea:\n{texto}"
+    );
+    assert!(
+        !texto.contains("D-7")
+            && !texto.contains("level 'line'")
+            && !texto.contains("state \"roto\""),
+        "no menciona su contenido:\n{texto}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn claim_rechaza_by_retirado() {
+    let dir = gestion();
+    let (rc, texto, error) = relay_en(&["focus", "claim", "--by", "PM-x"], &dir);
+    assert_eq!(rc, 2, "--by ya no existe");
+    assert!(texto.trim().is_empty(), "no imprime un id:\n{texto}");
+    assert!(error.contains("--by"), "el error lo nombra:\n{error}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn archivar_no_toma_el_valor_de_epic_como_path() {
+    let dir = gestion();
+    let ejecutada = format!(
+        "{EPIC}| D-11 | decision | epic | ya hecha | 2026-12-10 | — | executed (rep.md) |\n"
+    );
+    std::fs::write(dir.join("epic-ui").join("EPIC.md"), &ejecutada).unwrap();
+    // Without PATH, the value of --epic is not a path.
+    let (rc, texto, error) = relay_en(&["focus", "archivar", "--epic", "epic-ui"], &dir);
+    assert_eq!(rc, 2, "sin PATH es error de uso:\n{texto}{error}");
+    assert!(!texto.contains("## Archived"), "no archiva nada:\n{texto}");
+    // With PATH, --epic names the epic instead of adding a positional.
+    let (rc, texto, _) = relay_en(
+        &["focus", "archivar", "--dry-run", "--epic", "epic-ui", "."],
+        &dir,
+    );
+    assert_eq!(rc, 0);
+    assert!(
+        texto.contains("EPIC.md: 1 directivas a ## Archived"),
+        "archiva la épica nombrada:\n{texto}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

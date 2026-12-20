@@ -139,6 +139,10 @@ fn el_buzon_del_turno_sigue_armando_el_bloque_de_pendientes() {
     assert_eq!(rc, 0, "con buzón sale 0");
     assert!(texto.contains("PM-ui:"), "el bloque es del buzón");
     assert!(
+        texto.contains("filas: ninguna sin cerrar"),
+        "el bloque lista sus filas"
+    );
+    assert!(
         !texto.contains("lines/ui.md"),
         "el buzón ya no trae la línea"
     );

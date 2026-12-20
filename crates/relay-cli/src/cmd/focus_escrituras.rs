@@ -2,10 +2,17 @@
 
 use std::path::{Path, PathBuf};
 
-use super::focus::{aviso_lineas, dir_foco, epica_de, epicas, gestion_del_foco, leer};
+use super::focus::{
+    aviso_lineas, dir_foco, epica_de, epica_nombrada, epicas, gestion_del_foco, leer,
+};
 
 pub(crate) fn cmd_claim(args: &[String]) -> i32 {
-    let prefijo = crate::args::posicional(args, &["--repo", "--files"]);
+    if crate::args::flag_present(args, "--by") {
+        return crate::salida::uso(
+            "uso: relay focus claim PREFIX [--repo REPO] [--files GLOB] (--by was removed: the writer is the session)",
+        );
+    }
+    let prefijo = crate::args::posicional(args, &["--by", "--repo", "--files"]);
     let repo = crate::args::tomar(args, "--repo").unwrap_or_else(|| {
         if crate::args::flag_present(args, "--repo") {
             String::new()
@@ -39,8 +46,9 @@ pub(crate) fn cmd_claim(args: &[String]) -> i32 {
 
 pub(crate) fn cmd_archivar(args: &[String]) -> i32 {
     let seco = args.iter().any(|a| a == "--dry-run");
-    let Some(p) = crate::args::posicional(args, &[]) else {
-        return crate::salida::uso("uso: relay focus archivar PATH [--dry-run]");
+    let epica_arg = crate::args::tomar(args, "--epic");
+    let Some(p) = crate::args::posicional(args, &["--epic"]) else {
+        return crate::salida::uso("uso: relay focus archivar PATH [--epic EPIC] [--dry-run]");
     };
     let root = PathBuf::from(&p);
     let foco = if root.join("PROJECT.md").is_file() {
@@ -54,9 +62,12 @@ pub(crate) fn cmd_archivar(args: &[String]) -> i32 {
     let mut cambios = Vec::new();
     // Every focus file: move executed/superseded rows under ## Archived.
     let mut archivos = vec![foco.join("PROJECT.md")];
-    match epica_de(&root) {
-        Some(epica) => archivos.push(epica),
-        None => archivos.extend(epicas(&gestion_del_foco(&foco))),
+    match epica_arg {
+        Some(nombre) => archivos.push(epica_nombrada(&gestion_del_foco(&foco), &nombre)),
+        None => match epica_de(&root) {
+            Some(epica) => archivos.push(epica),
+            None => archivos.extend(epicas(&gestion_del_foco(&foco))),
+        },
     }
     for ruta in archivos {
         let Some(texto) = leer(&ruta) else { continue };

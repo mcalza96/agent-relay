@@ -179,15 +179,27 @@ pub fn check_texto(nombre: &str, texto: &str) -> Vec<String> {
             en_fuerza.push(id.to_string());
         }
     }
-    if (!ids.is_empty() || !es_epica) && en_fuerza.len() != 1 {
+    // The project file states exactly one objective. An epic's EPIC.md may
+    // state none (its objective lives in prose); several always flag.
+    let objetivo_mal = if es_epica {
+        en_fuerza.len() > 1
+    } else {
+        en_fuerza.len() != 1
+    };
+    if objetivo_mal {
         let nombres = if en_fuerza.is_empty() {
             "none".to_string()
         } else {
             en_fuerza.join(", ")
         };
         flags.push(format!(
-            "{} objectives in force ({nombres}): exactly one is expected",
-            en_fuerza.len()
+            "{} objectives in force ({nombres}): {} is expected",
+            en_fuerza.len(),
+            if es_epica {
+                "at most one"
+            } else {
+                "exactly one"
+            }
         ));
     }
     // Prefix with the file name like `check_dir` does (`{f}: {x}`); the CLI
@@ -218,6 +230,27 @@ mod pruebas {
         assert_eq!(
             check_texto("epic-x/EPIC.md", "# E\n\nprosa\n"),
             Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn epica_admite_cero_o_un_objetivo_y_marca_dos() {
+        // No objective row: an epic's objective may live in prose.
+        let sin = EPICA.replace(
+            "| D-1 | objective | epic | x | 2026-12-09 | — | in force |",
+            "| D-1 | decision | epic | x | 2026-12-09 | — | in force |",
+        );
+        assert_eq!(check_texto("epic-x/EPIC.md", &sin), Vec::<String>::new());
+        // Two objectives in force is a flag, in an epic too.
+        let dos = EPICA.replace(
+            "| D-1 | objective | epic | x | 2026-12-09 | — | in force |\n",
+            "| D-1 | objective | epic | x | 2026-12-09 | — | in force |\n| D-2 | objective | epic | y | 2026-12-09 | — | in force |\n",
+        );
+        assert!(
+            check_texto("epic-x/EPIC.md", &dos)
+                .iter()
+                .any(|f| f.contains("2 objectives in force")),
+            "dos objetivos en la épica sí se marcan"
         );
     }
 
