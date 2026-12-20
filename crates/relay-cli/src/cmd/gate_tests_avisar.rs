@@ -83,7 +83,15 @@ fn thresholds_de(repo: Option<&Path>) -> (Thresholds, Option<String>) {
 /// `casa` overrides the registry dir (tests). `callado` keeps the per-run
 /// chatter down for the automatic pass after each gate close: notes and
 /// errors still print, the per-notice lines and the empty summary do not.
-pub(crate) fn pasar(gestion: &Path, dias: i64, casa: Option<&Path>, callado: bool) -> i32 {
+/// `git` is the seam: production passes the CLI, tests a double that counts
+/// or scripts every call.
+pub(crate) fn pasar(
+    gestion: &Path,
+    dias: i64,
+    casa: Option<&Path>,
+    callado: bool,
+    git: &dyn relay_git::Git,
+) -> i32 {
     let (po, repo) = po_para_en(gestion, casa);
     let (thresholds, note) = thresholds_de(repo.as_deref());
     if let Some(note) = &note {
@@ -102,8 +110,27 @@ pub(crate) fn pasar(gestion: &Path, dias: i64, casa: Option<&Path>, callado: boo
             dato,
         })
         .collect();
-    let reports =
-        gate_tests::analyze_en(&gates, &ventana, &relay_git::arbol::GitCli, repo.as_deref());
+    // The pass memory, in the event store that already exists: the touch
+    // resolved per bare name with the tip that resolved it, ancestry answers
+    // (immutable), and the last gate id folded in. Only rows after that id
+    // are folded, and a name already resolved at this tip never runs git.
+    let punta = repo
+        .as_deref()
+        .and_then(|r| git.correr(r, &["rev-parse", "HEAD"]).ok())
+        .map_or_else(String::new, |s| s.trim().to_string());
+    let mut memoria = gate_tests::MemoriaToques::de_texto(
+        &relay_log::estado::leer(gestion, gate_tests::CLAVE_MEMORIA).unwrap_or_default(),
+    );
+    memoria.ubicar(&punta);
+    if let Some(repo) = repo.as_deref() {
+        let desde = relay_log::ts_utc(&ventana.inicio.iso());
+        let nuevas = relay_log::gate::rows_resumen_tras(gestion, &desde, memoria.ultimo_id());
+        memoria.adelantar(git, repo, &nuevas);
+    }
+    let reports = gate_tests::analyze_con(&gates, &ventana, git, repo.as_deref(), &mut memoria);
+    if memoria.sucia() {
+        let _ = relay_log::estado::guardar(gestion, gate_tests::CLAVE_MEMORIA, &memoria.texto());
+    }
     let mut thresholds_map: BTreeMap<String, Thresholds> = BTreeMap::new();
     for report in &reports {
         thresholds_map
@@ -375,7 +402,7 @@ pub(crate) fn tras_cierre(gestion: &Path) {
 
 /// [`tras_cierre`] with an explicit registry dir (tests).
 pub(crate) fn tras_cierre_en(gestion: &Path, casa: Option<&Path>) {
-    let _ = pasar(gestion, DIAS_AUTO, casa, true);
+    let _ = pasar(gestion, DIAS_AUTO, casa, true, &relay_git::arbol::GitCli);
 }
 
 /// Runs the subcommand; returns the process exit code.
@@ -400,7 +427,7 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("tests-avisar: no such gestion {}", gestion.display());
         return 2;
     };
-    pasar(&gestion, dias, None, false)
+    pasar(&gestion, dias, None, false, &relay_git::arbol::GitCli)
 }
 
 #[cfg(test)]
@@ -496,7 +523,13 @@ mod tests {
              [roles.tecnica]\nbuzon = \"PO-merge\"\nacciones = [\"aprobar:tecnica\", \"mergear\"]\n",
         );
         seed_flaky_and_slow(&gestion);
-        let code = pasar(&gestion, 3650, Some(&casa), false);
+        let code = pasar(
+            &gestion,
+            3650,
+            Some(&casa),
+            false,
+            &relay_git::arbol::GitCli,
+        );
         assert_eq!(code, 0);
         let rows = mailbox_rows(&gestion, "PO-merge");
         assert_eq!(rows.len(), 2, "flaky and slow go to the merge mailbox");
@@ -517,7 +550,13 @@ mod tests {
              [gate_tests]\nslow_share_percent = 95.0\nnotify_flaky = false\n",
         );
         seed_flaky_and_slow(&gestion);
-        let code = pasar(&gestion, 3650, Some(&casa), false);
+        let code = pasar(
+            &gestion,
+            3650,
+            Some(&casa),
+            false,
+            &relay_git::arbol::GitCli,
+        );
         assert_eq!(code, 0);
         assert!(
             mailbox_rows(&gestion, "PO-merge").is_empty(),
@@ -549,9 +588,66 @@ mod tests {
         );
         // The pass still runs on defaults: the flaky test goes to PO.
         seed_flaky_and_slow(&gestion);
-        let code = pasar(&gestion, 3650, Some(&casa), true);
+        let code = pasar(&gestion, 3650, Some(&casa), true, &relay_git::arbol::GitCli);
         assert_eq!(code, 0);
         let rows = mailbox_rows(&gestion, "PO");
         assert_eq!(rows.len(), 2, "defaults fire slow and flaky to PO");
+    }
+
+    #[test]
+    fn memory_keeps_the_second_pass_off_git() {
+        // Registered checkout and the usual flaky+slow book, with a git
+        // double that counts: the first pass resolves the touch and the
+        // ancestry answer; the second one at the same tip pays only the tip
+        // lookup, and the notices it plans are the same.
+        use std::cell::Cell;
+        struct Contador {
+            falso: relay_git::arbol::FalsoGit,
+            llamadas: Cell<usize>,
+        }
+        impl relay_git::Git for Contador {
+            fn correr(
+                &self,
+                repo: &std::path::Path,
+                args: &[&str],
+            ) -> Result<String, relay_git::Error> {
+                self.llamadas.set(self.llamadas.get() + 1);
+                self.falso.correr(repo, args)
+            }
+        }
+        let (_dir, gestion, casa) =
+            registered("[roles.tecnica]\nbuzon = \"PO-merge\"\nacciones = [\"mergear\"]\n");
+        seed_flaky_and_slow(&gestion);
+        let git = Contador {
+            falso: relay_git::arbol::FalsoGit::default()
+                .con("rev-parse HEAD", Ok("tip-1\n"))
+                .con("grep -l -- wobbly", Ok("tests/test_wobbly.py\n"))
+                .con(
+                    "log --format=%H -n 1 -- tests/test_wobbly.py",
+                    Ok("touch-commit\n"),
+                )
+                .con("merge-base --is-ancestor touch-commit tree-a", Ok("")),
+            llamadas: Cell::new(0),
+        };
+        assert_eq!(pasar(&gestion, 3650, Some(&casa), true, &git), 0);
+        let primera = git.llamadas.get();
+        let filas = mailbox_rows(&gestion, "PO-merge");
+        assert_eq!(filas.len(), 2, "flaky and slow, like without memory");
+        assert_eq!(pasar(&gestion, 3650, Some(&casa), true, &git), 0);
+        assert_eq!(
+            mailbox_rows(&gestion, "PO-merge"),
+            filas,
+            "the same notices"
+        );
+        assert_eq!(
+            git.llamadas.get() - primera,
+            1,
+            "only the tip lookup: touch and ancestry come from the memory"
+        );
+        println!(
+            "git calls of the pass: first {}, second {}",
+            primera,
+            git.llamadas.get() - primera
+        );
     }
 }

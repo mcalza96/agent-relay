@@ -37,6 +37,14 @@ pub const SLOW_SHOWN: usize = 10;
 /// closes it when the test stops showing up.
 pub const OBJECT_PREFIX: &str = "gate-test:";
 
+/// `estado_residual` key of the pass memory (`eventos.db`): the touch
+/// resolved per bare test name with the tip that resolved it, the immutable
+/// ancestry answers, and the last gate event id folded in.
+pub const CLAVE_MEMORIA: &str = "gate-tests:memoria";
+
+/// Most ancestry answers the memory keeps: a bounded cache, any entry may go.
+const TOPE_PARES: usize = 4096;
+
 /// One slow test: total seconds in the window and its share of the suite.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SlowTest {
@@ -221,6 +229,24 @@ fn has_named_failures(row: &Value) -> bool {
         })
 }
 
+/// Names with failure evidence in one gate row: failed/flaky case ids and
+/// the display names under `fallos`, canonicalized. The analysis and the
+/// memory warming ask for exactly the same set.
+fn nombres_con_fallo(dato: &Value, out: &mut BTreeSet<String>) {
+    for case in cases_of(dato) {
+        if case.failed || case.flaky {
+            out.insert(case.id);
+        }
+    }
+    if let Some(fallos) = dato.get("fallos").and_then(Value::as_array) {
+        for name in fallos.iter().filter_map(Value::as_str) {
+            if !name.is_empty() {
+                out.insert(canonical_key(name));
+            }
+        }
+    }
+}
+
 /// Tree a run tested: the gated tree, else the commit. Display key only:
 /// ancestry checks use [`commit_of`], because the tree is a git tree
 /// object and `merge-base --is-ancestor` rejects it.
@@ -357,69 +383,196 @@ pub fn vigente(git: &dyn relay_git::Git, repo: &Path, prueba: &str, rev: &str) -
     relay_git::ancestro(git, repo, &toque, rev).unwrap_or(true)
 }
 
+/// One bare test name's touch, with the repo tip that resolved it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct ToqueResuelto {
+    punta: String,
+    toque: Option<String>,
+}
+
+/// Memory the notice pass keeps between runs, stored under
+/// [`CLAVE_MEMORIA`] in the event store: a touch is resolved once per bare
+/// name and repo tip, and an ancestry answer between two commits never
+/// changes. Gate rows fold in once, from the last event id on, so a name
+/// already resolved at the same tip never runs git again.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct MemoriaToques {
+    #[serde(default)]
+    ultimo_id: i64,
+    #[serde(default)]
+    toques: BTreeMap<String, ToqueResuelto>,
+    #[serde(default)]
+    pares: BTreeMap<String, bool>,
+    /// Repo tip of the pass in flight: not stored, set by [`Self::ubicar`].
+    #[serde(skip)]
+    punta: String,
+    /// Whether anything changed since it was read.
+    #[serde(skip)]
+    sucia: bool,
+}
+
+impl MemoriaToques {
+    /// Reads the memory from its stored JSON; anything unreadable is empty
+    /// (a cache never fails the pass).
+    #[must_use]
+    pub fn de_texto(texto: &str) -> Self {
+        serde_json::from_str(texto).unwrap_or_default()
+    }
+
+    /// The memory as stored JSON: entries resolved without a tip only lived
+    /// in the pass, so they are not written.
+    #[must_use]
+    pub fn texto(&self) -> String {
+        let mut copia = self.clone();
+        copia.toques.retain(|_, t| !t.punta.is_empty());
+        serde_json::to_string(&copia).unwrap_or_default()
+    }
+
+    /// Points the memory at the repo tip of this pass: entries carry their
+    /// own tip, so only those resolved at this same one answer without git.
+    pub fn ubicar(&mut self, punta: &str) {
+        self.punta = punta.to_string();
+    }
+
+    /// Event id of the last gate row folded in.
+    #[must_use]
+    pub fn ultimo_id(&self) -> i64 {
+        self.ultimo_id
+    }
+
+    /// Whether anything changed since it was read: only then is it written.
+    #[must_use]
+    pub fn sucia(&self) -> bool {
+        self.sucia
+    }
+
+    /// Folds the gate rows after the last processed id (oldest first) into
+    /// the memory, resolving only the names with failure evidence.
+    pub fn adelantar(&mut self, git: &dyn relay_git::Git, repo: &Path, filas: &[(i64, Value)]) {
+        if self.punta.is_empty() {
+            return;
+        }
+        for (id, fila) in filas {
+            if *id <= self.ultimo_id {
+                continue;
+            }
+            let mut nombres = BTreeSet::new();
+            nombres_con_fallo(fila, &mut nombres);
+            for prueba in nombres {
+                let _ = self.toque(git, repo, &prueba);
+            }
+            self.ultimo_id = (*id).max(self.ultimo_id);
+            self.sucia = true;
+        }
+    }
+
+    /// Touch of `prueba` at the current tip: the stored answer when it was
+    /// resolved at this same tip, else git (and stored for the next pass).
+    pub fn toque(&mut self, git: &dyn relay_git::Git, repo: &Path, prueba: &str) -> Option<String> {
+        let bare = desnudo(prueba).to_string();
+        if bare.is_empty() {
+            return None;
+        }
+        if let Some(resuelto) = self.toques.get(&bare) {
+            if !self.punta.is_empty() && resuelto.punta == self.punta {
+                return resuelto.toque.clone();
+            }
+        }
+        let toque = ultimo_toque(git, repo, prueba);
+        if !self.punta.is_empty() {
+            self.toques.insert(
+                bare,
+                ToqueResuelto {
+                    punta: self.punta.clone(),
+                    toque: toque.clone(),
+                },
+            );
+            self.sucia = true;
+        }
+        toque
+    }
+
+    /// Whether `rev` is at or after `toque`: memoized forever, because
+    /// ancestry between two fixed commits never changes.
+    pub fn vigente(
+        &mut self,
+        git: &dyn relay_git::Git,
+        repo: &Path,
+        toque: &str,
+        rev: &str,
+    ) -> bool {
+        if toque == rev {
+            return true;
+        }
+        let clave = format!("{toque} {rev}");
+        if let Some(v) = self.pares.get(&clave) {
+            return *v;
+        }
+        match relay_git::ancestro(git, repo, toque, rev) {
+            Ok(v) => {
+                if self.pares.len() >= TOPE_PARES {
+                    if let Some(primera) = self.pares.keys().next().cloned() {
+                        self.pares.remove(&primera);
+                    }
+                }
+                self.pares.insert(clave, v);
+                self.sucia = true;
+                v
+            }
+            // Unknown answers count (fail-open, never hide a flake).
+            Err(_) => true,
+        }
+    }
+}
+
 /// [`analyze`] over a checkout: failures count only when the tested
 /// commit is at or after each test's last touch. Only tests with failure
 /// evidence (a failed run, a runner flag, a named `fallo`) resolve a
-/// touch — one `grep` plus one `log` per bare name, shared by the ids
-/// carrying it — because [`report_of`] never asks about a test that always
-/// passed. Ancestry answers are memoized inside this pass only (no cache,
-/// no lifecycle). Rows with no commit fall back to the tree (fail-open).
-/// No repo (or no git answer) counts everything, like before.
+/// touch, shared by the ids carrying the same bare name, because
+/// [`report_of`] never asks about a test that always passed. Ancestry
+/// answers are memoized inside this pass only. Rows with no commit fall
+/// back to the tree (fail-open). No repo (or no git answer) counts
+/// everything, like before.
 pub fn analyze_en(
     gates: &[Gate],
     window: &Ventana,
     git: &dyn relay_git::Git,
     repo: Option<&Path>,
 ) -> Vec<ProjectReport> {
+    analyze_con(gates, window, git, repo, &mut MemoriaToques::default())
+}
+
+/// [`analyze_en`] with the pass memory: the same reports, but a touch or an
+/// ancestry answer already resolved is not asked of git again.
+pub fn analyze_con(
+    gates: &[Gate],
+    window: &Ventana,
+    git: &dyn relay_git::Git,
+    repo: Option<&Path>,
+    memoria: &mut MemoriaToques,
+) -> Vec<ProjectReport> {
     let Some(repo) = repo else {
         return analyze(gates, window, &|_, _| true);
     };
     let mut pruebas = BTreeSet::new();
     for gate in gates {
-        for case in cases_of(&gate.dato) {
-            if case.failed || case.flaky {
-                pruebas.insert(case.id);
-            }
-        }
-        if let Some(fallos) = gate.dato.get("fallos").and_then(Value::as_array) {
-            for name in fallos.iter().filter_map(Value::as_str) {
-                if !name.is_empty() {
-                    pruebas.insert(canonical_key(name));
-                }
-            }
-        }
+        nombres_con_fallo(&gate.dato, &mut pruebas);
     }
-    let mut vistos: BTreeMap<String, Option<String>> = BTreeMap::new();
+    // One touch per bare name: ids sharing it share the answer.
+    let mut resueltos: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut toques: BTreeMap<String, Option<String>> = BTreeMap::new();
     for prueba in pruebas {
         let bare = desnudo(&prueba).to_string();
-        let toque = vistos
+        let toque = resueltos
             .entry(bare)
-            .or_insert_with_key(|bare| {
-                if bare.is_empty() {
-                    None
-                } else {
-                    ultimo_toque(git, repo, &prueba)
-                }
-            })
+            .or_insert_with(|| memoria.toque(git, repo, &prueba))
             .clone();
         toques.insert(prueba, toque);
     }
-    let pasado = std::cell::RefCell::new(BTreeMap::<(String, String), bool>::new());
+    let memoria = std::cell::RefCell::new(memoria);
     analyze(gates, window, &|prueba, rev| match toques.get(prueba) {
         None | Some(None) => true,
-        Some(Some(toque)) => {
-            if toque == rev {
-                return true;
-            }
-            let clave = (toque.clone(), rev.to_string());
-            if let Some(vigente) = pasado.borrow().get(&clave) {
-                return *vigente;
-            }
-            let vigente = relay_git::ancestro(git, repo, toque, rev).unwrap_or(true);
-            pasado.borrow_mut().insert(clave, vigente);
-            vigente
-        }
+        Some(Some(toque)) => memoria.borrow_mut().vigente(git, repo, toque, rev),
     })
 }
 
@@ -839,6 +992,40 @@ mod tests {
             7,
             super::super::fecha::Ts::parse("2026-12-15T00:00:00Z").unwrap(),
         )
+    }
+
+    /// Git double that counts every call it forwards.
+    struct Contador {
+        falso: relay_git::arbol::FalsoGit,
+        llamadas: std::cell::Cell<usize>,
+    }
+
+    impl Contador {
+        fn con(respuestas: &[(&str, Result<&str, &str>)]) -> Self {
+            let mut falso = relay_git::arbol::FalsoGit::default();
+            for (args, salida) in respuestas {
+                falso = falso.con(args, *salida);
+            }
+            Self {
+                falso,
+                llamadas: std::cell::Cell::new(0),
+            }
+        }
+
+        fn llamadas(&self) -> usize {
+            self.llamadas.get()
+        }
+    }
+
+    impl relay_git::Git for Contador {
+        fn correr(
+            &self,
+            repo: &std::path::Path,
+            args: &[&str],
+        ) -> Result<String, relay_git::Error> {
+            self.llamadas.set(self.llamadas.get() + 1);
+            self.falso.correr(repo, args)
+        }
     }
 
     #[test]
@@ -1311,31 +1498,14 @@ mod tests {
         // tests must not cost a git call each. Only the failing test
         // resolves a touch (one `grep` plus one `log`) and answers ancestry
         // once per (touch, rev) pair.
-        use std::cell::Cell;
-        struct Contador {
-            falso: relay_git::arbol::FalsoGit,
-            llamadas: Cell<usize>,
-        }
-        impl relay_git::Git for Contador {
-            fn correr(
-                &self,
-                repo: &std::path::Path,
-                args: &[&str],
-            ) -> Result<String, relay_git::Error> {
-                self.llamadas.set(self.llamadas.get() + 1);
-                self.falso.correr(repo, args)
-            }
-        }
-        let git = Contador {
-            falso: relay_git::arbol::FalsoGit::default()
-                .con("grep -l -- wobbly", Ok("tests/test_wobbly.py\n"))
-                .con(
-                    "log --format=%H -n 1 -- tests/test_wobbly.py",
-                    Ok("touch-commit\n"),
-                )
-                .con("merge-base --is-ancestor touch-commit tree-a", Ok("")),
-            llamadas: Cell::new(0),
-        };
+        let git = Contador::con(&[
+            ("grep -l -- wobbly", Ok("tests/test_wobbly.py\n")),
+            (
+                "log --format=%H -n 1 -- tests/test_wobbly.py",
+                Ok("touch-commit\n"),
+            ),
+            ("merge-base --is-ancestor touch-commit tree-a", Ok("")),
+        ]);
         let mut failing = vec![case("m::wobbly", 1.0, "failed", false)];
         let mut passing = vec![case("m::wobbly", 1.0, "passed", false)];
         for i in 0..200 {
@@ -1364,9 +1534,105 @@ mod tests {
         // lookups, never their measurements.
         assert!(reports[0].slow.iter().any(|s| s.name == "m::steady000"));
         assert!(
-            git.llamadas.get() <= 4,
+            git.llamadas() <= 4,
             "one grep, one log and memoized ancestry, not one pass per passing test: {}",
-            git.llamadas.get()
+            git.llamadas()
         );
+    }
+
+    #[test]
+    fn memory_resolves_each_name_once_per_tip_and_keeps_ancestry() {
+        // One failing id on tree-a and one passing run of it: the failure is
+        // flaky, and only it resolves a touch and an ancestry answer.
+        let git = Contador::con(&[
+            ("grep -l -- wobbly", Ok("tests/test_wobbly.py\n")),
+            (
+                "log --format=%H -n 1 -- tests/test_wobbly.py",
+                Ok("touch-commit\n"),
+            ),
+            ("merge-base --is-ancestor touch-commit tree-a", Ok("")),
+        ]);
+        let gates = vec![
+            gate(
+                "2026-12-14T10:00:00Z",
+                row(
+                    "tree-a",
+                    1.0,
+                    &[("suite", 10.0)],
+                    json!([case("m::wobbly", 1.0, "failed", false)]),
+                ),
+            ),
+            gate(
+                "2026-12-14T12:00:00Z",
+                row(
+                    "tree-a",
+                    1.0,
+                    &[("suite", 8.0)],
+                    json!([case("m::wobbly", 1.0, "passed", false)]),
+                ),
+            ),
+        ];
+        let repo = std::path::Path::new("/tmp/no-repo");
+        let mut memoria = MemoriaToques::de_texto("");
+        memoria.ubicar("tip-1");
+        let primero = analyze_con(&gates, &window(), &git, Some(repo), &mut memoria);
+        assert_eq!(primero[0].flaky.len(), 1);
+        let tras_primero = git.llamadas();
+        assert_eq!(tras_primero, 3, "grep, log and one ancestry");
+        // Same tip, same book: nothing goes to git again, and the notices
+        // are exactly the ones without memory.
+        let segundo = analyze_con(&gates, &window(), &git, Some(repo), &mut memoria);
+        assert_eq!(segundo, primero, "same notices for the same input");
+        let tras_segundo = git.llamadas();
+        assert_eq!(tras_segundo, tras_primero, "same tip: no git at all");
+        // A new tip re-resolves the touch, but ancestry between two fixed
+        // commits never changes: it stays answered.
+        memoria.ubicar("tip-2");
+        let tercero = analyze_con(&gates, &window(), &git, Some(repo), &mut memoria);
+        assert_eq!(tercero, primero);
+        let tras_tercero = git.llamadas();
+        assert_eq!(
+            tras_tercero - tras_segundo,
+            2,
+            "grep and log on the new tip, no ancestry"
+        );
+        // The memory changes nothing about the reports: same book, no memory.
+        assert_eq!(analyze_en(&gates, &window(), &git, Some(repo)), primero);
+        println!(
+            "git calls: first pass {tras_primero}, same tip {}, new tip {}, no memory {}",
+            tras_segundo - tras_primero,
+            tras_tercero - tras_segundo,
+            git.llamadas() - tras_tercero
+        );
+    }
+
+    #[test]
+    fn memory_folds_each_row_once() {
+        let git = Contador::con(&[
+            ("grep -l -- wobbly", Ok("f\n")),
+            ("log --format=%H -n 1 -- f", Ok("touch\n")),
+        ]);
+        let filas = vec![
+            (
+                7,
+                json!({"pruebas": [case("m::wobbly", 1.0, "failed", false)]}),
+            ),
+            (
+                8,
+                json!({"pruebas": [case("m::steady", 1.0, "passed", false)]}),
+            ),
+        ];
+        let mut memoria = MemoriaToques::de_texto("");
+        memoria.ubicar("tip-1");
+        memoria.adelantar(&git, std::path::Path::new("/tmp/no-repo"), &filas);
+        assert_eq!(git.llamadas(), 2, "only the failing name resolves");
+        assert_eq!(memoria.ultimo_id(), 8);
+        // Nothing new: nothing goes to git.
+        memoria.adelantar(&git, std::path::Path::new("/tmp/no-repo"), &filas);
+        assert_eq!(git.llamadas(), 2, "rows fold in once");
+        // The stored memory round-trips through its JSON.
+        let vuelta = MemoriaToques::de_texto(&memoria.texto());
+        assert!(vuelta.texto().contains("wobbly"));
+        assert!(vuelta.texto().contains("tip-1"));
     }
 }
