@@ -90,23 +90,6 @@ fn gestion_raiz_prefiere_la_raiz_con_inbox_o_tablero() {
 }
 
 #[test]
-fn dir_gestion_respeta_inbox_y_umbrales() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let g = tmp.path();
-    // Un inbox pertenece a su padre.
-    assert_eq!(rutas::dir_gestion(&g.join("inbox")), g.to_path_buf());
-    // Un dir con `umbrales.json` es su propia gestion.
-    let legado = g.join("vieja");
-    std::fs::create_dir_all(&legado).expect("legado");
-    std::fs::write(legado.join("umbrales.json"), "{}").expect("umbrales");
-    assert_eq!(rutas::dir_gestion(&legado), legado);
-    // Si no, manda el checkout git.
-    let repo = g.join("repo");
-    std::fs::create_dir_all(repo.join(".git")).expect("git");
-    assert_eq!(rutas::dir_gestion(&repo), repo);
-}
-
-#[test]
 fn resolver_base_sube_hasta_config_o_git() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let repo = tmp.path().join("repo");

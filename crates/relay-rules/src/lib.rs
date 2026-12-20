@@ -24,20 +24,6 @@ pub mod ticket;
 pub mod token;
 pub mod trailer;
 
-use serde::{Deserialize, Serialize};
-
-/// A process finding: the rule that fired and the literal detail.
-///
-/// Details keep the exact Python wording (operation runs in Spanish);
-/// identifiers and structure are English (RUST-IDIOMA).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Hallazgo {
-    /// Rule family: `files`, `locks`, `red`, `presign`.
-    pub regla: String,
-    /// One line per finding, same text the Python rule emitted.
-    pub detalle: Vec<String>,
-}
-
 /// Errors: bad payloads or unreadable rule inputs. Git and clock failures
 /// surface at the caller, never here.
 #[derive(Debug, thiserror::Error)]

@@ -85,7 +85,7 @@ impl Opencode {
     /// Store the running opencode uses: `$OPENCODE_DB`, else
     /// `~/.local/share/opencode/opencode.db`. `None` without a home.
     /// Reads one process snapshot for the live-run titles (see
-    /// [`corridas_vivas`]); the panel computes that once per refresh and
+    /// [`foto_viva`]); the panel computes that once per refresh and
     /// shares it instead.
     pub fn del_entorno(entorno: &dyn Entorno) -> Option<Self> {
         let db = Self::ruta_del_entorno(entorno)?;
@@ -592,28 +592,24 @@ pub struct Foto {
     pub servicio_desde_ms: Option<i64>,
 }
 
-/// The shared snapshot ([`corridas_vivas`] reads its run lines).
-pub fn foto_viva() -> Option<Foto> {
-    let mut guardia = CACHE.lock().ok()?;
-    let cache = guardia.get_or_insert_with(CorridasCache::nuevo);
-    cache.vivas(&foto_de_listar)
-}
-
-/// Command lines of the live `opencode run` processes; `None` when the
-/// snapshot cannot be read (then no busy session is judged orphaned).
-/// Public so the panel runs it once per refresh and shares the lines
-/// across projects instead of reading one snapshot per project.
+/// The shared process snapshot; its `corridas` are the command lines of the
+/// live `opencode run` processes. `None` when the snapshot cannot be read
+/// (then no busy session is judged orphaned). Public so the panel reads it
+/// once per refresh and shares it across projects instead of reading one
+/// snapshot per project.
 ///
 /// The motor pass asks through [`Opencode::del_entorno`], once per port it
 /// builds; the process-wide cache below turns those into a single read per
 /// [`CORRIDAS_TTL`] window (MOTOR-PASADA-BARATA §4). A launch drops the
 /// cached reading ([`invalidar_corridas`]) so the next pass counts the new
 /// dev instead of waiting out the window.
-pub fn corridas_vivas() -> Option<Vec<String>> {
-    foto_viva().map(|f| f.corridas)
+pub fn foto_viva() -> Option<Foto> {
+    let mut guardia = CACHE.lock().ok()?;
+    let cache = guardia.get_or_insert_with(CorridasCache::nuevo);
+    cache.vivas(&foto_de_listar)
 }
 
-/// Drop the cached snapshot: the next [`corridas_vivas`] reads
+/// Drop the cached snapshot: the next [`foto_viva`] reads
 /// again. Call after launching a dev so the next pass counts it in the
 /// machine quota instead of reusing a reading from before the launch.
 pub fn invalidar_corridas() {

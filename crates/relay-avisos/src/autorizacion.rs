@@ -86,17 +86,6 @@ pub enum Decision {
     Denegado(Denegado),
 }
 
-/// Full paths, one per line: validation runs before collapsing the text.
-#[must_use]
-pub fn rutas(motivo: &str) -> Vec<String> {
-    motivo
-        .lines()
-        .map(str::trim)
-        .filter(|l| l.starts_with('/') && l.len() > 1)
-        .map(str::to_string)
-        .collect()
-}
-
 fn pide_tope_prohibido(motivo: &str) -> bool {
     let lower = motivo.to_lowercase();
     lower.contains("frontera.txt")

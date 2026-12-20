@@ -118,23 +118,6 @@ fn pm_declarado(texto: &str) -> Option<String> {
     None
 }
 
-/// Anchors a PM of `lineas` must hold (`board/focus.py::anchor`).
-/// `raiz` is a folder with `PROJECT.md` and `lines/*.md`, or a single
-/// focus file. Never raises: problems come back as `[focus]` warnings.
-pub fn ancla(ent: &dyn Entorno, raiz: &Path, lineas: &[String]) -> Result<String, Error> {
-    if !raiz.is_dir() {
-        return match leer(raiz)? {
-            None => Ok(format!(
-                "[focus] {} not found. Ask the PO for the objective before any ticket.",
-                raiz.display()
-            )),
-            Some(texto) => Ok(texto_ancla(raiz, &texto)),
-        };
-    }
-    let foco = focus_dir(ent, raiz)?;
-    ancla_en(&foco, lineas)
-}
-
 /// Anchor over an already-resolved focus dir (pure part of `anchor`).
 pub fn ancla_en(foco: &Path, lineas: &[String]) -> Result<String, Error> {
     let mut avisos = Vec::new();

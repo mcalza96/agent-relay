@@ -219,29 +219,6 @@ pub fn head_de(p: &Entrada) -> Option<&str> {
     fila_head(p)
 }
 
-/// Validates the `## Transiciones` section of a delivery row's report
-/// (MAQUINA-CONTRATO-C). The single pure check lives in
-/// `relay_core::maquina::report_transitions_with_catalog` and its one Spanish rendering
-/// next to `TransitionsError` (`render_refusal_es`, the same one
-/// `registrar-pr` validation uses); this only forwards the verdict as a
-/// gate rejection reason. `shown` names the report for the reader; `maquina`
-/// carries the validated commit's own `docs/MAQUINA.md` text (`None` uses the
-/// compiled catalog, when the commit brings no such file). An unparseable
-/// catalog fails closed through the same refusal.
-pub fn require_report_transitions(
-    report: &str,
-    shown: &str,
-    maquina: Option<&str>,
-) -> Result<(), Error> {
-    let verdict = match maquina {
-        Some(md) => relay_core::maquina::report_transitions_with_maquina(report, md),
-        None => relay_core::maquina::report_transitions(report),
-    };
-    verdict
-        .map(|_| ())
-        .map_err(|e| Error::Payload(format!("gate: {}", e.render_refusal_es(Some(shown)))))
-}
-
 /// Heading a delivery report must carry to name what the dev decided
 /// outside the ticket. Single source: [`DECISIONES`], defined here, so the
 /// engine and the gate refuse with the same words.

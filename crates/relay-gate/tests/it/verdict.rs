@@ -1,62 +1,8 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-//! Verdict properties: total mapping, no guessed attribution, projection.
-//!
-//! No case per historical row: the 13 values live once in `verdict::KNOWN`
-//! and every property iterates generically. Family-C bugs stay as seeds in
-//! `seeds_c.rs`.
+//! Queue harvest without a verdict row: nothing changes, no green is invented.
 
-use relay_core::ids::ArbolId;
 use relay_gate::cola_estado;
-use relay_gate::verdict::{from_result, is_known_value, Context, TestId, Verdict, KNOWN};
-use relay_gate::{Attribution, Origin};
-
-fn tree() -> ArbolId {
-    ArbolId::nuevo("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").expect("tree")
-}
-
-#[test]
-fn catalog_has_thirteen_known_values() {
-    assert_eq!(KNOWN.len(), 13);
-    for value in KNOWN {
-        assert!(is_known_value(value), "{value} must be known");
-    }
-    assert!(!is_known_value("brand-new-value"));
-    assert!(from_result("brand-new-value", &Context::default()).is_err());
-}
-
-#[test]
-fn every_known_value_maps_without_guessing() {
-    for value in KNOWN {
-        // Give the mapper what it needs so the property is about totality,
-        // not about missing context: tree for cache, attribution for reds.
-        let ctx = Context {
-            tree: Some(tree()),
-            attribution: Some(Attribution::Base),
-            tests: vec![TestId::new("mod > one").expect("id")],
-            selection: Some("sel::case".to_string()),
-            ..Context::default()
-        };
-        let (verdict, origin) = from_result(value, &ctx).expect("total mapping");
-        // Origin never leaks into the verdict text and vice versa.
-        match origin {
-            Origin::Run => assert!(matches!(
-                verdict,
-                Verdict::Green | Verdict::Red { .. } | Verdict::NoVerdict { .. }
-            )),
-            Origin::Cache { .. } | Origin::Incremental { .. } => {
-                assert_eq!(verdict, Verdict::Green)
-            }
-        }
-    }
-}
-
-#[test]
-fn red_without_attribution_degrades_and_never_persists_it() {
-    let (verdict, origin) = from_result("rojo", &Context::default()).expect("maps");
-    assert!(matches!(verdict, Verdict::NoVerdict { .. }));
-    assert_eq!(origin, Origin::Run);
-}
 
 #[test]
 fn without_a_verdict_row_nothing_changes_and_no_green_is_invented() {

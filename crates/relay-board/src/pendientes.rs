@@ -10,9 +10,6 @@
 
 use std::collections::HashMap;
 
-/// Fallback cuando el cálculo no termina a tiempo.
-pub const NO_CALCULADO: &str = "[pendientes] no calculado";
-
 /// Una fila lanzable del PM (`launchable.lanzables`, ya filtrada por `pm`).
 pub struct FilaLanzable {
     pub ticket: String,

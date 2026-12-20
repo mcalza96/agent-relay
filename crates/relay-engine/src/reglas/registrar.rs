@@ -64,28 +64,6 @@ pub fn merge_del_dueno(comentarios: &Value, commits: &Value, dueno: &str) -> Opt
     None
 }
 
-/// LOTE-RETRY-PROPIO: the branch of the open PR the request works on.
-pub fn pr_propia(datos: &Value) -> Option<String> {
-    if verdadero(datos, "pr_retry") || verdadero(datos, "rama_pr") {
-        return Some(texto_lleno(datos, "rama_pr").map_or_else(
-            || {
-                format!(
-                    "PR #{}",
-                    datos.get("pr_retry").cloned().unwrap_or(Value::Null)
-                )
-            },
-            str::to_string,
-        ));
-    }
-    let rama = texto_lleno(datos, "branch").unwrap_or("");
-    match texto_lleno(datos, "id") {
-        Some(id) if rama.starts_with("dev/") && rama != format!("dev/{id}") => {
-            Some(rama.to_string())
-        }
-        _ => None,
-    }
-}
-
 /// Rule 2: delivered without PR → open and register it; the owner's `/merge`
 /// on a registered PR sends it to `mergear` (gate over F, push of that F).
 pub struct Registrar<'a> {

@@ -1,8 +1,7 @@
-//! Gate by tree: typed verdict, event book and language-agnostic runner.
+//! Gate by tree: verdict helpers, event book and language-agnostic runner.
 //!
-//! `MODULOS.md` §2.3: the gate takes an `ArbolId` and returns a
-//! [`verdict::Verdict`]. It knows no orders. The outcome is a type,
-//! not text (MAQUINA-ESTADOS §2.5, family C).
+//! `MODULOS.md` §2.3: the gate takes an `ArbolId` and runs its phases.
+//! It knows no orders.
 #![forbid(unsafe_code)]
 
 pub mod arbol_config;
@@ -35,14 +34,9 @@ pub mod tipos_test;
 pub mod tree;
 pub mod verdict;
 
-pub use verdict::{Attribution, Context, Origin, TestId, Verdict};
-
 /// What can fail in this library (`thiserror`, no `anyhow`).
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// One of the 13 known values is missing from the total mapping.
-    #[error("unmapped result: {0}")]
-    UnknownResult(String),
     /// Invalid id (newtypes from `relay-core`).
     #[error("id: {0}")]
     Id(#[from] relay_core::ids::ErrorId),

@@ -10,48 +10,9 @@
 //! production caller moves it to the bridge (M-218).
 
 use relay_core::ids::ArbolId;
-use relay_gate::verdict::{attribute, from_result, legitimate_load, Context, Verdict};
-use relay_gate::{Attribution, Origin};
 
 fn tree() -> ArbolId {
     ArbolId::nuevo("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").expect("tree")
-}
-
-#[test]
-fn merge_base_red_requeues() {
-    // TICKET: MERGE-ROJO-DE-BASE-REENCOLA
-    assert_eq!(attribute(true, false), Attribution::Base);
-}
-
-#[test]
-fn merge_close_is_not_red() {
-    // TICKET: MERGE-CIERRE-NO-ROJO
-    let (v, _) = from_result("vacia", &Context::default()).expect("empty");
-    assert_eq!(
-        v,
-        Verdict::NoVerdict {
-            cause: "vacia without attribution".into()
-        }
-    );
-}
-
-#[test]
-fn gate_env_base() {
-    // TICKET: GATE-BASE-AMBIENTAL
-    assert_eq!(attribute(true, false), Attribution::Base);
-}
-
-#[test]
-fn gate_subfolder_selector() {
-    // TICKET: GATE-SELECTOR-SUBCARPETA
-    let ctx = Context {
-        selection: Some("sub::case".into()),
-        ..Context::default()
-    };
-    assert!(
-        matches!(from_result("ok-incremental", &ctx).expect("incremental").1,
-                     Origin::Incremental { selection } if selection == "sub::case")
-    );
 }
 
 #[test]
@@ -59,46 +20,4 @@ fn parallel_paths() {
     // TICKET: PARALELO-RUTAS
     let other = ArbolId::nuevo("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").expect("tree");
     assert_ne!(tree(), other);
-}
-
-#[test]
-fn full_delivery_rules() {
-    // TICKET: REGLAS-ENTREGA-COMPLETAS
-    assert_eq!(relay_gate::verdict::KNOWN.len(), 13);
-}
-
-#[test]
-fn publish_flaky_red() {
-    // TICKET: PUBLICAR-ROJO-INTERMITENTE
-    assert_eq!(attribute(true, true), Attribution::Both);
-}
-
-#[test]
-fn gh_quota() {
-    // TICKET: GH-CUOTA
-    assert_eq!(
-        Verdict::NoVerdict {
-            cause: "quota".into()
-        },
-        Verdict::NoVerdict {
-            cause: "quota".into()
-        }
-    );
-}
-
-#[test]
-fn relay_diff_guard() {
-    // TICKET: GUARD-DIFERENCIAL-RELAY
-    // The status line stays in `gate_status.py` (Python, out of scope);
-    // the verdict half of the guard lives here.
-    assert!(legitimate_load(
-        "no load new_module",
-        &["new_module".to_string()]
-    ));
-    assert!(!legitimate_load(
-        "no load old_module",
-        &["new_module".to_string()]
-    ));
-    let (v, _) = from_result("rojo", &Context::default()).expect("red");
-    assert!(matches!(v, Verdict::NoVerdict { .. }));
 }

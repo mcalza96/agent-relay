@@ -1199,12 +1199,8 @@ fn run_inner(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Resul
 /// legacy `scripts/verificar-commit.sh <sha>` gate of projects that declare no
 /// `gate`. The declared JUnit is read from the project root.
 ///
-/// `gate` marks a gate phase run (see [`run`]).
-pub fn in_place(setup: &Setup, gate: bool) -> Result<Ran, Error> {
-    in_place_inner(setup, gate, None)
-}
-
-/// [`in_place`] with the phase-boundary PR cutoff of [`run_con_pr`].
+/// `gate` marks a gate phase run (see [`run`]); `pr` is the phase-boundary
+/// PR cutoff of [`run_con_pr`].
 pub fn in_place_con_pr(setup: &Setup, gate: bool, pr: Option<u64>) -> Result<Ran, Error> {
     in_place_inner(setup, gate, pr)
 }
