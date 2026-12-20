@@ -62,3 +62,51 @@ impl Motivo {
         }
     }
 }
+
+#[cfg(test)]
+mod pruebas {
+    use super::Motivo;
+
+    /// RETIRO-PM-POR-LINEA: la línea es solo agrupación, así que ningún
+    /// motivo nombra a un PM. Si un motivo nuevo lo hiciera, un PM retirado
+    /// reaparecería en `relay lanzables`.
+    #[test]
+    fn ningun_motivo_nombra_un_pm() {
+        let motivos = [
+            Motivo::NoLanzar,
+            Motivo::PedidoAbierto {
+                id: "T-1--20261220-1".to_string(),
+            },
+            Motivo::ParteAnterior {
+                siguiente: "T-1 (parte 2/2)".to_string(),
+            },
+            Motivo::Dependencia {
+                abiertas: vec!["T-2".to_string()],
+            },
+            Motivo::DependenciaDeclarada {
+                abiertas: vec!["T-3".to_string()],
+            },
+            Motivo::Espera {
+                detalle: "espera: T-4".to_string(),
+            },
+            Motivo::Congelado {
+                texto: "congelado por D-9".to_string(),
+            },
+            Motivo::Semilla {
+                ticket: "T-5".to_string(),
+            },
+            Motivo::HijoSinOrden {
+                ticket: "T-6".to_string(),
+                n: 2,
+                madre: "T-0".to_string(),
+            },
+            Motivo::SinCupo {
+                texto: "sin cupo".to_string(),
+            },
+        ];
+        for motivo in motivos {
+            let texto = motivo.texto();
+            assert!(!texto.contains("PM-"), "{motivo:?} nombra un PM: {texto}");
+        }
+    }
+}
