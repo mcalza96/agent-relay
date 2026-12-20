@@ -648,29 +648,140 @@ pub(crate) fn cerrar_en_terminal(
         None => Vec::new(),
     };
     if let Some((num, repo)) = pr {
-        let prefijos = match repo {
-            Some(repo) => vec![format!("pr:{num}"), format!("pr:{repo}#{num}")],
-            None => vec!["pr:".to_string()],
-        };
-        for prefijo in prefijos {
-            filas.extend(filas_con_objeto(base, &prefijo)?.into_iter().filter(|e| {
-                e.objeto
-                    .as_deref()
-                    .and_then(pr_de_objeto)
-                    .is_some_and(|(suyo, n, _)| {
-                        n == num
-                            && match (suyo.as_deref(), repo) {
-                                (Some(a), Some(b)) => a == b,
-                                _ => true,
-                            }
-                    })
-            }));
-        }
+        filas.extend(abiertas_de_pr(base, num, repo)?);
     }
     for e in filas {
         cerrar(base, &e.para, &e.id, cierre, ts)?;
     }
     Ok(())
+}
+
+/// Every open commitment on PR `num` — any head, the legacy `pr:N` shape
+/// included — oldest first. A row naming another repo than `repo` is not
+/// the PR's; one whose repo is unknown on either side is.
+fn abiertas_de_pr(base: &Connection, num: u64, repo: Option<&str>) -> Result<Vec<Encargo>, Error> {
+    let prefijos = match repo {
+        Some(repo) => vec![format!("pr:{num}"), format!("pr:{repo}#{num}")],
+        None => vec!["pr:".to_string()],
+    };
+    let mut stmt = base.prepare(&format!(
+        "SELECT {COLUMNAS} FROM compromiso
+          WHERE cerrada_ts IS NULL AND objeto IS NOT NULL
+            AND substr(objeto, 1, length(?1)) = ?1
+          ORDER BY abierta_ts, para, id"
+    ))?;
+    let mut filas: Vec<Encargo> = Vec::new();
+    for prefijo in prefijos {
+        for e in stmt.query_map(params![prefijo], fila)? {
+            let e = e?;
+            let suya = e
+                .objeto
+                .as_deref()
+                .and_then(pr_de_objeto)
+                .is_some_and(|(suyo, n, _)| {
+                    n == num
+                        && match (suyo.as_deref(), repo) {
+                            (Some(a), Some(b)) => a == b,
+                            _ => true,
+                        }
+                });
+            if suya && !filas.iter().any(|a| a.para == e.para && a.id == e.id) {
+                filas.push(e);
+            }
+        }
+    }
+    filas.sort_by(|a, b| (&a.abierta_ts, &a.para, &a.id).cmp(&(&b.abierta_ts, &b.para, &b.id)));
+    Ok(filas)
+}
+
+/// The head a `pr:` row was opened at: the object's own, else the one
+/// registered when it opened.
+fn head_de_apertura(e: &Encargo) -> Option<String> {
+    e.objeto
+        .as_deref()
+        .and_then(pr_de_objeto)
+        .and_then(|(_, _, h)| h)
+        .or_else(|| e.head.clone())
+}
+
+/// COMPROMISO-UNO-POR-OBJETO: every head registered by the events after
+/// `desde` (`Entregado`, `PrAbierta`, `Approved`, `GateTerminado` at a head)
+/// ends, in the writer's transaction, what was owed on its PR at another
+/// head: the new head is the answer (a red notice is fulfilled by the
+/// retry, not by its signature). The PR comes from the same object feed
+/// `movimiento` reads, so a retry delivering before `registrar-pr` names
+/// the PR still counts (#1673). A row naming another repo stays owed.
+pub(crate) fn cerrar_heads_viejos(base: &Connection, desde: i64, ts: &str) -> Result<(), Error> {
+    for r in crate::objeto::hechos(base, desde)? {
+        let (Some(pr), Some(head)) = (r.pr.as_deref(), r.head.as_deref()) else {
+            continue;
+        };
+        let Ok(num) = pr.parse::<u64>() else {
+            continue;
+        };
+        let repo = r.pr_repo.as_deref().filter(|v| !v.is_empty());
+        let corto: String = head.chars().take(12).collect();
+        let cierre = format!("pr {num} registrada en {corto}");
+        for e in abiertas_de_pr(base, num, repo)? {
+            if e.desde < r.evento && head_de_apertura(&e).as_deref() != Some(head) {
+                cerrar(base, &e.para, &e.id, &cierre, ts)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// COMPROMISO-UNO-POR-OBJETO: the open commitment on `objeto`'s identity,
+/// whoever holds it — for a PR, at any head (the head is not part of the
+/// identity) — oldest first. `None` when nothing is owed on it.
+pub fn abierta_del_objeto(base: &Connection, objeto: &str) -> Result<Option<Encargo>, Error> {
+    if let Some((repo, num, _)) = pr_de_objeto(objeto) {
+        return Ok(abiertas_de_pr(base, num, repo.as_deref())?
+            .into_iter()
+            .next());
+    }
+    Ok(abiertas_objeto(base, objeto)?.into_iter().next())
+}
+
+/// COMPROMISO-UNO-POR-OBJETO: hand the open row `e` to `para` under the
+/// message id `id`, asked by `de`, on `objeto` (whose head may be newer):
+/// the same row, never a second one. The new holder starts a fresh push
+/// count. Returns false when `(para, id)` is already taken (the caller
+/// picks another id) or the row is no longer open.
+pub fn reasignar(
+    base: &Connection,
+    e: &Encargo,
+    para: &str,
+    id: &str,
+    de: &str,
+    objeto: &str,
+) -> Result<bool, Error> {
+    let head = pr_de_objeto(objeto)
+        .and_then(|(_, _, h)| h)
+        .or_else(|| e.head.clone());
+    let libre = (para == e.para && id == e.id) || {
+        let ocupada: bool = base.query_row(
+            "SELECT EXISTS(SELECT 1 FROM compromiso WHERE para = ?1 AND id = ?2)",
+            params![para, id],
+            |f| f.get(0),
+        )?;
+        !ocupada
+    };
+    if !libre {
+        return Ok(false);
+    }
+    let otro_titular = para != e.para;
+    let n = base.execute(
+        "UPDATE compromiso
+            SET para = ?3, id = ?4, de = ?5, objeto = ?6, head = ?7,
+                empujes = CASE WHEN ?8 THEN 0 ELSE empujes END,
+                huella = CASE WHEN ?8 THEN NULL ELSE huella END,
+                huella_n = CASE WHEN ?8 THEN 0 ELSE huella_n END,
+                huella_ts = CASE WHEN ?8 THEN NULL ELSE huella_ts END
+          WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
+        params![e.para, e.id, para, id, de, objeto, head, otro_titular],
+    )?;
+    Ok(n > 0)
 }
 
 /// Stamp the generating mandate (`MD-N`) on an open row (COMPROMISO-C2).
@@ -821,10 +932,13 @@ fn cierre_gate_test(base: &Connection, desde: i64, resto: &str) -> Result<Movimi
 /// on its ticket when integrated ([`cerrar_en_terminal`],
 /// COMPROMISO-CIERRA-EN-TERMINAL).
 ///
-/// - `pr:[<repo>#]<N>[@<head>]`: a delivery at a head other than the one at
-///   opening is done; so is a PR whose requests all ended before the row
-///   opened (read from the projection). When the object names a repo,
-///   deliveries recorded under another repo do not count.
+/// - `pr:[<repo>#]<N>[@<head>]`: a new head is not read here either: the
+///   writer that registers it closed the rows at other heads
+///   ([`cerrar_heads_viejos`], COMPROMISO-UNO-POR-OBJETO). Done is a PR
+///   whose requests all ended before the row opened, or whose live request
+///   already carries another head (read from the projection: a row opened
+///   late at a stale head). When the object names a repo, requests
+///   recorded under another repo do not count.
 ///   Not done, a status change of a request of the PR's ticket (the
 ///   tickets whose events name the PR) is progress, as on `ticket:`: a
 ///   relaunch carries no PR until it registers one.
@@ -844,33 +958,7 @@ fn cierre_gate_test(base: &Connection, desde: i64, resto: &str) -> Result<Movimi
 /// - no object: nothing (an answer with `--re` closes it).
 pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
     if let Some((repo, num, apertura)) = e.objeto.as_deref().and_then(pr_de_objeto) {
-        let valor = num.to_string();
         let apertura = apertura.or(e.head.clone());
-        // The first new-head registration after the watermark fulfils.
-        let mut candidata: Option<String> = None;
-        for r in crate::objeto::hechos(base, e.desde)? {
-            if r.pr.as_deref() != Some(valor.as_str()) {
-                continue;
-            }
-            if otro_repo(r.pr_repo.as_deref(), repo.as_deref()) {
-                continue;
-            }
-            if candidata.is_none() {
-                if let Some(head) = r.head.as_deref() {
-                    // Any event that registers a head (`Entregado`,
-                    // `PrAbierta`, `Approved`, `GateTerminado`) at one other
-                    // than the opening head fulfils: registering the new
-                    // head, not only delivering it, closes the red notice.
-                    if apertura.as_deref() != Some(head) {
-                        let corto: String = head.chars().take(12).collect();
-                        candidata = Some(format!("pr {num} registrada en {corto}"));
-                    }
-                }
-            }
-        }
-        if let Some(cierre) = candidata {
-            return Ok(Movimiento::Hecho(cierre));
-        }
         if let Some(cierre) = vigente_pr(base, num, repo.as_deref(), apertura.as_deref())? {
             return Ok(Movimiento::Hecho(cierre));
         }
