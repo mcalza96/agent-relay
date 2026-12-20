@@ -26,8 +26,22 @@ pub enum Precheck {
     Passed,
     /// It waits for the signature.
     Waits(String),
+    /// A lock rule refused (deleted assertions, gate keys): the
+    /// `candados_ok` seal is the one authorization that lifts it.
+    RefusesCandados(String),
     /// It refused for another reason.
     Refuses(String),
+}
+
+/// The lock seal in force over the merge head (CANDADOS-UNA-VEZ): the
+/// `candados_ok` stamp `sello_candados` wrote, read as one fact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Candados {
+    /// No seal covers the head.
+    #[default]
+    SinSello,
+    /// A seal covers the head: the lock refusal no longer refuses.
+    Sellado,
 }
 
 /// Everything the merge decision reads, all of it from the event log.
@@ -41,6 +55,8 @@ pub struct MergeFacts {
     pub in_zone: bool,
     /// Result of the merge precheck.
     pub precheck: Precheck,
+    /// The lock seal in force over `head`.
+    pub candados: Candados,
 }
 
 /// What to do with a merge.
@@ -76,7 +92,10 @@ pub fn merge_decision(facts: &MergeFacts) -> Decision {
     match &facts.precheck {
         Precheck::Passed => {}
         Precheck::Waits(m) => return Decision::Wait(m.clone()),
-        Precheck::Refuses(m) => return Decision::Return(m.clone()),
+        // The seal is the one lock authorization: it lifts a lock refusal
+        // and nothing else (CANDADOS-UNA-VEZ).
+        Precheck::RefusesCandados(_) if facts.candados == Candados::Sellado => {}
+        Precheck::RefusesCandados(m) | Precheck::Refuses(m) => return Decision::Return(m.clone()),
     }
     Decision::Enqueue
 }
@@ -151,27 +170,45 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_precheck_returns() {
-        let facts = MergeFacts {
+    fn a_pr_without_a_head_returns() {
+        assert_eq!(
+            merge_decision(&MergeFacts::default()),
+            Decision::Return("la PR no tiene head registrado".to_string())
+        );
+    }
+
+    #[test]
+    fn a_refused_precheck_returns_unless_the_seal_lifts_a_lock() {
+        let base = MergeFacts {
             head: Some("h".to_string()),
             approval: Some(Approval {
                 head: "h".to_string(),
                 source: ApprovalSource::Supervisor,
             }),
-            precheck: Precheck::Refuses("conflicto".to_string()),
             ..MergeFacts::default()
         };
+        let candados = MergeFacts {
+            precheck: Precheck::RefusesCandados("candados: el PR borra 7 assert".to_string()),
+            ..base
+        };
         assert_eq!(
-            merge_decision(&facts),
-            Decision::Return("conflicto".to_string())
+            merge_decision(&candados),
+            Decision::Return("candados: el PR borra 7 assert".to_string())
         );
-    }
-
-    #[test]
-    fn a_pr_without_a_head_returns() {
+        // (CANDADOS-UNA-VEZ) the seal lifts the lock refusal...
+        let sellado = MergeFacts {
+            candados: Candados::Sellado,
+            ..candados
+        };
+        assert_eq!(merge_decision(&sellado), Decision::Enqueue);
+        // ...and nothing else: a conflict still returns with the seal.
+        let otro = MergeFacts {
+            precheck: Precheck::Refuses("conflicto".to_string()),
+            ..sellado
+        };
         assert_eq!(
-            merge_decision(&MergeFacts::default()),
-            Decision::Return("la PR no tiene head registrado".to_string())
+            merge_decision(&otro),
+            Decision::Return("conflicto".to_string())
         );
     }
 }

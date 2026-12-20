@@ -18,8 +18,11 @@ pub const MAIN: &str = "refs/remotes/origin/main";
 pub enum Salida {
     /// No deleted assertion, or the reason that covers them (`None` = no reason needed).
     Pasa(Option<String>),
-    /// Deleted assertions without a reason: the exact rejection text.
+    /// Deleted assertions without a reason: the exact rejection text. A
+    /// `candados_ok` seal covers this one.
     Rechazo(String),
+    /// Test-type violations (D-334): no seal covers them.
+    Tipos(String),
 }
 
 /// Deleted assertions of `head` against its merge-base with `origin/main`.
@@ -78,5 +81,5 @@ pub fn revisar(
         .map(|r| r.message.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    Ok(Salida::Rechazo(texto))
+    Ok(Salida::Tipos(texto))
 }
