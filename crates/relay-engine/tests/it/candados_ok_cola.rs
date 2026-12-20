@@ -290,6 +290,36 @@ fn el_sello_que_llega_durante_el_prechequeo_encola_en_vez_de_rechazar() {
     );
 }
 
+/// CANDADOS-UNA-VEZ (b): a `candados_ok` seal covers deleted assertions only.
+/// A head that also violates the test types is returned even with the seal,
+/// never enqueued.
+#[test]
+fn el_sello_no_cubre_una_violacion_de_tipos_de_test() {
+    let mut c = caso();
+    // The head keeps the deleted asserts and adds a test name with an incident
+    // id: D-334 rule 2, which no seal covers.
+    c._repo
+        .write(
+            "tests/test_x.py",
+            "def test_x():\n    pass\n\ndef test_M-452():\n    pass\n",
+        )
+        .unwrap();
+    let head = c._repo.commit("tipos").unwrap();
+    c.head = head;
+    crate::recibo_tipado::escribir(
+        &c.root,
+        &json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": c.head,
+                "project": c.project, "commit": "c1"}),
+    );
+    let _ = firmar(&c, Some(MOTIVO));
+    let hechos = drenar(&c);
+    let [(7, Veredicto::Procede(Resultado::Rechazado(motivo)))] = hechos.as_slice() else {
+        panic!("{hechos:?}");
+    };
+    assert!(motivo.contains("test-types"), "{motivo}");
+    assert!(filas(&c).is_empty(), "{:?}", filas(&c));
+}
+
 #[test]
 fn aprobar_con_candados_ok_sobre_base_preexistente_encola_con_el_motivo() {
     let c = caso();

@@ -59,27 +59,25 @@ pub fn revisar(
     } else {
         candados::borrados_en_diff(&diff, &sha, &pruebas)
     };
+    // D-334: test-type violations are judged first, on the same base...head
+    // `diff` above (no new git plumbing). No seal covers them, so they take
+    // precedence even when the lock rule also rejects: `Rechazo` would let a
+    // `candados_ok` seal through a check it does not cover. The diff already
+    // lists every touched path, so no file list is needed.
+    let failed = tipos_test::check(&diff, &[]);
+    if !failed.is_empty() {
+        let texto = failed
+            .iter()
+            .map(|r| r.message.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Ok(Salida::Tipos(texto));
+    }
     let resumen = candados::resumen(&hallados, 3);
     let salida = match veredicto(!hallados.is_empty(), candados_ok.unwrap_or(""), &resumen) {
         Veredicto::Verde => Salida::Pasa(None),
         Veredicto::ConMotivo(m) => Salida::Pasa(Some(m)),
         Veredicto::Rechazo(texto) => Salida::Rechazo(texto),
     };
-    // D-334: test-type violations reject a delivery the lock rule would
-    // pass. An existing rejection is left untouched, and the check runs
-    // on the same base...head `diff` above: no new git plumbing. The
-    // diff already lists every touched path, so no file list is needed.
-    if !matches!(salida, Salida::Pasa(_)) {
-        return Ok(salida);
-    }
-    let failed = tipos_test::check(&diff, &[]);
-    if failed.is_empty() {
-        return Ok(salida);
-    }
-    let texto = failed
-        .iter()
-        .map(|r| r.message.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    Ok(Salida::Tipos(texto))
+    Ok(salida)
 }

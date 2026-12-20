@@ -455,11 +455,13 @@ fn borrados_con_cache(p: &Previo, hechos: &mut Hechos, head: &str, globs: &str) 
                 Some(primera_linea(&t, "rechazado sin detalle").to_string()),
                 false,
             ),
-            // A git failure decides nothing: the worker tries again.
-            Err(e) => (
-                Some(primera_linea(&e, "rechazado sin detalle").to_string()),
-                false,
-            ),
+            // A git failure decides nothing and is not a fact: return the
+            // brake without caching it, so the next pass retries.
+            Err(e) => {
+                return Some(Freno::Otro(
+                    primera_linea(&e, "rechazado sin detalle").to_string(),
+                ))
+            }
         };
     hechos.candados = Some(Candados {
         head: head.to_string(),

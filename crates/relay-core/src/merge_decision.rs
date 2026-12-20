@@ -211,4 +211,23 @@ mod tests {
             Decision::Return("conflicto".to_string())
         );
     }
+
+    // A test-type refusal (D-334) is not the lock rule: the seal never lifts it.
+    #[test]
+    fn the_seal_does_not_lift_a_test_type_refusal() {
+        let facts = MergeFacts {
+            head: Some("h".to_string()),
+            approval: Some(Approval {
+                head: "h".to_string(),
+                source: ApprovalSource::Supervisor,
+            }),
+            precheck: Precheck::Refuses("test-types rule 1 (D-334)".to_string()),
+            candados: Candados::Sellado,
+            ..MergeFacts::default()
+        };
+        assert_eq!(
+            merge_decision(&facts),
+            Decision::Return("test-types rule 1 (D-334)".to_string())
+        );
+    }
 }

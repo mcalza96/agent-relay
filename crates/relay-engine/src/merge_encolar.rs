@@ -365,33 +365,35 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
     // The approval in force (exact, or inherited from the same fusion): one
     // fact of the decision, recorded by the queue below when it is inherited.
     let cobertura = firma_nativa::firma_que_cubre(&juicio)?;
-    // PRECHEQUEO-UNICO, consulted and not repeated.
-    let mut precheck = prechequear(&Previo {
-        candados_ok: candados.as_deref(),
-        ..*p
-    });
-    if precheck.is_none() {
-        // Lock rule (rule 4): a head that changes gate-defining keys (against
-        // its merge base with origin/main: main's own advance is not the PR's)
-        // needs the same `candados-ok` seal over this head, or the
-        // merge refuses here naming the keys — a PR never loosens its own gate
-        // unsigned. Without a known main the worker decides, as in precheck.
-        precheck = match p.git.correr(
+    // Lock rule (rule 4), the cheap check first: a head that changes
+    // gate-defining keys (against its merge base with origin/main: main's own
+    // advance is not the PR's) needs the same `candados-ok` seal over this
+    // head, or the merge refuses here naming the keys — a PR never loosens its
+    // own gate unsigned. Without a known main the worker decides, as in
+    // precheck.
+    let candado_gate = match p.git.correr(
+        p.project,
+        &["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
+    ) {
+        Ok(main) => relay_gate::delivery::rechazo_candado_pr(
+            p.git,
             p.project,
-            &["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
-        ) {
-            Ok(main) => relay_gate::delivery::rechazo_candado_pr(
-                p.git,
-                p.project,
-                main.trim(),
-                head,
-                candados.as_deref(),
-            )
-            .map_err(|e| e.to_string())?
-            .map(Freno::Candados),
-            Err(_) => None,
-        };
-    }
+            main.trim(),
+            head,
+            candados.as_deref(),
+        )
+        .map_err(|e| e.to_string())?
+        .map(Freno::Candados),
+        Err(_) => None,
+    };
+    // PRECHEQUEO-UNICO, consulted and not repeated; the slow precheck only
+    // runs when the cheap lock check did not already refuse.
+    let precheck = candado_gate.or_else(|| {
+        prechequear(&Previo {
+            candados_ok: candados.as_deref(),
+            ..*p
+        })
+    });
     // The seal can land while the (slow) precheck runs: `aprobar` writes it and
     // the drainer or `mergear` already read the receipts without it. Re-read it
     // before a lock refusal becomes a return, so one head is authorized once
