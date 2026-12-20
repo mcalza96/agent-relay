@@ -68,6 +68,7 @@ fn despertar_argv_carries_resume_model_and_buzon_env() {
     assert_eq!(cmd[2], "/fake/grok");
     assert!(cmd.iter().any(|a| a == "aviso-1"));
     assert!(cmd.iter().any(|a| a == "sid-9"));
+    assert!(cmd.windows(2).any(|w| w == ["--resume", "sid-9"]));
     assert!(cmd.iter().any(|a| a == "composer-2.5"));
     assert!(cmd.iter().any(|a| a == "bypassPermissions"));
 }

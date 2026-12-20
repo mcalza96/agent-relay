@@ -48,9 +48,12 @@ fn despertar_entrega_con_resume_modelo_y_buzon_env() {
         &fake,
         format!(
             r#"#!/bin/sh
-for a in "$@"; do echo "$a" >> "{}"; done
+for a in "$@"; do echo "$a"; done > "{}.part"
+mv "{}.part" "{}"
 exec sleep 60
 "#,
+            log.display(),
+            log.display(),
             log.display()
         ),
     )
@@ -101,17 +104,15 @@ exec sleep 60
         "wakes log must record delivery, stdout was {}",
         String::from_utf8_lossy(&out.stdout)
     );
-    // 30 s: under a loaded machine the spawn of grok can take longer than the
-    // old 10 s bound; the fake grok sleeps 60 s so the pid checks below still
-    // see it alive. The assertions stay.
+    // The fake grok publishes the whole argv with a rename, so the log is
+    // either absent or complete: wait for it, then read once. 30 s bounds a
+    // loaded machine; the fake grok sleeps 60 s so the pid checks below still
+    // see it alive.
     let deadline = Instant::now() + Duration::from_secs(30);
-    let argv = loop {
-        let argv = fs::read_to_string(&log).unwrap_or_default();
-        if argv.contains("[encargo]") || Instant::now() >= deadline {
-            break argv;
-        }
+    while !log.exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
-    };
+    }
+    let argv = fs::read_to_string(&log).unwrap_or_default();
     assert!(argv.contains("--resume"));
     assert!(argv.contains("0190aaaa-bbbb-4ccc-dddd-eeeeeeeeeeee"));
     assert!(argv.contains("composer-2.5"));
