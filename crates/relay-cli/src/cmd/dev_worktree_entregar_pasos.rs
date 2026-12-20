@@ -458,12 +458,14 @@ pub(crate) fn rojo_de_base_con(
     )?))
 }
 
-/// Refuses a delivery when another live session works in this worktree: its
-/// uncommitted writes, or commits it lands here, would reach the receipt.
-/// The receipt's own session tree (children included) never counts. Names
-/// the foreign sessions and the files (`porcelain` plus `base..sha`), with
-/// the delivery refusal suffix. Without an observable store there is nothing
-/// to compare against: the dirty check in `validate` still guards.
+/// Refuses a delivery when another session with a running turn works in this
+/// worktree: its uncommitted writes, or commits it lands here, would reach
+/// the receipt. A session that merely sits in the store does not count
+/// (DEV-SIN-REVIVIR). The receipt's own session tree (children included)
+/// never counts. Names the foreign sessions and the files (`porcelain` plus
+/// `base..sha`), with the delivery refusal suffix. Without an observable
+/// store there is nothing to compare against: the dirty check in `validate`
+/// still guards.
 fn rechazar_sesion_ajena(
     git: &dyn Git,
     entry: &Value,
@@ -488,7 +490,7 @@ fn rechazar_sesion_ajena(
         let b = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
         !otro.is_empty() && a == b
     };
-    let ajenas: Vec<String> = relay_harness::tienda::vivas(&tienda)
+    let ajenas: Vec<String> = relay_harness::tienda::ocupadas(&tienda)
         .into_iter()
         .filter(|v| !v.id.is_empty() && !propias.contains(&v.id))
         .filter(|v| mismo(&v.directorio))

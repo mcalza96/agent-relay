@@ -1,4 +1,5 @@
-//! Opencode store reads: liveness of one session, list of live sessions.
+//! Opencode store reads: liveness of one session, list of sessions with a
+//! running turn.
 //!
 //! Ports the store half of the deleted `adapters/opencode/wake.py`
 //! (`_store_sesion_estado`, `_store_sesion_muerta`, `_store_sesiones`;
@@ -29,10 +30,10 @@ pub const HARNESS: &str = "opencode";
 pub fn propia(harness: &str) -> bool {
     harness.is_empty() || harness == HARNESS
 }
-/// One live session (`time_archived is null`), as the deleted
-/// `_store_sesiones` answered it: `{id, directorio, titulo}`.
+/// One session with a running turn, as [`ocupadas`] lists it:
+/// `{id, directorio, titulo}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Viva {
+pub struct Ocupada {
     /// Store id of the session.
     pub id: String,
     /// Working directory the session runs in (empty when unknown).
@@ -41,12 +42,16 @@ pub struct Viva {
     pub titulo: String,
 }
 
-/// Live sessions of `tienda`, oldest first; empty when unreadable.
+/// Sessions of `tienda` with a running turn, oldest first; empty when
+/// unreadable.
 ///
-/// Mirrors `_store_sesiones`: only rows with `time_archived is null` count,
-/// rows without id never occur (the column is the primary key).
+/// Being in the store is not being alive (DEV-SIN-REVIVIR): the rows come
+/// from the unarchived listing, but only [`Estado::Ocupada`] survives, the
+/// state that already folds the orphan rule (a busy dev turn with no live
+/// process reads idle). A row the state probe cannot answer stays in: an
+/// unreadable store never frees a session.
 #[must_use]
-pub fn vivas(tienda: &Opencode) -> Vec<Viva> {
+pub fn ocupadas(tienda: &Opencode) -> Vec<Ocupada> {
     let Ok(db) = crate::sesion::abrir_lectura(tienda.ruta()) else {
         return Vec::new();
     };
@@ -55,15 +60,24 @@ pub fn vivas(tienda: &Opencode) -> Vec<Viva> {
     else {
         return Vec::new();
     };
-    q.query_map([], |f| {
-        Ok(Viva {
-            id: f.get::<_, String>(0)?,
-            directorio: f.get::<_, Option<String>>(1)?.unwrap_or_default(),
-            titulo: f.get::<_, Option<String>>(2)?.unwrap_or_default(),
+    let filas: Vec<Ocupada> = q
+        .query_map([], |f| {
+            Ok(Ocupada {
+                id: f.get::<_, String>(0)?,
+                directorio: f.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                titulo: f.get::<_, Option<String>>(2)?.unwrap_or_default(),
+            })
         })
-    })
-    .map(|filas| filas.flatten().collect())
-    .unwrap_or_default()
+        .map(|filas| filas.flatten().collect())
+        .unwrap_or_default();
+    let ids: Vec<String> = filas.iter().map(|v| v.id.clone()).collect();
+    let estados = tienda.estados(&ids);
+    filas
+        .into_iter()
+        // Only a running turn counts; a row the probe did not answer stays
+        // (fail closed).
+        .filter(|v| matches!(estados.get(&v.id), Some(Estado::Ocupada) | None))
+        .collect()
 }
 
 /// Liveness of `sesion` in the adapter vocabulary (`ocupada`, `inactiva`,

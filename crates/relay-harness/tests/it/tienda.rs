@@ -1,12 +1,14 @@
-//! The opencode store reads: liveness and live listing (RUST-91B R3).
+//! The opencode store reads: liveness and the listing of sessions with a
+//! running turn (RUST-91B R3).
 //!
 //! Reproduces the parity snapshot captured against the deleted
 //! `adapters/opencode/wake.py` store readers (`_store_sesion_estado`,
 //! `_store_sesion_muerta`, `_store_sesiones`) over a fixture store in a
 //! tempdir: free reads `inactiva`, busy reads `ocupada`, archived or
 //! missing rows read `muerta`, an unreadable store reads fail-closed
-//! (`None`, `false`, empty), and the live listing carries exactly
-//! `{id, directorio, titulo}` of the unarchived rows.
+//! (`None`, `false`, empty), and the listing carries exactly
+//! `{id, directorio, titulo}` of the rows with a running turn: a row that is
+//! merely unarchived reads `inactiva` and is not listed.
 
 use relay_harness::sesion::Opencode;
 use relay_harness::tienda;
@@ -83,21 +85,20 @@ fn lo_ilegible_es_fail_closed() {
     let tienda = Opencode::en("/no-existe/opencode.db");
     assert_eq!(tienda::estado_texto(&tienda, "ses-libre"), None);
     assert!(!tienda::muerta(&tienda, "ses-libre"));
-    assert!(tienda::vivas(&tienda).is_empty());
+    assert!(tienda::ocupadas(&tienda).is_empty());
 }
 
 #[test]
-fn las_vivas_traen_solo_lo_no_archivado() {
+fn las_ocupadas_traen_solo_lo_que_corre_un_turno() {
     let (_dir, tienda) = tienda();
-    let mut vivas = tienda::vivas(&tienda);
-    vivas.sort_by(|a, b| a.id.cmp(&b.id));
+    let ocupadas = tienda::ocupadas(&tienda);
     assert_eq!(
-        vivas.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(),
-        vec!["ses-libre", "ses-nula", "ses-ocupada"]
+        ocupadas.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(),
+        vec!["ses-ocupada"]
     );
-    let libre = vivas.iter().find(|v| v.id == "ses-libre").unwrap();
-    assert_eq!(libre.directorio, "/repo/a");
-    assert_eq!(libre.titulo, "PM-A");
+    let ocupada = &ocupadas[0];
+    assert_eq!(ocupada.directorio, "/repo/b");
+    assert_eq!(ocupada.titulo, "dev T-1");
 }
 
 #[test]
