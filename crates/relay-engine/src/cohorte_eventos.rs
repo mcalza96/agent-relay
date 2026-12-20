@@ -5,7 +5,8 @@
 //! through the history importer (`importar_recibo`, the only place the
 //! shortest-path derivation with its fill-in values still lives), never
 //! through the live one-transition write; a step the table refuses is an
-//! error and writes nothing (fail-closed).
+//! error and writes nothing (fail-closed). The signature is not recorded
+//! here: it is the PO's own act (`aprobar`).
 
 use relay_core::estado::Estado;
 use relay_core::evento::{Actor, ApprovalSource, Evento, Instante};
@@ -193,7 +194,7 @@ pub fn registrar_mergeada_si_falta(
 ) -> Result<usize, String> {
     let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
         // No event base: no projection stands anywhere, so every order owes
-        // the full walk before `Mergeada`.
+        // the queue step before `Mergeada`.
         if pedidos.is_empty() {
             return Ok(0);
         }

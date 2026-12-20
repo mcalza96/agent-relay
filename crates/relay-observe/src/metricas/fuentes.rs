@@ -316,12 +316,13 @@ fn leer_commits(
 /// Event kinds of the request cycle, the return fact and the discard fact:
 /// the only `eventos.tipo` values measures 1 (stages), 2 (rounds) and 7
 /// (relaunches) read.
-pub const TYPED_EVENT_KINDS: [&str; 12] = [
+pub const TYPED_EVENT_KINDS: [&str; 13] = [
     "Lanzado",
     "Arrancado",
     "Entregado",
     "ARevision",
     "PrAbierta",
+    "RevisionPm",
     "Firmada",
     "Approved",
     "EncoladaMerge",

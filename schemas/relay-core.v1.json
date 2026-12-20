@@ -61,6 +61,36 @@
       ],
       "type": "string"
     },
+    "EscalationClass": {
+      "description": "Por que un pedido necesita juicio humano (ESTADO-ESCALADO): la clase viaja\nen el estado y en el hecho, y el supervisor la resuelve con `relay resolve`.",
+      "oneOf": [
+        {
+          "const": "reviewers_disagree",
+          "description": "The reviewer lenses did not agree on the same head.",
+          "type": "string"
+        },
+        {
+          "const": "low_confidence",
+          "description": "A lens left its verdict unverified or unsure.",
+          "type": "string"
+        },
+        {
+          "const": "rework_not_converging",
+          "description": "The rework did not converge after its rounds.",
+          "type": "string"
+        },
+        {
+          "const": "locks_cover_live_code",
+          "description": "The locks cover code that is still live.",
+          "type": "string"
+        },
+        {
+          "const": "unclassified_failure",
+          "description": "Anything else that needs judgment.",
+          "type": "string"
+        }
+      ]
+    },
     "Estado": {
       "description": "Estado estable del pedido. Solo el motor transiciona entre ellos.",
       "oneOf": [
@@ -183,6 +213,29 @@
           "const": "Devuelto",
           "description": "Devuelto para reintentar o reubicar.",
           "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Needs a human's judgment (ESTADO-ESCALADO): only `relay resolve`\nleaves it, and the class says why it stopped.",
+          "properties": {
+            "Escalated": {
+              "additionalProperties": false,
+              "properties": {
+                "class": {
+                  "$ref": "#/$defs/EscalationClass",
+                  "description": "Why it stopped."
+                }
+              },
+              "required": [
+                "class"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "Escalated"
+          ],
+          "type": "object"
         },
         {
           "const": "Descartado",
@@ -766,6 +819,44 @@
         },
         {
           "additionalProperties": false,
+          "description": "The order needs a human's judgment (ESTADO-ESCALADO): the class says\nwhy it stopped and `detail` carries the evidence for the supervisor.",
+          "properties": {
+            "Escalated": {
+              "additionalProperties": false,
+              "properties": {
+                "actor": {
+                  "$ref": "#/$defs/Actor"
+                },
+                "class": {
+                  "$ref": "#/$defs/EscalationClass"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "en": {
+                  "$ref": "#/$defs/Instante"
+                },
+                "pedido": {
+                  "$ref": "#/$defs/PedidoId"
+                }
+              },
+              "required": [
+                "pedido",
+                "class",
+                "detail",
+                "actor",
+                "en"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "Escalated"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Reintento: intento nuevo con su propia base al nacer.",
           "properties": {
             "Reintentado": {
@@ -1199,6 +1290,11 @@
         {
           "const": "review",
           "description": "The reviewers' combined verdict (VEREDICTO-COMBINADO).",
+          "type": "string"
+        },
+        {
+          "const": "supervisor",
+          "description": "The supervisor's `relay resolve ... return` (ESTADO-ESCALADO).",
           "type": "string"
         }
       ]

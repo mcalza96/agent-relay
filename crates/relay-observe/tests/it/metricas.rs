@@ -1097,6 +1097,7 @@ fn pert_scenario() -> Esc {
         (full, "Entregado", "2026-11-30T11:10:00-03:00", None),
         (full, "ARevision", "2026-11-30T11:20:00-03:00", None),
         (full, "PrAbierta", "2026-11-30T11:25:00-03:00", None),
+        (full, "RevisionPm", "2026-11-30T11:30:00-03:00", None),
         (full, "Firmada", "2026-11-30T11:35:00-03:00", None),
         (full, "EncoladaMerge", "2026-11-30T11:40:00-03:00", None),
         (full, "GateTerminado", "2026-11-30T11:55:00-03:00", None),
@@ -1132,6 +1133,9 @@ fn m1_stages_from_typed_events_ordered_by_total() {
         dev,
         launch,
         "EncoladaMerge→GateTerminado n=1 · p50 15.00 min · p90 15.00 min · total 15.00 min",
+        // The review → signature → queue trams come from their own facts.
+        "PrAbierta→RevisionPm n=1 · p50 5.00 min · p90 5.00 min · total 5.00 min",
+        "RevisionPm→Approved n=1 · p50 5.00 min · p90 5.00 min · total 5.00 min",
         // Only the full cycle reaches the later stages: the open request
         // adds samples only up to the stages it reached.
         "Entregado→ARevision n=1",

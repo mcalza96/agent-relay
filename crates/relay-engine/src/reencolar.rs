@@ -143,7 +143,7 @@ pub fn dictamen(c: &Criterio) -> Result<(), String> {
     }
     if !relay_log::aprobada_cubre(&base, c.pedido, c.head).map_err(|e| e.to_string())? {
         return Err(format!(
-            "{}: el head {} no es el firmado del pedido; sin firma no hay reencolado",
+            "{}: el head {} no es el firmado ni el registrado del pedido; sin ese head no hay reencolado",
             c.pedido,
             corto(c.head),
         ));

@@ -7,6 +7,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::estado::EscalationClass;
 use crate::ids::{ArbolId, IntentoId, PedidoId, SesionId, Sha};
 
 /// Outbox recipient of [`Efecto::PublicarEstado`]: the engine, not a mailbox.
@@ -59,6 +60,10 @@ pub enum Efecto {
     /// and retires their pending rounds (REVISOR-MUERE-CON-PEDIDO): a
     /// reviewer never outlives the request it reviews.
     StopReviewers,
+    /// Opens the single commitment that owes this order's judgment to the
+    /// `po` mailbox (ESTADO-ESCALADO). The engine resolves the role; the
+    /// effect carries no mailbox literal.
+    Escalar { class: EscalationClass },
 }
 
 impl Efecto {

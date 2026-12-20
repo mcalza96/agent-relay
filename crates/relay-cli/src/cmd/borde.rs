@@ -15,6 +15,10 @@
 //! in `estado_agente` of `eventos.db`; the engine's liveness owner
 //! (`reacciones::viveza_de`) reads it before any harness store or process
 //! scan, and only while that same process runs.
+//!
+//! SPOOL: when the store cannot take the fact, the line waits in
+//! `.relay/spool/<sesion>.jsonl` and the next successful call (or the motor
+//! pass) replays it in order; the hook always exits zero.
 
 use std::path::{Path, PathBuf};
 
@@ -24,7 +28,7 @@ use crate::despertar;
 
 /// Exact usage of the command.
 pub const USO: &str =
-    "uso: relay borde <inbox> --sesion <sid> --estado idle|working|waiting [--pid <pid>]";
+    "uso: relay borde <inbox> --sesion <sid> --estado idle|working|waiting|ended [--pid <pid>]";
 
 /// State the adapter reports for the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +40,9 @@ pub enum Estado {
     /// The session waits on its user (a permission, a question): nothing
     /// is delivered either.
     Waiting,
+    /// The session is over (ESTADO-POR-HOOKS-OPENCODE): a terminal fact,
+    /// trusted without its process.
+    Ended,
 }
 
 impl Estado {
@@ -46,6 +53,7 @@ impl Estado {
             Self::Idle => "idle",
             Self::Working => "working",
             Self::Waiting => "waiting",
+            Self::Ended => "ended",
         }
     }
 }
@@ -68,12 +76,13 @@ fn parsear(args: &[String]) -> Result<Args, String> {
         Some("idle") => Estado::Idle,
         Some("working") => Estado::Working,
         Some("waiting") => Estado::Waiting,
+        Some("ended") => Estado::Ended,
         Some(otro) => {
             return Err(format!(
-                "estado desconocido {otro:?}: usa idle|working|waiting"
+                "estado desconocido {otro:?}: usa idle|working|waiting|ended"
             ))
         }
-        None => return Err("--estado requiere un valor (idle|working|waiting)".to_string()),
+        None => return Err("--estado requiere un valor (idle|working|waiting|ended)".to_string()),
     };
     let pid = match crate::args::tomar_validado(args, "--pid")? {
         Some(p) => Some(
@@ -102,10 +111,9 @@ fn parsear(args: &[String]) -> Result<Args, String> {
 pub fn reportar(inbox: &Path, sesion: &str, estado: Estado, pid: Option<u32>) {
     let proceso = pid.and_then(|p| relay_core::proceso::inicio(p).map(|i| (p, i)));
     let ts = relay_core::tiempo::ahora_iso();
-    let escrito = relay_log::conectar(&relay_log::ruta_db(inbox)).and_then(|base| {
-        relay_log::estado_agente::reportar(&base, sesion, estado.nombre(), proceso, &ts)
-    });
-    if let Err(e) = escrito {
+    // SPOOL: when the store cannot take the report, the line waits on disk
+    // and the next successful call (or the motor pass) replays it in order.
+    if let Err(e) = relay_log::estado_agente::anotar(inbox, sesion, estado.nombre(), proceso, &ts) {
         eprintln!("[aviso] borde: the report of {sesion} was not stored ({e})");
     }
 }
@@ -245,15 +253,21 @@ mod tests {
         let yo = std::process::id();
         reportar(&raiz, "ses-1", Estado::Working, Some(yo));
         reportar(&raiz, "ses-2", Estado::Waiting, None);
+        reportar(&raiz, "ses-3", Estado::Ended, Some(yo));
         let base = relay_log::conectar(&relay_log::ruta_db(&raiz)).expect("store");
         let r = relay_log::estado_agente::todos(&base);
         assert_eq!(r["ses-1"].estado, "working");
         assert_eq!(r["ses-1"].proceso.map(|p| p.0), Some(yo));
         assert_eq!(r["ses-2"].estado, "waiting");
         assert_eq!(r["ses-2"].proceso, None);
+        assert_eq!(r["ses-3"].estado, "ended");
         assert_eq!(
             borde(&raiz, "ses-1", Estado::Waiting),
             vec!["borde: waiting ses-1".to_string()]
+        );
+        assert_eq!(
+            borde(&raiz, "ses-1", Estado::Ended),
+            vec!["borde: ended ses-1".to_string()]
         );
     }
 }

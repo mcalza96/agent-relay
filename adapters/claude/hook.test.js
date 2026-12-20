@@ -65,6 +65,7 @@ test("el reporte de estado mapea los eventos de claude y nombra el proceso", () 
   assert.equal(pedidoReporte(pago("SessionStart"), env)[6], "working");
   assert.equal(pedidoReporte(pago("Stop"), env)[6], "idle");
   assert.equal(pedidoReporte(pago("StopFailure"), env)[6], "idle");
+  assert.equal(pedidoReporte(pago("SessionEnd"), env)[6], "ended");
   assert.equal(pedidoReporte(pago("PreToolUse"), env), null);
 });
 

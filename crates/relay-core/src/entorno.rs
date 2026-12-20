@@ -251,6 +251,29 @@ pub fn now_stamp() -> String {
     Sistema.ahora().as_str().to_string()
 }
 
+/// Current local civil stamp (`YYYY-MM-DDTHH:MM:SS±HH:MM`) of the machine's
+/// clock, for display fields (queue bookkeeping, log lines, local day
+/// windows). The local timezone is a presentation concern; anything stored
+/// as an event `ts` goes through `relay_core::tiempo::utc` instead.
+#[must_use]
+pub fn stamp_local() -> String {
+    // `date` prints `+HHMM`; stamps use `+HH:MM`.
+    std::process::Command::new("date")
+        .arg("+%Y-%m-%dT%H:%M:%S%z")
+        .output()
+        .ok()
+        .map(|o| {
+            let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if t.len() > 5 {
+                let (a, b) = t.split_at(t.len() - 2);
+                format!("{a}:{b}")
+            } else {
+                t
+            }
+        })
+        .unwrap_or_default()
+}
+
 /// Days from the civil epoch (1970-01-01) to a civil date (Hinnant's
 /// algorithm): the single date primitive replacing the per-crate copies.
 #[must_use]

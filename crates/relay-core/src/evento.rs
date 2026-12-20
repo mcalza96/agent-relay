@@ -6,7 +6,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::estado::Estado;
+use crate::estado::{EscalationClass, Estado};
 use crate::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha};
 
 /// Quien emite el hecho: un rol o la sesion que ejecuta.
@@ -47,7 +47,10 @@ impl Instante {
         if !bien {
             return Err("instante invalido, se espera RFC 3339".to_string());
         }
-        Ok(Self(texto))
+        // One owner of the stored stamp: whatever offset the caller brings
+        // (the launcher's local `ahora_iso`, a legacy receipt date), the
+        // event carries UTC. Read paths normalize old rows the same way.
+        Ok(Self(crate::tiempo::utc(&texto).unwrap_or(texto)))
     }
 
     /// Vista prestada.
@@ -216,6 +219,15 @@ pub enum Evento {
         actor: Actor,
         en: Instante,
     },
+    /// The order needs a human's judgment (ESTADO-ESCALADO): the class says
+    /// why it stopped and `detail` carries the evidence for the supervisor.
+    Escalated {
+        pedido: PedidoId,
+        class: EscalationClass,
+        detail: String,
+        actor: Actor,
+        en: Instante,
+    },
     /// Reintento: intento nuevo con su propia base al nacer.
     Reintentado {
         pedido: PedidoId,
@@ -361,6 +373,8 @@ impl ApprovalSource {
 pub enum ReturnCause {
     /// The reviewers' combined verdict (VEREDICTO-COMBINADO).
     Review,
+    /// The supervisor's `relay resolve ... return` (ESTADO-ESCALADO).
+    Supervisor,
 }
 
 /// Why one launch ended without a usable session (`Caido.causa`).
@@ -474,6 +488,7 @@ impl Evento {
             | Self::Caido { pedido, .. }
             | Self::Devuelto { pedido, .. }
             | Self::Descartado { pedido, .. }
+            | Self::Escalated { pedido, .. }
             | Self::Reintentado { pedido, .. }
             | Self::CierreHistorico { pedido, .. }
             | Self::GateTerminado { pedido, .. }
@@ -502,6 +517,7 @@ impl Evento {
             Self::Caido { .. } => "Caido",
             Self::Devuelto { .. } => "Devuelto",
             Self::Descartado { .. } => "Descartado",
+            Self::Escalated { .. } => "Escalated",
             Self::Reintentado { .. } => "Reintentado",
             Self::CierreHistorico { .. } => "CierreHistorico",
             Self::GateTerminado { .. } => "GateTerminado",

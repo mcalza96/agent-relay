@@ -92,7 +92,7 @@ pub fn objeto_valido(objeto: &str) -> bool {
         return true;
     }
     match objeto.split_once(':') {
-        Some(("ticket", id)) => {
+        Some(("ticket", id)) | Some(("pedido", id)) => {
             !id.is_empty()
                 && id
                     .bytes()

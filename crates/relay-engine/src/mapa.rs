@@ -37,6 +37,13 @@
 //! section, and the delivery proceeds exactly as without this step.
 //! Every run leaves one measurement event (provider, candidates, chars,
 //! ms, or omitted reason) in the launcher tick log.
+//!
+//! Delivery diff (MCVIEW-AUTOMATICO): `entregar` runs `mcview --diff` over
+//! the delivered commit against its delivery base and leaves the output in
+//! the report under `## Diff contra main`; a missing program, a failure, a
+//! timeout or an empty output only write their motive
+//! (`Diff no revisado: motivo=…`) and the delivery proceeds. The core names
+//! the program ([`DIFF_PROGRAMA`]): no config key and no adapter decides it.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -379,11 +386,7 @@ pub fn gemelos_sin_porque<'a>(reporte: &str, gemelos: &'a [Gemelo]) -> Vec<&'a G
 /// time (or why the warning was omitted). Single line: the provider is
 /// restricted to filename characters, like the launch map's event.
 pub fn registrar(root: &Path, resultado: &Resultado) {
-    let proveedor: String = resultado
-        .proveedor
-        .chars()
-        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        .collect();
+    let proveedor = proveedor_limpio(&resultado.proveedor);
     let linea = match resultado.motivo {
         None => format!(
             "mapa-duplicados proveedor={proveedor} candidatos={} chars={} ms={}",
@@ -394,9 +397,22 @@ pub fn registrar(root: &Path, resultado: &Resultado) {
             resultado.ms
         ),
     };
+    anotar(root, &linea);
+}
+
+/// Provider name reduced to filename characters: one tick-log token.
+fn proveedor_limpio(proveedor: &str) -> String {
+    proveedor
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .collect()
+}
+
+/// Writes one measurement line in the launcher tick log.
+fn anotar(root: &Path, linea: &str) {
     crate::consumidor::linea(
         &crate::lanzador::tick::qdir(root).join(crate::lanzador::tick::TICK_LOG),
-        &linea,
+        linea,
     );
 }
 
@@ -421,11 +437,23 @@ pub fn bloque(resultado: &Resultado) -> String {
 /// commit therefore never stacks sections.
 #[must_use]
 pub fn en_el_reporte(texto: &str, resultado: &Resultado) -> String {
+    reemplazar_bloque(
+        texto,
+        SECCION_DUPLICADOS,
+        "Duplicados no revisados:",
+        &bloque(resultado),
+    )
+}
+
+/// `texto` with any previous block of `encabezado` (its section or the
+/// fail-open line starting with `prefijo`) replaced by `bloque`, appended at
+/// the end. Re-delivering the same commit therefore never stacks blocks.
+fn reemplazar_bloque(texto: &str, encabezado: &str, prefijo: &str, bloque: &str) -> String {
     let mut conservado: Vec<&str> = Vec::new();
     let mut dentro = false;
     for linea in texto.lines() {
         let recorte = linea.trim();
-        if recorte == SECCION_DUPLICADOS {
+        if recorte == encabezado {
             dentro = true;
             continue;
         }
@@ -436,7 +464,7 @@ pub fn en_el_reporte(texto: &str, resultado: &Resultado) -> String {
                 continue;
             }
         }
-        if linea.starts_with("Duplicados no revisados:") {
+        if linea.starts_with(prefijo) {
             continue;
         }
         conservado.push(linea);
@@ -446,9 +474,9 @@ pub fn en_el_reporte(texto: &str, resultado: &Resultado) -> String {
     }
     let base = conservado.join("\n");
     if base.is_empty() {
-        bloque(resultado)
+        bloque.to_string()
     } else {
-        format!("{base}\n\n{}", bloque(resultado))
+        format!("{base}\n\n{bloque}")
     }
 }
 
@@ -539,6 +567,146 @@ pub fn bloque_del_reporte(texto: Option<&str>, cfg: Option<&MapaCfg>) -> String 
         _ => "sin-config",
     };
     format!("sin mapa de duplicados ({motivo})")
+}
+
+/// Delivery diff (MCVIEW-AUTOMATICO): `entregar` runs `mcview --diff` over
+/// the delivered commit against its delivery base and leaves the output in
+/// the ticket report, so the PO reads it at signing. The core names the
+/// program, like the area map
+/// ([`crate::lanzador::mapa::AREA_PROGRAMA`]): no config key and no adapter
+/// decides it. Fail-open everywhere: a missing program, a failure, a timeout
+/// or an empty output write only their motive and the delivery proceeds.
+pub const DIFF_PROGRAMA: &str = "mcview";
+
+/// Hardest wait of the delivery diff, in seconds (the `[mapa]` default
+/// timeout): past it the report says `timeout` and the delivery proceeds.
+pub const DIFF_TOPE_S: u64 = 15;
+
+/// Most chars of the delivery diff kept in the report (the `[mapa]`
+/// default budget): a huge diff never floods the ticket report.
+pub const DIFF_MAX_CHARS: usize = 4000;
+
+/// Heading of the delivery diff section.
+pub const SECCION_DIFF: &str = "## Diff contra main";
+
+/// Prefix of the fail-open line when the delivery diff is omitted.
+const DIFF_SIN_REVISAR: &str = "Diff no revisado:";
+
+/// What one delivery-diff run measured.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultadoDiff {
+    /// Program the run names.
+    pub proveedor: String,
+    /// Output chars kept (`0` when omitted).
+    pub chars: usize,
+    /// Why the diff was omitted (`None` when the section is written).
+    pub motivo: Option<&'static str>,
+    /// Wall time of the attempt, in milliseconds.
+    pub ms: u128,
+    /// Provider output kept for the report (`None` when omitted).
+    pub cuerpo: Option<String>,
+}
+
+impl ResultadoDiff {
+    /// An attempt that never ran (no worktree at the delivered commit, ...),
+    /// carrying its motive.
+    #[must_use]
+    pub fn omitido(motivo: &'static str) -> Self {
+        Self {
+            proveedor: DIFF_PROGRAMA.to_string(),
+            chars: 0,
+            motivo: Some(motivo),
+            ms: 0,
+            cuerpo: None,
+        }
+    }
+}
+
+/// Runs `mcview --diff <base>` in `worktree`, capped at [`DIFF_TOPE_S`] and
+/// [`DIFF_MAX_CHARS`]: the production entry.
+#[must_use]
+pub fn diff_de_entrega(worktree: &str, base: &str) -> ResultadoDiff {
+    diff_de_entrega_con(
+        DIFF_PROGRAMA,
+        worktree,
+        base,
+        Duration::from_secs(DIFF_TOPE_S),
+        DIFF_MAX_CHARS,
+    )
+}
+
+/// [`diff_de_entrega`] with the program, wait and budget injected: the
+/// tests run a stub instead of the real mcview.
+#[must_use]
+pub fn diff_de_entrega_con(
+    programa: &str,
+    worktree: &str,
+    base: &str,
+    tope: Duration,
+    max: usize,
+) -> ResultadoDiff {
+    let inicio = Instant::now();
+    let args = ["--diff".to_string(), base.to_string()];
+    let (motivo, cuerpo) = match correr(programa, &args, worktree, tope) {
+        Ok(salida) => {
+            let recorte: String = salida.chars().take(max).collect();
+            let recorte = recorte.trim().to_string();
+            if recorte.is_empty() {
+                (Some("vacio"), None)
+            } else {
+                (None, Some(recorte))
+            }
+        }
+        Err(motivo) => (Some(motivo), None),
+    };
+    ResultadoDiff {
+        proveedor: programa.to_string(),
+        chars: cuerpo.as_deref().map_or(0, |c| c.chars().count()),
+        motivo,
+        ms: inicio.elapsed().as_millis(),
+        cuerpo,
+    }
+}
+
+/// One line per delivery-diff run in the tick log, like [`registrar`].
+pub fn registrar_diff(root: &Path, resultado: &ResultadoDiff) {
+    let proveedor = proveedor_limpio(&resultado.proveedor);
+    let linea = match resultado.motivo {
+        None => format!(
+            "mapa-diff proveedor={proveedor} chars={} ms={}",
+            resultado.chars, resultado.ms
+        ),
+        Some(motivo) => format!(
+            "mapa-diff omitido proveedor={proveedor} motivo={motivo} ms={}",
+            resultado.ms
+        ),
+    };
+    anotar(root, &linea);
+}
+
+/// The report block for one delivery diff: the section with the output, or
+/// the single fail-open line naming the motive.
+#[must_use]
+pub fn bloque_diff(resultado: &ResultadoDiff) -> String {
+    match &resultado.cuerpo {
+        Some(cuerpo) => format!("{SECCION_DIFF}\n\n{}\n", cuerpo.trim()),
+        None => format!(
+            "Diff no revisado: motivo={}\n",
+            resultado.motivo.unwrap_or("fallo")
+        ),
+    }
+}
+
+/// `texto` with any previous diff block (section or fail-open line)
+/// replaced by this run's, appended at the end.
+#[must_use]
+pub fn diff_en_el_reporte(texto: &str, resultado: &ResultadoDiff) -> String {
+    reemplazar_bloque(
+        texto,
+        SECCION_DIFF,
+        DIFF_SIN_REVISAR,
+        &bloque_diff(resultado),
+    )
 }
 
 /// Seconds between two tick-driven `preparar` attempts for one
@@ -1079,6 +1247,70 @@ mod pruebas {
             "{tres}"
         );
         assert_eq!(en_el_reporte(&tres, &fallo), tres, "{tres}");
+    }
+
+    fn diff(cuerpo: Option<&str>, motivo: Option<&'static str>) -> ResultadoDiff {
+        ResultadoDiff {
+            proveedor: "doble".to_string(),
+            chars: cuerpo.map_or(0, str::len),
+            motivo,
+            ms: 1,
+            cuerpo: cuerpo.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn el_diff_reemplaza_su_bloque_sin_apilarlo() {
+        let texto = "# R\n\n## Decisiones fuera del ticket\n\nNinguna.\n";
+        let ok = diff(Some("DIFF vs main"), None);
+        let una = diff_en_el_reporte(texto, &ok);
+        let dos = diff_en_el_reporte(&una, &ok);
+        assert_eq!(una, dos, "{una}");
+        assert_eq!(una.matches("## Diff contra main").count(), 1, "{una}");
+        let fallo = diff(None, Some("timeout"));
+        let tres = diff_en_el_reporte(&dos, &fallo);
+        assert!(!tres.contains("## Diff contra main"), "{tres}");
+        assert!(tres.contains("Diff no revisado: motivo=timeout"), "{tres}");
+        assert_eq!(diff_en_el_reporte(&tres, &fallo), tres, "{tres}");
+    }
+
+    // The doubles are `#!/bin/sh` scripts; Windows has no `sh`
+    // (WIN-CI-BLOQUEANTE).
+    #[cfg(unix)]
+    #[test]
+    fn el_diff_corre_el_programa_acotado() -> Result<(), Box<dyn std::error::Error>> {
+        let d = tempfile::tempdir()?;
+        let guion = d.path().join("mcview-doble.sh");
+        std::fs::write(&guion, "#!/bin/sh\necho \"DIFF $@\"\nseq 1 50\n")?;
+        relay_core::fs::make_executable(&guion)?;
+        let r = diff_de_entrega_con(
+            &guion.to_string_lossy(),
+            "",
+            "abc123",
+            Duration::from_secs(5),
+            40,
+        );
+        assert_eq!(r.motivo, None);
+        let cuerpo = r.cuerpo.unwrap_or_default();
+        assert!(cuerpo.starts_with("DIFF --diff abc123"), "{cuerpo}");
+        assert!(cuerpo.chars().count() <= 40, "{cuerpo}");
+        assert_eq!(r.chars, cuerpo.chars().count());
+
+        let lento = d.path().join("lento.sh");
+        std::fs::write(&lento, "#!/bin/sh\nsleep 5\n")?;
+        relay_core::fs::make_executable(&lento)?;
+        let r = diff_de_entrega_con(
+            &lento.to_string_lossy(),
+            "",
+            "abc123",
+            Duration::from_millis(50),
+            10,
+        );
+        assert_eq!(r.motivo, Some("timeout"));
+
+        let falta = diff_de_entrega_con("/no/existe/mcview", "", "b", Duration::from_secs(1), 10);
+        assert_eq!(falta.motivo, Some("sin-programa"));
+        Ok(())
     }
 
     fn llamada(rol: &str, herramienta: &str, ts: &str) -> LlamadaUso {

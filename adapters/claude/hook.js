@@ -94,6 +94,10 @@ const ESTADO_POR_EVENTO = {
   userpromptsubmit: "working",
   stop: "idle",
   stopfailure: "idle",
+  // The session is over: a terminal fact. It does not depend on the pid
+  // because with `--bg` the hook's `$PPID` may be the supervisor, which
+  // outlives claude.
+  sessionend: "ended",
 };
 
 // argv of the report, or null: outside a relay launch (no

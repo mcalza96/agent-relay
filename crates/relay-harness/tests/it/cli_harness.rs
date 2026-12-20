@@ -185,6 +185,14 @@ fn lanzar_grok_es_headless_con_sesion_modelo_cwd_y_buzon() {
     let hook = grupo["hooks"][0]["command"].as_str().unwrap();
     assert!(hook.starts_with("node --input-type=module -e "), "{hook}");
     assert!(hook.contains("file:///s/adapters/grok/hook.js"), "{hook}");
+    // ESTADO-POR-HOOKS-OPENCODE: the Stop edge hands the adapter grok's pid.
+    let parada = config["hooks"]["Stop"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert!(
+        parada.starts_with("AGENT_RELAY_HOOK_PID=$PPID "),
+        "{parada}"
+    );
     assert_eq!(cmd[2], "/fake/grok");
     let pos = |flag: &str| {
         cmd.iter()
@@ -274,7 +282,13 @@ fn lanzar_claude_lleva_los_hooks_de_estado() {
     };
     let cmd = h.comando(&a).unwrap();
     let ajustes: serde_json::Value = serde_json::from_str(&cmd[5]).unwrap();
-    for evento in ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure"] {
+    for evento in [
+        "SessionStart",
+        "UserPromptSubmit",
+        "Stop",
+        "StopFailure",
+        "SessionEnd",
+    ] {
         let comando = ajustes["hooks"][evento][0]["hooks"][0]["command"]
             .as_str()
             .unwrap_or_else(|| panic!("{evento} has no hook: {ajustes}"));

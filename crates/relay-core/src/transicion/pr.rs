@@ -78,6 +78,22 @@ pub(super) fn aprobar(p: &Pedido, head: &Sha) -> Result<Transicion, Rechazo> {
     }
 }
 
+/// ESTADO-ESCALADO: the supervisor's `relay resolve ... approve` signs the
+/// head the parked order stands on. The escalation carries no head, so the
+/// supervisor supplies it; the PR must already be registered.
+pub(super) fn aprobar_escalado(p: &Pedido, head: &Sha) -> Result<Transicion, Rechazo> {
+    if p.pr().is_none() {
+        return Err(Rechazo::PrSinRegistrar);
+    }
+    Ok(mover(
+        p,
+        Estado::Approved {
+            head: Some(head.clone()),
+        },
+        vec![],
+    ))
+}
+
 pub(super) fn encolar(p: &Pedido) -> Result<Transicion, Rechazo> {
     Ok(mover(p, Estado::EnColaMerge, vec![]))
 }

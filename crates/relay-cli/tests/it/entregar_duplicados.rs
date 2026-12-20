@@ -129,10 +129,17 @@ impl Mundo {
     }
 
     fn entregar(&self) -> (i32, String, String) {
+        self.entregar_env(&[])
+    }
+
+    /// [`Self::entregar`] with extra environment for the child (`PATH`
+    /// carrying a stub, ...).
+    fn entregar_env(&self, env: &[(&str, &str)]) -> (i32, String, String) {
         let o = Command::new(env!("CARGO_BIN_EXE_relay"))
             .current_dir(&self.dir)
             .env("SCRUM_GESTION", &self.gestion)
             .env_remove("AGENT_RELAY_BUZON")
+            .envs(env.iter().copied())
             .args([
                 "dev_worktree",
                 "entregar",
@@ -151,6 +158,17 @@ impl Mundo {
             ),
             Err(e) => (-1, String::new(), e.to_string()),
         }
+    }
+
+    /// [`Self::entregar`] with `shims` first on `PATH`: a test's mcview
+    /// double, never the machine's.
+    fn entregar_con_shims(&self, shims: &Path) -> (i32, String, String) {
+        let ruta = format!(
+            "{}:{}",
+            shims.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        self.entregar_env(&[("PATH", ruta.as_str())])
     }
 
     fn reporte(&self) -> String {
@@ -487,6 +505,62 @@ fn la_base_de_duplicados_es_la_base_comun_con_main() -> Result<(), String> {
     assert!(
         !reporte.contains(&format!("base={}", m.base_sha)),
         "{{base}} no es la base del lanzamiento:\n{reporte}"
+    );
+    Ok(())
+}
+
+/// MCVIEW-AUTOMATICO: `entregar` corre el `mcview --diff` del núcleo contra
+/// la base de entrega y deja la salida en el reporte que firma el PO.
+#[test]
+fn el_diff_de_mcview_llega_al_reporte() -> Result<(), String> {
+    let m = Mundo::nuevo("gate_entrega = [\"exit 1\"]\n")?;
+    m.evidencia_verde(&m.arbol(&m.tip))?;
+    let shims = m._tmp.path().join("shims");
+    std::fs::create_dir_all(&shims).map_err(|e| e.to_string())?;
+    std::fs::write(
+        shims.join("mcview"),
+        "#!/bin/sh\nprintf 'DIFF-STUB %s\\n' \"$*\"\n",
+    )
+    .map_err(|e| e.to_string())?;
+    correr(&shims, "chmod", &["755", "mcview"])?;
+    let (rc, out, err) = m.entregar_con_shims(&shims);
+    assert_eq!(rc, 0, "{out}{err}");
+    let reporte = m.reporte();
+    assert!(reporte.contains("## Diff contra main"), "{reporte}");
+    assert!(
+        reporte.contains(&format!("DIFF-STUB --diff {}", m.base_sha)),
+        "el diff llega al reporte con la base de entrega:\n{reporte}"
+    );
+    assert!(
+        m.tick_log().contains("mapa-diff proveedor=mcview chars="),
+        "la medición queda en el tick log:\n{}",
+        m.tick_log()
+    );
+    Ok(())
+}
+
+/// MCVIEW-AUTOMATICO: si mcview falla, la entrega pasa igual y el reporte
+/// trae el motivo: el diff nunca bloquea por sí solo.
+#[test]
+fn si_el_diff_falla_la_entrega_pasa_y_el_reporte_trae_el_motivo() -> Result<(), String> {
+    let m = Mundo::nuevo("gate_entrega = [\"exit 1\"]\n")?;
+    m.evidencia_verde(&m.arbol(&m.tip))?;
+    let shims = m._tmp.path().join("shims");
+    std::fs::create_dir_all(&shims).map_err(|e| e.to_string())?;
+    std::fs::write(shims.join("mcview"), "#!/bin/sh\nexit 1\n").map_err(|e| e.to_string())?;
+    correr(&shims, "chmod", &["755", "mcview"])?;
+    let (rc, out, err) = m.entregar_con_shims(&shims);
+    assert_eq!(rc, 0, "{out}{err}");
+    let reporte = m.reporte();
+    assert!(
+        reporte.contains("Diff no revisado: motivo=fallo"),
+        "{reporte}"
+    );
+    assert!(
+        m.tick_log()
+            .contains("mapa-diff omitido proveedor=mcview motivo=fallo"),
+        "{}",
+        m.tick_log()
     );
     Ok(())
 }

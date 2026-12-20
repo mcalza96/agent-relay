@@ -12,8 +12,8 @@ use relay_core::evento::CausaCaida;
 use relay_core::json::texto;
 use relay_git::arbol::Git;
 use relay_harness::arrancar::{arrancar_en, LIMITE_CLI};
+use relay_harness::fabrica::Tienda;
 use relay_harness::lanzar_opencode::{Arranque, Lanzar};
-use relay_harness::sesion::Opencode;
 use relay_harness::superficie::Superficie;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -69,10 +69,10 @@ pub struct Real<'a, G: Git> {
     pub git: &'a G,
     pub adapter: &'a dyn Lanzar,
     pub harness: &'a str,
-    /// CLI of the harness (`opencode`, `claude`).
+    /// CLI of the harness, as `relay_harness::fabrica::binario_de` resolves it.
     pub binario: &'a str,
     pub modelo: Option<&'a str>,
-    pub opencode: Option<Opencode>,
+    pub tienda: Option<Tienda>,
     pub corriendo: &'a dyn Fn(&Value) -> Option<bool>,
     /// The dev process `arrancar` started, recorded by `registrar`.
     pub dev: Option<u32>,
@@ -355,7 +355,7 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn sesion_recuperada(&mut self, entry: &Value) -> Option<String> {
-        self.opencode
+        self.tienda
             .as_ref()?
             .sesion_por_titulo(texto(entry, "title"))
             .ok()

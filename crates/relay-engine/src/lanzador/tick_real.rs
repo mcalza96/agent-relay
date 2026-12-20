@@ -15,7 +15,7 @@ use super::vivos::{corriendo, vivos_en};
 use crate::consumidor::ahora_iso;
 use relay_core::json::texto as campo;
 use relay_git::arbol::Git;
-use relay_harness::sesion::Opencode;
+use relay_harness::fabrica::Tienda;
 use relay_request::recibo_escritor::{actualizar, Cambio};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -28,14 +28,14 @@ pub struct TickReal<'a, G: Git> {
     pub project: Option<PathBuf>,
     pub relay: Option<&'a Path>,
     pub git: &'a G,
-    pub opencode: Option<Opencode>,
+    pub tienda: Option<Tienda>,
     pub candado: Option<relay_request::candado::Guardia>,
     pub candado_maquina: Option<relay_request::candado::Guardia>,
 }
 
 impl<G: Git> TickReal<'_, G> {
     fn corriendo(&self) -> impl Fn(&Value) -> Option<bool> + '_ {
-        let puerto = super::encolar::PuertoHarness::new(self.root, self.opencode.clone());
+        let puerto = super::encolar::PuertoHarness::new(self.root, self.tienda.clone());
         move |e: &Value| corriendo(Some(&puerto), e)
     }
 
@@ -107,7 +107,7 @@ impl<G: Git> Reconcilio for TickReal<'_, G> {
                 true,
             );
         }
-        match (campo(entry, "harness"), &self.opencode) {
+        match (campo(entry, "harness"), &self.tienda) {
             (h, Some(o)) if relay_harness::tienda::propia(h) => (
                 o.sesion_por_titulo(campo(entry, "title")).ok().flatten(),
                 true,
@@ -184,7 +184,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
         // unavailable. Nothing of it blocks the dev queue.
         // The one liveness owner (VIVEZA-INACTIVA-NO-ES-MUERTA): the claim's
         // own harness first, the process its launch recorded behind it.
-        let puerto = super::encolar::PuertoHarness::new(self.root, self.opencode.clone());
+        let puerto = super::encolar::PuertoHarness::new(self.root, self.tienda.clone());
         let viveza = |e: &Value| {
             crate::reacciones::viveza_de(
                 e,
@@ -385,7 +385,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
         );
     }
     fn reap(&mut self) {
-        let Some(o) = self.opencode.as_ref() else {
+        let Some(o) = self.tienda.as_ref() else {
             return;
         };
         for m in super::reap::muertos(self.root, &|sid| o.ultimo_fallo(sid)) {
@@ -439,7 +439,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
             harness: &harness,
             binario: &binario,
             modelo: modelo.as_deref(),
-            opencode: self.opencode.clone(),
+            tienda: self.tienda.clone(),
             corriendo: &corriendo,
             dev: None,
             superficie: superficie.as_deref(),

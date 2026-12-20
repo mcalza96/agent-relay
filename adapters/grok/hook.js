@@ -103,17 +103,22 @@ export function esParada(payload) {
 export { relayArgv };
 
 // argv del borde, o null cuando el evento no lo pide (no es Stop, no es una
-// sesión de relay o no hay id de sesión).
+// sesión de relay o no hay id de sesión). `AGENT_RELAY_HOOK_PID` is the
+// grok process that spawned this hook (`$PPID`, set by the Stop entry):
+// the core stores it with its start time so the report names its process.
 export function pedidoBorde(payload, env = process.env) {
   if (!esParada(payload)) return null;
   const dir = payload.cwd || "";
   if (!sesionRelay(dir, env)) return null;
   const sesion = payload.session_id || payload.sessionId || env.GROK_SESSION_ID;
   if (!sesion) return null;
-  return [
+  const argv = [
     ...relayArgv(env),
     "borde", inboxRoot(dir), "--sesion", sesion, "--estado", "idle",
   ];
+  const pid = Number.parseInt(env.AGENT_RELAY_HOOK_PID || "", 10);
+  if (pid > 1) argv.push("--pid", String(pid));
+  return argv;
 }
 
 function borde(payload) {

@@ -73,6 +73,7 @@ pub(crate) fn cadena(
         Estado::Entregado
         | Estado::EnRevision
         | Estado::Devuelto
+        | Estado::Escalated { .. }
         | Estado::PrAbierta { .. }
         | Estado::Approved { .. }
         | Estado::EnColaMerge
