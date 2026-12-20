@@ -40,16 +40,18 @@ fn entregada_en_main(m: &Mundo) {
     correr(&m.app, "git", &["fetch", "-q", "origin"]);
 }
 
+/// AVISOS-RESULTADO-A-EVENTO: the merge is a result read with `relay
+/// estado`, never a message.
 #[test]
-fn a_merged_request_closes_and_its_pm_hears_it_once() {
+fn a_merged_request_closes_without_a_message() {
     let m = Mundo::nuevo();
     entregada_en_main(&m);
     let (code, v, err) = cerrar(&m);
     assert_eq!((code, v["status"].as_str()), (0, Some("closed")), "{err}");
     assert!(!m.dir.exists());
     assert_eq!(cerrar(&m).0, 0);
-    assert_eq!(avisos(&m, "PM-a", "TK-1 integrado: PR #7"), 1);
-    assert_eq!(avisos(&m, "PM-a", "deriva el estado de los recibos"), 1);
+    assert_eq!(avisos(&m, "PM-a", "integrado: PR #7"), 0);
+    assert_eq!(avisos(&m, "PO", "integrado: PR #7"), 0);
     let log = m.root.join(".consumidores").join("barrido_maquina.log");
     assert!(!log.exists(), "no post-merge sweep fires (SWEEP-OFF)");
 }
@@ -97,13 +99,15 @@ fn a_failed_close_outside_main_is_an_error_that_names_the_close() {
     assert!(m.recibo().get("cierre-pendiente").is_none());
 }
 
+/// AVISOS-RESULTADO-A-EVENTO: a request without a PM (the PO's own) no
+/// longer sends the PO an «integrado» per merge.
 #[test]
-fn without_a_pm_the_merge_notice_goes_to_the_po() {
+fn without_a_pm_the_merge_sends_the_po_nothing() {
     let m = Mundo::nuevo();
     let mut entry = m.entry.clone();
     entry["pm"] = json!("");
     std::fs::write(m.root.join(".lanzar").join("log"), format!("{entry}\n")).unwrap();
     entregada_en_main(&m);
     assert_eq!(cerrar(&m).0, 0);
-    assert_eq!(avisos(&m, "PO", "TK-1 integrado: PR #7"), 1);
+    assert_eq!(avisos(&m, "PO", "integrado: PR #7"), 0);
 }

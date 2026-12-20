@@ -21,6 +21,7 @@ use relay_core::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha};
 const T0: i64 = 1_800_000_000;
 const PEDIDO: &str = "P-9";
 const RAMA: &str = "dev/P-9--PM-rust";
+const AVISO_PO: &str = "P-9:PrAbierta->Escalated:po";
 
 fn instante(epoch: i64) -> Instante {
     // `fmt_cuando` prints minutes; the event needs seconds too.
@@ -132,6 +133,20 @@ impl Mundo {
         .is_ok()
     }
 
+    /// One table notice for the PO, as `relay_log::registrar` writes an
+    /// `Efecto::Avisar` (the review chain itself notifies nobody).
+    fn aviso_po(&self) {
+        let cuerpo = serde_json::json!({"pedido": PEDIDO, "tipo": "Escalado",
+                                        "destinatario": "po"});
+        self.base
+            .execute(
+                "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts)
+                 VALUES(?1, 'po', ?2, NULL)",
+                rusqlite::params![AVISO_PO, cuerpo.to_string()],
+            )
+            .expect("outbox row");
+    }
+
     fn filas_outbox(&self) -> usize {
         self.base
             .query_row("SELECT COUNT(*) FROM outbox", [], |f| f.get::<_, i64>(0))
@@ -184,8 +199,11 @@ fn cadena_revision_entrega_un_mensaje_por_clave() {
     ] {
         mundo.registra(&evento);
     }
+    mundo.aviso_po();
     let antes = mundo.pasa(T0);
-    assert_eq!(antes.entregados, 2, "pm + po, got {antes:?}");
+    // AVISOS-RESULTADO-A-EVENTO: the chain itself notifies nobody; only
+    // the escalation notice is delivered.
+    assert_eq!(antes.entregados, 1, "po only, got {antes:?}");
     assert_eq!(antes.escalados, 0, "nothing due yet, got {antes:?}");
     let durante = mundo.pasa(T0 + 30 * 60);
     assert_eq!(
@@ -206,7 +224,7 @@ fn cadena_revision_entrega_un_mensaje_por_clave() {
     for (clave, n) in mundo.mensajes_por_clave() {
         assert_eq!(n, 1, "clave {clave} delivered {n} times");
     }
-    assert_eq!(leidas(&mundo.raiz, "PM-rust"), 1);
+    assert_eq!(leidas(&mundo.raiz, "PM-rust"), 0);
     assert_eq!(leidas(&mundo.raiz, "PO"), 1);
     insta::assert_snapshot!(durante.lineas.join("\n"), @"
 avisos: 0 entregados, 0 escalados, 0 omitidos
@@ -255,6 +273,7 @@ fn mover_el_buzon_de_un_rol_no_reenvia_lo_entregado() {
     ] {
         mundo.registra(&evento);
     }
+    mundo.aviso_po();
     let po = RefCell::new("PO".to_string());
     let motor = Buzon(&po);
     let pasa = |motor: &dyn Ejecutor| {
@@ -291,21 +310,14 @@ fn un_aviso_que_falla_sigue_pendiente_y_se_reintenta() {
     ] {
         mundo.registra(&evento);
     }
+    mundo.aviso_po();
     let po = RefCell::new("PO/invalido".to_string());
     let motor = Buzon(&po);
     pasar(&mundo.base, &mundo.raiz, T0, &motor, &|_: &str| false)
         .expect_err("an invalid mailbox fails the pass");
     assert_eq!(
         pendientes(&mundo.base),
-        vec![
-            ("P-9:EnRevision->PrAbierta:po".to_string(), "po".to_string()),
-            // RONDA-POR-HEAD: the new head's round, queued after the
-            // notices, waits for the pass the failure aborted.
-            (
-                format!("P-9:revisores:{}", "d".repeat(40)),
-                "revisores".to_string()
-            ),
-        ],
+        vec![(AVISO_PO.to_string(), "po".to_string())],
         "the failed notice stays pending"
     );
     *po.borrow_mut() = "PO".to_string();
@@ -412,7 +424,7 @@ fn cadena_roja(mundo: &mut Mundo) {
 }
 
 /// The red verdict's status publishes once however many passes run; the
-/// technical role resolves through the registry.
+/// red is a result, not a table notice (AVISOS-RESULTADO-A-EVENTO).
 #[test]
 fn red_merge_verdict_publishes_its_status_once() {
     let mut mundo = Mundo::nuevo();
@@ -428,9 +440,10 @@ fn red_merge_verdict_publishes_its_status_once() {
         *motor.0.borrow(),
         vec![(PEDIDO.to_string(), "b".repeat(40), false)]
     );
-    assert!(
-        leidas(&mundo.raiz, "claude") >= 1,
-        "the technical role gets the notice"
+    assert_eq!(
+        leidas(&mundo.raiz, "claude"),
+        0,
+        "a red verdict sends no table notice"
     );
     assert_eq!(
         leidas(&mundo.raiz, "tecnica"),

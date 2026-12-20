@@ -169,7 +169,6 @@ pub trait Ejecutor {
 fn mailbox_for(role: &str, branch: &str, po: &str) -> String {
     match role {
         "po" => po.to_string(),
-        "pm-urgencias" => "PM-urgencias".to_string(),
         "pm" => pm_mailbox_from_branch(branch).unwrap_or_else(|| po.to_string()),
         other => other.to_string(),
     }
@@ -723,6 +722,120 @@ fn plazo_efectivo(ejecutor: &dyn Ejecutor) -> i64 {
     }
 }
 
+/// A fact a commitment waits on, outside its holder's reach.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Espera {
+    /// COMPROMISO-RETENIDO: the ticket's live pedido carries `retenido`;
+    /// no instant while it stands (`soltar` re-arms it).
+    Retenido,
+    /// EMPUJE-ESPERA-PO: the object waits on the PO, which owes it once
+    /// as its own commitment on the same object.
+    Po,
+    /// ALARMA-ESPERA-GATE: the delivered pedido waits in the gate queue.
+    Gate,
+}
+
+impl Espera {
+    const TODAS: [Self; 3] = [Self::Retenido, Self::Po, Self::Gate];
+
+    /// Label of the progress line.
+    fn etiqueta(self) -> &'static str {
+        match self {
+            Self::Retenido => "retenido",
+            Self::Po => "espera-po",
+            Self::Gate => "espera-gate",
+        }
+    }
+
+    /// The fact as its source says it now; `None` when it does not apply
+    /// to the row (no ticket, or no object).
+    fn vivo(
+        self,
+        base: &Connection,
+        raiz: &Path,
+        e: &relay_log::compromiso::Encargo,
+        po: &str,
+    ) -> Option<Option<String>> {
+        let ticket = crate::compromiso::ticket_de(e);
+        match self {
+            Self::Retenido => ticket.map(|t| crate::siguiente::retenido_vivo(base, t)),
+            Self::Po => e
+                .objeto
+                .as_deref()
+                .map(|o| crate::siguiente::espera_po_vivo(base, &e.para, o, po)),
+            Self::Gate => ticket.map(|t| crate::siguiente::gate_en_espera_vivo(base, raiz, t)),
+        }
+    }
+
+    /// The fact's field among the commitment's facts.
+    fn campo(self, hechos: &mut crate::siguiente::Hechos) -> &mut Option<String> {
+        match self {
+            Self::Retenido => &mut hechos.retenido,
+            Self::Po => &mut hechos.waiting_po,
+            Self::Gate => &mut hechos.espera_gate,
+        }
+    }
+}
+
+/// Syncs the waits of `e` (see [`Espera`]); true when one moved or stands,
+/// so the pass is done with the row.
+#[allow(clippy::too_many_arguments)]
+fn pasar_esperas(
+    base: &Connection,
+    raiz: &Path,
+    ahora: i64,
+    cuando: &str,
+    po: &str,
+    e: &relay_log::compromiso::Encargo,
+    plazo: i64,
+    reporte: &mut Reporte,
+) -> Result<bool, Error> {
+    for espera in Espera::TODAS {
+        let Some(vivo) = espera.vivo(base, raiz, e, po) else {
+            continue;
+        };
+        let mut hechos = crate::siguiente::hechos_de(e);
+        let cambio = *espera.campo(&mut hechos) != vivo;
+        if cambio {
+            *espera.campo(&mut hechos) = vivo.clone();
+            let json = serde_json::to_string(&hechos).map_err(|x| Error::Drenaje(x.to_string()))?;
+            relay_log::compromiso::fijar_hechos(base, e, &json)?;
+            let maximo: i64 =
+                base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?;
+            relay_log::compromiso::avanzar(base, e, maximo, cuando, plazo)?;
+            reporte.lineas.push(format!(
+                "compromiso {} de {}: avance, {} {}",
+                e.id,
+                e.para,
+                espera.etiqueta(),
+                vivo.as_deref().unwrap_or("soltado")
+            ));
+        }
+        let Some(detalle) = &vivo else {
+            if cambio {
+                return Ok(true);
+            }
+            continue;
+        };
+        if espera == Espera::Po {
+            if let Some(id) =
+                crate::siguiente::escalar_espera_po(base, raiz, po, e, cuando, detalle)?
+            {
+                reporte.lineas.push(format!("{po}: {id}"));
+                reporte.despertar.insert(po.to_string());
+                reporte.escalados += 1;
+            }
+        }
+        if espera == Espera::Retenido {
+            relay_log::compromiso::fijar_vence(base, e, None)?;
+        } else if !cambio {
+            revisar_espera(base, e, ahora, plazo)?;
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 fn pasar_compromisos(
     base: &Connection,
     raiz: &Path,
@@ -793,114 +906,13 @@ fn pasar_compromisos(
             }
             Movimiento::Quieto => {}
         }
-        // COMPROMISO-RETENIDO: retention is a fact of the commitment
-        // core, not a receipt side note. A `ticket:` commitment whose live
-        // pedido carries `retenido` neither reminds nor escalates nor
-        // climbs by fingerprint; the row stays open. Setting or clearing
-        // the retention is progress (`progreso_ts`), so after `soltar` the
-        // term runs again from that moment.
-        if let Some(ticket) = ticket_de(&e) {
-            let vivo = crate::siguiente::retenido_vivo(base, ticket);
-            let mut hechos = crate::siguiente::hechos_de(&e);
-            if hechos.retenido != vivo {
-                hechos.retenido = vivo.clone();
-                let json =
-                    serde_json::to_string(&hechos).map_err(|e| Error::Drenaje(e.to_string()))?;
-                relay_log::compromiso::fijar_hechos(base, &e, &json)?;
-                let maximo: i64 =
-                    base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?;
-                relay_log::compromiso::avanzar(base, &e, maximo, cuando, plazo)?;
-                if vivo.is_some() {
-                    relay_log::compromiso::fijar_vence(base, &e, None)?;
-                }
-                let nota = vivo.as_deref().unwrap_or("soltado");
-                reporte.lineas.push(format!(
-                    "compromiso {} de {}: avance, retenido {nota}",
-                    e.id, e.para
-                ));
-                // The quiet clock just restarted: nothing more to push
-                // this pass (the retained row also stays silent below).
-                continue;
-            }
-            if vivo.is_some() {
-                // Retained: no instant; `soltar` re-arms it.
-                relay_log::compromiso::fijar_vence(base, &e, None)?;
-                continue;
-            }
-        }
-        // EMPUJE-ESPERA-PO: a ticket whose registered PR awaits the PO's
-        // signature or merge, or whose holder already sent the PO an open
-        // `[bloqueo]` on it, waits on the PO — not on its holder. The fact
-        // syncs like `retenido` (setting or clearing it is progress); while
-        // it stands the row neither reminds its holder nor climbs the
-        // ladder, and the wait escalates to the PO exactly once, as the
-        // PO's own commitment on the same object.
-        if let Some(objeto) = e.objeto.as_deref() {
-            let vivo = crate::siguiente::espera_po_vivo(base, &e.para, objeto, &po);
-            let mut hechos = crate::siguiente::hechos_de(&e);
-            if hechos.waiting_po != vivo {
-                hechos.waiting_po = vivo.clone();
-                let json =
-                    serde_json::to_string(&hechos).map_err(|x| Error::Drenaje(x.to_string()))?;
-                relay_log::compromiso::fijar_hechos(base, &e, &json)?;
-                let maximo: i64 =
-                    base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?;
-                relay_log::compromiso::avanzar(base, &e, maximo, cuando, plazo)?;
-                let nota = vivo.as_deref().unwrap_or("soltado");
-                reporte.lineas.push(format!(
-                    "compromiso {} de {}: avance, espera-po {nota}",
-                    e.id, e.para
-                ));
-                if let Some(detalle) = &vivo {
-                    if let Some(id) =
-                        crate::siguiente::escalar_espera_po(base, raiz, &po, &e, cuando, detalle)?
-                    {
-                        reporte.lineas.push(format!("{po}: {id}"));
-                        reporte.despertar.insert(po.clone());
-                        reporte.escalados += 1;
-                    }
-                }
-                continue;
-            }
-            if let Some(detalle) = &vivo {
-                if let Some(id) =
-                    crate::siguiente::escalar_espera_po(base, raiz, &po, &e, cuando, detalle)?
-                {
-                    reporte.lineas.push(format!("{po}: {id}"));
-                    reporte.despertar.insert(po.clone());
-                    reporte.escalados += 1;
-                }
-                revisar_espera(base, &e, ahora, plazo)?;
-                continue;
-            }
-        }
-        // ALARMA-ESPERA-GATE: a delivered pedido waiting in the gate queue
-        // neither reminds its holder nor climbs the ladder. The fact syncs
-        // like `retenido` (setting or clearing it is progress, so when the
-        // row finishes the quiet clock runs again); while it stands the row
-        // stays quiet, and a red follows its own path.
-        if let Some(ticket) = ticket_de(&e) {
-            let vivo = crate::siguiente::gate_en_espera_vivo(base, raiz, ticket);
-            let mut hechos = crate::siguiente::hechos_de(&e);
-            if hechos.espera_gate != vivo {
-                hechos.espera_gate = vivo.clone();
-                let json =
-                    serde_json::to_string(&hechos).map_err(|e| Error::Drenaje(e.to_string()))?;
-                relay_log::compromiso::fijar_hechos(base, &e, &json)?;
-                let maximo: i64 =
-                    base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?;
-                relay_log::compromiso::avanzar(base, &e, maximo, cuando, plazo)?;
-                let nota = vivo.as_deref().unwrap_or("soltado");
-                reporte.lineas.push(format!(
-                    "compromiso {} de {}: avance, espera-gate {nota}",
-                    e.id, e.para
-                ));
-                continue;
-            }
-            if vivo.is_some() {
-                revisar_espera(base, &e, ahora, plazo)?;
-                continue;
-            }
+        // The three waits (COMPROMISO-RETENIDO, EMPUJE-ESPERA-PO,
+        // ALARMA-ESPERA-GATE) are one rule over data: each is a fact of the
+        // commitment synced from its source; setting or clearing it is
+        // progress (the quiet clock restarts), and while it stands the row
+        // neither reminds its holder nor climbs the ladder.
+        if pasar_esperas(base, raiz, ahora, cuando, &po, &e, plazo, reporte)? {
+            continue;
         }
         // COMPROMISO-C2 criterion 5: a ticket waiting on an open
         // dependency (`siguiente` = `espera Y`) neither pushes nor
@@ -1192,10 +1204,6 @@ mod pruebas {
             "PM-rust"
         );
         assert_eq!(mailbox_for("po", "dev/whatever", "PO"), "PO");
-        assert_eq!(
-            mailbox_for("pm-urgencias", "dev/whatever", "PO"),
-            "PM-urgencias"
-        );
         assert_eq!(mailbox_for("pm", "dev/sem", "PO"), "PO");
         assert_eq!(mailbox_for("pm", "dev/sem", "PO-declarado"), "PO-declarado");
     }

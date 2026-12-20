@@ -429,6 +429,22 @@ pub fn reservar(base: &Connection, mailbox: &str, clave: &str) -> Result<(String
     Ok((id, true))
 }
 
+/// Every reserved send key that starts with `prefix`, as
+/// `(clave, buzon, id)` in reservation order: the senders that key a fact
+/// read back where its notices went from the one key store, instead of
+/// keeping a side record (AVISOS-RESULTADO-A-EVENTO).
+pub fn claves_con_prefijo(
+    base: &Connection,
+    prefix: &str,
+) -> Result<Vec<(String, String, String)>, Error> {
+    let mut stmt = base.prepare(
+        "SELECT clave, buzon, id FROM buzon_claves
+         WHERE substr(clave, 1, length(?1)) = ?1 ORDER BY rowid",
+    )?;
+    let rows = stmt.query_map([prefix], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
+}
+
 /// Whether a send key containing `fragment` was already reserved: the
 /// matching notice went out (the resend path returns `duplicated`), so the
 /// caller can skip recomputing it. Read-only. `fragment` must not contain

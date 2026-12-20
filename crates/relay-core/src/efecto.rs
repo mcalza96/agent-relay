@@ -32,7 +32,7 @@ pub const DESTINO_DETENER_REVISORES: &str = "detener-revisores";
 pub enum Efecto {
     /// Avisa una vez, con clave `(pedido, transicion, destinatario)`.
     Avisar {
-        /// Quien recibe: `pm`, `po` o `pm-urgencias` (duenyo de main).
+        /// Who receives it: a role of the table (`avisos_tabla`).
         destinatario: String,
         /// Clave idempotente del aviso, derivada del evento.
         clave: String,

@@ -476,6 +476,47 @@ pub fn token_delivered(
     Ok(false)
 }
 
+/// One reserved send key read back: where a keyed send went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentKey {
+    /// Mailbox the send reached.
+    pub mailbox: String,
+    /// Its `M-NNN` id.
+    pub id: String,
+    /// The send's event (the caller's key, without ticket or recipient).
+    pub event: String,
+}
+
+/// Every send with no ticket whose event starts with `event_prefix`, in
+/// send order. The key store is the one dedup of every send; a sender
+/// that keys a fact reads its notices back here (AVISOS-RESULTADO-A-EVENTO).
+/// A pure read: a missing database answers empty.
+pub fn sent_by_event_prefix(root: &Path, event_prefix: &str) -> Result<Vec<SentKey>, Error> {
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
+        return Ok(Vec::new());
+    };
+    let prefix = Key {
+        ticket: String::new(),
+        event: event_prefix.to_string(),
+        recipient: String::new(),
+    }
+    .text();
+    // Drop the trailing separator: the recipient follows the event.
+    let prefix = prefix.trim_end_matches('\u{1f}');
+    Ok(relay_log::buzon::claves_con_prefijo(&base, prefix)?
+        .into_iter()
+        .filter_map(|(clave, mailbox, id)| {
+            let mut parts = clave.split('\u{1f}');
+            let (_, event) = (parts.next()?, parts.next()?);
+            Some(SentKey {
+                mailbox,
+                id,
+                event: event.to_string(),
+            })
+        })
+        .collect())
+}
+
 /// Mailboxes present in `<root>`: every legacy view file plus every mailbox
 /// with `mensaje.*` facts, ordered like Python's `mailboxes()`. Listing a
 /// directory is not reading a mailbox: the rows still come from the events.
