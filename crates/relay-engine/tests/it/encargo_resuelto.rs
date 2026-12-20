@@ -129,7 +129,7 @@ fn mensajes(inbox: &Path) -> Vec<relay_notify::format::Message> {
 }
 
 #[test]
-fn a_delivered_pedido_resolves_the_resume_notice_in_the_pm_mailbox() {
+fn a_delivered_pedido_resolves_its_resume_notice_by_key_and_leaves_another_order_untouched() {
     let dir = tempfile::tempdir().expect("tempdir");
     let inbox = dir.path().join("inbox");
     std::fs::create_dir_all(&inbox).expect("inbox");
@@ -146,16 +146,38 @@ fn a_delivered_pedido_resolves_the_resume_notice_in_the_pm_mailbox() {
         "{}",
         avisos[0].text
     );
+    let de_r1 = avisos[0].id.clone();
 
-    // The pedido delivers: the encargo no longer applies and must stop
-    // being pending in the PM's mailbox.
+    // Another order of the same ticket, with the same text on purpose: only
+    // its key differs, so retiring by text would take it down too.
+    let de_r2 = Mailbox::new(&inbox, "PM-x")
+        .expect("mailbox")
+        .send(&SendRequest {
+            sender: "motor",
+            text: &avisos[0].text,
+            when: CUANDO,
+            ticket: "T-1",
+            event: Some("resume:sin-causa:r2"),
+        })
+        .expect("other notice")
+        .id;
+
+    // The pedido delivers: its encargo no longer applies and must stop
+    // being pending in the PM's mailbox, while the other order's stays.
     efe.entregar("r1", "c1");
     correr(&mut efe, "r1");
     let avisos = mensajes(&inbox);
-    assert_eq!(avisos.len(), 1, "no new notice: {avisos:?}");
+    assert_eq!(avisos.len(), 2, "no new notice: {avisos:?}");
+    let r1 = avisos.iter().find(|m| m.id == de_r1).expect("r1 notice");
     assert!(
-        !avisos[0].unread(),
+        !r1.unread(),
         "the delivered pedido left its resume encargo pending: {}",
-        avisos[0].text
+        r1.text
+    );
+    let r2 = avisos.iter().find(|m| m.id == de_r2).expect("r2 notice");
+    assert!(
+        r2.unread(),
+        "another order's notice was retired by its text: {}",
+        r2.text
     );
 }
