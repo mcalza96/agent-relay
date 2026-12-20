@@ -103,7 +103,7 @@ pub fn ev(p: &Pedido, s: &S) -> Evento {
         S::Mergar => paso!(p, Mergeada, nota: None),
         S::Cerrar => paso!(p, Cerrado),
         S::Detener => paso!(p, Detenido, motivo: "pausa".into()),
-        S::Caer(i) => paso!(p, Caido, intento: iid(i), motivo: "murio".into()),
+        S::Caer(i) => paso!(p, Caido, intento: iid(i), motivo: "murio".into(), causa: None),
         S::Devolver => paso!(p, Devuelto, motivo: "reubicar".into(), cause: None),
         S::Descartar => paso!(p, Descartado, motivo: "fuera".into()),
         S::Reintentar(i) => paso!(p, Reintentado, intento: iid(i), base: base_b()),

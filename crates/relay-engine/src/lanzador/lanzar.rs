@@ -1,9 +1,12 @@
 //! One request's launch (RUST-91A-LANZADOR L3): ports the control flow of
 //! `launch._launch_entry`. Before the CLI starts a failure blocks the
-//! request; after it, without a session id, the launch is uncertain and the
-//! claim stays so nobody launches a duplicate; a quota refusal returns the
+//! request; after it, without a session id, the adapter's typed cause
+//! decides (LANZAMIENTO-SIN-DEV): the service down waits and retries, a dev
+//! failure returns to the queue or holds the claim uncertain after the
+//! bound, so nobody launches a duplicate; a quota refusal returns the
 //! request to the queue and pauses the harness.
 
+use relay_core::evento::CausaCaida;
 use serde_json::{json, Value};
 
 /// How the CLI attempt ended without a session id.
@@ -14,6 +17,15 @@ pub enum FallaCli {
         harness: String,
         reanudar: Option<String>,
     },
+    /// The harness adapter reported why there is no usable session
+    /// (LANZAMIENTO-SIN-DEV): typed cause, literal detail and, when the CLI
+    /// opened one before dying, its session.
+    SinSesion {
+        causa: CausaCaida,
+        detalle: String,
+        sesion: Option<String>,
+    },
+    /// The launch could not build its command: no process ran.
     Otra(String),
 }
 
@@ -36,6 +48,17 @@ pub trait Mundo {
     /// writer and the claim file is retired (FUENTE-UNICA-R5).
     fn mover(&mut self, entry: &mut Value, sufijo: &str) -> Result<(), String>;
     fn pausar_harness(&mut self, harness: &str, reanudar: Option<&str>);
+    /// The CLI produced no usable session, for the adapter's typed `causa`:
+    /// return the request to the queue, or record the opened `sesion` and
+    /// land it `Caido` with that cause. A service failure waits and retries
+    /// with one notice instead of burning the attempt.
+    fn sin_sesion(
+        &mut self,
+        entry: &mut Value,
+        causa: CausaCaida,
+        detalle: &str,
+        sesion: Option<&str>,
+    );
     fn avisar(&mut self, entry: &Value, msg: &str);
     fn omitir_tick(&mut self, motivo: &str);
     /// The dev prompt for the prepared entry.
@@ -109,6 +132,25 @@ pub fn lanzar(m: &mut impl Mundo, entry: &mut Value, ahora: i64) -> Option<Strin
                 "cuota {harness} agotada; pedido {} devuelto a la cola",
                 id(entry)
             ));
+            return None;
+        }
+        Err(FallaCli::SinSesion {
+            causa,
+            detalle,
+            sesion,
+        }) => {
+            // The adapter already said why: decide with the cause, never
+            // wait 600 s to infer it. A session recovered from the store
+            // still counts (the CLI failed after opening it).
+            if let Some(sid) = m
+                .sesion_recuperada(entry)
+                .or_else(|| sesion.clone())
+                .filter(|s| !s.is_empty())
+            {
+                m.sin_sesion(entry, causa, &detalle, Some(&sid));
+            } else {
+                m.sin_sesion(entry, causa, &detalle, None);
+            }
             return None;
         }
         Err(FallaCli::Otra(e)) => m.sesion_recuperada(entry).ok_or(e),

@@ -32,6 +32,26 @@
     "ArbolId": {
       "type": "string"
     },
+    "CausaCaida": {
+      "description": "Why one launch ended without a usable session (`Caido.causa`).\n\nThe harness adapter reports it at launch time (LANZAMIENTO-SIN-DEV): the\nnucleus never infers it from a timeout, and never names a harness. Each\nadapter translates its own signs into this enum.",
+      "oneOf": [
+        {
+          "const": "servicio_caido",
+          "description": "The harness service did not answer (down or unresponsive): waiting and\nretrying is the decision, not a dev failure.",
+          "type": "string"
+        },
+        {
+          "const": "proceso_terminado",
+          "description": "The harness process ended before the session worked; its code and\noutput are the detail.",
+          "type": "string"
+        },
+        {
+          "const": "sesion_sin_mensaje",
+          "description": "The session opened but never sent its first message.",
+          "type": "string"
+        }
+      ]
+    },
     "Confidence": {
       "description": "How sure a reviewer lens is of its verdict (`Revisado`). A lens that left\nsomething unverified cannot be `High`.",
       "enum": [
@@ -678,6 +698,17 @@
               "properties": {
                 "actor": {
                   "$ref": "#/$defs/Actor"
+                },
+                "causa": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/CausaCaida"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Por qué no hubo sesión usable, cuando el adapter del harness lo\nreportó (LANZAMIENTO-SIN-DEV): dato tipado, nunca texto libre.\n`None` en las filas anteriores al campo y en las caídas que no\nvienen de un lanzamiento."
                 },
                 "en": {
                   "$ref": "#/$defs/Instante"
