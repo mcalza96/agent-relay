@@ -1,7 +1,7 @@
 //! Focus files: anchors and checks as pure text transforms.
 //!
 //! Ports the pure half of `scripts/board/focus.py`: `anchor_lines`,
-//! `anchor_text`, `tickets_header`, `avance_plan` and the per-file
+//! `anchor_text`, `tickets_header` and the per-file
 //! `check` (`clase_ticket` lives in `relay_engine::merge_encolar`). IO stays in the CLI layer;
 //! `pm_lines`/`focus_dir` resolution too (needs the `roles` registry).
 //! No `std::env`, no clock.
@@ -66,47 +66,6 @@ pub fn tickets_header(texto: &str) -> Vec<String> {
         }
     }
     Vec::new()
-}
-
-/// Plan progress: closed count, total, and the first ticket still open.
-pub struct Avance {
-    pub main: usize,
-    pub total: usize,
-    pub sigue: Option<String>,
-    pub motivo: String,
-}
-
-/// Advance of a plan over written states (`focus.avance_plan`).
-pub fn avance_plan(
-    tickets: &[String],
-    estados: &HashMap<String, String>,
-    motivos: &HashMap<String, String>,
-) -> Avance {
-    let main = tickets
-        .iter()
-        .filter(|t| crate::pendientes::is_closed(estados.get(*t).map_or("", String::as_str)))
-        .count();
-    let sigue = tickets
-        .iter()
-        .find(|t| !crate::pendientes::is_closed(estados.get(*t).map_or("", String::as_str)))
-        .cloned();
-    let motivo = sigue
-        .as_ref()
-        .map(|t| {
-            motivos
-                .get(t)
-                .filter(|m| !m.trim().is_empty())
-                .cloned()
-                .or_else(|| estados.get(t).filter(|m| !m.trim().is_empty()).cloned())
-                .unwrap_or_else(|| "sin fila".to_string())
-        })
-        .unwrap_or_default();
-    Avance {
-        main,
-        total: tickets.len(),
-        sigue,
-        motivo,
-    }
 }
 
 /// Kinds a directive row may declare.

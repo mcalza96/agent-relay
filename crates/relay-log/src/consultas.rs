@@ -552,12 +552,6 @@ pub fn gate_rows_modo(base: &Connection, modo: &str) -> Result<Vec<Value>, Error
     filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
 }
 
-/// ¿Cuantos estados finales cubre la consulta? (los tests clavan la lista).
-#[must_use]
-pub fn finales() -> &'static [&'static str] {
-    FINALES
-}
-
 // Consultas con nombre para `relay db` (una sentencia indexada con `LIMIT ?`).
 fn a_json(celda: rusqlite::types::Value) -> Value {
     match celda {

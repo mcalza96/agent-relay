@@ -1,4 +1,4 @@
-//! Doble comun para tests: un solo reloj y entorno falsos en todo el crate.
+//! Doble comun para tests: un solo reloj falso en todo el crate.
 //! Un modulo por costado: `repo` arma los repos git de los tests (plantilla
 //! una vez por binario y copia por test) y reexporta el `git` de bajo nivel;
 //! `github` escribe la forja que las semillas RETRY-* repiten.
@@ -10,9 +10,8 @@ pub mod repo;
 
 pub use repo::git;
 
-use crate::entorno::{Entorno, Reloj};
+use crate::entorno::Reloj;
 use crate::evento::Instante;
-use std::collections::HashMap;
 
 /// Reloj fijo: siempre la misma hora.
 pub struct FalsoReloj(pub &'static str);
@@ -22,27 +21,6 @@ impl Reloj for FalsoReloj {
         // Hora fija del doble: si alguien la escribe mal, el test lo
         // ve como época en vez de tumbar el harness (M-79, sin `expect`).
         Instante::nuevo(self.0).unwrap_or_else(|_| Instante::epoca())
-    }
-}
-
-/// Entorno de mapa en memoria.
-#[derive(Default)]
-pub struct FalsoEntorno {
-    vars: HashMap<String, String>,
-}
-
-impl FalsoEntorno {
-    /// Con una variable prepuesta.
-    pub fn con(nombre: &str, valor: &str) -> Self {
-        let mut vars = HashMap::new();
-        vars.insert(nombre.to_string(), valor.to_string());
-        Self { vars }
-    }
-}
-
-impl Entorno for FalsoEntorno {
-    fn var(&self, nombre: &str) -> Option<String> {
-        self.vars.get(nombre).cloned()
     }
 }
 

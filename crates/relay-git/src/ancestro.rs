@@ -128,23 +128,6 @@ pub fn ancestro_verified(
     Ok(false)
 }
 
-/// [`ancestro`] variant over the real CLI with the exit-code split callers
-/// relied on: rc 0 yes, rc 1 no, anything else fails with git's stderr.
-pub fn ancestro_cli(repo: &Path, a: &str, b: &str) -> Result<bool, String> {
-    let out = relay_core::entorno::entorno_git()
-        .arg("-C")
-        .arg(repo)
-        .args(["merge-base", "--is-ancestor", a, b])
-        .envs(relay_core::entorno::SESSION_NO_EDITOR)
-        .output()
-        .map_err(|e| e.to_string())?;
-    match out.status.code() {
-        Some(0) => Ok(true),
-        Some(1) => Ok(false),
-        _ => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
-    }
-}
-
 #[cfg(test)]
 mod pruebas {
     use super::*;

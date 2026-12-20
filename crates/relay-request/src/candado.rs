@@ -1,26 +1,8 @@
-//! The launch-queue and machine launch locks (CANDADO-LANZAR-REENTRADA),
-//! and the real `gh` CLI the request writers run.
+//! The launch-queue and machine launch locks (CANDADO-LANZAR-REENTRADA).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
-
-/// The real `gh` CLI, run in `repo`.
-pub fn gh_cli(repo: &Path, args: &[&str]) -> Result<String, String> {
-    let salida = std::process::Command::new("gh")
-        .args(args)
-        .current_dir(repo)
-        .output()
-        .map_err(|e| format!("gh {}: {e}", args.join(" ")))?;
-    if !salida.status.success() {
-        return Err(format!(
-            "gh {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&salida.stderr).trim()
-        ));
-    }
-    Ok(String::from_utf8_lossy(&salida.stdout).to_string())
-}
 
 /// Lock files held by this process (CANDADO-LANZAR-REENTRADA): on macOS two
 /// `flock`s of the same process on different descriptors of the same file

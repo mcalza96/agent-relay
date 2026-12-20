@@ -22,8 +22,7 @@ pub use self::entrega_autorizada::EntregaAutorizada;
 pub use self::pr_quieta::PrQuieta;
 pub use self::reanudar::Reanudar;
 pub use self::registrar::{
-    epoch, merge_del_dueno, pr_propia, Registrar, MARCA_FIRMA_GITHUB, MARCA_RECHAZO_GITHUB,
-    MARCA_REGISTRO,
+    epoch, merge_del_dueno, Registrar, MARCA_FIRMA_GITHUB, MARCA_RECHAZO_GITHUB, MARCA_REGISTRO,
 };
 pub use self::stuck::Stuck;
 

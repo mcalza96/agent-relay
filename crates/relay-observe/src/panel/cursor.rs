@@ -49,11 +49,6 @@ impl Cursor {
         }
     }
 
-    /// Source paths in tracking order.
-    pub fn sources(&self) -> Vec<PathBuf> {
-        self.sources.iter().map(|s| s.path.clone()).collect()
-    }
-
     /// Reads rows appended since the last refresh, grouped per source.
     ///
     /// Missing sources read as empty. A quiet refresh returns no rows

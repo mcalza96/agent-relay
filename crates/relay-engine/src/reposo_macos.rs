@@ -1,37 +1,16 @@
-//! macOS sleep source: `pmset -g log` behind [`FuenteReposo`].
+//! macOS sleep source: `pmset -g log` parsed into epoch pairs.
 //!
 //! The log format and the `sysctl` fast path live here; the core
 //! (`relay_core::reloj`) only sees `(start, end)` epoch pairs and never
 //! knows about macOS.
 
-use relay_core::reloj::{recortar, FuenteReposo};
+use relay_core::reloj::recortar;
 
 /// Residual-state key of the sleep cache in `eventos.db` (FUENTE-UNICA-S9).
 pub const CLAVE_CACHE: &str = "reposo";
 
 /// Last 48 h are kept.
 pub const VENTANA_CACHE_S: f64 = 48.0 * 3600.0;
-
-/// Sleep pairs of the pass, memoized by the caller.
-#[derive(Debug, Default)]
-pub struct FuenteMac {
-    memo: Option<Vec<(f64, f64)>>,
-}
-
-impl FuenteMac {
-    /// Fresh pass: the next read goes to the system.
-    #[must_use]
-    pub fn nueva() -> Self {
-        Self::default()
-    }
-}
-
-impl FuenteReposo for FuenteMac {
-    fn intervalos(&self, _desde: f64, _hasta: f64) -> Vec<(f64, f64)> {
-        // The memo holds the whole pass; `reloj` clips each window.
-        self.memo.clone().unwrap_or_default()
-    }
-}
 
 /// Days since civil 1970-01-01 (Howard Hinnant's algorithm, no clock crate).
 /// `YYYY-MM-DD HH:MM:SS ±ZZZZ` to epoch seconds; `None` on bad shape.

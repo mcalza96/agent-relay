@@ -123,15 +123,28 @@ pub fn porcentaje(parte: Option<i64>, total: i64) -> String {
     }
 }
 
-/// `p50 · p90 · n` of hour spans.
-pub fn p50_p90(valores: &[f64]) -> String {
+/// Unit of the samples `p50_p90` renders, with its precision.
+#[derive(Debug, Clone, Copy)]
+pub enum Unidad {
+    /// Hour spans, two decimals.
+    Horas,
+    /// Minute spans, one decimal.
+    Minutos,
+}
+
+/// `p50 · p90 · n` of the samples (nearest rank) in `unidad`.
+pub fn p50_p90(valores: &[f64], unidad: Unidad) -> String {
     if valores.is_empty() {
         return SIN.to_string();
     }
     let mut o = valores.to_vec();
     o.sort_by(f64::total_cmp);
     let q = |q: f64| o[((q * o.len() as f64).ceil() as usize).saturating_sub(1)];
-    format!("p50 {:.2} h · p90 {:.2} h · n={}", q(0.5), q(0.9), o.len())
+    let (p50, p90, n) = (q(0.5), q(0.9), o.len());
+    match unidad {
+        Unidad::Horas => format!("p50 {p50:.2} h · p90 {p90:.2} h · n={n}"),
+        Unidad::Minutos => format!("p50 {p50:.1} min · p90 {p90:.1} min · n={n}"),
+    }
 }
 
 /// Markdown table of `medidas`, one row each with source and denominator.

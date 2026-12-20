@@ -10,9 +10,8 @@
 //! exit thresholds come from `[revisores.criterio]` and only print
 //! `cumple`/`no cumple`: nothing here decides.
 
-use super::despertar::resumen;
 use super::fecha::Ts;
-use super::{porcentaje, Medida, SIN};
+use super::{p50_p90, porcentaje, Medida, Unidad, SIN};
 use relay_config::proyecto::{CriterioRevisoresCfg, RevisoresCfg};
 use relay_config::ProyectoConfig;
 use relay_core::evento::Confidence;
@@ -524,7 +523,7 @@ pub fn measures(f: &Fuente) -> Vec<Medida> {
         ),
         row(
             "13h. Revisores: latencia registro → ronda",
-            r.per_lens(|l| resumen(&r.latency(l))),
+            r.per_lens(|l| p50_p90(&r.latency(l), Unidad::Minutos)),
             "PrAbierta del head → hecho de la lente; combinado: ronda completa (todas las \
              lentes de [revisores])"
                 .to_string(),

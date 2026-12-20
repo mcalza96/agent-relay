@@ -6,24 +6,8 @@
 //! fact was retired is counted apart, never estimated.
 
 use super::fuentes::Fuentes;
-use super::{Medida, Ventana, SIN};
+use super::{p50_p90, Medida, Unidad, Ventana, SIN};
 use std::collections::BTreeMap;
-
-/// `p50 · p90 · n` of minute samples (nearest rank, like `p50_p90`).
-pub(super) fn resumen(valores: &[f64]) -> String {
-    if valores.is_empty() {
-        return SIN.to_string();
-    }
-    let mut o = valores.to_vec();
-    o.sort_by(f64::total_cmp);
-    let q = |q: f64| o[((q * o.len() as f64).ceil() as usize).saturating_sub(1)];
-    format!(
-        "p50 {:.1} min · p90 {:.1} min · n={}",
-        q(0.5),
-        q(0.9),
-        o.len()
-    )
-}
 
 /// 12. Send → delivery latency of the wake, per day.
 pub fn m11_latencia_despertar(f: &Fuentes, v: &Ventana) -> Medida {
@@ -58,9 +42,13 @@ pub fn m11_latencia_despertar(f: &Fuentes, v: &Ventana) -> Medida {
         let dias: Vec<String> = por_dia
             .iter()
             .rev()
-            .map(|(dia, valores)| format!("{dia} {}", resumen(valores)))
+            .map(|(dia, valores)| format!("{dia} {}", p50_p90(valores, Unidad::Minutos)))
             .collect();
-        format!("{}; por día: {}{extra}", resumen(&todos), dias.join("; "))
+        format!(
+            "{}; por día: {}{extra}",
+            p50_p90(&todos, Unidad::Minutos),
+            dias.join("; ")
+        )
     };
     Medida::nueva(
         "12. Latencia del despertar envío→entrega",
@@ -93,11 +81,14 @@ mod tests {
     #[test]
     fn percentiles_are_nearest_rank_in_minutes() {
         assert_eq!(
-            resumen(&[1.0, 2.0, 3.0, 4.0, 5.0]),
+            p50_p90(&[1.0, 2.0, 3.0, 4.0, 5.0], Unidad::Minutos),
             "p50 3.0 min · p90 5.0 min · n=5"
         );
-        assert_eq!(resumen(&[7.0]), "p50 7.0 min · p90 7.0 min · n=1");
-        assert_eq!(resumen(&[]), SIN);
+        assert_eq!(
+            p50_p90(&[7.0], Unidad::Minutos),
+            "p50 7.0 min · p90 7.0 min · n=1"
+        );
+        assert_eq!(p50_p90(&[], Unidad::Minutos), SIN);
     }
 
     #[test]
