@@ -313,7 +313,6 @@ fn receta_falta_firma(c: &CasoFirma) -> String {
     )
 }
 
-
 #[test]
 fn firmar_con_fila_viva_encola_una_vez() {
     let c = caso_firma();
