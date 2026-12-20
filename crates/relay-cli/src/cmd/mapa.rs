@@ -25,7 +25,9 @@
 //!   `consulta` for the streak's objectives — once per streak. A
 //!   `--simbolo` (a recursive search of one identifier) also prints the
 //!   answer of the worktree's code index (CodeGraph definition + callers,
-//!   else MCView orientation) right away, capped and fail-open.
+//!   else MCView orientation) right away, capped and fail-open: when the
+//!   index cannot answer, the dev gets one line saying why and the motive
+//!   is kept in the map event log.
 //!
 //! Fail-open by design: no config, a failing or missing command, a
 //! timeout or bad usage all print nothing and exit 0, so the guard
@@ -144,19 +146,36 @@ fn racha(args: &[String]) -> i32 {
     // streak; the streak still counts the read and fires exactly as before.
     if !simbolo.trim().is_empty() {
         let inicio = Instant::now();
-        if let Some(texto) = relay_engine::mapa::buscar_en_indice(cfg.as_ref(), &simbolo, &worktree)
-        {
-            if let Some(indice) = relay_engine::mapa::indice_en(std::path::Path::new(&worktree)) {
-                relay_engine::mapa::registrar_busqueda(
+        let indice = relay_engine::mapa::indice_en(std::path::Path::new(&worktree));
+        match relay_engine::mapa::buscar_en_indice(cfg.as_ref(), &simbolo, &worktree) {
+            Ok(texto) => {
+                if let Some(indice) = indice {
+                    relay_engine::mapa::registrar_busqueda(
+                        &dir,
+                        &sesion,
+                        indice,
+                        &simbolo,
+                        texto.chars().count(),
+                        inicio.elapsed().as_millis(),
+                    );
+                }
+                println!("{texto}");
+            }
+            // Fail-open with a trace: the grep is untouched, but the dev
+            // sees why no map came and the measurement keeps the motive.
+            Err(motivo) => {
+                relay_engine::mapa::registrar_busqueda_omitida(
                     &dir,
                     &sesion,
                     indice,
                     &simbolo,
-                    texto.chars().count(),
+                    motivo,
                     inicio.elapsed().as_millis(),
                 );
+                if motivo.visible() {
+                    println!("índice de código no disponible: {}", motivo.nombre());
+                }
             }
-            println!("{texto}");
         }
     }
     if dispara {

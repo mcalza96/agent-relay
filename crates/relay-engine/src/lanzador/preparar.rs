@@ -58,6 +58,9 @@ pub fn preparar(
             if let Err(e) = relay_config::cache_arbol::asegurar_proyecto(project, &dir, true) {
                 eprintln!("relay: build cache not applied to {ds}: {e}");
             }
+            if let Some(reason) = crate::lanzador::mapa::sembrar_indices(project, &dir) {
+                eprintln!("relay: map index seed skipped: {reason}");
+            }
             return Ok(actual);
         }
     }
@@ -212,6 +215,11 @@ pub fn sembrar_con(project: &Path, dir: &Path, usuario: Option<&str>) -> Result<
     relay_gate::tree::clone_state(project, dir, &estado);
     if let Some(reason) = crate::seed::seed_build_dirs(project, dir) {
         eprintln!("relay: build-dir seed skipped: {reason}");
+    }
+    // CODEGRAPH-SIN-INDICE: the checkout's code index reaches the
+    // worktree exactly like the build cache.
+    if let Some(reason) = crate::lanzador::mapa::sembrar_indices(project, dir) {
+        eprintln!("relay: map index seed skipped: {reason}");
     }
     Ok(())
 }

@@ -1414,3 +1414,53 @@ pub fn registrar_area(root: &Path, medicion: &MedicionArea) {
     };
     crate::consumidor::linea(&super::tick::qdir(root).join(super::tick::TICK_LOG), &linea);
 }
+
+/// Index directories a `[mapa] herramientas` list names, by the
+/// `.<tool>` convention the checkout keeps them under (`.codegraph`,
+/// `.mcview`): the provider list is config, so the core names no tool.
+/// Entries that are not a plain tool word are ignored, and the order of
+/// first appearance survives duplicates.
+#[must_use]
+pub fn indices_de(cfg: Option<&MapaCfg>) -> Vec<String> {
+    let mut vistos = std::collections::BTreeSet::new();
+    cfg.map(|c| c.herramientas.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .map(|h| h.trim().to_lowercase())
+        .filter(|h| {
+            !h.is_empty()
+                && !h.contains('/')
+                && !h.contains('\\')
+                && !h.contains(char::is_whitespace)
+                && vistos.insert(h.clone())
+        })
+        .map(|h| format!(".{h}"))
+        .collect()
+}
+
+/// Leaves the code index ready in a dev worktree (CODEGRAPH-SIN-INDICE):
+/// clones every index directory the project checkout already has, like new
+/// worktrees seed their build dirs. `[mapa] herramientas` decides which
+/// ones (no tool is named here), and an index the worktree already holds
+/// is never touched. Fail-open: `None` when seeded or nothing to seed,
+/// else the one-line reason the launch log keeps.
+pub fn sembrar_indices(project: &Path, worktree: &Path) -> Option<String> {
+    let config = match relay_config::proyecto::leer(project) {
+        Ok(config) => config,
+        Err(e) => return Some(format!("unreadable proyecto.toml: {e}")),
+    };
+    for dir in indices_de(config.mapa.as_ref()) {
+        let (src, dst) = (project.join(&dir), worktree.join(&dir));
+        if !src.is_dir() || dst.exists() {
+            continue;
+        }
+        match relay_core::fs::clone_dir_cow(&src, &dst) {
+            Ok(relay_core::fs::CowClone::Cloned) => {}
+            Ok(relay_core::fs::CowClone::Unsupported(reason)) => {
+                return Some(format!("copy-on-write unavailable: {reason}"));
+            }
+            Err(e) => return Some(format!("seed clone of {dir} failed: {e}")),
+        }
+    }
+    None
+}
