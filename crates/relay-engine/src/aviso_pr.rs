@@ -1,18 +1,20 @@
 //! The «PR listo» notice of `registrar-pr` (RUST-66 B): ports
-//! `register._avisar_pr_al_po`, `parte_candados` and `prefirma.aviso_sin_ui`.
+//! `register._avisar_pr_al_po` and `prefirma.aviso_sin_ui`.
 //! One `[encargo]` per signing mailbox, with the
-//! presign mark; the locks are one line of that same encargo. When a
+//! presign mark. When a
 //! current signature already covers the head, a one-line `[estado]`
 //! replaces the signature encargo instead. Outside every protected
 //! `[firma]` zone (no UI) no signature is required at all: the PO gets
 //! no `[encargo]`.
+//!
+//! CANDADOS-POR-LENTE: the lock authorization is no longer asked here. The
+//! reviewers' inverse lens classifies the deleted assertions and the motor
+//! seals or escalates; only an escalation goes back to the technical role.
 
 use crate::decisiones_entrega::{decisiones, ruta_reporte};
-use crate::prefirma::{borrados_de_pr, globs_de};
 use crate::prefirma_aplicar::{aplicar, marca, texto_con};
 use relay_avisos::envio::{enviar, Entorno, Envio};
 use relay_config::buzon_de_rol_en;
-use relay_gate::candados::{resumen, Hallazgo};
 use relay_git::arbol::Git;
 use serde_json::Value;
 use std::path::Path;
@@ -22,14 +24,6 @@ const MARCA_CLASE: &str = " {clase:firma}";
 
 fn campo<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
-}
-
-/// The ready-made locks part of the signature notice.
-pub fn parte_candados(pr: u64, head: &str, borrados: &[Hallazgo]) -> String {
-    format!(
-        "candados: {}; aprobar --pr {pr} --sha {head} --candados-ok \"<M-NNN>: <motivo>\"",
-        resumen(borrados, 3)
-    )
 }
 
 /// Gate rows of the project's management (the recorded gate events).
@@ -144,18 +138,6 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     // The judge's own policy (REVISION-UNICA-PO): every PR needs the PO's
     // signature, so the notice always asks for it.
     let firmas = crate::firmar::politica(con_ui, configuradas)?;
-    let borrados = if campo(data, "candados_ok").trim().is_empty() {
-        borrados_de_pr(
-            a.git,
-            project,
-            campo(entry, "base"),
-            head,
-            &globs_de(project),
-        )
-    } else {
-        Vec::new()
-    };
-    let candados = (!borrados.is_empty()).then(|| parte_candados(pr, head, &borrados));
     let mut por_buzon: Vec<(String, Vec<String>)> = Vec::new();
     for firma in &firmas {
         let buzon = buzon_de_rol_en(a.root, firma).unwrap_or_default();
@@ -211,7 +193,6 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
                 mirar: None,
                 filas: &filas,
                 margen,
-                candados: candados.as_deref(),
             });
             let mut texto = format!("{ETIQUETA}{cuerpo}\n\n{mapa}");
             // The report's criteria table travels with the signature
@@ -248,7 +229,6 @@ pub struct LineaAviso<'a> {
     pub entry: &'a Value,
     pub data: &'a Value,
     pub firmas: &'a [String],
-    pub candados: Option<&'a str>,
     pub alcance: &'a str,
     pub reporte: Option<&'a str>,
     pub decisiones: Option<&'a str>,
@@ -262,8 +242,7 @@ pub struct LineaAviso<'a> {
 /// One-line notice body; the caller adds the `[encargo]` tag.
 ///
 /// Same truncation ladder as the Python original, step by step: scope,
-/// report path, decisions, head; with locks the summary and command
-/// survive whole.
+/// report path and head.
 pub fn linea_aviso(a: &LineaAviso) -> String {
     const TOPE: usize = 300;
     let texto = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
@@ -296,10 +275,6 @@ pub fn linea_aviso(a: &LineaAviso) -> String {
     ];
     if !pm.is_empty() {
         partes.insert(3, format!("PM {pm}"));
-    }
-    let candados = a.candados.unwrap_or("");
-    if !candados.is_empty() {
-        partes.push(candados.to_string());
     }
     let alcance = a.alcance;
     let reporte = a.reporte.unwrap_or("");
@@ -357,26 +332,11 @@ pub fn linea_aviso(a: &LineaAviso) -> String {
         cuerpo = cuerpo.replacen(&head12, &head7, 1);
     }
     if cuerpo.len() > tope {
-        if !candados.is_empty() {
-            let mut cola_corta = format!("{candados} {url} {token}");
-            if cola_corta.len() > tope {
-                cola_corta = format!("{candados} {token}");
-            }
-            let cabecera = cuerpo
-                .split_once(&format!(" {candados} "))
-                .map(|(antes, _)| antes)
-                .unwrap_or(&cuerpo);
-            cuerpo = format!(
-                "{} {cola_corta}",
-                cortar(cabecera, tope.saturating_sub(cola_corta.len() + 1)).trim_end()
-            );
-        } else {
-            let cola_corta = format!("{url} {token}");
-            cuerpo = format!(
-                "{} {cola_corta}",
-                cortar(&cuerpo, tope.saturating_sub(cola_corta.len() + 1)).trim_end()
-            );
-        }
+        let cola_corta = format!("{url} {token}");
+        cuerpo = format!(
+            "{} {cola_corta}",
+            cortar(&cuerpo, tope.saturating_sub(cola_corta.len() + 1)).trim_end()
+        );
     }
     cortar(&cuerpo, tope).to_string()
 }

@@ -1,5 +1,5 @@
 //! The «PR listo» notice of `registrar-pr` (replaces the Python tests of
-//! `register._avisar_pr_al_po`, `parte_candados` and `prefirma.aviso_sin_ui`).
+//! `register._avisar_pr_al_po` and `prefirma.aviso_sin_ui`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_avisos::testkit::EntornoFalso;
@@ -85,8 +85,11 @@ fn avisa_una_vez_por_head() {
     assert_eq!(buzones(root), texto);
 }
 
+/// CANDADOS-POR-LENTE: a deleted assertion no longer asks the technical role
+/// for `candados-ok` in the signature notice; the inverse lens classifies it
+/// and the motor seals or escalates.
 #[test]
-fn un_assert_borrado_pide_candados_en_el_encargo_de_firma() {
+fn un_assert_borrado_no_pide_candados_en_el_encargo_de_firma() {
     let d = repo();
     let p = d.app();
     let base = commit(
@@ -102,11 +105,8 @@ fn un_assert_borrado_pide_candados_en_el_encargo_de_firma() {
     let data = json!({"pr": 8, "pr_head": head, "pr_repo": "o/r"});
     assert!(llamar(root, &entry, &data).is_some());
     let texto = buzones(root);
-    assert!(texto.contains("candados: "), "{texto}");
-    assert!(
-        texto.contains(&format!("aprobar --pr 8 --sha {head} --candados-ok")),
-        "{texto}"
-    );
+    assert!(!texto.contains("candados: "), "{texto}");
+    assert!(!texto.contains("--candados-ok"), "{texto}");
     assert!(!texto.contains("--pide candados-ok"), "{texto}");
 }
 
@@ -320,61 +320,9 @@ fn with_ui_the_po_and_tecnica_mailboxes_each_get_the_encargo() {
     }
 }
 
-/// M-5349: the `--pide candados-ok` request is written to the mailbox that
-/// holds the authorization (técnica), resolved from the management, never
-/// to the PM that owns the pedido nor to a historic literal.
-#[test]
-fn the_candados_request_goes_to_the_declared_tecnica_mailbox() {
-    const PO: &str = "PO-de-prueba";
-    const TEC: &str = "TEC-de-prueba";
-    let d = repo();
-    let p = d.app();
-    std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
-    std::fs::write(
-        p.join(".agent-relay/proyecto.toml"),
-        "merge_autoriza = [\"tecnica\"]\n",
-    )
-    .unwrap();
-    let base = commit(
-        p,
-        "tests/test_a.py",
-        "def test_a():\n    assert 1 == 1\n    assert 2 == 2\n",
-    );
-    let head = commit(p, "tests/test_a.py", "def test_a():\n    assert 1 == 1\n");
-    let gestion = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(gestion.path().join(".agent-relay")).unwrap();
-    std::fs::write(
-        gestion.path().join(".agent-relay/proyecto.toml"),
-        format!(
-            "[roles.po]\nbuzon = \"{PO}\"\n\
-             [roles.tecnica]\nbuzon = \"{TEC}\"\n\
-             acciones = [\"aprobar:tecnica\", \"autoriza:candados-ok\"]\n"
-        ),
-    )
-    .unwrap();
-    let root = gestion.path().join("inbox");
-    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    let entry = json!({"id": "T-8--PM-x--1", "project": p.to_str().unwrap(), "base": base,
-                       "pm": "PM-x"});
-    let data = json!({"pr": 8, "pr_head": head, "pr_repo": "o/r"});
-    assert!(llamar(&root, &entry, &data).is_some());
-    let tec = std::fs::read_to_string(root.join(format!("{TEC}.md"))).unwrap_or_default();
-    assert!(tec.contains("candados: "), "{tec}");
-    assert!(tec.contains("--candados-ok"), "{tec}");
-    assert!(
-        !root.join("PM-x.md").exists(),
-        "the request must not go to the pedido's PM"
-    );
-    assert!(
-        !root.join("claude.md").exists(),
-        "the request must not go to the historic technical mailbox"
-    );
-}
-
 /// AVISOS-RESULTADO-A-EVENTO: one registration leaves one message in the
-/// signer's mailbox. When the signer also holds the lock authorization,
-/// the `--pide candados-ok` request rides inside the signature request
-/// instead of arriving as a second encargo.
+/// signer's mailbox, also when the signer holds the lock authorization: the
+/// locks no longer ride inside the signature request (CANDADOS-POR-LENTE).
 #[test]
 fn a_registration_with_locks_leaves_one_message_to_a_signer_that_authorizes() {
     const PO: &str = "PO-de-prueba";
@@ -406,16 +354,13 @@ fn a_registration_with_locks_leaves_one_message_to_a_signer_that_authorizes() {
     assert_eq!(filas.len(), 1, "{filas:#?}");
     let texto = &filas[0].text;
     assert!(texto.starts_with("[encargo] PR #8"), "{texto}");
-    assert!(texto.contains("candados: "), "{texto}");
-    assert!(
-        texto.contains(&format!("aprobar --pr 8 --sha {head} --candados-ok")),
-        "{texto}"
-    );
+    assert!(!texto.contains("candados: "), "{texto}");
 }
 
 /// PRECHEQUEO-UNICO (c): when the signer and the lock authorizer are
 /// different mailboxes, a registration with deleted assertions leaves one
-/// message, to the signer, carrying the locks line; the authorizer gets none.
+/// message, to the signer; the authorizer gets none (CANDADOS-POR-LENTE: the
+/// locks line is gone too).
 #[test]
 fn a_registration_with_locks_messages_only_the_signer() {
     const PO: &str = "PO-de-prueba";
@@ -456,7 +401,7 @@ fn a_registration_with_locks_messages_only_the_signer() {
         .messages()
         .unwrap();
     assert_eq!(filas.len(), 1, "{filas:#?}");
-    assert!(filas[0].text.contains("candados: "), "{}", filas[0].text);
+    assert!(!filas[0].text.contains("candados: "), "{}", filas[0].text);
     assert!(
         !root.join(format!("{TEC}.md")).exists(),
         "el autorizador no recibe un segundo encargo"

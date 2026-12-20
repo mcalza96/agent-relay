@@ -6,7 +6,7 @@
 
 use crate::avisos_real::EntornoReal;
 use crate::firma_nativa::{self, Juicio};
-use crate::firma_ops::{approve, candados_stamp};
+use crate::firma_ops::approve;
 use crate::firmante::{sesion_registrada, Firmante};
 use crate::merge_auto::{registrada, NoEncolado, Resultado};
 use crate::registro_preview::registrar_sin_preview;
@@ -15,7 +15,6 @@ use relay_config::buzon_de_rol_en;
 use relay_config::proyecto;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
-use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::recibos;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -93,30 +92,21 @@ fn sellar_candados(
     motivo: &str,
     firma: Option<&(String, String)>,
 ) -> Result<(), String> {
-    for pedido in recibos::pedidos_de_pr(a.root, a.pr) {
-        let datos = recibo(a.root, &pedido);
-        let mut firma_map = Map::new();
-        if let Some((h, s)) = firma {
-            firma_map.insert("buzon".into(), json!(a.buzon));
-            firma_map.insert("harness".into(), json!(h));
-            firma_map.insert("sesion".into(), json!(s));
-        }
-        let fijado = Some(a.sha)
-            .filter(|s| !s.is_empty())
-            .or_else(|| datos.get("pr_head").and_then(Value::as_str));
-        if let Some(cambios) = candados_stamp(
-            motivo,
-            fijado,
-            (!firma_map.is_empty()).then_some(&firma_map),
-        ) {
-            let cambio = Cambio {
-                datos: cambios.clone(),
-                ..Cambio::default()
-            };
-            recibo_escritor::actualizar(a.root, &pedido, &cambio, "aprobar")?;
-        }
+    let mut firma_map = Map::new();
+    if let Some((h, s)) = firma {
+        firma_map.insert("buzon".into(), json!(a.buzon));
+        firma_map.insert("harness".into(), json!(h));
+        firma_map.insert("sesion".into(), json!(s));
     }
-    Ok(())
+    crate::sello_candados::sellar(
+        a.root,
+        a.pr,
+        a.sha,
+        motivo,
+        (!firma_map.is_empty()).then_some(&firma_map),
+        None,
+        "aprobar",
+    )
 }
 
 fn aviso_falta_preview(a: &Aprobacion, pedidos: &[String]) -> Option<String> {
