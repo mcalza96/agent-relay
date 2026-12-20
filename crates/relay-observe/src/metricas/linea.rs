@@ -536,9 +536,10 @@ fn agregar(regs: &[Reg], fuente: String, denominador: String) -> Linea {
     }
 }
 
-/// Reads the line over `dir/tiempos.jsonl` (the machine registry dir) and
-/// builds measure 9 plus the structured section. A missing or unreadable
-/// file stays `sin dato`, it never estimates.
+/// Reads the line over `dir/tiempos.jsonl` (the machine registry dir, plus
+/// its rotated generation when the window reaches it) and builds measure 9
+/// plus the structured section. A missing or unreadable file stays
+/// `sin dato`, it never estimates.
 pub fn medir_linea(dir: Option<&Path>, v: &Ventana) -> (Medida, Linea) {
     let ruta = dir.map(|d| d.join("tiempos.jsonl"));
     let fuente = ruta
@@ -559,7 +560,7 @@ pub fn medir_linea(dir: Option<&Path>, v: &Ventana) -> (Medida, Linea) {
             l,
         );
     };
-    let Ok(texto) = std::fs::read_to_string(&ruta) else {
+    let Ok(texto) = relay_core::rotation::read_since_epoch(&ruta, v.inicio.utc) else {
         let l = Linea::vacia(fuente, "líneas de tiempos.jsonl en la ventana (n=0)".into());
         return (
             Medida::nueva(
@@ -632,18 +633,19 @@ pub fn medir_linea(dir: Option<&Path>, v: &Ventana) -> (Medida, Linea) {
 
 /// Reads only the recent tail of `tiempos.jsonl`: chunks from the end until
 /// the oldest complete line falls outside the window. Returns the tail text
-/// plus how many bytes were scanned, so tests can prove the whole file is
-/// never re-read. The registry file grows by appends in time order, so once
+/// plus how many bytes were scanned (so tests can prove the whole file is
+/// never re-read) and whether the scan reached the start of the file. The
+/// registry file grows by appends in time order, so once
 /// the oldest buffered line predates the window every earlier line does too.
 /// Lines without a parseable stamp never stop the scan (fail-open towards
 /// reading more, never towards dropping data).
-fn read_tail(path: &Path, window_start_utc: i64) -> std::io::Result<(String, u64)> {
+fn read_tail(path: &Path, window_start_utc: i64) -> std::io::Result<(String, u64, bool)> {
     use std::io::{Read, Seek, SeekFrom};
     const CHUNK: u64 = 64 * 1024;
     let mut file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
     if len == 0 {
-        return Ok((String::new(), 0));
+        return Ok((String::new(), 0, true));
     }
     let mut pos = len;
     // Chunks newest first: prepending each chunk to one buffer and
@@ -688,7 +690,36 @@ fn read_tail(path: &Path, window_start_utc: i64) -> std::io::Result<(String, u64
     for chunk in chunks.iter().rev() {
         tail.extend_from_slice(chunk);
     }
-    Ok((String::from_utf8_lossy(&tail).into_owned(), scanned))
+    Ok((
+        String::from_utf8_lossy(&tail).into_owned(),
+        scanned,
+        pos == 0,
+    ))
+}
+
+/// [`read_tail`] across the rotation: when the live file is read to its
+/// start without leaving the window, the rotated generation's tail comes
+/// first. A missing live file counts as read to its start.
+fn read_tail_rotated(path: &Path, window_start_utc: i64) -> std::io::Result<String> {
+    let older = || read_tail(&relay_core::rotation::rotated(path), window_start_utc);
+    let (text, whole) = match read_tail(path, window_start_utc) {
+        Ok((text, _, whole)) => (text, whole),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return older().map(|(text, _, _)| text).map_err(|_| e);
+        }
+        Err(e) => return Err(e),
+    };
+    if !whole {
+        return Ok(text);
+    }
+    let Ok((mut joined, _, _)) = older() else {
+        return Ok(text);
+    };
+    if !joined.is_empty() && !joined.ends_with('\n') {
+        joined.push('\n');
+    }
+    joined.push_str(&text);
+    Ok(joined)
 }
 
 /// The bytes of the line that starts at `inicio` and may continue into the
@@ -709,7 +740,7 @@ fn primera_linea(inicio: &[u8], siguientes: &[Vec<u8>]) -> Vec<u8> {
 
 /// The `trabajo` station with the most hours in the last 24 h, for the one
 /// panel row. `None` without a readable file or without rows. Reads only
-/// the 24 h tail of `tiempos.jsonl` (see [`read_tail`]): the panel
+/// the 24 h tail of `tiempos.jsonl` (see [`read_tail_rotated`]): the panel
 /// refreshes every few seconds and the full file is tens of MB.
 pub fn top_trabajo_24h(dir: &Path, ahora_utc: i64) -> Option<(String, f64)> {
     use super::fecha::Ts;
@@ -725,7 +756,7 @@ pub fn top_trabajo_24h(dir: &Path, ahora_utc: i64) -> Option<(String, f64)> {
         },
         dias: 1,
     };
-    let (texto, _) = read_tail(&dir.join("tiempos.jsonl"), start_utc).ok()?;
+    let texto = read_tail_rotated(&dir.join("tiempos.jsonl"), start_utc).ok()?;
     let (regs, _, _) = leer_registros(&texto, &v);
     if regs.is_empty() {
         return None;
@@ -1448,6 +1479,87 @@ mod tests {
         assert!(m.valor.starts_with("sin dato:"), "{}", m.valor);
     }
 
+    /// `n` registry lines ending at `fin`, one per minute, oldest first; the
+    /// first two fall a week before the window so `fuera_ventana` counts too.
+    fn registry_lines(fin: i64, n: i64) -> Vec<String> {
+        let cmds = ["dev_worktree entregar", "recursos slot", "inbox lanzar"];
+        (0..n)
+            .map(|i| {
+                let ts = if i < 2 { fin - 8 * 86_400 - i } else { fin - (n - i) * 60 };
+                format!(
+                    "{{\"ts\":{ts},\"cmd\":\"{}\",\"ms\":{},\"code\":0,\"git\":[{i},5],\"gh\":[0,0],\"lentas\":[]}}",
+                    cmds[(i % 3) as usize],
+                    60_000 + i * 1_000
+                )
+            })
+            .collect()
+    }
+
+    fn summary(l: &Linea) -> (usize, String, usize, Vec<(String, String)>) {
+        (
+            l.total_llamadas,
+            format!("{:.6}", l.total_horas),
+            l.fuera_ventana,
+            l.filas
+                .iter()
+                .map(|f| (f.estacion.clone(), format!("{:.6}", f.horas)))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_window_across_the_rotation_measures_like_one_file() {
+        // ROTAR-ARCHIVOS-RELAY: the older half of the registry sits in the
+        // rotated `tiempos.jsonl.1`; the measure over a window that covers
+        // both halves equals the measure over the unrotated file.
+        let v = ventana();
+        let lines = registry_lines(v.fin.utc, 40);
+        let whole = tempfile::tempdir().expect("tempdir");
+        std::fs::write(whole.path().join("tiempos.jsonl"), lines.join("\n") + "\n")
+            .expect("write whole");
+        let split = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            split.path().join("tiempos.jsonl.1"),
+            lines[..25].join("\n") + "\n",
+        )
+        .expect("write rotated");
+        std::fs::write(
+            split.path().join("tiempos.jsonl"),
+            lines[25..].join("\n") + "\n",
+        )
+        .expect("write current");
+        let (_, a) = medir_linea(Some(whole.path()), &v);
+        let (_, b) = medir_linea(Some(split.path()), &v);
+        assert_eq!(a.total_llamadas, 38, "38 lines in the window");
+        assert_eq!(summary(&a), summary(&b));
+    }
+
+    #[test]
+    fn top_24h_reads_the_rotated_file_when_the_current_one_is_younger() {
+        // The current file starts after the 24 h window opened: the panel
+        // row adds the rotated tail, same answer as the unrotated file.
+        let now = 1_800_000_000i64;
+        let lines = registry_lines(now, 40);
+        let whole = tempfile::tempdir().expect("tempdir");
+        std::fs::write(whole.path().join("tiempos.jsonl"), lines.join("\n") + "\n")
+            .expect("write whole");
+        let split = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            split.path().join("tiempos.jsonl.1"),
+            lines[..25].join("\n") + "\n",
+        )
+        .expect("write rotated");
+        std::fs::write(
+            split.path().join("tiempos.jsonl"),
+            lines[25..].join("\n") + "\n",
+        )
+        .expect("write current");
+        let a = top_trabajo_24h(whole.path(), now).expect("top whole");
+        let b = top_trabajo_24h(split.path(), now).expect("top split");
+        assert_eq!(a.0, b.0);
+        assert!((a.1 - b.1).abs() < 1e-9, "{a:?} vs {b:?}");
+    }
+
     #[test]
     fn top_24h_scans_only_the_tail() {
         // A large prefix outside the 24 h window plus a small recent
@@ -1471,7 +1583,7 @@ mod tests {
         let path = dir.path().join("tiempos.jsonl");
         std::fs::write(&path, &body).expect("write tiempos");
         let total = std::fs::metadata(&path).expect("metadata").len();
-        let (_, scanned) = read_tail(&path, start).expect("read tail");
+        let (_, scanned, _) = read_tail(&path, start).expect("read tail");
         assert!(
             scanned * 2 < total,
             "tail scan read {scanned} of {total} bytes"

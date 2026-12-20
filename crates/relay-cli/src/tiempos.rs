@@ -9,9 +9,17 @@
 
 #![forbid(unsafe_code)]
 
-use std::io::Write;
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// ROTAR-ARCHIVOS-RELAY: the registry rotates to `tiempos.jsonl.1` at
+/// 64 MB or after a week of growth, whichever comes first; the readers
+/// add the rotated file when their window reaches it. A week matches the
+/// default `relay metricas` window.
+const ROTACION: relay_core::rotation::Rotation = relay_core::rotation::Rotation {
+    max_bytes: 64 * 1024 * 1024,
+    max_age: Duration::from_secs(7 * 86_400),
+};
 
 static INICIO: OnceLock<(Instant, String)> = OnceLock::new();
 
@@ -56,7 +64,8 @@ fn linea(
     .to_string()
 }
 
-/// Appends this run's line, then exits with `code`. The directory is the
+/// Appends this run's line (rotating the registry when due), then exits
+/// with `code`. The directory is the
 /// machine registry dir (`AGENT_RELAY_DIR` when set, else `~/.agent-relay`),
 /// the same resolution every other caller shares.
 pub fn salir(code: i32) -> ! {
@@ -65,26 +74,20 @@ pub fn salir(code: i32) -> ! {
     {
         let ms = u64::try_from(inicio.elapsed().as_millis()).unwrap_or(u64::MAX);
         let _ = std::fs::create_dir_all(&dir);
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(dir.join("tiempos.jsonl"))
-        {
-            let _ = writeln!(
-                f,
-                "{}",
-                linea(
-                    comando,
-                    ms,
-                    code,
-                    &relay_core::medida::actual(),
-                    &Costo {
-                        propio: relay_core::proceso::uso_propio(),
-                        hijos: relay_core::proceso::uso_hijos(),
-                    },
-                )
-            );
-        }
+        let _ = relay_core::rotation::append_line(
+            &dir.join("tiempos.jsonl"),
+            &linea(
+                comando,
+                ms,
+                code,
+                &relay_core::medida::actual(),
+                &Costo {
+                    propio: relay_core::proceso::uso_propio(),
+                    hijos: relay_core::proceso::uso_hijos(),
+                },
+            ),
+            &ROTACION,
+        );
     }
     std::process::exit(code)
 }
