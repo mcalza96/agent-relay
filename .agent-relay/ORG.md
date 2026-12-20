@@ -19,8 +19,6 @@ Es el supervisor: escribe los tickets, resuelve lo escalado (`relay resolve`) y 
 - dev
 - dueno · sin-rojo, candados-ok
 - patrulla
-- pm · asignar
-- pm-ejecutable · buzón PM-ejecutable
 - po · aprobar:po, asignar
 - revisor
 - tecnica · aprobar:tecnica, mergear, cerrar, autoriza:sin-rojo, autoriza:candados-ok, autoriza:tope
