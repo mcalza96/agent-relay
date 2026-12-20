@@ -117,8 +117,12 @@ fn tablero_para(gestion: &Path, solo: Option<&str>) -> reunir::Tablero {
             })
         });
     }
-    let crudos = relay_log::receipts_at(&inbox);
-    let lanzamientos = relay_log::launches_at(&inbox);
+    // A review round is never the ticket's work (REVISOR-MUERE-CON-PEDIDO):
+    // its receipt neither decides the row nor makes it "in progress".
+    let mut crudos = relay_log::receipts_at(&inbox);
+    crudos.retain(|_, d| !crate::revisores::es_revision(d));
+    let mut lanzamientos = relay_log::launches_at(&inbox);
+    lanzamientos.retain(|e| !crate::revisores::es_revision(e));
     let en_log: BTreeSet<String> = lanzamientos
         .iter()
         .filter_map(|e| e.get("id").and_then(|v| v.as_str()).map(str::to_string))

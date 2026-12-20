@@ -98,6 +98,13 @@ pub trait Ejecutor {
     fn retirar_worktree(&self, _pedido: &str) -> Result<Option<String>, String> {
         Ok(None)
     }
+    /// Stops the live reviewers of a merged, closed or discarded `pedido`
+    /// and retires its pending rounds (REVISOR-MUERE-CON-PEDIDO). An error
+    /// keeps the outbox row pending, so the next pass retries. The default
+    /// does nothing, for executors that own no reviewers.
+    fn detener_revisores(&self, _pedido: &str) -> Result<(), String> {
+        Ok(())
+    }
     /// Enqueues the reviewer round for `head` of `pedido` (RONDA-POR-HEAD).
     /// The default does nothing, for executors that own no reviewers.
     fn lanzar_revisores(&self, _pedido: &str, _head: &str) -> Result<(), String> {
@@ -314,6 +321,31 @@ fn lanzar_revisores(
     }
 }
 
+/// Stop the reviewers of a terminal request; a failure stays pending and
+/// is retried on the next pass.
+fn detener_revisores(
+    base: &Connection,
+    cuando: &str,
+    aviso: &Aviso,
+    ejecutor: &dyn Ejecutor,
+    reporte: &mut Reporte,
+) {
+    let hecho = ejecutor
+        .detener_revisores(&aviso.pedido)
+        .and_then(|()| marcar_entregado(base, cuando, aviso));
+    let linea = match hecho {
+        Ok(()) => {
+            reporte.entregados += 1;
+            format!("revisores detenidos: {}", aviso.pedido)
+        }
+        Err(e) => {
+            reporte.omitidas += 1;
+            format!("revisores: {} sin detener ({e})", aviso.pedido)
+        }
+    };
+    reporte.lineas.push(linea);
+}
+
 /// Ask the harness to stop one attempt's session; a failure stays pending
 /// and tells the caller the stop is still unproven.
 fn detener_sesion(
@@ -522,6 +554,10 @@ pub fn entregar_avisos(
         }
         if aviso.destinatario == relay_core::efecto::DESTINO_REVISORES {
             lanzar_revisores(base, &cuando, &aviso, ejecutor, &mut reporte);
+            continue;
+        }
+        if aviso.destinatario == relay_core::efecto::DESTINO_DETENER_REVISORES {
+            detener_revisores(base, &cuando, &aviso, ejecutor, &mut reporte);
             continue;
         }
         if aviso.destinatario == relay_core::efecto::DESTINO_RETIRAR {

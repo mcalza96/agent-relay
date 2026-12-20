@@ -91,7 +91,8 @@ pub(super) fn reencolar(p: &Pedido) -> Result<Transicion, Rechazo> {
 }
 
 pub(super) fn mergear(p: &Pedido) -> Result<Transicion, Rechazo> {
-    Ok(mover(p, Estado::Mergeado, vec![]))
+    // A merged head has nothing left to review (REVISOR-MUERE-CON-PEDIDO).
+    Ok(mover(p, Estado::Mergeado, vec![Efecto::StopReviewers]))
 }
 
 /// MD-7: the merge verdict is a transition. Green only publishes the

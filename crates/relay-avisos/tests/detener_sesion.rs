@@ -1,7 +1,8 @@
 #![allow(clippy::expect_used)]
 //! SESION-DETENER-AL-CERRAR: a dropped or discarded attempt stops its
 //! session once through the executor; a harness that cannot interrupt
-//! leaves a reason line and stops nothing.
+//! leaves a reason line and stops nothing. REVISOR-MUERE-CON-PEDIDO: a
+//! discarded order stops its reviewers once through the same executor.
 
 use std::cell::RefCell;
 
@@ -109,6 +110,7 @@ impl Mundo {
 /// Executor double: records stop requests; `rechaza` makes it refuse.
 struct Motor {
     detenidas: RefCell<Vec<(String, String)>>,
+    revisores: RefCell<Vec<String>>,
     rechaza: Option<&'static str>,
 }
 
@@ -116,6 +118,7 @@ impl Motor {
     fn nuevo(rechaza: Option<&'static str>) -> Self {
         Self {
             detenidas: RefCell::new(Vec::new()),
+            revisores: RefCell::new(Vec::new()),
             rechaza,
         }
     }
@@ -132,6 +135,13 @@ impl Ejecutor for Motor {
         self.detenidas
             .borrow_mut()
             .push((pedido.to_string(), sesion.to_string()));
+        Ok(())
+    }
+    fn detener_revisores(&self, pedido: &str) -> Result<(), String> {
+        if let Some(motivo) = self.rechaza {
+            return Err(motivo.to_string());
+        }
+        self.revisores.borrow_mut().push(pedido.to_string());
         Ok(())
     }
     fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
@@ -180,5 +190,44 @@ fn harness_without_interrupt_leaves_a_reason_line() {
             .any(|l| l.contains("detener: P-9") && l.contains("harness cannot interrupt")),
         "lines: {:?}",
         reporte.lineas
+    );
+}
+
+#[test]
+fn discarded_order_stops_its_reviewers_once() {
+    let mundo = Mundo::con(descartado());
+    let motor = Motor::nuevo(None);
+    let reporte = mundo.pasa(&motor, 0);
+    assert_eq!(*motor.revisores.borrow(), vec![PEDIDO.to_string()]);
+    assert!(
+        reporte
+            .lineas
+            .iter()
+            .any(|l| l == "revisores detenidos: P-9"),
+        "lines: {:?}",
+        reporte.lineas
+    );
+    mundo.pasa(&motor, 1);
+    assert_eq!(motor.revisores.borrow().len(), 1, "delivered once");
+}
+
+#[test]
+fn reviewers_that_cannot_be_stopped_stay_pending() {
+    let mundo = Mundo::con(descartado());
+    let reporte = mundo.pasa(&Motor::nuevo(Some("still running")), 0);
+    assert!(
+        reporte
+            .lineas
+            .iter()
+            .any(|l| l.contains("revisores: P-9") && l.contains("still running")),
+        "lines: {:?}",
+        reporte.lineas
+    );
+    let motor = Motor::nuevo(None);
+    mundo.pasa(&motor, 1);
+    assert_eq!(
+        *motor.revisores.borrow(),
+        vec![PEDIDO.to_string()],
+        "retried"
     );
 }
