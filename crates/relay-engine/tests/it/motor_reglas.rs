@@ -698,7 +698,7 @@ fn detenido_sin_causa_avisa_al_pm_con_sus_dos_salidas() {
     assert_eq!(e.avisos.len(), 1);
     assert!(e.avisos[0]
         .2
-        .contains("relay inbox lanzar /g/inbox --pm PM-x --ticket T-1 --retry"));
+        .contains("relay inbox lanzar /g/inbox --ticket T-1 --retry"));
     assert!(e.avisos[0]
         .2
         .contains("relay dev_worktree descartar /g/inbox --pedido r1"));

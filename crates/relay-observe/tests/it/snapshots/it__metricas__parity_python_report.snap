@@ -23,7 +23,6 @@ expression: "informe.markdown().replace(&tmp, \"<TMP>\")"
 | 10. Línea (estaciones) | sin dato: línea por estación (sin dir de máquina) | tiempos.jsonl (sin dir de máquina) | líneas de tiempos.jsonl en la ventana (n=0) | 2026-11-23 |
 | 11. Pérdidas del flujo (etapas) | sin dato: pérdidas por etapa (sin Lanzado en la ventana) | inbox/.relay/eventos.db eventos (Lanzado, Arrancado, Entregado, PrAbierta, Descartado, Cerrado) + git log --merges repo | pedidos con Lanzado en la ventana (n=0) | 2026-11-23 |
 | 12. Latencia del despertar envío→entrega | sin dato: latencia envío→entrega del despertar (sin pares en la ventana) | eventos.db (mensaje.enviado → aviso.despertado) | despertares entregados en la ventana con envío registrado (n=0 de 0) | 2026-11-23 |
-| 14. Actos de PM · PM-rust | retirable: sí (juicio en 3 d: 0) · sin actos en la ventana | eventos.db: EncoladaMerge/Devuelto/Approved{pm}/RevisionPm por actor; Lanzado y Descartado (descartar) por el PM del pedido; sombra = todas las lentes (Revisado) ok sobre el head; mensaje.enviado por emisor y clase; tickets redactados: sin dato (el alta no registra autor) | actos del buzón por día UTC en la ventana; retirable: 0 de juicio en los últimos 3 días hasta el fin de la ventana | 2026-11-23 |
 
 ## Línea
 

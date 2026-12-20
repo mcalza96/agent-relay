@@ -91,6 +91,11 @@ impl Ejecutor for EfectosMotor<'_> {
         relay_config::buzon_de_rol_en(self.raiz, rol)
     }
 
+    fn es_buzon_de_rol(&self, buzon: &str) -> bool {
+        let cfg = crate::avisos_real::config_de(self.raiz);
+        relay_config::roles::es_pm(buzon, &cfg)
+    }
+
     fn publicar_estado(&self, pedido: &str, head: &str, verde: bool) -> Result<(), String> {
         let proyecto = crate::receipt_base::show(self.raiz, pedido)
             .and_then(|d| d.get("project").cloned())
@@ -160,7 +165,8 @@ impl Ejecutor for EfectosMotor<'_> {
     }
 
     fn pm_del_ticket(&self, ticket: &str) -> Option<String> {
-        pm_de_filas(self.lecturas().filas, ticket)
+        let cfg = crate::avisos_real::config_de(self.raiz);
+        pm_de_filas(self.lecturas().filas, ticket, &cfg)
     }
 
     fn dueno(&self) -> Option<String> {
@@ -338,13 +344,14 @@ fn situacion_con(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> Situacion {
     }
 }
 
-/// Every STATUS board row (COMPROMISO-C2): ticket, lane PM if the cell
-/// names one (same `PM-` rule as [`pm_del_ticket`]), and the written
-/// state normalized through `estado_escrito`. Duplicate rows for one
+/// Every STATUS board row (COMPROMISO-C2): ticket, lane holder if the cell
+/// names a managed role mailbox (same rule as [`pm_del_ticket`]), and the
+/// written state normalized through `estado_escrito`. Duplicate rows for one
 /// ticket collapse to the first, like every other board reader here.
 #[must_use]
 pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
     let gestion = raiz.parent().unwrap_or(raiz);
+    let cfg = crate::avisos_real::config_de(raiz);
     let filas = crate::proyeccion::lanzables(&crate::proyeccion::Entrada {
         gestion,
         casa: None,
@@ -375,7 +382,7 @@ pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
                     .trim_matches(|ch| ch == '*' || ch == ' ')
                     .to_string()
             })
-            .filter(|c| c.starts_with("PM-"));
+            .filter(|c| relay_config::roles::es_pm(c, &cfg));
         let state = celdas
             .get(3)
             .and_then(|c| crate::proyeccion::estado_escrito(c))
@@ -391,14 +398,19 @@ pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
     rows
 }
 
-/// PM that owns the board row of `ticket` (its `Lane` cell), if any.
+/// Holder that owns the board row of `ticket` (its `Lane` cell), if any.
 #[must_use]
 pub fn pm_del_ticket(raiz: &Path, ticket: &str) -> Option<String> {
     let gestion = raiz.parent().unwrap_or(raiz);
-    pm_de_filas(&relay_core::status_table::board_rows(gestion), ticket)
+    let cfg = crate::avisos_real::config_de(raiz);
+    pm_de_filas(&relay_core::status_table::board_rows(gestion), ticket, &cfg)
 }
 
-fn pm_de_filas(filas: &[(String, String, Vec<String>)], ticket: &str) -> Option<String> {
+fn pm_de_filas(
+    filas: &[(String, String, Vec<String>)],
+    ticket: &str,
+    cfg: &relay_config::ProyectoConfig,
+) -> Option<String> {
     filas
         .iter()
         .find(|(_, id, _)| id == ticket)
@@ -408,7 +420,7 @@ fn pm_de_filas(filas: &[(String, String, Vec<String>)], ticket: &str) -> Option<
                 .trim_matches(|ch| ch == '*' || ch == ' ')
                 .to_string()
         })
-        .filter(|c| c.starts_with("PM-"))
+        .filter(|c| relay_config::roles::es_pm(c, cfg))
 }
 
 /// COMPROMISO C3: whether the holder `buzon` is gone. A `dev-` holder is
@@ -526,13 +538,6 @@ fn buzon_existe(raiz: &Path, buzon: &str) -> bool {
     {
         return true;
     }
-    if buzon.starts_with("PM-") {
-        return match crate::destinatario::registro(raiz) {
-            Ok(m) if m.is_empty() => true,
-            Ok(m) => m.contains_key(buzon),
-            Err(_) => true,
-        };
-    }
     buzon == crate::avisos_real::asistente(raiz)
 }
 
@@ -542,11 +547,24 @@ mod tests {
 
     use super::*;
     use serde_json::json;
+
+    /// Declares role mailboxes in the gestion's config.
+    fn declara(gestion: &std::path::Path, pares: &[(&str, &str)]) {
+        let dir = gestion.join(".agent-relay");
+        std::fs::create_dir_all(&dir).unwrap();
+        let texto: String = pares
+            .iter()
+            .map(|(rol, buzon)| format!("[roles.{rol}]\nbuzon = \"{buzon}\"\n"))
+            .collect();
+        std::fs::write(dir.join("proyecto.toml"), texto).unwrap();
+    }
+
     #[test]
     fn board_rows_read_ticket_lane_and_written_state() {
         let dir = tempfile::tempdir().unwrap();
         let gestion = dir.path();
         std::fs::create_dir_all(gestion.join("epic-x")).unwrap();
+        declara(gestion, &[("pm-x", "PM-x"), ("pm-y", "PM-y")]);
         std::fs::write(
             gestion.join("epic-x").join("STATUS.md"),
             "| Ticket | Lane | Depends on | Estado |\n\
@@ -575,6 +593,7 @@ mod tests {
     fn una_pasada_lee_el_tablero_una_vez() {
         let dir = tempfile::tempdir().unwrap();
         let gestion = dir.path();
+        declara(gestion, &[("pm-x", "PM-x"), ("pm-y", "PM-y")]);
         let status = gestion.join("epic-x").join("STATUS.md");
         std::fs::create_dir_all(gestion.join("epic-x")).unwrap();
         std::fs::write(

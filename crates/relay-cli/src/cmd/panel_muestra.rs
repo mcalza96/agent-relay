@@ -99,6 +99,7 @@ pub fn muestra(
         None => return ciega(),
     };
     let po = relay_config::po_de_en(&inbox);
+    let cfg = relay_engine::avisos_real::config_de(&inbox);
     // The PO row: without a registry entry there is no session, and that is
     // `sin sesión`, never a blind sample on its own.
     let po_dato = mapa.get(po.as_str());
@@ -113,7 +114,7 @@ pub fn muestra(
     orden.sort();
     let mut pms = Vec::new();
     for buzon in orden {
-        if *buzon == po || !buzon.starts_with("PM-") {
+        if *buzon == po || !relay_config::roles::es_pm(buzon, &cfg) {
             continue;
         }
         let dato = &mapa[buzon.as_str()];
@@ -146,6 +147,17 @@ pub fn muestra(
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    /// Declares role mailboxes in the gestion's config.
+    fn declara(gestion: &std::path::Path, pares: &[(&str, &str)]) {
+        let dir = gestion.join(".agent-relay");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let texto: String = pares
+            .iter()
+            .map(|(rol, buzon)| format!("[roles.{rol}]\nbuzon = \"{buzon}\"\n"))
+            .collect();
+        std::fs::write(dir.join("proyecto.toml"), texto).expect("write");
+    }
 
     fn observar_fijo(estados: HashMap<String, Estado>) -> impl Fn(&str, &str) -> Option<Estado> {
         move |_: &str, sid: &str| estados.get(sid).copied()
@@ -195,6 +207,7 @@ mod pruebas {
         let dir = tempfile::tempdir().expect("tempdir");
         let inbox = dir.path().join("inbox");
         std::fs::create_dir_all(&inbox).expect("mkdir");
+        declara(dir.path(), &[("pm-a", "PM-a")]);
         std::fs::write(
             inbox.join(".pm-sessions.json"),
             r#"{"PM-a": {"id": "ses_a", "harness": "codex"}}"#,
@@ -241,6 +254,15 @@ mod pruebas {
         let dir = tempfile::tempdir().expect("tempdir");
         let inbox = dir.path().join("inbox");
         std::fs::create_dir_all(&inbox).expect("mkdir");
+        declara(
+            dir.path(),
+            &[
+                ("pm-a", "PM-a"),
+                ("pm-b", "PM-b"),
+                ("pm-legacy", "PM-legacy"),
+                ("pm-vieja", "PM-vieja"),
+            ],
+        );
         std::fs::write(
             inbox.join(".pm-sessions.json"),
             r#"{"PM-b": {"id": "ses_b", "harness": "opencode"},

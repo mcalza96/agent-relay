@@ -27,13 +27,7 @@ fn gestionado(root: &Path, buzon: &str) -> bool {
         return true;
     }
     let config = relay_engine::avisos_real::config_de(root);
-    ["po", "tecnica"].iter().any(|rol| {
-        config
-            .roles
-            .get(*rol)
-            .and_then(|e| e.buzon.as_deref())
-            .is_some_and(|b| b == buzon)
-    })
+    relay_config::roles::es_pm(buzon, &config)
 }
 
 /// Sessions the registry knows (current or replaced): only their title

@@ -165,7 +165,7 @@ pub fn asegurar_compromiso(
     base: &rusqlite::Connection,
     req: &EnsureRequest<'_>,
 ) -> Result<Asegurado, crate::Error> {
-    asegurar(base, req, None, PLAZO_SECS)
+    asegurar(base, req, None, PLAZO_SECS, None)
 }
 
 /// Like [`asegurar_compromiso`], with the effective term the row's `vence_ts`
@@ -177,7 +177,7 @@ pub fn asegurar_con_plazo(
     req: &EnsureRequest<'_>,
     plazo: i64,
 ) -> Result<Asegurado, crate::Error> {
-    asegurar(base, req, None, plazo)
+    asegurar(base, req, None, plazo, None)
 }
 
 /// Like [`asegurar_compromiso`], stamping the generating mandate
@@ -189,7 +189,18 @@ pub fn asegurar_con_raiz(
     req: &EnsureRequest<'_>,
     raiz: &str,
 ) -> Result<Asegurado, crate::Error> {
-    asegurar(base, req, Some(raiz), PLAZO_SECS)
+    asegurar(base, req, Some(raiz), PLAZO_SECS, None)
+}
+
+/// Like [`asegurar_compromiso`], with the project's top role: its mailbox
+/// outranks any other holder on the object, so an escalation to the PO keeps
+/// the PO's own commitment instead of merging it into a lower rung's row.
+pub fn asegurar_para_arriba(
+    base: &rusqlite::Connection,
+    req: &EnsureRequest<'_>,
+    arriba: &str,
+) -> Result<Asegurado, crate::Error> {
+    asegurar(base, req, None, PLAZO_SECS, Some(arriba))
 }
 
 /// Stamp `root` on `row` when it does not carry it yet, and re-read the row.
@@ -209,26 +220,26 @@ fn estampar_raiz(
 }
 
 /// Whether `requester` takes over the object's open commitment held by
-/// `holder` (COMPROMISO-UNO-POR-OBJETO). The ladder runs dev → PM → roles
-/// (PO, technical, owner) and only climbs: a launch hands the ticket to its
-/// dev; a live dev keeps it until the ladder closes its row (the PM then
-/// takes the debt); a PM never takes it back from a role it escalated to.
-/// A holder of the same rung keeps it: re-ensuring producers (the board,
-/// stuck tickets) would otherwise flip it every pass.
-fn toma(holder: &str, requester: &str) -> bool {
-    fn peldano(buzon: &str) -> u8 {
+/// `holder` (COMPROMISO-UNO-POR-OBJETO). The ladder runs dev → roles and
+/// only climbs: a launch hands the ticket to its dev, a live dev keeps it
+/// until the ladder closes its row, and the project's top role (`arriba`,
+/// the PO) outranks every other holder. A holder of the same rung keeps
+/// it: re-ensuring producers (the board, stuck tickets) would otherwise
+/// flip it every pass.
+fn toma(holder: &str, requester: &str, arriba: Option<&str>) -> bool {
+    fn peldano(buzon: &str, arriba: Option<&str>) -> u8 {
         if buzon.starts_with("dev-") {
             0
-        } else if buzon.starts_with("PM-") {
-            1
-        } else {
+        } else if Some(buzon) == arriba {
             2
+        } else {
+            1
         }
     }
     if holder == requester {
         return true;
     }
-    match (peldano(holder), peldano(requester)) {
+    match (peldano(holder, arriba), peldano(requester, arriba)) {
         (_, 0) => true,
         (0, _) => false,
         (h, r) => r > h,
@@ -250,6 +261,7 @@ fn asegurar(
     req: &EnsureRequest<'_>,
     root: Option<&str>,
     plazo: i64,
+    arriba: Option<&str>,
 ) -> Result<Asegurado, crate::Error> {
     if !relay_log::compromiso::objeto_valido(req.object) {
         return Err(crate::Error::Drenaje(format!(
@@ -264,7 +276,7 @@ fn asegurar(
         let mut existing = existing;
         let mut is_new = false;
         // The taker brings its head along; a kept row keeps its own.
-        let (holder, object) = if toma(&existing.para, req.holder) {
+        let (holder, object) = if toma(&existing.para, req.holder, arriba) {
             (req.holder.to_string(), req.object.to_string())
         } else {
             (
@@ -371,21 +383,31 @@ fn asegurar(
 /// Whether delivering `texto` from `de` to `para` opens an obligation
 /// (OBLIGATIONS-ONE-STORE: every message that asks for action is a row in
 /// `eventos.db`, never a pattern over mailbox text):
-/// - an `[encargo]` to a PM mailbox, from a person, or (S1) from a system
+/// - an `[encargo]` to a role mailbox, from a person, or (S1) from a system
 ///   sender that declared the object whose event fulfils it (`con_objeto`);
 /// - a `[bloqueo]` from a person (a dev, a PM, the PO);
 /// - a `[decisión]` from a PM to a mailbox that is not a PM (a question to the
 ///   PO). The PO's `[decisión]` to a PM is a directive and opens nothing.
+///
+/// The mailboxes of the roles come from `cfg`: no name decides a role.
 #[must_use]
-pub fn abre(texto: &str, de: &str, para: &str, con_objeto: bool) -> bool {
+pub fn abre(
+    texto: &str,
+    de: &str,
+    para: &str,
+    con_objeto: bool,
+    cfg: &relay_config::ProyectoConfig,
+) -> bool {
     if de == para {
         return false;
     }
     let persona = !es_sistema(de);
+    let po = relay_config::po_de(cfg);
+    let es_pm = |buzon: &str| buzon != po && relay_config::roles::es_pm(buzon, cfg);
     match etiqueta(texto).as_str() {
-        "encargo" => para.starts_with("PM-") && (con_objeto || persona),
+        "encargo" => es_pm(para) && (con_objeto || persona),
         "bloqueo" => persona,
-        "decisión" | "decision" => persona && de.starts_with("PM-") && !para.starts_with("PM-"),
+        "decisión" | "decision" => persona && es_pm(de) && !es_pm(para),
         _ => false,
     }
 }

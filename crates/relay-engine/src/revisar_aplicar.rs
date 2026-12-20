@@ -135,10 +135,11 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
     let actual = datos.clone().unwrap_or_else(|| json!({}));
     let ticket = texto_opt(&entry, "ticket").or_else(|| texto_opt(&actual, "ticket"));
     let po = buzon_de_rol_en(r.root, "po").unwrap_or_default();
-    let es_pm = !r.por.is_empty() && (r.por == po || r.por.starts_with("PM-"));
+    let cfg = crate::avisos_real::config_de(r.root);
+    let es_pm = relay_config::roles::es_pm(r.por, &cfg);
     // A request the PO created has no owning PM: any PM may review it.
     let propio = texto_opt(&actual, "propio").is_some();
-    let dueno = if propio && r.por.starts_with("PM-") {
+    let dueno = if propio && es_pm {
         Some(r.por)
     } else {
         texto_opt(&entry, "pm")

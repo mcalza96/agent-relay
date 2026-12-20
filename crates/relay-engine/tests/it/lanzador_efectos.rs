@@ -313,9 +313,7 @@ fn a_blocked_launch_is_a_task_with_relaunch_and_discard_and_an_uncertain_one_a_r
     let (clase, t) = texto(root, &b, "preparación rechazada.");
     assert_eq!(clase, "tecnico");
     assert!(t.starts_with("[encargo] T: preparación rechazada."));
-    assert!(
-        t.contains("inbox lanzar /g/inbox --pm PM-a --ticket T --prompt /g/T.md --retry --causa")
-    );
+    assert!(t.contains("inbox lanzar /g/inbox --ticket T --prompt /g/T.md --retry --causa"));
     assert!(t.contains("descartar /g/inbox --pedido P1 --causa"));
     for cause in [
         "rojo-dev",

@@ -167,7 +167,7 @@ pub fn texto_turno(
     if let Some(linea) = linea {
         return ancla_en(&foco, &[linea.to_string()]);
     }
-    if es_pm(buzon, po) {
+    if es_pm(buzon, proyecto)? {
         return ancla_pm(ent, proyecto, &foco, buzon, po);
     }
     ancla_en(&foco, &[])

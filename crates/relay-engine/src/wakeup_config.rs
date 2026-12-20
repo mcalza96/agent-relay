@@ -42,17 +42,10 @@ pub fn leer_para(base: Option<&Path>) -> Result<ProyectoConfig, String> {
     }
 }
 
-/// ¿Tiene `buzon` sesión gestionada?
+/// ¿Tiene `buzon` sesión gestionada? El buzón de un rol declarado (el PO
+/// incluido) la tiene; el nombre del buzón no decide nada.
 pub fn gestionada(buzon: &str, cfg: &ProyectoConfig) -> bool {
-    if buzon.is_empty() {
-        return false;
-    }
-    if es_pm(buzon, cfg) {
-        return true;
-    }
-    ["po", "tecnica"]
-        .iter()
-        .any(|rol| relay_config::buzon_de_rol_de(cfg, rol).as_deref() == Some(buzon))
+    es_pm(buzon, cfg)
 }
 
 /// `(harness, modelo)` del `rol` para el lanzador y el despertar.

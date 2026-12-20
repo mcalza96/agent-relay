@@ -26,6 +26,12 @@ fn caso(rama: &str) -> Caso {
     let root = gestion.join("inbox");
     let project = repo.app().to_path_buf();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
+    std::fs::write(
+        root.join(".agent-relay/proyecto.toml"),
+        "[roles.pm]\nbuzon = \"PM-nucleo\"\n",
+    )
+    .unwrap();
     repo.write(
         ".agent-relay/proyecto.toml",
         &format!("gestion = '{}'\nui = false\n", gestion.display()),

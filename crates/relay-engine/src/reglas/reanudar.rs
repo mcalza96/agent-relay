@@ -53,10 +53,9 @@ pub(crate) fn resolver_encargo(inbox: &Path, pm: &str, ticket: &str, pedido: &st
     let _ = buzon.anotar_no_leido(&mid, "sistema: pedido ya no está detenido", cuando);
 }
 
-fn salidas(inbox: &Path, entry: &Value, pid: &str, ticket: &str, motivo: &str) -> String {
-    let pm = texto_lleno(entry, "pm").unwrap_or("");
+fn salidas(inbox: &Path, pid: &str, ticket: &str, motivo: &str) -> String {
     format!(
-        "relanza con `relay inbox lanzar {i} --pm {pm} --ticket {ticket} --retry --causa CAUSA` \
+        "relanza con `relay inbox lanzar {i} --ticket {ticket} --retry --causa CAUSA` \
          o descarta con `relay dev_worktree descartar {i} --pedido {pid} --causa CAUSA` \
          (CAUSA de la lista cerrada: {causas}; contexto: {motivo})",
         i = inbox.display(),
@@ -169,7 +168,7 @@ impl Regla for Reanudar<'_> {
                 let motivo = format!("dependencia {de} resuelta");
                 let texto = format!(
                     "[encargo] {ticket}: {id} esperaba {de} (cerrado); {}",
-                    salidas(ctx.inbox, entry, &id, &ticket, &motivo)
+                    salidas(ctx.inbox, &id, &ticket, &motivo)
                 );
                 ctx.efectos
                     .avisar(&pm, &ticket, Some("resume:retomar"), &texto);
@@ -187,7 +186,7 @@ impl Regla for Reanudar<'_> {
                     let motivo = "pedido detenido sin commit ni dependencia abierta";
                     let texto = format!(
                         "[encargo] {ticket}: {id} {motivo}; {}",
-                        salidas(ctx.inbox, entry, &id, &ticket, motivo)
+                        salidas(ctx.inbox, &id, &ticket, motivo)
                     );
                     let clave = clave_sin_causa(&id);
                     ctx.efectos.avisar(&pm, &ticket, Some(&clave), &texto);

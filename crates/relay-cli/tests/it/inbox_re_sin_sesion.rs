@@ -73,6 +73,12 @@ fn mundo() -> tempfile::TempDir {
     // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
     // fixture provisions the marker the writer would create on first send.
     std::fs::create_dir_all(tmp.path().join(".relay")).expect("mailbox marker");
+    std::fs::create_dir_all(tmp.path().join(".agent-relay")).expect("config dir");
+    std::fs::write(
+        tmp.path().join(".agent-relay/proyecto.toml"),
+        "[roles.pm]\nbuzon = \"PM-x\"\n",
+    )
+    .expect("config");
     std::fs::write(
         tmp.path().join(".pm-sessions.json"),
         r#"{"claude": {"id": "ses_claude", "harness": "opencode"}}"#,

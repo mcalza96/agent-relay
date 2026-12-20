@@ -85,6 +85,12 @@ struct Aviso {
 pub trait Ejecutor {
     /// Mailbox that holds `rol` today, from the project registry.
     fn buzon_de_rol(&self, rol: &str) -> Option<String>;
+    /// Whether `buzon` is the mailbox of a declared role: the name of a
+    /// mailbox decides nothing. Default: false, for doubles that own no
+    /// project registry.
+    fn es_buzon_de_rol(&self, _buzon: &str) -> bool {
+        false
+    }
     /// Publishes the `agent-relay/gate` status of `head` for `pedido`.
     fn publicar_estado(&self, pedido: &str, head: &str, verde: bool) -> Result<(), String>;
     /// Stops the harness session of a closed, dropped or discarded attempt.
@@ -1330,7 +1336,7 @@ fn asegurar_pm(
     let plazo = plazo_efectivo(ejecutor);
     let pm = ejecutor
         .pm_del_ticket(ticket)
-        .or_else(|| e.de.starts_with("PM-").then(|| e.de.clone()));
+        .or_else(|| ejecutor.es_buzon_de_rol(&e.de).then(|| e.de.clone()));
     let Some(pm) = pm else {
         return Ok(());
     };
@@ -1338,7 +1344,7 @@ fn asegurar_pm(
         return Ok(());
     }
     let objeto = format!("ticket:{ticket}");
-    let de = if e.de.starts_with("PM-") {
+    let de = if ejecutor.es_buzon_de_rol(&e.de) {
         e.de.clone()
     } else {
         REMITENTE.to_string()
