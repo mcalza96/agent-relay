@@ -14,5 +14,5 @@ pub mod motivo;
 
 pub use deps::{deps_crudos, deps_fila, sin_campos, sin_lanzar};
 pub use espera::{espera, glob_match, minutos_de_instante, resolver_espera, Espera, EstadoEspera};
-pub use evaluar::{evaluar, evaluar_sin_cupo, Candidato, Cupo, Fila, Proyeccion};
+pub use evaluar::{evaluar, evaluar_sin_cupo, Candidato, Cupo, Fila, Outcome, Proyeccion};
 pub use motivo::Motivo;

@@ -16,6 +16,21 @@ use std::path::Path;
 /// Written states a launch refuses (`deferred`/`dropped` by hand, `closed` synced from main).
 const NOT_LAUNCHABLE: [&str; 3] = ["deferred", "dropped", "closed"];
 
+/// Queue-entry field: the predecessors an order waits on before launching.
+/// `inbox lanzar` records it and the launcher resolves it (a closed
+/// predecessor releases the order, a discarded one keeps it queued for the
+/// supervisor).
+pub const PREDECESSORS: &str = "predecessors";
+
+/// Whether a queue entry is recorded waiting on its predecessors.
+#[must_use]
+pub fn is_waiting(datos: &Value) -> bool {
+    datos
+        .get(PREDECESSORS)
+        .and_then(Value::as_array)
+        .is_some_and(|lista| !lista.is_empty())
+}
+
 /// An owner exception cited in the row: `[decisión-dueño] M-NNN` or `decisiones/<file>.md`.
 #[must_use]
 pub fn cites_exception(text: &str) -> bool {
@@ -188,6 +203,47 @@ pub fn rechazo_orden(gestion: &Path, ticket: &str, depende: &str) -> Option<Stri
     None
 }
 
+/// Predecessors of `ticket` still open over the launch view `vista`: the
+/// STATUS cell's dependencies and the ticket file's own declaration,
+/// filtered by the very closed set `lanzables` reads ([`deps_fila`]).
+fn open_predecessors_in(
+    vista: &crate::proyeccion::armar::Reunion,
+    gestion: &Path,
+    ticket: &str,
+    filas: &[(String, String, Vec<String>)],
+) -> Vec<String> {
+    let cerradas = vista.cerradas_para();
+    let mut abiertos: BTreeSet<String> = BTreeSet::new();
+    for (_, id, celdas) in filas {
+        if id != ticket {
+            continue;
+        }
+        abiertos.extend(
+            crate::lanzables::deps_fila(cell(celdas, 2), ticket, &cerradas)
+                .into_iter()
+                .filter(|d| !is_reference(d)),
+        );
+    }
+    abiertos.extend(
+        crate::proyeccion::tickets::depende_declarada(gestion, ticket)
+            .into_iter()
+            .filter(|d| !cerradas.contains(d) && d != ticket),
+    );
+    abiertos.into_iter().collect()
+}
+
+/// Predecessors still holding `ticket`'s launch (empty when it may launch):
+/// the one dependency check, shared with `lanzables`.
+#[must_use]
+pub fn open_predecessors(gestion: &Path, ticket: &str) -> Vec<String> {
+    open_predecessors_in(
+        &crate::proyeccion::vista(gestion),
+        gestion,
+        ticket,
+        &board_rows(gestion),
+    )
+}
+
 /// The launch refusal for `ticket`, or `None` when it may launch.
 ///
 /// One row in `epic-*/STATUS.md` is required (none and several refuse),
@@ -229,53 +285,23 @@ pub fn refusal(gestion: &Path, ticket: &str, retry: bool) -> Option<String> {
         return Some(motivo);
     }
     if !own.is_empty() && !own.iter().any(|c| cites_exception(&c.join(" "))) {
-        // Closed rows and archived tickets (`plan.oportunidades`, the
-        // launchables' view).
-        let closed: BTreeSet<String> = crate::proyeccion::cerrados_oportunidades(
-            &filas,
-            Some(&gestion.join("inbox")),
-            Some(gestion),
-        );
+        // The same dependency check `lanzables` words (DEPENDIENTE-SE-LANZA-SOLO):
+        // the launch view's closed set, never a second copy of it.
+        let vista = crate::proyeccion::vista(gestion);
         let deps: BTreeSet<String> = own
             .iter()
             .flat_map(|c| deps_crudos(cell(c, 2), ticket))
             .filter(|d| !is_reference(d))
             .collect();
-        if let Some(d) = deps
-            .iter()
-            .find(|d| !by_ticket.contains_key(*d) && !closed.contains(*d))
-        {
+        if let Some(d) = deps.iter().find(|d| !vista.conoce(d)) {
             return Some(format!("dependencia inexistente {d}: corrige la fila"));
         }
-        // The written cell lags since nothing syncs STATUS anymore
-        // (SWEEP-OFF): a predecessor whose delivery is integrated in main
-        // is closed by derivation, like the launchables see it.
-        let recibos = relay_log::receipts_at(&gestion.join("inbox"));
-        // A dropped predecessor no longer exists as work: it never closes
-        // by delivery (2026-12-09: RUST-90-HARNESS dropped premise-false
-        // held RUST-91C).
-        let dropped = |d: &str| {
-            by_ticket.get(d).is_some_and(|rows| {
-                rows.iter()
-                    .all(|c| written(c).as_deref() == Some("dropped"))
-            })
-        };
-        let diffs = crate::proyeccion::CacheDiffs::persistente(gestion);
-        let open: Vec<&str> = deps
-            .iter()
-            .filter(|d| !closed.contains(*d))
-            .filter(|d| !dropped(d))
-            .filter(|d| {
-                crate::proyeccion::tickets::derivacion(d, &recibos, &diffs, gestion)
-                    != crate::proyeccion::tickets::Derivacion::Cerrada
-            })
-            .map(String::as_str)
-            .collect();
-        if !open.is_empty() {
+        let abiertos = open_predecessors_in(&vista, gestion, ticket, &filas);
+        if !abiertos.is_empty() {
             return Some(format!(
                 "{ticket} no se lanza: predecesor abierto {}; cita [decisión-dueño] M-NNN o \
                  decisiones/<archivo>.md en la fila, o espera a que cierre",
-                open.join(", ")
+                abiertos.join(", ")
             ));
         }
     }

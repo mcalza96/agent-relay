@@ -236,6 +236,11 @@ pub(crate) fn pedido_para_ticket(
             continue;
         }
         let datos = &entrada.data;
+        // An order queued behind its predecessor is not an open request of
+        // the board: its real wait is the dependency (DEPENDIENTE-SE-LANZA-SOLO).
+        if crate::launch_check::is_waiting(datos) {
+            continue;
+        }
         if datos.get("ticket").and_then(|v| v.as_str()) != Some(ticket) {
             continue;
         }

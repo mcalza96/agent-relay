@@ -3,7 +3,7 @@
 
 use relay_core::entorno::Sistema;
 use relay_engine::consumidor::{asegurar, CriadorReal, Evento};
-use relay_engine::lanzador::encolar::{encolar, Pedido, PuertoHarness};
+use relay_engine::lanzador::encolar::{encolar, waiting_in_queue, Pedido, PuertoHarness};
 use relay_harness::sesion::Opencode;
 use std::path::{Path, PathBuf};
 
@@ -118,6 +118,10 @@ pub fn run(args: &[String]) -> i32 {
     match encolar(&q, &puerto) {
         Ok(id) => {
             println!("{id}");
+            let espera = waiting_in_queue(&real, &id);
+            if !espera.is_empty() {
+                println!("queued: waits for {}", espera.join(", "));
+            }
             evento_lanzar(&real);
             0
         }

@@ -489,6 +489,11 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     let (prompt, project) = validar(q)?;
     let root = real(q.root);
     exigir_sesion_pm(q, &root, &project)?;
+    // The wait is recorded on the order (DEPENDIENTE-SE-LANZA-SOLO): a
+    // ticket whose predecessors are open stays queued with its prompt and
+    // the launcher releases it when they close, instead of blocking it.
+    let predecessors =
+        crate::launch_check::open_predecessors(root.parent().unwrap_or(&root), q.ticket);
     let qd = qdir(&root);
     std::fs::create_dir_all(&qd).map_err(|e| e.to_string())?;
     let (uniq, data, bloqueados, supersedables, conservados) = {
@@ -602,6 +607,9 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         let mut data = json!({"id": uniq, "pm": q.pm.unwrap_or(""), "ticket": q.ticket, "prompt": prompt, "from": q.sender.or(q.pm).unwrap_or(""),
             "created": local("%Y-%m-%d %H:%M %z"), "status": "pending", "retry": retry, "project": project, "harness": q.harness,
             "agente": relay_harness::cli_harness::uuid_sesion()});
+        if !predecessors.is_empty() {
+            data[crate::launch_check::PREDECESSORS] = json!(predecessors);
+        }
         // Retry without an explicit SHA resumes at the previous attempt's
         // head, unless the retry works on an inherited PR branch (that branch
         // is the worktree's start already).
@@ -684,9 +692,22 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     // COMPROMISO C3: launching a dev opens its `ticket:` commitment, held
     // by the dev mailbox and asked by the PM. The ladder's dev rung pushes
     // it while it sits idle; a second launch for the same ticket dedups
-    // on the open row.
-    abrir_compromiso_dev(&root, q.ticket, q.pm.unwrap_or("lanzador"), &uniq);
+    // on the open row. A waiting order has no dev yet: the board's
+    // `espera-dep` commitment is its wait.
+    if predecessors.is_empty() {
+        abrir_compromiso_dev(&root, q.ticket, q.pm.unwrap_or("lanzador"), &uniq);
+    }
     Ok(uniq)
+}
+
+/// Predecessors the queued request `id` waits on (empty when launchable):
+/// what `inbox lanzar` prints after its id.
+#[must_use]
+pub fn waiting_in_queue(root: &Path, id: &str) -> Vec<String> {
+    relay_log::queue_entry_at(root, id)
+        .and_then(|e| e.data.get(crate::launch_check::PREDECESSORS).cloned())
+        .map(|v| crate::reacciones::dependencias(&v))
+        .unwrap_or_default()
 }
 
 /// Open the dev's `ticket:` commitment (COMPROMISO C3): holder

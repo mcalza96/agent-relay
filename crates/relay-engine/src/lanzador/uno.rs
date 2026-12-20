@@ -48,6 +48,12 @@ pub trait Tick {
     fn harness(&self, c: &Candidato) -> String;
     fn cuota_agotada(&self, harness: &str) -> bool;
     fn omitir(&mut self, motivo: &str);
+    /// Whether `c` waits on a predecessor: resolved here (a closed one
+    /// releases the wait) and skipped silently while it waits. Runs before
+    /// [`Tick::rechazo`], so a wait never blocks nor notifies.
+    fn waiting(&mut self, _c: &mut Candidato) -> bool {
+        false
+    }
     /// Why `c` cannot launch (harness port, guard, live delivery, prompt,
     /// project); fills what the launch needs on success.
     fn rechazo(&mut self, c: &mut Candidato, harness: &str) -> Option<String>;
@@ -96,6 +102,9 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
             continue;
         }
         let id = c.campo("id").unwrap_or("").to_string();
+        if t.waiting(&mut c) {
+            continue;
+        }
         if let Some(error) = t.rechazo(&mut c, &nombre) {
             if t.bloquear(&mut c, &error) {
                 cambios.push((id, "bloqueado"));

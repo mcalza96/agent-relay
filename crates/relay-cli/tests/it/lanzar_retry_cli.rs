@@ -82,6 +82,49 @@ fn lanzar_without_pm_enqueues_the_request() {
     assert!(id.starts_with("T-1--"), "{id}");
 }
 
+/// DEPENDIENTE-SE-LANZA-SOLO: an order whose predecessor is open is queued
+/// (never refused) and the command says what it waits for.
+#[test]
+fn lanzar_with_an_open_predecessor_queues_and_says_what_it_waits_for() {
+    let (_dir, project, root, prompt, skill) = mundo();
+    let gestion = root.parent().unwrap();
+    let epic = gestion.join("epic-x");
+    std::fs::create_dir_all(epic.join("tickets")).unwrap();
+    std::fs::write(
+        epic.join("STATUS.md"),
+        "| Ticket | PM | Depende | Estado | Nota | Archivo | Actualizado |\n\
+         |---|---|---|---|---|---|---|\n\
+         | A primero | PM-x | — | pending 2026-12-20 | — | epic-x/tickets/A.md | 2026-12-20 |\n\
+         | T-1 después | PM-x | depende: A | pending 2026-12-20 | — | epic-x/tickets/T-1.md | 2026-12-20 |\n",
+    )
+    .unwrap();
+    for t in ["A", "T-1"] {
+        std::fs::write(epic.join(format!("tickets/{t}.md")), format!("# {t}\n")).unwrap();
+    }
+    let out = relay_core::testkit::bin::relay!()
+        .env("SCRUM_SKILL", &skill)
+        .args([
+            "inbox",
+            "lanzar",
+            root.to_str().unwrap(),
+            "--ticket",
+            "T-1",
+            "--prompt",
+            prompt.to_str().unwrap(),
+            "--repo",
+            project.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("queued: waits for A"), "{stdout}");
+}
+
 /// LANZAR-SIN-PM: `--pm` is still accepted one stage, ignored with a
 /// deprecation notice (ROLES-SIN-PREFIJO-PM deletes it).
 #[test]
