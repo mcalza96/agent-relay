@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::focus::{aviso_lineas, dir_foco, epica_de, epicas, gestion_de, leer};
+use super::focus::{aviso_lineas, dir_foco, epica_de, epicas, gestion_del_foco, leer};
 
 pub(crate) fn cmd_check(args: &[String]) -> i32 {
     let mut archivo: Option<String> = None;
@@ -48,7 +48,7 @@ pub(crate) fn cmd_check(args: &[String]) -> i32 {
         }
         match epica_de(&ruta) {
             Some(epica) => v.push(epica),
-            None => v.extend(epicas(&gestion_de(&foco))),
+            None => v.extend(epicas(&gestion_del_foco(&foco))),
         }
         v
     } else {
@@ -87,7 +87,7 @@ pub(crate) fn cmd_check(args: &[String]) -> i32 {
             .file_name()
             .is_some_and(|n| n == "PROJECT.md" || n == "EPIC.md")
     {
-        Some(gestion_de(&foco))
+        Some(gestion_del_foco(&foco))
     } else {
         ruta.parent()
             .and_then(|p| p.parent().map(Path::to_path_buf))

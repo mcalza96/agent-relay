@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::focus::{aviso_lineas, dir_foco, epica_de, epicas, gestion_de, leer};
+use super::focus::{aviso_lineas, dir_foco, epica_de, epicas, gestion_del_foco, leer};
 
 pub(crate) fn cmd_claim(args: &[String]) -> i32 {
     let prefijo = crate::args::posicional(args, &["--repo", "--files"]);
@@ -24,7 +24,7 @@ pub(crate) fn cmd_claim(args: &[String]) -> i32 {
     let mut textos: Vec<String> = Vec::new();
     for ruta in [foco.join("PROJECT.md")]
         .into_iter()
-        .chain(epicas(&gestion_de(&foco)))
+        .chain(epicas(&gestion_del_foco(&foco)))
     {
         if let Some(t) = leer(&ruta) {
             textos.push(t);
@@ -56,7 +56,7 @@ pub(crate) fn cmd_archivar(args: &[String]) -> i32 {
     let mut archivos = vec![foco.join("PROJECT.md")];
     match epica_de(&root) {
         Some(epica) => archivos.push(epica),
-        None => archivos.extend(epicas(&gestion_de(&foco))),
+        None => archivos.extend(epicas(&gestion_del_foco(&foco))),
     }
     for ruta in archivos {
         let Some(texto) = leer(&ruta) else { continue };

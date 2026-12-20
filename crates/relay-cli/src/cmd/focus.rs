@@ -44,7 +44,7 @@ pub(crate) fn dir_foco(path: &Path) -> PathBuf {
 }
 
 /// Gestion root of a resolved focus dir: the `focus/` parent, else the dir.
-pub(crate) fn gestion_de(foco: &Path) -> PathBuf {
+pub(crate) fn gestion_del_foco(foco: &Path) -> PathBuf {
     if foco.file_name().is_some_and(|n| n == "focus") {
         return foco
             .parent()
@@ -219,7 +219,7 @@ fn cmd_anchor(args: &[String]) -> i32 {
     };
     let root = PathBuf::from(&p);
     let foco = dir_foco(&root);
-    let gestion = gestion_de(&foco);
+    let gestion = gestion_del_foco(&foco);
     let epica = match epica_arg {
         Some(nombre) => Some(epica_nombrada(&gestion, &nombre)),
         None => epica_de(&root),

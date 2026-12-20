@@ -10,7 +10,7 @@ use relay_board::ancla::{buzon_po, focus_dir, leer, raiz_pendientes};
 use relay_board::ancla_check::revisar;
 use relay_core::entorno::{exe_real, Entorno, Sistema};
 
-use super::focus::{ancla_en_foco, epica_de, epica_nombrada, gestion_de};
+use super::focus::{ancla_en_foco, epica_de, epica_nombrada, gestion_del_foco};
 
 pub const TOPE_BLOQUE_BYTES: usize = 2 * 1024;
 pub const ETIQUETA: &str = "[pendientes]";
@@ -187,7 +187,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     let epica = match epica_arg {
-        Some(nombre) => Some(epica_nombrada(&gestion_de(&foco), &nombre)),
+        Some(nombre) => Some(epica_nombrada(&gestion_del_foco(&foco), &nombre)),
         None => epica_de(&raiz),
     };
     let mut partes = vec![ancla_en_foco(&foco, epica.as_deref())];
