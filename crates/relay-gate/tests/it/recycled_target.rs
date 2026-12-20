@@ -170,13 +170,29 @@ fn clone_state_sanitizes_a_recycled_target() {
     );
 }
 
+/// `cargo` for the fixture, isolated from the gate's build environment.
+///
+/// The fixture lives under the run's `TMPDIR`, inside the gate tree, so
+/// cargo's hierarchical config finds the tree's `.cargo/config.toml`
+/// (sccache wrapper, shared target dir): the fixture would compile into the
+/// gate's target, under its lock and its disk, through the shared cache.
+/// None of that belongs to this fixture: strip the inherited wrapper and
+/// `CARGO_*`/`SCCACHE_*` knobs (`HOME` stays), then pin the two settings the
+/// config would still apply once the environment is gone.
 fn cargo(dir: &Path, args: &[&str]) -> (bool, String) {
-    let out = Command::new("cargo")
-        .args(args)
-        .current_dir(dir)
-        .env_remove("CARGO_TARGET_DIR")
-        .output()
-        .unwrap();
+    let mut cmd = Command::new("cargo");
+    cmd.args(args).current_dir(dir);
+    for (k, _) in std::env::vars_os() {
+        let k = k.to_string_lossy();
+        if k == "RUSTC_WRAPPER" || k.starts_with("CARGO_") || k.starts_with("SCCACHE_") {
+            cmd.env_remove(k.as_ref());
+        }
+    }
+    // An empty wrapper disables the config's `rustc-wrapper`, and an explicit
+    // target dir overrides its `target-dir`: the fixture keeps its own target.
+    cmd.env("RUSTC_WRAPPER", "");
+    cmd.env("CARGO_TARGET_DIR", dir.join("target"));
+    let out = cmd.output().unwrap();
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
     (out.status.success(), text)
