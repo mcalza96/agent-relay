@@ -8,7 +8,9 @@ use relay_avisos::testkit::EntornoFalso;
 use relay_gate::cola::{Entrada, Nuevo};
 use relay_gate::cola_io;
 use relay_notify::mailbox::Mailbox;
-use relay_request::alarmas::{alarma_infra_interrumpida, alarma_merge_rojo, repo_de_pr, Mundo};
+use relay_request::alarmas::{
+    alarma_infra_interrumpida, alarma_merge_rojo, repo_de_pr, retirar_rojos_mergeados, Mundo,
+};
 use serde_json::Map;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -583,9 +585,10 @@ fn two_reds_of_one_pr_leave_the_second_and_merge_retires_them() {
     assert_eq!(pm[1], format!("{t2} {{clase:tecnico}}"));
     assert!(pm[0].contains("reemplazado por"), "{}", pm[0]);
     assert_eq!(rojos(&root).len(), 1);
-    // The merge (the same keyed send `cerrar_tras_merge` does) retires the red.
+    // The merge does what `cerrar_tras_merge` does: its keyed notice, then
+    // the retirement of the PR's unread reds pointing at it.
     let (hecho, objeto, head) = relay_avisos::envio::hecho_merge(7, "abc", "ok");
-    envio::enviar(
+    let mid = envio::enviar(
         &root,
         &Envio {
             clase: "resultado",
@@ -600,7 +603,12 @@ fn two_reds_of_one_pr_leave_the_second_and_merge_retires_them() {
         },
         &entorno(),
     )
+    .unwrap()
     .unwrap();
+    assert_eq!(
+        retirar_rojos_mergeados(&root, 7, &mid, "2026-12-20T00:00:00Z"),
+        1
+    );
     assert!(rojos(&root).is_empty());
 }
 
