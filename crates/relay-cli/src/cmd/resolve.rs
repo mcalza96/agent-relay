@@ -20,10 +20,10 @@ fn usage() -> i32 {
     2
 }
 
-/// `args` start at `resolve`.
+/// `args` are what follows `resolve`: `main` strips the subcommand.
 pub fn run(args: &[String]) -> i32 {
     let mut posiciones: Vec<&str> = Vec::new();
-    for arg in &args[1..] {
+    for arg in args {
         if arg.starts_with('-') {
             return usage();
         }
