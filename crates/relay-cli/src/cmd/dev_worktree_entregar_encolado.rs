@@ -212,22 +212,7 @@ pub(crate) fn entregar_encolado(
     let tree = relay_engine::delivery_veredicto::arbol(&git, &project, &sha)
         .map_err(|e| format!("[regla:veredicto] no se pudo leer el árbol del commit ({e})"))?;
     let veredicto = !revisar && relay_engine::delivery_veredicto::vigente(root, id, &tree);
-    if !veredicto {
-        let rapidas = quick(&project, &project)?;
-        if !rapidas.ok {
-            let detalle = rapidas.output.trim();
-            let fase = rapidas.phase.as_deref().unwrap_or("?");
-            if rapidas.timeout {
-                return Err(format!(
-                    "[regla:fase-rapida] entrega no verificada: fase rápida excedió el tope ({fase}); repite `entregar --pedido {id} --commit {sha}`"
-                ));
-            }
-            return Err(format!(
-                "[regla:fase-rapida] entrega rechazada: fase rápida en rojo ({fase}):\n{detalle}. {}",
-                sufijo(id, &sha)
-            ));
-        }
-    }
+    // Cheap checks first (ENTREGA-SIN-REPETIR-SUITE): rules before any test.
     let reglas = if veredicto {
         Reglas::Pasa { avisos: Vec::new() }
     } else {
@@ -252,6 +237,22 @@ pub(crate) fn entregar_encolado(
                 format!("{motivo}. {}", sufijo(id, &sha))
             };
             return Err(motivo);
+        }
+    }
+    if !veredicto {
+        let rapidas = quick(&project, &project)?;
+        if !rapidas.ok {
+            let detalle = rapidas.output.trim();
+            let fase = rapidas.phase.as_deref().unwrap_or("?");
+            if rapidas.timeout {
+                return Err(format!(
+                    "[regla:fase-rapida] entrega no verificada: fase rápida excedió el tope ({fase}); repite `entregar --pedido {id} --commit {sha}`"
+                ));
+            }
+            return Err(format!(
+                "[regla:fase-rapida] entrega rechazada: fase rápida en rojo ({fase}):\n{detalle}. {}",
+                sufijo(id, &sha)
+            ));
         }
     }
     let mut sintetica = qe.data.clone();
