@@ -1007,7 +1007,7 @@ fn registrar_recibo_modo(
     // COMPROMISO-UNO-POR-OBJETO: once the receipt row is current (the feed
     // names the request's PR and repo as written now), a head these events
     // register closes what was owed on its PR at another head.
-    crate::compromiso::cerrar_heads_viejos(&tx, desde, &cuando_de(ts))?;
+    crate::compromiso::cerrar_heads_viejos(&tx, desde, &cuando_de(&ts))?;
     tx.commit()?;
     if !historial {
         crate::retencion::retener_logs(raiz, id.as_str(), status);

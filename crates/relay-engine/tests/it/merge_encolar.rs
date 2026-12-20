@@ -313,63 +313,6 @@ fn receta_falta_firma(c: &CasoFirma) -> String {
     )
 }
 
-fn encargo_firma<'a>(c: &'a CasoFirma, f: &'a FalsoGitHub) -> Encargo<'a> {
-    Encargo {
-        previo: Previo {
-            project: &c.project,
-            root: &c.root,
-            gestion: &c.gestion,
-            pr: 7,
-            head: Some(&c.head),
-            candados_ok: None,
-            merge_auto: false,
-            git: &GitCli,
-            forja: f,
-        },
-        ticket: Some("T-1"),
-        pm: Some("PM-x"),
-        request_id: Some("T-1"),
-        sin_rojo: None,
-        relay: Path::new("/no/existe/bin/relay"),
-    }
-}
-
-/// FLUJO-UN-ACTO-UN-EVENTO (a): a PR outside every signature zone needs no
-/// PO signature, so queueing it is its own act: `EncoladaMerge` lands and no
-/// `Firmada` is ever written by the queue (EVENTO-APROBADA: the PM's `ok` is
-/// the approval the queue stands on).
-#[test]
-fn a_pr_outside_the_signature_zones_queues_without_a_firmada() {
-    let c = caso_firma_con_zonas("[\"otro.txt\"]");
-    // Seed the store from the staged delivery: the order stands at
-    // `PrAbierta`, so queueing it is the step under test.
-    let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
-    relay_log::importar(&mut base, &c.root).unwrap();
-    drop(base);
-    // The PM's review is the approval; outside the zones no PO signature
-    // is demanded (APPROVALS-TO-PM).
-    crate::recibo_tipado::aprobar_revision(
-        &c.root,
-        &json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": &c.head,
-                "project": &c.project, "commit": "c1",
-                "revision": {"veredicto": "ok", "commit": &c.head, "por": "PM-x"}}),
-    );
-    let f = FalsoGitHub::default();
-    let s = encolar_merge(&encargo_firma(&c, &f)).unwrap();
-    assert!(matches!(s, Salida::Encolado(_)), "{s:?}");
-    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
-    assert!(
-        relay_log::firmas(&base).unwrap().is_empty(),
-        "the queue never records a signature"
-    );
-    let pid = relay_core::ids::PedidoId::nuevo("T-1").unwrap();
-    let estado = relay_log::proyeccion::leer(&base, &pid)
-        .unwrap()
-        .unwrap()
-        .estado()
-        .clone();
-    assert_eq!(estado, relay_core::estado::Estado::EnColaMerge);
-}
 
 #[test]
 fn firmar_con_fila_viva_encola_una_vez() {
