@@ -110,6 +110,33 @@ fn ui_en_diff(globs: &[String], datos: &Value, git: &dyn Git) -> bool {
         .any(|ruta| globs.iter().any(|g| relay_rules::red::fnmatch(g, ruta)))
 }
 
+/// Paths changed by `sha` against `origin/main` (`None` when git cannot
+/// tell: the caller fails closed and treats the diff as protected).
+fn archivos_de_pr(project: &Path, sha: &str, git: &dyn Git) -> Option<Vec<String>> {
+    let rango = format!("refs/remotes/origin/main...{sha}");
+    let salida = git.correr(project, &["diff", "--name-only", &rango]).ok()?;
+    Some(
+        salida
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
+/// Whether the diff of `sha` against `origin/main` touches a protected
+/// zone: the reviewers decide only outside them (`revisores`). Fail
+/// closed: an unknown diff, or no declared zones, counts as touching.
+#[must_use]
+pub fn toca_zona_pr(project: &Path, sha: &str, zonas: &[String], git: &dyn Git) -> bool {
+    archivos_de_pr(project, sha, git)
+        .map(|archivos| {
+            let refs: Vec<&str> = archivos.iter().map(String::as_str).collect();
+            zonas.is_empty() || firmar::toca_zona(zonas, &refs)
+        })
+        .unwrap_or(true)
+}
 /// The one UI rule of a PR: `None` without a delivery that says it. The
 /// first receipt that decides wins (`op_ui` walks them in order).
 pub fn ui_de_pr(root: &Path, pr: u64, git: &dyn Git) -> Result<Option<bool>, String> {

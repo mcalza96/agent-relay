@@ -176,6 +176,7 @@ the difference. Don't edit the evaluator that produced the earlier numbers.
   head, inside or outside the `[firma]` zones, for dev PRs and for the PO's
   own requests alike; without it the merge is pending with «faltan
   aprobaciones …». The PM's `revisar ok` is accepted but never required; a
-  live `revisar devuelve` still brakes. `[firma] zonas` is no longer read by
-  the merge decision (replaces APPROVALS-TO-PM). A PR with UI keeps its
+  live `revisar devuelve` still brakes. `[firma] zonas` no longer exempts a PR
+  from the signature (replaces APPROVALS-TO-PM); it only governs where the
+  automatic reviewers may decide. A PR with UI keeps its
   preview rule.

@@ -102,10 +102,11 @@ pub enum UiValor {
     Globs(Vec<String>),
 }
 
-/// `[firma]`: protected zones, no longer read by the merge decision.
+/// `[firma]`: protected zones, where the automatic reviewers never decide.
 ///
-/// Since REVISION-UNICA-PO every PR needs the PO's signature, inside or
-/// outside these globs; the key still parses so existing configs load.
+/// Since REVISION-UNICA-PO the merge needs the PO's signature inside or
+/// outside these globs; the zones only govern where the reviewers' verdict
+/// may decide (`revisores`). A missing or empty `zonas` fails closed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FirmaCfg {
@@ -682,8 +683,8 @@ pub struct ProyectoConfig {
     pub skill_min: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merge_autoriza: Vec<String>,
-    /// Protected zones (`[firma] zonas`): parsed, not read by the merge
-    /// decision (REVISION-UNICA-PO: every PR needs the PO's signature).
+    /// Protected zones (`[firma] zonas`): the reviewers decide only outside
+    /// them; the merge needs the PO's signature everywhere (REVISION-UNICA-PO).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub firma: Option<FirmaCfg>,
     /// `[revisores]`: reviewer sessions per PR head.

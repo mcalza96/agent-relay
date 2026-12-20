@@ -66,6 +66,20 @@ pub fn politica(ui: bool, configuradas: Option<&[String]>) -> Result<Vec<String>
     Ok(firmas)
 }
 
+/// Whether any touched file falls inside a protected zone: where the
+/// automatic reviewers may decide (`revisores`). The merge decision no
+/// longer reads zones (REVISION-UNICA-PO).
+///
+/// Zones are globs from config (`[firma] zonas`), never hard-coded paths;
+/// matching is the same case-sensitive `fnmatch` the UI rule uses (`*`
+/// crosses `/`, so `crates/relay-gate/**` covers nested files).
+#[must_use]
+pub fn toca_zona(zonas: &[String], archivos: &[&str]) -> bool {
+    zonas
+        .iter()
+        .any(|g| archivos.iter().any(|a| relay_rules::red::fnmatch(g, a)))
+}
+
 /// Which role the mailbox signs as (`aprobar`): its first role in mailbox
 /// order, or — when that one is not required — another required role the
 /// mailbox also holds (FIRMA-ROLES-UNIDOS). `ocupados` is never empty (the
