@@ -491,6 +491,7 @@ pub fn tras_devuelto(root: &Path, pedido: &str) -> Result<Obra, String> {
                 motivo: motivo.clone(),
                 actor: actor()?,
                 en: ahora(),
+                causa: None,
             };
             let _ = registrar(root, &caido, "rework");
             let escalado = Evento::Escalated {
