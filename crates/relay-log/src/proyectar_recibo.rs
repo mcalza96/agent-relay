@@ -56,6 +56,7 @@ pub fn estado_legacy(estado: &Estado) -> &'static str {
         Estado::Detenido => "bloqueado",
         Estado::Caido => "sin_entrega",
         Estado::Devuelto => "superseded",
+        Estado::Escalated { .. } => "bloqueado",
         Estado::Descartado => "descartado",
     }
 }

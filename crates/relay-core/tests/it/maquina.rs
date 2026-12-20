@@ -2,10 +2,10 @@
 //! Contract table of the order machine, derived from `aplicar`.
 //!
 //! `maquina::is_allowed` must agree with `transicion::aplicar` on the full
-//! matrix (14 states x 16 events x gate green/red = 448 pairs): the probe
+//! matrix (15 states x 17 events x gate green/red = 510 pairs): the probe
 //! order built here is independent from the one inside `maquina`, so a
 //! mismatch means the probe lost a valid pair (or admits an invalid one).
-//! The allowed-pair counts (68 green, 67 red) pin the known contract, and
+//! The allowed-pair counts (74 green, 73 red) pin the known contract, and
 //! the reachability tests pin it further: every state is reachable from
 //! `Alta`, and every non-terminal state reaches a terminal
 //! (`Cerrado`/`Descartado`).
@@ -58,6 +58,9 @@ fn all_states() -> Vec<Estado> {
         Estado::Detenido,
         Estado::Caido,
         Estado::Devuelto,
+        Estado::Escalated {
+            class: relay_core::EscalationClass::ReviewersDisagree,
+        },
         Estado::Descartado,
     ]
 }
@@ -173,6 +176,13 @@ fn all_events(verde: bool) -> Vec<Evento> {
             actor: a.clone(),
             en: t.clone(),
         },
+        Evento::Escalated {
+            pedido: p,
+            class: relay_core::EscalationClass::ReviewersDisagree,
+            detail: "lentes en desacuerdo".to_string(),
+            actor: a,
+            en: t,
+        },
     ]
 }
 
@@ -222,6 +232,7 @@ fn probe(state: &Estado, _event: &Evento) -> Pedido {
         Estado::Detenido => go(&encolado, 9),
         Estado::Caido => go(&encolado, 10),
         Estado::Devuelto => go(&entregado, 11),
+        Estado::Escalated { .. } => go(&p_abierta, 16),
         Estado::Descartado => go(&fresh(), 12),
     }
 }
@@ -246,11 +257,11 @@ fn successors(state: &Estado) -> Vec<Estado> {
 #[test]
 fn is_allowed_matches_aplicar_on_the_full_matrix() {
     let states = all_states();
-    assert_eq!(states.len(), 14, "one fixture per state");
+    assert_eq!(states.len(), 15, "one fixture per state");
     let mut pairs = 0;
     for verde in [false, true] {
         let events = all_events(verde);
-        assert_eq!(events.len(), 16, "one fixture per event");
+        assert_eq!(events.len(), 17, "one fixture per event");
         let mut allowed = 0;
         for state in &states {
             for event in &events {
@@ -274,9 +285,9 @@ fn is_allowed_matches_aplicar_on_the_full_matrix() {
         // REUBICAR-TRAS-ROJO-MERGE adds `Devuelto` → `PrAbierta` to both;
         // EVENTO-APROBADA adds the pre-PR `Approved` in `Entregado` and
         // `EnRevision` to both.
-        assert_eq!(allowed, if verde { 68 } else { 67 }, "gate verde={verde}");
+        assert_eq!(allowed, if verde { 74 } else { 73 }, "gate verde={verde}");
     }
-    assert_eq!(pairs, 448, "14 states x 16 events x green/red");
+    assert_eq!(pairs, 510, "15 states x 17 events x green/red");
 }
 
 #[test]
@@ -437,6 +448,7 @@ fn all_state_names() -> Vec<&'static str> {
         "Detenido",
         "Caido",
         "Devuelto",
+        "Escalated",
         "Descartado",
     ]
 }
@@ -459,6 +471,7 @@ fn all_event_names() -> Vec<&'static str> {
         "Reintentado",
         "CierreHistorico",
         "GateTerminado",
+        "Escalated",
     ]
 }
 
@@ -479,8 +492,8 @@ fn generated_doc_matches_the_committed_file() {
 #[test]
 fn doc_covers_every_state_and_event() {
     let doc = committed_doc();
-    assert_eq!(all_state_names().len(), 14, "one fixture per state");
-    assert_eq!(all_event_names().len(), 16, "one fixture per event");
+    assert_eq!(all_state_names().len(), 15, "one fixture per state");
+    assert_eq!(all_event_names().len(), 17, "one fixture per event");
     for state in all_state_names() {
         assert!(
             doc.contains(&format!("| {state} |")),

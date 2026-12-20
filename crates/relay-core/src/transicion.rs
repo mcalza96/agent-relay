@@ -7,8 +7,8 @@
 
 use crate::avisos_tabla::avisos_de;
 use crate::efecto::Efecto;
-use crate::estado::{Estado, Fin, Intento, Pedido};
-use crate::evento::Evento;
+use crate::estado::{EscalationClass, Estado, Fin, Intento, Pedido};
+use crate::evento::{ApprovalSource, Evento};
 use crate::ids::{ArbolId, IntentoId, NumeroPr, SesionId, Sha};
 
 mod pr;
@@ -160,6 +160,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Approved { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
             Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
+            Estado::Escalated { .. } => Err(invalida(p, e)),
         },
         Evento::Arrancado {
             intento, sesion, ..
@@ -173,6 +174,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Approved { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
             Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
+            Estado::Escalated { .. } => Err(invalida(p, e)),
         },
         Evento::Entregado { intento, .. } => match p.estado() {
             Estado::Trabajando | Estado::Entregado => entregar(p, intento),
@@ -185,6 +187,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
             Estado::Detenido | Estado::Devuelto => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
+            Estado::Escalated { .. } => Err(invalida(p, e)),
         },
         Evento::ARevision { arbol, .. } => match p.estado() {
             Estado::Entregado => revisar(p, arbol),
@@ -193,6 +196,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Approved { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
             Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
+            Estado::Escalated { .. } => Err(invalida(p, e)),
         },
         Evento::PrAbierta { pr, head, .. } => match p.estado() {
             // `EnColaMerge` too (COLA-HEAD-NUEVO): registering the PR with a
@@ -213,6 +217,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Entregado | Estado::Mergeado => Err(invalida(p, e)),
             Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
+            Estado::Escalated { .. } => Err(invalida(p, e)),
         },
         // A legacy `Firmada` replays like the `Approved` that replaced it.
         Evento::Approved { head, .. } | Evento::Firmada { head, .. } => match p.estado() {
@@ -224,6 +229,20 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
                 pr::aprobar_antes_de_pr(p, head)
             }
             Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
+            // ESTADO-ESCALADO: only the supervisor's `relay resolve ... approve`
+            // leaves the escalation with a signature.
+            Estado::Escalated { .. }
+                if matches!(
+                    e,
+                    Evento::Approved {
+                        source: ApprovalSource::Supervisor,
+                        ..
+                    }
+                ) =>
+            {
+                pr::aprobar_escalado(p, head)
+            }
+            Estado::Escalated { .. } => Err(invalida(p, e)),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
             Estado::Detenido | Estado::Caido | Estado::Devuelto => Err(invalida(p, e)),
@@ -245,6 +264,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::PrAbierta { .. } | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
             Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
+            Estado::Escalated { .. } => Err(invalida(p, e)),
         },
         Evento::Mergeada { .. } => match p.estado() {
             Estado::EnColaMerge | Estado::Mergeado => pr::mergear(p),
@@ -259,6 +279,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::PrAbierta { .. } | Estado::Approved { .. } => Err(invalida(p, e)),
             Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
+            Estado::Escalated { .. } => Err(invalida(p, e)),
         },
         Evento::Cerrado { .. } => match p.estado() {
             // Delivered onward too: the integrated-elsewhere and manual
@@ -270,6 +291,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
+            Estado::Escalated { .. } => Err(invalida(p, e)),
         },
         Evento::Detenido { .. } => match p.estado() {
             Estado::Encolado | Estado::Trabajando => detener(p),
@@ -278,6 +300,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Approved { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
             Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
+            Estado::Escalated { .. } => Err(invalida(p, e)),
         },
         Evento::Caido { intento, .. } => match p.estado() {
             Estado::Encolado | Estado::Trabajando => caer(p, intento),
@@ -287,11 +310,15 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
             Estado::Detenido | Estado::Caido | Estado::Devuelto => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
+            Estado::Escalated { .. } => Err(invalida(p, e)),
         },
         Evento::Devuelto { .. } => match p.estado() {
             Estado::Entregado | Estado::EnRevision => devolver(p),
             Estado::PrAbierta { .. } | Estado::Approved { .. } => devolver(p),
             Estado::EnColaMerge => devolver(p),
+            // ESTADO-ESCALADO: `relay resolve ... return` is the supervisor's
+            // way out of the parked order.
+            Estado::Escalated { .. } => devolver(p),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::Mergeado | Estado::Cerrado | Estado::Detenido => Err(invalida(p, e)),
             Estado::Caido | Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
@@ -303,6 +330,19 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::PrAbierta { .. } | Estado::Approved { .. } => descartar(p),
             Estado::EnColaMerge | Estado::Mergeado => descartar(p),
             Estado::Detenido | Estado::Caido | Estado::Devuelto => descartar(p),
+            // ESTADO-ESCALADO: `relay resolve ... discard` ends the parked order.
+            Estado::Escalated { .. } => descartar(p),
+        },
+        // ESTADO-ESCALADO: the park is entered from a PR in review, a return
+        // or a fall; the effect opens the supervisor's commitment and no
+        // notice duplicates it.
+        Evento::Escalated { class, .. } => match p.estado() {
+            Estado::PrAbierta { .. } | Estado::Devuelto | Estado::Caido => escalar(p, *class),
+            Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
+            Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
+            Estado::Approved { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
+            Estado::Cerrado | Estado::Detenido => Err(invalida(p, e)),
+            Estado::Escalated { .. } | Estado::Descartado => Err(invalida(p, e)),
         },
         Evento::Reintentado { intento, base, .. } => match p.estado() {
             Estado::Detenido | Estado::Caido => reintentar(p, intento, base),
@@ -312,6 +352,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::PrAbierta { .. } | Estado::Approved { .. } => Err(invalida(p, e)),
             Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
+            Estado::Escalated { .. } => Err(invalida(p, e)),
         },
         Evento::CierreHistorico { estado, .. } => match (p.estado(), estado) {
             // Cierre histórico del reconcile: una proyección que avanzó y
@@ -328,7 +369,8 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
                 | Estado::EnColaMerge
                 | Estado::Mergeado
                 | Estado::Detenido
-                | Estado::Caido,
+                | Estado::Caido
+                | Estado::Escalated { .. },
                 destino,
             ) if es_final(destino) => Ok(mover(p, destino.clone(), vec![])),
             _ => Err(invalida(p, e)),
@@ -341,6 +383,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::PrAbierta { .. } | Estado::Approved { .. } => Err(invalida(p, e)),
             Estado::Mergeado | Estado::Cerrado | Estado::Detenido => Err(invalida(p, e)),
             Estado::Caido | Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
+            Estado::Escalated { .. } => Err(invalida(p, e)),
         },
         // One lens's vote, the round's record and the legacy PM `ok` are
         // facts, not transitions: the round decides through its own
@@ -363,7 +406,8 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             | Estado::EnColaMerge
             | Estado::Detenido
             | Estado::Caido
-            | Estado::Devuelto => Ok(Transicion::nueva(p.clone(), vec![])),
+            | Estado::Devuelto
+            | Estado::Escalated { .. } => Ok(Transicion::nueva(p.clone(), vec![])),
         },
     }
 }
@@ -503,6 +547,16 @@ fn devolver(p: &Pedido) -> Result<Transicion, Rechazo> {
 fn descartar(p: &Pedido) -> Result<Transicion, Rechazo> {
     // Same terminal effects as close and drop: no twin path.
     Ok(mover(p, Estado::Descartado, terminales(p)))
+}
+
+/// ESTADO-ESCALADO: parks the order and asks the engine to open the single
+/// commitment that owes its judgment to the `po` mailbox.
+fn escalar(p: &Pedido, class: EscalationClass) -> Result<Transicion, Rechazo> {
+    Ok(mover(
+        p,
+        Estado::Escalated { class },
+        vec![Efecto::Escalar { class }],
+    ))
 }
 
 fn reintentar(p: &Pedido, intento: &IntentoId, base: &Sha) -> Result<Transicion, Rechazo> {

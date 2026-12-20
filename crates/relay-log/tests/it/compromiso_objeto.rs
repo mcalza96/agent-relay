@@ -116,11 +116,14 @@ fn uno(base: &Connection, id: &str) -> Encargo {
 fn only_pr_and_ticket_objects_are_valid() {
     assert!(objeto_valido("pr:1288"));
     assert!(objeto_valido("ticket:RUST-84B-FIRMAS"));
+    assert!(objeto_valido("pedido:P-ESC"));
     for malo in [
         "pr:",
         "pr:12a",
         "ticket:",
         "ticket:a b",
+        "pedido:",
+        "pedido:a b",
         "pr 12",
         "issue:3",
         "1288",
@@ -1308,5 +1311,84 @@ fn registering_a_new_head_closes_the_old_head_commitment_in_the_same_write() {
     assert!(
         cierre_de(&db, "M-repo").is_none(),
         "another repo: untouched"
+    );
+}
+
+/// ESTADO-ESCALADO: the escalation queues one effect for the `po` role (never
+/// a mailbox literal) and the supervisor's approval closes the commitment on
+/// `pedido:<id>` in the same act. Every new fact is parsed from JSON, so on a
+/// tree without it the test fails by assertion, not by a missing import.
+#[test]
+fn the_escalation_owes_the_order_to_the_po_and_the_approval_closes_it() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut db = base(tmp.path());
+    for status in ["pending", "lanzado", "en_gate", "verified"] {
+        escribir(&mut db, tmp.path(), "P-ESC", &doc("ESC-1", "P-ESC", status));
+    }
+    let mut d = doc("ESC-1", "P-ESC", "registrado");
+    d["pr"] = json!(7);
+    d["pr_head"] = json!(H1);
+    escribir(&mut db, tmp.path(), "P-ESC", &d);
+
+    // The PO owes the order from the moment it is parked.
+    abrir(
+        &db,
+        "PO",
+        "M-esc",
+        "motor",
+        TS,
+        Some("pedido:P-ESC"),
+        relay_log::compromiso::PLAZO_SECS,
+    )
+    .expect("open");
+
+    let escalado: Option<relay_core::evento::Evento> = serde_json::from_value(json!({
+        "Escalated": {
+            "pedido": "P-ESC",
+            "class": "reviewers_disagree",
+            "detail": "lentes en desacuerdo",
+            "actor": "motor",
+            "en": "2026-12-19T12:00:00Z",
+        }
+    }))
+    .ok();
+    assert_eq!(
+        escalado.as_ref().map(relay_core::evento::Evento::nombre),
+        Some("Escalated")
+    );
+    let Some(escalado) = escalado else { return };
+    relay_log::registrar(&mut db, &escalado, "t-escalado", None).expect("escalado");
+
+    let destino: String = db
+        .query_row(
+            "SELECT destinatario FROM outbox WHERE clave LIKE 'P-ESC:escalar:%'",
+            [],
+            |f| f.get(0),
+        )
+        .expect("the escalation leaves one outbox row");
+    assert_eq!(destino, "po", "the role, never a mailbox literal");
+
+    let aprobado: Option<relay_core::evento::Evento> = serde_json::from_value(json!({
+        "Approved": {
+            "pedido": "P-ESC",
+            "head": H1,
+            "source": "supervisor",
+            "actor": "supervisor",
+            "en": "2026-12-19T12:01:00Z",
+        }
+    }))
+    .ok();
+    assert_eq!(
+        aprobado.as_ref().map(relay_core::evento::Evento::nombre),
+        Some("Approved")
+    );
+    let Some(aprobado) = aprobado else { return };
+    relay_log::registrar(&mut db, &aprobado, "t-resolve", None).expect("approved");
+    assert!(
+        abiertos(&db)
+            .expect("rows")
+            .iter()
+            .all(|e| e.objeto.as_deref() != Some("pedido:P-ESC")),
+        "the supervisor's act closes what the escalation owed"
     );
 }

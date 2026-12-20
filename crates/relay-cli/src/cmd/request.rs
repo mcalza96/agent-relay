@@ -5,7 +5,7 @@
 //! projection changed, it fails with the same message and writes nothing.
 
 use relay_core::entorno::{Entorno, Reloj, Sistema};
-use relay_core::estado::{Estado, Pedido};
+use relay_core::estado::{EscalationClass, Estado, Pedido};
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha, Ticket};
 use relay_core::json::texto;
@@ -195,6 +195,24 @@ fn build_event(
             actor,
             en: at,
         }),
+        "Escalated" => Ok(Evento::Escalated {
+            pedido,
+            class: convert(texto(data, "class"), "class", |v| {
+                EscalationClass::parse(&v).ok_or_else(|| {
+                    format!(
+                        "{v:?} (reviewers_disagree, low_confidence, \
+                         rework_not_converging, locks_cover_live_code, unclassified_failure)"
+                    )
+                })
+            })?,
+            detail: data
+                .get("detail")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            actor,
+            en: at,
+        }),
         "Reintentado" => Ok(Evento::Reintentado {
             pedido,
             intento: convert(texto(data, "intento"), "intento", |v| {
@@ -209,7 +227,7 @@ fn build_event(
         otro => Err(format!(
             "unknown event: {otro:?} (Lanzado, Arrancado, Entregado, ARevision, \
              PrAbierta, Approved, EncoladaMerge, Mergeada, Cerrado, Detenido, Caido, \
-             Devuelto, Descartado, Reintentado)"
+             Devuelto, Descartado, Escalated, Reintentado)"
         )),
     }
 }
