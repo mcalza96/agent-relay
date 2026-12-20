@@ -163,6 +163,22 @@ pub fn puede_lanzar(
     recursos: &Recursos,
     disco_min_gb: f64,
 ) -> (bool, Option<String>) {
+    let total: usize = conteo.values().sum();
+    if let (false, motivo) = admite(tope, total, recursos, disco_min_gb) {
+        return (false, motivo);
+    }
+    reparto(tope, total, conteo, yo, demanda)
+}
+
+/// `(puede, motivo)` of the machine itself, before any fair share: the
+/// resources and the machine cap over every live handle (devs and reviewers).
+#[must_use]
+pub fn admite(
+    tope: usize,
+    total: usize,
+    recursos: &Recursos,
+    disco_min_gb: f64,
+) -> (bool, Option<String>) {
     if recursos.disco_libre_gb < disco_min_gb {
         return (
             false,
@@ -176,20 +192,25 @@ pub fn puede_lanzar(
     if recursos.memoria_baja {
         return (false, Some("low memory".to_string()));
     }
-    reparto(tope, conteo, yo, demanda)
+    if total >= tope {
+        return (false, Some(format!("sin cupo de máquina ({total}/{tope})")));
+    }
+    (true, None)
 }
 
 /// The fair-share rule, the only one: the launcher and the launchable
 /// projection both answer through it. `conteo` maps each project (its
-/// gestion) to its live devs; `demanda` tells which wait for a slot.
+/// gestion) to its live devs; `demanda` tells which wait for a slot. `total`
+/// is the machine's live handles held separately: reviewers hold machine
+/// slots but never the dev fair share.
 #[must_use]
 pub fn reparto(
     tope: usize,
+    total: usize,
     conteo: &HashMap<String, usize>,
     yo: &str,
     demanda: &dyn Fn(&str) -> bool,
 ) -> (bool, Option<String>) {
-    let total: usize = conteo.values().sum();
     if total >= tope {
         return (false, Some(format!("sin cupo de máquina ({total}/{tope})")));
     }

@@ -223,8 +223,8 @@ fn fin_de_dev_despierta_al_rechazado_por_cupo() {
     let mut conteo = HashMap::new();
     conteo.insert("a".to_string(), 1usize);
     conteo.insert("b".to_string(), 0usize);
-    assert!(reparto(2, &conteo, "b", &|_| true).0, "B lanza");
-    assert!(!reparto(2, &conteo, "a", &|_| true).0, "A espera a B");
+    assert!(reparto(2, 1, &conteo, "b", &|_| true).0, "B lanza");
+    assert!(!reparto(2, 1, &conteo, "a", &|_| true).0, "A espera a B");
 }
 
 /// Punto 2, eslabón composición: el tick cuenta, decide y toma bajo el
@@ -351,7 +351,8 @@ fn carrera_hijo() {
             .unwrap_or(0);
         conteo.insert(g.to_string(), n);
     }
-    let (puede, _) = reparto(1, &conteo, &yo, &|_: &str| true);
+    let total: usize = conteo.values().sum();
+    let (puede, _) = reparto(1, total, &conteo, &yo, &|_: &str| true);
     if puede {
         std::fs::write(
             cuenta

@@ -106,6 +106,7 @@ fn aprobaciones_reads_the_approvals_and_not_the_legacy_pm_review() {
             harness: None,
             sesion: None,
             nota: Some("nota".to_string()),
+            sin_revisores: None,
         },
         Evento::Firmada {
             pedido: valor(PedidoId::nuevo("B")),

@@ -12,7 +12,7 @@
 //! seals or escalates; only an escalation goes back to the technical role.
 
 use crate::decisiones_entrega::{decisiones, ruta_reporte};
-use crate::prefirma_aplicar::{aplicar, marca, texto_con};
+use crate::prefirma_aplicar::{aplicar, marca};
 use relay_avisos::envio::{enviar, Entorno, Envio};
 use relay_config::buzon_de_rol_en;
 use relay_core::merge_decision::{merge_decision, Approval, Decision, MergeFacts, Precheck};
@@ -43,10 +43,15 @@ pub struct Aviso<'a> {
     pub data: &'a Value,
     pub git: &'a dyn Git,
     pub entorno: &'a dyn Entorno,
+    /// Presign mark already applied at registration: with it the presign is
+    /// not run again (the delayed signature request).
+    pub prefirma: Option<&'a str>,
 }
 
 /// `_avisar_pr_al_po`: idempotent per `[pr:repo#N@head]` token; `None` when
-/// already delivered or when the presign returned the PR to its PM.
+/// already delivered, when the presign returned the PR to its PM, or while
+/// the head's review round still runs and its wait has not expired
+/// (REVISION-ANTES-DE-FIRMA).
 pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     let (entry, data) = (a.entry, a.data);
     let pr = data.get("pr").and_then(Value::as_u64).unwrap_or(0);
@@ -57,8 +62,12 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     if relay_notify::mailbox::token_delivered(a.root, &po, &token, false).unwrap_or(false) {
         return Ok(None);
     }
-    let Some(prefirma) = aplicar(a.root, entry, data, a.git, a.entorno)? else {
-        return Ok(None);
+    let prefirma = match a.prefirma {
+        Some(_) => None,
+        None => match aplicar(a.root, entry, data, a.git, a.entorno)? {
+            Some(p) => Some(p),
+            None => return Ok(None),
+        },
     };
     let reporte = ruta_reporte(entry);
     let texto_reporte = reporte
@@ -100,6 +109,30 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     if merge_decision(&facts) == Decision::Enqueue {
         return Ok(None);
     }
+    // REVISION-ANTES-DE-FIRMA: the request waits for the round of this head,
+    // or for `[revisores] espera_max_min` to run out. The clock and the lens
+    // selection are the round's own reader, never a copy here.
+    let pedido = campo(entry, "id");
+    let espera = cfg
+        .as_ref()
+        .and_then(|c| c.revisores.as_ref())
+        .and_then(|r| {
+            crate::revisores::espera_firma(
+                &crate::revisores::EsperaHead {
+                    root: a.root,
+                    project,
+                    pedido,
+                    head,
+                    cfg: r,
+                    zonas,
+                    git: a.git,
+                },
+                relay_core::entorno::epoch_now(),
+            )
+        });
+    if espera.as_ref().is_some_and(|e| !e.debida) {
+        return Ok(None);
+    }
     // MAPA-FIRMA-PO: the duplicate block `entregar` already left in the
     // report (cut to `[mapa] max_chars`, or the motive line when absent);
     // copied into the signature encargo below without re-running mcview.
@@ -123,7 +156,13 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
             None => por_buzon.push((buzon, vec![firma.clone()])),
         }
     }
-    let extra = marca(&prefirma).map_or(0, |m| " · ".chars().count() + m.chars().count());
+    let marca_previa = a
+        .prefirma
+        .map(str::to_string)
+        .or_else(|| prefirma.as_ref().and_then(marca));
+    let extra = marca_previa
+        .as_ref()
+        .map_or(0, |m| " · ".chars().count() + m.chars().count());
     let margen = ETIQUETA.chars().count() + MARCA_CLASE.chars().count() + extra;
     let objeto = format!("{repo}#{pr}");
     let ticket = Some(campo(entry, "id")).filter(|t| !t.is_empty());
@@ -151,7 +190,16 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
             texto.push_str("\n\ncriterios: ");
             texto.push_str(tabla);
         }
-        let texto = texto_con(&texto, &prefirma);
+        // Each lens's verdict and blocking findings, and the lenses that did
+        // not answer: the signer reads them before deciding.
+        if let Some(e) = &espera {
+            texto.push_str("\n\n");
+            texto.push_str(&crate::revisores::resumen_firma(a.root, pedido, head, e));
+        }
+        let texto = match &marca_previa {
+            Some(m) => format!("{} · {m}", texto.trim()),
+            None => texto,
+        };
         let envio = Envio {
             clase: "firma",
             remitente: "registrar-pr",

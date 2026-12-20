@@ -87,6 +87,7 @@ fn resolver(
                 harness: sistema.var("AGENT_RELAY_HARNESS"),
                 sesion: sistema.var("AGENT_RELAY_SESION"),
                 nota: motivo.map(str::to_string),
+                sin_revisores: None,
             };
             registrar(&mut base, &evento)?;
             let evento = Evento::EncoladaMerge {

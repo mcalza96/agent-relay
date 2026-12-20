@@ -332,6 +332,45 @@ impl Report {
         r
     }
 
+    /// Share of the expected lenses that wrote a verdict, over the measured
+    /// heads: each head counts its expected lenses, written or not. `lens`
+    /// narrows it to one lens; `None` is the combined figure.
+    #[must_use]
+    pub fn written(&self, lens: Option<&str>) -> Ratio {
+        let mut r = Ratio::default();
+        for h in &self.heads {
+            for l in self
+                .expected
+                .iter()
+                .filter(|l| lens.is_none_or(|x| x == l.as_str()))
+            {
+                r.add(
+                    h.lenses
+                        .get(l.as_str())
+                        .is_some_and(|run| run.verdict.is_some()),
+                );
+            }
+        }
+        r
+    }
+
+    /// Heads of the window where every expected lens wrote a verdict.
+    #[must_use]
+    pub fn complete_heads(&self) -> Ratio {
+        let mut r = Ratio::default();
+        for h in &self.heads {
+            if self.expected.is_empty() {
+                continue;
+            }
+            r.add(
+                self.expected
+                    .iter()
+                    .all(|l| h.lenses.get(l).is_some_and(|run| run.verdict.is_some())),
+            );
+        }
+        r
+    }
+
     /// Confidence of the verdicts of `lens` (`None`: every lens).
     #[must_use]
     pub fn confidence(&self, lens: Option<&str>) -> BTreeMap<Confidence, usize> {
@@ -526,6 +565,18 @@ pub fn measures(f: &Fuente) -> Vec<Medida> {
             r.per_lens(|l| p50_p90(&r.latency(l), Unidad::Minutos)),
             "PrAbierta del head → hecho de la lente; combinado: ronda completa (todas las \
              lentes de [revisores])"
+                .to_string(),
+            since.clone(),
+        ),
+        row(
+            "13j. Revisores: veredicto escrito por head",
+            format!(
+                "{} · heads completos {}",
+                r.per_lens(|l| r.written(l).percent()),
+                r.complete_heads().percent()
+            ),
+            "pares (head medido, lente de [revisores]) con un Revisado; \
+             completo: el head con veredicto de todas sus lentes"
                 .to_string(),
             since.clone(),
         ),
@@ -782,7 +833,7 @@ mod tests {
             db: true,
         };
         let rows = measures(&f);
-        assert_eq!(rows.len(), 9);
+        assert_eq!(rows.len(), 10);
         assert!(rows
             .iter()
             .all(|m| !m.fuente.is_empty() && !m.denominador.is_empty()));
@@ -791,8 +842,29 @@ mod tests {
             "{}",
             rows[1].valor
         );
-        assert!(rows[8].valor.contains("no declarado"), "{}", rows[8].valor);
+        assert!(rows[8].valor.contains("50.0 % (1/2)"), "{}", rows[8].valor);
+        assert!(rows[9].valor.contains("no declarado"), "{}", rows[9].valor);
         let vacia = measures(&Fuente::default());
         assert_eq!(vacia.len(), 1);
+    }
+
+    // The verdict-written share counts every expected lens of each measured
+    // head, written or not, and the heads where all of them wrote.
+    #[test]
+    fn written_share_counts_expected_lenses_per_head() {
+        let facts = vec![
+            opened("A", "a1"),
+            lens("A", "a1", "inverso", Some("ok"), 5),
+            lens("A", "a1", "comportamiento", Some("devuelve"), 6),
+            human_ok("A", "a1"),
+            opened("B", "b1"),
+            lens("B", "b1", "inverso", None, 5),
+            human_ok("B", "b1"),
+        ];
+        let r = Report::build(&facts, &lenses(), 50);
+        assert_eq!(r.measured(), 2);
+        assert_eq!(r.written(None), Ratio { part: 2, total: 4 });
+        assert_eq!(r.written(Some("inverso")), Ratio { part: 1, total: 2 });
+        assert_eq!(r.complete_heads(), Ratio { part: 1, total: 2 });
     }
 }

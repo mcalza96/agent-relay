@@ -59,6 +59,8 @@ pub fn run(args: &[String]) -> i32 {
             tienda: tienda.clone(),
             candado: None,
             candado_maquina: None,
+            vivos_dev: 0,
+            vivos_revisores: 0,
         };
         let puerto = PuertoHarness::new(&root, tienda);
         let (vivos, _) = relay_engine::lanzador::uno::Tick::vivos(&mut t);

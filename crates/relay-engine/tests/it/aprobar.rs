@@ -75,14 +75,17 @@ fn firmar(
     candados: Option<&str>,
     sin_preview: bool,
 ) -> Result<Value, String> {
-    let s = Nadie;
-    let f = Firmante {
+    firmar_como(c, buzon, candados, sin_preview, None, &firmante(c))
+}
+
+fn firmante(c: &Caso) -> Firmante<'_> {
+    const NADIE: Nadie = Nadie;
+    Firmante {
         root: &c.root,
         adapters: &[],
         propio: "opencode",
-        sistema: &s,
-    };
-    firmar_como(c, buzon, candados, sin_preview, &f)
+        sistema: &NADIE,
+    }
 }
 
 fn firmar_como(
@@ -90,6 +93,7 @@ fn firmar_como(
     buzon: &str,
     candados: Option<&str>,
     sin_preview: bool,
+    sin_revisores: Option<&str>,
     f: &Firmante,
 ) -> Result<Value, String> {
     let forja = FakeGitHub::default();
@@ -100,6 +104,7 @@ fn firmar_como(
         nota: Some("ok"),
         candados_ok: candados,
         sin_preview,
+        sin_revisores,
         buzon,
         firmante: f,
         git: &GitCli,
@@ -240,7 +245,7 @@ fn a_registered_session_stamps_harness_and_session_on_the_row() {
     // FUENTE-UNICA-S6: the event is the record: stage the covered order.
     let rec = json!({"id": "T-1", "pr": 7, "pr_head": SHA, "status": "delivered"});
     std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
-    let fila = firmar_como(&c, "claude", None, false, &f).unwrap();
+    let fila = firmar_como(&c, "claude", None, false, None, &f).unwrap();
     assert_eq!(fila["harness"], json!("claude"), "{fila}");
     assert_eq!(fila["sesion"], json!("s1"), "{fila}");
     let escrita = &filas(&c)[0];
@@ -306,4 +311,110 @@ fn a_real_preview_leaves_no_missing_preview_notice() {
     .unwrap();
     let fila = firmar(&c, "claude", None, false).unwrap();
     assert_ne!(fila["merge_auto"]["estado"], "merge-encolado", "{fila}");
+}
+
+/// The app checkout of the case.
+fn proyecto(c: &Caso) -> PathBuf {
+    c.root.parent().unwrap().parent().unwrap().join("app")
+}
+
+/// The project declares two lenses, so a head waits for both.
+fn con_revisores(c: &Caso) {
+    let project = proyecto(c);
+    std::fs::write(
+        project.join(".agent-relay/proyecto.toml"),
+        format!(
+            "gestion = '{}'\nmerge_autoriza = [\"po\", \"tecnica\"]\n\
+             [revisores]\nn = 2\nlentes = [\"inverso\", \"comportamiento\"]\n",
+            c.root.parent().unwrap().display()
+        ),
+    )
+    .unwrap();
+}
+
+fn pr_abierta() -> relay_core::evento::Evento {
+    use relay_core::evento::{Actor, Evento, Instante};
+    use relay_core::ids::{NumeroPr, PedidoId, Sha};
+    Evento::PrAbierta {
+        pedido: PedidoId::nuevo("T-1").unwrap(),
+        pr: NumeroPr::nuevo(7).unwrap(),
+        head: Sha::nuevo(SHA).unwrap(),
+        actor: Actor::nuevo("test").unwrap(),
+        en: Instante::nuevo(relay_core::tiempo::ahora_iso()).unwrap(),
+    }
+}
+
+fn revisado(lente: &str) -> relay_core::evento::Evento {
+    use relay_core::evento::{Actor, Confidence, Evento, Instante};
+    use relay_core::ids::{PedidoId, Sha};
+    Evento::Revisado {
+        pedido: PedidoId::nuevo("T-1").unwrap(),
+        head: Sha::nuevo(SHA).unwrap(),
+        lente: lente.to_string(),
+        veredicto: "ok".to_string(),
+        n_hallazgos: 0,
+        actor: Actor::nuevo("revisor").unwrap(),
+        en: Instante::nuevo(relay_core::tiempo::ahora_iso()).unwrap(),
+        confidence: Some(Confidence::Low),
+        n_blocking: 0,
+    }
+}
+
+/// Stages the delivered order and records the head's round with `lentes`.
+fn sembrar_ronda(c: &Caso, lentes: &[&str]) {
+    let project = proyecto(c);
+    let rec = json!({"id": "T-1", "pr": 7, "pr_head": SHA, "commit": SHA, "ticket": "T-1",
+                     "project": project.to_string_lossy(), "status": "delivered",
+                     "base": SHA, "pr_repo": "o/r"});
+    std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    relay_log::importar(&mut base, &c.root).unwrap();
+    let mut eventos = vec![pr_abierta()];
+    eventos.extend(lentes.iter().map(|l| revisado(l)));
+    for e in eventos {
+        let n = relay_log::next_event_id(&base).unwrap();
+        relay_log::registrar(&mut base, &e, &format!("test#{n}"), None).unwrap();
+    }
+}
+
+fn anotar_revision(c: &Caso, lente: &str) {
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let n = relay_log::next_event_id(&base).unwrap();
+    relay_log::registrar(&mut base, &revisado(lente), &format!("test#{n}"), None).unwrap();
+}
+
+/// REVISION-ANTES-DE-FIRMA (criterio 1): one of two lenses with a verdict
+/// refuses the signature naming the missing one; the second verdict passes.
+#[test]
+fn la_firma_espera_la_ronda_de_lentes() {
+    let c = caso();
+    con_revisores(&c);
+    sembrar_ronda(&c, &["inverso"]);
+    let e = firmar(&c, "claude", None, false).unwrap_err();
+    assert!(e.contains("comportamiento"), "{e}");
+    assert!(e.contains("quedan"), "{e}");
+    assert!(e.contains("--sin-revisores"), "{e}");
+    anotar_revision(&c, "comportamiento");
+    firmar(&c, "claude", None, false).unwrap();
+}
+
+/// `--sin-revisores "<motivo>"` signs before the round ends and the
+/// `Approved` event keeps the motive.
+#[test]
+fn sin_revisores_firma_y_el_evento_guarda_el_motivo() {
+    let c = caso();
+    con_revisores(&c);
+    sembrar_ronda(&c, &["inverso"]);
+    let motivo = "el diff es trivial y la ronda no aporta";
+    firmar_como(&c, "claude", None, false, Some(motivo), &firmante(&c)).unwrap();
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(&c.root)).unwrap();
+    let guardado: String = base
+        .query_row(
+            "SELECT json_extract(datos, '$.Approved.sin_revisores') FROM eventos \
+             WHERE tipo = 'Approved' AND pedido = 'T-1'",
+            [],
+            |f| f.get(0),
+        )
+        .unwrap();
+    assert_eq!(guardado, motivo);
 }

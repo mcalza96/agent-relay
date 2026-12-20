@@ -149,6 +149,15 @@ pub struct RevisoresCfg {
     /// `off`.
     #[serde(default, skip_serializing_if = "Decide::is_off")]
     pub decide: Decide,
+    /// Minutes the signature request waits for the lenses of a head before
+    /// going out without them (REVISION-ANTES-DE-FIRMA). Absent: 12.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub espera_max_min: Option<u64>,
+    /// Concurrent reviewer sessions this project may run outside the dev
+    /// fair share, still under the machine cap. Absent: the lenses of one
+    /// round.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cupo: Option<usize>,
 }
 
 /// `[revisores] decide`: where the reviewers' combined verdict moves the
@@ -210,6 +219,20 @@ impl RevisoresCfg {
             }
         }
         out
+    }
+
+    /// Minutes the signature request waits for the lenses (12 when absent).
+    #[must_use]
+    pub fn espera_max_min(&self) -> u64 {
+        self.espera_max_min.unwrap_or(12)
+    }
+
+    /// Reviewer sessions launched outside the dev fair share (their own
+    /// small cap): one round's lenses when absent, at least one.
+    #[must_use]
+    pub fn cupo(&self) -> usize {
+        self.cupo
+            .unwrap_or_else(|| (self.vigentes().len() + self.vigentes_zona().len()).max(1))
     }
 
     /// The extra lenses of a head touching a `[firma]` zone: trimmed, without

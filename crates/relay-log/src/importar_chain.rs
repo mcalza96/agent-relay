@@ -135,6 +135,7 @@ pub(crate) fn cadena(
                     harness: None,
                     sesion: None,
                     nota: None,
+                    sin_revisores: None,
                 });
                 if !matches!(destino_estado, Estado::Approved { .. }) {
                     v.push(Evento::EncoladaMerge {

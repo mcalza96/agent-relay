@@ -147,6 +147,7 @@ fn en_cola_de_merge(c: &Caso) {
             harness: None,
             sesion: None,
             nota: None,
+            sin_revisores: None,
         },
         Evento::EncoladaMerge { pedido, actor, en },
     ] {
@@ -283,6 +284,7 @@ fn hasta_cola_de_nuevo(c: &Caso, intento: &str, head: &str) {
             harness: None,
             sesion: None,
             nota: None,
+            sin_revisores: None,
         },
         Evento::EncoladaMerge {
             pedido: pid(),

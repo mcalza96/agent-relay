@@ -26,6 +26,8 @@ pub struct Aprobacion<'a> {
     pub nota: Option<&'a str>,
     pub candados_ok: Option<&'a str>,
     pub sin_preview: bool,
+    /// `--sin-revisores "<motivo>"`: sign without waiting for the lenses.
+    pub sin_revisores: Option<&'a str>,
     /// `AGENT_RELAY_BUZON` of the signing process.
     pub buzon: &'a str,
     pub firmante: &'a Firmante<'a>,
@@ -168,6 +170,16 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     let project = Path::new(project);
     let ui = firma_nativa::ui_de_pr(a.root, a.pr, a.git)? != Some(false);
     let cfg = proyecto::leer(project).map_err(|e| e.to_string())?;
+    // REVISION-ANTES-DE-FIRMA: the signature waits for the lenses of the
+    // head, or for `[revisores] espera_max_min`; `--sin-revisores` records
+    // its motive instead.
+    if let Some(motivo) = a.sin_revisores {
+        if motivo.trim().is_empty() {
+            return Err("--sin-revisores necesita un motivo".to_string());
+        }
+    } else {
+        revisores_listos(a, project, &cfg)?;
+    }
     let firmas_config = (ui && !cfg.merge_autoriza.is_empty()).then_some(&cfg.merge_autoriza);
     // The `[firma]` zones decide when the signature is *required*
     // (`merge_decision`), never whether it can be given: outside them the
@@ -246,6 +258,11 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
                 harness: firma.as_ref().map(|(h, _)| h.clone()),
                 sesion: firma.as_ref().map(|(_, s)| s.clone()),
                 nota: nota.map(str::to_string),
+                sin_revisores: a
+                    .sin_revisores
+                    .map(str::trim)
+                    .filter(|m| !m.is_empty())
+                    .map(str::to_string),
             };
             let n = relay_log::next_event_id(&base).map_err(|e| e.to_string())?;
             relay_log::registrar(&mut base, &evento, &format!("aprobar:{id}#{n}"), None)
@@ -264,4 +281,60 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     };
     fila.insert("merge_auto".into(), merge_auto);
     Ok(Value::Object(fila))
+}
+
+/// Refuses the signature while a review round of the head still runs and
+/// its wait has not expired (REVISION-ANTES-DE-FIRMA): names the missing
+/// lenses and the minutes left. No `[revisores]` lenses, no wait.
+fn revisores_listos(
+    a: &Aprobacion,
+    project: &Path,
+    cfg: &proyecto::ProyectoConfig,
+) -> Result<(), String> {
+    let Some(rev) = cfg.revisores.as_ref() else {
+        return Ok(());
+    };
+    let zonas: &[String] = cfg
+        .firma
+        .as_ref()
+        .map(|f| f.zonas.as_slice())
+        .unwrap_or(&[]);
+    let ahora = relay_core::entorno::epoch_now();
+    let mut faltan: Vec<String> = Vec::new();
+    let mut restan = 0u64;
+    for pedido in recibos::pedidos_de_pr(a.root, a.pr) {
+        let Some(e) = crate::revisores::espera_firma(
+            &crate::revisores::EsperaHead {
+                root: a.root,
+                project,
+                pedido: &pedido,
+                head: a.sha,
+                cfg: rev,
+                zonas,
+                git: a.git,
+            },
+            ahora,
+        ) else {
+            continue;
+        };
+        if e.debida {
+            continue;
+        }
+        for lente in e.faltan {
+            if !faltan.contains(&lente) {
+                faltan.push(lente);
+            }
+        }
+        restan = restan.max(e.restan_min);
+    }
+    if faltan.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "revisión antes de firma: la ronda del head {} aún no termina; faltan {}; \
+         quedan {restan} min ([revisores] espera_max_min). \
+         Firma igual con --sin-revisores \"<motivo>\"",
+        &a.sha[..12],
+        faltan.join(", "),
+    ))
 }

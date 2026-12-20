@@ -718,6 +718,7 @@ fn one_event(
                 harness,
                 sesion,
                 nota: texto_opt(datos, "nota").map(str::to_string),
+                sin_revisores: None,
             })
         }
         Estado::EnColaMerge => Ok(Evento::EncoladaMerge {

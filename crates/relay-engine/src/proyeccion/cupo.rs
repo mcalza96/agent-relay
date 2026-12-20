@@ -44,10 +44,14 @@ pub(crate) fn cupo_de(entrada: &super::armar::Entrada, root: &Path) -> Cupo {
             con_demanda.insert(g.clone());
         }
     }
-    let (puede, motivo) =
-        crate::cupo::reparto(crate::cupo::cupo_maquina(casa), &conteo, &real, &|g| {
-            con_demanda.contains(g)
-        });
+    let total: usize = conteo.values().sum();
+    let (puede, motivo) = crate::cupo::reparto(
+        crate::cupo::cupo_maquina(casa),
+        total,
+        &conteo,
+        &real,
+        &|g| con_demanda.contains(g),
+    );
     Cupo { puede, motivo }
 }
 

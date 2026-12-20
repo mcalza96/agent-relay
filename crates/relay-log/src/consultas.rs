@@ -151,6 +151,20 @@ pub fn head_vigente_at(root: &Path, pedido: &str) -> Option<String> {
     head_vigente(&base, pedido).ok().flatten()
 }
 
+/// Instant of the last `PrAbierta` that registered `head` of `pedido`
+/// (`None` without one): the clock of the head's review round starts there.
+pub fn pr_abierta_ts(base: &Connection, pedido: &str, head: &str) -> Option<String> {
+    let mut consulta = base
+        .prepare(
+            "SELECT ts FROM eventos WHERE tipo = 'PrAbierta' AND pedido = ?1
+             AND json_extract(datos, '$.PrAbierta.head') = ?2 ORDER BY id DESC LIMIT 1",
+        )
+        .ok()?;
+    consulta
+        .query_row(rusqlite::params![pedido, head], |fila| fila.get(0))
+        .ok()
+}
+
 /// The approved head of an approval row (`Approved`, or a legacy `Firmada`
 /// read the same way): one SQL expression over `datos`.
 pub(crate) const HEAD_APROBADO: &str =
@@ -1630,6 +1644,7 @@ mod finales_tests {
                 harness: None,
                 sesion: None,
                 nota: None,
+                sin_revisores: None,
             },
             Evento::Approved {
                 pedido: pedido("P-1"),
@@ -1640,6 +1655,7 @@ mod finales_tests {
                 harness: None,
                 sesion: None,
                 nota: None,
+                sin_revisores: None,
             },
             Evento::Firmada {
                 pedido: pedido("P-2"),

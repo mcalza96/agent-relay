@@ -31,6 +31,10 @@ pub struct TickReal<'a, G: Git> {
     pub tienda: Option<Tienda>,
     pub candado: Option<relay_request::candado::Guardia>,
     pub candado_maquina: Option<relay_request::candado::Guardia>,
+    /// Live handles of this inbox, filled by [`Tick::vivos`]: devs,
+    /// reviewers, and both.
+    pub vivos_dev: usize,
+    pub vivos_revisores: usize,
 }
 
 impl<G: Git> TickReal<'_, G> {
@@ -206,10 +210,39 @@ impl<G: Git> Tick for TickReal<'_, G> {
         );
     }
     fn vivos(&mut self) -> (usize, usize) {
+        let (total, desconocidos, revisores) = {
+            let corriendo = self.corriendo();
+            let vivos = vivos_en(self.root, &corriendo);
+            let desconocidos = vivos.iter().filter(|e| corriendo(e).is_none()).count();
+            let revisores = vivos
+                .iter()
+                .filter(|e| crate::revisores::es_revision(e))
+                .count();
+            (vivos.len(), desconocidos, revisores)
+        };
+        self.vivos_revisores = revisores;
+        self.vivos_dev = total - revisores;
+        (total, desconocidos)
+    }
+    fn cupo(&mut self, c: &Candidato, _vivos: usize) -> (bool, Option<String>) {
+        // REVISION-ANTES-DE-FIRMA (addendum): a review round launches outside
+        // the dev fair share, under its own small cap and the machine cap.
+        if crate::revisores::es_entrada(&c.datos) {
+            let project = self.project_path(c);
+            let cap = super::cupo_maquina::cupo_revisores(&project);
+            if self.vivos_revisores >= cap {
+                return (
+                    false,
+                    Some(format!(
+                        "cupo de revisores lleno ({}/{cap})",
+                        self.vivos_revisores
+                    )),
+                );
+            }
+            return (true, None);
+        }
         let corriendo = self.corriendo();
-        let vivos = vivos_en(self.root, &corriendo);
-        let desconocidos = vivos.iter().filter(|e| corriendo(e).is_none()).count();
-        (vivos.len(), desconocidos)
+        super::cupo_maquina::reparto_dev(self.root, self.vivos_dev, &corriendo)
     }
     fn puede(&mut self, vivos_local: usize) -> (bool, Option<String>) {
         // Low disk cleans before refusing (MAQUINA-DESPIERTA-DISCO): orphan

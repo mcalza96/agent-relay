@@ -195,3 +195,96 @@ fn an_enqueued_request_launches_on_the_motor_tick_with_a_blocked_board() {
     );
     assert_eq!(m.log, vec!["reclama P1"]);
 }
+
+/// REVISION-ANTES-DE-FIRMA (addendum): the dev fair share and the reviewer
+/// lane decide apart. With the dev share full the review round still
+/// launches; a full reviewer lane launches nothing.
+#[test]
+fn the_review_lane_launches_outside_the_dev_fair_share() {
+    struct DosCarriles {
+        cola: Vec<Value>,
+        lanzados: Vec<String>,
+        revisores_llenos: bool,
+        llenos: Vec<String>,
+    }
+    impl Tick for DosCarriles {
+        fn reconciliar(&mut self) {}
+        fn vivos(&mut self) -> (usize, usize) {
+            (6, 0)
+        }
+        fn puede(&mut self, _: usize) -> (bool, Option<String>) {
+            (true, None)
+        }
+        fn cupo(&mut self, c: &Candidato, _: usize) -> (bool, Option<String>) {
+            if c.campo("rol") == Some("revisor") {
+                if self.revisores_llenos {
+                    return (false, Some("cupo de revisores lleno (2/2)".into()));
+                }
+                return (true, None);
+            }
+            (false, Some("parte justa llena (6/6)".into()))
+        }
+        fn cupo_lleno(&mut self, _: usize, _: usize, razon: Option<&str>) {
+            self.llenos.push(razon.unwrap_or("").to_string());
+        }
+        fn cupo_libre(&mut self) {}
+        fn cola(&mut self) -> Vec<Candidato> {
+            self.cola
+                .iter()
+                .map(|d| Candidato::nuevo("x".into(), d.clone()))
+                .collect()
+        }
+        fn pausa(&mut self) -> Option<Option<String>> {
+            None
+        }
+        fn harness(&self, _: &Candidato) -> String {
+            "opencode".into()
+        }
+        fn cuota_agotada(&self, _: &str) -> bool {
+            false
+        }
+        fn omitir(&mut self, _: &str) {}
+        fn rechazo(&mut self, _: &mut Candidato, _: &str) -> Option<String> {
+            None
+        }
+        fn bloquear(&mut self, _: &mut Candidato, _: &str) -> bool {
+            false
+        }
+        fn reclamar(&mut self, c: &mut Candidato) -> Result<(), String> {
+            let id = c.campo("id").unwrap().to_string();
+            self.cola
+                .retain(|e| e.get("id").and_then(Value::as_str) != Some(id.as_str()));
+            Ok(())
+        }
+        fn proyectar(&mut self, _: &str, _: &str) {}
+        fn reap(&mut self) {}
+        fn lanzar(&mut self, c: Candidato) -> Option<String> {
+            self.lanzados.push(c.campo("id").unwrap().into());
+            Some("ses".into())
+        }
+    }
+    let dev = json!({"id": "P-dev", "ticket": "T1", "pm": "PM"});
+    let revisor = json!({"id": "REV-P-1--aaaa--inverso", "rol": "revisor",
+                         "revisado": "P-1", "head": "aaaa", "ticket": "T1", "pm": "PM"});
+    let mut m = DosCarriles {
+        cola: vec![dev.clone(), revisor.clone()],
+        lanzados: Vec::new(),
+        revisores_llenos: false,
+        llenos: Vec::new(),
+    };
+    assert_eq!(
+        uno(&mut m, &mut BTreeSet::new()),
+        Resultado::Lanzado("ses".into())
+    );
+    assert_eq!(m.lanzados, ["REV-P-1--aaaa--inverso"]);
+    assert_eq!(m.llenos, ["parte justa llena (6/6)"]);
+    let mut m = DosCarriles {
+        cola: vec![revisor],
+        lanzados: Vec::new(),
+        revisores_llenos: true,
+        llenos: Vec::new(),
+    };
+    assert_eq!(uno(&mut m, &mut BTreeSet::new()), Resultado::Vacio);
+    assert!(m.lanzados.is_empty());
+    assert_eq!(m.llenos, ["cupo de revisores lleno (2/2)"]);
+}

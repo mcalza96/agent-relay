@@ -38,6 +38,13 @@ pub trait Tick {
     /// `(live here, of them unknown)`.
     fn vivos(&mut self) -> (usize, usize);
     fn puede(&mut self, vivos_local: usize) -> (bool, Option<String>);
+    /// Whether `c` may take a slot now: each lane asks its own share (the dev
+    /// fair share, the reviewer cap). The machine cap was asked by
+    /// [`Tick::puede`] already. A double that declares none keeps the old
+    /// answer.
+    fn cupo(&mut self, _c: &Candidato, vivos_local: usize) -> (bool, Option<String>) {
+        self.puede(vivos_local)
+    }
     /// Logs the full quota (once per count).
     fn cupo_lleno(&mut self, vivos: usize, desconocidos: usize, razon: Option<&str>);
     fn cupo_libre(&mut self);
@@ -82,6 +89,7 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
     let pausa = t.pausa();
     let mut cambios: Vec<(String, &str)> = Vec::new();
     let mut elegido = None;
+    let mut sin_cupo_dicho = false;
     for mut c in t.cola() {
         if let Some(dueno) = &pausa {
             if c.campo("pm") != dueno.as_deref() {
@@ -92,6 +100,16 @@ pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
         if t.cuota_agotada(&nombre) {
             if vista.insert(nombre.clone()) {
                 t.omitir(&format!("cuota {nombre} agotada; se omite el harness"));
+            }
+            continue;
+        }
+        // Each lane (dev fair share, reviewer cap) is asked per candidate:
+        // a full dev share no longer blocks the review round.
+        let (cupo, razon) = t.cupo(&c, vivos);
+        if !cupo {
+            if !sin_cupo_dicho {
+                t.cupo_lleno(vivos, desconocidos, razon.as_deref());
+                sin_cupo_dicho = true;
             }
             continue;
         }

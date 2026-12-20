@@ -125,6 +125,7 @@ fn firmar(c: &Caso, candados_ok: Option<&str>) -> Value {
         git: &GitCli,
         forja: &forja,
         relay: Path::new("/no/existe/bin/relay"),
+        sin_revisores: None,
     })
     .unwrap()
 }

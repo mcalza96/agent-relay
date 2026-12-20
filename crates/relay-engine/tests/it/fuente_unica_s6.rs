@@ -131,6 +131,7 @@ fn firmar_con(c: &Caso, nota: &str) -> Result<Value, String> {
         git: &GitCli,
         forja: &forja,
         relay: Path::new("/no/existe/bin/relay"),
+        sin_revisores: None,
     })
 }
 
