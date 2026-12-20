@@ -100,6 +100,8 @@ fn unread_mail_to_a_discarded_dev_returns_to_its_sender() {
         assert!(
             correo.iter().any(|t| t.starts_with("[aviso]")
                 && t.contains(id.as_str())
+                // Ids repeat between mailboxes: the bounce names the source.
+                && t.contains("rebotado de dev-T")
                 && t.contains("el destinatario terminó")),
             "no bounce for {id} in {buzon}: {correo:?} / {:?}",
             reporte.lineas

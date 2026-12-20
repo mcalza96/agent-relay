@@ -7,9 +7,15 @@
 //! relaunch list. No free text, no other list elsewhere.
 
 /// Every accepted relaunch cause, in stable display order.
+///
+/// `bug-flujo` is only a real flow failure with the request already working;
+/// a launch that never got a session is `sin-sesion` and one that had a
+/// session but never advanced is `sin-avance` (CAUSA-DESCARTE-SEPARADA).
 pub const RELAUNCH_CAUSES: &[&str] = &[
     "rojo-dev",
     "alcance-partido",
+    "sin-sesion",
+    "sin-avance",
     "bug-flujo",
     "choque-pr",
     "premisa-falsa",
@@ -21,6 +27,8 @@ pub const RELAUNCH_CAUSES: &[&str] = &[
 pub const REVISION_CAUSES: &[&str] = &[
     "rojo-dev",
     "alcance-partido",
+    "sin-sesion",
+    "sin-avance",
     "bug-flujo",
     "choque-pr",
     "premisa-falsa",
@@ -48,7 +56,8 @@ pub fn parse_revision_cause(raw: &str) -> Option<&'static str> {
     parse_en(REVISION_CAUSES, raw)
 }
 
-/// `{rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa}` for usages.
+/// `{rojo-dev|alcance-partido|sin-sesion|sin-avance|bug-flujo|choque-pr|premisa-falsa}`
+/// for usages.
 #[must_use]
 pub fn choice_syntax() -> String {
     format!("{{{}}}", RELAUNCH_CAUSES.join("|"))
@@ -98,12 +107,14 @@ mod tests {
     };
 
     #[test]
-    fn the_list_has_exactly_the_five_owner_causes() {
+    fn the_list_has_exactly_the_owner_causes() {
         assert_eq!(
             RELAUNCH_CAUSES,
             &[
                 "rojo-dev",
                 "alcance-partido",
+                "sin-sesion",
+                "sin-avance",
                 "bug-flujo",
                 "choque-pr",
                 "premisa-falsa"
@@ -128,7 +139,7 @@ mod tests {
         let choices = choice_syntax();
         assert_eq!(
             choices,
-            "{rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa}"
+            "{rojo-dev|alcance-partido|sin-sesion|sin-avance|bug-flujo|choque-pr|premisa-falsa}"
         );
         assert!(discard_usage().contains(&choices));
         // The retry accepts the review list, so a rework after a `devuelve`
@@ -145,6 +156,8 @@ mod tests {
             &[
                 "rojo-dev",
                 "alcance-partido",
+                "sin-sesion",
+                "sin-avance",
                 "bug-flujo",
                 "choque-pr",
                 "premisa-falsa",

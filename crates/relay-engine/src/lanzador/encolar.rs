@@ -400,6 +400,43 @@ fn causa_del_predecesor(root: &Path, ticket: &str) -> Option<String> {
     relay_log::causa_derivada::derivar(&hechos).map(|c| c.nombre().to_string())
 }
 
+/// Tip a retry resumes at when the PM gives no `--retry SHA`: the
+/// predecessor's delivered commit, else the tip of its `dev/<id>` branch.
+/// The skill promises it («parte de la cabeza del intento anterior»), also
+/// after `descartar --detener` kept the branch. `None` when no predecessor
+/// recorded one (a first launch, or a branch already gone): the retry then
+/// starts from the fresh main as before.
+fn punta_del_intento(root: &Path, ticket: &str, log: &[Value]) -> Option<String> {
+    let entry = log.iter().rev().find(|e| s(e, "ticket") == Some(ticket))?;
+    let pid = s(entry, "id")?;
+    let recibo = crate::receipt_base::show(root, pid);
+    let campo = |k: &str| {
+        recibo
+            .as_ref()
+            .and_then(|r| s(r, k))
+            .or_else(|| s(entry, k))
+    };
+    if let Some(commit) = campo("commit") {
+        return Some(commit.to_string());
+    }
+    let (project, branch) = (campo("project")?, campo("branch")?);
+    let salida = relay_core::entorno::entorno_git()
+        .args([
+            "-C",
+            project,
+            "rev-parse",
+            "--verify",
+            &format!("refs/heads/{branch}^{{commit}}"),
+        ])
+        .output()
+        .ok()?;
+    salida
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&salida.stdout).trim().to_string())
+        .filter(|t| !t.is_empty())
+}
+
 /// Enqueues the request and returns its id, or the refusal text.
 pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     // A retry relaunches with a closed cause (RETRY-CAUSA-REVISION): the
@@ -536,7 +573,21 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         let mut data = json!({"id": uniq, "pm": q.pm, "ticket": q.ticket, "prompt": prompt, "from": q.sender.unwrap_or(q.pm),
             "created": local("%Y-%m-%d %H:%M %z"), "status": "pending", "retry": q.retry, "project": project, "harness": q.harness,
             "agente": relay_harness::cli_harness::uuid_sesion()});
-        if let Some(sha) = q.retry_sha.filter(|s| !s.is_empty()) {
+        // Retry without an explicit SHA resumes at the previous attempt's
+        // head, unless the retry works on an inherited PR branch (that branch
+        // is the worktree's start already).
+        let hereda_punta = q.retry
+            && super::rama_pr::reusar(&root, &json!({"retry": true, "ticket": q.ticket})).is_none();
+        let retry_sha = q
+            .retry_sha
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                hereda_punta
+                    .then(|| punta_del_intento(&root, q.ticket, &log))
+                    .flatten()
+            });
+        if let Some(sha) = retry_sha {
             data["retry_sha"] = json!(sha);
         }
         if let Some(modelo) = q.modelo.filter(|m| !m.is_empty()) {

@@ -65,7 +65,7 @@ overwrite each other, and the board never notices.
 
 - Para worktrees administrados: el PO usa `relay dev_worktree cerrar` después de su merge, de apagar la vista previa y del gate integrado. El helper retira worktree y rama local; no se borran a mano al hacer commit ni al abrir el PR.
 - El gate sale de `gate = "<comando>"` en `.agent-relay/proyecto.toml` (p. ej. `gate = "npx tsc --noEmit && npx vitest run"` en un proyecto Node): corre con `sh -c` en un worktree temporal limpio del SHA, bajo un candado global de máquina. Sin `gate` se usa `scripts/verificar-commit.sh <sha>` en el checkout principal.
-- Una entrega que no se va a integrar, o que un relanzamiento marcó `superseded`, no se cierra: se retira con `relay dev_worktree descartar <buzón> --pedido <ID> --causa <rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa>` (apaga el preview, borra worktree y rama, marca el recibo `descartado`).
+- Una entrega que no se va a integrar, o que un relanzamiento marcó `superseded`, no se cierra: se retira con `relay dev_worktree descartar <buzón> --pedido <ID> --causa <rojo-dev|alcance-partido|sin-sesion|sin-avance|bug-flujo|choque-pr|premisa-falsa>` (apaga el preview, borra worktree y rama, marca el recibo `descartado`). `bug-flujo` es solo un fallo real del flujo con el pedido ya trabajando: un dev que nunca tuvo sesión es `sin-sesion` y uno que la tuvo y no avanzó es `sin-avance`.
 - Para ramas no administradas, solo tras integración y DoD verde: `git branch -d <rama>`, local y sin borrar la rama remota.
 - `conserva/*` creado después de `v1` queda como deuda con expiración (fecha en la fila o en el nombre).
 

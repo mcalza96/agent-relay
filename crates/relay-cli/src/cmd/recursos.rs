@@ -108,8 +108,9 @@ fn unpushed(root: &Path, receipts: &std::collections::BTreeMap<String, Value>, i
 fn apply_free_all(root: &Path, dir: &Path, id: Option<&str>) -> (String, Option<String>) {
     if let Some(id) = id {
         // Automated sweep of a terminal receipt: no PM decision behind it,
-        // so it is accounted as a flow leftover (RELANZAR-MOTIVO).
-        match crate::dev_worktree_descartar::descartar(root, id, "bug-flujo", &GitCli) {
+        // so the cause is derived from the recorded event (a `Caido` cause,
+        // a stored discard cause), never typed by hand.
+        match crate::dev_worktree_descartar::descartar_con(root, id, None, false, &GitCli) {
             Ok(_) => ("free-all".to_string(), None),
             Err(e) => ("keep".to_string(), Some(e)),
         }

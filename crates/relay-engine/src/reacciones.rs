@@ -27,6 +27,10 @@ pub struct Entrada<'a> {
     pub datos: &'a Value,
     pub de: &'a Value,
     pub vivo: bool,
+    /// Signs of life beyond the receipt's commit: a commit on the request's
+    /// branch not delivered yet, a live `entregar` of the pedido or recent
+    /// worktree writes. A dev showing them is working, not stopped.
+    pub actividad: bool,
     pub inicio: Option<f64>,
     pub ahora: f64,
     pub tope_s: f64,
@@ -67,6 +71,8 @@ fn detenido(e: &Entrada) -> bool {
         || verdadero(e.datos.get("commit"))
         || verdadero(e.datos.get("resume_enviado"))
         || e.vivo
+        // Un commit sin entregar o un `entregar` vivo no es «detenido».
+        || e.actividad
     {
         return false;
     }
