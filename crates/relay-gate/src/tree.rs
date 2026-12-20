@@ -867,8 +867,40 @@ pub fn con_entorno_dev(
     salida
 }
 
-/// A short temporary root: the warnings quote report paths (AVISOS-CORTOS).
-fn temp_root() -> PathBuf {
+/// The environment of one phase run, gate and dev pre-run alike: the
+/// process environment (the runner filters it to
+/// [`crate::runner::ENTORNO_SUITE`]) and the `extra` every phase inherits:
+/// the project `[entorno_dev]`, the cargo target of `tree` and the
+/// queue-turn marker. One source: no caller assembles its own copy.
+#[must_use]
+pub fn entorno_de_fases(
+    project: &Path,
+    extra: &BTreeMap<String, String>,
+    tree: &Path,
+) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+    let env: BTreeMap<String, String> = std::env::vars().collect();
+    let explicito = extra.get("CARGO_TARGET_DIR").cloned();
+    let mut extra = con_entorno_dev(project, extra);
+    if tree.join("Cargo.toml").is_file() {
+        let target = target_para(
+            env.get("CARGO_TARGET_DIR").map(String::as_str),
+            explicito.as_deref(),
+            extra.get("CARGO_TARGET_DIR").map(String::as_str),
+            tree,
+        );
+        extra.insert("CARGO_TARGET_DIR".to_string(), target);
+    }
+    if env.contains_key("GATE_COLA_TURNO_HIJO") {
+        extra.insert("GATE_COLA_TURNO_HIJO".to_string(), "1".to_string());
+    }
+    (env, extra)
+}
+
+/// A short temporary root for one phase run: the isolated `TMPDIR` of a run
+/// lives under it (`raiz.join("tmp")`), never the caller's temp dir. The
+/// caller removes it when done.
+#[must_use]
+pub fn raiz_temporal() -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
@@ -1079,7 +1111,7 @@ fn run_inner(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Resul
             )));
         }
     }
-    let base = temp_root();
+    let base = raiz_temporal();
     let tmpdir = base.join("tmp");
     std::fs::create_dir_all(&tmpdir).map_err(|e| io(&tmpdir, e))?;
     let warm = take_warm(&setup.project, &setup.tip, &setup.state.dependencies);
@@ -1130,20 +1162,7 @@ fn run_inner(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Resul
                 std::fs::write(&target, text).map_err(|e| io(&target, e))?;
             }
         }
-        let env: BTreeMap<String, String> = std::env::vars().collect();
-        let mut extra = con_entorno_dev(&setup.project, &setup.extra);
-        if tree.join("Cargo.toml").is_file() {
-            let target = target_para(
-                env.get("CARGO_TARGET_DIR").map(String::as_str),
-                setup.extra.get("CARGO_TARGET_DIR").map(String::as_str),
-                extra.get("CARGO_TARGET_DIR").map(String::as_str),
-                &tree,
-            );
-            extra.insert("CARGO_TARGET_DIR".to_string(), target);
-        }
-        if env.contains_key("GATE_COLA_TURNO_HIJO") {
-            extra.insert("GATE_COLA_TURNO_HIJO".to_string(), "1".to_string());
-        }
+        let (env, extra) = entorno_de_fases(&setup.project, &setup.extra, &tree);
         let phases: Vec<String> = setup
             .state
             .install
@@ -1206,11 +1225,10 @@ pub fn in_place_con_pr(setup: &Setup, gate: bool, pr: Option<u64>) -> Result<Ran
 }
 
 fn in_place_inner(setup: &Setup, gate: bool, pr: Option<u64>) -> Result<Ran, Error> {
-    let base = temp_root();
+    let base = raiz_temporal();
     let tmpdir = base.join("tmp");
     std::fs::create_dir_all(&tmpdir).map_err(|e| io(&tmpdir, e))?;
-    let env: BTreeMap<String, String> = std::env::vars().collect();
-    let extra = con_entorno_dev(&setup.project, &setup.extra);
+    let (env, extra) = entorno_de_fases(&setup.project, &setup.extra, &setup.project);
     let proyecto = setup.project.clone();
     let antes_de_fase = move || corte_pr(&proyecto, pr);
     let run = run_phases_con_corte(

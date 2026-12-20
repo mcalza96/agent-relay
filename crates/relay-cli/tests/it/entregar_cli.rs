@@ -997,3 +997,65 @@ fn probar_red_selection_rejects_naming_the_test() -> Result<(), String> {
     assert!(!verde, "un rojo no deja verde en el libro");
     Ok(())
 }
+
+/// SELECCION-CON-ENTORNO-DEL-GATE: un árbol con veredicto verde del gate
+/// (`already_green`) no vuelve a correr la selección en `--probar`.
+#[test]
+fn probar_reuses_the_gate_green_of_the_tree_without_running() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    m.recibo_lanzado()?;
+    let corridas = m.base.join("corridas.txt");
+    let config = format!(
+        "gate_entrega = [\"printf '%s\\n' {{seleccion}} >> '{corridas}' && exit 1\"]\n\
+         junit = [\"target/junit.xml\"]\n\
+         [seleccion]\n\
+         unidades = \"crates\"\n\
+         grafo = \"ninguno\"\n\
+         por_unidad = \"{{unidad}}\"\n\
+         todas = \"todas\"\n",
+        corridas = corridas.display(),
+    );
+    let sha = m.config_en_worktree(&config)?;
+    let arbol = m.arbol(&sha);
+    std::fs::write(
+        m.app.join(".git").join("scrum-gate-verde"),
+        format!("{arbol}\n"),
+    )
+    .map_err(|e| e.to_string())?;
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--probar"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let probado: Value = serde_json::from_str(out.trim()).map_err(|e| format!("probar: {e}"))?;
+    assert_eq!(probado["status"], json!("seleccion-reusada"), "{probado}");
+    assert!(
+        !corridas.exists(),
+        "un árbol verde del gate no corre la selección"
+    );
+    Ok(())
+}
+
+/// SELECCION-CON-ENTORNO-DEL-GATE: el `TMPDIR` del dev no llega a la
+/// selección; corre con el temporal aislado y corto del gate.
+#[test]
+fn probar_ignores_the_dev_temp_dir() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    m.recibo_lanzado()?;
+    let largo = m.base.join("tmp-del-dev").join("x".repeat(60));
+    std::fs::create_dir_all(&largo).map_err(|e| e.to_string())?;
+    let config = "gate_entrega = [\"echo {seleccion} && [ ${#TMPDIR} -lt 80 ] && mkdir -p target && \
+                  printf '<testsuite tests=\\\"1\\\" failures=\\\"0\\\"><testcase classname=\\\"t\\\" name=\\\"ok\\\"/></testsuite>' \
+                  > target/junit.xml\"]\n\
+                  junit = [\"target/junit.xml\"]\n\
+                  [seleccion]\n\
+                  unidades = \"crates\"\n\
+                  grafo = \"ninguno\"\n\
+                  por_unidad = \"{unidad}\"\n\
+                  todas = \"todas\"\n";
+    let sha = m.config_en_worktree(config)?;
+    let tmpdir = largo.to_string_lossy().to_string();
+    let (rc, out, err) =
+        m.entregar_env(ID, &["--commit", &sha, "--probar"], &[("TMPDIR", &tmpdir)]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let probado: Value = serde_json::from_str(out.trim()).map_err(|e| format!("probar: {e}"))?;
+    assert_eq!(probado["status"], json!("seleccion-verde"), "{probado}");
+    Ok(())
+}
