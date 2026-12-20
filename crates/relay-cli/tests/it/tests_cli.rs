@@ -7,8 +7,6 @@
 
 use relay_core::testkit::repo::{Builder, Repo};
 use serde_json::json;
-use std::path::PathBuf;
-use std::process::Command;
 
 const CONFIG: &str = "fallos_conocidos = \"known.txt\"\n\
 [seleccion]\n\
@@ -44,7 +42,7 @@ fn log(repo: &Repo, texto: &str) -> String {
 }
 
 fn resumen(repo: &Repo, log: &str, comando: &str, extra: &[&str]) -> (i32, String) {
-    let out = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")))
+    let out = relay_core::testkit::bin::relay!(repo.base())
         .arg("tests")
         .arg("resumen")
         .arg("--log")

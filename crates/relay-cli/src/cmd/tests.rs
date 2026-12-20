@@ -221,7 +221,7 @@ fn contexto_de_rojo(
         })
         .unwrap_or_default();
     let git = GitCli;
-    let gestion = gestion_de(worktree);
+    let gestion = gestion_del_worktree(worktree);
     let main = ["origin/main", "main"].into_iter().find(|r| {
         git.correr(worktree, &["rev-parse", "--verify", "--quiet", r])
             .is_ok()
@@ -266,7 +266,7 @@ fn contexto_de_rojo(
 
 /// The worktree's management root: the launch marker's `gestion`, else the
 /// declared one.
-fn gestion_de(worktree: &Path) -> PathBuf {
+fn gestion_del_worktree(worktree: &Path) -> PathBuf {
     relay_request::worktree_marca::metadata(worktree)
         .ok()
         .flatten()
