@@ -2,11 +2,17 @@
 
 use std::path::{Path, PathBuf};
 
-use super::focus::{dir_foco, leer};
+use super::focus::{
+    aviso_lineas, dir_foco, epica_de, epica_nombrada, epicas, gestion_del_foco, leer,
+};
 
 pub(crate) fn cmd_claim(args: &[String]) -> i32 {
+    if crate::args::flag_present(args, "--by") {
+        return crate::salida::uso(
+            "uso: relay focus claim PREFIX [--repo REPO] [--files GLOB] (--by was removed: the writer is the session)",
+        );
+    }
     let prefijo = crate::args::posicional(args, &["--by", "--repo", "--files"]);
-    let quien = crate::args::tomar(args, "--by");
     let repo = crate::args::tomar(args, "--repo").unwrap_or_else(|| {
         if crate::args::flag_present(args, "--repo") {
             String::new()
@@ -14,22 +20,19 @@ pub(crate) fn cmd_claim(args: &[String]) -> i32 {
             ".".to_string()
         }
     });
-    let (Some(p), Some(_q)) = (prefijo, quien) else {
-        return crate::salida::uso(
-            "uso: relay focus claim PREFIX --by QUIEN [--repo REPO] [--files GLOB]",
-        );
+    let Some(p) = prefijo else {
+        return crate::salida::uso("uso: relay focus claim PREFIX [--repo REPO] [--files GLOB]");
     };
-    // Collect existing numbers from focus texts under the repo.
     let foco = dir_foco(Path::new(&repo));
+    if let Some(aviso) = aviso_lineas(&foco) {
+        eprintln!("{aviso}");
+    }
+    // Collect existing numbers from the project and epic focus texts.
     let mut textos: Vec<String> = Vec::new();
-    for ruta in [foco.join("PROJECT.md")].into_iter().chain(
-        std::fs::read_dir(foco.join("lines"))
-            .into_iter()
-            .flat_map(|rd| {
-                rd.filter_map(|e| e.ok().map(|e| e.path()))
-                    .collect::<Vec<_>>()
-            }),
-    ) {
+    for ruta in [foco.join("PROJECT.md")]
+        .into_iter()
+        .chain(epicas(&gestion_del_foco(&foco)))
+    {
         if let Some(t) = leer(&ruta) {
             textos.push(t);
         }
@@ -43,22 +46,28 @@ pub(crate) fn cmd_claim(args: &[String]) -> i32 {
 
 pub(crate) fn cmd_archivar(args: &[String]) -> i32 {
     let seco = args.iter().any(|a| a == "--dry-run");
-    let Some(p) = crate::args::posicional(args, &[]) else {
-        return crate::salida::uso("uso: relay focus archivar PATH [--dry-run]");
+    let epica_arg = crate::args::tomar(args, "--epic");
+    let Some(p) = crate::args::posicional(args, &["--epic"]) else {
+        return crate::salida::uso("uso: relay focus archivar PATH [--epic EPIC] [--dry-run]");
     };
     let root = PathBuf::from(&p);
     let foco = if root.join("PROJECT.md").is_file() {
-        root
+        root.clone()
     } else {
         dir_foco(&root)
     };
+    if let Some(aviso) = aviso_lineas(&foco) {
+        eprintln!("{aviso}");
+    }
     let mut cambios = Vec::new();
     // Every focus file: move executed/superseded rows under ## Archived.
     let mut archivos = vec![foco.join("PROJECT.md")];
-    if let Ok(rd) = std::fs::read_dir(foco.join("lines")) {
-        let mut ls: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
-        ls.sort();
-        archivos.extend(ls);
+    match epica_arg {
+        Some(nombre) => archivos.push(epica_nombrada(&gestion_del_foco(&foco), &nombre)),
+        None => match epica_de(&root) {
+            Some(epica) => archivos.push(epica),
+            None => archivos.extend(epicas(&gestion_del_foco(&foco))),
+        },
     }
     for ruta in archivos {
         let Some(texto) = leer(&ruta) else { continue };

@@ -188,16 +188,16 @@ pub fn revisar(texto: &str, max_lineas: usize, max_bytes: usize) -> Vec<String> 
         }
     }
     match encabezado(texto, "Level") {
-        Some(nivel) if nivel == "epic" => flags.push(
-            "level 'epic': the epic level is gone; its objective lives in the epic's EPIC.md"
+        Some(nivel) if nivel == "line" => flags.push(
+            "level 'line': the line level is gone; its directives live in the epic's EPIC.md"
                 .to_string(),
         ),
-        Some(nivel) if nivel == "project" || nivel == "line" => {}
+        Some(nivel) if nivel == "project" || nivel == "epic" => {}
         Some(nivel) => flags.push(format!(
-            "level '{nivel}': expected a \"**Level:**\" line with project or line"
+            "level '{nivel}': expected a \"**Level:**\" line with project or epic"
         )),
         None => flags
-            .push("level 'None': expected a \"**Level:**\" line with project or line".to_string()),
+            .push("level 'None': expected a \"**Level:**\" line with project or epic".to_string()),
     }
     let ancla = lineas_ancla(texto);
     if ancla.len() > max_lineas {
