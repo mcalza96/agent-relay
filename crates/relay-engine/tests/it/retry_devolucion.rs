@@ -95,7 +95,7 @@ fn prompt_de(m: &Montaje, entry: &Value) -> String {
         harness: "opencode",
         binario: "opencode",
         modelo: None,
-        opencode: None,
+        tienda: None,
         corriendo: &corriendo,
         dev: None,
         superficie: None,

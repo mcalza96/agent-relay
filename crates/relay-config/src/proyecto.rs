@@ -120,8 +120,10 @@ pub struct FirmaCfg {
 ///
 /// Absent section: nothing runs. `n` caps how many lenses run per head and
 /// `lentes` names them in order (one session per lens, the executor comes
-/// from `[roles.revisor]`). `decide` says whether the round's combined
-/// verdict moves the order (VEREDICTO-COMBINADO).
+/// from `[roles.revisor]`). `lentes_zona` adds lenses only on heads touching
+/// a `[firma]` zone, beyond `n` and in shadow (LENTE-NUCLEO). `decide` says
+/// whether the round's combined verdict moves the order
+/// (VEREDICTO-COMBINADO).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RevisoresCfg {
@@ -131,6 +133,11 @@ pub struct RevisoresCfg {
     /// Lenses to run, in order; `n` trims the list.
     #[serde(default)]
     pub lentes: Vec<String>,
+    /// Lenses added only when the head touches a `[firma]` zone. They run
+    /// after `lentes`, do not count against `n`, and stay out of the
+    /// combined verdict until FIRMA-ZONAS.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lentes_zona: Vec<String>,
     /// Comparable heads `relay metricas` measures the lenses over (the last
     /// ones); absent: 50.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -202,6 +209,24 @@ impl RevisoresCfg {
             if out.len() >= self.n {
                 break;
             }
+        }
+        out
+    }
+
+    /// The extra lenses of a head touching a `[firma]` zone: trimmed, without
+    /// blanks, duplicates or lenses already in [`Self::vigentes`]. They do
+    /// not count against `n`.
+    #[must_use]
+    pub fn vigentes_zona(&self) -> Vec<String> {
+        let base = self.vigentes();
+        let mut out: Vec<String> = Vec::new();
+        for lente in &self.lentes_zona {
+            let lente = lente.trim();
+            if lente.is_empty() || base.iter().any(|l| l == lente) || out.iter().any(|l| l == lente)
+            {
+                continue;
+            }
+            out.push(lente.to_string());
         }
         out
     }

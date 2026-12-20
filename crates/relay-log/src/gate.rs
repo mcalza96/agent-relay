@@ -51,12 +51,12 @@ pub fn registrar(base: &mut Connection, row: &Value) -> Result<i64, Error> {
             motivo: "gate row is not a JSON object".to_string(),
         });
     }
-    let ts = row
-        .get("inicio")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(EPOCA)
-        .to_string();
+    let ts = crate::ts_utc(
+        row.get("inicio")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(EPOCA),
+    );
     let compact = compactar(row);
     let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let id = crate::consultas::next_event_id(&tx)?;

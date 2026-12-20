@@ -31,6 +31,7 @@ pub fn guardar(tx: &rusqlite::Transaction<'_>, pedido: &Pedido, ts: &str) -> Res
     let texto = serde_json::to_string(pedido).map_err(|e| Error::Json {
         motivo: e.to_string(),
     })?;
+    let ts = crate::ts_utc(ts);
     tx.execute(
         "INSERT INTO pedidos(id, datos, ts) VALUES(?1, ?2, ?3)
          ON CONFLICT(id) DO UPDATE SET datos = excluded.datos, ts = excluded.ts",
@@ -47,6 +48,7 @@ pub fn sembrar(tx: &rusqlite::Transaction<'_>, pedido: &Pedido, ts: &str) -> Res
     let texto = serde_json::to_string(pedido).map_err(|e| Error::Json {
         motivo: e.to_string(),
     })?;
+    let ts = crate::ts_utc(ts);
     tx.execute(
         "INSERT OR IGNORE INTO pedidos(id, datos, ts) VALUES(?1, ?2, ?3)",
         params![pedido.id().as_str(), texto, ts],

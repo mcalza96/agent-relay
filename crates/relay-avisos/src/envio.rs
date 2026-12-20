@@ -1,18 +1,19 @@
 //! `ruteo.enviar` for system senders (RUST-66 B): the one entry that resolves
-//! the class, marks it, groups the notices of one fact and keeps the facts
-//! index `<inbox>/.hechos.jsonl` (UN-MENSAJE-POR-HECHO, UN-AVISO-POR-ESTADO).
+//! the class, marks it and groups the notices of one fact
+//! (UN-MENSAJE-POR-HECHO, UN-AVISO-POR-ESTADO).
+//!
+//! Its dedup is the mailbox key store (`buzon_claves`), the same one the
+//! outbox delivery writes through: a notice about `(objeto, head)` sends
+//! under the event `aviso:<fact>:<objeto>@<head>#<mark>`, so the send
+//! itself records where it went and no side file keeps a second record
+//! (AVISOS-RESULTADO-A-EVENTO retired `.hechos.jsonl`).
 //!
 //! Who reads the recipients is the caller's ([`Entorno::destinos`]): the
 //! `firma` class needs the signing policy, which lives above this crate.
 
 use crate::ruteo::{self, Modo};
 use relay_notify::mailbox::{Mailbox, SendRequest};
-use serde_json::{json, Map, Value};
-use std::io::{Read, Seek, Write};
 use std::path::Path;
-
-/// Facts index next to the mailboxes; it survives archiving them.
-pub const INDICE: &str = ".hechos.jsonl";
 
 /// One notice. `objeto` and `head` together key it; `hecho` groups emitters.
 #[derive(Debug, Clone, Default)]
@@ -45,73 +46,49 @@ pub trait Entorno {
     fn despertar(&self, buzon: &str);
 }
 
-fn io(path: &Path, e: impl std::fmt::Display) -> String {
-    format!("{}: {e}", path.display())
+/// Event key of one notice of fact `k` on `(objeto, head)`. `marca` tells
+/// the notices of one group apart (`<n>-<epoch>` for a fact's n-th row,
+/// empty for a class keyed once per mailbox).
+fn evento(k: &str, objeto: &str, head: &str, marca: &str) -> String {
+    format!("aviso:{k}:{objeto}@{head}#{marca}")
 }
 
-/// `change(text) -> text` on `path` under an exclusive lock of the file itself
-/// (the lock the Python writers take).
-fn bajo_candado(path: &Path, change: impl FnOnce(&str) -> String) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
-    }
-    // Read+write, never append: `LockFileEx` refuses an append-only
-    // handle on Windows, and the rewrite below truncates anyway.
-    let mut f = relay_core::fs::open_lock(path).map_err(|e| io(path, e))?;
-    f.lock().map_err(|e| io(path, e))?;
-    let mut old = String::new();
-    f.read_to_string(&mut old).map_err(|e| io(path, e))?;
-    let new = change(&old);
-    f.set_len(0).map_err(|e| io(path, e))?;
-    f.rewind().map_err(|e| io(path, e))?;
-    f.write_all(new.as_bytes()).map_err(|e| io(path, e))?;
-    Ok(())
+/// One notice of a fact, as the key store recorded it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Enviado {
+    /// Mailbox it reached.
+    pub buzon: String,
+    /// Its `M-NNN` id.
+    pub mid: String,
+    /// The head it was about.
+    pub head: String,
+    /// The group mark (see [`evento`]).
+    pub marca: String,
 }
 
-fn filas(texto: &str) -> Vec<Map<String, Value>> {
-    texto
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter_map(|v| match v {
-            Value::Object(m) => Some(m),
-            _ => None,
+/// Every notice of fact `k` on `objeto`, any head, in send order.
+#[must_use]
+pub fn enviados(root: &Path, k: &str, objeto: &str) -> Vec<Enviado> {
+    let prefijo = format!("aviso:{k}:{objeto}@");
+    relay_notify::mailbox::sent_by_event_prefix(root, &prefijo)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|s| {
+            let (head, marca) = s.event.strip_prefix(&prefijo)?.rsplit_once('#')?;
+            Some(Enviado {
+                buzon: s.mailbox,
+                mid: s.id,
+                head: head.to_string(),
+                marca: marca.to_string(),
+            })
         })
         .collect()
-}
-
-fn escribir_filas(filas: &[Map<String, Value>]) -> String {
-    filas
-        .iter()
-        .map(|f| format!("{}\n", Value::Object(f.clone())))
-        .collect()
-}
-
-/// The facts index (unreadable lines skipped).
-#[must_use]
-pub fn leer_hechos(root: &Path) -> Vec<Map<String, Value>> {
-    filas(&std::fs::read_to_string(root.join(INDICE)).unwrap_or_default())
-}
-
-/// `change(rows) -> rows` on the facts index, locked.
-pub fn escribir_hechos(
-    root: &Path,
-    change: impl FnOnce(Vec<Map<String, Value>>) -> Vec<Map<String, Value>>,
-) -> Result<(), String> {
-    bajo_candado(&root.join(INDICE), |old| {
-        escribir_filas(&change(filas(old)))
-    })
-}
-
-fn s<'a>(f: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
-    f.get(k).and_then(Value::as_str)
 }
 
 /// Whether `clase` already went out for `(objeto, head)`.
 #[must_use]
 pub fn hecho_enviado(root: &Path, clase: &str, objeto: &str, head: &str) -> bool {
-    leer_hechos(root).iter().any(|f| {
-        s(f, "clase") == Some(clase) && s(f, "objeto") == Some(objeto) && s(f, "head") == Some(head)
-    })
+    enviados(root, clase, objeto).iter().any(|f| f.head == head)
 }
 
 /// The one key of a merge notice.
@@ -124,11 +101,9 @@ pub fn hecho_merge(pr: u64, head: &str, desenlace: &str) -> (String, String, Str
     )
 }
 
-/// The unread row of the previous fact is read by the system and annotated.
-pub fn reemplazar(root: &Path, anterior: &Map<String, Value>, mid: &str, cuando: &str) {
-    let (Some(viejo), Some(buzon)) = (s(anterior, "mid"), s(anterior, "buzon")) else {
-        return;
-    };
+/// The unread row `viejo` of `buzon` is read by the system and annotated
+/// as replaced by `mid`; a read or unknown row stays as it is.
+pub fn reemplazar(root: &Path, buzon: &str, viejo: &str, mid: &str, cuando: &str) {
     let Ok(mb) = Mailbox::new(root, buzon) else {
         return;
     };
@@ -156,22 +131,39 @@ fn etiqueta_al_dueno(texto: &str) -> String {
     format!("[al-dueño] {resto}")
 }
 
-/// One system send through the mailbox writer: nonce event (every call writes
-/// a row), wake by class, and the owner's copy of `[al-dueño]`.
+/// The class mark at the end of a row (`{clase:X}`), if any.
+fn marca_de_clase(texto: &str) -> Option<&str> {
+    let i = texto.rfind(" {clase:")?;
+    texto[i + " {clase:".len()..].strip_suffix('}')
+}
+
+/// One system send through the mailbox writer: under `evento` when the
+/// notice is keyed (a resend reuses the row and does nothing else), else
+/// under a nonce (every call writes a row). A new row wakes by class and
+/// copies `[al-dueño]` to the owner. Answers the id and whether it is new.
 fn mandar(
     root: &Path,
     buzon: &str,
     de: &str,
     texto: &str,
+    evento: Option<&str>,
     e: &dyn Entorno,
-) -> Result<String, String> {
-    // Every call writes a row, even with a repeated text (the uuid nonce of Python).
+) -> Result<(String, bool), String> {
+    // Every unkeyed call writes a row, even with a repeated text (the uuid
+    // nonce of Python).
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let nonce = format!("{texto}#{nanos:x}-{}-{n}", std::process::id());
+    let nonce;
+    let evento = match evento {
+        Some(k) => k,
+        None => {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            nonce = format!("{texto}#{nanos:x}-{}-{n}", std::process::id());
+            &nonce
+        }
+    };
     let r = Mailbox::new(root, buzon)
         .and_then(|b| {
             b.send(&SendRequest {
@@ -179,10 +171,13 @@ fn mandar(
                 text: texto,
                 when: &e.cuando(),
                 ticket: "",
-                event: Some(&nonce),
+                event: Some(evento),
             })
         })
         .map_err(|x| x.to_string())?;
+    if r.duplicated {
+        return Ok((r.id, false));
+    }
     if ruteo::despierta(texto, de) {
         e.despertar(buzon);
     }
@@ -193,9 +188,77 @@ fn mandar(
         .replace('ñ', "n")
         .contains("[decision-dueno]");
     if (decision || crate::dueno::es_al_dueno(texto)) && buzon != asistente && de != asistente {
-        let _ = mandar(root, &asistente, de, texto, e);
+        let _ = mandar(root, &asistente, de, texto, None, e);
     }
-    Ok(r.id)
+    Ok((r.id, true))
+}
+
+/// `(n, epoch)` of a fact row's mark `<n>-<epoch>`.
+fn n_y_epoch(marca: &str) -> (u64, f64) {
+    let (n, t) = marca.split_once('-').unwrap_or((marca, "0"));
+    (n.parse().unwrap_or(0), t.parse().unwrap_or(0.0))
+}
+
+/// One emitter of a fact (`hecho`) for `buzon`: a text the group already
+/// said is never resent; the newest row of the group, unread and inside
+/// the window, takes the text as a suffix (one row, one wake); else a new
+/// row opens the group again. Answers the id and whether it is new.
+fn agrupar(
+    root: &Path,
+    envio: &Envio<'_>,
+    buzon: &str,
+    grupo: &[&Enviado],
+    marcado: &str,
+    de: &str,
+    e: &dyn Entorno,
+) -> Result<(String, bool), String> {
+    let (Some(k), Some(objeto), Some(head)) = (envio.hecho, envio.objeto, envio.head) else {
+        return mandar(root, buzon, de, marcado, None, e);
+    };
+    let llano = plano(envio.texto);
+    let filas = Mailbox::new(root, buzon)
+        .and_then(|b| b.messages())
+        .unwrap_or_default();
+    let fila = |mid: &str| filas.iter().find(|m| m.id == mid);
+    if let Some(dicho) = grupo
+        .iter()
+        .find(|f| fila(&f.mid).is_some_and(|m| plano(&m.text).contains(&llano)))
+    {
+        return Ok((dicho.mid.clone(), false));
+    }
+    let ultimo = grupo.iter().max_by_key(|f| n_y_epoch(&f.marca).0);
+    let ahora = e.epoch();
+    if let Some(f) = ultimo {
+        let fresca = fila(&f.mid).filter(|m| m.unread()).filter(|_| {
+            let (_, desde) = n_y_epoch(&f.marca);
+            ahora - desde <= e.ventana_s()
+        });
+        if let Some(m) = fresca {
+            let nuevo = llano.replace('|', "\\|");
+            if let Ok(mb) = Mailbox::new(root, buzon) {
+                let _ = mb.rewrite_unread(&f.mid, None, |texto| {
+                    format!("{} · {nuevo} {{clase:{}}}", sin_marca(texto), envio.clase)
+                });
+            }
+            // One wake per row: only a waking class over a row whose
+            // last class did not wake wakes again.
+            let desperto = ruteo::despierta_por_modo(marca_de_clase(&m.text));
+            if !desperto && ruteo::despierta_por_modo(Some(envio.clase)) {
+                e.despertar(buzon);
+            }
+            return Ok((f.mid.clone(), false));
+        }
+    }
+    let n = ultimo.map_or(1, |f| n_y_epoch(&f.marca).0 + 1);
+    let marca = format!("{n}-{}", ahora as i64);
+    mandar(
+        root,
+        buzon,
+        de,
+        marcado,
+        Some(&evento(k, objeto, head, &marca)),
+        e,
+    )
 }
 
 /// `ruteo.enviar`: the id of the first row written or reused, or `None`.
@@ -238,157 +301,49 @@ pub fn enviar(root: &Path, envio: &Envio<'_>, e: &dyn Entorno) -> Result<Option<
     }
     let mut vistos = std::collections::BTreeSet::new();
     destinos.retain(|b| vistos.insert(b.clone()));
-    let clave = envio.hecho.unwrap_or(envio.clase);
-    let llano = plano(&texto);
-    let mut ahora = 0.0;
-    if let (Some(objeto), Some(head)) = (envio.objeto, envio.head) {
-        ahora = e.epoch();
-        let hechos = leer_hechos(root);
-        if envio.hecho.is_none() {
-            let ya = |b: &str| {
-                hechos.iter().any(|f| {
-                    s(f, "clase") == Some(clave)
-                        && s(f, "objeto") == Some(objeto)
-                        && s(f, "head") == Some(head)
-                        && s(f, "buzon") == Some(b)
-                })
-            };
-            let restantes: Vec<String> = destinos.iter().filter(|b| !ya(b)).cloned().collect();
-            if restantes.is_empty() {
-                return Ok(hechos
-                    .iter()
-                    .find(|f| {
-                        s(f, "clase") == Some(clave)
-                            && s(f, "objeto") == Some(objeto)
-                            && s(f, "head") == Some(head)
-                            && s(f, "buzon").is_some_and(|b| destinos.iter().any(|d| d == b))
-                    })
-                    .and_then(|f| s(f, "mid").map(str::to_string)));
-            }
-            destinos = restantes;
-        } else {
-            let grupo: Vec<&Map<String, Value>> = hechos
-                .iter()
-                .filter(|f| {
-                    s(f, "objeto") == Some(objeto)
-                        && s(f, "head") == Some(head)
-                        && s(f, "buzon").is_some_and(|b| destinos.iter().any(|d| d == b))
-                })
-                .collect();
-            let ya_dicho = grupo.iter().any(|f| {
-                f.get("textos")
-                    .and_then(Value::as_array)
-                    .is_some_and(|t| t.iter().any(|x| x.as_str() == Some(&llano)))
-            });
-            if ya_dicho {
-                return Ok(grupo
-                    .iter()
-                    .find(|f| f.get("hecho").and_then(Value::as_bool) == Some(true))
-                    .and_then(|f| s(f, "mid").map(str::to_string)));
-            }
-            let ventana = e.ventana_s();
-            let sin_leer = |buzon: &str, mid: &str| {
-                Mailbox::new(root, buzon)
-                    .and_then(|b| b.messages())
-                    .is_ok_and(|ms| ms.iter().any(|m| m.id == mid && m.unread()))
-            };
-            let mut frescas: Vec<(String, String, bool)> = Vec::new();
-            for f in &grupo {
-                let (Some(buzon), Some(mid)) = (s(f, "buzon"), s(f, "mid")) else {
-                    continue;
-                };
-                let ts = f.get("ts").and_then(Value::as_f64).unwrap_or(0.0);
-                if f.get("hecho").and_then(Value::as_bool) == Some(true)
-                    && ahora - ts <= ventana
-                    && sin_leer(buzon, mid)
-                    && !frescas.iter().any(|(b, _, _)| b == buzon)
-                {
-                    let desperto = f.get("desperto").and_then(Value::as_bool) == Some(true);
-                    frescas.push((buzon.to_string(), mid.to_string(), desperto));
-                }
-            }
-            let despierta = ruteo::despierta_por_modo(Some(envio.clase));
-            for (buzon, mid, desperto) in &frescas {
-                let nuevo = llano.replace('|', "\\|");
-                if let Ok(mb) = Mailbox::new(root, buzon) {
-                    let _ = mb.rewrite_unread(mid, None, |texto| {
-                        format!("{} · {nuevo} {{clase:{}}}", sin_marca(texto), envio.clase)
-                    });
-                }
-                if !desperto && despierta {
-                    e.despertar(buzon);
-                }
-            }
-            if !frescas.is_empty() {
-                let vivos: Vec<String> = frescas.iter().map(|(_, m, _)| m.clone()).collect();
-                escribir_hechos(root, |mut fs| {
-                    for f in &mut fs {
-                        if s(f, "mid").is_some_and(|m| vivos.iter().any(|v| v == m)) {
-                            f.insert("ts".into(), json!(ahora));
-                            let mut t = f
-                                .get("textos")
-                                .and_then(Value::as_array)
-                                .cloned()
-                                .unwrap_or_default();
-                            t.push(json!(llano));
-                            f.insert("textos".into(), Value::Array(t));
-                            let d = f.get("desperto").and_then(Value::as_bool) == Some(true);
-                            f.insert("desperto".into(), json!(d || despierta));
-                        }
-                    }
-                    fs
-                })?;
-            }
-            destinos.retain(|b| !frescas.iter().any(|(f, _, _)| f == b));
-            if destinos.is_empty() {
-                return Ok(frescas.first().map(|(_, m, _)| m.clone()));
-            }
-        }
-    }
     let marcado = format!("{texto} {{clase:{}}}", envio.clase);
     let de = if sin_destino {
         "check"
     } else {
         envio.remitente
     };
-    let mut mids: Vec<(String, String)> = Vec::new();
+    let (Some(objeto), Some(head)) = (envio.objeto, envio.head) else {
+        let mut primero = None;
+        for buzon in &destinos {
+            let (mid, _) = mandar(root, buzon, de, &marcado, None, e)?;
+            primero.get_or_insert(mid);
+        }
+        return Ok(primero);
+    };
+    let k = envio.hecho.unwrap_or(envio.clase);
+    let previos = enviados(root, k, objeto);
+    let mut primero = None;
+    let mut nuevos: Vec<(String, String)> = Vec::new();
     for buzon in &destinos {
-        mids.push((buzon.clone(), mandar(root, buzon, de, &marcado, e)?));
+        let (mid, nuevo) = if envio.hecho.is_some() {
+            let grupo: Vec<&Enviado> = previos
+                .iter()
+                .filter(|f| f.buzon == *buzon && f.head == head)
+                .collect();
+            agrupar(root, envio, buzon, &grupo, &marcado, de, e)?
+        } else {
+            let clave = evento(k, objeto, head, "");
+            mandar(root, buzon, de, &marcado, Some(&clave), e)?
+        };
+        if nuevo {
+            nuevos.push((buzon.clone(), mid.clone()));
+        }
+        primero.get_or_insert(mid);
     }
-    let primero = mids.first().map(|(_, m)| m.clone());
-    if let (Some(objeto), Some(head), Some(_)) = (envio.objeto, envio.head, &primero) {
-        let cuando = e.cuando();
-        let despierta = ruteo::despierta_por_modo(Some(envio.clase));
-        let mid_de = |b: &str| mids.iter().find(|(x, _)| x == b).map(|(_, m)| m.clone());
-        escribir_hechos(root, |fs| {
-            let (viejas, mut quedan): (Vec<_>, Vec<_>) = fs.into_iter().partition(|f| {
-                s(f, "objeto") == Some(objeto)
-                    && s(f, "clase") == Some(clave)
-                    && s(f, "head") != Some(head)
-                    && s(f, "buzon").is_some_and(|b| destinos.iter().any(|d| d == b))
-            });
-            for anterior in &viejas {
-                if let Some(nuevo) = s(anterior, "buzon").and_then(mid_de) {
-                    reemplazar(root, anterior, &nuevo, &cuando);
-                }
-            }
-            for (buzon, mid) in &mids {
-                let mut f = Map::new();
-                f.insert("clase".into(), json!(clave));
-                f.insert("objeto".into(), json!(objeto));
-                f.insert("head".into(), json!(head));
-                f.insert("mid".into(), json!(mid));
-                f.insert("buzon".into(), json!(buzon));
-                if envio.hecho.is_some() {
-                    f.insert("hecho".into(), json!(true));
-                    f.insert("ts".into(), json!(ahora));
-                    f.insert("textos".into(), json!([llano]));
-                    f.insert("desperto".into(), json!(despierta));
-                }
-                quedan.push(f);
-            }
-            quedan
-        })?;
+    // A new head replaces the unread rows the older heads left.
+    let cuando = e.cuando();
+    for (buzon, mid) in &nuevos {
+        for viejo in previos
+            .iter()
+            .filter(|f| f.buzon == *buzon && f.head != head)
+        {
+            reemplazar(root, buzon, &viejo.mid, mid, &cuando);
+        }
     }
     Ok(primero)
 }

@@ -1,7 +1,9 @@
 //! The «PR listo» notice of `registrar-pr` (RUST-66 B): ports
 //! `register._avisar_pr_al_po`, `parte_candados`, `encargo_candados` and
 //! `prefirma.aviso_sin_ui`. One `[encargo]` per signing mailbox, with the
-//! presign mark; the PM gets one lock request per (PR, head). When a
+//! presign mark; the holder of the lock authorization gets one lock
+//! request per (PR, head) unless its signature request already carries
+//! the locks part. When a
 //! current signature already covers the head, a one-line `[estado]`
 //! replaces the signature encargo instead. Outside every protected
 //! `[firma]` zone (no UI) no signature is required at all: the PO gets
@@ -178,6 +180,12 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
         Vec::new()
     };
     let candados = (!borrados.is_empty()).then(|| parte_candados(pr, head, &borrados));
+    let pide_candados = (!borrados.is_empty()).then(|| encargo_candados(entry, data, &borrados));
+    // The candados-ok authorization belongs to the role that holds it,
+    // resolved from the management like every other role mailbox: the
+    // request must reach the signer, not the PM that owns the pedido.
+    let autoriza = relay_config::po_con_accion(a.root, "autoriza:candados-ok");
+    let pm = Some(autoriza.as_str()).filter(|p| !p.is_empty());
     let mut por_buzon: Vec<(String, Vec<String>)> = Vec::new();
     for firma in &firmas {
         let buzon = buzon_de_rol_en(a.root, firma).unwrap_or_default();
@@ -200,6 +208,8 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     let gestion = a.root.parent().unwrap_or(a.root);
     let covering = covering_signature_sha(a.root, gestion, project, pr, head, con_ui, a.git);
     let mut mid = None;
+    let en_la_firma =
+        covering.is_none() && pm.is_some_and(|p| por_buzon.iter().any(|(b, _)| b == p));
     if let Some(covering_sha) = &covering {
         if !status_notice_sent(a.root, &objeto, head) {
             let text = format!(
@@ -243,6 +253,13 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
                 texto.push_str("\n\ncriterios: ");
                 texto.push_str(tabla);
             }
+            // One registration, one message per mailbox
+            // (AVISOS-RESULTADO-A-EVENTO): the holder of the lock
+            // authorization gets its request inside the signature request.
+            if let (Some(pide), true) = (&pide_candados, pm == Some(buzon.as_str())) {
+                texto.push_str("\n\n");
+                texto.push_str(pide.strip_prefix(ETIQUETA).unwrap_or(pide));
+            }
             let texto = texto_con(&texto, &prefirma);
             let envio = Envio {
                 clase: "firma",
@@ -261,17 +278,11 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
             }
         }
     }
-    if !borrados.is_empty() {
-        let texto = encargo_candados(entry, data, &borrados);
-        // The candados-ok authorization belongs to the role that holds it,
-        // resolved from the management like every other role mailbox: the
-        // request must reach the signer, not the PM that owns the pedido.
-        let pm = relay_config::po_con_accion(a.root, "autoriza:candados-ok");
-        let pm = Some(pm.as_str()).filter(|p| !p.is_empty());
+    if let (Some(texto), false) = (&pide_candados, en_la_firma) {
         let envio = Envio {
             clase: "tecnico",
             remitente: "registrar-pr",
-            texto: &texto,
+            texto,
             ticket,
             pr: Some(pr),
             pm,

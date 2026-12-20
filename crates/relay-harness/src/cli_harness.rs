@@ -247,9 +247,14 @@ pub fn sesion_claude(linea: &str, agente: &BuscarAgente) -> Option<String> {
 
 /// The claude hook events whose entry reports the agent's own state
 /// through `relay borde` (ESTADO-POR-HOOKS); `adapters/claude/hook.js`
-/// maps each one to `working` or `idle`.
-pub const EVENTOS_ESTADO_CLAUDE: [&str; 4] =
-    ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure"];
+/// maps each one to `working`, `idle` or the terminal `ended`.
+pub const EVENTOS_ESTADO_CLAUDE: [&str; 5] = [
+    "SessionStart",
+    "UserPromptSubmit",
+    "Stop",
+    "StopFailure",
+    "SessionEnd",
+];
 
 /// The `node` command running the claude adapter's state report on its
 /// stdin payload. `$PPID`, read by the hook's own shell, is the claude
@@ -369,7 +374,12 @@ pub fn dir_hooks_grok() -> Option<PathBuf> {
 /// session and leaves the rest alone.
 pub fn instalar_guard_grok(dir: &Path, hook: &str) -> Result<(), String> {
     let gancho = json!({"type": "command", "command": hook});
-    let parada = gancho.clone();
+    // ESTADO-POR-HOOKS: `$PPID` of the hook's shell is the grok process;
+    // the Stop entry hands it to the adapter, which reports it with the edge.
+    let parada = json!({
+        "type": "command",
+        "command": format!("AGENT_RELAY_HOOK_PID=$PPID {hook}"),
+    });
     let ajustes = json!({
         "hooks": {
             "PreToolUse": [{"matcher": MATCHER_GROK, "hooks": [gancho]}],

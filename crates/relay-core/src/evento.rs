@@ -47,7 +47,10 @@ impl Instante {
         if !bien {
             return Err("instante invalido, se espera RFC 3339".to_string());
         }
-        Ok(Self(texto))
+        // One owner of the stored stamp: whatever offset the caller brings
+        // (the launcher's local `ahora_iso`, a legacy receipt date), the
+        // event carries UTC. Read paths normalize old rows the same way.
+        Ok(Self(crate::tiempo::utc(&texto).unwrap_or(texto)))
     }
 
     /// Vista prestada.

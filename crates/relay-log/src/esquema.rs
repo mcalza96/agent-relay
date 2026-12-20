@@ -202,7 +202,7 @@ pub const ESQUEMA: &[Objeto] = &[
         "latest state each agent reported through its hooks (ESTADO-POR-HOOKS)",
         &[
             Columna("sesion", "provider session id (PK)"),
-            Columna("estado", "working, idle or waiting"),
+            Columna("estado", "working, idle, waiting or ended"),
             Columna("pid", "reporting agent process; NULL when unnamed"),
             Columna(
                 "inicio",

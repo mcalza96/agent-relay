@@ -82,6 +82,11 @@ test("Stop de una sesión de relay pide relay borde idle; fuera de relay no", ()
     pedidoBorde({ hook_event_name: "Stop", session_id: "s1", cwd: base }, env),
     ["/bin/relay", "borde", inboxRoot(base), "--sesion", "s1", "--estado", "idle"],
   );
+  // ESTADO-POR-HOOKS-OPENCODE: the Stop entry hands the hook its grok pid.
+  assert.deepEqual(
+    pedidoBorde({ hook_event_name: "Stop", session_id: "s1", cwd: base }, { ...env, AGENT_RELAY_HOOK_PID: "4242" }),
+    ["/bin/relay", "borde", inboxRoot(base), "--sesion", "s1", "--estado", "idle", "--pid", "4242"],
+  );
   // El hook es global: fuera de relay (sin buzón ni worktree de dev) no actúa.
   assert.equal(pedidoBorde({ hook_event_name: "Stop", session_id: "s1", cwd: base }, {}), null);
   // Un evento de herramienta no es el borde.

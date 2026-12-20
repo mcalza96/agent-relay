@@ -377,6 +377,52 @@ fn the_candados_request_goes_to_the_declared_tecnica_mailbox() {
     );
 }
 
+/// AVISOS-RESULTADO-A-EVENTO: one registration leaves one message in the
+/// signer's mailbox. When the signer also holds the lock authorization,
+/// the `--pide candados-ok` request rides inside the signature request
+/// instead of arriving as a second encargo.
+#[test]
+fn a_registration_with_locks_leaves_one_message_to_a_signer_that_authorizes() {
+    const PO: &str = "PO-de-prueba";
+    let d = repo();
+    let p = d.app();
+    let base = commit(
+        p,
+        "tests/test_a.py",
+        "def test_a():\n    assert 1 == 1\n    assert 2 == 2\n",
+    );
+    let head = commit(p, "tests/test_a.py", "def test_a():\n    assert 1 == 1\n");
+    let gestion = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(gestion.path().join(".agent-relay")).unwrap();
+    std::fs::write(
+        gestion.path().join(".agent-relay/proyecto.toml"),
+        format!("[roles.po]\nbuzon = \"{PO}\"\nacciones = [\"autoriza:candados-ok\"]\n"),
+    )
+    .unwrap();
+    let root = gestion.path().join("inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    let entry = json!({"id": "T-8--PM-x--1", "project": p.to_str().unwrap(), "base": base,
+                       "pm": "PM-x"});
+    let data = json!({"pr": 8, "pr_head": head, "pr_repo": "o/r"});
+    assert!(llamar(&root, &entry, &data).is_some());
+    let filas = relay_notify::mailbox::Mailbox::new(&root, PO)
+        .unwrap()
+        .messages()
+        .unwrap();
+    assert_eq!(filas.len(), 1, "{filas:#?}");
+    let texto = &filas[0].text;
+    assert!(texto.starts_with("[encargo] candados:"), "{texto}");
+    assert!(texto.contains("PR #8"), "{texto}");
+    assert!(
+        texto.contains(&format!("aprobar --pr 8 --sha {head} --candados-ok")),
+        "{texto}"
+    );
+    assert!(
+        texto.contains("--pide candados-ok --ticket T-8--PM-x--1"),
+        "{texto}"
+    );
+}
+
 fn repo_fuera_de_zonas() -> (Repo, String, String) {
     let d = repo();
     let proyecto = d.app().to_str().unwrap().to_string();

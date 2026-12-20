@@ -50,6 +50,7 @@ pub fn record_ticket_decision(
     origen: &str,
 ) -> Result<i64, Error> {
     let datos = json!({"ticket": ticket, "state": state, "note": note}).to_string();
+    let ts = crate::ts_utc(ts);
     let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute(
         "INSERT INTO eventos(pedido, intento, tipo, datos, actor, ts, origen)

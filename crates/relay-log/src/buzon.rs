@@ -394,6 +394,19 @@ fn siguiente_numero(base: &Connection, mailbox: &str) -> Result<i64, Error> {
     )?)
 }
 
+/// The `M-NNN` id already recorded for a send `clave`, if any. Read-only:
+/// unlike [`reservar`] it never takes a number, so retiring a notice can
+/// find its row without reserving a new id.
+pub fn clave_registrada(base: &Connection, clave: &str) -> Result<Option<String>, Error> {
+    Ok(base
+        .query_row(
+            "SELECT id FROM buzon_claves WHERE clave = ?1",
+            [clave],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?)
+}
+
 /// Reserves the stable `M-NNN` id of one send (FUENTE-UNICA-S7: the single
 /// outbox lives in `eventos.db`; the per-mailbox `<pm>.avisos.db` files are
 /// retired). A known `clave` returns its recorded id with `false` (an
@@ -402,14 +415,7 @@ fn siguiente_numero(base: &Connection, mailbox: &str) -> Result<i64, Error> {
 /// `true`. The caller holds the mailbox file lock, so the read-compute-write
 /// stays serial per mailbox like the old AUTOINCREMENT.
 pub fn reservar(base: &Connection, mailbox: &str, clave: &str) -> Result<(String, bool), Error> {
-    if let Some(id) = base
-        .query_row(
-            "SELECT id FROM buzon_claves WHERE clave = ?1",
-            [clave],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
-    {
+    if let Some(id) = clave_registrada(base, clave)? {
         return Ok((id, false));
     }
     let n = siguiente_numero(base, mailbox)?;
@@ -427,6 +433,22 @@ pub fn reservar(base: &Connection, mailbox: &str, clave: &str) -> Result<(String
         return Ok((id, false));
     }
     Ok((id, true))
+}
+
+/// Every reserved send key that starts with `prefix`, as
+/// `(clave, buzon, id)` in reservation order: the senders that key a fact
+/// read back where its notices went from the one key store, instead of
+/// keeping a side record (AVISOS-RESULTADO-A-EVENTO).
+pub fn claves_con_prefijo(
+    base: &Connection,
+    prefix: &str,
+) -> Result<Vec<(String, String, String)>, Error> {
+    let mut stmt = base.prepare(
+        "SELECT clave, buzon, id FROM buzon_claves
+         WHERE substr(clave, 1, length(?1)) = ?1 ORDER BY rowid",
+    )?;
+    let rows = stmt.query_map([prefix], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
 }
 
 /// Whether a send key containing `fragment` was already reserved: the

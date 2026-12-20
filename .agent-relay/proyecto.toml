@@ -64,14 +64,14 @@ gate_entrega = [
 # filtro `-E` opcional). Un test nuevo que recorra `crates/` sin estar acá lo
 # nombra `relay-gate::it::tests_arbol`.
 tests_arbol = [
-  "-p relay-core --test primitivas_unicas",
-  "-p relay-core --test single_writer",
-  "-p relay-log --test arch",
-  "-p relay-log --test maquina_produccion",
+  "-p relay-core --test it -E 'test(/^primitivas_unicas::/)'",
+  "-p relay-core --test it -E 'test(/^single_writer::/)'",
+  "-p relay-log --test it -E 'test(/^arch::/)'",
+  "-p relay-log --test it -E 'test(/^maquina_produccion::/)'",
   "-p relay-engine --test it -E 'test(/^definiciones_unicas::/)'",
-  "-p relay-gate --test humo_entradas",
+  "-p relay-gate --test it -E 'test(/^humo_entradas::/)'",
   "-p relay-gate --test it -E 'test(/^tests_arbol::/)'",
-  "-p relay-config --test roles_buzon",
+  "-p relay-config --test it -E 'test(/^roles_buzon::/)'",
 ]
 # GATE-UNA-COMPILACION (2026-12-15): the separate `cargo build -p relay-cli
 # --bin relay` + AGENT_RELAY_BIN (GATE-BINARIO-FRESCO, M-8201) served Python
@@ -292,7 +292,7 @@ fases = ["cargo fmt --check", "cargo clippy"]
 [resources.cache]
 dir = "~/.cache/agent-relay/agent-relay/build-cache"
 requires = "sccache"
-env = { RUSTC_WRAPPER = "sccache", SCCACHE_DIR = "{dir}", SCCACHE_IDLE_TIMEOUT = "0", SCCACHE_CACHE_SIZE = "5G" }
+env = { RUSTC_WRAPPER = "sccache", SCCACHE_DIR = "{dir}", SCCACHE_IDLE_TIMEOUT = "0", SCCACHE_CACHE_SIZE = "10G" }
 # The shared server keeps the TMPDIR it starts with; the core starts it from
 # a stable one so a gate deleting its temp dir never breaks every build.
 server = "sccache --start-server"
@@ -411,6 +411,10 @@ codigo = ["rs"]
 [revisores]
 n = 2
 lentes = ["inverso", "comportamiento"]
+# LENTE-NUCLEO (SU-2): lentes extra que corren SOLO en heads que tocan una
+# zona [firma], después de `lentes` y sin contar contra `n`. En sombra: su
+# Revisado se mide, pero el veredicto combinado no lo lee hasta FIRMA-ZONAS.
+lentes_zona = ["nucleo"]
 # REVISORES-MEDIDOS (#2152): `relay metricas` mide las lentes contra las
 # devoluciones humanas sobre los últimos `ventana` heads comparables y dice si
 # cumplen este criterio de salida (solo informa; no cambia ningún gate).

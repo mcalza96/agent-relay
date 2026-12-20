@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::avanzar::Efectos;
 
@@ -105,6 +105,16 @@ fn hay_sin_leer(inbox: &Path, buzon: &str) -> bool {
 }
 
 /// Ticket de referencia del empujón: el primer trabajo en curso o lanzable.
+/// Pushes already sent to `buzon`: its own `[empujon]` rows, live or
+/// archived. The mailbox is the record; no side file counts them.
+fn intentos(inbox: &Path, buzon: &str) -> usize {
+    let etiqueta = format!("[{CLASE}] {buzon}:");
+    relay_notify::mailbox::Mailbox::new(inbox, buzon)
+        .and_then(|m| m.all_messages())
+        .map(|ms| ms.iter().filter(|m| m.text.starts_with(&etiqueta)).count())
+        .unwrap_or(0)
+}
+
 fn ticket_de(lanzables: &[(String, Value)], en_curso: &[(String, Value)]) -> String {
     en_curso
         .iter()
@@ -145,7 +155,6 @@ pub fn pasar_inactivos(
     if pendientes.is_empty() && curso.is_empty() {
         return Vec::new();
     }
-    let hechos = relay_avisos::envio::leer_hechos(inbox);
     let mut salidas = Vec::new();
     for buzon in &buzones {
         let propios_pend: Vec<(String, Value)> = pendientes
@@ -161,13 +170,7 @@ pub fn pasar_inactivos(
         if propios_pend.is_empty() && propios_curso.is_empty() {
             continue;
         }
-        let intentos = hechos
-            .iter()
-            .filter(|f| {
-                f.get("clase").and_then(Value::as_str) == Some(CLASE)
-                    && f.get("objeto").and_then(Value::as_str) == Some(buzon.as_str())
-            })
-            .count();
+        let intentos = intentos(inbox, buzon);
         let estado = Estado {
             buzon: buzon.clone(),
             sin_leer: hay_sin_leer(inbox, buzon),
@@ -186,16 +189,6 @@ pub fn pasar_inactivos(
             Some("empujon"),
             &format!("[empujon] {}: {}", buzon, empujon.motivo),
         );
-        let hecho = {
-            let mut m = serde_json::Map::new();
-            m.insert("clase".to_string(), json!(CLASE));
-            m.insert("objeto".to_string(), json!(buzon));
-            m
-        };
-        let _ = relay_avisos::envio::escribir_hechos(inbox, |mut fs| {
-            fs.push(hecho.clone());
-            fs
-        });
         salidas.push(format!("motor: empujon a {buzon} ({})", empujon.motivo));
     }
     salidas

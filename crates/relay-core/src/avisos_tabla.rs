@@ -1,63 +1,33 @@
-//! Tabla transicion -> destinatarios de aviso, como dato (`MAQUINA-ESTADOS.md` §5).
+//! Transition -> notice recipients table, as data (`MAQUINA-ESTADOS.md` §5).
 //!
-//! Cada transicion valida produce exactamente los avisos de esta tabla: el
-//! generador de propiedades lo comprueba contra `aplicar`, asi que olvidar un
-//! aviso en una transicion nueva rompe el test antes que la rama.
+//! Every valid transition produces exactly the notices of this table: the
+//! property generator checks it against `aplicar`, so a notice forgotten in
+//! a new transition breaks the test before the branch.
+//!
+//! The normal path notifies nobody (AVISOS-RESULTADO-A-EVENTO): an order's
+//! progress and its results are events, read with `relay estado` and
+//! `relay panel`. The table only escalates; its one rule, `* -> Escalated`
+//! to the `po` role, enters with the `Escalated` state (ESTADO-ESCALADO).
 
 use crate::efecto::Efecto;
 use crate::estado::Fase;
 
-/// Una fila de la tabla: de esta fase a esta otra se avisa a estos.
+/// One row of the table: from this phase to that one, notify these.
 pub struct ReglaAviso {
-    /// Fase de origen.
+    /// Phase of origin.
     pub desde: Fase,
-    /// Fase de destino.
+    /// Phase of destination.
     pub hasta: Fase,
-    /// Destinatarios (`pm`, `po`, `pm-urgencias`), sin duplicados.
+    /// Recipient roles, without duplicates.
     pub para: &'static [&'static str],
 }
 
-/// La tabla §5 como dato. `-> Devuelto` no aparece: toda llegada a
-/// `Devuelto` avisa al PM, y desde la cola de merge también a `tecnica`
-/// (`destinatarios` lo cubre como regla universal).
-pub static TABLA: &[ReglaAviso] = &[
-    ReglaAviso {
-        desde: Fase::Entregado,
-        hasta: Fase::EnRevision,
-        para: &["pm"],
-    },
-    ReglaAviso {
-        desde: Fase::EnRevision,
-        hasta: Fase::PrAbierta,
-        para: &["po"],
-    },
-    ReglaAviso {
-        desde: Fase::PrAbierta,
-        hasta: Fase::PrAbierta,
-        para: &["po"],
-    },
-    ReglaAviso {
-        desde: Fase::Approved,
-        hasta: Fase::PrAbierta,
-        para: &["po"],
-    },
-    ReglaAviso {
-        desde: Fase::EnColaMerge,
-        hasta: Fase::EnColaMerge,
-        para: &["pm-urgencias"],
-    },
-];
+/// The §5 table as data: no row on the normal path.
+pub static TABLA: &[ReglaAviso] = &[];
 
-/// Destinatarios a avisar al pasar de `desde` a `hasta`, segun §5.
+/// Recipients to notify on `desde -> hasta`, per the table.
 #[must_use]
 pub fn destinatarios(desde: Fase, hasta: Fase) -> &'static [&'static str] {
-    if hasta == Fase::Devuelto {
-        // A red merge gate also reaches the technical role (MD-7).
-        if desde == Fase::EnColaMerge {
-            return &["pm", "tecnica"];
-        }
-        return &["pm"];
-    }
     TABLA
         .iter()
         .find(|fila| fila.desde == desde && fila.hasta == hasta)

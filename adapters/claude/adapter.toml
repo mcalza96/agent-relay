@@ -12,6 +12,8 @@ evento_inactivo = "turn.complete"
 # UserPromptSubmit, Stop and StopFailure to `relay borde <inbox> --sesion
 # <sid> --estado working|idle --pid <claude pid>` through hook.js `reporte`,
 # which maps the events and does nothing without AGENT_RELAY_AGENTE.
+# SessionEnd reports `ended`, a terminal fact that does not trust the pid
+# (with `--bg` it may be the supervisor).
 # Documentation of the contract only.
 
 # Dev child model key (DEV-SIN-CREDENCIALES): the only model credential the

@@ -2,7 +2,7 @@
 //! `AGENT_RELAY_DIR` to a test temp dir, so no test run writes to the
 //! machine's real registry (`~/.agent-relay`).
 //!
-//! `crates/relay-core/tests/primitivas_unicas.rs` fails if a test asks for
+//! `crates/relay-core/tests/it/primitivas_unicas.rs` fails if a test asks for
 //! the binary (`CARGO_BIN_EXE_relay`) outside this module: use
 //! `relay_core::testkit::bin::relay!()`.
 

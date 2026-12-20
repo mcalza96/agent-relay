@@ -45,8 +45,7 @@ fn ts_de(linea: &str) -> Option<f64> {
 /// or `lanzado` with a session running a turn. A store that cannot answer
 /// counts the slot (fail closed), as the text panel did.
 fn devs(gestion: &Path) -> u64 {
-    use relay_harness::sesion::Opencode;
-    let store = Opencode::ruta_del_entorno(&relay_core::entorno::Sistema).map(Opencode::en);
+    let store = relay_harness::fabrica::tienda_sin_procesos();
     let abiertas = crate::proyeccion::entregas_abiertas(&gestion.join("inbox"));
     abiertas
         .iter()
