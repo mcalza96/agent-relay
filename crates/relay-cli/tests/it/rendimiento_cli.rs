@@ -263,6 +263,33 @@ fn subcomandos_agrupa_por_dos_tokens_y_respeta_la_ventana() {
 }
 
 #[test]
+fn subcomandos_leen_el_registro_rotado_si_la_ventana_lo_pide() {
+    // ROTAR-ARCHIVOS-RELAY: the older line sits in the rotated
+    // `tiempos.jsonl.1`; a window that reaches it counts it.
+    let m = Mundo::nuevo();
+    let t = ahora_epoch() - 60;
+    let linea = |ts: i64, ms: i64| {
+        serde_json::json!({
+            "ts": ts, "cmd": "dev_worktree entregar", "ms": ms, "code": 0,
+            "git": [0, 0], "gh": [0, 0], "lentas": [],
+        })
+    };
+    escribir_jsonl(
+        &m.machine.join("tiempos.jsonl.1"),
+        &[linea(t - 2 * 86_400, 5_000)],
+    );
+    escribir_jsonl(&m.machine.join("tiempos.jsonl"), &[linea(t, 1_000)]);
+    let v = m.json(&["rendimiento", &m.gestion_s(), "--dias", "3", "--json"]);
+    let subs = v["subcomandos"].as_array().expect("subcomandos");
+    let entregar = subs
+        .iter()
+        .find(|f| f["cmd"] == "dev_worktree entregar")
+        .unwrap_or_else(|| panic!("grupo: {subs:?}"));
+    assert_eq!(entregar["llamadas"], serde_json::json!(2));
+    assert_eq!(entregar["total_ms"], serde_json::json!(6_000));
+}
+
+#[test]
 fn subcomando_de_larga_vida_sale_del_top_y_va_a_su_seccion() {
     let m = Mundo::nuevo();
     let t = ahora_epoch() - 60;

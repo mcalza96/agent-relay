@@ -6,7 +6,7 @@
 //! 1. pasos por pedido (`inbox/.relay/eventos.db`, primer evento de cada tipo);
 //! 2. tramos por PR (`eventos.db`, puntos del recorrido de cada PR y su mediana);
 //! 3. cola del gate (`.sesiones/gate-cola.jsonl`, última fila por id);
-//! 4. subcomandos (`~/.agent-relay/tiempos.jsonl`, dos primeros tokens de `cmd`);
+//! 4. subcomandos (`~/.agent-relay/tiempos.jsonl` y su rotado si la ventana lo alcanza, dos primeros tokens de `cmd`);
 //! 5. procesos (foto `ps`: RSS y %CPU agrupados por tipo);
 //! 6. disco (rutas administradas + espacio libre).
 //!
@@ -594,7 +594,8 @@ fn subcomandos(dir: Option<&Path>, desde: i64, hasta: i64) -> Vec<FilaCmd> {
     let Some(dir) = dir else {
         return Vec::new();
     };
-    let Ok(texto) = std::fs::read_to_string(dir.join("tiempos.jsonl")) else {
+    let Ok(texto) = relay_core::rotation::read_since_epoch(&dir.join("tiempos.jsonl"), desde)
+    else {
         return Vec::new();
     };
     let mut por_cmd: BTreeMap<String, (Vec<i64>, i64)> = BTreeMap::new();
