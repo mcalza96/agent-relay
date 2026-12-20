@@ -226,6 +226,30 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     let ui = firma_nativa::ui_de_pr(a.root, a.pr, a.git)? != Some(false);
     let cfg = proyecto::leer(project).map_err(|e| e.to_string())?;
     let firmas_config = (ui && !cfg.merge_autoriza.is_empty()).then_some(&cfg.merge_autoriza);
+    // Outside every `[firma]` zone no signature is required: the reviewers
+    // decide. Inside (or unknown diff) the policy applies as always.
+    let zonas: &[String] = cfg
+        .firma
+        .as_ref()
+        .map(|f| f.zonas.as_slice())
+        .unwrap_or(&[]);
+    let en_zona = firma_nativa::toca_zona_pr(project, a.sha, zonas, a.git);
+    let requeridas = crate::firmar::politica_zonas(ui, firmas_config.map(Vec::as_slice), en_zona)?;
+    if requeridas.is_empty() {
+        // The lock authorization is independent from the signature: a
+        // motive handed here is sealed before answering.
+        if let Some(motivo) = a.candados_ok.map(str::trim).filter(|m| !m.is_empty()) {
+            sellar_candados(a, motivo, firma.as_ref())?;
+        }
+        return Ok(json!({
+            "pr": a.pr, "sha": a.sha,
+            "estado": "firma-no-requerida",
+            "motivo": format!(
+                "firma no requerida: la PR #{} no toca ninguna zona [firma]; deciden los revisores",
+                a.pr
+            ),
+        }));
+    }
     let gestion = relay_config::gestion_declarada(project);
     let filas: Vec<Map<String, Value>> = recibos::firmas_de_pr(&gestion, a.pr);
     let por_texto = approve(

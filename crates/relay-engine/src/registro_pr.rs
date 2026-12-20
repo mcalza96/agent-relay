@@ -294,7 +294,9 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
     };
     checks_registro::exigir(project, r.git, &contexto)
         .map_err(|e| format!("registrar-pr no registra el PR #{pr}: {e}"))?;
-    if !relay_git::ancestro_verified(r.git, project, &main, &head)? {
+    let al_dia = relay_git::ancestro_verified(r.git, project, &main, &head)?;
+    let mut fusion_sembrada = None;
+    if !al_dia {
         let (limpia, conflicto) = previa_fusion(r.git, project, &main, &head)?;
         if !limpia {
             let lista = if conflicto.is_empty() {
@@ -309,7 +311,16 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
                 root.display()
             ));
         }
+        // The fusion commit the merge precheck would judge: built once here
+        // so the precheck does not repeat it while head and main hold.
+        fusion_sembrada =
+            relay_git::fusion::fusion_temporal(r.git, project, &main, &head, pr, None)
+                .ok()
+                .map(|(_, commit)| commit.to_string());
     }
+    // One precheck per PR: the delay already checked is a fact the merge
+    // precheck reuses (PRECHEQUEO-UNICO).
+    crate::merge_previo::sembrar_atraso(root, pr, &head, &main, al_dia, fusion_sembrada.as_deref());
     // Owner 2026-12-08: the red-without-fix check is retired (the gate only
     // guarantees a merge does not break main). A `--sin-rojo` reason is kept
     // as a note on the registration.

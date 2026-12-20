@@ -1,10 +1,12 @@
 //! What a merge can know without a suite, checked before it queues
 //! (RUST-66 B): ports `merge_precheck.prechequear` and `_falta_preview`.
-//! A doomed merge never takes a gate turn. It writes nothing and runs the
-//! declared tree tests only on the clean fusion (FLUJO-ARBOL-ANTES-DE-COLA),
-//! in a temporary tree of the gate's own mechanism and cache. The frontier
-//! stays with the worker (`close._merge_pr` and `register`), which checks it
-//! again before anything reaches main.
+//! A doomed merge never takes a gate turn. It reuses the precheck facts
+//! (delay, fusion, tree tests, locks) kept under the inbox while head and
+//! main do not change (PRECHEQUEO-UNICO), and runs the declared tree tests
+//! only on the clean fusion (FLUJO-ARBOL-ANTES-DE-COLA), in a temporary
+//! tree of the gate's own mechanism and cache. The frontier stays with the
+//! worker (`close._merge_pr` and `register`), which checks it again before
+//! anything reaches main.
 
 use crate::firma_nativa::{self, Juicio};
 use relay_core::texto::primera_linea;
@@ -27,6 +29,101 @@ pub struct Previo<'a> {
     pub merge_auto: bool,
     pub git: &'a dyn Git,
     pub forja: &'a dyn GitHub,
+}
+
+/// The precheck facts kept under `<root>/.consumidores/prechequeo/<pr>.json`:
+/// `registrar-pr` seeds the delay it already checked, and every later
+/// consumer (aprobar's drainer, the sweep, `mergear`) reuses them while head
+/// and main do not change (PRECHEQUEO-UNICO).
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Hechos {
+    #[serde(default)]
+    atraso: Option<Atraso>,
+    #[serde(default)]
+    candados: Option<Candados>,
+}
+
+/// The delay-with-main section: ancestry, fusion commit and tree tests.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Atraso {
+    head: String,
+    main: String,
+    /// `head` already contains `main`: nothing to fuse nor test.
+    #[serde(default)]
+    al_dia: bool,
+    /// The fusion commit the gate would judge, once built.
+    #[serde(default)]
+    commit: Option<String>,
+    /// The refusal when the text conflict cannot be resolved.
+    #[serde(default)]
+    conflicto: Option<String>,
+    /// Tree tests: absent = not run, `ok` = green, else the red motive.
+    #[serde(default)]
+    arbol: Option<String>,
+}
+
+/// The deleted-assertions section, over one head and one authorization.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Candados {
+    head: String,
+    #[serde(default)]
+    motivo: String,
+    #[serde(default)]
+    globs: String,
+    /// `None` = passed; `Some` = refused with the motive.
+    #[serde(default)]
+    freno: Option<String>,
+}
+
+fn ruta_hechos(root: &Path, pr: u64) -> std::path::PathBuf {
+    root.join(".consumidores")
+        .join("prechequeo")
+        .join(format!("{pr}.json"))
+}
+
+fn hechos_de(root: &Path, pr: u64) -> Hechos {
+    std::fs::read_to_string(ruta_hechos(root, pr))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn guardar_hechos(root: &Path, pr: u64, h: &Hechos) {
+    let ruta = ruta_hechos(root, pr);
+    let Some(dir) = ruta.parent() else { return };
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let Ok(texto) = serde_json::to_string(h) else {
+        return;
+    };
+    let tmp = dir.join(format!("{pr}.{}.tmp", std::process::id()));
+    if std::fs::write(&tmp, texto).is_ok() {
+        let _ = std::fs::rename(&tmp, &ruta);
+    }
+}
+
+/// Records the delay check `registrar-pr` already made: up to date, or a
+/// clean fusion whose judged commit it built. The merge precheck reuses it
+/// while head and main stay the same.
+pub fn sembrar_atraso(
+    root: &Path,
+    pr: u64,
+    head: &str,
+    main: &str,
+    al_dia: bool,
+    commit: Option<&str>,
+) {
+    let mut h = hechos_de(root, pr);
+    h.atraso = Some(Atraso {
+        head: head.to_string(),
+        main: main.to_string(),
+        al_dia,
+        commit: commit.map(str::to_string),
+        conflicto: None,
+        arbol: None,
+    });
+    guardar_hechos(root, pr, &h);
 }
 
 /// Whether a receipt of the PR has no preview registered (neither real
@@ -141,37 +238,33 @@ fn motivo_arbol(pr: u64, ran: &relay_gate::tree::Ran) -> String {
     format!("los tests de árbol del PR #{pr} fallan sobre origin/main: {detalle}")
 }
 
-/// The declared tree tests (`tests_arbol`) over the clean fusion of `main`
-/// and `head` (FLUJO-ARBOL-ANTES-DE-COLA): the gate's own tree mechanism
-/// (`relay_gate::tree`) on a temporary worktree of the fusion commit, with
-/// the gate's compile cache (`[resources.cache]`).
+/// Outcome of the declared tree tests over a fusion commit.
+enum Arbol {
+    /// No `tests_arbol` declared (or unreadable config): nothing to run.
+    Nada,
+    Verde,
+    Rojo(Freno),
+    /// The machine had no free capacity: the merge queues and the gate
+    /// decides, exactly as before; nothing is cached.
+    SinCupo,
+}
+
+/// The declared tree tests (`tests_arbol`) over the fusion commit (FLUJO-ARBOL-
+/// ANTES-DE-COLA): the gate's own tree mechanism (`relay_gate::tree`) on a
+/// temporary worktree of the fusion commit, with the gate's compile cache
+/// (`[resources.cache]`).
 ///
 /// The config is the fusion's own, not the checkout's: the gate judges F
 /// with F's `proyecto.toml`, and main's checkout may name a test the branch
-/// cut (#1939). `None` when the fusion declares none, the tests pass, or the
-/// machine has no free capacity: one tree check at a time (a machine lock)
-/// inside the gate's heavy quota (a heavy slot), both taken without waiting.
-/// Without capacity the merge queues and the gate decides, exactly as today.
-/// A red run refuses with its output; an infrastructure failure also lets
-/// the merge queue.
-fn tests_de_arbol(p: &Previo, main: &str, head: &str) -> Option<Freno> {
-    // The commit the gate would judge: the fusion tree with main and head as
-    // parents, built without touching the index or the worktree.
-    let (_arbol, commit) =
-        relay_git::fusion::fusion_temporal(p.git, p.project, main, head, p.pr, None).ok()?;
-    tests_de_arbol_en(p, commit.as_str())
-}
-
-/// [`tests_de_arbol`] over a fusion commit already built (a mechanically
-/// resolved one is verified and tested without building it twice).
-fn tests_de_arbol_en(p: &Previo, commit: &str) -> Option<Freno> {
-    let cfg = relay_gate::delivery::config_del_arbol(p.git, p.project, commit)
-        .ok()?
-        .0;
+/// cut (#1939).
+fn tests_de_arbol_en(p: &Previo, commit: &str) -> Arbol {
+    let Ok((cfg, _)) = relay_gate::delivery::config_del_arbol(p.git, p.project, commit) else {
+        return Arbol::Nada;
+    };
     if cfg.tests_arbol.is_empty() {
-        return None;
+        return Arbol::Nada;
     }
-    con_ranura(|con_ranura| {
+    let Some(res) = con_ranura(|con_ranura| {
         let (cache, _avisos) = relay_config::proyecto::cache_env(&cfg);
         let mut extra = cache;
         if con_ranura {
@@ -209,8 +302,138 @@ fn tests_de_arbol_en(p: &Previo, commit: &str) -> Option<Freno> {
             inicio.elapsed().as_secs_f64()
         );
         rojo.then(|| Freno::Otro(motivo_arbol(p.pr, &ran)))
-    })
-    .flatten()
+    }) else {
+        return Arbol::SinCupo;
+    };
+    match res {
+        Some(freno) => Arbol::Rojo(freno),
+        None => Arbol::Verde,
+    }
+}
+
+/// The delay section reusing the stored facts of `head` and `main`: ancestry,
+/// the judged fusion commit and the tree tests. A refusal (conflict or red
+/// tree) is cached; an infrastructure error is not.
+fn atraso_y_arbol(
+    p: &Previo,
+    cfg: &relay_config::proyecto::ProyectoConfig,
+    hechos: &mut Hechos,
+    head: &str,
+    main: &str,
+) -> Option<Freno> {
+    let guardado = hechos
+        .atraso
+        .as_ref()
+        .filter(|h| h.head == head && h.main == main);
+    if let Some(h) = guardado {
+        if h.al_dia {
+            return None;
+        }
+        if let Some(arbol) = &h.arbol {
+            return (arbol != "ok").then(|| Freno::Otro(arbol.clone()));
+        }
+        if let Some(motivo) = &h.conflicto {
+            return Some(Freno::Otro(motivo.clone()));
+        }
+    }
+    let al_dia = relay_git::ancestro(p.git, p.project, main, head).unwrap_or(false);
+    if al_dia {
+        hechos.atraso = Some(Atraso {
+            head: head.to_string(),
+            main: main.to_string(),
+            al_dia: true,
+            ..Atraso::default()
+        });
+        guardar_hechos(p.root, p.pr, hechos);
+        return None;
+    }
+    let commit = guardado.and_then(|h| h.commit.clone());
+    let (commit, conflicto) = match commit {
+        Some(c) => (Some(c), None),
+        None => match previa_fusion(p.git, p.project, main, head) {
+            Ok((true, _)) => (
+                relay_git::fusion::fusion_temporal(p.git, p.project, main, head, p.pr, None)
+                    .ok()
+                    .map(|(_, commit)| commit.to_string()),
+                None,
+            ),
+            Ok((false, archivos)) => match resolver_verificado(p, main, head, cfg) {
+                Some(c) => (Some(c), None),
+                None => (None, Some(archivos)),
+            },
+            Err(_) => (None, None),
+        },
+    };
+    let Some(commit) = commit else {
+        // Only a text conflict is a fact worth keeping; a git failure is not.
+        if let Some(archivos) = conflicto {
+            let lista: Vec<&str> = archivos.iter().take(5).map(String::as_str).collect();
+            let motivo = format!(
+                "el PR #{} atrasa origin/main con conflictos de texto ({}): ponla al día y \
+vuelve a registrar",
+                p.pr,
+                lista.join(", ")
+            );
+            hechos.atraso = Some(Atraso {
+                head: head.to_string(),
+                main: main.to_string(),
+                conflicto: Some(motivo.clone()),
+                ..Atraso::default()
+            });
+            guardar_hechos(p.root, p.pr, hechos);
+            return Some(Freno::Otro(motivo));
+        }
+        return None;
+    };
+    // The judged commit is a fact before the (slow) tests run.
+    hechos.atraso = Some(Atraso {
+        head: head.to_string(),
+        main: main.to_string(),
+        commit: Some(commit.clone()),
+        ..Atraso::default()
+    });
+    let (freno, arbol) = match tests_de_arbol_en(p, &commit) {
+        Arbol::Nada | Arbol::Verde => (None, Some("ok".to_string())),
+        Arbol::Rojo(f) => {
+            let motivo = f.motivo().to_string();
+            (Some(f), Some(motivo))
+        }
+        Arbol::SinCupo => (None, None),
+    };
+    if let Some(h) = hechos.atraso.as_mut() {
+        h.arbol = arbol;
+    }
+    guardar_hechos(p.root, p.pr, hechos);
+    freno
+}
+
+/// The deleted-assertions section, reusing the stored verdict of the same
+/// head and authorization.
+fn borrados_con_cache(p: &Previo, hechos: &mut Hechos, head: &str, globs: &str) -> Option<Freno> {
+    let motivo = p.candados_ok.unwrap_or("").trim().to_string();
+    if let Some(c) = hechos
+        .candados
+        .as_ref()
+        .filter(|c| c.head == head && c.motivo == motivo && c.globs == globs)
+    {
+        return c.freno.clone().map(Freno::Otro);
+    }
+    let freno = match relay_gate::borrados::revisar(p.git, p.project, head, p.candados_ok, globs) {
+        Ok(relay_gate::borrados::Salida::Pasa(_)) => None,
+        Ok(relay_gate::borrados::Salida::Rechazo(t)) => {
+            Some(primera_linea(&t, "rechazado sin detalle").to_string())
+        }
+        // A git failure decides nothing: the worker tries again.
+        Err(e) => return Some(Freno::Otro(primera_linea(&e, "rechazado sin detalle"))),
+    };
+    hechos.candados = Some(Candados {
+        head: head.to_string(),
+        motivo,
+        globs: globs.to_string(),
+        freno: freno.clone(),
+    });
+    guardar_hechos(p.root, p.pr, hechos);
+    freno.map(Freno::Otro)
 }
 
 /// The machine lock and heavy slot of one precheck tree run, held while
@@ -438,42 +661,13 @@ pub fn prechequear(p: &Previo) -> Option<Freno> {
             &["cat-file", "-e", &format!("{head}^{{commit}}")],
         )
         .ok()?;
-    let al_dia = relay_git::ancestro(p.git, p.project, main, &head).unwrap_or(false);
-    if !al_dia {
-        match previa_fusion(p.git, p.project, main, &head) {
-            Ok((true, _)) => {
-                if let Some(freno) = tests_de_arbol(p, main, &head) {
-                    return Some(freno);
-                }
-            }
-            Ok((false, archivos)) => match resolver_verificado(p, main, &head, &cfg) {
-                Some(commit) => {
-                    if let Some(freno) = tests_de_arbol_en(p, &commit) {
-                        return Some(freno);
-                    }
-                }
-                None => {
-                    let lista: Vec<&str> = archivos.iter().take(5).map(String::as_str).collect();
-                    return Some(Freno::Otro(format!(
-                        "el PR #{} atrasa origin/main con conflictos de texto ({}): ponla al día y \
-vuelve a registrar",
-                        p.pr,
-                        lista.join(", ")
-                    )));
-                }
-            },
-            Err(_) => return None,
-        }
+    let mut hechos = hechos_de(p.root, p.pr);
+    if let Some(freno) = atraso_y_arbol(p, &cfg, &mut hechos, &head, main) {
+        return Some(freno);
     }
     let globs = cfg
         .tests_glob
         .clone()
         .unwrap_or_else(|| relay_rules::red::TESTS_GLOB_DEFAULT.to_string());
-    match relay_gate::borrados::revisar(p.git, p.project, &head, p.candados_ok, &globs) {
-        Ok(relay_gate::borrados::Salida::Pasa(_)) => None,
-        Ok(relay_gate::borrados::Salida::Rechazo(t)) => {
-            Some(Freno::Otro(primera_linea(&t, "rechazado sin detalle")))
-        }
-        Err(e) => Some(Freno::Otro(primera_linea(&e, "rechazado sin detalle"))),
-    }
+    borrados_con_cache(p, &mut hechos, &head, &globs)
 }

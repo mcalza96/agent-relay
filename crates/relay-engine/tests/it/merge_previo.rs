@@ -145,10 +145,10 @@ fn a_pr_signed_by_the_po_without_a_pm_ok_queues() {
     assert_eq!(prechequear(&previo(&c, &head, &f)), None);
 }
 
-/// REVISION-UNICA-PO (b): a PM `ok` without the PO's signature does not
-/// queue, inside or outside the zones.
+/// PRECHEQUEO-UNICO: outside every `[firma]` zone the reviewers decide, so
+/// the PM's `ok` needs no PO signature at the precheck.
 #[test]
-fn a_pm_ok_without_the_pos_signature_does_not_queue() {
+fn outside_the_zones_a_pm_ok_needs_no_po_signature() {
     let c = caso();
     fuera_de_zona(&c);
     let main = git(&c.project, &["rev-parse", "main"]);
@@ -156,10 +156,7 @@ fn a_pm_ok_without_the_pos_signature_does_not_queue() {
     recibo(&c, &head, true);
     revisar(&c, "ok", &head, "PM-x");
     let f = FakeGitHub::default();
-    let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
-        panic!("a missing PO signature is a Firma brake");
-    };
-    assert!(m.starts_with("faltan aprobaciones tecnica"), "{m}");
+    assert_eq!(prechequear(&previo(&c, &head, &f)), None);
 }
 
 /// REVISION-UNICA-PO (c): the PO's own request passes with the PO's
@@ -225,7 +222,6 @@ fn a_new_head_without_a_signature_does_not_queue() {
 #[test]
 fn without_the_pos_signature_the_enqueue_is_pending_and_writes_no_row() {
     let c = caso();
-    fuera_de_zona(&c);
     let main = git(&c.project, &["rev-parse", "main"]);
     let head = rama(&c, &main, "dos\n");
     recibo(&c, &head, true);
@@ -321,6 +317,108 @@ fn a_mechanical_text_conflict_queues_with_both_additions() {
     // Green side: the precheck resolves it and the request queues.
     let f = FakeGitHub::default();
     assert_eq!(prechequear(&previo(&c, &head, &f)), None);
+}
+
+/// `git` real que cuenta sus fusiones (`merge-tree`).
+struct GitContado<'a> {
+    base: &'a dyn relay_git::arbol::Git,
+    merges: std::cell::Cell<usize>,
+}
+
+impl relay_git::arbol::Git for GitContado<'_> {
+    fn correr(&self, repo: &Path, args: &[&str]) -> Result<String, relay_git::Error> {
+        if args.first() == Some(&"merge-tree") {
+            self.merges.set(self.merges.get() + 1);
+        }
+        self.base.correr(repo, args)
+    }
+}
+
+fn previo_git<'a>(
+    c: &'a Caso,
+    head: &'a str,
+    forja: &'a FakeGitHub,
+    git: &'a dyn relay_git::arbol::Git,
+) -> Previo<'a> {
+    Previo {
+        project: &c.project,
+        root: &c.root,
+        gestion: &c.gestion,
+        pr: 7,
+        head: Some(head),
+        candados_ok: None,
+        merge_auto: false,
+        git,
+        forja,
+    }
+}
+
+/// PRECHEQUEO-UNICO (a): the delay of a registered PR (ancestry, fusion and
+/// tree) runs once and is reused while head and main hold; a new main
+/// recomputes it.
+#[test]
+fn the_delay_of_a_registered_pr_runs_once_until_head_or_main_changes() {
+    let c = caso();
+    let base = git(&c.project, &["rev-parse", "main"]);
+    // main advances on another file: the PR falls behind with a clean fusion.
+    std::fs::write(c.project.join("otro.txt"), "main\n").unwrap();
+    git(&c.project, &["add", "."]);
+    git(&c.project, &["commit", "-qm", "main avanza"]);
+    let main1 = git(&c.project, &["rev-parse", "HEAD"]);
+    git(
+        &c.project,
+        &["update-ref", "refs/remotes/origin/main", &main1],
+    );
+    git(&c.project, &["checkout", "-q", "--detach", &base]);
+    let head = rama(&c, &base, "dos\n");
+    recibo(&c, &head, true);
+    firmar(&c, &head);
+    let f = FakeGitHub::default();
+    let contado = GitContado {
+        base: &GitCli,
+        merges: std::cell::Cell::new(0),
+    };
+    let p = previo_git(&c, &head, &f, &contado);
+    assert_eq!(prechequear(&p), None);
+    let primera = contado.merges.get();
+    assert!(primera > 0, "la primera vez fusiona");
+    assert_eq!(prechequear(&p), None);
+    assert_eq!(
+        contado.merges.get(),
+        primera,
+        "mismo head y main: no se repite la fusión"
+    );
+    // A new main invalidates the fact.
+    git(&c.project, &["checkout", "-q", "main"]);
+    std::fs::write(c.project.join("tercero.txt"), "main\n").unwrap();
+    git(&c.project, &["add", "."]);
+    git(&c.project, &["commit", "-qm", "main otra vez"]);
+    let main2 = git(&c.project, &["rev-parse", "HEAD"]);
+    git(
+        &c.project,
+        &["update-ref", "refs/remotes/origin/main", &main2],
+    );
+    assert_eq!(prechequear(&p), None);
+    assert!(contado.merges.get() > primera, "main cambió: se recalcula");
+}
+
+/// PRECHEQUEO-UNICO (a): what `registrar-pr` seeds is what the precheck
+/// reuses: an up-to-date PR does not fuse again.
+#[test]
+fn a_seeded_up_to_date_head_fuses_nothing() {
+    let c = caso();
+    let main = git(&c.project, &["rev-parse", "main"]);
+    let head = rama(&c, &main, "dos\n");
+    recibo(&c, &head, true);
+    firmar(&c, &head);
+    relay_engine::merge_previo::sembrar_atraso(&c.root, 7, &head, &main, true, None);
+    let f = FakeGitHub::default();
+    let contado = GitContado {
+        base: &GitCli,
+        merges: std::cell::Cell::new(0),
+    };
+    assert_eq!(prechequear(&previo_git(&c, &head, &f, &contado)), None);
+    assert_eq!(contado.merges.get(), 0, "ya sembrado: no fusiona");
 }
 
 /// FLUJO-ARBOL-ANTES-DE-COLA: the declared tree tests run over the fusion
