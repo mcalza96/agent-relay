@@ -15,6 +15,10 @@
 //! in `estado_agente` of `eventos.db`; the engine's liveness owner
 //! (`reacciones::viveza_de`) reads it before any harness store or process
 //! scan, and only while that same process runs.
+//!
+//! SPOOL: when the store cannot take the fact, the line waits in
+//! `.relay/spool/<sesion>.jsonl` and the next successful call (or the motor
+//! pass) replays it in order; the hook always exits zero.
 
 use std::path::{Path, PathBuf};
 
@@ -102,10 +106,9 @@ fn parsear(args: &[String]) -> Result<Args, String> {
 pub fn reportar(inbox: &Path, sesion: &str, estado: Estado, pid: Option<u32>) {
     let proceso = pid.and_then(|p| relay_core::proceso::inicio(p).map(|i| (p, i)));
     let ts = relay_core::tiempo::ahora_iso();
-    let escrito = relay_log::conectar(&relay_log::ruta_db(inbox)).and_then(|base| {
-        relay_log::estado_agente::reportar(&base, sesion, estado.nombre(), proceso, &ts)
-    });
-    if let Err(e) = escrito {
+    // SPOOL: when the store cannot take the report, the line waits on disk
+    // and the next successful call (or the motor pass) replays it in order.
+    if let Err(e) = relay_log::estado_agente::anotar(inbox, sesion, estado.nombre(), proceso, &ts) {
         eprintln!("[aviso] borde: the report of {sesion} was not stored ({e})");
     }
 }
