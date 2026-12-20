@@ -411,6 +411,10 @@ codigo = ["rs"]
 [revisores]
 n = 2
 lentes = ["inverso", "comportamiento"]
+# LENTE-NUCLEO (SU-2): lentes extra que corren SOLO en heads que tocan una
+# zona [firma], después de `lentes` y sin contar contra `n`. En sombra: su
+# Revisado se mide, pero el veredicto combinado no lo lee hasta FIRMA-ZONAS.
+lentes_zona = ["nucleo"]
 # REVISORES-MEDIDOS (#2152): `relay metricas` mide las lentes contra las
 # devoluciones humanas sobre los últimos `ventana` heads comparables y dice si
 # cumplen este criterio de salida (solo informa; no cambia ningún gate).
