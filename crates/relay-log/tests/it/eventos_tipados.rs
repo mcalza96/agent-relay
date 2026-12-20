@@ -237,8 +237,9 @@ fn outbox(base: &Connection) -> Vec<(String, Value)> {
         .collect()
 }
 
-/// MD-7: a red merge gate returns the order, notices the PM and the
-/// technical role, and asks for the red `agent-relay/gate` status.
+/// MD-7: a red merge gate returns the order and asks for the red
+/// `agent-relay/gate` status; the red is a result, not a table notice
+/// (AVISOS-RESULTADO-A-EVENTO).
 #[test]
 fn red_merge_gate_returns_the_order() {
     let (_temporal, mut base) = en_cola();
@@ -250,7 +251,7 @@ fn red_merge_gate_returns_the_order() {
             .iter()
             .any(|(d, c)| d == quien && c["tipo"] == "GateTerminado")
     };
-    assert!(a("pm") && a("tecnica"), "{filas:?}");
+    assert!(!a("pm") && !a("tecnica"), "{filas:?}");
     let github = filas.iter().filter(|(d, _)| d == "github").map(|(_, c)| c);
     assert_eq!(
         github.collect::<Vec<_>>(),

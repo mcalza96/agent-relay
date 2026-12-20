@@ -5,7 +5,7 @@
 //! the consultable class only leaves the estado row.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_avisos::envio::{enviar, hecho_enviado, leer_hechos, Envio};
+use relay_avisos::envio::{enviados, enviar, hecho_enviado, Envio};
 use relay_avisos::testkit::EntornoFalso;
 use relay_notify::mailbox::Mailbox;
 use std::path::Path;
@@ -118,9 +118,38 @@ fn a_new_head_replaces_the_unread_row_of_the_old_one() {
         .text
         .ends_with(&format!("(sistema: reemplazado por {nuevo})")));
     assert!(rows[1].unread());
-    let hechos = leer_hechos(d.path());
-    assert_eq!(hechos.len(), 1);
-    assert_eq!(hechos[0]["head"], "def");
+    let heads: Vec<(String, String)> = enviados(d.path(), "bloqueo", "#7")
+        .into_iter()
+        .map(|f| (f.head, f.mid))
+        .collect();
+    assert_eq!(
+        heads,
+        vec![
+            ("abc".to_string(), rows[0].id.clone()),
+            ("def".to_string(), nuevo)
+        ]
+    );
+}
+
+/// AVISOS-RESULTADO-A-EVENTO: the mailbox key store is the one dedup; no
+/// side file keeps a second record of what went out.
+#[test]
+fn a_keyed_notice_leaves_no_side_file() {
+    let d = tempfile::tempdir().unwrap();
+    let m = mundo(&["claude"]);
+    enviar(d.path(), &hecho("[bloqueo] uno", "gate-cola"), &m).unwrap();
+    let envio = Envio {
+        clase: "tecnico",
+        remitente: "registrar-pr",
+        texto: "[bloqueo] rojo",
+        objeto: Some("#7"),
+        head: Some("abc"),
+        ..Envio::default()
+    };
+    enviar(d.path(), &envio, &m).unwrap();
+    assert!(!d.path().join(".hechos.jsonl").exists());
+    assert!(hecho_enviado(d.path(), "merge", "PR 7", "abc"));
+    assert!(hecho_enviado(d.path(), "tecnico", "#7", "abc"));
 }
 
 #[test]

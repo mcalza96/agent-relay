@@ -1,4 +1,8 @@
-//! RUST-66 step 2: close after a merge, one notice, sweep; a failed close of a commit in main stays pending for the motor.
+//! RUST-66 step 2: close after a merge and sweep; a failed close of a commit in main stays pending for the motor.
+//!
+//! The merge is a result, not a message (AVISOS-RESULTADO-A-EVENTO): the
+//! `Mergeada`/`Cerrado` events say it and `relay estado` reads them. Only
+//! a close that left something to do (the checkout lagged) notifies.
 
 use crate::avisos_real::{config_de, EntornoReal};
 use crate::cierre::cerrar;
@@ -68,7 +72,7 @@ fn avisar(root: &Path, base: Envio<'_>, pr: u64, head: &str, detalle: &str) {
     }
 }
 
-/// Closes `m.id` after its merge in main and notifies its PM once.
+/// Closes `m.id` after its merge in main; notifies only what is left to do.
 pub fn cerrar_tras_merge(root: &Path, m: &Merge) -> Result<Value, String> {
     let entry = relay_log::launches_at(root)
         .into_iter()
@@ -82,7 +86,7 @@ pub fn cerrar_tras_merge(root: &Path, m: &Merge) -> Result<Value, String> {
         Err(e) => return pendiente(root, m, &entry, &data, &e),
     };
     if texto(&data, "status") == "closed" {
-        return Ok(result); // a retry: the PM was already notified
+        return Ok(result); // a retry: the close already ran
     }
     let despliegue = result
         .pointer("/despliegue/estado")
@@ -96,30 +100,36 @@ pub fn cerrar_tras_merge(root: &Path, m: &Merge) -> Result<Value, String> {
     Ok(result)
 }
 
-/// The «integrado» notice: to the PM, or to the PO when there is none and the checkout lagged.
+/// After the merge: the PR's unread red notices are retired, and only a
+/// lagging checkout earns a notice (to the PM, or to the PO without one).
 fn integrado(root: &Path, m: &Merge, entry: &Value, result: &Value, cuerpo: &str, head: &str) {
-    let aviso = result
-        .get("sin-sincronizar")
-        .and_then(Value::as_str)
-        .map(|a| format!("Aviso: {a}. "));
+    let cuando = EntornoReal {
+        root: root.to_path_buf(),
+        relay: None,
+    }
+    .cuando();
+    let corto = &m.sha[..m.sha.len().min(12)];
+    let Some(aviso) = result.get("sin-sincronizar").and_then(Value::as_str) else {
+        retirar_rojos_mergeados(root, m.pr, &format!("merge {corto}"), &cuando);
+        return;
+    };
     let po = po_de(&config_de(root));
     let pm = Some(texto(entry, "pm"))
         .filter(|p| !p.is_empty())
-        .or(aviso.as_ref().map(|_| po.as_str()));
+        .unwrap_or(po.as_str());
     let candados = m
         .candados_ok
         .map(str::trim)
         .filter(|c| !c.is_empty())
         .map(|c| format!("Candados-ok: {c}. "));
     let texto_aviso = format!(
-        "{cuerpo}{}{}El tablero deriva el estado de los recibos.",
-        candados.unwrap_or_default(),
-        aviso.unwrap_or_default()
+        "{cuerpo}{}Aviso: {aviso}. El tablero deriva el estado de los recibos.",
+        candados.unwrap_or_default()
     );
     let envio = Envio {
         clase: "resultado",
         texto: &texto_aviso,
-        pm,
+        pm: Some(pm),
         ..Envio::default()
     };
     avisar(root, envio, m.pr, head, "ok");

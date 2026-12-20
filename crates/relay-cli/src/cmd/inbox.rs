@@ -5,7 +5,7 @@
 use crate::inbox_encargo::{self as encargo, Encargo};
 use relay_core::entorno::exe_real;
 use relay_notify::mailbox::{check, mailboxes, Mailbox, SendRequest};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 /// Value flags and boolean flags of `relay inbox`.
@@ -412,10 +412,7 @@ fn reemplazar(args: &Args, resolved: PathBuf) -> i32 {
     if buzon.is_empty() || mid.is_empty() || por.is_empty() {
         return crate::salida::uso(USO);
     }
-    let mut anterior = Map::new();
-    anterior.insert("buzon".into(), Value::String(buzon.clone()));
-    anterior.insert("mid".into(), Value::String(mid.clone()));
-    relay_avisos::envio::reemplazar(&resolved, &anterior, por, &crate::salida::ahora_sello());
+    relay_avisos::envio::reemplazar(&resolved, buzon, mid, por, &crate::salida::ahora_sello());
     println!("ok");
     0
 }

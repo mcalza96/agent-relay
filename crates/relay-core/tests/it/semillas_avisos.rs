@@ -2,23 +2,19 @@
 //! 13 semillas de la familia B (avisos) de `MAQUINA-ESTADOS.md` §1:
 //! cada una lleva el ticket que reproduce.
 
-use relay_core::{Efecto, Rechazo};
+use relay_core::avisos_tabla::clave_aviso;
+use relay_core::{Efecto, Fase, Rechazo};
 
 use crate::pasos;
 
 use pasos::*;
 
-/// The dead `Efecto::avisa_a` oracle, kept test-side: does this effect
-/// address `destinatario`?
-fn avisa(e: &Efecto, destinatario: &str) -> bool {
-    matches!(e, Efecto::Avisar { destinatario: d, .. } if d == destinatario)
-}
-// AVISO-ESTADO-ACTUAL: EnRevision avisa al PM, una sola vez.
+// AVISO-ESTADO-ACTUAL: EnRevision is a result read with `relay estado`,
+// never a notice (AVISOS-RESULTADO-A-EVENTO).
 #[test]
 fn aviso_estado_actual() {
     let t = corre_t(&ped(), &hasta_revision());
-    assert_eq!(avisos(&t[3]).len(), 1);
-    assert!(avisa(avisos(&t[3])[0], "pm"));
+    assert!(avisos(&t[3]).is_empty(), "{:?}", t[3].efectos());
 }
 
 // AVISO-MOTOR-UNA-VEZ: repetir revision no re-avisa (se rechaza).
@@ -31,37 +27,40 @@ fn aviso_motor_una_vez() {
     ));
 }
 
-// AVISO-ESCALADO-UNA-VEZ: la espera de main escala al duenyo una vez.
+// AVISO-ESCALADO-UNA-VEZ: re-enqueueing for merge notifies nobody: the
+// queue is read, not announced (AVISOS-RESULTADO-A-EVENTO).
 #[test]
 fn aviso_escalado_una_vez() {
     let p = corre(&ped(), &[flujo_base(), vec![S::Encolar]].concat());
     let t = corre_t(&p, &[S::Encolar]);
-    assert_eq!(avisos(&t[0]).len(), 1);
-    assert!(avisa(avisos(&t[0])[0], "pm-urgencias"));
+    assert!(avisos(&t[0]).is_empty(), "{:?}", t[0].efectos());
 }
 
-// AVISO-SE-REPITE: head nuevo re-avisa al PO sin duplicar.
+// AVISO-SE-REPITE: a new head is not a notice to the PO; its signature
+// request comes from the registration (AVISOS-RESULTADO-A-EVENTO).
 #[test]
 fn aviso_se_repite() {
     let p = corre(&ped(), &flujo_base()[..5]);
     let t = corre_t(&p, &[S::AbrirB(7)]);
-    assert_eq!(avisos(&t[0]).len(), 1);
-    assert!(avisa(avisos(&t[0])[0], "po"));
+    assert!(avisos(&t[0]).is_empty(), "{:?}", t[0].efectos());
 }
 
-// MOTOR-AVISO-ACTUAL: devolver avisa al PM del pedido.
+// MOTOR-AVISO-ACTUAL: a return is not a table notice; the act that returns
+// tells the dev (AVISOS-RESULTADO-A-EVENTO).
 #[test]
 fn motor_aviso_actual() {
     let t = corre_t(&ped(), &[hasta_entregado(), vec![S::Devolver]].concat());
-    assert_eq!(avisos(&t[3]).len(), 1);
-    assert!(avisa(avisos(&t[3])[0], "pm"));
+    assert!(avisos(&t[3]).is_empty(), "{:?}", t[3].efectos());
 }
 
 // RUTEO-DEDUP-TECNICO: cada transicion tiene su propia clave.
 #[test]
 fn ruteo_dedup_tecnico() {
-    let t = corre_t(&ped(), &[hasta_revision(), vec![S::Abrir(7)]].concat());
-    assert_ne!(avisos(&t[3])[0], avisos(&t[4])[0]);
+    let id = ped().id().as_str().to_string();
+    assert_ne!(
+        clave_aviso(&id, Fase::Entregado, Fase::EnRevision, "po"),
+        clave_aviso(&id, Fase::EnRevision, Fase::PrAbierta, "po")
+    );
 }
 
 // FOCO-COHERENTE-FALSO: entregar no avisa (el gate aun no hablo).

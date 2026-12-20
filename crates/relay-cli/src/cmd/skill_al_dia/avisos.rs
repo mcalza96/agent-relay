@@ -90,16 +90,7 @@ fn replace_previous(raiz: &str, buzon: &str, mid: Option<&str>) {
         .iter()
         .filter(|m| m.unread() && m.id != mid && m.text.starts_with("[aviso] skill actualizada"))
     {
-        let mut map = serde_json::Map::new();
-        map.insert(
-            "buzon".to_string(),
-            serde_json::Value::String(buzon.to_string()),
-        );
-        map.insert(
-            "mid".to_string(),
-            serde_json::Value::String(anterior.id.clone()),
-        );
-        relay_avisos::envio::reemplazar(&resolved, &map, mid, &now);
+        relay_avisos::envio::reemplazar(&resolved, buzon, &anterior.id, mid, &now);
     }
 }
 
