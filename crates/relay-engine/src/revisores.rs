@@ -37,6 +37,10 @@ pub const PREFIJO: &str = "REV-";
 pub const LENTE_INVERSO: &str = "inverso";
 /// Behavior lens: duplicates, edge cases, mixed changes, unmet claims.
 pub const LENTE_COMPORTAMIENTO: &str = "comportamiento";
+/// Core lens: the SU-2 invariants, only on heads touching a `[firma]` zone
+/// and in shadow (it is measured, never read by the combined verdict) until
+/// FIRMA-ZONAS.
+pub const LENTE_NUCLEO: &str = "nucleo";
 /// The prompt template, versioned in this repo (English, no machine paths):
 /// every path it needs is filled at render time.
 pub const PLANTILLA: &str = include_str!("../../../templates/REVISOR.md");
@@ -95,6 +99,9 @@ pub struct Encargo<'a> {
     pub workdir: &'a Path,
     pub harness: &'a str,
     pub modelo: &'a str,
+    /// `[firma] zonas` as read by the caller: the one input of
+    /// [`crate::firma_nativa::toca_zona_pr`] for the zone lenses.
+    pub zonas: &'a [String],
 }
 
 /// The queue entries of one review round (any suffix), by id.
@@ -169,6 +176,20 @@ by purpose, not only by name). (2) Edge cases the change gets wrong: empty, one 
 path, boundary. (3) Mixed changes: unrelated edits hidden in the same commit. (4) Claims: what the \
 commit message says it does versus what the diff actually does."
             .to_string(),
+        LENTE_NUCLEO => "Core lens: the SU-2 invariants, checked against the diff and the files \
+it touches. (1) Events as the single truth: every state change is an event written through the \
+one writer; a second source of truth (a mutable file, a receipt, a projection treated as \
+authoritative) is a finding. (2) One act, one event, one checkpoint: an act emits exactly one \
+event and passes one checkpoint; a duplicate write, a second notice for the same fact or a \
+parallel decision path is a finding. (3) Pedido ≠ intento: an order and its attempt are distinct \
+identities; code that mixes them is a finding. (4) The core stays agnostic: adapters and external \
+tools live at the edge; a core module that names one is a finding. (5) Rust without twins: one \
+home for each piece of logic; a copy, a compatibility shim or a second reader of the same data is \
+a finding. (6) The net lowers: the change removes more code and checks than it adds; a change that \
+only adds branches, layers or checks without deleting what it replaces is a finding. Every \
+finding needs archivo:línea in the head and literal evidence; no style preferences and no generic \
+missing tests."
+            .to_string(),
         otra => format!(
             "Lens `{otra}`: report only defects the diff supports, each with archivo:línea and \
 literal evidence."
@@ -195,8 +216,14 @@ pub fn render(plantilla: &str, datos: &[(&str, &str)]) -> String {
 /// guard has no rule for the reviewer role, so nothing blocks a write there)
 /// and the prompt is written beside it. Idempotent: a lens already queued for
 /// this head is not queued twice.
+///
+/// `lentes_zona` are extra lenses for a head touching a `[firma]` zone
+/// (LENTE-NUCLEO). They run in shadow: the entry lists them in
+/// `lentes_sombra`, so the round records and measures their facts but the
+/// combined verdict and the one decision point do not read them until
+/// FIRMA-ZONAS.
 pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec<String>, String> {
-    let lentes = cfg.vigentes();
+    let mut lentes = cfg.vigentes();
     if lentes.is_empty() {
         return Ok(Vec::new());
     }
@@ -206,6 +233,15 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
             e.pedido,
             e.workdir.display()
         ));
+    }
+    let mut sombra: Vec<String> = Vec::new();
+    if !cfg.lentes_zona.is_empty()
+        && crate::firma_nativa::toca_zona_pr(e.project, e.head, e.zonas, git)
+    {
+        for lente in cfg.vigentes_zona() {
+            lentes.push(lente.clone());
+            sombra.push(lente);
+        }
     }
     superseder(e.root, e.pedido, e.head)?;
     let dir = dir(e.root);
@@ -252,6 +288,7 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
             ("revisado", json!(e.pedido)),
             ("lente", json!(lente)),
             ("lentes", json!(lentes)),
+            ("lentes_sombra", json!(sombra)),
             ("head", json!(e.head)),
             ("base", json!(e.base)),
             ("ticket", json!(e.ticket)),
@@ -481,6 +518,11 @@ pub fn lanzar_ronda(
     let modelo = relay_config::roles::modelo(&roles, ROL)
         .map(str::to_string)
         .unwrap_or_default();
+    let zonas: &[String] = conf
+        .firma
+        .as_ref()
+        .map(|f| f.zonas.as_slice())
+        .unwrap_or(&[]);
     let e = Encargo {
         root,
         pedido,
@@ -493,6 +535,7 @@ pub fn lanzar_ronda(
         workdir: Path::new(texto(&entry, "directory")),
         harness: &harness,
         modelo: &modelo,
+        zonas,
     };
     encolar(&cfg, &e, git)
 }
@@ -718,6 +761,31 @@ fn lentes_de(entry: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The lenses of `entry` that run in shadow (LENTE-NUCLEO): measured, never
+/// read by the combined verdict. An entry without the field has none.
+fn sombra_de(entry: &Value) -> Vec<String> {
+    entry
+        .get("lentes_sombra")
+        .and_then(Value::as_array)
+        .map(|xs| {
+            xs.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The lenses of `entry` the round decides with: everything but the shadow
+/// ones.
+fn deciden_de(entry: &Value) -> Vec<String> {
+    let sombra = sombra_de(entry);
+    lentes_de(entry)
+        .into_iter()
+        .filter(|l| !sombra.contains(l))
+        .collect()
+}
+
 /// The round of `entry`'s head as the combined verdict reads it: one lens
 /// verdict per requested lens with a recorded fact. The last fact of a lens
 /// wins; a lens whose last fact is a fall counts its falls over this head.
@@ -763,14 +831,16 @@ fn ronda(root: &Path, entry: &Value, lentes: &[String]) -> Vec<LensVerdict> {
 }
 
 /// Evaluates the round of `entry` after one of its facts was recorded: a
-/// lens that fell once runs again; a complete round is decided once.
+/// lens that fell once runs again; a complete round is decided once. The
+/// shadow lenses (LENTE-NUCLEO) are not read here: their facts are recorded
+/// and measured, nothing more, until FIRMA-ZONAS.
 fn cerrar_ronda(
     root: &Path,
     entry: &Value,
     entorno: &dyn Entorno,
     git: &dyn Git,
 ) -> Result<(), String> {
-    let lentes = lentes_de(entry);
+    let lentes = deciden_de(entry);
     if lentes.is_empty() {
         return Ok(());
     }
@@ -808,6 +878,7 @@ fn reintentar(root: &Path, entry: &Value, lente: &str) -> Result<(), String> {
         "rol",
         "revisado",
         "lentes",
+        "lentes_sombra",
         "head",
         "base",
         "ticket",
@@ -1339,11 +1410,21 @@ mod pruebas {
 
     const CONFIG: &str = "[revisores]\nn = 2\nlentes = [\"inverso\", \"comportamiento\"]\n";
 
+    const CONFIG_ZONA: &str = "[revisores]\nn = 2\nlentes = [\"inverso\", \"comportamiento\"]\n\
+                               lentes_zona = [\"nucleo\"]\n[firma]\nzonas = [\"crates/relay-core/**\"]\n";
+
     fn cfg() -> RevisoresCfg {
         RevisoresCfg {
             n: 2,
             lentes: vec![LENTE_INVERSO.into(), LENTE_COMPORTAMIENTO.into()],
             ..RevisoresCfg::default()
+        }
+    }
+
+    fn cfg_zona() -> RevisoresCfg {
+        RevisoresCfg {
+            lentes_zona: vec![LENTE_NUCLEO.into()],
+            ..cfg()
         }
     }
 
@@ -1364,6 +1445,7 @@ mod pruebas {
             workdir: &c.workdir,
             harness: "opencode",
             modelo: "m",
+            zonas: &[],
         }
     }
 
@@ -1409,6 +1491,18 @@ mod pruebas {
         };
         assert_eq!(cfg.vigentes(), ["inverso", "comportamiento"]);
         assert!(RevisoresCfg::default().vigentes().is_empty());
+        // The zone lenses are trimmed, deduplicated and never repeat a
+        // declared one; they do not count against `n`.
+        let con_zona = RevisoresCfg {
+            lentes_zona: vec![
+                " ".into(),
+                "nucleo".into(),
+                "nucleo".into(),
+                "inverso".into(),
+            ],
+            ..cfg
+        };
+        assert_eq!(con_zona.vigentes_zona(), ["nucleo"]);
     }
 
     #[test]
@@ -1424,6 +1518,25 @@ mod pruebas {
     fn the_template_does_not_promise_a_guard_for_the_reviewer() {
         assert!(PLANTILLA.contains("no guard rule"));
         assert!(!PLANTILLA.contains("the guard blocks"));
+    }
+
+    // LENTE-NUCLEO (d): la guía cita los invariantes de SU-2, exige
+    // archivo:línea por hallazgo y no nombra harness (el núcleo es agnóstico).
+    #[test]
+    fn la_guia_de_nucleo_cita_su2_y_no_nombra_harness() {
+        let guia = lente_guia(LENTE_NUCLEO);
+        for aguja in [
+            "SU-2",
+            "single truth",
+            "One act, one event",
+            "agnostic",
+            "twins",
+            "net lowers",
+        ] {
+            assert!(guia.contains(aguja), "la guía cita {aguja}: {guia}");
+        }
+        assert!(guia.contains("archivo:línea"), "{guia}");
+        assert!(!guia.contains("harness"), "{guia}");
     }
 
     #[test]
@@ -1496,6 +1609,54 @@ mod pruebas {
                 .count(),
             2
         );
+    }
+
+    // LENTE-NUCLEO (a): un head que toca una zona [firma] suma la lente
+    // nucleo, más allá de `n`, marcada en sombra.
+    #[test]
+    fn un_head_en_zona_suma_la_lente_nucleo_en_sombra() {
+        let c = caso(Some(CONFIG_ZONA));
+        let h = head('a');
+        let zonas = vec!["crates/relay-core/**".to_string()];
+        let git = git_con(&h, "crates/relay-core/src/a.rs");
+        let e = Encargo {
+            zonas: &zonas,
+            ..encargo(&c, &h)
+        };
+        let ids = encolar(&cfg_zona(), &e, &git).unwrap();
+        assert_eq!(ids.len(), 3, "{ids:?}");
+        assert!(
+            ids.iter()
+                .any(|i| i.ends_with(&format!("--{LENTE_NUCLEO}"))),
+            "{ids:?}"
+        );
+        for x in cola(&c) {
+            assert_eq!(lentes_de(&x.data).len(), 3, "{}", x.data);
+            assert_eq!(sombra_de(&x.data), [LENTE_NUCLEO], "{}", x.data);
+        }
+    }
+
+    // LENTE-NUCLEO (b): un head fuera de toda zona [firma] no la suma.
+    #[test]
+    fn un_head_fuera_de_zona_no_suma_la_lente_nucleo() {
+        let c = caso(Some(CONFIG_ZONA));
+        let h = head('a');
+        let zonas = vec!["crates/relay-core/**".to_string()];
+        let git = git_con(&h, "docs/x.md");
+        let e = Encargo {
+            zonas: &zonas,
+            ..encargo(&c, &h)
+        };
+        let ids = encolar(&cfg_zona(), &e, &git).unwrap();
+        assert_eq!(ids.len(), 2, "{ids:?}");
+        assert!(
+            !ids.iter()
+                .any(|i| i.ends_with(&format!("--{LENTE_NUCLEO}"))),
+            "{ids:?}"
+        );
+        for x in cola(&c) {
+            assert!(sombra_de(&x.data).is_empty(), "{}", x.data);
+        }
     }
 
     // (c) un JSON con head_revisado viejo se descarta, sin evento.
@@ -2054,6 +2215,10 @@ mod pruebas {
     const DECIDE: &str = "[revisores]\nn = 2\nlentes = [\"inverso\", \"comportamiento\"]\n\
                           decide = \"fuera_de_zona\"\n[firma]\nzonas = [\"crates/relay-core/**\"]\n";
 
+    const DECIDE_ZONA: &str = "[revisores]\nn = 2\nlentes = [\"inverso\", \"comportamiento\"]\n\
+                               lentes_zona = [\"nucleo\"]\ndecide = \"fuera_de_zona\"\n\
+                               [firma]\nzonas = [\"crates/relay-core/**\"]\n";
+
     /// A git double whose diff of `head` against main touches `archivo`.
     fn git_con(head: &str, archivo: &str) -> relay_git::arbol::FalsoGit {
         relay_git::arbol::FalsoGit::default().con(
@@ -2063,10 +2228,16 @@ mod pruebas {
     }
 
     /// Records the verdict of each `(lens, verdict, confidence, findings)`
-    /// over `P-1` at `h`, as the queue does once each lens wrote its JSON;
-    /// the round asks for both lenses.
-    fn votar(c: &Caso, h: &str, votos: &[(&str, &str, &str, Value)], git: &dyn Git) {
-        let lentes = [LENTE_INVERSO, LENTE_COMPORTAMIENTO];
+    /// over `P-1` at `h`, as the queue does once each lens wrote its JSON.
+    /// `lentes` is the round's list and `sombra` the lenses it does not read.
+    fn votar_con(
+        c: &Caso,
+        h: &str,
+        lentes: &[&str],
+        sombra: &[&str],
+        votos: &[(&str, &str, &str, Value)],
+        git: &dyn Git,
+    ) {
         std::fs::create_dir_all(dir(&c.root)).unwrap();
         for (lente, veredicto, confidence, hallazgos) in votos {
             let salida = json!({
@@ -2081,13 +2252,25 @@ mod pruebas {
             .unwrap();
             let entry = json!({
                 "id": id("P-1", h, lente), "rol": ROL, "revisado": "P-1",
-                "head": h, "lente": lente, "lentes": lentes,
+                "head": h, "lente": lente, "lentes": lentes, "lentes_sombra": sombra,
                 "ticket": "T-1", "pm": "PM-1",
                 "project": c.project.to_string_lossy(),
             });
             let hecho = recibir(&c.root, &entry, &salida, &entorno(), git).unwrap();
             assert!(matches!(hecho, Procesado::Registrado(_)), "{hecho:?}");
         }
+    }
+
+    /// The round of the two declared lenses, no shadow lens.
+    fn votar(c: &Caso, h: &str, votos: &[(&str, &str, &str, Value)], git: &dyn Git) {
+        votar_con(
+            c,
+            h,
+            &[LENTE_INVERSO, LENTE_COMPORTAMIENTO],
+            &[],
+            votos,
+            git,
+        );
     }
 
     /// The order's stored events of `tipo`, payloads only.
@@ -2223,6 +2406,41 @@ mod pruebas {
         );
         assert!(eventos(&c, "Approved").is_empty());
         assert_eq!(estado_p1(&c), "PrAbierta");
+    }
+
+    // LENTE-NUCLEO (c): el Revisado de nucleo se registra (REVISORES-MEDIDOS
+    // lo lee) pero ni el veredicto combinado ni el punto único lo leen.
+    #[test]
+    fn el_revisado_de_nucleo_no_cambia_la_decision() {
+        let c = caso(Some(DECIDE_ZONA));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let git = git_con(&h, "crates/relay-core/src/a.rs");
+        let lentes = [LENTE_INVERSO, LENTE_COMPORTAMIENTO, LENTE_NUCLEO];
+        // nucleo vota antes de la última lente que decide: si entrara a la
+        // ronda, el combinado sería una discrepancia, no una aprobación.
+        votar_con(
+            &c,
+            &h,
+            &lentes,
+            &[LENTE_NUCLEO],
+            &[
+                (LENTE_INVERSO, "ok", "high", ok()),
+                (LENTE_NUCLEO, "devuelve", "high", bloqueante()),
+                (LENTE_COMPORTAMIENTO, "ok", "high", ok()),
+            ],
+            &git,
+        );
+        let decididas = eventos(&c, "RoundDecided");
+        assert_eq!(decididas.len(), 1, "{decididas:?}");
+        assert_eq!(decididas[0]["decision"], "approve", "{decididas:?}");
+        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        let revs = relay_log::consultas::revisiones_de(&base, "P-1");
+        assert!(
+            revs.iter()
+                .any(|r| r.lente == LENTE_NUCLEO && r.veredicto.as_deref() == Some("devuelve")),
+            "{revs:?}"
+        );
     }
 
     // VEREDICTO-COMBINADO (e): two `devuelve` with a `blocking` finding
