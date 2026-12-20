@@ -53,6 +53,39 @@ fn esperado(gestion: &Path, ticket: &str) -> Option<String> {
     Some(format!("{epic}/reports/{ticket}.md"))
 }
 
+/// The pieces the canonical prompt renders; text only, no filesystem.
+struct Encargo<'a> {
+    ticket: &'a str,
+    ruta_ticket: &'a str,
+    reporte: &'a str,
+    entrega: &'a str,
+}
+
+/// The canonical prompt text, pure so its lock is testable: it never names
+/// the full skill. The dev extract is appended at launch (`real.rs`).
+fn texto_encargo(e: &Encargo<'_>) -> String {
+    format!(
+        "TO: dev-{ticket}\n\n\
+         Sesión nueva, un solo encargo, one-shot. No tienes memoria de trabajo anterior: \
+         todo lo que necesitas está en los archivos que cita este prompt.\n\n\
+         1. Lee el ticket: {ruta_ticket}. Es la única fuente de la tarea.\n\
+         2. Entrega (D-26b): corre los tests de lo que tocaste; haz commit de tus archivos; nombra cada ruta tocada fuera del ticket en `## Decisiones fuera del ticket` con una línea de porqué; \
+         escribe {reporte} citando el SHA (`git rev-parse HEAD`); regístralo con \
+         `{entrega}`. \
+         Sin el SHA la entrega no vale. Un test nuevo debe fallar en main con una aserción sobre el resultado esperado, no con una excepción ni con un error de import. Si el bug es justo una excepción, el test la captura y verifica el resultado que debería haber.\n\
+         3. Prohibido: push, PR, merge o preview; publicar; cambiar modelo o configuración; \
+         editar `STATUS.md`: el tablero se deriva de tu entrega; leer sets ocultos. \
+         Lo que necesite sesión va en `## Qué mirar con sesión` del reporte.\n\
+         4. Después de entregar avisa a tu PM por buzón con el ticket, el reporte y el `gate_pedido`, \
+         y termina: no esperes el gate; el veredicto del gate le llega al PM. \
+         Si algo del gate parece necesitar cambio: STOP y reporta.\n",
+        ticket = e.ticket,
+        ruta_ticket = e.ruta_ticket,
+        reporte = e.reporte,
+        entrega = e.entrega,
+    )
+}
+
 /// `_prompt_canonico`: the launcher's own prompt in `prompts-auto/`.
 /// The delivery line comes from the shared builder
 /// (`prompt::linea_entregar`), never written here: with `pedido` it is the
@@ -77,11 +110,7 @@ fn canonico(
         .unwrap_or_else(|| gestion.join(format!("{ticket}.md"))));
     let reporte = abs(gestion
         .join(esperado(gestion, ticket).unwrap_or_else(|| format!("epic-?/reports/{ticket}.md"))));
-    let (skill_md, prompts_md, relay) = (
-        abs(skill.join("SKILL.md")),
-        abs(skill.join("references/prompts.md")),
-        abs(skill.join("bin/relay")),
-    );
+    let relay = abs(skill.join("bin/relay"));
     let helper = format!("{relay} dev_worktree");
     let dir_pedido = match (pedido, project) {
         (Some(id), Some(p)) => crate::lanzamiento::ubicacion(p, id)
@@ -96,23 +125,12 @@ fn canonico(
         pedido.unwrap_or(""),
         &dir_pedido,
     );
-    let texto = format!(
-        "TO: dev-{ticket}\n\n\
-         Sesión nueva, un solo encargo, one-shot. No tienes memoria de trabajo anterior: \
-         todo lo que necesitas está en los archivos que cita este prompt.\n\n\
-         1. Lee el ticket: {ruta_ticket}. Es la única fuente de la tarea.\n\
-         2. Lee las reglas de la skill en {skill_md} y {prompts_md} antes de empezar (reporte y aviso al PM).\n\
-         3. Entrega (D-26b): corre los tests de lo que tocaste; haz commit de tus archivos; nombra cada ruta tocada fuera del ticket en `## Decisiones fuera del ticket` con una línea de porqué; \
-         escribe {reporte} citando el SHA (`git rev-parse HEAD`); regístralo con \
-         `{entrega}`. \
-         Sin el SHA la entrega no vale. Un test nuevo debe fallar en main con una aserción sobre el resultado esperado, no con una excepción ni con un error de import. Si el bug es justo una excepción, el test la captura y verifica el resultado que debería haber.\n\
-         4. Prohibido: push, PR, merge o preview; publicar; cambiar modelo o configuración; \
-         editar `STATUS.md`: el tablero se deriva de tu entrega; leer sets ocultos. \
-         Lo que necesite sesión va en `## Qué mirar con sesión` del reporte.\n\
-         5. Después de entregar avisa a tu PM por buzón con el ticket, el reporte y el `gate_pedido`, \
-         y termina: no esperes el gate; el veredicto del gate le llega al PM. \
-         Si algo del gate parece necesitar cambio: STOP y reporta.\n"
-    );
+    let texto = texto_encargo(&Encargo {
+        ticket,
+        ruta_ticket: &ruta_ticket,
+        reporte: &reporte,
+        entrega: &entrega,
+    });
     let dir = qdir(root).join("prompts-auto");
     std::fs::create_dir_all(&dir)?;
     let ruta = dir.join(format!("{ticket}-auto.md"));
@@ -325,4 +343,24 @@ pub fn lanzar_auto(
         encolados.push(qid);
     }
     encolados
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    /// The canonical prompt never sends the dev to the full skill: the
+    /// extract (appended at launch) is the only rules text.
+    #[test]
+    fn el_prompt_canonico_no_nombra_la_skill_completa() {
+        let texto = texto_encargo(&Encargo {
+            ticket: "T",
+            ruta_ticket: "/g/epic-x/tickets/T.md",
+            reporte: "/g/epic-x/reports/T.md",
+            entrega: "/s/bin/relay dev_worktree entregar /g/inbox --pedido T--PM-a--1 \
+                      --commit $(git -C /w rev-parse HEAD)",
+        });
+        assert_eq!(relay_dist::extracto::nombre_vetado(&texto), None, "{texto}");
+        assert!(texto.contains("--pedido T--PM-a--1"), "{texto}");
+    }
 }
