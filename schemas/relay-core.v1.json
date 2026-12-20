@@ -1296,6 +1296,16 @@
           "const": "supervisor",
           "description": "The supervisor's `relay resolve ... return` (ESTADO-ESCALADO).",
           "type": "string"
+        },
+        {
+          "const": "merge_red",
+          "description": "The merge gate finished red over the order's head (ROJO-MERGE-A-DEV).\nA red `GateTerminado` returns the order without a `Devuelto` of its\nown, so the engine derives this cause from that verdict too.",
+          "type": "string"
+        },
+        {
+          "const": "conflict",
+          "description": "The PR could not merge with `origin/main`: text conflict\n(ROJO-MERGE-A-DEV).",
+          "type": "string"
         }
       ]
     },

@@ -8,6 +8,9 @@ use crate::consumidor;
 use crate::firma_nativa::{self, Juicio};
 use crate::merge_previo::{prechequear, Freno, Previo};
 use relay_config::buzon_de_rol_en;
+use relay_core::entorno::{Reloj, Sistema};
+use relay_core::estado::Estado;
+use relay_core::evento::{Actor, Evento, ReturnCause};
 use relay_core::merge_decision::{merge_decision, Approval, Decision, MergeFacts, Precheck};
 use relay_gate::cola::{Entrada, Nuevo};
 use relay_request::alarmas;
@@ -388,6 +391,12 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
     let precheck = candado_gate
         .map(Freno::Otro)
         .or_else(|| prechequear(&previo));
+    // ROJO-MERGE-A-DEV: a text conflict keeps its files, so the refusal can
+    // return the order to a dev that merges origin/main.
+    let conflicto = match &precheck {
+        Some(Freno::Conflicto { archivos, .. }) => Some(archivos.clone()),
+        _ => None,
+    };
     let facts = MergeFacts {
         head: Some(head.to_string()),
         approval: cobertura.as_ref().map(|c| Approval {
@@ -397,7 +406,7 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         in_zone: en_zona(p, head),
         precheck: match precheck {
             None => Precheck::Passed,
-            Some(Freno::Otro(m)) => Precheck::Refuses(m),
+            Some(freno) => Precheck::Refuses(freno.motivo().to_string()),
         },
     };
     let motivo = match merge_decision(&facts) {
@@ -428,14 +437,24 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         )),
     };
     if let Some(motivo) = motivo {
-        let fila: Entrada = serde_json::from_value(json!({
-            "id": e.ticket.unwrap_or_default(), "pr": p.pr, "head": head,
-            "quien": e.pm, "merge_auto": p.merge_auto,
-        }))
-        .map_err(|x| x.to_string())?;
-        // A refusal runs no tests: the alarm world only routes and formats it.
-        let mundo = MundoAlarma::nuevo(p.root, Some(e.relay.to_path_buf()), PathBuf::new());
-        alarmas::alarma_merge_rojo(p.root, &fila, "rechazado", &motivo, &mundo)?;
+        // ROJO-MERGE-A-DEV: a text conflict is no longer a dead end for the
+        // PM. The order is returned with cause `conflict` and the motor
+        // relaunches a one-shot dev that merges origin/main; when that
+        // cannot run, the alarm below stays as the fallback.
+        let relevado = match &conflicto {
+            Some(archivos) => devolver_por_conflicto(p, &motivo, archivos).unwrap_or(false),
+            None => false,
+        };
+        if !relevado {
+            let fila: Entrada = serde_json::from_value(json!({
+                "id": e.ticket.unwrap_or_default(), "pr": p.pr, "head": head,
+                "quien": e.pm, "merge_auto": p.merge_auto,
+            }))
+            .map_err(|x| x.to_string())?;
+            // A refusal runs no tests: the alarm world only routes and formats it.
+            let mundo = MundoAlarma::nuevo(p.root, Some(e.relay.to_path_buf()), PathBuf::new());
+            alarmas::alarma_merge_rojo(p.root, &fila, "rechazado", &motivo, &mundo)?;
+        }
         return Ok(Salida::Rechazado(motivo));
     }
     // EVENTO-APROBADA: queueing stands on the `Approved` already recorded at
@@ -543,4 +562,61 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
     }
     despertar_drenador(p.gestion, e.relay);
     Ok(Salida::Encolado(salida.fila.id))
+}
+
+/// ROJO-MERGE-A-DEV: a text conflict returns each order of the PR a
+/// `Devuelto` can move, with cause `conflict`, and hands it to the rework
+/// (the same rounds as every other return). The dev prompt carries the
+/// precheck's motive and the order to merge `origin/main`. `Ok(true)` when at
+/// least one order was returned and relaunched.
+fn devolver_por_conflicto(p: &Previo, motivo: &str, archivos: &[String]) -> Result<bool, String> {
+    let Some(mut base) = relay_log::connect_if_present(&relay_log::ruta_db(p.root)) else {
+        return Ok(false);
+    };
+    let mut devueltos = Vec::new();
+    for id in recibos::pedidos_de_pr(p.root, p.pr) {
+        let pid = relay_core::ids::PedidoId::nuevo(id.as_str()).map_err(|e| e.to_string())?;
+        let estado = relay_log::proyeccion::leer(&base, &pid).map_err(|e| e.to_string())?;
+        let acepta = matches!(
+            estado.as_ref().map(relay_core::estado::Pedido::estado),
+            Some(
+                Estado::Entregado
+                    | Estado::EnRevision
+                    | Estado::PrAbierta { .. }
+                    | Estado::Approved { .. }
+                    | Estado::EnColaMerge
+            )
+        );
+        if !acepta {
+            continue;
+        }
+        let lista = if archivos.is_empty() {
+            String::new()
+        } else {
+            format!(" Archivos: {}.", archivos.join(", "))
+        };
+        let evento = Evento::Devuelto {
+            pedido: pid,
+            motivo: format!(
+                "{motivo}{lista} Fusiona origin/main en la rama del pedido y entrega de nuevo."
+            ),
+            actor: Actor::nuevo("motor").map_err(|e| e.to_string())?,
+            en: Sistema.ahora(),
+            cause: Some(ReturnCause::Conflict),
+        };
+        let n = relay_log::next_event_id(&base).map_err(|e| e.to_string())?;
+        relay_log::registrar(&mut base, &evento, &format!("merge-conflicto#{n}"), None)
+            .map_err(|e| e.to_string())?;
+        devueltos.push(id);
+    }
+    drop(base);
+    let mut alguno = false;
+    for id in devueltos {
+        match crate::rework::tras_devuelto(p.root, &id) {
+            Ok(crate::rework::Obra::Ignorado) => {}
+            Ok(_) => alguno = true,
+            Err(e) => eprintln!("conflicto {id}: rework no encolado: {e}"),
+        }
+    }
+    Ok(alguno)
 }

@@ -387,6 +387,14 @@ pub enum ReturnCause {
     Review,
     /// The supervisor's `relay resolve ... return` (ESTADO-ESCALADO).
     Supervisor,
+    /// The merge gate finished red over the order's head (ROJO-MERGE-A-DEV).
+    /// A red `GateTerminado` returns the order without a `Devuelto` of its
+    /// own, so the engine derives this cause from that verdict too.
+    #[serde(rename = "merge_red")]
+    MergeRed,
+    /// The PR could not merge with `origin/main`: text conflict
+    /// (ROJO-MERGE-A-DEV).
+    Conflict,
 }
 
 /// Why one launch ended without a usable session (`Caido.causa`).

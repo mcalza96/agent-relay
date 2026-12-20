@@ -10,6 +10,21 @@ use relay_notify::mailbox::Mailbox;
 
 const ABIERTA: &str = "2026-12-08 15:04 +0000";
 
+/// Config with the given role mailboxes: only these count as managed.
+fn cfg_de_roles(pares: &[(&str, &str)]) -> relay_config::ProyectoConfig {
+    let mut cfg = relay_config::ProyectoConfig::vacia();
+    for (rol, buzon) in pares {
+        cfg.roles.insert(
+            (*rol).to_string(),
+            relay_config::roles::RolEntrada {
+                buzon: Some((*buzon).to_string()),
+                ..Default::default()
+            },
+        );
+    }
+    cfg
+}
+
 #[derive(Default)]
 struct Tecnica(std::cell::RefCell<Vec<String>>);
 
@@ -127,14 +142,15 @@ fn the_term_decides_reminder_then_escalation() {
     // COMPROMISO C3: the project's term moves the whole ladder.
     assert_eq!(paso(t0, t0 + 59, 60), Paso::Nada);
     assert_eq!(paso(t0, t0 + 60, 60), Paso::Recordar);
-    assert!(abre("[encargo] x", "claude", "PM-rust", false));
-    assert!(!abre("[encargo] x", "registrar-pr", "PM-rust", false));
-    assert!(!abre("[encargo] x", "claude", "claude", false));
-    assert!(!abre("[aviso] x", "claude", "PM-rust", false));
+    let cfg = cfg_de_roles(&[("pm-rust", "PM-rust")]);
+    assert!(abre("[encargo] x", "claude", "PM-rust", false, &cfg));
+    assert!(!abre("[encargo] x", "registrar-pr", "PM-rust", false, &cfg));
+    assert!(!abre("[encargo] x", "claude", "claude", false, &cfg));
+    assert!(!abre("[aviso] x", "claude", "PM-rust", false, &cfg));
     // S1: a system [encargo] opens one only with a declared object.
-    assert!(abre("[encargo] x", "lanzador", "PM-rust", true));
-    assert!(!abre("[aviso] x", "lanzador", "PM-rust", true));
-    assert!(!abre("[encargo] x", "lanzador", "claude", true));
+    assert!(abre("[encargo] x", "lanzador", "PM-rust", true, &cfg));
+    assert!(!abre("[aviso] x", "lanzador", "PM-rust", true, &cfg));
+    assert!(!abre("[encargo] x", "lanzador", "claude", true, &cfg));
 }
 
 #[test]
@@ -282,12 +298,19 @@ fn a_system_bloqueo_opens_nothing_and_reminds_nobody() {
     // could answer (`inbox send --to relay` is refused), so the "sigue
     // abierto" reminder fired forever.
     for de in ["relay", "lanzables", "motor"] {
-        assert!(!abre("[bloqueo] x", de, "PM-x", false), "{de}");
-        assert!(!abre("[bloqueo] x", de, "PM-x", true), "{de}");
-        assert!(!abre("[encargo] x", de, "PM-x", false), "{de}");
+        let cfg = cfg_de_roles(&[("pm-x", "PM-x")]);
+        assert!(!abre("[bloqueo] x", de, "PM-x", false, &cfg), "{de}");
+        assert!(!abre("[bloqueo] x", de, "PM-x", true, &cfg), "{de}");
+        assert!(!abre("[encargo] x", de, "PM-x", false, &cfg), "{de}");
     }
     // A real sender still opens one.
-    assert!(abre("[bloqueo] x", "dev-T", "PM-x", false));
+    assert!(abre(
+        "[bloqueo] x",
+        "dev-T",
+        "PM-x",
+        false,
+        &cfg_de_roles(&[])
+    ));
 
     // A legacy row from a system sender goes silent: no reminder, no
     // escalation, even past both terms.
@@ -723,6 +746,7 @@ fn board_row(ticket: &str, holder: Option<&str>, state: &str) -> BoardRow {
         holder: holder.map(str::to_string),
         state: state.to_string(),
         waiting: false,
+        motivo: None,
     }
 }
 
@@ -1297,6 +1321,29 @@ fn asegurar(
     .expect("ensure")
 }
 
+fn asegurar_arriba(
+    base: &rusqlite::Connection,
+    holder: &str,
+    message_id: &str,
+    object: &str,
+    arriba: &str,
+) -> relay_avisos::compromiso::Asegurado {
+    relay_avisos::compromiso::asegurar_para_arriba(
+        base,
+        &relay_avisos::compromiso::EnsureRequest {
+            holder,
+            message_id,
+            sender: "motor",
+            when: ABIERTA,
+            object,
+            origin: "",
+            facts: &relay_avisos::siguiente::Hechos::default(),
+        },
+        arriba,
+    )
+    .expect("ensure")
+}
+
 fn abiertas_en(base: &rusqlite::Connection, prefijo: &str) -> Vec<(String, String, String)> {
     relay_log::compromiso::abiertos(base)
         .expect("rows")
@@ -1311,9 +1358,9 @@ fn abiertas_en(base: &rusqlite::Connection, prefijo: &str) -> Vec<(String, Strin
 /// COMPROMISO-UNO-POR-OBJETO: two producers ensuring the same object for
 /// different holders leave one open row (6 objects held twice on 12-19:
 /// a dev row plus claude's `trabado:lanzable`). The ladder decides who
-/// holds it: a launch hands it to the dev, a live dev keeps it against a
-/// PM or role, an escalation climbs from the PM to a role and never falls
-/// back.
+/// holds it: a launch hands it to the dev, a live dev keeps it against
+/// any role, and the project's top role (the PO) takes it from a lower
+/// one and never loses it back.
 #[test]
 fn one_open_commitment_per_object_whoever_ensures_it() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -1336,7 +1383,7 @@ fn one_open_commitment_per_object_whoever_ensures_it() {
     );
 
     asegurar(&base, "PM-x", "M-1", "pr:owner/app#7@h1");
-    let po = asegurar(&base, "po", "M-2", "pr:owner/app#7@h1");
+    let po = asegurar_arriba(&base, "po", "M-2", "pr:owner/app#7@h1", "po");
     assert!(po.is_new, "the escalation hands the PR to the PO");
     asegurar(&base, "PM-x", "M-3", "pr:owner/app#7@h2");
     assert_eq!(
@@ -1360,4 +1407,75 @@ fn one_open_commitment_per_object_whoever_ensures_it() {
         "the same row follows the head"
     );
     assert_eq!(nuevo.encargo.head.as_deref(), Some("h2"));
+}
+
+/// Board row with a launch motive, as `relay lanzables` words it.
+fn board_row_motivo(ticket: &str, waiting: bool, motivo: &str) -> BoardRow {
+    BoardRow {
+        motivo: Some(motivo.to_string()),
+        waiting,
+        ..board_row(ticket, None, "pending")
+    }
+}
+
+/// `Escalated` events the log holds.
+fn escalados(inbox: &std::path::Path) -> i64 {
+    relay_log::conectar(&relay_log::ruta_db(inbox))
+        .expect("db")
+        .query_row(
+            "SELECT COUNT(*) FROM eventos WHERE tipo = 'Escalated'",
+            [],
+            |fila| fila.get(0),
+        )
+        .expect("count")
+}
+
+/// ESTADO-ESCALADO: a motive nobody moves past the term parks the ticket's
+/// order as `Escalated{UnclassifiedFailure}`, once.
+#[test]
+fn an_unclassified_motive_escalates_once() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    abrir_pr_feed(inbox, "T-9--PM-x--1", "T-9", 7, DEF);
+    let board = Tablero(std::cell::RefCell::new(vec![board_row_motivo(
+        "T-9",
+        false,
+        "T-9 es semilla: detalla el ticket y borra `estado: semilla` antes de lanzar",
+    )]));
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    let pasa = |t: i64| pasar(&base, inbox, t, &board, &|_: &str| false).expect("pass");
+
+    pasa(t0);
+    assert_eq!(escalados(inbox), 0, "escalated on first sight");
+    pasa(t0 + PLAZO_SECS - 1);
+    assert_eq!(escalados(inbox), 0, "escalated before the term");
+    pasa(t0 + PLAZO_SECS);
+    assert_eq!(
+        escalados(inbox),
+        1,
+        "the motive did not escalate at the term"
+    );
+    pasa(t0 + 3 * PLAZO_SECS);
+    assert_eq!(escalados(inbox), 1, "the same motive escalated twice");
+}
+
+/// ESTADO-ESCALADO: an open dependency is a legitimate wait; past four
+/// terms it still escalates nothing.
+#[test]
+fn a_dependency_past_its_term_never_escalates() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    abrir_pr_feed(inbox, "T-9--PM-x--1", "T-9", 7, DEF);
+    let board = Tablero(std::cell::RefCell::new(vec![board_row_motivo(
+        "T-9",
+        true,
+        "dependencia abierta: T-1",
+    )]));
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    for t in [t0, t0 + PLAZO_SECS, t0 + 4 * PLAZO_SECS] {
+        pasar(&base, inbox, t, &board, &|_: &str| false).expect("pass");
+    }
+    assert_eq!(escalados(inbox), 0, "a dependency is a legitimate wait");
 }

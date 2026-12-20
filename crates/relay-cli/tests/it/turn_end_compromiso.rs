@@ -28,6 +28,12 @@ fn temporal(nombre: &str) -> PathBuf {
     // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
     // fixture provisions the marker the writer would create on first send.
     std::fs::create_dir_all(dir.join("inbox").join(".relay")).expect("marker");
+    std::fs::create_dir_all(dir.join("inbox").join(".agent-relay")).expect("config dir");
+    std::fs::write(
+        dir.join("inbox").join(".agent-relay/proyecto.toml"),
+        "[roles.pm]\nbuzon = \"PM-x\"\n",
+    )
+    .expect("config");
     std::fs::create_dir_all(dir.join("repo")).expect("repo");
     dir
 }

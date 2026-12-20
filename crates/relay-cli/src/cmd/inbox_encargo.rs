@@ -96,10 +96,16 @@ pub fn validar(
                 "--objeto {objeto}: expected pr:[<repo>#]<N>[@<head>] or ticket:<ID>"
             ));
         }
-        if !relay_avisos::compromiso::abre(req.text, req.sender, to, true) {
+        if !relay_avisos::compromiso::abre(
+            req.text,
+            req.sender,
+            to,
+            true,
+            &relay_engine::avisos_real::config_de(inbox),
+        ) {
             return Err(format!(
                 "--objeto {objeto}: only a message that opens an obligation has an object \
-                 ([encargo] to a PM-*, [bloqueo], or a PM's [decisión] to the PO)"
+                 ([encargo] to a role mailbox, [bloqueo], or a PM's [decisión] to the PO)"
             ));
         }
         // A ticket object that can never close is refused before writing
@@ -121,11 +127,12 @@ pub fn validar(
     // a commitment owes an object: one that opens none (to its own sender)
     // would be refused the --objeto it was told to add.
     let etiqueta = relay_avisos::ruteo::etiqueta(req.text);
+    let cfg = relay_engine::avisos_real::config_de(inbox);
     let debe_objeto = etiqueta == "bloqueo"
         || (etiqueta == "encargo" && !relay_avisos::ruteo::es_sistema(req.sender));
     if e.objeto.is_none()
         && debe_objeto
-        && relay_avisos::compromiso::abre(req.text, req.sender, to, true)
+        && relay_avisos::compromiso::abre(req.text, req.sender, to, true, &cfg)
         && relay_avisos::compromiso::objeto_implicito(req.sender).is_none()
     {
         arreglo_objeto(inbox, &etiqueta, req.text)?;
@@ -189,7 +196,13 @@ pub fn registrar(
     let implicito = relay_avisos::compromiso::objeto_implicito(req.sender);
     let objeto = e.objeto.or(implicito.as_deref());
     let abre = !result.duplicated
-        && relay_avisos::compromiso::abre(req.text, req.sender, to, objeto.is_some())
+        && relay_avisos::compromiso::abre(
+            req.text,
+            req.sender,
+            to,
+            objeto.is_some(),
+            &relay_engine::avisos_real::config_de(inbox),
+        )
         && relay_engine::destinatario_envio::tiene_buzon_posible(req.sender);
     if e.re.is_none() && !abre {
         return Ok(());
@@ -440,6 +453,12 @@ mod pruebas {
         objeto: Option<&'static str>,
     ) -> Result<(), String> {
         let tmp = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(tmp.path().join(".agent-relay")).expect("dir");
+        std::fs::write(
+            tmp.path().join(".agent-relay/proyecto.toml"),
+            "[roles.pm]\nbuzon = \"PM-x\"\n",
+        )
+        .expect("config");
         let req = relay_notify::mailbox::SendRequest {
             sender,
             text,

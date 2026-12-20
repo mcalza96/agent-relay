@@ -133,11 +133,14 @@ pub fn buzon_po(base: &Path) -> Result<String, Error> {
     }
 }
 
-/// Whether `buzon` is a managed mailbox: the PO or a `PM-<linea>` line
-/// (`core/roles.py::es_pm`).
-#[must_use]
-pub fn es_pm(buzon: &str, po: &str) -> bool {
-    !buzon.is_empty() && (buzon == po || buzon.starts_with("PM-"))
+/// Whether `buzon` is a managed mailbox of the config governing `base`:
+/// the PO or a declared role mailbox (`relay_config::roles::es_pm`).
+pub fn es_pm(buzon: &str, base: &Path) -> Result<bool, Error> {
+    let dir = raiz_roles(base);
+    match relay_config::leer(&dir) {
+        Ok(cfg) => Ok(relay_config::roles::es_pm(buzon, &cfg)),
+        Err(e) => Err(Error::Config(e.to_string())),
+    }
 }
 
 /// `gitdir:` target of a worktree `.git` file, resolved like the bridge.

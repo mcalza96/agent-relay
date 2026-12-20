@@ -10,7 +10,7 @@ use relay_core::estado::EscalationClass;
 use relay_core::evento::{Actor, ApprovalSource, Evento, Instante, ReturnCause};
 use relay_core::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha};
 use relay_core::testkit::repo::git as fixture;
-use relay_engine::rework::{tras_devuelto, Obra, TOPE_RONDAS};
+use relay_engine::rework::{tras_devuelto, tras_devuelto_con, Obra, TOPE_RONDAS};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -21,6 +21,8 @@ const PM: &str = "PM-x";
 struct Caso {
     _d: tempfile::TempDir,
     root: PathBuf,
+    project: PathBuf,
+    gestion: PathBuf,
 }
 
 fn caso() -> Caso {
@@ -45,11 +47,14 @@ fn caso() -> Caso {
         "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
     )
     .unwrap();
+    let (directory, branch) = relay_engine::lanzamiento::ubicacion(&project, "T-1");
     std::fs::write(
         root.join(".lanzar/log"),
         format!(
             "{}\n",
-            json!({"id": "T-1", "ticket": "T", "pm": PM, "project": project})
+            json!({"id": "T-1", "ticket": "T", "pm": PM, "project": project,
+                   "directory": directory, "branch": branch, "base": COMMIT,
+                   "rama_pr": "dev/T"})
         ),
     )
     .unwrap();
@@ -61,7 +66,12 @@ fn caso() -> Caso {
         .to_string(),
     )
     .unwrap();
-    Caso { _d: d, root }
+    Caso {
+        _d: d,
+        root,
+        project,
+        gestion,
+    }
 }
 
 fn pid() -> PedidoId {
@@ -228,9 +238,9 @@ fn lanzar_encolado(c: &Caso) {
     }
 }
 
-/// Del `Encolado` del rework a un `Devuelto{review}` nuevo, por el único
-/// escritor: el dev arranca, entrega, abre PR, firma, encola y es devuelto.
-fn otra_ronda(c: &Caso, intento: &str, head: &str) {
+/// Del `Encolado` del rework a la cola de merge otra vez, por el único
+/// escritor: el dev arranca, entrega, abre PR, firma y encola.
+fn hasta_cola_de_nuevo(c: &Caso, intento: &str, head: &str) {
     lanzar_encolado(c);
     let intento_id = IntentoId::nuevo(intento).unwrap();
     let head = Sha::nuevo(head).unwrap();
@@ -279,16 +289,16 @@ fn otra_ronda(c: &Caso, intento: &str, head: &str) {
             actor: actor.clone(),
             en: en.clone(),
         },
-        Evento::Devuelto {
-            pedido: pid(),
-            motivo: motivo_revision(),
-            actor,
-            en,
-            cause: Some(ReturnCause::Review),
-        },
     ] {
         registrar(c, &evento);
     }
+}
+
+/// Del `Encolado` del rework a un `Devuelto{review}` nuevo, por el único
+/// escritor: el dev arranca, entrega, abre PR, firma, encola y es devuelto.
+fn otra_ronda(c: &Caso, intento: &str, head: &str) {
+    hasta_cola_de_nuevo(c, intento, head);
+    devuelto(c, Some(ReturnCause::Review), &motivo_revision());
 }
 
 /// (a) `Devuelto{review}` con 2 hallazgos: `Reintentado` y un prompt que cita
@@ -409,8 +419,8 @@ fn sin_cupo_el_rework_queda_encolado_sin_perderse() {
     assert!(cola(&c).contains(&"T-1.json".to_string()), "{:?}", cola(&c));
 }
 
-/// (d) un `Devuelto` sin causa (el rojo de merge) no entra por aquí: lo toma
-/// ROJO-MERGE-A-DEV.
+/// (d) un `Devuelto` sin causa y sin rojo de merge previo no entra: no hay
+/// vuelta que el motor sepa corregir.
 #[test]
 fn un_devuelto_sin_causa_no_entra_al_rework() {
     let c = caso();
@@ -454,4 +464,290 @@ fn una_devolucion_del_supervisor_relanza_con_su_motivo() {
     let texto = std::fs::read_to_string(&prompt).unwrap();
     assert!(texto.contains("el head rompe la invariante I1"), "{texto}");
     assert!(texto.contains("## Motivo del supervisor"), "{texto}");
+}
+
+const FUSION: &str = "ffffffffffffffffffffffffffffffffffffffff";
+
+/// One red merge row for `PR_HEAD` in the queue, plus its red
+/// `GateTerminado` (the verdict that returns the order without a `Devuelto`
+/// of its own). `log` is the run output the row cites, when given.
+fn gate_rojo(c: &Caso, detalle: &str, fallos: &[&str], log: Option<&str>) {
+    let ruta_log = log.map(|cuerpo| {
+        let dir = c.gestion.join(".sesiones/logs");
+        std::fs::create_dir_all(&dir).unwrap();
+        let ruta = dir.join("gate.log");
+        std::fs::write(&ruta, cuerpo).unwrap();
+        ruta
+    });
+    let log_txt = ruta_log
+        .as_ref()
+        .map(|r| r.display().to_string())
+        .unwrap_or_default();
+    let fila = json!({
+        "id": "G-1",
+        "proyecto": c.project.display().to_string(),
+        "tipo": "merge",
+        "pr": 7,
+        "head": PR_HEAD,
+        "sha": FUSION,
+        "estado": "rojo",
+        "veredicto": {"estado": "rojo", "detalle": detalle, "ts": 1.0},
+        "fallos": fallos,
+        "log": log_txt,
+    });
+    let dir = c.gestion.join(".sesiones");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ruta = dir.join("gate-cola.jsonl");
+    let mut texto = std::fs::read_to_string(&ruta).unwrap_or_default();
+    texto.push_str(&fila.to_string());
+    texto.push('\n');
+    std::fs::write(&ruta, texto).unwrap();
+    // The gate book row of the run: the log path and failed tests live there.
+    relay_log::gate::record_at(
+        &c.gestion,
+        &json!({
+            "inicio": "2026-12-20T00:00:00Z",
+            "proyecto": "app",
+            "pr": 7,
+            "sha": FUSION,
+            "etapa": "mergear",
+            "resultado": "rojo",
+            "fallos": fallos,
+            "log": log_txt,
+        }),
+    )
+    .unwrap();
+    registrar(
+        c,
+        &Evento::GateTerminado {
+            pedido: pid(),
+            head: Sha::nuevo(PR_HEAD).unwrap(),
+            verde: false,
+            actor: Actor::nuevo("gate-cola").unwrap(),
+            en: inst(),
+        },
+    );
+}
+
+/// A fake `relay` that records its argv, for the retouch's re-delivery.
+fn relay_falso(c: &Caso) -> (PathBuf, PathBuf) {
+    let chivato = c._d.path().join("relay-falso.sh");
+    let registro = c._d.path().join("argv.txt");
+    std::fs::write(
+        &chivato,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\npwd >> {}\n",
+            registro.display(),
+            registro.display()
+        ),
+    )
+    .unwrap();
+    std::process::Command::new("chmod")
+        .arg("+x")
+        .arg(&chivato)
+        .output()
+        .unwrap();
+    (chivato, registro)
+}
+
+/// (a) red only in a `[retoque] fases` phase: the motor retouches, commits and
+/// delivers again; no dev is launched.
+#[test]
+fn un_rojo_solo_mecanico_se_retoca_y_se_reentrega_sin_dev() {
+    let c = caso();
+    std::fs::write(
+        c.project.join(".agent-relay/proyecto.toml"),
+        format!(
+            "gestion = '{}'\n[retoque]\ncomandos = [\"printf 'retoque\\\\n' >> a.txt\"]\n\
+             fases = [\"cargo fmt --check\"]\n",
+            c.gestion.display()
+        ),
+    )
+    .unwrap();
+    let (dir, _) = relay_engine::lanzamiento::ubicacion(&c.project, "T-1");
+    std::fs::create_dir_all(&dir).unwrap();
+    relay_core::testkit::repo::git::init(&dir, "a.txt", "uno\n").unwrap();
+    let (chivato, registro) = relay_falso(&c);
+    en_cola_de_merge(&c);
+    gate_rojo(
+        &c,
+        "gate rechazado (1); se conserva el worktree; fase roja: cargo fmt --check",
+        &[],
+        Some(
+            "[gate] fase 1/1: cargo fmt --check\n\
+             [fase-roja] cargo fmt --check\n\
+             Diff in src/a.rs at line 3\n",
+        ),
+    );
+    assert_eq!(estado(&c), "Devuelto");
+
+    let obra = tras_devuelto_con(&c.root, "T-1", &chivato).unwrap();
+    let Obra::Retocado { commit, entregado } = obra else {
+        panic!("{obra:?}");
+    };
+    assert_eq!(entregado, 0);
+    let argv: Vec<String> = std::fs::read_to_string(&registro)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        argv,
+        vec![
+            "dev_worktree".to_string(),
+            "entregar".to_string(),
+            c.root.display().to_string(),
+            "--pedido".to_string(),
+            "T-1".to_string(),
+            "--commit".to_string(),
+            commit.clone(),
+            dir.display().to_string(),
+        ]
+    );
+    // The fix-up commit carries the request trailer.
+    let mensaje = relay_core::testkit::repo::git::run(&dir, &["log", "-1", "--format=%B"]);
+    assert!(mensaje.contains("Retoque: T-1"), "{mensaje}");
+    // No dev: no Reintentado and nothing new in the launch queue.
+    assert!(
+        !tipos(&c).contains(&"Reintentado".to_string()),
+        "{:?}",
+        tipos(&c)
+    );
+    assert!(cola(&c).is_empty(), "{:?}", cola(&c));
+}
+
+/// (b) red in tests: `Reintentado` and a prompt naming the failing test, the
+/// red phase, F and the head.
+#[test]
+fn un_rojo_en_tests_relanza_con_el_test_que_falla() {
+    let c = caso();
+    en_cola_de_merge(&c);
+    gate_rojo(
+        &c,
+        "gate rechazado (1); se conserva el worktree; tests fallidos: foo::bar",
+        &["foo::bar"],
+        Some(
+            "[gate] fase 1/1: cargo test --lib\n\
+             [fase-roja] cargo test --lib\n\
+             test foo::bar ... FAILED\n",
+        ),
+    );
+    let obra = tras_devuelto(&c.root, "T-1").unwrap();
+    let Obra::Relanzado {
+        intento, prompt, ..
+    } = obra
+    else {
+        panic!("{obra:?}");
+    };
+    assert_eq!(intento, "I-2");
+    let texto = std::fs::read_to_string(&prompt).unwrap();
+    for esperado in [
+        "foo::bar",
+        "cargo test --lib",
+        FUSION,
+        PR_HEAD,
+        "## Rojo del gate de merge",
+        "test foo::bar ... FAILED",
+    ] {
+        assert!(texto.contains(esperado), "{esperado} missing in {texto}");
+    }
+    assert_eq!(estado(&c), "Encolado");
+}
+
+/// (c) conflict: `Reintentado` and a prompt with the files and the order to
+/// merge `origin/main`.
+#[test]
+fn un_conflicto_relanza_con_los_archivos_y_la_orden_de_fusionar_main() {
+    let c = caso();
+    en_cola_de_merge(&c);
+    devuelto(
+        &c,
+        Some(ReturnCause::Conflict),
+        "el PR #7 atrasa origin/main con conflictos de texto (src/a.rs, src/b.rs): \
+         ponla al día y vuelve a registrar. Archivos: src/a.rs, src/b.rs.",
+    );
+    let obra = tras_devuelto(&c.root, "T-1").unwrap();
+    let Obra::Relanzado { prompt, .. } = obra else {
+        panic!("{obra:?}");
+    };
+    let texto = std::fs::read_to_string(&prompt).unwrap();
+    for esperado in [
+        "src/a.rs",
+        "src/b.rs",
+        "## Conflicto con main",
+        "git merge origin/main",
+    ] {
+        assert!(texto.contains(esperado), "{esperado} missing in {texto}");
+    }
+}
+
+/// (d) the third red escalates instead of relaunching.
+#[test]
+fn el_tercer_rojo_de_merge_escala() {
+    let c = caso();
+    en_cola_de_merge(&c);
+    for (n, intento) in [(1, None), (2, Some("I-2"))] {
+        if let Some(intento) = intento {
+            hasta_cola_de_nuevo(&c, intento, PR_HEAD);
+        }
+        gate_rojo(
+            &c,
+            "gate rechazado (1); se conserva el worktree; tests fallidos: foo::bar",
+            &["foo::bar"],
+            Some("[fase-roja] cargo test --lib\n"),
+        );
+        assert!(
+            matches!(
+                tras_devuelto(&c.root, "T-1").unwrap(),
+                Obra::Relanzado { .. }
+            ),
+            "ronda {n}"
+        );
+    }
+    hasta_cola_de_nuevo(&c, "I-3", PR_HEAD);
+    gate_rojo(
+        &c,
+        "gate rechazado (1); se conserva el worktree; tests fallidos: foo::bar",
+        &["foo::bar"],
+        Some("[fase-roja] cargo test --lib\n"),
+    );
+    let antes = cola(&c).len();
+    assert_eq!(tras_devuelto(&c.root, "T-1").unwrap(), Obra::Escalado);
+    assert_eq!(estado(&c), "Escalated");
+    assert_eq!(cola(&c).len(), antes, "{:?}", cola(&c));
+}
+
+/// A red main already had is accepted by the merge: no dev is launched for it.
+#[test]
+fn un_rojo_heredado_de_main_no_relanza() {
+    let c = caso();
+    en_cola_de_merge(&c);
+    gate_rojo(
+        &c,
+        "gate rechazado (1); se conserva el worktree",
+        &[],
+        Some("[fase-roja] sh lint.sh\n"),
+    );
+    // The gate book marks the stopping phase as inherited from the base.
+    relay_log::gate::record_at(
+        &c.gestion,
+        &json!({
+            "inicio": "2026-12-20T00:00:01Z",
+            "proyecto": "app",
+            "pr": 7,
+            "sha": FUSION,
+            "etapa": "mergear",
+            "resultado": "ok",
+            "fase_heredada": "sh lint.sh",
+        }),
+    )
+    .unwrap();
+    assert_eq!(tras_devuelto(&c.root, "T-1").unwrap(), Obra::Ignorado);
+    assert_eq!(estado(&c), "Devuelto");
+    assert!(
+        !tipos(&c).contains(&"Reintentado".to_string()),
+        "{:?}",
+        tipos(&c)
+    );
+    assert!(cola(&c).is_empty(), "{:?}", cola(&c));
 }

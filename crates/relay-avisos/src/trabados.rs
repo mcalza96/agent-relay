@@ -97,7 +97,11 @@ pub fn de_lanzables(filas: &[Fila], tecnica: &str) -> Vec<Trabado> {
 /// Requests whose launch was blocked and that are still the last one of their
 /// ticket, unless an earlier request of that ticket already closed it (M-6780:
 /// a leftover blocked launch of a closed ticket has nothing left to act on).
-pub fn bloqueados(base: &Connection, tecnica: &str) -> Result<Vec<Trabado>, Error> {
+pub fn bloqueados(
+    base: &Connection,
+    tecnica: &str,
+    es_rol: &dyn Fn(&str) -> bool,
+) -> Result<Vec<Trabado>, Error> {
     let mut stmt = base.prepare(
         "SELECT r.id, COALESCE(json_extract(r.datos, '$.pm'), ''),
                 COALESCE(json_extract(r.datos, '$.error'), '')
@@ -127,11 +131,7 @@ pub fn bloqueados(base: &Connection, tecnica: &str) -> Result<Vec<Trabado>, Erro
         let corto: String = error.chars().take(160).collect();
         out.push(Trabado {
             ticket: ticket.to_string(),
-            para: if pm.starts_with("PM-") {
-                pm
-            } else {
-                tecnica.to_string()
-            },
+            para: if es_rol(&pm) { pm } else { tecnica.to_string() },
             clase: "bloqueado",
             stuck: crate::siguiente::Stuck::BlockedLaunch(format!("{id} ({corto})")),
         });

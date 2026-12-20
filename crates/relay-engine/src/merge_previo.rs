@@ -57,6 +57,9 @@ struct Atraso {
     /// The refusal when the text conflict cannot be resolved.
     #[serde(default)]
     conflicto: Option<String>,
+    /// The files both sides touched, kept with the conflict.
+    #[serde(default)]
+    archivos: Vec<String>,
     /// Tree tests: absent = not run, `ok` = green, else the red motive.
     #[serde(default)]
     arbol: Option<String>,
@@ -121,6 +124,7 @@ pub fn sembrar_atraso(
         al_dia,
         commit: commit.map(str::to_string),
         conflicto: None,
+        archivos: Vec::new(),
         arbol: None,
     });
     guardar_hechos(root, pr, &h);
@@ -198,17 +202,24 @@ pub fn previa_fusion(
 }
 
 /// Why a merge may not queue: a check refused (the signature is the merge
-/// decision's question, never the precheck's).
+/// decision's question, never the precheck's), or a text conflict with main.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Freno {
+    /// Text conflict with main: the motive and the files both sides touched.
+    Conflicto {
+        motivo: String,
+        archivos: Vec<String>,
+    },
     Otro(String),
 }
 
 impl Freno {
     #[must_use]
     pub fn motivo(&self) -> &str {
-        let Freno::Otro(m) = self;
-        m
+        match self {
+            Freno::Otro(m) => m,
+            Freno::Conflicto { motivo, .. } => motivo,
+        }
     }
 }
 
@@ -331,7 +342,10 @@ fn atraso_y_arbol(
             return (arbol != "ok").then(|| Freno::Otro(arbol.clone()));
         }
         if let Some(motivo) = &h.conflicto {
-            return Some(Freno::Otro(motivo.clone()));
+            return Some(Freno::Conflicto {
+                motivo: motivo.clone(),
+                archivos: h.archivos.clone(),
+            });
         }
     }
     let al_dia = relay_git::ancestro(p.git, p.project, main, head).unwrap_or(false);
@@ -376,10 +390,11 @@ vuelve a registrar",
                 head: head.to_string(),
                 main: main.to_string(),
                 conflicto: Some(motivo.clone()),
+                archivos: archivos.clone(),
                 ..Atraso::default()
             });
             guardar_hechos(p.root, p.pr, hechos);
-            return Some(Freno::Otro(motivo));
+            return Some(Freno::Conflicto { motivo, archivos });
         }
         return None;
     };

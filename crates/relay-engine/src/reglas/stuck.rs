@@ -182,7 +182,7 @@ impl Regla for Stuck<'_> {
                     &pm,
                     &ticket,
                     Some("dev-muerto"),
-                    &crate::stuck::dead_dev_notice(&ticket, &id, dir, rama, ctx.inbox, &pm),
+                    &crate::stuck::dead_dev_notice(&ticket, &id, dir, rama, ctx.inbox),
                 );
                 let objeto = format!("ticket:{ticket}");
                 if relay_log::compromiso::objeto_valido(&objeto) {
@@ -222,7 +222,7 @@ impl Regla for Stuck<'_> {
                 &pm,
                 &ticket,
                 Some("stuck"),
-                &crate::stuck::caido_notice(&ticket, &id, &motivo, ctx.inbox, &pm),
+                &crate::stuck::caido_notice(&ticket, &id, &motivo, ctx.inbox),
             );
             return Ok(());
         }

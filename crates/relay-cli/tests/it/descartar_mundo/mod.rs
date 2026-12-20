@@ -58,6 +58,12 @@ impl Mundo {
         let app = repo.app().to_path_buf();
         let root = base.join("gestion").join("inbox");
         std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+        std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
+        std::fs::write(
+            root.join(".agent-relay/proyecto.toml"),
+            "[roles.pm]\nbuzon = \"PM-a\"\n",
+        )
+        .unwrap();
         let base_sha = correr(&app, "git", &["rev-parse", "HEAD"]);
         let dir = base.join(".scrum-worktrees").join("app").join(ID);
         let rama = format!("dev/{ID}");

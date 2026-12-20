@@ -55,6 +55,10 @@ pub struct BoardRow {
     /// earlier part, `espera:`, freeze, «NO lanzar»): the board owes no
     /// commitment on it until the wait ends.
     pub waiting: bool,
+    /// The launch motive of the row (`None` = launchable), as
+    /// `relay lanzables` words it: what the escalation of a motive nobody
+    /// moves reads ([`crate::motivo_vencido`]).
+    pub motivo: Option<String>,
 }
 
 impl BoardRow {
@@ -81,6 +85,12 @@ struct Aviso {
 pub trait Ejecutor {
     /// Mailbox that holds `rol` today, from the project registry.
     fn buzon_de_rol(&self, rol: &str) -> Option<String>;
+    /// Whether `buzon` is the mailbox of a declared role: the name of a
+    /// mailbox decides nothing. Default: false, for doubles that own no
+    /// project registry.
+    fn es_buzon_de_rol(&self, _buzon: &str) -> bool {
+        false
+    }
     /// Publishes the `agent-relay/gate` status of `head` for `pedido`.
     fn publicar_estado(&self, pedido: &str, head: &str, verde: bool) -> Result<(), String>;
     /// Stops the harness session of a closed, dropped or discarded attempt.
@@ -709,13 +719,20 @@ pub fn entregar_avisos(
 /// reassigned and opens the new holder's. Rows another producer opened
 /// (a dev's own commitment, an inbox `[encargo]`) are never closed here:
 /// the board only moves what the board opened.
+///
+/// The same rows feed [`crate::motivo_vencido`]: a motive nobody moves
+/// past the term parks its order as `Escalated`, once.
 fn asegurar_tablero(
     base: &Connection,
+    raiz: &Path,
+    ahora: i64,
+    plazo: i64,
     cuando: &str,
     ejecutor: &dyn Ejecutor,
     reporte: &mut Reporte,
 ) -> Result<(), Error> {
-    for row in ejecutor.board_rows() {
+    let filas = ejecutor.board_rows();
+    for row in &filas {
         let object = format!("ticket:{}", row.ticket);
         if !relay_log::compromiso::objeto_valido(&object) {
             continue;
@@ -794,6 +811,11 @@ fn asegurar_tablero(
             ));
         }
     }
+    // ESTADO-ESCALADO: a motive nobody moves past the term parks the
+    // ticket's order, once.
+    reporte.lineas.extend(crate::motivo_vencido::pasar(
+        base, raiz, &filas, ahora, plazo,
+    ));
     Ok(())
 }
 
@@ -967,7 +989,7 @@ fn pasar_compromisos(
     // COMPROMISO-C2: the board opens the pass. Every live STATUS row with
     // a PM ensures its `ticket:` commitment; an ended row closes the
     // board's row and a reassigned lane moves it.
-    asegurar_tablero(base, cuando, ejecutor, reporte)?;
+    asegurar_tablero(base, raiz, ahora, plazo, cuando, ejecutor, reporte)?;
     // COMPROMISO-VENCE: time is data. Only the commitments whose `vence_ts`
     // has passed (`CompromisoVencido`) are looked at; there is no walk over
     // every open row on each pass.
@@ -1314,7 +1336,7 @@ fn asegurar_pm(
     let plazo = plazo_efectivo(ejecutor);
     let pm = ejecutor
         .pm_del_ticket(ticket)
-        .or_else(|| e.de.starts_with("PM-").then(|| e.de.clone()));
+        .or_else(|| ejecutor.es_buzon_de_rol(&e.de).then(|| e.de.clone()));
     let Some(pm) = pm else {
         return Ok(());
     };
@@ -1322,7 +1344,7 @@ fn asegurar_pm(
         return Ok(());
     }
     let objeto = format!("ticket:{ticket}");
-    let de = if e.de.starts_with("PM-") {
+    let de = if ejecutor.es_buzon_de_rol(&e.de) {
         e.de.clone()
     } else {
         REMITENTE.to_string()

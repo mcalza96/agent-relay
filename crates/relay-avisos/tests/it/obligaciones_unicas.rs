@@ -34,19 +34,38 @@ fn textos(inbox: &std::path::Path, buzon: &str) -> Vec<String> {
         .collect()
 }
 
+/// Roles the fixture declares: only these mailboxes are managed.
+fn cfg() -> relay_config::ProyectoConfig {
+    let mut cfg = relay_config::ProyectoConfig::vacia();
+    for (rol, buzon) in [("pm-x", "PM-x"), ("pm-y", "PM-y")] {
+        cfg.roles.insert(
+            rol.to_string(),
+            relay_config::roles::RolEntrada {
+                buzon: Some(buzon.to_string()),
+                ..Default::default()
+            },
+        );
+    }
+    cfg
+}
+
 #[test]
 fn every_request_for_action_opens_one_and_nothing_else_does() {
-    assert!(abre("[bloqueo] x", "dev-T", "PM-x", false));
-    assert!(abre("[bloqueo] x", "PM-x", "claude", false));
-    assert!(abre("[bloqueo] x", "claude", "PM-x", false));
-    assert!(abre("[decisión] ¿A o B?", "PM-x", "claude", false));
-    assert!(abre("[decision] A o B", "PM-x", "claude", false));
+    let cfg = cfg();
+    assert!(abre("[bloqueo] x", "dev-T", "PM-x", false, &cfg));
+    assert!(abre("[bloqueo] x", "PM-x", "claude", false, &cfg));
+    assert!(abre("[bloqueo] x", "claude", "PM-x", false, &cfg));
+    assert!(abre("[decisión] ¿A o B?", "PM-x", "claude", false, &cfg));
+    assert!(abre("[decision] A o B", "PM-x", "claude", false, &cfg));
     // A directive from the PO, a PM to another PM, a system sender, oneself.
-    assert!(!abre("[decisión] hazlo", "claude", "PM-x", false));
-    assert!(!abre("[decisión] x", "PM-x", "PM-y", false));
-    assert!(!abre("[bloqueo] x", "motor", "claude", false));
-    assert!(!abre("[bloqueo] x", "claude", "claude", false));
-    assert!(!abre("[respuesta] x", "PM-x", "claude", false));
+    assert!(!abre("[decisión] hazlo", "claude", "PM-x", false, &cfg));
+    assert!(!abre("[decisión] x", "PM-x", "PM-y", false, &cfg));
+    // The PM's question to the PO opens; the PO's directive to a PM does not.
+    assert!(abre("[decisión] ¿A o B?", "PM-x", "PO", false, &cfg));
+    assert!(!abre("[decisión] hazlo", "PO", "PM-x", false, &cfg));
+    assert!(!abre("[bloqueo] x", "motor", "claude", false, &cfg));
+    assert!(!abre("[bloqueo] x", "claude", "claude", false, &cfg));
+    assert!(!abre("[respuesta] x", "PM-x", "claude", false, &cfg));
 }
 
 #[test]

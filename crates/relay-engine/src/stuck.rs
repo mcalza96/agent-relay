@@ -350,7 +350,6 @@ pub fn dead_dev_notice(
     directory: &str,
     branch: &str,
     inbox: &Path,
-    pm: &str,
 ) -> String {
     let rescued = if directory.is_empty() {
         "unrecorded path".to_string()
@@ -362,9 +361,8 @@ pub fn dead_dev_notice(
     format!(
         "[encargo] {ticket}: {id} ended without delivery with work on disk \
          (commits past the base or uncommitted changes): the work stays in \
-         {rescued}; relaunch with `relay inbox lanzar {} --pm {pm} \
-         --ticket {ticket} --retry`; nothing was swept so \
-         that work is not lost.",
+         {rescued}; relaunch with `relay inbox lanzar {} --ticket {ticket} --retry`; \
+         nothing was swept so that work is not lost.",
         inbox.display(),
     )
 }
@@ -375,7 +373,7 @@ pub fn dead_dev_notice(
 /// `atascado:` reason keeps later sweeps silent through
 /// [`already_swept`]).
 #[must_use]
-pub fn caido_notice(ticket: &str, id: &str, reason: &str, inbox: &Path, pm: &str) -> String {
+pub fn caido_notice(ticket: &str, id: &str, reason: &str, inbox: &Path) -> String {
     let hecho = if reason.starts_with(CAP_REASON_PREFIX) {
         "ran past the per-attempt cap without progress; its dev is stopped and its slot freed"
     } else {
@@ -384,7 +382,7 @@ pub fn caido_notice(ticket: &str, id: &str, reason: &str, inbox: &Path, pm: &str
     format!(
         "[stuck] {ticket}: {id} {hecho}; \
          now Caido ({reason}). Relaunch with \
-         `relay inbox lanzar {} --pm {pm} --ticket {ticket} --retry` \
+         `relay inbox lanzar {} --ticket {ticket} --retry` \
          if still wanted.",
         inbox.display(),
     )
@@ -401,8 +399,8 @@ mod pruebas {
         let en = Path::new("/g/inbox");
         for texto in [
             notice("T", "P", "lanzado", "atascado: lanzado 600s"),
-            caido_notice("T", "P", "atascado: lanzado 600s", en, "PM-a"),
-            dead_dev_notice("T", "P", "/w", "dev/P", en, "PM-a"),
+            caido_notice("T", "P", "atascado: lanzado 600s", en),
+            dead_dev_notice("T", "P", "/w", "dev/P", en),
         ] {
             assert!(!texto.contains("--causa"), "{texto}");
         }

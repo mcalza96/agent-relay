@@ -341,3 +341,87 @@ fn una_espera_por_otro_motivo_no_se_reencola() {
     assert_eq!(filas[0].id, "G-1");
     assert_eq!(filas[0].estado, "espera");
 }
+
+/// CANDADOS-POR-LENTE (a): the reviewers' seal is the same receipt seal
+/// `aprobar` writes, so the merge queues on it exactly like on a person's
+/// motive.
+#[test]
+fn el_sello_de_los_revisores_encola_el_merge() {
+    let c = caso();
+    let _ = firmar(&c, None);
+    relay_engine::sello_candados::sellar(
+        &c.root,
+        7,
+        &c.head,
+        MOTIVO,
+        None,
+        Some(relay_engine::sello_candados::POR_REVISORES),
+        "revisores",
+    )
+    .unwrap();
+    let r = relay_log::receipt_at(&c.root, "T-1").expect("recibo");
+    assert_eq!(r["candados_ok"], json!(MOTIVO));
+    assert_eq!(r["candados_ok_head"], json!(c.head));
+    assert_eq!(r["candados_ok_por"], json!("reviewers"));
+    let id = encolado(&c);
+    assert_eq!(
+        fila(&c, &id)
+            .resto
+            .get("candados_ok")
+            .and_then(Value::as_str),
+        Some(MOTIVO)
+    );
+}
+
+/// CANDADOS-POR-LENTE (d): the reviewers' seal is inherited over the same
+/// merged tree, like the signature: a clean sync with main keeps it.
+#[test]
+fn el_sello_de_los_revisores_se_hereda_por_la_misma_fusion() {
+    let c = caso();
+    // main advances on another file and the PR brings it in cleanly.
+    let base_main = c
+        ._repo
+        .git(&["rev-parse", "refs/remotes/origin/main"])
+        .unwrap();
+    c._repo
+        .git(&["checkout", "-q", "--detach", &base_main])
+        .unwrap();
+    std::fs::write(c.project.join("otro.txt"), "main\n").unwrap();
+    c._repo.git(&["add", "."]).unwrap();
+    c._repo.git(&["commit", "-qm", "main avanza"]).unwrap();
+    let nuevo_main = c._repo.git(&["rev-parse", "HEAD"]).unwrap();
+    c._repo
+        .git(&["update-ref", "refs/remotes/origin/main", &nuevo_main])
+        .unwrap();
+    c._repo
+        .git(&["checkout", "-q", "--detach", &c.head])
+        .unwrap();
+    c._repo
+        .git(&["merge", "-q", "-m", "sync con main", &nuevo_main])
+        .unwrap();
+    let synced = c._repo.git(&["rev-parse", "HEAD"]).unwrap();
+    assert_ne!(synced, c.head);
+    crate::recibo_tipado::escribir(
+        &c.root,
+        &json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": synced,
+                "project": c.project, "commit": "c1"}),
+    );
+    // The seal names the old head; the reader inherits it over the sync.
+    relay_engine::sello_candados::sellar(
+        &c.root,
+        7,
+        &c.head,
+        MOTIVO,
+        None,
+        Some(relay_engine::sello_candados::POR_REVISORES),
+        "revisores",
+    )
+    .unwrap();
+    assert_eq!(
+        candados_ok_vigente(&c.root, 7, None, Some(&synced))
+            .unwrap()
+            .as_deref(),
+        Some(MOTIVO),
+        "el sello se hereda por la misma fusión"
+    );
+}

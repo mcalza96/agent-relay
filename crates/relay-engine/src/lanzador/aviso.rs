@@ -20,7 +20,7 @@ fn cita(args: &[&str]) -> String {
 /// `(class, text)` of the notice for `entry` and `msg`.
 #[must_use]
 pub fn texto(root: &Path, entry: &Value, msg: &str) -> (&'static str, String) {
-    let (ticket, pm) = (campo(entry, "ticket"), campo(entry, "pm"));
+    let ticket = campo(entry, "ticket");
     if campo(entry, "status") != "blocked" {
         return ("resultado", format!("[bloqueo] {ticket}: {msg}"));
     }
@@ -33,8 +33,8 @@ pub fn texto(root: &Path, entry: &Value, msg: &str) -> (&'static str, String) {
     // error (which is already in `msg` above).
     let causas = relay_log::choice_syntax();
     let relanzar = cita(&[
-        "inbox", "lanzar", &r, "--pm", pm, "--ticket", ticket, "--prompt", prompt, "--retry",
-        "--causa", &causas,
+        "inbox", "lanzar", &r, "--ticket", ticket, "--prompt", prompt, "--retry", "--causa",
+        &causas,
     ]);
     let descartar = cita(&[
         "dev_worktree",

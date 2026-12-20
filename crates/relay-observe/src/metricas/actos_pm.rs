@@ -311,8 +311,9 @@ mod tests {
 
     const FIN: i64 = 1_800_000_000;
 
+    /// The fixture's only PM mailbox.
     fn is_pm(a: &str) -> bool {
-        a.starts_with("PM-")
+        a == "PM-a"
     }
 
     fn ts(minutes_before_end: i64) -> Option<Ts> {

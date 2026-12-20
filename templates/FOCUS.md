@@ -1,11 +1,11 @@
-# Focus of <project | line> <NAME>
+# Focus of <project | epic> <NAME>
 
-**Level:** line
+**Level:** project
 **State:** active
 
 Read the anchor whole at the start of every session, after every compaction, and before every
 ticket, verdict, or closing plan. Every directive is the PO's words. The project file is
-shared by every PM; a line file is written only by that line's PM. See `references/focus-log.md`.
+shared by every PM; an epic file is written only by that epic's PM. See `references/focus-log.md`.
 
 ## Objective
 
@@ -13,14 +13,14 @@ shared by every PM; a line file is written only by that line's PM. See `referenc
 
 ## Non-goals
 
-- <what this project or line will not do, in the PO's words>
+- <what this project or epic will not do, in the PO's words>
 
 ## Directives in force
 
 | Id | Kind | Scope | Human's words | Date | Supersedes | Status |
 |---|---|---|---|---|---|---|
-| D-1 | objective | line | «...» | YYYY-MM-DD | — | in force |
-| D-2 | constraint | line | «...» | YYYY-MM-DD | — | in force |
+| D-1 | objective | project | «...» | YYYY-MM-DD | — | in force |
+| D-2 | constraint | project | «...» | YYYY-MM-DD | — | in force |
 | D-4 | nuance | T-07 | «...» | YYYY-MM-DD | D-3 | in force |
 
 One directive per row; never append a decision inside another row's cell.

@@ -200,7 +200,7 @@ fn only_the_last_blocked_launch_of_a_ticket_is_stuck() {
         )
         .expect("recibo");
     }
-    let trabados = bloqueados(&base, "claude").expect("blocked");
+    let trabados = bloqueados(&base, "claude", &|b| b == "PM-x").expect("blocked");
     assert_eq!(trabados.len(), 1, "{trabados:?}");
     assert_eq!(
         (trabados[0].ticket.as_str(), trabados[0].clase),

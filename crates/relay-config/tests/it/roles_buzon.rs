@@ -21,9 +21,20 @@ fn entrada(buzon: Option<&str>) -> roles::RolEntrada {
 fn sin_config_rige_lo_historico() {
     let cfg = ProyectoConfig::vacia();
     assert!(roles::es_pm("PO", &cfg));
-    assert!(roles::es_pm("PM-algo", &cfg));
+    // The mailbox name decides nothing: `PM-algo` without a role is not managed.
+    assert!(!roles::es_pm("PM-algo", &cfg));
     assert!(!roles::es_pm("dato", &cfg));
     assert!(roles::roles_de_buzon("tec", &cfg).is_empty());
+}
+
+#[test]
+fn un_buzon_pm_solo_es_gestionado_si_un_rol_lo_declara() {
+    let mut cfg = ProyectoConfig::vacia();
+    assert!(!roles::es_pm("PM-algo", &cfg));
+    cfg.roles
+        .insert("pm-algo".to_string(), entrada(Some("PM-algo")));
+    assert!(roles::es_pm("PM-algo", &cfg));
+    assert!(!roles::es_pm("PM-otro", &cfg));
 }
 
 #[test]
@@ -31,7 +42,8 @@ fn con_tecnica_declarada() {
     let mut cfg = ProyectoConfig::vacia();
     cfg.roles
         .insert("tecnica".to_string(), entrada(Some("tec")));
-    assert!(!roles::es_pm("tec", &cfg));
+    // A declared role mailbox is managed, whatever its name.
+    assert!(roles::es_pm("tec", &cfg));
     assert_eq!(roles::roles_de_buzon("tec", &cfg), vec!["tecnica"]);
     assert_eq!(roles::roles_de_buzon("PO", &cfg), vec!["po"]);
 }
@@ -94,6 +106,29 @@ fn archivos_rs(crates: &Path) -> Vec<PathBuf> {
         }
     }
     archivos
+}
+
+/// ROLES-SIN-PREFIJO-PM: the role of a mailbox comes from `[roles]`, never
+/// from a `PM-` prefix in its name.
+#[test]
+fn el_prefijo_pm_no_decide_un_rol() {
+    let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let patron = "starts_with(\"PM-\")";
+    let mut malos = Vec::new();
+    for archivo in archivos_rs(&raiz.join("crates")) {
+        let texto = std::fs::read_to_string(&archivo).expect("rs file");
+        for (n, linea) in texto.lines().enumerate() {
+            let codigo = linea.split("//").next().unwrap_or_default();
+            if codigo.contains(patron) {
+                malos.push(format!("{}:{}", archivo.display(), n + 1));
+            }
+        }
+    }
+    assert!(
+        malos.is_empty(),
+        "el rol de un buzón sale de la config, no del prefijo PM-:\n{}",
+        malos.join("\n")
+    );
 }
 
 /// PO-BUZON-UNICO: the historic mailbox constant is private to the single
