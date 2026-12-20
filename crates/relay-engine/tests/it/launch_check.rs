@@ -122,6 +122,53 @@ fn references_are_not_predecessors_and_a_missing_one_is_named() {
     );
 }
 
+/// REVISOR-SIN-DEPENDENCIA: Depende orders the dev launch, never the review
+/// of a delivery that already exists. The dev waits; the reviewers launch.
+#[test]
+fn a_review_request_ignores_its_tickets_depende() {
+    let g = gestion(&[
+        ("DEP-PRED", "—", "in progress 2026-11-23"),
+        ("DEP-REV", "depende: DEP-PRED", "pending 2026-11-23"),
+    ]);
+    assert!(check(g.path(), "DEP-REV")
+        .unwrap()
+        .starts_with("DEP-REV no se lanza: predecesor abierto DEP-PRED"));
+    assert_eq!(
+        check_launch(
+            g.path(),
+            "REV-DEP-REV--0123456789ab--inverso",
+            Some("DEP-REV"),
+            false
+        ),
+        None
+    );
+}
+
+/// REVISOR-SIN-DEPENDENCIA: a dependency declared only in the ticket file's
+/// `**Depende de:**` follows the same rule as the STATUS ones: one that
+/// exists nowhere is a typo (`Inexistente`), never an open wait.
+#[test]
+fn a_declared_missing_dependency_is_inexistent_not_open() {
+    let g = gestion_con_tickets(
+        &[("EJ-R", "—", "pending 2026-11-23")],
+        &[("EJ-R", "# EJ-R\n\n**Depende de:** NOPE\n")],
+    );
+    assert_eq!(
+        check(g.path(), "EJ-R").unwrap(),
+        "dependencia inexistente NOPE: corrige la fila"
+    );
+    let abierta = gestion_con_tickets(
+        &[
+            ("OTRO", "—", "in progress 2026-11-23"),
+            ("EJ-R", "—", "pending 2026-11-23"),
+        ],
+        &[("EJ-R", "# EJ-R\n\n**Depende de:** OTRO\n")],
+    );
+    assert!(check(abierta.path(), "EJ-R")
+        .unwrap()
+        .starts_with("EJ-R no se lanza: predecesor abierto OTRO"));
+}
+
 #[test]
 fn an_archived_predecessor_counts_as_closed() {
     let g = gestion(&[("HIJO-B", "depende: PADRE-A", "pending 2026-11-23")]);

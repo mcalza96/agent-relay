@@ -188,11 +188,14 @@ pub fn rechazo_orden(gestion: &Path, ticket: &str, depende: &str) -> Option<Stri
     None
 }
 
-/// Predecessors of `ticket` still open over the launch view `vista`: the
-/// STATUS cell's dependencies and the ticket file's own declaration,
-/// filtered by the very closed set `lanzables` reads ([`deps_fila`]).
+/// Predecessors of `ticket` still open over the launch view: the STATUS
+/// cell's dependencies and the ticket file's own declaration, filtered by
+/// the very closed set `lanzables` reads ([`deps_fila`]). `conoce` is the
+/// view's known set: a declared dependency that exists nowhere is a typo
+/// ([`Rechazo::Inexistente`]), never a wait.
 pub(crate) fn open_predecessors_in(
     cerradas: &BTreeSet<String>,
+    conoce: &dyn Fn(&str) -> bool,
     gestion: &Path,
     ticket: &str,
     filas: &[(String, String, Vec<String>)],
@@ -211,7 +214,7 @@ pub(crate) fn open_predecessors_in(
     abiertos.extend(
         crate::proyeccion::tickets::depende_declarada(gestion, ticket)
             .into_iter()
-            .filter(|d| !cerradas.contains(d) && d != ticket),
+            .filter(|d| !cerradas.contains(d) && d != ticket && conoce(d)),
     );
     abiertos.into_iter().collect()
 }
@@ -272,6 +275,36 @@ impl Rechazo {
 /// fail-closed. `retry` skips the written state, never the rules above.
 #[must_use]
 pub fn rechazo_de(gestion: &Path, ticket: &str, retry: bool) -> Option<Rechazo> {
+    rechazo_de_con(gestion, ticket, true, retry)
+}
+
+/// The launch check of request `id` for `ticket`: the one verdict the tick
+/// reads for its wait and its launch. A review request (`REV-…`) skips the
+/// ordering rules of its ticket (seed, sibling order, predecessors): Depende
+/// orders the dev launch, and the delivery under review already exists
+/// (REVISOR-SIN-DEPENDENCIA).
+#[must_use]
+pub fn rechazo_de_pedido(
+    gestion: &Path,
+    id: &str,
+    ticket: Option<&str>,
+    retry: bool,
+) -> Option<Rechazo> {
+    let ticket = ticket_of(id, ticket);
+    if ticket.is_empty() {
+        return None;
+    }
+    rechazo_de_con(
+        gestion,
+        &ticket,
+        !crate::revisores::es_id_revision(id),
+        retry,
+    )
+}
+
+/// [`rechazo_de`] with the dependency ordering switchable: only a review
+/// request turns it off, and it is the one place that reads it.
+fn rechazo_de_con(gestion: &Path, ticket: &str, ordena: bool, retry: bool) -> Option<Rechazo> {
     let filas = board_rows(gestion);
     let mut by_ticket: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
     for (_, id, celdas) in &filas {
@@ -289,26 +322,37 @@ pub fn rechazo_de(gestion: &Path, ticket: &str, retry: bool) -> Option<Rechazo> 
         1 => {}
         n => return Some(Rechazo::VariasFilas(n)),
     }
-    // Seeds and out-of-order children refuse before the row state: the
-    // written state below is the only rule `retry` skips.
-    if let Some(motivo) = rechazo_orden(gestion, ticket, cell(&own[0], 2)) {
-        return Some(Rechazo::Orden(motivo));
-    }
-    if !own.iter().any(|c| cites_exception(&c.join(" "))) {
-        // The same dependency check `lanzables` words (DEPENDIENTE-SE-LANZA-SOLO):
-        // the launch view's closed set, never a second copy of it.
-        let vista = crate::proyeccion::vista(gestion);
-        let deps: BTreeSet<String> = own
-            .iter()
-            .flat_map(|c| deps_crudos(cell(c, 2), ticket))
-            .filter(|d| !is_reference(d))
-            .collect();
-        if let Some(d) = deps.iter().find(|d| !vista.conoce(d)) {
-            return Some(Rechazo::Inexistente(d.clone()));
+    if ordena {
+        // Seeds and out-of-order children refuse before the row state: the
+        // written state below is the only rule `retry` skips.
+        if let Some(motivo) = rechazo_orden(gestion, ticket, cell(&own[0], 2)) {
+            return Some(Rechazo::Orden(motivo));
         }
-        let abiertos = open_predecessors_in(&vista.cerradas_para(), gestion, ticket, &filas);
-        if !abiertos.is_empty() {
-            return Some(Rechazo::Abiertos(abiertos));
+        if !own.iter().any(|c| cites_exception(&c.join(" "))) {
+            // The same dependency check `lanzables` words (DEPENDIENTE-SE-LANZA-SOLO):
+            // the launch view's closed set, never a second copy of it.
+            let vista = crate::proyeccion::vista(gestion);
+            let deps: BTreeSet<String> = own
+                .iter()
+                .flat_map(|c| deps_crudos(cell(c, 2), ticket))
+                .chain(crate::proyeccion::tickets::depende_declarada(
+                    gestion, ticket,
+                ))
+                .filter(|d| !is_reference(d))
+                .collect();
+            if let Some(d) = deps.iter().find(|d| !vista.conoce(d)) {
+                return Some(Rechazo::Inexistente(d.clone()));
+            }
+            let abiertos = open_predecessors_in(
+                &vista.cerradas_para(),
+                &|d| vista.conoce(d),
+                gestion,
+                ticket,
+                &filas,
+            );
+            if !abiertos.is_empty() {
+                return Some(Rechazo::Abiertos(abiertos));
+            }
         }
     }
     if retry {
@@ -537,9 +581,5 @@ fn titulo_ticket(gestion: &Path, ticket: &str) -> String {
 /// `request.check_launch` as a direct call: the refusal, or `None` when
 /// the request may launch (or its ticket cannot be read).
 pub fn check_launch(gestion: &Path, id: &str, ticket: Option<&str>, retry: bool) -> Option<String> {
-    let ticket = ticket_of(id, ticket);
-    if ticket.is_empty() {
-        return None;
-    }
-    refusal(gestion, &ticket, retry)
+    rechazo_de_pedido(gestion, id, ticket, retry).map(|r| r.mensaje(&ticket_of(id, ticket)))
 }

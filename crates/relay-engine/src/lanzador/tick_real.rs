@@ -407,7 +407,6 @@ impl<G: Git> Tick for TickReal<'_, G> {
         None
     }
     fn waiting(&mut self, c: &mut Candidato) -> bool {
-        let ticket = c.campo("ticket").unwrap_or("").to_string();
         let retry = c
             .datos
             .get("retry")
@@ -415,8 +414,14 @@ impl<G: Git> Tick for TickReal<'_, G> {
             .unwrap_or(false);
         // The one launch check decides: an open predecessor waits, a missing
         // dependency or any other refusal falls through to `rechazo`, which
-        // blocks it with the same message.
-        match crate::launch_check::rechazo_de(&self.gestion, &ticket, retry) {
+        // blocks it with the same message. A review request is never held by
+        // its ticket's Depende (the check itself knows: no second copy here).
+        match crate::launch_check::rechazo_de_pedido(
+            &self.gestion,
+            c.campo("id").unwrap_or(""),
+            c.campo("ticket"),
+            retry,
+        ) {
             Some(crate::launch_check::Rechazo::Abiertos(abiertos)) => {
                 let vista = crate::proyeccion::vista(&self.gestion);
                 let discarded: Vec<String> = abiertos
