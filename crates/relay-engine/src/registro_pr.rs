@@ -105,13 +105,9 @@ pub fn pedido_lock(root: &Path, id: &str) -> Result<PedidoLock, String> {
 }
 
 /// PR-UNICA-POR-CABEZA for a request PR (`open_pr.exigir_unica`).
-fn unica(r: &mut Registro<'_>, entry: &Value) -> Result<(), String> {
+fn unica(r: &mut Registro<'_>, entry: &Value, recibos: &[(String, Value)]) -> Result<(), String> {
     let project = texto(entry, "project");
     let (_, pulls) = relay_git::abiertas(&*r.forja, project).map_err(|e| e.to_string())?;
-    let recibos: Vec<(String, Value)> = relay_log::receipts_with_path_at(r.root)
-        .into_iter()
-        .map(|(id, _, d)| (id, d))
-        .collect();
     let entradas: BTreeMap<String, Value> = relay_log::launches_at(r.root)
         .into_iter()
         .map(|e| (texto(&e, "id").to_string(), e))
@@ -131,7 +127,7 @@ fn unica(r: &mut Registro<'_>, entry: &Value) -> Result<(), String> {
         sha: r.sha,
         pedidos: &pedidos,
     };
-    exigir_unica_cabeza(r.root, &o, &pulls, &recibos, &entradas, Some(r.pr)).map_err(|f| match f {
+    exigir_unica_cabeza(r.root, &o, &pulls, recibos, &entradas, Some(r.pr)).map_err(|f| match f {
         crate::avanzar::Falla::Error(m) | crate::avanzar::Falla::Espera { motivo: m, .. } => m,
     })
 }
@@ -159,12 +155,45 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
             "PR #{pr} ya lo registra el pedido {otro}; descarta uno de los dos"
         ));
     }
-    unica(r, &entry)?;
+    // One read of the receipts for both the PR-uniqueness check and the
+    // push lease: the same documents, never a second enumeration.
+    let recibos: Vec<(String, Value)> = relay_log::receipts_with_path_at(root)
+        .into_iter()
+        .map(|(id, _, d)| (id, d))
+        .collect();
+    unica(r, &entry, &recibos)?;
     let project = Path::new(texto(&entry, "project"));
     let mut observado = observar(&entry, &data, pr, r.git, &*r.forja)?;
-    let head = texto(&Value::Object(observado.clone()), "pr_head").to_string();
-    if commit(r.git, project, r.sha)? != head {
-        return Err(MOTIVO_SHA_REVISADO.to_string());
+    let mut head = observado
+        .get("pr_head")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let sha = commit(r.git, project, r.sha)?;
+    if sha != head {
+        // HEAD-UN-DUENO (D4): the registration owns the PR head too. It
+        // pushes the reviewed commit to the PR branch through the engine's
+        // single push (`empujar_rama`, lease included) instead of asking the
+        // PM to push by hand after a retry reused the PR. A sha that would
+        // rewind the branch is never pushed: the PR head must be part of the
+        // reviewed commit's history.
+        if relay_git::ancestro(r.git, project, &sha, &head).unwrap_or(false) {
+            return Err(MOTIVO_SHA_REVISADO.to_string());
+        }
+        let rama = observado
+            .get("pr_branch")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let proyecto = project.to_string_lossy();
+        crate::motor_real::empujar_rama(&proyecto, &rama, &sha, root, id, &recibos).map_err(
+            |f| match f {
+                crate::avanzar::Falla::Error(m)
+                | crate::avanzar::Falla::Espera { motivo: m, .. } => m,
+            },
+        )?;
+        head = sha;
+        observado.insert("pr_head".into(), json!(head));
     }
     let ticket = texto(&entry, "ticket");
     let gestion_entry = Path::new(texto(&entry, "gestion"));

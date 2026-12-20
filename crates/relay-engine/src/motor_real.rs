@@ -296,14 +296,35 @@ pub fn abrir_o_reusar(
     Ok((pr, sha))
 }
 
-/// REWORK-HEREDA-PR (point 3): pushes `rama` to origin from `proyecto`.
-/// When the request `nombre` relaunched a predecessor that already
-/// registers a PR and that PR's registered head is not an ancestor of
-/// the delivered `sha` (a rebased rework, as #1699), the push leases
-/// exactly that registered head — never a bare `--force` — so a remote
-/// moved since then rejects it. Without inheritance the push is plain, and
-/// so is a push of a branch other than the inherited PR's: the lease names
-/// the ref it protects, and a fresh branch never held that head.
+/// Registered head of the PR `rama` named by receipt `d`, if any: only the
+/// PR's own branch can be leased, so a receipt registering another branch
+/// answers nothing.
+fn cabeza_registrada(inbox: &Path, d: &Value, rama: &str) -> Option<String> {
+    let pr = d.get("pr").and_then(Value::as_u64)?;
+    let cabeza = texto_lleno(d, "pr_head").map(str::to_string)?;
+    let rama_pr = texto_lleno(d, "pr_branch")
+        .or_else(|| texto_lleno(d, "pr_abierta_rama"))
+        .or_else(|| texto_lleno(d, "branch"));
+    if rama_pr != Some(rama) {
+        return None;
+    }
+    Some(
+        relay_request::recibos::head_registrado(inbox, pr)
+            .ok()
+            .flatten()
+            .unwrap_or(cabeza),
+    )
+}
+
+/// REWORK-HEREDA-PR (point 3) and HEAD-UN-DUENO (D4): the one push of a PR
+/// branch, `sha` to `rama` on origin from `proyecto`. The exact delivered
+/// commit travels as the source, never the branch tip, so the pushed head is
+/// the one the caller judged. When the pedido (or a predecessor it
+/// relaunched) already registers a PR on `rama` and that registered head is
+/// not an ancestor of `sha` (a rebased rework, as #1699), the push leases
+/// exactly that head — never a bare `--force` — so a remote moved since then
+/// rejects it. Without a registered head the push is plain: a fresh branch
+/// never held one.
 pub fn empujar_rama(
     proyecto: &str,
     rama: &str,
@@ -313,28 +334,21 @@ pub fn empujar_rama(
     recibos: &[(String, Value)],
 ) -> Result<String, Falla> {
     let heredado = {
-        let antecesores = crate::registro_completar::antecesores(inbox, nombre);
-        antecesores.iter().find_map(|a| {
-            let (_, d) = recibos
-                .iter()
-                .find(|(pid, d)| pid == a || texto_lleno(d, "id") == Some(a.as_str()))?;
-            let pr = d.get("pr").and_then(Value::as_u64)?;
-            let cabeza = texto_lleno(d, "pr_head").map(str::to_string)?;
-            // The lease guards the PR's own branch: a relaunch pushing a
-            // branch of its own (its predecessor already final, so it did
-            // not reuse the PR branch) has no registered head on that ref.
-            let rama_pr = texto_lleno(d, "pr_branch")
-                .or_else(|| texto_lleno(d, "pr_abierta_rama"))
-                .or_else(|| texto_lleno(d, "branch"));
-            if rama_pr != Some(rama) {
-                return None;
-            }
-            Some(
-                relay_request::recibos::head_registrado(inbox, pr)
-                    .ok()
-                    .flatten()
-                    .unwrap_or(cabeza),
-            )
+        // The pedido's own receipt first: a re-delivery or a rework on the
+        // same pedido leases the head its PR has today. Then the relaunched
+        // predecessors, newest first.
+        let propio = recibos
+            .iter()
+            .find(|(pid, d)| pid == nombre || texto_lleno(d, "id") == Some(nombre))
+            .and_then(|(_, d)| cabeza_registrada(inbox, d, rama));
+        propio.or_else(|| {
+            let antecesores = crate::registro_completar::antecesores(inbox, nombre);
+            antecesores.iter().find_map(|a| {
+                let (_, d) = recibos
+                    .iter()
+                    .find(|(pid, d)| pid == a || texto_lleno(d, "id") == Some(a.as_str()))?;
+                cabeza_registrada(inbox, d, rama)
+            })
         })
     };
     let correr = |args: &[&str]| -> Result<String, Falla> {
@@ -343,14 +357,15 @@ pub fn empujar_rama(
             .map(|s| s.trim().to_string())
             .map_err(|e| Falla::Error(e.to_string()))
     };
+    let refspec = format!("{sha}:refs/heads/{rama}");
     let salida = match heredado {
         Some(head)
             if !relay_git::ancestro(&GitCli, Path::new(proyecto), &head, sha).unwrap_or(false) =>
         {
             let lease = format!("--force-with-lease={rama}:{head}");
-            correr(&["push", "origin", &lease, rama])
+            correr(&["push", "origin", &lease, &refspec])
         }
-        _ => correr(&["push", "origin", rama]),
+        _ => correr(&["push", "origin", &refspec]),
     }?;
     seguir_cabeza_empujada(inbox, nombre, rama, sha)?;
     Ok(salida)

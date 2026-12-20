@@ -74,7 +74,7 @@ fn forja_titulo(head: &str, titulo: &str) -> FakeGitHub {
         )
 }
 
-fn correr(c: &Caso, sha: &str, gh: &mut FakeGitHub) -> Result<Value, String> {
+fn correr(c: &Caso, sha: &str, gh: &mut dyn relay_core::GitHub) -> Result<Value, String> {
     let mut r = Registro {
         root: &c.root,
         request_id: "T-1",
@@ -293,4 +293,107 @@ fn entorno() -> EntornoFalso {
         destinos: vec!["PO".to_string()],
         ..EntornoFalso::default()
     }
+}
+
+/// The branch's head on `origin`, as the forge would serve it.
+fn head_remoto(project: &Path, rama: &str) -> String {
+    relay_core::testkit::repo::git::run(
+        project,
+        &["ls-remote", "origin", &format!("refs/heads/{rama}")],
+    )
+    .split_whitespace()
+    .next()
+    .unwrap_or_default()
+    .to_string()
+}
+
+/// Forge double that answers the PR identity with the branch's real head on
+/// `origin`: after `registrar-pr` pushes, the next read sees the pushed
+/// commit, exactly like the real forge.
+struct ForjaViva {
+    base: FakeGitHub,
+    project: PathBuf,
+    rama: String,
+}
+
+impl ForjaViva {
+    fn pr(&self) -> String {
+        json!({"number": 7, "state": "open", "draft": false, "title": "T-1",
+            "html_url": "https://github.com/o/app/pull/7",
+            "base": {"ref": "main", "repo": {"full_name": "o/app"}},
+            "head": {"ref": self.rama, "sha": head_remoto(&self.project, &self.rama),
+                     "repo": {"full_name": "o/app"}}})
+        .to_string()
+    }
+}
+
+impl relay_core::GitHub for ForjaViva {
+    fn repo_visto(&self, repo: &str) -> Result<String, String> {
+        self.base.repo_visto(repo)
+    }
+    fn nombre_forja(&self, repo: &str) -> Result<String, String> {
+        self.base.nombre_forja(repo)
+    }
+    fn api(&self, _repo: &str, ruta: &str) -> Result<String, String> {
+        if ruta == "repos/o/app/pulls/7" {
+            return Ok(self.pr());
+        }
+        self.base.api(_repo, ruta)
+    }
+    fn pr_view(&self, repo: &str, number: u64) -> Result<String, String> {
+        self.base.pr_view(repo, number)
+    }
+    fn crear_pr(
+        &mut self,
+        repo: &str,
+        base: &str,
+        head: &str,
+        titulo: &str,
+        cuerpo: &str,
+    ) -> Result<u64, String> {
+        self.base.crear_pr(repo, base, head, titulo, cuerpo)
+    }
+    fn cerrar_pr(&mut self, repo: &str, numero: u64, comentario: &str) -> Result<(), String> {
+        self.base.cerrar_pr(repo, numero, comentario)
+    }
+    fn comentar(&self, repo: &str, numero: u64, texto: &str) -> Result<(), String> {
+        self.base.comentar(repo, numero, texto)
+    }
+}
+
+/// HEAD-UN-DUENO (D4) criterion 1: a retry that reuses the PR registers its
+/// new commit with no manual push: `registrar-pr` pushes through
+/// `empujar_rama` and no longer answers `MOTIVO_SHA_REVISADO`.
+#[test]
+fn a_retry_reusing_the_pr_registers_without_a_manual_push() {
+    let c = caso();
+    let git = relay_core::testkit::repo::git::run;
+    git(&c.project, &["checkout", "-q", "dev/T-1"]);
+    std::fs::write(c.project.join("a.txt"), "tres\n").unwrap();
+    git(&c.project, &["commit", "-qam", "corrección"]);
+    let nuevo = git(&c.project, &["rev-parse", "HEAD"]);
+    git(&c.project, &["checkout", "-q", "main"]);
+    git(
+        &c.project,
+        &[
+            "push",
+            "-q",
+            "origin",
+            &format!("{}:refs/heads/dev/T-1", c.head),
+        ],
+    );
+    let mut forja = ForjaViva {
+        base: forja_titulo(&c.head, "T-1"),
+        project: c.project.clone(),
+        rama: "dev/T-1".to_string(),
+    };
+    match correr(&c, &nuevo, &mut forja) {
+        Ok(_) => {}
+        Err(e) => assert!(!e.contains(MOTIVO_SHA_REVISADO), "{e}"),
+    }
+    assert_eq!(
+        head_remoto(&c.project, "dev/T-1"),
+        nuevo,
+        "la rama de la PR quedó en el commit registrado, sin push a mano"
+    );
 }
