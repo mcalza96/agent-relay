@@ -12,6 +12,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -181,6 +184,9 @@ impl MemoPr {
 #[derive(Default)]
 pub struct ListadoForja {
     por_proyecto: std::cell::RefCell<BTreeMap<String, Option<Vec<relay_git::PullResumida>>>>,
+    /// Off-thread lister of the long-lived motor, with the round this pass
+    /// asks for; `None` lists inline.
+    fondo: Option<(Arc<ForjaFondo>, u64)>,
 }
 
 impl ListadoForja {
@@ -196,8 +202,29 @@ impl ListadoForja {
         Rc::new(Self::nuevo())
     }
 
+    /// The listing of one daemon pass: off the motor thread when the
+    /// long-lived motor turned it on ([`activar_fondo`]), inline otherwise.
+    #[must_use]
+    pub fn de_pasada() -> Rc<Self> {
+        match FONDO.get() {
+            Some(fondo) => Self::con_fondo(Arc::clone(fondo)),
+            None => Self::compartido(),
+        }
+    }
+
+    /// A pass listing served by `fondo`: a new round of it.
+    #[must_use]
+    pub fn con_fondo(fondo: Arc<ForjaFondo>) -> Rc<Self> {
+        let ronda = fondo.nueva_ronda();
+        Rc::new(Self {
+            por_proyecto: std::cell::RefCell::default(),
+            fondo: Some((fondo, ronda)),
+        })
+    }
+
     /// Open PRs of `proyecto`: the pass's cached answer, or `listar` on
-    /// the first read of the pass.
+    /// the first read of the pass. With a background lister the first read
+    /// asks it instead and waits at most its bound (`listar` is not run).
     pub fn de(
         &self,
         proyecto: &str,
@@ -206,11 +233,126 @@ impl ListadoForja {
         if let Some(v) = self.por_proyecto.borrow().get(proyecto) {
             return v.clone();
         }
-        let lista = listar();
+        let lista = match &self.fondo {
+            Some((fondo, ronda)) => fondo.listado(proyecto, *ronda),
+            None => listar(),
+        };
         self.por_proyecto
             .borrow_mut()
             .insert(proyecto.to_string(), lista.clone());
         lista
+    }
+}
+
+/// A forge listing function that can run on another thread.
+type Listar = dyn Fn(&str) -> Option<Vec<relay_git::PullResumida>> + Send + Sync;
+
+/// What the background lister knows of one project.
+#[derive(Default)]
+struct Fondo {
+    /// Last listing delivered (`None` inside: the forge failed).
+    entregada: Option<Option<Vec<relay_git::PullResumida>>>,
+    /// Round of the listing delivered.
+    ronda_entregada: u64,
+    /// Round of the listing asked last.
+    ronda_pedida: u64,
+    /// A listing is running.
+    en_vuelo: bool,
+}
+
+/// Forge listings off the motor thread (MOTOR-PASADA-COMPARTIDA §2).
+///
+/// The motor runs its passes on one thread; a `gh` that hangs used to hold
+/// every reaction behind it. Each pass opens a round; the first read of a
+/// project in a round starts one listing on its own thread (never two at
+/// once per project) and waits at most [`ESPERA_FORJA`]. Past that the pass
+/// goes on with the last delivered listing (or none, which every reader
+/// treats as unknown, fail-closed), and the listing comes back as a fact
+/// for the next pass.
+pub struct ForjaFondo {
+    listar: Box<Listar>,
+    espera: Duration,
+    ronda: AtomicU64,
+    estado: Mutex<BTreeMap<String, Fondo>>,
+    llegada: Condvar,
+}
+
+/// Longest wait of a pass for a running forge listing.
+pub const ESPERA_FORJA: Duration = Duration::from_secs(3);
+
+static FONDO: OnceLock<Arc<ForjaFondo>> = OnceLock::new();
+
+/// Turns the background forge listing on for this process: the long-lived
+/// motor calls it once; one-shot passes keep listing inline.
+pub fn activar_fondo() {
+    FONDO.get_or_init(|| {
+        ForjaFondo::nuevo(
+            Box::new(|proyecto: &str| {
+                relay_git::abiertas(&relay_git::GhCli, proyecto)
+                    .ok()
+                    .map(|(_, pulls)| pulls)
+            }),
+            ESPERA_FORJA,
+        )
+    });
+}
+
+impl ForjaFondo {
+    /// A lister running `listar` off-thread, waited at most `espera`.
+    #[must_use]
+    pub fn nuevo(listar: Box<Listar>, espera: Duration) -> Arc<Self> {
+        Arc::new(Self {
+            listar,
+            espera,
+            ronda: AtomicU64::new(0),
+            estado: Mutex::new(BTreeMap::new()),
+            llegada: Condvar::new(),
+        })
+    }
+
+    fn nueva_ronda(&self) -> u64 {
+        self.ronda.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn estado(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Fondo>> {
+        self.estado.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The listing of `proyecto` for round `ronda`: starts it unless one
+    /// runs, waits at most the bound, then answers the last delivered one.
+    fn listado(
+        self: &Arc<Self>,
+        proyecto: &str,
+        ronda: u64,
+    ) -> Option<Vec<relay_git::PullResumida>> {
+        let mut estado = self.estado();
+        let fondo = estado.entry(proyecto.to_string()).or_default();
+        if !fondo.en_vuelo && fondo.ronda_pedida < ronda {
+            fondo.en_vuelo = true;
+            fondo.ronda_pedida = ronda;
+            let yo = Arc::clone(self);
+            let nombre = proyecto.to_string();
+            std::thread::spawn(move || {
+                let lista = (yo.listar)(&nombre);
+                let mut estado = yo.estado();
+                let fondo = estado.entry(nombre).or_default();
+                fondo.entregada = Some(lista);
+                fondo.ronda_entregada = fondo.ronda_pedida;
+                fondo.en_vuelo = false;
+                drop(estado);
+                yo.llegada.notify_all();
+            });
+        }
+        let (estado, _) = self
+            .llegada
+            .wait_timeout_while(estado, self.espera, |e| {
+                e.get(proyecto)
+                    .is_some_and(|f| f.en_vuelo && f.ronda_entregada < ronda)
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        estado
+            .get(proyecto)
+            .and_then(|f| f.entregada.clone().flatten())
     }
 }
 

@@ -48,9 +48,73 @@ fn por_ticket(filas: &[(String, String, Vec<String>)]) -> BTreeMap<String, Vec<V
     por_ticket
 }
 
-/// Reads the whole projection for [`crate::lanzables::evaluar`].
+/// Reads the whole projection for [`crate::lanzables::evaluar`]: the
+/// gather of the gestion (shared by the open [`super::Pasada`]), the
+/// caller's clock and the machine quota.
 pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
-    let gestion = entrada.gestion;
+    let mut proyeccion = leer_sin_cupo(entrada, diffs);
+    proyeccion.cupo = cupo_de(entrada, &entrada.gestion.join("inbox"));
+    proyeccion
+}
+
+/// [`leer`] without the machine quota, for readers that evaluate before
+/// the quota (another gestion's demand): its `cupo` admits.
+pub(crate) fn leer_sin_cupo<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
+    reunion(entrada, diffs).con_reloj(entrada.ahora_min)
+}
+
+/// The gather of `entrada`: the open pass's when the caller resolved no
+/// liveness of its own (`estados`), recomputed when its inputs changed.
+fn reunion<D: Diffs>(entrada: &Entrada, diffs: &D) -> std::rc::Rc<Reunion> {
+    if entrada.estados.is_none() {
+        if let Some(pasada) = super::CacheDiffs::en_pasada(entrada.gestion) {
+            let huella = super::huella::entradas(entrada.gestion);
+            return pasada.reunion(huella, || reunir(entrada.gestion, None, diffs));
+        }
+    }
+    std::rc::Rc::new(reunir(entrada.gestion, entrada.estados.as_ref(), diffs))
+}
+
+/// The clock-free gather of one gestion: the projection before the
+/// caller's clock (`hora:` waits) and the machine quota, plus what the
+/// clock needs to resolve the waits again.
+pub(crate) struct Reunion {
+    /// Waits resolved without a clock; `cupo` admits.
+    proyeccion: Proyeccion,
+    conocidos: BTreeSet<String>,
+    merges: BTreeSet<u64>,
+    decisiones: BTreeSet<String>,
+}
+
+impl Reunion {
+    /// The projection with the waits resolved at `ahora_min`.
+    fn con_reloj(&self, ahora_min: Option<u32>) -> Proyeccion {
+        let mut proyeccion = self.proyeccion.clone();
+        if ahora_min.is_some() {
+            for c in &mut proyeccion.candidatos {
+                (c.espera, c.avisar) = resolver_espera(
+                    &c.depende,
+                    &proyeccion.cerrados,
+                    &self.conocidos,
+                    &self.merges,
+                    &self.decisiones,
+                    &BTreeSet::new(),
+                    ahora_min,
+                );
+            }
+        }
+        proyeccion
+    }
+}
+
+/// Reads every gestion file the projection needs, once.
+fn reunir<D: Diffs>(
+    gestion: &Path,
+    estados_vivos: Option<&BTreeMap<String, String>>,
+    diffs: &D,
+) -> Reunion {
+    #[cfg(test)]
+    super::conteo::anotar("leer", gestion);
     let root = gestion.join("inbox");
     let filas = board_rows(gestion);
     let por_ticket = por_ticket(&filas);
@@ -82,7 +146,7 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     let pms = buzones_gestionados(&root, &sesiones);
     let cola = relay_log::queue_at(&root);
     let registros = relay_log::launches_at(&root);
-    let estados = estados_cola(&root, &cola, &registros, &recibos, entrada.estados.as_ref());
+    let estados = estados_cola(&root, &cola, &registros, &recibos, estados_vivos);
     let merges = prs_mergeadas(&recibos);
     let decisiones = crate::contexto::decisiones_tomadas(gestion);
     let mut deriv: BTreeMap<String, Derivacion> = BTreeMap::new();
@@ -95,7 +159,6 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     }
     let conocidos: BTreeSet<String> = por_ticket.keys().cloned().collect::<BTreeSet<_>>();
     let conocidos: BTreeSet<String> = conocidos.union(&cerrados).cloned().collect();
-    let cupo = cupo_de(entrada, &root);
     let (semillas, hijos) = crate::launch_check::mapa_orden(gestion);
     let mut candidatos = Vec::new();
     for ticket in por_ticket.keys() {
@@ -128,7 +191,7 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
             &merges,
             &decisiones,
             &BTreeSet::new(),
-            entrada.ahora_min,
+            None,
         );
         let parte_anterior = siguiente_parte(gestion, ticket, &recibos, diffs)
             .filter(|(_, anterior, _)| !anterior)
@@ -155,13 +218,21 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
         .iter()
         .map(|c| (c.ticket.clone(), Vec::new()))
         .collect();
-    Proyeccion {
-        candidatos,
-        cerrados,
-        dropped,
-        pms,
-        cupo,
-        alertas,
+    Reunion {
+        proyeccion: Proyeccion {
+            candidatos,
+            cerrados,
+            dropped,
+            pms,
+            cupo: crate::lanzables::Cupo {
+                puede: true,
+                motivo: None,
+            },
+            alertas,
+        },
+        conocidos,
+        merges,
+        decisiones,
     }
 }
 
