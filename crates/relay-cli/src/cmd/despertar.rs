@@ -48,13 +48,11 @@ pub const TIPO_PENDIENTE: &str = "aviso.pendiente";
 
 /// Registry entry of `buzon`: `(harness, id, creating, line)`.
 fn entrada(inbox: &Path, buzon: &str) -> Option<(String, String, bool, Option<String>)> {
-    if let Some(e) = en_registro(inbox, buzon) {
-        return Some(e);
-    }
     // Un dev no vive en el registro de PMs: su sesión sale del lanzamiento y
     // del recibo del ticket, y solo se despierta si sigue viva.
-    let (harness, id) = sesion_de_dev(inbox, buzon)?;
-    Some((harness, id, false, None))
+    en_registro(inbox, buzon).or_else(|| {
+        sesion_de_dev(inbox, buzon).map(|(harness, id)| (harness, id, false, None))
+    })
 }
 
 /// Registry entry of a PM mailbox, exactly as `.pm-sessions.json` stores it.
