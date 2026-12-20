@@ -336,6 +336,37 @@ fn a_lock_refusal_asks_the_authorization_holder() {
     assert!(!d.path().join(".sesiones/estado-avisos.jsonl").exists());
 }
 
+/// AVISO-UNO-POR-HECHO (a): a lock rejection with no PM leaves one message
+/// in the supervisor's mailbox (the authorization copy and the technical copy
+/// share the row of the merge fact) and none in the owner's.
+#[test]
+fn a_lock_refusal_leaves_one_message_in_the_supervisor_and_none_for_the_owner() {
+    let (d, root, mut fila) = gestion();
+    fila.quien = None;
+    let m = Prueba {
+        env: EntornoFalso {
+            destinos: vec!["PO".to_string()],
+            destinos_por_clase: std::collections::BTreeMap::from([
+                ("autorizacion".to_string(), vec!["tecnica".to_string()]),
+                ("tecnico".to_string(), Vec::new()),
+            ]),
+            supervisor: Some("tecnica".to_string()),
+            asistente: "asistente".to_string(),
+            ..EntornoFalso::default()
+        },
+        gestion: d.path().to_path_buf(),
+        veredicto: "pr-rojo",
+        main_hoy: "m1",
+        despertadas: RefCell::new(0),
+    };
+    alarma_merge_rojo(&root, &fila, "rechazado", "Candados: 2 assert borrados", &m)
+        .unwrap()
+        .unwrap();
+    assert_eq!(sin_leer(&root, "tecnica").len(), 1);
+    assert!(sin_leer(&root, "asistente").is_empty());
+    assert!(sin_leer(&root, "PO").is_empty());
+}
+
 /// MERGE-MOTIVO-PERDIDO: a precheck refusal names the rejecting rule
 /// verbatim instead of `merge rojo · 0 tests`.
 #[test]

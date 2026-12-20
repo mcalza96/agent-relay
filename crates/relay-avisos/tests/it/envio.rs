@@ -157,8 +157,8 @@ fn no_recipient_goes_to_the_assistant_labelled_for_the_owner() {
     let d = tempfile::tempdir().unwrap();
     let m = mundo(&[]);
     let envio = Envio {
-        clase: "tecnico",
-        remitente: "mergear",
+        clase: "bloqueo",
+        remitente: "gate-cola",
         texto: "[bloqueo] sin pm",
         ..Envio::default()
     };
@@ -168,7 +168,39 @@ fn no_recipient_goes_to_the_assistant_labelled_for_the_owner() {
     assert_eq!(rows[0].sender, "check");
     assert!(rows[0]
         .text
-        .starts_with("[al-dueño] sin pm (sin destinatario para tecnico"));
+        .starts_with("[al-dueño] sin pm (sin destinatario para bloqueo"));
+}
+
+/// AVISO-UNO-POR-HECHO (b): a technical notice with no technical mailbox
+/// goes to the supervisor, never to the owner, and carries no
+/// «sin destinatario» label.
+#[test]
+fn a_technical_notice_without_a_mailbox_goes_to_the_supervisor() {
+    let d = tempfile::tempdir().unwrap();
+    let m = EntornoFalso {
+        supervisor: Some("supervisor".to_string()),
+        asistente: "dueno".to_string(),
+        ..EntornoFalso::default()
+    };
+    let envio = Envio {
+        clase: "tecnico",
+        remitente: "mergear",
+        texto: "[bloqueo] #7 merge rechazado · candados",
+        objeto: Some("PR 7"),
+        head: Some("abc"),
+        ..Envio::default()
+    };
+    enviar(d.path(), &envio, &m).unwrap();
+    let rows = filas(d.path(), "supervisor");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].sender, "mergear");
+    assert!(
+        !rows[0].text.contains("sin destinatario"),
+        "{}",
+        rows[0].text
+    );
+    assert!(!rows[0].text.starts_with("[al-dueño]"), "{}", rows[0].text);
+    assert!(filas(d.path(), "dueno").is_empty());
 }
 
 #[test]

@@ -36,6 +36,12 @@ pub trait Entorno {
     fn destinos(&self, clase: &str, ticket: Option<&str>, pr: Option<u64>) -> Vec<String>;
     /// The owner's assistant mailbox.
     fn asistente(&self) -> String;
+    /// The supervisor's mailbox (the role that merges), where a technical
+    /// notice goes when its own role resolves none. `None` keeps the
+    /// historical owner fallback.
+    fn supervisor(&self) -> Option<String> {
+        None
+    }
     /// UN-AVISO-POR-ESTADO window, seconds.
     fn ventana_s(&self) -> f64;
     /// Epoch seconds.
@@ -295,22 +301,27 @@ pub fn enviar(root: &Path, envio: &Envio<'_>, e: &dyn Entorno) -> Result<Option<
     };
     let mut texto = envio.texto.to_string();
     let sin_destino = destinos.is_empty();
+    let mut de = envio.remitente;
     if sin_destino {
-        destinos = vec![e.asistente()];
-        texto = format!(
-            "{} (sin destinatario para {}; se envía por al-dueno)",
-            etiqueta_al_dueno(&texto),
-            envio.clase
-        );
+        // A technical class with no mailbox of its own goes to the
+        // supervisor (the role that merges), never to the owner by
+        // default; the owner fallback stays for every other class.
+        match (ruteo::validar_clase(envio.clase), e.supervisor()) {
+            (Ok(ruteo::Clase::Tecnico), Some(supervisor)) => destinos = vec![supervisor],
+            _ => {
+                destinos = vec![e.asistente()];
+                texto = format!(
+                    "{} (sin destinatario para {}; se envía por al-dueno)",
+                    etiqueta_al_dueno(&texto),
+                    envio.clase
+                );
+                de = "check";
+            }
+        }
     }
     let mut vistos = std::collections::BTreeSet::new();
     destinos.retain(|b| vistos.insert(b.clone()));
     let marcado = format!("{texto} {{clase:{}}}", envio.clase);
-    let de = if sin_destino {
-        "check"
-    } else {
-        envio.remitente
-    };
     let (Some(objeto), Some(head)) = (envio.objeto, envio.head) else {
         let mut primero = None;
         for buzon in &destinos {
