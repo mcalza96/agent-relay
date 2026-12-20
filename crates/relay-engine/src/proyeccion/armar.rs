@@ -114,7 +114,6 @@ fn reunir<D: Diffs>(
     estados_vivos: Option<&BTreeMap<String, String>>,
     diffs: &D,
 ) -> Reunion {
-    #[cfg(test)]
     relay_engine_base::proyeccion::conteo::anotar("leer", gestion);
     let root = gestion.join("inbox");
     let filas = board_rows(gestion);

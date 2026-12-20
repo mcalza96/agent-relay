@@ -107,7 +107,6 @@ pub fn mapa_orden(gestion: &Path) -> MapaOrden {
 
 /// The scan behind [`mapa_orden`].
 fn escanear_orden(gestion: &Path) -> MapaOrden {
-    #[cfg(test)]
     relay_engine_base::proyeccion::conteo::anotar("mapa_orden", gestion);
     let mut semillas = BTreeSet::new();
     let mut madres: BTreeMap<String, (String, String)> = BTreeMap::new();
