@@ -1380,12 +1380,12 @@ mod tests {
         use relay_core::testkit::git;
         let base = tempfile::tempdir().unwrap();
         let (_bare, clon) = git::with_remote(base.path(), "p").unwrap();
-        let semilla = base.path().join("p-semilla");
-        let nuevo = git::commit_file(&semilla, "f.txt", "base\nsecond\n", "second").unwrap();
+        let seed = base.path().join("p-seed");
+        let nuevo = git::commit_file(&seed, "f.txt", "base\nsecond\n", "second").unwrap();
         let empuja = relay_core::entorno::entorno_git()
             .args([
                 "-C",
-                &semilla.to_string_lossy(),
+                &seed.to_string_lossy(),
                 "push",
                 "-q",
                 "origin",
