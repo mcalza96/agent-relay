@@ -83,6 +83,9 @@ pub fn demanda_de_otra(
     turno: i64,
     ahora_epoch: Option<f64>,
 ) -> bool {
+    if pausada(casa, gestion) {
+        return false;
+    }
     if let Some(d) = crate::contexto::memo_de_demanda(memo_dir, gestion, turno, ahora_epoch) {
         return d;
     }
@@ -112,6 +115,17 @@ pub fn demanda_de_otra(
         .any(|f| f.motivo.is_none());
     crate::contexto::escribir_memo_demanda(memo_dir, gestion, turno, ahora, demanda);
     demanda
+}
+
+/// A paused project (`[[pausado]]` in `proyectos.toml`) launches nothing, so
+/// its pending rows never claim a share of the machine.
+fn pausada(casa: Option<&Path>, gestion: &str) -> bool {
+    let Some(casa) = casa else { return false };
+    relay_config::leer_registro(&casa.join("proyectos.toml")).is_ok_and(|r| {
+        r.pausado
+            .iter()
+            .any(|p| realpath(Path::new(&p.gestion)) == gestion)
+    })
 }
 
 /// Live count for the quota: the launcher's own count (`vivos_en`), so the
