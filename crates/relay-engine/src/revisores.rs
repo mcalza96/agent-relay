@@ -317,7 +317,12 @@ fn descartar(
         }
     }
     let destino = qdir(root).join(format!("{id}{}", relay_log::DISCARDED_SUFFIX));
-    reserva::escribir(root, &destino, &nuevos, &relay_engine_base::consumidor::ahora_iso())?;
+    reserva::escribir(
+        root,
+        &destino,
+        &nuevos,
+        &relay_engine_base::consumidor::ahora_iso(),
+    )?;
     if let Some(ruta) = ruta.filter(|r| !r.as_os_str().is_empty()) {
         let _ = std::fs::remove_file(ruta);
     }

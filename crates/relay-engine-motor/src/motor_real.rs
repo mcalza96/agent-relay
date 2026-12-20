@@ -16,14 +16,14 @@ use relay_git::{Git, GitCli};
 // the commitments ladder pushes the dev mailbox instead).
 use serde_json::{json, Map, Value};
 
-use relay_engine::avanzar::{self, Contexto, Efectos, Falla, Proyecto};
 use crate::lanzador::tick_real::TickReal;
-use relay_engine_servicio::legacy_pass::ChildRunner;
 use crate::reconciliar::{Aviso, Paso, SalidaPaso, TOPE_HIJO_S};
+use relay_core::json::texto_lleno;
+use relay_engine::avanzar::{self, Contexto, Efectos, Falla, Proyecto};
 use relay_engine::reglas::{
     CierreEntrega, EntregaAutorizada, Mundo, PrQuieta, Reanudar, Registrar, Stuck,
 };
-use relay_core::json::texto_lleno;
+use relay_engine_servicio::legacy_pass::ChildRunner;
 
 /// The only main ref that is read (the background fetch keeps it fresh).
 const MAIN: &str = "origin/main";
@@ -422,7 +422,11 @@ pub fn tickets_por_id(entradas: &BTreeMap<String, Value>) -> BTreeMap<String, St
 /// gestion files with the caller's clock and no machine registry (one
 /// gestion quota). Same [`relay_engine::proyeccion::armar::Entrada`] shape the panel and
 /// the demand writer use; reads files only, never env nor the real clock.
-fn filas_lanzables(inbox: &Path, ahora: f64, cuando: &str) -> Vec<relay_engine::lanzables::evaluar::Fila> {
+fn filas_lanzables(
+    inbox: &Path,
+    ahora: f64,
+    cuando: &str,
+) -> Vec<relay_engine::lanzables::evaluar::Fila> {
     let gestion = inbox
         .parent()
         .map_or_else(|| inbox.to_path_buf(), Path::to_path_buf);
@@ -479,7 +483,12 @@ impl Mundo for MundoReal<'_> {
         let commits = !project.is_empty()
             && !branch.is_empty()
             && !base.is_empty()
-            && relay_engine::recursos::unpushed_unintegrated(&GitCli, Path::new(project), branch, base);
+            && relay_engine::recursos::unpushed_unintegrated(
+                &GitCli,
+                Path::new(project),
+                branch,
+                base,
+            );
         let dirty = !dir.is_empty()
             && Path::new(dir).is_dir()
             && relay_engine::delivery::dirty(&GitCli, Path::new(dir)).is_err();
@@ -819,8 +828,8 @@ fn proyectar(
     // FUENTE-UNICA-R4: read through the shared reader before opening the
     // base (which would create it): row first, legacy file gaps inside
     // relay-log answer for never-projected receipts.
-    let mut actual =
-        relay_engine_base::receipt_base::show(inbox, id).ok_or_else(|| format!("{id}: sin recibo"))?;
+    let mut actual = relay_engine_base::receipt_base::show(inbox, id)
+        .ok_or_else(|| format!("{id}: sin recibo"))?;
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
     let mapa = actual.as_object_mut().ok_or("recibo sin objeto")?;
     for clave in quitar {
@@ -954,7 +963,10 @@ impl Paso for PasoMotor<'_> {
         "motor-avanzar"
     }
 
-    fn forja_compartida(&mut self, lista: std::rc::Rc<relay_engine_servicio::forja_memo::ListadoForja>) {
+    fn forja_compartida(
+        &mut self,
+        lista: std::rc::Rc<relay_engine_servicio::forja_memo::ListadoForja>,
+    ) {
         self.listadas = Some(lista);
     }
 
@@ -1014,8 +1026,9 @@ impl PasoMotor<'_> {
             }
             if let Some(e) = entradas.get_mut(id) {
                 let ticket = avanzar::ticket_de(e, d, id).to_string();
-                let deps =
-                    deps.get_or_insert_with(|| relay_engine::proyeccion::armar::Dependencias::leer(&gestion));
+                let deps = deps.get_or_insert_with(|| {
+                    relay_engine::proyeccion::armar::Dependencias::leer(&gestion)
+                });
                 let de = json!(deps.abiertas(&ticket));
                 if let Some(m) = e.as_object_mut() {
                     m.insert("de".into(), de);
@@ -1046,7 +1059,9 @@ impl PasoMotor<'_> {
                 .clone()
                 .unwrap_or_else(relay_engine_servicio::forja_memo::ListadoForja::compartido),
             conversaciones: RefCell::new(BTreeMap::new()),
-            forja: RefCell::new(relay_engine_servicio::forja_memo::ForjaMemo::cargar(&gestion)),
+            forja: RefCell::new(relay_engine_servicio::forja_memo::ForjaMemo::cargar(
+                &gestion,
+            )),
             gates: RefCell::new(BTreeMap::new()),
             firmas_cache: RefCell::new(None),
             tope_quieta: RefCell::new(BTreeMap::new()),

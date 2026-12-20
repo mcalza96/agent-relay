@@ -50,7 +50,8 @@ fn vista(p: &Previo) -> Option<(String, String)> {
         .forja
         .api(&repo, &format!("repos/{nombre}/pulls/{}", p.pr))
         .ok()?;
-    let v = relay_engine_base::merged_watch::PrView::from_rest(&serde_json::from_str(&texto).ok()?)?;
+    let v =
+        relay_engine_base::merged_watch::PrView::from_rest(&serde_json::from_str(&texto).ok()?)?;
     let estado = match v.state {
         relay_engine_base::merged_watch::PrState::Open => "OPEN",
         relay_engine_base::merged_watch::PrState::Merged => "MERGED",

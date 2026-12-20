@@ -149,7 +149,8 @@ fn every_consumer_follows_the_declared_po_mailbox() {
     );
 
     // relay-engine: wakeup, notices, routing and authorization.
-    let wakeup = relay_engine_servicio::wakeup_config::leer_para(Some(&t.inbox)).expect("wakeup config");
+    let wakeup =
+        relay_engine_servicio::wakeup_config::leer_para(Some(&t.inbox)).expect("wakeup config");
     check(
         "relay_engine_servicio::wakeup_config::leer_para(inbox).po",
         &relay_config::po_de(&wakeup),
@@ -175,11 +176,15 @@ fn every_consumer_follows_the_declared_po_mailbox() {
     );
     check(
         "relay_engine_servicio::decision_dueno::roles_con_autoriza(autoriza:candados-ok)",
-        &relay_engine_servicio::decision_dueno::roles_con_autoriza("autoriza:candados-ok", &t.inbox)
-            .join(","),
+        &relay_engine_servicio::decision_dueno::roles_con_autoriza(
+            "autoriza:candados-ok",
+            &t.inbox,
+        )
+        .join(","),
         TEC,
     );
-    let buzones = relay_engine_servicio::ops_worktree::buzones(&t.inbox).expect("worktree mailboxes");
+    let buzones =
+        relay_engine_servicio::ops_worktree::buzones(&t.inbox).expect("worktree mailboxes");
     check(
         "relay_engine_servicio::ops_worktree::buzones(inbox)[po]",
         buzones.get("po").map(String::as_str).unwrap_or_default(),

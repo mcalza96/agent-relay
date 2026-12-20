@@ -4,11 +4,11 @@
 //! queue worker completes it with its turn; the precheck's refusal is an
 //! error here.
 
-use relay_engine_base::lanzamiento::entrada;
 use crate::merge_encolar::{encolar_merge, Encargo, Salida};
-use relay_engine::merge_previo::Previo;
 use relay_core::json::texto_lleno;
 use relay_core::GitHub;
+use relay_engine::merge_previo::Previo;
+use relay_engine_base::lanzamiento::entrada;
 use relay_git::arbol::Git;
 use relay_request::recibos;
 use serde_json::{json, Value};

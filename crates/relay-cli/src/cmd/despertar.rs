@@ -217,7 +217,8 @@ pub(crate) fn modelo_del_rol_en(
         .map(std::path::PathBuf::from)
         .filter(|r| r.is_dir());
     let cfg =
-        relay_engine_servicio::wakeup_config::leer_para(Some(app.as_deref().unwrap_or(gestion))).ok()?;
+        relay_engine_servicio::wakeup_config::leer_para(Some(app.as_deref().unwrap_or(gestion)))
+            .ok()?;
     let general = if buzon == relay_config::po_de(&cfg) {
         "po"
     } else {

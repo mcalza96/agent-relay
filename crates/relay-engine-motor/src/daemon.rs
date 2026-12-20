@@ -643,7 +643,8 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             if ruta.is_file() {
                 if let Ok(base) = relay_log::conectar(&ruta) {
                     let efectos = relay_engine::efectos_motor::EfectosMotor::new(&raiz);
-                    let terminado = |de: &str| relay_engine::destinatario_envio::dev_terminado(&raiz, de);
+                    let terminado =
+                        |de: &str| relay_engine::destinatario_envio::dev_terminado(&raiz, de);
                     let marca = Instant::now();
                     let cpu = cpu_now_ms();
                     let _ = relay_avisos::drenar::pasar(
@@ -850,7 +851,9 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             &paso.argv,
             paso.timeout_secs,
             &casa.join("motor.log"),
-            &casa.join(DIR_ESTADO).join(relay_engine_servicio::legacy_pass::LEGACY_LATCH),
+            &casa
+                .join(DIR_ESTADO)
+                .join(relay_engine_servicio::legacy_pass::LEGACY_LATCH),
             &mut avisa,
         );
     }
@@ -896,8 +899,8 @@ mod pasada_compartida {
     //! consumers (drain board, stuck tickets, machine quota, launcher) ask.
 
     use super::{tick, Avisar, Tick};
-    use relay_engine_servicio::legacy_pass::{ChildOutcome, ChildRunner};
     use relay_engine_base::proyeccion::conteo;
+    use relay_engine_servicio::legacy_pass::{ChildOutcome, ChildRunner};
     use std::path::{Path, PathBuf};
 
     struct SinAvisos;

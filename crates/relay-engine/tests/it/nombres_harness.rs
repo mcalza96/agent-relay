@@ -61,7 +61,9 @@ fn contar(dir: &Path, raiz: &Path, prefijo: &str, cuenta: &mut BTreeMap<String, 
 
 #[test]
 fn el_motor_no_nombra_harness_nuevos_lista_que_solo_baja() {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("crates dir");
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates dir");
     let mut hoy = BTreeMap::new();
     for c in CRATES {
         let raiz = crates.join(c).join("src");

@@ -5,9 +5,9 @@
 //! PR is observed outside the lock and the receipt changes only if it is
 //! still the photo that was observed.
 
-use relay_engine_base::lanzamiento;
 use relay_core::json::texto_opt;
 use relay_core::GitHub;
+use relay_engine_base::lanzamiento;
 use relay_git::arbol::Git;
 use relay_git::github::pulls;
 use relay_request::identidad::identidad_contradice;
@@ -181,8 +181,8 @@ pub fn registrar_sin_preview(
     // single reader (`mostrar_recibos`, table first — a `--retry` launch
     // never projects the file and the native row stands in), never from a
     // hand-built `{id}.delivery` path.
-    let previo: Value =
-        relay_engine_base::receipt_base::show(root, id).ok_or_else(|| format!("{id}: recibo ilegible"))?;
+    let previo: Value = relay_engine_base::receipt_base::show(root, id)
+        .ok_or_else(|| format!("{id}: recibo ilegible"))?;
     if previo
         .get("preview")
         .is_some_and(|p| !p.is_null() && p != &json!("") && p != &json!(false))

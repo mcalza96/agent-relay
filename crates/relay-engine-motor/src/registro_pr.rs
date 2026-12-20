@@ -4,17 +4,17 @@
 //! without fix) and hands the photo to phase 2 (`registro_completar`).
 //! No suite runs here: `mergear` runs it over the merged tree.
 
-use relay_engine_servicio::checks_registro::{self, Contexto};
-use relay_engine_base::lanzamiento::entrada;
-use relay_engine::merge_previo::previa_fusion;
 use crate::motor_real::Objetivo;
 use crate::pr_unica::exigir_unica_cabeza;
 use crate::registro_completar::{ajenos, completar, Completar};
-use relay_engine_servicio::registro_git::traer_revision;
-use relay_engine_servicio::registro_preview::{commit, observar};
 use relay_avisos::envio::Entorno;
 use relay_core::json::texto;
 use relay_core::GitHub;
+use relay_engine::merge_previo::previa_fusion;
+use relay_engine_base::lanzamiento::entrada;
+use relay_engine_servicio::checks_registro::{self, Contexto};
+use relay_engine_servicio::registro_git::traer_revision;
+use relay_engine_servicio::registro_preview::{commit, observar};
 use relay_git::arbol::Git;
 use relay_request::recibo_escritor::{self, Cambio};
 use serde_json::{json, Map, Value};
@@ -50,7 +50,8 @@ fn no_vacio(s: Option<&str>) -> Option<&str> {
 
 fn leer_recibo(root: &Path, id: &str) -> Result<Value, String> {
     relay_core::ids::PedidoId::nuevo(id).map_err(|e| format!("id inválido ({e})"))?;
-    relay_engine_base::receipt_base::show(root, id).ok_or_else(|| format!("sin recibo legible para {id}"))
+    relay_engine_base::receipt_base::show(root, id)
+        .ok_or_else(|| format!("sin recibo legible para {id}"))
 }
 
 fn escribir(root: &Path, id: &str, datos: Map<String, Value>) -> Result<Value, String> {
@@ -132,7 +133,8 @@ fn unica(r: &mut Registro<'_>, entry: &Value) -> Result<(), String> {
         pedidos: &pedidos,
     };
     exigir_unica_cabeza(r.root, &o, &pulls, &recibos, &entradas, Some(r.pr)).map_err(|f| match f {
-        relay_engine::avanzar::Falla::Error(m) | relay_engine::avanzar::Falla::Espera { motivo: m, .. } => m,
+        relay_engine::avanzar::Falla::Error(m)
+        | relay_engine::avanzar::Falla::Espera { motivo: m, .. } => m,
     })
 }
 
@@ -228,7 +230,8 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
         .map_err(|e| e.to_string())?
         .trim()
         .to_string();
-    let cambia_matriz = relay_engine_servicio::capacidades_harness::cambia_matriz(r.git, project, &main, &head)?;
+    let cambia_matriz =
+        relay_engine_servicio::capacidades_harness::cambia_matriz(r.git, project, &main, &head)?;
     let via = format!("--pedido {id}");
     let rango = format!("{main}...{head}");
     let diff = r
@@ -254,14 +257,16 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
         && relay_engine_servicio::registro_git::es_epic_rust(gestion_entry, ticket)
     {
         let cuerpo = reemplazo_cuerpo(&*r.forja, project, pr)?;
-        relay_engine_servicio::registro_reemplazo::exigir_reemplazos(r.git, project, &main, &head, &cuerpo)
-            .map_err(|e| {
-                format!("registrar-pr no registra el PR #{pr}: {e}; no se corre el gate")
-            })?;
+        relay_engine_servicio::registro_reemplazo::exigir_reemplazos(
+            r.git, project, &main, &head, &cuerpo,
+        )
+        .map_err(|e| format!("registrar-pr no registra el PR #{pr}: {e}; no se corre el gate"))?;
     }
     observado.insert("archivos_diff".into(), json!(archivos));
     if cambia_matriz {
-        relay_engine_servicio::capacidades_harness::exigir_capacidades_harness(r.git, project, &main, &head)?;
+        relay_engine_servicio::capacidades_harness::exigir_capacidades_harness(
+            r.git, project, &main, &head,
+        )?;
     }
     if let Some(motivo) = no_vacio(r.candados_ok) {
         let firma_val = r.firma.map(firma_json);

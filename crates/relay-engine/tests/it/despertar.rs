@@ -9,6 +9,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_core::tiempo::{iso_segundos, parsear_estampa};
+use relay_engine_base::despertar_cuota::{cuota_atender, cuota_reencolados};
 use relay_engine_servicio::despertar::{
     bucle, cola_log, decidir_ronda, es_agrupable, estampa, etiqueta_de, ids_anunciados, leer_log,
     pendientes_vencidos, registrar, retomar_vencidos, ultimo_despertar, Directiva, NoLeido, Puerta,
@@ -18,7 +19,6 @@ use relay_engine_servicio::despertar_ancla::{
     anclas_entregadas, anotar_ancla, debe_traer_ancla, diferencia, filas_ancla, huella,
     motivo_ancla, MotivoAncla,
 };
-use relay_engine_base::despertar_cuota::{cuota_atender, cuota_reencolados};
 use relay_harness::testkit::FalsoHarness;
 use std::collections::HashSet;
 use std::path::Path;
@@ -56,8 +56,8 @@ fn un_aviso_a_buzon_dormido_produce_exactamente_un_despertar() {
     }];
     let mut no_leidos = || sin_leer.clone();
     let anunciados = |sid: &str| {
-        let texto =
-            std::fs::read_to_string(relay_engine_servicio::despertar::ruta_log(root)).unwrap_or_default();
+        let texto = std::fs::read_to_string(relay_engine_servicio::despertar::ruta_log(root))
+            .unwrap_or_default();
         ids_anunciados(&texto, "PM-x", sid)
     };
     let mut decisiones = Vec::new();
@@ -312,7 +312,8 @@ fn log_ids_ultimo_y_registro() {
     let root = casa.path();
     registrar(root, "PM-x", "woke ses-1 for M-1 M-2", 1_000.0, 0).expect("registra");
     registrar(root, "PM-x", "busy: ses-1", 1_100.0, 0).expect("registra");
-    let texto = std::fs::read_to_string(relay_engine_servicio::despertar::ruta_log(root)).expect("log");
+    let texto =
+        std::fs::read_to_string(relay_engine_servicio::despertar::ruta_log(root)).expect("log");
     assert_eq!(
         ids_anunciados(&texto, "PM-x", "ses-1"),
         HashSet::from(["M-1".to_string(), "M-2".to_string()])
@@ -548,8 +549,8 @@ fn corre_caso(
             &|| ahora,
         )
     };
-    let texto =
-        std::fs::read_to_string(relay_engine_servicio::despertar::ruta_log(root)).unwrap_or_default();
+    let texto = std::fs::read_to_string(relay_engine_servicio::despertar::ruta_log(root))
+        .unwrap_or_default();
     let previas = caso
         .get("log_previo")
         .and_then(|v| v.as_array())

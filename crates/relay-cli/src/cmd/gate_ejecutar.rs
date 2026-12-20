@@ -208,7 +208,8 @@ impl Puertas for Produccion {
             head: &head,
             vista: &vista,
         };
-        let fusion = match relay_engine_merge::merge_cadena::fusionar(&GitCli, &paso, base, &mundo) {
+        let fusion = match relay_engine_merge::merge_cadena::fusionar(&GitCli, &paso, base, &mundo)
+        {
             Ok(relay_engine_merge::merge_cadena::Fin::Empujado(f)) => f,
             Ok(relay_engine_merge::merge_cadena::Fin::Rojo(detalle)) => {
                 let _ = veredicto_tipado(&root, pr, &head, false);
@@ -629,7 +630,12 @@ struct MundoLoteProd {
 }
 
 impl relay_engine_merge::merge_lote::MundoLote for MundoLoteProd {
-    fn puerta(&self, numero: u64, fusion: &str, base: &str) -> relay_engine_merge::merge_cadena::Puerta {
+    fn puerta(
+        &self,
+        numero: u64,
+        fusion: &str,
+        base: &str,
+    ) -> relay_engine_merge::merge_cadena::Puerta {
         let candados_ok = self
             .sellos
             .iter()
@@ -1022,8 +1028,11 @@ pub(crate) fn avisar_fila(
     } else {
         detalle.to_string()
     };
-    let mundo =
-        relay_engine_entrega::alarma_merge::MundoAlarma::nuevo(&root, relay.clone(), tool.to_path_buf());
+    let mundo = relay_engine_entrega::alarma_merge::MundoAlarma::nuevo(
+        &root,
+        relay.clone(),
+        tool.to_path_buf(),
+    );
     if estado == "interrumpido" && cola_reintento::sin_resultados(Some(fila), &causa) {
         let entorno = relay_engine::avisos_real::EntornoReal {
             root: root.clone(),

@@ -44,10 +44,12 @@ pub(crate) fn cupo_de(entrada: &super::armar::Entrada, root: &Path) -> Cupo {
             con_demanda.insert(g.clone());
         }
     }
-    let (puede, motivo) =
-        relay_engine_base::cupo::reparto(relay_engine_base::cupo::cupo_maquina(casa), &conteo, &real, &|g| {
-            con_demanda.contains(g)
-        });
+    let (puede, motivo) = relay_engine_base::cupo::reparto(
+        relay_engine_base::cupo::cupo_maquina(casa),
+        &conteo,
+        &real,
+        &|g| con_demanda.contains(g),
+    );
     Cupo { puede, motivo }
 }
 
@@ -83,7 +85,9 @@ pub fn demanda_de_otra(
     turno: i64,
     ahora_epoch: Option<f64>,
 ) -> bool {
-    if let Some(d) = relay_engine_base::contexto::memo_de_demanda(memo_dir, gestion, turno, ahora_epoch) {
+    if let Some(d) =
+        relay_engine_base::contexto::memo_de_demanda(memo_dir, gestion, turno, ahora_epoch)
+    {
         return d;
     }
     let Some(ahora) = ahora_epoch else {

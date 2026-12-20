@@ -277,7 +277,11 @@ fn situacion_con(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> Situacion {
         .filas
         .iter()
         .filter(|(_, id, _)| id == ticket)
-        .map(|(_, _, c)| relay_engine_base::proyeccion::status::estado_escrito(c.get(3).map_or("", String::as_str)))
+        .map(|(_, _, c)| {
+            relay_engine_base::proyeccion::status::estado_escrito(
+                c.get(3).map_or("", String::as_str),
+            )
+        })
         .collect();
     if !estados.is_empty() && estados.iter().all(|e| e.as_deref() == Some("dropped")) {
         return Situacion::Hecho("dropped".to_string());

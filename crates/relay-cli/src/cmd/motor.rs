@@ -6,8 +6,8 @@
 
 use relay_core::entorno::{Entorno, Sistema};
 use relay_core::reloj::FuenteReposo;
-use relay_engine_motor::daemon::{self, Avisar, Tick};
 use relay_engine_base::instalacion;
+use relay_engine_motor::daemon::{self, Avisar, Tick};
 use relay_notify::mailbox::{Mailbox, SendRequest};
 use std::path::{Path, PathBuf};
 
@@ -330,8 +330,9 @@ pub fn run(args: &[String]) -> i32 {
 fn fuente_paso(casa: &Path) -> FuentePaso {
     let cache = raiz_cache(casa);
     let actual = waketime();
-    let guardado = relay_log::estado::leer(&cache, relay_engine_servicio::reposo_macos::CLAVE_CACHE)
-        .and_then(|texto| relay_engine_servicio::reposo_macos::cache_de(&texto));
+    let guardado =
+        relay_log::estado::leer(&cache, relay_engine_servicio::reposo_macos::CLAVE_CACHE)
+            .and_then(|texto| relay_engine_servicio::reposo_macos::cache_de(&texto));
     if let (Some(actual), Some((wake, pares))) = (actual.clone(), &guardado) {
         if *wake == actual {
             return FuentePaso {

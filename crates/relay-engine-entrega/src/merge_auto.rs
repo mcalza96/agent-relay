@@ -3,12 +3,12 @@
 //! ([`encolar_listas`]) runs [`merge_si_cumple`] over the registered
 //! `pr_head`. Without requests, head or a met policy it does nothing.
 
-use relay_engine::firma_nativa::{self, Juicio};
 use crate::merge_encolar::{candados_ok_vigente, encolar_merge, Encargo, Salida};
-use relay_engine::merge_previo::Previo;
 use relay_core::json::texto_lleno;
 use relay_core::texto::corto;
 use relay_core::GitHub;
+use relay_engine::firma_nativa::{self, Juicio};
+use relay_engine::merge_previo::Previo;
 use relay_gate::cola_reintento::{reencolar_por_firma, FirmaFila};
 use relay_git::arbol::Git;
 use relay_request::recibos;

@@ -4,11 +4,11 @@
 //! already ports it.
 
 use super::comprobar::{skill, Reales};
+use relay_core::json::texto;
+use relay_engine_base::consumidor::ahora_iso;
 use relay_engine_base::lanzador::lanzar::{FallaCli, Mundo};
 use relay_engine_base::lanzador::prompt::{armar, Contexto};
 use relay_engine_base::lanzador::tick::qdir;
-use relay_engine_base::consumidor::ahora_iso;
-use relay_core::json::texto;
 use relay_git::arbol::Git;
 use relay_harness::arrancar::{arrancar_en, LIMITE_CLI};
 use relay_harness::lanzar_opencode::{Arranque, Lanzar};
@@ -187,8 +187,11 @@ impl<G: Git> Mundo for Real<'_, G> {
         // `adapter.toml`; launcher credentials never do (known limit:
         // `~/.ssh` stays visible, no real sandbox).
         let proyecto = Path::new(texto(entry, "project"));
-        let mut entorno =
-            relay_engine_base::lanzador::entorno_dev::entorno_dev_para(self.harness, self.relay, dev_child_env(proyecto));
+        let mut entorno = relay_engine_base::lanzador::entorno_dev::entorno_dev_para(
+            self.harness,
+            self.relay,
+            dev_child_env(proyecto),
+        );
         if let Ok(config) = relay_config::leer(proyecto) {
             let (recursos, avisos) = relay_config::proyecto::cache_env(&config);
             for aviso in avisos {
@@ -207,7 +210,10 @@ impl<G: Git> Mundo for Real<'_, G> {
         let conocida = adapter.sesion_del_comando(&cmd);
         // IDENTIDAD-AGENTE: el token viaja en el entorno del agente; el id
         // del proveedor es un atributo que cambia con `/clear` o relanzamiento.
-        relay_engine_base::lanzador::entorno_dev::con_agente(&mut entorno, entry.get("agente").and_then(Value::as_str));
+        relay_engine_base::lanzador::entorno_dev::con_agente(
+            &mut entorno,
+            entry.get("agente").and_then(Value::as_str),
+        );
         let titulo = format!("dev {} [{}]", texto(entry, "ticket"), texto(entry, "id"));
         match arrancar_en(
             self.superficie,
@@ -321,7 +327,10 @@ impl<G: Git> Mundo for Real<'_, G> {
     }
 
     fn omitir_tick(&mut self, motivo: &str) {
-        println!("{}", relay_engine_base::lanzador::tick::omitido(self.root, motivo));
+        println!(
+            "{}",
+            relay_engine_base::lanzador::tick::omitido(self.root, motivo)
+        );
     }
 
     fn prompt(&mut self, entry: &Value) -> String {
@@ -359,9 +368,10 @@ impl<G: Git> Mundo for Real<'_, G> {
                 "<ruta-del-reporte>"
             ])
         );
-        let solo = relay_engine_base::proyeccion::status::lane(Path::new(texto(entry, "gestion")), ticket)
-            .as_deref()
-            == Some(relay_engine_base::proyeccion::status::SOLO_LECTURA);
+        let solo =
+            relay_engine_base::proyeccion::status::lane(Path::new(texto(entry, "gestion")), ticket)
+                .as_deref()
+                == Some(relay_engine_base::proyeccion::status::SOLO_LECTURA);
         let mapa_cfg = if project.is_empty() {
             None
         } else {
@@ -382,8 +392,10 @@ impl<G: Git> Mundo for Real<'_, G> {
         relay_engine_base::lanzador::mapa::registrar(self.root, &medicion);
         // MAPA-AREA-EN-ENCARGO: el encargo trae el mapa del área que cita
         // el ticket (orient por objetivo citado, fail-open con motivo).
-        let (area, medicion_area) =
-            relay_engine_base::lanzador::mapa::generar_area(texto(entry, "_prompt_text"), texto(entry, "directory"));
+        let (area, medicion_area) = relay_engine_base::lanzador::mapa::generar_area(
+            texto(entry, "_prompt_text"),
+            texto(entry, "directory"),
+        );
         relay_engine_base::lanzador::mapa::registrar_area(self.root, &medicion_area);
         // LANZAR-TRAE-DEVOLUCION: todo lanzamiento del ticket trae las
         // devoluciones vigentes (también sin `--retry`): la devolución

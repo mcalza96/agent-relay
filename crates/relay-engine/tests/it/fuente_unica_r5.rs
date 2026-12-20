@@ -344,8 +344,8 @@ fn the_open_request_lookup_sees_the_base_queue_rows() {
 /// claim file retired, the row suffix moved with them.
 #[test]
 fn moving_a_claim_is_a_transition_through_the_single_writer() {
-    use relay_engine_base::lanzador::lanzar::Mundo;
     use relay_engine::lanzador::real::Real;
+    use relay_engine_base::lanzador::lanzar::Mundo;
     use relay_harness::lanzar_opencode::LanzarOpencode;
     let (_tmp, root) = inbox();
     let id = "P1";

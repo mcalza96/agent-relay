@@ -158,8 +158,9 @@ impl Mundo for MundoFalso {
         Ok(())
     }
     fn tope_quieta_s(&self, _p: &str) -> f64 {
-        self.tope_quieta_s
-            .unwrap_or_else(|| relay_engine_base::pr_quieta::tope_s(relay_engine_base::pr_quieta::DEFAULT_QUIETA_MIN))
+        self.tope_quieta_s.unwrap_or_else(|| {
+            relay_engine_base::pr_quieta::tope_s(relay_engine_base::pr_quieta::DEFAULT_QUIETA_MIN)
+        })
     }
     fn existe(&self, _d: &str) -> bool {
         self.existe

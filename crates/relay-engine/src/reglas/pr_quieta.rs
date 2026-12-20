@@ -143,7 +143,9 @@ impl Regla for PrQuieta<'_> {
         if self.decision(entry, datos, &id).is_some() {
             return Ok(true);
         }
-        Ok(datos.get(relay_engine_base::pr_quieta::MARCA_QUIETA).is_some())
+        Ok(datos
+            .get(relay_engine_base::pr_quieta::MARCA_QUIETA)
+            .is_some())
     }
 
     fn avanzar(
@@ -156,8 +158,15 @@ impl Regla for PrQuieta<'_> {
         let pr = entero(datos, "pr").unwrap_or(0);
         let head = texto_lleno(datos, "pr_head").unwrap_or("").to_string();
         let Some(v) = self.decision(entry, datos, &id) else {
-            if datos.get(relay_engine_base::pr_quieta::MARCA_QUIETA).is_some() {
-                *datos = ctx.proyectar(datos, json!({}), &[relay_engine_base::pr_quieta::MARCA_QUIETA]);
+            if datos
+                .get(relay_engine_base::pr_quieta::MARCA_QUIETA)
+                .is_some()
+            {
+                *datos = ctx.proyectar(
+                    datos,
+                    json!({}),
+                    &[relay_engine_base::pr_quieta::MARCA_QUIETA],
+                );
             }
             return Ok(());
         };
@@ -171,7 +180,9 @@ impl Regla for PrQuieta<'_> {
             if relay_engine_base::pr_quieta::vencida(&marca, ctx.ahora, tope) {
                 let ticket = ticket_de(entry, datos, &id).to_string();
                 let buzon = match dueno {
-                    relay_engine_base::pr_quieta::Dueno::Pm => pm_de(entry, datos, ctx.po).to_string(),
+                    relay_engine_base::pr_quieta::Dueno::Pm => {
+                        pm_de(entry, datos, ctx.po).to_string()
+                    }
                     relay_engine_base::pr_quieta::Dueno::Po => ctx.po.to_string(),
                 };
                 // COMPROMISO C4: `siguiente` words the notice from the
@@ -225,7 +236,11 @@ impl Regla for PrQuieta<'_> {
                     m.insert("avisado".into(), json!(true));
                     m.insert("avisado_ts".into(), json!(ctx.ahora));
                 }
-                *datos = ctx.proyectar(datos, json!({relay_engine_base::pr_quieta::MARCA_QUIETA: aviso}), &[]);
+                *datos = ctx.proyectar(
+                    datos,
+                    json!({relay_engine_base::pr_quieta::MARCA_QUIETA: aviso}),
+                    &[],
+                );
             }
             return Ok(());
         }

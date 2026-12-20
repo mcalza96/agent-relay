@@ -4,9 +4,9 @@
 //! drainer is woken through the consumer event.
 
 use crate::alarma_merge::MundoAlarma;
-use relay_engine_base::consumidor;
-use relay_engine::merge_previo::{prechequear, Freno, Previo};
 use relay_config::buzon_de_rol_en;
+use relay_engine::merge_previo::{prechequear, Freno, Previo};
+use relay_engine_base::consumidor;
 use relay_gate::cola::{Entrada, Nuevo};
 use relay_request::alarmas;
 use relay_request::recibos;
@@ -50,7 +50,9 @@ pub fn candados_ok_vigente(
         .iter()
         .filter_map(|id| docs.get(id).cloned().flatten())
         .collect();
-    Ok(relay_engine_base::firma_ops::candados(pr, explicito, head, &lista))
+    Ok(relay_engine_base::firma_ops::candados(
+        pr, explicito, head, &lista,
+    ))
 }
 
 /// `clase: bug` counts only in a valid header validated by a signer mailbox.
@@ -179,7 +181,9 @@ pub fn entorno_sin_identidad(relay: &Path) -> Vec<(String, String)> {
     .iter()
     .map(|v| (*v).to_string())
     .collect();
-    for a in relay_engine_base::firmante::adapters(&relay_engine_base::firmante::dir_adapters(skill)) {
+    for a in
+        relay_engine_base::firmante::adapters(&relay_engine_base::firmante::dir_adapters(skill))
+    {
         fuera.extend(a.variables_sesion);
     }
     std::env::vars()

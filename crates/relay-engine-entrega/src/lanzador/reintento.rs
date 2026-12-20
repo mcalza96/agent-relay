@@ -156,7 +156,12 @@ pub fn rechazados(casa: Option<&Path>) -> Vec<PathBuf> {
         .into_iter()
         .filter(|(_, g)| Path::new(g).is_dir())
         .map(|(_, g)| PathBuf::from(g).join("inbox"))
-        .filter(|inbox| inbox.is_dir() && relay_engine_base::lanzador::tick::qdir(inbox).join(CUPO_RECHAZADO).is_file())
+        .filter(|inbox| {
+            inbox.is_dir()
+                && relay_engine_base::lanzador::tick::qdir(inbox)
+                    .join(CUPO_RECHAZADO)
+                    .is_file()
+        })
         .collect()
 }
 
@@ -174,7 +179,9 @@ pub fn despertar_con(casa: Option<&Path>, lanzar: &dyn Fn(&Path)) -> usize {
     let mut despiertos = 0;
     for inbox in rechazados(casa) {
         lanzar(&inbox);
-        let _ = std::fs::remove_file(relay_engine_base::lanzador::tick::qdir(&inbox).join(CUPO_RECHAZADO));
+        let _ = std::fs::remove_file(
+            relay_engine_base::lanzador::tick::qdir(&inbox).join(CUPO_RECHAZADO),
+        );
         despiertos += 1;
     }
     despiertos

@@ -4,8 +4,8 @@
 //! ticket's `.blocked` requests.
 
 use super::encolar_reglas::{congelado, exigir_sesion_pm, validar};
-use relay_engine_base::lanzador::tick::qdir;
 use relay_engine_base::cola_lanzar::{pedido_abierto, EntradaCola};
+use relay_engine_base::lanzador::tick::qdir;
 use relay_engine_base::vida::{estado, Observado};
 use relay_engine_base::vida_lecturas::{en_cola, en_gate, firmado, procesados};
 use relay_request::recibo_escritor::{actualizar, Cambio};
@@ -244,12 +244,7 @@ fn con_entrega(root: &Path, pid: &str, status: Option<&str>) -> bool {
 /// (`Descartado`/`descartado`, valid from every pre-delivery state, and
 /// the truth: there was no delivery to return). The table is not loosened;
 /// the event is chosen to fit the state the predecessor is actually in.
-pub fn superseder(
-    root: &Path,
-    pid: &str,
-    nuevo: &str,
-    cause: Option<&str>,
-) -> Result<(), String> {
+pub fn superseder(root: &Path, pid: &str, nuevo: &str, cause: Option<&str>) -> Result<(), String> {
     let doc = relay_engine_base::receipt_base::show(root, pid);
     let actual = doc
         .as_ref()
@@ -546,7 +541,12 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             data["expected"] = json!(e);
         }
         let ruta = qd.join(format!("{uniq}.json"));
-        super::reserva::escribir(&root, &ruta, &data, &relay_engine_base::consumidor::ahora_iso())?;
+        super::reserva::escribir(
+            &root,
+            &ruta,
+            &data,
+            &relay_engine_base::consumidor::ahora_iso(),
+        )?;
         // C1: a relaunch supersedes every earlier non-terminal request of the
         // ticket with nothing to rescue (no commit, clean worktree); one with
         // work stays and the PM gets a single notice naming it.

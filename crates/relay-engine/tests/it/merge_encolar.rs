@@ -4,10 +4,10 @@
 
 use relay_core::testkit::github::FalsoGitHub;
 use relay_core::testkit::repo::{Constructor, Repo};
+use relay_engine::merge_previo::Previo;
 use relay_engine_entrega::merge_encolar::{
     candados_ok_vigente, clase_ticket, encolar_merge, Encargo, Salida,
 };
-use relay_engine::merge_previo::Previo;
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -152,8 +152,8 @@ fn a_signed_merge_queues_one_merge_row_with_its_origin() {
 // un rojo por otro motivo no cambia.
 // ---------------------------------------------------------------------------
 
-use relay_engine_entrega::aprobar::{aprobar, Aprobacion};
 use relay_engine_base::firmante::{Firmante, Sistema};
+use relay_engine_entrega::aprobar::{aprobar, Aprobacion};
 use std::collections::HashMap;
 
 struct Nadie;

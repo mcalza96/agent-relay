@@ -4,8 +4,8 @@
 //! is cut by the next tick. After the work it re-reads the generation and
 //! relaunches itself when an event arrived meanwhile.
 
-use relay_engine_base::lanzador::tick::{omitido, qdir};
 use relay_engine_base::consumidor::{linea, numero, ruta};
+use relay_engine_base::lanzador::tick::{omitido, qdir};
 use relay_engine_base::plazos::{decidir, renovar, Arriendo, Decision};
 use std::fs::File;
 use std::path::{Path, PathBuf};

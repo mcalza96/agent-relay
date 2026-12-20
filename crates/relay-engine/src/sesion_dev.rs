@@ -124,8 +124,8 @@ pub fn harness_propio(repo: &Path) -> String {
 /// Best effort, logged: the harness stop (kill by the pedido marker) stays
 /// the fallback.
 pub fn cerrar_superficie(root: &Path, pedido: &str) {
-    let Some(registro) =
-        relay_engine_base::receipt_base::show(root, pedido).and_then(|d| d.get("superficie").cloned())
+    let Some(registro) = relay_engine_base::receipt_base::show(root, pedido)
+        .and_then(|d| d.get("superficie").cloned())
     else {
         return;
     };

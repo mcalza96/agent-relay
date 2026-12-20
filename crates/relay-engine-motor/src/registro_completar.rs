@@ -3,12 +3,12 @@
 //! taken before the checks, writes the receipt through the one writer, then
 //! sends the «PR listo» notice and tries the automatic merge.
 
-use relay_engine_entrega::aviso_pr::{avisar, Aviso};
-use relay_engine_base::lanzamiento::entrada;
 use relay_avisos::envio::Entorno;
 use relay_core::json::texto_lleno;
 use relay_core::texto::corto;
 use relay_core::GitHub;
+use relay_engine_base::lanzamiento::entrada;
+use relay_engine_entrega::aviso_pr::{avisar, Aviso};
 use relay_git::arbol::Git;
 use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::recibos;
@@ -338,7 +338,8 @@ pub fn completar(c: &Completar<'_>) -> Result<Value, String> {
         .get("directory")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let liberados = relay_engine::recursos::on_pr_registered(Path::new(proyecto), Path::new(directorio));
+    let liberados =
+        relay_engine::recursos::on_pr_registered(Path::new(proyecto), Path::new(directorio));
     if !liberados.is_empty() {
         eprintln!("build output freed: {}", liberados.join(", "));
     }
@@ -357,6 +358,9 @@ pub fn completar(c: &Completar<'_>) -> Result<Value, String> {
     }
     // FLUJO-COLA-AL-MOTOR: the registration is recorded; the drainer
     // decides the enqueue (`merge_auto::encolar_listas`).
-    relay_engine_entrega::merge_encolar::despertar_drenador(c.root.parent().unwrap_or(c.root), c.relay);
+    relay_engine_entrega::merge_encolar::despertar_drenador(
+        c.root.parent().unwrap_or(c.root),
+        c.relay,
+    );
     Ok(escrito)
 }

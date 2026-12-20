@@ -3,9 +3,9 @@
 //! declara solo los hijos que viven en este crate.
 
 pub mod armar;
+pub mod cupo;
 #[cfg(test)]
 mod cupo_fixture;
-pub mod cupo;
 pub mod diffs;
 pub mod recibos;
 pub mod tickets;

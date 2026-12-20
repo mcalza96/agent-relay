@@ -155,8 +155,8 @@ fn ajenos_finds_the_foreign_base_row() {
 #[test]
 fn aprobar_sin_preview_refuses_over_a_base_row_preview() {
     use relay_core::testkit::github::FalsoGitHub;
-    use relay_engine_entrega::aprobar::{aprobar, Aprobacion};
     use relay_engine_base::firmante::{Firmante, Sistema};
+    use relay_engine_entrega::aprobar::{aprobar, Aprobacion};
     use relay_git::arbol::GitCli;
     use std::collections::HashMap;
 
@@ -340,8 +340,8 @@ fn revisar_ok_reads_the_commit_from_a_base_row() {
 /// authorization all answer from base rows.
 #[test]
 fn merge_readers_answer_from_base_rows() {
-    use relay_engine_entrega::merge_encolar::candados_ok_vigente;
     use relay_engine::merge_previo::falta_preview;
+    use relay_engine_entrega::merge_encolar::candados_ok_vigente;
     let (_tmp, root) = inbox();
     let head = "b".repeat(40);
     stage_row(

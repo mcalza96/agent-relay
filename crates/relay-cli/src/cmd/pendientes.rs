@@ -79,7 +79,9 @@ pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
     let entrada = relay_engine::proyeccion::Entrada {
         gestion,
         casa: Some(&casa),
-        ahora_min: relay_engine_base::lanzables::espera::minutos_de_instante(Sistema.ahora().as_str()),
+        ahora_min: relay_engine_base::lanzables::espera::minutos_de_instante(
+            Sistema.ahora().as_str(),
+        ),
         ahora_epoch: Some(relay_core::entorno::epoch_now_fijo()),
         memo_dir: &memo,
         estados: Some(estados),

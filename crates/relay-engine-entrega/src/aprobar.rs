@@ -4,16 +4,16 @@
 //! module gathers identity and rows and applies the effects: the signature
 //! row, the candados stamp, the automatic merge and the preview notice.
 
-use relay_engine::avisos_real::EntornoReal;
-use relay_engine::firma_nativa::{self, Juicio};
-use relay_engine_base::firma_ops::{approve, candados_stamp};
-use relay_engine_base::firmante::{sesion_registrada, Firmante};
 use crate::merge_auto::{registrada, NoEncolado, Resultado};
-use relay_engine_servicio::registro_preview::registrar_sin_preview;
 use relay_avisos::envio::{enviar, Envio};
 use relay_config::buzon_de_rol_en;
 use relay_config::proyecto;
 use relay_core::GitHub;
+use relay_engine::avisos_real::EntornoReal;
+use relay_engine::firma_nativa::{self, Juicio};
+use relay_engine_base::firma_ops::{approve, candados_stamp};
+use relay_engine_base::firmante::{sesion_registrada, Firmante};
+use relay_engine_servicio::registro_preview::registrar_sin_preview;
 use relay_git::arbol::Git;
 use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::recibos;

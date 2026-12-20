@@ -8,9 +8,9 @@
 use relay_core::entorno::Reloj as _;
 use relay_core::json::texto;
 use relay_engine::delivery::{self};
+use relay_engine::recursos::{on_delivered, on_superseded};
 use relay_engine_base::lanzamiento::entrada;
 use relay_engine_entrega::merge_encolar::{clase_del_pedido, encolar_entrega};
-use relay_engine::recursos::{on_delivered, on_superseded};
 use relay_gate::{delivery as puerta, evidencia};
 use relay_git::arbol::{Git, GitCli};
 use relay_request::candado::candado_lanzar;
@@ -232,9 +232,9 @@ pub(crate) fn verificar_mapas_con(
     };
     if !cfg.orientar.is_empty() && !modificados.is_empty() {
         let orientado = modificados.iter().any(|f| {
-            llamadas
-                .iter()
-                .any(|l| relay_engine_lanzador::mapa::es_propia(l, &cfg.orientar) && l.contains(f.as_str()))
+            llamadas.iter().any(|l| {
+                relay_engine_lanzador::mapa::es_propia(l, &cfg.orientar) && l.contains(f.as_str())
+            })
         });
         if !orientado {
             let f = modificados.first().map_or("", String::as_str);
@@ -574,7 +574,8 @@ pub(crate) fn revisar_duplicados(
             texto_reporte = leido;
         }
     }
-    let pendientes = relay_engine_lanzador::mapa::gemelos_sin_porque(&texto_reporte, &resultado.gemelos);
+    let pendientes =
+        relay_engine_lanzador::mapa::gemelos_sin_porque(&texto_reporte, &resultado.gemelos);
     if pendientes.is_empty() {
         return Ok(());
     }

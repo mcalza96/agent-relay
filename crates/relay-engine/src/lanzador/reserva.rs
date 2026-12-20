@@ -19,12 +19,7 @@ const SUFIJOS: [&str; 5] = [
 ];
 
 /// Writes `datos` as the queue file `ruta` of `inbox` through `relay-log`.
-pub fn escribir(
-    inbox: &Path,
-    ruta: &Path,
-    datos: &Value,
-    cuando: &str,
-) -> Result<Value, String> {
+pub fn escribir(inbox: &Path, ruta: &Path, datos: &Value, cuando: &str) -> Result<Value, String> {
     let texto = ruta.display().to_string();
     let nombre = ruta
         .file_name()

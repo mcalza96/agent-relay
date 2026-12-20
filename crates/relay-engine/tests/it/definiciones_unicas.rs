@@ -187,7 +187,10 @@ const TABLE: &[(&str, &[&str])] = &[
     // other side's callers.
     (
         "sha_valido",
-        &["relay-engine-base/src/firmar.rs", "relay-rules/src/trailer.rs"],
+        &[
+            "relay-engine-base/src/firmar.rs",
+            "relay-rules/src/trailer.rs",
+        ],
     ),
     // `es_id` names four different domains: `D-<n>` directives
     // (`ancla_check`), ticket ids (`core::ticket_id`), `M-N`/`D-N` word ids

@@ -5,8 +5,8 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_engine_motor::daemon::{tick, Avisar, ReporteTick, Tick};
 use relay_engine_base::instalacion::{describe, install_plan, plist, LEGACY_LABEL, MOTOR_LABEL};
+use relay_engine_motor::daemon::{tick, Avisar, ReporteTick, Tick};
 use relay_engine_servicio::legacy_pass::{
     ChildOutcome, ChildRunner, LegacyPass, LiveRunner, LEGACY_EVENT, LEGACY_LATCH,
 };
@@ -385,7 +385,9 @@ fn install_plan_covers_both_plist_actions() {
     );
     // The written text is the rendered motor plist, same shape as before.
     let write_text = plan.iter().find_map(|action| match action {
-        relay_engine_base::instalacion::InstallAction::WriteMotor { text, .. } => Some(text.clone()),
+        relay_engine_base::instalacion::InstallAction::WriteMotor { text, .. } => {
+            Some(text.clone())
+        }
         _ => None,
     });
     assert_eq!(
@@ -447,7 +449,10 @@ fn plist_is_byte_for_byte_the_old_one() {
         "/usr/bin:/bin",
         "/src/app",
     );
-    assert_eq!(relay_engine_base::instalacion::plist_from_spec(&spec), esperado);
+    assert_eq!(
+        relay_engine_base::instalacion::plist_from_spec(&spec),
+        esperado
+    );
     assert_eq!(spec.label, MOTOR_LABEL);
     assert_eq!(
         spec.command,

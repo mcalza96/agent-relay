@@ -202,7 +202,8 @@ pub(crate) fn entregar_encolado(
     }
     // RETRY-TRAE-DEVOLUCION: delivering the same HEAD a devolución
     // returned before is refused, like the worktree lane.
-    if let Some(rechazo) = relay_engine_base::lanzador::devolucion::rechazo_sha(root, &ticket, id, &sha)
+    if let Some(rechazo) =
+        relay_engine_base::lanzador::devolucion::rechazo_sha(root, &ticket, id, &sha)
     {
         return Err(rechazo);
     }

@@ -2,18 +2,18 @@
 //! `Reconcilio` the launcher runs with outside tests, each method one of
 //! `launch.try_launch_one`'s effects.
 
+use relay_core::json::texto as campo;
 use relay_engine::lanzador::comprobar::skill;
 use relay_engine::lanzador::elegir::{
     cola_pendiente, modelo_dev, prompt_dev, rechazo_entrega_en_cola, rechazo_harness,
     rechazo_modelo, Candidato,
 };
-use relay_engine_base::lanzador::lanzar::lanzar;
 use relay_engine::lanzador::real::Real;
-use relay_engine_base::lanzador::reconciliar::{pid_vivo, reconciliar, Reconcilio};
 use relay_engine::lanzador::uno::Tick;
 use relay_engine::lanzador::vivos::{corriendo, vivos_en};
 use relay_engine_base::consumidor::ahora_iso;
-use relay_core::json::texto as campo;
+use relay_engine_base::lanzador::lanzar::lanzar;
+use relay_engine_base::lanzador::reconciliar::{pid_vivo, reconciliar, Reconcilio};
 use relay_git::arbol::Git;
 use relay_harness::sesion::Opencode;
 use relay_request::recibo_escritor::{actualizar, Cambio};
@@ -35,7 +35,8 @@ pub struct TickReal<'a, G: Git> {
 
 impl<G: Git> TickReal<'_, G> {
     fn corriendo(&self) -> impl Fn(&Value) -> Option<bool> + '_ {
-        let puerto = relay_engine::lanzador::encolar::PuertoHarness::new(self.root, self.opencode.clone());
+        let puerto =
+            relay_engine::lanzador::encolar::PuertoHarness::new(self.root, self.opencode.clone());
         move |e: &Value| corriendo(Some(&puerto), e)
     }
 
@@ -119,10 +120,21 @@ impl<G: Git> Reconcilio for TickReal<'_, G> {
         let harness = Some(campo(entry, "harness"))
             .filter(|h| !h.is_empty())
             .map_or_else(
-                || relay_engine::lanzador::elegir::default_dev_harness(Path::new(campo(entry, "project"))),
+                || {
+                    relay_engine::lanzador::elegir::default_dev_harness(Path::new(campo(
+                        entry, "project",
+                    )))
+                },
                 str::to_string,
             );
-        relay_engine::lanzador::registrar::registrar(self.root, entry, sid, &harness, None, &ahora_iso())
+        relay_engine::lanzador::registrar::registrar(
+            self.root,
+            entry,
+            sid,
+            &harness,
+            None,
+            &ahora_iso(),
+        )
     }
     fn pid_vivo(&self, pid: u64) -> bool {
         pid_vivo(pid)
@@ -167,7 +179,10 @@ impl<G: Git> Tick for TickReal<'_, G> {
             )
             .len();
             if n > 0 {
-                relay_engine_base::lanzador::tick::omitido(self.root, &format!("reanudado {h}; reencolados {n}"));
+                relay_engine_base::lanzador::tick::omitido(
+                    self.root,
+                    &format!("reanudado {h}; reencolados {n}"),
+                );
             }
         }
         reconciliar(
@@ -180,7 +195,8 @@ impl<G: Git> Tick for TickReal<'_, G> {
         // unavailable. Nothing of it blocks the dev queue.
         // The one liveness owner (VIVEZA-INACTIVA-NO-ES-MUERTA): the claim's
         // own harness first, the process its launch recorded behind it.
-        let puerto = relay_engine::lanzador::encolar::PuertoHarness::new(self.root, self.opencode.clone());
+        let puerto =
+            relay_engine::lanzador::encolar::PuertoHarness::new(self.root, self.opencode.clone());
         let viveza = |e: &Value| {
             relay_engine::reacciones::viveza_de(
                 e,
@@ -227,8 +243,12 @@ impl<G: Git> Tick for TickReal<'_, G> {
         }
         let corriendo = self.corriendo();
         let recursos = relay_engine_base::cupo::sondear(&self.gestion);
-        let (puede, razon) =
-            relay_engine::lanzador::cupo_maquina::puede(&self.gestion, vivos_local, &corriendo, &recursos);
+        let (puede, razon) = relay_engine::lanzador::cupo_maquina::puede(
+            &self.gestion,
+            vivos_local,
+            &corriendo,
+            &recursos,
+        );
         if recursos.disco_libre_gb < minimo {
             if !puede {
                 let motivo = razon.clone().unwrap_or_else(|| "disco bajo".to_string());
@@ -252,7 +272,11 @@ impl<G: Git> Tick for TickReal<'_, G> {
             razon,
         );
         if let Some(razon) = razon {
-            relay_engine_entrega::lanzador::reintento::registrar(self.root, razon, relay_core::entorno::epoch_now());
+            relay_engine_entrega::lanzador::reintento::registrar(
+                self.root,
+                razon,
+                relay_core::entorno::epoch_now(),
+            );
         }
     }
     fn cupo_libre(&mut self) {
@@ -272,10 +296,15 @@ impl<G: Git> Tick for TickReal<'_, G> {
             .map_or_else(|| self.defecto(c), str::to_string)
     }
     fn cuota_agotada(&self, harness: &str) -> bool {
-        relay_engine_lanzador::lanzador::cuota::marcas(self.root).iter().any(|m| m == harness)
+        relay_engine_lanzador::lanzador::cuota::marcas(self.root)
+            .iter()
+            .any(|m| m == harness)
     }
     fn omitir(&mut self, motivo: &str) {
-        println!("{}", relay_engine_base::lanzador::tick::omitido(self.root, motivo));
+        println!(
+            "{}",
+            relay_engine_base::lanzador::tick::omitido(self.root, motivo)
+        );
     }
     fn rechazo(&mut self, c: &mut Candidato, harness: &str) -> Option<String> {
         // RUST-94: the port constants are frozen in the core
@@ -360,14 +389,16 @@ impl<G: Git> Tick for TickReal<'_, G> {
         None
     }
     fn bloquear(&mut self, c: &mut Candidato, error: &str) -> bool {
-        let hecho = relay_engine::lanzador::reserva::bloquear(self.root, c, error, &ahora_iso()).unwrap_or(false);
+        let hecho = relay_engine::lanzador::reserva::bloquear(self.root, c, error, &ahora_iso())
+            .unwrap_or(false);
         if hecho {
             relay_engine::lanzador::aviso::avisar(self.root, self.relay, &c.datos, error);
         }
         hecho
     }
     fn reclamar(&mut self, c: &mut Candidato) -> Result<(), String> {
-        relay_engine::lanzador::reserva::reclamar(self.root, c, std::process::id(), &ahora_iso()).map(|_| ())
+        relay_engine::lanzador::reserva::reclamar(self.root, c, std::process::id(), &ahora_iso())
+            .map(|_| ())
     }
     fn proyectar(&mut self, id: &str, cambio: &str) {
         let _ = actualizar(
@@ -384,7 +415,9 @@ impl<G: Git> Tick for TickReal<'_, G> {
         let Some(o) = self.opencode.as_ref() else {
             return;
         };
-        for m in relay_engine_entrega::lanzador::reap::muertos(self.root, &|sid| o.ultimo_fallo(sid)) {
+        for m in
+            relay_engine_entrega::lanzador::reap::muertos(self.root, &|sid| o.ultimo_fallo(sid))
+        {
             let _ = actualizar(
                 self.root,
                 &m.id,

@@ -4,11 +4,11 @@
 //! `Mergeada`/`Cerrado` events say it and `relay estado` reads them. Only
 //! a close that left something to do (the checkout lagged) notifies.
 
-use relay_engine::avisos_real::{config_de, EntornoReal};
 use crate::cierre::cerrar;
 use relay_avisos::envio::{enviar, hecho_merge, Entorno, Envio};
 use relay_config::po_de;
 use relay_core::json::texto;
+use relay_engine::avisos_real::{config_de, EntornoReal};
 use relay_git::arbol::GitCli;
 use relay_request::alarmas::retirar_rojos_mergeados;
 use relay_request::recibo_escritor::{self, Cambio};

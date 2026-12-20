@@ -395,7 +395,8 @@ pub fn registrar(root: &Path, resultado: &Resultado) {
         ),
     };
     relay_engine_base::consumidor::linea(
-        &relay_engine_base::lanzador::tick::qdir(root).join(relay_engine_base::lanzador::tick::TICK_LOG),
+        &relay_engine_base::lanzador::tick::qdir(root)
+            .join(relay_engine_base::lanzador::tick::TICK_LOG),
         &linea,
     );
 }
