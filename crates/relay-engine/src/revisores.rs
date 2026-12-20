@@ -282,39 +282,116 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
     Ok(ids)
 }
 
+/// The review entries of `pedido` still in the queue (pending or claimed).
+fn de_pedido(root: &Path, pedido: &str) -> Vec<relay_log::QueueEntry> {
+    entradas(root)
+        .into_iter()
+        .filter(|e| {
+            e.data.get("revisado").and_then(Value::as_str) == Some(pedido)
+                && !e.suffix.ends_with(relay_log::DISCARDED_SUFFIX)
+        })
+        .collect()
+}
+
+/// Writes the discarded row of one review entry `datos`, with `motivo` and
+/// the `extra` fields, then removes its live file `ruta`: the one discard
+/// writer of a review (new head, terminal request, processed claim).
+fn descartar(
+    root: &Path,
+    datos: &Value,
+    ruta: Option<&Path>,
+    motivo: &str,
+    extra: &[(&str, Value)],
+) -> Result<(), String> {
+    let id = texto(datos, "id");
+    if id.is_empty() {
+        return Ok(());
+    }
+    let mut nuevos = datos.clone();
+    if let Some(m) = nuevos.as_object_mut() {
+        m.insert("status".into(), json!("descartado"));
+        m.insert("motivo".into(), json!(motivo));
+        for (k, v) in extra {
+            m.insert((*k).to_string(), v.clone());
+        }
+    }
+    let destino = qdir(root).join(format!("{id}{}", relay_log::DISCARDED_SUFFIX));
+    reserva::escribir(root, &destino, &nuevos, &crate::consumidor::ahora_iso())?;
+    if let Some(ruta) = ruta.filter(|r| !r.as_os_str().is_empty()) {
+        let _ = std::fs::remove_file(ruta);
+    }
+    Ok(())
+}
+
 /// Retires the pending reviews of other heads of `pedido`: a review of a head
 /// that is no longer the registered one is obsolete by construction. Claims
 /// already running are left to finish; their result is discarded on arrival
 /// by the head check.
 fn superseder(root: &Path, pedido: &str, head: &str) -> Result<(), String> {
-    let cuando = crate::consumidor::ahora_iso();
-    for entrada in entradas(root) {
-        let datos = &entrada.data;
-        if datos.get("revisado").and_then(Value::as_str) != Some(pedido)
-            || datos.get("head").and_then(Value::as_str) == Some(head)
+    for entrada in de_pedido(root, pedido) {
+        if entrada.data.get("head").and_then(Value::as_str) == Some(head)
+            || entrada.suffix.ends_with(relay_log::CLAIM_SUFFIX)
         {
             continue;
         }
-        let sufijo = entrada.suffix.as_str();
-        if sufijo.ends_with(relay_log::CLAIM_SUFFIX)
-            || sufijo.ends_with(relay_log::DISCARDED_SUFFIX)
-        {
-            continue;
-        }
-        let id = datos.get("id").and_then(Value::as_str).unwrap_or("");
-        let mut nuevos = datos.clone();
-        if let Some(m) = nuevos.as_object_mut() {
-            m.insert("status".into(), json!("descartado"));
-            m.insert("motivo".into(), json!("head nuevo registrado"));
-            m.insert("superseded_by_head".into(), json!(head));
-        }
-        let destino = qdir(root).join(format!("{id}{}", relay_log::DISCARDED_SUFFIX));
-        reserva::escribir(root, &destino, &nuevos, &cuando)?;
-        if !entrada.path.as_os_str().is_empty() {
-            let _ = std::fs::remove_file(&entrada.path);
-        }
+        descartar(
+            root,
+            &entrada.data,
+            Some(&entrada.path),
+            "head nuevo registrado",
+            &[("superseded_by_head", json!(head))],
+        )?;
     }
     Ok(())
+}
+
+/// Runs the engine's `StopReviewers` effect (REVISOR-MUERE-CON-PEDIDO): a
+/// merged, closed or discarded `pedido` keeps no review. Every pending round
+/// is retired; a claimed one first has its session stopped through
+/// `detener` (production: [`detener_sesion`]). A claim whose stop is
+/// unproven stays and is named in the error, so the outbox row retries.
+pub fn detener_ronda(
+    root: &Path,
+    pedido: &str,
+    detener: &dyn Fn(&Value) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut sin_prueba = Vec::new();
+    for entrada in de_pedido(root, pedido) {
+        let corre = entrada.suffix.ends_with(relay_log::CLAIM_SUFFIX)
+            && !texto(&entrada.data, "session").is_empty();
+        if corre {
+            if let Err(e) = detener(&entrada.data) {
+                sin_prueba.push(format!("{}: {e}", texto(&entrada.data, "id")));
+                continue;
+            }
+        }
+        descartar(
+            root,
+            &entrada.data,
+            Some(&entrada.path),
+            "pedido terminal",
+            &[],
+        )?;
+    }
+    if sin_prueba.is_empty() {
+        Ok(())
+    } else {
+        Err(sin_prueba.join("; "))
+    }
+}
+
+/// Stops one reviewer's session through the harness that runs it, with the
+/// process its launch recorded.
+pub fn detener_sesion(entry: &Value) -> Result<(), String> {
+    match relay_harness::fabrica::detener_de_recibo(
+        texto(entry, "harness"),
+        texto(entry, "session"),
+        texto(entry, "id"),
+        crate::reacciones::proceso_dev(entry),
+    ) {
+        relay_core::proceso::Detencion::Probada(_) => Ok(()),
+        relay_core::proceso::Detencion::SinPrueba(razon) => Err(razon),
+    }
 }
 
 /// Records the reviewer session on its queue entry (a review is not a pedido
@@ -1164,22 +1241,8 @@ fn recibir(
 
 /// Retires a processed claim: the terminal queue row, then the claim file.
 fn retirar(root: &Path, entry: &Value, motivo: &str) {
-    let id = texto(entry, "id");
-    if id.is_empty() {
-        return;
-    }
-    let mut datos = entry.clone();
-    if let Some(m) = datos.as_object_mut() {
-        m.insert("status".into(), json!("descartado"));
-        m.insert("motivo".into(), json!(motivo));
-    }
-    let destino = qdir(root).join(format!("{id}{}", relay_log::DISCARDED_SUFFIX));
-    let cuando = crate::consumidor::ahora_iso();
-    if reserva::escribir(root, &destino, &datos, &cuando).is_ok() {
-        if let Some(ruta) = entry.get("_path").and_then(Value::as_str) {
-            let _ = std::fs::remove_file(ruta);
-        }
-    }
+    let ruta = entry.get("_path").and_then(Value::as_str).map(Path::new);
+    let _ = descartar(root, entry, ruta, motivo, &[]);
 }
 
 /// One line for `revisar ok`: the reviewer verdicts of the current head, or
@@ -2239,5 +2302,174 @@ mod pruebas {
             "{escalados:?}"
         );
         assert_eq!(estado_p1(&c), "PrAbierta");
+    }
+
+    // REVISOR-MUERE-CON-PEDIDO: a review claim of `P-1` that has no session
+    // yet, `lente` at `h`.
+    fn reclamo_sin_sesion(c: &Caso, h: &str, lente: &str) {
+        let rid = id("P-1", h, lente);
+        let datos = json!({
+            "id": rid, "rol": ROL, "revisado": "P-1", "head": h,
+            "lente": lente, "lentes": [lente],
+            "ticket": "T-1", "pm": "PM-1", "harness": "opencode",
+            "status": "launching",
+            "expected": dir(&c.root).join(format!("{rid}.json")).to_string_lossy(),
+        });
+        reserva::escribir(
+            &c.root,
+            &qdir(&c.root).join(format!("{rid}.json.claim")),
+            &datos,
+            "2026-12-19T00:00:00Z",
+        )
+        .unwrap();
+    }
+
+    fn cerrar_p1(c: &Caso) {
+        use relay_core::evento::{Actor, Evento, Instante};
+        let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+        let evento = Evento::Cerrado {
+            pedido: PedidoId::nuevo("P-1").unwrap(),
+            actor: Actor::nuevo("mergear").unwrap(),
+            en: Instante::nuevo("2026-12-19T00:02:00Z").unwrap(),
+        };
+        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
+        relay_log::registrar(&mut base, &evento, &format!("test/cerrar#{n}"), None).unwrap();
+    }
+
+    // REVISOR-MUERE-CON-PEDIDO (a): closing the order retires its reviewers
+    // through the engine's effects, and no `RevisionCaida` lands afterwards.
+    #[test]
+    fn a_closed_order_retires_its_reviewers_and_records_no_failure() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        reclamo_sin_sesion(&c, &h, LENTE_INVERSO);
+        cerrar_p1(&c);
+        pasar_efectos(&c);
+        let vivas: Vec<_> = cola(&c)
+            .into_iter()
+            .filter(|e| !e.suffix.ends_with(relay_log::DISCARDED_SUFFIX))
+            .map(|e| e.name)
+            .collect();
+        assert!(vivas.is_empty(), "the close retired the round: {vivas:?}");
+        let tarde = 1_800_000_000.0;
+        procesar(
+            &c.root,
+            &|_: &Value| Viveza::Muerta,
+            &entorno(),
+            &GitCli,
+            tarde,
+        );
+        assert!(revisiones(&c).is_empty(), "{:?}", revisiones(&c));
+    }
+
+    // REVISOR-MUERE-CON-PEDIDO (b): a claim that outlived its closed order
+    // (the stop is still unproven) records no failure: the table rejects it.
+    #[test]
+    fn a_late_claim_of_a_closed_order_records_no_failure() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let ts = reclamo(
+            &c,
+            &h,
+            LENTE_INVERSO,
+            &[LENTE_INVERSO],
+            "2026-12-19T00:00:00Z",
+        );
+        cerrar_p1(&c);
+        procesar(
+            &c.root,
+            &|_: &Value| Viveza::Muerta,
+            &entorno(),
+            &GitCli,
+            ts + 10.0,
+        );
+        assert!(revisiones(&c).is_empty(), "{:?}", revisiones(&c));
+        assert!(
+            cola(&c)
+                .iter()
+                .all(|e| !e.suffix.ends_with(relay_log::CLAIM_SUFFIX)),
+            "the claim is retired all the same"
+        );
+    }
+
+    // REVISOR-MUERE-CON-PEDIDO (c): the stop reaches a running reviewer's
+    // session; an unproven stop keeps its claim for the next pass.
+    #[test]
+    fn stopping_the_reviewers_stops_each_running_session() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let lentes = [LENTE_INVERSO, LENTE_COMPORTAMIENTO];
+        reclamo(&c, &h, LENTE_INVERSO, &lentes, "2026-12-19T00:00:00Z");
+        reclamo(
+            &c,
+            &h,
+            LENTE_COMPORTAMIENTO,
+            &lentes,
+            "2026-12-19T00:00:00Z",
+        );
+        let pedidas = std::cell::RefCell::new(Vec::new());
+        let detener = |e: &Value| {
+            pedidas.borrow_mut().push(texto(e, "session").to_string());
+            if texto(e, "lente") == LENTE_INVERSO {
+                Ok(())
+            } else {
+                Err("sin prueba".to_string())
+            }
+        };
+        let err = detener_ronda(&c.root, "P-1", &detener).unwrap_err();
+        assert!(err.contains("sin prueba"), "{err}");
+        let mut pedidas = pedidas.into_inner();
+        pedidas.sort();
+        assert_eq!(pedidas, ["ses_comportamiento", "ses_inverso"]);
+        let reclamos: Vec<_> = cola(&c)
+            .into_iter()
+            .filter(|e| e.suffix.ends_with(relay_log::CLAIM_SUFFIX))
+            .map(|e| texto(&e.data, "lente").to_string())
+            .collect();
+        assert_eq!(reclamos, [LENTE_COMPORTAMIENTO], "only the unproven stays");
+        detener_ronda(&c.root, "P-1", &|_: &Value| Ok(())).unwrap();
+        assert!(cola(&c)
+            .iter()
+            .all(|e| e.suffix.ends_with(relay_log::DISCARDED_SUFFIX)));
+    }
+
+    // REVISOR-MUERE-CON-PEDIDO (d): a live reviewer never makes its ticket
+    // "in progress": the board leaves review receipts out.
+    #[test]
+    fn the_board_leaves_reviewers_out() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        reclamo(
+            &c,
+            &h,
+            LENTE_INVERSO,
+            &[LENTE_INVERSO],
+            "2026-12-19T00:00:00Z",
+        );
+        let gestion = Path::new(&c.gestion);
+        let epic = gestion.join("epic-x");
+        std::fs::create_dir_all(&epic).unwrap();
+        std::fs::write(
+            epic.join("STATUS.md"),
+            "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n\
+             |---|---|---|---|---|---|---|\n\
+             | T-1 x | PM-1 | — | reported | dev | — | 2026-12-19 |\n",
+        )
+        .unwrap();
+        let rid = id("P-1", &h, LENTE_INVERSO);
+        let tablero = crate::tablero::tablero_de(gestion);
+        assert!(
+            !tablero.recibos.contains_key(&rid),
+            "no receipt of a reviewer"
+        );
+        assert!(
+            tablero.lanzamientos.iter().all(|l| texto(l, "id") != rid),
+            "no launch of a reviewer"
+        );
+        assert!(!tablero.vivos.contains(&rid));
     }
 }

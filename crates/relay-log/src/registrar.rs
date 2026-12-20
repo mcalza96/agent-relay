@@ -175,6 +175,15 @@ pub(crate) fn escribir(
                     params![clave, relay_core::efecto::DESTINO_DETENER, cuerpo],
                 )?;
             }
+            Efecto::StopReviewers => {
+                // One stop per order: merge, close and discard share the key.
+                let cuerpo = serde_json::json!({"pedido": evento.pedido().as_str(), "tipo": "StopReviewers"}).to_string();
+                let clave = format!("{}:detener-revisores", evento.pedido().as_str());
+                tx.execute(
+                    "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts) VALUES(?1, ?2, ?3, NULL)",
+                    params![clave, relay_core::efecto::DESTINO_DETENER_REVISORES, cuerpo],
+                )?;
+            }
             Efecto::RetirarWorktree { pedido } => {
                 let cuerpo =
                     serde_json::json!({"pedido": pedido.as_str(), "tipo": "RetirarWorktree"})
