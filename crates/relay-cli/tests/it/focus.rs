@@ -111,6 +111,34 @@ fn check_no_menciona_lineas_y_las_ignora() {
 }
 
 #[test]
+fn la_plantilla_de_focus_pasa_el_check() {
+    let plantilla = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/FOCUS.md");
+    let mut cmd = relay_core::testkit::bin::relay!();
+    cmd.arg("focus").arg("check").arg(&plantilla);
+    let salida = cmd.output().unwrap();
+    let texto = String::from_utf8_lossy(&salida.stdout);
+    assert_eq!(
+        salida.status.code(),
+        Some(0),
+        "la plantilla pasa focus check:\n{texto}"
+    );
+    assert!(texto.trim().is_empty(), "sin banderas:\n{texto}");
+}
+
+#[test]
+fn stale_days_es_error_de_uso() {
+    let dir = gestion();
+    let (rc, texto, error) = relay(&["focus", "check", "--stale-days", "30"], &dir);
+    assert_eq!(rc, 2, "--stale-days ya no existe");
+    assert!(!texto.contains("30"), "no toma 30 como archivo:\n{texto}");
+    assert!(
+        error.contains("--stale-days"),
+        "el error nombra el flag:\n{error}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn el_flag_line_ya_no_existe() {
     let dir = gestion();
     let (rc, _, _) = relay(&["focus", "anchor", "--line", "ui"], &dir);

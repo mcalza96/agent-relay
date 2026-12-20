@@ -108,6 +108,11 @@ fn ancla_compone_proyecto_y_epica() {
         texto.contains("[pendientes]"),
         "trae el bloque de pendientes"
     );
+    assert!(texto.contains("PO:"), "el bloque es del PO");
+    assert!(
+        !texto.contains("[ancla]"),
+        "el foco válido no deja banderas"
+    );
 }
 
 #[test]

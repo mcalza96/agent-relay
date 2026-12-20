@@ -22,9 +22,21 @@ pub(crate) fn cmd_check(args: &[String]) -> i32 {
                     .unwrap_or(12000);
                 i += 2;
             }
+            "--stale-days" => {
+                eprintln!(
+                    "relay focus check: --stale-days was removed; there is no staleness window"
+                );
+                return 2;
+            }
             a if !a.starts_with('-') && archivo.is_none() => {
                 archivo = Some(a.to_string());
                 i += 1;
+            }
+            a if a.starts_with('-') => {
+                eprintln!(
+                    "uso: relay focus check FILE [--max-anchor-lines N] [--max-anchor-bytes N]"
+                );
+                return 2;
             }
             _ => {
                 i += 1;

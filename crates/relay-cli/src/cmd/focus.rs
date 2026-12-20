@@ -56,22 +56,7 @@ pub(crate) fn gestion_del_foco(foco: &Path) -> PathBuf {
 
 /// `EPIC.md` of every `epic-*` dir under the gestion, sorted.
 pub(crate) fn epicas(gestion: &Path) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(gestion) else {
-        return Vec::new();
-    };
-    let mut rutas: Vec<PathBuf> = rd
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("epic-"))
-        })
-        .map(|p| p.join("EPIC.md"))
-        .filter(|p| p.is_file())
-        .collect();
-    rutas.sort();
-    rutas
+    relay_board::filas::tableros(gestion, "EPIC.md")
 }
 
 /// The epic a path belongs to: its `EPIC.md`, or the one of its `epic-*`
