@@ -7,7 +7,7 @@ use relay_engine::wakeup_config;
 const PROYECTO_F2: &str = "[roles.po]\nbuzon = \"PO\"\n\
     [roles.tecnica]\nbuzon = \"tec\"\nacciones = []\n\
     [por_defecto.tecnica]\nbuzon = \"tec\"\n\
-    [topes]\npm_rotar_tokens = 123.0\ndp_tope_reenvios = 7\n\
+    [topes]\ndp_tope_reenvios = 7\n\
     ventana_wake_s = 60\ndp_aviso_max_mensajes = 3\ndp_aviso_max_chars = 100\n\
     bloqueo_stale_min = 42\ninactividad_min = 61\ndp_turno_sin_tokens_s = 301\n";
 

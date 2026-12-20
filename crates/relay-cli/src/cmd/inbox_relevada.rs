@@ -17,14 +17,11 @@ use relay_harness::reclamo::Contexto;
 use relay_harness::sesion::Opencode;
 use serde_json::Value;
 
-/// A mailbox with a managed session: a `PM-` line, the PO, or a declared
-/// mailbox of a role with a session (`po`, `tecnica`).
+/// A mailbox with a managed session: the PO, or a declared mailbox of a
+/// role with a session (`po`, `tecnica`).
 fn gestionado(root: &Path, buzon: &str) -> bool {
     if buzon.is_empty() {
         return false;
-    }
-    if buzon.starts_with("PM-") {
-        return true;
     }
     if relay_config::buzon_de_rol_en(root, "po").as_deref() == Some(buzon) {
         return true;
@@ -270,7 +267,7 @@ fn reclamos(root: &Path, sesion: &str, entorno: &dyn Entorno) -> (Vec<String>, O
                 .find(|c: char| !relay_core::texto::es_palabra_extendida(c))
                 .unwrap_or(t.len());
             let nombre = &t[..fin];
-            if relay_config::es_nombre_po(nombre) || nombre.starts_with("PM-") {
+            if relay_config::es_nombre_po(nombre) {
                 suma(plain(nombre));
             }
         }

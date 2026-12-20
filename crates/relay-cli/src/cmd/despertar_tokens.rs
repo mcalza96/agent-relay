@@ -1,9 +1,9 @@
 //! Wake support moved out of `despertar.rs` (TOKENS-MUESTREO-DEUDA).
 //!
 //! `despertar.rs` keeps the wake orchestration (`run`, `despertar`) and only
-//! calls into this module: the notice body (`aviso`), the confirmed delivery
-//! (`Confirmando`) and the native token sampler (`muestrear_tokens`,
-//! `repo_principal`, `Puerto`). Pure move, no new logic.
+//! calls into this module: the notice body (`aviso`) and the confirmed
+//! delivery (`Confirmando`). `repo_principal` names the app checkout a wake
+//! runs in.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
@@ -12,13 +12,8 @@ use std::time::{Duration, Instant};
 
 use relay_core::entorno::{Entorno, Sistema};
 use relay_engine::despertar::registrar;
-use relay_harness::sesion::Opencode;
-use relay_harness::sesiones_decision::should_rotate;
 use relay_harness::Harness;
 use relay_notify::format::{message_line, Message};
-use relay_notify::mailbox::Mailbox;
-use relay_observe::observar::tokens;
-use serde_json::{Map, Value};
 
 /// Rules appended to every notice (`wake.py::REGLAS_AVISO`, same words).
 pub const REGLAS_AVISO: &str = "Un [encargo] se hace y se responde con el resultado —el commit, \
@@ -194,125 +189,8 @@ pub fn aviso(
     (partes.join("\n"), ids)
 }
 
-/// Native token sampler for PO/PM sessions (TOKENS-MUESTREO-NATIVO).
-///
-/// Ports `wakeup/token_samples.py` (deleted): one pass over every PO/PM
-/// session of the registry reads totals through the harness port
-/// ([`relay_harness::detalle`]), diffs with [`tokens::diferencia`] and
-/// rotates over the cache cap through the same port in this step.
-/// Best-effort: any failure reads as no sample, never as a wake failure.
-///
-/// Single token source (TOKENS-FUENTE-UNICA-B): measure 4 reads the same
-/// store message rows through the port, so this sampler writes no
-/// `tokens.jsonl` any more. The pass still runs for the rotation and the
-/// sample baseline (`tokens-muestras` in `eventos.db`).
-pub(crate) fn muestrear_tokens(inbox: &Path) {
-    let gestion = inbox
-        .parent()
-        .map_or_else(|| inbox.to_path_buf(), Path::to_path_buf);
-    let registros = match relay_harness::sesiones::load(inbox) {
-        Ok(r) => r,
-        Err(_) => return,
-    };
-    let cfg = match relay_engine::wakeup_config::leer_para(Some(&gestion)) {
-        Ok(c) => c,
-        Err(_) => return,
-    };
-    let po = relay_config::po_de(&cfg);
-    let mut sesiones: Vec<tokens::Sesion> = Vec::new();
-    let mut fichas: BTreeMap<String, tokens::Ficha> = BTreeMap::new();
-    for (buzon, entrada) in &registros {
-        let tarjeta = match entrada.as_object() {
-            Some(t) => t,
-            None => continue,
-        };
-        let sid = match tarjeta
-            .get("id")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
-            Some(s) => s,
-            None => continue,
-        };
-        let harness = match tarjeta
-            .get("harness")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
-            Some(h) => h,
-            None => continue,
-        };
-        if relay_harness::sesiones::truthy(tarjeta.get("creating")) {
-            continue;
-        }
-        sesiones.push(tokens::Sesion {
-            buzon: buzon.clone(),
-            sid: sid.to_string(),
-            harness: harness.to_string(),
-            modelo: tarjeta
-                .get("modelo")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-        });
-        fichas.insert(
-            buzon.clone(),
-            tokens::Ficha {
-                gestionada: relay_engine::wakeup_config::gestionada(buzon, &cfg),
-                es_pm: relay_config::roles::es_pm(buzon, &cfg),
-            },
-        );
-    }
-    if sesiones.is_empty() {
-        return;
-    }
-    // FUENTE-UNICA-S9: the sample baseline lives in `eventos.db` under
-    // this key; the frozen `tokens-muestras.json` file only fills
-    // baselines recorded before the cut.
-    let mut estado: Map<String, Value> = match relay_log::estado::leer(inbox, "tokens-muestras")
-        .and_then(|t| serde_json::from_str::<Map<String, Value>>(&t).ok())
-    {
-        Some(mapa) => mapa,
-        None => {
-            let ruta_estado = gestion.join(".sesiones").join("tokens-muestras.json");
-            std::fs::read_to_string(&ruta_estado)
-                .ok()
-                .and_then(|t| serde_json::from_str(&t).ok())
-                .unwrap_or_default()
-        }
-    };
-    let ts = relay_core::entorno::epoch_now();
-    let ctx = tokens::Contexto {
-        ts,
-        ahora_iso: tokens::ahora_iso_utc(ts),
-        intervalo: tokens::MUESTRA_CADA_S,
-        tope: cfg.topes.pm_rotar_tokens,
-        po: po.clone(),
-    };
-    let tienda = sesiones
-        .iter()
-        .any(|s| s.harness == "opencode" || s.harness.is_empty())
-        .then(|| Opencode::del_entorno(&Sistema))
-        .flatten();
-    let mut puerto = Puerto {
-        tienda,
-        inbox: inbox.to_path_buf(),
-        fichas: fichas.clone(),
-        po,
-        tope: ctx.tope,
-        repo: repo_principal(&gestion),
-    };
-    let (_, toco_estado) = tokens::pasada(&sesiones, &fichas, &mut estado, &ctx, &mut puerto);
-    if toco_estado {
-        let _ = relay_log::estado::guardar(
-            inbox,
-            "tokens-muestras",
-            &serde_json::to_string(&estado).unwrap_or_default(),
-        );
-    }
-}
-
 /// Main repo of this inbox: first registered project with a git tree whose
-/// gestion is this one (what the Python sampler resolved via `home`).
+/// gestion is this one.
 pub(crate) fn repo_principal(gestion: &Path) -> Option<String> {
     let casa = Sistema
         .var("AGENT_RELAY_DIR")
@@ -332,85 +210,10 @@ pub(crate) fn repo_principal(gestion: &Path) -> Option<String> {
         .map(|e| e.repo.clone())
 }
 
-/// The sampler port: totals and rotation through the harness port, without
-/// naming harnesses in [`tokens`]. Non-opencode sessions read as no data
-/// (blind row, like the Python sampler's failed `crear`).
-struct Puerto {
-    tienda: Option<Opencode>,
-    inbox: PathBuf,
-    fichas: BTreeMap<String, tokens::Ficha>,
-    po: String,
-    tope: f64,
-    repo: Option<String>,
-}
-
-impl tokens::Puerto for Puerto {
-    fn totales(&self, sid: &str) -> Option<tokens::Totales> {
-        let t = self.tienda.as_ref()?.totales_sesion(sid)?;
-        Some(tokens::Totales {
-            entrada: t.get("entrada").and_then(Value::as_i64)?,
-            cache: t.get("cache").and_then(Value::as_i64)?,
-            salida: t.get("salida").and_then(Value::as_i64)?,
-        })
-    }
-
-    fn relevar(&mut self, buzon: &str, sid: &str, cache: i64) -> bool {
-        let Some(tienda) = self.tienda.as_ref() else {
-            return false;
-        };
-        let (gestionada, es_pm) = self
-            .fichas
-            .get(buzon)
-            .map_or((false, false), |f| (f.gestionada, f.es_pm));
-        let candado = self.inbox.join(format!(".wake-{buzon}.lock"));
-        let Ok(_guardia) = relay_core::fs::try_lock_path(&candado) else {
-            return false;
-        };
-        let rota = should_rotate(
-            gestionada,
-            es_pm,
-            buzon == self.po,
-            Some(cache),
-            self.tope,
-            tienda.estado_cadena(sid),
-            tienda.presente(sid),
-            true,
-        );
-        if !rota {
-            return false;
-        }
-        let Some(repo) = self.repo.as_deref() else {
-            return false;
-        };
-        let Some(nueva) = crate::wake_pm::relevar(&self.inbox, buzon, sid, repo) else {
-            return false;
-        };
-        if nueva.is_empty() || nueva == sid {
-            return false;
-        }
-        let _ = registrar(
-            &self.inbox,
-            buzon,
-            &format!("pm-rotado {sid} -> {nueva} cache={cache}"),
-            relay_core::entorno::epoch_now(),
-            0,
-        );
-        let hay = Mailbox::new(&self.inbox, buzon)
-            .and_then(|b| b.messages())
-            .map(|ms| ms.iter().any(|m| m.unread()))
-            .unwrap_or(false);
-        if hay {
-            let _ = crate::despertar::despertar(&self.inbox, buzon);
-        }
-        true
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn msg(id: &str, texto: &str) -> Message {
         Message {
@@ -475,51 +278,5 @@ mod tests {
         let (texto, ids) = aviso("/g", "PM-a", &ms, &HashSet::new(), "", &topes);
         assert_eq!(ids, vec!["M-1".to_string()]);
         assert!(texto.contains("quedan 1: M-2"));
-    }
-
-    #[test]
-    fn a_pass_advances_the_baseline_without_writing_tokens_jsonl() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let gestion = dir.path();
-        let inbox = gestion.join("inbox");
-        std::fs::create_dir_all(&inbox).expect("inbox");
-        std::fs::write(
-            inbox.join(".pm-sessions.json"),
-            r#"{"PM-a":{"harness":"opencode","id":"ses_1"}}"#,
-        )
-        .expect("registro");
-        let db_path = dir.path().join("opencode.db");
-        crate::despertar_fixture::sembrar_opencode(&db_path);
-        std::fs::create_dir_all(gestion.join(".sesiones")).expect("sesiones");
-        let viejo = relay_core::entorno::epoch_now() - 3600.0;
-        std::fs::write(
-            gestion.join(".sesiones").join("tokens-muestras.json"),
-            format!(
-                "{{\"ses_1\":{{\"ts\":{viejo},\"totales\":{{\"entrada\":1,\"cache\":2,\"salida\":3}}}}}}"
-            ),
-        )
-        .expect("estado");
-        let antes = std::env::var_os("OPENCODE_DB");
-        std::env::set_var("OPENCODE_DB", &db_path);
-        let linea = crate::despertar::despertar(&inbox, "PM-a");
-        match antes {
-            Some(v) => std::env::set_var("OPENCODE_DB", v),
-            None => std::env::remove_var("OPENCODE_DB"),
-        }
-        assert_eq!(linea, "nothing new unread");
-        // Single token source: no sampler ledger any more (measure 4 reads
-        // the store rows through the port); the baseline still advances.
-        assert!(
-            !gestion.join(".sesiones").join("tokens.jsonl").exists(),
-            "the sampler writes no tokens.jsonl"
-        );
-        let estado = relay_log::estado::leer(&inbox, "tokens-muestras").expect("baseline row");
-        let estado: Value = serde_json::from_str(&estado).expect("baseline json");
-        let totales = &estado["ses_1"]["totales"];
-        assert_eq!(
-            totales,
-            &json!({"entrada": 10, "cache": 20, "salida": 30}),
-            "{estado}"
-        );
     }
 }
