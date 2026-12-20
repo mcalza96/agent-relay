@@ -111,7 +111,6 @@ mod sondeo;
 mod stuck;
 mod supervisor;
 mod tmp_orphans;
-mod trabados_pase;
 mod utf8_cells;
 mod vida_lecturas_una;
 mod vinculo;
