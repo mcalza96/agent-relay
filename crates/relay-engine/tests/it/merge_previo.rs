@@ -331,11 +331,14 @@ mod arbol_antes_de_cola {
     use relay_engine::merge_encolar::{encolar_merge, Encargo, Salida};
 
     /// The machine registry of the test: slots and disk floor isolated.
+    /// The floor must be positive: `disco_min_gb` ignores 0 and falls back
+    /// to the 20 GB default, which made these tests fail whenever the host
+    /// had less than 20 GB free.
     fn maquina(dir: &Path) {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(
             dir.join("config.toml"),
-            "[topes]\ngate_disco_min_gb = 0.0\n[resources]\nheavy_slots = 1\n",
+            "[topes]\ngate_disco_min_gb = 0.001\n[resources]\nheavy_slots = 1\n",
         )
         .unwrap();
     }
