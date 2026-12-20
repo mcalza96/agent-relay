@@ -1057,10 +1057,11 @@ pub(crate) fn avisar_fila(
             if let Some(pr) = fila.pr {
                 let mut tomado = false;
                 for id in relay_request::recibos::pedidos_de_pr(&root, pr) {
-                    match relay_engine::rework::tras_devuelto(&root, &id) {
+                    match relay_engine::rework::reaccionar_al_rojo(&root, &id) {
                         Ok(
                             relay_engine::rework::Obra::Relanzado { .. }
-                            | relay_engine::rework::Obra::Retocado { .. },
+                            | relay_engine::rework::Obra::Retocado { .. }
+                            | relay_engine::rework::Obra::Reencolado { .. },
                         ) => tomado = true,
                         Ok(_) => {}
                         Err(e) => eprintln!("aviso: rework {id}: {e}"),

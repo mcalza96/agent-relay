@@ -2,6 +2,8 @@
 //! `mergear --pr N` reencola el mismo head y registra `EncoladaMerge`;
 //! el tercer rojo se rechaza; un rojo en un test que la PR sí toca
 //! devuelve el pedido como hoy. A través de `mergear`, que ya existe.
+//! UNA-REACCION-AL-ROJO: la reacción del motor (`reaccionar_al_rojo`) decide con
+//! el mismo dictamen y reencola sin relanzar dev.
 //!
 //! Montaje como `merge_cli.rs` (recibo con sus eventos, RONDA-POR-HEAD):
 //! el primer `mergear` deja Firmada + EncoladaMerge tipadas; el rojo se
@@ -422,7 +424,6 @@ fn el_reencolado_exige_al_pm_o_al_po() {
         root: &c.root,
         gestion: &c.gestion,
         pedido: "T-1",
-        pr: 7,
         head: &c.head,
         pm: Some(ACTOR),
         actor,
@@ -453,4 +454,158 @@ fn el_rojo_sin_resultados_reencola_y_el_rojo_mudo_no() {
     let salida = mergear(&por_pr(&c, &f)).expect("el rojo sin resultados reencola");
     assert_eq!(salida["estado"], "merge-encolado", "{salida}");
     assert_eq!(encoladas_merge(&c), 2, "registra EncoladaMerge");
+}
+
+/// UNA-REACCION-AL-ROJO: la reacción al rojo (`reaccionar_al_rojo`) usa el mismo
+/// dictamen que el guard de `mergear`: un rojo ajeno reencola el mismo head
+/// sin relanzar dev, y la segunda entrada no repite la reacción.
+#[test]
+fn la_reaccion_al_rojo_reencola_una_vez_y_no_relanza_dev() {
+    let c = caso();
+    lanzar(&c);
+    recibo(&c);
+    let f = FakeGitHub::default();
+    primer_encolado(&c, &f);
+    rojo_merge(&c, 1);
+    entrega_verde(&c, &[TEST_ENTREGA]);
+    fila_roja(&c, FALLO_AJENO);
+    let antes: Vec<String> = relay_gate::cola_io::leer(&c.gestion)
+        .unwrap()
+        .into_iter()
+        .map(|x| x.id)
+        .collect();
+    let obra = relay_engine::rework::reaccionar_al_rojo_con(
+        &c.root,
+        "T-1",
+        Path::new("/no/existe/bin/relay"),
+    )
+    .unwrap();
+    assert!(
+        matches!(obra, relay_engine::rework::Obra::Reencolado { .. }),
+        "{obra:?}"
+    );
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let n: i64 = base
+        .query_row(
+            "SELECT COUNT(*) FROM eventos WHERE pedido = 'T-1' AND tipo = 'Reintentado'",
+            [],
+            |f| f.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 0, "sin dev: no Reintentado");
+    let despues = relay_gate::cola_io::leer(&c.gestion).unwrap();
+    assert_eq!(despues.len(), antes.len() + 1, "una fila nueva");
+    let nueva = despues
+        .iter()
+        .find(|x| !antes.contains(&x.id))
+        .expect("fila nueva");
+    assert_eq!(nueva.head.as_deref(), Some(c.head.as_str()));
+    // Segunda entrada: el pedido ya está EnColaMerge y no se repite.
+    let otra = relay_engine::rework::reaccionar_al_rojo_con(
+        &c.root,
+        "T-1",
+        Path::new("/no/existe/bin/relay"),
+    )
+    .unwrap();
+    assert_eq!(otra, relay_engine::rework::Obra::Ignorado);
+    assert_eq!(
+        relay_gate::cola_io::leer(&c.gestion).unwrap().len(),
+        despues.len()
+    );
+}
+
+/// Deja terminal la fila viva del primer encolado: en producción ya corrió.
+fn cerrar_filas(c: &Caso) {
+    let mut filas = relay_gate::cola_io::leer(&c.gestion).unwrap();
+    for f in &mut filas {
+        if f.estado == "encolado" {
+            f.estado = "rojo".into();
+        }
+    }
+    relay_gate::cola_io::escribir(&c.gestion, &filas).unwrap();
+}
+
+fn reintentados(c: &Caso) -> i64 {
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    base.query_row(
+        "SELECT COUNT(*) FROM eventos WHERE pedido = 'T-1' AND tipo = 'Reintentado'",
+        [],
+        |f| f.get(0),
+    )
+    .unwrap()
+}
+
+fn estado(c: &Caso) -> Estado {
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    relay_log::proyeccion::leer(&base, &pedido_id())
+        .unwrap()
+        .expect("proyección")
+        .estado()
+        .clone()
+}
+
+/// Un rojo ajeno listo para reaccionar: pedido devuelto, head firmado, entrega
+/// verde y fila roja con un fallo de otro módulo.
+fn rojo_ajeno(c: &Caso) {
+    lanzar(c);
+    recibo(c);
+    let f = FakeGitHub::default();
+    primer_encolado(c, &f);
+    rojo_merge(c, 1);
+    entrega_verde(c, &[TEST_ENTREGA]);
+    fila_roja(c, FALLO_AJENO);
+    cerrar_filas(c);
+}
+
+/// UNA-REACCION-AL-ROJO: la reacción y el drenador son la misma decisión; en
+/// cualquier orden queda un solo merge vivo, el mismo estado y ningún dev.
+#[test]
+fn el_mismo_rojo_da_la_misma_salida_en_cualquier_orden() {
+    let reaccion_primero = caso();
+    rojo_ajeno(&reaccion_primero);
+    let uno = relay_engine::rework::reaccionar_al_rojo_con(
+        &reaccion_primero.root,
+        "T-1",
+        Path::new("/no/existe/bin/relay"),
+    )
+    .unwrap();
+    assert!(
+        matches!(uno, relay_engine::rework::Obra::Reencolado { .. }),
+        "{uno:?}"
+    );
+    relay_engine::merge_auto::encolar_listas(
+        &reaccion_primero.root,
+        &GitCli,
+        &FakeGitHub::default(),
+        Path::new("/no/existe/bin/relay"),
+    )
+    .unwrap();
+
+    let drenador_primero = caso();
+    rojo_ajeno(&drenador_primero);
+    relay_engine::merge_auto::encolar_listas(
+        &drenador_primero.root,
+        &GitCli,
+        &FakeGitHub::default(),
+        Path::new("/no/existe/bin/relay"),
+    )
+    .unwrap();
+    let dos = relay_engine::rework::reaccionar_al_rojo_con(
+        &drenador_primero.root,
+        "T-1",
+        Path::new("/no/existe/bin/relay"),
+    )
+    .unwrap();
+    assert_eq!(dos, relay_engine::rework::Obra::Ignorado);
+
+    for c in [&reaccion_primero, &drenador_primero] {
+        assert_eq!(estado(c), Estado::EnColaMerge);
+        assert_eq!(reintentados(c), 0, "sin dev relaunch");
+        let vivas = relay_gate::cola_io::leer(&c.gestion)
+            .unwrap()
+            .into_iter()
+            .filter(|f| ["encolado", "corriendo", "espera"].contains(&f.estado.as_str()))
+            .count();
+        assert_eq!(vivas, 1, "un solo merge vivo");
+    }
 }
