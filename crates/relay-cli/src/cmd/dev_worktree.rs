@@ -95,8 +95,8 @@ const PRESCINDIBLES: &[&str] = &[
 pub fn is_native(args: &[String]) -> bool {
     match args.first().map(String::as_str) {
         Some(
-            "aprobar" | "registrar-pr" | "registrar-preview" | "revisar" | "mergear" | "retocar"
-            | "entregar" | "cerrar",
+            "aprobar" | "registrar-pr" | "registrar-preview" | "revisar" | "mergear" | "entregar"
+            | "cerrar",
         ) => true,
         Some("descartar" | "detener") => true,
         Some("reubicar" | "cerrar_tras_merge" | "migrar-descartes") => true,
@@ -259,9 +259,6 @@ pub fn run(args: &[String]) -> i32 {
     if accion == "mergear" {
         return crate::dev_worktree_mergear::run(args);
     }
-    if accion == "retocar" {
-        return crate::dev_worktree_retocar::run(args);
-    }
     if accion == "entregar" {
         return crate::dev_worktree_entregar::run(args);
     }
@@ -371,7 +368,6 @@ mod tests {
         ])));
         assert!(is_native(&v(&["soltar", "/g/inbox", "--pedido", "p"])));
         assert!(is_native(&v(&["aprobar", "/g/inbox", "--pr", "7"])));
-        assert!(is_native(&v(&["retocar", "/g/inbox", "--pedido", "p"])));
         assert!(is_native(&v(&["mergear", "/g/inbox", "--pr", "7"])));
     }
 

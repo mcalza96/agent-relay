@@ -60,7 +60,6 @@ pub fn estacion_de(cmd: &str) -> (&'static str, Tipo) {
         "dev_worktree registrar-pr" | "dev_worktree registrar-preview" => ("Registrar PR", T),
         "dev_worktree revisar"
         | "dev_worktree aprobar"
-        | "dev_worktree retocar"
         | "dev_worktree integrar"
         | "dev_worktree retener"
         | "dev_worktree soltar"
@@ -1189,7 +1188,6 @@ mod tests {
             "dev_worktree registrar-preview",
             "dev_worktree revisar",
             "dev_worktree aprobar",
-            "dev_worktree retocar",
             "dev_worktree integrar",
             "dev_worktree retener",
             "dev_worktree soltar",

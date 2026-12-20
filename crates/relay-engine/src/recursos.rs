@@ -2265,7 +2265,7 @@ mod signal_probes {
                 202,
                 50,
                 RELAY,
-                &[RELAY, "dev_worktree", "retocar", "--pedido", PEDIDO],
+                &[RELAY, "dev_worktree", "revisar", "--pedido", PEDIDO],
             ),
         ];
         assert!(entrega_en_curso(&tabla, PEDIDO, 0, 999));
