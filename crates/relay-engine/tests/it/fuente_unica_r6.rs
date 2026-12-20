@@ -442,11 +442,6 @@ fn mergear_by_pr_queues_from_a_base_row() {
     repo.write("a.txt", "dos\n").unwrap();
     repo.commit("pr").unwrap();
     let head = repo.head().to_string();
-    std::fs::write(
-        gestion.join(".sesiones/aprobaciones.jsonl"),
-        format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
-    )
-    .unwrap();
     let (dir, rama) = ubicacion(&project, "T-1");
     std::fs::write(
         root.join(".lanzar/log"),
@@ -466,6 +461,14 @@ fn mergear_by_pr_queues_from_a_base_row() {
                "pm": "PM-x", "preview": "",
                "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}}),
     );
+    crate::recibo_tipado::aprobar(
+        &root,
+        7,
+        &head,
+        relay_core::evento::ApprovalSource::Supervisor,
+        "tecnica",
+        None,
+    );
     let f = FakeGitHub::default();
     let out = mergear(&Mergear {
         root: &root,
@@ -480,25 +483,6 @@ fn mergear_by_pr_queues_from_a_base_row() {
     })
     .unwrap();
     assert_eq!(out["estado"], json!("merge-encolado"), "{out}");
-}
-
-/// Item 7 (`firma_nativa`): a live return on a base row brakes the merge.
-#[test]
-fn frenos_reads_a_return_from_a_base_row() {
-    use relay_engine::firma_nativa::frenos;
-    let (_tmp, root) = inbox();
-    stage_row(
-        &root,
-        "T-1",
-        "delivered",
-        ".delivery",
-        json!({"pr": 7, "pr_head": "a".repeat(40), "commit": "c1",
-               "revision": {"veredicto": "devuelve", "commit": "c1", "motivo": "falta test"}}),
-    );
-    assert_eq!(
-        frenos(&root, 7).unwrap(),
-        vec!["el PM devolvió el pedido T-1: falta test"]
-    );
 }
 
 /// Item 7 (`avisos_real`, `efectos_motor`): the PM destination and the

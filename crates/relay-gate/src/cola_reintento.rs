@@ -267,24 +267,6 @@ pub fn reintentar(
     })
 }
 
-/// What a fresh signature finds for its PR and head in the queue
-/// (FIRMA-REENCOLA-MERGE): the newest un-requeued merge row of the head
-/// decides, so one signature retries one failure and never resurrects a
-/// red for another motive.
-#[derive(Debug, Clone, PartialEq)]
-pub enum FirmaFila {
-    /// A wait or red for lack of signature went back to the queue: the new row id.
-    Reencolada(String),
-    /// A live merge row already covers this head: its run picks the
-    /// signature up at its start, nothing is queued.
-    Viva(String),
-    /// A red row for another motive covers this head: the signature
-    /// changes nothing, nothing is queued.
-    RojaOtra(String),
-    /// No merge row for this head: the caller runs the normal auto-merge.
-    Nada,
-}
-
 /// Run products a signature retry never inherits: the failed run's fusion.
 const NO_HEREDA_FIRMA: &[&str] = &[
     "espera",
@@ -293,74 +275,3 @@ const NO_HEREDA_FIRMA: &[&str] = &[
     "empujado",
     "base",
 ];
-
-fn espera_firma(p: &Entrada) -> bool {
-    p.resto.get("espera").and_then(Value::as_str) == Some(crate::cola::ESPERA_FIRMA)
-}
-
-fn rojo_falta_firma(p: &Entrada) -> bool {
-    p.estado == "rojo"
-        && p.resto
-            .get("detalle")
-            .and_then(Value::as_str)
-            .is_some_and(crate::cola::falta_firma)
-}
-
-/// Looks at the newest merge row of `pr` over `head` and, when it waits or
-/// failed for lack of the signature, queues it again as a new row in the
-/// same step (no sweep). Every other case only reads: a live row keeps its
-/// run, a red for another motive stays, and no row means no opinion.
-pub fn reencolar_por_firma(
-    gestion: &Path,
-    pr: u64,
-    head: &str,
-    ahora_ts: f64,
-    ahora_iso: &str,
-) -> Result<FirmaFila, Error> {
-    con_bloqueo(gestion, || {
-        let mut filas = leer(gestion)?;
-        let actual = filas
-            .iter()
-            .filter(|p| {
-                p.tipo == "merge"
-                    && p.pr == Some(pr)
-                    && crate::cola::head_de(p) == Some(head)
-                    && p.resto.get(crate::cola::REENCOLADO_FIRMA).is_none()
-            })
-            .max_by_key(|p| p.seq)
-            .map(|p| p.id.clone());
-        let Some(id) = actual else {
-            return Ok(FirmaFila::Nada);
-        };
-        let Some(i) = filas.iter().position(|p| p.id == id) else {
-            return Ok(FirmaFila::Nada);
-        };
-        let falla_ahora = filas[i].estado == "corriendo" && {
-            let inicio = filas[i]
-                .resto
-                .get("inicio_ts")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0);
-            crate::cola::veredicto_de(&filas[i], inicio)
-                .is_some_and(|(e, d)| e == "rojo" && crate::cola::falta_firma(&d))
-        };
-        if !espera_firma(&filas[i]) && !rojo_falta_firma(&filas[i]) && !falla_ahora {
-            if crate::cola::VIVOS.contains(&filas[i].estado.as_str()) {
-                return Ok(FirmaFila::Viva(id));
-            }
-            if filas[i].estado == "rojo" {
-                return Ok(FirmaFila::RojaOtra(id));
-            }
-            return Ok(FirmaFila::Nada);
-        }
-        let seq = filas.iter().map(|p| p.seq).max().unwrap_or(0) + 1;
-        let nuevo = clonar_para_firma(&filas[i], seq, &id, ahora_ts, ahora_iso);
-        filas[i].resto.insert(
-            crate::cola::REENCOLADO_FIRMA.to_string(),
-            Value::from(nuevo.id.clone()),
-        );
-        filas.push(nuevo.clone());
-        escribir(gestion, &filas)?;
-        Ok(FirmaFila::Reencolada(nuevo.id))
-    })
-}

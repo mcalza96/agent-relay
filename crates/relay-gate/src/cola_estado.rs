@@ -32,15 +32,14 @@ pub fn terminar(
     terminar_con_firma(pedidos, id, estado, detalle, inicio_ts, None).map(|t| t.indice)
 }
 
-/// Like [`terminar`], but a merge red for lack of signature never waits
-/// when its signature already landed: `firma_ahora` (`(ahora_ts,
-/// ahora_iso)`, the same signature rows `firmar::exigir` reads) requeues
-/// the row at once instead of leaving it in `espera: firma`, where no
-/// later signature would ever wake it (M-93380: the signature arrived
-/// mid-run, `aprobar` saw the row alive and did nothing). The finished
-/// row keeps its red as history (marked, so a later signature never
-/// requeues it twice); the retry is a new queued row, like
-/// `reencolar_por_firma`. `None` keeps the old wait.
+/// Like [`terminar`], but a merge red for lack of signature requeues at
+/// once when its signature already landed: `firma_ahora` (`(ahora_ts,
+/// ahora_iso)`) is that signature (M-93380: it arrived mid-run, `aprobar`
+/// saw the row alive and did nothing). The finished row keeps its red as
+/// history (marked, so a later signature never requeues it twice); the
+/// retry is a new queued row. Without it the row stays red with its
+/// recipe: a wait row would never be woken by the approval, because the
+/// sweep skips live rows, while the `Approved` event does wake the sweep.
 pub fn terminar_con_firma(
     pedidos: &mut Vec<Entrada>,
     id: &str,
@@ -87,18 +86,19 @@ pub fn terminar_con_firma(
             reencolada: None,
         });
     }
-    // FIRMA-REENCOLA-MERGE: a merge red for lack of signature is not
-    // definitive: the row waits for the signature on this head, keeping
-    // the recipe as its detail; `aprobar` requeues it when it lands.
+    // A merge red for lack of signature is not a wait: the approval is what
+    // wakes it (`Decision::Wait` writes no row). If the signature already
+    // landed mid-run, requeue now; else the row stays red with its recipe
+    // and the `Approved` event wakes the sweep, which decides again.
     if pedidos[i].tipo == "merge"
         && estado == "rojo"
         && detalle.as_deref().is_some_and(crate::cola::falta_firma)
     {
-        // M-93416: a signature retry failing again for the signature waits
-        // even when its signature is on record. `hay_firma` is looser than
-        // `firmar::exigir` (verified session, pending roles), so requeueing
-        // on the same recorded rows would loop red → requeue → red
-        // forever; only a new signature (`reencolar_por_firma`) wakes it.
+        // M-93416: a signature retry failing again for the signature is not
+        // requeued even when its signature is on record. `hay_firma` is
+        // looser than the approval decision (verified session, pending
+        // roles), so requeueing on the same recorded rows would loop
+        // red → requeue → red forever; only a new signature wakes it.
         let firma_ahora = firma_ahora.filter(|_| {
             let id = pedidos[i].id.clone();
             !crate::cola_reintento::es_reintento_firma(pedidos, &id)
@@ -132,28 +132,6 @@ pub fn terminar_con_firma(
                 reencolada: Some(pedidos.len() - 1),
             });
         }
-        pedidos[i].estado = "espera".to_string();
-        pedidos[i].espera_main_sha = None;
-        pedidos[i].espera_tests.clear();
-        pedidos[i].resto.insert(
-            "espera".to_string(),
-            Value::String(crate::cola::ESPERA_FIRMA.to_string()),
-        );
-        pedidos[i].resto.insert(
-            "motivo".to_string(),
-            Value::String(crate::cola::MOTIVO_ESPERA_FIRMA.to_string()),
-        );
-        if let Some(d) = detalle {
-            pedidos[i]
-                .resto
-                .insert("detalle".to_string(), Value::String(d));
-        } else {
-            pedidos[i].resto.remove("detalle");
-        }
-        return Some(Termino {
-            indice: i,
-            reencolada: None,
-        });
     }
     pedidos[i].estado = estado;
     if let Some(d) = detalle {

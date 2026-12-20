@@ -278,7 +278,7 @@ fn rescue_requeues_a_signature_red_when_the_signature_landed_mid_run() {
 }
 
 #[test]
-fn rescue_waits_for_the_signature_when_none_landed_mid_run() {
+fn rescue_leaves_the_row_red_for_the_signature_when_none_landed_mid_run() {
     let dir = tempfile::tempdir().unwrap();
     let head = "h".repeat(40);
     cola_io::enqueue(dir.path(), nuevo_merge(&head, 7, "T-7"), "t").unwrap();
@@ -289,20 +289,21 @@ fn rescue_waits_for_the_signature_when_none_landed_mid_run() {
     let hechos = paso::rescatar(dir.path(), 6.0, "2030-01-01T00:00:00+00:00").unwrap();
     let filas = cola_io::leer(dir.path()).unwrap();
     assert_eq!(filas.len(), 1);
-    assert_eq!(filas[0].estado, "espera");
+    assert_eq!(filas[0].estado, "rojo");
     assert_eq!(
-        filas[0].resto.get("espera").and_then(Value::as_str),
-        Some("firma")
+        filas[0].resto.get("detalle").and_then(Value::as_str),
+        Some(falta_firma(7, &head).as_str())
     );
-    assert_eq!(hechos, vec![(tomada.id.clone(), "espera".to_string())]);
+    assert!(filas[0].resto.get("espera").is_none());
+    assert_eq!(hechos, vec![(tomada.id.clone(), "rojo".to_string())]);
 }
 
 #[test]
-fn rescue_leaves_a_signature_retry_failing_again_in_wait_instead_of_requeueing() {
+fn rescue_does_not_requeue_a_signature_retry_failing_again() {
     // M-93416: the retry queued by the rescue above runs and fails again
     // for the signature with the same recorded rows (`hay_firma` true but
-    // `firmar::exigir` still red): it waits, no new row. Only a new
-    // signature (the drainer's `reencolar_por_firma` sweep) wakes it.
+    // the approval decision still red): it stays red, no new row. Only a
+    // new signature wakes the sweep.
     let dir = tempfile::tempdir().unwrap();
     let head = "h".repeat(40);
     cola_io::enqueue(dir.path(), nuevo_merge(&head, 7, "T-7"), "t").unwrap();
@@ -327,16 +328,10 @@ fn rescue_leaves_a_signature_retry_failing_again_in_wait_instead_of_requeueing()
     assert_eq!(filas.len(), 2);
     assert!(filas.iter().all(|p| p.estado != "encolado"));
     let fila = filas.iter().find(|p| p.id == tomada.id).unwrap();
-    assert_eq!(fila.estado, "espera");
-    assert_eq!(
-        fila.resto.get("espera").and_then(Value::as_str),
-        Some("firma")
-    );
-    assert_eq!(
-        fila.resto.get("motivo").and_then(Value::as_str),
-        Some("espera: firma")
-    );
-    assert_eq!(hechos, vec![(tomada.id.clone(), "espera".to_string())]);
+    assert_eq!(fila.estado, "rojo");
+    assert!(fila.resto.get("espera").is_none());
+    assert!(fila.resto.get("motivo").is_none());
+    assert_eq!(hechos, vec![(tomada.id.clone(), "rojo".to_string())]);
 }
 
 // ---------------------------------------------------------------------------

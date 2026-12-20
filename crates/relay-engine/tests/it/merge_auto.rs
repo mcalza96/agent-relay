@@ -132,11 +132,14 @@ fn an_ambiguous_project_names_its_count() {
 #[test]
 fn a_signed_head_queues_once_and_another_sha_is_dropped() {
     let c = caso();
-    std::fs::write(
-        c.gestion.join(".sesiones/aprobaciones.jsonl"),
-        format!("{}\n", json!({"pr": 7, "sha": c.head, "por": "tecnica"})),
-    )
-    .unwrap();
+    crate::recibo_tipado::aprobar(
+        &c.root,
+        7,
+        &c.head,
+        relay_core::evento::ApprovalSource::Supervisor,
+        "tecnica",
+        None,
+    );
     let f = FakeGitHub::default();
     // A signer's sha that is not the registered head: `registrada` drops it.
     let Err(m) = registrada(&c.root, 7, Some("otro")).unwrap() else {
@@ -220,11 +223,14 @@ fn a_rule_two_rejection_carries_its_motive_to_the_row_and_the_notice() {
                      "project": project, "commit": "c1", "preview": "",
                      "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}});
     crate::recibo_tipado::escribir(&root, &rec);
-    std::fs::write(
-        gestion.join(".sesiones/aprobaciones.jsonl"),
-        format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
-    )
-    .unwrap();
+    crate::recibo_tipado::aprobar(
+        &root,
+        7,
+        &head,
+        relay_core::evento::ApprovalSource::Supervisor,
+        "tecnica",
+        None,
+    );
     let f = FakeGitHub::default();
     let r = merge_si_cumple(&Auto {
         root: &root,

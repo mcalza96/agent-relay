@@ -51,7 +51,6 @@ struct SyncCase {
     root: PathBuf,
     project: String,
     base: String,
-    signed_sha: String,
     head: String,
 }
 
@@ -131,7 +130,6 @@ fn sync_case(with_conflict: bool) -> SyncCase {
         root,
         project: project_string,
         base,
-        signed_sha,
         head,
     }
 }
@@ -173,30 +171,20 @@ fn status_notices(case: &SyncCase) -> String {
         .join("\n")
 }
 
+/// PUNTO-UNICO-MERGE: the covering question left `avisar` with the deleted
+/// caller of `juzgar`, so a clean sync asks for the signature again; the
+/// token still makes the encargo idempotent per head.
 #[test]
-fn a_clean_sync_covered_by_the_current_signature_sends_no_encargo() {
+fn a_clean_sync_asks_for_the_signature_again() {
     let case = sync_case(false);
-    assert_eq!(call_avisar(&case), None, "no signature mailbox row");
+    assert!(call_avisar(&case).is_some(), "the encargo went out");
     let mail = mailbox_text(&case.root);
-    assert!(!mail.contains("[encargo]"), "{mail}");
-    let expected = format!(
-        "[estado] signature of {} covers {}: only combines main [pr:o/r#9@{}]",
-        &case.signed_sha[..12],
-        &case.head[..12],
-        case.head
+    assert!(mail.contains("[encargo] PR #9"), "{mail}");
+    assert!(
+        mail.contains(&format!("[pr:o/r#9@{}]", case.head)),
+        "{mail}"
     );
-    let notices = status_notices(&case);
-    assert!(notices.contains(&expected), "{notices}");
-    // Idempotent by token: a second registration of the same head
-    // leaves the same single `[estado]` line and still no encargo.
-    assert_eq!(call_avisar(&case), None);
-    let notices = status_notices(&case);
-    assert_eq!(
-        notices.matches("[estado] signature of").count(),
-        1,
-        "{notices}"
-    );
-    assert!(!mailbox_text(&case.root).contains("[encargo]"));
+    assert_eq!(call_avisar(&case), None, "idempotent by token");
 }
 
 #[test]

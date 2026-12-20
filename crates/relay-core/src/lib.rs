@@ -21,6 +21,7 @@ pub mod legacy;
 pub mod logs_dev;
 pub mod maquina;
 pub mod medida;
+pub mod merge_decision;
 pub mod names;
 pub mod proceso;
 pub mod raiz;
@@ -36,6 +37,9 @@ pub mod wake;
 
 pub use avisos_tabla::{avisos_de, destinatarios, TABLA};
 pub use efecto::Efecto;
+pub use merge_decision::{
+    merge_decision, Approval, Decision, MergeFacts, Precheck, MISSING_APPROVAL,
+};
 /// Single common double (`relay-core::testkit`).
 pub mod testkit;
 pub mod tiempo;

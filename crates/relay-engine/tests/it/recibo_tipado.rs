@@ -31,6 +31,68 @@ pub fn escribir(root: &Path, doc: &serde_json::Value) {
     aprobar_revision(root, doc);
 }
 
+/// Records an `Approved` over `head` in the event log for the delivered
+/// requests of `pr` (the one source the merge readers consult). Every
+/// `.delivery` file under `root` is imported first, so a fixture that only
+/// wrote the file still has its request in the log.
+pub fn aprobar(
+    root: &Path,
+    pr: u64,
+    head: &str,
+    source: relay_core::evento::ApprovalSource,
+    actor: &str,
+    nota: Option<&str>,
+) {
+    use relay_core::evento::{Actor, Evento, Instante};
+    use relay_core::ids::{PedidoId, Sha};
+    let mut base = relay_log::conectar(&relay_log::ruta_db(root)).expect("eventos.db");
+    let dir = root.join(".lanzar");
+    for entrada in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let ruta = entrada.path();
+        if ruta.extension().and_then(|e| e.to_str()) != Some("delivery") {
+            continue;
+        }
+        let Ok(texto) = std::fs::read_to_string(&ruta) else {
+            continue;
+        };
+        let Ok(doc) = serde_json::from_str::<serde_json::Value>(&texto) else {
+            continue;
+        };
+        let Some(id) = doc["id"].as_str() else {
+            continue;
+        };
+        let Ok(pedido) = PedidoId::nuevo(id) else {
+            continue;
+        };
+        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
+        let _ = relay_log::importar_recibo(
+            &mut base,
+            root,
+            &pedido,
+            &doc,
+            "2026-12-19T00:00:00Z",
+            "test",
+            &format!("test/recibo/{id}#{n}"),
+        );
+    }
+    let ids = relay_request::recibos::pedidos_de_pr(root, pr);
+    for id in ids {
+        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
+        let evento = Evento::Approved {
+            pedido: PedidoId::nuevo(&id).expect("pedido"),
+            head: Sha::nuevo(head).expect("sha"),
+            source,
+            actor: Actor::nuevo(actor).expect("actor"),
+            en: Instante::nuevo("2026-12-19T00:00:00Z").expect("instant"),
+            harness: None,
+            sesion: None,
+            nota: nota.map(str::to_string),
+        };
+        relay_log::registrar(&mut base, &evento, &format!("test/aprobada/{id}#{n}"), None)
+            .expect("approval event");
+    }
+}
+
 /// Records the `Approved{pm}` of a receipt whose `revision` ok covers its
 /// PR head, as `revisar ok` does; any other receipt records nothing.
 pub fn aprobar_revision(root: &Path, doc: &serde_json::Value) {

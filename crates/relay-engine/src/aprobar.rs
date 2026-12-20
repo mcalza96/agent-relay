@@ -4,13 +4,11 @@
 //! module gathers identity and rows and applies the effects: the signature
 //! row, the candados stamp, the automatic merge and the preview notice.
 
-use crate::avisos_real::EntornoReal;
-use crate::firma_nativa::{self, Juicio};
+use crate::firma_nativa;
 use crate::firma_ops::approve;
 use crate::firmante::{sesion_registrada, Firmante};
-use crate::merge_auto::{registrada, NoEncolado, Resultado};
+use crate::merge_auto::{registrada, NoEncolado};
 use crate::registro_preview::registrar_sin_preview;
-use relay_avisos::envio::{enviar, Envio};
 use relay_config::buzon_de_rol_en;
 use relay_config::proyecto;
 use relay_core::GitHub;
@@ -107,51 +105,6 @@ fn sellar_candados(
         None,
         "aprobar",
     )
-}
-
-fn aviso_falta_preview(a: &Aprobacion, pedidos: &[String]) -> Option<String> {
-    if pedidos.iter().any(|p| con_preview(&recibo(a.root, p))) {
-        return None;
-    }
-    let comando = format!(
-        "relay dev_worktree registrar-preview {} --pedido {} --sin-preview",
-        a.root.display(),
-        pedidos.first()?
-    );
-    let texto = format!(
-        "[encargo] la firma de la PR #{} está completa sin UI pero no hay preview registrado: \
-         sin preview se sigue asumiendo UI y no se mergea. Si el cambio no tiene UI, el comando es: {comando}",
-        a.pr
-    );
-    let entorno = EntornoReal {
-        root: a.root.to_path_buf(),
-        relay: Some(a.relay.to_path_buf()),
-    };
-    let clases: &[&str] = if buzon_de_rol_en(a.root, "po") == buzon_de_rol_en(a.root, "tecnica") {
-        &["autorizacion"]
-    } else {
-        &["autorizacion", "estado"]
-    };
-    for clase in clases {
-        let envio = Envio {
-            clase,
-            remitente: "aprobar",
-            texto: &texto,
-            ..Envio::default()
-        };
-        if let Err(e) = enviar(a.root, &envio, &entorno) {
-            eprintln!("aprobar: aviso de preview no enviado ({e})");
-        }
-    }
-    Some(texto)
-}
-
-fn resultado_json(r: &Resultado) -> Value {
-    match r {
-        Resultado::Encolado(id) => json!({"estado": "merge-encolado", "gate_pedido": id}),
-        Resultado::Rechazado(m) => json!({"estado": "merge-rechazado", "motivo": m}),
-        Resultado::Pendiente(a) => json!({"estado": "merge-pendiente", "aviso": a}),
-    }
 }
 
 /// The `no-encolado` envelope: the queue did not move and why, with the
@@ -279,7 +232,7 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
         .to_string();
     // EVENTO-APROBADA: the signature is the supervisor's `Approved`, or the
     // owner's when it names the `/merge` comment the motor read for this
-    // head (the same binding `firmar::exigir` demands).
+    // head (the same binding the approval judgement demands).
     let nota = a.nota.filter(|n| !n.is_empty());
     let del_dueno = nota.is_some_and(|n| {
         firma_nativa::merge_dueno_de_pr(a.root, a.pr)
@@ -321,52 +274,15 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
         }
     }
     // FLUJO-COLA-AL-MOTOR / FLUJO-FIRMA-AL-DRENADOR: the signature is
-    // recorded; the drainer decides the enqueue (`merge_auto::encolar_listas`),
-    // also when a merge row was waiting for this signature. Only the cheap
-    // checks and the policy stay here, to name what is missing.
+    // recorded; the drainer decides the enqueue (`merge_auto::encolar_listas`).
+    // Only the cheap registration check stays here, to name what is missing.
     let cola_gestion = a.root.parent().unwrap_or(a.root);
-    let mut pendiente = false;
     let merge_auto: Value = if let Err(m) = registrada(a.root, a.pr, Some(a.sha))? {
         no_encolado_json(&m, a.root, Some(a.sha))
     } else {
-        let juicio = Juicio {
-            project,
-            root: a.root,
-            gestion: &gestion,
-            pr: a.pr,
-            sha: a.sha,
-            ui: Some(ui),
-            git: a.git,
-        };
-        if let Err(m) = firma_nativa::juzgar(&juicio) {
-            pendiente = true;
-            let aviso = relay_core::texto::primera_linea(&m, "política sin cumplir");
-            resultado_json(&Resultado::Pendiente(aviso))
-        } else {
-            crate::merge_encolar::despertar_drenador(cola_gestion, a.relay);
-            json!("drenador-despertado")
-        }
+        crate::merge_encolar::despertar_drenador(cola_gestion, a.relay);
+        json!("drenador-despertado")
     };
     fila.insert("merge_auto".into(), merge_auto);
-    let completa_sin_ui = || {
-        firma_nativa::juzgar(&Juicio {
-            project,
-            root: a.root,
-            gestion: &gestion,
-            pr: a.pr,
-            sha: a.sha,
-            ui: Some(false),
-            git: a.git,
-        })
-        .is_ok()
-    };
-    if pendiente && ui && !a.sin_preview && completa_sin_ui() {
-        let pedidos = recibos::pedidos_de_pr(a.root, a.pr);
-        if !pedidos.is_empty() {
-            if let Some(aviso) = aviso_falta_preview(a, &pedidos) {
-                fila.insert("aviso_preview".into(), json!(aviso));
-            }
-        }
-    }
     Ok(Value::Object(fila))
 }

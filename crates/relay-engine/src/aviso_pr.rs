@@ -35,60 +35,6 @@ fn alcance(entry: &Value) -> String {
     format!("(pedido {},)", campo(entry, "id"))
 }
 
-/// The SHA of a current signature that already covers `head`, per
-/// `juzgar` (exact row, or inherited via `misma_fusion`); an ancestor
-/// SHA wins over an exact-head row. `None` when `juzgar` fails (still
-/// missing a signature, a brake, ...) or when no used row carries a
-/// SHA to name (no signature required): the encargo then goes out
-/// exactly as before.
-fn covering_signature_sha(
-    root: &Path,
-    gestion: &Path,
-    project: &Path,
-    pr: u64,
-    head: &str,
-    ui: bool,
-    git: &dyn Git,
-) -> Option<String> {
-    // Without any signature row nothing can cover the head: skip the
-    // judgement (and the reads it does).
-    if relay_request::recibos::firmas_de_pr(gestion, pr).is_empty() {
-        return None;
-    }
-    let used = crate::firma_nativa::juzgar(&crate::firma_nativa::Juicio {
-        project,
-        root,
-        gestion,
-        pr,
-        sha: head,
-        ui: Some(ui),
-        git,
-    })
-    .ok()?;
-    let shas: Vec<&str> = used
-        .iter()
-        .filter_map(|u| {
-            u.fila
-                .get("sha")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-        })
-        .collect();
-    shas.iter()
-        .find(|s| **s != head)
-        .or_else(|| shas.first())
-        .map(|s| (*s).to_string())
-}
-
-/// Whether the `[estado]` line for (clase, objeto, head) already went out.
-///
-/// The consultable `estado` class keys its table by (clase, objeto, head),
-/// so the mailbox token check in `avisar` cannot see it: this is the token
-/// idempotence for it (FUENTE-UNICA-S7: no text scan of the retired file).
-fn status_notice_sent(root: &Path, objeto: &str, head: &str) -> bool {
-    relay_log::notice::state_notice_sent(root, "estado", objeto, head)
-}
-
 /// What `avisar` touched (the first mailbox row it wrote, if any).
 pub struct Aviso<'a> {
     pub root: &'a Path,
@@ -151,73 +97,44 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     let objeto = format!("{repo}#{pr}");
     let ticket = Some(campo(entry, "id")).filter(|t| !t.is_empty());
     let filas = filas_gates(project);
-    // A current signature may already cover this head (the PR was
-    // signed, then cleanly synced with main): asking again would be
-    // noise. `juzgar` passing is that proof; the one-line `[estado]`
-    // (consultable class: constancy for the PO hook, no mailbox wake)
-    // replaces the signature encargo. The candados notice below is
-    // untouched either way.
-    let gestion = a.root.parent().unwrap_or(a.root);
-    let covering = covering_signature_sha(a.root, gestion, project, pr, head, con_ui, a.git);
     let mut mid = None;
-    if let Some(covering_sha) = &covering {
-        if !status_notice_sent(a.root, &objeto, head) {
-            let text = format!(
-                "[estado] signature of {} covers {}: only combines main {token}",
-                covering_sha.get(..12).unwrap_or(covering_sha),
-                head.get(..12).unwrap_or(head)
-            );
-            let envio = Envio {
-                clase: "estado",
-                remitente: "registrar-pr",
-                texto: &texto_con(&text, &prefirma),
-                ticket,
-                pr: Some(pr),
-                objeto: Some(&objeto),
-                head: Some(head),
-                ..Envio::default()
-            };
-            enviar(a.root, &envio, a.entorno)?;
+    for (buzon, pedidas) in &por_buzon {
+        let cuerpo = linea_aviso(&LineaAviso {
+            entry,
+            data,
+            firmas: &pedidas[..],
+            reporte: reporte.as_ref().map(|r| r.display().to_string()).as_deref(),
+            decisiones: dec.as_deref(),
+            atrasada: None,
+            token: &token,
+            alcance: &alcance,
+            mirar: None,
+            filas: &filas,
+            margen,
+        });
+        let mut texto = format!("{ETIQUETA}{cuerpo}\n\n{mapa}");
+        // The report's criteria table travels with the signature
+        // request, outside the one-line budget: the PO reviews
+        // `fuera:` rows and cited tests first.
+        if let Some(tabla) = &criterios {
+            texto.push_str("\n\ncriterios: ");
+            texto.push_str(tabla);
         }
-    } else {
-        for (buzon, pedidas) in &por_buzon {
-            let cuerpo = linea_aviso(&LineaAviso {
-                entry,
-                data,
-                firmas: &pedidas[..],
-                reporte: reporte.as_ref().map(|r| r.display().to_string()).as_deref(),
-                decisiones: dec.as_deref(),
-                atrasada: None,
-                token: &token,
-                alcance: &alcance,
-                mirar: None,
-                filas: &filas,
-                margen,
-            });
-            let mut texto = format!("{ETIQUETA}{cuerpo}\n\n{mapa}");
-            // The report's criteria table travels with the signature
-            // request, outside the one-line budget: the PO reviews
-            // `fuera:` rows and cited tests first.
-            if let Some(tabla) = &criterios {
-                texto.push_str("\n\ncriterios: ");
-                texto.push_str(tabla);
-            }
-            let texto = texto_con(&texto, &prefirma);
-            let envio = Envio {
-                clase: "firma",
-                remitente: "registrar-pr",
-                texto: &texto,
-                ticket,
-                pr: Some(pr),
-                pm: Some(buzon),
-                objeto: Some(&objeto),
-                head: Some(head),
-                hecho: None,
-            };
-            let enviado = enviar(a.root, &envio, a.entorno)?;
-            if mid.is_none() {
-                mid = enviado;
-            }
+        let texto = texto_con(&texto, &prefirma);
+        let envio = Envio {
+            clase: "firma",
+            remitente: "registrar-pr",
+            texto: &texto,
+            ticket,
+            pr: Some(pr),
+            pm: Some(buzon),
+            objeto: Some(&objeto),
+            head: Some(head),
+            hecho: None,
+        };
+        let enviado = enviar(a.root, &envio, a.entorno)?;
+        if mid.is_none() {
+            mid = enviado;
         }
     }
     Ok(mid)

@@ -115,12 +115,15 @@ fn encargo<'a>(c: &'a Caso, f: &'a FakeGitHub) -> Encargo<'a> {
 fn a_clean_sync_with_main_keeps_the_signature_and_the_locks() {
     use relay_engine::firma_nativa::{juzgar, Juicio};
     let c = caso_firma();
-    // The signature on the head as it stands (the legacy row the reader takes).
-    std::fs::write(
-        c.gestion.join(".sesiones/aprobaciones.jsonl"),
-        format!("{}\n", json!({"pr": 7, "sha": c.head, "por": "tecnica"})),
-    )
-    .unwrap();
+    // The signature on the head as it stands, in the one source.
+    crate::recibo_tipado::aprobar(
+        &c.root,
+        7,
+        &c.head,
+        relay_core::evento::ApprovalSource::Supervisor,
+        "tecnica",
+        None,
+    );
     // main advances on another file, from the base (the PR's own branch tip
     // is not main).
     let base_main = c
@@ -153,22 +156,30 @@ fn a_clean_sync_with_main_keeps_the_signature_and_the_locks() {
                 "project": c.project, "commit": "c1",
                 "candados_ok": "M-1: asserts movidos", "candados_ok_head": c.head}),
     );
+    // An exact PM approval on the synced head must not hide the inherited
+    // supervisor one: the strongest source wins (in a zone only it counts).
+    crate::recibo_tipado::aprobar(
+        &c.root,
+        7,
+        &synced,
+        relay_core::evento::ApprovalSource::Pm,
+        "PM-x",
+        None,
+    );
     let juicio = Juicio {
         project: &c.project,
         root: &c.root,
         gestion: &c.gestion,
         pr: 7,
         sha: &synced,
-        ui: Some(false),
         git: &GitCli,
     };
-    let usadas = juzgar(&juicio).unwrap_or_else(|e| panic!("la firma se hereda: {e}"));
-    assert!(
-        usadas
-            .iter()
-            .any(|u| u.fila.get("sha").and_then(Value::as_str) == Some(c.head.as_str())),
-        "{usadas:?}"
-    );
+    let usada = juzgar(&juicio)
+        .unwrap_or_else(|e| panic!("la firma se hereda: {e}"))
+        .unwrap_or_else(|| panic!("la firma se hereda"));
+    assert_eq!(usada.head, c.head);
+    assert_eq!(usada.source, relay_core::evento::ApprovalSource::Supervisor);
+    assert!(usada.heredada, "{usada:?}");
     assert_eq!(
         candados_ok_vigente(&c.root, 7, None, Some(&synced))
             .unwrap()
@@ -215,11 +226,14 @@ fn an_unsigned_merge_is_refused_and_queues_nothing() {
 fn a_signed_merge_queues_one_merge_row_with_its_origin() {
     let c = caso();
     recibo(&c, json!({}));
-    std::fs::write(
-        c.gestion.join(".sesiones/aprobaciones.jsonl"),
-        format!("{}\n", json!({"pr": 7, "sha": c.head, "por": "tecnica"})),
-    )
-    .unwrap();
+    crate::recibo_tipado::aprobar(
+        &c.root,
+        7,
+        &c.head,
+        relay_core::evento::ApprovalSource::Supervisor,
+        "tecnica",
+        None,
+    );
     let f = FakeGitHub::default();
     let s = encolar_merge(&encargo(&c, &f)).unwrap();
     let Salida::Encolado(id) = s else {
@@ -352,6 +366,48 @@ fn filas_cola(c: &CasoFirma) -> Vec<relay_gate::cola::Entrada> {
     relay_gate::cola_io::leer(&c.gestion).unwrap()
 }
 
+/// PUNTO-UNICO-MERGE (c): inside a `[firma]` zone only the supervisor or
+/// the owner approve. The PM's `ok` alone waits (quietly in the drainer)
+/// and writes no row; the PO's signature then queues it.
+#[test]
+fn in_a_zone_a_pm_approval_waits_and_the_pos_signature_queues() {
+    let c = caso_firma();
+    crate::recibo_tipado::escribir(
+        &c.root,
+        &json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": c.head,
+                "project": c.project, "commit": "c1",
+                "revision": {"veredicto": "ok", "commit": c.head, "por": "PM-x"}}),
+    );
+    let f = FakeGitHub::default();
+    let encargo = Encargo {
+        previo: Previo {
+            project: &c.project,
+            root: &c.root,
+            gestion: &c.gestion,
+            pr: 7,
+            head: Some(&c.head),
+            candados_ok: None,
+            merge_auto: true,
+            git: &GitCli,
+            forja: &f,
+        },
+        ticket: Some("T-1"),
+        pm: Some("PM-x"),
+        request_id: Some("T-1"),
+        sin_rojo: None,
+        relay: Path::new("/no/existe/bin/relay"),
+    };
+    let s = encolar_merge(&encargo).unwrap();
+    assert!(
+        matches!(s, Salida::Pendiente(ref m) if m.starts_with("faltan aprobaciones") && m.contains("dev_worktree aprobar")),
+        "{s:?}"
+    );
+    assert!(filas_cola(&c).is_empty(), "a wait writes no queue row");
+    firmar(&c, &c.head).unwrap();
+    let s = encolar_merge(&encargo).unwrap();
+    assert!(matches!(s, Salida::Encolado(_)), "{s:?}");
+}
+
 /// Una fila de merge en el estado dado para el head del caso.
 fn escribir_fila(c: &CasoFirma, id: &str, seq: u64, estado: &str, extra: Value) {
     let mut fila = json!({
@@ -438,24 +494,25 @@ fn un_rojo_por_falta_de_firma_se_reencola_con_la_firma_de_ese_head() {
     assert!(reencolada.resto.get("detalle").is_none(), "{reencolada:?}");
 }
 
+/// PUNTO-UNICO-MERGE: a merge finishing red for lack of signature writes no
+/// wait row (`Decision::Wait` is no row), so the later approval is not
+/// skipped as a live row: the sweep enqueues the PR.
 #[test]
-fn una_espera_de_firma_se_reencola_con_la_firma_de_ese_head() {
+fn a_finish_red_for_the_signature_is_no_wait_and_the_approval_enqueues_it() {
     let c = caso_firma();
-    escribir_fila(
-        &c,
-        "G-1",
-        1,
-        "espera",
-        json!({"espera": "firma", "motivo": "espera: firma",
-               "detalle": receta_falta_firma(&c)}),
+    escribir_fila(&c, "G-1", 1, "corriendo", json!({}));
+    relay_gate::cola_io::record_verdict(&c.gestion, "G-1", "rojo", &receta_falta_firma(&c), 5.0)
+        .unwrap();
+    let hechos = relay_gate::paso::rescatar(&c.gestion, 6.0, "2030-01-01T00:00:00+00:00").unwrap();
+    assert!(
+        hechos.contains(&("G-1".to_string(), "rojo".to_string())),
+        "{hechos:?}"
     );
-    assert_eq!(firmar_y_drenar(&c), "G-2");
     let filas = filas_cola(&c);
-    assert_eq!(filas.len(), 2, "{filas:?}");
-    assert_eq!(
-        filas.iter().find(|f| f.id == "G-2").unwrap().estado,
-        "encolado"
-    );
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert!(filas.iter().all(|f| f.estado != "espera"), "{filas:?}");
+    // The approval wakes the drainer: the sweep enqueues it.
+    assert_eq!(firmar_y_drenar(&c), "G-2");
 }
 
 #[test]
@@ -465,9 +522,8 @@ fn la_firma_de_otro_head_no_reencola() {
         &c,
         "G-1",
         1,
-        "espera",
-        json!({"espera": "firma", "motivo": "espera: firma",
-               "detalle": receta_falta_firma(&c)}),
+        "rojo",
+        json!({"detalle": receta_falta_firma(&c)}),
     );
     let otro = "c".repeat(40);
     // FUENTE-UNICA-S6: the signature is a machine transition bound to the
@@ -476,7 +532,7 @@ fn la_firma_de_otro_head_no_reencola() {
     assert!(err.contains("no vale para este head"), "{err}");
     let filas = filas_cola(&c);
     assert_eq!(filas.len(), 1, "{filas:?}");
-    assert_eq!(filas[0].estado, "espera");
+    assert_eq!(filas[0].estado, "rojo");
     assert!(
         filas[0].resto.get("reencolado_firma").is_none(),
         "{filas:?}"

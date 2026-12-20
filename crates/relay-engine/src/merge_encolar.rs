@@ -5,11 +5,13 @@
 
 use crate::alarma_merge::MundoAlarma;
 use crate::consumidor;
+use crate::firma_nativa::{self, Juicio};
 use crate::merge_previo::{prechequear, Freno, Previo};
 use relay_config::buzon_de_rol_en;
 use relay_core::entorno::{Reloj, Sistema};
 use relay_core::estado::Estado;
 use relay_core::evento::{Actor, Evento, ReturnCause};
+use relay_core::merge_decision::{merge_decision, Approval, Decision, MergeFacts, Precheck};
 use relay_gate::cola::{Entrada, Nuevo};
 use relay_request::alarmas;
 use relay_request::recibos;
@@ -35,7 +37,8 @@ pub enum Salida {
     Encolado(String),
     /// `merge-rechazado` with the precheck's reason.
     Rechazado(String),
-    /// The automatic merge waits for a signature: no row, no red alarm.
+    /// The merge waits for a missing fact (a signature): no row, no red
+    /// alarm.
     Pendiente(String),
 }
 
@@ -329,6 +332,20 @@ pub fn encolar_away(
     Ok(salida.fila.id)
 }
 
+/// Whether `head` touches a `[firma]` zone: an unreadable config or an
+/// unknown diff counts as inside, where the signature is required.
+fn en_zona(p: &Previo, head: &str) -> bool {
+    let Ok(cfg) = relay_config::proyecto::leer(p.project) else {
+        return true;
+    };
+    let zonas: &[String] = cfg
+        .firma
+        .as_ref()
+        .map(|f| f.zonas.as_slice())
+        .unwrap_or(&[]);
+    firma_nativa::toca_zona_pr(p.project, head, zonas, p.git)
+}
+
 /// Prechecks, then queues the merge row and wakes the drainer.
 pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
     let p = &e.previo;
@@ -357,25 +374,76 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         .map_err(|e| e.to_string())?,
         Err(_) => None,
     };
-    let freno = candado_gate
+    let ahora = consumidor::ahora_iso();
+    let quien = e.pm.unwrap_or("mergear");
+    let juicio = Juicio {
+        project: p.project,
+        root: p.root,
+        gestion: p.gestion,
+        pr: p.pr,
+        sha: head,
+        git: p.git,
+    };
+    // The approval in force (exact, or inherited from the same fusion): one
+    // fact of the decision, recorded by the queue below when it is inherited.
+    let cobertura = firma_nativa::firma_que_cubre(&juicio)?;
+    // PRECHEQUEO-UNICO, consulted and not repeated.
+    let precheck = candado_gate
         .map(Freno::Otro)
         .or_else(|| prechequear(&previo));
-    if let Some(Freno::Firma(motivo)) = &freno {
-        if p.merge_auto {
-            return Ok(Salida::Pendiente(motivo.clone()));
+    // ROJO-MERGE-A-DEV: a text conflict keeps its files, so the refusal can
+    // return the order to a dev that merges origin/main.
+    let conflicto = match &precheck {
+        Some(Freno::Conflicto { archivos, .. }) => Some(archivos.clone()),
+        _ => None,
+    };
+    let facts = MergeFacts {
+        head: Some(head.to_string()),
+        approval: cobertura.as_ref().map(|c| Approval {
+            head: c.head.clone(),
+            source: c.source,
+        }),
+        in_zone: en_zona(p, head),
+        precheck: match precheck {
+            None => Precheck::Passed,
+            Some(freno) => Precheck::Refuses(freno.motivo().to_string()),
+        },
+    };
+    let motivo = match merge_decision(&facts) {
+        Decision::Enqueue => None,
+        Decision::Wait(m) => {
+            // A missing approval names the command that gives it, in the
+            // `faltan aprobaciones` wording the queue reads as a signature
+            // wait (`relay_gate::cola::falta_firma`).
+            let m = if m == relay_core::MISSING_APPROVAL {
+                crate::merge_previo::falta_aprobacion(p.root, p.pr, head)
+            } else {
+                m
+            };
+            // `merge_auto` does not change the decision: it only decides
+            // whether the wait is notified. A quiet wait writes no row and
+            // raises no red.
+            if p.merge_auto {
+                return Ok(Salida::Pendiente(m));
+            }
+            Some(m)
         }
-    }
-    if let Some(freno) = freno {
-        let motivo = freno.motivo().to_string();
+        Decision::Return(m) => Some(m),
+        Decision::Escalate(clase) => Some(format!(
+            "escala ({}): la PR #{} no converge sobre el head {}",
+            clase.as_str(),
+            p.pr,
+            relay_core::texto::corto(head)
+        )),
+    };
+    if let Some(motivo) = motivo {
         // ROJO-MERGE-A-DEV: a text conflict is no longer a dead end for the
         // PM. The order is returned with cause `conflict` and the motor
         // relaunches a one-shot dev that merges origin/main; when that
         // cannot run, the alarm below stays as the fallback.
-        let relevado = match &freno {
-            Freno::Conflicto { archivos, .. } => {
-                devolver_por_conflicto(p, &motivo, archivos).unwrap_or(false)
-            }
-            _ => false,
+        let relevado = match &conflicto {
+            Some(archivos) => devolver_por_conflicto(p, &motivo, archivos).unwrap_or(false),
+            None => false,
         };
         if !relevado {
             let fila: Entrada = serde_json::from_value(json!({
@@ -389,7 +457,13 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         }
         return Ok(Salida::Rechazado(motivo));
     }
-    let ahora = consumidor::ahora_iso();
+    // EVENTO-APROBADA: queueing stands on the `Approved` already recorded at
+    // `head` (the PO's `aprobar`, REVISION-UNICA-PO). A signature of another
+    // head with the same merged tree covers this one: that inherited
+    // approval is recorded first, citing its origin (COLA-REUBICA-ARBOL).
+    if let Some(cubre) = &cobertura {
+        crate::cohorte_eventos::heredar_aprobacion(p.root, p.pr, head, cubre, quien, &ahora)?;
+    }
     let origen = json!({"request_id": e.request_id, "pr": p.pr});
     let nuevo = fila_merge(
         &Fila {
@@ -409,7 +483,6 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         ],
         &ahora,
     );
-    let quien = e.pm.unwrap_or("mergear");
     // MERGE-REENCOLAR-MISMO-HEAD: un pedido `Devuelto` solo reencola el
     // mismo head con el dictamen (firmado, entrega verde, origen merge,
     // ajenos, actor, tope). Sin base tipada no hay proyección que leer y
@@ -454,25 +527,9 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
             }
         }
     }
-    // EVENTO-APROBADA: queueing stands on the `Approved` already recorded at
-    // `head` (the PO's `aprobar`, REVISION-UNICA-PO). A signature of another
-    // head with the same merged tree covers this one (the rule `exigir`
-    // applies): that inherited approval is recorded first, citing its
-    // origin. Otherwise the queue records no approval, so the table refuses
-    // an order nobody approved on this head; the refusal queues nothing and
+    // The queue records no approval nobody gave on this head: the table
+    // refuses an order without one, and the refusal queues nothing and
     // names what is missing.
-    let juicio = crate::firma_nativa::Juicio {
-        project: p.project,
-        root: p.root,
-        gestion: p.gestion,
-        pr: p.pr,
-        sha: head,
-        ui: None,
-        git: p.git,
-    };
-    if let Some(cubre) = crate::firma_nativa::firma_que_cubre(&juicio)? {
-        crate::cohorte_eventos::heredar_aprobacion(p.root, p.pr, head, &cubre, quien, &ahora)?;
-    }
     let sin_aprobar = crate::cohorte_eventos::rechazan_encolada(p.root, p.pr, quien, &ahora)?;
     if !sin_aprobar.is_empty() {
         let motivo = format!(
