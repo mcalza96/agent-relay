@@ -483,24 +483,6 @@ impl<G: Git> Mundo for Real<'_, G> {
         let solo = crate::proyeccion::status::lane(Path::new(texto(entry, "gestion")), ticket)
             .as_deref()
             == Some(crate::proyeccion::status::SOLO_LECTURA);
-        let mapa_cfg = if project.is_empty() {
-            None
-        } else {
-            relay_config::proyecto::leer(Path::new(project))
-                .ok()
-                .and_then(|c| c.mapa)
-        };
-        let titulo = match texto(entry, "title") {
-            "" => ticket,
-            t => t,
-        };
-        let (mapa, medicion) = super::mapa::generar(
-            mapa_cfg.as_ref(),
-            titulo,
-            texto(entry, "directory"),
-            project,
-        );
-        super::mapa::registrar(self.root, &medicion);
         // MAPA-AREA-EN-ENCARGO: el encargo trae el mapa del área que cita
         // el ticket (orient por objetivo citado, fail-open con motivo).
         let (area, medicion_area) =
@@ -552,7 +534,6 @@ impl<G: Git> Mundo for Real<'_, G> {
                 rama: texto(entry, "branch"),
                 base: texto(entry, "base"),
                 helper: &helper,
-                mapa: mapa.as_deref(),
                 area: area.as_deref(),
                 puntos: puntos.as_deref(),
                 solo_lectura: solo.then_some(cerrar.as_str()),

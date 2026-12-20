@@ -31,7 +31,7 @@
 //! The core names no tool: the command template comes from config and
 //! `{worktree}`/`{base}` become whole argv entries, never a shell string
 //! (the spawn/wait/pipe draining is `lanzador::mapa::correr`, shared with
-//! the launch map). Fail-open: a missing table or key, a missing program,
+//! the map executor). Fail-open: a missing table or key, a missing program,
 //! a failure, a timeout or an empty output all append one
 //! `Duplicados no revisados: motivo=…` line to the report instead of the
 //! section, and the delivery proceeds exactly as without this step.
@@ -68,23 +68,22 @@ use crate::lanzador::mapa::{correr, correr_rc, partir};
 /// `[mapa] compactacion` may be one command or a list (each stdout its
 /// own block, fail-open per command, one shared `max_chars`/`timeout_s`
 /// total, `{principal}` = the changed file with the most changed
-/// lines); the primitive lives with the launch map's spawn/wait
+/// lines); the primitive lives with the map executor's spawn/wait
 /// machinery; see [`crate::lanzador::mapa::tras_compactar`].
 pub use crate::lanzador::mapa::tras_compactar;
 /// Reads without an edit that fire the query when `[mapa] racha` is
 /// absent or zero.
 pub const RACHA_POR_DEFECTO: u64 = 6;
 
-/// One dev session's read streak: how many reads since the last edit,
-/// the distinct objectives seen in the streak (the query text), and
-/// whether the query already answered in this streak.
+/// One dev session's read streak: how many reads since the last edit and
+/// the last objective the exploration query answered for. One objective at
+/// a time: after the threshold, a new objective fires once and repeating it
+/// does not (the query resolves a single target, never a joined list).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Racha {
     pub lecturas: u64,
     #[serde(default)]
-    pub objetivos: Vec<String>,
-    #[serde(default)]
-    pub citado: bool,
+    pub ultimo: Option<String>,
 }
 
 /// The streak length that fires `consulta` for this config.
@@ -95,9 +94,10 @@ pub fn umbral(cfg: Option<&MapaCfg>) -> u64 {
 }
 
 /// Advance the streak with one tool call. An edit (`edit`/`write`)
-/// resets the count; a read increments it, records its objective once,
-/// and fires exactly when the count reaches `umbral` — the returned
-/// flag is true only for that one call of the streak.
+/// resets the count; a read increments it and, once the count reaches
+/// `umbral`, fires for a new objective (the target of this query), so
+/// the same objective is never queried twice in a streak and a later
+/// one still is.
 #[must_use]
 pub fn siguiente(estado: &Racha, herramienta: &str, objetivo: &str, umbral: u64) -> (Racha, bool) {
     if herramienta == "edit" || herramienta == "write" {
@@ -106,12 +106,11 @@ pub fn siguiente(estado: &Racha, herramienta: &str, objetivo: &str, umbral: u64)
     let mut nuevo = estado.clone();
     nuevo.lecturas = nuevo.lecturas.saturating_add(1);
     let objetivo = objetivo.trim();
-    if !objetivo.is_empty() && !nuevo.objetivos.iter().any(|o| o == objetivo) {
-        nuevo.objetivos.push(objetivo.to_string());
-    }
-    let dispara = nuevo.lecturas >= umbral.max(1) && !nuevo.citado;
+    let dispara = !objetivo.is_empty()
+        && nuevo.lecturas >= umbral.max(1)
+        && nuevo.ultimo.as_deref() != Some(objetivo);
     if dispara {
-        nuevo.citado = true;
+        nuevo.ultimo = Some(objetivo.to_string());
     }
     (nuevo, dispara)
 }
@@ -129,6 +128,12 @@ pub fn consultar(cfg: Option<&MapaCfg>, q: &str, worktree: &str) -> Option<Strin
         .collect();
     let tope = Duration::from_secs(cfg.timeout_s.max(1));
     let salida = mapa::correr(&programa, &args, worktree, tope).ok()?;
+    // An objective the index does not know answers "did not resolve": an
+    // error line, not a map. Injecting it only misleads the dev, so it is
+    // dropped like an empty answer.
+    if salida.starts_with("did not resolve") {
+        return None;
+    }
     let max = usize::try_from(cfg.max_chars).unwrap_or(usize::MAX);
     let recorte: String = salida.chars().take(max).collect();
     if recorte.trim().is_empty() {
@@ -690,7 +695,7 @@ pub fn gemelos_sin_porque<'a>(reporte: &str, gemelos: &'a [Gemelo]) -> Vec<&'a G
 
 /// One line per run in the tick log: provider, candidates, chars and
 /// time (or why the warning was omitted). Single line: the provider is
-/// restricted to filename characters, like the launch map's event.
+/// restricted to filename characters, like the other map events.
 pub fn registrar(root: &Path, resultado: &Resultado) {
     let proveedor = proveedor_limpio(&resultado.proveedor);
     let linea = match resultado.motivo {
@@ -1525,6 +1530,27 @@ pub fn inyecciones_desde_log(
 mod pruebas {
     use super::*;
 
+    #[test]
+    fn la_racha_consulta_un_objetivo_a_la_vez_y_solo_cuando_cambia() {
+        let mut estado = Racha::default();
+        let mut dispara = false;
+        for _ in 0..6 {
+            (estado, dispara) = siguiente(&estado, "read", "src/a.rs", 6);
+        }
+        assert!(dispara, "la sexta lectura dispara por el objetivo");
+        assert_eq!(estado.ultimo.as_deref(), Some("src/a.rs"));
+        (estado, dispara) = siguiente(&estado, "read", "src/a.rs", 6);
+        assert!(!dispara, "repetir el mismo objetivo no vuelve a disparar");
+        (estado, dispara) = siguiente(&estado, "read", "src/b.rs", 6);
+        assert!(dispara, "un objetivo nuevo vuelve a disparar");
+        assert_eq!(estado.ultimo.as_deref(), Some("src/b.rs"));
+        let (estado, dispara) = siguiente(&estado, "edit", "src/b.rs", 6);
+        assert!(
+            !dispara && estado == Racha::default(),
+            "una edición reinicia"
+        );
+    }
+
     fn resultado(cuerpo: Option<&str>, motivo: Option<&'static str>) -> Resultado {
         Resultado {
             proveedor: "doble".to_string(),
@@ -1691,7 +1717,7 @@ mod pruebas {
         // Without the key there is no alert, and without the pattern no
         // own calls are claimed.
         let sin_claves = relay_config::proyecto::desde_texto(
-            "[mapa]\ncomando = \"true\"\n",
+            "[mapa]\nconsulta = \"true\"\n",
             std::path::Path::new("proyecto.toml"),
         )
         .ok()
