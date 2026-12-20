@@ -13,6 +13,7 @@ mod consultas;
 mod decision;
 mod eventos_sin_copias;
 mod eventos_tipados;
+mod flujo_un_acto;
 mod fuente_unica_s6;
 mod fuente_unica_s8;
 mod fuente_unica_s9;
