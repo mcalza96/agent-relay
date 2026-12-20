@@ -10,16 +10,13 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Lines naming opencode (case-insensitive) per file under `src/`,
-/// 2026-12-19 (89 before this ticket).
+/// 2026-12-19 (62 before ESTADO-POR-HOOKS-OPENCODE).
 const PERMITIDOS: &[(&str, usize)] = &[
-    ("carga_pase.rs", 2),
     ("destinatario_envio.rs", 1),
     ("efectos_motor.rs", 3),
     ("lanzador/entorno_dev.rs", 25),
-    ("lanzador/real.rs", 5),
+    ("lanzador/real.rs", 1),
     ("lanzador/registrar.rs", 1),
-    ("lanzador/tick_real.rs", 7),
-    ("motor_real.rs", 1),
     ("proyeccion/cupo.rs", 5),
     ("recursos.rs", 2),
     ("revisores.rs", 5),

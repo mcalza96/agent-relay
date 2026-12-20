@@ -1101,7 +1101,7 @@ impl PasoMotor<'_> {
             project: Some(PathBuf::from(repo)),
             relay: Some(&self.relay),
             git: &git,
-            opencode: relay_harness::fabrica::tienda(),
+            tienda: relay_harness::fabrica::tienda(),
             candado: None,
             candado_maquina: None,
         };

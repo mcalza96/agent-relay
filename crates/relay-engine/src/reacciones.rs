@@ -84,8 +84,8 @@ pub enum Viveza {
     /// runs this session right now, or its idle session still has the dev
     /// process the launch recorded running.
     Viva,
-    /// Archived, missing, empty or absent; or idle with its recorded
-    /// process gone: nobody works there.
+    /// Archived, missing, empty or absent; the agent reported its session
+    /// ended; or idle with its recorded process gone: nobody works there.
     Muerta,
     /// Nobody could tell: keep fail-closed (it counts for the quota) and
     /// say why (ESTADO-POR-HOOKS).
@@ -128,18 +128,39 @@ enum Lectura {
     NoConsultable(Razon),
 }
 
-/// The agent's own report of `sesion` (ESTADO-POR-HOOKS), when its process
-/// (same pid, same start time) still runs: `Some(idle)`. A report whose
-/// process is gone, or that named none, proves nothing and reads `None`.
+/// What the agent's own report says (ESTADO-POR-HOOKS).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reporte {
+    /// A turn is held: working, or waiting on its user.
+    Ocupado,
+    /// Between turns.
+    Ocioso,
+    /// The session is over: terminal, trusted without its process.
+    Terminado,
+}
+
+/// The agent's own report of `sesion` (ESTADO-POR-HOOKS), when it counts:
+/// `ended` is terminal; the other states only while the reporting process
+/// (same pid, same start time) still runs. A report whose process is gone,
+/// or that named none, proves nothing and reads `None`.
 fn reportada(
     sesion: Option<&Value>,
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
     sigue: &impl Fn(u32, u64) -> bool,
-) -> Option<bool> {
+) -> Option<Reporte> {
     let sid = sesion?.as_str().map(str::trim).filter(|s| !s.is_empty())?;
     let r = puerto?.reporte(sid)?;
+    if r.estado == "ended" {
+        return Some(Reporte::Terminado);
+    }
     let (pid, desde) = r.proceso?;
-    sigue(pid, desde).then(|| r.estado == "idle")
+    sigue(pid, desde).then(|| {
+        if r.estado == "idle" {
+            Reporte::Ocioso
+        } else {
+            Reporte::Ocupado
+        }
+    })
 }
 
 /// The harness reading of `sesion`. A numeric session is a pid, checked
@@ -199,8 +220,10 @@ pub fn proceso_dev(datos: &Value) -> Option<(u32, u64)> {
 ///
 /// - First the agent's own word (ESTADO-POR-HOOKS): a hook report whose
 ///   process still runs is `Viva`, working or idle, with no store read and
-///   no process scan. A report whose process is gone proves nothing: the
-///   evidence below answers.
+///   no process scan; a terminal `ended` report is `Muerta` even if the
+///   process it named still runs (a supervisor can outlive the session). A
+///   report whose process is gone proves nothing: the evidence below
+///   answers.
 /// - A running turn lives (a wake-resumed turn runs in the harness
 ///   server, with no process of its own; the store's orphan rule already
 ///   reads a busy session without any run as idle).
@@ -220,8 +243,10 @@ pub fn viveza_de(
     pid_vivo: impl Fn(i32) -> bool,
     sigue: impl Fn(u32, u64) -> bool,
 ) -> Viveza {
-    if reportada(datos.get("session"), puerto, &sigue).is_some() {
-        return Viveza::Viva;
+    match reportada(datos.get("session"), puerto, &sigue) {
+        Some(Reporte::Terminado) => return Viveza::Muerta,
+        Some(_) => return Viveza::Viva,
+        None => {}
     }
     let proceso = || proceso_dev(datos).map(|(pid, desde)| sigue(pid, desde));
     match lectura(
@@ -245,14 +270,16 @@ pub fn viveza_de(
 }
 
 /// Whether the session of this record sits between turns: the agent's own
-/// `idle` report while its process runs, else its harness store's
-/// `inactiva`. Not a liveness answer (that is [`viveza_de`]): the
+/// `idle` report while its process runs (or its terminal `ended` report),
+/// else its harness store's `inactiva`. Not a liveness answer (that is [`viveza_de`]): the
 /// delivered-dev closure (DEV-VIDA-INTENTO point 2) stops a live dev only
 /// when this holds, and waits while a turn runs. Without either source a
 /// turn is not observable, so it is never cut mid-turn.
 pub fn ociosa(datos: &Value, puerto: Option<&dyn crate::lanzador::encolar::Puerto>) -> bool {
-    if let Some(idle) = reportada(datos.get("session"), puerto, &relay_core::proceso::sigue) {
-        return idle;
+    match reportada(datos.get("session"), puerto, &relay_core::proceso::sigue) {
+        Some(Reporte::Ocupado) => return false,
+        Some(_) => return true,
+        None => {}
     }
     lectura(
         datos.get("session"),

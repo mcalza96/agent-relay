@@ -451,3 +451,54 @@ fn el_puerto_real_lee_el_reporte_de_eventos_db() {
     );
     assert!(ociosa(&claude, Some(&puerto)));
 }
+
+/// A port carrying one report whose store read is forbidden: proves the
+/// report answers alone (ESTADO-POR-HOOKS-OPENCODE a).
+struct SoloReporte(relay_log::estado_agente::Reporte);
+
+impl Puerto for SoloReporte {
+    fn corriendo(&self, _entry: &Value) -> Option<bool> {
+        None
+    }
+    fn estado(&self, _sid: &str) -> Option<&'static str> {
+        panic!("the store must not be read when the agent reported");
+    }
+    fn turno_ok(&self, _sid: &str) -> bool {
+        false
+    }
+    fn reporte(&self, _sid: &str) -> Option<relay_log::estado_agente::Reporte> {
+        Some(self.0.clone())
+    }
+}
+
+// ESTADO-POR-HOOKS-OPENCODE (a): an idle event of opencode changes the
+// liveness without reading the session store.
+#[test]
+fn el_idle_de_opencode_decide_sin_leer_la_tienda() {
+    let opencode = json!({"session": "ses_d7f0aa3d8ffelWLN0lOQKBI8uP"});
+    let ocioso = SoloReporte(relay_log::estado_agente::Reporte {
+        estado: "idle".into(),
+        proceso: Some(yo()),
+        ts: "t".into(),
+    });
+    assert_eq!(
+        viveza_de(&opencode, Some(&ocioso), |_| true, |_, _| true),
+        Viveza::Viva
+    );
+    assert!(ociosa(&opencode, Some(&ocioso)));
+}
+
+// ESTADO-POR-HOOKS-OPENCODE (b): SessionEnd of claude is a terminal fact:
+// Muerta even while the process it named still runs (with `--bg` the hook's
+// `$PPID` may be the supervisor), and idle for the delivered-dev closure.
+#[test]
+fn el_fin_de_sesion_de_claude_es_muerta_aunque_su_pid_siga() {
+    let claude = json!({"session": "3f9a8b7c-1d2e-4f5a-9b8c-7d6e5f4a3b2c", "harness": "claude"});
+    let fin = reporte("ended", Some((7, 100)));
+    let corre = |_: u32, _: u64| true;
+    assert_eq!(
+        viveza_de(&claude, Some(&fin), |_| true, corre),
+        Viveza::Muerta
+    );
+    assert!(ociosa(&claude, Some(&fin)));
+}

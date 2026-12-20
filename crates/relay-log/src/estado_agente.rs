@@ -2,11 +2,12 @@
 //! provider session in the `estado_agente` table of `eventos.db`, the latest
 //! report wins.
 //!
-//! The harness hooks call `relay borde` with `working|idle|waiting`, the
-//! pid of the agent process and its start time; this module is the only
+//! The harness hooks call `relay borde` with `working|idle|waiting|ended`,
+//! the pid of the agent process and its start time; this module is the only
 //! writer. Like the `sesiones` rows, a report never passes through the
 //! request state machine. A report naming a process counts only while that
-//! process (same pid, same start time) runs: the reader checks it.
+//! process (same pid, same start time) runs, except the terminal `ended`:
+//! the reader checks it.
 
 use std::collections::BTreeMap;
 
@@ -32,7 +33,7 @@ pub(crate) fn migrar(base: &Connection) -> Result<(), Error> {
 /// One report as stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reporte {
-    /// `working`, `idle` or `waiting`.
+    /// `working`, `idle`, `waiting` or `ended`.
     pub estado: String,
     /// The reporting agent process and its start time (epoch seconds), when
     /// the hook could name it.
