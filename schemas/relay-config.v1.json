@@ -853,7 +853,6 @@
             "pausa_alerta_s": 900,
             "pausa_idle_s": 300,
             "pm_compactar_tokens": 120000,
-            "pm_rotar_tokens": 150000000,
             "pm_vivo_min": 10,
             "po_espera_min": 10,
             "pr_quieta_min": 30,
@@ -1320,10 +1319,6 @@
           "format": "double",
           "type": "number"
         },
-        "pm_rotar_tokens": {
-          "format": "double",
-          "type": "number"
-        },
         "pm_vivo_min": {
           "format": "double",
           "type": "number"
@@ -1428,7 +1423,6 @@
         "dp_aviso_max_mensajes",
         "dp_aviso_max_chars",
         "pm_compactar_tokens",
-        "pm_rotar_tokens",
         "al_dueno_min",
         "main_rojo_min",
         "frontera_lineas",

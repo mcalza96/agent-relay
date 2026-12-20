@@ -1,5 +1,5 @@
-//! `relay wake --pm` (native): the PM session registry, from the CLI and
-//! from the rotation over `[topes].pm_rotar_tokens`.
+//! `relay wake --pm` (native): the session registry of the supervisor, from
+//! the CLI.
 //!
 //! Lists the registry, shows one mailbox with its candidate sessions, and
 //! adopts, creates or replaces the bound session. The decision is
@@ -618,12 +618,6 @@ fn configurar(
             Ok(sid)
         }
     }
-}
-
-/// Rotation over the cache cap: the new session id, `None` fail-closed.
-pub(crate) fn relevar(inbox: &Path, pm: &str, actual: &str, repo: &str) -> Option<String> {
-    let repo = canon(Path::new(repo));
-    configurar(inbox, pm, None, Some(actual), Some(&repo)).ok()
 }
 
 fn vigente(puerto: &Puerto, root: &Path, pm: &str, entrada: &Value) -> bool {

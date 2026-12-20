@@ -32,7 +32,7 @@ use relay_notify::format::Message;
 use relay_notify::mailbox::Mailbox;
 use serde_json::{json, Map, Value};
 
-use crate::despertar_tokens::{aviso, muestrear_tokens, Confirmando};
+use crate::despertar_tokens::{aviso, Confirmando};
 
 /// Default harness when the registry omits one (opencode PMs).
 pub(crate) const HARNESS_OPENCODE: &str = "opencode";
@@ -261,8 +261,6 @@ fn despertar_con_espera(
     buzon: &str,
     confirmar: Option<(Duration, Duration)>,
 ) -> String {
-    // Token sampling runs on every pass, before the wake.
-    muestrear_tokens(inbox);
     let Some((harness_name, sid_reg, creando, linea)) = entrada(inbox, buzon) else {
         return sin_sesion_msg(buzon, HARNESS_OPENCODE);
     };

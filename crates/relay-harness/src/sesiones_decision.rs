@@ -1,4 +1,4 @@
-//! `configure` decision and rotation gate (RUST-55).
+//! `configure` decision (RUST-55).
 //!
 //! Pure decisions over evidence the bridge gathers: the store, the config
 //! and the mailbox stay with the callers. Time comes from the caller too.
@@ -8,29 +8,6 @@ use serde_json::Value;
 use std::path::Path;
 
 use super::sesiones::{emit, Error, SessionEvent};
-
-/// Rotation gate (PM-SESION-ROTA): over `[topes].pm_rotar_tokens` with the
-/// session observably idle, present and unlocked. Fail-closed throughout.
-#[must_use]
-#[allow(clippy::too_many_arguments)]
-pub fn should_rotate(
-    managed: bool,
-    is_pm: bool,
-    is_po: bool,
-    cache_tokens: Option<i64>,
-    top_limit: f64,
-    state: &str,
-    present: bool,
-    free: bool,
-) -> bool {
-    managed
-        && is_pm
-        && !is_po
-        && cache_tokens.is_some_and(|c| (c as f64) > top_limit)
-        && state == "inactiva"
-        && present
-        && free
-}
 
 /// `ses` plus word characters, like the `fullmatch` in `configure`.
 #[must_use]
