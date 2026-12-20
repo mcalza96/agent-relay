@@ -16,8 +16,6 @@ pub struct Approval {
     pub head: String,
     /// Who decided it.
     pub source: ApprovalSource,
-    /// `head` is another head with the same merged tree (FIRMA-DELTA).
-    pub inherited: bool,
 }
 
 /// What the merge precheck (PRECHEQUEO-UNICO) said.
@@ -43,9 +41,6 @@ pub struct MergeFacts {
     pub in_zone: bool,
     /// Result of the merge precheck.
     pub precheck: Precheck,
-    /// The delivery gate at the head: `None` without a verdict,
-    /// `Some(true)` green, `Some(false)` red.
-    pub gate: Option<bool>,
 }
 
 /// What to do with a merge.
@@ -83,10 +78,7 @@ pub fn merge_decision(facts: &MergeFacts) -> Decision {
         Precheck::Waits(m) => return Decision::Wait(m.clone()),
         Precheck::Refuses(m) => return Decision::Return(m.clone()),
     }
-    match facts.gate {
-        Some(false) => Decision::Escalate(EscalationClass::UnclassifiedFailure),
-        _ => Decision::Enqueue,
-    }
+    Decision::Enqueue
 }
 
 #[cfg(test)]
@@ -99,7 +91,6 @@ mod tests {
             approval: Some(Approval {
                 head: "h".to_string(),
                 source,
-                inherited: false,
             }),
             ..MergeFacts::default()
         }
@@ -143,14 +134,13 @@ mod tests {
         assert_eq!(merge_decision(&facts), Decision::Enqueue);
     }
 
-    // (d) an inherited approval is the same approval; a head without one is
-    // not covered.
+    // (d) the approval covers whatever head it was given on; a missing one
+    // does not.
     #[test]
-    fn an_inherited_approval_covers_and_a_missing_one_does_not() {
+    fn an_approval_covers_and_a_missing_one_does_not() {
         let mut facts = aprobada(ApprovalSource::Supervisor);
         if let Some(a) = facts.approval.as_mut() {
             a.head = "viejo".to_string();
-            a.inherited = true;
         }
         assert_eq!(merge_decision(&facts), Decision::Enqueue);
         facts.approval = None;
@@ -161,13 +151,12 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_precheck_returns_and_a_red_gate_escalates() {
+    fn a_refused_precheck_returns() {
         let facts = MergeFacts {
             head: Some("h".to_string()),
             approval: Some(Approval {
                 head: "h".to_string(),
                 source: ApprovalSource::Supervisor,
-                inherited: false,
             }),
             precheck: Precheck::Refuses("conflicto".to_string()),
             ..MergeFacts::default()
@@ -175,15 +164,6 @@ mod tests {
         assert_eq!(
             merge_decision(&facts),
             Decision::Return("conflicto".to_string())
-        );
-        let facts = MergeFacts {
-            precheck: Precheck::Passed,
-            gate: Some(false),
-            ..facts
-        };
-        assert_eq!(
-            merge_decision(&facts),
-            Decision::Escalate(EscalationClass::UnclassifiedFailure)
         );
     }
 

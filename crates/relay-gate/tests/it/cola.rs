@@ -562,34 +562,24 @@ fn a_merge_held_for_a_red_main_stays_on_hold_when_the_worker_reports_red() {
 }
 
 #[test]
-fn un_rojo_por_falta_de_firma_espera_la_firma_de_ese_head() {
-    // FIRMA-REENCOLA-MERGE: a merge red for lack of signature is not
-    // definitive: the row waits for the signature on its head.
+fn un_rojo_por_falta_de_firma_queda_rojo_y_la_firma_lo_despierta() {
+    // FIRMA-REENCOLA-MERGE: a merge red for lack of signature writes no wait
+    // row (Decision::Wait is no row); the approval event wakes the sweep.
     let mut pedidos = Vec::new();
     let mut n = nuevo(&"f".repeat(40), "merge", Some(7), Some("T-7"));
     n.head = Some("head-7".to_string());
     cola::encolar(&mut pedidos, n).expect("encolar valido");
     let id = pedidos[0].id.clone();
     let ts = pedidos[0].encolado_ts;
-    cola::terminar(
-        &mut pedidos,
-        &id,
-        "rojo",
-        Some(
-            "faltan aprobaciones tecnica para PR #7 sobre HEAD head-7; registra con: aprobar"
-                .into(),
-        ),
-        ts,
-    );
-    assert_eq!(pedidos[0].estado, "espera");
+    let detalle = "faltan aprobaciones tecnica para PR #7 sobre HEAD head-7; registra con: aprobar";
+    cola::terminar(&mut pedidos, &id, "rojo", Some(detalle.into()), ts);
+    assert_eq!(pedidos[0].estado, "rojo");
     assert_eq!(
-        pedidos[0].resto.get("espera").and_then(Value::as_str),
-        Some("firma")
+        pedidos[0].resto.get("detalle").and_then(Value::as_str),
+        Some(detalle)
     );
-    assert_eq!(
-        pedidos[0].resto.get("motivo").and_then(Value::as_str),
-        Some("espera: firma")
-    );
+    assert!(pedidos[0].resto.get("espera").is_none());
+    assert!(pedidos[0].resto.get("motivo").is_none());
     assert_eq!(pedidos[0].head.as_deref(), Some("head-7"));
     assert!(invariante_i4(&pedidos));
 }
@@ -683,8 +673,9 @@ fn a_signature_landed_mid_run_requeues_at_finish_instead_of_waiting() {
 }
 
 #[test]
-fn a_still_missing_signature_waits_at_finish() {
-    // No signature on record: the old wait, untouched.
+fn a_still_missing_signature_stays_red_without_a_wait_row() {
+    // No signature on record: no wait row (Decision::Wait writes none), the
+    // red keeps its recipe and the approval event wakes the sweep.
     let mut pedidos = Vec::new();
     let id = running_merge(&mut pedidos);
     let ts = pedidos[0].encolado_ts;
@@ -693,11 +684,12 @@ fn a_still_missing_signature_waits_at_finish() {
             .expect("known row");
     assert_eq!(termino.reencolada, None);
     assert_eq!(pedidos.len(), 1);
-    assert_eq!(pedidos[0].estado, "espera");
+    assert_eq!(pedidos[0].estado, "rojo");
     assert_eq!(
-        pedidos[0].resto.get("espera").and_then(Value::as_str),
-        Some("firma")
+        pedidos[0].resto.get("detalle").and_then(Value::as_str),
+        Some(falta_firma().as_str())
     );
+    assert!(pedidos[0].resto.get("espera").is_none());
     assert!(invariante_i4(&pedidos));
 }
 
@@ -723,14 +715,14 @@ fn a_test_red_never_requeues_even_with_a_signature_on_record() {
 }
 
 // ---------------------------------------------------------------------------
-// M-93416: `hay_firma` is looser than `firmar::exigir` (verified session,
-// pending roles), so a row the loose read accepts but the merge rejects
-// would loop red → requeue → red forever. A signature retry failing again
-// for the signature waits instead; only a new signature wakes it.
+// M-93416: `hay_firma` is looser than the approval decision (verified
+// session, pending roles), so a row the loose read accepts but the merge
+// rejects would loop red → requeue → red forever. A signature retry failing
+// again for the signature is not requeued; only a new signature wakes it.
 // ---------------------------------------------------------------------------
 
 #[test]
-fn a_signature_retry_failing_again_for_signature_waits_instead_of_requeueing() {
+fn a_signature_retry_failing_again_for_signature_is_not_requeued() {
     let mut pedidos = Vec::new();
     let id = running_merge(&mut pedidos);
     let ts = pedidos[0].encolado_ts;
@@ -745,7 +737,7 @@ fn a_signature_retry_failing_again_for_signature_waits_instead_of_requeueing() {
     .expect("known row");
     assert_eq!(primero.reencolada, Some(1));
     // The retry runs and fails again for the signature with the same rows
-    // on record: it waits, no new row.
+    // on record: it stays red, no new row and no wait.
     let reintento = pedidos[1].id.clone();
     let ts2 = pedidos[1].encolado_ts;
     let segundo = cola::terminar_con_firma(
@@ -760,15 +752,9 @@ fn a_signature_retry_failing_again_for_signature_waits_instead_of_requeueing() {
     assert_eq!(segundo.reencolada, None);
     assert_eq!(pedidos.len(), 2);
     let fila = pedidos.iter().find(|p| p.id == reintento).unwrap();
-    assert_eq!(fila.estado, "espera");
-    assert_eq!(
-        fila.resto.get("espera").and_then(Value::as_str),
-        Some("firma")
-    );
-    assert_eq!(
-        fila.resto.get("motivo").and_then(Value::as_str),
-        Some("espera: firma")
-    );
+    assert_eq!(fila.estado, "rojo");
+    assert!(fila.resto.get("espera").is_none());
+    assert!(fila.resto.get("motivo").is_none());
     assert!(invariante_i4(&pedidos));
 }
 

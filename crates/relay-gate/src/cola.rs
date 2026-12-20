@@ -22,18 +22,17 @@ pub const TIPOS: &[&str] = &["merge", "entrega"];
 pub const SIN_VEREDICTO: &str = "sin veredicto";
 /// Cap of waited tests recorded on a wait (ROJO-ATRIBUIDO).
 pub const TOPE_ESPERA_TESTS: usize = 3;
-/// Wait marker on a merge row held for a missing signature
-/// (FIRMA-REENCOLA-MERGE): `resto["espera"]` is this, the head stays on
-/// the row, and [`MOTIVO_ESPERA_FIRMA`] is the I4 reason.
+/// Legacy wait marker on a merge row held for a missing signature
+/// (FIRMA-REENCOLA-MERGE): `resto["espera"]` was this. Nothing writes it
+/// any more (the approval wakes the sweep, not a wait row); readers keep
+/// skipping old rows.
 pub const ESPERA_FIRMA: &str = "firma";
-/// Reason of a merge row waiting for a signature (`espera: firma`).
-pub const MOTIVO_ESPERA_FIRMA: &str = "espera: firma";
 /// Mark on a row already requeued for its signature, so a later signature
 /// for the same head does not requeue it again.
 pub const REENCOLADO_FIRMA: &str = "reencolado_firma";
 
-/// Whether a merge verdict complains about missing signatures (the recipe
-/// of `firmar::exigir`: `faltan aprobaciones …`), never about tests.
+/// Whether a merge verdict complains about missing signatures (the
+/// approval recipe: `faltan aprobaciones …`), never about tests.
 #[must_use]
 pub fn falta_firma(detalle: &str) -> bool {
     detalle.to_lowercase().contains("faltan aprobaciones")

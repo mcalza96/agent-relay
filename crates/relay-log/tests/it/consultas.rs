@@ -84,6 +84,71 @@ fn base() -> (tempfile::TempDir, rusqlite::Connection) {
     (temporal, base)
 }
 
+/// The one approval reader folds the typed events: `Approved` keeps its
+/// stored source, a legacy `Firmada` reads by its signer and `RevisionPm`
+/// is the PM's.
+#[test]
+fn aprobaciones_reads_every_approval_source_once() {
+    use relay_core::evento::{Actor, ApprovalSource, Evento, Instante};
+    use relay_core::ids::{PedidoId, Sha};
+    let (_tmp, base) = base();
+    let head = "a".repeat(40);
+    let sha = valor(Sha::nuevo(&head));
+    let instante = valor(Instante::nuevo("2026-12-05T00:00:00Z"));
+    let actor = valor(Actor::nuevo("tec"));
+    let eventos = [
+        Evento::Approved {
+            pedido: valor(PedidoId::nuevo("A")),
+            head: sha.clone(),
+            source: ApprovalSource::Supervisor,
+            actor: actor.clone(),
+            en: instante.clone(),
+            harness: None,
+            sesion: None,
+            nota: Some("nota".to_string()),
+        },
+        Evento::Firmada {
+            pedido: valor(PedidoId::nuevo("B")),
+            head: sha.clone(),
+            actor: actor.clone(),
+            en: instante.clone(),
+            harness: None,
+            sesion: None,
+            nota: None,
+        },
+        Evento::RevisionPm {
+            pedido: valor(PedidoId::nuevo("C")),
+            head: sha,
+            actor,
+            en: instante,
+        },
+    ];
+    for (n, evento) in eventos.iter().enumerate() {
+        valor(base.execute(
+            "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![
+                evento.pedido().as_str(),
+                evento.nombre(),
+                valor(serde_json::to_string(evento)),
+                "tec",
+                "2026-12-05T00:00:00Z",
+                format!("test#{n}")
+            ],
+        ));
+    }
+    let filas = valor(relay_log::aprobaciones(&base));
+    assert_eq!(filas.len(), 3);
+    assert_eq!(filas[0]["head"], head);
+    assert_eq!(filas[0]["source"], "supervisor");
+    assert_eq!(filas[0]["nota"], "nota");
+    assert_eq!(
+        filas[1]["source"], "pm",
+        "Firmada without a signer is the PM's"
+    );
+    assert_eq!(filas[2]["source"], "pm", "RevisionPm is the PM's");
+}
+
 #[test]
 fn pedidos_de_pr_devuelve_los_delivered_de_la_pr() {
     let (_tmp, base) = base();

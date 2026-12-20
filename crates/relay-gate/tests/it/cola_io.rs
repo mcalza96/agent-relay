@@ -234,7 +234,7 @@ fn an_old_row_with_a_relative_root_reads_back_absolute_against_the_gestion() {
 }
 
 // ---------------------------------------------------------------------------
-// M-93380: the finish reads the same signature rows `firmar::exigir` reads.
+// M-93380: the finish reads the same signature rows the approval decision reads.
 // ---------------------------------------------------------------------------
 
 fn firma(ses: &std::path::Path, pr: u64, sha: &str, por: &str) {

@@ -295,13 +295,22 @@ pub fn encolar_listas(
         if merge_vivo(&cola, pr, &head) {
             continue;
         }
-        let veredicto = merge_si_cumple(&Auto {
+        let veredicto = match merge_si_cumple(&Auto {
             root,
             pr,
             git,
             forja,
             relay,
-        })?;
+        }) {
+            Ok(v) => v,
+            // One corrupt row (an unreadable approval, a bad event) skips
+            // this PR with a notice: the sweep goes on and the cursor
+            // advances instead of aborting every other PR.
+            Err(e) => {
+                eprintln!("merge auto: PR #{pr} se salta ({e})");
+                continue;
+            }
+        };
         hechos.push((pr, veredicto));
     }
     std::fs::write(&cursor_path, hasta.to_string()).map_err(|e| e.to_string())?;

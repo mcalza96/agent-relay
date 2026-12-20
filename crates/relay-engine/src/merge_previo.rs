@@ -8,7 +8,7 @@
 //! worker (`close._merge_pr` and `register`), which checks it again before
 //! anything reaches main.
 
-use crate::firma_nativa::{self, Juicio};
+use crate::firma_nativa;
 use relay_core::texto::primera_linea;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
@@ -197,20 +197,18 @@ pub fn previa_fusion(
     }
 }
 
-/// Why a merge may not queue: the signature policy is unmet (the merge
-/// waits for a signature), or any other check refused.
+/// Why a merge may not queue: a check refused (the signature is the merge
+/// decision's question, never the precheck's).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Freno {
-    Firma(String),
     Otro(String),
 }
 
 impl Freno {
     #[must_use]
     pub fn motivo(&self) -> &str {
-        match self {
-            Freno::Firma(m) | Freno::Otro(m) => m,
-        }
+        let Freno::Otro(m) = self;
+        m
     }
 }
 
@@ -635,19 +633,6 @@ pub fn prechequear(p: &Previo) -> Option<Freno> {
         Ok(u) => u != Some(false),
         Err(e) => return Some(Freno::Otro(primera_linea(&e, "rechazado sin detalle"))),
     };
-    let juicio = Juicio {
-        project: p.project,
-        root: p.root,
-        gestion: p.gestion,
-        pr: p.pr,
-        sha: &head,
-        git: p.git,
-    };
-    match firma_nativa::juzgar(&juicio) {
-        Ok(Some(_)) => {}
-        Ok(None) => return Some(Freno::Firma(falta_aprobacion(p.root, p.pr, &head))),
-        Err(m) => return Some(Freno::Otro(primera_linea(&m, "rechazado sin detalle"))),
-    }
     if !p.merge_auto && ui && falta_preview(p.root, p.pr) {
         return Some(Freno::Otro(
             "registra el preview (relay dev_worktree registrar-preview) o --sin-preview antes del merge"

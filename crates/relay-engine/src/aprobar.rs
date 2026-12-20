@@ -242,7 +242,7 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
         .to_string();
     // EVENTO-APROBADA: the signature is the supervisor's `Approved`, or the
     // owner's when it names the `/merge` comment the motor read for this
-    // head (the same binding `firmar::exigir` demands).
+    // head (the same binding the approval judgement demands).
     let nota = a.nota.filter(|n| !n.is_empty());
     let del_dueno = nota.is_some_and(|n| {
         firma_nativa::merge_dueno_de_pr(a.root, a.pr)

@@ -442,11 +442,6 @@ fn mergear_by_pr_queues_from_a_base_row() {
     repo.write("a.txt", "dos\n").unwrap();
     repo.commit("pr").unwrap();
     let head = repo.head().to_string();
-    std::fs::write(
-        gestion.join(".sesiones/aprobaciones.jsonl"),
-        format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
-    )
-    .unwrap();
     let (dir, rama) = ubicacion(&project, "T-1");
     std::fs::write(
         root.join(".lanzar/log"),
@@ -465,6 +460,14 @@ fn mergear_by_pr_queues_from_a_base_row() {
         json!({"pr": 7, "pr_head": head, "project": project, "commit": "c1",
                "pm": "PM-x", "preview": "",
                "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}}),
+    );
+    crate::recibo_tipado::aprobar(
+        &root,
+        7,
+        &head,
+        relay_core::evento::ApprovalSource::Supervisor,
+        "tecnica",
+        None,
     );
     let f = FakeGitHub::default();
     let out = mergear(&Mergear {

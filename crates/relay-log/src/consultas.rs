@@ -179,7 +179,7 @@ pub fn aprobada_cubre(base: &Connection, pedido: &str, head: &str) -> Result<boo
 /// nothing.
 pub fn aprobaciones(base: &Connection) -> Result<Vec<Value>, Error> {
     let mut consulta = base.prepare(
-        "SELECT pedido, actor, ts, tipo, datos FROM eventos
+        "SELECT pedido, actor, ts, datos FROM eventos
          WHERE tipo IN ('Approved', 'Firmada', 'RevisionPm') ORDER BY id",
     )?;
     let filas = consulta.query_map([], |fila| {
@@ -188,36 +188,27 @@ pub fn aprobaciones(base: &Connection) -> Result<Vec<Value>, Error> {
             fila.get::<_, String>(1)?,
             fila.get::<_, String>(2)?,
             fila.get::<_, String>(3)?,
-            fila.get::<_, String>(4)?,
         ))
     })?;
     let mut out = Vec::new();
     for fila in filas {
-        let (pedido, actor, ts, tipo, texto) = fila.map_err(Error::Sql)?;
+        let (pedido, actor, ts, texto) = fila.map_err(Error::Sql)?;
         let datos: Value = serde_json::from_str(&texto).map_err(|e| Error::Json {
             motivo: e.to_string(),
         })?;
-        let Some(cuerpo) = datos.get(&tipo) else {
+        // One reader of what an approval row means: the typed event already
+        // folds the legacy `Firmada` and `RevisionPm` into it.
+        let Ok(evento) = serde_json::from_value::<relay_core::evento::Evento>(datos.clone()) else {
             continue;
         };
-        let Some(head) = cuerpo.get("head").and_then(Value::as_str) else {
+        let Some((head, source)) = evento.aprobacion() else {
             continue;
-        };
-        let con_firmante = ["harness", "sesion"]
-            .iter()
-            .any(|k| cuerpo.get(*k).is_some_and(|v| !v.is_null()));
-        let source = match tipo.as_str() {
-            "RevisionPm" => relay_core::evento::ApprovalSource::Pm,
-            "Firmada" => relay_core::evento::ApprovalSource::de_firmante(con_firmante),
-            _ => cuerpo
-                .get("source")
-                .and_then(Value::as_str)
-                .and_then(relay_core::evento::ApprovalSource::parse)
-                .unwrap_or_else(|| relay_core::evento::ApprovalSource::de_firmante(con_firmante)),
         };
         out.push(json!({
-            "pedido": pedido, "head": head, "source": source.as_str(),
-            "actor": actor, "nota": cuerpo.get("nota").cloned(), "ts": ts,
+            "pedido": pedido, "head": head.as_str(), "source": source.as_str(),
+            "actor": actor,
+            "nota": datos.get(evento.nombre()).and_then(|cuerpo| cuerpo.get("nota")).cloned(),
+            "ts": ts,
         }));
     }
     Ok(out)
@@ -1595,32 +1586,71 @@ mod finales_tests {
     #[test]
     #[allow(clippy::unwrap_used)]
     fn approvals_carry_their_head_and_source() {
+        use relay_core::evento::{Actor, ApprovalSource, Evento, Instante};
+        use relay_core::ids::{PedidoId, Sha};
         let d = tempfile::tempdir().unwrap();
         let base = crate::conectar(&d.path().join("eventos.db")).unwrap();
+        let pedido = |p: &str| PedidoId::nuevo(p).unwrap();
+        let head = |h: &str| Sha::nuevo(h).unwrap();
+        let actor = Actor::nuevo("test").unwrap();
+        let en = Instante::nuevo("2026-12-19T00:00:00Z").unwrap();
+        // The stored rows are whole events, the shape the writers leave.
         let filas = [
-            (
-                "P-1",
-                "Approved",
-                r#"{"Approved":{"head":"aaa","source":"pm"}}"#,
-            ),
-            (
-                "P-1",
-                "Approved",
-                r#"{"Approved":{"head":"aaa","source":"supervisor"}}"#,
-            ),
-            (
-                "P-2",
-                "Firmada",
-                r#"{"Firmada":{"head":"bbb","harness":"claude"}}"#,
-            ),
-            ("P-2", "Firmada", r#"{"Firmada":{"head":"ccc"}}"#),
-            ("P-3", "RevisionPm", r#"{"RevisionPm":{"head":"ddd"}}"#),
+            Evento::Approved {
+                pedido: pedido("P-1"),
+                head: head("aaaaaaa"),
+                source: ApprovalSource::Pm,
+                actor: actor.clone(),
+                en: en.clone(),
+                harness: None,
+                sesion: None,
+                nota: None,
+            },
+            Evento::Approved {
+                pedido: pedido("P-1"),
+                head: head("aaaaaaa"),
+                source: ApprovalSource::Supervisor,
+                actor: actor.clone(),
+                en: en.clone(),
+                harness: None,
+                sesion: None,
+                nota: None,
+            },
+            Evento::Firmada {
+                pedido: pedido("P-2"),
+                head: head("bbbbbbb"),
+                actor: actor.clone(),
+                en: en.clone(),
+                harness: Some("claude".to_string()),
+                sesion: None,
+                nota: None,
+            },
+            Evento::Firmada {
+                pedido: pedido("P-2"),
+                head: head("ccccccc"),
+                actor: actor.clone(),
+                en: en.clone(),
+                harness: None,
+                sesion: None,
+                nota: None,
+            },
+            Evento::RevisionPm {
+                pedido: pedido("P-3"),
+                head: head("ddddddd"),
+                actor,
+                en,
+            },
         ];
-        for (n, (pedido, tipo, datos)) in filas.into_iter().enumerate() {
+        for (n, evento) in filas.into_iter().enumerate() {
             base.execute(
                 "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) \
                  VALUES(?1, ?2, ?3, 'test', '2026-12-19T00:00:00Z', ?4)",
-                rusqlite::params![pedido, tipo, datos, format!("origen-{n}")],
+                rusqlite::params![
+                    evento.pedido().as_str(),
+                    evento.nombre(),
+                    serde_json::to_string(&evento).unwrap(),
+                    format!("origen-{n}")
+                ],
             )
             .unwrap();
         }
@@ -1638,11 +1668,11 @@ mod finales_tests {
         assert_eq!(
             vistas,
             vec![
-                ("P-1".into(), "aaa".into(), "pm".into()),
-                ("P-1".into(), "aaa".into(), "supervisor".into()),
-                ("P-2".into(), "bbb".into(), "supervisor".into()),
-                ("P-2".into(), "ccc".into(), "pm".into()),
-                ("P-3".into(), "ddd".into(), "pm".into()),
+                ("P-1".into(), "aaaaaaa".into(), "pm".into()),
+                ("P-1".into(), "aaaaaaa".into(), "supervisor".into()),
+                ("P-2".into(), "bbbbbbb".into(), "supervisor".into()),
+                ("P-2".into(), "ccccccc".into(), "pm".into()),
+                ("P-3".into(), "ddddddd".into(), "pm".into()),
             ]
         );
     }

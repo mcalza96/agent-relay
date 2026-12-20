@@ -82,11 +82,14 @@ fn fuera_de_zona(c: &Caso) {
 }
 
 fn firmar(c: &Caso, head: &str) {
-    std::fs::write(
-        c.gestion.join(".sesiones/aprobaciones.jsonl"),
-        format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
-    )
-    .unwrap();
+    crate::recibo_tipado::aprobar(
+        &c.root,
+        7,
+        head,
+        relay_core::evento::ApprovalSource::Supervisor,
+        "tecnica",
+        None,
+    );
 }
 
 fn previo<'a>(c: &'a Caso, head: &'a str, forja: &'a FakeGitHub) -> Previo<'a> {
@@ -116,21 +119,15 @@ fn a_pr_without_request_is_refused_first() {
     );
 }
 
+/// PUNTO-UNICO-MERGE: the precheck never judges the signature; the merge
+/// decision does. An unsigned clean PR passes it.
 #[test]
-fn a_missing_signature_refuses_and_a_signed_clean_pr_queues() {
+fn a_missing_signature_is_not_the_prechecks_business() {
     let c = caso();
     let main = git(&c.project, &["rev-parse", "main"]);
     let head = rama(&c, &main, "dos\n");
     recibo(&c, &head, true);
     let f = FakeGitHub::default();
-    let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
-        panic!("a missing signature is a Firma brake");
-    };
-    assert!(
-        m.starts_with("faltan aprobaciones") && m.contains("dev_worktree aprobar"),
-        "{m}"
-    );
-    firmar(&c, &head);
     assert_eq!(prechequear(&previo(&c, &head, &f)), None);
 }
 
@@ -162,30 +159,6 @@ fn outside_the_zones_a_pm_ok_needs_no_po_signature() {
     assert_eq!(prechequear(&previo(&c, &head, &f)), None);
 }
 
-/// REVISION-UNICA-PO (c): the PO's own request passes with the PO's
-/// signature; no PM reviews it.
-#[test]
-fn the_pos_own_request_passes_with_its_signature() {
-    let c = caso();
-    let main = git(&c.project, &["rev-parse", "main"]);
-    let head = rama(&c, &main, "dos\n");
-    recibo(&c, &head, true);
-    let ruta = c.root.join(".lanzar/T-1.delivery");
-    let mut d: Value = serde_json::from_str(&std::fs::read_to_string(&ruta).unwrap()).unwrap();
-    d["propio"] = json!("PO");
-    crate::recibo_tipado::escribir(&c.root, &d);
-    let f = FakeGitHub::default();
-    let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
-        panic!("unsigned, the own request waits for the PO");
-    };
-    assert!(
-        m.starts_with("faltan aprobaciones") && m.contains("dev_worktree aprobar"),
-        "{m}"
-    );
-    firmar(&c, &head);
-    assert_eq!(prechequear(&previo(&c, &head, &f)), None);
-}
-
 /// PUNTO-UNICO-MERGE: a live PM `devuelve` is no longer a signature brake
 /// (the judgement asks only for an `Approved` in force): the queue table
 /// refuses the order, not the precheck.
@@ -198,28 +171,6 @@ fn a_live_pm_return_is_not_a_signature_brake() {
     firmar(&c, &head);
     revisar(&c, "devuelve", "c1", "PM-x");
     let f = FakeGitHub::default();
-    assert_eq!(prechequear(&previo(&c, &head, &f)), None);
-}
-
-/// REVISION-UNICA-PO (e): a new head with another merged tree carries no
-/// signature: it does not queue until the PO signs it.
-#[test]
-fn a_new_head_without_a_signature_does_not_queue() {
-    let c = caso();
-    let main = git(&c.project, &["rev-parse", "main"]);
-    let viejo = rama(&c, &main, "dos\n");
-    firmar(&c, &viejo);
-    let head = rama(&c, &main, "tres\n");
-    recibo(&c, &head, true);
-    let f = FakeGitHub::default();
-    let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
-        panic!("the old signature does not cover a new tree");
-    };
-    assert!(
-        m.starts_with("faltan aprobaciones") && m.contains("dev_worktree aprobar"),
-        "{m}"
-    );
-    firmar(&c, &head);
     assert_eq!(prechequear(&previo(&c, &head, &f)), None);
 }
 
@@ -593,11 +544,14 @@ mod arbol_antes_de_cola {
                    "project": project, "commit": "c1", "preview": "", "pm": "PM-x",
                    "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}}),
         );
-        std::fs::write(
-            gestion.join(".sesiones/aprobaciones.jsonl"),
-            format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
-        )
-        .unwrap();
+        crate::recibo_tipado::aprobar(
+            &root,
+            7,
+            &head,
+            relay_core::evento::ApprovalSource::Supervisor,
+            "tecnica",
+            None,
+        );
         Arbol {
             _d: d,
             _repo: repo,
@@ -703,11 +657,14 @@ mod arbol_antes_de_cola {
                    "project": project, "commit": "c1", "preview": "", "pm": "PM-x",
                    "revision": {"veredicto": "ok", "commit": head, "por": "PM-x"}}),
         );
-        std::fs::write(
-            gestion.join(".sesiones/aprobaciones.jsonl"),
-            format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
-        )
-        .unwrap();
+        crate::recibo_tipado::aprobar(
+            &root,
+            7,
+            &head,
+            relay_core::evento::ApprovalSource::Supervisor,
+            "tecnica",
+            None,
+        );
         Arbol {
             _d: d,
             _repo: repo,

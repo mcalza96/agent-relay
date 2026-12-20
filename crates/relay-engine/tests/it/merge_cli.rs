@@ -45,11 +45,6 @@ fn caso() -> Caso {
         .unwrap();
     repo.write("a.txt", "dos\n").unwrap();
     let head = repo.commit("pr").unwrap();
-    std::fs::write(
-        gestion.join(".sesiones/aprobaciones.jsonl"),
-        format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
-    )
-    .unwrap();
     Caso {
         _repo: repo,
         gestion,
@@ -84,6 +79,18 @@ fn recibo(c: &Caso, id: &str, extra: Value) {
     crate::recibo_tipado::escribir(&c.root, &d);
 }
 
+/// The supervisor's approval over the registered head, in the one source.
+fn firmar(c: &Caso) {
+    crate::recibo_tipado::aprobar(
+        &c.root,
+        7,
+        &c.head,
+        relay_core::evento::ApprovalSource::Supervisor,
+        "tecnica",
+        None,
+    );
+}
+
 fn por_pr<'a>(c: &'a Caso, f: &'a FakeGitHub) -> Mergear<'a> {
     Mergear {
         root: &c.root,
@@ -113,6 +120,7 @@ fn by_pr_the_single_request_is_queued_over_the_registered_head() {
     let c = caso();
     lanzar(&c, &["T-1"]);
     recibo(&c, "T-1", json!({}));
+    firmar(&c);
     let f = FakeGitHub::default();
     let id = gate(&mergear(&por_pr(&c, &f)).unwrap());
     let fila = fila(&c, &id);
@@ -126,6 +134,7 @@ fn the_cli_and_the_auto_merge_leave_one_live_row() {
     let c = caso();
     lanzar(&c, &["T-1"]);
     recibo(&c, "T-1", json!({}));
+    firmar(&c);
     let f = FakeGitHub::default();
     let auto = encolar_merge(&Encargo {
         previo: Previo {
@@ -166,6 +175,7 @@ fn the_registered_lock_authorization_is_inherited_only_over_its_head() {
         "T-1",
         json!({"candados_ok": "motivo M-1", "candados_ok_head": c.head}),
     );
+    firmar(&c);
     let id = gate(&mergear(&por_pr(&c, &f)).unwrap());
     assert_eq!(fila(&c, &id)["candados_ok"], "motivo M-1");
 
@@ -176,12 +186,14 @@ fn the_registered_lock_authorization_is_inherited_only_over_its_head() {
         "T-1",
         json!({"candados_ok": "motivo M-1", "candados_ok_head": "b".repeat(40)}),
     );
+    firmar(&otro);
     let id = gate(&mergear(&por_pr(&otro, &f)).unwrap());
     assert!(fila(&otro, &id)["candados_ok"].is_null());
 
     let previo = caso();
     lanzar(&previo, &["T-1"]);
     recibo(&previo, "T-1", json!({"candados_ok": "motivo M-1"}));
+    firmar(&previo);
     let id = gate(&mergear(&por_pr(&previo, &f)).unwrap());
     assert!(fila(&previo, &id)["candados_ok"].is_null());
 }
@@ -209,7 +221,6 @@ fn refusals_are_errors_and_queue_nothing() {
         ..por_pr(&c, &f)
     };
     assert_eq!(mergear(&con_pedido).unwrap_err(), MSJ_SIN_ROJO_CON_PEDIDO);
-    std::fs::write(c.gestion.join(".sesiones/aprobaciones.jsonl"), "").unwrap();
     let sin_firma = Mergear {
         pedido: Some("T-1"),
         ..por_pr(&c, &f)
@@ -226,7 +237,6 @@ fn the_manual_merge_and_the_drainer_decide_the_same_without_a_signature() {
     let c = caso();
     lanzar(&c, &["T-1"]);
     recibo(&c, "T-1", json!({}));
-    std::fs::write(c.gestion.join(".sesiones/aprobaciones.jsonl"), "").unwrap();
     let f = FakeGitHub::default();
     let manual = mergear(&por_pr(&c, &f)).unwrap_err();
     let auto = merge_si_cumple(&Auto {
@@ -280,14 +290,19 @@ fn the_queue_takes_only_a_recorded_approval_and_never_writes_one() {
     drop(base);
     let f = FakeGitHub::default();
     let error = mergear(&por_pr(&c, &f)).unwrap_err();
-    assert!(error.contains("sin aprobación registrada"), "{error}");
+    assert!(
+        error.contains("faltan aprobaciones") && error.contains("dev_worktree aprobar"),
+        "{error}"
+    );
     assert_eq!(aprobadas(&c), 0, "a refusal records no approval");
     assert!(relay_gate::cola_io::leer(&c.gestion).unwrap().is_empty());
 
     crate::recibo_tipado::aprobar_revision(&c.root, &doc);
     assert_eq!(aprobadas(&c), 1);
+    firmar(&c);
+    assert_eq!(aprobadas(&c), 2);
     gate(&mergear(&por_pr(&c, &f)).unwrap());
-    assert_eq!(aprobadas(&c), 1, "queueing records no approval");
+    assert_eq!(aprobadas(&c), 2, "queueing records no approval");
 }
 
 /// The PR re-registered on `nuevo`, its review still on `viejo`.
@@ -319,7 +334,8 @@ fn a_new_head_with_the_same_merge_inherits_the_approval_and_another_tree_is_refu
     lanzar(&c, &["T-1"]);
     let viejo = c.head.clone();
     recibo(&c, "T-1", json!({}));
-    assert_eq!(aprobadas(&c), 1, "the PM approved the old head");
+    firmar(&c);
+    assert_eq!(aprobadas(&c), 2, "the old head is approved");
     c._repo
         .git(&["commit", "-q", "--amend", "-m", "pr, reworded"])
         .unwrap();
@@ -330,9 +346,9 @@ fn a_new_head_with_the_same_merge_inherits_the_approval_and_another_tree_is_refu
     let id = gate(&mergear(&por_pr(&c, &f)).unwrap());
     assert_eq!(fila(&c, &id)["head"], json!(nuevo));
     let notas = notas_aprobadas(&c);
-    assert_eq!(notas.len(), 2, "{notas:?}");
+    assert_eq!(notas.len(), 3, "{notas:?}");
     assert_eq!(
-        notas[1].as_deref(),
+        notas[2].as_deref(),
         Some(format!("heredada de {}: misma fusión", &viejo[..12]).as_str())
     );
 

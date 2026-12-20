@@ -393,17 +393,12 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         approval: cobertura.as_ref().map(|c| Approval {
             head: c.head.clone(),
             source: c.source,
-            inherited: c.heredada,
         }),
         in_zone: en_zona(p, head),
         precheck: match precheck {
             None => Precheck::Passed,
-            Some(Freno::Firma(m)) => Precheck::Waits(m),
             Some(Freno::Otro(m)) => Precheck::Refuses(m),
         },
-        // The delivery gate already decided before the PR was registered:
-        // there is no verdict to read here.
-        gate: None,
     };
     let motivo = match merge_decision(&facts) {
         Decision::Enqueue => None,

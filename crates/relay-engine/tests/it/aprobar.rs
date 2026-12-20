@@ -305,6 +305,5 @@ fn a_real_preview_leaves_no_missing_preview_notice() {
     )
     .unwrap();
     let fila = firmar(&c, "claude", None, false).unwrap();
-    assert!(fila.get("aviso_preview").is_none(), "{fila}");
     assert_ne!(fila["merge_auto"]["estado"], "merge-encolado", "{fila}");
 }

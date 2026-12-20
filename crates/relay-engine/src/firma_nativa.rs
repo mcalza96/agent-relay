@@ -1,6 +1,6 @@
 //! Native gathering of the signature judgement (RUST-66 B): ports
-//! `ui_de_pr`, `_ui_de_recibo`, `_ticket_pide_preview`, `_ui_en_diff`,
-//! `_sesion_de_buzon` and `_juzgar` from `scripts/worktree/approvals.py`.
+//! `ui_de_pr`, `_ui_de_recibo`, `_ticket_pide_preview`, `_ui_en_diff` and
+//! `_juzgar` from `scripts/worktree/approvals.py`.
 //! Since PUNTO-UNICO-MERGE the judgement is one question - is there an
 //! `Approved` in force over the head? - and the merge decision
 //! ([`relay_core::merge_decision`]) owns the policy. This module only reads
@@ -195,18 +195,6 @@ pub fn merge_dueno_de_pr(root: &Path, pr: u64) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `(harness, session)` registered for the mailbox, if verified.
-#[must_use]
-pub fn sesion_de_buzon(root: &Path, buzon: &str) -> Option<(String, String)> {
-    let texto = std::fs::read_to_string(root.join(".pm-sessions.json")).ok()?;
-    let registro: Value = serde_json::from_str(&texto).ok()?;
-    let e = registro.get(buzon)?;
-    if e.get("creating").and_then(Value::as_bool) == Some(true) {
-        return None;
-    }
-    Some((s(e, "harness")?.to_string(), s(e, "id")?.to_string()))
-}
-
 /// What a judgement reads.
 pub struct Juicio<'a> {
     pub project: &'a Path,
@@ -288,34 +276,6 @@ pub fn juzgar(j: &Juicio) -> Result<Option<Aprobacion>, String> {
             });
         }
     }
-    // The signature rows as the readers knew them (the legacy frozen file is
-    // imported into the log, never a second source): a role signature is the
-    // supervisor's, a row without a signer the PM's.
-    for fila in recibos::firmas_de_pr(j.gestion, j.pr) {
-        let Some(head) = fila.get("sha").and_then(Value::as_str) else {
-            continue;
-        };
-        let por = fila.get("por").and_then(Value::as_str).unwrap_or_default();
-        let con_firmante = ["harness", "sesion"]
-            .iter()
-            .any(|k| fila.get(*k).is_some_and(|v| !v.is_null()));
-        let source = if con_firmante || matches!(por, "po" | "tecnica") {
-            ApprovalSource::Supervisor
-        } else {
-            ApprovalSource::de_firmante(false)
-        };
-        candidatas.push(Aprobacion {
-            head: head.to_string(),
-            source,
-            heredada: false,
-            por: (!por.is_empty()).then(|| por.to_string()),
-            nota: fila
-                .get("nota")
-                .and_then(Value::as_str)
-                .filter(|n| !n.is_empty())
-                .map(str::to_string),
-        });
-    }
     let mut exacta: Option<Aprobacion> = None;
     let mut heredada: Option<Aprobacion> = None;
     for aprob in candidatas {
@@ -340,7 +300,13 @@ pub fn juzgar(j: &Juicio) -> Result<Option<Aprobacion>, String> {
             });
         }
     }
-    Ok(exacta.or(heredada))
+    // The strongest source wins across both: an exact PM approval must not
+    // hide an inherited supervisor one over the same fusion (in a zone that
+    // would leave the PR waiting).
+    Ok(match (exacta, heredada) {
+        (Some(e), Some(h)) if rango(h.source) > rango(e.source) => Some(h),
+        (e, h) => e.or(h),
+    })
 }
 
 /// The signature that covers `j.sha` ([`juzgar`]): the head it was given on

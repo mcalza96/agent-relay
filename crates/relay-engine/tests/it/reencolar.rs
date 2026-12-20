@@ -54,11 +54,6 @@ fn caso() -> Caso {
     repo.write("a.txt", "dos\n").unwrap();
     repo.commit("pr").unwrap();
     let head = repo.head().to_string();
-    std::fs::write(
-        gestion.join(".sesiones/aprobaciones.jsonl"),
-        format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
-    )
-    .unwrap();
     Caso {
         repo,
         gestion,
@@ -83,6 +78,14 @@ fn recibo(c: &Caso) {
                    "project": c.project, "commit": "c1", "pm": ACTOR, "preview": "",
                    "revision": {"veredicto": "ok", "commit": c.head, "por": ACTOR}});
     crate::recibo_tipado::escribir(&c.root, &d);
+    crate::recibo_tipado::aprobar(
+        &c.root,
+        7,
+        &c.head,
+        relay_core::evento::ApprovalSource::Supervisor,
+        "tecnica",
+        None,
+    );
 }
 
 fn sha(s: &str) -> Sha {

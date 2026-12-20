@@ -485,17 +485,20 @@ fn ok_with_a_rejecting_precheck_reports_the_motive() {
     )
     .unwrap();
     std::fs::write(gestion.join("epic-x/STATUS.md"), "| T-1 | reported |\n").unwrap();
-    std::fs::write(
-        gestion.join(".sesiones/aprobaciones.jsonl"),
-        format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
-    )
-    .unwrap();
     let c = Caso {
         _d: d,
         root,
         gestion,
     };
     como(&c, PM, "ok", "", "").unwrap();
+    crate::recibo_tipado::aprobar(
+        &c.root,
+        7,
+        &head,
+        relay_core::evento::ApprovalSource::Supervisor,
+        "tecnica",
+        None,
+    );
     let hechos = drenar(&c);
     let [(7, Veredicto::Procede(Resultado::Rechazado(motivo)))] = hechos.as_slice() else {
         panic!("{hechos:?}");
