@@ -182,6 +182,10 @@ struct CasoFirma {
 }
 
 fn caso_firma() -> CasoFirma {
+    caso_firma_con_zonas("[\"a.txt\"]")
+}
+
+fn caso_firma_con_zonas(zonas: &str) -> CasoFirma {
     let mut repo = Repo::nuevo().unwrap();
     let gestion = repo.base().join("gestion");
     let root = gestion.join("inbox");
@@ -194,7 +198,7 @@ fn caso_firma() -> CasoFirma {
     repo.escribir(
         ".agent-relay/proyecto.toml",
         &format!(
-            "gestion = '{}'\nui = false\n[firma]\nzonas = [\"a.txt\"]\n",
+            "gestion = '{}'\nui = false\n[firma]\nzonas = {zonas}\n",
             gestion.display()
         ),
     )
