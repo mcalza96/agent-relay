@@ -15,7 +15,7 @@ use rusqlite::Connection;
 use tempfile::TempDir;
 
 use relay_avisos::drenar::{pasar, Ejecutor};
-use relay_core::evento::{Actor, Evento, Instante};
+use relay_core::evento::{Actor, ApprovalSource, Evento, Instante};
 use relay_core::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha};
 
 const T0: i64 = 1_800_000_000;
@@ -362,6 +362,63 @@ proptest! {
             prop_assert!(n == 1, "clave {} delivered {} times", clave, n);
         }
     }
+}
+
+fn evento_approved(source: ApprovalSource) -> Evento {
+    Evento::Approved {
+        pedido: PedidoId::nuevo(PEDIDO).expect("id"),
+        head: Sha::nuevo("d".repeat(40)).expect("sha"),
+        source,
+        actor: Actor::nuevo("test").expect("actor"),
+        en: instante(T0),
+        harness: None,
+        sesion: None,
+        nota: None,
+    }
+}
+
+fn evento_encolada_merge() -> Evento {
+    Evento::EncoladaMerge {
+        pedido: PedidoId::nuevo(PEDIDO).expect("id"),
+        actor: Actor::nuevo("test").expect("actor"),
+        en: instante(T0),
+    }
+}
+
+fn evento_mergeada() -> Evento {
+    Evento::Mergeada {
+        pedido: PedidoId::nuevo(PEDIDO).expect("id"),
+        actor: Actor::nuevo("test").expect("actor"),
+        en: instante(T0),
+        nota: None,
+    }
+}
+
+/// VIGIA-SUPERVISOR (a): a PR outside the protected zone that reaches
+/// `Approved { Reviewers }` and merges writes nothing to the supervisor's
+/// mailbox. The normal path is an event, not a notice.
+#[test]
+fn un_pr_fuera_de_zona_aprobado_por_revisores_y_mergeado_no_escribe_al_po() {
+    let mut mundo = Mundo::nuevo();
+    for evento in [
+        evento_lanzado(0),
+        evento_arrancado(),
+        evento_entregado(),
+        evento_revision(),
+        evento_pr(&"d".repeat(40)),
+        evento_approved(ApprovalSource::Reviewers),
+        evento_encolada_merge(),
+        evento_mergeada(),
+    ] {
+        assert!(mundo.registra(&evento), "{}", evento.nombre());
+    }
+    mundo.pasa(T0);
+    mundo.pasa(T0 + 30 * 60);
+    assert_eq!(
+        leidas(&mundo.raiz, "PO"),
+        0,
+        "the supervisor hears nothing on the normal path"
+    );
 }
 
 struct Publica(RefCell<Vec<(String, String, bool)>>);

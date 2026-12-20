@@ -50,6 +50,49 @@ impl Default for Compromiso {
     }
 }
 
+/// Life of the supervisor session, as ESTADO-POR-HOOKS reports it
+/// (`estado_agente`): the ladder reads it before waiting for the owner term.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VidaSupervisor {
+    /// The reported process still runs (or a running turn is observed).
+    Viva,
+    /// The session reported its end: nobody holds the supervisor mailbox.
+    Terminada,
+    /// No report, or a report that proves nothing: fail closed and tell the
+    /// owner now instead of waiting on a mailbox nobody may read.
+    NoVerificable,
+}
+
+/// The supervisor's terms for the commitments pass
+/// (epic-supervisor-unico): how long an unanswered escalation waits for the
+/// supervisor before the owner hears it, and whether the supervisor lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Supervisor {
+    /// Seconds from the escalation's quiet clock to the owner notice.
+    pub dueno_secs: i64,
+    /// Life of the supervisor session.
+    pub vida: VidaSupervisor,
+}
+
+impl Default for Supervisor {
+    fn default() -> Self {
+        Self {
+            dueno_secs: PLAZO_SECS,
+            vida: VidaSupervisor::NoVerificable,
+        }
+    }
+}
+
+/// Whether `e` is the commitment an `Escalated` notice opened: the
+/// supervisor's single obligation on the order (`pedido:<id>`), the one
+/// row whose ladder skips the technical rung and goes to the owner.
+#[must_use]
+pub fn es_escalamiento(e: &Encargo) -> bool {
+    e.objeto
+        .as_deref()
+        .is_some_and(|o| o.starts_with("pedido:"))
+}
+
 /// Whether the holder of a commitment can still be reached (COMPROMISO
 /// C3): a finished dev or a mailbox no role or registered PM owns closes
 /// instead of escalating to the owner in vain.

@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::deps::{deps_crudos, deps_fila, pm_de_lane, sin_lanzar};
+use super::deps::{deps_crudos, deps_fila, sin_lanzar};
 use super::espera::{espera, Espera};
 use super::motivo::Motivo;
 
@@ -51,8 +51,6 @@ pub struct Proyeccion {
     /// Terminal `dropped` rows: excluded from deps like `cerrados`, but
     /// still reported as candidates when open.
     pub dropped: BTreeSet<String>,
-    /// Managed mailboxes (`PM-…`).
-    pub pms: Vec<String>,
     /// Machine quota resolved by the feeder.
     pub cupo: Cupo,
     /// Margin warnings by ticket (`frontera.txt` R5); informational only.
@@ -73,7 +71,8 @@ pub struct Cupo {
 pub struct Fila {
     /// Ticket id.
     pub ticket: String,
-    /// Owning PM; `None` without a lane owner.
+    /// No holder: the lane is a grouping, not an owner. Kept as `None` for
+    /// the readers that still ask (they fall back to the technical role).
     pub pm: Option<String>,
     /// `None` means launchable now.
     pub motivo: Option<String>,
@@ -93,7 +92,7 @@ pub struct Fila {
 
 /// The query: every candidate with its launch motive (`None` = launchable).
 ///
-/// The order of checks: «NO lanzar», open request, lane owner, previous part, deps, `espera:`,
+/// The order of checks: «NO lanzar», open request, previous part, deps, `espera:`,
 /// freeze. The quota applies last, over the launchable rows;
 /// any quota reason starting with `sin cupo` reads exactly `sin cupo`
 /// (the fair-share text survives intact).
@@ -152,7 +151,6 @@ fn motivo_orden(c: &Candidato) -> Option<Motivo> {
 
 #[allow(clippy::too_many_lines)]
 fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
-    let pm = pm_de_lane(&c.lane, &proyeccion.pms);
     let mut motivo: Option<Motivo> = None;
     let mut cumplidas: Vec<String> = Vec::new();
     if let Some(m) = motivo_orden(c) {
@@ -161,8 +159,6 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
         motivo = Some(Motivo::NoLanzar);
     } else if let Some(id) = c.pedido_abierto.clone() {
         motivo = Some(Motivo::PedidoAbierto { id });
-    } else if pm.is_none() {
-        motivo = Some(Motivo::SinPm);
     } else if let Some(siguiente) = c.parte_anterior.clone() {
         motivo = Some(Motivo::ParteAnterior { siguiente });
     } else {
@@ -194,7 +190,7 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
     let espera_ajena = espera_ajena(proyeccion, c);
     Fila {
         ticket: c.ticket.clone(),
-        pm,
+        pm: None,
         motivo: motivo.map(|m| m.texto()),
         avisar: if lanzable {
             Some(c.avisar.clone().unwrap_or_default())

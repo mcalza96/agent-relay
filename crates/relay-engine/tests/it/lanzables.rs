@@ -83,7 +83,9 @@ fn paridad_con_el_snapshot_python() {
         let got = por_ticket
             .get(ticket)
             .unwrap_or_else(|| panic!("falta {ticket}"));
-        for clave in ["motivo", "pm", "avisar", "cumplidas", "alertas"] {
+        // `pm` is out on purpose: a lane is a grouping, not an owner
+        // (LANZAR-SIN-PM); the Python snapshot still names one.
+        for clave in ["motivo", "avisar", "cumplidas", "alertas"] {
             assert_eq!(
                 serde_json::to_value(got).unwrap().get(clave),
                 fila.get(clave),
@@ -116,7 +118,6 @@ fn proyeccion(candidatos: Vec<Candidato>) -> Proyeccion {
         candidatos,
         cerrados: BTreeSet::new(),
         dropped: BTreeSet::new(),
-        pms: vec!["PM-linea-0".to_string()],
         cupo: Cupo {
             puede: true,
             motivo: None,
@@ -130,6 +131,23 @@ fn motivo_de(p: &Proyeccion, ticket: &str) -> Option<String> {
         .into_iter()
         .find(|f| f.ticket == ticket)
         .and_then(|f| f.motivo)
+}
+
+/// LANZAR-SIN-PM: a lane that resolves to no `PM-*` mailbox no longer
+/// blocks; with its dependencies closed the ticket is launchable and the row
+/// carries no holder.
+#[test]
+fn a_lane_without_pm_is_launchable_when_its_dependencies_are_closed() {
+    let mut c = candidato("T-1");
+    c.lane = "sin-pm/linea".to_string();
+    c.depende = "depende: T-0".to_string();
+    let p = Proyeccion {
+        cerrados: BTreeSet::from(["T-0".to_string()]),
+        ..proyeccion(vec![c])
+    };
+    let fila = evaluar(&p).into_iter().find(|f| f.ticket == "T-1").unwrap();
+    assert_eq!(fila.motivo, None, "no PM owner is no motive");
+    assert_eq!(fila.pm, None, "the lane is a grouping, not an owner");
 }
 
 #[test]

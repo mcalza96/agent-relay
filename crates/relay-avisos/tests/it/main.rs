@@ -14,6 +14,7 @@ mod limpieza;
 mod obligaciones_unicas;
 mod retirar_worktree;
 mod siguiente;
+mod supervisor;
 mod terminados;
 mod trabados;
 mod traza;

@@ -34,7 +34,9 @@ pub trait Puerto {
 /// One `relay inbox lanzar` call.
 pub struct Pedido<'a> {
     pub root: &'a Path,
-    pub pm: &'a str,
+    /// Owning mailbox, still recorded when a caller names one. The launch
+    /// no longer depends on it: a lane is a grouping, not an owner.
+    pub pm: Option<&'a str>,
     pub ticket: &'a str,
     pub prompt: &'a str,
     pub sender: Option<&'a str>,
@@ -534,13 +536,11 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             return Err(format!("{} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry", q.ticket));
         }
         congelado(&project, q.ticket)?;
-        let base = format!(
-            "{}--{}--{}-{}",
-            q.ticket,
-            q.pm,
-            local("%Y%m%d%H%M%S"),
-            std::process::id()
-        );
+        let sello = format!("{}-{}", local("%Y%m%d%H%M%S"), std::process::id());
+        let base = match q.pm {
+            Some(pm) => format!("{}--{pm}--{sello}", q.ticket),
+            None => format!("{}--{sello}", q.ticket),
+        };
         // A rework keeps its order's id: the attempt chain lives on it.
         let mut uniq = q.rework.map_or_else(|| base.clone(), str::to_string);
         if q.rework.is_none() {
@@ -562,7 +562,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
                 uniq = format!("{base}-{n}");
             }
         }
-        let mut data = json!({"id": uniq, "pm": q.pm, "ticket": q.ticket, "prompt": prompt, "from": q.sender.unwrap_or(q.pm),
+        let mut data = json!({"id": uniq, "pm": q.pm.unwrap_or(""), "ticket": q.ticket, "prompt": prompt, "from": q.sender.or(q.pm).unwrap_or(""),
             "created": local("%Y-%m-%d %H:%M %z"), "status": "pending", "retry": retry, "project": project, "harness": q.harness,
             "agente": relay_harness::cli_harness::uuid_sesion()});
         if let Some(sha) = q.retry_sha.filter(|s| !s.is_empty()) {
@@ -601,7 +601,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     }
     if !conservados.is_empty() {
         let aviso = json!({
-            "ticket": q.ticket, "pm": q.pm, "status": "blocked",
+            "ticket": q.ticket, "pm": q.pm.unwrap_or(""), "status": "blocked",
             "id": conservados.first().cloned().unwrap_or_default(),
         });
         super::aviso::avisar(
@@ -634,7 +634,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     // by the dev mailbox and asked by the PM. The ladder's dev rung pushes
     // it while it sits idle; a second launch for the same ticket dedups
     // on the open row.
-    abrir_compromiso_dev(&root, q.ticket, q.pm, &uniq);
+    abrir_compromiso_dev(&root, q.ticket, q.pm.unwrap_or("lanzador"), &uniq);
     Ok(uniq)
 }
 

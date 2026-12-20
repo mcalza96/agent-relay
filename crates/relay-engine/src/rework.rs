@@ -444,7 +444,7 @@ pub fn tras_devuelto(root: &Path, pedido: &str) -> Result<Obra, String> {
     let project_txt = d.project.to_string_lossy().to_string();
     let q = crate::lanzador::encolar::Pedido {
         root,
-        pm: &d.pm,
+        pm: Some(d.pm.as_str()).filter(|p| !p.is_empty()),
         ticket: &d.ticket,
         prompt: &prompt_txt,
         sender: Some(ACTOR),

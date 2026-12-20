@@ -328,6 +328,14 @@ fn a_claimed_request_moves_to_claim_and_a_repeated_block_writes_nothing() {
             Some(4242)
         )
     );
+    // A refused request is no reservation: `bloquear` clears `fase` so the
+    // row never stays a zombie in `fase reservado`.
+    assert!(bloquear(&inbox, &mut c, "predecesor abierto", "2026-12-08T00:00:03Z").unwrap());
+    let v: serde_json::Value = relay_log::mostrar_recibo(&base, &inbox, &pid)
+        .unwrap()
+        .expect("blocked row");
+    assert_eq!(v["status"], "blocked");
+    assert!(v.get("fase").is_none(), "bloquear limpia fase: {v}");
 }
 
 #[test]
