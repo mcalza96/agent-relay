@@ -73,7 +73,7 @@ pub fn expandir_entrega(
         .as_ref()
         .ok_or_else(|| format!("gate_entrega usa {MARCA} sin [seleccion] en proyecto.toml"))?;
     let medida = match (env.get("GATE_BASE"), env.get("GATE_HEAD")) {
-        (Some(base), Some(head)) => calcular(cfg, git, project, base, head),
+        (Some(base), Some(head)) => calcular(cfg, git, project, base, Some(head)),
         _ => None,
     };
     if let Some(m) = medida.as_ref().filter(|m| amplia(cfg.amplia, m)) {
@@ -126,7 +126,19 @@ pub fn alcance(
     base: &str,
     head: &str,
 ) -> Alcance {
-    calcular(cfg, git, project, base, head).map_or(Alcance::Todas, |m| m.alcance)
+    calcular(cfg, git, project, base, Some(head)).map_or(Alcance::Todas, |m| m.alcance)
+}
+
+/// [`alcance`] for the uncommitted worktree: the diff is `base..working tree`
+/// (edits not yet committed count), while units and manifests read at `HEAD`,
+/// the last commit. Same measurement, one implementation.
+pub fn alcance_de_trabajo(
+    cfg: &SeleccionCfg,
+    git: &dyn Git,
+    project: &Path,
+    base: &str,
+) -> Alcance {
+    calcular(cfg, git, project, base, None).map_or(Alcance::Todas, |m| m.alcance)
 }
 
 /// A measured selection and the two counts the `amplia` threshold reads.
@@ -149,31 +161,24 @@ fn calcular(
     git: &dyn Git,
     project: &Path,
     base: &str,
-    head: &str,
+    head: Option<&str>,
 ) -> Option<Medida> {
     let dir = cfg.unidades.trim_end_matches('/');
     let prefijo = format!("{dir}/");
-    let cambios = git
-        .correr(
-            project,
-            &[
-                "diff",
-                "--name-only",
-                "--no-renames",
-                base,
-                head,
-                "--",
-                &prefijo,
-            ],
-        )
-        .ok()?;
+    let mut rango = vec!["diff", "--name-only", "--no-renames", base];
+    rango.extend(head);
+    rango.extend(["--", &prefijo]);
+    let cambios = git.correr(project, &rango).ok()?;
+    // Units and manifests read at the last commit even when the diff is
+    // the working tree: a unit added by an uncommitted file is not a unit yet.
+    let arbol = head.unwrap_or("HEAD");
     let tocados: BTreeSet<String> = cambios
         .lines()
         .filter_map(|l| l.strip_prefix(&prefijo)?.split_once('/').map(|(u, _)| u))
         .map(str::to_string)
         .collect();
     let listado = git
-        .correr(project, &["ls-tree", "-d", "--name-only", head, &prefijo])
+        .correr(project, &["ls-tree", "-d", "--name-only", arbol, &prefijo])
         .ok()?;
     let carpetas: Vec<String> = listado
         .lines()
@@ -189,7 +194,7 @@ fn calcular(
         return None;
     }
     let (nombres, grafo) = match cfg.grafo.as_str() {
-        "cargo" => grafo_cargo(git, project, head, dir, &carpetas)?,
+        "cargo" => grafo_cargo(git, project, arbol, dir, &carpetas)?,
         "ninguno" => (
             carpetas.iter().map(|c| (c.clone(), c.clone())).collect(),
             BTreeMap::new(),

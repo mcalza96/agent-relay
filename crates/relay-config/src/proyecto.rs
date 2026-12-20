@@ -656,6 +656,19 @@ pub struct SuiteDevCfg {
     pub seleccion: Option<String>,
 }
 
+/// `[tests]`: how the shared dev hook recognizes a test run (TESTS-EN-EL-HOOK).
+/// The hook never hardcodes a runner: a command is a test run when one of its
+/// segments starts with one of `runner`'s prefixes. Absent, no command is
+/// treated as a test run and the hook changes nothing.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TestsCfg {
+    /// Command prefixes that start a test run, one per language or runner
+    /// (`"cargo nextest run"`, `"cargo test"`, `"pytest"`, `"npm test"`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runner: Vec<String>,
+}
+
 /// Default `max_sin_rango` of `[lectura]`: reads without a range over a
 /// longer file are rejected by the shared guard (LECTURA-ACOTADA).
 fn lectura_max_sin_rango() -> u64 {
@@ -816,6 +829,10 @@ pub struct ProyectoConfig {
     /// `[suite-dev]`: full suite refused in dev sessions; absent changes nothing.
     #[serde(default, rename = "suite-dev", skip_serializing_if = "Option::is_none")]
     pub suite_dev: Option<SuiteDevCfg>,
+    /// `[tests]`: how the shared dev hook recognizes a test run; absent
+    /// changes nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests: Option<TestsCfg>,
     /// `[lectura]`: bounded-read cap; absent, the nucleus default rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lectura: Option<LecturaCfg>,
@@ -885,6 +902,7 @@ impl Default for ProyectoConfig {
             resources: None,
             retoque: None,
             suite_dev: None,
+            tests: None,
             lectura: None,
             compromiso: None,
             supervisor: None,

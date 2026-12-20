@@ -159,6 +159,8 @@ mod pulso;
 mod pulso_vistas;
 #[path = "cmd/quien.rs"]
 mod quien;
+#[path = "cmd/tests.rs"]
+mod tests;
 use relay_core::raiz;
 #[path = "cmd/orca.rs"]
 mod orca;
@@ -217,6 +219,9 @@ const EXENTOS_PUERTA: &[&str] = &[
     // LECTURA-ACOTADA: the guard calls `lectura decidir` before every dev
     // read; same fail-open local plumbing as `mapa racha` above.
     "lectura",
+    // TESTS-EN-EL-HOOK: the guard calls `tests resumen` after every dev test
+    // run; same fail-open local plumbing.
+    "tests",
     // ESCANEO-ACOTADO: the guard calls `scan decidir` before every dev
     // shell command; same fail-open local plumbing.
     "scan",
@@ -641,6 +646,7 @@ fn cli() -> Command {
         "gate_cola",
         "lanzar",
         "lectura",
+        "tests",
         "mapa",
         "pendientes",
         "publicar",
@@ -673,6 +679,7 @@ fn cli() -> Command {
             "gate_cola" => "merge queue (native): paso|ejecutar",
             "lanzar" => "launcher (native)",
             "lectura" => "bounded-read verdict (native): decidir",
+            "tests" => "dev test-run summary (native): resumen --log FILE --worktree DIR --comando CMD",
             "mapa" => "exploration map query + read streak (native): consulta|racha",
             "pendientes" => "pending projection (native)",
             "publicar" => "dist alias (native)",
@@ -865,6 +872,8 @@ fn main() {
         "mapa" => tiempos::salir(mapa::run(&remaining(&matches, subcommand))),
         // LECTURA-ACOTADA: `lectura decidir` is native and fail-open.
         "lectura" => tiempos::salir(lectura::run(&remaining(&matches, subcommand))),
+        // TESTS-EN-EL-HOOK: `tests resumen` is native and fail-open.
+        "tests" => tiempos::salir(tests::run(&remaining(&matches, subcommand))),
         // ESCANEO-ACOTADO: `scan decidir` is native and fail-open.
         "scan" => tiempos::salir(scan::run(&remaining(&matches, subcommand))),
         "metricas" => {

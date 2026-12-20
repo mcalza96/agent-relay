@@ -1,8 +1,10 @@
-// FILTERED-TESTS guard tests: in a dev session the shared guard rewrites
-// a bare test command so the full output lands in a file while the harness
-// only sees failures plus the summary line; the exit code stays the test
-// runner's. The rewrite goes through `aplicarReglasCompartidas`, the same
-// entry every harness calls, and the wrapped command is executed for real.
+// TESTS-EN-EL-HOOK guard tests: in a dev session a configured test run is
+// rewritten so the complete output lands in a worktree file while the
+// harness sees the dev's own filter plus the core summary; the exit code
+// stays the test runner's. The runner comes from `[tests] runner`, never
+// from a language baked in this code. The rewrite goes through
+// `aplicarReglasCompartidas`, the same entry every harness calls, and the
+// wrapped command is executed for real.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,42 +15,81 @@ import {
   FULL_LOG_MARKER,
   enforceFilteredTests,
   isTestCommand,
+  testsRunner,
   wrapTestCommand,
 } from "./filtered_tests.js";
 import { aplicarReglasCompartidas } from "./shell_guard.js";
 
+const RUNNER = ["cargo nextest run", "cargo test"];
+
+function configDeTests(runner = RUNNER) {
+  return `[tests]\nrunner = [${runner.map((r) => `"${r}"`).join(", ")}]\n`;
+}
+
 // A scratch dev worktree: `.git` pointer plus marker, like `relay dev_worktree`
 // leaves in the gitdir of a managed worktree.
-function scratchDev() {
+function scratchDev({ config = configDeTests() } = {}) {
   const base = mkdtempSync(join(tmpdir(), "filtered-tests-"));
   const repo = join(base, "repo");
   const gitdir = join(base, "gitdir");
-  mkdirSync(repo, { recursive: true });
+  mkdirSync(join(repo, ".agent-relay"), { recursive: true });
   mkdirSync(gitdir, { recursive: true });
   writeFileSync(join(repo, ".git"), `gitdir: ${gitdir}`);
   writeFileSync(join(gitdir, "scrum-dev.json"), JSON.stringify({ id: "T-1" }));
+  writeFileSync(join(repo, ".agent-relay", "proyecto.toml"), config);
   const root = join(base, "inbox");
   mkdirSync(root, { recursive: true });
   return { base, repo, root };
 }
 
+// A stub executable on its own dir.
+function bin(name, body) {
+  const dir = mkdtempSync(join(tmpdir(), `filtered-tests-bin-${name}-`));
+  writeFileSync(join(dir, name), `#!/bin/sh\n${body}`, { mode: 0o755 });
+  return dir;
+}
+
+function ejecutar(command, env, cwd) {
+  try {
+    return {
+      code: 0,
+      output: execFileSync("sh", ["-c", command], { encoding: "utf8", env, cwd }),
+    };
+  } catch (err) {
+    return { code: err.status, output: String(err.stdout || "") };
+  }
+}
+
 const shell = (command) => ({ tool: "shell", sessionID: "t", input: { command } });
 
-test("bare cargo test and nextest commands are test commands", () => {
-  assert.equal(isTestCommand("cargo test -p relay-core"), true);
-  assert.equal(isTestCommand("cargo nextest run --profile ci -p relay-core"), true);
-  assert.equal(isTestCommand("nextest run -p relay-core"), true);
-  assert.equal(isTestCommand("RUST_BACKTRACE=1 cargo test -p relay-core lectura"), true);
+test("the configured runner decides what a test command is", () => {
+  assert.equal(isTestCommand("cargo test -p relay-core", RUNNER), true);
+  assert.equal(isTestCommand("cargo nextest run --profile ci -p relay-core", RUNNER), true);
+  assert.equal(isTestCommand("RUST_BACKTRACE=1 cargo test -p relay-core lectura", RUNNER), true);
+  assert.equal(isTestCommand("cargo test -p relay-core", ["pytest"]), false);
+  assert.equal(isTestCommand("pytest -k lectura", ["pytest"]), true);
+  assert.equal(isTestCommand("cargo build -p relay-core", RUNNER), false);
+  assert.equal(isTestCommand("git status", RUNNER), false);
+  assert.equal(isTestCommand("", RUNNER), false);
 });
 
-test("managed output, pipelines, and other commands are left alone", () => {
-  assert.equal(isTestCommand("cargo test -p relay-core > /tmp/suite.txt 2>&1"), false);
-  assert.equal(isTestCommand("cargo test -p relay-core | tail -n 5"), false);
-  assert.equal(isTestCommand("cargo build -p relay-core"), false);
-  assert.equal(isTestCommand("git status"), false);
-  assert.equal(isTestCommand(""), false);
+test("testsRunner reads [tests] runner and abstains without it", () => {
+  const { repo } = scratchDev();
+  assert.deepEqual(testsRunner(repo), RUNNER);
+  const sin = scratchDev({ config: "[topes]\n" });
+  assert.deepEqual(testsRunner(sin.repo), []);
+  const vacio = scratchDev({ config: "[tests]\nrunner = []\n" });
+  assert.deepEqual(testsRunner(vacio.repo), []);
+});
+
+test("managed output and non-filter tails are left alone", () => {
   assert.equal(
-    isTestCommand(wrapTestCommand("cargo test -p a", "/tmp/relay-tests-t.log")),
+    isTestCommand("cargo test -p relay-core > /tmp/suite.txt 2>&1", RUNNER),
+    false,
+  );
+  assert.equal(isTestCommand("cargo test -p a | tail -n 1; echo fin", RUNNER), false);
+  assert.equal(
+    isTestCommand(wrapTestCommand("cargo test -p a", "/tmp/relay-tests-t.log", { runner: RUNNER }), RUNNER),
     false,
     "an already wrapped command never wraps twice",
   );
@@ -60,16 +101,16 @@ test("the shared guard wraps a selection run in a dev worktree", () => {
   aplicarReglasCompartidas(root, event, repo);
   assert.ok(event.input.command.includes(FULL_LOG_MARKER), event.input.command);
   assert.ok(event.input.command.includes("cargo test -p relay-core"), event.input.command);
-  assert.ok(event.input.command.includes("grep -nE"), event.input.command);
+  assert.ok(event.input.command.includes("tests resumen"), event.input.command);
+  assert.ok(event.input.command.includes(".agent-relay/tests/t.log"), event.input.command);
 });
 
 test("the shared guard still refuses the full suite before wrapping", () => {
-  const { repo, root } = scratchDev();
-  mkdirSync(join(repo, ".agent-relay"), { recursive: true });
-  writeFileSync(
-    join(repo, ".agent-relay", "proyecto.toml"),
-    '[suite-dev]\ncompleta = ["cargo test --workspace"]\nseleccion = "cargo test -p x"\n',
-  );
+  const { repo, root } = scratchDev({
+    config:
+      configDeTests() +
+      '[suite-dev]\ncompleta = ["cargo test --workspace"]\nseleccion = "cargo test -p x"\n',
+  });
   assert.throws(
     () => aplicarReglasCompartidas(root, shell("cargo test --workspace"), repo),
     (err) => err.message.startsWith("bloqueado: full-suite-dev"),
@@ -83,44 +124,78 @@ test("outside a dev worktree the command runs as written", () => {
   assert.equal(event.input.command, "cargo test -p relay-core");
 });
 
-test("the wrapped command returns only failures plus the summary", () => {
+test("a piped run keeps its filter and the complete log, and calls the core", () => {
   const { repo } = scratchDev();
-  const bin = mkdtempSync(join(tmpdir(), "filtered-tests-bin-"));
-  // Stub cargo: a mixed log (green noise, one failure, panic, summary)
-  // with the failing exit code of the real runner.
-  writeFileSync(
-    join(bin, "cargo"),
-    "#!/bin/sh\n" +
-      "echo 'running 3 tests'\n" +
-      "echo 'test ok_one ... ok'\n" +
-      "echo 'test broken ... FAILED'\n" +
-      "echo 'failures:'\n" +
-      "echo '    broken'\n" +
-      "echo \"thread 'worker' panicked at src/queue.rs:12:3:\"\n" +
-      "echo 'test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured'\n" +
-      "exit 1\n",
-    { mode: 0o755 },
+  const binDir = bin(
+    "cargo",
+    "echo 'linea uno'\necho 'linea dos FAILED'\necho 'linea tres'\necho 'linea cuatro panic'\nexit 1\n",
   );
-  const event = shell("cargo test -p relay-core");
-  enforceFilteredTests(join(repo, "..", "inbox"), event, repo);
-  const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` };
-  let output = "";
-  let code = -1;
+  const relayDir = bin("relay", 'echo "RESUMEN $@"\n');
+  process.env.AGENT_RELAY_RELAY = JSON.stringify([join(relayDir, "relay")]);
+  let event;
   try {
-    output = execFileSync("sh", ["-c", event.input.command], { encoding: "utf8", env });
-    code = 0;
-  } catch (err) {
-    output = String(err.stdout || "");
-    code = err.status;
+    event = shell("cargo test -p a 2>&1 | tail -n 2");
+    enforceFilteredTests(join(repo, "..", "inbox"), event, repo);
+  } finally {
+    delete process.env.AGENT_RELAY_RELAY;
   }
+  const { code, output } = ejecutar(event.input.command, {
+    ...process.env,
+    PATH: `${binDir}${delimiter}${process.env.PATH}`,
+  });
   assert.equal(code, 1, `the runner exit code survives the wrapper:\n${output}`);
-  assert.ok(output.includes("test broken ... FAILED"), output);
-  assert.ok(output.includes("test result: FAILED"), output);
-  assert.ok(output.includes("panicked at src/queue.rs:12:3:"), output);
-  assert.ok(!output.includes("ok_one"), `passing lines stay in the file, not the context:\n${output}`);
-  assert.ok(!output.includes("running 3 tests"), output);
-  const log = output.match(/salida completa en '([^']+)'/)?.[1];
-  assert.ok(log, `the wrapper names the full log:\n${output}`);
-  const full = readFileSync(log, "utf8");
-  assert.ok(full.includes("ok_one") && full.includes("running 3 tests"), full);
+  assert.ok(output.includes("linea tres") && output.includes("linea cuatro panic"), output);
+  assert.ok(!output.includes("linea uno"), `the dev filter still trims:\n${output}`);
+  assert.ok(output.includes("RESUMEN tests resumen --log"), output);
+  const log = readFileSync(join(repo, ".agent-relay", "tests", "t.log"), "utf8");
+  assert.ok(log.includes("linea uno") && log.includes("linea dos FAILED"), log);
+  assert.equal(
+    readFileSync(join(repo, ".agent-relay", "tests", ".gitignore"), "utf8"),
+    "*\n",
+    "the log directory ignores itself",
+  );
+});
+
+test("cd … && is followed into the log", () => {
+  const { repo } = scratchDev();
+  const sub = join(repo, "sub");
+  mkdirSync(sub);
+  const binDir = bin("cargo", "pwd\nexit 1\n");
+  const relayDir = bin("relay", "exit 0\n");
+  process.env.AGENT_RELAY_RELAY = JSON.stringify([join(relayDir, "relay")]);
+  let event;
+  try {
+    event = shell("cd sub && cargo test -p a | tail -n 1");
+    enforceFilteredTests(join(repo, "..", "inbox"), event, repo);
+  } finally {
+    delete process.env.AGENT_RELAY_RELAY;
+  }
+  const { output } = ejecutar(
+    event.input.command,
+    { ...process.env, PATH: `${binDir}${delimiter}${process.env.PATH}` },
+    repo,
+  );
+  assert.ok(output.includes(sub), `the run kept its directory:\n${output}`);
+  const log = readFileSync(join(repo, ".agent-relay", "tests", "t.log"), "utf8");
+  assert.ok(log.includes(sub), log);
+});
+
+test("without relay the hook says so and still shows the failures", () => {
+  const { repo } = scratchDev();
+  const binDir = bin("cargo", "echo 'ok uno'\necho 'roja FAILED'\nexit 1\n");
+  process.env.AGENT_RELAY_RELAY = JSON.stringify(["/nonexistent/relay-xyz"]);
+  let event;
+  try {
+    event = shell("cargo test -p a");
+    enforceFilteredTests(join(repo, "..", "inbox"), event, repo);
+  } finally {
+    delete process.env.AGENT_RELAY_RELAY;
+  }
+  const { code, output } = ejecutar(event.input.command, {
+    ...process.env,
+    PATH: `${binDir}${delimiter}${process.env.PATH}`,
+  });
+  assert.equal(code, 1);
+  assert.ok(output.includes("[tests] sin resumen: relay no está disponible"), output);
+  assert.ok(output.includes("roja FAILED"), output);
 });

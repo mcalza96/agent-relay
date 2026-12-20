@@ -21,6 +21,11 @@ function scratchDev() {
   mkdirSync(gitdir, { recursive: true });
   writeFileSync(join(repo, ".git"), `gitdir: ${gitdir}`);
   writeFileSync(join(gitdir, "scrum-dev.json"), JSON.stringify({ id: "T-1" }));
+  mkdirSync(join(repo, ".agent-relay"), { recursive: true });
+  writeFileSync(
+    join(repo, ".agent-relay", "proyecto.toml"),
+    '[tests]\nrunner = ["cargo test"]\n',
+  );
   return { base, repo };
 }
 
