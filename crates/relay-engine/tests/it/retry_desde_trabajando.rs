@@ -352,3 +352,32 @@ fn retry_sobre_entregado_libera_target() {
     assert_eq!(recibo["superseded_by"], json!(nuevo), "{recibo}");
     assert!(!dir.join("target").exists(), "declared build output goes");
 }
+
+/// CAUSA-DESCARTE-SEPARADA: un retry sin SHA hereda la punta del intento
+/// anterior (`dev/<id>`), también cuando una detención conservó la rama, en
+/// vez de partir de origin/main.
+#[test]
+fn retry_hereda_la_punta_del_intento_anterior() {
+    let m = mundo();
+    let wt = m.project.parent().unwrap().join("wt-intento");
+    git(
+        &m.project,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            wt.to_str().unwrap(),
+            "-b",
+            &format!("dev/{PID}"),
+        ],
+    );
+    std::fs::write(wt.join("paso.txt"), "avance\n").unwrap();
+    git(&wt, &["add", "."]);
+    git(&wt, &["commit", "-qm", "avance"]);
+    let punta = cabeza(&wt);
+    assert_ne!(punta, m.base);
+    semilla(&m, PID, "descartado", json!({}));
+    anotar_log(&m, json!({"id": PID, "ticket": "T-1"}));
+    let nuevo = encolar(&pedido(&m), &PuertoFijo(None)).unwrap();
+    assert_eq!(fila(&m.root, &nuevo)["retry_sha"], json!(punta));
+}

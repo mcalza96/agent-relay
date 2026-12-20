@@ -21,10 +21,11 @@ use crate::Error;
 /// Sender of the bounce: a system sender, so it opens no new obligation.
 pub const REMITENTE: &str = "motor";
 
-/// The bounce text: `[aviso]` with the original id and the reason.
+/// The bounce text: `[aviso]` with the original id, the mailbox it bounced
+/// from (ids repeat between mailboxes) and the reason.
 #[must_use]
-pub fn texto_de_rebote(id: &str, estado: &str) -> String {
-    format!("[aviso] {id} rebotado: el destinatario terminó: {estado}")
+pub fn texto_de_rebote(buzon: &str, id: &str, estado: &str) -> String {
+    format!("[aviso] {id} rebotado de {buzon}: el destinatario terminó: {estado}")
 }
 
 /// Reason a bounce carries: the state of the last run of the mailbox's
@@ -116,7 +117,7 @@ pub fn pasar(
                 && is_valid_name(&mensaje.sender)
                 && !SISTEMA.contains(&mensaje.sender.as_str())
             {
-                let aviso = crate::ruteo::marcado(&texto_de_rebote(&mensaje.id, &estado));
+                let aviso = crate::ruteo::marcado(&texto_de_rebote(&buzon, &mensaje.id, &estado));
                 Mailbox::new(raiz, &mensaje.sender)?.send(&SendRequest {
                     sender: REMITENTE,
                     text: &aviso,

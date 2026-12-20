@@ -552,6 +552,38 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
     descartar_con(root, id, Some(cause), false, git)
 }
 
+/// `args` start at `detener`: stops the request's dev through the one stop
+/// door and keeps its delivery (no discard). The receipt only gains the
+/// stop state (`detencion`), never a new status.
+pub fn run_detener(args: &[String]) -> i32 {
+    let root = args
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find_map(|(i, a)| (!a.starts_with("--") && args[i - 1] != "--pedido").then_some(a));
+    let (Some(root), Some(id)) = (root, flag(args, "--pedido")) else {
+        eprintln!("uso: relay dev_worktree detener <root> --pedido ID");
+        return 2;
+    };
+    let root = match relay_core::inbox::require_inbox(std::path::Path::new(root)) {
+        Ok(buzon) => buzon,
+        Err(e) => {
+            eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
+            return 2;
+        }
+    };
+    match detener(&root, id, &GitCli) {
+        Detencion::Probada(_) => {
+            println!("{}", serde_json::json!({"id": id, "detencion": "detenido"}));
+            0
+        }
+        Detencion::SinPrueba(razon) => {
+            eprintln!("error: detención sin prueba del pedido {id}: {razon}");
+            2
+        }
+    }
+}
+
 /// The session of the request, receipt first then launch record: the watcher
 /// log is keyed by it.
 fn sesion_del_pedido(root: &Path, id: &str, git: &dyn Git) -> String {
@@ -587,18 +619,37 @@ pub fn descartar_con(
         None => None,
     };
     let recibo_actual = relay_log::receipt_at(root, id);
+    // A receipt pointing at its successor was replaced, not lost.
+    let reemplazo = recibo_actual
+        .as_ref()
+        .is_some_and(|r| r.get("superseded_by").is_some());
     let hechos = relay_log::causa_derivada::hechos(
         recibo_actual.as_ref(),
         relay_log::causa_derivada::corte_del_vigia(root, &sesion_del_pedido(root, id, git)),
         detener,
-        false,
+        reemplazo,
     );
     let derivada = relay_log::causa_derivada::derivar(&hechos).map(|c| c.nombre().to_string());
+    // The cause already recorded on the receipt (a `Caido` event, a swept
+    // discard) is a fact too: a repeated discard reuses it instead of asking
+    // the PM to type one by hand.
+    let guardada = recibo_actual
+        .as_ref()
+        .and_then(|r| r.get("causa"))
+        .and_then(Value::as_str)
+        .filter(|c| {
+            relay_log::parse_relaunch_cause(c).is_some()
+                || relay_log::causa_derivada::es_derivada(c)
+        })
+        .map(str::to_string);
     let (cause, nota) = match (derivada, explicita) {
         (Some(derivada), Some(pm)) => (derivada, Some(pm)),
         (Some(derivada), None) => (derivada, None),
         (None, Some(pm)) => (pm, None),
-        (None, None) => return Err(relay_log::discard_usage()),
+        (None, None) => match guardada {
+            Some(guardada) => (guardada, None),
+            None => return Err(relay_log::discard_usage()),
+        },
     };
     let cause = cause.as_str();
     let nota = nota.as_deref();

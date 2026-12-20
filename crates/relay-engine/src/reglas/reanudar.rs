@@ -50,9 +50,7 @@ pub(crate) fn resolver_encargo(inbox: &Path, pm: &str, ticket: &str, pedido: &st
     let Ok(Some(mid)) = relay_log::buzon::clave_registrada(&base, &clave.text()) else {
         return;
     };
-    let _ = buzon.rewrite_unread(&mid, Some((cuando, "")), |texto| {
-        format!("{texto} (sistema: pedido ya no está detenido)")
-    });
+    let _ = buzon.anotar_no_leido(&mid, "sistema: pedido ya no está detenido", cuando);
 }
 
 fn salidas(inbox: &Path, entry: &Value, pid: &str, ticket: &str, motivo: &str) -> String {
@@ -60,9 +58,9 @@ fn salidas(inbox: &Path, entry: &Value, pid: &str, ticket: &str, motivo: &str) -
     format!(
         "relanza con `relay inbox lanzar {i} --pm {pm} --ticket {ticket} --retry --causa CAUSA` \
          o descarta con `relay dev_worktree descartar {i} --pedido {pid} --causa CAUSA` \
-         (CAUSA de la lista cerrada: rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa; \
-         contexto: {motivo})",
-        i = inbox.display()
+         (CAUSA de la lista cerrada: {causas}; contexto: {motivo})",
+        i = inbox.display(),
+        causas = relay_log::choice_syntax()
     )
 }
 
@@ -122,7 +120,7 @@ impl Regla for Reanudar<'_> {
             "status": datos.get("status"), "commit": datos.get("commit"),
             "resume_enviado": datos.get("resume_enviado"), "espera": datos.get("espera"),
         });
-        self.decision = crate::reacciones::resume(&crate::reacciones::Entrada {
+        let mut entrada = crate::reacciones::Entrada {
             datos: &datos_min,
             de,
             // The launcher records the session in the launch record; the
@@ -131,10 +129,28 @@ impl Regla for Reanudar<'_> {
                 .mundo
                 .borrow()
                 .sesion_viva(&json!({ "session": sesion, "harness": harness })),
+            actividad: false,
             inicio,
             ahora: ctx.ahora,
             tope_s: self.mundo.borrow().tope_detenido_s(proyecto),
-        });
+        };
+        self.decision = crate::reacciones::resume(&entrada);
+        // El «detenido sin commit ni dependencia abierta» solo abre encargo
+        // si de verdad no queda vida: un commit sin entregar o un `entregar`
+        // vivo del pedido lo desmienten (M-20195). La sonda corre solo cuando
+        // el aviso saldría, nunca por cada pedido lanzado en cada tick.
+        if matches!(
+            self.decision,
+            Some(crate::reacciones::Resume::Esperar { de: None })
+        ) {
+            let mundo = self.mundo.borrow();
+            // Un commit sin entregar (de cualquier edad) o un `entregar` vivo
+            // desmienten el «sin commit»: hay trabajo esperando entrega.
+            entrada.actividad =
+                mundo.recent_activity(entry, datos) || mundo.trabajo_en_disco(entry, datos);
+            drop(mundo);
+            self.decision = crate::reacciones::resume(&entrada);
+        }
         Ok(self.decision.is_some())
     }
 
