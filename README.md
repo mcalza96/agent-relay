@@ -116,7 +116,7 @@ Once installed:
 
 ```sh
 relay verificar                     # the session gate: is this install healthy?
-relay status alta <root> TICKET-1 --titulo "First ticket" --pm <mailbox>
+relay estado                        # the board: what each role has in flight
 relay lanzar <root>                 # launch the queued devs
 relay motor run                    # the motor: deadlines, launches, gates, merges
 relay pendientes                   # the pending projection
