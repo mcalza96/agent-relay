@@ -1,0 +1,178 @@
+//! VIGIA-SUPERVISOR: an escalation's ladder has one rung before the owner,
+//! the supervisor itself, and it is skipped when the supervisor's life is
+//! not verifiably alive (ESTADO-POR-HOOKS). One `[al-dueño]` per
+//! escalation, never repeated by later passes.
+#![allow(clippy::expect_used)]
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+use relay_avisos::compromiso::{Supervisor, VidaSupervisor};
+use relay_avisos::drenar::{pasar, Ejecutor};
+use relay_notify::mailbox::Mailbox;
+
+const T0: i64 = 1_800_000_000;
+const PEDIDO: &str = "P-1";
+const PLAZO: i64 = 30 * 60;
+
+struct Doble {
+    vida: VidaSupervisor,
+    dueno_secs: i64,
+    despiertos: RefCell<Vec<String>>,
+}
+
+impl Doble {
+    fn new(vida: VidaSupervisor, dueno_secs: i64) -> Self {
+        Self {
+            vida,
+            dueno_secs,
+            despiertos: RefCell::default(),
+        }
+    }
+}
+
+impl Ejecutor for Doble {
+    fn buzon_de_rol(&self, rol: &str) -> Option<String> {
+        (rol == "po").then(|| "PO".to_string())
+    }
+    fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn libre_gb(&self, _: &Path) -> f64 {
+        f64::INFINITY
+    }
+    fn despertar(&self, buzon: &str) {
+        self.despiertos.borrow_mut().push(buzon.to_string());
+    }
+    fn dueno(&self) -> Option<String> {
+        Some("dueno".to_string())
+    }
+    fn supervisor(&self) -> Supervisor {
+        Supervisor {
+            dueno_secs: self.dueno_secs,
+            vida: self.vida,
+        }
+    }
+}
+
+fn mundo() -> (tempfile::TempDir, rusqlite::Connection, PathBuf) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path().join("inbox");
+    std::fs::create_dir_all(&inbox).expect("inbox dir");
+    let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("eventos.db");
+    // The drainer needs the order's projection to resolve its branch.
+    let pedido = relay_core::estado::Pedido::nuevo(
+        relay_core::ids::PedidoId::nuevo(PEDIDO).expect("id"),
+        relay_core::ids::Ticket::nuevo("T-1").expect("ticket"),
+        format!("dev/{PEDIDO}--PM-x"),
+    );
+    base.execute(
+        "INSERT INTO pedidos(id, datos, ts) VALUES(?1, ?2, ?3)",
+        rusqlite::params![
+            PEDIDO,
+            serde_json::to_string(&pedido).expect("pedido json"),
+            "2026-12-20 00:00 +0000"
+        ],
+    )
+    .expect("seed");
+    (tmp, base, inbox)
+}
+
+/// One undelivered `Escalated` outbox row, as `Efecto::Escalar` writes it.
+fn aviso_escalado(base: &rusqlite::Connection) {
+    let cuerpo = serde_json::json!({
+        "pedido": PEDIDO, "tipo": "Escalated", "clase": "gate_red"
+    })
+    .to_string();
+    base.execute(
+        "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts)
+         VALUES(?1, 'po', ?2, NULL)",
+        rusqlite::params![format!("{PEDIDO}:escalar:gate_red"), cuerpo],
+    )
+    .expect("outbox row");
+}
+
+fn textos(inbox: &Path, buzon: &str) -> Vec<String> {
+    Mailbox::new(inbox, buzon)
+        .and_then(|m| m.messages())
+        .expect("mailbox")
+        .into_iter()
+        .map(|m| m.text)
+        .collect()
+}
+
+fn pasa(
+    base: &rusqlite::Connection,
+    inbox: &Path,
+    ahora: i64,
+    doble: &Doble,
+) -> relay_avisos::Reporte {
+    pasar(base, inbox, ahora, doble, &|_: &str| false).expect("pass")
+}
+
+/// (b) + (d): with a live supervisor the owner hears only after the
+/// configured term, and exactly once per escalation.
+#[test]
+fn a_live_supervisor_defers_the_owner_to_its_term_once() {
+    let (_tmp, base, inbox) = mundo();
+    aviso_escalado(&base);
+    let doble = Doble::new(VidaSupervisor::Viva, 10 * 60);
+    pasa(&base, &inbox, T0, &doble);
+    assert_eq!(
+        textos(&inbox, "PO").len(),
+        1,
+        "the escalation reaches the supervisor"
+    );
+    assert!(textos(&inbox, "dueno").is_empty(), "nothing due yet");
+    pasa(&base, &inbox, T0 + 10 * 60 - 1, &doble);
+    assert!(
+        textos(&inbox, "dueno").is_empty(),
+        "the owner is not told before the term"
+    );
+    pasa(&base, &inbox, T0 + 10 * 60, &doble);
+    let dueno = textos(&inbox, "dueno");
+    assert_eq!(dueno.len(), 1, "one owner notice at the term: {dueno:?}");
+    assert!(dueno[0].starts_with("[al-dueño]"), "{}", dueno[0]);
+    assert!(doble.despiertos.borrow().iter().any(|b| b == "dueno"));
+    // Later passes inside the same escalation never repeat it.
+    for ahora in [
+        T0 + 10 * 60 + 1,
+        T0 + 10 * 60 + PLAZO,
+        T0 + 10 * 60 + PLAZO + 1,
+    ] {
+        pasa(&base, &inbox, ahora, &doble);
+    }
+    assert_eq!(
+        textos(&inbox, "dueno").len(),
+        1,
+        "one owner notice per escalation"
+    );
+    assert!(
+        !textos(&inbox, "PO").concat().contains("[bloqueo]"),
+        "no technical rung: the supervisor is never pushed as one"
+    );
+}
+
+/// (c) A supervisor whose session ended is not waited for: the owner hears
+/// on the same pass that delivers the escalation.
+#[test]
+fn a_terminated_supervisor_hands_the_owner_the_escalation_at_once() {
+    let (_tmp, base, inbox) = mundo();
+    aviso_escalado(&base);
+    let doble = Doble::new(VidaSupervisor::Terminada, 10 * 60);
+    pasa(&base, &inbox, T0, &doble);
+    let dueno = textos(&inbox, "dueno");
+    assert_eq!(dueno.len(), 1, "the owner hears at once: {dueno:?}");
+    assert!(dueno[0].starts_with("[al-dueño]"), "{}", dueno[0]);
+}
+
+/// A supervisor nobody can observe is treated like a finished one: fail
+/// closed, the owner hears at once instead of waiting on a mute mailbox.
+#[test]
+fn an_unverifiable_supervisor_hands_the_owner_the_escalation_at_once() {
+    let (_tmp, base, inbox) = mundo();
+    aviso_escalado(&base);
+    let doble = Doble::new(VidaSupervisor::NoVerificable, 10 * 60);
+    pasa(&base, &inbox, T0, &doble);
+    assert_eq!(textos(&inbox, "dueno").len(), 1);
+}

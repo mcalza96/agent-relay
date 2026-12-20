@@ -605,6 +605,29 @@ impl CompromisoCfg {
     }
 }
 
+/// `[supervisor]`: terms of the single supervisor
+/// (epic-supervisor-unico). Absent table or absent key, the historical
+/// value rules.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SupervisorCfg {
+    /// Minutes an unanswered escalation waits before the owner hears it
+    /// (30 when absent or not positive). A supervisor whose life cannot be
+    /// verified is not waited for: the owner hears at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dueno_min: Option<u64>,
+}
+
+impl SupervisorCfg {
+    /// Effective owner term in seconds, with the default of 30 min.
+    #[must_use]
+    pub fn dueno_secs(&self) -> i64 {
+        self.dueno_min.filter(|m| *m > 0).map_or(30 * 60, |m| {
+            i64::try_from(m.saturating_mul(60)).unwrap_or(30 * 60)
+        })
+    }
+}
+
 /// `[retoque]`: mechanical fix-up the PM runs in the request's worktree
 /// (`relay dev_worktree retocar`, PM-MECHANICAL-BY-CODE): language-agnostic
 /// shell commands plus the gate phases those commands heal (the launcher
@@ -801,6 +824,10 @@ pub struct ProyectoConfig {
     /// C3); absent changes nothing (defaults rule).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compromiso: Option<CompromisoCfg>,
+    /// `[supervisor]`: terms of the single supervisor; absent changes
+    /// nothing (defaults rule).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supervisor: Option<SupervisorCfg>,
     /// `[gate_tests]`: thresholds of the per-test gate report; absent,
     /// the defaults rule (new flaky test, slow test above 5 % of the suite).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -861,6 +888,7 @@ impl Default for ProyectoConfig {
             suite_dev: None,
             lectura: None,
             compromiso: None,
+            supervisor: None,
             gate_tests: None,
             mapa: None,
             entrega: None,

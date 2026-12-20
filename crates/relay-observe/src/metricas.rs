@@ -17,6 +17,7 @@ pub mod medir;
 pub mod mensajes;
 pub mod presupuesto;
 pub mod revisores;
+pub mod supervisor;
 pub mod turnos;
 pub mod uso;
 

@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use relay_avisos::compromiso::{Compromiso, Situacion, Titular};
+use relay_avisos::compromiso::{Compromiso, Situacion, Supervisor, Titular};
 use relay_avisos::drenar::Ejecutor;
 use serde_json::Value;
 
@@ -30,6 +30,7 @@ struct Memo {
     lanzamientos: std::cell::OnceCell<Vec<crate::destinatario::Lanzamiento>>,
     procesados: std::cell::OnceCell<std::collections::HashSet<String>>,
     tablero: std::cell::OnceCell<Vec<relay_avisos::drenar::BoardRow>>,
+    supervisor: std::cell::OnceCell<Supervisor>,
 }
 
 impl<'a> EfectosMotor<'a> {
@@ -160,6 +161,22 @@ impl Ejecutor for EfectosMotor<'_> {
 
     fn pm_del_ticket(&self, ticket: &str) -> Option<String> {
         pm_de_filas(self.lecturas().filas, ticket)
+    }
+
+    fn dueno(&self) -> Option<String> {
+        let dueno = crate::avisos_real::asistente(self.raiz);
+        (!dueno.is_empty()).then_some(dueno)
+    }
+
+    fn supervisor(&self) -> Supervisor {
+        *self.memo.supervisor.get_or_init(|| {
+            let cfg = crate::avisos_real::config_de(self.raiz);
+            let dueno_secs = cfg.supervisor.unwrap_or_default().dueno_secs();
+            Supervisor {
+                dueno_secs,
+                vida: crate::avisos_real::vida_supervisor(self.raiz),
+            }
+        })
     }
 
     fn board_rows(&self) -> Vec<relay_avisos::drenar::BoardRow> {
@@ -520,7 +537,6 @@ mod tests {
 
     use super::*;
     use serde_json::json;
-
     #[test]
     fn board_rows_read_ticket_lane_and_written_state() {
         let dir = tempfile::tempdir().unwrap();
