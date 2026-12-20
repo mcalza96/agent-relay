@@ -233,19 +233,20 @@ fn a_new_head_of_the_pr_ends_the_commitment_while_other_repos_stay_quiet() {
 
     // Same number, another repo: a retry pedido delivering at H2 elsewhere
     // is not this PR.
+    // Its documents name their repo from the start: the head it registers
+    // is read at write time (COMPROMISO-UNO-POR-OBJETO), not after.
     for status in ["pending", "lanzado"] {
-        escribir(
-            &mut db,
-            tmp.path(),
-            "T--PM-x--2",
-            &doc("T", "T--PM-x--2", status),
-        );
+        let mut d = doc("T", "T--PM-x--2", status);
+        d["pr_repo"] = json!("other/repo");
+        escribir(&mut db, tmp.path(), "T--PM-x--2", &d);
     }
     let mut d = doc("T", "T--PM-x--2", "en_gate");
     d["commit"] = json!(H2);
+    d["pr_repo"] = json!("other/repo");
     escribir(&mut db, tmp.path(), "T--PM-x--2", &d);
     let mut d = doc("T", "T--PM-x--2", "verified");
     d["commit"] = json!(H2);
+    d["pr_repo"] = json!("other/repo");
     escribir(&mut db, tmp.path(), "T--PM-x--2", &d);
     let mut d = doc("T", "T--PM-x--2", "registrado");
     d["commit"] = json!(H2);
@@ -275,9 +276,10 @@ fn a_new_head_of_the_pr_ends_the_commitment_while_other_repos_stay_quiet() {
     let mut d = doc("T", "T--PM-x--1", "en_gate");
     d["commit"] = json!(H3);
     escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
+    // COMPROMISO-UNO-POR-OBJETO: the write that registers H3 closes it.
     assert_eq!(
-        movimiento(&db, &uno(&db, "M-1")).expect("q"),
-        Movimiento::Hecho(format!("pr 7 registrada en {}", &H3[..12]))
+        cierre_de(&db, "M-1"),
+        Some(format!("pr 7 registrada en {}", &H3[..12]))
     );
     sin_escrito(&db);
 }
@@ -881,9 +883,10 @@ fn a_retry_delivery_at_a_new_head_closes_the_red_obligation() {
     let mut d = doc("T", "T--PM-x--2", "en_gate");
     d["commit"] = json!(H2);
     escribir(&mut db, tmp.path(), "T--PM-x--2", &d);
+    // COMPROMISO-UNO-POR-OBJETO: the delivery's own write closes it.
     assert_eq!(
-        movimiento(&db, &uno(&db, "M-red")).expect("q"),
-        Movimiento::Hecho(format!("pr 7 registrada en {}", &H2[..12]))
+        cierre_de(&db, "M-red"),
+        Some(format!("pr 7 registrada en {}", &H2[..12]))
     );
     sin_escrito(&db);
 }
@@ -1206,6 +1209,14 @@ fn the_merge_event_closes_every_commitment_on_its_pr_and_ticket_at_once() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let mut db = base(tmp.path());
     registrar_pr(&mut db, tmp.path(), "T--PM-x--1", H1, "owner/app");
+    let mut d = doc("T", "T--PM-x--1", "firmado");
+    d["commit"] = json!(H1);
+    d["pr"] = json!(7);
+    d["pr_head"] = json!(H1);
+    d["pr_repo"] = json!("owner/app");
+    escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
+    // Opened after the signature at H1: a signature registering H1 would
+    // otherwise already close the row owed at H2 (COMPROMISO-UNO-POR-OBJETO).
     abrir_en(&db, "PM-x", "M-legacy", &format!("pr:7@{H1}"));
     abrir_en(&db, "PM-x", "M-h1", &format!("pr:owner/app#7@{H1}"));
     abrir_en(&db, "PM-y", "M-h2", &format!("pr:owner/app#7@{H2}"));
@@ -1213,12 +1224,6 @@ fn the_merge_event_closes_every_commitment_on_its_pr_and_ticket_at_once() {
     abrir_en(&db, "PM-x", "M-otra", &format!("pr:owner/app#70@{H1}"));
     abrir_en(&db, "PM-x", "M-repo", &format!("pr:other/app#7@{H1}"));
     abrir_en(&db, "PM-x", "M-ocho", &format!("pr:8@{H1}"));
-    let mut d = doc("T", "T--PM-x--1", "firmado");
-    d["commit"] = json!(H1);
-    d["pr"] = json!(7);
-    d["pr_head"] = json!(H1);
-    d["pr_repo"] = json!("owner/app");
-    escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
     for id in ["M-legacy", "M-h1", "M-h2", "M-ticket"] {
         assert!(cierre_de(&db, id).is_none(), "{id} open before the merge");
     }
@@ -1269,4 +1274,39 @@ fn the_discard_event_closes_the_pr_but_keeps_the_ticket_commitment() {
         "a discard is progress on the ticket, not its end"
     );
     assert!(cierre_de(&db, "M-otra").is_none(), "another PR: untouched");
+}
+
+/// COMPROMISO-UNO-POR-OBJETO: registering the PR at a new head closes the
+/// commitments owed at the old head inside the registering transaction —
+/// no pass, no `movimiento` — while the row at the new head and another
+/// repo's row stay owed (#2152, #2154: ~17 rows waited for `vence_ts`).
+#[test]
+fn registering_a_new_head_closes_the_old_head_commitment_in_the_same_write() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut db = base(tmp.path());
+    registrar_pr(&mut db, tmp.path(), "T--PM-x--1", H1, "owner/app");
+    abrir_en(&db, "PM-x", "M-h1", &format!("pr:owner/app#7@{H1}"));
+    abrir_en(&db, "po", "M-legacy", "pr:7");
+    abrir_en(&db, "PM-y", "M-h2", &format!("pr:owner/app#7@{H2}"));
+    abrir_en(&db, "PM-x", "M-repo", &format!("pr:other/app#7@{H1}"));
+    // The same request registers the PR again at H2 (a pushed rework).
+    let mut d = doc("T", "T--PM-x--1", "registrado");
+    d["commit"] = json!(H2);
+    d["pr"] = json!(7);
+    d["pr_head"] = json!(H2);
+    d["pr_repo"] = json!("owner/app");
+    escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
+    let cierre = format!("pr 7 registrada en {}", &H2[..12]);
+    for id in ["M-h1", "M-legacy"] {
+        assert_eq!(
+            cierre_de(&db, id).as_deref(),
+            Some(cierre.as_str()),
+            "{id} closed by the registration itself"
+        );
+    }
+    assert!(cierre_de(&db, "M-h2").is_none(), "owed at the new head");
+    assert!(
+        cierre_de(&db, "M-repo").is_none(),
+        "another repo: untouched"
+    );
 }

@@ -448,13 +448,21 @@ fn a_red_pr_opens_a_pr_obligation_that_ack_does_not_close() {
         relay_log::compromiso::Movimiento::Quieto
     );
 
-    // A newly registered head of the same PR fulfils it.
+    // A newly registered head of the same PR fulfils it, in the write that
+    // registers it (COMPROMISO-UNO-POR-OBJETO): no pass reads it later.
     entregar(&root, "T-7--PM-x--2", H2);
     abrir_pr(&root, "T-7--PM-x--2", 7, H2, "owner/app");
-    assert_eq!(
-        relay_log::compromiso::movimiento(&base, &e).expect("q"),
-        relay_log::compromiso::Movimiento::Hecho(format!("pr 7 registrada en {}", &H2[..12]))
-    );
+    assert!(relay_log::compromiso::abiertos(&base)
+        .expect("rows")
+        .is_empty());
+    let cierre: String = base
+        .query_row(
+            "SELECT cierre FROM compromiso WHERE para = ?1 AND id = ?2",
+            [e.para.as_str(), e.id.as_str()],
+            |f| f.get(0),
+        )
+        .expect("closed row");
+    assert_eq!(cierre, format!("pr 7 registrada en {}", &H2[..12]));
 }
 
 #[test]
