@@ -103,8 +103,35 @@ pub fn corriendo(puerto: Option<&dyn super::encolar::Puerto>, entry: &Value) -> 
     ) {
         Viveza::Viva => Some(true),
         Viveza::Muerta => Some(false),
-        Viveza::NoConsultable => None,
+        Viveza::NoConsultable(_) => None,
     }
+}
+
+/// The launches holding a quota slot whose life nobody could verify, with
+/// the reason (ESTADO-POR-HOOKS): `(request id, reason)`. They still count
+/// (fail-closed); `relay estado` shows them so the unknown is visible.
+#[must_use]
+pub fn no_verificables(
+    root: &Path,
+    puerto: Option<&dyn super::encolar::Puerto>,
+) -> Vec<(String, &'static str)> {
+    let razon = |e: &Value| match crate::reacciones::viveza_de(
+        e,
+        puerto,
+        relay_core::proceso::viva,
+        relay_core::proceso::sigue,
+    ) {
+        crate::reacciones::Viveza::NoConsultable(r) => Some(r.as_str()),
+        _ => None,
+    };
+    vivos_en(root, &|e| corriendo(puerto, e))
+        .iter()
+        .filter_map(|e| {
+            let id = e.get("id").and_then(Value::as_str)?;
+            e.get("session")?;
+            Some((id.to_string(), razon(e)?))
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -291,14 +291,12 @@ pub const HARNESS_NO_CONSULTABLE: &str = "harness no consultable";
 /// is the recorded reason.
 pub const SESION_EN_CURSO: &str = "live session in the worktree";
 
-/// The production port for retiring `root`'s worktree: the opencode store
-/// of this machine behind the launcher's `Puerto` vocabulary. Production
-/// callers pass it to the effects below; tests pass their own port.
-pub fn puerto_real(root: &Path) -> crate::lanzador::encolar::PuertoOpencode {
-    crate::lanzador::encolar::PuertoOpencode {
-        root: root.to_path_buf(),
-        opencode: relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema),
-    }
+/// The production port for retiring `root`'s worktree: the agents' reports
+/// and this machine's session store behind the launcher's `Puerto`
+/// vocabulary. Production callers pass it to the effects below; tests pass
+/// their own port.
+pub fn puerto_real(root: &Path) -> crate::lanzador::encolar::PuertoHarness {
+    crate::lanzador::encolar::PuertoHarness::new(root, relay_harness::fabrica::tienda())
 }
 
 fn pid_vivo_real(pid: i32) -> bool {
@@ -679,7 +677,7 @@ pub fn on_delivered(
         crate::reacciones::Viveza::Viva => {
             return json!({"freed": [], "kept": SESION_EN_CURSO});
         }
-        crate::reacciones::Viveza::NoConsultable => {
+        crate::reacciones::Viveza::NoConsultable(_) => {
             return json!({"freed": [], "kept": HARNESS_NO_CONSULTABLE});
         }
         crate::reacciones::Viveza::Muerta => {}
@@ -957,7 +955,7 @@ pub fn on_terminal(
             }
             return json!({"freed": freed, "kept": SESION_EN_CURSO});
         }
-        crate::reacciones::Viveza::NoConsultable => {
+        crate::reacciones::Viveza::NoConsultable(_) => {
             return json!({"freed": [], "kept": HARNESS_NO_CONSULTABLE});
         }
         crate::reacciones::Viveza::Muerta => {}
@@ -1106,7 +1104,9 @@ pub fn retirar_de_transicion(
     };
     match crate::reacciones::viveza_de(&entry, puerto, pid_vivo_real, relay_core::proceso::sigue) {
         crate::reacciones::Viveza::Viva => return conserva(SESION_EN_CURSO, &[]),
-        crate::reacciones::Viveza::NoConsultable => return conserva(HARNESS_NO_CONSULTABLE, &[]),
+        crate::reacciones::Viveza::NoConsultable(_) => {
+            return conserva(HARNESS_NO_CONSULTABLE, &[])
+        }
         crate::reacciones::Viveza::Muerta => {}
     }
     let tip = if rama_existe {
@@ -1558,7 +1558,7 @@ fn retire_orphan(
         crate::reacciones::Viveza::Viva => {
             return json!({"freed": [], "kept": SESION_EN_CURSO});
         }
-        crate::reacciones::Viveza::NoConsultable => {
+        crate::reacciones::Viveza::NoConsultable(_) => {
             return json!({"freed": [], "kept": HARNESS_NO_CONSULTABLE});
         }
         crate::reacciones::Viveza::Muerta => {}

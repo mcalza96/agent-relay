@@ -146,7 +146,7 @@ fn mergeada_si_falta_sobre_encolado_no_reconstruye_la_firma() {
     assert_eq!(estado_de(&root, "T-1"), Estado::Mergeado);
     let base = relay_log::conectar(&ruta).expect("eventos.db");
     assert!(
-        !relay_log::firmada_cubre(&base, "T-1", HEAD).expect("cubre"),
+        !relay_log::aprobada_cubre(&base, "T-1", HEAD).expect("cubre"),
         "no rebuilt signature over the queued order"
     );
     assert!(
@@ -185,8 +185,8 @@ fn mergeada_si_falta_con_head_no_visto_registra_el_head_y_mergea() {
     assert_eq!(estado_de(&root, "T-2"), Estado::Mergeado);
     let base = relay_log::conectar(&ruta).expect("eventos.db");
     assert!(
-        !relay_log::firmada_cubre(&base, "T-2", HEAD).expect("cubre"),
-        "no fabricated signature over the merged head"
+        relay_log::aprobada_cubre(&base, "T-2", HEAD).expect("cubre"),
+        "the rebuilt signature binds to the merged head"
     );
     let encoladas: i64 = base
         .query_row(

@@ -4,7 +4,7 @@
 //! Módulo hermano de `importar` para cumplir el tope de 400 líneas por `.rs`.
 
 use relay_core::estado::{Estado, Pedido};
-use relay_core::evento::Evento;
+use relay_core::evento::{ApprovalSource, Evento};
 use relay_core::ids::{ArbolId, IntentoId, PedidoId, SesionId, Ticket};
 use relay_core::transicion;
 use serde_json::Value;
@@ -73,7 +73,7 @@ pub(crate) fn cadena(
         | Estado::EnRevision
         | Estado::Devuelto
         | Estado::PrAbierta { .. }
-        | Estado::Firmada { .. }
+        | Estado::Approved { .. }
         | Estado::EnColaMerge
         | Estado::Mergeado
         | Estado::Cerrado => {
@@ -107,6 +107,7 @@ pub(crate) fn cadena(
                         motivo,
                         actor,
                         en,
+                        cause: None,
                     });
                 }
                 return Ok(v);
@@ -123,16 +124,17 @@ pub(crate) fn cadena(
                 // Rebuilt from receipt state, not from a recorded row: the
                 // signer identity is unknown (the receipt session launched,
                 // it did not necessarily sign), so it stays unrecorded.
-                v.push(Evento::Firmada {
+                v.push(Evento::Approved {
                     pedido: id.clone(),
                     head: head.clone(),
+                    source: ApprovalSource::de_firmante(false),
                     actor: actor.clone(),
                     en: en.clone(),
                     harness: None,
                     sesion: None,
                     nota: None,
                 });
-                if !matches!(destino_estado, Estado::Firmada { .. }) {
+                if !matches!(destino_estado, Estado::Approved { .. }) {
                     v.push(Evento::EncoladaMerge {
                         pedido: id.clone(),
                         actor: actor.clone(),

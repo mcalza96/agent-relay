@@ -166,7 +166,7 @@ fn signature_survives_same_head_and_falls_on_new_head() {
     abrir_pr(&mut base, temporal.path(), HEAD);
     hecho(&mut base, &firmada(HEAD));
     valor(escribir(&mut base, temporal.path(), &con_pr(HEAD)));
-    assert_eq!(estado(&base), "Firmada");
+    assert_eq!(estado(&base), "Approved");
     valor(escribir(&mut base, temporal.path(), &con_pr(OTRO)));
     assert_eq!(estado(&base), "PrAbierta");
 }

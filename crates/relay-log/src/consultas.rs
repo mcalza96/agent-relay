@@ -151,13 +151,20 @@ pub fn head_vigente_at(root: &Path, pedido: &str) -> Option<String> {
     head_vigente(&base, pedido).ok().flatten()
 }
 
-/// Whether the order already carries a `Firmada` event at `head`:
-/// signature ensures skip covered orders instead of stacking a redundant row.
-pub fn firmada_cubre(base: &Connection, pedido: &str, head: &str) -> Result<bool, Error> {
+/// The approved head of an approval row (`Approved`, or a legacy `Firmada`
+/// read the same way): one SQL expression over `datos`.
+pub(crate) const HEAD_APROBADO: &str =
+    "COALESCE(json_extract(datos, '$.Approved.head'), json_extract(datos, '$.Firmada.head'))";
+
+/// Whether the order already carries an approval (`Approved`, or a legacy
+/// `Firmada`) at `head`: writers skip covered orders instead of stacking a
+/// redundant row.
+pub fn aprobada_cubre(base: &Connection, pedido: &str, head: &str) -> Result<bool, Error> {
     let n: i64 = base.query_row(
-        "SELECT COUNT(*) FROM eventos
-         WHERE tipo = 'Firmada' AND pedido = ?1
-           AND json_extract(datos, '$.Firmada.head') = ?2",
+        &format!(
+            "SELECT COUNT(*) FROM eventos
+             WHERE tipo IN ('Approved', 'Firmada') AND pedido = ?1 AND {HEAD_APROBADO} = ?2"
+        ),
         rusqlite::params![pedido, head],
         |fila| fila.get(0),
     )?;
@@ -690,7 +697,7 @@ pub fn resumen_ticket(base: &Connection, ticket: &str, limite: i64) -> Result<Va
     Ok(json!({"ticket": ticket, "intentos": intentos}))
 }
 
-/// La PR: pedidos y firmas (`Firmada`).
+/// La PR: pedidos y aprobaciones (`Approved`, o la `Firmada` vieja).
 pub fn resumen_pr(base: &Connection, pr: i64, limite: i64) -> Result<Value, Error> {
     let mut filas = todas(
         base,
@@ -717,7 +724,10 @@ pub fn resumen_pr(base: &Connection, pr: i64, limite: i64) -> Result<Value, Erro
         if !pedidos.contains(&pedido) {
             pedidos.push(pedido.clone());
         }
-        if fila.get("tipo").and_then(Value::as_str) == Some("Firmada") {
+        if matches!(
+            fila.get("tipo").and_then(Value::as_str),
+            Some("Approved" | "Firmada")
+        ) {
             firmas.push(json!({
                 "pedido": pedido,
                 "actor": fila.get("actor").cloned().unwrap_or(Value::Null),
@@ -765,21 +775,32 @@ pub fn marca_novedad(base: &Connection) -> Result<i64, Error> {
     )?)
 }
 /// Recorded signatures as legacy-shaped rows (`pr`, `sha`, `por`, `fecha`,
-/// plus `harness`/`sesion`/`nota` when recorded). The PR comes from the
-/// receipt of the signed order — native `Firmada` events carry no PR
-/// (their generated `pr` column is NULL) — so a signature whose receipt
-/// is gone answers without `pr`, like an unmapped legacy row.
+/// plus `harness`/`sesion`/`nota` when recorded): the `Approved` of the
+/// supervisor or the owner, and every legacy `Firmada`. The PM's `ok` is no
+/// signature. The PR comes from the receipt of the signed order — native
+/// approval events carry no PR (their generated `pr` column is NULL) — so a
+/// signature whose receipt is gone answers without `pr`, like an unmapped
+/// legacy row.
 pub fn firmas(base: &Connection) -> Result<Vec<Value>, Error> {
-    let mut consulta = base.prepare(
-        "SELECT e.pedido, e.actor, e.ts,
-                json_extract(e.datos, '$.Firmada.head'),
-                json_extract(e.datos, '$.Firmada.harness'),
-                json_extract(e.datos, '$.Firmada.sesion'),
-                json_extract(e.datos, '$.Firmada.nota'),
+    let campo = |k: &str| {
+        format!(
+            "COALESCE(json_extract(e.datos, '$.Approved.{k}'), \
+             json_extract(e.datos, '$.Firmada.{k}'))"
+        )
+    };
+    let mut consulta = base.prepare(&format!(
+        "SELECT e.pedido, e.actor, e.ts, {}, {}, {}, {},
                 json_extract(r.datos, '$.pr')
          FROM eventos e LEFT JOIN recibos r ON r.id = e.pedido
-         WHERE e.tipo = 'Firmada' ORDER BY e.id",
-    )?;
+         WHERE e.tipo = 'Firmada'
+            OR (e.tipo = 'Approved'
+                AND json_extract(e.datos, '$.Approved.source') IN ('supervisor', 'owner'))
+         ORDER BY e.ts, e.id",
+        campo("head"),
+        campo("harness"),
+        campo("sesion"),
+        campo("nota"),
+    ))?;
     let filas = consulta.query_map([], |fila| {
         let pedido: String = fila.get(0)?;
         let por: String = fila.get(1)?;
@@ -943,7 +964,7 @@ pub fn lanzamientos_todos(base: Option<&Connection>, raiz: &Path) -> Vec<Value> 
     out
 }
 
-/// Signature rows as the readers knew them: the `Firmada` events plus
+/// Signature rows as the readers knew them: the signature `Approved` events (and legacy `Firmada`) plus
 /// the frozen `.sesiones/aprobaciones.jsonl` rows, deduped by (pr, head,
 /// signer), the event winning. The event row is a superset (the importer
 /// backfills every file key), so no merge is needed.
@@ -1041,50 +1062,175 @@ impl Revision {
     }
 }
 
-fn revisiones_where(
-    base: &Connection,
-    sql: &str,
-    filtro: &[&dyn rusqlite::ToSql],
-) -> Vec<Revision> {
+/// One `eventos` row with its payload parsed: the shared reader of the
+/// reviewer queries. `sql` selects `pedido, tipo, datos, actor, ts`; a row
+/// whose payload does not parse is skipped, a read failure answers empty.
+struct EventRow {
+    pedido: String,
+    tipo: String,
+    datos: Value,
+    actor: String,
+    ts: String,
+}
+
+fn event_rows(base: &Connection, sql: &str, filtro: &[&dyn rusqlite::ToSql]) -> Vec<EventRow> {
     let Ok(mut consulta) = base.prepare(sql) else {
         return Vec::new();
     };
     let Ok(filas) = consulta.query_map(filtro, |fila| {
-        let pedido: String = fila.get(0)?;
-        let datos: String = fila.get(1)?;
-        Ok((pedido, datos))
+        Ok((
+            fila.get::<_, String>(0)?,
+            fila.get::<_, String>(1)?,
+            fila.get::<_, String>(2)?,
+            fila.get::<_, String>(3)?,
+            fila.get::<_, String>(4)?,
+        ))
     }) else {
         return Vec::new();
     };
-    let mut out = Vec::new();
-    for fila in filas.flatten() {
-        if let Ok(datos) = serde_json::from_str::<Value>(&fila.1) {
-            if let Some(r) = Revision::de(&fila.0, &datos) {
-                out.push(r);
-            }
-        }
-    }
-    out
+    filas
+        .flatten()
+        .filter_map(|(pedido, tipo, datos, actor, ts)| {
+            Some(EventRow {
+                datos: serde_json::from_str(&datos).ok()?,
+                pedido,
+                tipo,
+                actor,
+                ts,
+            })
+        })
+        .collect()
 }
 
 /// Reviewer facts of one order, oldest first.
 pub fn revisiones_de(base: &Connection, pedido: &str) -> Vec<Revision> {
-    revisiones_where(
+    event_rows(
         base,
-        "SELECT pedido, datos FROM eventos \
+        "SELECT pedido, tipo, datos, actor, ts FROM eventos \
          WHERE tipo IN ('Revisado','RevisionCaida') AND pedido = ?1 ORDER BY id",
         &[&pedido],
     )
+    .into_iter()
+    .filter_map(|f| Revision::de(&f.pedido, &f.datos))
+    .collect()
 }
 
-/// Every reviewer fact of the store, oldest first (the metrics input).
-pub fn revisiones_todas(base: &Connection) -> Vec<Revision> {
-    revisiones_where(
+/// One combined verdict of the reviewers over a head (`RoundDecided`,
+/// VEREDICTO-COMBINADO).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoundDecision {
+    pub pedido: String,
+    pub head: String,
+    /// `approve`, `return`, `escalate:<class>`.
+    pub decision: String,
+    /// Whether it moved the order (else a shadow decision).
+    pub decides: bool,
+}
+
+/// Every `RoundDecided` of the log, oldest first.
+pub fn round_decisions(base: &Connection) -> Vec<RoundDecision> {
+    event_rows(
         base,
-        "SELECT pedido, datos FROM eventos \
-         WHERE tipo IN ('Revisado','RevisionCaida') ORDER BY id",
+        "SELECT pedido, tipo, datos, actor, ts FROM eventos \
+         WHERE tipo = 'RoundDecided' ORDER BY id",
         &[],
     )
+    .into_iter()
+    .filter_map(|f| {
+        let cuerpo = f.datos.get("RoundDecided")?;
+        let campo = |k: &str| cuerpo.get(k).and_then(Value::as_str).map(str::to_string);
+        Some(RoundDecision {
+            head: campo("head")?,
+            decision: campo("decision")?,
+            decides: cuerpo.get("decides").and_then(Value::as_bool)?,
+            pedido: f.pedido,
+        })
+    })
+    .collect()
+}
+
+/// What one fact read by the reviewer metrics says (REVISORES-MEDIDOS).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewFactKind {
+    /// `PrAbierta`: the order's current head is now this one.
+    Head(String),
+    /// `Revisado` or `RevisionCaida` of one lens.
+    Lens(Revision),
+    /// `Approved { source: pm }` (or the legacy `RevisionPm`): a PM `ok`
+    /// over this head.
+    HumanOk(String),
+    /// `Devuelto`: a return of the order's current head (the actor says whose).
+    Returned,
+    /// `GateTerminado` over `head`.
+    Gate { head: String, green: bool },
+    /// `Mergeada`.
+    Merged,
+}
+
+/// One fact of the reviewer metrics with its order, actor and instant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewFact {
+    pub pedido: String,
+    pub actor: String,
+    pub ts: String,
+    pub kind: ReviewFactKind,
+}
+
+/// Every fact the reviewer metrics read, oldest first: the lens verdicts,
+/// the human voices (`Approved { pm }`, `RevisionPm`, `Devuelto`) and what places them on a
+/// head (`PrAbierta`, `GateTerminado`, `Mergeada`). A row that does not
+/// parse is skipped; a read failure answers empty.
+pub fn review_facts(base: &Connection) -> Vec<ReviewFact> {
+    let filas = event_rows(
+        base,
+        "SELECT pedido, tipo, datos, actor, ts FROM eventos \
+         WHERE tipo IN ('PrAbierta','Revisado','RevisionCaida','RevisionPm', \
+                        'Approved','Devuelto','GateTerminado','Mergeada') ORDER BY id",
+        &[],
+    );
+    let mut out = Vec::new();
+    for EventRow {
+        pedido,
+        tipo,
+        datos,
+        actor,
+        ts,
+    } in filas
+    {
+        let head = |k: &str| {
+            datos
+                .get(k)
+                .and_then(|c| c.get("head"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        let kind = match tipo.as_str() {
+            "PrAbierta" => head("PrAbierta").map(ReviewFactKind::Head),
+            "RevisionPm" => head("RevisionPm").map(ReviewFactKind::HumanOk),
+            // Since EVENTO-APROBADA `revisar ok` records `Approved { pm }`;
+            // other sources are not a PM voice.
+            "Approved" => (datos["Approved"].get("source").and_then(Value::as_str) == Some("pm"))
+                .then(|| head("Approved"))
+                .flatten()
+                .map(ReviewFactKind::HumanOk),
+            "Devuelto" => Some(ReviewFactKind::Returned),
+            "Mergeada" => Some(ReviewFactKind::Merged),
+            "GateTerminado" => head("GateTerminado").and_then(|head| {
+                let green = datos["GateTerminado"].get("verde")?.as_bool()?;
+                Some(ReviewFactKind::Gate { head, green })
+            }),
+            _ => Revision::de(&pedido, &datos).map(ReviewFactKind::Lens),
+        };
+        if let Some(kind) = kind {
+            out.push(ReviewFact {
+                pedido,
+                actor,
+                ts,
+                kind,
+            });
+        }
+    }
+    out
 }
 
 /// One PM `ok` over a head: the review the merge decision reads.
@@ -1095,38 +1241,35 @@ pub struct RevisionPm {
     pub por: String,
 }
 
-/// PM `ok` facts of one order still live, oldest first: only those after its
-/// last `Devuelto` (a return supersedes the review it came after).
+/// PM `ok` facts of one order still live, oldest first: its
+/// `Approved { source: pm }` (and the legacy `RevisionPm`), only those after
+/// its last `Devuelto` (a return supersedes the review it came after).
 pub fn revisiones_pm_de(base: &Connection, pedido: &str) -> Vec<RevisionPm> {
-    let Ok(mut consulta) = base.prepare(
-        "SELECT pedido, datos FROM eventos \
-         WHERE tipo = 'RevisionPm' AND pedido = ?1 \
+    let filas = event_rows(
+        base,
+        "SELECT pedido, tipo, datos, actor, ts FROM eventos \
+         WHERE tipo IN ('Approved', 'RevisionPm') AND pedido = ?1 \
            AND id > COALESCE((SELECT MAX(id) FROM eventos \
                               WHERE pedido = ?1 AND tipo = 'Devuelto'), 0) \
          ORDER BY id",
-    ) else {
-        return Vec::new();
-    };
-    let Ok(filas) = consulta.query_map([pedido], |fila| {
-        let pedido: String = fila.get(0)?;
-        let datos: String = fila.get(1)?;
-        Ok((pedido, datos))
-    }) else {
-        return Vec::new();
-    };
+        &[&pedido],
+    );
     let mut out = Vec::new();
-    for (pedido, datos) in filas.flatten() {
-        let Ok(datos) = serde_json::from_str::<Value>(&datos) else {
-            continue;
-        };
-        let Some(cuerpo) = datos.get("RevisionPm") else {
-            continue;
+    for fila in filas {
+        let cuerpo = match (fila.datos.get("Approved"), fila.datos.get("RevisionPm")) {
+            (Some(a), _) if a.get("source").and_then(Value::as_str) == Some("pm") => a,
+            (None, Some(r)) => r,
+            _ => continue,
         };
         let campo = |k: &str| cuerpo.get(k).and_then(Value::as_str).map(str::to_string);
         let (Some(head), Some(por)) = (campo("head"), campo("actor")) else {
             continue;
         };
-        out.push(RevisionPm { pedido, head, por });
+        out.push(RevisionPm {
+            pedido: fila.pedido,
+            head,
+            por,
+        });
     }
     out
 }
@@ -1160,6 +1303,80 @@ mod finales_tests {
         };
         assert_eq!(Confidence::or_low(confidence), Confidence::Low);
         assert_eq!(n_blocking, 0);
+    }
+
+    // REVISORES-MEDIDOS: the metrics reader types every fact it needs, in
+    // log order, with its actor and instant; other kinds never leak in.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn review_facts_type_every_kind_in_log_order() {
+        let d = tempfile::tempdir().unwrap();
+        let base = crate::conectar(&d.path().join("eventos.db")).unwrap();
+        let filas = [
+            (
+                "PrAbierta",
+                r#"{"PrAbierta":{"head":"h1","pr":7}}"#,
+                "registrar-pr",
+            ),
+            (
+                "Revisado",
+                r#"{"Revisado":{"head":"h1","lente":"inverso","veredicto":"devuelve","n_hallazgos":1}}"#,
+                "revisor",
+            ),
+            (
+                "RevisionCaida",
+                r#"{"RevisionCaida":{"head":"h1","lente":"otra","motivo":"x"}}"#,
+                "revisor",
+            ),
+            ("Devuelto", r#"{"Devuelto":{"motivo":"m"}}"#, "PM-x"),
+            ("RevisionPm", r#"{"RevisionPm":{"head":"h1"}}"#, "PM-x"),
+            (
+                "GateTerminado",
+                r#"{"GateTerminado":{"head":"h1","verde":false}}"#,
+                "gate",
+            ),
+            ("Mergeada", r#"{"Mergeada":{}}"#, "motor"),
+            ("Firmada", r#"{"Firmada":{"head":"h1"}}"#, "PO"),
+            (
+                "Approved",
+                r#"{"Approved":{"head":"h2","source":"pm"}}"#,
+                "PM-x",
+            ),
+            (
+                "Approved",
+                r#"{"Approved":{"head":"h2","source":"supervisor"}}"#,
+                "PO",
+            ),
+        ];
+        for (n, (tipo, datos, actor)) in filas.iter().enumerate() {
+            base.execute(
+                "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) \
+                 VALUES ('P-1', ?1, ?2, ?3, '2026-12-19T00:00:00Z', ?4)",
+                rusqlite::params![tipo, datos, actor, format!("t#{n}")],
+            )
+            .unwrap();
+        }
+        let kinds: Vec<ReviewFactKind> = review_facts(&base).into_iter().map(|f| f.kind).collect();
+        assert_eq!(kinds.len(), 8, "{kinds:?}");
+        assert_eq!(kinds[0], ReviewFactKind::Head("h1".into()));
+        assert!(
+            matches!(&kinds[1], ReviewFactKind::Lens(r) if r.veredicto.as_deref() == Some("devuelve"))
+        );
+        assert!(matches!(&kinds[2], ReviewFactKind::Lens(r) if r.veredicto.is_none()));
+        assert_eq!(kinds[3], ReviewFactKind::Returned);
+        assert_eq!(kinds[4], ReviewFactKind::HumanOk("h1".into()));
+        assert_eq!(
+            kinds[5],
+            ReviewFactKind::Gate {
+                head: "h1".into(),
+                green: false
+            }
+        );
+        assert_eq!(kinds[6], ReviewFactKind::Merged);
+        // EVENTO-APROBADA: the PM's `Approved` is its `ok`; a supervisor's is not.
+        assert_eq!(kinds[7], ReviewFactKind::HumanOk("h2".into()));
+        assert_eq!(review_facts(&base)[3].actor, "PM-x");
+        assert_eq!(review_facts(&base)[7].actor, "PM-x");
     }
 
     #[test]

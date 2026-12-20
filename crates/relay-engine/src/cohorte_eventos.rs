@@ -1,46 +1,190 @@
-//! Typed command events (CONS-MAQUINA, ex EVENTOS-T1b): the merge queue,
-//! the close of a forge merge and the merge gate record their own step
-//! through `relay_log::registrar` for every order of the PR. An order
-//! without a stored projection is a legacy order: it is seeded from its
-//! receipt through the history importer (`importar_recibo`, the only place
-//! the shortest-path derivation with its fill-in values still lives), never
+//! Typed command events (CONS-MAQUINA, ex EVENTOS-T1b): `encolar_merge`,
+//! the close of a forge merge and the merge gate record their own step through
+//! `relay_log::registrar` for every order of the PR. An order without a
+//! stored projection is a legacy order: it is seeded from its receipt
+//! through the history importer (`importar_recibo`, the only place the
+//! shortest-path derivation with its fill-in values still lives), never
 //! through the live one-transition write; a step the table refuses is an
 //! error and writes nothing (fail-closed). The signature is not recorded
 //! here: it is the PO's own act (`aprobar`).
 
 use relay_core::estado::Estado;
-use relay_core::evento::{Actor, Evento, Instante};
+use relay_core::evento::{Actor, ApprovalSource, Evento, Instante};
 use relay_core::ids::{PedidoId, Sha};
 use relay_request::recibos;
 use std::path::Path;
 
-/// Records `EncoladaMerge` for every order of PR `pr`: the queue step a
-/// merge stands on. The signature is its own act (`aprobar`, which records
-/// the real signer); the queue never records one.
-pub fn registrar_encolada(root: &Path, pr: u64, actor: &str, en: &str) -> Result<usize, String> {
-    registrar_encolada_pedidos(root, &recibos::pedidos_de_pr(root, pr), actor, en)
+/// Whether order `pedido` already stands queued (or merged) on an approval
+/// of `head`: an approval writer (`aprobar`, `revisar ok`) skips it, since
+/// the table refuses `Approved` past the queue and the coverage stands.
+pub fn aprobada_en_cola(
+    base: &rusqlite::Connection,
+    pedido: &PedidoId,
+    head: &str,
+) -> Result<bool, String> {
+    let en_cola = relay_log::proyeccion::leer(base, pedido)
+        .map_err(|e| e.to_string())?
+        .is_some_and(|p| matches!(p.estado(), Estado::EnColaMerge | Estado::Mergeado));
+    Ok(en_cola
+        && relay_log::aprobada_cubre(base, pedido.as_str(), head).map_err(|e| e.to_string())?)
 }
 
-/// The shared walk over an explicit order list: one `EncoladaMerge` per
-/// order, nothing else.
-fn registrar_encolada_pedidos(
+/// The orders of PR `pr` whose stored state refuses `EncoladaMerge`, as
+/// `id (state)`: the table decides (only an approved head, or the requeue of
+/// a returned one, enters the queue). An order without a stored projection is
+/// left to the writer, which seeds it from its receipt first.
+pub fn rechazan_encolada(
     root: &Path,
-    pedidos: &[String],
+    pr: u64,
+    actor: &str,
+    en: &str,
+) -> Result<Vec<String>, String> {
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
+        return Ok(Vec::new());
+    };
+    let mut fuera = Vec::new();
+    for id in recibos::pedidos_de_pr(root, pr) {
+        let pid = PedidoId::nuevo(id.as_str()).map_err(|e| e.to_string())?;
+        let Some(proyectada) =
+            relay_log::proyeccion::leer(&base, &pid).map_err(|e| e.to_string())?
+        else {
+            continue;
+        };
+        let evento = Evento::EncoladaMerge {
+            pedido: pid,
+            actor: Actor::nuevo(actor)?,
+            en: Instante::nuevo(en)?,
+        };
+        if relay_core::transicion::aplicar(&proyectada, &evento).is_err() {
+            fuera.push(format!("{id} ({})", proyectada.estado().nombre()));
+        }
+    }
+    Ok(fuera)
+}
+
+/// Records, for every order of PR `pr` standing open on `head` without an
+/// approval of it, the approval `cubre` proved inherited from another head
+/// with the same merged tree (COLA-REUBICA-ARBOL: a re-placed head keeps its
+/// review, no re-signing). The note cites the origin head. An exact-head
+/// coverage records nothing: that approval is already the order's own.
+pub fn heredar_aprobacion(
+    root: &Path,
+    pr: u64,
+    head: &str,
+    cubre: &crate::firmar::Cobertura,
     actor: &str,
     en: &str,
 ) -> Result<usize, String> {
-    registrar_pedidos(root, pedidos, actor, en, |pedido, actor, en| {
-        Evento::EncoladaMerge { pedido, actor, en }
+    if cubre.head == head {
+        return Ok(0);
+    }
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
+        return Ok(0);
+    };
+    let mut pedidos = Vec::new();
+    for id in recibos::pedidos_de_pr(root, pr) {
+        let pid = PedidoId::nuevo(id.as_str()).map_err(|e| e.to_string())?;
+        let abierta = relay_log::proyeccion::leer(&base, &pid)
+            .map_err(|e| e.to_string())?
+            .is_some_and(|p| {
+                matches!(p.estado(), Estado::PrAbierta { head: Some(h), .. } if h.as_str() == head)
+            });
+        if abierta {
+            pedidos.push(id);
+        }
+    }
+    drop(base);
+    let head_sha = Sha::nuevo(head).map_err(|e| e.to_string())?;
+    let source = if cubre.del_dueno {
+        ApprovalSource::Owner
+    } else {
+        ApprovalSource::Pm
+    };
+    let quien = cubre.por.as_deref().unwrap_or(actor);
+    let nota = format!(
+        "heredada de {}: misma fusión",
+        relay_core::texto::corto(&cubre.head)
+    );
+    registrar_pedidos(root, &pedidos, quien, en, |pedido, actor, en| {
+        Evento::Approved {
+            pedido,
+            head: head_sha.clone(),
+            source,
+            actor,
+            en,
+            harness: None,
+            sesion: None,
+            nota: Some(nota.clone()),
+        }
     })
 }
 
-/// Records `Mergeada` for each listed order that lacks it, after the queue
-/// step (`EncoladaMerge`, the shared walk above) for the ones still outside
-/// it: the close of a forge-merged PR whose head was rebased owes the
-/// machine that step before `Cerrado`, and an order already `Mergeada`
-/// records nothing. No signature is ever rebuilt: the forge merge is not a
-/// PO act, and a `Firmada` without a real signer is exactly what this
-/// ticket separates.
+/// The note of the approval a close rebuilds for a forge merge nobody
+/// approved on the machine.
+const NOTA_RECONSTRUIDA: &str = "reconstruida por cerrar: merge por forja sin firma del head";
+
+/// The close of a forge-merged PR (CIERRE-PR-MERGEADA): the owner merged on
+/// the forge, so the orders that never stood approved on `head` record that
+/// fact as the owner's `Approved` (with [`NOTA_RECONSTRUIDA`]), then all of
+/// them walk `EncoladaMerge`.
+fn registrar_merge_por_forja(
+    root: &Path,
+    pedidos: &[String],
+    head: &str,
+    actor: &str,
+    en: &str,
+) -> Result<usize, String> {
+    let head_sha = Sha::nuevo(head).map_err(|e| e.to_string())?;
+    // The order owes the approval by its standing state, not by history:
+    // a merge red sends an approved order back to `PrAbierta` while its old
+    // approval over the same head stays in the log (#2018, #1930).
+    let sin_aprobar: Vec<String> = match relay_log::connect_if_present(&relay_log::ruta_db(root)) {
+        Some(base) => pedidos
+            .iter()
+            .filter(|id| debe_aprobacion(&base, id, head))
+            .cloned()
+            .collect(),
+        None => pedidos.to_vec(),
+    };
+    let n = registrar_pedidos(root, &sin_aprobar, actor, en, |pedido, actor, en| {
+        Evento::Approved {
+            pedido,
+            head: head_sha.clone(),
+            source: ApprovalSource::Owner,
+            actor,
+            en,
+            harness: None,
+            sesion: None,
+            nota: Some(NOTA_RECONSTRUIDA.to_string()),
+        }
+    })?;
+    let m = registrar_pedidos(root, pedidos, actor, en, |pedido, actor, en| {
+        Evento::EncoladaMerge { pedido, actor, en }
+    })?;
+    Ok(n + m)
+}
+
+/// Whether `id` still owes an approval of `head` before `EncoladaMerge`: an
+/// open PR, or an approval of another head. A legacy order without a stored
+/// projection falls back to the log (any approval over `head`).
+fn debe_aprobacion(base: &rusqlite::Connection, id: &str, head: &str) -> bool {
+    let proyectada = PedidoId::nuevo(id.to_string())
+        .ok()
+        .and_then(|pid| relay_log::proyeccion::leer(base, &pid).ok().flatten());
+    match proyectada.as_ref().map(|p| p.estado()) {
+        Some(Estado::PrAbierta { .. }) => true,
+        Some(Estado::Approved { head: aprobado }) => {
+            aprobado.as_ref().map(|h| h.as_str()) != Some(head)
+        }
+        Some(_) => false,
+        None => !relay_log::aprobada_cubre(base, id, head).unwrap_or(false),
+    }
+}
+
+/// Records `Mergeada` for each listed order that lacks it, after the walk
+/// of [`registrar_merge_por_forja`] (only over the missing ones): the close of a forge-merged PR whose head was rebased
+/// owes the machine that step before `Cerrado`, and an order already
+/// `Mergeada` records nothing.
 pub fn registrar_mergeada_si_falta(
     root: &Path,
     pedidos: &[String],
@@ -54,7 +198,7 @@ pub fn registrar_mergeada_si_falta(
         if pedidos.is_empty() {
             return Ok(0);
         }
-        registrar_encolada_pedidos(root, pedidos, actor, en)?;
+        registrar_merge_por_forja(root, pedidos, head, actor, en)?;
         return registrar_pedidos(root, pedidos, actor, en, |pedido, actor, en| {
             Evento::Mergeada {
                 pedido,
@@ -73,9 +217,10 @@ pub fn registrar_mergeada_si_falta(
         return Ok(0);
     }
     // CIERRE-PR-MERGEADA: an order already standing in the merge queue (or
-    // merged) went through the queue step; a second `EncoladaMerge` over it
-    // adds nothing, so only `Mergeada` is owed. Earlier orders still owe the
-    // queue step.
+    // merged) went through the approval and queue steps; rebuilding an
+    // `Approved` over it is refused by the transition table (`Approved` is
+    // invalid in `EnColaMerge`), so only `Mergeada` is owed. Earlier orders
+    // still owe the full walk.
     let en_cola = |id: &String| {
         let Ok(pid) = PedidoId::nuevo(id.clone()) else {
             return false;
@@ -86,12 +231,12 @@ pub fn registrar_mergeada_si_falta(
         )
     };
     let previos: Vec<String> = faltan.iter().filter(|id| !en_cola(id)).cloned().collect();
-    // Nobody signed this head: the forge merged it with no signature
-    // (#1672, #1685, #1679). The queue step is recorded so the machine can
-    // take `Mergeada`; no fake signature passes as a real one.
+    // Nobody approved this head on the machine: the forge merged it
+    // (#1672, #1685, #1679), so the rebuilt approval says so instead of
+    // passing as a decision taken here.
     if !previos.is_empty() {
         alinear_head_de_pr(root, &base, &previos, head, actor, en)?;
-        registrar_encolada_pedidos(root, &previos, actor, en)?;
+        registrar_merge_por_forja(root, &previos, head, actor, en)?;
     }
     registrar_pedidos(root, &faltan, actor, en, |pedido, actor, en| {
         Evento::Mergeada {
@@ -107,7 +252,7 @@ pub fn registrar_mergeada_si_falta(
 /// last `PrAbierta` (a re-place pushed after the record, #1672). Records
 /// `PrAbierta{pr, head}` for every order whose projection stands on that PR
 /// with another head, the same head-change step the motor records, so the
-/// `EncoladaMerge` that follows is the queue step of the merged head
+/// rebuilt `Approved{head}` that follows binds to the merged head (I3)
 /// instead of being refused on every reconcile pass.
 fn alinear_head_de_pr(
     root: &Path,
@@ -127,7 +272,7 @@ fn alinear_head_de_pr(
             continue;
         };
         let visto = match p.estado() {
-            Estado::PrAbierta { head: h, .. } | Estado::Firmada { head: h } => h.clone(),
+            Estado::PrAbierta { head: h, .. } | Estado::Approved { head: h } => h.clone(),
             _ => continue,
         };
         if let (Some(pr), Some(visto)) = (p.pr(), visto) {

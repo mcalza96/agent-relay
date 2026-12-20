@@ -2,34 +2,13 @@
 //! `register._avisar_pr_al_po`, `parte_candados`, `encargo_candados`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_avisos::envio::Entorno;
+use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::repo::Repo;
 use relay_engine::aviso_pr::{avisar, Aviso};
 use relay_git::arbol::GitCli;
 use relay_rules::presign::Salida;
 use serde_json::{json, Value};
 use std::path::Path;
-
-struct Mundo;
-
-impl Entorno for Mundo {
-    fn destinos(&self, _: &str, _: Option<&str>, _: Option<u64>) -> Vec<String> {
-        vec!["PO".to_string()]
-    }
-    fn asistente(&self) -> String {
-        "asistente".to_string()
-    }
-    fn ventana_s(&self) -> f64 {
-        60.0
-    }
-    fn epoch(&self) -> f64 {
-        1000.0
-    }
-    fn cuando(&self) -> String {
-        "2026-12-07T12:00:00-03:00".to_string()
-    }
-    fn despertar(&self, _: &str) {}
-}
 
 #[allow(dead_code)]
 fn salida(detalles: usize, avisos: usize, devoluciones: usize) -> Salida {
@@ -76,7 +55,7 @@ fn llamar(root: &Path, entry: &Value, data: &Value) -> Option<String> {
         entry,
         data,
         git: &GitCli,
-        entorno: &Mundo,
+        entorno: &entorno(),
     })
     .unwrap()
 }
@@ -480,4 +459,11 @@ fn in_zone_without_ui_keeps_the_technical_signature_encargo() {
     let texto = buzones(root);
     assert!(texto.contains("[encargo] PR #6"), "{texto}");
     assert!(texto.contains("firma tecnica"), "{texto}");
+}
+
+fn entorno() -> EntornoFalso {
+    EntornoFalso {
+        destinos: vec!["PO".to_string()],
+        ..EntornoFalso::default()
+    }
 }

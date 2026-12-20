@@ -1078,7 +1078,7 @@ fn only_writes_the_report_under_observabilidad() {
     for t in ["Comando: `relay metricas", "Ventana:", "4. Costo por PR"] {
         assert!(texto.contains(t), "{t}");
     }
-    assert_eq!(informe.json()["medidas"].as_array().unwrap().len(), 12);
+    assert_eq!(informe.json()["medidas"].as_array().unwrap().len(), 13);
 }
 
 /// One full cycle, one ticket discarded and relaunched, one still open.
@@ -1135,7 +1135,7 @@ fn m1_stages_from_typed_events_ordered_by_total() {
         "EncoladaMerge→GateTerminado n=1 · p50 15.00 min · p90 15.00 min · total 15.00 min",
         // The review → signature → queue trams come from their own facts.
         "PrAbierta→RevisionPm n=1 · p50 5.00 min · p90 5.00 min · total 5.00 min",
-        "RevisionPm→Firmada n=1 · p50 5.00 min · p90 5.00 min · total 5.00 min",
+        "RevisionPm→Approved n=1 · p50 5.00 min · p90 5.00 min · total 5.00 min",
         // Only the full cycle reaches the later stages: the open request
         // adds samples only up to the stages it reached.
         "Entregado→ARevision n=1",

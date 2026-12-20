@@ -3,7 +3,7 @@
 //! unrelated requests still collide with the classic message.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_avisos::envio::Entorno;
+use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::github::FalsoGitHub;
 use relay_core::testkit::repo::git::correr as git;
 use relay_core::testkit::repo::{Constructor, Repo};
@@ -13,27 +13,6 @@ use relay_engine::registro_completar::{completar, Completar};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
-
-struct Mundo;
-
-impl Entorno for Mundo {
-    fn destinos(&self, _: &str, _: Option<&str>, _: Option<u64>) -> Vec<String> {
-        vec!["PO".to_string()]
-    }
-    fn asistente(&self) -> String {
-        "asistente".to_string()
-    }
-    fn ventana_s(&self) -> f64 {
-        60.0
-    }
-    fn epoch(&self) -> f64 {
-        1000.0
-    }
-    fn cuando(&self) -> String {
-        "2026-12-07T12:00:00-03:00".to_string()
-    }
-    fn despertar(&self, _: &str) {}
-}
 
 struct Caso {
     _repo: Repo,
@@ -119,7 +98,7 @@ fn registrar(c: &Caso, id: &str, data: &Value, head: &str) -> Result<Value, Stri
         git: &GitCli,
         forja: &f,
         relay: Path::new("/no/existe/bin/relay"),
-        entorno: &Mundo,
+        entorno: &entorno(),
     })
 }
 
@@ -330,4 +309,11 @@ fn rework_push_moves_the_receipt_head() {
     let r = leer(&c, A);
     assert_eq!(r["pr_head"], json!(nuevo));
     assert_eq!(r["commit"], json!(viejo), "the delivery stays as delivered");
+}
+
+fn entorno() -> EntornoFalso {
+    EntornoFalso {
+        destinos: vec!["PO".to_string()],
+        ..EntornoFalso::default()
+    }
 }

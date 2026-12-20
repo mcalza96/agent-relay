@@ -339,8 +339,9 @@ fn encargo_firma<'a>(c: &'a CasoFirma, f: &'a FalsoGitHub) -> Encargo<'a> {
 }
 
 /// FLUJO-UN-ACTO-UN-EVENTO (a): a PR outside every signature zone needs no
-/// signature, so queueing it is its own act: `EncoladaMerge` lands and no
-/// `Firmada` is ever written by the queue.
+/// PO signature, so queueing it is its own act: `EncoladaMerge` lands and no
+/// `Firmada` is ever written by the queue (EVENTO-APROBADA: the PM's `ok` is
+/// the approval the queue stands on).
 #[test]
 fn a_pr_outside_the_signature_zones_queues_without_a_firmada() {
     let c = caso_firma_con_zonas("[\"otro.txt\"]");
@@ -349,6 +350,14 @@ fn a_pr_outside_the_signature_zones_queues_without_a_firmada() {
     let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
     relay_log::importar(&mut base, &c.root).unwrap();
     drop(base);
+    // The PM's review is the approval; outside the zones no PO signature
+    // is demanded (APPROVALS-TO-PM).
+    crate::recibo_tipado::aprobar_revision(
+        &c.root,
+        &json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": &c.head,
+                "project": &c.project, "commit": "c1",
+                "revision": {"veredicto": "ok", "commit": &c.head, "por": "PM-x"}}),
+    );
     let f = FalsoGitHub::default();
     let s = encolar_merge(&encargo_firma(&c, &f)).unwrap();
     assert!(matches!(s, Salida::Encolado(_)), "{s:?}");

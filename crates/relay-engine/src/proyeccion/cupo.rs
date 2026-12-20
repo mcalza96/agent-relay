@@ -197,7 +197,7 @@ fn vivos_cuenta_con(raiz: &Path, puerto: Option<&dyn Puerto>) -> u64 {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::{vivos_cuenta, vivos_cuenta_con};
-    use crate::lanzador::encolar::{Puerto, PuertoOpencode};
+    use crate::lanzador::encolar::{Puerto, PuertoHarness};
     use serde_json::Value;
 
     /// A store that answers one state for every session.
@@ -214,12 +214,9 @@ mod tests {
         }
     }
 
-    /// The real port over one opencode store.
-    fn puerto(dir: &std::path::Path, o: relay_harness::sesion::Opencode) -> PuertoOpencode {
-        PuertoOpencode {
-            root: dir.to_path_buf(),
-            opencode: Some(o),
-        }
+    /// The real port over one session store.
+    fn puerto(dir: &std::path::Path, o: relay_harness::fabrica::Tienda) -> PuertoHarness {
+        PuertoHarness::new(dir, Some(o))
     }
 
     fn lanzado_con_sesion(dir: &std::path::Path) {

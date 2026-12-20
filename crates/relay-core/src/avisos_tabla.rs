@@ -37,7 +37,7 @@ pub static TABLA: &[ReglaAviso] = &[
         para: &["po"],
     },
     ReglaAviso {
-        desde: Fase::Firmada,
+        desde: Fase::Approved,
         hasta: Fase::PrAbierta,
         para: &["po"],
     },

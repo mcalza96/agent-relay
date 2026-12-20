@@ -424,10 +424,46 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
             }
         }
     }
-    // Queueing for merge is its own act: the signature (when the policy
-    // demands one) was already verified above and recorded by `aprobar`
-    // with its real signer. The queue never records a signature.
-    crate::cohorte_eventos::registrar_encolada(p.root, p.pr, quien, &ahora)?;
+    // EVENTO-APROBADA: queueing stands on the `Approved` already recorded at
+    // `head` (`revisar ok`, `aprobar`). A review of another head with the
+    // same merged tree covers this one (the rule `exigir` applies): that
+    // inherited approval is recorded first, citing its origin. Otherwise the
+    // queue records no approval, so the table refuses an order nobody
+    // approved on this head; the refusal queues nothing and names what is
+    // missing.
+    let juicio = crate::firma_nativa::Juicio {
+        project: p.project,
+        root: p.root,
+        gestion: p.gestion,
+        pr: p.pr,
+        sha: head,
+        ui: None,
+        git: p.git,
+    };
+    if let Some(cubre) = crate::firma_nativa::revision_que_cubre(&juicio)? {
+        crate::cohorte_eventos::heredar_aprobacion(p.root, p.pr, head, &cubre, quien, &ahora)?;
+    }
+    let sin_aprobar = crate::cohorte_eventos::rechazan_encolada(p.root, p.pr, quien, &ahora)?;
+    if !sin_aprobar.is_empty() {
+        let motivo = format!(
+            "PR #{} sin aprobación registrada sobre el head {} ({}): revisar ok, y aprobar \
+             en zona [firma], sobre este head",
+            p.pr,
+            relay_core::texto::corto(head),
+            sin_aprobar.join(", ")
+        );
+        let fila: Entrada = serde_json::from_value(json!({
+            "id": e.ticket.unwrap_or_default(), "pr": p.pr, "head": head,
+            "quien": e.pm, "merge_auto": p.merge_auto,
+        }))
+        .map_err(|x| x.to_string())?;
+        let mundo = MundoAlarma::nuevo(p.root, Some(e.relay.to_path_buf()), PathBuf::new());
+        alarmas::alarma_merge_rojo(p.root, &fila, "rechazado", &motivo, &mundo)?;
+        return Ok(Salida::Rechazado(motivo));
+    }
+    crate::cohorte_eventos::registrar(p.root, p.pr, quien, &ahora, |pedido, actor, en| {
+        relay_core::evento::Evento::EncoladaMerge { pedido, actor, en }
+    })?;
     let salida =
         relay_gate::cola_io::enqueue(p.gestion, nuevo, &ahora).map_err(|x| x.to_string())?;
     if let Some(pid) = salida.dueno_reemplazado.filter(|p| *p > 0) {

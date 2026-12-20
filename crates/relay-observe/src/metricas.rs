@@ -5,6 +5,7 @@
 //! source and denominator; a missing datum says `sin dato`, it is never
 //! estimated. The clock is an argument: nothing here reads it.
 
+pub mod actos_pm;
 pub mod despertar;
 pub mod despliegue;
 pub mod fecha;
@@ -15,7 +16,9 @@ pub mod medidas;
 pub mod medir;
 pub mod mensajes;
 pub mod presupuesto;
+pub mod revisores;
 pub mod turnos;
+pub mod uso;
 
 use fecha::Ts;
 use fuentes::Fuentes;
@@ -96,6 +99,14 @@ impl Medida {
         }
     }
 
+    /// The row as JSON (`relay metricas --json`).
+    pub fn json(&self) -> Value {
+        json!({
+            "nombre": self.nombre, "valor": self.valor, "fuente": self.fuente,
+            "denominador": self.denominador, "desde": self.desde,
+        })
+    }
+
     fn fila(&self) -> String {
         format!(
             "| {} | {} | {} | {} | {} |",
@@ -123,6 +134,16 @@ pub fn p50_p90(valores: &[f64]) -> String {
     format!("p50 {:.2} h · p90 {:.2} h · n={}", q(0.5), q(0.9), o.len())
 }
 
+/// Markdown table of `medidas`, one row each with source and denominator.
+pub fn tabla(medidas: &[Medida]) -> String {
+    let mut t = vec![
+        "| métrica | valor | fuente | denominador | desde |".to_string(),
+        "|---|---|---|---|---|".to_string(),
+    ];
+    t.extend(medidas.iter().map(Medida::fila));
+    t.join("\n")
+}
+
 /// The finished report.
 pub struct Informe {
     pub gestion: PathBuf,
@@ -138,12 +159,7 @@ pub struct Informe {
 
 impl Informe {
     pub fn tabla(&self) -> String {
-        let mut t = vec![
-            "| métrica | valor | fuente | denominador | desde |".to_string(),
-            "|---|---|---|---|---|".to_string(),
-        ];
-        t.extend(self.medidas.iter().map(Medida::fila));
-        t.join("\n")
+        tabla(&self.medidas)
     }
 
     pub fn repo_texto(&self) -> String {
@@ -176,10 +192,7 @@ impl Informe {
             "comando": self.comando,
             "ventana": self.ventana.texto(),
             "repo": self.repo_texto(),
-            "medidas": self.medidas.iter().map(|m| json!({
-                "nombre": m.nombre, "valor": m.valor, "fuente": m.fuente,
-                "denominador": m.denominador, "desde": m.desde,
-            })).collect::<Vec<_>>(),
+            "medidas": self.medidas.iter().map(Medida::json).collect::<Vec<_>>(),
             "gate_tests": serde_json::to_value(&self.gate_tests).unwrap_or(Value::Null),
             "linea": self.linea.json(),
             "perdidas": self.perdidas.json(),
@@ -223,6 +236,13 @@ pub fn medir(
     medidas.push(m9);
     medidas.push(m10);
     medidas.push(despertar::m11_latencia_despertar(&f, &ventana));
+    let voces = revisores::Voces::leer(gestion, f.repo.as_deref());
+    let es_pm = |actor: &str| voces.de(actor) == Some(revisores::Voice::Pm);
+    medidas.extend(actos_pm::measures(
+        &actos_pm::Fuente::leer(gestion, &f.typed_events),
+        &es_pm,
+        &ventana,
+    ));
     Informe {
         gestion: gestion.to_path_buf(),
         repo: f.repo.clone(),

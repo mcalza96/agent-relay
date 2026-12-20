@@ -254,7 +254,7 @@ pub fn epoch_valor(v: &serde_json::Value) -> Option<f64> {
 /// Gate results left the catalog in FUENTE-UNICA-S5: they are events in
 /// `eventos.db`, retained in full, with the window as a query criterion
 /// (`relay_log::gate_rows_since`) instead of a pruned second copy.
-/// Signatures left it in FUENTE-UNICA-S6 for the same reason: `Firmada`
+/// Signatures left it in FUENTE-UNICA-S6 for the same reason: `Approved`
 /// events in `eventos.db` answer the window (`medir_rojos` takes
 /// `desde`/`hasta`), so the write-dead file is never pruned.
 pub const REGISTROS: [(&str, &str, &str); 9] = [

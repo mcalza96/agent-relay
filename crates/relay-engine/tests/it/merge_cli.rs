@@ -216,3 +216,113 @@ fn refusals_are_errors_and_queue_nothing() {
     assert!(mergear(&sin_firma).is_err());
     assert!(relay_gate::cola_io::leer(&c.gestion).unwrap().is_empty());
 }
+
+fn aprobadas(c: &Caso) -> i64 {
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    base.query_row(
+        "SELECT COUNT(*) FROM eventos WHERE tipo IN ('Approved', 'Firmada')",
+        [],
+        |f| f.get(0),
+    )
+    .unwrap()
+}
+
+/// EVENTO-APROBADA (a): a PR whose review lives only on the receipt (no
+/// `Approved` event) is not queued; the queue never fabricates the
+/// approval. (e): queueing an approved head writes no approval either.
+#[test]
+fn the_queue_takes_only_a_recorded_approval_and_never_writes_one() {
+    let c = caso();
+    lanzar(&c, &["T-1"]);
+    let doc = json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": c.head,
+                     "project": c.project, "commit": "c1", "pm": "PM-x", "preview": "",
+                     "revision": {"veredicto": "ok", "commit": c.head, "por": "PM-x"}});
+    std::fs::write(c.root.join(".lanzar/T-1.delivery"), doc.to_string()).unwrap();
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    relay_log::importar_recibo(
+        &mut base,
+        &c.root,
+        &relay_core::ids::PedidoId::nuevo("T-1").unwrap(),
+        &doc,
+        "2026-12-19T00:00:00Z",
+        "test",
+        "test/sin-aprobar#1",
+    )
+    .unwrap();
+    drop(base);
+    let f = FalsoGitHub::default();
+    let error = mergear(&por_pr(&c, &f)).unwrap_err();
+    assert!(error.contains("sin aprobación registrada"), "{error}");
+    assert_eq!(aprobadas(&c), 0, "a refusal records no approval");
+    assert!(relay_gate::cola_io::leer(&c.gestion).unwrap().is_empty());
+
+    crate::recibo_tipado::aprobar_revision(&c.root, &doc);
+    assert_eq!(aprobadas(&c), 1);
+    gate(&mergear(&por_pr(&c, &f)).unwrap());
+    assert_eq!(aprobadas(&c), 1, "queueing records no approval");
+}
+
+/// The PR re-registered on `nuevo`, its review still on `viejo`.
+fn re_registrar(c: &Caso, viejo: &str, nuevo: &str) -> Value {
+    let doc = json!({"id": "T-1", "pr": 7, "status": "delivered", "pr_head": nuevo,
+                     "project": c.project, "commit": "c1", "pm": "PM-x", "preview": "",
+                     "revision": {"veredicto": "ok", "commit": viejo, "por": "PM-x"}});
+    crate::recibo_tipado::escribir(&c.root, &doc);
+    doc
+}
+
+fn notas_aprobadas(c: &Caso) -> Vec<Option<String>> {
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let mut q = base
+        .prepare("SELECT json_extract(datos, '$.Approved.nota') FROM eventos WHERE tipo = 'Approved' ORDER BY id")
+        .unwrap();
+    q.query_map([], |f| f.get::<_, Option<String>>(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+/// EVENTO-APROBADA + COLA-REUBICA-ARBOL: a new head whose merged tree is the
+/// one approved on the old head enters the queue with that approval, recorded
+/// as inherited (citing the old head); a new head with another tree does not.
+#[test]
+fn a_new_head_with_the_same_merge_inherits_the_approval_and_another_tree_is_refused() {
+    let c = caso();
+    lanzar(&c, &["T-1"]);
+    let viejo = c.head.clone();
+    recibo(&c, "T-1", json!({}));
+    assert_eq!(aprobadas(&c), 1, "the PM approved the old head");
+    c._repo
+        .git(&["commit", "-q", "--amend", "-m", "pr, reworded"])
+        .unwrap();
+    let nuevo = c._repo.git(&["rev-parse", "HEAD"]).unwrap();
+    assert_ne!(nuevo, viejo);
+    re_registrar(&c, &viejo, &nuevo);
+    let f = FalsoGitHub::default();
+    let id = gate(&mergear(&por_pr(&c, &f)).unwrap());
+    assert_eq!(fila(&c, &id)["head"], json!(nuevo));
+    let notas = notas_aprobadas(&c);
+    assert_eq!(notas.len(), 2, "{notas:?}");
+    assert_eq!(
+        notas[1].as_deref(),
+        Some(format!("heredada de {}: misma fusión", &viejo[..12]).as_str())
+    );
+
+    let otro = caso();
+    lanzar(&otro, &["T-1"]);
+    let viejo = otro.head.clone();
+    recibo(&otro, "T-1", json!({}));
+    std::fs::write(otro.project.join("a.txt"), "tres\n").unwrap();
+    otro._repo
+        .git(&["commit", "-q", "-am", "otro árbol"])
+        .unwrap();
+    let distinto = otro._repo.git(&["rev-parse", "HEAD"]).unwrap();
+    re_registrar(&otro, &viejo, &distinto);
+    let error = mergear(&por_pr(&otro, &f)).unwrap_err();
+    assert!(
+        error.contains(&distinto),
+        "refused on the new head: {error}"
+    );
+    assert_eq!(aprobadas(&otro), 1, "no approval is inherited across trees");
+    assert!(relay_gate::cola_io::leer(&otro.gestion).unwrap().is_empty());
+}

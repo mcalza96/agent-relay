@@ -6,7 +6,7 @@
 
 use relay_core::efecto::Efecto;
 use relay_core::estado::{Estado, Pedido};
-use relay_core::evento::{Actor, Evento, Instante};
+use relay_core::evento::{Actor, ApprovalSource, Evento, Instante};
 use relay_core::ids::{ArbolId, IntentoId, PedidoId, SesionId, Sha, Ticket};
 use relay_core::transicion::Transicion;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -264,7 +264,7 @@ pub fn registrar(
     // relanzaría el ticket mergeado. Solo esta transición: el recibo
     // `delivered` es el conjunto vivo de la cola de merge
     // (`vivos_de_pr`/`vivos_de_linea`, `pedidos_de_pr`) y los eventos
-    // `Firmada`/`EncoladaMerge`/`Devuelto` deben dejarlo quieto.
+    // `Approved`/`EncoladaMerge`/`Devuelto` deben dejarlo quieto.
     // `Descartado` is reexpressed too: the receipt leaves every live set
     // for good. Without it a typed transition (`relay request transition`)
     // left the row on its old status and the reconciler re-decided that
@@ -351,29 +351,30 @@ fn destino_refinado(datos: &Value) -> Result<Estado, Error> {
             pr,
             head: sha_de(datos, &["pr_head", "commit"]),
         },
-        Estado::Firmada { .. } => Estado::Firmada {
+        Estado::Approved { .. } => Estado::Approved {
             head: sha_de(datos, &["pr_head", "commit", "base"]),
         },
         otro => otro,
     })
 }
 
-/// Head of the last `Firmada` event recorded for `id`, if any. A queued
-/// order's state carries no head, so this is how a receipt restatement is
-/// told apart from a new head (COLA-HEAD-NUEVO).
+/// Head of the last approval (`Approved`, or a legacy `Firmada`) recorded
+/// for `id`, if any. A queued order's state carries no head, so this is how
+/// a receipt restatement is told apart from a new head (COLA-HEAD-NUEVO).
 fn ultimo_head_firmado(tx: &rusqlite::Transaction<'_>, id: &PedidoId) -> Option<Sha> {
-    let datos: String = tx
+    let head: String = tx
         .query_row(
-            "SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = 'Firmada' \
-             ORDER BY id DESC LIMIT 1",
+            &format!(
+                "SELECT {} FROM eventos WHERE pedido = ?1 AND tipo IN ('Approved', 'Firmada') \
+                 ORDER BY id DESC LIMIT 1",
+                crate::consultas::HEAD_APROBADO
+            ),
             [id.as_str()],
             |fila| fila.get(0),
         )
         .optional()
         .ok()??;
-    let plano: Value = serde_json::from_str(&datos).ok()?;
-    let head = plano.get("Firmada")?.get("head")?.as_str()?;
-    Sha::nuevo(head.to_string()).ok()
+    Sha::nuevo(head).ok()
 }
 
 /// Whether `actual` already stands for `destino`: a legacy-refined target
@@ -390,7 +391,7 @@ fn alcanza(actual: &Estado, destino: &Estado) -> bool {
                 head: head_d,
             },
         ) => (pr_d.is_none() || pr_d == pr_a) && (head_d.is_none() || head_d == head_a),
-        (Estado::Firmada { head: head_a }, Estado::Firmada { head: head_d }) => {
+        (Estado::Approved { head: head_a }, Estado::Approved { head: head_d }) => {
             head_d.is_none() || head_d == head_a
         }
         _ => actual == destino,
@@ -628,7 +629,7 @@ fn one_event(
                 en: t(),
             })
         }
-        Estado::Firmada { head } => {
+        Estado::Approved { head } => {
             let head = (*head)
                 .clone()
                 .or_else(|| sha_de(datos, &["pr_head", "commit", "base"]))
@@ -640,13 +641,16 @@ fn one_event(
                         "falta el head firmado (pr_head/commit) en el documento".to_string(),
                     )
                 })?;
-            Ok(Evento::Firmada {
+            let harness = texto_opt(datos, "harness").map(str::to_string);
+            let sesion = texto_opt(datos, "sesion").map(str::to_string);
+            Ok(Evento::Approved {
                 pedido: p(),
                 head,
+                source: ApprovalSource::de_firmante(harness.is_some() || sesion.is_some()),
                 actor: a(),
                 en: t(),
-                harness: texto_opt(datos, "harness").map(str::to_string),
-                sesion: texto_opt(datos, "sesion").map(str::to_string),
+                harness,
+                sesion,
                 nota: texto_opt(datos, "nota").map(str::to_string),
             })
         }
@@ -684,6 +688,7 @@ fn one_event(
             motivo: motivo_doc()?,
             actor: a(),
             en: t(),
+            cause: None,
         }),
         Estado::Descartado => Ok(Evento::Descartado {
             pedido: p(),
@@ -844,7 +849,7 @@ fn registrar_recibo_modo(
     // (COLA-HEAD-NUEVO): it falls through, `one_event` emits the single
     // `PrAbierta` event and the table moves it out of the queue with the
     // old signature dropped. `EnColaMerge` carries no head, so the signed
-    // head comes from the last `Firmada` event; unknown (legacy history
+    // head comes from the last approval event; unknown (legacy history
     // without one) keeps the old restatement behavior. A
     // `launching` claim is the launcher owning the queue entry before any
     // session exists: it never moves the machine state (the session lands
@@ -859,7 +864,7 @@ fn registrar_recibo_modo(
         let es_mismo_head_en_cola = matches!((&vigente, &destino), (Some(p), Estado::PrAbierta { head: Some(h), .. }) if matches!(p.estado(), Estado::EnColaMerge) && ultimo_head_firmado(&tx, id).is_none_or(|f| &f == h));
         match (&vigente, &destino) {
             (Some(p), Estado::PrAbierta { head: Some(h), .. })
-                if matches!(p.estado(), Estado::Firmada { head: Some(f) } if f == h)
+                if matches!(p.estado(), Estado::Approved { head: Some(f) } if f == h)
                     || es_mismo_head_en_cola =>
             {
                 p.estado().clone()

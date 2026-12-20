@@ -10,7 +10,7 @@ use super::{Medida, Ventana, SIN};
 use std::collections::BTreeMap;
 
 /// `p50 · p90 · n` of minute samples (nearest rank, like `p50_p90`).
-fn resumen(valores: &[f64]) -> String {
+pub(super) fn resumen(valores: &[f64]) -> String {
     if valores.is_empty() {
         return SIN.to_string();
     }

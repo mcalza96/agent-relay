@@ -4,12 +4,13 @@
 //! repeated report never extends it.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use relay_engine::avanzar::{pasar, Contexto, Efectos, Falla, Proyecto, Regla};
-use relay_engine::reglas::{CierreEntrega, Mundo};
+use relay_engine::avanzar::{pasar, Contexto, Efectos, Proyecto, Regla};
+use relay_engine::reglas::CierreEntrega;
+use relay_engine::testkit::MundoFalso;
 use relay_request::recibo_escritor::{sellar_cierre, CIERRE_EN, CIERRE_HEAD};
 use serde_json::{json, Map, Value};
 
@@ -39,71 +40,6 @@ impl Efectos for Fx {
     fn estado(&mut self, _t: &str, _x: &str) {}
 }
 
-/// `ocioso`: what `dev_ocioso` answers (`None` = the dev does not live).
-#[derive(Default)]
-struct World {
-    ocioso: Option<bool>,
-    stopped: Cell<u32>,
-}
-
-impl Mundo for World {
-    fn relay(&mut self, _a: &[&str]) -> Result<String, Falla> {
-        Ok(String::new())
-    }
-    fn sesion_viva(&self, _d: &Value) -> bool {
-        self.ocioso.is_some()
-    }
-    fn dev_ocioso(&self, _d: &Value) -> Option<bool> {
-        self.ocioso
-    }
-    fn tope_cierre_s(&self, _p: &str) -> f64 {
-        GRACE
-    }
-    fn detener_dev(&self, _id: &str, _d: &Value) -> Result<(), String> {
-        self.stopped.set(self.stopped.get() + 1);
-        Ok(())
-    }
-    fn tope_detenido_s(&self, _p: &str) -> f64 {
-        1800.0
-    }
-    fn tope_gate_s(&self, _p: &str) -> f64 {
-        900.0
-    }
-    fn existe(&self, _d: &str) -> bool {
-        true
-    }
-    fn estado_fila(&self, _e: &Value) -> Option<String> {
-        None
-    }
-    fn conversacion(&self, _p: &str, _n: &str, _pr: u64) -> Result<(Value, Value), Falla> {
-        Err(Falla::Error("none".into()))
-    }
-    fn pr_abierta(&self, _p: &str, _pr: u64) -> Option<bool> {
-        None
-    }
-    fn head_real(&self, _p: &str, _pr: u64) -> Result<String, Falla> {
-        Err(Falla::Error("none".into()))
-    }
-    fn firmas(&self) -> Vec<Value> {
-        Vec::new()
-    }
-    fn filas_gate(&self, _p: &str) -> Option<Vec<Value>> {
-        Some(Vec::new())
-    }
-    fn arbol_de_main(&self, _p: &str, _h: &str) -> Option<String> {
-        None
-    }
-    fn asegurar(&mut self, _n: &str, _r: &[(String, Value)]) -> Result<(u64, String), Falla> {
-        Err(Falla::Error("none".into()))
-    }
-    fn comentar(&mut self, _p: &str, _pr: u64, _t: &str) -> Result<(), Falla> {
-        Ok(())
-    }
-    fn cerrar_pr(&mut self, _p: &str, _pr: u64, _c: &str) -> Result<(), String> {
-        Ok(())
-    }
-}
-
 fn delivered(cierre_en: f64) -> Value {
     json!({"id": "r1", "ticket": "T-1", "pm": "PM-q", "project": "/repo",
            "status": "delivered", "commit": "abc", "session": "ses_x",
@@ -111,7 +47,7 @@ fn delivered(cierre_en: f64) -> Value {
 }
 
 /// One motor pass of the closure rule; returns the receipt and stop count.
-fn pass(world: World, receipt: Value) -> (Value, u32) {
+fn pass(world: MundoFalso, receipt: Value) -> (Value, u32) {
     let mut fx = Fx::default();
     fx.receipts.insert("r1".into(), receipt.clone());
     let cell = RefCell::new(world);
@@ -135,14 +71,15 @@ fn pass(world: World, receipt: Value) -> (Value, u32) {
             &mut rules,
         );
     }
-    let stopped = cell.borrow().stopped.get();
+    let stopped = cell.borrow().detenidos.get();
     (fx.receipts["r1"].clone(), stopped)
 }
 
 #[test]
 fn a_delivered_idle_dev_is_stopped_once_the_grace_expires() {
-    let idle = || World {
+    let idle = || MundoFalso {
         ocioso: Some(true),
+        vivo: true,
         ..Default::default()
     };
     let (_, stopped) = pass(idle(), delivered(NOW + 1.0));
@@ -158,8 +95,9 @@ fn a_delivered_idle_dev_is_stopped_once_the_grace_expires() {
 #[test]
 fn a_dev_in_a_turn_restarts_the_count_and_is_never_cut() {
     let (receipt, stopped) = pass(
-        World {
+        MundoFalso {
             ocioso: Some(false),
+            vivo: true,
             ..Default::default()
         },
         delivered(NOW - 30.0),
@@ -170,7 +108,7 @@ fn a_dev_in_a_turn_restarts_the_count_and_is_never_cut() {
 
 #[test]
 fn a_dead_dev_or_an_undelivered_receipt_is_left_alone() {
-    let (receipt, stopped) = pass(World::default(), delivered(NOW - 30.0));
+    let (receipt, stopped) = pass(MundoFalso::default(), delivered(NOW - 30.0));
     assert_eq!(
         (stopped, receipt[CIERRE_EN].clone()),
         (0, json!(NOW - 30.0))
@@ -178,8 +116,9 @@ fn a_dead_dev_or_an_undelivered_receipt_is_left_alone() {
     let mut working = delivered(NOW - 30.0);
     working["status"] = json!("lanzado");
     let (_, stopped) = pass(
-        World {
+        MundoFalso {
             ocioso: Some(true),
+            vivo: true,
             ..Default::default()
         },
         working,

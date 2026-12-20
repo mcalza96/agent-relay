@@ -5,15 +5,15 @@
 //! matrix (14 states x 16 events x gate green/red = 448 pairs): the probe
 //! order built here is independent from the one inside `maquina`, so a
 //! mismatch means the probe lost a valid pair (or admits an invalid one).
-//! The allowed-pair counts (67 green, 66 red) pin the known contract, and
+//! The allowed-pair counts (68 green, 67 red) pin the known contract, and
 //! the reachability tests pin it further: every state is reachable from
 //! `Alta`, and every non-terminal state reaches a terminal
 //! (`Cerrado`/`Descartado`).
 
 use relay_core::maquina;
 use relay_core::{
-    Actor, ArbolId, Estado, Evento, Instante, Intento, IntentoId, NumeroPr, Pedido, PedidoId,
-    SesionId, Sha, Ticket,
+    Actor, ApprovalSource, ArbolId, Estado, Evento, Instante, Intento, IntentoId, NumeroPr, Pedido,
+    PedidoId, SesionId, Sha, Ticket,
 };
 
 fn pedido_id() -> PedidoId {
@@ -51,7 +51,7 @@ fn all_states() -> Vec<Estado> {
             pr: Some(pr()),
             head: Some(sha()),
         },
-        Estado::Firmada { head: Some(sha()) },
+        Estado::Approved { head: Some(sha()) },
         Estado::EnColaMerge,
         Estado::Mergeado,
         Estado::Cerrado,
@@ -100,9 +100,10 @@ fn all_events(verde: bool) -> Vec<Evento> {
             actor: a.clone(),
             en: t.clone(),
         },
-        Evento::Firmada {
+        Evento::Approved {
             pedido: p.clone(),
             head: sha(),
+            source: ApprovalSource::Pm,
             actor: a.clone(),
             en: t.clone(),
             harness: None,
@@ -143,6 +144,7 @@ fn all_events(verde: bool) -> Vec<Evento> {
             motivo: "revisa".to_string(),
             actor: a.clone(),
             en: t.clone(),
+            cause: None,
         },
         Evento::Descartado {
             pedido: p.clone(),
@@ -213,7 +215,7 @@ fn probe(state: &Estado, _event: &Evento) -> Pedido {
         Estado::Entregado => entregado,
         Estado::EnRevision => en_revision,
         Estado::PrAbierta { .. } => p_abierta,
-        Estado::Firmada { .. } => firmada,
+        Estado::Approved { .. } => firmada,
         Estado::EnColaMerge => en_cola_merge,
         Estado::Mergeado => mergeado,
         Estado::Cerrado => go(&mergeado, 8),
@@ -270,8 +272,9 @@ fn is_allowed_matches_aplicar_on_the_full_matrix() {
         // the `CierreHistorico` column; MERGE-REENCOLAR-MISMO-HEAD adds the
         // `Devuelto` → `EncoladaMerge` requeue to both;
         // REUBICAR-TRAS-ROJO-MERGE adds `Devuelto` → `PrAbierta` to both;
-        // FLUJO-UN-ACTO-UN-EVENTO adds `PrAbierta` → `EncoladaMerge` to both.
-        assert_eq!(allowed, if verde { 67 } else { 66 }, "gate verde={verde}");
+        // EVENTO-APROBADA adds the pre-PR `Approved` in `Entregado` and
+        // `EnRevision` to both.
+        assert_eq!(allowed, if verde { 68 } else { 67 }, "gate verde={verde}");
     }
     assert_eq!(pairs, 448, "14 states x 16 events x green/red");
 }
@@ -427,7 +430,7 @@ fn all_state_names() -> Vec<&'static str> {
         "Entregado",
         "EnRevision",
         "PrAbierta",
-        "Firmada",
+        "Approved",
         "EnColaMerge",
         "Mergeado",
         "Cerrado",
@@ -445,7 +448,7 @@ fn all_event_names() -> Vec<&'static str> {
         "Entregado",
         "ARevision",
         "PrAbierta",
-        "Firmada",
+        "Approved",
         "EncoladaMerge",
         "Mergeada",
         "Cerrado",
@@ -621,7 +624,7 @@ fn report_transitions_accepts_catalog_mappings_until_the_next_section() {
     let texto = "# T-1\n\n## Transiciones\n\n\
                  - registrar-pr -> EnRevision -> PrAbierta\n\
                  - gate entrega -> `Entregado -> ARevision`\n\
-                 - gate merge -> Firmada → EncoladaMerge\n\
+                 - gate merge -> Approved → EncoladaMerge\n\
                  - registrar-pr otra vez -> EnRevision -> PrAbierta\n\
                  \n## Otros\n\n\
                  - fuera -> Nope -> Nope\n";
@@ -637,7 +640,7 @@ fn report_transitions_accepts_catalog_mappings_until_the_next_section() {
                 event: "ARevision".to_string(),
             },
             maquina::NamedTransition {
-                state: "Firmada".to_string(),
+                state: "Approved".to_string(),
                 event: "EncoladaMerge".to_string(),
             },
         ])
@@ -805,6 +808,7 @@ fn devuelto() -> Evento {
         motivo: "revisa".to_string(),
         actor: actor(),
         en: at(),
+        cause: None,
     }
 }
 

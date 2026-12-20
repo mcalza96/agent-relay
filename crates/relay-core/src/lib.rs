@@ -30,6 +30,7 @@ pub mod texto;
 pub mod ticket_id;
 pub mod transicion;
 pub mod unbounded_scan;
+pub mod veredicto;
 pub mod wake;
 
 pub use avisos_tabla::{avisos_de, destinatarios, TABLA};
@@ -42,7 +43,7 @@ pub use entorno::{
     Entorno, GitHub, Reloj, Sistema,
 };
 pub use estado::{Estado, Fase, Fin, Intento, Pedido};
-pub use evento::{Actor, Evento, Instante};
+pub use evento::{Actor, ApprovalSource, Evento, Instante};
 pub use ids::{
     ArbolId, Buzon, ErrorId, IntentoId, NumeroPr, PedidoId, RaizProyecto, SesionId, Sha, Ticket,
 };

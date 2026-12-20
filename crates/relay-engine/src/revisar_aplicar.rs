@@ -10,7 +10,7 @@
 use crate::avisos_real::EntornoReal;
 use relay_avisos::envio::Envio;
 use relay_config::buzon_de_rol_en;
-use relay_core::evento::{Actor, Evento, Instante};
+use relay_core::evento::{Actor, ApprovalSource, Evento, Instante};
 use relay_core::ids::PedidoId;
 use relay_core::json::texto_opt;
 use relay_core::GitHub;
@@ -92,12 +92,15 @@ fn registrar_devuelto(root: &Path, id: &str, por: &str, revision: &Value) -> Res
             .to_string(),
         actor: Actor::nuevo(por).map_err(|e| e.to_string())?,
         en: Instante::nuevo(fecha.clone()).map_err(|e| e.to_string())?,
+        cause: None,
     };
     registrar_en_log(root, id, por, revision, evento)
 }
 
-/// Records the PM's `ok` over the reviewed head: the merge decision reads it
-/// (a later `Devuelto` supersedes it).
+/// Records the PM's `ok` over the reviewed head as its `Approved`
+/// (EVENTO-APROBADA): the one fact the queue stands on and the merge
+/// decision reads (a later `Devuelto` supersedes it). An order already
+/// queued on an approval of this head keeps it: nothing new to record.
 fn registrar_ok(
     root: &Path,
     id: &str,
@@ -105,12 +108,22 @@ fn registrar_ok(
     revision: &Value,
     head: &str,
 ) -> Result<(), String> {
-    let evento = Evento::RevisionPm {
-        pedido: PedidoId::nuevo(id).map_err(|e| e.to_string())?,
+    let pedido = PedidoId::nuevo(id).map_err(|e| e.to_string())?;
+    if let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) {
+        if crate::cohorte_eventos::aprobada_en_cola(&base, &pedido, head)? {
+            return Ok(());
+        }
+    }
+    let evento = Evento::Approved {
+        pedido,
         head: relay_core::ids::Sha::nuevo(head).map_err(|e| e.to_string())?,
+        source: ApprovalSource::Pm,
         actor: Actor::nuevo(por).map_err(|e| e.to_string())?,
         en: Instante::nuevo(texto_opt(revision, "fecha").unwrap_or_default())
             .map_err(|e| e.to_string())?,
+        harness: None,
+        sesion: None,
+        nota: None,
     };
     registrar_en_log(root, id, por, revision, evento)
 }
@@ -272,7 +285,7 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
         return Ok(Hecho { fila, marcar: None });
     }
     // REVISORES-AL-REGISTRAR: the reviewer verdicts of this head are shown,
-    // never demanded. They are consultive; the PM's `ok` is the decision.
+    // never demanded here (their round decides on its own, VEREDICTO-COMBINADO).
     fila["revisiones"] = json!(crate::revisores::linea_para_revisar(r.root, r.id));
     if pr.is_some() {
         // FLUJO-COLA-AL-MOTOR: the review is recorded; the drainer decides

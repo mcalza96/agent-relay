@@ -139,7 +139,7 @@ fn all_states() -> Vec<Estado> {
             pr: Some(NumeroPr::nuevo(7).expect("fixed")),
             head: Some(sha()),
         },
-        Estado::Firmada { head: Some(sha()) },
+        Estado::Approved { head: Some(sha()) },
         Estado::EnColaMerge,
         Estado::Mergeado,
         Estado::Cerrado,
@@ -231,6 +231,7 @@ fn all_events(verde: bool) -> Vec<Evento> {
             motivo: "revisa".to_string(),
             actor: a.clone(),
             en: t.clone(),
+            cause: None,
         },
         Evento::Descartado {
             pedido: p.clone(),

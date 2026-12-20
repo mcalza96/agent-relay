@@ -284,3 +284,211 @@ pub fn modelos_ventana(db: &Path, sid: &str, desde_ms: i64, hasta_ms: i64) -> Ve
     }
     vistos.into_iter().collect()
 }
+
+/// One assistant message of any harness for the daily usage rows
+/// (METRICAS-TOKENS-CLAUDE): the four counters a provider bills, plus
+/// whether a sub-agent (sidechain) spent them. Harness-agnostic: every
+/// usage reader answers this same shape.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UsageMessage {
+    /// Epoch seconds of the message.
+    pub ts: f64,
+    /// Spent by a sub-agent, not by the main session.
+    pub sidechain: bool,
+    /// Uncached input tokens.
+    pub input: i64,
+    /// Output tokens.
+    pub output: i64,
+    /// Cache-read input tokens.
+    pub cache_read: i64,
+    /// Cache-creation (cache write) input tokens.
+    pub cache_write: i64,
+}
+
+/// What one usage reader saw in a window: the counted messages, the files it
+/// could not read (`<file>: <reason>`, never aborting) and the scope it read
+/// (the project name only, never a user path).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UsageRead {
+    /// Messages inside the window, deduplicated.
+    pub messages: Vec<UsageMessage>,
+    /// Unreadable sources as `<file name>: <reason>`.
+    pub unread: Vec<String>,
+    /// Scope read (project name), for the source column.
+    pub scope: String,
+}
+
+/// Root of the Claude Code store: `CLAUDE_CONFIG_DIR` when set, else
+/// `$HOME/.claude`.
+#[must_use]
+pub fn claude_root(entorno: &dyn relay_core::entorno::Entorno) -> Option<std::path::PathBuf> {
+    if let Some(dir) = entorno.var("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
+        return Some(std::path::PathBuf::from(dir));
+    }
+    let home = entorno.var("HOME").filter(|v| !v.is_empty())?;
+    Some(Path::new(&home).join(".claude"))
+}
+
+/// Folder name Claude Code gives a project: its path with every character
+/// outside `[A-Za-z0-9]` turned into `-`.
+#[must_use]
+pub fn claude_project_folder(repo: &Path) -> String {
+    repo.to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// Usage of the Claude Code transcripts of `repo` inside `[start_s, end_s]`,
+/// read-only: every `*.jsonl` under `<root>/projects/<folder>/` (sub-agent
+/// transcripts live in `<session>/subagents/`). Only `assistant` lines with
+/// a complete `message.usage` count; one API message spans several lines
+/// with the same usage, so rows dedupe by `message.id` (then `requestId`,
+/// then `uuid`). Files last written before `start_s` are skipped unread.
+/// A file that cannot be opened or read is reported in `unread`; it never
+/// aborts the rest.
+#[must_use]
+pub fn claude_usage(root: &Path, repo: &Path, start_s: f64, end_s: f64) -> UsageRead {
+    let mut read = UsageRead {
+        scope: repo
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+        ..UsageRead::default()
+    };
+    let dir = root.join("projects").join(claude_project_folder(repo));
+    let mut files = Vec::new();
+    collect_jsonl(&dir, &mut files);
+    files.sort();
+    let mut seen = BTreeSet::new();
+    for file in files {
+        let fresh = std::fs::metadata(&file)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .is_none_or(|d| d.as_secs_f64() >= start_s);
+        if !fresh {
+            continue;
+        }
+        let in_subagents = file
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|n| n == "subagents");
+        let name = file
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        if let Err(e) = read_claude_file(&file, in_subagents, start_s, end_s, &mut seen, &mut read)
+        {
+            read.unread.push(format!("{name}: {e}"));
+        }
+    }
+    read
+}
+
+fn collect_jsonl(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            collect_jsonl(&path, out);
+        } else if path.extension().is_some_and(|e| e == "jsonl") {
+            out.push(path);
+        }
+    }
+}
+
+/// Only the keys the usage rows need; everything else is skipped unparsed.
+#[derive(Deserialize)]
+struct ClaudeLine {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    timestamp: Option<String>,
+    #[serde(rename = "isSidechain")]
+    sidechain: Option<bool>,
+    uuid: Option<String>,
+    #[serde(rename = "requestId")]
+    request_id: Option<String>,
+    message: Option<ClaudeMessage>,
+}
+
+#[derive(Deserialize)]
+struct ClaudeMessage {
+    id: Option<String>,
+    usage: Option<ClaudeUsage>,
+}
+
+#[derive(Deserialize)]
+struct ClaudeUsage {
+    input_tokens: Option<i64>,
+    output_tokens: Option<i64>,
+    cache_read_input_tokens: Option<i64>,
+    cache_creation_input_tokens: Option<i64>,
+}
+
+fn read_claude_file(
+    file: &Path,
+    in_subagents: bool,
+    start_s: f64,
+    end_s: f64,
+    seen: &mut BTreeSet<String>,
+    read: &mut UsageRead,
+) -> std::io::Result<()> {
+    use std::io::BufRead;
+    let reader = std::io::BufReader::new(std::fs::File::open(file)?);
+    for line in reader.lines() {
+        let line = line?;
+        // Cheap prefilter: most bytes are tool results in user lines.
+        if !line.contains("\"usage\"") || !line.contains("\"assistant\"") {
+            continue;
+        }
+        let Ok(row) = serde_json::from_str::<ClaudeLine>(&line) else {
+            continue;
+        };
+        if row.kind.as_deref() != Some("assistant") {
+            continue;
+        }
+        let Some(ts) = row
+            .timestamp
+            .as_deref()
+            .and_then(relay_core::tiempo::parsear_iso)
+        else {
+            continue;
+        };
+        if ts < start_s || ts > end_s {
+            continue;
+        }
+        let Some(message) = row.message else {
+            continue;
+        };
+        let Some(u) = message.usage else {
+            continue;
+        };
+        let (Some(input), Some(output), Some(cache_read), Some(cache_write)) = (
+            u.input_tokens,
+            u.output_tokens,
+            u.cache_read_input_tokens,
+            u.cache_creation_input_tokens,
+        ) else {
+            continue;
+        };
+        let Some(key) = message.id.or(row.request_id).or(row.uuid) else {
+            continue;
+        };
+        if !seen.insert(key) {
+            continue;
+        }
+        read.messages.push(UsageMessage {
+            ts,
+            sidechain: in_subagents || row.sidechain == Some(true),
+            input,
+            output,
+            cache_read,
+            cache_write,
+        });
+    }
+    Ok(())
+}

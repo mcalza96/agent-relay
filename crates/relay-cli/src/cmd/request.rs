@@ -124,10 +124,14 @@ fn build_event(
                 en: at,
             })
         }
-        "Firmada" => Ok(Evento::Firmada {
+        "Approved" => Ok(Evento::Approved {
             pedido,
             head: convert(texto(data, "head"), "head", |v| {
                 Sha::nuevo(v).map_err(|e| e.to_string())
+            })?,
+            source: convert(texto(data, "source"), "source", |v| {
+                serde_json::from_value(serde_json::Value::String(v.to_string()))
+                    .map_err(|_| format!("{v:?} (pm, reviewers, supervisor, owner)"))
             })?,
             actor,
             en: at,
@@ -183,6 +187,7 @@ fn build_event(
             motivo: convert(texto(data, "motivo"), "motivo", Ok)?,
             actor,
             en: at,
+            cause: None,
         }),
         "Descartado" => Ok(Evento::Descartado {
             pedido,
@@ -203,7 +208,7 @@ fn build_event(
         }),
         otro => Err(format!(
             "unknown event: {otro:?} (Lanzado, Arrancado, Entregado, ARevision, \
-             PrAbierta, Firmada, EncoladaMerge, Mergeada, Cerrado, Detenido, Caido, \
+             PrAbierta, Approved, EncoladaMerge, Mergeada, Cerrado, Detenido, Caido, \
              Devuelto, Descartado, Reintentado)"
         )),
     }
@@ -550,7 +555,7 @@ fn estado_a_recibo(nombre: &str) -> Option<&'static str> {
         "EnRevision" => Some("verified"),
         "EnColaMerge" => Some("en_gate"),
         "PrAbierta" => Some("registrado"),
-        "Firmada" => Some("firmado"),
+        "Approved" => Some("firmado"),
         "Mergeado" => Some("mergeado"),
         "Cerrado" => Some("closed"),
         "Detenido" => Some("bloqueado"),

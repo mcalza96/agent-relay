@@ -54,7 +54,7 @@ pub fn head_registrado(root: &Path, pr: u64) -> Result<Option<String>, String> {
     crate::register_pr::validacion::head_de_pr(pr, &cabezas)
 }
 
-/// Every signature row of PR `pr`: the `Firmada` events plus the frozen
+/// Every signature row of PR `pr`: the signature `Approved` events (and legacy `Firmada`) plus the frozen
 /// file rows, deduped ([`relay_log::firmas_todas`], FUENTE-UNICA-S6).
 #[must_use]
 pub fn firmas_de_pr(gestion: &Path, pr: u64) -> Vec<serde_json::Map<String, serde_json::Value>> {

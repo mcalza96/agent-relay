@@ -9,7 +9,9 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::cli_harness::{comando_claude, hook_claude, sesion_claude, BuscarAgente};
+use crate::cli_harness::{
+    comando_claude, hook_claude, hook_claude_reporte, sesion_claude, BuscarAgente,
+};
 use crate::lanzar_opencode::{Arranque, Lanzar};
 
 /// The session id of a JSON line under any of the CLI's three spellings.
@@ -40,6 +42,7 @@ impl Lanzar for LanzarClaude {
             a.buzon,
             a.modelo,
             &self.hook(),
+            &hook_claude_reporte(&self.hook_js),
         ))
     }
 

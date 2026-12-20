@@ -211,7 +211,7 @@ fn firmada_sin_encolar_no_avisa_al_po() {
     let proyectado = relay_log::proyeccion::leer(&db, &id)
         .unwrap()
         .expect("projection exists");
-    assert_eq!(proyectado.estado().fase(), Fase::Firmada);
+    assert_eq!(proyectado.estado().fase(), Fase::Approved);
     assert_eq!(espera(&db), None, "a signed head never pages the PO");
 }
 
@@ -276,6 +276,7 @@ fn intento_viejo_devuelto_no_calla_al_po() {
             motivo: "po returned it".to_string(),
             actor: actor(),
             en: en(),
+            cause: None,
         },
         "devuelto-test",
         None,

@@ -299,7 +299,7 @@ pub fn anotar_dueno(gestion: &Path, id: &str, pid: u32) -> Result<bool, Error> {
 /// Whether a signature for `pr` over `head` is already recorded
 /// (FIRMA-REENCOLA-MERGE): the same signatures `firmar::exigir` reads, a
 /// signing role over the exact head. FUENTE-UNICA-S6: the union of the
-/// `Firmada` events and the frozen file rows ([`relay_log::firmas_todas`]),
+/// signature `Approved` events and the frozen file rows ([`relay_log::firmas_todas`]),
 /// so a writer-created base missing the legacy rows still sees them.
 #[must_use]
 pub fn hay_firma(gestion: &Path, pr: u64, head: &str) -> bool {

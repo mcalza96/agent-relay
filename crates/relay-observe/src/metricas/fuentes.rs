@@ -53,6 +53,8 @@ pub struct TypedEvent {
     pub reason: Option<String>,
     pub sesion: Option<String>,
     pub pr: Option<i64>,
+    /// Who recorded the row (`eventos.actor`): a PM line, the PO or a tool.
+    pub actor: String,
 }
 
 /// One wake delivery with the send of the message it woke for.
@@ -314,7 +316,7 @@ fn leer_commits(
 /// Event kinds of the request cycle, the return fact and the discard fact:
 /// the only `eventos.tipo` values measures 1 (stages), 2 (rounds) and 7
 /// (relaunches) read.
-pub const TYPED_EVENT_KINDS: [&str; 12] = [
+pub const TYPED_EVENT_KINDS: [&str; 13] = [
     "Lanzado",
     "Arrancado",
     "Entregado",
@@ -322,6 +324,7 @@ pub const TYPED_EVENT_KINDS: [&str; 12] = [
     "PrAbierta",
     "RevisionPm",
     "Firmada",
+    "Approved",
     "EncoladaMerge",
     "GateTerminado",
     "Cerrado",
@@ -378,8 +381,9 @@ fn read_typed_events(gestion: &Path) -> (Vec<TypedEvent>, bool) {
         .map(|k| format!("'{k}'"))
         .collect::<Vec<_>>()
         .join(", ");
-    let sql =
-        format!("SELECT pedido, tipo, datos, ts FROM eventos WHERE tipo IN ({kinds}) ORDER BY id");
+    let sql = format!(
+        "SELECT pedido, tipo, datos, ts, actor FROM eventos WHERE tipo IN ({kinds}) ORDER BY id"
+    );
     let Ok(mut consulta) = base.prepare(&sql) else {
         return (Vec::new(), false);
     };
@@ -388,14 +392,15 @@ fn read_typed_events(gestion: &Path) -> (Vec<TypedEvent>, bool) {
         let kind: String = fila.get(1)?;
         let datos: String = fila.get(2)?;
         let ts: String = fila.get(3)?;
-        Ok((request, kind, datos, ts))
+        let actor: String = fila.get(4)?;
+        Ok((request, kind, datos, ts, actor))
     });
     let Ok(filas) = filas else {
         return (Vec::new(), false);
     };
     let mut events = Vec::new();
     for fila in filas {
-        let Ok((request, kind, datos_text, ts_text)) = fila else {
+        let Ok((request, kind, datos_text, ts_text, actor)) = fila else {
             return (Vec::new(), false);
         };
         let datos: Value = serde_json::from_str(&datos_text).unwrap_or(Value::Null);
@@ -404,8 +409,10 @@ fn read_typed_events(gestion: &Path) -> (Vec<TypedEvent>, bool) {
             pr: pr_of(&datos, &kind),
             reason: reason_of(&datos, &kind),
             ts: Ts::parse(&ts_text),
+            actor,
             request,
-            kind,
+            // A legacy `Firmada` is the same stage as `Approved`.
+            kind: relay_core::evento::tipo_vigente(&kind).to_string(),
         });
     }
     (events, true)

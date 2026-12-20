@@ -858,7 +858,7 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
             if candidata.is_none() {
                 if let Some(head) = r.head.as_deref() {
                     // Any event that registers a head (`Entregado`,
-                    // `PrAbierta`, `Firmada`, `GateTerminado`) at one other
+                    // `PrAbierta`, `Approved`, `GateTerminado`) at one other
                     // than the opening head fulfils: registering the new
                     // head, not only delivering it, closes the red notice.
                     if apertura.as_deref() != Some(head) {

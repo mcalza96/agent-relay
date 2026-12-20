@@ -139,3 +139,114 @@ fn modelos_ventana_names_the_window_without_the_rows() {
     );
     assert!(modelos_ventana(&dir.path().join("falta.db"), "ses-pm", 0, 1).is_empty());
 }
+
+/// One assistant line of a Claude Code transcript (only the keys the reader
+/// needs, plus a content block it must skip).
+fn claude_line(id: &str, ts: &str, sidechain: bool, n: i64) -> String {
+    format!(
+        r#"{{"type":"assistant","timestamp":"{ts}","isSidechain":{sidechain},"uuid":"u-{id}-{n}","message":{{"id":"{id}","content":[{{"type":"text","text":"x"}}],"usage":{{"input_tokens":{n},"output_tokens":{o},"cache_read_input_tokens":{r},"cache_creation_input_tokens":{w}}}}}}}"#,
+        o = 2 * n,
+        r = 3 * n,
+        w = 4 * n,
+    )
+}
+
+/// METRICAS-TOKENS-CLAUDE (a): two main messages (one split over two lines
+/// with the same id, counted once), one sub-agent message under
+/// `subagents/`, and lines outside the window or without usage that never
+/// count.
+#[test]
+fn claude_usage_sums_main_and_subagent_messages_once() {
+    use relay_harness::fuente_tokens::{claude_project_folder, claude_usage};
+    let root = tempfile::tempdir().unwrap();
+    let repo = std::path::Path::new("/w/my.repo");
+    assert_eq!(claude_project_folder(repo), "-w-my-repo");
+    let dir = root.path().join("projects").join("-w-my-repo");
+    std::fs::create_dir_all(dir.join("ses-1").join("subagents")).unwrap();
+    let main = [
+        claude_line("m1", "2026-12-19T10:00:00.000Z", false, 1),
+        claude_line("m1", "2026-12-19T10:00:00.500Z", false, 1),
+        claude_line("m2", "2026-12-19T11:00:00Z", false, 10),
+        claude_line("old", "2026-12-01T11:00:00Z", false, 1_000),
+        r#"{"type":"user","timestamp":"2026-12-19T10:00:00Z","message":{"role":"user","content":"usage"}}"#.to_string(),
+    ];
+    std::fs::write(dir.join("ses-1.jsonl"), main.join("\n") + "\n").unwrap();
+    std::fs::write(
+        dir.join("ses-1").join("subagents").join("agent-a.jsonl"),
+        claude_line("s1", "2026-12-19T10:30:00Z", false, 100) + "\n",
+    )
+    .unwrap();
+    let start = relay_core::tiempo::parsear_iso("2026-12-18T00:00:00Z").unwrap();
+    let end = relay_core::tiempo::parsear_iso("2026-12-20T00:00:00Z").unwrap();
+    let read = claude_usage(root.path(), repo, start, end);
+    assert_eq!(read.scope, "my.repo");
+    assert!(read.unread.is_empty(), "{:?}", read.unread);
+    let total = |side: bool| {
+        read.messages
+            .iter()
+            .filter(|m| m.sidechain == side)
+            .fold((0, 0, 0, 0, 0), |a, m| {
+                (
+                    a.0 + 1,
+                    a.1 + m.input,
+                    a.2 + m.output,
+                    a.3 + m.cache_read,
+                    a.4 + m.cache_write,
+                )
+            })
+    };
+    assert_eq!(total(false), (2, 11, 22, 33, 44));
+    assert_eq!(total(true), (1, 100, 200, 300, 400));
+}
+
+/// METRICAS-TOKENS-CLAUDE (b): a file that cannot be read is reported with
+/// its reason and the readable ones still count.
+#[test]
+fn claude_usage_reports_an_unreadable_file_without_aborting() {
+    use relay_harness::fuente_tokens::claude_usage;
+    let root = tempfile::tempdir().unwrap();
+    let repo = std::path::Path::new("/w/r");
+    let dir = root.path().join("projects").join("-w-r");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Invalid UTF-8 makes the line reader fail on this file only.
+    std::fs::write(dir.join("a-bad.jsonl"), b"\xff\xfe\n").unwrap();
+    std::fs::write(
+        dir.join("b-good.jsonl"),
+        claude_line("m1", "2026-12-19T10:00:00Z", false, 5) + "\n",
+    )
+    .unwrap();
+    let start = relay_core::tiempo::parsear_iso("2026-12-18T00:00:00Z").unwrap();
+    let end = relay_core::tiempo::parsear_iso("2026-12-20T00:00:00Z").unwrap();
+    let read = claude_usage(root.path(), repo, start, end);
+    assert_eq!(read.messages.len(), 1);
+    assert_eq!(read.unread.len(), 1);
+    assert!(
+        read.unread[0].starts_with("a-bad.jsonl: "),
+        "{:?}",
+        read.unread
+    );
+}
+
+/// The Claude root follows `CLAUDE_CONFIG_DIR`, else `$HOME/.claude`.
+#[test]
+fn claude_root_prefers_the_config_dir() {
+    use relay_harness::fuente_tokens::claude_root;
+    struct Env(Vec<(&'static str, &'static str)>);
+    impl relay_core::entorno::Entorno for Env {
+        fn var(&self, nombre: &str) -> Option<String> {
+            self.0
+                .iter()
+                .find(|(k, _)| *k == nombre)
+                .map(|(_, v)| v.to_string())
+        }
+    }
+    assert_eq!(
+        claude_root(&Env(vec![("HOME", "/h"), ("CLAUDE_CONFIG_DIR", "/c")])),
+        Some(std::path::PathBuf::from("/c"))
+    );
+    assert_eq!(
+        claude_root(&Env(vec![("HOME", "/h")])),
+        Some(std::path::PathBuf::from("/h/.claude"))
+    );
+    assert_eq!(claude_root(&Env(vec![])), None);
+}

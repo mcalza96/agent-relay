@@ -4,6 +4,31 @@
       "description": "Quien emite el hecho: un rol o la sesion que ejecuta.",
       "type": "string"
     },
+    "ApprovalSource": {
+      "description": "Who decided an `Approved` (EVENTO-APROBADA).",
+      "oneOf": [
+        {
+          "const": "pm",
+          "description": "The PM's `revisar ok`.",
+          "type": "string"
+        },
+        {
+          "const": "reviewers",
+          "description": "The combined verdict of the reviewer lenses.",
+          "type": "string"
+        },
+        {
+          "const": "supervisor",
+          "description": "The supervisor's signature (`aprobar`).",
+          "type": "string"
+        },
+        {
+          "const": "owner",
+          "description": "The owner's `/merge`.",
+          "type": "string"
+        }
+      ]
+    },
     "ArbolId": {
       "type": "string"
     },
@@ -84,9 +109,9 @@
         },
         {
           "additionalProperties": false,
-          "description": "Firmada para un `head` exacto (I3).",
+          "description": "Approved for an exact `head` (I3, EVENTO-APROBADA). A stored\nprojection written before the rename still reads (`Firmada`).",
           "properties": {
-            "Firmada": {
+            "Approved": {
               "additionalProperties": false,
               "properties": {
                 "head": {
@@ -105,7 +130,7 @@
             }
           },
           "required": [
-            "Firmada"
+            "Approved"
           ],
           "type": "object"
         },
@@ -341,7 +366,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "Signature bound to the exact `head` (I3). The optional signer\nidentity (`harness`, `sesion`) feeds the same-actor double-signature\nguard, and `nota` binds the signature to the request that asked for\nit (FUENTE-UNICA-S6: the file row carried all three). `None` reads\nas \"unrecorded\", like a legacy file row without the key; the machine\nignores every field but `head`.",
+          "description": "Legacy signature bound to the exact `head` (I3), read only: nothing\nwrites it any more, `Approved` replaced it (EVENTO-APROBADA). The log\nkeeps the old rows, and [`Evento::aprobacion`] reads one as an\napproval: with a recorded signer (`harness` or `sesion`) it is the\nsupervisor's, without one it is the PM's (the queue used to write it\nwith no signer). The machine applies it like `Approved`.",
           "properties": {
             "Firmada": {
               "additionalProperties": false,
@@ -394,6 +419,68 @@
           },
           "required": [
             "Firmada"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The one decision that lets `head` go to the merge queue\n(EVENTO-APROBADA): who decided is `source`. The optional signer\nidentity (`harness`, `sesion`) feeds the same-actor double-signature\nguard, and `nota` binds the approval to the request that asked for it\n(the owner's `/merge` comment URL, FUENTE-UNICA-S6). The machine\nignores every field but `head`.",
+          "properties": {
+            "Approved": {
+              "additionalProperties": false,
+              "properties": {
+                "actor": {
+                  "$ref": "#/$defs/Actor"
+                },
+                "en": {
+                  "$ref": "#/$defs/Instante"
+                },
+                "harness": {
+                  "default": null,
+                  "description": "Harness that signed, when verified.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "head": {
+                  "$ref": "#/$defs/Sha"
+                },
+                "nota": {
+                  "default": null,
+                  "description": "Request note the approval answers, if any.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "pedido": {
+                  "$ref": "#/$defs/PedidoId"
+                },
+                "sesion": {
+                  "default": null,
+                  "description": "Session that signed, when verified.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "source": {
+                  "$ref": "#/$defs/ApprovalSource"
+                }
+              },
+              "required": [
+                "pedido",
+                "head",
+                "source",
+                "actor",
+                "en"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "Approved"
           ],
           "type": "object"
         },
@@ -577,6 +664,17 @@
                 "actor": {
                   "$ref": "#/$defs/Actor"
                 },
+                "cause": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/ReturnCause"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Who returned it, when the writer names it (VEREDICTO-COMBINADO):\n`review` is the reviewers' combined verdict. `None` on every\nother writer and on rows recorded before the field."
+                },
                 "en": {
                   "$ref": "#/$defs/Instante"
                 },
@@ -751,7 +849,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A reviewer lens finished over `head` (REVISORES-AL-REGISTRAR). It is\nconsultive: it never moves the order's state, it only records the\nverdict the PM reads before its own `revisar`.",
+          "description": "A reviewer lens finished over `head` (REVISORES-AL-REGISTRAR). One\nlens's vote of the round: the round's combined verdict is its own\nevent (`Approved` or `Devuelto`, VEREDICTO-COMBINADO).",
           "properties": {
             "Revisado": {
               "additionalProperties": false,
@@ -818,7 +916,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A reviewer lens produced no verdict (died, timed out, invalid JSON).\nOpen failure: recorded and noticed, never blocking.",
+          "description": "A reviewer lens produced no verdict (died, timed out, invalid JSON).\nThe lens runs once more; a second fall escalates the round.",
           "properties": {
             "RevisionCaida": {
               "additionalProperties": false,
@@ -860,7 +958,53 @@
         },
         {
           "additionalProperties": false,
-          "description": "The PM's `ok` over `head`: the review the merge decision demands.\nConsultive like the lens facts (it never moves the order), but unlike\nthem it is the PM's own verdict, recorded by `revisar`.",
+          "description": "The reviewers' combined verdict over `head` (VEREDICTO-COMBINADO):\none per round. `decision` is [`crate::veredicto::Combined::label`];\n`decides` says whether it moved the order (with `decide = off`, a\nhead in a `[firma]` zone or an order no longer open at that head it is\na shadow decision), and `efecto` says what happened. A fact: it never\nmoves the order; the binding decision is its own `Approved` or\n`Devuelto`.",
+          "properties": {
+            "RoundDecided": {
+              "additionalProperties": false,
+              "properties": {
+                "actor": {
+                  "$ref": "#/$defs/Actor"
+                },
+                "decides": {
+                  "type": "boolean"
+                },
+                "decision": {
+                  "type": "string"
+                },
+                "efecto": {
+                  "type": "string"
+                },
+                "en": {
+                  "$ref": "#/$defs/Instante"
+                },
+                "head": {
+                  "$ref": "#/$defs/Sha"
+                },
+                "pedido": {
+                  "$ref": "#/$defs/PedidoId"
+                }
+              },
+              "required": [
+                "pedido",
+                "head",
+                "decision",
+                "decides",
+                "efecto",
+                "actor",
+                "en"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "RoundDecided"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Legacy PM `ok` over `head`, read only: `revisar ok` now records\n`Approved { source: Pm }` (EVENTO-APROBADA). An old row is still read\nas the PM's approval ([`Evento::aprobacion`]); it never moves the order.",
           "properties": {
             "RevisionPm": {
               "additionalProperties": false,
@@ -961,6 +1105,17 @@
       "additionalProperties": false,
       "description": "El pedido: un ticket, una rama y a lo sumo una PR durante toda su vida.\nEl `estado` lo mueve solo `aplicar` (RUST-11); nace en `Alta`.",
       "properties": {
+        "aprobado": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "EVENTO-APROBADA: head approved before the PR was registered (a\n`revisar ok` on the delivered commit). Registering the PR on that\nsame head lands in `Approved`; any other head opens it unapproved."
+        },
         "estado": {
           "$ref": "#/$defs/Estado",
           "default": "Alta",
@@ -1006,6 +1161,16 @@
     "RaizProyecto": {
       "description": "Raiz del proyecto: siempre absoluta, se valida al construirse.",
       "type": "string"
+    },
+    "ReturnCause": {
+      "description": "Why an order was returned (`Devuelto`), when its writer says it.",
+      "oneOf": [
+        {
+          "const": "review",
+          "description": "The reviewers' combined verdict (VEREDICTO-COMBINADO).",
+          "type": "string"
+        }
+      ]
     },
     "SesionId": {
       "type": "string"

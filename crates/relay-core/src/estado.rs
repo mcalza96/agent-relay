@@ -29,8 +29,10 @@ pub enum Estado {
         /// Sin datos cuando viene de un recibo legado (RUST-21 enriquece).
         head: Option<Sha>,
     },
-    /// Firmada para un `head` exacto (I3).
-    Firmada {
+    /// Approved for an exact `head` (I3, EVENTO-APROBADA). A stored
+    /// projection written before the rename still reads (`Firmada`).
+    #[serde(alias = "Firmada")]
+    Approved {
         /// Sin datos cuando viene de un recibo legado (RUST-21 enriquece).
         head: Option<Sha>,
     },
@@ -141,6 +143,11 @@ pub struct Pedido {
     /// Estado estable actual; falta en recibos viejos y vale `Alta`.
     #[serde(default = "estado_inicial")]
     estado: Estado,
+    /// EVENTO-APROBADA: head approved before the PR was registered (a
+    /// `revisar ok` on the delivered commit). Registering the PR on that
+    /// same head lands in `Approved`; any other head opens it unapproved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aprobado: Option<Sha>,
 }
 
 /// Estado con el que nace todo pedido (y el que asume un recibo sin estado).
@@ -158,7 +165,7 @@ pub enum Fase {
     Entregado,
     EnRevision,
     PrAbierta,
-    Firmada,
+    Approved,
     EnColaMerge,
     Mergeado,
     Cerrado,
@@ -179,7 +186,7 @@ impl Estado {
             Self::Entregado => "Entregado",
             Self::EnRevision => "EnRevision",
             Self::PrAbierta { .. } => "PrAbierta",
-            Self::Firmada { .. } => "Firmada",
+            Self::Approved { .. } => "Approved",
             Self::EnColaMerge => "EnColaMerge",
             Self::Mergeado => "Mergeado",
             Self::Cerrado => "Cerrado",
@@ -200,7 +207,7 @@ impl Estado {
             Self::Entregado => Fase::Entregado,
             Self::EnRevision => Fase::EnRevision,
             Self::PrAbierta { .. } => Fase::PrAbierta,
-            Self::Firmada { .. } => Fase::Firmada,
+            Self::Approved { .. } => Fase::Approved,
             Self::EnColaMerge => Fase::EnColaMerge,
             Self::Mergeado => Fase::Mergeado,
             Self::Cerrado => Fase::Cerrado,
@@ -222,6 +229,7 @@ impl Pedido {
             pr: None,
             intentos: Vec::new(),
             estado: estado_inicial(),
+            aprobado: None,
         }
     }
 
@@ -280,6 +288,17 @@ impl Pedido {
     #[must_use]
     pub fn estado(&self) -> &Estado {
         &self.estado
+    }
+
+    /// Head approved before the PR existed, if any (EVENTO-APROBADA).
+    #[must_use]
+    pub fn aprobado(&self) -> Option<&Sha> {
+        self.aprobado.as_ref()
+    }
+
+    /// Records or clears the pre-PR approval; only `aplicar` calls it.
+    pub(crate) fn fijar_aprobado(&mut self, head: Option<Sha>) {
+        self.aprobado = head;
     }
 
     /// Mueve el estado; solo la llama `aplicar` (mismo crate).

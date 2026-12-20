@@ -116,13 +116,13 @@ pub struct FirmaCfg {
     pub zonas: Vec<String>,
 }
 
-/// `[revisores]`: consultive reviewer sessions the motor launches when the
-/// PR head changes (REVISORES-AL-REGISTRAR, RONDA-POR-HEAD).
+/// `[revisores]`: reviewer sessions the motor launches when the PR head
+/// changes (REVISORES-AL-REGISTRAR, RONDA-POR-HEAD).
 ///
 /// Absent section: nothing runs. `n` caps how many lenses run per head and
 /// `lentes` names them in order (one session per lens, the executor comes
-/// from `[roles.revisor]`). The verdict is consultive: it reaches the PM
-/// before its own `revisar` and never blocks a merge.
+/// from `[roles.revisor]`). `decide` says whether the round's combined
+/// verdict moves the order (VEREDICTO-COMBINADO).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RevisoresCfg {
@@ -132,6 +132,60 @@ pub struct RevisoresCfg {
     /// Lenses to run, in order; `n` trims the list.
     #[serde(default)]
     pub lentes: Vec<String>,
+    /// Comparable heads `relay metricas` measures the lenses over (the last
+    /// ones); absent: 50.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ventana: Option<usize>,
+    /// `[revisores.criterio]`: the exit thresholds `relay metricas` checks
+    /// the measured lenses against. Absent: no verdict is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub criterio: Option<CriterioRevisoresCfg>,
+    /// Whether the combined verdict decides (VEREDICTO-COMBINADO); absent:
+    /// `off`.
+    #[serde(default, skip_serializing_if = "Decide::is_off")]
+    pub decide: Decide,
+}
+
+/// `[revisores] decide`: where the reviewers' combined verdict moves the
+/// order.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Decide {
+    /// Shadow decision: measured by `relay metricas`, no transition.
+    #[default]
+    Off,
+    /// The verdict approves or returns heads outside every `[firma]` zone;
+    /// a head in a zone stays a shadow decision.
+    FueraDeZona,
+}
+
+impl Decide {
+    /// Whether the verdict is only a shadow decision.
+    #[must_use]
+    pub fn is_off(&self) -> bool {
+        *self == Self::Off
+    }
+}
+
+/// `[revisores.criterio]`: thresholds of the reviewers' exit criterion, as
+/// fractions (`0.05` is 5 %). Each one is optional; an absent one is not
+/// checked. Only `relay metricas` reads them, and it only reports.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CriterioRevisoresCfg {
+    /// Least comparable heads measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heads_min: Option<usize>,
+    /// Highest fraction of lens runs that fell without a verdict.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caidas_max: Option<f64>,
+    /// Least fraction of human returns (PM and PO) some lens also returned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall_min: Option<f64>,
+    /// Highest fraction of lens returns over a head a human approved and
+    /// that merged without a red.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub falsas_max: Option<f64>,
 }
 
 impl RevisoresCfg {
@@ -634,7 +688,7 @@ pub struct ProyectoConfig {
     /// technical signature, only the PM's `revisar ok` plus a green gate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub firma: Option<FirmaCfg>,
-    /// `[revisores]`: consultive reviewer sessions at registration.
+    /// `[revisores]`: reviewer sessions per PR head.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revisores: Option<RevisoresCfg>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

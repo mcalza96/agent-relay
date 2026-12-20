@@ -63,7 +63,7 @@ pub trait Mundo {
     }
     /// Head of the open PR (what the motor registers, never the receipt commit).
     fn head_real(&self, proyecto: &str, pr: u64) -> Result<String, Falla>;
-    /// Rows of the `Firmada` events (FUENTE-UNICA-S6; the legacy
+    /// Rows of the signature `Approved` events (FUENTE-UNICA-S6; the legacy
     /// `.sesiones/aprobaciones.jsonl` rows as fallback).
     fn firmas(&self) -> Vec<Value>;
     /// Rows of the project's gate book (the recorded gate events); `None` when unreadable.

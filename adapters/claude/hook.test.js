@@ -51,3 +51,26 @@ test("sin reescritura ni fondo no hay salida", () => {
   const { repo } = scratchDev();
   assert.equal(procesar(bash(repo, "git status")), null);
 });
+
+// ESTADO-POR-HOOKS: the state report goes through `relay borde`, maps the
+// claude events here and does nothing outside a relay launch (P5).
+import { pedidoReporte } from "./hook.js";
+
+test("el reporte de estado mapea los eventos de claude y nombra el proceso", () => {
+  const env = { AGENT_RELAY_AGENTE: "tok-1", AGENT_RELAY_RELAY: '["/bin/relay"]', AGENT_RELAY_HOOK_PID: "4242" };
+  const pago = evento => ({ hook_event_name: evento, session_id: "s-1", cwd: tmpdir() });
+  const trabajando = pedidoReporte(pago("UserPromptSubmit"), env);
+  assert.deepEqual(trabajando.slice(0, 2), ["/bin/relay", "borde"]);
+  assert.deepEqual(trabajando.slice(3), ["--sesion", "s-1", "--estado", "working", "--pid", "4242"]);
+  assert.equal(pedidoReporte(pago("SessionStart"), env)[6], "working");
+  assert.equal(pedidoReporte(pago("Stop"), env)[6], "idle");
+  assert.equal(pedidoReporte(pago("StopFailure"), env)[6], "idle");
+  assert.equal(pedidoReporte(pago("PreToolUse"), env), null);
+});
+
+test("sin AGENT_RELAY_AGENTE el reporte no hace nada", () => {
+  const pago = { hook_event_name: "Stop", session_id: "s-1", cwd: tmpdir() };
+  assert.equal(pedidoReporte(pago, { AGENT_RELAY_RELAY: '["/bin/relay"]' }), null);
+  const sinPid = pedidoReporte(pago, { AGENT_RELAY_AGENTE: "t" });
+  assert.ok(!sinPid.includes("--pid"), JSON.stringify(sinPid));
+});
