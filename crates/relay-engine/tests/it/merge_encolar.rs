@@ -382,7 +382,7 @@ fn in_a_zone_a_pm_approval_waits_and_the_pos_signature_queues() {
     };
     let s = encolar_merge(&encargo).unwrap();
     assert!(
-        matches!(s, Salida::Pendiente(ref m) if m == "falta aprobación"),
+        matches!(s, Salida::Pendiente(ref m) if m.starts_with("faltan aprobaciones") && m.contains("dev_worktree aprobar")),
         "{s:?}"
     );
     assert!(filas_cola(&c).is_empty(), "a wait writes no queue row");

@@ -126,7 +126,10 @@ fn a_missing_signature_refuses_and_a_signed_clean_pr_queues() {
     let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
         panic!("a missing signature is a Firma brake");
     };
-    assert_eq!(m, "falta aprobación");
+    assert!(
+        m.starts_with("faltan aprobaciones") && m.contains("dev_worktree aprobar"),
+        "{m}"
+    );
     firmar(&c, &head);
     assert_eq!(prechequear(&previo(&c, &head, &f)), None);
 }
@@ -175,7 +178,10 @@ fn the_pos_own_request_passes_with_its_signature() {
     let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
         panic!("unsigned, the own request waits for the PO");
     };
-    assert_eq!(m, "falta aprobación");
+    assert!(
+        m.starts_with("faltan aprobaciones") && m.contains("dev_worktree aprobar"),
+        "{m}"
+    );
     firmar(&c, &head);
     assert_eq!(prechequear(&previo(&c, &head, &f)), None);
 }
@@ -209,7 +215,10 @@ fn a_new_head_without_a_signature_does_not_queue() {
     let Some(Freno::Firma(m)) = prechequear(&previo(&c, &head, &f)) else {
         panic!("the old signature does not cover a new tree");
     };
-    assert_eq!(m, "falta aprobación");
+    assert!(
+        m.starts_with("faltan aprobaciones") && m.contains("dev_worktree aprobar"),
+        "{m}"
+    );
     firmar(&c, &head);
     assert_eq!(prechequear(&previo(&c, &head, &f)), None);
 }
@@ -236,7 +245,7 @@ fn without_the_pos_signature_the_enqueue_is_pending_and_writes_no_row() {
     };
     let salida = encolar_merge(&encargo).unwrap();
     assert!(
-        matches!(salida, Salida::Pendiente(ref m) if m == "falta aprobación"),
+        matches!(salida, Salida::Pendiente(ref m) if m.starts_with("faltan aprobaciones") && m.contains("dev_worktree aprobar")),
         "{salida:?}"
     );
     assert!(

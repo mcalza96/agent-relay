@@ -408,6 +408,14 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
     let motivo = match merge_decision(&facts) {
         Decision::Enqueue => None,
         Decision::Wait(m) => {
+            // A missing approval names the command that gives it, in the
+            // `faltan aprobaciones` wording the queue reads as a signature
+            // wait (`relay_gate::cola::falta_firma`).
+            let m = if m == relay_core::MISSING_APPROVAL {
+                crate::merge_previo::falta_aprobacion(p.root, p.pr, head)
+            } else {
+                m
+            };
             // `merge_auto` does not change the decision: it only decides
             // whether the wait is notified. A quiet wait writes no row and
             // raises no red.

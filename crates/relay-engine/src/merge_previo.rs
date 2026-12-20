@@ -645,7 +645,7 @@ pub fn prechequear(p: &Previo) -> Option<Freno> {
     };
     match firma_nativa::juzgar(&juicio) {
         Ok(Some(_)) => {}
-        Ok(None) => return Some(Freno::Firma("falta aprobación".to_string())),
+        Ok(None) => return Some(Freno::Firma(falta_aprobacion(p.root, p.pr, &head))),
         Err(m) => return Some(Freno::Otro(primera_linea(&m, "rechazado sin detalle"))),
     }
     if !p.merge_auto && ui && falta_preview(p.root, p.pr) {
@@ -671,4 +671,16 @@ pub fn prechequear(p: &Previo) -> Option<Freno> {
         .clone()
         .unwrap_or_else(|| relay_rules::red::TESTS_GLOB_DEFAULT.to_string());
     borrados_con_cache(p, &mut hechos, &head, &globs)
+}
+
+/// The wait for a missing approval, naming the command that gives it, in the
+/// `faltan aprobaciones` wording the queue reads as a signature wait
+/// (`relay_gate::cola::falta_firma`).
+#[must_use]
+pub fn falta_aprobacion(root: &Path, pr: u64, head: &str) -> String {
+    format!(
+        "faltan aprobaciones para PR #{pr} sobre HEAD {head}; registra con: \
+         relay dev_worktree aprobar {} --pr {pr} --sha {head}",
+        root.display()
+    )
 }
