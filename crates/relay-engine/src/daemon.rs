@@ -922,11 +922,7 @@ mod pasada_compartida {
         let gestion = dir.join(format!("{nombre}-gestion"));
         std::fs::create_dir_all(repo.join(".agent-relay")).unwrap();
         std::fs::write(repo.join(".agent-relay/proyecto.toml"), "motor = true\n").unwrap();
-        std::process::Command::new("git")
-            .args(["init", "-q", "-b", "main"])
-            .current_dir(&repo)
-            .output()
-            .unwrap();
+        relay_core::testkit::repo::iniciar(&repo).unwrap();
         let epic = gestion.join("epic-x");
         std::fs::create_dir_all(epic.join("tickets")).unwrap();
         std::fs::create_dir_all(gestion.join("inbox/.lanzar")).unwrap();

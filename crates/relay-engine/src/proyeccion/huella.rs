@@ -111,19 +111,13 @@ pub(crate) fn entradas(gestion: &Path) -> u64 {
     sellar(&mut h, &inbox.join(".pm-sessions.json"));
     let lanzar = inbox.join(".lanzar");
     sellar_dir(&mut h, &lanzar, |n| {
-        n == "log" || n.ends_with(".delivery") || n.contains(".json")
+        n == "log" || n.ends_with(relay_log::DELIVERY_SUFFIX) || n.contains(".json")
     });
     sellar_arbol(&mut h, &lanzar.join("archivo"));
     if let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&inbox)) {
-        if let Ok(mut consulta) = base.prepare("SELECT id, huella FROM recibos ORDER BY id") {
-            if let Ok(filas) =
-                consulta.query_map([], |f| Ok((f.get::<_, String>(0)?, f.get::<_, String>(1)?)))
-            {
-                for fila in filas.flatten() {
-                    fila.hash(&mut h);
-                }
-            }
-        }
+        relay_log::huellas_recibos(&base)
+            .unwrap_or_default()
+            .hash(&mut h);
     }
     h.finish()
 }
