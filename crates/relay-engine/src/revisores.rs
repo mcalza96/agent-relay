@@ -2311,7 +2311,7 @@ mod pruebas {
         let datos = json!({
             "id": rid, "rol": ROL, "revisado": "P-1", "head": h,
             "lente": lente, "lentes": [lente],
-            "ticket": "T-1", "pm": "PM-1", "harness": "opencode",
+            "ticket": "T-1", "pm": "PM-1", "harness": "falso",
             "status": "launching",
             "expected": dir(&c.root).join(format!("{rid}.json")).to_string_lossy(),
         });
