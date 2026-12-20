@@ -74,21 +74,7 @@ fn actor() -> Result<Actor, String> {
 /// deserializado.
 fn hechos(root: &Path, pedido: &str, tipo: &str) -> Result<Vec<Value>, String> {
     let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
-    let mut consulta = base
-        .prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = ?2 ORDER BY id")
-        .map_err(|e| e.to_string())?;
-    let filas = consulta
-        .query_map([pedido, tipo], |f| f.get::<_, String>(0))
-        .map_err(|e| e.to_string())?;
-    let mut salida = Vec::new();
-    for fila in filas {
-        let texto = fila.map_err(|e| e.to_string())?;
-        let valor: Value = serde_json::from_str(&texto).map_err(|e| e.to_string())?;
-        if let Some(cuerpo) = valor.get(tipo) {
-            salida.push(cuerpo.clone());
-        }
-    }
-    Ok(salida)
+    relay_log::consultas::cuerpos_de_tipo(&base, pedido, tipo).map_err(|e| e.to_string())
 }
 
 fn causa_de(v: Option<&Value>) -> Option<ReturnCause> {

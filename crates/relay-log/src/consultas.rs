@@ -641,6 +641,25 @@ fn json_por_id(base: &Connection, tabla: &str, id: &str) -> Result<Option<Value>
         .transpose()
 }
 
+/// Bodies of the `tipo` events of `pedido`, oldest first: the event store
+/// stays the single owner of its SQL (REWORK-POR-MOTOR reads `Devuelto`
+/// and `Revisado` through here).
+pub fn cuerpos_de_tipo(base: &Connection, pedido: &str, tipo: &str) -> Result<Vec<Value>, Error> {
+    let mut consulta =
+        base.prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = ?2 ORDER BY id")?;
+    let filas = consulta.query_map([pedido, tipo], |f| f.get::<_, String>(0))?;
+    let mut salida = Vec::new();
+    for fila in filas {
+        let valor: Value = serde_json::from_str(&fila?).map_err(|e| Error::Json {
+            motivo: e.to_string(),
+        })?;
+        if let Some(cuerpo) = valor.get(tipo) {
+            salida.push(cuerpo.clone());
+        }
+    }
+    Ok(salida)
+}
+
 /// Línea del pedido: eventos por instante, estado de la proyección y recibo.
 pub fn linea_pedido(base: &Connection, pedido: &str, limite: i64) -> Result<Value, Error> {
     let mut eventos = todas(
