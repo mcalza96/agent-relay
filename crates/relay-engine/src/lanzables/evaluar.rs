@@ -68,17 +68,6 @@ impl Proyeccion {
     }
 }
 
-/// How a ticket stands for an order waiting on it (a dependency).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Outcome {
-    /// Still work: the waiting order keeps waiting.
-    Open,
-    /// Integrated (merge): the waiting order may launch.
-    Closed,
-    /// Discarded or dropped: nothing will integrate, the supervisor decides.
-    Discarded,
-}
-
 /// Machine quota resolved by the feeder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cupo {

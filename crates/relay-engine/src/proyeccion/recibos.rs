@@ -224,6 +224,7 @@ pub(crate) fn pedido_para_ticket(
     cola: &[relay_log::QueueEntry],
     estados: &(Vec<EntradaCola>, Vec<EntradaCola>),
     ticket: &str,
+    esperando: &BTreeSet<String>,
 ) -> Option<String> {
     let sufijo = |estado: relay_core::estado::Estado| relay_log::proyectar_recibo::sufijo(&estado);
     let abiertos = [
@@ -236,11 +237,6 @@ pub(crate) fn pedido_para_ticket(
             continue;
         }
         let datos = &entrada.data;
-        // An order queued behind its predecessor is not an open request of
-        // the board: its real wait is the dependency (DEPENDIENTE-SE-LANZA-SOLO).
-        if crate::launch_check::is_waiting(datos) {
-            continue;
-        }
         if datos.get("ticket").and_then(|v| v.as_str()) != Some(ticket) {
             continue;
         }
@@ -254,6 +250,11 @@ pub(crate) fn pedido_para_ticket(
             },
             str::to_string,
         );
+        // An order queued behind its predecessor is not an open request of
+        // the board: its real wait is the dependency (DEPENDIENTE-SE-LANZA-SOLO).
+        if esperando.contains(&pid) {
+            continue;
+        }
         let estado = estados
             .0
             .iter()

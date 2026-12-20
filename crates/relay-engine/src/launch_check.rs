@@ -16,21 +16,6 @@ use std::path::Path;
 /// Written states a launch refuses (`deferred`/`dropped` by hand, `closed` synced from main).
 const NOT_LAUNCHABLE: [&str; 3] = ["deferred", "dropped", "closed"];
 
-/// Queue-entry field: the predecessors an order waits on before launching.
-/// `inbox lanzar` records it and the launcher resolves it (a closed
-/// predecessor releases the order, a discarded one keeps it queued for the
-/// supervisor).
-pub const PREDECESSORS: &str = "predecessors";
-
-/// Whether a queue entry is recorded waiting on its predecessors.
-#[must_use]
-pub fn is_waiting(datos: &Value) -> bool {
-    datos
-        .get(PREDECESSORS)
-        .and_then(Value::as_array)
-        .is_some_and(|lista| !lista.is_empty())
-}
-
 /// An owner exception cited in the row: `[decisión-dueño] M-NNN` or `decisiones/<file>.md`.
 #[must_use]
 pub fn cites_exception(text: &str) -> bool {
@@ -206,13 +191,12 @@ pub fn rechazo_orden(gestion: &Path, ticket: &str, depende: &str) -> Option<Stri
 /// Predecessors of `ticket` still open over the launch view `vista`: the
 /// STATUS cell's dependencies and the ticket file's own declaration,
 /// filtered by the very closed set `lanzables` reads ([`deps_fila`]).
-fn open_predecessors_in(
-    vista: &crate::proyeccion::armar::Reunion,
+pub(crate) fn open_predecessors_in(
+    cerradas: &BTreeSet<String>,
     gestion: &Path,
     ticket: &str,
     filas: &[(String, String, Vec<String>)],
 ) -> Vec<String> {
-    let cerradas = vista.cerradas_para();
     let mut abiertos: BTreeSet<String> = BTreeSet::new();
     for (_, id, celdas) in filas {
         if id != ticket {
@@ -232,19 +216,54 @@ fn open_predecessors_in(
     abiertos.into_iter().collect()
 }
 
-/// Predecessors still holding `ticket`'s launch (empty when it may launch):
-/// the one dependency check, shared with `lanzables`.
-#[must_use]
-pub fn open_predecessors(gestion: &Path, ticket: &str) -> Vec<String> {
-    open_predecessors_in(
-        &crate::proyeccion::vista(gestion),
-        gestion,
-        ticket,
-        &board_rows(gestion),
-    )
+/// Why a launch is refused, as the one launch check reports it. The
+/// launcher reads the same verdict to resolve a queued order's wait
+/// (DEPENDIENTE-SE-LANZA-SOLO): [`Rechazo::Abiertos`] waits, anything else
+/// is the usual block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rechazo {
+    /// No STATUS row for the ticket.
+    SinFila,
+    /// More than one STATUS row: launching needs exactly one.
+    VariasFilas(usize),
+    /// Seed header or a non-first child with an empty `Depende`.
+    Orden(String),
+    /// A dependency id with no row, file or archive anywhere: a typo.
+    Inexistente(String),
+    /// Known predecessors still open.
+    Abiertos(Vec<String>),
+    /// The written state is not launchable.
+    Estado(String),
 }
 
-/// The launch refusal for `ticket`, or `None` when it may launch.
+impl Rechazo {
+    /// The exact message the launch prints for `ticket`.
+    #[must_use]
+    pub fn texto(&self, ticket: &str) -> String {
+        match self {
+            Self::SinFila => {
+                format!("agrega la fila de {ticket} en epic-*/STATUS.md antes de lanzar")
+            }
+            Self::VariasFilas(n) => {
+                format!("{ticket} tiene {n} filas en epic-*/STATUS.md; lanzar exige una sola")
+            }
+            Self::Orden(motivo) => motivo.clone(),
+            Self::Inexistente(d) => format!("dependencia inexistente {d}: corrige la fila"),
+            Self::Abiertos(abiertos) => format!(
+                "{ticket} no se lanza: predecesor abierto {}; cita [decisión-dueño] M-NNN o \
+                 decisiones/<archivo>.md en la fila, o espera a que cierre",
+                abiertos.join(", ")
+            ),
+            Self::Estado(e) => format!(
+                "la fila de {ticket} está en «{e}»; no es lanzable \
+                 (deferred/dropped son a mano, closed se deriva de main)"
+            ),
+        }
+    }
+}
+
+/// The launch check of `ticket`: the one dependency truth shared by the
+/// launch and the queued order waiting on it. `None` when it may launch.
 ///
 /// One row in `epic-*/STATUS.md` is required (none and several refuse),
 /// then seeds and out-of-order children refuse, then predecessors (over
@@ -252,7 +271,7 @@ pub fn open_predecessors(gestion: &Path, ticket: &str) -> Vec<String> {
 /// not predecessors, and a predecessor with no row anywhere is
 /// fail-closed. `retry` skips the written state, never the rules above.
 #[must_use]
-pub fn refusal(gestion: &Path, ticket: &str, retry: bool) -> Option<String> {
+pub fn rechazo_de(gestion: &Path, ticket: &str, retry: bool) -> Option<Rechazo> {
     let filas = board_rows(gestion);
     let mut by_ticket: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
     for (_, id, celdas) in &filas {
@@ -262,29 +281,20 @@ pub fn refusal(gestion: &Path, ticket: &str, retry: bool) -> Option<String> {
             .push(celdas.clone());
     }
     let own = by_ticket.get(ticket).cloned().unwrap_or_default();
-    let written = |c: &[String]| estado_escrito(cell(c, 3));
     if !has_status(gestion) {
         return None;
     }
     match own.len() {
-        0 => {
-            return Some(format!(
-                "agrega la fila de {ticket} en epic-*/STATUS.md antes de lanzar"
-            ))
-        }
+        0 => return Some(Rechazo::SinFila),
         1 => {}
-        n => {
-            return Some(format!(
-                "{ticket} tiene {n} filas en epic-*/STATUS.md; lanzar exige una sola"
-            ))
-        }
+        n => return Some(Rechazo::VariasFilas(n)),
     }
     // Seeds and out-of-order children refuse before the row state: the
     // written state below is the only rule `retry` skips.
     if let Some(motivo) = rechazo_orden(gestion, ticket, cell(&own[0], 2)) {
-        return Some(motivo);
+        return Some(Rechazo::Orden(motivo));
     }
-    if !own.is_empty() && !own.iter().any(|c| cites_exception(&c.join(" "))) {
+    if !own.iter().any(|c| cites_exception(&c.join(" "))) {
         // The same dependency check `lanzables` words (DEPENDIENTE-SE-LANZA-SOLO):
         // the launch view's closed set, never a second copy of it.
         let vista = crate::proyeccion::vista(gestion);
@@ -294,28 +304,26 @@ pub fn refusal(gestion: &Path, ticket: &str, retry: bool) -> Option<String> {
             .filter(|d| !is_reference(d))
             .collect();
         if let Some(d) = deps.iter().find(|d| !vista.conoce(d)) {
-            return Some(format!("dependencia inexistente {d}: corrige la fila"));
+            return Some(Rechazo::Inexistente(d.clone()));
         }
-        let abiertos = open_predecessors_in(&vista, gestion, ticket, &filas);
+        let abiertos = open_predecessors_in(&vista.cerradas_para(), gestion, ticket, &filas);
         if !abiertos.is_empty() {
-            return Some(format!(
-                "{ticket} no se lanza: predecesor abierto {}; cita [decisión-dueño] M-NNN o \
-                 decisiones/<archivo>.md en la fila, o espera a que cierre",
-                abiertos.join(", ")
-            ));
+            return Some(Rechazo::Abiertos(abiertos));
         }
     }
     if retry {
         return None;
     }
-    written(&own[0])
+    estado_escrito(cell(&own[0], 3))
         .filter(|e| NOT_LAUNCHABLE.contains(&e.as_str()))
-        .map(|e| {
-            format!(
-                "la fila de {ticket} está en «{e}»; no es lanzable \
-                 (deferred/dropped son a mano, closed se deriva de main)"
-            )
-        })
+        .map(Rechazo::Estado)
+}
+
+/// The launch refusal for `ticket`, or `None` when it may launch: the
+/// message of [`rechazo_de`].
+#[must_use]
+pub fn refusal(gestion: &Path, ticket: &str, retry: bool) -> Option<String> {
+    rechazo_de(gestion, ticket, retry).map(|r| r.texto(ticket))
 }
 
 /// Whether any `epic-*/STATUS.md` exists (fixtures without a gestion skip the row check).

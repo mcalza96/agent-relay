@@ -138,16 +138,11 @@ impl Reunion {
         self.conocidos.contains(ticket)
     }
 
-    /// How `ticket` stands for an order waiting on it.
-    pub(crate) fn outcome(&self, ticket: &str) -> crate::lanzables::Outcome {
-        use crate::lanzables::Outcome;
-        if self.proyeccion.cerrados.contains(ticket) {
-            return Outcome::Closed;
-        }
-        if self.proyeccion.dropped.contains(ticket) || self.discarded.contains(ticket) {
-            return Outcome::Discarded;
-        }
-        Outcome::Open
+    /// Whether the latest attempt of `ticket` was discarded (or superseded)
+    /// with nothing newer running: the one case a queued order waits on and
+    /// still asks the supervisor about.
+    pub(crate) fn descartado(&self, ticket: &str) -> bool {
+        self.discarded.contains(ticket)
     }
 }
 
@@ -192,9 +187,44 @@ fn reunir<D: Diffs>(
     let estados = estados_cola(&root, &cola, &registros, &recibos, estados_vivos);
     let merges = prs_mergeadas(&recibos);
     let decisiones = crate::contexto::decisiones_tomadas(gestion);
+    // A pending order behind open predecessors is neither an open request
+    // nor work in progress: the board keeps reading its dependency
+    // (DEPENDIENTE-SE-LANZA-SOLO) through the same check the launch uses.
+    let cerradas_para = {
+        let mut cerradas = cerrados.clone();
+        cerradas.extend(dropped.iter().cloned());
+        cerradas
+    };
+    let esperando: BTreeSet<String> = cola
+        .iter()
+        .filter(|e| e.suffix == ".json")
+        .filter(|e| {
+            let ticket = e.data.get("ticket").and_then(Value::as_str).unwrap_or("");
+            let exenta = por_ticket.get(ticket).is_some_and(|filas| {
+                filas
+                    .iter()
+                    .any(|c| crate::launch_check::cites_exception(&c.join(" ")))
+            });
+            !exenta
+                && !crate::launch_check::open_predecessors_in(
+                    &cerradas_para,
+                    gestion,
+                    ticket,
+                    &filas,
+                )
+                .is_empty()
+        })
+        .filter_map(|e| {
+            e.data
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| e.name.strip_suffix(&e.suffix).map(str::to_string))
+        })
+        .collect();
     let mut deriv: BTreeMap<String, Derivacion> = BTreeMap::new();
     for ticket in por_ticket.keys() {
-        let d = derivacion(ticket, &recibos, diffs, gestion);
+        let d = derivacion(ticket, &recibos, diffs, gestion, &esperando);
         if d == Derivacion::Cerrada {
             cerrados.insert(ticket.clone());
         }
@@ -226,7 +256,7 @@ fn reunir<D: Diffs>(
         }
         let depende = celda(celdas, 2).to_string();
         let celdas_texto = celdas.join(" ");
-        let pedido = pedido_para_ticket(&cola, &estados, ticket);
+        let pedido = pedido_para_ticket(&cola, &estados, ticket, &esperando);
         let (espera, avisar) = resolver_espera(
             &depende,
             &cerrados,

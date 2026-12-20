@@ -1,11 +1,12 @@
 //! DEPENDIENTE-SE-LANZA-SOLO: an order whose predecessor is open is queued
-//! (not blocked, no notice); a closed predecessor releases it, a discarded
-//! one keeps it queued and asks the supervisor once.
+//! (not blocked, no notice); the one launch check releases it when the
+//! predecessor closes, and a discarded one keeps it queued and asks the
+//! supervisor once.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_engine::lanzador::elegir::Candidato;
-use relay_engine::lanzador::encolar::{encolar, waiting_in_queue, Pedido, Puerto};
+use relay_engine::lanzador::encolar::{encolar, Pedido, Puerto};
 use relay_engine::lanzador::tick_real::TickReal;
 use relay_engine::lanzador::uno::Tick;
 use relay_git::arbol::GitCli;
@@ -35,11 +36,6 @@ struct Mundo {
     prompt: PathBuf,
 }
 
-const HEAD: &str = "| Ticket | PM | Depende | Estado | Nota | Archivo | Actualizado |\n\
-                    |---|---|---|---|---|---|---|\n\
-                    | A primero | PM-x | — | pending 2026-12-20 | — | epic-x/tickets/A.md | 2026-12-20 |\n\
-                    | B después | PM-x | depende: A | pending 2026-12-20 | — | epic-x/tickets/B.md | 2026-12-20 |\n";
-
 fn mundo() -> Mundo {
     let d = tempfile::tempdir().unwrap();
     let base = relay_core::fs::canonical(d.path()).unwrap();
@@ -53,7 +49,6 @@ fn mundo() -> Mundo {
     )
     .unwrap();
     std::fs::create_dir_all(gestion.join("epic-x/tickets")).unwrap();
-    std::fs::write(gestion.join("epic-x/STATUS.md"), HEAD).unwrap();
     for t in ["A", "B"] {
         std::fs::write(
             gestion.join(format!("epic-x/tickets/{t}.md")),
@@ -63,16 +58,32 @@ fn mundo() -> Mundo {
     }
     let prompt = gestion.join("B-prompt.md");
     std::fs::write(&prompt, "TO: dev-B\n\nhaz B\n").unwrap();
-    Mundo {
+    let m = Mundo {
         _d: d,
         gestion,
         root,
         project,
         prompt,
-    }
+    };
+    status(&m, "pending", "depende: A", "—");
+    m
 }
 
-/// Enqueues B while A is open and returns its request id.
+/// The board: A's state, B's dependency cell and B's note.
+fn status(m: &Mundo, a: &str, b_dep: &str, b_nota: &str) {
+    std::fs::write(
+        m.gestion.join("epic-x/STATUS.md"),
+        format!(
+            "| Ticket | PM | Depende | Estado | Nota | Archivo | Actualizado |\n\
+             |---|---|---|---|---|---|---|\n\
+             | A primero | PM-x | — | {a} 2026-12-20 | — | epic-x/tickets/A.md | 2026-12-20 |\n\
+             | B después | PM-x | {b_dep} | pending 2026-12-20 | {b_nota} | epic-x/tickets/B.md | 2026-12-20 |\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// Enqueues B and returns its request id.
 fn encolar_b(m: &Mundo) -> String {
     let q = Pedido {
         root: &m.root,
@@ -135,20 +146,13 @@ fn mensajes(root: &Path, buzon: &str) -> Vec<String> {
 fn an_open_predecessor_queues_and_a_closed_one_releases() {
     let m = mundo();
     let id = encolar_b(&m);
-    assert_eq!(waiting_in_queue(&m.root, &id), vec!["A".to_string()]);
     assert!(decidir(&m, &id), "A open: B waits");
     assert!(
         mensajes(&m.root, "PO").is_empty(),
         "no message while waiting"
     );
-    assert_eq!(
-        waiting_in_queue(&m.root, &id),
-        vec!["A".to_string()],
-        "still recorded"
-    );
     recibo(&m.root, "A", "closed");
     assert!(!decidir(&m, &id), "A closed: B is released");
-    assert!(waiting_in_queue(&m.root, &id).is_empty(), "wait cleared");
     assert!(mensajes(&m.root, "PO").is_empty(), "still no message");
 }
 
@@ -160,7 +164,6 @@ fn a_discarded_predecessor_keeps_the_order_and_asks_once() {
     assert!(decidir(&m, &id));
     recibo(&m.root, "A", "discarded");
     assert!(decidir(&m, &id), "discarded: B stays queued");
-    assert_eq!(waiting_in_queue(&m.root, &id), vec!["A".to_string()]);
     let avisos = mensajes(&m.root, "PO");
     assert_eq!(avisos.len(), 1, "{avisos:?}");
     assert!(avisos[0].starts_with("[decisión]"), "{}", avisos[0]);
@@ -194,4 +197,62 @@ fn a_waiting_order_reads_as_its_dependency_on_the_board() {
     let filas = relay_engine::proyeccion::lanzables(&entrada);
     let b = filas.iter().find(|f| f.ticket == "B").expect("B listed");
     assert_eq!(b.motivo.as_deref(), Some("dependencia abierta: A"));
+}
+
+/// A predecessor id with no row anywhere is a typo: the order is not kept
+/// waiting, it falls through to the usual launch refusal with its message.
+#[test]
+fn a_missing_predecessor_is_refused_with_its_message() {
+    let m = mundo();
+    status(&m, "pending", "depende: NOPE", "—");
+    let id = encolar_b(&m);
+    assert!(!decidir(&m, &id), "a typo is not a wait");
+    assert_eq!(
+        relay_engine::launch_check::refusal(&m.gestion, "B", false),
+        Some("dependencia inexistente NOPE: corrige la fila".to_string())
+    );
+}
+
+/// A `dropped` predecessor is closed for the launch: the order launches.
+#[test]
+fn a_dropped_predecessor_launches() {
+    let m = mundo();
+    status(&m, "dropped", "depende: A", "—");
+    let id = encolar_b(&m);
+    assert!(!decidir(&m, &id), "dropped A: B is free");
+    assert!(mensajes(&m.root, "PO").is_empty(), "no decision");
+}
+
+/// A row citing an owner exception admits the open predecessor: the order
+/// launches like `refusal` says.
+#[test]
+fn an_owner_exception_launches() {
+    let m = mundo();
+    status(&m, "pending", "depende: A", "[decisión-dueño] M-1");
+    let id = encolar_b(&m);
+    assert!(!decidir(&m, &id), "the exception admits A");
+    assert!(mensajes(&m.root, "PO").is_empty(), "no decision");
+}
+
+/// A decision whose send failed is retried on the next pass: the mark is
+/// written only after a successful send.
+#[test]
+fn a_failed_decision_is_retried_on_the_next_pass() {
+    let m = mundo();
+    let id = encolar_b(&m);
+    assert!(decidir(&m, &id));
+    recibo(&m.root, "A", "discarded");
+    // The mailbox lock cannot be opened: the send fails.
+    std::fs::create_dir_all(m.root.join(".relay/PO.lock")).unwrap();
+    assert!(decidir(&m, &id), "still waiting");
+    let entrada = relay_log::queue_entry_at(&m.root, &id).expect("queue entry");
+    assert!(
+        entrada.data.get("wait_notice").is_none(),
+        "a failed send leaves no mark"
+    );
+    std::fs::remove_dir(m.root.join(".relay/PO.lock")).unwrap();
+    assert!(decidir(&m, &id), "still waiting");
+    let entrada = relay_log::queue_entry_at(&m.root, &id).expect("queue entry");
+    assert_eq!(entrada.data["wait_notice"], "A", "the retry marked it");
+    assert_eq!(mensajes(&m.root, "PO").len(), 1, "one decision after retry");
 }

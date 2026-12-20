@@ -95,8 +95,9 @@ impl<G: Git> TickReal<'_, G> {
 
     /// One `[decisión]` to the supervisor for a waiting order whose
     /// predecessor was discarded. Keyed by the order and the discarded set,
-    /// so the same wait never asks twice.
-    fn notify_discard(&self, c: &Candidato, discarded: &[String]) {
+    /// so the same wait never asks twice. `true` only when the send landed:
+    /// a failed send is retried on the next pass.
+    fn notify_discard(&self, c: &Candidato, discarded: &[String]) -> bool {
         let ticket = c.campo("ticket").unwrap_or("");
         let pedido = c.campo("id").unwrap_or("");
         let texto = super::waiting::decision_text(ticket, pedido, discarded);
@@ -115,7 +116,7 @@ impl<G: Git> TickReal<'_, G> {
             root: self.root.to_path_buf(),
             relay: self.relay.map(Path::to_path_buf),
         };
-        let _ = relay_avisos::envio::enviar(self.root, &envio, &entorno);
+        relay_avisos::envio::enviar(self.root, &envio, &entorno).is_ok()
     }
 }
 
@@ -406,38 +407,48 @@ impl<G: Git> Tick for TickReal<'_, G> {
         None
     }
     fn waiting(&mut self, c: &mut Candidato) -> bool {
-        let predecessors: Vec<String> = c
+        let ticket = c.campo("ticket").unwrap_or("").to_string();
+        let retry = c
             .datos
-            .get(crate::launch_check::PREDECESSORS)
-            .map(crate::reacciones::dependencias)
-            .unwrap_or_default();
-        if predecessors.is_empty() {
-            return false;
-        }
-        let vista = crate::proyeccion::vista(&self.gestion);
-        match super::waiting::decide(&predecessors, |t| vista.outcome(t)) {
-            super::waiting::Wait::Free => {
-                // Released: the claim carries no stale wait.
-                if let Some(m) = c.datos.as_object_mut() {
-                    m.remove(crate::launch_check::PREDECESSORS);
-                    m.remove(super::waiting::NOTICED);
+            .get("retry")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        // The one launch check decides: an open predecessor waits, a missing
+        // dependency or any other refusal falls through to `rechazo`, which
+        // blocks it with the same message.
+        match crate::launch_check::rechazo_de(&self.gestion, &ticket, retry) {
+            Some(crate::launch_check::Rechazo::Abiertos(abiertos)) => {
+                let vista = crate::proyeccion::vista(&self.gestion);
+                let discarded: Vec<String> = abiertos
+                    .into_iter()
+                    .filter(|t| vista.descartado(t))
+                    .collect();
+                if !discarded.is_empty() {
+                    // One decision per order and discarded set: the mark is
+                    // written only when the send landed, so a failed send is
+                    // retried on the next pass.
+                    let mark = discarded.join(",");
+                    if c.datos.get(super::waiting::NOTICED).and_then(Value::as_str) != Some(&mark)
+                        && self.notify_discard(c, &discarded)
+                    {
+                        if let Some(m) = c.datos.as_object_mut() {
+                            m.insert(super::waiting::NOTICED.into(), json!(mark));
+                        }
+                        let _ =
+                            super::reserva::escribir(self.root, &c.ruta, &c.datos, &ahora_iso());
+                    }
                 }
-                let _ = super::reserva::escribir(self.root, &c.ruta, &c.datos, &ahora_iso());
-                false
+                true
             }
-            super::waiting::Wait::Waiting => true,
-            super::waiting::Wait::Discarded(discarded) => {
-                // One decision per order and discarded set, durable in the
-                // entry: reading the mailbox does not re-arm it.
-                let mark = discarded.join(",");
-                if c.datos.get(super::waiting::NOTICED).and_then(Value::as_str) != Some(&mark) {
-                    self.notify_discard(c, &discarded);
+            _ => {
+                // Released (or refused for another reason): no stale notice.
+                if c.datos.get(super::waiting::NOTICED).is_some() {
                     if let Some(m) = c.datos.as_object_mut() {
-                        m.insert(super::waiting::NOTICED.into(), json!(mark));
+                        m.remove(super::waiting::NOTICED);
                     }
                     let _ = super::reserva::escribir(self.root, &c.ruta, &c.datos, &ahora_iso());
                 }
-                true
+                false
             }
         }
     }

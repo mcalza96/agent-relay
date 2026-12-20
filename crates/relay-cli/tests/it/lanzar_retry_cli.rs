@@ -83,9 +83,9 @@ fn lanzar_without_pm_enqueues_the_request() {
 }
 
 /// DEPENDIENTE-SE-LANZA-SOLO: an order whose predecessor is open is queued
-/// (never refused) and the command says what it waits for.
+/// (never refused); the launcher resolves the wait.
 #[test]
-fn lanzar_with_an_open_predecessor_queues_and_says_what_it_waits_for() {
+fn lanzar_with_an_open_predecessor_queues_instead_of_refusing() {
     let (_dir, project, root, prompt, skill) = mundo();
     let gestion = root.parent().unwrap();
     let epic = gestion.join("epic-x");
@@ -122,7 +122,7 @@ fn lanzar_with_an_open_predecessor_queues_and_says_what_it_waits_for() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("queued: waits for A"), "{stdout}");
+    assert!(stdout.contains("T-1--"), "prints the request id: {stdout}");
 }
 
 /// LANZAR-SIN-PM: `--pm` is still accepted one stage, ignored with a
