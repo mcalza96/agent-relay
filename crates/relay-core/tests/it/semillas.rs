@@ -4,9 +4,7 @@
 
 use relay_core::{Efecto, Estado, Rechazo};
 
-#[macro_use]
-#[path = "helpers/pasos.rs"]
-mod pasos;
+use crate::pasos;
 
 use pasos::*;
 // RETRY-PR-UNICA: el reintento conserva la PR del pedido.

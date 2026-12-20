@@ -2,7 +2,7 @@
 //! `AGENT_RELAY_DIR` en un temporal del test, para que ninguna corrida de test
 //! escriba en el registro real de la máquina (`~/.agent-relay`).
 //!
-//! `crates/relay-core/tests/primitivas_unicas.rs` falla si un test pide el
+//! `crates/relay-core/tests/it/primitivas_unicas.rs` falla si un test pide el
 //! binario (`CARGO_BIN_EXE_relay`) por fuera de este módulo: se usa
 //! `relay_core::testkit::bin::relay!()`.
 

@@ -5,19 +5,19 @@
 //! without its `mod` line in `main.rs`) would silently neither compile nor
 //! run while the gate stays green. This test fails on either drift; fix it by
 //! running (from the repo root):
-//! `sh crates/relay-cli/tests/consolidate.sh relay-gate`.
+//! `sh scripts/consolidate-tests.sh relay-gate`.
 //!
-//! Exception (owner 2026-12-10, M-1650): `humo_entradas.rs` stays a
-//! standalone binary because the delivery gate reads its command from main,
-//! not from the tree under test — a PR cannot change its own gate.
+//! `humo_entradas` joined the binary in TESTS-UN-BINARIO-POR-CRATE: the
+//! M-1650 exception (the delivery gate read its command from main) ended when
+//! the gate started reading `tests_arbol` from the judged tree (#1939).
 
 #[test]
 fn single_binary_layout_stays_closed() {
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     relay_core::testkit::layout::single_binary(
         &tests,
-        &["humo_entradas.rs"],
-        "sh crates/relay-cli/tests/consolidate.sh relay-gate",
+        &[],
+        "sh scripts/consolidate-tests.sh relay-gate",
     )
     .unwrap_or_else(|e| panic!("{e}"));
 }

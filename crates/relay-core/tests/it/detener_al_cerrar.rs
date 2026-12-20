@@ -4,9 +4,7 @@
 
 use relay_core::Efecto;
 
-#[macro_use]
-#[path = "helpers/pasos.rs"]
-mod pasos;
+use crate::pasos;
 
 use pasos::*;
 

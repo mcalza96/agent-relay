@@ -10,9 +10,7 @@
 
 use relay_core::{aplicar, Evento, Pedido, Rechazo, Transicion};
 
-#[macro_use]
-#[path = "helpers/pasos.rs"]
-mod pasos;
+use crate::pasos;
 
 use pasos::*;
 
