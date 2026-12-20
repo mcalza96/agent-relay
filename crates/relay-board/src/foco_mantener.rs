@@ -68,6 +68,8 @@ pub fn numeros_de(textos: &[&str], prefijo: &str) -> Vec<u32> {
         let mut resto = *texto;
         while let Some(i) = resto.find(prefijo) {
             let despues = &resto[i + prefijo.len()..];
+            // `D` claims `D-10` too: the id has a dash after the prefix.
+            let despues = despues.strip_prefix('-').unwrap_or(despues);
             let fin = despues
                 .char_indices()
                 .take_while(|(_, c)| c.is_ascii_digit())
@@ -87,4 +89,17 @@ pub fn numeros_de(textos: &[&str], prefijo: &str) -> Vec<u32> {
     nums.sort_unstable();
     nums.dedup();
     nums
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::numeros_de;
+
+    #[test]
+    fn numeros_de_ve_el_guion_del_id() {
+        assert_eq!(
+            numeros_de(&["| D-9 | in force |", "| D-12 | executed |"], "D"),
+            vec![9, 12]
+        );
+    }
 }

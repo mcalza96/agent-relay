@@ -2,8 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::focus::leer;
-use relay_core::entorno::{Entorno, Sistema};
+use super::focus::{aviso_lineas, dir_foco, epica_de, epicas, gestion_de, leer};
 
 pub(crate) fn cmd_check(args: &[String]) -> i32 {
     let mut archivo: Option<String> = None;
@@ -23,9 +22,6 @@ pub(crate) fn cmd_check(args: &[String]) -> i32 {
                     .unwrap_or(12000);
                 i += 2;
             }
-            "--stale-days" => {
-                i += 2; // consumed below via tomar
-            }
             a if !a.starts_with('-') && archivo.is_none() => {
                 archivo = Some(a.to_string());
                 i += 1;
@@ -35,34 +31,32 @@ pub(crate) fn cmd_check(args: &[String]) -> i32 {
             }
         }
     }
-    let stale_dias: i64 = args
-        .iter()
-        .position(|a| a == "--stale-days")
-        .and_then(|k| args.get(k + 1))
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(14);
     let Some(f) = archivo else {
-        eprintln!("uso: relay focus check FILE [--max-anchor-lines N] [--max-anchor-bytes N] [--stale-days N]");
+        eprintln!("uso: relay focus check FILE [--max-anchor-lines N] [--max-anchor-bytes N]");
         return 2;
     };
     let ruta = PathBuf::from(&f);
     let mut flags: Vec<String> = Vec::new();
-    // One file or the whole folder.
+    // One file or the whole folder: the project plus the epic it names
+    // (or every epic of the gestion).
+    let foco = dir_foco(&ruta);
     let archivos: Vec<PathBuf> = if ruta.is_dir() {
         let mut v = Vec::new();
-        let proyecto = ruta.join("PROJECT.md");
+        let proyecto = foco.join("PROJECT.md");
         if proyecto.is_file() {
             v.push(proyecto);
         }
-        if let Ok(rd) = std::fs::read_dir(ruta.join("lines")) {
-            let mut ls: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
-            ls.sort();
-            v.extend(ls);
+        match epica_de(&ruta) {
+            Some(epica) => v.push(epica),
+            None => v.extend(epicas(&gestion_de(&foco))),
         }
         v
     } else {
         vec![ruta.clone()]
     };
+    if let Some(aviso) = aviso_lineas(&foco) {
+        println!("{aviso}");
+    }
     for archivo in &archivos {
         let texto = leer(archivo).unwrap_or_default();
         let nombre = archivo.display().to_string();
@@ -86,53 +80,14 @@ pub(crate) fn cmd_check(args: &[String]) -> i32 {
                 ancla.join("\n").len()
             ));
         }
-        // Stale active lines.
-        if archivo != &ruta.join("PROJECT.md") {
-            let estado = relay_board::focus::header(&texto, "State").unwrap_or_default();
-            if estado == "active" {
-                // Newest `| ... | YYYY-MM-DD |` date in the anchor.
-                let mut fechas: Vec<&str> = Vec::new();
-                for linea in ancla {
-                    for celda in linea.split('|').map(str::trim) {
-                        if celda.len() == 10
-                            && celda.as_bytes()[4] == b'-'
-                            && celda.as_bytes()[7] == b'-'
-                        {
-                            fechas.push(celda);
-                        }
-                    }
-                }
-                if let Some(nueva) = fechas.iter().max() {
-                    // Days between newest directive and today (fixed `hoy` in tests).
-                    let hoy = Sistema
-                        .var("RELAY_HOY")
-                        .or_else(|| Sistema.var("RELAY_AHORA"))
-                        .unwrap_or_default();
-                    let hoy_dia = hoy.get(..10).unwrap_or("2026-12-01");
-                    let dia_de = |f: &str| -> Option<i64> {
-                        let (y, m, d) = (
-                            f.get(..4)?.parse::<i64>().ok()?,
-                            f.get(5..7)?.parse::<i64>().ok()?,
-                            f.get(8..10)?.parse::<i64>().ok()?,
-                        );
-                        Some(relay_core::entorno::dias_desde_civil(y, m, d))
-                    };
-                    let edad = dia_de(nueva)
-                        .and_then(|desde| dia_de(hoy_dia).map(|hasta| hasta - desde))
-                        .unwrap_or(0);
-                    if edad > stale_dias {
-                        flags.push(format!(
-                            "FLAG {}: active, but its newest directive is {edad} days old: ask the PO whether it is still active, paused, or closed",
-                            archivo.display()
-                        ));
-                    }
-                }
-            }
-        }
     }
     // Board flags over the sibling gestion (like `check_dir`).
-    let gestion = if ruta.is_dir() {
-        ruta.parent().map(Path::to_path_buf)
+    let gestion = if ruta.is_dir()
+        || ruta
+            .file_name()
+            .is_some_and(|n| n == "PROJECT.md" || n == "EPIC.md")
+    {
+        Some(gestion_de(&foco))
     } else {
         ruta.parent()
             .and_then(|p| p.parent().map(Path::to_path_buf))

@@ -1,13 +1,13 @@
 //! `relay focus`: native focus files.
 //!
-//! `anchor|check|claim|archivar`. IO lives here; pure transforms live in
+//! `anchor|check|claim|archivar`. Two levels: project (`focus/PROJECT.md`) and
+//! epic (`epic-*/EPIC.md`). The old line level (`focus/lines/`) is ignored
+//! with one warning. IO lives here; pure transforms live in
 //! `relay-board::focus` / `foco_mantener`.
 
 use std::path::{Path, PathBuf};
 
-use relay_core::entorno::{Entorno, Sistema};
-
-const USO: &str = "uso: relay focus <anchor|check|claim|archivar> PATH [--line LINE] [--max-anchor-lines N] [--max-anchor-bytes N] [--stale-days N] [--by QUIEN] [--repo REPO] [--files GLOB] [--dry-run]";
+const USO: &str = "uso: relay focus <anchor|check|claim|archivar> PATH [--epic EPIC] [--max-anchor-lines N] [--max-anchor-bytes N] [--repo REPO] [--files GLOB] [--dry-run]";
 
 /// Read a file, `None` when missing.
 pub(crate) fn leer(ruta: &Path) -> Option<String> {
@@ -43,51 +43,83 @@ pub(crate) fn dir_foco(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Lines of a mailbox from `focus/lines`: declared `**PM:** pm` first, else
-/// name-matching (`pm_lines`).
-fn lineas_pm(root: &Path, pm: &str) -> Vec<String> {
-    let foco = dir_foco(root);
-    let mut declaradas = Vec::new();
-    let mut por_nombre = Vec::new();
-    let Ok(rd) = std::fs::read_dir(foco.join("lines")) else {
+/// Gestion root of a resolved focus dir: the `focus/` parent, else the dir.
+pub(crate) fn gestion_de(foco: &Path) -> PathBuf {
+    if foco.file_name().is_some_and(|n| n == "focus") {
+        return foco
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| foco.to_path_buf());
+    }
+    foco.to_path_buf()
+}
+
+/// `EPIC.md` of every `epic-*` dir under the gestion, sorted.
+pub(crate) fn epicas(gestion: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(gestion) else {
         return Vec::new();
     };
-    let mut rutas: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    let mut rutas: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("epic-"))
+        })
+        .map(|p| p.join("EPIC.md"))
+        .filter(|p| p.is_file())
+        .collect();
     rutas.sort();
-    for ruta in rutas {
-        if ruta.extension().is_none_or(|x| x != "md") {
-            continue;
-        }
-        let nombre = ruta
-            .file_stem()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let texto = leer(&ruta).unwrap_or_default();
-        let mut declarada = None;
-        for linea in texto.lines() {
-            let t = linea.trim();
-            if let Some(resto) = t.strip_prefix("**PM:**") {
-                if resto.trim() == pm {
-                    declarada = Some(nombre.clone());
-                }
-                break;
+    rutas
+}
+
+/// The epic a path belongs to: its `EPIC.md`, or the one of its `epic-*`
+/// ancestor.
+pub(crate) fn epica_de(path: &Path) -> Option<PathBuf> {
+    if path.file_name().is_some_and(|n| n == "EPIC.md") && path.is_file() {
+        return Some(path.to_path_buf());
+    }
+    for anc in path.ancestors() {
+        if anc.is_dir()
+            && anc
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("epic-"))
+        {
+            let f = anc.join("EPIC.md");
+            if f.is_file() {
+                return Some(f);
             }
         }
-        if let Some(n) = declarada {
-            declaradas.push(n);
-        } else if pm == nombre || pm.ends_with(&format!("-{nombre}")) {
-            por_nombre.push(nombre);
-        }
     }
-    if declaradas.is_empty() {
-        por_nombre
+    None
+}
+
+/// `EPIC.md` for a name given on the command line (`epic-x`, `epic-x/EPIC.md`
+/// or an absolute path). Relative names resolve under the gestion.
+pub(crate) fn epica_nombrada(gestion: &Path, nombre: &str) -> PathBuf {
+    let ruta = Path::new(nombre);
+    let base = if ruta.is_absolute() {
+        ruta.to_path_buf()
     } else {
-        declaradas
+        gestion.join(ruta)
+    };
+    if base.extension().is_some_and(|e| e == "md") {
+        base
+    } else {
+        base.join("EPIC.md")
     }
 }
 
-fn es_po(buzon: &str) -> bool {
-    relay_config::es_nombre_po(buzon.rsplit('/').next().unwrap_or(buzon)) || buzon == "po"
+/// The single warning for a legacy `focus/lines/`, or `None`.
+pub(crate) fn aviso_lineas(foco: &Path) -> Option<String> {
+    let lineas = foco.join("lines");
+    lineas.is_dir().then(|| {
+        format!(
+            "[focus] {} is ignored: there is no line level; its directives live in the epic's EPIC.md.",
+            lineas.display()
+        )
+    })
 }
 
 /// The project objective, or `None` when unwritten.
@@ -101,46 +133,42 @@ pub(crate) fn ancla_archivo(ruta: &Path, texto: &str) -> String {
     relay_board::focus::anchor_text(&ruta.display().to_string(), texto)
 }
 
-/// `anchor(root, line)`: project plus the given line(s), with `[focus]`
-/// warnings (never fails).
-pub(crate) fn ancla(root: &Path, linea: Option<&str>) -> String {
-    if root.is_file() {
-        let Some(texto) = leer(root) else {
-            return format!(
-                "[focus] {} not found. Ask the PO for the objective before any ticket.",
-                root.display()
-            );
-        };
-        return ancla_archivo(root, &texto);
-    }
-    let foco = dir_foco(root);
+/// Project anchor plus the epic's, over an already-resolved focus dir.
+pub(crate) fn ancla_en_foco(foco: &Path, epica: Option<&Path>) -> String {
     let mut avisos = Vec::new();
     let mut partes = Vec::new();
-    match proyecto_texto(&foco) {
+    if let Some(aviso) = aviso_lineas(foco) {
+        avisos.push(aviso.trim_start_matches("[focus] ").to_string());
+    }
+    match proyecto_texto(foco) {
         Some((ruta, texto)) => partes.push(ancla_archivo(&ruta, &texto)),
         None => avisos.push(format!(
             "no {}: the project objective is not written down. Ask the PO for it.",
             foco.join("PROJECT.md").display()
         )),
     }
-    let lineas: Vec<String> = match linea {
-        Some(l) => vec![l.to_string()],
-        None => Vec::new(),
-    };
-    for l in &lineas {
-        let ruta = foco.join("lines").join(format!("{l}.md"));
-        match leer(&ruta) {
+    if let Some(ruta) = epica {
+        match leer(ruta) {
             None => avisos.push(format!(
-                "no {}: line {l:?} has no focus yet. Copy templates/FOCUS.md there and write the PO's words as D-1.",
+                "no {}: the epic anchor is not written down.",
                 ruta.display()
             )),
-            Some(t) => {
-                let estado = relay_board::focus::header(&t, "State").unwrap_or_default();
+            Some(texto) => {
+                let estado = relay_board::focus::header(&texto, "State").unwrap_or_default();
                 if estado != "active" {
-                    let estado_txt = if estado.is_empty() { "without state" } else { &estado };
-                    avisos.push(format!("line {l:?} is {estado_txt}, not active."));
+                    let estado_txt = if estado.is_empty() {
+                        "without state"
+                    } else {
+                        &estado
+                    };
+                    avisos.push(format!(
+                        "epic {:?} is {estado_txt}, not active.",
+                        ruta.file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default()
+                    ));
                 }
-                partes.push(ancla_archivo(&ruta, &t));
+                partes.push(ancla_archivo(ruta, &texto));
             }
         }
     }
@@ -155,131 +183,48 @@ pub(crate) fn ancla(root: &Path, linea: Option<&str>) -> String {
     .join("\n\n")
 }
 
-/// `anchor_pm(root, pm)`: the PO gets the project (plus the line map); a PM
-/// gets its lines, or the project plus the warning to declare one.
-pub(crate) fn ancla_pm(root: &Path, pm: &str) -> String {
-    if es_po(pm) {
-        let mut salida = ancla(root, None);
-        let mapa = mapa_lineas(root);
-        if !mapa.is_empty() {
-            salida.push_str("\n\n");
-            salida.push_str(&mapa);
-        }
-        return salida;
+/// `anchor(root, epic)`: the project and, when given, the epic.
+pub(crate) fn ancla(root: &Path, epica: Option<&Path>) -> String {
+    if root.is_file() {
+        let Some(texto) = leer(root) else {
+            return format!(
+                "[focus] {} not found. Ask the PO for the objective before any ticket.",
+                root.display()
+            );
+        };
+        return ancla_archivo(root, &texto);
     }
-    let lineas = lineas_pm(root, pm);
-    if lineas.is_empty() {
-        let base = ancla(root, None);
-        return format!(
-            "[focus] {pm} no tiene línea: agrega `**PM:** {pm}` a su archivo en focus/lines/ o pide al PO que la cree.\n\n{base}"
-        );
-    }
-    let mut partes = Vec::new();
-    for l in &lineas {
-        partes.push(ancla(
-            &dir_foco(root).join("lines").join(format!("{l}.md")),
-            None,
-        ));
-    }
-    // `anchor(root, lines)` prints project plus each line; reuse it directly.
-    ancla(root, Some(&lineas.join(",")))
-}
-
-/// Line → PM → state → active tickets → PR, computed at print time.
-pub(crate) fn mapa_lineas(root: &Path) -> String {
-    let foco = dir_foco(root);
-    let dir_lineas = foco.join("lines");
-    let Ok(rd) = std::fs::read_dir(&dir_lineas) else {
-        return String::new();
-    };
-    let mut rutas: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
-    rutas.sort();
-    if rutas.is_empty() {
-        return String::new();
-    }
-    let mut filas: Vec<[String; 5]> = Vec::new();
-    for ruta in &rutas {
-        let nombre = ruta
-            .file_stem()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let texto = leer(ruta).unwrap_or_default();
-        let pm = relay_board::focus::header(&texto, "PM").unwrap_or(nombre.clone());
-        let estado =
-            relay_board::focus::header(&texto, "State").unwrap_or_else(|| "sin estado".to_string());
-        filas.push([nombre, pm, estado, String::new(), "—".to_string()]);
-    }
-    const MAX_MAPA: usize = 40;
-    let sobran = filas.len().saturating_sub(MAX_MAPA - 3);
-    let tope = if sobran > 0 {
-        MAX_MAPA - 2 - 1
-    } else {
-        filas.len().min(MAX_MAPA - 2)
-    };
-    let mut salida = vec![
-        "Mapa de líneas (generado al imprimir, no guardado):".to_string(),
-        String::new(),
-        "| Línea | PM | Estado | Tickets activos | PR |".to_string(),
-        "|---|---|---|---|---|".to_string(),
-    ];
-    for f in filas.iter().take(tope) {
-        salida.push(format!("| {} |", f.join(" | ")));
-    }
-    if sobran > 0 {
-        salida.push(format!("| +{sobran} | … | | | |"));
-    }
-    salida.join("\n")
+    ancla_en_foco(&dir_foco(root), epica)
 }
 
 fn cmd_anchor(args: &[String]) -> i32 {
     let mut path: Option<String> = None;
-    let mut linea: Option<String> = None;
+    let mut epica_arg: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--line" => {
-                linea = args.get(i + 1).cloned();
+            "--epic" => {
+                epica_arg = args.get(i + 1).cloned();
                 i += 2;
             }
             a if !a.starts_with('-') && path.is_none() => {
                 path = Some(a.to_string());
                 i += 1;
             }
-            _ => return crate::salida::uso("uso: relay focus anchor PATH [--line LINE]"),
+            _ => return crate::salida::uso("uso: relay focus anchor PATH [--epic EPIC]"),
         }
     }
     let Some(p) = path else {
-        return crate::salida::uso("uso: relay focus anchor PATH [--line LINE]");
+        return crate::salida::uso("uso: relay focus anchor PATH [--epic EPIC]");
     };
-    // `--line ui,otra` accepts a comma list.
     let root = PathBuf::from(&p);
-    if let Some(l) = linea {
-        let primeras: Vec<&str> = l
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .collect();
-        if primeras.len() == 1 {
-            println!("{}", ancla(&root, Some(primeras[0])));
-        } else {
-            let mut partes = vec![ancla(&root, None)];
-            for nombre in primeras {
-                partes.push(ancla(&root, Some(nombre)));
-            }
-            println!("{}", partes.join("\n\n"));
-        }
-    } else {
-        // No `--line`: the turn's line, else the buzon's lines, like `turn`.
-        let entorno_linea = Sistema.var("PM_LINE").filter(|s| !s.trim().is_empty());
-        let buzon = Sistema.var("AGENT_RELAY_BUZON").unwrap_or_default();
-        if let Some(l) = entorno_linea {
-            println!("{}", ancla(&root, Some(l.trim())));
-        } else if !buzon.trim().is_empty() {
-            println!("{}", ancla_pm(&root, buzon.trim()));
-        } else {
-            println!("{}", ancla(&root, None));
-        }
-    }
+    let foco = dir_foco(&root);
+    let gestion = gestion_de(&foco);
+    let epica = match epica_arg {
+        Some(nombre) => Some(epica_nombrada(&gestion, &nombre)),
+        None => epica_de(&root),
+    };
+    println!("{}", ancla(&root, epica.as_deref()));
     0
 }
 

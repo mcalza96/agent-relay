@@ -100,9 +100,9 @@ fn partes_lee_lista_y_tabla() {
 /// `check_texto` flags the executed directive still in the anchor.
 #[test]
 fn foco_marca_directiva_ejecutada() {
-    let texto = "# Linea ui\n\n**Level:** line\n**State:** active\n**PM:** PM-ui\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-2 | objective | ui | Mandato de la linea | 2026-01-02 | — | in force |\n| D-3 | decision | ui | Vieja | 2026-01-03 | — | executed (rep.md) |\n";
-    let flags = focus::check_texto("lines/ui.md", texto);
-    insta::assert_snapshot!(flags.join("\n"), @"lines/ui.md: line 10: D-3 is executed: move it to ## Archived");
+    let texto = "# Epica ui\n\n**Level:** epic\n**State:** active\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-2 | objective | epic | Objetivo de la epica | 2026-01-02 | — | in force |\n| D-3 | decision | epic | Vieja | 2026-01-03 | — | executed (rep.md) |\n";
+    let flags = focus::check_texto("epic-ui/EPIC.md", texto);
+    insta::assert_snapshot!(flags.join("\n"), @"epic-ui/EPIC.md: line 9: D-3 is executed: move it to ## Archived");
 }
 
 /// Row edit in one line: `deferred` → `dropped` rewrites State + Updated.

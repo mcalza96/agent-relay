@@ -6,9 +6,11 @@
 
 use std::path::PathBuf;
 
-use relay_board::ancla::{buzon_po, focus_dir, leer, lineas_pm, raiz_pendientes, texto_turno};
+use relay_board::ancla::{buzon_po, focus_dir, leer, raiz_pendientes};
 use relay_board::ancla_check::revisar;
 use relay_core::entorno::{exe_real, Entorno, Sistema};
+
+use super::focus::{ancla_en_foco, epica_de, epica_nombrada, gestion_de};
 
 pub const TOPE_BLOQUE_BYTES: usize = 2 * 1024;
 pub const ETIQUETA: &str = "[pendientes]";
@@ -16,7 +18,7 @@ pub const NO_CALCULADO: &str = "[pendientes] no calculado";
 pub const COLA: &str = "… y {n} más: `relay pendientes`";
 
 fn uso() -> i32 {
-    eprintln!("uso: relay ancla [<proyecto>]");
+    eprintln!("uso: relay ancla [<proyecto>] [--epic EPIC]");
     2
 }
 
@@ -59,21 +61,14 @@ pub fn recorta(texto: &str, tope: usize) -> String {
 fn banderas(
     ent: &dyn Entorno,
     proyecto: &std::path::Path,
-    buzon: &str,
-    linea: Option<&str>,
+    epica: Option<&std::path::Path>,
 ) -> Vec<String> {
     let Ok(foco) = focus_dir(ent, proyecto) else {
         return Vec::new();
     };
     let mut rutas = vec![foco.join("PROJECT.md")];
-    if let Some(linea) = linea {
-        rutas.push(foco.join("lines").join(format!("{linea}.md")));
-    } else if !buzon.is_empty() {
-        rutas.extend(
-            lineas_pm(&foco, buzon)
-                .iter()
-                .map(|l| foco.join("lines").join(format!("{l}.md"))),
-        );
+    if let Some(epica) = epica {
+        rutas.push(epica.to_path_buf());
     }
     let mut flags = Vec::new();
     for ruta in rutas {
@@ -82,6 +77,13 @@ fn banderas(
         }
         match leer(&ruta) {
             Ok(Some(texto)) => {
+                // A real EPIC.md is prose plus a directive table, not a focus
+                // file: only a focus-shaped epic is linted.
+                let es_epica = ruta.file_name().is_some_and(|n| n == "EPIC.md");
+                let tiene_forma = texto.contains("**Level:**") || texto.contains("**State:**");
+                if es_epica && !tiene_forma {
+                    continue;
+                }
                 for f in revisar(&texto, 60, 12000) {
                     flags.push(format!(
                         "[ancla] {}: {f}",
@@ -126,13 +128,40 @@ fn hijo_pendientes(raiz: &std::path::Path, buzon: &str) -> Option<String> {
     String::from_utf8(salida.stdout).ok()
 }
 
+/// Open commitments of the mailbox, one short line each (best effort: an
+/// unreadable inbox never blocks the anchor).
+fn compromisos(ent: &dyn Entorno, proyecto: &std::path::Path, buzon: &str) -> Vec<String> {
+    if buzon.is_empty() {
+        return Vec::new();
+    }
+    let Ok(inbox) = raiz_pendientes(ent, proyecto) else {
+        return Vec::new();
+    };
+    crate::compromiso::mios_lines(&inbox, buzon).unwrap_or_default()
+}
+
 pub fn run(args: &[String]) -> i32 {
     let mut proyecto: Option<&str> = None;
-    for arg in args {
-        if arg.starts_with('-') || proyecto.is_some() {
-            return uso();
+    let mut epica_arg: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--epic" => {
+                let Some(nombre) = args.get(i + 1) else {
+                    return uso();
+                };
+                epica_arg = Some(nombre.clone());
+                i += 2;
+            }
+            a if a.starts_with('-') => return uso(),
+            a => {
+                if proyecto.is_some() {
+                    return uso();
+                }
+                proyecto = Some(a);
+                i += 1;
+            }
         }
-        proyecto = Some(arg);
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let raiz = match &proyecto {
@@ -150,26 +179,32 @@ pub fn run(args: &[String]) -> i32 {
     let sistema = Sistema;
     let buzon = sistema.var("AGENT_RELAY_BUZON").unwrap_or_default();
     let buzon = buzon.trim();
-    let linea = sistema.var("PM_LINE").unwrap_or_default();
-    let linea = linea.trim().to_string();
-    let linea = if linea.is_empty() { None } else { Some(linea) };
-    let po = match buzon_po(&raiz) {
-        Ok(po) => po,
+    let foco = match focus_dir(&sistema, &raiz) {
+        Ok(foco) => foco,
         Err(e) => {
             eprintln!("relay ancla: {e}");
             return 1;
         }
     };
-    let ancla = match texto_turno(&sistema, &raiz, buzon, linea.as_deref(), &po) {
-        Ok(texto) => texto,
-        Err(e) => {
-            eprintln!("relay ancla: {e}");
-            return 1;
-        }
+    let epica = match epica_arg {
+        Some(nombre) => Some(epica_nombrada(&gestion_de(&foco), &nombre)),
+        None => epica_de(&raiz),
     };
-    let cuerpo = bloque(&sistema, &raiz, buzon);
-    println!("{ancla}\n\n{cuerpo}");
-    for flag in banderas(&sistema, &raiz, buzon, linea.as_deref()) {
+    let mut partes = vec![ancla_en_foco(&foco, epica.as_deref())];
+    // The supervisor is the PO: without a mailbox in the environment, its
+    // commitments are still the ones to show.
+    let titular = if buzon.is_empty() {
+        buzon_po(&raiz).unwrap_or_default()
+    } else {
+        buzon.to_string()
+    };
+    let comprometidos = compromisos(&sistema, &raiz, &titular);
+    if !comprometidos.is_empty() {
+        partes.push(format!("[compromiso]\n{}", comprometidos.join("\n")));
+    }
+    partes.push(bloque(&sistema, &raiz, buzon));
+    println!("{}", partes.join("\n\n"));
+    for flag in banderas(&sistema, &raiz, epica.as_deref()) {
         println!("{flag}");
     }
     0

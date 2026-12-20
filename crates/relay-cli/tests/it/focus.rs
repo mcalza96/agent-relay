@@ -1,0 +1,147 @@
+//! FOCO-SIN-LINEAS: the focus stays at two levels, project and epic; the
+//! legacy `focus/lines/` is ignored with one warning and never checked.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static CONTADOR: AtomicU64 = AtomicU64::new(0);
+
+const PROJECT: &str = "# Focus of project DEMO\n\n**Level:** project\n**State:** active\n\n## Objective\n\n> probar el ancla\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | objective | project | probar el ancla | 2026-12-09 | — | in force |\n";
+const EPIC: &str = "# Focus of epic ui\n\n**Level:** epic\n**State:** active\n\n## Objective\n\n> mandar la epica ui\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-10 | objective | epic | mandar la epica ui | 2026-12-09 | — | in force |\n";
+/// A line file that would flag if anyone still read it: bad state and an
+/// executed directive left in the anchor.
+const LINEA: &str = "# Focus of line ui\n\n**Level:** line\n**State:** roto\n**PM:** PM-ui\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-7 | objective | line | mandar la linea ui | 2026-12-09 | — | executed (rep.md) |\n";
+
+fn gestion() -> PathBuf {
+    let n = CONTADOR.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("relay-focus-{n}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(dir.join("focus").join("lines")).unwrap();
+    std::fs::create_dir_all(dir.join("epic-ui")).unwrap();
+    std::fs::write(
+        dir.join(".agent-relay").join("local.toml"),
+        format!("gestion = '{}'\n", dir.display()),
+    )
+    .unwrap();
+    std::fs::write(dir.join("focus").join("PROJECT.md"), PROJECT).unwrap();
+    std::fs::write(dir.join("epic-ui").join("EPIC.md"), EPIC).unwrap();
+    std::fs::write(dir.join("focus").join("lines").join("ui.md"), LINEA).unwrap();
+    dir
+}
+
+/// `relay <args> <dir>` with the turn identity cleared.
+fn relay(args: &[&str], dir: &Path) -> (i32, String, String) {
+    let mut cmd = relay_core::testkit::bin::relay!();
+    cmd.args(args).arg(dir);
+    for var in [
+        "AGENT_RELAY_BUZON",
+        "PM_LINE",
+        "SCRUM_GESTION",
+        "GESTION",
+        "SCRUM_TEST_REPO",
+        "SCRUM_TEST_GESTION_DIR",
+    ] {
+        cmd.env_remove(var);
+    }
+    let salida = cmd.output().unwrap();
+    (
+        salida.status.code().unwrap_or(1),
+        String::from_utf8_lossy(&salida.stdout).into_owned(),
+        String::from_utf8_lossy(&salida.stderr).into_owned(),
+    )
+}
+
+fn cuenta(texto: &str, patrón: &str) -> usize {
+    texto.matches(patrón).count()
+}
+
+#[test]
+fn anchor_sin_linea_imprime_proyecto_y_epica() {
+    let dir = gestion();
+    let (rc, texto, _) = relay(&["focus", "anchor"], &dir.join("epic-ui"));
+    assert_eq!(rc, 0);
+    assert!(
+        texto.contains(&format!(
+            "<!-- {} -->",
+            dir.join("focus").join("PROJECT.md").display()
+        )),
+        "trae el proyecto:\n{texto}"
+    );
+    assert!(texto.contains("probar el ancla"), "palabras del proyecto");
+    assert!(
+        texto.contains(&format!(
+            "<!-- {} -->",
+            dir.join("epic-ui").join("EPIC.md").display()
+        )),
+        "trae la épica:\n{texto}"
+    );
+    assert!(texto.contains("mandar la epica ui"), "palabras de la épica");
+    assert_eq!(
+        cuenta(&texto, "[focus]"),
+        1,
+        "un aviso único por focus/lines/:\n{texto}"
+    );
+    assert!(
+        texto.contains("focus/lines") && texto.contains("is ignored"),
+        "el aviso nombra focus/lines/:\n{texto}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn check_no_menciona_lineas_y_las_ignora() {
+    let dir = gestion();
+    let (rc, texto, _) = relay(&["focus", "check"], &dir);
+    assert_eq!(rc, 0, "nada que marcar fuera de líneas:\n{texto}");
+    assert!(
+        !texto.contains("lines/ui.md") && !texto.contains("level 'line'"),
+        "no menciona el nivel de línea:\n{texto}"
+    );
+    assert!(
+        !texto.contains("D-7") && !texto.contains("state \"roto\""),
+        "no revisa el archivo de línea:\n{texto}"
+    );
+    assert_eq!(
+        cuenta(&texto, "[focus]"),
+        1,
+        "un aviso único por focus/lines/:\n{texto}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn el_flag_line_ya_no_existe() {
+    let dir = gestion();
+    let (rc, _, _) = relay(&["focus", "anchor", "--line", "ui"], &dir);
+    assert_eq!(rc, 2, "--line es error de uso");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn claim_no_pide_by_y_cuenta_las_epicas() {
+    let dir = gestion();
+    let (rc, texto, _) = relay(&["focus", "claim", "D", "--repo"], &dir);
+    assert_eq!(rc, 0);
+    assert_eq!(texto.trim(), "D-11", "D-1 y D-10 tomados, sigue D-11");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn archivar_trabaja_sobre_la_epica() {
+    let dir = gestion();
+    let ejecutada = format!(
+        "{EPIC}| D-11 | decision | epic | ya hecha | 2026-12-10 | — | executed (rep.md) |\n"
+    );
+    std::fs::write(dir.join("epic-ui").join("EPIC.md"), ejecutada).unwrap();
+    for ruta in [&dir, &dir.join("epic-ui")] {
+        let (rc, texto, _) = relay(&["focus", "archivar", "--dry-run"], ruta);
+        assert_eq!(rc, 0);
+        assert!(
+            texto.contains("EPIC.md: 1 directivas a ## Archived"),
+            "archiva la fila ejecutada de la épica desde {}:\n{texto}",
+            ruta.display()
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -79,26 +79,39 @@ pub const KINDS: [&str; 4] = ["objective", "constraint", "nuance", "decision"];
 /// zero-or-several objectives in force.
 pub fn check_texto(nombre: &str, texto: &str) -> Vec<String> {
     let mut flags = Vec::new();
+    // EPIC.md is the epic level by name: its header is prose, not the
+    // project file's shape, so only a declared Level/State is validated.
+    let es_epica = nombre.ends_with("EPIC.md");
     let estado = header(texto, "State").unwrap_or_default();
     let estado_ok = ["active", "paused"].contains(&estado.to_lowercase().as_str())
         || (estado.to_lowercase().starts_with("closed (") && estado.ends_with(')'));
     // Python reports missing/invalid state first.
     if header(texto, "State").is_none() {
-        flags.push("no \"**State:**\" line (active, paused, or closed (YYYY-MM-DD))".to_string());
+        if !es_epica {
+            flags.push(
+                "no \"**State:**\" line (active, paused, or closed (YYYY-MM-DD))".to_string(),
+            );
+        }
     } else if !estado_ok {
         flags.push(format!(
             "state {estado:?}: expected active, paused, or closed (YYYY-MM-DD)"
         ));
     }
     let nivel = header(texto, "Level").unwrap_or_default();
-    if nivel == "epic" {
+    if nivel == "line" {
         flags.push(
-            "level 'epic': the epic level is gone; its objective lives in the epic's EPIC.md"
+            "level 'line': the line level is gone; its directives live in the epic's EPIC.md"
                 .to_string(),
         );
-    } else if nivel != "project" && nivel != "line" {
+    } else if nivel.is_empty() {
+        if !es_epica {
+            flags.push(
+                "level None: expected a \"**Level:**\" line with project or epic".to_string(),
+            );
+        }
+    } else if nivel != "project" && nivel != "epic" {
         flags.push(format!(
-            "level {nivel:?}: expected a \"**Level:**\" line with project or line"
+            "level {nivel:?}: expected a \"**Level:**\" line with project or epic"
         ));
     }
     // Directive rows in the anchor only (like `directives(anchor)`).
@@ -166,7 +179,7 @@ pub fn check_texto(nombre: &str, texto: &str) -> Vec<String> {
             en_fuerza.push(id.to_string());
         }
     }
-    if en_fuerza.len() != 1 {
+    if (!ids.is_empty() || !es_epica) && en_fuerza.len() != 1 {
         let nombres = if en_fuerza.is_empty() {
             "none".to_string()
         } else {
@@ -187,7 +200,26 @@ pub fn check_texto(nombre: &str, texto: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod pruebas {
-    use super::es_fin_ancla;
+    use super::{check_texto, es_fin_ancla};
+
+    const EPICA: &str = "# E\n\n**Level:** epic\n**State:** active\n\n| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n|---|---|---|---|---|---|---|\n| D-1 | objective | epic | x | 2026-12-09 | — | in force |\n";
+
+    #[test]
+    fn nivel_de_epica_vale_y_linea_no() {
+        assert_eq!(check_texto("epic-x/EPIC.md", EPICA), Vec::<String>::new());
+        let linea = EPICA.replace("**Level:** epic", "**Level:** line");
+        assert!(
+            check_texto("focus/lines/ui.md", &linea)
+                .iter()
+                .any(|f| f.contains("line level is gone")),
+            "el nivel de línea ya no existe"
+        );
+        // A prose EPIC.md (no Level/State, no directive rows) is not flagged.
+        assert_eq!(
+            check_texto("epic-x/EPIC.md", "# E\n\nprosa\n"),
+            Vec::<String>::new()
+        );
+    }
 
     #[test]
     fn fin_ancla_unica_cierra_archivo_y_bitacora() {
