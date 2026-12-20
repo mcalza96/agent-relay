@@ -333,9 +333,12 @@ mod arbol_antes_de_cola {
     /// The machine registry of the test: slots and disk floor isolated.
     fn maquina(dir: &Path) {
         std::fs::create_dir_all(dir).unwrap();
+        // The floor must stay positive: `disco_min_gb_en` treats 0 as unset
+        // and falls back to the 20 GB default, which blocks the tree on a
+        // small volume (the test only needs the guard not to refuse).
         std::fs::write(
             dir.join("config.toml"),
-            "[topes]\ngate_disco_min_gb = 0.0\n[resources]\nheavy_slots = 1\n",
+            "[topes]\ngate_disco_min_gb = 0.001\n[resources]\nheavy_slots = 1\n",
         )
         .unwrap();
     }
