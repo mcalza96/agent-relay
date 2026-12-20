@@ -130,7 +130,7 @@ fn el_aviso_caducado_no_sale_y_el_vigente_si() {
 /// The transport decides nothing on its own: no timers in the module.
 #[test]
 fn el_transporte_no_trae_temporizadores() {
-    let fuente = include_str!("../src/despertar_opencode.rs");
+    let fuente = include_str!("../../src/despertar_opencode.rs");
     for palabra in ["sleep", "loop", "interval"] {
         assert!(
             !fuente.contains(palabra),

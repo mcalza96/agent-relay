@@ -8,9 +8,7 @@
 
 use relay_core::Transicion;
 
-#[macro_use]
-#[path = "helpers/pasos.rs"]
-mod pasos;
+use crate::pasos;
 
 use pasos::*;
 

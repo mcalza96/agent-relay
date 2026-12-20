@@ -840,9 +840,9 @@ fn no_test_creates_a_git_repo_outside_testkit_repo() {
         "relay-cli/tests/it/tablero_al_dia_cli.rs",
         "relay-cli/tests/it/turn_end_progreso.rs",
         "relay-dist/src/snapshot.rs",
-        "relay-dist/tests/dist_build.rs",
-        "relay-dist/tests/dist_publish.rs",
-        "relay-dist/tests/firma.rs",
+        "relay-dist/tests/it/dist_build.rs",
+        "relay-dist/tests/it/dist_publish.rs",
+        "relay-dist/tests/it/firma.rs",
         "relay-engine/tests/it/alarma_merge.rs",
         "relay-engine/tests/it/auto_prompt.rs",
         "relay-engine/tests/it/aviso_pr.rs",
@@ -901,15 +901,15 @@ fn no_test_creates_a_git_repo_outside_testkit_repo() {
         "relay-gate/tests/it/recursos_pesados.rs",
         "relay-gate/tests/it/recycled_target.rs",
         "relay-gate/tests/it/seleccion_repo.rs",
-        "relay-git/tests/no_editor.rs",
+        "relay-git/tests/it/no_editor.rs",
         "relay-request/src/lineas.rs",
-        "relay-request/tests/lineas_abrir.rs",
-        "relay-request/tests/lineas_cierre.rs",
-        "relay-request/tests/lineas_descarte.rs",
-        "relay-request/tests/lineas_integra.rs",
-        "relay-request/tests/lineas_limpia.rs",
-        "relay-request/tests/lineas_remotas.rs",
-        "relay-request/tests/lineas_sync.rs",
+        "relay-request/tests/it/lineas_abrir.rs",
+        "relay-request/tests/it/lineas_cierre.rs",
+        "relay-request/tests/it/lineas_descarte.rs",
+        "relay-request/tests/it/lineas_integra.rs",
+        "relay-request/tests/it/lineas_limpia.rs",
+        "relay-request/tests/it/lineas_remotas.rs",
+        "relay-request/tests/it/lineas_sync.rs",
     ];
 
     const VIOLADORES: &[&str] = &[
@@ -941,7 +941,7 @@ fn no_test_creates_a_git_repo_outside_testkit_repo() {
         "relay-gate/tests/it/disco.rs",
         "relay-gate/tests/it/recursos_cache.rs",
         "relay-gate/tests/it/recycled_target.rs",
-        "relay-git/tests/no_editor.rs",
+        "relay-git/tests/it/no_editor.rs",
     ];
 
     // El trinquete solo se achica: cada entrada activa viene de la base.
@@ -1294,7 +1294,7 @@ const DOBLES: &[ReglaDoble] = &[
         nombre: "epoch",
         dueno: "relay-avisos/src/testkit.rs",
         linea_base: &[
-            "relay-avisos/tests/envio.rs",
+            "relay-avisos/tests/it/envio.rs",
             "relay-engine/tests/it/aviso_pr.rs",
             "relay-engine/tests/it/aviso_pr_cubre.rs",
             "relay-engine/tests/it/aviso_pr_mapa.rs",
@@ -1305,7 +1305,7 @@ const DOBLES: &[ReglaDoble] = &[
             "relay-engine/tests/it/registro_completar.rs",
             "relay-engine/tests/it/registro_pr.rs",
             "relay-engine/tests/it/registro_rework_hereda.rs",
-            "relay-request/tests/alarmas.rs",
+            "relay-request/tests/it/alarmas.rs",
         ],
         violadores: &[],
     },
@@ -1521,4 +1521,123 @@ fn merge_base_lives_only_in_ancestro() {
             "exception {e} no longer calls merge-base: remove it from the list"
         );
     }
+}
+
+/// TESTS-UN-BINARIO-POR-CRATE (owner 2026-12-19): every `tests/*.rs` was its
+/// own test binary, linked against the whole tree on every gate (~125 links a
+/// run, and sccache does not cache a link). Every crate with integration
+/// tests ships them as one binary: `autotests = false` plus a single
+/// `[[test]]` at `tests/it/main.rs`, its layout kept closed by
+/// `relay_core::testkit::layout::single_binary`. Crates allowed more than one
+/// binary; the list only shrinks.
+const MORE_THAN_ONE_TEST_BINARY: &[&str] = &[];
+
+/// The command that moves a crate's stray tests under `tests/it/`.
+const ONE_BINARY_FIX: &str = "sh scripts/consolidate-tests.sh";
+
+/// The crate under `crates` has integration tests: a `tests/*.rs` or a
+/// `tests/<dir>/main.rs` (each one a binary cargo would discover).
+fn has_integration_tests(tests: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(tests) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let path = e.path();
+        if path.is_dir() {
+            path.join("main.rs").is_file()
+        } else {
+            path.extension().is_some_and(|x| x == "rs")
+        }
+    })
+}
+
+/// One line per crate under `crates` that does not ship its integration tests
+/// as one binary, and one per `allowed` entry that already does (stale).
+fn one_binary_verdict(crates: &Path, allowed: &[&str]) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(crates)
+        .expect("read crates/")
+        .flatten()
+        .filter(|e| e.path().join("Cargo.toml").is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    let mut problems = Vec::new();
+    for krate in &names {
+        let dir = crates.join(krate);
+        let tests = dir.join("tests");
+        if !has_integration_tests(&tests) {
+            continue;
+        }
+        let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).expect("read Cargo.toml");
+        let lines: Vec<&str> = manifest.lines().map(str::trim).collect();
+        let mut drift = Vec::new();
+        if !lines.contains(&"autotests = false") {
+            drift.push("Cargo.toml lacks `autotests = false`".to_string());
+        }
+        let targets = lines.iter().filter(|l| **l == "[[test]]").count();
+        if targets != 1 || !lines.contains(&"path = \"tests/it/main.rs\"") {
+            drift.push(format!(
+                "Cargo.toml declares {targets} [[test]] target(s); expected one, \
+                 name = \"it\", path = \"tests/it/main.rs\""
+            ));
+        }
+        if let Err(e) = relay_core::testkit::layout::single_binary(
+            &tests,
+            &[],
+            &format!("{ONE_BINARY_FIX} {krate}"),
+        ) {
+            drift.push(e);
+        }
+        let is_allowed = allowed.contains(&krate.as_str());
+        if !drift.is_empty() && !is_allowed {
+            problems.push(format!(
+                "crates/{krate}: integration tests are not one binary: {}",
+                drift.join("; ")
+            ));
+        }
+        if drift.is_empty() && is_allowed {
+            problems.push(format!(
+                "crates/{krate} already ships one test binary: drop it from \
+                 MORE_THAN_ONE_TEST_BINARY (the list only shrinks)"
+            ));
+        }
+    }
+    problems
+}
+
+#[test]
+fn every_crate_ships_its_integration_tests_as_one_binary() {
+    let problems = one_binary_verdict(&workspace_root().join("crates"), MORE_THAN_ONE_TEST_BINARY);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn the_one_binary_lock_names_a_crate_with_two_binaries_and_passes_one() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let krate = tmp.path().join("relay-x");
+    std::fs::create_dir_all(krate.join("tests")).expect("mkdir");
+    std::fs::write(krate.join("Cargo.toml"), "[package]\nname = \"relay-x\"\n").expect("write");
+    std::fs::write(krate.join("tests/a.rs"), "").expect("write");
+    std::fs::write(krate.join("tests/b.rs"), "").expect("write");
+    let problems = one_binary_verdict(tmp.path(), &[]);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("crates/relay-x"), "{problems:?}");
+    assert!(problems[0].contains("autotests = false"), "{problems:?}");
+
+    std::fs::create_dir_all(krate.join("tests/it")).expect("mkdir");
+    for f in ["a.rs", "b.rs"] {
+        std::fs::rename(krate.join("tests").join(f), krate.join("tests/it").join(f)).expect("mv");
+    }
+    std::fs::write(krate.join("tests/it/main.rs"), "mod a;\nmod b;\n").expect("write");
+    std::fs::write(
+        krate.join("Cargo.toml"),
+        "[package]\nname = \"relay-x\"\nautotests = false\n\n[[test]]\nname = \"it\"\npath = \"tests/it/main.rs\"\n",
+    )
+    .expect("write");
+    assert!(one_binary_verdict(tmp.path(), &[]).is_empty());
+    let stale = one_binary_verdict(tmp.path(), &["relay-x"]);
+    assert!(
+        stale.len() == 1 && stale[0].contains("drop it"),
+        "{stale:?}"
+    );
 }

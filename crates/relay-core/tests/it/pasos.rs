@@ -86,6 +86,9 @@ macro_rules! paso {
         Evento::$v { pedido: $p.id().clone(), $($f : $x,)* actor: actor(), en: en() }
     };
 }
+// One `it` binary: the modules reach the macro by path (`use pasos::*`),
+// not by `#[macro_use]` textual order.
+pub(crate) use paso;
 
 pub fn ev(p: &Pedido, s: &S) -> Evento {
     match s {

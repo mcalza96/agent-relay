@@ -145,13 +145,17 @@ pub mod layout {
     }
 
     /// `Err` names the drift under `tests_dir`: a root `.rs` other than
-    /// `standalone` (a binary declared on purpose), a `tests/it` file without
-    /// its `mod` line, or a `mod` line without its file; `fix` is the command
-    /// that repairs it.
+    /// `standalone` (a binary declared on purpose), a `tests/<dir>/main.rs`
+    /// outside `it` (the directory form of a binary), a `tests/it` file
+    /// without its `mod` line, or a `mod` line without its file; `fix` is the
+    /// command that repairs it.
     pub fn single_binary(tests_dir: &Path, standalone: &[&str], fix: &str) -> Result<(), String> {
         let strays: Vec<String> = names(tests_dir)?
             .into_iter()
-            .filter(|n| n.ends_with(".rs") && !standalone.contains(&n.as_str()))
+            .filter(|n| {
+                let binary_dir = n != "it" && tests_dir.join(n).join("main.rs").is_file();
+                (n.ends_with(".rs") || binary_dir) && !standalone.contains(&n.as_str())
+            })
             .collect();
         if !strays.is_empty() {
             return Err(format!(
