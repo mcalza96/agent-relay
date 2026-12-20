@@ -51,27 +51,11 @@ pub(crate) fn cupo_de(entrada: &super::armar::Entrada, root: &Path) -> Cupo {
     Cupo { puede, motivo }
 }
 
-thread_local! {
-    /// Set while this thread computes another gestion's demand: the nested
-    /// gather must not compute demands again (two stale gestiones would
-    /// recurse into each other); it falls back to the memo, fail-closed.
-    static CALCULANDO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Clears [`CALCULANDO`] even if the nested gather panics.
-struct FinCalculo;
-
-impl Drop for FinCalculo {
-    fn drop(&mut self) {
-        CALCULANDO.with(|c| c.set(false));
-    }
-}
-
 /// Whether another gestion has something launchable, quota aside.
 ///
 /// A fresh memo answers. Otherwise the reader computes it (the gestion's
 /// rows before the machine quota, any without a motive) and memoizes it for
-/// one sweep. Unknown clock or a nested call: fail-closed, demand.
+/// one sweep. Unknown clock: fail-closed, demand.
 fn demanda_de(
     entrada: &super::armar::Entrada,
     memo_dir: &Path,
@@ -109,11 +93,6 @@ pub fn demanda_de_otra(
         // A registered gestion without a mailbox can queue nothing.
         return false;
     }
-    if CALCULANDO.with(std::cell::Cell::get) {
-        return true;
-    }
-    CALCULANDO.with(|c| c.set(true));
-    let _fin = FinCalculo;
     let otra = super::armar::Entrada {
         gestion: Path::new(gestion),
         casa,
@@ -125,7 +104,9 @@ pub fn demanda_de_otra(
     // One refs read per repository and the on-disk main memo, not a
     // `rev-parse` per line record per other project (CPU-RELAY).
     let diffs = super::diffs::CacheDiffs::persistente(Path::new(gestion));
-    let proyeccion = super::armar::leer(&otra, &diffs);
+    // Demand is evaluated before the quota, so the other gestion's own
+    // quota (and its own demand question) is never computed here.
+    let proyeccion = super::armar::leer_sin_cupo(&otra, &diffs);
     let demanda = crate::lanzables::evaluar_sin_cupo(&proyeccion)
         .iter()
         .any(|f| f.motivo.is_none());

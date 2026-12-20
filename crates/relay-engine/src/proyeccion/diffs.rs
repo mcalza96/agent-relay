@@ -68,37 +68,139 @@ impl Diffs for CliDiffs {
 /// reading. [`CacheDiffs::persistente`] adds the on-disk git memo
 /// (`relay_git::MemoGit`): SHAs already seen in `origin/main` answer
 /// without git.
+///
+/// Inside an open [`Pasada`] the instance of a gestion is shared by every
+/// reader of the pass (MOTOR-PASADA-COMPARTIDA) and also remembers the
+/// pass's gather and order map of that gestion, each valid while its input
+/// fingerprint ([`super::huella`]) stays the same.
+#[derive(Default, Clone)]
+pub struct CacheDiffs(std::rc::Rc<Memo>);
+
+/// Shared state of a [`CacheDiffs`].
 #[derive(Default)]
-pub struct CacheDiffs(
-    std::cell::RefCell<
+struct Memo {
+    main: std::cell::RefCell<
         std::collections::HashMap<String, Option<std::collections::BTreeSet<String>>>,
     >,
-    std::cell::RefCell<Option<relay_git::MemoGit>>,
-);
+    git: std::cell::RefCell<Option<relay_git::MemoGit>>,
+    reunion: Recuerdo<super::armar::Reunion>,
+    orden: Recuerdo<crate::launch_check::MapaOrden>,
+}
 
-impl CacheDiffs {
-    /// Memo-backed gather: positives persist under `<base>/.relay/`
-    /// (`base` is the `inbox` or the gestion itself).
-    pub fn persistente(base: &Path) -> Self {
-        CacheDiffs(
-            std::cell::RefCell::new(std::collections::HashMap::new()),
-            std::cell::RefCell::new(Some(relay_git::MemoGit::cargar(base))),
-        )
+/// One remembered value with the input fingerprint it was computed under.
+type Recuerdo<T> = std::cell::RefCell<Option<(u64, std::rc::Rc<T>)>>;
+
+/// The value of `celda` when `huella` still matches, else `calcular`'s,
+/// remembered under `huella`. No borrow is held while computing.
+fn recordar<T>(celda: &Recuerdo<T>, huella: u64, calcular: impl FnOnce() -> T) -> std::rc::Rc<T> {
+    if let Some((h, v)) = celda.borrow().as_ref() {
+        if *h == huella {
+            return std::rc::Rc::clone(v);
+        }
     }
+    let v = std::rc::Rc::new(calcular());
+    *celda.borrow_mut() = Some((huella, std::rc::Rc::clone(&v)));
+    v
 }
 
 impl CacheDiffs {
+    /// Memo-backed gather: positives persist under `<base>/.relay/`
+    /// (`base` is the `inbox` or the gestion itself). Inside an open
+    /// [`Pasada`] every caller over the same `base` gets the same instance.
+    pub fn persistente(base: &Path) -> Self {
+        Self::en_pasada(base).unwrap_or_else(|| Self::nueva(base))
+    }
+
+    fn nueva(base: &Path) -> Self {
+        CacheDiffs(std::rc::Rc::new(Memo {
+            git: std::cell::RefCell::new(Some(relay_git::MemoGit::cargar(base))),
+            ..Memo::default()
+        }))
+    }
+
+    /// The pass's shared instance over `base`, or `None` outside a pass.
+    pub(crate) fn en_pasada(base: &Path) -> Option<Self> {
+        PASADA.with(|p| {
+            let mut p = p.borrow_mut();
+            let mapa = p.as_mut()?;
+            Some(
+                mapa.entry(super::rutas::realpath(base))
+                    .or_insert_with(|| Self::nueva(base))
+                    .clone(),
+            )
+        })
+    }
+
+    /// The gather of the pass while `huella` holds (see [`recordar`]).
+    pub(crate) fn reunion(
+        &self,
+        huella: u64,
+        calcular: impl FnOnce() -> super::armar::Reunion,
+    ) -> std::rc::Rc<super::armar::Reunion> {
+        recordar(&self.0.reunion, huella, calcular)
+    }
+
+    /// The order map of the pass while `huella` holds (see [`recordar`]).
+    pub(crate) fn orden(
+        &self,
+        huella: u64,
+        calcular: impl FnOnce() -> crate::launch_check::MapaOrden,
+    ) -> std::rc::Rc<crate::launch_check::MapaOrden> {
+        recordar(&self.0.orden, huella, calcular)
+    }
+
     /// Every commit of `origin/main` in `repo`, read once (`rev-list`).
     fn main_de(&self, repo: &str) -> Option<std::collections::BTreeSet<String>> {
-        if let Some(c) = self.0.borrow().get(repo) {
+        if let Some(c) = self.0.main.borrow().get(repo) {
             return c.clone();
         }
         let leidos = relay_git::GitCli
             .correr(Path::new(repo), &["rev-list", "origin/main"])
             .ok()
             .map(|s| s.lines().map(|l| l.trim().to_ascii_lowercase()).collect());
-        self.0.borrow_mut().insert(repo.to_string(), leidos.clone());
+        self.0
+            .main
+            .borrow_mut()
+            .insert(repo.to_string(), leidos.clone());
         leidos
+    }
+}
+
+thread_local! {
+    /// The open pass of this thread: one [`CacheDiffs`] per gestion path.
+    static PASADA: std::cell::RefCell<Option<std::collections::BTreeMap<String, CacheDiffs>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// One engine pass (MOTOR-PASADA-COMPARTIDA): while it lives, the gather of
+/// each gestion and its order map are computed once and shared by every
+/// consumer of the pass (drain board, stuck tickets, machine quota,
+/// launcher), recomputed only when their inputs change. Dropping it
+/// forgets everything; a nested `abrir` joins the open pass.
+pub struct Pasada {
+    propia: bool,
+}
+
+impl Pasada {
+    /// Opens the pass of this thread, or joins the one already open.
+    #[must_use]
+    pub fn abrir() -> Self {
+        PASADA.with(|p| {
+            let mut p = p.borrow_mut();
+            let propia = p.is_none();
+            if propia {
+                *p = Some(std::collections::BTreeMap::new());
+            }
+            Pasada { propia }
+        })
+    }
+}
+
+impl Drop for Pasada {
+    fn drop(&mut self) {
+        if self.propia {
+            PASADA.with(|p| *p.borrow_mut() = None);
+        }
     }
 }
 
@@ -112,7 +214,7 @@ impl Diffs for CacheDiffs {
     fn is_on_main(&self, repo: &str, sha: &str) -> bool {
         // Con memo persistente el positivo sale del disco: `origin/main`
         // se lee una vez por instancia y lo comparten todos los lectores.
-        if let Some(memo) = self.1.borrow_mut().as_mut() {
+        if let Some(memo) = self.0.git.borrow_mut().as_mut() {
             return memo.sabe_en_main(&relay_git::GitCli, Path::new(repo), sha);
         }
         // `merge-base --is-ancestor sha origin/main` is membership in its

@@ -101,7 +101,7 @@ fn another_process_still_waits_for_the_lock() {
     let marca = root.join(".lanzar").join("tomado-por-hijo");
     let guardia = candado_lanzar(&root).unwrap();
     let mut hijo = std::process::Command::new(std::env::current_exe().unwrap())
-        .arg("lock_child_takes_the_lock_after_release")
+        .arg("candado_lanzar_reentrancia::lock_child_takes_the_lock_after_release")
         .arg("--exact")
         .arg("--nocapture")
         .env("RELAY_CANDADO_CHILD_ROOT", &root)

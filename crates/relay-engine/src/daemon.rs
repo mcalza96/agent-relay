@@ -335,7 +335,7 @@ fn correr_pasos(
     ms_reconciliar: &mut Duration,
     ms_reglas: &mut Duration,
 ) {
-    let listadas = crate::forja_memo::ListadoForja::compartido();
+    let listadas = crate::forja_memo::ListadoForja::de_pasada();
     for paso in p.pasos.into_iter().flatten() {
         paso.forja_compartida(std::rc::Rc::clone(&listadas));
         let marca_paso = Instant::now();
@@ -391,6 +391,8 @@ pub fn tick_acotado(cfg: TickAcotado<'_>) -> ReporteTick {
         mut reconciliar,
         mut motor,
     } = cfg;
+    // One gather per project for every consumer of this pass.
+    let _pasada = crate::proyeccion::Pasada::abrir();
     let mut reporte = ReporteTick::default();
     let inicio = Instant::now();
     let (mut ms_drenar, mut ms_reconciliar, mut ms_reglas) =
@@ -456,6 +458,10 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         mut motor,
         tmp_roots,
     } = cfg;
+    // One gather and one order map per project for every consumer of this
+    // pass: drain board, stuck tickets, machine quota and launcher
+    // (MOTOR-PASADA-COMPARTIDA).
+    let _pasada = crate::proyeccion::Pasada::abrir();
     let mut reporte = ReporteTick::default();
     let inicio = Instant::now();
     let mut ms_drenar = Duration::ZERO;
@@ -880,4 +886,255 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
 /// Owner pid re-read from the lease file at escalation time.
 fn plazos_dueno(id: &str) -> Option<i32> {
     Arriendo::leer(Path::new(id)).map(|a| a.pid)
+}
+
+#[cfg(test)]
+mod pasada_compartida {
+    #![allow(clippy::unwrap_used)]
+    //! MOTOR-PASADA-COMPARTIDA: one full pass gathers each project's
+    //! launch projection and scans its order map once, however many
+    //! consumers (drain board, stuck tickets, machine quota, launcher) ask.
+
+    use super::{tick, Avisar, Tick};
+    use crate::legacy_pass::{ChildOutcome, ChildRunner};
+    use crate::proyeccion::conteo;
+    use std::path::{Path, PathBuf};
+
+    struct SinAvisos;
+    impl Avisar for SinAvisos {
+        fn avisar(&mut self, _: &Path, _: &str, _: &str, _: Option<&str>, _: &str, _: &str) {}
+    }
+
+    struct RunnerOk;
+    impl ChildRunner for RunnerOk {
+        fn run_pass(&mut self, _: &[String], _: u64) -> Result<ChildOutcome, String> {
+            Ok(ChildOutcome {
+                code: 0,
+                output: String::new(),
+                timed_out: false,
+            })
+        }
+    }
+
+    /// A registered project whose only ticket is a seed (never launches).
+    fn proyecto(dir: &Path, nombre: &str) -> (PathBuf, PathBuf) {
+        let repo = dir.join(format!("{nombre}-repo"));
+        let gestion = dir.join(format!("{nombre}-gestion"));
+        std::fs::create_dir_all(repo.join(".agent-relay")).unwrap();
+        std::fs::write(repo.join(".agent-relay/proyecto.toml"), "motor = true\n").unwrap();
+        relay_core::testkit::repo::iniciar(&repo).unwrap();
+        let epic = gestion.join("epic-x");
+        std::fs::create_dir_all(epic.join("tickets")).unwrap();
+        std::fs::create_dir_all(gestion.join("inbox/.lanzar")).unwrap();
+        std::fs::write(
+            epic.join("STATUS.md"),
+            "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n\
+             |---|---|---|---|---|---|---|\n\
+             | S-1 | pm/a |  | pending |  |  |  |\n",
+        )
+        .unwrap();
+        std::fs::write(epic.join("tickets/S-1.md"), "# S-1\nestado: semilla\n").unwrap();
+        drop(relay_log::conectar(&relay_log::ruta_db(&gestion.join("inbox"))).unwrap());
+        (repo, gestion)
+    }
+
+    #[test]
+    fn one_pass_gathers_each_project_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let casa = tmp.path().join("casa");
+        std::fs::create_dir_all(&casa).unwrap();
+        let proyectos: Vec<_> = ["a", "b", "c"]
+            .iter()
+            .map(|n| proyecto(tmp.path(), n))
+            .collect();
+        let registro: String = proyectos
+            .iter()
+            .map(|(r, g)| {
+                format!(
+                    "[[proyecto]]\nrepo = '{}'\ngestion = '{}'\n",
+                    r.display(),
+                    g.display()
+                )
+            })
+            .collect();
+        std::fs::write(casa.join("proyectos.toml"), registro).unwrap();
+        conteo::reiniciar();
+        let mut runner = RunnerOk;
+        let mut motor = crate::motor_real::PasoMotor {
+            runner: &mut runner,
+            relay: PathBuf::from("relay"),
+            listadas: None,
+        };
+        let fuente: Vec<(f64, f64)> = Vec::new();
+        let _ = tick(Tick {
+            casa: &casa,
+            ahora: 1_800_000_000.0,
+            sin_latido_min: super::SIN_LATIDO_MIN,
+            drenar: true,
+            fuente: &fuente,
+            avisos: &mut SinAvisos,
+            relay_procesos: 0,
+            relay_umbral: super::RELAY_PROCESOS_ALARMA,
+            sleep_hold: None,
+            legacy: None,
+            reconciliar: None,
+            motor: Some(&mut motor),
+            tmp_roots: &[],
+        });
+        let cuentas: Vec<(usize, usize)> = proyectos
+            .iter()
+            .map(|(_, g)| (conteo::cuantas("leer", g), conteo::cuantas("mapa_orden", g)))
+            .collect();
+        eprintln!("gathers and order-map scans per project: {cuentas:?}");
+        for (leidas, mapas) in cuentas {
+            assert_eq!(leidas, 1, "one gather per project per pass");
+            assert_eq!(mapas, 1, "one order-map scan per project per pass");
+        }
+    }
+
+    /// A write between two readers of one pass (a STATUS edit, a ticket
+    /// file, a receipt row) gathers again; no write, no second gather.
+    #[test]
+    fn a_changed_input_gathers_again_within_the_pass() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, g) = proyecto(tmp.path(), "a");
+        let entrada = crate::proyeccion::Entrada {
+            gestion: &g,
+            casa: None,
+            ahora_min: None,
+            ahora_epoch: None,
+            memo_dir: Path::new(""),
+            estados: None,
+        };
+        conteo::reiniciar();
+        let _pasada = crate::proyeccion::Pasada::abrir();
+        let primera = crate::proyeccion::lanzables(&entrada);
+        let _ = crate::proyeccion::lanzables(&entrada);
+        assert_eq!(conteo::cuantas("leer", &g), 1, "same inputs, one gather");
+        std::fs::write(
+            g.join("epic-x/STATUS.md"),
+            "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n\
+             |---|---|---|---|---|---|---|\n\
+             | S-1 | pm/a |  | pending |  |  |  |\n\
+             | S-2 | pm/a |  | pending |  |  |  |\n",
+        )
+        .unwrap();
+        let segunda = crate::proyeccion::lanzables(&entrada);
+        assert_eq!(
+            conteo::cuantas("leer", &g),
+            2,
+            "a STATUS edit gathers again"
+        );
+        assert_eq!((primera.len(), segunda.len()), (1, 2));
+        assert_eq!(conteo::cuantas("mapa_orden", &g), 1, "tickets unchanged");
+        std::fs::write(g.join("epic-x/tickets/S-2.md"), "# S-2\nestado: semilla\n").unwrap();
+        let tercera = crate::proyeccion::lanzables(&entrada);
+        assert_eq!(
+            conteo::cuantas("mapa_orden", &g),
+            2,
+            "a new ticket file rescans"
+        );
+        assert_eq!(conteo::cuantas("leer", &g), 3);
+        let semilla = |filas: &[crate::lanzables::Fila]| {
+            filas.iter().any(|f| {
+                f.ticket == "S-2" && f.motivo.as_deref().is_some_and(|m| m.contains("semilla"))
+            })
+        };
+        assert!(!semilla(&segunda) && semilla(&tercera), "{tercera:?}");
+        let base = relay_log::conectar(&relay_log::ruta_db(&g.join("inbox"))).unwrap();
+        base.execute(
+            "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES('S-2--PM-a--1', '{}', 'h', '.delivery', 't')",
+            [],
+        )
+        .unwrap();
+        let _ = crate::proyeccion::lanzables(&entrada);
+        assert_eq!(
+            conteo::cuantas("leer", &g),
+            4,
+            "a receipt row gathers again"
+        );
+        drop(_pasada);
+        let _ = crate::proyeccion::lanzables(&entrada);
+        assert_eq!(
+            conteo::cuantas("leer", &g),
+            5,
+            "outside a pass every read gathers"
+        );
+    }
+}
+
+#[cfg(test)]
+mod forja_fuera_del_hilo {
+    #![allow(clippy::unwrap_used)]
+    //! MOTOR-PASADA-COMPARTIDA §2: a slow forge listing never holds a pass
+    //! past its bound; the listing arrives as a fact for the next pass.
+
+    use crate::forja_memo::{ForjaFondo, ListadoForja};
+    use std::sync::mpsc;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    fn pull(n: u64) -> relay_git::PullResumida {
+        relay_git::PullResumida {
+            numero: n,
+            rama: "r".into(),
+            head: relay_core::ids::Sha::nuevo("a".repeat(40)).unwrap(),
+            url: String::new(),
+            titulo: String::new(),
+            actualizada: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_hung_listing_does_not_hold_the_pass_and_lands_next_pass() {
+        let (soltar, espera) = mpsc::channel::<()>();
+        let espera = Mutex::new(espera);
+        let llamadas = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let contadas = Arc::clone(&llamadas);
+        let fondo = ForjaFondo::nuevo(
+            Box::new(move |_| {
+                contadas.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                // The forge hangs until the test lets it answer.
+                let _ = espera.lock().unwrap().recv();
+                Some(vec![pull(7)])
+            }),
+            Duration::from_millis(100),
+        );
+        // Pass 1: the listing hangs; the pass reads «unknown» within the
+        // bound and every other reader of the pass shares that answer.
+        let pasada = ListadoForja::con_fondo(Arc::clone(&fondo));
+        let inicio = Instant::now();
+        assert_eq!(pasada.de("/p", || unreachable!("inline")), None);
+        assert_eq!(pasada.de("/p", || unreachable!("inline")), None);
+        assert!(
+            inicio.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            inicio.elapsed()
+        );
+        // Pass 2 while it still hangs: no second listing starts.
+        let pasada = ListadoForja::con_fondo(Arc::clone(&fondo));
+        assert_eq!(pasada.de("/p", || unreachable!("inline")), None);
+        assert_eq!(llamadas.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // The forge answers: the next pass sees the listing as a fact.
+        soltar.send(()).unwrap();
+        soltar.send(()).unwrap();
+        // Each later pass waits its bound once; within a few the delivered
+        // listing is there whatever the thread scheduling.
+        let vista = (0..20).find_map(|_| {
+            ListadoForja::con_fondo(Arc::clone(&fondo)).de("/p", || unreachable!("inline"))
+        });
+        assert_eq!(vista.map(|v| v[0].numero), Some(7));
+    }
+
+    #[test]
+    fn a_prompt_listing_is_fresh_in_the_same_pass() {
+        let fondo = ForjaFondo::nuevo(Box::new(|_| Some(vec![pull(3)])), Duration::from_secs(5));
+        let pasada = ListadoForja::con_fondo(fondo);
+        assert_eq!(
+            pasada
+                .de("/p", || unreachable!("inline"))
+                .map(|v| v[0].numero),
+            Some(3)
+        );
+    }
 }

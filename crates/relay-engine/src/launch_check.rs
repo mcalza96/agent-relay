@@ -85,12 +85,30 @@ fn es_semilla_texto(texto: &str) -> bool {
     false
 }
 
-/// `(seeds, child place by ticket)`: one scan of `epic-*/tickets/*.md`.
+/// `(seeds, child place by ticket)` of [`mapa_orden`].
+pub type MapaOrden = (BTreeSet<String>, BTreeMap<String, (usize, String)>);
+
+/// `(seeds, child place by ticket)`: one scan of `epic-*/tickets/*.md`,
+/// shared by the open [`crate::proyeccion::Pasada`] while no ticket file
+/// changes.
 ///
 /// Seeds declare `estado: semilla` in the header; a child place is the
 /// 1-based position of the ticket among the ids sharing its `**Madre:**`.
 #[must_use]
-pub fn mapa_orden(gestion: &Path) -> (BTreeSet<String>, BTreeMap<String, (usize, String)>) {
+pub fn mapa_orden(gestion: &Path) -> MapaOrden {
+    match crate::proyeccion::CacheDiffs::en_pasada(gestion) {
+        Some(pasada) => {
+            let huella = crate::proyeccion::huella::tickets(gestion);
+            (*pasada.orden(huella, || escanear_orden(gestion))).clone()
+        }
+        None => escanear_orden(gestion),
+    }
+}
+
+/// The scan behind [`mapa_orden`].
+fn escanear_orden(gestion: &Path) -> MapaOrden {
+    #[cfg(test)]
+    crate::proyeccion::conteo::anotar("mapa_orden", gestion);
     let mut semillas = BTreeSet::new();
     let mut madres: BTreeMap<String, (String, String)> = BTreeMap::new();
     let patron = gestion.join("epic-*");

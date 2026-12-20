@@ -412,7 +412,7 @@ fn concurrent_sends_two_processes() {
     let workers: Vec<_> = (0..2)
         .map(|process| {
             Command::new(env::current_exe().expect("test binary"))
-                .args(["--exact", "worker_sends", "--nocapture"])
+                .args(["--exact", "buzon::worker_sends", "--nocapture"])
                 .env("RELAY_MAILBOX_WORKER_ROOT", &root)
                 .env("RELAY_MAILBOX_WORKER_PRE", format!("p{process}"))
                 .env("RELAY_MAILBOX_WORKER_N", "50")

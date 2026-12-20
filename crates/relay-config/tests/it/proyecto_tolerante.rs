@@ -81,7 +81,7 @@ fn el_aviso_nombra_la_clave_y_sale_una_sola_vez() {
     let salida = std::process::Command::new(exe)
         .args([
             "--exact",
-            "el_aviso_nombra_la_clave_y_sale_una_sola_vez",
+            "proyecto_tolerante::el_aviso_nombra_la_clave_y_sale_una_sola_vez",
             "--nocapture",
             "--test-threads=1",
         ])
