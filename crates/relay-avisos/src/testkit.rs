@@ -21,6 +21,9 @@ pub struct EntornoFalso {
     /// Mailbox del supervisor (el rol que mergea); `None` deja el respaldo
     /// histórico al asistente.
     pub supervisor: Option<String>,
+    /// PO mailbox for the PO-only-action filter; `None` means no mailbox
+    /// is treated as the PO one.
+    pub po: Option<String>,
     /// Ventana de deduplicación, segundos.
     pub ventana_s: f64,
     /// Epoch que ven los avisos (mutable: el test puede avanzarlo).
@@ -38,6 +41,7 @@ impl Default for EntornoFalso {
             destinos_por_clase: BTreeMap::new(),
             asistente: "asistente".to_string(),
             supervisor: None,
+            po: None,
             ventana_s: 60.0,
             epoch: Cell::new(1000.0),
             cuando: "2026-12-07T12:00:00-03:00".to_string(),
@@ -58,6 +62,9 @@ impl Entorno for EntornoFalso {
     }
     fn supervisor(&self) -> Option<String> {
         self.supervisor.clone()
+    }
+    fn es_po(&self, buzon: &str) -> bool {
+        self.po.as_deref() == Some(buzon)
     }
     fn ventana_s(&self) -> f64 {
         self.ventana_s

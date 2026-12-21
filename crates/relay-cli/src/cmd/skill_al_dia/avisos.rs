@@ -211,7 +211,14 @@ pub(crate) fn announce_updated(raiz: Option<&str>, skill: &str, viejo: &str, nue
     if texto.is_empty() {
         return;
     }
+    // AVISOS-SOLO-ACCION: «skill actualizada» is a fact for the PO
+    // mailbox (the new sha stands in the dist record); only working
+    // mailboxes are told to re-read SKILL.md.
+    let po = relay_config::po_de_en(Path::new(&root));
     for to in notice_boxes(&root) {
+        if to == po {
+            continue;
+        }
         if let Some(mid) = send(&root, &to, &texto) {
             replace_previous(&root, &to, Some(&mid));
         }

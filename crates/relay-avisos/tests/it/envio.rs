@@ -203,6 +203,93 @@ fn a_technical_notice_without_a_mailbox_goes_to_the_supervisor() {
     assert!(filas(d.path(), "dueno").is_empty());
 }
 
+/// AVISOS-SOLO-ACCION lock: the PO mailbox admits only the classes of
+/// `ruteo::PO_ROWS` (decision, escalation), each with its expected
+/// command. Every other class bound for the PO box — by role or by an
+/// explicit `pm` naming it — stays the fact already in the event log and
+/// writes no row; an invented class fails before writing anything.
+#[test]
+fn po_box_takes_only_decision_and_escalation() {
+    for clase in relay_avisos::ruteo::Clase::ALL {
+        let d = tempfile::tempdir().unwrap();
+        let m = EntornoFalso {
+            destinos: vec!["PO".to_string()],
+            po: Some("PO".to_string()),
+            ..EntornoFalso::default()
+        };
+        let envio = Envio {
+            clase: clase.nombre(),
+            remitente: "motor",
+            texto: "[aviso] hecho registrado",
+            ..Envio::default()
+        };
+        let r = enviar(d.path(), &envio, &m).unwrap();
+        let rows = filas(d.path(), "PO");
+        if relay_avisos::ruteo::po_allows(clase.nombre()) {
+            assert!(
+                relay_avisos::ruteo::po_command(clase.nombre()).is_some(),
+                "{} admitted without an expected command",
+                clase.nombre()
+            );
+            assert_eq!(rows.len(), 1, "{} must land in the PO box", clase.nombre());
+            assert!(r.is_some(), "{} lands", clase.nombre());
+        } else {
+            assert!(
+                rows.is_empty(),
+                "{} must stay a fact for the PO box: {:?}",
+                clase.nombre(),
+                rows.iter().map(|r| &r.text).collect::<Vec<_>>()
+            );
+            assert_eq!(r, None, "{} writes nothing", clase.nombre());
+        }
+    }
+    // An explicit `pm` naming the PO box is bound by the same lock.
+    let d = tempfile::tempdir().unwrap();
+    let m = EntornoFalso {
+        po: Some("PO".to_string()),
+        ..EntornoFalso::default()
+    };
+    let envio = Envio {
+        clase: "tecnico",
+        remitente: "dev_worktree",
+        texto: "[listo] T-1 abc gate verde",
+        pm: Some("PO"),
+        ..Envio::default()
+    };
+    assert_eq!(enviar(d.path(), &envio, &m).unwrap(), None);
+    assert!(filas(d.path(), "PO").is_empty());
+    // An invented class outside the table fails before writing.
+    let envio = Envio {
+        clase: "clase-inventada",
+        remitente: "motor",
+        texto: "[aviso] hecho registrado",
+        ..Envio::default()
+    };
+    assert!(enviar(d.path(), &envio, &m).is_err());
+    assert!(filas(d.path(), "PO").is_empty());
+}
+
+/// AVISOS-SOLO-ACCION point 3: a dev result with no recipient stays a
+/// fact for the engine; it never falls to the owner (`[al-dueño]`).
+#[test]
+fn a_result_without_recipient_stays_a_fact() {
+    let d = tempfile::tempdir().unwrap();
+    let m = mundo(&[]);
+    let envio = Envio {
+        clase: "resultado",
+        remitente: "lanzador",
+        texto: "[aviso] pedido T-1 termino sin entregar",
+        ..Envio::default()
+    };
+    assert_eq!(enviar(d.path(), &envio, &m).unwrap(), None);
+    let rows = filas(d.path(), "asistente");
+    assert!(
+        rows.is_empty(),
+        "no [al-dueño] row: {:?}",
+        rows.iter().map(|r| &r.text).collect::<Vec<_>>()
+    );
+}
+
 #[test]
 fn the_explicit_pm_wins_and_duplicates_collapse() {
     let d = tempfile::tempdir().unwrap();

@@ -42,6 +42,12 @@ pub trait Entorno {
     fn supervisor(&self) -> Option<String> {
         None
     }
+    /// Whether `buzon` is the PO mailbox. A PO-bound notice whose class
+    /// has no [`crate::ruteo::PO_ROWS`] row stays a recorded fact and
+    /// writes no row (PO-ONLY-ACTION); every other mailbox is unaffected.
+    fn es_po(&self, _buzon: &str) -> bool {
+        false
+    }
     /// UN-AVISO-POR-ESTADO window, seconds.
     fn ventana_s(&self) -> f64;
     /// Epoch seconds.
@@ -303,6 +309,14 @@ pub fn enviar(root: &Path, envio: &Envio<'_>, e: &dyn Entorno) -> Result<Option<
     let sin_destino = destinos.is_empty();
     let mut de = envio.remitente;
     if sin_destino {
+        // A dev result with no recipient stays a fact for the engine
+        // (RELANZAR-ACOTADO reads it there): never the owner fallback.
+        if matches!(
+            ruteo::validar_clase(envio.clase),
+            Ok(ruteo::Clase::Resultado)
+        ) {
+            return Ok(None);
+        }
         // A technical class with no mailbox of its own goes to the
         // supervisor (the role that merges), never to the owner by
         // default; the owner fallback stays for every other class.
@@ -318,6 +332,14 @@ pub fn enviar(root: &Path, envio: &Envio<'_>, e: &dyn Entorno) -> Result<Option<
                 de = "check";
             }
         }
+    }
+    // PO-ONLY-ACTION: the PO mailbox takes only the classes of
+    // `ruteo::PO_ROWS` (decision, escalation). A notice bound only for
+    // the PO mailbox with any other class stays the fact already in the
+    // event log and writes nothing; other mailboxes still receive it.
+    destinos.retain(|b| !e.es_po(b) || ruteo::po_allows(envio.clase));
+    if destinos.is_empty() {
+        return Ok(None);
     }
     let mut vistos = std::collections::BTreeSet::new();
     destinos.retain(|b| vistos.insert(b.clone()));

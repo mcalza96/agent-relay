@@ -185,15 +185,9 @@ impl Vigia {
             return;
         }
         self.avisado_silencio = true;
-        o.avisar(
-            "tecnico",
-            &format!(
-                "[aviso] {} {}: turno dev en silencio {} min; el proceso sigue vivo y el vigía no interrumpe.",
-                self.ticket,
-                self.sid,
-                sin_s / 60
-            ),
-        );
+        // AVISOS-SOLO-ACCION: dev silence is a fact in the watcher log,
+        // never a mailbox row. Only the busy-tool escalation above
+        // notifies.
         o.registrar(sin_s, "silencio", "aviso de silencio, sin corte");
     }
 

@@ -244,7 +244,9 @@ pub(crate) fn pasar(
             let objeto = notice.object();
             let texto = notice.message();
             let envio = Envio {
-                clase: "tecnico",
+                // An `[encargo]` to the PO asking for the fix: the
+                // decision class is the one the PO mailbox admits.
+                clase: "decision",
                 remitente: "gate-cola",
                 texto: &texto,
                 ticket: None,

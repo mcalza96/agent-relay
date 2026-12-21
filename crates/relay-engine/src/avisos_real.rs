@@ -133,6 +133,13 @@ impl Entorno for EntornoReal {
         Some(po_con_accion(&self.root, "mergear"))
     }
 
+    /// The PO mailbox: the declared `po` mailbox or the merging role's,
+    /// whichever the resolvers answer here.
+    fn es_po(&self, buzon: &str) -> bool {
+        buzon_de_rol_en(&self.root, "po").is_some_and(|po| po == buzon)
+            || po_con_accion(&self.root, "mergear") == buzon
+    }
+
     fn ventana_s(&self) -> f64 {
         config_de(&self.root).topes.aviso_ventana_s
     }

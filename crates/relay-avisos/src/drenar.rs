@@ -262,16 +262,14 @@ fn marcar_entregado(base: &Connection, cuando: &str, aviso: &Aviso) -> Result<()
     .map_err(|e| e.to_string())
 }
 
-/// Retire one request's worktree and branch; when kept, deliver the PM's
-/// notice. The row lands delivered either way: a kept worktree is a
-/// decision with its notice (the periodic sweep retries later), not a
-/// failure to repeat every pass.
+/// Retire one request's worktree and branch; when kept, the keep stands
+/// as a drain-report line (a fact), never a mailbox row. The row lands
+/// delivered either way: a kept worktree is not a failure to repeat
+/// every pass (the periodic sweep retries later).
 fn retirar_worktree(
     base: &Connection,
-    raiz: &Path,
     cuando: &str,
     aviso: &Aviso,
-    rama: &str,
     ejecutor: &dyn Ejecutor,
     reporte: &mut Reporte,
 ) {
@@ -286,28 +284,11 @@ fn retirar_worktree(
         }
     };
     if let Some(texto) = hecho {
-        // Supervisor único: the kept-worktree notice goes to the supervisor
-        // mailbox; without one it falls to the owner, and without one
-        // either, it is said and dropped.
-        let buzon = match buzon_de("po", rama, ejecutor) {
-            b if b.is_empty() => ejecutor.dueno().unwrap_or_default(),
-            b => b,
-        };
-        if buzon.is_empty() {
-            reporte.omitidas += 1;
-            reporte
-                .lineas
-                .push(format!("retirar: {} sin buzón para avisar", aviso.pedido));
-        } else {
-            let clave = format!("{}:aviso", aviso.clave);
-            if let Err(e) = enviar(raiz, &buzon, &texto, cuando, &aviso.pedido, &clave, reporte) {
-                reporte.omitidas += 1;
-                reporte
-                    .lineas
-                    .push(format!("retirar: {} sin avisar ({e})", aviso.pedido));
-                return;
-            }
-        }
+        // AVISOS-SOLO-ACCION: a kept worktree is a recorded fact in the
+        // drain report, never a PO mailbox row.
+        reporte
+            .lineas
+            .push(format!("retirar: {} conservado: {texto}", aviso.pedido));
     }
     match marcar_entregado(base, cuando, aviso) {
         Ok(()) => {
@@ -708,7 +689,7 @@ pub fn entregar_avisos(
                 ));
                 continue;
             }
-            retirar_worktree(base, raiz, &cuando, &aviso, &rama, ejecutor, &mut reporte);
+            retirar_worktree(base, &cuando, &aviso, ejecutor, &mut reporte);
             continue;
         }
         if aviso.tipo == "Escalated" {

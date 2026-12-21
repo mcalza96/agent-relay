@@ -160,8 +160,8 @@ fn anotar_log(casa: &Path, lineas: &[String]) {
 /// The prune of final receipts (the ticket's pass): terminal receipts
 /// whose worktree outlived their transition, plus the orphan sweep over
 /// the project's managed worktrees — one shared cap per pass. Same
-/// guards both ways; every keep is reported with its reason, and newly
-/// kept worktrees also notify their owning PM once.
+/// guards both ways; every keep is reported with its reason as a log
+/// line (a fact, never a mailbox row).
 fn poda_finales(raiz: &Path, repo: &str, ahora: f64) -> crate::recursos::PruneOutcome {
     let puerto = crate::recursos::puerto_real(raiz);
     crate::recursos::prune_finals(
@@ -174,26 +174,10 @@ fn poda_finales(raiz: &Path, repo: &str, ahora: f64) -> crate::recursos::PruneOu
     )
 }
 
-/// Routes a prune outcome: lines to `motor.log`, kept-worktree notices to
-/// their owning PM.
-fn informar_poda(
-    salida: &crate::recursos::PruneOutcome,
-    raiz: &Path,
-    avisos: &mut dyn Avisar,
-    cuando: &str,
-    reporte: &mut ReporteTick,
-) -> Vec<String> {
-    for aviso in &salida.notices {
-        avisos.avisar(
-            raiz,
-            &aviso.pm,
-            &aviso.ticket,
-            Some("motor-poda"),
-            &aviso.text,
-            cuando,
-        );
-        reporte.alarmas += 1;
-    }
+/// Routes a prune outcome: its lines to `motor.log`. A kept worktree
+/// stays that recorded line; it writes no mailbox row
+/// (AVISOS-SOLO-ACCION).
+fn informar_poda(salida: &crate::recursos::PruneOutcome) -> Vec<String> {
     salida.lines.clone()
 }
 
@@ -658,16 +642,10 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                     // transition effect (live session at the time) free it
                     // once the guards allow, and the orphan sweep retires
                     // managed worktrees no receipt reaches any more — one
-                    // shared cap per pass, keeps notified to their PM once.
+                    // shared cap per pass; keeps stay log lines (facts).
                     let marca = Instant::now();
                     let cpu = cpu_now_ms();
-                    lineas.extend(informar_poda(
-                        &poda_finales(&raiz, &entrada.repo, ahora),
-                        &raiz,
-                        &mut *avisos,
-                        &cuando,
-                        &mut reporte,
-                    ));
+                    lineas.extend(informar_poda(&poda_finales(&raiz, &entrada.repo, ahora)));
                     ms_prune += marca.elapsed();
                     cpu_prune += cpu_now_ms() - cpu;
                     // 3c. PR preview waits: poll the deploy status, tell the
@@ -816,7 +794,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         let marca = Instant::now();
         let cpu = cpu_now_ms();
         let salida = poda_finales(&raiz, &entrada.repo, ahora);
-        let lineas = informar_poda(&salida, &raiz, &mut *avisos, &cuando, &mut reporte);
+        let lineas = informar_poda(&salida);
         ms_prune += marca.elapsed();
         cpu_prune += cpu_now_ms() - cpu;
         anotar_log(casa, &lineas);
