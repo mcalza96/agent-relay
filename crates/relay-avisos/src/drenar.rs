@@ -538,35 +538,30 @@ fn escalar(
         },
         plazo,
     )?;
-    if terminada {
-        // A dead mailbox reads nothing: the decision is not written there.
-        // The owner notice of the row carries the escalation instead.
-        reporte.lineas.push(format!(
-            "escalar: {} supervisor sin proceso, no se manda la decisión a {po}",
-            aviso.pedido
-        ));
-    } else {
-        let clase = aviso
-            .cuerpo
-            .get("clase")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unclassified_failure");
-        let texto = format!(
-            "[decisión] pedido {} escalado ({clase}): resuélvelo con \
-             `relay resolve <inbox> {} approve|return|discard`",
-            aviso.pedido, aviso.pedido
-        );
-        let clave_mensaje = format!("{}:mensaje", aviso.clave);
-        enviar(
-            raiz,
-            &po,
-            &texto,
-            cuando,
-            &aviso.pedido,
-            &clave_mensaje,
-            reporte,
-        )?;
-    }
+    // The mailbox is a durable file a new PO session reads: the decision is
+    // written even when the supervisor's process is proven dead. `Terminada`
+    // only makes the commitment due now (plazo 0), so the owner hears on
+    // this pass; it never drops the decision.
+    let clase = aviso
+        .cuerpo
+        .get("clase")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unclassified_failure");
+    let texto = format!(
+        "[decisión] pedido {} escalado ({clase}): resuélvelo con \
+         `relay resolve <inbox> {} approve|return|discard`",
+        aviso.pedido, aviso.pedido
+    );
+    let clave_mensaje = format!("{}:mensaje", aviso.clave);
+    enviar(
+        raiz,
+        &po,
+        &texto,
+        cuando,
+        &aviso.pedido,
+        &clave_mensaje,
+        reporte,
+    )?;
     marcar_entregado(base, cuando, aviso).map_err(Error::Drenaje)?;
     reporte.entregados += 1;
     Ok(())
@@ -1316,23 +1311,21 @@ fn pasar_escalamiento(
     }
     let antes = reporte.lineas.len();
     let destino = ejecutor.dueno().unwrap_or_else(|| e.para.clone());
-    let texto = if terminada {
-        escalamiento_sin_proceso(e)
+    // The cause is part of the key: a supervisor proven dead must not have
+    // its notice swallowed as a duplicate of the overdue one sent while it
+    // was still alive (the row stays open across both).
+    let (texto, clave_aviso) = if terminada {
+        (
+            escalamiento_sin_proceso(e),
+            format!("{}:sin-proceso", clave(e, "dueno")),
+        )
     } else {
-        escalamiento_al_dueno(e)
+        (escalamiento_al_dueno(e), clave(e, "dueno"))
     };
-    enviar(
-        raiz,
-        &destino,
-        &texto,
-        cuando,
-        "",
-        &clave(e, "dueno"),
-        reporte,
-    )?;
+    enviar(raiz, &destino, &texto, cuando, "", &clave_aviso, reporte)?;
     reporte.escalados += reporte.lineas.len() - antes;
     // The row stays open (the supervisor may still resolve); the loop's next
-    // term re-checks it and the `dueno` key keeps the notice to one.
+    // term re-checks it and the key (one per cause) keeps each notice to one.
     Ok(())
 }
 

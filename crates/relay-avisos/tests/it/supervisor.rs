@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use relay_avisos::compromiso::{Supervisor, VidaSupervisor};
-use relay_avisos::drenar::{pasar, Ejecutor};
+use relay_avisos::drenar::{entregar_avisos, pasar, Ejecutor};
 use relay_notify::mailbox::Mailbox;
 
 const T0: i64 = 1_800_000_000;
@@ -160,13 +160,25 @@ fn a_live_supervisor_defers_the_owner_to_its_term_once() {
 }
 
 /// (c) A supervisor whose session ended is not waited for: the owner hears
-/// on the same pass, with the "no process" text (not an overdue blame), and
-/// the decision is not written to the dead mailbox.
+/// on the same pass, with the "no process" text (not an overdue blame), the
+/// commitment expires now, and the decision still lands in the durable PO
+/// mailbox (a new PO session reads it).
 #[test]
 fn a_terminated_supervisor_hands_the_owner_the_escalation_at_once() {
     let (_tmp, base, inbox) = mundo();
     aviso_escalado(&base);
     let doble = Doble::new(VidaSupervisor::Terminada, 10 * 60);
+    // Only the outbox delivery: the commitment it opens is what the ladder
+    // then re-schedules, so its due instant is read before the ladder runs.
+    entregar_avisos(&base, &inbox, T0, &doble).expect("delivery");
+    let po = textos(&inbox, "PO");
+    assert_eq!(po.len(), 1, "the decision is written: {po:?}");
+    assert!(po[0].contains("[decisión]"), "{}", po[0]);
+    assert_eq!(
+        relay_log::compromiso::min_vence(&base).expect("min"),
+        Some(T0),
+        "the commitment expires now, not at the owner term"
+    );
     pasa(&base, &inbox, T0, &doble);
     let dueno = textos(&inbox, "dueno");
     assert_eq!(dueno.len(), 1, "the owner hears at once: {dueno:?}");
@@ -179,10 +191,6 @@ fn a_terminated_supervisor_hands_the_owner_the_escalation_at_once() {
         !dueno[0].contains("obligación vencida"),
         "a dead supervisor is not an overdue holder: {}",
         dueno[0]
-    );
-    assert!(
-        textos(&inbox, "PO").is_empty(),
-        "no decision to a mailbox proven dead"
     );
 }
 
@@ -243,7 +251,42 @@ fn a_second_escalated_with_a_terminated_supervisor_expires_now() {
     );
     assert_eq!(
         textos(&inbox, "PO").len(),
-        1,
-        "the dead mailbox gets no second decision"
+        2,
+        "each escalation still writes its decision to the durable mailbox"
+    );
+}
+
+/// VIGIA-SUPERVISOR: when the supervisor dies after its overdue notice, the
+/// dead-supervisor notice is not swallowed as a duplicate: each cause has
+/// its own key in the owner's mailbox.
+#[test]
+fn a_dead_supervisor_notice_is_not_swallowed_by_the_earlier_overdue_one() {
+    let (_tmp, base, inbox) = mundo();
+    aviso_escalado(&base);
+    let viva = Doble::new(VidaSupervisor::Viva, 10 * 60);
+    pasa(&base, &inbox, T0, &viva);
+    pasa(&base, &inbox, T0 + 10 * 60, &viva);
+    let vencida = textos(&inbox, "dueno");
+    assert_eq!(vencida.len(), 1, "the overdue notice: {vencida:?}");
+    assert!(
+        vencida[0].starts_with("[al-dueño] obligación vencida"),
+        "{}",
+        vencida[0]
+    );
+    let terminada = Doble::new(VidaSupervisor::Terminada, 10 * 60);
+    // The overdue pass re-armed the row a term ahead; the dead notice is
+    // read when it is due again.
+    pasa(&base, &inbox, T0 + 10 * 60 + 30 * 60, &terminada);
+    let avisos = textos(&inbox, "dueno");
+    assert_eq!(
+        avisos.len(),
+        2,
+        "the dead-supervisor notice is not a duplicate: {avisos:?}"
+    );
+    assert!(
+        avisos
+            .iter()
+            .any(|t| t.starts_with("[al-dueño] supervisor sin proceso")),
+        "{avisos:?}"
     );
 }

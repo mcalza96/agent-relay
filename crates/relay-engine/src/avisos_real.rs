@@ -287,6 +287,13 @@ mod tests {
         let inicio = relay_core::proceso::inicio(pid).unwrap();
         relay_log::estado_agente::reportar(&base, "ses-tec", "working", Some((pid, inicio)), ts)
             .unwrap();
+        // A later live session of the `po` role in another mailbox: filtering
+        // by role instead of mailbox would read it as the supervisor's.
+        let ts2 = "2026-12-20 00:01 +0000";
+        relay_log::sesiones::registrar(&base, "po", "h", Some("PO2"), "claude", "ses-po2", ts2)
+            .unwrap();
+        relay_log::estado_agente::reportar(&base, "ses-po2", "working", Some((pid, inicio)), ts2)
+            .unwrap();
         assert_eq!(
             vida_supervisor(&inbox),
             VidaSupervisor::Terminada,

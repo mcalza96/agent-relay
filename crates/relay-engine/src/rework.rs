@@ -818,6 +818,34 @@ mod pruebas {
         );
     }
 
+    /// Without `[roles.po]` the resolver still answers the historic `PO`, and
+    /// the rework takes that mailbox: the fallback is not left untested.
+    #[test]
+    fn sin_config_el_pm_del_rework_cae_al_po_historico() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".lanzar")).expect(".lanzar");
+        let pedido = "T-2--PM-x--1";
+        std::fs::write(
+            root.join(".lanzar/log"),
+            format!(
+                "{}\n",
+                serde_json::json!({
+                    "id": pedido, "ticket": "T-2",
+                    "project": root.to_string_lossy(),
+                })
+            ),
+        )
+        .expect("launch log");
+        std::fs::write(
+            root.join(".lanzar").join(format!("{pedido}.delivery")),
+            serde_json::json!({"base": "b".repeat(40)}).to_string(),
+        )
+        .expect("receipt");
+        let d = datos(root, pedido).expect("datos");
+        assert_eq!(d.pm, "PO", "no [roles.po]: the historic PO mailbox");
+    }
+
     #[test]
     fn un_motivo_de_revision_se_parte_en_lente_ubicacion_y_evidencia() {
         let h = lineas_de_hallazgo(
