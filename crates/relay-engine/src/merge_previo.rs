@@ -73,6 +73,10 @@ struct Candados {
     motivo: String,
     #[serde(default)]
     globs: String,
+    /// The refusal came from the lock rule (a seal lifts it), not from the
+    /// test-type rule that shares the check.
+    #[serde(default)]
+    sello: bool,
     /// `None` = passed; `Some` = refused with the motive.
     #[serde(default)]
     freno: Option<String>,
@@ -210,6 +214,9 @@ pub enum Freno {
         motivo: String,
         archivos: Vec<String>,
     },
+    /// A lock rule refused: the `candados_ok` seal is what lifts it
+    /// (`merge_decision`), never a different rule's failure.
+    Candados(String),
     Otro(String),
 }
 
@@ -217,7 +224,7 @@ impl Freno {
     #[must_use]
     pub fn motivo(&self) -> &str {
         match self {
-            Freno::Otro(m) => m,
+            Freno::Otro(m) | Freno::Candados(m) => m,
             Freno::Conflicto { motivo, .. } => motivo,
         }
     }
@@ -429,24 +436,48 @@ fn borrados_con_cache(p: &Previo, hechos: &mut Hechos, head: &str, globs: &str) 
         .as_ref()
         .filter(|c| c.head == head && c.motivo == motivo && c.globs == globs)
     {
-        return c.freno.clone().map(Freno::Otro);
+        return c.freno.clone().map(|m| {
+            if c.sello {
+                Freno::Candados(m)
+            } else {
+                Freno::Otro(m)
+            }
+        });
     }
-    let freno = match relay_gate::borrados::revisar(p.git, p.project, head, p.candados_ok, globs) {
-        Ok(relay_gate::borrados::Salida::Pasa(_)) => None,
-        Ok(relay_gate::borrados::Salida::Rechazo(t)) => {
-            Some(primera_linea(&t, "rechazado sin detalle").to_string())
-        }
-        // A git failure decides nothing: the worker tries again.
-        Err(e) => return Some(Freno::Otro(primera_linea(&e, "rechazado sin detalle"))),
-    };
+    let (freno, sello) =
+        match relay_gate::borrados::revisar(p.git, p.project, head, p.candados_ok, globs) {
+            Ok(relay_gate::borrados::Salida::Pasa(_)) => (None, false),
+            Ok(relay_gate::borrados::Salida::Rechazo(t)) => (
+                Some(primera_linea(&t, "rechazado sin detalle").to_string()),
+                true,
+            ),
+            Ok(relay_gate::borrados::Salida::Tipos(t)) => (
+                Some(primera_linea(&t, "rechazado sin detalle").to_string()),
+                false,
+            ),
+            // A git failure decides nothing and is not a fact: return the
+            // brake without caching it, so the next pass retries.
+            Err(e) => {
+                return Some(Freno::Otro(
+                    primera_linea(&e, "rechazado sin detalle").to_string(),
+                ))
+            }
+        };
     hechos.candados = Some(Candados {
         head: head.to_string(),
         motivo,
         globs: globs.to_string(),
+        sello,
         freno: freno.clone(),
     });
     guardar_hechos(p.root, p.pr, hechos);
-    freno.map(Freno::Otro)
+    freno.map(|m| {
+        if sello {
+            Freno::Candados(m)
+        } else {
+            Freno::Otro(m)
+        }
+    })
 }
 
 /// The machine lock and heavy slot of one precheck tree run, held while

@@ -15,7 +15,9 @@ use crate::decisiones_entrega::{decisiones, ruta_reporte};
 use crate::prefirma_aplicar::{aplicar, marca};
 use relay_avisos::envio::{enviar, Entorno, Envio};
 use relay_config::buzon_de_rol_en;
-use relay_core::merge_decision::{merge_decision, Approval, Decision, MergeFacts, Precheck};
+use relay_core::merge_decision::{
+    merge_decision, Approval, Candados, Decision, MergeFacts, Precheck,
+};
 use relay_git::arbol::Git;
 use serde_json::Value;
 use std::path::Path;
@@ -105,6 +107,9 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
         }),
         in_zone: crate::firma_nativa::toca_zona_pr(project, head, zonas, a.git),
         precheck: Precheck::Passed,
+        // The notice asks for a signature, not for the locks: with the
+        // precheck passed the seal changes nothing here.
+        candados: Candados::SinSello,
     };
     if merge_decision(&facts) == Decision::Enqueue {
         return Ok(None);

@@ -21,7 +21,6 @@ fn contexto<'a>(gestion: &'a str, directorio: &'a str, area: Option<&'a str>) ->
         rama: "dev/P1",
         base: "abc",
         helper: "dw.py",
-        mapa: None,
         area,
         puntos: None,
         solo_lectura: None,

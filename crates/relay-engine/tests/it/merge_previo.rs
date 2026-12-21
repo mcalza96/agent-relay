@@ -291,6 +291,30 @@ impl relay_git::arbol::Git for GitContado<'_> {
     }
 }
 
+/// Git double that fails the first deleted-assertions head lookup and works
+/// after: a transient failure must not be cached as a fact.
+struct FallaUnaVez<'a> {
+    base: &'a dyn relay_git::arbol::Git,
+    intentos: std::cell::Cell<usize>,
+}
+
+impl relay_git::arbol::Git for FallaUnaVez<'_> {
+    fn correr(&self, repo: &Path, args: &[&str]) -> Result<String, relay_git::Error> {
+        // `rev-parse <head>^{commit}` is borrados' own first call; the precheck
+        // reads main and `cat-file -e` before it.
+        if args.first() == Some(&"rev-parse") && args.iter().any(|a| a.contains("^{commit}")) {
+            self.intentos.set(self.intentos.get() + 1);
+            if self.intentos.get() == 1 {
+                return Err(relay_git::Error::Git {
+                    args: args.join(" "),
+                    detalle: "fallo transitorio".to_string(),
+                });
+            }
+        }
+        self.base.correr(repo, args)
+    }
+}
+
 fn previo_git<'a>(
     c: &'a Caso,
     head: &'a str,
@@ -357,6 +381,32 @@ fn the_delay_of_a_registered_pr_runs_once_until_head_or_main_changes() {
     );
     assert_eq!(prechequear(&p), None);
     assert!(contado.merges.get() > primera, "main cambió: se recalcula");
+}
+
+/// PRECHEQUEO-UNICO: an infrastructure error is not a fact. A transient git
+/// failure of the deleted-assertions check brakes that pass, and the next pass
+/// retries instead of reusing the cached error.
+#[test]
+fn a_transient_git_failure_is_not_reused_as_a_fact() {
+    let c = caso();
+    let main = git(&c.project, &["rev-parse", "main"]);
+    let head = rama(&c, &main, "dos\n");
+    recibo(&c, &head, true);
+    firmar(&c, &head);
+    let f = FakeGitHub::default();
+    let git = FallaUnaVez {
+        base: &GitCli,
+        intentos: std::cell::Cell::new(0),
+    };
+    let p = previo_git(&c, &head, &f, &git);
+    let primera = prechequear(&p);
+    assert!(matches!(primera, Some(Freno::Otro(_))), "{primera:?}");
+    assert_eq!(
+        prechequear(&p),
+        None,
+        "la pasada siguiente reintenta y pasa"
+    );
+    assert_eq!(git.intentos.get(), 2, "el chequeo se intentó dos veces");
 }
 
 /// PRECHEQUEO-UNICO (a): what `registrar-pr` seeds is what the precheck

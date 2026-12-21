@@ -29,3 +29,4 @@ pub mod tick_real;
 pub mod uno;
 pub mod vigia;
 pub mod vivos;
+pub mod waiting;

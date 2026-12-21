@@ -2,7 +2,9 @@
 //! row, natively.
 //!
 //! Dispatch over the native callees: `entrega` runs `delivery::deliver` and
-//! then projects the receipt; `merge` runs the fusion chain
+//! then records the delivery through the one registration both delivery
+//! lanes share (`dev_worktree_entregar_pasos::registrar_entrega`);
+//! `merge` runs the fusion chain
 //! (`merge_cadena::fusionar`, the same chain `dev_worktree fusionar` runs)
 //! with the full suite as its gate, then `cerrar_tras_merge`. The
 //! installed-skill advance runs after the row already closed, detached and
@@ -22,7 +24,7 @@ use relay_gate::{
 };
 use relay_git::arbol::{Git, GitCli};
 use relay_git::fusion::{es_fallo_credenciales, traer_main, FETCH_SIN_CREDENCIALES};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 const USO: &str = "uso: relay gate_cola ejecutar <gestion> <id>";
@@ -143,7 +145,7 @@ impl Puertas for Produccion {
         };
         match informe.outcome {
             delivery::Outcome::Ok => {
-                if let Err(e) = proyectar_entregado(fila, &sha) {
+                if let Err(e) = registrar_entrega_de_cola(fila, &sha) {
                     return ("error".to_string(), primera(&e));
                 }
                 ("ok".to_string(), String::new())
@@ -711,30 +713,27 @@ fn constancia(valor: Value) -> String {
         .unwrap_or_default()
 }
 
-/// Mark the receipt delivered after a green selection, then release the
-/// dev and supersede earlier attempts like an inline delivery does
-/// (`tras_entregado`): the `[encargo]` line notice is the PM's notice.
-///
-/// Goes through the receipt writer, which merges into the live receipt: the
-/// launch identity (`project`, `branch`, `base`, `directory`, `session`...)
-/// stays, so `registrar-pr`, `integrar` and `descartar` still match it.
-fn proyectar_entregado(fila: &Entrada, sha: &str) -> Result<(), String> {
+/// Records a green queued delivery through the one delivery registration
+/// (`dev_worktree_entregar_pasos::registrar_entrega`): the same receipt
+/// write, map note, `[listo]` notice, release and supersede the inline lane
+/// produces. Its entry is the live receipt, the document the write merges
+/// into, so the launch identity (`project`, `branch`, `base`, `directory`,
+/// `session`...) stays and `registrar-pr`, `integrar` and `descartar`
+/// still match it.
+fn registrar_entrega_de_cola(fila: &Entrada, sha: &str) -> Result<(), String> {
     let (Some(root), Some(id)) = (raiz_de(fila), texto(fila, "request_id")) else {
         return Ok(());
     };
-    let mut datos = Map::new();
-    datos.insert("commit".to_string(), Value::from(sha));
-    if let Some(ticket) = fila.ticket.clone() {
-        datos.insert("ticket".to_string(), Value::from(ticket));
-    }
-    let cambio = relay_request::recibo_escritor::Cambio {
-        a: Some("delivered".to_string()),
-        datos,
-        ..Default::default()
-    };
-    let entry = relay_request::recibo_escritor::actualizar(&root, &id, &cambio, "gate-cola")?;
-    crate::dev_worktree_entregar_pasos::tras_entregado(&root, &id, &entry);
-    Ok(())
+    let entry = relay_log::receipt_at(&root, &id).unwrap_or(Value::Null);
+    crate::dev_worktree_entregar_pasos::registrar_entrega(
+        &root,
+        &id,
+        &entry,
+        sha,
+        "gate verde",
+        crate::dev_worktree_entregar_pasos::Retiro::Lanzado,
+    )
+    .map(|_| ())
 }
 
 /// Whether the project motor integrates the delivery (MOTOR-ENCENDER).
@@ -2018,15 +2017,10 @@ mod tests {
         assert_eq!(fila(&gestion, &id).estado, "ok");
     }
 
-    /// The production delivery gate through the queue: a real repo, the real
-    /// `delivery::deliver` callee and the projected receipt.
-    #[test]
-    fn entrega_real_por_cola_proyecta_recibo() {
-        let home = home_aislado_con_un_slot();
-        sin_despertar();
+    /// A real project with a passing delivery gate and one commit:
+    /// `(project dir, head)`.
+    fn proyecto_verde() -> (tempfile::TempDir, String) {
         let project = tempfile::tempdir().unwrap();
-        let gestion = tempfile::tempdir().unwrap();
-        let inbox = tempfile::tempdir().unwrap();
         let p = project.path();
         let run = |args: &[&str]| {
             let out = std::process::Command::new("git")
@@ -2044,7 +2038,7 @@ mod tests {
         std::fs::create_dir_all(p.join("fx")).unwrap();
         std::fs::write(
             p.join(".agent-relay/proyecto.toml"),
-            "gate_entrega = [\"mkdir -p r && cp fx/pass.xml r/a.xml\"]\njunit = [\"r/a.xml\"]\n",
+            "gate_entrega = [\"mkdir -p r && cp fx/pass.xml r/a.xml\"]\njunit = [\"r/a.xml\"]\n\n[entrega.mapas]\norientar = [\"mcview --orient\"]\n",
         )
         .unwrap();
         relay_gate::arbol_generado::escribir_vigente(p).unwrap();
@@ -2062,6 +2056,19 @@ mod tests {
             .output()
             .unwrap();
         let head = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (project, head)
+    }
+
+    /// The production delivery gate through the queue: a real repo, the real
+    /// `delivery::deliver` callee and the projected receipt.
+    #[test]
+    fn entrega_real_por_cola_proyecta_recibo() {
+        let home = home_aislado_con_un_slot();
+        sin_despertar();
+        let (project, head) = proyecto_verde();
+        let gestion = tempfile::tempdir().unwrap();
+        let inbox = tempfile::tempdir().unwrap();
+        let p = project.path();
         let root = inbox.path().join("inbox");
         std::fs::create_dir_all(root.join(".lanzar")).unwrap();
         let identidad = json!({"id": "EJ-1--PM-x--1", "status": "en_gate", "project": p,
@@ -2120,6 +2127,122 @@ mod tests {
         }
         let libro: Vec<Value> = relay_log::gate::rows_for(gestion.path());
         assert_eq!(libro.len(), 1);
+    }
+
+    /// The `[listo]` notice a mailbox received, without the class mark.
+    fn listo(root: &Path) -> String {
+        let texto = std::fs::read_to_string(root.join("PM-x.md")).unwrap_or_default();
+        let desde = texto
+            .find("[listo]")
+            .map(|i| &texto[i..])
+            .unwrap_or_default();
+        desde
+            .split(" {clase:")
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    /// The event types of `id` in `root`'s log, in order: the delivery
+    /// transitions both lanes must record identically.
+    fn tipos(root: &Path, id: &str) -> Vec<String> {
+        let base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+        let mut consulta = base
+            .prepare("SELECT tipo FROM eventos WHERE pedido = ?1 ORDER BY id")
+            .unwrap();
+        let filas = consulta.query_map([id], |f| f.get::<_, String>(0)).unwrap();
+        filas.map(Result::unwrap).collect()
+    }
+
+    /// D10 ENTREGA-UN-REGISTRO: a green delivery through the queue and the
+    /// inline registration produce the same receipt events and the same
+    /// `[listo]` notice.
+    #[test]
+    fn queue_and_inline_lanes_record_the_same_delivery() {
+        let home = home_aislado_con_un_slot();
+        sin_despertar();
+        let (project, head) = proyecto_verde();
+        let gestion = tempfile::tempdir().unwrap();
+        let p = project.path();
+        let identidad = |id: &str| {
+            json!({"id": id, "ticket": "EJ-1", "status": "en_gate", "project": p,
+                "branch": format!("dev/{id}"), "base": head, "gestion": gestion.path(),
+                "directory": p, "session": "ses-1", "harness": "opencode", "pm": "PM-x"})
+        };
+
+        // Queued lane: the production gate worker records the delivery.
+        let cola = tempfile::tempdir().unwrap();
+        let root_cola = cola.path().join("inbox");
+        std::fs::create_dir_all(root_cola.join(".lanzar")).unwrap();
+        let id_cola = "EJ-1--PM-x--1";
+        std::fs::write(
+            root_cola
+                .join(".lanzar")
+                .join(format!("{id_cola}.delivery")),
+            identidad(id_cola).to_string(),
+        )
+        .unwrap();
+        let produccion = Produccion {
+            tool: p.to_path_buf(),
+            home: Some(home.path().to_path_buf()),
+            disco: Disco::Fija {
+                libre_gb: f64::INFINITY,
+                min_gb: 0.0,
+            },
+        };
+        let fila_id = cola_io::enqueue(
+            gestion.path(),
+            nuevo_entrega(&p.display().to_string(), &head, &root_cola),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        let (estado, detalle) =
+            ejecutar_una(gestion.path(), &fila_id, &produccion, None, p).expect("worker runs");
+        assert_eq!((estado.as_str(), detalle.as_str()), ("ok", ""));
+
+        // Inline lane: the same registration the worktree delivery runs.
+        let inline = tempfile::tempdir().unwrap();
+        let root_inline = inline.path().join("inbox");
+        std::fs::create_dir_all(root_inline.join(".lanzar")).unwrap();
+        let id_inline = "EJ-1--PM-x--2";
+        let identidad_inline = identidad(id_inline);
+        std::fs::write(
+            root_inline
+                .join(".lanzar")
+                .join(format!("{id_inline}.delivery")),
+            identidad_inline.to_string(),
+        )
+        .unwrap();
+        crate::dev_worktree_entregar_pasos::registrar_entrega(
+            &root_inline,
+            id_inline,
+            &identidad_inline,
+            &head,
+            "gate verde",
+            crate::dev_worktree_entregar_pasos::Retiro::Lanzado,
+        )
+        .expect("inline registration");
+
+        let recibo = |root: &Path, id: &str| {
+            let mut r = relay_log::receipt_at(root, id).expect("receipt");
+            let m = r.as_object_mut().unwrap();
+            m.remove("id");
+            // Per-attempt identity and the close stamp that reads the clock.
+            m.remove("branch");
+            m.remove("cierre_en");
+            r
+        };
+        assert_eq!(recibo(&root_cola, id_cola), recibo(&root_inline, id_inline));
+        assert_eq!(
+            recibo(&root_cola, id_cola)["mapas"],
+            crate::dev_worktree_entregar_pasos::SIN_REGISTRO,
+            "the map note enters the queued receipt"
+        );
+        assert_eq!(listo(&root_cola), listo(&root_inline));
+        assert!(listo(&root_cola).starts_with("[listo] EJ-1 "));
+        assert_eq!(tipos(&root_cola, id_cola), tipos(&root_inline, id_inline));
     }
 
     #[test]

@@ -869,6 +869,18 @@ pub fn con_entorno_dev(
 
 /// A short temporary root: the warnings quote report paths (AVISOS-CORTOS).
 fn temp_root() -> PathBuf {
+    let name = temp_name();
+    let base = std::env::temp_dir().join(&name);
+    if base.as_os_str().len() > 60 {
+        relay_core::fs::short_temp_dir().join(name)
+    } else {
+        base
+    }
+}
+
+/// The `g-<pid>-<nanos>-<n>` name of a run's temporary root: the orphan
+/// sweep ([`orphan_pid`]) retires it once its process is dead.
+fn temp_name() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
@@ -876,12 +888,45 @@ fn temp_root() -> PathBuf {
     // The clock may tick in ms (macOS): two runs of one process would share it.
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let name = format!("g-{}-{nanos}-{n}", std::process::id());
-    let base = std::env::temp_dir().join(&name);
-    if base.as_os_str().len() > 60 {
-        relay_core::fs::short_temp_dir().join(name)
-    } else {
-        base
+    format!("g-{}-{nanos}-{n}", std::process::id())
+}
+
+/// `TMPDIR` of a dev-side phase run (`entregar --probar`, the quick
+/// phases), removed on drop. A dev's own `TMPDIR` lives inside its
+/// worktree's build dir (#2016): handing it to the phases put every
+/// `tempfile::tempdir()` of the tests inside a git tree whose
+/// `.agent-relay/` config the code under test then found, so the dev
+/// selection went red on tests the gate passes (28 times on 2026-12-20).
+/// The gate's phases never see a tree above their temp dir; this gives the
+/// dev runs the same: a `g-*` root under the short system temp dir, never
+/// the caller's `TMPDIR`.
+pub struct DevRunTmp {
+    base: PathBuf,
+    dir: PathBuf,
+}
+
+impl DevRunTmp {
+    /// Creates the root and its `tmp/` child.
+    ///
+    /// # Errors
+    /// The IO error creating the directory.
+    pub fn new() -> Result<Self, Error> {
+        let base = relay_core::fs::short_temp_dir().join(temp_name());
+        let dir = base.join("tmp");
+        std::fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
+        Ok(Self { base, dir })
+    }
+
+    /// The directory to pass as the phases' `tmpdir`.
+    #[must_use]
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+}
+
+impl Drop for DevRunTmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.base);
     }
 }
 

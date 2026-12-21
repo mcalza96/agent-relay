@@ -558,12 +558,20 @@ fn a_technical_notice_without_a_pm_reaches_the_supervisor() {
 /// (with their path) and a reported row is not closed.
 #[test]
 fn plan_readers_read_base_rows() {
-    use relay_engine::proyeccion::{cerrados_oportunidades, entregas_abiertas};
+    use relay_engine::proyeccion::{entregas_abiertas, leer, CliDiffs, Entrada};
 
     let d = tempfile::tempdir().unwrap();
     let gestion = d.path().join("gestion");
     let root = gestion.join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    std::fs::create_dir_all(gestion.join("epic-x")).unwrap();
+    std::fs::write(
+        gestion.join("epic-x/STATUS.md"),
+        "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n\
+         |---|---|---|---|---|---|---|\n\
+         | T-1 primero | pm/x | — | reported 2026-12-10 | dev | rep | 2026-12-10 |\n",
+    )
+    .unwrap();
     stage_row(
         &root,
         "L-1--PM-x--1",
@@ -589,15 +597,21 @@ fn plan_readers_read_base_rows() {
         "{pids:?}"
     );
 
-    let filas = vec![(
-        "epic-x".to_string(),
-        "T-1".to_string(),
-        vec!["pm/x".to_string(), "—".to_string(), "reported".to_string()],
-    )];
-    let cerrados = cerrados_oportunidades(&filas, Some(&root), Some(&gestion));
+    let memo = d.path().join("memo");
+    std::fs::create_dir_all(&memo).unwrap();
+    let entrada = Entrada {
+        gestion: &gestion,
+        casa: None,
+        ahora_min: None,
+        ahora_epoch: None,
+        memo_dir: &memo,
+        estados: None,
+    };
+    let p = leer(&entrada, &CliDiffs);
     assert!(
-        !cerrados.contains("T-1"),
-        "a reported row is not closed: {cerrados:?}"
+        !p.cerrados.contains("T-1"),
+        "a reported row is not closed: {:?}",
+        p.cerrados
     );
 }
 

@@ -1,7 +1,8 @@
-//! One code map per launch (LANZADOR-MAPA): the `[mapa]` command of the
-//! project config, rendered as `## Mapa del código` in the dev prompt.
-//! The same executor also runs `[mapa] alta` (`generar_alta`) when a
-//! ticket is registered.
+//! The map executor the `[mapa]` commands share: `[mapa] alta`
+//! (`generar_alta`) when a ticket is registered, `[mapa] compactacion`
+//! after a compaction and the area orientation of a launch. The dev
+//! prompt gets no static map section: mid-session the exploration query
+//! (`[mapa] consulta`, `crate::mapa::consultar`) is the one map text.
 //!
 //! The core names no tool: the command template comes from config and its
 //! placeholders (`{titulo}`, `{worktree}`, `{proyecto}`, `{files}` and,
@@ -37,9 +38,7 @@ pub struct Medicion {
     pub truncado: Option<usize>,
     /// Wall time of the whole attempt, in milliseconds.
     pub ms: u128,
-    /// Changed files the post-compaction map ran over (empty for the
-    /// launch map, whose files are discovered in the earlier commands'
-    /// stdout).
+    /// Changed files the post-compaction map ran over.
     pub archivos: Vec<String>,
 }
 
@@ -219,20 +218,6 @@ fn sustituir(
     Some((programa, args))
 }
 
-/// Program plus argv with `{titulo}`, `{worktree}`, `{proyecto}` and
-/// `{files}` (joined with spaces) replaced by whole values; `None`
-/// without a program.
-#[must_use]
-pub fn argv(
-    comando: &str,
-    titulo: &str,
-    worktree: &str,
-    proyecto: &str,
-    files: &[String],
-) -> Option<(String, Vec<String>)> {
-    sustituir(comando, titulo, worktree, proyecto, files, None, None)
-}
-
 /// Program plus argv for one post-compaction run: the launch
 /// placeholders plus `{principal}` (the changed file with the most
 /// changed lines), all replaced by whole values; `None` without a
@@ -359,8 +344,8 @@ pub(crate) fn correr_rc(
     Ok(salida.status.code().unwrap_or(-1))
 }
 
-/// Per-file expansion shared by the launch map ([`generar`]) and the
-/// registration map ([`generar_alta`]): a template containing `{file}`
+/// Per-file expansion shared by the registered maps:
+/// a template containing `{file}`
 /// runs once per discovered file that still exists under `raiz`; any
 /// other template runs once. Returns the file list to substitute for
 /// `{files}` (the discovered subset in per-file mode, every discovered
@@ -440,140 +425,6 @@ fn recortar_con_aviso(texto: &str, max: usize) -> (String, Option<usize>) {
     }
 }
 
-/// The map section body for the prompt, or `None` (prompt unchanged).
-/// The `[mapa] comando` template(s): one command (a single string)
-/// keeps the original behaviour; a list runs every command in order,
-/// each stdout in its own block, fail-open per command (a failure
-/// omits only that block, like post-compaction). A command with
-/// `{file}` runs once per file discovered in the stdout of the earlier
-/// commands of the same list (repo-relative paths that exist in the
-/// worktree, in order of first appearance, up to `max_archivos`; see
-/// [`archivos_en_salida`]); `{files}` is then that discovered subset.
-/// With no discovered file the `{file}` command is omitted and the
-/// measurement names `sin-archivos`. `max_chars`
-/// and `timeout_s` cap the total across every run. Never waits past
-/// `timeout_s`; the returned measurement always describes the attempt
-/// (a partly delivered map names the first omitted command's motive).
-/// A missing index needs no probe: the command itself then fails or
-/// prints nothing, and fail-open omits the map.
-#[must_use]
-pub fn generar(
-    cfg: Option<&MapaCfg>,
-    titulo: &str,
-    worktree: &str,
-    proyecto: &str,
-) -> (Option<String>, Medicion) {
-    let inicio = Instant::now();
-    let fin = |proveedor: &str,
-               chars: usize,
-               motivo: Option<&'static str>,
-               archivos: Vec<String>,
-               truncado: Option<usize>| Medicion {
-        proveedor: proveedor.to_string(),
-        chars,
-        motivo,
-        truncado,
-        ms: inicio.elapsed().as_millis(),
-        archivos,
-    };
-    let Some(cfg) = cfg else {
-        return (None, fin("-", 0, Some("sin-config"), Vec::new(), None));
-    };
-    let comandos: Vec<String> = match &cfg.comando {
-        StrOLista::Texto(texto) => vec![texto.clone()],
-        StrOLista::Lista(lista) => lista.clone(),
-    }
-    .into_iter()
-    .filter(|s| !s.trim().is_empty())
-    .collect();
-    if comandos.is_empty() {
-        return (None, fin("-", 0, Some("vacio"), Vec::new(), None));
-    }
-    let tope_total = Duration::from_secs(cfg.timeout_s.max(1));
-    let max = usize::try_from(cfg.max_chars).unwrap_or(usize::MAX);
-    let tope_archivos = limite_archivos(cfg);
-    let raiz = Path::new(worktree);
-    let mut descubiertos: Vec<String> = Vec::new();
-    let mut vistos: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let mut cuerpo = String::new();
-    let mut proveedores: Vec<String> = Vec::new();
-    let mut motivo_omision: Option<&'static str> = None;
-    let mut exitos = 0_usize;
-    'comandos: for comando in &comandos {
-        let disponibles: Vec<String> = descubiertos.iter().take(tope_archivos).cloned().collect();
-        let (files_para_args, invocaciones) = expansiones(comando, &disponibles, raiz);
-        if comando.contains("{file}") && invocaciones.is_empty() && motivo_omision.is_none() {
-            motivo_omision = Some("sin-archivos");
-            continue;
-        }
-        let mut proveedor_comando: Option<String> = None;
-        for file in &invocaciones {
-            let restante = tope_total.checked_sub(inicio.elapsed());
-            let Some(restante) = restante.filter(|d| !d.is_zero()) else {
-                if motivo_omision.is_none() {
-                    motivo_omision = Some("timeout");
-                }
-                break 'comandos;
-            };
-            let Some((programa, args)) = sustituir(
-                comando,
-                titulo,
-                worktree,
-                proyecto,
-                &files_para_args,
-                file.as_deref(),
-                None,
-            ) else {
-                if motivo_omision.is_none() {
-                    motivo_omision = Some("vacio");
-                }
-                continue;
-            };
-            if proveedor_comando.is_none() {
-                proveedores.push(programa.clone());
-                proveedor_comando = Some(programa.clone());
-            }
-            match correr(&programa, &args, worktree, restante) {
-                Ok(salida) => {
-                    acumular(&salida, raiz, &mut descubiertos, &mut vistos, tope_archivos);
-                    let bloque = salida.trim();
-                    if bloque.is_empty() {
-                        if motivo_omision.is_none() {
-                            motivo_omision = Some("vacio");
-                        }
-                        continue;
-                    }
-                    exitos += 1;
-                    if !cuerpo.is_empty() {
-                        cuerpo.push_str("\n\n");
-                    }
-                    cuerpo.push_str(bloque);
-                }
-                Err(motivo) => {
-                    if motivo_omision.is_none() {
-                        motivo_omision = Some(motivo);
-                    }
-                }
-            }
-        }
-    }
-    let proveedor = if proveedores.is_empty() {
-        "-".to_string()
-    } else {
-        proveedores.join(",")
-    };
-    if exitos == 0 || cuerpo.trim().is_empty() {
-        let motivo = motivo_omision.unwrap_or("vacio");
-        return (None, fin(&proveedor, 0, Some(motivo), descubiertos, None));
-    }
-    let (cuerpo, truncado) = recortar_con_aviso(&cuerpo, max);
-    let chars = cuerpo.chars().count();
-    (
-        Some(cuerpo),
-        fin(&proveedor, chars, motivo_omision, descubiertos, truncado),
-    )
-}
-
 /// Provider name restricted to filename characters, so a measurement
 /// line stays a single line.
 fn nombre_proveedor(proveedor: &str) -> String {
@@ -581,35 +432,6 @@ fn nombre_proveedor(proveedor: &str) -> String {
         .chars()
         .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
         .collect()
-}
-
-/// One line the launch log keeps per launch: provider, chars kept (or why
-/// the map was omitted) and wall time. A cut body also names its uncut
-/// total (`truncado=`). Single line: the provider is
-/// restricted to filename characters.
-pub fn registrar(root: &Path, medicion: &Medicion) {
-    // A list joins its providers with commas; keep them readable as
-    // one token like the post-compaction registrar does.
-    let proveedor = nombre_proveedor(&medicion.proveedor.replace(',', "-"));
-    let truncado = medicion
-        .truncado
-        .map(|t| format!(" truncado={t}"))
-        .unwrap_or_default();
-    let linea = match (medicion.motivo, medicion.chars > 0) {
-        (None, _) => format!(
-            "mapa proveedor={proveedor} chars={}{} ms={}",
-            medicion.chars, truncado, medicion.ms
-        ),
-        (Some(motivo), true) => format!(
-            "mapa proveedor={proveedor} chars={}{} motivo={motivo} ms={}",
-            medicion.chars, truncado, medicion.ms
-        ),
-        (Some(motivo), false) => format!(
-            "mapa omitido proveedor={proveedor} motivo={motivo} ms={}",
-            medicion.ms
-        ),
-    };
-    crate::consumidor::linea(&super::tick::qdir(root).join(super::tick::TICK_LOG), &linea);
 }
 
 /// Files a worktree changed against `base`: committed diff
@@ -985,11 +807,12 @@ impl EntornoAlta for EntornoReal {
 /// whole map. A template with `{file}` runs once per file discovered in
 /// the stdout of the earlier commands (repo-relative paths that exist in
 /// `proyecto`, in order of first appearance, up to `max_archivos`; same
-/// rule as [`generar`]); any other template runs once. Without a
+/// rule as the `{file}` expansion of every map template); any other
+/// template runs once. Without a
 /// discovered file the map does not run (`sin-archivos`). `timeout_s`
 /// and `max_chars` cap the total across runs. The returned measurement
-/// always describes the attempt. Children run in `proyecto`, like the
-/// launch map's `{proyecto}` checkout.
+/// always describes the attempt. Children run in `proyecto`, where the
+/// `{proyecto}` checkout also is.
 ///
 /// `entorno` is [`EntornoReal`] in production (wall clock, [`correr`]);
 /// tests inject a fake clock and a fake spawn.

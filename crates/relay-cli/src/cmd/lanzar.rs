@@ -46,6 +46,9 @@ pub fn run(args: &[String]) -> i32 {
     let relay = relay();
     let mut lanzado: Option<String> = None;
     let trabajar = |arriendo: &mut relay_engine::lanzador::consumo::ArriendoTick| {
+        // One gather per pass for the auto launch, the wait checks and every
+        // refusal (MOTOR-PASADA-COMPARTIDA).
+        let _pasada = relay_engine::proyeccion::Pasada::abrir();
         let git = relay_git::arbol::GitCli;
         // One store snapshot for the tick and its port: two `del_entorno`
         // calls read the process table twice.
