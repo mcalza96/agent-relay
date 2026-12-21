@@ -56,6 +56,10 @@ fn send_con_clase(raiz: &str, to: &str, texto: &str, clase: &str) -> Option<Stri
 
 /// Warn the PO once per sha (no noisy retry on every pass).
 pub(crate) fn warn_blocked(raiz: Option<&str>, mensaje: &str, sha: Option<&str>) {
+    // A refusal without a message has nothing to say to anyone.
+    if mensaje.trim().is_empty() {
+        return;
+    }
     let Some(root) = raiz
         .map(str::to_string)
         .or_else(|| {

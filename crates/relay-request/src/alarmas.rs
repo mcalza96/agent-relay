@@ -473,9 +473,7 @@ pub fn alarma_merge_rojo(
         let enviadas = enviar_uno(
             root,
             e,
-            // Asking the signer to authorize is a decision for the
-            // mailbox that signs/merges (PO-only-action class).
-            "decision",
+            "autorizacion",
             &base,
             ticket,
             p.pr,

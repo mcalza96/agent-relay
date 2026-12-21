@@ -347,7 +347,7 @@ fn a_lock_refusal_leaves_one_message_in_the_supervisor_and_none_for_the_owner() 
         env: EntornoFalso {
             destinos: vec!["PO".to_string()],
             destinos_por_clase: std::collections::BTreeMap::from([
-                ("decision".to_string(), vec!["tecnica".to_string()]),
+                ("autorizacion".to_string(), vec!["tecnica".to_string()]),
                 ("bloqueo".to_string(), vec!["tecnica".to_string()]),
             ]),
             supervisor: Some("tecnica".to_string()),
@@ -908,7 +908,7 @@ fn entorno() -> EntornoFalso {
     EntornoFalso {
         destinos: vec!["PO".to_string()],
         destinos_por_clase: std::collections::BTreeMap::from([
-            ("decision".to_string(), vec!["tecnica".to_string()]),
+            ("autorizacion".to_string(), vec!["tecnica".to_string()]),
             ("bloqueo".to_string(), vec!["PM-x".to_string()]),
         ]),
         ..EntornoFalso::default()
