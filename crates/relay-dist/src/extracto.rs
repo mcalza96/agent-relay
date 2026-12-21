@@ -30,22 +30,18 @@ enum Fuente {
 
 /// The five blocks the dev needs, in order, each with its sources. This is
 /// the whole hand-written part: the text comes from the skill.
+/// BUROCRACIA-DEV (dueño 2026-12-21): only what the dev acts on. The board
+/// states, the report-format details a machine already checks and the
+/// Python-era test protocol stay out.
 const BLOQUES: [(&str, &[Fuente]); 5] = [
     (
         "Entrega",
         &[
             Fuente::Regla(8),
-            Fuente::Seccion("references/file-mode.md", "Dev: commit y entrega"),
             Fuente::Seccion("references/traceability.md", "2. The logbook"),
         ],
     ),
-    (
-        "Evidencia literal",
-        &[
-            Fuente::Regla(1),
-            Fuente::Seccion("references/evidence.md", "Report format (the dev)"),
-        ],
-    ),
+    ("Evidencia literal", &[Fuente::Regla(1)]),
     (
         "Prohibido",
         &[
@@ -58,10 +54,6 @@ const BLOQUES: [(&str, &[Fuente]); 5] = [
         "Tests rápidos",
         &[
             Fuente::Regla(6),
-            Fuente::Seccion(
-                "references/test-speed.md",
-                "Protocol: unit and integration tests",
-            ),
             Fuente::Seccion("references/test-speed.md", "Run once, then filter"),
             Fuente::Seccion("references/test-speed.md", "Don't repeat, don't poll"),
         ],
