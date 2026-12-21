@@ -541,9 +541,12 @@ pub fn row_suffix(base: &Connection, id: &str) -> Option<String> {
     consulta.query_row([id], |fila| fila.get(0)).ok()
 }
 
-/// Next free `eventos.id`: writers number their `origen` with it to
-/// keep the UNIQUE constraint, so `MAX(id)` stays in this crate.
-pub fn next_event_id(base: &Connection) -> Result<i64, Error> {
+/// Next free `eventos.id`, read inside the writer's own `Immediate`
+/// transaction by the writers of this crate (`Origen::resolver`, `gate`,
+/// `merge_auto`): the numbering of `eventos.origen` lives only here, and
+/// only inside that transaction — reading it beforehand races other
+/// writers onto the same origin. Not public API.
+pub(crate) fn next_event_id(base: &Connection) -> Result<i64, Error> {
     Ok(
         base.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM eventos", [], |fila| {
             fila.get(0)

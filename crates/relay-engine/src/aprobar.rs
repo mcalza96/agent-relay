@@ -264,9 +264,13 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
                     .filter(|m| !m.is_empty())
                     .map(str::to_string),
             };
-            let n = relay_log::next_event_id(&base).map_err(|e| e.to_string())?;
-            relay_log::registrar(&mut base, &evento, &format!("aprobar:{id}#{n}"), None)
-                .map_err(|e| format!("{id}: {e}"))?;
+            relay_log::registrar(
+                &mut base,
+                &evento,
+                relay_log::Origen::numerado(format!("aprobar:{id}")),
+                None,
+            )
+            .map_err(|e| format!("{id}: {e}"))?;
         }
     }
     // FLUJO-COLA-AL-MOTOR / FLUJO-FIRMA-AL-DRENADOR: the signature is

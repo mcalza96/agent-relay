@@ -16,7 +16,6 @@ pub fn escribir(root: &Path, doc: &serde_json::Value) {
     std::fs::create_dir_all(root.join(".lanzar")).expect(".lanzar");
     std::fs::write(root.join(format!(".lanzar/{id}.delivery")), doc.to_string()).expect("file");
     let mut base = relay_log::conectar(&relay_log::ruta_db(root)).expect("eventos.db");
-    let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
     relay_log::importar_recibo(
         &mut base,
         root,
@@ -24,7 +23,7 @@ pub fn escribir(root: &Path, doc: &serde_json::Value) {
         doc,
         "2026-12-19T00:00:00Z",
         "test",
-        &format!("test/recibo/{id}#{n}"),
+        relay_log::Origen::numerado(format!("test/recibo/{id}")),
     )
     .expect("receipt events");
     drop(base);
@@ -64,7 +63,6 @@ pub fn aprobar(
         let Ok(pedido) = PedidoId::nuevo(id) else {
             continue;
         };
-        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
         let _ = relay_log::importar_recibo(
             &mut base,
             root,
@@ -72,12 +70,11 @@ pub fn aprobar(
             &doc,
             "2026-12-19T00:00:00Z",
             "test",
-            &format!("test/recibo/{id}#{n}"),
+            relay_log::Origen::numerado(format!("test/recibo/{id}")),
         );
     }
     let ids = relay_request::recibos::pedidos_de_pr(root, pr);
     for id in ids {
-        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
         let evento = Evento::Approved {
             pedido: PedidoId::nuevo(&id).expect("pedido"),
             head: Sha::nuevo(head).expect("sha"),
@@ -89,8 +86,13 @@ pub fn aprobar(
             nota: nota.map(str::to_string),
             sin_revisores: None,
         };
-        relay_log::registrar(&mut base, &evento, &format!("test/aprobada/{id}#{n}"), None)
-            .expect("approval event");
+        relay_log::registrar(
+            &mut base,
+            &evento,
+            relay_log::Origen::numerado(format!("test/aprobada/{id}")),
+            None,
+        )
+        .expect("approval event");
     }
 }
 
@@ -116,7 +118,11 @@ pub fn aprobar_revision(root: &Path, doc: &serde_json::Value) {
         nota: None,
         sin_revisores: None,
     };
-    let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-    relay_log::registrar(&mut base, &evento, &format!("test/aprobada/{id}#{n}"), None)
-        .expect("approval event");
+    relay_log::registrar(
+        &mut base,
+        &evento,
+        relay_log::Origen::numerado(format!("test/aprobada/{id}")),
+        None,
+    )
+    .expect("approval event");
 }

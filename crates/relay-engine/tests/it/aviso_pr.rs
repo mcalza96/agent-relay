@@ -313,8 +313,7 @@ fn con_revisores(p: &Path, extra: &str) {
 /// Records one event in the inbox's log.
 fn evento(root: &Path, e: &relay_core::evento::Evento) {
     let mut base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
-    let n = relay_log::next_event_id(&base).unwrap();
-    relay_log::registrar(&mut base, e, &format!("test#{n}"), None).unwrap();
+    relay_log::registrar(&mut base, e, relay_log::Origen::numerado("test"), None).unwrap();
 }
 
 /// Stages the delivered order `pedido` at `head` and projects it, then

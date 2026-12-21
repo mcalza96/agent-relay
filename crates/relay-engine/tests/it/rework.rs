@@ -88,8 +88,7 @@ fn inst() -> Instante {
 
 fn registrar(c: &Caso, evento: &Evento) {
     let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
-    let n = relay_log::next_event_id(&base).unwrap();
-    relay_log::registrar(&mut base, evento, &format!("test#{n}"), None).unwrap();
+    relay_log::registrar(&mut base, evento, relay_log::Origen::numerado("test"), None).unwrap();
 }
 
 /// `T-1` con PR registrada (`PrAbierta`) por el único escritor.
