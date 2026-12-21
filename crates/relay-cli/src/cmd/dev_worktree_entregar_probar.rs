@@ -158,6 +158,21 @@ pub(crate) fn probar(id: &str, entry: &Value, sha: &str, tree: &str) -> Result<V
     let fila = relay_gate::evidencia::fila_para_libro(&Value::Object(fila), BOOK_WARNINGS);
     relay_log::gate::record_at(&gestion, &fila).map_err(|e| e.to_string())?;
     if !verde {
+        let ticket = texto(entry, "ticket");
+        let filas = relay_log::gate::rows_resumen_for(&gestion);
+        let propios = nombres.clone().unwrap_or_default();
+        if let Some(flujo) = relay_gate::evidencia::rojo_del_flujo(&filas, ticket, &propios) {
+            // ROJO-DEL-FLUJO: not the dev's red; it delivers and the merge
+            // gate judges, instead of a rework on code that is not broken.
+            return Ok(json!({
+                "id": id, "sha": sha, "status": "seleccion-rojo-del-flujo",
+                "motivo": format!(
+                    "rojo del flujo: otros tickets fallan igual con main verde ({}); \
+                     no es de tu código: no lo arregles, entrega con `entregar --pedido {id} --commit {sha}`",
+                    flujo.join(", ")
+                ),
+            }));
+        }
         let corto: String = sha.chars().take(12).collect();
         return Err(format!(
             "[regla:seleccion] la selección de la entrega no quedó verde sobre {corto}: {}. \
