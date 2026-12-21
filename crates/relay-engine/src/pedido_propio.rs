@@ -90,21 +90,6 @@ pub fn es_sesion_propia(sesion: &str) -> bool {
     sesion.starts_with("propio-")
 }
 
-/// Whether `id` is an own request's, in the shapes [`linea`] mints:
-/// `PO-<pr>`, `PO-<pr>-<retry>`, `<ticket>--PO-<pr>` or with its retry.
-#[must_use]
-pub fn es_id_propio(id: &str) -> bool {
-    let cola = id.rsplit("--").next().unwrap_or(id);
-    let Some(resto) = cola.strip_prefix("PO-") else {
-        return false;
-    };
-    let partes: Vec<&str> = resto.split('-').collect();
-    (1..=2).contains(&partes.len())
-        && partes
-            .iter()
-            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-}
-
 fn lleno<'a>(v: &'a Value, ruta: &[&str]) -> &'a str {
     let mut actual = v;
     for clave in ruta {

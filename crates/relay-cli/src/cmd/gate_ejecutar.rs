@@ -1234,8 +1234,15 @@ fn aviso_linea(
     };
     let mut resultado = None;
     for buzon in destinos {
+        // An `[encargo]` bound for the PO box (`quien` is the PO when the
+        // PMs are retired) must carry the escalation class the PO mailbox
+        // admits, or the PO filter drops it silently; the green merge
+        // `[aviso]` to the PO stays the `estado` fact.
+        let al_po = po.as_deref() == Some(buzon.as_str());
         let clase = if fila.tipo == "merge" && Some(&buzon) == po.as_ref() {
             "estado"
+        } else if al_po && etiqueta == "[encargo]" {
+            "bloqueo"
         } else if estado == "ok" && (fila.tipo != "entrega" || integra) {
             "resultado"
         } else {
@@ -1525,6 +1532,37 @@ mod tests {
             buzon_con_aviso(&root),
             "the green delivery notifies a mailbox"
         );
+    }
+
+    /// AVISOS-SOLO-ACCION (round 1): a red delivery whose owning mailbox
+    /// is the PO box (PMs retired) reaches that box as the escalation
+    /// class, instead of being dropped by the PO filter as `tecnico`.
+    #[test]
+    fn entrega_roja_al_buzon_po_llega_como_bloqueo() {
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path().join("gestion");
+        let root = dir.path().join("inbox");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&gestion).unwrap();
+        let falsas = Falsas {
+            forja: FakeGitHub::default(),
+            git: FalsoGit::default().con("rev-parse --verify abc123^{commit}", Ok("abc123")),
+            entrega: ("rojo".to_string(), "tests en rojo".to_string()),
+            fusion: ("ok".to_string(), String::new()),
+        };
+        let mut nuevo = nuevo_entrega("/fake/proj", "abc123", &root);
+        nuevo.quien = Some("PO".to_string());
+        let id = cola_io::enqueue(&gestion, nuevo, &iso_fija())
+            .expect("enqueue")
+            .fila
+            .id;
+        let (estado, _) = ejecutar_una(&gestion, &id, &falsas, None, Path::new("/fake/tool"))
+            .expect("worker runs");
+        assert_eq!(estado, "rojo");
+        let po = std::fs::read_to_string(root.join("PO.md")).unwrap_or_default();
+        assert!(po.contains("[encargo]"), "{po}");
+        assert!(po.contains("{clase:bloqueo}"), "{po}");
     }
 
     #[test]

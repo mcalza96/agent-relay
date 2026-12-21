@@ -334,7 +334,7 @@ pub fn enviar(root: &Path, envio: &Envio<'_>, e: &dyn Entorno) -> Result<Option<
         }
     }
     // PO-ONLY-ACTION: the PO mailbox takes only the classes of
-    // `ruteo::PO_ROWS` (decision, escalation). A notice bound only for
+    // `ruteo::PO_ROWS` (decision, escalation, authorization). A notice bound only for
     // the PO mailbox with any other class stays the fact already in the
     // event log and writes nothing; other mailboxes still receive it.
     destinos.retain(|b| !e.es_po(b) || ruteo::po_allows(envio.clase));

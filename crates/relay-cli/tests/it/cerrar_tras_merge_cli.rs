@@ -120,6 +120,27 @@ fn a_failed_close_outside_main_is_an_error_that_names_the_close() {
     assert!(m.recibo().get("cierre-pendiente").is_none());
 }
 
+/// AVISOS-SOLO-ACCION (round 1): without a PM, the lagging-checkout
+/// `[encargo]` aviso still reaches the PO box as the escalation class,
+/// instead of being dropped by the PO filter as a `resultado`.
+#[test]
+fn without_a_pm_the_lagging_checkout_notice_reaches_the_po_box() {
+    let m = Mundo::nuevo();
+    let mut entry = m.entry.clone();
+    entry["pm"] = json!("");
+    std::fs::write(m.root.join(".lanzar").join("log"), format!("{entry}\n")).unwrap();
+    entregada_en_main(&m);
+    // The main checkout holds an untracked file the incoming main would
+    // create, so the fast-forward refuses and the checkout lags.
+    std::fs::write(m.app.join("hecho.txt"), "local\n").unwrap();
+    let (code, v, err) = cerrar(&m);
+    assert_eq!((code, v["status"].as_str()), (0, Some("closed")), "{err}");
+    let po = std::fs::read_to_string(m.root.join("PO.md")).unwrap_or_default();
+    assert!(po.contains("sin sincronizar"), "{po}");
+    assert!(po.contains("{clase:bloqueo}"), "{po}");
+    assert_eq!(avisos(&m, "PM-a", "sin sincronizar"), 0);
+}
+
 /// AVISOS-RESULTADO-A-EVENTO: a request without a PM (the PO's own) no
 /// longer sends the PO an «integrado» per merge.
 #[test]

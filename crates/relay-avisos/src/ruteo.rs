@@ -118,13 +118,16 @@ pub struct PoRow {
     pub comando: &'static str,
 }
 
-/// PO-ONLY-ACTION: the PO mailbox takes only a decision request and an
-/// escalation. Every other class stays a recorded fact (the event is
-/// already in the log) and writes no mailbox row. The sender side of an
-/// escalation is the `[bloqueo]` command the holder runs to reach the PO;
-/// the PO answers a decision (or closes an escalation) with the same
-/// `inbox send` shape, addressed back to the sender.
-pub const PO_ROWS: [PoRow; 2] = [
+/// PO-ONLY-ACTION: the PO mailbox takes only a decision request, an
+/// escalation and an authorization request (the `--pide` authorizer is
+/// often the PO box itself, shared with the `tecnica` role, so dropping
+/// it there would lose the request). Every other class stays a recorded
+/// fact (the event is already in the log) and writes no mailbox row. The
+/// sender side of an escalation is the `[bloqueo]` command the holder
+/// runs to reach the PO; the PO answers a decision (or closes an
+/// escalation) with the same `inbox send` shape, addressed back to the
+/// sender.
+pub const PO_ROWS: [PoRow; 3] = [
     PoRow {
         clase: Clase::Decision,
         comando: "relay inbox send <inbox> --to <sender> --re <id> \"[decisión] ...\"",
@@ -132,6 +135,10 @@ pub const PO_ROWS: [PoRow; 2] = [
     PoRow {
         clase: Clase::Bloqueo,
         comando: "relay inbox send <inbox> --to <sender> --re <id> \"[bloqueo] ...\"",
+    },
+    PoRow {
+        clase: Clase::Autorizacion,
+        comando: "relay inbox send <inbox> --to <sender> --re <id> \"[autorizacion] ...\"",
     },
 ];
 
