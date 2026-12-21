@@ -223,17 +223,11 @@ pub const DECISIONES: &str = "Decisiones fuera del ticket";
 /// filler. Single source: the template builds from this and
 /// [`report_problems`] refuses any marker that is still in the report, one
 /// problem per section.
+/// Only what the dev alone knows carries a marker (BUROCRACIA-DEV, owner
+/// 2026-12-21): the evidence and the session note are generated.
 pub const MARCADORES_PLANTILLA: &[(&str, &str)] = &[
     ("Cambios", "<describe aquí qué cambió>"),
-    (
-        "Evidencia",
-        "<describe aquí cómo se verificó: comandos y salidas>",
-    ),
     ("Transiciones", "<describe aquí el cambio>"),
-    (
-        "Qué mirar con sesión",
-        "<anota aquí lo que necesite sesión o captura; el PO lo muestra al dueño>",
-    ),
 ];
 
 /// Whether `text` carries a `## {title}` heading (the title right after `##`,

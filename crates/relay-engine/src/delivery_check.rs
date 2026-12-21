@@ -76,18 +76,27 @@ pub fn report_of(gestion: &Path, ticket: &str) -> Option<PathBuf> {
 
 /// Starter report written when `entregar` finds no report
 /// (ENTREGA-REPORTE-DE-UNA): every required section, the delivered short
-/// SHA already cited, placeholders elsewhere. The caller writes it with
-/// `create_new` so an existing report is never overwritten. Fillers come
-/// from [`relay_gate::cola::MARCADORES_PLANTILLA`] so the template and the
-/// check share the same strings (REPORTE-SIN-PLANTILLA).
+/// SHA already cited, placeholders only where the dev alone knows the
+/// content. BUROCRACIA-DEV (owner 2026-12-21): `## Evidencia` is generated
+/// from the delivery (the files of the diff and where the gate records the
+/// selection it ran), and `## Qué mirar con sesión` defaults to «Nada.».
+/// The caller writes it with `create_new` so an existing report is never
+/// overwritten. Fillers come from [`relay_gate::cola::MARCADORES_PLANTILLA`]
+/// so the template and the check share the same strings
+/// (REPORTE-SIN-PLANTILLA).
 #[must_use]
-pub fn plantilla(ticket: &str, corto: &str) -> String {
+pub fn plantilla(ticket: &str, corto: &str, archivos: &[String]) -> String {
     let marcador = |seccion: &str| {
         relay_gate::cola::MARCADORES_PLANTILLA
             .iter()
             .find(|(s, _)| *s == seccion)
             .map(|(_, m)| *m)
             .unwrap_or("")
+    };
+    let lista: String = if archivos.is_empty() {
+        "- (el diff no cambia archivos)\n".to_string()
+    } else {
+        archivos.iter().map(|a| format!("- `{a}`\n")).collect()
     };
     format!(
         "# {ticket} · reporte del dev\n\
@@ -100,7 +109,10 @@ pub fn plantilla(ticket: &str, corto: &str) -> String {
          \n\
          ## Evidencia\n\
          \n\
-         {evidencia}\n\
+         Generada por `entregar`: el gate del pedido corre la selección de tests \
+         afectada sobre `{corto}` y la deja en su fila `gate.finished`. Archivos del diff:\n\
+         \n\
+         {lista}\
          \n\
          ## Transiciones\n\
          \n\
@@ -117,11 +129,9 @@ pub fn plantilla(ticket: &str, corto: &str) -> String {
          \n\
          ## Qué mirar con sesión\n\
          \n\
-         {sesion}\n",
+         Nada.\n",
         cambios = marcador("Cambios"),
-        evidencia = marcador("Evidencia"),
         transiciones = marcador("Transiciones"),
-        sesion = marcador("Qué mirar con sesión"),
     )
 }
 
