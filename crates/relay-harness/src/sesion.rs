@@ -919,16 +919,20 @@ mod tests_corridas {
 
     /// A lens alive without a verdict is not the dev's own run: stopping the
     /// dev must not end it, and stopping one lens must not end its retry.
+    /// The titles are the ones the relay launches: `dev <ticket> [<pedido>]`
+    /// and `revisor <lente> <head12> [<id REV>]`.
     #[test]
     fn a_live_lens_run_is_not_the_devs_own_run() {
         let pedido = "T-1--PM-x--20261201000000-1";
-        let lente = format!("REV-{pedido}--abc--comportamiento");
-        let run = |id: &str| {
-            format!("opencode run --title dev T-1 [{id}] --format json --model m 'TO: dev T-1'")
-        };
-        let dev = run(pedido);
-        let lens = run(&lente);
-        let retry = run(&format!("{lente}--retry"));
+        let head12 = "0123456789ab";
+        let lente = format!("REV-{pedido}--{head12}--comportamiento");
+        let run =
+            |titulo: &str| format!("opencode run --title {titulo} --format json --model m 'TO: x'");
+        let dev = run(&format!("dev T-1 [{pedido}]"));
+        let lens = run(&format!("revisor comportamiento {head12} [{lente}]"));
+        let retry = run(&format!(
+            "revisor comportamiento {head12} [{lente}--retry] (retry)"
+        ));
         assert!(es_corrida_de(&dev, pedido), "{dev}");
         assert!(!es_corrida_de(&lens, pedido), "{lens}");
         assert!(!es_corrida_de(&retry, pedido), "{retry}");
