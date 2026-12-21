@@ -1127,28 +1127,101 @@ pub struct ResultadoPrimitivas {
     pub base: usize,
 }
 
+/// Module segments of `archivo` (after `src/`, with `.rs` and a
+/// trailing `mod` folded) and the crate directory before `src/`.
+fn modulo_del_archivo(archivo: &str) -> (Option<String>, Vec<String>) {
+    let normalizado = archivo.replace('\\', "/");
+    let segmentos: Vec<&str> = normalizado
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect();
+    let (caja, resto) = match segmentos.iter().position(|s| *s == "src") {
+        Some(i) => (
+            i.checked_sub(1).map(|j| segmentos[j].to_string()),
+            &segmentos[i + 1..],
+        ),
+        None => (None, segmentos.as_slice()),
+    };
+    let mut modulo: Vec<String> = resto.iter().map(|s| s.to_string()).collect();
+    if let Some(ultimo) = modulo.last_mut() {
+        if let Some(sin_sufijo) = ultimo.strip_suffix(".rs") {
+            *ultimo = sin_sufijo.to_string();
+        }
+    }
+    if modulo.last().is_some_and(|s| s == "mod") {
+        modulo.pop();
+    }
+    if modulo == ["lib"] {
+        modulo.clear();
+    }
+    (caja, modulo)
+}
+
+/// Whether `d` reads the marker from inside its canonical owner: the
+/// canonical may name a module (a read anywhere in that module tree
+/// is the owner's own) or a function (only that function is). A
+/// sibling function in the owner's module stays a deviation.
+fn es_lectura_del_canonico(d: &DesvioPrimitiva) -> bool {
+    let canonico: Vec<&str> = d.canonico.split("::").filter(|s| !s.is_empty()).collect();
+    if canonico.len() < 2 {
+        return false;
+    }
+    let (caja, modulo) = modulo_del_archivo(&d.archivo);
+    if let Some(caja) = caja {
+        let normal = |s: &str| s.replace('_', "-");
+        if normal(&caja) != normal(canonico[0]) {
+            return false;
+        }
+    }
+    let resto = &canonico[1..];
+    let empieza_con = |segmentos: &[&str]| {
+        segmentos
+            .iter()
+            .enumerate()
+            .all(|(i, s)| modulo.get(i).is_some_and(|m| m == s))
+    };
+    if empieza_con(resto) {
+        return true;
+    }
+    d.nombre == *resto.last().unwrap_or(&"") && empieza_con(&resto[..resto.len() - 1])
+}
+
 /// Parses `mcview --primitives --json` output; `None` when it is not
-/// that shape (fail-open: the caller names the motive).
+/// that shape (fail-open: the caller names the motive). An entry
+/// without `primitive` or `file` invalidates the whole reading, so a
+/// changed output shape can never prune the baseline to empty.
+/// Readings from inside the canonical owner are not deviations.
 #[must_use]
 pub fn desviaciones_de_json(texto: &str) -> Option<Vec<DesvioPrimitiva>> {
     let valor: Value = serde_json::from_str(texto).ok()?;
     let lista = valor.get("deviations")?.as_array()?;
     let mut salida = Vec::new();
     for d in lista {
+        let primitiva = d
+            .get("primitive")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())?;
+        let archivo = d
+            .get("file")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())?;
         let s = |k: &str| {
             d.get(k)
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string()
         };
-        salida.push(DesvioPrimitiva {
-            primitiva: s("primitive"),
-            archivo: s("file"),
+        let desvio = DesvioPrimitiva {
+            primitiva: primitiva.to_string(),
+            archivo: archivo.to_string(),
             linea: d.get("line").and_then(Value::as_u64).unwrap_or(0),
             nombre: s("name"),
             marca: s("marker"),
             canonico: s("canonical"),
-        });
+        };
+        if !es_lectura_del_canonico(&desvio) {
+            salida.push(desvio);
+        }
     }
     Some(salida)
 }
@@ -2056,6 +2129,69 @@ mod pruebas {
             "{sin}"
         );
         assert_eq!(primitivas_en_el_reporte(&sin, &fallo), sin, "{sin}");
+    }
+
+    #[test]
+    fn una_lectura_dentro_del_modulo_canonico_no_es_desvio() {
+        let texto_json = "{\"deviations\":[\
+            {\"primitive\":\"marca_inventada\",\"file\":\"crates/caja-inventada/src/lector_inventado.rs\",\
+             \"line\":3,\"name\":\"fn_inventada\",\"marker\":\"m\",\"canonical\":\"caja_inventada::lector_inventado\"},\
+            {\"primitive\":\"marca_inventada\",\"file\":\"crates/caja-inventada/src/lector_inventado/parte.rs\",\
+             \"line\":4,\"name\":\"otra_fn\",\"marker\":\"m\",\"canonical\":\"caja_inventada::lector_inventado\"},\
+            {\"primitive\":\"marca_inventada\",\"file\":\"crates/caja-inventada/src/lector_inventado.rs\",\
+             \"line\":5,\"name\":\"duena\",\"marker\":\"m\",\"canonical\":\"caja_inventada::lector_inventado::duena\"},\
+            {\"primitive\":\"marca_inventada\",\"file\":\"crates/caja-inventada/src/lector_inventado.rs\",\
+             \"line\":6,\"name\":\"vecina\",\"marker\":\"m\",\"canonical\":\"caja_inventada::lector_inventado::duena\"},\
+            {\"primitive\":\"marca_inventada\",\"file\":\"crates/otra-caja/src/lector_inventado.rs\",\
+             \"line\":7,\"name\":\"fn_inventada\",\"marker\":\"m\",\"canonical\":\"caja_inventada::lector_inventado\"}]}";
+        let leidas = desviaciones_de_json(texto_json)
+            .unwrap_or_else(|| panic!("lectura legible: {texto_json}"));
+        let nombres: Vec<&str> = leidas.iter().map(|d| d.nombre.as_str()).collect();
+        assert_eq!(
+            nombres,
+            ["vecina", "fn_inventada"],
+            "solo la hermana de la función dueña y la misma ruta en otra caja quedan: {leidas:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn una_entrada_sin_primitiva_ni_archivo_invalida_toda_la_lectura(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let sin_primitiva = "{\"deviations\":[\
+            {\"file\":\"b.rs\",\"name\":\"x\",\"marker\":\"m\",\"canonical\":\"c::d\"}]}";
+        assert_eq!(
+            desviaciones_de_json(sin_primitiva),
+            None,
+            "sin primitive no hay lectura válida"
+        );
+        let sin_archivo = "{\"deviations\":[\
+            {\"primitive\":\"p\",\"name\":\"x\",\"marker\":\"m\",\"canonical\":\"c::d\"}]}";
+        assert_eq!(
+            desviaciones_de_json(sin_archivo),
+            None,
+            "sin file no hay lectura válida"
+        );
+        let d = tempfile::tempdir()?;
+        let guion = d.path().join("mcview-doble.sh");
+        std::fs::write(
+            &guion,
+            "#!/bin/sh\nprintf '%s' '{\"deviations\":[{\"primitive\":\"p\"}]}'\n",
+        )?;
+        relay_core::fs::make_executable(&guion)?;
+        let r = primitivas_de_entrega_con(
+            &guion.to_string_lossy(),
+            "",
+            "primitivas-base.txt.inexistente",
+            Duration::from_secs(5),
+        );
+        assert_eq!(
+            r.motivo,
+            Some("fallo"),
+            "la corrida queda omitida con motivo, como un fallo superior: {r:?}"
+        );
+        assert!(r.nuevos.is_empty() && r.total == 0, "{r:?}");
+        Ok(())
     }
 
     fn llamada(rol: &str, herramienta: &str, ts: &str) -> LlamadaUso {

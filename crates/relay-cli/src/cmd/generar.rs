@@ -188,6 +188,34 @@ fn con_bloque_primitivas(texto: &str, bloque: &str) -> String {
     texto
 }
 
+/// `texto` with the generated block (markers included) removed; a
+/// text without both markers comes back unchanged.
+fn retirar_bloque_primitivas(texto: &str) -> String {
+    let lineas: Vec<&str> = texto.lines().collect();
+    let Some(ini) = lineas.iter().position(|l| l.trim() == MARCA_INI) else {
+        return texto.to_string();
+    };
+    let Some(fin_rel) = lineas[ini..].iter().position(|l| l.trim() == MARCA_FIN) else {
+        return texto.to_string();
+    };
+    let fin = ini + fin_rel;
+    let mut salida: Vec<String> = lineas[..ini].iter().map(|l| l.to_string()).collect();
+    salida.extend(lineas[fin + 1..].iter().map(|l| l.to_string()));
+    let mut texto = salida.join("\n");
+    texto.push('\n');
+    texto
+}
+
+fn escribir_mcview(ruta: &Path, texto: &str, nuevo: &str, cambios: &mut Vec<String>) {
+    if nuevo == texto {
+        return;
+    }
+    match std::fs::write(ruta, nuevo) {
+        Ok(()) => cambios.push("mcview.toml".to_string()),
+        Err(e) => eprintln!("relay generar: no se escribe {}: {e}", ruta.display()),
+    }
+}
+
 /// HECHOS-REGISTRO §2: derives the mcview primitives from `[fuentes]`
 /// (one definition) and prunes the committed deviation baseline to
 /// what still exists — the list only shrinks. Fail-open: a missing
@@ -197,20 +225,19 @@ fn sincronizar_primitivas(proyecto: &Path, cambios: &mut Vec<String>) {
     let Ok(cfg) = relay_config::proyecto::leer(proyecto) else {
         return;
     };
+    let ruta = proyecto.join("mcview.toml");
     if cfg.fuentes.is_empty() {
+        if let Ok(texto) = std::fs::read_to_string(&ruta) {
+            let nuevo = retirar_bloque_primitivas(&texto);
+            escribir_mcview(&ruta, &texto, &nuevo, cambios);
+        }
         return;
     }
-    let ruta = proyecto.join("mcview.toml");
     let Ok(texto) = std::fs::read_to_string(&ruta) else {
         return;
     };
     let nuevo = con_bloque_primitivas(&texto, &bloque_primitivas_toml(&cfg));
-    if nuevo != texto {
-        match std::fs::write(&ruta, &nuevo) {
-            Ok(()) => cambios.push("mcview.toml".to_string()),
-            Err(e) => eprintln!("relay generar: no se escribe {}: {e}", ruta.display()),
-        }
-    }
+    escribir_mcview(&ruta, &texto, &nuevo, cambios);
     sincronizar_base(proyecto, cambios);
 }
 
@@ -340,5 +367,41 @@ mod pruebas {
             una,
             "idempotente: {una}"
         );
+    }
+
+    /// Con `[fuentes]` vacío, `sincronizar_primitivas` retira el
+    /// bloque generado entre marcas y conserva el resto de
+    /// `mcview.toml`.
+    #[test]
+    fn con_fuentes_vacias_el_bloque_generado_se_retira() -> Result<(), Box<dyn std::error::Error>> {
+        let d = tempfile::tempdir()?;
+        let carpeta = d.path().join(".agent-relay");
+        std::fs::create_dir_all(&carpeta)?;
+        std::fs::write(carpeta.join("proyecto.toml"), "[fuentes]\n")?;
+        let ruta = d.path().join("mcview.toml");
+        let texto = format!(
+            "antes\n\n{MARCA_INI}\n\n[primitives.inventada]\n\
+             canonical = \"caja_inventada::lector\"\nraw = [\"m\"]\n{MARCA_FIN}\n\n[[locks]]\nname = \"x\"\n"
+        );
+        std::fs::write(&ruta, &texto)?;
+        let mut cambios = Vec::new();
+        sincronizar_primitivas(d.path(), &mut cambios);
+        let salida = std::fs::read_to_string(&ruta)?;
+        assert!(!salida.contains(MARCA_INI), "sin marca inicial: {salida}");
+        assert!(!salida.contains(MARCA_FIN), "sin marca final: {salida}");
+        assert!(
+            !salida.contains("primitives.inventada"),
+            "el bloque generado ya no está: {salida}"
+        );
+        assert!(
+            salida.contains("antes") && salida.contains("[[locks]]"),
+            "el resto del archivo queda: {salida}"
+        );
+        assert_eq!(
+            cambios,
+            ["mcview.toml"],
+            "el retiro se anuncia: {cambios:?}"
+        );
+        Ok(())
     }
 }
