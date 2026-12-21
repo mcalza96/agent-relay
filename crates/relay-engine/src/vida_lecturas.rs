@@ -221,19 +221,3 @@ pub fn estado_pedido(
         desconocido: !visto && !preguntado.get(),
     })
 }
-
-/// Whether this PM still needs its session registered (`plan.sesion_pm`
-/// as a direct call): the registry exists with at least one session and
-/// this mailbox is not in it. A missing registry never demands; a broken
-/// one is `Err`.
-pub fn sesion_pm_exigida(root: &Path, pm: &str) -> Result<bool, String> {
-    let texto = match std::fs::read_to_string(root.join(".pm-sessions.json")) {
-        Ok(t) => t,
-        Err(_) => return Ok(false),
-    };
-    let sesiones: Value =
-        serde_json::from_str(&texto).map_err(|e| format!("sesion_pm: sesiones ({e})"))?;
-    let registradas = sesiones.as_object().map(|m| m.len()).unwrap_or(0);
-    let tiene = sesiones.as_object().is_some_and(|m| m.contains_key(pm));
-    Ok(registradas > 0 && !tiene)
-}

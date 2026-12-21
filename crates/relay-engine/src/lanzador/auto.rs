@@ -292,7 +292,6 @@ pub fn lanzar_auto(
         let (prompt_s, project_s) = (prompt.to_string_lossy(), project.to_string_lossy());
         let q = Pedido {
             root,
-            pm: None,
             ticket,
             prompt: &prompt_s,
             sender: Some("lanzador"),

@@ -104,7 +104,6 @@ fn mundo() -> Mundo {
 fn pedido(m: &Mundo) -> Pedido<'_> {
     Pedido {
         root: &m.root,
-        pm: Some("PM-x"),
         ticket: "T-1",
         prompt: m.prompt.to_str().unwrap(),
         sender: None,
@@ -464,8 +463,10 @@ fn retry_desde_la_punta_con_arbol_sucio_conserva_y_avisa() {
     );
     encolar(&pedido(&m), &PuertoFijo(None)).unwrap();
     assert_eq!(fila(&m.root, PID)["status"], "entregado");
+    // Candado RETIRO-PMS-CODIGO: el aviso de rescate va al buzón del
+    // supervisor (`PO` resuelto), nunca a un buzón PM.
     assert!(
-        m.root.join("PM-x.md").exists(),
+        m.root.join("PO.md").exists(),
         "el árbol sucio sigue siendo trabajo por rescatar"
     );
 }

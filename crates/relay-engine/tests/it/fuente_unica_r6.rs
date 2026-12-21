@@ -492,10 +492,12 @@ fn mergear_by_pr_queues_from_a_base_row() {
     assert_eq!(out["estado"], json!("merge-encolado"), "{out}");
 }
 
-/// Item 7 (`avisos_real`, `efectos_motor`): the PM destination and the
-/// ticket situation answer from base rows.
+/// Item 7 (`avisos_real`, `efectos_motor`): the ticket situation answers
+/// from base rows. Candado RETIRO-PMS-CODIGO: técnico, resultado and
+/// bloqueo destinations are the supervisor mailbox, never the `pm` field
+/// of the order record.
 #[test]
-fn pm_destination_and_ticket_situation_read_base_rows() {
+fn supervisor_destination_and_ticket_situation_read_base_rows() {
     use relay_avisos::compromiso::Situacion;
     use relay_engine::avisos_real::EntornoReal;
     use relay_engine::efectos_motor::situacion_ticket;
@@ -513,10 +515,13 @@ fn pm_destination_and_ticket_situation_read_base_rows() {
         root: root.clone(),
         relay: None,
     };
-    assert_eq!(
-        env.destinos("tecnico", Some("T-1"), None),
-        vec!["PM-x".to_string()]
-    );
+    for clase in ["tecnico", "resultado", "bloqueo"] {
+        assert_eq!(
+            env.destinos(clase, Some("T-1"), None),
+            vec!["PO".to_string()],
+            "{clase}"
+        );
+    }
     assert_eq!(situacion_ticket(&root, "T-1"), Situacion::Fuera);
 }
 
