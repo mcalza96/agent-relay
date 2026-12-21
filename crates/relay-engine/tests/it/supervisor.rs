@@ -75,25 +75,42 @@ fn parte_justa_por_proyecto() {
     assert!(razon.unwrap_or_default().contains("(5/5)"));
 }
 
-/// The machine cap is each user's: `[topes] devs_maquina`, default 12.
+/// The machine caps are each user's: `[topes] devs_maquina` (default 12) and
+/// `revisores_maquina` (default 3), one per lane.
 #[test]
 fn cupo_maquina_del_usuario() {
-    use relay_engine::cupo::cupo_maquina;
+    use relay_engine::cupo::{cupo_maquina, Tipo};
     let tmp = tempfile::tempdir().expect("tmp");
-    assert_eq!(cupo_maquina(None), 12);
-    assert_eq!(cupo_maquina(Some(tmp.path())), 12, "sin config.toml");
+    assert_eq!(cupo_maquina(None, Tipo::Dev), 12);
+    assert_eq!(cupo_maquina(None, Tipo::Revisor), 3);
+    assert_eq!(
+        cupo_maquina(Some(tmp.path()), Tipo::Dev),
+        12,
+        "sin config.toml"
+    );
+    assert_eq!(cupo_maquina(Some(tmp.path()), Tipo::Revisor), 3);
     std::fs::write(
         tmp.path().join("config.toml"),
-        "[topes]\ndevs_maquina = 9\n",
+        "[topes]\ndevs_maquina = 9\nrevisores_maquina = 5\n",
     )
     .expect("w");
-    assert_eq!(cupo_maquina(Some(tmp.path())), 9);
+    assert_eq!(cupo_maquina(Some(tmp.path()), Tipo::Dev), 9);
+    assert_eq!(cupo_maquina(Some(tmp.path()), Tipo::Revisor), 5);
     std::fs::write(
         tmp.path().join("config.toml"),
-        "[topes]\ndevs_maquina = 0\n",
+        "[topes]\ndevs_maquina = 0\nrevisores_maquina = 0\n",
     )
     .expect("w");
-    assert_eq!(cupo_maquina(Some(tmp.path())), 12, "0 no es un tope");
+    assert_eq!(
+        cupo_maquina(Some(tmp.path()), Tipo::Dev),
+        12,
+        "0 no es un tope"
+    );
+    assert_eq!(
+        cupo_maquina(Some(tmp.path()), Tipo::Revisor),
+        3,
+        "0 no es un tope"
+    );
 }
 
 /// GUARDA-RECURSOS: low disk refuses before the quota, naming both amounts.

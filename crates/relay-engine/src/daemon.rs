@@ -210,7 +210,7 @@ fn trabajo_pendiente(validas: &[&relay_config::EntradaRegistro]) -> bool {
             .is_empty()
             || !arriendos_de(&entrada.gestion).is_empty()
             || !crate::lanzador::elegir::cola_pendiente(&raiz).is_empty()
-            || !crate::lanzador::vivos::vivos_en(&raiz, &|_| None).is_empty()
+            || !crate::lanzador::vivos::vivos_en(&raiz, &|_| None, None).is_empty()
     })
 }
 

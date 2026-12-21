@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use crate::cupo::Tipo;
 use crate::lanzables::Cupo;
 use crate::lanzador::encolar::Puerto;
 
@@ -44,10 +45,12 @@ pub(crate) fn cupo_de(entrada: &super::armar::Entrada, root: &Path) -> Cupo {
             con_demanda.insert(g.clone());
         }
     }
-    let (puede, motivo) =
-        crate::cupo::reparto(crate::cupo::cupo_maquina(casa), &conteo, &real, &|g| {
-            con_demanda.contains(g)
-        });
+    let (puede, motivo) = crate::cupo::reparto(
+        crate::cupo::cupo_maquina(casa, Tipo::Dev),
+        &conteo,
+        &real,
+        &|g| con_demanda.contains(g),
+    );
     Cupo { puede, motivo }
 }
 
@@ -128,17 +131,17 @@ fn pausada(casa: Option<&Path>, gestion: &str) -> bool {
     })
 }
 
-/// Live count for the quota: the launcher's own count (`vivos_en`), so the
-/// projection, the panel and the launch agree. A `lanzado` request holds a
-/// slot only while its session runs a turn and an `en_gate` one while its
-/// gate runs.
+/// Live dev count for the quota: the launcher's own count (`vivos_en`), so
+/// the projection, the panel and the launch agree. A `lanzado` request holds
+/// a slot only while its session runs a turn and an `en_gate` one while its
+/// gate runs. The board is the dev lane; reviewers have their own cap.
 fn vivos_cuenta(raiz: &Path) -> u64 {
     vivos_cuenta_con(raiz, Some(&crate::recursos::puerto_real(raiz)))
 }
 
 fn vivos_cuenta_con(raiz: &Path, puerto: Option<&dyn Puerto>) -> u64 {
     let corriendo = |e: &serde_json::Value| crate::lanzador::vivos::corriendo(puerto, e);
-    let vivos = crate::lanzador::vivos::vivos_en(raiz, &corriendo);
+    let vivos = crate::lanzador::vivos::vivos_en(raiz, &corriendo, Some(Tipo::Dev));
     let cuenta = vivos.len() as u64;
     // Live ids only in the base join through the same life machine;
     // `delivered` frees its slot and an idle `lanzado` holds none.
@@ -185,7 +188,9 @@ fn vivos_cuenta_con(raiz: &Path, puerto: Option<&dyn Puerto>) -> u64 {
         .iter()
         .filter_map(|id| recibos.get(id).cloned().flatten())
         .collect();
-    cuenta + crate::lanzador::vivos::con_vida(raiz, &solo, &corriendo, true).len() as u64
+    cuenta
+        + crate::lanzador::vivos::con_vida(raiz, &solo, &corriendo, true, Some(Tipo::Dev)).len()
+            as u64
 }
 
 #[cfg(test)]

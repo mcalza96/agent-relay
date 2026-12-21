@@ -29,7 +29,7 @@ pub fn atender(
                 .is_some_and(|s| !s.is_empty())
         })
         .collect();
-    let sesiones: Vec<String> = con_vida(root, &del_harness, corriendo, false)
+    let sesiones: Vec<String> = con_vida(root, &del_harness, corriendo, false, None)
         .iter()
         .filter_map(|e| e.get("session").and_then(Value::as_str).map(str::to_string))
         .collect();

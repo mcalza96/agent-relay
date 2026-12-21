@@ -322,6 +322,16 @@ pub fn estado(args: &[String]) -> i32 {
             lista.join(", ")
         );
     }
+    // REVISORES-FUERA-DEL-CUPO: one line per lane, each against its own cap.
+    let corriendo =
+        |e: &serde_json::Value| relay_engine::lanzador::vivos::corriendo(Some(&puerto), e);
+    let lane = |tipo| {
+        let vivos = relay_engine::lanzador::vivos::vivos_en(&inbox, &corriendo, Some(tipo)).len();
+        (vivos, relay_engine::lanzador::cupo_maquina::tope(tipo))
+    };
+    let (devs, tope_devs) = lane(relay_engine::cupo::Tipo::Dev);
+    let (revisores, tope_revisores) = lane(relay_engine::cupo::Tipo::Revisor);
+    println!("cupo: devs {devs}/{tope_devs} · revisores {revisores}/{tope_revisores}");
     // MAPA-PREPARAR §4: the technical role sees, after its section,
     // one `Mapa: <listo> falta (<motivo>)` line per map tool still
     // missing after the last attempt. The project is the one named
