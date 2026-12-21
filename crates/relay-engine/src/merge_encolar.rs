@@ -329,6 +329,15 @@ pub fn encolar_away(
         &[],
         &ahora,
     );
+    // AWAY-ENCOLA-ESTADO: the row only stands while its orders stand in
+    // `EnColaMerge` (`merge_veto`); a row queued over an open PR was retired
+    // as stale on the drainer's first pass (G-4517, 2026-12-21). The owner's
+    // open window is the approval of this head, so the orders record it and
+    // enter the queue before the row does, like `aprobar` then `mergear`.
+    crate::cohorte_eventos::aprobar_por_ventana(root, pr, head, po, &ahora)?;
+    crate::cohorte_eventos::registrar(root, pr, po, &ahora, |pedido, actor, en| {
+        relay_core::evento::Evento::EncoladaMerge { pedido, actor, en }
+    })?;
     let salida = relay_gate::cola_io::enqueue(gestion, nuevo, &ahora).map_err(|x| x.to_string())?;
     despertar_drenador(gestion, relay);
     Ok(salida.fila.id)

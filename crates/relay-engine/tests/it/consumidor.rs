@@ -5,7 +5,7 @@
 //! `i32::MAX` is never alive, and only unix spawns a killable sleeper.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_core::testkit::FakeSpawner;
+use relay_core::testkit::{FakeSpawner, SinSuite};
 use relay_engine::consumidor::{asegurar, ruta, Evento, Resultado};
 use std::path::Path;
 
@@ -29,9 +29,7 @@ fn propio() -> i32 {
 
 #[test]
 fn without_a_lease_it_launches_and_bumps_the_generation() {
-    if std::env::var("SCRUM_TEST_REPO").is_ok() {
-        return;
-    }
+    let _suite = SinSuite::quitar();
     let d = tempfile::tempdir().unwrap();
     let argv = vec!["/bin/true".to_string()];
     let mut criador = FakeSpawner::new(7);
@@ -49,9 +47,7 @@ fn without_a_lease_it_launches_and_bumps_the_generation() {
 
 #[test]
 fn a_live_lease_in_force_is_busy_and_launches_nothing() {
-    if std::env::var("SCRUM_TEST_REPO").is_ok() {
-        return;
-    }
+    let _suite = SinSuite::quitar();
     let d = tempfile::tempdir().unwrap();
     let plazo = ruta(d.path(), "gate-drenador", "plazo");
     std::fs::write(
@@ -71,9 +67,7 @@ fn a_live_lease_in_force_is_busy_and_launches_nothing() {
 
 #[test]
 fn an_expired_own_lease_is_relieved_without_a_kill() {
-    if std::env::var("SCRUM_TEST_REPO").is_ok() {
-        return;
-    }
+    let _suite = SinSuite::quitar();
     let d = tempfile::tempdir().unwrap();
     let plazo = ruta(d.path(), "gate-drenador", "plazo");
     std::fs::write(
@@ -94,9 +88,7 @@ fn an_expired_own_lease_is_relieved_without_a_kill() {
 
 #[test]
 fn a_dead_owner_is_relieved_without_a_kill() {
-    if std::env::var("SCRUM_TEST_REPO").is_ok() {
-        return;
-    }
+    let _suite = SinSuite::quitar();
     let d = tempfile::tempdir().unwrap();
     let plazo = ruta(d.path(), "gate-drenador", "plazo");
     std::fs::write(&plazo, r#"{"pid": 2147483647, "inicio": 0, "fin": 500}"#).unwrap();
@@ -115,9 +107,7 @@ fn a_dead_owner_is_relieved_without_a_kill() {
 #[test]
 #[cfg(unix)]
 fn an_expired_live_owner_is_killed_and_relieved() {
-    if std::env::var("SCRUM_TEST_REPO").is_ok() {
-        return;
-    }
+    let _suite = SinSuite::quitar();
     let d = tempfile::tempdir().unwrap();
     let mut hijo = std::process::Command::new("/bin/sleep")
         .arg("60")
@@ -160,9 +150,7 @@ fn an_expired_live_owner_is_killed_and_relieved() {
 
 #[test]
 fn code_from_a_dev_worktree_is_refused() {
-    if std::env::var("SCRUM_TEST_REPO").is_ok() {
-        return;
-    }
+    let _suite = SinSuite::quitar();
     let d = tempfile::tempdir().unwrap();
     let raiz = d.path().join("ses");
     let wt = d.path().join("wt");

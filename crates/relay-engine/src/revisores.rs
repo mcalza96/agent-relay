@@ -61,6 +61,14 @@ pub fn es_entrada(entry: &Value) -> bool {
     entry.get("rol").and_then(Value::as_str) == Some(ROL)
 }
 
+/// Is this request id a review round's? The prefix survives where the
+/// `rol` field does not (a launch record keeps only the fields of
+/// `registrar::CAMPOS`).
+#[must_use]
+pub fn es_id_revision(id: &str) -> bool {
+    id.starts_with(PREFIJO)
+}
+
 /// Is this launch record or receipt a review round's, never the dev's own?
 /// The `rol` field when it survived, else the request-id prefix (a launch
 /// record keeps only the fields of `registrar::CAMPOS`): a reviewer's session
@@ -71,7 +79,7 @@ pub fn es_revision(datos: &Value) -> bool {
         || datos
             .get("id")
             .and_then(Value::as_str)
-            .is_some_and(|id| id.starts_with(PREFIJO))
+            .is_some_and(es_id_revision)
 }
 
 /// Request id of one lens over one head: unique per (pedido, head, lens).

@@ -53,7 +53,8 @@ pub trait Tick {
     fn omitir(&mut self, motivo: &str);
     /// Whether `c` waits on a predecessor: resolved here (a closed one
     /// releases the wait) and skipped silently while it waits. Runs before
-    /// [`Tick::rechazo`], so a wait never blocks nor notifies.
+    /// [`Tick::rechazo`], so a wait never blocks; a discarded predecessor is
+    /// the one notice the real tick sends from it.
     fn waiting(&mut self, _c: &mut Candidato) -> bool {
         false
     }
