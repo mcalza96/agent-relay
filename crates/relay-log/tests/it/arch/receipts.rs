@@ -33,7 +33,7 @@
 //!    the projector reads its suffix from. Since the R4 write cut no file
 //!    lands there; the string only carries the stage.
 //! 4. Homonyms and labels, not readers: `turn_end::leer_cola` (the hook
-//!    transcript queue, explicitly excluded by the plan), `gate_ejecutar`
+//!    transcript queue, explicitly excluded by the plan), `cola_puertas`
 //!    (`..delivery::` module paths match `.delivery`), `medidas`
 //!    (descriptive source labels naming `.delivery` inputs).
 //!
@@ -76,7 +76,7 @@ const ALLOWLIST: &[&str] = &[
     "crates/relay-engine/src/motor_real.rs",
     "crates/relay-request/src/recibo_escritor.rs",
     // 4. Homonyms and descriptive labels.
-    "crates/relay-cli/src/cmd/gate_ejecutar.rs",
+    "crates/relay-engine/src/cola_puertas.rs",
     "crates/relay-cli/src/cmd/turn_end.rs",
     "crates/relay-observe/src/metricas/medidas.rs",
 ];
