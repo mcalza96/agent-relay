@@ -417,7 +417,7 @@ pub fn entregas_abiertas(root: &Path) -> Vec<EntregaAbierta> {
     for (pid, ruta, datos) in
         relay_log::receipts_with_paths(base.as_ref(), root).unwrap_or_default()
     {
-        if crate::proyeccion::tickets::es_final(
+        if relay_log::consultas::es_final(
             datos.get("status").and_then(|v| v.as_str()).unwrap_or(""),
         ) {
             continue;

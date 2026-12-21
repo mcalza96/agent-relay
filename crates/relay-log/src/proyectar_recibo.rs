@@ -462,7 +462,7 @@ impl Cuales {
 }
 
 /// Like [`recibos_con_ruta`] but without the terminal receipts (closed,
-/// discarded, superseded, dropped, integrated): the set the engine pass
+/// discarded, superseded, dropped): the set the engine pass
 /// reasons over. Table rows are filtered in SQL, so a terminal row is never
 /// parsed; a receipt that only exists as a file is read one by one and kept
 /// only while it is live, so a pedido written after the last import does not

@@ -94,15 +94,6 @@ fn mismo_pedido(p: &Pedido, e: &Evento) -> Result<(), Rechazo> {
     }
 }
 
-/// Estado final del recibo (`closed`/`discarded`/`superseded`): el único
-/// destino que acepta el cierre histórico.
-fn es_final(estado: &Estado) -> bool {
-    matches!(
-        estado,
-        Estado::Cerrado | Estado::Devuelto | Estado::Descartado
-    )
-}
-
 fn intento_nuevo(p: &Pedido, id: &IntentoId) -> Result<(), Rechazo> {
     if p.intentos().iter().any(|i| i.id() == id) {
         Err(Rechazo::IntentoDuplicado)
@@ -379,7 +370,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
                 | Estado::Caido
                 | Estado::Escalated { .. },
                 destino,
-            ) if es_final(destino) => Ok(mover(p, destino.clone(), vec![])),
+            ) if destino.es_terminal() => Ok(mover(p, destino.clone(), vec![])),
             _ => Err(invalida(p, e)),
         },
         Evento::GateTerminado { head, verde, .. } => match p.estado() {
