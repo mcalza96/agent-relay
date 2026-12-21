@@ -91,7 +91,7 @@ pub fn registrar(root: &Path, pedido: &str, commit: &str, alcance: &Alcance) {
         "modulos": alcance.modulos,
         "fuera": alcance.fuera,
     });
-    let dir = crate::lanzador::tick::qdir(root);
+    let dir = relay_engine_base::lanzador::tick::qdir(root);
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }

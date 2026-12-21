@@ -42,7 +42,7 @@ fn a_stale_memo_is_computed_and_an_idle_gestion_has_no_demand() {
     let real_b = real_b.to_string_lossy();
     // No memo yet: the old reader answered «demand» forever.
     assert_eq!(
-        relay_engine::contexto::memo_de_demanda(&memo, &real_b, 0, Some(ahora)),
+        relay_engine_base::contexto::memo_de_demanda(&memo, &real_b, 0, Some(ahora)),
         None
     );
     let entrada = relay_engine::proyeccion::Entrada {
@@ -57,12 +57,12 @@ fn a_stale_memo_is_computed_and_an_idle_gestion_has_no_demand() {
     assert!(p.cupo.puede, "{:?}", p.cupo.motivo);
     // The reader computed B (idle: nothing launchable) and memoized it.
     assert_eq!(
-        relay_engine::contexto::memo_de_demanda(&memo, &real_b, 0, Some(ahora + 60.0)),
+        relay_engine_base::contexto::memo_de_demanda(&memo, &real_b, 0, Some(ahora + 60.0)),
         Some(false)
     );
     // A memo older than one sweep is stale again.
     assert_eq!(
-        relay_engine::contexto::memo_de_demanda(&memo, &real_b, 0, Some(ahora + 121.0)),
+        relay_engine_base::contexto::memo_de_demanda(&memo, &real_b, 0, Some(ahora + 121.0)),
         None
     );
 }

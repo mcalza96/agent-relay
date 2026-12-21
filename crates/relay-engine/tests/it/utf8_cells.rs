@@ -1,8 +1,8 @@
 //! Board cells with multi-byte chars (`ó`, `ñ`) must not panic the planner
 //! (portafolio-gestion, 2026-12-05: `espera.rs` sliced inside an `ó`).
 
-use relay_engine::lanzables::deps::deps_fila;
-use relay_engine::lanzables::espera::resolver_espera;
+use relay_engine_base::lanzables::deps::deps_fila;
+use relay_engine_base::lanzables::espera::resolver_espera;
 use std::collections::BTreeSet;
 
 #[test]

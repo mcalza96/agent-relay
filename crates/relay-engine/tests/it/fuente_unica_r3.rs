@@ -141,7 +141,7 @@ fn base_row_without_file_counts_as_terminal_receipt() {
 /// claim row sustains the stuck wait while a delivery row does not.
 #[test]
 fn queue_stages_answer_from_base_rows() {
-    use relay_engine::vida_lecturas::en_cola;
+    use relay_engine_base::vida_lecturas::en_cola;
     let (_tmp, root) = inbox();
     stage_row(
         &root,
@@ -177,11 +177,11 @@ fn queue_stages_answer_from_base_rows() {
 
     assert_eq!(
         en_cola(&root, Some("Q-1"), None),
-        Some(relay_engine::vida::Estado::Encolado)
+        Some(relay_engine_base::vida::Estado::Encolado)
     );
     assert_eq!(
         en_cola(&root, None, Some("T-9")),
-        Some(relay_engine::vida::Estado::Encolado),
+        Some(relay_engine_base::vida::Estado::Encolado),
         "ticket-only lookup also rides the base row"
     );
 
@@ -281,7 +281,7 @@ fn expired_claim_row_projects_its_discard_and_final_rows_skip() {
 /// Item 10: a base row without a file joins `recibos_de`.
 #[test]
 fn db_only_delivery_joins_recibos_de() {
-    use relay_engine::resuelto_io::recibos_de;
+    use relay_engine_entrega::resuelto_io::recibos_de;
     let (_tmp, root) = inbox();
     std::fs::write(
         root.join(".lanzar").join("P-1.delivery"),

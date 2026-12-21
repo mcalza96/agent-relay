@@ -5,7 +5,7 @@
 
 use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::git as fixture;
-use relay_engine::resolve::resolver;
+use relay_engine_entrega::resolve::resolver;
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -82,7 +82,6 @@ fn escalado(c: &Caso) {
                      "pr_head": c.head, "project": c.project});
     crate::recibo_tipado::escribir(&c.root, &doc);
     let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
-    let n = relay_log::next_event_id(&base).unwrap();
     relay_log::registrar(
         &mut base,
         &Evento::Escalated {
@@ -92,7 +91,7 @@ fn escalado(c: &Caso) {
             actor: Actor::nuevo("po").unwrap(),
             en: Instante::nuevo("2026-12-20T00:00:01Z").unwrap(),
         },
-        &format!("test#{n}"),
+        relay_log::Origen::numerado("test"),
         None,
     )
     .unwrap();

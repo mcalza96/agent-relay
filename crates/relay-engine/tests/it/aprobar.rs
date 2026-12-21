@@ -6,8 +6,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::github::FakeGitHub;
-use relay_engine::aprobar::{aprobar, sin_pr_registrada, Aprobacion};
-use relay_engine::firmante::{Adapter, Firmante, Sistema};
+use relay_engine_base::firmante::{Adapter, Firmante, Sistema};
+use relay_engine_entrega::aprobar::{aprobar, sin_pr_registrada, Aprobacion};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -372,15 +372,19 @@ fn sembrar_ronda(c: &Caso, lentes: &[&str]) {
     let mut eventos = vec![pr_abierta()];
     eventos.extend(lentes.iter().map(|l| revisado(l)));
     for e in eventos {
-        let n = relay_log::next_event_id(&base).unwrap();
-        relay_log::registrar(&mut base, &e, &format!("test#{n}"), None).unwrap();
+        relay_log::registrar(&mut base, &e, relay_log::Origen::numerado("test"), None).unwrap();
     }
 }
 
 fn anotar_revision(c: &Caso, lente: &str) {
     let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
-    let n = relay_log::next_event_id(&base).unwrap();
-    relay_log::registrar(&mut base, &revisado(lente), &format!("test#{n}"), None).unwrap();
+    relay_log::registrar(
+        &mut base,
+        &revisado(lente),
+        relay_log::Origen::numerado("test"),
+        None,
+    )
+    .unwrap();
 }
 
 /// REVISION-ANTES-DE-FIRMA (criterio 1): one of two lenses with a verdict

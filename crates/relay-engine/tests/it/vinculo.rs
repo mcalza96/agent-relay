@@ -7,7 +7,7 @@
 #![allow(clippy::expect_used)]
 #![allow(clippy::unwrap_used)]
 
-use relay_engine::lanzamiento::vinculo;
+use relay_engine_base::lanzamiento::vinculo;
 use relay_git::arbol::FalsoGit;
 use std::path::{Path, PathBuf};
 

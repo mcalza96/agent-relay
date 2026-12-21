@@ -28,7 +28,8 @@ use relay_request::recibos;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
-use crate::lanzador::{reserva, tick::qdir};
+use crate::lanzador::reserva;
+use relay_engine_base::lanzador::tick::qdir;
 
 /// Role that executes a review (`[roles.revisor]`).
 pub const ROL: &str = "revisor";
@@ -115,7 +116,7 @@ pub struct Encargo<'a> {
 }
 
 /// The queue entries of one review round (any suffix), by id.
-fn entradas(root: &Path) -> Vec<relay_log::QueueEntry> {
+pub fn entradas(root: &Path) -> Vec<relay_log::QueueEntry> {
     let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
     relay_log::show_queue(base.as_ref(), root)
         .into_iter()
@@ -194,9 +195,10 @@ fn huerfanas(workdir: &Path, base: &str) -> (String, Option<Value>) {
 /// asked the dev about and the dev's answer (LENTE-VERIFICA).
 fn cambios(e: &Encargo<'_>, salida: Option<&Value>) -> String {
     let afectadas = salida.map(crate::llamadores::de_diff).unwrap_or_default();
-    let reporte =
-        crate::decisiones_entrega::ruta_reporte(&json!({"gestion": e.gestion, "ticket": e.ticket}))
-            .and_then(|r| std::fs::read_to_string(r).ok());
+    let reporte = relay_engine_servicio::decisiones_entrega::ruta_reporte(
+        &json!({"gestion": e.gestion, "ticket": e.ticket}),
+    )
+    .and_then(|r| std::fs::read_to_string(r).ok());
     crate::llamadores::para_revisar(&afectadas, reporte.as_deref())
 }
 
@@ -205,9 +207,13 @@ fn cambios(e: &Encargo<'_>, salida: Option<&Value>) -> String {
 pub fn lente_guia(lente: &str) -> String {
     match lente {
         LENTE_INVERSO => "Reverse walk of what the diff deletes. For every product symbol whose \
-caller or test the diff removes, confirm with `git grep -n -w <symbol> <head> -- crates` that a \
-product use remains: not its definition, a `use`/`pub use`, an `impl` of its own type, a comment \
-or a test. Also: an assertion removed without a replacement assertion covering the same behavior \
+caller or test the diff removes, answer whether a product use remains with \
+`mcview --orient <symbol>`: its firm-evidence users count as product uses, ambiguous-name \
+matches do not settle it alone; not its definition, a `use`/`pub use`, an `impl` of its own \
+type, a comment or a test. Cite the mcview line in each finding. Use \
+`git grep -n -w <symbol> <head> -- crates` only to confirm a case mcview does not resolve, or \
+if `mcview` is not on PATH in the worktree, in which case fall back to `git grep`: there is \
+no broken lens without mcview. Also: an assertion removed without a replacement assertion covering the same behavior \
 is a coverage finding. Enum variants, constructors and fields count too. Then account for every \
 assertion the diff removes from a test file: one `candados` entry per removed assertion line \
 (shape in Output), `replaced` when another assertion covers the same behavior, `dead_code` when \
@@ -221,8 +227,10 @@ check the dev's answer: does every caller still get what it needs from the new b
 cases of the functions the diff changes or adds: empty, one element, error path, boundary, and \
 the other arms of a `match` or `if` the diff touched. (3) Mixed changes: unrelated edits hidden in \
 the same commit. (4) Claims: what the commit message says it does versus what the diff does. Do \
-not search the repository for duplicates: the delivery already checked them. Read the diff, the \
-listed callers and the files they name; search wider only to confirm a finding you already have."
+not search the repository for duplicates: the delivery already checked them. Reading scope: \
+the diff, the listed callers of «Changed code» and the files those callers name — nothing \
+wider by default. Any read or search outside that scope is only to confirm a finding you \
+already have, and the finding says so."
             .to_string(),
         LENTE_NUCLEO => "Core lens: one fact, one owner; one source, one reader. The \
 registry in «Registro vigente» is the law, checked against the diff and the files it \
@@ -334,7 +342,7 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
     std::fs::create_dir_all(&dir).map_err(|x| format!("{}: {x}", dir.display()))?;
     let ya: Vec<relay_log::QueueEntry> = entradas(e.root);
     let mut ids = Vec::new();
-    let cuando = crate::consumidor::ahora_iso();
+    let cuando = relay_engine_base::consumidor::ahora_iso();
     // One diff and one mcview run per round, shared by its lenses.
     let mut ronda: Option<(String, String, String)> = None;
     for lente in &lentes {
@@ -458,7 +466,12 @@ fn descartar(
         }
     }
     let destino = qdir(root).join(format!("{id}{}", relay_log::DISCARDED_SUFFIX));
-    reserva::escribir(root, &destino, &nuevos, &crate::consumidor::ahora_iso())?;
+    reserva::escribir(
+        root,
+        &destino,
+        &nuevos,
+        &relay_engine_base::consumidor::ahora_iso(),
+    )?;
     if let Some(ruta) = ruta.filter(|r| !r.as_os_str().is_empty()) {
         let _ = std::fs::remove_file(ruta);
     }
@@ -963,8 +976,15 @@ fn resumen(dir: &Path, pedido: &str, head: &str, lentes: &[String], decision: &s
     lineas.join("\n")
 }
 
-/// The verdict file of one lens over `head`, parsed.
-fn veredicto_de(dir: &Path, pedido: &str, head: &str, lente: &str) -> Result<Veredicto, String> {
+/// The verdict file of one lens over `head`, parsed: the one reader of a
+/// `REV-<pedido>--<head12>--<lente>.json` file, shared by the round summary
+/// and by the rework's findings (`crate::rework::hallazgos`).
+pub(crate) fn veredicto_de(
+    dir: &Path,
+    pedido: &str,
+    head: &str,
+    lente: &str,
+) -> Result<Veredicto, String> {
     let ruta = dir.join(format!("{}.json", id(pedido, head, lente)));
     std::fs::read_to_string(&ruta)
         .map_err(|e| e.to_string())
@@ -1299,106 +1319,15 @@ pub fn resumen_firma(root: &Path, pedido: &str, head: &str, e: &Espera) -> Strin
     lineas.join("\n")
 }
 
-/// Sends the signature request of every head whose round is done or whose
-/// wait expired: the request itself is `aviso_pr::avisar`, the one notice;
-/// this only finds the heads due.
-pub fn avisar_firmas(root: &Path, entorno: &dyn Entorno, git: &dyn Git, ahora_s: f64) {
-    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
-        return;
-    };
-    let mut heads: Vec<(String, String)> = relay_log::consultas::review_facts(&base)
-        .into_iter()
-        .filter_map(|f| match f.kind {
-            relay_log::consultas::ReviewFactKind::Lens(r) => Some((f.pedido, r.head)),
-            _ => None,
-        })
-        .collect();
-    drop(base);
-    for entrada in entradas(root) {
-        let (pedido, head) = (
-            texto(&entrada.data, "revisado"),
-            texto(&entrada.data, "head"),
-        );
-        if !pedido.is_empty() && !head.is_empty() {
-            heads.push((pedido.to_string(), head.to_string()));
-        }
-    }
-    heads.sort();
-    heads.dedup();
-    let lanzamientos = relay_log::launches_at(root);
-    for (pedido, head) in heads {
-        if relay_log::head_vigente_at(root, &pedido).as_deref() != Some(head.as_str()) {
-            continue;
-        }
-        let Some(data) = crate::receipt_base::show(root, &pedido) else {
-            continue;
-        };
-        if data.get("pr_head").and_then(Value::as_str) != Some(head.as_str()) {
-            continue;
-        }
-        // PREFIRMA-MARCA-TRAS-DEVOLUCION (ronda 2): a head already returned
-        // by the presign stays returned on every tick while it is vigente.
-        // Skipping here keeps `avisar`/`aplicar` from re-running the presign,
-        // resending the return and writing a receipt event per tick.
-        if crate::prefirma_aplicar::devuelta_para_head(&data, &head) {
-            continue;
-        }
-        let project = data.get("project").and_then(Value::as_str).unwrap_or("");
-        if project.is_empty() {
-            continue;
-        }
-        let project = Path::new(project);
-        let Some(cfg) = config(project) else {
-            continue;
-        };
-        // Nothing to ask for a head that already left review.
-        if sin_revision(root, &pedido, &head, project, git).is_some() {
-            continue;
-        }
-        let zonas: Vec<String> = proyecto::leer(project)
-            .ok()
-            .and_then(|c| c.firma)
-            .map(|f| f.zonas)
-            .unwrap_or_default();
-        let Some(espera) = espera_firma(
-            &EsperaHead {
-                root,
-                project,
-                pedido: &pedido,
-                head: &head,
-                cfg: &cfg,
-                zonas: &zonas,
-                git,
-            },
-            ahora_s,
-        ) else {
-            continue;
-        };
-        if !espera.debida {
-            continue;
-        }
-        let marca = crate::prefirma_aplicar::marca_de_recibo(&data);
-        // The launch entry carries the report path (its gestion) and the
-        // order's pm; the receipt only carries the delivery. Read the real
-        // entry, falling back to the receipt when the log no longer has it.
-        let entry = lanzamientos
-            .iter()
-            .rev()
-            .find(|e| e.get("id").and_then(Value::as_str) == Some(pedido.as_str()))
-            .cloned()
-            .unwrap_or_else(|| data.clone());
-        let aviso = crate::aviso_pr::Aviso {
-            root,
-            entry: &entry,
-            data: &data,
-            git,
-            entorno,
-            prefirma: marca.as_deref(),
-        };
-        if let Err(e) = crate::aviso_pr::avisar(&aviso) {
-            eprintln!("revisor: aviso de firma no enviado: {e}");
-        }
-    }
+/// The combined-verdict policy of `entry`'s project: `[revisores]
+/// confianza_min` when declared, high otherwise (the `Policy` default).
+fn policy_de(entry: &Value) -> Policy {
+    let project = Path::new(texto(entry, "project"));
+    let min_confidence = proyecto::leer(project)
+        .ok()
+        .and_then(|c| c.revisores)
+        .map_or(Confidence::High, |r| r.confianza_min());
+    Policy { min_confidence }
 }
 
 /// Evaluates the round of `entry` after one of its facts was recorded: a
@@ -1416,7 +1345,7 @@ fn cerrar_ronda(
         return Ok(());
     }
     let ronda = ronda(root, entry, &lentes);
-    let veredicto = combined_verdict(&ronda, &Policy::default());
+    let veredicto = combined_verdict(&ronda, &policy_de(entry));
     if let Combined::Retry(caidas) = &veredicto {
         for lente in caidas {
             reintentar(root, entry, lente)?;
@@ -1443,7 +1372,7 @@ fn reintentar(root: &Path, entry: &Value, lente: &str) -> Result<(), String> {
     let dir = dir(root);
     let salida = dir.join(format!("{base_id}.json"));
     let _ = std::fs::remove_file(&salida);
-    let cuando = crate::consumidor::ahora_iso();
+    let cuando = relay_engine_base::consumidor::ahora_iso();
     let mut m = Map::new();
     for k in [
         "rol",
@@ -1502,10 +1431,14 @@ fn registrar_evento(
     evento: &relay_core::evento::Evento,
 ) -> Result<(), String> {
     let mut base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
-    let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-    relay_log::registrar(&mut base, evento, &format!("revisor#{pedido}#{n}"), None)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    relay_log::registrar(
+        &mut base,
+        evento,
+        relay_log::Origen::numerado(format!("revisor#{pedido}")),
+        None,
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 /// Whether the round of `head` was already decided (its `RoundDecided`).
@@ -1631,7 +1564,7 @@ enum Candados {
 
 /// The PR of `pedido` as its receipt names it.
 fn pr_de(root: &Path, pedido: &str) -> Option<u64> {
-    crate::receipt_base::show(root, pedido)?
+    relay_engine_base::receipt_base::show(root, pedido)?
         .get("pr")
         .and_then(Value::as_u64)
 }
@@ -1765,7 +1698,9 @@ fn decidir_candados(
                 .ok_or_else(|| format!("{pedido}: el recibo no nombra su PR"))?;
             // A seal in force over this head (a person's motive, or an
             // earlier round) is the authorization: never overwrite it.
-            if crate::merge_encolar::candados_ok_vigente(root, pr, None, Some(head))?.is_some() {
+            if relay_engine_base::firma_ops::candados_ok_vigente(root, pr, None, Some(head))?
+                .is_some()
+            {
                 return Ok(None);
             }
             crate::sello_candados::sellar(
@@ -1921,8 +1856,6 @@ pub fn escalados(root: &Path) -> Vec<String> {
 /// one owner; an idle session whose recorded process still runs is alive).
 /// Every path retires the claim. A recorded fact evaluates the round
 /// (VEREDICTO-COMBINADO): `git` reads whether the head touches a zone.
-/// Finally the signature requests whose round is done or whose wait expired
-/// go out ([`avisar_firmas`]).
 pub fn procesar(
     root: &Path,
     viveza: &dyn Fn(&Value) -> crate::reacciones::Viveza,
@@ -2010,7 +1943,7 @@ pub fn procesar(
                         // No session yet: an expired claim never started.
                         // With an unobservable session, wait up to two hours.
                         let limite = if sesion.is_empty() {
-                            crate::lanzador::reconciliar::LIMITE_CLI_S
+                            relay_engine_base::lanzador::reconciliar::LIMITE_CLI_S
                         } else {
                             LIMITE_REVISION_S
                         };
@@ -2045,7 +1978,6 @@ pub fn procesar(
             }
         }
     }
-    avisar_firmas(root, entorno, git, ahora_s);
 }
 
 /// Whether the order of `pedido` reached a state that keeps no review:
@@ -2069,7 +2001,7 @@ fn cerrado(root: &Path, pedido: &str) -> bool {
 /// that is no longer current, an order outside `PrAbierta` (approved,
 /// queued, merged, closed, discarded) or an approval in force that the
 /// merge decision would enqueue. `None`: the round still matters.
-fn sin_revision(
+pub fn sin_revision(
     root: &Path,
     pedido: &str,
     head: &str,
@@ -2422,7 +2354,7 @@ mod pruebas {
             "intento": "I-1", "project": c.project.to_string_lossy(),
             "directory": c.workdir.to_string_lossy(),
         });
-        crate::receipt_base::sembrar_si_sin_proyeccion(
+        relay_engine_base::receipt_base::sembrar_si_sin_proyeccion(
             &mut base,
             &c.root,
             &pid,
@@ -2470,6 +2402,17 @@ mod pruebas {
         }
     }
 
+    // CONFIANZA-CALIBRADA: the example JSON carries no copyable confidence
+    // level, and each level is defined in one line.
+    #[test]
+    fn the_template_example_confidence_is_a_placeholder() {
+        assert!(PLANTILLA.contains("\"confidence\": \"<high|medium|low>\""));
+        assert!(!PLANTILLA.contains("\"confidence\": \"medium\""));
+        assert!(PLANTILLA.contains(
+            "`high` = you verified every point of your lens and `no_verificado` is empty"
+        ));
+    }
+
     // The template says the limits are instructions, not a guard: no rule
     // enforces read-only for the reviewer role today.
     #[test]
@@ -2489,6 +2432,59 @@ mod pruebas {
             "{guia}"
         );
         assert!(!guia.contains("search by purpose"), "{guia}");
+    }
+
+    // LENTES-CON-MCVIEW: the reverse lens answers «does a product use
+    // remain?» with `mcview --orient` first; `git grep` only confirms a
+    // case mcview does not resolve, and is the fallback when mcview is
+    // not on PATH in the worktree.
+    #[test]
+    fn the_reverse_guide_asks_mcview_first_and_falls_back_to_git_grep() {
+        let guia = lente_guia(LENTE_INVERSO);
+        assert!(guia.contains("`mcview --orient <symbol>`"), "{guia}");
+        assert!(guia.contains("firm-evidence"), "{guia}");
+        assert!(guia.contains("ambiguous-name"), "{guia}");
+        assert!(
+            guia.find("`mcview --orient <symbol>`")
+                < guia.find("`git grep -n -w <symbol> <head> -- crates`"),
+            "mcview is the first step, git grep is not ordered first: {guia}"
+        );
+        assert!(!guia.contains("confirm with `git grep"), "{guia}");
+        assert!(
+            guia.contains("only to confirm a case mcview does not resolve"),
+            "{guia}"
+        );
+        assert!(guia.contains("not on PATH"), "{guia}");
+        assert!(guia.contains("fall back to `git grep`"), "{guia}");
+        assert!(guia.contains("Cite the mcview line"), "{guia}");
+    }
+
+    // LENTES-CON-MCVIEW: the behavior lens names its reading scope in
+    // the guide; anything outside it only confirms a finding already
+    // had, and the finding says so.
+    #[test]
+    fn the_behavior_guide_caps_reading_to_its_scope() {
+        let guia = lente_guia(LENTE_COMPORTAMIENTO);
+        assert!(guia.contains("Reading scope"), "{guia}");
+        assert!(guia.contains("the diff"), "{guia}");
+        assert!(guia.contains("listed callers of «Changed code»"), "{guia}");
+        assert!(guia.contains("files those callers name"), "{guia}");
+        assert!(
+            guia.contains("only to confirm a finding you already have"),
+            "{guia}"
+        );
+        assert!(guia.contains("the finding says so"), "{guia}");
+    }
+
+    // LENTES-CON-MCVIEW: the rendered reviewer template names the
+    // read-only mcview structural queries among its allowed tools.
+    #[test]
+    fn the_rendered_template_names_the_mcview_queries() {
+        let renderizada = render(PLANTILLA, &[("lente", LENTE_INVERSO)]);
+        for aguja in ["`mcview --orient <symbol>`", "`mcview --exists <draft>`"] {
+            assert!(renderizada.contains(aguja), "plantilla: {renderizada}");
+        }
+        assert!(!renderizada.contains("code-reading tools"), "{renderizada}");
     }
 
     // LENTE-NUCLEO (d, HECHOS-REGISTRO): la guía ya no lista invariantes
@@ -3172,8 +3168,13 @@ mod pruebas {
             actor: Actor::nuevo("empujar").unwrap(),
             en: Instante::nuevo(ts).unwrap(),
         };
-        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-        relay_log::registrar(&mut base, &evento, &format!("test/push#{n}"), None).unwrap();
+        relay_log::registrar(
+            &mut base,
+            &evento,
+            relay_log::Origen::numerado("test/push"),
+            None,
+        )
+        .unwrap();
     }
 
     /// Runs the engine's event-scoped effects pass once.
@@ -3334,6 +3335,10 @@ mod pruebas {
                                lentes_zona = [\"nucleo\"]\ndecide = \"fuera_de_zona\"\n\
                                [firma]\nzonas = [\"crates/relay-core/**\"]\n";
 
+    const DECIDE_MEDIUM: &str = "[revisores]\nn = 2\nlentes = [\"inverso\", \"comportamiento\"]\n\
+                                 decide = \"fuera_de_zona\"\nconfianza_min = \"medium\"\n\
+                                 [firma]\nzonas = [\"crates/relay-core/**\"]\n";
+
     /// A git double whose diff of `head` against main touches `archivo`.
     fn git_con(head: &str, archivo: &str) -> relay_git::arbol::FalsoGit {
         relay_git::arbol::FalsoGit::default().con(
@@ -3439,6 +3444,56 @@ mod pruebas {
         assert_eq!(aprobadas[0]["source"], "reviewers");
         assert_eq!(aprobadas[0]["head"], h);
         assert_eq!(estado_p1(&c), "Approved");
+    }
+
+    // CONFIANZA-CALIBRADA: with `confianza_min = "medium"` a unanimous round
+    // of medium `ok` votes (no blocking findings) approves as the reviewers.
+    #[test]
+    fn two_medium_oks_approve_when_confianza_min_is_medium() {
+        let c = caso(Some(DECIDE_MEDIUM));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let git = git_con(&h, "docs/x.md");
+        votar(
+            &c,
+            &h,
+            &[
+                (LENTE_INVERSO, "ok", "medium", ok()),
+                (LENTE_COMPORTAMIENTO, "ok", "medium", ok()),
+            ],
+            &git,
+        );
+        let aprobadas = eventos(&c, "Approved");
+        assert_eq!(aprobadas.len(), 1, "{aprobadas:?}");
+        assert_eq!(aprobadas[0]["source"], "reviewers");
+        assert_eq!(estado_p1(&c), "Approved");
+    }
+
+    // CONFIANZA-CALIBRADA: without the key the threshold stays `high`, so
+    // the same unanimous medium round escalates as low confidence.
+    #[test]
+    fn two_medium_oks_escalate_low_confidence_without_confianza_min() {
+        let c = caso(Some(DECIDE));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let git = git_con(&h, "docs/x.md");
+        votar(
+            &c,
+            &h,
+            &[
+                (LENTE_INVERSO, "ok", "medium", ok()),
+                (LENTE_COMPORTAMIENTO, "ok", "medium", ok()),
+            ],
+            &git,
+        );
+        assert!(eventos(&c, "Approved").is_empty());
+        assert_eq!(estado_p1(&c), "PrAbierta");
+        let escalados = escalados(&c.root);
+        assert_eq!(escalados.len(), 1, "{escalados:?}");
+        assert!(
+            escalados[0].contains("escalate:low_confidence"),
+            "{escalados:?}"
+        );
     }
 
     // VEREDICTO-COMBINADO (b): an `ok` and a `devuelve` escalate as a
@@ -3676,8 +3731,13 @@ mod pruebas {
             actor: Actor::nuevo("mergear").unwrap(),
             en: Instante::nuevo("2026-12-19T00:02:00Z").unwrap(),
         };
-        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-        relay_log::registrar(&mut base, &evento, &format!("test/cerrar#{n}"), None).unwrap();
+        relay_log::registrar(
+            &mut base,
+            &evento,
+            relay_log::Origen::numerado("test/cerrar"),
+            None,
+        )
+        .unwrap();
     }
 
     // REVISOR-MUERE-CON-PEDIDO (a): closing the order retires its reviewers
@@ -3871,7 +3931,7 @@ mod pruebas {
 
     /// The seal the reviewers left on `P-1`'s receipt, if any.
     fn sello(c: &Caso) -> Option<Value> {
-        crate::receipt_base::show(&c.root, "P-1")?
+        relay_engine_base::receipt_base::show(&c.root, "P-1")?
             .get("candados_ok")
             .cloned()
     }
@@ -3923,7 +3983,7 @@ mod pruebas {
         assert_eq!(aprobadas.len(), 1, "{aprobadas:?}");
         assert_eq!(aprobadas[0]["source"], "reviewers");
         assert_eq!(estado_p1(&c), "Approved");
-        let r = crate::receipt_base::show(&c.root, "P-1").unwrap();
+        let r = relay_engine_base::receipt_base::show(&c.root, "P-1").unwrap();
         assert!(
             r["candados_ok"]
                 .as_str()
@@ -4220,7 +4280,12 @@ mod pruebas {
              (revisores.rs::la_firma_espera_la_ronda) |\n",
         )
         .unwrap();
-        avisar_firmas(&c.root, &entorno(), &GitCli, 1_800_000_000.0);
+        relay_engine_entrega::aviso_pr::avisar_firmas(
+            &c.root,
+            &entorno(),
+            &GitCli,
+            1_800_000_000.0,
+        );
         let buzon = std::fs::read_to_string(c.root.join("PO.md")).unwrap();
         // The path may be shortened by the one-line budget; its file name
         // and the criteria table only exist when the entry named the gestion.
@@ -4270,16 +4335,22 @@ mod pruebas {
         // registrar-pr's presign, at registration.
         let entry = json!({"id": "P-1", "project": c.project.to_str().unwrap(),
                            "base": main, "pm": "PM-1"});
-        let data = crate::receipt_base::show(&c.root, "P-1").unwrap();
+        let data = relay_engine_base::receipt_base::show(&c.root, "P-1").unwrap();
         let s = crate::prefirma::prefirma_de_pr(&GitCli, &entry, &data);
         assert!(!s.avisos.is_empty(), "{s:?}");
         assert!(!s.devoluciones.is_empty(), "{s:?}");
-        let r =
-            crate::prefirma_aplicar::aplicar(&c.root, &entry, &data, &GitCli, &entorno()).unwrap();
+        let r = relay_engine_entrega::prefirma_aplicar::aplicar(
+            &c.root,
+            &entry,
+            &data,
+            &GitCli,
+            &entorno(),
+        )
+        .unwrap();
         assert!(r.is_none(), "the returned PR emits no notice");
-        let recibo = crate::receipt_base::show(&c.root, "P-1").unwrap();
+        let recibo = relay_engine_base::receipt_base::show(&c.root, "P-1").unwrap();
         assert_eq!(
-            crate::prefirma_aplicar::marca_de_recibo(&recibo),
+            relay_engine_entrega::prefirma_aplicar::marca_de_recibo(&recibo),
             None,
             "{recibo}"
         );
@@ -4319,14 +4390,24 @@ mod pruebas {
             )
             .unwrap()
         };
-        avisar_firmas(&c.root, &entorno(), &GitCli, 1_800_000_000.0);
+        relay_engine_entrega::aviso_pr::avisar_firmas(
+            &c.root,
+            &entorno(),
+            &GitCli,
+            1_800_000_000.0,
+        );
         assert_eq!(
             devoluciones(&c.root),
             1,
             "one presign return for the returned head"
         );
         let tras_primera = eventos(&c.root);
-        avisar_firmas(&c.root, &entorno(), &GitCli, 1_800_000_000.0);
+        relay_engine_entrega::aviso_pr::avisar_firmas(
+            &c.root,
+            &entorno(),
+            &GitCli,
+            1_800_000_000.0,
+        );
         assert_eq!(devoluciones(&c.root), 1, "the second tick does not resend");
         assert_eq!(
             eventos(&c.root),

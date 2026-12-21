@@ -30,12 +30,12 @@
 
 use crate::lanzador::registrar::registrar as registrar_lanzamiento;
 use crate::lanzador::reserva::escribir;
-use crate::lanzador::tick::qdir;
-use crate::lanzamiento::ubicacion;
 use relay_config::buzon_de_rol_en;
 use relay_core::ids::PedidoId;
 use relay_core::json::texto;
 use relay_core::GitHub;
+use relay_engine_base::lanzador::tick::qdir;
+use relay_engine_base::lanzamiento::ubicacion;
 use relay_git::arbol::Git;
 use relay_request::recibo_escritor::{self, Cambio};
 use serde_json::{json, Map, Value};
@@ -88,6 +88,21 @@ pub fn sesion_propia(id: &str) -> String {
 #[must_use]
 pub fn es_sesion_propia(sesion: &str) -> bool {
     sesion.starts_with("propio-")
+}
+
+/// Whether `id` is an own request's, in the shapes [`linea`] mints:
+/// `PO-<pr>`, `PO-<pr>-<retry>`, `<ticket>--PO-<pr>` or with its retry.
+#[must_use]
+pub fn es_id_propio(id: &str) -> bool {
+    let cola = id.rsplit("--").next().unwrap_or(id);
+    let Some(resto) = cola.strip_prefix("PO-") else {
+        return false;
+    };
+    let partes: Vec<&str> = resto.split('-').collect();
+    (1..=2).contains(&partes.len())
+        && partes
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn lleno<'a>(v: &'a Value, ruta: &[&str]) -> &'a str {
@@ -171,7 +186,7 @@ pub fn crear(p: &Propio<'_>) -> Result<String, String> {
     }
     // The application must be the one that owns this inbox: a project taken
     // from the wrong checkout (the tool's, say) would read another repo's PR.
-    crate::lanzamiento::vinculo(p.root, p.project, p.git)?;
+    relay_engine_base::lanzamiento::vinculo(p.root, p.project, p.git)?;
     let repo = p.project.to_string_lossy().into_owned();
     let nombre = p.forja.nombre_forja(&repo)?;
     let crudo = p

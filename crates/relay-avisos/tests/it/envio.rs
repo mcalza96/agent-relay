@@ -204,12 +204,11 @@ fn a_technical_notice_without_a_mailbox_goes_to_the_supervisor() {
 }
 
 /// AVISOS-SOLO-ACCION lock: the PO mailbox admits only the classes of
-/// `ruteo::PO_ROWS` (decision, escalation), each with its expected
-/// command. Every other class bound for the PO box — by role or by an
+/// `ruteo::PO_ROWS`, each with its expected command. Every other class bound for the PO box — by role or by an
 /// explicit `pm` naming it — stays the fact already in the event log and
 /// writes no row; an invented class fails before writing anything.
 #[test]
-fn po_box_takes_only_decision_and_escalation() {
+fn po_box_takes_only_the_classes_that_ask_for_an_act() {
     for clase in relay_avisos::ruteo::Clase::ALL {
         let d = tempfile::tempdir().unwrap();
         let m = EntornoFalso {
@@ -242,6 +241,14 @@ fn po_box_takes_only_decision_and_escalation() {
             );
             assert_eq!(r, None, "{} writes nothing", clase.nombre());
         }
+    }
+    // The box that signs is often the PO box, and the owner's assistant
+    // falls back to it: neither notice may vanish there.
+    for clase in ["firma", "al-dueno", "autorizacion", "decision", "bloqueo"] {
+        assert!(relay_avisos::ruteo::po_allows(clase), "{clase}");
+    }
+    for clase in ["tecnico", "resultado", "estado"] {
+        assert!(!relay_avisos::ruteo::po_allows(clase), "{clase}");
     }
     // An explicit `pm` naming the PO box is bound by the same lock.
     let d = tempfile::tempdir().unwrap();

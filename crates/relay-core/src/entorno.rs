@@ -118,6 +118,11 @@ pub const SLOT_HELD: &str = "RELAY_SLOT_HELD";
 /// lock its own ancestor holds (PUERTA-DENTRO-DE-BUILD).
 pub const BUILD_HEAD: &str = "RELAY_BUILD_HEAD";
 
+/// Program that compiles the skill binary (`relay-dist`'s `firma` publish):
+/// unset or blank runs `cargo` from `PATH` (production); tests point it at a
+/// fake `cargo` double, so no test launches a real `cargo build`.
+pub const CARGO: &str = "RELAY_CARGO";
+
 /// Heavy-slot gate marker: the gate runner sets [`SLOT_GATE`] in the
 /// environment its phases inherit, so a heavy command shim
 /// (`relay recursos slot`) knows its caller is a gate and the slot queue

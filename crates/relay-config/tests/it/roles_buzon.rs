@@ -1,5 +1,5 @@
 //! NR-BOARD-SIN-ENGINE: `es_pm` / `roles_de_buzon` moved from
-//! `relay_engine::wakeup_config` to `relay_config::roles`; the asserts
+//! `relay_engine_servicio::wakeup_config` to `relay_config::roles`; the asserts
 //! that lived in the engine wakeup paridad test live here now.
 //!
 //! PO-BUZON-UNICO adds the owner ratchet: role mailboxes are declared in the

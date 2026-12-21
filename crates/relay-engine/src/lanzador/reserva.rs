@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
-use super::elegir::Candidato;
-use crate::ops::titulo;
+use crate::lanzador::elegir::Candidato;
+use relay_engine_base::ops::titulo;
 
 const SUFIJOS: [&str; 5] = [
     ".json.claim",
@@ -19,12 +19,7 @@ const SUFIJOS: [&str; 5] = [
 ];
 
 /// Writes `datos` as the queue file `ruta` of `inbox` through `relay-log`.
-pub(crate) fn escribir(
-    inbox: &Path,
-    ruta: &Path,
-    datos: &Value,
-    cuando: &str,
-) -> Result<Value, String> {
+pub fn escribir(inbox: &Path, ruta: &Path, datos: &Value, cuando: &str) -> Result<Value, String> {
     let texto = ruta.display().to_string();
     let nombre = ruta
         .file_name()
@@ -54,9 +49,8 @@ pub(crate) fn escribir(
     carga.insert("_sufijo".into(), json!(sufijo));
     carga.insert("_ruta".into(), json!(texto));
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
-    // `origen` is UNIQUE in `eventos`: number every write (the query lives
-    // in relay-log, the single SQL home).
-    let n: i64 = relay_log::consultas::next_event_id(&base).unwrap_or(1);
+    // `origen` is UNIQUE in `eventos`: el escritor lo numera dentro de
+    // su transacción; aquí solo va el prefijo.
     relay_log::registrar_recibo(
         &mut base,
         inbox,
@@ -64,7 +58,7 @@ pub(crate) fn escribir(
         &Value::Object(carga),
         cuando,
         "lanzador",
-        &format!("lanzador/{id}#{n}"),
+        relay_log::Origen::numerado(format!("lanzador/{id}")),
     )
     .map_err(|e| e.to_string())
 }

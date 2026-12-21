@@ -251,6 +251,46 @@ mod tests {
     }
 
     #[test]
+    fn a_medium_policy_approves_unanimous_medium_votes() {
+        let medium = Policy {
+            min_confidence: Confidence::Medium,
+        };
+        let r = [
+            vote("a", true, Confidence::Medium, 0),
+            vote("b", true, Confidence::Medium, 0),
+        ];
+        assert_eq!(combined_verdict(&r, &medium), Combined::Approve);
+    }
+
+    #[test]
+    fn a_medium_policy_escalates_a_low_vote() {
+        let medium = Policy {
+            min_confidence: Confidence::Medium,
+        };
+        let r = [
+            vote("a", true, Confidence::Medium, 0),
+            vote("b", true, Confidence::Low, 0),
+        ];
+        assert_eq!(
+            combined_verdict(&r, &medium),
+            Combined::Escalate(EscalationClass::LowConfidence)
+        );
+    }
+
+    #[test]
+    fn the_default_policy_requires_high_confidence() {
+        assert_eq!(Policy::default().min_confidence, Confidence::High);
+        let r = [
+            vote("a", true, Confidence::Medium, 0),
+            vote("b", true, Confidence::Medium, 0),
+        ];
+        assert_eq!(
+            combined_verdict(&r, &Policy::default()),
+            Combined::Escalate(EscalationClass::LowConfidence)
+        );
+    }
+
+    #[test]
     fn two_returns_with_a_blocking_finding_return_every_finding() {
         let r = [
             vote("a", false, Confidence::High, 1),

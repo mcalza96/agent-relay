@@ -29,14 +29,29 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::lanzador::prompt::{armar, Contexto, Devolucion};
-use crate::lanzador::tick::qdir;
-use crate::retoque;
+use relay_engine_base::lanzador::prompt::{armar, Contexto, Devolucion};
+use relay_engine_base::lanzador::tick::qdir;
+use relay_engine_base::retoque;
 
 /// Rondas antes de escalar: la tercera vuelta ya no relanza.
 pub const TOPE_RONDAS: usize = 3;
 /// Actor de los hechos que escribe el motor.
 const ACTOR: &str = "motor";
+
+/// What a merge-red re-queue needs from the order: the same head back
+/// through the one merge point. The queue lives in
+/// `relay_engine_entrega::merge_encolar`, which this crate cannot depend
+/// on, so the caller supplies the effect (see [`reaccionar_al_rojo_con`]).
+/// The re-queue effect [`reaccionar_al_rojo_con`] needs from its caller.
+pub type ReencolarFn = dyn Fn(&Path, &str, &Reencolo, &Path) -> Result<String, String>;
+
+pub struct Reencolo {
+    pub project: PathBuf,
+    pub ticket: String,
+    pub pm: String,
+    pub pr: u64,
+    pub head: String,
+}
 
 /// Lo que el motor hizo con una devolución.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +97,7 @@ pub struct Hallazgo {
 /// El último `Revisado` de una lente.
 struct UltimoRevisado {
     lente: String,
+    head: String,
     n_blocking: u32,
 }
 
@@ -151,6 +167,7 @@ fn ultimos_revisados(root: &Path, pedido: &str) -> Result<Vec<UltimoRevisado>, S
             lente.clone(),
             UltimoRevisado {
                 lente,
+                head: texto(&c, "head").to_string(),
                 n_blocking: u32::try_from(c.get("n_blocking").and_then(Value::as_u64).unwrap_or(0))
                     .unwrap_or(u32::MAX),
             },
@@ -182,9 +199,32 @@ fn lineas_de_hallazgo(motivo: &str) -> Vec<Hallazgo> {
     salida
 }
 
+/// Los hallazgos `blocking` de una lente leídos del archivo de veredicto
+/// que la ronda escribió (`REV-<pedido>--<head12>--<lente>.json`, por el
+/// lector único de `revisores`): la lente ya dio `archivo:línea` y
+/// evidencia ahí, así que el rework los lleva aunque la devolución que
+/// disparó la vuelta sea un texto libre del supervisor. `None` cuando el
+/// archivo no está o no trae ningún `blocking` de esa lente.
+fn hallazgos_del_archivo(root: &Path, pedido: &str, r: &UltimoRevisado) -> Option<Vec<Hallazgo>> {
+    let v = crate::revisores::veredicto_de(&crate::revisores::dir(root), pedido, &r.head, &r.lente)
+        .ok()?;
+    let hallazgos: Vec<Hallazgo> = v
+        .hallazgos
+        .iter()
+        .filter(|h| h.blocking)
+        .map(|h| Hallazgo {
+            lente: r.lente.clone(),
+            ubicacion: h.location(),
+            evidencia: h.evidence.clone(),
+        })
+        .collect();
+    (!hallazgos.is_empty()).then_some(hallazgos)
+}
+
 /// Los hallazgos `blocking` del último `Revisado` por lente, con
-/// `archivo:línea` y evidencia: la lente decide, la devolución aporta el
-/// detalle que su evento no guarda.
+/// `archivo:línea` y evidencia: primero el archivo de veredicto de la lente
+/// sobre el head devuelto; solo sin archivo, el detalle parseado del
+/// `motivo` de las devoluciones (el evento `Revisado` no lo guarda).
 pub fn hallazgos(root: &Path, pedido: &str) -> Result<Vec<Hallazgo>, String> {
     let bloqueantes: Vec<UltimoRevisado> = ultimos_revisados(root, pedido)?
         .into_iter()
@@ -205,6 +245,10 @@ pub fn hallazgos(root: &Path, pedido: &str) -> Result<Vec<Hallazgo>, String> {
     }
     let mut salida: Vec<Hallazgo> = Vec::new();
     for r in &bloqueantes {
+        if let Some(lista) = hallazgos_del_archivo(root, pedido, r) {
+            salida.extend(lista);
+            continue;
+        }
         match por_lente.remove(&r.lente) {
             Some(lista) => salida.extend(lista),
             None => salida.push(Hallazgo {
@@ -299,7 +343,7 @@ fn datos(root: &Path, pedido: &str) -> Result<Datos, String> {
         .into_iter()
         .find(|e| e.get("id").and_then(Value::as_str) == Some(pedido))
         .unwrap_or(Value::Null);
-    let recibo = crate::receipt_base::show(root, pedido);
+    let recibo = relay_engine_base::receipt_base::show(root, pedido);
     let r = recibo.as_ref();
     let ticket = campo(Some(&entrada), "ticket")
         .or_else(|| campo(r, "ticket"))
@@ -380,7 +424,7 @@ impl Retorno {
 /// cause, or the merge gate's red `GateTerminado` (which returns without a
 /// `Devuelto` of its own). A green gate or a return without cause is not a
 /// rework. A merge red is only one of the reaction's inputs: the pure
-/// dictamen ([`crate::reencolar::decidir`]) chooses between re-queueing the
+/// dictamen ([`relay_engine_servicio::reencolar::decidir`]) chooses between re-queueing the
 /// head and reworking it.
 fn retorno(root: &Path, pedido: &str) -> Result<Option<Retorno>, String> {
     let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
@@ -419,10 +463,10 @@ fn retorno(root: &Path, pedido: &str) -> Result<Option<Retorno>, String> {
 /// with `heredado`: the reaction decides on it, the rework of a dev never
 /// takes it (an order is not sent to a dev for main's own red). The row and
 /// the book match come from the one red reader
-/// ([`crate::reencolar::rojo_de`]).
+/// ([`relay_engine_servicio::reencolar::rojo_de`]).
 fn rojo(root: &Path, head: &str) -> Result<Option<Rojo>, String> {
     let gestion = root.parent().unwrap_or(root);
-    let Some(leido) = crate::reencolar::rojo_de(gestion, head) else {
+    let Some(leido) = relay_engine_servicio::reencolar::rojo_de(gestion, head) else {
         return Ok(None);
     };
     let log_completo = leido
@@ -577,12 +621,12 @@ fn escribir_prompt(
         Retorno::Review(_) | Retorno::Supervisor(_) => {}
     }
     let gestion = root.parent().unwrap_or(root);
-    let (directorio, _) = crate::lanzamiento::ubicacion(&d.project, pedido);
+    let (directorio, _) = relay_engine_base::lanzamiento::ubicacion(&d.project, pedido);
     let helper = format!(
         "{} dev_worktree",
         crate::lanzador::real::relay_para(&d.project)
     );
-    let previas = crate::lanzador::devolucion::previas(root, &d.ticket, Some(pedido));
+    let previas = relay_engine_base::lanzador::devolucion::previas(root, &d.ticket, Some(pedido));
     let vistas: Vec<Devolucion<'_>> = previas
         .iter()
         .map(|p| Devolucion {
@@ -628,8 +672,7 @@ fn escribir_prompt(
 
 fn registrar(root: &Path, evento: &Evento, origen: &str) -> Result<(), String> {
     let mut base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
-    let n = relay_log::next_event_id(&base).map_err(|e| e.to_string())?;
-    relay_log::registrar(&mut base, evento, &format!("{origen}#{n}"), None)
+    relay_log::registrar(&mut base, evento, relay_log::Origen::numerado(origen), None)
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
@@ -649,7 +692,7 @@ fn escalar(root: &Path, pedido: &PedidoId, ronda: usize, motivo: &str) -> Result
 /// conflict}` o un `GateTerminado` en rojo (rojo de merge). Ronda 1–2
 /// relanza el pedido como intento nuevo y lo encola; la tercera escala. Un
 /// rojo de merge pasa primero por el dictamen único
-/// ([`crate::reencolar::decidir`]): si el rojo es ajeno a la PR o de base,
+/// ([`relay_engine_servicio::reencolar::decidir`]): si el rojo es ajeno a la PR o de base,
 /// el mismo head vuelve a la cola; si es del código, sigue el rework (con
 /// retoque mecánico cuando todas sus fases rojas están en `[retoque]
 /// fases`). Un retorno sin causa o un rojo heredado de main no entran.
@@ -716,13 +759,22 @@ pub fn tras_devuelto_con(root: &Path, pedido: &str, exe: &Path) -> Result<Obra, 
 /// [`tras_devuelto_con`] so the review step's static path never reaches the
 /// merge queue (`mcview.toml` lock: reviewing records the verdict, it does
 /// not enqueue the merge).
-pub fn reaccionar_al_rojo(root: &Path, pedido: &str) -> Result<Obra, String> {
+pub fn reaccionar_al_rojo(
+    root: &Path,
+    pedido: &str,
+    reencolar: &ReencolarFn,
+) -> Result<Obra, String> {
     let exe = std::env::current_exe().map_err(|e| format!("sin binario actual: {e}"))?;
-    reaccionar_al_rojo_con(root, pedido, &exe)
+    reaccionar_al_rojo_con(root, pedido, &exe, reencolar)
 }
 
 /// [`reaccionar_al_rojo`] with the binary the re-queue wakes the drainer with.
-pub fn reaccionar_al_rojo_con(root: &Path, pedido: &str, exe: &Path) -> Result<Obra, String> {
+pub fn reaccionar_al_rojo_con(
+    root: &Path,
+    pedido: &str,
+    exe: &Path,
+    reencolar: &ReencolarFn,
+) -> Result<Obra, String> {
     let pid = PedidoId::nuevo(pedido).map_err(|e| e.to_string())?;
     let actual = {
         let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
@@ -739,7 +791,7 @@ pub fn reaccionar_al_rojo_con(root: &Path, pedido: &str, exe: &Path) -> Result<O
     let d = datos(root, pedido)?;
     if let Some(pr) = d.pr {
         let gestion = root.parent().unwrap_or(root);
-        let criterio = crate::reencolar::Criterio {
+        let criterio = relay_engine_servicio::reencolar::Criterio {
             root,
             gestion,
             pedido,
@@ -749,58 +801,30 @@ pub fn reaccionar_al_rojo_con(root: &Path, pedido: &str, exe: &Path) -> Result<O
             // is the manual `mergear` guard's, not the reaction's.
             actor: None,
         };
-        match crate::reencolar::decidir(&crate::reencolar::hechos(&criterio)?) {
-            crate::reencolar::Decision::Reencolar => {
-                match reencolar_merge(root, pedido, &d, &r, pr, exe) {
-                    Ok(obra) => return Ok(obra),
+        match relay_engine_servicio::reencolar::decidir(&relay_engine_servicio::reencolar::hechos(
+            &criterio,
+        )?) {
+            relay_engine_servicio::reencolar::Decision::Reencolar => {
+                let juntos = Reencolo {
+                    project: d.project.clone(),
+                    ticket: d.ticket.clone(),
+                    pm: d.pm.clone(),
+                    pr,
+                    head: r.head.clone(),
+                };
+                match reencolar(root, pedido, &juntos, exe) {
+                    Ok(gate) => return Ok(Obra::Reencolado { gate }),
                     // The queue refused the same head (no approval in force,
                     // precheck): the red still needs an answer, so the dev
                     // takes it instead of leaving the order parked.
                     Err(e) => eprintln!("rework: el reencolado no procede ({e}); va al dev"),
                 }
             }
-            crate::reencolar::Decision::Rework => {}
-            crate::reencolar::Decision::Nada(_) => return Ok(Obra::Ignorado),
+            relay_engine_servicio::reencolar::Decision::Rework => {}
+            relay_engine_servicio::reencolar::Decision::Nada(_) => return Ok(Obra::Ignorado),
         }
     }
     tras_devuelto_con(root, pedido, exe)
-}
-
-/// Executes the dictamen's `Reencolar` for a red: the same head goes back
-/// through the one merge point.
-fn reencolar_merge(
-    root: &Path,
-    pedido: &str,
-    d: &Datos,
-    r: &Rojo,
-    pr: u64,
-    exe: &Path,
-) -> Result<Obra, String> {
-    let gestion = root.parent().unwrap_or(root);
-    let encargo = crate::merge_encolar::Encargo {
-        previo: crate::merge_previo::Previo {
-            project: &d.project,
-            root,
-            gestion,
-            pr,
-            head: Some(r.head.as_str()),
-            candados_ok: None,
-            merge_auto: true,
-            git: &GitCli,
-            forja: &relay_git::github::GhCli,
-        },
-        ticket: Some(d.ticket.as_str()),
-        pm: Some(d.pm.as_str()),
-        request_id: Some(pedido),
-        sin_rojo: None,
-        relay: exe,
-    };
-    match crate::merge_encolar::encolar_merge(&encargo)? {
-        crate::merge_encolar::Salida::Encolado(gate) => Ok(Obra::Reencolado { gate }),
-        crate::merge_encolar::Salida::Rechazado(m) | crate::merge_encolar::Salida::Pendiente(m) => {
-            Err(m)
-        }
-    }
 }
 
 /// Rojo solo mecánico: corre el retoque en el worktree, commitea el arreglo y
@@ -980,26 +1004,83 @@ mod pruebas {
         );
     }
 
-    fn base() -> crate::reencolar::Hechos {
-        crate::reencolar::Hechos {
+    /// The lens's verdict file carries the blocking finding (`x.rs:10` +
+    /// evidence) even though the return that triggered the rework is free
+    /// text; without the file there is nothing to read (`None`), so the
+    /// caller falls back to parsing the motive.
+    #[test]
+    fn los_hallazgos_del_archivo_de_la_lente_llevan_ubicacion_y_evidencia() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let head = "a".repeat(40);
+        let dir_rev = crate::revisores::dir(root);
+        std::fs::create_dir_all(&dir_rev).expect("revisiones dir");
+        let archivo = dir_rev.join(format!(
+            "{}.json",
+            crate::revisores::id("T-1", &head, "comportamiento")
+        ));
+        std::fs::write(
+            &archivo,
+            serde_json::json!({
+                "pedido": "T-1",
+                "head_revisado": head,
+                "lente": "comportamiento",
+                "veredicto": "devuelve",
+                "hallazgos": [{
+                    "archivo": "x.rs", "linea": 10,
+                    "evidencia": "evidencia sintetica de la lente",
+                    "severity": "blocking",
+                }, {
+                    "archivo": "y.rs", "linea": 3,
+                    "evidencia": "hallazgo menor que no entra",
+                    "severity": "minor",
+                }],
+            })
+            .to_string(),
+        )
+        .expect("verdict file");
+        let r = UltimoRevisado {
+            lente: "comportamiento".to_string(),
+            head: head.clone(),
+            n_blocking: 1,
+        };
+        assert_eq!(
+            hallazgos_del_archivo(root, "T-1", &r),
+            Some(vec![Hallazgo {
+                lente: "comportamiento".to_string(),
+                ubicacion: "x.rs:10".to_string(),
+                evidencia: "evidencia sintetica de la lente".to_string(),
+            }])
+        );
+        // Without the file: nothing to read, the motive parse is the fallback.
+        let sin_archivo = UltimoRevisado {
+            lente: "inverso".to_string(),
+            head,
+            n_blocking: 1,
+        };
+        assert_eq!(hallazgos_del_archivo(root, "T-1", &sin_archivo), None);
+    }
+
+    fn base() -> relay_engine_servicio::reencolar::Hechos {
+        relay_engine_servicio::reencolar::Hechos {
             origen_merge: true,
             aprobada: true,
             seleccion: Some(vec!["pagos.Cobro.test_cobra".into()]),
             fallos: vec!["otro.Modulo.test_rompe".into()],
             autorizado: true,
-            ..crate::reencolar::Hechos::default()
+            ..relay_engine_servicio::reencolar::Hechos::default()
         }
     }
 
     #[test]
     fn un_rojo_ajeno_firmado_y_verde_reencola() {
-        use crate::reencolar::{decidir, Decision};
+        use relay_engine_servicio::reencolar::{decidir, Decision};
         assert_eq!(decidir(&base()), Decision::Reencolar);
     }
 
     #[test]
     fn un_rojo_de_la_seleccion_va_al_rework() {
-        use crate::reencolar::{decidir, Decision, Hechos};
+        use relay_engine_servicio::reencolar::{decidir, Decision, Hechos};
         let h = Hechos {
             fallos: vec!["pagos.Cobro.test_cobra".into()],
             ..base()
@@ -1009,7 +1090,7 @@ mod pruebas {
 
     #[test]
     fn sin_firma_o_al_tercer_rojo_va_al_rework() {
-        use crate::reencolar::{decidir, Decision, Hechos, TOPE_REENCOLADOS};
+        use relay_engine_servicio::reencolar::{decidir, Decision, Hechos, TOPE_REENCOLADOS};
         assert_eq!(
             decidir(&Hechos {
                 aprobada: false,
@@ -1028,7 +1109,7 @@ mod pruebas {
 
     #[test]
     fn sin_resultados_o_main_nuevo_reencolan_sin_atribuir() {
-        use crate::reencolar::{decidir, Decision, Hechos};
+        use relay_engine_servicio::reencolar::{decidir, Decision, Hechos};
         assert_eq!(
             decidir(&Hechos {
                 sin_resultados: true,
@@ -1049,7 +1130,7 @@ mod pruebas {
 
     #[test]
     fn un_rojo_de_base_reencola_hasta_el_tope_y_luego_no() {
-        use crate::reencolar::{decidir, Decision, Hechos, TOPE_REENCOLADOS};
+        use relay_engine_servicio::reencolar::{decidir, Decision, Hechos, TOPE_REENCOLADOS};
         let h = Hechos {
             heredado: true,
             ..base()
@@ -1066,7 +1147,7 @@ mod pruebas {
 
     #[test]
     fn sin_entrega_verde_no_reencola_ni_sin_resultados_ni_con_main_nuevo() {
-        use crate::reencolar::{decidir, Decision, Hechos};
+        use relay_engine_servicio::reencolar::{decidir, Decision, Hechos};
         for h in [
             Hechos {
                 sin_resultados: true,
@@ -1097,7 +1178,7 @@ mod pruebas {
 
     #[test]
     fn una_devolucion_que_no_vino_del_merge_no_reacciona() {
-        use crate::reencolar::{decidir, Decision, Hechos};
+        use relay_engine_servicio::reencolar::{decidir, Decision, Hechos};
         assert_eq!(
             decidir(&Hechos {
                 origen_merge: false,
@@ -1109,7 +1190,7 @@ mod pruebas {
 
     #[test]
     fn un_tercero_no_reacciona() {
-        use crate::reencolar::{decidir, Decision, Hechos};
+        use relay_engine_servicio::reencolar::{decidir, Decision, Hechos};
         assert_eq!(
             decidir(&Hechos {
                 autorizado: false,

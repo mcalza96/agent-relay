@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::repo::git::run as git;
-use relay_engine::cierre_git::integrado;
+use relay_engine_motor::cierre_git::integrado;
 use relay_git::arbol::GitCli;
 use std::path::Path;
 

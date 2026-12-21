@@ -149,15 +149,16 @@ fn every_consumer_follows_the_declared_po_mailbox() {
     );
 
     // relay-engine: wakeup, notices, routing and authorization.
-    let wakeup = relay_engine::wakeup_config::leer_para(Some(&t.inbox)).expect("wakeup config");
+    let wakeup =
+        relay_engine_servicio::wakeup_config::leer_para(Some(&t.inbox)).expect("wakeup config");
     check(
-        "relay_engine::wakeup_config::leer_para(inbox).po",
+        "relay_engine_servicio::wakeup_config::leer_para(inbox).po",
         &relay_config::po_de(&wakeup),
         PO,
     );
     check(
-        "relay_engine::wakeup_config::gestionada(po)",
-        &relay_engine::wakeup_config::gestionada(PO, &wakeup).to_string(),
+        "relay_engine_servicio::wakeup_config::gestionada(po)",
+        &relay_engine_servicio::wakeup_config::gestionada(PO, &wakeup).to_string(),
         "true",
     );
     check(
@@ -174,19 +175,23 @@ fn every_consumer_follows_the_declared_po_mailbox() {
         "Ok(())",
     );
     check(
-        "relay_engine::decision_dueno::roles_con_autoriza(autoriza:candados-ok)",
-        &relay_engine::decision_dueno::roles_con_autoriza("autoriza:candados-ok", &t.inbox)
-            .join(","),
+        "relay_engine_servicio::decision_dueno::roles_con_autoriza(autoriza:candados-ok)",
+        &relay_engine_servicio::decision_dueno::roles_con_autoriza(
+            "autoriza:candados-ok",
+            &t.inbox,
+        )
+        .join(","),
         TEC,
     );
-    let buzones = relay_engine::ops_worktree::buzones(&t.inbox).expect("worktree mailboxes");
+    let buzones =
+        relay_engine_servicio::ops_worktree::buzones(&t.inbox).expect("worktree mailboxes");
     check(
-        "relay_engine::ops_worktree::buzones(inbox)[po]",
+        "relay_engine_servicio::ops_worktree::buzones(inbox)[po]",
         buzones.get("po").map(String::as_str).unwrap_or_default(),
         PO,
     );
     check(
-        "relay_engine::ops_worktree::buzones(inbox)[tecnica]",
+        "relay_engine_servicio::ops_worktree::buzones(inbox)[tecnica]",
         buzones
             .get("tecnica")
             .map(String::as_str)

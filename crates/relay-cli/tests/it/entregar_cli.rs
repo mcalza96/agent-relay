@@ -445,6 +445,23 @@ fn every_entregar_refusal_names_its_rule() -> Result<(), String> {
 }
 
 impl Mundo {
+    /// REPORTE-SECCIONES-GENERADAS: adds a commit touching the declared
+    /// state-machine file (`docs/MAQUINA.md`), so the delivered diff
+    /// demands `## Transiciones` again.
+    fn toca_la_maquina(&mut self) -> Result<(), String> {
+        let path = self.dir.join("docs").join("MAQUINA.md");
+        std::fs::create_dir_all(path.parent().unwrap_or(&self.dir)).map_err(|e| e.to_string())?;
+        std::fs::write(
+            &path,
+            "# MAQUINA - order state-machine contract\n\n| state | Lanzado | ARevision |\n| --- | --- | --- |\n| Alta | x | - |\n| Entregado | - | x |\n| EnRevision | - | x |\n",
+        )
+        .map_err(|e| e.to_string())?;
+        correr(&self.dir, "git", &["add", "docs/MAQUINA.md"])?;
+        correr(&self.dir, "git", &["commit", "-q", "-m", "maquina"])?;
+        self.tip = correr(&self.dir, "git", &["rev-parse", "HEAD"])?;
+        Ok(())
+    }
+
     /// Ticket file plus the opt-in proyecto, so `--revisar` checks the
     /// report. The request id prefix (`RT-1`) is the ticket: no launch
     /// record change is needed. Returns the expected report path.
@@ -475,7 +492,8 @@ impl Mundo {
 /// answers `listo-para-entregar`).
 #[test]
 fn revisar_names_a_missing_transitions_section() -> Result<(), String> {
-    let m = Mundo::nuevo()?;
+    let mut m = Mundo::nuevo()?;
+    m.toca_la_maquina()?;
     let sha = m.tip.clone();
     let corto = sha[..8].to_string();
     m.con_ticket(
@@ -496,7 +514,8 @@ fn revisar_names_a_missing_transitions_section() -> Result<(), String> {
 /// SHA is no longer the dev's problem: the delivery appends it.
 #[test]
 fn revisar_lists_every_report_problem_at_once() -> Result<(), String> {
-    let m = Mundo::nuevo()?;
+    let mut m = Mundo::nuevo()?;
+    m.toca_la_maquina()?;
     let sha = m.tip.clone();
     let ruta = m.con_ticket(
         "RT-1",
@@ -514,21 +533,23 @@ fn revisar_lists_every_report_problem_at_once() -> Result<(), String> {
 }
 
 /// ENTREGA-REPORTE-DE-UNA: no report starts from a template. `--revisar`
-/// writes it at the expected path with the short SHA and refuses with the
-/// path; a second run with the completed report passes.
+/// writes it at the expected path with the short SHA and refuses listing
+/// the report's own problems. ENTREGAR-UNA-PASADA: the creation itself
+/// carries no refusal («reporte creado desde plantilla» is gone); a
+/// second run with the completed report passes.
 #[test]
 fn missing_report_starts_from_a_template() -> Result<(), String> {
-    let m = Mundo::nuevo()?;
+    let mut m = Mundo::nuevo()?;
+    m.toca_la_maquina()?;
     let ruta = m.con_ticket("RT-1", None)?;
     let sha = m.tip.clone();
     let corto = sha[..8].to_string();
     let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--revisar"]);
     assert_eq!(rc, 2, "{out}{err}");
+    assert!(!err.contains("reporte creado desde plantilla"), "{err}");
+    assert!(err.contains("relleno sin tocar en `## Cambios`"), "{err}");
     assert!(
-        err.contains(&format!(
-            "reporte creado desde plantilla en {}",
-            ruta.display()
-        )),
+        err.contains("relleno sin tocar en `## Transiciones`") || err.contains("`## Transiciones`"),
         "{err}"
     );
     let creado = std::fs::read_to_string(&ruta).map_err(|e| e.to_string())?;

@@ -118,8 +118,10 @@ pub struct PoRow {
     pub comando: &'static str,
 }
 
-/// PO-ONLY-ACTION: the PO mailbox takes only a decision request, an
-/// escalation and an authorization request (the `--pide` authorizer is
+/// PO-ONLY-ACTION: the PO mailbox takes only a signature request, an owner
+/// notice (one box may hold the `po` and signing roles, and the owner's
+/// assistant falls back to it: dropping either would lose it silently), a
+/// decision request, an escalation and an authorization request (the `--pide` authorizer is
 /// often the PO box itself, shared with the `tecnica` role, so dropping
 /// it there would lose the request). Every other class stays a recorded
 /// fact (the event is already in the log) and writes no mailbox row. The
@@ -127,7 +129,15 @@ pub struct PoRow {
 /// runs to reach the PO; the PO answers a decision (or closes an
 /// escalation) with the same `inbox send` shape, addressed back to the
 /// sender.
-pub const PO_ROWS: [PoRow; 3] = [
+pub const PO_ROWS: [PoRow; 5] = [
+    PoRow {
+        clase: Clase::Firma,
+        comando: "relay dev_worktree aprobar <inbox> --pr <N> --sha <SHA>",
+    },
+    PoRow {
+        clase: Clase::AlDueno,
+        comando: "relay inbox ack <inbox> <box> <id>",
+    },
     PoRow {
         clase: Clase::Decision,
         comando: "relay inbox send <inbox> --to <sender> --re <id> \"[decisión] ...\"",

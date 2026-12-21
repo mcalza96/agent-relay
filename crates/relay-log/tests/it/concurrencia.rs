@@ -8,7 +8,7 @@ use relay_core::entorno::Reloj;
 use relay_core::estado::{Estado, Pedido};
 use relay_core::evento::{Actor, Evento};
 use relay_core::ids::{IntentoId, PedidoId, Sha, Ticket};
-use relay_log::{conectar, es_reservado, registrar, registrar_latido, TIPO_LATIDO_CHECK};
+use relay_log::{conectar, es_reservado, registrar, registrar_latido, Origen, TIPO_LATIDO_CHECK};
 use std::path::Path;
 use std::sync::{Arc, Barrier};
 
@@ -155,4 +155,50 @@ fn latido_reservado_fuera_del_fondo() {
         })
         .expect("lee el tipo");
     assert_eq!(tipo, TIPO_LATIDO_CHECK, "tipo propio del check");
+}
+
+/// ORIGEN-EN-LA-ESCRITURA: dos conexiones registran a la vez con el mismo
+/// prefijo numerado; las dos entran y sus orígenes difieren, porque el
+/// número se lee dentro de la transacción de cada escritura y no antes.
+#[test]
+fn mismo_prefijo_numerado_en_dos_hilos_no_colisiona() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let ruta = tmp.path().join("eventos.db");
+    abrir(&ruta);
+    let ruta = Arc::new(ruta);
+    let barrera = Arc::new(Barrier::new(2));
+    std::thread::scope(|s| {
+        for hilo in 0..2 {
+            let ruta = Arc::clone(&ruta);
+            let barrera = Arc::clone(&barrera);
+            s.spawn(move || {
+                let mut base = abrir(&ruta);
+                let id = format!("h{hilo}-origen");
+                sembrar(&mut base, &id);
+                let evento = lanzado(&id, &format!("i{hilo}"), 1);
+                barrera.wait();
+                registrar(&mut base, &evento, Origen::numerado("mismo-prefijo"), None)
+                    .expect("las dos escrituras entran");
+            });
+        }
+    });
+    let base = abrir(&ruta);
+    let mut consulta = base
+        .prepare("SELECT origen FROM eventos ORDER BY pedido")
+        .expect("consulta de orígenes");
+    let filas = consulta
+        .query_map([], |fila| fila.get::<_, String>(0))
+        .expect("filas de orígenes");
+    let origenes: Vec<String> = filas.collect::<Result<_, _>>().expect("orígenes");
+    assert_eq!(origenes.len(), 2, "un evento por hilo: {origenes:?}");
+    assert_ne!(
+        origenes[0], origenes[1],
+        "mismo prefijo, orígenes distintos: {origenes:?}"
+    );
+    for origen in &origenes {
+        assert!(
+            origen.starts_with("mismo-prefijo#"),
+            "el número va tras el prefijo: {origen}"
+        );
+    }
 }

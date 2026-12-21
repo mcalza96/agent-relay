@@ -12,7 +12,7 @@ const BLOCK_MARK: &str = ".skill-al-dia-bloqueo";
 /// Mailbox notice through the native writer; returns the message id.
 fn send(raiz: &str, to: &str, texto: &str) -> Option<String> {
     let base = Path::new(raiz);
-    let cfg = relay_engine::wakeup_config::leer_para(Some(base)).ok()?;
+    let cfg = relay_engine_servicio::wakeup_config::leer_para(Some(base)).ok()?;
     let managed = relay_config::roles::es_pm(to, &cfg);
     send_con_clase(
         raiz,
@@ -28,7 +28,7 @@ fn send(raiz: &str, to: &str, texto: &str) -> Option<String> {
 /// filter would drop it without a row.
 fn send_con_clase(raiz: &str, to: &str, texto: &str, clase: &str) -> Option<String> {
     let base = Path::new(raiz);
-    let cfg = relay_engine::wakeup_config::leer_para(Some(base)).ok()?;
+    let cfg = relay_engine_servicio::wakeup_config::leer_para(Some(base)).ok()?;
     let managed = relay_config::roles::es_pm(to, &cfg);
     let resolved = relay_core::inbox::resolve_inbox(base);
     let entorno = relay_engine::avisos_real::EntornoReal {
@@ -125,7 +125,7 @@ fn replace_previous(raiz: &str, buzon: &str, mid: Option<&str>) {
 /// Managed mailboxes with activity: the skill notice audience.
 fn notice_boxes(raiz: &str) -> Vec<String> {
     let base = Path::new(raiz);
-    let Ok(cfg) = relay_engine::wakeup_config::leer_para(Some(base)) else {
+    let Ok(cfg) = relay_engine_servicio::wakeup_config::leer_para(Some(base)) else {
         return Vec::new();
     };
     let registry: Vec<String> = relay_harness::sesiones::load(base)
@@ -137,7 +137,7 @@ fn notice_boxes(raiz: &str) -> Vec<String> {
         .unwrap_or_default()
         .into_iter()
         .filter(|b| {
-            relay_engine::wakeup_config::gestionada(b, &cfg)
+            relay_engine_servicio::wakeup_config::gestionada(b, &cfg)
                 && registry.iter().any(|r| r == b)
                 && has_activity(raiz, b)
         })
@@ -164,7 +164,7 @@ fn has_activity(raiz: &str, buzon: &str) -> bool {
     // A live launch record counts too (`vivo_para(..., cupo=False)`): a PM
     // mailbox only looks at its own orders.
     let base = Path::new(raiz);
-    let is_pm = relay_engine::wakeup_config::leer_para(Some(base))
+    let is_pm = relay_engine_servicio::wakeup_config::leer_para(Some(base))
         .map(|cfg| relay_config::roles::es_pm(buzon, &cfg))
         .unwrap_or(false);
     let base_real = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
