@@ -420,8 +420,8 @@ pub fn interrumpir_opencode(binario: &str, sesion: &str) -> Result<(), String> {
         .map(|_| ())
 }
 
-/// PIDs of the live `opencode run` processes whose command line carries
-/// `marca` (a dev's request id is in its run title).
+/// PIDs of the live `opencode run` processes whose own title is `marca`
+/// (a dev's request id, or a reviewer's request id).
 #[must_use]
 pub fn pids_corrida(marca: &str) -> Vec<i32> {
     if marca.is_empty() {
@@ -432,12 +432,36 @@ pub fn pids_corrida(marca: &str) -> Vec<i32> {
     };
     tabla
         .iter()
-        .filter(|p| {
-            let linea = p.command_line();
-            es_corrida(&linea) && linea.contains(marca)
-        })
+        .filter(|p| es_corrida_de(&p.command_line(), marca))
         .filter_map(|p| i32::try_from(p.pid).ok())
         .collect()
+}
+
+/// Whether `linea` is the run of exactly `marca`: the relay titles every
+/// launch `dev <ticket> [<id>]`, so the bracketed id is the run's own. A
+/// substring test would read a reviewer `[REV-<pedido>--…]` as the dev's
+/// `[<pedido>]` run (and a retry as its original lens), and a stop of one
+/// would end the others.
+fn es_corrida_de(linea: &str, marca: &str) -> bool {
+    if marca.is_empty() || !es_corrida(linea) {
+        return false;
+    }
+    let Some(titulo) = titulo_de(linea) else {
+        // No title to read: the old substring rule is all there is.
+        return linea.contains(marca);
+    };
+    match (titulo.find('['), titulo.find(']')) {
+        (Some(ini), Some(fin)) if fin > ini => &titulo[ini + 1..fin] == marca,
+        // A title without its bracketed id (older shapes): keep the
+        // substring reading inside the title only.
+        _ => titulo.contains(marca),
+    }
+}
+
+/// The `--title` value of a run command line, cut at the next option.
+fn titulo_de(linea: &str) -> Option<&str> {
+    let resto = linea.split(" --title ").nth(1)?;
+    Some(resto.split(" --").next().unwrap_or(resto))
 }
 
 /// Whether a command line is an `opencode run` launch (first token's
@@ -899,7 +923,7 @@ pub fn detener_sesion_opencode(sesion: &str, marca: &str) -> Result<(), String> 
 #[cfg(test)]
 mod tests_corridas {
     #![allow(clippy::unwrap_used)]
-    use super::{es_corrida, CorridasCache};
+    use super::{es_corrida, es_corrida_de, CorridasCache};
     use std::cell::Cell;
 
     /// TMP-DEV-SE-ACUMULA: every dev launch now carries the global
@@ -917,6 +941,36 @@ mod tests_corridas {
         assert!(!es_corrida("opencode --standalone serve"));
         assert!(!es_corrida("opencode models"));
         assert!(!es_corrida("otra-cosa run --title dev T [P]"));
+    }
+
+    /// A lens alive without a verdict is not the dev's own run: stopping the
+    /// dev must not end it, and stopping one lens must not end its retry.
+    /// The titles are the ones the relay launches: `dev <ticket> [<pedido>]`
+    /// and `revisor <lente> <head12> [<id REV>]`.
+    #[test]
+    fn a_live_lens_run_is_not_the_devs_own_run() {
+        let pedido = "T-1--PM-x--20261201000000-1";
+        let head12 = "0123456789ab";
+        let lente = format!("REV-{pedido}--{head12}--comportamiento");
+        let run =
+            |titulo: &str| format!("opencode run --title {titulo} --format json --model m 'TO: x'");
+        let dev = run(&format!("dev T-1 [{pedido}]"));
+        let lens = run(&format!("revisor comportamiento {head12} [{lente}]"));
+        let retry = run(&format!(
+            "revisor comportamiento {head12} [{lente}--retry] (retry)"
+        ));
+        assert!(es_corrida_de(&dev, pedido), "{dev}");
+        assert!(!es_corrida_de(&lens, pedido), "{lens}");
+        assert!(!es_corrida_de(&retry, pedido), "{retry}");
+        assert!(es_corrida_de(&lens, &lente), "{lens}");
+        assert!(!es_corrida_de(&retry, &lente), "the retry is not its lens");
+        assert!(es_corrida_de(&retry, &format!("{lente}--retry")));
+        // `exec -a '<title>' sleep 60`: the title is not followed by an option.
+        let exec_a = format!("{dev} sleep 60");
+        assert!(es_corrida_de(&exec_a, pedido), "{exec_a}");
+        assert!(!es_corrida_de(&format!("{lens} sleep 60"), pedido));
+        assert!(!es_corrida_de("relay inbox sondeo", pedido));
+        assert!(!es_corrida_de(&dev, ""));
     }
 
     #[test]
