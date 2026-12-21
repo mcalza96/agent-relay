@@ -452,20 +452,24 @@ fn revisar_names_a_missing_transitions_section() -> Result<(), String> {
 }
 
 /// ENTREGA-REPORTE-DE-UNA: one `--revisar` lists every report problem at
-/// once. A report without the SHA and without `## Transiciones` names both
-/// (today it stops at the first problem).
+/// once. A report without `## Transiciones` is refused for it; the missing
+/// SHA is no longer the dev's problem: the delivery appends it.
 #[test]
 fn revisar_lists_every_report_problem_at_once() -> Result<(), String> {
     let m = Mundo::nuevo()?;
     let sha = m.tip.clone();
-    m.con_ticket(
+    let ruta = m.con_ticket(
         "RT-1",
         Some("# RT-1\n\n## Decisiones fuera del ticket\nNinguna.\n"),
     )?;
     let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--revisar"]);
     assert_eq!(rc, 2, "{out}{err}");
-    assert!(err.contains("no cita el SHA entregado"), "{err}");
+    // BUROCRACIA-DEV: the delivery cites the SHA itself; only what the dev
+    // must write is refused.
+    assert!(!err.contains("no cita el SHA entregado"), "{err}");
     assert!(err.contains("## Transiciones"), "{err}");
+    let reporte = std::fs::read_to_string(&ruta).map_err(|e| e.to_string())?;
+    assert!(reporte.contains(&sha[..8]), "{reporte}");
     Ok(())
 }
 
@@ -523,9 +527,13 @@ fn existing_report_is_never_overwritten() -> Result<(), String> {
     let (rc, _, err) = m.entregar(ID, &["--commit", &sha, "--revisar"]);
     assert_eq!(rc, 2, "{err}");
     assert!(!err.contains("reporte creado desde plantilla"), "{err}");
+    // BUROCRACIA-DEV: the delivery only appends the SHA it delivers.
     assert_eq!(
         std::fs::read_to_string(&ruta).map_err(|e| e.to_string())?,
-        "contenido previo sin sha\n"
+        format!(
+            "contenido previo sin sha\n\n**SHA entregado:** `{}`\n",
+            &sha[..8]
+        )
     );
     Ok(())
 }
@@ -873,9 +881,10 @@ fn parte(db: &Path, data: &str) -> Result<(), String> {
 }
 
 /// ENTREGA-USO-MAPAS: `[entrega.mapas]` counts the dev session's own calls
-/// from the harness detail reader. No orientation over a changed file
-/// refuses naming it; a new file without its existence query refuses; both
-/// present passes; an unreadable record delivers with the receipt note.
+/// from the harness detail reader. No orientation over a changed file warns
+/// naming it; a new file without its existence query warns; both present
+/// prints nothing; an unreadable record delivers with the receipt note.
+/// None refuses (BUROCRACIA-DEV, dueño 2026-12-21).
 #[test]
 fn mapas_de_la_sesion_gobiernan_la_entrega() -> Result<(), String> {
     let m = Mundo::nuevo()?;
@@ -890,10 +899,11 @@ fn mapas_de_la_sesion_gobiernan_la_entrega() -> Result<(), String> {
     let env = [("OPENCODE_DB", db_s.as_str())];
     let sha = m.tip.clone();
 
+    // BUROCRACIA-DEV: a missing query warns and the delivery goes on.
     let (rc, out, err) = m.entregar_env(ID, &["--commit", &sha, "--revisar"], &env);
-    assert_eq!(rc, 2, "{out}{err}");
-    assert!(err.contains("[regla:mapas]"), "{err}");
-    assert!(err.contains("mcview --orient hecho.txt"), "{err}");
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(out.contains("[regla:mapas] aviso"), "{out}");
+    assert!(out.contains("mcview --orient hecho.txt"), "{out}");
 
     // The MCP tool credits like the CLI: `mcview --orient` covers
     // `mcview_orient` (MAPA-COMO-HERRAMIENTA).
@@ -902,8 +912,9 @@ fn mapas_de_la_sesion_gobiernan_la_entrega() -> Result<(), String> {
         r#"{"type":"tool","tool":"mcview_orient","state":{"input":{"target":"hecho.txt"}}}"#,
     )?;
     let (rc, out, err) = m.entregar_env(ID, &["--commit", &sha, "--revisar"], &env);
-    assert_eq!(rc, 2, "{out}{err}");
-    assert!(err.contains("mcview --exists hecho.txt"), "{err}");
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(out.contains("mcview --exists hecho.txt"), "{out}");
+    assert!(!out.contains("no orientó"), "{out}");
 
     parte(
         &db,

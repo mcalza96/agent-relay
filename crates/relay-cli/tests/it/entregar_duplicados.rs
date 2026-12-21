@@ -375,18 +375,23 @@ fn cuenta(m: &Mundo) -> usize {
 }
 
 /// (a) A new function with a structural twin and no `## Gemelos` in the
-/// report: the delivery is refused naming the pair and the project command.
+/// report: the delivery goes on and warns naming the pair and the project
+/// command (BUROCRACIA-DEV, dueño 2026-12-21: the lenses judge it).
 #[test]
-fn gemelo_sin_porque_rechaza_nombrando_el_par() -> Result<(), String> {
+fn gemelo_sin_porque_avisa_nombrando_el_par() -> Result<(), String> {
     let m = Mundo::nuevo_con(con_doble(UN_GEMELO))?;
     let (rc, out, err) = m.entregar();
     let salida = format!("{out}{err}");
-    assert_ne!(rc, 0, "{salida}");
+    assert_eq!(rc, 0, "{salida}");
+    assert!(
+        !out.contains("[regla:mapas]"),
+        "the warning stays off the JSON summary:\n{out}"
+    );
     assert!(salida.contains("[regla:mapas]"), "{salida}");
     assert!(salida.contains("[mapa] duplicados"), "{salida}");
     assert!(
         salida.contains("hijos_nuevo (src/nuevo.rs) → hijos_viejo (src/viejo.rs)"),
-        "el rechazo nombra el par:\n{salida}"
+        "el aviso nombra el par:\n{salida}"
     );
     assert!(salida.contains("## Gemelos"), "{salida}");
     assert!(
@@ -419,15 +424,15 @@ fn gemelo_con_porque_en_el_reporte_pasa() -> Result<(), String> {
 const UN_CUERPO: &str = r#"{"verdict":"clean","duplicacion_introducida":[],"changed_symbols":[{"symbol":"decidir","loc":"src/dec.rs:1","end_line":3,"change":"body","callers_outside_diff":["src/app.rs:7"],"callers_total":1},{"symbol":"firma","loc":"src/dec.rs:5","end_line":6,"change":"signature","callers_outside_diff":["src/app.rs:9"],"callers_total":1}]}"#;
 
 /// LLAMADORES-CHANGED-SYMBOLS: a changed body with a caller outside the
-/// diff and no `## Llamadores` is refused naming the function and its
-/// caller, read from the same structured output as the twins; a changed
-/// signature is the compiler's, never asked for.
+/// diff and no `## Llamadores` warns naming the function and its caller,
+/// read from the same structured output as the twins; a changed signature
+/// is the compiler's, never asked for. The delivery goes on (BUROCRACIA-DEV).
 #[test]
-fn cuerpo_cambiado_sin_llamadores_rechaza_y_con_seccion_pasa() -> Result<(), String> {
+fn cuerpo_cambiado_sin_llamadores_avisa_y_entrega() -> Result<(), String> {
     let m = Mundo::nuevo_con(con_doble(UN_CUERPO))?;
     let (rc, out, err) = m.entregar();
     let salida = format!("{out}{err}");
-    assert_ne!(rc, 0, "{salida}");
+    assert_eq!(rc, 0, "{salida}");
     assert!(
         salida.contains("decidir (src/dec.rs:1) ← src/app.rs:7"),
         "{salida}"
@@ -435,9 +440,6 @@ fn cuerpo_cambiado_sin_llamadores_rechaza_y_con_seccion_pasa() -> Result<(), Str
     assert!(!salida.contains("firma (src/dec.rs:5)"), "{salida}");
     assert!(salida.contains("## Llamadores"), "{salida}");
     assert_eq!(cuenta(&m), 1, "one structure run per delivery: {salida}");
-    m.agregar_al_reporte("\n## Llamadores\n\n- decidir → app.rs ve el mismo resultado\n")?;
-    let (rc, out, err) = m.entregar();
-    assert_eq!(rc, 0, "{out}{err}");
     Ok(())
 }
 
@@ -466,13 +468,14 @@ fn duplicados_en_timeout_pasa_con_la_nota() -> Result<(), String> {
 #[test]
 fn un_solo_llamado_a_duplicados_por_entrega() -> Result<(), String> {
     let m = Mundo::nuevo_con(con_doble(UN_GEMELO))?;
-    let (rc, out, err) = m.entregar();
-    assert_ne!(rc, 0, "{out}{err}");
-    assert_eq!(cuenta(&m), 1, "un llamado en la entrega rechazada");
-    m.agregar_al_reporte("\n## Gemelos\n\n- hijos_nuevo → hijos_viejo: otro crate\n")?;
+    // BUROCRACIA-DEV: the twin warns, so the first delivery passes; each
+    // `entregar` runs the structure once.
     let (rc, out, err) = m.entregar();
     assert_eq!(rc, 0, "{out}{err}");
-    assert_eq!(cuenta(&m), 2, "un llamado más en la entrega que pasa");
+    assert_eq!(cuenta(&m), 1, "un llamado en la entrega");
+    let (rc, out, err) = m.entregar();
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(cuenta(&m), 2, "un llamado más en la entrega siguiente");
     Ok(())
 }
 
