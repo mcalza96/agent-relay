@@ -1,6 +1,6 @@
 //! `entregar` heals the mechanical before the gate with `[retoque] comandos`.
 //!
-//! The delivery reuses `relay_engine::retoque` (the same code `retocar`
+//! The delivery reuses `relay_engine_base::retoque` (the same code `retocar`
 //! uses): with the section it runs the commands in the dev worktree before
 //! the gate, refuses a failing command, and refuses touched files with the
 //! exact commit command. Without the section delivery behaves as before.

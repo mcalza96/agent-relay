@@ -3,7 +3,7 @@
 
 use crate::dev_worktree_descartar::descartar;
 use relay_core::json::texto;
-use relay_engine::cierre::retirar_restos;
+use relay_engine_motor::cierre::retirar_restos;
 use relay_git::arbol::{Git, GitCli};
 use relay_request::worktree_marca::metadata;
 use serde_json::{json, Value};
@@ -108,7 +108,7 @@ pub fn retirar_dir(root: &Path, dir: &Path, git: &dyn Git) -> Result<Value, Stri
                     );
                 }
             }
-            return relay_engine::cierre::retirar_terminal(root, git, &pid, &recibo);
+            return relay_engine_motor::cierre::retirar_terminal(root, git, &pid, &recibo);
         }
     };
     let rama = format!("refs/heads/{}^{{commit}}", texto(&marca, "branch"));

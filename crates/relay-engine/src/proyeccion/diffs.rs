@@ -72,7 +72,7 @@ impl Diffs for CliDiffs {
 /// Inside an open [`Pasada`] the instance of a gestion is shared by every
 /// reader of the pass (MOTOR-PASADA-COMPARTIDA) and also remembers the
 /// pass's gather and order map of that gestion, each valid while its input
-/// fingerprint ([`super::huella`]) stays the same.
+/// fingerprint ([`relay_engine_base::proyeccion::huella`]) stays the same.
 #[derive(Default, Clone)]
 pub struct CacheDiffs(std::rc::Rc<Memo>);
 
@@ -83,7 +83,7 @@ struct Memo {
         std::collections::HashMap<String, Option<std::collections::BTreeSet<String>>>,
     >,
     git: std::cell::RefCell<Option<relay_git::MemoGit>>,
-    reunion: Recuerdo<super::armar::Reunion>,
+    reunion: Recuerdo<crate::proyeccion::armar::Reunion>,
     orden: Recuerdo<crate::launch_check::MapaOrden>,
 }
 
@@ -124,7 +124,7 @@ impl CacheDiffs {
             let mut p = p.borrow_mut();
             let mapa = p.as_mut()?;
             Some(
-                mapa.entry(super::rutas::realpath(base))
+                mapa.entry(relay_engine_base::proyeccion::rutas::realpath(base))
                     .or_insert_with(|| Self::nueva(base))
                     .clone(),
             )
@@ -135,8 +135,8 @@ impl CacheDiffs {
     pub(crate) fn reunion(
         &self,
         huella: u64,
-        calcular: impl FnOnce() -> super::armar::Reunion,
-    ) -> std::rc::Rc<super::armar::Reunion> {
+        calcular: impl FnOnce() -> crate::proyeccion::armar::Reunion,
+    ) -> std::rc::Rc<crate::proyeccion::armar::Reunion> {
         recordar(&self.0.reunion, huella, calcular)
     }
 

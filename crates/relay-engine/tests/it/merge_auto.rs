@@ -4,7 +4,7 @@
 
 use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::{Builder, Repo};
-use relay_engine::merge_auto::{
+use relay_engine_entrega::merge_auto::{
     merge_si_cumple, registrada, Auto, NoEncolado, Resultado, Veredicto,
 };
 use relay_git::arbol::GitCli;

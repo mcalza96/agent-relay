@@ -408,7 +408,7 @@ struct Lanzado {
 }
 
 fn lanzado() -> Lanzado {
-    use relay_engine::lanzamiento::ubicacion;
+    use relay_engine_base::lanzamiento::ubicacion;
     let d = tempfile::tempdir().unwrap();
     let base = relay_core::fs::canonical(d.path()).unwrap();
     let gestion = base.join("gestion");
@@ -449,7 +449,7 @@ fn lanzado() -> Lanzado {
 #[test]
 fn registrar_sin_preview_advances_on_a_retry_without_a_projected_file() {
     use relay_core::testkit::github::FakeGitHub;
-    use relay_engine::registro_preview::registrar_sin_preview;
+    use relay_engine_servicio::registro_preview::registrar_sin_preview;
     let c = lanzado();
     let pr = json!({"number": 7, "state": "open", "title": "T-1",
         "html_url": "https://github.com/o/app/pull/7",
@@ -477,7 +477,7 @@ fn registrar_sin_preview_advances_on_a_retry_without_a_projected_file() {
 #[test]
 fn revisar_finds_the_delivery_of_a_retry_without_a_projected_file() {
     use relay_core::testkit::github::FakeGitHub;
-    use relay_engine::revisar_aplicar::{revisar, Revision};
+    use relay_engine_entrega::revisar_aplicar::{revisar, Revision};
     let d = tempfile::tempdir().unwrap();
     let base = relay_core::fs::canonical(d.path()).unwrap();
     let project = base.join("app");

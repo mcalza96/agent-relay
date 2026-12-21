@@ -2,7 +2,7 @@
 //!
 //! Ports the pure half of `scripts/board/focus.py`: `anchor_lines`,
 //! `anchor_text`, `tickets_header` and the per-file
-//! `check` (`clase_ticket` lives in `relay_engine::merge_encolar`). IO stays in the CLI layer;
+//! `check` (`clase_ticket` lives in `relay_engine_entrega::merge_encolar`). IO stays in the CLI layer;
 //! `pm_lines`/`focus_dir` resolution too (needs the `roles` registry).
 //! No `std::env`, no clock.
 #![forbid(unsafe_code)]

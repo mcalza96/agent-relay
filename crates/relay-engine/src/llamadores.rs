@@ -93,7 +93,8 @@ pub fn de_diff(salida: &Value) -> Vec<Afectada> {
 /// `## Llamadores` section must name the function.
 #[must_use]
 pub fn sin_respuesta<'a>(reporte: &str, afectadas: &'a [Afectada]) -> Vec<&'a Afectada> {
-    let seccion = crate::mapa::cuerpo_de_seccion(reporte, SECCION).unwrap_or_default();
+    let seccion =
+        relay_engine_base::lanzador::mapa::cuerpo_de_seccion(reporte, SECCION).unwrap_or_default();
     afectadas
         .iter()
         .filter(|a| !seccion.lines().any(|l| contiene_nombre(l, &a.funcion)))
@@ -141,7 +142,7 @@ pub fn para_revisar(afectadas: &[Afectada], reporte: Option<&str>) -> String {
         .map(|a| format!("- {}", a.linea()))
         .collect();
     let respuesta = reporte
-        .and_then(|r| crate::mapa::cuerpo_de_seccion(r, SECCION))
+        .and_then(|r| relay_engine_base::lanzador::mapa::cuerpo_de_seccion(r, SECCION))
         .unwrap_or_else(|| "(the report has no such section)".to_string());
     format!(
         "Changed function bodies with callers outside the diff:\n\n{}\n\n\

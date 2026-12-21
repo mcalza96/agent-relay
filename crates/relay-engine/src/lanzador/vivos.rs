@@ -1,14 +1,14 @@
 //! Live requests of an inbox for the machine quota (RUST-91A-LANZADOR L2c):
-//! ports `records.vivos_en` over [`crate::vida`].
+//! ports `records.vivos_en` over [`relay_engine_base::vida`].
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde_json::Value;
 
-use crate::cupo::Tipo;
-use crate::vida::{estado, vida, Estado, Observado};
-use crate::vida_lecturas::{procesados, Lecturas};
+use relay_engine_base::cupo::Tipo;
+use relay_engine_base::vida::{estado, vida, Estado, Observado};
+use relay_engine_base::vida_lecturas::{procesados, Lecturas};
 
 /// Lane of one launch entry: a review request (`rol = revisor`, or its
 /// `REV-` id when the log kept no role) is a reviewer; everything else is a
@@ -122,7 +122,7 @@ fn reclamo_vigente(datos: &Value) -> bool {
     datos
         .get("launcher_pid")
         .and_then(Value::as_u64)
-        .is_none_or(super::reconciliar::pid_vivo)
+        .is_none_or(relay_engine_base::lanzador::reconciliar::pid_vivo)
 }
 
 /// The `log` entries of `tipo` (`None`: every lane) whose life counts
@@ -184,7 +184,10 @@ fn cuenta(est: Estado, visto: bool, cupo: bool, gate_vivo: &dyn Fn() -> bool) ->
 /// command); dead frees it; `None` when nobody can tell (fail-closed, it
 /// counts).
 #[must_use]
-pub fn corriendo(puerto: Option<&dyn super::encolar::Puerto>, entry: &Value) -> Option<bool> {
+pub fn corriendo(
+    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+    entry: &Value,
+) -> Option<bool> {
     use crate::reacciones::Viveza;
     match crate::reacciones::viveza_de(
         entry,
@@ -204,7 +207,7 @@ pub fn corriendo(puerto: Option<&dyn super::encolar::Puerto>, entry: &Value) -> 
 #[must_use]
 pub fn no_verificables(
     root: &Path,
-    puerto: Option<&dyn super::encolar::Puerto>,
+    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
 ) -> Vec<(String, &'static str)> {
     let razon = |e: &Value| match crate::reacciones::viveza_de(
         e,
@@ -229,9 +232,9 @@ pub fn no_verificables(
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::{corriendo as viva_de, cuenta, vivos_en};
-    use crate::cupo::Tipo;
     use crate::lanzador::encolar::{Puerto, PuertoHarness};
-    use crate::vida::Estado;
+    use relay_engine_base::cupo::Tipo;
+    use relay_engine_base::vida::Estado;
     use serde_json::Value;
     use std::path::Path;
 

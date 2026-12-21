@@ -197,7 +197,17 @@ fn notices_only_name_live_dev_worktree_actions() {
     }
     let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut offenders = Vec::new();
-    for name in ["relay-engine", "relay-avisos", "relay-cli"] {
+    for name in [
+        "relay-engine",
+        "relay-engine-base",
+        "relay-engine-lanzador",
+        "relay-engine-merge",
+        "relay-engine-servicio",
+        "relay-engine-entrega",
+        "relay-engine-motor",
+        "relay-avisos",
+        "relay-cli",
+    ] {
         escanea(&crates.join(name).join("src"), &mut offenders);
     }
     assert!(

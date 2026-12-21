@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::repo::git::run as git;
-use relay_engine::alarma_merge::MundoAlarma;
+use relay_engine_entrega::alarma_merge::MundoAlarma;
 use relay_gate::cola::Entrada;
 use serde_json::json;
 use std::path::Path;

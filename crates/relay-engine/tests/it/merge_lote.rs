@@ -2,8 +2,8 @@
 //! 3 signed merges, one suite, ordered pushes; red bisect; conflict-out.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::merge_cadena::Puerta;
-use relay_engine::merge_lote::{
+use relay_engine_merge::merge_cadena::Puerta;
+use relay_engine_merge::merge_lote::{
     fusionar_lote, DestinoMiembro, Miembro, MundoLote, SalidaLote, TOPE_LOTE,
 };
 use relay_git::arbol::GitCli;

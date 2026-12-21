@@ -9,7 +9,7 @@ use std::path::Path;
 
 use relay_engine::avanzar::{pasar, Contexto, Efectos, Proyecto, Regla};
 use relay_engine::reglas::EntregaAutorizada;
-use relay_engine::testkit::FakeWorld;
+use relay_engine_entrega::testkit::FakeWorld;
 use serde_json::{json, Value};
 
 const AHORA: f64 = 1_000_000.0;

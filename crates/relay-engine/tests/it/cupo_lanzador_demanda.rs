@@ -37,9 +37,9 @@ fn an_idle_gestion_does_not_cap_the_busy_one_at_its_fair_share() {
     let (puede, motivo) = relay_engine::lanzador::cupo_maquina::puede(
         &a,
         7,
-        relay_engine::cupo::Tipo::Dev,
+        relay_engine_base::cupo::Tipo::Dev,
         &|_| Some(false),
-        &relay_engine::cupo::Recursos::default(),
+        &relay_engine_base::cupo::Recursos::default(),
     );
     assert!(puede, "{motivo:?}");
 }
@@ -49,7 +49,7 @@ fn an_idle_gestion_does_not_cap_the_busy_one_at_its_fair_share() {
 /// round full the next dev still does.
 #[test]
 fn each_lane_counts_only_its_own_requests() {
-    use relay_engine::cupo::{Recursos, Tipo};
+    use relay_engine_base::cupo::{Recursos, Tipo};
     let tmp = tempfile::tempdir().unwrap();
     let casa = tmp.path().join("casa");
     std::fs::create_dir_all(&casa).unwrap();
@@ -111,9 +111,9 @@ fn a_paused_gestion_with_pending_rows_does_not_hold_a_share() {
         relay_engine::lanzador::cupo_maquina::puede(
             &a,
             7,
-            relay_engine::cupo::Tipo::Dev,
+            relay_engine_base::cupo::Tipo::Dev,
             &|_| Some(false),
-            &relay_engine::cupo::Recursos::default(),
+            &relay_engine_base::cupo::Recursos::default(),
         )
     };
     std::fs::write(casa.join("proyectos.toml"), &registro).unwrap();

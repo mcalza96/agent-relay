@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use crate::avanzar::{pm_de, ticket_de, Contexto, Falla, Regla};
 use relay_core::json::texto_lleno;
 
-use super::Mundo;
+use crate::reglas::Mundo;
 
 /// Rule 0: a transitory receipt past its owner-wide deadline leaves limbo
 /// alone (RECIBO-ATASCADO).
@@ -44,7 +44,7 @@ impl Stuck<'_> {
         // prefers the receipt file mtime when the file exists (the exact
         // old instant) and falls back to the row projection `ts` for a
         // receipt whose file is gone.
-        let fila_ts = crate::receipt_base::base(&self.inbox)
+        let fila_ts = relay_engine_base::receipt_base::base(&self.inbox)
             .and_then(|base| relay_log::consultas::row_ts(&base, id));
         let ruta = self.inbox.join(".lanzar").join(format!("{id}.delivery"));
         if fila_ts.is_none() && !ruta.is_file() {
@@ -79,7 +79,7 @@ impl Stuck<'_> {
             // after the session ends (GATE-RANURA-UNICA, 6 green gates lost).
             "en_gate" | "lanzado" => {
                 let gestion = self.gestion();
-                live = crate::vida_lecturas::en_gate(&gestion, Some(id), None);
+                live = relay_engine_base::vida_lecturas::en_gate(&gestion, Some(id), None);
                 if !live {
                     verdict = relay_gate::cola_io::leer(&gestion)
                         .ok()

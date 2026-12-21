@@ -347,10 +347,10 @@ ruta = "crates/relay-rules/src/lib.rs"
 [[regla]]
 id = "R7"
 porque = "el literal del directorio de cola duplicado permite que dos lectores apunten a colas distintas"
-arreglo = "declara la ruta en crates/relay-engine/src/proyeccion/rutas.rs y léela desde ahí"
+arreglo = "declara la ruta en crates/relay-engine-base/src/proyeccion/rutas.rs y léela desde ahí"
 dueno = "dueño"
 ticket = "LANZAR-LECTOR-CANDADO"
-ruta = "crates/relay-engine/src/proyeccion/rutas.rs"
+ruta = "crates/relay-engine-base/src/proyeccion/rutas.rs"
 
 
 
@@ -360,7 +360,7 @@ ruta = "crates/relay-engine/src/proyeccion/rutas.rs"
 # zones merges with the PM's `revisar ok` plus a green gate, without
 # `aprobar:tecnica`. Globs from config, never hard-coded paths.
 [firma]
-zonas = ["crates/relay-gate/**", "crates/relay-engine/**",
+zonas = ["crates/relay-gate/**", "crates/relay-engine/**", "crates/relay-engine-*/**",
          "crates/relay-core/**", ".agent-relay/proyecto.toml"]
 
 # DEV-SIN-SUITE-COMPLETA (dueño 2026-12-09): la suite completa es solo del

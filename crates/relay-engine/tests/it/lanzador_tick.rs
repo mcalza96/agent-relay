@@ -2,11 +2,11 @@
 //! harness, refusals and the claim, over a fake world.
 #![allow(clippy::unwrap_used)]
 
-use relay_engine::cupo::Tipo;
 use relay_engine::lanzables::Fila;
 use relay_engine::lanzador::elegir::Candidato;
 use relay_engine::lanzador::uno::{uno, Resultado, Tick};
 use relay_engine::reglas::{lanzar_first, lanzar_tick};
+use relay_engine_base::cupo::Tipo;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 

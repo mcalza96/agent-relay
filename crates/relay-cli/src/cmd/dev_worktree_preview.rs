@@ -1,9 +1,9 @@
 //! `relay dev_worktree registrar-preview <root> --pedido ID [--pr N]
 //! [--sin-preview] [--completo]`: the empty preview record is native
-//! (`relay_engine::registro_preview`).
+//! (`relay_engine_servicio::registro_preview`).
 
 use crate::args::{flag, flag_present, posicional};
-use relay_engine::registro_preview::registrar_sin_preview;
+use relay_engine_servicio::registro_preview::registrar_sin_preview;
 use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
 use serde_json::Value;
