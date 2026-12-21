@@ -22,6 +22,8 @@ struct Falso {
     /// Idle sessions whose recorded dev process still runs: the engine's
     /// `viveza_de` answers them alive (VIVEZA-RESTO).
     procesos_vivos: HashSet<String>,
+    /// Store turns read so far: a pass must not re-read what it can skip.
+    turnos_leidos: std::cell::Cell<usize>,
 }
 
 impl Falso {
@@ -41,6 +43,7 @@ impl Sesiones for Falso {
         self.estados.get(sesion).copied()
     }
     fn turno(&self, sesion: &str) -> Turno {
+        self.turnos_leidos.set(self.turnos_leidos.get() + 1);
         self.turnos.get(sesion).cloned().unwrap_or_default()
     }
     fn commits(&self, sesion: &str) -> Vec<String> {
@@ -365,6 +368,30 @@ fn idle_with_its_recorded_process_alive_sends_nothing() {
     assert!(mundo.pasa().is_empty());
     assert!(mundo.textos("PM-x").is_empty());
     assert!(mundo.marcas().is_empty());
+}
+
+/// An idle session that already handed over is marked once and its store
+/// turn is never read: the motor pass re-read every past launch's whole
+/// turn each minute (MOTOR-OCIOSO B).
+#[test]
+fn idle_and_delivered_is_marked_without_reading_its_turn() {
+    let mut mundo = Mundo::nuevo();
+    mundo.lanzar("ses_1", "PM-x", "X", "X--PM-x--1");
+    mundo
+        .sesiones
+        .estados
+        .insert("ses_1".to_string(), Estado::Inactiva);
+    mundo
+        .sesiones
+        .turnos
+        .insert("ses_1".to_string(), turno_vivo("listo"));
+    std::fs::write(mundo.raiz.join(".lanzar").join("X--PM-x--1.delivery"), "{}").expect("delivery");
+
+    assert!(mundo.pasa().is_empty());
+    assert!(mundo.pasa().is_empty());
+    assert!(mundo.textos("PM-x").is_empty());
+    assert_eq!(mundo.marcas(), vec!["ses_1".to_string()]);
+    assert_eq!(mundo.sesiones.turnos_leidos.get(), 0);
 }
 
 #[test]
