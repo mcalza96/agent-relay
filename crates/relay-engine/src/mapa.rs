@@ -55,6 +55,7 @@
 //! (`Diff no revisado: motivo=…`) and the delivery proceeds. The core names
 //! the program ([`DIFF_PROGRAMA`]): no config key and no adapter decides it.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -76,14 +77,19 @@ pub use crate::lanzador::mapa::tras_compactar;
 pub const RACHA_POR_DEFECTO: u64 = 6;
 
 /// One dev session's read streak: how many reads since the last edit and
-/// the last objective the exploration query answered for. One objective at
-/// a time: after the threshold, a new objective fires once and repeating it
-/// does not (the query resolves a single target, never a joined list).
+/// the objectives the exploration query already answered in it. One
+/// objective at a time: after the threshold, an objective not yet queried
+/// fires once and coming back to an earlier one does not fire again (the
+/// query resolves a single target, never a joined list).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Racha {
     pub lecturas: u64,
+    /// The objective of the last fire: what the CLI queries now.
     #[serde(default)]
     pub ultimo: Option<String>,
+    /// Every objective already queried in this streak.
+    #[serde(default)]
+    pub consultados: BTreeSet<String>,
 }
 
 /// The streak length that fires `consulta` for this config.
@@ -95,9 +101,9 @@ pub fn umbral(cfg: Option<&MapaCfg>) -> u64 {
 
 /// Advance the streak with one tool call. An edit (`edit`/`write`)
 /// resets the count; a read increments it and, once the count reaches
-/// `umbral`, fires for a new objective (the target of this query), so
-/// the same objective is never queried twice in a streak and a later
-/// one still is.
+/// `umbral`, fires for an objective not yet queried in the streak (the
+/// target of this query), so no objective is queried twice in a streak,
+/// however often the dev alternates back to it, and a later one still is.
 #[must_use]
 pub fn siguiente(estado: &Racha, herramienta: &str, objetivo: &str, umbral: u64) -> (Racha, bool) {
     if herramienta == "edit" || herramienta == "write" {
@@ -108,8 +114,9 @@ pub fn siguiente(estado: &Racha, herramienta: &str, objetivo: &str, umbral: u64)
     let objetivo = objetivo.trim();
     let dispara = !objetivo.is_empty()
         && nuevo.lecturas >= umbral.max(1)
-        && nuevo.ultimo.as_deref() != Some(objetivo);
+        && !nuevo.consultados.contains(objetivo);
     if dispara {
+        nuevo.consultados.insert(objetivo.to_string());
         nuevo.ultimo = Some(objetivo.to_string());
     }
     (nuevo, dispara)
@@ -127,11 +134,12 @@ pub fn consultar(cfg: Option<&MapaCfg>, q: &str, worktree: &str) -> Option<Strin
         .map(|p| p.replace("{q}", q).replace("{worktree}", worktree))
         .collect();
     let tope = Duration::from_secs(cfg.timeout_s.max(1));
-    let salida = mapa::correr(&programa, &args, worktree, tope).ok()?;
+    let salida = sin_ansi(&mapa::correr(&programa, &args, worktree, tope).ok()?);
     // An objective the index does not know answers "did not resolve": an
     // error line, not a map. Injecting it only misleads the dev, so it is
-    // dropped like an empty answer.
-    if salida.starts_with("did not resolve") {
+    // dropped like an empty answer (the same rule the code-index search
+    // applies, on ANSI-free text: a tool may colour that line).
+    if sin_resolver(&salida) {
         return None;
     }
     let max = usize::try_from(cfg.max_chars).unwrap_or(usize::MAX);
@@ -1544,11 +1552,63 @@ mod pruebas {
         (estado, dispara) = siguiente(&estado, "read", "src/b.rs", 6);
         assert!(dispara, "un objetivo nuevo vuelve a disparar");
         assert_eq!(estado.ultimo.as_deref(), Some("src/b.rs"));
+        // Alternar de vuelta no re-dispara: el conjunto recuerda toda la racha.
+        (estado, dispara) = siguiente(&estado, "read", "src/a.rs", 6);
+        assert!(
+            !dispara,
+            "volver a un objetivo ya consultado en la racha no dispara"
+        );
+        (estado, dispara) = siguiente(&estado, "read", "src/b.rs", 6);
+        assert!(!dispara, "ninguno de los dos se repite");
+        (estado, dispara) = siguiente(&estado, "read", "src/c.rs", 6);
+        assert!(dispara, "uno que la racha aún no vio sí dispara");
+        assert_eq!(
+            estado
+                .consultados
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            vec!["src/a.rs", "src/b.rs", "src/c.rs"],
+            "el conjunto guarda cada objetivo consultado"
+        );
         let (estado, dispara) = siguiente(&estado, "edit", "src/b.rs", 6);
         assert!(
             !dispara && estado == Racha::default(),
             "una edición reinicia"
         );
+    }
+
+    // The doubles are `#!/bin/sh` scripts; Windows has no `sh`
+    // (WIN-CI-BLOQUEANTE).
+    #[cfg(unix)]
+    #[test]
+    fn la_salida_que_no_resuelve_no_se_inyecta_ni_coloreada(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let d = tempfile::tempdir()?;
+        let guion = d.path().join("orient.sh");
+        std::fs::write(
+            &guion,
+            "#!/bin/sh\nprintf '\\033[31mdid not resolve: nada\\033[0m\\n'\n",
+        )?;
+        relay_core::fs::make_executable(&guion)?;
+        let cfg = relay_config::proyecto::desde_texto(
+            &format!("[mapa]\nconsulta = \"{}\"\n", guion.display()),
+            std::path::Path::new("proyecto.toml"),
+        )
+        .ok()
+        .and_then(|c| c.mapa);
+        assert_eq!(
+            consultar(cfg.as_ref(), "nada", ""),
+            None,
+            "el error del índice no es un mapa, ni con ANSI"
+        );
+        std::fs::write(&guion, "#!/bin/sh\necho 'ORIENT nada'\n")?;
+        assert_eq!(
+            consultar(cfg.as_ref(), "nada", "").as_deref(),
+            Some("ORIENT nada"),
+            "una respuesta real sí se inyecta"
+        );
+        Ok(())
     }
 
     fn resultado(cuerpo: Option<&str>, motivo: Option<&'static str>) -> Resultado {

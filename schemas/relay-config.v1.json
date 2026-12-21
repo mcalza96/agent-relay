@@ -333,7 +333,7 @@
               "type": "null"
             }
           ],
-          "description": "`[mapa] alta`: command template(s) run by `relay status alta`\n(`{proyecto}`, `{worktree}` — the proyecto checkout itself here —,\n`{titulo}`, `{files}` and, one run per discovered file, `{file}`\nplaceholders); its stdout is printed for whoever registers the\nticket. A single string keeps the original behaviour; a list runs\nevery command in order under one shared `max_chars`/`timeout_s`\nbudget, with `{file}` commands fed by the repo-relative paths that\nexist in the proyecto checkout and appear in the stdout of the\nearlier commands (same rule as `comando`). Without a discovered\nfile the map does not run. Absent changes nothing but the\n`sin-config` measurement line."
+          "description": "`[mapa] alta`: command template(s) run by `relay status alta`\n(`{proyecto}`, `{worktree}` — the proyecto checkout itself here —,\n`{titulo}`, `{files}` and, one run per discovered file, `{file}`\nplaceholders); its stdout is printed for whoever registers the\nticket. A single string keeps the original behaviour; a list runs\nevery command in order under one shared `max_chars`/`timeout_s`\nbudget, with `{file}` commands fed by the repo-relative paths that\nexist in the proyecto checkout and appear in the stdout of the\nearlier commands (the same discovery rule the map executor applies\nto every `{file}` template). Without a discovered\nfile the map does not run. Absent changes nothing but the\n`sin-config` measurement line."
         },
         "compactacion": {
           "anyOf": [

@@ -443,7 +443,8 @@ pub struct MapaCfg {
     /// every command in order under one shared `max_chars`/`timeout_s`
     /// budget, with `{file}` commands fed by the repo-relative paths that
     /// exist in the proyecto checkout and appear in the stdout of the
-    /// earlier commands (same rule as `comando`). Without a discovered
+    /// earlier commands (the same discovery rule the map executor applies
+    /// to every `{file}` template). Without a discovered
     /// file the map does not run. Absent changes nothing but the
     /// `sin-config` measurement line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
