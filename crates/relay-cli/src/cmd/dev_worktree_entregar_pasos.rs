@@ -613,6 +613,14 @@ pub(crate) fn revisar_duplicados(
     let base = base_de_entrega(&GitCli, &project, entry, sha);
     let resultado = relay_engine_lanzador::mapa::duplicados(cfg.as_ref(), &worktree, &base);
     relay_engine_lanzador::mapa::registrar(root, &resultado);
+    // ALCANCE-SOMBRA (owner 2026-12-21): the delivery's scope from the
+    // same diff, recorded only; the cap that blocks comes from these rows.
+    if let Some(cambiados) = &resultado.cambiados {
+        let globs = relay_engine::prefirma::globs_de(&project);
+        let alcance =
+            relay_engine::alcance::medir(cambiados, |r| relay_rules::red::es_test(r, &globs));
+        relay_engine::alcance::registrar(root, id, sha, &alcance);
+    }
     let ticket = relay_engine::launch_check::ticket_of(id, Some(texto(entry, "ticket")));
     let gestion_entry = texto(entry, "gestion");
     let gestion_ref = if gestion_entry.is_empty() {
@@ -696,6 +704,32 @@ pub(crate) fn revisar_diff(root: &Path, entry: &Value, gestion: &Path, id: &str,
     ) {
         eprintln!(
             "entregar: el diff no queda en {} ({e}); la entrega sigue",
+            reporte.display()
+        );
+    }
+    // HECHOS-REGISTRO: primitive deviations new against the committed
+    // baseline ride in the same map block the PO reads at signing.
+    // Fail-open like the diff: only the motive line is written.
+    let primitivas = match worktree_en_el_commit(&GitCli, dir, sha) {
+        Some(worktree) => relay_engine_lanzador::mapa::primitivas_de_entrega(
+            &worktree,
+            relay_engine_lanzador::mapa::BASE_PRIMITIVAS,
+        ),
+        None if !Path::new(dir).is_dir() => {
+            relay_engine_lanzador::mapa::ResultadoPrimitivas::omitido("mcview", "sin-worktree")
+        }
+        None => relay_engine_lanzador::mapa::ResultadoPrimitivas::omitido("mcview", "head-distinto"),
+    };
+    relay_engine_lanzador::mapa::registrar_primitivas(root, &primitivas);
+    let Ok(leido) = std::fs::read_to_string(&reporte) else {
+        return;
+    };
+    if let Err(e) = std::fs::write(
+        &reporte,
+        relay_engine_lanzador::mapa::primitivas_en_el_reporte(&leido, &primitivas),
+    ) {
+        eprintln!(
+            "entregar: los desvíos de primitiva no quedan en {} ({e}); la entrega sigue",
             reporte.display()
         );
     }
@@ -1016,6 +1050,14 @@ pub(crate) fn registrar_entrega(
         }
     }
     campos.insert("commit".into(), Value::String(sha.to_string()));
+    if nombre_puerta == "sin-diff" {
+        // CAUSAS-Y-DESCARTE: an analysis-only delivery. The mark is how
+        // the motor finds it later: its registrar rule skips marked
+        // receipts (no PR ever opens) and its reconciler closes them
+        // once the dev session has ended (`entregar` cannot close here:
+        // it runs inside that live session).
+        campos.insert("sin_diff".into(), Value::Bool(true));
+    }
     if let Some(nota) = nota_mapas {
         campos.insert("mapas".into(), Value::String(nota));
     }

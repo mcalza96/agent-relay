@@ -436,12 +436,13 @@ fn filas_lanzables(
     let gestion = inbox
         .parent()
         .map_or_else(|| inbox.to_path_buf(), Path::to_path_buf);
+    let memo = relay_engine_base::contexto::memo_dir();
     let entrada = relay_engine::proyeccion::armar::Entrada {
         gestion: &gestion,
         casa: None,
         ahora_min: relay_engine_base::lanzables::espera::minutos_de_instante(cuando),
         ahora_epoch: Some(ahora),
-        memo_dir: Path::new(""),
+        memo_dir: &memo,
         estados: None,
     };
     let diffs = relay_engine::proyeccion::diffs::CacheDiffs::persistente(&gestion);
@@ -886,7 +887,6 @@ fn proyectar(
     // CONS-MAQUINA R2: a legacy receipt with no stored projection is
     // seeded as history first (importer only); the projection below then
     // lands at most one typed transition.
-    let n_semilla = relay_log::consultas::next_event_id(&base).unwrap_or(1);
     relay_engine_base::receipt_base::sembrar_si_sin_proyeccion(
         &mut base,
         inbox,
@@ -894,15 +894,11 @@ fn proyectar(
         &actual,
         cuando,
         "motor",
-        &format!("motor-semilla/{id}#{n_semilla}"),
+        relay_log::Origen::numerado(format!("motor-semilla/{id}")),
     )?;
-    // `origen` is UNIQUE in `eventos`: a fixed key made every projection
-    // after the first fail (`UNIQUE constraint failed: eventos.origen`).
-    let siguiente: i64 = base
-        .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM eventos", [], |f| {
-            f.get(0)
-        })
-        .unwrap_or(1);
+    // `origen` is UNIQUE in `eventos`: el escritor lo numera dentro de
+    // su transacción; un prefijo fijo hacía fallar toda proyección
+    // posterior a la primera.
     relay_log::registrar_recibo(
         &mut base,
         inbox,
@@ -910,7 +906,7 @@ fn proyectar(
         &actual,
         cuando,
         "motor",
-        &format!("motor-avanzar/{id}#{siguiente}"),
+        relay_log::Origen::numerado(format!("motor-avanzar/{id}")),
     )
     .map_err(|e| e.to_string())
 }
@@ -1157,6 +1153,22 @@ impl PasoMotor<'_> {
             candado: None,
             candado_maquina: None,
         };
+        // LANZAR-AUTO in the motor: a launchable row nobody enqueued is
+        // enqueued here, the same `lanzar_auto` `relay lanzar` runs. Only
+        // that CLI called it, and only the PMs' plugin ran the CLI: with
+        // the PMs gone a ready ticket waited for the supervisor
+        // (2026-12-21: CAUSAS-Y-DESCARTE and RETIRO-PMS-CODIGO idle over
+        // ten minutes with the dev quota at 0/6).
+        if relay_engine::reglas::lanzar_first(&filas).is_some() {
+            let puerto =
+                relay_engine::lanzador::encolar::PuertoHarness::new(inbox, lanzamiento.tienda.clone());
+            relay_engine_entrega::lanzador::auto::lanzar_auto(
+                inbox,
+                Some(Path::new(repo)),
+                Some(&self.relay),
+                &puerto,
+            );
+        }
         let pendiente = !relay_engine::lanzador::elegir::cola_pendiente(inbox).is_empty();
         let lanzo = matches!(
             relay_engine::reglas::lanzar_tick(&mut lanzamiento, &filas, &mut vista, pendiente),

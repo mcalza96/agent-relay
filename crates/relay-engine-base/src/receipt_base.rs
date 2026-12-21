@@ -61,7 +61,7 @@ pub fn sembrar_si_sin_proyeccion(
     doc: &Value,
     cuando: &str,
     actor: &str,
-    origen: &str,
+    origen: impl Into<relay_log::Origen>,
 ) -> Result<(), String> {
     if matches!(relay_log::proyeccion::leer(base, id), Ok(None)) {
         relay_log::importar_recibo(base, root, id, doc, cuando, actor, origen)

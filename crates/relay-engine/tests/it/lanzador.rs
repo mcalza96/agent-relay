@@ -383,7 +383,7 @@ fn a_past_quota_mark_requeues_only_its_sessions_and_is_cleared() {
     assert!(marcas(&inbox).is_empty());
     // FUENTE-UNICA-R4: the requeue is a row, not a `.json` file.
     let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
-    let pid = relay_core::ids::PedidoId::nuevo("T1--PM-a--20261208010000-cuota-P1").unwrap();
+    let pid = relay_core::ids::PedidoId::nuevo("T1--20261208010000-cuota-P1").unwrap();
     let v: serde_json::Value = relay_log::mostrar_recibo(&base, &inbox, &pid)
         .unwrap()
         .expect("requeued row");

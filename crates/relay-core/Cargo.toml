@@ -34,3 +34,4 @@ windows-sys.workspace = true
 proptest.workspace = true
 proptest-state-machine.workspace = true
 tempfile.workspace = true
+toml.workspace = true

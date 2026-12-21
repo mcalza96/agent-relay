@@ -5,7 +5,7 @@
 
 use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::repo::git::run as git;
-use relay_engine_entrega::prefirma_aplicar::{aplicar, marca};
+use relay_engine_entrega::prefirma_aplicar::{aplicar, marca, marca_de_recibo};
 use relay_git::arbol::GitCli;
 use relay_rules::presign::Salida;
 use serde_json::json;
@@ -91,7 +91,9 @@ fn un_conflicto_devuelve_la_pr_al_pm_y_no_avisa_al_po() {
         "{pm}"
     );
     assert!(!root.join("PO.md").exists());
-    // FUENTE-UNICA-R4: the prefirma stamp lands in the row, not a file.
+    // PREFIRMA-MARCA-TRAS-DEVOLUCION: a returned PR leaves NO presign mark on
+    // the receipt; the delayed signature request reads it back and must not
+    // skip the presign for a PR that already went to its PM.
     let base = relay_log::connect_if_present(&relay_log::ruta_db(root)).unwrap();
     let pid = relay_core::ids::PedidoId::nuevo("T-1--PM-x--1").unwrap();
     let docs = relay_log::mostrar_recibos(Some(&base), root, &[pid]).unwrap();
@@ -100,13 +102,150 @@ fn un_conflicto_devuelve_la_pr_al_pm_y_no_avisa_al_po() {
         .cloned()
         .flatten()
         .expect("projected receipt");
-    assert!(
-        datos["prefirma"]["detalles"]
-            .as_array()
-            .is_some_and(|a| !a.is_empty()),
-        "{datos}"
-    );
+    assert_eq!(datos["prefirma"]["devuelta"], head, "{datos}");
+    assert!(datos["prefirma"].get("detalles").is_none(), "{datos}");
+    assert_eq!(marca_de_recibo(&datos), None, "{datos}");
     assert_eq!(datos["status"], "delivered");
+}
+
+#[test]
+fn una_marca_de_un_head_anterior_no_sobrevive_a_la_devolucion() {
+    let d = repo();
+    let p = d.path();
+    commit(p, "a.txt", "uno\n");
+    git(p, &["checkout", "-qb", "pr"]);
+    let head = commit(p, "a.txt", "pr\n");
+    git(p, &["checkout", "-q", "main"]);
+    let main = commit(p, "a.txt", "main\n");
+    let inbox = tempfile::tempdir().unwrap();
+    let root = inbox.path();
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    let recibo = root.join(".lanzar/T-1--PM-x--1.delivery");
+    // The receipt already carries the presign mark of an earlier head,
+    // projected like a real launch does (row + file).
+    {
+        let pid = relay_core::ids::PedidoId::nuevo("T-1--PM-x--1").unwrap();
+        let mut base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+        let datos = json!({"id": "T-1--PM-x--1", "status": "delivered",
+                           "_sufijo": ".delivery",
+                           "_ruta": recibo.to_string_lossy().to_string(),
+                           "prefirma": {"detalles": ["d0"], "avisos": []}});
+        relay_log::importar_recibo(
+            &mut base,
+            root,
+            &pid,
+            &datos,
+            "2026-12-10T00:00:00Z",
+            "dev-test",
+            "prefirma-fixture/T-1--PM-x--1",
+        )
+        .unwrap();
+    }
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root)).unwrap();
+    let pid = relay_core::ids::PedidoId::nuevo("T-1--PM-x--1").unwrap();
+    let antes = relay_log::mostrar_recibos(Some(&base), root, std::slice::from_ref(&pid))
+        .unwrap()
+        .get("T-1--PM-x--1")
+        .cloned()
+        .flatten()
+        .expect("projected receipt");
+    assert_eq!(
+        marca_de_recibo(&antes).as_deref(),
+        Some("prefirma: ok"),
+        "{antes}"
+    );
+    let entry =
+        json!({"id": "T-1--PM-x--1", "project": p.to_str().unwrap(), "base": main, "pm": "PM-x"});
+    let data = json!({"pr": 7, "pr_head": head});
+
+    let r = aplicar(root, &entry, &data, &GitCli, &entorno()).unwrap();
+    assert!(r.is_none(), "a returned PR emits no notice");
+
+    let docs = relay_log::mostrar_recibos(Some(&base), root, &[pid]).unwrap();
+    let datos: serde_json::Value = docs
+        .get("T-1--PM-x--1")
+        .cloned()
+        .flatten()
+        .expect("projected receipt");
+    assert_eq!(datos["prefirma"]["devuelta"], head, "{datos}");
+    assert!(datos["prefirma"].get("detalles").is_none(), "{datos}");
+    assert_eq!(marca_de_recibo(&datos), None, "{datos}");
+    assert_eq!(datos["status"], "delivered");
+}
+
+#[test]
+fn la_devolucion_no_se_repite_para_el_mismo_head() {
+    let d = repo();
+    let p = d.path();
+    commit(p, "a.txt", "uno\n");
+    git(p, &["checkout", "-qb", "pr"]);
+    let head = commit(p, "a.txt", "pr\n");
+    git(p, &["checkout", "-q", "main"]);
+    let main = commit(p, "a.txt", "main\n");
+    let inbox = tempfile::tempdir().unwrap();
+    let root = inbox.path();
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    let recibo = root.join(".lanzar/T-1--PM-x--1.delivery");
+    {
+        let pid = relay_core::ids::PedidoId::nuevo("T-1--PM-x--1").unwrap();
+        let mut base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+        let datos = json!({"id": "T-1--PM-x--1", "status": "delivered",
+                           "_sufijo": ".delivery",
+                           "_ruta": recibo.to_string_lossy().to_string(),
+                           "prefirma": {"detalles": ["d0"], "avisos": []}});
+        relay_log::importar_recibo(
+            &mut base,
+            root,
+            &pid,
+            &datos,
+            "2026-12-10T00:00:00Z",
+            "dev-test",
+            "prefirma-fixture/T-1--PM-x--1",
+        )
+        .unwrap();
+    }
+    let entry =
+        json!({"id": "T-1--PM-x--1", "project": p.to_str().unwrap(), "base": main, "pm": "PM-x"});
+    let data = json!({"pr": 7, "pr_head": head});
+    let devoluciones = |root: &Path| {
+        std::fs::read_to_string(root.join("PM-x.md"))
+            .unwrap_or_default()
+            .matches("[bloqueo] prefirma:")
+            .count()
+    };
+    let eventos = |root: &Path| -> i64 {
+        let base = relay_log::connect_if_present(&relay_log::ruta_db(root)).unwrap();
+        base.query_row(
+            "SELECT COUNT(*) FROM eventos WHERE pedido = 'T-1--PM-x--1'",
+            [],
+            |f| f.get(0),
+        )
+        .unwrap()
+    };
+
+    let r = aplicar(root, &entry, &data, &GitCli, &entorno()).unwrap();
+    assert!(r.is_none(), "a returned PR emits no notice");
+    assert_eq!(devoluciones(root), 1);
+    let tras_primera = eventos(root);
+
+    // The second pass over the same head (even with the caller's original
+    // data, which carries no return record) must not re-run the presign,
+    // resend the return or write a new receipt event.
+    let r = aplicar(root, &entry, &data, &GitCli, &entorno()).unwrap();
+    assert!(r.is_none(), "a returned PR emits no notice");
+    assert_eq!(devoluciones(root), 1, "the return is sent once per head");
+    assert_eq!(eventos(root), tras_primera, "no new receipt event");
+
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root)).unwrap();
+    let pid = relay_core::ids::PedidoId::nuevo("T-1--PM-x--1").unwrap();
+    let docs = relay_log::mostrar_recibos(Some(&base), root, &[pid]).unwrap();
+    let datos: serde_json::Value = docs
+        .get("T-1--PM-x--1")
+        .cloned()
+        .flatten()
+        .expect("projected receipt");
+    assert_eq!(datos["prefirma"]["devuelta"], head, "{datos}");
+    assert_eq!(marca_de_recibo(&datos), None, "{datos}");
 }
 
 #[test]

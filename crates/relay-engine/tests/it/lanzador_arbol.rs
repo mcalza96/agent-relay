@@ -186,6 +186,17 @@ fn a_retry_branch_without_the_rescued_sha_fails_loudly_and_the_normal_case_uses_
     commit("rebase pm");
     let punta = g(&["rev-parse", "HEAD"]).trim().to_string();
     g(&["checkout", "-q", "main"]);
+    // RAMA-COMPARTIDA: the previous attempt's worktree still has the branch
+    // checked out, with uncommitted work of its own.
+    let viejo = d.join("viejo");
+    g(&[
+        "worktree",
+        "add",
+        "-q",
+        &viejo.to_string_lossy(),
+        "feat/contiene",
+    ]);
+    std::fs::write(viejo.join("suelto.txt"), "sin commit\n").unwrap();
     let e = serde_json::json!({"id": "P2", "rama_pr": "feat/contiene", "retry_sha": rescatado});
     let m = preparar(&GitCli, &C, &root, &repo, &e).unwrap();
     assert_eq!(m["branch"], "feat/contiene");
@@ -195,6 +206,22 @@ fn a_retry_branch_without_the_rescued_sha_fails_loudly_and_the_normal_case_uses_
         GitCli.correr(&dir, &["rev-parse", "HEAD"]).unwrap().trim(),
         punta
     );
+    // The old worktree let go of the branch at its own commit and kept its
+    // work: only the new attempt moves the branch from now on.
+    let lista = GitCli
+        .correr(&repo, &["worktree", "list", "--porcelain"])
+        .unwrap();
+    let holders = relay_engine::lanzador::preparar::con_rama(&lista, "feat/contiene");
+    assert_eq!(holders.len(), 1, "one holder: {holders:?}");
+    assert!(holders[0].ends_with("P2"), "{holders:?}");
+    assert_eq!(
+        GitCli
+            .correr(&viejo, &["rev-parse", "HEAD"])
+            .unwrap()
+            .trim(),
+        punta
+    );
+    assert!(viejo.join("suelto.txt").exists(), "its work stays");
 }
 
 /// RETRY-BASE-DE-ORIGIN: with the local branch deleted and only the remote

@@ -443,6 +443,29 @@ fn cuerpo_cambiado_sin_llamadores_avisa_y_entrega() -> Result<(), String> {
     Ok(())
 }
 
+/// ALCANCE-SOMBRA: the delivery records its scope from the same structured
+/// output, one JSON line per delivery, and never refuses for it.
+#[test]
+fn la_entrega_registra_su_alcance_en_sombra() -> Result<(), String> {
+    let m = Mundo::nuevo_con(con_doble(UN_CUERPO))?;
+    let (rc, out, err) = m.entregar();
+    assert_eq!(rc, 0, "{out}{err}");
+    let texto = std::fs::read_to_string(m.root.join(".lanzar").join("alcance.jsonl"))
+        .map_err(|e| e.to_string())?;
+    let lineas: Vec<serde_json::Value> = texto
+        .lines()
+        .map(|l| serde_json::from_str(l).map_err(|e| e.to_string()))
+        .collect::<Result<_, _>>()?;
+    assert_eq!(lineas.len(), 1, "{texto}");
+    let l = &lineas[0];
+    assert_eq!(l["commit"], serde_json::json!(m.tip), "{l}");
+    assert_eq!(l["simbolos"], 2, "{l}");
+    assert_eq!(l["archivos"], 1, "{l}");
+    assert_eq!(l["modulos"], 1, "{l}");
+    assert_eq!(l["fuera"], 2, "{l}");
+    Ok(())
+}
+
 /// (c) A provider over its time limit stays fail-open: the delivery passes
 /// and the report carries the motive.
 #[test]

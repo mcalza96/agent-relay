@@ -245,8 +245,9 @@ fn gestionada(root: &Path, pm: &str) -> bool {
         .is_ok_and(|cfg| relay_engine_servicio::wakeup_config::gestionada(pm, &cfg))
 }
 
-/// PM harness: `[roles.pm]` / `[roles.<buzon>]` on the app checkout first, then
-/// the gestion's `[roles.dev]` legacy chain.
+/// Supervisor harness: the role bound to `buzon` (else `po` for the PO
+/// mailbox) on the app checkout first, then the gestion's `[roles.dev]`
+/// legacy chain. No `pm` role fallback (RETIRO-PMS-CODIGO).
 fn propio(
     root: &Path,
     repo: Option<&Path>,
@@ -255,15 +256,11 @@ fn propio(
 ) -> Result<String, String> {
     let de_pm = || {
         let cfg = relay_config::leer(repo.as_ref()?).ok()?;
-        let general = if buzon == relay_config::po_de(&cfg) {
-            "po"
-        } else {
-            "pm"
-        };
+        let general = (buzon == relay_config::po_de(&cfg)).then_some("po");
         relay_config::roles::roles_de_buzon(buzon, &cfg)
             .iter()
             .map(String::as_str)
-            .chain([general])
+            .chain(general)
             .find_map(|rol| {
                 relay_config::roles::harness(&cfg.roles_vigentes(), rol).map(str::to_string)
             })
@@ -781,7 +778,7 @@ mod tests {
         std::fs::create_dir_all(repo.join(".git")).expect("git");
         std::fs::write(
             repo.join(".agent-relay/proyecto.toml"),
-            "[roles.pm]\nharness = \"grok\"\nmodelo = \"composer-2.5\"\n",
+            "[roles.sup-x]\nbuzon = \"PM-x\"\nharness = \"grok\"\nmodelo = \"composer-2.5\"\n",
         )
         .expect("proyecto");
         let harness = propio(&inbox, Some(&repo), "PM-x", None).expect("propio");

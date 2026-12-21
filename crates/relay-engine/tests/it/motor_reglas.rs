@@ -193,6 +193,23 @@ fn motor_apagado_final_retenido_o_sin_lanzamiento_no_tocan_el_recibo() {
     assert!(celda.borrow().calls.is_empty());
 }
 
+/// CAUSAS-Y-DESCARTE: a `sin_diff` delivery never opens a PR; the pass
+/// leaves it for the reconciler, which closes it after the dev ends.
+#[test]
+fn un_recibo_sin_diff_no_abre_pr() {
+    let (m, _) = correr(
+        FakeWorld {
+            secured: Some((42, "f00d".into())),
+            ..mundo()
+        },
+        uno("r1", recibo("r1", json!({"sin_diff": true}))),
+        vec![("r1".to_string(), entrada("r1", json!({})))],
+        AHORA,
+        Efe::default(),
+    );
+    assert!(m.calls.is_empty(), "sin PR para un sin_diff: {:?}", m.calls);
+}
+
 #[test]
 fn excepcion_avisa_una_vez_por_regla_y_commit() {
     let correr_una = |efe: Efe| {
@@ -417,6 +434,44 @@ fn sha_revisado_distinto_es_reintentable_y_no_despierta_al_pm() {
     );
     assert!(e.recibos["r1"].get("excepcion").is_some());
     assert!(e.avisos.is_empty());
+}
+
+/// CAUSAS-Y-DESCARTE (13:02): when registration refuses the reviewed SHA
+/// as stale against the real PR head, the motor re-reads the head after
+/// its own push and retries once with the fresh head.
+#[test]
+fn un_sha_revisado_viejo_se_reintenta_con_el_head_real() {
+    let m = FakeWorld {
+        secured: Some((42, "f00d".into())),
+        head: Some("freshhead".into()),
+        responses: vec![(
+            "dev_worktree registrar-pr".into(),
+            Err(Falla::Error(
+                "el SHA revisado no corresponde al head real del PR".into(),
+            )),
+        )],
+        ..mundo()
+    };
+    let (m, e) = correr(
+        m,
+        uno("r1", recibo("r1", json!({}))),
+        vec![("r1".into(), entrada("r1", json!({})))],
+        AHORA,
+        Efe::default(),
+    );
+    assert!(e.recibos["r1"].get("excepcion").is_some());
+    let intentos: Vec<&String> = m
+        .calls
+        .iter()
+        .filter(|c| c.contains("dev_worktree registrar-pr"))
+        .collect();
+    assert_eq!(intentos.len(), 2, "calls: {:?}", m.calls);
+    assert!(intentos[0].contains("--sha f00d"), "{}", intentos[0]);
+    assert!(
+        intentos[1].contains("--sha freshhead"),
+        "el reintento usa el head leído tras el empuje: {}",
+        intentos[1]
+    );
 }
 
 #[test]
@@ -1056,4 +1111,54 @@ fn a_dev_launched_with_a_local_stamp_is_declared_stopped() {
     );
     assert_eq!(e.recibos["r1"]["espera"]["tipo"], "sin-causa");
     assert_eq!(e.recibos["r1"]["status"], "lanzado");
+}
+
+/// 2026-12-21: a delivered rework was refused because its rival order held
+/// the ticket's open PR #2230; the refusal became a PM exception, and after
+/// the rival was discarded nothing retried for 35 min. The refusal is now a
+/// wait on that PR: skipped while a delivered receipt holds it, registered
+/// on the first pass after it goes.
+#[test]
+fn registro_rechazado_por_pr_ajena_viva_reintenta_al_irse_el_rival() {
+    let espera = json!({"espera": {"regla": "registrar", "tipo": "pr-ajena", "de": 3,
+                                   "commit": "c1", "proximo": AHORA + 100.0}});
+    let ent = vec![
+        ("r1".into(), entrada("r1", json!({}))),
+        ("r0".into(), entrada("r0", json!({}))),
+    ];
+    let vivo = FakeWorld {
+        secured: Some((42, "f00d".into())),
+        ..mundo()
+    };
+    let recibos = vec![
+        ("r1".to_string(), recibo("r1", espera.clone())),
+        (
+            "r0".to_string(),
+            recibo("r0", json!({"pr": 3, "pr_head": "c0", "commit": "c0"})),
+        ),
+    ];
+    let (m, _) = correr(vivo, recibos, ent.clone(), AHORA, Efe::default());
+    assert!(
+        !m.calls.iter().any(|c| c.contains("r1")),
+        "the rival still holds #3: {:?}",
+        m.calls
+    );
+    let solo = FakeWorld {
+        secured: Some((42, "f00d".into())),
+        ..mundo()
+    };
+    let (m, _) = correr(
+        solo,
+        uno("r1", recibo("r1", espera)),
+        ent,
+        AHORA,
+        Efe::default(),
+    );
+    assert_eq!(
+        m.calls,
+        vec![
+            "asegurar r1",
+            "dev_worktree registrar-pr /g/inbox --pedido r1 --pr 42 --sha f00d",
+        ]
+    );
 }

@@ -102,7 +102,6 @@ pub fn run(args: &[String]) -> i32 {
     let root: &Path = &real;
     let q = Pedido {
         root,
-        pm: None,
         ticket,
         prompt,
         sender: flags.get("--from").map(String::as_str),

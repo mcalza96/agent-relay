@@ -169,10 +169,10 @@ fn registrar(
     evento: &Evento,
 ) -> Result<relay_core::Transicion, String> {
     // One origin per act, like every other writer: a constant origin made
-    // every resolve after the first fail on `eventos.origen` UNIQUE.
-    let n = relay_log::next_event_id(base).map_err(|e| e.to_string())?;
-    let origen = format!("resolve:{}#{n}", evento.pedido().as_str());
-    relay_log::registrar(base, evento, &origen, None).map_err(|e| e.to_string())
+    // every resolve after the first fail on `eventos.origen` UNIQUE. El
+    // escritor lo numera dentro de su transacción.
+    let origen = relay_log::Origen::numerado(format!("resolve:{}", evento.pedido().as_str()));
+    relay_log::registrar(base, evento, origen, None).map_err(|e| e.to_string())
 }
 
 /// Head the parked order stands on: the receipt's registered head, else the

@@ -82,7 +82,6 @@ fn escalado(c: &Caso) {
                      "pr_head": c.head, "project": c.project});
     crate::recibo_tipado::escribir(&c.root, &doc);
     let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
-    let n = relay_log::next_event_id(&base).unwrap();
     relay_log::registrar(
         &mut base,
         &Evento::Escalated {
@@ -92,7 +91,7 @@ fn escalado(c: &Caso) {
             actor: Actor::nuevo("po").unwrap(),
             en: Instante::nuevo("2026-12-20T00:00:01Z").unwrap(),
         },
-        &format!("test#{n}"),
+        relay_log::Origen::numerado("test"),
         None,
     )
     .unwrap();
@@ -176,4 +175,15 @@ fn un_resolve_previo_no_bloquea_el_siguiente() {
     )
     .unwrap();
     assert_eq!(estado(&c), "Descartado");
+    // CAUSAS-Y-DESCARTE: the discard is terminal for the PR too; the close
+    // waits in the outbox for the engine to run it.
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let cierres: i64 = base
+        .query_row(
+            "SELECT COUNT(*) FROM outbox WHERE destinatario = 'cerrar-pr' AND entregado_ts IS NULL",
+            [],
+            |f| f.get(0),
+        )
+        .unwrap();
+    assert_eq!(cierres, 1);
 }

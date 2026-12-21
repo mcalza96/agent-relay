@@ -15,7 +15,6 @@ pub mod instalacion;
 pub mod lanzables;
 pub mod lanzador;
 pub mod lanzamiento;
-pub mod merged_watch;
 pub mod ops;
 pub mod plazos;
 pub mod pr_quieta;

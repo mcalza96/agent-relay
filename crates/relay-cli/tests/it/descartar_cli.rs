@@ -337,14 +337,22 @@ fn a_legacy_minimal_receipt_without_a_worktree_is_discarded() {
     );
 }
 
-/// Final, foreign and integrated deliveries are not discarded (was
+/// A closed delivery is terminal: `descartar` over it is a no-op that
+/// returns its receipt and retires the remains (CAUSAS-Y-DESCARTE
+/// 19:00/19:30). Verified and foreign deliveries still refuse (was
 /// `DescartarReciboConCommitTest`).
 #[test]
 fn closed_verified_or_integrated_deliveries_are_refused() {
     let m = Mundo::nuevo();
     m.entregar("closed");
-    let (code, _, err) = m.descartar(ID, "rojo-dev");
-    assert!(code == 2 && err.contains("ya está cerrada"), "{err}");
+    let (code, v, err) = m.descartar(ID, "rojo-dev");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        v["status"], "closed",
+        "the closed receipt is untouched: {v}"
+    );
+    assert_eq!(m.recibo()["status"], "closed");
+    assert!(!m.dir.exists(), "the repeated discard retires the remains");
     let mut verificado = m.recibo();
     verificado["status"] = json!("verified");
     verificado["verified"] = json!(m.tip);
@@ -679,7 +687,7 @@ fn an_unproven_stop_is_detencion_incierta_and_keeps_everything() {
 }
 
 /// The exact usage refusing `descartar` without a closed cause.
-const DISCARD_USAGE: &str = "usage: relay dev_worktree descartar <root> --pedido ID --causa {rojo-dev|alcance-partido|sin-sesion|sin-avance|bug-flujo|choque-pr|premisa-falsa}";
+const DISCARD_USAGE: &str = "usage: relay dev_worktree descartar <root> --pedido ID --causa {rojo-dev|alcance-partido|sin-sesion|sin-avance|bug-flujo|choque-pr|premisa-falsa|revision-alcance|revision-calidad}";
 
 #[test]
 fn without_a_cause_descartar_refuses_with_the_exact_usage() {
@@ -794,22 +802,31 @@ fn entregar_pr(m: &Mundo, estado: &str, pr: u64) {
     .unwrap();
 }
 
-/// DESCARTAR-PEDIDO-VIVO: a `delivered` request that is the current owner
-/// of an open PR is not discarded: the PM closes the PR first. A
-/// `superseded` receipt with the same PR, or a `delivered` one whose PR is
-/// closed, still discards.
+/// CAUSAS-Y-DESCARTE: one discard policy for both entry points. A
+/// `delivered` request that is the current owner of an open PR is
+/// discarded with its real cause, and the PR close queues as the terminal
+/// effect `cerrar-pr` for the engine to run on the forge — never a refusal
+/// asking the PM to close the PR by hand first.
 #[cfg(unix)]
 #[test]
-fn a_delivered_owner_of_an_open_pr_is_refused() {
+fn a_delivered_owner_of_an_open_pr_is_discarded_and_its_close_is_queued() {
     let args = ["descartar", "--pedido", ID, "--causa", "choque-pr"];
     let m = Mundo::nuevo();
     entregar_pr(&m, "delivered", 7);
-    let (code, _, err) = m.cli_con_path(&args, Some(&m.gh_path("OPEN")));
-    assert_eq!(code, 2, "{err}");
-    assert!(err.contains("PR #7"), "names the PR: {err}");
-    assert!(err.contains("cierra la PR #7 primero"), "{err}");
-    assert!(m.dir.exists(), "a refused discard keeps the worktree");
-    assert_eq!(m.recibo()["status"], "delivered");
+    let (code, v, err) = m.cli_con_path(&args, Some(&m.gh_path("OPEN")));
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v["status"], "descartado");
+    assert_eq!(m.recibo()["status"], "descartado");
+    assert!(!m.dir.exists(), "the discard retires the worktree");
+    let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    let cierres: i64 = base
+        .query_row(
+            "SELECT COUNT(*) FROM outbox WHERE destinatario = 'cerrar-pr' AND entregado_ts IS NULL",
+            [],
+            |f| f.get(0),
+        )
+        .unwrap();
+    assert_eq!(cierres, 1, "the PR close waits in the outbox");
 
     let sup = Mundo::nuevo();
     entregar_pr(&sup, "superseded", 7);

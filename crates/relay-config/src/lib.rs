@@ -22,8 +22,8 @@ pub mod topes;
 
 pub use proyecto::{
     leer, leer_estricto, leer_tolerante, project_requires_transitions, DevLimitsCfg, EntregaCfg,
-    HeavyResources, LoteCfg, MapaCfg, MapasCfg, ProyectoConfig, Regla, ResourcesCfg, StrOLista,
-    UiValor,
+    FuenteCfg, HeavyResources, LoteCfg, MapaCfg, MapasCfg, ProyectoConfig, Regla, ResourcesCfg,
+    StrOLista, UiValor,
 };
 pub use registro::{leer_registro, EntradaRegistro, Pausado, Registro};
 pub use roles::{

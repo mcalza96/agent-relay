@@ -985,6 +985,104 @@ fn poda_avisa_al_pm_una_vez() -> Result<(), String> {
     Ok(())
 }
 
+// AVISO-CONSERVA-SOLO-DEV: a lens (`REV-*`) or the PO's own request
+// (`--PO-*`), which have no launch entry by design, still keep their
+// worktree when final — but produce no PM notice. One whose worktree is
+// already gone from disk produces nothing at all.
+#[test]
+fn poda_no_avisa_por_un_worktree_sin_dev_sin_lanzamiento() -> Result<(), String> {
+    use relay_engine::recursos::reconcile_terminal_con_tope;
+    use relay_engine::recursos::PruneOutcome;
+    // File-only inbox (no launch log, no base): a final receipt whose
+    // worktree exists is kept as `no launch entry`, like the real
+    // lens/own-request shape.
+    let caso = |id: &str, existe: bool| -> Result<PruneOutcome, String> {
+        let root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let wt = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dir = if existe {
+            wt.path().to_path_buf()
+        } else {
+            root.path().join("ausente")
+        };
+        let lanzar = root.path().join(".lanzar");
+        std::fs::create_dir_all(&lanzar).map_err(|e| e.to_string())?;
+        let recibo = json!({"id": id, "status": "discarded", "directory": dir.to_string_lossy(), "ticket": "TK-1", "pm": "PM-a"});
+        std::fs::write(lanzar.join(format!("{id}.delivery")), recibo.to_string())
+            .map_err(|e| e.to_string())?;
+        let salida = reconcile_terminal_con_tope(
+            root.path(),
+            &relay_git::arbol::GitCli,
+            None,
+            1_700_000_000.0,
+            10,
+        );
+        if existe {
+            assert!(
+                dir.is_dir(),
+                "sin lanzamiento se conserva igual: {salida:?}"
+            );
+            assert!(
+                salida
+                    .lines
+                    .iter()
+                    .any(|l| l.contains(id) && l.contains("no launch entry")),
+                "el recibo final sí se ve y se conserva sin lanzamiento: {salida:?}"
+            );
+        } else {
+            assert!(
+                salida.lines.is_empty(),
+                "sin worktree en disco tampoco hay línea: {salida:?}"
+            );
+        }
+        drop(root);
+        Ok(salida)
+    };
+    for (id, existe) in [
+        ("REV-TK-1--0123456789ab--sintetica", true),
+        ("TK-2--PO-9", true),
+        ("REV-TK-3--0123456789ab--sintetica", false),
+    ] {
+        let salida = caso(id, existe)?;
+        assert!(
+            salida.notices.is_empty(),
+            "ningún aviso por {id} (existe={existe}): {:?}",
+            salida.notices
+        );
+    }
+    Ok(())
+}
+
+// AVISO-CONSERVA-SOLO-DEV: a real dev whose branch commit never reached
+// a remote still gets its PM notice (the branch is kept for it).
+#[test]
+fn poda_avisa_al_pm_de_un_dev_sin_push() -> Result<(), String> {
+    use relay_engine::recursos::reconcile_terminal_con_tope;
+    let m = Mundo::nuevo("", false)?;
+    m.descartar_por_escritor()?;
+    let salida = reconcile_terminal_con_tope(
+        &m.root,
+        &relay_git::arbol::GitCli,
+        None,
+        1_700_000_000.0,
+        10,
+    );
+    assert!(
+        m.rama_existe(),
+        "la rama sin integrar se conserva: {salida:?}"
+    );
+    assert_eq!(
+        salida.notices.len(),
+        1,
+        "el PM de un dev sí es avisado: {salida:?}"
+    );
+    assert!(
+        salida.notices[0].text.contains("branch kept"),
+        "con el motivo: {}",
+        salida.notices[0].text
+    );
+    Ok(())
+}
+
 // WORKTREES-CERRADOS: a worktree with a live process is kept and noticed.
 #[test]
 fn poda_avisa_sesion_viva_al_pm() -> Result<(), String> {
@@ -1052,7 +1150,8 @@ fn la_transicion_descartado_retira_worktree_y_rama_limpios() -> Result<(), Strin
 }
 
 // WORKTREE-AL-CERRAR: a commit outside every remote keeps the worktree and
-// leaves the PM a notice naming the path and the commit.
+// leaves the supervisor a notice naming the path and the commit
+// (RETIRO-PMS-CODIGO: candado — never a PM mailbox).
 #[test]
 fn la_transicion_descartado_conserva_y_avisa_con_commits_sin_remoto() -> Result<(), String> {
     let m = Mundo::nuevo("", true)?;
@@ -1072,7 +1171,7 @@ fn la_transicion_descartado_conserva_y_avisa_con_commits_sin_remoto() -> Result<
         "el worktree con commits sin remoto se conserva"
     );
     assert!(m.rama_existe(), "y también la rama");
-    let buzon = relay_notify::Mailbox::new(&m.root, "PM-a").map_err(|e| e.to_string())?;
+    let buzon = relay_notify::Mailbox::new(&m.root, "PO").map_err(|e| e.to_string())?;
     let texto = buzon
         .messages()
         .map_err(|e| e.to_string())?
@@ -1113,7 +1212,7 @@ fn la_transicion_descartado_retirar_es_idempotente() -> Result<(), String> {
 }
 
 // WORKTREE-AL-CERRAR: only a clean tree is retired: uncommitted changes keep
-// the worktree and its branch, with the reason in the PM's notice.
+// the worktree and its branch, with the reason in the supervisor's notice.
 #[test]
 fn la_transicion_descartado_conserva_y_avisa_arbol_sucio() -> Result<(), String> {
     let m = Mundo::nuevo("", true)?;
@@ -1122,7 +1221,7 @@ fn la_transicion_descartado_conserva_y_avisa_arbol_sucio() -> Result<(), String>
     drenar_efectos(&m, &base);
     assert!(m.dir.is_dir(), "un árbol sucio conserva el worktree");
     assert!(m.rama_existe(), "y también la rama");
-    let buzon = relay_notify::Mailbox::new(&m.root, "PM-a").map_err(|e| e.to_string())?;
+    let buzon = relay_notify::Mailbox::new(&m.root, "PO").map_err(|e| e.to_string())?;
     let texto = buzon
         .messages()
         .map_err(|e| e.to_string())?

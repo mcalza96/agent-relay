@@ -7,9 +7,8 @@ use relay_core::entorno::Sistema;
 use relay_engine::avisos_real::{asistente, config_de, EntornoReal};
 use relay_engine::lanzador::encolar::PuertoHarness;
 use relay_engine::lanzador::uno::{uno, Resultado};
-use relay_engine_base::cupo::Tipo;
 use relay_engine_lanzador::lanzador::consumo::tick;
-use relay_engine_lanzador::lanzador::vigia::{Ojos, Vigia, Vigilado};
+use relay_engine_lanzador::lanzador::vigia::{Fondo, Ojos, Vigia, Vigilado};
 use relay_engine_motor::lanzador::tick_real::TickReal;
 use relay_harness::sesion::Opencode;
 use serde_json::Value;
@@ -26,7 +25,7 @@ pub fn run(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("vigia") {
         return vigia(&args[1..]);
     }
-    const USO: &str = "usage: relay lanzar ROOT [--repo P] | relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pedido P --pm PM --salida F";
+    const USO: &str = "usage: relay lanzar ROOT [--repo P] | relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pedido P --pm PM --salida F --dir D";
     let Some(root) = args.first() else {
         eprintln!("{USO}");
         return 2;
@@ -65,14 +64,7 @@ pub fn run(args: &[String]) -> i32 {
             candado_maquina: None,
         };
         let puerto = PuertoHarness::new(&root, tienda);
-        let (vivos, _) = relay_engine::lanzador::uno::Tick::vivos(&mut t, Tipo::Dev);
-        relay_engine_entrega::lanzador::auto::lanzar_auto(
-            &root,
-            project.as_deref(),
-            Some(&relay),
-            vivos,
-            &puerto,
-        );
+        relay_engine_entrega::lanzador::auto::lanzar_auto(&root, project.as_deref(), Some(&relay), &puerto);
         loop {
             arriendo.renovar();
             match uno(&mut t, &mut BTreeSet::new()) {
@@ -102,6 +94,8 @@ struct OjosReales {
     ticket: String,
     pedido: String,
     harness: String,
+    /// The dev's worktree (the CLI's cwd), where its own work runs.
+    directorio: PathBuf,
     opencode: Option<Opencode>,
     /// Epoch second the watcher started: only processes born after it are
     /// the dev's own work, not the harness's long-lived helpers.
@@ -113,6 +107,11 @@ impl OjosReales {
     /// one wired here; an empty name means opencode, the default).
     fn es_opencode(&self) -> bool {
         self.harness.is_empty() || self.harness == "opencode"
+    }
+
+    /// Commands of this dev already resumed, one `pid:start` per line.
+    fn reanudados(&self) -> PathBuf {
+        relay_engine_base::lanzador::tick::qdir(&self.root).join(".reanudados")
     }
 }
 
@@ -129,6 +128,60 @@ impl Ojos for OjosReales {
         // stays because a delivery may run from another cwd.
         relay_engine::recursos::trabajo_in_flight(vigilado, self.desde)
             || relay_engine::recursos::delivery_in_flight(&self.pedido, vigilado)
+    }
+    fn fondo(&self, _vigilado: u32) -> Vec<Fondo> {
+        // The CLI died and its row is gone: the same work under its worktree
+        // is listed by directory, born after the watcher (its own origin).
+        // A dev already delivering or delivered is not waiting on it.
+        if self.directorio.as_os_str().is_empty()
+            || relay_engine::recursos::delivery_in_flight(&self.pedido, 0)
+        {
+            return Vec::new();
+        }
+        let recibo = relay_log::receipt_at(&self.root, &self.pedido).unwrap_or_default();
+        // DETENER-ABORTA-SESION: a proven-stopped dev is never resumed for
+        // background work; its shells were stopped with the session.
+        if recibo.get("detencion").and_then(Value::as_str) == Some("detenido") {
+            return Vec::new();
+        }
+        // Delivered/verified is not final, but the dev already delivered:
+        // the engine's own reader groups it, no second list here.
+        if relay_engine_motor::reconciliar::abierto(&recibo)
+            || recibo
+                .get("status")
+                .and_then(Value::as_str)
+                .is_some_and(relay_log::consultas::es_final)
+        {
+            return Vec::new();
+        }
+        relay_engine::recursos::trabajo_suelto(&self.directorio, self.desde)
+            .into_iter()
+            .map(|(pid, inicio, comando)| Fondo {
+                clave: format!("{pid}:{inicio}"),
+                comando,
+            })
+            .collect()
+    }
+    fn reanudar(&mut self, mensaje: &str) -> bool {
+        let Some(tienda) = self.opencode.as_ref() else {
+            return false;
+        };
+        let mut api = relay_harness::harness_opencode::CliApi::del_sistema();
+        relay_harness::despertar_opencode::reanudar(tienda, &mut api, &self.sid, mensaje)
+    }
+    fn ya_reanudado(&self, clave: &str) -> bool {
+        std::fs::read_to_string(self.reanudados())
+            .is_ok_and(|texto| texto.lines().any(|linea| linea.trim() == clave))
+    }
+    fn marcar_reanudado(&mut self, clave: &str) {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.reanudados())
+        {
+            let _ = writeln!(f, "{clave}");
+        }
     }
     fn avisar(&mut self, clase: &str, texto: &str) {
         let e = Envio {
@@ -163,7 +216,7 @@ impl Ojos for OjosReales {
 
 fn vigia(args: &[String]) -> i32 {
     const USO: &str =
-        "usage: relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pedido P --pm PM --salida F";
+        "usage: relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pedido P --pm PM --salida F --dir D";
     // The positional root goes through the single chokepoint: a flag, a
     // missing dir, or a non-mailbox answers the exact usage (exit 2) and
     // the watch below never writes under an unchecked path.
@@ -205,6 +258,7 @@ fn vigia(args: &[String]) -> i32 {
         ticket: flag(args, "--ticket").unwrap_or("").into(),
         pedido: flag(args, "--pedido").unwrap_or("").into(),
         harness: flag(args, "--harness").unwrap_or("").into(),
+        directorio: PathBuf::from(flag(args, "--dir").unwrap_or("")),
         opencode: Opencode::del_entorno(&Sistema),
         desde: u64::try_from(relay_core::entorno::epoch_now_millis() / 1000).unwrap_or(0),
     };
@@ -233,6 +287,88 @@ mod positional_guard {
         assert!(
             !std::path::Path::new("--help").exists() && !std::path::Path::new("G-1").exists(),
             "a flag or an id as <root> must not create directories"
+        );
+    }
+}
+
+#[cfg(test)]
+mod fondo_guard {
+    use super::*;
+    use std::process::{Child, Command, Stdio};
+
+    /// A real child of this test, alive under its directory until dropped.
+    struct Hijo(Child);
+
+    impl Drop for Hijo {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn ojos(root: &Path, directorio: &Path, pedido: &str) -> OjosReales {
+        OjosReales {
+            root: root.to_path_buf(),
+            salida: PathBuf::new(),
+            sid: String::new(),
+            pm: String::new(),
+            ticket: String::new(),
+            pedido: pedido.into(),
+            harness: String::new(),
+            directorio: directorio.to_path_buf(),
+            opencode: None,
+            desde: 0,
+        }
+    }
+
+    fn dejar_recibo(root: &Path, pedido: &str, estado: &str) {
+        let dir = root.join(".lanzar");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{pedido}.delivery")),
+            serde_json::json!({"id": pedido, "status": estado}).to_string(),
+        )
+        .unwrap();
+    }
+
+    /// A delivered receipt is not a turn still working: the live command
+    /// under the worktree no longer resumes the session. `delivered` and
+    /// `verified` come from the engine's own reader, not a new list here.
+    #[test]
+    fn a_delivered_receipt_with_live_work_does_not_resume() {
+        let root = tempfile::tempdir().unwrap();
+        let directorio = tempfile::tempdir().unwrap();
+        let pedido = "DEV-PRUEBA--20260101000000-1";
+        let _hijo = Hijo(
+            Command::new("sh")
+                .args(["-c", "sleep 30"])
+                .current_dir(directorio.path())
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        dejar_recibo(root.path(), pedido, "launched");
+        assert!(
+            !ojos(root.path(), directorio.path(), pedido)
+                .fondo(0)
+                .is_empty(),
+            "the live child must be listed while the turn is in progress"
+        );
+        dejar_recibo(root.path(), pedido, "delivered");
+        assert!(
+            ojos(root.path(), directorio.path(), pedido)
+                .fondo(0)
+                .is_empty(),
+            "a delivered dev is not waiting on its background work"
+        );
+        dejar_recibo(root.path(), pedido, "verified");
+        assert!(
+            ojos(root.path(), directorio.path(), pedido)
+                .fondo(0)
+                .is_empty(),
+            "verified is the same delivered state"
         );
     }
 }

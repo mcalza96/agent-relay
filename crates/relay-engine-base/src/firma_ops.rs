@@ -209,19 +209,3 @@ pub fn candados_ok_vigente(
     Ok(candados_en(pr, explicito, head, &lista, &misma))
 }
 
-/// The mark stored on a receipt by the presign apply, rebuilt: `None` when
-/// it kept none. The delayed signature request reuses it instead of
-/// running the presign a second time.
-#[must_use]
-pub fn marca_de_recibo(data: &Value) -> Option<String> {
-    let p = data.get("prefirma")?;
-    let avisos = p
-        .get("avisos")
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
-    Some(if avisos == 0 {
-        "prefirma: ok".to_string()
-    } else {
-        format!("prefirma: ok, {avisos} avisos")
-    })
-}

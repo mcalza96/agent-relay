@@ -3,7 +3,7 @@
 //! writes `<id>.json` plus its `encolado` receipt. A retry supersedes the
 //! ticket's `.blocked` requests.
 
-use crate::lanzador::encolar_reglas::{congelado, exigir_sesion_pm, validar};
+use crate::lanzador::encolar_reglas::{congelado, validar};
 use relay_engine_base::cola_lanzar::{pedido_abierto, EntradaCola};
 use relay_engine_base::lanzador::tick::qdir;
 use relay_engine_base::vida::{estado, Observado};
@@ -34,9 +34,6 @@ pub trait Puerto {
 /// One `relay inbox lanzar` call.
 pub struct Pedido<'a> {
     pub root: &'a Path,
-    /// Owning mailbox, still recorded when a caller names one. The launch
-    /// no longer depends on it: a lane is a grouping, not an owner.
-    pub pm: Option<&'a str>,
     pub ticket: &'a str,
     pub prompt: &'a str,
     pub sender: Option<&'a str>,
@@ -521,7 +518,6 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     };
     let (prompt, project) = validar(q)?;
     let root = real(q.root);
-    exigir_sesion_pm(q, &root, &project)?;
     let qd = qdir(&root);
     std::fs::create_dir_all(&qd).map_err(|e| e.to_string())?;
     let (uniq, data, bloqueados, supersedables, conservados) = {
@@ -603,14 +599,11 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
                 .last()
                 .is_some_and(|e| revision_pendiente(&root, e, p))
         {
-            return Err(format!("{} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry", q.ticket));
+            return Err(format!("{} tiene una entrega pendiente de revisión; solo una devolución explícita del supervisor permite --retry", q.ticket));
         }
         congelado(&project, q.ticket)?;
         let sello = format!("{}-{}", local("%Y%m%d%H%M%S"), std::process::id());
-        let base = match q.pm {
-            Some(pm) => format!("{}--{pm}--{sello}", q.ticket),
-            None => format!("{}--{sello}", q.ticket),
-        };
+        let base = format!("{}--{sello}", q.ticket);
         // A rework keeps its order's id: the attempt chain lives on it.
         let mut uniq = q.rework.map_or_else(|| base.clone(), str::to_string);
         if q.rework.is_none() {
@@ -632,7 +625,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
                 uniq = format!("{base}-{n}");
             }
         }
-        let mut data = json!({"id": uniq, "pm": q.pm.unwrap_or(""), "ticket": q.ticket, "prompt": prompt, "from": q.sender.or(q.pm).unwrap_or(""),
+        let mut data = json!({"id": uniq, "ticket": q.ticket, "prompt": prompt, "from": q.sender.unwrap_or(""),
             "created": local("%Y-%m-%d %H:%M %z"), "status": "pending", "retry": retry, "project": project, "harness": q.harness,
             "agente": relay_harness::cli_harness::uuid_sesion()});
         // Retry without an explicit SHA resumes at the previous attempt's
@@ -699,7 +692,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     }
     if !conservados.is_empty() {
         let aviso = json!({
-            "ticket": q.ticket, "pm": q.pm.unwrap_or(""), "status": "blocked",
+            "ticket": q.ticket, "status": "blocked",
             "id": conservados.first().cloned().unwrap_or_default(),
         });
         crate::lanzador::aviso::avisar(
@@ -732,7 +725,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     // by the dev mailbox and asked by the PM. The ladder's dev rung pushes
     // it while it sits idle; a second launch for the same ticket dedups
     // on the open row.
-    abrir_compromiso_dev(&root, q.ticket, q.pm.unwrap_or("lanzador"), &uniq);
+    abrir_compromiso_dev(&root, q.ticket, q.sender.unwrap_or("lanzador"), &uniq);
     Ok(uniq)
 }
 

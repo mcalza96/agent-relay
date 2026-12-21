@@ -10,16 +10,59 @@ use relay_rules::presign::Salida;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
+/// The single spelling of the mark: [`marca`] (a fresh salida) and
+/// [`marca_de_recibo`] (rebuilt from a receipt) never drift apart.
+fn formatear(avisos: usize) -> String {
+    if avisos == 0 {
+        "prefirma: ok".to_string()
+    } else {
+        format!("prefirma: ok, {avisos} avisos")
+    }
+}
+
 /// The ONLY mark that fits the mailbox (M-92207); details go to the receipt.
 /// Without a real check (nothing found, nothing detailed) there is no mark.
 pub fn marca(s: &Salida) -> Option<String> {
     if s.detalles.is_empty() && s.avisos.is_empty() && s.devoluciones.is_empty() {
         return None;
     }
-    Some(match s.avisos.len() {
-        0 => "prefirma: ok".to_string(),
-        n => format!("prefirma: ok, {n} avisos"),
-    })
+    Some(formatear(s.avisos.len()))
+}
+
+fn head_de_data(data: &Value) -> &str {
+    texto_lleno(data, "pr_head")
+        .or_else(|| texto_lleno(data, "commit"))
+        .unwrap_or("")
+}
+
+/// Whether `data`'s receipt already records that `head` was returned by the
+/// presign (`prefirma: {devuelta: <head>}`): that head must never run the
+/// presign — nor resend its return — again.
+#[must_use]
+pub fn devuelta_para_head(data: &Value, head: &str) -> bool {
+    !head.is_empty()
+        && data
+            .get("prefirma")
+            .and_then(|p| p.get("devuelta"))
+            .and_then(Value::as_str)
+            == Some(head)
+}
+
+/// The mark stored on a receipt by [`aplicar`], rebuilt: `None` when it kept
+/// none. The delayed signature request reuses it instead of running the
+/// presign a second time. A returned head (`prefirma.devuelta`) is not a
+/// checked head: it carries no mark either.
+#[must_use]
+pub fn marca_de_recibo(data: &Value) -> Option<String> {
+    let p = data.get("prefirma")?;
+    if p.get("devuelta").is_some() {
+        return None;
+    }
+    let avisos = p
+        .get("avisos")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    Some(formatear(avisos))
 }
 
 /// The PR returns to its PM with the literal finding; never to the PO.
@@ -100,7 +143,12 @@ pub fn devolucion(
 
 /// Runs the presign, records details and notices on the receipt (when it
 /// exists) and, with findings that return the PR, sends it back to the PM
-/// and answers `None`: the notice to the PO is not emitted.
+/// and answers `None`: the notice to the PO is not emitted and the receipt
+/// keeps no presign mark of approval, so the delayed signature request
+/// cannot mistake the returned PR for a checked one. The return leaves a
+/// per-head record (`prefirma: {devuelta: <head>}`) instead, so a later
+/// tick over the same head skips the presign and the return entirely
+/// instead of repeating both.
 pub fn aplicar(
     root: &Path,
     entry: &Value,
@@ -108,7 +156,62 @@ pub fn aplicar(
     git: &dyn Git,
     e: &dyn Entorno,
 ) -> Result<Option<Salida>, String> {
+    let head = head_de_data(data);
+    // Already returned for this head (the caller's data or the live
+    // receipt): do not run the presign again, do not resend the return,
+    // and write no new receipt event.
+    if devuelta_para_head(data, head) {
+        return Ok(None);
+    }
+    if let Some(id) = texto_lleno(entry, "id") {
+        if PedidoId::nuevo(id).is_ok() {
+            if let Some(recibo) = relay_engine_base::receipt_base::show(root, id) {
+                if devuelta_para_head(&recibo, head) {
+                    return Ok(None);
+                }
+            }
+        }
+    }
     let s = relay_engine::prefirma::prefirma_de_pr(git, entry, data);
+    if !s.devoluciones.is_empty() {
+        devolucion(root, entry, data, &s, e)?;
+        // Replace any mark stamped by an earlier head (`vigente.extend`
+        // in the receipt writer keeps keys nobody removes) with the
+        // per-head return record, so `marca_de_recibo` yields no mark
+        // and the next tick skips this head. Without a head there is no
+        // record to key on: remove the key, and only if one is present.
+        if let Some(id) = texto_lleno(entry, "id") {
+            PedidoId::nuevo(id).map_err(|x| format!("id inválido ({x})"))?;
+            if relay_engine_base::receipt_base::estado_fila(root, id).is_some() {
+                let vigente = relay_engine_base::receipt_base::show(root, id);
+                let ya_devuelta = vigente
+                    .as_ref()
+                    .is_some_and(|r| devuelta_para_head(r, head));
+                if !ya_devuelta {
+                    let cambio = if head.is_empty() {
+                        vigente
+                            .as_ref()
+                            .is_some_and(|r| r.get("prefirma").is_some())
+                            .then(|| Cambio {
+                                quitar: vec!["prefirma".to_string()],
+                                ..Cambio::default()
+                            })
+                    } else {
+                        let mut datos = Map::new();
+                        datos.insert("prefirma".into(), json!({"devuelta": head}));
+                        Some(Cambio {
+                            datos,
+                            ..Cambio::default()
+                        })
+                    };
+                    if let Some(cambio) = cambio {
+                        recibo_escritor::actualizar(root, id, &cambio, "registrar-pr")?;
+                    }
+                }
+            }
+        }
+        return Ok(None);
+    }
     if !(s.detalles.is_empty() && s.avisos.is_empty()) {
         if let Some(id) = texto_lleno(entry, "id") {
             PedidoId::nuevo(id).map_err(|x| format!("id inválido ({x})"))?;
@@ -125,10 +228,6 @@ pub fn aplicar(
                 recibo_escritor::actualizar(root, id, &cambio, "registrar-pr")?;
             }
         }
-    }
-    if !s.devoluciones.is_empty() {
-        devolucion(root, entry, data, &s, e)?;
-        return Ok(None);
     }
     Ok(Some(s))
 }

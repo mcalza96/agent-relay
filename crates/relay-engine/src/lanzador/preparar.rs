@@ -150,6 +150,7 @@ pub fn preparar(
         let inicio = rescate_sha.as_deref().unwrap_or(&base);
         g(&["worktree", "add", "-b", &rama, &ds, inicio])?;
     } else {
+        soltar_rama(git, project, &rama)?;
         g(&["worktree", "add", "--force", &ds, &rama])?;
     }
     // REINTENTO-AL-DIA: a tree that resumes earlier work (a rescued head or
@@ -281,4 +282,40 @@ pub fn sembrar_con(project: &Path, dir: &Path, usuario: Option<&str>) -> Result<
         eprintln!("relay: map index seed skipped: {reason}");
     }
     Ok(())
+}
+
+/// RAMA-COMPARTIDA: an inherited PR branch may still be checked out in the
+/// worktree of the attempt it comes from. Two worktrees on one branch make
+/// the old one look dirty and ahead of the remote after every commit of the
+/// new one, and the launcher then asks to rescue work that is already here
+/// (2026-12-21, SETUP-AISLADO-A-TODOS). Each holder is detached at its own
+/// commit first: its files and its uncommitted work stay as they are, and
+/// the branch moves only in the new worktree.
+fn soltar_rama(git: &impl Git, project: &Path, rama: &str) -> Result<(), String> {
+    let lista = git
+        .correr(project, &["worktree", "list", "--porcelain"])
+        .map_err(|e| e.to_string())?;
+    for dir in con_rama(&lista, rama) {
+        git.correr(Path::new(&dir), &["switch", "--detach", "--quiet"])
+            .map_err(|e| format!("no pude soltar la rama {rama} del worktree {dir}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Worktrees of `worktree list --porcelain` that have `rama` checked out.
+#[must_use]
+pub fn con_rama(porcelain: &str, rama: &str) -> Vec<String> {
+    let objetivo = format!("branch refs/heads/{rama}");
+    let mut actual: Option<&str> = None;
+    let mut out = Vec::new();
+    for linea in porcelain.lines() {
+        if let Some(dir) = linea.strip_prefix("worktree ") {
+            actual = Some(dir);
+        } else if linea == objetivo {
+            if let Some(dir) = actual {
+                out.push(dir.to_string());
+            }
+        }
+    }
+    out
 }

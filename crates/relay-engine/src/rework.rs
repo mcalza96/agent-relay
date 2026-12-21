@@ -97,6 +97,7 @@ pub struct Hallazgo {
 /// El último `Revisado` de una lente.
 struct UltimoRevisado {
     lente: String,
+    head: String,
     n_blocking: u32,
 }
 
@@ -166,6 +167,7 @@ fn ultimos_revisados(root: &Path, pedido: &str) -> Result<Vec<UltimoRevisado>, S
             lente.clone(),
             UltimoRevisado {
                 lente,
+                head: texto(&c, "head").to_string(),
                 n_blocking: u32::try_from(c.get("n_blocking").and_then(Value::as_u64).unwrap_or(0))
                     .unwrap_or(u32::MAX),
             },
@@ -197,9 +199,32 @@ fn lineas_de_hallazgo(motivo: &str) -> Vec<Hallazgo> {
     salida
 }
 
+/// Los hallazgos `blocking` de una lente leídos del archivo de veredicto
+/// que la ronda escribió (`REV-<pedido>--<head12>--<lente>.json`, por el
+/// lector único de `revisores`): la lente ya dio `archivo:línea` y
+/// evidencia ahí, así que el rework los lleva aunque la devolución que
+/// disparó la vuelta sea un texto libre del supervisor. `None` cuando el
+/// archivo no está o no trae ningún `blocking` de esa lente.
+fn hallazgos_del_archivo(root: &Path, pedido: &str, r: &UltimoRevisado) -> Option<Vec<Hallazgo>> {
+    let v = crate::revisores::veredicto_de(&crate::revisores::dir(root), pedido, &r.head, &r.lente)
+        .ok()?;
+    let hallazgos: Vec<Hallazgo> = v
+        .hallazgos
+        .iter()
+        .filter(|h| h.blocking)
+        .map(|h| Hallazgo {
+            lente: r.lente.clone(),
+            ubicacion: h.location(),
+            evidencia: h.evidence.clone(),
+        })
+        .collect();
+    (!hallazgos.is_empty()).then_some(hallazgos)
+}
+
 /// Los hallazgos `blocking` del último `Revisado` por lente, con
-/// `archivo:línea` y evidencia: la lente decide, la devolución aporta el
-/// detalle que su evento no guarda.
+/// `archivo:línea` y evidencia: primero el archivo de veredicto de la lente
+/// sobre el head devuelto; solo sin archivo, el detalle parseado del
+/// `motivo` de las devoluciones (el evento `Revisado` no lo guarda).
 pub fn hallazgos(root: &Path, pedido: &str) -> Result<Vec<Hallazgo>, String> {
     let bloqueantes: Vec<UltimoRevisado> = ultimos_revisados(root, pedido)?
         .into_iter()
@@ -220,6 +245,10 @@ pub fn hallazgos(root: &Path, pedido: &str) -> Result<Vec<Hallazgo>, String> {
     }
     let mut salida: Vec<Hallazgo> = Vec::new();
     for r in &bloqueantes {
+        if let Some(lista) = hallazgos_del_archivo(root, pedido, r) {
+            salida.extend(lista);
+            continue;
+        }
         match por_lente.remove(&r.lente) {
             Some(lista) => salida.extend(lista),
             None => salida.push(Hallazgo {
@@ -301,7 +330,7 @@ fn base_sha(project: &Path, recibo: Option<&Value>) -> Result<String, String> {
 /// Whether a receipt marks the order as the PO's own: the boolean `propio`
 /// or the mailbox text written today (`"PO"`). `false`, `0`, null and empty
 /// text are not own (they used to read as own).
-fn propio_de(recibo: Option<&Value>) -> bool {
+pub(crate) fn propio_de(recibo: Option<&Value>) -> bool {
     match recibo.and_then(|v| v.get("propio")) {
         Some(Value::Bool(b)) => *b,
         Some(Value::String(s)) => !s.trim().is_empty(),
@@ -319,13 +348,14 @@ fn datos(root: &Path, pedido: &str) -> Result<Datos, String> {
     let ticket = campo(Some(&entrada), "ticket")
         .or_else(|| campo(r, "ticket"))
         .ok_or_else(|| format!("{pedido}: sin ticket para armar el rework"))?;
-    // A request with no PM of its own belongs to the PO: its rework is
-    // asked for by the PO's mailbox, never by the role name `po`, which has
-    // no registered session and refused every such rework.
+    // A request with no `pm` field of its own (the field stays as
+    // historical data, never minted again) belongs to the supervisor:
+    // its rework is asked for by the resolved PO mailbox, never by a
+    // role name, which has no registered session and refused every such
+    // rework (Caido falso, RETIRO-PMS-CODIGO).
     let pm = campo(Some(&entrada), "pm")
         .or_else(|| campo(r, "pm"))
-        .or_else(|| relay_config::buzon_de_rol_en(root, "po"))
-        .unwrap_or_else(|| "po".to_string());
+        .unwrap_or_else(|| relay_config::rutas::po_de_en(root));
     let project = campo(Some(&entrada), "project")
         .or_else(|| campo(r, "project"))
         .ok_or_else(|| format!("{pedido}: sin proyecto para armar el rework"))?;
@@ -642,8 +672,7 @@ fn escribir_prompt(
 
 fn registrar(root: &Path, evento: &Evento, origen: &str) -> Result<(), String> {
     let mut base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
-    let n = relay_log::next_event_id(&base).map_err(|e| e.to_string())?;
-    relay_log::registrar(&mut base, evento, &format!("{origen}#{n}"), None)
+    relay_log::registrar(&mut base, evento, relay_log::Origen::numerado(origen), None)
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
@@ -838,7 +867,6 @@ fn relanzar(
     let project_txt = d.project.to_string_lossy().to_string();
     let q = crate::lanzador::encolar::Pedido {
         root,
-        pm: Some(d.pm.as_str()).filter(|p| !p.is_empty()),
         ticket: &d.ticket,
         prompt: &prompt_txt,
         sender: Some(ACTOR),
@@ -974,6 +1002,63 @@ mod pruebas {
                 },
             ]
         );
+    }
+
+    /// The lens's verdict file carries the blocking finding (`x.rs:10` +
+    /// evidence) even though the return that triggered the rework is free
+    /// text; without the file there is nothing to read (`None`), so the
+    /// caller falls back to parsing the motive.
+    #[test]
+    fn los_hallazgos_del_archivo_de_la_lente_llevan_ubicacion_y_evidencia() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let head = "a".repeat(40);
+        let dir_rev = crate::revisores::dir(root);
+        std::fs::create_dir_all(&dir_rev).expect("revisiones dir");
+        let archivo = dir_rev.join(format!(
+            "{}.json",
+            crate::revisores::id("T-1", &head, "comportamiento")
+        ));
+        std::fs::write(
+            &archivo,
+            serde_json::json!({
+                "pedido": "T-1",
+                "head_revisado": head,
+                "lente": "comportamiento",
+                "veredicto": "devuelve",
+                "hallazgos": [{
+                    "archivo": "x.rs", "linea": 10,
+                    "evidencia": "evidencia sintetica de la lente",
+                    "severity": "blocking",
+                }, {
+                    "archivo": "y.rs", "linea": 3,
+                    "evidencia": "hallazgo menor que no entra",
+                    "severity": "minor",
+                }],
+            })
+            .to_string(),
+        )
+        .expect("verdict file");
+        let r = UltimoRevisado {
+            lente: "comportamiento".to_string(),
+            head: head.clone(),
+            n_blocking: 1,
+        };
+        assert_eq!(
+            hallazgos_del_archivo(root, "T-1", &r),
+            Some(vec![Hallazgo {
+                lente: "comportamiento".to_string(),
+                ubicacion: "x.rs:10".to_string(),
+                evidencia: "evidencia sintetica de la lente".to_string(),
+            }])
+        );
+        // Without the file: nothing to read, the motive parse is the fallback.
+        let sin_archivo = UltimoRevisado {
+            lente: "inverso".to_string(),
+            head,
+            n_blocking: 1,
+        };
+        assert_eq!(hallazgos_del_archivo(root, "T-1", &sin_archivo), None);
     }
 
     fn base() -> relay_engine_servicio::reencolar::Hechos {

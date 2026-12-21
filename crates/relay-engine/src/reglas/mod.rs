@@ -223,7 +223,11 @@ pub fn lanzar_first(filas: &[crate::lanzables::Fila]) -> Option<&str> {
 /// (`pendiente`): the PM's own consumer gives up after a few empty passes on
 /// a full quota, and only the motor's tick takes the queue once a slot frees
 /// (2026-12-09: seven enqueued requests waited an hour with room). Otherwise
-/// it is skipped; `vista` keeps one line per exhausted harness.
+/// the launch is skipped, but the tick's lanes are still reconciled: the
+/// lens verdicts already on disk are recorded and the signature request
+/// goes out on every pass, not only when a dev launches (2026-12-21: with
+/// the dev quota full, three written verdicts waited eleven minutes).
+/// `vista` keeps one line per exhausted harness.
 pub fn lanzar_tick(
     tick: &mut impl crate::lanzador::uno::Tick,
     filas: &[crate::lanzables::Fila],
@@ -231,6 +235,11 @@ pub fn lanzar_tick(
     pendiente: bool,
 ) -> crate::lanzador::uno::Resultado {
     if lanzar_first(filas).is_none() && !pendiente {
+        tick.acquire();
+        tick.candado_maquina();
+        tick.reconciliar();
+        tick.soltar_maquina();
+        tick.soltar();
         return crate::lanzador::uno::Resultado::Vacio;
     }
     // Every order the event released launches in this pass, one at a time:

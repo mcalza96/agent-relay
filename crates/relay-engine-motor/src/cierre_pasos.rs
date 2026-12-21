@@ -11,7 +11,7 @@ use relay_engine_base::lanzamiento::ubicacion;
 use relay_git::arbol::Git;
 use relay_request::close::verificar_cierre;
 use relay_request::recibo_escritor::{self, Cambio};
-use relay_request::retiro::guardia_porcelana;
+use relay_request::retiro::{guardia_porcelana, PedidoVivo};
 use relay_request::worktree_marca::{gitdir, metadata};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -190,6 +190,34 @@ pub fn borrar_rama_si_libre(
         .map_err(|e| e.to_string())
 }
 
+/// Receipts that no longer hold anything, for [`pedidos_vivos`].
+const TERMINALES: [&str; 3] = ["discarded", "superseded", "dropped"];
+
+/// Requests whose receipts still hold a branch (`branch_guard._motivo_pedido_vivo`):
+/// every receipt but the terminal ones. The one gather every retire path
+/// consults before deleting a branch.
+pub fn pedidos_vivos(root: &Path) -> Vec<PedidoVivo> {
+    let campo = |d: &Value, k: &str| d.get(k).and_then(Value::as_str).map(str::to_string);
+    relay_log::receipts_with_path_at(root)
+        .into_iter()
+        .filter(|(_, _, d)| {
+            !TERMINALES.contains(&relay_log::consultas::normalizar(texto(d, "status")))
+        })
+        .map(|(pid, _, d)| PedidoVivo {
+            pid,
+            branch: campo(&d, "branch"),
+            rama_pr: campo(&d, "rama_pr"),
+            pr: d
+                .get("pr")
+                .and_then(Value::as_u64)
+                .or_else(|| d.get("pr_abierta").and_then(Value::as_u64)),
+            rama_de_pr: ["pr_branch", "pr_abierta_rama", "branch"]
+                .iter()
+                .find_map(|k| campo(&d, k).filter(|v| !v.is_empty())),
+        })
+        .collect()
+}
+
 /// Projects this inbox already knows: launches, receipts, queue and lines.
 /// Receipts come from the table first (`recibos_con_ruta`, live file or
 /// archived only when the row is missing) and the queue stubs from the
@@ -237,6 +265,29 @@ pub fn manual(root: &Path, id: &str) -> Option<Value> {
     })
 }
 
+/// Whether `dir` may be taken directly after a failed `worktree remove`:
+/// no `.git`, under this project's managed worktrees root, and absent from
+/// `git worktree list`. Fail-closed on any doubt (unknown root, unlistable
+/// worktrees): a failed remove must never delete an arbitrary directory.
+fn es_resto_sin_registro(git: &dyn Git, project: &Path, dir: &Path) -> bool {
+    if dir.join(".git").exists() {
+        return false;
+    }
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let raiz = canon(&relay_core::fs::worktrees_root(project));
+    let dir_c = canon(dir);
+    if dir_c == raiz || !dir_c.starts_with(&raiz) {
+        return false;
+    }
+    match git.correr(project, &["worktree", "list", "--porcelain"]) {
+        Ok(out) => !out
+            .lines()
+            .filter_map(|l| l.strip_prefix("worktree "))
+            .any(|l| canon(Path::new(l)) == dir_c),
+        Err(_) => false,
+    }
+}
+
 /// Removes the worktree (and its own `target/`); `forzado` removes it dirty.
 /// A refused plain remove locks it and fails. Processes under `dir` die first.
 pub fn retire_with(
@@ -258,11 +309,24 @@ pub fn retire_with(
         args.push("--force");
     }
     args.push(&d);
-    git.correr(project, &args).map(|_| ()).map_err(|e| {
-        let lock = ["worktree", "lock", "--reason", "cierre incompleto", &d];
-        let _ = git.correr(project, &lock);
-        e.to_string()
-    })
+    match git.correr(project, &args) {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            // A leftover plain directory (no `.git`, never a registered
+            // worktree) is not git's to remove: take it directly and prune
+            // stale registrations (CAUSAS-Y-DESCARTE: one retire path, with
+            // or without a dev marker). Only a managed worktree of this
+            // project qualifies; anything else keeps lock-and-fail below.
+            if es_resto_sin_registro(git, project, dir) {
+                std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+                let _ = git.correr(project, &["worktree", "prune"]);
+                return Ok(());
+            }
+            let lock = ["worktree", "lock", "--reason", "cierre incompleto", &d];
+            let _ = git.correr(project, &lock);
+            Err(e.to_string())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -496,10 +560,47 @@ mod tests {
         Fake(RefCell::new(rows.collect()), RefCell::default(), flags)
     }
     fn retire(remove: Result<&str, &str>, flags: [bool; 3]) -> (Result<(), String>, Fake) {
-        let top = std::env::temp_dir().canonicalize().unwrap();
+        // Never `std::env::temp_dir()` itself: retire removes its `target/`
+        // and, on a failed remove, may take the directory directly.
+        let tmp = tempfile::tempdir().unwrap();
+        let top = tmp.path().canonicalize().unwrap();
         let ps = fake(&[(7, top.to_str().unwrap())], flags);
         let git = Falso::default().con(&format!("worktree remove {}", top.display()), remove);
-        (retire_with(&git, Path::new("/p"), &top, false, &ps), ps)
+        let out = retire_with(&git, Path::new("/p"), &top, false, &ps);
+        (out, ps)
+    }
+    #[test]
+    fn a_plain_dir_outside_the_worktrees_root_survives_a_failing_remove() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("repo");
+        let dir = tmp.path().join("fuera");
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = Falso::default()
+            .con(&format!("worktree remove {}", dir.display()), Err("busy"))
+            .con(
+                "worktree list --porcelain",
+                Ok(&format!("worktree {}\n", project.display())),
+            );
+        let ps = fake(&[], [false; 3]);
+        assert!(retire_with(&git, &project, &dir, false, &ps).is_err());
+        assert!(dir.exists());
+    }
+    #[test]
+    fn a_plain_dir_inside_the_worktrees_root_is_taken_directly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("repo");
+        let dir = relay_core::fs::worktrees_root(&project).join("pedido-x");
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = Falso::default()
+            .con(&format!("worktree remove {}", dir.display()), Err("busy"))
+            .con(
+                "worktree list --porcelain",
+                Ok(&format!("worktree {}\n", project.display())),
+            )
+            .con("worktree prune", Ok(""));
+        let ps = fake(&[], [false; 3]);
+        assert!(retire_with(&git, &project, &dir, false, &ps).is_ok());
+        assert!(!dir.exists());
     }
     #[test]
     fn inside_dies_before_a_failing_remove() {

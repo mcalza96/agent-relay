@@ -545,6 +545,19 @@ fn mapa_racha() -> u64 {
     6
 }
 
+/// One `[fuentes]` entry (HECHOS-REGISTRO): an external source, its single
+/// owner module and the literal code tokens that betray a raw read of it.
+/// Language-agnostic on purpose: names and literals only, no logic.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FuenteCfg {
+    /// The only module allowed to read the source raw.
+    pub dueno: String,
+    /// Literal markers of a raw read (as they appear in code tokens).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marcas: Vec<String>,
+}
+
 /// `[entrega]`: project-declared checks of a delivery (`entregar`).
 /// Absent table changes nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -653,13 +666,21 @@ pub struct RetoqueCfg {
 
 /// `[suite-dev]`: full-suite commands the shared guard refuses in a dev
 /// session, and the selection command it names instead (DEV-SIN-SUITE-COMPLETA).
-/// Read by the guard; absent changes nothing.
+/// With `marcadores`, a segment starting with a `[tests] runner` prefix and
+/// carrying none of them — a whole-crate suite — is refused too
+/// (DEV-SIN-SUITE-DE-CRATE). Read by the guard; absent changes nothing.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SuiteDevCfg {
     /// Command fragments that run the whole suite.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub completa: Vec<String>,
+    /// Markers that really filter tests (e.g. `"-E"`, `"--exact"`,
+    /// `"-- <test>"`, `"test("`). A `<...>` placeholder matches one word
+    /// that does not start with `-` (a test name after `--`). Absent, a
+    /// selection flag alone lets a run pass, as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marcadores: Vec<String>,
     /// Selection command suggested instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seleccion: Option<String>,
@@ -866,6 +887,18 @@ pub struct ProyectoConfig {
     /// absent changes nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entrega: Option<EntregaCfg>,
+    /// `[hechos]` (HECHOS-REGISTRO): flow fact → its single deciding
+    /// function. Declared once here; the `nucleo` lens and the dev prompt
+    /// read it from here, never from a second copy in prose. Absent, no
+    /// fact has a declared owner.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hechos: BTreeMap<String, String>,
+    /// `[fuentes]` (HECHOS-REGISTRO): external source → its single reader
+    /// module and raw-read markers. `relay generar` derives the mcview
+    /// primitives from this table (one definition); absent, no source is
+    /// declared owned.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fuentes: BTreeMap<String, FuenteCfg>,
 }
 
 impl Default for ProyectoConfig {
@@ -919,6 +952,8 @@ impl Default for ProyectoConfig {
             gate_tests: None,
             mapa: None,
             entrega: None,
+            hechos: BTreeMap::new(),
+            fuentes: BTreeMap::new(),
             entorno_dev: BTreeMap::new(),
             dev_limits: None,
         }
@@ -952,6 +987,36 @@ impl ProyectoConfig {
     #[must_use]
     pub fn modelo_dev(&self) -> Option<String> {
         crate::roles::modelo(&self.roles_vigentes(), "dev").map(str::to_string)
+    }
+
+    /// The declared registry (HECHOS-REGISTRO) as text: one fact, one
+    /// owner; one source, one reader. Empty when neither table is
+    /// declared. The `nucleo` lens reads it from here, so the registry
+    /// has exactly one definition (this config).
+    #[must_use]
+    pub fn registro_hechos(&self) -> String {
+        let mut salida = String::new();
+        if !self.hechos.is_empty() {
+            salida.push_str("[hechos] un hecho, un dueño\n");
+            for (hecho, dueno) in &self.hechos {
+                salida.push_str(&format!("{hecho} = {dueno}\n"));
+            }
+        }
+        if !self.fuentes.is_empty() {
+            if !salida.is_empty() {
+                salida.push('\n');
+            }
+            salida.push_str("[fuentes] una fuente, un lector\n");
+            for (fuente, cfg) in &self.fuentes {
+                salida.push_str(&format!(
+                    "{} dueno={} marcas=[{}]\n",
+                    fuente,
+                    cfg.dueno,
+                    cfg.marcas.join(", ")
+                ));
+            }
+        }
+        salida.trim_end().to_string()
     }
 
     /// The dev role's surface this config makes effective (`local.toml`

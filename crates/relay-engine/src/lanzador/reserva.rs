@@ -49,9 +49,8 @@ pub fn escribir(inbox: &Path, ruta: &Path, datos: &Value, cuando: &str) -> Resul
     carga.insert("_sufijo".into(), json!(sufijo));
     carga.insert("_ruta".into(), json!(texto));
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
-    // `origen` is UNIQUE in `eventos`: number every write (the query lives
-    // in relay-log, the single SQL home).
-    let n: i64 = relay_log::consultas::next_event_id(&base).unwrap_or(1);
+    // `origen` is UNIQUE in `eventos`: el escritor lo numera dentro de
+    // su transacción; aquí solo va el prefijo.
     relay_log::registrar_recibo(
         &mut base,
         inbox,
@@ -59,7 +58,7 @@ pub fn escribir(inbox: &Path, ruta: &Path, datos: &Value, cuando: &str) -> Resul
         &Value::Object(carga),
         cuando,
         "lanzador",
-        &format!("lanzador/{id}#{n}"),
+        relay_log::Origen::numerado(format!("lanzador/{id}")),
     )
     .map_err(|e| e.to_string())
 }

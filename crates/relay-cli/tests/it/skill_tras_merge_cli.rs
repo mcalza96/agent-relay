@@ -7,7 +7,10 @@
 //! the new main head and writes the `tarea=skill` cost row. A dirty skill
 //! refuses the advance (one line, HEAD untouched) and the merge plus the
 //! closed queue row stay intact. Under the suite the spawn itself is
-//! skipped, so the tests drive the same `--fondo` command directly.
+//! skipped, so the tests drive the same `--fondo` command directly. The
+//! fondo run takes the production build path with a fake `cargo` double
+//! injected through `RELAY_CARGO`: it records every call and leaves a
+//! fixture binary, so no test launches a real cargo build child.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 // The `gh` and gate doubles are `#!/bin/sh` scripts; Windows has no `sh`
@@ -36,6 +39,19 @@ if [ "$1" = "api" ]; then
 fi
 echo "unexpected gh call: $*" >&2
 exit 1
+"#;
+
+/// Fake `cargo`: records its argv, one call per line, in `<script>.llamadas`,
+/// then leaves `target/skill/relay` as a real build would — an executable
+/// fixture whose `--build-head` prints the `RELAY_BUILD_HEAD` it was built
+/// with. Lives outside the `gh` dir (off `PATH`): `RELAY_CARGO` is the seam.
+const CARGO_FALSO: &str = r#"#!/bin/sh
+echo "$@" >> "$0.llamadas"
+mkdir -p target/skill
+printf '#!/bin/sh\n' > target/skill/relay
+printf 'echo %s\n' "$RELAY_BUILD_HEAD" >> target/skill/relay
+chmod +x target/skill/relay
+exit 0
 "#;
 
 /// Hermetic `git` for the fixture: every call runs with the test's own
@@ -81,6 +97,7 @@ struct Mundo {
     casa: PathBuf,
     home: PathBuf,
     gh: PathBuf,
+    cargo: PathBuf,
     main: String,
     skill_head: String,
 }
@@ -97,12 +114,14 @@ impl Mundo {
         let casa = base.join("casa");
         let home = base.join("home");
         let gh = base.join("ghbin");
+        let cargobin = base.join("cargobin");
         for dir in [
             &inbox.join(".lanzar"),
             &gestion.join(".sesiones"),
             &casa,
             &home,
             &gh,
+            &cargobin,
             &app,
         ] {
             std::fs::create_dir_all(dir).unwrap();
@@ -116,6 +135,9 @@ impl Mundo {
         .unwrap();
         std::fs::write(gh.join("gh"), GH).unwrap();
         relay_core::fs::make_executable(&gh.join("gh")).unwrap();
+        let cargo = cargobin.join("cargo");
+        std::fs::write(&cargo, CARGO_FALSO).unwrap();
+        relay_core::fs::make_executable(&cargo).unwrap();
 
         git(
             &home,
@@ -245,6 +267,7 @@ impl Mundo {
             casa,
             home,
             gh,
+            cargo,
             main,
             skill_head,
         }
@@ -263,7 +286,8 @@ impl Mundo {
             .env("PATH", path)
             .env("HOME", &self.home)
             .env("SCRUM_SKILL", &self.skill)
-            .env("SCRUM_TEST_REPO", "1")
+            .env("AGENT_RELAY_TEST_REPO", "1")
+            .env(relay_core::entorno::CARGO, &self.cargo)
             .env("AGENT_RELAY_DIR", &self.casa)
             .env("GH_DIR", &self.gh)
             .env_remove("AGENT_RELAY_BUZON")
@@ -283,7 +307,10 @@ impl Mundo {
     fn ejecutar_fondo(&self) -> (i32, String, String) {
         // The detached `relay skill_al_dia --fondo <root>` the gate
         // schedules: under the suite the spawn itself is skipped, so the
-        // test drives the same command directly, with the same environment.
+        // test drives the same command directly. No suite marker here: the
+        // publish path is the production one, and the build goes to the
+        // fake `cargo` double injected through `RELAY_CARGO` — a real
+        // skill-profile cargo build never runs.
         let path = format!("{}:{}", self.gh.display(), std::env::var("PATH").unwrap());
         let inbox = self.gestion.join("inbox");
         let out = relay_core::testkit::bin::relay!()
@@ -293,7 +320,8 @@ impl Mundo {
             .env("PATH", path)
             .env("HOME", &self.home)
             .env("SCRUM_SKILL", &self.skill)
-            .env("SCRUM_TEST_REPO", "1")
+            .env(relay_core::entorno::CARGO, &self.cargo)
+            .env_remove("AGENT_RELAY_TEST_REPO")
             .env("AGENT_RELAY_DIR", &self.casa)
             .env("GH_DIR", &self.gh)
             .env_remove("AGENT_RELAY_BUZON")
@@ -308,6 +336,12 @@ impl Mundo {
             String::from_utf8_lossy(&out.stdout).into_owned(),
             String::from_utf8_lossy(&out.stderr).into_owned(),
         )
+    }
+
+    /// Every fake-`cargo` call of this fixture, one argv line per call
+    /// (empty when the build never ran).
+    fn cargo_llamadas(&self) -> String {
+        std::fs::read_to_string(self.cargo.with_extension("llamadas")).unwrap_or_default()
     }
 
     fn bare_main(&self) -> String {
@@ -395,6 +429,25 @@ fn a_confirmed_merge_advances_the_installed_skill_and_notes_the_cost_row() {
         resultado.starts_with("avanzó "),
         "the row reads the advance: {resultado}"
     );
+    let llamadas = m.cargo_llamadas();
+    assert_eq!(
+        llamadas.lines().count(),
+        1,
+        "one build through the fake cargo (no real cargo child): {llamadas}"
+    );
+    assert!(
+        llamadas.contains("--bin relay") && llamadas.contains("--profile"),
+        "{llamadas}"
+    );
+    let declarado = Command::new(m.skill.join("bin/relay"))
+        .arg("--build-head")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&declarado.stdout).trim(),
+        fusion,
+        "the fixture binary the fake build installed declares the new head"
+    );
 }
 
 #[test]
@@ -437,6 +490,11 @@ fn a_dirty_skill_keeps_the_merge_intact_and_is_not_retried() {
     assert!(
         resultado.starts_with("[bloqueo] skill atrasada"),
         "the row reads the refusal: {resultado}"
+    );
+    assert_eq!(
+        m.cargo_llamadas(),
+        "",
+        "a dirty skill is refused before any build: no cargo child at all"
     );
 }
 

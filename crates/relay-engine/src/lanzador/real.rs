@@ -152,6 +152,8 @@ impl<G: Git> Real<'_, G> {
             ])
             .arg("--salida")
             .arg(salida)
+            .arg("--dir")
+            .arg(texto(entry, "directory"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());

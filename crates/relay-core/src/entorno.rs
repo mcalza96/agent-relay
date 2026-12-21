@@ -95,7 +95,7 @@ pub fn entorno_git() -> std::process::Command {
 /// Test-suite marker: a process running under the test suite (the nextest
 /// setup script exports it, tests pin it per command). Under the suite
 /// relay launches nothing detached and skips real waits on outside services.
-pub const SUITE: &str = "SCRUM_TEST_REPO";
+pub const SUITE: &str = "AGENT_RELAY_TEST_REPO";
 
 /// Whether this process runs under the test suite ([`SUITE`] set and not
 /// blank). The single reading every "nothing real under the suite" branch
@@ -117,6 +117,11 @@ pub const SLOT_HELD: &str = "RELAY_SLOT_HELD";
 /// freshness gate, which would publish again and wait forever on the build
 /// lock its own ancestor holds (PUERTA-DENTRO-DE-BUILD).
 pub const BUILD_HEAD: &str = "RELAY_BUILD_HEAD";
+
+/// Program that compiles the skill binary (`relay-dist`'s `firma` publish):
+/// unset or blank runs `cargo` from `PATH` (production); tests point it at a
+/// fake `cargo` double, so no test launches a real `cargo build`.
+pub const CARGO: &str = "RELAY_CARGO";
 
 /// Heavy-slot gate marker: the gate runner sets [`SLOT_GATE`] in the
 /// environment its phases inherit, so a heavy command shim

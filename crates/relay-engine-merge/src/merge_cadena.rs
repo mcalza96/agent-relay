@@ -169,7 +169,7 @@ fn arbol_de(git: &dyn Git, project: &Path, rev: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// The gate of a merge F, shared by the queue and `dev_worktree fusionar`:
+/// The gate of a merge F, shared by the queue and `dev_worktree mergear`:
 /// the full suite (or the selection since `desde`), where a red the base
 /// already has is inherited and lets F pass.
 pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<&str>) -> Puerta {
@@ -208,7 +208,7 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
                 ));
             }
             // GATE-DISCO-AISLADO: this chain runs from both the queue and
-            // `dev_worktree fusionar` (shared with tests), so the disk guard
+            // `dev_worktree mergear` (shared with tests), so the disk guard
             // is the entry's (launcher/queue admission and the gate CLI);
             // the inner base run takes the injectable default.
             let pedido = relay_gate::heredado::pedido(

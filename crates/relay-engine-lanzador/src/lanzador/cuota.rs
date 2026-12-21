@@ -86,11 +86,7 @@ pub fn reanudar(root: &Path, harness: &str, ahora: f64, stamp: &str, cuando: &st
             continue;
         };
         let campo = |k: &str| entrada.get(k).and_then(Value::as_str).unwrap_or("");
-        let pm = Some(campo("pm"))
-            .filter(|p| !p.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| relay_config::po_de_en(root));
-        let pid = format!("{}--{pm}--{stamp}-cuota-{rid}", campo("ticket"));
+        let pid = format!("{}--{stamp}-cuota-{rid}", campo("ticket"));
         let mut datos = entrada.clone();
         if let Some(m) = datos.as_object_mut() {
             m.retain(|k, _| !k.starts_with('_') && k != "session");

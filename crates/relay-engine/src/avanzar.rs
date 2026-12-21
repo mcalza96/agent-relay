@@ -220,6 +220,17 @@ pub fn seguimiento(
 }
 
 /// Is the blocking PR still alive (a `delivered` receipt carrying it)?
+/// Wait kind of a registration refused because another live order holds the
+/// ticket's open PR (`de` is that PR): re-checked, like a `merge` wait, as
+/// soon as no delivered receipt holds it.
+pub const ESPERA_PR_AJENA: &str = "pr-ajena";
+
+/// Waits that end when the PR `de` names stops being held by a delivered
+/// receipt.
+fn espera_de_pr(tipo: Option<&str>) -> bool {
+    matches!(tipo, Some("merge" | ESPERA_PR_AJENA))
+}
+
 fn viva(recibos: &[(String, Value)], de: &Value) -> bool {
     recibos
         .iter()
@@ -264,6 +275,12 @@ pub fn aplazar(
                         "tipo": tipo, "de": de, "desde": desde,
                         "intentos": intentos, "proximo": proximo});
     *datos = ctx.proyectar(datos, json!({"espera": espera}), &[]);
+    if tipo == ESPERA_PR_AJENA && !repetida {
+        // Two live orders on one ticket is still the PO's to settle: told
+        // once, then the wait resolves itself when one of them goes.
+        let ticket = ticket_de(entry, datos, id).to_string();
+        ctx.efectos.estado(&ticket, motivo);
+    }
     if tipo == "merge" && !repetida {
         let ticket = ticket_de(entry, datos, id).to_string();
         let pr = de
@@ -525,7 +542,7 @@ pub fn pasar(
                 && texto_lleno(&espera, "tipo").is_some()
                 && campo(&espera, "commit") == campo(&datos, "commit")
                 && num(&espera, "proximo").is_some_and(|p| ctx.ahora < p)
-                && (texto_lleno(&espera, "tipo") != Some("merge")
+                && (!espera_de_pr(texto_lleno(&espera, "tipo"))
                     || viva(recibos, espera.get("de").unwrap_or(&Value::Null)))
             {
                 continue;

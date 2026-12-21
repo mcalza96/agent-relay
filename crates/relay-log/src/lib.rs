@@ -30,6 +30,7 @@ pub mod mandato;
 pub mod merge_auto;
 pub mod notice;
 pub mod objeto;
+pub mod origen;
 pub mod proyeccion;
 pub mod proyectar_recibo;
 mod reducir;
@@ -40,16 +41,18 @@ pub mod retiro;
 pub mod sesiones;
 
 pub use consultas::{
-    aprobaciones, aprobada_cubre, delivery_rows, firmas, firmas_todas, gate_rows, gate_rows_modo,
-    gate_rows_resumen, gate_rows_resumen_tras, head_vigente, head_vigente_at, huellas_recibos,
-    ids_eventos, ids_recibos, lanzamientos, lanzamientos_todos, launches_at, linea_pedido,
-    mergeada_registrada, next_event_id, pedidos_de_pr, pendientes_de, queue_rows, resumen_pr,
-    resumen_ticket, rojos_merge, row_suffix, row_ts, sesiones, sesiones_todas, tickets_desde,
-    ultimo_evento, ultimo_gate_terminado, ultimo_id_evento, vivos, QueueRow,
+    aprobaciones, aprobada_cubre, delivery_rows, detenido_at, detenido_ticket_at, firmas,
+    firmas_todas, gate_rows, gate_rows_modo, gate_rows_resumen, gate_rows_resumen_tras,
+    head_vigente, head_vigente_at, huellas_recibos, ids_eventos, ids_recibos, lanzamientos,
+    lanzamientos_todos, launches_at, linea_pedido, mergeada_registrada, pedidos_de_pr,
+    pendientes_de, queue_rows, resumen_pr, resumen_ticket, rojos_merge, row_suffix, row_ts,
+    sesiones, sesiones_todas, tickets_desde, ultimo_evento, ultimo_gate_terminado,
+    ultimo_id_evento, vivos, QueueRow,
 };
 pub use decision::{latest_ticket_decisions, record_ticket_decision, TicketDecision};
 pub use esquema::{abrir_lectura, conectar, connect_if_present, ruta_db};
 pub use importar::{importar, importar_recibo, importar_seco, Informe, SinMapear};
+pub use origen::Origen;
 pub use proyeccion::{guardar, leer, sembrar};
 pub use proyectar_recibo::{
     discarded_queue_at, live_receipt_path, mostrar_recibo, mostrar_recibos, mostrar_todos,
@@ -61,8 +64,8 @@ pub use proyectar_recibo::{
 };
 pub use registrar::{registrar, registrar_latido, registrar_recibo};
 pub use relaunch_cause::{
-    choice_syntax, discard_usage, launch_usage, parse_relaunch_cause, parse_revision_cause,
-    review_usage, revision_choice_syntax, RELAUNCH_CAUSES, REVISION_CAUSES,
+    discard_usage, launch_usage, parse_revision_cause, review_usage, revision_choice_syntax,
+    REVISION_CAUSES,
 };
 
 /// Tipo reservado al latido del check (M-26/M-95, BUGS.md).

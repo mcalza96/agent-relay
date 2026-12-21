@@ -155,14 +155,22 @@ fn vista(p: &Previo) -> Option<(String, String)> {
         .forja
         .api(&repo, &format!("repos/{nombre}/pulls/{}", p.pr))
         .ok()?;
-    let v =
-        relay_engine_base::merged_watch::PrView::from_rest(&serde_json::from_str(&texto).ok()?)?;
-    let estado = match v.state {
-        relay_engine_base::merged_watch::PrState::Open => "OPEN",
-        relay_engine_base::merged_watch::PrState::Merged => "MERGED",
-        relay_engine_base::merged_watch::PrState::Closed => "CLOSED",
+    let pr: Value = serde_json::from_str(&texto).ok()?;
+    let merged = pr.get("merged").and_then(Value::as_bool).unwrap_or(false);
+    let estado = if merged {
+        "MERGED"
+    } else {
+        match pr.get("state").and_then(Value::as_str)? {
+            "open" => "OPEN",
+            "closed" => "CLOSED",
+            _ => return None,
+        }
     };
-    Some((estado.to_string(), v.head))
+    let head = pr.get("head")?.get("sha")?.as_str()?;
+    // An odd shape or an invalid head sha is doubt (`None`), as the deleted
+    // `PrView::from_rest` answered.
+    relay_core::ids::Sha::nuevo(head.to_string()).ok()?;
+    Some((estado.to_string(), head.to_string()))
 }
 
 /// Paths both sides touched since their base: the candidates for a text

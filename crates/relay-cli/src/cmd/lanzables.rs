@@ -26,7 +26,7 @@ pub fn memo_de(args: &[String]) -> PathBuf {
     if let Some(dir) = tomar(args, "--memo-dir") {
         return PathBuf::from(dir);
     }
-    std::env::temp_dir().join("agent-relay-demanda-memo")
+    relay_engine_base::contexto::memo_dir()
 }
 
 /// Runs the subcommand; returns the process exit code.

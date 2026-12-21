@@ -433,6 +433,13 @@ pub fn avisar_firmas(root: &Path, entorno: &dyn Entorno, git: &dyn Git, ahora_s:
         if data.get("pr_head").and_then(Value::as_str) != Some(head.as_str()) {
             continue;
         }
+        // PREFIRMA-MARCA-TRAS-DEVOLUCION (ronda 2): a head already returned
+        // by the presign stays returned on every tick while it is vigente.
+        // Skipping here keeps `avisar`/`aplicar` from re-running the presign,
+        // resending the return and writing a receipt event per tick.
+        if crate::prefirma_aplicar::devuelta_para_head(&data, &head) {
+            continue;
+        }
         let project = data.get("project").and_then(Value::as_str).unwrap_or("");
         if project.is_empty() {
             continue;
@@ -467,7 +474,7 @@ pub fn avisar_firmas(root: &Path, entorno: &dyn Entorno, git: &dyn Git, ahora_s:
         if !espera.debida {
             continue;
         }
-        let marca = relay_engine_base::firma_ops::marca_de_recibo(&data);
+        let marca = crate::prefirma_aplicar::marca_de_recibo(&data);
         // The launch entry carries the report path (its gestion) and the
         // order's pm; the receipt only carries the delivery. Read the real
         // entry, falling back to the receipt when the log no longer has it.

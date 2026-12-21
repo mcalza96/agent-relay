@@ -41,10 +41,14 @@ fn emitir_entrega_sin_merge(root: &Path, id: &str, entry: &Value) -> Result<(), 
         id: &str,
         evento: &relay_core::evento::Evento,
     ) -> Result<(), String> {
-        let n = relay_log::consultas::next_event_id(base).unwrap_or(1);
-        relay_log::registrar(base, evento, &format!("cerrar-sin-merge/{id}#{n}"), None)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        relay_log::registrar(
+            base,
+            evento,
+            relay_log::Origen::numerado(format!("cerrar-sin-merge/{id}")),
+            None,
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
     }
     let vigente = relay_log::proyeccion::leer(&base, &pid).map_err(|e| e.to_string())?;
     let base_txt = campo("base").ok_or_else(|| format!("{id}: sin base en el lanzamiento"))?;

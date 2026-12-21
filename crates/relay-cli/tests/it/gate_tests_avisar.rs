@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 fn relay(args: &[&str], casa: &Path) -> (i32, String, String) {
     let mut cmd = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")));
     cmd.args(args);
-    cmd.env("SCRUM_TEST_REPO", "1");
+    cmd.env("AGENT_RELAY_TEST_REPO", "1");
     cmd.env("AGENT_RELAY_DIR", casa);
     match cmd.output() {
         Ok(o) => (

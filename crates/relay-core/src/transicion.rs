@@ -94,15 +94,6 @@ fn mismo_pedido(p: &Pedido, e: &Evento) -> Result<(), Rechazo> {
     }
 }
 
-/// Estado final del recibo (`closed`/`discarded`/`superseded`): el único
-/// destino que acepta el cierre histórico.
-fn es_final(estado: &Estado) -> bool {
-    matches!(
-        estado,
-        Estado::Cerrado | Estado::Devuelto | Estado::Descartado
-    )
-}
-
 fn intento_nuevo(p: &Pedido, id: &IntentoId) -> Result<(), Rechazo> {
     if p.intentos().iter().any(|i| i.id() == id) {
         Err(Rechazo::IntentoDuplicado)
@@ -379,7 +370,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
                 | Estado::Caido
                 | Estado::Escalated { .. },
                 destino,
-            ) if es_final(destino) => Ok(mover(p, destino.clone(), vec![])),
+            ) if destino.es_terminal() => Ok(mover(p, destino.clone(), vec![])),
             _ => Err(invalida(p, e)),
         },
         Evento::GateTerminado { head, verde, .. } => match p.estado() {
@@ -500,16 +491,18 @@ fn detener_ultimo(p: &Pedido) -> Vec<Efecto> {
 }
 
 /// Effects of a terminal transition: stop the latest attempt's session and
-/// the request's reviewers, and retire the request's worktree. All are
-/// deduplicated by their outbox key (WORKTREE-AL-CERRAR: one effect, shared
-/// by close and discard; REVISOR-MUERE-CON-PEDIDO: the reviewers stop
-/// before their worktree goes).
+/// the request's reviewers, retire the request's worktree and close its PR.
+/// All are deduplicated by their outbox key (WORKTREE-AL-CERRAR: one effect,
+/// shared by close and discard; REVISOR-MUERE-CON-PEDIDO: the reviewers stop
+/// before their worktree goes; CAUSAS-Y-DESCARTE: one discard policy, the PR
+/// closes as a terminal effect in both entry points).
 fn terminales(p: &Pedido) -> Vec<Efecto> {
     let mut efectos = detener_ultimo(p);
     efectos.push(Efecto::StopReviewers);
     efectos.push(Efecto::RetirarWorktree {
         pedido: p.id().clone(),
     });
+    efectos.push(Efecto::CerrarPr);
     efectos
 }
 

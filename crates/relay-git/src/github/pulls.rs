@@ -13,12 +13,6 @@ use crate::Error;
 /// Detail of a PR the forge reports closed or merged.
 pub const NO_ABIERTO: &str = "el PR ya no está abierto para revisión";
 
-/// Whether `e` says the forge saw the PR closed or merged (not a read failure).
-#[must_use]
-pub fn ya_no_abierto(e: &Error) -> bool {
-    matches!(e, Error::Forja { detalle, .. } if detalle == NO_ABIERTO)
-}
-
 /// The observed identity of a PR (port of `pull_identity`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullIdentity {
@@ -214,13 +208,13 @@ pub fn filtrar_abiertas(forja: &str, pagina: &Value) -> Result<Vec<PullResumida>
     Ok(encontradas)
 }
 
-/// Observed identity of PR `numero` against `main` (port of `pull_identity`).
-pub fn identidad(
+/// The raw PR body, with the origin/forge agreement every read shares:
+/// `identidad` and [`vista`] never gather twice.
+fn leer(
     gh: &(impl GitHub + ?Sized),
     repo: &str,
     numero: u64,
-    require_open: bool,
-) -> Result<PullIdentity, Error> {
+) -> Result<(String, String, String), Error> {
     let origen = gh.repo_visto(repo).map_err(|detalle| Error::Forja {
         args: "config --get remote.origin.url".to_string(),
         detalle,
@@ -241,6 +235,55 @@ pub fn identidad(
             args: format!("api repos/{forja}/pulls/{numero}"),
             detalle,
         })?;
+    Ok((origen, forja, crudo))
+}
+
+/// Observed state of PR `numero`: open, or finished (merged or closed).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Vista {
+    /// Exact head sha the forge reports.
+    pub head: Sha,
+    /// Still open: not merged and not closed.
+    pub abierta: bool,
+    /// The forge merged it (a closed PR with a merge is merged).
+    pub mergeada: bool,
+    /// Merge commit oid, when the forge reports it.
+    pub merge: Option<String>,
+}
+
+/// The PR's state with the same origin/forge checks as [`identidad`], for
+/// the paths that must tell an open PR from a finished one (the merge queue
+/// row that finds its PR already merged). Read failures stay errors: the
+/// caller decides whether doubt runs or stops.
+pub fn vista(gh: &(impl GitHub + ?Sized), repo: &str, numero: u64) -> Result<Vista, Error> {
+    let (_, forja, crudo) = leer(gh, repo, numero)?;
+    let pr: Value = serde_json::from_str(&crudo).map_err(|_| Error::Forja {
+        args: format!("api repos/{forja}/pulls/{numero}"),
+        detalle: "respuesta de PR inválida".to_string(),
+    })?;
+    let merged = pr.get("merged").and_then(Value::as_bool).unwrap_or(false)
+        || texto(pr.get("merged_at")).is_some_and(|m| !m.is_empty());
+    let estado = texto(pr.get("state")).unwrap_or("");
+    let head = texto(pr.get("head").and_then(|h| h.get("sha"))).unwrap_or("");
+    let head = Sha::nuevo(head.to_string()).map_err(Error::Id)?;
+    Ok(Vista {
+        head,
+        abierta: !merged && estado == "open",
+        mergeada: merged,
+        merge: texto(pr.get("merge_commit_sha"))
+            .filter(|s| es_sha40(s))
+            .map(str::to_string),
+    })
+}
+
+/// Observed identity of PR `numero` against `main` (port of `pull_identity`).
+pub fn identidad(
+    gh: &(impl GitHub + ?Sized),
+    repo: &str,
+    numero: u64,
+    require_open: bool,
+) -> Result<PullIdentity, Error> {
+    let (origen, forja, crudo) = leer(gh, repo, numero)?;
     validar_identidad(numero, &origen, &forja, &crudo, require_open)
 }
 
@@ -366,6 +409,66 @@ mod pruebas {
             panic!("la cerrada se rechaza");
         };
         assert!(err.to_string().contains("ya no está abierto"));
+    }
+
+    fn doble_vista(cuerpo: &str) -> FakeGitHub {
+        FakeGitHub::default()
+            .with("repo visto", Ok("owner/app"))
+            .with("repo view", Ok("owner/app"))
+            .with("api repos/owner/app/pulls/7", Ok(cuerpo))
+    }
+
+    #[test]
+    fn vista_lee_abierta_mergeada_y_cerrada() {
+        let head = "a".repeat(40);
+        let merge = "b".repeat(40);
+        for (cuerpo, abierta, mergeada, esperado) in [
+            (
+                format!(
+                    "{{\"number\":7,\"state\":\"open\",\"merged\":false,\"merged_at\":null,\
+                     \"merge_commit_sha\":null,\"head\":{{\"sha\":\"{head}\"}}}}"
+                ),
+                true,
+                false,
+                None,
+            ),
+            (
+                format!(
+                    "{{\"number\":7,\"state\":\"closed\",\"merged\":true,\
+                     \"merged_at\":\"2026-12-21T00:00:00Z\",\"merge_commit_sha\":\"{merge}\",\
+                     \"head\":{{\"sha\":\"{head}\"}}}}"
+                ),
+                false,
+                true,
+                Some(merge.clone()),
+            ),
+            (
+                format!(
+                    "{{\"number\":7,\"state\":\"closed\",\"merged\":false,\"merged_at\":null,\
+                     \"merge_commit_sha\":null,\"head\":{{\"sha\":\"{head}\"}}}}"
+                ),
+                false,
+                false,
+                None,
+            ),
+        ] {
+            let gh = doble_vista(&cuerpo);
+            let Ok(v) = vista(&gh, "/repo", 7) else {
+                panic!("vista de {cuerpo}");
+            };
+            assert_eq!(
+                (v.abierta, v.mergeada, v.merge.as_deref()),
+                (abierta, mergeada, esperado.as_deref()),
+                "{cuerpo}"
+            );
+            assert_eq!(v.head.as_str(), head.as_str(), "{cuerpo}");
+        }
+        // A read failure stays an error: the caller decides.
+        let gh = FakeGitHub::default()
+            .with("repo visto", Ok("owner/app"))
+            .with("repo view", Ok("owner/app"))
+            .with("api repos/owner/app/pulls/7", Err("HTTP 502"));
+        assert!(matches!(vista(&gh, "/repo", 7), Err(Error::Forja { .. })));
     }
 
     #[test]

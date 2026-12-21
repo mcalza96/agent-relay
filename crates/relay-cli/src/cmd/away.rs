@@ -318,12 +318,16 @@ pub trait Mundo {
     fn definido(&self, proyecto: &Path, head: &str, ruta: &str, ultimo: &str) -> bool;
     /// Queue PR `numero` at `head` in the gate queue of `inbox`'s gestion,
     /// the one path to main; `Ok` is the queued row id.
+    /// `candados` is the authorization of the removed asserts this merge
+    /// already checked (each one has a `Replacement:` at head): it is sealed
+    /// on the PR's receipts, the fact the drainer reads.
     fn encolar(
         &self,
         proyecto: &Path,
         inbox: &Path,
         numero: u64,
         head: &str,
+        candados: Option<&str>,
     ) -> Result<String, String>;
     /// Mailbox that merges in the project: the role holding `mergear`
     /// (since 2026-11-24 the PO and the technical role are one, `tecnica`),
@@ -437,17 +441,26 @@ impl Mundo for MundoReal {
         inbox: &Path,
         numero: u64,
         head: &str,
+        candados: Option<&str>,
     ) -> Result<String, String> {
         let gestion = relay_config::gestion_de_args(None, proyecto);
         let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
+        let po = self.po_mailbox(proyecto);
+        // CANDADOS-OK-PERDIDO: the authorization is a fact of the head, sealed
+        // on the PR's receipts by the one writer before the row exists.
+        if let Some(motivo) = candados.filter(|m| !m.trim().is_empty()) {
+            relay_engine::sello_candados::sellar(
+                inbox,
+                numero,
+                head,
+                motivo,
+                None,
+                Some(&po),
+                "away",
+            )?;
+        }
         relay_engine_entrega::merge_encolar::encolar_away(
-            proyecto,
-            inbox,
-            &gestion,
-            numero,
-            head,
-            &self.po_mailbox(proyecto),
-            &relay,
+            proyecto, inbox, &gestion, numero, head, &po, &relay,
         )
     }
 
@@ -515,7 +528,22 @@ pub fn merge_con(mundo: &dyn Mundo, inbox: &str, numero: u64, proyecto: &Path) -
         eprintln!("away merge #{numero}: refused: {motivo}");
         return 1;
     }
-    let fila = match mundo.encolar(proyecto, Path::new(inbox), numero, &pr.head) {
+    // The refusal above already proved every removed assert has its
+    // replacement at head: that check is the authorization, sealed so the
+    // drainer does not refuse the same merge for a missing `candados_ok`.
+    let candados = (borrados > 0).then(|| {
+        format!(
+            "away: {borrados} assert(s) removed, replaced by {}",
+            reemplazos(&pr.cuerpo).join(", ")
+        )
+    });
+    let fila = match mundo.encolar(
+        proyecto,
+        Path::new(inbox),
+        numero,
+        &pr.head,
+        candados.as_deref(),
+    ) {
         Ok(fila) => fila,
         Err(e) => {
             eprintln!("away merge #{numero}: error: {e}");

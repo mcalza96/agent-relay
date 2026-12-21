@@ -226,7 +226,7 @@ fn send(args: &Args, resolved: PathBuf) -> i32 {
 }
 
 /// The native send wakes the addressee (`relay despertar <root> <to>`,
-/// detached); under the suite (`SCRUM_TEST_REPO`) nothing is launched.
+/// detached); under the suite (`AGENT_RELAY_TEST_REPO`) nothing is launched.
 fn despertar(root: &str, to: &str) {
     if relay_core::entorno::en_suite() {
         return;
@@ -502,7 +502,7 @@ One mailbox per PM so they can tell each other what they need to know
   sondeo <inbox> --sesion S --comando CMD
                                     ok, or `sondeo <s>`: same state probe, no news (guard)
   traza <inbox> <mailbox> M-N       where a message got: written, decision, wake, seen, read
-  lanzar <inbox> --ticket ID --prompt <path> --repo <app> [--pm PM-x (obsoleto)] [--retry --causa CAUSA]
+  lanzar <inbox> --ticket ID --prompt <path> --repo <app> [--pm BUZON (obsoleto)] [--retry --causa CAUSA]
                                     queue a dev; the launcher starts it, never by hand
 ";
 

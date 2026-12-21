@@ -249,6 +249,16 @@ impl Estado {
         }
     }
 
+    /// Si el pedido terminó para siempre: el único conjunto terminal del
+    /// sistema (`closed`/`superseded`/`discarded` en el recibo). Es el
+    /// destino que acepta el cierre histórico y el que los lectores de
+    /// recibos excluyen de los vivos vía `relay_log::consultas::es_final`.
+    /// `Mergeado` no: un recibo fusionado aún converge a `Cerrado`.
+    #[must_use]
+    pub fn es_terminal(&self) -> bool {
+        matches!(self, Self::Cerrado | Self::Devuelto | Self::Descartado)
+    }
+
     /// La fase sin datos.
     #[must_use]
     pub fn fase(&self) -> Fase {

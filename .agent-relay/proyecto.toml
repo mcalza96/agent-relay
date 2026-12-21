@@ -11,8 +11,8 @@
 # GATE-6-WORKERS (dueño 2026-12-04 23:4x, D-241): con un gate a la vez (gate_carril_entrega = 0)
 # la suite completa usa 6 intérpretes; 10 núcleos. Medir contra 304 s (G-2796 F, 4 workers).
 gate = [
-  "CARGO_BUILD_JOBS=6 cargo nextest run --workspace --profile ci",
-  "CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets -- -D warnings",
+  "CARGO_BUILD_JOBS=4 cargo nextest run --workspace --profile ci",
+  "CARGO_BUILD_JOBS=4 cargo clippy --workspace --all-targets -- -D warnings",
   "cargo check --workspace --all-targets --target x86_64-pc-windows-gnu",
   "cargo fmt --check",
   'if [ -n "$GATE_BASE" ]; then git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; else cargo deny check; fi',
@@ -25,7 +25,7 @@ gate = [
 # atrape la entrega y no solo el merge.
 # GATE-RUST-LIVIANO: `cargo deny` (licenses, advisories, bans) only judges the
 # manifests and the lockfile, so it runs only when one of them changed.
-# CARGO_BUILD_JOBS caps rustc at 6 of 10 cores, leaving room for the rest.
+# CARGO_BUILD_JOBS caps rustc at 4 of 10 cores: two heavy slots x 4 jobs fit the machine (owner 2026-12-21).
 # GATE-CRATES-BORRADOS: a crate rename deletes directories that still appear in
 # --no-renames; only crates present in the tree can be passed to `-p`. The
 # filter uses `if` so a deleted crate sorted last does not fail the loop.
@@ -56,8 +56,8 @@ gate = [
 gate_entrega = [
   { cmd = "cargo fmt --check", quick = true },
   { cmd = "salida=$(mcview --locks) && ! printf '%s' \"$salida\" | grep -q BROKEN", quick = true },
-  "CARGO_BUILD_JOBS=6 cargo clippy {seleccion} --all-targets -- -D warnings",
-  "CARGO_BUILD_JOBS=6 cargo nextest run --profile ci {seleccion}",
+  "CARGO_BUILD_JOBS=4 cargo clippy {seleccion} --all-targets -- -D warnings",
+  "CARGO_BUILD_JOBS=4 cargo nextest run --profile ci {seleccion}",
   'git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check',
 ]
 # TESTS-ARBOL (SELECCION-ARBOL): tests que leen todo el árbol (`crates/`) y
@@ -262,9 +262,9 @@ build_dirs = ["target"]
 RUSTC_WRAPPER = "sccache"
 CARGO_INCREMENTAL = "0"
 # Each cargo takes every core by default: six devs compiling at once on 10
-# cores pushed the load to 37 (owner 2026-12-09). Three jobs per dev keeps
+# cores pushed the load to 37 (owner 2026-12-09). Four jobs per dev (two heavy slots, owner 2026-12-21) keeps
 # the machine responsive; the gate sets its own CARGO_BUILD_JOBS in `gate`.
-CARGO_BUILD_JOBS = "3"
+CARGO_BUILD_JOBS = "4"
 
 [resources.heavy]
 commands = ["cargo build", "cargo test", "cargo nextest run", "cargo clippy", "cargo check"]
@@ -366,9 +366,16 @@ zonas = ["crates/relay-gate/**", "crates/relay-engine/**",
 # gate (regla 6). En sesión de dev el guard común (`adapters/lib`) rechaza
 # cualquier comando que contenga uno de estos fragmentos, salvo que
 # seleccione (`-p`/`--test`), y nombra `seleccion` como alternativa.
+# DEV-SIN-SUITE-DE-CRATE (dueño 2026-12-21): con `marcadores`, un segmento
+# que empieza con un prefijo de `[tests] runner` y no trae ninguno de estos
+# marcadores es la suite de un crate y también se rechaza, aunque traiga
+# `-p`/`--test`; un marcador presente deja pasar el segmento porque filtra
+# de verdad. `<test>` casa un nombre tras `--` que no empieza con `-`.
+# Sin la clave, la regla se comporta como antes.
 # La lista vive aquí, no en el código: la regla es agnóstica al lenguaje.
 [suite-dev]
 completa = ["cargo test --workspace", "cargo nextest run --workspace"]
+marcadores = ["-E", "--exact", "-- <test>", "test("]
 seleccion = "cargo nextest run --profile ci -p <crate>"
 
 # TESTS-EN-EL-HOOK (dueño 2026-12-20): qué comando es una corrida de tests para
@@ -407,10 +414,13 @@ codigo = ["rs"]
 [revisores]
 n = 2
 lentes = ["inverso", "comportamiento"]
-# LENTE-NUCLEO (SU-2): lentes extra que corren SOLO en heads que tocan una
+# LENTE-NUCLEO (HECHOS-REGISTRO): lentes extra que corren SOLO en heads que tocan una
 # zona [firma], después de `lentes` y sin contar contra `n`. En sombra: su
 # Revisado se mide, pero el veredicto combinado no lo lee hasta FIRMA-ZONAS.
-lentes_zona = ["nucleo"]
+# LENTES-SIN-NUCLEO (dueño 2026-12-21): apagada mientras sea sombra; gastaba
+# un tercio de los tokens de lentes (13,8 M en 83 sesiones desde el 20-12) con
+# recall 54 %. Se vuelve a declarar cuando su veredicto decida.
+lentes_zona = []
 # REVISORES-MEDIDOS (#2152): `relay metricas` mide las lentes contra las
 # devoluciones humanas sobre los últimos `ventana` heads comparables y dice si
 # cumplen este criterio de salida (solo informa; no cambia ningún gate).
@@ -427,3 +437,28 @@ falsas_max = 0.20
 [roles.revisor]
 harness = "opencode"
 modelo = "opencode-go/subq-savant-1.4-free"
+
+# HECHOS-REGISTRO (auditoría AUDITORIA-HECHOS-UNICOS, valores verificados
+# contra main al declarar): un hecho, un dueño; una fuente, un lector.
+# `relay generar` deriva de [fuentes] las primitivas de mcview (bloque
+# generado en mcview.toml); la lente `nucleo` recibe este registro en su
+# prompt. Si una fuente o un hecho no está aquí, se agrega con su dueño
+# y se justifica en el reporte. Las marcas son los literales tal como
+# aparecen como tokens en el código (entre comillas cuando la lectura
+# cruda es el literal de un string).
+[hechos]
+sesion_viva = "relay_engine::reacciones::viveza_de"
+supervisor = "relay_config::rutas::po_con_accion"
+pedido_terminal = "relay_log::consultas::es_final"
+head_pr = "relay_log::consultas::head_vigente"
+cupo = "relay_engine::cupo::reparto"
+dependencia_cerrada = "relay_engine::proyeccion::vista"
+base_diff = "relay_git::base_de_trabajo"
+
+[fuentes]
+session_v2 = { dueno = "relay_harness::tienda", marcas = ["\"session_v2\""] }
+pm_sessions = { dueno = "relay_avisos::identidad", marcas = ["\".pm-sessions.json\""] }
+status_md = { dueno = "relay_board::filas", marcas = ["\"STATUS.md\""] }
+gh_pulls = { dueno = "relay_git::github::pulls", marcas = ["pulls"] }
+delivery_json = { dueno = "relay_log::proyectar_recibo", marcas = ["\".delivery\""] }
+eventos_db = { dueno = "relay_log::esquema", marcas = ["\"eventos.db\""] }

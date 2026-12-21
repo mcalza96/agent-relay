@@ -17,12 +17,12 @@ use serde_json::{json, Map, Value};
 
 use crate::Error;
 
-/// Estados finales: no cuentan como vivos. Ambas grafías cuentan;
-/// [`normalizar`] las unifica y los lectores comparan la forma normalizada.
-pub const FINALES: &[&str] = &["closed", "discarded", "superseded", "dropped"];
-
-/// Estados finales en grafía canónica.
-pub const FINALES_CANONICOS: &[&str] = &["integrated", "superseded", "discarded", "closed"];
+/// Estados finales en grafía canónica: las grafías de recibo de los
+/// estados terminales de `relay_core::estado::Estado::es_terminal`, el
+/// único dueño del conjunto. Solo alimenta el SQL ([`finales_sql`], que
+/// suma las grafías viejas vía [`estados_sql`]); el veredicto en código
+/// es [`es_final`], construido sobre `es_terminal`.
+pub const FINALES_CANONICOS: &[&str] = &["closed", "superseded", "discarded"];
 
 /// Una grafía vieja a la canónica (`descartado` → `discarded`,
 /// `bloqueado` → `blocked`, `cerrado` → `closed`, `dropped` → `discarded`).
@@ -79,7 +79,7 @@ fn normalizar_ts(fila: &mut Value) {
 }
 
 /// Toda grafía de `estados` (canónica o vieja), citada para SQL:
-/// `'integrated', 'superseded', …`. Las consultas la derivan de aquí en vez
+/// `'closed', 'cerrado', …`. Las consultas la derivan de aquí en vez
 /// de repetir la lista.
 pub(crate) fn estados_sql(estados: &[&str]) -> String {
     estados
@@ -103,11 +103,14 @@ pub(crate) fn finales_sql() -> String {
     estados_sql(FINALES_CANONICOS)
 }
 
-/// ¿Estado final? Compara la forma normalizada: `descartado` y `discarded`
-/// cuentan igual, sin listas gemelas en cada lector.
+/// ¿Estado final? Traduce la grafía de recibo al estado del enum con el
+/// traductor común y pregunta a `Estado::es_terminal`, el único dueño
+/// del conjunto: `descartado`, `dropped` y `discarded` cuentan igual,
+/// sin listas gemelas en cada lector. Lo desconocido no es final.
 #[must_use]
 pub fn es_final(estado: &str) -> bool {
-    FINALES_CANONICOS.contains(&normalizar(estado))
+    relay_core::estado::Estado::desde_legacy(normalizar(estado), ".delivery")
+        .is_ok_and(|e| e.es_terminal())
 }
 
 /// Sufijo vigente (solo `.delivery`).
@@ -541,9 +544,12 @@ pub fn row_suffix(base: &Connection, id: &str) -> Option<String> {
     consulta.query_row([id], |fila| fila.get(0)).ok()
 }
 
-/// Next free `eventos.id`: writers number their `origen` with it to
-/// keep the UNIQUE constraint, so `MAX(id)` stays in this crate.
-pub fn next_event_id(base: &Connection) -> Result<i64, Error> {
+/// Next free `eventos.id`, read inside the writer's own `Immediate`
+/// transaction by the writers of this crate (`Origen::resolver`, `gate`,
+/// `merge_auto`): the numbering of `eventos.origen` lives only here, and
+/// only inside that transaction — reading it beforehand races other
+/// writers onto the same origin. Not public API.
+pub(crate) fn next_event_id(base: &Connection) -> Result<i64, Error> {
     Ok(
         base.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM eventos", [], |fila| {
             fila.get(0)
@@ -967,17 +973,20 @@ pub fn sesiones(base: &Connection) -> Result<Vec<Value>, Error> {
 /// Launch records: receipts carrying a `session`, oldest first. The
 /// receipt carries the launch fields, so the table row answers the keys.
 pub fn lanzamientos(base: &Connection) -> Result<Vec<Value>, Error> {
+    // Sorted here, not by `ORDER BY`: with the capped page cache SQLite's
+    // sorter spilled the whole payload to temp files on every call (the
+    // motor's busiest read, MOTOR-OCIOSO).
     let mut consulta = base.prepare(
-        "SELECT datos FROM recibos
-         WHERE json_extract(datos, '$.session') IS NOT NULL
-         ORDER BY ts, id",
+        "SELECT ts, id, datos FROM recibos
+         WHERE json_extract(datos, '$.session') IS NOT NULL",
     )?;
-    let textos: Vec<String> = consulta
-        .query_map([], |fila| fila.get(0))?
+    let mut filas: Vec<(String, String, String)> = consulta
+        .query_map([], |fila| Ok((fila.get(0)?, fila.get(1)?, fila.get(2)?)))?
         .collect::<Result<Vec<_>, _>>()?;
-    textos
+    filas.sort_unstable_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    filas
         .iter()
-        .map(|t| {
+        .map(|(_, _, t)| {
             serde_json::from_str::<Value>(t).map_err(|e| Error::Json {
                 motivo: format!("launch record is not JSON: {e}"),
             })
@@ -1019,12 +1028,39 @@ pub fn launches_at(root: &Path) -> Vec<Value> {
     )
 }
 
+/// Whether the receipt of `id` carries the proven-stop state
+/// (`detencion: detenido`, written by the one stop door in relay-engine).
+/// The prompt gates (drain, wake, watcher resume, idle push) read this one
+/// fact: a stopped request's session takes no new prompt until a relaunch
+/// (a new request id) replaces it.
+#[must_use]
+pub fn detenido_at(root: &Path, id: &str) -> bool {
+    crate::receipt_at(root, id)
+        .is_some_and(|r| r.get("detencion").and_then(Value::as_str) == Some("detenido"))
+}
+
+/// Whether the latest dev request of `ticket` is proven stopped (see
+/// [`detenido_at`]). Reviewer entries (`REV-…`) are not the dev's request.
+#[must_use]
+pub fn detenido_ticket_at(root: &Path, ticket: &str) -> bool {
+    fn campo<'a>(e: &'a Value, k: &str) -> Option<&'a str> {
+        e.get(k).and_then(Value::as_str)
+    }
+    let Some(entry) = launches_at(root).into_iter().rev().find(|e| {
+        campo(e, "ticket") == Some(ticket)
+            && !campo(e, "id").is_some_and(|id| id.starts_with("REV-"))
+    }) else {
+        return false;
+    };
+    campo(&entry, "id").is_some_and(|id| detenido_at(root, id))
+}
+
 #[must_use]
 pub fn lanzamientos_todos(base: Option<&Connection>, raiz: &Path) -> Vec<Value> {
-    let tabla: BTreeMap<String, Value> = base
-        .and_then(|b| lanzamientos(b).ok())
-        .unwrap_or_default()
-        .into_iter()
+    // One read of the table serves both the merge and the tail below.
+    let filas_tabla: Vec<Value> = base.and_then(|b| lanzamientos(b).ok()).unwrap_or_default();
+    let tabla: BTreeMap<String, &Value> = filas_tabla
+        .iter()
         .filter_map(|fila| {
             let id = fila.get("id").and_then(Value::as_str).map(str::to_string);
             id.map(|id| (id, fila))
@@ -1053,17 +1089,13 @@ pub fn lanzamientos_todos(base: Option<&Connection>, raiz: &Path) -> Vec<Value> 
             vistos.insert(id.to_string());
         }
     }
-    if let Some(b) = base {
-        if let Ok(filas) = lanzamientos(b) {
-            for fila in filas {
-                let id = fila.get("id").and_then(Value::as_str).unwrap_or("");
-                if !vistos.contains(id) {
-                    if !id.is_empty() {
-                        vistos.insert(id.to_string());
-                    }
-                    out.push(fila);
-                }
+    for fila in &filas_tabla {
+        let id = fila.get("id").and_then(Value::as_str).unwrap_or("");
+        if !vistos.contains(id) {
+            if !id.is_empty() {
+                vistos.insert(id.to_string());
             }
+            out.push(fila.clone());
         }
     }
     out
@@ -1609,7 +1641,6 @@ mod finales_tests {
     fn finales_sql_names_every_spelling_es_final_accepts() {
         let sql = finales_sql();
         for e in [
-            "integrated",
             "superseded",
             "discarded",
             "closed",
@@ -1621,6 +1652,12 @@ mod finales_tests {
             assert!(sql.contains(&format!("'{e}'")), "{e} en {sql}");
         }
         assert!(!sql.contains("'blocked'") && !sql.contains("'bloqueado'"));
+        // `integrated`/`mergeado`/`integrado` leen `Mergeado`, que no es
+        // terminal: el recibo fusionado aún converge a `Cerrado`.
+        for e in ["integrated", "mergeado", "integrado"] {
+            assert!(!es_final(e), "{e} no es final");
+            assert!(!sql.contains(&format!("'{e}'")), "{e} fuera de {sql}");
+        }
     }
 
     // PUNTO-UNICO-MERGE: every approval answers with its head and source;

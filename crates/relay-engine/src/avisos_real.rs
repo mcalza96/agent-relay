@@ -107,14 +107,17 @@ impl Entorno for EntornoReal {
         let Ok(c) = ruteo::validar_clase(clase) else {
             return Vec::new();
         };
+        // Supervisor único: técnico, resultado y bloqueo land on the
+        // supervisor (the role that merges), never on a PM mailbox read
+        // from the order record.
+        if matches!(
+            c,
+            ruteo::Clase::Tecnico | ruteo::Clase::Resultado | ruteo::Clase::Bloqueo
+        ) {
+            return vec![po_con_accion(&self.root, "mergear")];
+        }
         match c.rol() {
             "al-dueno" => vec![self.asistente()],
-            "pm" => pedido(&self.root, ticket, pr)
-                .get("pm")
-                .and_then(Value::as_str)
-                .filter(|b| !b.is_empty())
-                .map(|b| vec![b.to_string()])
-                .unwrap_or_default(),
             "firma" => buzon_firma(&self.root, &pedido(&self.root, ticket, pr), pr),
             rol => buzon_de_rol_en(&self.root, rol).into_iter().collect(),
         }

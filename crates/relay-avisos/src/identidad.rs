@@ -3,6 +3,13 @@
 //! Capacity is rebuilt from the session registry: the registry decides,
 //! an environment claim alone never accredits. `desde_sesion` returns the
 //! mailbox and session the launcher uses.
+//!
+//! The registry is generic per mailbox (PO, técnica, dev, … above all):
+//! the historic `.pm-sessions.json` name stays only as the file name.
+//! `PM-*` entries found in an old registry are inert legacy data — no
+//! role resolves them any more — and removing them from a live
+//! `<gestion>/inbox/.pm-sessions.json` is a maintenance script with a
+//! backup, outside this code and outside the gate (RETIRO-PMS-CODIGO).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -11,7 +18,9 @@ use serde_json::{Map, Value};
 
 use crate::Error;
 
-/// Name of the session registry inside an inbox root.
+/// Name of the session registry inside an inbox root. The registry is
+/// generic per mailbox; the `pm` in the file name is historic and no new
+/// entry is minted for a PM identity (see the module docs).
 pub const REGISTRO_SESIONES: &str = ".pm-sessions.json";
 
 /// Registry field carrying the agent token relay minted
@@ -491,7 +500,8 @@ fn precompuesta(c: char) -> Option<&'static str> {
     }
 }
 
-/// Explicit identity in the first prompt: `TO: <mailbox>` or `Eres PM-<line>`.
+/// Explicit identity in the first prompt: `TO: <mailbox>` or `Eres PO`.
+/// A PM identity is never minted from a prompt (RETIRO-PMS-CODIGO).
 #[must_use]
 pub fn destinatario_de(prompt: &str) -> Option<String> {
     let recorte = prompt.trim_start_matches(|c: char| c.is_whitespace() || "\"'".contains(c));
@@ -512,16 +522,14 @@ pub fn destinatario_de(prompt: &str) -> Option<String> {
     resto = quita_prefijo_insensible(resto, "el ")
         .or_else(|| quita_prefijo_insensible(resto, "la "))
         .unwrap_or(resto);
-    for prefijo in ["PM-", "Director-"] {
-        if let Some(cola) = resto.strip_prefix(prefijo) {
-            let fin = cola
-                .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-' || c == '.'))
-                .unwrap_or(cola.len());
-            if fin > 0 {
-                return Some(plain(&format!("{prefijo}{}", &cola[..fin])));
-            }
-            return None;
+    if let Some(cola) = resto.strip_prefix("Director-") {
+        let fin = cola
+            .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-' || c == '.'))
+            .unwrap_or(cola.len());
+        if fin > 0 {
+            return Some(plain(&format!("Director-{}", &cola[..fin])));
         }
+        return None;
     }
     if let Some(cola) = resto.strip_prefix("PO") {
         if termina(cola.chars().next()) {
@@ -757,11 +765,11 @@ mod pruebas {
 
     #[test]
     fn destinatario_del_primer_prompt() {
-        assert_eq!(
-            destinatario_de("TO: PM-x haz esto"),
-            Some("PM-x".to_string())
-        );
-        assert_eq!(destinatario_de("Eres PM-ui"), Some("PM-ui".to_string()));
+        assert_eq!(destinatario_de("TO: PO haz esto"), Some("PO".to_string()));
+        // Candado RETIRO-PMS-CODIGO: `Eres PM-<línea>` no longer mints a
+        // PM identity; the supervisor prompt is `Eres PO`.
+        assert_eq!(destinatario_de("Eres PM-ui"), None);
+        assert_eq!(destinatario_de("Eres PO"), Some("PO".to_string()));
         assert_eq!(destinatario_de("hola"), None);
     }
 }

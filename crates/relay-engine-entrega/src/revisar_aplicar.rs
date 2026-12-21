@@ -72,10 +72,14 @@ fn registrar_en_log(
             &format!("revisar-semilla/{id}"),
         )?;
     }
-    let n = relay_log::next_event_id(&base).map_err(|e| e.to_string())?;
-    relay_log::registrar(&mut base, &evento, &format!("revisar:{id}#{n}"), None)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    relay_log::registrar(
+        &mut base,
+        &evento,
+        relay_log::Origen::numerado(format!("revisar:{id}")),
+        None,
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 /// Records `Devuelto` through the single writer with the reviewer as actor:
@@ -293,12 +297,14 @@ pub fn anular(root: &Path, id: &str, motivo: &str, por: &str) -> Result<Value, S
         actor: Actor::nuevo(por).map_err(|e| e.to_string())?,
         en: Instante::nuevo(fecha.clone()).map_err(|e| e.to_string())?,
     };
-    let n = relay_log::next_event_id(&base).map_err(|e| e.to_string())?;
-    relay_log::registrar(&mut base, &evento, &format!("revisar-anula:{id}#{n}"), None)
-        .map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(
-        relay_engine_base::lanzador::tick::qdir(root).join(format!("{id}.json")),
-    );
+    relay_log::registrar(
+        &mut base,
+        &evento,
+        relay_log::Origen::numerado(format!("revisar-anula:{id}")),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(relay_engine_base::lanzador::tick::qdir(root).join(format!("{id}.json")));
     let mut datos = Map::new();
     datos.insert("pr".into(), json!(pr.get()));
     datos.insert("pr_head".into(), json!(head));

@@ -4,8 +4,9 @@
 
 use relay_core::entorno::Proceso;
 use relay_core::testkit::FakeProcess;
-use relay_engine_lanzador::lanzador::vigia::{Ojos, Vigia};
+use relay_engine_lanzador::lanzador::vigia::{Fondo, Ojos, Vigia};
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 #[derive(Default)]
@@ -22,6 +23,14 @@ struct Falso {
     avisos: Vec<String>,
     textos: Vec<String>,
     registro: Vec<String>,
+    /// The dev's own commands still alive after its CLI ended.
+    fondo: Vec<Fondo>,
+    /// Commands already resumed (the once-per-command mark).
+    reanudados: BTreeSet<String>,
+    /// Resume messages the harness took.
+    reanudado: Vec<String>,
+    /// The harness refuses the resume.
+    rehusar: bool,
 }
 
 impl Ojos for Falso {
@@ -34,6 +43,22 @@ impl Ojos for Falso {
     fn proceso_vivo(&self, vigilado: u32) -> bool {
         self.proceso_pid.set(vigilado);
         self.proceso
+    }
+    fn fondo(&self, _vigilado: u32) -> Vec<Fondo> {
+        self.fondo.clone()
+    }
+    fn reanudar(&mut self, mensaje: &str) -> bool {
+        if self.rehusar {
+            return false;
+        }
+        self.reanudado.push(mensaje.to_string());
+        true
+    }
+    fn ya_reanudado(&self, clave: &str) -> bool {
+        self.reanudados.contains(clave)
+    }
+    fn marcar_reanudado(&mut self, clave: &str) {
+        self.reanudados.insert(clave.to_string());
     }
     fn avisar(&mut self, clase: &str, texto: &str) {
         self.avisos.push(format!(
@@ -177,4 +202,117 @@ fn a_live_dev_process_holds_the_silence_and_restarts_the_clock_when_it_ends() {
     sincronizar(&o, &mut p);
     v.silencio(&mut o, &mut p);
     assert_eq!(o.registro, vec!["silencio 60"]);
+}
+
+/// DEV-NO-CIERRA-ESPERANDO: a turn that ends with its own command alive is
+/// resumed in the same session, once per command, instead of ending the
+/// request; a command already resumed never repeats.
+#[test]
+fn a_turn_ending_with_its_own_command_alive_resumes_once() {
+    let mut o = Falso {
+        fondo: vec![Fondo {
+            clave: "200:1000".into(),
+            comando: "cargo nextest -p relay-engine".into(),
+        }],
+        ..Falso::default()
+    };
+    let mut p = dormido(1_000);
+    sincronizar(&o, &mut p);
+    Vigia::nuevo("ses_f", "T", "PM-x", 60, 30.0, 10.0, false).vigilar(
+        &mut o,
+        &mut p,
+        Duration::from_secs(1),
+    );
+    assert_eq!(o.reanudado.len(), 1, "{:?}", o.reanudado);
+    assert!(
+        o.reanudado[0].contains("cargo nextest -p relay-engine"),
+        "{}",
+        o.reanudado[0]
+    );
+    assert_eq!(o.registro, vec!["reanudado 0"]);
+    // A second watcher over the same command: the mark keeps it to once.
+    let mut p2 = dormido(1_000);
+    sincronizar(&o, &mut p2);
+    Vigia::nuevo("ses_f", "T", "PM-x", 60, 30.0, 10.0, false).vigilar(
+        &mut o,
+        &mut p2,
+        Duration::from_secs(1),
+    );
+    assert_eq!(o.reanudado.len(), 1);
+}
+
+/// DEV-NO-CIERRA-ESPERANDO: a shell and its child are two rows of the same
+/// command: one CLI end resumes once, naming both, and marks both keys.
+#[test]
+fn a_shell_and_its_child_resume_once_with_all_commands() {
+    let mut o = Falso {
+        fondo: vec![
+            Fondo {
+                clave: "200:1000".into(),
+                comando: "/bin/zsh -c while sleep 5".into(),
+            },
+            Fondo {
+                clave: "201:1000".into(),
+                comando: "cargo nextest -p relay-engine".into(),
+            },
+        ],
+        ..Falso::default()
+    };
+    let mut p = dormido(1_000);
+    sincronizar(&o, &mut p);
+    Vigia::nuevo("ses_i", "T", "PM-x", 60, 30.0, 10.0, false).vigilar(
+        &mut o,
+        &mut p,
+        Duration::from_secs(1),
+    );
+    assert_eq!(o.reanudado.len(), 1, "{:?}", o.reanudado);
+    assert!(
+        o.reanudado[0].contains("/bin/zsh -c while sleep 5")
+            && o.reanudado[0].contains("cargo nextest -p relay-engine"),
+        "{}",
+        o.reanudado[0]
+    );
+    assert!(
+        o.reanudados.contains("200:1000") && o.reanudados.contains("201:1000"),
+        "{:?}",
+        o.reanudados
+    );
+    assert_eq!(o.registro, vec!["reanudado 0", "reanudado 0"]);
+}
+
+/// Without background work the request ends as before: no resume, no line.
+#[test]
+fn a_turn_without_background_ends_as_before() {
+    let mut o = Falso::default();
+    let mut p = dormido(1_000);
+    sincronizar(&o, &mut p);
+    Vigia::nuevo("ses_g", "T", "PM-x", 60, 30.0, 10.0, false).vigilar(
+        &mut o,
+        &mut p,
+        Duration::from_secs(1),
+    );
+    assert!(o.reanudado.is_empty());
+    assert!(o.registro.is_empty());
+}
+
+/// A refused resume is not marked: the next watcher tries again.
+#[test]
+fn a_refused_resume_is_not_marked() {
+    let mut o = Falso {
+        fondo: vec![Fondo {
+            clave: "300:1000".into(),
+            comando: "cargo clippy".into(),
+        }],
+        rehusar: true,
+        ..Falso::default()
+    };
+    let mut p = dormido(1_000);
+    sincronizar(&o, &mut p);
+    Vigia::nuevo("ses_h", "T", "PM-x", 60, 30.0, 10.0, false).vigilar(
+        &mut o,
+        &mut p,
+        Duration::from_secs(1),
+    );
+    assert!(o.reanudado.is_empty());
+    assert!(!o.reanudados.contains("300:1000"));
 }

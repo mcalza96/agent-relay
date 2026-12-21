@@ -47,14 +47,12 @@ impl Clase {
             Self::Autorizacion => "tecnica",
             Self::Decision => "po",
             Self::AlDueno => "al-dueno",
-            Self::Tecnico => "pm",
-            Self::Resultado => "pm",
+            Self::Tecnico => "po",
+            Self::Resultado => "po",
             Self::Estado => "po",
-            // FLUJO-BLOQUEO-SOLO-PM: el bloqueo del dev llega solo a su PM
-            // (el `--to` original); el PM escala a diseño con mensaje propio.
-            // Un bloqueo de sistema sin PM resoluble cae a `al-dueno`
-            // (fail-closed en `envio`), nunca al buzón del PO.
-            Self::Bloqueo => "pm",
+            // Supervisor único: técnico, resultado y bloqueo van al
+            // supervisor (el rol `po` que mergea), nunca a un buzón PM.
+            Self::Bloqueo => "po",
         }
     }
 
@@ -180,10 +178,10 @@ mod pruebas {
                 ("autorizacion", "tecnica", "buzon-despierta"),
                 ("decision", "po", "buzon-despierta"),
                 ("al-dueno", "al-dueno", "buzon-despierta"),
-                ("tecnico", "pm", "buzon-despierta"),
-                ("resultado", "pm", "buzon-silencioso"),
+                ("tecnico", "po", "buzon-despierta"),
+                ("resultado", "po", "buzon-silencioso"),
                 ("estado", "po", "consultable"),
-                ("bloqueo", "pm", "buzon-despierta"),
+                ("bloqueo", "po", "buzon-despierta"),
             ]
         );
     }

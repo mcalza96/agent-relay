@@ -188,7 +188,7 @@ fn plan_matches_the_configure_branches() {
             },
             "ses_fresh"
         ),
-        Plan::Refuse("usa el buzón PO o PM-<línea>".to_string())
+        Plan::Refuse("usa el buzón PO o el de un rol declarado".to_string())
     );
     // Adopt over a different previous needs `--reemplazar`.
     assert_eq!(

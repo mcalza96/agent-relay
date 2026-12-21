@@ -39,8 +39,9 @@ pub const PREFIJO: &str = "REV-";
 pub const LENTE_INVERSO: &str = "inverso";
 /// Behavior lens: duplicates, edge cases, mixed changes, unmet claims.
 pub const LENTE_COMPORTAMIENTO: &str = "comportamiento";
-/// Core lens: the SU-2 invariants, only on heads touching a `[firma]` zone
-/// and in shadow (it is measured, never read by the combined verdict) until
+/// Core lens: the declared registry ([hechos]/[fuentes],
+/// HECHOS-REGISTRO), only on heads touching a `[firma]` zone and in
+/// shadow (it is measured, never read by the combined verdict) until
 /// FIRMA-ZONAS.
 pub const LENTE_NUCLEO: &str = "nucleo";
 /// The prompt template, versioned in this repo (English, no machine paths):
@@ -62,6 +63,14 @@ pub fn es_entrada(entry: &Value) -> bool {
     entry.get("rol").and_then(Value::as_str) == Some(ROL)
 }
 
+/// Is this request id a review round's? The prefix survives where the
+/// `rol` field does not (a launch record keeps only the fields of
+/// `registrar::CAMPOS`).
+#[must_use]
+pub fn es_id_revision(id: &str) -> bool {
+    id.starts_with(PREFIJO)
+}
+
 /// Is this launch record or receipt a review round's, never the dev's own?
 /// The `rol` field when it survived, else the request-id prefix (a launch
 /// record keeps only the fields of `registrar::CAMPOS`): a reviewer's session
@@ -72,7 +81,7 @@ pub fn es_revision(datos: &Value) -> bool {
         || datos
             .get("id")
             .and_then(Value::as_str)
-            .is_some_and(|id| id.starts_with(PREFIJO))
+            .is_some_and(es_id_revision)
 }
 
 /// Request id of one lens over one head: unique per (pedido, head, lens).
@@ -198,9 +207,13 @@ fn cambios(e: &Encargo<'_>, salida: Option<&Value>) -> String {
 pub fn lente_guia(lente: &str) -> String {
     match lente {
         LENTE_INVERSO => "Reverse walk of what the diff deletes. For every product symbol whose \
-caller or test the diff removes, confirm with `git grep -n -w <symbol> <head> -- crates` that a \
-product use remains: not its definition, a `use`/`pub use`, an `impl` of its own type, a comment \
-or a test. Also: an assertion removed without a replacement assertion covering the same behavior \
+caller or test the diff removes, answer whether a product use remains with \
+`mcview --orient <symbol>`: its firm-evidence users count as product uses, ambiguous-name \
+matches do not settle it alone; not its definition, a `use`/`pub use`, an `impl` of its own \
+type, a comment or a test. Cite the mcview line in each finding. Use \
+`git grep -n -w <symbol> <head> -- crates` only to confirm a case mcview does not resolve, or \
+if `mcview` is not on PATH in the worktree, in which case fall back to `git grep`: there is \
+no broken lens without mcview. Also: an assertion removed without a replacement assertion covering the same behavior \
 is a coverage finding. Enum variants, constructors and fields count too. Then account for every \
 assertion the diff removes from a test file: one `candados` entry per removed assertion line \
 (shape in Output), `replaced` when another assertion covers the same behavior, `dead_code` when \
@@ -214,28 +227,40 @@ check the dev's answer: does every caller still get what it needs from the new b
 cases of the functions the diff changes or adds: empty, one element, error path, boundary, and \
 the other arms of a `match` or `if` the diff touched. (3) Mixed changes: unrelated edits hidden in \
 the same commit. (4) Claims: what the commit message says it does versus what the diff does. Do \
-not search the repository for duplicates: the delivery already checked them. Read the diff, the \
-listed callers and the files they name; search wider only to confirm a finding you already have."
+not search the repository for duplicates: the delivery already checked them. Reading scope: \
+the diff, the listed callers of «Changed code» and the files those callers name — nothing \
+wider by default. Any read or search outside that scope is only to confirm a finding you \
+already have, and the finding says so."
             .to_string(),
-        LENTE_NUCLEO => "Core lens: the SU-2 invariants, checked against the diff and the files \
-it touches. (1) Events as the single truth: every state change is an event written through the \
-one writer; a second source of truth (a mutable file, a receipt, a projection treated as \
-authoritative) is a finding. (2) One act, one event, one checkpoint: an act emits exactly one \
-event and passes one checkpoint; a duplicate write, a second notice for the same fact or a \
-parallel decision path is a finding. (3) Pedido ≠ intento: an order and its attempt are distinct \
-identities; code that mixes them is a finding. (4) The core stays agnostic: adapters and external \
-tools live at the edge; a core module that names one is a finding. (5) Rust without twins: one \
-home for each piece of logic; a copy, a compatibility shim or a second reader of the same data is \
-a finding. (6) The net lowers: the change removes more code and checks than it adds; a change that \
-only adds branches, layers or checks without deleting what it replaces is a finding. Every \
-finding needs archivo:línea in the head and literal evidence; no style preferences and no generic \
-missing tests."
+        LENTE_NUCLEO => "Core lens: one fact, one owner; one source, one reader. The \
+registry in «Registro vigente» is the law, checked against the diff and the files it \
+touches: a second decider of a registered fact, a second reader or writer of a \
+registered source, or a new unregistered external source read or fact decided is a \
+finding. Every finding needs archivo:línea in the head and literal evidence; no \
+style preferences and no generic missing tests."
             .to_string(),
         otra => format!(
             "Lens `{otra}`: report only defects the diff supports, each with archivo:línea and \
 literal evidence."
         ),
     }
+}
+
+/// The `nucleo` guide with the declared registry appended
+/// (HECHOS-REGISTRO): the lens judges against `[hechos]`/`[fuentes]` as
+/// read from the project's `proyecto.toml` today, never against a
+/// second copy in prose. An absent registry is said, not hidden.
+#[must_use]
+pub fn guia_nucleo_con_registro(registro: &str) -> String {
+    let cuerpo = if registro.trim().is_empty() {
+        "(sin registro declarado: [hechos]/[fuentes] ausentes en proyecto.toml)"
+    } else {
+        registro.trim()
+    };
+    format!(
+        "{}\n\n## Registro vigente ([hechos]/[fuentes])\n\n{cuerpo}",
+        lente_guia(LENTE_NUCLEO)
+    )
 }
 
 /// Renders the template: every `{{clave}}` is replaced; unknown ones are left.
@@ -331,7 +356,18 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
         }
         let salida = dir.join(format!("{id}.json"));
         let prompt = dir.join(format!("{id}.prompt.md"));
-        let (guia, destino) = (lente_guia(lente), salida.to_string_lossy().to_string());
+        // HECHOS-REGISTRO: the core lens receives the registry in force,
+        // read once per round from the project's config.
+        let guia = if lente == LENTE_NUCLEO {
+            guia_nucleo_con_registro(
+                &proyecto::leer(e.project)
+                    .map(|c| c.registro_hechos())
+                    .unwrap_or_default(),
+            )
+        } else {
+            lente_guia(lente)
+        };
+        let destino = salida.to_string_lossy().to_string();
         let (diff, huer, cambios) = ronda.get_or_insert_with(|| {
             let (huer, json) = huerfanas(e.workdir, e.base);
             (
@@ -940,8 +976,15 @@ fn resumen(dir: &Path, pedido: &str, head: &str, lentes: &[String], decision: &s
     lineas.join("\n")
 }
 
-/// The verdict file of one lens over `head`, parsed.
-fn veredicto_de(dir: &Path, pedido: &str, head: &str, lente: &str) -> Result<Veredicto, String> {
+/// The verdict file of one lens over `head`, parsed: the one reader of a
+/// `REV-<pedido>--<head12>--<lente>.json` file, shared by the round summary
+/// and by the rework's findings (`crate::rework::hallazgos`).
+pub(crate) fn veredicto_de(
+    dir: &Path,
+    pedido: &str,
+    head: &str,
+    lente: &str,
+) -> Result<Veredicto, String> {
     let ruta = dir.join(format!("{}.json", id(pedido, head, lente)));
     std::fs::read_to_string(&ruta)
         .map_err(|e| e.to_string())
@@ -1377,10 +1420,14 @@ fn registrar_evento(
     evento: &relay_core::evento::Evento,
 ) -> Result<(), String> {
     let mut base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
-    let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-    relay_log::registrar(&mut base, evento, &format!("revisor#{pedido}#{n}"), None)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    relay_log::registrar(
+        &mut base,
+        evento,
+        relay_log::Origen::numerado(format!("revisor#{pedido}")),
+        None,
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 /// Whether the round of `head` was already decided (its `RoundDecided`).
@@ -2365,23 +2412,80 @@ mod pruebas {
         assert!(!guia.contains("search by purpose"), "{guia}");
     }
 
-    // LENTE-NUCLEO (d): la guía cita los invariantes de SU-2, exige
-    // archivo:línea por hallazgo y no nombra harness (el núcleo es agnóstico).
+    // LENTES-CON-MCVIEW: the reverse lens answers «does a product use
+    // remain?» with `mcview --orient` first; `git grep` only confirms a
+    // case mcview does not resolve, and is the fallback when mcview is
+    // not on PATH in the worktree.
     #[test]
-    fn la_guia_de_nucleo_cita_su2_y_no_nombra_harness() {
+    fn the_reverse_guide_asks_mcview_first_and_falls_back_to_git_grep() {
+        let guia = lente_guia(LENTE_INVERSO);
+        assert!(guia.contains("`mcview --orient <symbol>`"), "{guia}");
+        assert!(guia.contains("firm-evidence"), "{guia}");
+        assert!(guia.contains("ambiguous-name"), "{guia}");
+        assert!(
+            guia.find("`mcview --orient <symbol>`")
+                < guia.find("`git grep -n -w <symbol> <head> -- crates`"),
+            "mcview is the first step, git grep is not ordered first: {guia}"
+        );
+        assert!(!guia.contains("confirm with `git grep"), "{guia}");
+        assert!(
+            guia.contains("only to confirm a case mcview does not resolve"),
+            "{guia}"
+        );
+        assert!(guia.contains("not on PATH"), "{guia}");
+        assert!(guia.contains("fall back to `git grep`"), "{guia}");
+        assert!(guia.contains("Cite the mcview line"), "{guia}");
+    }
+
+    // LENTES-CON-MCVIEW: the behavior lens names its reading scope in
+    // the guide; anything outside it only confirms a finding already
+    // had, and the finding says so.
+    #[test]
+    fn the_behavior_guide_caps_reading_to_its_scope() {
+        let guia = lente_guia(LENTE_COMPORTAMIENTO);
+        assert!(guia.contains("Reading scope"), "{guia}");
+        assert!(guia.contains("the diff"), "{guia}");
+        assert!(guia.contains("listed callers of «Changed code»"), "{guia}");
+        assert!(guia.contains("files those callers name"), "{guia}");
+        assert!(
+            guia.contains("only to confirm a finding you already have"),
+            "{guia}"
+        );
+        assert!(guia.contains("the finding says so"), "{guia}");
+    }
+
+    // LENTES-CON-MCVIEW: the rendered reviewer template names the
+    // read-only mcview structural queries among its allowed tools.
+    #[test]
+    fn the_rendered_template_names_the_mcview_queries() {
+        let renderizada = render(PLANTILLA, &[("lente", LENTE_INVERSO)]);
+        for aguja in ["`mcview --orient <symbol>`", "`mcview --exists <draft>`"] {
+            assert!(renderizada.contains(aguja), "plantilla: {renderizada}");
+        }
+        assert!(!renderizada.contains("code-reading tools"), "{renderizada}");
+    }
+
+    // LENTE-NUCLEO (d, HECHOS-REGISTRO): la guía ya no lista invariantes
+    // en prosa; manda el registro (un hecho, un dueño; una fuente, un
+    // lector), exige archivo:línea por hallazgo y no nombra harness.
+    #[test]
+    fn la_guia_de_nucleo_manda_el_registro_y_no_nombra_harness() {
         let guia = lente_guia(LENTE_NUCLEO);
-        for aguja in [
-            "SU-2",
-            "single truth",
-            "One act, one event",
-            "agnostic",
-            "twins",
-            "net lowers",
-        ] {
+        for aguja in ["one fact, one owner", "one source, one reader"] {
             assert!(guia.contains(aguja), "la guía cita {aguja}: {guia}");
         }
         assert!(guia.contains("archivo:línea"), "{guia}");
         assert!(!guia.contains("harness"), "{guia}");
+        let con_registro = guia_nucleo_con_registro("hecho_x = modulo_x::dueno");
+        assert!(
+            con_registro.contains("Registro vigente")
+                && con_registro.contains("hecho_x = modulo_x::dueno"),
+            "{con_registro}"
+        );
+        assert!(
+            guia_nucleo_con_registro("").contains("sin registro declarado"),
+            "sin registro se dice, no se esconde"
+        );
     }
 
     #[test]
@@ -3042,8 +3146,13 @@ mod pruebas {
             actor: Actor::nuevo("empujar").unwrap(),
             en: Instante::nuevo(ts).unwrap(),
         };
-        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-        relay_log::registrar(&mut base, &evento, &format!("test/push#{n}"), None).unwrap();
+        relay_log::registrar(
+            &mut base,
+            &evento,
+            relay_log::Origen::numerado("test/push"),
+            None,
+        )
+        .unwrap();
     }
 
     /// Runs the engine's event-scoped effects pass once.
@@ -3546,8 +3655,13 @@ mod pruebas {
             actor: Actor::nuevo("mergear").unwrap(),
             en: Instante::nuevo("2026-12-19T00:02:00Z").unwrap(),
         };
-        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-        relay_log::registrar(&mut base, &evento, &format!("test/cerrar#{n}"), None).unwrap();
+        relay_log::registrar(
+            &mut base,
+            &evento,
+            relay_log::Origen::numerado("test/cerrar"),
+            None,
+        )
+        .unwrap();
     }
 
     // REVISOR-MUERE-CON-PEDIDO (a): closing the order retires its reviewers
@@ -4105,6 +4219,111 @@ mod pruebas {
             "{buzon}"
         );
         assert!(buzon.contains("criterios: C1"), "{buzon}");
+    }
+
+    // PREFIRMA-MARCA-TRAS-DEVOLUCION: the presign finds a notice (deleted
+    // assert) AND returns the PR (merge conflict). The receipt keeps no mark,
+    // so when the round ends the delayed signature request does not skip the
+    // presign and sends no signature encargo for the returned PR.
+    #[test]
+    fn una_prefirma_devuelta_no_deja_marca_ni_encargo_de_firma() {
+        use relay_core::testkit::repo::git;
+
+        let c = caso(Some(CONFIG));
+        // The project is a real repo: main and a PR head that conflicts with
+        // it and removes an assert in the same commit.
+        git::init(&c.project, "a.txt", "uno\n").unwrap();
+        git::commit_file(
+            &c.project,
+            "tests/t.rs",
+            "assert_eq!(1, 1);\nassert_eq!(2, 2);\n",
+            "tests",
+        )
+        .unwrap();
+        let main = git::run(&c.project, &["rev-parse", "HEAD"]);
+        git::branch(&c.project, "pr").unwrap();
+        std::fs::write(c.project.join("tests/t.rs"), "assert_eq!(1, 1);\n").unwrap();
+        let h = git::commit_file(&c.project, "a.txt", "pr\n", "pr").unwrap();
+        git::checkout(&c.project, "main").unwrap();
+        git::commit_file(&c.project, "a.txt", "main\n", "main").unwrap();
+        // The presign measures the PR against main, as in a real project.
+        git::run(
+            &c.project,
+            &["update-ref", "refs/remotes/origin/main", "main"],
+        );
+
+        lanzar_p1(&c);
+        sembrar_pedido(&c, &h);
+        pr_abierta(&c, &h);
+
+        // registrar-pr's presign, at registration.
+        let entry = json!({"id": "P-1", "project": c.project.to_str().unwrap(),
+                           "base": main, "pm": "PM-1"});
+        let data = relay_engine_base::receipt_base::show(&c.root, "P-1").unwrap();
+        let s = crate::prefirma::prefirma_de_pr(&GitCli, &entry, &data);
+        assert!(!s.avisos.is_empty(), "{s:?}");
+        assert!(!s.devoluciones.is_empty(), "{s:?}");
+        let r =
+            relay_engine_entrega::prefirma_aplicar::aplicar(&c.root, &entry, &data, &GitCli, &entorno()).unwrap();
+        assert!(r.is_none(), "the returned PR emits no notice");
+        let recibo = relay_engine_base::receipt_base::show(&c.root, "P-1").unwrap();
+        assert_eq!(
+            relay_engine_entrega::prefirma_aplicar::marca_de_recibo(&recibo),
+            None,
+            "{recibo}"
+        );
+        assert_eq!(recibo["prefirma"]["devuelta"], h, "{recibo}");
+
+        votar(
+            &c,
+            &h,
+            &[
+                (LENTE_INVERSO, "ok", "high", json!([])),
+                (LENTE_COMPORTAMIENTO, "ok", "high", json!([])),
+            ],
+            &GitCli,
+        );
+        std::fs::create_dir_all(c.root.join(".agent-relay")).unwrap();
+        std::fs::write(
+            c.root.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"PO\"\n[roles.tecnica]\nbuzon = \"PO\"\n",
+        )
+        .unwrap();
+        // The round ended: two ticks of the delayed signature request over
+        // the returned head. The first must not re-run the presign (that
+        // would resend the return) and the second must add no receipt
+        // event either: the per-head return record skips this head.
+        let devoluciones = |root: &Path| {
+            std::fs::read_to_string(root.join("PM-1.md"))
+                .unwrap_or_default()
+                .matches("[bloqueo] prefirma:")
+                .count()
+        };
+        let eventos = |root: &Path| -> i64 {
+            let base = relay_log::connect_if_present(&relay_log::ruta_db(root)).unwrap();
+            base.query_row(
+                "SELECT COUNT(*) FROM eventos WHERE pedido = 'P-1'",
+                [],
+                |f| f.get(0),
+            )
+            .unwrap()
+        };
+        relay_engine_entrega::aviso_pr::avisar_firmas(&c.root, &entorno(), &GitCli, 1_800_000_000.0);
+        assert_eq!(
+            devoluciones(&c.root),
+            1,
+            "one presign return for the returned head"
+        );
+        let tras_primera = eventos(&c.root);
+        relay_engine_entrega::aviso_pr::avisar_firmas(&c.root, &entorno(), &GitCli, 1_800_000_000.0);
+        assert_eq!(devoluciones(&c.root), 1, "the second tick does not resend");
+        assert_eq!(
+            eventos(&c.root),
+            tras_primera,
+            "the second tick writes no new receipt event"
+        );
+        let po = std::fs::read_to_string(c.root.join("PO.md")).unwrap_or_default();
+        assert!(!po.contains("[encargo]"), "{po}");
     }
 
     // An approved head launches no lens: its pending round is discarded

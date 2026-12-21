@@ -17,7 +17,7 @@ const PERMITIDOS: &[(&str, usize)] = &[
     ("lanzador/entorno_dev.rs", 25),
     ("lanzador/real.rs", 1),
     ("lanzador/registrar.rs", 1),
-    ("proyeccion/cupo.rs", 5),
+    ("lanzador/vivos.rs", 5),
     ("recursos.rs", 2),
     ("revisores.rs", 4),
     ("sesion_dev.rs", 5),

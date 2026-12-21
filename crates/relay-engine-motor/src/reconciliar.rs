@@ -35,6 +35,12 @@ pub const MAIN: &str = "refs/remotes/origin/main";
 /// Receipt keys that may point at the integrated head, in order.
 pub const CANDIDATOS: [&str; 2] = ["pr_head", "commit"];
 
+/// [`CANDIDATOS`] plus the launch `base`: a `sin_diff` delivery
+/// (CAUSAS-Y-DESCARTE) has no PR and its empty commit is on no branch of
+/// main, but its base is in main, and that SHA is the `--integrado` its
+/// close carries.
+const CANDIDATOS_SIN_DIFF: [&str; 3] = ["pr_head", "commit", "base"];
+
 /// Seconds a `relay dev_worktree` child may run.
 pub const TOPE_HIJO_S: u64 = 300;
 
@@ -277,7 +283,11 @@ fn fallo(
     })
 }
 
-fn abierto(datos: &Value) -> bool {
+/// The delivered state of a receipt (`delivered`/`verified`): the dev already
+/// delivered, even though the request is not final yet. One reader for every
+/// caller that needs to tell it from a turn still in progress.
+#[must_use]
+pub fn abierto(datos: &Value) -> bool {
     matches!(texto_lleno(datos, "status"), Some("delivered" | "verified"))
 }
 
@@ -298,7 +308,7 @@ pub fn decidir(recibos: &[(String, Value)], vista: &dyn Vista) -> Vec<Efecto> {
         if !abierto(datos) {
             continue;
         }
-        if datos.get("pr").is_some() {
+        if relay_request::recibos::tiene_pr(datos) {
             if let Some((pr, head)) = vista.pr_cerrada(datos) {
                 efectos.push(match vista.relevo(datos, pr, &head) {
                     Some(nuevo) => Efecto::Relevar {
@@ -312,7 +322,14 @@ pub fn decidir(recibos: &[(String, Value)], vista: &dyn Vista) -> Vec<Efecto> {
             }
         }
         let proyecto = texto_lleno(datos, "project").unwrap_or("");
-        let Some(sha) = CANDIDATOS
+        let candidatos: &[&str] = if relay_core::json::es_verdad(datos.get("sin_diff"))
+            && !relay_request::recibos::tiene_pr(datos)
+        {
+            &CANDIDATOS_SIN_DIFF
+        } else {
+            &CANDIDATOS
+        };
+        let Some(sha) = candidatos
             .iter()
             .filter_map(|clave| texto_lleno(datos, clave))
             .find_map(|valor| vista.sha_on_main(proyecto, valor))
@@ -1014,7 +1031,6 @@ impl Ejecutor for EjecutorReal<'_> {
             relay_log::conectar(&relay_log::ruta_db(&self.inbox)).map_err(|e| e.to_string())?;
         // CONS-MAQUINA R2: seed a legacy receipt's history first (importer
         // only); the projection below lands at most one typed transition.
-        let n_semilla = relay_log::consultas::next_event_id(&base).unwrap_or(1);
         relay_engine_base::receipt_base::sembrar_si_sin_proyeccion(
             &mut base,
             &self.inbox,
@@ -1022,7 +1038,7 @@ impl Ejecutor for EjecutorReal<'_> {
             &nuevos,
             &self.cuando,
             "motor",
-            &format!("motor-reconciliar-semilla/{id}#{n_semilla}"),
+            relay_log::Origen::numerado(format!("motor-reconciliar-semilla/{id}")),
         )?;
         // `origen` is UNIQUE in `eventos`: one deterministic origin per
         // transition, so re-applying the same transition collides on this

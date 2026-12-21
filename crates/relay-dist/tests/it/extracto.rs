@@ -29,6 +29,7 @@ fn el_extracto_lleva_solo_lo_del_dev() {
         "El dev no saca capturas",
         "The real output of case X passes",
         "mcview --orient",
+        "Never add a second reader",
         "Don't re-run the suite",
     ] {
         assert!(texto.contains(frase), "falta «{frase}»:\n{texto}");

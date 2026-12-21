@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::lanzables::Cupo;
-use crate::lanzador::encolar::Puerto;
 use relay_engine_base::cupo::Tipo;
 
 use relay_engine_base::proyeccion::rutas::realpath;
@@ -28,13 +27,18 @@ pub(crate) fn cupo_de(entrada: &crate::proyeccion::armar::Entrada, root: &Path) 
     if !gestiones.contains(&real) {
         gestiones = vec![real.clone()];
     }
+    // The ONE count (`vivos_en`, dev lane: the board is the dev lane; the
+    // review lane has its own cap and reads the same function with its
+    // tipo in the launcher). The projection never recounts on its own.
     let cuenta = |g: &str| -> u64 {
         let raiz = if g == real {
             root.to_path_buf()
         } else {
             Path::new(g).join("inbox")
         };
-        vivos_cuenta(&raiz)
+        let puerto = crate::recursos::puerto_real(&raiz);
+        let viva = |e: &serde_json::Value| crate::lanzador::vivos::corriendo(Some(&puerto), e);
+        crate::lanzador::vivos::vivos_en(&raiz, &viva, Some(Tipo::Dev)).len() as u64
     };
     let turno = relay_engine_base::contexto::turno_actual(casa);
     let mut conteo = std::collections::HashMap::new();
@@ -133,179 +137,25 @@ fn pausada(casa: Option<&Path>, gestion: &str) -> bool {
     })
 }
 
-/// Live dev count for the quota: the launcher's own count (`vivos_en`), so
-/// the projection, the panel and the launch agree. A `lanzado` request holds
-/// a slot only while its session runs a turn and an `en_gate` one while its
-/// gate runs. The board is the dev lane; reviewers have their own cap.
-fn vivos_cuenta(raiz: &Path) -> u64 {
-    vivos_cuenta_con(raiz, Some(&crate::recursos::puerto_real(raiz)))
-}
-
-fn vivos_cuenta_con(raiz: &Path, puerto: Option<&dyn Puerto>) -> u64 {
-    let corriendo = |e: &serde_json::Value| crate::lanzador::vivos::corriendo(puerto, e);
-    let vivos = crate::lanzador::vivos::vivos_en(raiz, &corriendo, Some(Tipo::Dev));
-    let cuenta = vivos.len() as u64;
-    // Live ids only in the base join through the same life machine;
-    // `delivered` frees its slot and an idle `lanzado` holds none.
-    let Some(base) = relay_engine_base::receipt_base::base(raiz) else {
-        return cuenta;
-    };
-    let Ok(vivos_db) = relay_log::consultas::vivos(&base) else {
-        return cuenta;
-    };
-    if vivos_db.is_empty() {
-        return cuenta;
-    }
-    let mut conocidos: BTreeSet<String> = relay_log::launches_at(raiz)
-        .iter()
-        .filter_map(|e| e.get("id").and_then(|v| v.as_str()).map(str::to_string))
-        .collect();
-    conocidos.extend(
-        vivos
-            .iter()
-            .filter_map(|e| e.get("id").and_then(|v| v.as_str()).map(str::to_string)),
-    );
-    // Unlogged claims ride `vivos_en` too; their ids come from the single
-    // queue enumeration, never from a directory walk here.
-    for entry in relay_log::show_queue(Some(&base), raiz) {
-        if let Some(id) = entry.name.strip_suffix(".json.claim") {
-            conocidos.insert(id.to_string());
-        }
-    }
-    let extra_ids: Vec<String> = vivos_db
-        .into_iter()
-        .filter(|id| !conocidos.contains(id))
-        .collect();
-    if extra_ids.is_empty() {
-        return cuenta;
-    }
-    let pids: Vec<relay_core::ids::PedidoId> = extra_ids
-        .iter()
-        .filter_map(|id| relay_core::ids::PedidoId::nuevo(id).ok())
-        .collect();
-    let Ok(recibos) = relay_log::mostrar_recibos(Some(&base), raiz, &pids) else {
-        return cuenta;
-    };
-    let solo: Vec<serde_json::Value> = extra_ids
-        .iter()
-        .filter_map(|id| recibos.get(id).cloned().flatten())
-        .collect();
-    cuenta
-        + crate::lanzador::vivos::con_vida(raiz, &solo, &corriendo, true, Some(Tipo::Dev)).len()
-            as u64
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
-    use super::{vivos_cuenta, vivos_cuenta_con};
-    use crate::lanzador::encolar::{Puerto, PuertoHarness};
+    use super::cupo_de;
+    use relay_engine_base::cupo::Tipo;
     use serde_json::Value;
 
-    /// A store that answers one state for every session.
-    struct Tienda(&'static str);
-    impl Puerto for Tienda {
-        fn corriendo(&self, _: &Value) -> Option<bool> {
-            None
-        }
-        fn estado(&self, _: &str) -> Option<&'static str> {
-            Some(self.0)
-        }
-        fn turno_ok(&self, _: &str) -> bool {
-            false
-        }
-    }
-
-    /// The real port over one session store.
-    fn puerto(dir: &std::path::Path, o: relay_harness::fabrica::Tienda) -> PuertoHarness {
-        PuertoHarness::new(dir, Some(o))
-    }
-
-    fn lanzado_con_sesion(dir: &std::path::Path) {
-        let lanzar = dir.join(".lanzar");
-        std::fs::create_dir_all(&lanzar).unwrap();
-        std::fs::write(
-            lanzar.join("log"),
-            "{\"id\":\"B--PM-x--2\",\"ticket\":\"B\",\"session\":\"ses_b\"}\n",
-        )
-        .unwrap();
-        std::fs::write(
-            lanzar.join("B--PM-x--2.delivery"),
-            "{\"id\":\"B--PM-x--2\",\"status\":\"lanzado\",\"session\":\"ses_b\"}",
-        )
-        .unwrap();
-    }
-
+    /// CUPO-UN-CONTEO criterion 4: for the same state (a logged live dev,
+    /// a delivered one, a live row that exists only in the base and a
+    /// delivered base-only row) the projection and the launcher give the
+    /// same number. The launcher side is `vivos_en`; the projection side
+    /// is read out of the quota motive at a cap equal to that number:
+    /// `sin cupo de máquina (N/N)` only when its own count also is N.
     #[test]
-    fn a_launched_dev_whose_session_is_idle_holds_no_slot() {
+    fn proyeccion_y_lanzador_cuentan_lo_mismo_para_el_mismo_estado() {
         let dir = tempfile::tempdir().unwrap();
-        lanzado_con_sesion(dir.path());
-        assert_eq!(vivos_cuenta_con(dir.path(), Some(&Tienda("inactiva"))), 0);
-        assert_eq!(vivos_cuenta_con(dir.path(), Some(&Tienda("ocupada"))), 1);
-        assert_eq!(
-            vivos_cuenta_con(dir.path(), None),
-            1,
-            "blind store counts it"
-        );
-    }
-
-    /// VIVEZA-RESTO: an idle session whose recorded dev process still runs
-    /// (a background command) holds its slot; with that process gone it
-    /// frees it. Before, idle freed the slot whatever the process did.
-    #[test]
-    fn an_idle_dev_whose_recorded_process_runs_holds_its_slot() {
-        let dir = tempfile::tempdir().unwrap();
-        let lanzar = dir.path().join(".lanzar");
-        std::fs::create_dir_all(&lanzar).unwrap();
-        let yo = std::process::id();
-        let inicio = relay_core::proceso::inicio(yo).unwrap();
-        let fila = |pid: u32, desde: u64| {
-            serde_json::json!({
-                "id": "B--PM-x--2", "ticket": "B", "session": "ses_b",
-                "dev": {"pid": pid, "inicio": desde},
-            })
-            .to_string()
-        };
-        std::fs::write(
-            lanzar.join("B--PM-x--2.delivery"),
-            "{\"id\":\"B--PM-x--2\",\"status\":\"lanzado\",\"session\":\"ses_b\"}",
-        )
-        .unwrap();
-        std::fs::write(lanzar.join("log"), format!("{}\n", fila(yo, inicio))).unwrap();
-        assert_eq!(vivos_cuenta_con(dir.path(), Some(&Tienda("inactiva"))), 1);
-        std::fs::write(lanzar.join("log"), format!("{}\n", fila(u32::MAX, 0))).unwrap();
-        assert_eq!(vivos_cuenta_con(dir.path(), Some(&Tienda("inactiva"))), 0);
-    }
-
-    /// Lanzar un dev y contar en la pasada siguiente: sin la corrida en
-    /// el `ps` de la pasada el cupo no lo cuenta; con ella, sí.
-    #[test]
-    fn dev_lanzado_cuenta_en_la_pasada_siguiente() {
-        use relay_harness::sesion::Opencode;
-        let dir = tempfile::tempdir().unwrap();
-        lanzado_con_sesion(dir.path());
-        let db = dir.path().join("opencode.db");
-        crate::proyeccion::cupo_fixture::seed_busy_session(&db, "ses_b", "dev B [B--PM-x--2]");
-        // Pasada con el `ps` anterior al lanzamiento: no cuenta.
-        let antes = Opencode::en(db.clone()).con_procesos(Some(Vec::new()));
-        assert_eq!(
-            vivos_cuenta_con(dir.path(), Some(&puerto(dir.path(), antes))),
-            0
-        );
-        // Pasada siguiente al lanzamiento, ya con su corrida: cuenta.
-        let despues = Opencode::en(db).con_procesos(Some(vec![
-            "opencode run --title \"dev B [B--PM-x--2]\"".to_string(),
-        ]));
-        assert_eq!(
-            vivos_cuenta_con(dir.path(), Some(&puerto(dir.path(), despues))),
-            1
-        );
-    }
-
-    #[test]
-    fn a_delivered_request_frees_its_slot() {
-        let dir = tempfile::tempdir().unwrap();
-        let lanzar = dir.path().join(".lanzar");
+        let gestion = dir.path().join("gestion");
+        let inbox = gestion.join("inbox");
+        let lanzar = inbox.join(".lanzar");
         std::fs::create_dir_all(&lanzar).unwrap();
         std::fs::write(
             lanzar.join("log"),
@@ -322,33 +172,7 @@ mod tests {
             "{\"id\":\"B--PM-x--2\",\"status\":\"lanzado\"}",
         )
         .unwrap();
-        assert_eq!(vivos_cuenta(dir.path()), 1);
-    }
-
-    /// A fileless live row counts through the same machine, and a delivered
-    /// row without files frees its slot.
-    #[test]
-    fn base_mirroring_files_keeps_the_count_and_a_fileless_live_row_counts() {
-        let dir = tempfile::tempdir().unwrap();
-        let lanzar = dir.path().join(".lanzar");
-        std::fs::create_dir_all(&lanzar).unwrap();
-        std::fs::write(
-            lanzar.join("log"),
-            "{\"id\":\"A--PM-x--1\",\"ticket\":\"A\"}\n{\"id\":\"B--PM-x--2\",\"ticket\":\"B\"}\n",
-        )
-        .unwrap();
-        std::fs::write(
-            lanzar.join("A--PM-x--1.delivery"),
-            "{\"id\":\"A--PM-x--1\",\"status\":\"delivered\",\"commit\":\"abc\"}",
-        )
-        .unwrap();
-        std::fs::write(
-            lanzar.join("B--PM-x--2.delivery"),
-            "{\"id\":\"B--PM-x--2\",\"status\":\"lanzado\"}",
-        )
-        .unwrap();
-        assert_eq!(vivos_cuenta(dir.path()), 1);
-        let base = relay_log::conectar(&relay_log::ruta_db(dir.path())).unwrap();
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
         for (id, status) in [
             ("A--PM-x--1", "delivered"),
             ("B--PM-x--2", "lanzado"),
@@ -362,8 +186,36 @@ mod tests {
             .unwrap();
         }
         drop(base);
-        // A (delivered) and D (fileless delivered) free their slots; B
-        // rides the log walk and fileless C joins through the base.
-        assert_eq!(vivos_cuenta(dir.path()), 2);
+
+        // Launcher number: the one count.
+        let puerto = crate::recursos::puerto_real(&inbox);
+        let viva = |e: &Value| crate::lanzador::vivos::corriendo(Some(&puerto), e);
+        let del_lanzador = crate::lanzador::vivos::vivos_en(&inbox, &viva, Some(Tipo::Dev)).len();
+        assert_eq!(del_lanzador, 2, "B logged live + C base-only live");
+
+        // Projection number, at a cap equal to the launcher number.
+        let casa = dir.path().join("casa");
+        std::fs::create_dir_all(&casa).unwrap();
+        std::fs::write(
+            casa.join("config.toml"),
+            format!("[topes]\ndevs_maquina = {del_lanzador}\n"),
+        )
+        .unwrap();
+        let memo = dir.path().join("memo");
+        let entrada = super::super::armar::Entrada {
+            gestion: &gestion,
+            casa: Some(&casa),
+            ahora_min: None,
+            ahora_epoch: Some(1_700_000_000.0),
+            memo_dir: &memo,
+            estados: None,
+        };
+        let cupo = cupo_de(&entrada, &inbox);
+        assert!(!cupo.puede, "{cupo:?}");
+        assert_eq!(
+            cupo.motivo.as_deref(),
+            Some(format!("sin cupo de máquina ({del_lanzador}/{del_lanzador})").as_str()),
+            "la proyección contó otro número que el lanzador"
+        );
     }
 }

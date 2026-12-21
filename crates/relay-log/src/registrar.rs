@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::importar::{pr_de, sha_de, texto_o};
 use crate::proyectar_recibo::{estado_legacy, fila_cruda, huella, ruta_recibo, sufijo, SUFIJOS};
-use crate::{es_reservado, importar_derivar, proyeccion, Error, TIPO_LATIDO_CHECK};
+use crate::{es_reservado, importar_derivar, proyeccion, Error, Origen, TIPO_LATIDO_CHECK};
 use relay_core::json::texto_opt;
 
 /// Cuerpo del evento (bajo el tag externo del enum) para leer un campo.
@@ -76,8 +76,11 @@ pub(crate) fn escribir(
     tx: &rusqlite::Transaction<'_>,
     evento: &Evento,
     transicion: &Transicion,
-    origen: &str,
+    origen: &Origen,
 ) -> Result<(), Error> {
+    // El número del origen se lee aquí dentro, con la transacción del
+    // escritor ya abierta: ningún otro proceso puede llevarse el mismo id.
+    let origen = origen.resolver(tx)?;
     let plano = serde_json::to_value(evento).map_err(|e| Error::Json {
         motivo: e.to_string(),
     })?;
@@ -115,10 +118,8 @@ pub(crate) fn escribir(
                 source: ApprovalSource::Supervisor,
                 ..
             }
-            | Evento::Devuelto {
-                cause: Some(ReturnCause::Supervisor),
-                ..
-            }
+            | Evento::Devuelto { .. }
+            | Evento::Reintentado { .. }
     ) {
         cerrar_compromisos(tx, evento, transicion.nuevo_pedido(), &ts)?;
     }
@@ -205,6 +206,19 @@ pub(crate) fn escribir(
                     params![clave, relay_core::efecto::DESTINO_RETIRAR, cuerpo],
                 )?;
             }
+            Efecto::CerrarPr => {
+                // One close per order: discard and close share the key.
+                let cuerpo = serde_json::json!({
+                    "pedido": evento.pedido().as_str(),
+                    "tipo": "CerrarPr",
+                })
+                .to_string();
+                let clave = format!("{}:cerrar-pr", evento.pedido().as_str());
+                tx.execute(
+                    "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts) VALUES(?1, ?2, ?3, NULL)",
+                    params![clave, relay_core::efecto::DESTINO_CERRAR_PR, cuerpo],
+                )?;
+            }
             Efecto::Escalar { class } => {
                 // ESTADO-ESCALADO: one row per order and class; the drain
                 // opens the single commitment to the `po` role (never a
@@ -259,13 +273,33 @@ fn cerrar_compromisos(
     // ESTADO-ESCALADO: the supervisor's act, the queue's movement or a
     // discard ends what the escalation owed on the order itself, in the
     // same transaction (one commitment per order).
-    let objeto = format!("pedido:{}", evento.pedido().as_str());
-    for e in crate::compromiso::abiertas_objeto(tx, &objeto)? {
-        crate::compromiso::cerrar(tx, &e.para, &e.id, &cierre, &cuando)?;
+    let cierra_pedido = matches!(
+        evento,
+        Evento::Mergeada { .. }
+            | Evento::Cerrado { .. }
+            | Evento::Descartado { .. }
+            | Evento::EncoladaMerge { .. }
+            | Evento::Approved {
+                source: ApprovalSource::Supervisor,
+                ..
+            }
+            | Evento::Devuelto {
+                cause: Some(ReturnCause::Supervisor),
+                ..
+            }
+    );
+    if cierra_pedido {
+        let objeto = format!("pedido:{}", evento.pedido().as_str());
+        for e in crate::compromiso::abiertas_objeto(tx, &objeto)? {
+            crate::compromiso::cerrar(tx, &e.para, &e.id, &cierre, &cuando)?;
+        }
     }
     // The PR and ticket obligations end only on the terminal facts, as
     // before: an approval, a return or the queue's movement is not the PR's
-    // end.
+    // end. A returned head and a new attempt do end the PR obligation they
+    // were waiting on (2026-12-21: #2217 kept its `pr:N@head` open after
+    // `Devuelto`, escalated to the owner and blocked the stop hook); the new
+    // attempt opens its own when its PR registers.
     if matches!(
         evento,
         Evento::Mergeada { .. } | Evento::Cerrado { .. } | Evento::Descartado { .. }
@@ -274,6 +308,14 @@ fn cerrar_compromisos(
             tx,
             num.map(|n| (n, repo.as_deref())),
             (!matches!(evento, Evento::Descartado { .. })).then(|| pedido.ticket().as_str()),
+            &cierre,
+            &cuando,
+        )?;
+    } else if matches!(evento, Evento::Devuelto { .. } | Evento::Reintentado { .. }) {
+        crate::compromiso::cerrar_en_terminal(
+            tx,
+            num.map(|n| (n, repo.as_deref())),
+            None,
             &cierre,
             &cuando,
         )?;
@@ -291,9 +333,10 @@ fn cuando_de(ts: &str) -> String {
 pub fn registrar(
     base: &mut Connection,
     evento: &Evento,
-    origen: &str,
+    origen: impl Into<Origen>,
     esperado: Option<&Pedido>,
 ) -> Result<Transicion, Error> {
+    let origen = origen.into();
     if es_reservado(evento.nombre()) {
         return Err(Error::TipoReservado(evento.nombre().to_string()));
     }
@@ -316,7 +359,7 @@ pub fn registrar(
     // Pura: si rechaza, se devuelve el error y la `tx` cae sin commitear.
     let transicion = relay_core::aplicar(&vigente, evento)?;
     let desde = crate::consultas::ultimo_id_evento(&tx)?;
-    escribir(&tx, evento, &transicion, origen)?;
+    escribir(&tx, evento, &transicion, &origen)?;
     // La reparación `Devuelto` → `Mergeado` también reexpresa el recibo a
     // `mergeado` en la misma transacción: si el recibo quedara en
     // `superseded`, la derivación lo leería sin entrega y el lanzador
@@ -801,7 +844,7 @@ pub fn registrar_recibo(
     datos: &Value,
     ts: &str,
     actor: &str,
-    origen: &str,
+    origen: impl Into<Origen>,
 ) -> Result<Value, Error> {
     registrar_recibo_modo(base, raiz, id, datos, ts, actor, origen, false)
 }
@@ -818,7 +861,7 @@ pub(crate) fn registrar_recibo_historial(
     datos: &Value,
     ts: &str,
     actor: &str,
-    origen: &str,
+    origen: impl Into<Origen>,
 ) -> Result<Value, Error> {
     registrar_recibo_modo(base, raiz, id, datos, ts, actor, origen, true)
 }
@@ -831,9 +874,10 @@ fn registrar_recibo_modo(
     datos: &Value,
     ts: &str,
     actor: &str,
-    origen: &str,
+    origen: impl Into<Origen>,
     historial: bool,
 ) -> Result<Value, Error> {
+    let origen = origen.into();
     let previa = if datos.get("_ruta").is_none() {
         fila_cruda(base, id)?
     } else {
@@ -961,7 +1005,7 @@ fn registrar_recibo_modo(
             id,
             datos,
             &destino,
-            origen,
+            origen.prefijo(),
             &actor_t,
             &en_t,
         )?;
@@ -970,7 +1014,7 @@ fn registrar_recibo_modo(
                 Some(p) => p,
                 None => {
                     let ticket = crate::importar::nuevo(
-                        origen,
+                        origen.prefijo(),
                         crate::importar::texto_o(datos, "ticket", id.as_str()),
                         Ticket::nuevo,
                     )?;
@@ -984,11 +1028,7 @@ fn registrar_recibo_modo(
             // Pure re-check inside the transaction: a rejection drops `tx`
             // without committing, so no event or receipt row survives.
             let paso = relay_core::aplicar(&actual, evento)?;
-            let origen_evento = if k == 0 {
-                origen.to_string()
-            } else {
-                format!("{origen}#{k}")
-            };
+            let origen_evento = origen.para_evento(k);
             escribir(&tx, evento, &paso, &origen_evento)?;
             vigente = Some(paso.nuevo_pedido().clone());
         }
@@ -999,7 +1039,7 @@ fn registrar_recibo_modo(
             // without committing, so no event or receipt row survives.
             let paso = relay_core::aplicar(p, &evento)
                 .map_err(|e| jump(id, p.estado().nombre(), &destino, e.to_string()))?;
-            escribir(&tx, &evento, &paso, origen)?;
+            escribir(&tx, &evento, &paso, &origen)?;
         }
         // Otherwise only the payload changes: the row below is the write.
     } else {
@@ -1041,7 +1081,7 @@ fn registrar_recibo_modo(
                     };
                     let paso = relay_core::aplicar(&semilla, &evento)
                         .map_err(|e| jump(id, "Alta", &destino, e.to_string()))?;
-                    escribir(&tx, &evento, &paso, origen)?;
+                    escribir(&tx, &evento, &paso, &origen)?;
                 }
             }
             Estado::Detenido | Estado::Devuelto | Estado::Descartado => {}
@@ -1081,9 +1121,10 @@ pub fn registrar_latido(
     alcance: &str,
     actor: &str,
     ts: &str,
-    origen: &str,
+    origen: impl Into<Origen>,
 ) -> Result<i64, Error> {
     let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let origen = origen.into().resolver(&tx)?;
     let ts = crate::ts_utc(ts);
     tx.execute(
         "INSERT INTO eventos(pedido, intento, tipo, datos, actor, ts, origen)

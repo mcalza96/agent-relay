@@ -127,6 +127,9 @@ fn abrir(
 fn error(r: Result<(u64, String), Falla>) -> String {
     match r {
         Err(Falla::Error(t)) => t,
+        // A live rival's PR waits on that PR instead of rejecting to the PM
+        // (#2256): the wait's motivo is the refusal text the asserts read.
+        Err(Falla::Espera { motivo, .. }) => motivo,
         otro => panic!("se esperaba un rechazo: {otro:?}"),
     }
 }

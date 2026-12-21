@@ -78,6 +78,49 @@ pub fn heredar_aprobacion(
     if cubre.head == head {
         return Ok(0);
     }
+    // The inherited row keeps the source it was given with: an inherited PM
+    // or reviewer approval is not the supervisor's.
+    let quien = cubre.por.as_deref().unwrap_or(actor);
+    let nota = format!(
+        "heredada de {}: misma fusión",
+        relay_core::texto::corto(&cubre.head)
+    );
+    aprobar_abiertas(root, pr, head, cubre.source, quien, &nota, en)
+}
+
+/// AWAY-ENCOLA-ESTADO: the owner's open away window is the approval of
+/// `head` that `relay away merge` queues on, recorded like any other so the
+/// orders can enter `EnColaMerge`.
+pub fn aprobar_por_ventana(
+    root: &Path,
+    pr: u64,
+    head: &str,
+    actor: &str,
+    en: &str,
+) -> Result<usize, String> {
+    aprobar_abiertas(
+        root,
+        pr,
+        head,
+        ApprovalSource::Owner,
+        actor,
+        "ventana away del dueño",
+        en,
+    )
+}
+
+/// Records `Approved` of `head` for every order of PR `pr` standing open on
+/// that head; an order already approved, queued or on another head records
+/// nothing.
+fn aprobar_abiertas(
+    root: &Path,
+    pr: u64,
+    head: &str,
+    source: ApprovalSource,
+    quien: &str,
+    nota: &str,
+    en: &str,
+) -> Result<usize, String> {
     let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
         return Ok(0);
     };
@@ -95,14 +138,6 @@ pub fn heredar_aprobacion(
     }
     drop(base);
     let head_sha = Sha::nuevo(head).map_err(|e| e.to_string())?;
-    // The inherited row keeps the source it was given with: an inherited PM
-    // or reviewer approval is not the supervisor's.
-    let source = cubre.source;
-    let quien = cubre.por.as_deref().unwrap_or(actor);
-    let nota = format!(
-        "heredada de {}: misma fusión",
-        relay_core::texto::corto(&cubre.head)
-    );
     registrar_pedidos(root, &pedidos, quien, en, |pedido, actor, en| {
         Evento::Approved {
             pedido,
@@ -112,7 +147,7 @@ pub fn heredar_aprobacion(
             en,
             harness: None,
             sesion: None,
-            nota: Some(nota.clone()),
+            nota: Some(nota.to_string()),
             sin_revisores: None,
         }
     })
@@ -219,18 +254,27 @@ pub fn registrar_mergeada_si_falta(
     // CIERRE-PR-MERGEADA: an order already standing in the merge queue (or
     // merged) went through the approval and queue steps; rebuilding an
     // `Approved` over it is refused by the transition table (`Approved` is
-    // invalid in `EnColaMerge`), so only `Mergeada` is owed. Earlier orders
+    // invalid in `EnColaMerge`), so only `Mergeada` is owed. A `Devuelto`
+    // order whose head reached main takes `Mergeada` straight too (the table
+    // allows it as the repair; `Approved` is refused there). Earlier orders
     // still owe the full walk.
-    let en_cola = |id: &String| {
+    let solo_mergeada = |id: &String| {
         let Ok(pid) = PedidoId::nuevo(id.clone()) else {
             return false;
         };
         matches!(
             relay_log::proyeccion::leer(&base, &pid),
-            Ok(Some(p)) if matches!(p.estado(), Estado::EnColaMerge | Estado::Mergeado)
+            Ok(Some(p)) if matches!(
+                p.estado(),
+                Estado::EnColaMerge | Estado::Mergeado | Estado::Devuelto
+            )
         )
     };
-    let previos: Vec<String> = faltan.iter().filter(|id| !en_cola(id)).cloned().collect();
+    let previos: Vec<String> = faltan
+        .iter()
+        .filter(|id| !solo_mergeada(id))
+        .cloned()
+        .collect();
     // Nobody approved this head on the machine: the forge merged it
     // (#1672, #1685, #1679), so the rebuilt approval says so instead of
     // passing as a decision taken here.
@@ -360,27 +404,18 @@ pub fn registrar_pedidos(
     for id in pedidos {
         let pid = PedidoId::nuevo(id.as_str()).map_err(|e| e.to_string())?;
         let evento = hecho(pid.clone(), Actor::nuevo(actor)?, Instante::nuevo(en)?);
-        // `origen` is UNIQUE in `eventos`: number every write.
-        let mut n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-        match relay_log::registrar(&mut base, &evento, &format!("evento/{id}#{n}"), None) {
+        // `origen` is UNIQUE in `eventos`: el escritor lo numera dentro
+        // de su transacción, así que aquí solo va el prefijo.
+        let origen = || relay_log::Origen::numerado(format!("evento/{id}"));
+        match relay_log::registrar(&mut base, &evento, origen(), None) {
             Ok(_) => registrados += 1,
             Err(relay_log::Error::SinBase(_)) => {
                 // No projection yet: seed it from the receipt, then record.
                 let doc = relay_engine_base::receipt_base::show(root, id.as_str())
                     .ok_or_else(|| format!("{id}: sin recibo"))?;
-                n += 1;
-                relay_log::importar_recibo(
-                    &mut base,
-                    root,
-                    &pid,
-                    &doc,
-                    en,
-                    actor,
-                    &format!("evento/{id}#{n}"),
-                )
-                .map_err(|e| format!("{id}: {e}"))?;
-                n += 1;
-                relay_log::registrar(&mut base, &evento, &format!("evento/{id}#{n}"), None)
+                relay_log::importar_recibo(&mut base, root, &pid, &doc, en, actor, origen())
+                    .map_err(|e| format!("{id}: {e}"))?;
+                relay_log::registrar(&mut base, &evento, origen(), None)
                     .map_err(|e| format!("{id}: {e}"))?;
                 registrados += 1;
             }

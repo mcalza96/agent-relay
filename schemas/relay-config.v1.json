@@ -218,6 +218,27 @@
       },
       "type": "object"
     },
+    "FuenteCfg": {
+      "additionalProperties": false,
+      "description": "One `[fuentes]` entry (HECHOS-REGISTRO): an external source, its single\nowner module and the literal code tokens that betray a raw read of it.\nLanguage-agnostic on purpose: names and literals only, no logic.",
+      "properties": {
+        "dueno": {
+          "description": "The only module allowed to read the source raw.",
+          "type": "string"
+        },
+        "marcas": {
+          "description": "Literal markers of a raw read (as they appear in code tokens).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "dueno"
+      ],
+      "type": "object"
+    },
     "GateTestsCfg": {
       "additionalProperties": false,
       "description": "`[gate_tests]`: thresholds of the per-test gate report. Absent, the\ndefaults rule: a new flaky test always notifies, a slow test notifies\nabove its share of the suite.",
@@ -541,6 +562,13 @@
           ],
           "description": "Protected zones (`[firma] zonas`): the reviewers decide only outside\nthem, and outside them no PO signature is required."
         },
+        "fuentes": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FuenteCfg"
+          },
+          "description": "`[fuentes]` (HECHOS-REGISTRO): external source → its single reader\nmodule and raw-read markers. `relay generar` derives the mcview\nprimitives from this table (one definition); absent, no source is\ndeclared owned.",
+          "type": "object"
+        },
         "gate": {
           "anyOf": [
             {
@@ -593,6 +621,13 @@
             "string",
             "null"
           ]
+        },
+        "hechos": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "`[hechos]` (HECHOS-REGISTRO): flow fact → its single deciding\nfunction. Declared once here; the `nucleo` lens and the dev prompt\nread it from here, never from a second copy in prose. Absent, no\nfact has a declared owner.",
+          "type": "object"
         },
         "junit": {
           "anyOf": [
@@ -1150,10 +1185,17 @@
     },
     "SuiteDevCfg": {
       "additionalProperties": false,
-      "description": "`[suite-dev]`: full-suite commands the shared guard refuses in a dev\nsession, and the selection command it names instead (DEV-SIN-SUITE-COMPLETA).\nRead by the guard; absent changes nothing.",
+      "description": "`[suite-dev]`: full-suite commands the shared guard refuses in a dev\nsession, and the selection command it names instead (DEV-SIN-SUITE-COMPLETA).\nWith `marcadores`, a segment starting with a `[tests] runner` prefix and\ncarrying none of them — a whole-crate suite — is refused too\n(DEV-SIN-SUITE-DE-CRATE). Read by the guard; absent changes nothing.",
       "properties": {
         "completa": {
           "description": "Command fragments that run the whole suite.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "marcadores": {
+          "description": "Markers that really filter tests (e.g. `\"-E\"`, `\"--exact\"`,\n`\"-- <test>\"`, `\"test(\"`). A `<...>` placeholder matches one word\nthat does not start with `-` (a test name after `--`). Absent, a\nselection flag alone lets a run pass, as before.",
           "items": {
             "type": "string"
           },

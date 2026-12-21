@@ -204,7 +204,7 @@ pub fn puede(
     // the dev projection's; a review round is a queue entry, not a board row,
     // so the review lane splits among the projects that run reviewers.
     let casa = relay_core::entorno::agent_relay_dir();
-    let memo = std::env::temp_dir().join("agent-relay-demanda-memo");
+    let memo = relay_engine_base::contexto::memo_dir();
     let turno = relay_engine_base::contexto::turno_actual(casa.as_deref());
     let ahora = relay_core::entorno::Reloj::ahora(&relay_core::entorno::Sistema);
     let ahora_epoch = relay_core::tiempo::parsear_iso(ahora.as_str());

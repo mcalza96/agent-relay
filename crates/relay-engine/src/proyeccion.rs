@@ -5,7 +5,7 @@
 pub mod armar;
 pub mod cupo;
 #[cfg(test)]
-mod cupo_fixture;
+pub(crate) mod cupo_fixture;
 pub mod diffs;
 pub mod recibos;
 pub mod tickets;

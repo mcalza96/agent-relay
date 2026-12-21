@@ -250,8 +250,11 @@ fn prefirma_records_on_a_base_only_receipt() {
     let p = d.path();
     relay_core::testkit::repo::git::init(p, "a.txt", "uno\n").unwrap();
     git(p, &["checkout", "-qb", "pr"]);
-    std::fs::write(p.join("a.txt"), "pr\n").unwrap();
-    git(p, &["commit", "-qam", "pr"]);
+    // A clean PR (a new file) so the presign records its details: a returned
+    // PR keeps no mark (PREFIRMA-MARCA-TRAS-DEVOLUCION).
+    std::fs::write(p.join("b.txt"), "pr\n").unwrap();
+    git(p, &["add", "b.txt"]);
+    git(p, &["commit", "-qm", "pr"]);
     let head = git(p, &["rev-parse", "HEAD"]);
     git(p, &["checkout", "-q", "main"]);
     std::fs::write(p.join("a.txt"), "main\n").unwrap();
@@ -266,7 +269,10 @@ fn prefirma_records_on_a_base_only_receipt() {
     let entry = json!({"id": id, "project": p.to_str().unwrap(), "base": main_sha, "pm": "PM-x"});
     let data = json!({"pr": 7, "pr_head": head});
     let r = aplicar(root, &entry, &data, &GitCli, &entorno()).unwrap();
-    assert!(r.is_none(), "the conflict returns the PR to its PM");
+    assert!(
+        r.is_some(),
+        "a clean presign returns the salida for the notice"
+    );
     let pid = PedidoId::nuevo(id).unwrap();
     let base_con = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
     let doc = relay_log::mostrar_recibo(&base_con, root, &pid)
@@ -486,10 +492,12 @@ fn mergear_by_pr_queues_from_a_base_row() {
     assert_eq!(out["estado"], json!("merge-encolado"), "{out}");
 }
 
-/// Item 7 (`avisos_real`, `efectos_motor`): the PM destination and the
-/// ticket situation answer from base rows.
+/// Item 7 (`avisos_real`, `efectos_motor`): the ticket situation answers
+/// from base rows. Candado RETIRO-PMS-CODIGO: técnico, resultado and
+/// bloqueo destinations are the supervisor mailbox, never the `pm` field
+/// of the order record.
 #[test]
-fn pm_destination_and_ticket_situation_read_base_rows() {
+fn supervisor_destination_and_ticket_situation_read_base_rows() {
     use relay_avisos::compromiso::Situacion;
     use relay_engine::avisos_real::EntornoReal;
     use relay_engine::efectos_motor::situacion_ticket;
@@ -507,10 +515,13 @@ fn pm_destination_and_ticket_situation_read_base_rows() {
         root: root.clone(),
         relay: None,
     };
-    assert_eq!(
-        env.destinos("tecnico", Some("T-1"), None),
-        vec!["PM-x".to_string()]
-    );
+    for clase in ["tecnico", "resultado", "bloqueo"] {
+        assert_eq!(
+            env.destinos(clase, Some("T-1"), None),
+            vec!["PO".to_string()],
+            "{clase}"
+        );
+    }
     assert_eq!(situacion_ticket(&root, "T-1"), Situacion::Fuera);
 }
 
@@ -691,7 +702,7 @@ fn reconciliar_reads_base_rows() {
 /// closed.
 #[test]
 fn launch_check_reads_base_rows() {
-    use relay_engine::launch_check::refusal;
+    use relay_engine::launch_check::rechazo_de_pedido;
 
     let d = tempfile::tempdir().unwrap();
     let gestion = d.path().join("gestion");
@@ -709,7 +720,7 @@ fn launch_check_reads_base_rows() {
     .unwrap();
     let root = gestion.join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    assert!(refusal(&gestion, "DEP-HIJO", false).is_some());
+    assert!(rechazo_de_pedido(&gestion, "DEP-HIJO", Some("DEP-HIJO"), false).is_some());
     stage_row(
         &root,
         "DEP-PRED--PM-x--1",
@@ -718,7 +729,7 @@ fn launch_check_reads_base_rows() {
         json!({"ticket": "DEP-PRED"}),
     );
     assert_eq!(
-        refusal(&gestion, "DEP-HIJO", false),
+        rechazo_de_pedido(&gestion, "DEP-HIJO", Some("DEP-HIJO"), false),
         None,
         "the predecessor derives closed from the base receipt"
     );

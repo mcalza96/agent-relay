@@ -93,12 +93,21 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
+    // DETENER-ABORTA-SESION: the idle push (`--empuje`) never prompts a
+    // proven-stopped dev; a relaunch (new request) is what re-enables it.
+    let empuje = args.iter().any(|a| a == "--empuje");
+    if empuje
+        && buzon
+            .strip_prefix("dev-")
+            .is_some_and(|ticket| relay_log::detenido_ticket_at(&inbox, ticket))
+    {
+        return 0;
+    }
     match mios_lines(&inbox, &buzon) {
         Ok(lines) => {
             // `--empuje`: the adapter's idle push. EMPUJE-UNICO prints only
             // the lines not pushed inside the window, so an idle PM is not
             // re-woken by the same line every idle.
-            let empuje = args.iter().any(|a| a == "--empuje");
             let ahora = relay_core::entorno::epoch_now();
             for line in lines {
                 if !empuje || relay_engine_servicio::sondeo::empuje(&inbox, &buzon, &line, ahora) {

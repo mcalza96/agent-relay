@@ -395,15 +395,13 @@ pub fn transition(args: &[String]) -> i32 {
             }
         }
     }
-    let origin = take("--origen", args).unwrap_or_else(|| {
-        let siguiente: i64 = base
-            .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM eventos", [], |f| {
-                f.get(0)
-            })
-            .unwrap_or(1);
-        format!("relay-cli-{siguiente}")
-    });
-    match relay_log::registrar(&mut base, &evento, &origin, expected.as_ref()) {
+    // `--origen` explícito se conserva fijo; sin él, el escritor numera
+    // dentro de su transacción.
+    let origin = match take("--origen", args) {
+        Some(texto) => relay_log::Origen::fijo(texto),
+        None => relay_log::Origen::numerado("relay-cli"),
+    };
+    match relay_log::registrar(&mut base, &evento, origin, expected.as_ref()) {
         Ok(transicion) => match serde_json::to_string(transicion.nuevo_pedido()) {
             Ok(text) => {
                 println!("{text}");
@@ -587,14 +585,14 @@ fn estado_a_recibo(nombre: &str) -> Option<&'static str> {
 }
 
 /// The final state a receipt `status` names, if any (old spellings count:
-/// `dropped`/`descartado` are `discarded`, `cerrado` is `closed`).
+/// `dropped`/`descartado` are `discarded`, `cerrado` is `closed`). Built
+/// on `Estado::es_terminal` through the common legacy translator, the
+/// same road `relay_log::consultas::es_final` takes.
 fn final_de_recibo(tabla: &str) -> Option<Estado> {
-    match relay_log::consultas::normalizar(tabla) {
-        "closed" => Some(Estado::Cerrado),
-        "superseded" => Some(Estado::Devuelto),
-        "discarded" => Some(Estado::Descartado),
-        _ => None,
-    }
+    // Sufijo neutro: el veredicto terminal no depende de él (solo la
+    // traducción `blocked` sobre `Encolado` lo usa, y ambos no cierran).
+    let estado = Estado::desde_legacy(relay_log::consultas::normalizar(tabla), "").ok()?;
+    estado.es_terminal().then_some(estado)
 }
 
 /// Who wins a disagreement: a final receipt over a live projection
@@ -761,9 +759,8 @@ pub fn reconcile(args: &[String]) -> i32 {
                     serde_json::Value::String(relay_log::DELIVERY_SUFFIX.to_string()),
                 );
                 let cuando = sistema.ahora();
-                // `origen` is UNIQUE in `eventos`: number every write (the query
-                // lives in relay-log, the single SQL home).
-                let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
+                // `origen` is UNIQUE in `eventos`: el escritor lo numera
+                // dentro de su transacción; aquí solo va el prefijo.
                 match relay_log::registrar_recibo(
                     &mut base,
                     &inbox,
@@ -771,7 +768,7 @@ pub fn reconcile(args: &[String]) -> i32 {
                     &serde_json::Value::Object(datos),
                     cuando.as_str(),
                     "reconcile",
-                    &format!("request-reconcile/{}#{n}", d.id),
+                    relay_log::Origen::numerado(format!("request-reconcile/{}", d.id)),
                 ) {
                     Ok(_) => {
                         aplicados += 1;
@@ -842,11 +839,10 @@ fn cierre_historico(
         actor,
         en,
     };
-    let n = relay_log::consultas::next_event_id(base).unwrap_or(1);
     relay_log::registrar(
         base,
         &evento,
-        &format!("request-reconcile/{}#{n}", d.id),
+        relay_log::Origen::numerado(format!("request-reconcile/{}", d.id)),
         None,
     )
     .map_err(|e| e.to_string())

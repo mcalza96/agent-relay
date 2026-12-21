@@ -245,9 +245,17 @@ pub fn pasar_terminados(
         if vivo(&r.datos) {
             continue;
         }
-        let turno = sesiones.turno(&r.sesion);
         let con_recibo = r.pedido.as_deref().is_some_and(|p| entregadas.contains(p));
-        if estado == relay_harness::sesion::Estado::Inactiva && (!turno.vivo || con_recibo) {
+        // An idle session that already handed over is done: mark it so no
+        // later pass reads its store turn again. Before, it was skipped
+        // after loading the whole turn, every pass, for every past launch.
+        if estado == relay_harness::sesion::Estado::Inactiva && con_recibo {
+            let _ = relay_log::notice::mark_dev(base, &r.sesion, &cuando);
+            hechos.insert(r.sesion.clone());
+            continue;
+        }
+        let turno = sesiones.turno(&r.sesion);
+        if estado == relay_harness::sesion::Estado::Inactiva && !turno.vivo {
             continue;
         }
         let shas = sesiones.commits(&r.sesion);

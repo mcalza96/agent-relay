@@ -209,6 +209,27 @@ fn a_merged_delivery_without_worktree_still_closes() -> Result<(), String> {
     Ok(())
 }
 
+/// RECIBO-TIENE-PR: a receipt with `"pr": null` closes like one without
+/// the key: no `Mergeada` step is recorded for a PR it does not have.
+#[test]
+fn un_recibo_con_pr_nula_cierra_como_sin_pr_y_sin_mergeada() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let ruta = m.root.join(".lanzar").join(format!("{ID}.delivery"));
+    let mut recibo = m.recibo();
+    recibo["pr"] = Value::Null;
+    std::fs::write(&ruta, recibo.to_string()).map_err(|e| e.to_string())?;
+    let sha = m.integrar()?;
+    let (rc, salida) = m.cerrar(&sha);
+    assert_eq!(rc, 0, "{salida}");
+    assert_eq!(m.recibo()["status"], "closed");
+    let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).map_err(|e| e.to_string())?;
+    assert!(
+        !relay_log::mergeada_registrada(&base, ID).map_err(|e| e.to_string())?,
+        "sin PR no se registra Mergeada"
+    );
+    Ok(())
+}
+
 /// A receipt that lost `session` (launcher regression, 2026-12-12) still
 /// closes: the launch record keeps it and nothing contradicts it.
 #[test]
@@ -252,6 +273,38 @@ fn a_vanished_worktree_outside_main_is_refused_and_nothing_is_deleted() -> Resul
     Ok(())
 }
 
+/// CIERRE-UNICO: a dev that cannot be proven stopped (unprocessed session
+/// over a dirty worktree, harness without an interrupt) keeps the close
+/// refused — but the stop was attempted with proof recorded
+/// (`detencion_incierta`), never silently skipped.
+#[test]
+fn an_unprovable_dev_stop_keeps_the_close_refused_and_records_it() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let sha = m.integrar()?;
+    // Undo the reap mark and dirty the worktree: the session is neither
+    // processed nor delivered-over-clean, so the idle check fails.
+    {
+        let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).map_err(|e| e.to_string())?;
+        base.execute("DELETE FROM aviso_dev WHERE sesion = 'ses-1'", [])
+            .map_err(|e| e.to_string())?;
+    }
+    std::fs::write(m.dir.join("suelto.txt"), "y").map_err(|e| e.to_string())?;
+    let (rc, salida) = m.cerrar(&sha);
+    assert_eq!(rc, 2, "{salida}");
+    assert!(
+        salida.contains("no está observada"),
+        "the idle refusal stands: {salida}"
+    );
+    let recibo = m.recibo();
+    assert_eq!(recibo["status"], "delivered", "{recibo}");
+    assert_eq!(
+        recibo["detencion"], "detencion_incierta",
+        "the unproven stop is recorded: {recibo}"
+    );
+    assert!(m.dir.exists(), "worktree kept while the stop is unproven");
+    Ok(())
+}
+
 #[test]
 fn a_dirty_worktree_is_refused_and_kept() -> Result<(), String> {
     let m = Mundo::nuevo()?;
@@ -292,8 +345,12 @@ fn an_integrated_sha_outside_origin_main_gets_the_recipe() -> Result<(), String>
     Ok(())
 }
 
+/// CAUSAS-Y-DESCARTE (19:30): `cerrar` over a superseded delivery is a
+/// terminal no-op — it returns the superseded receipt and retires the
+/// remains through the one path instead of refusing and inviting a retry
+/// loop.
 #[test]
-fn a_superseded_delivery_points_to_discard() -> Result<(), String> {
+fn cerrar_over_a_superseded_delivery_retires_it() -> Result<(), String> {
     let m = Mundo::nuevo()?;
     let mut recibo = m.recibo();
     recibo["status"] = json!("superseded");
@@ -305,8 +362,9 @@ fn a_superseded_delivery_points_to_discard() -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     let sha = m.integrar()?;
     let (rc, salida) = m.cerrar(&sha);
-    assert_eq!(rc, 2);
-    assert!(salida.contains("descartar --pedido"), "{salida}");
+    assert_eq!(rc, 0, "{salida}");
+    assert_eq!(m.recibo()["status"], "superseded");
+    assert!(!m.dir.exists(), "the remains retire");
     Ok(())
 }
 
@@ -412,11 +470,11 @@ fn a_squash_merged_pr_closes_on_the_forge_word() -> Result<(), String> {
     Ok(())
 }
 
-/// DESCARTE-LIBERA-TARGET: an already-closed close keeps the worktree and
-/// still sheds its `target/`, reporting the bytes in the command output
-/// without rewriting the stored receipt.
+/// CAUSAS-Y-DESCARTE (19:00/19:30): an already-closed close is a no-op
+/// with its receipt — and retires the remains through the one path
+/// instead of keeping the worktree. The stored receipt stays untouched.
 #[test]
-fn an_already_closed_close_keeps_the_worktree_and_sheds_target() -> Result<(), String> {
+fn an_already_closed_close_retires_the_remains() -> Result<(), String> {
     let m = Mundo::nuevo()?;
     let sha = m.integrar()?;
     // An old close that kept its worktree: closed receipt, tree still here.
@@ -436,13 +494,8 @@ fn an_already_closed_close_keeps_the_worktree_and_sheds_target() -> Result<(), S
     assert_eq!(rc, 0, "{salida}");
     let v: Value =
         serde_json::from_str(salida.lines().next().unwrap_or("null")).map_err(|e| e.to_string())?;
-    assert!(
-        v["target_liberado"].as_u64().is_some_and(|n| n >= 300),
-        "{v}"
-    );
-    assert!(!m.dir.join("target").exists(), "target goes");
-    assert!(m.dir.join("codigo.rs").is_file(), "code stays");
-    assert!(m.dir.exists(), "the worktree stays");
+    assert_eq!(v["status"], "closed", "{v}");
+    assert!(!m.dir.exists(), "the repeated close retires the worktree");
     assert_eq!(m.recibo(), recibo, "the stored closed receipt is untouched");
     Ok(())
 }

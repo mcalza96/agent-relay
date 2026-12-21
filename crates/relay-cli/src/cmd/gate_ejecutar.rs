@@ -5,7 +5,7 @@
 //! then records the delivery through the one registration both delivery
 //! lanes share (`dev_worktree_entregar_pasos::registrar_entrega`);
 //! `merge` runs the fusion chain
-//! (`merge_cadena::fusionar`, the same chain `dev_worktree fusionar` runs)
+//! (`merge_cadena::fusionar`, the same chain `dev_worktree mergear` runs)
 //! with the full suite as its gate, then `cerrar_tras_merge`. The
 //! installed-skill advance runs after the row already closed, detached and
 //! single-flight (`skill_al_dia::schedule_detached_advance`, best-effort:
@@ -175,9 +175,32 @@ impl Puertas for Produccion {
         };
         let project = proyecto_de(fila);
         // COLA-UNA-PUERTA: a PR merged or closed outside the queue owes no
-        // gate; running it would push an empty merge onto main.
-        if let Some(detalle) = fuera_de_la_cola(&project, pr) {
-            return ("reemplazado".to_string(), detalle);
+        // gate; running it would push an empty merge onto main. A merged PR
+        // still owes its close, and this row is its queue turn: the same
+        // close the push path runs, without a gate.
+        if let Some(fuera) = fuera_de_la_cola(&project, pr) {
+            return match fuera {
+                Fuera::Mergeada(merge) => {
+                    // A hand merge lives on the forge first: its commit may
+                    // not exist in this repo yet, and the one close reads it
+                    // in `origin/main`. Bring main over before closing.
+                    if let Err(e) = traer_main(&GitCli, &project) {
+                        return salida_fetch(&e.to_string());
+                    }
+                    match cerrar_merge(fila, &root, pr, &merge) {
+                        Ok(detalle) => (
+                            "ok".to_string(),
+                            if detalle.is_empty() {
+                                format!("F {merge} (PR #{pr} mergeada fuera de la cola)")
+                            } else {
+                                detalle
+                            },
+                        ),
+                        Err(e) => ("error".to_string(), primera(&e)),
+                    }
+                }
+                Fuera::Cerrada(detalle) => ("reemplazado".to_string(), detalle),
+            };
         }
         let base = match texto(fila, "base").filter(|b| !b.is_empty()) {
             Some(base) => base,
@@ -507,18 +530,40 @@ fn lote_turno(tool: &Path, gestion: &Path, fila: &Entrada) -> Option<LoteEjecuta
     Some(LoteEjecutado { cierres, lider })
 }
 
-/// The row's detail when the forge sees PR `pr` already merged or closed;
-/// a read failure is not that (the chain runs and checks the head itself).
-fn fuera_de_la_cola(project: &Path, pr: u64) -> Option<String> {
-    let repo = project.to_str()?;
-    let visto = relay_git::github::pulls::identidad(&relay_git::github::GhCli, repo, pr, true);
-    cerrada_fuera(pr, &visto.err()?)
+/// What the forge says about a PR the queue row still holds.
+#[derive(Debug, PartialEq, Eq)]
+enum Fuera {
+    /// Merged: the merge commit the one close takes.
+    Mergeada(String),
+    /// Closed without merge: nothing to gate, the reconciler discards it.
+    Cerrada(String),
 }
 
-fn cerrada_fuera(pr: u64, e: &relay_git::Error) -> Option<String> {
-    relay_git::github::pulls::ya_no_abierto(e).then(|| {
-        format!("PR #{pr} ya no está abierta (mergeada o cerrada fuera de la cola): sin gate")
+/// The row's state from one forge [`relay_git::github::pulls::Vista`]:
+/// an open PR owes its gate (`None` here); a merged one owes its close.
+fn clasificar_fuera(pr: u64, vista: &relay_git::github::pulls::Vista) -> Option<Fuera> {
+    if vista.abierta {
+        return None;
+    }
+    if !vista.mergeada {
+        return Some(Fuera::Cerrada(format!(
+            "PR #{pr} ya no está abierta (mergeada o cerrada fuera de la cola): sin gate"
+        )));
+    }
+    Some(match &vista.merge {
+        Some(merge) => Fuera::Mergeada(merge.clone()),
+        None => Fuera::Cerrada(format!(
+            "PR #{pr} mergeada sin sha de merge legible: sin gate"
+        )),
     })
+}
+
+/// The row's state when the forge sees PR `pr` already finished; a read
+/// failure is not that (the chain runs and checks the head itself).
+fn fuera_de_la_cola(project: &Path, pr: u64) -> Option<Fuera> {
+    let repo = project.to_str()?;
+    let vista = relay_git::github::pulls::vista(&relay_git::github::GhCli, repo, pr).ok()?;
+    clasificar_fuera(pr, &vista)
 }
 
 /// Where a merge runs: the project, its management and the skill tree the
@@ -1392,7 +1437,7 @@ mod tests {
     }
 
     fn sin_despertar() {
-        std::env::set_var("SCRUM_TEST_REPO", "1");
+        std::env::set_var("AGENT_RELAY_TEST_REPO", "1");
     }
 
     fn fila(gestion: &Path, id: &str) -> Entrada {
@@ -2270,20 +2315,33 @@ mod tests {
 
     #[test]
     fn a_pr_merged_outside_the_queue_closes_its_row_without_a_gate() {
-        use relay_git::github::pulls::validar_identidad;
-        let mergeada = r#"{"state":"closed","merged":true}"#;
-        let e = validar_identidad(1599, "o/r", "o/r", mergeada, true).unwrap_err();
-        let detalle = cerrada_fuera(1599, &e).expect("a merged PR owes no gate");
-        assert!(detalle.contains("PR #1599"), "{detalle}");
-        let caida = relay_git::Error::Forja {
-            args: "api".to_string(),
-            detalle: "HTTP 502".to_string(),
+        use relay_core::ids::Sha;
+        use relay_git::github::pulls::Vista;
+        let head = Sha::nuevo("a".repeat(40)).unwrap();
+        let vista = |abierta: bool, mergeada: bool, merge: Option<String>| Vista {
+            head: head.clone(),
+            abierta,
+            mergeada,
+            merge,
         };
+        // Merged: the row's turn runs the one close on the merge commit.
+        let merge = "b".repeat(40);
         assert_eq!(
-            cerrada_fuera(1599, &caida),
-            None,
-            "a read failure runs the chain"
+            clasificar_fuera(1599, &vista(false, true, Some(merge.clone()))),
+            Some(Fuera::Mergeada(merge.clone()))
         );
+        // Merged without a readable merge sha: no gate, no close either.
+        assert!(matches!(
+            clasificar_fuera(1599, &vista(false, true, None)),
+            Some(Fuera::Cerrada(d)) if d.contains("mergeada sin sha")
+        ));
+        // Closed without merge: nothing to gate; the reconciler discards it.
+        assert!(matches!(
+            clasificar_fuera(1599, &vista(false, false, None)),
+            Some(Fuera::Cerrada(d)) if d.contains("PR #1599")
+        ));
+        // Open: the chain runs its gate.
+        assert_eq!(clasificar_fuera(1599, &vista(true, false, None)), None);
     }
 
     #[test]

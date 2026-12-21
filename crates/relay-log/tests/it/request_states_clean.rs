@@ -53,6 +53,11 @@ fn es_final_cubre_ambas_grafias_y_nada_mas() {
         "en_gate",
         "blocked",
         "bloqueado",
+        // `Mergeado` no es terminal: el recibo fusionado aún converge a
+        // `Cerrado` (su grafía inglesa `integrated` tampoco cuenta).
+        "integrated",
+        "mergeado",
+        "integrado",
         "",
     ] {
         assert!(!consultas::es_final(estado), "{estado}");
@@ -61,10 +66,71 @@ fn es_final_cubre_ambas_grafias_y_nada_mas() {
 
 #[test]
 fn los_estados_finales_viven_en_un_solo_lugar() {
+    // Las grafías canónicas de `Estado::es_terminal` (relay-core); el
+    // veredicto lo da `es_final` sobre ese método, no esta lista.
     assert_eq!(
-        consultas::FINALES,
-        ["closed", "discarded", "superseded", "dropped"]
+        consultas::FINALES_CANONICOS,
+        ["closed", "superseded", "discarded"]
     );
+}
+
+/// TERMINAL-UNA-LISTA: cada estado del enum trae el mismo veredicto en
+/// las tres consultas — `Estado::es_terminal` (relay-core),
+/// `consultas::es_final` sobre su grafía de recibo (`estado_legacy`) y
+/// la aceptación del cierre histórico en la transición.
+#[test]
+fn cada_estado_del_enum_trae_el_mismo_veredicto_en_las_tres_consultas() {
+    use relay_core::{Actor, EscalationClass, Estado, Evento, Instante, PedidoId};
+    let todos = [
+        Estado::Alta,
+        Estado::Encolado,
+        Estado::Trabajando,
+        Estado::Entregado,
+        Estado::EnRevision,
+        Estado::PrAbierta {
+            pr: None,
+            head: None,
+        },
+        Estado::Approved { head: None },
+        Estado::EnColaMerge,
+        Estado::Mergeado,
+        Estado::Cerrado,
+        Estado::Detenido,
+        Estado::Caido,
+        Estado::Devuelto,
+        Estado::Escalated {
+            class: EscalationClass::ReviewersDisagree,
+        },
+        Estado::Descartado,
+    ];
+    assert_eq!(todos.len(), 15, "un estado por variante del enum");
+    let mut terminales = 0;
+    for estado in &todos {
+        let en_core = estado.es_terminal();
+        let en_log = consultas::es_final(relay_log::proyectar_recibo::estado_legacy(estado));
+        let cierre = Evento::CierreHistorico {
+            pedido: PedidoId::nuevo("P-1").unwrap(),
+            estado: estado.clone(),
+            motivo: "cierre".to_string(),
+            actor: Actor::nuevo("test").unwrap(),
+            en: Instante::nuevo("2026-12-21T00:00:00Z").unwrap(),
+        };
+        let en_transicion = relay_core::maquina::is_allowed(&Estado::Encolado, &cierre);
+        assert_eq!(
+            en_core,
+            en_log,
+            "{} en consultas::es_final",
+            estado.nombre()
+        );
+        assert_eq!(
+            en_core,
+            en_transicion,
+            "{} en el cierre histórico",
+            estado.nombre()
+        );
+        terminales += usize::from(en_core);
+    }
+    assert_eq!(terminales, 3, "Cerrado, Devuelto y Descartado, nada más");
 }
 
 fn base_con_estados(estados: &[(&str, &str)]) -> (tempfile::TempDir, rusqlite::Connection) {

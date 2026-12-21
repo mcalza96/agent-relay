@@ -29,11 +29,37 @@ pub trait Ojos {
     fn proceso_vivo(&self, _vigilado: u32) -> bool {
         false
     }
+    /// Work of the dev's own turn still alive after its CLI ended
+    /// (DEV-NO-CIERRA-ESPERANDO), ordered. Empty when none, or when the
+    /// platform cannot tell.
+    fn fondo(&self, _vigilado: u32) -> Vec<Fondo> {
+        Vec::new()
+    }
+    /// Resumes the watched session with `mensaje`; `true` when the harness
+    /// took it. The adapter's only resume door.
+    fn reanudar(&mut self, _mensaje: &str) -> bool {
+        false
+    }
+    /// Whether this command was already resumed: once per command, also
+    /// across watchers.
+    fn ya_reanudado(&self, _clave: &str) -> bool {
+        false
+    }
+    fn marcar_reanudado(&mut self, _clave: &str) {}
     fn avisar(&mut self, clase: &str, texto: &str);
     /// One line of `.vigilante-turnos.log`.
     fn registrar(&mut self, sin_s: u64, accion: &str, detalle: &str);
     fn ahora_ms(&self) -> i64;
     fn dormir(&mut self, d: Duration);
+}
+
+/// One command of the dev's own turn still alive after its CLI ended:
+/// `clave` identifies it for the once-per-command mark, `comando` is what
+/// the resume message names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fondo {
+    pub clave: String,
+    pub comando: String,
 }
 
 /// A watched foreign pid as an owned-style handle: the vigia never spawned
@@ -175,6 +201,7 @@ impl Vigia {
     /// a double advances with the eyes: the live handle ignores `fijar_ahora`
     /// and the fake sleep ends exactly when the test says.
     pub fn vigilar(&mut self, o: &mut impl Ojos, p: &mut impl Proceso, paso: Duration) {
+        let vigilado = p.pid();
         let mut tamano = o.tamano();
         let mut desde = o.ahora_ms();
         while p.viva() {
@@ -190,6 +217,42 @@ impl Vigia {
             } else if o.ahora_ms() - desde >= (self.plazo_s * 1000) as i64 {
                 self.silencio(o, p);
                 desde = o.ahora_ms();
+            }
+        }
+        self.tras_fin(o, vigilado);
+    }
+
+    /// After the CLI ended (DEV-NO-CIERRA-ESPERANDO): a turn that left its
+    /// own commands running in the background is not finished. The launcher
+    /// cannot carry their output (the harness owns it), so it resumes the
+    /// same session once, naming every command: the session lives again to
+    /// receive the results and deliver. A command already resumed, by this
+    /// watcher or an earlier one, never repeats. Without background work
+    /// nothing changes: the request ends as before.
+    pub fn tras_fin(&mut self, o: &mut impl Ojos, vigilado: u32) {
+        let pendientes: Vec<Fondo> = o
+            .fondo(vigilado)
+            .into_iter()
+            .filter(|fondo| !o.ya_reanudado(&fondo.clave))
+            .collect();
+        if pendientes.is_empty() {
+            return;
+        }
+        let comandos: Vec<&str> = pendientes
+            .iter()
+            .map(|fondo| fondo.comando.as_str())
+            .collect();
+        let texto = format!(
+            "[reanudar] Tu turno terminó con trabajo en segundo plano vivo: {}. \
+             No cierres el turno esperándolo: su resultado llega a esta sesión al \
+             terminar. Si lo necesitas ahora, córrelo en primer plano. Cuando lo \
+             tengas, entrega con dev_worktree entregar o escribe [bloqueo] a tu PM.",
+            comandos.join("; ")
+        );
+        if o.reanudar(&texto) {
+            for fondo in &pendientes {
+                o.marcar_reanudado(&fondo.clave);
+                o.registrar(0, "reanudado", &fondo.comando);
             }
         }
     }

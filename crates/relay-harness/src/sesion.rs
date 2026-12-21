@@ -858,65 +858,283 @@ impl Opencode {
     }
 }
 
-/// Stops the opencode session `sesion` and its child sessions, then the
-/// `opencode run` processes marked `marca` (the request id; empty for none).
+impl Opencode {
+    /// The directory the store recorded for `sesion` (its worktree): the
+    /// cwd its shell children run under. `None` when the row is unknown or
+    /// records none.
+    #[must_use]
+    pub fn directorio(&self, sesion: &str) -> Option<PathBuf> {
+        if sesion.is_empty() || !self.db.is_file() {
+            return None;
+        }
+        let db = abrir_lectura(&self.db).ok()?;
+        let dir: Option<String> = db
+            .query_row(
+                "select directory from session_v2 where id = ?1",
+                [sesion],
+                |f| f.get(0),
+            )
+            .ok()
+            .flatten()?;
+        dir.filter(|d| !d.is_empty()).map(PathBuf::from)
+    }
+
+    /// The one live session whose title carries `[pedido]` (the dev title
+    /// the launcher writes). `Err` when the store cannot answer at all, so
+    /// the caller fails closed instead of reading «no session» off a
+    /// missing base.
+    ///
+    /// # Errors
+    /// The store is missing or unreadable, or two live sessions share the
+    /// title.
+    pub fn sesion_por_pedido(&self, pedido: &str) -> Result<Option<String>, String> {
+        if pedido.is_empty() {
+            return Ok(None);
+        }
+        if !self.db.is_file() {
+            return Err(format!("sin base de opencode en {}", self.db.display()));
+        }
+        let db = abrir_lectura(&self.db).map_err(|e| format!("sesion no observada: {e}"))?;
+        let patron = format!("%[{pedido}]%");
+        let ids: Vec<String> = db
+            .prepare("select id from session_v2 where title like ?1 and time_archived is null")
+            .and_then(|mut q| {
+                q.query_map([patron], |f| f.get(0))
+                    .map(|filas| filas.flatten().collect())
+            })
+            .map_err(|e| format!("sesion no observada: {e}"))?;
+        if ids.len() > 1 {
+            return Err(format!(
+                "more than one session titled [{pedido}]; needs review"
+            ));
+        }
+        Ok(ids.into_iter().next())
+    }
+}
+
+/// Root pids of `tabla` whose cwd is `dir` or under it: the session's own
+/// shell children (pty shells and their trees run with the worktree as
+/// cwd). Excluded, always: our own ancestor chain (the stopper may itself
+/// run from the worktree), zombies, pid 1, and the shared `opencode serve`
+/// (killing it would cut every live session; a private standalone serve
+/// does not match `es_servicio` and still dies with its dev). Pure over
+/// one snapshot, so tests fabricate the table.
+#[must_use]
+pub fn raices_bajo(
+    tabla: &[relay_core::proceso::ProcesoInfo],
+    dir: &Path,
+    propio: u32,
+) -> Vec<i32> {
+    let top = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    // Our own chain and our own descendants (the stopper's curl and kin
+    // run with its cwd, which may itself be the worktree). Only the
+    // stopper's own descendants join the exclusion: an ancestor's other
+    // children (a sibling dev shell under a shared parent) stay candidates.
+    let mut fuera = relay_core::proceso::ancestros(tabla, propio);
+    let mut propios = vec![propio];
+    loop {
+        let nuevos: Vec<u32> = tabla
+            .iter()
+            .filter(|p| propios.contains(&p.ppid) && !fuera.contains(&p.pid))
+            .map(|p| p.pid)
+            .collect();
+        if nuevos.is_empty() {
+            break;
+        }
+        fuera.extend(nuevos.iter().copied());
+        propios.extend(nuevos);
+    }
+    let bajo = |cwd: &Path| cwd.starts_with(&top) || cwd.starts_with(dir);
+    let suyos: Vec<&relay_core::proceso::ProcesoInfo> = tabla
+        .iter()
+        .filter(|p| {
+            !p.zombie
+                && p.pid > 1
+                && !fuera.contains(&p.pid)
+                && bajo(&p.cwd)
+                && !es_servicio(&p.command_line())
+        })
+        .collect();
+    let mut raices: Vec<i32> = suyos
+        .iter()
+        .filter(|p| !suyos.iter().any(|o| o.pid == p.ppid))
+        .filter_map(|p| i32::try_from(p.pid).ok())
+        .collect();
+    raices.sort_unstable();
+    raices
+}
+
+/// Live worktree children by cwd (`None` when the process table cannot be
+/// read: the caller then cannot prove the shells are gone).
+fn hijos_del_worktree(dir: &Path) -> Option<Vec<i32>> {
+    let tabla = relay_core::proceso::listar()?;
+    Some(raices_bajo(&tabla, dir, std::process::id()))
+}
+
+/// The stop passes of [`detener_opencode_con`]: kill, interrupt, verify,
+/// repeat while anything refuses to be gone.
+pub fn detener_opencode_con(
+    tienda: &Opencode,
+    raiz: &str,
+    interrumpir: &dyn Fn(&str) -> Result<(), String>,
+    activas: &dyn Fn() -> Option<Vec<String>>,
+    hijos_vivos: &dyn Fn() -> Option<Vec<i32>>,
+    matar: &dyn Fn(i32),
+    corridas: &dyn Fn() -> Vec<i32>,
+) -> Result<(), String> {
+    let mut pendientes: Vec<String> = Vec::new();
+    for _pasada in 0..PASADAS_MAXIMAS {
+        // Shells first: a background shell that completes re-prompts the
+        // session (the harness delivers its result as a new turn), so an
+        // interrupt alone never holds. Killing the worktree children
+        // before interrupting leaves nothing alive to wake it.
+        if let Some(vivos) = hijos_vivos() {
+            for pid in vivos {
+                matar(pid);
+            }
+        }
+        for pid in corridas() {
+            matar(pid);
+        }
+        let _ = detener_arbol(tienda, raiz, interrumpir, &|s| {
+            matches!(tienda.estado(s), Ok(Estado::Ocupada))
+        });
+        std::thread::sleep(PAUSA_ENTRE_PASADAS);
+        pendientes = pendientes_de(tienda, raiz, activas, hijos_vivos, corridas);
+        if pendientes.is_empty() {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "no se pudo detener la sesión {raiz}: {}; repite",
+        pendientes.join("; ")
+    ))
+}
+
+/// What still refuses to read as stopped after a pass (empty = proven):
+/// a tree session still busy or unobservable, one the service still lists
+/// active, a worktree shell child still alive, or a `run` process still
+/// carrying the mark. Unobservable is named, never read as gone.
+fn pendientes_de(
+    tienda: &Opencode,
+    raiz: &str,
+    activas: &dyn Fn() -> Option<Vec<String>>,
+    hijos_vivos: &dyn Fn() -> Option<Vec<i32>>,
+    corridas: &dyn Fn() -> Vec<i32>,
+) -> Vec<String> {
+    let objetivos = arbol_sesiones(tienda, raiz);
+    let mut pendientes: Vec<String> = Vec::new();
+    for s in &objetivos {
+        match tienda.estado(s) {
+            Ok(Estado::Ocupada) => pendientes.push(format!("sesión {s} ocupada")),
+            Ok(Estado::Muerta | Estado::Inactiva) => {}
+            Err(NoObservada(motivo)) => {
+                pendientes.push(format!("sesión {s} no comprobable ({motivo})"));
+            }
+        }
+    }
+    // The service half, when it answers: service devs leave no `run`
+    // process behind, so only the service sees them still turning. When it
+    // cannot answer, the store check above is the judge (a dead service
+    // runs no turn).
+    if let Some(activas) = activas() {
+        let vivas: Vec<&String> = objetivos.iter().filter(|s| activas.contains(*s)).collect();
+        if !vivas.is_empty() {
+            pendientes.push(format!("siguen activas {vivas:?}"));
+        }
+    }
+    match hijos_vivos() {
+        Some(vivos) if !vivos.is_empty() => {
+            pendientes.push(format!("siguen hijos del worktree {vivos:?}"));
+        }
+        Some(_) => {}
+        None => pendientes.push("hijos del worktree no comprobables".to_string()),
+    }
+    let vivas = corridas();
+    if !vivas.is_empty() {
+        pendientes.push(format!("siguen corridas {vivas:?}"));
+    }
+    pendientes
+}
+
+/// Stops the opencode session `sesion` (resolved by `marca`, the request
+/// id, when empty) and its child sessions, the shell children running
+/// under its worktree, and the `opencode run` processes marked `marca`.
 /// The one stop primitive: `descartar --detener` and the motor's `Detener`
-/// effect both call it. Idempotent: no session and no process is `Ok`.
+/// effect both call it. Idempotent: no session and no process is `Ok` —
+/// but only proof says so: a store that cannot be read, a session that
+/// cannot be observed or a process table that cannot answer all refuse
+/// (fail-closed), so `detenido` in a receipt means the session was
+/// checked idle or gone with its shells dead.
 ///
 /// # Errors
-/// A session or process tree that is still alive after the attempt.
+/// What is still alive or unprovable after the attempt, with «repite»
+/// when a retry can still work.
 pub fn detener_sesion_opencode(sesion: &str, marca: &str) -> Result<(), String> {
-    if sesion.is_empty() && pids_corrida(marca).is_empty() {
-        return Ok(());
-    }
-    if !sesion.is_empty() {
-        let binario = crate::lanzar_opencode::binario();
-        match Opencode::del_entorno(&relay_core::entorno::Sistema) {
-            Some(tienda) => {
-                detener_arbol(
-                    &tienda,
-                    sesion,
-                    &|s| interrumpir_opencode(&binario, s),
-                    &|s| matches!(tienda.estado(s), Ok(Estado::Ocupada)),
-                )?;
-                // The service half, read after the interrupts: service devs
-                // leave no `opencode run` behind, so only the service sees them.
-                let objetivos = arbol_sesiones(&tienda, sesion);
-                if let Some(activas) = activas_opencode(&binario) {
-                    let vivas: Vec<String> = objetivos
-                        .into_iter()
-                        .filter(|s| activas.contains(s))
-                        .collect();
-                    if !vivas.is_empty() {
-                        return Err(format!("siguen {vivas:?}; repite"));
-                    }
-                }
-            }
-            // Without a store the tree cannot be listed: the session is
-            // still interrupted, best effort.
-            None => {
-                let _ = interrumpir_opencode(&binario, sesion);
-            }
-        }
-    }
-    let mut sin_prueba: Vec<String> = Vec::new();
-    pids_corrida(marca).into_iter().for_each(|pid| {
-        if let relay_core::proceso::Detencion::SinPrueba(razon) =
-            relay_core::proceso::terminar_arbol(pid)
-        {
-            sin_prueba.push(format!("{pid}: {razon}"));
-        }
-    });
-    let quedan = pids_corrida(marca);
-    if quedan.is_empty() {
-        Ok(())
+    let binario = crate::lanzar_opencode::binario();
+    let tienda = Opencode::del_entorno(&relay_core::entorno::Sistema);
+    let raiz = if !sesion.is_empty() {
+        sesion.to_string()
     } else {
-        let extra = if sin_prueba.is_empty() {
-            String::new()
+        match (&tienda, marca) {
+            (Some(t), m) if !m.is_empty() => t.sesion_por_pedido(m)?.unwrap_or_default(),
+            _ => String::new(),
+        }
+    };
+    if raiz.is_empty() {
+        // No session names the request. Proof needs a readable store that
+        // holds none (checked above) or, without one, nothing at all:
+        // claim nothing unproven.
+        let comprobable = tienda.as_ref().is_some_and(|t| t.db.is_file());
+        matar_corridas(marca);
+        let quedan = pids_corrida(marca);
+        if !quedan.is_empty() {
+            return Err(format!("siguen vivos {quedan:?}; repite"));
+        }
+        return if comprobable {
+            Ok(())
         } else {
-            format!(" ({})", sin_prueba.join("; "))
+            Err(format!(
+                "no se pudo comprobar la sesión del pedido {marca}: sin base de opencode legible"
+            ))
         };
-        Err(format!("siguen vivos {quedan:?}{extra}; repite"))
+    }
+    let Some(tienda) = tienda else {
+        // Without a store there is no tree and no busy check: interrupt
+        // and let the service list be the only judge, still fail-closed.
+        let _ = interrumpir_opencode(&binario, &raiz);
+        matar_corridas(marca);
+        return match activas_opencode(&binario) {
+            Some(activas) if !activas.contains(&raiz) && pids_corrida(marca).is_empty() => Ok(()),
+            Some(_) => Err(format!("siguen {raiz:?}; repite")),
+            None => Err(format!(
+                "no se pudo comprobar la sesión {raiz}: sin base de opencode legible"
+            )),
+        };
+    };
+    let dir = tienda.directorio(&raiz);
+    detener_opencode_con(
+        &tienda,
+        &raiz,
+        &|s| interrumpir_opencode(&binario, s),
+        &|| activas_opencode(&binario),
+        &|| match &dir {
+            Some(d) => hijos_del_worktree(d),
+            // No directory recorded: nothing identifiable to kill; the
+            // busy, active and run checks still judge the stop.
+            None => Some(Vec::new()),
+        },
+        &|pid| {
+            let _ = relay_core::proceso::terminar_arbol(pid);
+        },
+        &|| pids_corrida(marca),
+    )
+}
+
+/// Kills each `opencode run` tree marked `marca` ([] when none).
+fn matar_corridas(marca: &str) {
+    for pid in pids_corrida(marca) {
+        let _ = relay_core::proceso::terminar_arbol(pid);
     }
 }
 

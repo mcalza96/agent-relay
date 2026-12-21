@@ -72,7 +72,7 @@ fn identidad(root: &Path, buzon: &str) -> Result<Vec<String>, String> {
         .map(|r| (*r).to_string())
         .collect();
     if ocupados.is_empty() {
-        let de = |r| buzon_de_rol_en(root, r).unwrap_or_else(|| r.to_string());
+        let de = |r| buzon_de_rol_en(root, r).unwrap_or_default();
         // One mailbox may own both roles: name it once, never twice.
         let mut nombres = vec![de("po")];
         let tecnica = de("tecnica");
@@ -219,7 +219,7 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     let actor = fila
         .get("por")
         .and_then(Value::as_str)
-        .unwrap_or("po")
+        .unwrap_or_default()
         .to_string();
     // EVENTO-APROBADA: the signature is the supervisor's `Approved`, or the
     // owner's when it names the `/merge` comment the motor read for this
@@ -264,9 +264,13 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
                     .filter(|m| !m.is_empty())
                     .map(str::to_string),
             };
-            let n = relay_log::next_event_id(&base).map_err(|e| e.to_string())?;
-            relay_log::registrar(&mut base, &evento, &format!("aprobar:{id}#{n}"), None)
-                .map_err(|e| format!("{id}: {e}"))?;
+            relay_log::registrar(
+                &mut base,
+                &evento,
+                relay_log::Origen::numerado(format!("aprobar:{id}")),
+                None,
+            )
+            .map_err(|e| format!("{id}: {e}"))?;
         }
     }
     // FLUJO-COLA-AL-MOTOR / FLUJO-FIRMA-AL-DRENADOR: the signature is
