@@ -79,6 +79,32 @@ raw = ["Connection::open"]
 canonical = "relay_core::proceso::terminar_arbol"
 raw = ["Command::new(\"kill\")", "libc::kill"]
 
+# >>> generado por `relay generar` desde [fuentes] de .agent-relay/proyecto.toml (HECHOS-REGISTRO); no editar entre marcas.
+
+[primitives.delivery_json]
+canonical = "relay_log::proyectar_recibo"
+raw = ["\".delivery\""]
+
+[primitives.eventos_db]
+canonical = "relay_log::esquema"
+raw = ["\"eventos.db\""]
+
+[primitives.gh_pulls]
+canonical = "relay_git::github::pulls"
+raw = ["pulls"]
+
+[primitives.pm_sessions]
+canonical = "relay_avisos::identidad"
+raw = ["\".pm-sessions.json\""]
+
+[primitives.session_v2]
+canonical = "relay_harness::tienda"
+raw = ["\"session_v2\""]
+
+[primitives.status_md]
+canonical = "relay_board::filas"
+raw = ["\"STATUS.md\""]
+# <<< generado desde [fuentes] (HECHOS-REGISTRO)
 # Locks on the delivery flow (owner 2026-12-17: "si vamos"). Each step only
 # records its fact; the decision to enqueue a merge and the merge itself
 # belong to the queue. These fail today: FLUJO-COLA-AL-MOTOR turns them

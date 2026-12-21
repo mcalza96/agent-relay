@@ -112,6 +112,153 @@ fn completar_config(proyecto: &Path, valor: &toml::map::Map<String, toml::Value>
     vec!["proyecto.toml".to_string()]
 }
 
+/// Start marker of the generated mcview primitives block
+/// (HECHOS-REGISTRO): everything between the markers is derived from
+/// `[fuentes]` and rewritten by `relay generar`; hand edits there are
+/// lost on the next run, by design (one definition, in `proyecto.toml`).
+const MARCA_INI: &str = "# >>> generado por `relay generar` desde [fuentes] \
+    de .agent-relay/proyecto.toml (HECHOS-REGISTRO); no editar entre marcas.";
+const MARCA_FIN: &str = "# <<< generado desde [fuentes] (HECHOS-REGISTRO)";
+
+/// A TOML basic string for `valor` (quotes and backslashes escaped).
+fn toml_texto(valor: &str) -> String {
+    let mut salida = String::from("\"");
+    for c in valor.chars() {
+        match c {
+            '"' => salida.push_str("\\\""),
+            '\\' => salida.push_str("\\\\"),
+            c if c.is_control() => salida.push_str(&format!("\\u{:04X}", u32::from(c))),
+            c => salida.push(c),
+        }
+    }
+    salida.push('"');
+    salida
+}
+
+/// The `[primitives]` block derived from `[fuentes]`: one mcview
+/// primitive per source, `canonical` its owner module, `raw` its
+/// markers. Same shape as the hand-declared `primitives.git_cli`.
+fn bloque_primitivas_toml(cfg: &relay_config::ProyectoConfig) -> String {
+    let mut salida = String::from(MARCA_INI);
+    salida.push('\n');
+    for (nombre, fuente) in &cfg.fuentes {
+        let marcas: Vec<String> = fuente.marcas.iter().map(|m| toml_texto(m)).collect();
+        salida.push_str(&format!(
+            "\n[primitives.{nombre}]\ncanonical = {}\nraw = [{}]\n",
+            toml_texto(&fuente.dueno),
+            marcas.join(", ")
+        ));
+    }
+    salida.push_str(MARCA_FIN);
+    salida.push('\n');
+    salida
+}
+
+/// `texto` with the generated block replaced between its markers, or
+/// inserted before the `[[locks]]` table (mcview reads `[primitives]`
+/// only ahead of the locks), or appended when neither exists.
+fn con_bloque_primitivas(texto: &str, bloque: &str) -> String {
+    let lineas: Vec<&str> = texto.lines().collect();
+    if let Some(ini) = lineas.iter().position(|l| l.trim() == MARCA_INI) {
+        if let Some(fin) = lineas[ini..].iter().position(|l| l.trim() == MARCA_FIN) {
+            let fin = ini + fin;
+            let mut salida: Vec<String> = lineas[..ini].iter().map(|l| l.to_string()).collect();
+            salida.push(bloque.trim_end().to_string());
+            salida.extend(lineas[fin + 1..].iter().map(|l| l.to_string()));
+            let mut texto = salida.join("\n");
+            texto.push('\n');
+            return texto;
+        }
+    }
+    let atajo = lineas
+        .iter()
+        .position(|l| {
+            let t = l.trim_start();
+            t.starts_with("[[locks]]") || t.starts_with("# Locks on the delivery flow")
+        })
+        .unwrap_or(lineas.len());
+    let mut salida: Vec<String> = lineas[..atajo].iter().map(|l| l.to_string()).collect();
+    if salida.last().is_some_and(|l| !l.trim().is_empty()) {
+        salida.push(String::new());
+    }
+    salida.push(bloque.trim_end().to_string());
+    salida.extend(lineas[atajo..].iter().map(|l| l.to_string()));
+    let mut texto = salida.join("\n");
+    texto.push('\n');
+    texto
+}
+
+/// HECHOS-REGISTRO §2: derives the mcview primitives from `[fuentes]`
+/// (one definition) and prunes the committed deviation baseline to
+/// what still exists — the list only shrinks. Fail-open: a missing
+/// `mcview.toml`, a missing mcview or a failed run leaves the tree as
+/// it was and never fails `generar`.
+fn sincronizar_primitivas(proyecto: &Path, cambios: &mut Vec<String>) {
+    let Ok(cfg) = relay_config::proyecto::leer(proyecto) else {
+        return;
+    };
+    if cfg.fuentes.is_empty() {
+        return;
+    }
+    let ruta = proyecto.join("mcview.toml");
+    let Ok(texto) = std::fs::read_to_string(&ruta) else {
+        return;
+    };
+    let nuevo = con_bloque_primitivas(&texto, &bloque_primitivas_toml(&cfg));
+    if nuevo != texto {
+        match std::fs::write(&ruta, &nuevo) {
+            Ok(()) => cambios.push("mcview.toml".to_string()),
+            Err(e) => eprintln!("relay generar: no se escribe {}: {e}", ruta.display()),
+        }
+    }
+    sincronizar_base(proyecto, cambios);
+}
+
+/// Prunes (or, first time, creates) `.agent-relay/primitivas-base.txt`
+/// from a live `mcview --primitives --json` run: intersection with
+/// what exists, never growth. Skipped silently without mcview.
+fn sincronizar_base(proyecto: &Path, cambios: &mut Vec<String>) {
+    let corrida = relay_engine::mapa::primitivas_de_entrega_con(
+        "mcview",
+        &proyecto.to_string_lossy(),
+        "primitivas-base.txt.inexistente",
+        std::time::Duration::from_secs(15),
+    );
+    if corrida.motivo.is_some() {
+        return;
+    }
+    let ruta = proyecto.join(".agent-relay").join(
+        relay_engine::mapa::BASE_PRIMITIVAS
+            .rsplit('/')
+            .next()
+            .unwrap_or("primitivas-base.txt"),
+    );
+    let lineas: Vec<String> = match std::fs::read_to_string(&ruta) {
+        Ok(actual) => {
+            let previas: Vec<String> = actual
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect();
+            relay_engine::mapa::podar_base(&previas, &corrida.nuevos)
+        }
+        Err(_) => relay_engine::mapa::lineas_base(&corrida.nuevos),
+    };
+    let contenido = if lineas.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", lineas.join("\n"))
+    };
+    if std::fs::read_to_string(&ruta).ok().as_deref() == Some(contenido.as_str()) {
+        return;
+    }
+    match std::fs::write(&ruta, contenido) {
+        Ok(()) => cambios.push("primitivas-base.txt".to_string()),
+        Err(e) => eprintln!("relay generar: no se escribe {}: {e}", ruta.display()),
+    }
+}
+
 pub fn run(args: &[String]) -> i32 {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         return uso();
@@ -149,6 +296,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
     escribir_extracto_dev(&proyecto, &mut cambios);
+    sincronizar_primitivas(&proyecto, &mut cambios);
     let detalle = if cambios.is_empty() {
         "sin cambios".to_string()
     } else {
@@ -159,4 +307,38 @@ pub fn run(args: &[String]) -> i32 {
     // tools initialized at the end (no-op when every `listo` exists).
     crate::mapa::preparar_proyecto(&proyecto);
     0
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    /// HECHOS-REGISTRO: the generated block derives from `[fuentes]`
+    /// (one definition), escapes markers as TOML strings, sits before
+    /// the locks and replaces itself on a second run.
+    #[test]
+    fn el_bloque_de_primitivas_sale_de_fuentes_y_se_reemplaza() {
+        let cfg = relay_config::proyecto::desde_texto(
+            "[fuentes]\nfuente_x = { dueno = \"mod_x\", marcas = [\"\\\"marca\\\"\", \"otra\"] }\n",
+            Path::new("proyecto.toml"),
+        )
+        .unwrap_or_default();
+        let bloque = bloque_primitivas_toml(&cfg);
+        assert!(bloque.contains("[primitives.fuente_x]"), "{bloque}");
+        assert!(bloque.contains("canonical = \"mod_x\""), "{bloque}");
+        assert!(bloque.contains("\"\\\"marca\\\"\""), "{bloque}");
+        let base = "[primitives.git_cli]\ncanonical = \"a::b\"\nraw = []\n\n\
+                    [[locks]]\nname = \"x\"\n";
+        let una = con_bloque_primitivas(base, &bloque);
+        assert!(
+            una.find("[primitives.fuente_x]").unwrap_or(usize::MAX)
+                < una.find("[[locks]]").unwrap_or(usize::MAX),
+            "el bloque va antes de los locks: {una}"
+        );
+        assert_eq!(
+            con_bloque_primitivas(&una, &bloque),
+            una,
+            "idempotente: {una}"
+        );
+    }
 }
