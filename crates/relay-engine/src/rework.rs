@@ -304,8 +304,12 @@ fn datos(root: &Path, pedido: &str) -> Result<Datos, String> {
     let ticket = campo(Some(&entrada), "ticket")
         .or_else(|| campo(r, "ticket"))
         .ok_or_else(|| format!("{pedido}: sin ticket para armar el rework"))?;
+    // A request with no PM of its own belongs to the PO: its rework is
+    // asked for by the PO's mailbox, never by the role name `po`, which has
+    // no registered session and refused every such rework.
     let pm = campo(Some(&entrada), "pm")
         .or_else(|| campo(r, "pm"))
+        .or_else(|| relay_config::buzon_de_rol_en(root, "po"))
         .unwrap_or_else(|| "po".to_string());
     let project = campo(Some(&entrada), "project")
         .or_else(|| campo(r, "project"))
