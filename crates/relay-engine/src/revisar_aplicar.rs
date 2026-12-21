@@ -255,8 +255,9 @@ pub fn anular(root: &Path, id: &str, motivo: &str, por: &str) -> Result<Value, S
     if motivo.trim().is_empty() {
         return Err("anula exige --motivo: por qué la devolución fue errónea".to_string());
     }
-    let cola = crate::lanzador::tick::qdir(root);
-    if cola.join(format!("{id}.json.claim")).exists() {
+    // Only a rework still waiting (`.json`) is undone: a claimed or launched
+    // stage belongs to the launcher already.
+    if relay_log::proyectar_recibo::queue_entry_at(root, id).is_some_and(|e| e.suffix != ".json") {
         return Err(format!(
             "{id}: el lanzador ya tomó el rework; la devolución ya no se anula"
         ));
@@ -295,7 +296,7 @@ pub fn anular(root: &Path, id: &str, motivo: &str, por: &str) -> Result<Value, S
     let n = relay_log::next_event_id(&base).map_err(|e| e.to_string())?;
     relay_log::registrar(&mut base, &evento, &format!("revisar-anula:{id}#{n}"), None)
         .map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(cola.join(format!("{id}.json")));
+    let _ = std::fs::remove_file(crate::lanzador::tick::qdir(root).join(format!("{id}.json")));
     let mut datos = Map::new();
     datos.insert("pr".into(), json!(pr.get()));
     datos.insert("pr_head".into(), json!(head));
