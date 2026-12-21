@@ -24,14 +24,24 @@ pub struct Delivery<'a> {
 
 /// Paths the commit changes: three dots over `origin/main`, else the base.
 pub fn changed(git: &dyn Git, d: &Delivery) -> Vec<String> {
+    changed_opcional(git, d).unwrap_or_default()
+}
+
+/// [`changed`] keeping the failure: `None` when neither diff runs, so a
+/// caller that must decide on the diff (does it touch the state machine?)
+/// can stay fail-closed instead of reading a broken repo as an empty diff.
+fn changed_opcional(git: &dyn Git, d: &Delivery) -> Option<Vec<String>> {
     let range = format!("origin/main...{}", d.sha);
     git.correr(d.project, &["diff", "--name-only", &range])
         .or_else(|_| git.correr(d.project, &["diff", "--name-only", d.base, d.sha]))
-        .unwrap_or_default()
-        .lines()
-        .filter(|l| !l.is_empty())
-        .map(str::to_string)
-        .collect()
+        .ok()
+        .map(|salida| {
+            salida
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
 }
 
 /// No changed path is a byte copy of the same path in the gestion (COPIA-POR-HASH).
@@ -129,25 +139,72 @@ pub fn plantilla(ticket: &str, corto: &str, archivos: &[String]) -> String {
         ticket,
         &format!("**SHA entregado:** `{corto}`"),
         &evidencia_generada(corto, archivos),
+        &[],
+        relay_core::maquina::toca_maquina(archivos),
     )
 }
 
 /// The same template at launch time (ENTREGAR-UNA-PASADA): neither the
 /// delivered SHA nor the diff exist yet, so the SHA line and `## Evidencia`
 /// carry pending markers instead of invented values, and `entregar`
-/// completes them in place ([`completar_reporte`]).
+/// completes them in place ([`completar_reporte`]). The diff is unknown, so
+/// the launch template still carries `## Transiciones`;
+/// [`completar_reporte`] removes it untouched when the delivered diff does
+/// not touch the state machine.
 #[must_use]
 pub fn plantilla_en_lanzamiento(ticket: &str) -> String {
-    armar_plantilla(ticket, SHA_PENDIENTE, &format!("{EVIDENCIA_PENDIENTE}\n"))
+    armar_plantilla(
+        ticket,
+        SHA_PENDIENTE,
+        &format!("{EVIDENCIA_PENDIENTE}\n"),
+        &[],
+        true,
+    )
 }
 
-fn armar_plantilla(ticket: &str, sha_linea: &str, evidencia: &str) -> String {
+/// The `## Criterios` body: one row per ticket point, each with marker
+/// cells the dev only has to fill in (REPORTE-SECCIONES-GENERADAS: the
+/// system already knows the points, so the dev does not rewrite them).
+/// Without known points, the generic instruction line.
+fn cuerpo_criterios(puntos: &[Punto]) -> String {
+    if puntos.is_empty() {
+        return "<una fila por punto del ticket: `punto | qué lo hace (archivo::símbolo) | test que lo cubre \
+         (archivo::nombre)`; un punto fuera a propósito va con `fuera: <motivo>`>"
+            .to_string();
+    }
+    let mut cuerpo = String::from(
+        "| punto | qué lo hace (archivo::símbolo) | test que lo cubre (archivo::nombre) |\n|---|---|---|\n",
+    );
+    for punto in puntos {
+        cuerpo.push_str(&format!(
+            "| {} | <completa: archivo::símbolo> | <completa: archivo::nombre> |\n",
+            punto.id
+        ));
+    }
+    cuerpo.trim_end().to_string()
+}
+
+fn armar_plantilla(
+    ticket: &str,
+    sha_linea: &str,
+    evidencia: &str,
+    puntos: &[Punto],
+    transiciones: bool,
+) -> String {
     let marcador = |seccion: &str| {
         relay_gate::cola::MARCADORES_PLANTILLA
             .iter()
             .find(|(s, _)| *s == seccion)
             .map(|(_, m)| *m)
             .unwrap_or("")
+    };
+    let seccion_transiciones = if transiciones {
+        format!(
+            "## Transiciones\n\n- {} -> Entregado -> ARevision\n\n",
+            marcador("Transiciones")
+        )
+    } else {
+        String::new()
     };
     format!(
         "# {ticket} · reporte del dev\n\
@@ -162,24 +219,20 @@ fn armar_plantilla(ticket: &str, sha_linea: &str, evidencia: &str) -> String {
          \n\
          {evidencia}\
          \n\
-         ## Transiciones\n\
-         \n\
-         - {transiciones} -> Entregado -> ARevision\n\
-         \n\
+         {seccion_transiciones}\
          ## Decisiones fuera del ticket\n\
          \n\
          Ninguna.\n\
          \n\
          ## Criterios\n\
          \n\
-         <una fila por punto del ticket: `punto | qué lo hace (archivo::símbolo) | test que lo cubre \
-         (archivo::nombre)`; un punto fuera a propósito va con `fuera: <motivo>`>\n\
+         {criterios}\n\
          \n\
          ## Qué mirar con sesión\n\
          \n\
          Nada.\n",
         cambios = marcador("Cambios"),
-        transiciones = marcador("Transiciones"),
+        criterios = cuerpo_criterios(puntos),
     )
 }
 
@@ -272,9 +325,51 @@ pub fn completar_reporte(report: &Path, corto: &str, archivos: &[String]) {
             texto = texto.replace(SIN_ARCHIVOS, lista_archivos(archivos).trim_end());
         }
     }
+    // REPORTE-SECCIONES-GENERADAS: the launch template carries
+    // `## Transiciones` because the diff does not exist yet; a delivered
+    // diff that never touches the state machine does not need it, so the
+    // still-untouched section (the template marker is still there) is
+    // removed and the dev is never asked to fill it. A section the dev
+    // already wrote stays.
+    if !relay_core::maquina::toca_maquina(archivos) {
+        let marcador = relay_gate::cola::MARCADORES_PLANTILLA
+            .iter()
+            .find(|(s, _)| *s == "Transiciones")
+            .map(|(_, m)| *m)
+            .unwrap_or("");
+        texto = sin_seccion_sin_tocar(&texto, "Transiciones", marcador);
+    }
     if texto != original {
         let _ = std::fs::write(report, texto);
     }
+}
+
+/// `texto` without its `## {seccion}` when that section still carries the
+/// template `marcador` untouched; unchanged otherwise.
+fn sin_seccion_sin_tocar(texto: &str, seccion: &str, marcador: &str) -> String {
+    if marcador.is_empty() {
+        return texto.to_string();
+    }
+    let titulo = format!("## {seccion}");
+    let lineas: Vec<&str> = texto.lines().collect();
+    let Some(inicio) = lineas.iter().position(|l| l.trim_end() == titulo) else {
+        return texto.to_string();
+    };
+    let fin = lineas[inicio + 1..]
+        .iter()
+        .position(|l| encabezado(l).is_some())
+        .map(|i| inicio + 1 + i)
+        .unwrap_or(lineas.len());
+    if !lineas[inicio..fin].iter().any(|l| l.contains(marcador)) {
+        return texto.to_string();
+    }
+    let mut salida: Vec<&str> = lineas[..inicio].to_vec();
+    salida.extend_from_slice(&lineas[fin..]);
+    let mut resultado = salida.join("\n");
+    if texto.ends_with('\n') {
+        resultado.push('\n');
+    }
+    resultado
 }
 
 /// Creates the report from [`plantilla`] when it does not exist yet and
@@ -308,9 +403,31 @@ pub fn crear_reporte_si_falta(
     {
         Ok(mut creado) => {
             use std::io::Write as _;
+            // REPORTE-SECCIONES-GENERADAS: the ticket's points are known
+            // here (gestion + ticket), so the template carries one
+            // `## Criterios` row per point; at delivery the diff is known,
+            // so `## Transiciones` only appears when it touches the state
+            // machine (at launch the diff does not exist: it goes in and
+            // `completar_reporte` removes it untouched when unneeded).
+            let puntos = ruta_ticket(gestion, ticket)
+                .and_then(|ruta| std::fs::read_to_string(ruta).ok())
+                .map(|texto| puntos_del_ticket(&texto))
+                .unwrap_or_default();
             let contenido = match corto {
-                Some(c) => plantilla(ticket, c, archivos),
-                None => plantilla_en_lanzamiento(ticket),
+                Some(c) => armar_plantilla(
+                    ticket,
+                    &format!("**SHA entregado:** `{c}`"),
+                    &evidencia_generada(c, archivos),
+                    &puntos,
+                    relay_core::maquina::toca_maquina(archivos),
+                ),
+                None => armar_plantilla(
+                    ticket,
+                    SHA_PENDIENTE,
+                    &format!("{EVIDENCIA_PENDIENTE}\n"),
+                    &puntos,
+                    true,
+                ),
             };
             creado
                 .write_all(contenido.as_bytes())
@@ -338,11 +455,21 @@ pub fn report_cites(git: &dyn Git, d: &Delivery) -> Result<(), String> {
         .as_ref()
         .map(|raw| String::from_utf8_lossy(raw).into_owned());
     let maquina = relay_git::arbol::maquina_del_commit(git, d.project, d.sha);
+    // REPORTE-SECCIONES-GENERADAS: `## Transiciones` is only demanded of a
+    // project that opted in (`project_requires_transitions`, the same
+    // declaration as before) AND whose diff touches the state-machine
+    // files the project declares; a diff that cannot be read stays
+    // fail-closed (demanded, as before).
+    let exige_transiciones = relay_config::project_requires_transitions(d.project)
+        && match changed_opcional(git, d) {
+            Some(archivos) => relay_core::maquina::toca_maquina(&archivos),
+            None => true,
+        };
     let problems = relay_gate::cola::report_problems(
         text.as_deref(),
         &shown,
         Some(&short),
-        relay_config::project_requires_transitions(d.project),
+        exige_transiciones,
         maquina.as_deref(),
     );
     if problems.is_empty() {

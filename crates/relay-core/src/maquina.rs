@@ -142,6 +142,20 @@ fn probe_for(state: &Estado, event: &Evento) -> Option<Pedido> {
 /// `relay maquina` writes it; the gate regenerates and compares byte for byte.
 pub const DOC_PATH: &str = "docs/MAQUINA.md";
 
+/// The files a project declares as its state machine: the contract document
+/// above is the only declaration any opted-in project carries (it is the
+/// file `maquina_del_commit` reads from the validated commit), so a diff
+/// that does not touch it does not change the machine.
+pub const ARCHIVOS_MAQUINA: &[&str] = &[DOC_PATH];
+
+/// Whether `archivos` (a diff's changed paths) touches the state machine.
+#[must_use]
+pub fn toca_maquina(archivos: &[String]) -> bool {
+    archivos
+        .iter()
+        .any(|a| ARCHIVOS_MAQUINA.contains(&a.as_str()))
+}
+
 /// Every state of the contract, in table order.
 fn catalog_states() -> Option<Vec<Estado>> {
     let pr = NumeroPr::nuevo(7).ok()?;
