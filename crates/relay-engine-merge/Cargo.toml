@@ -8,6 +8,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+relay-avisos = { path = "../relay-avisos" }
+relay-config = { path = "../relay-config" }
 relay-core = { path = "../relay-core" }
 relay-engine-base = { path = "../relay-engine-base" }
 relay-gate = { path = "../relay-gate" }
