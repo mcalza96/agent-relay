@@ -264,7 +264,8 @@ mod tests {
     }
 
     /// The escalation is owed by the `po` mailbox (the drain's recipient),
-    /// never by another role that happens to hold `mergear`.
+    /// never by another role that happens to hold `mergear`: the po session
+    /// ended while the merging one still runs, and the answer follows po.
     #[test]
     fn la_vida_del_supervisor_se_lee_del_buzon_po_y_no_del_rol_que_mergea() {
         let dir = tempfile::tempdir().unwrap();
@@ -280,10 +281,16 @@ mod tests {
         relay_log::sesiones::registrar(&base, "po", "h", Some("PO"), "claude", "ses-po", ts)
             .unwrap();
         relay_log::estado_agente::reportar(&base, "ses-po", "ended", None, ts).unwrap();
+        relay_log::sesiones::registrar(&base, "tecnica", "h", Some("TEC"), "claude", "ses-tec", ts)
+            .unwrap();
+        let pid = std::process::id();
+        let inicio = relay_core::proceso::inicio(pid).unwrap();
+        relay_log::estado_agente::reportar(&base, "ses-tec", "working", Some((pid, inicio)), ts)
+            .unwrap();
         assert_eq!(
             vida_supervisor(&inbox),
             VidaSupervisor::Terminada,
-            "the po mailbox holds the escalation, not the role that merges"
+            "the po mailbox holds the escalation, not the live role that merges"
         );
     }
 }
