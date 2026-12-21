@@ -130,6 +130,28 @@ fn recibo(root: &Path, ticket: &str, status: &str) {
     .unwrap();
 }
 
+/// A receipt of `ticket` under its own id: the attempt chain of one ticket.
+fn recibo_con(root: &Path, id: &str, ticket: &str, status: &str) {
+    std::fs::write(
+        root.join(".lanzar").join(format!("{id}.delivery")),
+        serde_json::json!({"id": id, "ticket": ticket, "status": status}).to_string(),
+    )
+    .unwrap();
+}
+
+/// A review request of `ticket` in the queue, as `revisores::encolar` writes
+/// it (`REV-<pedido>--<head>--<lente>`, ticket of the reviewed order).
+fn encolar_revision(m: &Mundo, ticket: &str) -> String {
+    let id = format!("REV-{ticket}--0123456789ab--inverso");
+    std::fs::write(
+        m.root.join(".lanzar").join(format!("{id}.json")),
+        serde_json::json!({"id": id, "rol": "revisor", "ticket": ticket, "status": "pending"})
+            .to_string(),
+    )
+    .unwrap();
+    id
+}
+
 fn mensajes(root: &Path, buzon: &str) -> Vec<String> {
     relay_notify::mailbox::Mailbox::new(root, buzon)
         .unwrap()
@@ -208,7 +230,8 @@ fn a_missing_predecessor_is_refused_with_its_message() {
     let id = encolar_b(&m);
     assert!(!decidir(&m, &id), "a typo is not a wait");
     assert_eq!(
-        relay_engine::launch_check::refusal(&m.gestion, "B", false),
+        relay_engine::launch_check::rechazo_de_pedido(&m.gestion, "B", Some("B"), false)
+            .map(|r| r.mensaje("B")),
         Some("dependencia inexistente NOPE: corrige la fila".to_string())
     );
 }
@@ -255,4 +278,47 @@ fn a_failed_decision_is_retried_on_the_next_pass() {
     let entrada = relay_log::queue_entry_at(&m.root, &id).expect("queue entry");
     assert_eq!(entrada.data["wait_notice"], "A", "the retry marked it");
     assert_eq!(mensajes(&m.root, "PO").len(), 1, "one decision after retry");
+}
+
+/// REVISOR-SIN-DEPENDENCIA: Depende orders the dev launch, not the review of
+/// a delivery that already exists. The dev of B waits on A; B's reviewers do
+/// not.
+#[test]
+fn a_reviewer_launches_while_the_dev_of_the_same_ticket_waits() {
+    let m = mundo();
+    let dev = encolar_b(&m);
+    recibo(&m.root, "B", "delivered");
+    assert!(decidir(&m, &dev), "the dev of B waits on A");
+    let rev = encolar_revision(&m, "B");
+    assert!(!decidir(&m, &rev), "the review of B never waits on A");
+}
+
+/// REVISOR-SIN-DEPENDENCIA: the last attempt decides. Part 1 of A was
+/// delivered and part 2 discarded: the wait stays and the supervisor is
+/// asked. The all-receipts rule hid the discard behind the delivered part.
+#[test]
+fn a_discarded_last_attempt_asks_after_a_delivered_one() {
+    let m = mundo();
+    let id = encolar_b(&m);
+    recibo_con(&m.root, "A--PM-x--20261220000000-1", "A", "delivered");
+    recibo_con(&m.root, "A--PM-x--20261220010000-2", "A", "discarded");
+    assert!(decidir(&m, &id), "a discarded last attempt keeps it queued");
+    let avisos = mensajes(&m.root, "PO");
+    assert_eq!(avisos.len(), 1, "{avisos:?}");
+    assert!(avisos[0].starts_with("[decisión]"), "{}", avisos[0]);
+}
+
+/// The other chain is not a discard: an attempt discarded before a delivery
+/// that came after it.
+#[test]
+fn a_delivery_after_a_discarded_attempt_is_not_a_discard() {
+    let m = mundo();
+    let id = encolar_b(&m);
+    recibo_con(&m.root, "A--PM-x--20261220000000-1", "A", "discarded");
+    recibo_con(&m.root, "A--PM-x--20261220010000-2", "A", "delivered");
+    assert!(decidir(&m, &id));
+    assert!(
+        mensajes(&m.root, "PO").is_empty(),
+        "the latest attempt is a delivery, not a discard"
+    );
 }

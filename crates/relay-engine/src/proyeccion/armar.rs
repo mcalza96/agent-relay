@@ -195,6 +195,15 @@ fn reunir<D: Diffs>(
         cerradas.extend(dropped.iter().cloned());
         cerradas
     };
+    // The known set of the launch view: a dependency that exists nowhere is
+    // a typo, never a wait (`Reunion::conoce`).
+    let conocidos: BTreeSet<String> = por_ticket
+        .keys()
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .union(&cerrados)
+        .cloned()
+        .collect();
     let esperando: BTreeSet<String> = cola
         .iter()
         .filter(|e| e.suffix == ".json")
@@ -208,6 +217,7 @@ fn reunir<D: Diffs>(
             !exenta
                 && !crate::launch_check::open_predecessors_in(
                     &cerradas_para,
+                    &|d| conocidos.contains(d),
                     gestion,
                     ticket,
                     &filas,
@@ -230,8 +240,6 @@ fn reunir<D: Diffs>(
         }
         deriv.insert(ticket.clone(), d);
     }
-    let conocidos: BTreeSet<String> = por_ticket.keys().cloned().collect::<BTreeSet<_>>();
-    let conocidos: BTreeSet<String> = conocidos.union(&cerrados).cloned().collect();
     let (semillas, hijos) = crate::launch_check::mapa_orden(gestion);
     let mut candidatos = Vec::new();
     for ticket in por_ticket.keys() {
@@ -309,25 +317,39 @@ fn reunir<D: Diffs>(
     }
 }
 
-/// Tickets whose every receipt is terminal without a delivery: the order
-/// was discarded (or superseded) and nothing newer runs. One non-final
-/// receipt (a retry, a live attempt) keeps the ticket out.
+/// Tickets whose latest attempt is terminal without a delivery: the order
+/// was discarded (or superseded) and nothing newer runs. Attempts are
+/// ordered by `(created, id)`, the order `devolucion::previas` reads, so an
+/// older delivered part never hides a discarded one, and a delivery after a
+/// discard keeps the ticket out. A review round is never an attempt of the
+/// ticket it reviews: it carries that ticket but delivers nothing, so its
+/// discard neither discards the ticket nor hides a real one.
 fn discarded_tickets(recibos: &BTreeMap<String, Value>) -> BTreeSet<String> {
-    let mut estados: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for datos in recibos.values() {
+    let mut ultimo: BTreeMap<&str, ((&str, &str), &str)> = BTreeMap::new();
+    for (id, datos) in recibos {
+        if crate::revisores::es_revision(datos) {
+            continue;
+        }
         let Some(ticket) = datos.get("ticket").and_then(Value::as_str) else {
             continue;
         };
         let estado = relay_log::consultas::normalizar(
             datos.get("status").and_then(Value::as_str).unwrap_or(""),
         );
-        estados.entry(ticket).or_default().push(estado);
+        let clave = (
+            datos.get("created").and_then(Value::as_str).unwrap_or(""),
+            id.as_str(),
+        );
+        if ultimo
+            .get(ticket)
+            .is_none_or(|(actual, _)| clave >= *actual)
+        {
+            ultimo.insert(ticket, (clave, estado));
+        }
     }
-    estados
+    ultimo
         .into_iter()
-        .filter(|(_, es)| {
-            !es.is_empty() && es.iter().all(|e| matches!(*e, "discarded" | "superseded"))
-        })
+        .filter(|(_, (_, estado))| matches!(*estado, "discarded" | "superseded"))
         .map(|(ticket, _)| ticket.to_string())
         .collect()
 }
@@ -513,5 +535,31 @@ mod tests {
         );
         assert_eq!(next(&u), Some(("p2".into(), false, Vec::new())));
         assert_eq!(siguiente_parte(p, "OTRO", &u, &S), None);
+    }
+
+    /// A discarded review round is not the ticket's latest attempt: it
+    /// carries the reviewed ticket, and the delivered dev receipt stands.
+    #[test]
+    fn a_discarded_review_round_does_not_discard_the_ticket() {
+        let mut recibos = BTreeMap::from([
+            (
+                "T-1--PM-x--20261220000000-1".to_string(),
+                serde_json::json!({"id": "T-1--PM-x--20261220000000-1", "ticket": "T-1", "status": "delivered", "created": "2026-12-20T00:00:00Z"}),
+            ),
+            (
+                "REV-T-1--0123456789ab--inverso".to_string(),
+                serde_json::json!({"id": "REV-T-1--0123456789ab--inverso", "rol": "revisor", "ticket": "T-1", "status": "descartado", "created": "2026-12-20T01:00:00Z"}),
+            ),
+        ]);
+        assert!(discarded_tickets(&recibos).is_empty());
+        // The dev's own discard after the delivery still counts.
+        recibos.insert(
+            "T-1--PM-x--20261220020000-1".to_string(),
+            serde_json::json!({"id": "T-1--PM-x--20261220020000-1", "ticket": "T-1", "status": "discarded", "created": "2026-12-20T02:00:00Z"}),
+        );
+        assert_eq!(
+            discarded_tickets(&recibos),
+            BTreeSet::from(["T-1".to_string()])
+        );
     }
 }
