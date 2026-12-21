@@ -358,6 +358,15 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
         std::fs::write(&prompt, texto).map_err(|x| format!("{}: {x}", prompt.display()))?;
         let mut m = Map::new();
         for (k, v) in [
+            // The bracketed id is what the stop reads to tell this lens's run
+            // from the dev's and from its retry (`sesion::pids_corrida`).
+            (
+                "title",
+                json!(format!(
+                    "revisor {lente} {} [{id}]",
+                    &e.head[..12.min(e.head.len())]
+                )),
+            ),
             ("id", json!(id)),
             ("rol", json!(ROL)),
             ("revisado", json!(e.pedido)),
@@ -377,13 +386,6 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
             ("prompt", json!(prompt.to_string_lossy())),
             ("status", json!("pending")),
             ("created", json!(cuando)),
-            (
-                "title",
-                json!(format!(
-                    "revisor {lente} {}",
-                    &e.head[..12.min(e.head.len())]
-                )),
-            ),
         ] {
             m.insert(k.to_string(), v);
         }
@@ -1338,6 +1340,15 @@ fn reintentar(root: &Path, entry: &Value, lente: &str) -> Result<(), String> {
         }
     }
     for (k, v) in [
+        // Its own bracketed id, like the first attempt: the stop of the retry
+        // reads it, and the stop of the original lens does not match it.
+        (
+            "title",
+            json!(format!(
+                "revisor {lente} {} [{rid}] (retry)",
+                &head[..12.min(head.len())]
+            )),
+        ),
         ("id", json!(rid)),
         ("lente", json!(lente)),
         ("expected", json!(salida.to_string_lossy())),
@@ -1347,13 +1358,6 @@ fn reintentar(root: &Path, entry: &Value, lente: &str) -> Result<(), String> {
         ),
         ("status", json!("pending")),
         ("created", json!(cuando)),
-        (
-            "title",
-            json!(format!(
-                "revisor {lente} {} (retry)",
-                &head[..12.min(head.len())]
-            )),
-        ),
     ] {
         m.insert(k.to_string(), v);
     }
@@ -2052,16 +2056,56 @@ fn caer(
     entorno: &dyn Entorno,
     git: &dyn Git,
 ) -> Result<Procesado, String> {
+    // The last line of the fallen run (a signal shutdown, a provider error)
+    // goes into the recorded cause now: retention prunes a terminal
+    // session's logs (`.out` whole; `.err` but a `discarded` tail), so the
+    // event must carry the diagnosis on its own.
+    let motivo = match causa_de_logs(root, texto(entry, "id")) {
+        Some(causa) => format!("{motivo} · {causa}"),
+        None => motivo.to_string(),
+    };
     EventoRevision {
         pedido: texto(entry, "revisado"),
         head: texto(entry, "head"),
         lente: texto(entry, "lente"),
         veredicto: None,
-        motivo,
+        motivo: &motivo,
     }
     .registrar(root)?;
     cerrar_ronda(root, entry, entorno, git)?;
-    Ok(Procesado::Caido(motivo.to_string()))
+    Ok(Procesado::Caido(motivo))
+}
+
+/// Bytes of a session log read from its end: a log can weigh GBs and only
+/// its last line is used.
+const COLA_LOG_BYTES: u64 = 4 << 20;
+
+/// Last non-empty line of the fallen session's logs (`.err` first, else
+/// `.out`), bounded: what the harness or CLI printed when it ended.
+fn causa_de_logs(root: &Path, id: &str) -> Option<String> {
+    let out = relay_core::logs_dev::ruta_out(&qdir(root), id);
+    let err = relay_core::logs_dev::ruta_err(&out);
+    let cola = |ruta: &Path| {
+        leer_ultimo_tramo(ruta)?
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .map(|l| l.trim().chars().take(300).collect::<String>())
+    };
+    cola(&err).or_else(|| cola(&out))
+}
+
+/// The tail of `ruta`, at most [`COLA_LOG_BYTES`] and lossily decoded: the
+/// read is bounded because a session log can weigh GBs.
+fn leer_ultimo_tramo(ruta: &Path) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(ruta).ok()?;
+    let largo = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(largo.saturating_sub(COLA_LOG_BYTES)))
+        .ok()?;
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Records one review result entry: the event and, when the round closed,
@@ -2374,6 +2418,17 @@ mod pruebas {
             assert_eq!(x.data["head"], h);
             assert_eq!(x.data["revisado"], "P-1");
             assert_eq!(x.data["harness"], "opencode");
+            // The launched title carries the bracketed request id: the stop
+            // of this lens reads it (`sesion::pids_corrida`).
+            assert_eq!(
+                x.data["title"].as_str().unwrap(),
+                format!(
+                    "revisor {} {} [{}]",
+                    x.data["lente"].as_str().unwrap(),
+                    &h[..12],
+                    x.data["id"].as_str().unwrap()
+                )
+            );
             let expected = Path::new(x.data["expected"].as_str().unwrap());
             assert_eq!(expected.parent(), Some(dir(&c.root).as_path()));
             let prompt = std::fs::read_to_string(x.data["prompt"].as_str().unwrap()).unwrap();
@@ -3435,6 +3490,14 @@ mod pruebas {
             .collect();
         assert_eq!(reintentos.len(), 1, "{:?}", cola(&c));
         assert_eq!(reintentos[0].data["lente"], LENTE_COMPORTAMIENTO);
+        // The retry's title carries its own bracketed id, not the lens's.
+        assert_eq!(
+            reintentos[0].data["title"].as_str().unwrap(),
+            format!(
+                "revisor {LENTE_COMPORTAMIENTO} {} [{rid}] (retry)",
+                &h[..12]
+            )
+        );
         assert!(!salida.exists(), "the stale output is removed");
         assert!(escalados(&c.root).is_empty(), "the round is not complete");
         // The retry falls too: the round escalates, nothing transitions.
@@ -3830,6 +3893,30 @@ mod pruebas {
             &git,
         );
         assert!(sello(&c).is_none(), "medium confidence does not seal");
+    }
+
+    /// A fallen lens records why its run ended from its own logs, before
+    /// retention deletes them: stderr wins, stdout is the fallback, bounded.
+    #[test]
+    fn a_fallen_lens_records_the_last_line_of_its_logs() {
+        let c = caso(None);
+        let dir = qdir(&c.root);
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = "REV-T-1--abc--comportamiento";
+        let out = relay_core::logs_dev::ruta_out(&dir, id);
+        let err = relay_core::logs_dev::ruta_err(&out);
+        assert_eq!(causa_de_logs(&c.root, id), None, "no logs, no cause");
+        std::fs::write(&out, "{\"type\":\"step\"}\n{\"type\":\"idle\"}\n").unwrap();
+        assert_eq!(
+            causa_de_logs(&c.root, id).as_deref(),
+            Some("{\"type\":\"idle\"}"),
+            "stdout is the fallback"
+        );
+        std::fs::write(&err, "some warning\n\nshutdown started signal=SIGTERM\n\n").unwrap();
+        let causa = causa_de_logs(&c.root, id).unwrap();
+        assert_eq!(causa, "shutdown started signal=SIGTERM");
+        std::fs::write(&err, format!("{}\n", "x".repeat(400))).unwrap();
+        assert_eq!(causa_de_logs(&c.root, id).unwrap().chars().count(), 300);
     }
 
     /// Records the supervisor's approval of `P-1` at `head`.

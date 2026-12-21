@@ -174,11 +174,16 @@ pub fn validate(
         ticket,
     };
     // ENTREGA-REPORTE-DE-UNA: a missing report starts from a template.
-    // `create_new` never touches an existing report; the creation round
-    // refuses at once with the path so the dev completes it and retries.
+    // `create_new` never touches an existing report. BUROCRACIA-DEV (dueño
+    // 2026-12-21): the creation round names the path together with every
+    // other rule's problem, in one refusal, and the delivery itself cites
+    // the delivered SHA in an existing report instead of refusing for it.
+    let corto: String = sha.chars().take(8).collect();
     if let Some(t) = ticket {
         if let Some(report) = report_of(&gestion, t) {
-            if !report.exists() {
+            if report.exists() {
+                citar_sha(&report, &corto);
+            } else {
                 if let Some(padre) = report.parent() {
                     std::fs::create_dir_all(padre).map_err(|e| e.to_string())?;
                 }
@@ -189,12 +194,11 @@ pub fn validate(
                 {
                     Ok(mut creado) => {
                         use std::io::Write as _;
-                        let corto: String = sha.chars().take(8).collect();
                         creado
                             .write_all(plantilla(t, &corto).as_bytes())
                             .map_err(|e| e.to_string())?;
-                        return Err(format!(
-                            "[regla:reporte] reporte creado desde plantilla en {}: complétalo (cita el SHA entregado, llena `## Decisiones fuera del ticket` y `## Transiciones` si el proyecto la exige) y vuelve a entregar",
+                        errors.push(format!(
+                            "[regla:reporte] reporte creado desde plantilla en {}: complétalo (llena `## Decisiones fuera del ticket` y `## Transiciones` si el proyecto la exige) y vuelve a entregar",
                             report.display()
                         ));
                     }
@@ -206,6 +210,27 @@ pub fn validate(
     }
     errors.extend(rules(git, &delivery));
     Ok((entry, sha, errors, Vec::new()))
+}
+
+/// Appends the delivered short SHA to `report` when it does not cite it yet
+/// (BUROCRACIA-DEV): the delivery knows the SHA, the dev never copies it.
+/// Best effort: an unwritable report keeps the `contenido-reporte` refusal.
+fn citar_sha(report: &Path, corto: &str) {
+    let Ok(texto) = std::fs::read_to_string(report) else {
+        return;
+    };
+    if corto.is_empty() || texto.contains(corto) {
+        return;
+    }
+    let salto = if texto.ends_with('\n') || texto.is_empty() {
+        ""
+    } else {
+        "\n"
+    };
+    let _ = std::fs::write(
+        report,
+        format!("{texto}{salto}\n**SHA entregado:** `{corto}`\n"),
+    );
 }
 
 /// Whether the delivery already recorded for `id` still owns its commit,

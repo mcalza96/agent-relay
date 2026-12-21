@@ -16,17 +16,6 @@
      agent landed in another agent's session. Old context made later tasks slower and harder to
      verify.
 
-### Dev: commit y entrega
-
-El dev entrega el SHA y reporte en su worktree; no hace push, abre PR ni integra a main.
-El recibo `.delivery` no cambia el estado a closed *escrito*: `status.estado_derivado` lo lee y
-el tablero sale `closed` cuando la entrega está en `origin/main`, sin `relay status marcar`.
-Solo `deferred`, `dropped` (con nota) y `returned` se escriben a mano en la celda; los tickets
-con partes las declaran en `## Partes`; una enmienda que parte el trabajo declara `## Partes` antes de registrar la PR, porque con n ≥ 2 el título cierra solo con `(parte n/n)`.
-`deferred` sale con `relay status reactivar … --nota "<porqué>"`; `dropped` no sale.
-
-La parte siguiente se vuelve lanzable cuando la anterior está en main y sus dependencias están cerradas.
-
 ### 2. The logbook
 
 The report ends with a section `## Logbook` of at most 10 lines, **without times**:
@@ -48,38 +37,6 @@ is a finding, just like a mismatch in the evidence.
 **Evidence is literal.** Every claim in a report comes with the exact `$ command` and its
    output, pasted as is: no `...`, no hand-written diffs, no hand-written `ls -l`, no estimated
    times.
-
-### Report format (the dev)
-
-Every factual claim goes with a block like this:
-
-````
-```
-$ <exact command>
-<exact output>
-```
-````
-
-Hard rules:
-
-- **No `...` inside a block.** If you need to shorten the output, shorten it with a command and
-  show that command (`tail -n 17`, `sed -n '40,60p'`, `grep -n`). Then the block is still a literal
-  output.
-- **No hand-written diffs.**
-  - **Tracked files:** write the diff to a file once (`git diff -U3 -- <file> > /tmp/x.diff`), then
-    paste filtered ranges of that file (`sed -n '12,40p' /tmp/x.diff`). Keep the `+` and `-`
-    prefixes and the context lines.
-  - **Untracked files:** git has no diff. Paste the current code with `sed -n '<range>p' <file>`
-    and say that the file is untracked.
-  - **Never claim an empty diff** without pasting the command that printed nothing.
-- **No hand-written listings.** File sizes and times come from a real command (`ls -l
-  --time-style=full-iso`, `stat`, `sha256sum`), pasted as is.
-- **Times come from `date`.** Never estimate or invent a time. An invented time in a status row
-  breaks the timeline that the supervisor uses to reason about what changed when.
-- **Explain only what you know.** If you saw a test fail and don't know why, write «cause not
-  investigated». A plausible explanation without evidence counts as false data.
-- **Declare what you could not really run.** If something was only tested with mocks, say so in
-  the summary.
 
 ## Prohibido
 
@@ -118,8 +75,8 @@ conseguirlas, los devs forjaron la cookie del dueño contra producción.
       step-by-step reading skips are where a second copy of existing logic starts.
     - `mcview --exists <draft>` before writing a new function. Not for Rust until mcview fixes
       its false «does not exist» there.
-    - `mcview --diff` against main before delivering. The supervisor asks for these outputs, pasted as in
-      rule 1, in every dev prompt that touches code.
+    - `mcview --diff` against main before delivering. Nobody asks the dev to paste these
+      outputs: the delivery reads the session's own calls and warns, and the lenses judge the diff.
 
     Its results are structure, not execution: `DEAD_CANDIDATE` is a hypothesis and a duplicate is
     a shape. Neither one authorizes a change.
@@ -132,30 +89,6 @@ conseguirlas, los devs forjaron la cookie del dueño contra producción.
    timeout is at least as long as the command. Costly fixtures (a git repo, a service) come from
    one shared primitive, enforced by a uniqueness test whose list of offenders only shrinks; the PO
    tickets the primitive, never each slow test.
-
-### Protocol: unit and integration tests
-
-Test time must not grow with every bug. The rule is enforced in code, not in prose:
-
-- **Unit by default.** A unit test launches no real process (git, node, CLI). The guard in
-  `scripts/tests/__init__.py` fails a unit test the moment it tries. Only a class or method marked
-  `@integracion` (`scripts/tests/integracion.py`) may launch processes, and it should say which real
-  behavior it verifies (ancestry, merges, worktrees).
-- **Grandfathered list only shrinks.** The classes that already launched processes when the rule
-  arrived are in `scripts/tests/procesos_permitidos.txt`. When one is marked or moved to doubles,
-  delete its line and lower `TOPE_PERMITIDOS` in `test_protocolo_tests.py`. Never add a line.
-- **Regression locks are born unit.** A new lock goes into its module's test file, with doubles,
-  unless the bug lives in git's own behavior.
-- **Where each layer runs:**
-
-  | Who | Runs | Budget |
-  |---|---|---|
-  | Dev | unit tests of the touched module while working; once at the end, the gate's `afectados` selection | seconds; minutes once |
-  | Gate (`entregar`/`registrar-pr`) | the full suite, once per tree | — |
-  | main after merge | everything, non-blocking, alerts on red | 300 s at load < 10 |
-
-- **Budgets:** 0.5 s per unit test (`[presupuesto-unitario]`), 10 s per test (`[tope-por-test]`).
-  Both are warnings printed at the end of the run; the reviewer checks them.
 
 ### Run once, then filter
 

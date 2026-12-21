@@ -620,8 +620,8 @@ impl CompromisoCfg {
 #[serde(deny_unknown_fields)]
 pub struct SupervisorCfg {
     /// Minutes an unanswered escalation waits before the owner hears it
-    /// (30 when absent or not positive). A supervisor whose life cannot be
-    /// verified is not waited for: the owner hears at once.
+    /// (30 when absent or not positive). Only a supervisor whose process is
+    /// proven dead is not waited for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dueno_min: Option<u64>,
 }

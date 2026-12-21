@@ -211,8 +211,8 @@ fn llamadas_de_la_sesion(entry: &Value) -> Option<Vec<String>> {
 
 /// Map-query verdict over already-read data (see [`verificar_mapas`]):
 /// `Ok(None)` without a section or with nothing declared; `Ok(Some(nota))`
-/// when the harness record cannot be read; `Err` with the exact query to run
-/// and the file it is missing on.
+/// when the harness record cannot be read; `Err` with the query that is
+/// missing and its file, which [`verificar_mapas`] turns into a note.
 pub(crate) fn verificar_mapas_con(
     cfg: Option<&relay_config::proyecto::MapasCfg>,
     llamadas: Option<&[String]>,
@@ -239,7 +239,7 @@ pub(crate) fn verificar_mapas_con(
         if !orientado {
             let f = modificados.first().map_or("", String::as_str);
             return Err(format!(
-                "[regla:mapas] entrega rechazada: la sesión no orientó ningún archivo del commit; corre `{} {f}` antes de entregar. {SUFIJO}",
+                "[regla:mapas] aviso: la sesión no orientó ningún archivo del commit (`{} {f}`); la entrega sigue",
                 patron(&cfg.orientar, "mcview --orient")
             ));
         }
@@ -261,7 +261,7 @@ pub(crate) fn verificar_mapas_con(
         if pendientes.len() > libres {
             let f = pendientes.first().copied().unwrap_or("");
             return Err(format!(
-                "[regla:mapas] entrega rechazada: falta la consulta de existencia para {f}; corre `{} {f}` antes de entregar. {SUFIJO}",
+                "[regla:mapas] aviso: falta la consulta de existencia para {f} (`{} {f}`); la entrega sigue",
                 patron(&cfg.existe, "mcview --exists")
             ));
         }
@@ -309,7 +309,12 @@ pub(crate) fn verificar_mapas(
         });
     }
     let llamadas = llamadas_de_la_sesion(entry);
-    verificar_mapas_con(Some(&cfg), llamadas.as_deref(), &modificados, &nuevos)
+    // BUROCRACIA-DEV (dueño 2026-12-21): a missing map query is a receipt
+    // note, never a refusal.
+    match verificar_mapas_con(Some(&cfg), llamadas.as_deref(), &modificados, &nuevos) {
+        Err(aviso) => Ok(Some(aviso)),
+        otro => otro,
+    }
 }
 
 /// Base of the dev's own work at delivery (BASE-DE-TRABAJO-UNICA): its merge
@@ -583,9 +588,9 @@ fn rechazar_sesion_ajena(
 /// runs `[mapa] duplicados` once over the diff, before the delivery is
 /// recorded, and appends the outcome to the delivery report. Never prints,
 /// so the short delivery summary (parsed as JSON by callers) stays intact.
-/// Refuses only when the structured output pairs a new function with an
-/// existing twin and the report's `## Gemelos` section does not explain
-/// that pair. Every failure mode is the engine's fail-open
+/// `Err` names a new function with an existing twin, or a changed symbol
+/// with callers, that the report does not answer; the caller prints it as a
+/// warning (BUROCRACIA-DEV), the report already carries the outcome. Every failure mode is the engine's fail-open
 /// `sin-config`/`fallo`/`timeout`/`vacio` line in the report plus the
 /// measurement event in the tick log, never a refusal.
 pub(crate) fn revisar_duplicados(
@@ -650,7 +655,7 @@ pub(crate) fn revisar_duplicados(
         return Ok(());
     }
     Err(format!(
-        "[regla:mapas] entrega rechazada: {}; luego vuelve a entregar; no es una ronda nueva",
+        "[regla:mapas] aviso para la revisión: {}",
         motivos.join(". Además, ")
     ))
 }
@@ -782,7 +787,11 @@ pub(crate) fn remate_entrega(
     // MAPA-DUPLICADOS-ENTREGA / GEMELOS-ANTES-DE-ENTREGAR: the single run,
     // before enqueue/complete so both lanes carry it; never in `--revisar`
     // (handled above).
-    revisar_duplicados(root, entry, &gestion, id, sha)?;
+    // BUROCRACIA-DEV (dueño 2026-12-21): twins and callers without an answer
+    // warn; the report carries the section and the lenses judge it.
+    if let Err(aviso) = revisar_duplicados(root, entry, &gestion, id, sha) {
+        eprintln!("{aviso}");
+    }
     // MCVIEW-AUTOMATICO: the diff against main lands in the report the PO
     // signs, fail-open (this step never refuses).
     revisar_diff(root, entry, &gestion, id, sha);

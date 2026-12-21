@@ -58,8 +58,8 @@ pub enum VidaSupervisor {
     Viva,
     /// The session reported its end: nobody holds the supervisor mailbox.
     Terminada,
-    /// No report, or a report that proves nothing: fail closed and tell the
-    /// owner now instead of waiting on a mailbox nobody may read.
+    /// No report, or a report that proves nothing: waits the owner term
+    /// like a live supervisor; only a proven-dead one is not waited for.
     NoVerificable,
 }
 
@@ -170,14 +170,20 @@ pub fn asegurar_compromiso(
 
 /// Like [`asegurar_compromiso`], with the effective term the row's `vence_ts`
 /// is computed from (the drain passes the configured one; producers that
-/// know no configuration use the default, and the drain re-times the row
-/// the first time it looks at it).
+/// know no configuration use the default). The term applies to the row it
+/// leaves open, also when it already existed: a merge keeps the old row but
+/// not an old due instant (a `Terminada` supervisor passes 0 and owes its
+/// answer on this pass).
 pub fn asegurar_con_plazo(
     base: &rusqlite::Connection,
     req: &EnsureRequest<'_>,
     plazo: i64,
 ) -> Result<Asegurado, crate::Error> {
-    asegurar(base, req, None, plazo, None)
+    let asegurado = asegurar(base, req, None, plazo, None)?;
+    if let Some(vence) = relay_log::compromiso::vence_de(asegurado.encargo.quieto_desde(), plazo) {
+        relay_log::compromiso::fijar_vence(base, &asegurado.encargo, Some(vence))?;
+    }
+    Ok(asegurado)
 }
 
 /// Like [`asegurar_compromiso`], stamping the generating mandate
@@ -501,6 +507,18 @@ fn falta(e: &Encargo) -> String {
 #[must_use]
 pub fn escalamiento_al_dueno(e: &Encargo) -> String {
     format!("[al-dueño] obligación vencida: {} {}.", e.para, falta(e))
+}
+
+/// Owner notice when the escalation's supervisor has no process (its session
+/// is proven dead): it says that instead of claiming the obligation is
+/// overdue, which would blame the holder for a mailbox nobody can read.
+#[must_use]
+pub fn escalamiento_sin_proceso(e: &Encargo) -> String {
+    format!(
+        "[al-dueño] supervisor sin proceso: {} {}.",
+        e.para,
+        falta(e)
+    )
 }
 
 /// Escalation to the technical role: what the holder failed to do, the
