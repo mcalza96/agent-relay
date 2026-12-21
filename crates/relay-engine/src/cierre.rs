@@ -102,6 +102,62 @@ fn rama_actual(git: &dyn Git, project: &Path, branch: &str) -> Option<String> {
     .map(|s| s.trim().to_string())
 }
 
+/// Best-effort: the declared build output goes even when the worktree is
+/// kept (live session, kept branch, removal error), plus always Rust's own
+/// `target/`, which needs no declaration (DESCARTE-LIBERA-TARGET). Never
+/// fails the caller: build output is regenerable, keeping it is never
+/// needed to rescue work. Returns the freed `target/` bytes.
+pub fn free_kept_build_dirs(project: &Path, dir: &Path) -> u64 {
+    let dirs = relay_config::leer(project)
+        .map(|c| crate::recursos::build_dirs(&c))
+        .unwrap_or_default();
+    let _ = crate::recursos::remove_build_dirs(dir, &dirs);
+    crate::recursos::liberar_target(dir)
+}
+
+/// The one retirement sequence: frees the build output, retires the worktree
+/// at `entry.directory` and the preview worktree `extra`, then deletes the
+/// branch at `tip` only when no live request holds it
+/// (`motivo_pedido_vivo`) and its tip is safe ([`borrar_rama_si_libre`]);
+/// otherwise the branch stays standing. Returns the kept branch refs (empty
+/// when the branch went). `retirar_terminal` arms entry/tip/extra and calls
+/// this; `descartar` and the ticket sweep call it directly.
+pub fn retirar_restos(
+    root: &Path,
+    git: &dyn Git,
+    entry: &Value,
+    tip: Option<&str>,
+    extra: Option<&Path>,
+) -> Result<Vec<String>, String> {
+    let project = Path::new(texto(entry, "project"));
+    let dir = Path::new(texto(entry, "directory"));
+    free_kept_build_dirs(project, dir);
+    retirar_worktree(git, project, dir, true)?;
+    if let Some(x) = extra {
+        retirar_worktree(git, project, x, true)?;
+    }
+    let rama = format!("refs/heads/{}", texto(entry, "branch"));
+    match tip {
+        Some(t)
+            if git
+                .correr(project, &["rev-parse", "--verify", &rama])
+                .is_ok() =>
+        {
+            match motivo_pedido_vivo(&rama, texto(entry, "id"), &pedidos_vivos(root)) {
+                Some(motivo) => {
+                    eprintln!("{motivo}");
+                    Ok(vec![rama])
+                }
+                None => match borrar_rama_si_libre(git, project, &rama, t, dir)? {
+                    true => Ok(vec![]),
+                    false => Ok(vec![rama]),
+                },
+            }
+        }
+        _ => Ok(vec![]),
+    }
+}
+
 /// The one retire path of an already-terminal receipt (CAUSAS-Y-DESCARTE
 /// 19:00/19:30): a repeated `cerrar`/`descartar` on a closed, discarded or
 /// superseded order returns its receipt and retires the directory, its
@@ -157,36 +213,14 @@ pub fn retirar_terminal(
         .filter(|s| !s.is_empty())
         .or_else(|| rama_actual(git, &project, texto(&entry, "branch")));
     let extra = preview_extra(git, &entry, data).ok().flatten();
-    // Best-effort build output goes first, even if the retire below fails.
-    let dirs = relay_config::leer(&project)
-        .map(|c| crate::recursos::build_dirs(&c))
-        .unwrap_or_default();
-    let _ = crate::recursos::remove_build_dirs(&directory, &dirs);
-    let _ = crate::recursos::liberar_target(&directory);
-    retirar_worktree(git, &project, &directory, true)?;
-    if let Some(x) = &extra {
-        retirar_worktree(git, &project, x, true)?;
+    // The one retirement sequence is `retirar_restos`; this path only arms
+    // the entry, tip and preview extra it needs. The entry handed over names
+    // this order, as the live-request guard expects.
+    let mut para_restos = entry.clone();
+    if let Some(m) = para_restos.as_object_mut() {
+        m.insert("id".into(), Value::String(id.to_string()));
     }
-    let referencia = format!("refs/heads/{}", texto(&entry, "branch"));
-    let mut conservadas = Vec::new();
-    if let Some(tip) = &tip {
-        if git
-            .correr(&project, &["rev-parse", "--verify", &referencia])
-            .is_ok()
-        {
-            match motivo_pedido_vivo(&referencia, id, &pedidos_vivos(root)) {
-                Some(motivo) => {
-                    eprintln!("{motivo}");
-                    conservadas.push(referencia);
-                }
-                None => {
-                    if !borrar_rama_si_libre(git, &project, &referencia, tip, &directory)? {
-                        conservadas.push(referencia);
-                    }
-                }
-            }
-        }
-    }
+    let conservadas = retirar_restos(root, git, &para_restos, tip.as_deref(), extra.as_deref())?;
     Ok(con_ramas(data.clone(), conservadas))
 }
 

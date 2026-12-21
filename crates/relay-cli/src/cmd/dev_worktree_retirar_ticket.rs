@@ -1,8 +1,9 @@
 //! `retirar_ticket` retires a dropped/deferred ticket's undelivered requests;
 //! `retirar_restos` is the sweep's retirement of a dead worktree by marker.
 
-use crate::dev_worktree_descartar::{descartar, retirar_restos};
+use crate::dev_worktree_descartar::descartar;
 use relay_core::json::texto;
+use relay_engine::cierre::retirar_restos;
 use relay_git::arbol::{Git, GitCli};
 use relay_request::worktree_marca::metadata;
 use serde_json::{json, Value};

@@ -23,11 +23,9 @@
 use crate::args::flag;
 use relay_core::json::texto;
 use relay_core::proceso::{Detencion, Fuente};
-use relay_engine::cierre::retirar_terminal;
+use relay_engine::cierre::{free_kept_build_dirs, retirar_restos, retirar_terminal};
 use relay_engine::cierre_git::marker_coincide;
-use relay_engine::cierre_pasos::{
-    borrar_rama_si_libre, pedidos_vivos, preview_extra, retirar_worktree,
-};
+use relay_engine::cierre_pasos::preview_extra;
 use relay_engine::consumidor::ahora_iso;
 use relay_engine::delivery::{live_entry, resolve};
 use relay_engine::lanzamiento::entrada;
@@ -37,7 +35,6 @@ use relay_git::arbol::{Git, GitCli};
 use relay_request::candado::candado_lanzar;
 use relay_request::identidad::IDENTIDAD;
 use relay_request::recibo_escritor::{self, Cambio};
-use relay_request::retiro::motivo_pedido_vivo;
 use relay_request::worktree_marca::metadata;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -224,58 +221,8 @@ pub(crate) fn terminalizar_recibo(root: &Path, id: &str, cause: &str) -> Result<
     Ok(())
 }
 
-/// Best-effort: the declared build output goes even when the worktree is
-/// kept (live session, kept branch, removal error), plus always Rust's own
-/// `target/`, which needs no declaration (DESCARTE-LIBERA-TARGET). Never
-/// fails the caller: build output is regenerable, keeping it is never
-/// needed to rescue work. Returns the freed `target/` bytes.
-fn free_kept_build_dirs(project: &Path, dir: &Path) -> u64 {
-    let dirs = relay_config::leer(project)
-        .map(|c| relay_engine::recursos::build_dirs(&c))
-        .unwrap_or_default();
-    let _ = relay_engine::recursos::remove_build_dirs(dir, &dirs);
-    relay_engine::recursos::liberar_target(dir)
-}
-
-/// Retires the worktree (and the preview one) and the branch at `tip`; the
-/// branch stays while another checkout or live request holds it, or while
-/// its tip lives only locally (DESCARTAR-RAMA-CON-PR, RETIRO-SIN-PERDER-COMMITS).
-/// Returns the kept branch refs (empty when the branch went).
-pub(crate) fn retirar_restos(
-    root: &Path,
-    git: &dyn Git,
-    entry: &Value,
-    tip: Option<&str>,
-    extra: Option<&Path>,
-) -> Result<Vec<String>, String> {
-    let project = Path::new(texto(entry, "project"));
-    let dir = Path::new(texto(entry, "directory"));
-    free_kept_build_dirs(project, dir);
-    retirar_worktree(git, project, dir, true)?;
-    if let Some(x) = extra {
-        retirar_worktree(git, project, x, true)?;
-    }
-    let rama = format!("refs/heads/{}", texto(entry, "branch"));
-    match tip {
-        Some(t)
-            if git
-                .correr(project, &["rev-parse", "--verify", &rama])
-                .is_ok() =>
-        {
-            match motivo_pedido_vivo(&rama, texto(entry, "id"), &pedidos_vivos(root)) {
-                Some(motivo) => {
-                    eprintln!("{motivo}");
-                    Ok(vec![rama])
-                }
-                None => match borrar_rama_si_libre(git, project, &rama, t, dir)? {
-                    true => Ok(vec![]),
-                    false => Ok(vec![rama]),
-                },
-            }
-        }
-        _ => Ok(vec![]),
-    }
-}
+// The one retirement sequence (`retirar_restos`, with `free_kept_build_dirs`)
+// lives in `relay_engine::cierre`; this command imports it.
 
 /// The terminal receipt write every discard path shares: status and closed
 /// cause from [`stuck::discard_fields`], plus this path's clock stamp and any
