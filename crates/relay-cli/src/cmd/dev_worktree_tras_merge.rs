@@ -1,4 +1,4 @@
-//! `relay dev_worktree tras-merge`: argument parsing over
+//! `relay dev_worktree cerrar_tras_merge`: argument parsing over
 //! [`relay_engine_motor::tras_merge`].
 
 use relay_engine_motor::tras_merge::{cerrar_tras_merge, Merge};

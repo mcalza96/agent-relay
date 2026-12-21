@@ -12,15 +12,15 @@ use std::path::Path;
 /// Lines naming opencode (case-insensitive) per file under `src/`,
 /// 2026-12-19 (62 before ESTADO-POR-HOOKS-OPENCODE).
 const PERMITIDOS: &[(&str, usize)] = &[
-    ("destinatario_envio.rs", 1),
-    ("efectos_motor.rs", 3),
-    ("lanzador/entorno_dev.rs", 25),
-    ("lanzador/real.rs", 1),
-    ("lanzador/registrar.rs", 1),
-    ("lanzador/vivos.rs", 5),
-    ("recursos.rs", 2),
-    ("revisores.rs", 4),
-    ("sesion_dev.rs", 5),
+    ("relay-engine-base/lanzador/entorno_dev.rs", 25),
+    ("relay-engine/destinatario_envio.rs", 1),
+    ("relay-engine/efectos_motor.rs", 3),
+    ("relay-engine/lanzador/real.rs", 1),
+    ("relay-engine/lanzador/registrar.rs", 1),
+    ("relay-engine/lanzador/vivos.rs", 5),
+    ("relay-engine/recursos.rs", 2),
+    ("relay-engine/revisores.rs", 4),
+    ("relay-engine/sesion_dev.rs", 5),
 ];
 
 const CRATES: &[&str] = &[
