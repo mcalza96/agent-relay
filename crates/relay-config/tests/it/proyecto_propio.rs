@@ -44,8 +44,11 @@ fn una_clave_mal_escrita_falla_en_estricto() {
         "top-level typo fails strict"
     );
     assert!(
-        relay_config::proyecto::desde_texto("[mapa]\ncomando = \"x\"\nconsultaa = \"y\"\n", origen)
-            .is_err(),
+        relay_config::proyecto::desde_texto(
+            "[mapa]\nconsulta = \"x\"\nconsultaa = \"y\"\n",
+            origen
+        )
+        .is_err(),
         "nested typo fails strict"
     );
     assert!(
@@ -60,7 +63,6 @@ gate_entrega = [ { cmd = "make check", quick = true, fase_nueva = 1 } ]
 clave_nueva = [1, 2]
 
 [mapa]
-comando = "mapa-cmd"
 consulta = "owner"
 timeout_s = 9
 
@@ -104,11 +106,7 @@ fn la_tolerante_ignora_desconocidas_y_entrega_conocidas() {
         "the phase table's known fields survive its unknown one"
     );
     let mapa = config.mapa.expect("[mapa] is known");
-    // Through JSON so this also compiles where `comando` is a plain String.
-    assert_eq!(
-        serde_json::to_value(&mapa.comando).expect("comando serializes"),
-        serde_json::json!("mapa-cmd")
-    );
+    assert_eq!(mapa.consulta.as_deref(), Some("owner"));
     assert_eq!(mapa.timeout_s, 9);
     assert_eq!(config.topes.gate_tope_s, 123.0);
     assert_eq!(
@@ -127,15 +125,13 @@ fn la_tolerante_ignora_desconocidas_y_entrega_conocidas() {
 fn la_clave_nueva_no_rompe_al_gate_y_el_estricto_la_acepta_con_su_campo() {
     let origen = Path::new("head.toml");
     let config = relay_config::proyecto::desde_texto_tolerante(
-        "gate = \"true\"\n[mapa]\ncomando = \"x\"\nconsulta = \"y\"\n",
+        "gate = \"true\"\n[mapa]\nconsulta = \"x\"\nracha = 3\n",
         origen,
     )
     .expect("the tolerant gate read accepts the new nested key");
     let mapa = config.mapa.expect("known table");
-    assert_eq!(
-        serde_json::to_value(&mapa.comando).expect("comando serializes"),
-        serde_json::json!("x")
-    );
+    assert_eq!(mapa.consulta.as_deref(), Some("x"));
+    assert_eq!(mapa.racha, 3);
     // The strict half: with the field in the struct, the head's own config
     // (which carries today's keys and fields together) parses strict.
     let ruta = ruta_propio();
@@ -149,7 +145,7 @@ fn la_clave_nueva_no_rompe_al_gate_y_el_estricto_la_acepta_con_su_campo() {
 #[test]
 fn sin_desconocidas_la_tolerante_iguala_a_la_estricta() {
     let origen = Path::new("conocido.toml");
-    let texto = "gate = \"true\"\n[mapa]\ncomando = \"x\"\n";
+    let texto = "gate = \"true\"\n[mapa]\nconsulta = \"x\"\n";
     let estricta = relay_config::proyecto::desde_texto(texto, origen).expect("strict parses");
     let tolerante =
         relay_config::proyecto::desde_texto_tolerante(texto, origen).expect("tolerant parses");

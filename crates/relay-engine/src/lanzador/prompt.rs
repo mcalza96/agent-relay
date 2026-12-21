@@ -16,8 +16,6 @@ pub struct Contexto<'a> {
     pub base: &'a str,
     /// The `dev_worktree` helper invocation.
     pub helper: &'a str,
-    /// Ready-made `## Mapa del código` body; `None` (or blank) adds nothing.
-    pub mapa: Option<&'a str>,
     /// Ready-made `## Mapa del área` body (MAPA-AREA-EN-ENCARGO: the
     /// cited objectives oriented with mcview, or the one-line reason the
     /// map was omitted); `None` (or blank) adds nothing.
@@ -120,10 +118,6 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
     let mut texto = crudo.to_string();
     texto = al_worktree(&texto, c.root, c.project, c.directorio);
     texto = relay_config::rutas_de_gestion(&texto, c.gestion, c.directorio);
-    if let Some(mapa) = c.mapa.map(str::trim).filter(|m| !m.is_empty()) {
-        texto.push_str("\n\n## Mapa del código\n");
-        texto.push_str(mapa);
-    }
     if let Some(area) = c.area.map(str::trim).filter(|a| !a.is_empty()) {
         texto.push_str("\n\n## Mapa del área\n");
         texto.push_str(area);
@@ -203,7 +197,6 @@ mod pruebas {
             rama: "dev/T",
             base: "main",
             helper: "/s/bin/relay dev_worktree",
-            mapa: None,
             area: None,
             puntos: None,
             solo_lectura: None,
@@ -234,7 +227,6 @@ mod pruebas {
             rama: "dev/T",
             base: "main",
             helper: "/s/bin/relay dev_worktree",
-            mapa: None,
             area: None,
             puntos: None,
             solo_lectura: None,
@@ -281,7 +273,6 @@ mod pruebas {
             rama: "dev/T",
             base: "main",
             helper: "/s/bin/relay dev_worktree",
-            mapa: None,
             area: None,
             puntos: None,
             solo_lectura: None,
@@ -318,7 +309,6 @@ mod pruebas {
             rama: "dev/T",
             base: "main",
             helper: "/s/bin/relay dev_worktree",
-            mapa: None,
             area: None,
             puntos: None,
             solo_lectura: None,
@@ -348,7 +338,6 @@ mod pruebas {
             rama: "dev/T",
             base: "main",
             helper: "/s/bin/relay dev_worktree",
-            mapa: None,
             area: None,
             puntos: Some("- 1: tabla de criterios\n- C1: el prompt lleva la lista"),
             solo_lectura: None,
@@ -376,7 +365,6 @@ mod pruebas {
             rama: "dev/T",
             base: "main",
             helper: "/s/bin/relay dev_worktree",
-            mapa: None,
             area: None,
             puntos: None,
             solo_lectura: None,
