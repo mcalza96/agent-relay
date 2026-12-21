@@ -6,7 +6,8 @@
 //! follows it; the derived board already shows the request as returned from
 //! the receipt revision, so no `status marcar` recipe is printed. `ok`
 //! records the approval and retries the auto-merge of the receipt's PR.
-//! The decision itself is [`crate::revisar::op_review`].
+//! The decision itself is [`crate::revisar::op_review`]. `anula`
+//! ([`anular`]) undoes a wrong return before its rework starts.
 
 use relay_config::buzon_de_rol_en;
 use relay_core::evento::{Actor, ApprovalSource, Evento, Instante, ReturnCause};
@@ -241,4 +242,81 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
         fila["merge_auto"] = json!("drenador-despertado");
     }
     Ok(Hecho { fila, marcar: None })
+}
+
+/// `revisar <id> anula --motivo M` (DEVOLUCION-ANULADA): undoes a wrong
+/// return while its rework still waits in the queue. The single writer
+/// records `DevolucionAnulada` on the PR's last registered head (the table
+/// refuses it once the attempt has a session) and restates the receipt as
+/// `registrado`; the queued rework replaced that row, so its PR identity
+/// (`pr`, `pr_head`, `commit`, `branch`) comes back from the typed events
+/// and the rework's queue fields leave.
+pub fn anular(root: &Path, id: &str, motivo: &str, por: &str) -> Result<Value, String> {
+    if motivo.trim().is_empty() {
+        return Err("anula exige --motivo: por qué la devolución fue errónea".to_string());
+    }
+    let cola = crate::lanzador::tick::qdir(root);
+    if cola.join(format!("{id}.json.claim")).exists() {
+        return Err(format!(
+            "{id}: el lanzador ya tomó el rework; la devolución ya no se anula"
+        ));
+    }
+    let pid = PedidoId::nuevo(id).map_err(|e| e.to_string())?;
+    let mut base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
+    let pedido = relay_log::proyeccion::leer(&base, &pid)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("{id}: pedido sin proyección"))?;
+    let intento = pedido
+        .intentos()
+        .last()
+        .map(|i| i.id().clone())
+        .ok_or_else(|| format!("{id}: pedido sin intentos"))?;
+    let pr = pedido
+        .pr()
+        .ok_or_else(|| format!("{id}: el pedido no registra PR; nada a qué volver"))?;
+    let cabeza =
+        |tipo: &str| relay_log::objeto::ultimo_head(&base, id, tipo).map_err(|e| e.to_string());
+    let head = cabeza("PrAbierta")?.ok_or_else(|| format!("{id}: sin head de PR registrado"))?;
+    let commit = cabeza("Entregado")?.unwrap_or_else(|| head.clone());
+    let head_sha = relay_core::ids::Sha::nuevo(&head).map_err(|e| e.to_string())?;
+    let fecha = relay_gate::delivery::iso_utc(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
+    );
+    let evento = Evento::DevolucionAnulada {
+        pedido: pid,
+        intento,
+        head: head_sha,
+        motivo: motivo.trim().to_string(),
+        actor: Actor::nuevo(por).map_err(|e| e.to_string())?,
+        en: Instante::nuevo(fecha.clone()).map_err(|e| e.to_string())?,
+    };
+    let n = relay_log::next_event_id(&base).map_err(|e| e.to_string())?;
+    relay_log::registrar(&mut base, &evento, &format!("revisar-anula:{id}#{n}"), None)
+        .map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(cola.join(format!("{id}.json")));
+    let mut datos = Map::new();
+    datos.insert("pr".into(), json!(pr.get()));
+    datos.insert("pr_head".into(), json!(head));
+    datos.insert("commit".into(), json!(commit));
+    datos.insert("branch".into(), json!(pedido.rama()));
+    datos.insert(
+        "revision".into(),
+        json!({"veredicto": "anulada", "por": por, "motivo": motivo.trim(), "fecha": fecha}),
+    );
+    recibo_escritor::actualizar(
+        root,
+        id,
+        &Cambio {
+            datos,
+            quitar: ["retry", "retry_sha", "prompt"].map(String::from).to_vec(),
+            ..Cambio::default()
+        },
+        "revisar",
+    )?;
+    Ok(json!({
+        "id": id, "veredicto": "anulada", "pr": pr.get(), "head": head,
+        "por": por, "motivo": motivo.trim(),
+    }))
 }

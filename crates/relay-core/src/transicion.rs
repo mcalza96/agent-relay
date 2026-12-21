@@ -354,6 +354,13 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Descartado => Err(invalida(p, e)),
             Estado::Escalated { .. } => Err(invalida(p, e)),
         },
+        // DEVOLUCION-ANULADA: only a rework still queued (its attempt never
+        // started) can be undone; once a session runs, the new attempt owns
+        // the order and a wrong return is answered by its delivery.
+        Evento::DevolucionAnulada { intento, head, .. } => match p.estado() {
+            Estado::Encolado => anular_devolucion(p, e, intento, head),
+            _ => Err(invalida(p, e)),
+        },
         Evento::CierreHistorico { estado, .. } => match (p.estado(), estado) {
             // Cierre histórico del reconcile: una proyección que avanzó y
             // nunca se cerró converge al final que el recibo ya dice. Nunca
@@ -556,6 +563,35 @@ fn escalar(p: &Pedido, class: EscalationClass) -> Result<Transicion, Rechazo> {
         p,
         Estado::Escalated { class },
         vec![Efecto::Escalar { class }],
+    ))
+}
+
+/// Drops the unstarted rework attempt (liquidated as stopped, so it never
+/// counts as a failure) and reopens the order's PR on `head`.
+fn anular_devolucion(
+    p: &Pedido,
+    e: &Evento,
+    intento: &IntentoId,
+    head: &Sha,
+) -> Result<Transicion, Rechazo> {
+    if !es_ultimo(p, intento) {
+        return Err(Rechazo::IntentoDesconocido);
+    }
+    if p.intentos().last().and_then(Intento::sesion).is_some() {
+        return Err(invalida(p, e));
+    }
+    let Some(pr) = p.pr() else {
+        return Err(Rechazo::PrSinRegistrar);
+    };
+    let mut nuevo = p.clone();
+    liquidar(&mut nuevo, intento, Fin::Detenido);
+    Ok(mover(
+        &nuevo,
+        Estado::PrAbierta {
+            pr: Some(pr),
+            head: Some(head.clone()),
+        },
+        vec![],
     ))
 }
 

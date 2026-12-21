@@ -902,6 +902,48 @@
         },
         {
           "additionalProperties": false,
+          "description": "A return undone before its rework started (DEVOLUCION-ANULADA): the\nunstarted attempt `intento` is dropped and the order goes back to\nits PR on `head`, the head the return wrongly refused.",
+          "properties": {
+            "DevolucionAnulada": {
+              "additionalProperties": false,
+              "properties": {
+                "actor": {
+                  "$ref": "#/$defs/Actor"
+                },
+                "en": {
+                  "$ref": "#/$defs/Instante"
+                },
+                "head": {
+                  "$ref": "#/$defs/Sha"
+                },
+                "intento": {
+                  "$ref": "#/$defs/IntentoId"
+                },
+                "motivo": {
+                  "type": "string"
+                },
+                "pedido": {
+                  "$ref": "#/$defs/PedidoId"
+                }
+              },
+              "required": [
+                "pedido",
+                "intento",
+                "head",
+                "motivo",
+                "actor",
+                "en"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "DevolucionAnulada"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Cierre histórico del reconcile: la proyección viva converge al\nfinal que el recibo ya dice. Solo `reconcile` lo emite (con el\nrecibo final como testigo y su motivo); los caminos vivos\n(`one_event`, `request transition`) nunca lo construyen, así que\nel supersede en cola sigue rechazado.",
           "properties": {
             "CierreHistorico": {

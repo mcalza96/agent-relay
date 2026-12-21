@@ -1,4 +1,4 @@
-//! `relay dev_worktree revisar <id> ok|devuelve [--motivo M] [--causa C] [--root R]
+//! `relay dev_worktree revisar <id> ok|devuelve|anula [--motivo M] [--causa C] [--root R]
 //! [--completo]`: the PM/PO verdict, native. `devuelve` exige `--motivo` y
 //! `--causa` de la lista cerrada (`relay_log::REVISION_CAUSES`).
 
@@ -25,14 +25,14 @@ pub fn run(args: &[String]) -> i32 {
         [raiz, id, veredicto] => (Some(raiz), id, veredicto),
         _ => {
             eprintln!(
-                "uso: relay dev_worktree revisar <id> ok|devuelve [--motivo M] [--causa {}] [--root R]",
+                "uso: relay dev_worktree revisar <id> ok|devuelve|anula [--motivo M] [--causa {}] [--root R]",
                 relay_log::revision_choice_syntax()
             );
             return 2;
         }
     };
-    if !matches!(veredicto, "ok" | "devuelve") {
-        eprintln!("error: veredicto debe ser ok o devuelve");
+    if !matches!(veredicto, "ok" | "devuelve" | "anula") {
+        eprintln!("error: veredicto debe ser ok, devuelve o anula");
         return 2;
     }
     let causa = flag(args, "--causa").unwrap_or_default();
@@ -52,6 +52,19 @@ pub fn run(args: &[String]) -> i32 {
             .join("inbox"),
     };
     let buzon = std::env::var("AGENT_RELAY_BUZON").unwrap_or_default();
+    if veredicto == "anula" {
+        let motivo = flag(args, "--motivo").unwrap_or_default();
+        return match relay_engine::revisar_aplicar::anular(&root, id, motivo, buzon.trim()) {
+            Ok(fila) => {
+                println!("{fila}");
+                0
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                1
+            }
+        };
+    }
     let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
     let hecho = revisar(&Revision {
         root: &root,
