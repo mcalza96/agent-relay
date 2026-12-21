@@ -219,6 +219,46 @@ pub fn fila_para_libro(fila: &Value, tope_avisos: usize) -> Value {
     out
 }
 
+/// ROJO-DEL-FLUJO: whether a dev-side red of `ticket` is the flow's and
+/// not its code's. Since the latest merge-gate row (`etapa` `mergear`),
+/// which must be green (main passes every test), each of `fallos` also
+/// failed in a dev-side run (`etapa` `entrega`) of another ticket: a red
+/// shared by unrelated trees while main is green comes from how the dev
+/// runs are made, not from any of them (2026-12-20: one environment leak
+/// failed the same four tests in 28 deliveries of different tickets, and
+/// every one went back to its dev as a rework). All or nothing, like the
+/// inherited red: `Some(fallos)` only when every failure is shared.
+/// `filas` are the book rows, oldest first.
+#[must_use]
+pub fn rojo_del_flujo(filas: &[Value], ticket: &str, fallos: &[String]) -> Option<Vec<String>> {
+    if fallos.is_empty() || ticket.is_empty() {
+        return None;
+    }
+    let texto = |f: &Value, k: &str| f.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    // A `cache` row repeats an earlier verdict of the same tree: the last
+    // real merge verdict decides.
+    let ultimo_merge = filas
+        .iter()
+        .rposition(|f| texto(f, "etapa") == "mergear" && texto(f, "resultado") != "cache")?;
+    let merge = filas[ultimo_merge].as_object()?;
+    if !crate::delivery::green(merge) {
+        return None;
+    }
+    let ajenos: Vec<&Value> = filas[ultimo_merge + 1..]
+        .iter()
+        .filter(|f| texto(f, "etapa") == "entrega")
+        .filter(|f| !texto(f, "ticket").is_empty() && texto(f, "ticket") != ticket)
+        .collect();
+    let compartido = |test: &String| {
+        ajenos.iter().any(|f| {
+            f.get("fallos")
+                .and_then(Value::as_array)
+                .is_some_and(|l| l.iter().any(|x| x.as_str() == Some(test.as_str())))
+        })
+    };
+    fallos.iter().all(compartido).then(|| fallos.to_vec())
+}
+
 #[cfg(test)]
 mod pruebas {
     use super::*;
@@ -309,5 +349,65 @@ mod pruebas {
         assert!(!propia.base_roja);
         assert!(!clasificar("ok", Some(&fila), &["r".to_string()]).base_roja);
         assert!(!clasificar("rojo", None, &["r".to_string()]).base_roja);
+    }
+
+    fn libro(filas: &[(&str, &str, &str, &[&str])]) -> Vec<Value> {
+        filas
+            .iter()
+            .map(|(etapa, ticket, resultado, fallos)| {
+                let modo = if *etapa == "mergear" {
+                    "completa"
+                } else {
+                    "seleccion"
+                };
+                json!({"etapa": etapa, "ticket": ticket, "resultado": resultado,
+                       "modo": modo, "sha": "a".repeat(40), "salida_por_hilo": true,
+                       "tests": {"corridos": 10, "fallidos": fallos.len()},
+                       "fallos": fallos})
+            })
+            .collect()
+    }
+
+    /// ROJO-DEL-FLUJO: a red another ticket's dev run shares, with main
+    /// green, is the flow's; one the dev's tree alone shows is its own.
+    #[test]
+    fn rojo_del_flujo_pide_otro_ticket_y_main_verde() {
+        let a = ["crate > modulo::un_test".to_string()];
+        let filas = libro(&[
+            ("mergear", "", "ok", &[]),
+            ("entrega", "OTRO", "rojo", &["crate > modulo::un_test"]),
+        ]);
+        assert_eq!(rojo_del_flujo(&filas, "MIO", &a), Some(a.to_vec()));
+        // A cached merge row after the real verdict changes nothing.
+        let con_cache = libro(&[
+            ("mergear", "", "ok", &[]),
+            ("entrega", "OTRO", "rojo", &["crate > modulo::un_test"]),
+            ("mergear", "", "cache", &[]),
+        ]);
+        assert_eq!(rojo_del_flujo(&con_cache, "MIO", &a), Some(a.to_vec()));
+        // Only my own earlier red: the red is mine.
+        let solo_mio = libro(&[
+            ("mergear", "", "ok", &[]),
+            ("entrega", "MIO", "rojo", &["crate > modulo::un_test"]),
+        ]);
+        assert_eq!(rojo_del_flujo(&solo_mio, "MIO", &a), None);
+        // Shared before the last merge gate only: main was re-proven since.
+        let viejo = libro(&[
+            ("entrega", "OTRO", "rojo", &["crate > modulo::un_test"]),
+            ("mergear", "", "ok", &[]),
+        ]);
+        assert_eq!(rojo_del_flujo(&viejo, "MIO", &a), None);
+        // Main itself red: not the flow's to excuse.
+        let main_rojo = libro(&[
+            ("mergear", "", "rojo", &["crate > modulo::un_test"]),
+            ("entrega", "OTRO", "rojo", &["crate > modulo::un_test"]),
+        ]);
+        assert_eq!(rojo_del_flujo(&main_rojo, "MIO", &a), None);
+        // All or nothing: one failure nobody else has keeps the red mine.
+        let dos = [
+            "crate > modulo::un_test".to_string(),
+            "crate > otro::test".to_string(),
+        ];
+        assert_eq!(rojo_del_flujo(&filas, "MIO", &dos), None);
     }
 }
