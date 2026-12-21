@@ -6,11 +6,11 @@
 
 use relay_config::proyecto::MapaCfg;
 use relay_core::testkit::repo::git::run;
-use relay_engine::despertar_ancla::{
+use relay_engine_base::lanzador::mapa;
+use relay_engine_servicio::despertar_ancla::{
     anclas_entregadas, anotar_ancla, anotar_mapa, debe_traer_ancla, debe_traer_mapa, filas_ancla,
     huella, mapas_entregados,
 };
-use relay_engine::lanzador::mapa;
 use std::path::Path;
 
 fn config(compactacion: Option<&str>) -> MapaCfg {
@@ -61,8 +61,9 @@ fn compacted_session_with_two_changed_files_gets_the_section_once() {
     let d = tempfile::tempdir().unwrap();
     let (wt, base) = repo(d.path());
     let cfg = config(Some("echo MAPA {files}"));
-    // The ticket primitive, through its top-level relay_engine::mapa path.
-    let (seccion, medicion) = relay_engine::mapa::tras_compactar(Some(&cfg), &wt, &wt, &base);
+    // The ticket primitive, through its top-level relay_engine_lanzador::mapa path.
+    let (seccion, medicion) =
+        relay_engine_lanzador::mapa::tras_compactar(Some(&cfg), &wt, &wt, &base);
     let cuerpo = seccion.expect("two changed files and echo: the section is included");
     assert!(
         cuerpo.starts_with("## Mapa de lo que ya cambiaste"),

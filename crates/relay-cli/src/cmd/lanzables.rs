@@ -12,7 +12,7 @@
 
 use crate::args::tomar;
 use relay_core::entorno::{Entorno, Reloj, Sistema};
-use relay_engine::lanzables::minutos_de_instante;
+use relay_engine_base::lanzables::espera::minutos_de_instante;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -26,7 +26,7 @@ pub fn memo_de(args: &[String]) -> PathBuf {
     if let Some(dir) = tomar(args, "--memo-dir") {
         return PathBuf::from(dir);
     }
-    relay_engine::contexto::memo_dir()
+    relay_engine_base::contexto::memo_dir()
 }
 
 /// Runs the subcommand; returns the process exit code.

@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use relay_engine::cupo::{puede_lanzar, Recursos};
+use relay_engine_base::cupo::{puede_lanzar, Recursos};
 
 /// The machine cap denies over the top, like `core/records.py`.
 /// Fair share (owner, 2026-12-09): the cap over the ACTIVE projects only
@@ -79,7 +79,7 @@ fn parte_justa_por_proyecto() {
 /// `revisores_maquina` (default 3), one per lane.
 #[test]
 fn cupo_maquina_del_usuario() {
-    use relay_engine::cupo::{cupo_maquina, Tipo};
+    use relay_engine_base::cupo::{cupo_maquina, Tipo};
     let tmp = tempfile::tempdir().expect("tmp");
     assert_eq!(cupo_maquina(None, Tipo::Dev), 12);
     assert_eq!(cupo_maquina(None, Tipo::Revisor), 3);
@@ -116,7 +116,7 @@ fn cupo_maquina_del_usuario() {
 /// GUARDA-RECURSOS: low disk refuses before the quota, naming both amounts.
 #[test]
 fn recursos_disco_bajo_rechaza() {
-    use relay_engine::cupo::Recursos;
+    use relay_engine_base::cupo::Recursos;
     let conteo = HashMap::from([("a".to_string(), 0)]);
     let bajos = Recursos {
         disco_libre_gb: 12.0,
@@ -130,7 +130,7 @@ fn recursos_disco_bajo_rechaza() {
 /// GUARDA-RECURSOS: low memory refuses even with disk and quota to spare.
 #[test]
 fn recursos_memoria_baja_rechaza() {
-    use relay_engine::cupo::Recursos;
+    use relay_engine_base::cupo::Recursos;
     let conteo = HashMap::from([("a".to_string(), 0)]);
     let corta = Recursos {
         disco_libre_gb: 100.0,
@@ -147,7 +147,7 @@ fn recursos_memoria_baja_rechaza() {
 /// GUARDA-RECURSOS: with disk and memory fine the quota decides as before.
 #[test]
 fn recursos_sanos_mantienen_el_cupo() {
-    use relay_engine::cupo::Recursos;
+    use relay_engine_base::cupo::Recursos;
     let conteo = HashMap::from([("a".to_string(), 1), ("b".to_string(), 0)]);
     let sanos = Recursos {
         disco_libre_gb: 100.0,

@@ -7,7 +7,7 @@ use relay_core::estado::Estado;
 use relay_core::json::texto_lleno;
 use relay_request::recibo_escritor::CIERRE_EN;
 
-use super::Mundo;
+use crate::reglas::Mundo;
 
 /// Closure after the delivery (DEV-VIDA-INTENTO point 2).
 ///

@@ -3,7 +3,7 @@
 //! authorization checks of `roles.autorizacion_citada`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::decision_dueno::{
+use relay_engine_servicio::decision_dueno::{
     autorizacion_citada, exigir_decision_dueno, roles_con_autoriza, Exigencia,
 };
 use std::path::Path;

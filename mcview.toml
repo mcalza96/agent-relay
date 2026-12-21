@@ -112,19 +112,19 @@ raw = ["\"STATUS.md\""]
 [[locks]]
 name = "delivering never merges"
 src = "paso_entregar"
-dst = "crates/relay-engine/src/merge_cadena.rs:fusionar"
+dst = "crates/relay-engine-merge/src/merge_cadena.rs:fusionar"
 cannot_reach = true
 
 [[locks]]
 name = "reviewing records the verdict, it does not enqueue the merge"
 src = "paso_revisar"
-dst = "crates/relay-engine/src/merge_encolar.rs:encolar_merge"
+dst = "crates/relay-engine-entrega/src/merge_encolar.rs:encolar_merge"
 cannot_reach = true
 
 [[locks]]
 name = "approving records the signature, it does not enqueue the merge"
 src = "paso_aprobar"
-dst = "crates/relay-engine/src/merge_encolar.rs:encolar_merge"
+dst = "crates/relay-engine-entrega/src/merge_encolar.rs:encolar_merge"
 cannot_reach = true
 
 [[locks]]
@@ -136,11 +136,11 @@ cannot_reach = true
 [[locks]]
 name = "registering a PR records it, it does not enqueue the merge"
 src = "paso_registrar_pr"
-dst = "crates/relay-engine/src/merge_encolar.rs:encolar_merge"
+dst = "crates/relay-engine-entrega/src/merge_encolar.rs:encolar_merge"
 cannot_reach = true
 
 [[locks]]
 name = "only the queue merges"
 src = "paso_mergear"
-dst = "crates/relay-engine/src/merge_cadena.rs:fusionar"
+dst = "crates/relay-engine-merge/src/merge_cadena.rs:fusionar"
 cannot_reach = true

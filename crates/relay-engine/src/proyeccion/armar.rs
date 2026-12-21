@@ -5,13 +5,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::lanzables::{resolver_espera, Proyeccion};
+use crate::lanzables::evaluar::Proyeccion;
+use relay_engine_base::lanzables::espera::resolver_espera;
+use relay_engine_base::proyeccion::status::{celda, estado_escrito, tickets_de_status};
 
-use super::cupo::cupo_de;
-use super::diffs::Diffs;
-use super::recibos::{estados_cola, pedido_para_ticket, prs_mergeadas, recibos_por_ticket};
-use super::status::{celda, estado_escrito, tickets_de_status};
-use super::tickets::{derivacion, es_sin_entrega, siguiente_parte, Derivacion};
+use crate::proyeccion::cupo::cupo_de;
+use crate::proyeccion::diffs::Diffs;
+use crate::proyeccion::recibos::{
+    estados_cola, pedido_para_ticket, prs_mergeadas, recibos_por_ticket,
+};
+use crate::proyeccion::tickets::{derivacion, es_sin_entrega, siguiente_parte, Derivacion};
 use relay_core::status_table::board_rows;
 use serde_json::Value;
 
@@ -50,7 +53,7 @@ fn por_ticket(filas: &[(String, String, Vec<String>)]) -> BTreeMap<String, Vec<V
 }
 
 /// Reads the whole projection for [`crate::lanzables::evaluar`]: the
-/// gather of the gestion (shared by the open [`super::Pasada`]), the
+/// gather of the gestion (shared by the open [`crate::proyeccion::Pasada`]), the
 /// caller's clock and the machine quota.
 pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     let mut proyeccion = leer_sin_cupo(entrada, diffs);
@@ -68,8 +71,8 @@ pub(crate) fn leer_sin_cupo<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccio
 /// liveness of its own (`estados`), recomputed when its inputs changed.
 fn reunion<D: Diffs>(entrada: &Entrada, diffs: &D) -> std::rc::Rc<Reunion> {
     if entrada.estados.is_none() {
-        if let Some(pasada) = super::CacheDiffs::en_pasada(entrada.gestion) {
-            let huella = super::huella::entradas(entrada.gestion);
+        if let Some(pasada) = crate::proyeccion::CacheDiffs::en_pasada(entrada.gestion) {
+            let huella = relay_engine_base::proyeccion::huella::entradas(entrada.gestion);
             return pasada.reunion(huella, || reunir(entrada.gestion, None, diffs));
         }
     }
@@ -79,8 +82,8 @@ fn reunion<D: Diffs>(entrada: &Entrada, diffs: &D) -> std::rc::Rc<Reunion> {
 /// The launch view of `gestion` for one reader: the pass's shared gather
 /// when one is open, else a fresh one. The single reader of the closed,
 /// dropped and discarded facts (dependencies ask here, never again).
-pub(crate) fn vista(gestion: &Path) -> std::rc::Rc<Reunion> {
-    let memo = crate::contexto::memo_dir();
+pub fn vista(gestion: &Path) -> std::rc::Rc<Reunion> {
+    let memo = relay_engine_base::contexto::memo_dir();
     let entrada = Entrada {
         gestion,
         casa: None,
@@ -89,13 +92,16 @@ pub(crate) fn vista(gestion: &Path) -> std::rc::Rc<Reunion> {
         memo_dir: &memo,
         estados: None,
     };
-    reunion(&entrada, &super::diffs::CacheDiffs::persistente(gestion))
+    reunion(
+        &entrada,
+        &crate::proyeccion::diffs::CacheDiffs::persistente(gestion),
+    )
 }
 
 /// The clock-free gather of one gestion: the projection before the
 /// caller's clock (`hora:` waits) and the machine quota, plus what the
 /// clock needs to resolve the waits again.
-pub(crate) struct Reunion {
+pub struct Reunion {
     /// Waits resolved without a clock; `cupo` admits.
     proyeccion: Proyeccion,
     conocidos: BTreeSet<String>,
@@ -141,7 +147,7 @@ impl Reunion {
     /// Whether the latest attempt of `ticket` was discarded (or superseded)
     /// with nothing newer running: the one case a queued order waits on and
     /// still asks the supervisor about.
-    pub(crate) fn descartado(&self, ticket: &str) -> bool {
+    pub fn descartado(&self, ticket: &str) -> bool {
         self.discarded.contains(ticket)
     }
 }
@@ -152,8 +158,7 @@ fn reunir<D: Diffs>(
     estados_vivos: Option<&BTreeMap<String, String>>,
     diffs: &D,
 ) -> Reunion {
-    #[cfg(test)]
-    super::conteo::anotar("leer", gestion);
+    relay_engine_base::proyeccion::conteo::anotar("leer", gestion);
     let root = gestion.join("inbox");
     let filas = board_rows(gestion);
     let por_ticket = por_ticket(&filas);
@@ -186,7 +191,7 @@ fn reunir<D: Diffs>(
     let registros = relay_log::launches_at(&root);
     let estados = estados_cola(&root, &cola, &registros, &recibos, estados_vivos);
     let merges = prs_mergeadas(&recibos);
-    let decisiones = crate::contexto::decisiones_tomadas(gestion);
+    let decisiones = relay_engine_base::contexto::decisiones_tomadas(gestion);
     // A pending order behind open predecessors is neither an open request
     // nor work in progress: the board keeps reading its dependency
     // (DEPENDIENTE-SE-LANZA-SOLO) through the same check the launch uses.
@@ -357,7 +362,7 @@ fn discarded_tickets(recibos: &BTreeMap<String, Value>) -> BTreeSet<String> {
 /// A live request without a delivery for `ticket`: only caller-resolved
 /// states exclude here; the file-visible subset never invents liveness.
 fn en_vuelo(
-    registros: &[crate::cola_lanzar::EntradaCola],
+    registros: &[relay_engine_base::cola_lanzar::EntradaCola],
     recibos: &BTreeMap<String, serde_json::Value>,
     ticket: &str,
 ) -> bool {
@@ -365,7 +370,7 @@ fn en_vuelo(
     registros.iter().any(|e| {
         e.ticket.as_deref() == Some(ticket)
             && !entregas.contains(e.id.as_str())
-            && crate::cola_lanzar::VIVOS.contains(&e.estado.as_str())
+            && relay_engine_base::cola_lanzar::VIVOS.contains(&e.estado.as_str())
     })
 }
 
@@ -391,7 +396,7 @@ fn entregas_ids<'a>(
 pub fn lanzables(entrada: &Entrada) -> Vec<crate::lanzables::Fila> {
     crate::lanzables::evaluar(&leer(
         entrada,
-        &super::diffs::CacheDiffs::persistente(entrada.gestion),
+        &crate::proyeccion::diffs::CacheDiffs::persistente(entrada.gestion),
     ))
 }
 
@@ -413,7 +418,7 @@ pub fn entregas_abiertas(root: &Path) -> Vec<EntregaAbierta> {
         .filter_map(|e| Some((e.get("id")?.as_str()?, e)))
         .collect();
     let mut abiertas = Vec::new();
-    let base = crate::receipt_base::base(root);
+    let base = relay_engine_base::receipt_base::base(root);
     for (pid, ruta, datos) in
         relay_log::receipts_with_paths(base.as_ref(), root).unwrap_or_default()
     {
@@ -488,7 +493,7 @@ impl Dependencias {
         else {
             return Vec::new();
         };
-        crate::lanzables::deps_crudos(celda(primera, 2), ticket)
+        relay_engine_base::lanzables::deps::deps_crudos(celda(primera, 2), ticket)
             .into_iter()
             .filter(|d| !self.cerrados.contains(d))
             .collect()
