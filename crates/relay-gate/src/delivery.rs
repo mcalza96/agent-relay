@@ -1664,6 +1664,7 @@ pub fn deliver(
         detail,
         no_data,
         warnings: warnings_run,
+        seeded,
     } = crate::tree::run(&setup, git, true)?;
     let mut warnings: Vec<String> = cache_warnings.into_iter().chain(warnings_run).collect();
     let elapsed_f64 = started.elapsed().as_secs_f64();
@@ -1719,6 +1720,9 @@ pub fn deliver(
     // slot this run waited for, so the panel and the metrics show the gate
     // time lost to slots.
     let ranuras_s = espera_ranuras(&run.output);
+    // GATE-TARGET-SEMBRADO: whether the tree started seeded from the
+    // `[estado]` store, so a seeding pilot measures off the row.
+    row.insert("sembrado".to_string(), json!(seeded));
     row.insert(
         "espera_s".to_string(),
         json!(redondear_s(req.wait_s + ranuras_s)),
@@ -2210,6 +2214,7 @@ pub fn full(
         detail,
         no_data,
         warnings: warnings_run,
+        seeded,
     } = if in_place {
         // GATE-CANCELA-MERGEADA: before each phase the run asks whether
         // the PR it judges is still open; merged or closed aborts there.
@@ -2286,6 +2291,8 @@ pub fn full(
     // so the panel and the metrics show the gate time lost to slots.
     let ranuras_s = espera_ranuras(&run.output);
     for (k, v) in [
+        // GATE-TARGET-SEMBRADO: whether the tree started seeded.
+        ("sembrado", json!(seeded)),
         ("espera_s", json!(redondear_s(req.wait_s + ranuras_s))),
         ("espera_ranuras_s", json!(redondear_s(ranuras_s))),
         ("duracion_s", json!(elapsed.max(1))),

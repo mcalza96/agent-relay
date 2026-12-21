@@ -50,7 +50,7 @@ impl State {
                 ))),
             }
         };
-        Ok(Self {
+        let state = Self {
             dependencies: list("dependencias")?,
             caches: list("caches")?,
             keys: list("clave")?,
@@ -63,7 +63,19 @@ impl State {
                     )))
                 }
             },
-        })
+        };
+        // `[estado].piloto = false` declares the seeding but keeps it off
+        // (GATE-TARGET-SEMBRADO): the entries above still validate, then
+        // the whole state reads as absent, so nothing clones, publishes
+        // or takes a warm slot — exactly as without the table. Absent or
+        // `true` keeps the historical behavior for projects already on.
+        match table.get("piloto") {
+            None | Some(Value::Bool(true)) => Ok(state),
+            Some(Value::Bool(false)) => Ok(Self::default()),
+            Some(v) => Err(Error::Payload(format!(
+                "estado.piloto debe ser un booleano: {v}"
+            ))),
+        }
     }
 
     fn is_empty(&self) -> bool {
@@ -187,6 +199,10 @@ pub struct Ran {
     pub detail: Vec<crate::junit::TestDetail>,
     pub no_data: Option<String>,
     pub warnings: Vec<String>,
+    /// The tree started seeded: `clone_state` copied at least one declared
+    /// dependency or store cache into it (GATE-TARGET-SEMBRADO). The gate
+    /// row records it as `sembrado` so a seeding pilot can be measured.
+    pub seeded: bool,
 }
 
 fn io(path: &Path, e: impl std::fmt::Display) -> Error {
@@ -547,6 +563,17 @@ fn sanitize_legacy_layout(profile: &Path, build: &Path, removed: &mut Vec<PathBu
 /// These are the files rustc read for that unit — sources and, via
 /// `include!()`, build-script outputs under some `out/` dir.
 fn dep_info_inputs(text: &str) -> Vec<PathBuf> {
+    dep_info_tokens(text)
+        .into_iter()
+        .filter(|p| p.starts_with('/'))
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// Every input token of one make-style dep-info text, absolute or
+/// relative (a workspace unit's sources are recorded relative to its
+/// tree root, a registry unit's absolute under the shared cargo home).
+fn dep_info_tokens(text: &str) -> Vec<String> {
     const SPACE: char = '\u{0}';
     // Join `\`-newline continuations first; escaped spaces become placeholders.
     let mut joined = String::with_capacity(text.len());
@@ -582,12 +609,7 @@ fn dep_info_inputs(text: &str) -> Vec<PathBuf> {
             continue;
         }
         let deps = line.split_once(':').map(|(_, d)| d).unwrap_or("");
-        inputs.extend(
-            deps.split_whitespace()
-                .map(|p| p.replace(SPACE, " "))
-                .filter(|p| p.starts_with('/'))
-                .map(PathBuf::from),
-        );
+        inputs.extend(deps.split_whitespace().map(|p| p.replace(SPACE, " ")));
     }
     inputs
 }
@@ -625,10 +647,187 @@ fn recorded_inputs(profile: &Path) -> Option<Vec<PathBuf>> {
 /// already-deleted gate fails here — that is the incident shape — and only
 /// then does the profile need the wipe below. A torn copy from a live seed
 /// passes the input check with a missing `out/`, so completeness also
-/// requires every build-script unit to still own its output.
+/// requires every build-script unit to still own its output. And an input
+/// recorded by another tree fails it even when that tree still exists
+/// (incident #1050): aliveness is not belonging — cargo would trust the
+/// other tree's unchanged mtimes and test its code, not this tree's.
 fn profile_is_complete(profile: &Path) -> bool {
-    recorded_inputs(profile).is_some_and(|inputs| inputs.iter().all(|p| p.exists()))
-        && build_outputs_whole(&profile.join("build"))
+    let tree = tree_root(profile);
+    recorded_inputs(profile).is_some_and(|inputs| {
+        inputs
+            .iter()
+            .all(|p| p.exists() && !foreign_input(p, &tree))
+    }) && build_outputs_whole(&profile.join("build"))
+}
+
+/// The tree a profile belongs to (`<tree>/target/<profile>`), canonicalized
+/// when it exists: recorded dep-info paths are canonical (`/private/...`
+/// on macOS), the tree path as handed in may not be.
+fn tree_root(profile: &Path) -> PathBuf {
+    let tree = profile.parent().and_then(Path::parent).unwrap_or(profile);
+    std::fs::canonicalize(tree).unwrap_or_else(|_| tree.to_path_buf())
+}
+
+/// Shared roots whose files are identical in every tree — keyed by the
+/// lock, never by a tree: the cargo home (registry and git checkouts),
+/// the rustup home, and the `/rustc/<commit>/` sysroot sources dep-info
+/// may record. Anything else absolute recorded outside this tree was
+/// recorded by another tree.
+fn shared_input(input: &Path) -> bool {
+    if input.starts_with("/rustc") {
+        return true;
+    }
+    let home = |var: &str, suffix: &str| {
+        std::env::var_os(var)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(suffix)
+            })
+    };
+    input.starts_with(home("CARGO_HOME", ".cargo"))
+        || input.starts_with(home("RUSTUP_HOME", ".rustup"))
+}
+
+/// An absolute dep-info input that belongs to another tree: not under
+/// this tree and not under a shared root (see [`shared_input`]).
+fn foreign_input(input: &Path, tree: &Path) -> bool {
+    input.is_absolute() && !input.starts_with(tree) && !shared_input(input)
+}
+
+/// Drop every compile unit that is not provably tree-independent
+/// (incident #1050): dep-info and fingerprint files go, so the unit
+/// rebuilds from this tree's sources instead of trusting foreign mtimes
+/// and baked-in foreign paths (`CARGO_MANIFEST_DIR`). A unit survives
+/// only when every recorded input is absolute under a shared root
+/// (registry, git checkouts, sysroot — content keyed by the lock, the
+/// same in every tree). Tree-local units record their sources relative
+/// to their tree root (or absolute under whichever tree built them):
+/// a recycled copy cannot tell this tree's content from the origin's
+/// by mtimes alone — a fingerprint newer than this tree's checkout
+/// (a plain copy, a publish landing between checkout and seeding)
+/// would otherwise pass the origin's artifacts off as this tree's.
+/// Both cargo layouts are covered: the current one keeps each unit's
+/// dep-info under `build/<pkg>/<unit>/out/` with its fingerprints in
+/// the sibling `fingerprint/` (and a copy at the profile root); the
+/// legacy one keeps dep-info in `deps/` with fingerprints under
+/// `.fingerprint/<pkg>-<hash>/`, matched by stem (minus a `lib`
+/// prefix) or by a fingerprint JSON naming the `.d` file.
+fn drop_recycled_units(profile: &Path, removed: &mut Vec<PathBuf>) {
+    drop_recycled_build_units(profile, removed);
+    drop_recycled_deps_units(profile, removed);
+}
+
+/// True when every token is absolute under a shared root (and there is
+/// at least one): the only units a recycled copy may keep warm.
+fn only_shared(tokens: &[String]) -> bool {
+    !tokens.is_empty()
+        && tokens
+            .iter()
+            .all(|t| t.starts_with('/') && shared_input(Path::new(t)))
+}
+
+/// Current layout: one unit per `build/<pkg>/<unit>/` directory.
+fn drop_recycled_build_units(profile: &Path, removed: &mut Vec<PathBuf>) {
+    let Ok(packages) = std::fs::read_dir(profile.join("build")) else {
+        return;
+    };
+    for package in packages.flatten() {
+        let pkg = package.path();
+        if !pkg.is_dir() {
+            continue;
+        }
+        let pkg_name = package.file_name().to_string_lossy().into_owned();
+        let Ok(units) = std::fs::read_dir(&pkg) else {
+            continue;
+        };
+        for unit in units.flatten() {
+            let unit = unit.path();
+            if !unit.is_dir() {
+                continue;
+            }
+            let mut tokens: Vec<String> = Vec::new();
+            let mut dep_infos: Vec<PathBuf> = Vec::new();
+            if let Ok(outs) = std::fs::read_dir(unit.join("out")) {
+                for entry in outs.flatten() {
+                    let path = entry.path();
+                    if path.extension().is_some_and(|e| e == "d") {
+                        if let Ok(text) = std::fs::read_to_string(&path) {
+                            tokens.extend(dep_info_tokens(&text));
+                            dep_infos.push(path);
+                        }
+                    }
+                }
+            }
+            if dep_infos.is_empty() || only_shared(&tokens) {
+                continue;
+            }
+            if let Ok(files) = std::fs::read_dir(unit.join("fingerprint")) {
+                for f in files.flatten() {
+                    removed.extend(remove_any(&f.path()));
+                }
+            }
+            for path in dep_infos {
+                removed.extend(remove_any(&path));
+            }
+            for top in [format!("{pkg_name}.d"), format!("lib{pkg_name}.d")] {
+                let path = profile.join(top);
+                if path.is_file() {
+                    removed.extend(remove_any(&path));
+                }
+            }
+        }
+    }
+}
+
+/// Legacy layout: dep-info in `deps/`, fingerprints in `.fingerprint/`.
+fn drop_recycled_deps_units(profile: &Path, removed: &mut Vec<PathBuf>) {
+    let Ok(deps) = std::fs::read_dir(profile.join("deps")) else {
+        return;
+    };
+    for dep in deps.flatten() {
+        let path = dep.path();
+        if !path.extension().is_some_and(|e| e == "d") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if only_shared(&dep_info_tokens(&text)) {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        removed.extend(remove_any(&path));
+        let stem = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let bare = stem.strip_prefix("lib").unwrap_or(&stem).to_string();
+        let Ok(units) = std::fs::read_dir(profile.join(".fingerprint")) else {
+            continue;
+        };
+        for unit in units.flatten() {
+            let uname = unit.file_name().to_string_lossy().into_owned();
+            let referenced = std::fs::read_dir(unit.path()).is_ok_and(|files| {
+                files.flatten().any(|f| {
+                    f.path().extension().is_some_and(|e| e == "json")
+                        && std::fs::read_to_string(f.path()).is_ok_and(|t| t.contains(&name))
+                })
+            });
+            if uname == stem || uname == bare || referenced {
+                if let Ok(files) = std::fs::read_dir(unit.path()) {
+                    for f in files.flatten() {
+                        removed.extend(remove_any(&f.path()));
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// True when no new-layout build-script unit lost its `out/`: a torn copy
@@ -664,11 +863,14 @@ fn build_outputs_whole(build: &Path) -> bool {
 /// the script — the next compile then dies with `couldn't find file ...
 /// out/bindgen.rs` on an already-deleted gate.
 ///
-/// Only incomplete profiles pay: when every recorded input still exists and
-/// every build-script unit kept its `out/`, the copy builds exactly what
-/// the warm tree would, so it is kept as is (a full wipe costs a
-/// build-script cascade — libsqlite3-sys plus every reverse dep — measured
-/// at +85 % on a no-change rebuild). A torn copy from a live seed
+/// Only incomplete profiles pay: when every recorded input still exists
+/// in this tree (or a shared root) and every build-script unit kept its
+/// `out/`, the copy builds exactly what the warm tree would, so it is
+/// kept as is (a full wipe costs a build-script cascade — libsqlite3-sys
+/// plus every reverse dep — measured at +85 % on a no-change rebuild).
+/// Tree-local units are dropped either way (see `drop_recycled_units`);
+/// only shared-root units stay warm. A torn
+/// copy from a live seed
 /// (TARGET-CLONADO) keeps resolvable inputs with a missing output, and reads
 /// as stale the same way. Otherwise, for every package with a build-script
 /// run, removes the run's `out/` and every fingerprint file of that package,
@@ -687,15 +889,21 @@ pub fn sanitize_recycled_target(target: &Path) -> Vec<PathBuf> {
     };
     for profile in profiles.flatten() {
         let profile = profile.path();
-        if !profile.is_dir() || profile_is_complete(&profile) {
+        if !profile.is_dir() {
             continue;
         }
-        let build = profile.join("build");
-        if is_new_layout(&build) {
-            sanitize_new_layout(&build, &mut removed);
-        } else {
-            sanitize_legacy_layout(&profile, &build, &mut removed);
+        if !profile_is_complete(&profile) {
+            let build = profile.join("build");
+            if is_new_layout(&build) {
+                sanitize_new_layout(&build, &mut removed);
+            } else {
+                sanitize_legacy_layout(&profile, &build, &mut removed);
+            }
         }
+        // Even a complete copy drops its tree-local units: this function
+        // only runs on targets recycled from another path, and only
+        // shared-root units provably belong to every tree (#1050).
+        drop_recycled_units(&profile, &mut removed);
     }
     removed
 }
@@ -718,9 +926,12 @@ fn copy_tree(from: &Path, to: &Path) -> bool {
 /// build). A failed clone leaves the path absent, and
 /// [`State::needs_install`] then installs it; a link left by an older
 /// version is removed and recloned.
-pub fn clone_state(project: &Path, tree: &Path, state: &State) {
+///
+/// Returns whether anything was copied in: the tree started seeded
+/// (GATE-TARGET-SEMBRADO), which the gate row records to measure pilots.
+pub fn clone_state(project: &Path, tree: &Path, state: &State) -> bool {
     if state.is_empty() {
-        return;
+        return false;
     }
     let cached = store(project, tree, &state.keys).map(|(_, dir)| dir);
     let mut sources: Vec<(PathBuf, &String)> = state
@@ -732,6 +943,7 @@ pub fn clone_state(project: &Path, tree: &Path, state: &State) {
         sources.extend(state.caches.iter().map(|r| (dir.join(r), r)));
     }
     let mut copied_target = false;
+    let mut copied = false;
     for (origin, relative) in sources {
         let target = tree.join(relative);
         if target.is_symlink() {
@@ -753,6 +965,7 @@ pub fn clone_state(project: &Path, tree: &Path, state: &State) {
             let _ = std::fs::remove_dir_all(&target);
             continue;
         }
+        copied = true;
         copied_target = copied_target || relative == "target" || relative.starts_with("target/");
     }
     // A copied `target/` was built at another path (TARGET-SIN-RUTAS-AJENAS):
@@ -763,6 +976,7 @@ pub fn clone_state(project: &Path, tree: &Path, state: &State) {
     if copied_target {
         let _ = sanitize_recycled_target(&tree.join("target"));
     }
+    copied
 }
 
 /// Publish the caches of `tree` under the current key; older keys are dropped.
@@ -1177,7 +1391,7 @@ fn run_inner(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Resul
                 let _ = sanitize_recycled_target(&recycled);
             }
         }
-        clone_state(&setup.project, &tree, &setup.state);
+        let seeded = clone_state(&setup.project, &tree, &setup.state);
         let install = setup.state.needs_install(&setup.project, &tree);
         if install {
             if let Some(w) = &warm {
@@ -1245,6 +1459,7 @@ fn run_inner(setup: &Setup, git: &dyn Git, gate: bool, pr: Option<u64>) -> Resul
             detail,
             no_data,
             warnings,
+            seeded,
         })
     })();
     if warm.is_none() {
@@ -1297,5 +1512,7 @@ fn in_place_inner(setup: &Setup, gate: bool, pr: Option<u64>) -> Result<Ran, Err
         detail,
         no_data,
         warnings,
+        // In place in the project checkout: nothing was seeded.
+        seeded: false,
     })
 }
