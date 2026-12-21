@@ -28,11 +28,6 @@ pub struct Entrada<'a> {
     pub casa: Option<&'a Path>,
     /// Local minutes since midnight, for `hora:` (UTC wall clock natively).
     pub ahora_min: Option<u32>,
-    /// Epoch seconds for the demand-memo freshness (caller's clock); `None`
-    /// (unknown age) is demand, fail-closed like a missing memo.
-    pub ahora_epoch: Option<f64>,
-    /// `agent-relay-demanda-memo` dir for other gestiones' demand.
-    pub memo_dir: &'a Path,
     /// Request liveness (pid → `store.estado_recibo`) resolved by the caller;
     /// `None` keeps the file-visible subset.
     /// The binary never recomputes liveness from sessions on its own: the
@@ -56,15 +51,9 @@ fn por_ticket(filas: &[(String, String, Vec<String>)]) -> BTreeMap<String, Vec<V
 /// gather of the gestion (shared by the open [`crate::proyeccion::Pasada`]), the
 /// caller's clock and the machine quota.
 pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
-    let mut proyeccion = leer_sin_cupo(entrada, diffs);
+    let mut proyeccion = reunion(entrada, diffs).con_reloj(entrada.ahora_min);
     proyeccion.cupo = cupo_de(entrada, &entrada.gestion.join("inbox"));
     proyeccion
-}
-
-/// [`leer`] without the machine quota, for readers that evaluate before
-/// the quota (another gestion's demand): its `cupo` admits.
-pub(crate) fn leer_sin_cupo<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
-    reunion(entrada, diffs).con_reloj(entrada.ahora_min)
 }
 
 /// The gather of `entrada`: the open pass's when the caller resolved no
@@ -83,13 +72,10 @@ fn reunion<D: Diffs>(entrada: &Entrada, diffs: &D) -> std::rc::Rc<Reunion> {
 /// when one is open, else a fresh one. The single reader of the closed,
 /// dropped and discarded facts (dependencies ask here, never again).
 pub fn vista(gestion: &Path) -> std::rc::Rc<Reunion> {
-    let memo = relay_engine_base::contexto::memo_dir();
     let entrada = Entrada {
         gestion,
         casa: None,
         ahora_min: None,
-        ahora_epoch: None,
-        memo_dir: &memo,
         estados: None,
     };
     reunion(

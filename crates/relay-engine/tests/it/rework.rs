@@ -452,9 +452,7 @@ fn sin_cupo_el_rework_queda_encolado_sin_perderse() {
     assert!(cola(&c).contains(&"T-1.json".to_string()), "{:?}", cola(&c));
     // Con la máquina llena el tick no lanza, pero la fila sigue pendiente:
     // el rechazo por cupo es del lanzador, no del rework.
-    let mut conteo = std::collections::HashMap::new();
-    conteo.insert("g".to_string(), 12usize);
-    let (puede, razon) = relay_engine_base::cupo::reparto(12, &conteo, "g", &|_: &str| false);
+    let (puede, razon) = relay_engine_base::cupo::hay_cupo(12, 12);
     assert!(!puede, "sin cupo");
     assert!(
         razon.as_ref().is_some_and(|r| r.starts_with("sin cupo")),

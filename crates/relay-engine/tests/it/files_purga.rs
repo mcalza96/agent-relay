@@ -41,14 +41,10 @@ fn gestion_con(tickets: &[(&str, &str)], filas: &str) -> tempfile::TempDir {
 
 fn motivos_de(tmp: &tempfile::TempDir) -> BTreeMap<String, Option<String>> {
     let gestion = tmp.path().join("gestion");
-    let memo = tmp.path().join("memo");
-    std::fs::create_dir_all(&memo).unwrap();
     let entrada = relay_engine::proyeccion::Entrada {
         gestion: &gestion,
         casa: None,
         ahora_min: None,
-        ahora_epoch: None,
-        memo_dir: &memo,
         estados: None,
     };
     evaluar(&relay_engine::proyeccion::leer(&entrada, &DiffsFijos))

@@ -33,6 +33,12 @@ impl Candidato {
         }
     }
 
+    /// When the request entered the queue, in epoch seconds.
+    #[must_use]
+    pub fn llegada(&self) -> f64 {
+        relay_core::tiempo::parsear_iso(&self.ts).unwrap_or(0.0)
+    }
+
     /// A text field of the request, if present.
     pub fn campo(&self, clave: &str) -> Option<&str> {
         self.datos.get(clave).and_then(Value::as_str)
@@ -55,12 +61,8 @@ pub fn cola_pendiente(root: &Path) -> Vec<Candidato> {
         })
         .collect();
     out.sort_by(|a, b| {
-        let (ta, tb) = (
-            relay_core::tiempo::parsear_iso(&a.ts).unwrap_or(0.0),
-            relay_core::tiempo::parsear_iso(&b.ts).unwrap_or(0.0),
-        );
-        ta.partial_cmp(&tb)
-            .unwrap_or(std::cmp::Ordering::Equal)
+        a.llegada()
+            .total_cmp(&b.llegada())
             .then_with(|| a.ts.cmp(&b.ts))
             .then_with(|| a.ruta.cmp(&b.ruta))
     });

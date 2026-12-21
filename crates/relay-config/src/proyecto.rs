@@ -161,7 +161,7 @@ pub struct RevisoresCfg {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confianza_min: Option<Confidence>,
     /// Concurrent reviewer sessions this project may run outside the dev
-    /// fair share, still under the machine cap. Absent: the lenses of one
+    /// quota, still under the machine cap. Absent: the lenses of one
     /// round.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cupo: Option<usize>,
@@ -240,7 +240,7 @@ impl RevisoresCfg {
         self.confianza_min.unwrap_or(Confidence::High)
     }
 
-    /// Reviewer sessions launched outside the dev fair share (their own
+    /// Reviewer sessions launched outside the dev quota (their own
     /// small cap): one round's lenses when absent, at least one.
     #[must_use]
     pub fn cupo(&self) -> usize {

@@ -27,7 +27,7 @@ pub enum Motivo {
         n: usize,
         madre: String,
     },
-    /// The machine quota (or fair share) is full.
+    /// The machine quota is full.
     SinCupo { texto: String },
 }
 
