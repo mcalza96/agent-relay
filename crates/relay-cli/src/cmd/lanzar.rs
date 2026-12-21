@@ -5,11 +5,11 @@ use crate::args::flag;
 use relay_avisos::envio::{enviar, Envio};
 use relay_core::entorno::Sistema;
 use relay_engine::avisos_real::{asistente, config_de, EntornoReal};
-use relay_engine::lanzador::consumo::tick;
 use relay_engine::lanzador::encolar::PuertoHarness;
-use relay_engine::lanzador::tick_real::TickReal;
 use relay_engine::lanzador::uno::{uno, Resultado};
-use relay_engine::lanzador::vigia::{Fondo, Ojos, Vigia, Vigilado};
+use relay_engine_lanzador::lanzador::consumo::tick;
+use relay_engine_lanzador::lanzador::vigia::{Fondo, Ojos, Vigia, Vigilado};
+use relay_engine_motor::lanzador::tick_real::TickReal;
 use relay_harness::sesion::Opencode;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -45,7 +45,7 @@ pub fn run(args: &[String]) -> i32 {
     });
     let relay = relay();
     let mut lanzado: Option<String> = None;
-    let trabajar = |arriendo: &mut relay_engine::lanzador::consumo::ArriendoTick| {
+    let trabajar = |arriendo: &mut relay_engine_lanzador::lanzador::consumo::ArriendoTick| {
         // One gather per pass for the auto launch, the wait checks and every
         // refusal (MOTOR-PASADA-COMPARTIDA).
         let _pasada = relay_engine::proyeccion::Pasada::abrir();
@@ -64,7 +64,12 @@ pub fn run(args: &[String]) -> i32 {
             candado_maquina: None,
         };
         let puerto = PuertoHarness::new(&root, tienda);
-        relay_engine::lanzador::auto::lanzar_auto(&root, project.as_deref(), Some(&relay), &puerto);
+        relay_engine_entrega::lanzador::auto::lanzar_auto(
+            &root,
+            project.as_deref(),
+            Some(&relay),
+            &puerto,
+        );
         loop {
             arriendo.renovar();
             match uno(&mut t, &mut BTreeSet::new()) {
@@ -111,7 +116,7 @@ impl OjosReales {
 
     /// Commands of this dev already resumed, one `pid:start` per line.
     fn reanudados(&self) -> PathBuf {
-        relay_engine::lanzador::tick::qdir(&self.root).join(".reanudados")
+        relay_engine_base::lanzador::tick::qdir(&self.root).join(".reanudados")
     }
 }
 
@@ -146,7 +151,7 @@ impl Ojos for OjosReales {
         }
         // Delivered/verified is not final, but the dev already delivered:
         // the engine's own reader groups it, no second list here.
-        if relay_engine::reconciliar::abierto(&recibo)
+        if relay_engine_motor::reconciliar::abierto(&recibo)
             || recibo
                 .get("status")
                 .and_then(Value::as_str)

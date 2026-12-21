@@ -459,7 +459,7 @@ impl Mundo for MundoReal {
                 "away",
             )?;
         }
-        relay_engine::merge_encolar::encolar_away(
+        relay_engine_entrega::merge_encolar::encolar_away(
             proyecto, inbox, &gestion, numero, head, &po, &relay,
         )
     }

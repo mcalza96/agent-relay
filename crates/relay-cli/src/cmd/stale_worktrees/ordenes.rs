@@ -68,7 +68,7 @@ pub(crate) fn order_terminal(
 ) -> bool {
     let nulo = serde_json::Value::Null;
     let Ok(answer) =
-        relay_engine::vida_lecturas::estado_pedido(root, entry, receipt.or(Some(&nulo)))
+        relay_engine_base::vida_lecturas::estado_pedido(root, entry, receipt.or(Some(&nulo)))
     else {
         return false;
     };
@@ -102,7 +102,7 @@ pub(crate) fn order_alive(
 ) -> bool {
     let nulo = serde_json::Value::Null;
     let Ok(answer) =
-        relay_engine::vida_lecturas::estado_pedido(root, entry, receipt.or(Some(&nulo)))
+        relay_engine_base::vida_lecturas::estado_pedido(root, entry, receipt.or(Some(&nulo)))
     else {
         return false;
     };

@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use relay_core::testkit::repo::Repo;
 use relay_core::GitHub;
 use relay_engine::lanzador::encolar::Puerto;
-use relay_engine::reconciliar::{Vista, VistaReal};
+use relay_engine_motor::reconciliar::{Vista, VistaReal};
 use serde_json::{json, Value};
 
 const ID: &str = "BARATA-1--PM-a--001";
@@ -154,7 +154,7 @@ fn relevo_lista_las_abiertas_una_vez_por_pasada() {
 /// veces por proyecto.
 #[test]
 fn dos_pasos_comparten_un_solo_listado_por_pasada() {
-    use relay_engine::forja_memo::ListadoForja;
+    use relay_engine_servicio::forja_memo::ListadoForja;
     let tmp = tempfile::tempdir().unwrap();
     let gh = ForjaContada::abiertas();
     let lista = ListadoForja::compartido();

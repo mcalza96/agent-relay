@@ -159,7 +159,7 @@ pub fn validate(
             "[regla:base] el commit entregado no desciende de la base {corto_base} del pedido; actualiza la rama sobre la base y entrega su HEAD nuevo"
         ));
     }
-    crate::retoque::heal_for_delivery(git, &project, &dir)
+    relay_engine_base::retoque::heal_for_delivery(git, &project, &dir)
         .map_err(|e| format!("[regla:retoque] {e}"))?;
     let mut errors: Vec<String> = dirty(git, &dir).err().into_iter().collect();
     let gestion = PathBuf::from(text(&entry, "gestion"));
@@ -293,7 +293,7 @@ pub fn superseded(inbox: &Path, entry: &Value, id: &str, records: &[Value]) -> V
             // `es_final`; a document without `status` stays non-final
             // exactly like the old file read. Never a direct
             // `{id}.delivery` read here.
-            match crate::receipt_base::show(inbox, text(prev, "id")) {
+            match relay_engine_base::receipt_base::show(inbox, text(prev, "id")) {
                 Some(doc) => {
                     let status = doc.get("status").and_then(Value::as_str).unwrap_or("");
                     !relay_log::consultas::es_final(status)

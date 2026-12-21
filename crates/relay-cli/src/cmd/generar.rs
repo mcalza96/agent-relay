@@ -252,11 +252,13 @@ fn sincronizar_primitivas(proyecto: &Path, podar: bool, cambios: &mut Vec<String
 /// collided on merge (NOMBRE-2-ENV #2282, 2026-12-21). A stale line is
 /// inert: delivery reports only deviations the baseline lacks.
 fn sincronizar_base(proyecto: &Path, podar: bool, cambios: &mut Vec<String>) {
-    let existe = proyecto.join(relay_engine::mapa::BASE_PRIMITIVAS).is_file();
+    let existe = proyecto
+        .join(relay_engine_lanzador::mapa::BASE_PRIMITIVAS)
+        .is_file();
     if existe && !podar {
         return;
     }
-    let corrida = relay_engine::mapa::primitivas_de_entrega_con(
+    let corrida = relay_engine_lanzador::mapa::primitivas_de_entrega_con(
         "mcview",
         &proyecto.to_string_lossy(),
         "primitivas-base.txt.inexistente",
@@ -266,7 +268,7 @@ fn sincronizar_base(proyecto: &Path, podar: bool, cambios: &mut Vec<String>) {
         return;
     }
     let ruta = proyecto.join(".agent-relay").join(
-        relay_engine::mapa::BASE_PRIMITIVAS
+        relay_engine_lanzador::mapa::BASE_PRIMITIVAS
             .rsplit('/')
             .next()
             .unwrap_or("primitivas-base.txt"),
@@ -279,9 +281,9 @@ fn sincronizar_base(proyecto: &Path, podar: bool, cambios: &mut Vec<String>) {
                 .filter(|l| !l.is_empty())
                 .map(str::to_string)
                 .collect();
-            relay_engine::mapa::podar_base(&previas, &corrida.nuevos)
+            relay_engine_lanzador::mapa::podar_base(&previas, &corrida.nuevos)
         }
-        Err(_) => relay_engine::mapa::lineas_base(&corrida.nuevos),
+        Err(_) => relay_engine_lanzador::mapa::lineas_base(&corrida.nuevos),
     };
     let contenido = if lineas.is_empty() {
         String::new()
@@ -358,7 +360,9 @@ mod pruebas {
     #[test]
     fn plain_generar_leaves_an_existing_baseline_alone() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let ruta = dir.path().join(relay_engine::mapa::BASE_PRIMITIVAS);
+        let ruta = dir
+            .path()
+            .join(relay_engine_lanzador::mapa::BASE_PRIMITIVAS);
         std::fs::create_dir_all(ruta.parent().expect("parent")).expect("dir");
         let antes = "zeta|a.rs|f|x\nalfa|b.rs|g|y\n";
         std::fs::write(&ruta, antes).expect("baseline");

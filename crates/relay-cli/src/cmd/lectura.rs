@@ -81,7 +81,7 @@ type Ledger = BTreeMap<String, ReadFingerprint>;
 /// The session ledger; a missing or unreadable file is empty (fail-open:
 /// the reread check restarts, never blocks).
 fn leer_ledger(dir: &Path, sesion: &str) -> Ledger {
-    std::fs::read_to_string(relay_engine::mapa::ruta_estado(dir, sesion))
+    std::fs::read_to_string(relay_engine_lanzador::mapa::ruta_estado(dir, sesion))
         .ok()
         .and_then(|texto| serde_json::from_str(&texto).ok())
         .unwrap_or_default()
@@ -93,7 +93,7 @@ fn guardar_ledger(dir: &Path, sesion: &str, ledger: &Ledger) {
     if std::fs::create_dir_all(dir).is_err() {
         return;
     }
-    let ruta = relay_engine::mapa::ruta_estado(dir, sesion);
+    let ruta = relay_engine_lanzador::mapa::ruta_estado(dir, sesion);
     if let Ok(texto) = serde_json::to_string(ledger) {
         let _ = relay_core::fs::write_atomic(&ruta, texto);
     }

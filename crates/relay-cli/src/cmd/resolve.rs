@@ -1,7 +1,7 @@
 //! `relay resolve <inbox> <pedido> approve|return "<motivo>"|discard "<motivo>"`:
 //! the supervisor's single exit from an escalated order (ESTADO-ESCALADO).
 //!
-//! The act lives in [`relay_engine::resolve`]; this module only parses the
+//! The act lives in [`relay_engine_entrega::resolve`]; this module only parses the
 //! arguments and wires the real git and forge.
 
 use relay_git::arbol::GitCli;
@@ -32,7 +32,7 @@ pub fn run(args: &[String]) -> i32 {
     // The motive may be several words: everything after the action is one.
     let motivo = (posiciones.len() > 3).then(|| posiciones[3..].join(" "));
     let relay = std::env::current_exe().unwrap_or_else(|_| Path::new("relay").to_path_buf());
-    match relay_engine::resolve::resolver(
+    match relay_engine_entrega::resolve::resolver(
         Path::new(inbox),
         pedido,
         accion,

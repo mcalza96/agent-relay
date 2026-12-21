@@ -4,9 +4,9 @@
 //! exhausted harness, refusals) and claims the first launchable request;
 //! the launch itself runs outside the lock.
 
-use super::elegir::Candidato;
-use super::vivos::tipo_de;
-use crate::cupo::Tipo;
+use crate::lanzador::elegir::Candidato;
+use crate::lanzador::vivos::tipo_de;
+use relay_engine_base::cupo::Tipo;
 use std::collections::BTreeSet;
 
 /// What the tick did.

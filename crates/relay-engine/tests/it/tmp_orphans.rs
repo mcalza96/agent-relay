@@ -223,7 +223,7 @@ fn threshold_comes_from_the_machine_config_with_a_default_of_six() {
 
 struct Mudo;
 
-impl relay_engine::daemon::Avisar for Mudo {
+impl relay_engine_motor::daemon::Avisar for Mudo {
     fn avisar(
         &mut self,
         _raiz: &std::path::Path,
@@ -241,7 +241,7 @@ impl relay_engine::daemon::Avisar for Mudo {
 /// fresh orphan alone, a tick past it removes it.
 #[test]
 fn el_paso_barre_sus_raices_una_vez_por_ventana() {
-    use relay_engine::daemon::{tick, Tick, TMP_BARRIDO_S};
+    use relay_engine_motor::daemon::{tick, Tick, TMP_BARRIDO_S};
     let casa = tempfile::tempdir().unwrap();
     let raiz = tempfile::tempdir().unwrap();
     let huerfano = |nombre: &str| {
@@ -263,12 +263,12 @@ fn el_paso_barre_sus_raices_una_vez_por_ventana() {
         let _ = tick(Tick {
             casa: casa.path(),
             ahora,
-            sin_latido_min: relay_engine::daemon::SIN_LATIDO_MIN,
+            sin_latido_min: relay_engine_motor::daemon::SIN_LATIDO_MIN,
             drenar: false,
             fuente: &fuente,
             avisos: &mut avisos,
             relay_procesos: 0,
-            relay_umbral: relay_engine::daemon::RELAY_PROCESOS_ALARMA,
+            relay_umbral: relay_engine_motor::daemon::RELAY_PROCESOS_ALARMA,
             sleep_hold: None,
             legacy: None,
             reconciliar: None,

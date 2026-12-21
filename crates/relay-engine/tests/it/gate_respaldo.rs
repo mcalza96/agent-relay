@@ -16,9 +16,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::Map;
 
-use relay_engine::legacy_pass::ChildRunner;
-use relay_engine::motor_real::PasoMotor;
-use relay_engine::reconciliar::Paso;
+use relay_engine_motor::motor_real::PasoMotor;
+use relay_engine_motor::reconciliar::Paso;
+use relay_engine_servicio::legacy_pass::ChildRunner;
 use relay_gate::cola::Nuevo;
 use relay_gate::cola_io;
 
@@ -46,7 +46,7 @@ fn backstop_wakes_a_gestion_with_queued_rows() {
     let dir = tempfile::tempdir().unwrap();
     cola_io::enqueue(dir.path(), nuevo("T-1"), "t").unwrap();
     let llamadas = Cell::new(0);
-    relay_engine::gate_respaldo::pasar_con(dir.path(), &|_| {
+    relay_engine_entrega::gate_respaldo::pasar_con(dir.path(), &|_| {
         llamadas.set(llamadas.get() + 1);
     });
     assert_eq!(llamadas.get(), 1, "one wake per pass with queued rows");
@@ -57,7 +57,7 @@ fn backstop_wakes_a_gestion_with_queued_rows() {
 fn backstop_ignores_an_empty_queue() {
     let dir = tempfile::tempdir().unwrap();
     let llamadas = Cell::new(0);
-    relay_engine::gate_respaldo::pasar_con(dir.path(), &|_| {
+    relay_engine_entrega::gate_respaldo::pasar_con(dir.path(), &|_| {
         llamadas.set(llamadas.get() + 1);
     });
     assert_eq!(llamadas.get(), 0, "no wake without queued rows");
@@ -72,7 +72,7 @@ fn backstop_ignores_a_queue_without_queued_rows() {
     filas[0].estado = "corriendo".to_string();
     cola_io::escribir(dir.path(), &filas).unwrap();
     let llamadas = Cell::new(0);
-    relay_engine::gate_respaldo::pasar_con(dir.path(), &|_| {
+    relay_engine_entrega::gate_respaldo::pasar_con(dir.path(), &|_| {
         llamadas.set(llamadas.get() + 1);
     });
     assert_eq!(llamadas.get(), 0, "no wake without queued rows");
@@ -86,8 +86,8 @@ impl ChildRunner for RunnerOk {
         &mut self,
         _argv: &[String],
         _timeout_secs: u64,
-    ) -> Result<relay_engine::legacy_pass::ChildOutcome, String> {
-        Ok(relay_engine::legacy_pass::ChildOutcome {
+    ) -> Result<relay_engine_servicio::legacy_pass::ChildOutcome, String> {
+        Ok(relay_engine_servicio::legacy_pass::ChildOutcome {
             code: 0,
             output: String::new(),
             timed_out: false,

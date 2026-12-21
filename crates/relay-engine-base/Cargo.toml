@@ -1,0 +1,29 @@
+[package]
+name = "relay-engine-base"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+relay-avisos = { path = "../relay-avisos" }
+relay-config = { path = "../relay-config" }
+relay-core = { path = "../relay-core" }
+relay-gate = { path = "../relay-gate" }
+relay-git = { path = "../relay-git" }
+relay-log = { path = "../relay-log" }
+relay-request = { path = "../relay-request" }
+relay-rules = { path = "../relay-rules" }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
+insta.workspace = true

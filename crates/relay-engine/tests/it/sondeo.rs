@@ -2,7 +2,7 @@
 //! command or the window lets it pass (12-12: PM-rust polled ~700 times).
 #![allow(clippy::unwrap_used)]
 
-use relay_engine::sondeo::{empuje, es_sonda, juzgar, revisar, Veredicto, VENTANA_S};
+use relay_engine_servicio::sondeo::{empuje, es_sonda, juzgar, revisar, Veredicto, VENTANA_S};
 
 const PROBE: &str =
     "INB=/g/inbox; for P in CONS-MAQUINA--PM-rust--1; do relay db pedido $INB $P; done; date -u";

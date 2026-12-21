@@ -216,7 +216,7 @@ impl Mundo {
         // One launch record plus its receipt (already closed: the
         // post-merge close is then a clean no-op and the merge verdict
         // stands on the push).
-        let (directory, branch) = relay_engine::lanzamiento::ubicacion(&app, REQUEST_ID);
+        let (directory, branch) = relay_engine_base::lanzamiento::ubicacion(&app, REQUEST_ID);
         let identidad = json!({
             "id": REQUEST_ID, "project": app.to_string_lossy(),
             "branch": branch, "base": main, "gestion": gestion.to_string_lossy(),

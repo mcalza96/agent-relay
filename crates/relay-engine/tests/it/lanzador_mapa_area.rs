@@ -3,7 +3,7 @@
 //! solo si crea código nuevo, tope de 40 líneas, fail-open con motivo).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::lanzador::{
+use relay_engine_base::lanzador::{
     mapa::{self, AREA_TOPE_LINEAS},
     prompt::{armar, Contexto},
 };

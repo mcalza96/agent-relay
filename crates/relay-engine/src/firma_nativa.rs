@@ -21,7 +21,7 @@ fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 /// The receipts of PR `pr`: `(id, data)`; an unreadable one is `{}`.
 fn recibos_de_pr(root: &Path, pr: u64) -> Vec<(String, Value)> {
     let ids = recibos::pedidos_de_pr(root, pr);
-    let docs = crate::receipt_base::docs_de(root, &ids);
+    let docs = relay_engine_base::receipt_base::docs_de(root, &ids);
     ids.into_iter()
         .map(|id| {
             let d = docs
@@ -131,7 +131,7 @@ pub fn toca_zona_pr(project: &Path, sha: &str, zonas: &[String], git: &dyn Git) 
     archivos_de_pr(project, sha, git)
         .map(|archivos| {
             let refs: Vec<&str> = archivos.iter().map(String::as_str).collect();
-            zonas.is_empty() || crate::firmar::toca_zona(zonas, &refs)
+            zonas.is_empty() || relay_engine_base::firmar::toca_zona(zonas, &refs)
         })
         .unwrap_or(true)
 }
@@ -171,7 +171,7 @@ pub fn ui_de_pr(root: &Path, pr: u64, git: &dyn Git) -> Result<Option<bool>, Str
             "pide_preview": ticket_pide_preview(root, &d), "globs": globs,
         }));
     }
-    Ok(crate::firma_ops::ui(pr, declarado, &filas))
+    Ok(relay_engine_base::firma_ops::ui(pr, declarado, &filas))
 }
 
 /// Heads the owner authorized with `/merge` on PR `pr`, paired with the
@@ -236,7 +236,7 @@ fn rango(source: ApprovalSource) -> u8 {
 /// sources count is the merge decision's rule, not this reader's.
 pub fn juzgar(j: &Juicio) -> Result<Option<Aprobacion>, String> {
     let registrado = recibos::head_registrado(j.root, j.pr)?;
-    crate::firmar::cabeza_ok(registrado.as_deref(), j.sha, j.pr)?;
+    relay_engine_base::firmar::cabeza_ok(registrado.as_deref(), j.sha, j.pr)?;
     let pedidos = recibos::pedidos_de_pr(j.root, j.pr);
     let mut candidatas: Vec<Aprobacion> = Vec::new();
     // The event log: every source, with the head it was given on.
@@ -290,7 +290,7 @@ pub fn juzgar(j: &Juicio) -> Result<Option<Aprobacion>, String> {
         if heredada
             .as_ref()
             .is_none_or(|a| rango(aprob.source) > rango(a.source))
-            && crate::firmar::sha_valido(&aprob.head)
+            && relay_engine_base::firmar::sha_valido(&aprob.head)
             && relay_git::fusion::misma_fusion(j.git, j.project, &aprob.head, j.sha, None)
         {
             heredada = Some(Aprobacion {

@@ -88,7 +88,7 @@ fn unpushed(root: &Path, receipts: &std::collections::BTreeMap<String, Value>, i
     let Some(receipt) = receipts.get(id) else {
         return true;
     };
-    let entry = relay_engine::lanzamiento::entrada(root, id, &GitCli).ok();
+    let entry = relay_engine_base::lanzamiento::entrada(root, id, &GitCli).ok();
     let field = |key: &str| {
         entry
             .as_ref()

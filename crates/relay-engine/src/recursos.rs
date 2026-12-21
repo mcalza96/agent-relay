@@ -692,8 +692,8 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 /// The launch entry and receipt of one request, if both still match.
 fn entry_and_receipt(root: &Path, id: &str, git: &dyn Git) -> Option<(Value, Value)> {
-    let entry = crate::lanzamiento::entrada(root, id, git).ok()?;
-    let receipt = crate::receipt_base::show(root, id)?;
+    let entry = relay_engine_base::lanzamiento::entrada(root, id, git).ok()?;
+    let receipt = relay_engine_base::receipt_base::show(root, id)?;
     Some((entry, receipt))
 }
 
@@ -767,7 +767,7 @@ fn poda_state_path(root: &Path) -> PathBuf {
         root
     };
     base.join(".sesiones")
-        .join(crate::instalacion::DIR_ESTADO)
+        .join(relay_engine_base::instalacion::DIR_ESTADO)
         .join("poda-kept.json")
 }
 
@@ -888,7 +888,7 @@ fn poda_revision_path(root: &Path) -> PathBuf {
         root
     };
     base.join(".sesiones")
-        .join(crate::instalacion::DIR_ESTADO)
+        .join(relay_engine_base::instalacion::DIR_ESTADO)
         .join("poda-revision.json")
 }
 
@@ -1507,7 +1507,7 @@ pub fn reconcile_terminal_con_tope(
             }
             if let Some(line) = memoria.informa(&id, &out) {
                 salida.lines.push(line);
-                let entry = crate::lanzamiento::entrada(root, &id, git).ok();
+                let entry = relay_engine_base::lanzamiento::entrada(root, &id, git).ok();
                 push_notice(
                     &mut salida,
                     &id,
@@ -1529,7 +1529,7 @@ pub fn reconcile_terminal_con_tope(
         }
         if let Some(line) = memoria.informa(&id, &out) {
             salida.lines.push(line);
-            let entry = crate::lanzamiento::entrada(root, &id, git).ok();
+            let entry = relay_engine_base::lanzamiento::entrada(root, &id, git).ok();
             push_notice(
                 &mut salida,
                 &id,
@@ -1811,7 +1811,7 @@ pub fn sweep_orphans_con_tope(
         if salida.reviewed >= tope {
             break;
         }
-        if crate::lanzamiento::entrada(root, &id, git).is_ok() {
+        if relay_engine_base::lanzamiento::entrada(root, &id, git).is_ok() {
             let out = on_terminal(root, &id, git, puerto);
             if retired_worktree(&out) {
                 salida.reviewed += 1;
@@ -1821,7 +1821,7 @@ pub fn sweep_orphans_con_tope(
             }
             if let Some(line) = memoria.informa(&id, &out) {
                 salida.lines.push(line);
-                let entry = crate::lanzamiento::entrada(root, &id, git).ok();
+                let entry = relay_engine_base::lanzamiento::entrada(root, &id, git).ok();
                 push_notice(
                     &mut salida,
                     &id,

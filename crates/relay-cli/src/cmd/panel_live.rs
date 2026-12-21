@@ -260,7 +260,7 @@ struct State {
 fn holds_slot(gestion: &Path, d: &Value, ocupado: &dyn Fn(&str) -> bool) -> bool {
     let id = d.get("id").and_then(Value::as_str);
     match d.get("status").and_then(Value::as_str) {
-        Some("en_gate") => relay_engine::vida_lecturas::en_gate(gestion, id, None),
+        Some("en_gate") => relay_engine_base::vida_lecturas::en_gate(gestion, id, None),
         Some("lanzado") => ocupado(id.unwrap_or("")),
         _ => false,
     }

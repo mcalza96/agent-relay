@@ -95,7 +95,7 @@ impl Mundo {
 
         // The delivery on its managed worktree, then the hand merge: PR 7
         // merged on the forge with this head, merge commit on main, pushed.
-        let (directory, branch) = relay_engine::lanzamiento::ubicacion(&app, REQUEST_ID);
+        let (directory, branch) = relay_engine_base::lanzamiento::ubicacion(&app, REQUEST_ID);
         if let Some(parent) = directory.parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
