@@ -963,8 +963,15 @@ fn resumen(dir: &Path, pedido: &str, head: &str, lentes: &[String], decision: &s
     lineas.join("\n")
 }
 
-/// The verdict file of one lens over `head`, parsed.
-fn veredicto_de(dir: &Path, pedido: &str, head: &str, lente: &str) -> Result<Veredicto, String> {
+/// The verdict file of one lens over `head`, parsed: the one reader of a
+/// `REV-<pedido>--<head12>--<lente>.json` file, shared by the round summary
+/// and by the rework's findings (`crate::rework::hallazgos`).
+pub(crate) fn veredicto_de(
+    dir: &Path,
+    pedido: &str,
+    head: &str,
+    lente: &str,
+) -> Result<Veredicto, String> {
     let ruta = dir.join(format!("{}.json", id(pedido, head, lente)));
     std::fs::read_to_string(&ruta)
         .map_err(|e| e.to_string())

@@ -344,6 +344,59 @@ fn una_devolucion_de_revision_relanza_y_el_prompt_cita_los_hallazgos() {
     assert!(cola(&c).contains(&"T-1.json".to_string()), "{:?}", cola(&c));
 }
 
+/// (a2) una devolución del supervisor con motivo libre: el prompt lleva los
+/// hallazgos `blocking` del archivo de veredicto de la lente sobre el head
+/// devuelto (`x.rs:10` y su evidencia), no el renglón «sin archivo:línea»,
+/// y el motivo del supervisor entra literal. Sin archivo de lente, el
+/// respaldo es el parseo del motivo (test (a)).
+#[test]
+fn el_prompt_lleva_los_hallazgos_del_archivo_cuando_el_motivo_es_libre() {
+    let c = caso();
+    en_cola_de_merge(&c);
+    revisado(&c, "comportamiento", 1, 1);
+    let dir_rev = relay_engine::revisores::dir(&c.root);
+    std::fs::create_dir_all(&dir_rev).unwrap();
+    std::fs::write(
+        dir_rev.join(format!(
+            "{}.json",
+            relay_engine::revisores::id("T-1", PR_HEAD, "comportamiento")
+        )),
+        json!({
+            "pedido": "T-1",
+            "head_revisado": PR_HEAD,
+            "lente": "comportamiento",
+            "veredicto": "devuelve",
+            "hallazgos": [{
+                "archivo": "x.rs", "linea": 10,
+                "evidencia": "evidencia sintetica de la lente",
+                "severity": "blocking",
+            }],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    devuelto(
+        &c,
+        Some(ReturnCause::Supervisor),
+        "motivo libre del supervisor sin ubicaciones",
+    );
+    let Obra::Relanzado { prompt, .. } = tras_devuelto(&c.root, "T-1").unwrap() else {
+        panic!("no relanzado");
+    };
+    let texto = std::fs::read_to_string(&prompt).unwrap();
+    for esperado in [
+        "x.rs:10",
+        "evidencia sintetica de la lente",
+        "motivo libre del supervisor sin ubicaciones",
+    ] {
+        assert!(texto.contains(esperado), "{esperado} missing in {texto}");
+    }
+    assert!(
+        !texto.contains("sin archivo:línea"),
+        "el archivo de la lente manda sobre el motivo libre:\n{texto}"
+    );
+}
+
 /// (b) tercer `Devuelto` → `Escalated{ReworkNotConverging}`, sin lanzamiento.
 #[test]
 fn la_tercera_devolucion_escala_sin_relanzar() {
