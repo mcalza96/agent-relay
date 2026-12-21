@@ -199,6 +199,7 @@ fn pedido_vivo_rechaza_sin_crear_otra() {
         err.contains("que sigue vivo; descarta uno de los dos pedidos; no se abre otra PR"),
         "{err}"
     );
+    assert_eq!(err.pr_viva, Some(12), "the wait names the rival's PR");
 }
 
 // Cabeza ajena sin pedido: se rechaza con el head.

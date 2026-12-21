@@ -104,7 +104,16 @@ pub fn exigir_unica_cabeza(
         &[],
     );
     let cierres = relay_request::register_pr::exigir_unica(&ajenas, &ticket, o.sha, propia)
-        .map_err(Falla::Error)?;
+        .map_err(|r| match r.pr_viva {
+            // The refusal lasts only while that PR's order lives: a wait the
+            // pass re-checks as soon as no delivered receipt holds it.
+            Some(pr) => Falla::Espera {
+                tipo: crate::avanzar::ESPERA_PR_AJENA.into(),
+                de: serde_json::json!(pr),
+                motivo: r.texto,
+            },
+            None => Falla::Error(r.texto),
+        })?;
     for relay_request::register_pr::DecisionAjenas::Supersede { pr: _, pedido } in cierres {
         marcar_superado(root, &pedido, o.nombre).map_err(Falla::Error)?;
     }
