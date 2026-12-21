@@ -78,6 +78,49 @@ pub fn heredar_aprobacion(
     if cubre.head == head {
         return Ok(0);
     }
+    // The inherited row keeps the source it was given with: an inherited PM
+    // or reviewer approval is not the supervisor's.
+    let quien = cubre.por.as_deref().unwrap_or(actor);
+    let nota = format!(
+        "heredada de {}: misma fusión",
+        relay_core::texto::corto(&cubre.head)
+    );
+    aprobar_abiertas(root, pr, head, cubre.source, quien, &nota, en)
+}
+
+/// AWAY-ENCOLA-ESTADO: the owner's open away window is the approval of
+/// `head` that `relay away merge` queues on, recorded like any other so the
+/// orders can enter `EnColaMerge`.
+pub fn aprobar_por_ventana(
+    root: &Path,
+    pr: u64,
+    head: &str,
+    actor: &str,
+    en: &str,
+) -> Result<usize, String> {
+    aprobar_abiertas(
+        root,
+        pr,
+        head,
+        ApprovalSource::Owner,
+        actor,
+        "ventana away del dueño",
+        en,
+    )
+}
+
+/// Records `Approved` of `head` for every order of PR `pr` standing open on
+/// that head; an order already approved, queued or on another head records
+/// nothing.
+fn aprobar_abiertas(
+    root: &Path,
+    pr: u64,
+    head: &str,
+    source: ApprovalSource,
+    quien: &str,
+    nota: &str,
+    en: &str,
+) -> Result<usize, String> {
     let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
         return Ok(0);
     };
@@ -95,14 +138,6 @@ pub fn heredar_aprobacion(
     }
     drop(base);
     let head_sha = Sha::nuevo(head).map_err(|e| e.to_string())?;
-    // The inherited row keeps the source it was given with: an inherited PM
-    // or reviewer approval is not the supervisor's.
-    let source = cubre.source;
-    let quien = cubre.por.as_deref().unwrap_or(actor);
-    let nota = format!(
-        "heredada de {}: misma fusión",
-        relay_core::texto::corto(&cubre.head)
-    );
     registrar_pedidos(root, &pedidos, quien, en, |pedido, actor, en| {
         Evento::Approved {
             pedido,
@@ -112,7 +147,7 @@ pub fn heredar_aprobacion(
             en,
             harness: None,
             sesion: None,
-            nota: Some(nota.clone()),
+            nota: Some(nota.to_string()),
             sin_revisores: None,
         }
     })
