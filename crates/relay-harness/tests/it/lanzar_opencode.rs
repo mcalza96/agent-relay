@@ -19,12 +19,35 @@ fn a_plain_request_runs_with_its_title_and_json_output() {
             "env",
             "OPENCODE_CONFIG_CONTENT={\"compaction\":{\"buffer\":100000}}",
             "oc",
+            "--standalone",
             "run",
             "--title",
             "dev T [P]",
             "--format",
             "json"
         ]
+    );
+}
+
+/// TMP-DEV-SE-ACUMULA (test del adapter): a plain dev launch runs on a
+/// private server, never on the shared background service. The service
+/// process's env is the service's, so a shell there would not see the
+/// dev's `TMPDIR` inside its worktree (`recursos::dev_tmpdir`): that is
+/// how test leftovers ended up under the shared temp store, outliving
+/// every request. The read-only profile already launched this way; now
+/// every launch does, and `sesion::es_corrida` still recognizes the run.
+#[test]
+fn a_plain_request_runs_on_a_private_server_so_its_shell_sees_its_env() {
+    let a = Arranque {
+        binario: "oc",
+        titulo: "dev T [P]",
+        ..Default::default()
+    };
+    let cmd = LanzarOpencode.comando(&a).unwrap();
+    assert!(
+        cmd.windows(3).any(|w| w == ["oc", "--standalone", "run"]),
+        "a private server makes the launcher's env (the dev's worktree \
+         TMPDIR) the shell's env by construction: {cmd:?}"
     );
 }
 
