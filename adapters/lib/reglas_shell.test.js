@@ -136,3 +136,29 @@ test("interactiveEditorBlock tells how to unblock", () => {
   assert.match(msg, /blocked: git-interactive-editor \(git commit\)/);
   assert.match(msg, /GIT_EDITOR=true/);
 });
+
+test("gh pr merge is blocked for every session, PO included", () => {
+  for (const sesionPo of [false, true]) {
+    for (const cmd of [
+      "gh pr merge 123",
+      "gh pr merge 123 --match-head-commit abc123",
+      "gh pr merge 123 --match-head-commit=abc123",
+    ]) {
+      const r = isGitBlocked(cmd, "/tmp", neverShared, () => false, sesionPo, NO_ENV);
+      assert.equal(r.blocked, true, `${cmd} sesionPo=${sesionPo} must block`);
+      assert.equal(r.regla, "integrar-a-main");
+      if (sesionPo) assert.match(r.detalle, /relay away merge <inbox> --pr <N>/);
+      else assert.equal(r.detalle, "gh pr merge");
+    }
+  }
+});
+
+test("relay skill_al_dia --forzar still passes for the PO session only", () => {
+  const cmd = "relay skill_al_dia /tmp/inbox --forzar";
+  const po = isGitBlocked(cmd, "/tmp", neverShared, () => false, true, NO_ENV);
+  assert.equal(po.blocked, false);
+  const no = isGitBlocked(cmd, "/tmp", neverShared, () => false, false, NO_ENV);
+  assert.equal(no.blocked, true);
+  assert.equal(no.regla, "integrar-a-main");
+  assert.equal(no.detalle, "relay skill_al_dia --forzar");
+});
