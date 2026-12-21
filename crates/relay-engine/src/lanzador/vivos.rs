@@ -48,11 +48,29 @@ pub fn vivos_en(
             .name
             .strip_suffix(&entrada.suffix)
             .unwrap_or(&entrada.name);
-        if !ids.contains(&pid) && tipo.is_none_or(|t| tipo_de(&entrada.data) == t) {
+        if !ids.contains(&pid)
+            && tipo.is_none_or(|t| tipo_de(&entrada.data) == t)
+            && reclamo_vigente(&entrada.data)
+        {
             vivos.push(entrada.data);
         }
     }
     vivos
+}
+
+/// Whether a claim not logged yet may still become a dev: its launcher is
+/// alive, or it never recorded one. A claim whose launcher died is the
+/// reconciler's to return, and a `pending` claim is a queue entry the old
+/// launcher moved by hand and never started: neither holds a slot, or one
+/// stale file blocks every project of the machine.
+fn reclamo_vigente(datos: &Value) -> bool {
+    if datos.get("status").and_then(Value::as_str) == Some("pending") {
+        return false;
+    }
+    datos
+        .get("launcher_pid")
+        .and_then(Value::as_u64)
+        .is_none_or(super::reconciliar::pid_vivo)
 }
 
 /// The `log` entries of `tipo` (`None`: every lane) whose life counts
