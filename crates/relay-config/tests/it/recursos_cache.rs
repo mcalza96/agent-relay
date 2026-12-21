@@ -29,7 +29,9 @@ fn full_cache_reads_with_defaults() {
         "[resources.cache]\n\
          dir = \"/tmp/x-cache\"\n\
          env = { RUSTC_WRAPPER = \"sccache\", SCCACHE_DIR = \"{dir}\" }\n\
-         requires = \"sccache\"\n",
+         requires = \"sccache\"\n\
+         server = \"cache-server --start\"\n\
+         server_stop = \"cache-server --stop\"\n",
     );
     let cache = config
         .resources
@@ -39,6 +41,8 @@ fn full_cache_reads_with_defaults() {
     assert_eq!(cache.dir, "/tmp/x-cache");
     assert_eq!(cache.env["RUSTC_WRAPPER"], "sccache");
     assert_eq!(cache.requires.as_deref(), Some("sccache"));
+    assert_eq!(cache.server.as_deref(), Some("cache-server --start"));
+    assert_eq!(cache.server_stop.as_deref(), Some("cache-server --stop"));
 }
 
 #[test]
@@ -176,5 +180,114 @@ fn home_in_dir_expands_to_home() {
     assert!(
         casa.path().join(".cache/agent-relay/prueba").is_dir(),
         "the core creates dir under HOME"
+    );
+}
+
+/// A fake cache server: a script that appends its first argument
+/// (`start`/`stop`) to a log, so each test sees the calls in order.
+#[cfg(unix)]
+fn preparar_servidor_falso() -> (tempfile::TempDir, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let base = tempfile::tempdir().expect("tempdir");
+    let log = base.path().join("calls.log");
+    let script = base.path().join("fake-server");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\n", log.display()),
+    )
+    .expect("fake server script");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+        .expect("fake server executable");
+    (base, log)
+}
+
+#[cfg(unix)]
+fn config_con_servidor_falso(
+    base: &std::path::Path,
+    valor_env: &str,
+    con_stop: bool,
+) -> (tempfile::TempDir, relay_config::ProyectoConfig) {
+    let dir_cache = base.join("cache");
+    let script = base.join("fake-server");
+    let stop = if con_stop {
+        format!("server_stop = \"'{}' stop\"\n", script.display())
+    } else {
+        String::new()
+    };
+    let texto = format!(
+        "[resources.cache]\ndir = '{}'\nenv = {{ CACHE_PRUEBA = \"{valor_env}\" }}\n\
+         server = \"'{}' start\"\n{stop}",
+        dir_cache.display(),
+        script.display()
+    );
+    proyecto_con(&texto)
+}
+
+#[cfg(unix)]
+fn calls(log: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+#[cfg(unix)]
+fn limpiar_calls(log: &std::path::Path) {
+    let _ = std::fs::remove_file(log);
+}
+
+#[cfg(unix)]
+#[test]
+fn server_with_same_env_recorded_only_starts() {
+    let (base, log) = preparar_servidor_falso();
+    let (_proyecto, config) = config_con_servidor_falso(base.path(), "uno", true);
+    let _ = cache_env(&config);
+    limpiar_calls(&log);
+    let _ = cache_env(&config);
+    assert_eq!(calls(&log), ["start"]);
+    assert!(
+        base.path().join("cache/server.env").is_file(),
+        "the env the server started with is recorded"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn server_with_missing_or_changed_env_record_stops_then_starts() {
+    let (base, log) = preparar_servidor_falso();
+    let (_proyecto, config) = config_con_servidor_falso(base.path(), "uno", true);
+    let _ = cache_env(&config);
+
+    // The record is gone: the server may be running with who-knows-what env.
+    limpiar_calls(&log);
+    std::fs::remove_file(base.path().join("cache/server.env")).expect("drop the record");
+    let _ = cache_env(&config);
+    assert_eq!(calls(&log), ["stop", "start"]);
+
+    // The declared env changed: restart with it and record the new env.
+    limpiar_calls(&log);
+    let (_proyecto2, config2) = config_con_servidor_falso(base.path(), "dos", true);
+    let _ = cache_env(&config2);
+    assert_eq!(calls(&log), ["stop", "start"]);
+    limpiar_calls(&log);
+    let _ = cache_env(&config2);
+    assert_eq!(calls(&log), ["start"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn server_without_stop_only_starts_and_records_nothing() {
+    let (base, log) = preparar_servidor_falso();
+    let (_proyecto, config) = config_con_servidor_falso(base.path(), "uno", false);
+    let _ = cache_env(&config);
+    assert_eq!(calls(&log), ["start"]);
+    limpiar_calls(&log);
+    let (_proyecto2, config2) = config_con_servidor_falso(base.path(), "dos", false);
+    let _ = cache_env(&config2);
+    assert_eq!(calls(&log), ["start"]);
+    assert!(
+        !base.path().join("cache/server.env").exists(),
+        "without server_stop there is no env record, as before"
     );
 }
