@@ -1592,16 +1592,39 @@ fn caer(
     entorno: &dyn Entorno,
     git: &dyn Git,
 ) -> Result<Procesado, String> {
+    // The session logs are about to be pruned by retention: their last line
+    // (a signal shutdown, a provider error) goes into the recorded cause so
+    // the next loss can be diagnosed from the event alone.
+    let motivo = match causa_de_logs(root, texto(entry, "id")) {
+        Some(causa) => format!("{motivo} · {causa}"),
+        None => motivo.to_string(),
+    };
     EventoRevision {
         pedido: texto(entry, "revisado"),
         head: texto(entry, "head"),
         lente: texto(entry, "lente"),
         veredicto: None,
-        motivo,
+        motivo: &motivo,
     }
     .registrar(root)?;
     cerrar_ronda(root, entry, entorno, git)?;
-    Ok(Procesado::Caido(motivo.to_string()))
+    Ok(Procesado::Caido(motivo))
+}
+
+/// Last non-empty line of the fallen session's logs (`.err` first, else
+/// `.out`), bounded: what the harness or CLI printed when it ended.
+fn causa_de_logs(root: &Path, id: &str) -> Option<String> {
+    let out = relay_core::logs_dev::ruta_out(&qdir(root), id);
+    let err = relay_core::logs_dev::ruta_err(&out);
+    let cola = |ruta: &Path| {
+        let texto = std::fs::read_to_string(ruta).ok()?;
+        texto
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .map(|l| l.trim().chars().take(300).collect::<String>())
+    };
+    cola(&err).or_else(|| cola(&out))
 }
 
 /// Records one review result entry: the event and, when the round closed,
@@ -3272,5 +3295,29 @@ mod pruebas {
             &git,
         );
         assert!(sello(&c).is_none(), "medium confidence does not seal");
+    }
+
+    /// A fallen lens records why its run ended from its own logs, before
+    /// retention deletes them: stderr wins, stdout is the fallback, bounded.
+    #[test]
+    fn a_fallen_lens_records_the_last_line_of_its_logs() {
+        let c = caso(None);
+        let dir = qdir(&c.root);
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = "REV-T-1--abc--comportamiento";
+        let out = relay_core::logs_dev::ruta_out(&dir, id);
+        let err = relay_core::logs_dev::ruta_err(&out);
+        assert_eq!(causa_de_logs(&c.root, id), None, "no logs, no cause");
+        std::fs::write(&out, "{\"type\":\"step\"}\n{\"type\":\"idle\"}\n").unwrap();
+        assert_eq!(
+            causa_de_logs(&c.root, id).as_deref(),
+            Some("{\"type\":\"idle\"}"),
+            "stdout is the fallback"
+        );
+        std::fs::write(&err, "some warning\n\nshutdown started signal=SIGTERM\n\n").unwrap();
+        let causa = causa_de_logs(&c.root, id).unwrap();
+        assert_eq!(causa, "shutdown started signal=SIGTERM");
+        std::fs::write(&err, format!("{}\n", "x".repeat(400))).unwrap();
+        assert_eq!(causa_de_logs(&c.root, id).unwrap().chars().count(), 300);
     }
 }
