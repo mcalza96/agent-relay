@@ -465,17 +465,26 @@ fn titulo_de(linea: &str) -> Option<&str> {
 }
 
 /// Whether a command line is an `opencode run` launch (first token's
-/// basename starts with `opencode`, second token is `run`). Tokenized on
+/// basename starts with `opencode`, then `run`, optionally preceded by the
+/// global `--standalone` flag every dev launch now carries,
+/// TMP-DEV-SE-ACUMULA). Tokenized on
 /// whitespace like the `ps` reading it replaced: a launch whose argv[0]
 /// itself carries the title (`exec -a 'opencode run --title …'`) still
 /// reads as a run, exactly as the `ps` args column showed it.
 fn es_corrida(linea: &str) -> bool {
     let mut partes = linea.split_whitespace();
-    partes.next().is_some_and(|p| {
+    if !partes.next().is_some_and(|p| {
         p.rsplit('/')
             .next()
             .is_some_and(|n| n.starts_with("opencode"))
-    }) && partes.next() == Some("run")
+    }) {
+        return false;
+    }
+    match partes.next() {
+        Some("run") => true,
+        Some("--standalone") => partes.next() == Some("run"),
+        _ => false,
+    }
 }
 
 /// Live children of `sesion`: `session_v2` rows whose `parent_id` is it and
@@ -914,8 +923,25 @@ pub fn detener_sesion_opencode(sesion: &str, marca: &str) -> Result<(), String> 
 #[cfg(test)]
 mod tests_corridas {
     #![allow(clippy::unwrap_used)]
-    use super::{es_corrida_de, CorridasCache};
+    use super::{es_corrida, es_corrida_de, CorridasCache};
     use std::cell::Cell;
+
+    /// TMP-DEV-SE-ACUMULA: every dev launch now carries the global
+    /// `--standalone` between the binary and `run` (a private server, so
+    /// the dev shell sees the launcher's env, TMPDIR in its worktree
+    /// included). The corrida reading must still recognize those lines —
+    /// `pids_corrida`, the stop primitive and the orphan rule all key on
+    /// it — without loosening to other subcommands.
+    #[test]
+    fn una_corrida_standalone_sigue_leyendose_como_corrida() {
+        assert!(es_corrida(
+            "/home/x/.opencode/bin/opencode --standalone run --title dev T [P]"
+        ));
+        assert!(es_corrida("opencode run --title dev T [P]"));
+        assert!(!es_corrida("opencode --standalone serve"));
+        assert!(!es_corrida("opencode models"));
+        assert!(!es_corrida("otra-cosa run --title dev T [P]"));
+    }
 
     /// A lens alive without a verdict is not the dev's own run: stopping the
     /// dev must not end it, and stopping one lens must not end its retry.

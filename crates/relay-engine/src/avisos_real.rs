@@ -173,13 +173,12 @@ pub fn despertar_buzon(exe: &Path, root: &Path, buzon: &str) {
 
 /// Life of the supervisor session, as ESTADO-POR-HOOKS reports it: the
 /// latest session registered for the `po` role (or holding the `po`
-/// mailbox) is looked up in `estado_agente`. A terminal `ended` report is
-/// `Terminada`; another report counts only while the process it named still
-/// runs; no report, no session or a stale report is `NoVerificable` (the
-/// commitments ladder then tells the owner instead of waiting on a mailbox
-/// nobody may read).
+/// mailbox) is decoded by [`crate::reacciones::reportada`]. A terminal
+/// `ended` report is `Terminada`; a report whose process still runs is
+/// `Viva`; anything else proves nothing and reads `NoVerificable`.
 #[must_use]
 pub fn vida_supervisor(raiz: &Path) -> relay_avisos::compromiso::VidaSupervisor {
+    use crate::reacciones::Reporte;
     use relay_avisos::compromiso::VidaSupervisor;
     let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(raiz)) else {
         return VidaSupervisor::NoVerificable;
@@ -193,23 +192,14 @@ pub fn vida_supervisor(raiz: &Path) -> relay_avisos::compromiso::VidaSupervisor 
             let buzon = fila.get("buzon").and_then(Value::as_str);
             rol == Some("po") || (po.is_some() && buzon == po.as_deref())
         })
-        .max_by_key(|fila| {
-            fila.get("ts")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string()
-        })
+        .max_by_key(|fila| fila.get("ts").and_then(Value::as_str).unwrap_or(""))
         .and_then(|fila| fila.get("sesion").and_then(Value::as_str))
-        .map(str::to_string);
-    let Some(sesion) = sesion else {
-        return VidaSupervisor::NoVerificable;
-    };
-    match relay_log::estado_agente::todos(&base).get(&sesion) {
-        Some(r) if r.estado == "ended" => VidaSupervisor::Terminada,
-        Some(r) => match r.proceso {
-            Some((pid, inicio)) if relay_core::proceso::sigue(pid, inicio) => VidaSupervisor::Viva,
-            _ => VidaSupervisor::NoVerificable,
-        },
+        .map(|s| Value::String(s.to_string()));
+    let puerto = crate::lanzador::encolar::PuertoHarness::new(raiz, None);
+    let puerto: &dyn crate::lanzador::encolar::Puerto = &puerto;
+    match crate::reacciones::reportada(sesion.as_ref(), Some(puerto), &relay_core::proceso::sigue) {
+        Some(Reporte::Terminado) => VidaSupervisor::Terminada,
+        Some(_) => VidaSupervisor::Viva,
         None => VidaSupervisor::NoVerificable,
     }
 }
@@ -221,13 +211,19 @@ mod tests {
     use super::*;
     use relay_avisos::compromiso::VidaSupervisor;
 
-    /// VIGIA-SUPERVISOR: the supervisor's life is the hook report of its
-    /// `po` session, never a probe of the session.
+    /// VIGIA-SUPERVISOR: the supervisor's life is the hook report of the
+    /// session registered for its mailbox, decoded by the one owner of that
+    /// reading (`reacciones::reportada`).
     #[test]
     fn supervisor_life_comes_from_the_hook_report_of_its_session() {
         let dir = tempfile::tempdir().unwrap();
         let inbox = dir.path().join("inbox");
-        std::fs::create_dir_all(&inbox).unwrap();
+        std::fs::create_dir_all(inbox.join(".agent-relay")).unwrap();
+        std::fs::write(
+            inbox.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"PO\"\n",
+        )
+        .unwrap();
         let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
         let ts = "2026-12-20 00:00 +0000";
         assert_eq!(
@@ -242,13 +238,19 @@ mod tests {
             VidaSupervisor::NoVerificable,
             "a session without a report proves nothing"
         );
-        relay_log::estado_agente::reportar(&base, "ses-po", "ended", None, ts).unwrap();
-        assert_eq!(vida_supervisor(&inbox), VidaSupervisor::Terminada);
+        relay_log::estado_agente::reportar(&base, "ses-po", "idle", None, ts).unwrap();
+        assert_eq!(
+            vida_supervisor(&inbox),
+            VidaSupervisor::NoVerificable,
+            "a report that names no process proves nothing"
+        );
         let pid = std::process::id();
         let inicio = relay_core::proceso::inicio(pid).unwrap();
         relay_log::estado_agente::reportar(&base, "ses-po", "working", Some((pid, inicio)), ts)
             .unwrap();
         assert_eq!(vida_supervisor(&inbox), VidaSupervisor::Viva);
+        relay_log::estado_agente::reportar(&base, "ses-po", "ended", None, ts).unwrap();
+        assert_eq!(vida_supervisor(&inbox), VidaSupervisor::Terminada);
         relay_log::estado_agente::reportar(
             &base,
             "ses-po",
@@ -261,6 +263,77 @@ mod tests {
             vida_supervisor(&inbox),
             VidaSupervisor::NoVerificable,
             "a report whose process does not match proves nothing"
+        );
+    }
+
+    /// The escalation is owed by the `po` mailbox (the drain's recipient),
+    /// never by another role that happens to hold `mergear`: the po session
+    /// ended while the merging one still runs, and the answer follows po.
+    #[test]
+    fn la_vida_del_supervisor_se_lee_del_buzon_po_y_no_del_rol_que_mergea() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("inbox");
+        std::fs::create_dir_all(inbox.join(".agent-relay")).unwrap();
+        std::fs::write(
+            inbox.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"PO\"\n\n[roles.tecnica]\nbuzon = \"TEC\"\nacciones = [\"mergear\"]\n",
+        )
+        .unwrap();
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+        let ts = "2026-12-20 00:00 +0000";
+        relay_log::sesiones::registrar(&base, "po", "h", Some("PO"), "claude", "ses-po", ts)
+            .unwrap();
+        relay_log::estado_agente::reportar(&base, "ses-po", "ended", None, ts).unwrap();
+        relay_log::sesiones::registrar(&base, "tecnica", "h", Some("TEC"), "claude", "ses-tec", ts)
+            .unwrap();
+        let pid = std::process::id();
+        let inicio = relay_core::proceso::inicio(pid).unwrap();
+        relay_log::estado_agente::reportar(&base, "ses-tec", "working", Some((pid, inicio)), ts)
+            .unwrap();
+        assert_eq!(
+            vida_supervisor(&inbox),
+            VidaSupervisor::Terminada,
+            "the po mailbox holds the escalation, not the live role that merges"
+        );
+    }
+
+    /// A `po` session registered under a mailbox other than the configured
+    /// one still counts as the supervisor's: filtering by mailbox alone
+    /// would read `NoVerificable` here instead of following its reports.
+    #[test]
+    fn la_vida_del_supervisor_se_lee_del_rol_po_aunque_el_buzon_registrado_difiera() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("inbox");
+        std::fs::create_dir_all(inbox.join(".agent-relay")).unwrap();
+        std::fs::write(
+            inbox.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"PO\"\n",
+        )
+        .unwrap();
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+        let ts = "2026-12-20 00:00 +0000";
+        relay_log::sesiones::registrar(&base, "po", "h", Some("OTRO"), "claude", "ses-po-otro", ts)
+            .unwrap();
+        let pid = std::process::id();
+        let inicio = relay_core::proceso::inicio(pid).unwrap();
+        relay_log::estado_agente::reportar(
+            &base,
+            "ses-po-otro",
+            "working",
+            Some((pid, inicio)),
+            ts,
+        )
+        .unwrap();
+        assert_eq!(
+            vida_supervisor(&inbox),
+            VidaSupervisor::Viva,
+            "the po role session in another mailbox is the supervisor's"
+        );
+        relay_log::estado_agente::reportar(&base, "ses-po-otro", "ended", None, ts).unwrap();
+        assert_eq!(
+            vida_supervisor(&inbox),
+            VidaSupervisor::Terminada,
+            "its ended report is the supervisor's, whatever mailbox it registered"
         );
     }
 }
