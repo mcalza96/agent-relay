@@ -523,6 +523,93 @@ fn after_an_outside_advance_only_the_selection_since_the_green_base_runs() {
     assert_eq!(book(g.path())[1]["modo"], "completa");
 }
 
+// GATE-FASES-POR-DIFF: the full branch exports the resolved base and the
+// tip to its phases, so a phase guard can diff what it must judge even
+// when no selection ran.
+#[test]
+fn a_full_gate_without_selection_exports_gate_base_and_head() {
+    let out = tempfile::tempdir().unwrap();
+    let rango = out.path().join("rango.txt");
+    let (r, g, base) = repo(
+        &format!(
+            "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo $GATE_BASE..$GATE_HEAD > {}\"\njunit = \"r/a.xml\"\n",
+            rango.display()
+        ),
+        &[],
+    );
+    let p = r.path().join("app");
+    std::fs::write(p.join("otro"), "x").unwrap();
+    r.git(&["add", "otro"]).unwrap();
+    r.git(&["commit", "-q", "-m", "head over base"]).unwrap();
+    let head = r.git(&["rev-parse", "HEAD"]).unwrap();
+    let req = FullRequest {
+        gate_base: Some(base.clone()),
+        ..request(r.path(), g.path(), &head)
+    };
+    let report = full(&req, &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert_eq!(
+        std::fs::read_to_string(&rango).unwrap().trim(),
+        format!("{base}..{head}")
+    );
+}
+
+#[cfg(unix)] // the guard is the bash script the POSIX merge gate runs
+fn gate_phase_runs(app: &Path, phase: &str, base: Option<&str>, head: &str) -> bool {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/gate-fases.sh");
+    let mut cmd = std::process::Command::new("bash");
+    cmd.arg(&script)
+        .arg(phase)
+        .current_dir(app)
+        .env("GATE_HEAD", head);
+    match base {
+        Some(base) => {
+            cmd.env("GATE_BASE", base);
+        }
+        None => {
+            cmd.env_remove("GATE_BASE");
+        }
+    }
+    cmd.status().unwrap().success()
+}
+
+// GATE-FASES-POR-DIFF: docs-only diff skips both phases, a plain `.rs`
+// runs clippy only, a platform-marked `.rs` and a manifest change run
+// both, and a missing GATE_BASE fails closed to both.
+#[cfg(unix)]
+#[test]
+fn gate_phases_script_skips_only_what_the_diff_cannot_change() {
+    let (mut r, _g, base) = repo("junit = \"r/a.xml\"\n", &[]);
+    let app = r.app().to_path_buf();
+
+    r.write("docs.md", "x").unwrap();
+    let head = r.commit("docs only").unwrap();
+    assert!(!gate_phase_runs(&app, "clippy", Some(&base), &head));
+    assert!(!gate_phase_runs(&app, "windows", Some(&base), &head));
+
+    let prev = head;
+    r.write("crates/demo/lib.rs", "pub fn x() {}\n").unwrap();
+    let head = r.commit("plain rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(!gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write("crates/demo/lib.rs", "#[cfg(unix)]\npub fn x() {}\n")
+        .unwrap();
+    let head = r.commit("marked rs").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    let prev = head;
+    r.write("Cargo.lock", "version = 4\n").unwrap();
+    let head = r.commit("lockfile").unwrap();
+    assert!(gate_phase_runs(&app, "clippy", Some(&prev), &head));
+    assert!(gate_phase_runs(&app, "windows", Some(&prev), &head));
+
+    assert!(gate_phase_runs(&app, "clippy", None, &head));
+    assert!(gate_phase_runs(&app, "windows", None, &head));
+}
+
 /// A dependency is never a link into the project (costos 2026-12-14: a
 /// linked `node_modules` let the tree's install write into the checkout and
 /// a `node_modules/node_modules` self-link broke every gate build). A link

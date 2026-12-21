@@ -10,10 +10,16 @@
 # RUST-12 (M-79): `cargo fmt --check` y `cargo deny check` cierran el gate.
 # GATE-6-WORKERS (dueño 2026-12-04 23:4x, D-241): con un gate a la vez (gate_carril_entrega = 0)
 # la suite completa usa 6 intérpretes; 10 núcleos. Medir contra 304 s (G-2796 F, 4 workers).
+# GATE-FASES-POR-DIFF: `scripts/gate-fases.sh <fase>` decides from
+# GATE_BASE..GATE_HEAD whether clippy must run (a crates `.rs` or a
+# manifest changed) and whether the Windows check must run (a manifest
+# changed, or a changed crates `.rs` naming a platform marker at the
+# head); a missing GATE_BASE runs both (fail-closed). The core exports
+# the pair on the full branch too and knows nothing of either phase.
 gate = [
   "CARGO_BUILD_JOBS=4 cargo nextest run --workspace --profile ci",
-  "CARGO_BUILD_JOBS=4 cargo clippy --workspace --all-targets -- -D warnings",
-  "cargo check --workspace --all-targets --target x86_64-pc-windows-gnu",
+  'if scripts/gate-fases.sh clippy; then CARGO_BUILD_JOBS=4 cargo clippy --workspace --all-targets -- -D warnings; fi',
+  'if scripts/gate-fases.sh windows; then cargo check --workspace --all-targets --target x86_64-pc-windows-gnu; fi',
   "cargo fmt --check",
   'if [ -n "$GATE_BASE" ]; then git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; else cargo deny check; fi',
 ]

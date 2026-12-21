@@ -2182,6 +2182,12 @@ pub fn full(
             Value::from(format!("{OUTSIDE_ADVANCE} {desde:.12}..F")),
         );
         row.insert("desde_verde".to_string(), Value::from(desde.clone()));
+    } else if let Some(base) = &gate_base {
+        // The full branch exports the same pair (the base resolved above
+        // and the tip), so a phase guard can read the diff it must judge;
+        // without a resolved base both stay absent and guards fail closed.
+        extra.insert("GATE_BASE".to_string(), base.clone());
+        extra.insert("GATE_HEAD".to_string(), tip.clone());
     }
     let steps = crate::seleccion::expandir_pasos(steps, &config, git, &req.project, &extra)
         .map_err(Error::Payload)?;
