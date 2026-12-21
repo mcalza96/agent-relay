@@ -308,3 +308,37 @@ pub fn run(args: &[String]) -> i32 {
     crate::mapa::preparar_proyecto(&proyecto);
     0
 }
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    /// HECHOS-REGISTRO: the generated block derives from `[fuentes]`
+    /// (one definition), escapes markers as TOML strings, sits before
+    /// the locks and replaces itself on a second run.
+    #[test]
+    fn el_bloque_de_primitivas_sale_de_fuentes_y_se_reemplaza() {
+        let cfg = relay_config::proyecto::desde_texto(
+            "[fuentes]\nfuente_x = { dueno = \"mod_x\", marcas = [\"\\\"marca\\\"\", \"otra\"] }\n",
+            Path::new("proyecto.toml"),
+        )
+        .unwrap_or_default();
+        let bloque = bloque_primitivas_toml(&cfg);
+        assert!(bloque.contains("[primitives.fuente_x]"), "{bloque}");
+        assert!(bloque.contains("canonical = \"mod_x\""), "{bloque}");
+        assert!(bloque.contains("\"\\\"marca\\\"\""), "{bloque}");
+        let base = "[primitives.git_cli]\ncanonical = \"a::b\"\nraw = []\n\n\
+                    [[locks]]\nname = \"x\"\n";
+        let una = con_bloque_primitivas(base, &bloque);
+        assert!(
+            una.find("[primitives.fuente_x]").unwrap_or(usize::MAX)
+                < una.find("[[locks]]").unwrap_or(usize::MAX),
+            "el bloque va antes de los locks: {una}"
+        );
+        assert_eq!(
+            con_bloque_primitivas(&una, &bloque),
+            una,
+            "idempotente: {una}"
+        );
+    }
+}
