@@ -61,7 +61,6 @@ pub mod merge_encolar;
 pub mod merge_lote;
 pub mod merge_previo;
 pub mod merge_veto;
-pub mod merged_watch;
 pub mod motor_real;
 pub mod novedades;
 pub mod ops;

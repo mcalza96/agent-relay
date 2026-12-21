@@ -11,7 +11,7 @@ use crate::cierre_pasos::{
 };
 use crate::delivery::{dirty, resolve};
 use crate::lanzamiento::{entrada, ubicacion, vinculo};
-use crate::sesion_dev::{exigir_idle, harness_propio};
+use crate::sesion_dev::{exigir_idle, harness_de, harness_propio};
 use relay_core::json::texto;
 use relay_git::arbol::{Git, GitCli};
 use relay_git::github::GhCli;
@@ -110,6 +110,22 @@ fn anotar_target_liberado(hecho: &mut Value, dir: &Path) {
     }
 }
 
+/// Stops what still hangs from `id` before its worktree goes: the dev
+/// session (with proof, through the one stop door) and the live reviewers of
+/// the merged head. Called only when the idle check failed, so a finished
+/// dev keeps its receipt untouched.
+fn detener_lo_que_cuelga(root: &Path, id: &str, entry: &Value, data: &Value, project: &Path) {
+    let sesion = texto(entry, "session");
+    if !sesion.is_empty() && !crate::pedido_propio::es_sesion_propia(sesion) {
+        let propio = harness_propio(project);
+        let harness = harness_de(entry, &propio);
+        let _ = crate::detencion::detener(root, id, harness, sesion, data);
+    }
+    if let Err(e) = crate::revisores::detener_ronda(root, id, &crate::revisores::detener_sesion) {
+        eprintln!("[aviso] {id}: revisores no detenidos ({e})");
+    }
+}
+
 /// Close of request `id` at the integrated `integrado` (any SHA of main
 /// holding the delivery).
 pub fn cerrar(
@@ -126,7 +142,7 @@ pub fn cerrar(
         }
         Err(e) => return Err(e),
     };
-    let data = relay_log::receipt_at(root, id).ok_or("falta una entrega con commit")?;
+    let mut data = relay_log::receipt_at(root, id).ok_or("falta una entrega con commit")?;
     if identidad_contradice(&entry, &data) {
         return Err("la entrega no corresponde al lanzamiento".into());
     }
@@ -148,7 +164,13 @@ pub fn cerrar(
         anotar_target_liberado(&mut hecho, &directory);
         return Ok(hecho);
     }
-    exigir_idle(root, &entry, Some(&data), &harness_propio(&project))?;
+    // A dev still alive after the merge is stopped, never a reason to leave
+    // the request open: the close owns everything that hangs from it
+    // (2026-12-20: dev 49 min past delivery, reviewers of a merged head).
+    if exigir_idle(root, &entry, Some(&data), &harness_propio(&project)).is_err() {
+        detener_lo_que_cuelga(root, id, &entry, &data, &project);
+        data = relay_log::receipt_at(root, id).unwrap_or(data);
+    }
     let sha = resolve(&git, &project, integrado_sha)?;
     let reanudado = texto(&data, "status") == "verified";
     let verificado = Some(texto(&data, "verified")).filter(|v| !v.is_empty());
@@ -261,7 +283,7 @@ pub fn cerrar(
         cambios.insert("cerrado-por".into(), json!(sello));
     }
     let pr_para_cierre = data.get("pr").and_then(Value::as_u64).filter(|n| *n > 0);
-    if let Some(mut c) = verificar_o_releer(&git, root, id, &project, &sha, cambios, data)? {
+    if let Some(mut c) = verificar_o_releer(&git, root, id, &project, &sha, cambios, data.clone())? {
         anotar_target_liberado(&mut c, &directory);
         return Ok(c);
     }
@@ -300,19 +322,26 @@ pub fn cerrar(
         anotar_target_liberado(&mut c, &directory);
         return Ok(c);
     }
-    // A rebased-head forge merge bypassed `fusionar`: the machine owes
-    // `Mergeada` on that head before `Cerrado` (recorded through the same
-    // cohort walk `fusionar` uses, only when missing).
-    if por_forja {
-        if let Some(head) = &head_rebasado {
-            crate::cohorte_eventos::registrar_mergeada_si_falta(
-                root,
-                &[id.to_string()],
-                head,
-                "cerrar",
-                &crate::consumidor::ahora_iso(),
-            )?;
-        }
+    // One close: every observed merge (queue, forge, hand) walks `Mergeada`
+    // before `Cerrado`, through the same cohort walk `fusionar` uses and only
+    // when missing. A forge merge may have bypassed `fusionar` with a rebased
+    // head; the queue path is already `EnColaMerge` and only records the step.
+    if data.get("pr").is_some() {
+        let head = head_rebasado
+            .clone()
+            .or_else(|| {
+                Some(texto(&data, "pr_head"))
+                    .filter(|h| !h.is_empty())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| tip.clone());
+        crate::cohorte_eventos::registrar_mergeada_si_falta(
+            root,
+            &[id.to_string()],
+            &head,
+            "cerrar",
+            &crate::consumidor::ahora_iso(),
+        )?;
     }
     let cerrado = transicionar(root, id, "closed", cierre, None)?;
     // TABLERO-AL-DIA: el cierre pone al día la fila del ticket con la misma

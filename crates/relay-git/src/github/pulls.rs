@@ -214,13 +214,9 @@ pub fn filtrar_abiertas(forja: &str, pagina: &Value) -> Result<Vec<PullResumida>
     Ok(encontradas)
 }
 
-/// Observed identity of PR `numero` against `main` (port of `pull_identity`).
-pub fn identidad(
-    gh: &(impl GitHub + ?Sized),
-    repo: &str,
-    numero: u64,
-    require_open: bool,
-) -> Result<PullIdentity, Error> {
+/// The raw PR body, with the origin/forge agreement every read shares:
+/// `identidad` and [`vista`] never gather twice.
+fn leer(gh: &(impl GitHub + ?Sized), repo: &str, numero: u64) -> Result<(String, String, String), Error> {
     let origen = gh.repo_visto(repo).map_err(|detalle| Error::Forja {
         args: "config --get remote.origin.url".to_string(),
         detalle,
@@ -241,6 +237,55 @@ pub fn identidad(
             args: format!("api repos/{forja}/pulls/{numero}"),
             detalle,
         })?;
+    Ok((origen, forja, crudo))
+}
+
+/// Observed state of PR `numero`: open, or finished (merged or closed).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Vista {
+    /// Exact head sha the forge reports.
+    pub head: Sha,
+    /// Still open: not merged and not closed.
+    pub abierta: bool,
+    /// The forge merged it (a closed PR with a merge is merged).
+    pub mergeada: bool,
+    /// Merge commit oid, when the forge reports it.
+    pub merge: Option<String>,
+}
+
+/// The PR's state with the same origin/forge checks as [`identidad`], for
+/// the paths that must tell an open PR from a finished one (the merge queue
+/// row that finds its PR already merged). Read failures stay errors: the
+/// caller decides whether doubt runs or stops.
+pub fn vista(gh: &(impl GitHub + ?Sized), repo: &str, numero: u64) -> Result<Vista, Error> {
+    let (_, forja, crudo) = leer(gh, repo, numero)?;
+    let pr: Value = serde_json::from_str(&crudo).map_err(|_| Error::Forja {
+        args: format!("api repos/{forja}/pulls/{numero}"),
+        detalle: "respuesta de PR inválida".to_string(),
+    })?;
+    let merged = pr.get("merged").and_then(Value::as_bool).unwrap_or(false)
+        || texto(pr.get("merged_at")).is_some_and(|m| !m.is_empty());
+    let estado = texto(pr.get("state")).unwrap_or("");
+    let head = texto(pr.get("head").and_then(|h| h.get("sha"))).unwrap_or("");
+    let head = Sha::nuevo(head.to_string()).map_err(Error::Id)?;
+    Ok(Vista {
+        head,
+        abierta: !merged && estado == "open",
+        mergeada: merged,
+        merge: texto(pr.get("merge_commit_sha"))
+            .filter(|s| es_sha40(s))
+            .map(str::to_string),
+    })
+}
+
+/// Observed identity of PR `numero` against `main` (port of `pull_identity`).
+pub fn identidad(
+    gh: &(impl GitHub + ?Sized),
+    repo: &str,
+    numero: u64,
+    require_open: bool,
+) -> Result<PullIdentity, Error> {
+    let (origen, forja, crudo) = leer(gh, repo, numero)?;
     validar_identidad(numero, &origen, &forja, &crudo, require_open)
 }
 

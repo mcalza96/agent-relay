@@ -175,9 +175,24 @@ impl Puertas for Produccion {
         };
         let project = proyecto_de(fila);
         // COLA-UNA-PUERTA: a PR merged or closed outside the queue owes no
-        // gate; running it would push an empty merge onto main.
-        if let Some(detalle) = fuera_de_la_cola(&project, pr) {
-            return ("reemplazado".to_string(), detalle);
+        // gate; running it would push an empty merge onto main. A merged PR
+        // still owes its close, and this row is its queue turn: the same
+        // close the push path runs, without a gate.
+        if let Some(fuera) = fuera_de_la_cola(&project, pr) {
+            return match fuera {
+                Fuera::Mergeada(merge) => match cerrar_merge(fila, &root, pr, &merge) {
+                    Ok(detalle) => (
+                        "ok".to_string(),
+                        if detalle.is_empty() {
+                            format!("F {merge} (PR #{pr} mergeada fuera de la cola)")
+                        } else {
+                            detalle
+                        },
+                    ),
+                    Err(e) => ("error".to_string(), primera(&e)),
+                },
+                Fuera::Cerrada(detalle) => ("reemplazado".to_string(), detalle),
+            };
         }
         let base = match texto(fila, "base").filter(|b| !b.is_empty()) {
             Some(base) => base,
@@ -506,17 +521,32 @@ fn lote_turno(tool: &Path, gestion: &Path, fila: &Entrada) -> Option<LoteEjecuta
     Some(LoteEjecutado { cierres, lider })
 }
 
-/// The row's detail when the forge sees PR `pr` already merged or closed;
-/// a read failure is not that (the chain runs and checks the head itself).
-fn fuera_de_la_cola(project: &Path, pr: u64) -> Option<String> {
-    let repo = project.to_str()?;
-    let visto = relay_git::github::pulls::identidad(&relay_git::github::GhCli, repo, pr, true);
-    cerrada_fuera(pr, &visto.err()?)
+/// What the forge says about a PR the queue row still holds.
+enum Fuera {
+    /// Merged: the merge commit the one close takes.
+    Mergeada(String),
+    /// Closed without merge: nothing to gate, the reconciler discards it.
+    Cerrada(String),
 }
 
-fn cerrada_fuera(pr: u64, e: &relay_git::Error) -> Option<String> {
-    relay_git::github::pulls::ya_no_abierto(e).then(|| {
-        format!("PR #{pr} ya no está abierta (mergeada o cerrada fuera de la cola): sin gate")
+/// The row's state when the forge sees PR `pr` already finished; a read
+/// failure is not that (the chain runs and checks the head itself).
+fn fuera_de_la_cola(project: &Path, pr: u64) -> Option<Fuera> {
+    let repo = project.to_str()?;
+    let vista = relay_git::github::pulls::vista(&relay_git::github::GhCli, repo, pr).ok()?;
+    if vista.abierta {
+        return None;
+    }
+    if !vista.mergeada {
+        return Some(Fuera::Cerrada(format!(
+            "PR #{pr} ya no está abierta (mergeada o cerrada fuera de la cola): sin gate"
+        )));
+    }
+    Some(match vista.merge {
+        Some(merge) => Fuera::Mergeada(merge),
+        None => Fuera::Cerrada(format!(
+            "PR #{pr} mergeada sin sha de merge legible: sin gate"
+        )),
     })
 }
 

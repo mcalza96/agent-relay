@@ -155,13 +155,19 @@ fn vista(p: &Previo) -> Option<(String, String)> {
         .forja
         .api(&repo, &format!("repos/{nombre}/pulls/{}", p.pr))
         .ok()?;
-    let v = crate::merged_watch::PrView::from_rest(&serde_json::from_str(&texto).ok()?)?;
-    let estado = match v.state {
-        crate::merged_watch::PrState::Open => "OPEN",
-        crate::merged_watch::PrState::Merged => "MERGED",
-        crate::merged_watch::PrState::Closed => "CLOSED",
+    let pr: Value = serde_json::from_str(&texto).ok()?;
+    let merged = pr.get("merged").and_then(Value::as_bool).unwrap_or(false);
+    let estado = if merged {
+        "MERGED"
+    } else {
+        match pr.get("state").and_then(Value::as_str)? {
+            "open" => "OPEN",
+            "closed" => "CLOSED",
+            _ => return None,
+        }
     };
-    Some((estado.to_string(), v.head))
+    let head = pr.get("head")?.get("sha")?.as_str()?.to_string();
+    Some((estado.to_string(), head))
 }
 
 /// Paths both sides touched since their base: the candidates for a text

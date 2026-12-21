@@ -67,7 +67,6 @@ mod merge_encolar;
 mod merge_lote;
 mod merge_previo;
 mod merge_veto;
-mod merged_watch;
 mod motor;
 mod motor_eficiente;
 mod motor_i5;
