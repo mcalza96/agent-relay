@@ -8,5 +8,6 @@ fn the_repo_project_config_parses_with_suite_dev() {
     let config = relay_config::proyecto::leer(&root).expect("proyecto.toml parses");
     let suite = config.suite_dev.expect("[suite-dev] declared");
     assert!(suite.completa.iter().any(|c| c == "cargo test --workspace"));
+    assert!(suite.marcadores.iter().any(|m| m == "--exact"));
     assert!(suite.seleccion.is_some());
 }

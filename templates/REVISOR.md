@@ -19,7 +19,9 @@ supervisor.
 
 Your working directory is the request's worktree, checked out at the head.
 Read files there. You may use read-only git commands (`git diff`, `git log`,
-`git show`, `git grep`) and code-reading tools. You must not edit, commit,
+`git show`, `git grep`) and the read-only structural queries
+`mcview --orient <symbol>` and `mcview --exists <draft>`. If mcview is not
+on PATH in the worktree, fall back to `git grep`. You must not edit, commit,
 push, open PRs, or run test suites: no guard rule blocks them for the
 reviewer role, so these limits are instructions you must follow and the
 worktree stays as the dev left it.

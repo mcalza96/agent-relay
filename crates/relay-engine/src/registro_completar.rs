@@ -174,7 +174,6 @@ fn abrir_pr_tipado(root: &Path, id: &str, pr: u64, head: &str) -> Result<(), Str
             let ahora_semilla = Sistema.ahora();
             let doc = crate::receipt_base::show(root, id)
                 .ok_or_else(|| format!("sin recibo legible para {id}"))?;
-            let n_semilla = relay_log::consultas::next_event_id(&base).unwrap_or(1);
             crate::receipt_base::sembrar_si_sin_proyeccion(
                 &mut base,
                 root,
@@ -182,7 +181,7 @@ fn abrir_pr_tipado(root: &Path, id: &str, pr: u64, head: &str) -> Result<(), Str
                 &doc,
                 ahora_semilla.as_str(),
                 "registrar-pr",
-                &format!("registrar-pr-semilla/{id}#{n_semilla}"),
+                relay_log::Origen::numerado(format!("registrar-pr-semilla/{id}")),
             )?;
             match relay_log::proyeccion::leer(&base, &pid).map_err(|e| e.to_string())? {
                 Some(p) => p,
@@ -194,10 +193,14 @@ fn abrir_pr_tipado(root: &Path, id: &str, pr: u64, head: &str) -> Result<(), Str
     let ahora = Sistema.ahora();
     let en = Instante::nuevo(ahora.as_str()).map_err(|e| e.to_string())?;
     let mut registrar_tipado = |evento: &Evento| -> Result<(), String> {
-        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-        relay_log::registrar(&mut base, evento, &format!("registrar-pr/{id}#{n}"), None)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        relay_log::registrar(
+            &mut base,
+            evento,
+            relay_log::Origen::numerado(format!("registrar-pr/{id}")),
+            None,
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
     };
     match vigente.estado() {
         Estado::Entregado => {

@@ -56,14 +56,9 @@ pub fn run(args: &[String]) -> i32 {
     let actor = take(args, "--actor")
         .or_else(|| sistema.var("RELAY_ACTOR"))
         .unwrap_or_else(|| "relay-check".to_string());
-    let siguiente: i64 = base
-        .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM eventos", [], |fila| {
-            fila.get(0)
-        })
-        .unwrap_or(1);
-    let origin = format!("check.tick/{}/{}", instante.as_str(), siguiente);
+    let origin = relay_log::Origen::numerado(format!("check.tick/{}", instante.as_str()));
     if let Err(e) =
-        relay_log::registrar_latido(&mut base, "check", &actor, instante.as_str(), &origin)
+        relay_log::registrar_latido(&mut base, "check", &actor, instante.as_str(), origin)
     {
         eprintln!("relay log verify: cannot record the tick ({e})");
         return 1;

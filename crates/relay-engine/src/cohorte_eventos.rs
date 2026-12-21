@@ -404,27 +404,18 @@ pub fn registrar_pedidos(
     for id in pedidos {
         let pid = PedidoId::nuevo(id.as_str()).map_err(|e| e.to_string())?;
         let evento = hecho(pid.clone(), Actor::nuevo(actor)?, Instante::nuevo(en)?);
-        // `origen` is UNIQUE in `eventos`: number every write.
-        let mut n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-        match relay_log::registrar(&mut base, &evento, &format!("evento/{id}#{n}"), None) {
+        // `origen` is UNIQUE in `eventos`: el escritor lo numera dentro
+        // de su transacción, así que aquí solo va el prefijo.
+        let origen = || relay_log::Origen::numerado(format!("evento/{id}"));
+        match relay_log::registrar(&mut base, &evento, origen(), None) {
             Ok(_) => registrados += 1,
             Err(relay_log::Error::SinBase(_)) => {
                 // No projection yet: seed it from the receipt, then record.
                 let doc = crate::receipt_base::show(root, id.as_str())
                     .ok_or_else(|| format!("{id}: sin recibo"))?;
-                n += 1;
-                relay_log::importar_recibo(
-                    &mut base,
-                    root,
-                    &pid,
-                    &doc,
-                    en,
-                    actor,
-                    &format!("evento/{id}#{n}"),
-                )
-                .map_err(|e| format!("{id}: {e}"))?;
-                n += 1;
-                relay_log::registrar(&mut base, &evento, &format!("evento/{id}#{n}"), None)
+                relay_log::importar_recibo(&mut base, root, &pid, &doc, en, actor, origen())
+                    .map_err(|e| format!("{id}: {e}"))?;
+                relay_log::registrar(&mut base, &evento, origen(), None)
                     .map_err(|e| format!("{id}: {e}"))?;
                 registrados += 1;
             }

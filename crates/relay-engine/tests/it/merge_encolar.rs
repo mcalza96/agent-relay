@@ -544,8 +544,13 @@ fn a_failed_sweep_records_the_failure_and_the_next_one_retries() {
     .into_iter()
     .enumerate()
     {
-        let id = relay_log::next_event_id(&base).unwrap();
-        relay_log::registrar(&mut base, &evento, &format!("test/t2-{n}#{id}"), None).unwrap();
+        relay_log::registrar(
+            &mut base,
+            &evento,
+            relay_log::Origen::numerado(format!("test/t2-{n}")),
+            None,
+        )
+        .unwrap();
     }
     drop(base);
     let hechos = encolar_listas(

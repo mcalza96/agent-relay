@@ -1,6 +1,8 @@
 //! Session observation over a throwaway opencode store, and the `_idle` rule.
 
-use relay_harness::sesion::{exigir_terminada, Estado, NoObservada, ObservarSesion, Opencode};
+use relay_harness::sesion::{
+    exigir_terminada, Activas, Estado, NoObservada, ObservarSesion, Opencode,
+};
 use rusqlite::Connection;
 
 type Row<'a> = (&'a str, Option<i64>, Option<i64>, Option<i64>);
@@ -94,6 +96,61 @@ fn a_dev_turn_resumed_through_a_service_older_than_the_turn_is_running() {
         sin_corrida().con_servicio(None).estado("reanudada"),
         Ok(Estado::Inactiva),
         "no service and no run: orphaned"
+    );
+}
+
+/// 2026-12-21 (ORIGEN-EN-LA-ESCRITURA, #2288): a dev turn that began after
+/// the service started lost it (an aborted tool, a restart) yet read busy
+/// for hours. The service's own list decides: not listed and quiet reads
+/// idle; listed, unanswered, recent or with a live run stays busy.
+#[test]
+fn a_dev_turn_the_service_does_not_list_is_idle() {
+    let (dir, _) = store(&[]);
+    let path = dir.path().join("opencode.db");
+    let db = Connection::open(&path).unwrap();
+    let reciente = relay_core::entorno::epoch_now_millis() - 1_000;
+    db.execute(
+        "insert into session_v2 (id, title, time_busy, time_idle) values \
+         ('cortada', 'dev A [A--PM-x--1]', 30000, 20000), \
+         ('reciente', 'dev B [B--PM-x--1]', ?1, 20000)",
+        [reciente],
+    )
+    .unwrap();
+    let con = |corridas: Vec<String>, activas: Activas| {
+        Opencode::en(&path)
+            .con_procesos(Some(corridas))
+            .con_servicio(Some(10_000))
+            .con_activas(activas)
+    };
+    let nadie = || Activas::Fijas(Some(Vec::new()));
+    assert_eq!(
+        con(Vec::new(), nadie()).estado("cortada"),
+        Ok(Estado::Inactiva),
+        "not listed by the service, no run, quiet: the turn is gone"
+    );
+    assert_eq!(
+        con(Vec::new(), Activas::Fijas(Some(vec!["cortada".into()]))).estado("cortada"),
+        Ok(Estado::Ocupada),
+        "the service runs it: busy"
+    );
+    assert_eq!(
+        con(Vec::new(), Activas::Fijas(None)).estado("cortada"),
+        Ok(Estado::Ocupada),
+        "the service did not answer: fail-closed"
+    );
+    assert_eq!(
+        con(
+            vec!["opencode run --title dev A [A--PM-x--1]".into()],
+            nadie()
+        )
+        .estado("cortada"),
+        Ok(Estado::Ocupada),
+        "a live run carries its title: busy"
+    );
+    assert_eq!(
+        con(Vec::new(), nadie()).estado("reciente"),
+        Ok(Estado::Ocupada),
+        "a turn that wrote a moment ago is not judged by the list"
     );
 }
 

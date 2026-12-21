@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde_json::{json, Value};
 
-use crate::Error;
+use crate::{Error, Origen};
 
 /// Event type of a hand decision about a ticket.
 pub const TICKET_DECIDIDO: &str = "ticket.decidido";
@@ -38,8 +38,9 @@ pub struct TicketDecision {
 }
 
 /// Records one hand decision as a `ticket.decidido` event and returns the
-/// event id. The caller owns `origen` (unique) and the clock, like every
-/// writer at the CLI edge.
+/// event id. The caller owns the `origen` (a prefix numbered here, inside
+/// the transaction, unless it is deliberately fixed) and the clock, like
+/// every writer at the CLI edge.
 pub fn record_ticket_decision(
     base: &mut Connection,
     ticket: &str,
@@ -47,11 +48,12 @@ pub fn record_ticket_decision(
     note: &str,
     ts: &str,
     actor: &str,
-    origen: &str,
+    origen: impl Into<Origen>,
 ) -> Result<i64, Error> {
     let datos = json!({"ticket": ticket, "state": state, "note": note}).to_string();
     let ts = crate::ts_utc(ts);
     let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let origen = origen.into().resolver(&tx)?;
     tx.execute(
         "INSERT INTO eventos(pedido, intento, tipo, datos, actor, ts, origen)
          VALUES(?1, NULL, ?2, ?3, ?4, ?5, ?6)",

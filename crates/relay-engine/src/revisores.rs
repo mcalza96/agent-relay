@@ -205,9 +205,13 @@ fn cambios(e: &Encargo<'_>, salida: Option<&Value>) -> String {
 pub fn lente_guia(lente: &str) -> String {
     match lente {
         LENTE_INVERSO => "Reverse walk of what the diff deletes. For every product symbol whose \
-caller or test the diff removes, confirm with `git grep -n -w <symbol> <head> -- crates` that a \
-product use remains: not its definition, a `use`/`pub use`, an `impl` of its own type, a comment \
-or a test. Also: an assertion removed without a replacement assertion covering the same behavior \
+caller or test the diff removes, answer whether a product use remains with \
+`mcview --orient <symbol>`: its firm-evidence users count as product uses, ambiguous-name \
+matches do not settle it alone; not its definition, a `use`/`pub use`, an `impl` of its own \
+type, a comment or a test. Cite the mcview line in each finding. Use \
+`git grep -n -w <symbol> <head> -- crates` only to confirm a case mcview does not resolve, or \
+if `mcview` is not on PATH in the worktree, in which case fall back to `git grep`: there is \
+no broken lens without mcview. Also: an assertion removed without a replacement assertion covering the same behavior \
 is a coverage finding. Enum variants, constructors and fields count too. Then account for every \
 assertion the diff removes from a test file: one `candados` entry per removed assertion line \
 (shape in Output), `replaced` when another assertion covers the same behavior, `dead_code` when \
@@ -221,8 +225,10 @@ check the dev's answer: does every caller still get what it needs from the new b
 cases of the functions the diff changes or adds: empty, one element, error path, boundary, and \
 the other arms of a `match` or `if` the diff touched. (3) Mixed changes: unrelated edits hidden in \
 the same commit. (4) Claims: what the commit message says it does versus what the diff does. Do \
-not search the repository for duplicates: the delivery already checked them. Read the diff, the \
-listed callers and the files they name; search wider only to confirm a finding you already have."
+not search the repository for duplicates: the delivery already checked them. Reading scope: \
+the diff, the listed callers of «Changed code» and the files those callers name — nothing \
+wider by default. Any read or search outside that scope is only to confirm a finding you \
+already have, and the finding says so."
             .to_string(),
         LENTE_NUCLEO => "Core lens: one fact, one owner; one source, one reader. The \
 registry in «Registro vigente» is the law, checked against the diff and the files it \
@@ -963,8 +969,15 @@ fn resumen(dir: &Path, pedido: &str, head: &str, lentes: &[String], decision: &s
     lineas.join("\n")
 }
 
-/// The verdict file of one lens over `head`, parsed.
-fn veredicto_de(dir: &Path, pedido: &str, head: &str, lente: &str) -> Result<Veredicto, String> {
+/// The verdict file of one lens over `head`, parsed: the one reader of a
+/// `REV-<pedido>--<head12>--<lente>.json` file, shared by the round summary
+/// and by the rework's findings (`crate::rework::hallazgos`).
+pub(crate) fn veredicto_de(
+    dir: &Path,
+    pedido: &str,
+    head: &str,
+    lente: &str,
+) -> Result<Veredicto, String> {
     let ruta = dir.join(format!("{}.json", id(pedido, head, lente)));
     std::fs::read_to_string(&ruta)
         .map_err(|e| e.to_string())
@@ -1513,10 +1526,14 @@ fn registrar_evento(
     evento: &relay_core::evento::Evento,
 ) -> Result<(), String> {
     let mut base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
-    let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-    relay_log::registrar(&mut base, evento, &format!("revisor#{pedido}#{n}"), None)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    relay_log::registrar(
+        &mut base,
+        evento,
+        relay_log::Origen::numerado(format!("revisor#{pedido}")),
+        None,
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 /// Whether the round of `head` was already decided (its `RoundDecided`).
@@ -2513,6 +2530,59 @@ mod pruebas {
         assert!(!guia.contains("search by purpose"), "{guia}");
     }
 
+    // LENTES-CON-MCVIEW: the reverse lens answers «does a product use
+    // remain?» with `mcview --orient` first; `git grep` only confirms a
+    // case mcview does not resolve, and is the fallback when mcview is
+    // not on PATH in the worktree.
+    #[test]
+    fn the_reverse_guide_asks_mcview_first_and_falls_back_to_git_grep() {
+        let guia = lente_guia(LENTE_INVERSO);
+        assert!(guia.contains("`mcview --orient <symbol>`"), "{guia}");
+        assert!(guia.contains("firm-evidence"), "{guia}");
+        assert!(guia.contains("ambiguous-name"), "{guia}");
+        assert!(
+            guia.find("`mcview --orient <symbol>`")
+                < guia.find("`git grep -n -w <symbol> <head> -- crates`"),
+            "mcview is the first step, git grep is not ordered first: {guia}"
+        );
+        assert!(!guia.contains("confirm with `git grep"), "{guia}");
+        assert!(
+            guia.contains("only to confirm a case mcview does not resolve"),
+            "{guia}"
+        );
+        assert!(guia.contains("not on PATH"), "{guia}");
+        assert!(guia.contains("fall back to `git grep`"), "{guia}");
+        assert!(guia.contains("Cite the mcview line"), "{guia}");
+    }
+
+    // LENTES-CON-MCVIEW: the behavior lens names its reading scope in
+    // the guide; anything outside it only confirms a finding already
+    // had, and the finding says so.
+    #[test]
+    fn the_behavior_guide_caps_reading_to_its_scope() {
+        let guia = lente_guia(LENTE_COMPORTAMIENTO);
+        assert!(guia.contains("Reading scope"), "{guia}");
+        assert!(guia.contains("the diff"), "{guia}");
+        assert!(guia.contains("listed callers of «Changed code»"), "{guia}");
+        assert!(guia.contains("files those callers name"), "{guia}");
+        assert!(
+            guia.contains("only to confirm a finding you already have"),
+            "{guia}"
+        );
+        assert!(guia.contains("the finding says so"), "{guia}");
+    }
+
+    // LENTES-CON-MCVIEW: the rendered reviewer template names the
+    // read-only mcview structural queries among its allowed tools.
+    #[test]
+    fn the_rendered_template_names_the_mcview_queries() {
+        let renderizada = render(PLANTILLA, &[("lente", LENTE_INVERSO)]);
+        for aguja in ["`mcview --orient <symbol>`", "`mcview --exists <draft>`"] {
+            assert!(renderizada.contains(aguja), "plantilla: {renderizada}");
+        }
+        assert!(!renderizada.contains("code-reading tools"), "{renderizada}");
+    }
+
     // LENTE-NUCLEO (d, HECHOS-REGISTRO): la guía ya no lista invariantes
     // en prosa; manda el registro (un hecho, un dueño; una fuente, un
     // lector), exige archivo:línea por hallazgo y no nombra harness.
@@ -3194,8 +3264,13 @@ mod pruebas {
             actor: Actor::nuevo("empujar").unwrap(),
             en: Instante::nuevo(ts).unwrap(),
         };
-        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-        relay_log::registrar(&mut base, &evento, &format!("test/push#{n}"), None).unwrap();
+        relay_log::registrar(
+            &mut base,
+            &evento,
+            relay_log::Origen::numerado("test/push"),
+            None,
+        )
+        .unwrap();
     }
 
     /// Runs the engine's event-scoped effects pass once.
@@ -3752,8 +3827,13 @@ mod pruebas {
             actor: Actor::nuevo("mergear").unwrap(),
             en: Instante::nuevo("2026-12-19T00:02:00Z").unwrap(),
         };
-        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-        relay_log::registrar(&mut base, &evento, &format!("test/cerrar#{n}"), None).unwrap();
+        relay_log::registrar(
+            &mut base,
+            &evento,
+            relay_log::Origen::numerado("test/cerrar"),
+            None,
+        )
+        .unwrap();
     }
 
     // REVISOR-MUERE-CON-PEDIDO (a): closing the order retires its reviewers
