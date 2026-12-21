@@ -314,7 +314,7 @@
     },
     "MapaCfg": {
       "additionalProperties": false,
-      "description": "`[mapa]`: external commands that map the code (launch map, the\ndelivery duplicate warning and the ticket-registration map).\n\nThe core names no tool: `comando` carries the program plus its\nplaceholders (`{titulo}`, `{worktree}`, `{proyecto}`, `{files}`,\n`{file}`), each substituted as a whole argument, never through a\nshell. Without this table the launcher\nadds nothing to the prompt. `duplicados` is the delivery-time twin\n(`{worktree}`, `{base}` placeholders); absent, the delivery notes\n`sin-config` and warns about nothing.",
+      "description": "`[mapa]`: external commands that map the code (the exploration query,\nthe delivery duplicate warning and the ticket-registration map).\n\nThe core names no tool: each template carries the program plus its\nplaceholders, each substituted as a whole argument, never through a\nshell. Without this table the launcher\nadds nothing to the prompt. `duplicados` is the delivery-time twin\n(`{worktree}`, `{base}` placeholders); absent, the delivery notes\n`sin-config` and warns about nothing.",
       "properties": {
         "alerta_ciegas": {
           "description": "`[mapa] alerta_ciegas` (MAPA-USO-MEDIDO): blind proportion\n(blind calls over own plus blind calls, per role and day) above\nwhich `relay estado --rol tecnica` warns. No default: absent\nmeans no alert, whatever the measured use is.",
@@ -333,12 +333,7 @@
               "type": "null"
             }
           ],
-          "description": "`[mapa] alta`: command template(s) run by `relay status alta`\n(`{proyecto}`, `{worktree}` — the proyecto checkout itself here —,\n`{titulo}`, `{files}` and, one run per discovered file, `{file}`\nplaceholders); its stdout is printed for whoever registers the\nticket. A single string keeps the original behaviour; a list runs\nevery command in order under one shared `max_chars`/`timeout_s`\nbudget, with `{file}` commands fed by the repo-relative paths that\nexist in the proyecto checkout and appear in the stdout of the\nearlier commands (same rule as `comando`). Without a discovered\nfile the map does not run. Absent changes nothing but the\n`sin-config` measurement line."
-        },
-        "comando": {
-          "$ref": "#/$defs/StrOLista",
-          "default": "",
-          "description": "Command template(s) with `{titulo}`, `{worktree}`, `{proyecto}`,\n`{files}` and `{file}` placeholders. A single string keeps the\noriginal behaviour; a list runs every command in order, fail-open\nper command, under one shared `max_chars`/`timeout_s` budget for\nthe total, each stdout becoming a block of the launch map. A\ncommand with `{file}` runs once per file discovered in the stdout\nof the earlier commands of the same list (repo-relative paths that\nexist in the worktree, in order of first appearance, up to\n`max_archivos`); `{files}` is then that discovered subset. With no\ndiscovered file the `{file}` command is omitted (`sin-archivos`).\nAbsent (a `[mapa]` that only declares the exploration query)\nleaves one map per launch off, exactly like an empty template."
+          "description": "`[mapa] alta`: command template(s) run by `relay status alta`\n(`{proyecto}`, `{worktree}` — the proyecto checkout itself here —,\n`{titulo}`, `{files}` and, one run per discovered file, `{file}`\nplaceholders); its stdout is printed for whoever registers the\nticket. A single string keeps the original behaviour; a list runs\nevery command in order under one shared `max_chars`/`timeout_s`\nbudget, with `{file}` commands fed by the repo-relative paths that\nexist in the proyecto checkout and appear in the stdout of the\nearlier commands (the same discovery rule the map executor applies\nto every `{file}` template). Without a discovered\nfile the map does not run. Absent changes nothing but the\n`sin-config` measurement line."
         },
         "compactacion": {
           "anyOf": [
@@ -352,7 +347,7 @@
           "description": "`[mapa] compactacion` (MAPA-COMPACTACION): command template(s) with\n`{files}`, `{worktree}`, `{proyecto}` and `{principal}` (the changed\nfile with the most changed lines, ties alphabetical) placeholders.\nA single string keeps the original behaviour; a list runs every\ncommand in order, fail-open per command, under one shared\n`max_chars`/`timeout_s` budget for the total, each stdout cut to\nthat budget becoming a block of the `## Mapa de lo que ya cambiaste`\nsection injected once after a compaction. Absent (or every entry\nblank) changes nothing: the anchor reinjection proceeds exactly as\nwithout it."
         },
         "consulta": {
-          "description": "Exploration query template (MAPA-EXPLORACION) with `{q}` and\n`{worktree}` placeholders, run when a dev session's read streak\nreaches `racha`. Absent turns the streak off.",
+          "description": "Exploration query template (MAPA-EXPLORACION) with `{q}` and\n`{worktree}` placeholders, run once per new objective after the\nsession's read streak reaches `racha`. Absent turns the streak off.",
           "type": [
             "string",
             "null"
@@ -395,7 +390,7 @@
         },
         "racha": {
           "default": 6,
-          "description": "Reads without an edit that trigger `consulta` once per streak\n(6 when absent or zero).",
+          "description": "Reads without an edit before `consulta` fires for a new objective\n(6 when absent or zero).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -648,7 +643,7 @@
               "type": "null"
             }
           ],
-          "description": "`[mapa]`: command that builds one code map per launch; absent\nchanges nothing (no section in the prompt)."
+          "description": "`[mapa]`: external commands that map the code (the exploration\nquery, the duplicate warning, the registration map and the\npost-compaction map); absent changes nothing."
         },
         "maquina_transiciones": {
           "description": "MAQUINA-CONTRATO-C: the project opts in to `registrar-pr` and the\ngate requiring a valid `## Transiciones` section in delivery\nreports (`maquina_transiciones = true` in `proyecto.toml`).\nAbsent or `false` (the default) neither governs the project's\ndeliveries with the internal machine contract; only agent-relay\nitself turns it on.",

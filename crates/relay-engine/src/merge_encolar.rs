@@ -501,12 +501,14 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         ],
         &ahora,
     );
-    // MERGE-REENCOLAR-MISMO-HEAD: un pedido `Devuelto` solo reencola el
-    // mismo head con el dictamen (firmado, entrega verde, origen merge,
-    // ajenos, actor, tope). Sin base tipada no hay proyección que leer y
-    // el camino sigue como hoy; con base, la siembra es la misma historia
-    // que el registrador usaría, así que el dictamen ve lo que la tabla
-    // vería. El rechazo no encola ni corre tests, como cualquier precheck.
+    // UNA-REACCION-AL-ROJO: a `Devuelto` order only re-queues its same head
+    // when the red's one dictamen says re-queue (signed, delivery green,
+    // origin merge, foreign/base red, actor, tope). The reaction itself runs
+    // in `rework::tras_devuelto`; this is the guard of a manual `mergear`,
+    // never a second reaction. Without a typed base there is no projection
+    // to read and the way stays as today; with base, the seeding is the same
+    // history the registrar would use, so the dictamen sees what the table
+    // would see. A refusal queues nothing and runs no tests.
     if relay_log::connect_if_present(&relay_log::ruta_db(p.root)).is_some() {
         let mut base =
             relay_log::conectar(&relay_log::ruta_db(p.root)).map_err(|e| e.to_string())?;
@@ -528,7 +530,6 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
                 root: p.root,
                 gestion: p.gestion,
                 pedido: &id,
-                pr: p.pr,
                 head,
                 pm: e.pm,
                 actor: actor_env.as_deref(),

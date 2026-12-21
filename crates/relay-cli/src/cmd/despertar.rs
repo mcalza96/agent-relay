@@ -95,16 +95,7 @@ fn sesion_de_dev(inbox: &Path, buzon: &str) -> Option<(String, String)> {
     let datos = json!({
         "id": id, "session": sesion, "harness": harness, "dev": recibo.get("dev"),
     });
-    // An idle session lives in the harness store even when its CLI process
-    // already exited: the wake resumes it, so it is wakeable too.
-    let en_tienda = relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema)
-        .is_some_and(|tienda| {
-            use relay_harness::sesion::ObservarSesion;
-            tienda
-                .estado(sesion)
-                .is_ok_and(|e| e != relay_harness::sesion::Estado::Muerta)
-        });
-    (relay_engine::efectos_motor::sesion_viva(inbox, &datos) || en_tienda)
+    relay_engine::efectos_motor::sesion_viva(inbox, &datos)
         .then(|| (harness.to_string(), sesion.to_string()))
 }
 
@@ -723,6 +714,47 @@ mod tests {
         );
         assert_eq!(sesion_de_dev(&inbox, "dev-T-2"), None);
         assert_eq!(sesion_de_dev(&inbox, "PM-x"), None);
+    }
+
+    /// DEV-SIN-REVIVIR: a dev that already delivered keeps its session in the
+    /// harness store (idle, not archived) while its process is gone. The
+    /// store keeping the row is not liveness: the mailbox must not wake it.
+    #[test]
+    fn a_delivered_dev_with_its_session_in_the_store_is_not_wakeable() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inbox = dir.path().join("inbox");
+        std::fs::create_dir_all(inbox.join(".lanzar")).expect("lanzar");
+
+        // The opencode store keeps the session: idle and not archived.
+        let db = dir.path().join("opencode.db");
+        crate::despertar_fixture::sembrar_sesion_ociosa(&db, "ses_dev");
+        let previo = std::env::var("OPENCODE_DB").ok();
+        std::env::set_var("OPENCODE_DB", &db);
+
+        // The launch names the session; the receipt, its dead process.
+        let id = "T-1--PM-x--1";
+        std::fs::write(
+            inbox.join(".lanzar/log"),
+            json!({
+                "id": id, "ticket": "T-1", "session": "ses_dev", "harness": "opencode",
+            })
+            .to_string()
+                + "\n",
+        )
+        .expect("log");
+        std::fs::write(
+            inbox.join(".lanzar").join(format!("{id}.delivery")),
+            json!({"dev": {"pid": 2_000_000_000u32, "inicio": 0}}).to_string(),
+        )
+        .expect("receipt");
+
+        let resolucion = sesion_de_dev(&inbox, "dev-T-1");
+
+        match previo {
+            Some(valor) => std::env::set_var("OPENCODE_DB", valor),
+            None => std::env::remove_var("OPENCODE_DB"),
+        }
+        assert_eq!(resolucion, None);
     }
 
     #[test]

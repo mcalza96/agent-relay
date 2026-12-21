@@ -49,7 +49,7 @@ pub fn dev_child_env(project: &Path) -> BTreeMap<String, String> {
     relay_config::proyecto::dev_launch_env_en(
         project,
         relay_core::dev_limits::machine_cores(),
-        super::cupo_maquina::tope(),
+        super::cupo_maquina::tope(crate::cupo::Tipo::Dev),
     )
 }
 
@@ -208,6 +208,16 @@ impl<G: Git> Mundo for Real<'_, G> {
         } else {
             format!("dev-{}", texto(entry, "ticket"))
         };
+        let proyecto = Path::new(texto(entry, "project"));
+        let config = relay_config::leer(proyecto).ok();
+        // MAPA-COMO-HERRAMIENTA: the declared map tools travel as names, from
+        // `[mapa] herramientas`; the adapter decides how its harness
+        // registers them (MCP servers) and no tool is named here.
+        let herramientas = config
+            .as_ref()
+            .and_then(|c| c.mapa.as_ref())
+            .map(|m| m.herramientas.as_slice())
+            .unwrap_or_default();
         let a = Arranque {
             binario: self.binario,
             titulo: texto(entry, "title"),
@@ -216,6 +226,7 @@ impl<G: Git> Mundo for Real<'_, G> {
             buzon: &buzon,
             modelo: self.modelo,
             directorio: entry.get("directory").and_then(Value::as_str),
+            herramientas,
         };
         let cmd = self.adapter.comando(&a).map_err(FallaCli::Otra)?;
         let salida = relay_core::logs_dev::ruta_out(&qdir(self.root), texto(entry, "id"));
@@ -224,17 +235,16 @@ impl<G: Git> Mundo for Real<'_, G> {
         // child through the explicit allowlist of the harness's
         // `adapter.toml`; launcher credentials never do (known limit:
         // `~/.ssh` stays visible, no real sandbox).
-        let proyecto = Path::new(texto(entry, "project"));
         let mut entorno =
             super::entorno_dev::entorno_dev_para(self.harness, self.relay, dev_child_env(proyecto));
-        if let Ok(config) = relay_config::leer(proyecto) {
-            let (recursos, avisos) = relay_config::proyecto::cache_env(&config);
+        if let Some(config) = config.as_ref() {
+            let (recursos, avisos) = relay_config::proyecto::cache_env(config);
             for aviso in avisos {
                 eprintln!("[aviso] {aviso}");
             }
             super::entorno_dev::con_recursos(&mut entorno, recursos);
             let worktree = Path::new(texto(entry, "directory"));
-            if let Some(tmp) = crate::recursos::dev_tmpdir(&config, worktree) {
+            if let Some(tmp) = crate::recursos::dev_tmpdir(config, worktree) {
                 super::entorno_dev::con_recursos(
                     &mut entorno,
                     BTreeMap::from([("TMPDIR".to_string(), tmp.to_string_lossy().into_owned())]),
@@ -483,24 +493,6 @@ impl<G: Git> Mundo for Real<'_, G> {
         let solo = crate::proyeccion::status::lane(Path::new(texto(entry, "gestion")), ticket)
             .as_deref()
             == Some(crate::proyeccion::status::SOLO_LECTURA);
-        let mapa_cfg = if project.is_empty() {
-            None
-        } else {
-            relay_config::proyecto::leer(Path::new(project))
-                .ok()
-                .and_then(|c| c.mapa)
-        };
-        let titulo = match texto(entry, "title") {
-            "" => ticket,
-            t => t,
-        };
-        let (mapa, medicion) = super::mapa::generar(
-            mapa_cfg.as_ref(),
-            titulo,
-            texto(entry, "directory"),
-            project,
-        );
-        super::mapa::registrar(self.root, &medicion);
         // MAPA-AREA-EN-ENCARGO: el encargo trae el mapa del área que cita
         // el ticket (orient por objetivo citado, fail-open con motivo).
         let (area, medicion_area) =
@@ -539,7 +531,17 @@ impl<G: Git> Mundo for Real<'_, G> {
         );
         let crudo =
             super::extracto::con_extracto(texto(entry, "_prompt_text"), extracto.as_deref());
-        armar(
+        let choque: Vec<String> = entry
+            .get(super::preparar::CHOQUE_MAIN)
+            .and_then(Value::as_array)
+            .map(|l| {
+                l.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut texto = armar(
             &crudo,
             &Contexto {
                 id,
@@ -552,13 +554,14 @@ impl<G: Git> Mundo for Real<'_, G> {
                 rama: texto(entry, "branch"),
                 base: texto(entry, "base"),
                 helper: &helper,
-                mapa: mapa.as_deref(),
                 area: area.as_deref(),
                 puntos: puntos.as_deref(),
                 solo_lectura: solo.then_some(cerrar.as_str()),
                 devoluciones: &vistas,
             },
-        )
+        );
+        texto.push_str(&super::prompt::primero_main(&choque));
+        texto
     }
 }
 
@@ -582,7 +585,7 @@ mod tests {
         let env = dev_child_env(dir.path());
         let n = relay_core::dev_limits::threads_for(
             relay_core::dev_limits::machine_cores(),
-            super::super::cupo_maquina::tope(),
+            super::super::cupo_maquina::tope(crate::cupo::Tipo::Dev),
         );
         for (k, v) in relay_core::dev_limits::thread_env(n) {
             assert_eq!(env.get(&k), Some(&v), "{k}");

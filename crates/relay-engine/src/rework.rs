@@ -55,6 +55,8 @@ pub enum Obra {
         /// Exit code of the re-delivery command (`0` = delivered).
         entregado: i32,
     },
+    /// Rojo ajeno o de base: el mismo head volvió a la cola de merge.
+    Reencolado { gate: String },
     /// Tercera ronda sin converger: el pedido queda para el supervisor.
     Escalado,
 }
@@ -226,6 +228,10 @@ struct Datos {
     rama: String,
     base: String,
     intento: String,
+    /// PR registrada del pedido, cuando el recibo la trae.
+    pr: Option<u64>,
+    /// PR del propio PO (`pedido_propio`): sin dev al que volver.
+    propio: bool,
 }
 
 fn campo(v: Option<&Value>, k: &str) -> Option<String> {
@@ -277,6 +283,17 @@ fn base_sha(project: &Path, recibo: Option<&Value>) -> Result<String, String> {
     ))
 }
 
+/// Whether a receipt marks the order as the PO's own: the boolean `propio`
+/// or the mailbox text written today (`"PO"`). `false`, `0`, null and empty
+/// text are not own (they used to read as own).
+fn propio_de(recibo: Option<&Value>) -> bool {
+    match recibo.and_then(|v| v.get("propio")) {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => !s.trim().is_empty(),
+        _ => false,
+    }
+}
+
 fn datos(root: &Path, pedido: &str) -> Result<Datos, String> {
     let entrada = relay_log::launches_at(root)
         .into_iter()
@@ -287,8 +304,12 @@ fn datos(root: &Path, pedido: &str) -> Result<Datos, String> {
     let ticket = campo(Some(&entrada), "ticket")
         .or_else(|| campo(r, "ticket"))
         .ok_or_else(|| format!("{pedido}: sin ticket para armar el rework"))?;
+    // A request with no PM of its own belongs to the PO: its rework is
+    // asked for by the PO's mailbox, never by the role name `po`, which has
+    // no registered session and refused every such rework.
     let pm = campo(Some(&entrada), "pm")
         .or_else(|| campo(r, "pm"))
+        .or_else(|| relay_config::buzon_de_rol_en(root, "po"))
         .unwrap_or_else(|| "po".to_string());
     let project = campo(Some(&entrada), "project")
         .or_else(|| campo(r, "project"))
@@ -296,6 +317,11 @@ fn datos(root: &Path, pedido: &str) -> Result<Datos, String> {
     let rama = campo(r, "branch")
         .or_else(|| campo(Some(&entrada), "branch"))
         .unwrap_or_else(|| format!("dev/{pedido}"));
+    let pr = r
+        .and_then(|v| v.get("pr"))
+        .and_then(Value::as_u64)
+        .or_else(|| entrada.get("pr").and_then(Value::as_u64));
+    let propio = propio_de(r);
     Ok(Datos {
         ticket,
         pm,
@@ -303,6 +329,8 @@ fn datos(root: &Path, pedido: &str) -> Result<Datos, String> {
         project: PathBuf::from(project),
         rama,
         intento: siguiente_intento(root, pedido)?,
+        pr,
+        propio,
     })
 }
 
@@ -319,6 +347,8 @@ struct Rojo {
     detalle: String,
     /// Bounded tail of the gate log.
     log: String,
+    /// The red was inherited from main (`rojo-base`): not the PR's.
+    heredado: bool,
 }
 
 /// What returned the order this rework answers.
@@ -348,7 +378,9 @@ impl Retorno {
 /// The pending return of the order, newest first: a `Devuelto` with its
 /// cause, or the merge gate's red `GateTerminado` (which returns without a
 /// `Devuelto` of its own). A green gate or a return without cause is not a
-/// rework.
+/// rework. A merge red is only one of the reaction's inputs: the pure
+/// dictamen ([`crate::reencolar::decidir`]) chooses between re-queueing the
+/// head and reworking it.
 fn retorno(root: &Path, pedido: &str) -> Result<Option<Retorno>, String> {
     let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
     let Some((tipo, datos)) =
@@ -382,66 +414,33 @@ fn retorno(root: &Path, pedido: &str) -> Result<Option<Retorno>, String> {
 /// The last merge row of `head`, read as the red the gate left: red phases
 /// from the run log, failed tests, detail, bounded log tail and F.
 ///
-/// `None` when the row is missing or its red was inherited from main: the
-/// merge accepts a base red (an order is not sent to a dev for main's own
-/// red).
+/// `None` only when the row is missing. An inherited red (`rojo-base`) comes
+/// with `heredado`: the reaction decides on it, the rework of a dev never
+/// takes it (an order is not sent to a dev for main's own red). The row and
+/// the book match come from the one red reader
+/// ([`crate::reencolar::rojo_de`]).
 fn rojo(root: &Path, head: &str) -> Result<Option<Rojo>, String> {
     let gestion = root.parent().unwrap_or(root);
-    let filas = relay_gate::cola_io::leer(gestion).map_err(|e| e.to_string())?;
-    let Some(fila) = filas
-        .into_iter()
-        .rev()
-        .find(|f| f.tipo == "merge" && f.head.as_deref() == Some(head))
-    else {
+    let Some(leido) = crate::reencolar::rojo_de(gestion, head) else {
         return Ok(None);
     };
-    let (estado_veredicto, detalle): (String, String) = fila
-        .veredicto
+    let log_completo = leido
+        .juez
         .as_ref()
-        .map(|v| (v.estado.clone(), v.detalle.clone()))
-        .unwrap_or_default();
-    // The run row of the gate book carries what the queue row does not:
-    // the log path, the failed tests and the phase timings. Matched by PR
-    // and by F (the tree the gate judged).
-    let libro = relay_log::gate::rows_for(gestion);
-    let juez = fila.sha.as_deref().and_then(|sha| {
-        libro.iter().rev().find(|r| {
-            r.get("sha").and_then(Value::as_str) == Some(sha)
-                && r.get("pr").and_then(Value::as_u64) == fila.pr
-        })
-    });
-    let del_libro = |k: &str| juez.and_then(|r| r.get(k));
-    let heredado = fila.estado == "rojo-base"
-        || estado_veredicto == "rojo-base"
-        || fila.resto.contains_key("fase_heredada")
-        || del_libro("fase_heredada").is_some();
-    if heredado {
-        return Ok(None);
-    }
-    let log_completo = del_libro("log")
-        .or_else(|| fila.resto.get("log"))
+        .and_then(|r| r.get("log"))
+        .or_else(|| leido.fila.resto.get("log"))
         .and_then(Value::as_str)
         .and_then(|ruta| std::fs::read_to_string(ruta).ok())
         .unwrap_or_default();
-    let fases = fases_rojas(&log_completo, &detalle);
-    let fallos: Vec<String> = del_libro("fallos")
-        .or_else(|| fila.resto.get("fallos"))
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .filter(|v: &Vec<String>| !v.is_empty())
-        .unwrap_or_else(|| relay_gate::atribucion::tests_del_detalle(&detalle));
+    let fases = fases_rojas(&log_completo, &leido.detalle);
     Ok(Some(Rojo {
         head: head.to_string(),
-        fusion: fila.sha.unwrap_or_default(),
+        fusion: leido.fusion.unwrap_or_default(),
         fases,
-        fallos,
-        detalle,
+        fallos: leido.fallos,
+        detalle: leido.detalle,
         log: cola_del_log(&log_completo),
+        heredado: leido.heredado,
     }))
 }
 
@@ -613,7 +612,6 @@ fn escribir_prompt(
             rama: &d.rama,
             base: &d.base,
             helper: &helper,
-            mapa: None,
             area: None,
             puntos: None,
             solo_lectura: None,
@@ -649,9 +647,11 @@ fn escalar(root: &Path, pedido: &PedidoId, ronda: usize, motivo: &str) -> Result
 /// El efecto de un retorno ya registrado: `Devuelto{review | supervisor |
 /// conflict}` o un `GateTerminado` en rojo (rojo de merge). Ronda 1–2
 /// relanza el pedido como intento nuevo y lo encola; la tercera escala. Un
-/// rojo de merge con todas sus fases rojas en `[retoque] fases` corre el
-/// retoque mecánico y reentrega, sin lanzar dev. Un retorno sin causa o un
-/// rojo heredado de main no entran.
+/// rojo de merge pasa primero por el dictamen único
+/// ([`crate::reencolar::decidir`]): si el rojo es ajeno a la PR o de base,
+/// el mismo head vuelve a la cola; si es del código, sigue el rework (con
+/// retoque mecánico cuando todas sus fases rojas están en `[retoque]
+/// fases`). Un retorno sin causa o un rojo heredado de main no entran.
 pub fn tras_devuelto(root: &Path, pedido: &str) -> Result<Obra, String> {
     let exe = std::env::current_exe().map_err(|e| format!("sin binario actual: {e}"))?;
     tras_devuelto_con(root, pedido, &exe)
@@ -673,6 +673,13 @@ pub fn tras_devuelto_con(root: &Path, pedido: &str, exe: &Path) -> Result<Obra, 
     let Some(retorno) = retorno(root, pedido)? else {
         return Ok(Obra::Ignorado);
     };
+    // Main's own red never reaches the dev: the one reaction may re-queue
+    // it, this rework does not relaunch for it.
+    if let Retorno::MergeRed(r) = &retorno {
+        if r.heredado {
+            return Ok(Obra::Ignorado);
+        }
+    }
     let ronda = ronda(root, pedido)?;
     let fallos = actual
         .as_ref()
@@ -682,13 +689,117 @@ pub fn tras_devuelto_con(root: &Path, pedido: &str, exe: &Path) -> Result<Obra, 
         return Ok(Obra::Escalado);
     }
     let d = datos(root, pedido)?;
+    if d.propio {
+        // An own PR (the PO's) has no dev to relaunch: its next attempt is
+        // created when the head changes (`pedido_propio`), so the return is
+        // recorded and nothing is re-launched here.
+        return Ok(Obra::Ignorado);
+    }
     if let Retorno::MergeRed(r) = &retorno {
+        // A merge red reaches here only from the one reaction
+        // ([`reaccionar_al_rojo_con`]), which already asked the dictamen:
+        // this is the rework of a red the dictamen sent to the dev.
         let fases = retoque::read_phases(&d.project)?;
         if !r.fases.is_empty() && r.fases.iter().all(|f| fases.contains(f)) {
             return retocar(root, pedido, exe);
         }
     }
     relanzar(root, pedido, &pid, &d, &retorno, ronda)
+}
+
+/// The one reaction to a merge red: reads the pending return, asks the pure
+/// dictamen once and executes its output. `Reencolar` queues the same head;
+/// `Rework` hands the red to [`tras_devuelto_con`]; `Nada` does nothing.
+///
+/// The gate red is its production entry. It is separate from
+/// [`tras_devuelto_con`] so the review step's static path never reaches the
+/// merge queue (`mcview.toml` lock: reviewing records the verdict, it does
+/// not enqueue the merge).
+pub fn reaccionar_al_rojo(root: &Path, pedido: &str) -> Result<Obra, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("sin binario actual: {e}"))?;
+    reaccionar_al_rojo_con(root, pedido, &exe)
+}
+
+/// [`reaccionar_al_rojo`] with the binary the re-queue wakes the drainer with.
+pub fn reaccionar_al_rojo_con(root: &Path, pedido: &str, exe: &Path) -> Result<Obra, String> {
+    let pid = PedidoId::nuevo(pedido).map_err(|e| e.to_string())?;
+    let actual = {
+        let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
+        relay_log::proyeccion::leer(&base, &pid).map_err(|e| e.to_string())?
+    };
+    match actual.as_ref().map(relay_core::estado::Pedido::estado) {
+        Some(relay_core::estado::Estado::Devuelto) => {}
+        Some(relay_core::estado::Estado::Escalated { .. }) => return Ok(Obra::Escalado),
+        _ => return Ok(Obra::Ignorado),
+    }
+    let Some(Retorno::MergeRed(r)) = retorno(root, pedido)? else {
+        return Ok(Obra::Ignorado);
+    };
+    let d = datos(root, pedido)?;
+    if let Some(pr) = d.pr {
+        let gestion = root.parent().unwrap_or(root);
+        let criterio = crate::reencolar::Criterio {
+            root,
+            gestion,
+            pedido,
+            head: &r.head,
+            pm: Some(d.pm.as_str()),
+            // The motor acts without a mailbox identity; the actor check
+            // is the manual `mergear` guard's, not the reaction's.
+            actor: None,
+        };
+        match crate::reencolar::decidir(&crate::reencolar::hechos(&criterio)?) {
+            crate::reencolar::Decision::Reencolar => {
+                match reencolar_merge(root, pedido, &d, &r, pr, exe) {
+                    Ok(obra) => return Ok(obra),
+                    // The queue refused the same head (no approval in force,
+                    // precheck): the red still needs an answer, so the dev
+                    // takes it instead of leaving the order parked.
+                    Err(e) => eprintln!("rework: el reencolado no procede ({e}); va al dev"),
+                }
+            }
+            crate::reencolar::Decision::Rework => {}
+            crate::reencolar::Decision::Nada(_) => return Ok(Obra::Ignorado),
+        }
+    }
+    tras_devuelto_con(root, pedido, exe)
+}
+
+/// Executes the dictamen's `Reencolar` for a red: the same head goes back
+/// through the one merge point.
+fn reencolar_merge(
+    root: &Path,
+    pedido: &str,
+    d: &Datos,
+    r: &Rojo,
+    pr: u64,
+    exe: &Path,
+) -> Result<Obra, String> {
+    let gestion = root.parent().unwrap_or(root);
+    let encargo = crate::merge_encolar::Encargo {
+        previo: crate::merge_previo::Previo {
+            project: &d.project,
+            root,
+            gestion,
+            pr,
+            head: Some(r.head.as_str()),
+            candados_ok: None,
+            merge_auto: true,
+            git: &GitCli,
+            forja: &relay_git::github::GhCli,
+        },
+        ticket: Some(d.ticket.as_str()),
+        pm: Some(d.pm.as_str()),
+        request_id: Some(pedido),
+        sin_rojo: None,
+        relay: exe,
+    };
+    match crate::merge_encolar::encolar_merge(&encargo)? {
+        crate::merge_encolar::Salida::Encolado(gate) => Ok(Obra::Reencolado { gate }),
+        crate::merge_encolar::Salida::Rechazado(m) | crate::merge_encolar::Salida::Pendiente(m) => {
+            Err(m)
+        }
+    }
 }
 
 /// Rojo solo mecánico: corre el retoque en el worktree, commitea el arreglo y
@@ -803,6 +914,145 @@ mod pruebas {
                     evidencia: "sin test".into(),
                 },
             ]
+        );
+    }
+
+    fn base() -> crate::reencolar::Hechos {
+        crate::reencolar::Hechos {
+            origen_merge: true,
+            aprobada: true,
+            seleccion: Some(vec!["pagos.Cobro.test_cobra".into()]),
+            fallos: vec!["otro.Modulo.test_rompe".into()],
+            autorizado: true,
+            ..crate::reencolar::Hechos::default()
+        }
+    }
+
+    #[test]
+    fn un_rojo_ajeno_firmado_y_verde_reencola() {
+        use crate::reencolar::{decidir, Decision};
+        assert_eq!(decidir(&base()), Decision::Reencolar);
+    }
+
+    #[test]
+    fn un_rojo_de_la_seleccion_va_al_rework() {
+        use crate::reencolar::{decidir, Decision, Hechos};
+        let h = Hechos {
+            fallos: vec!["pagos.Cobro.test_cobra".into()],
+            ..base()
+        };
+        assert_eq!(decidir(&h), Decision::Rework);
+    }
+
+    #[test]
+    fn sin_firma_o_al_tercer_rojo_va_al_rework() {
+        use crate::reencolar::{decidir, Decision, Hechos, TOPE_REENCOLADOS};
+        assert_eq!(
+            decidir(&Hechos {
+                aprobada: false,
+                ..base()
+            }),
+            Decision::Rework
+        );
+        assert_eq!(
+            decidir(&Hechos {
+                rojos: TOPE_REENCOLADOS + 1,
+                ..base()
+            }),
+            Decision::Rework
+        );
+    }
+
+    #[test]
+    fn sin_resultados_o_main_nuevo_reencolan_sin_atribuir() {
+        use crate::reencolar::{decidir, Decision, Hechos};
+        assert_eq!(
+            decidir(&Hechos {
+                sin_resultados: true,
+                fallos: Vec::new(),
+                ..base()
+            }),
+            Decision::Reencolar
+        );
+        assert_eq!(
+            decidir(&Hechos {
+                main_avanzo: true,
+                fallos: vec!["pagos.Cobro.test_cobra".into()],
+                ..base()
+            }),
+            Decision::Reencolar
+        );
+    }
+
+    #[test]
+    fn un_rojo_de_base_reencola_hasta_el_tope_y_luego_no() {
+        use crate::reencolar::{decidir, Decision, Hechos, TOPE_REENCOLADOS};
+        let h = Hechos {
+            heredado: true,
+            ..base()
+        };
+        assert_eq!(decidir(&h), Decision::Reencolar);
+        assert_eq!(
+            decidir(&Hechos {
+                rojos: TOPE_REENCOLADOS + 1,
+                ..h
+            }),
+            Decision::Nada("rojo de base tras el tope de reencolados".into())
+        );
+    }
+
+    #[test]
+    fn sin_entrega_verde_no_reencola_ni_sin_resultados_ni_con_main_nuevo() {
+        use crate::reencolar::{decidir, Decision, Hechos};
+        for h in [
+            Hechos {
+                sin_resultados: true,
+                seleccion: None,
+                ..base()
+            },
+            Hechos {
+                main_avanzo: true,
+                seleccion: None,
+                ..base()
+            },
+        ] {
+            assert_eq!(decidir(&h), Decision::Rework, "{h:?}");
+        }
+    }
+
+    #[test]
+    fn propio_solo_con_true_o_un_buzon_con_texto() {
+        let propio = |p: Value| propio_de(Some(&serde_json::json!({"propio": p})));
+        assert!(propio(Value::Bool(true)));
+        assert!(propio(serde_json::json!("PO")));
+        assert!(!propio(Value::Bool(false)));
+        assert!(!propio(serde_json::json!(0)));
+        assert!(!propio(Value::Null));
+        assert!(!propio_de(Some(&serde_json::json!({}))));
+        assert!(!propio_de(None));
+    }
+
+    #[test]
+    fn una_devolucion_que_no_vino_del_merge_no_reacciona() {
+        use crate::reencolar::{decidir, Decision, Hechos};
+        assert_eq!(
+            decidir(&Hechos {
+                origen_merge: false,
+                ..base()
+            }),
+            Decision::Nada("la devolución no vino del gate de merge".into())
+        );
+    }
+
+    #[test]
+    fn un_tercero_no_reacciona() {
+        use crate::reencolar::{decidir, Decision, Hechos};
+        assert_eq!(
+            decidir(&Hechos {
+                autorizado: false,
+                ..base()
+            }),
+            Decision::Nada("solo el PM del pedido o el PO reaccionan a este rojo".into())
         );
     }
 }

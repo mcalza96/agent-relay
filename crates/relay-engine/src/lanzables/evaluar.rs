@@ -57,6 +57,17 @@ pub struct Proyeccion {
     pub alertas: BTreeMap<String, Vec<String>>,
 }
 
+impl Proyeccion {
+    /// Tickets closed for dependency filtering: written closed, archived,
+    /// integrated, plus the dropped ones (a dropped ticket is no work).
+    #[must_use]
+    pub fn cerradas_para(&self) -> BTreeSet<String> {
+        let mut cerradas = self.cerrados.clone();
+        cerradas.extend(self.dropped.iter().cloned());
+        cerradas
+    }
+}
+
 /// Machine quota resolved by the feeder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cupo {
@@ -162,7 +173,7 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
     } else if let Some(siguiente) = c.parte_anterior.clone() {
         motivo = Some(Motivo::ParteAnterior { siguiente });
     } else {
-        let cerradas = cerradas_para(proyeccion);
+        let cerradas = proyeccion.cerradas_para();
         let deps = deps_fila(&c.depende, &c.ticket, &cerradas);
         // Declared in the ticket file but not in the STATUS cell: the
         // discrepancy itself blocks, with its own motive (never silence).
@@ -215,7 +226,7 @@ fn espera_ajena(proyeccion: &Proyeccion, c: &Candidato) -> bool {
     if sin_lanzar(&c.celdas) || c.parte_anterior.is_some() || c.congelado.is_some() {
         return true;
     }
-    let cerradas = cerradas_para(proyeccion);
+    let cerradas = proyeccion.cerradas_para();
     if !deps_fila(&c.depende, &c.ticket, &cerradas).is_empty()
         || c.declarada
             .iter()
@@ -224,11 +235,4 @@ fn espera_ajena(proyeccion: &Proyeccion, c: &Candidato) -> bool {
         return true;
     }
     !espera(&c.espera).0.is_empty()
-}
-
-/// Tickets closed for a candidate: `cerrados` plus terminal `dropped` rows.
-fn cerradas_para(proyeccion: &Proyeccion) -> BTreeSet<String> {
-    let mut cerradas = proyeccion.cerrados.clone();
-    cerradas.extend(proyeccion.dropped.iter().cloned());
-    cerradas
 }
