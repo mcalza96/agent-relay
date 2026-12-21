@@ -417,7 +417,10 @@ lentes = ["inverso", "comportamiento"]
 # LENTE-NUCLEO (HECHOS-REGISTRO): lentes extra que corren SOLO en heads que tocan una
 # zona [firma], después de `lentes` y sin contar contra `n`. En sombra: su
 # Revisado se mide, pero el veredicto combinado no lo lee hasta FIRMA-ZONAS.
-lentes_zona = ["nucleo"]
+# LENTES-SIN-NUCLEO (dueño 2026-12-21): apagada mientras sea sombra; gastaba
+# un tercio de los tokens de lentes (13,8 M en 83 sesiones desde el 20-12) con
+# recall 54 %. Se vuelve a declarar cuando su veredicto decida.
+lentes_zona = []
 # REVISORES-MEDIDOS (#2152): `relay metricas` mide las lentes contra las
 # devoluciones humanas sobre los últimos `ventana` heads comparables y dice si
 # cumplen este criterio de salida (solo informa; no cambia ningún gate).
