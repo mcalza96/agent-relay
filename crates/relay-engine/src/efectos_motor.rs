@@ -141,6 +141,37 @@ impl Ejecutor for EfectosMotor<'_> {
         crate::revisores::detener_ronda(self.raiz, pedido, &crate::revisores::detener_sesion)
     }
 
+    fn cerrar_pr(&self, pedido: &str) -> Result<(), String> {
+        let datos = crate::receipt_base::show(self.raiz, pedido).unwrap_or(Value::Null);
+        let Some(pr) = datos.get("pr").and_then(Value::as_u64).filter(|n| *n > 0) else {
+            return Ok(());
+        };
+        let proyecto = datos.get("project").and_then(Value::as_str).unwrap_or("");
+        if proyecto.is_empty() {
+            return Ok(());
+        }
+        // A newer live receipt of the same PR owns it: closing would kill the
+        // rework that replaced this request.
+        let otra_viva = relay_log::receipts_at(self.raiz).into_iter().any(|(id, d)| {
+            id != pedido
+                && d.get("pr").and_then(Value::as_u64) == Some(pr)
+                && !relay_log::consultas::es_final(
+                    d.get("status").and_then(Value::as_str).unwrap_or(""),
+                )
+        });
+        if otra_viva {
+            return Ok(());
+        }
+        let mut gh = relay_git::GhCli;
+        relay_git::retirar_pr(
+            &mut gh,
+            proyecto,
+            pr,
+            &format!("Pedido {pedido} descartado: se cierra su PR."),
+        )
+        .map(|_| ())
+    }
+
     fn situacion_ticket(&self, ticket: &str) -> Situacion {
         situacion_con(self.raiz, ticket, &self.lecturas())
     }

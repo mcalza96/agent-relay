@@ -98,6 +98,33 @@ fn refused_write_writes_nothing() {
 const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const OTRO: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
+/// CAUSAS-Y-DESCARTE: a discard is terminal for its PR too: the transition
+/// queues the close in the outbox, once (a repeat is idempotent).
+#[test]
+fn a_discard_queues_the_pr_close_once() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path();
+    let mut base = valor(conectar(&ruta_db(raiz)));
+    valor(escribir(&mut base, raiz, &recibo("pending")));
+    let mut descarte = recibo("descartado");
+    descarte["motivo"] = json!("test");
+    valor(escribir(&mut base, raiz, &descarte));
+    let cierres = |base: &Connection| -> Vec<(String, Value)> {
+        outbox(base)
+            .into_iter()
+            .filter(|(d, _)| d == "cerrar-pr")
+            .collect()
+    };
+    assert_eq!(cierres(&base).len(), 1, "{:?}", cierres(&base));
+    assert_eq!(cierres(&base)[0].1["pedido"], ID);
+    valor(escribir(&mut base, raiz, &descarte));
+    assert_eq!(
+        cierres(&base).len(),
+        1,
+        "un descarte repetido no duplica el cierre"
+    );
+}
+
 fn con_pr(head: &str) -> Value {
     let mut datos = recibo("delivered");
     datos["pr"] = json!(7);

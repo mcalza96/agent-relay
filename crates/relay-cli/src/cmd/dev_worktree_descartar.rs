@@ -30,7 +30,6 @@ use relay_engine::delivery::{live_entry, resolve};
 use relay_engine::lanzamiento::entrada;
 use relay_engine::sesion_dev::{exigir_idle, harness_propio};
 use relay_engine::stuck::{self, DISCARDED_STATUS};
-use relay_gate::tree::pr_abierta;
 use relay_git::arbol::{Git, GitCli};
 use relay_request::candado::candado_lanzar;
 use relay_request::identidad::IDENTIDAD;
@@ -419,38 +418,6 @@ fn otra_entrega_viva(root: &Path, id: &str) -> bool {
     vivas.len() > 1 || vivas.iter().any(|p| p.as_str() != id)
 }
 
-/// Refuses to discard the current owner of an open PR (DESCARTAR-PEDIDO-VIVO):
-/// the PM abandons on purpose by closing the PR first (`gh pr close`), never
-/// by a flag. The owner is the newest delivered receipt registering the PR,
-/// the live set the merge queue itself uses ([`relay_request::recibos::pedidos_de_pr`]);
-/// older ones are predecessors the motor already replaces. The forge is the
-/// only source of the PR state (no projection stores it), read through the
-/// shared seam; an unreadable answer is doubt and refuses like an open PR.
-fn exigir_pr_cerrada(root: &Path, id: &str, entry: &Value, data: &Value) -> Result<(), String> {
-    let Some(pr) = data.get("pr").and_then(Value::as_u64).filter(|n| *n > 0) else {
-        return Ok(());
-    };
-    if relay_request::recibos::pedidos_de_pr(root, pr)
-        .last()
-        .map(String::as_str)
-        != Some(id)
-    {
-        return Ok(());
-    }
-    let project = Path::new(texto(entry, "project"));
-    match pr_abierta(project, pr) {
-        Some(false) => Ok(()),
-        Some(true) => Err(format!(
-            "la PR #{pr} sigue abierta y el pedido {id} es su dueño vigente: \
-             cierra la PR #{pr} primero (gh pr close {pr}); después repite descartar"
-        )),
-        None => Err(format!(
-            "no se pudo leer el estado de la PR #{pr} del pedido {id}: si sigue abierta, \
-             cierra la PR #{pr} primero (gh pr close {pr}); después repite descartar"
-        )),
-    }
-}
-
 /// A pending or superseded delivery is retired over its commit.
 fn con_entrega(
     root: &Path,
@@ -487,7 +454,7 @@ fn con_entrega(
                 root.display()
             ));
         }
-        "delivered" => exigir_pr_cerrada(root, id, &entry, &data)?,
+        "delivered" => {}
         "superseded" => {}
         "en_gate" if !gate_vivo(root, id) => {}
         "en_gate" => return Err("su gate corre o está en cola; espera el veredicto".into()),
@@ -513,8 +480,23 @@ fn con_entrega(
     }
     exigir_idle(root, &entry, Some(&data), &harness_propio(&project))?;
     let dir = Path::new(texto(&entry, "directory"));
-    if dir.exists() && !marker_coincide(metadata(dir)?.as_ref(), &entry) {
-        return Err("metadata no coincide".into());
+    if dir.exists() {
+        let marca = metadata(dir)?;
+        if marca.is_some() && !marker_coincide(marca.as_ref(), &entry) {
+            return Err("metadata no coincide".into());
+        }
+        if marca.is_none() {
+            // A failed preparation can leave an empty dir (no `.git`, no
+            // marker): it is not someone else's worktree, so it is removed
+            // instead of blocking the discard forever.
+            let vacio = std::fs::read_dir(dir)
+                .map(|mut d| d.next().is_none())
+                .unwrap_or(false);
+            if !vacio {
+                return Err("metadata no coincide".into());
+            }
+            std::fs::remove_dir(dir).map_err(|e| e.to_string())?;
+        }
     }
     let extra = preview_extra(git, &entry, &data)?;
     let conservadas = retirar_restos(root, git, &entry, Some(&tip), extra.as_deref())?;
@@ -612,7 +594,7 @@ pub fn descartar_con(
 ) -> Result<Value, String> {
     let explicita = match causa_pm.map(str::trim).filter(|c| !c.is_empty()) {
         Some(c) => Some(
-            relay_log::parse_relaunch_cause(c)
+            relay_log::parse_revision_cause(c)
                 .ok_or_else(relay_log::discard_usage)?
                 .to_string(),
         ),
@@ -638,7 +620,7 @@ pub fn descartar_con(
         .and_then(|r| r.get("causa"))
         .and_then(Value::as_str)
         .filter(|c| {
-            relay_log::parse_relaunch_cause(c).is_some()
+            relay_log::parse_revision_cause(c).is_some()
                 || relay_log::causa_derivada::es_derivada(c)
         })
         .map(str::to_string);
@@ -672,7 +654,7 @@ pub fn descartar_con(
                 .and_then(Value::as_str)
                 .map(str::to_string)
                 .filter(|c| {
-                    relay_log::parse_relaunch_cause(c).is_some()
+                    relay_log::parse_revision_cause(c).is_some()
                         || relay_log::causa_derivada::es_derivada(c)
                 });
             terminalizar_recibo(root, id, stored.as_deref().unwrap_or(cause))?;
@@ -737,7 +719,7 @@ pub fn run(args: &[String]) -> i32 {
     // The cause is optional now: the engine derives it from the recorded
     // fact. An explicit text is still validated (a typo must not pass).
     let causa = flag(args, "--causa");
-    if causa.is_some_and(|c| relay_log::parse_relaunch_cause(c).is_none()) {
+    if causa.is_some_and(|c| relay_log::parse_revision_cause(c).is_none()) {
         eprintln!("{}", relay_log::discard_usage());
         return 2;
     }
@@ -902,5 +884,24 @@ mod pruebas {
             entrada.is_none_or(|e| e.suffix == ".json.discarded"),
             "no queda fila viva en la cola"
         );
+    }
+
+    /// CAUSAS-Y-DESCARTE: the cause of a review return is a discard cause
+    /// too, so a request returned by `revision-calidad` is discarded with its
+    /// real cause instead of forcing a different one.
+    #[test]
+    fn descartar_acepta_la_causa_de_revision() {
+        let dir = buzon();
+        let root = dir.path();
+        encolar(root, "P-2", "encolado");
+        let hecho = descartar_con(
+            root,
+            "P-2",
+            Some("revision-calidad"),
+            false,
+            &relay_git::arbol::FalsoGit::default(),
+        )
+        .expect("la causa de revisión se acepta");
+        assert_eq!(hecho["causa"], "revision-calidad");
     }
 }

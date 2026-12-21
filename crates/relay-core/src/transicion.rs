@@ -493,16 +493,18 @@ fn detener_ultimo(p: &Pedido) -> Vec<Efecto> {
 }
 
 /// Effects of a terminal transition: stop the latest attempt's session and
-/// the request's reviewers, and retire the request's worktree. All are
-/// deduplicated by their outbox key (WORKTREE-AL-CERRAR: one effect, shared
-/// by close and discard; REVISOR-MUERE-CON-PEDIDO: the reviewers stop
-/// before their worktree goes).
+/// the request's reviewers, retire the request's worktree and close its PR.
+/// All are deduplicated by their outbox key (WORKTREE-AL-CERRAR: one effect,
+/// shared by close and discard; REVISOR-MUERE-CON-PEDIDO: the reviewers stop
+/// before their worktree goes; CAUSAS-Y-DESCARTE: one discard policy, the PR
+/// closes as a terminal effect in both entry points).
 fn terminales(p: &Pedido) -> Vec<Efecto> {
     let mut efectos = detener_ultimo(p);
     efectos.push(Efecto::StopReviewers);
     efectos.push(Efecto::RetirarWorktree {
         pedido: p.id().clone(),
     });
+    efectos.push(Efecto::CerrarPr);
     efectos
 }
 

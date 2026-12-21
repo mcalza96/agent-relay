@@ -99,9 +99,31 @@ impl Ejecutor for Escritor {
     fn despertar(&self, _: &str) {}
 }
 
+/// Executor double that counts the PR closes it was asked for.
+#[derive(Default)]
+struct Forja {
+    cierres: std::cell::Cell<usize>,
+}
+
+impl Ejecutor for Forja {
+    fn buzon_de_rol(&self, _: &str) -> Option<String> {
+        None
+    }
+    fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn libre_gb(&self, _: &std::path::Path) -> f64 {
+        f64::INFINITY
+    }
+    fn despertar(&self, _: &str) {}
+    fn cerrar_pr(&self, _pedido: &str) -> Result<(), String> {
+        self.cierres.set(self.cierres.get() + 1);
+        Ok(())
+    }
+}
+
 #[test]
-fn discarded_order_queues_its_retire_and_it_is_delivered_once() {
-    let mundo = Mundo::nuevo();
+fn discarded_order_queues_its_retire_and_it_is_delivered_once() {    let mundo = Mundo::nuevo();
     assert_eq!(mundo.entregas(), vec![None], "una fila pendiente");
     let primera = mundo.pasa(0);
     assert!(
@@ -115,4 +137,30 @@ fn discarded_order_queues_its_retire_and_it_is_delivered_once() {
         !segunda.iter().any(|l| l.starts_with("retirar:")),
         "lines: {segunda:?}"
     );
+}
+
+/// CAUSAS-Y-DESCARTE: the discard queues the PR close too, and the drainer
+/// asks the forge once; a second pass over the delivered row asks nothing.
+#[test]
+fn discarded_order_queues_its_pr_close_and_it_is_delivered_once() {
+    let mundo = Mundo::nuevo();
+    let entregas = || -> Vec<Option<String>> {
+        let mut stmt = mundo
+            .base
+            .prepare(
+                "SELECT entregado_ts FROM outbox WHERE destinatario = 'cerrar-pr' ORDER BY rowid",
+            )
+            .expect("query");
+        stmt.query_map([], |f| f.get(0))
+            .expect("filas")
+            .map(|f| f.expect("fila"))
+            .collect()
+    };
+    assert_eq!(entregas(), vec![None], "una fila pendiente");
+    let forja = Forja::default();
+    entregar_avisos(&mundo.base, &mundo.raiz, T0, &forja).expect("entregar");
+    assert_eq!(forja.cierres.get(), 1, "una sola petición de cierre");
+    assert_eq!(entregas(), vec![Some(relay_core::fmt_cuando(T0))]);
+    entregar_avisos(&mundo.base, &mundo.raiz, T0 + 1, &forja).expect("entregar");
+    assert_eq!(forja.cierres.get(), 1, "la fila entregada no se repite");
 }

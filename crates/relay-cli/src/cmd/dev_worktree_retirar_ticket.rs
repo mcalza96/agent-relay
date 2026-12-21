@@ -20,7 +20,7 @@ pub fn retirar_ticket(
     git: &dyn Git,
 ) -> Result<Value, String> {
     let cause =
-        relay_log::parse_relaunch_cause(cause.trim()).ok_or_else(relay_log::discard_usage)?;
+        relay_log::parse_revision_cause(cause.trim()).ok_or_else(relay_log::discard_usage)?;
     let estado = |id: &str| {
         relay_log::receipts_with_path_at(root)
             .into_iter()
@@ -103,14 +103,14 @@ pub fn run(args: &[String]) -> i32 {
         None => None,
     };
     let hecho = match (&root, f("--ticket"), f("--causa"), f("--directorio")) {
-        (Some(r), Some(t), Some(c), _) if relay_log::parse_relaunch_cause(c).is_some() => {
+        (Some(r), Some(t), Some(c), _) if relay_log::parse_revision_cause(c).is_some() => {
             retirar_ticket(r, t, c, &GitCli)
         }
         (Some(_), Some(_), Some(_), _) => Err(relay_log::discard_usage()),
         (Some(r), _, _, Some(d)) => retirar_dir(r, Path::new(d), &GitCli),
         _ => Err(format!(
             "usage: retirar_ticket <root> --ticket T --causa {} | retirar_restos <root> --directorio DIR",
-            relay_log::choice_syntax()
+            relay_log::revision_choice_syntax()
         )),
     };
     match hecho {

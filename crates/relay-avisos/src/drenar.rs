@@ -115,6 +115,14 @@ pub trait Ejecutor {
     fn detener_revisores(&self, _pedido: &str) -> Result<(), String> {
         Ok(())
     }
+    /// Closes the open PR of a terminal `pedido` on the forge, when it still
+    /// owns it (CAUSAS-Y-DESCARTE: one discard policy for both entry
+    /// points). Idempotent: a PR already merged or closed is a success. An
+    /// error keeps the outbox row pending for the next pass. The default
+    /// does nothing, for executors that own no forge.
+    fn cerrar_pr(&self, _pedido: &str) -> Result<(), String> {
+        Ok(())
+    }
     /// Enqueues the reviewer round for `head` of `pedido` (RONDA-POR-HEAD).
     /// The default does nothing, for executors that own no reviewers.
     fn lanzar_revisores(&self, _pedido: &str, _head: &str) -> Result<(), String> {
@@ -376,6 +384,31 @@ fn detener_revisores(
         Err(e) => {
             reporte.omitidas += 1;
             format!("revisores: {} sin detener ({e})", aviso.pedido)
+        }
+    };
+    reporte.lineas.push(linea);
+}
+
+/// Close the PR of a terminal request; a failure stays pending and is
+/// retried on the next pass (CAUSAS-Y-DESCARTE).
+fn cerrar_pr(
+    base: &Connection,
+    cuando: &str,
+    aviso: &Aviso,
+    ejecutor: &dyn Ejecutor,
+    reporte: &mut Reporte,
+) {
+    let hecho = ejecutor
+        .cerrar_pr(&aviso.pedido)
+        .and_then(|()| marcar_entregado(base, cuando, aviso));
+    let linea = match hecho {
+        Ok(()) => {
+            reporte.entregados += 1;
+            format!("cerrar-pr: {}", aviso.pedido)
+        }
+        Err(e) => {
+            reporte.omitidas += 1;
+            format!("cerrar-pr: {} sin cerrar ({e})", aviso.pedido)
         }
     };
     reporte.lineas.push(linea);
@@ -671,6 +704,10 @@ pub fn entregar_avisos(
         }
         if aviso.destinatario == relay_core::efecto::DESTINO_DETENER_REVISORES {
             detener_revisores(base, &cuando, &aviso, ejecutor, &mut reporte);
+            continue;
+        }
+        if aviso.destinatario == relay_core::efecto::DESTINO_CERRAR_PR {
+            cerrar_pr(base, &cuando, &aviso, ejecutor, &mut reporte);
             continue;
         }
         if aviso.destinatario == relay_core::efecto::DESTINO_RETIRAR {

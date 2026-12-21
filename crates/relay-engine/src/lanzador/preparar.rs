@@ -68,6 +68,27 @@ pub fn preparar(
         return Err("el directorio del pedido ya existe sin metadata válida".into());
     }
     let g = |args: &[&str]| git.correr(project, args).map_err(|e| e.to_string());
+    // A retry's inherited branch may live only on origin (a preparation that
+    // failed before creating it locally): resolve it there instead of failing
+    // and leaving an empty worktree dir behind.
+    let rama_origen = if !rama_pr.is_empty()
+        && g(&[
+            "rev-parse",
+            "--verify",
+            &format!("refs/heads/{rama}^{{commit}}"),
+        ])
+        .is_err()
+        && g(&[
+            "rev-parse",
+            "--verify",
+            &format!("refs/remotes/origin/{rama}^{{commit}}"),
+        ])
+        .is_ok()
+    {
+        format!("origin/{rama}")
+    } else {
+        rama.clone()
+    };
     // DELIVER-NATIVE-UNBLOCK C2: a `--retry <sha>` worktree resumes at the
     // rescued commit; its base is the parent, so the rescued head delivers.
     let rescate = texto(entry, "retry_sha");
@@ -86,7 +107,7 @@ pub fn preparar(
     let base = if let Some(base) = base_rescate {
         base
     } else if !rama_pr.is_empty() {
-        g(&["rev-parse", &format!("refs/heads/{rama}^{{commit}}")])?
+        g(&["rev-parse", &format!("{rama_origen}^{{commit}}")])?
     } else {
         main.clone()
     };
@@ -96,7 +117,7 @@ pub fn preparar(
     // branch wins only when it does.
     if !rama_pr.is_empty() {
         if let Some(sha) = rescate_sha.as_deref() {
-            let rama_ref = format!("refs/heads/{rama}");
+            let rama_ref = rama_origen.clone();
             match relay_git::ancestro(git, project, sha, &rama_ref) {
                 Ok(true) => {}
                 Ok(false) => {
@@ -124,8 +145,19 @@ pub fn preparar(
     if rama_pr.is_empty() {
         let inicio = rescate_sha.as_deref().unwrap_or(&base);
         g(&["worktree", "add", "-b", &rama, &ds, inicio])?;
-    } else {
+    } else if rama_origen == rama {
         g(&["worktree", "add", "--force", &ds, &rama])?;
+    } else {
+        // The branch only lived on origin: create the local one tracking it.
+        g(&[
+            "worktree",
+            "add",
+            "--force",
+            "-b",
+            &rama,
+            &ds,
+            &rama_origen,
+        ])?;
     }
     // REINTENTO-AL-DIA: a tree that resumes earlier work (a rescued head or
     // an inherited PR branch) starts with fresh main merged in, so the dev
