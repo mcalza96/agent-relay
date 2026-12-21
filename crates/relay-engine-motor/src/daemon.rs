@@ -887,6 +887,9 @@ mod pasada_compartida {
     use relay_engine_servicio::legacy_pass::{ChildOutcome, ChildRunner};
     use std::path::{Path, PathBuf};
 
+    /// Clock of the pass under test.
+    const AHORA: i64 = 1_800_000_000;
+
     struct SinAvisos;
     impl Avisar for SinAvisos {
         fn avisar(&mut self, _: &Path, _: &str, _: &str, _: Option<&str>, _: &str, _: &str) {}
@@ -921,7 +924,11 @@ mod pasada_compartida {
         )
         .unwrap();
         std::fs::write(epic.join("tickets/S-1.md"), "# S-1\nestado: semilla\n").unwrap();
-        drop(relay_log::conectar(&relay_log::ruta_db(&gestion.join("inbox"))).unwrap());
+        let base = relay_log::conectar(&relay_log::ruta_db(&gestion.join("inbox"))).unwrap();
+        // The day's low-disk notice counts as sent: on a machine under the
+        // floor the pass would otherwise size the real home with `du`.
+        let dia = &relay_core::fmt_cuando(AHORA)[..10];
+        relay_log::buzon::reservar(&base, "claude", &format!("disco-bajo:{dia}")).unwrap();
         (repo, gestion)
     }
 
@@ -955,7 +962,7 @@ mod pasada_compartida {
         let fuente: Vec<(f64, f64)> = Vec::new();
         let _ = tick(Tick {
             casa: &casa,
-            ahora: 1_800_000_000.0,
+            ahora: AHORA as f64,
             sin_latido_min: super::SIN_LATIDO_MIN,
             drenar: true,
             fuente: &fuente,
