@@ -52,7 +52,7 @@ fn escenario(mapa: &str, en_proyecto: &[&str]) -> (tempfile::TempDir, PathBuf, P
 }
 
 fn mapa_toml(alta: &str, max_chars: u64, timeout_s: u64) -> String {
-    format!("[mapa]\ncomando = \"echo lanzamiento\"\nalta = {alta}\nmax_chars = {max_chars}\ntimeout_s = {timeout_s}\n")
+    format!("[mapa]\nalta = {alta}\nmax_chars = {max_chars}\ntimeout_s = {timeout_s}\n")
 }
 
 fn alta(g: &Path) -> std::process::Output {
@@ -146,7 +146,7 @@ fn ticket_sin_files_imprime_el_mapa_cuando_el_primero_nombra_archivos() {
 fn sin_mapa_alta_o_con_comando_inexistente_el_alta_pasa_identica() {
     // Sin clave `alta` en [mapa].
     let (_tmp, g, _proyecto) = escenario(
-        "[mapa]\ncomando = \"echo lanzamiento\"\nmax_chars = 4000\ntimeout_s = 10\n",
+        "[mapa]\nmax_chars = 4000\ntimeout_s = 10\n",
         &["src/existe.rs"],
     );
     let salida = alta(&g);

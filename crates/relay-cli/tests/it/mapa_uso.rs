@@ -53,7 +53,7 @@ impl Mundo {
         std::fs::create_dir_all(home.join(".local/share/opencode")).unwrap();
         std::fs::write(
             wt.join(".agent-relay/proyecto.toml"),
-            format!("[mapa]\ncomando = \"true\"\n{config_mapa}max_chars = 4000\ntimeout_s = 10\n"),
+            format!("[mapa]\n{config_mapa}max_chars = 4000\ntimeout_s = 10\n"),
         )
         .unwrap();
         std::fs::write(
