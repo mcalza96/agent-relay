@@ -230,7 +230,8 @@ fn a_missing_predecessor_is_refused_with_its_message() {
     let id = encolar_b(&m);
     assert!(!decidir(&m, &id), "a typo is not a wait");
     assert_eq!(
-        relay_engine::launch_check::refusal(&m.gestion, "B", false),
+        relay_engine::launch_check::rechazo_de_pedido(&m.gestion, "B", Some("B"), false)
+            .map(|r| r.mensaje("B")),
         Some("dependencia inexistente NOPE: corrige la fila".to_string())
     );
 }

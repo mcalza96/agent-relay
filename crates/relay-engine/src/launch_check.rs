@@ -265,19 +265,6 @@ impl Rechazo {
     }
 }
 
-/// The launch check of `ticket`: the one dependency truth shared by the
-/// launch and the queued order waiting on it. `None` when it may launch.
-///
-/// One row in `epic-*/STATUS.md` is required (none and several refuse),
-/// then seeds and out-of-order children refuse, then predecessors (over
-/// every own row): a cited owner exception admits them, references are
-/// not predecessors, and a predecessor with no row anywhere is
-/// fail-closed. `retry` skips the written state, never the rules above.
-#[must_use]
-pub fn rechazo_de(gestion: &Path, ticket: &str, retry: bool) -> Option<Rechazo> {
-    rechazo_de_con(gestion, ticket, true, retry)
-}
-
 /// The launch check of request `id` for `ticket`: the one verdict the tick
 /// reads for its wait and its launch. A review request (`REV-…`) skips the
 /// ordering rules of its ticket (seed, sibling order, predecessors): Depende
@@ -302,8 +289,8 @@ pub fn rechazo_de_pedido(
     )
 }
 
-/// [`rechazo_de`] with the dependency ordering switchable: only a review
-/// request turns it off, and it is the one place that reads it.
+/// [`rechazo_de_pedido`] with the dependency ordering switchable: only a
+/// review request turns it off, and it is the one place that reads it.
 fn rechazo_de_con(gestion: &Path, ticket: &str, ordena: bool, retry: bool) -> Option<Rechazo> {
     let filas = board_rows(gestion);
     let mut by_ticket: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
@@ -361,13 +348,6 @@ fn rechazo_de_con(gestion: &Path, ticket: &str, ordena: bool, retry: bool) -> Op
     estado_escrito(cell(&own[0], 3))
         .filter(|e| NOT_LAUNCHABLE.contains(&e.as_str()))
         .map(Rechazo::Estado)
-}
-
-/// The launch refusal for `ticket`, or `None` when it may launch: the
-/// message of [`rechazo_de`].
-#[must_use]
-pub fn refusal(gestion: &Path, ticket: &str, retry: bool) -> Option<String> {
-    rechazo_de(gestion, ticket, retry).map(|r| r.mensaje(ticket))
 }
 
 /// Whether any `epic-*/STATUS.md` exists (fixtures without a gestion skip the row check).
@@ -529,7 +509,7 @@ pub fn existe_ticket(gestion: &Path, ticket: &str) -> bool {
 /// Row-creation data when the ticket has no STATUS row: the `status.py alta`
 /// inputs, so the caller creates it instead of refusing. `None` with a row
 /// (never duplicates) or without any STATUS table (fixtures skip the check,
-/// like `refusal`).
+/// like `rechazo_de_pedido`).
 #[must_use]
 pub fn falta_fila(gestion: &Path, ticket: &str) -> Option<Value> {
     if !has_status(gestion) || ticket.is_empty() {

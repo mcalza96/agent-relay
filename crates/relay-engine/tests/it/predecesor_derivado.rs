@@ -22,7 +22,8 @@ fn a_closed_delivery_closes_the_predecessor_whatever_the_cell_says() {
     for t in ["PRED-1", "SUC-1"] {
         std::fs::write(g.join(format!("epic-x/tickets/{t}.md")), format!("# {t}\n")).unwrap();
     }
-    let rechazo = relay_engine::launch_check::refusal(&g, "SUC-1", false);
+    let rechazo = relay_engine::launch_check::rechazo_de_pedido(&g, "SUC-1", Some("SUC-1"), false)
+        .map(|r| r.mensaje("SUC-1"));
     assert!(
         rechazo
             .as_deref()
@@ -35,7 +36,8 @@ fn a_closed_delivery_closes_the_predecessor_whatever_the_cell_says() {
         r#"{"id":"PRED-1--PM-x--20261208000000-1","ticket":"PRED-1","status":"closed","pr":"1364"}"#,
     )
     .unwrap();
-    let rechazo = relay_engine::launch_check::refusal(&g, "SUC-1", false);
+    let rechazo = relay_engine::launch_check::rechazo_de_pedido(&g, "SUC-1", Some("SUC-1"), false)
+        .map(|r| r.mensaje("SUC-1"));
     assert!(
         !rechazo.as_deref().unwrap_or("").contains("predecesor"),
         "{rechazo:?}"
@@ -66,7 +68,8 @@ fn a_receipt_without_ticket_is_read_by_its_id() {
         r#"{"id":"PRED-1--PM-x--20261208000000-1","status":"closed","pr":1364}"#,
     )
     .unwrap();
-    let rechazo = relay_engine::launch_check::refusal(&g, "SUC-1", false);
+    let rechazo = relay_engine::launch_check::rechazo_de_pedido(&g, "SUC-1", Some("SUC-1"), false)
+        .map(|r| r.mensaje("SUC-1"));
     assert!(
         !rechazo.as_deref().unwrap_or("").contains("predecesor"),
         "{rechazo:?}"
@@ -92,7 +95,8 @@ fn a_dropped_predecessor_does_not_hold_the_launch() {
     for t in ["PRED-1", "SUC-1"] {
         std::fs::write(g.join(format!("epic-x/tickets/{t}.md")), format!("# {t}\n")).unwrap();
     }
-    let rechazo = relay_engine::launch_check::refusal(&g, "SUC-1", false);
+    let rechazo = relay_engine::launch_check::rechazo_de_pedido(&g, "SUC-1", Some("SUC-1"), false)
+        .map(|r| r.mensaje("SUC-1"));
     assert!(
         !rechazo.as_deref().unwrap_or("").contains("predecesor"),
         "{rechazo:?}"

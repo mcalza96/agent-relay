@@ -321,10 +321,15 @@ fn reunir<D: Diffs>(
 /// was discarded (or superseded) and nothing newer runs. Attempts are
 /// ordered by `(created, id)`, the order `devolucion::previas` reads, so an
 /// older delivered part never hides a discarded one, and a delivery after a
-/// discard keeps the ticket out.
+/// discard keeps the ticket out. A review round is never an attempt of the
+/// ticket it reviews: it carries that ticket but delivers nothing, so its
+/// discard neither discards the ticket nor hides a real one.
 fn discarded_tickets(recibos: &BTreeMap<String, Value>) -> BTreeSet<String> {
     let mut ultimo: BTreeMap<&str, ((&str, &str), &str)> = BTreeMap::new();
     for (id, datos) in recibos {
+        if crate::revisores::es_revision(datos) {
+            continue;
+        }
         let Some(ticket) = datos.get("ticket").and_then(Value::as_str) else {
             continue;
         };
@@ -530,5 +535,31 @@ mod tests {
         );
         assert_eq!(next(&u), Some(("p2".into(), false, Vec::new())));
         assert_eq!(siguiente_parte(p, "OTRO", &u, &S), None);
+    }
+
+    /// A discarded review round is not the ticket's latest attempt: it
+    /// carries the reviewed ticket, and the delivered dev receipt stands.
+    #[test]
+    fn a_discarded_review_round_does_not_discard_the_ticket() {
+        let mut recibos = BTreeMap::from([
+            (
+                "T-1--PM-x--20261220000000-1".to_string(),
+                serde_json::json!({"id": "T-1--PM-x--20261220000000-1", "ticket": "T-1", "status": "delivered", "created": "2026-12-20T00:00:00Z"}),
+            ),
+            (
+                "REV-T-1--0123456789ab--inverso".to_string(),
+                serde_json::json!({"id": "REV-T-1--0123456789ab--inverso", "rol": "revisor", "ticket": "T-1", "status": "descartado", "created": "2026-12-20T01:00:00Z"}),
+            ),
+        ]);
+        assert!(discarded_tickets(&recibos).is_empty());
+        // The dev's own discard after the delivery still counts.
+        recibos.insert(
+            "T-1--PM-x--20261220020000-1".to_string(),
+            serde_json::json!({"id": "T-1--PM-x--20261220020000-1", "ticket": "T-1", "status": "discarded", "created": "2026-12-20T02:00:00Z"}),
+        );
+        assert_eq!(
+            discarded_tickets(&recibos),
+            BTreeSet::from(["T-1".to_string()])
+        );
     }
 }

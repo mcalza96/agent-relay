@@ -3,7 +3,9 @@
 
 #![allow(clippy::unwrap_used)]
 
-use relay_engine::launch_check::{check_launch, cites_exception, falta_fila, refusal, ticket_of};
+use relay_engine::launch_check::{
+    check_launch, cites_exception, falta_fila, rechazo_de_pedido, ticket_of,
+};
 use std::path::Path;
 
 const HEAD: &str =
@@ -25,7 +27,7 @@ fn gestion(rows: &[(&str, &str, &str)]) -> tempfile::TempDir {
 }
 
 fn check(g: &Path, ticket: &str) -> Option<String> {
-    refusal(g, ticket, false)
+    rechazo_de_pedido(g, ticket, Some(ticket), false).map(|r| r.mensaje(ticket))
 }
 
 fn gestion_con_tickets(rows: &[(&str, &str, &str)], tickets: &[(&str, &str)]) -> tempfile::TempDir {
@@ -62,7 +64,10 @@ fn a_closed_row_refuses_and_a_retry_launches() {
     assert!(check(g.path(), "EJ-C")
         .unwrap()
         .contains("está en «closed»; no es lanzable"));
-    assert_eq!(refusal(g.path(), "EJ-C", true), None);
+    assert_eq!(
+        rechazo_de_pedido(g.path(), "EJ-C", Some("EJ-C"), true),
+        None
+    );
 }
 
 #[test]
@@ -240,8 +245,9 @@ fn semilla_se_rechaza_y_sin_ella_pasa() {
         check(g.path(), "SEM-A").unwrap(),
         "SEM-A es semilla: detalla el ticket y borra `estado: semilla` antes de lanzar"
     );
-    assert!(refusal(g.path(), "SEM-A", true)
+    assert!(rechazo_de_pedido(g.path(), "SEM-A", Some("SEM-A"), true)
         .unwrap()
+        .mensaje("SEM-A")
         .contains("es semilla"));
     // Without the line the same ticket launches (its predecessor is closed).
     let cerrada = gestion_con_tickets(
@@ -288,8 +294,9 @@ fn segundo_hijo_sin_depende_se_rechaza_y_primero_pasa() {
         "HIJO-C es hijo 3 de epic-x/tickets/MADRE.md: declara Depende (al menos el hermano anterior)"
     );
     // `retry` never skips the sibling order.
-    assert!(refusal(g.path(), "HIJO-B", true)
+    assert!(rechazo_de_pedido(g.path(), "HIJO-B", Some("HIJO-B"), true)
         .unwrap()
+        .mensaje("HIJO-B")
         .contains("es hijo 2 de"));
 }
 
