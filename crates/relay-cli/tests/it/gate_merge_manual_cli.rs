@@ -8,45 +8,16 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use relay_core::testkit::repo::git::run as git;
+use relay_core::testkit::repo::Repo;
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 
 const REQUEST_ID: &str = "TK-1--PM-x--001";
 const PR: u64 = 7;
 
-fn git(home: &Path, dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "init.defaultBranch=main",
-        ])
-        .args(args)
-        .env("HOME", home)
-        .env("XDG_CONFIG_HOME", home)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?} in {}: {}",
-        dir.display(),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
 struct Mundo {
-    _tmp: tempfile::TempDir,
+    _repo: Repo,
     app: PathBuf,
     bare: PathBuf,
     gestion: PathBuf,
@@ -61,10 +32,10 @@ struct Mundo {
 
 impl Mundo {
     fn nuevo() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let base: PathBuf = relay_core::fs::canonical(tmp.path()).unwrap();
-        let app = base.join("app");
-        let bare = base.join("origin.git");
+        let mut repo = Repo::new().expect("repo");
+        let base = repo.base().to_path_buf();
+        let app = repo.app().to_path_buf();
+        let bare = repo.origin().to_path_buf();
         let gestion = base.join("gestion");
         let root = gestion.join("inbox");
         let casa = base.join("casa");
@@ -82,19 +53,18 @@ impl Mundo {
         ] {
             std::fs::create_dir_all(dir).unwrap();
         }
+        // The forge is `o/app` at GitHub; the bare `origin` is its local
+        // stand-in, reached through the url rewrite pushes and fetches use.
         git(
-            &home,
-            &base,
-            &["init", "-q", "--bare", "-b", "main", "origin.git"],
-        );
-        git(&home, &app, &["init", "-q", "-b", "main"]);
-        git(
-            &home,
             &app,
-            &["remote", "add", "origin", "https://github.com/o/app.git"],
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://github.com/o/app.git",
+            ],
         );
         git(
-            &home,
             &app,
             &[
                 "config",
@@ -103,26 +73,25 @@ impl Mundo {
             ],
         );
         std::fs::create_dir_all(app.join(".agent-relay")).unwrap();
+        std::fs::create_dir_all(app.join("fx")).unwrap();
         std::fs::write(
-            app.join(".agent-relay/proyecto.toml"),
+            app.join(".agent-relay").join("proyecto.toml"),
             format!(
                 "gate = [\"bash fx/puerta.sh\"]\njunit = [\"r/a.xml\"]\ngestion = '{}'\n[topes]\ngate_tope_s = 60\n",
                 gestion.display()
             ),
         )
         .unwrap();
-        std::fs::create_dir_all(app.join("fx")).unwrap();
         std::fs::write(
-            app.join("fx/puerta.sh"),
+            app.join("fx").join("puerta.sh"),
             "#!/bin/sh\nmkdir -p r\nprintf '%s' '<testsuite tests=\"1\" failures=\"0\" errors=\"0\"><testcase classname=\"m\" name=\"ok\"/></testsuite>' > r/a.xml\n",
         )
         .unwrap();
         relay_gate::arbol_generado::escribir_vigente(&app).unwrap();
         std::fs::write(app.join("a.txt"), "uno\n").unwrap();
-        git(&home, &app, &["add", "-A"]);
-        git(&home, &app, &["commit", "-q", "-m", "base"]);
-        git(&home, &app, &["push", "-q", "origin", "main"]);
-        let main_sha = git(&home, &app, &["rev-parse", "HEAD"]);
+        repo.commit("base").expect("commit base");
+        git(&app, &["push", "-q", "origin", "main"]);
+        let main_sha = repo.head().to_string();
 
         // The delivery on its managed worktree, then the hand merge: PR 7
         // merged on the forge with this head, merge commit on main, pushed.
@@ -131,7 +100,6 @@ impl Mundo {
             std::fs::create_dir_all(parent).unwrap();
         }
         git(
-            &home,
             &app,
             &[
                 "worktree",
@@ -144,12 +112,11 @@ impl Mundo {
             ],
         );
         std::fs::write(directory.join("hecho.txt"), "entrega\n").unwrap();
-        git(&home, &directory, &["add", "hecho.txt"]);
-        git(&home, &directory, &["commit", "-q", "-m", "entrega"]);
-        git(&home, &directory, &["push", "-q", "origin", &branch]);
-        let head = git(&home, &directory, &["rev-parse", "HEAD"]);
+        git(&directory, &["add", "hecho.txt"]);
+        git(&directory, &["commit", "-q", "-m", "entrega"]);
+        git(&directory, &["push", "-q", "origin", &branch]);
+        let head = git(&directory, &["rev-parse", "HEAD"]);
         git(
-            &home,
             &app,
             &[
                 "merge",
@@ -160,9 +127,9 @@ impl Mundo {
                 &branch,
             ],
         );
-        let merge_sha = git(&home, &app, &["rev-parse", "HEAD"]);
-        git(&home, &app, &["push", "-q", "origin", "main"]);
-        git(&home, &app, &["fetch", "-q", "origin"]);
+        let merge_sha = git(&app, &["rev-parse", "HEAD"]);
+        git(&app, &["push", "-q", "origin", "main"]);
+        git(&app, &["fetch", "-q", "origin"]);
 
         // One launch record plus its delivered receipt, and the reap mark
         // so the close does not wait on the stub session.
@@ -227,7 +194,7 @@ impl Mundo {
         .unwrap();
 
         Mundo {
-            _tmp: tmp,
+            _repo: repo,
             app,
             bare,
             gestion,
@@ -247,7 +214,7 @@ impl Mundo {
             self.ghbin.display(),
             std::env::var("PATH").unwrap()
         );
-        let out = Command::new(env!("CARGO_BIN_EXE_relay"))
+        let out = relay_core::testkit::bin::relay!()
             .current_dir(&self.app)
             .args([
                 "gate_cola",
@@ -305,7 +272,7 @@ impl Mundo {
     }
 
     fn bare_main(&self) -> String {
-        git(&self.home, &self.bare, &["rev-parse", "refs/heads/main"])
+        git(&self.bare, &["rev-parse", "refs/heads/main"])
     }
 }
 
@@ -315,12 +282,8 @@ fn a_hand_merged_pr_closes_its_order_without_a_gate_or_a_manual_close() {
     // The hand merge is on the forge (bare main already holds it) but this
     // repo's `origin/main` still points at the pre-merge main: the gate's
     // turn must bring main over before the one close can read the merge.
-    let antes = git(&m.home, &m.app, &["rev-parse", "HEAD^1"]);
-    git(
-        &m.home,
-        &m.app,
-        &["update-ref", "refs/remotes/origin/main", &antes],
-    );
+    let antes = git(&m.app, &["rev-parse", "HEAD^1"]);
+    git(&m.app, &["update-ref", "refs/remotes/origin/main", &antes]);
     let (code, out, err) = m.ejecutar_gate();
     assert_eq!(code, 0, "stdout: {out}\nstderr: {err}");
     assert_eq!(m.fila_estado(), "ok", "the queue row closed: {out}");
