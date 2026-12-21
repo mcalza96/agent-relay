@@ -247,7 +247,7 @@ fn a_dropped_predecessor_launches() {
 }
 
 /// A row citing an owner exception admits the open predecessor: the order
-/// launches like `refusal` says.
+/// launches like `rechazo_de_pedido` says.
 #[test]
 fn an_owner_exception_launches() {
     let m = mundo();

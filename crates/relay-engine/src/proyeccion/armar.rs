@@ -561,5 +561,19 @@ mod tests {
             discarded_tickets(&recibos),
             BTreeSet::from(["T-1".to_string()])
         );
+        // Nor does a later review round hide the dev's own discard: T-2 was
+        // discarded, and its (non-discarded) review round came after it.
+        recibos.insert(
+            "T-2--PM-x--20261220000000-1".to_string(),
+            serde_json::json!({"id": "T-2--PM-x--20261220000000-1", "ticket": "T-2", "status": "discarded", "created": "2026-12-20T00:00:00Z"}),
+        );
+        recibos.insert(
+            "REV-T-2--0123456789ab--inverso".to_string(),
+            serde_json::json!({"id": "REV-T-2--0123456789ab--inverso", "rol": "revisor", "ticket": "T-2", "status": "delivered", "created": "2026-12-20T03:00:00Z"}),
+        );
+        assert_eq!(
+            discarded_tickets(&recibos),
+            BTreeSet::from(["T-1".to_string(), "T-2".to_string()])
+        );
     }
 }
