@@ -24,17 +24,25 @@ fn el_extracto_lleva_solo_lo_del_dev() {
     // Contenido de cada familia, no solo los títulos.
     for frase in [
         "One-shot devs, strictly",
-        "El dev entrega el SHA y reporte en su worktree",
         "## Logbook",
         "Evidence is literal",
-        "No hand-written diffs",
         "El dev no saca capturas",
         "The real output of case X passes",
         "mcview --orient",
-        "Unit by default",
         "Don't re-run the suite",
     ] {
         assert!(texto.contains(frase), "falta «{frase}»:\n{texto}");
+    }
+    // BUROCRACIA-DEV (dueño 2026-12-21): what the dev does not act on stays
+    // out: board states, the report format a machine checks, the Python-era
+    // test protocol, and pasting map outputs.
+    for fuera in [
+        "estado_derivado",
+        "No hand-written diffs",
+        "Unit by default",
+        "pasted as in",
+    ] {
+        assert!(!texto.contains(fuera), "sobra «{fuera}»:\n{texto}");
     }
 }
 
