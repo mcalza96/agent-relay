@@ -209,6 +209,27 @@ fn a_merged_delivery_without_worktree_still_closes() -> Result<(), String> {
     Ok(())
 }
 
+/// RECIBO-TIENE-PR: a receipt with `"pr": null` closes like one without
+/// the key: no `Mergeada` step is recorded for a PR it does not have.
+#[test]
+fn un_recibo_con_pr_nula_cierra_como_sin_pr_y_sin_mergeada() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let ruta = m.root.join(".lanzar").join(format!("{ID}.delivery"));
+    let mut recibo = m.recibo();
+    recibo["pr"] = Value::Null;
+    std::fs::write(&ruta, recibo.to_string()).map_err(|e| e.to_string())?;
+    let sha = m.integrar()?;
+    let (rc, salida) = m.cerrar(&sha);
+    assert_eq!(rc, 0, "{salida}");
+    assert_eq!(m.recibo()["status"], "closed");
+    let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).map_err(|e| e.to_string())?;
+    assert!(
+        !relay_log::mergeada_registrada(&base, ID).map_err(|e| e.to_string())?,
+        "sin PR no se registra Mergeada"
+    );
+    Ok(())
+}
+
 /// A receipt that lost `session` (launcher regression, 2026-12-12) still
 /// closes: the launch record keeps it and nothing contradicts it.
 #[test]
