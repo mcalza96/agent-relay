@@ -5,8 +5,8 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_engine::delivery_check::{
-    changed, completar_reporte, criterios, no_gestion_copies, plantilla, plantilla_en_lanzamiento,
-    puntos_del_ticket, report_cites, rules, Delivery,
+    changed, completar_reporte, crear_reporte_si_falta, criterios, no_gestion_copies, plantilla,
+    plantilla_en_lanzamiento, puntos_del_ticket, report_cites, rules, Delivery,
 };
 use relay_git::arbol::FalsoGit;
 use std::path::Path;
@@ -122,7 +122,12 @@ fn problems_mention(report: &str, seccion: &str) -> bool {
 fn plantilla_recien_creada_da_un_problema_por_seccion() {
     use relay_gate::cola::{report_problems, MARCADORES_PLANTILLA};
     let corto = "abcdef12";
-    let archivos = vec!["crates/a/src/lib.rs".to_string()];
+    // REPORTE-SECCIONES-GENERADAS: la sección `## Transiciones` solo va en
+    // la plantilla cuando el diff toca la máquina (`docs/MAQUINA.md`).
+    let archivos = vec![
+        "crates/a/src/lib.rs".to_string(),
+        "docs/MAQUINA.md".to_string(),
+    ];
     let fresca = relay_engine::delivery_check::plantilla("T-1", corto, &archivos);
     assert!(fresca.contains(corto), "{fresca}");
     // BUROCRACIA-DEV: the evidence is generated from the diff, not asked.
@@ -570,6 +575,118 @@ fn the_ticket_parser_reads_task_points_and_closing_bullets_in_order() {
     assert_eq!(puntos_del_ticket(&con_decimal).len(), 4);
     // A ticket without those sections names no points.
     assert!(puntos_del_ticket("# T-9\n\n## Cambios\n\n- nada\n").is_empty());
+}
+
+/// Gestion with the points ticket on disk and no report yet.
+fn gestion_solo_ticket() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("epic-x/tickets/T-1.md");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, TICKET_PUNTOS).unwrap();
+    dir
+}
+
+/// REPORTE-SECCIONES-GENERADAS (1): the created template carries
+/// `## Criterios` with one marked row per ticket point — the same list
+/// `criterios` demands — so the dev only fills each row's result.
+#[test]
+fn la_plantilla_creada_trae_una_fila_por_punto_del_ticket() {
+    let g = gestion_solo_ticket();
+    let creada = crear_reporte_si_falta(g.path(), "T-1", Some("abcdef12"), &paths(&["src/foo.rs"]))
+        .unwrap()
+        .expect("el reporte se crea desde la plantilla");
+    let texto = std::fs::read_to_string(&creada).unwrap();
+    assert!(texto.contains("| punto |"), "{texto}");
+    for id in ["1", "2", "C1", "C2"] {
+        assert!(
+            texto.lines().any(|l| l.starts_with(&format!("| {id} |"))),
+            "falta la fila del punto {id}:\n{texto}"
+        );
+    }
+}
+
+/// REPORTE-SECCIONES-GENERADAS (2): a diff that does not touch the state
+/// machine gets no `## Transiciones` problem (even in an opted-in
+/// project), the delivery template does not carry the section, and
+/// `completar_reporte` removes the untouched launch section.
+#[test]
+fn sin_archivos_de_la_maquina_no_se_exige_transiciones() {
+    let g = gestion_solo_ticket();
+    let creada = crear_reporte_si_falta(g.path(), "T-1", Some("abcdef12"), &paths(&["src/foo.rs"]))
+        .unwrap()
+        .expect("el reporte se crea desde la plantilla");
+    let texto = std::fs::read_to_string(&creada).unwrap();
+    assert!(!texto.contains("## Transiciones"), "{texto}");
+
+    let dir = tempfile::tempdir().unwrap();
+    let ruta = dir.path().join("T-1.md");
+    std::fs::write(&ruta, plantilla_en_lanzamiento("T-1")).unwrap();
+    completar_reporte(&ruta, "abcdef12", &paths(&["src/foo.rs"]));
+    let completado = std::fs::read_to_string(&ruta).unwrap();
+    assert!(!completado.contains("## Transiciones"), "{completado}");
+
+    let proj = tempfile::tempdir().unwrap();
+    let conf = proj.path().join(".agent-relay");
+    std::fs::create_dir_all(&conf).unwrap();
+    std::fs::write(conf.join("proyecto.toml"), "maquina_transiciones = true\n").unwrap();
+    let g = gestion(Some("abcdef12\n## Decisiones fuera del ticket\nNinguna\n"));
+    let git = FalsoGit::default().con(
+        &format!("diff --name-only origin/main...{SHA}"),
+        Ok("src/foo.rs\n"),
+    );
+    let d = Delivery {
+        project: proj.path(),
+        gestion: g.path(),
+        base: "base",
+        sha: SHA,
+        ticket: Some("T-1"),
+    };
+    assert_eq!(report_cites(&git, &d), Ok(()));
+}
+
+/// REPORTE-SECCIONES-GENERADAS (2): a diff that touches the state machine
+/// (`docs/MAQUINA.md`, the declared contract file) does demand
+/// `## Transiciones`: the template carries it, `completar_reporte` keeps
+/// it, and a report without it is refused naming the section.
+#[test]
+fn con_archivos_de_la_maquina_si_se_exige_transiciones() {
+    let g = gestion_solo_ticket();
+    let creada = crear_reporte_si_falta(
+        g.path(),
+        "T-1",
+        Some("abcdef12"),
+        &paths(&["docs/MAQUINA.md"]),
+    )
+    .unwrap()
+    .expect("el reporte se crea desde la plantilla");
+    let texto = std::fs::read_to_string(&creada).unwrap();
+    assert!(texto.contains("## Transiciones"), "{texto}");
+
+    let dir = tempfile::tempdir().unwrap();
+    let ruta = dir.path().join("T-1.md");
+    std::fs::write(&ruta, plantilla_en_lanzamiento("T-1")).unwrap();
+    completar_reporte(&ruta, "abcdef12", &paths(&["docs/MAQUINA.md"]));
+    let completado = std::fs::read_to_string(&ruta).unwrap();
+    assert!(completado.contains("## Transiciones"), "{completado}");
+
+    let proj = tempfile::tempdir().unwrap();
+    let conf = proj.path().join(".agent-relay");
+    std::fs::create_dir_all(&conf).unwrap();
+    std::fs::write(conf.join("proyecto.toml"), "maquina_transiciones = true\n").unwrap();
+    let g = gestion(Some("abcdef12\n## Decisiones fuera del ticket\nNinguna\n"));
+    let git = FalsoGit::default().con(
+        &format!("diff --name-only origin/main...{SHA}"),
+        Ok("docs/MAQUINA.md\n"),
+    );
+    let d = Delivery {
+        project: proj.path(),
+        gestion: g.path(),
+        base: "base",
+        sha: SHA,
+        ticket: Some("T-1"),
+    };
+    let err = report_cites(&git, &d).err().unwrap_or_default();
+    assert!(err.contains("## Transiciones"), "{err}");
 }
 
 #[test]

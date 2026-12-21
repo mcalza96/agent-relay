@@ -220,7 +220,27 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
     // `validacion` only renders the Spanish reason. A ticket with no file
     // in the gestion has no locatable report and keeps the old behavior
     // (same precedent as `delivery_check::report_of`).
-    if relay_config::project_requires_transitions(project) {
+    // REPORTE-SECCIONES-GENERADAS: opting in is necessary but not enough —
+    // the section is only demanded when this PR's diff touches the
+    // state-machine files, the same narrowing `entregar` and the gate
+    // apply. A diff that cannot be read here (no `origin/main` yet)
+    // stays fail-closed: demanded, as before.
+    let exige_transiciones = relay_config::project_requires_transitions(project)
+        && match r.git.correr(
+            project,
+            &["diff", "--name-only", &format!("origin/main...{head}")],
+        ) {
+            Ok(salida) => {
+                let archivos: Vec<String> = salida
+                    .lines()
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                relay_core::maquina::toca_maquina(&archivos)
+            }
+            Err(_) => true,
+        };
+    if exige_transiciones {
         if let Some(report) = crate::decisiones_entrega::ruta_reporte(&entry) {
             let shown = report.display();
             let text = std::fs::read_to_string(&report).map_err(|e| {
