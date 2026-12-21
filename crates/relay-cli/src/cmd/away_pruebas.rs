@@ -27,6 +27,7 @@ struct FalsoMundo {
     definidos: Vec<String>,
     buzon: String,
     encolado: RefCell<bool>,
+    candados: RefCell<Option<String>>,
 }
 
 impl FalsoMundo {
@@ -39,6 +40,7 @@ impl FalsoMundo {
             definidos: Vec::new(),
             buzon: PO.to_string(),
             encolado: RefCell::new(false),
+            candados: RefCell::new(None),
         }
     }
 }
@@ -68,8 +70,10 @@ impl Mundo for FalsoMundo {
         _inbox: &Path,
         _numero: u64,
         _head: &str,
+        candados: Option<&str>,
     ) -> Result<String, String> {
         *self.encolado.borrow_mut() = true;
+        *self.candados.borrow_mut() = candados.map(str::to_string);
         Ok("merge-7".to_string())
     }
     fn po_mailbox(&self, _proyecto: &Path) -> String {
@@ -384,4 +388,41 @@ fn borrado_sin_reemplazo_no_encola() {
     };
     assert_eq!(merge_con(&mundo, &inbox, 7, &proyecto), 1);
     assert!(!*mundo.encolado.borrow());
+}
+
+/// #2250 (2026-12-21): the merge checked every removed assert against its
+/// `Replacement:`, queued the row, and the drainer refused it for a missing
+/// `candados_ok`. The checked replacements travel as the authorization.
+#[test]
+fn borrado_con_reemplazo_encola_con_la_autorizacion() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let proyecto = tmp.path().join("proyecto");
+    let inbox = tmp.path().join("buzon").join("PO-1.md");
+    std::fs::create_dir_all(inbox.parent().expect("padre")).expect("mkdir");
+    std::fs::write(&inbox, "hola\n").expect("inbox");
+    let inbox = inbox.to_string_lossy().into_owned();
+    abrir_ventana(&inbox, "06:00", &RELOJ).expect("abre");
+    let diff =
+        "diff --git a/tests/fallo.py b/tests/fallo.py\n@@ -1,2 +1,1 @@\n-assert roto\n pass\n";
+    let mundo = FalsoMundo {
+        pr: Ok(pr(
+            &format!("{PO}/fix"),
+            "fix\nReplacement: tests/nuevo.py::test_nuevo\n",
+        )),
+        base: Some("base".to_string()),
+        diff: Some(diff.to_string()),
+        definidos: vec!["tests/nuevo.py::test_nuevo".to_string()],
+        ..FalsoMundo::verde()
+    };
+    assert_eq!(merge_con(&mundo, &inbox, 7, &proyecto), 0);
+    assert!(*mundo.encolado.borrow());
+    let candados = mundo.candados.borrow().clone().expect("autorización");
+    assert!(
+        candados.contains("tests/nuevo.py::test_nuevo"),
+        "{candados}"
+    );
+    // Without removed asserts nothing is authorized.
+    let limpio = FalsoMundo::verde();
+    assert_eq!(merge_con(&limpio, &inbox, 7, &proyecto), 0);
+    assert!(limpio.candados.borrow().is_none());
 }
