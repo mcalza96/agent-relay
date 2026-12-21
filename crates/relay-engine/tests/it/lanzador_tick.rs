@@ -19,6 +19,7 @@ struct Mundo {
     cola: Vec<Value>,
     log: Vec<String>,
     esperando: std::collections::BTreeSet<String>,
+    reconciliados: usize,
 }
 
 impl Default for Mundo {
@@ -31,12 +32,15 @@ impl Default for Mundo {
             cola: Vec::new(),
             log: Vec::new(),
             esperando: std::collections::BTreeSet::new(),
+            reconciliados: 0,
         }
     }
 }
 
 impl Tick for Mundo {
-    fn reconciliar(&mut self) {}
+    fn reconciliar(&mut self) {
+        self.reconciliados += 1;
+    }
     fn vivos(&mut self, tipo: Tipo) -> (usize, usize) {
         (self.vivos[tipo.indice()], self.desconocidos)
     }
@@ -205,8 +209,8 @@ fn fila(ticket: &str, motivo: Option<&str>) -> Fila {
 
 /// Contract of the motor `lanzar` rule (corte A): one launchable row with
 /// room launches exactly one with its claim; a blocked board or a full
-/// quota (folded into the motives as `sin cupo`) launches nothing, without
-/// even running the tick; a second tick never relaunches the same request.
+/// quota (folded into the motives as `sin cupo`) launches nothing but
+/// still reconciles its lanes; a second tick never relaunches the same request.
 #[test]
 fn motor_launch_tick_launches_one_receipt_and_never_twice() {
     let filas = vec![fila("T-0", Some("pedido P0 abierto")), fila("T-1", None)];
@@ -241,6 +245,10 @@ fn motor_launch_tick_launches_one_receipt_and_never_twice() {
             Resultado::Vacio
         );
         assert!(m.log.is_empty(), "a blocked tick launches nothing");
+        assert_eq!(
+            m.reconciliados, 1,
+            "a blocked tick still records the lens verdicts on disk"
+        );
     }
 }
 
