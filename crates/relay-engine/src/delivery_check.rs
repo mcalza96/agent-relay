@@ -135,6 +135,43 @@ pub fn plantilla(ticket: &str, corto: &str, archivos: &[String]) -> String {
     )
 }
 
+/// Creates the report from [`plantilla`] when it does not exist yet and
+/// returns its path; an existing report is never touched (`create_new`
+/// settles the race). `None` when the ticket has no report path or the
+/// report already existed. Shared by the launcher (ENTREGAR-UNA-PASADA:
+/// the report exists before the dev starts) and by `entregar` as fallback.
+pub fn crear_reporte_si_falta(
+    gestion: &Path,
+    ticket: &str,
+    corto: &str,
+    archivos: &[String],
+) -> Result<Option<PathBuf>, String> {
+    let Some(report) = report_of(gestion, ticket) else {
+        return Ok(None);
+    };
+    if report.exists() {
+        return Ok(None);
+    }
+    if let Some(padre) = report.parent() {
+        std::fs::create_dir_all(padre).map_err(|e| e.to_string())?;
+    }
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&report)
+    {
+        Ok(mut creado) => {
+            use std::io::Write as _;
+            creado
+                .write_all(plantilla(ticket, corto, archivos).as_bytes())
+                .map_err(|e| e.to_string())?;
+            Ok(Some(report))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// The report exists, cites the delivered SHA, has the decisions section
 /// and — when the project requires it — a valid `## Transiciones`
 /// (ENTREGA-REPORTE-DE-UNA). Every problem is reported at once: the single

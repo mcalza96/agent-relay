@@ -5,7 +5,7 @@
 
 #![forbid(unsafe_code)]
 
-use crate::delivery_check::{changed, plantilla, report_of, rules, Delivery};
+use crate::delivery_check::{changed, crear_reporte_si_falta, report_of, rules, Delivery};
 use crate::launch_check::ticket_of;
 use relay_git::arbol::Git;
 use serde_json::Value;
@@ -174,9 +174,10 @@ pub fn validate(
         ticket,
     };
     // ENTREGA-REPORTE-DE-UNA: a missing report starts from a template.
-    // `create_new` never touches an existing report. BUROCRACIA-DEV (dueño
-    // 2026-12-21): the creation round names the path together with every
-    // other rule's problem, in one refusal, and the delivery itself cites
+    // ENTREGAR-UNA-PASADA: the creation carries no refusal of its own —
+    // the launcher normally creates the report at launch, and when it is
+    // still missing `rules` below names every problem the fresh template
+    // has. BUROCRACIA-DEV (dueño 2026-12-21): the delivery itself cites
     // the delivered SHA in an existing report instead of refusing for it.
     let corto: String = sha.chars().take(8).collect();
     if let Some(t) = ticket {
@@ -184,27 +185,7 @@ pub fn validate(
             if report.exists() {
                 citar_sha(&report, &corto);
             } else {
-                if let Some(padre) = report.parent() {
-                    std::fs::create_dir_all(padre).map_err(|e| e.to_string())?;
-                }
-                match std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&report)
-                {
-                    Ok(mut creado) => {
-                        use std::io::Write as _;
-                        creado
-                            .write_all(plantilla(t, &corto, &changed(git, &delivery)).as_bytes())
-                            .map_err(|e| e.to_string())?;
-                        errors.push(format!(
-                            "[regla:reporte] reporte creado desde plantilla en {}: complétalo (llena `## Cambios`, `## Transiciones` si el proyecto la exige y `## Decisiones fuera del ticket` si decidiste algo fuera del ticket; la evidencia ya viene generada) y vuelve a entregar",
-                            report.display()
-                        ));
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                    Err(e) => return Err(e.to_string()),
-                }
+                let _ = crear_reporte_si_falta(&gestion, t, &corto, &changed(git, &delivery))?;
             }
         }
     }
