@@ -927,19 +927,22 @@ pub fn raices_bajo(
 ) -> Vec<i32> {
     let top = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     // Our own chain and our own descendants (the stopper's curl and kin
-    // run with its cwd, which may itself be the worktree).
+    // run with its cwd, which may itself be the worktree). Only the
+    // stopper's own descendants join the exclusion: an ancestor's other
+    // children (a sibling dev shell under a shared parent) stay candidates.
     let mut fuera = relay_core::proceso::ancestros(tabla, propio);
-    fuera.push(propio);
+    let mut propios = vec![propio];
     loop {
         let nuevos: Vec<u32> = tabla
             .iter()
-            .filter(|p| fuera.contains(&p.ppid) && !fuera.contains(&p.pid))
+            .filter(|p| propios.contains(&p.ppid) && !fuera.contains(&p.pid))
             .map(|p| p.pid)
             .collect();
         if nuevos.is_empty() {
             break;
         }
-        fuera.extend(nuevos);
+        fuera.extend(nuevos.iter().copied());
+        propios.extend(nuevos);
     }
     let bajo = |cwd: &Path| cwd.starts_with(&top) || cwd.starts_with(dir);
     let suyos: Vec<&relay_core::proceso::ProcesoInfo> = tabla
