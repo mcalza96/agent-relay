@@ -191,6 +191,33 @@ fn refuses_a_missing_prompt_and_the_project_as_mailbox() {
     assert!(cola(&m.root, ".json").is_empty());
 }
 
+#[test]
+fn the_prompt_tilde_only_expands_as_a_leading_prefix() {
+    // A `~` in the middle of the path is literal (the shape of an 8.3
+    // short name): the file under a `~`-named directory is found as-is.
+    let m = mundo();
+    let dir = m.prompt.parent().unwrap().join("with~tilde");
+    std::fs::create_dir_all(&dir).unwrap();
+    let medio = dir.join("T-tilde.md");
+    std::fs::write(&medio, "TO: dev T-1\n").unwrap();
+    let id = encolar(&pedido(&m, medio.to_str().unwrap(), false, None), &Caido).unwrap();
+    assert!(id.starts_with("T-1--"), "{id}");
+
+    // A leading `~` (either separator) expands against the home directory.
+    for (i, prefijo) in ["~/", "~\\"].iter().enumerate() {
+        let m = mundo();
+        let casa = relay_core::entorno::casa().unwrap();
+        let nombre = format!(".relay-tilde-prompt-{}-{i}.md", std::process::id());
+        let en_casa = casa.join(&nombre);
+        std::fs::write(&en_casa, "TO: dev T-1\n").unwrap();
+        let arg = format!("{prefijo}{nombre}");
+        let resultado = encolar(&pedido(&m, &arg, false, None), &Caido);
+        let _ = std::fs::remove_file(&en_casa);
+        let id = resultado.unwrap();
+        assert!(id.starts_with("T-1--"), "{id}");
+    }
+}
+
 struct Nacio(bool);
 impl Puerto for Nacio {
     fn corriendo(&self, _: &Value) -> Option<bool> {

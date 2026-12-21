@@ -22,13 +22,21 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
             return Err("se requiere un SHA de commit para --retry".to_string());
         }
     }
-    let crudo = q.prompt.replacen(
-        '~',
-        &relay_core::entorno::casa()
-            .unwrap_or_default()
-            .to_string_lossy(),
-        1,
-    );
+    // Only a leading `~` expands: `~` alone or `~/…` (and `~\…` with the
+    // Windows separator). A `~` anywhere else — as in an 8.3 short
+    // directory name — is literal, like the prefix expansion elsewhere.
+    let casa = relay_core::entorno::casa().unwrap_or_default();
+    let crudo = if q.prompt == "~" {
+        casa
+    } else if let Some(resto) = q
+        .prompt
+        .strip_prefix("~/")
+        .or_else(|| q.prompt.strip_prefix("~\\"))
+    {
+        casa.join(resto)
+    } else {
+        PathBuf::from(q.prompt)
+    };
     let prompt = std::path::absolute(&crudo).map_err(|e| e.to_string())?;
     if !prompt.is_file() {
         return Err(format!("prompt not found: {}", prompt.display()));
