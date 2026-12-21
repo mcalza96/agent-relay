@@ -46,8 +46,8 @@ pub use consultas::{
     head_vigente, head_vigente_at, huellas_recibos, ids_eventos, ids_recibos, lanzamientos,
     lanzamientos_todos, launches_at, linea_pedido, mergeada_registrada, pedidos_de_pr,
     pendientes_de, queue_rows, resumen_pr, resumen_ticket, rojos_merge, row_suffix, row_ts,
-    sesiones, sesiones_todas, tickets_desde, ultimo_evento, ultimo_gate_terminado, ultimo_id_evento,
-    vivos, QueueRow,
+    sesiones, sesiones_todas, tickets_desde, ultimo_evento, ultimo_gate_terminado,
+    ultimo_id_evento, vivos, QueueRow,
 };
 pub use decision::{latest_ticket_decisions, record_ticket_decision, TicketDecision};
 pub use esquema::{abrir_lectura, conectar, connect_if_present, ruta_db};
