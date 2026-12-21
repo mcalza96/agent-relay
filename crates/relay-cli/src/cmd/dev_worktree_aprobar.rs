@@ -1,7 +1,8 @@
 //! `relay dev_worktree aprobar <root> --pr N --sha SHA [--nota T]
-//! [--candados-ok MOTIVO] [--sin-preview] [--completo]`: the signature is
-//! native. `--candados-ok` is the owner's: it needs a decision or typed
-//! authorization that cites it.
+//! [--candados-ok MOTIVO] [--sin-preview] [--sin-revisores MOTIVO] [--completo]`:
+//! the signature is native. `--candados-ok` is the owner's: it needs a
+//! decision or typed authorization that cites it. `--sin-revisores` signs
+//! without waiting for the review lenses and records its motive.
 
 use crate::args::{flag_present, flag_validado, posicional};
 use relay_config::roles;
@@ -21,7 +22,16 @@ fn falla(e: &str) -> i32 {
 
 /// `args` start at `aprobar`.
 pub fn run(args: &[String]) -> i32 {
-    let root = posicional(&args[1..], &["--pr", "--sha", "--nota", "--candados-ok"]);
+    let root = posicional(
+        &args[1..],
+        &[
+            "--pr",
+            "--sha",
+            "--nota",
+            "--candados-ok",
+            "--sin-revisores",
+        ],
+    );
     let Some(root) = root else {
         eprintln!("uso: relay dev_worktree aprobar <root> --pr N --sha SHA");
         return 2;
@@ -71,6 +81,7 @@ fn ejecutar(args: &[String], root: &Path) -> Result<serde_json::Value, String> {
     let sha = flag_validado(args, "--sha")?.ok_or("--sha es obligatorio")?;
     let candados = flag_validado(args, "--candados-ok")?;
     let nota = flag_validado(args, "--nota")?;
+    let sin_revisores = flag_validado(args, "--sin-revisores")?;
     let buzon = std::env::var("AGENT_RELAY_BUZON").unwrap_or_default();
     let buzon = buzon.trim();
     if let Some(motivo) = candados.filter(|m| !m.trim().is_empty()) {
@@ -103,6 +114,7 @@ fn ejecutar(args: &[String], root: &Path) -> Result<serde_json::Value, String> {
         nota,
         candados_ok: candados,
         sin_preview: flag_present(args, "--sin-preview"),
+        sin_revisores,
         buzon,
         firmante: &firmante,
         git: &GitCli,

@@ -20,6 +20,7 @@ use std::path::Path;
 use relay_engine::avanzar::{pasar, Contexto, Efectos, Proyecto, Regla};
 use relay_engine::pr_quieta::{self, Dueno, Paso};
 use relay_engine::reglas::PrQuieta;
+use relay_engine::revisores::EsperaPr;
 use relay_engine::testkit::FakeWorld;
 use serde_json::{json, Value};
 
@@ -135,6 +136,8 @@ fn base() -> pr_quieta::Entrada {
         gate_rojo: false,
         gate_verde: false,
         firma_pedida: false,
+        ronda_en_curso: false,
+        ronda_desde: None,
         firmada: false,
         merge_encolado: false,
         merge_en_cola: false,
@@ -177,6 +180,15 @@ fn decide_next_step_from_facts() {
                 ..base()
             },
             Some((Paso::FirmaPedida, Dueno::Po)),
+        ),
+        (
+            "a running lens round holds the signature step",
+            pr_quieta::Entrada {
+                firma_pedida: true,
+                ronda_en_curso: true,
+                ..base()
+            },
+            Some((Paso::LentesEnCurso, Dueno::Nadie)),
         ),
         (
             "ready to merge",
@@ -345,6 +357,67 @@ fn a_live_queue_row_silences_an_older_red() {
         "no commitment while queued: {:?}",
         fx.notices
     );
+}
+
+/// REVISION-ANTES-DE-FIRMA (addendum 2026-12-21): the `firma-pedida` step
+/// and its clock start when the lens round closes (or its wait expires),
+/// never at registration. A lens still running 40 quiet minutes after the
+/// registration escalates nothing; once the round closes, the clock counts
+/// from its close.
+#[test]
+fn the_signature_clock_starts_when_the_lens_round_closes() {
+    let ronda = |debida: bool, desde: Option<f64>| EsperaPr {
+        faltan: if debida {
+            Vec::new()
+        } else {
+            vec!["nucleo".into()]
+        },
+        restan_min: if debida { 0 } else { 8 },
+        debida,
+        esperas: Vec::new(),
+        desde_s: desde,
+    };
+    let mundo = |espera| FakeWorld {
+        open_prs: Some(BTreeSet::from([5])),
+        espera: Some(espera),
+        quiet_timeout_s: Some(QUIET_S),
+        ..FakeWorld::default()
+    };
+    let receipt = delivered("r1", "/repo", 5, "h2", json!({}));
+    // 40 min after registration with the round still running: no
+    // `firma-pedida` escalation; the mark only records «lentes en curso».
+    let (_, fx) = run(
+        mundo(ronda(false, None)),
+        "r1",
+        receipt,
+        NOW + 40.0 * 60.0,
+        Fx::default(),
+    );
+    assert!(fx.notices.is_empty(), "{:?}", fx.notices);
+    assert_eq!(fx.receipts["r1"]["pr_quieta"]["paso"], "lentes-en-curso");
+    // The round closes at `cierre`: the step appears with the clock there,
+    // so 29 min later nothing fires yet (registration is long past)...
+    let cierre = NOW + 40.0 * 60.0;
+    let (_, fx) = run(
+        mundo(ronda(true, Some(cierre))),
+        "r1",
+        Value::Null,
+        cierre + QUIET_S - 60.0,
+        fx,
+    );
+    assert!(fx.notices.is_empty(), "the clock starts at the round close");
+    assert_eq!(fx.receipts["r1"]["pr_quieta"]["paso"], "firma-pedida");
+    assert_eq!(fx.receipts["r1"]["pr_quieta"]["desde"], json!(cierre));
+    // ...past the quiet window counted from `cierre`, it goes out.
+    let (_, fx) = run(
+        mundo(ronda(true, Some(cierre))),
+        "r1",
+        Value::Null,
+        cierre + QUIET_S + 60.0,
+        fx,
+    );
+    assert_eq!(fx.notices.len(), 1, "{:?}", fx.notices);
+    assert_eq!(fx.notices[0].0, "claude");
 }
 
 // --------------------------------- sweep of closed receipts

@@ -110,6 +110,7 @@ fn avisar_caso(c: &Caso) {
         data: &c.data,
         git: &GitCli,
         entorno: &entorno(),
+        prefirma: None,
     })
     .unwrap();
     assert!(mid.is_some(), "{}", buzones(&c.root));

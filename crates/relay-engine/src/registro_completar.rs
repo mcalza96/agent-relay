@@ -351,6 +351,7 @@ pub fn completar(c: &Completar<'_>) -> Result<Value, String> {
         data: &escrito,
         git: c.git,
         entorno: c.entorno,
+        prefirma: None,
     };
     if let Some(mid) = avisar(&aviso)? {
         eprintln!("aviso «PR listo» a firmas: {mid}");

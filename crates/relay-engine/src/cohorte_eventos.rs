@@ -113,6 +113,7 @@ pub fn heredar_aprobacion(
             harness: None,
             sesion: None,
             nota: Some(nota.clone()),
+            sin_revisores: None,
         }
     })
 }
@@ -154,6 +155,7 @@ fn registrar_merge_por_forja(
             harness: None,
             sesion: None,
             nota: Some(NOTA_RECONSTRUIDA.to_string()),
+            sin_revisores: None,
         }
     })?;
     let m = registrar_pedidos(root, pedidos, actor, en, |pedido, actor, en| {

@@ -133,6 +133,20 @@ pub trait Mundo {
         let _ = proyecto;
         crate::pr_quieta::tope_s(crate::pr_quieta::DEFAULT_QUIETA_MIN)
     }
+    /// The signature wait of `head` at PR `pr` (REVISION-ANTES-DE-FIRMA):
+    /// the same reader `aprobar` and the signature request use, at the
+    /// pass clock `ahora`. `None` without a configured round or without a
+    /// registration to count from (no wait to make).
+    fn espera_firma(
+        &self,
+        proyecto: &str,
+        pr: u64,
+        head: &str,
+        ahora: f64,
+    ) -> Option<crate::revisores::EsperaPr> {
+        let _ = (proyecto, pr, head, ahora);
+        None
+    }
     /// The gate judged `head` of the PR red (a gate event row).
     fn gate_rojo(&self, proyecto: &str, pr: u64, head: &str) -> bool {
         let _ = (proyecto, pr, head);

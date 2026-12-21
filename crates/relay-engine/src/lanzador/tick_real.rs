@@ -227,6 +227,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
         crate::revisores::procesar(
             self.root,
             &viveza,
+            &crate::revisores::detener_sesion,
             &entorno,
             &relay_git::arbol::GitCli,
             relay_core::entorno::epoch_now(),
@@ -260,6 +261,23 @@ impl<G: Git> Tick for TickReal<'_, G> {
         let recursos = crate::cupo::sondear(&self.gestion);
         let (puede, razon) =
             super::cupo_maquina::puede(&self.gestion, vivos_local, tipo, &corriendo, &recursos);
+        // REVISION-ANTES-DE-FIRMA (addendum): the review round also respects
+        // its project's own small cap ([revisores] cupo); the lane above is
+        // machine-wide.
+        let (puede, razon) = if puede && tipo == Tipo::Revisor {
+            let project = self.project.clone().unwrap_or_else(|| self.root.into());
+            let cap = super::cupo_maquina::cupo_revisores(&project);
+            if vivos_local >= cap {
+                (
+                    false,
+                    Some(format!("cupo de revisores lleno ({vivos_local}/{cap})")),
+                )
+            } else {
+                (puede, razon)
+            }
+        } else {
+            (puede, razon)
+        };
         if recursos.disco_libre_gb < minimo {
             if !puede {
                 let motivo = razon.clone().unwrap_or_else(|| "disco bajo".to_string());

@@ -229,3 +229,37 @@ pub fn puede(
         relay_avisos::disco::minimo(),
     )
 }
+
+/// Reviewer sessions this project may run at once outside the dev fair
+/// share: `[revisores] cupo` (one round's lenses when absent). The machine
+/// lane is `[topes] revisores_maquina`; this is the project's own small cap.
+#[must_use]
+pub fn cupo_revisores(project: &Path) -> usize {
+    relay_config::proyecto::leer(project)
+        .ok()
+        .and_then(|c| c.revisores)
+        .map_or(1, |r| r.cupo())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::cupo_revisores;
+
+    #[test]
+    fn the_review_lane_defaults_to_one_round() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
+        let escribir = |texto: &str| {
+            std::fs::write(p.join(".agent-relay/proyecto.toml"), texto).unwrap();
+        };
+        assert_eq!(cupo_revisores(p), 1, "sin [revisores]");
+        escribir("[revisores]\nn = 2\nlentes = [\"a\", \"b\"]\n");
+        assert_eq!(cupo_revisores(p), 2, "las lentes de una ronda");
+        escribir("[revisores]\nn = 2\nlentes = [\"a\", \"b\"]\nlentes_zona = [\"c\"]\n");
+        assert_eq!(cupo_revisores(p), 3, "una ronda con la lente de zona");
+        escribir("[revisores]\nn = 2\nlentes = [\"a\", \"b\"]\ncupo = 5\n");
+        assert_eq!(cupo_revisores(p), 5, "el cupo declarado manda");
+    }
+}
