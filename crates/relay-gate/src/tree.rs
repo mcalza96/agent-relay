@@ -682,7 +682,9 @@ fn shared_input(input: &Path) -> bool {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(suffix)
+                relay_core::entorno::casa()
+                    .map(|h| h.join(suffix))
+                    .unwrap_or_default()
             })
     };
     input.starts_with(home("CARGO_HOME", ".cargo"))
