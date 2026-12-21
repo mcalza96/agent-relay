@@ -97,6 +97,23 @@ pub fn linea_entregar(helper: &str, root: &str, id: &str, dir: &str) -> String {
     format!("{helper} entregar {root}{pedido} --commit {commit}")
 }
 
+/// REINTENTO-AL-DIA: the first step of a resumed tree whose merge of main
+/// conflicted (the launcher aborted it). Empty adds nothing.
+#[must_use]
+pub fn primero_main(archivos: &[String]) -> String {
+    if archivos.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\n## Primero: pon tu rama al día con main\n\
+         Tu worktree retoma trabajo anterior y main avanzó con conflicto en: {}. \
+         Antes de tocar nada más corre `git fetch origin && git merge --no-edit origin/main` \
+         (nunca rebase ni cherry-pick), resuelve esos archivos conservando lo de main y tu \
+         cambio, y haz commit del merge. Sin esto tu entrega no se puede registrar.\n",
+        archivos.join(", ")
+    )
+}
+
 /// The prompt as the dev receives it.
 #[must_use]
 pub fn armar(crudo: &str, c: &Contexto) -> String {
