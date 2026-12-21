@@ -104,6 +104,30 @@ pub fn preparar(
         }
         None => (None, None),
     };
+    // RETRY-BASE-DE-ORIGIN: the local branch of an open PR may already be
+    // gone while `origin/<rama>` (the PR head) lives. Recreate it here, the
+    // one place that resolves a retry's base, so the base below, the
+    // rescued-sha ancestry check and the worktree all read the PR head.
+    // A failed fetch falls back to the remote-tracking ref; if neither
+    // exists, the checks below fail with their usual errors.
+    if !rama_pr.is_empty() {
+        let local_ref = format!("refs/heads/{rama}^{{commit}}");
+        if g(&["rev-parse", "--verify", &local_ref]).is_err() {
+            let _ = g(&[
+                "fetch",
+                "origin",
+                &format!("refs/heads/{rama}:refs/heads/{rama}"),
+            ]);
+            if g(&["rev-parse", "--verify", &local_ref]).is_err() {
+                if let Ok(remota) = g(&[
+                    "rev-parse",
+                    &format!("refs/remotes/origin/{rama}^{{commit}}"),
+                ]) {
+                    let _ = g(&["update-ref", &format!("refs/heads/{rama}"), remota.trim()]);
+                }
+            }
+        }
+    }
     let base = if let Some(base) = base_rescate {
         base
     } else if !rama_pr.is_empty() {

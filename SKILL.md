@@ -319,8 +319,8 @@ Cada pedido va a su propia PR; no hay ramas de línea (`pm/<línea>`, retiradas 
       step-by-step reading skips are where a second copy of existing logic starts.
     - `mcview --exists <draft>` before writing a new function. Not for Rust until mcview fixes
       its false «does not exist» there.
-    - `mcview --diff` against main before delivering. The supervisor asks for these outputs, pasted as in
-      rule 1, in every dev prompt that touches code.
+    - `mcview --diff` against main before delivering. Nobody asks the dev to paste these
+      outputs: the delivery reads the session's own calls and warns, and the lenses judge the diff.
 
     Its results are structure, not execution: `DEAD_CANDIDATE` is a hypothesis and a duplicate is
     a shape. Neither one authorizes a change.

@@ -136,7 +136,7 @@ enum Lectura {
 
 /// What the agent's own report says (ESTADO-POR-HOOKS).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reporte {
+pub(crate) enum Reporte {
     /// A turn is held: working, or waiting on its user.
     Ocupado,
     /// Between turns.
@@ -149,7 +149,7 @@ enum Reporte {
 /// `ended` is terminal; the other states only while the reporting process
 /// (same pid, same start time) still runs. A report whose process is gone,
 /// or that named none, proves nothing and reads `None`.
-fn reportada(
+pub(crate) fn reportada(
     sesion: Option<&Value>,
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
     sigue: &impl Fn(u32, u64) -> bool,

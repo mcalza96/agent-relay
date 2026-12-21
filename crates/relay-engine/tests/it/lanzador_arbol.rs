@@ -197,6 +197,80 @@ fn a_retry_branch_without_the_rescued_sha_fails_loudly_and_the_normal_case_uses_
     );
 }
 
+/// RETRY-BASE-DE-ORIGIN: with the local branch deleted and only the remote
+/// PR head alive (`origin/dev/P1`), a retry on that PR branch starts from
+/// the remote head instead of failing on the missing local ref.
+#[test]
+fn a_retry_with_no_local_branch_starts_from_the_remote_pr_head() {
+    use relay_engine::lanzador::preparar::{preparar, Comprobaciones};
+    use relay_git::arbol::{Git, GitCli};
+    use std::path::Path;
+    struct C;
+    impl Comprobaciones for C {
+        fn main_fresco(&self, p: &Path) -> Result<String, String> {
+            GitCli
+                .correr(p, &["rev-parse", "HEAD"])
+                .map_err(|e| e.to_string())
+        }
+        fn validar_base(&self, _: &Path, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn sembrar(&self, _: &Path, _: &Path) {}
+    }
+    let d = tempfile::tempdir().unwrap();
+    let d = relay_core::fs::canonical(d.path()).unwrap();
+    let (repo, root, origin) = (d.join("app"), d.join("g/inbox"), d.join("origin.git"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    let g = |args: &[&str]| GitCli.correr(&repo, args).unwrap();
+    let commit = |m: &str| {
+        g(&[
+            "-c",
+            "user.email=a@b",
+            "-c",
+            "user.name=a",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            m,
+        ])
+    };
+    g(&["init", "-q", "--bare", origin.to_str().unwrap()]);
+    g(&["init", "-q", "-b", "main"]);
+    commit("base");
+    g(&["remote", "add", "origin", origin.to_str().unwrap()]);
+    g(&["push", "-q", "origin", "main"]);
+    g(&["checkout", "-q", "-b", "dev/P1"]);
+    commit("wip");
+    let cabeza_remota = g(&["rev-parse", "HEAD"]).trim().to_string();
+    g(&["push", "-q", "origin", "dev/P1"]);
+    g(&["checkout", "-q", "main"]);
+    g(&["branch", "-D", "dev/P1"]);
+    // Only the remote keeps the PR head: no local branch, no tracking ref.
+    let _ = GitCli.correr(&repo, &["update-ref", "-d", "refs/remotes/origin/dev/P1"]);
+    assert!(
+        GitCli
+            .correr(&repo, &["rev-parse", "--verify", "refs/heads/dev/P1"])
+            .is_err(),
+        "the local branch is gone"
+    );
+    let e = serde_json::json!({"id": "P1", "rama_pr": "dev/P1"});
+    let m = preparar(&GitCli, &C, &root, &repo, &e).unwrap();
+    assert_eq!(m["branch"], "dev/P1");
+    assert_eq!(
+        m["base"],
+        cabeza_remota.as_str(),
+        "the retry base is the remote PR head"
+    );
+    let dir = d.join(".scrum-worktrees/app/P1");
+    assert_eq!(
+        GitCli.correr(&dir, &["rev-parse", "HEAD"]).unwrap().trim(),
+        cabeza_remota,
+        "the worktree starts at the remote head"
+    );
+}
+
 #[test]
 fn the_seed_pins_the_trees_own_target_and_keeps_a_versioned_config() {
     use relay_engine::lanzador::preparar::sembrar;
