@@ -352,6 +352,13 @@ fn en_zona(p: &Previo, head: &str) -> bool {
 pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
     let p = &e.previo;
     let head = p.head.ok_or("encolar_merge: falta el head de la PR")?;
+    // CANDADOS-OK-PERDIDO: the explicit authorization is a fact of the head,
+    // not of this queue row. It is sealed on the PR's receipts first (the one
+    // writer, `sello_candados`), so a row retired by another fact (the merge
+    // veto) does not take the authorization with it.
+    if let Some(motivo) = p.candados_ok.filter(|m| !m.trim().is_empty()) {
+        crate::sello_candados::sellar(p.root, p.pr, head, motivo, None, None, "mergear")?;
+    }
     let mut candados = candados_ok_vigente(p.root, p.pr, p.candados_ok, Some(head))?;
     let ahora = consumidor::ahora_iso();
     let quien = e.pm.unwrap_or("mergear");
