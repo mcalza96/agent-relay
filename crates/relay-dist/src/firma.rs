@@ -169,9 +169,20 @@ pub struct Published {
     pub signature: Signature,
 }
 
+/// Program that builds the skill binary: [`relay_core::entorno::CARGO`] when
+/// set and non-blank (tests inject a fake `cargo` double there), else `cargo`
+/// on `PATH` — the production default, so the real build only runs in
+/// production.
+fn programa_cargo() -> PathBuf {
+    match std::env::var(relay_core::entorno::CARGO) {
+        Ok(valor) if !valor.trim().is_empty() => PathBuf::from(valor.trim()),
+        _ => PathBuf::from("cargo"),
+    }
+}
+
 /// Builds the skill (`cargo build --profile skill --bin relay` in `skill`) with [`BUILD_TIMEOUT`].
 pub fn compile(skill: &Path) -> Result<PathBuf, Error> {
-    compile_in(skill, Path::new("cargo"), BUILD_TIMEOUT)
+    compile_in(skill, &programa_cargo(), BUILD_TIMEOUT)
 }
 
 /// [`compile`] with its program and bound injected (tests).
@@ -394,7 +405,7 @@ fn find_codesign() -> Option<PathBuf> {
 /// latest head; without a git dir (or an unusable lock) it builds
 /// directly, as today.
 pub fn publish(skill: &Path, identity: Option<&str>) -> Result<Published, Error> {
-    publish_in(skill, identity, Path::new("cargo"), BUILD_TIMEOUT)
+    publish_in(skill, identity, &programa_cargo(), BUILD_TIMEOUT)
 }
 
 /// [`publish`] with its program and bound injected (tests).
