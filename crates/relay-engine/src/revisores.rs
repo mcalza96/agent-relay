@@ -2413,6 +2413,26 @@ mod pruebas {
         ));
     }
 
+    // LENTE-GRAVEDAD-DEFINIDA: the template names what a `blocking`
+    // finding is — a diff-caused, code-verified break of a kind that
+    // must not come back `ok` — and ties it to a `devuelve` verdict,
+    // while style and effect-free duplication stay `minor`.
+    #[test]
+    fn the_template_says_a_verified_diff_break_is_always_blocking() {
+        for aguja in [
+            "A finding caused by the diff and verified in the code is always `blocking` if it:",
+            "stops a test that ran before from running, or makes it skip silently;",
+            "breaks a command, flag, template or usage doc, or contradicts what the head accepts;",
+            "leaves stale state (a marker, receipt, generated file or installed variable)",
+            "that survives and is read as current.",
+            "With a `blocking` finding the verdict is `devuelve`.",
+            "Style, duplication",
+            "without effect and improvements remain `minor`.",
+        ] {
+            assert!(PLANTILLA.contains(aguja), "plantilla omite: {aguja}");
+        }
+    }
+
     // The template says the limits are instructions, not a guard: no rule
     // enforces read-only for the reviewer role today.
     #[test]
