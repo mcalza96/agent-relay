@@ -920,14 +920,17 @@ fn a_pr_merged_mid_run_aborts_at_the_next_phase_boundary() {
     };
     let dos_fases = |out: &Path, marca: bool| {
         let toca = if marca {
-            format!(" && touch {}", out.join("mergeada.txt").display())
+            format!(
+                " && touch {}",
+                relay_core::testkit::bin::shell_path(&out.join("mergeada.txt"))
+            )
         } else {
             String::new()
         };
         format!(
             "gate = [\"mkdir -p r && cp fx/pass.xml r/a.xml{toca}\", \
              \"echo fase2 >> {}\"]\njunit = \"r/a.xml\"\n",
-            out.join("segunda.txt").display()
+            relay_core::testkit::bin::shell_path(&out.join("segunda.txt"))
         )
     };
 

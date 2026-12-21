@@ -52,6 +52,56 @@ pub fn relay_in(base: &Path, path: impl AsRef<Path>) -> Command {
     cmd
 }
 
+/// Writes one executable test double named `name` in `dir` and returns
+/// its path: the Unix `sh` script (extensionless, made executable) or,
+/// on Windows, a `<name>.cmd` batch file. A shebang script is not an
+/// executable there — `Command::new(name)` answers `sin-programa` — so
+/// every double a test puts on `PATH` (or spawns by path) goes through
+/// here with both spellings of the same behaviour.
+pub fn write_double(dir: &Path, name: &str, sh: &str, _cmd: &str) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let ruta = dir.join(format!("{name}.cmd"));
+        let text = cmd.replace("\r\n", "\n").replace('\n', "\r\n");
+        std::fs::write(&ruta, text)
+            .unwrap_or_else(|e| panic!("could not write the double {}: {e}", ruta.display()));
+        ruta
+    }
+    #[cfg(not(windows))]
+    {
+        let ruta = dir.join(name);
+        std::fs::write(&ruta, sh)
+            .unwrap_or_else(|e| panic!("could not write the double {}: {e}", ruta.display()));
+        crate::fs::make_executable(&ruta)
+            .unwrap_or_else(|e| panic!("could not chmod the double {}: {e}", ruta.display()));
+        ruta
+    }
+}
+
+/// `PATH` with `dir` first, spelled with the platform separator
+/// (`std::env::join_paths`): hand-joining with `:` breaks on Windows,
+/// where the separator is `;` and every entry carries a drive colon.
+#[must_use]
+pub fn path_prepending(dir: &Path) -> String {
+    let mut dirs = vec![dir.to_path_buf()];
+    if let Some(previous) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&previous));
+    }
+    let joined = std::env::join_paths(dirs)
+        .unwrap_or_else(|e| panic!("could not join PATH with {} first: {e}", dir.display()));
+    joined.to_string_lossy().into_owned()
+}
+
+/// `path` as a word of a shell phase command: the external spelling
+/// ([`crate::fs::ruta_externa`], forward slashes, no verbatim prefix)
+/// quoted when the shell needs it ([`crate::texto::citar`]). A bare
+/// `display()` in a phase string is mangled by Git Bash on Windows
+/// (backslashes are escapes there) and split on spaces everywhere.
+#[must_use]
+pub fn shell_path(path: &Path) -> String {
+    crate::citar(&crate::fs::ruta_externa(path))
+}
+
 /// `relay!()`: the `relay` binary command with its machine registry
 /// isolated. `relay!(base)`: the same, reusing an existing temp dir.
 #[macro_export]
@@ -70,7 +120,7 @@ pub use crate::relay_cmd as relay;
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-    use super::{relay, relay_in, test_home};
+    use super::{path_prepending, relay, relay_in, shell_path, test_home, write_double};
     use crate::testkit::repo::Repo;
 
     fn agent_relay_dir(cmd: &std::process::Command) -> Option<String> {
@@ -93,6 +143,45 @@ mod tests {
     fn command_always_carries_agent_relay_dir() {
         let cmd = relay("/bin/true");
         assert_eq!(agent_relay_dir(&cmd).as_deref(), test_home().to_str());
+    }
+
+    #[test]
+    fn a_double_is_written_with_the_platform_spelling() {
+        let dir = tempfile::tempdir().unwrap();
+        let ruta = write_double(
+            dir.path(),
+            "doble-ejemplo",
+            "#!/bin/sh\necho x\n",
+            "@echo off\r\necho x\r\n",
+        );
+        assert!(ruta.is_file(), "{}", ruta.display());
+        #[cfg(windows)]
+        assert_eq!(ruta.extension().unwrap(), "cmd", "{}", ruta.display());
+        #[cfg(not(windows))]
+        {
+            assert_eq!(ruta.file_name().unwrap(), "doble-ejemplo");
+            assert!(crate::fs::is_executable(&ruta), "{}", ruta.display());
+        }
+    }
+
+    #[test]
+    fn path_prepending_puts_the_dir_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let joined = path_prepending(dir.path());
+        let first = std::env::split_paths(&joined).next().unwrap();
+        assert_eq!(first, dir.path());
+    }
+
+    #[test]
+    fn shell_path_quotes_a_path_with_spaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let ruta = dir.path().join("con espacio.txt");
+        let spelled = shell_path(&ruta);
+        assert!(
+            spelled.starts_with('\'') && spelled.ends_with('\''),
+            "{spelled}"
+        );
+        assert!(!spelled.contains('\\'), "external spelling: {spelled}");
     }
 
     #[test]

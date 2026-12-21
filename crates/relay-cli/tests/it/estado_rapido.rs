@@ -100,26 +100,57 @@ fn gestion_fixture(base: &Path, nombre: &str, n: usize, repo: &Path, sha: &str) 
     gestion
 }
 
+/// The real `git` the double delegates to, resolved on this process's
+/// PATH (never the shim dir): `/usr/bin/git` does not exist on Windows.
+fn real_git(sin: &Path) -> String {
+    let previo = std::env::var_os("PATH").unwrap_or_default();
+    for dir in std::env::split_paths(&previo) {
+        if dir == sin {
+            continue;
+        }
+        for nombre in ["git", "git.exe"] {
+            let candidato = dir.join(nombre);
+            if candidato.is_file() {
+                return candidato.to_string_lossy().into_owned();
+            }
+        }
+    }
+    panic!("no real git on PATH outside {}", sin.display())
+}
+
 fn shim_git(base: &Path) -> PathBuf {
     let dir = base.join("shim");
     std::fs::create_dir_all(&dir).unwrap();
-    let ruta = dir.join("git");
-    std::fs::write(
-        &ruta,
+    // The double goes through testkit: an extensionless shebang `git` is
+    // not spawnable on Windows; there it is `git.cmd`, which applies the
+    // same counting conditions (solo repo in argv or cwd, either spelling)
+    // and delegates to `$RELAY_GIT_REAL`.
+    relay_core::testkit::bin::write_double(
+        &dir,
+        "git",
         "#!/bin/sh\n\
          contar=0\n\
          [ -z \"$RELAY_GIT_SOLO_REPO\" ] && contar=1\n\
          case \"$*\" in *\"$RELAY_GIT_SOLO_REPO\"*) contar=1 ;; esac\n\
          case \"$PWD\" in \"$RELAY_GIT_SOLO_REPO\"|\"$RELAY_GIT_SOLO_REPO\"/*) contar=1 ;; esac\n\
          [ \"$contar\" = 1 ] && printf 'x\\n' >> \"$RELAY_GIT_COUNT\"\n\
-         exec /usr/bin/git \"$@\"\n",
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&ruta, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+         exec \"$RELAY_GIT_REAL\" \"$@\"\n",
+        "@echo off\r\n\
+         setlocal EnableDelayedExpansion\r\n\
+         set \"contar=0\"\r\n\
+         if \"%RELAY_GIT_SOLO_REPO%\"==\"\" set \"contar=1\"\r\n\
+         set \"solo=%RELAY_GIT_SOLO_REPO%\"\r\n\
+         set \"solo=!solo:\\=/%\"\r\n\
+         set \"args=%*\"\r\n\
+         set \"args=!args:\\=/%\"\r\n\
+         set \"cdir=%CD%\"\r\n\
+         set \"cdir=!cdir:\\=/%\"\r\n\
+         if not \"!solo!\"==\"\" echo !args!|findstr /L /C:\"!solo!\" >nul 2>&1 && set \"contar=1\"\r\n\
+         if not \"!solo!\"==\"\" echo !cdir!|findstr /L /C:\"!solo!\" >nul 2>&1 && set \"contar=1\"\r\n\
+         if \"%contar%\"==\"1\" echo x>>\"%RELAY_GIT_COUNT%\"\r\n\
+         \"%RELAY_GIT_REAL%\" %*\r\n\
+         exit /b %ERRORLEVEL%\r\n",
+    );
     dir
 }
 
@@ -135,11 +166,11 @@ fn correr_estado_rol(
     repo: &Path,
 ) -> (Vec<u8>, usize) {
     let _ = std::fs::remove_file(conteo);
-    let path_antes = std::env::var("PATH").unwrap_or_default();
     let salida = Command::new(env!("CARGO_BIN_EXE_relay"))
         .args(["estado", &gestion.to_string_lossy(), "--rol", rol])
         .current_dir(gestion)
-        .env("PATH", format!("{}:{path_antes}", shim.display()))
+        .env("PATH", relay_core::testkit::bin::path_prepending(shim))
+        .env("RELAY_GIT_REAL", real_git(shim))
         .env("RELAY_GIT_COUNT", conteo)
         .env("RELAY_GIT_SOLO_REPO", repo)
         .env("RELAY_DESDE_RUST", "1")
