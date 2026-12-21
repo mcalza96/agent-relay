@@ -123,6 +123,7 @@ fn registrar_ok(
         harness: None,
         sesion: None,
         nota: None,
+        sin_revisores: None,
     };
     registrar_en_log(root, id, por, revision, evento)
 }

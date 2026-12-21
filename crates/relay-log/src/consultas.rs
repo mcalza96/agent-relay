@@ -151,6 +151,20 @@ pub fn head_vigente_at(root: &Path, pedido: &str) -> Option<String> {
     head_vigente(&base, pedido).ok().flatten()
 }
 
+/// Instant of the last `PrAbierta` that registered `head` of `pedido`
+/// (`None` without one): the clock of the head's review round starts there.
+pub fn pr_abierta_ts(base: &Connection, pedido: &str, head: &str) -> Option<String> {
+    let mut consulta = base
+        .prepare(
+            "SELECT ts FROM eventos WHERE tipo = 'PrAbierta' AND pedido = ?1
+             AND json_extract(datos, '$.PrAbierta.head') = ?2 ORDER BY id DESC LIMIT 1",
+        )
+        .ok()?;
+    consulta
+        .query_row(rusqlite::params![pedido, head], |fila| fila.get(0))
+        .ok()
+}
+
 /// The approved head of an approval row (`Approved`, or a legacy `Firmada`
 /// read the same way): one SQL expression over `datos`.
 pub(crate) const HEAD_APROBADO: &str =
@@ -1124,10 +1138,12 @@ pub struct Revision {
     pub confidence: relay_core::evento::Confidence,
     /// Findings of severity `blocking`.
     pub n_blocking: u32,
+    /// The log's stamp for the fact: when the lens answered (or fell).
+    pub ts: String,
 }
 
 impl Revision {
-    fn de(pedido: &str, datos: &Value) -> Option<Self> {
+    fn de(pedido: &str, datos: &Value, ts: &str) -> Option<Self> {
         let (tipo, cuerpo) = if let Some(c) = datos.get("Revisado") {
             ("Revisado", c)
         } else {
@@ -1149,6 +1165,7 @@ impl Revision {
             motivo: (tipo == "RevisionCaida").then(|| campo("motivo")).flatten(),
             confidence,
             n_blocking: cuenta("n_blocking"),
+            ts: ts.to_string(),
         })
     }
 }
@@ -1202,7 +1219,7 @@ pub fn revisiones_de(base: &Connection, pedido: &str) -> Vec<Revision> {
         &[&pedido],
     )
     .into_iter()
-    .filter_map(|f| Revision::de(&f.pedido, &f.datos))
+    .filter_map(|f| Revision::de(&f.pedido, &f.datos, &f.ts))
     .collect()
 }
 
@@ -1310,7 +1327,7 @@ pub fn review_facts(base: &Connection) -> Vec<ReviewFact> {
                 let green = datos["GateTerminado"].get("verde")?.as_bool()?;
                 Some(ReviewFactKind::Gate { head, green })
             }),
-            _ => Revision::de(&pedido, &datos).map(ReviewFactKind::Lens),
+            _ => Revision::de(&pedido, &datos, &ts).map(ReviewFactKind::Lens),
         };
         if let Some(kind) = kind {
             out.push(ReviewFact {
@@ -1497,7 +1514,7 @@ mod finales_tests {
             "veredicto": "ok", "n_hallazgos": 0,
             "actor": "revisor", "en": "2026-12-19T00:00:00Z",
         }});
-        let Some(r) = Revision::de("P-1", &viejo) else {
+        let Some(r) = Revision::de("P-1", &viejo, "2026-12-19T00:00:00Z") else {
             panic!("the old fact still reads");
         };
         assert_eq!(r.confidence, Confidence::Low);
@@ -1631,6 +1648,7 @@ mod finales_tests {
                 harness: None,
                 sesion: None,
                 nota: None,
+                sin_revisores: None,
             },
             Evento::Approved {
                 pedido: pedido("P-1"),
@@ -1641,6 +1659,7 @@ mod finales_tests {
                 harness: None,
                 sesion: None,
                 nota: None,
+                sin_revisores: None,
             },
             Evento::Firmada {
                 pedido: pedido("P-2"),

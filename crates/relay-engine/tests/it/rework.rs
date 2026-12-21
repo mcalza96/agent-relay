@@ -147,6 +147,7 @@ fn en_cola_de_merge(c: &Caso) {
             harness: None,
             sesion: None,
             nota: None,
+            sin_revisores: None,
         },
         Evento::EncoladaMerge { pedido, actor, en },
     ] {
@@ -283,6 +284,7 @@ fn hasta_cola_de_nuevo(c: &Caso, intento: &str, head: &str) {
             harness: None,
             sesion: None,
             nota: None,
+            sin_revisores: None,
         },
         Evento::EncoladaMerge {
             pedido: pid(),
@@ -400,17 +402,7 @@ fn sin_cupo_el_rework_queda_encolado_sin_perderse() {
     // el rechazo por cupo es del lanzador, no del rework.
     let mut conteo = std::collections::HashMap::new();
     conteo.insert("g".to_string(), 12usize);
-    let (puede, razon) = relay_engine::cupo::puede_lanzar(
-        12,
-        &conteo,
-        "g",
-        &|_: &str| false,
-        &relay_engine::cupo::Recursos {
-            disco_libre_gb: 100.0,
-            memoria_baja: false,
-        },
-        20.0,
-    );
+    let (puede, razon) = relay_engine::cupo::reparto(12, &conteo, "g", &|_: &str| false);
     assert!(!puede, "sin cupo");
     assert!(
         razon.as_ref().is_some_and(|r| r.starts_with("sin cupo")),

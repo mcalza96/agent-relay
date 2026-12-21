@@ -273,6 +273,7 @@ fn en_cola_de_merge(c: &Caso) {
             harness: None,
             sesion: None,
             nota: None,
+            sin_revisores: None,
         },
         Evento::EncoladaMerge {
             pedido: pedido.clone(),

@@ -87,6 +87,7 @@ pub fn aprobar(
             harness: None,
             sesion: None,
             nota: nota.map(str::to_string),
+            sin_revisores: None,
         };
         relay_log::registrar(&mut base, &evento, &format!("test/aprobada/{id}#{n}"), None)
             .expect("approval event");
@@ -113,6 +114,7 @@ pub fn aprobar_revision(root: &Path, doc: &serde_json::Value) {
         harness: None,
         sesion: None,
         nota: None,
+        sin_revisores: None,
     };
     let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
     relay_log::registrar(&mut base, &evento, &format!("test/aprobada/{id}#{n}"), None)
