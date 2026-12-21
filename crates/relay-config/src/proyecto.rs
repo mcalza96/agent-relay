@@ -414,12 +414,11 @@ pub struct PrepararCfg {
     pub comando: String,
 }
 
-/// `[mapa]`: external commands that map the code (launch map, the
-/// delivery duplicate warning and the ticket-registration map).
+/// `[mapa]`: external commands that map the code (the exploration query,
+/// the delivery duplicate warning and the ticket-registration map).
 ///
-/// The core names no tool: `comando` carries the program plus its
-/// placeholders (`{titulo}`, `{worktree}`, `{proyecto}`, `{files}`,
-/// `{file}`), each substituted as a whole argument, never through a
+/// The core names no tool: each template carries the program plus its
+/// placeholders, each substituted as a whole argument, never through a
 /// shell. Without this table the launcher
 /// adds nothing to the prompt. `duplicados` is the delivery-time twin
 /// (`{worktree}`, `{base}` placeholders); absent, the delivery notes
@@ -427,26 +426,12 @@ pub struct PrepararCfg {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MapaCfg {
-    /// Command template(s) with `{titulo}`, `{worktree}`, `{proyecto}`,
-    /// `{files}` and `{file}` placeholders. A single string keeps the
-    /// original behaviour; a list runs every command in order, fail-open
-    /// per command, under one shared `max_chars`/`timeout_s` budget for
-    /// the total, each stdout becoming a block of the launch map. A
-    /// command with `{file}` runs once per file discovered in the stdout
-    /// of the earlier commands of the same list (repo-relative paths that
-    /// exist in the worktree, in order of first appearance, up to
-    /// `max_archivos`); `{files}` is then that discovered subset. With no
-    /// discovered file the `{file}` command is omitted (`sin-archivos`).
-    /// Absent (a `[mapa]` that only declares the exploration query)
-    /// leaves one map per launch off, exactly like an empty template.
-    #[serde(default)]
-    pub comando: StrOLista,
     /// Exploration query template (MAPA-EXPLORACION) with `{q}` and
-    /// `{worktree}` placeholders, run when a dev session's read streak
-    /// reaches `racha`. Absent turns the streak off.
+    /// `{worktree}` placeholders, run once per new objective after the
+    /// session's read streak reaches `racha`. Absent turns the streak off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consulta: Option<String>,
-    /// Reads without an edit that trigger `consulta` once per streak
+    /// Reads without an edit before `consulta` fires for a new objective
     /// (6 when absent or zero).
     #[serde(default = "mapa_racha")]
     pub racha: u64,
@@ -458,7 +443,8 @@ pub struct MapaCfg {
     /// every command in order under one shared `max_chars`/`timeout_s`
     /// budget, with `{file}` commands fed by the repo-relative paths that
     /// exist in the proyecto checkout and appear in the stdout of the
-    /// earlier commands (same rule as `comando`). Without a discovered
+    /// earlier commands (the same discovery rule the map executor applies
+    /// to every `{file}` template). Without a discovered
     /// file the map does not run. Absent changes nothing but the
     /// `sin-config` measurement line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -848,8 +834,9 @@ pub struct ProyectoConfig {
     /// the defaults rule (new flaky test, slow test above 5 % of the suite).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_tests: Option<GateTestsCfg>,
-    /// `[mapa]`: command that builds one code map per launch; absent
-    /// changes nothing (no section in the prompt).
+    /// `[mapa]`: external commands that map the code (the exploration
+    /// query, the duplicate warning, the registration map and the
+    /// post-compaction map); absent changes nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mapa: Option<MapaCfg>,
     /// `[entrega]`: checks `entregar` runs before recording a delivery;

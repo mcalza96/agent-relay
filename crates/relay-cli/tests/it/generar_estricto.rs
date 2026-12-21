@@ -13,7 +13,7 @@ fn generar_falla_sobre_una_clave_mal_escrita() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("proyecto.toml"),
-        "gate = \"true\"\n[mapa]\ncomando = \"x\"\nconsultaa = \"y\"\n",
+        "gate = \"true\"\n[mapa]\nconsulta = \"x\"\nconsultaa = \"y\"\n",
     )
     .unwrap();
     let salida = relay_core::testkit::bin::relay!()
