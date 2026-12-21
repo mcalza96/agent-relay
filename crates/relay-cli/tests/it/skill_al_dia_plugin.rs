@@ -114,13 +114,44 @@ fn shared(project: &Path) -> String {
 
 type Salida = (i32, String, String);
 
+/// Fake `cargo` double at `<base>/cargobin/cargo` (off `PATH`: [`relay_core::entorno::CARGO`]
+/// is the seam, so a skill-profile build reaches this script and only
+/// this script). Records its argv, one call per line, in
+/// `<base>/cargo-llamadas.txt`, then leaves `target/skill/relay` as a real
+/// build would: an executable fixture whose `--build-head` prints the
+/// `RELAY_BUILD_HEAD` it was built with (same double as the `relay-dist`
+/// firma tests). Returns the script path.
+fn doble_cargo(base: &Path) -> PathBuf {
+    let bin = base.join("cargobin/cargo");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    let llamadas = base.join("cargo-llamadas.txt");
+    let guion = format!(
+        "#!/bin/sh\necho \"$@\" >> '{llamadas}'\nmkdir -p target/skill\n\
+         printf '#!/bin/sh\\n' > target/skill/relay\n\
+         printf 'echo %s\\n' \"$RELAY_BUILD_HEAD\" >> target/skill/relay\n\
+         chmod +x target/skill/relay\n",
+        llamadas = llamadas.display(),
+    );
+    std::fs::write(&bin, guion).unwrap();
+    relay_core::fs::make_executable(&bin).unwrap();
+    bin
+}
+
+/// Every fake-`cargo` call of this fixture, one argv line per call (empty
+/// when the build never ran).
+fn llamadas_cargo(base: &Path) -> String {
+    std::fs::read_to_string(base.join("cargo-llamadas.txt")).unwrap_or_default()
+}
+
 /// `relay skill_al_dia <inbox>` against the throwaway skill, with HOME and
 /// the registry pointed at the fixture so nothing real is touched.
 fn corre(skill: &Path, casa: &Path, inbox: &Path, base: &Path, cwd: &Path) -> Salida {
+    let cargo = doble_cargo(base);
     let mut cmd = relay_core::testkit::bin::relay!();
     cmd.arg("skill_al_dia").arg(inbox).current_dir(cwd);
     cmd.env("SCRUM_SKILL", skill);
     cmd.env("AGENT_RELAY_DIR", casa);
+    cmd.env(relay_core::entorno::CARGO, &cargo);
     cmd.env("HOME", base.join("home"));
     cmd.env(
         "PATH",
@@ -168,6 +199,16 @@ fn a_broken_python_argv_is_rewritten_to_the_native_binary() {
     let before = shared(&project);
     let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
     assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let llamadas = llamadas_cargo(base.path());
+    assert_eq!(
+        llamadas.lines().count(),
+        1,
+        "the dummy binary is rebuilt once through the fake cargo (no real cargo child): {llamadas}"
+    );
+    assert!(
+        llamadas.contains("--bin relay") && llamadas.contains("--profile"),
+        "{llamadas}"
+    );
     let after = settings(&project);
     assert_eq!(
         after["env"]["AGENT_RELAY_RELAY"],
@@ -206,6 +247,12 @@ fn a_missing_relay_key_is_added_by_the_installer_path() {
     let before = shared(&project);
     let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
     assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let llamadas = llamadas_cargo(base.path());
+    assert_eq!(
+        llamadas.lines().count(),
+        1,
+        "the dummy binary is rebuilt once through the fake cargo (no real cargo child): {llamadas}"
+    );
     let after = settings(&project);
     assert_eq!(
         after["env"]["AGENT_RELAY_RELAY"],
@@ -276,6 +323,11 @@ fn a_binary_declaring_head_is_not_recompiled() {
         !bloqueado(&inbox),
         "matching --build-head: no recompile attempt"
     );
+    assert_eq!(
+        llamadas_cargo(base.path()),
+        "",
+        "matching --build-head: no build at all (not even the fake cargo)"
+    );
 }
 
 #[test]
@@ -283,13 +335,28 @@ fn a_binary_declaring_another_head_is_recompiled() {
     let base = tempfile::tempdir().unwrap();
     let skill = skill_clone(base.path());
     let (project, inbox, casa) = proyecto(base.path());
+    let head = cabeza(&skill);
     instalar_doble(&skill, "#!/bin/sh\necho viejo0000\n");
     let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
     assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let llamadas = llamadas_cargo(base.path());
+    assert_eq!(
+        llamadas.lines().count(),
+        1,
+        "stale --build-head: rebuilt once through the fake cargo, no real cargo child: {llamadas}"
+    );
     assert!(
-        bloqueado(&inbox),
-        "stale --build-head: the dummy skill has no manifest, so the \
-         recompile fails and the PO warning mark lands"
+        llamadas.contains("--bin relay") && llamadas.contains("--profile"),
+        "{llamadas}"
+    );
+    let instalado = std::fs::read_to_string(skill.join("bin/relay")).unwrap();
+    assert!(
+        instalado.contains(&head),
+        "the fixture binary the fake build left declares the current head: {instalado}"
+    );
+    assert!(
+        !bloqueado(&inbox),
+        "a successful fake build publishes cleanly: no blocked mark"
     );
 }
 
@@ -298,24 +365,38 @@ fn an_old_binary_without_build_head_is_recompiled() {
     let base = tempfile::tempdir().unwrap();
     let skill = skill_clone(base.path());
     let (project, inbox, casa) = proyecto(base.path());
+    let head = cabeza(&skill);
     // An old binary answers the unknown flag with a clap error (exit 2).
     instalar_doble(&skill, "#!/bin/sh\nexit 2\n");
     let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
     assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let llamadas = llamadas_cargo(base.path());
+    assert_eq!(
+        llamadas.lines().count(),
+        1,
+        "no --build-head answer: rebuilt once through the fake cargo, no real cargo child: {llamadas}"
+    );
+    let instalado = std::fs::read_to_string(skill.join("bin/relay")).unwrap();
     assert!(
-        bloqueado(&inbox),
-        "no --build-head answer: recompiles (and fails on the dummy skill)"
+        instalado.contains(&head),
+        "the fixture binary the fake build left declares the current head: {instalado}"
+    );
+    assert!(
+        !bloqueado(&inbox),
+        "a successful fake build publishes cleanly: no blocked mark"
     );
 }
 
 /// `relay recursos slot build -- true` (the cargo shim) against a stale
 /// skill; `build_head` set as a skill build sets it for its children.
 fn shim(skill: &Path, casa: &Path, base: &Path, cwd: &Path, build_head: bool) -> Salida {
+    let cargo = doble_cargo(base);
     let mut cmd = relay_core::testkit::bin::relay!();
     cmd.args(["recursos", "slot", "build", "--", "true"])
         .current_dir(cwd)
         .env("SCRUM_SKILL", skill)
         .env("AGENT_RELAY_DIR", casa)
+        .env(relay_core::entorno::CARGO, &cargo)
         .env("HOME", base.join("home"))
         .env(relay_core::entorno::SLOT_HELD, "skill");
     for var in [
@@ -356,11 +437,22 @@ fn the_shim_inside_a_skill_build_skips_the_freshness_gate() {
         !candado.exists(),
         "inside a skill build the shim never reaches publish (build lock untouched)"
     );
+    assert_eq!(
+        llamadas_cargo(base.path()),
+        "",
+        "inside a skill build the shim launches no cargo at all"
+    );
     // Control: outside a build the same stale skill does go to publish.
     let _ = shim(&skill, &casa, base.path(), &project, false);
     assert!(
         candado.exists(),
         "outside a build the gate recompiles the stale skill"
+    );
+    let llamadas = llamadas_cargo(base.path());
+    assert_eq!(
+        llamadas.lines().count(),
+        1,
+        "outside a build the gate builds once, through the fake cargo (no real cargo child): {llamadas}"
     );
 }
 
