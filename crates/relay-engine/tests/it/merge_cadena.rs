@@ -2,7 +2,7 @@
 //! `merge_cadena::fusionar` over real git and a local bare remote; the gate,
 //! the forge head and the queue turn are a fake `Mundo`.
 
-use relay_engine::merge_cadena::{fusionar, Fin, Mundo, Paso, Puerta};
+use relay_engine::merge_cadena::{fusionar, ChainError, Fin, Mundo, Paso, Puerta};
 use relay_git::arbol::GitCli;
 use relay_git::fusion::VistaPr;
 use serde_json::Value;
@@ -111,7 +111,7 @@ impl Mundo for Falso {
     }
 }
 
-fn correr(repo: &Path, head: &str, base: &str, m: &Falso) -> Result<Fin, String> {
+fn correr(repo: &Path, head: &str, base: &str, m: &Falso) -> Result<Fin, ChainError> {
     let vista = VistaPr::default();
     let p = Paso {
         project: repo,
@@ -233,7 +233,11 @@ fn a_head_changed_during_the_gate_is_refused_without_pushing() {
         ..Falso::default()
     };
     let e = correr(&repo, &head, &main, &m).unwrap_err();
-    assert!(e.contains("repite registrar-pr; no se mergeó"), "{e}");
+    assert!(matches!(e, ChainError::Replaced(_)), "{e}");
+    assert!(
+        e.to_string().contains("repite registrar-pr; no se mergeó"),
+        "{e}"
+    );
     assert_eq!(remoto(&repo), main);
     assert!(
         m.puertas.borrow().is_empty(),
@@ -251,7 +255,8 @@ fn a_veto_before_the_push_is_refused_without_pushing() {
         ..Falso::default()
     };
     let e = correr(&repo, &head, &main, &m).unwrap_err();
-    assert!(e.contains("fila G-1 retirada"), "{e}");
+    assert!(matches!(e, ChainError::Replaced(_)), "{e}");
+    assert!(e.to_string().contains("fila G-1 retirada"), "{e}");
     assert_eq!(remoto(&repo), main, "a veto never pushes");
     assert_eq!(m.puertas.borrow().len(), 1, "the gate already ran");
 }

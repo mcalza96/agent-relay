@@ -22,6 +22,7 @@ pub mod cierre_main;
 pub mod cierre_pasos;
 pub mod cohorte_eventos;
 pub mod cola_lanzar;
+pub mod cola_puertas;
 pub mod consumidor;
 pub mod contexto;
 pub mod cupo;
