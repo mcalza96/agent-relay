@@ -9,7 +9,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_core::entorno::Criador;
-use relay_core::testkit::{FakeProcess, FakeSpawner};
+use relay_core::testkit::{FakeProcess, FakeSpawner, SinSuite};
 use relay_engine::cupo::{puede_lanzar, reparto, Recursos};
 use relay_engine::lanzador::elegir::Candidato;
 use relay_engine::lanzador::reintento;
@@ -36,31 +36,6 @@ impl Drop for Casa {
         match &self.anterior {
             Some(v) => std::env::set_var("AGENT_RELAY_DIR", v),
             None => std::env::remove_var("AGENT_RELAY_DIR"),
-        }
-    }
-}
-
-/// The suite marker turns the consumer into a no-op (`Resultado::EnSuite`),
-/// so a test that asserts the launcher event cannot see it. These tests use
-/// a fake spawner, never a real launch, and nextest runs one process per
-/// test: dropping the marker here touches nobody else.
-struct SinSuite {
-    anterior: Option<std::ffi::OsString>,
-}
-
-impl SinSuite {
-    fn quitar() -> Self {
-        let clave = relay_core::entorno::SUITE;
-        let anterior = std::env::var_os(clave);
-        std::env::remove_var(clave);
-        Self { anterior }
-    }
-}
-
-impl Drop for SinSuite {
-    fn drop(&mut self) {
-        if let Some(v) = &self.anterior {
-            std::env::set_var(relay_core::entorno::SUITE, v);
         }
     }
 }

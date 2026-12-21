@@ -1251,32 +1251,39 @@ fn pide_el_binario(lineas: &[&str]) -> bool {
         .any(|l| l.contains(NEEDLE))
 }
 
-/// Value of a `clave = "valor"` TOML line, if it has that shape.
-fn valor_toml(linea: &str) -> Option<String> {
-    let resto = linea.split_once('=')?.1.trim();
-    Some(resto.strip_prefix('"')?.strip_suffix('"')?.to_string())
+/// Names in a TOML `setup` value: nextest accepts one name or a list.
+fn nombres_de_setup(v: &toml::Value) -> Vec<&str> {
+    match v {
+        toml::Value::String(s) => vec![s.as_str()],
+        toml::Value::Array(a) => a.iter().filter_map(toml::Value::as_str).collect(),
+        _ => vec![],
+    }
 }
 
 /// `filter` of every `[[profile.*.scripts]]` entry whose `setup` is `setup`.
 fn filtros_del_setup(texto: &str, setup: &str) -> Vec<Option<String>> {
+    let doc: toml::Value = toml::from_str(texto).expect("parse .config/nextest.toml");
     let mut filtros = vec![];
-    let mut filtro = None;
-    let mut nombre: Option<String> = None;
-    for linea in texto.lines().map(str::trim) {
-        if linea.starts_with('[') {
-            if nombre.as_deref() == Some(setup) {
-                filtros.push(filtro.take());
+    let Some(perfiles) = doc.get("profile").and_then(toml::Value::as_table) else {
+        return filtros;
+    };
+    for perfil in perfiles.values() {
+        let Some(scripts) = perfil.get("scripts").and_then(toml::Value::as_array) else {
+            continue;
+        };
+        for script in scripts {
+            let corre = script
+                .get("setup")
+                .is_some_and(|v| nombres_de_setup(v).contains(&setup));
+            if corre {
+                filtros.push(
+                    script
+                        .get("filter")
+                        .and_then(toml::Value::as_str)
+                        .map(str::to_string),
+                );
             }
-            filtro = None;
-            nombre = None;
-        } else if linea.starts_with("filter") {
-            filtro = valor_toml(linea);
-        } else if linea.starts_with("setup") {
-            nombre = valor_toml(linea);
         }
-    }
-    if nombre.as_deref() == Some(setup) {
-        filtros.push(filtro);
     }
     filtros
 }
@@ -1303,6 +1310,81 @@ fn el_setup_de_aislamiento_cubre_todos_los_binarios_de_test() {
              outside it inherits the real ~/.agent-relay"
         );
     }
+}
+
+/// El parser a mano no entendía comillas simples, un `setup` en lista ni el
+/// comentario final; el crate `toml` lee los tres.
+#[test]
+fn filtros_del_setup_lee_el_toml_completo() {
+    let texto = r#"
+[[profile.default.scripts]]
+filter = 'all()' # antes era una lista de paquetes
+setup = "aislar-maquina"
+
+[[profile.ci.scripts]]
+filter = "package(relay-cli)"
+setup = ["otro", "aislar-maquina"]
+
+[[profile.ci.scripts]]
+filter = "package(relay-dist)"
+setup = "otro"
+"#;
+    let mut filtros = filtros_del_setup(texto, "aislar-maquina");
+    filtros.sort();
+    assert_eq!(
+        filtros,
+        vec![
+            Some("all()".to_string()),
+            Some("package(relay-cli)".to_string()),
+        ]
+    );
+}
+
+/// SETUP-AISLADO-A-TODOS: the setup exports the suite marker to every test
+/// binary (`filter = "all()"`), so a test that returns early on it is skipped
+/// in silence and still reports green. No test under the filter may keep that
+/// guard: drop it, or drop the marker for the test body with
+/// `relay_core::testkit::SinSuite`.
+#[test]
+fn ningun_test_se_salta_cuando_el_setup_marca_la_suite() {
+    // Partidos para que este archivo no se nombre a sí mismo como culpable.
+    const MARCA: &str = concat!("SCRUM_TEST", "_REPO");
+    const SALTO: &str = "is_ok()";
+
+    let texto = std::fs::read_to_string(workspace_root().join(".config/nextest.toml"))
+        .expect("read .config/nextest.toml");
+    assert!(
+        filtros_del_setup(&texto, "aislar-maquina")
+            .iter()
+            .any(|f| f.as_deref() == Some("all()")),
+        "the isolation setup no longer covers every binary: this lock assumes all()"
+    );
+
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    let mut culpables = vec![];
+    for file in &files {
+        let texto = std::fs::read_to_string(file).expect("read rs file");
+        let lineas: Vec<&str> = texto.lines().collect();
+        for (n, linea) in lineas.iter().enumerate() {
+            if linea.trim_start().starts_with("//") || !linea.contains(MARCA) {
+                continue;
+            }
+            let fin = (n + 3).min(lineas.len());
+            if lineas[n..fin].join(" ").contains(SALTO) {
+                let rel = file.strip_prefix(&root).unwrap_or(file);
+                culpables.push(format!("{}:{}", rel.display(), n + 1));
+                break;
+            }
+        }
+    }
+    assert!(
+        culpables.is_empty(),
+        "test skipped under the setup ({MARCA}=1): drop the guard or remove the \
+         marker with relay_core::testkit::SinSuite\n{}",
+        culpables.join("\n")
+    );
 }
 
 /// El candado falla con un archivo nuevo que pide el binario, y falla si el
