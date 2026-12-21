@@ -5,26 +5,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_config::proyecto::MapaCfg;
+use relay_core::testkit::repo::git::run;
 use relay_engine::despertar_ancla::{
     anclas_entregadas, anotar_ancla, anotar_mapa, debe_traer_ancla, debe_traer_mapa, filas_ancla,
     huella, mapas_entregados,
 };
 use relay_engine::lanzador::mapa;
 use std::path::Path;
-use std::process::Command;
-
-fn git(dir: &Path, args: &[&str]) {
-    let o = Command::new("git")
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("git runs");
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-}
 
 fn config(compactacion: Option<&str>) -> MapaCfg {
     // Built from TOML like `config_toml` below (a single string is the
@@ -63,8 +50,8 @@ fn repo(d: &Path) -> (std::path::PathBuf, String) {
     relay_core::testkit::repo::git::commit_file(&wt, "b.rs", "b0\n", "base").unwrap();
     let base = relay_core::testkit::repo::git::commit(&wt, "HEAD").unwrap();
     std::fs::write(wt.join("a.rs"), "a1\n").unwrap();
-    git(&wt, &["add", "."]);
-    git(&wt, &["commit", "-qm", "a"]);
+    run(&wt, &["add", "."]);
+    run(&wt, &["commit", "-qm", "a"]);
     std::fs::write(wt.join("b.rs"), "b1\n").unwrap();
     (wt, base)
 }

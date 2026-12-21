@@ -94,6 +94,12 @@ impl Drop for TempDir {
     }
 }
 
+/// Fixture identity: pinned per call by [`run`] and persisted in every
+/// repo this module creates, so bare `git commit` calls without that
+/// environment (product code, local helpers) also find an identity.
+const FIXTURE_NAME: &str = "fixture";
+const FIXTURE_EMAIL: &str = "fixture@local";
+
 /// Runs `git` in `dir` with the workspace's hermetic environment: the only
 /// git process constructor is `entorno_git`.
 fn run(dir: &Path, args: &[&str]) -> FixtureResult<String> {
@@ -104,10 +110,10 @@ fn run(dir: &Path, args: &[&str]) -> FixtureResult<String> {
         .args(args)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_AUTHOR_NAME", "fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture@local")
-        .env("GIT_COMMITTER_NAME", "fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@local")
+        .env("GIT_AUTHOR_NAME", FIXTURE_NAME)
+        .env("GIT_AUTHOR_EMAIL", FIXTURE_EMAIL)
+        .env("GIT_COMMITTER_NAME", FIXTURE_NAME)
+        .env("GIT_COMMITTER_EMAIL", FIXTURE_EMAIL)
         .env("GIT_AUTHOR_DATE", "2020-01-01T00:00:00+00:00")
         .env("GIT_COMMITTER_DATE", "2020-01-01T00:00:00+00:00")
         .output()
@@ -120,6 +126,17 @@ fn run(dir: &Path, args: &[&str]) -> FixtureResult<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+/// Persists the fixture identity in `dir`'s local config. [`run`] pins the
+/// identity per call, but that does not survive into the repo handed to
+/// other helpers or to product code that runs its own `git` without the
+/// fixture environment: without this, those commits fail wherever no
+/// global identity exists.
+fn persist_identity(dir: &Path) -> FixtureResult<()> {
+    run(dir, &["config", "user.email", FIXTURE_EMAIL])?;
+    run(dir, &["config", "user.name", FIXTURE_NAME])?;
+    Ok(())
+}
+
 fn build_template() -> FixtureResult<Template> {
     let temp = TempDir::new("template")?;
     let base = temp.path();
@@ -129,11 +146,11 @@ fn build_template() -> FixtureResult<Template> {
     std::fs::create_dir_all(&app).map_err(failure)?;
     run(&origin, &["init", "-q", "--bare", "-b", "main"])?;
     run(&app, &["init", "-q", "-b", "main"])?;
+    // The bare origin never commits; the checkout carries the identity.
+    persist_identity(&app)?;
     let remote = crate::fs::url_git_local(&origin);
     for args in [
-        &["config", "user.email", "t@example.test"][..],
-        &["config", "user.name", "T"],
-        &["config", "commit.gpgsign", "false"],
+        &["config", "commit.gpgsign", "false"][..],
         &["config", "core.hooksPath", "/dev/null"],
         &["remote", "add", "origin", &remote],
         &["commit", "-q", "--allow-empty", "-m", "base"],
@@ -372,7 +389,8 @@ impl Drop for Repo {
 /// `git init` in an existing dir, for the loose fixture that only needs a
 /// git tree (never a remote): prefer [`Repo`].
 pub fn init(dir: &Path) -> FixtureResult<()> {
-    run(dir, &["init", "-q", "-b", "main"]).map(|_| ())
+    run(dir, &["init", "-q", "-b", "main"])?;
+    persist_identity(dir)
 }
 
 /// Low-level fixture repos: real `git` in the caller's dir.
@@ -381,7 +399,7 @@ pub fn init(dir: &Path) -> FixtureResult<()> {
 /// merge queue over these repos. Prefer [`Repo`], which builds the template
 /// once per binary.
 pub mod git {
-    use super::ErrorFixture;
+    use super::{ErrorFixture, FIXTURE_EMAIL, FIXTURE_NAME};
     use std::path::{Path, PathBuf};
 
     /// Runs `git` in `dir` with the workspace's hermetic environment and
@@ -407,10 +425,10 @@ pub mod git {
             .args(args)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_AUTHOR_NAME", "fixture")
-            .env("GIT_AUTHOR_EMAIL", "fixture@local")
-            .env("GIT_COMMITTER_NAME", "fixture")
-            .env("GIT_COMMITTER_EMAIL", "fixture@local")
+            .env("GIT_AUTHOR_NAME", FIXTURE_NAME)
+            .env("GIT_AUTHOR_EMAIL", FIXTURE_EMAIL)
+            .env("GIT_COMMITTER_NAME", FIXTURE_NAME)
+            .env("GIT_COMMITTER_EMAIL", FIXTURE_EMAIL)
             .env_remove("GIT_AUTHOR_DATE")
             .env_remove("GIT_COMMITTER_DATE")
             .output();
@@ -431,6 +449,7 @@ pub mod git {
     pub fn init(repo: &Path, file: &str, content: &str) -> Result<String, ErrorFixture> {
         std::fs::create_dir_all(repo).map_err(|e| ErrorFixture(e.to_string()))?;
         super::run(repo, &["init", "-q", "-b", "main"])?;
+        super::persist_identity(repo)?;
         write(repo, file, content)?;
         super::run(repo, &["add", "-A"])?;
         super::run(repo, &["commit", "-qm", "base"])?;
@@ -494,6 +513,8 @@ pub mod git {
                 &crate::fs::ruta_externa(&clone),
             ],
         )?;
+        // A clone does not inherit the seed's local config.
+        super::persist_identity(&clone)?;
         Ok((bare, clone))
     }
 
@@ -564,5 +585,88 @@ mod tests {
             repo.base().to_path_buf()
         };
         assert!(!path.exists(), "the copy does not stay in the temp dir");
+    }
+
+    /// Commits with a bare `git` (no fixture environment, no global
+    /// config): only the repo's persisted local identity can satisfy it.
+    fn bare_commit(dir: &std::path::Path) {
+        std::fs::write(dir.join("bare.txt"), "x").unwrap();
+        for args in [&["add", "-A"][..], &["commit", "-qm", "bare"][..]] {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", dir.join("absent-global-config"))
+                .env_remove("GIT_AUTHOR_NAME")
+                .env_remove("GIT_AUTHOR_EMAIL")
+                .env_remove("GIT_COMMITTER_NAME")
+                .env_remove("GIT_COMMITTER_EMAIL")
+                .env_remove("GIT_AUTHOR_DATE")
+                .env_remove("GIT_COMMITTER_DATE")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "bare git {args:?} in {}: {}",
+                dir.display(),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+
+    fn persisted_identity(dir: &std::path::Path) -> (String, String) {
+        let get = |key: &str| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["config", "--get", key])
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", dir.join("absent-global-config"))
+                .output()
+                .unwrap()
+        };
+        let email = get("user.email");
+        let name = get("user.name");
+        assert!(email.status.success() && name.status.success());
+        (
+            String::from_utf8_lossy(&name.stdout).trim().to_string(),
+            String::from_utf8_lossy(&email.stdout).trim().to_string(),
+        )
+    }
+
+    fn assert_fixture_identity(dir: &std::path::Path) {
+        assert_eq!(
+            persisted_identity(dir),
+            (
+                super::FIXTURE_NAME.to_string(),
+                super::FIXTURE_EMAIL.to_string()
+            ),
+            "the fixture identity is persisted in the local config of {}",
+            dir.display()
+        );
+        bare_commit(dir);
+    }
+
+    #[test]
+    fn template_repo_persists_the_fixture_identity() {
+        let repo = Repo::new().unwrap();
+        assert_fixture_identity(repo.app());
+    }
+
+    #[test]
+    fn loose_inits_persist_the_fixture_identity() {
+        let loose = super::TempDir::new("loose-init").unwrap();
+        super::init(loose.path()).unwrap();
+        assert_fixture_identity(loose.path());
+
+        let low = super::TempDir::new("loose-git-init").unwrap();
+        let dir = low.path().join("repo");
+        super::git::init(&dir, "a.txt", "a\n").unwrap();
+        assert_fixture_identity(&dir);
+
+        let remote_base = super::TempDir::new("loose-remote").unwrap();
+        let (_bare, clone) = super::git::with_remote(remote_base.path(), "r").unwrap();
+        assert_fixture_identity(&clone);
     }
 }
