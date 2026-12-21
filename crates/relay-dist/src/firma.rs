@@ -175,7 +175,7 @@ pub struct Published {
 /// production.
 fn programa_cargo() -> PathBuf {
     match std::env::var(relay_core::entorno::CARGO) {
-        Ok(valor) if !valor.trim().is_empty() => PathBuf::from(valor),
+        Ok(valor) if !valor.trim().is_empty() => PathBuf::from(valor.trim()),
         _ => PathBuf::from("cargo"),
     }
 }

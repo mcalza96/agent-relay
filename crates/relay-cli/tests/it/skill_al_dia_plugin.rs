@@ -120,8 +120,10 @@ type Salida = (i32, String, String);
 /// `<base>/cargo-llamadas.txt`, then leaves `target/skill/relay` as a real
 /// build would: an executable fixture whose `--build-head` prints the
 /// `RELAY_BUILD_HEAD` it was built with (same double as the `relay-dist`
-/// firma tests). Returns the script path.
-fn doble_cargo(base: &Path) -> PathBuf {
+/// firma tests). Exits with `codigo_salida` (0 = a successful build;
+/// nonzero = a failed one, which the caller must surface as blocked).
+/// Returns the script path.
+fn doble_cargo(base: &Path, codigo_salida: i32) -> PathBuf {
     let bin = base.join("cargobin/cargo");
     std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
     let llamadas = base.join("cargo-llamadas.txt");
@@ -129,7 +131,7 @@ fn doble_cargo(base: &Path) -> PathBuf {
         "#!/bin/sh\necho \"$@\" >> '{llamadas}'\nmkdir -p target/skill\n\
          printf '#!/bin/sh\\n' > target/skill/relay\n\
          printf 'echo %s\\n' \"$RELAY_BUILD_HEAD\" >> target/skill/relay\n\
-         chmod +x target/skill/relay\n",
+         chmod +x target/skill/relay\nexit {codigo_salida}\n",
         llamadas = llamadas.display(),
     );
     std::fs::write(&bin, guion).unwrap();
@@ -145,8 +147,16 @@ fn llamadas_cargo(base: &Path) -> String {
 
 /// `relay skill_al_dia <inbox>` against the throwaway skill, with HOME and
 /// the registry pointed at the fixture so nothing real is touched.
-fn corre(skill: &Path, casa: &Path, inbox: &Path, base: &Path, cwd: &Path) -> Salida {
-    let cargo = doble_cargo(base);
+/// `codigo_salida` is the fake `cargo`'s exit code (see [`doble_cargo`]).
+fn corre(
+    skill: &Path,
+    casa: &Path,
+    inbox: &Path,
+    base: &Path,
+    cwd: &Path,
+    codigo_salida: i32,
+) -> Salida {
+    let cargo = doble_cargo(base, codigo_salida);
     let mut cmd = relay_core::testkit::bin::relay!();
     cmd.arg("skill_al_dia").arg(inbox).current_dir(cwd);
     cmd.env("SCRUM_SKILL", skill);
@@ -164,7 +174,7 @@ fn corre(skill: &Path, casa: &Path, inbox: &Path, base: &Path, cwd: &Path) -> Sa
     for var in [
         "SCRUM_GESTION",
         "GESTION",
-        "SCRUM_TEST_REPO",
+        "AGENT_RELAY_TEST_REPO",
         "AGENT_RELAY_BUZON",
         "CLAUDE_CODE_SESSION_ID",
     ] {
@@ -197,7 +207,7 @@ fn a_broken_python_argv_is_rewritten_to_the_native_binary() {
     .unwrap();
 
     let before = shared(&project);
-    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
+    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project, 0);
     assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
     let llamadas = llamadas_cargo(base.path());
     assert_eq!(
@@ -245,7 +255,7 @@ fn a_missing_relay_key_is_added_by_the_installer_path() {
     .unwrap();
 
     let before = shared(&project);
-    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
+    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project, 0);
     assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
     let llamadas = llamadas_cargo(base.path());
     assert_eq!(
@@ -293,7 +303,7 @@ fn build_head_answers_without_the_gate() {
     let salida = relay_core::testkit::bin::relay!()
         .arg("--build-head")
         .env_remove("SCRUM_SKILL")
-        .env_remove("SCRUM_TEST_REPO")
+        .env_remove("AGENT_RELAY_TEST_REPO")
         .env_remove("SCRUM_GESTION")
         .env_remove("GESTION")
         .output()
@@ -317,7 +327,7 @@ fn a_binary_declaring_head_is_not_recompiled() {
     let (project, inbox, casa) = proyecto(base.path());
     let head = cabeza(&skill);
     instalar_doble(&skill, &format!("#!/bin/sh\necho {head}\n"));
-    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
+    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project, 0);
     assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
     assert!(
         !bloqueado(&inbox),
@@ -337,7 +347,7 @@ fn a_binary_declaring_another_head_is_recompiled() {
     let (project, inbox, casa) = proyecto(base.path());
     let head = cabeza(&skill);
     instalar_doble(&skill, "#!/bin/sh\necho viejo0000\n");
-    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
+    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project, 0);
     assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
     let llamadas = llamadas_cargo(base.path());
     assert_eq!(
@@ -368,7 +378,7 @@ fn an_old_binary_without_build_head_is_recompiled() {
     let head = cabeza(&skill);
     // An old binary answers the unknown flag with a clap error (exit 2).
     instalar_doble(&skill, "#!/bin/sh\nexit 2\n");
-    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
+    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project, 0);
     assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
     let llamadas = llamadas_cargo(base.path());
     assert_eq!(
@@ -387,10 +397,37 @@ fn an_old_binary_without_build_head_is_recompiled() {
     );
 }
 
+#[test]
+fn a_failing_build_marks_the_skill_blocked() {
+    let base = tempfile::tempdir().unwrap();
+    let skill = skill_clone(base.path());
+    let (project, inbox, casa) = proyecto(base.path());
+    // A stale binary: the freshness gate asks for a recompile, and the
+    // fake cargo injected through `RELAY_CARGO` fails (exit 1).
+    instalar_doble(&skill, "#!/bin/sh\necho viejo0000\n");
+    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project, 1);
+    assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let llamadas = llamadas_cargo(base.path());
+    // The build fails, so the binary stays stale and the gate retries the
+    // recompile on its next pass: one or more attempts, every one of them
+    // through the fake cargo (a real cargo would not record here).
+    assert!(
+        !llamadas.is_empty()
+            && llamadas
+                .lines()
+                .all(|l| l == "build --profile skill --bin relay"),
+        "failing build: attempted only through the fake cargo, no real cargo child: {llamadas}"
+    );
+    assert!(
+        bloqueado(&inbox),
+        "a failing build marks the skill blocked for the PO (warn_blocked)"
+    );
+}
+
 /// `relay recursos slot build -- true` (the cargo shim) against a stale
 /// skill; `build_head` set as a skill build sets it for its children.
 fn shim(skill: &Path, casa: &Path, base: &Path, cwd: &Path, build_head: bool) -> Salida {
-    let cargo = doble_cargo(base);
+    let cargo = doble_cargo(base, 0);
     let mut cmd = relay_core::testkit::bin::relay!();
     cmd.args(["recursos", "slot", "build", "--", "true"])
         .current_dir(cwd)
@@ -402,7 +439,7 @@ fn shim(skill: &Path, casa: &Path, base: &Path, cwd: &Path, build_head: bool) ->
     for var in [
         "SCRUM_GESTION",
         "GESTION",
-        "SCRUM_TEST_REPO",
+        "AGENT_RELAY_TEST_REPO",
         "AGENT_RELAY_BUZON",
         "CLAUDE_CODE_SESSION_ID",
         relay_core::entorno::BUILD_HEAD,
@@ -549,7 +586,7 @@ fn a_stale_installed_plugin_is_updated_and_announced() {
     let (project, inbox, casa) = proyecto(base.path());
     instalar_registro(base.path(), &project, "0.3.0");
     let llamadas = doble_claude(base.path());
-    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
+    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project, 0);
     assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
     let llamadas = std::fs::read_to_string(llamadas).unwrap();
     assert!(
@@ -571,7 +608,7 @@ fn a_matching_plugin_version_runs_nothing() {
     let (project, inbox, casa) = proyecto(base.path());
     instalar_registro(base.path(), &project, "0.3.2");
     let llamadas = doble_claude(base.path());
-    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
+    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project, 0);
     assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
     assert!(!llamadas.exists(), "no CLI call for a matching version");
     assert!(!stdout.contains("plugin actualizado"), "{stdout}");
