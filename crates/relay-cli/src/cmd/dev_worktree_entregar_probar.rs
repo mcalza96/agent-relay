@@ -13,9 +13,10 @@ use relay_core::json::texto;
 use relay_gate::delivery::{self, run_phases, BOOK_WARNINGS};
 use relay_gate::junit::{Summary, TestDetail};
 use relay_gate::seleccion::MARCA;
+use relay_gate::tree::{entorno_de_fases, DevRunTmp};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::dev_worktree_entregar_pasos::filas_verdes;
@@ -35,6 +36,15 @@ pub(crate) fn probar(id: &str, entry: &Value, sha: &str, tree: &str) -> Result<V
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let git = GitCli;
+    // A tree the gate already passed needs no selection: the gate's verdict
+    // is the stronger one and the selection would only repeat it.
+    if delivery::already_green(&git, &project, &gestion, tree) {
+        return Ok(json!({
+            "id": id, "sha": sha, "status": "seleccion-reusada",
+            "motivo": "el gate ya dio el árbol por verde: no se corre la selección",
+        }));
+    }
     // Same selection over the same tree fingerprint: a recorded green is
     // not run again.
     let filas = filas_verdes(&gestion, &nombre, tree);
@@ -47,14 +57,12 @@ pub(crate) fn probar(id: &str, entry: &Value, sha: &str, tree: &str) -> Result<V
             ),
         }));
     }
-    let git = GitCli;
     let (config, _origen) =
         delivery::config_del_arbol(&git, &project, sha).map_err(|e| e.to_string())?;
     let base = texto(entry, "base");
     let mut extra = delivery::gate_env(&git, &project, sha, Some(base).filter(|b| !b.is_empty()));
     let (cache, _avisos_cache) = relay_config::proyecto::cache_env(&config);
     extra.extend(cache);
-    let extra = relay_gate::tree::con_entorno_dev(&project, &extra);
     let (pasos, amplia) = relay_gate::seleccion::expandir_entrega(
         pasos_de_seleccion(&config),
         &config,
@@ -71,9 +79,12 @@ pub(crate) fn probar(id: &str, entry: &Value, sha: &str, tree: &str) -> Result<V
             }),
         }));
     }
-    let env: BTreeMap<String, String> = std::env::vars().collect();
-    let tmp = relay_gate::tree::DevRunTmp::new().map_err(|e| e.to_string())?;
+    let (env, extra) = entorno_de_fases(&project, &extra, &dir);
+    let tmp = DevRunTmp::new().map_err(|e| e.to_string())?;
     let inicio = std::time::Instant::now();
+    // The selection is the gate's own phase set over the same tree: it runs
+    // as the gate does, with its slot and its markers, never as an ad-hoc
+    // dev run.
     let corrida = run_phases(
         &pasos,
         &dir,
@@ -81,9 +92,9 @@ pub(crate) fn probar(id: &str, entry: &Value, sha: &str, tree: &str) -> Result<V
         &extra,
         tmp.dir(),
         config.topes.gate_tope_s,
-        false,
-    )
-    .map_err(|e| e.to_string())?;
+        true,
+    );
+    let corrida = corrida.map_err(|e| e.to_string())?;
     let duracion = inicio.elapsed().as_secs().max(1);
     let (summary, detail, sin_dato) = leer_junit(&dir, &config);
     let conteo = relay_gate::resumen::count(summary.as_ref());

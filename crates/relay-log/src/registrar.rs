@@ -342,7 +342,10 @@ pub fn registrar(
     // left the row on its old status and the reconciler re-decided that
     // receipt every pass (2026-12-16, mcview: `Descartado` events over
     // `sin_entrega` rows).
+    // DEVOLUCION-ANULADA restates it too: the queued rework row goes back
+    // to the PR it had (`registrado`, `.delivery`), leaving the queue.
     if matches!(transicion.nuevo_pedido().estado(), Estado::Descartado)
+        || matches!(evento, Evento::DevolucionAnulada { .. })
         || matches!(vigente.estado(), Estado::Devuelto)
             && matches!(transicion.nuevo_pedido().estado(), Estado::Mergeado)
     {
@@ -731,6 +734,7 @@ fn one_event(
                 harness,
                 sesion,
                 nota: texto_opt(datos, "nota").map(str::to_string),
+                sin_revisores: None,
             })
         }
         Estado::EnColaMerge => Ok(Evento::EncoladaMerge {

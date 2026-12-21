@@ -149,6 +149,7 @@ fn call_avisar(case: &SyncCase) -> Option<String> {
         data: &data,
         git: &GitCli,
         entorno: &world,
+        prefirma: None,
     })
     .unwrap()
 }
@@ -297,6 +298,7 @@ fn signing_over_a_live_queue_row_does_not_write_it() {
         git: &GitCli,
         forja: &forge,
         relay: Path::new("/nonexistent/bin/relay"),
+        sin_revisores: None,
     })
     .unwrap();
     // FLUJO-FIRMA-AL-DRENADOR: la firma registra y reporta lo que falta; no

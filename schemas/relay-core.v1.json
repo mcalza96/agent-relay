@@ -538,6 +538,13 @@
                     "null"
                   ]
                 },
+                "sin_revisores": {
+                  "description": "Motive recorded when the signature went ahead without waiting\nfor the lenses (`--sin-revisores`, REVISION-ANTES-DE-FIRMA).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "source": {
                   "$ref": "#/$defs/ApprovalSource"
                 }
@@ -890,6 +897,48 @@
           },
           "required": [
             "Reintentado"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A return undone before its rework started (DEVOLUCION-ANULADA): the\nunstarted attempt `intento` is dropped and the order goes back to\nits PR on `head`, the head the return wrongly refused.",
+          "properties": {
+            "DevolucionAnulada": {
+              "additionalProperties": false,
+              "properties": {
+                "actor": {
+                  "$ref": "#/$defs/Actor"
+                },
+                "en": {
+                  "$ref": "#/$defs/Instante"
+                },
+                "head": {
+                  "$ref": "#/$defs/Sha"
+                },
+                "intento": {
+                  "$ref": "#/$defs/IntentoId"
+                },
+                "motivo": {
+                  "type": "string"
+                },
+                "pedido": {
+                  "$ref": "#/$defs/PedidoId"
+                }
+              },
+              "required": [
+                "pedido",
+                "intento",
+                "head",
+                "motivo",
+                "actor",
+                "en"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "DevolucionAnulada"
           ],
           "type": "object"
         },

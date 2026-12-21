@@ -28,6 +28,10 @@ worktree stays as the dev left it.
 
 {{diff}}
 
+## Changed code
+
+{{cambios}}
+
 ## Orphan detector output
 
 {{huerfanas}}

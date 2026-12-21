@@ -154,6 +154,10 @@ pub enum Evento {
         /// Request note the approval answers, if any.
         #[serde(default)]
         nota: Option<String>,
+        /// Motive recorded when the signature went ahead without waiting
+        /// for the lenses (`--sin-revisores`, REVISION-ANTES-DE-FIRMA).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sin_revisores: Option<String>,
     },
     /// Entra a la cola de merge.
     EncoladaMerge {
@@ -233,6 +237,17 @@ pub enum Evento {
         pedido: PedidoId,
         intento: IntentoId,
         base: Sha,
+        actor: Actor,
+        en: Instante,
+    },
+    /// A return undone before its rework started (DEVOLUCION-ANULADA): the
+    /// unstarted attempt `intento` is dropped and the order goes back to
+    /// its PR on `head`, the head the return wrongly refused.
+    DevolucionAnulada {
+        pedido: PedidoId,
+        intento: IntentoId,
+        head: Sha,
+        motivo: String,
         actor: Actor,
         en: Instante,
     },
@@ -510,6 +525,7 @@ impl Evento {
             | Self::Descartado { pedido, .. }
             | Self::Escalated { pedido, .. }
             | Self::Reintentado { pedido, .. }
+            | Self::DevolucionAnulada { pedido, .. }
             | Self::CierreHistorico { pedido, .. }
             | Self::GateTerminado { pedido, .. }
             | Self::Revisado { pedido, .. }
@@ -539,6 +555,7 @@ impl Evento {
             Self::Descartado { .. } => "Descartado",
             Self::Escalated { .. } => "Escalated",
             Self::Reintentado { .. } => "Reintentado",
+            Self::DevolucionAnulada { .. } => "DevolucionAnulada",
             Self::CierreHistorico { .. } => "CierreHistorico",
             Self::GateTerminado { .. } => "GateTerminado",
             Self::Revisado { .. } => "Revisado",
