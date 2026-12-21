@@ -116,6 +116,35 @@ impl Criador for FakeSpawner {
     }
 }
 
+/// Removes the suite marker for the body of a test and restores it on drop.
+///
+/// Nextest's setup exports the marker to every test binary, and a process
+/// under it turns real launches into no-ops: a test that asserts what a
+/// launch does must not see that branch. Nextest runs one process per test,
+/// so removing it here touches nobody else.
+pub struct SinSuite {
+    anterior: Option<std::ffi::OsString>,
+}
+
+impl SinSuite {
+    /// Drops the marker until the guard is dropped.
+    #[must_use = "the marker is restored when the guard drops"]
+    pub fn quitar() -> Self {
+        let clave = crate::entorno::SUITE;
+        let anterior = std::env::var_os(clave);
+        std::env::remove_var(clave);
+        Self { anterior }
+    }
+}
+
+impl Drop for SinSuite {
+    fn drop(&mut self) {
+        if let Some(v) = &self.anterior {
+            std::env::set_var(crate::entorno::SUITE, v);
+        }
+    }
+}
+
 /// The single-integration-binary layout every `autotests = false` crate keeps:
 /// one `tests/it/main.rs` binary, so a stray `tests/*.rs` (or a `tests/it/*.rs`
 /// without its `mod` line) would silently neither compile nor run.

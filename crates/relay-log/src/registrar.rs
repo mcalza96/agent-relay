@@ -115,10 +115,8 @@ pub(crate) fn escribir(
                 source: ApprovalSource::Supervisor,
                 ..
             }
-            | Evento::Devuelto {
-                cause: Some(ReturnCause::Supervisor),
-                ..
-            }
+            | Evento::Devuelto { .. }
+            | Evento::Reintentado { .. }
     ) {
         cerrar_compromisos(tx, evento, transicion.nuevo_pedido(), &ts)?;
     }
@@ -272,13 +270,33 @@ fn cerrar_compromisos(
     // ESTADO-ESCALADO: the supervisor's act, the queue's movement or a
     // discard ends what the escalation owed on the order itself, in the
     // same transaction (one commitment per order).
-    let objeto = format!("pedido:{}", evento.pedido().as_str());
-    for e in crate::compromiso::abiertas_objeto(tx, &objeto)? {
-        crate::compromiso::cerrar(tx, &e.para, &e.id, &cierre, &cuando)?;
+    let cierra_pedido = matches!(
+        evento,
+        Evento::Mergeada { .. }
+            | Evento::Cerrado { .. }
+            | Evento::Descartado { .. }
+            | Evento::EncoladaMerge { .. }
+            | Evento::Approved {
+                source: ApprovalSource::Supervisor,
+                ..
+            }
+            | Evento::Devuelto {
+                cause: Some(ReturnCause::Supervisor),
+                ..
+            }
+    );
+    if cierra_pedido {
+        let objeto = format!("pedido:{}", evento.pedido().as_str());
+        for e in crate::compromiso::abiertas_objeto(tx, &objeto)? {
+            crate::compromiso::cerrar(tx, &e.para, &e.id, &cierre, &cuando)?;
+        }
     }
     // The PR and ticket obligations end only on the terminal facts, as
     // before: an approval, a return or the queue's movement is not the PR's
-    // end.
+    // end. A returned head and a new attempt do end the PR obligation they
+    // were waiting on (2026-12-21: #2217 kept its `pr:N@head` open after
+    // `Devuelto`, escalated to the owner and blocked the stop hook); the new
+    // attempt opens its own when its PR registers.
     if matches!(
         evento,
         Evento::Mergeada { .. } | Evento::Cerrado { .. } | Evento::Descartado { .. }
@@ -287,6 +305,14 @@ fn cerrar_compromisos(
             tx,
             num.map(|n| (n, repo.as_deref())),
             (!matches!(evento, Evento::Descartado { .. })).then(|| pedido.ticket().as_str()),
+            &cierre,
+            &cuando,
+        )?;
+    } else if matches!(evento, Evento::Devuelto { .. } | Evento::Reintentado { .. }) {
+        crate::compromiso::cerrar_en_terminal(
+            tx,
+            num.map(|n| (n, repo.as_deref())),
+            None,
             &cierre,
             &cuando,
         )?;

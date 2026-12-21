@@ -10,8 +10,8 @@
 # devolver el control; `slow-timeout` corta el test que duerme más del tope
 # en vez de colgar la sesión para siempre.
 #
-# TIEMPOS-SIN-TESTS: the relay-cli suite runs with `AGENT_RELAY_DIR` on a
-# scratch directory (`target/tmp/agent-relay-tests`, created by the script).
+# TIEMPOS-SIN-TESTS: every test binary runs with `AGENT_RELAY_DIR` on a
+# scratch directory (`target/tmp/agent-relay-tests`, created by the setup).
 # Every `relay` the tests spawn inherits that variable, so `tiempos.jsonl`
 # and the rest of the machine registry never touch the real `~/.agent-relay`.
 experimental = ["setup-scripts"]
@@ -25,9 +25,14 @@ command = "cargo run --quiet -p relay-core --bin relay-test-setup"
 # TESTS-SIN-CASA-REAL: relay-gate runs gate phases in-process; a test that
 # left HOME alone took (and waited on) the real machine slot and wrote
 # `.espera-gate-*` markers into the real `~/.agent-relay/slots`. The slot dir
-# now follows AGENT_RELAY_DIR, so the same scratch dir isolates it.
+# follows AGENT_RELAY_DIR, so the same scratch dir isolates it.
+# SETUP-AISLADO-A-TODOS: the filter is every test binary, not a package
+# list. With a list, the other packages inherited the real
+# `~/.agent-relay` and a test could write into the machine registry; the
+# binary lock only catches the tests that name `CARGO_BIN_EXE_relay`.
+# The setup runs once per nextest run, not once per test.
 [[profile.default.scripts]]
-filter = "package(relay-cli) | package(relay-gate) | package(relay-dist)"
+filter = "all()"
 setup = "aislar-maquina"
 
 [profile.default]

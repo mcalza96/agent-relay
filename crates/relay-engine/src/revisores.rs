@@ -61,6 +61,14 @@ pub fn es_entrada(entry: &Value) -> bool {
     entry.get("rol").and_then(Value::as_str) == Some(ROL)
 }
 
+/// Is this request id a review round's? The prefix survives where the
+/// `rol` field does not (a launch record keeps only the fields of
+/// `registrar::CAMPOS`).
+#[must_use]
+pub fn es_id_revision(id: &str) -> bool {
+    id.starts_with(PREFIJO)
+}
+
 /// Is this launch record or receipt a review round's, never the dev's own?
 /// The `rol` field when it survived, else the request-id prefix (a launch
 /// record keeps only the fields of `registrar::CAMPOS`): a reviewer's session
@@ -71,7 +79,7 @@ pub fn es_revision(datos: &Value) -> bool {
         || datos
             .get("id")
             .and_then(Value::as_str)
-            .is_some_and(|id| id.starts_with(PREFIJO))
+            .is_some_and(es_id_revision)
 }
 
 /// Request id of one lens over one head: unique per (pedido, head, lens).
@@ -1304,6 +1312,13 @@ pub fn avisar_firmas(root: &Path, entorno: &dyn Entorno, git: &dyn Git, ahora_s:
             continue;
         };
         if data.get("pr_head").and_then(Value::as_str) != Some(head.as_str()) {
+            continue;
+        }
+        // PREFIRMA-MARCA-TRAS-DEVOLUCION (ronda 2): a head already returned
+        // by the presign stays returned on every tick while it is vigente.
+        // Skipping here keeps `avisar`/`aplicar` from re-running the presign,
+        // resending the return and writing a receipt event per tick.
+        if crate::prefirma_aplicar::devuelta_para_head(&data, &head) {
             continue;
         }
         let project = data.get("project").and_then(Value::as_str).unwrap_or("");
@@ -4189,6 +4204,111 @@ mod pruebas {
             "{buzon}"
         );
         assert!(buzon.contains("criterios: C1"), "{buzon}");
+    }
+
+    // PREFIRMA-MARCA-TRAS-DEVOLUCION: the presign finds a notice (deleted
+    // assert) AND returns the PR (merge conflict). The receipt keeps no mark,
+    // so when the round ends the delayed signature request does not skip the
+    // presign and sends no signature encargo for the returned PR.
+    #[test]
+    fn una_prefirma_devuelta_no_deja_marca_ni_encargo_de_firma() {
+        use relay_core::testkit::repo::git;
+
+        let c = caso(Some(CONFIG));
+        // The project is a real repo: main and a PR head that conflicts with
+        // it and removes an assert in the same commit.
+        git::init(&c.project, "a.txt", "uno\n").unwrap();
+        git::commit_file(
+            &c.project,
+            "tests/t.rs",
+            "assert_eq!(1, 1);\nassert_eq!(2, 2);\n",
+            "tests",
+        )
+        .unwrap();
+        let main = git::run(&c.project, &["rev-parse", "HEAD"]);
+        git::branch(&c.project, "pr").unwrap();
+        std::fs::write(c.project.join("tests/t.rs"), "assert_eq!(1, 1);\n").unwrap();
+        let h = git::commit_file(&c.project, "a.txt", "pr\n", "pr").unwrap();
+        git::checkout(&c.project, "main").unwrap();
+        git::commit_file(&c.project, "a.txt", "main\n", "main").unwrap();
+        // The presign measures the PR against main, as in a real project.
+        git::run(
+            &c.project,
+            &["update-ref", "refs/remotes/origin/main", "main"],
+        );
+
+        lanzar_p1(&c);
+        sembrar_pedido(&c, &h);
+        pr_abierta(&c, &h);
+
+        // registrar-pr's presign, at registration.
+        let entry = json!({"id": "P-1", "project": c.project.to_str().unwrap(),
+                           "base": main, "pm": "PM-1"});
+        let data = crate::receipt_base::show(&c.root, "P-1").unwrap();
+        let s = crate::prefirma::prefirma_de_pr(&GitCli, &entry, &data);
+        assert!(!s.avisos.is_empty(), "{s:?}");
+        assert!(!s.devoluciones.is_empty(), "{s:?}");
+        let r =
+            crate::prefirma_aplicar::aplicar(&c.root, &entry, &data, &GitCli, &entorno()).unwrap();
+        assert!(r.is_none(), "the returned PR emits no notice");
+        let recibo = crate::receipt_base::show(&c.root, "P-1").unwrap();
+        assert_eq!(
+            crate::prefirma_aplicar::marca_de_recibo(&recibo),
+            None,
+            "{recibo}"
+        );
+        assert_eq!(recibo["prefirma"]["devuelta"], h, "{recibo}");
+
+        votar(
+            &c,
+            &h,
+            &[
+                (LENTE_INVERSO, "ok", "high", json!([])),
+                (LENTE_COMPORTAMIENTO, "ok", "high", json!([])),
+            ],
+            &GitCli,
+        );
+        std::fs::create_dir_all(c.root.join(".agent-relay")).unwrap();
+        std::fs::write(
+            c.root.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"PO\"\n[roles.tecnica]\nbuzon = \"PO\"\n",
+        )
+        .unwrap();
+        // The round ended: two ticks of the delayed signature request over
+        // the returned head. The first must not re-run the presign (that
+        // would resend the return) and the second must add no receipt
+        // event either: the per-head return record skips this head.
+        let devoluciones = |root: &Path| {
+            std::fs::read_to_string(root.join("PM-1.md"))
+                .unwrap_or_default()
+                .matches("[bloqueo] prefirma:")
+                .count()
+        };
+        let eventos = |root: &Path| -> i64 {
+            let base = relay_log::connect_if_present(&relay_log::ruta_db(root)).unwrap();
+            base.query_row(
+                "SELECT COUNT(*) FROM eventos WHERE pedido = 'P-1'",
+                [],
+                |f| f.get(0),
+            )
+            .unwrap()
+        };
+        avisar_firmas(&c.root, &entorno(), &GitCli, 1_800_000_000.0);
+        assert_eq!(
+            devoluciones(&c.root),
+            1,
+            "one presign return for the returned head"
+        );
+        let tras_primera = eventos(&c.root);
+        avisar_firmas(&c.root, &entorno(), &GitCli, 1_800_000_000.0);
+        assert_eq!(devoluciones(&c.root), 1, "the second tick does not resend");
+        assert_eq!(
+            eventos(&c.root),
+            tras_primera,
+            "the second tick writes no new receipt event"
+        );
+        let po = std::fs::read_to_string(c.root.join("PO.md")).unwrap_or_default();
+        assert!(!po.contains("[encargo]"), "{po}");
     }
 
     // An approved head launches no lens: its pending round is discarded

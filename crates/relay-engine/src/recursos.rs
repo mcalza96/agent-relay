@@ -461,9 +461,50 @@ pub fn trabajo_en_curso(
     let top = std::fs::canonicalize(top).unwrap_or_else(|_| top.clone());
     let mut fuera = relay_core::proceso::ancestros(tabla, propio);
     fuera.extend(arbol(tabla, vigilado));
-    tabla.iter().any(|p| {
-        !p.zombie && !fuera.contains(&p.pid) && p.start_time > desde && p.cwd.starts_with(&top)
-    })
+    tabla.iter().any(|p| es_trabajo(p, &top, &fuera, desde))
+}
+
+/// One row of the dev's own work: live, not excluded, born after `desde`,
+/// running under `bajo`.
+fn es_trabajo(
+    p: &relay_core::proceso::ProcesoInfo,
+    bajo: &Path,
+    excluir: &[u32],
+    desde: u64,
+) -> bool {
+    !p.zombie && !excluir.contains(&p.pid) && p.start_time > desde && p.cwd.starts_with(bajo)
+}
+
+/// The dev's own work still alive under `dir` after its CLI ended
+/// (DEV-NO-CIERRA-ESPERANDO): the same filter [`trabajo_en_curso`] applies,
+/// without a watched pid (its row is gone once it died), as
+/// `(pid, start, command line)` ordered by pid. Empty when the process
+/// table cannot be read: best effort, like `trabajo_in_flight`.
+#[must_use]
+pub fn trabajo_suelto(dir: &Path, desde: u64) -> Vec<(u32, u64, String)> {
+    let Some(tabla) = relay_core::proceso::listar() else {
+        return Vec::new();
+    };
+    trabajo_suelto_en(&tabla, dir, std::process::id(), desde)
+}
+
+/// Pure over one process snapshot: see [`trabajo_suelto`].
+#[must_use]
+pub fn trabajo_suelto_en(
+    tabla: &[relay_core::proceso::ProcesoInfo],
+    dir: &Path,
+    propio: u32,
+    desde: u64,
+) -> Vec<(u32, u64, String)> {
+    let top = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let fuera = relay_core::proceso::ancestros(tabla, propio);
+    let mut filas: Vec<(u32, u64, String)> = tabla
+        .iter()
+        .filter(|p| es_trabajo(p, &top, &fuera, desde))
+        .map(|p| (p.pid, p.start_time, p.command_line()))
+        .collect();
+    filas.sort();
+    filas
 }
 
 /// Whether `p` is the relay executable itself running `dev_worktree
@@ -2171,7 +2212,9 @@ pub fn request_of_worktree(dir: &Path) -> Option<String> {
 mod signal_probes {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use super::{entrega_en_curso, recent_commit, recently_modified, trabajo_en_curso};
+    use super::{
+        entrega_en_curso, recent_commit, recently_modified, trabajo_en_curso, trabajo_suelto_en,
+    };
     use relay_git::arbol::FalsoGit;
     use std::path::Path;
 
@@ -2452,6 +2495,49 @@ mod signal_probes {
             999,
             DESDE
         ));
+    }
+
+    #[test]
+    fn trabajo_suelto_keeps_only_the_devs_own_live_work() {
+        const DESDE: u64 = 950;
+        // The CLI already died: its row is gone, and the work it left runs on.
+        let shell = en(
+            fila(
+                200,
+                70,
+                "/bin/zsh",
+                &["/bin/zsh", "-c", "while kill -0 9; do sleep 5; done"],
+            ),
+            WT,
+            1_000,
+        );
+        let hijo = en(
+            fila(201, 200, "/bin/cargo", &["cargo", "nextest"]),
+            &format!("{WT}/target"),
+            1_000,
+        );
+        // Born before the watcher: a harness helper, not the dev's work.
+        let viejo = en(fila(202, 70, "/bin/zsh", &["/bin/zsh"]), WT, 900);
+        let fuera = en(fila(203, 70, "/bin/zsh", &["/bin/zsh"]), "/otro", 1_000);
+        let mut zombi = en(fila(204, 70, "/bin/zsh", &["/bin/zsh"]), WT, 1_000);
+        zombi.zombie = true;
+        // The watcher's own chain never counts.
+        let cadena = en(fila(998, 70, "/bin/relay", &["relay"]), WT, 1_000);
+        let propia = en(
+            fila(999, 998, "/bin/relay", &["relay", "lanzar", "vigia"]),
+            WT,
+            1_000,
+        );
+        let tabla = vec![shell.clone(), hijo, viejo, fuera, zombi, cadena, propia];
+        assert_eq!(
+            trabajo_suelto_en(&tabla, Path::new(WT), 999, DESDE),
+            vec![
+                (200, 1_000, shell.command_line()),
+                (201, 1_000, "cargo nextest".to_string()),
+            ]
+        );
+        // Nothing under the tree: nothing to resume.
+        assert!(trabajo_suelto_en(&[], Path::new(WT), 999, DESDE).is_empty());
     }
 
     #[test]

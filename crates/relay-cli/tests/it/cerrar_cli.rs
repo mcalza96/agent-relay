@@ -252,6 +252,38 @@ fn a_vanished_worktree_outside_main_is_refused_and_nothing_is_deleted() -> Resul
     Ok(())
 }
 
+/// CIERRE-UNICO: a dev that cannot be proven stopped (unprocessed session
+/// over a dirty worktree, harness without an interrupt) keeps the close
+/// refused — but the stop was attempted with proof recorded
+/// (`detencion_incierta`), never silently skipped.
+#[test]
+fn an_unprovable_dev_stop_keeps_the_close_refused_and_records_it() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let sha = m.integrar()?;
+    // Undo the reap mark and dirty the worktree: the session is neither
+    // processed nor delivered-over-clean, so the idle check fails.
+    {
+        let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).map_err(|e| e.to_string())?;
+        base.execute("DELETE FROM aviso_dev WHERE sesion = 'ses-1'", [])
+            .map_err(|e| e.to_string())?;
+    }
+    std::fs::write(m.dir.join("suelto.txt"), "y").map_err(|e| e.to_string())?;
+    let (rc, salida) = m.cerrar(&sha);
+    assert_eq!(rc, 2, "{salida}");
+    assert!(
+        salida.contains("no está observada"),
+        "the idle refusal stands: {salida}"
+    );
+    let recibo = m.recibo();
+    assert_eq!(recibo["status"], "delivered", "{recibo}");
+    assert_eq!(
+        recibo["detencion"], "detencion_incierta",
+        "the unproven stop is recorded: {recibo}"
+    );
+    assert!(m.dir.exists(), "worktree kept while the stop is unproven");
+    Ok(())
+}
+
 #[test]
 fn a_dirty_worktree_is_refused_and_kept() -> Result<(), String> {
     let m = Mundo::nuevo()?;

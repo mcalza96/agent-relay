@@ -171,6 +171,8 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
              --probar` una vez: corre la selección afectada con el mismo comando del gate y la registra, y el \
              `entregar` siguiente la reutiliza en vez de repetirla. Antes de entregar corre `{entrega} \
              --revisar`: lista todas las reglas del reporte que fallan de una vez. \
+             No cierres el turno con un comando tuyo en segundo plano vivo: espera su resultado en el mismo \
+             turno; la ranura pesada ya serializa. \
              Busca primero con `grep -n`, mcview o codegraph, y lee solo el rango que necesites (`offset`/`limit`).\n",
             rama = c.rama,
         )),
@@ -372,5 +374,32 @@ mod pruebas {
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
         assert!(!texto.contains("Criterios que debes cubrir"), "{texto}");
+    }
+
+    /// DEV-NO-CIERRA-ESPERANDO: the one-shot dev is told not to end its turn
+    /// with its own command alive in the background.
+    #[test]
+    fn the_launch_prompt_forbids_ending_with_background_work() {
+        let c = Contexto {
+            id: "T--PM-a--1",
+            ticket: "T",
+            pm: "PM-a",
+            root: "/g/inbox",
+            project: "/p",
+            gestion: "/g",
+            directorio: "/w",
+            rama: "dev/T",
+            base: "main",
+            helper: "/s/bin/relay dev_worktree",
+            area: None,
+            puntos: None,
+            solo_lectura: None,
+            devoluciones: &[],
+        };
+        let texto = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert!(
+            texto.contains("No cierres el turno con un comando tuyo en segundo plano vivo"),
+            "{texto}"
+        );
     }
 }

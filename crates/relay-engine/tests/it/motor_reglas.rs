@@ -1095,3 +1095,53 @@ fn a_dev_launched_with_a_local_stamp_is_declared_stopped() {
     assert_eq!(e.recibos["r1"]["espera"]["tipo"], "sin-causa");
     assert_eq!(e.recibos["r1"]["status"], "lanzado");
 }
+
+/// 2026-12-21: a delivered rework was refused because its rival order held
+/// the ticket's open PR #2230; the refusal became a PM exception, and after
+/// the rival was discarded nothing retried for 35 min. The refusal is now a
+/// wait on that PR: skipped while a delivered receipt holds it, registered
+/// on the first pass after it goes.
+#[test]
+fn registro_rechazado_por_pr_ajena_viva_reintenta_al_irse_el_rival() {
+    let espera = json!({"espera": {"regla": "registrar", "tipo": "pr-ajena", "de": 3,
+                                   "commit": "c1", "proximo": AHORA + 100.0}});
+    let ent = vec![
+        ("r1".into(), entrada("r1", json!({}))),
+        ("r0".into(), entrada("r0", json!({}))),
+    ];
+    let vivo = FakeWorld {
+        secured: Some((42, "f00d".into())),
+        ..mundo()
+    };
+    let recibos = vec![
+        ("r1".to_string(), recibo("r1", espera.clone())),
+        (
+            "r0".to_string(),
+            recibo("r0", json!({"pr": 3, "pr_head": "c0", "commit": "c0"})),
+        ),
+    ];
+    let (m, _) = correr(vivo, recibos, ent.clone(), AHORA, Efe::default());
+    assert!(
+        !m.calls.iter().any(|c| c.contains("r1")),
+        "the rival still holds #3: {:?}",
+        m.calls
+    );
+    let solo = FakeWorld {
+        secured: Some((42, "f00d".into())),
+        ..mundo()
+    };
+    let (m, _) = correr(
+        solo,
+        uno("r1", recibo("r1", espera)),
+        ent,
+        AHORA,
+        Efe::default(),
+    );
+    assert_eq!(
+        m.calls,
+        vec![
+            "asegurar r1",
+            "dev_worktree registrar-pr /g/inbox --pedido r1 --pr 42 --sha f00d",
+        ]
+    );
+}

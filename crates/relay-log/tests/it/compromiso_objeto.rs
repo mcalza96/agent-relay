@@ -264,9 +264,16 @@ fn a_new_head_of_the_pr_ends_the_commitment_while_other_repos_stay_quiet() {
     );
 
     // A returns the order, retries, and delivers at a new head: done.
+    // CIERRE-UNICO (2026-12-21): the `Devuelto` itself ends the commitment
+    // owed on the returned head, before any new head registers (#2217).
     let mut d = doc("T", "T--PM-x--1", "superseded");
     d["motivo"] = json!("rework");
     escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
+    assert_eq!(
+        cierre_de(&db, "M-1"),
+        Some("hecho: Devuelto (T--PM-x--1)".to_string()),
+        "the return closes the returned head's commitment"
+    );
     let mut d = doc("T", "T--PM-x--1", "pending");
     d["intento"] = json!("I-2");
     escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
@@ -279,10 +286,11 @@ fn a_new_head_of_the_pr_ends_the_commitment_while_other_repos_stay_quiet() {
     let mut d = doc("T", "T--PM-x--1", "en_gate");
     d["commit"] = json!(H3);
     escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
-    // COMPROMISO-UNO-POR-OBJETO: the write that registers H3 closes it.
+    // The rework's writes add nothing: the return already closed M-1, and
+    // registering H3 does not reopen or rewrite it.
     assert_eq!(
         cierre_de(&db, "M-1"),
-        Some(format!("pr 7 registrada en {}", &H3[..12]))
+        Some("hecho: Devuelto (T--PM-x--1)".to_string())
     );
     sin_escrito(&db);
 }
@@ -1277,6 +1285,78 @@ fn the_discard_event_closes_the_pr_but_keeps_the_ticket_commitment() {
         "a discard is progress on the ticket, not its end"
     );
     assert!(cierre_de(&db, "M-otra").is_none(), "another PR: untouched");
+}
+
+/// CIERRE-UNICO: `revisar … devuelve` over a head ends the commitment owed
+/// on `pr:N@<head>` in the same transaction (#2217: it stayed open, escalated
+/// to the owner and blocked the stop hook), while the ticket commitment and
+/// another PR's stay owed — the rework opens its own on registration.
+#[test]
+fn the_return_event_closes_the_heads_pr_commitment_but_not_the_ticket() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut db = base(tmp.path());
+    registrar_pr(&mut db, tmp.path(), "T--PM-x--1", H1, "owner/app");
+    abrir_en(&db, "PM-x", "M-pr", &format!("pr:owner/app#7@{H1}"));
+    abrir_en(&db, "PM-x", "M-t", "ticket:T");
+    abrir_en(&db, "PM-x", "M-otra", &format!("pr:owner/app#8@{H1}"));
+    emitir(
+        &mut db,
+        relay_core::evento::Evento::Devuelto {
+            pedido: PedidoId::nuevo("T--PM-x--1").expect("id"),
+            motivo: "devuelve".to_string(),
+            actor: relay_core::evento::Actor::nuevo("test").expect("actor"),
+            en: relay_core::evento::Instante::nuevo("2026-12-21T00:00:00Z").expect("instant"),
+            cause: Some(relay_core::evento::ReturnCause::Review),
+        },
+        "d-1",
+    );
+    assert_eq!(
+        cierre_de(&db, "M-pr").as_deref(),
+        Some("hecho: Devuelto (T--PM-x--1)"),
+        "the returned head's commitment ends with the return"
+    );
+    assert!(cierre_de(&db, "M-t").is_none(), "the ticket is still owed");
+    assert!(cierre_de(&db, "M-otra").is_none(), "another PR: untouched");
+}
+
+/// CIERRE-UNICO: a relaunched rework (`Reintentado`) superseding the head
+/// ends a commitment still owed on that head the same way (the backstop for
+/// an obligation opened after the return, e.g. by a late escalation drain).
+#[test]
+fn the_retry_event_closes_the_superseded_heads_pr_commitment() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut db = base(tmp.path());
+    registrar_pr(&mut db, tmp.path(), "T--PM-x--1", H1, "owner/app");
+    emitir(
+        &mut db,
+        relay_core::evento::Evento::Devuelto {
+            pedido: PedidoId::nuevo("T--PM-x--1").expect("id"),
+            motivo: "devuelve".to_string(),
+            actor: relay_core::evento::Actor::nuevo("test").expect("actor"),
+            en: relay_core::evento::Instante::nuevo("2026-12-21T00:00:00Z").expect("instant"),
+            cause: Some(relay_core::evento::ReturnCause::Review),
+        },
+        "d-1",
+    );
+    abrir_en(&db, "PM-x", "M-pr", &format!("pr:owner/app#7@{H1}"));
+    abrir_en(&db, "PM-x", "M-t", "ticket:T");
+    emitir(
+        &mut db,
+        relay_core::evento::Evento::Reintentado {
+            pedido: PedidoId::nuevo("T--PM-x--1").expect("id"),
+            intento: relay_core::ids::IntentoId::nuevo("I-2".to_string()).expect("intento"),
+            base: relay_core::ids::Sha::nuevo(H2.to_string()).expect("base"),
+            actor: relay_core::evento::Actor::nuevo("test").expect("actor"),
+            en: relay_core::evento::Instante::nuevo("2026-12-21T00:01:00Z").expect("instant"),
+        },
+        "r-1",
+    );
+    assert_eq!(
+        cierre_de(&db, "M-pr").as_deref(),
+        Some("hecho: Reintentado (T--PM-x--1)"),
+        "the superseded head's commitment ends with the new attempt"
+    );
+    assert!(cierre_de(&db, "M-t").is_none(), "the ticket is still owed");
 }
 
 /// COMPROMISO-UNO-POR-OBJETO: registering the PR at a new head closes the

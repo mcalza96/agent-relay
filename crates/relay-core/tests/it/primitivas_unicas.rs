@@ -1251,6 +1251,166 @@ fn pide_el_binario(lineas: &[&str]) -> bool {
         .any(|l| l.contains(NEEDLE))
 }
 
+/// Names in a TOML `setup` value: nextest accepts one name or a list.
+fn nombres_de_setup(v: &toml::Value) -> Vec<&str> {
+    match v {
+        toml::Value::String(s) => vec![s.as_str()],
+        toml::Value::Array(a) => a.iter().filter_map(toml::Value::as_str).collect(),
+        _ => vec![],
+    }
+}
+
+/// `filter` of every `[[profile.*.scripts]]` entry whose `setup` is `setup`.
+fn filtros_del_setup(texto: &str, setup: &str) -> Vec<Option<String>> {
+    let doc: toml::Value = toml::from_str(texto).expect("parse .config/nextest.toml");
+    let mut filtros = vec![];
+    let Some(perfiles) = doc.get("profile").and_then(toml::Value::as_table) else {
+        return filtros;
+    };
+    for perfil in perfiles.values() {
+        let Some(scripts) = perfil.get("scripts").and_then(toml::Value::as_array) else {
+            continue;
+        };
+        for script in scripts {
+            let corre = script
+                .get("setup")
+                .is_some_and(|v| nombres_de_setup(v).contains(&setup));
+            if corre {
+                filtros.push(
+                    script
+                        .get("filter")
+                        .and_then(toml::Value::as_str)
+                        .map(str::to_string),
+                );
+            }
+        }
+    }
+    filtros
+}
+
+/// SETUP-AISLADO-A-TODOS: the nextest isolation setup must cover every test
+/// binary (`filter = "all()"`), not a hand-picked package list. A package
+/// outside the filter inherits the real `~/.agent-relay`, and a test that
+/// spawns `relay` writes into the machine registry; the binary lock only
+/// catches the tests that name `CARGO_BIN_EXE_relay`.
+#[test]
+fn el_setup_de_aislamiento_cubre_todos_los_binarios_de_test() {
+    let texto = std::fs::read_to_string(workspace_root().join(".config/nextest.toml"))
+        .expect("read .config/nextest.toml");
+    let filtros = filtros_del_setup(&texto, "aislar-maquina");
+    assert!(
+        !filtros.is_empty(),
+        "no [[profile.*.scripts]] entry runs the aislar-maquina setup"
+    );
+    for filtro in filtros {
+        assert_eq!(
+            filtro.as_deref(),
+            Some("all()"),
+            "the isolation setup must cover every test binary: a package \
+             outside it inherits the real ~/.agent-relay"
+        );
+    }
+}
+
+/// El parser a mano no entendía comillas simples, un `setup` en lista ni el
+/// comentario final; el crate `toml` lee los tres.
+#[test]
+fn filtros_del_setup_lee_el_toml_completo() {
+    let texto = r#"
+[[profile.default.scripts]]
+filter = 'all()' # antes era una lista de paquetes
+setup = "aislar-maquina"
+
+[[profile.ci.scripts]]
+filter = "package(relay-cli)"
+setup = ["otro", "aislar-maquina"]
+
+[[profile.ci.scripts]]
+filter = "package(relay-dist)"
+setup = "otro"
+"#;
+    let mut filtros = filtros_del_setup(texto, "aislar-maquina");
+    filtros.sort();
+    assert_eq!(
+        filtros,
+        vec![
+            Some("all()".to_string()),
+            Some("package(relay-cli)".to_string()),
+        ]
+    );
+}
+
+/// SETUP-AISLADO-A-TODOS: the setup exports the suite marker to every test
+/// binary (`filter = "all()"`), so a test that returns early on it is skipped
+/// in silence and still reports green. No test under the filter may keep that
+/// guard: drop it, or drop the marker for the test body with
+/// `relay_core::testkit::SinSuite`.
+#[test]
+fn ningun_test_se_salta_cuando_el_setup_marca_la_suite() {
+    // Partidos para que este archivo no se nombre a sí mismo como culpable.
+    const MARCA: &str = concat!("SCRUM_TEST", "_REPO");
+    const CLAVE: &str = concat!("SU", "ITE");
+    const SALTO: &str = "is_ok";
+    const AYUDA: &str = concat!("en_", "suite()");
+
+    let texto = std::fs::read_to_string(workspace_root().join(".config/nextest.toml"))
+        .expect("read .config/nextest.toml");
+    assert!(
+        filtros_del_setup(&texto, "aislar-maquina")
+            .iter()
+            .any(|f| f.as_deref() == Some("all()")),
+        "the isolation setup no longer covers every binary: this lock assumes all()"
+    );
+
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    let mut culpables = vec![];
+    for file in &files {
+        let texto = std::fs::read_to_string(file).expect("read rs file");
+        let lineas: Vec<&str> = texto.lines().collect();
+        // Test lines, like `lineas_de_test`: the whole file under `tests/`
+        // or a `*_pruebas.rs`, else from `#[cfg(test)]` on. The helper and
+        // constant forms only count there: production branches on the
+        // marker on purpose (that is what the marker is for), and inline
+        // test modules in `src` are tests too.
+        let inicio_test = if file.components().any(|c| c.as_os_str() == "tests")
+            || file
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().ends_with("_pruebas.rs"))
+        {
+            Some(0)
+        } else {
+            lineas.iter().position(|l| l.contains("#[cfg(test)]"))
+        };
+        for (n, linea) in lineas.iter().enumerate() {
+            if linea.trim_start().starts_with("//") {
+                continue;
+            }
+            let en_test = inicio_test.is_some_and(|i| n >= i);
+            let ventana3 = lineas[n..(n + 3).min(lineas.len())].join(" ");
+            let ventana4 = lineas[n..(n + 4).min(lineas.len())].join(" ");
+            let salta = linea.contains(MARCA) && ventana3.contains(SALTO);
+            let salta_clave = en_test
+                && linea.contains(CLAVE)
+                && ventana3.contains(SALTO)
+                && ventana4.contains("return");
+            let salta_ayuda = en_test && linea.contains(AYUDA) && ventana4.contains("return");
+            if salta || salta_clave || salta_ayuda {
+                let rel = file.strip_prefix(&root).unwrap_or(file);
+                culpables.push(format!("{}:{}", rel.display(), n + 1));
+                break;
+            }
+        }
+    }
+    assert!(
+        culpables.is_empty(),
+        "test skipped under the setup ({MARCA}=1): drop the guard or remove the \
+         marker with relay_core::testkit::SinSuite\n{}",
+        culpables.join("\n")
+    );
+}
+
 /// El candado falla con un archivo nuevo que pide el binario, y falla si el
 /// trinquete trae un archivo que ya no lo pide.
 #[test]

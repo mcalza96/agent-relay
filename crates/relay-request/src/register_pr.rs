@@ -254,13 +254,47 @@ pub enum DecisionAjenas {
     },
 }
 
+/// Why [`exigir_unica`] refuses to open another PR. `pr_viva` names the
+/// foreign PR when the refusal only lasts while the order holding it lives:
+/// once that order is discarded or closed, the same registration succeeds,
+/// so the caller waits on it instead of raising an exception nobody clears
+/// (2026-12-21: a delivered rework waited 35 min after its rival was
+/// discarded).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RechazoUnica {
+    pub texto: String,
+    pub pr_viva: Option<u64>,
+}
+
+impl std::fmt::Display for RechazoUnica {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.texto)
+    }
+}
+
+impl std::ops::Deref for RechazoUnica {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.texto
+    }
+}
+
+impl RechazoUnica {
+    fn fijo(texto: String) -> Self {
+        Self {
+            texto,
+            pr_viva: None,
+        }
+    }
+}
+
 /// Superseded (`Supersede`) or rejected: the exact Python wording, byte-for-byte.
 pub fn exigir_unica(
     ajenas: &[Ajena],
     ticket: &str,
     sha: &str,
     propia: Option<u64>,
-) -> Result<Vec<DecisionAjenas>, String> {
+) -> Result<Vec<DecisionAjenas>, RechazoUnica> {
     let mut cierres = Vec::new();
     for ajena in ajenas {
         if Some(ajena.numero) == propia {
@@ -268,10 +302,10 @@ pub fn exigir_unica(
         }
         if ajena.estado.as_deref() == Some("_ILEGIBLE") {
             let pedido = ajena.pedido.clone().unwrap_or_default();
-            return Err(format!(
+            return Err(RechazoUnica::fijo(format!(
                 "no se pudo leer el estado del pedido {pedido} del ticket {ticket}; \
                  no se cierra ni se abre otra PR"
-            ));
+            )));
         }
         if let Some(pedido) = ajena.pedido.clone() {
             if ajena
@@ -285,16 +319,19 @@ pub fn exigir_unica(
                 });
                 continue;
             }
-            return Err(format!(
-                "el ticket {ticket} ya tiene la PR #{} abierta por el pedido {pedido}, \
-                 que sigue vivo; descarta uno de los dos pedidos; no se abre otra PR",
-                ajena.numero
-            ));
+            return Err(RechazoUnica {
+                texto: format!(
+                    "el ticket {ticket} ya tiene la PR #{} abierta por el pedido {pedido}, \
+                     que sigue vivo; descarta uno de los dos pedidos; no se abre otra PR",
+                    ajena.numero
+                ),
+                pr_viva: Some(ajena.numero),
+            });
         }
-        return Err(format!(
+        return Err(RechazoUnica::fijo(format!(
             "la PR #{} ya tiene la cabeza {sha}; ciérrala o registra esa; no se abre otra PR",
             ajena.numero
-        ));
+        )));
     }
     Ok(cierres)
 }
