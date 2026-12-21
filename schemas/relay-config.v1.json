@@ -28,6 +28,13 @@
             "string",
             "null"
           ]
+        },
+        "server_stop": {
+          "description": "Command that stops the cache's shared server, when it has one.\nA server that is already running ignores its startup command and\nkeeps the environment it was born with, so when this is declared\nthe core records the env it started the server with in\n`<dir>/server.env`; if the declared env no longer matches that\nrecord (or there is none), it runs this command before `server`\nand records the new env. Absent, `server` runs exactly as before.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
