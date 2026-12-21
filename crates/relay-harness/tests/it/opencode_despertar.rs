@@ -127,6 +127,36 @@ fn el_aviso_caducado_no_sale_y_el_vigente_si() {
     ));
 }
 
+/// DEV-NO-CIERRA-ESPERANDO: the resume queues into the same session even when
+/// it is busy (its own background command holds the turn), and is refused
+/// when the store does not keep the session.
+#[test]
+fn la_reanudacion_encola_en_la_sesion_ocupada_y_rechaza_la_muerta() {
+    let (_dir, db) = tienda();
+    let tienda = Opencode::en(&db);
+    let mut api = ServicioFalso::nuevo();
+    assert!(despertar_opencode::reanudar(
+        &tienda,
+        &mut api,
+        "ses-ocupada",
+        "sigue"
+    ));
+    assert_eq!(
+        api.llamadas(),
+        &[(
+            "session.prompt".to_string(),
+            Some("ses-ocupada".to_string())
+        )]
+    );
+    assert!(!despertar_opencode::reanudar(
+        &tienda,
+        &mut api,
+        "ses-nadie",
+        "sigue"
+    ));
+    assert_eq!(api.llamadas().len(), 1);
+}
+
 /// The transport decides nothing on its own: no timers in the module.
 #[test]
 fn el_transporte_no_trae_temporizadores() {
