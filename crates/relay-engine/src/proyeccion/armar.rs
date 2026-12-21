@@ -80,7 +80,7 @@ fn reunion<D: Diffs>(entrada: &Entrada, diffs: &D) -> std::rc::Rc<Reunion> {
 /// when one is open, else a fresh one. The single reader of the closed,
 /// dropped and discarded facts (dependencies ask here, never again).
 pub(crate) fn vista(gestion: &Path) -> std::rc::Rc<Reunion> {
-    let memo = std::env::temp_dir();
+    let memo = crate::contexto::memo_dir();
     let entrada = Entrada {
         gestion,
         casa: None,

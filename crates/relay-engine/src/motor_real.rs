@@ -432,12 +432,13 @@ fn filas_lanzables(inbox: &Path, ahora: f64, cuando: &str) -> Vec<crate::lanzabl
     let gestion = inbox
         .parent()
         .map_or_else(|| inbox.to_path_buf(), Path::to_path_buf);
+    let memo = crate::contexto::memo_dir();
     let entrada = crate::proyeccion::Entrada {
         gestion: &gestion,
         casa: None,
         ahora_min: crate::lanzables::minutos_de_instante(cuando),
         ahora_epoch: Some(ahora),
-        memo_dir: Path::new(""),
+        memo_dir: &memo,
         estados: None,
     };
     let diffs = crate::proyeccion::CacheDiffs::persistente(&gestion);
