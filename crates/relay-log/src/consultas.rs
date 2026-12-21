@@ -967,17 +967,20 @@ pub fn sesiones(base: &Connection) -> Result<Vec<Value>, Error> {
 /// Launch records: receipts carrying a `session`, oldest first. The
 /// receipt carries the launch fields, so the table row answers the keys.
 pub fn lanzamientos(base: &Connection) -> Result<Vec<Value>, Error> {
+    // Sorted here, not by `ORDER BY`: with the capped page cache SQLite's
+    // sorter spilled the whole payload to temp files on every call (the
+    // motor's busiest read, MOTOR-OCIOSO).
     let mut consulta = base.prepare(
-        "SELECT datos FROM recibos
-         WHERE json_extract(datos, '$.session') IS NOT NULL
-         ORDER BY ts, id",
+        "SELECT ts, id, datos FROM recibos
+         WHERE json_extract(datos, '$.session') IS NOT NULL",
     )?;
-    let textos: Vec<String> = consulta
-        .query_map([], |fila| fila.get(0))?
+    let mut filas: Vec<(String, String, String)> = consulta
+        .query_map([], |fila| Ok((fila.get(0)?, fila.get(1)?, fila.get(2)?)))?
         .collect::<Result<Vec<_>, _>>()?;
-    textos
+    filas.sort_unstable_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    filas
         .iter()
-        .map(|t| {
+        .map(|(_, _, t)| {
             serde_json::from_str::<Value>(t).map_err(|e| Error::Json {
                 motivo: format!("launch record is not JSON: {e}"),
             })
@@ -1021,10 +1024,10 @@ pub fn launches_at(root: &Path) -> Vec<Value> {
 
 #[must_use]
 pub fn lanzamientos_todos(base: Option<&Connection>, raiz: &Path) -> Vec<Value> {
-    let tabla: BTreeMap<String, Value> = base
-        .and_then(|b| lanzamientos(b).ok())
-        .unwrap_or_default()
-        .into_iter()
+    // One read of the table serves both the merge and the tail below.
+    let filas_tabla: Vec<Value> = base.and_then(|b| lanzamientos(b).ok()).unwrap_or_default();
+    let tabla: BTreeMap<String, &Value> = filas_tabla
+        .iter()
         .filter_map(|fila| {
             let id = fila.get("id").and_then(Value::as_str).map(str::to_string);
             id.map(|id| (id, fila))
@@ -1053,17 +1056,13 @@ pub fn lanzamientos_todos(base: Option<&Connection>, raiz: &Path) -> Vec<Value> 
             vistos.insert(id.to_string());
         }
     }
-    if let Some(b) = base {
-        if let Ok(filas) = lanzamientos(b) {
-            for fila in filas {
-                let id = fila.get("id").and_then(Value::as_str).unwrap_or("");
-                if !vistos.contains(id) {
-                    if !id.is_empty() {
-                        vistos.insert(id.to_string());
-                    }
-                    out.push(fila);
-                }
+    for fila in &filas_tabla {
+        let id = fila.get("id").and_then(Value::as_str).unwrap_or("");
+        if !vistos.contains(id) {
+            if !id.is_empty() {
+                vistos.insert(id.to_string());
             }
+            out.push(fila.clone());
         }
     }
     out
