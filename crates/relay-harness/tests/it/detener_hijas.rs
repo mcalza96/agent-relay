@@ -421,6 +421,24 @@ fn raices_bajo_toma_solo_las_raices_del_worktree() {
     );
 }
 
+/// `raices_bajo`: the stopper's sibling under a shared parent (cwd in the
+/// worktree) is still a root; only the stopper, its ancestors and its own
+/// descendants are excluded.
+#[test]
+fn raices_bajo_no_excluye_hermanos_del_detenedor() {
+    let tabla = vec![
+        fila(90, 1, "/", &["shell-padre"], false),
+        fila(200, 90, "/wt", &["relay", "detener"], false),
+        fila(201, 200, "/wt", &["curl"], false),
+        fila(300, 90, "/wt", &["zsh", "-c", "work"], false),
+        fila(301, 300, "/wt/sub", &["sleep"], false),
+    ];
+    assert_eq!(
+        raices_bajo(&tabla, std::path::Path::new("/wt"), 200),
+        vec![300]
+    );
+}
+
 #[test]
 fn an_unreadable_store_still_targets_the_receipt_session() {
     let dir = tempfile::tempdir().unwrap();
