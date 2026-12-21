@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { raizGestion } from "./gestion.js";
 import { relayCmdPara } from "./relay.js";
 import { interactiveEditorBlock, messagelessDetail } from "./git_editor.js";
-import { esMergeDirectoPo, esSesionPo, logBloqueo, shellSegments } from "./shell_guard.js";
+import { esSesionPo, logBloqueo, shellSegments } from "./shell_guard.js";
 
 export function isLaunchctlBlocked(cmd) {
   const run = cmd.split("<<")[0]
@@ -171,25 +171,14 @@ function managedCloseBlocked(words, target) {
 const pushesMain = (args) => args.filter(word => !word.startsWith("-")).slice(1)
   .some(spec => ["main", "refs/heads/main"].includes(spec.replace(/^\+/, "").split(":").pop()));
 
-// D3: `--forzar` instala main sin gate, igual que `gh pr merge`: solo la hace
-// el dueño o claude (la sesión del PO), nunca otro agente.
+// D3: `--forzar` installs main without the gate; only the owner or the PO
+// session runs it, never another agent.
 const esSkillForzar = (words) => {
   const prog = (words[0] || "").split("/").pop();
   if (/^relay(\.pyz?)?$/.test(prog)) return words[1] === "skill_al_dia";
   if (/^python3?$/.test(prog) && /^relay(\.pyz?)?$/.test((words[1] || "").split("/").pop()))
     return words[2] === "skill_al_dia";
   return false;
-};
-
-// MERGE-DIRECTO-PO: el adapter decide si la sesión es el PO y trae el permiso
-// como dato. La regla solo sabe que un `gh pr merge` con --match-head-commit
-// puede pasar cuando ese dato dice que sí; el registro de roles vive en lib.
-const mergeConMatch = palabras => {
-  const args = palabras.slice();
-  while (/^\w+=/.test(args[0] || "")) args.shift();
-  const i = args.indexOf("--match-head-commit");
-  if (i >= 0 && args[i + 1] && !args[i + 1].startsWith("-")) return true;
-  return args.some(a => a.startsWith("--match-head-commit=") && a.length > "--match-head-commit=".length);
 };
 
 export const esSkillForzarCmd = cmd => shellSegments(cmd.split("<<")[0]).some(palabras => {
@@ -215,9 +204,10 @@ export function isGitBlocked(cmd, cwd, isShared, isApp = () => false, sesionPo =
       continue;
     }
     if (words[0] === "gh" && words[1] === "pr" && words[2] === "merge") {
-      if (!sesionPo || !mergeConMatch(words.slice(3)))
-        return { blocked: true, regla: "integrar-a-main", detalle: "gh pr merge" };
-      continue;
+      // No session merges to main this way, PO included: the gated urgent
+      // path is `relay away merge` (owner window open, checks green).
+      return { blocked: true, regla: "integrar-a-main",
+        detalle: sesionPo ? "gh pr merge (relay away merge <inbox> --pr <N>)" : "gh pr merge" };
     }
     if (words.shift() !== "git") continue;
     const sinEditor = messagelessDetail(words, env);
@@ -414,15 +404,19 @@ export function enforceGit(root, event, projectDir) {
   const esApp = dir => { const repo = repoDe(dir); return repo !== null && repo === repoProyecto; };
   const esPo = esSesionPo(root);
   const gitRes = isGitBlocked(command, projectDir, esSharedGit, esApp, esPo);
-  if (esPo && !gitRes.blocked && esMergeDirectoPo(command))
-    logBloqueo(root, sessionID, command, "merge-directo-po");
   if (esPo && !gitRes.blocked && esSkillForzarCmd(command))
     logBloqueo(root, sessionID, command, "skill-forzar-po");
   if (!gitRes.blocked) return;
   logBloqueo(root, sessionID, command, gitRes.regla, gitRes.detalle);
   if (gitRes.regla === "integrar-a-main") {
     const ancla = fileURLToPath(new URL("../../bin/relay", import.meta.url));
-    const [rcmd, ...rargs] = relayCmdPara(projectDir, ancla, "dev_worktree", "mergear", root, "--pr", "<N>");
+    const awayPo = esPo && gitRes.detalle.startsWith("gh pr merge");
+    const [rcmd, ...rargs] = awayPo
+      ? relayCmdPara(projectDir, ancla, "away", "merge", root, "--pr", "<N>")
+      : relayCmdPara(projectDir, ancla, "dev_worktree", "mergear", root, "--pr", "<N>");
+    if (awayPo)
+      throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). Usa ` +
+        `\`${[rcmd, ...rargs].join(" ")}\` con la ventana de ausencia del dueño abierta.`);
     throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). A main de la aplicación se entra solo con ` +
       `\`${[rcmd, ...rargs].join(" ")}\`: ` +
       `un pedido o una línea con su PR registrado. Todo cambio pasa por un PM: pídele el pedido, ` +
