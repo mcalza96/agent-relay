@@ -325,6 +325,7 @@ fn add_firmas(
             harness: texto_opt(&linea.fila, "harness").map(str::to_string),
             sesion: texto_opt(&linea.fila, "sesion").map(str::to_string),
             nota: texto_opt(&linea.fila, "nota").map(str::to_string),
+            sin_revisores: None,
         };
         plan.lineas.push(Importada {
             origen: linea.origen.clone(),

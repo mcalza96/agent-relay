@@ -1,19 +1,38 @@
-//! Live devs of an inbox for the machine quota (RUST-91A-LANZADOR L2c):
+//! Live requests of an inbox for the machine quota (RUST-91A-LANZADOR L2c):
 //! ports `records.vivos_en` over [`crate::vida`].
 
 use std::path::Path;
 
 use serde_json::Value;
 
+use crate::cupo::Tipo;
 use crate::vida::{estado, vida, Estado, Observado};
 use crate::vida_lecturas::{procesados, Lecturas};
 
+/// Lane of one launch entry: a review request (`rol = revisor`, or its
+/// `REV-` id when the log kept no role) is a reviewer; everything else is a
+/// dev.
+#[must_use]
+pub fn tipo_de(entrada: &Value) -> Tipo {
+    if crate::revisores::es_revision(entrada) {
+        Tipo::Revisor
+    } else {
+        Tipo::Dev
+    }
+}
+
 /// The launch-log entries whose life counts for the quota, plus the claims
 /// not logged yet. `corriendo` is the harness answer for one entry
-/// (`None` when it cannot observe: fail-closed, it counts).
-pub fn vivos_en(root: &Path, corriendo: &dyn Fn(&Value) -> Option<bool>) -> Vec<Value> {
+/// (`None` when it cannot observe: fail-closed, it counts). `tipo` keeps one
+/// lane (`None` counts every lane): the dev and the review quotas each read
+/// only their own.
+pub fn vivos_en(
+    root: &Path,
+    corriendo: &dyn Fn(&Value) -> Option<bool>,
+    tipo: Option<Tipo>,
+) -> Vec<Value> {
     let log = relay_log::launches_at(root);
-    let mut vivos = con_vida(root, &log, corriendo, true);
+    let mut vivos = con_vida(root, &log, corriendo, true, tipo);
     let ids: Vec<&str> = log
         .iter()
         .filter_map(|e| e.get("id").and_then(Value::as_str))
@@ -29,20 +48,39 @@ pub fn vivos_en(root: &Path, corriendo: &dyn Fn(&Value) -> Option<bool>) -> Vec<
             .name
             .strip_suffix(&entrada.suffix)
             .unwrap_or(&entrada.name);
-        if !ids.contains(&pid) {
+        if !ids.contains(&pid)
+            && tipo.is_none_or(|t| tipo_de(&entrada.data) == t)
+            && reclamo_vigente(&entrada.data)
+        {
             vivos.push(entrada.data);
         }
     }
     vivos
 }
 
-/// The `log` entries whose life counts (`vivo_para(estado, cupo)`): with
-/// `cupo` an unknown life counts too.
+/// Whether a claim not logged yet may still become a dev: its launcher is
+/// alive, or it never recorded one. A claim whose launcher died is the
+/// reconciler's to return, and a `pending` claim is a queue entry the old
+/// launcher moved by hand and never started: neither holds a slot, or one
+/// stale file blocks every project of the machine.
+fn reclamo_vigente(datos: &Value) -> bool {
+    if datos.get("status").and_then(Value::as_str) == Some("pending") {
+        return false;
+    }
+    datos
+        .get("launcher_pid")
+        .and_then(Value::as_u64)
+        .is_none_or(super::reconciliar::pid_vivo)
+}
+
+/// The `log` entries of `tipo` (`None`: every lane) whose life counts
+/// (`vivo_para(estado, cupo)`): with `cupo` an unknown life counts too.
 pub fn con_vida(
     root: &Path,
     log: &[Value],
     corriendo: &dyn Fn(&Value) -> Option<bool>,
     cupo: bool,
+    tipo: Option<Tipo>,
 ) -> Vec<Value> {
     let hechos = procesados(root);
     let leido = Lecturas::leer(root);
@@ -50,6 +88,7 @@ pub fn con_vida(
     // dominated the motor pass (MOTOR-UNA-CONEXION).
     let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
     log.iter()
+        .filter(|e| tipo.is_none_or(|t| tipo_de(e) == t))
         .filter(|e| {
             let campo = |k: &str| e.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
             let (pid, ticket) = (campo("id"), campo("ticket"));
@@ -124,7 +163,7 @@ pub fn no_verificables(
         crate::reacciones::Viveza::NoConsultable(r) => Some(r.as_str()),
         _ => None,
     };
-    vivos_en(root, &|e| corriendo(puerto, e))
+    vivos_en(root, &|e| corriendo(puerto, e), None)
         .iter()
         .filter_map(|e| {
             let id = e.get("id").and_then(Value::as_str)?;

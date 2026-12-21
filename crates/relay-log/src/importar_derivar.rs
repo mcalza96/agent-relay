@@ -156,6 +156,7 @@ fn candidates(
             harness: None,
             sesion: None,
             nota: None,
+            sin_revisores: None,
         },
         Evento::EncoladaMerge {
             pedido: p(),

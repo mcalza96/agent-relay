@@ -5,7 +5,7 @@
 
 use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::repo::git::run as git;
-use relay_engine::prefirma_aplicar::{aplicar, marca, texto_con};
+use relay_engine::prefirma_aplicar::{aplicar, marca};
 use relay_git::arbol::GitCli;
 use relay_rules::presign::Salida;
 use serde_json::json;
@@ -44,12 +44,6 @@ fn la_marca_es_compacta_y_sin_chequeo_no_hay_marca() {
         marca(&salida(7, 2, 0)).as_deref(),
         Some("prefirma: ok, 2 avisos")
     );
-    assert_eq!(
-        texto_con("  hola ", &salida(1, 0, 0)),
-        "hola · prefirma: ok"
-    );
-    assert_eq!(texto_con("", &salida(1, 1, 0)), "prefirma: ok, 1 avisos");
-    assert_eq!(texto_con("hola", &salida(0, 0, 0)), "hola");
 }
 
 #[test]

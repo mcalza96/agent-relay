@@ -361,6 +361,7 @@ mod tests {
                 motivo: None,
                 confidence: relay_core::evento::Confidence::High,
                 n_blocking: 0,
+                ts: "2026-12-19T00:00:00Z".into(),
             }),
         )
     }

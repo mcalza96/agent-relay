@@ -147,6 +147,7 @@ fn en_cola_de_merge(c: &Caso) {
             harness: None,
             sesion: None,
             nota: None,
+            sin_revisores: None,
         },
         Evento::EncoladaMerge { pedido, actor, en },
     ] {
@@ -283,6 +284,7 @@ fn hasta_cola_de_nuevo(c: &Caso, intento: &str, head: &str) {
             harness: None,
             sesion: None,
             nota: None,
+            sin_revisores: None,
         },
         Evento::EncoladaMerge {
             pedido: pid(),
@@ -400,17 +402,7 @@ fn sin_cupo_el_rework_queda_encolado_sin_perderse() {
     // el rechazo por cupo es del lanzador, no del rework.
     let mut conteo = std::collections::HashMap::new();
     conteo.insert("g".to_string(), 12usize);
-    let (puede, razon) = relay_engine::cupo::puede_lanzar(
-        12,
-        &conteo,
-        "g",
-        &|_: &str| false,
-        &relay_engine::cupo::Recursos {
-            disco_libre_gb: 100.0,
-            memoria_baja: false,
-        },
-        20.0,
-    );
+    let (puede, razon) = relay_engine::cupo::reparto(12, &conteo, "g", &|_: &str| false);
     assert!(!puede, "sin cupo");
     assert!(
         razon.as_ref().is_some_and(|r| r.starts_with("sin cupo")),
@@ -464,6 +456,28 @@ fn una_devolucion_del_supervisor_relanza_con_su_motivo() {
     let texto = std::fs::read_to_string(&prompt).unwrap();
     assert!(texto.contains("el head rompe la invariante I1"), "{texto}");
     assert!(texto.contains("## Motivo del supervisor"), "{texto}");
+}
+
+/// A request launched without a PM of its own (the PO's) relaunches its
+/// rework under the PO's mailbox: the role name `po` has no session, and
+/// with sessions registered the launch used to refuse it (2026-12-21,
+/// #2230 and #2231 escalated as unclassified_failure).
+#[test]
+fn el_rework_de_un_pedido_sin_pm_lo_pide_el_buzon_del_po() {
+    let c = caso();
+    let log = std::fs::read_to_string(c.root.join(".lanzar/log")).unwrap();
+    let mut entrada: Value = serde_json::from_str(log.trim()).unwrap();
+    entrada.as_object_mut().unwrap().remove("pm");
+    std::fs::write(c.root.join(".lanzar/log"), format!("{entrada}\n")).unwrap();
+    std::fs::write(
+        c.root.join(".pm-sessions.json"),
+        json!({"claude": {"session": "ses-po"}}).to_string(),
+    )
+    .unwrap();
+    hasta_pr_abierta(&c);
+    devuelto(&c, Some(ReturnCause::Review), &motivo_revision());
+    let obra = tras_devuelto(&c.root, "T-1").unwrap();
+    assert!(matches!(obra, Obra::Relanzado { .. }), "{obra:?}");
 }
 
 const FUSION: &str = "ffffffffffffffffffffffffffffffffffffffff";

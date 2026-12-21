@@ -154,8 +154,8 @@ intento_tope_s = 21600  # DEV-VIDA-INTENTO: tope duro de un intento sin avance r
 comentario = { ".py" = "#", ".js" = "//", ".rs" = "//" }
 
 [roles.po]
-harness = "codex"
-modelo = "gpt-6.2-sol"
+# SU (dueño 2026-12-19/21): the PO is the claude session, one role with técnica.
+harness = "claude"
 acciones = ["aprobar:po", "asignar"]
 
 [roles.tecnica]

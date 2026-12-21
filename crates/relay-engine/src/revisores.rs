@@ -24,6 +24,7 @@ use relay_core::veredicto::{
     combined_verdict, Combined, Finding, LensOutcome, LensVerdict, Policy,
 };
 use relay_git::arbol::Git;
+use relay_request::recibos;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -151,23 +152,43 @@ pub(crate) fn acotar_con(texto: &str, max_lineas: usize, max_chars: usize, marca
     salida
 }
 
-/// The orphan detector over base..head, bounded; a missing mcview is said,
-/// not hidden.
-fn huerfanas(workdir: &Path, base: &str) -> String {
+/// The orphan detector over base..head, bounded, plus its parsed output
+/// when it is JSON; a missing mcview is said, not hidden. Run once per
+/// round: every lens of the head reads the same output.
+fn huerfanas(workdir: &Path, base: &str) -> (String, Option<Value>) {
     let salida = std::process::Command::new("mcview")
         .args(["--json", "--diff", base])
         .current_dir(workdir)
         .stdin(std::process::Stdio::null())
         .output();
     match salida {
-        Ok(o) if o.status.success() => acotar(&String::from_utf8_lossy(&o.stdout), 200, 40_000),
-        Ok(o) => format!(
-            "(mcview salió {}: {})",
-            o.status,
-            String::from_utf8_lossy(&o.stderr).trim()
+        Ok(o) if o.status.success() => {
+            let texto = String::from_utf8_lossy(&o.stdout);
+            (
+                acotar(&texto, 200, 40_000),
+                serde_json::from_str(texto.trim()).ok(),
+            )
+        }
+        Ok(o) => (
+            format!(
+                "(mcview salió {}: {})",
+                o.status,
+                String::from_utf8_lossy(&o.stderr).trim()
+            ),
+            None,
         ),
-        Err(e) => format!("(mcview no disponible: {e})"),
+        Err(e) => (format!("(mcview no disponible: {e})"), None),
     }
+}
+
+/// The changed-code section of the prompt: the functions the delivery
+/// asked the dev about and the dev's answer (LENTE-VERIFICA).
+fn cambios(e: &Encargo<'_>, salida: Option<&Value>) -> String {
+    let afectadas = salida.map(crate::llamadores::de_diff).unwrap_or_default();
+    let reporte =
+        crate::decisiones_entrega::ruta_reporte(&json!({"gestion": e.gestion, "ticket": e.ticket}))
+            .and_then(|r| std::fs::read_to_string(r).ok());
+    crate::llamadores::para_revisar(&afectadas, reporte.as_deref())
 }
 
 /// The guide of one lens (English, the prompt's language).
@@ -184,11 +205,15 @@ assertion the diff removes from a test file: one `candados` entry per removed as
 the code it covered has no use left (`usos` 0), `covers_live` when that code is still live. Never \
 classify an assertion you did not see removed."
             .to_string(),
-        LENTE_COMPORTAMIENTO => "Behavior, four passes over the diff. (1) Duplicates: a new \
-function that already exists elsewhere in the repo for the same purpose, under any shape (search \
-by purpose, not only by name). (2) Edge cases the change gets wrong: empty, one element, error \
-path, boundary. (3) Mixed changes: unrelated edits hidden in the same commit. (4) Claims: what the \
-commit message says it does versus what the diff actually does."
+        LENTE_COMPORTAMIENTO => "Behavior: verify, do not explore. The section «Changed code» \
+lists every existing function whose body the diff changed and that is called from outside the \
+diff, with the dev's answer for each. (1) For each listed function, read its listed callers and \
+check the dev's answer: does every caller still get what it needs from the new behavior? (2) Edge \
+cases of the functions the diff changes or adds: empty, one element, error path, boundary, and \
+the other arms of a `match` or `if` the diff touched. (3) Mixed changes: unrelated edits hidden in \
+the same commit. (4) Claims: what the commit message says it does versus what the diff does. Do \
+not search the repository for duplicates: the delivery already checked them. Read the diff, the \
+listed callers and the files they name; search wider only to confirm a finding you already have."
             .to_string(),
         LENTE_NUCLEO => "Core lens: the SU-2 invariants, checked against the diff and the files \
 it touches. (1) Events as the single truth: every state change is an event written through the \
@@ -221,6 +246,43 @@ pub fn render(plantilla: &str, datos: &[(&str, &str)]) -> String {
     salida
 }
 
+/// The lenses one head runs: the deciding ones and the zone extras in
+/// shadow. ONE selection: the round, the signature wait and the metrics
+/// read it, never a second copy of «which lenses apply to this head».
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Lentes {
+    /// Every lens of the head, deciding first.
+    pub lentes: Vec<String>,
+    /// The zone extras: measured, never read by the combined verdict.
+    pub sombra: Vec<String>,
+}
+
+/// The lenses `head` runs under `cfg`: `vigentes`, plus `vigentes_zona` (in
+/// shadow) when the head touches a `[firma]` zone.
+#[must_use]
+pub fn lentes_del_head(
+    cfg: &RevisoresCfg,
+    project: &Path,
+    head: &str,
+    zonas: &[String],
+    git: &dyn Git,
+) -> Lentes {
+    let mut lentes = cfg.vigentes();
+    let mut sombra = Vec::new();
+    if lentes.is_empty() {
+        return Lentes { lentes, sombra };
+    }
+    if !cfg.lentes_zona.is_empty() && crate::firma_nativa::toca_zona_pr(project, head, zonas, git) {
+        for lente in cfg.vigentes_zona() {
+            if !lentes.contains(&lente) {
+                lentes.push(lente.clone());
+            }
+            sombra.push(lente);
+        }
+    }
+    Lentes { lentes, sombra }
+}
+
 /// Enqueues one review per lens for `e.head`, after retiring the pending
 /// reviews of an older head of the same request.
 ///
@@ -237,7 +299,7 @@ pub fn render(plantilla: &str, datos: &[(&str, &str)]) -> String {
 /// combined verdict and the one decision point do not read them until
 /// FIRMA-ZONAS.
 pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec<String>, String> {
-    let mut lentes = cfg.vigentes();
+    let Lentes { lentes, sombra } = lentes_del_head(cfg, e.project, e.head, e.zonas, git);
     if lentes.is_empty() {
         return Ok(Vec::new());
     }
@@ -248,21 +310,14 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
             e.workdir.display()
         ));
     }
-    let mut sombra: Vec<String> = Vec::new();
-    if !cfg.lentes_zona.is_empty()
-        && crate::firma_nativa::toca_zona_pr(e.project, e.head, e.zonas, git)
-    {
-        for lente in cfg.vigentes_zona() {
-            lentes.push(lente.clone());
-            sombra.push(lente);
-        }
-    }
     superseder(e.root, e.pedido, e.head)?;
     let dir = dir(e.root);
     std::fs::create_dir_all(&dir).map_err(|x| format!("{}: {x}", dir.display()))?;
     let ya: Vec<relay_log::QueueEntry> = entradas(e.root);
     let mut ids = Vec::new();
     let cuando = crate::consumidor::ahora_iso();
+    // One diff and one mcview run per round, shared by its lenses.
+    let mut ronda: Option<(String, String, String)> = None;
     for lente in &lentes {
         let id = id(e.pedido, e.head, lente);
         if ya.iter().any(|x| {
@@ -274,12 +329,15 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
         }
         let salida = dir.join(format!("{id}.json"));
         let prompt = dir.join(format!("{id}.prompt.md"));
-        let (guia, diff, huer, destino) = (
-            lente_guia(lente),
-            diff_acotado(git, e.workdir, e.base, e.head),
-            huerfanas(e.workdir, e.base),
-            salida.to_string_lossy().to_string(),
-        );
+        let (guia, destino) = (lente_guia(lente), salida.to_string_lossy().to_string());
+        let (diff, huer, cambios) = ronda.get_or_insert_with(|| {
+            let (huer, json) = huerfanas(e.workdir, e.base);
+            (
+                diff_acotado(git, e.workdir, e.base, e.head),
+                huer,
+                cambios(e, json.as_ref()),
+            )
+        });
         let texto = render(
             PLANTILLA,
             &[
@@ -289,8 +347,9 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
                 ("head", e.head),
                 ("lente", lente),
                 ("lente_guia", &guia),
-                ("diff", &diff),
-                ("huerfanas", &huer),
+                ("diff", diff),
+                ("huerfanas", huer),
+                ("cambios", cambios),
                 ("salida", &destino),
             ],
         );
@@ -505,10 +564,9 @@ pub fn lanzar_ronda(
     let estado = relay_log::connect_if_present(&relay_log::ruta_db(root))
         .and_then(|b| relay_log::proyeccion::leer(&b, &pid).ok().flatten())
         .map(|p| p.estado().clone());
-    if !matches!(
-        estado,
-        Some(Estado::PrAbierta { .. } | Estado::Approved { .. } | Estado::EnColaMerge)
-    ) {
+    // Only an open head is reviewed: an approved, queued or merged one has
+    // nothing left to review (REVISION-ANTES-DE-FIRMA).
+    if !matches!(estado, Some(Estado::PrAbierta { .. })) {
         return Ok(Vec::new());
     }
     let entry = relay_log::launches_at(root)
@@ -520,6 +578,11 @@ pub fn lanzar_ronda(
     let Some(cfg) = config(project) else {
         return Ok(Vec::new());
     };
+    // An approval in force over the head, recorded before the projection
+    // catches up, leaves nothing to review either.
+    if sin_revision(root, pedido, head, project, git).is_some() {
+        return Ok(Vec::new());
+    }
     let base = relay_git::base_de_trabajo(git, project, relay_git::MAIN_REF, head)
         .unwrap_or_else(|| texto(&entry, "base").to_string());
     let conf = proyecto::leer(project).map_err(|e| e.to_string())?;
@@ -962,6 +1025,343 @@ fn ronda(root: &Path, entry: &Value, lentes: &[String]) -> Vec<LensVerdict> {
     out
 }
 
+/// Last word of one lens over a head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LenteEstado {
+    /// A verdict was written.
+    Veredicto {
+        veredicto: String,
+        hallazgos: u32,
+        blocking: u32,
+    },
+    /// It fell without a verdict: still missing.
+    Caida,
+    /// No fact yet.
+    SinHecho,
+}
+
+impl LenteEstado {
+    /// Whether the lens wrote a verdict.
+    #[must_use]
+    pub fn escrita(&self) -> bool {
+        matches!(self, Self::Veredicto { .. })
+    }
+}
+
+/// How the signature wait of one head stands (REVISION-ANTES-DE-FIRMA).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Espera {
+    /// Lenses configured for the head, in round order.
+    pub lentes: Vec<String>,
+    /// Last state of each lens, same order as `lentes`.
+    pub estados: Vec<LenteEstado>,
+    /// Lenses without a verdict yet.
+    pub faltan: Vec<String>,
+    /// Minutes left before the request goes out without them (0: expired).
+    pub restan_min: u64,
+    /// The request is due: every lens answered or the wait expired.
+    pub debida: bool,
+    /// Moment the round closed (its last lens fact) or expired
+    /// (`espera_max_min`): where the signature step's clock starts
+    /// (REVISION-ANTES-DE-FIRMA item 7). `None` while it runs.
+    pub cierre_s: Option<f64>,
+}
+
+/// One head the signature wait reads.
+pub struct EsperaHead<'a> {
+    pub root: &'a Path,
+    pub project: &'a Path,
+    pub pedido: &'a str,
+    pub head: &'a str,
+    pub cfg: &'a RevisoresCfg,
+    pub zonas: &'a [String],
+    pub git: &'a dyn Git,
+}
+
+/// The signature wait of `c.head`: the lenses `c.cfg` configures for it,
+/// their last fact, and the minutes left of `[revisores] espera_max_min`
+/// counted from the head's `PrAbierta`. `None` without lenses to wait for or
+/// without a registration to count from.
+#[must_use]
+pub fn espera_firma(c: &EsperaHead<'_>, ahora_s: f64) -> Option<Espera> {
+    let (root, project, pedido, head) = (c.root, c.project, c.pedido, c.head);
+    if c.cfg.vigentes().is_empty() || pedido.is_empty() || head.is_empty() {
+        return None;
+    }
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root))?;
+    let inicio = relay_log::consultas::pr_abierta_ts(&base, pedido, head)
+        .and_then(|ts| relay_core::tiempo::parsear_iso(&ts))?;
+    let hechos: Vec<relay_log::consultas::Revision> =
+        relay_log::consultas::revisiones_de(&base, pedido)
+            .into_iter()
+            .filter(|r| r.head == head)
+            .collect();
+    drop(base);
+    let Lentes { lentes, .. } = lentes_del_head(c.cfg, project, head, c.zonas, c.git);
+    let mut estados = Vec::new();
+    let mut faltan = Vec::new();
+    for lente in &lentes {
+        let estado = match hechos.iter().rfind(|r| &r.lente == lente) {
+            Some(r) => match &r.veredicto {
+                Some(v) => LenteEstado::Veredicto {
+                    veredicto: v.clone(),
+                    hallazgos: r.n_hallazgos,
+                    blocking: r.n_blocking,
+                },
+                None => LenteEstado::Caida,
+            },
+            None => LenteEstado::SinHecho,
+        };
+        if !estado.escrita() {
+            faltan.push(lente.clone());
+        }
+        estados.push(estado);
+    }
+    let fin = inicio + c.cfg.espera_max_min() as f64 * 60.0;
+    let restan_min = ((fin - ahora_s) / 60.0).ceil().max(0.0) as u64;
+    let debida = faltan.is_empty() || ahora_s >= fin;
+    // The round's close: the last fact of the configured lenses, or the
+    // expiry when one never answered. A late verdict does not move a round
+    // the expiry already released, and the clock never starts in the future.
+    let ultimo = lentes
+        .iter()
+        .filter_map(|lente| {
+            hechos
+                .iter()
+                .rfind(|r| &r.lente == lente)
+                .and_then(|r| relay_core::tiempo::parsear_iso(&r.ts))
+        })
+        .reduce(f64::max);
+    let cierre_s = debida.then(|| {
+        if faltan.is_empty() {
+            ultimo.map_or(ahora_s, |t| t.min(fin)).min(ahora_s)
+        } else {
+            fin.min(ahora_s)
+        }
+    });
+    Some(Espera {
+        lentes,
+        estados,
+        faltan,
+        restan_min,
+        debida,
+        cierre_s,
+    })
+}
+
+/// The signature wait of one PR head over every delivered order of `pr`
+/// ([`recibos::pedidos_de_pr`]): the missing lenses of all rounds, in round
+/// order and without duplicates, the longest wait left, and whether every
+/// round is due. `esperas` keeps each order's round for the notice. One
+/// reader for `aprobar` and the signature request: they never enumerate the
+/// PR's orders for themselves.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EsperaPr {
+    pub faltan: Vec<String>,
+    pub restan_min: u64,
+    pub debida: bool,
+    pub esperas: Vec<(String, Espera)>,
+    /// Latest round close among the PR's orders, once every round is due:
+    /// the signature step's clock origin (item 7). `None` while one runs.
+    pub desde_s: Option<f64>,
+}
+
+/// One PR head the signature wait reads: every delivered order of `pr`.
+pub struct EsperaPrHead<'a> {
+    pub root: &'a Path,
+    pub project: &'a Path,
+    pub pr: u64,
+    pub head: &'a str,
+    pub cfg: &'a RevisoresCfg,
+    pub zonas: &'a [String],
+    pub git: &'a dyn Git,
+}
+
+#[must_use]
+pub fn espera_de_pr(c: &EsperaPrHead<'_>, ahora_s: f64) -> EsperaPr {
+    let mut out = EsperaPr {
+        faltan: Vec::new(),
+        restan_min: 0,
+        debida: true,
+        esperas: Vec::new(),
+        desde_s: None,
+    };
+    for pedido in recibos::pedidos_de_pr(c.root, c.pr) {
+        let Some(e) = espera_firma(
+            &EsperaHead {
+                root: c.root,
+                project: c.project,
+                pedido: &pedido,
+                head: c.head,
+                cfg: c.cfg,
+                zonas: c.zonas,
+                git: c.git,
+            },
+            ahora_s,
+        ) else {
+            continue;
+        };
+        if !e.debida {
+            out.debida = false;
+            out.restan_min = out.restan_min.max(e.restan_min);
+            for lente in &e.faltan {
+                if !out.faltan.contains(lente) {
+                    out.faltan.push(lente.clone());
+                }
+            }
+        }
+        if let Some(t) = e.cierre_s {
+            out.desde_s = Some(out.desde_s.map_or(t, |d| d.max(t)));
+        }
+        out.esperas.push((pedido, e));
+    }
+    if !out.debida {
+        out.desde_s = None;
+    }
+    out
+}
+
+/// One line of evidence, cut on a char boundary.
+fn una_linea(texto: &str) -> String {
+    const TOPE: usize = 160;
+    let linea = texto.lines().next().unwrap_or("").trim();
+    if linea.chars().count() <= TOPE {
+        return linea.to_string();
+    }
+    format!("{}…", linea.chars().take(TOPE).collect::<String>())
+}
+
+/// The review block that travels with the signature request: each lens's
+/// verdict, its blocking findings (`archivo:línea` + one line) and the
+/// lenses that did not answer.
+#[must_use]
+pub fn resumen_firma(root: &Path, pedido: &str, head: &str, e: &Espera) -> String {
+    let corto = head.get(..12).unwrap_or(head);
+    let mut lineas = vec![format!("revisión head {corto}:")];
+    for (lente, estado) in e.lentes.iter().zip(&e.estados) {
+        match estado {
+            LenteEstado::Veredicto {
+                veredicto,
+                hallazgos,
+                blocking,
+            } => {
+                lineas.push(format!(
+                    "- {lente}: {veredicto} ({hallazgos} hallazgos, {blocking} blocking)"
+                ));
+                if *blocking > 0 {
+                    if let Ok(v) = veredicto_de(&dir(root), pedido, head, lente) {
+                        for h in v.hallazgos.iter().filter(|h| h.blocking) {
+                            lineas.push(format!(
+                                "  - {}: {}",
+                                h.location(),
+                                una_linea(&h.evidence)
+                            ));
+                        }
+                    }
+                }
+            }
+            LenteEstado::Caida => lineas.push(format!("- {lente}: sin veredicto (revisión caída)")),
+            LenteEstado::SinHecho => lineas.push(format!("- {lente}: sin respuesta")),
+        }
+    }
+    lineas.join("\n")
+}
+
+/// Sends the signature request of every head whose round is done or whose
+/// wait expired: the request itself is `aviso_pr::avisar`, the one notice;
+/// this only finds the heads due.
+pub fn avisar_firmas(root: &Path, entorno: &dyn Entorno, git: &dyn Git, ahora_s: f64) {
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
+        return;
+    };
+    let mut heads: Vec<(String, String)> = relay_log::consultas::review_facts(&base)
+        .into_iter()
+        .filter_map(|f| match f.kind {
+            relay_log::consultas::ReviewFactKind::Lens(r) => Some((f.pedido, r.head)),
+            _ => None,
+        })
+        .collect();
+    drop(base);
+    for entrada in entradas(root) {
+        let (pedido, head) = (
+            texto(&entrada.data, "revisado"),
+            texto(&entrada.data, "head"),
+        );
+        if !pedido.is_empty() && !head.is_empty() {
+            heads.push((pedido.to_string(), head.to_string()));
+        }
+    }
+    heads.sort();
+    heads.dedup();
+    let lanzamientos = relay_log::launches_at(root);
+    for (pedido, head) in heads {
+        if relay_log::head_vigente_at(root, &pedido).as_deref() != Some(head.as_str()) {
+            continue;
+        }
+        let Some(data) = crate::receipt_base::show(root, &pedido) else {
+            continue;
+        };
+        if data.get("pr_head").and_then(Value::as_str) != Some(head.as_str()) {
+            continue;
+        }
+        let project = data.get("project").and_then(Value::as_str).unwrap_or("");
+        if project.is_empty() {
+            continue;
+        }
+        let project = Path::new(project);
+        let Some(cfg) = config(project) else {
+            continue;
+        };
+        // Nothing to ask for a head that already left review.
+        if sin_revision(root, &pedido, &head, project, git).is_some() {
+            continue;
+        }
+        let zonas: Vec<String> = proyecto::leer(project)
+            .ok()
+            .and_then(|c| c.firma)
+            .map(|f| f.zonas)
+            .unwrap_or_default();
+        let Some(espera) = espera_firma(
+            &EsperaHead {
+                root,
+                project,
+                pedido: &pedido,
+                head: &head,
+                cfg: &cfg,
+                zonas: &zonas,
+                git,
+            },
+            ahora_s,
+        ) else {
+            continue;
+        };
+        if !espera.debida {
+            continue;
+        }
+        let marca = crate::prefirma_aplicar::marca_de_recibo(&data);
+        // The launch entry carries the report path (its gestion) and the
+        // order's pm; the receipt only carries the delivery. Read the real
+        // entry, falling back to the receipt when the log no longer has it.
+        let entry = lanzamientos
+            .iter()
+            .rev()
+            .find(|e| e.get("id").and_then(Value::as_str) == Some(pedido.as_str()))
+            .cloned()
+            .unwrap_or_else(|| data.clone());
+        let aviso = crate::aviso_pr::Aviso {
+            root,
+            entry: &entry,
+            data: &data,
+            git,
+            entorno,
+            prefirma: marca.as_deref(),
+        };
+        if let Err(e) = crate::aviso_pr::avisar(&aviso) {
+            eprintln!("revisor: aviso de firma no enviado: {e}");
+        }
+    }
+}
+
 /// Evaluates the round of `entry` after one of its facts was recorded: a
 /// lens that fell once runs again; a complete round is decided once. The
 /// shadow lenses (LENTE-NUCLEO) are not read here: their facts are recorded
@@ -1141,6 +1541,7 @@ fn aplicar(
                 harness: None,
                 sesion: None,
                 nota: None,
+                sin_revisores: None,
             },
             "aprobado por los revisores",
         ),
@@ -1386,6 +1787,7 @@ fn decidir(
             }
             Ok(crate::rework::Obra::Escalado) => "; rework sin converger: escalado".to_string(),
             Ok(crate::rework::Obra::Retocado { .. }) => "; retoque reentregado".to_string(),
+            Ok(crate::rework::Obra::Reencolado { .. }) => "; merge reencolado".to_string(),
             Ok(crate::rework::Obra::Ignorado) => String::new(),
             Err(e) => format!("; rework no encolado: {e}"),
         }
@@ -1464,21 +1866,33 @@ pub fn escalados(root: &Path) -> Vec<String> {
 
 /// Processes the finished reviews of the queue: one claim per review.
 ///
-/// A claim whose head is no longer registered is discarded. With an output
-/// file, the verdict is recorded (or the failure, when the JSON is invalid).
-/// Without one, a dead session and an expired claim count as a failed review;
-/// a live one is waited on up to [`LIMITE_REVISION_S`]. Liveness is
-/// `viveza` (production: [`crate::reacciones::viveza_de`], the one owner;
-/// an idle session whose recorded process still runs is alive). Every path
-/// retires the claim. A recorded fact evaluates the round
+/// Pending requests of a head that no longer needs a review are discarded
+/// first ([`podar`]). A claim whose head is no longer registered, or whose
+/// order closed, is discarded with that motive, never as a failed review.
+/// With an output file, the verdict is recorded (or the failure, when the
+/// JSON is invalid). Without one, a dead session and an unobservable claim
+/// past its limit count as a failed review; a live one is waited on while
+/// its head lives, up to the same per-attempt cap as a dev
+/// (`[topes] intento_tope_s`): past it the session is stopped through
+/// `detener` (production: [`detener_sesion`]) and the round records the
+/// failure, so a hung review never holds its slot forever.
+/// Liveness is `viveza` (production: [`crate::reacciones::viveza_de`], the
+/// one owner; an idle session whose recorded process still runs is alive).
+/// Every path retires the claim. A recorded fact evaluates the round
 /// (VEREDICTO-COMBINADO): `git` reads whether the head touches a zone.
+/// Finally the signature requests whose round is done or whose wait expired
+/// go out ([`avisar_firmas`]).
 pub fn procesar(
     root: &Path,
     viveza: &dyn Fn(&Value) -> crate::reacciones::Viveza,
+    detener: &dyn Fn(&Value) -> Result<(), String>,
     entorno: &dyn Entorno,
     git: &dyn Git,
     ahora_s: f64,
 ) {
+    if let Err(e) = podar(root, git) {
+        eprintln!("revisor: poda no aplicada: {e}");
+    }
     let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
     let reclamos: Vec<relay_log::QueueEntry> = relay_log::show_queue(base.as_ref(), root)
         .into_iter()
@@ -1498,6 +1912,10 @@ pub fn procesar(
         let vigente = relay_log::head_vigente_at(root, pedido);
         if vigente.as_deref() != Some(head) {
             retirar(root, entry, "head ya no vigente");
+            continue;
+        }
+        if cerrado(root, pedido) {
+            retirar(root, entry, "pedido terminal: la revisión se detiene");
             continue;
         }
         let esperado = PathBuf::from(texto(entry, "expected"));
@@ -1523,21 +1941,30 @@ pub fn procesar(
                         entorno,
                         git,
                     ),
-                    // A live session, busy or idle between the steps of its
-                    // turn, is waited on, but not forever: past the limit it
-                    // counts as failed like an unobservable one.
-                    Viveza::Viva => {
-                        if ahora_s - ts < LIMITE_REVISION_S {
-                            continue;
-                        }
-                        caer(
+                    // A live session is waited on while its head lives, but
+                    // not past the per-attempt cap a dev gets
+                    // (DEV-VIDA-INTENTO point 4): a hung review that the
+                    // harness still reports alive would hold its slot
+                    // forever. Past `[topes] intento_tope_s` the session is
+                    // stopped through the product path and the round
+                    // records the failure.
+                    Viveza::Viva if ahora_s - ts > tope_intento(entry) => match detener(entry) {
+                        Ok(()) => caer(
                             root,
                             entry,
-                            "la revisión agotó su tiempo sin veredicto (sesión viva)",
+                            "la revisión excedió el tope de vida",
                             entorno,
                             git,
-                        )
-                    }
+                        ),
+                        // An unproven stop keeps the claim, like
+                        // `detener_ronda`: retiring it would leave the
+                        // session running unmanaged.
+                        Err(e) => {
+                            eprintln!("revisor {}: no se pudo detener: {e}", texto(entry, "id"));
+                            continue;
+                        }
+                    },
+                    Viveza::Viva => continue,
                     Viveza::NoConsultable(_) => {
                         // No session yet: an expired claim never started.
                         // With an unobservable session, wait up to two hours.
@@ -1577,12 +2004,134 @@ pub fn procesar(
             }
         }
     }
+    avisar_firmas(root, entorno, git, ahora_s);
+}
+
+/// Whether the order of `pedido` reached a state that keeps no review:
+/// merged, closed or discarded.
+fn cerrado(root: &Path, pedido: &str) -> bool {
+    use relay_core::estado::Estado;
+    let Ok(pid) = relay_core::ids::PedidoId::nuevo(pedido) else {
+        return false;
+    };
+    relay_log::connect_if_present(&relay_log::ruta_db(root))
+        .and_then(|b| relay_log::proyeccion::leer(&b, &pid).ok().flatten())
+        .is_some_and(|p| {
+            matches!(
+                p.estado(),
+                Estado::Mergeado | Estado::Cerrado | Estado::Descartado
+            )
+        })
+}
+
+/// Why `head` of `pedido` no longer needs a review, if it does not: a head
+/// that is no longer current, an order outside `PrAbierta` (approved,
+/// queued, merged, closed, discarded) or an approval in force that the
+/// merge decision would enqueue. `None`: the round still matters.
+fn sin_revision(
+    root: &Path,
+    pedido: &str,
+    head: &str,
+    project: &Path,
+    git: &dyn Git,
+) -> Option<String> {
+    if relay_log::head_vigente_at(root, pedido).as_deref() != Some(head) {
+        return Some("head ya no vigente".to_string());
+    }
+    if let Ok(pid) = relay_core::ids::PedidoId::nuevo(pedido) {
+        use relay_core::estado::Estado;
+        let estado = relay_log::connect_if_present(&relay_log::ruta_db(root))
+            .and_then(|b| relay_log::proyeccion::leer(&b, &pid).ok().flatten())
+            .map(|p| p.estado().clone());
+        match estado {
+            None | Some(Estado::PrAbierta { .. }) => {}
+            Some(otro) => return Some(format!("pedido fuera de revisión ({})", otro.nombre())),
+        }
+    }
+    // An approval in force over this head leaves nothing to review, even
+    // before the projection catches up.
+    let pr = pr_de(root, pedido)?;
+    let juicio = crate::firma_nativa::Juicio {
+        project,
+        root,
+        pr,
+        sha: head,
+        git,
+    };
+    let cobertura = crate::firma_nativa::firma_que_cubre(&juicio)
+        .ok()
+        .flatten()?;
+    let cfg = proyecto::leer(project).ok();
+    let zonas: &[String] = cfg
+        .as_ref()
+        .and_then(|c| c.firma.as_ref())
+        .map(|f| f.zonas.as_slice())
+        .unwrap_or(&[]);
+    use relay_core::merge_decision::{
+        merge_decision, Approval, Candados, Decision, MergeFacts, Precheck,
+    };
+    let facts = MergeFacts {
+        head: Some(head.to_string()),
+        approval: Some(Approval {
+            head: cobertura.head,
+            source: cobertura.source,
+        }),
+        in_zone: crate::firma_nativa::toca_zona_pr(project, head, zonas, git),
+        precheck: Precheck::Passed,
+        candados: Candados::SinSello,
+    };
+    (merge_decision(&facts) == Decision::Enqueue).then(|| "head ya aprobado".to_string())
+}
+
+/// Discards the PENDING review requests of a head that no longer needs a
+/// review (see [`sin_revision`]). A running claim is left to finish: a
+/// review is not cut while its head is live (past `[topes] intento_tope_s`
+/// [`procesar`] stops it); the order's close stops it. Answers how many were
+/// discarded.
+pub fn podar(root: &Path, git: &dyn Git) -> Result<usize, String> {
+    let mut n = 0;
+    for entrada in entradas(root) {
+        if entrada.suffix != ".json" {
+            continue;
+        }
+        let (pedido, head) = (
+            texto(&entrada.data, "revisado"),
+            texto(&entrada.data, "head"),
+        );
+        if pedido.is_empty() || head.is_empty() {
+            continue;
+        }
+        let project = PathBuf::from(texto(&entrada.data, "project"));
+        if !project.is_dir() {
+            continue;
+        }
+        let Some(motivo) = sin_revision(root, pedido, head, &project, git) else {
+            continue;
+        };
+        descartar(root, &entrada.data, Some(&entrada.path), &motivo, &[])?;
+        n += 1;
+    }
+    Ok(n)
 }
 
 /// Hours a review may stay claimed without a verdict before it counts as
-/// failed: an unobservable session, or a live one that never ends (a review
-/// does not linger forever).
+/// failed: an unobservable session. A live one waits while its head lives,
+/// up to [`tope_intento`].
 pub const LIMITE_REVISION_S: f64 = 7200.0;
+
+/// Hard cap of one live review attempt: the project's
+/// `[topes] intento_tope_s`, the same value a dev attempt gets
+/// (DEV-VIDA-INTENTO point 4); the default when the project cannot be read.
+fn tope_intento(entry: &Value) -> f64 {
+    entry
+        .get("project")
+        .and_then(Value::as_str)
+        .and_then(|p| proyecto::leer(Path::new(p)).ok())
+        .map_or_else(
+            || relay_config::topes::Topes::default().intento_tope_s,
+            |c| c.topes.intento_tope_s,
+        )
+}
 
 /// Records a failed lens (no verdict) and closes the round if it was last.
 fn caer(
@@ -1691,6 +2240,11 @@ mod pruebas {
             cuando: "2026-12-19 00:00 +0000".to_string(),
             ..relay_avisos::testkit::EntornoFalso::default()
         }
+    }
+
+    /// A stop that always proves: the tests below never reach a real session.
+    fn no_detener(_: &Value) -> Result<(), String> {
+        Ok(())
     }
 
     /// A management/inbox, an app checkout and the request's worktree.
@@ -1843,6 +2397,19 @@ mod pruebas {
         assert!(!PLANTILLA.contains("the guard blocks"));
     }
 
+    // LENTE-VERIFICA: the behavior lens checks the listed callers and the
+    // dev's answers; the duplicate hunt belongs to the delivery map.
+    #[test]
+    fn the_behavior_guide_verifies_and_does_not_hunt_duplicates() {
+        let guia = lente_guia(LENTE_COMPORTAMIENTO);
+        assert!(guia.contains("Changed code"), "{guia}");
+        assert!(
+            guia.contains("Do not search the repository for duplicates"),
+            "{guia}"
+        );
+        assert!(!guia.contains("search by purpose"), "{guia}");
+    }
+
     // LENTE-NUCLEO (d): la guía cita los invariantes de SU-2, exige
     // archivo:línea por hallazgo y no nombra harness (el núcleo es agnóstico).
     #[test]
@@ -1902,6 +2469,7 @@ mod pruebas {
             assert!(prompt.contains("TO: revisor-T-1"), "{prompt}");
             assert!(prompt.contains(&h), "the head is in the prompt");
             assert!(!prompt.contains("{{"), "no placeholder survives:\n{prompt}");
+            assert!(prompt.contains("## Changed code"), "{prompt}");
         }
         // Idempotent: the same head is not queued twice.
         encolar(&cfg(), &encargo(&c, &h), &GitCli).unwrap();
@@ -2145,7 +2713,7 @@ mod pruebas {
         )
         .unwrap();
         let estado = |_: &Value| Viveza::Muerta;
-        procesar(&c.root, &estado, &entorno(), &GitCli, 1.0);
+        procesar(&c.root, &estado, &no_detener, &entorno(), &GitCli, 1.0);
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
         let revs = relay_log::consultas::revisiones_de(&base, "P-1");
         assert_eq!(revs.len(), 1);
@@ -2167,53 +2735,88 @@ mod pruebas {
         assert!(linea.contains("revisión caída"), "{linea}");
     }
 
-    // (d2) una sesión ocupada para siempre también cae: el tope del reclamo
-    // se aplica igual que al camino sin sesión observable.
+    // (d2) una revisión colgada que el harness reporta viva no ocupa el cupo
+    // para siempre: pasado `[topes] intento_tope_s` (el mismo tope de vida de
+    // un dev) la sesión se detiene por el camino de producto y la ronda
+    // registra la caída. Antes se esperaba sin plazo mientras el head viviera.
     #[test]
-    fn una_sesion_ocupada_mas_alla_del_tope_cae() {
+    fn una_sesion_viva_pasado_el_tope_se_detiene_y_se_retira() {
+        let c = caso(Some(CONFIG));
+        std::fs::write(
+            c.project.join(".agent-relay/proyecto.toml"),
+            format!(
+                "gestion = '{}'\nui = false\n{CONFIG}[topes]\nintento_tope_s = 100\n",
+                c.gestion
+            ),
+        )
+        .unwrap();
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let ts = reclamo(
+            &c,
+            &h,
+            LENTE_INVERSO,
+            &[LENTE_INVERSO],
+            "2026-12-19T00:00:00Z",
+        );
+        let estado = |_: &Value| Viveza::Viva;
+        let pedidas: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());
+        let detener = |e: &Value| {
+            pedidas.borrow_mut().push(texto(e, "id").to_string());
+            Ok(())
+        };
+        // Bajo el tope se espera y el reclamo sigue.
+        procesar(&c.root, &estado, &detener, &entorno(), &GitCli, ts + 99.0);
+        assert!(revisiones(&c).is_empty());
+        assert!(cola(&c)
+            .iter()
+            .any(|e| e.suffix.ends_with(relay_log::CLAIM_SUFFIX)));
+        // Pasado el tope: se detiene la sesión y se retira la entrada.
+        procesar(&c.root, &estado, &detener, &entorno(), &GitCli, ts + 101.0);
+        assert_eq!(pedidas.into_inner(), vec![id("P-1", &h, LENTE_INVERSO)]);
+        let revs = revisiones(&c);
+        assert_eq!(revs.len(), 1);
+        assert!(
+            revs[0]
+                .motivo
+                .as_deref()
+                .unwrap_or("")
+                .contains("tope de vida"),
+            "{revs:?}"
+        );
+        assert!(cola(&c)
+            .iter()
+            .all(|e| !e.suffix.ends_with(relay_log::CLAIM_SUFFIX)));
+    }
+
+    // (d2b) una parada sin prueba conserva el reclamo (como detener_ronda):
+    // retirarlo dejaría la sesión viva sin dueño.
+    #[test]
+    fn una_parada_sin_prueba_conserva_el_reclamo() {
         let c = caso(Some(CONFIG));
         let h = head('a');
         sembrar_pedido(&c, &h);
-        let rid = id("P-1", &h, LENTE_INVERSO);
-        let datos = json!({
-            "id": rid, "rol": ROL, "revisado": "P-1", "head": h,
-            "lente": LENTE_INVERSO, "lentes": [LENTE_INVERSO],
-            "ticket": "T-1", "pm": "PM-1", "harness": "opencode",
-            "session": "ses_1", "status": "launching",
-            "expected": dir(&c.root).join("no-existe.json").to_string_lossy(),
-        });
-        let cuando = "2026-12-19T00:00:00Z";
-        reserva::escribir(
-            &c.root,
-            &qdir(&c.root).join(format!("{rid}.json.claim")),
-            &datos,
-            cuando,
-        )
-        .unwrap();
-        let ts = relay_core::tiempo::parsear_iso(cuando).unwrap();
+        let ts = reclamo(
+            &c,
+            &h,
+            LENTE_INVERSO,
+            &[LENTE_INVERSO],
+            "2026-12-19T00:00:00Z",
+        );
         let estado = |_: &Value| Viveza::Viva;
-        // Within the limit the busy session is waited on: no event.
-        procesar(&c.root, &estado, &entorno(), &GitCli, ts + 10.0);
-        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
-        assert!(relay_log::consultas::revisiones_de(&base, "P-1").is_empty());
-        drop(base);
-        // Past it, the claim fails with its notice instead of never ending.
+        let detener = |_: &Value| Err("sin prueba".to_string());
         procesar(
             &c.root,
             &estado,
+            &detener,
             &entorno(),
             &GitCli,
-            ts + LIMITE_REVISION_S + 1.0,
+            ts + 100_000.0,
         );
-        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
-        let revs = relay_log::consultas::revisiones_de(&base, "P-1");
-        assert_eq!(revs.len(), 1);
-        assert_eq!(revs[0].veredicto, None, "a failure, not a vote");
-        assert!(revs[0]
-            .motivo
-            .as_deref()
-            .unwrap_or("")
-            .contains("sesión viva"));
+        assert!(revisiones(&c).is_empty());
+        assert!(cola(&c)
+            .iter()
+            .any(|e| e.suffix.ends_with(relay_log::CLAIM_SUFFIX)));
     }
 
     /// Writes a launched claim for `lente` of `P-1` at `h`, waiting on
@@ -2225,6 +2828,7 @@ mod pruebas {
             "lente": lente, "lentes": lentes,
             "ticket": "T-1", "pm": "PM-1", "harness": "opencode",
             "session": format!("ses_{lente}"), "status": "launching",
+            "project": c.project.to_string_lossy(),
             "expected": dir(&c.root).join(format!("{rid}.json")).to_string_lossy(),
         });
         reserva::escribir(
@@ -2270,7 +2874,14 @@ mod pruebas {
             "2026-12-19T00:00:00Z",
         );
         let estado = |_: &Value| Viveza::Viva;
-        procesar(&c.root, &estado, &entorno(), &GitCli, ts + 10.0);
+        procesar(
+            &c.root,
+            &estado,
+            &no_detener,
+            &entorno(),
+            &GitCli,
+            ts + 10.0,
+        );
         assert!(revisiones(&c).is_empty(), "an idle session is waited on");
         assert!(cola(&c)
             .iter()
@@ -2291,8 +2902,22 @@ mod pruebas {
             "2026-12-19T00:00:00Z",
         );
         let estado = |_: &Value| Viveza::Muerta;
-        procesar(&c.root, &estado, &entorno(), &GitCli, ts + 10.0);
-        procesar(&c.root, &estado, &entorno(), &GitCli, ts + 20.0);
+        procesar(
+            &c.root,
+            &estado,
+            &no_detener,
+            &entorno(),
+            &GitCli,
+            ts + 10.0,
+        );
+        procesar(
+            &c.root,
+            &estado,
+            &no_detener,
+            &entorno(),
+            &GitCli,
+            ts + 20.0,
+        );
         let revs = revisiones(&c);
         assert_eq!(revs.len(), 1, "one failure, not one per tick");
         assert!(revs[0]
@@ -2321,12 +2946,26 @@ mod pruebas {
                 Viveza::Viva
             }
         };
-        procesar(&c.root, &estado, &entorno(), &GitCli, ts + 10.0);
+        procesar(
+            &c.root,
+            &estado,
+            &no_detener,
+            &entorno(),
+            &GitCli,
+            ts + 10.0,
+        );
         let revs = revisiones(&c);
         assert_eq!(revs.len(), 1, "{revs:?}");
         assert_eq!(revs[0].lente, LENTE_INVERSO);
         escribir_veredicto(&c, &h, LENTE_COMPORTAMIENTO);
-        procesar(&c.root, &estado, &entorno(), &GitCli, ts + 20.0);
+        procesar(
+            &c.root,
+            &estado,
+            &no_detener,
+            &entorno(),
+            &GitCli,
+            ts + 20.0,
+        );
         let revs = revisiones(&c);
         assert_eq!(revs.len(), 2, "{revs:?}");
         assert!(
@@ -2335,10 +2974,10 @@ mod pruebas {
         );
     }
 
-    // (d) una sesión inactiva pasado el tope cae con el motivo de tiempo
-    // agotado.
+    // (d) una sesión no observable pasado el tope cae con el motivo de tiempo
+    // agotado: no hay prueba de que corra.
     #[test]
-    fn una_sesion_inactiva_pasado_el_tope_cae_por_tiempo() {
+    fn una_sesion_no_observable_pasado_el_tope_cae_por_tiempo() {
         let c = caso(Some(CONFIG));
         let h = head('a');
         sembrar_pedido(&c, &h);
@@ -2349,10 +2988,11 @@ mod pruebas {
             &[LENTE_INVERSO],
             "2026-12-19T00:00:00Z",
         );
-        let estado = |_: &Value| Viveza::Viva;
+        let estado = |_: &Value| Viveza::NoConsultable(crate::reacciones::Razon::SinReporte);
         procesar(
             &c.root,
             &estado,
+            &no_detener,
             &entorno(),
             &GitCli,
             ts + LIMITE_REVISION_S + 1.0,
@@ -2421,6 +3061,11 @@ mod pruebas {
     /// A `PrAbierta` of `P-1` at `head` written straight as an event, the way
     /// a push or a cohort re-place lands it (no `registrar-pr`).
     fn pr_abierta(c: &Caso, head: &str) {
+        pr_abierta_en(c, head, "2026-12-19T00:01:00Z");
+    }
+
+    /// [`pr_abierta`] at an explicit instant.
+    fn pr_abierta_en(c: &Caso, head: &str, ts: &str) {
         use relay_core::evento::{Actor, Evento, Instante};
         use relay_core::ids::{NumeroPr, Sha};
         let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
@@ -2429,7 +3074,7 @@ mod pruebas {
             pr: NumeroPr::nuevo(7).unwrap(),
             head: Sha::nuevo(head).unwrap(),
             actor: Actor::nuevo("empujar").unwrap(),
-            en: Instante::nuevo("2026-12-19T00:01:00Z").unwrap(),
+            en: Instante::nuevo(ts).unwrap(),
         };
         let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
         relay_log::registrar(&mut base, &evento, &format!("test/push#{n}"), None).unwrap();
@@ -2951,6 +3596,7 @@ mod pruebas {
         procesar(
             &c.root,
             &|_: &Value| Viveza::Muerta,
+            &no_detener,
             &entorno(),
             &GitCli,
             tarde,
@@ -2976,6 +3622,7 @@ mod pruebas {
         procesar(
             &c.root,
             &|_: &Value| Viveza::Muerta,
+            &no_detener,
             &entorno(),
             &GitCli,
             ts + 10.0,
@@ -3272,5 +3919,215 @@ mod pruebas {
             &git,
         );
         assert!(sello(&c).is_none(), "medium confidence does not seal");
+    }
+
+    /// Records the supervisor's approval of `P-1` at `head`.
+    fn aprobado(c: &Caso, head: &str) {
+        use relay_core::evento::{Actor, ApprovalSource, Evento, Instante};
+        use relay_core::ids::Sha;
+        let evento = Evento::Approved {
+            pedido: PedidoId::nuevo("P-1").unwrap(),
+            head: Sha::nuevo(head).unwrap(),
+            source: ApprovalSource::Supervisor,
+            actor: Actor::nuevo("po").unwrap(),
+            en: Instante::nuevo("2026-12-19T00:02:00Z").unwrap(),
+            harness: None,
+            sesion: None,
+            nota: None,
+            sin_revisores: None,
+        };
+        registrar_evento(&c.root, "P-1", &evento).unwrap();
+    }
+
+    // The wait counts from the head's `PrAbierta` and expires at
+    // `[revisores] espera_max_min` (12 by default).
+    #[test]
+    fn the_signature_wait_expires_at_espera_max_min() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        pr_abierta(&c, &h);
+        let inicio = relay_core::tiempo::parsear_iso("2026-12-19T00:01:00Z").unwrap();
+        let cfg = cfg();
+        let e = espera_firma(
+            &EsperaHead {
+                root: &c.root,
+                project: &c.project,
+                pedido: "P-1",
+                head: &h,
+                cfg: &cfg,
+                zonas: &[],
+                git: &GitCli,
+            },
+            inicio + 60.0,
+        )
+        .unwrap();
+        assert_eq!(e.faltan, [LENTE_INVERSO, LENTE_COMPORTAMIENTO]);
+        assert_eq!(e.restan_min, 11);
+        assert!(!e.debida);
+        assert_eq!(e.cierre_s, None, "a running round has no close");
+        let e = espera_firma(
+            &EsperaHead {
+                root: &c.root,
+                project: &c.project,
+                pedido: "P-1",
+                head: &h,
+                cfg: &cfg,
+                zonas: &[],
+                git: &GitCli,
+            },
+            inicio + 12.0 * 60.0,
+        )
+        .unwrap();
+        assert_eq!(e.restan_min, 0);
+        assert!(e.debida, "the wait expired");
+        assert_eq!(
+            e.cierre_s,
+            Some(inicio + 12.0 * 60.0),
+            "the expiry closes the round"
+        );
+    }
+
+    // REVISION-ANTES-DE-FIRMA (addendum 2026-12-21): the signature clock
+    // starts at the round's close, never at the registration. While a lens
+    // runs there is no close; after the last verdict, the close is its
+    // stamp (a round closed before `espera_max_min`).
+    #[test]
+    fn the_signature_clock_starts_at_the_round_close() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let inicio = relay_core::entorno::epoch_now() - 60.0;
+        pr_abierta_en(&c, &h, &relay_core::tiempo::instante_de(inicio));
+        let cfg = cfg();
+        let espera = |ahora| {
+            espera_firma(
+                &EsperaHead {
+                    root: &c.root,
+                    project: &c.project,
+                    pedido: "P-1",
+                    head: &h,
+                    cfg: &cfg,
+                    zonas: &[],
+                    git: &GitCli,
+                },
+                ahora,
+            )
+            .unwrap()
+        };
+        votar(&c, &h, &[(LENTE_INVERSO, "ok", "high", ok())], &GitCli);
+        let e = espera(relay_core::entorno::epoch_now());
+        assert!(!e.debida);
+        assert_eq!(e.cierre_s, None, "a running round has no close");
+        votar(
+            &c,
+            &h,
+            &[(LENTE_COMPORTAMIENTO, "ok", "high", ok())],
+            &GitCli,
+        );
+        let base = relay_log::connect_if_present(&relay_log::ruta_db(&c.root)).unwrap();
+        let ultimo: String = base
+            .query_row(
+                "SELECT MAX(ts) FROM eventos WHERE tipo = 'Revisado' AND pedido = 'P-1'",
+                [],
+                |f| f.get(0),
+            )
+            .unwrap();
+        drop(base);
+        let cerrado = relay_core::tiempo::parsear_iso(&ultimo).unwrap();
+        let e = espera(cerrado + 1.0);
+        assert!(e.debida);
+        assert_eq!(e.cierre_s, Some(cerrado));
+    }
+
+    // REVISION-ANTES-DE-FIRMA: the delayed signature request reads the real
+    // launch entry (pm, gestion), so the encargo keeps the report path and
+    // the report's criteria; the receipt alone carries neither.
+    #[test]
+    fn el_encargo_de_firma_conserva_la_ruta_del_reporte_y_sus_criterios() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        lanzar_p1(&c);
+        sembrar_pedido(&c, &h);
+        pr_abierta(&c, &h);
+        votar(
+            &c,
+            &h,
+            &[
+                (LENTE_INVERSO, "ok", "high", json!([])),
+                (LENTE_COMPORTAMIENTO, "ok", "high", json!([])),
+            ],
+            &GitCli,
+        );
+        // The receipt carries the presign mark already (no second presign)
+        // but no gestion: only the launch entry names it.
+        let mut datos = Map::new();
+        datos.insert("prefirma".into(), json!({"avisos": []}));
+        relay_request::recibo_escritor::actualizar(
+            &c.root,
+            "P-1",
+            &relay_request::recibo_escritor::Cambio {
+                datos,
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+        std::fs::create_dir_all(c.root.join(".agent-relay")).unwrap();
+        std::fs::write(
+            c.root.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"PO\"\n[roles.tecnica]\nbuzon = \"PO\"\n",
+        )
+        .unwrap();
+        let gestion = Path::new(&c.gestion);
+        std::fs::create_dir_all(gestion.join("epic-x/tickets")).unwrap();
+        std::fs::write(gestion.join("epic-x/tickets/T-1.md"), "# T-1\n").unwrap();
+        std::fs::create_dir_all(gestion.join("epic-x/reports")).unwrap();
+        let reporte = gestion.join("epic-x/reports/T-1.md");
+        std::fs::write(
+            &reporte,
+            "# T-1 · reporte\n\n## Criterios\n\n| punto | qué lo hace | test |\n\
+             |---|---|---|\n\
+             | C1 | espera_firma (revisores.rs::espera_firma) | la_firma_espera_la_ronda \
+             (revisores.rs::la_firma_espera_la_ronda) |\n",
+        )
+        .unwrap();
+        avisar_firmas(&c.root, &entorno(), &GitCli, 1_800_000_000.0);
+        let buzon = std::fs::read_to_string(c.root.join("PO.md")).unwrap();
+        // The path may be shortened by the one-line budget; its file name
+        // and the criteria table only exist when the entry named the gestion.
+        let nombre = reporte.file_name().unwrap().to_str().unwrap();
+        assert!(
+            buzon.contains("ver reporte") && buzon.contains(nombre),
+            "{buzon}"
+        );
+        assert!(buzon.contains("criterios: C1"), "{buzon}");
+    }
+
+    // An approved head launches no lens: its pending round is discarded
+    // before the launcher tick and no new round is enqueued.
+    #[test]
+    fn an_approved_head_launches_no_reviewer() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        lanzar_p1(&c);
+        sembrar_pedido(&c, &h);
+        pr_abierta(&c, &h);
+        encolar(&cfg(), &encargo(&c, &h), &GitCli).unwrap();
+        assert_eq!(pendientes(&c, &h), 2);
+        aprobado(&c, &h);
+        // The launcher tick prunes before walking the queue.
+        procesar(
+            &c.root,
+            &|_| Viveza::Muerta,
+            &no_detener,
+            &entorno(),
+            &GitCli,
+            1.0,
+        );
+        assert_eq!(pendientes(&c, &h), 0, "{:?}", cola(&c));
+        assert!(lanzar_ronda(&c.root, "P-1", &h, &GitCli)
+            .unwrap()
+            .is_empty());
     }
 }

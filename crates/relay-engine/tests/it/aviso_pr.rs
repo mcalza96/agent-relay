@@ -56,8 +56,54 @@ fn llamar(root: &Path, entry: &Value, data: &Value) -> Option<String> {
         data,
         git: &GitCli,
         entorno: &entorno(),
+        prefirma: None,
     })
     .unwrap()
+}
+
+/// REVISION-ANTES-DE-FIRMA: the request waits for EVERY order of the PR at
+/// the head, the same reader `aprobar::revisores_listos` uses, not only the
+/// order that asked. One order still missing a lens keeps the notice back;
+/// its second verdict lets it go.
+#[test]
+fn la_espera_cubre_todos_los_pedidos_de_la_pr() {
+    let d = repo();
+    let p = d.app();
+    con_revisores(p, "");
+    let base = commit(p, "a.txt", "uno\n");
+    let head = commit(p, "b.txt", "dos\n");
+    let inbox = tempfile::tempdir().unwrap();
+    let root = inbox.path();
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    let (t1, t2) = ("T-1--PM-x--1", "T-2--PM-x--1");
+    sembrar_pedido(root, p, t1, 9, &head);
+    sembrar_pedido(root, p, t2, 9, &head);
+    for lente in ["inverso", "comportamiento"] {
+        revisado(root, t1, &head, lente);
+    }
+    let entry = json!({"id": t1, "project": p.to_str().unwrap(), "base": base, "pm": "PM-x"});
+    let data = json!({"pr": 9, "pr_head": head, "pr_repo": "o/r", "project": p.to_str().unwrap()});
+    let git = GitCli;
+    let entorno = entorno();
+    let aviso = Aviso {
+        root,
+        entry: &entry,
+        data: &data,
+        git: &git,
+        entorno: &entorno,
+        prefirma: Some("prefirma: ok"),
+    };
+    assert_eq!(
+        avisar(&aviso).unwrap(),
+        None,
+        "T-2 still waits for its lenses: {}",
+        buzones(root)
+    );
+    assert!(buzones(root).is_empty(), "{}", buzones(root));
+    for lente in ["inverso", "comportamiento"] {
+        revisado(root, t2, &head, lente);
+    }
+    assert!(avisar(&aviso).unwrap().is_some(), "{}", buzones(root));
 }
 
 #[test]
@@ -250,6 +296,127 @@ fn notices_of_distinct_prs_do_not_replace_each_other() {
     assert!(texto.contains("[encargo] PR #7"), "{texto}");
     assert!(texto.contains("[encargo] PR #8"), "{texto}");
     assert!(!texto.contains("reemplazado por"), "{texto}");
+}
+
+/// Writes `[revisores]` (two lenses) into the app's config.
+fn con_revisores(p: &Path, extra: &str) {
+    std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
+    std::fs::write(
+        p.join(".agent-relay/proyecto.toml"),
+        format!(
+            "ui = false\n[revisores]\nn = 2\nlentes = [\"inverso\", \"comportamiento\"]\n{extra}"
+        ),
+    )
+    .unwrap();
+}
+
+/// Records one event in the inbox's log.
+fn evento(root: &Path, e: &relay_core::evento::Evento) {
+    let mut base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+    let n = relay_log::next_event_id(&base).unwrap();
+    relay_log::registrar(&mut base, e, &format!("test#{n}"), None).unwrap();
+}
+
+/// Stages the delivered order `pedido` at `head` and projects it, then
+/// records its `PrAbierta` like a real registration leaves it.
+fn sembrar_pedido(root: &Path, p: &Path, pedido: &str, pr: u64, head: &str) {
+    use relay_core::evento::{Actor, Evento, Instante};
+    use relay_core::ids::{NumeroPr, PedidoId, Sha};
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    let rec = json!({"id": pedido, "pr": pr, "pr_head": head, "commit": head,
+                     "ticket": pedido, "project": p.to_string_lossy(),
+                     "status": "delivered", "base": head, "pr_repo": "o/r"});
+    std::fs::write(
+        root.join(format!(".lanzar/{pedido}.delivery")),
+        rec.to_string(),
+    )
+    .unwrap();
+    let mut base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+    relay_log::importar(&mut base, root).unwrap();
+    drop(base);
+    let cuando = relay_core::tiempo::ahora_iso();
+    evento(
+        root,
+        &Evento::PrAbierta {
+            pedido: PedidoId::nuevo(pedido).unwrap(),
+            pr: NumeroPr::nuevo(pr).unwrap(),
+            head: Sha::nuevo(head).unwrap(),
+            actor: Actor::nuevo("test").unwrap(),
+            en: Instante::nuevo(&cuando).unwrap(),
+        },
+    );
+}
+
+fn revisado(root: &Path, pedido: &str, head: &str, lente: &str) {
+    use relay_core::evento::{Actor, Confidence, Evento, Instante};
+    use relay_core::ids::{PedidoId, Sha};
+    evento(
+        root,
+        &Evento::Revisado {
+            pedido: PedidoId::nuevo(pedido).unwrap(),
+            head: Sha::nuevo(head).unwrap(),
+            lente: lente.to_string(),
+            veredicto: "ok".to_string(),
+            n_hallazgos: 0,
+            actor: Actor::nuevo("revisor").unwrap(),
+            en: Instante::nuevo(relay_core::tiempo::ahora_iso()).unwrap(),
+            confidence: Some(Confidence::Low),
+            n_blocking: 0,
+        },
+    );
+}
+
+/// REVISION-ANTES-DE-FIRMA (criterio 1): with two lenses and one verdict
+/// there is no signature request; the second verdict sends it with both.
+#[test]
+fn la_firma_espera_las_lentes_y_el_encargo_trae_sus_veredictos() {
+    let d = repo();
+    let p = d.app();
+    con_revisores(p, "");
+    let base = commit(p, "a.txt", "uno\n");
+    let head = commit(p, "b.txt", "dos\n");
+    let inbox = tempfile::tempdir().unwrap();
+    let root = inbox.path();
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    let entry =
+        json!({"id": "T-5--PM-x--1", "project": p.to_str().unwrap(), "base": base, "pm": "PM-x"});
+    let data = json!({"pr": 5, "pr_head": head, "pr_repo": "o/r", "project": p.to_str().unwrap()});
+    sembrar_pedido(root, p, "T-5--PM-x--1", 5, &head);
+    revisado(root, "T-5--PM-x--1", &head, "inverso");
+    assert_eq!(
+        llamar(root, &entry, &data),
+        None,
+        "una lente falta: no hay encargo de firma"
+    );
+    assert!(!buzones(root).contains("[encargo]"), "{}", buzones(root));
+    revisado(root, "T-5--PM-x--1", &head, "comportamiento");
+    assert!(llamar(root, &entry, &data).is_some());
+    let texto = buzones(root);
+    assert!(texto.contains("inverso: ok"), "{texto}");
+    assert!(texto.contains("comportamiento: ok"), "{texto}");
+}
+
+/// REVISION-ANTES-DE-FIRMA (criterio 2): once the wait runs out, the request
+/// goes out and names the lens that did not answer.
+#[test]
+fn vencida_la_espera_el_encargo_nombra_la_lente_que_no_respondio() {
+    let d = repo();
+    let p = d.app();
+    con_revisores(p, "espera_max_min = 0\n");
+    let base = commit(p, "a.txt", "uno\n");
+    let head = commit(p, "b.txt", "dos\n");
+    let inbox = tempfile::tempdir().unwrap();
+    let root = inbox.path();
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    let entry =
+        json!({"id": "T-4--PM-x--1", "project": p.to_str().unwrap(), "base": base, "pm": "PM-x"});
+    let data = json!({"pr": 4, "pr_head": head, "pr_repo": "o/r", "project": p.to_str().unwrap()});
+    sembrar_pedido(root, p, "T-4--PM-x--1", 4, &head);
+    revisado(root, "T-4--PM-x--1", &head, "inverso");
+    assert!(llamar(root, &entry, &data).is_some());
+    let texto = buzones(root);
+    assert!(texto.contains("inverso: ok"), "{texto}");
+    assert!(texto.contains("comportamiento: sin respuesta"), "{texto}");
 }
 
 /// The `registrar-pr` notice carries the report's `## Criterios` table, so

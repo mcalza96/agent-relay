@@ -595,6 +595,64 @@ fn native_entregar_completes_on_green_evidence() -> Result<(), String> {
     Ok(())
 }
 
+/// [regla:sesion-ajena] (SESION-AJENA-VIVA): a foreign row in the store is
+/// not a live session. With a running turn the delivery refuses and names
+/// it; once its turn closes the same row lets the delivery pass. The dirty
+/// tree keeps its own guard in `validate`.
+#[test]
+fn sesion_ajena_solo_frena_con_turno_ocupado() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let dir = m.dir.to_string_lossy().to_string();
+    // The store's own session shape (`ses_…`): another harness's id is
+    // never judged by this store and stays fail-closed.
+    let db = tienda_de_sesiones(&m.base, &[("ses_ajena", dir.as_str(), "PM-x", 30, 20)])?;
+    let db_s = db.to_string_lossy().to_string();
+    let env = [("OPENCODE_DB", db_s.as_str())];
+    m.evidencia_verde(&m.arbol(&m.tip))?;
+    let sha = m.tip.clone();
+
+    let (rc, out, err) = m.entregar_env(ID, &["--commit", &sha, "--completo"], &env);
+    assert_eq!(rc, 2, "una sesión ocupada ajena rechaza: {out}{err}");
+    assert!(err.contains("[regla:sesion-ajena]"), "{err}");
+    assert!(err.contains("ses_ajena"), "{err}");
+
+    // The turn closes: the row stays in the store, the delivery passes.
+    let c = rusqlite::Connection::open(&db).map_err(|e| e.to_string())?;
+    c.execute(
+        "update session_v2 set time_idle = 40 where id = 'ses_ajena'",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+    drop(c);
+
+    let (rc, out, err) = m.entregar_env(ID, &["--commit", &sha, "--completo"], &env);
+    assert_eq!(rc, 0, "una sesión inactiva ajena no frena: {out}{err}");
+    let recibo: Value = serde_json::from_str(out.trim()).map_err(|e| format!("recibo: {e}"))?;
+    assert_eq!(recibo["status"], json!("delivered"), "{recibo}");
+    Ok(())
+}
+
+/// [regla:sesion-ajena] (SESION-AJENA-VIVA, criterion 2): freeing the idle
+/// foreign row does not weaken `validate`'s dirty-tree guard: an
+/// uncommitted write still refuses the delivery.
+#[test]
+fn arbol_sucio_sigue_frenando_con_sesion_ajena_inactiva() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let dir = m.dir.to_string_lossy().to_string();
+    let db = tienda_de_sesiones(&m.base, &[("ses_ajena", dir.as_str(), "PM-x", 20, 40)])?;
+    let db_s = db.to_string_lossy().to_string();
+    std::fs::write(m.dir.join("sin-commit.txt"), "x\n").map_err(|e| e.to_string())?;
+    let sha = m.tip.clone();
+    let (rc, out, err) = m.entregar_env(
+        ID,
+        &["--commit", &sha, "--completo"],
+        &[("OPENCODE_DB", db_s.as_str())],
+    );
+    assert_eq!(rc, 2, "el árbol sucio sigue frenando: {out}{err}");
+    assert!(err.contains("[regla:limpio]"), "{err}");
+    Ok(())
+}
+
 /// HEAD-UN-DUENO (D6, criterion 2): after a red gate the same attempt may
 /// re-deliver a new commit; the previous one is replaced and the new head's
 /// `Entregado` event records it on the live attempt.
@@ -776,6 +834,30 @@ fn tienda_de_sesion(dir: &Path) -> Result<PathBuf, String> {
         [],
     )
     .map_err(|e| e.to_string())?;
+    Ok(db)
+}
+
+/// Minimal opencode `session_v2` store: `(id, directorio, titulo, busy,
+/// idle)` per unarchived row.
+fn tienda_de_sesiones(
+    dir: &Path,
+    filas: &[(&str, &str, &str, i64, i64)],
+) -> Result<PathBuf, String> {
+    let db = dir.join("opencode.db");
+    let c = rusqlite::Connection::open(&db).map_err(|e| e.to_string())?;
+    c.execute_batch(
+        "create table session_v2 (id text primary key, parent_id text, title text, \
+         directory text, time_archived integer, time_busy integer, time_idle integer);",
+    )
+    .map_err(|e| e.to_string())?;
+    for (id, directorio, titulo, busy, idle) in filas {
+        c.execute(
+            "insert into session_v2 (id, parent_id, title, directory, time_archived, \
+             time_busy, time_idle) values (?1, null, ?2, ?3, null, ?4, ?5)",
+            rusqlite::params![id, titulo, directorio, busy, idle],
+        )
+        .map_err(|e| e.to_string())?;
+    }
     Ok(db)
 }
 
@@ -997,5 +1079,67 @@ fn probar_red_selection_rejects_naming_the_test() -> Result<(), String> {
             && f.get("resultado").and_then(Value::as_str) == Some("ok-incremental")
     });
     assert!(!verde, "un rojo no deja verde en el libro");
+    Ok(())
+}
+
+/// SELECCION-CON-ENTORNO-DEL-GATE: un árbol con veredicto verde del gate
+/// (`already_green`) no vuelve a correr la selección en `--probar`.
+#[test]
+fn probar_reuses_the_gate_green_of_the_tree_without_running() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    m.recibo_lanzado()?;
+    let corridas = m.base.join("corridas.txt");
+    let config = format!(
+        "gate_entrega = [\"printf '%s\\n' {{seleccion}} >> '{corridas}' && exit 1\"]\n\
+         junit = [\"target/junit.xml\"]\n\
+         [seleccion]\n\
+         unidades = \"crates\"\n\
+         grafo = \"ninguno\"\n\
+         por_unidad = \"{{unidad}}\"\n\
+         todas = \"todas\"\n",
+        corridas = corridas.display(),
+    );
+    let sha = m.config_en_worktree(&config)?;
+    let arbol = m.arbol(&sha);
+    std::fs::write(
+        m.app.join(".git").join("scrum-gate-verde"),
+        format!("{arbol}\n"),
+    )
+    .map_err(|e| e.to_string())?;
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--probar"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let probado: Value = serde_json::from_str(out.trim()).map_err(|e| format!("probar: {e}"))?;
+    assert_eq!(probado["status"], json!("seleccion-reusada"), "{probado}");
+    assert!(
+        !corridas.exists(),
+        "un árbol verde del gate no corre la selección"
+    );
+    Ok(())
+}
+
+/// SELECCION-CON-ENTORNO-DEL-GATE: el `TMPDIR` del dev no llega a la
+/// selección; corre con el temporal aislado y corto del gate.
+#[test]
+fn probar_ignores_the_dev_temp_dir() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    m.recibo_lanzado()?;
+    let largo = m.base.join("tmp-del-dev").join("x".repeat(60));
+    std::fs::create_dir_all(&largo).map_err(|e| e.to_string())?;
+    let config = "gate_entrega = [\"echo {seleccion} && [ ${#TMPDIR} -lt 80 ] && mkdir -p target && \
+                  printf '<testsuite tests=\\\"1\\\" failures=\\\"0\\\"><testcase classname=\\\"t\\\" name=\\\"ok\\\"/></testsuite>' \
+                  > target/junit.xml\"]\n\
+                  junit = [\"target/junit.xml\"]\n\
+                  [seleccion]\n\
+                  unidades = \"crates\"\n\
+                  grafo = \"ninguno\"\n\
+                  por_unidad = \"{unidad}\"\n\
+                  todas = \"todas\"\n";
+    let sha = m.config_en_worktree(config)?;
+    let tmpdir = largo.to_string_lossy().to_string();
+    let (rc, out, err) =
+        m.entregar_env(ID, &["--commit", &sha, "--probar"], &[("TMPDIR", &tmpdir)]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let probado: Value = serde_json::from_str(out.trim()).map_err(|e| format!("probar: {e}"))?;
+    assert_eq!(probado["status"], json!("seleccion-verde"), "{probado}");
     Ok(())
 }
