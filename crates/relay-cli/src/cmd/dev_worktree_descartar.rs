@@ -23,8 +23,11 @@
 use crate::args::flag;
 use relay_core::json::texto;
 use relay_core::proceso::{Detencion, Fuente};
+use relay_engine::cierre::retirar_terminal;
 use relay_engine::cierre_git::marker_coincide;
-use relay_engine::cierre_pasos::{borrar_rama_si_libre, preview_extra, retirar_worktree};
+use relay_engine::cierre_pasos::{
+    borrar_rama_si_libre, pedidos_vivos, preview_extra, retirar_worktree,
+};
 use relay_engine::consumidor::ahora_iso;
 use relay_engine::delivery::{live_entry, resolve};
 use relay_engine::lanzamiento::entrada;
@@ -34,14 +37,12 @@ use relay_git::arbol::{Git, GitCli};
 use relay_request::candado::candado_lanzar;
 use relay_request::identidad::IDENTIDAD;
 use relay_request::recibo_escritor::{self, Cambio};
-use relay_request::retiro::{motivo_pedido_vivo, PedidoVivo};
+use relay_request::retiro::motivo_pedido_vivo;
 use relay_request::worktree_marca::metadata;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
 const SIN_LANZAMIENTO: &str = "pedido sin lanzamiento único registrado";
-/// Receipts that no longer hold anything (`records.SIN_ENTREGA`).
-const TERMINALES: [&str; 3] = ["discarded", "superseded", "dropped"];
 const STUBS: [&str; 4] = ["lanzado", "encolado", "blocked", "sin_entrega"];
 
 fn recibo(root: &Path, id: &str) -> PathBuf {
@@ -223,30 +224,6 @@ pub(crate) fn terminalizar_recibo(root: &Path, id: &str, cause: &str) -> Result<
     Ok(())
 }
 
-/// Requests whose receipts still hold a branch (`branch_guard._motivo_pedido_vivo`):
-/// every receipt but the terminal ones.
-fn pedidos_vivos(root: &Path) -> Vec<PedidoVivo> {
-    let campo = |d: &Value, k: &str| d.get(k).and_then(Value::as_str).map(str::to_string);
-    relay_log::receipts_with_path_at(root)
-        .into_iter()
-        .filter(|(_, _, d)| {
-            !TERMINALES.contains(&relay_log::consultas::normalizar(texto(d, "status")))
-        })
-        .map(|(pid, _, d)| PedidoVivo {
-            pid,
-            branch: campo(&d, "branch"),
-            rama_pr: campo(&d, "rama_pr"),
-            pr: d
-                .get("pr")
-                .and_then(Value::as_u64)
-                .or_else(|| d.get("pr_abierta").and_then(Value::as_u64)),
-            rama_de_pr: ["pr_branch", "pr_abierta_rama", "branch"]
-                .iter()
-                .find_map(|k| campo(&d, k).filter(|v| !v.is_empty())),
-        })
-        .collect()
-}
-
 /// Best-effort: the declared build output goes even when the worktree is
 /// kept (live session, kept branch, removal error), plus always Rust's own
 /// `target/`, which needs no declaration (DESCARTE-LIBERA-TARGET). Never
@@ -298,64 +275,6 @@ pub(crate) fn retirar_restos(
         }
         _ => Ok(vec![]),
     }
-}
-
-/// The one retire path of an already-terminal receipt (CAUSAS-Y-DESCARTE
-/// 19:00/19:30): a repeated `descartar`/`cerrar` on a closed, discarded or
-/// superseded order retires its directory and branch instead of returning
-/// success without effect. The branch goes only when its tip is safe
-/// ([`retirar_restos`]); a marker that names another order still refuses,
-/// a missing marker does not. Returns the receipt with any kept branches.
-pub(crate) fn retirar_terminal(
-    root: &Path,
-    git: &dyn Git,
-    id: &str,
-    data: &Value,
-) -> Result<Value, String> {
-    // The launch entry carries every identity field the marker check
-    // reads; the receipt's own fields fill whatever it lacks.
-    let mut map = entrada(root, id, git)
-        .ok()
-        .and_then(|e| e.as_object().cloned())
-        .unwrap_or_default();
-    map.entry("id".to_string())
-        .or_insert_with(|| Value::String(id.to_string()));
-    for k in ["project", "branch", "directory"] {
-        if let Some(v) = data.get(k).filter(|v| !v.is_null()) {
-            map.insert(k.into(), v.clone());
-        }
-    }
-    let entry = Value::Object(map);
-    let dir = Path::new(texto(&entry, "directory"));
-    let project = PathBuf::from(texto(&entry, "project"));
-    if dir.as_os_str().is_empty() || project.as_os_str().is_empty() {
-        return Ok(con_ramas(data.clone(), &[]));
-    }
-    if dir.exists() {
-        if let Some(marca) = metadata(dir)? {
-            if !marker_coincide(Some(&marca), &entry) {
-                return Err("metadata no coincide".into());
-            }
-        }
-    }
-    let tip = resolve(git, &project, texto(data, "commit"))
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            git.correr(
-                &project,
-                &[
-                    "rev-parse",
-                    &format!("refs/heads/{}^{{commit}}", texto(&entry, "branch")),
-                ],
-            )
-            .ok()
-            .map(|s| s.trim().to_string())
-        });
-    let extra = preview_extra(git, &entry, data).ok().flatten();
-    let conservadas = retirar_restos(root, git, &entry, tip.as_deref(), extra.as_deref())?;
-    Ok(con_ramas(data.clone(), &conservadas))
 }
 
 /// The terminal receipt write every discard path shares: status and closed

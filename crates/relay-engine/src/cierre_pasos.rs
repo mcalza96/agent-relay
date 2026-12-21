@@ -11,7 +11,7 @@ use relay_core::json::texto;
 use relay_git::arbol::Git;
 use relay_request::close::verificar_cierre;
 use relay_request::recibo_escritor::{self, Cambio};
-use relay_request::retiro::guardia_porcelana;
+use relay_request::retiro::{guardia_porcelana, PedidoVivo};
 use relay_request::worktree_marca::{gitdir, metadata};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -188,6 +188,34 @@ pub fn borrar_rama_si_libre(
     git.correr(project, &["update-ref", "-d", referencia, &actual])
         .map(|_| true)
         .map_err(|e| e.to_string())
+}
+
+/// Receipts that no longer hold anything, for [`pedidos_vivos`].
+const TERMINALES: [&str; 3] = ["discarded", "superseded", "dropped"];
+
+/// Requests whose receipts still hold a branch (`branch_guard._motivo_pedido_vivo`):
+/// every receipt but the terminal ones. The one gather every retire path
+/// consults before deleting a branch.
+pub fn pedidos_vivos(root: &Path) -> Vec<PedidoVivo> {
+    let campo = |d: &Value, k: &str| d.get(k).and_then(Value::as_str).map(str::to_string);
+    relay_log::receipts_with_path_at(root)
+        .into_iter()
+        .filter(|(_, _, d)| {
+            !TERMINALES.contains(&relay_log::consultas::normalizar(texto(d, "status")))
+        })
+        .map(|(pid, _, d)| PedidoVivo {
+            pid,
+            branch: campo(&d, "branch"),
+            rama_pr: campo(&d, "rama_pr"),
+            pr: d
+                .get("pr")
+                .and_then(Value::as_u64)
+                .or_else(|| d.get("pr_abierta").and_then(Value::as_u64)),
+            rama_de_pr: ["pr_branch", "pr_abierta_rama", "branch"]
+                .iter()
+                .find_map(|k| campo(&d, k).filter(|v| !v.is_empty())),
+        })
+        .collect()
 }
 
 /// Projects this inbox already knows: launches, receipts, queue and lines.

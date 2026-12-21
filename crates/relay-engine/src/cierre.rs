@@ -6,8 +6,8 @@
 use crate::cierre_git::{esperados, integrado, marker_coincide};
 use crate::cierre_main::{fusion_vacia, sincronizar};
 use crate::cierre_pasos::{
-    borrar_rama_si_libre, cabeza_o_huerfano, manual, preview_extra, releer_ya_cerrado,
-    retirar_worktree, transicionar, verificar_o_releer, ya_cerrado,
+    borrar_rama_si_libre, cabeza_o_huerfano, manual, pedidos_vivos, preview_extra,
+    releer_ya_cerrado, retirar_worktree, transicionar, verificar_o_releer, ya_cerrado,
 };
 use crate::delivery::{dirty, resolve};
 use crate::lanzamiento::{entrada, ubicacion, vinculo};
@@ -21,6 +21,7 @@ use relay_request::close::{
 };
 use relay_request::deploy;
 use relay_request::identidad::identidad_contradice;
+use relay_request::retiro::motivo_pedido_vivo;
 use relay_request::worktree_marca::borrar_rama_remota;
 use relay_request::worktree_marca::metadata;
 use serde_json::{json, Map, Value};
@@ -102,41 +103,91 @@ fn rama_actual(git: &dyn Git, project: &Path, branch: &str) -> Option<String> {
 }
 
 /// The one retire path of an already-terminal receipt (CAUSAS-Y-DESCARTE
-/// 19:00/19:30): a repeated `cerrar` (or a `cerrar` over a superseded
-/// delivery) returns its receipt and retires the directory, its preview
-/// and its branch — the branch only when its tip is safe, kept and named
-/// otherwise. A marker naming another order still refuses; a missing
-/// marker does not.
-fn retirar_terminal(
+/// 19:00/19:30): a repeated `cerrar`/`descartar` on a closed, discarded or
+/// superseded order returns its receipt and retires the directory, its
+/// preview and its branch. The branch goes only when no live request holds
+/// it (`motivo_pedido_vivo`) and its tip is safe
+/// ([`borrar_rama_si_libre`]); otherwise it is kept and named in
+/// `ramas_conservadas`. A marker naming another order still refuses; a
+/// missing marker does not. Entry identity comes from the launch entry,
+/// with the receipt's own `project`/`branch`/`directory` filling it.
+pub fn retirar_terminal(
+    root: &Path,
     git: &dyn Git,
-    project: &Path,
-    directory: &Path,
-    entry: &Value,
-    data: Value,
+    id: &str,
+    data: &Value,
 ) -> Result<Value, String> {
+    let mut map = entrada(root, id, git)
+        .ok()
+        .and_then(|e| e.as_object().cloned())
+        .unwrap_or_default();
+    map.entry("id".to_string())
+        .or_insert_with(|| Value::String(id.to_string()));
+    for k in ["project", "branch", "directory"] {
+        if let Some(v) = data.get(k).filter(|v| !v.is_null()) {
+            map.insert(k.into(), v.clone());
+        }
+    }
+    let entry = Value::Object(map);
+    let directory = PathBuf::from(texto(&entry, "directory"));
+    let project = PathBuf::from(texto(&entry, "project"));
+    let con_ramas = |hecho: Value, conservadas: Vec<String>| {
+        let mut hecho = hecho;
+        if let Some(m) = hecho.as_object_mut() {
+            m.insert(
+                "ramas_conservadas".into(),
+                Value::Array(conservadas.into_iter().map(Value::String).collect()),
+            );
+        }
+        hecho
+    };
+    if directory.as_os_str().is_empty() || project.as_os_str().is_empty() {
+        return Ok(con_ramas(data.clone(), Vec::new()));
+    }
     if directory.exists() {
-        if let Some(md) = metadata(directory)? {
-            if !marker_coincide(Some(&md), entry) {
+        if let Some(marca) = metadata(&directory)? {
+            if !marker_coincide(Some(&marca), &entry) {
                 return Err("metadata no coincide".into());
             }
         }
     }
-    let extra = preview_extra(git, entry, &data).ok().flatten();
-    retirar_worktree(git, project, directory, true)?;
+    let tip = resolve(git, &project, texto(data, "commit"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| rama_actual(git, &project, texto(&entry, "branch")));
+    let extra = preview_extra(git, &entry, data).ok().flatten();
+    // Best-effort build output goes first, even if the retire below fails.
+    let dirs = relay_config::leer(&project)
+        .map(|c| crate::recursos::build_dirs(&c))
+        .unwrap_or_default();
+    let _ = crate::recursos::remove_build_dirs(&directory, &dirs);
+    let _ = crate::recursos::liberar_target(&directory);
+    retirar_worktree(git, &project, &directory, true)?;
     if let Some(x) = &extra {
-        retirar_worktree(git, project, x, true)?;
+        retirar_worktree(git, &project, x, true)?;
     }
-    let branch = texto(entry, "branch");
-    let mut hecho = data;
-    if let Some(actual) = rama_actual(git, project, branch) {
-        let referencia = format!("refs/heads/{branch}");
-        if !borrar_rama_si_libre(git, project, &referencia, &actual, directory)? {
-            if let Some(m) = hecho.as_object_mut() {
-                m.insert("ramas_conservadas".into(), json!([referencia]));
+    let referencia = format!("refs/heads/{}", texto(&entry, "branch"));
+    let mut conservadas = Vec::new();
+    if let Some(tip) = &tip {
+        if git
+            .correr(&project, &["rev-parse", "--verify", &referencia])
+            .is_ok()
+        {
+            match motivo_pedido_vivo(&referencia, id, &pedidos_vivos(root)) {
+                Some(motivo) => {
+                    eprintln!("{motivo}");
+                    conservadas.push(referencia);
+                }
+                None => {
+                    if !borrar_rama_si_libre(git, &project, &referencia, tip, &directory)? {
+                        conservadas.push(referencia);
+                    }
+                }
             }
         }
     }
-    Ok(hecho)
+    Ok(con_ramas(data.clone(), conservadas))
 }
 
 /// An already-closed close keeps the worktree: it still sheds `target/`,
@@ -173,12 +224,12 @@ pub fn cerrar(
     if texto(&data, "status") == "superseded" {
         // Terminal for closing: no-op with its receipt, and the remains
         // retire through the one path (CAUSAS-Y-DESCARTE 19:00/19:30).
-        return retirar_terminal(&git, &project, &directory, &entry, data);
+        return retirar_terminal(root, &git, id, &data);
     }
     if texto(&data, "status") == "closed" {
         let sha = resolve(&git, &project, integrado_sha)?;
         let hecho = ya_cerrado(&git, &project, data, &sha)?;
-        let mut hecho = retirar_terminal(&git, &project, &directory, &entry, hecho)?;
+        let mut hecho = retirar_terminal(root, &git, id, &hecho)?;
         anotar_target_liberado(&mut hecho, &directory);
         return Ok(hecho);
     }
