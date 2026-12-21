@@ -249,6 +249,10 @@ return {
           measure(root(), sid, "idle-no-push", session?.parentID ? "dev" : "no-title");
           return; // devs are one-shot
         }
+        if (session.title.startsWith("dev ")) {
+          measure(root(), sid, "idle-no-push", "dev");
+          return; // one-shot root dev: no idle push, stopped or otherwise (DETENER-ABORTA-SESION)
+        }
         // The edge first: deliver what a busy wake left pending. Then the
         // turn-end policy and the commitment push, as before.
         borde(PROJECT, RELAY, root(), sid);

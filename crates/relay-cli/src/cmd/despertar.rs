@@ -79,6 +79,11 @@ fn sesion_de_dev(inbox: &Path, buzon: &str) -> Option<(String, String)> {
             && !relay_engine::revisores::es_revision(e)
     })?;
     let id = entry.get("id").and_then(Value::as_str)?.to_string();
+    // DETENER-ABORTA-SESION: a proven-stopped dev is not wakeable; the
+    // wake waits for a relaunch (a new request), never prompts the old one.
+    if relay_log::detenido_at(inbox, &id) {
+        return None;
+    }
     let recibo = relay_log::receipt_at(inbox, &id).unwrap_or(Value::Null);
     let campo = |k: &str| {
         recibo

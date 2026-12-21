@@ -692,6 +692,19 @@ pub fn entregar_avisos(
             continue;
         }
         let buzon = buzon_de(&aviso.destinatario, &rama, ejecutor);
+        // DETENER-ABORTA-SESION: a request with a proven stop takes no new
+        // prompt at its dev mailbox until a relaunch (a new request id)
+        // replaces it; the notice is consumed here, not delivered.
+        if (buzon.starts_with("dev-") || aviso.destinatario == "dev")
+            && relay_log::detenido_at(raiz, &aviso.pedido)
+        {
+            marcar_entregado(base, &cuando, &aviso).map_err(Error::Drenaje)?;
+            reporte.omitidas += 1;
+            reporte
+                .lineas
+                .push(format!("detenido: {} sin avisar al dev", aviso.pedido));
+            continue;
+        }
         let texto = format!(
             "[aviso] pedido {}: {} para {}",
             aviso.pedido, aviso.tipo, aviso.destinatario
