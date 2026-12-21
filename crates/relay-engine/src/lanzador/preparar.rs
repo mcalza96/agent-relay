@@ -127,6 +127,12 @@ pub fn preparar(
     } else {
         g(&["worktree", "add", "--force", &ds, &rama])?;
     }
+    // REINTENTO-AL-DIA: a tree that resumes earlier work (a rescued head or
+    // an inherited PR branch) starts with fresh main merged in, so the dev
+    // never works a whole round on a base main already left behind.
+    let choque = (rescate_sha.is_some() || !rama_pr.is_empty())
+        .then(|| al_dia_con_main(git, &dir, &main))
+        .flatten();
     g(&[
         "worktree",
         "lock",
@@ -151,6 +157,9 @@ pub fn preparar(
     if let Some(sha) = rescate_sha.as_deref() {
         data.insert("retry_sha".into(), json!(sha));
     }
+    if let Some(archivos) = choque {
+        data.insert(CHOQUE_MAIN.into(), json!(archivos));
+    }
     let gitdir = git
         .correr(&dir, &["rev-parse", "--path-format=absolute", "--git-dir"])
         .map_err(|e| e.to_string())?;
@@ -159,6 +168,31 @@ pub fn preparar(
     std::fs::write(Path::new(&gitdir).join(MARKER), texto + "\n").map_err(|e| e.to_string())?;
     c.sembrar(project, &dir);
     Ok(Value::Object(data))
+}
+
+/// Marker key: files that conflicted when merging main into a resumed tree.
+pub const CHOQUE_MAIN: &str = "choque_main";
+
+/// Merges `main` into the fresh worktree `dir` (REINTENTO-AL-DIA). `None`
+/// when the tree is up to date afterwards (clean merge or nothing to merge);
+/// on a conflict the merge is aborted, the tree stays at its start, and the
+/// conflicting paths come back for the dev's prompt. A merge that fails
+/// without naming a conflict changes nothing and says nothing: the tree is
+/// exactly what it was before this step.
+fn al_dia_con_main(git: &impl Git, dir: &Path, main: &str) -> Option<Vec<String>> {
+    if git.correr(dir, &["merge", "--no-edit", main]).is_ok() {
+        return None;
+    }
+    let archivos: Vec<String> = git
+        .correr(dir, &["diff", "--name-only", "--diff-filter=U"])
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect();
+    let _ = git.correr(dir, &["merge", "--abort"]);
+    (!archivos.is_empty()).then_some(archivos)
 }
 
 /// The seed of a new worktree (`build_cache.fijar_en_worktree` plus

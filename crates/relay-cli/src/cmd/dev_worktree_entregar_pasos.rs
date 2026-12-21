@@ -401,6 +401,33 @@ pub(crate) fn rojo_de_base_con(
 ) -> Result<Option<Value>, String> {
     let project = PathBuf::from(texto(entry, "project"));
     let gestion = relay_config::gestion_declarada(&project);
+    // ROJO-DEL-FLUJO, before the base run (a book read, no tests): a red
+    // other tickets' dev runs share while main is green is not this dev's;
+    // the delivery goes on and the merge gate's full suite judges it.
+    if let Some(flujo) = relay_gate::evidencia::rojo_del_flujo(
+        &relay_log::gate::rows_resumen_for(&gestion),
+        texto(entry, "ticket"),
+        fallos,
+    ) {
+        let puerta_txt = format!(
+            "rojo del flujo (otros tickets fallan igual, main verde): {}",
+            flujo.join(", ")
+        );
+        registrar(&puerta_txt)?;
+        let mut datos = Map::new();
+        datos.insert("rojo_flujo".into(), json!({"tests": flujo}));
+        datos.insert("preexistente".into(), Value::String(puerta_txt));
+        return Ok(Some(recibo_escritor::actualizar(
+            root,
+            id,
+            &Cambio {
+                a: None,
+                datos,
+                ..Cambio::default()
+            },
+            "relay-cli",
+        )?));
+    }
     let base = {
         let b = texto(entry, "base");
         (!b.is_empty()).then_some(b)

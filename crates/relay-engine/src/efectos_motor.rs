@@ -312,7 +312,13 @@ fn situacion_con(raiz: &Path, ticket: &str, l: &Lecturas<'_>) -> Situacion {
         return Situacion::Hecho("dropped".to_string());
     }
     let recibos = l.recibos;
-    let derivada = crate::proyeccion::tickets::derivacion(ticket, recibos, l.diffs, gestion);
+    let derivada = crate::proyeccion::tickets::derivacion(
+        ticket,
+        recibos,
+        l.diffs,
+        gestion,
+        &std::collections::BTreeSet::new(),
+    );
     if derivada == crate::proyeccion::tickets::Derivacion::Cerrada {
         return Situacion::Hecho("integrado".to_string());
     }
