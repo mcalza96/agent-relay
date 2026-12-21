@@ -18,7 +18,7 @@
 use std::path::{Path, PathBuf};
 
 fn uso() -> i32 {
-    eprintln!("uso: relay generar [proyecto]");
+    eprintln!("uso: relay generar [proyecto] [--podar-base]");
     2
 }
 
@@ -217,11 +217,11 @@ fn escribir_mcview(ruta: &Path, texto: &str, nuevo: &str, cambios: &mut Vec<Stri
 }
 
 /// HECHOS-REGISTRO §2: derives the mcview primitives from `[fuentes]`
-/// (one definition) and prunes the committed deviation baseline to
-/// what still exists — the list only shrinks. Fail-open: a missing
+/// (one definition) and, with `podar`, prunes the committed deviation
+/// baseline to what still exists — the list only shrinks. Fail-open: a missing
 /// `mcview.toml`, a missing mcview or a failed run leaves the tree as
 /// it was and never fails `generar`.
-fn sincronizar_primitivas(proyecto: &Path, cambios: &mut Vec<String>) {
+fn sincronizar_primitivas(proyecto: &Path, podar: bool, cambios: &mut Vec<String>) {
     let Ok(cfg) = relay_config::proyecto::leer(proyecto) else {
         return;
     };
@@ -238,13 +238,24 @@ fn sincronizar_primitivas(proyecto: &Path, cambios: &mut Vec<String>) {
     };
     let nuevo = con_bloque_primitivas(&texto, &bloque_primitivas_toml(&cfg));
     escribir_mcview(&ruta, &texto, &nuevo, cambios);
-    sincronizar_base(proyecto, cambios);
+    sincronizar_base(proyecto, podar, cambios);
 }
 
-/// Prunes (or, first time, creates) `.agent-relay/primitivas-base.txt`
-/// from a live `mcview --primitives --json` run: intersection with
-/// what exists, never growth. Skipped silently without mcview.
-fn sincronizar_base(proyecto: &Path, cambios: &mut Vec<String>) {
+/// Creates `.agent-relay/primitivas-base.txt` the first time, and prunes
+/// it only with `podar` (`relay generar --podar-base`), from a live
+/// `mcview --primitives --json` run: intersection with what exists,
+/// never growth. Skipped silently without mcview.
+///
+/// BASE-SIN-PODA-EN-PR (owner 2026-12-21): a plain `generar` leaves an
+/// existing baseline alone. Every PR that ran `generar` pruned its own
+/// lines of the sorted list, so two PRs pruning neighbouring lines
+/// collided on merge (NOMBRE-2-ENV #2282, 2026-12-21). A stale line is
+/// inert: delivery reports only deviations the baseline lacks.
+fn sincronizar_base(proyecto: &Path, podar: bool, cambios: &mut Vec<String>) {
+    let existe = proyecto.join(relay_engine::mapa::BASE_PRIMITIVAS).is_file();
+    if existe && !podar {
+        return;
+    }
     let corrida = relay_engine::mapa::primitivas_de_entrega_con(
         "mcview",
         &proyecto.to_string_lossy(),
@@ -323,7 +334,8 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
     escribir_extracto_dev(&proyecto, &mut cambios);
-    sincronizar_primitivas(&proyecto, &mut cambios);
+    let podar = args.iter().any(|a| a == "--podar-base");
+    sincronizar_primitivas(&proyecto, podar, &mut cambios);
     let detalle = if cambios.is_empty() {
         "sin cambios".to_string()
     } else {
@@ -339,6 +351,22 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    /// BASE-SIN-PODA-EN-PR: a plain `generar` never rewrites an existing
+    /// baseline (no mcview run, no change listed), so PRs stop colliding
+    /// on it; only `--podar-base` prunes.
+    #[test]
+    fn plain_generar_leaves_an_existing_baseline_alone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ruta = dir.path().join(relay_engine::mapa::BASE_PRIMITIVAS);
+        std::fs::create_dir_all(ruta.parent().expect("parent")).expect("dir");
+        let antes = "zeta|a.rs|f|x\nalfa|b.rs|g|y\n";
+        std::fs::write(&ruta, antes).expect("baseline");
+        let mut cambios = Vec::new();
+        sincronizar_base(dir.path(), false, &mut cambios);
+        assert_eq!(std::fs::read_to_string(&ruta).expect("read"), antes);
+        assert!(cambios.is_empty(), "{cambios:?}");
+    }
 
     /// HECHOS-REGISTRO: the generated block derives from `[fuentes]`
     /// (one definition), escapes markers as TOML strings, sits before
@@ -385,7 +413,7 @@ mod pruebas {
         );
         std::fs::write(&ruta, &texto)?;
         let mut cambios = Vec::new();
-        sincronizar_primitivas(d.path(), &mut cambios);
+        sincronizar_primitivas(d.path(), false, &mut cambios);
         let salida = std::fs::read_to_string(&ruta)?;
         assert!(!salida.contains(MARCA_INI), "sin marca inicial: {salida}");
         assert!(!salida.contains(MARCA_FIN), "sin marca final: {salida}");
