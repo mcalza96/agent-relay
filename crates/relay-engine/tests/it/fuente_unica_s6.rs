@@ -13,8 +13,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use relay_core::testkit::github::FakeGitHub;
-use relay_engine::aprobar::{aprobar, Aprobacion};
-use relay_engine::firmante::{Firmante, Sistema};
+use relay_engine_base::firmante::{Firmante, Sistema};
+use relay_engine_entrega::aprobar::{aprobar, Aprobacion};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 
@@ -202,7 +202,10 @@ fn signature_readers_serve_the_recorded_event() {
     let filas = relay_request::recibos::firmas_de_pr(&c.gestion, 7);
     assert_eq!(filas.len(), 1);
     assert_eq!(filas[0].get("sha").and_then(Value::as_str), Some(SHA));
-    assert!(relay_engine::vida_lecturas::firmado(&c.gestion, &json!(7)));
+    assert!(relay_engine_base::vida_lecturas::firmado(
+        &c.gestion,
+        &json!(7)
+    ));
 }
 
 #[test]

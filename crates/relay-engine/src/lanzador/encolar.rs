@@ -3,11 +3,11 @@
 //! writes `<id>.json` plus its `encolado` receipt. A retry supersedes the
 //! ticket's `.blocked` requests.
 
-use super::encolar_reglas::{congelado, exigir_sesion_pm, validar};
-use super::tick::qdir;
-use crate::cola_lanzar::{pedido_abierto, EntradaCola};
-use crate::vida::{estado, Observado};
-use crate::vida_lecturas::{en_cola, en_gate, firmado, procesados};
+use crate::lanzador::encolar_reglas::{congelado, exigir_sesion_pm, validar};
+use relay_engine_base::cola_lanzar::{pedido_abierto, EntradaCola};
+use relay_engine_base::lanzador::tick::qdir;
+use relay_engine_base::vida::{estado, Observado};
+use relay_engine_base::vida_lecturas::{en_cola, en_gate, firmado, procesados};
 use relay_request::recibo_escritor::{actualizar, Cambio};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -87,11 +87,11 @@ fn esperado(ticket: &str, prompt: &Path) -> Option<String> {
 }
 
 /// The motor state of one entry (`store.estado_recibo`).
-pub(crate) fn estado_de(root: &Path, e: &Value, log_ids: &[String], p: &dyn Puerto) -> String {
+pub fn estado_de(root: &Path, e: &Value, log_ids: &[String], p: &dyn Puerto) -> String {
     let gestion = root.parent().unwrap_or(root).to_path_buf();
     let (pid, ticket) = (s(e, "id"), s(e, "ticket"));
     // Shared reader (row first, legacy gaps inside relay-log).
-    let recibo = pid.and_then(|x| crate::receipt_base::show(root, x));
+    let recibo = pid.and_then(|x| relay_engine_base::receipt_base::show(root, x));
     let hechos = procesados(root);
     let o = Observado {
         recibo: recibo.as_ref(),
@@ -224,7 +224,7 @@ fn cambio(a: &str, datos: Map<String, Value>) -> Cambio {
 /// receipt without history falls back to its raw `status`.
 fn con_entrega(root: &Path, pid: &str, status: Option<&str>) -> bool {
     use relay_core::estado::Estado as EstadoMaquina;
-    if let Some(base) = crate::receipt_base::base(root) {
+    if let Some(base) = relay_engine_base::receipt_base::base(root) {
         if let Ok(pid_t) = relay_core::ids::PedidoId::nuevo(pid) {
             if let Ok(Some(p)) = relay_log::proyeccion::leer(&base, &pid_t) {
                 return matches!(
@@ -264,13 +264,8 @@ fn con_entrega(root: &Path, pid: &str, status: Option<&str>) -> bool {
 /// (`Descartado`/`descartado`, valid from every pre-delivery state, and
 /// the truth: there was no delivery to return). The table is not loosened;
 /// the event is chosen to fit the state the predecessor is actually in.
-pub(crate) fn superseder(
-    root: &Path,
-    pid: &str,
-    nuevo: &str,
-    cause: Option<&str>,
-) -> Result<(), String> {
-    let doc = crate::receipt_base::show(root, pid);
+pub fn superseder(root: &Path, pid: &str, nuevo: &str, cause: Option<&str>) -> Result<(), String> {
+    let doc = relay_engine_base::receipt_base::show(root, pid);
     let actual = doc
         .as_ref()
         .and_then(|r| s(r, "status").map(str::to_string));
@@ -350,7 +345,7 @@ pub fn trabajo_por_rescatar(root: &Path, entry: &Value, hasta: Option<&str>) -> 
                 })
     };
     let recibo = (!pid.is_empty())
-        .then(|| crate::receipt_base::show(root, pid))
+        .then(|| relay_engine_base::receipt_base::show(root, pid))
         .flatten();
     let punta = recibo.as_ref().and_then(|r| {
         ["commit", "pr_head"]
@@ -422,7 +417,7 @@ pub fn trabajo_por_rescatar(root: &Path, entry: &Value, hasta: Option<&str>) -> 
 /// `None` significa sin herencia: el retry se rechaza con el uso exacto.
 #[must_use]
 pub fn causa_heredada(root: &Path, ticket: &str) -> Option<String> {
-    super::devolucion::previas(root, ticket, None)
+    relay_engine_base::lanzador::devolucion::previas(root, ticket, None)
         .into_iter()
         .next()
         .and_then(|d| relay_log::parse_revision_cause(&d.causa).map(str::to_string))
@@ -436,7 +431,7 @@ fn causa_del_predecesor(root: &Path, ticket: &str) -> Option<String> {
     let log = relay_log::launches_at(root);
     let entry = log.iter().rev().find(|e| s(e, "ticket") == Some(ticket))?;
     let pid = s(entry, "id")?;
-    let recibo = crate::receipt_base::show(root, pid);
+    let recibo = relay_engine_base::receipt_base::show(root, pid);
     let sesion = recibo
         .as_ref()
         .and_then(|r| r.get("session").and_then(Value::as_str))
@@ -467,7 +462,7 @@ fn causa_del_predecesor(root: &Path, ticket: &str) -> Option<String> {
 fn punta_del_intento(root: &Path, ticket: &str, log: &[Value]) -> Option<String> {
     let entry = log.iter().rev().find(|e| s(e, "ticket") == Some(ticket))?;
     let pid = s(entry, "id")?;
-    let recibo = crate::receipt_base::show(root, pid);
+    let recibo = relay_engine_base::receipt_base::show(root, pid);
     let campo = |k: &str| {
         recibo
             .as_ref()
@@ -557,7 +552,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
                 {
                     continue;
                 }
-                let doc = crate::receipt_base::show(&root, pid);
+                let doc = relay_engine_base::receipt_base::show(&root, pid);
                 let sesion = doc
                     .as_ref()
                     .and_then(|d| d.get("session").and_then(Value::as_str))
@@ -644,7 +639,11 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         // head, unless the retry works on an inherited PR branch (that branch
         // is the worktree's start already).
         let hereda_punta = q.retry
-            && super::rama_pr::reusar(&root, &json!({"retry": true, "ticket": q.ticket})).is_none();
+            && relay_engine_base::lanzador::rama_pr::reusar(
+                &root,
+                &json!({"retry": true, "ticket": q.ticket}),
+            )
+            .is_none();
         let retry_sha = q
             .retry_sha
             .filter(|s| !s.is_empty())
@@ -664,7 +663,12 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             data["expected"] = json!(e);
         }
         let ruta = qd.join(format!("{uniq}.json"));
-        super::reserva::escribir(&root, &ruta, &data, &crate::consumidor::ahora_iso())?;
+        crate::lanzador::reserva::escribir(
+            &root,
+            &ruta,
+            &data,
+            &relay_engine_base::consumidor::ahora_iso(),
+        )?;
         // C1: a relaunch supersedes every earlier non-terminal request of the
         // ticket with nothing to rescue (no commit, clean worktree); one with
         // work stays and the PM gets a single notice naming it.
@@ -698,7 +702,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             "ticket": q.ticket, "pm": q.pm.unwrap_or(""), "status": "blocked",
             "id": conservados.first().cloned().unwrap_or_default(),
         });
-        super::aviso::avisar(
+        crate::lanzador::aviso::avisar(
             &root,
             None,
             &aviso,
@@ -765,7 +769,7 @@ fn abrir_compromiso_dev(root: &Path, ticket: &str, pm: &str, uniq: &str) {
 /// `status_recibo`: the receipt's raw `status`.
 fn estado_crudo(root: &Path, e: &Value) -> String {
     s(e, "id")
-        .and_then(|x| crate::receipt_base::show(root, x))
+        .and_then(|x| relay_engine_base::receipt_base::show(root, x))
         .and_then(|r| s(&r, "status").map(str::to_string))
         .unwrap_or_default()
 }
@@ -807,7 +811,7 @@ impl Puerto for PuertoHarness {
             .cloned()
     }
     fn corriendo(&self, entry: &Value) -> Option<bool> {
-        super::vivos::corriendo(Some(self), entry)
+        crate::lanzador::vivos::corriendo(Some(self), entry)
     }
     fn estado(&self, sid: &str) -> Option<&'static str> {
         use relay_harness::sesion::{Estado as S, ObservarSesion};

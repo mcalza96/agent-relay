@@ -288,7 +288,7 @@ impl<'a> Registrar<'a> {
             if anterior == pr_nueva {
                 continue;
             }
-            let fresca = crate::receipt_base::show(ctx.inbox, pid);
+            let fresca = relay_engine_base::receipt_base::show(ctx.inbox, pid);
             let vista = fresca.as_ref().unwrap_or(otro);
             if texto_lleno(vista, "superseded_by") != Some(id.as_str()) {
                 continue;

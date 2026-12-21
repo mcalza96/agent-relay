@@ -5,20 +5,20 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::cupo::Tipo;
 use crate::lanzables::Cupo;
 use crate::lanzador::encolar::Puerto;
+use relay_engine_base::cupo::Tipo;
 
-use super::rutas::realpath;
+use relay_engine_base::proyeccion::rutas::realpath;
 
 /// Quota decision from file-visible counts (fair share over `tope`).
-pub(crate) fn cupo_de(entrada: &super::armar::Entrada, root: &Path) -> Cupo {
+pub(crate) fn cupo_de(entrada: &crate::proyeccion::armar::Entrada, root: &Path) -> Cupo {
     let gestion = entrada.gestion;
     let casa = entrada.casa;
     let memo_dir = entrada.memo_dir;
     let ahora_epoch = entrada.ahora_epoch;
     let real = realpath(gestion);
-    let registrados = crate::contexto::proyectos_registrados(casa);
+    let registrados = relay_engine_base::contexto::proyectos_registrados(casa);
     let mut gestiones: Vec<String> = registrados
         .iter()
         .map(|(_, g)| realpath(Path::new(g)))
@@ -36,7 +36,7 @@ pub(crate) fn cupo_de(entrada: &super::armar::Entrada, root: &Path) -> Cupo {
         };
         vivos_cuenta(&raiz)
     };
-    let turno = crate::contexto::turno_actual(casa);
+    let turno = relay_engine_base::contexto::turno_actual(casa);
     let mut conteo = std::collections::HashMap::new();
     let mut con_demanda = BTreeSet::new();
     for g in &gestiones {
@@ -45,8 +45,8 @@ pub(crate) fn cupo_de(entrada: &super::armar::Entrada, root: &Path) -> Cupo {
             con_demanda.insert(g.clone());
         }
     }
-    let (puede, motivo) = crate::cupo::reparto(
-        crate::cupo::cupo_maquina(casa, Tipo::Dev),
+    let (puede, motivo) = relay_engine_base::cupo::reparto(
+        relay_engine_base::cupo::cupo_maquina(casa, Tipo::Dev),
         &conteo,
         &real,
         &|g| con_demanda.contains(g),
@@ -60,7 +60,7 @@ pub(crate) fn cupo_de(entrada: &super::armar::Entrada, root: &Path) -> Cupo {
 /// rows before the machine quota, any without a motive) and memoizes it for
 /// one sweep. Unknown clock: fail-closed, demand.
 fn demanda_de(
-    entrada: &super::armar::Entrada,
+    entrada: &crate::proyeccion::armar::Entrada,
     memo_dir: &Path,
     gestion: &str,
     turno: i64,
@@ -89,7 +89,9 @@ pub fn demanda_de_otra(
     if pausada(casa, gestion) {
         return false;
     }
-    if let Some(d) = crate::contexto::memo_de_demanda(memo_dir, gestion, turno, ahora_epoch) {
+    if let Some(d) =
+        relay_engine_base::contexto::memo_de_demanda(memo_dir, gestion, turno, ahora_epoch)
+    {
         return d;
     }
     let Some(ahora) = ahora_epoch else {
@@ -99,7 +101,7 @@ pub fn demanda_de_otra(
         // A registered gestion without a mailbox can queue nothing.
         return false;
     }
-    let otra = super::armar::Entrada {
+    let otra = crate::proyeccion::armar::Entrada {
         gestion: Path::new(gestion),
         casa,
         ahora_min,
@@ -109,14 +111,14 @@ pub fn demanda_de_otra(
     };
     // One refs read per repository and the on-disk main memo, not a
     // `rev-parse` per line record per other project (CPU-RELAY).
-    let diffs = super::diffs::CacheDiffs::persistente(Path::new(gestion));
+    let diffs = crate::proyeccion::diffs::CacheDiffs::persistente(Path::new(gestion));
     // Demand is evaluated before the quota, so the other gestion's own
     // quota (and its own demand question) is never computed here.
-    let proyeccion = super::armar::leer_sin_cupo(&otra, &diffs);
+    let proyeccion = crate::proyeccion::armar::leer_sin_cupo(&otra, &diffs);
     let demanda = crate::lanzables::evaluar_sin_cupo(&proyeccion)
         .iter()
         .any(|f| f.motivo.is_none());
-    crate::contexto::escribir_memo_demanda(memo_dir, gestion, turno, ahora, demanda);
+    relay_engine_base::contexto::escribir_memo_demanda(memo_dir, gestion, turno, ahora, demanda);
     demanda
 }
 
@@ -145,7 +147,7 @@ fn vivos_cuenta_con(raiz: &Path, puerto: Option<&dyn Puerto>) -> u64 {
     let cuenta = vivos.len() as u64;
     // Live ids only in the base join through the same life machine;
     // `delivered` frees its slot and an idle `lanzado` holds none.
-    let Some(base) = crate::receipt_base::base(raiz) else {
+    let Some(base) = relay_engine_base::receipt_base::base(raiz) else {
         return cuenta;
     };
     let Ok(vivos_db) = relay_log::consultas::vivos(&base) else {

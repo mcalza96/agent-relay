@@ -221,8 +221,8 @@ fn a_ticket_with_a_live_delivery_in_the_gate_queue_is_not_relaunched() {
 
 #[test]
 fn a_full_quota_is_logged_once_per_count_and_again_after_room() {
-    use relay_engine::cupo::Tipo;
-    use relay_engine::lanzador::tick::{cupo_libre, cupo_lleno, TICK_LOG};
+    use relay_engine_base::cupo::Tipo;
+    use relay_engine_base::lanzador::tick::{cupo_libre, cupo_lleno, TICK_LOG};
     let d = tempfile::tempdir().unwrap();
     let r = d.path();
     let l = cupo_lleno(r, Tipo::Dev, 4, 1, 4, Some("disco bajo 20 GB")).unwrap();
@@ -260,7 +260,7 @@ fn a_full_quota_is_logged_once_per_count_and_again_after_room() {
 
 #[test]
 fn a_dev_that_died_without_reporting_is_reaped_once() {
-    use relay_engine::lanzador::reap::muertos;
+    use relay_engine_entrega::lanzador::reap::muertos;
     let d = tempfile::tempdir().unwrap();
     let q = d.path().join(".lanzar");
     std::fs::create_dir_all(&q).unwrap();
@@ -284,7 +284,7 @@ fn a_dev_that_died_without_reporting_is_reaped_once() {
 
 #[test]
 fn a_delivered_discarded_or_reviewer_receipt_is_not_reaped() {
-    use relay_engine::lanzador::reap::muertos;
+    use relay_engine_entrega::lanzador::reap::muertos;
     let d = tempfile::tempdir().unwrap();
     let q = d.path().join(".lanzar");
     std::fs::create_dir_all(&q).unwrap();
@@ -354,7 +354,7 @@ fn a_claimed_request_moves_to_claim_and_a_repeated_block_writes_nothing() {
 
 #[test]
 fn a_past_quota_mark_requeues_only_its_sessions_and_is_cleared() {
-    use relay_engine::lanzador::cuota::{marcas, reanudar};
+    use relay_engine_lanzador::lanzador::cuota::{marcas, reanudar};
     let d = tempfile::tempdir().unwrap();
     let inbox = d.path().join("inbox");
     let q = inbox.join(".lanzar");

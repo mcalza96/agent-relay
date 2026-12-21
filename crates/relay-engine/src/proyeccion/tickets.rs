@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::diffs::Diffs;
+use crate::proyeccion::diffs::Diffs;
 
 /// Ids named by the ticket header's `**Depende de:**`, in declaration
 /// order. Only the leading comma-separated ids count: `—`, `nada` and
@@ -35,7 +35,7 @@ fn ids_declarados(segmento: &str) -> Vec<String> {
     let mut resto = segmento;
     loop {
         resto = resto.trim_start();
-        let Some(id) = crate::lanzables::deps::id_al_inicio(resto) else {
+        let Some(id) = relay_engine_base::lanzables::deps::id_al_inicio(resto) else {
             break;
         };
         let id_len = id.len();
@@ -168,7 +168,7 @@ pub(crate) fn siguiente_parte<D: Diffs>(
 }
 
 /// `## Partes` items: `(nombre, dependencias)`.
-pub(crate) fn partes_de(gestion: &Path, ticket: &str) -> Vec<(String, Vec<String>)> {
+pub fn partes_de(gestion: &Path, ticket: &str) -> Vec<(String, Vec<String>)> {
     let Some(ruta) = relay_config::ruta_ticket(gestion, ticket) else {
         return Vec::new();
     };

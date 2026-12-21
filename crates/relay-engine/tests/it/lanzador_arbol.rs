@@ -3,7 +3,7 @@
 
 #[test]
 fn the_dev_prompt_points_to_the_worktree_and_gestion_and_ends_with_entregar() {
-    use relay_engine::lanzador::prompt::{armar, Contexto};
+    use relay_engine_base::lanzador::prompt::{armar, Contexto};
     let d = tempfile::tempdir().unwrap();
     let g = d.path().join("g");
     std::fs::create_dir_all(g.join("epic-x")).unwrap();
@@ -452,10 +452,10 @@ fn a_resumed_tree_merges_fresh_main_or_names_the_conflict() {
         .trim()
         .is_empty());
 
-    let nota = relay_engine::lanzador::prompt::primero_main(&["a.txt".to_string()]);
+    let nota = relay_engine_base::lanzador::prompt::primero_main(&["a.txt".to_string()]);
     assert!(
         nota.contains("a.txt") && nota.contains("git merge --no-edit origin/main"),
         "{nota}"
     );
-    assert!(relay_engine::lanzador::prompt::primero_main(&[]).is_empty());
+    assert!(relay_engine_base::lanzador::prompt::primero_main(&[]).is_empty());
 }

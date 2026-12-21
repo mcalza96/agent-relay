@@ -2,7 +2,7 @@
 //! `merge_cadena::fusionar` over real git and a local bare remote; the gate,
 //! the forge head and the queue turn are a fake `Mundo`.
 
-use relay_engine::merge_cadena::{fusionar, Fin, Mundo, Paso, Puerta};
+use relay_engine_merge::merge_cadena::{fusionar, Fin, Mundo, Paso, Puerta};
 use relay_git::arbol::GitCli;
 use relay_git::fusion::VistaPr;
 use serde_json::Value;

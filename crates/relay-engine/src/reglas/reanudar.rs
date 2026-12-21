@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use crate::avanzar::{pm_de, ticket_de, Contexto, Falla, Regla};
 use relay_core::json::texto_lleno;
 
-use super::Mundo;
+use crate::reglas::Mundo;
 
 /// Rule 3: launched without commit nor dev → declares what it waits for.
 pub struct Reanudar<'a> {

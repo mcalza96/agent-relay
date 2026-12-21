@@ -546,7 +546,7 @@ fn cache_trim_recorta_lru_y_respeta_protegidos() {
 fn cache_build_max_gb_se_lee_de_la_config_de_maquina() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(
-        relay_engine::cupo::cache_build_max_gb(Some(dir.path())),
+        relay_engine_base::cupo::cache_build_max_gb(Some(dir.path())),
         None
     );
     std::fs::write(
@@ -555,11 +555,11 @@ fn cache_build_max_gb_se_lee_de_la_config_de_maquina() {
     )
     .unwrap();
     assert_eq!(
-        relay_engine::cupo::cache_build_max_gb(Some(dir.path())),
+        relay_engine_base::cupo::cache_build_max_gb(Some(dir.path())),
         Some(2.5)
     );
     assert_eq!(
-        relay_engine::cupo::cache_build_max_bytes(Some(dir.path())),
+        relay_engine_base::cupo::cache_build_max_bytes(Some(dir.path())),
         Some(2_500_000_000)
     );
     std::fs::write(
@@ -568,7 +568,7 @@ fn cache_build_max_gb_se_lee_de_la_config_de_maquina() {
     )
     .unwrap();
     assert_eq!(
-        relay_engine::cupo::cache_build_max_bytes(Some(dir.path())),
+        relay_engine_base::cupo::cache_build_max_bytes(Some(dir.path())),
         Some(3_000_000_000)
     );
     std::fs::write(
@@ -577,7 +577,7 @@ fn cache_build_max_gb_se_lee_de_la_config_de_maquina() {
     )
     .unwrap();
     assert_eq!(
-        relay_engine::cupo::cache_build_max_gb(Some(dir.path())),
+        relay_engine_base::cupo::cache_build_max_gb(Some(dir.path())),
         None,
         "zero declares no cap"
     );
@@ -585,7 +585,7 @@ fn cache_build_max_gb_se_lee_de_la_config_de_maquina() {
 
 struct Graba;
 
-impl relay_engine::daemon::Avisar for Graba {
+impl relay_engine_motor::daemon::Avisar for Graba {
     fn avisar(&mut self, _r: &Path, _p: &str, _t: &str, _e: Option<&str>, _x: &str, _c: &str) {}
 }
 
@@ -593,7 +593,7 @@ impl relay_engine::daemon::Avisar for Graba {
 // launch side does not (no heartbeat, no rules for it).
 #[test]
 fn proyecto_pausado_poda_finales_en_el_tick() -> Result<(), String> {
-    use relay_engine::daemon::{tick, Tick, RELAY_PROCESOS_ALARMA, SIN_LATIDO_MIN};
+    use relay_engine_motor::daemon::{tick, Tick, RELAY_PROCESOS_ALARMA, SIN_LATIDO_MIN};
     let m = Mundo::nuevo("", true)?;
     m.descartar_por_escritor()?;
     let casa = m.base.join("casa");

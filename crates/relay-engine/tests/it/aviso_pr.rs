@@ -4,7 +4,7 @@
 
 use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::repo::Repo;
-use relay_engine::aviso_pr::{avisar, Aviso};
+use relay_engine_entrega::aviso_pr::{avisar, Aviso};
 use relay_git::arbol::GitCli;
 use relay_rules::presign::Salida;
 use serde_json::{json, Value};

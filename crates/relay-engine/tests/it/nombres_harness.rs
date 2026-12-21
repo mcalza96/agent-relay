@@ -23,11 +23,21 @@ const PERMITIDOS: &[(&str, usize)] = &[
     ("sesion_dev.rs", 5),
 ];
 
-fn contar(dir: &Path, raiz: &Path, cuenta: &mut BTreeMap<String, usize>) {
+const CRATES: &[&str] = &[
+    "relay-engine",
+    "relay-engine-base",
+    "relay-engine-lanzador",
+    "relay-engine-merge",
+    "relay-engine-servicio",
+    "relay-engine-entrega",
+    "relay-engine-motor",
+];
+
+fn contar(dir: &Path, raiz: &Path, prefijo: &str, cuenta: &mut BTreeMap<String, usize>) {
     for entrada in std::fs::read_dir(dir).expect("src dir").flatten() {
         let ruta = entrada.path();
         if ruta.is_dir() {
-            contar(&ruta, raiz, cuenta);
+            contar(&ruta, raiz, prefijo, cuenta);
         } else if ruta.extension().is_some_and(|e| e == "rs") {
             let texto = std::fs::read_to_string(&ruta).expect("source");
             let n = texto
@@ -36,7 +46,10 @@ fn contar(dir: &Path, raiz: &Path, cuenta: &mut BTreeMap<String, usize>) {
                 .count();
             if n > 0 {
                 let rel = ruta.strip_prefix(raiz).expect("under src");
-                cuenta.insert(rel.to_string_lossy().replace('\\', "/"), n);
+                cuenta.insert(
+                    format!("{prefijo}/{}", rel.to_string_lossy().replace('\\', "/")),
+                    n,
+                );
             }
         }
     }
@@ -44,9 +57,14 @@ fn contar(dir: &Path, raiz: &Path, cuenta: &mut BTreeMap<String, usize>) {
 
 #[test]
 fn el_motor_no_nombra_harness_nuevos_lista_que_solo_baja() {
-    let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates dir");
     let mut hoy = BTreeMap::new();
-    contar(&raiz, &raiz, &mut hoy);
+    for c in CRATES {
+        let raiz = crates.join(c).join("src");
+        contar(&raiz, &raiz, c, &mut hoy);
+    }
     let lista: BTreeMap<String, usize> = PERMITIDOS
         .iter()
         .map(|(f, n)| ((*f).to_string(), *n))

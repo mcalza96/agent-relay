@@ -19,7 +19,7 @@ fn lector() -> String {
     let skill: Option<PathBuf> =
         exe_real().and_then(|e| e.parent()?.parent().map(Path::to_path_buf));
     let desde_adapter = skill.and_then(|k| {
-        relay_engine::firmante::adapters(&relay_engine::firmante::dir_adapters(&k))
+        relay_engine_base::firmante::adapters(&relay_engine_base::firmante::dir_adapters(&k))
             .iter()
             .find_map(|a| {
                 let v = a.variables_sesion.first()?;

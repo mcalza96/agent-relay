@@ -47,7 +47,7 @@ fn caso() -> Caso {
         "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
     )
     .unwrap();
-    let (directory, branch) = relay_engine::lanzamiento::ubicacion(&project, "T-1");
+    let (directory, branch) = relay_engine_base::lanzamiento::ubicacion(&project, "T-1");
     std::fs::write(
         root.join(".lanzar/log"),
         format!(
@@ -402,7 +402,7 @@ fn sin_cupo_el_rework_queda_encolado_sin_perderse() {
     // el rechazo por cupo es del lanzador, no del rework.
     let mut conteo = std::collections::HashMap::new();
     conteo.insert("g".to_string(), 12usize);
-    let (puede, razon) = relay_engine::cupo::reparto(12, &conteo, "g", &|_: &str| false);
+    let (puede, razon) = relay_engine_base::cupo::reparto(12, &conteo, "g", &|_: &str| false);
     assert!(!puede, "sin cupo");
     assert!(
         razon.as_ref().is_some_and(|r| r.starts_with("sin cupo")),
@@ -578,7 +578,7 @@ fn un_rojo_solo_mecanico_se_retoca_y_se_reentrega_sin_dev() {
         ),
     )
     .unwrap();
-    let (dir, _) = relay_engine::lanzamiento::ubicacion(&c.project, "T-1");
+    let (dir, _) = relay_engine_base::lanzamiento::ubicacion(&c.project, "T-1");
     std::fs::create_dir_all(&dir).unwrap();
     relay_core::testkit::repo::git::init(&dir, "a.txt", "uno\n").unwrap();
     let (chivato, registro) = relay_falso(&c);

@@ -99,7 +99,7 @@ pub(crate) fn sweep_close(
         ));
     }
     if action == "close" {
-        return match relay_engine::cierre::cerrar(&root, id, commit, false) {
+        return match relay_engine_motor::cierre::cerrar(&root, id, commit, false) {
             Ok(_) => Some(format!(
                 "closed {}: delivered worktree integrated in origin/main",
                 path.display()

@@ -6,7 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::FakeSpawner;
-use relay_engine::consumidor::{asegurar, ruta, Evento, Resultado};
+use relay_engine_base::consumidor::{asegurar, ruta, Evento, Resultado};
 use std::path::Path;
 
 fn evento<'a>(raiz: &'a Path, argv: &'a [String]) -> Evento<'a> {

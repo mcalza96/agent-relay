@@ -184,7 +184,7 @@ pub fn por_compromiso(inbox: &std::path::Path, para: &str, activo: bool) -> Opti
         // this hook or the idle push) lets the turn close; the mailbox
         // wakes the holder on news.
         let ahora = relay_core::entorno::epoch_now();
-        return relay_engine::sondeo::empuje(inbox, para, &linea, ahora)
+        return relay_engine_servicio::sondeo::empuje(inbox, para, &linea, ahora)
             .then(|| format!("[compromiso abierto] {linea}"));
     }
     None

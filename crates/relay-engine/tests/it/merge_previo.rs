@@ -5,8 +5,8 @@
 
 use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::Repo;
-use relay_engine::merge_encolar::{encolar_merge, Encargo, Salida};
 use relay_engine::merge_previo::{falta_preview, prechequear, previa_fusion, Freno, Previo};
+use relay_engine_entrega::merge_encolar::{encolar_merge, Encargo, Salida};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -433,7 +433,7 @@ fn a_seeded_up_to_date_head_fuses_nothing() {
 #[cfg(unix)]
 mod arbol_antes_de_cola {
     use super::*;
-    use relay_engine::merge_encolar::{encolar_merge, Encargo, Salida};
+    use relay_engine_entrega::merge_encolar::{encolar_merge, Encargo, Salida};
 
     /// The machine registry of the test: slots and disk floor isolated.
     /// The floor must be positive: `disco_min_gb` ignores 0 and falls back

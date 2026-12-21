@@ -10,7 +10,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_core::ids::{NumeroPr, PedidoId, Sha};
-use relay_engine::merged_watch::{
+use relay_engine_base::merged_watch::{
     verdict, Forge, ForgeError, Merged, PrState, PrView, Watched, Watcher,
 };
 use relay_git::arbol::FalsoGit;

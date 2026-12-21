@@ -7,7 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::ops_worktree::buzones;
+use relay_engine_servicio::ops_worktree::buzones;
 use std::path::PathBuf;
 use tempfile::TempDir;
 

@@ -200,8 +200,8 @@ fn mapa_del_alta(gestion: &Path, titulo: &str) {
         .and_then(|c| c.mapa);
     let proyecto = proyecto.to_string_lossy().into_owned();
     let (cuerpo, medicion) =
-        relay_engine::lanzador::mapa::generar_alta(cfg.as_ref(), titulo, &proyecto);
-    relay_engine::lanzador::mapa::registrar_alta(&gestion.join("inbox"), &medicion);
+        relay_engine_base::lanzador::mapa::generar_alta(cfg.as_ref(), titulo, &proyecto);
+    relay_engine_base::lanzador::mapa::registrar_alta(&gestion.join("inbox"), &medicion);
     if let Some(cuerpo) = cuerpo {
         println!();
         println!("Mapa de los Files: revisa quién los usa fuera de Files y sus gemelos");

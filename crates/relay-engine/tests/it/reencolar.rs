@@ -15,11 +15,23 @@ use relay_core::evento::{Actor, Evento, Instante, ReturnCause};
 use relay_core::ids::{PedidoId, Sha};
 use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::Repo;
-use relay_engine::lanzamiento::ubicacion;
-use relay_engine::merge_cli::{mergear, Mergear};
+use relay_engine_base::lanzamiento::ubicacion;
+use relay_engine_entrega::merge_cli::{mergear, Mergear};
 use relay_git::arbol::GitCli;
 use serde_json::json;
 use std::path::{Path, PathBuf};
+
+/// The production re-queue effect, wired as the reaction's callback.
+fn reencolar_real(
+    root: &Path,
+    pedido: &str,
+    r: &relay_engine::rework::Reencolo,
+    exe: &Path,
+) -> Result<String, String> {
+    relay_engine_entrega::merge_encolar::reencolar_mismo_head(
+        root, pedido, &r.project, &r.ticket, &r.pm, r.pr, &r.head, exe,
+    )
+}
 
 const AHORA: &str = "2026-12-14T12:00:00Z";
 const ACTOR: &str = "PM-x";
@@ -361,16 +373,16 @@ fn main_avanzo_compara_la_base_de_la_fusion_con_origin_main() {
         .git(&["rev-parse", "refs/remotes/origin/main"])
         .unwrap();
     let gc = GitCli;
-    assert!(!relay_engine::reencolar::main_avanzo(
+    assert!(!relay_engine_servicio::reencolar::main_avanzo(
         &gc, &c.project, &c.head
     ));
     c.repo
         .git(&["update-ref", "refs/remotes/origin/main", &c.head])
         .unwrap();
-    assert!(relay_engine::reencolar::main_avanzo(
+    assert!(relay_engine_servicio::reencolar::main_avanzo(
         &gc, &c.project, &c.head
     ));
-    assert!(!relay_engine::reencolar::main_avanzo(
+    assert!(!relay_engine_servicio::reencolar::main_avanzo(
         &gc,
         &c.project,
         "no-existe"
@@ -420,7 +432,7 @@ fn el_reencolado_exige_al_pm_o_al_po() {
     rojo_merge(&c, 1);
     entrega_verde(&c, &[TEST_ENTREGA]);
     fila_roja(&c, FALLO_AJENO);
-    let criterio = |actor| relay_engine::reencolar::Criterio {
+    let criterio = |actor| relay_engine_servicio::reencolar::Criterio {
         root: &c.root,
         gestion: &c.gestion,
         pedido: "T-1",
@@ -428,9 +440,9 @@ fn el_reencolado_exige_al_pm_o_al_po() {
         pm: Some(ACTOR),
         actor,
     };
-    assert!(relay_engine::reencolar::dictamen(&criterio(None)).is_ok());
-    assert!(relay_engine::reencolar::dictamen(&criterio(Some(ACTOR))).is_ok());
-    let e = relay_engine::reencolar::dictamen(&criterio(Some("dev-ajeno")))
+    assert!(relay_engine_servicio::reencolar::dictamen(&criterio(None)).is_ok());
+    assert!(relay_engine_servicio::reencolar::dictamen(&criterio(Some(ACTOR))).is_ok());
+    let e = relay_engine_servicio::reencolar::dictamen(&criterio(Some("dev-ajeno")))
         .expect_err("un tercero no reencola");
     assert!(e.contains("solo el PM del pedido o el PO"), "{e}");
 }
@@ -478,6 +490,7 @@ fn la_reaccion_al_rojo_reencola_una_vez_y_no_relanza_dev() {
         &c.root,
         "T-1",
         Path::new("/no/existe/bin/relay"),
+        &reencolar_real,
     )
     .unwrap();
     assert!(
@@ -505,6 +518,7 @@ fn la_reaccion_al_rojo_reencola_una_vez_y_no_relanza_dev() {
         &c.root,
         "T-1",
         Path::new("/no/existe/bin/relay"),
+        &reencolar_real,
     )
     .unwrap();
     assert_eq!(otra, relay_engine::rework::Obra::Ignorado);
@@ -567,13 +581,14 @@ fn el_mismo_rojo_da_la_misma_salida_en_cualquier_orden() {
         &reaccion_primero.root,
         "T-1",
         Path::new("/no/existe/bin/relay"),
+        &reencolar_real,
     )
     .unwrap();
     assert!(
         matches!(uno, relay_engine::rework::Obra::Reencolado { .. }),
         "{uno:?}"
     );
-    relay_engine::merge_auto::encolar_listas(
+    relay_engine_entrega::merge_auto::encolar_listas(
         &reaccion_primero.root,
         &GitCli,
         &FakeGitHub::default(),
@@ -583,7 +598,7 @@ fn el_mismo_rojo_da_la_misma_salida_en_cualquier_orden() {
 
     let drenador_primero = caso();
     rojo_ajeno(&drenador_primero);
-    relay_engine::merge_auto::encolar_listas(
+    relay_engine_entrega::merge_auto::encolar_listas(
         &drenador_primero.root,
         &GitCli,
         &FakeGitHub::default(),
@@ -594,6 +609,7 @@ fn el_mismo_rojo_da_la_misma_salida_en_cualquier_orden() {
         &drenador_primero.root,
         "T-1",
         Path::new("/no/existe/bin/relay"),
+        &reencolar_real,
     )
     .unwrap();
     assert_eq!(dos, relay_engine::rework::Obra::Ignorado);
@@ -632,7 +648,7 @@ fn devuelto_por_revision_sin_fila_de_merge_no_entra_en_panico() {
         None,
     )
     .expect("registra la devolución de revisión");
-    let criterio = relay_engine::reencolar::Criterio {
+    let criterio = relay_engine_servicio::reencolar::Criterio {
         root: &c.root,
         gestion: &c.gestion,
         pedido: "T-1",
@@ -640,9 +656,10 @@ fn devuelto_por_revision_sin_fila_de_merge_no_entra_en_panico() {
         pm: Some(ACTOR),
         actor: None,
     };
-    let h = relay_engine::reencolar::hechos(&criterio).expect("hechos sin fila de merge");
+    let h = relay_engine_servicio::reencolar::hechos(&criterio).expect("hechos sin fila de merge");
     assert!(!h.origen_merge, "sin gate de merge no hay origen merge");
-    let e = relay_engine::reencolar::dictamen(&criterio).expect_err("la revisión no reencola");
+    let e =
+        relay_engine_servicio::reencolar::dictamen(&criterio).expect_err("la revisión no reencola");
     assert!(e.contains("no vino del gate de merge"), "{e}");
 }
 
@@ -693,6 +710,7 @@ fn la_reaccion_reencola_un_rojo_heredado_de_main() {
         &c.root,
         "T-1",
         Path::new("/no/existe/bin/relay"),
+        &reencolar_real,
     )
     .unwrap();
     assert!(

@@ -101,7 +101,7 @@ pub fn run(args: &[String]) -> i32 {
             let empuje = args.iter().any(|a| a == "--empuje");
             let ahora = relay_core::entorno::epoch_now();
             for line in lines {
-                if !empuje || relay_engine::sondeo::empuje(&inbox, &buzon, &line, ahora) {
+                if !empuje || relay_engine_servicio::sondeo::empuje(&inbox, &buzon, &line, ahora) {
                     println!("{line}");
                 }
             }

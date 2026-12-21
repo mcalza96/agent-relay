@@ -7,8 +7,8 @@
 
 use relay_engine::lanzador::elegir::Candidato;
 use relay_engine::lanzador::encolar::{encolar, Pedido, Puerto};
-use relay_engine::lanzador::tick_real::TickReal;
 use relay_engine::lanzador::uno::Tick;
+use relay_engine_motor::lanzador::tick_real::TickReal;
 use relay_git::arbol::GitCli;
 use serde_json::Value;
 use std::path::{Path, PathBuf};

@@ -28,7 +28,8 @@ use relay_request::recibos;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
-use crate::lanzador::{reserva, tick::qdir};
+use crate::lanzador::reserva;
+use relay_engine_base::lanzador::tick::qdir;
 
 /// Role that executes a review (`[roles.revisor]`).
 pub const ROL: &str = "revisor";
@@ -106,7 +107,7 @@ pub struct Encargo<'a> {
 }
 
 /// The queue entries of one review round (any suffix), by id.
-fn entradas(root: &Path) -> Vec<relay_log::QueueEntry> {
+pub fn entradas(root: &Path) -> Vec<relay_log::QueueEntry> {
     let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
     relay_log::show_queue(base.as_ref(), root)
         .into_iter()
@@ -185,9 +186,10 @@ fn huerfanas(workdir: &Path, base: &str) -> (String, Option<Value>) {
 /// asked the dev about and the dev's answer (LENTE-VERIFICA).
 fn cambios(e: &Encargo<'_>, salida: Option<&Value>) -> String {
     let afectadas = salida.map(crate::llamadores::de_diff).unwrap_or_default();
-    let reporte =
-        crate::decisiones_entrega::ruta_reporte(&json!({"gestion": e.gestion, "ticket": e.ticket}))
-            .and_then(|r| std::fs::read_to_string(r).ok());
+    let reporte = relay_engine_servicio::decisiones_entrega::ruta_reporte(
+        &json!({"gestion": e.gestion, "ticket": e.ticket}),
+    )
+    .and_then(|r| std::fs::read_to_string(r).ok());
     crate::llamadores::para_revisar(&afectadas, reporte.as_deref())
 }
 
@@ -315,7 +317,7 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
     std::fs::create_dir_all(&dir).map_err(|x| format!("{}: {x}", dir.display()))?;
     let ya: Vec<relay_log::QueueEntry> = entradas(e.root);
     let mut ids = Vec::new();
-    let cuando = crate::consumidor::ahora_iso();
+    let cuando = relay_engine_base::consumidor::ahora_iso();
     // One diff and one mcview run per round, shared by its lenses.
     let mut ronda: Option<(String, String, String)> = None;
     for lente in &lentes {
@@ -426,7 +428,12 @@ fn descartar(
         }
     }
     let destino = qdir(root).join(format!("{id}{}", relay_log::DISCARDED_SUFFIX));
-    reserva::escribir(root, &destino, &nuevos, &crate::consumidor::ahora_iso())?;
+    reserva::escribir(
+        root,
+        &destino,
+        &nuevos,
+        &relay_engine_base::consumidor::ahora_iso(),
+    )?;
     if let Some(ruta) = ruta.filter(|r| !r.as_os_str().is_empty()) {
         let _ = std::fs::remove_file(ruta);
     }
@@ -1267,101 +1274,6 @@ pub fn resumen_firma(root: &Path, pedido: &str, head: &str, e: &Espera) -> Strin
     lineas.join("\n")
 }
 
-/// Sends the signature request of every head whose round is done or whose
-/// wait expired: the request itself is `aviso_pr::avisar`, the one notice;
-/// this only finds the heads due.
-pub fn avisar_firmas(root: &Path, entorno: &dyn Entorno, git: &dyn Git, ahora_s: f64) {
-    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
-        return;
-    };
-    let mut heads: Vec<(String, String)> = relay_log::consultas::review_facts(&base)
-        .into_iter()
-        .filter_map(|f| match f.kind {
-            relay_log::consultas::ReviewFactKind::Lens(r) => Some((f.pedido, r.head)),
-            _ => None,
-        })
-        .collect();
-    drop(base);
-    for entrada in entradas(root) {
-        let (pedido, head) = (
-            texto(&entrada.data, "revisado"),
-            texto(&entrada.data, "head"),
-        );
-        if !pedido.is_empty() && !head.is_empty() {
-            heads.push((pedido.to_string(), head.to_string()));
-        }
-    }
-    heads.sort();
-    heads.dedup();
-    let lanzamientos = relay_log::launches_at(root);
-    for (pedido, head) in heads {
-        if relay_log::head_vigente_at(root, &pedido).as_deref() != Some(head.as_str()) {
-            continue;
-        }
-        let Some(data) = crate::receipt_base::show(root, &pedido) else {
-            continue;
-        };
-        if data.get("pr_head").and_then(Value::as_str) != Some(head.as_str()) {
-            continue;
-        }
-        let project = data.get("project").and_then(Value::as_str).unwrap_or("");
-        if project.is_empty() {
-            continue;
-        }
-        let project = Path::new(project);
-        let Some(cfg) = config(project) else {
-            continue;
-        };
-        // Nothing to ask for a head that already left review.
-        if sin_revision(root, &pedido, &head, project, git).is_some() {
-            continue;
-        }
-        let zonas: Vec<String> = proyecto::leer(project)
-            .ok()
-            .and_then(|c| c.firma)
-            .map(|f| f.zonas)
-            .unwrap_or_default();
-        let Some(espera) = espera_firma(
-            &EsperaHead {
-                root,
-                project,
-                pedido: &pedido,
-                head: &head,
-                cfg: &cfg,
-                zonas: &zonas,
-                git,
-            },
-            ahora_s,
-        ) else {
-            continue;
-        };
-        if !espera.debida {
-            continue;
-        }
-        let marca = crate::prefirma_aplicar::marca_de_recibo(&data);
-        // The launch entry carries the report path (its gestion) and the
-        // order's pm; the receipt only carries the delivery. Read the real
-        // entry, falling back to the receipt when the log no longer has it.
-        let entry = lanzamientos
-            .iter()
-            .rev()
-            .find(|e| e.get("id").and_then(Value::as_str) == Some(pedido.as_str()))
-            .cloned()
-            .unwrap_or_else(|| data.clone());
-        let aviso = crate::aviso_pr::Aviso {
-            root,
-            entry: &entry,
-            data: &data,
-            git,
-            entorno,
-            prefirma: marca.as_deref(),
-        };
-        if let Err(e) = crate::aviso_pr::avisar(&aviso) {
-            eprintln!("revisor: aviso de firma no enviado: {e}");
-        }
-    }
-}
-
 /// Evaluates the round of `entry` after one of its facts was recorded: a
 /// lens that fell once runs again; a complete round is decided once. The
 /// shadow lenses (LENTE-NUCLEO) are not read here: their facts are recorded
@@ -1404,7 +1316,7 @@ fn reintentar(root: &Path, entry: &Value, lente: &str) -> Result<(), String> {
     let dir = dir(root);
     let salida = dir.join(format!("{base_id}.json"));
     let _ = std::fs::remove_file(&salida);
-    let cuando = crate::consumidor::ahora_iso();
+    let cuando = relay_engine_base::consumidor::ahora_iso();
     let mut m = Map::new();
     for k in [
         "rol",
@@ -1590,7 +1502,7 @@ enum Candados {
 
 /// The PR of `pedido` as its receipt names it.
 fn pr_de(root: &Path, pedido: &str) -> Option<u64> {
-    crate::receipt_base::show(root, pedido)?
+    relay_engine_base::receipt_base::show(root, pedido)?
         .get("pr")
         .and_then(Value::as_u64)
 }
@@ -1724,7 +1636,9 @@ fn decidir_candados(
                 .ok_or_else(|| format!("{pedido}: el recibo no nombra su PR"))?;
             // A seal in force over this head (a person's motive, or an
             // earlier round) is the authorization: never overwrite it.
-            if crate::merge_encolar::candados_ok_vigente(root, pr, None, Some(head))?.is_some() {
+            if relay_engine_base::firma_ops::candados_ok_vigente(root, pr, None, Some(head))?
+                .is_some()
+            {
                 return Ok(None);
             }
             crate::sello_candados::sellar(
@@ -1880,8 +1794,6 @@ pub fn escalados(root: &Path) -> Vec<String> {
 /// one owner; an idle session whose recorded process still runs is alive).
 /// Every path retires the claim. A recorded fact evaluates the round
 /// (VEREDICTO-COMBINADO): `git` reads whether the head touches a zone.
-/// Finally the signature requests whose round is done or whose wait expired
-/// go out ([`avisar_firmas`]).
 pub fn procesar(
     root: &Path,
     viveza: &dyn Fn(&Value) -> crate::reacciones::Viveza,
@@ -1969,7 +1881,7 @@ pub fn procesar(
                         // No session yet: an expired claim never started.
                         // With an unobservable session, wait up to two hours.
                         let limite = if sesion.is_empty() {
-                            crate::lanzador::reconciliar::LIMITE_CLI_S
+                            relay_engine_base::lanzador::reconciliar::LIMITE_CLI_S
                         } else {
                             LIMITE_REVISION_S
                         };
@@ -2004,7 +1916,6 @@ pub fn procesar(
             }
         }
     }
-    avisar_firmas(root, entorno, git, ahora_s);
 }
 
 /// Whether the order of `pedido` reached a state that keeps no review:
@@ -2028,7 +1939,7 @@ fn cerrado(root: &Path, pedido: &str) -> bool {
 /// that is no longer current, an order outside `PrAbierta` (approved,
 /// queued, merged, closed, discarded) or an approval in force that the
 /// merge decision would enqueue. `None`: the round still matters.
-fn sin_revision(
+pub fn sin_revision(
     root: &Path,
     pedido: &str,
     head: &str,
@@ -2341,7 +2252,7 @@ mod pruebas {
             "intento": "I-1", "project": c.project.to_string_lossy(),
             "directory": c.workdir.to_string_lossy(),
         });
-        crate::receipt_base::sembrar_si_sin_proyeccion(
+        relay_engine_base::receipt_base::sembrar_si_sin_proyeccion(
             &mut base,
             &c.root,
             &pid,
@@ -3767,7 +3678,7 @@ mod pruebas {
 
     /// The seal the reviewers left on `P-1`'s receipt, if any.
     fn sello(c: &Caso) -> Option<Value> {
-        crate::receipt_base::show(&c.root, "P-1")?
+        relay_engine_base::receipt_base::show(&c.root, "P-1")?
             .get("candados_ok")
             .cloned()
     }
@@ -3819,7 +3730,7 @@ mod pruebas {
         assert_eq!(aprobadas.len(), 1, "{aprobadas:?}");
         assert_eq!(aprobadas[0]["source"], "reviewers");
         assert_eq!(estado_p1(&c), "Approved");
-        let r = crate::receipt_base::show(&c.root, "P-1").unwrap();
+        let r = relay_engine_base::receipt_base::show(&c.root, "P-1").unwrap();
         assert!(
             r["candados_ok"]
                 .as_str()
@@ -4092,7 +4003,12 @@ mod pruebas {
              (revisores.rs::la_firma_espera_la_ronda) |\n",
         )
         .unwrap();
-        avisar_firmas(&c.root, &entorno(), &GitCli, 1_800_000_000.0);
+        relay_engine_entrega::aviso_pr::avisar_firmas(
+            &c.root,
+            &entorno(),
+            &GitCli,
+            1_800_000_000.0,
+        );
         let buzon = std::fs::read_to_string(c.root.join("PO.md")).unwrap();
         // The path may be shortened by the one-line budget; its file name
         // and the criteria table only exist when the entry named the gestion.

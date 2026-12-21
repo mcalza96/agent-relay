@@ -17,7 +17,7 @@
 #![allow(clippy::unwrap_used)]
 
 use relay_engine::lanzador::encolar::{encolar, Pedido, Puerto};
-use relay_engine::registro_completar::antecesores;
+use relay_engine_motor::registro_completar::antecesores;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;

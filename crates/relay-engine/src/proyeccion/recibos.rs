@@ -5,9 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::cola_lanzar::EntradaCola;
+use relay_engine_base::cola_lanzar::EntradaCola;
 
-use super::tickets::es_sin_entrega;
+use crate::proyeccion::tickets::es_sin_entrega;
 
 // RUST-66 (3a/2): the receipt walk lives in relay-request::recibos so the
 // request layer (lines, close) reads receipts without the engine.
@@ -260,11 +260,11 @@ pub(crate) fn pedido_para_ticket(
             .iter()
             .find(|e| e.id == pid)
             .map_or("encolado", |e| e.estado.as_str());
-        if crate::cola_lanzar::abierto(estado, false) {
+        if relay_engine_base::cola_lanzar::abierto(estado, false) {
             return Some(pid);
         }
     }
-    crate::cola_lanzar::pedido_abierto(&[], &estados.1, ticket, false)
+    relay_engine_base::cola_lanzar::pedido_abierto(&[], &estados.1, ticket, false)
 }
 
 /// Merged PR numbers from closed receipts.

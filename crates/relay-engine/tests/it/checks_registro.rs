@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::repo::git::run as git;
-use relay_engine::checks_registro::{exigir, huerfanos_de, Contexto, AVISO_MARCA};
+use relay_engine_servicio::checks_registro::{exigir, huerfanos_de, Contexto, AVISO_MARCA};
 use relay_git::arbol::GitCli;
 use std::path::Path;
 

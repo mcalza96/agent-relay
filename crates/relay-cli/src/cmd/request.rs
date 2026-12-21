@@ -514,7 +514,7 @@ pub fn reparar_mergeada(args: &[String]) -> i32 {
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let en = sistema.ahora();
-    match relay_engine::merge_veto::registrar_mergeada_tras_devolucion(
+    match relay_engine_merge::merge_veto::registrar_mergeada_tras_devolucion(
         &inbox,
         &relay_git::arbol::GitCli,
         &project,

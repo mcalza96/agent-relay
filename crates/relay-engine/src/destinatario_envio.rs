@@ -1,6 +1,6 @@
 //! Wiring of `destinatario` to the disk and the harness (IO half).
 //!
-//! Pure rules live in [`super::destinatario`]; here the launch log, the
+//! Pure rules live in [`crate::destinatario`]; here the launch log, the
 //! processed-devs file, the delivery scan and the opencode port answer.
 //! Only caller: the native `relay inbox send`.
 
@@ -10,8 +10,8 @@ use std::path::Path;
 use relay_avisos::ruteo::SISTEMA;
 use serde_json::Value;
 
-use super::destinatario::dev_vivo;
-use super::destinatario::{
+use crate::destinatario::dev_vivo;
+use crate::destinatario::{
     alias_de_rol, error, es_terminal, nombres_validos, registro,
     tiene_buzon_posible as buzon_posible, Lanzamiento,
 };
@@ -56,7 +56,7 @@ pub fn procesados_de(inbox: &Path) -> HashSet<String> {
 /// in relay-log). `None` when no readable receipt carries one.
 #[must_use]
 pub fn estado_recibo(inbox: &Path, pid: &str) -> Option<String> {
-    crate::receipt_base::show(inbox, pid)
+    relay_engine_base::receipt_base::show(inbox, pid)
         .and_then(|v| v.get("status").and_then(Value::as_str).map(str::to_string))
 }
 
@@ -91,7 +91,7 @@ pub fn dev_terminado(inbox: &Path, destino: &str) -> bool {
 /// The state predicate is [`es_terminal`]: the canonical finals in every
 /// spelling plus the dev phases that already ended.
 pub fn recibo_terminal(inbox: &Path, pid: &str) -> bool {
-    crate::receipt_base::show(inbox, pid).is_some_and(|doc| {
+    relay_engine_base::receipt_base::show(inbox, pid).is_some_and(|doc| {
         doc.get("status")
             .and_then(Value::as_str)
             .is_some_and(es_terminal)
@@ -134,7 +134,7 @@ pub fn validar_para_envio(inbox: &Path, destino: &str) -> Result<(), String> {
 
 /// Whether a reply can be written to `nombre`'s mailbox: a valid mailbox
 /// name that is not a system sender (see
-/// [`super::destinatario::tiene_buzon_posible`]).
+/// [`crate::destinatario::tiene_buzon_posible`]).
 #[must_use]
 pub fn tiene_buzon_posible(nombre: &str) -> bool {
     buzon_posible(nombre, SISTEMA.contains(&nombre))

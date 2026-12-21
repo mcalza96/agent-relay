@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use regex::Regex;
 use relay_avisos::identidad::{destinatario_de, plain, poner_sucesora, poner_token};
 use relay_core::entorno::{Entorno, Sistema};
-use relay_engine::despertar::registrar;
+use relay_engine_servicio::despertar::registrar;
 use relay_harness::harness_opencode::{ApiOpencode, CliApi};
 use relay_harness::sesion::Opencode;
 use relay_harness::sesiones::{self, Error};
@@ -241,8 +241,8 @@ fn es_casa(dir: &Path, root: &Path) -> bool {
 
 fn gestionada(root: &Path, pm: &str) -> bool {
     let gestion = root.parent().unwrap_or(root);
-    relay_engine::wakeup_config::leer_para(Some(gestion))
-        .is_ok_and(|cfg| relay_engine::wakeup_config::gestionada(pm, &cfg))
+    relay_engine_servicio::wakeup_config::leer_para(Some(gestion))
+        .is_ok_and(|cfg| relay_engine_servicio::wakeup_config::gestionada(pm, &cfg))
 }
 
 /// PM harness: `[roles.pm]` / `[roles.<buzon>]` on the app checkout first, then
@@ -422,7 +422,7 @@ fn configurar_grok(
             sid,
             replace,
             true,
-            &relay_engine::consumidor::ahora_iso(),
+            &relay_engine_base::consumidor::ahora_iso(),
         )
         .map_err(error)?;
         let mut vuelta = sesiones::load(root).map_err(error)?;
@@ -563,7 +563,7 @@ fn configurar(
             sid,
             replace,
             elegible,
-            &relay_engine::consumidor::ahora_iso(),
+            &relay_engine_base::consumidor::ahora_iso(),
         )
         .map_err(error)?;
         // La proyección de `finish` reescribe la entrada: el token y el

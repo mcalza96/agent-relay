@@ -1,11 +1,11 @@
 //! The machine quota as the launcher asks it (RUST-91A-LANZADOR L3): ports
-//! `records.puede_lanzar` (count here, decide in [`crate::cupo`]). Every
+//! `records.puede_lanzar` (count here, decide in [`relay_engine_base::cupo`]). Every
 //! registered gestion counts its live devs; a real registry skips the
 //! entries whose repo lives in the system temp (the suite's leftovers).
 
-use super::vivos::vivos_en;
-use crate::contexto::proyectos_registrados;
-use crate::cupo::{puede_lanzar, Tipo};
+use crate::lanzador::vivos::vivos_en;
+use relay_engine_base::contexto::proyectos_registrados;
+use relay_engine_base::cupo::{puede_lanzar, Tipo};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -14,14 +14,14 @@ use std::path::{Path, PathBuf};
 /// `revisores_maquina` for a reviewer, each with its default.
 #[must_use]
 pub fn tope(tipo: Tipo) -> usize {
-    crate::cupo::cupo_maquina(relay_core::entorno::agent_relay_dir().as_deref(), tipo)
+    relay_engine_base::cupo::cupo_maquina(relay_core::entorno::agent_relay_dir().as_deref(), tipo)
 }
 
 /// Build-cache cap in bytes from the machine config at `casa`
-/// (`[topes] cache_build_max_gb`, the one key; see [`crate::cupo`]).
+/// (`[topes] cache_build_max_gb`, the one key; see [`relay_engine_base::cupo`]).
 #[must_use]
 pub fn cache_cap_bytes(casa: &Path) -> Option<u64> {
-    crate::cupo::cache_build_max_bytes(Some(casa))
+    relay_engine_base::cupo::cache_build_max_bytes(Some(casa))
 }
 
 fn expand_home(valor: &str) -> PathBuf {
@@ -178,7 +178,7 @@ pub fn puede(
     vivos_local: usize,
     tipo: Tipo,
     corriendo: &dyn Fn(&Value) -> Option<bool>,
-    recursos: &crate::cupo::Recursos,
+    recursos: &relay_engine_base::cupo::Recursos,
 ) -> (bool, Option<String>) {
     let yo = real(gestion);
     let mut todas = gestiones();
@@ -205,10 +205,10 @@ pub fn puede(
     // so the review lane splits among the projects that run reviewers.
     let casa = relay_core::entorno::agent_relay_dir();
     let memo = std::env::temp_dir().join("agent-relay-demanda-memo");
-    let turno = crate::contexto::turno_actual(casa.as_deref());
+    let turno = relay_engine_base::contexto::turno_actual(casa.as_deref());
     let ahora = relay_core::entorno::Reloj::ahora(&relay_core::entorno::Sistema);
     let ahora_epoch = relay_core::tiempo::parsear_iso(ahora.as_str());
-    let ahora_min = crate::lanzables::minutos_de_instante(ahora.as_str());
+    let ahora_min = relay_engine_base::lanzables::minutos_de_instante(ahora.as_str());
     let espera = |otra: &str| match tipo {
         Tipo::Dev => crate::proyeccion::cupo::demanda_de_otra(
             casa.as_deref(),

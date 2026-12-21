@@ -6,7 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_engine::avanzar::Efectos;
-use relay_engine::motor_real::EfectosReal;
+use relay_engine_motor::motor_real::EfectosReal;
 use serde_json::json;
 
 fn recibo(inbox: &std::path::Path, id: &str) {
