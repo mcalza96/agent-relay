@@ -53,6 +53,19 @@ impl Mundo {
     /// worker the delivery wakes goes red without touching the receipt: the
     /// enqueue assertions stay deterministic.
     fn nuevo() -> Result<Self, String> {
+        Self::nuevo_inner(false)
+    }
+
+    /// An analysis-only order: the delivered commit is empty (its report
+    /// lives in the gestion), so `entregar` records it marked `sin_diff`
+    /// without PR or gate and leaves the close to the motor
+    /// (CAUSAS-Y-DESCARTE, Agregado 2026-12-20): `entregar` runs inside
+    /// the live dev's turn, and `cerrar` demands an idle session.
+    fn nuevo_sin_diff() -> Result<Self, String> {
+        Self::nuevo_inner(true)
+    }
+
+    fn nuevo_inner(sin_diff: bool) -> Result<Self, String> {
         let repo = Repo::with(Builder::new().config("gate_entrega = [\"exit 1\"]\n"))
             .map_err(|e| e.to_string())?;
         let base = repo.base().to_path_buf();
@@ -75,9 +88,17 @@ impl Mundo {
                 "main",
             ],
         )?;
-        std::fs::write(dir.join("hecho.txt"), "x\n").map_err(|e| e.to_string())?;
-        correr(&dir, "git", &["add", "hecho.txt"])?;
-        correr(&dir, "git", &["commit", "-q", "-m", "entrega"])?;
+        if sin_diff {
+            correr(
+                &dir,
+                "git",
+                &["commit", "-q", "--allow-empty", "-m", "análisis"],
+            )?;
+        } else {
+            std::fs::write(dir.join("hecho.txt"), "x\n").map_err(|e| e.to_string())?;
+            correr(&dir, "git", &["add", "hecho.txt"])?;
+            correr(&dir, "git", &["commit", "-q", "-m", "entrega"])?;
+        }
         let tip = correr(&dir, "git", &["rev-parse", "HEAD"])?;
         let app_s = app.to_string_lossy().to_string();
         let entry = json!({"id": ID, "project": app_s, "branch": rama, "base": base_sha,
@@ -294,6 +315,25 @@ fn native_entregar_enqueues_the_gate() -> Result<(), String> {
         recibo.is_null(),
         "encolado no escribe recibo (paridad Python): {recibo}"
     );
+    Ok(())
+}
+
+/// An analysis-only delivery (empty commit) is recorded marked
+/// `sin_diff` with no PR and no gate run, and is NOT closed in this turn:
+/// `entregar` runs inside the live dev's session and `cerrar` demands an
+/// idle one, so the motor closes it after the session ends
+/// (CAUSAS-Y-DESCARTE). The worktree stays put until then.
+#[test]
+fn entregar_sin_diff_marca_y_no_cierra_en_el_turno() -> Result<(), String> {
+    let m = Mundo::nuevo_sin_diff()?;
+    let (rc, out, err) = m.entregar(ID, &["--commit", &m.tip.clone()]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let recibo = relay_log::receipt_at(&m.root, ID).ok_or("falta el recibo")?;
+    assert_eq!(recibo["status"], json!("delivered"), "{recibo}");
+    assert_eq!(recibo["sin_diff"], json!(true), "{recibo}");
+    assert_eq!(recibo["commit"], json!(m.tip), "{recibo}");
+    assert!(recibo.get("pr").is_none(), "sin PR registrada: {recibo}");
+    assert!(m.dir.exists(), "el cierre del motor retira el worktree");
     Ok(())
 }
 

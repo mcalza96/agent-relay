@@ -6,8 +6,8 @@
 use crate::cierre_git::{esperados, integrado, marker_coincide};
 use crate::cierre_main::{fusion_vacia, sincronizar};
 use crate::cierre_pasos::{
-    borrar_rama_si_libre, cabeza_o_huerfano, manual, preview_extra, releer_ya_cerrado,
-    retirar_worktree, transicionar, verificar_o_releer, ya_cerrado,
+    borrar_rama_si_libre, cabeza_o_huerfano, manual, pedidos_vivos, preview_extra,
+    releer_ya_cerrado, retirar_worktree, transicionar, verificar_o_releer, ya_cerrado,
 };
 use crate::delivery::{dirty, resolve};
 use crate::lanzamiento::{entrada, ubicacion, vinculo};
@@ -21,6 +21,7 @@ use relay_request::close::{
 };
 use relay_request::deploy;
 use relay_request::identidad::identidad_contradice;
+use relay_request::retiro::motivo_pedido_vivo;
 use relay_request::worktree_marca::borrar_rama_remota;
 use relay_request::worktree_marca::metadata;
 use serde_json::{json, Map, Value};
@@ -101,6 +102,128 @@ fn rama_actual(git: &dyn Git, project: &Path, branch: &str) -> Option<String> {
     .map(|s| s.trim().to_string())
 }
 
+/// Best-effort: the declared build output goes even when the worktree is
+/// kept (live session, kept branch, removal error), plus always Rust's own
+/// `target/`, which needs no declaration (DESCARTE-LIBERA-TARGET). Never
+/// fails the caller: build output is regenerable, keeping it is never
+/// needed to rescue work. Returns the freed `target/` bytes.
+pub fn free_kept_build_dirs(project: &Path, dir: &Path) -> u64 {
+    let dirs = relay_config::leer(project)
+        .map(|c| crate::recursos::build_dirs(&c))
+        .unwrap_or_default();
+    let _ = crate::recursos::remove_build_dirs(dir, &dirs);
+    crate::recursos::liberar_target(dir)
+}
+
+/// The one retirement sequence: frees the build output, retires the worktree
+/// at `entry.directory` and the preview worktree `extra`, then deletes the
+/// branch at `tip` only when no live request holds it
+/// (`motivo_pedido_vivo`) and its tip is safe ([`borrar_rama_si_libre`]);
+/// otherwise the branch stays standing. Returns the kept branch refs (empty
+/// when the branch went). `retirar_terminal` arms entry/tip/extra and calls
+/// this; `descartar` and the ticket sweep call it directly.
+pub fn retirar_restos(
+    root: &Path,
+    git: &dyn Git,
+    entry: &Value,
+    tip: Option<&str>,
+    extra: Option<&Path>,
+) -> Result<Vec<String>, String> {
+    let project = Path::new(texto(entry, "project"));
+    let dir = Path::new(texto(entry, "directory"));
+    free_kept_build_dirs(project, dir);
+    retirar_worktree(git, project, dir, true)?;
+    if let Some(x) = extra {
+        retirar_worktree(git, project, x, true)?;
+    }
+    let rama = format!("refs/heads/{}", texto(entry, "branch"));
+    match tip {
+        Some(t)
+            if git
+                .correr(project, &["rev-parse", "--verify", &rama])
+                .is_ok() =>
+        {
+            match motivo_pedido_vivo(&rama, texto(entry, "id"), &pedidos_vivos(root)) {
+                Some(motivo) => {
+                    eprintln!("{motivo}");
+                    Ok(vec![rama])
+                }
+                None => match borrar_rama_si_libre(git, project, &rama, t, dir)? {
+                    true => Ok(vec![]),
+                    false => Ok(vec![rama]),
+                },
+            }
+        }
+        _ => Ok(vec![]),
+    }
+}
+
+/// The one retire path of an already-terminal receipt (CAUSAS-Y-DESCARTE
+/// 19:00/19:30): a repeated `cerrar`/`descartar` on a closed, discarded or
+/// superseded order returns its receipt and retires the directory, its
+/// preview and its branch. The branch goes only when no live request holds
+/// it (`motivo_pedido_vivo`) and its tip is safe
+/// ([`borrar_rama_si_libre`]); otherwise it is kept and named in
+/// `ramas_conservadas`. A marker naming another order still refuses; a
+/// missing marker does not. Entry identity comes from the launch entry,
+/// with the receipt's own `project`/`branch`/`directory` filling it.
+pub fn retirar_terminal(
+    root: &Path,
+    git: &dyn Git,
+    id: &str,
+    data: &Value,
+) -> Result<Value, String> {
+    let mut map = entrada(root, id, git)
+        .ok()
+        .and_then(|e| e.as_object().cloned())
+        .unwrap_or_default();
+    map.entry("id".to_string())
+        .or_insert_with(|| Value::String(id.to_string()));
+    for k in ["project", "branch", "directory"] {
+        if let Some(v) = data.get(k).filter(|v| !v.is_null()) {
+            map.insert(k.into(), v.clone());
+        }
+    }
+    let entry = Value::Object(map);
+    let directory = PathBuf::from(texto(&entry, "directory"));
+    let project = PathBuf::from(texto(&entry, "project"));
+    let con_ramas = |hecho: Value, conservadas: Vec<String>| {
+        let mut hecho = hecho;
+        if let Some(m) = hecho.as_object_mut() {
+            m.insert(
+                "ramas_conservadas".into(),
+                Value::Array(conservadas.into_iter().map(Value::String).collect()),
+            );
+        }
+        hecho
+    };
+    if directory.as_os_str().is_empty() || project.as_os_str().is_empty() {
+        return Ok(con_ramas(data.clone(), Vec::new()));
+    }
+    if directory.exists() {
+        if let Some(marca) = metadata(&directory)? {
+            if !marker_coincide(Some(&marca), &entry) {
+                return Err("metadata no coincide".into());
+            }
+        }
+    }
+    let tip = resolve(git, &project, texto(data, "commit"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| rama_actual(git, &project, texto(&entry, "branch")));
+    let extra = preview_extra(git, &entry, data).ok().flatten();
+    // The one retirement sequence is `retirar_restos`; this path only arms
+    // the entry, tip and preview extra it needs. The entry handed over names
+    // this order, as the live-request guard expects.
+    let mut para_restos = entry.clone();
+    if let Some(m) = para_restos.as_object_mut() {
+        m.insert("id".into(), Value::String(id.to_string()));
+    }
+    let conservadas = retirar_restos(root, git, &para_restos, tip.as_deref(), extra.as_deref())?;
+    Ok(con_ramas(data.clone(), conservadas))
+}
+
 /// An already-closed close keeps the worktree: it still sheds `target/`,
 /// reported on the returned value only — the stored receipt is not rewritten.
 fn anotar_target_liberado(hecho: &mut Value, dir: &Path) {
@@ -164,21 +287,17 @@ pub fn cerrar(
     if identidad_contradice(&entry, &data) {
         return Err("la entrega no corresponde al lanzamiento".into());
     }
-    if texto(&data, "status") == "superseded" {
-        let por = match texto(&data, "superseded_by") {
-            "" => "None",
-            s => s,
-        };
-        return Err(format!(
-            "entrega superada por {por}; no se cierra: retírala con descartar --pedido {id} \
-             --motivo \"<texto>\""
-        ));
-    }
     let project = PathBuf::from(texto(&entry, "project"));
     let directory = PathBuf::from(texto(&entry, "directory"));
+    if texto(&data, "status") == "superseded" {
+        // Terminal for closing: no-op with its receipt, and the remains
+        // retire through the one path (CAUSAS-Y-DESCARTE 19:00/19:30).
+        return retirar_terminal(root, &git, id, &data);
+    }
     if texto(&data, "status") == "closed" {
         let sha = resolve(&git, &project, integrado_sha)?;
-        let mut hecho = ya_cerrado(&git, &project, data, &sha)?;
+        let hecho = ya_cerrado(&git, &project, data, &sha)?;
+        let mut hecho = retirar_terminal(root, &git, id, &hecho)?;
         anotar_target_liberado(&mut hecho, &directory);
         return Ok(hecho);
     }

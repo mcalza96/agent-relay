@@ -203,6 +203,19 @@ pub(crate) fn escribir(
                     params![clave, relay_core::efecto::DESTINO_RETIRAR, cuerpo],
                 )?;
             }
+            Efecto::CerrarPr => {
+                // One close per order: discard and close share the key.
+                let cuerpo = serde_json::json!({
+                    "pedido": evento.pedido().as_str(),
+                    "tipo": "CerrarPr",
+                })
+                .to_string();
+                let clave = format!("{}:cerrar-pr", evento.pedido().as_str());
+                tx.execute(
+                    "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts) VALUES(?1, ?2, ?3, NULL)",
+                    params![clave, relay_core::efecto::DESTINO_CERRAR_PR, cuerpo],
+                )?;
+            }
             Efecto::Escalar { class } => {
                 // ESTADO-ESCALADO: one row per order and class; the drain
                 // opens the single commitment to the `po` role (never a

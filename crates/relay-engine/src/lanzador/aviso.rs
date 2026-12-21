@@ -31,7 +31,7 @@ pub fn texto(root: &Path, entry: &Value, msg: &str) -> (&'static str, String) {
     // Both commands need a closed cause (RELANZAR-MOTIVO): the PM picks one
     // from the list, so the notice shows the choice instead of the free-text
     // error (which is already in `msg` above).
-    let causas = relay_log::choice_syntax();
+    let causas = relay_log::revision_choice_syntax();
     let relanzar = cita(&[
         "inbox", "lanzar", &r, "--ticket", ticket, "--prompt", prompt, "--retry", "--causa",
         &causas,

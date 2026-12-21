@@ -59,7 +59,7 @@ fn salidas(inbox: &Path, pid: &str, ticket: &str, motivo: &str) -> String {
          o descarta con `relay dev_worktree descartar {i} --pedido {pid} --causa CAUSA` \
          (CAUSA de la lista cerrada: {causas}; contexto: {motivo})",
         i = inbox.display(),
-        causas = relay_log::choice_syntax()
+        causas = relay_log::revision_choice_syntax()
     )
 }
 

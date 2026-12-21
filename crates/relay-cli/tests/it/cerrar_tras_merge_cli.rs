@@ -56,6 +56,27 @@ fn a_merged_request_closes_without_a_message() {
     assert!(!log.exists(), "no post-merge sweep fires (SWEEP-OFF)");
 }
 
+/// CAUSAS-Y-DESCARTE: `cerrar` answers Ok over a superseded receipt, and
+/// that close announces no «integrado» -- as the already-closed retry
+/// never did. The leftover `sin-sincronizar` note must not resurrect it.
+#[test]
+fn a_superseded_request_closes_without_announcing_integrated() {
+    let m = Mundo::nuevo();
+    entregada_en_main(&m);
+    let mut recibo = m.recibo();
+    recibo["status"] = json!("superseded");
+    recibo["sin-sincronizar"] = json!("checkout principal quedó atrás");
+    std::fs::write(m.ruta(), recibo.to_string()).unwrap();
+    let (code, v, err) = cerrar(&m);
+    assert_eq!(
+        (code, v["status"].as_str()),
+        (0, Some("superseded")),
+        "{err}"
+    );
+    assert_eq!(avisos(&m, "PM-a", "integrado: PR #7"), 0);
+    assert_eq!(avisos(&m, "PO", "integrado: PR #7"), 0);
+}
+
 /// CIERRE-UN-DUENO: `mergear` leaves the pending close to the motor, which
 /// owns its one notice: no `[encargo]` without an action, and no
 /// `excepcion` written in the motor's name.

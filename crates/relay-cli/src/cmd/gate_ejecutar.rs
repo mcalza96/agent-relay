@@ -5,7 +5,7 @@
 //! then records the delivery through the one registration both delivery
 //! lanes share (`dev_worktree_entregar_pasos::registrar_entrega`);
 //! `merge` runs the fusion chain
-//! (`merge_cadena::fusionar`, the same chain `dev_worktree fusionar` runs)
+//! (`merge_cadena::fusionar`, the same chain `dev_worktree mergear` runs)
 //! with the full suite as its gate, then `cerrar_tras_merge`. The
 //! installed-skill advance runs after the row already closed, detached and
 //! single-flight (`skill_al_dia::schedule_detached_advance`, best-effort:

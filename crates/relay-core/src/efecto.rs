@@ -27,6 +27,10 @@ pub const DESTINO_REVISORES: &str = "revisores";
 /// request's live reviewers.
 pub const DESTINO_DETENER_REVISORES: &str = "detener-revisores";
 
+/// Outbox recipient of [`Efecto::CerrarPr`]: the engine closes the request's
+/// open PR on the forge.
+pub const DESTINO_CERRAR_PR: &str = "cerrar-pr";
+
 /// Lo que una transicion le pide al motor, fuera del pedido.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +52,9 @@ pub enum Efecto {
     /// el arbol esta limpio y su punta llego a algun remoto; si no, no borra
     /// nada y avisa a su PM con la ruta y los commits (WORKTREE-AL-CERRAR).
     RetirarWorktree { pedido: PedidoId },
+    /// Closes the request's open PR on the forge (if it still owns it): a
+    /// discard or close never leaves an open PR behind (CAUSAS-Y-DESCARTE).
+    CerrarPr,
     /// Despierta la sesion dormida de un buzon con su aviso (RUST-54 la ejecuta
     /// via `Harness::despertar`; el ancla de foco la aporta el nucleo, no el adapter).
     Despertar { buzon: String, sesion: String },

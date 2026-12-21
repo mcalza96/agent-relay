@@ -62,8 +62,8 @@ pub use proyectar_recibo::{
 };
 pub use registrar::{registrar, registrar_latido, registrar_recibo};
 pub use relaunch_cause::{
-    choice_syntax, discard_usage, launch_usage, parse_relaunch_cause, parse_revision_cause,
-    review_usage, revision_choice_syntax, RELAUNCH_CAUSES, REVISION_CAUSES,
+    discard_usage, launch_usage, parse_revision_cause, review_usage, revision_choice_syntax,
+    REVISION_CAUSES,
 };
 
 /// Tipo reservado al latido del check (M-26/M-95, BUGS.md).
