@@ -634,6 +634,7 @@ mod tests {
                 motivo: verdict.is_none().then(|| "timeout".to_string()),
                 confidence: Confidence::High,
                 n_blocking: 0,
+                ts: "2026-12-19T00:00:00Z".into(),
             }),
         )
     }

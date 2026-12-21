@@ -1137,10 +1137,12 @@ pub struct Revision {
     pub confidence: relay_core::evento::Confidence,
     /// Findings of severity `blocking`.
     pub n_blocking: u32,
+    /// The log's stamp for the fact: when the lens answered (or fell).
+    pub ts: String,
 }
 
 impl Revision {
-    fn de(pedido: &str, datos: &Value) -> Option<Self> {
+    fn de(pedido: &str, datos: &Value, ts: &str) -> Option<Self> {
         let (tipo, cuerpo) = if let Some(c) = datos.get("Revisado") {
             ("Revisado", c)
         } else {
@@ -1162,6 +1164,7 @@ impl Revision {
             motivo: (tipo == "RevisionCaida").then(|| campo("motivo")).flatten(),
             confidence,
             n_blocking: cuenta("n_blocking"),
+            ts: ts.to_string(),
         })
     }
 }
@@ -1215,7 +1218,7 @@ pub fn revisiones_de(base: &Connection, pedido: &str) -> Vec<Revision> {
         &[&pedido],
     )
     .into_iter()
-    .filter_map(|f| Revision::de(&f.pedido, &f.datos))
+    .filter_map(|f| Revision::de(&f.pedido, &f.datos, &f.ts))
     .collect()
 }
 
@@ -1323,7 +1326,7 @@ pub fn review_facts(base: &Connection) -> Vec<ReviewFact> {
                 let green = datos["GateTerminado"].get("verde")?.as_bool()?;
                 Some(ReviewFactKind::Gate { head, green })
             }),
-            _ => Revision::de(&pedido, &datos).map(ReviewFactKind::Lens),
+            _ => Revision::de(&pedido, &datos, &ts).map(ReviewFactKind::Lens),
         };
         if let Some(kind) = kind {
             out.push(ReviewFact {
@@ -1510,7 +1513,7 @@ mod finales_tests {
             "veredicto": "ok", "n_hallazgos": 0,
             "actor": "revisor", "en": "2026-12-19T00:00:00Z",
         }});
-        let Some(r) = Revision::de("P-1", &viejo) else {
+        let Some(r) = Revision::de("P-1", &viejo, "2026-12-19T00:00:00Z") else {
             panic!("the old fact still reads");
         };
         assert_eq!(r.confidence, Confidence::Low);

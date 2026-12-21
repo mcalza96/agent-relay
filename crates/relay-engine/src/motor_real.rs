@@ -760,6 +760,37 @@ impl Mundo for MundoReal<'_> {
         tope
     }
 
+    fn espera_firma(
+        &self,
+        proyecto: &str,
+        pr: u64,
+        head: &str,
+        ahora: f64,
+    ) -> Option<crate::revisores::EsperaPr> {
+        // The same reader `aprobar` and the signature request use: the
+        // round's own clock, lens selection and the PR's orders.
+        let project = Path::new(proyecto);
+        let cfg = relay_config::proyecto::leer(project).ok()?;
+        let revisores = cfg.revisores.as_ref()?;
+        let zonas = cfg
+            .firma
+            .as_ref()
+            .map(|f| f.zonas.as_slice())
+            .unwrap_or(&[]);
+        Some(crate::revisores::espera_de_pr(
+            &crate::revisores::EsperaPrHead {
+                root: &self.inbox,
+                project,
+                pr,
+                head,
+                cfg: revisores,
+                zonas,
+                git: &relay_git::arbol::GitCli,
+            },
+            ahora,
+        ))
+    }
+
     fn gate_rojo(&self, proyecto: &str, _pr: u64, head: &str) -> bool {
         let filas = self.filas_gate(proyecto);
         Self::gate_resultado(&filas, head, "rojo")

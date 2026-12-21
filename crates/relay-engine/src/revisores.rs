@@ -1019,7 +1019,7 @@ impl LenteEstado {
 }
 
 /// How the signature wait of one head stands (REVISION-ANTES-DE-FIRMA).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Espera {
     /// Lenses configured for the head, in round order.
     pub lentes: Vec<String>,
@@ -1031,6 +1031,10 @@ pub struct Espera {
     pub restan_min: u64,
     /// The request is due: every lens answered or the wait expired.
     pub debida: bool,
+    /// Moment the round closed (its last lens fact) or expired
+    /// (`espera_max_min`): where the signature step's clock starts
+    /// (REVISION-ANTES-DE-FIRMA item 7). `None` while it runs.
+    pub cierre_s: Option<f64>,
 }
 
 /// One head the signature wait reads.
@@ -1086,12 +1090,32 @@ pub fn espera_firma(c: &EsperaHead<'_>, ahora_s: f64) -> Option<Espera> {
     let fin = inicio + c.cfg.espera_max_min() as f64 * 60.0;
     let restan_min = ((fin - ahora_s) / 60.0).ceil().max(0.0) as u64;
     let debida = faltan.is_empty() || ahora_s >= fin;
+    // The round's close: the last fact of the configured lenses, or the
+    // expiry when one never answered. A late verdict does not move a round
+    // the expiry already released, and the clock never starts in the future.
+    let ultimo = lentes
+        .iter()
+        .filter_map(|lente| {
+            hechos
+                .iter()
+                .rfind(|r| &r.lente == lente)
+                .and_then(|r| relay_core::tiempo::parsear_iso(&r.ts))
+        })
+        .reduce(f64::max);
+    let cierre_s = debida.then(|| {
+        if faltan.is_empty() {
+            ultimo.map_or(ahora_s, |t| t.min(fin)).min(ahora_s)
+        } else {
+            fin.min(ahora_s)
+        }
+    });
     Some(Espera {
         lentes,
         estados,
         faltan,
         restan_min,
         debida,
+        cierre_s,
     })
 }
 
@@ -1101,12 +1125,15 @@ pub fn espera_firma(c: &EsperaHead<'_>, ahora_s: f64) -> Option<Espera> {
 /// round is due. `esperas` keeps each order's round for the notice. One
 /// reader for `aprobar` and the signature request: they never enumerate the
 /// PR's orders for themselves.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct EsperaPr {
     pub faltan: Vec<String>,
     pub restan_min: u64,
     pub debida: bool,
     pub esperas: Vec<(String, Espera)>,
+    /// Latest round close among the PR's orders, once every round is due:
+    /// the signature step's clock origin (item 7). `None` while one runs.
+    pub desde_s: Option<f64>,
 }
 
 /// One PR head the signature wait reads: every delivered order of `pr`.
@@ -1127,6 +1154,7 @@ pub fn espera_de_pr(c: &EsperaPrHead<'_>, ahora_s: f64) -> EsperaPr {
         restan_min: 0,
         debida: true,
         esperas: Vec::new(),
+        desde_s: None,
     };
     for pedido in recibos::pedidos_de_pr(c.root, c.pr) {
         let Some(e) = espera_firma(
@@ -1152,7 +1180,13 @@ pub fn espera_de_pr(c: &EsperaPrHead<'_>, ahora_s: f64) -> EsperaPr {
                 }
             }
         }
+        if let Some(t) = e.cierre_s {
+            out.desde_s = Some(out.desde_s.map_or(t, |d| d.max(t)));
+        }
         out.esperas.push((pedido, e));
+    }
+    if !out.debida {
+        out.desde_s = None;
     }
     out
 }
@@ -2002,7 +2036,9 @@ fn sin_revision(
         .and_then(|c| c.firma.as_ref())
         .map(|f| f.zonas.as_slice())
         .unwrap_or(&[]);
-    use relay_core::merge_decision::{merge_decision, Approval, Decision, MergeFacts, Precheck};
+    use relay_core::merge_decision::{
+        merge_decision, Approval, Candados, Decision, MergeFacts, Precheck,
+    };
     let facts = MergeFacts {
         head: Some(head.to_string()),
         approval: Some(Approval {
@@ -2011,6 +2047,7 @@ fn sin_revision(
         }),
         in_zone: crate::firma_nativa::toca_zona_pr(project, head, zonas, git),
         precheck: Precheck::Passed,
+        candados: Candados::SinSello,
     };
     (merge_decision(&facts) == Decision::Enqueue).then(|| "head ya aprobado".to_string())
 }
@@ -2979,6 +3016,11 @@ mod pruebas {
     /// A `PrAbierta` of `P-1` at `head` written straight as an event, the way
     /// a push or a cohort re-place lands it (no `registrar-pr`).
     fn pr_abierta(c: &Caso, head: &str) {
+        pr_abierta_en(c, head, "2026-12-19T00:01:00Z");
+    }
+
+    /// [`pr_abierta`] at an explicit instant.
+    fn pr_abierta_en(c: &Caso, head: &str, ts: &str) {
         use relay_core::evento::{Actor, Evento, Instante};
         use relay_core::ids::{NumeroPr, Sha};
         let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
@@ -2987,7 +3029,7 @@ mod pruebas {
             pr: NumeroPr::nuevo(7).unwrap(),
             head: Sha::nuevo(head).unwrap(),
             actor: Actor::nuevo("empujar").unwrap(),
-            en: Instante::nuevo("2026-12-19T00:01:00Z").unwrap(),
+            en: Instante::nuevo(ts).unwrap(),
         };
         let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
         relay_log::registrar(&mut base, &evento, &format!("test/push#{n}"), None).unwrap();
@@ -3878,6 +3920,7 @@ mod pruebas {
         assert_eq!(e.faltan, [LENTE_INVERSO, LENTE_COMPORTAMIENTO]);
         assert_eq!(e.restan_min, 11);
         assert!(!e.debida);
+        assert_eq!(e.cierre_s, None, "a running round has no close");
         let e = espera_firma(
             &EsperaHead {
                 root: &c.root,
@@ -3893,6 +3936,63 @@ mod pruebas {
         .unwrap();
         assert_eq!(e.restan_min, 0);
         assert!(e.debida, "the wait expired");
+        assert_eq!(
+            e.cierre_s,
+            Some(inicio + 12.0 * 60.0),
+            "the expiry closes the round"
+        );
+    }
+
+    // REVISION-ANTES-DE-FIRMA (addendum 2026-12-21): the signature clock
+    // starts at the round's close, never at the registration. While a lens
+    // runs there is no close; after the last verdict, the close is its
+    // stamp (a round closed before `espera_max_min`).
+    #[test]
+    fn the_signature_clock_starts_at_the_round_close() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let inicio = relay_core::entorno::epoch_now() - 60.0;
+        pr_abierta_en(&c, &h, &relay_core::tiempo::instante_de(inicio));
+        let cfg = cfg();
+        let espera = |ahora| {
+            espera_firma(
+                &EsperaHead {
+                    root: &c.root,
+                    project: &c.project,
+                    pedido: "P-1",
+                    head: &h,
+                    cfg: &cfg,
+                    zonas: &[],
+                    git: &GitCli,
+                },
+                ahora,
+            )
+            .unwrap()
+        };
+        votar(&c, &h, &[(LENTE_INVERSO, "ok", "high", ok())], &GitCli);
+        let e = espera(relay_core::entorno::epoch_now());
+        assert!(!e.debida);
+        assert_eq!(e.cierre_s, None, "a running round has no close");
+        votar(
+            &c,
+            &h,
+            &[(LENTE_COMPORTAMIENTO, "ok", "high", ok())],
+            &GitCli,
+        );
+        let base = relay_log::connect_if_present(&relay_log::ruta_db(&c.root)).unwrap();
+        let ultimo: String = base
+            .query_row(
+                "SELECT MAX(ts) FROM eventos WHERE tipo = 'Revisado' AND pedido = 'P-1'",
+                [],
+                |f| f.get(0),
+            )
+            .unwrap();
+        drop(base);
+        let cerrado = relay_core::tiempo::parsear_iso(&ultimo).unwrap();
+        let e = espera(cerrado + 1.0);
+        assert!(e.debida);
+        assert_eq!(e.cierre_s, Some(cerrado));
     }
 
     // REVISION-ANTES-DE-FIRMA: the delayed signature request reads the real

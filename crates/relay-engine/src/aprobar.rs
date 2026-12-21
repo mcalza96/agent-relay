@@ -312,7 +312,10 @@ fn revisores_listos(
         },
         ahora,
     );
-    if e.faltan.is_empty() {
+    // Before the wait is due (every lens answered or `espera_max_min`
+    // expired) the signature is refused; after it, the missing lenses are
+    // the request's to name, not a reason to keep refusing.
+    if e.debida {
         return Ok(());
     }
     Err(format!(

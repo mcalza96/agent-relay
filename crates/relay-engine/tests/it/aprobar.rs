@@ -398,6 +398,22 @@ fn la_firma_espera_la_ronda_de_lentes() {
     firmar(&c, "claude", None, false).unwrap();
 }
 
+/// Once `[revisores] espera_max_min` runs out the missing lens no longer
+/// refuses the signature: the request already went out without it.
+#[test]
+fn la_firma_pasa_cuando_vence_la_espera_de_revisores() {
+    let c = caso();
+    con_revisores(&c);
+    let project = proyecto(&c);
+    let cfg = format!(
+        "{}\nespera_max_min = 0\n",
+        std::fs::read_to_string(project.join(".agent-relay/proyecto.toml")).unwrap()
+    );
+    std::fs::write(project.join(".agent-relay/proyecto.toml"), cfg).unwrap();
+    sembrar_ronda(&c, &["inverso"]);
+    firmar(&c, "claude", None, false).unwrap();
+}
+
 /// `--sin-revisores "<motivo>"` signs before the round ends and the
 /// `Approved` event keeps the motive.
 #[test]
