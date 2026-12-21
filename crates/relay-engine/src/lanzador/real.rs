@@ -549,7 +549,17 @@ impl<G: Git> Mundo for Real<'_, G> {
         );
         let crudo =
             super::extracto::con_extracto(texto(entry, "_prompt_text"), extracto.as_deref());
-        armar(
+        let choque: Vec<String> = entry
+            .get(super::preparar::CHOQUE_MAIN)
+            .and_then(Value::as_array)
+            .map(|l| {
+                l.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut texto = armar(
             &crudo,
             &Contexto {
                 id,
@@ -568,7 +578,9 @@ impl<G: Git> Mundo for Real<'_, G> {
                 solo_lectura: solo.then_some(cerrar.as_str()),
                 devoluciones: &vistas,
             },
-        )
+        );
+        texto.push_str(&super::prompt::primero_main(&choque));
+        texto
     }
 }
 
