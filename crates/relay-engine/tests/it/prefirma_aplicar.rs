@@ -5,7 +5,7 @@
 
 use relay_avisos::testkit::EntornoFalso;
 use relay_core::testkit::repo::git::run as git;
-use relay_engine::prefirma_aplicar::{aplicar, marca};
+use relay_engine::prefirma_aplicar::{aplicar, marca, marca_de_recibo};
 use relay_git::arbol::GitCli;
 use relay_rules::presign::Salida;
 use serde_json::json;
@@ -91,7 +91,9 @@ fn un_conflicto_devuelve_la_pr_al_pm_y_no_avisa_al_po() {
         "{pm}"
     );
     assert!(!root.join("PO.md").exists());
-    // FUENTE-UNICA-R4: the prefirma stamp lands in the row, not a file.
+    // PREFIRMA-MARCA-TRAS-DEVOLUCION: a returned PR leaves NO presign mark on
+    // the receipt; the delayed signature request reads it back and must not
+    // skip the presign for a PR that already went to its PM.
     let base = relay_log::connect_if_present(&relay_log::ruta_db(root)).unwrap();
     let pid = relay_core::ids::PedidoId::nuevo("T-1--PM-x--1").unwrap();
     let docs = relay_log::mostrar_recibos(Some(&base), root, &[pid]).unwrap();
@@ -100,12 +102,8 @@ fn un_conflicto_devuelve_la_pr_al_pm_y_no_avisa_al_po() {
         .cloned()
         .flatten()
         .expect("projected receipt");
-    assert!(
-        datos["prefirma"]["detalles"]
-            .as_array()
-            .is_some_and(|a| !a.is_empty()),
-        "{datos}"
-    );
+    assert!(datos.get("prefirma").is_none(), "{datos}");
+    assert_eq!(marca_de_recibo(&datos), None, "{datos}");
     assert_eq!(datos["status"], "delivered");
 }
 

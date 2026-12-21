@@ -10,16 +10,23 @@ use relay_rules::presign::Salida;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
+/// The single spelling of the mark: [`marca`] (a fresh salida) and
+/// [`marca_de_recibo`] (rebuilt from a receipt) never drift apart.
+fn formatear(avisos: usize) -> String {
+    if avisos == 0 {
+        "prefirma: ok".to_string()
+    } else {
+        format!("prefirma: ok, {avisos} avisos")
+    }
+}
+
 /// The ONLY mark that fits the mailbox (M-92207); details go to the receipt.
 /// Without a real check (nothing found, nothing detailed) there is no mark.
 pub fn marca(s: &Salida) -> Option<String> {
     if s.detalles.is_empty() && s.avisos.is_empty() && s.devoluciones.is_empty() {
         return None;
     }
-    Some(match s.avisos.len() {
-        0 => "prefirma: ok".to_string(),
-        n => format!("prefirma: ok, {n} avisos"),
-    })
+    Some(formatear(s.avisos.len()))
 }
 
 /// The mark stored on a receipt by [`aplicar`], rebuilt: `None` when it kept
@@ -32,11 +39,7 @@ pub fn marca_de_recibo(data: &Value) -> Option<String> {
         .get("avisos")
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
-    Some(if avisos == 0 {
-        "prefirma: ok".to_string()
-    } else {
-        format!("prefirma: ok, {avisos} avisos")
-    })
+    Some(formatear(avisos))
 }
 
 /// The PR returns to its PM with the literal finding; never to the PO.
@@ -117,7 +120,9 @@ pub fn devolucion(
 
 /// Runs the presign, records details and notices on the receipt (when it
 /// exists) and, with findings that return the PR, sends it back to the PM
-/// and answers `None`: the notice to the PO is not emitted.
+/// and answers `None`: the notice to the PO is not emitted and the receipt
+/// keeps no presign mark, so the delayed signature request cannot mistake
+/// the returned PR for a checked one.
 pub fn aplicar(
     root: &Path,
     entry: &Value,
@@ -126,6 +131,10 @@ pub fn aplicar(
     e: &dyn Entorno,
 ) -> Result<Option<Salida>, String> {
     let s = crate::prefirma::prefirma_de_pr(git, entry, data);
+    if !s.devoluciones.is_empty() {
+        devolucion(root, entry, data, &s, e)?;
+        return Ok(None);
+    }
     if !(s.detalles.is_empty() && s.avisos.is_empty()) {
         if let Some(id) = texto_lleno(entry, "id") {
             PedidoId::nuevo(id).map_err(|x| format!("id inválido ({x})"))?;
@@ -142,10 +151,6 @@ pub fn aplicar(
                 recibo_escritor::actualizar(root, id, &cambio, "registrar-pr")?;
             }
         }
-    }
-    if !s.devoluciones.is_empty() {
-        devolucion(root, entry, data, &s, e)?;
-        return Ok(None);
     }
     Ok(Some(s))
 }
