@@ -173,7 +173,11 @@ fn archivadas(raiz_gestion: &Path) -> Vec<String> {
 }
 
 /// Dead by the archived mark or the liveness owner; unreadable counts as
-/// alive (unknown harness or store reads as alive).
+/// alive (unknown harness or store reads as alive). An idle store row with
+/// no recorded dev process is a supervisor at rest (PM/PO sit between
+/// turns): the registration gate accepts it. `viveza_de` keeps reading
+/// `Inactiva` without a process as `Muerta` for the dev lifecycle
+/// (VIVEZA-INACTIVA-NO-ES-MUERTA); that rule stays in `reacciones.rs`.
 fn muerta(sistema: &impl Entorno, raiz: &Path, fila: &Fila, archivadas: &[String]) -> bool {
     let sesion_viva = fila.sesion.as_deref().unwrap_or("");
     if sesion_viva.is_empty() || archivadas.iter().any(|a| a == sesion_viva) {
@@ -184,7 +188,12 @@ fn muerta(sistema: &impl Entorno, raiz: &Path, fila: &Fila, archivadas: &[String
         relay_harness::sesion::Opencode::del_entorno(sistema),
     );
     let datos = serde_json::json!({"session": sesion_viva, "harness": fila.harness.as_deref()});
-    !relay_engine::efectos_motor::sesion_viva_con(&puerto, &datos)
+    if relay_engine::efectos_motor::sesion_viva_con(&puerto, &datos) {
+        return false;
+    }
+    // No dev process is passed here: an `inactiva` store row is alive.
+    use relay_engine::lanzador::encolar::Puerto as _;
+    puerto.estado(sesion_viva) != Some("inactiva")
 }
 
 /// Rejection with the context the hook needs.
@@ -384,5 +393,87 @@ mod pruebas {
         let tmp = tempfile::tempdir().expect("tempdir");
         let env = falso(&[("HOME", tmp.path().to_str().expect("utf8"))]);
         assert_eq!(ejecutar(&["--help".to_string()], &env), 2);
+    }
+
+    /// A project whose dev marker names `gestion`, with the three generated
+    /// files (no `proyecto.toml`: the generated-tree hash is empty), one
+    /// registry row for `sesion` and an idle store row for it.
+    fn mundo(sesion: &str) -> (tempfile::TempDir, tempfile::TempDir, PathBuf) {
+        let proyecto = tempfile::tempdir().expect("proyecto");
+        let gestion = tempfile::tempdir().expect("gestion");
+        let gitdir = proyecto.path().join(".gitdir");
+        std::fs::create_dir_all(&gitdir).expect("gitdir");
+        std::fs::write(
+            proyecto.path().join(".git"),
+            format!("gitdir: {}\n", gitdir.display()),
+        )
+        .expect("git");
+        std::fs::write(
+            gitdir.join("scrum-dev.json"),
+            serde_json::json!({
+                "directory": proyecto.path().to_str().expect("utf8"),
+                "gestion": gestion.path().to_str().expect("utf8"),
+            })
+            .to_string(),
+        )
+        .expect("marca");
+        let arbol = proyecto.path().join(".agent-relay");
+        std::fs::create_dir_all(&arbol).expect("arbol");
+        for nombre in GENERADOS {
+            std::fs::write(arbol.join(nombre), "generado\n").expect("generado");
+        }
+        std::fs::create_dir_all(gestion.path().join(".sesiones")).expect("sesiones");
+        std::fs::write(
+            gestion.path().join(".sesiones/registro.jsonl"),
+            serde_json::json!({"sesion": sesion, "hash": "", "harness": "opencode"}).to_string()
+                + "\n",
+        )
+        .expect("registro");
+        let db = gestion.path().join("opencode.db");
+        let base = rusqlite::Connection::open(&db).expect("db");
+        base.execute_batch(
+            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, time_archived INTEGER, \
+             time_busy INTEGER, time_idle INTEGER, title TEXT);",
+        )
+        .expect("tabla");
+        base.execute(
+            "INSERT INTO session_v2 VALUES (?1, NULL, 1, 2, 'PM-x')",
+            [sesion],
+        )
+        .expect("fila");
+        drop(base);
+        (proyecto, gestion, db)
+    }
+
+    fn entorno(db: &Path, sesion: &str) -> Falso {
+        falso(&[
+            ("AGENT_RELAY_SESION", sesion),
+            ("OPENCODE_DB", db.to_str().expect("utf8")),
+        ])
+    }
+
+    /// A supervisor at rest: the row is registered, the store keeps it
+    /// `inactiva` and no dev process was recorded. `viveza_de` reads that as
+    /// Muerta for devs; `verificar` must accept it (it did before 346d23cf).
+    #[test]
+    fn una_sesion_registrada_inactiva_sin_proceso_pasa() {
+        let (proyecto, _gestion, db) = mundo("ses_ociosa");
+        let env = entorno(&db, "ses_ociosa");
+        let arg = proyecto.path().to_string_lossy().into_owned();
+        assert_eq!(ejecutar(&[arg], &env), 0);
+    }
+
+    /// The exception is only for an idle row that exists: a session the
+    /// store does not know stays rejected.
+    #[test]
+    fn una_sesion_ausente_de_la_tienda_sigue_rechazando() {
+        let (proyecto, _gestion, db) = mundo("ses_ociosa");
+        let env = entorno(&db, "ses_ociosa");
+        let base = rusqlite::Connection::open(&db).expect("db");
+        base.execute("UPDATE session_v2 SET id = 'ses_otra'", [])
+            .expect("fila");
+        drop(base);
+        let arg = proyecto.path().to_string_lossy().into_owned();
+        assert_eq!(ejecutar(&[arg], &env), 1);
     }
 }
