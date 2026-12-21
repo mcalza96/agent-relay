@@ -691,7 +691,7 @@ fn reconciliar_reads_base_rows() {
 /// closed.
 #[test]
 fn launch_check_reads_base_rows() {
-    use relay_engine::launch_check::refusal;
+    use relay_engine::launch_check::rechazo_de_pedido;
 
     let d = tempfile::tempdir().unwrap();
     let gestion = d.path().join("gestion");
@@ -709,7 +709,7 @@ fn launch_check_reads_base_rows() {
     .unwrap();
     let root = gestion.join("inbox");
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
-    assert!(refusal(&gestion, "DEP-HIJO", false).is_some());
+    assert!(rechazo_de_pedido(&gestion, "DEP-HIJO", Some("DEP-HIJO"), false).is_some());
     stage_row(
         &root,
         "DEP-PRED--PM-x--1",
@@ -718,7 +718,7 @@ fn launch_check_reads_base_rows() {
         json!({"ticket": "DEP-PRED"}),
     );
     assert_eq!(
-        refusal(&gestion, "DEP-HIJO", false),
+        rechazo_de_pedido(&gestion, "DEP-HIJO", Some("DEP-HIJO"), false),
         None,
         "the predecessor derives closed from the base receipt"
     );

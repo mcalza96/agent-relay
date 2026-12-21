@@ -3,7 +3,9 @@
 
 #![allow(clippy::unwrap_used)]
 
-use relay_engine::launch_check::{check_launch, cites_exception, falta_fila, refusal, ticket_of};
+use relay_engine::launch_check::{
+    check_launch, cites_exception, falta_fila, rechazo_de_pedido, ticket_of,
+};
 use std::path::Path;
 
 const HEAD: &str =
@@ -25,7 +27,7 @@ fn gestion(rows: &[(&str, &str, &str)]) -> tempfile::TempDir {
 }
 
 fn check(g: &Path, ticket: &str) -> Option<String> {
-    refusal(g, ticket, false)
+    rechazo_de_pedido(g, ticket, Some(ticket), false).map(|r| r.mensaje(ticket))
 }
 
 fn gestion_con_tickets(rows: &[(&str, &str, &str)], tickets: &[(&str, &str)]) -> tempfile::TempDir {
@@ -62,7 +64,10 @@ fn a_closed_row_refuses_and_a_retry_launches() {
     assert!(check(g.path(), "EJ-C")
         .unwrap()
         .contains("está en «closed»; no es lanzable"));
-    assert_eq!(refusal(g.path(), "EJ-C", true), None);
+    assert_eq!(
+        rechazo_de_pedido(g.path(), "EJ-C", Some("EJ-C"), true),
+        None
+    );
 }
 
 #[test]
@@ -120,6 +125,53 @@ fn references_are_not_predecessors_and_a_missing_one_is_named() {
         check(g.path(), "DEP-HIJO7").unwrap(),
         "dependencia inexistente BAR: corrige la fila"
     );
+}
+
+/// REVISOR-SIN-DEPENDENCIA: Depende orders the dev launch, never the review
+/// of a delivery that already exists. The dev waits; the reviewers launch.
+#[test]
+fn a_review_request_ignores_its_tickets_depende() {
+    let g = gestion(&[
+        ("DEP-PRED", "—", "in progress 2026-11-23"),
+        ("DEP-REV", "depende: DEP-PRED", "pending 2026-11-23"),
+    ]);
+    assert!(check(g.path(), "DEP-REV")
+        .unwrap()
+        .starts_with("DEP-REV no se lanza: predecesor abierto DEP-PRED"));
+    assert_eq!(
+        check_launch(
+            g.path(),
+            "REV-DEP-REV--0123456789ab--inverso",
+            Some("DEP-REV"),
+            false
+        ),
+        None
+    );
+}
+
+/// REVISOR-SIN-DEPENDENCIA: a dependency declared only in the ticket file's
+/// `**Depende de:**` follows the same rule as the STATUS ones: one that
+/// exists nowhere is a typo (`Inexistente`), never an open wait.
+#[test]
+fn a_declared_missing_dependency_is_inexistent_not_open() {
+    let g = gestion_con_tickets(
+        &[("EJ-R", "—", "pending 2026-11-23")],
+        &[("EJ-R", "# EJ-R\n\n**Depende de:** NOPE\n")],
+    );
+    assert_eq!(
+        check(g.path(), "EJ-R").unwrap(),
+        "dependencia inexistente NOPE: corrige la fila"
+    );
+    let abierta = gestion_con_tickets(
+        &[
+            ("OTRO", "—", "in progress 2026-11-23"),
+            ("EJ-R", "—", "pending 2026-11-23"),
+        ],
+        &[("EJ-R", "# EJ-R\n\n**Depende de:** OTRO\n")],
+    );
+    assert!(check(abierta.path(), "EJ-R")
+        .unwrap()
+        .starts_with("EJ-R no se lanza: predecesor abierto OTRO"));
 }
 
 #[test]
@@ -193,8 +245,9 @@ fn semilla_se_rechaza_y_sin_ella_pasa() {
         check(g.path(), "SEM-A").unwrap(),
         "SEM-A es semilla: detalla el ticket y borra `estado: semilla` antes de lanzar"
     );
-    assert!(refusal(g.path(), "SEM-A", true)
+    assert!(rechazo_de_pedido(g.path(), "SEM-A", Some("SEM-A"), true)
         .unwrap()
+        .mensaje("SEM-A")
         .contains("es semilla"));
     // Without the line the same ticket launches (its predecessor is closed).
     let cerrada = gestion_con_tickets(
@@ -241,8 +294,9 @@ fn segundo_hijo_sin_depende_se_rechaza_y_primero_pasa() {
         "HIJO-C es hijo 3 de epic-x/tickets/MADRE.md: declara Depende (al menos el hermano anterior)"
     );
     // `retry` never skips the sibling order.
-    assert!(refusal(g.path(), "HIJO-B", true)
+    assert!(rechazo_de_pedido(g.path(), "HIJO-B", Some("HIJO-B"), true)
         .unwrap()
+        .mensaje("HIJO-B")
         .contains("es hijo 2 de"));
 }
 

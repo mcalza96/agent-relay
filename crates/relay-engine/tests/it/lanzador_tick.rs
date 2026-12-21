@@ -271,8 +271,9 @@ fn an_enqueued_request_launches_on_the_motor_tick_with_a_blocked_board() {
     assert_eq!(m.log, vec!["reclama P1"]);
 }
 
-/// DEPENDIENTE-SE-LANZA-SOLO: a waiting order is skipped silently (never
-/// blocked nor noticed) and launches once its wait is gone; the motor's pass
+/// DEPENDIENTE-SE-LANZA-SOLO: a waiting order is skipped without blocking
+/// and launches once its wait is gone; a discarded predecessor is noticed by
+/// the real tick (espera_dependencia), not by this fake. The motor's pass
 /// drains every released order, the quota re-checked on each tick.
 #[test]
 fn a_waiting_order_is_skipped_silently_and_released_orders_drain() {
@@ -289,7 +290,7 @@ fn a_waiting_order_is_skipped_silently_and_released_orders_drain() {
     assert_eq!(
         m.log,
         vec!["espera P0", "reclama P1"],
-        "a wait neither blocks nor notifies"
+        "a wait does not block; the discard notice belongs to the real tick"
     );
     assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio, "P0 stays queued");
     m.esperando.clear();
