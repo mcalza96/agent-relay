@@ -410,7 +410,9 @@ pub fn alarma_merge_rojo(
                 for (buzon, mid) in enviar_uno(
                     root,
                     e,
-                    "tecnico",
+                    // The `[bloqueo]` text is an escalation: the class
+                    // the PO mailbox admits.
+                    "bloqueo",
                     &texto_pm,
                     ticket,
                     p.pr,
@@ -471,7 +473,9 @@ pub fn alarma_merge_rojo(
         let enviadas = enviar_uno(
             root,
             e,
-            "autorizacion",
+            // Asking the signer to authorize is a decision for the
+            // mailbox that signs/merges (PO-only-action class).
+            "decision",
             &base,
             ticket,
             p.pr,
@@ -501,7 +505,9 @@ pub fn alarma_merge_rojo(
     for (buzon, mid) in enviar_uno(
         root,
         e,
-        "tecnico",
+        // The `[bloqueo]` text is an escalation: the class the PO
+        // mailbox admits.
+        "bloqueo",
         &texto_tec,
         ticket,
         p.pr,
