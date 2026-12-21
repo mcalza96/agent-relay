@@ -1174,7 +1174,7 @@
       "description": "`[supervisor]`: terms of the single supervisor\n(epic-supervisor-unico). Absent table or absent key, the historical\nvalue rules.",
       "properties": {
         "dueno_min": {
-          "description": "Minutes an unanswered escalation waits before the owner hears it\n(30 when absent or not positive). A supervisor whose life cannot be\nverified is not waited for: the owner hears at once.",
+          "description": "Minutes an unanswered escalation waits before the owner hears it\n(30 when absent or not positive). Only a supervisor whose process is\nproven dead is not waited for.",
           "format": "uint64",
           "minimum": 0,
           "type": [

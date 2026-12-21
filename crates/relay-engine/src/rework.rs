@@ -893,6 +893,69 @@ mod pruebas {
     use super::*;
 
     #[test]
+    fn el_pm_del_rework_sale_del_buzon_del_rol_y_nunca_del_nombre_del_rol() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".lanzar")).expect(".lanzar");
+        std::fs::create_dir_all(root.join(".agent-relay")).expect("config dir");
+        std::fs::write(
+            root.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"claude\"\n",
+        )
+        .expect("config");
+        let pedido = "T-1--PM-x--1";
+        std::fs::write(
+            root.join(".lanzar/log"),
+            format!(
+                "{}\n",
+                serde_json::json!({
+                    "id": pedido, "ticket": "T-1",
+                    "project": root.to_string_lossy(),
+                })
+            ),
+        )
+        .expect("launch log");
+        std::fs::write(
+            root.join(".lanzar").join(format!("{pedido}.delivery")),
+            serde_json::json!({"base": "a".repeat(40)}).to_string(),
+        )
+        .expect("receipt");
+        let d = datos(root, pedido).expect("datos");
+        assert_eq!(
+            d.pm, "claude",
+            "the po role resolves to its mailbox, never to its name"
+        );
+    }
+
+    /// Without `[roles.po]` the resolver still answers the historic `PO`, and
+    /// the rework takes that mailbox: the fallback is not left untested.
+    #[test]
+    fn sin_config_el_pm_del_rework_cae_al_po_historico() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".lanzar")).expect(".lanzar");
+        let pedido = "T-2--PM-x--1";
+        std::fs::write(
+            root.join(".lanzar/log"),
+            format!(
+                "{}\n",
+                serde_json::json!({
+                    "id": pedido, "ticket": "T-2",
+                    "project": root.to_string_lossy(),
+                })
+            ),
+        )
+        .expect("launch log");
+        std::fs::write(
+            root.join(".lanzar").join(format!("{pedido}.delivery")),
+            serde_json::json!({"base": "b".repeat(40)}).to_string(),
+        )
+        .expect("receipt");
+        let d = datos(root, pedido).expect("datos");
+        assert_eq!(d.pm, "PO", "no [roles.po]: the historic PO mailbox");
+    }
+
+    #[test]
     fn un_motivo_de_revision_se_parte_en_lente_ubicacion_y_evidencia() {
         let h = lineas_de_hallazgo(
             "los revisores devuelven el head abc:\n\
