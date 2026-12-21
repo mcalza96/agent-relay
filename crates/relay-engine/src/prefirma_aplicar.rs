@@ -133,6 +133,20 @@ pub fn aplicar(
     let s = crate::prefirma::prefirma_de_pr(git, entry, data);
     if !s.devoluciones.is_empty() {
         devolucion(root, entry, data, &s, e)?;
+        // A mark stamped by an earlier head must not survive the return:
+        // `vigente.extend` in the receipt writer keeps keys nobody removes,
+        // and `marca_de_recibo` does not look at the head, so without this
+        // removal a returned PR would still skip the presign.
+        if let Some(id) = texto_lleno(entry, "id") {
+            PedidoId::nuevo(id).map_err(|x| format!("id inválido ({x})"))?;
+            if crate::receipt_base::estado_fila(root, id).is_some() {
+                let cambio = Cambio {
+                    quitar: vec!["prefirma".to_string()],
+                    ..Cambio::default()
+                };
+                recibo_escritor::actualizar(root, id, &cambio, "registrar-pr")?;
+            }
+        }
         return Ok(None);
     }
     if !(s.detalles.is_empty() && s.avisos.is_empty()) {
