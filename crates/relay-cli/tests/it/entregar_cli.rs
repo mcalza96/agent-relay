@@ -57,8 +57,10 @@ impl Mundo {
     }
 
     /// An analysis-only order: the delivered commit is empty (its report
-    /// lives in the gestion), so `entregar` must close it without PR or
-    /// gate (CAUSAS-Y-DESCARTE, Agregado 2026-12-20).
+    /// lives in the gestion), so `entregar` records it marked `sin_diff`
+    /// without PR or gate and leaves the close to the motor
+    /// (CAUSAS-Y-DESCARTE, Agregado 2026-12-20): `entregar` runs inside
+    /// the live dev's turn, and `cerrar` demands an idle session.
     fn nuevo_sin_diff() -> Result<Self, String> {
         Self::nuevo_inner(true)
     }
@@ -316,19 +318,22 @@ fn native_entregar_enqueues_the_gate() -> Result<(), String> {
     Ok(())
 }
 
-/// An analysis-only delivery (empty commit) closes as delivered with no
-/// PR and no gate run: the receipt lands `closed` and the worktree-retire
-/// effect of the close takes the directory (CAUSAS-Y-DESCARTE).
+/// An analysis-only delivery (empty commit) is recorded marked
+/// `sin_diff` with no PR and no gate run, and is NOT closed in this turn:
+/// `entregar` runs inside the live dev's session and `cerrar` demands an
+/// idle one, so the motor closes it after the session ends
+/// (CAUSAS-Y-DESCARTE). The worktree stays put until then.
 #[test]
-fn entregar_sin_diff_cierra_sin_pr_ni_gate() -> Result<(), String> {
+fn entregar_sin_diff_marca_y_no_cierra_en_el_turno() -> Result<(), String> {
     let m = Mundo::nuevo_sin_diff()?;
     let (rc, out, err) = m.entregar(ID, &["--commit", &m.tip.clone()]);
     assert_eq!(rc, 0, "{out}{err}");
     let recibo = relay_log::receipt_at(&m.root, ID).ok_or("falta el recibo")?;
-    assert_eq!(recibo["status"], json!("closed"), "{recibo}");
+    assert_eq!(recibo["status"], json!("delivered"), "{recibo}");
+    assert_eq!(recibo["sin_diff"], json!(true), "{recibo}");
     assert_eq!(recibo["commit"], json!(m.tip), "{recibo}");
     assert!(recibo.get("pr").is_none(), "sin PR registrada: {recibo}");
-    assert!(!m.dir.exists(), "el cierre retira el worktree");
+    assert!(m.dir.exists(), "el cierre del motor retira el worktree");
     Ok(())
 }
 

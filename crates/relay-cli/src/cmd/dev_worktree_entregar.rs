@@ -150,9 +150,12 @@ fn entregar(
     }
     // CAUSAS-Y-DESCARTE (Agregado 2026-12-20): an analysis-only order
     // delivers an empty commit whose report lives in the gestion. With no
-    // diff there is nothing to gate or to PR: register the delivery and
-    // close it at once (the close retires the worktree; the branch stays
-    // while its empty tip is local-only, by the usual rule).
+    // diff there is nothing to gate or to PR: register the delivery marked
+    // `sin_diff` and return it. The close is the motor's, once this dev
+    // session has ended: `cerrar` demands an idle session and `entregar`
+    // runs inside the live dev's own turn, so closing here always failed.
+    // The motor's reconciler closes marked receipts and its registrar
+    // rule skips them, so no PR ever opens for one.
     let sin_diff = !revisar
         && !probar
         && git
@@ -162,13 +165,7 @@ fn entregar(
             )
             .is_ok_and(|o| o.trim().is_empty());
     if sin_diff {
-        let _recibo = pasos::completar(root, id, &sha, "sin-diff")?;
-        let main_sha = git
-            .correr(&project, &["rev-parse", pasos::MAIN])
-            .map_err(|e| e.to_string())?
-            .trim()
-            .to_string();
-        return relay_engine::cierre::cerrar(root, id, &main_sha, false);
+        return pasos::completar(root, id, &sha, "sin-diff");
     }
     if !veredicto {
         let rapidas = quick(&project, &dir)?;

@@ -1015,6 +1015,14 @@ pub(crate) fn registrar_entrega(
         }
     }
     campos.insert("commit".into(), Value::String(sha.to_string()));
+    if nombre_puerta == "sin-diff" {
+        // CAUSAS-Y-DESCARTE: an analysis-only delivery. The mark is how
+        // the motor finds it later: its registrar rule skips marked
+        // receipts (no PR ever opens) and its reconciler closes them
+        // once the dev session has ended (`entregar` cannot close here:
+        // it runs inside that live session).
+        campos.insert("sin_diff".into(), Value::Bool(true));
+    }
     if let Some(nota) = nota_mapas {
         campos.insert("mapas".into(), Value::String(nota));
     }

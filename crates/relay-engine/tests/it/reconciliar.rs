@@ -98,6 +98,27 @@ fn pedido_suelto_mergeado_se_cierra() {
     );
 }
 
+/// CAUSAS-Y-DESCARTE: a `sin_diff` delivery has no PR and its empty
+/// commit is off main, but its launch base is in main: the motor closes
+/// it with that base as `--integrado`, once the dev session has ended.
+#[test]
+fn sin_diff_sin_pr_se_cierra_con_su_base() {
+    let recibos = [recibo(
+        "P1",
+        json!({"sin_diff": true, "base": SHA, "commit": "e".repeat(40)}),
+    )];
+    assert_eq!(
+        decidir(&recibos, &doble()),
+        [Efecto::Cerrar {
+            id: "P1".into(),
+            sha: SHA.into()
+        }]
+    );
+    // Without the mark, a base in main alone closes nothing.
+    let recibos = [recibo("P1", json!({"base": SHA, "commit": "e".repeat(40)}))];
+    assert!(decidir(&recibos, &doble()).is_empty());
+}
+
 #[test]
 fn fuera_de_main_y_cerrados_no_se_tocan() {
     let recibos = [

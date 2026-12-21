@@ -193,6 +193,23 @@ fn motor_apagado_final_retenido_o_sin_lanzamiento_no_tocan_el_recibo() {
     assert!(celda.borrow().calls.is_empty());
 }
 
+/// CAUSAS-Y-DESCARTE: a `sin_diff` delivery never opens a PR; the pass
+/// leaves it for the reconciler, which closes it after the dev ends.
+#[test]
+fn un_recibo_sin_diff_no_abre_pr() {
+    let (m, _) = correr(
+        FakeWorld {
+            secured: Some((42, "f00d".into())),
+            ..mundo()
+        },
+        uno("r1", recibo("r1", json!({"sin_diff": true}))),
+        vec![("r1".to_string(), entrada("r1", json!({})))],
+        AHORA,
+        Efe::default(),
+    );
+    assert!(m.calls.is_empty(), "sin PR para un sin_diff: {:?}", m.calls);
+}
+
 #[test]
 fn excepcion_avisa_una_vez_por_regla_y_commit() {
     let correr_una = |efe: Efe| {

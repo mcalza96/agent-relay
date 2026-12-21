@@ -82,6 +82,22 @@ struct Lecturas<'m> {
     procesados: &'m std::collections::HashSet<String>,
 }
 
+/// Whether another live delivered receipt owns PR `pr` of `proyecto`:
+/// the delivered receipts of the PR come from the one reader
+/// ([`relay_request::recibos::pedidos_de_pr`]), filtered by project
+/// because PR numbers are per repo (CAUSAS-Y-DESCARTE).
+fn otra_viva_de_la_pr(raiz: &Path, pedido: &str, pr: u64, proyecto: &str) -> bool {
+    relay_request::recibos::pedidos_de_pr(raiz, pr)
+        .into_iter()
+        .filter(|id| id != pedido)
+        .any(|id| {
+            crate::receipt_base::show(raiz, &id)
+                .and_then(|d| d.get("project").and_then(Value::as_str).map(str::to_string))
+                .as_deref()
+                == Some(proyecto)
+        })
+}
+
 impl Ejecutor for EfectosMotor<'_> {
     /// The one liveness owner (VIVEZA-RESTO): see [`sesion_viva`].
     fn dev_vivo(&self, registro: &Value) -> bool {
@@ -152,16 +168,7 @@ impl Ejecutor for EfectosMotor<'_> {
         }
         // A newer live receipt of the same PR owns it: closing would kill the
         // rework that replaced this request.
-        let otra_viva = relay_log::receipts_at(self.raiz)
-            .into_iter()
-            .any(|(id, d)| {
-                id != pedido
-                    && d.get("pr").and_then(Value::as_u64) == Some(pr)
-                    && !relay_log::consultas::es_final(
-                        d.get("status").and_then(Value::as_str).unwrap_or(""),
-                    )
-            });
-        if otra_viva {
+        if otra_viva_de_la_pr(self.raiz, pedido, pr, proyecto) {
             return Ok(());
         }
         let mut gh = relay_git::GhCli;
@@ -602,6 +609,39 @@ mod tests {
             .map(|(rol, buzon)| format!("[roles.{rol}]\nbuzon = \"{buzon}\"\n"))
             .collect();
         std::fs::write(dir.join("proyecto.toml"), texto).unwrap();
+    }
+
+    /// CAUSAS-Y-DESCARTE: PR numbers are per repo, so a delivered receipt
+    /// of the same number in another project does not own this PR; only
+    /// one in the same project blocks closing it.
+    #[test]
+    fn otra_viva_de_la_pr_exige_el_mismo_proyecto() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("inbox");
+        let escribir = |id: &str, proyecto: &str| {
+            let ruta = relay_log::live_receipt_path(&inbox, id);
+            std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+            std::fs::write(
+                ruta,
+                json!({"id": id, "status": "delivered", "pr": 7, "project": proyecto}).to_string(),
+            )
+            .unwrap();
+        };
+        escribir("P-viejo", "/repo-a");
+        escribir("P-ajeno", "/repo-b");
+        assert!(
+            !otra_viva_de_la_pr(&inbox, "P-viejo", 7, "/repo-a"),
+            "la PR 7 de otro repo no bloquea el cierre"
+        );
+        escribir("P-nuevo", "/repo-a");
+        assert!(
+            otra_viva_de_la_pr(&inbox, "P-viejo", 7, "/repo-a"),
+            "una entrega viva de la misma PR en el mismo proyecto sí"
+        );
+        assert!(
+            !otra_viva_de_la_pr(&inbox, "P-ajeno", 7, "/repo-b"),
+            "el único recibo de repo-b es el propio: no se bloquea a sí mismo"
+        );
     }
 
     #[test]

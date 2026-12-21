@@ -359,8 +359,10 @@ impl Regla for Registrar<'_> {
         }
         // An own request (`propio`) has no worktree: its PR already exists
         // and `registrar-pr --pedido-propio` records it right after the
-        // delivery, so the motor never registers it.
-        Ok(!verdadero(datos, "pr") && !verdadero(datos, "propio"))
+        // delivery, so the motor never registers it. A `sin_diff` delivery
+        // (CAUSAS-Y-DESCARTE) never gets a PR either: the reconciler
+        // closes it once the dev session has ended.
+        Ok(!verdadero(datos, "pr") && !verdadero(datos, "propio") && !verdadero(datos, "sin_diff"))
     }
 
     fn avanzar(
