@@ -76,6 +76,15 @@ pub fn config_solo_lectura(expected: &str) -> String {
 /// The argv (without the prompt) that starts the dev titled `titulo`, with
 /// the MCP servers of `herramientas` in its config.
 ///
+/// Every launch runs on a private server (`--standalone`), never on the
+/// shared background service (TMP-DEV-SE-ACUMULA): a service shell would
+/// inherit the service process's environment, so the dev's own `TMPDIR`
+/// (inside its worktree, `recursos::dev_tmpdir`) and the allowlisted child
+/// env the launcher resolved would not be what its shell sees. With a
+/// private server the client process the launcher spawned — `env_clear`
+/// plus exactly that env — is the server, so its env is the shell's by
+/// construction.
+///
 /// With the read-only `perfil`, `expected` (the output path) is required and
 /// no MCP server is added: that profile allows nothing but its output.
 pub fn comando(
@@ -95,6 +104,7 @@ pub fn comando(
                     config_lanzamiento(herramientas)
                 ),
                 binario.to_string(),
+                "--standalone".to_string(),
                 "run".into(),
             ],
             banderas.to_vec(),
