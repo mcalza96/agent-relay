@@ -152,23 +152,43 @@ pub(crate) fn acotar_con(texto: &str, max_lineas: usize, max_chars: usize, marca
     salida
 }
 
-/// The orphan detector over base..head, bounded; a missing mcview is said,
-/// not hidden.
-fn huerfanas(workdir: &Path, base: &str) -> String {
+/// The orphan detector over base..head, bounded, plus its parsed output
+/// when it is JSON; a missing mcview is said, not hidden. Run once per
+/// round: every lens of the head reads the same output.
+fn huerfanas(workdir: &Path, base: &str) -> (String, Option<Value>) {
     let salida = std::process::Command::new("mcview")
         .args(["--json", "--diff", base])
         .current_dir(workdir)
         .stdin(std::process::Stdio::null())
         .output();
     match salida {
-        Ok(o) if o.status.success() => acotar(&String::from_utf8_lossy(&o.stdout), 200, 40_000),
-        Ok(o) => format!(
-            "(mcview salió {}: {})",
-            o.status,
-            String::from_utf8_lossy(&o.stderr).trim()
+        Ok(o) if o.status.success() => {
+            let texto = String::from_utf8_lossy(&o.stdout);
+            (
+                acotar(&texto, 200, 40_000),
+                serde_json::from_str(texto.trim()).ok(),
+            )
+        }
+        Ok(o) => (
+            format!(
+                "(mcview salió {}: {})",
+                o.status,
+                String::from_utf8_lossy(&o.stderr).trim()
+            ),
+            None,
         ),
-        Err(e) => format!("(mcview no disponible: {e})"),
+        Err(e) => (format!("(mcview no disponible: {e})"), None),
     }
+}
+
+/// The changed-code section of the prompt: the functions the delivery
+/// asked the dev about and the dev's answer (LENTE-VERIFICA).
+fn cambios(e: &Encargo<'_>, salida: Option<&Value>) -> String {
+    let afectadas = salida.map(crate::llamadores::de_diff).unwrap_or_default();
+    let reporte =
+        crate::decisiones_entrega::ruta_reporte(&json!({"gestion": e.gestion, "ticket": e.ticket}))
+            .and_then(|r| std::fs::read_to_string(r).ok());
+    crate::llamadores::para_revisar(&afectadas, reporte.as_deref())
 }
 
 /// The guide of one lens (English, the prompt's language).
@@ -185,11 +205,15 @@ assertion the diff removes from a test file: one `candados` entry per removed as
 the code it covered has no use left (`usos` 0), `covers_live` when that code is still live. Never \
 classify an assertion you did not see removed."
             .to_string(),
-        LENTE_COMPORTAMIENTO => "Behavior, four passes over the diff. (1) Duplicates: a new \
-function that already exists elsewhere in the repo for the same purpose, under any shape (search \
-by purpose, not only by name). (2) Edge cases the change gets wrong: empty, one element, error \
-path, boundary. (3) Mixed changes: unrelated edits hidden in the same commit. (4) Claims: what the \
-commit message says it does versus what the diff actually does."
+        LENTE_COMPORTAMIENTO => "Behavior: verify, do not explore. The section «Changed code» \
+lists every existing function whose body the diff changed and that is called from outside the \
+diff, with the dev's answer for each. (1) For each listed function, read its listed callers and \
+check the dev's answer: does every caller still get what it needs from the new behavior? (2) Edge \
+cases of the functions the diff changes or adds: empty, one element, error path, boundary, and \
+the other arms of a `match` or `if` the diff touched. (3) Mixed changes: unrelated edits hidden in \
+the same commit. (4) Claims: what the commit message says it does versus what the diff does. Do \
+not search the repository for duplicates: the delivery already checked them. Read the diff, the \
+listed callers and the files they name; search wider only to confirm a finding you already have."
             .to_string(),
         LENTE_NUCLEO => "Core lens: the SU-2 invariants, checked against the diff and the files \
 it touches. (1) Events as the single truth: every state change is an event written through the \
@@ -292,6 +316,8 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
     let ya: Vec<relay_log::QueueEntry> = entradas(e.root);
     let mut ids = Vec::new();
     let cuando = crate::consumidor::ahora_iso();
+    // One diff and one mcview run per round, shared by its lenses.
+    let mut ronda: Option<(String, String, String)> = None;
     for lente in &lentes {
         let id = id(e.pedido, e.head, lente);
         if ya.iter().any(|x| {
@@ -303,12 +329,15 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
         }
         let salida = dir.join(format!("{id}.json"));
         let prompt = dir.join(format!("{id}.prompt.md"));
-        let (guia, diff, huer, destino) = (
-            lente_guia(lente),
-            diff_acotado(git, e.workdir, e.base, e.head),
-            huerfanas(e.workdir, e.base),
-            salida.to_string_lossy().to_string(),
-        );
+        let (guia, destino) = (lente_guia(lente), salida.to_string_lossy().to_string());
+        let (diff, huer, cambios) = ronda.get_or_insert_with(|| {
+            let (huer, json) = huerfanas(e.workdir, e.base);
+            (
+                diff_acotado(git, e.workdir, e.base, e.head),
+                huer,
+                cambios(e, json.as_ref()),
+            )
+        });
         let texto = render(
             PLANTILLA,
             &[
@@ -318,8 +347,9 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
                 ("head", e.head),
                 ("lente", lente),
                 ("lente_guia", &guia),
-                ("diff", &diff),
-                ("huerfanas", &huer),
+                ("diff", diff),
+                ("huerfanas", huer),
+                ("cambios", cambios),
                 ("salida", &destino),
             ],
         );
@@ -2367,6 +2397,19 @@ mod pruebas {
         assert!(!PLANTILLA.contains("the guard blocks"));
     }
 
+    // LENTE-VERIFICA: the behavior lens checks the listed callers and the
+    // dev's answers; the duplicate hunt belongs to the delivery map.
+    #[test]
+    fn the_behavior_guide_verifies_and_does_not_hunt_duplicates() {
+        let guia = lente_guia(LENTE_COMPORTAMIENTO);
+        assert!(guia.contains("Changed code"), "{guia}");
+        assert!(
+            guia.contains("Do not search the repository for duplicates"),
+            "{guia}"
+        );
+        assert!(!guia.contains("search by purpose"), "{guia}");
+    }
+
     // LENTE-NUCLEO (d): la guía cita los invariantes de SU-2, exige
     // archivo:línea por hallazgo y no nombra harness (el núcleo es agnóstico).
     #[test]
@@ -2426,6 +2469,7 @@ mod pruebas {
             assert!(prompt.contains("TO: revisor-T-1"), "{prompt}");
             assert!(prompt.contains(&h), "the head is in the prompt");
             assert!(!prompt.contains("{{"), "no placeholder survives:\n{prompt}");
+            assert!(prompt.contains("## Changed code"), "{prompt}");
         }
         // Idempotent: the same head is not queued twice.
         encolar(&cfg(), &encargo(&c, &h), &GitCli).unwrap();

@@ -28,12 +28,8 @@ use relay_core::json::texto;
 fn falla(motivo: &str) -> i32 {
     // ENTREGAR-UNA-VEZ: el trailer repite la regla, así `| tail` sigue
     // mostrando la causa en vez de una línea genérica.
-    let regla = motivo.lines().find_map(|l| {
-        let inicio = l.find("[regla:")?;
-        let resto = &l[inicio + 7..];
-        let fin = resto.find(']')?;
-        Some(resto[..fin].to_string())
-    });
+    let regla = crate::tiempos::regla_de(motivo);
+    crate::tiempos::anotar_fallo(motivo);
     match regla {
         Some(r) => eprintln!(
             "error: {motivo}\nNo retires manualmente la entrega [regla:{r}]. Usa el inbox registrado y conserva el error completo (sin ocultarlo con tail)."

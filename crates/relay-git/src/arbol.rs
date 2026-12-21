@@ -57,6 +57,7 @@ impl Git for GitCli {
             detalle: e.to_string(),
         })?;
         if !salida.status.success() {
+            relay_core::medida::externo_fallo("git");
             return Err(Error::Git {
                 args: args.join(" "),
                 detalle: String::from_utf8_lossy(&salida.stderr).trim().to_string(),
@@ -88,6 +89,7 @@ impl Git for GitCli {
             detalle: e.to_string(),
         })?;
         if !salida.status.success() {
+            relay_core::medida::externo_fallo("git");
             return Err(Error::Git {
                 args: args.join(" "),
                 detalle: String::from_utf8_lossy(&salida.stderr).trim().to_string(),

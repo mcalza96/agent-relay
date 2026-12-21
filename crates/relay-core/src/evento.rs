@@ -240,6 +240,17 @@ pub enum Evento {
         actor: Actor,
         en: Instante,
     },
+    /// A return undone before its rework started (DEVOLUCION-ANULADA): the
+    /// unstarted attempt `intento` is dropped and the order goes back to
+    /// its PR on `head`, the head the return wrongly refused.
+    DevolucionAnulada {
+        pedido: PedidoId,
+        intento: IntentoId,
+        head: Sha,
+        motivo: String,
+        actor: Actor,
+        en: Instante,
+    },
     /// Cierre histórico del reconcile: la proyección viva converge al
     /// final que el recibo ya dice. Solo `reconcile` lo emite (con el
     /// recibo final como testigo y su motivo); los caminos vivos
@@ -514,6 +525,7 @@ impl Evento {
             | Self::Descartado { pedido, .. }
             | Self::Escalated { pedido, .. }
             | Self::Reintentado { pedido, .. }
+            | Self::DevolucionAnulada { pedido, .. }
             | Self::CierreHistorico { pedido, .. }
             | Self::GateTerminado { pedido, .. }
             | Self::Revisado { pedido, .. }
@@ -543,6 +555,7 @@ impl Evento {
             Self::Descartado { .. } => "Descartado",
             Self::Escalated { .. } => "Escalated",
             Self::Reintentado { .. } => "Reintentado",
+            Self::DevolucionAnulada { .. } => "DevolucionAnulada",
             Self::CierreHistorico { .. } => "CierreHistorico",
             Self::GateTerminado { .. } => "GateTerminado",
             Self::Revisado { .. } => "Revisado",
