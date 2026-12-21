@@ -613,6 +613,14 @@ pub(crate) fn revisar_duplicados(
     let base = base_de_entrega(&GitCli, &project, entry, sha);
     let resultado = relay_engine::mapa::duplicados(cfg.as_ref(), &worktree, &base);
     relay_engine::mapa::registrar(root, &resultado);
+    // ALCANCE-SOMBRA (owner 2026-12-21): the delivery's scope from the
+    // same diff, recorded only; the cap that blocks comes from these rows.
+    if let Some(cambiados) = &resultado.cambiados {
+        let globs = relay_engine::prefirma::globs_de(&project);
+        let alcance =
+            relay_engine::alcance::medir(cambiados, |r| relay_rules::red::es_test(r, &globs));
+        relay_engine::alcance::registrar(root, id, sha, &alcance);
+    }
     let ticket = relay_engine::launch_check::ticket_of(id, Some(texto(entry, "ticket")));
     let gestion_entry = texto(entry, "gestion");
     let gestion_ref = if gestion_entry.is_empty() {

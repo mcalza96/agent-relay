@@ -548,6 +548,9 @@ pub struct Resultado {
     /// Changed function bodies with callers outside the diff (structured
     /// output with `changed_symbols` only; LLAMADORES-CHANGED-SYMBOLS).
     pub llamadores: Vec<crate::llamadores::Afectada>,
+    /// Every changed symbol, for the shadow scope measurement
+    /// (ALCANCE-SOMBRA); `None` without `changed_symbols`.
+    pub cambiados: Option<Vec<crate::alcance::Cambiado>>,
 }
 
 /// One new function the duplicate command paired with an existing
@@ -643,6 +646,7 @@ pub fn duplicados(cfg: Option<&MapaCfg>, worktree: &str, base: &str) -> Resultad
             cuerpo,
             gemelos: Vec::new(),
             llamadores: Vec::new(),
+            cambiados: None,
         }
     };
     let Some(cfg) = cfg else {
@@ -669,13 +673,12 @@ pub fn duplicados(cfg: Option<&MapaCfg>, worktree: &str, base: &str) -> Resultad
                         .join("\n")
                 };
                 let chars = cuerpo.chars().count();
-                let llamadores = serde_json::from_str(salida.trim())
-                    .map(|v| crate::llamadores::de_diff(&v))
-                    .unwrap_or_default();
+                let valor: Value = serde_json::from_str(salida.trim()).unwrap_or(Value::Null);
                 return Resultado {
                     candidatos: gemelos.len(),
                     gemelos,
-                    llamadores,
+                    llamadores: crate::llamadores::de_diff(&valor),
+                    cambiados: crate::alcance::cambiados(&valor),
                     ..fin(&programa, 0, chars, None, Some(cuerpo))
                 };
             }
@@ -1914,6 +1917,7 @@ mod pruebas {
             cuerpo: cuerpo.map(str::to_string),
             gemelos: Vec::new(),
             llamadores: Vec::new(),
+            cambiados: None,
         }
     }
 
