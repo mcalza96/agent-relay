@@ -63,7 +63,27 @@ pub struct Opencode {
     /// Start (epoch ms) of the oldest live `opencode serve`, when known: a
     /// dev turn the wake resumed runs there, with no `opencode run` of its own.
     servicio_desde: Option<i64>,
+    /// How to learn which sessions the service runs right now
+    /// (`session.active`): asked only when a dev turn's reading depends on
+    /// it (see [`Self::con_activas`]).
+    activas: Activas,
 }
+
+/// Source of the service's running sessions for the orphaned-dev rule.
+#[derive(Debug, Clone)]
+pub enum Activas {
+    /// Not bound: the service rule keeps the stored busy reading.
+    Desconocidas,
+    /// Ask `<binario> api session.active` once per [`Opencode::estados`] pass.
+    Consultar(String),
+    /// A fixed answer (`None`: the service did not answer), for tests.
+    Fijas(Option<Vec<String>>),
+}
+
+/// A turn that wrote nothing to the store for this long is not streaming:
+/// only then may the service's list overrule the busy mark. A safety margin
+/// against reading a live turn idle, not the decision itself.
+const SIN_ESCRITURA_MS: i64 = 5 * 60 * 1000;
 
 impl Opencode {
     /// Store at `db`.
@@ -73,6 +93,7 @@ impl Opencode {
             db: db.into(),
             corridas: None,
             servicio_desde: None,
+            activas: Activas::Desconocidas,
         }
     }
 
@@ -93,7 +114,8 @@ impl Opencode {
         Some(
             Self::en(db)
                 .con_procesos(foto.as_ref().map(|f| f.corridas.clone()))
-                .con_servicio(foto.and_then(|f| f.servicio_desde_ms)),
+                .con_servicio(foto.and_then(|f| f.servicio_desde_ms))
+                .con_activas(Activas::Consultar(crate::lanzar_opencode::binario())),
         )
     }
 
@@ -132,6 +154,21 @@ impl Opencode {
     #[must_use]
     pub fn con_servicio(mut self, desde_ms: Option<i64>) -> Self {
         self.servicio_desde = desde_ms;
+        self
+    }
+
+    /// Bind the service's running-session list. A dev turn that began after
+    /// the service started, with no `opencode run` of its own, runs in the
+    /// service only if the service lists it: one it does not list, and that
+    /// wrote nothing for [`SIN_ESCRITURA_MS`], lost its turn (an aborted
+    /// tool, a service restart) and reads [`Estado::Inactiva`]. Without an
+    /// answer the busy reading stays (fail-closed).
+    /// 2026-12-21: ORIGEN-EN-LA-ESCRITURA's aborted `entregar` and the
+    /// TUF-11 restart (#2288) left sessions busy for hours, blocking
+    /// `detener`, `descartar --detener` and `cerrar`.
+    #[must_use]
+    pub fn con_activas(mut self, activas: Activas) -> Self {
+        self.activas = activas;
         self
     }
 }
@@ -718,15 +755,30 @@ fn es_servicio(linea: &str) -> bool {
 
 impl Opencode {
     /// A dev session (`dev …`) busy since `ocupada_ms` with no live
-    /// `opencode run` carrying its title and no live service old enough to
-    /// be running that turn.
-    fn sin_corrida(&self, titulo: Option<&str>, ocupada_ms: i64) -> bool {
+    /// `opencode run` carrying its title, and either no live service old
+    /// enough to be running that turn or a service that does not list it
+    /// (with no store write for [`SIN_ESCRITURA_MS`]). `activas` is the
+    /// service's answer, asked lazily by the caller.
+    fn sin_corrida(
+        &self,
+        id: &str,
+        titulo: Option<&str>,
+        ocupada_ms: i64,
+        escrita: &dyn Fn(&str) -> Option<i64>,
+        activas: &mut dyn FnMut() -> Option<Vec<String>>,
+    ) -> bool {
         let (Some(corridas), Some(titulo)) = (&self.corridas, titulo) else {
             return false;
         };
-        titulo.starts_with("dev ")
-            && !corridas.iter().any(|c| c.contains(titulo))
-            && !self.servicio_desde.is_some_and(|s| s <= ocupada_ms)
+        if !titulo.starts_with("dev ") || corridas.iter().any(|c| c.contains(titulo)) {
+            return false;
+        }
+        if !self.servicio_desde.is_some_and(|s| s <= ocupada_ms) {
+            return true;
+        }
+        let escrita_ms = escrita(id).unwrap_or(ocupada_ms).max(ocupada_ms);
+        let quieta = relay_core::entorno::epoch_now_millis() - escrita_ms >= SIN_ESCRITURA_MS;
+        quieta && activas().is_some_and(|a| !a.iter().any(|s| s == id))
     }
 }
 
@@ -783,11 +835,33 @@ impl Opencode {
             })
             .map(|rs| rs.filter_map(Result::ok).collect())
             .unwrap_or_default();
+        // One `session.active` call per pass, only if a row needs it.
+        let mut respuesta: Option<Option<Vec<String>>> = None;
+        let mut activas = || {
+            respuesta
+                .get_or_insert_with(|| match &self.activas {
+                    Activas::Desconocidas => None,
+                    Activas::Consultar(binario) => activas_opencode(binario),
+                    Activas::Fijas(lista) => lista.clone(),
+                })
+                .clone()
+        };
+        // Last store write of one session; a store without the column
+        // (old fixtures) reads as the busy mark itself.
+        let escrita = |id: &str| -> Option<i64> {
+            db.query_row(
+                "select time_updated from session_v2 where id = ?1",
+                [id],
+                |f| f.get::<_, Option<i64>>(0),
+            )
+            .ok()
+            .flatten()
+        };
         for (id, archivado, ocupada, libre, titulo) in filas {
             let estado = match (archivado, ocupada, libre) {
                 (Some(_), _, _) => Estado::Muerta,
                 (None, Some(b), l) if b > l.unwrap_or(0) => {
-                    if self.sin_corrida(titulo.as_deref(), b) {
+                    if self.sin_corrida(&id, titulo.as_deref(), b, &escrita, &mut activas) {
                         Estado::Inactiva
                     } else {
                         Estado::Ocupada
