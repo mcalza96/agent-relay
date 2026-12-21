@@ -225,7 +225,7 @@ impl Mundo {
             .env("PATH", path)
             .env("HOME", &self.home)
             .env("SCRUM_SKILL", &self.skill)
-            .env("SCRUM_TEST_REPO", "1")
+            .env("AGENT_RELAY_TEST_REPO", "1")
             .env("AGENT_RELAY_DIR", &self.casa)
             .env_remove("AGENT_RELAY_BUZON")
             .env_remove("CLAUDE_CODE_SESSION_ID")

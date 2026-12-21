@@ -17,12 +17,12 @@ use serde_json::{json, Map, Value};
 
 use crate::Error;
 
-/// Estados finales: no cuentan como vivos. Ambas grafías cuentan;
-/// [`normalizar`] las unifica y los lectores comparan la forma normalizada.
-pub const FINALES: &[&str] = &["closed", "discarded", "superseded", "dropped"];
-
-/// Estados finales en grafía canónica.
-pub const FINALES_CANONICOS: &[&str] = &["integrated", "superseded", "discarded", "closed"];
+/// Estados finales en grafía canónica: las grafías de recibo de los
+/// estados terminales de `relay_core::estado::Estado::es_terminal`, el
+/// único dueño del conjunto. Solo alimenta el SQL ([`finales_sql`], que
+/// suma las grafías viejas vía [`estados_sql`]); el veredicto en código
+/// es [`es_final`], construido sobre `es_terminal`.
+pub const FINALES_CANONICOS: &[&str] = &["closed", "superseded", "discarded"];
 
 /// Una grafía vieja a la canónica (`descartado` → `discarded`,
 /// `bloqueado` → `blocked`, `cerrado` → `closed`, `dropped` → `discarded`).
@@ -79,7 +79,7 @@ fn normalizar_ts(fila: &mut Value) {
 }
 
 /// Toda grafía de `estados` (canónica o vieja), citada para SQL:
-/// `'integrated', 'superseded', …`. Las consultas la derivan de aquí en vez
+/// `'closed', 'cerrado', …`. Las consultas la derivan de aquí en vez
 /// de repetir la lista.
 pub(crate) fn estados_sql(estados: &[&str]) -> String {
     estados
@@ -103,11 +103,14 @@ pub(crate) fn finales_sql() -> String {
     estados_sql(FINALES_CANONICOS)
 }
 
-/// ¿Estado final? Compara la forma normalizada: `descartado` y `discarded`
-/// cuentan igual, sin listas gemelas en cada lector.
+/// ¿Estado final? Traduce la grafía de recibo al estado del enum con el
+/// traductor común y pregunta a `Estado::es_terminal`, el único dueño
+/// del conjunto: `descartado`, `dropped` y `discarded` cuentan igual,
+/// sin listas gemelas en cada lector. Lo desconocido no es final.
 #[must_use]
 pub fn es_final(estado: &str) -> bool {
-    FINALES_CANONICOS.contains(&normalizar(estado))
+    relay_core::estado::Estado::desde_legacy(normalizar(estado), ".delivery")
+        .is_ok_and(|e| e.es_terminal())
 }
 
 /// Sufijo vigente (solo `.delivery`).
@@ -1635,7 +1638,6 @@ mod finales_tests {
     fn finales_sql_names_every_spelling_es_final_accepts() {
         let sql = finales_sql();
         for e in [
-            "integrated",
             "superseded",
             "discarded",
             "closed",
@@ -1647,6 +1649,12 @@ mod finales_tests {
             assert!(sql.contains(&format!("'{e}'")), "{e} en {sql}");
         }
         assert!(!sql.contains("'blocked'") && !sql.contains("'bloqueado'"));
+        // `integrated`/`mergeado`/`integrado` leen `Mergeado`, que no es
+        // terminal: el recibo fusionado aún converge a `Cerrado`.
+        for e in ["integrated", "mergeado", "integrado"] {
+            assert!(!es_final(e), "{e} no es final");
+            assert!(!sql.contains(&format!("'{e}'")), "{e} fuera de {sql}");
+        }
     }
 
     // PUNTO-UNICO-MERGE: every approval answers with its head and source;

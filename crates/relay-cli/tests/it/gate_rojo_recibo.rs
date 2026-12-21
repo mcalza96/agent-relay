@@ -85,7 +85,7 @@ fn gate_entrega_rojo_conserva_el_recibo_del_lanzamiento() -> Result<(), String> 
 
     let salida = Command::new(env!("CARGO_BIN_EXE_relay"))
         .current_dir(&app)
-        .env("SCRUM_TEST_REPO", "1")
+        .env("AGENT_RELAY_TEST_REPO", "1")
         .env_remove("AGENT_RELAY_BUZON")
         .args(["gate_cola", "ejecutar", &gestion.to_string_lossy(), "G-1"])
         .output()

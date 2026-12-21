@@ -17,7 +17,7 @@ fn relay(inbox: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_relay"))
         .args(args)
         .env("RELAY_INBOX_CUANDO", CUANDO)
-        .env("SCRUM_TEST_REPO", inbox)
+        .env("AGENT_RELAY_TEST_REPO", inbox)
         .env_remove("RELAY_INBOX")
         .output()
         .expect("relay runs")

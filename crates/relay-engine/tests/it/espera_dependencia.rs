@@ -87,7 +87,6 @@ fn status(m: &Mundo, a: &str, b_dep: &str, b_nota: &str) {
 fn encolar_b(m: &Mundo) -> String {
     let q = Pedido {
         root: &m.root,
-        pm: None,
         ticket: "B",
         prompt: m.prompt.to_str().unwrap(),
         sender: None,

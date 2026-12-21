@@ -222,9 +222,9 @@ fn anotar_pendientes(inbox: &Path, buzon: &str, sid: &str, ids: &[String], motiv
 }
 
 /// The model `proyecto.toml` declares for `buzon` when it runs on this
-/// harness: a role bound to that very mailbox (`buzon = "PM-x"`) first, so
-/// one PM can switch model alone; else `po` for the PO mailbox and `pm`
-/// for the rest.
+/// harness: a role bound to that very mailbox first, so one mailbox can
+/// switch model alone; else `po` for the PO mailbox and `dev` for dev
+/// mailboxes. No `pm` role fallback: PM roles left `proyecto.toml`.
 fn modelo_del_rol(gestion: &Path, buzon: &str, harness: &str) -> Option<String> {
     modelo_del_rol_en(
         gestion,
@@ -246,10 +246,9 @@ pub(crate) fn repo_principal_gestion(gestion: &Path) -> PathBuf {
 
 /// [`modelo_del_rol`] with the projects registry dir (`casa`) explicit.
 /// The roles live in the app checkout registered for `gestion`, the config
-/// the launcher reads; the gestion's own file declares no PM role, so
-/// reading only it never applied a role model and a PM stayed on a model
-/// the service had retired (PM-ejecutable, 2026-12-16). Without a
-/// registered app the gestion's file still answers.
+/// the launcher reads; reading only the gestion's own file would miss a
+/// declared role model. Without a registered app the gestion's file
+/// still answers.
 pub(crate) fn modelo_del_rol_en(
     gestion: &Path,
     casa: Option<&Path>,
@@ -263,16 +262,16 @@ pub(crate) fn modelo_del_rol_en(
     let cfg =
         relay_engine::wakeup_config::leer_para(Some(app.as_deref().unwrap_or(gestion))).ok()?;
     let general = if buzon == relay_config::po_de(&cfg) {
-        "po"
+        Some("po")
     } else if buzon.starts_with("dev-") {
-        "dev"
+        Some("dev")
     } else {
-        "pm"
+        None
     };
     relay_config::roles::roles_de_buzon(buzon, &cfg)
         .iter()
         .map(String::as_str)
-        .chain([general])
+        .chain(general)
         .find_map(
             |rol| match relay_engine::wakeup_config::harness_modelo(rol, &cfg) {
                 (Some(h), Some(m)) if h == harness && !m.is_empty() => Some(m),
@@ -609,8 +608,7 @@ mod tests {
         .expect("gestion");
         std::fs::write(
             app.join(".agent-relay/proyecto.toml"),
-            "[roles.pm]\nharness = \"opencode\"\nmodelo = \"p/general\"\n\
-             [roles.pm-x]\nbuzon = \"PM-x\"\nharness = \"opencode\"\nmodelo = \"p/propio\"\n",
+            "[roles.sup-x]\nbuzon = \"SUP-x\"\nharness = \"opencode\"\nmodelo = \"p/propio\"\n",
         )
         .expect("app");
         std::fs::write(
@@ -623,18 +621,20 @@ mod tests {
         )
         .expect("registro");
         let modelo = |buzon| modelo_del_rol_en(&gestion, Some(&casa), buzon, "opencode");
-        assert_eq!(modelo("PM-x").as_deref(), Some("p/propio"));
-        assert_eq!(modelo("PM-y").as_deref(), Some("p/general"));
+        assert_eq!(modelo("SUP-x").as_deref(), Some("p/propio"));
+        // Candado RETIRO-PMS-CODIGO: an undeclared mailbox gets no model
+        // from a `pm` role fallback (PM roles left `proyecto.toml`).
+        assert_eq!(modelo("PM-y"), None);
         assert_eq!(modelo_del_rol_en(&gestion, None, "PM-y", "opencode"), None);
         assert_eq!(
-            modelo_del_rol_en(&gestion, Some(&casa), "PM-y", "grok"),
+            modelo_del_rol_en(&gestion, Some(&casa), "SUP-x", "grok"),
             None
         );
         std::fs::write(
             app.join(".agent-relay/proyecto.toml"),
-            "[roles.pm]\nharness = \"grok\"\nmodelo = \"composer-2.5\"\n",
+            "[roles.sup-y]\nbuzon = \"PM-y\"\nharness = \"grok\"\nmodelo = \"composer-2.5\"\n",
         )
-        .expect("grok pm");
+        .expect("grok sup-y");
         assert_eq!(
             modelo_del_rol_en(&gestion, Some(&casa), "PM-y", "grok").as_deref(),
             Some("composer-2.5")

@@ -102,10 +102,9 @@ pub(crate) fn derivacion<D: Diffs>(
         }
         return Derivacion::Abierta;
     }
-    if entregas
-        .iter()
-        .any(|e| !es_final(e.get("status").and_then(|v| v.as_str()).unwrap_or("")))
-    {
+    if entregas.iter().any(|e| {
+        !relay_log::consultas::es_final(e.get("status").and_then(|v| v.as_str()).unwrap_or(""))
+    }) {
         return Derivacion::Excluida;
     }
     Derivacion::Abierta
@@ -114,11 +113,6 @@ pub(crate) fn derivacion<D: Diffs>(
 /// Receipt states without delivery: never an `entrega`.
 pub(crate) fn es_sin_entrega(estado: &str) -> bool {
     matches!(estado, "descartado" | "superseded" | "dropped")
-}
-
-/// Terminal receipt states.
-pub(crate) fn es_final(estado: &str) -> bool {
-    matches!(estado, "closed" | "descartado" | "superseded" | "dropped")
 }
 
 /// `en_main`: closed receipt, or its commit merged into the repo main.

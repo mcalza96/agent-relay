@@ -248,14 +248,19 @@ pub fn validar_alta(ticket: &str, titulo: &str, pm: &str) -> Result<(), MandoErr
     Ok(())
 }
 
-/// Validate the owning PM (`reasignar`): `PM-<nombre>`.
+/// Validate the owning mailbox (`reasignar`): any mailbox token. The
+/// STATUS column is headed `PM` historically, but the owner is the
+/// supervisor mailbox whatever its name — no `PM-` prefix is required
+/// (RETIRO-PMS-CODIGO).
 pub fn validar_pm(ticket: &str, pm: &str) -> Result<(), MandoError> {
     let pm = pm.trim();
-    let resto = pm.strip_prefix("PM-").unwrap_or_default();
-    let ok = !resto.is_empty() && resto.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    let ok = !pm.is_empty()
+        && pm
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     if !ok {
         return Err(receta(format!(
-            "{ticket}: PM inválido {pm:?} (se espera PM-<nombre>)"
+            "{ticket}: buzón inválido {pm:?} (se espera un buzón)"
         )));
     }
     Ok(())

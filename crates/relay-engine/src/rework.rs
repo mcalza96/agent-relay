@@ -286,7 +286,7 @@ fn base_sha(project: &Path, recibo: Option<&Value>) -> Result<String, String> {
 /// Whether a receipt marks the order as the PO's own: the boolean `propio`
 /// or the mailbox text written today (`"PO"`). `false`, `0`, null and empty
 /// text are not own (they used to read as own).
-fn propio_de(recibo: Option<&Value>) -> bool {
+pub(crate) fn propio_de(recibo: Option<&Value>) -> bool {
     match recibo.and_then(|v| v.get("propio")) {
         Some(Value::Bool(b)) => *b,
         Some(Value::String(s)) => !s.trim().is_empty(),
@@ -304,13 +304,14 @@ fn datos(root: &Path, pedido: &str) -> Result<Datos, String> {
     let ticket = campo(Some(&entrada), "ticket")
         .or_else(|| campo(r, "ticket"))
         .ok_or_else(|| format!("{pedido}: sin ticket para armar el rework"))?;
-    // A request with no PM of its own belongs to the PO: its rework is
-    // asked for by the PO's mailbox, never by the role name `po`, which has
-    // no registered session and refused every such rework.
+    // A request with no `pm` field of its own (the field stays as
+    // historical data, never minted again) belongs to the supervisor:
+    // its rework is asked for by the resolved PO mailbox, never by a
+    // role name, which has no registered session and refused every such
+    // rework (Caido falso, RETIRO-PMS-CODIGO).
     let pm = campo(Some(&entrada), "pm")
         .or_else(|| campo(r, "pm"))
-        .or_else(|| relay_config::buzon_de_rol_en(root, "po"))
-        .unwrap_or_else(|| "po".to_string());
+        .unwrap_or_else(|| relay_config::rutas::po_de_en(root));
     let project = campo(Some(&entrada), "project")
         .or_else(|| campo(r, "project"))
         .ok_or_else(|| format!("{pedido}: sin proyecto para armar el rework"))?;
@@ -842,7 +843,6 @@ fn relanzar(
     let project_txt = d.project.to_string_lossy().to_string();
     let q = crate::lanzador::encolar::Pedido {
         root,
-        pm: Some(d.pm.as_str()).filter(|p| !p.is_empty()),
         ticket: &d.ticket,
         prompt: &prompt_txt,
         sender: Some(ACTOR),

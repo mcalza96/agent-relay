@@ -426,7 +426,12 @@ struct Publica(RefCell<Vec<(String, String, bool)>>);
 
 impl Ejecutor for Publica {
     fn buzon_de_rol(&self, rol: &str) -> Option<String> {
-        (rol == "tecnica").then(|| "claude".to_string())
+        // Like the real roles resolver, `po` always resolves.
+        match rol {
+            "po" => Some("PO".to_string()),
+            "tecnica" => Some("claude".to_string()),
+            _ => None,
+        }
     }
     fn publicar_estado(&self, pedido: &str, head: &str, verde: bool) -> Result<(), String> {
         let fila = (pedido.to_string(), head.to_string(), verde);

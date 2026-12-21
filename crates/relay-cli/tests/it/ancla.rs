@@ -52,8 +52,8 @@ fn corre(dir: &Path, buzon: Option<&str>, extra: &[&str]) -> (i32, String) {
         "PM_LINE",
         "SCRUM_GESTION",
         "GESTION",
-        "SCRUM_TEST_REPO",
-        "SCRUM_TEST_GESTION_DIR",
+        "AGENT_RELAY_TEST_REPO",
+        "AGENT_RELAY_TEST_GESTION_DIR",
     ] {
         cmd.env_remove(var);
     }

@@ -7,7 +7,7 @@
 //! the two lines appended to `$NEXTEST_ENV` are inherited by every test
 //! process, so every `relay` binary the tests spawn reads
 //! `AGENT_RELAY_DIR` from the scratch dir, and `skill_al_dia` exits early
-//! under `SCRUM_TEST_REPO` instead of publishing into a real checkout. A
+//! under `AGENT_RELAY_TEST_REPO` instead of publishing into a real checkout. A
 //! Rust binary (formerly `.config/aislar-maquina.sh`, WIN-SHELL) because
 //! nextest execs the setup command directly: no `sh` is needed on any
 //! platform, so the setup itself is portable. Tests that pin their own
@@ -49,7 +49,7 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("cannot open {}: {e}", env_path.display()))?;
     writeln!(file, "AGENT_RELAY_DIR={}", dir.display())
         .map_err(|e| format!("cannot write {}: {e}", env_path.display()))?;
-    writeln!(file, "SCRUM_TEST_REPO=1")
+    writeln!(file, "AGENT_RELAY_TEST_REPO=1")
         .map_err(|e| format!("cannot write {}: {e}", env_path.display()))?;
     Ok(())
 }
