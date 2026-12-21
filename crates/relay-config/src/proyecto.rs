@@ -666,13 +666,21 @@ pub struct RetoqueCfg {
 
 /// `[suite-dev]`: full-suite commands the shared guard refuses in a dev
 /// session, and the selection command it names instead (DEV-SIN-SUITE-COMPLETA).
-/// Read by the guard; absent changes nothing.
+/// With `marcadores`, a segment starting with a `[tests] runner` prefix and
+/// carrying none of them — a whole-crate suite — is refused too
+/// (DEV-SIN-SUITE-DE-CRATE). Read by the guard; absent changes nothing.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SuiteDevCfg {
     /// Command fragments that run the whole suite.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub completa: Vec<String>,
+    /// Markers that really filter tests (e.g. `"-E"`, `"--exact"`,
+    /// `"-- <test>"`, `"test("`). A `<...>` placeholder matches one word
+    /// that does not start with `-` (a test name after `--`). Absent, a
+    /// selection flag alone lets a run pass, as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marcadores: Vec<String>,
     /// Selection command suggested instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seleccion: Option<String>,
