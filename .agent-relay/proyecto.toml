@@ -208,10 +208,11 @@ max_lineas = 60
 max_lineas_lote = 300
 espera_max_min = 45
 
-# LANZADOR-MAPA fase B: one short code map per launch. `{proyecto}` is the
-# main checkout, where the codegraph index lives; dev worktrees have none.
+# MAPA-EXPLORACION: `consulta` is the one map text the dev sees mid-session
+# (one objective per query); `alta` maps a ticket at registration and
+# `compactacion` after a compaction. `{proyecto}` is the main checkout,
+# where the codegraph index lives; dev worktrees have none.
 [mapa]
-comando = ["codegraph context {titulo} -p {proyecto} --no-code -n 40", "mcview --orient {file} --no-twins"]
 consulta = "mcview --orient {q} --no-twins"
 alta = ["codegraph context {titulo} -p {proyecto} --no-code -n 40", "mcview --orient {file}"]
 duplicados = "mcview --diff {base} --json"
