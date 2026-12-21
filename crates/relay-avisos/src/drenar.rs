@@ -193,36 +193,22 @@ pub trait Ejecutor {
     }
 }
 
-/// Mailbox for a recipient role. `pm` resolves through the order branch
-/// (`dev/<ticket>--<PM-line>...`), then the configured PM role; it never
-/// falls back to the PO (SU-8: the PO is the supervisor, not a catch-all).
-fn mailbox_for(role: &str, branch: &str, po: &str) -> String {
+/// Mailbox for a recipient role. A legacy outbox row addressed to `pm`
+/// resolves to the supervisor (`po`): no PM mailbox is ever derived from
+/// a branch or a role name again.
+fn mailbox_for(role: &str, _branch: &str, po: &str) -> String {
     match role {
-        "po" => po.to_string(),
-        "pm" => pm_mailbox_from_branch(branch).unwrap_or_default(),
+        "po" | "pm" => po.to_string(),
         other => other.to_string(),
     }
 }
 
-/// `PM-<line>` from a branch segment, or `None` without one.
-fn pm_mailbox_from_branch(branch: &str) -> Option<String> {
-    branch
-        .split("--")
-        .find_map(|seg| seg.strip_prefix("PM-").filter(|r| !r.is_empty()))
-        .map(|r| format!("PM-{r}"))
-}
-
-/// Mailbox of a recipient: the PM by branch (else the configured PM role),
-/// any other role by registry.
+/// Mailbox of a recipient role, by registry. An unresolved role yields
+/// no mailbox (empty), never a hard-coded role mailbox: the real
+/// resolver always answers for `po`, and a double that does not is
+/// saying there is no supervisor mailbox to write to.
 fn buzon_de(destinatario: &str, rama: &str, ejecutor: &dyn Ejecutor) -> String {
-    let po = ejecutor
-        .buzon_de_rol("po")
-        .unwrap_or_else(|| "po".to_string());
-    if destinatario == "pm" {
-        return pm_mailbox_from_branch(rama)
-            .or_else(|| ejecutor.buzon_de_rol("pm"))
-            .unwrap_or_default();
-    }
+    let po = ejecutor.buzon_de_rol("po").unwrap_or_default();
     ejecutor
         .buzon_de_rol(destinatario)
         .unwrap_or_else(|| mailbox_for(destinatario, rama, &po))
@@ -300,9 +286,10 @@ fn retirar_worktree(
         }
     };
     if let Some(texto) = hecho {
-        // SU-8: without a PM mailbox the notice goes to the owner, never to
-        // the PO as a catch-all; without one either, it is said and dropped.
-        let buzon = match buzon_de("pm", rama, ejecutor) {
+        // Supervisor único: the kept-worktree notice goes to the supervisor
+        // mailbox; without one it falls to the owner, and without one
+        // either, it is said and dropped.
+        let buzon = match buzon_de("po", rama, ejecutor) {
             b if b.is_empty() => ejecutor.dueno().unwrap_or_default(),
             b => b,
         };
@@ -1439,14 +1426,15 @@ mod pruebas {
     use super::mailbox_for;
 
     #[test]
-    fn pm_branch_resolves_pm_mailbox_and_never_falls_to_po() {
+    fn supervisor_mailbox_never_resolves_to_a_pm_branch_mailbox() {
+        // Candado RETIRO-PMS-CODIGO: a PM segment in the branch (legacy
+        // order ids) never mints a PM mailbox; `po` and legacy `pm`
+        // recipients alike land on the resolved supervisor mailbox.
         assert_eq!(
             mailbox_for("pm", "dev/RUST-32-x--PM-rust--20261204-1", "PO"),
-            "PM-rust"
+            "PO"
         );
-        assert_eq!(mailbox_for("po", "dev/whatever", "PO"), "PO");
-        // SU-8: the PO is the supervisor, not the catch-all of an unknown PM.
-        assert_eq!(mailbox_for("pm", "dev/sem", "PO"), "");
-        assert_eq!(mailbox_for("pm", "dev/sem", "PO-declarado"), "");
+        assert_eq!(mailbox_for("po", "dev/RUST-32-x--PM-rust--1", "PO"), "PO");
+        assert_eq!(mailbox_for("pm", "dev/sem", "PO-declarado"), "PO-declarado");
     }
 }

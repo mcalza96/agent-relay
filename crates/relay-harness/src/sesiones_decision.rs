@@ -68,7 +68,7 @@ pub enum Plan {
 /// Decides `configure` over evidence. Messages match Python exactly.
 pub fn plan(buzon: &str, ev: &PlanEvidence, fresh: &str) -> Plan {
     if !ev.managed {
-        return Plan::Refuse("usa el buzón PO o PM-<línea>".to_string());
+        return Plan::Refuse("usa el buzón PO o el de un rol declarado".to_string());
     }
     if let Some(replace) = &ev.replace {
         let current = ev.previous.clone().unwrap_or_else(|| "ninguno".to_string());

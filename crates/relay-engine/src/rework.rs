@@ -304,13 +304,14 @@ fn datos(root: &Path, pedido: &str) -> Result<Datos, String> {
     let ticket = campo(Some(&entrada), "ticket")
         .or_else(|| campo(r, "ticket"))
         .ok_or_else(|| format!("{pedido}: sin ticket para armar el rework"))?;
-    // A request with no PM of its own belongs to the PO: its rework is
-    // asked for by the PO's mailbox, never by the role name `po`, which has
-    // no registered session and refused every such rework.
+    // A request with no `pm` field of its own (the field stays as
+    // historical data, never minted again) belongs to the supervisor:
+    // its rework is asked for by the resolved PO mailbox, never by a
+    // role name, which has no registered session and refused every such
+    // rework (Caido falso, RETIRO-PMS-CODIGO).
     let pm = campo(Some(&entrada), "pm")
         .or_else(|| campo(r, "pm"))
-        .or_else(|| relay_config::buzon_de_rol_en(root, "po"))
-        .unwrap_or_else(|| "po".to_string());
+        .unwrap_or_else(|| relay_config::rutas::po_de_en(root));
     let project = campo(Some(&entrada), "project")
         .or_else(|| campo(r, "project"))
         .ok_or_else(|| format!("{pedido}: sin proyecto para armar el rework"))?;
@@ -842,7 +843,6 @@ fn relanzar(
     let project_txt = d.project.to_string_lossy().to_string();
     let q = crate::lanzador::encolar::Pedido {
         root,
-        pm: Some(d.pm.as_str()).filter(|p| !p.is_empty()),
         ticket: &d.ticket,
         prompt: &prompt_txt,
         sender: Some(ACTOR),

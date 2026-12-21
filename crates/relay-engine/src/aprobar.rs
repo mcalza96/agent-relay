@@ -72,7 +72,7 @@ fn identidad(root: &Path, buzon: &str) -> Result<Vec<String>, String> {
         .map(|r| (*r).to_string())
         .collect();
     if ocupados.is_empty() {
-        let de = |r| buzon_de_rol_en(root, r).unwrap_or_else(|| r.to_string());
+        let de = |r| buzon_de_rol_en(root, r).unwrap_or_default();
         // One mailbox may own both roles: name it once, never twice.
         let mut nombres = vec![de("po")];
         let tecnica = de("tecnica");
@@ -219,7 +219,7 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     let actor = fila
         .get("por")
         .and_then(Value::as_str)
-        .unwrap_or("po")
+        .unwrap_or_default()
         .to_string();
     // EVENTO-APROBADA: the signature is the supervisor's `Approved`, or the
     // owner's when it names the `/merge` comment the motor read for this

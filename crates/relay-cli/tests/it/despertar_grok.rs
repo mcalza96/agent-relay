@@ -27,7 +27,7 @@ fn despertar_entrega_con_resume_modelo_y_buzon_env() {
     fs::create_dir_all(repo.join(".agent-relay")).unwrap();
     fs::write(
         repo.join(".agent-relay/proyecto.toml"),
-        "[roles.pm]\nharness = \"grok\"\nmodelo = \"composer-2.5\"\n",
+        "[roles.sup-a]\nbuzon = \"PM-a\"\nharness = \"grok\"\nmodelo = \"composer-2.5\"\n",
     )
     .unwrap();
     let casa = tmp.path().join("casa");

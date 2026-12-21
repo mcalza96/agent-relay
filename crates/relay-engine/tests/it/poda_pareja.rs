@@ -1052,7 +1052,8 @@ fn la_transicion_descartado_retira_worktree_y_rama_limpios() -> Result<(), Strin
 }
 
 // WORKTREE-AL-CERRAR: a commit outside every remote keeps the worktree and
-// leaves the PM a notice naming the path and the commit.
+// leaves the supervisor a notice naming the path and the commit
+// (RETIRO-PMS-CODIGO: candado — never a PM mailbox).
 #[test]
 fn la_transicion_descartado_conserva_y_avisa_con_commits_sin_remoto() -> Result<(), String> {
     let m = Mundo::nuevo("", true)?;
@@ -1072,7 +1073,7 @@ fn la_transicion_descartado_conserva_y_avisa_con_commits_sin_remoto() -> Result<
         "el worktree con commits sin remoto se conserva"
     );
     assert!(m.rama_existe(), "y también la rama");
-    let buzon = relay_notify::Mailbox::new(&m.root, "PM-a").map_err(|e| e.to_string())?;
+    let buzon = relay_notify::Mailbox::new(&m.root, "PO").map_err(|e| e.to_string())?;
     let texto = buzon
         .messages()
         .map_err(|e| e.to_string())?
@@ -1113,7 +1114,7 @@ fn la_transicion_descartado_retirar_es_idempotente() -> Result<(), String> {
 }
 
 // WORKTREE-AL-CERRAR: only a clean tree is retired: uncommitted changes keep
-// the worktree and its branch, with the reason in the PM's notice.
+// the worktree and its branch, with the reason in the supervisor's notice.
 #[test]
 fn la_transicion_descartado_conserva_y_avisa_arbol_sucio() -> Result<(), String> {
     let m = Mundo::nuevo("", true)?;
@@ -1122,7 +1123,7 @@ fn la_transicion_descartado_conserva_y_avisa_arbol_sucio() -> Result<(), String>
     drenar_efectos(&m, &base);
     assert!(m.dir.is_dir(), "un árbol sucio conserva el worktree");
     assert!(m.rama_existe(), "y también la rama");
-    let buzon = relay_notify::Mailbox::new(&m.root, "PM-a").map_err(|e| e.to_string())?;
+    let buzon = relay_notify::Mailbox::new(&m.root, "PO").map_err(|e| e.to_string())?;
     let texto = buzon
         .messages()
         .map_err(|e| e.to_string())?

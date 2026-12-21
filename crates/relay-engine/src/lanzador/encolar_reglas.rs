@@ -13,11 +13,6 @@ fn nombre_ok(t: &str, primero: bool) -> bool {
 }
 
 pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
-    if let Some(pm) = q.pm {
-        if !nombre_ok(pm, true) {
-            return Err(format!("bad pm '{pm}'"));
-        }
-    }
     if !nombre_ok(q.ticket, false) {
         return Err(format!("bad ticket '{}'", q.ticket));
     }
@@ -97,27 +92,6 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
         return Err("indica --repo con el repositorio de aplicación cuyo .agent-relay/local.toml apunta a este buzón".into());
     }
     Ok((prompt, project))
-}
-
-/// The PM a request names must have a registered session when the project
-/// asks for one: the launcher wakes it when the dev finishes.
-pub(crate) fn exigir_sesion_pm(q: &Pedido, root: &Path, project: &Path) -> Result<(), String> {
-    let Some(pm) = q.pm else {
-        return Ok(());
-    };
-    if !crate::vida_lecturas::sesion_pm_exigida(root, pm)? {
-        return Ok(());
-    }
-    let (r, pj) = (root.to_string_lossy(), project.to_string_lossy());
-    let alta = format!(
-        "{} {}",
-        super::real::relay_para(project),
-        super::real::cita(&["wake", "--pm", &r, pm, "--repo", &pj])
-    );
-    Err(format!(
-        "{pm} no tiene sesión registrada en {}. Créala tú, no se le pide al dueño: {alta}",
-        root.join(".pm-sessions.json").display()
-    ))
 }
 
 pub(crate) fn congelado(_project: &Path, _ticket: &str) -> Result<(), String> {
