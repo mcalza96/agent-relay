@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::consumidor;
+use crate::cupo::Tipo;
 
 /// Log of every tick, inside the launch queue.
 pub const TICK_LOG: &str = "tick.log";
@@ -54,18 +55,20 @@ pub fn disco_ok(root: &Path) {
     let _ = std::fs::remove_file(qdir(root).join(DISCO_BAJO_ESTADO));
 }
 
-/// Notes the full quota only when the count changed (CUPO-MOTIVO-EN-LOG).
+/// Notes the full quota of one lane only when its count changed
+/// (CUPO-MOTIVO-EN-LOG).
 ///
 /// The signature includes the «unknown» handles because they inflate the
 /// count. Returns the logged line, or `None` when nothing changed.
 pub fn cupo_lleno(
     root: &Path,
+    tipo: Tipo,
     conteo: usize,
     desconocidos: usize,
     tope: usize,
     razon: Option<&str>,
 ) -> Option<String> {
-    let ruta = qdir(root).join(CUPO_LLENO_ESTADO);
+    let ruta = qdir(root).join(format!("{CUPO_LLENO_ESTADO}-{}", tipo.clave()));
     let firma = format!("{conteo}/{desconocidos}/{}", razon.unwrap_or(""));
     if std::fs::read_to_string(&ruta).is_ok_and(|a| a.trim() == firma) {
         return None;
@@ -73,15 +76,18 @@ pub fn cupo_lleno(
     let motivo = razon.map(|r| format!(": {r}")).unwrap_or_default();
     let linea = omitido(
         root,
-        &format!("cupo lleno {conteo}/{tope}; {desconocidos} en desconocido{motivo}"),
+        &format!(
+            "cupo lleno {} {conteo}/{tope}; {desconocidos} en desconocido{motivo}",
+            tipo.clave()
+        ),
     );
     let _ = std::fs::write(&ruta, firma);
     Some(linea)
 }
 
-/// With room again, the next refusal is logged.
-pub fn cupo_libre(root: &Path) {
-    let _ = std::fs::remove_file(qdir(root).join(CUPO_LLENO_ESTADO));
+/// With room again, the next refusal of the lane is logged.
+pub fn cupo_libre(root: &Path, tipo: Tipo) {
+    let _ = std::fs::remove_file(qdir(root).join(format!("{CUPO_LLENO_ESTADO}-{}", tipo.clave())));
 }
 
 #[cfg(test)]

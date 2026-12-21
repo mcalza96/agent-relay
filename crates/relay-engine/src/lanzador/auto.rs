@@ -7,6 +7,7 @@ use super::cuota::pausa;
 use super::encolar::{encolar, estado_de, Pedido, Puerto};
 use super::reserva::escribir;
 use super::tick::qdir;
+use crate::cupo::Tipo;
 use relay_avisos::envio::{enviar, Envio};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -233,7 +234,9 @@ fn filas(root: &Path, p: &dyn Puerto) -> Vec<Value> {
         .collect()
 }
 
-/// One pass of the automatic launch; returns the enqueued ids.
+/// One pass of the automatic launch; returns the enqueued ids. `vivos` is
+/// the live dev count of the inbox: the review lane has its own cap and
+/// never holds these enqueues.
 pub fn lanzar_auto(
     root: &Path,
     project: Option<&Path>,
@@ -249,7 +252,7 @@ pub fn lanzar_auto(
     for f in &candidatos {
         avisar_cumplidas(root, relay, f);
     }
-    if vivos >= super::cupo_maquina::tope() {
+    if vivos >= super::cupo_maquina::tope(Tipo::Dev) {
         return Vec::new();
     }
     let mut encolados = Vec::new();

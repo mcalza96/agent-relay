@@ -602,21 +602,31 @@ pub(crate) fn revisar_duplicados(
         }
     }
     let pendientes = relay_engine::mapa::gemelos_sin_porque(&texto_reporte, &resultado.gemelos);
-    if pendientes.is_empty() {
-        return Ok(());
-    }
     let comando = cfg
         .as_ref()
         .and_then(|c| c.duplicados.as_deref())
         .unwrap_or("");
-    let pares: Vec<String> = pendientes.iter().map(|g| g.linea()).collect();
+    let mut motivos = Vec::new();
+    if !pendientes.is_empty() {
+        let pares: Vec<String> = pendientes.iter().map(|g| g.linea()).collect();
+        motivos.push(format!(
+            "`[mapa] duplicados` (`{comando}`) encontró {} función(es) nueva(s) con gemelo estructural: {}. \
+             Reutiliza el gemelo, o agrega al reporte la sección `{}` con una línea por par (función nueva → gemelo: porqué)",
+            pares.len(),
+            pares.join("; "),
+            relay_engine::mapa::SECCION_GEMELOS
+        ));
+    }
+    // LLAMADORES-AL-ENTREGAR: read from the same `[mapa] duplicados` output
+    // as the twins (its `changed_symbols`), same report, one refusal for both.
+    let sin = relay_engine::llamadores::sin_respuesta(&texto_reporte, &resultado.llamadores);
+    motivos.extend(relay_engine::llamadores::rechazo(&sin));
+    if motivos.is_empty() {
+        return Ok(());
+    }
     Err(format!(
-        "[regla:mapas] entrega rechazada: `[mapa] duplicados` (`{comando}`) encontró {} función(es) nueva(s) con gemelo estructural: {}. \
-         Reutiliza el gemelo, o agrega al reporte la sección `{}` con una línea por par (función nueva → gemelo: porqué); \
-         luego vuelve a entregar; no es una ronda nueva",
-        pares.len(),
-        pares.join("; "),
-        relay_engine::mapa::SECCION_GEMELOS
+        "[regla:mapas] entrega rechazada: {}; luego vuelve a entregar; no es una ronda nueva",
+        motivos.join(". Además, ")
     ))
 }
 
