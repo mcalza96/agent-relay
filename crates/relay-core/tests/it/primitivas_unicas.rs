@@ -1634,12 +1634,16 @@ fn palabras_espanolas(texto: &str, palabras: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// Every source file of the testkit modules of relay-core and relay-engine.
+/// Every source file of the testkit modules of relay-core and relay-engine-entrega.
 fn collect_testkit(out: &mut Vec<PathBuf>) {
     let root = workspace_root().join("crates");
     collect_rs(&root.join("relay-core").join("src").join("testkit"), out);
     out.push(root.join("relay-core").join("src").join("testkit.rs"));
-    out.push(root.join("relay-engine").join("src").join("testkit.rs"));
+    out.push(
+        root.join("relay-engine-entrega")
+            .join("src")
+            .join("testkit.rs"),
+    );
 }
 
 /// TESTKIT-EN-INGLES: no testkit identifier uses a Spanish word.
