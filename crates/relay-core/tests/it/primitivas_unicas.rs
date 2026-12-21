@@ -1349,7 +1349,8 @@ setup = "otro"
 fn ningun_test_se_salta_cuando_el_setup_marca_la_suite() {
     // Partidos para que este archivo no se nombre a sí mismo como culpable.
     const MARCA: &str = concat!("SCRUM_TEST", "_REPO");
-    const SALTO: &str = "is_ok()";
+    const SALTO: &str = "is_ok";
+    const AYUDA: &str = concat!("en_", "suite()");
 
     let texto = std::fs::read_to_string(workspace_root().join(".config/nextest.toml"))
         .expect("read .config/nextest.toml");
@@ -1365,14 +1366,25 @@ fn ningun_test_se_salta_cuando_el_setup_marca_la_suite() {
     collect_rs(&root.join("crates"), &mut files);
     let mut culpables = vec![];
     for file in &files {
+        // The helper guard only counts in tests: production branches on it
+        // on purpose (that is what the marker is for).
+        let es_test = file.components().any(|c| c.as_os_str() == "tests");
         let texto = std::fs::read_to_string(file).expect("read rs file");
         let lineas: Vec<&str> = texto.lines().collect();
         for (n, linea) in lineas.iter().enumerate() {
-            if linea.trim_start().starts_with("//") || !linea.contains(MARCA) {
+            if linea.trim_start().starts_with("//") {
                 continue;
             }
-            let fin = (n + 3).min(lineas.len());
-            if lineas[n..fin].join(" ").contains(SALTO) {
+            let salta = linea.contains(MARCA)
+                && lineas[n..(n + 3).min(lineas.len())]
+                    .join(" ")
+                    .contains(SALTO);
+            let salta_ayuda = es_test
+                && linea.contains(AYUDA)
+                && lineas[n..(n + 4).min(lineas.len())]
+                    .join(" ")
+                    .contains("return");
+            if salta || salta_ayuda {
                 let rel = file.strip_prefix(&root).unwrap_or(file);
                 culpables.push(format!("{}:{}", rel.display(), n + 1));
                 break;
