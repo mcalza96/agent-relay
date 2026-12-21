@@ -93,6 +93,7 @@ pub mod revisar;
 pub mod revisar_aplicar;
 pub mod revisores;
 pub mod rework;
+pub mod rojo_heredado;
 pub mod seed;
 pub mod sello_candados;
 pub mod sesion_dev;

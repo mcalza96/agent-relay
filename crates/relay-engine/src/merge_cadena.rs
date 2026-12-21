@@ -191,7 +191,12 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
     let primera = |d: &str| relay_core::texto::primera_linea(d, "rojo");
     let cli = relay_git::arbol::GitCli;
     match full(&req, &cli, g.tool).map(|r| r.outcome) {
-        Ok(Outcome::Ok) => Puerta::Verde,
+        Ok(Outcome::Ok) => {
+            // A green F is the fact that ends every inherited-red
+            // commitment of the project (no test stands red any more).
+            sync_inherited_reds(g, base, &[], &[]);
+            Puerta::Verde
+        }
         Ok(Outcome::Timeout { detail }) => Puerta::Tope(primera(&detail)),
         Ok(Outcome::Red { failures, detail }) => {
             // A red is inherited only from a base main already holds. A
@@ -228,13 +233,60 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
                         "aviso: rojo heredado de la base {base:.12}, la F pasa: {}",
                         t.join(", ")
                     );
+                    // The F passes either way; only the inherited reds
+                    // outside `fallos_conocidos` owe a commitment, and the
+                    // ones still red keep theirs open.
+                    let conocidos = crate::rojo_heredado::known_failures(g.project);
+                    let (_en_lista, fuera) = crate::rojo_heredado::split_inherited(&t, &conocidos);
+                    sync_inherited_reds(g, base, &fuera, &failures);
                     Puerta::Verde
                 }
-                None => Puerta::Rojo(primera(&detail)),
+                None => {
+                    // Reds known and this test absent from them: a later
+                    // gate fact that ends its inherited-red commitment.
+                    sync_inherited_reds(g, base, &[], &failures);
+                    Puerta::Rojo(primera(&detail))
+                }
             }
         }
         Ok(Outcome::NoResults { detail }) => Puerta::Rojo(primera(&detail)),
         Err(e) => Puerta::Rojo(primera(&e.to_string())),
+    }
+}
+
+/// Reconcile the project's inherited-red commitments with this verdict, in
+/// the store of `gestion`. Best-effort by design: it never changes the
+/// door's verdict, so a store failure only leaves a log notice.
+fn sync_inherited_reds(g: &PuertaMerge, base: &str, fuera: &[String], rojos: &[String]) {
+    let proyecto = g.project.file_name().map_or_else(
+        || g.project.to_string_lossy().into_owned(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let cfg = relay_config::proyecto::leer(g.project)
+        .unwrap_or_else(|_| relay_config::ProyectoConfig::vacia());
+    let holder = relay_config::po_de(&cfg);
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    let cuando = relay_core::fmt_cuando(epoch);
+    match relay_log::conectar(&relay_log::ruta_db(g.gestion)) {
+        Ok(db) => {
+            if let Err(e) = crate::rojo_heredado::sync(
+                &db,
+                &crate::rojo_heredado::SyncRequest {
+                    project: &proyecto,
+                    holder: &holder,
+                    base,
+                    pr: g.numero,
+                    inherited_outside: fuera,
+                    reds_now: rojos,
+                    when: &cuando,
+                },
+            ) {
+                eprintln!("aviso: compromiso de rojo heredado no actualizado: {e}");
+            }
+        }
+        Err(e) => eprintln!("aviso: compromiso de rojo heredado no actualizado: {e}"),
     }
 }
 

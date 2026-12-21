@@ -85,11 +85,31 @@ pub enum Movimiento {
 /// Recibo statuses that end a PR's request.
 const FINALES: &[&str] = &["closed", "discarded", "descartado"];
 
-/// `pr:<digits>`, `pr:<digits>@<head>`, `pr:<repo>#<digits>@<head>` or
-/// `ticket:<ID>`; anything else is refused before writing.
+/// `pr:<digits>`, `pr:<digits>@<head>`, `pr:<repo>#<digits>@<head>`,
+/// `ticket:<ID>` or `rojo:<project>@<test>` (an inherited red owed until a
+/// later gate of the project runs without that test); anything else is
+/// refused before writing.
 pub fn objeto_valido(objeto: &str) -> bool {
     if pr_de_objeto(objeto).is_some() {
         return true;
+    }
+    if let Some(resto) = objeto.strip_prefix("rojo:") {
+        // `rojo:<project>@<test>`: the project is one slug segment (never
+        // whitespace or a separator); the test identity is the rest after
+        // the first `@` (it may hold `:` from cargo paths, never space).
+        return match resto.split_once('@') {
+            Some((proyecto, test)) => {
+                !proyecto.is_empty()
+                    && proyecto
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                    && !test.is_empty()
+                    && !test
+                        .bytes()
+                        .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+            }
+            None => false,
+        };
     }
     match objeto.split_once(':') {
         Some(("ticket", id)) | Some(("pedido", id)) => {
@@ -404,7 +424,8 @@ pub fn obtener(base: &Connection, quien: &str, id: &str) -> Result<Option<Encarg
 }
 
 /// An answer to `id` owed by `quien` (`--re`): closes it, except a `ticket:`
-/// commitment, which only its outcome closes — there the answer is progress.
+/// or `rojo:` commitment, which only its outcome closes — there the answer
+/// is progress.
 /// A question from a sender that still owes the same object itself (a PM's
 /// `[decisión]` to the PO on its own ticket) closes on the answer: the
 /// ticket stays with the sender, one holder per object (12-12:
@@ -430,7 +451,13 @@ pub fn responder(
         )?,
         None => false,
     };
-    if !remitente_lo_debe && por_resultado(&e.para, &e.de, e.objeto.as_deref()).is_some() {
+    // An inherited-red (`rojo:`) row is never closed by a reply either: a
+    // later gate of the project running without that test is the only fact
+    // that ends it, so an ack or answer is progress at most.
+    let solo_avance = e.objeto.as_deref().is_some_and(|o| o.starts_with("rojo:"));
+    if solo_avance
+        || (!remitente_lo_debe && por_resultado(&e.para, &e.de, e.objeto.as_deref()).is_some())
+    {
         base.execute(
             "UPDATE compromiso SET progreso_ts = ?3, vence_ts = ?4, empujes = 0, huella = NULL, huella_n = 0, huella_ts = NULL WHERE para = ?1 AND id = ?2",
             params![quien, id, ts, vence_de(ts, plazo)],
@@ -622,6 +649,18 @@ pub fn filas_con_objeto(base: &Connection, prefijo: &str) -> Result<Vec<Encargo>
     let mut stmt = base.prepare(&format!(
         "SELECT {COLUMNAS} FROM compromiso
           WHERE objeto IS NOT NULL AND substr(objeto, 1, length(?1)) = ?1
+          ORDER BY abierta_ts, para, id"
+    ))?;
+    let filas = stmt.query_map(params![prefijo], fila)?;
+    Ok(filas.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// Every open commitment whose object starts with `prefijo`, oldest first.
+pub fn abiertas_con_prefijo(base: &Connection, prefijo: &str) -> Result<Vec<Encargo>, Error> {
+    let mut stmt = base.prepare(&format!(
+        "SELECT {COLUMNAS} FROM compromiso
+          WHERE cerrada_ts IS NULL AND objeto IS NOT NULL
+            AND substr(objeto, 1, length(?1)) = ?1
           ORDER BY abierta_ts, para, id"
     ))?;
     let filas = stmt.query_map(params![prefijo], fila)?;
