@@ -129,7 +129,7 @@ pub(crate) fn pasar(
     }
     let reports = gate_tests::analyze_con(&gates, &ventana, git, repo.as_deref(), &mut memoria);
     if memoria.sucia() {
-        let _ = relay_log::estado::guardar(gestion, gate_tests::CLAVE_MEMORIA, &memoria.texto());
+        let _ = relay_log::estado::guardar(gestion, gate_tests::CLAVE_MEMORIA, &memoria.a_texto());
     }
     let mut thresholds_map: BTreeMap<String, Thresholds> = BTreeMap::new();
     for report in &reports {

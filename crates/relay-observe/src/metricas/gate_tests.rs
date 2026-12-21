@@ -422,7 +422,7 @@ impl MemoriaToques {
     /// The memory as stored JSON: entries resolved without a tip only lived
     /// in the pass, so they are not written.
     #[must_use]
-    pub fn texto(&self) -> String {
+    pub fn a_texto(&self) -> String {
         let mut copia = self.clone();
         copia.toques.retain(|_, t| !t.punta.is_empty());
         serde_json::to_string(&copia).unwrap_or_default()
@@ -1631,8 +1631,8 @@ mod tests {
         memoria.adelantar(&git, std::path::Path::new("/tmp/no-repo"), &filas);
         assert_eq!(git.llamadas(), 2, "rows fold in once");
         // The stored memory round-trips through its JSON.
-        let vuelta = MemoriaToques::de_texto(&memoria.texto());
-        assert!(vuelta.texto().contains("wobbly"));
-        assert!(vuelta.texto().contains("tip-1"));
+        let vuelta = MemoriaToques::de_texto(&memoria.a_texto());
+        assert!(vuelta.a_texto().contains("wobbly"));
+        assert!(vuelta.a_texto().contains("tip-1"));
     }
 }
