@@ -31,6 +31,7 @@ fn el_extracto_lleva_solo_lo_del_dev() {
         "mcview --orient",
         "Never add a second reader",
         "Don't re-run the suite",
+        "Do not raise the timeout",
     ] {
         assert!(texto.contains(frase), "falta «{frase}»:\n{texto}");
     }
@@ -42,6 +43,8 @@ fn el_extracto_lleva_solo_lo_del_dev() {
         "No hand-written diffs",
         "Unit by default",
         "pasted as in",
+        "long enough timeout",
+        "If it takes longer than the timeout",
     ] {
         assert!(!texto.contains(fuera), "sobra «{fuera}»:\n{texto}");
     }
