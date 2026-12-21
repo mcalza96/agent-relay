@@ -603,7 +603,9 @@ fn native_entregar_completes_on_green_evidence() -> Result<(), String> {
 fn sesion_ajena_solo_frena_con_turno_ocupado() -> Result<(), String> {
     let m = Mundo::nuevo()?;
     let dir = m.dir.to_string_lossy().to_string();
-    let db = tienda_de_sesiones(&m.base, &[("ses-ajena", dir.as_str(), "PM-x", 30, 20)])?;
+    // The store's own session shape (`ses_…`): another harness's id is
+    // never judged by this store and stays fail-closed.
+    let db = tienda_de_sesiones(&m.base, &[("ses_ajena", dir.as_str(), "PM-x", 30, 20)])?;
     let db_s = db.to_string_lossy().to_string();
     let env = [("OPENCODE_DB", db_s.as_str())];
     m.evidencia_verde(&m.arbol(&m.tip))?;
@@ -612,12 +614,12 @@ fn sesion_ajena_solo_frena_con_turno_ocupado() -> Result<(), String> {
     let (rc, out, err) = m.entregar_env(ID, &["--commit", &sha, "--completo"], &env);
     assert_eq!(rc, 2, "una sesión ocupada ajena rechaza: {out}{err}");
     assert!(err.contains("[regla:sesion-ajena]"), "{err}");
-    assert!(err.contains("ses-ajena"), "{err}");
+    assert!(err.contains("ses_ajena"), "{err}");
 
     // The turn closes: the row stays in the store, the delivery passes.
     let c = rusqlite::Connection::open(&db).map_err(|e| e.to_string())?;
     c.execute(
-        "update session_v2 set time_idle = 40 where id = 'ses-ajena'",
+        "update session_v2 set time_idle = 40 where id = 'ses_ajena'",
         [],
     )
     .map_err(|e| e.to_string())?;
@@ -627,6 +629,27 @@ fn sesion_ajena_solo_frena_con_turno_ocupado() -> Result<(), String> {
     assert_eq!(rc, 0, "una sesión inactiva ajena no frena: {out}{err}");
     let recibo: Value = serde_json::from_str(out.trim()).map_err(|e| format!("recibo: {e}"))?;
     assert_eq!(recibo["status"], json!("delivered"), "{recibo}");
+    Ok(())
+}
+
+/// [regla:sesion-ajena] (SESION-AJENA-VIVA, criterion 2): freeing the idle
+/// foreign row does not weaken `validate`'s dirty-tree guard: an
+/// uncommitted write still refuses the delivery.
+#[test]
+fn arbol_sucio_sigue_frenando_con_sesion_ajena_inactiva() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let dir = m.dir.to_string_lossy().to_string();
+    let db = tienda_de_sesiones(&m.base, &[("ses_ajena", dir.as_str(), "PM-x", 20, 40)])?;
+    let db_s = db.to_string_lossy().to_string();
+    std::fs::write(m.dir.join("sin-commit.txt"), "x\n").map_err(|e| e.to_string())?;
+    let sha = m.tip.clone();
+    let (rc, out, err) = m.entregar_env(
+        ID,
+        &["--commit", &sha, "--completo"],
+        &[("OPENCODE_DB", db_s.as_str())],
+    );
+    assert_eq!(rc, 2, "el árbol sucio sigue frenando: {out}{err}");
+    assert!(err.contains("[regla:limpio]"), "{err}");
     Ok(())
 }
 

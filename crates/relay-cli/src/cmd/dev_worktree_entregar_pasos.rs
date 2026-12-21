@@ -458,9 +458,11 @@ pub(crate) fn rojo_de_base_con(
     )?))
 }
 
-/// Refuses a delivery when another session with a running turn works in this
-/// worktree: its uncommitted writes, or commits it lands here, would reach
-/// the receipt. A session that merely sits in the store does not count
+/// Refuses a delivery when another live session works in this worktree: its
+/// uncommitted writes, or commits it lands here, would reach the receipt.
+/// Liveness is `reacciones::viveza_de`'s answer (via `sesion_viva_con`): a
+/// running turn lives, and so does an idle session whose recorded dev
+/// process still runs. A row that merely sits in the store does not count
 /// (DEV-SIN-REVIVIR). The receipt's own session tree (children included)
 /// never counts. Names the foreign sessions and the files (`porcelain` plus
 /// `base..sha`), with the delivery refusal suffix. Without an observable
@@ -468,6 +470,7 @@ pub(crate) fn rojo_de_base_con(
 /// still guards.
 fn rechazar_sesion_ajena(
     git: &dyn Git,
+    root: &Path,
     entry: &Value,
     dir: &Path,
     base: &str,
@@ -490,10 +493,29 @@ fn rechazar_sesion_ajena(
         let b = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
         !otro.is_empty() && a == b
     };
-    let ajenas: Vec<String> = relay_harness::tienda::ocupadas(&tienda)
+    // A session's launch record carries its registered dev process
+    // (`dev: {pid, inicio}`): viveza_de needs it to keep an idle session
+    // whose process still runs. A row with no record is asked as the
+    // store's own session.
+    let registros: std::collections::HashMap<String, Value> = relay_log::launches_at(root)
+        .into_iter()
+        .filter_map(|e| {
+            let sid = e.get("session").and_then(Value::as_str)?.to_string();
+            Some((sid, e))
+        })
+        .collect();
+    let filas = relay_harness::tienda::no_archivadas(&tienda);
+    let puerto = relay_engine::lanzador::encolar::PuertoHarness::new(root, Some(tienda));
+    let ajenas: Vec<String> = filas
         .into_iter()
         .filter(|v| !v.id.is_empty() && !propias.contains(&v.id))
         .filter(|v| mismo(&v.directorio))
+        .filter(|v| {
+            let datos = registros.get(&v.id).cloned().unwrap_or_else(
+                || json!({"session": v.id.as_str(), "harness": relay_harness::tienda::HARNESS}),
+            );
+            relay_engine::efectos_motor::sesion_viva_con(&puerto, &datos)
+        })
         .map(|v| v.id)
         .collect();
     if ajenas.is_empty() {
@@ -843,7 +865,7 @@ pub(crate) fn completar(
     let dir = PathBuf::from(texto(&entry, "directory"));
     let base = texto(&entry, "base").to_string();
     let sha = delivery::resolve(&git, &project, sha)?;
-    rechazar_sesion_ajena(&git, &entry, &dir, &base, &sha)?;
+    rechazar_sesion_ajena(&git, root, &entry, &dir, &base, &sha)?;
     {
         let _guardia = candado_lanzar(root)?;
         let cabeza = git

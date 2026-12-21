@@ -243,11 +243,17 @@ const CON_SESION: [&str; 3] = ["launching", "launched", "lanzado"];
 /// (fail closed: a working dev is never declared stopped).
 #[must_use]
 pub fn sesion_viva(raiz: &Path, datos: &Value) -> bool {
-    let puerto = crate::recursos::puerto_real(raiz);
+    sesion_viva_con(&crate::recursos::puerto_real(raiz), datos)
+}
+
+/// [`sesion_viva`] over a port the caller already holds: one store snapshot
+/// answers both the caller's own reads and the liveness question.
+#[must_use]
+pub fn sesion_viva_con(puerto: &dyn crate::lanzador::encolar::Puerto, datos: &Value) -> bool {
     !matches!(
         crate::reacciones::viveza_de(
             datos,
-            Some(&puerto),
+            Some(puerto),
             relay_core::proceso::viva,
             relay_core::proceso::sigue
         ),

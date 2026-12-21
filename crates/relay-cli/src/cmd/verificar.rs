@@ -5,8 +5,8 @@
 //! - No auto-repair: a stale row is rejected and the session re-registers
 //!   with `relay registrar --rol <rol>`.
 //! - Identity comes from `AGENT_RELAY_SESION` only.
-//! - The liveness probe is the archived mark plus the opencode store
-//!   (`relay-harness::tienda::muerta`).
+//! - The liveness probe is the archived mark plus the one owner,
+//!   `relay_engine::reacciones::viveza_de` (through `sesion_viva_con`).
 
 use relay_core::entorno::{Entorno, Sistema};
 use std::path::{Path, PathBuf};
@@ -172,20 +172,19 @@ fn archivadas(raiz_gestion: &Path) -> Vec<String> {
     ids
 }
 
-/// Dead by the archived mark or the store; unreadable counts as alive
-/// (unknown harness or store reads as alive).
-fn muerta(sistema: &impl Entorno, fila: &Fila, archivadas: &[String]) -> bool {
+/// Dead by the archived mark or the liveness owner; unreadable counts as
+/// alive (unknown harness or store reads as alive).
+fn muerta(sistema: &impl Entorno, raiz: &Path, fila: &Fila, archivadas: &[String]) -> bool {
     let sesion_viva = fila.sesion.as_deref().unwrap_or("");
     if sesion_viva.is_empty() || archivadas.iter().any(|a| a == sesion_viva) {
         return !sesion_viva.is_empty();
     }
-    if fila.harness.as_deref().is_none_or(str::is_empty) {
-        return false;
-    }
-    let Some(tienda) = relay_harness::sesion::Opencode::del_entorno(sistema) else {
-        return false;
-    };
-    relay_harness::tienda::muerta(&tienda, sesion_viva)
+    let puerto = relay_engine::lanzador::encolar::PuertoHarness::new(
+        raiz,
+        relay_harness::sesion::Opencode::del_entorno(sistema),
+    );
+    let datos = serde_json::json!({"session": sesion_viva, "harness": fila.harness.as_deref()});
+    !relay_engine::efectos_motor::sesion_viva_con(&puerto, &datos)
 }
 
 /// Rejection with the context the hook needs.
@@ -248,7 +247,9 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     };
     let mias: Vec<&Fila> = filas
         .iter()
-        .filter(|f| f.sesion.as_deref() == Some(sesion.as_str()) && !muerta(sistema, f, &muertas))
+        .filter(|f| {
+            f.sesion.as_deref() == Some(sesion.as_str()) && !muerta(sistema, &raiz, f, &muertas)
+        })
         .collect();
     if mias.is_empty() {
         return rechazo(&format!(
@@ -356,7 +357,23 @@ mod pruebas {
 
     #[test]
     fn sin_arbol_pasa() {
-        let tmp = tempfile::tempdir().expect("tempdir");
+        // `arbol_vigente` walks upward. This harness's TMPDIR lives inside
+        // the checkout (`target/relay-tmp`), so a tempdir there inherits
+        // the project's own tree and never reaches the "no tree" case: use
+        // a base outside it when that happens (Unix `/tmp`; elsewhere the
+        // system temp has no checkout above it).
+        let base = std::env::temp_dir();
+        let base = if base.ancestors().any(|p| p.join(".agent-relay").is_dir())
+            && Path::new("/tmp").is_dir()
+        {
+            PathBuf::from("/tmp")
+        } else {
+            base
+        };
+        let tmp = tempfile::Builder::new()
+            .prefix("sav-verificar-")
+            .tempdir_in(&base)
+            .expect("tempdir");
         let env = falso(&[("HOME", tmp.path().to_str().expect("utf8"))]);
         let arg = tmp.path().to_string_lossy().into_owned();
         assert_eq!(ejecutar(&[arg], &env), 0);
