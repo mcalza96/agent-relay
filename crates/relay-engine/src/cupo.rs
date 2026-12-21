@@ -1,30 +1,70 @@
 //! Machine quota over live handles, with a fair share per project (RUST-51).
 //!
-//! Ports `core/records.py::puede_lanzar` as the machine cap ([`admite`],
-//! resources plus every live handle) and the fair share ([`reparto`]): a
-//! machine-wide cap plus a fair share (`tope / projects`). The quota counts
-//! the handles the supervisor owns; pid files on disk only serve to adopt
-//! sessions on restart. Every decision is a pure function, so the Python
-//! bridges and the unit double answer the same without spawning anything.
+//! Ports `core/records.py::puede_lanzar`: a machine-wide cap plus a fair
+//! share (`tope / projects`). The quota counts the handles the supervisor
+//! owns; pid files on disk only serve to adopt sessions on restart.
+//! Every decision is a pure function, so the Python bridges and the unit
+//! double answer the same without spawning anything.
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
 
-/// Machine cap when the user declares none.
+/// Machine cap of devs when the user declares none.
 pub const CUPO_MAQUINA_DEFECTO: usize = 12;
 
-/// Machine cap of this user: `[topes] devs_maquina` of `config.toml` in the
-/// agent-relay dir (`~/.agent-relay`), else [`CUPO_MAQUINA_DEFECTO`]. Each
-/// user sets it, as each user registers their own projects.
+/// Machine cap of reviewers when the user declares none: one round of three
+/// lenses, so a round never waits on itself.
+pub const REVISORES_MAQUINA_DEFECTO: usize = 3;
+
+/// Which launches a machine quota counts: devs and reviewers run in separate
+/// lanes, each against its own cap, so a review round never takes a dev's
+/// slot nor the other way round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Tipo {
+    Dev,
+    Revisor,
+}
+
+impl Tipo {
+    /// Both lanes, in display order.
+    pub const TODOS: [Self; 2] = [Self::Dev, Self::Revisor];
+
+    /// Name of the lane in messages and log signatures.
+    #[must_use]
+    pub fn clave(self) -> &'static str {
+        match self {
+            Self::Dev => "devs",
+            Self::Revisor => "revisores",
+        }
+    }
+
+    /// Stable index for per-lane arrays.
+    #[must_use]
+    pub fn indice(self) -> usize {
+        match self {
+            Self::Dev => 0,
+            Self::Revisor => 1,
+        }
+    }
+}
+
+/// Machine cap of one lane: `[topes] devs_maquina` for a dev and
+/// `revisores_maquina` for a reviewer, of `config.toml` in the agent-relay
+/// dir (`~/.agent-relay`), else the lane's default. Each user sets them, as
+/// each user registers their own projects.
 #[must_use]
-pub fn cupo_maquina(dir_relay: Option<&std::path::Path>) -> usize {
+pub fn cupo_maquina(dir_relay: Option<&std::path::Path>, tipo: Tipo) -> usize {
+    let (clave, defecto) = match tipo {
+        Tipo::Dev => ("devs_maquina", CUPO_MAQUINA_DEFECTO),
+        Tipo::Revisor => ("revisores_maquina", REVISORES_MAQUINA_DEFECTO),
+    };
     dir_relay
         .and_then(|d| std::fs::read_to_string(d.join("config.toml")).ok())
         .and_then(|t| t.parse::<toml::Table>().ok())
-        .and_then(|t| t.get("topes")?.get("devs_maquina")?.as_integer())
+        .and_then(|t| t.get("topes")?.get(clave)?.as_integer())
         .and_then(|n| usize::try_from(n).ok())
         .filter(|n| *n > 0)
-        .unwrap_or(CUPO_MAQUINA_DEFECTO)
+        .unwrap_or(defecto)
 }
 
 /// Build-cache cap of this machine, in GB: `[topes] cache_build_max_gb` of
@@ -150,12 +190,17 @@ fn numero_tras(linea: &str, prefijo: &str) -> Option<u64> {
         .and_then(|resto| resto.trim().trim_end_matches('.').parse().ok())
 }
 
-/// `(puede, motivo)` of the machine itself, before any fair share: the
-/// resources and the machine cap over every live handle (devs and reviewers).
-#[must_use]
-pub fn admite(
+/// `(puede, motivo)`: resources first, then the machine cap plus fair share.
+///
+/// `conteo` maps each known project to its live handles; `demanda` tells
+/// which projects wait for a slot. `yo` must be one of the counted
+/// projects; an unknown `yo` counts zero live. Disk and memory refuse before
+/// the quota so a full disk or an OOM never takes another launch.
+pub fn puede_lanzar(
     tope: usize,
-    total: usize,
+    conteo: &HashMap<String, usize>,
+    yo: &str,
+    demanda: &dyn Fn(&str) -> bool,
     recursos: &Recursos,
     disco_min_gb: f64,
 ) -> (bool, Option<String>) {
@@ -172,25 +217,20 @@ pub fn admite(
     if recursos.memoria_baja {
         return (false, Some("low memory".to_string()));
     }
-    if total >= tope {
-        return (false, Some(format!("sin cupo de máquina ({total}/{tope})")));
-    }
-    (true, None)
+    reparto(tope, conteo, yo, demanda)
 }
 
 /// The fair-share rule, the only one: the launcher and the launchable
 /// projection both answer through it. `conteo` maps each project (its
-/// gestion) to its live devs; `demanda` tells which wait for a slot. `total`
-/// is the machine's live handles held separately: reviewers hold machine
-/// slots but never the dev fair share.
+/// gestion) to its live devs; `demanda` tells which wait for a slot.
 #[must_use]
 pub fn reparto(
     tope: usize,
-    total: usize,
     conteo: &HashMap<String, usize>,
     yo: &str,
     demanda: &dyn Fn(&str) -> bool,
 ) -> (bool, Option<String>) {
+    let total: usize = conteo.values().sum();
     if total >= tope {
         return (false, Some(format!("sin cupo de máquina ({total}/{tope})")));
     }

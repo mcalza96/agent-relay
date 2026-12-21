@@ -3,10 +3,9 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use serde_json::Value;
-
+use crate::cupo::Tipo;
 use crate::lanzables::Cupo;
 use crate::lanzador::encolar::Puerto;
 
@@ -20,38 +19,36 @@ pub(crate) fn cupo_de(entrada: &super::armar::Entrada, root: &Path) -> Cupo {
     let ahora_epoch = entrada.ahora_epoch;
     let real = realpath(gestion);
     let registrados = crate::contexto::proyectos_registrados(casa);
-    let mut gestiones: Vec<PathBuf> = registrados
+    let mut gestiones: Vec<String> = registrados
         .iter()
-        .map(|(_, g)| PathBuf::from(realpath(Path::new(g))))
+        .map(|(_, g)| realpath(Path::new(g)))
         .collect();
     gestiones.sort();
     gestiones.dedup();
-    if !gestiones.iter().any(|g| g == Path::new(&real)) {
-        gestiones = vec![PathBuf::from(&real)];
+    if !gestiones.contains(&real) {
+        gestiones = vec![real.clone()];
     }
-    let vivos = |g: &Path| -> Vec<Value> {
-        let raiz = if g == Path::new(&real) {
+    let cuenta = |g: &str| -> u64 {
+        let raiz = if g == real {
             root.to_path_buf()
         } else {
-            g.join("inbox")
+            Path::new(g).join("inbox")
         };
-        vivos_de_con(&raiz, Some(&crate::recursos::puerto_real(&raiz)))
+        vivos_cuenta(&raiz)
     };
     let turno = crate::contexto::turno_actual(casa);
+    let mut conteo = std::collections::HashMap::new();
     let mut con_demanda = BTreeSet::new();
     for g in &gestiones {
-        let g = g.to_string_lossy().to_string();
-        if g != real && demanda_de(entrada, memo_dir, &g, turno, ahora_epoch) {
-            con_demanda.insert(g);
+        conteo.insert(g.clone(), cuenta(g) as usize);
+        if *g != real && demanda_de(entrada, memo_dir, g, turno, ahora_epoch) {
+            con_demanda.insert(g.clone());
         }
     }
-    // The launcher's own rule (devs share, reviewers only hold machine
-    // slots), never a second copy of it here.
-    let (puede, motivo) = crate::lanzador::cupo_maquina::reparto_dev(
-        crate::cupo::cupo_maquina(casa),
-        &gestiones,
-        Path::new(&real),
-        &vivos,
+    let (puede, motivo) = crate::cupo::reparto(
+        crate::cupo::cupo_maquina(casa, Tipo::Dev),
+        &conteo,
+        &real,
         &|g| con_demanda.contains(g),
     );
     Cupo { puede, motivo }
@@ -134,26 +131,28 @@ fn pausada(casa: Option<&Path>, gestion: &str) -> bool {
     })
 }
 
-/// Live count for the quota: the launcher's own count (`vivos_en`), so the
-/// projection, the panel and the launch agree. A `lanzado` request holds a
-/// slot only while its session runs a turn and an `en_gate` one while its
-/// gate runs.
-/// Live handles for the quota: the launcher's own count (`vivos_en`), so
+/// Live dev count for the quota: the launcher's own count (`vivos_en`), so
 /// the projection, the panel and the launch agree. A `lanzado` request holds
 /// a slot only while its session runs a turn and an `en_gate` one while its
-/// gate runs. Live ids only in the base join through the same life machine;
-/// `delivered` frees its slot and an idle `lanzado` holds none.
-fn vivos_de_con(raiz: &Path, puerto: Option<&dyn Puerto>) -> Vec<Value> {
-    let corriendo = |e: &Value| crate::lanzador::vivos::corriendo(puerto, e);
-    let mut vivos = crate::lanzador::vivos::vivos_en(raiz, &corriendo);
+/// gate runs. The board is the dev lane; reviewers have their own cap.
+fn vivos_cuenta(raiz: &Path) -> u64 {
+    vivos_cuenta_con(raiz, Some(&crate::recursos::puerto_real(raiz)))
+}
+
+fn vivos_cuenta_con(raiz: &Path, puerto: Option<&dyn Puerto>) -> u64 {
+    let corriendo = |e: &serde_json::Value| crate::lanzador::vivos::corriendo(puerto, e);
+    let vivos = crate::lanzador::vivos::vivos_en(raiz, &corriendo, Some(Tipo::Dev));
+    let cuenta = vivos.len() as u64;
+    // Live ids only in the base join through the same life machine;
+    // `delivered` frees its slot and an idle `lanzado` holds none.
     let Some(base) = crate::receipt_base::base(raiz) else {
-        return vivos;
+        return cuenta;
     };
     let Ok(vivos_db) = relay_log::consultas::vivos(&base) else {
-        return vivos;
+        return cuenta;
     };
     if vivos_db.is_empty() {
-        return vivos;
+        return cuenta;
     }
     let mut conocidos: BTreeSet<String> = relay_log::launches_at(raiz)
         .iter()
@@ -176,29 +175,28 @@ fn vivos_de_con(raiz: &Path, puerto: Option<&dyn Puerto>) -> Vec<Value> {
         .filter(|id| !conocidos.contains(id))
         .collect();
     if extra_ids.is_empty() {
-        return vivos;
+        return cuenta;
     }
     let pids: Vec<relay_core::ids::PedidoId> = extra_ids
         .iter()
         .filter_map(|id| relay_core::ids::PedidoId::nuevo(id).ok())
         .collect();
     let Ok(recibos) = relay_log::mostrar_recibos(Some(&base), raiz, &pids) else {
-        return vivos;
+        return cuenta;
     };
-    let solo: Vec<Value> = extra_ids
+    let solo: Vec<serde_json::Value> = extra_ids
         .iter()
         .filter_map(|id| recibos.get(id).cloned().flatten())
         .collect();
-    vivos.extend(crate::lanzador::vivos::con_vida(
-        raiz, &solo, &corriendo, true,
-    ));
-    vivos
+    cuenta
+        + crate::lanzador::vivos::con_vida(raiz, &solo, &corriendo, true, Some(Tipo::Dev)).len()
+            as u64
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
-    use super::vivos_de_con;
+    use super::{vivos_cuenta, vivos_cuenta_con};
     use crate::lanzador::encolar::{Puerto, PuertoHarness};
     use serde_json::Value;
 
@@ -240,10 +238,10 @@ mod tests {
     fn a_launched_dev_whose_session_is_idle_holds_no_slot() {
         let dir = tempfile::tempdir().unwrap();
         lanzado_con_sesion(dir.path());
-        assert_eq!(vivos_de_con(dir.path(), Some(&Tienda("inactiva"))).len(), 0);
-        assert_eq!(vivos_de_con(dir.path(), Some(&Tienda("ocupada"))).len(), 1);
+        assert_eq!(vivos_cuenta_con(dir.path(), Some(&Tienda("inactiva"))), 0);
+        assert_eq!(vivos_cuenta_con(dir.path(), Some(&Tienda("ocupada"))), 1);
         assert_eq!(
-            vivos_de_con(dir.path(), None).len(),
+            vivos_cuenta_con(dir.path(), None),
             1,
             "blind store counts it"
         );
@@ -272,9 +270,9 @@ mod tests {
         )
         .unwrap();
         std::fs::write(lanzar.join("log"), format!("{}\n", fila(yo, inicio))).unwrap();
-        assert_eq!(vivos_de_con(dir.path(), Some(&Tienda("inactiva"))).len(), 1);
+        assert_eq!(vivos_cuenta_con(dir.path(), Some(&Tienda("inactiva"))), 1);
         std::fs::write(lanzar.join("log"), format!("{}\n", fila(u32::MAX, 0))).unwrap();
-        assert_eq!(vivos_de_con(dir.path(), Some(&Tienda("inactiva"))).len(), 0);
+        assert_eq!(vivos_cuenta_con(dir.path(), Some(&Tienda("inactiva"))), 0);
     }
 
     /// Lanzar un dev y contar en la pasada siguiente: sin la corrida en
@@ -289,7 +287,7 @@ mod tests {
         // Pasada con el `ps` anterior al lanzamiento: no cuenta.
         let antes = Opencode::en(db.clone()).con_procesos(Some(Vec::new()));
         assert_eq!(
-            vivos_de_con(dir.path(), Some(&puerto(dir.path(), antes))).len(),
+            vivos_cuenta_con(dir.path(), Some(&puerto(dir.path(), antes))),
             0
         );
         // Pasada siguiente al lanzamiento, ya con su corrida: cuenta.
@@ -297,7 +295,7 @@ mod tests {
             "opencode run --title \"dev B [B--PM-x--2]\"".to_string(),
         ]));
         assert_eq!(
-            vivos_de_con(dir.path(), Some(&puerto(dir.path(), despues))).len(),
+            vivos_cuenta_con(dir.path(), Some(&puerto(dir.path(), despues))),
             1
         );
     }
@@ -322,10 +320,7 @@ mod tests {
             "{\"id\":\"B--PM-x--2\",\"status\":\"lanzado\"}",
         )
         .unwrap();
-        assert_eq!(
-            vivos_de_con(dir.path(), Some(&crate::recursos::puerto_real(dir.path()))).len(),
-            1
-        );
+        assert_eq!(vivos_cuenta(dir.path()), 1);
     }
 
     /// A fileless live row counts through the same machine, and a delivered
@@ -350,10 +345,7 @@ mod tests {
             "{\"id\":\"B--PM-x--2\",\"status\":\"lanzado\"}",
         )
         .unwrap();
-        assert_eq!(
-            vivos_de_con(dir.path(), Some(&crate::recursos::puerto_real(dir.path()))).len(),
-            1
-        );
+        assert_eq!(vivos_cuenta(dir.path()), 1);
         let base = relay_log::conectar(&relay_log::ruta_db(dir.path())).unwrap();
         for (id, status) in [
             ("A--PM-x--1", "delivered"),
@@ -370,9 +362,6 @@ mod tests {
         drop(base);
         // A (delivered) and D (fileless delivered) free their slots; B
         // rides the log walk and fileless C joins through the base.
-        assert_eq!(
-            vivos_de_con(dir.path(), Some(&crate::recursos::puerto_real(dir.path()))).len(),
-            2
-        );
+        assert_eq!(vivos_cuenta(dir.path()), 2);
     }
 }

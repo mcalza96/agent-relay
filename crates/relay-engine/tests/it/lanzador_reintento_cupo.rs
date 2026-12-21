@@ -10,7 +10,7 @@
 
 use relay_core::entorno::Criador;
 use relay_core::testkit::{FakeProcess, FakeSpawner};
-use relay_engine::cupo::{admite, reparto, Recursos};
+use relay_engine::cupo::{puede_lanzar, reparto, Recursos, Tipo};
 use relay_engine::lanzador::elegir::Candidato;
 use relay_engine::lanzador::reintento;
 use relay_engine::lanzador::uno::{uno, Resultado, Tick};
@@ -67,9 +67,11 @@ fn rechazo_por_disco_deja_plazo_y_al_recuperarse_permite() {
     let inbox = inbox(tmp.path());
     let mut conteo = HashMap::new();
     conteo.insert("g".to_string(), 0usize);
-    let (puede, razon) = admite(
+    let (puede, razon) = puede_lanzar(
         12,
-        conteo.values().sum(),
+        &conteo,
+        "g",
+        &|_| false,
         &Recursos {
             disco_libre_gb: 1.0,
             memoria_baja: false,
@@ -107,9 +109,11 @@ fn rechazo_por_disco_deja_plazo_y_al_recuperarse_permite() {
     )
     .is_some());
     // Con disco recuperado el permiso se da: el despertar lanza sin tick manual.
-    let (puede, _) = admite(
+    let (puede, _) = puede_lanzar(
         12,
-        conteo.values().sum(),
+        &conteo,
+        "g",
+        &|_| false,
         &Recursos {
             disco_libre_gb: 35.0,
             memoria_baja: false,
@@ -219,8 +223,8 @@ fn fin_de_dev_despierta_al_rechazado_por_cupo() {
     let mut conteo = HashMap::new();
     conteo.insert("a".to_string(), 1usize);
     conteo.insert("b".to_string(), 0usize);
-    assert!(reparto(2, 1, &conteo, "b", &|_| true).0, "B lanza");
-    assert!(!reparto(2, 1, &conteo, "a", &|_| true).0, "A espera a B");
+    assert!(reparto(2, &conteo, "b", &|_| true).0, "B lanza");
+    assert!(!reparto(2, &conteo, "a", &|_| true).0, "A espera a B");
 }
 
 /// Punto 2, eslabón composición: el tick cuenta, decide y toma bajo el
@@ -246,17 +250,17 @@ fn el_tick_toma_el_cupo_bajo_el_candado_de_maquina() {
             self.eventos.push("suelta-maquina".into());
         }
         fn reconciliar(&mut self) {}
-        fn vivos(&mut self) -> (usize, usize) {
+        fn vivos(&mut self, _: Tipo) -> (usize, usize) {
             (0, 0)
         }
-        fn puede(&mut self, _: usize) -> (bool, Option<String>) {
+        fn puede(&mut self, _: Tipo, _: usize) -> (bool, Option<String>) {
             self.eventos.push("puede".into());
             (!self.lleno, self.lleno.then(|| "sin cupo".into()))
         }
-        fn cupo_lleno(&mut self, _: usize, _: usize, _: Option<&str>) {
+        fn cupo_lleno(&mut self, _: Tipo, _: usize, _: usize, _: Option<&str>) {
             self.eventos.push("lleno".into());
         }
-        fn cupo_libre(&mut self) {}
+        fn cupo_libre(&mut self, _: Tipo) {}
         fn cola(&mut self) -> Vec<Candidato> {
             vec![Candidato::nuevo("x".into(), json!({"id": "P1"}))]
         }
@@ -347,8 +351,7 @@ fn carrera_hijo() {
             .unwrap_or(0);
         conteo.insert(g.to_string(), n);
     }
-    let total: usize = conteo.values().sum();
-    let (puede, _) = reparto(1, total, &conteo, &yo, &|_: &str| true);
+    let (puede, _) = reparto(1, &conteo, &yo, &|_: &str| true);
     if puede {
         std::fs::write(
             cuenta
@@ -421,15 +424,15 @@ fn entregado_con_sesion_terminada_no_cuenta() {
     // Entregado: terminal aunque el arnés ya no observe la sesión.
     recibo("entregado");
     assert!(
-        relay_engine::lanzador::vivos::vivos_en(&inbox, &|_| None).is_empty(),
+        relay_engine::lanzador::vivos::vivos_en(&inbox, &|_| None, None).is_empty(),
         "entregado no guarda cupo a ciegas"
     );
     // Lanzado sin sesión viva: no cuenta cuando el arnés lo ve muerto.
     recibo("lanzado");
-    assert!(relay_engine::lanzador::vivos::vivos_en(&inbox, &|_| Some(false)).is_empty());
+    assert!(relay_engine::lanzador::vivos::vivos_en(&inbox, &|_| Some(false), None).is_empty());
     // A ciegas cuenta (fail-closed): un arnés que no observa no libera cupo.
     assert_eq!(
-        relay_engine::lanzador::vivos::vivos_en(&inbox, &|_| None).len(),
+        relay_engine::lanzador::vivos::vivos_en(&inbox, &|_| None, None).len(),
         1
     );
 }

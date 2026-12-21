@@ -114,7 +114,6 @@ fn decidir(m: &Mundo, id: &str) -> bool {
         tienda: None,
         candado: None,
         candado_maquina: None,
-        vivos_revisores: 0,
     };
     let entrada = relay_log::queue_entry_at(&m.root, id).expect("queue entry");
     let mut c = Candidato::nuevo(entrada.path, entrada.data);

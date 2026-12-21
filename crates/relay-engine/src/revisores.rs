@@ -1757,6 +1757,7 @@ fn decidir(
             }
             Ok(crate::rework::Obra::Escalado) => "; rework sin converger: escalado".to_string(),
             Ok(crate::rework::Obra::Retocado { .. }) => "; retoque reentregado".to_string(),
+            Ok(crate::rework::Obra::Reencolado { .. }) => "; merge reencolado".to_string(),
             Ok(crate::rework::Obra::Ignorado) => String::new(),
             Err(e) => format!("; rework no encolado: {e}"),
         }

@@ -3,7 +3,7 @@
 //!
 //! Reads come from the files of the gestion, `git` and the forge API; the
 //! effects that already have an owner run through the same CLI a PM would
-//! use (`relay dev_worktree integrar|registrar-pr|mergear`), so no
+//! use (`relay dev_worktree registrar-pr|mergear|cerrar`), so no
 //! integration, register or merge logic is duplicated here.
 
 use std::cell::RefCell;
@@ -253,20 +253,13 @@ pub fn abrir_o_reusar(
 ) -> Result<(u64, String), Falla> {
     let (_, abiertas) =
         relay_git::abiertas(gh, o.proyecto).map_err(|e| falla_forja(e.to_string()))?;
-    let existente = abiertas
-        .iter()
-        .find(|p| p.rama == o.rama)
-        .map(|p| (p.numero, p.head.to_string()));
-    crate::pr_unica::exigir_unica_cabeza(
-        inbox,
-        o,
-        &abiertas,
-        recibos,
-        entradas,
-        existente.as_ref().map(|p| p.0),
-    )?;
-    let (pr, sha) = match existente {
-        Some(par) => par,
+    // The listing is read before the forge refreshes it: right after our
+    // push it can still serve the head from before it. Only the number is
+    // reused; the sha is always the pushed one (`o.sha`).
+    let existente = abiertas.iter().find(|p| p.rama == o.rama).map(|p| p.numero);
+    crate::pr_unica::exigir_unica_cabeza(inbox, o, &abiertas, recibos, entradas, existente)?;
+    let pr = match existente {
+        Some(pr) => pr,
         None => {
             let mut titulos: Vec<&str> = Vec::new();
             for (_, t, _) in o.pedidos {
@@ -281,19 +274,17 @@ pub fn abrir_o_reusar(
                     format!("- {t} ({pid}) {}", if c.is_empty() { o.sha } else { c })
                 })
                 .collect();
-            let pr = gh
-                .crear_pr(
-                    o.proyecto,
-                    "main",
-                    o.rama,
-                    &titulos.join(", "),
-                    &cuerpo.join("\n"),
-                )
-                .map_err(falla_forja)?;
-            (pr, o.sha.to_string())
+            gh.crear_pr(
+                o.proyecto,
+                "main",
+                o.rama,
+                &titulos.join(", "),
+                &cuerpo.join("\n"),
+            )
+            .map_err(falla_forja)?
         }
     };
-    Ok((pr, sha))
+    Ok((pr, o.sha.to_string()))
 }
 
 /// Registered head of the PR `rama` named by receipt `d`, if any: only the
@@ -1150,7 +1141,6 @@ impl PasoMotor<'_> {
             tienda: relay_harness::fabrica::tienda(),
             candado: None,
             candado_maquina: None,
-            vivos_revisores: 0,
         };
         let pendiente = !crate::lanzador::elegir::cola_pendiente(inbox).is_empty();
         let lanzo = matches!(

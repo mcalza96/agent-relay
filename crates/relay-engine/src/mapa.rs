@@ -808,7 +808,7 @@ fn seccion_de(texto: &str) -> Option<String> {
 
 /// Trimmed body of the `encabezado` section of `texto` (up to the next
 /// `## ` heading), or `None` without a non-empty one.
-fn cuerpo_de_seccion(texto: &str, encabezado: &str) -> Option<String> {
+pub(crate) fn cuerpo_de_seccion(texto: &str, encabezado: &str) -> Option<String> {
     let mut cuerpo: Vec<&str> = Vec::new();
     let mut dentro = false;
     for linea in texto.lines() {
