@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 fn relay(inbox: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     let mut cmd = relay_core::testkit::bin::relay!();
     cmd.args(args)
-        .env("SCRUM_TEST_REPO", inbox)
+        .env("AGENT_RELAY_TEST_REPO", inbox)
         .env_remove("AGENT_RELAY_BUZON")
         .env_remove("AGENT_RELAY_AGENTE");
     for (k, v) in env {

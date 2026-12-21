@@ -20,7 +20,7 @@ const USO: &str = "usage: relay alarma infra-interrumpida <root> --id ID [--pr N
      [--head HEAD] [--sha SHA] [--tipo TIPO] [--detalle TEXTO]";
 
 /// The relay waking a mailbox: nothing under the suite (same rule as
-/// `inbox send`: `SCRUM_TEST_REPO` launches nothing).
+/// `inbox send`: `AGENT_RELAY_TEST_REPO` launches nothing).
 pub(crate) fn relay_para_despertar() -> Option<std::path::PathBuf> {
     if relay_core::entorno::en_suite() {
         return None;

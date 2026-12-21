@@ -1348,7 +1348,7 @@ setup = "otro"
 #[test]
 fn ningun_test_se_salta_cuando_el_setup_marca_la_suite() {
     // Partidos para que este archivo no se nombre a sí mismo como culpable.
-    const MARCA: &str = concat!("SCRUM_TEST", "_REPO");
+    const MARCA: &str = concat!("AGENT_RELAY_TEST", "_REPO");
     const CLAVE: &str = concat!("SU", "ITE");
     const SALTO: &str = "is_ok";
     const AYUDA: &str = concat!("en_", "suite()");

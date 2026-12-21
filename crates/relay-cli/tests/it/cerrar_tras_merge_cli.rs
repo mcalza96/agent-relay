@@ -13,7 +13,7 @@ fn cerrar(m: &Mundo) -> (i32, Value, String) {
     let o = Command::new(env!("CARGO_BIN_EXE_relay"))
         .current_dir(&m.app)
         .env("SCRUM_GESTION", m.root.parent().unwrap())
-        .env("SCRUM_TEST_REPO", "1") // no real consumer is woken
+        .env("AGENT_RELAY_TEST_REPO", "1") // no real consumer is woken
         .env_remove("AGENT_RELAY_BUZON")
         .args(["dev_worktree", "cerrar_tras_merge", &root])
         .args(["--pedido", ID, "--pr", "7", "--sha", &m.tip])
