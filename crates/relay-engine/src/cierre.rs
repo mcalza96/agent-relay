@@ -110,17 +110,35 @@ fn anotar_target_liberado(hecho: &mut Value, dir: &Path) {
     }
 }
 
-/// Stops what still hangs from `id` before its worktree goes: the dev
-/// session (with proof, through the one stop door) and the live reviewers of
-/// the merged head. Called only when the idle check failed, so a finished
-/// dev keeps its receipt untouched.
-fn detener_lo_que_cuelga(root: &Path, id: &str, entry: &Value, data: &Value, project: &Path) {
+/// Stops the dev session of `id` through the one stop door when the idle
+/// check failed: a dev alive after the merge is stopped, never a reason to
+/// leave the request open (2026-12-20: a dev 49 min past delivery). An
+/// unproven stop keeps the original refusal (`err`): the worktree stays put
+/// until the stop is proven, exactly as `descartar --detener` leaves it.
+fn detener_dev_vivo(
+    root: &Path,
+    id: &str,
+    entry: &Value,
+    data: &Value,
+    project: &Path,
+    err: String,
+) -> Result<(), String> {
     let sesion = texto(entry, "session");
-    if !sesion.is_empty() && !crate::pedido_propio::es_sesion_propia(sesion) {
-        let propio = harness_propio(project);
-        let harness = harness_de(entry, &propio);
-        let _ = crate::detencion::detener(root, id, harness, sesion, data);
+    if sesion.is_empty() || crate::pedido_propio::es_sesion_propia(sesion) {
+        return Err(err);
     }
+    let propio = harness_propio(project);
+    let harness = harness_de(entry, &propio);
+    match crate::detencion::detener(root, id, harness, sesion, data) {
+        relay_core::proceso::Detencion::Probada(_) => Ok(()),
+        relay_core::proceso::Detencion::SinPrueba(_) => Err(err),
+    }
+}
+
+/// Stops the live reviewers of the merged head (REVISOR-MUERE-CON-PEDIDO):
+/// best effort here, because the `Mergeada` transition also queues the
+/// `StopReviewers` effect the motor retries.
+fn detener_revisores(root: &Path, id: &str) {
     if let Err(e) = crate::revisores::detener_ronda(root, id, &crate::revisores::detener_sesion) {
         eprintln!("[aviso] {id}: revisores no detenidos ({e})");
     }
@@ -164,21 +182,15 @@ pub fn cerrar(
         anotar_target_liberado(&mut hecho, &directory);
         return Ok(hecho);
     }
-    // A dev still alive after the merge is stopped, never a reason to leave
-    // the request open: the close owns everything that hangs from it
-    // (2026-12-20: dev 49 min past delivery, reviewers of a merged head).
-    if exigir_idle(root, &entry, Some(&data), &harness_propio(&project)).is_err() {
-        detener_lo_que_cuelga(root, id, &entry, &data, &project);
-        data = relay_log::receipt_at(root, id).unwrap_or(data);
-    }
     let sha = resolve(&git, &project, integrado_sha)?;
     let reanudado = texto(&data, "status") == "verified";
-    let verificado = Some(texto(&data, "verified")).filter(|v| !v.is_empty());
+    let verificado: Option<String> =
+        Some(texto(&data, "verified").to_string()).filter(|v| !v.is_empty());
     if !relay_git::en_main(&git, &project, &sha)
-        || (reanudado && !relay_git::en_main(&git, &project, verificado.unwrap_or(&sha)))
+        || (reanudado && !relay_git::en_main(&git, &project, verificado.as_deref().unwrap_or(&sha)))
     {
         return Err(
-            verificar_cierre(Some(verificado.unwrap_or(&sha)), &sha, false)
+            verificar_cierre(Some(verificado.as_deref().unwrap_or(&sha)), &sha, false)
                 .err()
                 .map_or_else(
                     || "--integrado no está en origin/main".into(),
@@ -186,6 +198,15 @@ pub fn cerrar(
                 ),
         );
     }
+    // The merge is confirmed in main: the close owns everything that hangs
+    // from the request (2026-12-20: dev 49 min past delivery, reviewers of a
+    // merged head). A dev still alive is stopped with proof, never left as a
+    // reason to keep the request open; its reviewers stop either way.
+    if let Err(e) = exigir_idle(root, &entry, Some(&data), &harness_propio(&project)) {
+        detener_dev_vivo(root, id, &entry, &data, &project, e)?;
+        data = relay_log::receipt_at(root, id).unwrap_or(data);
+    }
+    detener_revisores(root, id);
     let tip = resolve(&git, &project, texto(&data, "commit"))?;
     let mut validos = esperados(&git, &project, &tip, &data)?;
     let aviso = sincroniza
@@ -235,7 +256,7 @@ pub fn cerrar(
                 }
             }
         }
-    } else if !tip_en_main && verificado != Some(sha.as_str()) {
+    } else if !tip_en_main && verificado.as_deref() != Some(sha.as_str()) {
         return Err("el worktree desapareció antes del cierre; requiere revisión".into());
     }
     let base = texto(&entry, "base");
@@ -283,7 +304,8 @@ pub fn cerrar(
         cambios.insert("cerrado-por".into(), json!(sello));
     }
     let pr_para_cierre = data.get("pr").and_then(Value::as_u64).filter(|n| *n > 0);
-    if let Some(mut c) = verificar_o_releer(&git, root, id, &project, &sha, cambios, data.clone())? {
+    if let Some(mut c) = verificar_o_releer(&git, root, id, &project, &sha, cambios, data.clone())?
+    {
         anotar_target_liberado(&mut c, &directory);
         return Ok(c);
     }

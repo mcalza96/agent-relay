@@ -35,6 +35,7 @@ mod estado_cli;
 mod estado_rapido;
 mod flag_sin_valor;
 mod focus;
+mod gate_merge_manual_cli;
 mod gate_rojo_recibo;
 mod gate_tests_avisar;
 mod generar_estricto;

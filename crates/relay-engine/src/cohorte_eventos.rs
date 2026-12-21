@@ -235,7 +235,11 @@ pub fn registrar_mergeada_si_falta(
             )
         )
     };
-    let previos: Vec<String> = faltan.iter().filter(|id| !solo_mergeada(id)).cloned().collect();
+    let previos: Vec<String> = faltan
+        .iter()
+        .filter(|id| !solo_mergeada(id))
+        .cloned()
+        .collect();
     // Nobody approved this head on the machine: the forge merged it
     // (#1672, #1685, #1679), so the rebuilt approval says so instead of
     // passing as a decision taken here.
