@@ -454,12 +454,18 @@ mod pruebas {
     }
 
     /// The exception is only for an idle row that exists: a session the
-    /// store does not know stays rejected.
+    /// store does not know stays dead.
     #[test]
-    fn una_sesion_ausente_de_la_tienda_sigue_rechazando() {
+    fn una_sesion_ausente_de_la_tienda_sigue_muerta() {
         let (proyecto, _gestion, db) = mundo("ses_ociosa", "ses_otra");
         let env = entorno(&db, "ses_ociosa");
-        let arg = proyecto.path().to_string_lossy().into_owned();
-        assert_eq!(ejecutar(&[arg], &env), 1);
+        let fila = Fila {
+            sesion: Some("ses_ociosa".to_string()),
+            hash: Some(String::new()),
+            buzon: None,
+            harness: Some("opencode".to_string()),
+            token: None,
+        };
+        assert!(muerta(&env, proyecto.path(), &fila, &[]));
     }
 }
