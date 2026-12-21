@@ -21,10 +21,22 @@ fn dev_run_tmp_is_outside_any_tree_and_removed_on_drop() {
         "{} must live under the short system temp dir",
         dir.display()
     );
-    assert_eq!(git_ancestor(&dir), None, "{} sits inside a git tree", dir.display());
+    assert_eq!(
+        git_ancestor(&dir),
+        None,
+        "{} sits inside a git tree",
+        dir.display()
+    );
     let base = dir.parent().expect("base").to_path_buf();
-    let name = base.file_name().expect("name").to_string_lossy().into_owned();
-    assert!(name.starts_with("g-"), "orphan sweep needs the g-<pid> name: {name}");
+    let name = base
+        .file_name()
+        .expect("name")
+        .to_string_lossy()
+        .into_owned();
+    assert!(
+        name.starts_with("g-"),
+        "orphan sweep needs the g-<pid> name: {name}"
+    );
     drop(tmp);
     assert!(!base.exists(), "the run root must go with the guard");
 }
