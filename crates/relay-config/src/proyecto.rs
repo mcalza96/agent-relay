@@ -21,6 +21,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use relay_core::evento::Confidence;
+
 use crate::roles::RolEntrada;
 use crate::topes::Topes;
 use crate::Error;
@@ -122,7 +124,8 @@ pub struct FirmaCfg {
 /// from `[roles.revisor]`). `lentes_zona` adds lenses only on heads touching
 /// a `[firma]` zone, beyond `n` and in shadow (LENTE-NUCLEO). `decide` says
 /// whether the round's combined verdict moves the order
-/// (VEREDICTO-COMBINADO).
+/// (VEREDICTO-COMBINADO), and `confianza_min` is the least confidence every
+/// vote needs for that verdict to act (absent: `high`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RevisoresCfg {
@@ -153,6 +156,10 @@ pub struct RevisoresCfg {
     /// going out without them (REVISION-ANTES-DE-FIRMA). Absent: 12.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub espera_max_min: Option<u64>,
+    /// Least confidence every vote needs for the combined verdict to act
+    /// (`low`, `medium` or `high`); absent: `high`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confianza_min: Option<Confidence>,
     /// Concurrent reviewer sessions this project may run outside the dev
     /// fair share, still under the machine cap. Absent: the lenses of one
     /// round.
@@ -225,6 +232,12 @@ impl RevisoresCfg {
     #[must_use]
     pub fn espera_max_min(&self) -> u64 {
         self.espera_max_min.unwrap_or(12)
+    }
+
+    /// Least confidence a vote needs (high when absent).
+    #[must_use]
+    pub fn confianza_min(&self) -> Confidence {
+        self.confianza_min.unwrap_or(Confidence::High)
     }
 
     /// Reviewer sessions launched outside the dev fair share (their own
@@ -311,6 +324,15 @@ pub struct CacheResources {
     /// running or failing changes nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
+    /// Command that stops the cache's shared server, when it has one.
+    /// A server that is already running ignores its startup command and
+    /// keeps the environment it was born with, so when this is declared
+    /// the core records the env it started the server with in
+    /// `<dir>/server.env`; if the declared env no longer matches that
+    /// record (or there is none), it runs this command before `server`
+    /// and records the new env. Absent, `server` runs exactly as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_stop: Option<String>,
 }
 
 /// `[resources.heavy]`: commands that take one of the machine's slots.
@@ -1771,26 +1793,76 @@ fn store_env(config: &ProyectoConfig) -> (BTreeMap<String, String>, Vec<String>)
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        start_server(server, &dir, &env);
+        let server_stop = cache
+            .server_stop
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        start_server(server, server_stop, &dir, &env);
     }
     (env, Vec::new())
 }
 
 /// Runs the cache's `server` command with the declared env and a `TMPDIR`
 /// that outlives any gate or dev (`<dir>/tmp`); output and failure ignored.
-fn start_server(server: &str, dir: &str, env: &BTreeMap<String, String>) {
+///
+/// With `server_stop`, the env the server was started with is recorded in
+/// `<dir>/server.env`: a running server ignores `server` and never re-reads
+/// its env, so when the record is missing or differs from the declared env
+/// the old server is stopped first and the new env recorded after starting.
+/// Without `server_stop`, it runs exactly as before.
+fn start_server(
+    server: &str,
+    server_stop: Option<&str>,
+    dir: &str,
+    env: &BTreeMap<String, String>,
+) {
     let tmp = format!("{dir}/tmp");
     if std::fs::create_dir_all(&tmp).is_err() {
         return;
     }
+    let Some(server_stop) = server_stop else {
+        run_cache_command(server, env, &tmp);
+        return;
+    };
+    let fingerprint = server_env_fingerprint(env, &tmp);
+    let fingerprint_path = format!("{dir}/server.env");
+    let recorded = std::fs::read_to_string(&fingerprint_path).ok();
+    let stale = recorded.as_deref() != Some(fingerprint.as_str());
+    if stale {
+        run_cache_command(server_stop, env, &tmp);
+    }
+    run_cache_command(server, env, &tmp);
+    if stale {
+        let _ = std::fs::write(&fingerprint_path, &fingerprint);
+    }
+}
+
+/// The env a cache server is started with: the declared env (key-sorted)
+/// plus the stable `TMPDIR` it runs under, one `KEY=value` per line.
+fn server_env_fingerprint(env: &BTreeMap<String, String>, tmp: &str) -> String {
+    let mut fingerprint = String::new();
+    for (key, value) in env {
+        fingerprint.push_str(key);
+        fingerprint.push('=');
+        fingerprint.push_str(value);
+        fingerprint.push('\n');
+    }
+    fingerprint.push_str(&format!("TMPDIR={tmp}\n"));
+    fingerprint
+}
+
+/// Runs one cache-server command with the declared env and the stable
+/// `TMPDIR`; output and failure ignored.
+fn run_cache_command(command: &str, env: &BTreeMap<String, String>, tmp: &str) {
     let Ok(shell) = relay_core::proceso::shell() else {
         return;
     };
     let _ = std::process::Command::new(shell)
         .arg("-c")
-        .arg(server)
+        .arg(command)
         .envs(env)
-        .env("TMPDIR", &tmp)
+        .env("TMPDIR", tmp)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

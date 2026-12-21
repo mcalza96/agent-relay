@@ -523,6 +523,304 @@ fn after_an_outside_advance_only_the_selection_since_the_green_base_runs() {
     assert_eq!(book(g.path())[1]["modo"], "completa");
 }
 
+/// One unit of the selection tests: a crate manifest (with `deps` as
+/// dev-dependencies) and an empty library.
+fn unidad(nombre: &str, deps: &[&str]) -> Vec<(String, String)> {
+    let mut toml = format!("[package]\nname = \"{nombre}\"\n[dev-dependencies]\n");
+    for dep in deps {
+        toml.push_str(&format!("{dep} = {{ path = \"../{dep}\" }}\n"));
+    }
+    vec![
+        (format!("crates/{nombre}/Cargo.toml"), toml),
+        (format!("crates/{nombre}/src/lib.rs"), String::new()),
+    ]
+}
+
+/// A repo whose project declares the units, at its base commit.
+fn repo_con_unidades(config: &str, units: &[(&str, &[&str])]) -> (Repo, tempfile::TempDir, String) {
+    let mut archivos: Vec<(String, String)> = Vec::new();
+    for (nombre, deps) in units {
+        archivos.extend(unidad(nombre, deps));
+    }
+    let refs: Vec<(&str, &str)> = archivos
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    repo(config, &refs)
+}
+
+/// Selection config for the tests below: the full `gate` writes its pass
+/// JUnit and leaves a sentinel in `runs`; the delivery selection copies
+/// the same JUnit and echoes the selectors it got.
+fn config_con_seleccion(runs: &Path, arbol: Option<&str>) -> String {
+    let arbol_linea = arbol
+        .map(|a| format!("tests_arbol = [\"{a}\"]\n"))
+        .unwrap_or_default();
+    format!(
+        "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo suite >> {runs}\"\n\
+         gate_entrega = [\"mkdir -p r && cp fx/pass.xml r/a.xml\", \"echo SEL={{seleccion}}\"]\n\
+         {arbol_linea}\
+         junit = \"r/a.xml\"\n\
+         [seleccion]\n\
+         unidades = \"crates\"\n\
+         grafo = \"cargo\"\n\
+         por_unidad = \"-p {{unidad}}\"\n\
+         todas = \"--workspace\"\n\
+         amplia = 0.8\n",
+        runs = runs.display(),
+    )
+}
+
+fn tocar(r: &Repo, path: &str, text: &str) {
+    std::fs::write(r.path().join("app").join(path), text).unwrap();
+}
+
+fn fusionar(r: &Repo, branch: &str) -> String {
+    r.git(&["checkout", "-q", "main"]).unwrap();
+    r.git(&["merge", "-q", "--no-ff", "-m", "F", branch])
+        .unwrap();
+    r.git(&["rev-parse", "HEAD"]).unwrap()
+}
+
+/// PATH is process-wide: the tests that put a fake tool on PATH (the fake
+/// `cargo` of the selection-over-F test and the fake `gh` below) serialize
+/// on this lock so neither one's restore clobbers the other's PATH.
+static PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A fake `cargo` on PATH: every call echoes its arguments and exits 0,
+/// so a declared tree-test phase (`cargo nextest run ...`) runs without a
+/// real build. One test on purpose, like the fake `gh` below: PATH is
+/// process-wide and the scenarios must not race each other.
+#[cfg(unix)]
+fn cargo_falso(bin: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(bin).unwrap();
+    let cargo = bin.join("cargo");
+    std::fs::write(&cargo, "#!/bin/sh\necho \"CARGO-FALSO $*\"\nexit 0\n").unwrap();
+    let mut permisos = std::fs::metadata(&cargo).unwrap().permissions();
+    permisos.set_mode(0o755);
+    std::fs::set_permissions(&cargo, permisos).unwrap();
+}
+
+// No green base: the merge gate runs the selection over F (first
+// parent..F) — the touched crate plus its dependents, with the tree
+// tests first — and never the full suite; a `complete_suite` request
+// over the same F still runs the whole declared suite.
+#[cfg(unix)]
+#[test]
+fn without_a_green_base_the_merge_runs_the_selection_over_f_with_dependents_and_tree_tests() {
+    let out = tempfile::tempdir().unwrap();
+    let runs = out.path().join("suite.txt");
+    let config = config_con_seleccion(runs.as_path(), Some("-p hoja --test it"));
+    let (r, g, base) = repo_con_unidades(
+        &config,
+        &[
+            ("nucleo", &[][..]),
+            ("motor", &["nucleo"][..]),
+            ("hoja", &[][..]),
+            ("otra", &[][..]),
+        ],
+    );
+    r.git(&["checkout", "-q", "-b", "dev"]).unwrap();
+    tocar(&r, "crates/nucleo/src/lib.rs", "// x\n");
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "dev"]).unwrap();
+    let f = fusionar(&r, "dev");
+    assert_eq!(r.git(&["rev-parse", "HEAD^1"]).unwrap(), base);
+    let bin = out.path().join("bin");
+    cargo_falso(&bin);
+    let _path_guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let viejo = std::env::var("PATH").ok();
+    std::env::set_var(
+        "PATH",
+        format!("{}:{}", bin.display(), viejo.as_deref().unwrap_or_default()),
+    );
+    let corrida = full(&request(r.path(), g.path(), &f), &GitCli, r.path());
+    match &viejo {
+        Some(v) => std::env::set_var("PATH", v),
+        None => std::env::remove_var("PATH"),
+    }
+    let report = corrida.unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert!(
+        std::fs::read_to_string(&runs)
+            .unwrap_or_default()
+            .is_empty(),
+        "the full suite never ran"
+    );
+    let row = &book(g.path())[0];
+    assert_eq!(row["resultado"], "ok-incremental");
+    assert_eq!(row["modo"], "incremental");
+    assert_eq!(row["seleccion_desde"], base.as_str());
+    assert!(row.get("desde_verde").is_none(), "no green base");
+    assert_eq!(
+        row["motivo"],
+        format!("selección sobre F {}..F", &base[..12])
+    );
+    assert!(
+        report.output.contains("SEL=-p motor -p nucleo"),
+        "touched crate plus its dependent: {}",
+        report.output
+    );
+    let arbol = report
+        .output
+        .find("CARGO-FALSO nextest run --profile ci -p hoja --test it")
+        .expect("the tree-test phase ran");
+    let sel = report.output.find("SEL=").expect("the selection ran");
+    assert!(arbol < sel, "the tree tests go first");
+    let completa = FullRequest {
+        complete_suite: true,
+        ..request(r.path(), g.path(), &f)
+    };
+    let report = full(&completa, &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    let rows = book(g.path());
+    assert_eq!(rows[1]["modo"], "completa");
+    assert_eq!(
+        std::fs::read_to_string(&runs).unwrap().trim(),
+        "suite",
+        "a complete_suite request runs the whole suite"
+    );
+}
+
+// The seed is over F, never only the PR: F also carries a main-side
+// change to `nucleo`, so its dependent `motor` enters the selection even
+// though the PR's own change touches only `hoja`.
+#[test]
+fn a_main_side_change_carried_by_f_selects_its_dependents() {
+    let out = tempfile::tempdir().unwrap();
+    let runs = out.path().join("suite.txt");
+    let config = config_con_seleccion(runs.as_path(), None);
+    let (r, g, _base) = repo_con_unidades(
+        &config,
+        &[
+            ("nucleo", &[][..]),
+            ("motor", &["nucleo"][..]),
+            ("hoja", &[][..]),
+            ("otra", &[][..]),
+        ],
+    );
+    r.git(&["checkout", "-q", "-b", "avance"]).unwrap();
+    tocar(&r, "crates/nucleo/src/lib.rs", "// main\n");
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "main-side change"]).unwrap();
+    tocar(&r, "crates/hoja/src/lib.rs", "// pr\n");
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "pr change"]).unwrap();
+    let f = fusionar(&r, "avance");
+    let report = full(&request(r.path(), g.path(), &f), &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert!(
+        std::fs::read_to_string(&runs)
+            .unwrap_or_default()
+            .is_empty(),
+        "the full suite never ran"
+    );
+    let row = &book(g.path())[0];
+    assert_eq!(row["modo"], "incremental");
+    assert!(
+        report.output.contains("SEL=-p hoja -p motor -p nucleo"),
+        "the dependent of the main-side change enters: {}",
+        report.output
+    );
+}
+
+// A head with no readable first parent (a plain commit, not a merge F)
+// cannot seed a selection: the complete suite runs.
+#[test]
+fn an_unreadable_base_runs_the_complete_suite() {
+    let out = tempfile::tempdir().unwrap();
+    let runs = out.path().join("suite.txt");
+    let config = config_con_seleccion(runs.as_path(), None);
+    let (mut r, g, _base) = repo_con_unidades(
+        &config,
+        &[
+            ("nucleo", &[][..]),
+            ("motor", &["nucleo"][..]),
+            ("hoja", &[][..]),
+        ],
+    );
+    r.write("crates/nucleo/src/lib.rs", "// x\n").unwrap();
+    let head = r.commit("plain").unwrap();
+    let report = full(&request(r.path(), g.path(), &head), &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    let row = &book(g.path())[0];
+    assert_eq!(row["modo"], "completa");
+    assert!(
+        !report.output.contains("SEL="),
+        "the selection never ran: {}",
+        report.output
+    );
+    assert_eq!(std::fs::read_to_string(&runs).unwrap().trim(), "suite");
+}
+
+// A change reaching the declared `amplia` share (9 of 10 units) is not a
+// selection: the complete suite runs over F.
+#[test]
+fn a_broad_selection_over_f_runs_the_complete_suite() {
+    let out = tempfile::tempdir().unwrap();
+    let runs = out.path().join("suite.txt");
+    let config = config_con_seleccion(runs.as_path(), None);
+    let nombres: Vec<String> = (0..10).map(|i| format!("u{i}")).collect();
+    let units: Vec<(&str, &[&str])> = nombres.iter().map(|n| (n.as_str(), &[][..])).collect();
+    let (r, g, _base) = repo_con_unidades(&config, &units);
+    r.git(&["checkout", "-q", "-b", "dev"]).unwrap();
+    for n in &nombres[..9] {
+        tocar(&r, &format!("crates/{n}/src/lib.rs"), "// x\n");
+    }
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "dev"]).unwrap();
+    let f = fusionar(&r, "dev");
+    let report = full(&request(r.path(), g.path(), &f), &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    let row = &book(g.path())[0];
+    assert_eq!(row["modo"], "completa");
+    assert!(
+        !report.output.contains("SEL="),
+        "the broad selection never ran: {}",
+        report.output
+    );
+    assert_eq!(std::fs::read_to_string(&runs).unwrap().trim(), "suite");
+}
+
+// Without a declared `gate_entrega` there is no selection to run over F:
+// the complete suite decides, as today.
+#[test]
+fn without_gate_entrega_the_merge_runs_the_complete_suite() {
+    let out = tempfile::tempdir().unwrap();
+    let runs = out.path().join("suite.txt");
+    let config = format!(
+        "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo suite >> {runs}\"\n\
+         junit = \"r/a.xml\"\n\
+         [seleccion]\n\
+         unidades = \"crates\"\n\
+         grafo = \"cargo\"\n\
+         por_unidad = \"-p {{unidad}}\"\n\
+         todas = \"--workspace\"\n\
+         amplia = 0.8\n",
+        runs = runs.display(),
+    );
+    let (r, g, _base) = repo_con_unidades(
+        &config,
+        &[
+            ("nucleo", &[][..]),
+            ("motor", &["nucleo"][..]),
+            ("hoja", &[][..]),
+        ],
+    );
+    r.git(&["checkout", "-q", "-b", "dev"]).unwrap();
+    tocar(&r, "crates/nucleo/src/lib.rs", "// x\n");
+    r.git(&["add", "."]).unwrap();
+    r.git(&["commit", "-q", "-m", "dev"]).unwrap();
+    let f = fusionar(&r, "dev");
+    let report = full(&request(r.path(), g.path(), &f), &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    let row = &book(g.path())[0];
+    assert_eq!(row["modo"], "completa");
+    assert_eq!(row["sin"], serde_json::json!(["afectados"]));
+    assert_eq!(std::fs::read_to_string(&runs).unwrap().trim(), "suite");
+}
+
 /// A dependency is never a link into the project (costos 2026-12-14: a
 /// linked `node_modules` let the tree's install write into the checkout and
 /// a `node_modules/node_modules` self-link broke every gate build). A link
@@ -605,6 +903,7 @@ fn gh_falso(bin: &Path, marker: &Path) {
 // rides the process PATH, so the scenarios must not race each other.
 #[test]
 fn a_pr_merged_mid_run_aborts_at_the_next_phase_boundary() {
+    let _path_guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let bin = tempfile::tempdir().unwrap();
     let bin = bin.path().join("bin");
     let viejo = std::env::var("PATH").ok();

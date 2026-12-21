@@ -222,7 +222,7 @@ pub(crate) fn terminalizar_recibo(root: &Path, id: &str, cause: &str) -> Result<
 }
 
 // The one retirement sequence (`retirar_restos`, with `free_kept_build_dirs`)
-// lives in `relay_engine::cierre`; this command imports it.
+// lives in `relay_engine_motor::cierre`; this command imports it.
 
 /// The terminal receipt write every discard path shares: status and closed
 /// cause from [`stuck::discard_fields`], plus this path's clock stamp and any

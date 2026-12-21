@@ -284,6 +284,7 @@ env = { RUSTC_WRAPPER = "sccache", SCCACHE_DIR = "{dir}", SCCACHE_IDLE_TIMEOUT =
 # The shared server keeps the TMPDIR it starts with; the core starts it from
 # a stable one so a gate deleting its temp dir never breaks every build.
 server = "sccache --start-server"
+server_stop = "sccache --stop-server"
 
 # REGLAS-COMO-TESTS fase 1 + TOPES-POR-COHESION: registro único. El lector es
 # el lector de reglas del contrato; la enseñanza de la frontera y el rechazo salen de aquí.
@@ -421,6 +422,9 @@ lentes = ["inverso", "comportamiento"]
 # un tercio de los tokens de lentes (13,8 M en 83 sesiones desde el 20-12) con
 # recall 54 %. Se vuelve a declarar cuando su veredicto decida.
 lentes_zona = []
+# CONFIANZA-CALIBRADA: a unanimous round approves from `medium` up; a vote
+# below it still escalates as low_confidence. Absent: `high`.
+confianza_min = "medium"
 # REVISORES-MEDIDOS (#2152): `relay metricas` mide las lentes contra las
 # devoluciones humanas sobre los últimos `ventana` heads comparables y dice si
 # cumplen este criterio de salida (solo informa; no cambia ningún gate).

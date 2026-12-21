@@ -53,6 +53,21 @@ pub fn dev_child_env(project: &Path) -> BTreeMap<String, String> {
     )
 }
 
+/// ENTREGAR-UNA-PASADA: the report exists from the launch, written from
+/// the shared template when the ticket has none yet. The delivered SHA
+/// and the diff do not exist yet, so the launcher creates the pending
+/// template (`corto: None`): it cites no SHA and no generated evidence,
+/// and `entregar` completes both in place. Creation failure never blocks
+/// the launch, `entregar` recreates the template as fallback.
+fn crear_reporte_inicial(entry: &Value) {
+    let gestion = texto(entry, "gestion");
+    let ticket = texto(entry, "ticket");
+    if gestion.is_empty() || ticket.is_empty() {
+        return;
+    }
+    let _ = crate::delivery_check::crear_reporte_si_falta(Path::new(gestion), ticket, None, &[]);
+}
+
 pub(crate) fn cita(partes: &[&str]) -> String {
     partes
         .iter()
@@ -478,6 +493,7 @@ impl<G: Git> Mundo for Real<'_, G> {
         if crate::revisores::es_entrada(entry) {
             return texto(entry, "_prompt_text").to_string();
         }
+        crear_reporte_inicial(entry);
         let (root, project, id, ticket, pm) = (
             self.root.to_string_lossy().to_string(),
             texto(entry, "project"),
@@ -598,6 +614,42 @@ mod tests {
         let relay = super::relay_para(dir.path());
         assert!(relay.trim_matches('\'').ends_with("/bin/relay"), "{relay}");
         assert!(!relay.contains("python"), "{relay}");
+        Ok(())
+    }
+
+    /// ENTREGAR-UNA-PASADA: at launch the report already exists, from the
+    /// shared template, citing the ticket; a second launch never
+    /// overwrites what the dev (or anyone) already wrote. Rework ronda 1:
+    /// neither the delivered SHA nor the diff exist at launch, so the
+    /// report carries pending markers — never the base short SHA posing
+    /// as delivered and never a generated evidence over an empty diff.
+    #[test]
+    fn launch_creates_the_report_from_the_template_citing_the_ticket() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let gestion = dir.path().join("gestion");
+        let tickets = gestion.join("epic-x").join("tickets");
+        std::fs::create_dir_all(&tickets)?;
+        std::fs::write(tickets.join("TX-9.md"), "# TX-9\n")?;
+        let entry = serde_json::json!({
+            "gestion": gestion.to_string_lossy(),
+            "ticket": "TX-9",
+            "base": "1234567890abcdef1234567890abcdef12345678",
+        });
+        super::crear_reporte_inicial(&entry);
+        let ruta = crate::delivery_check::report_of(&gestion, "TX-9")
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "sin ruta"))?;
+        let creado = std::fs::read_to_string(&ruta)?;
+        assert!(creado.contains("TX-9"), "{creado}");
+        assert!(creado.contains("# TX-9 · reporte del dev"), "{creado}");
+        assert!(creado.contains("## Cambios"), "{creado}");
+        assert!(creado.contains("<describe aquí qué cambió>"), "{creado}");
+        assert!(!creado.contains("12345678"), "{creado}");
+        assert!(!creado.contains("el diff no cambia archivos"), "{creado}");
+        assert!(!creado.contains("Generada por `entregar`"), "{creado}");
+        assert!(creado.contains("pendiente al entregar"), "{creado}");
+        std::fs::write(&ruta, "contenido previo\n")?;
+        super::crear_reporte_inicial(&entry);
+        assert_eq!(std::fs::read_to_string(&ruta)?, "contenido previo\n");
         Ok(())
     }
 

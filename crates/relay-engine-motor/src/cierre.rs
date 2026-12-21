@@ -166,7 +166,9 @@ pub fn retirar_restos(
 /// ([`borrar_rama_si_libre`]); otherwise it is kept and named in
 /// `ramas_conservadas`. A marker naming another order still refuses; a
 /// missing marker does not. Entry identity comes from the launch entry,
-/// with the receipt's own `project`/`branch`/`directory` filling it.
+/// with the receipt's own `project`/`branch`/`directory` filling it. Like
+/// the first retire, while the worktree stands it demands the idle session
+/// and propagates the preview refusal instead of swallowing it.
 pub fn retirar_terminal(
     root: &Path,
     git: &dyn Git,
@@ -201,6 +203,7 @@ pub fn retirar_terminal(
         return Ok(con_ramas(data.clone(), Vec::new()));
     }
     if directory.exists() {
+        exigir_idle(root, &entry, Some(data), &harness_propio(&project))?;
         if let Some(marca) = metadata(&directory)? {
             if !marker_coincide(Some(&marca), &entry) {
                 return Err("metadata no coincide".into());
@@ -212,7 +215,7 @@ pub fn retirar_terminal(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .or_else(|| rama_actual(git, &project, texto(&entry, "branch")));
-    let extra = preview_extra(git, &entry, data).ok().flatten();
+    let extra = preview_extra(git, &entry, data)?;
     // The one retirement sequence is `retirar_restos`; this path only arms
     // the entry, tip and preview extra it needs. The entry handed over names
     // this order, as the live-request guard expects.
@@ -299,9 +302,7 @@ pub fn cerrar(
     if texto(&data, "status") == "closed" {
         let sha = resolve(&git, &project, integrado_sha)?;
         let hecho = ya_cerrado(&git, &project, data, &sha)?;
-        let mut hecho = retirar_terminal(root, &git, id, &hecho)?;
-        anotar_target_liberado(&mut hecho, &directory);
-        return Ok(hecho);
+        return retirar_terminal(root, &git, id, &hecho);
     }
     let sha = resolve(&git, &project, integrado_sha)?;
     let reanudado = texto(&data, "status") == "verified";
@@ -434,6 +435,9 @@ pub fn cerrar(
         git.correr(&project, &["worktree", "remove", &dir.to_string_lossy()])
             .map_err(|e| e.to_string())?;
     }
+    // Free (and count) `target/` before retiring the directory, like
+    // `retirar_restos` does: afterwards its bytes are unmeasurable.
+    let target_liberado = relay_engine::recursos::liberar_target(&directory);
     retirar_worktree(&git, &project, &directory, huerfano || tip_en_main)?;
     if let Some(a) = &actual {
         borrar_rama_si_libre(
@@ -462,7 +466,9 @@ pub fn cerrar(
         }
     }
     if let Some(mut c) = releer_ya_cerrado(&git, root, id, &project, &sha)? {
-        anotar_target_liberado(&mut c, &directory);
+        if target_liberado > 0 {
+            c["target_liberado"] = target_liberado.into();
+        }
         return Ok(c);
     }
     // One close: every observed merge (queue, forge, hand) walks `Mergeada`
@@ -486,7 +492,12 @@ pub fn cerrar(
             &relay_engine_base::consumidor::ahora_iso(),
         )?;
     }
-    let cerrado = transicionar(root, id, "closed", cierre, None)?;
+    let mut cerrado = transicionar(root, id, "closed", cierre, None)?;
+    if target_liberado > 0 {
+        if let Some(m) = cerrado.as_object_mut() {
+            m.insert("target_liberado".into(), target_liberado.into());
+        }
+    }
     // TABLERO-AL-DIA: el cierre pone al día la fila del ticket con la misma
     // derivación de `status sincronizar`, limitada a esa fila. Fail-open.
     relay_engine::tablero::refrescar_ticket(

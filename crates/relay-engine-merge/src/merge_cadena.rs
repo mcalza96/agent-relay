@@ -170,8 +170,8 @@ fn arbol_de(git: &dyn Git, project: &Path, rev: &str) -> Option<String> {
 }
 
 /// The gate of a merge F, shared by the queue and `dev_worktree mergear`:
-/// the full suite (or the selection since `desde`), where a red the base
-/// already has is inherited and lets F pass.
+/// the selection since `desde`, else the selection over F, else the full
+/// suite, where a red the base already has is inherited and lets F pass.
 pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<&str>) -> Puerta {
     use relay_gate::delivery::{full, FullRequest, Outcome};
     let req = FullRequest {
