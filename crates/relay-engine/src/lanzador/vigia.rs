@@ -223,25 +223,34 @@ impl Vigia {
     }
 
     /// After the CLI ended (DEV-NO-CIERRA-ESPERANDO): a turn that left its
-    /// own command running in the background is not finished. The launcher
-    /// cannot carry the command's output (the harness owns it), so it
-    /// resumes the same session once per command naming it: the session
-    /// lives again to receive the result and deliver. A command already
-    /// resumed, by this watcher or an earlier one, never repeats. Without
-    /// background work nothing changes: the request ends as before.
+    /// own commands running in the background is not finished. The launcher
+    /// cannot carry their output (the harness owns it), so it resumes the
+    /// same session once, naming every command: the session lives again to
+    /// receive the results and deliver. A command already resumed, by this
+    /// watcher or an earlier one, never repeats. Without background work
+    /// nothing changes: the request ends as before.
     pub fn tras_fin(&mut self, o: &mut impl Ojos, vigilado: u32) {
-        for fondo in o.fondo(vigilado) {
-            if o.ya_reanudado(&fondo.clave) {
-                continue;
-            }
-            let texto = format!(
-                "[reanudar] Tu turno terminó con un comando en segundo plano vivo: {}. \
-                 No cierres el turno esperándolo: su resultado llega a esta sesión al \
-                 terminar. Si lo necesitas ahora, córrelo en primer plano. Cuando lo \
-                 tengas, entrega con dev_worktree entregar o escribe [bloqueo] a tu PM.",
-                fondo.comando
-            );
-            if o.reanudar(&texto) {
+        let pendientes: Vec<Fondo> = o
+            .fondo(vigilado)
+            .into_iter()
+            .filter(|fondo| !o.ya_reanudado(&fondo.clave))
+            .collect();
+        if pendientes.is_empty() {
+            return;
+        }
+        let comandos: Vec<&str> = pendientes
+            .iter()
+            .map(|fondo| fondo.comando.as_str())
+            .collect();
+        let texto = format!(
+            "[reanudar] Tu turno terminó con trabajo en segundo plano vivo: {}. \
+             No cierres el turno esperándolo: su resultado llega a esta sesión al \
+             terminar. Si lo necesitas ahora, córrelo en primer plano. Cuando lo \
+             tengas, entrega con dev_worktree entregar o escribe [bloqueo] a tu PM.",
+            comandos.join("; ")
+        );
+        if o.reanudar(&texto) {
+            for fondo in &pendientes {
                 o.marcar_reanudado(&fondo.clave);
                 o.registrar(0, "reanudado", &fondo.comando);
             }

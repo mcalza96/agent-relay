@@ -391,7 +391,6 @@ mod pruebas {
             rama: "dev/T",
             base: "main",
             helper: "/s/bin/relay dev_worktree",
-            mapa: None,
             area: None,
             puntos: None,
             solo_lectura: None,

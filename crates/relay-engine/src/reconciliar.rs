@@ -277,7 +277,11 @@ fn fallo(
     })
 }
 
-fn abierto(datos: &Value) -> bool {
+/// The delivered state of a receipt (`delivered`/`verified`): the dev already
+/// delivered, even though the request is not final yet. One reader for every
+/// caller that needs to tell it from a turn still in progress.
+#[must_use]
+pub fn abierto(datos: &Value) -> bool {
     matches!(texto_lleno(datos, "status"), Some("delivered" | "verified"))
 }
 

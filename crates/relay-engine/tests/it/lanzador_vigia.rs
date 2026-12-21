@@ -241,6 +241,45 @@ fn a_turn_ending_with_its_own_command_alive_resumes_once() {
     assert_eq!(o.reanudado.len(), 1);
 }
 
+/// DEV-NO-CIERRA-ESPERANDO: a shell and its child are two rows of the same
+/// command: one CLI end resumes once, naming both, and marks both keys.
+#[test]
+fn a_shell_and_its_child_resume_once_with_all_commands() {
+    let mut o = Falso {
+        fondo: vec![
+            Fondo {
+                clave: "200:1000".into(),
+                comando: "/bin/zsh -c while sleep 5".into(),
+            },
+            Fondo {
+                clave: "201:1000".into(),
+                comando: "cargo nextest -p relay-engine".into(),
+            },
+        ],
+        ..Falso::default()
+    };
+    let mut p = dormido(1_000);
+    sincronizar(&o, &mut p);
+    Vigia::nuevo("ses_i", "T", "PM-x", 60, 30.0, 10.0, false).vigilar(
+        &mut o,
+        &mut p,
+        Duration::from_secs(1),
+    );
+    assert_eq!(o.reanudado.len(), 1, "{:?}", o.reanudado);
+    assert!(
+        o.reanudado[0].contains("/bin/zsh -c while sleep 5")
+            && o.reanudado[0].contains("cargo nextest -p relay-engine"),
+        "{}",
+        o.reanudado[0]
+    );
+    assert!(
+        o.reanudados.contains("200:1000") && o.reanudados.contains("201:1000"),
+        "{:?}",
+        o.reanudados
+    );
+    assert_eq!(o.registro, vec!["reanudado 0", "reanudado 0"]);
+}
+
 /// Without background work the request ends as before: no resume, no line.
 #[test]
 fn a_turn_without_background_ends_as_before() {

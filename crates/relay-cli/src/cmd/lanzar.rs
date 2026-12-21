@@ -147,10 +147,13 @@ impl Ojos for OjosReales {
             return Vec::new();
         }
         let recibo = relay_log::receipt_at(&self.root, &self.pedido).unwrap_or_default();
-        if recibo
-            .get("status")
-            .and_then(Value::as_str)
-            .is_some_and(relay_log::consultas::es_final)
+        // Delivered/verified is not final, but the dev already delivered:
+        // the engine's own reader groups it, no second list here.
+        if relay_engine::reconciliar::abierto(&recibo)
+            || recibo
+                .get("status")
+                .and_then(Value::as_str)
+                .is_some_and(relay_log::consultas::es_final)
         {
             return Vec::new();
         }
@@ -287,6 +290,88 @@ mod positional_guard {
         assert!(
             !std::path::Path::new("--help").exists() && !std::path::Path::new("G-1").exists(),
             "a flag or an id as <root> must not create directories"
+        );
+    }
+}
+
+#[cfg(test)]
+mod fondo_guard {
+    use super::*;
+    use std::process::{Child, Command, Stdio};
+
+    /// A real child of this test, alive under its directory until dropped.
+    struct Hijo(Child);
+
+    impl Drop for Hijo {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn ojos(root: &Path, directorio: &Path, pedido: &str) -> OjosReales {
+        OjosReales {
+            root: root.to_path_buf(),
+            salida: PathBuf::new(),
+            sid: String::new(),
+            pm: String::new(),
+            ticket: String::new(),
+            pedido: pedido.into(),
+            harness: String::new(),
+            directorio: directorio.to_path_buf(),
+            opencode: None,
+            desde: 0,
+        }
+    }
+
+    fn dejar_recibo(root: &Path, pedido: &str, estado: &str) {
+        let dir = root.join(".lanzar");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{pedido}.delivery")),
+            serde_json::json!({"id": pedido, "status": estado}).to_string(),
+        )
+        .unwrap();
+    }
+
+    /// A delivered receipt is not a turn still working: the live command
+    /// under the worktree no longer resumes the session. `delivered` and
+    /// `verified` come from the engine's own reader, not a new list here.
+    #[test]
+    fn a_delivered_receipt_with_live_work_does_not_resume() {
+        let root = tempfile::tempdir().unwrap();
+        let directorio = tempfile::tempdir().unwrap();
+        let pedido = "DEV-PRUEBA--20260101000000-1";
+        let _hijo = Hijo(
+            Command::new("sh")
+                .args(["-c", "sleep 30"])
+                .current_dir(directorio.path())
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        dejar_recibo(root.path(), pedido, "launched");
+        assert!(
+            !ojos(root.path(), directorio.path(), pedido)
+                .fondo(0)
+                .is_empty(),
+            "the live child must be listed while the turn is in progress"
+        );
+        dejar_recibo(root.path(), pedido, "delivered");
+        assert!(
+            ojos(root.path(), directorio.path(), pedido)
+                .fondo(0)
+                .is_empty(),
+            "a delivered dev is not waiting on its background work"
+        );
+        dejar_recibo(root.path(), pedido, "verified");
+        assert!(
+            ojos(root.path(), directorio.path(), pedido)
+                .fondo(0)
+                .is_empty(),
+            "verified is the same delivered state"
         );
     }
 }
