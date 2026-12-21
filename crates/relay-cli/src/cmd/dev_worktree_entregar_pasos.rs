@@ -698,6 +698,32 @@ pub(crate) fn revisar_diff(root: &Path, entry: &Value, gestion: &Path, id: &str,
             reporte.display()
         );
     }
+    // HECHOS-REGISTRO: primitive deviations new against the committed
+    // baseline ride in the same map block the PO reads at signing.
+    // Fail-open like the diff: only the motive line is written.
+    let primitivas = match worktree_en_el_commit(&GitCli, dir, sha) {
+        Some(worktree) => relay_engine::mapa::primitivas_de_entrega(
+            &worktree,
+            relay_engine::mapa::BASE_PRIMITIVAS,
+        ),
+        None if !Path::new(dir).is_dir() => {
+            relay_engine::mapa::ResultadoPrimitivas::omitido("mcview", "sin-worktree")
+        }
+        None => relay_engine::mapa::ResultadoPrimitivas::omitido("mcview", "head-distinto"),
+    };
+    relay_engine::mapa::registrar_primitivas(root, &primitivas);
+    let Ok(leido) = std::fs::read_to_string(&reporte) else {
+        return;
+    };
+    if let Err(e) = std::fs::write(
+        &reporte,
+        relay_engine::mapa::primitivas_en_el_reporte(&leido, &primitivas),
+    ) {
+        eprintln!(
+            "entregar: los desvíos de primitiva no quedan en {} ({e}); la entrega sigue",
+            reporte.display()
+        );
+    }
 }
 
 /// `dir` when it is the delivered commit's checkout (mcview reads the

@@ -321,6 +321,10 @@ Cada pedido va a su propia PR; no hay ramas de línea (`pm/<línea>`, retiradas 
       its false «does not exist» there.
     - `mcview --diff` against main before delivering. Nobody asks the dev to paste these
       outputs: the delivery reads the session's own calls and warns, and the lenses judge the diff.
+    - Before reading an external source (store, GitHub, git, receipts, STATUS,
+      `.pm-sessions.json`, notices) or deciding a flow fact, name its owner in
+      `proyecto.toml` (`[hechos]`/`[fuentes]`). If it is not there, add it with its owner
+      and justify it in the report. Never add a second reader: call the owner.
 
     Its results are structure, not execution: `DEAD_CANDIDATE` is a hypothesis and a duplicate is
     a shape. Neither one authorizes a change.
