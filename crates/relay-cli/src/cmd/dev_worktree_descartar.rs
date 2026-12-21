@@ -23,26 +23,23 @@
 use crate::args::flag;
 use relay_core::json::texto;
 use relay_core::proceso::{Detencion, Fuente};
+use relay_engine::cierre::{free_kept_build_dirs, retirar_restos, retirar_terminal};
 use relay_engine::cierre_git::marker_coincide;
-use relay_engine::cierre_pasos::{borrar_rama_si_libre, preview_extra, retirar_worktree};
+use relay_engine::cierre_pasos::preview_extra;
 use relay_engine::consumidor::ahora_iso;
 use relay_engine::delivery::{live_entry, resolve};
 use relay_engine::lanzamiento::entrada;
 use relay_engine::sesion_dev::{exigir_idle, harness_propio};
 use relay_engine::stuck::{self, DISCARDED_STATUS};
-use relay_gate::tree::pr_abierta;
 use relay_git::arbol::{Git, GitCli};
 use relay_request::candado::candado_lanzar;
 use relay_request::identidad::IDENTIDAD;
 use relay_request::recibo_escritor::{self, Cambio};
-use relay_request::retiro::{motivo_pedido_vivo, PedidoVivo};
 use relay_request::worktree_marca::metadata;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
 const SIN_LANZAMIENTO: &str = "pedido sin lanzamiento único registrado";
-/// Receipts that no longer hold anything (`records.SIN_ENTREGA`).
-const TERMINALES: [&str; 3] = ["discarded", "superseded", "dropped"];
 const STUBS: [&str; 4] = ["lanzado", "encolado", "blocked", "sin_entrega"];
 
 fn recibo(root: &Path, id: &str) -> PathBuf {
@@ -197,7 +194,9 @@ fn descartar_huerfano(
 ) -> Result<Value, String> {
     let estado = relay_log::consultas::normalizar(texto(&actual, "status"));
     if relay_log::consultas::es_final(estado) {
-        return Ok(actual);
+        // Already terminal: no-op with its receipt, but the remains still
+        // retire (CAUSAS-Y-DESCARTE 19:00/19:30).
+        return retirar_terminal(root, &GitCli, id, &actual);
     }
     match estado {
         "verified" => Err("entrega verificada sin lanzamiento: ciérrala con cerrar".into()),
@@ -222,82 +221,8 @@ pub(crate) fn terminalizar_recibo(root: &Path, id: &str, cause: &str) -> Result<
     Ok(())
 }
 
-/// Requests whose receipts still hold a branch (`branch_guard._motivo_pedido_vivo`):
-/// every receipt but the terminal ones.
-fn pedidos_vivos(root: &Path) -> Vec<PedidoVivo> {
-    let campo = |d: &Value, k: &str| d.get(k).and_then(Value::as_str).map(str::to_string);
-    relay_log::receipts_with_path_at(root)
-        .into_iter()
-        .filter(|(_, _, d)| {
-            !TERMINALES.contains(&relay_log::consultas::normalizar(texto(d, "status")))
-        })
-        .map(|(pid, _, d)| PedidoVivo {
-            pid,
-            branch: campo(&d, "branch"),
-            rama_pr: campo(&d, "rama_pr"),
-            pr: d
-                .get("pr")
-                .and_then(Value::as_u64)
-                .or_else(|| d.get("pr_abierta").and_then(Value::as_u64)),
-            rama_de_pr: ["pr_branch", "pr_abierta_rama", "branch"]
-                .iter()
-                .find_map(|k| campo(&d, k).filter(|v| !v.is_empty())),
-        })
-        .collect()
-}
-
-/// Best-effort: the declared build output goes even when the worktree is
-/// kept (live session, kept branch, removal error), plus always Rust's own
-/// `target/`, which needs no declaration (DESCARTE-LIBERA-TARGET). Never
-/// fails the caller: build output is regenerable, keeping it is never
-/// needed to rescue work. Returns the freed `target/` bytes.
-fn free_kept_build_dirs(project: &Path, dir: &Path) -> u64 {
-    let dirs = relay_config::leer(project)
-        .map(|c| relay_engine::recursos::build_dirs(&c))
-        .unwrap_or_default();
-    let _ = relay_engine::recursos::remove_build_dirs(dir, &dirs);
-    relay_engine::recursos::liberar_target(dir)
-}
-
-/// Retires the worktree (and the preview one) and the branch at `tip`; the
-/// branch stays while another checkout or live request holds it, or while
-/// its tip lives only locally (DESCARTAR-RAMA-CON-PR, RETIRO-SIN-PERDER-COMMITS).
-/// Returns the kept branch refs (empty when the branch went).
-pub(crate) fn retirar_restos(
-    root: &Path,
-    git: &dyn Git,
-    entry: &Value,
-    tip: Option<&str>,
-    extra: Option<&Path>,
-) -> Result<Vec<String>, String> {
-    let project = Path::new(texto(entry, "project"));
-    let dir = Path::new(texto(entry, "directory"));
-    free_kept_build_dirs(project, dir);
-    retirar_worktree(git, project, dir, true)?;
-    if let Some(x) = extra {
-        retirar_worktree(git, project, x, true)?;
-    }
-    let rama = format!("refs/heads/{}", texto(entry, "branch"));
-    match tip {
-        Some(t)
-            if git
-                .correr(project, &["rev-parse", "--verify", &rama])
-                .is_ok() =>
-        {
-            match motivo_pedido_vivo(&rama, texto(entry, "id"), &pedidos_vivos(root)) {
-                Some(motivo) => {
-                    eprintln!("{motivo}");
-                    Ok(vec![rama])
-                }
-                None => match borrar_rama_si_libre(git, project, &rama, t, dir)? {
-                    true => Ok(vec![]),
-                    false => Ok(vec![rama]),
-                },
-            }
-        }
-        _ => Ok(vec![]),
-    }
-}
+// The one retirement sequence (`retirar_restos`, with `free_kept_build_dirs`)
+// lives in `relay_engine::cierre`; this command imports it.
 
 /// The terminal receipt write every discard path shares: status and closed
 /// cause from [`stuck::discard_fields`], plus this path's clock stamp and any
@@ -376,7 +301,7 @@ fn sin_entrega(
     let entry = entrada(root, id, git)?;
     if let Some(data) = relay_log::receipt_at(root, id).filter(|d| !es_stub(d)) {
         if relay_log::consultas::normalizar(texto(&data, "status")) == "discarded" {
-            return Ok(con_ramas(data, &[]));
+            return retirar_terminal(root, git, id, &data);
         }
         return Err(format!(
             "el pedido {id} entregó durante el retiro: repite descartar o cierra la entrega"
@@ -419,38 +344,6 @@ fn otra_entrega_viva(root: &Path, id: &str) -> bool {
     vivas.len() > 1 || vivas.iter().any(|p| p.as_str() != id)
 }
 
-/// Refuses to discard the current owner of an open PR (DESCARTAR-PEDIDO-VIVO):
-/// the PM abandons on purpose by closing the PR first (`gh pr close`), never
-/// by a flag. The owner is the newest delivered receipt registering the PR,
-/// the live set the merge queue itself uses ([`relay_request::recibos::pedidos_de_pr`]);
-/// older ones are predecessors the motor already replaces. The forge is the
-/// only source of the PR state (no projection stores it), read through the
-/// shared seam; an unreadable answer is doubt and refuses like an open PR.
-fn exigir_pr_cerrada(root: &Path, id: &str, entry: &Value, data: &Value) -> Result<(), String> {
-    let Some(pr) = data.get("pr").and_then(Value::as_u64).filter(|n| *n > 0) else {
-        return Ok(());
-    };
-    if relay_request::recibos::pedidos_de_pr(root, pr)
-        .last()
-        .map(String::as_str)
-        != Some(id)
-    {
-        return Ok(());
-    }
-    let project = Path::new(texto(entry, "project"));
-    match pr_abierta(project, pr) {
-        Some(false) => Ok(()),
-        Some(true) => Err(format!(
-            "la PR #{pr} sigue abierta y el pedido {id} es su dueño vigente: \
-             cierra la PR #{pr} primero (gh pr close {pr}); después repite descartar"
-        )),
-        None => Err(format!(
-            "no se pudo leer el estado de la PR #{pr} del pedido {id}: si sigue abierta, \
-             cierra la PR #{pr} primero (gh pr close {pr}); después repite descartar"
-        )),
-    }
-}
-
 /// A pending or superseded delivery is retired over its commit.
 fn con_entrega(
     root: &Path,
@@ -476,8 +369,11 @@ fn con_entrega(
     }
     let estado = relay_log::consultas::normalizar(texto(&data, "status"));
     match estado {
-        "discarded" => return Ok(con_ramas(data, &[])),
-        "closed" => return Err("la entrega ya está cerrada; no se descarta".into()),
+        // Terminal states are a no-op with their receipt — and the remains
+        // retire through the one path instead of surviving a success
+        // (CAUSAS-Y-DESCARTE 19:00/19:30). `discarded` already landed its
+        // cause; `closed` keeps its own receipt untouched.
+        "discarded" | "closed" => return retirar_terminal(root, git, id, &data),
         "verified" => {
             let v = texto(&data, "verified");
             return Err(format!(
@@ -487,7 +383,7 @@ fn con_entrega(
                 root.display()
             ));
         }
-        "delivered" => exigir_pr_cerrada(root, id, &entry, &data)?,
+        "delivered" => {}
         "superseded" => {}
         "en_gate" if !gate_vivo(root, id) => {}
         "en_gate" => return Err("su gate corre o está en cola; espera el veredicto".into()),
@@ -513,8 +409,23 @@ fn con_entrega(
     }
     exigir_idle(root, &entry, Some(&data), &harness_propio(&project))?;
     let dir = Path::new(texto(&entry, "directory"));
-    if dir.exists() && !marker_coincide(metadata(dir)?.as_ref(), &entry) {
-        return Err("metadata no coincide".into());
+    if dir.exists() {
+        let marca = metadata(dir)?;
+        if marca.is_some() && !marker_coincide(marca.as_ref(), &entry) {
+            return Err("metadata no coincide".into());
+        }
+        if marca.is_none() {
+            // A failed preparation can leave an empty dir (no `.git`, no
+            // marker): it is not someone else's worktree, so it is removed
+            // instead of blocking the discard forever.
+            let vacio = std::fs::read_dir(dir)
+                .map(|mut d| d.next().is_none())
+                .unwrap_or(false);
+            if !vacio {
+                return Err("metadata no coincide".into());
+            }
+            std::fs::remove_dir(dir).map_err(|e| e.to_string())?;
+        }
     }
     let extra = preview_extra(git, &entry, &data)?;
     let conservadas = retirar_restos(root, git, &entry, Some(&tip), extra.as_deref())?;
@@ -612,7 +523,7 @@ pub fn descartar_con(
 ) -> Result<Value, String> {
     let explicita = match causa_pm.map(str::trim).filter(|c| !c.is_empty()) {
         Some(c) => Some(
-            relay_log::parse_relaunch_cause(c)
+            relay_log::parse_revision_cause(c)
                 .ok_or_else(relay_log::discard_usage)?
                 .to_string(),
         ),
@@ -638,7 +549,7 @@ pub fn descartar_con(
         .and_then(|r| r.get("causa"))
         .and_then(Value::as_str)
         .filter(|c| {
-            relay_log::parse_relaunch_cause(c).is_some()
+            relay_log::parse_revision_cause(c).is_some()
                 || relay_log::causa_derivada::es_derivada(c)
         })
         .map(str::to_string);
@@ -672,7 +583,7 @@ pub fn descartar_con(
                 .and_then(Value::as_str)
                 .map(str::to_string)
                 .filter(|c| {
-                    relay_log::parse_relaunch_cause(c).is_some()
+                    relay_log::parse_revision_cause(c).is_some()
                         || relay_log::causa_derivada::es_derivada(c)
                 });
             terminalizar_recibo(root, id, stored.as_deref().unwrap_or(cause))?;
@@ -737,7 +648,7 @@ pub fn run(args: &[String]) -> i32 {
     // The cause is optional now: the engine derives it from the recorded
     // fact. An explicit text is still validated (a typo must not pass).
     let causa = flag(args, "--causa");
-    if causa.is_some_and(|c| relay_log::parse_relaunch_cause(c).is_none()) {
+    if causa.is_some_and(|c| relay_log::parse_revision_cause(c).is_none()) {
         eprintln!("{}", relay_log::discard_usage());
         return 2;
     }
@@ -902,5 +813,24 @@ mod pruebas {
             entrada.is_none_or(|e| e.suffix == ".json.discarded"),
             "no queda fila viva en la cola"
         );
+    }
+
+    /// CAUSAS-Y-DESCARTE: the cause of a review return is a discard cause
+    /// too, so a request returned by `revision-calidad` is discarded with its
+    /// real cause instead of forcing a different one.
+    #[test]
+    fn descartar_acepta_la_causa_de_revision() {
+        let dir = buzon();
+        let root = dir.path();
+        encolar(root, "P-2", "encolado");
+        let hecho = descartar_con(
+            root,
+            "P-2",
+            Some("revision-calidad"),
+            false,
+            &relay_git::arbol::FalsoGit::default(),
+        )
+        .expect("la causa de revisión se acepta");
+        assert_eq!(hecho["causa"], "revision-calidad");
     }
 }

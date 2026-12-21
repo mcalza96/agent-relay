@@ -34,6 +34,31 @@ fn el_proyecto_propio_parsea_en_estricto() {
     );
 }
 
+/// HECHOS-REGISTRO: this repo declares its fact/source registry, and
+/// the rendered registry carries every declared owner.
+#[test]
+fn el_registro_de_hechos_propio_esta_declarado() {
+    let ruta = ruta_propio();
+    let texto = std::fs::read_to_string(&ruta).expect("own proyecto.toml reads");
+    let config =
+        relay_config::proyecto::desde_texto(&texto, &ruta).expect("own proyecto.toml parses");
+    assert!(!config.hechos.is_empty(), "[hechos] declared");
+    assert!(!config.fuentes.is_empty(), "[fuentes] declared");
+    let registro = config.registro_hechos();
+    for (hecho, dueno) in &config.hechos {
+        assert!(
+            registro.contains(&format!("{hecho} = {dueno}")),
+            "registry cites {hecho}: {registro}"
+        );
+    }
+    for (fuente, cfg) in &config.fuentes {
+        assert!(
+            registro.contains(fuente) && registro.contains(&cfg.dueno),
+            "registry cites {fuente}: {registro}"
+        );
+    }
+}
+
 /// Criterion: a misspelled key fails the strict reader — at the top level,
 /// nested in a table (the G-3539 shape), and inside `[topes]`.
 #[test]

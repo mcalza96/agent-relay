@@ -134,6 +134,78 @@ fn entregar_help_is_native_usage() {
     }
 }
 
+/// CAUSAS-Y-DESCARTE (13:02): a notice only names `dev_worktree` commands
+/// the binary actually has. Scan the aviso-producing crates' sources for
+/// `dev_worktree <token>` and require the token on the live action list
+/// (plus the internal `migrar-descartes` and the `unknown dev_worktree
+/// action` phrase).
+#[test]
+fn notices_only_name_live_dev_worktree_actions() {
+    const LIVE: &[&str] = &[
+        "aprobar",
+        "cerrar",
+        "cerrar_tras_merge",
+        "descartar",
+        "detener",
+        "entregar",
+        "mergear",
+        "registrar-pr",
+        "registrar-preview",
+        "retener",
+        "retirar_restos",
+        "retirar_ticket",
+        "reubicar",
+        "revisar",
+        "soltar",
+        "migrar-descartes",
+        "action",
+    ];
+    fn escanea(dir: &std::path::Path, offenders: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                escanea(&path, offenders);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let Ok(texto) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                for (i, _) in texto.match_indices("dev_worktree") {
+                    // A command in text (`relay dev_worktree X`): module
+                    // paths (`crate::dev_worktree_descartar`) follow `:` or
+                    // `_` and are not commands.
+                    let antes = texto[..i].chars().last();
+                    if !matches!(antes, None | Some(' ' | '"' | '`' | '\n' | '\t')) {
+                        continue;
+                    }
+                    let resto = texto[i + "dev_worktree".len()..].trim_start();
+                    if !resto.starts_with(|c: char| c.is_ascii_lowercase()) {
+                        continue;
+                    }
+                    let token: String = resto
+                        .chars()
+                        .take_while(|c| c.is_ascii_lowercase() || *c == '-' || *c == '_')
+                        .collect();
+                    if !token.is_empty() && !LIVE.contains(&token.as_str()) {
+                        offenders.push(format!("{}: {token}", path.display()));
+                    }
+                }
+            }
+        }
+    }
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut offenders = Vec::new();
+    for name in ["relay-engine", "relay-avisos", "relay-cli"] {
+        escanea(&crates.join(name).join("src"), &mut offenders);
+    }
+    assert!(
+        offenders.is_empty(),
+        "notices name dead actions: {offenders:?}"
+    );
+}
+
 #[test]
 fn entregar_without_commit_is_a_native_usage_error() {
     let dir = inbox();

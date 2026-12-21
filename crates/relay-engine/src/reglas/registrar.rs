@@ -359,8 +359,10 @@ impl Regla for Registrar<'_> {
         }
         // An own request (`propio`) has no worktree: its PR already exists
         // and `registrar-pr --pedido-propio` records it right after the
-        // delivery, so the motor never registers it.
-        Ok(!verdadero(datos, "pr") && !verdadero(datos, "propio"))
+        // delivery, so the motor never registers it. A `sin_diff` delivery
+        // (CAUSAS-Y-DESCARTE) never gets a PR either: the reconciler
+        // closes it once the dev session has ended.
+        Ok(!verdadero(datos, "pr") && !verdadero(datos, "propio") && !verdadero(datos, "sin_diff"))
     }
 
     fn avanzar(
@@ -426,19 +428,47 @@ impl Regla for Registrar<'_> {
             } else {
                 self.mundo.borrow_mut().asegurar(&id, self.recibos)?
             };
-            let pr_txt = pr.to_string();
-            self.mundo.borrow_mut().relay(&[
-                "dev_worktree",
-                "registrar-pr",
-                &inbox,
-                "--pedido",
-                &id,
-                "--pr",
-                &pr_txt,
-                "--sha",
-                &sha,
-            ])?;
-            Ok(pr)
+            let registrar = |sha: &str| {
+                self.mundo.borrow_mut().relay(&[
+                    "dev_worktree",
+                    "registrar-pr",
+                    &inbox,
+                    "--pedido",
+                    &id,
+                    "--pr",
+                    &pr.to_string(),
+                    "--sha",
+                    sha,
+                ])
+            };
+            match registrar(&sha) {
+                Ok(_) => Ok(pr),
+                // CAUSAS-Y-DESCARTE (13:02): the reviewed SHA can be stale
+                // against a head read before the motor's own push landed on
+                // the forge. Re-read the real head after the push and retry
+                // registration once with it instead of failing the rework.
+                Err(Falla::Error(motivo))
+                    if motivo.contains(crate::registro_pr::MOTIVO_SHA_REVISADO) =>
+                {
+                    let fresco = {
+                        let mundo = self.mundo.borrow();
+                        mundo
+                            .head_real(Self::proyecto(entry, datos), pr)
+                            .ok()
+                            .filter(|f| f != &sha)
+                    };
+                    match fresco {
+                        Some(fresco) => {
+                            registrar(&fresco)?;
+                            Ok(pr)
+                        }
+                        // No fresher head to retry with: the original
+                        // refusal stands, unchanged.
+                        None => Err(Falla::Error(motivo)),
+                    }
+                }
+                Err(otra) => Err(otra),
+            }
         })();
         match resultado {
             Ok(pr) => {

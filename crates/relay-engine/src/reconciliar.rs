@@ -35,6 +35,12 @@ pub const MAIN: &str = "refs/remotes/origin/main";
 /// Receipt keys that may point at the integrated head, in order.
 pub const CANDIDATOS: [&str; 2] = ["pr_head", "commit"];
 
+/// [`CANDIDATOS`] plus the launch `base`: a `sin_diff` delivery
+/// (CAUSAS-Y-DESCARTE) has no PR and its empty commit is on no branch of
+/// main, but its base is in main, and that SHA is the `--integrado` its
+/// close carries.
+const CANDIDATOS_SIN_DIFF: [&str; 3] = ["pr_head", "commit", "base"];
+
 /// Seconds a `relay dev_worktree` child may run.
 pub const TOPE_HIJO_S: u64 = 300;
 
@@ -316,7 +322,13 @@ pub fn decidir(recibos: &[(String, Value)], vista: &dyn Vista) -> Vec<Efecto> {
             }
         }
         let proyecto = texto_lleno(datos, "project").unwrap_or("");
-        let Some(sha) = CANDIDATOS
+        let candidatos: &[&str] =
+            if relay_core::json::es_verdad(datos.get("sin_diff")) && datos.get("pr").is_none() {
+                &CANDIDATOS_SIN_DIFF
+            } else {
+                &CANDIDATOS
+            };
+        let Some(sha) = candidatos
             .iter()
             .filter_map(|clave| texto_lleno(datos, clave))
             .find_map(|valor| vista.sha_on_main(proyecto, valor))

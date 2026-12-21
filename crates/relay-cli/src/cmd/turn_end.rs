@@ -147,6 +147,14 @@ pub fn por_compromiso(inbox: &std::path::Path, para: &str, activo: bool) -> Opti
     if activo {
         return None;
     }
+    // DETENER-ABORTA-SESION: a proven-stopped dev's turn is never held open
+    // by an injected commitment; it closed when the stop was proven.
+    if para
+        .strip_prefix("dev-")
+        .is_some_and(|ticket| relay_log::detenido_ticket_at(inbox, ticket))
+    {
+        return None;
+    }
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).ok()?;
     let abiertas = relay_log::compromiso::abiertas_de(&base, para).ok()?;
     let po = relay_config::po_de_en(inbox);

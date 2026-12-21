@@ -193,6 +193,23 @@ fn motor_apagado_final_retenido_o_sin_lanzamiento_no_tocan_el_recibo() {
     assert!(celda.borrow().calls.is_empty());
 }
 
+/// CAUSAS-Y-DESCARTE: a `sin_diff` delivery never opens a PR; the pass
+/// leaves it for the reconciler, which closes it after the dev ends.
+#[test]
+fn un_recibo_sin_diff_no_abre_pr() {
+    let (m, _) = correr(
+        FakeWorld {
+            secured: Some((42, "f00d".into())),
+            ..mundo()
+        },
+        uno("r1", recibo("r1", json!({"sin_diff": true}))),
+        vec![("r1".to_string(), entrada("r1", json!({})))],
+        AHORA,
+        Efe::default(),
+    );
+    assert!(m.calls.is_empty(), "sin PR para un sin_diff: {:?}", m.calls);
+}
+
 #[test]
 fn excepcion_avisa_una_vez_por_regla_y_commit() {
     let correr_una = |efe: Efe| {
@@ -417,6 +434,44 @@ fn sha_revisado_distinto_es_reintentable_y_no_despierta_al_pm() {
     );
     assert!(e.recibos["r1"].get("excepcion").is_some());
     assert!(e.avisos.is_empty());
+}
+
+/// CAUSAS-Y-DESCARTE (13:02): when registration refuses the reviewed SHA
+/// as stale against the real PR head, the motor re-reads the head after
+/// its own push and retries once with the fresh head.
+#[test]
+fn un_sha_revisado_viejo_se_reintenta_con_el_head_real() {
+    let m = FakeWorld {
+        secured: Some((42, "f00d".into())),
+        head: Some("freshhead".into()),
+        responses: vec![(
+            "dev_worktree registrar-pr".into(),
+            Err(Falla::Error(
+                "el SHA revisado no corresponde al head real del PR".into(),
+            )),
+        )],
+        ..mundo()
+    };
+    let (m, e) = correr(
+        m,
+        uno("r1", recibo("r1", json!({}))),
+        vec![("r1".into(), entrada("r1", json!({})))],
+        AHORA,
+        Efe::default(),
+    );
+    assert!(e.recibos["r1"].get("excepcion").is_some());
+    let intentos: Vec<&String> = m
+        .calls
+        .iter()
+        .filter(|c| c.contains("dev_worktree registrar-pr"))
+        .collect();
+    assert_eq!(intentos.len(), 2, "calls: {:?}", m.calls);
+    assert!(intentos[0].contains("--sha f00d"), "{}", intentos[0]);
+    assert!(
+        intentos[1].contains("--sha freshhead"),
+        "el reintento usa el head leído tras el empuje: {}",
+        intentos[1]
+    );
 }
 
 #[test]

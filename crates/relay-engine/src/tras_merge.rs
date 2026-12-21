@@ -85,8 +85,11 @@ pub fn cerrar_tras_merge(root: &Path, m: &Merge) -> Result<Value, String> {
         Ok(r) => r,
         Err(e) => return pendiente(root, m, &entry, &data, &e),
     };
-    if texto(&data, "status") == "closed" {
-        return Ok(result); // a retry: the close already ran
+    // A retry: the close already ran. A superseded receipt is terminal
+    // too (`cerrar` now answers Ok over it, CAUSAS-Y-DESCARTE), and its
+    // close announces no «integrado» either.
+    if matches!(texto(&data, "status"), "closed" | "superseded") {
+        return Ok(result);
     }
     let despliegue = result
         .pointer("/despliegue/estado")

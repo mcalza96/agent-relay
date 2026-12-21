@@ -1025,6 +1025,33 @@ pub fn launches_at(root: &Path) -> Vec<Value> {
     )
 }
 
+/// Whether the receipt of `id` carries the proven-stop state
+/// (`detencion: detenido`, written by the one stop door in relay-engine).
+/// The prompt gates (drain, wake, watcher resume, idle push) read this one
+/// fact: a stopped request's session takes no new prompt until a relaunch
+/// (a new request id) replaces it.
+#[must_use]
+pub fn detenido_at(root: &Path, id: &str) -> bool {
+    crate::receipt_at(root, id)
+        .is_some_and(|r| r.get("detencion").and_then(Value::as_str) == Some("detenido"))
+}
+
+/// Whether the latest dev request of `ticket` is proven stopped (see
+/// [`detenido_at`]). Reviewer entries (`REV-…`) are not the dev's request.
+#[must_use]
+pub fn detenido_ticket_at(root: &Path, ticket: &str) -> bool {
+    fn campo<'a>(e: &'a Value, k: &str) -> Option<&'a str> {
+        e.get(k).and_then(Value::as_str)
+    }
+    let Some(entry) = launches_at(root).into_iter().rev().find(|e| {
+        campo(e, "ticket") == Some(ticket)
+            && !campo(e, "id").is_some_and(|id| id.starts_with("REV-"))
+    }) else {
+        return false;
+    };
+    campo(&entry, "id").is_some_and(|id| detenido_at(root, id))
+}
+
 #[must_use]
 pub fn lanzamientos_todos(base: Option<&Connection>, raiz: &Path) -> Vec<Value> {
     // One read of the table serves both the merge and the tail below.

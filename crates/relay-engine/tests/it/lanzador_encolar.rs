@@ -61,7 +61,6 @@ fn mundo() -> Mundo {
 fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool, cause: Option<&'a str>) -> Pedido<'a> {
     Pedido {
         root: &m.root,
-        pm: Some("PM-x"),
         ticket: "T-1",
         prompt,
         sender: None,
@@ -103,31 +102,18 @@ fn writes_the_request_with_its_id_and_fields() {
     std::fs::create_dir_all(epic.parent().unwrap()).unwrap();
     std::fs::write(&epic, "TO: dev T-1\n").unwrap();
     let id = encolar(&pedido(&m, epic.to_str().unwrap(), false, None), &Caido).unwrap();
-    assert!(id.starts_with("T-1--PM-x--"), "{id}");
+    // Candado RETIRO-PMS-CODIGO: a new launch id carries no PM segment
+    // and the row records no `pm` field.
+    assert!(id.starts_with("T-1--"), "{id}");
     let datos: Value = fila(&m.root, &id);
     // FUENTE-UNICA-R4: one row now — enqueue writes `pending`, then the
     // encolado transition lands on the same `.json` row.
     assert_eq!(datos["status"], "encolado");
     assert_eq!(datos["ticket"], "T-1");
-    assert_eq!(datos["from"], "PM-x");
+    assert_eq!(datos["from"], "");
+    assert!(datos.get("pm").is_none(), "no pm field: {datos}");
     assert_eq!(datos["project"], json!(m.project));
     assert_eq!(datos["expected"], "epic-ui/reports/T-1.md");
-}
-
-/// LANZAR-SIN-PM: no PM is required; the request is queued with an empty
-/// `pm` (the lane is a grouping, not an owner) and no session check runs.
-#[test]
-fn a_request_without_pm_is_enqueued_with_no_owner() {
-    let m = mundo();
-    let p = m.prompt.to_str().unwrap();
-    let mut q = pedido(&m, p, false, None);
-    q.pm = None;
-    let id = encolar(&q, &Caido).unwrap();
-    assert!(id.starts_with("T-1--"), "{id}");
-    let datos = fila(&m.root, &id);
-    assert_eq!(datos["status"], "encolado");
-    assert_eq!(datos["pm"], "");
-    assert_eq!(datos["from"], "");
 }
 
 #[test]
@@ -190,12 +176,9 @@ fn retry_enqueues_and_supersedes_the_blocked_request() {
 }
 
 #[test]
-fn refuses_bad_names_a_missing_prompt_and_the_project_as_mailbox() {
+fn refuses_a_missing_prompt_and_the_project_as_mailbox() {
     let m = mundo();
     let p = m.prompt.to_str().unwrap();
-    let mut q = pedido(&m, p, false, None);
-    q.pm = Some("-x");
-    assert!(encolar(&q, &Caido).unwrap_err().starts_with("bad pm"));
     let q = pedido(&m, "/no/existe.md", false, None);
     assert!(encolar(&q, &Caido)
         .unwrap_err()

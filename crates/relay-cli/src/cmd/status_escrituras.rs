@@ -430,7 +430,7 @@ pub(super) fn cmd_depende(gestion: &Path, args: &[String]) -> i32 {
 
 pub(super) fn cmd_reasignar(gestion: &Path, args: &[String]) -> i32 {
     let (Some(ticket), Some(pm)) = (args.first().cloned(), args.get(1).cloned()) else {
-        eprintln!("uso: relay status reasignar RAIZ TICKET PM");
+        eprintln!("uso: relay status reasignar RAIZ TICKET BUZON");
         return 2;
     };
     if let Err(e) = mando::validar_pm(&ticket, &pm) {

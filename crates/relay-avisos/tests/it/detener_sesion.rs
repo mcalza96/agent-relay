@@ -212,6 +212,48 @@ fn discarded_order_stops_its_reviewers_once() {
     assert_eq!(motor.revisores.borrow().len(), 1, "delivered once");
 }
 
+/// DETENER-ABORTA-SESION criterion 3: an aviso addressed to the dev
+/// mailbox of a proven-stopped request is consumed without delivery —
+/// the stopped session takes no new prompt until a relaunch.
+#[test]
+fn a_stopped_request_takes_no_new_dev_notice() {
+    let mundo = Mundo::con(caido());
+    // The proven stop on the receipt (table row gone: the legacy
+    // `.delivery` file is the gap read `receipt_at` falls back to).
+    let _ = mundo
+        .base
+        .execute("delete from recibos where id=?1", [PEDIDO]);
+    let lanzar = mundo.raiz.join(".lanzar");
+    std::fs::create_dir_all(&lanzar).expect("lanzar dir");
+    std::fs::write(
+        lanzar.join(format!("{PEDIDO}.delivery")),
+        r#"{"id":"P-9","status":"launched","detencion":"detenido"}"#,
+    )
+    .expect("receipt");
+    mundo
+        .base
+        .execute(
+            "insert into outbox (clave, destinatario, cuerpo, entregado_ts) \
+             values ('P-9:aviso:dev', 'dev-P-9', ?1, null)",
+            [r#"{"pedido":"P-9","tipo":"Avisar"}"#],
+        )
+        .expect("outbox row");
+    let motor = Motor::nuevo(None);
+    let reporte = mundo.pasa(&motor, 0);
+    assert!(
+        reporte
+            .lineas
+            .iter()
+            .any(|l| l == "detenido: P-9 sin avisar al dev"),
+        "lines: {:?}",
+        reporte.lineas
+    );
+    let mensajes = relay_notify::mailbox::Mailbox::new(&mundo.raiz, "dev-P-9")
+        .and_then(|b| b.messages())
+        .unwrap_or_default();
+    assert!(mensajes.is_empty(), "nothing prompts the stopped dev");
+}
+
 #[test]
 fn reviewers_that_cannot_be_stopped_stay_pending() {
     let mundo = Mundo::con(descartado());

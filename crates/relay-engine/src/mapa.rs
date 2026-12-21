@@ -61,6 +61,7 @@ use std::time::{Duration, Instant};
 
 use relay_config::proyecto::MapaCfg;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::lanzador::mapa;
 use crate::lanzador::mapa::{correr, correr_rc, partir};
@@ -547,6 +548,9 @@ pub struct Resultado {
     /// Changed function bodies with callers outside the diff (structured
     /// output with `changed_symbols` only; LLAMADORES-CHANGED-SYMBOLS).
     pub llamadores: Vec<crate::llamadores::Afectada>,
+    /// Every changed symbol, for the shadow scope measurement
+    /// (ALCANCE-SOMBRA); `None` without `changed_symbols`.
+    pub cambiados: Option<Vec<crate::alcance::Cambiado>>,
 }
 
 /// One new function the duplicate command paired with an existing
@@ -642,6 +646,7 @@ pub fn duplicados(cfg: Option<&MapaCfg>, worktree: &str, base: &str) -> Resultad
             cuerpo,
             gemelos: Vec::new(),
             llamadores: Vec::new(),
+            cambiados: None,
         }
     };
     let Some(cfg) = cfg else {
@@ -668,13 +673,12 @@ pub fn duplicados(cfg: Option<&MapaCfg>, worktree: &str, base: &str) -> Resultad
                         .join("\n")
                 };
                 let chars = cuerpo.chars().count();
-                let llamadores = serde_json::from_str(salida.trim())
-                    .map(|v| crate::llamadores::de_diff(&v))
-                    .unwrap_or_default();
+                let valor: Value = serde_json::from_str(salida.trim()).unwrap_or(Value::Null);
                 return Resultado {
                     candidatos: gemelos.len(),
                     gemelos,
-                    llamadores,
+                    llamadores: crate::llamadores::de_diff(&valor),
+                    cambiados: crate::alcance::cambiados(&valor),
                     ..fin(&programa, 0, chars, None, Some(cuerpo))
                 };
             }
@@ -1033,6 +1037,274 @@ pub fn diff_en_el_reporte(texto: &str, resultado: &ResultadoDiff) -> String {
         SECCION_DIFF,
         DIFF_SIN_REVISAR,
         &bloque_diff(resultado),
+    )
+}
+
+/// Primitive deviations at delivery (HECHOS-REGISTRO): `entregar` runs
+/// `mcview --primitives --json` over the delivered tree and adds to the
+/// report only the deviations the committed baseline
+/// (`.agent-relay/primitivas-base.txt`, one `clave` per line) does not
+/// already carry. The baseline only shrinks: `relay generar` prunes it
+/// to the deviations still present, never grows it beyond the initial
+/// capture. Fail-open like [`diff_de_entrega`]: a missing program, a
+/// failure, a timeout or unparseable output write only their motive.
+pub const SECCION_PRIMITIVAS: &str = "## Desvíos de primitiva nuevos";
+
+/// Prefix of the fail-open line when the primitives step is omitted.
+const PRIMITIVAS_SIN_REVISAR: &str = "Primitivas no revisadas:";
+
+/// Baseline of known primitive deviations, relative to the tree root.
+pub const BASE_PRIMITIVAS: &str = ".agent-relay/primitivas-base.txt";
+
+/// One raw read outside its canonical owner (mcview `--primitives`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesvioPrimitiva {
+    pub primitiva: String,
+    pub archivo: String,
+    pub linea: u64,
+    pub nombre: String,
+    pub marca: String,
+    pub canonico: String,
+}
+
+impl DesvioPrimitiva {
+    /// Stable identity of a deviation, ignoring its line (lines move):
+    /// the baseline keys on this.
+    #[must_use]
+    pub fn clave(&self) -> String {
+        format!(
+            "{}|{}|{}|{}",
+            self.primitiva, self.archivo, self.nombre, self.marca
+        )
+    }
+
+    /// One report line for this deviation.
+    #[must_use]
+    pub fn linea_reporte(&self) -> String {
+        format!(
+            "- {} {}:{} {} [{}] (canónico: {})",
+            self.primitiva, self.archivo, self.linea, self.nombre, self.marca, self.canonico
+        )
+    }
+}
+
+/// The baseline lines for `desviaciones`: sorted, de-duplicated claves.
+#[must_use]
+pub fn lineas_base(desviaciones: &[DesvioPrimitiva]) -> Vec<String> {
+    let mut lineas: Vec<String> = desviaciones.iter().map(DesvioPrimitiva::clave).collect();
+    lineas.sort();
+    lineas.dedup();
+    lineas
+}
+
+/// Prunes a baseline to the deviations still present: the list only
+/// shrinks (HECHOS-REGISTRO). Lines are kept verbatim and sorted.
+#[must_use]
+pub fn podar_base(base: &[String], vigentes: &[DesvioPrimitiva]) -> Vec<String> {
+    let vivas: std::collections::BTreeSet<String> =
+        vigentes.iter().map(DesvioPrimitiva::clave).collect();
+    let mut lineas: Vec<String> = base
+        .iter()
+        .filter(|l| vivas.contains(l.trim()))
+        .map(|l| l.trim().to_string())
+        .collect();
+    lineas.sort();
+    lineas.dedup();
+    lineas
+}
+
+/// What one delivery primitives run measured.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultadoPrimitivas {
+    /// Program the run names.
+    pub proveedor: String,
+    /// Why the step was omitted (`None` when it ran).
+    pub motivo: Option<&'static str>,
+    /// Wall time of the attempt, in milliseconds.
+    pub ms: u128,
+    /// Deviations not in the baseline (the ones the report carries).
+    pub nuevos: Vec<DesvioPrimitiva>,
+    /// Total deviations in the tree (baseline included).
+    pub total: usize,
+    /// Baseline entries read (`0` without a baseline file).
+    pub base: usize,
+}
+
+/// Parses `mcview --primitives --json` output; `None` when it is not
+/// that shape (fail-open: the caller names the motive).
+#[must_use]
+pub fn desviaciones_de_json(texto: &str) -> Option<Vec<DesvioPrimitiva>> {
+    let valor: Value = serde_json::from_str(texto).ok()?;
+    let lista = valor.get("deviations")?.as_array()?;
+    let mut salida = Vec::new();
+    for d in lista {
+        let s = |k: &str| {
+            d.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        salida.push(DesvioPrimitiva {
+            primitiva: s("primitive"),
+            archivo: s("file"),
+            linea: d.get("line").and_then(Value::as_u64).unwrap_or(0),
+            nombre: s("name"),
+            marca: s("marker"),
+            canonico: s("canonical"),
+        });
+    }
+    Some(salida)
+}
+
+/// Runs `mcview --primitives --json` in `worktree` against the baseline
+/// at `base` (relative path, read from the tree): the production entry
+/// shares the delivery diff's program, wait and budget.
+#[must_use]
+pub fn primitivas_de_entrega(worktree: &str, base: &str) -> ResultadoPrimitivas {
+    primitivas_de_entrega_con(
+        DIFF_PROGRAMA,
+        worktree,
+        base,
+        Duration::from_secs(DIFF_TOPE_S),
+    )
+}
+
+/// [`primitivas_de_entrega`] with the program and wait injected: the
+/// tests run a stub instead of the real mcview.
+#[must_use]
+pub fn primitivas_de_entrega_con(
+    programa: &str,
+    worktree: &str,
+    base: &str,
+    tope: Duration,
+) -> ResultadoPrimitivas {
+    let inicio = Instant::now();
+    let args = ["--primitives".to_string(), "--json".to_string()];
+    let base_lineas: Vec<String> = Path::new(worktree)
+        .join(base)
+        .canonicalize()
+        .ok()
+        .and_then(|ruta| std::fs::read_to_string(ruta).ok())
+        .map(|texto| {
+            texto
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let conocidas: std::collections::BTreeSet<&str> =
+        base_lineas.iter().map(String::as_str).collect();
+    match correr(programa, &args, worktree, tope) {
+        Ok(salida) => match desviaciones_de_json(&salida) {
+            Some(desviaciones) => {
+                let total = desviaciones.len();
+                let nuevos = desviaciones
+                    .into_iter()
+                    .filter(|d| !conocidas.contains(d.clave().as_str()))
+                    .collect();
+                ResultadoPrimitivas {
+                    proveedor: programa.to_string(),
+                    motivo: None,
+                    ms: inicio.elapsed().as_millis(),
+                    nuevos,
+                    total,
+                    base: base_lineas.len(),
+                }
+            }
+            None => ResultadoPrimitivas {
+                proveedor: programa.to_string(),
+                motivo: Some("fallo"),
+                ms: inicio.elapsed().as_millis(),
+                nuevos: Vec::new(),
+                total: 0,
+                base: base_lineas.len(),
+            },
+        },
+        Err(motivo) => ResultadoPrimitivas {
+            proveedor: programa.to_string(),
+            motivo: Some(motivo),
+            ms: inicio.elapsed().as_millis(),
+            nuevos: Vec::new(),
+            total: 0,
+            base: base_lineas.len(),
+        },
+    }
+}
+
+/// An attempt that never ran (no worktree at the delivered commit, ...),
+/// carrying its motive.
+impl ResultadoPrimitivas {
+    #[must_use]
+    pub fn omitido(proveedor: &str, motivo: &'static str) -> Self {
+        Self {
+            proveedor: proveedor.to_string(),
+            motivo: Some(motivo),
+            ms: 0,
+            nuevos: Vec::new(),
+            total: 0,
+            base: 0,
+        }
+    }
+}
+
+/// One line per delivery primitives run in the tick log, like
+/// [`registrar_diff`].
+pub fn registrar_primitivas(root: &Path, resultado: &ResultadoPrimitivas) {
+    let proveedor = proveedor_limpio(&resultado.proveedor);
+    let linea = match resultado.motivo {
+        None => format!(
+            "mapa-primitivas proveedor={proveedor} nuevos={} total={} base={} ms={}",
+            resultado.nuevos.len(),
+            resultado.total,
+            resultado.base,
+            resultado.ms
+        ),
+        Some(motivo) => format!(
+            "mapa-primitivas omitido proveedor={proveedor} motivo={motivo} ms={}",
+            resultado.ms
+        ),
+    };
+    anotar(root, &linea);
+}
+
+/// The report block for one primitives run: the new deviations against
+/// the baseline, or the single fail-open line naming the motive.
+#[must_use]
+pub fn bloque_primitivas(resultado: &ResultadoPrimitivas) -> String {
+    match resultado.motivo {
+        Some(motivo) => format!("{PRIMITIVAS_SIN_REVISAR} motivo={motivo}\n"),
+        None if resultado.nuevos.is_empty() => format!(
+            "{SECCION_PRIMITIVAS}\n\nNingún desvío nuevo contra la línea base \
+             (total {}, base {}).\n",
+            resultado.total, resultado.base
+        ),
+        None => {
+            let mut cuerpo = format!(
+                "{SECCION_PRIMITIVAS}\n\nDesvíos fuera del dueño que la línea base \
+                 no conoce (total {}, base {}):\n",
+                resultado.total, resultado.base
+            );
+            for d in &resultado.nuevos {
+                cuerpo.push_str(&d.linea_reporte());
+                cuerpo.push('\n');
+            }
+            let recorte: String = cuerpo.chars().take(DIFF_MAX_CHARS).collect();
+            format!("{}\n", recorte.trim_end())
+        }
+    }
+}
+
+/// `texto` with any previous primitives block (section or fail-open
+/// line) replaced by this run's, appended at the end.
+#[must_use]
+pub fn primitivas_en_el_reporte(texto: &str, resultado: &ResultadoPrimitivas) -> String {
+    reemplazar_bloque(
+        texto,
+        SECCION_PRIMITIVAS,
+        PRIMITIVAS_SIN_REVISAR,
+        &bloque_primitivas(resultado),
     )
 }
 
@@ -1645,6 +1917,7 @@ mod pruebas {
             cuerpo: cuerpo.map(str::to_string),
             gemelos: Vec::new(),
             llamadores: Vec::new(),
+            cambiados: None,
         }
     }
 
@@ -1728,6 +2001,65 @@ mod pruebas {
         let falta = diff_de_entrega_con("/no/existe/mcview", "", "b", Duration::from_secs(1), 10);
         assert_eq!(falta.motivo, Some("sin-programa"));
         Ok(())
+    }
+
+    fn desvio(primitiva: &str, archivo: &str, nombre: &str, marca: &str) -> DesvioPrimitiva {
+        DesvioPrimitiva {
+            primitiva: primitiva.to_string(),
+            archivo: archivo.to_string(),
+            linea: 7,
+            nombre: nombre.to_string(),
+            marca: marca.to_string(),
+            canonico: "mod_x::dueno".to_string(),
+        }
+    }
+
+    #[test]
+    fn las_primitivas_nuevas_son_las_fuera_de_la_base() {
+        let base = desvio("p1", "a.rs", "vieja", "m1");
+        let nueva = desvio("p2", "b.rs", "recien", "m2");
+        let texto_json = "{\"declared\":[],\"deviations\":[\
+            {\"primitive\":\"p1\",\"file\":\"a.rs\",\"line\":3,\"name\":\"vieja\",\
+             \"marker\":\"m1\",\"canonical\":\"mod_x::dueno\"},\
+            {\"primitive\":\"p2\",\"file\":\"b.rs\",\"line\":7,\"name\":\"recien\",\
+             \"marker\":\"m2\",\"canonical\":\"mod_x::dueno\"}]}";
+        let Some(leidas) = desviaciones_de_json(texto_json) else {
+            panic!("json de primitivas legible: {texto_json}");
+        };
+        assert_eq!(leidas.len(), 2);
+        let lineas = lineas_base(std::slice::from_ref(&base));
+        assert_eq!(
+            podar_base(&lineas, &leidas),
+            lineas,
+            "la base no crece sola"
+        );
+        assert_eq!(
+            podar_base(&lineas, std::slice::from_ref(&nueva)),
+            Vec::<String>::new(),
+            "podar retira lo que ya no existe"
+        );
+        let reporte = "# R\n";
+        let corrida = ResultadoPrimitivas {
+            proveedor: "mcview".to_string(),
+            motivo: None,
+            ms: 1,
+            nuevos: vec![nueva],
+            total: 2,
+            base: 1,
+        };
+        let una = primitivas_en_el_reporte(reporte, &corrida);
+        assert!(
+            una.contains(SECCION_PRIMITIVAS) && una.contains("recien"),
+            "{una}"
+        );
+        assert_eq!(primitivas_en_el_reporte(&una, &corrida), una, "{una}");
+        let fallo = ResultadoPrimitivas::omitido("mcview", "timeout");
+        let sin = primitivas_en_el_reporte(reporte, &fallo);
+        assert!(
+            sin.contains("Primitivas no revisadas: motivo=timeout"),
+            "{sin}"
+        );
+        assert_eq!(primitivas_en_el_reporte(&sin, &fallo), sin, "{sin}");
     }
 
     fn llamada(rol: &str, herramienta: &str, ts: &str) -> LlamadaUso {

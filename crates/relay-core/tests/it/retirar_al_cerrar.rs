@@ -47,3 +47,26 @@ fn descartado_pide_retirar_el_worktree() {
     let t = corre_t(&ped(), &[flujo_base(), vec![S::Descartar]].concat());
     assert_eq!(retira(&t[6]), 1, "efectos: {:?}", t[6].efectos());
 }
+
+fn cierra_pr(t: &Transicion) -> usize {
+    let efectos = serde_json::to_value(t.efectos()).expect("efectos a json");
+    efectos
+        .as_array()
+        .map(|lista| {
+            lista
+                .iter()
+                .filter(|e| e.as_str() == Some("CerrarPr") || e.get("CerrarPr").is_some())
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+/// CAUSAS-Y-DESCARTE: the PR of a terminal request closes as an effect of the
+/// same transition, so a discard never leaves it open.
+#[test]
+fn cerrado_y_descartado_cierran_la_pr() {
+    let t = corre_t(&ped(), &flujo_cierre());
+    assert_eq!(cierra_pr(&t[8]), 1, "Cerrado: {:?}", t[8].efectos());
+    let t = corre_t(&ped(), &[flujo_base(), vec![S::Descartar]].concat());
+    assert_eq!(cierra_pr(&t[6]), 1, "Descartado: {:?}", t[6].efectos());
+}

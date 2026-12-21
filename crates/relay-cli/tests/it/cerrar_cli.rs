@@ -324,8 +324,12 @@ fn an_integrated_sha_outside_origin_main_gets_the_recipe() -> Result<(), String>
     Ok(())
 }
 
+/// CAUSAS-Y-DESCARTE (19:30): `cerrar` over a superseded delivery is a
+/// terminal no-op — it returns the superseded receipt and retires the
+/// remains through the one path instead of refusing and inviting a retry
+/// loop.
 #[test]
-fn a_superseded_delivery_points_to_discard() -> Result<(), String> {
+fn cerrar_over_a_superseded_delivery_retires_it() -> Result<(), String> {
     let m = Mundo::nuevo()?;
     let mut recibo = m.recibo();
     recibo["status"] = json!("superseded");
@@ -337,8 +341,9 @@ fn a_superseded_delivery_points_to_discard() -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     let sha = m.integrar()?;
     let (rc, salida) = m.cerrar(&sha);
-    assert_eq!(rc, 2);
-    assert!(salida.contains("descartar --pedido"), "{salida}");
+    assert_eq!(rc, 0, "{salida}");
+    assert_eq!(m.recibo()["status"], "superseded");
+    assert!(!m.dir.exists(), "the remains retire");
     Ok(())
 }
 
@@ -444,11 +449,11 @@ fn a_squash_merged_pr_closes_on_the_forge_word() -> Result<(), String> {
     Ok(())
 }
 
-/// DESCARTE-LIBERA-TARGET: an already-closed close keeps the worktree and
-/// still sheds its `target/`, reporting the bytes in the command output
-/// without rewriting the stored receipt.
+/// CAUSAS-Y-DESCARTE (19:00/19:30): an already-closed close is a no-op
+/// with its receipt — and retires the remains through the one path
+/// instead of keeping the worktree. The stored receipt stays untouched.
 #[test]
-fn an_already_closed_close_keeps_the_worktree_and_sheds_target() -> Result<(), String> {
+fn an_already_closed_close_retires_the_remains() -> Result<(), String> {
     let m = Mundo::nuevo()?;
     let sha = m.integrar()?;
     // An old close that kept its worktree: closed receipt, tree still here.
@@ -468,13 +473,8 @@ fn an_already_closed_close_keeps_the_worktree_and_sheds_target() -> Result<(), S
     assert_eq!(rc, 0, "{salida}");
     let v: Value =
         serde_json::from_str(salida.lines().next().unwrap_or("null")).map_err(|e| e.to_string())?;
-    assert!(
-        v["target_liberado"].as_u64().is_some_and(|n| n >= 300),
-        "{v}"
-    );
-    assert!(!m.dir.join("target").exists(), "target goes");
-    assert!(m.dir.join("codigo.rs").is_file(), "code stays");
-    assert!(m.dir.exists(), "the worktree stays");
+    assert_eq!(v["status"], "closed", "{v}");
+    assert!(!m.dir.exists(), "the repeated close retires the worktree");
     assert_eq!(m.recibo(), recibo, "the stored closed receipt is untouched");
     Ok(())
 }

@@ -38,8 +38,9 @@ pub const PREFIJO: &str = "REV-";
 pub const LENTE_INVERSO: &str = "inverso";
 /// Behavior lens: duplicates, edge cases, mixed changes, unmet claims.
 pub const LENTE_COMPORTAMIENTO: &str = "comportamiento";
-/// Core lens: the SU-2 invariants, only on heads touching a `[firma]` zone
-/// and in shadow (it is measured, never read by the combined verdict) until
+/// Core lens: the declared registry ([hechos]/[fuentes],
+/// HECHOS-REGISTRO), only on heads touching a `[firma]` zone and in
+/// shadow (it is measured, never read by the combined verdict) until
 /// FIRMA-ZONAS.
 pub const LENTE_NUCLEO: &str = "nucleo";
 /// The prompt template, versioned in this repo (English, no machine paths):
@@ -223,25 +224,35 @@ the same commit. (4) Claims: what the commit message says it does versus what th
 not search the repository for duplicates: the delivery already checked them. Read the diff, the \
 listed callers and the files they name; search wider only to confirm a finding you already have."
             .to_string(),
-        LENTE_NUCLEO => "Core lens: the SU-2 invariants, checked against the diff and the files \
-it touches. (1) Events as the single truth: every state change is an event written through the \
-one writer; a second source of truth (a mutable file, a receipt, a projection treated as \
-authoritative) is a finding. (2) One act, one event, one checkpoint: an act emits exactly one \
-event and passes one checkpoint; a duplicate write, a second notice for the same fact or a \
-parallel decision path is a finding. (3) Pedido ≠ intento: an order and its attempt are distinct \
-identities; code that mixes them is a finding. (4) The core stays agnostic: adapters and external \
-tools live at the edge; a core module that names one is a finding. (5) Rust without twins: one \
-home for each piece of logic; a copy, a compatibility shim or a second reader of the same data is \
-a finding. (6) The net lowers: the change removes more code and checks than it adds; a change that \
-only adds branches, layers or checks without deleting what it replaces is a finding. Every \
-finding needs archivo:línea in the head and literal evidence; no style preferences and no generic \
-missing tests."
+        LENTE_NUCLEO => "Core lens: one fact, one owner; one source, one reader. The \
+registry in «Registro vigente» is the law, checked against the diff and the files it \
+touches: a second decider of a registered fact, a second reader or writer of a \
+registered source, or a new unregistered external source read or fact decided is a \
+finding. Every finding needs archivo:línea in the head and literal evidence; no \
+style preferences and no generic missing tests."
             .to_string(),
         otra => format!(
             "Lens `{otra}`: report only defects the diff supports, each with archivo:línea and \
 literal evidence."
         ),
     }
+}
+
+/// The `nucleo` guide with the declared registry appended
+/// (HECHOS-REGISTRO): the lens judges against `[hechos]`/`[fuentes]` as
+/// read from the project's `proyecto.toml` today, never against a
+/// second copy in prose. An absent registry is said, not hidden.
+#[must_use]
+pub fn guia_nucleo_con_registro(registro: &str) -> String {
+    let cuerpo = if registro.trim().is_empty() {
+        "(sin registro declarado: [hechos]/[fuentes] ausentes en proyecto.toml)"
+    } else {
+        registro.trim()
+    };
+    format!(
+        "{}\n\n## Registro vigente ([hechos]/[fuentes])\n\n{cuerpo}",
+        lente_guia(LENTE_NUCLEO)
+    )
 }
 
 /// Renders the template: every `{{clave}}` is replaced; unknown ones are left.
@@ -337,7 +348,18 @@ pub fn encolar(cfg: &RevisoresCfg, e: &Encargo<'_>, git: &dyn Git) -> Result<Vec
         }
         let salida = dir.join(format!("{id}.json"));
         let prompt = dir.join(format!("{id}.prompt.md"));
-        let (guia, destino) = (lente_guia(lente), salida.to_string_lossy().to_string());
+        // HECHOS-REGISTRO: the core lens receives the registry in force,
+        // read once per round from the project's config.
+        let guia = if lente == LENTE_NUCLEO {
+            guia_nucleo_con_registro(
+                &proyecto::leer(e.project)
+                    .map(|c| c.registro_hechos())
+                    .unwrap_or_default(),
+            )
+        } else {
+            lente_guia(lente)
+        };
+        let destino = salida.to_string_lossy().to_string();
         let (diff, huer, cambios) = ronda.get_or_insert_with(|| {
             let (huer, json) = huerfanas(e.workdir, e.base);
             (
@@ -2473,23 +2495,27 @@ mod pruebas {
         assert!(!guia.contains("search by purpose"), "{guia}");
     }
 
-    // LENTE-NUCLEO (d): la guía cita los invariantes de SU-2, exige
-    // archivo:línea por hallazgo y no nombra harness (el núcleo es agnóstico).
+    // LENTE-NUCLEO (d, HECHOS-REGISTRO): la guía ya no lista invariantes
+    // en prosa; manda el registro (un hecho, un dueño; una fuente, un
+    // lector), exige archivo:línea por hallazgo y no nombra harness.
     #[test]
-    fn la_guia_de_nucleo_cita_su2_y_no_nombra_harness() {
+    fn la_guia_de_nucleo_manda_el_registro_y_no_nombra_harness() {
         let guia = lente_guia(LENTE_NUCLEO);
-        for aguja in [
-            "SU-2",
-            "single truth",
-            "One act, one event",
-            "agnostic",
-            "twins",
-            "net lowers",
-        ] {
+        for aguja in ["one fact, one owner", "one source, one reader"] {
             assert!(guia.contains(aguja), "la guía cita {aguja}: {guia}");
         }
         assert!(guia.contains("archivo:línea"), "{guia}");
         assert!(!guia.contains("harness"), "{guia}");
+        let con_registro = guia_nucleo_con_registro("hecho_x = modulo_x::dueno");
+        assert!(
+            con_registro.contains("Registro vigente")
+                && con_registro.contains("hecho_x = modulo_x::dueno"),
+            "{con_registro}"
+        );
+        assert!(
+            guia_nucleo_con_registro("").contains("sin registro declarado"),
+            "sin registro se dice, no se esconde"
+        );
     }
 
     #[test]

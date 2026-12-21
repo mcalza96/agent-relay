@@ -297,6 +297,16 @@ pub fn turno_actual(casa: Option<&Path>) -> i64 {
         .unwrap_or(0)
 }
 
+/// The ONE demand-memo directory (CUPO-UN-CONTEO): every production
+/// reader and writer of the demand memo resolves it here, under the
+/// system temp dir; nobody else builds this path. A caller that needs
+/// isolation (a test fixture, the `--memo-dir` flag) hands its own dir
+/// to the gather instead of resolving a second default.
+#[must_use]
+pub fn memo_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join("agent-relay-demanda-memo")
+}
+
 /// Memo file of a gestion: sha256 of its resolved path, first 24 hex
 /// (`_ruta_demanda_memo`).
 fn ruta_memo(memo_dir: &Path, real: &str) -> std::path::PathBuf {

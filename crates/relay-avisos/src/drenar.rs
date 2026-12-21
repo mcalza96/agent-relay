@@ -115,6 +115,14 @@ pub trait Ejecutor {
     fn detener_revisores(&self, _pedido: &str) -> Result<(), String> {
         Ok(())
     }
+    /// Closes the open PR of a terminal `pedido` on the forge, when it still
+    /// owns it (CAUSAS-Y-DESCARTE: one discard policy for both entry
+    /// points). Idempotent: a PR already merged or closed is a success. An
+    /// error keeps the outbox row pending for the next pass. The default
+    /// does nothing, for executors that own no forge.
+    fn cerrar_pr(&self, _pedido: &str) -> Result<(), String> {
+        Ok(())
+    }
     /// Enqueues the reviewer round for `head` of `pedido` (RONDA-POR-HEAD).
     /// The default does nothing, for executors that own no reviewers.
     fn lanzar_revisores(&self, _pedido: &str, _head: &str) -> Result<(), String> {
@@ -185,36 +193,22 @@ pub trait Ejecutor {
     }
 }
 
-/// Mailbox for a recipient role. `pm` resolves through the order branch
-/// (`dev/<ticket>--<PM-line>...`), then the configured PM role; it never
-/// falls back to the PO (SU-8: the PO is the supervisor, not a catch-all).
-fn mailbox_for(role: &str, branch: &str, po: &str) -> String {
+/// Mailbox for a recipient role. A legacy outbox row addressed to `pm`
+/// resolves to the supervisor (`po`): no PM mailbox is ever derived from
+/// a branch or a role name again.
+fn mailbox_for(role: &str, _branch: &str, po: &str) -> String {
     match role {
-        "po" => po.to_string(),
-        "pm" => pm_mailbox_from_branch(branch).unwrap_or_default(),
+        "po" | "pm" => po.to_string(),
         other => other.to_string(),
     }
 }
 
-/// `PM-<line>` from a branch segment, or `None` without one.
-fn pm_mailbox_from_branch(branch: &str) -> Option<String> {
-    branch
-        .split("--")
-        .find_map(|seg| seg.strip_prefix("PM-").filter(|r| !r.is_empty()))
-        .map(|r| format!("PM-{r}"))
-}
-
-/// Mailbox of a recipient: the PM by branch (else the configured PM role),
-/// any other role by registry.
+/// Mailbox of a recipient role, by registry. An unresolved role yields
+/// no mailbox (empty), never a hard-coded role mailbox: the real
+/// resolver always answers for `po`, and a double that does not is
+/// saying there is no supervisor mailbox to write to.
 fn buzon_de(destinatario: &str, rama: &str, ejecutor: &dyn Ejecutor) -> String {
-    let po = ejecutor
-        .buzon_de_rol("po")
-        .unwrap_or_else(|| "po".to_string());
-    if destinatario == "pm" {
-        return pm_mailbox_from_branch(rama)
-            .or_else(|| ejecutor.buzon_de_rol("pm"))
-            .unwrap_or_default();
-    }
+    let po = ejecutor.buzon_de_rol("po").unwrap_or_default();
     ejecutor
         .buzon_de_rol(destinatario)
         .unwrap_or_else(|| mailbox_for(destinatario, rama, &po))
@@ -292,9 +286,10 @@ fn retirar_worktree(
         }
     };
     if let Some(texto) = hecho {
-        // SU-8: without a PM mailbox the notice goes to the owner, never to
-        // the PO as a catch-all; without one either, it is said and dropped.
-        let buzon = match buzon_de("pm", rama, ejecutor) {
+        // Supervisor único: the kept-worktree notice goes to the supervisor
+        // mailbox; without one it falls to the owner, and without one
+        // either, it is said and dropped.
+        let buzon = match buzon_de("po", rama, ejecutor) {
             b if b.is_empty() => ejecutor.dueno().unwrap_or_default(),
             b => b,
         };
@@ -377,6 +372,31 @@ fn detener_revisores(
         Err(e) => {
             reporte.omitidas += 1;
             format!("revisores: {} sin detener ({e})", aviso.pedido)
+        }
+    };
+    reporte.lineas.push(linea);
+}
+
+/// Close the PR of a terminal request; a failure stays pending and is
+/// retried on the next pass (CAUSAS-Y-DESCARTE).
+fn cerrar_pr(
+    base: &Connection,
+    cuando: &str,
+    aviso: &Aviso,
+    ejecutor: &dyn Ejecutor,
+    reporte: &mut Reporte,
+) {
+    let hecho = ejecutor
+        .cerrar_pr(&aviso.pedido)
+        .and_then(|()| marcar_entregado(base, cuando, aviso));
+    let linea = match hecho {
+        Ok(()) => {
+            reporte.entregados += 1;
+            format!("cerrar-pr: {}", aviso.pedido)
+        }
+        Err(e) => {
+            reporte.omitidas += 1;
+            format!("cerrar-pr: {} sin cerrar ({e})", aviso.pedido)
         }
     };
     reporte.lineas.push(linea);
@@ -675,6 +695,10 @@ pub fn entregar_avisos(
             detener_revisores(base, &cuando, &aviso, ejecutor, &mut reporte);
             continue;
         }
+        if aviso.destinatario == relay_core::efecto::DESTINO_CERRAR_PR {
+            cerrar_pr(base, &cuando, &aviso, ejecutor, &mut reporte);
+            continue;
+        }
         if aviso.destinatario == relay_core::efecto::DESTINO_RETIRAR {
             if detener_pendiente.contains(&aviso.pedido) {
                 reporte.omitidas += 1;
@@ -692,6 +716,19 @@ pub fn entregar_avisos(
             continue;
         }
         let buzon = buzon_de(&aviso.destinatario, &rama, ejecutor);
+        // DETENER-ABORTA-SESION: a request with a proven stop takes no new
+        // prompt at its dev mailbox until a relaunch (a new request id)
+        // replaces it; the notice is consumed here, not delivered.
+        if (buzon.starts_with("dev-") || aviso.destinatario == "dev")
+            && relay_log::detenido_at(raiz, &aviso.pedido)
+        {
+            marcar_entregado(base, &cuando, &aviso).map_err(Error::Drenaje)?;
+            reporte.omitidas += 1;
+            reporte
+                .lineas
+                .push(format!("detenido: {} sin avisar al dev", aviso.pedido));
+            continue;
+        }
         let texto = format!(
             "[aviso] pedido {}: {} para {}",
             aviso.pedido, aviso.tipo, aviso.destinatario
@@ -1389,14 +1426,15 @@ mod pruebas {
     use super::mailbox_for;
 
     #[test]
-    fn pm_branch_resolves_pm_mailbox_and_never_falls_to_po() {
+    fn supervisor_mailbox_never_resolves_to_a_pm_branch_mailbox() {
+        // Candado RETIRO-PMS-CODIGO: a PM segment in the branch (legacy
+        // order ids) never mints a PM mailbox; `po` and legacy `pm`
+        // recipients alike land on the resolved supervisor mailbox.
         assert_eq!(
             mailbox_for("pm", "dev/RUST-32-x--PM-rust--20261204-1", "PO"),
-            "PM-rust"
+            "PO"
         );
-        assert_eq!(mailbox_for("po", "dev/whatever", "PO"), "PO");
-        // SU-8: the PO is the supervisor, not the catch-all of an unknown PM.
-        assert_eq!(mailbox_for("pm", "dev/sem", "PO"), "");
-        assert_eq!(mailbox_for("pm", "dev/sem", "PO-declarado"), "");
+        assert_eq!(mailbox_for("po", "dev/RUST-32-x--PM-rust--1", "PO"), "PO");
+        assert_eq!(mailbox_for("pm", "dev/sem", "PO-declarado"), "PO-declarado");
     }
 }

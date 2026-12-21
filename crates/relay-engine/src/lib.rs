@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod alarma_merge;
+pub mod alcance;
 pub mod aprobar;
 pub mod autoexec;
 pub mod avanzar;

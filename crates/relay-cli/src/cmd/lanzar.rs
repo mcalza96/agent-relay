@@ -5,7 +5,6 @@ use crate::args::flag;
 use relay_avisos::envio::{enviar, Envio};
 use relay_core::entorno::Sistema;
 use relay_engine::avisos_real::{asistente, config_de, EntornoReal};
-use relay_engine::cupo::Tipo;
 use relay_engine::lanzador::consumo::tick;
 use relay_engine::lanzador::encolar::PuertoHarness;
 use relay_engine::lanzador::tick_real::TickReal;
@@ -65,14 +64,7 @@ pub fn run(args: &[String]) -> i32 {
             candado_maquina: None,
         };
         let puerto = PuertoHarness::new(&root, tienda);
-        let (vivos, _) = relay_engine::lanzador::uno::Tick::vivos(&mut t, Tipo::Dev);
-        relay_engine::lanzador::auto::lanzar_auto(
-            &root,
-            project.as_deref(),
-            Some(&relay),
-            vivos,
-            &puerto,
-        );
+        relay_engine::lanzador::auto::lanzar_auto(&root, project.as_deref(), Some(&relay), &puerto);
         loop {
             arriendo.renovar();
             match uno(&mut t, &mut BTreeSet::new()) {
@@ -147,6 +139,11 @@ impl Ojos for OjosReales {
             return Vec::new();
         }
         let recibo = relay_log::receipt_at(&self.root, &self.pedido).unwrap_or_default();
+        // DETENER-ABORTA-SESION: a proven-stopped dev is never resumed for
+        // background work; its shells were stopped with the session.
+        if recibo.get("detencion").and_then(Value::as_str) == Some("detenido") {
+            return Vec::new();
+        }
         // Delivered/verified is not final, but the dev already delivered:
         // the engine's own reader groups it, no second list here.
         if relay_engine::reconciliar::abierto(&recibo)
