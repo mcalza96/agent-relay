@@ -127,6 +127,30 @@ pub fn rechazo(pendientes: &[&Afectada]) -> Option<String> {
     ))
 }
 
+/// What a review lens reads about the changed code (LENTE-VERIFICA): the
+/// same affected functions the delivery asked the dev about, then the
+/// dev's answer from the report's `## Llamadores` section. The lens checks
+/// those answers instead of searching the repository for the callers.
+#[must_use]
+pub fn para_revisar(afectadas: &[Afectada], reporte: Option<&str>) -> String {
+    if afectadas.is_empty() {
+        return "No existing function body changed with callers outside the diff.\n".to_string();
+    }
+    let lista: Vec<String> = afectadas
+        .iter()
+        .map(|a| format!("- {}", a.linea()))
+        .collect();
+    let respuesta = reporte
+        .and_then(|r| crate::mapa::cuerpo_de_seccion(r, SECCION))
+        .unwrap_or_else(|| "(the report has no such section)".to_string());
+    format!(
+        "Changed function bodies with callers outside the diff:\n\n{}\n\n\
+         The dev's answer (`{SECCION}` of the report):\n\n{}\n",
+        lista.join("\n"),
+        respuesta.trim()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,5 +203,26 @@ mod tests {
         let msg = rechazo(&pendientes).unwrap_or_default();
         assert!(msg.contains("leer (a.rs:1) ← b.rs:2"), "{msg}");
         assert!(rechazo(&[]).is_none());
+    }
+
+    #[test]
+    fn the_lens_reads_the_affected_functions_and_the_dev_answer() {
+        let afectadas = vec![Afectada {
+            funcion: "decidir".into(),
+            loc: "src/dec.rs:1".into(),
+            llamadores: vec!["src/app.rs:7".into()],
+        }];
+        let con = para_revisar(
+            &afectadas,
+            Some("# R\n\n## Llamadores\n\ndecidir → app.rs sigue igual\n"),
+        );
+        assert!(
+            con.contains("- decidir (src/dec.rs:1) ← src/app.rs:7"),
+            "{con}"
+        );
+        assert!(con.contains("decidir → app.rs sigue igual"), "{con}");
+        let sin = para_revisar(&afectadas, None);
+        assert!(sin.contains("(the report has no such section)"), "{sin}");
+        assert!(para_revisar(&[], None).starts_with("No existing function body changed"));
     }
 }
