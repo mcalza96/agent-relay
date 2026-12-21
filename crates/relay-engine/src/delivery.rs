@@ -5,7 +5,7 @@
 
 #![forbid(unsafe_code)]
 
-use crate::delivery_check::{plantilla, report_of, rules, Delivery};
+use crate::delivery_check::{changed, plantilla, report_of, rules, Delivery};
 use crate::launch_check::ticket_of;
 use relay_git::arbol::Git;
 use serde_json::Value;
@@ -195,10 +195,10 @@ pub fn validate(
                     Ok(mut creado) => {
                         use std::io::Write as _;
                         creado
-                            .write_all(plantilla(t, &corto).as_bytes())
+                            .write_all(plantilla(t, &corto, &changed(git, &delivery)).as_bytes())
                             .map_err(|e| e.to_string())?;
                         errors.push(format!(
-                            "[regla:reporte] reporte creado desde plantilla en {}: complétalo (llena `## Decisiones fuera del ticket` y `## Transiciones` si el proyecto la exige) y vuelve a entregar",
+                            "[regla:reporte] reporte creado desde plantilla en {}: complétalo (llena `## Cambios`, `## Transiciones` si el proyecto la exige y `## Decisiones fuera del ticket` si decidiste algo fuera del ticket; la evidencia ya viene generada) y vuelve a entregar",
                             report.display()
                         ));
                     }

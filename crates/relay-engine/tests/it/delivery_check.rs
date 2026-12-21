@@ -109,14 +109,24 @@ fn a_report_without_sha_or_decisions_is_refused() {
     assert_eq!(report_cites(&git, &delivery(g.path())), Ok(()));
 }
 
+fn problems_mention(report: &str, seccion: &str) -> bool {
+    relay_gate::cola::report_problems(Some(report), "r.md", None, true, None)
+        .iter()
+        .any(|p| p.contains(&format!("`## {seccion}`")))
+}
+
 // REPORTE-SIN-PLANTILLA: la plantilla recién creada da un problema por
 // sección; una rellena, ninguno.
 #[test]
 fn plantilla_recien_creada_da_un_problema_por_seccion() {
     use relay_gate::cola::{report_problems, MARCADORES_PLANTILLA};
     let corto = "abcdef12";
-    let fresca = relay_engine::delivery_check::plantilla("T-1", corto);
+    let archivos = vec!["crates/a/src/lib.rs".to_string()];
+    let fresca = relay_engine::delivery_check::plantilla("T-1", corto, &archivos);
     assert!(fresca.contains(corto), "{fresca}");
+    // BUROCRACIA-DEV: the evidence is generated from the diff, not asked.
+    assert!(fresca.contains("`crates/a/src/lib.rs`"), "{fresca}");
+    assert!(!problems_mention(&fresca, "Evidencia"), "{fresca}");
     let problems = report_problems(Some(&fresca), "reports/T-1.md", Some(corto), true, None);
     assert_eq!(problems.len(), MARCADORES_PLANTILLA.len(), "{problems:?}");
     for (seccion, _) in MARCADORES_PLANTILLA {
