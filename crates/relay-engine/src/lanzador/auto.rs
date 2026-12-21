@@ -211,10 +211,9 @@ fn filas(root: &Path, p: &dyn Puerto) -> Vec<Value> {
             ))
         })
         .collect();
-    let casa = std::env::var("AGENT_RELAY_DIR")
-        .ok()
-        .filter(|c| !c.is_empty())
-        .map(PathBuf::from);
+    // The machine dir the rest of the flow reads (env, else
+    // `~/.agent-relay`): without it the quota fell back to the default cap.
+    let casa = relay_core::entorno::agent_relay_dir();
     let memo = crate::contexto::memo_dir();
     let ahora = relay_core::entorno::Reloj::ahora(&relay_core::entorno::Sistema);
     let entrada = crate::proyeccion::Entrada {

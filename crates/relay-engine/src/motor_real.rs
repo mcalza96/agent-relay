@@ -1143,6 +1143,22 @@ impl PasoMotor<'_> {
             candado: None,
             candado_maquina: None,
         };
+        // LANZAR-AUTO in the motor: a launchable row nobody enqueued is
+        // enqueued here, the same `lanzar_auto` `relay lanzar` runs. Only
+        // that CLI called it, and only the PMs' plugin ran the CLI: with
+        // the PMs gone a ready ticket waited for the supervisor
+        // (2026-12-21: CAUSAS-Y-DESCARTE and RETIRO-PMS-CODIGO idle over
+        // ten minutes with the dev quota at 0/6).
+        if crate::reglas::lanzar_first(&filas).is_some() {
+            let puerto =
+                crate::lanzador::encolar::PuertoHarness::new(inbox, lanzamiento.tienda.clone());
+            crate::lanzador::auto::lanzar_auto(
+                inbox,
+                Some(Path::new(repo)),
+                Some(&self.relay),
+                &puerto,
+            );
+        }
         let pendiente = !crate::lanzador::elegir::cola_pendiente(inbox).is_empty();
         let lanzo = matches!(
             crate::reglas::lanzar_tick(&mut lanzamiento, &filas, &mut vista, pendiente),
