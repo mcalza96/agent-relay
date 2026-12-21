@@ -170,7 +170,7 @@ fn entregar(
         // BUROCRACIA-DEV: the rules and the quick phase passed on this tree;
         // a retry of the same tree (an expired gate, a report fix in the
         // gestión) skips them. Best effort: a lost stamp only repeats them.
-        if let Err(e) = relay_engine::delivery_veredicto::guardar(root, id, &tree, &sha) {
+        if let Err(e) = relay_engine_servicio::delivery_veredicto::guardar(root, id, &tree, &sha) {
             eprintln!("entregar: el veredicto del árbol no quedó guardado ({e})");
         }
     }
