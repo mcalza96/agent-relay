@@ -5,7 +5,9 @@
 
 #![forbid(unsafe_code)]
 
-use crate::delivery_check::{changed, crear_reporte_si_falta, report_of, rules, Delivery};
+use crate::delivery_check::{
+    changed, completar_reporte, crear_reporte_si_falta, report_of, rules, Delivery,
+};
 use crate::launch_check::ticket_of;
 use relay_git::arbol::Git;
 use serde_json::Value;
@@ -179,39 +181,22 @@ pub fn validate(
     // still missing `rules` below names every problem the fresh template
     // has. BUROCRACIA-DEV (dueño 2026-12-21): the delivery itself cites
     // the delivered SHA in an existing report instead of refusing for it.
+    // A launcher-created report carries pending SHA/evidence markers:
+    // `completar_reporte` replaces them in place with the delivered SHA
+    // and the real diff, instead of appending a second SHA statement.
     let corto: String = sha.chars().take(8).collect();
     if let Some(t) = ticket {
         if let Some(report) = report_of(&gestion, t) {
             if report.exists() {
-                citar_sha(&report, &corto);
+                completar_reporte(&report, &corto, &changed(git, &delivery));
             } else {
-                let _ = crear_reporte_si_falta(&gestion, t, &corto, &changed(git, &delivery))?;
+                let _ =
+                    crear_reporte_si_falta(&gestion, t, Some(&corto), &changed(git, &delivery))?;
             }
         }
     }
     errors.extend(rules(git, &delivery));
     Ok((entry, sha, errors, Vec::new()))
-}
-
-/// Appends the delivered short SHA to `report` when it does not cite it yet
-/// (BUROCRACIA-DEV): the delivery knows the SHA, the dev never copies it.
-/// Best effort: an unwritable report keeps the `contenido-reporte` refusal.
-fn citar_sha(report: &Path, corto: &str) {
-    let Ok(texto) = std::fs::read_to_string(report) else {
-        return;
-    };
-    if corto.is_empty() || texto.contains(corto) {
-        return;
-    }
-    let salto = if texto.ends_with('\n') || texto.is_empty() {
-        ""
-    } else {
-        "\n"
-    };
-    let _ = std::fs::write(
-        report,
-        format!("{texto}{salto}\n**SHA entregado:** `{corto}`\n"),
-    );
 }
 
 /// Whether the delivery already recorded for `id` still owns its commit,
