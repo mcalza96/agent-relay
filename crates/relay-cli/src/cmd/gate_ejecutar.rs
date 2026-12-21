@@ -716,13 +716,30 @@ fn veredicto_tipado(root: &Path, pr: u64, head: &str, verde: bool) -> usize {
 /// Close after the push: the line or the request, natively.
 fn cerrar_merge(fila: &Entrada, root: &Path, pr: u64, fusion: &str) -> Result<String, String> {
     use relay_engine::tras_merge::Merge;
-    // An away row stands for no request: nothing to close but the shared
-    // checkout, which would stay behind main until someone pulls by hand.
-    // Unsynced (tracked changes) is reported, never an error: F is on main.
+    // An away row stands for no request of its own: nothing to close but
+    // the shared checkout, which would stay behind main until someone pulls
+    // by hand. Unsynced (tracked changes) is reported, never an error: F is
+    // on main. The exception is the PO's own request of the PR
+    // (`PO-<pr>`, `pedido_propio`): `encolar_away` approved and queued it,
+    // so this same turn closes it. Leaving it `EnColaMerge` with a delivered
+    // receipt made the drainer's sweep queue a second row that only waited
+    // its turn to close it.
     if relay_engine::merge_encolar::es_away(fila.resto.get("origen")) {
         let checkout = relay_engine::cierre_main::sincronizar(&GitCli, &proyecto_de(fila))
             .map_or_else(|e| format!("checkout sin sincronizar: {e}"), |s| s.linea());
-        return Ok(format!("F {fusion} (away #{pr}); {checkout}"));
+        let mut detalle = format!("F {fusion} (away #{pr}); {checkout}");
+        let candados = texto(fila, "origen_candados").or_else(|| texto(fila, "candados_ok"));
+        for id in relay_request::recibos::pedidos_de_pr(root, pr)
+            .into_iter()
+            .filter(|id| relay_engine::pedido_propio::es_id_propio(id))
+        {
+            let cierre = Merge::nuevo(&id, pr, fusion, candados.as_deref());
+            let nota = constancia(relay_engine::tras_merge::cerrar_tras_merge(root, &cierre)?);
+            if !nota.is_empty() {
+                detalle = format!("{detalle}; {nota}");
+            }
+        }
+        return Ok(detalle);
     }
     let id = blame_id(fila);
     let candados = texto(fila, "origen_candados").or_else(|| texto(fila, "candados_ok"));
@@ -1489,6 +1506,181 @@ mod tests {
         let detalle = cerrar_merge(&fila, base.path(), 7, "abc").unwrap();
         assert!(detalle.contains("checkout principal avanzó"), "{detalle}");
         assert_eq!(git::commit(&clon, "HEAD").unwrap(), nuevo);
+    }
+
+    /// An away row over a PR with the PO's own request (`PO-<pr>` receipt,
+    /// approved and queued by `encolar_away`): the same turn closes that
+    /// request (`Mergeada`+`Cerrado`), so the drainer's sweep finds no
+    /// delivered receipt and queues no second row for the PR.
+    #[test]
+    fn an_away_row_with_own_request_closes_it_without_a_second_row() {
+        use relay_core::evento::Evento;
+        use relay_core::ids::{NumeroPr, Sha};
+        use relay_core::testkit::repo::Repo;
+
+        fn git(dir: &Path, args: &[&str]) -> String {
+            let salida = std::process::Command::new("git")
+                .current_dir(dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                salida.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&salida.stderr)
+            );
+            String::from_utf8_lossy(&salida.stdout).trim().to_string()
+        }
+
+        let repo = Repo::new().unwrap();
+        let base = repo.base().to_path_buf();
+        let app = repo.app().to_path_buf();
+        let gestion = base.join("gestion");
+        let root = gestion.join("inbox");
+        std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+        std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
+        std::fs::create_dir_all(root.join(".consumidores")).unwrap();
+        std::fs::write(
+            root.join(".agent-relay/proyecto.toml"),
+            "[roles.pm]\nbuzon = \"PO\"\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(app.join(".agent-relay")).unwrap();
+        std::fs::write(
+            app.join(".agent-relay/proyecto.toml"),
+            format!("gestion = '{}'\n", gestion.display()),
+        )
+        .unwrap();
+        let base_sha = git(&app, &["rev-parse", "HEAD"]);
+        let dir = base.join(".scrum-worktrees/app/PO-7");
+        git(
+            &app,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "PO/fix",
+                &dir.to_string_lossy(),
+                "main",
+            ],
+        );
+        std::fs::write(dir.join("hecho.txt"), "x").unwrap();
+        git(&dir, &["add", "hecho.txt"]);
+        git(&dir, &["commit", "-q", "-m", "entrega"]);
+        let tip = git(&dir, &["rev-parse", "HEAD"]);
+        let entry = json!({"id": "PO-7", "project": app, "branch": "PO/fix",
+            "rama_pr": "PO/fix",
+            "base": base_sha, "gestion": gestion, "directory": dir,
+            "session": "ses-propio-1", "harness": "sin-lector",
+            "ticket": "PO-7", "pm": "PO"});
+        let gitdir = app.join(".git/worktrees/PO-7");
+        std::fs::write(
+            gitdir.join("scrum-dev.json"),
+            json!({"id": "PO-7", "project": app, "branch": "PO/fix",
+                   "base": base_sha, "gestion": gestion, "directory": dir})
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(root.join(".lanzar/log"), format!("{entry}\n")).unwrap();
+        {
+            let base_db = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
+            relay_log::notice::mark_dev(&base_db, "ses-propio-1", "2026-01-01 00:00 +0000")
+                .unwrap();
+        }
+        let mut recibo = entry.clone();
+        recibo["status"] = json!("delivered");
+        recibo["commit"] = json!(tip);
+        recibo["pr_head"] = json!(tip);
+        recibo["pr"] = json!(7);
+        std::fs::write(root.join(".lanzar/PO-7.delivery"), recibo.to_string()).unwrap();
+        git(&app, &["push", "-q", "origin", &format!("{tip}:main")]);
+        git(&app, &["fetch", "-q", "origin"]);
+        // The away enqueue's facts: opened, approved by the window, queued.
+        let en = "2026-12-21T00:00:00Z";
+        let head = Sha::nuevo(&tip).unwrap();
+        relay_engine::cohorte_eventos::registrar_pedidos(
+            &root,
+            &["PO-7".to_string()],
+            "PO",
+            en,
+            |pedido, actor, en| Evento::PrAbierta {
+                pedido,
+                pr: NumeroPr::nuevo(7).unwrap(),
+                head: head.clone(),
+                actor,
+                en,
+            },
+        )
+        .unwrap();
+        relay_engine::cohorte_eventos::registrar_pedidos(
+            &root,
+            &["PO-7".to_string()],
+            "PO",
+            en,
+            |pedido, actor, en| Evento::Approved {
+                pedido,
+                head: head.clone(),
+                source: relay_core::evento::ApprovalSource::Owner,
+                actor,
+                en,
+                harness: None,
+                sesion: None,
+                nota: Some("ventana away del dueño".to_string()),
+                sin_revisores: None,
+            },
+        )
+        .unwrap();
+        relay_engine::cohorte_eventos::registrar_pedidos(
+            &root,
+            &["PO-7".to_string()],
+            "PO",
+            en,
+            |pedido, actor, en| Evento::EncoladaMerge { pedido, actor, en },
+        )
+        .unwrap();
+
+        let fila: Entrada = serde_json::from_value(json!({
+            "id": "merge-1", "tipo": "merge", "pr": 7,
+            "proyecto": app.to_string_lossy(),
+            "origen": {"away": true, "pr": 7},
+        }))
+        .unwrap();
+        let detalle = cerrar_merge(&fila, &root, 7, &tip).unwrap();
+        assert!(detalle.contains("(away #7)"), "{detalle}");
+        let cerrado = relay_log::receipt_at(&root, "PO-7").expect("receipt stands");
+        assert_eq!(
+            cerrado.get("status").and_then(Value::as_str),
+            Some("closed"),
+            "{cerrado}"
+        );
+        let conteo = |tipo: &str| -> i64 {
+            let base_db = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
+            base_db
+                .query_row(
+                    "SELECT COUNT(*) FROM eventos WHERE pedido = 'PO-7' AND tipo = ?1",
+                    [tipo],
+                    |f| f.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(conteo("EncoladaMerge"), 1, "one queued fact only");
+        assert_eq!(conteo("Mergeada"), 1, "the away turn merged it");
+        assert_eq!(conteo("Cerrado"), 1, "the away turn closed it");
+        // The sweep that used to queue the second row now finds nothing.
+        let hechos = relay_engine::merge_auto::encolar_listas(
+            &root,
+            &relay_git::arbol::GitCli,
+            &FakeGitHub::default(),
+            Path::new("/no/existe/bin/relay"),
+        )
+        .unwrap();
+        assert!(hechos.is_empty(), "no re-enqueue: {hechos:?}");
+        assert!(
+            cola_io::leer(&gestion).unwrap_or_default().is_empty(),
+            "no second queue row"
+        );
+        assert_eq!(conteo("EncoladaMerge"), 1, "the sweep recorded nothing");
     }
 
     #[test]
