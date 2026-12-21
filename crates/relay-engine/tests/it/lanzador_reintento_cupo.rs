@@ -175,7 +175,7 @@ impl Criador for Registra {
 /// buzón, con el mismo argv que `relay inbox lanzar`.
 #[test]
 fn el_plazo_vencido_dispara_el_lanzar_del_buzon() {
-    // let _suite = SinSuite::quitar();
+    let _suite = SinSuite::quitar();
     let tmp = tempfile::tempdir().unwrap();
     let inbox = inbox(tmp.path());
     let relay = tmp.path().join("relay");
@@ -205,7 +205,7 @@ fn el_plazo_vencido_dispara_el_lanzar_del_buzon() {
 /// por parte justa por encima de A.
 #[test]
 fn fin_de_dev_despierta_al_rechazado_por_cupo() {
-    // let _suite = SinSuite::quitar();
+    let _suite = SinSuite::quitar();
     let tmp = tempfile::tempdir().unwrap();
     let casa = tmp.path().join("casa");
     std::fs::create_dir_all(&casa).unwrap();
