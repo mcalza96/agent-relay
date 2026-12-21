@@ -19,6 +19,13 @@ pub(crate) fn base_si_hay(root: &Path) -> Option<rusqlite::Connection> {
     relay_log::conectar(&db).ok()
 }
 
+/// Whether a receipt carries a PR: a missing `pr` key and an explicit
+/// `"pr": null` both mean none (RECIBO-TIENE-PR).
+#[must_use]
+pub fn tiene_pr(datos: &serde_json::Value) -> bool {
+    matches!(datos.get("pr"), Some(pr) if !pr.is_null())
+}
+
 /// Ids of the `delivered` receipts of PR `pr`, sorted (`records.pedidos_de_pr`).
 ///
 /// With an event DB this is [`relay_log::consultas::pedidos_de_pr`]

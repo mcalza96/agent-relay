@@ -416,7 +416,7 @@ pub fn cerrar(
         existe_dir: existe,
         cabeza_es_tip: cabeza.as_deref() == Some(tip.as_str()),
         tiene_preview: data.get("preview").is_some(),
-        tiene_pr: data.get("pr").is_some(),
+        tiene_pr: relay_request::recibos::tiene_pr(&data),
         sha: sha.clone(),
     };
     if let Some(sello) = sello_cierre(&cuadro) {
@@ -467,7 +467,7 @@ pub fn cerrar(
     // before `Cerrado`, through the same cohort walk `fusionar` uses and only
     // when missing. A forge merge may have bypassed `fusionar` with a rebased
     // head; the queue path is already `EnColaMerge` and only records the step.
-    if data.get("pr").is_some() {
+    if relay_request::recibos::tiene_pr(&data) {
         let head = head_rebasado
             .clone()
             .or_else(|| {

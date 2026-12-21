@@ -185,7 +185,7 @@ pub fn merge_ok(filas: &[Value], sha: &str) -> bool {
         .filter(|f| {
             f.get("etapa").and_then(Value::as_str) == Some("mergear-total")
                 && f.get("resultado").and_then(Value::as_str) == Some("ok")
-                && (f.get("ticket").is_some() || f.get("pr").is_some())
+                && (f.get("ticket").is_some() || matches!(f.get("pr"), Some(pr) if !pr.is_null()))
         })
         .map(|f| {
             (
