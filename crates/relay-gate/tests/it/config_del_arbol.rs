@@ -184,7 +184,7 @@ fn a_head_with_new_unknown_config_keys_still_delivers() {
     git(&p, &["checkout", "-q", "-b", "dev"]);
     std::fs::write(
         p.join(".agent-relay/proyecto.toml"),
-        "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\nclave_nueva = 1\n[mapa]\ncomando = \"x\"\nconsulta = \"y\"\n",
+        "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\nclave_nueva = 1\n[mapa]\nconsulta = \"y\"\n",
     )
     .unwrap();
     relay_gate::arbol_generado::escribir_vigente(&p).unwrap();

@@ -107,15 +107,91 @@ fn recibo(c: &Caso) -> Value {
 }
 
 /// Was `test_motor_revisar::test_devuelve_no_escribe_tablero`: the verdict
-/// lands on the receipt and the `Devuelto` event moves the projection; the
-/// board is untouched and no manual recipe is printed (the derived board
-/// already shows the request as returned from the receipt revision).
+/// is recorded as the typed `Devuelto{review}` and the motor's rework
+/// follows it; the board is untouched and no manual recipe is printed (the
+/// derived board already shows the request as returned from the receipt
+/// revision). The receipt itself moves on with the relaunch, so the return
+/// is read from the log.
 #[test]
 fn devuelve_writes_the_verdict_without_a_recipe_and_leaves_the_board() {
     let c = caso(Some(
         json!({"id": "T-1", "commit": COMMIT, "status": "delivered"}),
     ));
     let antes = std::fs::read(c.gestion.join("epic-x/STATUS.md")).unwrap();
+    let hecho = como(&c, PM, "devuelve", "faltó evidencia", "revision-calidad").unwrap();
+    // The row restates the revision the receipt carried before the rework
+    // replaced it: the same tuple, read from `hecho.fila`.
+    let r = &hecho.fila;
+    assert_eq!(
+        (
+            &r["veredicto"],
+            &r["commit"],
+            &r["por"],
+            &r["motivo"],
+            &r["causa"]
+        ),
+        (
+            &json!("devuelve"),
+            &json!(COMMIT),
+            &json!(PM),
+            &json!("faltó evidencia"),
+            &json!("revision-calidad")
+        )
+    );
+    assert!(r["fecha"].as_str().unwrap().ends_with("+00:00"), "{r}");
+    // The top-level motive and cause the receipt carried ride on the row.
+    assert_eq!(hecho.fila["veredicto"], json!("devuelve"));
+    assert_eq!(hecho.fila["motivo"], json!("faltó evidencia"));
+    assert_eq!(hecho.fila["causa"], json!("revision-calidad"));
+    assert!(hecho.marcar.is_none(), "{:?}", hecho.marcar);
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let datos: String = base
+        .query_row(
+            "SELECT datos FROM eventos WHERE pedido = 'T-1' AND tipo = 'Devuelto'",
+            [],
+            |f| f.get(0),
+        )
+        .unwrap();
+    let datos: Value = serde_json::from_str(&datos).unwrap();
+    // The typed `Devuelto` is what now keeps motive, actor and date (the
+    // receipt moves on with the relaunch); its cause is the closed review.
+    assert_eq!(datos["Devuelto"]["motivo"], "faltó evidencia");
+    assert_eq!(datos["Devuelto"]["actor"], PM);
+    assert_eq!(datos["Devuelto"]["cause"], "review");
+    assert_eq!(
+        tipos(&c).last().map(String::as_str),
+        Some("Reintentado"),
+        "{:?}",
+        tipos(&c)
+    );
+    assert_eq!(
+        std::fs::read(c.gestion.join("epic-x/STATUS.md")).unwrap(),
+        antes
+    );
+}
+
+/// A `devuelve` without a closed cause is refused, even with motive.
+#[test]
+fn devuelve_without_a_closed_cause_is_refused() {
+    let c = caso(Some(
+        json!({"id": "T-1", "commit": COMMIT, "status": "delivered"}),
+    ));
+    let e = como(&c, PM, "devuelve", "faltó evidencia", "").unwrap_err();
+    assert!(e.contains("--causa"), "{e}");
+    let e = como(&c, PM, "devuelve", "faltó evidencia", "no-existe").unwrap_err();
+    assert!(e.contains("--causa"), "{e}");
+    assert!(recibo(&c).get("revision").is_none());
+}
+
+/// An own request (the PO's) has no dev to relaunch, so the return is not
+/// followed by a rework: the receipt keeps the revision the review wrote and
+/// the projection stays `Devuelto`. Read it there: verdict, commit, reviewer,
+/// motive, cause and UTC date on the revision; motive and cause on top.
+#[test]
+fn devuelve_de_un_pedido_propio_conserva_el_recibo_y_devuelto() {
+    let c = caso(Some(json!({
+        "id": "T-1", "commit": COMMIT, "status": "delivered", "propio": true
+    })));
     let hecho = como(&c, PM, "devuelve", "faltó evidencia", "revision-calidad").unwrap();
     let r = &recibo(&c)["revision"];
     assert_eq!(
@@ -140,25 +216,9 @@ fn devuelve_writes_the_verdict_without_a_recipe_and_leaves_the_board() {
     // restates the recorded verdict (`alcanza`): no manual recipe.
     assert_eq!(recibo(&c)["causa"], json!("revision-calidad"));
     assert_eq!(recibo(&c)["motivo"], json!("faltó evidencia"));
-    assert_eq!(hecho.fila["causa"], json!("revision-calidad"));
+    assert_eq!(hecho.fila["veredicto"], json!("devuelve"));
     assert!(hecho.marcar.is_none(), "{:?}", hecho.marcar);
-    assert_eq!(
-        std::fs::read(c.gestion.join("epic-x/STATUS.md")).unwrap(),
-        antes
-    );
-}
-
-/// A `devuelve` without a closed cause is refused, even with motive.
-#[test]
-fn devuelve_without_a_closed_cause_is_refused() {
-    let c = caso(Some(
-        json!({"id": "T-1", "commit": COMMIT, "status": "delivered"}),
-    ));
-    let e = como(&c, PM, "devuelve", "faltó evidencia", "").unwrap_err();
-    assert!(e.contains("--causa"), "{e}");
-    let e = como(&c, PM, "devuelve", "faltó evidencia", "no-existe").unwrap_err();
-    assert!(e.contains("--causa"), "{e}");
-    assert!(recibo(&c).get("revision").is_none());
+    assert_eq!(estado(&c), "Devuelto");
 }
 
 /// Seeds `T-1` to `EnColaMerge` through the single writer: receipt steps to
@@ -213,6 +273,7 @@ fn en_cola_de_merge(c: &Caso) {
             harness: None,
             sesion: None,
             nota: None,
+            sin_revisores: None,
         },
         Evento::EncoladaMerge {
             pedido: pedido.clone(),
@@ -251,11 +312,11 @@ fn estado(c: &Caso) -> String {
 }
 
 /// A request in `EnColaMerge`: after `revisar <id> devuelve --motivo m
-/// --causa revision-calidad` its projection is `Devuelto` and the log holds
-/// one `Devuelto` event with motivo `m` (and no manual recipe); the closed
-/// causa rides on the receipt top level and on the row.
+/// --causa revision-calidad` the log holds one typed `Devuelto{review}`
+/// with motivo `m` (and no manual recipe), the row carries the causa and
+/// the motor's rework relaunches the order.
 #[test]
-fn devuelve_registra_el_evento_y_mueve_a_devuelto() {
+fn devuelve_registra_el_evento_y_relanza() {
     let c = caso(Some(
         json!({"id": "T-1", "ticket": "T", "branch": "dev/T", "base": COMMIT,
                "intento": "I-1", "session": "ses-1",
@@ -266,14 +327,23 @@ fn devuelve_registra_el_evento_y_mueve_a_devuelto() {
     let hecho = como(&c, PM, "devuelve", "m", "revision-calidad").unwrap();
     assert!(hecho.marcar.is_none(), "{:?}", hecho.marcar);
     assert_eq!(hecho.fila["veredicto"], "devuelve");
-    assert_eq!(recibo(&c)["revision"]["motivo"], "m");
-    assert_eq!(recibo(&c)["revision"]["causa"], "revision-calidad");
-    assert_eq!(recibo(&c)["motivo"], "m");
-    assert_eq!(recibo(&c)["causa"], "revision-calidad");
+    // The row restates the revision the rework replaced: motive, cause,
+    // commit, reviewer and UTC date.
+    assert_eq!(hecho.fila["motivo"], "m");
     assert_eq!(hecho.fila["causa"], "revision-calidad");
-    assert_eq!(estado(&c), "Devuelto");
+    assert_eq!(hecho.fila["commit"], COMMIT);
+    assert_eq!(hecho.fila["por"], PM);
+    assert!(
+        hecho.fila["fecha"].as_str().unwrap().ends_with("+00:00"),
+        "{}",
+        hecho.fila
+    );
+    // The return is the `Devuelto` event (the receipt moves on with the
+    // relaunch): the exact log, prefix and return included, then the
+    // motor's `Reintentado`. The `Devuelto` entry is the state it reached.
+    let todos = tipos(&c);
     assert_eq!(
-        tipos(&c),
+        todos,
         [
             "Lanzado",
             "Arrancado",
@@ -282,9 +352,12 @@ fn devuelve_registra_el_evento_y_mueve_a_devuelto() {
             "PrAbierta",
             "Approved",
             "EncoladaMerge",
-            "Devuelto"
+            "Devuelto",
+            "Reintentado"
         ]
     );
+    assert_eq!(todos.iter().filter(|t| *t == "Devuelto").count(), 1);
+    assert_eq!(estado(&c), "Encolado", "the rework relaunches the order");
     let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
     let datos: String = base
         .query_row(
@@ -296,6 +369,9 @@ fn devuelve_registra_el_evento_y_mueve_a_devuelto() {
     let datos: Value = serde_json::from_str(&datos).unwrap();
     assert_eq!(datos["Devuelto"]["motivo"], "m");
     assert_eq!(datos["Devuelto"]["actor"], PM);
+    assert_eq!(datos["Devuelto"]["cause"], "review");
+    let prompt = std::fs::read_to_string(c.root.join(".lanzar/prompts-rework/T-1-r1.md")).unwrap();
+    assert!(prompt.contains("m"), "{prompt}");
 }
 
 /// An invalid transition for the current state fails and writes nothing:

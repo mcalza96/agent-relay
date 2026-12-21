@@ -5,8 +5,8 @@
 //! - No auto-repair: a stale row is rejected and the session re-registers
 //!   with `relay registrar --rol <rol>`.
 //! - Identity comes from `AGENT_RELAY_SESION` only.
-//! - The liveness probe is the archived mark plus the opencode store
-//!   (`relay-harness::tienda::muerta`).
+//! - The liveness probe is the archived mark plus the one owner,
+//!   `relay_engine::reacciones::viveza_de` (through `sesion_viva_con`).
 
 use relay_core::entorno::{Entorno, Sistema};
 use std::path::{Path, PathBuf};
@@ -172,20 +172,28 @@ fn archivadas(raiz_gestion: &Path) -> Vec<String> {
     ids
 }
 
-/// Dead by the archived mark or the store; unreadable counts as alive
-/// (unknown harness or store reads as alive).
-fn muerta(sistema: &impl Entorno, fila: &Fila, archivadas: &[String]) -> bool {
+/// Dead by the archived mark or the liveness owner; unreadable counts as
+/// alive (unknown harness or store reads as alive). An idle store row with
+/// no recorded dev process is a supervisor at rest (PM/PO sit between
+/// turns): the registration gate accepts it. `viveza_de` keeps reading
+/// `Inactiva` without a process as `Muerta` for the dev lifecycle
+/// (VIVEZA-INACTIVA-NO-ES-MUERTA); that rule stays in `reacciones.rs`.
+fn muerta(sistema: &impl Entorno, raiz: &Path, fila: &Fila, archivadas: &[String]) -> bool {
     let sesion_viva = fila.sesion.as_deref().unwrap_or("");
     if sesion_viva.is_empty() || archivadas.iter().any(|a| a == sesion_viva) {
         return !sesion_viva.is_empty();
     }
-    if fila.harness.as_deref().is_none_or(str::is_empty) {
+    let puerto = relay_engine::lanzador::encolar::PuertoHarness::new(
+        raiz,
+        relay_harness::sesion::Opencode::del_entorno(sistema),
+    );
+    let datos = serde_json::json!({"session": sesion_viva, "harness": fila.harness.as_deref()});
+    if relay_engine::efectos_motor::sesion_viva_con(&puerto, &datos) {
         return false;
     }
-    let Some(tienda) = relay_harness::sesion::Opencode::del_entorno(sistema) else {
-        return false;
-    };
-    relay_harness::tienda::muerta(&tienda, sesion_viva)
+    // No dev process is passed here: an `inactiva` store row is alive.
+    use relay_engine::lanzador::encolar::Puerto as _;
+    puerto.estado(sesion_viva) != Some("inactiva")
 }
 
 /// Rejection with the context the hook needs.
@@ -248,7 +256,9 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     };
     let mias: Vec<&Fila> = filas
         .iter()
-        .filter(|f| f.sesion.as_deref() == Some(sesion.as_str()) && !muerta(sistema, f, &muertas))
+        .filter(|f| {
+            f.sesion.as_deref() == Some(sesion.as_str()) && !muerta(sistema, &raiz, f, &muertas)
+        })
         .collect();
     if mias.is_empty() {
         return rechazo(&format!(
@@ -356,7 +366,23 @@ mod pruebas {
 
     #[test]
     fn sin_arbol_pasa() {
-        let tmp = tempfile::tempdir().expect("tempdir");
+        // `arbol_vigente` walks upward. This harness's TMPDIR lives inside
+        // the checkout (`target/relay-tmp`), so a tempdir there inherits
+        // the project's own tree and never reaches the "no tree" case: use
+        // a base outside it when that happens (Unix `/tmp`; elsewhere the
+        // system temp has no checkout above it).
+        let base = std::env::temp_dir();
+        let base = if base.ancestors().any(|p| p.join(".agent-relay").is_dir())
+            && Path::new("/tmp").is_dir()
+        {
+            PathBuf::from("/tmp")
+        } else {
+            base
+        };
+        let tmp = tempfile::Builder::new()
+            .prefix("sav-verificar-")
+            .tempdir_in(&base)
+            .expect("tempdir");
         let env = falso(&[("HOME", tmp.path().to_str().expect("utf8"))]);
         let arg = tmp.path().to_string_lossy().into_owned();
         assert_eq!(ejecutar(&[arg], &env), 0);
@@ -367,5 +393,79 @@ mod pruebas {
         let tmp = tempfile::tempdir().expect("tempdir");
         let env = falso(&[("HOME", tmp.path().to_str().expect("utf8"))]);
         assert_eq!(ejecutar(&["--help".to_string()], &env), 2);
+    }
+
+    /// A project whose dev marker names `gestion`, with the three generated
+    /// files (no `proyecto.toml`: the generated-tree hash is empty), one
+    /// registry row for `registrada` and an idle store row for `en_tienda`.
+    fn mundo(registrada: &str, en_tienda: &str) -> (tempfile::TempDir, tempfile::TempDir, PathBuf) {
+        let proyecto = tempfile::tempdir().expect("proyecto");
+        let gestion = tempfile::tempdir().expect("gestion");
+        let gitdir = proyecto.path().join(".gitdir");
+        std::fs::create_dir_all(&gitdir).expect("gitdir");
+        std::fs::write(
+            proyecto.path().join(".git"),
+            format!("gitdir: {}\n", gitdir.display()),
+        )
+        .expect("git");
+        std::fs::write(
+            gitdir.join("scrum-dev.json"),
+            serde_json::json!({
+                "directory": proyecto.path().to_str().expect("utf8"),
+                "gestion": gestion.path().to_str().expect("utf8"),
+            })
+            .to_string(),
+        )
+        .expect("marca");
+        let arbol = proyecto.path().join(".agent-relay");
+        std::fs::create_dir_all(&arbol).expect("arbol");
+        for nombre in GENERADOS {
+            std::fs::write(arbol.join(nombre), "generado\n").expect("generado");
+        }
+        std::fs::create_dir_all(gestion.path().join(".sesiones")).expect("sesiones");
+        std::fs::write(
+            gestion.path().join(".sesiones/registro.jsonl"),
+            serde_json::json!({"sesion": registrada, "hash": "", "harness": "opencode"})
+                .to_string()
+                + "\n",
+        )
+        .expect("registro");
+        let db = gestion.path().join("opencode.db");
+        crate::despertar_fixture::sembrar_sesion_ociosa(&db, en_tienda);
+        (proyecto, gestion, db)
+    }
+
+    fn entorno(db: &Path, sesion: &str) -> Falso {
+        falso(&[
+            ("AGENT_RELAY_SESION", sesion),
+            ("OPENCODE_DB", db.to_str().expect("utf8")),
+        ])
+    }
+
+    /// A supervisor at rest: the row is registered, the store keeps it
+    /// `inactiva` and no dev process was recorded. `viveza_de` reads that as
+    /// Muerta for devs; `verificar` must accept it (it did before 346d23cf).
+    #[test]
+    fn una_sesion_registrada_inactiva_sin_proceso_pasa() {
+        let (proyecto, _gestion, db) = mundo("ses_ociosa", "ses_ociosa");
+        let env = entorno(&db, "ses_ociosa");
+        let arg = proyecto.path().to_string_lossy().into_owned();
+        assert_eq!(ejecutar(&[arg], &env), 0);
+    }
+
+    /// The exception is only for an idle row that exists: a session the
+    /// store does not know stays dead.
+    #[test]
+    fn una_sesion_ausente_de_la_tienda_sigue_muerta() {
+        let (proyecto, _gestion, db) = mundo("ses_ociosa", "ses_otra");
+        let env = entorno(&db, "ses_ociosa");
+        let fila = Fila {
+            sesion: Some("ses_ociosa".to_string()),
+            hash: Some(String::new()),
+            buzon: None,
+            harness: Some("opencode".to_string()),
+            token: None,
+        };
+        assert!(muerta(&env, proyecto.path(), &fila, &[]));
     }
 }

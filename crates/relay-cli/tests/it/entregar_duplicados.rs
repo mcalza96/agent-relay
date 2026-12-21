@@ -225,7 +225,6 @@ fn el_doble_proveedor_deja_la_seccion_y_no_bloquea() -> Result<(), String> {
     let m = Mundo::nuevo(
         "gate_entrega = [\"exit 1\"]\n\
          [mapa]\n\
-         comando = \"true\"\n\
          duplicados = \"echo dup_nuevo -> crates/previo.rs:7 sim=0.91 {base}\"\n\
          timeout_s = 5\n",
     )?;
@@ -261,7 +260,6 @@ fn si_el_proveedor_falla_la_entrega_pasa_y_el_reporte_trae_el_motivo() -> Result
     let m = Mundo::nuevo(
         "gate_entrega = [\"exit 1\"]\n\
          [mapa]\n\
-         comando = \"true\"\n\
          duplicados = \"false\"\n\
          timeout_s = 5\n",
     )?;
@@ -293,7 +291,6 @@ fn el_aviso_listo_al_pm_trae_el_bloque_de_duplicados() -> Result<(), String> {
     let m = Mundo::nuevo(
         "gate_entrega = [\"exit 1\"]\n\
          [mapa]\n\
-         comando = \"true\"\n\
          duplicados = \"echo dup_nuevo -> crates/previo.rs:7 sim=0.91\"\n\
          timeout_s = 5\n",
     )?;
@@ -320,7 +317,6 @@ fn el_aviso_listo_al_pm_trae_el_motivo_sin_mapa() -> Result<(), String> {
     let m = Mundo::nuevo(
         "gate_entrega = [\"exit 1\"]\n\
          [mapa]\n\
-         comando = \"true\"\n\
          duplicados = \"false\"\n\
          timeout_s = 5\n",
     )?;
@@ -360,7 +356,6 @@ fn con_doble(salida: &str) -> impl FnOnce(&Path) -> String + '_ {
         format!(
             "gate_entrega = [\"exit 1\"]\n\
              [mapa]\n\
-             comando = \"true\"\n\
              duplicados = \"sh {} {{base}}\"\n\
              timeout_s = 5\n",
             base.join("doble.sh").display()
@@ -421,6 +416,31 @@ fn gemelo_con_porque_en_el_reporte_pasa() -> Result<(), String> {
     Ok(())
 }
 
+const UN_CUERPO: &str = r#"{"verdict":"clean","duplicacion_introducida":[],"changed_symbols":[{"symbol":"decidir","loc":"src/dec.rs:1","end_line":3,"change":"body","callers_outside_diff":["src/app.rs:7"],"callers_total":1},{"symbol":"firma","loc":"src/dec.rs:5","end_line":6,"change":"signature","callers_outside_diff":["src/app.rs:9"],"callers_total":1}]}"#;
+
+/// LLAMADORES-CHANGED-SYMBOLS: a changed body with a caller outside the
+/// diff and no `## Llamadores` is refused naming the function and its
+/// caller, read from the same structured output as the twins; a changed
+/// signature is the compiler's, never asked for.
+#[test]
+fn cuerpo_cambiado_sin_llamadores_rechaza_y_con_seccion_pasa() -> Result<(), String> {
+    let m = Mundo::nuevo_con(con_doble(UN_CUERPO))?;
+    let (rc, out, err) = m.entregar();
+    let salida = format!("{out}{err}");
+    assert_ne!(rc, 0, "{salida}");
+    assert!(
+        salida.contains("decidir (src/dec.rs:1) ← src/app.rs:7"),
+        "{salida}"
+    );
+    assert!(!salida.contains("firma (src/dec.rs:5)"), "{salida}");
+    assert!(salida.contains("## Llamadores"), "{salida}");
+    assert_eq!(cuenta(&m), 1, "one structure run per delivery: {salida}");
+    m.agregar_al_reporte("\n## Llamadores\n\n- decidir → app.rs ve el mismo resultado\n")?;
+    let (rc, out, err) = m.entregar();
+    assert_eq!(rc, 0, "{out}{err}");
+    Ok(())
+}
+
 /// (c) A provider over its time limit stays fail-open: the delivery passes
 /// and the report carries the motive.
 #[test]
@@ -428,7 +448,6 @@ fn duplicados_en_timeout_pasa_con_la_nota() -> Result<(), String> {
     let m = Mundo::nuevo(
         "gate_entrega = [\"exit 1\"]\n\
          [mapa]\n\
-         comando = \"true\"\n\
          duplicados = \"sleep 5\"\n\
          timeout_s = 1\n",
     )?;
@@ -465,7 +484,6 @@ fn la_base_de_duplicados_es_la_base_comun_con_main() -> Result<(), String> {
     let m = Mundo::nuevo(
         "gate_entrega = [\"exit 1\"]\n\
          [mapa]\n\
-         comando = \"true\"\n\
          duplicados = \"echo base={base}\"\n\
          timeout_s = 5\n",
     )?;

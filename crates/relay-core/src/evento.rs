@@ -154,6 +154,10 @@ pub enum Evento {
         /// Request note the approval answers, if any.
         #[serde(default)]
         nota: Option<String>,
+        /// Motive recorded when the signature went ahead without waiting
+        /// for the lenses (`--sin-revisores`, REVISION-ANTES-DE-FIRMA).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sin_revisores: Option<String>,
     },
     /// Entra a la cola de merge.
     EncoladaMerge {

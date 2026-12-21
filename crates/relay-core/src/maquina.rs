@@ -227,6 +227,7 @@ fn catalog_events(verde: bool) -> Option<Vec<Evento>> {
             harness: None,
             sesion: None,
             nota: None,
+            sin_revisores: None,
         },
         Evento::EncoladaMerge {
             pedido: pedido.clone(),

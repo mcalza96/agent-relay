@@ -1,17 +1,20 @@
 # Agent Relay
 
+![Agent Relay architecture: command, transition, event log, motor and effects](docs/architecture/architecture.svg)
+
 **Verified software delivery by agents that do not trust each other.**
 
-Agent Relay runs a software team made of AI agents — PMs, devs and a PO — on one repository,
-with a human owner who keeps product and architecture decisions. It is not a prompt library: it
-is a state machine, a gate and a set of guards that make the agents' work checkable and keep
-`main` green while many of them work in parallel.
+Agent Relay runs a software team made of AI agents on one repository - a supervisor,
+one-shot devs, reviewer lenses and a motor - with a human owner who keeps product and
+architecture decisions. It is not a prompt library: it is a state machine, a gate and a set
+of guards that make the agents' work checkable and keep `main` green while many of them
+work in parallel.
 
-## The problems it solves
+## The problem
 
-Every mechanism in Agent Relay exists because one of these failures was observed in practice.
-Each problem has **exactly one owning mechanism** in the code. A second mechanism for the same
-problem is a defect.
+Every mechanism in Agent Relay exists because one of these failures was observed in
+practice. Each problem has **exactly one owning mechanism** in the code. A second mechanism
+for the same problem is a defect.
 
 | # | Multi-agent failure | Owning mechanism | Crate |
 |---|---|---|---|
@@ -21,14 +24,30 @@ problem is a defect.
 | P4 | A long session drifts: the objective is lost after compaction | Focus anchors re-injected at session start and after compaction | `relay-cli::focus` |
 | P5 | A session takes a second task and mixes contexts | One-shot devs: one request, one session, one delivery | `relay-engine::lanzador` |
 | P6 | Persistent agents must talk without a human relaying | Mailboxes; a message to an idle agent wakes it | `relay-avisos`, `relay-notify` |
-| P7 | Work is dropped: nobody owns a debt once it stalls | Commitments closed only by their outcome, escalating dev → PM → PO → owner | `relay-log::compromiso`, `relay-avisos` |
+| P7 | Work is dropped: nobody owns a debt once it stalls | Commitments closed only by their outcome, escalating dev → supervisor → owner | `relay-log::compromiso`, `relay-avisos` |
 | P8 | The state contradicts itself across files, boards and memories | One event log (`eventos.db`); every view is a projection of it | `relay-log`, `relay-core::transicion` |
 | P9 | Parallel merges break `main` | One merge queue; the full suite runs once on the fused tree that is pushed | `relay-gate::cola` |
 | P10 | N agents exhaust the machine (CPU, disk, quota) | One machine-wide slot budget shared by projects | `relay-gate::ranuras` |
 | P11 | The process is tied to one model, harness or language | Harness and gate adapters behind traits; the core is agnostic | `relay-harness`, `relay-gate` adapters |
 | P12 | Agents decide what belongs to the human | Roles, signatures on exact SHAs, owner-only windows (`away`) | `relay-request`, `relay-cli::away` |
 
+## Roles
+
+| Role | Who | Owns |
+|---|---|---|
+| Owner | The human | Objectives, architecture, acceptance |
+| Supervisor | One persistent agent session (the `po` role) | Priorities, tickets, signatures, merge and scope decisions, resolution of escalations |
+| Dev | A fresh one-shot session per request | Implementation, tests, one delivery |
+| Reviewer lens | A one-shot session per lens and per PR head | The inverse, behavior and core review verdicts |
+| Gate | Deterministic checks | The verdict |
+| Motor | The `relay` binary state machine | Moving each request: launch, register, review, queue, merge, rework |
+
+The supervisor is not in the normal path: the motor moves the request, and the supervisor
+signs and resolves exceptions. The owner decides; the supervisor recommends with evidence.
+
 ## The model
+
+![Request flow: ticket, launch, delivery, PR, lenses, signature, merge queue, main, close](docs/architecture/request-flow.svg)
 
 ```text
 command ──asks──▶ transition (relay-core, pure) ──▶ event (relay-log, one writer)
@@ -42,10 +61,17 @@ command ──asks──▶ transition (relay-core, pure) ──▶ event (relay
 - A **request** (`pedido`) is one attempt at one ticket. Its life is the state machine in
   [`docs/MAQUINA.md`](docs/MAQUINA.md): `Alta → Encolado → Trabajando → Entregado →
   EnRevision → PrAbierta → Approved → EnColaMerge → Mergeado → Cerrado`, plus `Detenido`,
-  `Caido`, `Devuelto`, `Descartado`.
+  `Caido`, `Devuelto`, `Escalated`, `Descartado`.
 - A **commitment** is «this holder owes this outcome» (`ticket:`, `pr:`, `msg:`). It closes on
   the outcome, never on an acknowledgement.
 - The **gate** decides; agents never edit the gate that judges them.
+- **Rework is a branch**: a red delivery, a blocking lens finding or a merge red arms a new
+  one-shot dev with the evidence. The request keeps its id; round 3 escalates instead of
+  relaunching.
+
+Open the interactive versions: [`architecture.html`](docs/architecture/architecture.html),
+[`request-flow.html`](docs/architecture/request-flow.html) and the explainer
+[`explainer.html`](docs/architecture/explainer.html).
 
 ## Invariants the code must keep
 
@@ -63,10 +89,88 @@ These are checked in code (architecture tests in the gate), not by review:
    the `relay` invocation each exist once, in the lowest crate that needs them.
 6. **Agnostic core.** Model, harness, language and test-runner specifics live in adapters.
 
+## Quick start
+
+A new install starts from a checkout: clone the repo and run `relay install`:
+
+```sh
+git clone https://github.com/mcalza96/agent-relay ~/.agents/skills/scrum-kanban-agents
+~/.agents/skills/scrum-kanban-agents/bin/relay install /path/to/project
+```
+
+`relay install` also installs the `buzon-relay` Claude Code plugin, which wakes an
+interactive Claude session when its mailbox gets mail. It writes to the project's
+`.claude/settings.local.json`, because the values are paths on this machine, and keeps that
+file git-ignored. The first time you open Claude Code in the project, accept the
+`agent-relay` marketplace when it asks. To check a machine:
+
+```sh
+~/.agents/skills/scrum-kanban-agents/bin/relay install /path/to/project --check
+```
+
+It prints `plugin buzon-relay: instalado`, or the first problem it finds and the command
+that fixes it. If your Claude Code refuses the marketplace, load the plugin for one session
+with `claude --plugin-dir ~/.agents/skills/scrum-kanban-agents/adapters/claude/buzon-relay`.
+
+Once installed:
+
+```sh
+relay verificar                     # the session gate: is this install healthy?
+relay estado                        # the board: what each role has in flight
+relay lanzar <root>                 # launch the queued devs
+relay motor run                    # the motor: deadlines, launches, gates, merges
+relay pendientes                   # the pending projection
+relay panel                        # the live swarm view
+```
+
+The release binaries (`relay-macos-universal`, `relay-linux-x86_64`, each with its
+`.sha256`) are not installs: they are what `relay dist update` downloads to bring an
+already installed checkout up to date.
+
+```sh
+relay dist update
+```
+
+A bare binary on the `PATH` is not enough to run the skill (`adapters/`, `SKILL.md` and
+`references/` only exist in the checkout); shipping those alongside the binary is a later
+ticket. The skill id stays `scrum-kanban-agents` for compatibility. `bin/relay` is the only
+entry point.
+
+### macOS: keep system scanners out of the build loop
+
+A swarm compiles and runs tests all day, and every build writes thousands of new files and
+fresh executables. Two macOS services react to each of them and can end up using more CPU
+than the work itself. Measured on one machine with a gate, six `rustc` and three devs
+running: `syspolicyd` went from 163 % CPU to under 2 % after step 1.
+
+1. **Developer Tools permission.** Gatekeeper (`syspolicyd`) checks every new executable a
+   build or a test run produces. Open *System Settings → Privacy & Security → Developer
+   Tools* and add, with the switch on:
+   - your terminal app;
+   - the agent harness binary that launches the devs (for opencode, the real binary,
+     e.g. `~/.opencode/bin/opencode-real`, not a shell wrapper);
+   - `bin/relay` of the installed skill, which runs the motor and the gate.
+
+   In the file picker, press `Cmd+Shift+G` to type a hidden path. The permission is per
+   process tree: allowing only the terminal does not cover gates and devs, because the motor
+   and the harness start them.
+
+2. **Spotlight.** `mds_stores` indexes every file the builds write. Add these folders under
+   *System Settings → Spotlight → Search Privacy* (or *Siri & Spotlight → Spotlight
+   Privacy*):
+   - the dev worktrees (default `~/.scrum-worktrees`);
+   - the build caches (`~/.cache/agent-relay`, and `target/` if you build in the project
+     checkout);
+   - the management folder (`<project>-gestion`).
+
+To check: run `top -o cpu` while a gate runs. `syspolicyd` or `mds_stores` near the top
+means a folder or a binary is still missing. After `relay dist update` replaces `bin/relay`,
+check again: if `syspolicyd` climbs, add the binary once more.
+
 ## Current results
 
-Agent Relay is built with itself: the PO, PMs and devs that work on this repository run on it.
-Figures as of 2026-12-15 (the repository started on 2026-10-01).
+Agent Relay is built with itself: the supervisor and the devs that work on this repository
+run on it. Figures as of 2026-12-15 (the repository started on 2026-10-01).
 
 | Measure | Value | Source |
 |---|---|---|
@@ -82,100 +186,18 @@ Figures as of 2026-12-15 (the repository started on 2026-10-01).
 The refusal rates are the point: a quarter of what agents deliver, and of what would reach
 `main`, is stopped by a check instead of by a reviewer's attention.
 
-Cheaper models write all the code, and the project does not decay. Every delivery is checked on
-its exact tree, and every merge runs the full suite on the fused tree that reaches `main`. In the
-last 30 days the gate sent back 25% of deliveries and refused 26% of merges, before any of them
-touched `main`. Across ~3,000 merges to `main`, 2 were reverted.
-
-## Roles
-
-| Role | Who | Owns |
-|---|---|---|
-| Owner | The human | Objectives, architecture, acceptance |
-| PO | One persistent agent session | Priorities, signatures, merge, scope and lock decisions |
-| PM | Persistent agent sessions, one per area | Tickets, verification, PRs |
-| Dev | A fresh one-shot session per request | Implementation, tests, one delivery |
-| Gate | Deterministic checks | The verdict |
-
-## Install
-
-A new install starts from a checkout: clone the repo and run `relay install`:
-
-```sh
-git clone https://github.com/mcalza96/agent-relay ~/.agents/skills/scrum-kanban-agents
-~/.agents/skills/scrum-kanban-agents/bin/relay install /path/to/project
-```
-
-`relay install` also installs the `buzon-relay` Claude Code plugin, which
-wakes an interactive Claude session when its mailbox gets mail. It writes to
-the project's `.claude/settings.local.json`, because the values are paths on
-this machine, and keeps that file git-ignored. The first time you open Claude
-Code in the project, accept the `agent-relay` marketplace when it asks. To
-check a machine:
-
-```sh
-~/.agents/skills/scrum-kanban-agents/bin/relay install /path/to/project --check
-```
-
-It prints `plugin buzon-relay: instalado`, or the first problem it finds and
-the command that fixes it. If your Claude Code refuses the marketplace, load
-the plugin for one session with
-`claude --plugin-dir ~/.agents/skills/scrum-kanban-agents/adapters/claude/buzon-relay`.
-
-The release binaries (`relay-macos-universal`, `relay-linux-x86_64`, each
-with its `.sha256`) are not installs: they are what `relay dist update`
-downloads to bring an already installed checkout up to date.
-
-```sh
-relay dist update
-```
-
-A bare binary on the `PATH` is not enough to run the skill
-(`adapters/`, `SKILL.md` and `references/` only exist in the checkout);
-shipping those alongside the binary is a later ticket.
-
-The skill id stays `scrum-kanban-agents` for compatibility. `bin/relay` is the only entry point.
-
-### macOS: keep system scanners out of the build loop
-
-A swarm compiles and runs tests all day, and every build writes thousands of
-new files and fresh executables. Two macOS services react to each of them and
-can end up using more CPU than the work itself. Measured on one machine with a
-gate, six `rustc` and three devs running: `syspolicyd` went from 163 % CPU to
-under 2 % after step 1.
-
-1. **Developer Tools permission.** Gatekeeper (`syspolicyd`) checks every new
-   executable a build or a test run produces. Open *System Settings → Privacy &
-   Security → Developer Tools* and add, with the switch on:
-   - your terminal app;
-   - the agent harness binary that launches the devs (for opencode, the real
-     binary, e.g. `~/.opencode/bin/opencode-real`, not a shell wrapper);
-   - `bin/relay` of the installed skill, which runs the motor and the gate.
-
-   In the file picker, press `Cmd+Shift+G` to type a hidden path. The
-   permission is per process tree: allowing only the terminal does not cover
-   gates and devs, because the motor and the harness start them.
-
-2. **Spotlight.** `mds_stores` indexes every file the builds write. Add these
-   folders under *System Settings → Spotlight → Search Privacy* (or
-   *Siri & Spotlight → Spotlight Privacy*):
-   - the dev worktrees (default `~/.scrum-worktrees`);
-   - the build caches (`~/.cache/agent-relay`, and `target/` if you build in
-     the project checkout);
-   - the management folder (`<project>-gestion`).
-
-To check: run `top -o cpu` while a gate runs. `syspolicyd` or `mds_stores`
-near the top means a folder or a binary is still missing. After `relay dist
-update` replaces `bin/relay`, check again: if `syspolicyd` climbs, add the
-binary once more.
+Cheaper models write all the code, and the project does not decay. Every delivery is
+checked on its exact tree, and every merge runs the full suite on the fused tree that
+reaches `main`. In the last 30 days the gate sent back 25% of deliveries and refused 26% of
+merges, before any of them touched `main`. Across ~3,000 merges to `main`, 2 were reverted.
 
 ## Layout
 
 ```text
-crates/     the system (Rust): core, log, engine, gate, cli and adapters' cores
-adapters/   runtime integration (opencode, claude) — thin, no business logic
-docs/       generated contracts (MAQUINA.md)
-references/ procedures for agents (evidence, gates, focus, inbox, preview)
-templates/  tickets, prompts, epics
-SKILL.md    what each role reads first
+crates/         the system (Rust): core, log, engine, gate, cli and the adapters' cores
+adapters/       runtime integration (opencode, claude) - thin, no business logic
+docs/           generated contracts (MAQUINA.md) and the architecture diagrams
+references/     procedures for agents (evidence, gates, focus, inbox, preview)
+templates/      tickets, prompts, epics
+SKILL.md        what each role reads first
 ```

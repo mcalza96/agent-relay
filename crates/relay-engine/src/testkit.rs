@@ -80,6 +80,9 @@ pub struct FakeWorld {
     pub signed: bool,
     /// Answer of `merge_en_cola`.
     pub queued: bool,
+    /// Answer of `espera_firma` (the head's lens round); `None` reads as no
+    /// round to wait for.
+    pub espera: Option<crate::revisores::EsperaPr>,
     /// Heads whose diff with main is empty; `None` leaves `diff_vacio` at `None`.
     pub empty_diff: Option<BTreeSet<String>>,
     /// Was the session consulted? (a test proves it is not)
@@ -121,6 +124,7 @@ impl Default for FakeWorld {
             green: false,
             signed: false,
             queued: false,
+            espera: None,
             empty_diff: None,
             session_checked: Cell::new(false),
         }
@@ -228,6 +232,15 @@ impl Mundo for FakeWorld {
     }
     fn merge_en_cola(&self, _p: &str, _pr: u64, _head: &str) -> bool {
         self.queued
+    }
+    fn espera_firma(
+        &self,
+        _p: &str,
+        _pr: u64,
+        _head: &str,
+        _ahora: f64,
+    ) -> Option<crate::revisores::EsperaPr> {
+        self.espera.clone()
     }
     fn gate_verde(&self, _p: &str, _pr: u64, _head: &str) -> bool {
         self.green

@@ -1,14 +1,15 @@
 //! MOTOR-REVISAR native: `relay dev_worktree revisar <id> ok|devuelve`
 //! writes the PM/PO verdict on the receipt (was `worktree/review.py`).
 //! `devuelve` moves the receipt to `superseded` in the same step, so the
-//! single writer records `Evento::Devuelto` (an invalid transition for the
-//! current state fails and writes nothing); the derived board already shows
-//! the request as returned from the receipt revision, so no `status marcar`
-//! recipe is printed. `ok` retries the auto-merge of the receipt's PR.
+//! single writer records `Evento::Devuelto{review}` (an invalid transition
+//! for the current state fails and writes nothing) and the motor's rework
+//! follows it; the derived board already shows the request as returned from
+//! the receipt revision, so no `status marcar` recipe is printed. `ok`
+//! records the approval and retries the auto-merge of the receipt's PR.
 //! The decision itself is [`crate::revisar::op_review`].
 
 use relay_config::buzon_de_rol_en;
-use relay_core::evento::{Actor, ApprovalSource, Evento, Instante};
+use relay_core::evento::{Actor, ApprovalSource, Evento, Instante, ReturnCause};
 use relay_core::ids::PedidoId;
 use relay_core::json::texto_opt;
 use relay_core::GitHub;
@@ -90,7 +91,7 @@ fn registrar_devuelto(root: &Path, id: &str, por: &str, revision: &Value) -> Res
             .to_string(),
         actor: Actor::nuevo(por).map_err(|e| e.to_string())?,
         en: Instante::nuevo(fecha.clone()).map_err(|e| e.to_string())?,
-        cause: None,
+        cause: Some(ReturnCause::Review),
     };
     registrar_en_log(root, id, por, revision, evento)
 }
@@ -122,6 +123,7 @@ fn registrar_ok(
         harness: None,
         sesion: None,
         nota: None,
+        sin_revisores: None,
     };
     registrar_en_log(root, id, por, revision, evento)
 }
@@ -221,6 +223,12 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
         // receipt revision, so no manual `status marcar` recipe is printed.
         // `causa` stays on the row (like the receipt top level) for metrics.
         fila["causa"] = revision["causa"].clone();
+        // REWORK-POR-MOTOR: the reviewer's return is the input of the
+        // motor's rework (round 1-2 relaunch, the third escalates), exactly
+        // like the supervisor's `resolve return`.
+        if let Err(e) = crate::rework::tras_devuelto(r.root, r.id) {
+            eprintln!("revisar: rework no encolado: {e}");
+        }
         return Ok(Hecho { fila, marcar: None });
     }
     // REVISORES-AL-REGISTRAR: the reviewer verdicts of this head are shown,

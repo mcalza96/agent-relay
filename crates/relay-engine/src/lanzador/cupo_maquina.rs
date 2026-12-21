@@ -5,15 +5,16 @@
 
 use super::vivos::vivos_en;
 use crate::contexto::proyectos_registrados;
-use crate::cupo::puede_lanzar;
+use crate::cupo::{puede_lanzar, Tipo};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// The machine cap of this user (`[topes] devs_maquina`, default 12).
+/// The machine cap of one lane: `[topes] devs_maquina` for a dev and
+/// `revisores_maquina` for a reviewer, each with its default.
 #[must_use]
-pub fn tope() -> usize {
-    crate::cupo::cupo_maquina(relay_core::entorno::agent_relay_dir().as_deref())
+pub fn tope(tipo: Tipo) -> usize {
+    crate::cupo::cupo_maquina(relay_core::entorno::agent_relay_dir().as_deref(), tipo)
 }
 
 /// Build-cache cap in bytes from the machine config at `casa`
@@ -165,14 +166,17 @@ pub fn gestiones() -> Vec<PathBuf> {
     vistas
 }
 
-/// `(puede, motivo)` for launching one more dev from `gestion`, whose own
-/// live count is `vivos_local`, with the machine's resources probed by the
-/// caller (`cupo::sondear`): the quota rule never reads the real disk, so a
-/// test of it cannot go red when the machine runs low (2026-12-09: 10 gate
-/// reds on `cupo_lanzador_demanda` while the disk sat under 20 GB).
+/// `(puede, motivo)` for launching one more request of `tipo` from
+/// `gestion`, whose own live count of that lane is `vivos_local`, with the
+/// machine's resources probed by the caller (`cupo::sondear`): the quota
+/// rule never reads the real disk, so a test of it cannot go red when the
+/// machine runs low (2026-12-09: 10 gate reds on `cupo_lanzador_demanda`
+/// while the disk sat under 20 GB). The dev and the review lanes count only
+/// their own live requests, each against its own cap.
 pub fn puede(
     gestion: &Path,
     vivos_local: usize,
+    tipo: Tipo,
     corriendo: &dyn Fn(&Value) -> Option<bool>,
     recursos: &crate::cupo::Recursos,
 ) -> (bool, Option<String>) {
@@ -188,7 +192,7 @@ pub fn puede(
             let n = if *g == yo {
                 vivos_local
             } else {
-                vivos_en(&g.join("inbox"), corriendo).len()
+                vivos_en(&g.join("inbox"), corriendo, Some(tipo)).len()
             };
             (clave(g), n)
         })
@@ -196,29 +200,66 @@ pub fn puede(
     let yo_s = clave(&yo);
     // Another gestion waits only when it has something launchable: the
     // memoized demand, computed when stale (#1369). `|_| true` read every
-    // idle project as waiting and held each one at its fair share.
+    // idle project as waiting and held each one at its fair share. Demand is
+    // the dev projection's; a review round is a queue entry, not a board row,
+    // so the review lane splits among the projects that run reviewers.
     let casa = relay_core::entorno::agent_relay_dir();
     let memo = std::env::temp_dir().join("agent-relay-demanda-memo");
     let turno = crate::contexto::turno_actual(casa.as_deref());
     let ahora = relay_core::entorno::Reloj::ahora(&relay_core::entorno::Sistema);
     let ahora_epoch = relay_core::tiempo::parsear_iso(ahora.as_str());
     let ahora_min = crate::lanzables::minutos_de_instante(ahora.as_str());
-    let espera = |otra: &str| {
-        crate::proyeccion::cupo::demanda_de_otra(
+    let espera = |otra: &str| match tipo {
+        Tipo::Dev => crate::proyeccion::cupo::demanda_de_otra(
             casa.as_deref(),
             ahora_min,
             &memo,
             otra,
             turno,
             ahora_epoch,
-        )
+        ),
+        Tipo::Revisor => false,
     };
     puede_lanzar(
-        tope(),
+        tope(tipo),
         &conteo,
         &yo_s,
         &espera,
         recursos,
         relay_avisos::disco::minimo(),
     )
+}
+
+/// Reviewer sessions this project may run at once outside the dev fair
+/// share: `[revisores] cupo` (one round's lenses when absent). The machine
+/// lane is `[topes] revisores_maquina`; this is the project's own small cap.
+#[must_use]
+pub fn cupo_revisores(project: &Path) -> usize {
+    relay_config::proyecto::leer(project)
+        .ok()
+        .and_then(|c| c.revisores)
+        .map_or(1, |r| r.cupo())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::cupo_revisores;
+
+    #[test]
+    fn the_review_lane_defaults_to_one_round() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
+        let escribir = |texto: &str| {
+            std::fs::write(p.join(".agent-relay/proyecto.toml"), texto).unwrap();
+        };
+        assert_eq!(cupo_revisores(p), 1, "sin [revisores]");
+        escribir("[revisores]\nn = 2\nlentes = [\"a\", \"b\"]\n");
+        assert_eq!(cupo_revisores(p), 2, "las lentes de una ronda");
+        escribir("[revisores]\nn = 2\nlentes = [\"a\", \"b\"]\nlentes_zona = [\"c\"]\n");
+        assert_eq!(cupo_revisores(p), 3, "una ronda con la lente de zona");
+        escribir("[revisores]\nn = 2\nlentes = [\"a\", \"b\"]\ncupo = 5\n");
+        assert_eq!(cupo_revisores(p), 5, "el cupo declarado manda");
+    }
 }

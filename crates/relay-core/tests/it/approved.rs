@@ -43,6 +43,7 @@ fn approved(head: &str) -> Evento {
         harness: None,
         sesion: None,
         nota: None,
+        sin_revisores: None,
     }
 }
 
@@ -234,6 +235,7 @@ fn approved_serializes_its_source_in_lowercase() {
         harness: None,
         sesion: None,
         nota: None,
+        sin_revisores: None,
     };
     let valor = serde_json::to_value(&evento).expect("serializes");
     assert_eq!(valor["Approved"]["source"], "owner");

@@ -209,6 +209,21 @@ fn misma_rama_se_reutiliza_sin_crear_ni_cerrar() {
     assert!(gh.created.is_empty() && gh.closed.is_empty());
 }
 
+/// REGISTRAR-SHA-EMPUJADO: the listing is read before the forge refreshes
+/// it, so right after the push it can still serve the old head. Reusing the
+/// PR registers the pushed sha (`o.sha`), never the listing's.
+#[test]
+fn reusing_a_pr_registers_the_pushed_sha_not_the_stale_listing_head() {
+    let c = caja(&[(B, TICKET, "delivered")]);
+    let mut gh = forja(&[pull(631, &rama(B), HEAD_A)]);
+    let ent = entradas(&[(B, TICKET)]);
+    assert_eq!(
+        abrir(&c.root, &mut gh, &[recibo(B, TICKET, "delivered")], &ent).unwrap(),
+        (631, HEAD_B.into())
+    );
+    assert!(gh.created.is_empty(), "{:?}", gh.created);
+}
+
 #[test]
 fn otro_pedido_vivo_o_lanzado_sin_recibo_rechaza_y_no_crea() {
     for (ids, recibos) in [

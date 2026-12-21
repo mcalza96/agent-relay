@@ -1,10 +1,12 @@
 //! The single merge veto (DEVUELVE-CANCELA-MERGE): just before the push,
-//! the queue reads the last typed event of the orders the row stands for.
-//! Anything but `EncoladaMerge` (`Devuelto`, `Descartado`, …) withdraws
-//! the row without merging: the row records why, `fila <id> retirada:
-//! pedido <Tipo> por <actor> a las <ts>`. `revisar devuelve` only records
-//! the event; it never touches the queue, so this is the one place that
-//! decides.
+//! the queue reads the state of the orders the row stands for. A state off
+//! `EnColaMerge` (`Devuelto`, `Descartado`, …) withdraws the row without
+//! merging: the row records why, `fila <id> retirada: pedido <Tipo> por
+//! <actor> a las <ts>`. A fact that never moves the order (a lens's
+//! `Revisado`, the round's `RoundDecided`) does not withdraw it: the state
+//! machine is the one owner of what an event means. `revisar devuelve` only
+//! records the event; it never touches the queue, so this is the one place
+//! that decides.
 //!
 //! The veto scopes to the row's own orders (its `request_id`): a relaunched attempt has its own row and never
 //! vetoes its replacement. Orders without typed events fall back to the
@@ -13,6 +15,8 @@
 //! A `Devuelto` whose head reached main anyway is a separate one-shot
 //! repair ([`registrar_mergeada_tras_devolucion`]), never a normal path.
 
+use relay_core::estado::Estado;
+use relay_core::ids::PedidoId;
 use relay_git::arbol::Git;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -69,20 +73,42 @@ fn fila_recibo(id: &str, datos: Option<&Value>) -> Value {
         "revision": datos.and_then(|d| d.get("revision")).filter(|r| r.is_object())})
 }
 
-/// The last typed event decides; without typed events the receipt brake
-/// does, like the old push check. `None` merges: every order checked stands
-/// on `EncoladaMerge` and no brake names it.
+/// Whether the order's projected state still stands on its merge.
+/// `EncoladaMerge` enters `EnColaMerge`; a fact recorded later (a lens's
+/// `Revisado`, the round's `RoundDecided`) is a no-transition event, so the
+/// state machine keeps the order there. `None` without a projection: the
+/// caller keeps the strict last-event rule.
+fn en_cola(base: &rusqlite::Connection, pedido: &str) -> Option<bool> {
+    let id = PedidoId::nuevo(pedido).ok()?;
+    let proy = relay_log::proyeccion::leer(base, &id).ok()??;
+    Some(proy.estado() == &Estado::EnColaMerge)
+}
+
+/// The order's projected state decides; a fact that never moved it does
+/// not withdraw the row. Without typed events the receipt brake does, like
+/// the old push check. `None` merges: every order checked stands on its
+/// merge and no brake names it.
 pub fn veto_pedidos(root: &Path, pedidos: &[String], fila: &str) -> Option<String> {
     let mut sin_eventos: Vec<String> = Vec::new();
     if let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) {
         for pedido in pedidos {
             match relay_log::ultimo_evento(&base, pedido) {
-                Ok(Some((tipo, actor, ts))) if tipo != "EncoladaMerge" => {
-                    return Some(format!(
-                        "fila {fila} retirada: pedido {tipo} por {actor} a las {ts}"
-                    ));
+                Ok(Some((tipo, actor, ts))) => {
+                    // The projected state owns what an event did to the order:
+                    // only a state off `EnColaMerge` withdraws the row. A late
+                    // fact (a lens's `Revisado` after `EncoladaMerge`) leaves
+                    // it in place, so a merge is never retired in silence by a
+                    // second reader of the same order.
+                    let retira = match en_cola(&base, pedido) {
+                        Some(sigue) => !sigue,
+                        None => tipo != "EncoladaMerge",
+                    };
+                    if retira {
+                        return Some(format!(
+                            "fila {fila} retirada: pedido {tipo} por {actor} a las {ts}"
+                        ));
+                    }
                 }
-                Ok(Some(_)) => {}
                 Ok(None) => sin_eventos.push(pedido.clone()),
                 Err(e) => {
                     return Some(format!(

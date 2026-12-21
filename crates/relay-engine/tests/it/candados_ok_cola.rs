@@ -125,6 +125,7 @@ fn firmar(c: &Caso, candados_ok: Option<&str>) -> Value {
         git: &GitCli,
         forja: &forja,
         relay: Path::new("/no/existe/bin/relay"),
+        sin_revisores: None,
     })
     .unwrap()
 }
@@ -164,6 +165,17 @@ fn encolar_sin_flag(c: &Caso, f: &FakeGitHub) -> Salida {
 
 /// [`encolar_sin_flag`] over an injected git (a double that can act mid-pass).
 fn encolar_con(c: &Caso, f: &FakeGitHub, git: &dyn Git) -> Salida {
+    encolar_con_candados(c, f, git, None)
+}
+
+/// [`encolar_con`] with the explicit `--candados-ok` motive, as `mergear`
+/// passes it.
+fn encolar_con_candados(
+    c: &Caso,
+    f: &FakeGitHub,
+    git: &dyn Git,
+    candados_ok: Option<&str>,
+) -> Salida {
     encolar_merge(&Encargo {
         previo: Previo {
             project: &c.project,
@@ -171,7 +183,7 @@ fn encolar_con(c: &Caso, f: &FakeGitHub, git: &dyn Git) -> Salida {
             gestion: &c.gestion,
             pr: 7,
             head: Some(&c.head),
-            candados_ok: None,
+            candados_ok,
             merge_auto: false,
             git,
             forja: f,
@@ -256,6 +268,50 @@ fn aprobar_con_candados_ok_encola_el_merge_automatico_con_el_motivo() {
         }
     }
     assert_eq!(filas(&c).len(), 1);
+}
+
+/// CANDADOS-OK-PERDIDO: the `--candados-ok` of `mergear` is a fact of the
+/// head, sealed on its receipts (the one writer, `sello_candados`), not a
+/// field of the queue row. The row can go (the merge veto retired it in the
+/// incident); a later `mergear` of the same head still merges.
+#[test]
+fn mergear_con_candados_ok_sella_el_head_y_el_siguiente_mergear_lo_respeta() {
+    let c = caso();
+    let f = FakeGitHub::default();
+    // La firma del PO ya está; lo que falta es la autorización de candados.
+    let _ = firmar(&c, None);
+    // Sin el flag, el PR que borra asserts se rechaza.
+    match encolar_con_candados(&c, &f, &GitCli, None) {
+        Salida::Rechazado(m) => assert!(m.contains("candados"), "{m}"),
+        otra => panic!("sin candados-ok no rechazó: {otra:?}"),
+    }
+    assert!(filas(&c).is_empty(), "{:?}", filas(&c));
+    // Con el flag, encola y el motivo queda en el recibo del head.
+    let Salida::Encolado(id) = encolar_con_candados(&c, &f, &GitCli, Some(MOTIVO)) else {
+        panic!("con candados-ok no encoló")
+    };
+    assert_eq!(fila(&c, &id).estado, "encolado");
+    assert_eq!(
+        candados_ok_vigente(&c.root, 7, None, Some(&c.head))
+            .unwrap()
+            .as_deref(),
+        Some(MOTIVO),
+        "la autorización no quedó en el recibo del head"
+    );
+    // La fila desaparece (en el incidente la retiró el veto): la
+    // autorización no depende de ella.
+    let root = c.root.to_string_lossy().to_string();
+    relay_gate::cola_io::withdraw(&c.gestion, Some(&root), "T-1").unwrap();
+    assert!(
+        filas(&c).iter().all(|f| f.estado != "encolado"),
+        "{:?}",
+        filas(&c)
+    );
+    let posterior = encolar_con_candados(&c, &f, &GitCli, None);
+    assert!(
+        matches!(posterior, Salida::Encolado(_)),
+        "el mergear posterior perdió la autorización: {posterior:?}"
+    );
 }
 
 /// CANDADOS-UNA-VEZ (a): `aprobar --candados-ok` and `mergear` run over the

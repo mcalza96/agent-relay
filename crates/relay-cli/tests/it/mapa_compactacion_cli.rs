@@ -33,7 +33,7 @@ impl Mundo {
         std::fs::create_dir_all(home.join(".local/share/opencode")).unwrap();
         std::fs::write(
             wt.join(".agent-relay").join("proyecto.toml"),
-            "[mapa]\ncomando = \"true\"\ncompactacion = \"echo MAPA {files}\"\nmax_chars = 4000\ntimeout_s = 10\n",
+            "[mapa]\ncompactacion = \"echo MAPA {files}\"\nmax_chars = 4000\ntimeout_s = 10\n",
         )
         .unwrap();
         git(&wt, &["init", "-q", "-b", "main"]);

@@ -155,6 +155,43 @@ fn estado(root: &Path, pedido: &str) -> String {
         .to_string()
 }
 
+#[test]
+fn un_hecho_de_lente_no_retira_el_merge_encolado() {
+    let c = caso();
+    let head = git(&c.project, &["rev-parse", "HEAD"]);
+    sembrar(&c.root, "T-1", &head, false, &c.project);
+    let ruta = relay_log::ruta_db(&c.root);
+    let mut base = relay_log::conectar(&ruta).unwrap();
+    relay_log::registrar(
+        &mut base,
+        &Evento::Revisado {
+            pedido: PedidoId::nuevo("T-1").unwrap(),
+            head: Sha::nuevo(head.as_str()).unwrap(),
+            lente: "inverso".to_string(),
+            veredicto: "ok".to_string(),
+            n_hallazgos: 0,
+            actor: Actor::nuevo("revisor").unwrap(),
+            en: Instante::nuevo(T2).unwrap(),
+            confidence: None,
+            n_blocking: 0,
+        },
+        "veto/T-1#revisado",
+        None,
+    )
+    .unwrap();
+    drop(base);
+    assert_eq!(
+        estado(&c.root, "T-1"),
+        "EnColaMerge",
+        "una lente no mueve el pedido"
+    );
+    assert_eq!(
+        veto_pedidos(&c.root, &["T-1".to_string()], "G-1"),
+        None,
+        "un hecho de lente después de EncoladaMerge no retira la fila"
+    );
+}
+
 /// `EncoladaMerge` + `Devuelto` before the push withdraws the row without
 /// merging; while the last event is `EncoladaMerge` there is no veto.
 #[test]

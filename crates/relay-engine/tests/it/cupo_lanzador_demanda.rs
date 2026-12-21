@@ -37,10 +37,53 @@ fn an_idle_gestion_does_not_cap_the_busy_one_at_its_fair_share() {
     let (puede, motivo) = relay_engine::lanzador::cupo_maquina::puede(
         &a,
         7,
+        relay_engine::cupo::Tipo::Dev,
         &|_| Some(false),
         &relay_engine::cupo::Recursos::default(),
     );
     assert!(puede, "{motivo:?}");
+}
+
+/// REVISORES-FUERA-DEL-CUPO: the two lanes count only their own live
+/// requests: with the dev lane full a lens still fits, and with the review
+/// round full the next dev still does.
+#[test]
+fn each_lane_counts_only_its_own_requests() {
+    use relay_engine::cupo::{Recursos, Tipo};
+    let tmp = tempfile::tempdir().unwrap();
+    let casa = tmp.path().join("casa");
+    std::fs::create_dir_all(&casa).unwrap();
+    std::fs::write(
+        casa.join("config.toml"),
+        "[topes]\ndevs_maquina = 6\nrevisores_maquina = 3\n",
+    )
+    .unwrap();
+    let a = gestion(tmp.path(), "a-gestion");
+    std::env::set_var("AGENT_RELAY_DIR", &casa);
+    let puede = |vivos, tipo| {
+        relay_engine::lanzador::cupo_maquina::puede(
+            &a,
+            vivos,
+            tipo,
+            &|_| Some(false),
+            &Recursos::default(),
+        )
+    };
+    // A count no cap admits closes only its own lane.
+    assert!(!puede(usize::MAX / 2, Tipo::Dev).0, "the dev lane is full");
+    assert!(
+        puede(0, Tipo::Revisor).0,
+        "the review lane is not the dev's"
+    );
+    assert!(
+        !puede(usize::MAX / 2, Tipo::Revisor).0,
+        "the review lane is full"
+    );
+    let (dev, motivo) = puede(5, Tipo::Dev);
+    assert!(
+        dev,
+        "a full review round does not hold the sixth dev: {motivo:?}"
+    );
 }
 
 #[test]
@@ -68,6 +111,7 @@ fn a_paused_gestion_with_pending_rows_does_not_hold_a_share() {
         relay_engine::lanzador::cupo_maquina::puede(
             &a,
             7,
+            relay_engine::cupo::Tipo::Dev,
             &|_| Some(false),
             &relay_engine::cupo::Recursos::default(),
         )

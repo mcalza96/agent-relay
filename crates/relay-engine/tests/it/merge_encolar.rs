@@ -397,6 +397,7 @@ fn firmar(c: &CasoFirma, sha: &str) -> Result<Value, String> {
         git: &GitCli,
         forja: &forja,
         relay: Path::new("/no/existe/bin/relay"),
+        sin_revisores: None,
     })
 }
 
@@ -537,6 +538,7 @@ fn a_failed_sweep_records_the_failure_and_the_next_one_retries() {
             harness: None,
             sesion: None,
             nota: None,
+            sin_revisores: None,
         },
     ]
     .into_iter()

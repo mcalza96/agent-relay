@@ -49,7 +49,7 @@ pub fn dev_child_env(project: &Path) -> BTreeMap<String, String> {
     relay_config::proyecto::dev_launch_env_en(
         project,
         relay_core::dev_limits::machine_cores(),
-        super::cupo_maquina::tope(),
+        super::cupo_maquina::tope(crate::cupo::Tipo::Dev),
     )
 }
 
@@ -493,24 +493,6 @@ impl<G: Git> Mundo for Real<'_, G> {
         let solo = crate::proyeccion::status::lane(Path::new(texto(entry, "gestion")), ticket)
             .as_deref()
             == Some(crate::proyeccion::status::SOLO_LECTURA);
-        let mapa_cfg = if project.is_empty() {
-            None
-        } else {
-            relay_config::proyecto::leer(Path::new(project))
-                .ok()
-                .and_then(|c| c.mapa)
-        };
-        let titulo = match texto(entry, "title") {
-            "" => ticket,
-            t => t,
-        };
-        let (mapa, medicion) = super::mapa::generar(
-            mapa_cfg.as_ref(),
-            titulo,
-            texto(entry, "directory"),
-            project,
-        );
-        super::mapa::registrar(self.root, &medicion);
         // MAPA-AREA-EN-ENCARGO: el encargo trae el mapa del área que cita
         // el ticket (orient por objetivo citado, fail-open con motivo).
         let (area, medicion_area) =
@@ -549,7 +531,17 @@ impl<G: Git> Mundo for Real<'_, G> {
         );
         let crudo =
             super::extracto::con_extracto(texto(entry, "_prompt_text"), extracto.as_deref());
-        armar(
+        let choque: Vec<String> = entry
+            .get(super::preparar::CHOQUE_MAIN)
+            .and_then(Value::as_array)
+            .map(|l| {
+                l.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut texto = armar(
             &crudo,
             &Contexto {
                 id,
@@ -562,13 +554,14 @@ impl<G: Git> Mundo for Real<'_, G> {
                 rama: texto(entry, "branch"),
                 base: texto(entry, "base"),
                 helper: &helper,
-                mapa: mapa.as_deref(),
                 area: area.as_deref(),
                 puntos: puntos.as_deref(),
                 solo_lectura: solo.then_some(cerrar.as_str()),
                 devoluciones: &vistas,
             },
-        )
+        );
+        texto.push_str(&super::prompt::primero_main(&choque));
+        texto
     }
 }
 
@@ -592,7 +585,7 @@ mod tests {
         let env = dev_child_env(dir.path());
         let n = relay_core::dev_limits::threads_for(
             relay_core::dev_limits::machine_cores(),
-            super::super::cupo_maquina::tope(),
+            super::super::cupo_maquina::tope(crate::cupo::Tipo::Dev),
         );
         for (k, v) in relay_core::dev_limits::thread_env(n) {
             assert_eq!(env.get(&k), Some(&v), "{k}");

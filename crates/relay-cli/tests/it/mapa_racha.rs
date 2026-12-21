@@ -1,8 +1,7 @@
 //! MAPA-EXPLORACION: `relay mapa racha` counts a dev session's reads
-//! without an edit in the core store; the read that reaches
-//! `[mapa] racha` prints the `[mapa] consulta` output once per streak,
-//! an edit restarts the count, and a missing program fails open
-//! (empty stdout, exit 0). On main the subcommand does not exist, so
+//! without an edit in the core store; after the threshold each new
+//! objective prints the `[mapa] consulta` output once, an edit restarts
+//! the count, and a missing program fails open (empty stdout, exit 0). On main the subcommand does not exist, so
 //! these fail on the exit/stdout assertions, not on an import error.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -49,7 +48,7 @@ fn racha(
 }
 
 #[test]
-fn the_sixth_read_answers_once_and_an_edit_restarts_the_count() {
+fn the_sixth_read_answers_each_new_objective_once_and_an_edit_restarts() {
     let (_dir, wt, estado) = proyecto("echo MAPA-OK {q}");
     for i in 1..6 {
         let (code, out) = racha(&wt, &estado, "ses-1", "read", "src/a.rs");
@@ -59,12 +58,18 @@ fn the_sixth_read_answers_once_and_an_edit_restarts_the_count() {
     let (code, out) = racha(&wt, &estado, "ses-1", "read", "src/b.rs");
     assert_eq!(code, 0);
     assert!(
-        out.contains("MAPA-OK") && out.contains("src/a.rs") && out.contains("src/b.rs"),
-        "the 6th read carries the query over the streak objectives: {out}"
+        out.contains("MAPA-OK") && out.contains("src/b.rs") && !out.contains("src/a.rs"),
+        "the 6th read queries only the objective just read: {out}"
     );
     let (code, out) = racha(&wt, &estado, "ses-1", "read", "src/c.rs");
     assert_eq!(code, 0);
-    assert_eq!(out, "", "the 7th read does not repeat: {out}");
+    assert!(
+        out.contains("src/c.rs") && !out.contains("src/b.rs"),
+        "a new objective after the threshold is queried on its own: {out}"
+    );
+    let (code, out) = racha(&wt, &estado, "ses-1", "read", "src/c.rs");
+    assert_eq!(code, 0);
+    assert_eq!(out, "", "the same objective is not repeated: {out}");
 
     let (code, out) = racha(&wt, &estado, "ses-1", "edit", "src/a.rs");
     assert_eq!(code, 0);
@@ -83,6 +88,37 @@ fn the_sixth_read_answers_once_and_an_edit_restarts_the_count() {
         out.contains("MAPA-OK"),
         "a fresh streak answers again: {out}"
     );
+}
+
+#[test]
+fn two_objectives_are_consulted_one_at_a_time() {
+    let (_dir, wt, estado) = proyecto("echo Q={q}");
+    let mut sexta = String::new();
+    for _ in 0..6 {
+        sexta = racha(&wt, &estado, "ses-3", "read", "src/a.rs").1;
+    }
+    assert!(
+        sexta.contains("Q=src/a.rs"),
+        "the 6th read answers a.rs: {sexta}"
+    );
+    let (code, out) = racha(&wt, &estado, "ses-3", "read", "src/b.rs");
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("Q=src/b.rs") && !out.contains("src/a.rs"),
+        "the next objective is queried on its own, not joined: {out}"
+    );
+}
+
+#[test]
+fn an_unresolved_answer_is_not_injected() {
+    let (_dir, wt, estado) = proyecto("echo did not resolve: nada");
+    let mut out = String::new();
+    for _ in 0..6 {
+        out = racha(&wt, &estado, "ses-4", "read", "src/a.rs").1;
+    }
+    assert_eq!(out, "", "the index error line is not a map: {out}");
+    let eventos = std::fs::read_to_string(estado.join("eventos.jsonl")).unwrap_or_default();
+    assert!(!eventos.contains("mapa-inyectado"), "{eventos}");
 }
 
 #[test]
