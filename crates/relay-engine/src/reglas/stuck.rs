@@ -236,7 +236,12 @@ impl Regla for Stuck<'_> {
                         let cuando = relay_core::fmt_cuando(ctx.ahora as i64);
                         let synthetic_id = format!("motor-reintento-agotado:{id}");
                         let facts = relay_avisos::siguiente::Hechos::default();
-                        if let Ok(a) = relay_avisos::compromiso::asegurar_compromiso(
+                        // Para arriba, not a plain ensure: the ticket row
+                        // is already open for the (dead) dev since the
+                        // launch (`encolar`), and `Caido` does not close
+                        // it, so a plain ensure would merge with
+                        // `is_new = false` and nobody would be told.
+                        if let Ok(a) = relay_avisos::compromiso::asegurar_para_arriba(
                             &base,
                             &relay_avisos::compromiso::EnsureRequest {
                                 holder: &po,
@@ -247,6 +252,7 @@ impl Regla for Stuck<'_> {
                                 origin: "reintento-agotado",
                                 facts: &facts,
                             },
+                            &po,
                         ) {
                             asegurado = true;
                             avisar = a.is_new;

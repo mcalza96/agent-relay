@@ -74,6 +74,29 @@ pub fn es_fallo_fetch(error: &str) -> bool {
     .any(|m| texto.contains(m))
 }
 
+/// Counts one failed fetch of this request against the automatic-retry
+/// tope ([`crate::stuck::TOPE_REINTENTOS_AUTO`], the same bound the dead-dev
+/// sweep uses) and reports whether this failure still gets an automatic
+/// retry. The count rides the entry itself (`fetch_intentos`), never the
+/// CLI attempt counter (`intentos`): a fetch the network did not answer is
+/// not the dev's fault and must not burn CLI attempts, but it is not
+/// free either — past the tope the caller stops requeuing and the request
+/// takes the blocked path with its notice. Two failures requeue behind
+/// the growing deadline; the third is exhausted.
+pub fn registrar_fallo_fetch(entry: &mut serde_json::Value) -> bool {
+    let previos = entry
+        .get("fetch_intentos")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    if previos >= u64::from(crate::stuck::TOPE_REINTENTOS_AUTO) {
+        return false;
+    }
+    if let Some(m) = entry.as_object_mut() {
+        m.insert("fetch_intentos".into(), serde_json::json!(previos + 1));
+    }
+    true
+}
+
 /// Backoff of the recorded deadline, in seconds (first 2 min, doubling to 10).
 fn espera(estado: &HashMap<String, f64>) -> f64 {
     estado
@@ -351,6 +374,34 @@ mod pruebas {
         assert!(
             !fetch_esperando(&inbox, 1_100.0),
             "sin episodio no hay espera"
+        );
+    }
+
+    /// RELANZAR-ACOTADO ronda 1: a fetch failure is counted per request
+    /// against the automatic-retry tope — two failures still requeue
+    /// (the deadline paces them), the third is exhausted and must take
+    /// the blocked path instead of requeueing forever.
+    #[test]
+    fn los_fallos_de_fetch_se_cuentan_hasta_el_tope() {
+        let mut entry = serde_json::json!({"id": "P1", "ticket": "T"});
+        assert!(
+            registrar_fallo_fetch(&mut entry),
+            "primer fallo: reintento 1"
+        );
+        assert_eq!(entry["fetch_intentos"], 1);
+        assert!(
+            registrar_fallo_fetch(&mut entry),
+            "segundo fallo: reintento 2"
+        );
+        assert_eq!(entry["fetch_intentos"], 2);
+        assert!(
+            !registrar_fallo_fetch(&mut entry),
+            "tercer fallo: tope alcanzado, sin reintento"
+        );
+        assert_eq!(entry["fetch_intentos"], 2, "el tope no se pasa contando");
+        assert!(
+            entry.get("intentos").is_none(),
+            "el contador de CLI no se quema por un fetch"
         );
     }
 

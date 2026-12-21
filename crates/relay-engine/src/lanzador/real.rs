@@ -205,6 +205,12 @@ impl<G: Git> Mundo for Real<'_, G> {
                 m.entry(k.clone()).or_insert_with(|| v.clone());
             }
         }
+        // The fetch landed: a later fetch failure is a new episode, so
+        // its automatic-retry count starts over (the caller merges this
+        // marker back into the entry).
+        if let Some(m) = marca.as_object_mut() {
+            m.insert("fetch_intentos".into(), json!(0));
+        }
         Ok(marca)
     }
 
@@ -212,9 +218,18 @@ impl<G: Git> Mundo for Real<'_, G> {
         if !super::reintento::es_fallo_fetch(error) {
             return false;
         }
+        // Counted, never free: each fetch failure spends one automatic
+        // retry of this request (`fetch_intentos`, separate from the CLI
+        // counter, which a network fact must not burn). Past the tope
+        // this returns `false` and the caller takes the blocked path
+        // with its notice, so a permanent fetch error escalates instead
+        // of requeueing in silence forever.
+        if !super::reintento::registrar_fallo_fetch(entry) {
+            return false;
+        }
         // The fetch did not land (network down): wait behind the growing
         // deadline and put the request back in the queue, keeping the
-        // attempt. Nobody is told: a transient network fact is not a
+        // attempt. Nobody is told yet: a transient network fact is not a
         // request defect, and the deadline fires the launcher again.
         super::reintento::registrar(
             self.root,

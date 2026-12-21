@@ -228,10 +228,12 @@ fn estampar_raiz(
 /// Whether `requester` takes over the object's open commitment held by
 /// `holder` (COMPROMISO-UNO-POR-OBJETO). The ladder runs dev → roles and
 /// only climbs: a launch hands the ticket to its dev, a live dev keeps it
-/// until the ladder closes its row, and the project's top role (`arriba`,
-/// the PO) outranks every other holder. A holder of the same rung keeps
-/// it: re-ensuring producers (the board, stuck tickets) would otherwise
-/// flip it every pass.
+/// against any non-top role until the ladder closes its row, and the
+/// project's top role (`arriba`, the PO) outranks every holder, a dev
+/// included — an escalation to the PO must land on the PO's mailbox even
+/// when the launch already opened the ticket row for its (dead) dev. A
+/// holder of the same rung keeps it: re-ensuring producers (the board,
+/// stuck tickets) would otherwise flip it every pass.
 fn toma(holder: &str, requester: &str, arriba: Option<&str>) -> bool {
     fn peldano(buzon: &str, arriba: Option<&str>) -> u8 {
         if buzon.starts_with("dev-") {
@@ -243,6 +245,11 @@ fn toma(holder: &str, requester: &str, arriba: Option<&str>) -> bool {
         }
     }
     if holder == requester {
+        return true;
+    }
+    // The top role outranks any other holder (see `asegurar_para_arriba`):
+    // checked before the live-dev rule, which only binds non-top roles.
+    if Some(requester) == arriba {
         return true;
     }
     match (peldano(holder, arriba), peldano(requester, arriba)) {

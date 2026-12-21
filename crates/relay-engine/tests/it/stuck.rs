@@ -952,6 +952,86 @@ fn third_dead_dev_with_the_same_cause_escalates_once_to_the_po() {
     assert!(effects.notices.is_empty(), "still one escalation ever");
 }
 
+/// RELANZAR-ACOTADO ronda 1: the ticket commitment is already open for the
+/// dev since the launch (`encolar` opens it, `Caido` does not close it),
+/// so the third death must still escalate to the PO — a plain ensure would
+/// merge into the dev's row (`is_new = false`) and tell nobody.
+#[test]
+fn third_dead_dev_with_the_ticket_commitment_already_open_escalates_to_the_po() {
+    let age = stuck::DEAD_DEV_GRACE_S + 60.0;
+    let (_dir, inbox) = mailbox();
+    // The commitment `encolar` opens at launch: holder `dev-T-9`, asked by
+    // the PM, keyed by the request id (encolar.rs `abrir_compromiso_dev`).
+    {
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+        let facts = relay_avisos::siguiente::Hechos::default();
+        let abierto = relay_avisos::compromiso::asegurar_compromiso(
+            &base,
+            &relay_avisos::compromiso::EnsureRequest {
+                holder: "dev-T-9",
+                message_id: "r1",
+                sender: "PM-q",
+                when: "2026-12-21 16:00 -0300",
+                object: "ticket:T-9",
+                origin: "lanzador",
+                facts: &facts,
+            },
+        )
+        .unwrap();
+        assert!(abierto.is_new, "encolar opens the ticket row for the dev");
+    }
+    let receipt = json!({"id": "r1", "ticket": "T-9", "pm": "PM-q", "project": "/repo",
+                         "status": "lanzado", "session": "ses-1", "created": NOW - age});
+    let entries = vec![(
+        "r1".into(),
+        entry(
+            "r1",
+            "T-9",
+            json!({"ts": NOW - age, "prompt": "/g/prompts/T-9.md", "session": "ses-1"}),
+        ),
+    )];
+    let world = FakeWorld {
+        alive: false,
+        work: true,
+        auto_retries: stuck::TOPE_REINTENTOS_AUTO,
+        ..FakeWorld::default()
+    };
+    let (world, effects) = run_in(
+        world,
+        one("r1", receipt),
+        entries,
+        NOW,
+        Effects::default(),
+        &inbox,
+    );
+    assert_eq!(effects.receipts["r1"]["status"], stuck::CAIDO_STATUS);
+    assert!(
+        world.calls.is_empty(),
+        "no third relaunch: {:?}",
+        world.calls
+    );
+    assert_eq!(
+        effects.notices.len(),
+        1,
+        "one escalation to the PO even with the dev row open: {:?}",
+        effects.notices
+    );
+    assert_eq!(effects.notices[0].0, "owner", "to the PO");
+    assert!(
+        effects.notices[0]
+            .2
+            .contains("--ticket T-9 --retry --causa sin-avance"),
+        "names the command: {}",
+        effects.notices[0].2
+    );
+    // And the open ticket row now stands on the PO, not on the dead dev.
+    let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+    let abierto = relay_log::compromiso::abierta_del_objeto(&base, "ticket:T-9")
+        .unwrap()
+        .expect("the ticket commitment stays open, on the PO");
+    assert_eq!(abierto.para, "owner");
+}
+
 /// DEV-MUERTO-PRONTO: a `lanzado` with a live dev is never swept by the
 /// dead-dev grace nor by the receipt's age; only the per-attempt cap
 /// (DEV-VIDA-INTENTO point 4, counted from the launch) ends it.

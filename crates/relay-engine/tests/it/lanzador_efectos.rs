@@ -24,6 +24,9 @@ mod lanzar_doble {
             if !relay_engine::lanzador::reintento::es_fallo_fetch(error) {
                 return false;
             }
+            if !relay_engine::lanzador::reintento::registrar_fallo_fetch(e) {
+                return false;
+            }
             self.hechos.push("reintento-prep".to_string());
             e["status"] = serde_json::json!("pending");
             let _ = self.mover(e, ".json");
@@ -181,6 +184,116 @@ fn a_fetch_failure_before_the_cli_requeues_and_the_next_try_launches() {
     // The fetch healed: the retry launches.
     assert_eq!(lanzar(&mut m, &mut x, 999).as_deref(), Some("ses_9"));
     assert_eq!(m.hechos.last().map(String::as_str), Some("registrar ses_9"));
+}
+
+/// RELANZAR-ACOTADO ronda 1: a fetch that never lands is not retried
+/// forever — two automatic retries requeue silently, and the third
+/// failure takes the blocked path with its notice instead of pending.
+#[test]
+fn a_fetch_failure_past_the_tope_blocks_with_a_notice() {
+    use lanzar_doble::M;
+    use relay_engine::lanzador::lanzar::lanzar;
+    let fetch = || {
+        Some("fetch: fatal: unable to access 'https://x/r.git/': connection refused".to_string())
+    };
+    let mut m = M {
+        cli: Some(Ok("ses_9".into())),
+        ..M::default()
+    };
+    let mut x = serde_json::json!({"id": "P1", "ticket": "T"});
+    for esperado in [1, 2] {
+        m.falla_prep = fetch();
+        assert_eq!(lanzar(&mut m, &mut x, 9), None);
+        assert_eq!(x["status"], "pending", "reintento {esperado} reencola");
+        assert_eq!(x["fetch_intentos"], esperado);
+        assert!(
+            !m.hechos.iter().any(|h| h.starts_with("aviso")),
+            "{:?}",
+            m.hechos
+        );
+    }
+    m.falla_prep = fetch();
+    assert_eq!(lanzar(&mut m, &mut x, 9), None);
+    assert_eq!(x["status"], "blocked", "al tercero bloquea, no reencola");
+    assert!(
+        x["error"].as_str().unwrap().contains("connection refused"),
+        "conserva la causa: {x}"
+    );
+    assert!(
+        m.hechos.contains(&"mover .blocked".to_string())
+            && !m.hechos.contains(&"mover .json".to_string())
+            || m.hechos.iter().filter(|h| *h == "mover .json").count() == 2,
+        "los dos primeros movieron a la cola y el tercero a blocked: {:?}",
+        m.hechos
+    );
+    assert!(
+        m.hechos
+            .iter()
+            .any(|h| h.starts_with("aviso preparación rechazada antes del CLI")),
+        "un solo aviso por el camino blocked: {:?}",
+        m.hechos
+    );
+    assert!(
+        !m.hechos.iter().any(|h| h.starts_with("cli")),
+        "nunca arrancó el CLI: {:?}",
+        m.hechos
+    );
+}
+
+/// RELANZAR-ACOTADO ronda 1, sobre el mundo real: `Real` cuenta los
+/// fallos de fetch del pedido (sin quemar el contador de CLI) y al
+/// tercero deja de reencolar — devuelve `false` para que el llamador
+/// tome el camino blocked + aviso.
+#[test]
+fn el_mundo_real_cuenta_los_fetch_y_al_tercero_no_reencola() {
+    use relay_engine::lanzador::lanzar::Mundo;
+    use relay_engine::lanzador::real::Real;
+    use relay_git::arbol::GitCli;
+    use relay_harness::lanzar_opencode::LanzarOpencode;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    let git = GitCli;
+    let adapter = LanzarOpencode;
+    let corriendo = |_: &serde_json::Value| None;
+    let mut real = Real {
+        root: &root,
+        relay: None,
+        git: &git,
+        adapter: &adapter,
+        harness: "opencode",
+        binario: "opencode",
+        modelo: None,
+        tienda: None,
+        corriendo: &corriendo,
+        dev: None,
+        superficie: None,
+        hospedado: None,
+    };
+    let claim = root.join(".lanzar").join("P1.json.claim");
+    let mut entry = serde_json::json!({
+        "id": "P1", "ticket": "T", "pm": "PM-x",
+        "_path": claim.to_string_lossy(),
+        "status": "launching",
+    });
+    let error = "fetch: fatal: connection refused";
+    for esperado in [1, 2] {
+        assert!(
+            Mundo::reintentar_preparacion(&mut real, &mut entry, error),
+            "fallo {esperado}: reencola tras el plazo"
+        );
+        assert_eq!(entry["status"], "pending");
+        assert_eq!(entry["fetch_intentos"], esperado);
+        assert!(
+            entry.get("intentos").is_none(),
+            "un fetch no quema intentos de CLI: {entry}"
+        );
+    }
+    assert!(
+        !Mundo::reintentar_preparacion(&mut real, &mut entry, error),
+        "tercer fallo: tope alcanzado, el llamador bloquea y avisa"
+    );
+    assert_eq!(entry["fetch_intentos"], 2);
 }
 
 /// LANZAMIENTO-SIN-DEV: the adapter's cause reaches the engine as data and
