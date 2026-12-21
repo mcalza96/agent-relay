@@ -21,6 +21,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use relay_core::evento::Confidence;
+
 use crate::roles::RolEntrada;
 use crate::topes::Topes;
 use crate::Error;
@@ -122,7 +124,8 @@ pub struct FirmaCfg {
 /// from `[roles.revisor]`). `lentes_zona` adds lenses only on heads touching
 /// a `[firma]` zone, beyond `n` and in shadow (LENTE-NUCLEO). `decide` says
 /// whether the round's combined verdict moves the order
-/// (VEREDICTO-COMBINADO).
+/// (VEREDICTO-COMBINADO), and `confianza_min` is the least confidence every
+/// vote needs for that verdict to act (absent: `high`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RevisoresCfg {
@@ -153,6 +156,10 @@ pub struct RevisoresCfg {
     /// going out without them (REVISION-ANTES-DE-FIRMA). Absent: 12.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub espera_max_min: Option<u64>,
+    /// Least confidence every vote needs for the combined verdict to act
+    /// (`low`, `medium` or `high`); absent: `high`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confianza_min: Option<Confidence>,
     /// Concurrent reviewer sessions this project may run outside the dev
     /// fair share, still under the machine cap. Absent: the lenses of one
     /// round.
@@ -225,6 +232,12 @@ impl RevisoresCfg {
     #[must_use]
     pub fn espera_max_min(&self) -> u64 {
         self.espera_max_min.unwrap_or(12)
+    }
+
+    /// Least confidence a vote needs (high when absent).
+    #[must_use]
+    pub fn confianza_min(&self) -> Confidence {
+        self.confianza_min.unwrap_or(Confidence::High)
     }
 
     /// Reviewer sessions launched outside the dev fair share (their own

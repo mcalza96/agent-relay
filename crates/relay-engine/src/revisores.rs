@@ -1401,6 +1401,17 @@ pub fn avisar_firmas(root: &Path, entorno: &dyn Entorno, git: &dyn Git, ahora_s:
     }
 }
 
+/// The combined-verdict policy of `entry`'s project: `[revisores]
+/// confianza_min` when declared, high otherwise (the `Policy` default).
+fn policy_de(entry: &Value) -> Policy {
+    let project = Path::new(texto(entry, "project"));
+    let min_confidence = proyecto::leer(project)
+        .ok()
+        .and_then(|c| c.revisores)
+        .map_or(Confidence::High, |r| r.confianza_min());
+    Policy { min_confidence }
+}
+
 /// Evaluates the round of `entry` after one of its facts was recorded: a
 /// lens that fell once runs again; a complete round is decided once. The
 /// shadow lenses (LENTE-NUCLEO) are not read here: their facts are recorded
@@ -1416,7 +1427,7 @@ fn cerrar_ronda(
         return Ok(());
     }
     let ronda = ronda(root, entry, &lentes);
-    let veredicto = combined_verdict(&ronda, &Policy::default());
+    let veredicto = combined_verdict(&ronda, &policy_de(entry));
     if let Combined::Retry(caidas) = &veredicto {
         for lente in caidas {
             reintentar(root, entry, lente)?;
@@ -2470,6 +2481,17 @@ mod pruebas {
         }
     }
 
+    // CONFIANZA-CALIBRADA: the example JSON carries no copyable confidence
+    // level, and each level is defined in one line.
+    #[test]
+    fn the_template_example_confidence_is_a_placeholder() {
+        assert!(PLANTILLA.contains("\"confidence\": \"<high|medium|low>\""));
+        assert!(!PLANTILLA.contains("\"confidence\": \"medium\""));
+        assert!(PLANTILLA.contains(
+            "`high` = you verified every point of your lens and `no_verificado` is empty"
+        ));
+    }
+
     // The template says the limits are instructions, not a guard: no rule
     // enforces read-only for the reviewer role today.
     #[test]
@@ -3334,6 +3356,10 @@ mod pruebas {
                                lentes_zona = [\"nucleo\"]\ndecide = \"fuera_de_zona\"\n\
                                [firma]\nzonas = [\"crates/relay-core/**\"]\n";
 
+    const DECIDE_MEDIUM: &str = "[revisores]\nn = 2\nlentes = [\"inverso\", \"comportamiento\"]\n\
+                                 decide = \"fuera_de_zona\"\nconfianza_min = \"medium\"\n\
+                                 [firma]\nzonas = [\"crates/relay-core/**\"]\n";
+
     /// A git double whose diff of `head` against main touches `archivo`.
     fn git_con(head: &str, archivo: &str) -> relay_git::arbol::FalsoGit {
         relay_git::arbol::FalsoGit::default().con(
@@ -3439,6 +3465,56 @@ mod pruebas {
         assert_eq!(aprobadas[0]["source"], "reviewers");
         assert_eq!(aprobadas[0]["head"], h);
         assert_eq!(estado_p1(&c), "Approved");
+    }
+
+    // CONFIANZA-CALIBRADA: with `confianza_min = "medium"` a unanimous round
+    // of medium `ok` votes (no blocking findings) approves as the reviewers.
+    #[test]
+    fn two_medium_oks_approve_when_confianza_min_is_medium() {
+        let c = caso(Some(DECIDE_MEDIUM));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let git = git_con(&h, "docs/x.md");
+        votar(
+            &c,
+            &h,
+            &[
+                (LENTE_INVERSO, "ok", "medium", ok()),
+                (LENTE_COMPORTAMIENTO, "ok", "medium", ok()),
+            ],
+            &git,
+        );
+        let aprobadas = eventos(&c, "Approved");
+        assert_eq!(aprobadas.len(), 1, "{aprobadas:?}");
+        assert_eq!(aprobadas[0]["source"], "reviewers");
+        assert_eq!(estado_p1(&c), "Approved");
+    }
+
+    // CONFIANZA-CALIBRADA: without the key the threshold stays `high`, so
+    // the same unanimous medium round escalates as low confidence.
+    #[test]
+    fn two_medium_oks_escalate_low_confidence_without_confianza_min() {
+        let c = caso(Some(DECIDE));
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let git = git_con(&h, "docs/x.md");
+        votar(
+            &c,
+            &h,
+            &[
+                (LENTE_INVERSO, "ok", "medium", ok()),
+                (LENTE_COMPORTAMIENTO, "ok", "medium", ok()),
+            ],
+            &git,
+        );
+        assert!(eventos(&c, "Approved").is_empty());
+        assert_eq!(estado_p1(&c), "PrAbierta");
+        let escalados = escalados(&c.root);
+        assert_eq!(escalados.len(), 1, "{escalados:?}");
+        assert!(
+            escalados[0].contains("escalate:low_confidence"),
+            "{escalados:?}"
+        );
     }
 
     // VEREDICTO-COMBINADO (b): an `ok` and a `devuelve` escalate as a
