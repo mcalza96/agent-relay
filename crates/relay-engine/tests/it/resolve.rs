@@ -5,7 +5,7 @@
 
 use relay_core::testkit::github::FakeGitHub;
 use relay_core::testkit::repo::git as fixture;
-use relay_engine::resolve::resolver;
+use relay_engine_entrega::resolve::resolver;
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};

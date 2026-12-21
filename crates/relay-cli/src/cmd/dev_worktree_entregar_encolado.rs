@@ -202,16 +202,17 @@ pub(crate) fn entregar_encolado(
     }
     // RETRY-TRAE-DEVOLUCION: delivering the same HEAD a devolución
     // returned before is refused, like the worktree lane.
-    if let Some(rechazo) = relay_engine::lanzador::devolucion::rechazo_sha(root, &ticket, id, &sha)
+    if let Some(rechazo) =
+        relay_engine_base::lanzador::devolucion::rechazo_sha(root, &ticket, id, &sha)
     {
         return Err(rechazo);
     }
     // ENTREGAR-UNA-VEZ: un veredicto por commit, igual que el carril con
     // worktree: un `--revisar` verde previo sobre el mismo árbol salta las
     // reglas y va directo a encolar.
-    let tree = relay_engine::delivery_veredicto::arbol(&git, &project, &sha)
+    let tree = relay_engine_servicio::delivery_veredicto::arbol(&git, &project, &sha)
         .map_err(|e| format!("[regla:veredicto] no se pudo leer el árbol del commit ({e})"))?;
-    let veredicto = !revisar && relay_engine::delivery_veredicto::vigente(root, id, &tree);
+    let veredicto = !revisar && relay_engine_servicio::delivery_veredicto::vigente(root, id, &tree);
     // Cheap checks first (ENTREGA-SIN-REPETIR-SUITE): rules before any test.
     let reglas = if veredicto {
         Reglas::Pasa { avisos: Vec::new() }
@@ -268,7 +269,7 @@ pub(crate) fn entregar_encolado(
         println!("mapas: {nota}");
     }
     if revisar {
-        relay_engine::delivery_veredicto::guardar(root, id, &tree, &sha)?;
+        relay_engine_servicio::delivery_veredicto::guardar(root, id, &tree, &sha)?;
         return Ok(serde_json::json!({"id": id, "sha": sha, "status": "listo-para-entregar"}));
     }
     let ruta_cola = qe.path.clone();

@@ -23,14 +23,14 @@
 use crate::args::flag;
 use relay_core::json::texto;
 use relay_core::proceso::{Detencion, Fuente};
-use relay_engine::cierre::{free_kept_build_dirs, retirar_restos, retirar_terminal};
-use relay_engine::cierre_git::marker_coincide;
-use relay_engine::cierre_pasos::preview_extra;
-use relay_engine::consumidor::ahora_iso;
 use relay_engine::delivery::{live_entry, resolve};
-use relay_engine::lanzamiento::entrada;
 use relay_engine::sesion_dev::{exigir_idle, harness_propio};
 use relay_engine::stuck::{self, DISCARDED_STATUS};
+use relay_engine_base::consumidor::ahora_iso;
+use relay_engine_base::lanzamiento::entrada;
+use relay_engine_motor::cierre::{free_kept_build_dirs, retirar_restos, retirar_terminal};
+use relay_engine_motor::cierre_git::marker_coincide;
+use relay_engine_motor::cierre_pasos::preview_extra;
 use relay_git::arbol::{Git, GitCli};
 use relay_request::candado::candado_lanzar;
 use relay_request::identidad::IDENTIDAD;
@@ -222,7 +222,7 @@ pub(crate) fn terminalizar_recibo(root: &Path, id: &str, cause: &str) -> Result<
 }
 
 // The one retirement sequence (`retirar_restos`, with `free_kept_build_dirs`)
-// lives in `relay_engine::cierre`; this command imports it.
+// lives in `relay_engine_motor::cierre`; this command imports it.
 
 /// The terminal receipt write every discard path shares: status and closed
 /// cause from [`stuck::discard_fields`], plus this path's clock stamp and any
@@ -326,7 +326,7 @@ fn sin_entrega(
 }
 /// A green gate leaves en_gate until signed: only a live queue row runs.
 fn gate_vivo(root: &Path, id: &str) -> bool {
-    relay_engine::vida_lecturas::en_gate(root.parent().unwrap_or(root), Some(id), None)
+    relay_engine_base::vida_lecturas::en_gate(root.parent().unwrap_or(root), Some(id), None)
 }
 
 /// Another live receipt also names `id`, by map key or inner `id`: the
@@ -733,16 +733,16 @@ mod pruebas {
                 include_str!("../../../relay-engine/src/efectos_motor.rs"),
             ),
             (
-                "crates/relay-engine/src/consumidor.rs",
-                include_str!("../../../relay-engine/src/consumidor.rs"),
+                "crates/relay-engine-base/src/consumidor.rs",
+                include_str!("../../../relay-engine-base/src/consumidor.rs"),
             ),
             (
-                "crates/relay-engine/src/lanzador/vigia.rs",
-                include_str!("../../../relay-engine/src/lanzador/vigia.rs"),
+                "crates/relay-engine-lanzador/src/lanzador/vigia.rs",
+                include_str!("../../../relay-engine-lanzador/src/lanzador/vigia.rs"),
             ),
             (
-                "crates/relay-engine/src/merge_encolar.rs",
-                include_str!("../../../relay-engine/src/merge_encolar.rs"),
+                "crates/relay-engine-entrega/src/merge_encolar.rs",
+                include_str!("../../../relay-engine-entrega/src/merge_encolar.rs"),
             ),
             (
                 "crates/relay-gate/src/runner.rs",

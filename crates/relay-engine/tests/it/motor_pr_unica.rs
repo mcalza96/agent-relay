@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use relay_core::testkit::github::FakeGitHub;
 use relay_engine::avanzar::Falla;
-use relay_engine::motor_real::{abrir_o_reusar, Objetivo};
+use relay_engine_motor::motor_real::{abrir_o_reusar, Objetivo};
 use serde_json::{json, Value};
 
 const TICKET: &str = "PR-UNICA";
@@ -161,7 +161,7 @@ fn relanzamiento_marca_al_superseded_y_abre_sin_cerrar() {
 /// `pr create` answer, so a wrong creation would surface as a new number.
 #[test]
 fn a_returned_round_keeps_the_ticket_branch_and_pr() {
-    use relay_engine::lanzador::rama_pr::reusar;
+    use relay_engine_base::lanzador::rama_pr::reusar;
 
     let d = tempfile::tempdir().unwrap();
     let root = relay_core::fs::canonical(d.path()).unwrap().join("inbox");

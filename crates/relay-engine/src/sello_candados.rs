@@ -4,10 +4,10 @@
 //! here, so the merge reads one seal and never a second path.
 //!
 //! The seal is inherited over the same merged tree (PRECHEQUEO-UNICO,
-//! point 2): [`crate::firma_ops::candados_en`] reads it for a clean sync with
+//! point 2): [`relay_engine_base::firma_ops::candados_en`] reads it for a clean sync with
 //! main exactly like the signature, so a sync keeps the authorization.
 
-use crate::firma_ops::candados_stamp;
+use relay_engine_base::firma_ops::candados_stamp;
 use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::recibos;
 use serde_json::{Map, Value};
@@ -36,8 +36,8 @@ pub fn sellar(
     origen: &str,
 ) -> Result<(), String> {
     for pedido in recibos::pedidos_de_pr(root, pr) {
-        let datos =
-            crate::receipt_base::show(root, &pedido).unwrap_or_else(|| Value::Object(Map::new()));
+        let datos = relay_engine_base::receipt_base::show(root, &pedido)
+            .unwrap_or_else(|| Value::Object(Map::new()));
         let fijado = Some(sha)
             .filter(|s| !s.is_empty())
             .or_else(|| datos.get("pr_head").and_then(Value::as_str));

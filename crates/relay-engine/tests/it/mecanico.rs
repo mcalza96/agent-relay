@@ -7,7 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::repo::git::run as git;
-use relay_engine::retoque;
+use relay_engine_base::retoque;
 use relay_git::arbol::GitCli;
 use serde_json::json;
 use std::process::Command;
@@ -22,7 +22,7 @@ fn retocar_corre_fija_y_entrega_de_nuevo() {
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
     let id = "T-9--PM-x--1";
-    let (dir, branch) = relay_engine::lanzamiento::ubicacion(&project, id);
+    let (dir, branch) = relay_engine_base::lanzamiento::ubicacion(&project, id);
     std::fs::create_dir_all(&dir).unwrap();
     // Both the project (the launch must come from the main checkout) and the
     // request worktree are git checkouts; the fix-up commits in the latter.

@@ -5,8 +5,8 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_engine::vida::Estado;
-use relay_engine::vida_lecturas::{en_cola, en_gate, firmado, Lecturas};
+use relay_engine_base::vida::Estado;
+use relay_engine_base::vida_lecturas::{en_cola, en_gate, firmado, Lecturas};
 use serde_json::json;
 
 #[test]

@@ -8,12 +8,12 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_core::testkit::repo::Repo;
-use relay_engine::daemon::{tick, Avisar, ReporteTick, Tick};
-use relay_engine::legacy_pass::{ChildOutcome, ChildRunner};
-use relay_engine::reconciliar::{
+use relay_engine_motor::daemon::{tick, Avisar, ReporteTick, Tick};
+use relay_engine_motor::reconciliar::{
     decidir, pasar_con_memoria, Efecto, Ejecutor, EjecutorReal, MemoriaFallos, Paso, PasoReal,
     SalidaPaso, Vista,
 };
+use relay_engine_servicio::legacy_pass::{ChildOutcome, ChildRunner};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -429,12 +429,12 @@ fn reporte_tick_carries_effect_counters_and_timing() {
     let reporte: ReporteTick = tick(Tick {
         casa: &casa,
         ahora: 1000.0,
-        sin_latido_min: relay_engine::daemon::SIN_LATIDO_MIN,
+        sin_latido_min: relay_engine_motor::daemon::SIN_LATIDO_MIN,
         drenar: false,
         fuente: &fuente,
         avisos: &mut graba,
         relay_procesos: 0,
-        relay_umbral: relay_engine::daemon::RELAY_PROCESOS_ALARMA,
+        relay_umbral: relay_engine_motor::daemon::RELAY_PROCESOS_ALARMA,
         sleep_hold: None,
         legacy: None,
         reconciliar: Some(&mut reconciliar),

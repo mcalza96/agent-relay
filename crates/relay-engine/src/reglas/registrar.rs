@@ -288,7 +288,7 @@ impl<'a> Registrar<'a> {
             if anterior == pr_nueva {
                 continue;
             }
-            let fresca = crate::receipt_base::show(ctx.inbox, pid);
+            let fresca = relay_engine_base::receipt_base::show(ctx.inbox, pid);
             let vista = fresca.as_ref().unwrap_or(otro);
             if texto_lleno(vista, "superseded_by") != Some(id.as_str()) {
                 continue;
@@ -448,7 +448,7 @@ impl Regla for Registrar<'_> {
                 // the forge. Re-read the real head after the push and retry
                 // registration once with it instead of failing the rework.
                 Err(Falla::Error(motivo))
-                    if motivo.contains(crate::registro_pr::MOTIVO_SHA_REVISADO) =>
+                    if motivo.contains(relay_request::register_pr::MOTIVO_SHA_REVISADO) =>
                 {
                     let fresco = {
                         let mundo = self.mundo.borrow();

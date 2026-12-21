@@ -165,6 +165,51 @@ fn la_clave_nueva_no_rompe_al_gate_y_el_estricto_la_acepta_con_su_campo() {
         .expect("strict accepts the head config with its fields");
 }
 
+/// CONFIANZA-CALIBRADA: `[revisores] confianza_min` reads as the declared
+/// level; without the key it stays `high` (the behaviour before the key
+/// existed), and an unknown level fails the strict reader.
+#[test]
+fn confianza_min_absent_is_high_and_declared_reads() {
+    let origen = Path::new("proyecto.toml");
+    let sin_clave =
+        relay_config::proyecto::desde_texto("[revisores]\nn = 2\nlentes = [\"inverso\"]\n", origen)
+            .expect("config without confianza_min parses");
+    let rev = sin_clave.revisores.expect("[revisores] declared");
+    assert_eq!(rev.confianza_min, None, "absent key stays absent");
+    assert_eq!(
+        rev.confianza_min().as_str(),
+        "high",
+        "absent key means high"
+    );
+
+    for (declarado, esperado) in [("medium", "medium"), ("low", "low"), ("high", "high")] {
+        let texto = format!("[revisores]\nconfianza_min = \"{declarado}\"\n");
+        let config =
+            relay_config::proyecto::desde_texto(&texto, origen).expect("declared level parses");
+        let rev = config.revisores.expect("[revisores] declared");
+        assert_eq!(
+            rev.confianza_min.map(|c| c.as_str()),
+            Some(esperado),
+            "declared {declarado} reads back"
+        );
+        assert_eq!(rev.confianza_min().as_str(), esperado);
+    }
+
+    assert!(
+        relay_config::proyecto::desde_texto("[revisores]\nconfianza_min = \"alto\"\n", origen)
+            .is_err(),
+        "an unknown level fails strict"
+    );
+
+    // This project declares `medium`: a unanimous medium round approves.
+    let ruta = ruta_propio();
+    let texto = std::fs::read_to_string(&ruta).expect("own proyecto.toml reads");
+    let propio =
+        relay_config::proyecto::desde_texto(&texto, &ruta).expect("own proyecto.toml parses");
+    let rev = propio.revisores.expect("own [revisores] declared");
+    assert_eq!(rev.confianza_min().as_str(), "medium");
+}
+
 /// Invariance: on a config with no unknown keys, tolerant and strict deliver
 /// the very same config.
 #[test]

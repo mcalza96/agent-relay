@@ -6,8 +6,8 @@
 //! must both arrive; the SAME fact repeated stays deduplicated.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_engine::daemon::{tick, Avisar, Tick};
-use relay_engine::reconciliar::{Paso, SalidaPaso};
+use relay_engine_motor::daemon::{tick, Avisar, Tick};
+use relay_engine_motor::reconciliar::{Paso, SalidaPaso};
 use relay_notify::mailbox::{Mailbox, SendRequest};
 use std::path::{Path, PathBuf};
 
@@ -85,12 +85,12 @@ fn correr(casa: &Path, salida: SalidaPaso) {
     tick(Tick {
         casa,
         ahora: 1_000.0,
-        sin_latido_min: relay_engine::daemon::SIN_LATIDO_MIN,
+        sin_latido_min: relay_engine_motor::daemon::SIN_LATIDO_MIN,
         drenar: false,
         fuente: &fuente,
         avisos: &mut avisos,
         relay_procesos: 0,
-        relay_umbral: relay_engine::daemon::RELAY_PROCESOS_ALARMA,
+        relay_umbral: relay_engine_motor::daemon::RELAY_PROCESOS_ALARMA,
         sleep_hold: None,
         legacy: None,
         reconciliar: None,

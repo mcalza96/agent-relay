@@ -1,16 +1,16 @@
 //! Phase 2 and the red-base lane of native `entregar` (RUST-ENTREGAR-NATIVO):
 //! `completar` (receipt write, `[listo]` notice, supersede) and
 //! `base_red.entregar_heredando` (receipt with `rojo_base` when the whole red
-//! already fails on main). Same split as `relay_engine::cierre_pasos`.
+//! already fails on main). Same split as `relay_engine_motor::cierre_pasos`.
 
 #![forbid(unsafe_code)]
 
 use relay_core::entorno::Reloj as _;
 use relay_core::json::texto;
 use relay_engine::delivery::{self};
-use relay_engine::lanzamiento::entrada;
-use relay_engine::merge_encolar::{clase_del_pedido, encolar_entrega};
 use relay_engine::recursos::{on_delivered, on_superseded};
+use relay_engine_base::lanzamiento::entrada;
+use relay_engine_entrega::merge_encolar::{clase_del_pedido, encolar_entrega};
 use relay_gate::{delivery as puerta, evidencia};
 use relay_git::arbol::{Git, GitCli};
 use relay_request::candado::candado_lanzar;
@@ -70,7 +70,7 @@ pub(crate) fn filas_verdes(
 }
 
 /// The duplicate block of the report (MAPA-FIRMA-PO), as
-/// [`relay_engine::mapa::bloque_del_reporte`] reads it: `entregar`
+/// [`relay_engine_lanzador::mapa::bloque_del_reporte`] reads it: `entregar`
 /// already ran the `[mapa] duplicados` command into the report
 /// (`revisar_duplicados`), so this only copies that section — never
 /// re-runs the command — and a missing section degrades to the single
@@ -91,7 +91,7 @@ fn bloque_mapa(entry: &Value, id: &str) -> String {
     let ticket = relay_engine::launch_check::ticket_of(id, Some(texto(entry, "ticket")));
     let texto_reporte = relay_engine::delivery_check::report_of(gestion_ref, &ticket)
         .and_then(|r| std::fs::read_to_string(r).ok());
-    relay_engine::mapa::bloque_del_reporte(texto_reporte.as_deref(), cfg.as_ref())
+    relay_engine_lanzador::mapa::bloque_del_reporte(texto_reporte.as_deref(), cfg.as_ref())
 }
 
 /// The notice `[listo]` to the owning PM; a failed send stays loud.
@@ -130,7 +130,7 @@ pub(crate) fn avisar_listo(
 /// base, so a refusal never ends in the old silent-Caido. A broken
 /// notice only warns on stderr; the refusal stands as returned.
 pub(crate) fn avisar_rechazo(root: &Path, id: &str, commit: &str, motivo: &str) {
-    let entry = relay_engine::lanzamiento::entrada(root, id, &GitCli)
+    let entry = relay_engine_base::lanzamiento::entrada(root, id, &GitCli)
         .ok()
         .or_else(|| relay_log::queue_entry_at(root, id).map(|q| q.data));
     let campo = |k: &str| {
@@ -232,9 +232,9 @@ pub(crate) fn verificar_mapas_con(
     };
     if !cfg.orientar.is_empty() && !modificados.is_empty() {
         let orientado = modificados.iter().any(|f| {
-            llamadas
-                .iter()
-                .any(|l| relay_engine::mapa::es_propia(l, &cfg.orientar) && l.contains(f.as_str()))
+            llamadas.iter().any(|l| {
+                relay_engine_lanzador::mapa::es_propia(l, &cfg.orientar) && l.contains(f.as_str())
+            })
         });
         if !orientado {
             let f = modificados.first().map_or("", String::as_str);
@@ -248,7 +248,7 @@ pub(crate) fn verificar_mapas_con(
         let mut pendientes: Vec<&str> = nuevos.iter().map(String::as_str).collect();
         let mut libres = 0usize;
         for llamada in llamadas {
-            if !relay_engine::mapa::es_propia(llamada, &cfg.existe) {
+            if !relay_engine_lanzador::mapa::es_propia(llamada, &cfg.existe) {
                 continue;
             }
             match pendientes.iter().position(|f| llamada.contains(f)) {
@@ -611,8 +611,8 @@ pub(crate) fn revisar_duplicados(
         dir.to_string()
     };
     let base = base_de_entrega(&GitCli, &project, entry, sha);
-    let resultado = relay_engine::mapa::duplicados(cfg.as_ref(), &worktree, &base);
-    relay_engine::mapa::registrar(root, &resultado);
+    let resultado = relay_engine_lanzador::mapa::duplicados(cfg.as_ref(), &worktree, &base);
+    relay_engine_lanzador::mapa::registrar(root, &resultado);
     // ALCANCE-SOMBRA (owner 2026-12-21): the delivery's scope from the
     // same diff, recorded only; the cap that blocks comes from these rows.
     if let Some(cambiados) = &resultado.cambiados {
@@ -633,12 +633,13 @@ pub(crate) fn revisar_duplicados(
         if let Ok(leido) = std::fs::read_to_string(&reporte) {
             let _ = std::fs::write(
                 &reporte,
-                relay_engine::mapa::en_el_reporte(&leido, &resultado),
+                relay_engine_lanzador::mapa::en_el_reporte(&leido, &resultado),
             );
             texto_reporte = leido;
         }
     }
-    let pendientes = relay_engine::mapa::gemelos_sin_porque(&texto_reporte, &resultado.gemelos);
+    let pendientes =
+        relay_engine_lanzador::mapa::gemelos_sin_porque(&texto_reporte, &resultado.gemelos);
     let comando = cfg
         .as_ref()
         .and_then(|c| c.duplicados.as_deref())
@@ -651,7 +652,7 @@ pub(crate) fn revisar_duplicados(
              Reutiliza el gemelo, o agrega al reporte la sección `{}` con una línea por par (función nueva → gemelo: porqué)",
             pares.len(),
             pares.join("; "),
-            relay_engine::mapa::SECCION_GEMELOS
+            relay_engine_lanzador::mapa::SECCION_GEMELOS
         ));
     }
     // LLAMADORES-AL-ENTREGAR: read from the same `[mapa] duplicados` output
@@ -677,13 +678,13 @@ pub(crate) fn revisar_diff(root: &Path, entry: &Value, gestion: &Path, id: &str,
     let base = base_de_entrega(&GitCli, &project, entry, sha);
     let dir = texto(entry, "directory");
     let resultado = match worktree_en_el_commit(&GitCli, dir, sha) {
-        Some(worktree) => relay_engine::mapa::diff_de_entrega(&worktree, &base),
+        Some(worktree) => relay_engine_lanzador::mapa::diff_de_entrega(&worktree, &base),
         None if !Path::new(dir).is_dir() => {
-            relay_engine::mapa::ResultadoDiff::omitido("sin-worktree")
+            relay_engine_lanzador::mapa::ResultadoDiff::omitido("sin-worktree")
         }
-        None => relay_engine::mapa::ResultadoDiff::omitido("head-distinto"),
+        None => relay_engine_lanzador::mapa::ResultadoDiff::omitido("head-distinto"),
     };
-    relay_engine::mapa::registrar_diff(root, &resultado);
+    relay_engine_lanzador::mapa::registrar_diff(root, &resultado);
     let ticket = relay_engine::launch_check::ticket_of(id, Some(texto(entry, "ticket")));
     let gestion_entry = texto(entry, "gestion");
     let gestion_ref = if gestion_entry.is_empty() {
@@ -699,7 +700,7 @@ pub(crate) fn revisar_diff(root: &Path, entry: &Value, gestion: &Path, id: &str,
     };
     if let Err(e) = std::fs::write(
         &reporte,
-        relay_engine::mapa::diff_en_el_reporte(&leido, &resultado),
+        relay_engine_lanzador::mapa::diff_en_el_reporte(&leido, &resultado),
     ) {
         eprintln!(
             "entregar: el diff no queda en {} ({e}); la entrega sigue",
@@ -710,22 +711,24 @@ pub(crate) fn revisar_diff(root: &Path, entry: &Value, gestion: &Path, id: &str,
     // baseline ride in the same map block the PO reads at signing.
     // Fail-open like the diff: only the motive line is written.
     let primitivas = match worktree_en_el_commit(&GitCli, dir, sha) {
-        Some(worktree) => relay_engine::mapa::primitivas_de_entrega(
+        Some(worktree) => relay_engine_lanzador::mapa::primitivas_de_entrega(
             &worktree,
-            relay_engine::mapa::BASE_PRIMITIVAS,
+            relay_engine_lanzador::mapa::BASE_PRIMITIVAS,
         ),
         None if !Path::new(dir).is_dir() => {
-            relay_engine::mapa::ResultadoPrimitivas::omitido("mcview", "sin-worktree")
+            relay_engine_lanzador::mapa::ResultadoPrimitivas::omitido("mcview", "sin-worktree")
         }
-        None => relay_engine::mapa::ResultadoPrimitivas::omitido("mcview", "head-distinto"),
+        None => {
+            relay_engine_lanzador::mapa::ResultadoPrimitivas::omitido("mcview", "head-distinto")
+        }
     };
-    relay_engine::mapa::registrar_primitivas(root, &primitivas);
+    relay_engine_lanzador::mapa::registrar_primitivas(root, &primitivas);
     let Ok(leido) = std::fs::read_to_string(&reporte) else {
         return;
     };
     if let Err(e) = std::fs::write(
         &reporte,
-        relay_engine::mapa::primitivas_en_el_reporte(&leido, &primitivas),
+        relay_engine_lanzador::mapa::primitivas_en_el_reporte(&leido, &primitivas),
     ) {
         eprintln!(
             "entregar: los desvíos de primitiva no quedan en {} ({e}); la entrega sigue",

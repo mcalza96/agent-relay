@@ -76,6 +76,15 @@
       },
       "type": "object"
     },
+    "Confidence": {
+      "description": "How sure a reviewer lens is of its verdict (`Revisado`). A lens that left\nsomething unverified cannot be `High`.",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "type": "string"
+    },
     "CriterioRevisoresCfg": {
       "additionalProperties": false,
       "description": "`[revisores.criterio]`: thresholds of the reviewers' exit criterion, as\nfractions (`0.05` is 5 %). Each one is optional; an absent one is not\nchecked. Only `relay metricas` reads them, and it only reports.",
@@ -1032,8 +1041,19 @@
     },
     "RevisoresCfg": {
       "additionalProperties": false,
-      "description": "`[revisores]`: reviewer sessions the motor launches when the PR head\nchanges (REVISORES-AL-REGISTRAR, RONDA-POR-HEAD).\n\nAbsent section: nothing runs. `n` caps how many lenses run per head and\n`lentes` names them in order (one session per lens, the executor comes\nfrom `[roles.revisor]`). `lentes_zona` adds lenses only on heads touching\na `[firma]` zone, beyond `n` and in shadow (LENTE-NUCLEO). `decide` says\nwhether the round's combined verdict moves the order\n(VEREDICTO-COMBINADO).",
+      "description": "`[revisores]`: reviewer sessions the motor launches when the PR head\nchanges (REVISORES-AL-REGISTRAR, RONDA-POR-HEAD).\n\nAbsent section: nothing runs. `n` caps how many lenses run per head and\n`lentes` names them in order (one session per lens, the executor comes\nfrom `[roles.revisor]`). `lentes_zona` adds lenses only on heads touching\na `[firma]` zone, beyond `n` and in shadow (LENTE-NUCLEO). `decide` says\nwhether the round's combined verdict moves the order\n(VEREDICTO-COMBINADO), and `confianza_min` is the least confidence every\nvote needs for that verdict to act (absent: `high`).",
       "properties": {
+        "confianza_min": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Confidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Least confidence every vote needs for the combined verdict to act\n(`low`, `medium` or `high`); absent: `high`."
+        },
         "criterio": {
           "anyOf": [
             {

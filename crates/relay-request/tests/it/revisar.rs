@@ -1,5 +1,5 @@
 //! NR-BOARD-SIN-ENGINE: direct coverage of the moved `deriva_returned`,
-//! formerly exercised only through `relay_engine::revisar::frenos`.
+//! formerly exercised only through `relay_engine_base::revisar::frenos`.
 
 use relay_request::revisar::{deriva_returned, Recibo, Revision};
 

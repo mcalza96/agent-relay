@@ -31,14 +31,14 @@ const TABLE: &[(&str, &[&str])] = &[
         "recibo",
         &[
             "relay-cli/src/cmd/dev_worktree_descartar.rs",
-            "relay-engine/src/tras_merge.rs",
-            "relay-engine/src/aprobar.rs",
-            "relay-engine/src/revisar_aplicar.rs",
+            "relay-engine-motor/src/tras_merge.rs",
+            "relay-engine-entrega/src/aprobar.rs",
+            "relay-engine-entrega/src/revisar_aplicar.rs",
         ],
     ),
-    ("leer_recibo", &["relay-engine/src/registro_pr.rs"]),
+    ("leer_recibo", &["relay-engine-motor/src/registro_pr.rs"]),
     ("recibos", &[]),
-    ("recibos_de", &["relay-engine/src/resuelto_io.rs"]),
+    ("recibos_de", &["relay-engine-entrega/src/resuelto_io.rs"]),
     ("temp_dirs_for", &[]),
     ("ruta_dia", &[]),
     ("fin_efectivo", &[]),
@@ -80,19 +80,19 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-avisos/src/terminados.rs",
             "relay-cli/src/cmd/gate_ejecutar.rs",
             "relay-engine/src/avanzar.rs",
-            "relay-engine/src/firma_ops.rs",
-            "relay-engine/src/lanzables/motivo.rs",
+            "relay-engine-base/src/firma_ops",
+            "relay-engine-base/src/lanzables/motivo",
             "relay-engine/src/lanzador/aviso.rs",
-            "relay-engine/src/lanzador/reap.rs",
-            "relay-engine/src/lanzamiento.rs",
-            "relay-engine/src/merge_auto.rs",
-            "relay-engine/src/merge_cli.rs",
-            "relay-engine/src/plazos.rs",
+            "relay-engine-entrega/src/lanzador/reap.rs",
+            "relay-engine-base/src/lanzamiento.rs",
+            "relay-engine-entrega/src/merge_auto.rs",
+            "relay-engine-entrega/src/merge_cli.rs",
+            "relay-engine-base/src/plazos.rs",
             "relay-engine/src/prefirma.rs",
-            "relay-engine/src/reconciliar.rs",
-            "relay-engine/src/registro_preview.rs",
-            "relay-engine/src/revisar_aplicar.rs",
-            "relay-engine/src/vida.rs",
+            "relay-engine-motor/src/reconciliar.rs",
+            "relay-engine-servicio/src/registro_preview.rs",
+            "relay-engine-entrega/src/revisar_aplicar.rs",
+            "relay-engine-base/src/vida.rs",
             "relay-gate/src/cola_reintento.rs",
             "relay-gate/src/nulo.rs",
             "relay-git/src/github.rs",
@@ -186,7 +186,10 @@ const TABLE: &[(&str, &[&str])] = &[
     // other side's callers.
     (
         "sha_valido",
-        &["relay-engine/src/firmar.rs", "relay-rules/src/trailer.rs"],
+        &[
+            "relay-engine-base/src/firmar.rs",
+            "relay-rules/src/trailer.rs",
+        ],
     ),
     // `es_id` names four different domains: `D-<n>` directives
     // (`ancla_check`), ticket ids (`core::ticket_id`), `M-N`/`D-N` word ids
@@ -196,7 +199,7 @@ const TABLE: &[(&str, &[&str])] = &[
         &[
             "relay-board/src/ancla_check.rs",
             "relay-core/src/ticket_id.rs",
-            "relay-engine/src/decision_dueno.rs",
+            "relay-engine-servicio/src/decision_dueno.rs",
             "relay-rules/src/token.rs",
         ],
     ),
@@ -232,7 +235,7 @@ const TABLE: &[(&str, &[&str])] = &[
     // the motor's gestion dir is another concept.
     ("dir_estado", &["relay-cli/src/cmd/mapa.rs"]),
     ("dir_estado_en", &["relay-cli/src/cmd/mapa.rs"]),
-    ("dir_estado_gestion", &["relay-engine/src/daemon.rs"]),
+    ("dir_estado_gestion", &["relay-engine-motor/src/daemon.rs"]),
     // NR-HOMONIMOS-A2: three unread questions, renamed by concept
     // (recent window, any, concrete mid); the bare name is ambiguous.
     ("sin_leer", &[]),
@@ -249,15 +252,15 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-board/src/ancla_mapa.rs",
             "relay-cli/src/cmd/dev_worktree_entregar_encolado.rs",
             "relay-engine/src/avanzar.rs",
-            "relay-engine/src/novedades.rs",
-            "relay-engine/src/registro_completar.rs",
+            "relay-engine-servicio/src/novedades",
+            "relay-engine-motor/src/registro_completar",
             "relay-engine/src/tablero.rs",
             "relay-request/src/register_pr.rs",
         ],
     ),
     // NR-HOMONIMOS-A2: whole log text with an empty default; the gate's
     // reader keeps the error instead.
-    ("leer_log", &["relay-engine/src/despertar.rs"]),
+    ("leer_log", &["relay-engine-servicio/src/despertar.rs"]),
     ("leer_log_o_error", &["relay-gate/src/ratchet.rs"]),
 ];
 

@@ -2,7 +2,7 @@
 //! `harness.sesion_actual`, `sesion_registrada` and `_tomar_concesion`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::firmante::{
+use relay_engine_base::firmante::{
     adapters, dir_adapters, sesion_actual, sesion_registrada, Adapter, Firmante, Sistema,
 };
 use serde_json::{json, Value};

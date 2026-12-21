@@ -2,8 +2,8 @@
 //! `lanzar` event so the launcher consumer runs now.
 
 use relay_core::entorno::Sistema;
-use relay_engine::consumidor::{asegurar, CriadorReal, Evento};
 use relay_engine::lanzador::encolar::{encolar, Pedido, PuertoHarness};
+use relay_engine_base::consumidor::{asegurar, CriadorReal, Evento};
 use relay_harness::sesion::Opencode;
 use std::path::{Path, PathBuf};
 
@@ -41,12 +41,12 @@ pub fn evento_lanzar(root: &Path) {
         "lanzar".into(),
         root.to_string_lossy().into_owned(),
     ];
-    let qd = relay_engine::lanzador::tick::qdir(root);
-    let candado = qd.join(relay_engine::lanzador::consumo::TICK_LOCK);
-    let log = relay_engine::consumidor::ruta(root, "lanzar", "log");
+    let qd = relay_engine_base::lanzador::tick::qdir(root);
+    let candado = qd.join(relay_engine_base::lanzador::tick::TICK_LOCK);
+    let log = relay_engine_base::consumidor::ruta(root, "lanzar", "log");
     // The caller's environment minus its identity (IDENTIDAD-NO-SE-HEREDA):
     // an empty env left the tick without HOME, PATH and SCRUM_SELF_HOSTED.
-    let env = relay_engine::merge_encolar::entorno_sin_identidad(&argv_relay);
+    let env = relay_engine_base::consumidor::entorno_sin_identidad(&argv_relay);
     let e = Evento {
         nombre: "lanzar",
         raiz: root,

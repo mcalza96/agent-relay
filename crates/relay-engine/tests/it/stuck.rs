@@ -12,8 +12,9 @@ use std::path::Path;
 
 use relay_engine::avanzar::{pasar, Contexto, Efectos, Proyecto, Regla};
 use relay_engine::reglas::Stuck;
-use relay_engine::testkit::FakeWorld;
-use relay_engine::{cola_lanzar, stuck};
+use relay_engine::stuck;
+use relay_engine_base::cola_lanzar;
+use relay_engine_entrega::testkit::FakeWorld;
 use serde_json::{json, Value};
 
 const NOW: f64 = 1_000_000.0;
