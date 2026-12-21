@@ -71,7 +71,7 @@ fn mundo() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
 #[test]
 fn el_prompt_auto_trae_el_entregar_exacto_del_pedido_lanzado() {
     let (_tmp, project, root) = mundo();
-    let ids = lanzar_auto(&root, Some(&project), None, 0, &Falso);
+    let ids = lanzar_auto(&root, Some(&project), None, &Falso);
     assert_eq!(
         ids.len(),
         1,
@@ -114,7 +114,7 @@ fn a_lane_without_pm_launches_and_the_canonical_prompt_names_no_pm() {
          | T-1 | sin-pm |  | pending |  |  |  |\n",
     )
     .unwrap();
-    let ids = lanzar_auto(&root, Some(&project), None, 0, &Falso);
+    let ids = lanzar_auto(&root, Some(&project), None, &Falso);
     assert_eq!(ids.len(), 1, "no PM owner is no block: {ids:?}");
     let texto = std::fs::read_to_string(root.join(".lanzar/prompts-auto/T-1-auto.md")).unwrap();
     // The worktree path may spell PM (the ticket id); the prompt itself
@@ -143,7 +143,7 @@ fn el_lanzamiento_auto_no_hereda_el_harness_del_pm() {
         r#"{"PM-x": {"id": "ses-pm", "harness": "opencode"}}"#,
     )
     .unwrap();
-    let ids = lanzar_auto(&root, Some(&project), None, 0, &Falso);
+    let ids = lanzar_auto(&root, Some(&project), None, &Falso);
     assert_eq!(
         ids.len(),
         1,

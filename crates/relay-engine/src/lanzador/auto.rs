@@ -7,7 +7,6 @@ use super::cuota::pausa;
 use super::encolar::{encolar, estado_de, Pedido, Puerto};
 use super::reserva::escribir;
 use super::tick::qdir;
-use crate::cupo::Tipo;
 use relay_avisos::envio::{enviar, Envio};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -212,11 +211,10 @@ fn filas(root: &Path, p: &dyn Puerto) -> Vec<Value> {
             ))
         })
         .collect();
-    let casa = std::env::var("AGENT_RELAY_DIR")
-        .ok()
-        .filter(|c| !c.is_empty())
-        .map(PathBuf::from);
-    let memo = std::env::temp_dir().join("agent-relay-demanda-memo");
+    // The machine dir the rest of the flow reads (env, else
+    // `~/.agent-relay`): without it the quota fell back to the default cap.
+    let casa = relay_core::entorno::agent_relay_dir();
+    let memo = crate::contexto::memo_dir();
     let ahora = relay_core::entorno::Reloj::ahora(&relay_core::entorno::Sistema);
     let entrada = crate::proyeccion::Entrada {
         gestion,
@@ -234,14 +232,14 @@ fn filas(root: &Path, p: &dyn Puerto) -> Vec<Value> {
         .collect()
 }
 
-/// One pass of the automatic launch; returns the enqueued ids. `vivos` is
-/// the live dev count of the inbox: the review lane has its own cap and
-/// never holds these enqueues.
+/// One pass of the automatic launch; returns the enqueued ids. The
+/// machine quota already decided inside `filas` (the projection's
+/// `cupo_de` applies the one reparto rule over the one count): no
+/// shortcut here recounts or re-judges it.
 pub fn lanzar_auto(
     root: &Path,
     project: Option<&Path>,
     relay: Option<&Path>,
-    vivos: usize,
     p: &dyn Puerto,
 ) -> Vec<String> {
     let Some(project) = project.filter(|_| apagado(root).is_none()) else {
@@ -251,9 +249,6 @@ pub fn lanzar_auto(
     let candidatos = filas(root, p);
     for f in &candidatos {
         avisar_cumplidas(root, relay, f);
-    }
-    if vivos >= super::cupo_maquina::tope(Tipo::Dev) {
-        return Vec::new();
     }
     let mut encolados = Vec::new();
     for c in candidatos

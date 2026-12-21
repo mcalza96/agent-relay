@@ -67,7 +67,6 @@ const ALLOWLIST: &[&str] = &[
     "crates/relay-engine/src/lanzador/encolar.rs",
     "crates/relay-engine/src/lanzador/reconciliar.rs",
     "crates/relay-engine/src/lanzador/vivos.rs",
-    "crates/relay-engine/src/proyeccion/cupo.rs",
     "crates/relay-engine/src/vida_lecturas.rs",
     // 3. Writer `_ruta` construction (suffix carrier, no file written).
     "crates/relay-cli/src/cmd/dev_worktree.rs",

@@ -12,7 +12,7 @@
 pub mod armar;
 pub mod cupo;
 #[cfg(test)]
-mod cupo_fixture;
+pub(crate) mod cupo_fixture;
 pub mod diffs;
 pub(crate) mod huella;
 pub mod recibos;

@@ -982,12 +982,13 @@ mod pasada_compartida {
     fn a_changed_input_gathers_again_within_the_pass() {
         let tmp = tempfile::tempdir().unwrap();
         let (_, g) = proyecto(tmp.path(), "a");
+        let memo = tmp.path().join("memo-demanda");
         let entrada = crate::proyeccion::Entrada {
             gestion: &g,
             casa: None,
             ahora_min: None,
             ahora_epoch: None,
-            memo_dir: Path::new(""),
+            memo_dir: &memo,
             estados: None,
         };
         conteo::reiniciar();
