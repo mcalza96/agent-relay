@@ -33,7 +33,6 @@ pub struct TickReal<'a, G: Git> {
     pub candado_maquina: Option<relay_request::candado::Guardia>,
     /// Live handles of this inbox, filled by [`Tick::vivos`]: devs,
     /// reviewers, and both.
-    pub vivos_dev: usize,
     pub vivos_revisores: usize,
 }
 
@@ -204,6 +203,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
         crate::revisores::procesar(
             self.root,
             &viveza,
+            &crate::revisores::detener_sesion,
             &entorno,
             &relay_git::arbol::GitCli,
             relay_core::entorno::epoch_now(),
@@ -221,7 +221,6 @@ impl<G: Git> Tick for TickReal<'_, G> {
             (vivos.len(), desconocidos, revisores)
         };
         self.vivos_revisores = revisores;
-        self.vivos_dev = total - revisores;
         (total, desconocidos)
     }
     fn cupo(&mut self, c: &Candidato, _vivos: usize) -> (bool, Option<String>) {
@@ -242,7 +241,14 @@ impl<G: Git> Tick for TickReal<'_, G> {
             return (true, None);
         }
         let corriendo = self.corriendo();
-        super::cupo_maquina::reparto_dev(self.root, self.vivos_dev, &corriendo)
+        let vivos = |g: &Path| vivos_en(&g.join("inbox"), &corriendo);
+        super::cupo_maquina::reparto_dev(
+            super::cupo_maquina::tope(),
+            &super::cupo_maquina::gestiones(),
+            &self.gestion,
+            &vivos,
+            &super::cupo_maquina::demanda(),
+        )
     }
     fn puede(&mut self, vivos_local: usize) -> (bool, Option<String>) {
         // Low disk cleans before refusing (MAQUINA-DESPIERTA-DISCO): orphan

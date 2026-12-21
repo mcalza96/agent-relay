@@ -24,6 +24,7 @@ use relay_core::veredicto::{
     combined_verdict, Combined, Finding, LensOutcome, LensVerdict, Policy,
 };
 use relay_git::arbol::Git;
+use relay_request::recibos;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -1096,6 +1097,68 @@ pub fn espera_firma(c: &EsperaHead<'_>, ahora_s: f64) -> Option<Espera> {
     })
 }
 
+/// The signature wait of one PR head over every delivered order of `pr`
+/// ([`recibos::pedidos_de_pr`]): the missing lenses of all rounds, in round
+/// order and without duplicates, the longest wait left, and whether every
+/// round is due. `esperas` keeps each order's round for the notice. One
+/// reader for `aprobar` and the signature request: they never enumerate the
+/// PR's orders for themselves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EsperaPr {
+    pub faltan: Vec<String>,
+    pub restan_min: u64,
+    pub debida: bool,
+    pub esperas: Vec<(String, Espera)>,
+}
+
+/// One PR head the signature wait reads: every delivered order of `pr`.
+pub struct EsperaPrHead<'a> {
+    pub root: &'a Path,
+    pub project: &'a Path,
+    pub pr: u64,
+    pub head: &'a str,
+    pub cfg: &'a RevisoresCfg,
+    pub zonas: &'a [String],
+    pub git: &'a dyn Git,
+}
+
+#[must_use]
+pub fn espera_de_pr(c: &EsperaPrHead<'_>, ahora_s: f64) -> EsperaPr {
+    let mut out = EsperaPr {
+        faltan: Vec::new(),
+        restan_min: 0,
+        debida: true,
+        esperas: Vec::new(),
+    };
+    for pedido in recibos::pedidos_de_pr(c.root, c.pr) {
+        let Some(e) = espera_firma(
+            &EsperaHead {
+                root: c.root,
+                project: c.project,
+                pedido: &pedido,
+                head: c.head,
+                cfg: c.cfg,
+                zonas: c.zonas,
+                git: c.git,
+            },
+            ahora_s,
+        ) else {
+            continue;
+        };
+        if !e.debida {
+            out.debida = false;
+            out.restan_min = out.restan_min.max(e.restan_min);
+            for lente in &e.faltan {
+                if !out.faltan.contains(lente) {
+                    out.faltan.push(lente.clone());
+                }
+            }
+        }
+        out.esperas.push((pedido, e));
+    }
+    out
+}
+
 /// One line of evidence, cut on a char boundary.
 fn una_linea(texto: &str) -> String {
     const TOPE: usize = 160;
@@ -1168,6 +1231,7 @@ pub fn avisar_firmas(root: &Path, entorno: &dyn Entorno, git: &dyn Git, ahora_s:
     }
     heads.sort();
     heads.dedup();
+    let lanzamientos = relay_log::launches_at(root);
     for (pedido, head) in heads {
         if relay_log::head_vigente_at(root, &pedido).as_deref() != Some(head.as_str()) {
             continue;
@@ -1213,9 +1277,18 @@ pub fn avisar_firmas(root: &Path, entorno: &dyn Entorno, git: &dyn Git, ahora_s:
             continue;
         }
         let marca = crate::prefirma_aplicar::marca_de_recibo(&data);
+        // The launch entry carries the report path (its gestion) and the
+        // order's pm; the receipt only carries the delivery. Read the real
+        // entry, falling back to the receipt when the log no longer has it.
+        let entry = lanzamientos
+            .iter()
+            .rev()
+            .find(|e| e.get("id").and_then(Value::as_str) == Some(pedido.as_str()))
+            .cloned()
+            .unwrap_or_else(|| data.clone());
         let aviso = crate::aviso_pr::Aviso {
             root,
-            entry: &data,
+            entry: &entry,
             data: &data,
             git,
             entorno,
@@ -1736,7 +1809,10 @@ pub fn escalados(root: &Path) -> Vec<String> {
 /// With an output file, the verdict is recorded (or the failure, when the
 /// JSON is invalid). Without one, a dead session and an unobservable claim
 /// past its limit count as a failed review; a live one is waited on while
-/// its head lives (REVISION-ANTES-DE-FIRMA: a running review is not cut).
+/// its head lives, up to the same per-attempt cap as a dev
+/// (`[topes] intento_tope_s`): past it the session is stopped through
+/// `detener` (production: [`detener_sesion`]) and the round records the
+/// failure, so a hung review never holds its slot forever.
 /// Liveness is `viveza` (production: [`crate::reacciones::viveza_de`], the
 /// one owner; an idle session whose recorded process still runs is alive).
 /// Every path retires the claim. A recorded fact evaluates the round
@@ -1746,6 +1822,7 @@ pub fn escalados(root: &Path) -> Vec<String> {
 pub fn procesar(
     root: &Path,
     viveza: &dyn Fn(&Value) -> crate::reacciones::Viveza,
+    detener: &dyn Fn(&Value) -> Result<(), String>,
     entorno: &dyn Entorno,
     git: &dyn Git,
     ahora_s: f64,
@@ -1801,8 +1878,29 @@ pub fn procesar(
                         entorno,
                         git,
                     ),
-                    // A live session is waited on while its head lives: the
-                    // head change or the order's close retires it above.
+                    // A live session is waited on while its head lives, but
+                    // not past the per-attempt cap a dev gets
+                    // (DEV-VIDA-INTENTO point 4): a hung review that the
+                    // harness still reports alive would hold its slot
+                    // forever. Past `[topes] intento_tope_s` the session is
+                    // stopped through the product path and the round
+                    // records the failure.
+                    Viveza::Viva if ahora_s - ts > tope_intento(entry) => match detener(entry) {
+                        Ok(()) => caer(
+                            root,
+                            entry,
+                            "la revisión excedió el tope de vida",
+                            entorno,
+                            git,
+                        ),
+                        // An unproven stop keeps the claim, like
+                        // `detener_ronda`: retiring it would leave the
+                        // session running unmanaged.
+                        Err(e) => {
+                            eprintln!("revisor {}: no se pudo detener: {e}", texto(entry, "id"));
+                            continue;
+                        }
+                    },
                     Viveza::Viva => continue,
                     Viveza::NoConsultable(_) => {
                         // No session yet: an expired claim never started.
@@ -1921,8 +2019,9 @@ fn sin_revision(
 
 /// Discards the PENDING review requests of a head that no longer needs a
 /// review (see [`sin_revision`]). A running claim is left to finish: a
-/// review is not cut while its head is live; the order's close stops it.
-/// Answers how many were discarded.
+/// review is not cut while its head is live (past `[topes] intento_tope_s`
+/// [`procesar`] stops it); the order's close stops it. Answers how many were
+/// discarded.
 pub fn podar(root: &Path, git: &dyn Git) -> Result<usize, String> {
     let mut n = 0;
     for entrada in entradas(root) {
@@ -1950,9 +2049,23 @@ pub fn podar(root: &Path, git: &dyn Git) -> Result<usize, String> {
 }
 
 /// Hours a review may stay claimed without a verdict before it counts as
-/// failed: an unobservable session. A live one is waited on while its head
-/// lives (REVISION-ANTES-DE-FIRMA).
+/// failed: an unobservable session. A live one waits while its head lives,
+/// up to [`tope_intento`].
 pub const LIMITE_REVISION_S: f64 = 7200.0;
+
+/// Hard cap of one live review attempt: the project's
+/// `[topes] intento_tope_s`, the same value a dev attempt gets
+/// (DEV-VIDA-INTENTO point 4); the default when the project cannot be read.
+fn tope_intento(entry: &Value) -> f64 {
+    entry
+        .get("project")
+        .and_then(Value::as_str)
+        .and_then(|p| proyecto::leer(Path::new(p)).ok())
+        .map_or_else(
+            || relay_config::topes::Topes::default().intento_tope_s,
+            |c| c.topes.intento_tope_s,
+        )
+}
 
 /// Records a failed lens (no verdict) and closes the round if it was last.
 fn caer(
@@ -2061,6 +2174,11 @@ mod pruebas {
             cuando: "2026-12-19 00:00 +0000".to_string(),
             ..relay_avisos::testkit::EntornoFalso::default()
         }
+    }
+
+    /// A stop that always proves: the tests below never reach a real session.
+    fn no_detener(_: &Value) -> Result<(), String> {
+        Ok(())
     }
 
     /// A management/inbox, an app checkout and the request's worktree.
@@ -2515,7 +2633,7 @@ mod pruebas {
         )
         .unwrap();
         let estado = |_: &Value| Viveza::Muerta;
-        procesar(&c.root, &estado, &entorno(), &GitCli, 1.0);
+        procesar(&c.root, &estado, &no_detener, &entorno(), &GitCli, 1.0);
         let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
         let revs = relay_log::consultas::revisiones_de(&base, "P-1");
         assert_eq!(revs.len(), 1);
@@ -2537,50 +2655,88 @@ mod pruebas {
         assert!(linea.contains("revisión caída"), "{linea}");
     }
 
-    // (d2) una sesión ocupada no se corta mientras vive su head: pasado el
-    // tope sigue esperando (REVISION-ANTES-DE-FIRMA). El head nuevo o el
-    // cierre del pedido la retiran, no un plazo.
+    // (d2) una revisión colgada que el harness reporta viva no ocupa el cupo
+    // para siempre: pasado `[topes] intento_tope_s` (el mismo tope de vida de
+    // un dev) la sesión se detiene por el camino de producto y la ronda
+    // registra la caída. Antes se esperaba sin plazo mientras el head viviera.
     #[test]
-    fn una_sesion_ocupada_no_se_corta_mientras_vive_su_head() {
+    fn una_sesion_viva_pasado_el_tope_se_detiene_y_se_retira() {
+        let c = caso(Some(CONFIG));
+        std::fs::write(
+            c.project.join(".agent-relay/proyecto.toml"),
+            format!(
+                "gestion = '{}'\nui = false\n{CONFIG}[topes]\nintento_tope_s = 100\n",
+                c.gestion
+            ),
+        )
+        .unwrap();
+        let h = head('a');
+        sembrar_pedido(&c, &h);
+        let ts = reclamo(
+            &c,
+            &h,
+            LENTE_INVERSO,
+            &[LENTE_INVERSO],
+            "2026-12-19T00:00:00Z",
+        );
+        let estado = |_: &Value| Viveza::Viva;
+        let pedidas: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());
+        let detener = |e: &Value| {
+            pedidas.borrow_mut().push(texto(e, "id").to_string());
+            Ok(())
+        };
+        // Bajo el tope se espera y el reclamo sigue.
+        procesar(&c.root, &estado, &detener, &entorno(), &GitCli, ts + 99.0);
+        assert!(revisiones(&c).is_empty());
+        assert!(cola(&c)
+            .iter()
+            .any(|e| e.suffix.ends_with(relay_log::CLAIM_SUFFIX)));
+        // Pasado el tope: se detiene la sesión y se retira la entrada.
+        procesar(&c.root, &estado, &detener, &entorno(), &GitCli, ts + 101.0);
+        assert_eq!(pedidas.into_inner(), vec![id("P-1", &h, LENTE_INVERSO)]);
+        let revs = revisiones(&c);
+        assert_eq!(revs.len(), 1);
+        assert!(
+            revs[0]
+                .motivo
+                .as_deref()
+                .unwrap_or("")
+                .contains("tope de vida"),
+            "{revs:?}"
+        );
+        assert!(cola(&c)
+            .iter()
+            .all(|e| !e.suffix.ends_with(relay_log::CLAIM_SUFFIX)));
+    }
+
+    // (d2b) una parada sin prueba conserva el reclamo (como detener_ronda):
+    // retirarlo dejaría la sesión viva sin dueño.
+    #[test]
+    fn una_parada_sin_prueba_conserva_el_reclamo() {
         let c = caso(Some(CONFIG));
         let h = head('a');
         sembrar_pedido(&c, &h);
-        let rid = id("P-1", &h, LENTE_INVERSO);
-        let datos = json!({
-            "id": rid, "rol": ROL, "revisado": "P-1", "head": h,
-            "lente": LENTE_INVERSO, "lentes": [LENTE_INVERSO],
-            "ticket": "T-1", "pm": "PM-1", "harness": "opencode",
-            "session": "ses_1", "status": "launching",
-            "expected": dir(&c.root).join("no-existe.json").to_string_lossy(),
-        });
-        let cuando = "2026-12-19T00:00:00Z";
-        reserva::escribir(
-            &c.root,
-            &qdir(&c.root).join(format!("{rid}.json.claim")),
-            &datos,
-            cuando,
-        )
-        .unwrap();
-        let ts = relay_core::tiempo::parsear_iso(cuando).unwrap();
+        let ts = reclamo(
+            &c,
+            &h,
+            LENTE_INVERSO,
+            &[LENTE_INVERSO],
+            "2026-12-19T00:00:00Z",
+        );
         let estado = |_: &Value| Viveza::Viva;
-        procesar(&c.root, &estado, &entorno(), &GitCli, ts + 10.0);
+        let detener = |_: &Value| Err("sin prueba".to_string());
         procesar(
             &c.root,
             &estado,
+            &detener,
             &entorno(),
             &GitCli,
-            ts + LIMITE_REVISION_S + 1.0,
+            ts + 100_000.0,
         );
-        let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
-        let revs = relay_log::consultas::revisiones_de(&base, "P-1");
-        assert!(revs.is_empty(), "a live review is not cut: {revs:?}");
-        drop(base);
-        let cola = cola(&c);
-        assert!(
-            cola.iter()
-                .any(|e| e.suffix.ends_with(relay_log::CLAIM_SUFFIX)),
-            "its claim stays"
-        );
+        assert!(revisiones(&c).is_empty());
+        assert!(cola(&c)
+            .iter()
+            .any(|e| e.suffix.ends_with(relay_log::CLAIM_SUFFIX)));
     }
 
     /// Writes a launched claim for `lente` of `P-1` at `h`, waiting on
@@ -2592,6 +2748,7 @@ mod pruebas {
             "lente": lente, "lentes": lentes,
             "ticket": "T-1", "pm": "PM-1", "harness": "opencode",
             "session": format!("ses_{lente}"), "status": "launching",
+            "project": c.project.to_string_lossy(),
             "expected": dir(&c.root).join(format!("{rid}.json")).to_string_lossy(),
         });
         reserva::escribir(
@@ -2637,7 +2794,14 @@ mod pruebas {
             "2026-12-19T00:00:00Z",
         );
         let estado = |_: &Value| Viveza::Viva;
-        procesar(&c.root, &estado, &entorno(), &GitCli, ts + 10.0);
+        procesar(
+            &c.root,
+            &estado,
+            &no_detener,
+            &entorno(),
+            &GitCli,
+            ts + 10.0,
+        );
         assert!(revisiones(&c).is_empty(), "an idle session is waited on");
         assert!(cola(&c)
             .iter()
@@ -2658,8 +2822,22 @@ mod pruebas {
             "2026-12-19T00:00:00Z",
         );
         let estado = |_: &Value| Viveza::Muerta;
-        procesar(&c.root, &estado, &entorno(), &GitCli, ts + 10.0);
-        procesar(&c.root, &estado, &entorno(), &GitCli, ts + 20.0);
+        procesar(
+            &c.root,
+            &estado,
+            &no_detener,
+            &entorno(),
+            &GitCli,
+            ts + 10.0,
+        );
+        procesar(
+            &c.root,
+            &estado,
+            &no_detener,
+            &entorno(),
+            &GitCli,
+            ts + 20.0,
+        );
         let revs = revisiones(&c);
         assert_eq!(revs.len(), 1, "one failure, not one per tick");
         assert!(revs[0]
@@ -2688,12 +2866,26 @@ mod pruebas {
                 Viveza::Viva
             }
         };
-        procesar(&c.root, &estado, &entorno(), &GitCli, ts + 10.0);
+        procesar(
+            &c.root,
+            &estado,
+            &no_detener,
+            &entorno(),
+            &GitCli,
+            ts + 10.0,
+        );
         let revs = revisiones(&c);
         assert_eq!(revs.len(), 1, "{revs:?}");
         assert_eq!(revs[0].lente, LENTE_INVERSO);
         escribir_veredicto(&c, &h, LENTE_COMPORTAMIENTO);
-        procesar(&c.root, &estado, &entorno(), &GitCli, ts + 20.0);
+        procesar(
+            &c.root,
+            &estado,
+            &no_detener,
+            &entorno(),
+            &GitCli,
+            ts + 20.0,
+        );
         let revs = revisiones(&c);
         assert_eq!(revs.len(), 2, "{revs:?}");
         assert!(
@@ -2720,6 +2912,7 @@ mod pruebas {
         procesar(
             &c.root,
             &estado,
+            &no_detener,
             &entorno(),
             &GitCli,
             ts + LIMITE_REVISION_S + 1.0,
@@ -3267,6 +3460,7 @@ mod pruebas {
         procesar(
             &c.root,
             &|_: &Value| Viveza::Muerta,
+            &no_detener,
             &entorno(),
             &GitCli,
             tarde,
@@ -3292,6 +3486,7 @@ mod pruebas {
         procesar(
             &c.root,
             &|_: &Value| Viveza::Muerta,
+            &no_detener,
             &entorno(),
             &GitCli,
             ts + 10.0,
@@ -3651,6 +3846,70 @@ mod pruebas {
         assert!(e.debida, "the wait expired");
     }
 
+    // REVISION-ANTES-DE-FIRMA: the delayed signature request reads the real
+    // launch entry (pm, gestion), so the encargo keeps the report path and
+    // the report's criteria; the receipt alone carries neither.
+    #[test]
+    fn el_encargo_de_firma_conserva_la_ruta_del_reporte_y_sus_criterios() {
+        let c = caso(Some(CONFIG));
+        let h = head('a');
+        lanzar_p1(&c);
+        sembrar_pedido(&c, &h);
+        pr_abierta(&c, &h);
+        votar(
+            &c,
+            &h,
+            &[
+                (LENTE_INVERSO, "ok", "high", json!([])),
+                (LENTE_COMPORTAMIENTO, "ok", "high", json!([])),
+            ],
+            &GitCli,
+        );
+        // The receipt carries the presign mark already (no second presign)
+        // but no gestion: only the launch entry names it.
+        let mut datos = Map::new();
+        datos.insert("prefirma".into(), json!({"avisos": []}));
+        relay_request::recibo_escritor::actualizar(
+            &c.root,
+            "P-1",
+            &relay_request::recibo_escritor::Cambio {
+                datos,
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+        std::fs::create_dir_all(c.root.join(".agent-relay")).unwrap();
+        std::fs::write(
+            c.root.join(".agent-relay/proyecto.toml"),
+            "[roles.po]\nbuzon = \"PO\"\n[roles.tecnica]\nbuzon = \"PO\"\n",
+        )
+        .unwrap();
+        let gestion = Path::new(&c.gestion);
+        std::fs::create_dir_all(gestion.join("epic-x/tickets")).unwrap();
+        std::fs::write(gestion.join("epic-x/tickets/T-1.md"), "# T-1\n").unwrap();
+        std::fs::create_dir_all(gestion.join("epic-x/reports")).unwrap();
+        let reporte = gestion.join("epic-x/reports/T-1.md");
+        std::fs::write(
+            &reporte,
+            "# T-1 · reporte\n\n## Criterios\n\n| punto | qué lo hace | test |\n\
+             |---|---|---|\n\
+             | C1 | espera_firma (revisores.rs::espera_firma) | la_firma_espera_la_ronda \
+             (revisores.rs::la_firma_espera_la_ronda) |\n",
+        )
+        .unwrap();
+        avisar_firmas(&c.root, &entorno(), &GitCli, 1_800_000_000.0);
+        let buzon = std::fs::read_to_string(c.root.join("PO.md")).unwrap();
+        // The path may be shortened by the one-line budget; its file name
+        // and the criteria table only exist when the entry named the gestion.
+        let nombre = reporte.file_name().unwrap().to_str().unwrap();
+        assert!(
+            buzon.contains("ver reporte") && buzon.contains(nombre),
+            "{buzon}"
+        );
+        assert!(buzon.contains("criterios: C1"), "{buzon}");
+    }
+
     // An approved head launches no lens: its pending round is discarded
     // before the launcher tick and no new round is enqueued.
     #[test]
@@ -3664,7 +3923,14 @@ mod pruebas {
         assert_eq!(pendientes(&c, &h), 2);
         aprobado(&c, &h);
         // The launcher tick prunes before walking the queue.
-        procesar(&c.root, &|_| Viveza::Muerta, &entorno(), &GitCli, 1.0);
+        procesar(
+            &c.root,
+            &|_| Viveza::Muerta,
+            &no_detener,
+            &entorno(),
+            &GitCli,
+            1.0,
+        );
         assert_eq!(pendientes(&c, &h), 0, "{:?}", cola(&c));
         assert!(lanzar_ronda(&c.root, "P-1", &h, &GitCli)
             .unwrap()

@@ -1,10 +1,11 @@
 //! Machine quota over live handles, with a fair share per project (RUST-51).
 //!
-//! Ports `core/records.py::puede_lanzar`: a machine-wide cap plus a fair
-//! share (`tope / projects`). The quota counts the handles the supervisor
-//! owns; pid files on disk only serve to adopt sessions on restart.
-//! Every decision is a pure function, so the Python bridges and the unit
-//! double answer the same without spawning anything.
+//! Ports `core/records.py::puede_lanzar` as the machine cap ([`admite`],
+//! resources plus every live handle) and the fair share ([`reparto`]): a
+//! machine-wide cap plus a fair share (`tope / projects`). The quota counts
+//! the handles the supervisor owns; pid files on disk only serve to adopt
+//! sessions on restart. Every decision is a pure function, so the Python
+//! bridges and the unit double answer the same without spawning anything.
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
@@ -147,27 +148,6 @@ fn numero_tras(linea: &str, prefijo: &str) -> Option<u64> {
     linea
         .strip_prefix(prefijo)
         .and_then(|resto| resto.trim().trim_end_matches('.').parse().ok())
-}
-
-/// `(puede, motivo)`: resources first, then the machine cap plus fair share.
-///
-/// `conteo` maps each known project to its live handles; `demanda` tells
-/// which projects wait for a slot. `yo` must be one of the counted
-/// projects; an unknown `yo` counts zero live. Disk and memory refuse before
-/// the quota so a full disk or an OOM never takes another launch.
-pub fn puede_lanzar(
-    tope: usize,
-    conteo: &HashMap<String, usize>,
-    yo: &str,
-    demanda: &dyn Fn(&str) -> bool,
-    recursos: &Recursos,
-    disco_min_gb: f64,
-) -> (bool, Option<String>) {
-    let total: usize = conteo.values().sum();
-    if let (false, motivo) = admite(tope, total, recursos, disco_min_gb) {
-        return (false, motivo);
-    }
-    reparto(tope, total, conteo, yo, demanda)
 }
 
 /// `(puede, motivo)` of the machine itself, before any fair share: the

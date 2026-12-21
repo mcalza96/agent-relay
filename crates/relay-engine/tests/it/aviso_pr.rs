@@ -61,6 +61,51 @@ fn llamar(root: &Path, entry: &Value, data: &Value) -> Option<String> {
     .unwrap()
 }
 
+/// REVISION-ANTES-DE-FIRMA: the request waits for EVERY order of the PR at
+/// the head, the same reader `aprobar::revisores_listos` uses, not only the
+/// order that asked. One order still missing a lens keeps the notice back;
+/// its second verdict lets it go.
+#[test]
+fn la_espera_cubre_todos_los_pedidos_de_la_pr() {
+    let d = repo();
+    let p = d.app();
+    con_revisores(p, "");
+    let base = commit(p, "a.txt", "uno\n");
+    let head = commit(p, "b.txt", "dos\n");
+    let inbox = tempfile::tempdir().unwrap();
+    let root = inbox.path();
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    let (t1, t2) = ("T-1--PM-x--1", "T-2--PM-x--1");
+    sembrar_pedido(root, p, t1, 9, &head);
+    sembrar_pedido(root, p, t2, 9, &head);
+    for lente in ["inverso", "comportamiento"] {
+        revisado(root, t1, &head, lente);
+    }
+    let entry = json!({"id": t1, "project": p.to_str().unwrap(), "base": base, "pm": "PM-x"});
+    let data = json!({"pr": 9, "pr_head": head, "pr_repo": "o/r", "project": p.to_str().unwrap()});
+    let git = GitCli;
+    let entorno = entorno();
+    let aviso = Aviso {
+        root,
+        entry: &entry,
+        data: &data,
+        git: &git,
+        entorno: &entorno,
+        prefirma: Some("prefirma: ok"),
+    };
+    assert_eq!(
+        avisar(&aviso).unwrap(),
+        None,
+        "T-2 still waits for its lenses: {}",
+        buzones(root)
+    );
+    assert!(buzones(root).is_empty(), "{}", buzones(root));
+    for lente in ["inverso", "comportamiento"] {
+        revisado(root, t2, &head, lente);
+    }
+    assert!(avisar(&aviso).unwrap().is_some(), "{}", buzones(root));
+}
+
 #[test]
 fn avisa_una_vez_por_head() {
     let d = repo();

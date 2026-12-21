@@ -195,39 +195,38 @@ pub fn puede(
     crate::cupo::admite(tope(), total, recursos, relay_avisos::disco::minimo())
 }
 
-/// The dev fair share of `gestion` with reviewers set aside: they hold
-/// machine slots (the machine cap is `admite`, checked before) but never
-/// the dev share. `vivos_dev_local` is this gestion's live devs.
+/// The dev fair share of `yo` with reviewers set aside: they hold machine
+/// slots (`total` counts every live handle) but never the dev share.
+/// `vivos` answers one gestion's live handles from its inbox; each count
+/// keeps only the devs. `demanda` tells which projects wait for a slot.
+/// The one rule: the launcher and the launchable projection both call it.
 pub fn reparto_dev(
-    gestion: &Path,
-    vivos_dev_local: usize,
-    corriendo: &dyn Fn(&Value) -> Option<bool>,
+    tope: usize,
+    gestiones: &[PathBuf],
+    yo: &Path,
+    vivos: &dyn Fn(&Path) -> Vec<Value>,
+    demanda: &dyn Fn(&str) -> bool,
 ) -> (bool, Option<String>) {
-    let yo = real(gestion);
-    let mut todas = gestiones();
+    let yo = real(yo);
+    let mut todas = gestiones.to_vec();
+    todas.sort();
+    todas.dedup();
     if !todas.contains(&yo) {
         todas = vec![yo.clone()];
     }
     let clave = |p: &Path| p.to_string_lossy().to_string();
     let mut total = 0;
-    let conteo: HashMap<String, usize> = todas
-        .iter()
-        .map(|g| {
-            let vivos = vivos_en(&g.join("inbox"), corriendo);
-            total += vivos.len();
-            let n = if *g == yo {
-                vivos_dev_local
-            } else {
-                vivos
-                    .iter()
-                    .filter(|e| !crate::revisores::es_revision(e))
-                    .count()
-            };
-            (clave(g), n)
-        })
-        .collect();
-    let yo_s = clave(&yo);
-    crate::cupo::reparto(tope(), total, &conteo, &yo_s, &demanda())
+    let mut conteo: HashMap<String, usize> = HashMap::new();
+    for g in &todas {
+        let vivos = vivos(g);
+        total += vivos.len();
+        let devs = vivos
+            .iter()
+            .filter(|e| !crate::revisores::es_revision(e))
+            .count();
+        conteo.insert(clave(g), devs);
+    }
+    crate::cupo::reparto(tope, total, &conteo, &clave(&yo), demanda)
 }
 
 /// Reviewer sessions this project may run at once outside the dev fair
@@ -243,7 +242,7 @@ pub fn cupo_revisores(project: &Path) -> usize {
 /// Demand of another gestion as the quota reads it: the memoized launchable
 /// rows, computed when stale (#1369). `|_| true` read every idle project as
 /// waiting and held each one at its fair share.
-fn demanda() -> impl Fn(&str) -> bool {
+pub(crate) fn demanda() -> impl Fn(&str) -> bool {
     let casa = relay_core::entorno::agent_relay_dir();
     let memo = std::env::temp_dir().join("agent-relay-demanda-memo");
     let turno = crate::contexto::turno_actual(casa.as_deref());
@@ -265,7 +264,8 @@ fn demanda() -> impl Fn(&str) -> bool {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::cupo_revisores;
+    use super::{cupo_revisores, reparto_dev};
+    use std::path::Path;
 
     #[test]
     fn the_review_lane_defaults_to_one_round() {
@@ -282,5 +282,33 @@ mod tests {
         assert_eq!(cupo_revisores(p), 3, "una ronda con la lente de zona");
         escribir("[revisores]\nn = 2\nlentes = [\"a\", \"b\"]\ncupo = 5\n");
         assert_eq!(cupo_revisores(p), 5, "el cupo declarado manda");
+    }
+
+    // REVISION-ANTES-DE-FIRMA (addendum): a reviewer holds a machine slot
+    // but never the dev fair share. The projection and the launcher read
+    // this one rule instead of each counting for itself.
+    #[test]
+    fn reviewers_hold_machine_slots_but_not_the_dev_share() {
+        let gestiones = vec![
+            std::path::PathBuf::from("/a-gestion"),
+            std::path::PathBuf::from("/b-gestion"),
+        ];
+        let vivos = |g: &Path| -> Vec<serde_json::Value> {
+            let revisor = serde_json::json!({"id": "REV-T-1--abcdef--inverso", "rol": "revisor"});
+            if g == Path::new("/a-gestion") {
+                vec![revisor.clone(), revisor]
+            } else {
+                vec![serde_json::json!({"id": "B--PM-x--1"})]
+            }
+        };
+        let demanda = |g: &str| g == "/b-gestion";
+        // a has two reviewers and no dev: its dev share is free, so it
+        // launches even while b waits.
+        let (puede, razon) = reparto_dev(4, &gestiones, Path::new("/a-gestion"), &vivos, &demanda);
+        assert!(puede, "{razon:?}");
+        // The same reviewers still count against the machine cap.
+        let (puede, razon) = reparto_dev(3, &gestiones, Path::new("/a-gestion"), &vivos, &demanda);
+        assert!(!puede);
+        assert!(razon.unwrap_or_default().contains("sin cupo"));
     }
 }

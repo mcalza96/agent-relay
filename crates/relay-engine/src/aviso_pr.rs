@@ -109,27 +109,24 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     if merge_decision(&facts) == Decision::Enqueue {
         return Ok(None);
     }
-    // REVISION-ANTES-DE-FIRMA: the request waits for the round of this head,
-    // or for `[revisores] espera_max_min` to run out. The clock and the lens
-    // selection are the round's own reader, never a copy here.
-    let pedido = campo(entry, "id");
-    let espera = cfg
-        .as_ref()
-        .and_then(|c| c.revisores.as_ref())
-        .and_then(|r| {
-            crate::revisores::espera_firma(
-                &crate::revisores::EsperaHead {
-                    root: a.root,
-                    project,
-                    pedido,
-                    head,
-                    cfg: r,
-                    zonas,
-                    git: a.git,
-                },
-                relay_core::entorno::epoch_now(),
-            )
-        });
+    // REVISION-ANTES-DE-FIRMA: the request waits for the round of every order
+    // of this PR at this head, or for `[revisores] espera_max_min` to run out.
+    // The clock, the lens selection and the PR's orders are the round's own
+    // reader ([`crate::revisores::espera_de_pr`]), never a copy here.
+    let espera = cfg.as_ref().and_then(|c| c.revisores.as_ref()).map(|r| {
+        crate::revisores::espera_de_pr(
+            &crate::revisores::EsperaPrHead {
+                root: a.root,
+                project,
+                pr,
+                head,
+                cfg: r,
+                zonas,
+                git: a.git,
+            },
+            relay_core::entorno::epoch_now(),
+        )
+    });
     if espera.as_ref().is_some_and(|e| !e.debida) {
         return Ok(None);
     }
@@ -191,10 +188,15 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
             texto.push_str(tabla);
         }
         // Each lens's verdict and blocking findings, and the lenses that did
-        // not answer: the signer reads them before deciding.
+        // not answer: the signer reads them before deciding. One block per
+        // order of the PR, as the wait read them.
         if let Some(e) = &espera {
-            texto.push_str("\n\n");
-            texto.push_str(&crate::revisores::resumen_firma(a.root, pedido, head, e));
+            for (pedido, ronda) in &e.esperas {
+                texto.push_str("\n\n");
+                texto.push_str(&crate::revisores::resumen_firma(
+                    a.root, pedido, head, ronda,
+                ));
+            }
         }
         let texto = match &marca_previa {
             Some(m) => format!("{} · {m}", texto.trim()),

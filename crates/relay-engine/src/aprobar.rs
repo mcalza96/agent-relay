@@ -300,41 +300,27 @@ fn revisores_listos(
         .map(|f| f.zonas.as_slice())
         .unwrap_or(&[]);
     let ahora = relay_core::entorno::epoch_now();
-    let mut faltan: Vec<String> = Vec::new();
-    let mut restan = 0u64;
-    for pedido in recibos::pedidos_de_pr(a.root, a.pr) {
-        let Some(e) = crate::revisores::espera_firma(
-            &crate::revisores::EsperaHead {
-                root: a.root,
-                project,
-                pedido: &pedido,
-                head: a.sha,
-                cfg: rev,
-                zonas,
-                git: a.git,
-            },
-            ahora,
-        ) else {
-            continue;
-        };
-        if e.debida {
-            continue;
-        }
-        for lente in e.faltan {
-            if !faltan.contains(&lente) {
-                faltan.push(lente);
-            }
-        }
-        restan = restan.max(e.restan_min);
-    }
-    if faltan.is_empty() {
+    let e = crate::revisores::espera_de_pr(
+        &crate::revisores::EsperaPrHead {
+            root: a.root,
+            project,
+            pr: a.pr,
+            head: a.sha,
+            cfg: rev,
+            zonas,
+            git: a.git,
+        },
+        ahora,
+    );
+    if e.faltan.is_empty() {
         return Ok(());
     }
     Err(format!(
         "revisión antes de firma: la ronda del head {} aún no termina; faltan {}; \
-         quedan {restan} min ([revisores] espera_max_min). \
+         quedan {} min ([revisores] espera_max_min). \
          Firma igual con --sin-revisores \"<motivo>\"",
         &a.sha[..12],
-        faltan.join(", "),
+        e.faltan.join(", "),
+        e.restan_min,
     ))
 }

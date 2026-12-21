@@ -39,19 +39,6 @@ pub fn marca_de_recibo(data: &Value) -> Option<String> {
     })
 }
 
-/// Appends the compact mark with ` · `; one line, never details.
-pub fn texto_con(texto: &str, s: &Salida) -> String {
-    let Some(m) = marca(s) else {
-        return texto.to_string();
-    };
-    let t = texto.trim();
-    if t.is_empty() {
-        m
-    } else {
-        format!("{t} · {m}")
-    }
-}
-
 /// The PR returns to its PM with the literal finding; never to the PO.
 /// It opens an obligation on `pr:<repo>#<N>@<head>` (PR-AVISO-OBLIGACION):
 /// the ack never closes it, a new registered head, the merge or the close

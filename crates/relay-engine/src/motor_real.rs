@@ -1104,7 +1104,6 @@ impl PasoMotor<'_> {
             tienda: relay_harness::fabrica::tienda(),
             candado: None,
             candado_maquina: None,
-            vivos_dev: 0,
             vivos_revisores: 0,
         };
         let pendiente = !crate::lanzador::elegir::cola_pendiente(inbox).is_empty();

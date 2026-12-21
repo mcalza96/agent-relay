@@ -575,8 +575,8 @@ pub fn measures(f: &Fuente) -> Vec<Medida> {
                 r.per_lens(|l| r.written(l).percent()),
                 r.complete_heads().percent()
             ),
-            "pares (head medido, lente de [revisores]) con un Revisado; \
-             completo: el head con veredicto de todas sus lentes"
+            "pares esperados (head medido, lente de [revisores]), con Revisado o sin él; \
+             completo: heads medidos, con veredicto de todas sus lentes o sin él"
                 .to_string(),
             since.clone(),
         ),

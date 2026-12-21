@@ -354,11 +354,9 @@ fn superseded_with_a_live_session_keeps_the_worktree_without_build_dirs() {
 // Criterion 7: the disk refusal names the resource, never «cupo lleno».
 #[test]
 fn the_disk_refusal_says_low_disk() {
-    let (_, reason) = relay_engine::cupo::puede_lanzar(
+    let (_, reason) = relay_engine::cupo::admite(
         10,
-        &std::collections::HashMap::from([("a-gestion".to_string(), 1)]),
-        "a-gestion",
-        &|_| false,
+        1,
         &relay_engine::cupo::Recursos {
             disco_libre_gb: 18.0,
             memoria_baja: false,

@@ -10,7 +10,7 @@
 
 use relay_core::entorno::Criador;
 use relay_core::testkit::{FakeProcess, FakeSpawner};
-use relay_engine::cupo::{puede_lanzar, reparto, Recursos};
+use relay_engine::cupo::{admite, reparto, Recursos};
 use relay_engine::lanzador::elegir::Candidato;
 use relay_engine::lanzador::reintento;
 use relay_engine::lanzador::uno::{uno, Resultado, Tick};
@@ -67,11 +67,9 @@ fn rechazo_por_disco_deja_plazo_y_al_recuperarse_permite() {
     let inbox = inbox(tmp.path());
     let mut conteo = HashMap::new();
     conteo.insert("g".to_string(), 0usize);
-    let (puede, razon) = puede_lanzar(
+    let (puede, razon) = admite(
         12,
-        &conteo,
-        "g",
-        &|_| false,
+        conteo.values().sum(),
         &Recursos {
             disco_libre_gb: 1.0,
             memoria_baja: false,
@@ -109,11 +107,9 @@ fn rechazo_por_disco_deja_plazo_y_al_recuperarse_permite() {
     )
     .is_some());
     // Con disco recuperado el permiso se da: el despertar lanza sin tick manual.
-    let (puede, _) = puede_lanzar(
+    let (puede, _) = admite(
         12,
-        &conteo,
-        "g",
-        &|_| false,
+        conteo.values().sum(),
         &Recursos {
             disco_libre_gb: 35.0,
             memoria_baja: false,
