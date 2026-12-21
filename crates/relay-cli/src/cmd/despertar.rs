@@ -615,9 +615,9 @@ mod tests {
         std::fs::write(
             casa.join("proyectos.toml"),
             format!(
-                "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
-                app.display(),
-                gestion.display()
+                "[[proyecto]]\nrepo = {}\ngestion = {}\n",
+                relay_core::testkit::repo::quoted_path(&app),
+                relay_core::testkit::repo::quoted_path(&gestion)
             ),
         )
         .expect("registro");

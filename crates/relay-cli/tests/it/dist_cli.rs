@@ -304,8 +304,8 @@ fn install_check_fails_when_an_installed_plugin_is_behind() {
     std::fs::write(
         plugins.join("installed_plugins.json"),
         format!(
-            r#"{{"version": 2, "plugins": {{"buzon-relay@agent-relay": [{{"scope": "project", "projectPath": "{}", "version": "0.3.0"}}]}}}}"#,
-            repo.display()
+            r#"{{"version": 2, "plugins": {{"buzon-relay@agent-relay": [{{"scope": "project", "projectPath": {}, "version": "0.3.0"}}]}}}}"#,
+            relay_core::testkit::repo::quoted_path(&repo)
         ),
     )
     .expect("installed");

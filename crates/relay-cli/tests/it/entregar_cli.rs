@@ -5,7 +5,7 @@
 //! the «No retires manualmente» trailer); the snapshots below pin the Rust
 //! side. No `unwrap`/`expect`: failures are asserted.
 
-use relay_core::testkit::repo::{Builder, Repo};
+use relay_core::testkit::repo::{escaped_path, Builder, Repo};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -134,11 +134,14 @@ impl Mundo {
         )
         .map_err(|e| e.to_string())?;
         correr(shims.path(), "chmod", &["755", "python3"])?;
-        let ruta = format!(
-            "{}:{}",
-            shims.path().display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
+        let mut rutas = vec![shims.path().to_path_buf()];
+        rutas.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
+        let ruta = std::env::join_paths(rutas)
+            .map_err(|e| e.to_string())?
+            .to_string_lossy()
+            .into_owned();
         Ok((ruta, shims))
     }
 
@@ -394,7 +397,7 @@ fn revisar_green_real_entregar_reuses_the_verdict() -> Result<(), String> {
         m.app.join(".agent-relay").join("proyecto.toml"),
         format!(
             "gate_entrega = [\"exit 1\"]\ngate_reglas = \"echo regla >> '{}'\"\n",
-            contador.display()
+            escaped_path(&contador)
         ),
     )
     .map_err(|e| e.to_string())?;
@@ -1062,7 +1065,7 @@ fn probar_runs_and_registers_the_selection_so_entregar_reuses_it() -> Result<(),
          grafo = \"ninguno\"\n\
          por_unidad = \"{{unidad}}\"\n\
          todas = \"todas\"\n",
-        corridas = corridas.display(),
+        corridas = escaped_path(&corridas),
     );
     let sha = m.config_en_worktree(&config)?;
     // 1. Corre la selección declarada (una fase no-cargo) y la registra.
@@ -1149,7 +1152,7 @@ fn probar_reuses_the_gate_green_of_the_tree_without_running() -> Result<(), Stri
          grafo = \"ninguno\"\n\
          por_unidad = \"{{unidad}}\"\n\
          todas = \"todas\"\n",
-        corridas = corridas.display(),
+        corridas = escaped_path(&corridas),
     );
     let sha = m.config_en_worktree(&config)?;
     let arbol = m.arbol(&sha);

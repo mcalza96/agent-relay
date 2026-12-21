@@ -24,6 +24,28 @@ fn failure(e: impl std::fmt::Display) -> ErrorFixture {
     ErrorFixture(e.to_string())
 }
 
+/// A path as a quoted TOML basic-string / JSON string literal: the
+/// slash-spelled form of `crate::fs::ruta_externa`, escaped by the JSON
+/// serializer. A hand-written `"{path}"` breaks on Windows, where `\U`
+/// is not a valid escape in either format.
+#[must_use]
+pub fn quoted_path(path: &Path) -> String {
+    serde_json::to_string(&crate::fs::ruta_externa(path)).unwrap_or_default()
+}
+
+/// The escaped content of [`quoted_path`] (no surrounding quotes), for
+/// embedding a path inside an already-quoted TOML/JSON string, such as a
+/// shell command in a `gate = "..."` value.
+#[must_use]
+pub fn escaped_path(path: &Path) -> String {
+    let quoted = quoted_path(path);
+    quoted
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or_default()
+        .to_string()
+}
+
 /// One entry of the template tree: a directory (including empty ones, which
 /// git needs: `refs/heads`, `objects/pack`, ...) or a file.
 enum Entry {
@@ -510,7 +532,8 @@ pub mod git {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use super::{template_build_count, Builder, Repo};
+    use super::{escaped_path, quoted_path, template_build_count, Builder, Repo};
+    use std::path::Path;
 
     #[test]
     fn two_repos_are_independent() {
@@ -555,6 +578,24 @@ mod tests {
         let head = repo.git(&["rev-parse", "HEAD"]).unwrap();
         assert_eq!(head, repo.head());
         assert!(repo.git(&["log", "--format=%s"]).unwrap().contains("more"));
+    }
+
+    #[test]
+    fn quoted_path_round_trips_a_windows_shaped_path_in_toml_and_json() {
+        // A synthetic drive-shaped path (not a real temp dir): on Windows
+        // `ruta_externa` spells it with slashes; elsewhere the serializer
+        // escapes every backslash. Either way both formats read it back.
+        let path = Path::new("C:\\Users\\someone\\Temp\\con \"comillas\"\\ficha");
+        let expected = crate::fs::ruta_externa(path);
+        let parsed: String = serde_json::from_str(&quoted_path(path)).unwrap();
+        assert_eq!(parsed, expected);
+        let toml: toml::Value = toml::from_str(&format!("ruta = {}\n", quoted_path(path))).unwrap();
+        assert_eq!(toml["ruta"].as_str(), Some(expected.as_str()));
+        assert_eq!(
+            escaped_path(path),
+            quoted_path(path)[1..quoted_path(path).len() - 1]
+        );
+        assert!(escaped_path(path).contains("\\\""), "inner quotes escaped");
     }
 
     #[test]
