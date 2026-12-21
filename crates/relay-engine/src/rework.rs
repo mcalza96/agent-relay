@@ -82,6 +82,7 @@ pub struct Hallazgo {
 /// El último `Revisado` de una lente.
 struct UltimoRevisado {
     lente: String,
+    head: String,
     n_blocking: u32,
 }
 
@@ -151,6 +152,7 @@ fn ultimos_revisados(root: &Path, pedido: &str) -> Result<Vec<UltimoRevisado>, S
             lente.clone(),
             UltimoRevisado {
                 lente,
+                head: texto(&c, "head").to_string(),
                 n_blocking: u32::try_from(c.get("n_blocking").and_then(Value::as_u64).unwrap_or(0))
                     .unwrap_or(u32::MAX),
             },
@@ -182,9 +184,32 @@ fn lineas_de_hallazgo(motivo: &str) -> Vec<Hallazgo> {
     salida
 }
 
+/// Los hallazgos `blocking` de una lente leídos del archivo de veredicto
+/// que la ronda escribió (`REV-<pedido>--<head12>--<lente>.json`, por el
+/// lector único de `revisores`): la lente ya dio `archivo:línea` y
+/// evidencia ahí, así que el rework los lleva aunque la devolución que
+/// disparó la vuelta sea un texto libre del supervisor. `None` cuando el
+/// archivo no está o no trae ningún `blocking` de esa lente.
+fn hallazgos_del_archivo(root: &Path, pedido: &str, r: &UltimoRevisado) -> Option<Vec<Hallazgo>> {
+    let v = crate::revisores::veredicto_de(&crate::revisores::dir(root), pedido, &r.head, &r.lente)
+        .ok()?;
+    let hallazgos: Vec<Hallazgo> = v
+        .hallazgos
+        .iter()
+        .filter(|h| h.blocking)
+        .map(|h| Hallazgo {
+            lente: r.lente.clone(),
+            ubicacion: h.location(),
+            evidencia: h.evidence.clone(),
+        })
+        .collect();
+    (!hallazgos.is_empty()).then_some(hallazgos)
+}
+
 /// Los hallazgos `blocking` del último `Revisado` por lente, con
-/// `archivo:línea` y evidencia: la lente decide, la devolución aporta el
-/// detalle que su evento no guarda.
+/// `archivo:línea` y evidencia: primero el archivo de veredicto de la lente
+/// sobre el head devuelto; solo sin archivo, el detalle parseado del
+/// `motivo` de las devoluciones (el evento `Revisado` no lo guarda).
 pub fn hallazgos(root: &Path, pedido: &str) -> Result<Vec<Hallazgo>, String> {
     let bloqueantes: Vec<UltimoRevisado> = ultimos_revisados(root, pedido)?
         .into_iter()
@@ -205,6 +230,10 @@ pub fn hallazgos(root: &Path, pedido: &str) -> Result<Vec<Hallazgo>, String> {
     }
     let mut salida: Vec<Hallazgo> = Vec::new();
     for r in &bloqueantes {
+        if let Some(lista) = hallazgos_del_archivo(root, pedido, r) {
+            salida.extend(lista);
+            continue;
+        }
         match por_lente.remove(&r.lente) {
             Some(lista) => salida.extend(lista),
             None => salida.push(Hallazgo {
@@ -977,6 +1006,63 @@ mod pruebas {
                 },
             ]
         );
+    }
+
+    /// The lens's verdict file carries the blocking finding (`x.rs:10` +
+    /// evidence) even though the return that triggered the rework is free
+    /// text; without the file there is nothing to read (`None`), so the
+    /// caller falls back to parsing the motive.
+    #[test]
+    fn los_hallazgos_del_archivo_de_la_lente_llevan_ubicacion_y_evidencia() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let head = "a".repeat(40);
+        let dir_rev = crate::revisores::dir(root);
+        std::fs::create_dir_all(&dir_rev).expect("revisiones dir");
+        let archivo = dir_rev.join(format!(
+            "{}.json",
+            crate::revisores::id("T-1", &head, "comportamiento")
+        ));
+        std::fs::write(
+            &archivo,
+            serde_json::json!({
+                "pedido": "T-1",
+                "head_revisado": head,
+                "lente": "comportamiento",
+                "veredicto": "devuelve",
+                "hallazgos": [{
+                    "archivo": "x.rs", "linea": 10,
+                    "evidencia": "evidencia sintetica de la lente",
+                    "severity": "blocking",
+                }, {
+                    "archivo": "y.rs", "linea": 3,
+                    "evidencia": "hallazgo menor que no entra",
+                    "severity": "minor",
+                }],
+            })
+            .to_string(),
+        )
+        .expect("verdict file");
+        let r = UltimoRevisado {
+            lente: "comportamiento".to_string(),
+            head: head.clone(),
+            n_blocking: 1,
+        };
+        assert_eq!(
+            hallazgos_del_archivo(root, "T-1", &r),
+            Some(vec![Hallazgo {
+                lente: "comportamiento".to_string(),
+                ubicacion: "x.rs:10".to_string(),
+                evidencia: "evidencia sintetica de la lente".to_string(),
+            }])
+        );
+        // Without the file: nothing to read, the motive parse is the fallback.
+        let sin_archivo = UltimoRevisado {
+            lente: "inverso".to_string(),
+            head,
+            n_blocking: 1,
+        };
+        assert_eq!(hallazgos_del_archivo(root, "T-1", &sin_archivo), None);
     }
 
     fn base() -> crate::reencolar::Hechos {
