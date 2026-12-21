@@ -180,17 +180,25 @@ impl Puertas for Produccion {
         // close the push path runs, without a gate.
         if let Some(fuera) = fuera_de_la_cola(&project, pr) {
             return match fuera {
-                Fuera::Mergeada(merge) => match cerrar_merge(fila, &root, pr, &merge) {
-                    Ok(detalle) => (
-                        "ok".to_string(),
-                        if detalle.is_empty() {
-                            format!("F {merge} (PR #{pr} mergeada fuera de la cola)")
-                        } else {
-                            detalle
-                        },
-                    ),
-                    Err(e) => ("error".to_string(), primera(&e)),
-                },
+                Fuera::Mergeada(merge) => {
+                    // A hand merge lives on the forge first: its commit may
+                    // not exist in this repo yet, and the one close reads it
+                    // in `origin/main`. Bring main over before closing.
+                    if let Err(e) = traer_main(&GitCli, &project) {
+                        return salida_fetch(&e.to_string());
+                    }
+                    match cerrar_merge(fila, &root, pr, &merge) {
+                        Ok(detalle) => (
+                            "ok".to_string(),
+                            if detalle.is_empty() {
+                                format!("F {merge} (PR #{pr} mergeada fuera de la cola)")
+                            } else {
+                                detalle
+                            },
+                        ),
+                        Err(e) => ("error".to_string(), primera(&e)),
+                    }
+                }
                 Fuera::Cerrada(detalle) => ("reemplazado".to_string(), detalle),
             };
         }

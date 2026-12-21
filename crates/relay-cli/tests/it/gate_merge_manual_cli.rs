@@ -312,6 +312,15 @@ impl Mundo {
 #[test]
 fn a_hand_merged_pr_closes_its_order_without_a_gate_or_a_manual_close() {
     let m = Mundo::nuevo();
+    // The hand merge is on the forge (bare main already holds it) but this
+    // repo's `origin/main` still points at the pre-merge main: the gate's
+    // turn must bring main over before the one close can read the merge.
+    let antes = git(&m.home, &m.app, &["rev-parse", "HEAD^1"]);
+    git(
+        &m.home,
+        &m.app,
+        &["update-ref", "refs/remotes/origin/main", &antes],
+    );
     let (code, out, err) = m.ejecutar_gate();
     assert_eq!(code, 0, "stdout: {out}\nstderr: {err}");
     assert_eq!(m.fila_estado(), "ok", "the queue row closed: {out}");
