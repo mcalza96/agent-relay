@@ -1,6 +1,7 @@
 //! Nextest setup binary (TIEMPOS-SIN-TESTS, FLAKY-AVISO-REPETIDO): points
-//! the relay-cli and relay-gate suites at a scratch machine dir instead of
-//! the real `~/.agent-relay`.
+//! every test binary at a scratch machine dir instead of the real
+//! `~/.agent-relay` (SETUP-AISLADO-A-TODOS: the filter in
+//! `.config/nextest.toml` is `all()`, not a package list).
 //!
 //! nextest runs this before the matched tests (see `.config/nextest.toml`);
 //! the two lines appended to `$NEXTEST_ENV` are inherited by every test

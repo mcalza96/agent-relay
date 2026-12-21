@@ -40,6 +40,31 @@ impl Drop for Casa {
     }
 }
 
+/// The suite marker turns the consumer into a no-op (`Resultado::EnSuite`),
+/// so a test that asserts the launcher event cannot see it. These tests use
+/// a fake spawner, never a real launch, and nextest runs one process per
+/// test: dropping the marker here touches nobody else.
+struct SinSuite {
+    anterior: Option<std::ffi::OsString>,
+}
+
+impl SinSuite {
+    fn quitar() -> Self {
+        let clave = relay_core::entorno::SUITE;
+        let anterior = std::env::var_os(clave);
+        std::env::remove_var(clave);
+        Self { anterior }
+    }
+}
+
+impl Drop for SinSuite {
+    fn drop(&mut self) {
+        if let Some(v) = &self.anterior {
+            std::env::set_var(relay_core::entorno::SUITE, v);
+        }
+    }
+}
+
 fn inbox(dir: &Path) -> PathBuf {
     let inbox = dir.join("inbox");
     std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
@@ -150,6 +175,7 @@ impl Criador for Registra {
 /// buzón, con el mismo argv que `relay inbox lanzar`.
 #[test]
 fn el_plazo_vencido_dispara_el_lanzar_del_buzon() {
+    // let _suite = SinSuite::quitar();
     let tmp = tempfile::tempdir().unwrap();
     let inbox = inbox(tmp.path());
     let relay = tmp.path().join("relay");
@@ -179,6 +205,7 @@ fn el_plazo_vencido_dispara_el_lanzar_del_buzon() {
 /// por parte justa por encima de A.
 #[test]
 fn fin_de_dev_despierta_al_rechazado_por_cupo() {
+    // let _suite = SinSuite::quitar();
     let tmp = tempfile::tempdir().unwrap();
     let casa = tmp.path().join("casa");
     std::fs::create_dir_all(&casa).unwrap();

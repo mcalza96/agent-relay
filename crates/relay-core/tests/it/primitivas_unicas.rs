@@ -1251,6 +1251,60 @@ fn pide_el_binario(lineas: &[&str]) -> bool {
         .any(|l| l.contains(NEEDLE))
 }
 
+/// Value of a `clave = "valor"` TOML line, if it has that shape.
+fn valor_toml(linea: &str) -> Option<String> {
+    let resto = linea.split_once('=')?.1.trim();
+    Some(resto.strip_prefix('"')?.strip_suffix('"')?.to_string())
+}
+
+/// `filter` of every `[[profile.*.scripts]]` entry whose `setup` is `setup`.
+fn filtros_del_setup(texto: &str, setup: &str) -> Vec<Option<String>> {
+    let mut filtros = vec![];
+    let mut filtro = None;
+    let mut nombre: Option<String> = None;
+    for linea in texto.lines().map(str::trim) {
+        if linea.starts_with('[') {
+            if nombre.as_deref() == Some(setup) {
+                filtros.push(filtro.take());
+            }
+            filtro = None;
+            nombre = None;
+        } else if linea.starts_with("filter") {
+            filtro = valor_toml(linea);
+        } else if linea.starts_with("setup") {
+            nombre = valor_toml(linea);
+        }
+    }
+    if nombre.as_deref() == Some(setup) {
+        filtros.push(filtro);
+    }
+    filtros
+}
+
+/// SETUP-AISLADO-A-TODOS: the nextest isolation setup must cover every test
+/// binary (`filter = "all()"`), not a hand-picked package list. A package
+/// outside the filter inherits the real `~/.agent-relay`, and a test that
+/// spawns `relay` writes into the machine registry; the binary lock only
+/// catches the tests that name `CARGO_BIN_EXE_relay`.
+#[test]
+fn el_setup_de_aislamiento_cubre_todos_los_binarios_de_test() {
+    let texto = std::fs::read_to_string(workspace_root().join(".config/nextest.toml"))
+        .expect("read .config/nextest.toml");
+    let filtros = filtros_del_setup(&texto, "aislar-maquina");
+    assert!(
+        !filtros.is_empty(),
+        "no [[profile.*.scripts]] entry runs the aislar-maquina setup"
+    );
+    for filtro in filtros {
+        assert_eq!(
+            filtro.as_deref(),
+            Some("all()"),
+            "the isolation setup must cover every test binary: a package \
+             outside it inherits the real ~/.agent-relay"
+        );
+    }
+}
+
 /// El candado falla con un archivo nuevo que pide el binario, y falla si el
 /// trinquete trae un archivo que ya no lo pide.
 #[test]
