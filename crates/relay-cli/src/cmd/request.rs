@@ -587,14 +587,14 @@ fn estado_a_recibo(nombre: &str) -> Option<&'static str> {
 }
 
 /// The final state a receipt `status` names, if any (old spellings count:
-/// `dropped`/`descartado` are `discarded`, `cerrado` is `closed`).
+/// `dropped`/`descartado` are `discarded`, `cerrado` is `closed`). Built
+/// on `Estado::es_terminal` through the common legacy translator, the
+/// same road `relay_log::consultas::es_final` takes.
 fn final_de_recibo(tabla: &str) -> Option<Estado> {
-    match relay_log::consultas::normalizar(tabla) {
-        "closed" => Some(Estado::Cerrado),
-        "superseded" => Some(Estado::Devuelto),
-        "discarded" => Some(Estado::Descartado),
-        _ => None,
-    }
+    // Sufijo neutro: el veredicto terminal no depende de él (solo la
+    // traducción `blocked` sobre `Encolado` lo usa, y ambos no cierran).
+    let estado = Estado::desde_legacy(relay_log::consultas::normalizar(tabla), "").ok()?;
+    estado.es_terminal().then_some(estado)
 }
 
 /// Who wins a disagreement: a final receipt over a live projection
