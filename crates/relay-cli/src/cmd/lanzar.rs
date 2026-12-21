@@ -147,6 +147,11 @@ impl Ojos for OjosReales {
             return Vec::new();
         }
         let recibo = relay_log::receipt_at(&self.root, &self.pedido).unwrap_or_default();
+        // DETENER-ABORTA-SESION: a proven-stopped dev is never resumed for
+        // background work; its shells were stopped with the session.
+        if recibo.get("detencion").and_then(Value::as_str) == Some("detenido") {
+            return Vec::new();
+        }
         // Delivered/verified is not final, but the dev already delivered:
         // the engine's own reader groups it, no second list here.
         if relay_engine::reconciliar::abierto(&recibo)

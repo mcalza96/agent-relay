@@ -6,7 +6,10 @@
 //! `detener_arbol` drives an injected interrupt (the service double), so no
 //! process table is involved at all.
 
-use relay_harness::sesion::{arbol_sesiones, detener_arbol, hijas, Opencode};
+use relay_harness::sesion::{
+    arbol_sesiones, detener_arbol, detener_opencode_con, hijas, raices_bajo, ObservarSesion,
+    Opencode,
+};
 use rusqlite::Connection;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -280,6 +283,141 @@ fn a_parent_reactivated_after_the_pause_is_seen_and_stopped_by_one_call() {
             "ses-dev".to_string(),
             "ses-dev".to_string()
         ]
+    );
+}
+
+/// DETENER-ABORTA-SESION criterion 4: a busy service session with no
+/// `opencode run` process (the client already died) is aborted through
+/// the interrupt and the stop waits for it — and for its background shell
+/// child, whose completion would otherwise re-prompt the session into a
+/// new turn after the first interrupt. The double's shell survives the
+/// first kill and lands its result on the interrupted session (busy
+/// again); only the second pass, shell dead, proves the stop.
+#[test]
+fn a_busy_service_session_with_a_shell_child_is_aborted_and_awaited() {
+    let (dir, oc) = store();
+    let ruta = dir.path().join("opencode.db");
+    let vivo = RefCell::new(true);
+    let muertes = RefCell::new(0usize);
+    let interrupciones = RefCell::new(Vec::<String>::new());
+    let fijar = |busy: i64, idle: i64| {
+        let db = Connection::open(&ruta).unwrap();
+        db.execute(
+            "update session_v2 set time_busy=?1, time_idle=?2 where id='ses-dev'",
+            rusqlite::params![busy, idle],
+        )
+        .unwrap();
+    };
+    detener_opencode_con(
+        &oc,
+        "ses-dev",
+        &|s| {
+            interrupciones.borrow_mut().push(s.to_string());
+            // The double stops the turn it interrupts.
+            let db = Connection::open(&ruta).unwrap();
+            db.execute("update session_v2 set time_idle=time_busy where id=?1", [s])
+                .unwrap();
+            Ok(())
+        },
+        &|| None,
+        &|| {
+            if *vivo.borrow() {
+                // The shell's result lands on the idle session: busy again.
+                fijar(40, 30);
+                Some(vec![99])
+            } else {
+                Some(Vec::new())
+            }
+        },
+        &|pid| {
+            assert_eq!(pid, 99);
+            *muertes.borrow_mut() += 1;
+            if *muertes.borrow() >= 2 {
+                *vivo.borrow_mut() = false;
+            }
+        },
+        &|| Vec::new(),
+    )
+    .unwrap();
+    assert!(!*vivo.borrow(), "the shell child is dead");
+    assert!(
+        *muertes.borrow() >= 2,
+        "the stop waited out the surviving shell: {} kills",
+        muertes.borrow()
+    );
+    assert!(
+        !interrupciones.borrow().is_empty(),
+        "the busy session was interrupted through the harness"
+    );
+    assert!(
+        matches!(
+            oc.estado("ses-dev"),
+            Ok(relay_harness::sesion::Estado::Inactiva)
+        ),
+        "the session reads idle only at the end"
+    );
+}
+
+/// Fail-closed (criterion 2): with no readable store the stop cannot be
+/// proven, however quiet the doubles look.
+#[test]
+fn without_a_store_the_stop_is_unproven() {
+    let dir = tempfile::tempdir().unwrap();
+    let oc = Opencode::en(dir.path().join("falta.db"));
+    let err = detener_opencode_con(
+        &oc,
+        "ses-dev",
+        &|_| Ok(()),
+        &|| None,
+        &|| Some(Vec::new()),
+        &|_| {},
+        &|| Vec::new(),
+    )
+    .unwrap_err();
+    assert!(err.contains("no comprobable"), "{err}");
+    assert!(err.contains("repite"), "{err}");
+}
+
+fn fila(
+    pid: u32,
+    ppid: u32,
+    cwd: &str,
+    cmdline: &[&str],
+    zombie: bool,
+) -> relay_core::proceso::ProcesoInfo {
+    relay_core::proceso::ProcesoInfo {
+        pid,
+        ppid,
+        name: cmdline.first().copied().unwrap_or("x").to_string(),
+        exe: std::path::PathBuf::new(),
+        cmdline: cmdline.iter().map(|s| s.to_string()).collect(),
+        cwd: std::path::PathBuf::from(cwd),
+        environ: Vec::new(),
+        cpu_percent: 0.0,
+        rss_bytes: 0,
+        start_time: 0,
+        zombie,
+    }
+}
+
+/// `raices_bajo`: only the topmost shell trees under the worktree stop;
+/// the shared serve, our own chain and descendants, zombies and outsiders
+/// never do.
+#[test]
+fn raices_bajo_toma_solo_las_raices_del_worktree() {
+    let tabla = vec![
+        fila(100, 1, "/wt", &["zsh", "-c", "sleep"], false),
+        fila(101, 100, "/wt/sub", &["sleep"], false),
+        fila(102, 1, "/otro", &["zsh"], false),
+        fila(103, 1, "/wt", &["opencode", "serve"], false),
+        fila(104, 102, "/wt", &["cargo", "test"], false),
+        fila(106, 1, "/wt", &["zombie"], true),
+        fila(200, 1, "/wt", &["relay", "detener"], false),
+        fila(201, 200, "/wt", &["curl"], false),
+    ];
+    assert_eq!(
+        raices_bajo(&tabla, std::path::Path::new("/wt"), 200),
+        vec![100, 104]
     );
 }
 
