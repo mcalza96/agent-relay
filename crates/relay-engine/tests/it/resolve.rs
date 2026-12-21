@@ -149,3 +149,31 @@ fn resolve_approve_encola_por_el_punto_unico_y_deja_fila_de_gate() {
     assert_eq!(datos["Approved"]["source"], "supervisor");
     assert_eq!(datos["Approved"]["head"], json!(c.head));
 }
+
+/// Every resolve writes its own origin: an earlier resolve (any order) never
+/// makes the next one fail on `eventos.origen` UNIQUE (2026-12-21, #2230 and
+/// #2231 could not be resolved because one resolve existed already).
+#[test]
+fn un_resolve_previo_no_bloquea_el_siguiente() {
+    let c = caso();
+    escalado(&c);
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    base.execute(
+        "INSERT INTO eventos(pedido, intento, tipo, datos, actor, ts, origen)
+         VALUES ('OTRO-1', NULL, 'Nota', '{}', 'supervisor', '2026-12-20T00:00:00Z', 'resolve')",
+        [],
+    )
+    .unwrap();
+    drop(base);
+    resolver(
+        &c.root,
+        "T-1",
+        "discard",
+        Some("ya no se integra"),
+        &GitCli,
+        &FakeGitHub::default(),
+        Path::new("/no/existe/bin/relay"),
+    )
+    .unwrap();
+    assert_eq!(estado(&c), "Descartado");
+}
