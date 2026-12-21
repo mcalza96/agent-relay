@@ -397,8 +397,8 @@ mod pruebas {
 
     /// A project whose dev marker names `gestion`, with the three generated
     /// files (no `proyecto.toml`: the generated-tree hash is empty), one
-    /// registry row for `sesion` and an idle store row for it.
-    fn mundo(sesion: &str) -> (tempfile::TempDir, tempfile::TempDir, PathBuf) {
+    /// registry row for `registrada` and an idle store row for `en_tienda`.
+    fn mundo(registrada: &str, en_tienda: &str) -> (tempfile::TempDir, tempfile::TempDir, PathBuf) {
         let proyecto = tempfile::tempdir().expect("proyecto");
         let gestion = tempfile::tempdir().expect("gestion");
         let gitdir = proyecto.path().join(".gitdir");
@@ -425,23 +425,13 @@ mod pruebas {
         std::fs::create_dir_all(gestion.path().join(".sesiones")).expect("sesiones");
         std::fs::write(
             gestion.path().join(".sesiones/registro.jsonl"),
-            serde_json::json!({"sesion": sesion, "hash": "", "harness": "opencode"}).to_string()
+            serde_json::json!({"sesion": registrada, "hash": "", "harness": "opencode"})
+                .to_string()
                 + "\n",
         )
         .expect("registro");
         let db = gestion.path().join("opencode.db");
-        let base = rusqlite::Connection::open(&db).expect("db");
-        base.execute_batch(
-            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, time_archived INTEGER, \
-             time_busy INTEGER, time_idle INTEGER, title TEXT);",
-        )
-        .expect("tabla");
-        base.execute(
-            "INSERT INTO session_v2 VALUES (?1, NULL, 1, 2, 'PM-x')",
-            [sesion],
-        )
-        .expect("fila");
-        drop(base);
+        crate::despertar_fixture::sembrar_sesion_ociosa(&db, en_tienda);
         (proyecto, gestion, db)
     }
 
@@ -457,7 +447,7 @@ mod pruebas {
     /// Muerta for devs; `verificar` must accept it (it did before 346d23cf).
     #[test]
     fn una_sesion_registrada_inactiva_sin_proceso_pasa() {
-        let (proyecto, _gestion, db) = mundo("ses_ociosa");
+        let (proyecto, _gestion, db) = mundo("ses_ociosa", "ses_ociosa");
         let env = entorno(&db, "ses_ociosa");
         let arg = proyecto.path().to_string_lossy().into_owned();
         assert_eq!(ejecutar(&[arg], &env), 0);
@@ -467,12 +457,8 @@ mod pruebas {
     /// store does not know stays rejected.
     #[test]
     fn una_sesion_ausente_de_la_tienda_sigue_rechazando() {
-        let (proyecto, _gestion, db) = mundo("ses_ociosa");
+        let (proyecto, _gestion, db) = mundo("ses_ociosa", "ses_otra");
         let env = entorno(&db, "ses_ociosa");
-        let base = rusqlite::Connection::open(&db).expect("db");
-        base.execute("UPDATE session_v2 SET id = 'ses_otra'", [])
-            .expect("fila");
-        drop(base);
         let arg = proyecto.path().to_string_lossy().into_owned();
         assert_eq!(ejecutar(&[arg], &env), 1);
     }
