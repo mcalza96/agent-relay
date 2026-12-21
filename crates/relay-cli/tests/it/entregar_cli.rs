@@ -595,6 +595,64 @@ fn native_entregar_completes_on_green_evidence() -> Result<(), String> {
     Ok(())
 }
 
+/// [regla:sesion-ajena] (SESION-AJENA-VIVA): a foreign row in the store is
+/// not a live session. With a running turn the delivery refuses and names
+/// it; once its turn closes the same row lets the delivery pass. The dirty
+/// tree keeps its own guard in `validate`.
+#[test]
+fn sesion_ajena_solo_frena_con_turno_ocupado() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let dir = m.dir.to_string_lossy().to_string();
+    // The store's own session shape (`ses_…`): another harness's id is
+    // never judged by this store and stays fail-closed.
+    let db = tienda_de_sesiones(&m.base, &[("ses_ajena", dir.as_str(), "PM-x", 30, 20)])?;
+    let db_s = db.to_string_lossy().to_string();
+    let env = [("OPENCODE_DB", db_s.as_str())];
+    m.evidencia_verde(&m.arbol(&m.tip))?;
+    let sha = m.tip.clone();
+
+    let (rc, out, err) = m.entregar_env(ID, &["--commit", &sha, "--completo"], &env);
+    assert_eq!(rc, 2, "una sesión ocupada ajena rechaza: {out}{err}");
+    assert!(err.contains("[regla:sesion-ajena]"), "{err}");
+    assert!(err.contains("ses_ajena"), "{err}");
+
+    // The turn closes: the row stays in the store, the delivery passes.
+    let c = rusqlite::Connection::open(&db).map_err(|e| e.to_string())?;
+    c.execute(
+        "update session_v2 set time_idle = 40 where id = 'ses_ajena'",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+    drop(c);
+
+    let (rc, out, err) = m.entregar_env(ID, &["--commit", &sha, "--completo"], &env);
+    assert_eq!(rc, 0, "una sesión inactiva ajena no frena: {out}{err}");
+    let recibo: Value = serde_json::from_str(out.trim()).map_err(|e| format!("recibo: {e}"))?;
+    assert_eq!(recibo["status"], json!("delivered"), "{recibo}");
+    Ok(())
+}
+
+/// [regla:sesion-ajena] (SESION-AJENA-VIVA, criterion 2): freeing the idle
+/// foreign row does not weaken `validate`'s dirty-tree guard: an
+/// uncommitted write still refuses the delivery.
+#[test]
+fn arbol_sucio_sigue_frenando_con_sesion_ajena_inactiva() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let dir = m.dir.to_string_lossy().to_string();
+    let db = tienda_de_sesiones(&m.base, &[("ses_ajena", dir.as_str(), "PM-x", 20, 40)])?;
+    let db_s = db.to_string_lossy().to_string();
+    std::fs::write(m.dir.join("sin-commit.txt"), "x\n").map_err(|e| e.to_string())?;
+    let sha = m.tip.clone();
+    let (rc, out, err) = m.entregar_env(
+        ID,
+        &["--commit", &sha, "--completo"],
+        &[("OPENCODE_DB", db_s.as_str())],
+    );
+    assert_eq!(rc, 2, "el árbol sucio sigue frenando: {out}{err}");
+    assert!(err.contains("[regla:limpio]"), "{err}");
+    Ok(())
+}
+
 /// HEAD-UN-DUENO (D6, criterion 2): after a red gate the same attempt may
 /// re-deliver a new commit; the previous one is replaced and the new head's
 /// `Entregado` event records it on the live attempt.
@@ -776,6 +834,30 @@ fn tienda_de_sesion(dir: &Path) -> Result<PathBuf, String> {
         [],
     )
     .map_err(|e| e.to_string())?;
+    Ok(db)
+}
+
+/// Minimal opencode `session_v2` store: `(id, directorio, titulo, busy,
+/// idle)` per unarchived row.
+fn tienda_de_sesiones(
+    dir: &Path,
+    filas: &[(&str, &str, &str, i64, i64)],
+) -> Result<PathBuf, String> {
+    let db = dir.join("opencode.db");
+    let c = rusqlite::Connection::open(&db).map_err(|e| e.to_string())?;
+    c.execute_batch(
+        "create table session_v2 (id text primary key, parent_id text, title text, \
+         directory text, time_archived integer, time_busy integer, time_idle integer);",
+    )
+    .map_err(|e| e.to_string())?;
+    for (id, directorio, titulo, busy, idle) in filas {
+        c.execute(
+            "insert into session_v2 (id, parent_id, title, directory, time_archived, \
+             time_busy, time_idle) values (?1, null, ?2, ?3, null, ?4, ?5)",
+            rusqlite::params![id, titulo, directorio, busy, idle],
+        )
+        .map_err(|e| e.to_string())?;
+    }
     Ok(db)
 }
 
