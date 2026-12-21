@@ -216,9 +216,10 @@ pub fn aprobaciones(base: &Connection) -> Result<Vec<Value>, Error> {
 }
 
 /// Last typed event of the order (`tipo, actor, ts` by row id, `None`
-/// without rows). The merge veto reads it just before the push: anything
-/// but `EncoladaMerge` withdraws the row. A read failure is an error, so
-/// the veto fails closed on it.
+/// without rows). The merge veto reads it just before the push together
+/// with the projected state: a state off `EnColaMerge` withdraws the row,
+/// and the event names it. A read failure is an error, so the veto fails
+/// closed on it.
 pub fn ultimo_evento(
     base: &Connection,
     pedido: &str,
