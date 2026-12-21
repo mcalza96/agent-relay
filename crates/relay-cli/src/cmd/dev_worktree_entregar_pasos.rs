@@ -617,14 +617,10 @@ pub(crate) fn revisar_duplicados(
             relay_engine::mapa::SECCION_GEMELOS
         ));
     }
-    // LLAMADORES-AL-ENTREGAR: same opt-in as the twins (a project with a
-    // `[mapa] duplicados` command), same report, one refusal for both.
-    if !comando.trim().is_empty() {
-        let afectadas =
-            relay_engine::llamadores::de_entrega(&GitCli, Path::new(&worktree), &base, sha);
-        let sin = relay_engine::llamadores::sin_respuesta(&texto_reporte, &afectadas);
-        motivos.extend(relay_engine::llamadores::rechazo(&sin));
-    }
+    // LLAMADORES-AL-ENTREGAR: read from the same `[mapa] duplicados` output
+    // as the twins (its `changed_symbols`), same report, one refusal for both.
+    let sin = relay_engine::llamadores::sin_respuesta(&texto_reporte, &resultado.llamadores);
+    motivos.extend(relay_engine::llamadores::rechazo(&sin));
     if motivos.is_empty() {
         return Ok(());
     }
