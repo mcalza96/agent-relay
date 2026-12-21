@@ -196,7 +196,9 @@ fn descartar_huerfano(
 ) -> Result<Value, String> {
     let estado = relay_log::consultas::normalizar(texto(&actual, "status"));
     if relay_log::consultas::es_final(estado) {
-        return Ok(actual);
+        // Already terminal: no-op with its receipt, but the remains still
+        // retire (CAUSAS-Y-DESCARTE 19:00/19:30).
+        return retirar_terminal(root, &GitCli, id, &actual);
     }
     match estado {
         "verified" => Err("entrega verificada sin lanzamiento: ciérrala con cerrar".into()),
@@ -298,6 +300,64 @@ pub(crate) fn retirar_restos(
     }
 }
 
+/// The one retire path of an already-terminal receipt (CAUSAS-Y-DESCARTE
+/// 19:00/19:30): a repeated `descartar`/`cerrar` on a closed, discarded or
+/// superseded order retires its directory and branch instead of returning
+/// success without effect. The branch goes only when its tip is safe
+/// ([`retirar_restos`]); a marker that names another order still refuses,
+/// a missing marker does not. Returns the receipt with any kept branches.
+pub(crate) fn retirar_terminal(
+    root: &Path,
+    git: &dyn Git,
+    id: &str,
+    data: &Value,
+) -> Result<Value, String> {
+    // The launch entry carries every identity field the marker check
+    // reads; the receipt's own fields fill whatever it lacks.
+    let mut map = entrada(root, id, git)
+        .ok()
+        .and_then(|e| e.as_object().cloned())
+        .unwrap_or_default();
+    map.entry("id".to_string())
+        .or_insert_with(|| Value::String(id.to_string()));
+    for k in ["project", "branch", "directory"] {
+        if let Some(v) = data.get(k).filter(|v| !v.is_null()) {
+            map.insert(k.into(), v.clone());
+        }
+    }
+    let entry = Value::Object(map);
+    let dir = Path::new(texto(&entry, "directory"));
+    let project = PathBuf::from(texto(&entry, "project"));
+    if dir.as_os_str().is_empty() || project.as_os_str().is_empty() {
+        return Ok(con_ramas(data.clone(), &[]));
+    }
+    if dir.exists() {
+        if let Some(marca) = metadata(dir)? {
+            if !marker_coincide(Some(&marca), &entry) {
+                return Err("metadata no coincide".into());
+            }
+        }
+    }
+    let tip = resolve(git, &project, texto(data, "commit"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            git.correr(
+                &project,
+                &[
+                    "rev-parse",
+                    &format!("refs/heads/{}^{{commit}}", texto(&entry, "branch")),
+                ],
+            )
+            .ok()
+            .map(|s| s.trim().to_string())
+        });
+    let extra = preview_extra(git, &entry, data).ok().flatten();
+    let conservadas = retirar_restos(root, git, &entry, tip.as_deref(), extra.as_deref())?;
+    Ok(con_ramas(data.clone(), &conservadas))
+}
+
 /// The terminal receipt write every discard path shares: status and closed
 /// cause from [`stuck::discard_fields`], plus this path's clock stamp and any
 /// extra identity fields the caller carries. `causa` is the accounting key
@@ -375,7 +435,7 @@ fn sin_entrega(
     let entry = entrada(root, id, git)?;
     if let Some(data) = relay_log::receipt_at(root, id).filter(|d| !es_stub(d)) {
         if relay_log::consultas::normalizar(texto(&data, "status")) == "discarded" {
-            return Ok(con_ramas(data, &[]));
+            return retirar_terminal(root, git, id, &data);
         }
         return Err(format!(
             "el pedido {id} entregó durante el retiro: repite descartar o cierra la entrega"
@@ -443,8 +503,11 @@ fn con_entrega(
     }
     let estado = relay_log::consultas::normalizar(texto(&data, "status"));
     match estado {
-        "discarded" => return Ok(con_ramas(data, &[])),
-        "closed" => return Err("la entrega ya está cerrada; no se descarta".into()),
+        // Terminal states are a no-op with their receipt — and the remains
+        // retire through the one path instead of surviving a success
+        // (CAUSAS-Y-DESCARTE 19:00/19:30). `discarded` already landed its
+        // cause; `closed` keeps its own receipt untouched.
+        "discarded" | "closed" => return retirar_terminal(root, git, id, &data),
         "verified" => {
             let v = texto(&data, "verified");
             return Err(format!(

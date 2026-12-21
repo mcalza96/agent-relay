@@ -152,13 +152,15 @@ impl Ejecutor for EfectosMotor<'_> {
         }
         // A newer live receipt of the same PR owns it: closing would kill the
         // rework that replaced this request.
-        let otra_viva = relay_log::receipts_at(self.raiz).into_iter().any(|(id, d)| {
-            id != pedido
-                && d.get("pr").and_then(Value::as_u64) == Some(pr)
-                && !relay_log::consultas::es_final(
-                    d.get("status").and_then(Value::as_str).unwrap_or(""),
-                )
-        });
+        let otra_viva = relay_log::receipts_at(self.raiz)
+            .into_iter()
+            .any(|(id, d)| {
+                id != pedido
+                    && d.get("pr").and_then(Value::as_u64) == Some(pr)
+                    && !relay_log::consultas::es_final(
+                        d.get("status").and_then(Value::as_str).unwrap_or(""),
+                    )
+            });
         if otra_viva {
             return Ok(());
         }

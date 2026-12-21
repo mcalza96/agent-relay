@@ -258,11 +258,23 @@ pub fn retire_with(
         args.push("--force");
     }
     args.push(&d);
-    git.correr(project, &args).map(|_| ()).map_err(|e| {
-        let lock = ["worktree", "lock", "--reason", "cierre incompleto", &d];
-        let _ = git.correr(project, &lock);
-        e.to_string()
-    })
+    match git.correr(project, &args) {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            // A leftover plain directory (no `.git`, never a registered
+            // worktree) is not git's to remove: take it directly and prune
+            // stale registrations (CAUSAS-Y-DESCARTE: one retire path, with
+            // or without a dev marker).
+            if !dir.join(".git").exists() {
+                std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+                let _ = git.correr(project, &["worktree", "prune"]);
+                return Ok(());
+            }
+            let lock = ["worktree", "lock", "--reason", "cierre incompleto", &d];
+            let _ = git.correr(project, &lock);
+            Err(e.to_string())
+        }
+    }
 }
 
 #[cfg(test)]

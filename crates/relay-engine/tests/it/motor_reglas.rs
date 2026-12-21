@@ -419,6 +419,44 @@ fn sha_revisado_distinto_es_reintentable_y_no_despierta_al_pm() {
     assert!(e.avisos.is_empty());
 }
 
+/// CAUSAS-Y-DESCARTE (13:02): when registration refuses the reviewed SHA
+/// as stale against the real PR head, the motor re-reads the head after
+/// its own push and retries once with the fresh head.
+#[test]
+fn un_sha_revisado_viejo_se_reintenta_con_el_head_real() {
+    let m = FakeWorld {
+        secured: Some((42, "f00d".into())),
+        head: Some("freshhead".into()),
+        responses: vec![(
+            "dev_worktree registrar-pr".into(),
+            Err(Falla::Error(
+                "el SHA revisado no corresponde al head real del PR".into(),
+            )),
+        )],
+        ..mundo()
+    };
+    let (m, e) = correr(
+        m,
+        uno("r1", recibo("r1", json!({}))),
+        vec![("r1".into(), entrada("r1", json!({})))],
+        AHORA,
+        Efe::default(),
+    );
+    assert!(e.recibos["r1"].get("excepcion").is_some());
+    let intentos: Vec<&String> = m
+        .calls
+        .iter()
+        .filter(|c| c.contains("dev_worktree registrar-pr"))
+        .collect();
+    assert_eq!(intentos.len(), 2, "calls: {:?}", m.calls);
+    assert!(intentos[0].contains("--sha f00d"), "{}", intentos[0]);
+    assert!(
+        intentos[1].contains("--sha freshhead"),
+        "el reintento usa el head leído tras el empuje: {}",
+        intentos[1]
+    );
+}
+
 #[test]
 fn registrar_cierra_la_pr_del_intento_reemplazado() {
     let m = FakeWorld {

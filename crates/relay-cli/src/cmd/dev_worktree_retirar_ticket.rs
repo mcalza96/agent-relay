@@ -72,9 +72,44 @@ pub fn retirar_ticket(
     )
 }
 
+/// The terminal receipt naming `dir` (by its `directory` field, or by the
+/// order id its basename spells): the one retire path also serves a
+/// leftover directory whose dev marker is gone (CAUSAS-Y-DESCARTE 19:00).
+fn recibo_terminal_de(root: &Path, dir: &Path) -> Option<(String, Value)> {
+    let nombre = dir.file_name()?.to_str()?;
+    relay_log::receipts_with_path_at(root)
+        .into_iter()
+        .find(|(pid, _, d)| {
+            texto(d, "directory") == dir.to_string_lossy()
+                || (pid == nombre && texto(d, "directory").is_empty())
+        })
+        .filter(|(_, _, d)| {
+            matches!(
+                relay_log::consultas::normalizar(texto(d, "status")),
+                "closed" | "discarded" | "superseded" | "dropped"
+            )
+        })
+        .map(|(pid, _, d)| (pid, d))
+}
+
 /// Retires the worktree at `dir` and its branch at the tip read before.
 pub fn retirar_dir(root: &Path, dir: &Path, git: &dyn Git) -> Result<Value, String> {
-    let marca = metadata(dir)?.ok_or("el worktree no tiene marcador de dev")?;
+    let marca = match metadata(dir)? {
+        Some(m) => m,
+        None => {
+            let (pid, mut recibo) =
+                recibo_terminal_de(root, dir).ok_or("el worktree no tiene marcador de dev")?;
+            if texto(&recibo, "directory").is_empty() {
+                if let Some(m) = recibo.as_object_mut() {
+                    m.insert(
+                        "directory".into(),
+                        Value::String(dir.to_string_lossy().into_owned()),
+                    );
+                }
+            }
+            return crate::dev_worktree_descartar::retirar_terminal(root, git, &pid, &recibo);
+        }
+    };
     let rama = format!("refs/heads/{}^{{commit}}", texto(&marca, "branch"));
     let tip = git
         .correr(Path::new(texto(&marca, "project")), &["rev-parse", &rama])

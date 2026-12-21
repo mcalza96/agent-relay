@@ -101,6 +101,44 @@ fn rama_actual(git: &dyn Git, project: &Path, branch: &str) -> Option<String> {
     .map(|s| s.trim().to_string())
 }
 
+/// The one retire path of an already-terminal receipt (CAUSAS-Y-DESCARTE
+/// 19:00/19:30): a repeated `cerrar` (or a `cerrar` over a superseded
+/// delivery) returns its receipt and retires the directory, its preview
+/// and its branch — the branch only when its tip is safe, kept and named
+/// otherwise. A marker naming another order still refuses; a missing
+/// marker does not.
+fn retirar_terminal(
+    git: &dyn Git,
+    project: &Path,
+    directory: &Path,
+    entry: &Value,
+    data: Value,
+) -> Result<Value, String> {
+    if directory.exists() {
+        if let Some(md) = metadata(directory)? {
+            if !marker_coincide(Some(&md), entry) {
+                return Err("metadata no coincide".into());
+            }
+        }
+    }
+    let extra = preview_extra(git, entry, &data).ok().flatten();
+    retirar_worktree(git, project, directory, true)?;
+    if let Some(x) = &extra {
+        retirar_worktree(git, project, x, true)?;
+    }
+    let branch = texto(entry, "branch");
+    let mut hecho = data;
+    if let Some(actual) = rama_actual(git, project, branch) {
+        let referencia = format!("refs/heads/{branch}");
+        if !borrar_rama_si_libre(git, project, &referencia, &actual, directory)? {
+            if let Some(m) = hecho.as_object_mut() {
+                m.insert("ramas_conservadas".into(), json!([referencia]));
+            }
+        }
+    }
+    Ok(hecho)
+}
+
 /// An already-closed close keeps the worktree: it still sheds `target/`,
 /// reported on the returned value only — the stored receipt is not rewritten.
 fn anotar_target_liberado(hecho: &mut Value, dir: &Path) {
@@ -130,21 +168,17 @@ pub fn cerrar(
     if identidad_contradice(&entry, &data) {
         return Err("la entrega no corresponde al lanzamiento".into());
     }
-    if texto(&data, "status") == "superseded" {
-        let por = match texto(&data, "superseded_by") {
-            "" => "None",
-            s => s,
-        };
-        return Err(format!(
-            "entrega superada por {por}; no se cierra: retírala con descartar --pedido {id} \
-             --motivo \"<texto>\""
-        ));
-    }
     let project = PathBuf::from(texto(&entry, "project"));
     let directory = PathBuf::from(texto(&entry, "directory"));
+    if texto(&data, "status") == "superseded" {
+        // Terminal for closing: no-op with its receipt, and the remains
+        // retire through the one path (CAUSAS-Y-DESCARTE 19:00/19:30).
+        return retirar_terminal(&git, &project, &directory, &entry, data);
+    }
     if texto(&data, "status") == "closed" {
         let sha = resolve(&git, &project, integrado_sha)?;
-        let mut hecho = ya_cerrado(&git, &project, data, &sha)?;
+        let hecho = ya_cerrado(&git, &project, data, &sha)?;
+        let mut hecho = retirar_terminal(&git, &project, &directory, &entry, hecho)?;
         anotar_target_liberado(&mut hecho, &directory);
         return Ok(hecho);
     }

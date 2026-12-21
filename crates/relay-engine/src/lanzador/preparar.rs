@@ -149,15 +149,7 @@ pub fn preparar(
         g(&["worktree", "add", "--force", &ds, &rama])?;
     } else {
         // The branch only lived on origin: create the local one tracking it.
-        g(&[
-            "worktree",
-            "add",
-            "--force",
-            "-b",
-            &rama,
-            &ds,
-            &rama_origen,
-        ])?;
+        g(&["worktree", "add", "--force", "-b", &rama, &ds, &rama_origen])?;
     }
     // REINTENTO-AL-DIA: a tree that resumes earlier work (a rescued head or
     // an inherited PR branch) starts with fresh main merged in, so the dev

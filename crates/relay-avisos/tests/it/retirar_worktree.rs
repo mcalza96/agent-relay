@@ -123,7 +123,8 @@ impl Ejecutor for Forja {
 }
 
 #[test]
-fn discarded_order_queues_its_retire_and_it_is_delivered_once() {    let mundo = Mundo::nuevo();
+fn discarded_order_queues_its_retire_and_it_is_delivered_once() {
+    let mundo = Mundo::nuevo();
     assert_eq!(mundo.entregas(), vec![None], "una fila pendiente");
     let primera = mundo.pasa(0);
     assert!(

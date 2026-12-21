@@ -17,7 +17,7 @@ use crate::args::flag;
 use relay_engine::delivery::{self};
 use relay_engine::delivery_check::{quick, reglas, Reglas};
 use relay_engine::lanzamiento::entrada;
-use relay_git::arbol::GitCli;
+use relay_git::arbol::{Git, GitCli};
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -147,6 +147,28 @@ fn entregar(
             return Ok(recibo);
         }
         return Err(refusal);
+    }
+    // CAUSAS-Y-DESCARTE (Agregado 2026-12-20): an analysis-only order
+    // delivers an empty commit whose report lives in the gestion. With no
+    // diff there is nothing to gate or to PR: register the delivery and
+    // close it at once (the close retires the worktree; the branch stays
+    // while its empty tip is local-only, by the usual rule).
+    let sin_diff = !revisar
+        && !probar
+        && git
+            .correr(
+                &project,
+                &["diff", "--name-only", &format!("{base}..{sha}")],
+            )
+            .is_ok_and(|o| o.trim().is_empty());
+    if sin_diff {
+        let _recibo = pasos::completar(root, id, &sha, "sin-diff")?;
+        let main_sha = git
+            .correr(&project, &["rev-parse", pasos::MAIN])
+            .map_err(|e| e.to_string())?
+            .trim()
+            .to_string();
+        return relay_engine::cierre::cerrar(root, id, &main_sha, false);
     }
     if !veredicto {
         let rapidas = quick(&project, &dir)?;
