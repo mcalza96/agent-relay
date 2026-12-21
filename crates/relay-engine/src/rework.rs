@@ -286,7 +286,7 @@ fn base_sha(project: &Path, recibo: Option<&Value>) -> Result<String, String> {
 /// Whether a receipt marks the order as the PO's own: the boolean `propio`
 /// or the mailbox text written today (`"PO"`). `false`, `0`, null and empty
 /// text are not own (they used to read as own).
-fn propio_de(recibo: Option<&Value>) -> bool {
+pub(crate) fn propio_de(recibo: Option<&Value>) -> bool {
     match recibo.and_then(|v| v.get("propio")) {
         Some(Value::Bool(b)) => *b,
         Some(Value::String(s)) => !s.trim().is_empty(),

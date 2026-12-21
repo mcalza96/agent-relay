@@ -1403,6 +1403,21 @@ fn owner_of(
     (pm, ticket)
 }
 
+/// Whether the kept worktree's owner is not a dev: a review lens
+/// (`REV-…` id or `rol=revisor`) or the PO's own request (`PO-…` id,
+/// `propio-<id>` session or a `propio` receipt), which by design carry no
+/// dev launch entry to act on. The shapes are asked of the modules that
+/// mint them, never re-typed here.
+fn dueno_no_dev(id: &str, primero: Option<&Value>, segundo: Option<&Value>) -> bool {
+    crate::revisores::es_id_revision(id)
+        || crate::pedido_propio::es_id_propio(id)
+        || [primero, segundo].into_iter().flatten().any(|datos| {
+            crate::revisores::es_revision(datos)
+                || crate::pedido_propio::es_sesion_propia(text(datos, "session"))
+                || crate::rework::propio_de(Some(datos))
+        })
+}
+
 /// Records a newly reported keep as a PM notice (the log line alone never
 /// reaches the owner). Called only when [`KeptMemory`] reported the line,
 /// so the notice fires once per reason like the line does.
@@ -1412,10 +1427,19 @@ fn push_notice(
     dir: &Path,
     out: &Value,
     dueno: (String, String),
+    primero: Option<&Value>,
+    segundo: Option<&Value>,
 ) {
     let Some(motivo) = kept_reason(out) else {
         return;
     };
+    // A non-dev owner has no launch entry by design: asking its PM to
+    // release the worktree asks for what does not apply. A worktree gone
+    // from disk conserves nothing either — except a kept branch, whose
+    // commits still sit on disk waiting for a push.
+    if dueno_no_dev(id, primero, segundo) || (!dir.is_dir() && motivo != BRANCH_KEPT) {
+        return;
+    }
     let (pm, ticket) = dueno;
     destino.notices.push(PruneNotice {
         request: id.to_string(),
@@ -1490,6 +1514,8 @@ pub fn reconcile_terminal_con_tope(
                     Path::new(dir),
                     &out,
                     owner_of(entry.as_ref(), Some(&receipt), &id, &po),
+                    entry.as_ref(),
+                    Some(&receipt),
                 );
             }
             continue;
@@ -1510,6 +1536,8 @@ pub fn reconcile_terminal_con_tope(
                 Path::new(dir),
                 &out,
                 owner_of(entry.as_ref(), Some(&receipt), &id, &po),
+                entry.as_ref(),
+                Some(&receipt),
             );
         }
     }
@@ -1771,6 +1799,8 @@ pub fn sweep_orphans_con_tope(
                     &dir,
                     &out,
                     owner_of(None, Some(marker), &id, &po),
+                    Some(marker),
+                    None,
                 );
             }
             continue;
@@ -1798,6 +1828,8 @@ pub fn sweep_orphans_con_tope(
                     &dir,
                     &out,
                     owner_of(entry.as_ref(), Some(receipt), &id, &po),
+                    entry.as_ref(),
+                    Some(receipt),
                 );
             }
             continue;
@@ -1849,6 +1881,8 @@ pub fn sweep_orphans_con_tope(
                 &dir,
                 &out,
                 owner_of(None, Some(receipt), &id, &po),
+                Some(fuente),
+                Some(receipt),
             );
         }
     }
