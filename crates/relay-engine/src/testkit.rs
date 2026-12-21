@@ -72,6 +72,8 @@ pub struct FakeWorld {
     pub work: bool,
     /// Answer of `recent_activity`.
     pub activity: bool,
+    /// Answer of `reintentos_auto` (deaths already spent for the cause).
+    pub auto_retries: u32,
     /// Answer of `gate_rojo`.
     pub red: bool,
     /// Answer of `gate_verde`.
@@ -120,6 +122,7 @@ impl Default for FakeWorld {
             granted: None,
             work: false,
             activity: false,
+            auto_retries: 0,
             red: false,
             green: false,
             signed: false,
@@ -226,6 +229,9 @@ impl Mundo for FakeWorld {
     }
     fn recent_activity(&self, _entry: &Value, _data: &Value) -> bool {
         self.activity
+    }
+    fn reintentos_auto(&self, _ticket: &str, _causa: &str) -> u32 {
+        self.auto_retries
     }
     fn gate_rojo(&self, _p: &str, _pr: u64, _head: &str) -> bool {
         self.red

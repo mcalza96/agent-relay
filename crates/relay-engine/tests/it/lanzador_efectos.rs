@@ -17,8 +17,17 @@ mod lanzar_doble {
     impl Mundo for M {
         fn preparar(&mut self, _: &Value) -> Result<Value, String> {
             self.falla_prep
-                .clone()
+                .take()
                 .map_or_else(|| Ok(serde_json::json!({"directory": "/wt"})), Err)
+        }
+        fn reintentar_preparacion(&mut self, e: &mut Value, error: &str) -> bool {
+            if !relay_engine::lanzador::reintento::es_fallo_fetch(error) {
+                return false;
+            }
+            self.hechos.push("reintento-prep".to_string());
+            e["status"] = serde_json::json!("pending");
+            let _ = self.mover(e, ".json");
+            true
         }
         fn escribir(&mut self, e: &Value) -> Result<(), String> {
             self.hechos
@@ -142,6 +151,36 @@ fn a_launch_blocks_before_the_cli_requeues_on_quota_and_is_uncertain_without_a_s
         !inc.hechos.iter().any(|h| h.starts_with("mover")),
         "the claim stays"
     );
+}
+
+/// A git fetch the network did not answer is not a request defect: the
+/// launch goes back to the queue behind the retry deadline with no blocked
+/// notice, and the next try (fetch healed) launches.
+#[test]
+fn a_fetch_failure_before_the_cli_requeues_and_the_next_try_launches() {
+    use lanzar_doble::M;
+    use relay_engine::lanzador::lanzar::lanzar;
+    let mut m = M {
+        falla_prep: Some(
+            "fetch: fatal: unable to access 'https://x/r.git/': Could not resolve host: x".into(),
+        ),
+        cli: Some(Ok("ses_9".into())),
+        ..M::default()
+    };
+    let mut x = serde_json::json!({"id": "P1", "ticket": "T"});
+    assert_eq!(lanzar(&mut m, &mut x, 9), None);
+    assert_eq!(x["status"], "pending", "back in the queue, not blocked");
+    assert!(
+        m.hechos.contains(&"reintento-prep".to_string())
+            && m.hechos.contains(&"mover .json".to_string())
+            && !m.hechos.contains(&"mover .blocked".to_string())
+            && !m.hechos.iter().any(|h| h.starts_with("aviso")),
+        "silent requeue: {:?}",
+        m.hechos
+    );
+    // The fetch healed: the retry launches.
+    assert_eq!(lanzar(&mut m, &mut x, 999).as_deref(), Some("ses_9"));
+    assert_eq!(m.hechos.last().map(String::as_str), Some("registrar ses_9"));
 }
 
 /// LANZAMIENTO-SIN-DEV: the adapter's cause reaches the engine as data and

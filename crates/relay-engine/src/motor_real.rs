@@ -493,6 +493,14 @@ impl Mundo for MundoReal<'_> {
         commits || dirty
     }
 
+    fn reintentos_auto(&self, ticket: &str, causa: &str) -> u32 {
+        // The counter lives in the event store, never in a parallel file:
+        // the receipts it projects carry every prior death of the ticket,
+        // and the pure count ([`crate::stuck::muertes_previas`]) decides.
+        let recibos = relay_log::receipts_at(&self.inbox);
+        crate::stuck::muertes_previas(recibos.values(), ticket, causa, "")
+    }
+
     fn recent_activity(&self, entry: &Value, datos: &Value) -> bool {
         // VIGIA-SIN-FALSO-CAIDO: the harness session may read dead while
         // the dev is alive (the watcher cuts without warning): a fresh

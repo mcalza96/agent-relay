@@ -23,6 +23,11 @@ const CUPO_RECHAZADO: &str = ".cupo-rechazado";
 pub const SERVICIO_CAIDO: &str = "servicio caído";
 /// The one notice of the current service-down episode already went out.
 const SERVICIO_AVISADO: &str = ".servicio-caido-avisado";
+/// A git fetch failed before the CLI (network down): preparation waits for
+/// the deadline instead of blocking the request for a human.
+pub const FETCH_FALLIDO: &str = "fetch failed";
+/// The fetch-down episode is open (its deadline paces the next try).
+const FETCH_AVISADO: &str = ".fetch-caido-avisado";
 /// First retry after a refusal, in seconds.
 const ESPERA_INICIAL_S: f64 = 120.0;
 /// A refused project waits at most this long between tries.
@@ -37,13 +42,36 @@ fn es_cupo(razon: &str) -> bool {
     razon.starts_with("sin cupo") || razon.starts_with("parte justa")
 }
 
-/// Whether the refusal retries by deadline: disk, memory, machine quota or
-/// the harness service not answering.
+/// Whether the refusal retries by deadline: disk, memory, machine quota,
+/// the harness service not answering, or a git fetch that did not land.
 fn es_reintentable(razon: &str) -> bool {
     es_cupo(razon)
         || razon.starts_with("free disk")
         || razon == "low memory"
         || razon == SERVICIO_CAIDO
+        || razon == FETCH_FALLIDO
+}
+
+/// Whether a preparation error is a git fetch that failed for the network
+/// (a transient fact, never a request defect): git names it in several
+/// dialects, so the markers are its own words, case-insensitive.
+#[must_use]
+pub fn es_fallo_fetch(error: &str) -> bool {
+    let texto = error.to_lowercase();
+    [
+        "fetch",
+        "unable to access",
+        "could not resolve",
+        "name or service not known",
+        "connection timed out",
+        "network is unreachable",
+        "connection refused",
+        "connection reset",
+        "early eof",
+        "rpc failed",
+    ]
+    .iter()
+    .any(|m| texto.contains(m))
 }
 
 /// Backoff of the recorded deadline, in seconds (first 2 min, doubling to 10).
@@ -81,6 +109,9 @@ pub fn registrar(root: &Path, razon: &str, ahora: f64) {
     if es_cupo(razon) {
         let _ = std::fs::write(archivo(root, CUPO_RECHAZADO), razon);
     }
+    if razon == FETCH_FALLIDO {
+        let _ = std::fs::write(archivo(root, FETCH_AVISADO), razon);
+    }
 }
 
 /// Whether the owner still owes the notice of this service-down episode:
@@ -98,6 +129,12 @@ pub fn limpiar_servicio(root: &Path) {
     let _ = std::fs::remove_file(archivo(root, SERVICIO_AVISADO));
 }
 
+/// Ends the fetch-down episode: a preparation succeeded, so the next
+/// fetch failure waits again from the first backoff.
+pub fn limpiar_fetch(root: &Path) {
+    let _ = std::fs::remove_file(archivo(root, FETCH_AVISADO));
+}
+
 /// Whether the service-down wait still runs: the episode is open and its
 /// deadline has not passed. The tick skips the queue meanwhile, so a launch
 /// never happens before the wait ends.
@@ -112,10 +149,29 @@ pub fn servicio_esperando(root: &Path, ahora: f64) -> bool {
         .is_some_and(|fin| fin > ahora)
 }
 
+/// Whether a fetch-down wait still runs: the episode is open and its
+/// deadline has not passed. The tick skips the queue meanwhile, so a launch
+/// never happens before the wait ends.
+pub fn fetch_esperando(root: &Path, ahora: f64) -> bool {
+    if !archivo(root, FETCH_AVISADO).exists() {
+        return false;
+    }
+    std::fs::read_to_string(archivo(root, REINTENTO_PLAZO))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("fin").and_then(serde_json::Value::as_f64))
+        .is_some_and(|fin| fin > ahora)
+}
+
 /// Clears the retry deadline of `root`: the launch went through, so neither
 /// the deadline nor the quota mark is waited on anymore.
 pub fn limpiar(root: &Path) {
-    for nombre in [REINTENTO_PLAZO, REINTENTO_ESTADO, CUPO_RECHAZADO] {
+    for nombre in [
+        REINTENTO_PLAZO,
+        REINTENTO_ESTADO,
+        CUPO_RECHAZADO,
+        FETCH_AVISADO,
+    ] {
         let _ = std::fs::remove_file(archivo(root, nombre));
     }
 }
@@ -273,6 +329,29 @@ mod pruebas {
         assert!(!servicio_esperando(&inbox, 1_121.0), "el plazo venció");
         limpiar_servicio(&inbox);
         assert!(avisar_servicio(&inbox), "un episodio nuevo vuelve a avisar");
+    }
+
+    #[test]
+    fn un_fetch_caido_espera_y_se_clasifica_por_sus_marcas() {
+        assert!(es_fallo_fetch(
+            "fatal: unable to access 'https://x/r.git/': Could not resolve host: x"
+        ));
+        assert!(es_fallo_fetch(
+            "fatal: 'origin' does not appear to be a git repository; fetch failed"
+        ));
+        assert!(!es_fallo_fetch(
+            "el directorio existente pertenece a otro pedido"
+        ));
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inbox = raiz(dir.path());
+        registrar(&inbox, FETCH_FALLIDO, 1_000.0);
+        assert!(fetch_esperando(&inbox, 1_100.0), "el plazo del fetch corre");
+        assert!(!fetch_esperando(&inbox, 1_121.0), "el plazo venció");
+        limpiar_fetch(&inbox);
+        assert!(
+            !fetch_esperando(&inbox, 1_100.0),
+            "sin episodio no hay espera"
+        );
     }
 
     #[test]

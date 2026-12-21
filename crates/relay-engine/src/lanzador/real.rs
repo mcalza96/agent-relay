@@ -187,7 +187,16 @@ impl<G: Git> Mundo for Real<'_, G> {
             self.root,
             Path::new(texto(entry, "project")),
             &pedido,
-        )?;
+        )
+        .map_err(|e| {
+            // A fetch the network did not answer keeps its mark in the
+            // error text: `reintentar_preparacion` reads it back there.
+            if super::reintento::es_fallo_fetch(&e) {
+                format!("fetch: {e}")
+            } else {
+                e
+            }
+        })?;
         if let (Some(m), Some(e)) = (
             marca.as_object_mut(),
             extra.as_ref().and_then(Value::as_object),
@@ -197,6 +206,23 @@ impl<G: Git> Mundo for Real<'_, G> {
             }
         }
         Ok(marca)
+    }
+
+    fn reintentar_preparacion(&mut self, entry: &mut Value, error: &str) -> bool {
+        if !super::reintento::es_fallo_fetch(error) {
+            return false;
+        }
+        // The fetch did not land (network down): wait behind the growing
+        // deadline and put the request back in the queue, keeping the
+        // attempt. Nobody is told: a transient network fact is not a
+        // request defect, and the deadline fires the launcher again.
+        super::reintento::registrar(
+            self.root,
+            super::reintento::FETCH_FALLIDO,
+            relay_core::entorno::epoch_now(),
+        );
+        self.devolver(entry, error, false);
+        true
     }
 
     fn escribir(&mut self, entry: &Value) -> Result<(), String> {
@@ -402,8 +428,10 @@ impl<G: Git> Mundo for Real<'_, G> {
         );
         if hecho.is_ok() {
             // A session really started: the service-down episode is over, so
-            // the next one notifies again.
+            // the next one notifies again; a fetch went through too, so its
+            // wait is over as well.
             super::reintento::limpiar_servicio(self.root);
+            super::reintento::limpiar_fetch(self.root);
         }
         hecho
     }

@@ -840,6 +840,118 @@ fn dead_dev_with_work_on_disk_keeps_its_receipt_and_notifies_once() {
     assert_eq!(effects.receipts["r1"]["status"], stuck::CAIDO_STATUS);
 }
 
+/// A dead `lanzado` with retries left is relaunched `--retry` from its
+/// branch tip by the motor itself, with the closed cause, and nobody is
+/// told: no notice to the PM and none to the PO.
+#[test]
+fn dead_dev_with_retries_left_relaunches_automatically_without_notifying() {
+    let age = stuck::DEAD_DEV_GRACE_S + 60.0;
+    let receipt = json!({"id": "r1", "ticket": "T-9", "pm": "PM-q", "project": "/repo",
+                         "status": "lanzado", "session": "ses-1", "created": NOW - age});
+    let world = FakeWorld {
+        alive: false,
+        work: true,
+        ..FakeWorld::default()
+    };
+    let (world, effects) = run(
+        world,
+        one("r1", receipt),
+        vec![(
+            "r1".into(),
+            entry(
+                "r1",
+                "T-9",
+                json!({"ts": NOW - age, "prompt": "/g/prompts/T-9.md", "session": "ses-1"}),
+            ),
+        )],
+        NOW,
+        Effects::default(),
+    );
+    assert_eq!(effects.receipts["r1"]["status"], stuck::CAIDO_STATUS);
+    assert_eq!(effects.receipts["r1"]["causa"], "sin-avance");
+    assert!(
+        effects.notices.is_empty(),
+        "nobody is told: {:?}",
+        effects.notices
+    );
+    assert_eq!(world.calls.len(), 1, "one relaunch: {:?}", world.calls);
+    let call = &world.calls[0];
+    assert!(call.starts_with("inbox lanzar "), "{call}");
+    assert!(call.contains("--ticket T-9"), "{call}");
+    assert!(call.contains("--prompt /g/prompts/T-9.md"), "{call}");
+    assert!(call.contains("--retry --causa sin-avance"), "{call}");
+}
+
+/// The third death with the same cause is not relaunched again: one single
+/// escalation to the PO names the command, and a later sweep repeats
+/// nothing (the receipt already landed `Caido`).
+#[test]
+fn third_dead_dev_with_the_same_cause_escalates_once_to_the_po() {
+    let age = stuck::DEAD_DEV_GRACE_S + 60.0;
+    let (_dir, inbox) = mailbox();
+    let receipt = json!({"id": "r1", "ticket": "T-9", "pm": "PM-q", "project": "/repo",
+                         "status": "lanzado", "session": "ses-1", "created": NOW - age});
+    let entries = vec![(
+        "r1".into(),
+        entry(
+            "r1",
+            "T-9",
+            json!({"ts": NOW - age, "prompt": "/g/prompts/T-9.md", "session": "ses-1"}),
+        ),
+    )];
+    let world = FakeWorld {
+        alive: false,
+        work: true,
+        auto_retries: stuck::TOPE_REINTENTOS_AUTO,
+        ..FakeWorld::default()
+    };
+    let (world, effects) = run_in(
+        world,
+        one("r1", receipt),
+        entries.clone(),
+        NOW,
+        Effects::default(),
+        &inbox,
+    );
+    assert_eq!(effects.receipts["r1"]["status"], stuck::CAIDO_STATUS);
+    assert!(
+        world.calls.is_empty(),
+        "no third relaunch: {:?}",
+        world.calls
+    );
+    assert_eq!(
+        effects.notices.len(),
+        1,
+        "one escalation: {:?}",
+        effects.notices
+    );
+    assert_eq!(effects.notices[0].0, "owner", "to the PO");
+    assert!(
+        effects.notices[0]
+            .2
+            .contains("--ticket T-9 --retry --causa sin-avance"),
+        "names the command: {}",
+        effects.notices[0].2
+    );
+    // A later sweep over the landed receipt escalates nothing again.
+    let swept = effects.receipts["r1"].clone();
+    let (world, effects) = run_in(
+        FakeWorld {
+            alive: false,
+            work: true,
+            auto_retries: stuck::TOPE_REINTENTOS_AUTO,
+            ..FakeWorld::default()
+        },
+        one("r1", swept),
+        entries,
+        NOW + 3600.0,
+        Effects::default(),
+        &inbox,
+    );
+    assert!(world.calls.is_empty());
+    assert!(effects.notices.is_empty(), "still one escalation ever");
+}
+
 /// DEV-MUERTO-PRONTO: a `lanzado` with a live dev is never swept by the
 /// dead-dev grace nor by the receipt's age; only the per-attempt cap
 /// (DEV-VIDA-INTENTO point 4, counted from the launch) ends it.
