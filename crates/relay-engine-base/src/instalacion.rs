@@ -483,7 +483,7 @@ fn task_xml(spec: &ServiceSpec) -> Result<String, String> {
     }
     let argumentos = xml_escape(&linea);
     Ok(format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
+        r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <Triggers>
     <LogonTrigger>
@@ -517,6 +517,20 @@ fn task_xml(spec: &ServiceSpec) -> Result<String, String> {
     ))
 }
 
+/// Encode `text` as UTF-16LE with a BOM: the only encoding Task
+/// Scheduler accepts for `/XML` files. UTF-8 is rejected with
+/// `unable to switch the encoding`, so the bytes must match the
+/// `encoding="UTF-16"` declaration in `task_xml`.
+#[cfg(any(windows, test))]
+fn utf16le_with_bom(text: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(2 + text.len() * 2);
+    bytes.extend_from_slice(&[0xFF, 0xFE]);
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes
+}
+
 #[cfg(windows)]
 fn schtasks(args: &[&str]) -> Result<std::process::Output, String> {
     std::process::Command::new("schtasks")
@@ -527,7 +541,7 @@ fn schtasks(args: &[&str]) -> Result<std::process::Output, String> {
 
 #[cfg(windows)]
 fn install_service_windows(spec: &ServiceSpec) -> Result<(), String> {
-    let xml = task_xml(spec)?;
+    let xml = utf16le_with_bom(&task_xml(spec)?);
     let ruta = std::env::temp_dir().join(format!("relay-service-{}.xml", std::process::id()));
     std::fs::write(&ruta, xml).map_err(|e| format!("cannot write {} ({e})", ruta.display()))?;
     let salida = schtasks(&[
@@ -575,7 +589,10 @@ fn service_exists_windows(label: &str) -> bool {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::{motor_spec, systemd_unit_from_spec, systemd_unit_path, task_xml, ServiceSpec};
+    use super::{
+        motor_spec, systemd_unit_from_spec, systemd_unit_path, task_xml, utf16le_with_bom,
+        ServiceSpec,
+    };
 
     #[test]
     fn systemd_unit_of_the_motor_is_golden() {
@@ -641,6 +658,29 @@ mod tests {
             "{xml}"
         );
         assert!(xml.contains("&gt;&gt;"), "{xml}");
+    }
+
+    #[test]
+    fn task_xml_is_utf16le_with_bom() {
+        let spec = ServiceSpec {
+            label: "cl.jitdata.relay.motor".to_string(),
+            command: vec!["C:\\relay\\relay.exe".to_string(), "motor".to_string()],
+            env: Vec::new(),
+            log: None,
+        };
+        let xml = task_xml(&spec).expect("xml");
+        assert!(
+            xml.contains(r#"<?xml version="1.0" encoding="UTF-16"?>"#),
+            "{xml}"
+        );
+        let bytes = utf16le_with_bom(&xml);
+        assert_eq!(&bytes[..2], &[0xFF, 0xFE], "UTF-16LE BOM");
+        assert_eq!(bytes.len() % 2, 0, "whole UTF-16 code units");
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        assert_eq!(String::from_utf16(&units).expect("utf16"), xml);
     }
 
     /// Windows: create the task, query it, delete it (the motor spec in
