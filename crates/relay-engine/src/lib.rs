@@ -85,6 +85,7 @@ pub mod registro_preview;
 pub mod registro_reemplazo;
 pub mod reglas;
 pub mod reposo_macos;
+pub mod resolve;
 pub mod resuelto_io;
 pub mod retoque;
 pub mod revisar;

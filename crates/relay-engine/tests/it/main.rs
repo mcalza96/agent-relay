@@ -102,6 +102,7 @@ mod registro_preview;
 mod registro_reemplazo;
 mod registro_rework_hereda;
 mod request_states_clean;
+mod resolve;
 mod retry_desde_trabajando;
 mod retry_devolucion;
 mod revisar;
