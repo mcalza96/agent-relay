@@ -1349,6 +1349,7 @@ setup = "otro"
 fn ningun_test_se_salta_cuando_el_setup_marca_la_suite() {
     // Partidos para que este archivo no se nombre a sí mismo como culpable.
     const MARCA: &str = concat!("SCRUM_TEST", "_REPO");
+    const CLAVE: &str = concat!("SU", "ITE");
     const SALTO: &str = "is_ok";
     const AYUDA: &str = concat!("en_", "suite()");
 
@@ -1366,25 +1367,36 @@ fn ningun_test_se_salta_cuando_el_setup_marca_la_suite() {
     collect_rs(&root.join("crates"), &mut files);
     let mut culpables = vec![];
     for file in &files {
-        // The helper guard only counts in tests: production branches on it
-        // on purpose (that is what the marker is for).
-        let es_test = file.components().any(|c| c.as_os_str() == "tests");
         let texto = std::fs::read_to_string(file).expect("read rs file");
         let lineas: Vec<&str> = texto.lines().collect();
+        // Test lines, like `lineas_de_test`: the whole file under `tests/`
+        // or a `*_pruebas.rs`, else from `#[cfg(test)]` on. The helper and
+        // constant forms only count there: production branches on the
+        // marker on purpose (that is what the marker is for), and inline
+        // test modules in `src` are tests too.
+        let inicio_test = if file.components().any(|c| c.as_os_str() == "tests")
+            || file
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().ends_with("_pruebas.rs"))
+        {
+            Some(0)
+        } else {
+            lineas.iter().position(|l| l.contains("#[cfg(test)]"))
+        };
         for (n, linea) in lineas.iter().enumerate() {
             if linea.trim_start().starts_with("//") {
                 continue;
             }
-            let salta = linea.contains(MARCA)
-                && lineas[n..(n + 3).min(lineas.len())]
-                    .join(" ")
-                    .contains(SALTO);
-            let salta_ayuda = es_test
-                && linea.contains(AYUDA)
-                && lineas[n..(n + 4).min(lineas.len())]
-                    .join(" ")
-                    .contains("return");
-            if salta || salta_ayuda {
+            let en_test = inicio_test.is_some_and(|i| n >= i);
+            let ventana3 = lineas[n..(n + 3).min(lineas.len())].join(" ");
+            let ventana4 = lineas[n..(n + 4).min(lineas.len())].join(" ");
+            let salta = linea.contains(MARCA) && ventana3.contains(SALTO);
+            let salta_clave = en_test
+                && linea.contains(CLAVE)
+                && ventana3.contains(SALTO)
+                && ventana4.contains("return");
+            let salta_ayuda = en_test && linea.contains(AYUDA) && ventana4.contains("return");
+            if salta || salta_clave || salta_ayuda {
                 let rel = file.strip_prefix(&root).unwrap_or(file);
                 culpables.push(format!("{}:{}", rel.display(), n + 1));
                 break;
