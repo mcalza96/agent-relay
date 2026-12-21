@@ -269,11 +269,53 @@ fn a_fileless_claim_counts_for_the_quota() {
         json!({"ticket": "T"}),
     );
     let corriendo = |e: &Value| (e["id"].as_str() == Some("A")).then_some(true);
-    let ids: Vec<String> = vivos_en(&root, &corriendo)
+    let ids: Vec<String> = vivos_en(&root, &corriendo, None)
         .iter()
         .map(|e| e["id"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(ids, ["A", "E"], "{ids:?}");
+}
+
+/// REVISORES-FUERA-DEL-CUPO: the one live count filters by lane. A review
+/// request is a reviewer by its role or by its `REV-` id (the launch log keeps
+/// no role); everything else is a dev.
+#[test]
+fn the_live_count_filters_by_lane() {
+    use relay_engine::cupo::Tipo;
+    use relay_engine::lanzador::vivos::vivos_en;
+    let (_tmp, root) = inbox();
+    std::fs::write(
+        root.join(".lanzar").join("log"),
+        "{\"id\":\"D--PM-x--1\",\"ticket\":\"T\",\"session\":\"sd\"}\n\
+         {\"id\":\"REV-P--abc--inverso\",\"ticket\":\"T\",\"session\":\"sr\"}\n",
+    )
+    .unwrap();
+    stage_row(
+        &root,
+        "R2",
+        "launching",
+        ".json.claim",
+        "2026-12-10T00:00:00Z",
+        json!({"id": "R2", "rol": "revisor", "ticket": "T"}),
+    );
+    stage_row(
+        &root,
+        "D2",
+        "launching",
+        ".json.claim",
+        "2026-12-10T00:00:01Z",
+        json!({"id": "D2", "ticket": "T"}),
+    );
+    let corriendo = |_: &Value| Some(true);
+    let ids = |tipo| -> Vec<String> {
+        vivos_en(&root, &corriendo, tipo)
+            .iter()
+            .map(|e| e["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(ids(Some(Tipo::Dev)), ["D--PM-x--1", "D2"]);
+    assert_eq!(ids(Some(Tipo::Revisor)), ["REV-P--abc--inverso", "R2"]);
+    assert_eq!(ids(None).len(), 4, "every lane when none is asked");
 }
 
 /// Item 6 (`rama_pr::reusar`): branch reuse reads the delivery from the

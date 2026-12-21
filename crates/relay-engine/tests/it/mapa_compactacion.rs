@@ -48,9 +48,7 @@ fn config_toml(compactacion: &str, max_chars: u64, timeout_s: u64) -> Option<Map
 }
 
 fn config_toml_texto(linea: &str, max_chars: u64, timeout_s: u64) -> Option<MapaCfg> {
-    let texto = format!(
-        "[mapa]\ncomando = \"true\"\n{linea}max_chars = {max_chars}\ntimeout_s = {timeout_s}\n"
-    );
+    let texto = format!("[mapa]\n{linea}max_chars = {max_chars}\ntimeout_s = {timeout_s}\n");
     relay_config::proyecto::desde_texto(&texto, Path::new("proyecto.toml"))
         .ok()
         .and_then(|c| c.mapa)

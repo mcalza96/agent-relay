@@ -466,6 +466,28 @@ fn una_devolucion_del_supervisor_relanza_con_su_motivo() {
     assert!(texto.contains("## Motivo del supervisor"), "{texto}");
 }
 
+/// A request launched without a PM of its own (the PO's) relaunches its
+/// rework under the PO's mailbox: the role name `po` has no session, and
+/// with sessions registered the launch used to refuse it (2026-12-21,
+/// #2230 and #2231 escalated as unclassified_failure).
+#[test]
+fn el_rework_de_un_pedido_sin_pm_lo_pide_el_buzon_del_po() {
+    let c = caso();
+    let log = std::fs::read_to_string(c.root.join(".lanzar/log")).unwrap();
+    let mut entrada: Value = serde_json::from_str(log.trim()).unwrap();
+    entrada.as_object_mut().unwrap().remove("pm");
+    std::fs::write(c.root.join(".lanzar/log"), format!("{entrada}\n")).unwrap();
+    std::fs::write(
+        c.root.join(".pm-sessions.json"),
+        json!({"claude": {"session": "ses-po"}}).to_string(),
+    )
+    .unwrap();
+    hasta_pr_abierta(&c);
+    devuelto(&c, Some(ReturnCause::Review), &motivo_revision());
+    let obra = tras_devuelto(&c.root, "T-1").unwrap();
+    assert!(matches!(obra, Obra::Relanzado { .. }), "{obra:?}");
+}
+
 const FUSION: &str = "ffffffffffffffffffffffffffffffffffffffff";
 
 /// One red merge row for `PR_HEAD` in the queue, plus its red

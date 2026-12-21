@@ -14,7 +14,7 @@ const CLAVE_NUEVA: &str = "campo_nuevo_binario";
 
 const TEXTO: &str = "gate = \"true\"\n\
                      [mapa]\n\
-                     comando = \"mapa-cmd\"\n\
+                     consulta = \"mapa-cmd\"\n\
                      timeout_s = 9\n\
                      campo_nuevo_binario = \"del futuro\"\n";
 
@@ -38,10 +38,9 @@ fn leer_tolerante_ignora_la_clave_nueva_en_mapa() {
     );
     let config = resultado.unwrap();
     let mapa = config.mapa.expect("[mapa] es una tabla conocida");
-    // Through JSON so this also compiles where `comando` is a plain String.
     assert_eq!(
-        serde_json::to_value(&mapa.comando).expect("comando serializes"),
-        serde_json::json!("mapa-cmd"),
+        mapa.consulta.as_deref(),
+        Some("mapa-cmd"),
         "el campo conocido llega intacto"
     );
     assert_eq!(mapa.timeout_s, 9, "el campo conocido llega intacto");

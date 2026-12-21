@@ -225,7 +225,6 @@ fn el_doble_proveedor_deja_la_seccion_y_no_bloquea() -> Result<(), String> {
     let m = Mundo::nuevo(
         "gate_entrega = [\"exit 1\"]\n\
          [mapa]\n\
-         comando = \"true\"\n\
          duplicados = \"echo dup_nuevo -> crates/previo.rs:7 sim=0.91 {base}\"\n\
          timeout_s = 5\n",
     )?;
@@ -261,7 +260,6 @@ fn si_el_proveedor_falla_la_entrega_pasa_y_el_reporte_trae_el_motivo() -> Result
     let m = Mundo::nuevo(
         "gate_entrega = [\"exit 1\"]\n\
          [mapa]\n\
-         comando = \"true\"\n\
          duplicados = \"false\"\n\
          timeout_s = 5\n",
     )?;
@@ -293,7 +291,6 @@ fn el_aviso_listo_al_pm_trae_el_bloque_de_duplicados() -> Result<(), String> {
     let m = Mundo::nuevo(
         "gate_entrega = [\"exit 1\"]\n\
          [mapa]\n\
-         comando = \"true\"\n\
          duplicados = \"echo dup_nuevo -> crates/previo.rs:7 sim=0.91\"\n\
          timeout_s = 5\n",
     )?;
@@ -320,7 +317,6 @@ fn el_aviso_listo_al_pm_trae_el_motivo_sin_mapa() -> Result<(), String> {
     let m = Mundo::nuevo(
         "gate_entrega = [\"exit 1\"]\n\
          [mapa]\n\
-         comando = \"true\"\n\
          duplicados = \"false\"\n\
          timeout_s = 5\n",
     )?;
@@ -360,7 +356,6 @@ fn con_doble(salida: &str) -> impl FnOnce(&Path) -> String + '_ {
         format!(
             "gate_entrega = [\"exit 1\"]\n\
              [mapa]\n\
-             comando = \"true\"\n\
              duplicados = \"sh {} {{base}}\"\n\
              timeout_s = 5\n",
             base.join("doble.sh").display()
@@ -428,7 +423,6 @@ fn duplicados_en_timeout_pasa_con_la_nota() -> Result<(), String> {
     let m = Mundo::nuevo(
         "gate_entrega = [\"exit 1\"]\n\
          [mapa]\n\
-         comando = \"true\"\n\
          duplicados = \"sleep 5\"\n\
          timeout_s = 1\n",
     )?;
@@ -465,7 +459,6 @@ fn la_base_de_duplicados_es_la_base_comun_con_main() -> Result<(), String> {
     let m = Mundo::nuevo(
         "gate_entrega = [\"exit 1\"]\n\
          [mapa]\n\
-         comando = \"true\"\n\
          duplicados = \"echo base={base}\"\n\
          timeout_s = 5\n",
     )?;

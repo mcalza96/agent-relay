@@ -221,26 +221,40 @@ fn a_ticket_with_a_live_delivery_in_the_gate_queue_is_not_relaunched() {
 
 #[test]
 fn a_full_quota_is_logged_once_per_count_and_again_after_room() {
+    use relay_engine::cupo::Tipo;
     use relay_engine::lanzador::tick::{cupo_libre, cupo_lleno, TICK_LOG};
     let d = tempfile::tempdir().unwrap();
     let r = d.path();
-    let l = cupo_lleno(r, 4, 1, 4, Some("disco bajo 20 GB")).unwrap();
+    let l = cupo_lleno(r, Tipo::Dev, 4, 1, 4, Some("disco bajo 20 GB")).unwrap();
     assert!(
-        l.ends_with(" tick omitido: cupo lleno 4/4; 1 en desconocido: disco bajo 20 GB"),
+        l.ends_with(" tick omitido: cupo lleno devs 4/4; 1 en desconocido: disco bajo 20 GB"),
         "{l}"
     );
-    assert_eq!(cupo_lleno(r, 4, 1, 4, Some("disco bajo 20 GB")), None);
-    assert!(cupo_lleno(r, 3, 0, 4, None)
+    assert_eq!(
+        cupo_lleno(r, Tipo::Dev, 4, 1, 4, Some("disco bajo 20 GB")),
+        None
+    );
+    assert!(cupo_lleno(r, Tipo::Dev, 3, 0, 4, None)
         .unwrap()
-        .ends_with("cupo lleno 3/4; 0 en desconocido"));
-    cupo_libre(r);
-    assert!(cupo_lleno(r, 3, 0, 4, None).is_some());
+        .ends_with("cupo lleno devs 3/4; 0 en desconocido"));
+    // The review lane has its own signature: a full round does not silence
+    // the dev refusal.
+    assert!(cupo_lleno(r, Tipo::Revisor, 3, 0, 3, None)
+        .unwrap()
+        .ends_with("cupo lleno revisores 3/3; 0 en desconocido"));
+    cupo_libre(r, Tipo::Dev);
+    assert!(cupo_lleno(r, Tipo::Dev, 3, 0, 4, None).is_some());
+    assert_eq!(
+        cupo_lleno(r, Tipo::Revisor, 3, 0, 3, None),
+        None,
+        "the review lane kept its signature"
+    );
     let log = std::fs::read_to_string(r.join(".lanzar").join(TICK_LOG)).unwrap();
     assert_eq!(
         log.lines()
             .filter(|x| x.contains("tick omitido: cupo lleno"))
             .count(),
-        3
+        4
     );
 }
 
@@ -404,7 +418,7 @@ fn the_quota_counts_running_unknown_and_claimed_devs_but_not_closed_ones() {
         Some("B") => None,
         _ => Some(false),
     };
-    let ids: Vec<String> = vivos_en(&inbox, &corriendo)
+    let ids: Vec<String> = vivos_en(&inbox, &corriendo, None)
         .iter()
         .map(|e| e["id"].as_str().unwrap().to_string())
         .collect();
