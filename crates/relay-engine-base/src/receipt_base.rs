@@ -1,0 +1,71 @@
+//! Shared receipt reads for the engine (FUENTE-UNICA-R3/R6): the event base
+//! when the inbox has one (readers never create it), and the single
+//! table-first receipt reads through `relay_log::consultas` /
+//! `mostrar_*`. Every engine reader that needs a receipt goes through here
+//! so no module builds a `.lanzar/<id>.delivery` path or opens the base its
+//! own way.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde_json::Value;
+
+/// The event base of `root` when its DB file already exists; `None` for a
+/// fresh inbox (no file or no mailbox root), never creating anything.
+pub fn base(root: &Path) -> Option<rusqlite::Connection> {
+    relay_log::connect_if_present(&relay_log::ruta_db(root))
+}
+
+/// The receipt document of `id` through the single relay-log reader
+/// (FUENTE-UNICA-S2 item 4b): the table row when the inbox has a base,
+/// the live file only while there is no base file yet. `None` when the
+/// id is not a pedido id or the answering source holds nothing.
+pub fn show(root: &Path, id: &str) -> Option<Value> {
+    relay_log::receipt_at(root, id)
+}
+
+/// Every `.delivery` document by id, verbatim (no ticket graft): the table
+/// `.delivery` rows plus the legacy files that fill the gaps, deduplicated
+/// by id with the row winning, sorted by id. Readers that need the delivery
+/// enumeration (not the whole receipt map) come through here instead of
+/// calling `relay_log::show_deliveries` themselves.
+pub fn deliveries(root: &Path) -> Vec<(String, Value)> {
+    let base = base(root);
+    relay_log::show_deliveries(base.as_ref(), root)
+}
+
+/// Documents of `ids` through the single relay-log reader (one
+/// semantic, FUENTE-UNICA-S2 item 4b). Ids that are not pedido ids map
+/// to `None` (table keys are pedido ids by construction).
+pub fn docs_de(root: &Path, ids: &[String]) -> BTreeMap<String, Option<Value>> {
+    ids.iter()
+        .map(|id| (id.clone(), relay_log::receipt_at(root, id)))
+        .collect()
+}
+
+/// The `status` of the table row of `id`, if the base has one (the presence
+/// vote the presign gate reads instead of the live file).
+pub fn estado_fila(root: &Path, id: &str) -> Option<String> {
+    relay_log::consultas::estado_fila(&base(root)?, id)
+}
+
+/// CONS-MAQUINA R2: a legacy receipt (file or row) with no stored
+/// projection is seeded as history through the importer before a live
+/// write stamps or moves it — the live write itself lands at most one
+/// typed transition and never walks a legacy order to its state. No-op
+/// when a projection already exists.
+pub fn sembrar_si_sin_proyeccion(
+    base: &mut rusqlite::Connection,
+    root: &Path,
+    id: &relay_core::ids::PedidoId,
+    doc: &Value,
+    cuando: &str,
+    actor: &str,
+    origen: impl Into<relay_log::Origen>,
+) -> Result<(), String> {
+    if matches!(relay_log::proyeccion::leer(base, id), Ok(None)) {
+        relay_log::importar_recibo(base, root, id, doc, cuando, actor, origen)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}

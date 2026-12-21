@@ -68,7 +68,7 @@ with exactly this JSON shape:
   "head_revisado": "{{head}}",
   "lente": "{{lente}}",
   "veredicto": "ok",
-  "confidence": "medium",
+  "confidence": "<high|medium|low>",
   "hallazgos": [
     {"archivo": "crates/x/src/y.rs", "linea": 10, "evidencia": "<what you read there>", "severity": "blocking"}
   ],
@@ -78,8 +78,7 @@ with exactly this JSON shape:
 
 `head_revisado` must be the head above, verbatim (the full SHA). A JSON that
 omits it, names another head, or does not parse is discarded as a failed
-review. `veredicto` is `ok` or `devuelve`. `confidence` is `high`, `medium`
-or `low`: how sure you are of the verdict. If `no_verificado` lists anything,
+review. `veredicto` is `ok` or `devuelve`. `confidence` levels: `high` = you verified every point of your lens and `no_verificado` is empty, `medium` = you checked your lens with a minor point not fully verified, `low` = you could not verify key points of your lens. If `no_verificado` lists anything,
 `confidence` cannot be `high` (such a JSON is discarded as a failed review).
 Each finding carries `severity`: `blocking` (the PR must not merge as is) or
 `minor`. A finding without `severity` counts as `blocking`.

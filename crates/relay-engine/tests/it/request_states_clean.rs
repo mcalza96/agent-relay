@@ -10,8 +10,8 @@
 use relay_engine::avanzar::vencer_lanzamientos;
 use relay_engine::lanzador::encolar::{abierto, encolar, trabajo_por_rescatar, Pedido, Puerto};
 use relay_engine::reacciones::{lanzamiento_vencido, Lanzamiento};
-use relay_engine::reconciliar::{decidir_huerfanos, Efecto, Vista};
-use relay_engine::vida::{estado, Estado, Observado};
+use relay_engine_base::vida::{estado, Estado, Observado};
+use relay_engine_motor::reconciliar::{decidir_huerfanos, Efecto, Vista};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -250,7 +250,7 @@ fn vencer_lanzamientos_descarta_solo_el_vencido() {
 fn observado<'a>(recibo: &'a Value) -> Observado<'a> {
     Observado {
         recibo: Some(recibo),
-        en_cola: &|| Option::<relay_engine::vida::Estado>::None,
+        en_cola: &|| Option::<relay_engine_base::vida::Estado>::None,
         lanzado: &|| false,
         en_gate: &|| false,
         procesado: &|_| false,
@@ -285,8 +285,8 @@ fn los_nombres_viejos_se_leen_como_los_nuevos() {
 fn cada_lector_con_lista_normaliza_contra_el_vocabulario_unico() {
     let raiz = Path::new(env!("CARGO_MANIFEST_DIR"));
     let archivos = [
-        "src/vida.rs",
-        "src/cola_lanzar.rs",
+        "../relay-engine-base/src/vida.rs",
+        "../relay-engine-base/src/cola_lanzar.rs",
         "src/avanzar.rs",
         "src/reglas/mod.rs",
         "src/reglas/reanudar.rs",
@@ -294,9 +294,9 @@ fn cada_lector_con_lista_normaliza_contra_el_vocabulario_unico() {
         "src/reglas/pr_quieta.rs",
         "src/reglas/registrar.rs",
         "src/reglas/entrega_autorizada.rs",
-        "src/aviso_pr.rs",
-        "src/motor_real.rs",
-        "src/reconciliar.rs",
+        "../relay-engine-entrega/src/aviso_pr.rs",
+        "../relay-engine-motor/src/motor_real.rs",
+        "../relay-engine-motor/src/reconciliar.rs",
         "src/delivery.rs",
         "src/proyeccion/recibos.rs",
         "src/lanzador/encolar.rs",

@@ -110,7 +110,7 @@ pub fn run(args: &[String]) -> i32 {
             // re-woken by the same line every idle.
             let ahora = relay_core::entorno::epoch_now();
             for line in lines {
-                if !empuje || relay_engine::sondeo::empuje(&inbox, &buzon, &line, ahora) {
+                if !empuje || relay_engine_servicio::sondeo::empuje(&inbox, &buzon, &line, ahora) {
                     println!("{line}");
                 }
             }

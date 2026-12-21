@@ -2,7 +2,7 @@
 //! `origin/main`, a line brought up to date, the canonical entries and the
 //! base checks, and the worktree seed.
 
-use super::preparar::{sembrar, Comprobaciones};
+use crate::lanzador::preparar::{sembrar, Comprobaciones};
 use relay_dist::canonicas::{errores, validar_auto_hospedada, validar_consumidor, Instalacion};
 use relay_git::arbol::Git;
 use std::path::{Path, PathBuf};

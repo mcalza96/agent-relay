@@ -30,12 +30,12 @@
 
 use crate::lanzador::registrar::registrar as registrar_lanzamiento;
 use crate::lanzador::reserva::escribir;
-use crate::lanzador::tick::qdir;
-use crate::lanzamiento::ubicacion;
 use relay_config::buzon_de_rol_en;
 use relay_core::ids::PedidoId;
 use relay_core::json::texto;
 use relay_core::GitHub;
+use relay_engine_base::lanzador::tick::qdir;
+use relay_engine_base::lanzamiento::ubicacion;
 use relay_git::arbol::Git;
 use relay_request::recibo_escritor::{self, Cambio};
 use serde_json::{json, Map, Value};
@@ -186,7 +186,7 @@ pub fn crear(p: &Propio<'_>) -> Result<String, String> {
     }
     // The application must be the one that owns this inbox: a project taken
     // from the wrong checkout (the tool's, say) would read another repo's PR.
-    crate::lanzamiento::vinculo(p.root, p.project, p.git)?;
+    relay_engine_base::lanzamiento::vinculo(p.root, p.project, p.git)?;
     let repo = p.project.to_string_lossy().into_owned();
     let nombre = p.forja.nombre_forja(&repo)?;
     let crudo = p

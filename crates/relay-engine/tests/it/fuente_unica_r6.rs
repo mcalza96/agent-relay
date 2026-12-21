@@ -63,8 +63,8 @@ fn inbox() -> (tempfile::TempDir, PathBuf) {
 #[test]
 fn registrar_pr_chain_reads_a_base_only_receipt() {
     use relay_core::testkit::github::FakeGitHub;
-    use relay_engine::lanzamiento::ubicacion;
-    use relay_engine::registro_pr::{registrar, Registro};
+    use relay_engine_base::lanzamiento::ubicacion;
+    use relay_engine_motor::registro_pr::{registrar, Registro};
     use relay_git::arbol::GitCli;
 
     let mut repo = Repo::new().unwrap();
@@ -139,7 +139,7 @@ fn registrar_pr_chain_reads_a_base_only_receipt() {
 /// Item 2: `ajenos` finds the foreign delivered request from its base row.
 #[test]
 fn ajenos_finds_the_foreign_base_row() {
-    use relay_engine::registro_completar::ajenos;
+    use relay_engine_motor::registro_completar::ajenos;
     use relay_git::arbol::GitCli;
     let (_tmp, root) = inbox();
     stage_row(&root, "OTRO--1", "delivered", ".delivery", json!({"pr": 7}));
@@ -155,8 +155,8 @@ fn ajenos_finds_the_foreign_base_row() {
 #[test]
 fn aprobar_sin_preview_refuses_over_a_base_row_preview() {
     use relay_core::testkit::github::FakeGitHub;
-    use relay_engine::aprobar::{aprobar, Aprobacion};
-    use relay_engine::firmante::{Firmante, Sistema};
+    use relay_engine_base::firmante::{Firmante, Sistema};
+    use relay_engine_entrega::aprobar::{aprobar, Aprobacion};
     use relay_git::arbol::GitCli;
     use std::collections::HashMap;
 
@@ -243,7 +243,7 @@ fn aprobar_sin_preview_refuses_over_a_base_row_preview() {
 /// even with no live file (the `is_file` gate read the file alone).
 #[test]
 fn prefirma_records_on_a_base_only_receipt() {
-    use relay_engine::prefirma_aplicar::aplicar;
+    use relay_engine_entrega::prefirma_aplicar::aplicar;
     use relay_git::arbol::GitCli;
 
     let d = tempfile::tempdir().unwrap();
@@ -290,7 +290,7 @@ fn prefirma_records_on_a_base_only_receipt() {
 #[test]
 fn revisar_ok_reads_the_commit_from_a_base_row() {
     use relay_core::testkit::github::FakeGitHub;
-    use relay_engine::revisar_aplicar::{revisar, Revision};
+    use relay_engine_entrega::revisar_aplicar::{revisar, Revision};
     use relay_git::arbol::GitCli;
 
     let d = tempfile::tempdir().unwrap();
@@ -347,8 +347,8 @@ fn revisar_ok_reads_the_commit_from_a_base_row() {
 /// authorization all answer from base rows.
 #[test]
 fn merge_readers_answer_from_base_rows() {
-    use relay_engine::merge_encolar::candados_ok_vigente;
     use relay_engine::merge_previo::falta_preview;
+    use relay_engine_base::firma_ops::candados_ok_vigente;
     let (_tmp, root) = inbox();
     let head = "b".repeat(40);
     stage_row(
@@ -373,7 +373,7 @@ fn merge_readers_answer_from_base_rows() {
 #[test]
 fn merge_si_cumple_reads_the_head_from_a_base_row() {
     use relay_core::testkit::github::FakeGitHub;
-    use relay_engine::merge_auto::{merge_si_cumple, Auto, Resultado, Veredicto};
+    use relay_engine_entrega::merge_auto::{merge_si_cumple, Auto, Resultado, Veredicto};
     use relay_git::arbol::GitCli;
 
     let mut repo = Repo::new().unwrap();
@@ -426,8 +426,8 @@ fn merge_si_cumple_reads_the_head_from_a_base_row() {
 #[test]
 fn mergear_by_pr_queues_from_a_base_row() {
     use relay_core::testkit::github::FakeGitHub;
-    use relay_engine::lanzamiento::ubicacion;
-    use relay_engine::merge_cli::{mergear, Mergear};
+    use relay_engine_base::lanzamiento::ubicacion;
+    use relay_engine_entrega::merge_cli::{mergear, Mergear};
     use relay_git::arbol::GitCli;
 
     let mut repo = Repo::new().unwrap();
@@ -630,7 +630,7 @@ fn plan_readers_read_base_rows() {
 /// (the `leftover_lines` half died with the bridge module in PUENTE).
 #[test]
 fn reconciliar_reads_base_rows() {
-    use relay_engine::reconciliar::{pasar, Efecto, Ejecutor, Vista};
+    use relay_engine_motor::reconciliar::{pasar, Efecto, Ejecutor, Vista};
     #[derive(Default)]
     struct Doble {
         en_main: BTreeSet<String>,

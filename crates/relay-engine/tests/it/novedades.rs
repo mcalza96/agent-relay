@@ -4,7 +4,7 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_engine::novedades::{Alcance, Cursores};
+use relay_engine_servicio::novedades::{Alcance, Cursores};
 use serde_json::json;
 use std::path::Path;
 
@@ -83,10 +83,10 @@ struct Anota {
     tickets: Vec<String>,
 }
 
-impl relay_engine::reconciliar::Ejecutor for Anota {
+impl relay_engine_motor::reconciliar::Ejecutor for Anota {
     fn aplicar(
         &mut self,
-        _efecto: &relay_engine::reconciliar::Efecto,
+        _efecto: &relay_engine_motor::reconciliar::Efecto,
         datos: &serde_json::Value,
     ) -> Result<(), String> {
         let ticket = datos.get("ticket").and_then(|t| t.as_str()).unwrap_or("");
@@ -107,7 +107,7 @@ impl relay_engine::reconciliar::Ejecutor for Anota {
 /// Every commit is on main: every delivered receipt closes.
 struct TodoEnMain;
 
-impl relay_engine::reconciliar::Vista for TodoEnMain {
+impl relay_engine_motor::reconciliar::Vista for TodoEnMain {
     fn sha_on_main(&self, _proyecto: &str, _valor: &str) -> Option<String> {
         Some(SHA.to_string())
     }
@@ -144,8 +144,8 @@ fn a_scoped_reconcile_touches_only_its_tickets() {
     entrega(&inbox, "T2--PM-x--2", "T2");
     let alcance = Alcance(["T2".to_string()].into_iter().collect());
     let mut acotado = Anota::default();
-    let mut memoria = relay_engine::reconciliar::MemoriaFallos::nuevo();
-    relay_engine::reconciliar::pasar_en(
+    let mut memoria = relay_engine_motor::reconciliar::MemoriaFallos::nuevo();
+    relay_engine_motor::reconciliar::pasar_en(
         &inbox,
         &TodoEnMain,
         &mut acotado,
@@ -155,8 +155,8 @@ fn a_scoped_reconcile_touches_only_its_tickets() {
     );
     assert_eq!(acotado.tickets, vec!["T2".to_string()]);
     let mut completo = Anota::default();
-    let mut memoria = relay_engine::reconciliar::MemoriaFallos::nuevo();
-    relay_engine::reconciliar::pasar_en(
+    let mut memoria = relay_engine_motor::reconciliar::MemoriaFallos::nuevo();
+    relay_engine_motor::reconciliar::pasar_en(
         &inbox,
         &TodoEnMain,
         &mut completo,

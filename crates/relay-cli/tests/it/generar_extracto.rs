@@ -33,4 +33,12 @@ fn generar_escribe_el_extracto_del_dev_sin_nombrar_la_skill() {
         !texto.contains("SKILL.md") && !texto.contains("references/"),
         "el extracto nombra la skill completa:\n{texto}"
     );
+    assert!(
+        texto.contains("Do not raise the timeout"),
+        "falta la instrucción de fondo:\n{texto}"
+    );
+    assert!(
+        !texto.contains("long enough timeout"),
+        "sobra la instrucción de subir el timeout:\n{texto}"
+    );
 }
