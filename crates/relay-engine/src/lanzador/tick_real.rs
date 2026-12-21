@@ -13,6 +13,7 @@ use super::reconciliar::{pid_vivo, reconciliar, Reconcilio};
 use super::uno::Tick;
 use super::vivos::{corriendo, vivos_en};
 use crate::consumidor::ahora_iso;
+use crate::cupo::Tipo;
 use relay_core::json::texto as campo;
 use relay_git::arbol::Git;
 use relay_harness::fabrica::Tienda;
@@ -226,18 +227,19 @@ impl<G: Git> Tick for TickReal<'_, G> {
         crate::revisores::procesar(
             self.root,
             &viveza,
+            &crate::revisores::detener_sesion,
             &entorno,
             &relay_git::arbol::GitCli,
             relay_core::entorno::epoch_now(),
         );
     }
-    fn vivos(&mut self) -> (usize, usize) {
+    fn vivos(&mut self, tipo: Tipo) -> (usize, usize) {
         let corriendo = self.corriendo();
-        let vivos = vivos_en(self.root, &corriendo);
+        let vivos = vivos_en(self.root, &corriendo, Some(tipo));
         let desconocidos = vivos.iter().filter(|e| corriendo(e).is_none()).count();
         (vivos.len(), desconocidos)
     }
-    fn puede(&mut self, vivos_local: usize) -> (bool, Option<String>) {
+    fn puede(&mut self, tipo: Tipo, vivos_local: usize) -> (bool, Option<String>) {
         // Low disk cleans before refusing (MAQUINA-DESPIERTA-DISCO): orphan
         // gate/dev trees and foreign skill-target profiles go first; the PO
         // hears once per episode with the measurement.
@@ -258,7 +260,24 @@ impl<G: Git> Tick for TickReal<'_, G> {
         let corriendo = self.corriendo();
         let recursos = crate::cupo::sondear(&self.gestion);
         let (puede, razon) =
-            super::cupo_maquina::puede(&self.gestion, vivos_local, &corriendo, &recursos);
+            super::cupo_maquina::puede(&self.gestion, vivos_local, tipo, &corriendo, &recursos);
+        // REVISION-ANTES-DE-FIRMA (addendum): the review round also respects
+        // its project's own small cap ([revisores] cupo); the lane above is
+        // machine-wide.
+        let (puede, razon) = if puede && tipo == Tipo::Revisor {
+            let project = self.project.clone().unwrap_or_else(|| self.root.into());
+            let cap = super::cupo_maquina::cupo_revisores(&project);
+            if vivos_local >= cap {
+                (
+                    false,
+                    Some(format!("cupo de revisores lleno ({vivos_local}/{cap})")),
+                )
+            } else {
+                (puede, razon)
+            }
+        } else {
+            (puede, razon)
+        };
         if recursos.disco_libre_gb < minimo {
             if !puede {
                 let motivo = razon.clone().unwrap_or_else(|| "disco bajo".to_string());
@@ -273,20 +292,21 @@ impl<G: Git> Tick for TickReal<'_, G> {
         }
         (puede, razon)
     }
-    fn cupo_lleno(&mut self, vivos: usize, desconocidos: usize, razon: Option<&str>) {
+    fn cupo_lleno(&mut self, tipo: Tipo, vivos: usize, desconocidos: usize, razon: Option<&str>) {
         super::tick::cupo_lleno(
             self.root,
+            tipo,
             vivos,
             desconocidos,
-            super::cupo_maquina::tope(),
+            super::cupo_maquina::tope(tipo),
             razon,
         );
         if let Some(razon) = razon {
             super::reintento::registrar(self.root, razon, relay_core::entorno::epoch_now());
         }
     }
-    fn cupo_libre(&mut self) {
-        super::tick::cupo_libre(self.root);
+    fn cupo_libre(&mut self, tipo: Tipo) {
+        super::tick::cupo_libre(self.root, tipo);
         super::tick::disco_ok(self.root);
         super::reintento::limpiar(self.root);
     }

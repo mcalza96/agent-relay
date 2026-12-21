@@ -42,6 +42,11 @@ fn timing_line_lands_in_agent_relay_dir_not_home() {
             .any(|line| line.contains("\"cmd\":\"verificar\"")),
         "expected a verificar line in {timings:?}: {body}"
     );
+    // TIEMPOS-CON-ARGS: the line names the subcommand and flags it ran and,
+    // since `--help` ends in the usage exit code, its error class.
+    let linea: serde_json::Value =
+        serde_json::from_str(body.lines().next().expect("one line")).expect("line is JSON");
+    assert_eq!(linea["args"], "verificar --help [uso]");
 
     let leaked = home.join(".agent-relay").join("tiempos.jsonl");
     assert!(!leaked.exists(), "timing line leaked into HOME: {leaked:?}");

@@ -742,24 +742,16 @@ fn main() {
         tiempos::salir(2);
     };
     let canonical = subcommand;
-    tiempos::empezar({
-        let primero = matches
-            .subcommand_matches(subcommand)
-            .and_then(|m| m.get_many::<String>("resto"))
-            .and_then(|mut v| v.next())
-            .filter(|p| !p.starts_with(['/', '-', '.', '~']))
-            .map_or(String::new(), |p| format!(" {p}"));
-        format!("{canonical}{primero}")
-    });
+    let resto: Vec<String> = matches
+        .subcommand_matches(subcommand)
+        .and_then(|m| m.get_many::<String>("resto"))
+        .map(|v| v.cloned().collect())
+        .unwrap_or_default();
+    tiempos::empezar(canonical, &resto);
     // Skill freshness gate before acting, except EXENTOS_PUERTA above.
     // Rejection stops the action with the same `relay: …` line. Gate child
     // (`gate_cola ejecutar`) runs from a snapshot, not the live skill.
     if !EXENTOS_PUERTA.contains(&canonical) {
-        let resto: Vec<String> = matches
-            .subcommand_matches(subcommand)
-            .and_then(|m| m.get_many::<String>("resto"))
-            .map(|v| v.cloned().collect())
-            .unwrap_or_default();
         let primero = resto.first().cloned().unwrap_or_default();
         // Queue-stepping plumbing never freshness-gates: `ejecutar`
         // already skips (snapshot), and the woken `paso` daemon must not

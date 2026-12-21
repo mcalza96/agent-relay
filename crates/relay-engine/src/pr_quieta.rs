@@ -36,11 +36,15 @@ pub enum Dueno {
     Pm,
     /// The PO: the requested signature.
     Po,
+    /// Nobody yet: the step is not actionable (the lens round still runs).
+    Nadie,
 }
 
 /// The next step of a quiet open PR, in priority order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Paso {
+    /// The head's lens round still runs: the signature step has not started.
+    LentesEnCurso,
     /// The gate judged red: rework and relaunch.
     GateRojo,
     /// The signature was requested and nobody signed.
@@ -56,6 +60,7 @@ impl Paso {
     #[must_use]
     pub fn clave(self) -> &'static str {
         match self {
+            Paso::LentesEnCurso => "lentes-en-curso",
             Paso::GateRojo => "gate-rojo",
             Paso::FirmaPedida => "firma-pedida",
             Paso::ListaParaMerge => "lista-para-merge",
@@ -67,6 +72,7 @@ impl Paso {
     #[must_use]
     pub fn dueno(self) -> Dueno {
         match self {
+            Paso::LentesEnCurso => Dueno::Nadie,
             Paso::GateRojo | Paso::ListaParaMerge | Paso::CierreVacio => Dueno::Pm,
             Paso::FirmaPedida => Dueno::Po,
         }
@@ -83,6 +89,12 @@ pub struct Entrada {
     pub gate_verde: bool,
     /// The PR is registered, so the signature step is open.
     pub firma_pedida: bool,
+    /// The head's lens round still runs and its wait has not expired: the
+    /// signature step has not started (REVISION-ANTES-DE-FIRMA item 7).
+    pub ronda_en_curso: bool,
+    /// Moment the round closed or expired: the signature step's clock
+    /// origin. `None` reads as now (no round to wait for).
+    pub ronda_desde: Option<f64>,
     /// A role signature covers the head.
     pub firmada: bool,
     /// The merge is already queued.
@@ -112,7 +124,14 @@ pub fn decidir(e: &Entrada) -> Option<(Paso, Dueno)> {
         return Some((paso, paso.dueno()));
     }
     if e.firma_pedida && !e.firmada {
-        let paso = Paso::FirmaPedida;
+        // Item 7: the signature step (and its clock) starts when the lens
+        // round closes or its wait expires; before that it is «lentes en
+        // curso» and nothing escalates.
+        let paso = if e.ronda_en_curso {
+            Paso::LentesEnCurso
+        } else {
+            Paso::FirmaPedida
+        };
         return Some((paso, paso.dueno()));
     }
     if e.gate_verde && e.firmada && !e.merge_encolado {
@@ -132,10 +151,11 @@ pub fn tope_s(topes_min: f64) -> f64 {
     }
 }
 
-/// Fresh watch mark for `(pr, head, paso)` at `ahora`.
+/// Fresh watch mark for `(pr, head, paso)` since `desde` (the step's clock
+/// origin: now, or the round's close for `firma-pedida`).
 #[must_use]
-pub fn marca_nueva(pr: u64, head: &str, paso: Paso, ahora: f64) -> Value {
-    json!({"pr": pr, "head": head, "paso": paso.clave(), "desde": ahora, "avisado": false})
+pub fn marca_nueva(pr: u64, head: &str, paso: Paso, desde: f64) -> Value {
+    json!({"pr": pr, "head": head, "paso": paso.clave(), "desde": desde, "avisado": false})
 }
 
 /// Whether `marca` already watches `(pr, head, paso)`.

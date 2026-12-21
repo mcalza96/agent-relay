@@ -5,6 +5,7 @@ use crate::args::flag;
 use relay_avisos::envio::{enviar, Envio};
 use relay_core::entorno::Sistema;
 use relay_engine::avisos_real::{asistente, config_de, EntornoReal};
+use relay_engine::cupo::Tipo;
 use relay_engine::lanzador::consumo::tick;
 use relay_engine::lanzador::encolar::PuertoHarness;
 use relay_engine::lanzador::tick_real::TickReal;
@@ -64,7 +65,7 @@ pub fn run(args: &[String]) -> i32 {
             candado_maquina: None,
         };
         let puerto = PuertoHarness::new(&root, tienda);
-        let (vivos, _) = relay_engine::lanzador::uno::Tick::vivos(&mut t);
+        let (vivos, _) = relay_engine::lanzador::uno::Tick::vivos(&mut t, Tipo::Dev);
         relay_engine::lanzador::auto::lanzar_auto(
             &root,
             project.as_deref(),

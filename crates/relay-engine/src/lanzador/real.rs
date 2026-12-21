@@ -49,7 +49,7 @@ pub fn dev_child_env(project: &Path) -> BTreeMap<String, String> {
     relay_config::proyecto::dev_launch_env_en(
         project,
         relay_core::dev_limits::machine_cores(),
-        super::cupo_maquina::tope(),
+        super::cupo_maquina::tope(crate::cupo::Tipo::Dev),
     )
 }
 
@@ -585,7 +585,7 @@ mod tests {
         let env = dev_child_env(dir.path());
         let n = relay_core::dev_limits::threads_for(
             relay_core::dev_limits::machine_cores(),
-            super::super::cupo_maquina::tope(),
+            super::super::cupo_maquina::tope(crate::cupo::Tipo::Dev),
         );
         for (k, v) in relay_core::dev_limits::thread_env(n) {
             assert_eq!(env.get(&k), Some(&v), "{k}");

@@ -37,6 +37,24 @@ static TALLY: Mutex<Tally> = Mutex::new(Tally {
     lentas: Vec::new(),
 });
 
+/// Last external call that failed (`"git"`/`"gh"`): the timing line's error
+/// class falls back to it when the command gives no rule of its own.
+static ULTIMO_FALLO: Mutex<Option<&'static str>> = Mutex::new(None);
+
+/// Records that a call of `herramienta` failed. Best effort, like the tally.
+pub fn externo_fallo(herramienta: &str) {
+    let Ok(mut ultimo) = ULTIMO_FALLO.lock() else {
+        return;
+    };
+    *ultimo = Some(if herramienta == "gh" { "gh" } else { "git" });
+}
+
+/// Last external tool that failed, if any.
+#[must_use]
+pub fn ultimo_fallo() -> Option<&'static str> {
+    ULTIMO_FALLO.lock().ok().and_then(|ultimo| *ultimo)
+}
+
 /// Records one external call: `herramienta` is `git` or `gh`, `args` its
 /// arguments (only the first two non-flag words are kept).
 pub fn externo(herramienta: &str, args: &[&str], duracion: Duration) {
@@ -88,5 +106,11 @@ mod tests {
         assert!(t.git.ms >= 31 && t.gh.ms >= 50);
         assert_eq!(t.lentas[0].1, "gh api repos/o/a/pulls/7");
         assert!(t.lentas.len() <= TOPE_LENTAS);
+    }
+
+    #[test]
+    fn a_failed_external_call_is_remembered_by_tool() {
+        externo_fallo("git");
+        assert_eq!(ultimo_fallo(), Some("git"));
     }
 }

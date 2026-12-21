@@ -1,12 +1,12 @@
-//! The opencode store reads: liveness and live listing (RUST-91B R3).
+//! The opencode store reads: ownership and the unarchived listing
+//! (RUST-91B R3).
 //!
 //! Reproduces the parity snapshot captured against the deleted
-//! `adapters/opencode/wake.py` store readers (`_store_sesion_estado`,
-//! `_store_sesion_muerta`, `_store_sesiones`) over a fixture store in a
-//! tempdir: free reads `inactiva`, busy reads `ocupada`, archived or
-//! missing rows read `muerta`, an unreadable store reads fail-closed
-//! (`None`, `false`, empty), and the live listing carries exactly
-//! `{id, directorio, titulo}` of the unarchived rows.
+//! `adapters/opencode/wake.py` store reader `_store_sesiones` over a fixture
+//! store in a tempdir: an unreadable store answers fail-closed (empty), and
+//! the listing carries exactly `{id, directorio, titulo}` of the unarchived
+//! rows. Liveness is not this module's question: `reacciones::viveza_de`
+//! owns it.
 
 use relay_harness::sesion::Opencode;
 use relay_harness::tienda;
@@ -57,45 +57,24 @@ fn tienda() -> (tempfile::TempDir, Opencode) {
 }
 
 #[test]
-fn el_estado_lee_muerta_ocupada_e_inactiva() {
-    let (_dir, tienda) = tienda();
-    assert_eq!(tienda::estado_texto(&tienda, "ses-libre"), Some("inactiva"));
-    assert_eq!(
-        tienda::estado_texto(&tienda, "ses-ocupada"),
-        Some("ocupada")
-    );
-    assert_eq!(
-        tienda::estado_texto(&tienda, "ses-archivada"),
-        Some("muerta")
-    );
-    assert_eq!(
-        tienda::estado_texto(&tienda, "ses-fantasma"),
-        Some("muerta")
-    );
-    assert_eq!(tienda::estado_texto(&tienda, "ses-nula"), Some("inactiva"));
-    assert!(tienda::muerta(&tienda, "ses-archivada"));
-    assert!(tienda::muerta(&tienda, "ses-fantasma"));
-    assert!(!tienda::muerta(&tienda, "ses-libre"));
-}
-
-#[test]
 fn lo_ilegible_es_fail_closed() {
     let tienda = Opencode::en("/no-existe/opencode.db");
-    assert_eq!(tienda::estado_texto(&tienda, "ses-libre"), None);
-    assert!(!tienda::muerta(&tienda, "ses-libre"));
-    assert!(tienda::vivas(&tienda).is_empty());
+    assert!(tienda::no_archivadas(&tienda).is_empty());
 }
 
 #[test]
-fn las_vivas_traen_solo_lo_no_archivado() {
+fn las_no_archivadas_traen_solo_lo_no_archivado() {
     let (_dir, tienda) = tienda();
-    let mut vivas = tienda::vivas(&tienda);
-    vivas.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut no_archivadas = tienda::no_archivadas(&tienda);
+    no_archivadas.sort_by(|a, b| a.id.cmp(&b.id));
     assert_eq!(
-        vivas.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(),
+        no_archivadas
+            .iter()
+            .map(|v| v.id.as_str())
+            .collect::<Vec<_>>(),
         vec!["ses-libre", "ses-nula", "ses-ocupada"]
     );
-    let libre = vivas.iter().find(|v| v.id == "ses-libre").unwrap();
+    let libre = no_archivadas.iter().find(|v| v.id == "ses-libre").unwrap();
     assert_eq!(libre.directorio, "/repo/a");
     assert_eq!(libre.titulo, "PM-A");
 }

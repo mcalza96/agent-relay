@@ -230,6 +230,7 @@ fn aprobar_sin_preview_refuses_over_a_base_row_preview() {
         git: &GitCli,
         forja: &forja,
         relay: Path::new("/no/existe/bin/relay"),
+        sin_revisores: None,
     })
     .unwrap_err();
     assert_eq!(

@@ -112,6 +112,7 @@ fn all_events(verde: bool) -> Vec<Evento> {
             harness: None,
             sesion: None,
             nota: None,
+            sin_revisores: None,
         },
         Evento::EncoladaMerge {
             pedido: p.clone(),

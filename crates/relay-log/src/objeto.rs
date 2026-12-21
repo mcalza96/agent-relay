@@ -8,7 +8,7 @@
 //! pedido's receipt row, the only place that still records it — typed events
 //! never carry one.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 
 use crate::Error;
@@ -32,6 +32,7 @@ const TIPOS: &[&str] = &[
     "Devuelto",
     "Descartado",
     "Reintentado",
+    "DevolucionAnulada",
     "CierreHistorico",
     "GateTerminado",
 ];
@@ -87,6 +88,7 @@ fn estado_de(tipo: &str, datos: &Value) -> Option<&'static str> {
         "Devuelto" => Some("superseded"),
         "Descartado" => Some("descartado"),
         "Reintentado" => Some("encolado"),
+        "DevolucionAnulada" => Some("registrado"),
         "CierreHistorico" => match datos.get("CierreHistorico")?.get("estado")?.as_str()? {
             "Cerrado" => Some("closed"),
             "Devuelto" => Some("superseded"),
@@ -111,6 +113,22 @@ fn head_de(tipo: &str, datos: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|h| !h.is_empty())
         .map(str::to_string)
+}
+
+/// Last `head` a `tipo` event registered for `pedido`, if any: the PR head
+/// (`PrAbierta`) or the delivered commit (`Entregado`) a receipt lost when
+/// its rework replaced the row (DEVOLUCION-ANULADA restores them).
+pub fn ultimo_head(base: &Connection, pedido: &str, tipo: &str) -> Result<Option<String>, Error> {
+    let datos: Option<String> = base
+        .query_row(
+            "SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = ?2 ORDER BY id DESC LIMIT 1",
+            [pedido, tipo],
+            |f| f.get(0),
+        )
+        .optional()?;
+    Ok(datos
+        .and_then(|d: String| serde_json::from_str::<Value>(&d).ok())
+        .and_then(|v| head_de(tipo, &v)))
 }
 
 /// `?, ?, …` placeholders for an `IN` list of `n` values.
