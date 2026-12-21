@@ -35,6 +35,47 @@ pub enum Fin {
     Conflicto(String),
 }
 
+/// Why a chain stopped without pushing, typed for the caller: the queue
+/// row translation matches on the variant, never on substrings of the
+/// detail. The detail keeps the exact text the chain always produced.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ChainError {
+    /// The row was superseded during the gate (the forge head changed)
+    /// or withdrawn before the push (the merge veto): the row is
+    /// replaced, not judged.
+    Replaced(String),
+    /// Fetching main failed inside the chain: infrastructure, retried
+    /// by the queue with backoff (credentials are named by
+    /// `cola_puertas::fetch_outcome`).
+    Fetch(String),
+    /// Anything else: a plain chain failure.
+    Other(String),
+}
+
+impl std::fmt::Display for ChainError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let detail = match self {
+            ChainError::Replaced(d) | ChainError::Fetch(d) | ChainError::Other(d) => d,
+        };
+        write!(f, "{detail}")
+    }
+}
+
+impl std::error::Error for ChainError {}
+
+/// Classify a `relay-git` failure, which arrives stringified: a fetch
+/// failure is recognized textually here -- the one place the chain
+/// turns git errors into its own -- until `relay-git` types them.
+fn chain_error(detail: String) -> ChainError {
+    let fetch = (detail.contains("fetch") && relay_git::fusion::es_fallo_credenciales(&detail))
+        || detail.contains("fetch origin");
+    if fetch {
+        ChainError::Fetch(detail)
+    } else {
+        ChainError::Other(detail)
+    }
+}
+
 /// The world of a chain: gate, forge head, merge veto, queue turn
 /// and F publication.
 pub trait Mundo {
@@ -71,7 +112,12 @@ pub fn candado(gestion: &Path) -> Result<std::fs::File, String> {
 }
 
 /// Run the chain from `base` until F is pushed or attributed red.
-pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Result<Fin, String> {
+pub fn fusionar(
+    git: &impl Git,
+    p: &Paso,
+    mut base: String,
+    m: &dyn Mundo,
+) -> Result<Fin, ChainError> {
     let n = p.numero;
     // The first base whose F passed the full suite, while main only moved on.
     let mut verde: Option<String> = None;
@@ -83,7 +129,8 @@ pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Re
         let f = match fusion(git, p.project, &base, p.head, n, p.vista) {
             // COLA-SIN-RECHAZO-POR-SOLAPE: a clash with the F ahead retries on main.
             Err(conflicto @ Error::Conflicto { .. }) => {
-                let main = traer_main(git, p.project).map_err(|_| conflicto.to_string())?;
+                let main =
+                    traer_main(git, p.project).map_err(|_| chain_error(conflicto.to_string()))?;
                 if main.as_str() == base {
                     return Ok(Fin::Conflicto(conflicto.to_string()));
                 }
@@ -94,7 +141,10 @@ pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Re
         };
         let f = match f {
             Err(c @ Error::Conflicto { .. }) => return Ok(Fin::Conflicto(c.to_string())),
-            f => f.map_err(|e| e.to_string())?.as_str().to_string(),
+            f => f
+                .map_err(|e| chain_error(e.to_string()))?
+                .as_str()
+                .to_string(),
         };
         m.publicar(serde_json::json!({"fusion": f}));
         let desde = verde
@@ -125,34 +175,40 @@ pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Re
             return Err(e);
         }
         if let Some(detalle) = m.veto() {
-            return Err(detalle);
+            // The veto message (`fila <id> retirada: ...`) is produced by
+            // `merge_veto` inside the engine: typed here at its source.
+            return Err(ChainError::Replaced(detalle));
         }
         if let Some(nueva) = m.turno(&base).filter(|b| *b != base) {
             base = nueva;
             continue;
         }
-        let _candado = candado(p.gestion)?;
+        let _candado = candado(p.gestion).map_err(ChainError::Other)?;
         match empujar(git, p.project, &f, &base) {
             Ok(()) => {
                 m.publicar(serde_json::json!({"fusion": f, "empujado": f}));
                 return Ok(Fin::Empujado(f));
             }
             Err(Error::MainAvanzo { .. }) => {
-                let nuevo = traer_main(git, p.project).map_err(|e| e.to_string())?;
+                let nuevo = traer_main(git, p.project).map_err(|e| chain_error(e.to_string()))?;
                 if nuevo.as_str() == base {
-                    return Err("main no avanzó tras el rechazo del push; no se mergeó".into());
+                    return Err(ChainError::Other(
+                        "main no avanzó tras el rechazo del push; no se mergeó".into(),
+                    ));
                 }
                 base = nuevo.as_str().to_string();
             }
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(chain_error(e.to_string())),
         }
     }
 }
 
 /// The refusal when the forge head is no longer the row's head.
-fn head_cambiado(m: &dyn Mundo, head: &str, n: u64) -> Option<String> {
+fn head_cambiado(m: &dyn Mundo, head: &str, n: u64) -> Option<ChainError> {
     m.head_actual().filter(|h| h != head).map(|_| {
-        format!("el head del PR #{n} cambió durante el gate; repite registrar-pr; no se mergeó")
+        ChainError::Replaced(format!(
+            "el head del PR #{n} cambió durante el gate; repite registrar-pr; no se mergeó"
+        ))
     })
 }
 

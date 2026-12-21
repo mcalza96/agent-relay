@@ -5,6 +5,7 @@
 pub mod cierre;
 pub mod cierre_git;
 pub mod cierre_pasos;
+pub mod cola_puertas;
 pub mod daemon;
 pub mod lanzador;
 pub mod motor_real;
