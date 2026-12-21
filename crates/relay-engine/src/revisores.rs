@@ -1502,10 +1502,14 @@ fn registrar_evento(
     evento: &relay_core::evento::Evento,
 ) -> Result<(), String> {
     let mut base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
-    let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-    relay_log::registrar(&mut base, evento, &format!("revisor#{pedido}#{n}"), None)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    relay_log::registrar(
+        &mut base,
+        evento,
+        relay_log::Origen::numerado(format!("revisor#{pedido}")),
+        None,
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 /// Whether the round of `head` was already decided (its `RoundDecided`).
@@ -3172,8 +3176,13 @@ mod pruebas {
             actor: Actor::nuevo("empujar").unwrap(),
             en: Instante::nuevo(ts).unwrap(),
         };
-        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-        relay_log::registrar(&mut base, &evento, &format!("test/push#{n}"), None).unwrap();
+        relay_log::registrar(
+            &mut base,
+            &evento,
+            relay_log::Origen::numerado("test/push"),
+            None,
+        )
+        .unwrap();
     }
 
     /// Runs the engine's event-scoped effects pass once.
@@ -3676,8 +3685,13 @@ mod pruebas {
             actor: Actor::nuevo("mergear").unwrap(),
             en: Instante::nuevo("2026-12-19T00:02:00Z").unwrap(),
         };
-        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-        relay_log::registrar(&mut base, &evento, &format!("test/cerrar#{n}"), None).unwrap();
+        relay_log::registrar(
+            &mut base,
+            &evento,
+            relay_log::Origen::numerado("test/cerrar"),
+            None,
+        )
+        .unwrap();
     }
 
     // REVISOR-MUERE-CON-PEDIDO (a): closing the order retires its reviewers

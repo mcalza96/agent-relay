@@ -24,8 +24,6 @@ fn registrar_decision(
 ) -> Result<(), String> {
     let mut base = relay_log::conectar(&relay_log::ruta_db(&gestion.join("inbox")))
         .map_err(|e| format!("{ticket}: no se pudo abrir el registro de decisiones; {e}"))?;
-    let n = relay_log::next_event_id(&base)
-        .map_err(|e| format!("{ticket}: no se pudo numerar la decisión; {e}"))?;
     relay_log::record_ticket_decision(
         &mut base,
         ticket,
@@ -33,7 +31,7 @@ fn registrar_decision(
         nota,
         &relay_core::entorno::now_stamp(),
         "relay-status",
-        &format!("{origen}#{n}"),
+        relay_log::Origen::numerado(origen),
     )
     .map_err(|e| format!("{ticket}: no se registró la decisión; {e}"))?;
     Ok(())
@@ -531,7 +529,6 @@ fn seed_legacy_decisions(gestion: &Path) -> Result<(), String> {
         } else {
             format!("{fecha}T00:00:00Z")
         };
-        let n = relay_log::next_event_id(&base).map_err(|e| format!("sembrar decisiones: {e}"))?;
         relay_log::record_ticket_decision(
             &mut base,
             ticket,
@@ -539,7 +536,7 @@ fn seed_legacy_decisions(gestion: &Path) -> Result<(), String> {
             &nota,
             &ts,
             "relay-status",
-            &format!("ticket.decidido.seed:{ticket}#{n}"),
+            relay_log::Origen::numerado(format!("ticket.decidido.seed:{ticket}")),
         )
         .map_err(|e| format!("sembrar decisiones: {e}"))?;
     }

@@ -628,8 +628,7 @@ fn escribir_prompt(
 
 fn registrar(root: &Path, evento: &Evento, origen: &str) -> Result<(), String> {
     let mut base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
-    let n = relay_log::next_event_id(&base).map_err(|e| e.to_string())?;
-    relay_log::registrar(&mut base, evento, &format!("{origen}#{n}"), None)
+    relay_log::registrar(&mut base, evento, relay_log::Origen::numerado(origen), None)
         .map(|_| ())
         .map_err(|e| e.to_string())
 }

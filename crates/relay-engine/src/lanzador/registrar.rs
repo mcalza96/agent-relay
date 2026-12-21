@@ -220,10 +220,14 @@ fn emitir_lanzamiento(
         id: &str,
         evento: &Evento,
     ) -> Result<(), String> {
-        let n = relay_log::consultas::next_event_id(base).unwrap_or(1);
-        relay_log::registrar(base, evento, &format!("lanzador/{id}#{n}"), None)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        relay_log::registrar(
+            base,
+            evento,
+            relay_log::Origen::numerado(format!("lanzador/{id}")),
+            None,
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
     }
     match vigente {
         None => {

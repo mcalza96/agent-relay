@@ -186,11 +186,10 @@ pub fn registrar_mergeada_tras_devolucion(
         nota: Some(NOTA_INTEGRADO_TRAS_DEVOLUCION.to_string()),
     };
     let mut base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
-    let n = relay_log::next_event_id(&base).map_err(|e| e.to_string())?;
     relay_log::registrar(
         &mut base,
         &evento,
-        &format!("reparacion/{pedido}#{n}"),
+        relay_log::Origen::numerado(format!("reparacion/{pedido}")),
         None,
     )
     .map(|_| ())

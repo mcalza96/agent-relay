@@ -357,6 +357,44 @@ fn en_zona(p: &Previo, head: &str) -> bool {
     firma_nativa::toca_zona_pr(p.project, head, zonas, p.git)
 }
 
+/// Whether every order of the PR already stands queued at `head` (with
+/// its approval of that head recorded): queueing it again would only
+/// write a second `EncoladaMerge` fact over the same queue row.
+fn todos_encolados(root: &Path, pr: u64, head: &str) -> bool {
+    let pedidos = recibos::pedidos_de_pr(root, pr);
+    if pedidos.is_empty() {
+        return false;
+    }
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) else {
+        return false;
+    };
+    pedidos.iter().all(|id| {
+        let Ok(pid) = relay_core::ids::PedidoId::nuevo(id.as_str()) else {
+            return false;
+        };
+        relay_log::proyeccion::leer(&base, &pid)
+            .ok()
+            .flatten()
+            .is_some_and(|p| matches!(p.estado(), Estado::EnColaMerge))
+            && relay_log::aprobada_cubre(&base, id, head).unwrap_or(false)
+    })
+}
+
+/// The live merge queue row of `pr` at `head`, if any: the same live
+/// states [`crate::merge_auto::merge_vivo`] names, so an already-queued
+/// order returns its existing row instead of enqueueing a second one.
+fn fila_viva_merge(gestion: &Path, pr: u64, head: &str) -> Option<String> {
+    let filas = relay_gate::cola_io::leer(gestion).ok()?;
+    filas
+        .iter()
+        .find(|f| {
+            f.pr == Some(pr)
+                && f.head.as_deref() == Some(head)
+                && ["encolado", "corriendo", "espera"].contains(&f.estado.as_str())
+        })
+        .map(|f| f.id.clone())
+}
+
 /// Prechecks, then queues the merge row and wakes the drainer.
 pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
     let p = &e.previo;
@@ -583,6 +621,14 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         alarmas::alarma_merge_rojo(p.root, &fila, "rechazado", &motivo, &mundo)?;
         return Ok(Salida::Rechazado(motivo));
     }
+    // Ya encolado sobre este head (lo encoló `merge_auto`, p. ej., tras
+    // `aprobar`): devuelve la fila viva existente y no registra un
+    // segundo `EncoladaMerge`. Sin fila viva se sigue el camino normal.
+    if todos_encolados(p.root, p.pr, head) {
+        if let Some(existente) = fila_viva_merge(p.gestion, p.pr, head) {
+            return Ok(Salida::Encolado(existente));
+        }
+    }
     crate::cohorte_eventos::registrar(p.root, p.pr, quien, &ahora, |pedido, actor, en| {
         relay_core::evento::Evento::EncoladaMerge { pedido, actor, en }
     })?;
@@ -639,9 +685,13 @@ fn devolver_por_conflicto(p: &Previo, motivo: &str, archivos: &[String]) -> Resu
             en: Sistema.ahora(),
             cause: Some(ReturnCause::Conflict),
         };
-        let n = relay_log::next_event_id(&base).map_err(|e| e.to_string())?;
-        relay_log::registrar(&mut base, &evento, &format!("merge-conflicto#{n}"), None)
-            .map_err(|e| e.to_string())?;
+        relay_log::registrar(
+            &mut base,
+            &evento,
+            relay_log::Origen::numerado("merge-conflicto"),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
         devueltos.push(id);
     }
     drop(base);
