@@ -374,6 +374,7 @@ fn evento_approved(source: ApprovalSource) -> Evento {
         harness: None,
         sesion: None,
         nota: None,
+        sin_revisores: None,
     }
 }
 

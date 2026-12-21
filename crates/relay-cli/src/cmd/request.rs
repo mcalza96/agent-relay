@@ -147,6 +147,7 @@ fn build_event(
                 .get("nota")
                 .and_then(|v| v.as_str())
                 .map(str::to_string),
+            sin_revisores: None,
         }),
         "EncoladaMerge" => Ok(Evento::EncoladaMerge {
             pedido,

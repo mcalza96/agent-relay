@@ -40,6 +40,8 @@ struct VistaQuieta {
     proyecto: String,
     paso: crate::pr_quieta::Paso,
     dueno: crate::pr_quieta::Dueno,
+    /// Clock origin of the step: the round's close for `firma-pedida`.
+    desde: Option<f64>,
 }
 
 impl<'a> PrQuieta<'a> {
@@ -81,24 +83,42 @@ impl PrQuieta<'_> {
     /// The quiet-PR decision of one receipt, computed once and memoized
     /// for the `avanzar` right after. `pr_abierta` comes from the single
     /// per-project listing, never from a GET per PR.
-    fn decision(&mut self, entry: &Value, datos: &Value, id: &str) -> Option<VistaQuieta> {
+    fn decision(
+        &mut self,
+        entry: &Value,
+        datos: &Value,
+        id: &str,
+        ahora: f64,
+    ) -> Option<VistaQuieta> {
         if let Some((guardado, vista)) = self.vista.as_ref() {
             if guardado == id {
                 return vista.clone();
             }
         }
-        let vista = self.decision_fria(entry, datos);
+        let vista = self.decision_fria(entry, datos, ahora);
         self.vista = Some((id.to_string(), vista.clone()));
         vista
     }
 
-    fn decision_fria(&mut self, entry: &Value, datos: &Value) -> Option<VistaQuieta> {
+    fn decision_fria(&mut self, entry: &Value, datos: &Value, ahora: f64) -> Option<VistaQuieta> {
         let pr = entero(datos, "pr")?;
         let head = texto_lleno(datos, "pr_head")?.to_string();
         let proyecto = Self::proyecto(entry, datos).to_string();
         if !self.abiertas(&proyecto)?.contains(&pr) {
             return None;
         }
+        // Item 7: the signature step waits for the head's lens round (same
+        // reader as `aprobar` and the signature request); its clock starts
+        // when the round closes or expires.
+        let espera = self
+            .mundo
+            .borrow()
+            .espera_firma(&proyecto, pr, &head, ahora);
+        let (ronda_en_curso, ronda_desde) = match &espera {
+            Some(e) if !e.debida => (true, None),
+            Some(e) => (false, e.desde_s),
+            None => (false, None),
+        };
         let e = crate::pr_quieta::Entrada {
             pr_abierta: true,
             // Only the gate rows judge red: the receipt's `rojo` field is
@@ -107,6 +127,8 @@ impl PrQuieta<'_> {
             gate_rojo: self.mundo.borrow().gate_rojo(&proyecto, pr, &head),
             gate_verde: self.mundo.borrow().gate_verde(&proyecto, pr, &head),
             firma_pedida: true,
+            ronda_en_curso,
+            ronda_desde,
             firmada: self.mundo.borrow().firmado_pr(pr, &head),
             merge_encolado: Self::merge_encolado(datos),
             merge_en_cola: self.mundo.borrow().merge_en_cola(&proyecto, pr, &head),
@@ -118,6 +140,11 @@ impl PrQuieta<'_> {
             proyecto,
             paso,
             dueno,
+            desde: if paso == crate::pr_quieta::Paso::FirmaPedida {
+                ronda_desde
+            } else {
+                None
+            },
         })
     }
 }
@@ -129,7 +156,7 @@ impl Regla for PrQuieta<'_> {
 
     fn aplica(
         &mut self,
-        _ctx: &mut Contexto,
+        ctx: &mut Contexto,
         entry: &Value,
         datos: &mut Value,
     ) -> Result<bool, Falla> {
@@ -140,7 +167,7 @@ impl Regla for PrQuieta<'_> {
             return Ok(false);
         }
         let id = texto_lleno(datos, "id").unwrap_or("").to_string();
-        if self.decision(entry, datos, &id).is_some() {
+        if self.decision(entry, datos, &id, ctx.ahora).is_some() {
             return Ok(true);
         }
         Ok(datos.get(crate::pr_quieta::MARCA_QUIETA).is_some())
@@ -155,7 +182,7 @@ impl Regla for PrQuieta<'_> {
         let id = texto_lleno(datos, "id").unwrap_or("").to_string();
         let pr = entero(datos, "pr").unwrap_or(0);
         let head = texto_lleno(datos, "pr_head").unwrap_or("").to_string();
-        let Some(v) = self.decision(entry, datos, &id) else {
+        let Some(v) = self.decision(entry, datos, &id, ctx.ahora) else {
             if datos.get(crate::pr_quieta::MARCA_QUIETA).is_some() {
                 *datos = ctx.proyectar(datos, json!({}), &[crate::pr_quieta::MARCA_QUIETA]);
             }
@@ -167,12 +194,18 @@ impl Regla for PrQuieta<'_> {
             .cloned()
             .unwrap_or(Value::Null);
         if crate::pr_quieta::misma_marca(&marca, pr, &head, paso) {
+            // A running round is not a step to escalate: its mark is only
+            // the record of «lentes en curso» (item 7).
+            if paso == crate::pr_quieta::Paso::LentesEnCurso {
+                return Ok(());
+            }
             let tope = self.mundo.borrow().tope_quieta_s(&v.proyecto);
             if crate::pr_quieta::vencida(&marca, ctx.ahora, tope) {
                 let ticket = ticket_de(entry, datos, &id).to_string();
                 let buzon = match dueno {
                     crate::pr_quieta::Dueno::Pm => pm_de(entry, datos, ctx.po).to_string(),
                     crate::pr_quieta::Dueno::Po => ctx.po.to_string(),
+                    crate::pr_quieta::Dueno::Nadie => return Ok(()),
                 };
                 // COMPROMISO C4: `siguiente` words the notice from the
                 // quiet step fact (no per-rule text), and the rule
@@ -229,9 +262,14 @@ impl Regla for PrQuieta<'_> {
             }
             return Ok(());
         }
+        let desde = if paso == crate::pr_quieta::Paso::FirmaPedida {
+            v.desde.map_or(ctx.ahora, |d| d.min(ctx.ahora))
+        } else {
+            ctx.ahora
+        };
         *datos = ctx.proyectar(
             datos,
-            json!({crate::pr_quieta::MARCA_QUIETA: crate::pr_quieta::marca_nueva(pr, &head, paso, ctx.ahora)}),
+            json!({crate::pr_quieta::MARCA_QUIETA: crate::pr_quieta::marca_nueva(pr, &head, paso, desde)}),
             &[],
         );
         Ok(())

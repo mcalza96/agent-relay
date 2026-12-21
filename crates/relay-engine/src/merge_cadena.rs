@@ -42,8 +42,8 @@ pub trait Mundo {
     /// already passed the full suite and that `base` contains.
     fn puerta(&self, fusion: &str, base: &str, desde: Option<&str>) -> Puerta;
     fn head_actual(&self) -> Option<String>;
-    /// The merge veto over the last typed event of the row's orders, read
-    /// just before the push (`merge_veto::veto_merge`): `Some` with the
+    /// The merge veto over the state of the row's orders, read just before
+    /// the push (`merge_veto::veto_merge`): `Some` with the
     /// `fila <id> retirada: …` reason withdraws the row without merging.
     /// A read failure must surface as `Some`: this is the last door before
     /// main, fail closed. `None` merges.
