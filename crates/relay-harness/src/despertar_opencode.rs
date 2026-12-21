@@ -52,6 +52,21 @@ pub fn entregar<A: ApiOpencode>(tienda: &Opencode, api: &mut A, sesion: &str, av
         .is_ok()
 }
 
+/// Resume `sesion` with `aviso` even while it is busy
+/// (DEV-NO-CIERRA-ESPERANDO): a dev whose turn ended with its own background
+/// command still running gets one prompt queued into the same session, so the
+/// command's result reaches it when it ends and the dev can deliver. Unlike
+/// [`entregar`], busy does not refuse (the prompt queues behind the running
+/// turn); a session the store does not keep (missing, archived) is refused.
+pub fn reanudar<A: ApiOpencode>(tienda: &Opencode, api: &mut A, sesion: &str, aviso: &str) -> bool {
+    if matches!(tienda.estado(sesion), Ok(Estado::Muerta) | Err(_)) {
+        return false;
+    }
+    let datos = serde_json::json!({"text": aviso, "delivery": "queue"}).to_string();
+    api.api("session.prompt", Some(sesion), Some(&datos), &[])
+        .is_ok()
+}
+
 /// Put `sesion` on `modelo` (`<provider>/<id>`, the role's model in
 /// `proyecto.toml`) before a notice: `Ok(true)` when it switched, `Ok(false)`
 /// when it already ran on it.
