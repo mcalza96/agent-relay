@@ -72,13 +72,14 @@ pub(crate) fn probar(id: &str, entry: &Value, sha: &str, tree: &str) -> Result<V
         }));
     }
     let env: BTreeMap<String, String> = std::env::vars().collect();
+    let tmp = relay_gate::tree::DevRunTmp::new().map_err(|e| e.to_string())?;
     let inicio = std::time::Instant::now();
     let corrida = run_phases(
         &pasos,
         &dir,
         &env,
         &extra,
-        &std::env::temp_dir(),
+        tmp.dir(),
         config.topes.gate_tope_s,
         false,
     )

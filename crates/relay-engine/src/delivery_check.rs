@@ -808,6 +808,7 @@ pub fn quick(project: &Path, directory: &Path) -> Result<Quick, String> {
     }
     let env: BTreeMap<String, String> = std::env::vars().collect();
     let extra = relay_gate::tree::con_entorno_dev(project, &BTreeMap::new());
+    let tmp = relay_gate::tree::DevRunTmp::new().map_err(|e| e.to_string())?;
     // The quick phases are dev runs: they hold no gate slot and carry no
     // gate priority (a heavy one waits as a dev through its shim).
     let run = relay_gate::delivery::run_phases(
@@ -815,7 +816,7 @@ pub fn quick(project: &Path, directory: &Path) -> Result<Quick, String> {
         directory,
         &env,
         &extra,
-        &std::env::temp_dir(),
+        tmp.dir(),
         config.topes.gate_tope_s,
         false,
     )
