@@ -219,6 +219,45 @@ pub fn fila_para_libro(fila: &Value, tope_avisos: usize) -> Value {
     out
 }
 
+/// Book rows [`rojo_del_flujo`] looks back over: about a day of gate runs.
+pub const VENTANA_ROJO_FLUJO: usize = 200;
+
+/// ROJO-DEL-FLUJO: whether a dev-side red of `ticket` is the flow's and
+/// not its code's. Each of `fallos` also failed in a dev-side run (`etapa`
+/// `entrega`) of another ticket, and no merge-gate run (`etapa` `mergear`)
+/// failed it since: a red unrelated trees share while main passes it comes
+/// from how the dev runs are made, not from any of them (2026-12-20: one
+/// environment leak failed the same four tests in 28 deliveries of
+/// different tickets, and every one went back to its dev as a rework).
+/// All or nothing, like the inherited red: `Some(fallos)` only when every
+/// failure is shared. Looks at the last [`VENTANA_ROJO_FLUJO`] of `filas`,
+/// the book rows oldest first.
+#[must_use]
+pub fn rojo_del_flujo(filas: &[Value], ticket: &str, fallos: &[String]) -> Option<Vec<String>> {
+    if fallos.is_empty() || ticket.is_empty() {
+        return None;
+    }
+    let filas = &filas[filas.len().saturating_sub(VENTANA_ROJO_FLUJO)..];
+    let texto = |f: &Value, k: &str| f.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let falla = |f: &Value, test: &str| {
+        f.get("fallos")
+            .and_then(Value::as_array)
+            .is_some_and(|l| l.iter().any(|x| x.as_str() == Some(test)))
+    };
+    let compartido = |test: &String| {
+        filas.iter().enumerate().any(|(i, f)| {
+            texto(f, "etapa") == "entrega"
+                && !texto(f, "ticket").is_empty()
+                && texto(f, "ticket") != ticket
+                && falla(f, test)
+                && !filas[i..]
+                    .iter()
+                    .any(|m| texto(m, "etapa") == "mergear" && falla(m, test))
+        })
+    };
+    fallos.iter().all(compartido).then(|| fallos.to_vec())
+}
+
 #[cfg(test)]
 mod pruebas {
     use super::*;
@@ -309,5 +348,40 @@ mod pruebas {
         assert!(!propia.base_roja);
         assert!(!clasificar("ok", Some(&fila), &["r".to_string()]).base_roja);
         assert!(!clasificar("rojo", None, &["r".to_string()]).base_roja);
+    }
+
+    fn libro(filas: &[(&str, &str, &[&str])]) -> Vec<Value> {
+        filas
+            .iter()
+            .map(|(etapa, ticket, fallos)| json!({"etapa": etapa, "ticket": ticket, "fallos": fallos}))
+            .collect()
+    }
+
+    /// ROJO-DEL-FLUJO: a red another ticket's dev run shares, with no merge
+    /// gate failing it since, is the flow's; one only the dev shows is its own.
+    #[test]
+    fn rojo_del_flujo_pide_otro_ticket_y_main_sin_ese_fallo() {
+        let t = "crate > modulo::un_test";
+        let a = [t.to_string()];
+        let filas = libro(&[
+            ("mergear", "", &[]),
+            ("entrega", "OTRO", &[t]),
+            ("mergear", "", &[]),
+        ]);
+        assert_eq!(rojo_del_flujo(&filas, "MIO", &a), Some(a.to_vec()));
+        // Only my own earlier red: the red is mine.
+        let solo_mio = libro(&[("entrega", "MIO", &[t])]);
+        assert_eq!(rojo_del_flujo(&solo_mio, "MIO", &a), None);
+        // A merge gate failed it after the other ticket: main's, not the flow's.
+        let main_rojo = libro(&[("entrega", "OTRO", &[t]), ("mergear", "", &[t])]);
+        assert_eq!(rojo_del_flujo(&main_rojo, "MIO", &a), None);
+        // Out of the window: too old to count.
+        let mut viejo = libro(&[("entrega", "OTRO", &[t])]);
+        let nada: &[&str] = &[];
+        viejo.extend(libro(&[("mergear", "", nada); VENTANA_ROJO_FLUJO]));
+        assert_eq!(rojo_del_flujo(&viejo, "MIO", &a), None);
+        // All or nothing: one failure nobody else has keeps the red mine.
+        let dos = [t.to_string(), "crate > otro::test".to_string()];
+        assert_eq!(rojo_del_flujo(&filas, "MIO", &dos), None);
     }
 }

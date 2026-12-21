@@ -23,3 +23,24 @@ pub(crate) fn sembrar_opencode(db_path: &Path) {
     )
     .expect("semilla");
 }
+
+/// Seeds `db_path` with one idle, unarchived `session_v2` row (`id`): the
+/// shape a delivered dev leaves in the store, read as `inactiva` rather
+/// than wakeable by itself.
+///
+/// # Panics
+///
+/// Panics on I/O or SQL errors: test-only helper.
+pub(crate) fn sembrar_sesion_ociosa(db_path: &Path, id: &str) {
+    let db = rusqlite::Connection::open(db_path).expect("db");
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, time_archived INTEGER, \
+         time_busy INTEGER, time_idle INTEGER, title TEXT);",
+    )
+    .expect("semilla");
+    db.execute(
+        "INSERT INTO session_v2 VALUES (?1, NULL, 1, 2, 'dev')",
+        [id],
+    )
+    .expect("semilla");
+}

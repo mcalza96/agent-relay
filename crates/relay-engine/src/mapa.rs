@@ -1342,15 +1342,31 @@ fn dia_de(ts: &str) -> Option<String> {
 
 /// Whether `herramienta` is an own map call under the config pattern:
 /// any non-blank `[mapa] herramientas` entry contained in the name,
-/// case-insensitively. The core names no tool; the pattern is config.
+/// case-insensitively, or its MCP form. The core names no tool; the
+/// pattern is config.
+///
+/// The MCP form reads `_` as a space and drops a leading `-`, so a
+/// pattern `prog --flag` also matches the harness tool `prog_flag`:
+/// `mcview --orient` credits `mcview_orient` like the CLI.
 #[must_use]
 pub fn es_propia(herramienta: &str, patrones: &[String]) -> bool {
     let nombre = herramienta.trim().to_lowercase();
+    let mcp = nombre.replace('_', " ");
     patrones
         .iter()
         .map(|p| p.trim().to_lowercase())
         .filter(|p| !p.is_empty())
-        .any(|p| nombre.contains(&p))
+        .any(|p| nombre.contains(&p) || mcp.contains(&sin_guiones(&p)))
+}
+
+/// `mcview --orient x` → `mcview orient x`: the shape an MCP tool name
+/// takes once `_` reads as a space.
+fn sin_guiones(patron: &str) -> String {
+    patron
+        .split_whitespace()
+        .map(|t| t.trim_start_matches('-'))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Whether `herramienta` is blind exploration: the generic read/search
@@ -1702,6 +1718,25 @@ mod pruebas {
             sin_propias.iter().all(|r| r.propias == 0),
             "{sin_propias:?}"
         );
+    }
+
+    /// MAPA-COMO-HERRAMIENTA: the MCP tool credits like its CLI: `_` reads
+    /// as a space and a leading `-` is dropped, so `mcview --orient` covers
+    /// `mcview_orient`, and the bare program still covers both.
+    #[test]
+    fn la_llamada_mcp_cuenta_como_su_cli() {
+        let patron = |p: &str| vec![p.to_string()];
+        assert!(es_propia("mcview_orient", &patron("mcview --orient")));
+        assert!(es_propia(
+            "mcview --orient src/a.rs",
+            &patron("mcview --orient")
+        ));
+        assert!(es_propia("codegraph_context", &patron("codegraph context")));
+        assert!(es_propia("mcview", &patron("mcview")));
+        // Another flag or another program never matches.
+        assert!(!es_propia("mcview_diff", &patron("mcview --orient")));
+        assert!(!es_propia("codegraph_query", &patron("mcview --orient")));
+        assert!(!es_propia("read", &patron("mcview --orient")));
     }
 
     #[test]
