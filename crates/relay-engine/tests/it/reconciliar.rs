@@ -119,6 +119,28 @@ fn sin_diff_sin_pr_se_cierra_con_su_base() {
     assert!(decidir(&recibos, &doble()).is_empty());
 }
 
+/// RECIBO-TIENE-PR: `"pr": null` is no PR, exactly like a missing key: a
+/// `sin_diff` receipt carrying it still closes with its base.
+#[test]
+fn pr_nula_en_un_sin_diff_se_cierra_con_su_base_como_sin_pr() {
+    let con_nula = [recibo(
+        "P1",
+        json!({"pr": null, "sin_diff": true, "base": SHA, "commit": "e".repeat(40)}),
+    )];
+    let sin_pr = [recibo(
+        "P1",
+        json!({"sin_diff": true, "base": SHA, "commit": "e".repeat(40)}),
+    )];
+    assert_eq!(decidir(&con_nula, &doble()), decidir(&sin_pr, &doble()));
+    assert_eq!(
+        decidir(&con_nula, &doble()),
+        [Efecto::Cerrar {
+            id: "P1".into(),
+            sha: SHA.into()
+        }]
+    );
+}
+
 #[test]
 fn fuera_de_main_y_cerrados_no_se_tocan() {
     let recibos = [

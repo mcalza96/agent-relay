@@ -5,7 +5,8 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_engine::delivery_check::{
-    changed, criterios, no_gestion_copies, puntos_del_ticket, report_cites, rules, Delivery,
+    changed, completar_reporte, criterios, no_gestion_copies, plantilla, plantilla_en_lanzamiento,
+    puntos_del_ticket, report_cites, rules, Delivery,
 };
 use relay_git::arbol::FalsoGit;
 use std::path::Path;
@@ -165,6 +166,65 @@ fn report_cites_lists_every_problem_at_once() {
     assert!(err.contains("no cita el SHA entregado abcdef12"), "{err}");
     assert!(err.contains("## Transiciones"), "{err}");
     assert_eq!(err.lines().count(), 2, "{err}");
+}
+
+// ENTREGAR-UNA-PASADA (rework ronda 1): the launcher cannot know the
+// delivered SHA or the diff, so its template carries pending markers —
+// never the base SHA and never a generated evidence over an empty diff.
+// At delivery `completar_reporte` replaces both in place (no appended
+// duplicate), heals a report an old launcher created with the base, and
+// leaves a dev-written report with the old append-only behavior.
+#[test]
+fn launch_pending_report_is_completed_in_place_not_appended() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("tmp: {e}"));
+    let ruta = dir.path().join("T-1.md");
+    let corto = "abcdef12";
+    let archivos = paths(&["src/a.rs", "src/b.rs"]);
+    std::fs::write(&ruta, plantilla_en_lanzamiento("T-1")).unwrap_or_else(|e| panic!("{e}"));
+    completar_reporte(&ruta, corto, &archivos);
+    let completo = std::fs::read_to_string(&ruta).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        completo.matches("**SHA entregado:**").count(),
+        1,
+        "{completo}"
+    );
+    assert!(
+        completo.contains(&format!("**SHA entregado:** `{corto}`")),
+        "{completo}"
+    );
+    assert!(completo.contains("sobre `abcdef12`"), "{completo}");
+    assert!(completo.contains("- `src/a.rs`"), "{completo}");
+    assert!(!completo.contains("pendiente"), "{completo}");
+    assert!(
+        !completo.contains("(el diff no cambia archivos)"),
+        "{completo}"
+    );
+    assert!(
+        !completo
+            .trim_end()
+            .ends_with(&format!("**SHA entregado:** `{corto}`")),
+        "{completo}"
+    );
+    // Legacy: a report the old launcher created citing the base SHA with
+    // an empty diff list, plus the duplicate line the old append added.
+    let legado = format!(
+        "{}\n**SHA entregado:** `{corto}`\n",
+        plantilla("T-1", "99999999", &[])
+    );
+    std::fs::write(&ruta, legado).unwrap_or_else(|e| panic!("{e}"));
+    completar_reporte(&ruta, corto, &archivos);
+    let sanado = std::fs::read_to_string(&ruta).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!sanado.contains("99999999"), "{sanado}");
+    assert_eq!(sanado.matches("**SHA entregado:**").count(), 1, "{sanado}");
+    assert!(sanado.contains("- `src/b.rs`"), "{sanado}");
+    assert!(!sanado.contains("(el diff no cambia archivos)"), "{sanado}");
+    // A dev-written report without generated lines: append only, as before.
+    std::fs::write(&ruta, "contenido previo sin sha\n").unwrap_or_else(|e| panic!("{e}"));
+    completar_reporte(&ruta, corto, &archivos);
+    assert_eq!(
+        std::fs::read_to_string(&ruta).unwrap_or_else(|e| panic!("{e}")),
+        format!("contenido previo sin sha\n\n**SHA entregado:** `{corto}`\n")
+    );
 }
 
 // Paths outside the ticket's scope never block delivery: the decisions

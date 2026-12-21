@@ -167,10 +167,7 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
              turno, con llamadas en paralelo donde el harness lo permita.\n\
              Ahorro (12-12): no escribas texto entre herramientas, nadie lo lee; tu salida es el commit, el \
              reporte y el aviso. Corre los tests de lo que tocaste mientras iteras, pero no los repitas «para la \
-             evidencia»: antes de entregar corre `{entrega} \
-             --probar` una vez: corre la selección afectada con el mismo comando del gate y la registra, y el \
-             `entregar` siguiente la reutiliza en vez de repetirla. Antes de entregar corre `{entrega} \
-             --revisar`: lista todas las reglas del reporte que fallan de una vez. \
+             evidencia»: cuando el commit está listo, haz un solo `{entrega}` y declara reported. \
              No cierres el turno con un comando tuyo en segundo plano vivo: espera su resultado en el mismo \
              turno; la ranura pesada ya serializa. \
              Busca primero con `grep -n`, mcview o codegraph, y lee solo el rango que necesites (`offset`/`limit`).\n",
@@ -242,20 +239,12 @@ mod pruebas {
             ),
             "{texto}"
         );
-        assert!(
-            texto.contains(
-                "/s/bin/relay dev_worktree entregar /g/inbox \
-                 --pedido T--PM-a--1 --commit $(git -C /w rev-parse HEAD) --revisar"
-            ),
-            "{texto}"
-        );
-        assert!(
-            texto.contains(
-                "/s/bin/relay dev_worktree entregar /g/inbox \
-                 --pedido T--PM-a--1 --commit $(git -C /w rev-parse HEAD) --probar"
-            ),
-            "{texto}"
-        );
+        // ENTREGAR-UNA-PASADA: one `entregar` when the commit is ready;
+        // `--revisar`/`--probar` stay available but the prompt no longer
+        // asks for those extra passes.
+        assert!(!texto.contains("--revisar"), "{texto}");
+        assert!(!texto.contains("--probar"), "{texto}");
+        assert!(texto.contains("haz un solo"), "{texto}");
         assert!(!texto.contains("--commit <SHA>"), "{texto}");
     }
 
@@ -283,7 +272,8 @@ mod pruebas {
         let linea = linea_entregar(c.helper, c.root, c.id, c.directorio);
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
         assert!(texto.contains(&linea), "{texto}");
-        assert!(texto.contains(&format!("{linea} --revisar")), "{texto}");
+        assert!(!texto.contains(&format!("{linea} --revisar")), "{texto}");
+        assert!(!texto.contains(&format!("{linea} --probar")), "{texto}");
         assert_eq!(
             linea_entregar("/s/bin/relay dev_worktree", "/g/inbox", "T--PM-a--1", ""),
             "/s/bin/relay dev_worktree entregar /g/inbox \

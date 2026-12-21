@@ -308,7 +308,7 @@ pub fn decidir(recibos: &[(String, Value)], vista: &dyn Vista) -> Vec<Efecto> {
         if !abierto(datos) {
             continue;
         }
-        if datos.get("pr").is_some() {
+        if relay_request::recibos::tiene_pr(datos) {
             if let Some((pr, head)) = vista.pr_cerrada(datos) {
                 efectos.push(match vista.relevo(datos, pr, &head) {
                     Some(nuevo) => Efecto::Relevar {
@@ -322,12 +322,13 @@ pub fn decidir(recibos: &[(String, Value)], vista: &dyn Vista) -> Vec<Efecto> {
             }
         }
         let proyecto = texto_lleno(datos, "project").unwrap_or("");
-        let candidatos: &[&str] =
-            if relay_core::json::es_verdad(datos.get("sin_diff")) && datos.get("pr").is_none() {
-                &CANDIDATOS_SIN_DIFF
-            } else {
-                &CANDIDATOS
-            };
+        let candidatos: &[&str] = if relay_core::json::es_verdad(datos.get("sin_diff"))
+            && !relay_request::recibos::tiene_pr(datos)
+        {
+            &CANDIDATOS_SIN_DIFF
+        } else {
+            &CANDIDATOS
+        };
         let Some(sha) = candidatos
             .iter()
             .filter_map(|clave| texto_lleno(datos, clave))
@@ -1030,7 +1031,6 @@ impl Ejecutor for EjecutorReal<'_> {
             relay_log::conectar(&relay_log::ruta_db(&self.inbox)).map_err(|e| e.to_string())?;
         // CONS-MAQUINA R2: seed a legacy receipt's history first (importer
         // only); the projection below lands at most one typed transition.
-        let n_semilla = relay_log::consultas::next_event_id(&base).unwrap_or(1);
         crate::receipt_base::sembrar_si_sin_proyeccion(
             &mut base,
             &self.inbox,
@@ -1038,7 +1038,7 @@ impl Ejecutor for EjecutorReal<'_> {
             &nuevos,
             &self.cuando,
             "motor",
-            &format!("motor-reconciliar-semilla/{id}#{n_semilla}"),
+            relay_log::Origen::numerado(format!("motor-reconciliar-semilla/{id}")),
         )?;
         // `origen` is UNIQUE in `eventos`: one deterministic origin per
         // transition, so re-applying the same transition collides on this

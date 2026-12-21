@@ -517,8 +517,10 @@ fn revisar_lists_every_report_problem_at_once() -> Result<(), String> {
 }
 
 /// ENTREGA-REPORTE-DE-UNA: no report starts from a template. `--revisar`
-/// writes it at the expected path with the short SHA and refuses with the
-/// path; a second run with the completed report passes.
+/// writes it at the expected path with the short SHA and refuses listing
+/// the report's own problems. ENTREGAR-UNA-PASADA: the creation itself
+/// carries no refusal («reporte creado desde plantilla» is gone); a
+/// second run with the completed report passes.
 #[test]
 fn missing_report_starts_from_a_template() -> Result<(), String> {
     let m = Mundo::nuevo()?;
@@ -527,11 +529,10 @@ fn missing_report_starts_from_a_template() -> Result<(), String> {
     let corto = sha[..8].to_string();
     let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--revisar"]);
     assert_eq!(rc, 2, "{out}{err}");
+    assert!(!err.contains("reporte creado desde plantilla"), "{err}");
+    assert!(err.contains("relleno sin tocar en `## Cambios`"), "{err}");
     assert!(
-        err.contains(&format!(
-            "reporte creado desde plantilla en {}",
-            ruta.display()
-        )),
+        err.contains("relleno sin tocar en `## Transiciones`") || err.contains("`## Transiciones`"),
         "{err}"
     );
     let creado = std::fs::read_to_string(&ruta).map_err(|e| e.to_string())?;

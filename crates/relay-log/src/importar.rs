@@ -26,7 +26,7 @@ use rusqlite::{params, Connection, TransactionBehavior};
 use serde_json::Value;
 
 use crate::importar_chain::{cadena, campos, proyectar};
-use crate::{proyeccion, Error};
+use crate::{proyeccion, Error, Origen};
 use relay_core::json::texto_opt;
 
 pub(crate) const EPOCA: &str = "1970-01-01T00:00:00Z";
@@ -615,7 +615,7 @@ pub fn importar_recibo(
     datos: &Value,
     ts: &str,
     actor: &str,
-    origen: &str,
+    origen: impl Into<Origen>,
 ) -> Result<Value, Error> {
     crate::registrar::registrar_recibo_historial(base, raiz, id, datos, ts, actor, origen)
 }
