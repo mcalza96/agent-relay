@@ -64,7 +64,12 @@ pub fn run(args: &[String]) -> i32 {
             candado_maquina: None,
         };
         let puerto = PuertoHarness::new(&root, tienda);
-        relay_engine_entrega::lanzador::auto::lanzar_auto(&root, project.as_deref(), Some(&relay), &puerto);
+        relay_engine_entrega::lanzador::auto::lanzar_auto(
+            &root,
+            project.as_deref(),
+            Some(&relay),
+            &puerto,
+        );
         loop {
             arriendo.renovar();
             match uno(&mut t, &mut BTreeSet::new()) {

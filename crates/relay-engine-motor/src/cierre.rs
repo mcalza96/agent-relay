@@ -262,7 +262,9 @@ fn detener_dev_vivo(
 /// best effort here, because the `Mergeada` transition also queues the
 /// `StopReviewers` effect the motor retries.
 fn detener_revisores(root: &Path, id: &str) {
-    if let Err(e) = relay_engine::revisores::detener_ronda(root, id, &relay_engine::revisores::detener_sesion) {
+    if let Err(e) =
+        relay_engine::revisores::detener_ronda(root, id, &relay_engine::revisores::detener_sesion)
+    {
         eprintln!("[aviso] {id}: revisores no detenidos ({e})");
     }
 }

@@ -232,8 +232,8 @@ pub fn no_verificables(
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::{corriendo as viva_de, cuenta, vivos_en};
-    use relay_engine_base::cupo::Tipo;
     use crate::lanzador::encolar::{Puerto, PuertoHarness};
+    use relay_engine_base::cupo::Tipo;
     use relay_engine_base::vida::Estado;
     use serde_json::Value;
     use std::path::Path;

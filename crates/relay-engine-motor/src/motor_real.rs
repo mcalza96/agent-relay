@@ -1160,8 +1160,10 @@ impl PasoMotor<'_> {
         // (2026-12-21: CAUSAS-Y-DESCARTE and RETIRO-PMS-CODIGO idle over
         // ten minutes with the dev quota at 0/6).
         if relay_engine::reglas::lanzar_first(&filas).is_some() {
-            let puerto =
-                relay_engine::lanzador::encolar::PuertoHarness::new(inbox, lanzamiento.tienda.clone());
+            let puerto = relay_engine::lanzador::encolar::PuertoHarness::new(
+                inbox,
+                lanzamiento.tienda.clone(),
+            );
             relay_engine_entrega::lanzador::auto::lanzar_auto(
                 inbox,
                 Some(Path::new(repo)),

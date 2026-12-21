@@ -718,7 +718,9 @@ pub(crate) fn revisar_diff(root: &Path, entry: &Value, gestion: &Path, id: &str,
         None if !Path::new(dir).is_dir() => {
             relay_engine_lanzador::mapa::ResultadoPrimitivas::omitido("mcview", "sin-worktree")
         }
-        None => relay_engine_lanzador::mapa::ResultadoPrimitivas::omitido("mcview", "head-distinto"),
+        None => {
+            relay_engine_lanzador::mapa::ResultadoPrimitivas::omitido("mcview", "head-distinto")
+        }
     };
     relay_engine_lanzador::mapa::registrar_primitivas(root, &primitivas);
     let Ok(leido) = std::fs::read_to_string(&reporte) else {

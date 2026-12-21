@@ -208,4 +208,3 @@ pub fn candados_ok_vigente(
     };
     Ok(candados_en(pr, explicito, head, &lista, &misma))
 }
-

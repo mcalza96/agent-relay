@@ -304,7 +304,9 @@ pub fn anular(root: &Path, id: &str, motivo: &str, por: &str) -> Result<Value, S
         None,
     )
     .map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(relay_engine_base::lanzador::tick::qdir(root).join(format!("{id}.json")));
+    let _ = std::fs::remove_file(
+        relay_engine_base::lanzador::tick::qdir(root).join(format!("{id}.json")),
+    );
     let mut datos = Map::new();
     datos.insert("pr".into(), json!(pr.get()));
     datos.insert("pr_head".into(), json!(head));

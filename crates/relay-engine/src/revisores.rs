@@ -4263,8 +4263,14 @@ mod pruebas {
         let s = crate::prefirma::prefirma_de_pr(&GitCli, &entry, &data);
         assert!(!s.avisos.is_empty(), "{s:?}");
         assert!(!s.devoluciones.is_empty(), "{s:?}");
-        let r =
-            relay_engine_entrega::prefirma_aplicar::aplicar(&c.root, &entry, &data, &GitCli, &entorno()).unwrap();
+        let r = relay_engine_entrega::prefirma_aplicar::aplicar(
+            &c.root,
+            &entry,
+            &data,
+            &GitCli,
+            &entorno(),
+        )
+        .unwrap();
         assert!(r.is_none(), "the returned PR emits no notice");
         let recibo = relay_engine_base::receipt_base::show(&c.root, "P-1").unwrap();
         assert_eq!(
@@ -4308,14 +4314,24 @@ mod pruebas {
             )
             .unwrap()
         };
-        relay_engine_entrega::aviso_pr::avisar_firmas(&c.root, &entorno(), &GitCli, 1_800_000_000.0);
+        relay_engine_entrega::aviso_pr::avisar_firmas(
+            &c.root,
+            &entorno(),
+            &GitCli,
+            1_800_000_000.0,
+        );
         assert_eq!(
             devoluciones(&c.root),
             1,
             "one presign return for the returned head"
         );
         let tras_primera = eventos(&c.root);
-        relay_engine_entrega::aviso_pr::avisar_firmas(&c.root, &entorno(), &GitCli, 1_800_000_000.0);
+        relay_engine_entrega::aviso_pr::avisar_firmas(
+            &c.root,
+            &entorno(),
+            &GitCli,
+            1_800_000_000.0,
+        );
         assert_eq!(devoluciones(&c.root), 1, "the second tick does not resend");
         assert_eq!(
             eventos(&c.root),

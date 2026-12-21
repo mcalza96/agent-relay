@@ -369,8 +369,9 @@ fn la_ventana_away_aprueba_el_head_abierto_y_deja_encolar() {
     relay_log::registrar_recibo(&mut base, &root, &id, &doc, AHORA, "test", "t/T-5#recibo")
         .expect("recibo");
     drop(base);
-    let otro = relay_engine_entrega::cohorte_eventos::aprobar_por_ventana(&root, 7, HEAD, "claude", AHORA)
-        .expect("another head");
+    let otro =
+        relay_engine_entrega::cohorte_eventos::aprobar_por_ventana(&root, 7, HEAD, "claude", AHORA)
+            .expect("another head");
     assert_eq!(otro, 0, "an approval names the head it covers");
     assert!(
         !relay_engine_entrega::cohorte_eventos::rechazan_encolada(&root, 7, "claude", AHORA)
@@ -378,8 +379,10 @@ fn la_ventana_away_aprueba_el_head_abierto_y_deja_encolar() {
             .is_empty(),
         "an open PR does not enter the queue"
     );
-    let n = relay_engine_entrega::cohorte_eventos::aprobar_por_ventana(&root, 7, STALE, "claude", AHORA)
-        .expect("approves");
+    let n = relay_engine_entrega::cohorte_eventos::aprobar_por_ventana(
+        &root, 7, STALE, "claude", AHORA,
+    )
+    .expect("approves");
     assert_eq!(n, 1);
     assert!(
         relay_engine_entrega::cohorte_eventos::rechazan_encolada(&root, 7, "claude", AHORA)
