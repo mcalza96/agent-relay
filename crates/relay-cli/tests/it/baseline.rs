@@ -23,7 +23,7 @@ fn entorno(tmp: &Path) -> Vec<(String, String)> {
         ("PATH".to_string(), path),
         ("HOME".to_string(), tmp.to_string_lossy().into_owned()),
         (
-            "SCRUM_SKILL".to_string(),
+            "AGENT_RELAY_SKILL".to_string(),
             tmp.join("skill").to_string_lossy().into_owned(),
         ),
         ("RELAY_REPO".to_string(), "/inexistente".to_string()),

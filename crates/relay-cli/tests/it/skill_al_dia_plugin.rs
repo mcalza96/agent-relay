@@ -119,7 +119,7 @@ type Salida = (i32, String, String);
 fn corre(skill: &Path, casa: &Path, inbox: &Path, base: &Path, cwd: &Path) -> Salida {
     let mut cmd = relay_core::testkit::bin::relay!();
     cmd.arg("skill_al_dia").arg(inbox).current_dir(cwd);
-    cmd.env("SCRUM_SKILL", skill);
+    cmd.env("AGENT_RELAY_SKILL", skill);
     cmd.env("AGENT_RELAY_DIR", casa);
     cmd.env("HOME", base.join("home"));
     cmd.env(
@@ -131,7 +131,7 @@ fn corre(skill: &Path, casa: &Path, inbox: &Path, base: &Path, cwd: &Path) -> Sa
         ),
     );
     for var in [
-        "SCRUM_GESTION",
+        "AGENT_RELAY_GESTION",
         "GESTION",
         "AGENT_RELAY_TEST_REPO",
         "AGENT_RELAY_BUZON",
@@ -245,9 +245,9 @@ fn bloqueado(inbox: &Path) -> bool {
 fn build_head_answers_without_the_gate() {
     let salida = relay_core::testkit::bin::relay!()
         .arg("--build-head")
-        .env_remove("SCRUM_SKILL")
+        .env_remove("AGENT_RELAY_SKILL")
         .env_remove("AGENT_RELAY_TEST_REPO")
-        .env_remove("SCRUM_GESTION")
+        .env_remove("AGENT_RELAY_GESTION")
         .env_remove("GESTION")
         .output()
         .unwrap();
@@ -314,12 +314,12 @@ fn shim(skill: &Path, casa: &Path, base: &Path, cwd: &Path, build_head: bool) ->
     let mut cmd = relay_core::testkit::bin::relay!();
     cmd.args(["recursos", "slot", "build", "--", "true"])
         .current_dir(cwd)
-        .env("SCRUM_SKILL", skill)
+        .env("AGENT_RELAY_SKILL", skill)
         .env("AGENT_RELAY_DIR", casa)
         .env("HOME", base.join("home"))
         .env(relay_core::entorno::SLOT_HELD, "skill");
     for var in [
-        "SCRUM_GESTION",
+        "AGENT_RELAY_GESTION",
         "GESTION",
         "AGENT_RELAY_TEST_REPO",
         "AGENT_RELAY_BUZON",

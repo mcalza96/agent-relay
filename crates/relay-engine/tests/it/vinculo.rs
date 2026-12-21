@@ -14,18 +14,18 @@ use std::path::{Path, PathBuf};
 /// Env overrides that would shadow the config under test; restored on drop.
 struct CleanEnv {
     gestion: Option<String>,
-    scrum_gestion: Option<String>,
+    agent_relay_gestion: Option<String>,
 }
 
 impl CleanEnv {
     fn hold() -> Self {
         let guard = Self {
             gestion: std::env::var("GESTION").ok(),
-            scrum_gestion: std::env::var("SCRUM_GESTION").ok(),
+            agent_relay_gestion: std::env::var("AGENT_RELAY_GESTION").ok(),
         };
         unsafe {
             std::env::set_var("GESTION", "");
-            std::env::set_var("SCRUM_GESTION", "");
+            std::env::set_var("AGENT_RELAY_GESTION", "");
         }
         guard
     }
@@ -38,9 +38,9 @@ impl Drop for CleanEnv {
                 Some(v) => std::env::set_var("GESTION", v),
                 None => std::env::remove_var("GESTION"),
             }
-            match &self.scrum_gestion {
-                Some(v) => std::env::set_var("SCRUM_GESTION", v),
-                None => std::env::remove_var("SCRUM_GESTION"),
+            match &self.agent_relay_gestion {
+                Some(v) => std::env::set_var("AGENT_RELAY_GESTION", v),
+                None => std::env::remove_var("AGENT_RELAY_GESTION"),
             }
         }
     }

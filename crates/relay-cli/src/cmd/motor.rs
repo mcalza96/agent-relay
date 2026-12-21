@@ -270,7 +270,7 @@ pub fn run(args: &[String]) -> i32 {
                         &binario,
                         &casa.to_string_lossy(),
                         &path_gate,
-                        &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+                        &Sistema.var("AGENT_RELAY_SELF_HOSTED").unwrap_or_default(),
                     ),
                 );
                 #[cfg(not(target_os = "linux"))]
@@ -280,7 +280,7 @@ pub fn run(args: &[String]) -> i32 {
                         &binario,
                         &casa.to_string_lossy(),
                         &path_gate,
-                        &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+                        &Sistema.var("AGENT_RELAY_SELF_HOSTED").unwrap_or_default(),
                         resto.iter().any(|a| a == "--retirar-fondo"),
                     );
                     crate::motor_install::print_plan(&plan);
@@ -292,7 +292,7 @@ pub fn run(args: &[String]) -> i32 {
                 &binario,
                 &casa.to_string_lossy(),
                 &path_gate,
-                &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+                &Sistema.var("AGENT_RELAY_SELF_HOSTED").unwrap_or_default(),
             );
             crate::motor_install::execute(&spec, resto.iter().any(|a| a == "--retirar-fondo"))
         }
@@ -306,7 +306,7 @@ pub fn run(args: &[String]) -> i32 {
                 &binario,
                 &casa.to_string_lossy(),
                 &Sistema.var("PATH").unwrap_or_default(),
-                &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
+                &Sistema.var("AGENT_RELAY_SELF_HOSTED").unwrap_or_default(),
             );
             if resto.iter().any(|a| a == "--seco") {
                 println!("remove {}", spec.label);

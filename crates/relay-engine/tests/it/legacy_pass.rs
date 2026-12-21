@@ -422,7 +422,7 @@ fn plist_is_byte_for_byte_the_old_one() {
         "\t\t<string>/Users/po/.agent-relay</string>\n",
         "\t\t<key>PATH</key>\n",
         "\t\t<string>/usr/bin:/bin</string>\n",
-        "\t\t<key>SCRUM_SELF_HOSTED</key>\n",
+        "\t\t<key>AGENT_RELAY_SELF_HOSTED</key>\n",
         "\t\t<string>/src/app</string>\n",
         "\t</dict>\n",
         "\t<key>KeepAlive</key>\n",
@@ -452,6 +452,63 @@ fn plist_is_byte_for_byte_the_old_one() {
     assert_eq!(
         spec.command,
         vec!["/opt/relay/bin/relay".to_string(), "motor".to_string()]
+    );
+}
+
+/// NOMBRE-2-ENV migration: a motor plist written by an older install
+/// (carrying the old `SCRUM_SELF_HOSTED` key) is rewritten by the install
+/// plan's write step with the new name, and a second run is byte-identical.
+#[test]
+fn install_rewrites_old_env_name_in_motor_plist_idempotently() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let dest = home
+        .path()
+        .join("Library/LaunchAgents")
+        .join(format!("{MOTOR_LABEL}.plist"));
+    std::fs::create_dir_all(dest.parent().expect("parent")).expect("mkdir");
+    let viejo = plist(
+        "/opt/relay/bin/relay",
+        "/Users/po/.agent-relay",
+        "/usr/bin:/bin",
+        "/src/app",
+    )
+    .replace("AGENT_RELAY_SELF_HOSTED", "SCRUM_SELF_HOSTED");
+    assert!(
+        viejo.contains("<key>SCRUM_SELF_HOSTED</key>"),
+        "fixture carries the old name"
+    );
+    std::fs::write(&dest, &viejo).expect("fixture");
+    let plan = install_plan(
+        home.path(),
+        "/opt/relay/bin/relay",
+        "/Users/po/.agent-relay",
+        "/usr/bin:/bin",
+        "/src/app",
+        false,
+    );
+    let (plan_dest, text) = plan
+        .iter()
+        .find_map(|action| match action {
+            relay_engine::instalacion::InstallAction::WriteMotor { dest, text } => {
+                Some((dest.clone(), text.clone()))
+            }
+            _ => None,
+        })
+        .expect("write step");
+    assert_eq!(plan_dest, dest);
+    // The write step `relay motor instalar` performs on the plist.
+    std::fs::write(&dest, &text).expect("install writes");
+    let migrated = std::fs::read_to_string(&dest).expect("read migrated");
+    assert!(
+        migrated.contains("<key>AGENT_RELAY_SELF_HOSTED</key>\n\t\t<string>/src/app</string>"),
+        "{migrated}"
+    );
+    assert!(!migrated.contains("SCRUM_SELF_HOSTED"), "{migrated}");
+    std::fs::write(&dest, &text).expect("second install writes");
+    assert_eq!(
+        std::fs::read_to_string(&dest).expect("read second"),
+        migrated,
+        "idempotent: a second run changes nothing"
     );
 }
 

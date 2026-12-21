@@ -178,7 +178,10 @@ impl Mundo {
         let o = Command::new(env!("CARGO_BIN_EXE_relay"))
             .current_dir(&self.dir)
             .env("PATH", ruta)
-            .env("SCRUM_GESTION", self.root.parent().unwrap_or(&self.root))
+            .env(
+                "AGENT_RELAY_GESTION",
+                self.root.parent().unwrap_or(&self.root),
+            )
             .env_remove("AGENT_RELAY_BUZON")
             .envs(env.iter().copied())
             .args(&args)

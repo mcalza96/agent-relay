@@ -50,7 +50,7 @@ pub struct ServiceSpec {
 
 /// The motor as a [`ServiceSpec`]: one daemon for the whole machine,
 /// reading the registry at `casa`. `self_hosted` carries
-/// `SCRUM_SELF_HOSTED` to the launcher the motor runs: without it a
+/// `AGENT_RELAY_SELF_HOSTED` to the launcher the motor runs: without it a
 /// self-hosted project fails the canonical-entries check.
 #[must_use]
 pub fn motor_spec(binary: &str, casa: &str, path_gate: &str, self_hosted: &str) -> ServiceSpec {
@@ -59,7 +59,10 @@ pub fn motor_spec(binary: &str, casa: &str, path_gate: &str, self_hosted: &str) 
         ("PATH".to_string(), path_gate.to_string()),
     ];
     if !self_hosted.is_empty() {
-        env.push(("SCRUM_SELF_HOSTED".to_string(), self_hosted.to_string()));
+        env.push((
+            "AGENT_RELAY_SELF_HOSTED".to_string(),
+            self_hosted.to_string(),
+        ));
     }
     ServiceSpec {
         label: MOTOR_LABEL.to_string(),
@@ -181,7 +184,7 @@ pub fn systemd_unit_path(home: &Path, spec: &ServiceSpec) -> PathBuf {
 
 /// The single per-machine plist: every registered project is served by one
 /// daemon reading the same registry. Printing only; never writes.
-/// `self_hosted` carries `SCRUM_SELF_HOSTED` to the launcher the motor runs:
+/// `self_hosted` carries `AGENT_RELAY_SELF_HOSTED` to the launcher the motor runs:
 /// without it a self-hosted project fails the canonical-entries check.
 #[must_use]
 pub fn plist(binario: &str, casa: &str, path_gate: &str, self_hosted: &str) -> String {
@@ -593,7 +596,7 @@ mod tests {
             "ExecStart=\"/opt/relay bin/relay\" \"motor\"\n",
             "Environment=\"AGENT_RELAY_DIR=/home/po/.relay\"\n",
             "Environment=\"PATH=/usr/bin:/bin\"\n",
-            "Environment=\"SCRUM_SELF_HOSTED=1\"\n",
+            "Environment=\"AGENT_RELAY_SELF_HOSTED=1\"\n",
             "StandardOutput=append:/home/po/.relay/motor.log\n",
             "StandardError=append:/home/po/.relay/motor.log\n",
             "Restart=always\n",

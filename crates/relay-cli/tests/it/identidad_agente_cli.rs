@@ -97,7 +97,7 @@ fn quien_resuelve_por_token_y_un_token_ajeno_no_adopta() {
     relay_core::testkit::repo::init(&repo).expect("repo");
     let env = [
         ("AGENT_RELAY_AGENTE", "tok-1"),
-        ("SCRUM_GESTION", gestion.to_str().expect("utf8")),
+        ("AGENT_RELAY_GESTION", gestion.to_str().expect("utf8")),
     ];
     let out = relay(
         &inbox,
@@ -119,7 +119,7 @@ fn quien_resuelve_por_token_y_un_token_ajeno_no_adopta() {
         &[
             ("AGENT_RELAY_AGENTE", "tok-2"),
             ("AGENT_RELAY_BUZON", "dev-T"),
-            ("SCRUM_GESTION", gestion.to_str().expect("utf8")),
+            ("AGENT_RELAY_GESTION", gestion.to_str().expect("utf8")),
         ],
     );
     assert!(out.status.success(), "{out:?}");
@@ -153,7 +153,7 @@ fn quien_y_relevada_coinciden_con_el_id_vigente_y_token_ajeno() {
             ("AGENT_RELAY_AGENTE", "tok-2"),
             // Un reclamo que el registro no conoce: la resolución es Ajena.
             ("AGENT_RELAY_BUZON", "PM-otro"),
-            ("SCRUM_GESTION", gestion.to_str().expect("utf8")),
+            ("AGENT_RELAY_GESTION", gestion.to_str().expect("utf8")),
         ],
     );
     assert!(out.status.success(), "{out:?}");
@@ -192,7 +192,7 @@ fn una_fila_de_sesion_con_token_ajeno_no_resuelve_ni_se_reescribe() {
         &["quien", app.to_str().expect("utf8"), "--sesion", "ses_1"],
         &[
             ("AGENT_RELAY_AGENTE", "tok-2"),
-            ("SCRUM_GESTION", gestion.to_str().expect("utf8")),
+            ("AGENT_RELAY_GESTION", gestion.to_str().expect("utf8")),
         ],
     );
     assert!(out.status.success(), "{out:?}");

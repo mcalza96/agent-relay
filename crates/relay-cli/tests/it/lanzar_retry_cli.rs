@@ -65,7 +65,7 @@ fn lanzar_without_pm_enqueues_the_request() {
         prompt.to_string_lossy().into_owned(),
     );
     let out = relay_core::testkit::bin::relay!()
-        .env("SCRUM_SKILL", &skill)
+        .env("AGENT_RELAY_SKILL", &skill)
         .args([
             "inbox", "lanzar", &root_s, "--ticket", "T-1", "--prompt", &prompt_s, "--repo",
             &project_s,
@@ -102,7 +102,7 @@ fn lanzar_with_an_open_predecessor_queues_instead_of_refusing() {
         std::fs::write(epic.join(format!("tickets/{t}.md")), format!("# {t}\n")).unwrap();
     }
     let out = relay_core::testkit::bin::relay!()
-        .env("SCRUM_SKILL", &skill)
+        .env("AGENT_RELAY_SKILL", &skill)
         .args([
             "inbox",
             "lanzar",
@@ -136,7 +136,7 @@ fn pm_is_accepted_and_ignored_with_a_deprecation_notice() {
         prompt.to_string_lossy().into_owned(),
     );
     let out = relay_core::testkit::bin::relay!()
-        .env("SCRUM_SKILL", &skill)
+        .env("AGENT_RELAY_SKILL", &skill)
         .args([
             "inbox", "lanzar", &root_s, "--pm", "PM-x", "--ticket", "T-1", "--prompt", &prompt_s,
             "--repo", &project_s,

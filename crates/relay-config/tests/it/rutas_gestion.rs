@@ -10,7 +10,7 @@ use std::path::Path;
 use relay_config::rutas;
 
 fn sin_gestion_en_env() {
-    std::env::remove_var("SCRUM_GESTION");
+    std::env::remove_var("AGENT_RELAY_GESTION");
     std::env::remove_var("GESTION");
 }
 
@@ -66,11 +66,11 @@ fn raiz_inbox_e_inbox_de_cuelgan_de_gestion() {
 fn gestion_raiz_prefiere_la_raiz_con_inbox_o_tablero() {
     // NR-CLI-RUTAS R2 (G-3579): una raíz que ya es gestión (lleva
     // `inbox/` o un tablero `epic-*/STATUS.md`) gana sobre la
-    // `SCRUM_GESTION` exportada; sin esa marca manda la declarada.
+    // `AGENT_RELAY_GESTION` exportada; sin esa marca manda la declarada.
     let tmp = tempfile::tempdir().expect("tempdir");
     let otra = tmp.path().join("otra");
     std::fs::create_dir_all(otra.join("inbox")).expect("otra inbox");
-    std::env::set_var("SCRUM_GESTION", &otra);
+    std::env::set_var("AGENT_RELAY_GESTION", &otra);
     std::env::remove_var("GESTION");
 
     let con_inbox = tmp.path().join("con-inbox");

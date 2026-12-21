@@ -137,7 +137,7 @@ impl Mundo {
     fn entregar_env(&self, env: &[(&str, &str)]) -> (i32, String, String) {
         let o = Command::new(env!("CARGO_BIN_EXE_relay"))
             .current_dir(&self.dir)
-            .env("SCRUM_GESTION", &self.gestion)
+            .env("AGENT_RELAY_GESTION", &self.gestion)
             .env_remove("AGENT_RELAY_BUZON")
             .envs(env.iter().copied())
             .args([

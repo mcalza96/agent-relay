@@ -744,11 +744,11 @@ mod pruebas {
     /// touches env vars and a tempdir, so its callers run on every target.
     fn with_isolated_skill_env(f: impl FnOnce()) {
         let prev_dir = std::env::var_os("AGENT_RELAY_DIR");
-        let prev_self = std::env::var_os("SCRUM_SELF_HOSTED");
+        let prev_self = std::env::var_os("AGENT_RELAY_SELF_HOSTED");
         let prev_suite = std::env::var(relay_core::entorno::SUITE).ok();
         let sandbox = tempfile::tempdir().unwrap();
         std::env::set_var("AGENT_RELAY_DIR", sandbox.path());
-        std::env::remove_var("SCRUM_SELF_HOSTED");
+        std::env::remove_var("AGENT_RELAY_SELF_HOSTED");
         std::env::set_var(relay_core::entorno::SUITE, "1");
         f();
         match prev_dir {
@@ -756,8 +756,8 @@ mod pruebas {
             None => std::env::remove_var("AGENT_RELAY_DIR"),
         }
         match prev_self {
-            Some(v) => std::env::set_var("SCRUM_SELF_HOSTED", v),
-            None => std::env::remove_var("SCRUM_SELF_HOSTED"),
+            Some(v) => std::env::set_var("AGENT_RELAY_SELF_HOSTED", v),
+            None => std::env::remove_var("AGENT_RELAY_SELF_HOSTED"),
         }
         match prev_suite {
             Some(v) => std::env::set_var(relay_core::entorno::SUITE, v),

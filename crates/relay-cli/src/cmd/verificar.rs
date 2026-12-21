@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 /// config or itself). An inconsistent marker rejects.
 pub(crate) fn raiz_gestion(sistema: &impl Entorno, proyecto: &Path) -> Result<PathBuf, String> {
     let sin_env = sistema
-        .var("SCRUM_GESTION")
+        .var("AGENT_RELAY_GESTION")
         .is_none_or(|v| v.trim().is_empty())
         && sistema.var("GESTION").is_none_or(|v| v.trim().is_empty());
     if sin_env {
