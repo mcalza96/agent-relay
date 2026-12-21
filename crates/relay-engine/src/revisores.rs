@@ -487,8 +487,10 @@ pub fn registrar_lanzamiento(
 /// `[revisores]` declared, enqueues the round for `head` of `pedido`. A head
 /// that is no longer the current one, or an order that left the PR stages
 /// (merged, closed, discarded), has nothing to review. The launch record
-/// names the project, ticket and worktree; the diff base is `origin/main`
-/// (the launch base when it cannot be read).
+/// names the project, ticket and worktree; the diff base is where the head's
+/// work starts against `origin/main` (the launch base when it cannot be
+/// resolved), one base for the diff and the orphan detector: a branch behind
+/// main is not charged main's own changes.
 pub fn lanzar_ronda(
     root: &Path,
     pedido: &str,
@@ -518,11 +520,7 @@ pub fn lanzar_ronda(
     let Some(cfg) = config(project) else {
         return Ok(Vec::new());
     };
-    let base = git
-        .correr(project, &["rev-parse", "origin/main"])
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    let base = relay_git::base_de_trabajo(git, project, relay_git::MAIN_REF, head)
         .unwrap_or_else(|| texto(&entry, "base").to_string());
     let conf = proyecto::leer(project).map_err(|e| e.to_string())?;
     let roles = conf.roles_vigentes();
@@ -2470,6 +2468,57 @@ mod pruebas {
         pasar_efectos(&c);
         assert_eq!(pendientes(&c, &h2), 2, "{:?}", cola(&c));
         assert_eq!(pendientes(&c, &h1), 0, "the old head is not reviewed");
+    }
+
+    // BASE-DIFF-LENTES: the round's base is where the branch left main, not
+    // main's tip. A branch behind main must not be charged main's own later
+    // changes: the two-point orphan detector read them as the branch's work
+    // and the inverse lens reported a false «revived» blocker (#2220).
+    #[test]
+    fn a_branch_behind_main_reviews_only_its_own_work() {
+        let c = caso(Some(CONFIG));
+        lanzar_p1(&c);
+        let h = head('a');
+        let (main, base) = (head('b'), head('c'));
+        sembrar_pedido(&c, &h);
+        pr_abierta(&c, &h);
+        let git = relay_git::arbol::FalsoGit::default()
+            // main moved on after the branch left it.
+            .con("rev-parse origin/main", Ok(&format!("{main}\n")))
+            .con(
+                &format!("merge-base refs/remotes/origin/main {h}"),
+                Ok(&format!("{base}\n")),
+            )
+            // the branch's own work, from its base...
+            .con(
+                &format!("diff --stat {base}...{h}"),
+                Ok(" propio.rs | 1 +\n"),
+            )
+            .con(&format!("diff {base}...{h}"), Ok("+ propio\n"))
+            // ...and what main changed afterwards, which is not the branch's.
+            .con(
+                &format!("diff --stat {main}...{h}"),
+                Ok(" en_tienda.rs | 1 -\n"),
+            )
+            .con(&format!("diff {main}...{h}"), Ok("- en_tienda\n"));
+        let ids = lanzar_ronda(&c.root, "P-1", &h, &git).unwrap();
+        assert!(!ids.is_empty(), "la ronda se encola");
+        let entrada = cola(&c)
+            .into_iter()
+            .find(|e| e.data["id"] == json!(ids[0]))
+            .map(|e| e.data)
+            .unwrap();
+        assert_eq!(
+            entrada["base"],
+            json!(base),
+            "la base es el merge-base, no la punta de main"
+        );
+        let prompt = std::fs::read_to_string(entrada["prompt"].as_str().unwrap()).unwrap();
+        assert!(prompt.contains("propio"), "{prompt}");
+        assert!(
+            !prompt.contains("en_tienda"),
+            "lo que main cambió después de la base no es de la rama: {prompt}"
+        );
     }
 
     // RONDA-POR-HEAD (b): reviewer, signature and merge read one head for

@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::diffs::Diffs;
@@ -77,9 +77,14 @@ pub(crate) fn derivacion<D: Diffs>(
     recibos: &BTreeMap<String, serde_json::Value>,
     diffs: &D,
     gestion: &std::path::Path,
+    esperando: &BTreeSet<String>,
 ) -> Derivacion {
     let entregas: Vec<&serde_json::Value> = recibos
-        .values()
+        .iter()
+        // A waiting order is not in progress: its wait is the dependency
+        // (DEPENDIENTE-SE-LANZA-SOLO), so the row stays a candidate.
+        .filter(|(id, _)| !esperando.contains(*id))
+        .map(|(_, d)| d)
         .filter(|d| d.get("ticket").and_then(|v| v.as_str()) == Some(ticket))
         .filter(|d| !es_sin_entrega(d.get("status").and_then(|v| v.as_str()).unwrap_or("")))
         .collect();

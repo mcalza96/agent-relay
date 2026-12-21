@@ -613,7 +613,6 @@ fn escribir_prompt(
             rama: &d.rama,
             base: &d.base,
             helper: &helper,
-            mapa: None,
             area: None,
             puntos: None,
             solo_lectura: None,

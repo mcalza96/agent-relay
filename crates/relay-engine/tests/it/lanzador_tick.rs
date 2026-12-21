@@ -15,6 +15,7 @@ struct Mundo {
     pausa: Option<Option<String>>,
     cola: Vec<Value>,
     log: Vec<String>,
+    esperando: std::collections::BTreeSet<String>,
 }
 
 impl Tick for Mundo {
@@ -46,6 +47,14 @@ impl Tick for Mundo {
     }
     fn omitir(&mut self, m: &str) {
         self.log.push(m.into());
+    }
+    fn waiting(&mut self, c: &mut Candidato) -> bool {
+        let id = c.campo("id").unwrap_or("").to_string();
+        if self.esperando.contains(&id) {
+            self.log.push(format!("espera {id}"));
+            return true;
+        }
+        false
     }
     fn rechazo(&mut self, c: &mut Candidato, _: &str) -> Option<String> {
         (c.campo("ticket") == Some("MALO")).then(|| "sin prompt".into())
@@ -194,4 +203,42 @@ fn an_enqueued_request_launches_on_the_motor_tick_with_a_blocked_board() {
         Resultado::Lanzado("ses_P1".into())
     );
     assert_eq!(m.log, vec!["reclama P1"]);
+}
+
+/// DEPENDIENTE-SE-LANZA-SOLO: a waiting order is skipped silently (never
+/// blocked nor noticed) and launches once its wait is gone; the motor's pass
+/// drains every released order, the quota re-checked on each tick.
+#[test]
+fn a_waiting_order_is_skipped_silently_and_released_orders_drain() {
+    let mut vista = BTreeSet::new();
+    let mut m = Mundo {
+        cola: vec![
+            json!({"id": "P0", "ticket": "T0"}),
+            json!({"id": "P1", "ticket": "T1"}),
+        ],
+        esperando: BTreeSet::from(["P0".to_string()]),
+        ..Mundo::default()
+    };
+    assert_eq!(uno(&mut m, &mut vista), Resultado::Lanzado("ses_P1".into()));
+    assert_eq!(
+        m.log,
+        vec!["espera P0", "reclama P1"],
+        "a wait neither blocks nor notifies"
+    );
+    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio, "P0 stays queued");
+    m.esperando.clear();
+    assert_eq!(uno(&mut m, &mut vista), Resultado::Lanzado("ses_P0".into()));
+    let mut m = Mundo {
+        cola: vec![
+            json!({"id": "P2", "ticket": "T2"}),
+            json!({"id": "P3", "ticket": "T3"}),
+        ],
+        ..Mundo::default()
+    };
+    let filas = vec![fila("T-2", None)];
+    assert_eq!(
+        lanzar_tick(&mut m, &filas, &mut vista, true),
+        Resultado::Lanzado("ses_P3".into())
+    );
+    assert_eq!(m.log, vec!["reclama P2", "reclama P3"]);
 }

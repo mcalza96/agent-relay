@@ -813,9 +813,11 @@ fn mapas_de_la_sesion_gobiernan_la_entrega() -> Result<(), String> {
     assert!(err.contains("[regla:mapas]"), "{err}");
     assert!(err.contains("mcview --orient hecho.txt"), "{err}");
 
+    // The MCP tool credits like the CLI: `mcview --orient` covers
+    // `mcview_orient` (MAPA-COMO-HERRAMIENTA).
     parte(
         &db,
-        r#"{"type":"tool","tool":"bash","state":{"input":{"command":"mcview --orient hecho.txt"}}}"#,
+        r#"{"type":"tool","tool":"mcview_orient","state":{"input":{"target":"hecho.txt"}}}"#,
     )?;
     let (rc, out, err) = m.entregar_env(ID, &["--commit", &sha, "--revisar"], &env);
     assert_eq!(rc, 2, "{out}{err}");

@@ -20,7 +20,6 @@ fn the_dev_prompt_points_to_the_worktree_and_gestion_and_ends_with_entregar() {
         rama: "dev/P1",
         base: "abc",
         helper: "dw.py",
-        mapa: None,
         area: None,
         puntos: None,
         solo_lectura: None,
@@ -385,4 +384,78 @@ fn the_seed_clones_the_code_indexes_the_checkout_already_has() {
     std::fs::create_dir_all(&otro).unwrap();
     sembrar_con(&app, &otro, None).unwrap();
     assert!(!otro.join(".codegraph").exists());
+}
+
+/// REINTENTO-AL-DIA: a retry that resumes a rescued head starts with fresh
+/// main merged in; when that merge conflicts the tree stays at the rescued
+/// head, the merge is aborted and the conflicting files reach the marker
+/// (and through it the first step of the dev's prompt).
+#[test]
+fn a_resumed_tree_merges_fresh_main_or_names_the_conflict() {
+    use relay_engine::lanzador::preparar::{preparar, Comprobaciones, CHOQUE_MAIN};
+    use relay_git::arbol::{Git, GitCli};
+    use std::path::Path;
+    struct C(String);
+    impl Comprobaciones for C {
+        fn main_fresco(&self, _: &Path) -> Result<String, String> {
+            Ok(self.0.clone())
+        }
+        fn validar_base(&self, _: &Path, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn sembrar(&self, _: &Path, _: &Path) {}
+    }
+    let d = tempfile::tempdir().unwrap();
+    let d = relay_core::fs::canonical(d.path()).unwrap();
+    let (repo, root) = (d.join("app"), d.join("g/inbox"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    let g = |args: &[&str]| GitCli.correr(&repo, args).unwrap();
+    let escribir = |f: &str, t: &str, m: &str| {
+        std::fs::write(repo.join(f), t).unwrap();
+        g(&["add", f]);
+        g(&["commit", "-q", "-m", m]);
+        g(&["rev-parse", "HEAD"]).trim().to_string()
+    };
+    g(&["init", "-q", "-b", "main"]);
+    g(&["config", "user.email", "a@b"]);
+    g(&["config", "user.name", "a"]);
+    escribir("a.txt", "base\n", "base");
+    g(&["checkout", "-q", "-b", "limpio"]);
+    let limpio = escribir("b.txt", "dev\n", "dev limpio");
+    g(&["checkout", "-q", "main"]);
+    g(&["checkout", "-q", "-b", "choca"]);
+    let choca = escribir("a.txt", "dev\n", "dev choca");
+    g(&["checkout", "-q", "main"]);
+    let main = escribir("a.txt", "main\n", "main avanza");
+
+    let e = serde_json::json!({"id": "P1", "retry_sha": limpio});
+    let m = preparar(&GitCli, &C(main.clone()), &root, &repo, &e).unwrap();
+    assert!(m.get(CHOQUE_MAIN).is_none(), "clean merge: {m}");
+    let dir = d.join(".scrum-worktrees/app/P1");
+    let corre = |args: &[&str]| GitCli.correr(&dir, args).unwrap().trim().to_string();
+    corre(&["merge-base", "--is-ancestor", &main, "HEAD"]);
+    corre(&["merge-base", "--is-ancestor", &limpio, "HEAD"]);
+
+    let e = serde_json::json!({"id": "P2", "retry_sha": choca});
+    let m = preparar(&GitCli, &C(main.clone()), &root, &repo, &e).unwrap();
+    assert_eq!(m[CHOQUE_MAIN], serde_json::json!(["a.txt"]), "{m}");
+    let dir = d.join(".scrum-worktrees/app/P2");
+    assert_eq!(
+        GitCli.correr(&dir, &["rev-parse", "HEAD"]).unwrap().trim(),
+        choca,
+        "the conflicting merge is aborted: the tree stays at the rescued head"
+    );
+    assert!(GitCli
+        .correr(&dir, &["status", "--porcelain"])
+        .unwrap()
+        .trim()
+        .is_empty());
+
+    let nota = relay_engine::lanzador::prompt::primero_main(&["a.txt".to_string()]);
+    assert!(
+        nota.contains("a.txt") && nota.contains("git merge --no-edit origin/main"),
+        "{nota}"
+    );
+    assert!(relay_engine::lanzador::prompt::primero_main(&[]).is_empty());
 }

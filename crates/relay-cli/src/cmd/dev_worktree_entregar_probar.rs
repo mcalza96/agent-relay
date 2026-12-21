@@ -13,7 +13,7 @@ use relay_core::json::texto;
 use relay_gate::delivery::{self, run_phases, BOOK_WARNINGS};
 use relay_gate::junit::{Summary, TestDetail};
 use relay_gate::seleccion::MARCA;
-use relay_gate::tree::{entorno_de_fases, raiz_temporal};
+use relay_gate::tree::{entorno_de_fases, DevRunTmp};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -80,10 +80,8 @@ pub(crate) fn probar(id: &str, entry: &Value, sha: &str, tree: &str) -> Result<V
         }));
     }
     let (env, extra) = entorno_de_fases(&project, &extra, &dir);
+    let tmp = DevRunTmp::new().map_err(|e| e.to_string())?;
     let inicio = std::time::Instant::now();
-    let raiz = raiz_temporal();
-    let tmpdir = raiz.join("tmp");
-    std::fs::create_dir_all(&tmpdir).map_err(|e| e.to_string())?;
     // The selection is the gate's own phase set over the same tree: it runs
     // as the gate does, with its slot and its markers, never as an ad-hoc
     // dev run.
@@ -92,11 +90,10 @@ pub(crate) fn probar(id: &str, entry: &Value, sha: &str, tree: &str) -> Result<V
         &dir,
         &env,
         &extra,
-        &tmpdir,
+        tmp.dir(),
         config.topes.gate_tope_s,
         true,
     );
-    let _ = std::fs::remove_dir_all(&raiz);
     let corrida = corrida.map_err(|e| e.to_string())?;
     let duracion = inicio.elapsed().as_secs().max(1);
     let (summary, detail, sin_dato) = leer_junit(&dir, &config);
@@ -172,6 +169,21 @@ pub(crate) fn probar(id: &str, entry: &Value, sha: &str, tree: &str) -> Result<V
     let fila = relay_gate::evidencia::fila_para_libro(&Value::Object(fila), BOOK_WARNINGS);
     relay_log::gate::record_at(&gestion, &fila).map_err(|e| e.to_string())?;
     if !verde {
+        let ticket = texto(entry, "ticket");
+        let filas = relay_log::gate::rows_resumen_for(&gestion);
+        let propios = nombres.clone().unwrap_or_default();
+        if let Some(flujo) = relay_gate::evidencia::rojo_del_flujo(&filas, ticket, &propios) {
+            // ROJO-DEL-FLUJO: not the dev's red; it delivers and the merge
+            // gate judges, instead of a rework on code that is not broken.
+            return Ok(json!({
+                "id": id, "sha": sha, "status": "seleccion-rojo-del-flujo",
+                "motivo": format!(
+                    "rojo del flujo: otros tickets fallan igual con main verde ({}); \
+                     no es de tu código: no lo arregles, entrega con `entregar --pedido {id} --commit {sha}`",
+                    flujo.join(", ")
+                ),
+            }));
+        }
         let corto: String = sha.chars().take(12).collect();
         return Err(format!(
             "[regla:seleccion] la selección de la entrega no quedó verde sobre {corto}: {}. \
