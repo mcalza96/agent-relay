@@ -254,18 +254,27 @@ pub fn registrar_mergeada_si_falta(
     // CIERRE-PR-MERGEADA: an order already standing in the merge queue (or
     // merged) went through the approval and queue steps; rebuilding an
     // `Approved` over it is refused by the transition table (`Approved` is
-    // invalid in `EnColaMerge`), so only `Mergeada` is owed. Earlier orders
+    // invalid in `EnColaMerge`), so only `Mergeada` is owed. A `Devuelto`
+    // order whose head reached main takes `Mergeada` straight too (the table
+    // allows it as the repair; `Approved` is refused there). Earlier orders
     // still owe the full walk.
-    let en_cola = |id: &String| {
+    let solo_mergeada = |id: &String| {
         let Ok(pid) = PedidoId::nuevo(id.clone()) else {
             return false;
         };
         matches!(
             relay_log::proyeccion::leer(&base, &pid),
-            Ok(Some(p)) if matches!(p.estado(), Estado::EnColaMerge | Estado::Mergeado)
+            Ok(Some(p)) if matches!(
+                p.estado(),
+                Estado::EnColaMerge | Estado::Mergeado | Estado::Devuelto
+            )
         )
     };
-    let previos: Vec<String> = faltan.iter().filter(|id| !en_cola(id)).cloned().collect();
+    let previos: Vec<String> = faltan
+        .iter()
+        .filter(|id| !solo_mergeada(id))
+        .cloned()
+        .collect();
     // Nobody approved this head on the machine: the forge merged it
     // (#1672, #1685, #1679), so the rebuilt approval says so instead of
     // passing as a decision taken here.

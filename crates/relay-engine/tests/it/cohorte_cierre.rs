@@ -155,6 +155,50 @@ fn mergeada_si_falta_sobre_encolado_no_reconstruye_la_firma() {
     );
 }
 
+/// CIERRE-UNICO: a `Devuelto` order whose head reached main anyway (a hand
+/// merge of a returned head) takes `Mergeada` straight — rebuilding an
+/// `Approved` over it is refused by the table, so only `Mergeada` is owed.
+#[test]
+fn mergeada_si_falta_sobre_devuelto_no_reconstruye_la_firma() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).expect(".lanzar");
+    let ruta = relay_log::ruta_db(&root);
+    let mut base = relay_log::conectar(&ruta).expect("eventos.db");
+    sembrar(&mut base, "T-5");
+    encolar(&mut base, "T-5");
+    let devuelto = Evento::Devuelto {
+        pedido: PedidoId::nuevo("T-5".to_string()).expect("pedido de prueba"),
+        motivo: "revisar devuelve".to_string(),
+        actor: actor(),
+        en: en(),
+        cause: Some(relay_core::evento::ReturnCause::Review),
+    };
+    relay_log::registrar(&mut base, &devuelto, "t/T-5#devuelto", None).expect("registra");
+    drop(base);
+    assert_eq!(estado_de(&root, "T-5"), Estado::Devuelto);
+
+    let n = relay_engine::cohorte_eventos::registrar_mergeada_si_falta(
+        &root,
+        &["T-5".to_string()],
+        STALE,
+        ACTOR,
+        AHORA,
+    )
+    .expect("solo Mergeada sobre el devuelto");
+    assert_eq!(n, 1);
+    assert_eq!(estado_de(&root, "T-5"), Estado::Mergeado);
+    let base = relay_log::conectar(&ruta).expect("eventos.db");
+    assert!(
+        !relay_log::aprobada_cubre(&base, "T-5", HEAD).expect("cubre"),
+        "no rebuilt signature over the returned order"
+    );
+    assert!(
+        relay_log::mergeada_registrada(&base, "T-5").expect("registrada"),
+        "Mergeada lands"
+    );
+}
+
 /// #1672: the PR stood on `STALE` in the machine, then moved to `HEAD`
 /// without a new `PrAbierta`, and the forge merged `HEAD`. The rebuilt
 /// signature over `HEAD` used to be refused (I3) on every reconcile pass;
