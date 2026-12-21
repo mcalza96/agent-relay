@@ -1304,6 +1304,13 @@ pub fn avisar_firmas(root: &Path, entorno: &dyn Entorno, git: &dyn Git, ahora_s:
         if data.get("pr_head").and_then(Value::as_str) != Some(head.as_str()) {
             continue;
         }
+        // PREFIRMA-MARCA-TRAS-DEVOLUCION (ronda 2): a head already returned
+        // by the presign stays returned on every tick while it is vigente.
+        // Skipping here keeps `avisar`/`aplicar` from re-running the presign,
+        // resending the return and writing a receipt event per tick.
+        if crate::prefirma_aplicar::devuelta_para_head(&data, &head) {
+            continue;
+        }
         let project = data.get("project").and_then(Value::as_str).unwrap_or("");
         if project.is_empty() {
             continue;
@@ -4155,6 +4162,7 @@ mod pruebas {
             None,
             "{recibo}"
         );
+        assert_eq!(recibo["prefirma"]["devuelta"], h, "{recibo}");
 
         votar(
             &c,
@@ -4171,8 +4179,39 @@ mod pruebas {
             "[roles.po]\nbuzon = \"PO\"\n[roles.tecnica]\nbuzon = \"PO\"\n",
         )
         .unwrap();
-        // The round ended: the delayed signature request.
+        // The round ended: two ticks of the delayed signature request over
+        // the returned head. The first must not re-run the presign (that
+        // would resend the return) and the second must add no receipt
+        // event either: the per-head return record skips this head.
+        let devoluciones = |root: &Path| {
+            std::fs::read_to_string(root.join("PM-1.md"))
+                .unwrap_or_default()
+                .matches("[bloqueo] prefirma:")
+                .count()
+        };
+        let eventos = |root: &Path| -> i64 {
+            let base = relay_log::connect_if_present(&relay_log::ruta_db(root)).unwrap();
+            base.query_row(
+                "SELECT COUNT(*) FROM eventos WHERE pedido = 'P-1'",
+                [],
+                |f| f.get(0),
+            )
+            .unwrap()
+        };
         avisar_firmas(&c.root, &entorno(), &GitCli, 1_800_000_000.0);
+        assert_eq!(
+            devoluciones(&c.root),
+            1,
+            "one presign return for the returned head"
+        );
+        let tras_primera = eventos(&c.root);
+        avisar_firmas(&c.root, &entorno(), &GitCli, 1_800_000_000.0);
+        assert_eq!(devoluciones(&c.root), 1, "the second tick does not resend");
+        assert_eq!(
+            eventos(&c.root),
+            tras_primera,
+            "the second tick writes no new receipt event"
+        );
         let po = std::fs::read_to_string(c.root.join("PO.md")).unwrap_or_default();
         assert!(!po.contains("[encargo]"), "{po}");
     }
